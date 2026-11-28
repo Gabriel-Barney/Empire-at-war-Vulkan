@@ -173,11 +173,6 @@ void App::announcer_feedback() {
             }
             story_present_.queue_message(changed_hands(bonus), kChangedHandsColor);
         }
-        // #593 the Modern event strip: a planet the local player takes or loses (the changed-hands line), with Jump there.
-        if (e.kind == K::PlanetOwnerChanged && e.planet < g->planets().size() && me >= 0 && (e.player == me || e.other_player == me)) {
-            const auto& at = g->planets()[e.planet].position;
-            galactic_alerts_.push_at(ui::HudAlert::Kind::Radar, changed_hands(std::nullopt), at.x, at.y, now_s_);
-        }
         // ui4 t11 (P4_SIM_SYSTEMS §2.7.3): an enemy approach at most every 5 s of wall-clock time (all planets together),
         // with the urgent line TEXT_ENEMY_FLEET_APPROACHING_LOCATION ("##0" = the planet) in (0, 193, 91).
         const bool approach = e.kind == K::FleetDeparted;
@@ -189,10 +184,6 @@ void App::announcer_feedback() {
                 const std::u16string* t = ui_.text.find("TEXT_ENEMY_FLEET_APPROACHING_LOCATION");
                 std::u32string line = t ? ui::utf16_to_utf32(*t) : std::u32string(U"##0");
                 if (const size_t at = line.find(U"##0"); at != std::u32string::npos) line.replace(at, 3, planet_label(data_, ui_.text, *g, e.other_planet));
-                if (e.other_planet < g->planets().size()) {  // #593 the Modern event strip, Jump to the planet
-                    const auto& at = g->planets()[e.other_planet].position;
-                    galactic_alerts_.push_at(ui::HudAlert::Kind::Radar, line, at.x, at.y, now_s_);
-                }
                 story_present_.urgent_message(std::move(line), StoryColor{0, 193, 91, 255});
             }
         }
@@ -206,15 +197,6 @@ void App::announcer_feedback() {
                                                    : e.kind == K::ProductionCanceled ? GameAudioHost::Production::Cancel
                                                                                      : GameAudioHost::Production::Complete;
             audio_.production(data_.types, static_cast<objects::TypeIndex>(e.type), kind);
-            if (e.kind == K::ProductionCompleted) {  // #593 the Modern event strip ("##0 ready", as the tactical strip's)
-                std::u32string text = ui::replace_all(ui::text_or_port(&ui_.text, nullptr, U"##0 ready"), U"##0",
-                                                      type_label(data_, ui_.text, static_cast<objects::TypeIndex>(e.type)));
-                if (e.planet < g->planets().size()) {
-                    const auto& at = g->planets()[e.planet].position;
-                    galactic_alerts_.push_at(ui::HudAlert::Kind::Production, std::move(text), at.x, at.y, now_s_);
-                } else
-                    galactic_alerts_.push(ui::HudAlert::Kind::Production, std::move(text), now_s_);
-            }
         }
         // aud2 t07 (BATTLE_TRANSITIONS, departure 0x431c80): Galactic_Fleet_Hyperspace when the local player owns or sees
         // the departing fleet. mcx4 t14 (MCX4_GAL2_RE_ANSWERS Q3): "sees" is the fleet visibility vote 0x433090
@@ -277,17 +259,6 @@ void App::galactic_message(std::string_view id) {
 void App::post_tick() {
     audio_.sim_tick();
     audio_.on_events(session_->presentation_events(), data_.types, local_player());  // this tick's events
-    for (const sim::PresentationEvent& e : session_->presentation_events())  // #589: the local player's production done
-        if (e.kind == sim::PresentationEventKind::ProductionCompleted && e.player == local_player() && local_player() >= 0 && e.type >= 0 &&
-            static_cast<size_t>(e.type) < data_.types.size()) {
-            // "##0 ready" as one port string (a translation may put the name anywhere), the name from type_label.
-            std::u32string text = ui::replace_all(ui::text_or_port(&ui_.text, nullptr, U"##0 ready"), U"##0",
-                                                  type_label(data_, ui_.text, static_cast<objects::TypeIndex>(e.type)));
-            if (ui::Vec3 at; story_object_position(static_cast<int32_t>(e.object), at))  // Jump to the builder
-                alerts_.push_at(ui::HudAlert::Kind::Production, std::move(text), at.x, at.y, now_s_);
-            else
-                alerts_.push(ui::HudAlert::Kind::Production, std::move(text), now_s_);
-        }
     if (session_->take_reveal_sfx()) {  // GRC 1.3: a planet was revealed by the galactic pre-step (frame > 0)
         audio_.planet_revealed();  // Audio.xml's SFXEvent_Planet_Revealed value (FoC GUI_Planet_Mouse_Over)
         ++reveal_sfx_;
@@ -732,21 +703,9 @@ void App::toggle_pause() {
     }
 }
 
-void App::toggle_hud_style() {
-    if (!live_input()) return;  // scripted, smoke and benchmark runs stay Classic
-    video_profile_.hud_style = ui::other_hud_style(video_profile_.hud_style);
-    save_video_options();
-    const std::string_view name = ui::hud_style_name(video_profile_.hud_style);
-    std::printf("hud: %.*s style\n", static_cast<int>(name.size()), name.data());
-}
-
 void App::handle_hud_actions(const std::vector<ui::HudAction>& acts) {
     for (const ui::HudAction& a : acts) {
         switch (a.kind) {
-            case ui::HudAction::Kind::HudStyleToggle: toggle_hud_style(); break;  // #584: the Modern HUD's switch
-            case ui::HudAction::Kind::FleetCohesion:  // #599 the Modern discipline control's cohesion step (as the O key)
-                if (session_ && screen() == Screen::Battle && bview_.space()) session_->set_fleet_cohesion(a.value != 0);
-                break;
             case ui::HudAction::Kind::GalacticSelect: {
                 // A planet fleet button selects its fleet; the land-forces button names the planet: select the planet
                 // (no fleet selection).
@@ -989,11 +948,6 @@ void App::handle_hud_actions(const std::vector<ui::HudAction>& acts) {
     }
 }
 
-const ui::GalacticDrag& App::galactic_drag() const {
-    if (modern_galactic_shown() && ui_.modern_galactic.drag().active) return ui_.modern_galactic.drag();
-    return ui_.galactic_hud.drag();
-}
-
 void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSphere>& fleets) {
     // 0x3da30 [H]: while a fleet is dragged, the planet under the cursor (the world pick, else the HUD's hovered planet)
     // gets the path finder's route drawn as grey (128) segments; with no planet there, a dark grey (50) line from the
@@ -1002,7 +956,7 @@ void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSph
     // fleets only) and the port's world drag of a fleet sphere both show it; over any other HUD component nothing is drawn.
     std::vector<render::GalacticDragLine> lines;
     const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
-    const ui::GalacticDrag& d = galactic_drag();  // #613 the Modern organiser's drag too
+    const ui::GalacticDrag& d = ui_.galactic_hud.drag();
     const ui::ButtonState& lb = input_.button(ui::Button::Left);
     uint32_t fleet = 0, over = 0;
     bool over_hud = false;
@@ -1181,32 +1135,9 @@ void App::galactic_input() {
         const size_t before = cmds.size();
         const bool was_dragging = fleet_drag_active_;
         story_forced_clicks();  // FORCE_CLICK_GUI
-        // #593: the Modern view's presses and clicks go to it alone (its shared controls carry the Classic ids, which the
-        // Classic HUD would click too); the Classic HUD keeps the rest (the map layer: fleet buttons, slots, drags) and every
-        // release, so a map drag dropped over a Modern panel still ends.
-        ui::RoutedInput classic_in = routed_;
-        if (modern_galactic_shown()) {
-            const std::vector<ui::HudHitBox>& mine = ui_.modern_galactic.hit_boxes();
-            auto modern_owns = [&mine](int32_t c) {
-                return c >= 0 && std::any_of(mine.begin(), mine.end(), [c](const ui::HudHitBox& h) { return h.component == c; });
-            };
-            std::erase_if(classic_in.hud, [&](const ui::HudPointerEvent& e) {
-                return e.kind != ui::HudPointerEvent::Kind::Release && modern_owns(e.component);
-            });
-            // #613 while a Classic map fleet is dragged, a Modern organiser row under the cursor stays its hover: the drop
-            // target (GalacticHud::set_drop_targets) for the highlight and the cursor.
-            ui::GalacticDropTarget row;
-            if (modern_owns(classic_in.hover_component) &&
-                !(ui_.galactic_hud.drag().active && ui_.modern_galactic.organiser_target(classic_in.hover_component, row)))
-                classic_in.hover_component = -1;
-            ui_.modern_galactic.update_input(routed_, input_.shift(), input_.ctrl(), now_s_, cmds, &acts);
-        } else {
-            ui_.modern_galactic.cancel_drag();  // #613 hidden (Classic, or the command bar story-hidden): no drag left behind
-        }
-        ui_.galactic_hud.update_input(classic_in, input_.shift(), input_.ctrl(), now_s_, cmds, &acts);
-        // Fleet drag sounds: GUI_Drag_Fleet when a fleet / unit drag starts, GUI_Drop_Fleet when its drop issued an order
-        // (#613 the Modern organiser's drags too).
-        const ui::GalacticDrag& d = galactic_drag();
+        ui_.galactic_hud.update_input(routed_, input_.shift(), input_.ctrl(), now_s_, cmds, &acts);
+        // Fleet drag sounds: GUI_Drag_Fleet when a fleet / unit drag starts, GUI_Drop_Fleet when its drop issued an order.
+        const ui::GalacticDrag& d = ui_.galactic_hud.drag();
         fleet_drag_active_ = d.active;
         if (d.active && !was_dragging) audio_.ui("GUI_Drag_Fleet");
         if (!d.active && was_dragging && cmds.size() > before) audio_.ui("GUI_Drop_Fleet");
@@ -1228,8 +1159,6 @@ void App::galactic_input() {
         if (e.slot == ui::hk::kHolocron || e.slot == ui::hk::kDroidAdvisor) open_holocron(ui::InfoPage::DroidLog);
         if (e.slot == ui::hk::kQuickSave || e.slot == ui::hk::kQuickLoad || e.slot == ui::hk::kScreenshot) interface_hotkey(e.slot);
         if (e.slot == ui::hk::kCameraHome && !story_controls_locked()) galactic_home();  // #295 [port] locked as HeroFocusPlanet
-        if (e.slot == ui::hk::kHudStyle) toggle_hud_style();  // #584 / #593 Classic <-> Modern
-        if (e.slot == ui::hk::kAlertJump && modern_galactic_shown()) ui_.modern_galactic.jump(acts);  // #593 the event strip's Jump
     }
     handle_hud_actions(acts);
     route_commands(cmds);
@@ -1609,8 +1538,7 @@ void App::battle_input() {
     }
     story_forced_clicks();  // FORCE_CLICK_GUI
     const size_t cmds_before = cmds.size(), acts_before = acts.size();
-    if (modern_hud()) ui_.modern_hud.update_input(routed_, input_.shift(), input_.ctrl(), cmds, &acts);  // #584
-    else ui_.tactical_hud.update_input(routed_, input_.shift(), input_.ctrl(), now_s_, cmds, &acts);
+    ui_.tactical_hud.update_input(routed_, input_.shift(), input_.ctrl(), now_s_, cmds, &acts);
     for (size_t i = cmds_before; i < cmds.size(); ++i)  // #477: the sell click closes the button (no second sale)
         if (cmds[i].type() == commands::EventType::TacticalSell) sell_object_ = 0;
     {  // mcx4 t13 (MCX4_T13_RE_ANSWERS "Unit_Ability.SFXEvent_GUI_Unit_Ability_Activated family", 0x307190): the HUD
@@ -1839,18 +1767,6 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 apply_camera_page();
                 save_game_options();  // ui1 t02
                 break;
-            case K::ApplyHud: {  // [port: Gabriel] #590 the Interface page: style, UI scale and the Modern options, kept
-                if (live_input()) video_profile_.hud_style = a.hud.style;  // scripted, smoke and benchmark runs stay Classic
-                video_profile_.modern_hud = ui::clamp_options(a.hud.modern);
-                if (const int32_t s = std::clamp(a.hud.ui_scale, ui::kUiScaleMin, ui::kUiScaleMax); live_input() && s != ui_scale_) {
-                    ui_scale_ = s;
-                    resize_ui();
-                    std::printf("video: UI scale %d %%\n", ui_scale_);
-                }
-                if (live_input()) video_profile_.ui_scale = ui_scale_;
-                save_video_options();  // build_tactical_hud hands the options to the Modern HUD
-                break;
-            }
             case K::KeybindingsChanged:  // the keyboard dialogs edited ui_.hotkeys; bindings follow, kept between runs
                 sync_control_bindings(ui_.hotkeys, camera_, ui_.bindings);
                 save_game_options();

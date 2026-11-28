@@ -955,9 +955,6 @@ public:
     std::vector<FleetGroups::LockedMove> fleet_move_preview(const TacticalMode& mode, uint8_t player,
                                                             std::span<const objects::ObjectId> units, float x, float y,
                                                             float facing_deg) const;
-    // #603 FleetGroups::lagging over this battle's units (the move preview's unit info). Changes nothing. Empty while
-    // fleet groups are off.
-    std::vector<FleetGroups::Lagging> fleet_lagging(const TacticalMode& mode) const;
     // Any other order to these units stops their locked group's running move.
     void fleet_interrupt(std::span<const objects::ObjectId> units) {
         if (fleet_on_) fleet_.interrupt(units);
@@ -1034,12 +1031,6 @@ public:
         objects::ObjectId unit = objects::kNoObjectId, squad = objects::kNoObjectId;
     };
     std::vector<IconLink> icon_links() const;
-    // #608 the Modern deck's Idle shortcut: `player`'s icon_links entries (live, not retreated, movable; one per member with
-    // its squadron / company lead) that are idle: outside any garrison, no queued order, not busy (order_busy: no movement
-    // goal, no live ordered attack, no pending ability), no combat target (ordered or auto) and no attack-move goal, so a
-    // unit fighting in place is not idle. A squadron or company is listed only when every member is idle. Ascending ids;
-    // changes nothing.
-    std::vector<IconLink> idle_units(int32_t player) const;
     // Reinforce (legacy docs/re/COMMANDS.md id 12) from a human player: the rules of BattleAi's Reinforce (owner, undeployed reserve,
     // the side not retreating, space unit cap -> QueueFull). Space: the members by the free-placement ring search
     // (space_member_spots), else in rows of 6 around (x, y) clamped to the mode bounds [port]. Land (TACTICAL_GAPS §4.2.2 item 5: ReinforceEventClass Execute 0x403cb0): the drop
@@ -1076,8 +1067,7 @@ public:
     bool land_drop_valid(const TacticalMode& mode, int32_t player, objects::ObjectId key, float x, float y, bool human,
                          bool use_reinforcement_points) const;
     // The reinforcement-radius inputs land_drop_valid checks for `player` (TACTICAL_GAPS §4.2.1 test 4, GOM list +0x2f0):
-    // every active object of `st` with a Reinforcement_Enabling_Radius or _Prevention_Radius, in GOM order. Read-only
-    // (#592: the Modern map marks them).
+    // every active object of `st` with a Reinforcement_Enabling_Radius or _Prevention_Radius, in GOM order. Read-only.
     std::vector<LandDropRadiusObject> land_drop_radius_objects(const objects::ObjectStore& st, int32_t player) const;
     float player_drop_yaw(int32_t player) const {
         for (uint8_t s = 1; s < side_count(); ++s)  // a skirmish slot's own side; anyone else side 0's
@@ -2694,7 +2684,6 @@ private:
     // or its reserve pick; `last` = the participant's final unload step, which uses the pick up).
     void fleet_join_spawned(const TacticalMode& mode, uint32_t pi, size_t first, bool last);
     bool order_busy(objects::ObjectId id, const OrderQueue* q) const;
-    bool unit_idle(objects::ObjectId id) const;  // #608 one unit's idle_units rule
     void clear_queues(std::span<const objects::ObjectId> ids);
     std::vector<objects::ObjectId> enqueue(std::span<const objects::ObjectId> ids, const QueuedOrder& o);  // -> run now
     void advance_queues(TacticalMode& mode, SimRng& rng);

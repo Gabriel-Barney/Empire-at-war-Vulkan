@@ -98,29 +98,6 @@ void App::select_like() {
     if (ids.size() > orders_.selection().size()) submit(commands::ev::select(ids));
 }
 
-namespace {
-// The live snapshot object with `id` (ascending-id `objs`; corpses, kSnapCorpse, are not live), null when none.
-const render::SnapshotObject* live_object(const std::vector<render::SnapshotObject>& objs, objects::ObjectId id) {
-    const auto it = std::lower_bound(objs.begin(), objs.end(), id, [](const render::SnapshotObject& x, objects::ObjectId v) { return x.id < v; });
-    return it != objs.end() && it->id == id && (it->flags & render::kSnapCorpse) == 0 ? &*it : nullptr;
-}
-}  // namespace
-
-// #600 the full strength of a squadron a craft type belongs to: the longest Squadron_Units list naming the type (a list
-// repeats a name per craft); 0 when no squadron lists it. Built once per type table.
-uint32_t App::squadron_strength(objects::TypeIndex craft) {
-    if (squadron_strength_.size() != data_.types.size()) {
-        squadron_strength_.assign(data_.types.size(), 0);
-        for (objects::TypeIndex t = 0; t < data_.types.size(); ++t) {
-            const auto list = data_.types.get(t, objects::tags::Squadron_Units);
-            for (const std::string_view name : list)
-                if (const objects::TypeIndex m = data_.types.resolve_name(name); m != objects::kNone && m < squadron_strength_.size())
-                    squadron_strength_[m] = std::max<uint32_t>(squadron_strength_[m], static_cast<uint32_t>(list.size()));
-        }
-    }
-    return craft < squadron_strength_.size() ? squadron_strength_[craft] : 0;
-}
-
 // [port: Gabriel, 2026-11-13] Squadron wings: every own squadron (icon_links: unit -> its squadron's lead) whose member type
 // is listed in some Squadron_Units joins the bomber wing when the member's CategoryMask has Bomber, else the fighter wing
 // when it has Fighter. A wing's ids hold whole squadrons up to the selection cap (OrderTranslator::kMaxSelect); its count
@@ -141,7 +118,6 @@ void App::fill_wings(ui::TacticalHudFrame& hf) {
             objects::ObjectId lead = objects::kNoObjectId;
             size_t wing = 0;
             std::vector<uint32_t> ids;
-            uint32_t full = 0;  // #600 the squadron's full strength (its craft type's Squadron_Units)
         };
         std::vector<Squad> squads;  // first-seen order (ascending member id)
         for (const sim::TacticalBattle::IconLink& l : b->icon_links()) {
@@ -161,22 +137,12 @@ void App::fill_wings(ui::TacticalHudFrame& hf) {
                 sq = &squads.back();
             }
             sq->ids.push_back(static_cast<uint32_t>(l.unit));
-            sq->full = std::max(sq->full, squadron_strength(t));
         }
-        std::vector<float> health_sum(wings_.size(), 0.0f);
         for (const Squad& s : squads) {
             ui::HudWing& w = wings_[s.wing];
             ++w.squadrons;
             if (w.ids.size() + s.ids.size() <= ui::OrderTranslator::kMaxSelect) w.ids.insert(w.ids.end(), s.ids.begin(), s.ids.end());
-            // #600 craft alive / full strength (the Squadron_Units of the squadron its craft come from) and their mean hull
-            // fraction.
-            w.craft_alive += static_cast<uint32_t>(s.ids.size());
-            w.craft_total += std::max(s.full, static_cast<uint32_t>(s.ids.size()));
-            for (const uint32_t id : s.ids)
-                if (const render::SnapshotObject* o = live_object(objs, static_cast<objects::ObjectId>(id))) health_sum[s.wing] += o->health_fraction;
         }
-        for (size_t k = 0; k < wings_.size(); ++k)
-            if (wings_[k].craft_alive > 0) wings_[k].health = health_sum[k] / static_cast<float>(wings_[k].craft_alive);
         std::vector<uint32_t> sel = orders_.selection();
         std::sort(sel.begin(), sel.end());
         for (ui::HudWing& w : wings_) {
@@ -193,9 +159,6 @@ void App::fill_fleet_groups(ui::TacticalHudFrame& hf) {
     fleet_groups_.clear();
     const sim::TacticalBattle* b = battle();
     hf.fleet_groups_on = session_ && session_->spec().fleet_groups && b && b->fleet_groups_enabled();
-    std::vector<sim::FleetGroups::Lagging> lagging;  // #603 the members running locked moves wait for
-    if (hf.fleet_groups_on)
-        if (const sim::TacticalMode* tm = session_->host().modes().top_tactical()) lagging = b->fleet_lagging(*tm);
     if (hf.fleet_groups_on)
         for (const sim::FleetGroup& g : b->fleet_groups().groups()) {
             if (static_cast<int32_t>(g.owner) != local_player()) continue;
@@ -204,20 +167,6 @@ void App::fill_fleet_groups(ui::TacticalHudFrame& hf) {
             h.name = ui::utf8_to_utf32(g.name);
             h.locked = g.locked;
             for (const sim::FleetMember& m : g.members) h.members.push_back(static_cast<uint32_t>(m.id));  // ascending id
-            for (const sim::FleetGroups::Lagging& l : lagging)
-                if (l.group == g.id)
-                    for (const objects::ObjectId id : l.members) h.lagging.push_back(static_cast<uint32_t>(id));  // ascending
-            if (bview_.active()) {  // #600 the members' mean hull fraction
-                const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;  // ascending id
-                float sum = 0.0f;
-                size_t n = 0;
-                for (const uint32_t id : h.members)
-                    if (const render::SnapshotObject* o = live_object(objs, static_cast<objects::ObjectId>(id))) {
-                        sum += o->health_fraction;
-                        ++n;
-                    }
-                if (n > 0) h.health = sum / static_cast<float>(n);
-            }
             fleet_groups_.push_back(std::move(h));
         }
     hf.fleet_groups = fleet_groups_;
@@ -292,9 +241,7 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
             bool used = false;
             for (const std::string_view name : {ui::hotkey_ability_name(e.slot), ui::hotkey_ability_name2(e.slot)}) {
                 const uint8_t type = name.empty() ? uint8_t{0} : tactical::abilities::ability_type_from_name(name);
-                if (type != 0 && !story_controls_locked() &&
-                    (modern_hud() ? ui_.modern_hud.activate_ability(type, false, cmds, &acts)  // #586 the drawn style's button
-                                  : ui_.tactical_hud.activate_ability(type, false, cmds, &acts)))
+                if (type != 0 && !story_controls_locked() && ui_.tactical_hud.activate_ability(type, false, cmds, &acts))
                     used = true;
             }
             if (used) ++hotkey_abilities_;
@@ -319,10 +266,6 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
             case hk_::kCameraTether: tether_id_ = ui::tether_toggle(tether_id_, orders_.selection()); break;
             // MovieMode (on key up) and CinematicView: the battle cam (battle_cam_input, #462).
             case hk_::kToggleInterface: interface_hidden_ = !interface_hidden_; break;
-            case hk_::kHudStyle: toggle_hud_style(); break;  // #584 [port] Classic <-> Modern
-            case hk_::kAlertJump:  // #589 [port] the Modern alert strip's Jump
-                if (modern_hud() && !cinematic_hides_hud()) ui_.modern_hud.jump(acts);  // no Jump while the HUD is hidden
-                break;
             case hk_::kHolocron: objectives_hidden_ = !objectives_hidden_; break;  // [port] the battle's holocron = the objectives box
             // Taunts, chat, give credits, player list: multiplayer / not traced - no action (legacy docs/PHASE4.md).
             default: break;

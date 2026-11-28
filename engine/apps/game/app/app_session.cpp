@@ -548,7 +548,7 @@ void App::story_ui_step() {
         if (const SpecialDialog* d = session_->special_dialog(); d && d->kind == galactic::kSpecialCorruption && corruption_.open())
             v.corruption_planet = d->planet_id;
         if (const SpecialDialog* d = session_->special_dialog()) v.special_kind = d->kind;
-        if (const ui::GalacticDrag& drag = galactic_drag(); drag.active) v.drag = drag.fleet_index == -1 ? 2 : 1;
+        if (const ui::GalacticDrag& drag = ui_.galactic_hud.drag(); drag.active) v.drag = drag.fleet_index == -1 ? 2 : 1;
         story_ui_.observe(v);
     }
     for (const sim::StoryUiNotification& n : story_ui_.take()) {
@@ -679,7 +679,6 @@ void App::session_started(const std::vector<std::string>& diag) {
     // empties it too; retail keeps the old rows [M].
     droid_rows_.clear();
     droid_row_colors_.clear();
-    galactic_alerts_.clear();  // #593: each session starts with an empty Modern event strip
     planet_map_open_ = false;  // the planet map and its marker cache start fresh per session
     planet_map_planet_ = 0;
     planet_map_markers_.clear();
@@ -795,9 +794,6 @@ void App::begin_battle(bool from_save) {
     beacon_pick_ = false;
     tether_id_ = 0;
     ui_.tactical_hud.close_reinforce_list();  // #463: each battle starts with the reinforcement list closed
-    alerts_.clear();  // #589: each battle starts with an empty alert strip
-    alert_objectives_seen_.clear();
-    alert_radar_seen_ = 0;
     // L1/S4 wave 1: the battle's tactical plots (loaded by CampaignBattles at the tactical push) for STORY_MISSION_LOST;
     // battle-screen story notifications go to that plot set (story_ui_step / battle_input).
     const sim::StorySession* story = session_->host().story();

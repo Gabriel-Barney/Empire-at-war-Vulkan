@@ -59,7 +59,6 @@ struct HudTypeInfo {
     // else medium).
     BracketSize land_class = BracketSize::Medium, space_class = BracketSize::Medium;
     std::string icon_name;                // Icon_Name (selection panel portrait)
-    std::string text_id;                  // Text_ID (the display name's MasterTextFile key; [port] #585 Modern selection cards)
     // Radar (legacy docs/re/UI.md §1.7 per-type tags): Radar_Icon_Name (atlas texture, "" = the radar_blip dot), Radar_Icon_Size (x y in
     // the radar's logical space, -1..1 across the radar: canvas size = size x radar size / 2 [port]), Is_Visible_On_Radar /
     // Is_Visible_On_Enemy_Radar (absent = Yes [port]). mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q12): Radar_Show_Facing (default
@@ -111,7 +110,6 @@ struct HudUnit {
     // per fighter / bomber squadron; the host flags one member per squadron (assign_unit_icons), which also gives the
     // marker's anchor and bar: the squadron's centre and its live members' mean health (icon_anchored false: the unit's own).
     bool unit_icon = false;
-    bool squadron_member = false;  // #602 a member of a squadron (assign_unit_icons): one icon stands for the squadron
     bool icon_anchored = false;
     Vec3 icon_anchor{};
     float icon_health = 1.0f;
@@ -213,8 +211,7 @@ struct UnitScreenBounds {
 };
 UnitScreenBounds unit_screen_bounds(const View& v, const HudUnit& u, const HudTypeInfo& t);
 // Where a unit's world icon sits (canvas units, its centre): centred above the unit's (or, icon_anchored, the squadron's)
-// screen bounds, clear of the health bars. False when off screen. Shared by the world layer's icon and the Modern group
-// badges beside it (#602); a unit without an icon gets the place an icon would have.
+// screen bounds, clear of the health bars. False when off screen; a unit without an icon gets the place an icon would have.
 bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, Vec2f& centre);
 
 // Hover pick for world tooltips / the encyclopedia pop-up and the hard-point reticles (playtest: "tooltip picking by

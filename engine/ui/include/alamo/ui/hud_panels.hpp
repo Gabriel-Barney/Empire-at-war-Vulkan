@@ -251,7 +251,7 @@ struct HeroEntry {
     std::u32string tooltip;                    // the hero type's tooltip text (display name); "" = no tooltip
 };
 // The planet a galactic hero entry's click focuses (HeroFocusPlanet ids, FIXPASS_GALACTIC §2.2), 0 when the click does
-// nothing: no object (building / respawning) or no planet (hyperspace). Shared by the hero bar and the Modern hero list (#593).
+// nothing: no object (building / respawning) or no planet (hyperspace).
 inline uint32_t hero_focus_planet(const HeroEntry& h) {
     const bool object = h.object != 0 && h.object != commands::kNoObject;
     return object && h.planet != commands::kNoObject ? h.planet : 0u;
@@ -296,9 +296,6 @@ public:
                       float wheel = 0.0f) override;
     uint32_t hover_hero() const;        // hovered good slot's hero object (0 = none)
     int32_t hover_component() const;    // its slot component (-1 = none)
-    // #616 the good bar's shown slots of the last build with a hero object and a hit box, in slot order (empty: closed,
-    // or the enemy bar). Reads only what build() drew.
-    std::vector<HudHeroSlot> shown_slots() const;
 
 private:
     void fallback_layout() override;

@@ -728,14 +728,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
         // HUD_GAPS §4: the day pips = the fiscal-cycle timer (mode frame - cycle start) / round(30 x Fiscal_Cycle_Time).
         f.cycle_fraction = galactic_cycle_fraction(*g);
         f.day_pip_flash = true;
-        // #593 the Modern view's feeds (the Classic HUD reads none of them).
-        int32_t owned = 0;
-        for (const galactic::PlanetState& ps : g->planets()) owned += ps.is_planet && ps.owner == local_player() && local_player() >= 0;
-        f.planets_owned = owned;
-        f.heroes = galactic_heroes_;  // the hero bar's roster (build_panels, the frame before)
     }
-    galactic_alerts_.update(now_s_);
-    f.alerts = galactic_alerts_.items();
     f.faction_alt = ui_.faction_alt();
     f.shells_loaded = ui_.galactic_shells_ok;
     // Playtest 2 (base 24 / 26.jpg): the fleet organiser (Fleet 1..3 boxes) belongs to the zoomed planet view only - never
@@ -875,10 +868,8 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             return o.type_index >= otypes->size() ||
                    !game::galactic_build_listed([otypes, t](std::string_view tag) { return otypes->get_bool(t, tag); });
         });
-        for (ui::GalacticBuildOption& o : out) {
+        for (ui::GalacticBuildOption& o : out)
             o.row = otypes->get_int(static_cast<objects::TypeIndex>(o.type_index), "GUI_Row") == 0 ? 0 : 1;
-            o.hero = o.type_index < types->size() && (*types)[o.type_index].is_hero;  // #593 the Modern Heroes tab
-        }
     };
     // §5.1.1 (0x3e8a80): an inaccessible (or destroyed) surface forces the space tab.
     if (g && selected_planet_ != 0)
@@ -970,21 +961,6 @@ int32_t App::type_ranking(uint32_t type) const {
     return type < data_.types.size() ? data_.types.get_int(static_cast<objects::TypeIndex>(type), "Ranking_In_Category") : 0;
 }
 
-// #589: the alert list's battle sources read each frame (objectives added, new radar events); advisor lines and
-// production done arrive where the host already reacts to them (story_present_frame, post_tick).
-void App::fill_alerts() {
-    for (const ui::HudObjective& o : hud_objectives_)
-        if (std::u32string t = ui::hud_objective_text(&ui_.text, o); alert_objectives_seen_.insert(t).second)
-            alerts_.push(ui::HudAlert::Kind::Objective, std::move(t), now_s_);
-    for (const ui::RadarEvent& e : radar_events_.items()) {
-        if (e.id <= alert_radar_seen_) continue;
-        alert_radar_seen_ = e.id;
-        if (std::optional<std::u32string> t = ui::radar_alert_text(e, &ui_.text))
-            alerts_.push_at(ui::HudAlert::Kind::Radar, std::move(*t), e.x, e.y, now_s_);
-    }
-    alerts_.update(now_s_);
-}
-
 void App::build_tactical_hud() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const uint32_t w = targets_.width, h = targets_.height;
@@ -1028,10 +1004,8 @@ void App::build_tactical_hud() {
             }
             hf.pop = static_cast<int32_t>(std::lround(b->population_used(local_player())));
             // [port: Gabriel 2026-11-13] fleet cohesion: the battle's setting (space only; O toggles it)
-            if (bview_.space()) {
-                hf.cohesion_tight = b->fleet_cohesion(static_cast<uint8_t>(local_player()));
-                hf.cohesion_text = hf.cohesion_tight ? U"Fleet cohesion: Tight (O)" : U"Fleet cohesion: Loose (O)";
-            }
+            if (bview_.space())
+                hf.cohesion_text = b->fleet_cohesion(static_cast<uint8_t>(local_player())) ? U"Fleet cohesion: Tight (O)" : U"Fleet cohesion: Loose (O)";
             const float cap = b->population_cap(local_player());
             hf.pop_cap = cap >= 0.0f ? static_cast<int32_t>(std::lround(cap)) : -1;
         }
@@ -1049,8 +1023,6 @@ void App::build_tactical_hud() {
         hud_objectives_.push_back(std::move(o));
     }
     hf.objectives = hud_objectives_;
-    fill_alerts();  // #589
-    hf.alerts = alerts_.items();
     hf.faction_alt = ui_.faction_alt();
     hf.shells_loaded = ui_.tactical_shells_ok;
     hf.time = now_s_;
@@ -1149,10 +1121,6 @@ void App::build_tactical_hud() {
                 // ledger: consumes GameObjectType.End_Control_Transition_Radar_Event
                 const std::string_view ev = ascii_trim(data_.types.get_string(o->type, "End_Control_Transition_Radar_Event"));
                 if (!ev.empty()) radar_events_.add(radar_settings_, std::string(ev), o->position.x, o->position.y);
-                // #589 the Modern alert strip: who has the point now, with Jump to it.
-                alerts_.push_at(ui::HudAlert::Kind::Radar,
-                                ui::text_or_port(&ui_.text, nullptr, friendly(now) ? U"Capture point taken" : U"Capture point lost"),
-                                o->position.x, o->position.y, now_s_);
             }
         }
     if (const sim::TacticalBattle* b = battle())
@@ -1343,22 +1311,6 @@ void App::build_tactical_hud() {
         }
     }
     hf.build_options = build_opts_;
-    hf.reinforce_list_open = ui_.tactical_hud.reinforce_list_open();  // #587 the Modern deck shows Classic's list state
-    // #592 land: the reinforcement zones the Modern map marks - the drop rule's own radius inputs
-    // (TacticalBattle::land_drop_radius_objects, land_drop_radius_ok): allied Reinforcement_Enabling_Radius with
-    // Use_Reinforcement_Points; non-allied Reinforcement_Prevention_Radius, except a POWERED object whose owner has no base
-    // power, and not one the fog hides from the local player (the map shows nothing fogged).
-    drop_zones_.clear();
-    if (const sim::TacticalBattle* b = battle(); b && tm && modern_hud() && !bview_.space() && local_player() >= 0) {
-        const int32_t me = local_player();
-        const bool points = data_.db.constants().get_bool("Use_Reinforcement_Points", true);  // the catalog reads the same constant
-        for (const sim::LandDropRadiusObject& o : b->land_drop_radius_objects(tm->primary(), me)) {
-            if (points && o.allied && o.enabling > 0.0f) drop_zones_.push_back({o.x, o.y, o.enabling, true});
-            if (!o.allied && o.prevention > 0.0f && !(o.powered && !o.owner_base_power) && !b->fog_point_fogged(me, o.x, o.y, true))
-                drop_zones_.push_back({o.x, o.y, o.prevention, false});
-        }
-    }
-    hf.drop_zones = drop_zones_;
     // Build queue: the local player's skirmish station production orders (queue order); index = the order's position
     // among the player's orders at its builder (the Production cancel index).
     hf.providers.build_queue = [sess, htypes](std::vector<ui::HudQueueEntry>& out) {
@@ -1423,52 +1375,12 @@ void App::build_tactical_hud() {
     fill_wings(hf);            // [port: Gabriel] squadron wing buttons
     fill_fleet_groups(hf);     // [port: Gabriel] fleet groups in the selected-unit bar
     hf.fleet_preview = fleet_goals_;  // [port: Gabriel] #179 move preview circles
-    // #616 the hero bar's slots for Modern's group badges: the bar builds after this HUD (build_panels), so these are the
-    // frame before's, as the galactic roster is.
-    hero_slots_ = hero_panel_.shown_slots();
-    hf.hero_slots = hero_slots_;
     fill_command_buttons(hf);  // b_retreat / b_reinforcement / beacon / movie mode, reinforcement texts
     hud_units_ = units;
     // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_tactical (the HUD's own component), only while it plays.
     hf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;
     hf.advisor_alpha = advisor_movie_.alpha();
-    // #584: in the Modern style the Classic HUD still builds (its world-space layer, selection circles and the state the
-    // hotkeys read: ability buttons, order-button liveness), with its world layer split off; the Modern HUD draws over it.
-    const bool modern = modern_hud();
-    // #587 the Modern deck's station shortcut (no own unit selected, when the deck shows its shortcuts): the first own object
-    // with production options. Ids above 0x7FFFFFFF are HUD-only stand-ins (not ObjectIds), as in the buy bar above.
-    const bool own_selected = std::any_of(units.begin(), units.end(), [&](const ui::HudUnit& u) { return u.selected && u.owner == local_player(); });
-    if (const sim::TacticalBattle* b = battle(); modern && b && tm && b->production_enabled() && !own_selected)
-        for (const ui::HudUnit& u : units)
-            if (u.owner == local_player() && u.id <= 0x7FFFFFFFu &&
-                !b->station_build_options(tm->primary(), local_player(), static_cast<objects::ObjectId>(u.id)).empty()) {
-                hf.station = u.id;
-                break;
-            }
-    // #608 the Modern deck's Idle shortcut (no own unit selected): the idle units by whole squadron / company (ascending
-    // lead), at most kMaxSelect ids (a squadron that would pass it is left out, a smaller one after it may still fit); the
-    // count shows each squadron once.
-    idle_ids_.clear();
-    hf.idle_count = 0;
-    if (const sim::TacticalBattle* b = battle(); modern && b && !own_selected) {
-        std::vector<sim::TacticalBattle::IconLink> idle = b->idle_units(local_player());
-        std::stable_sort(idle.begin(), idle.end(), [](const auto& x, const auto& y) { return x.squad < y.squad; });
-        for (size_t i = 0; i < idle.size();) {
-            size_t j = i;
-            while (j < idle.size() && idle[j].squad == idle[i].squad) ++j;
-            if (idle_ids_.size() + (j - i) <= ui::OrderTranslator::kMaxSelect) {
-                for (size_t k = i; k < j; ++k) idle_ids_.push_back(static_cast<uint32_t>(idle[k].unit));
-                ++hf.idle_count;
-            }
-            i = j;
-        }
-        std::sort(idle_ids_.begin(), idle_ids_.end());
-    }
-    hf.idle_units = idle_ids_;
-    ui_.tactical_hud.set_world_split(modern);
-    if (modern) ui_.modern_hud.sync_options(video_profile_.modern_hud);  // #590
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
-    if (modern) ui_.modern_hud.build(hf, units, ui_.hud_types);
     if (ui_.tactical_hud.stats().reticles > 0) ++reticle_frames_;
 }
 

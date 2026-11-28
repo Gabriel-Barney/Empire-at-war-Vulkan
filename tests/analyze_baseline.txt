@@ -304,7 +304,6 @@ C6262	engine/ui/tests/test_gui_skirmish_maps.cpp	test_gui_screens_t::test_skirmi
 C6262	engine/ui/tests/test_gui_skirmish_maps.cpp	test_gui_screens_t::test_skirmish_maps
 C6262	engine/ui/tests/test_hud.cpp	`anonymous-namespace'::test_world
 C6262	engine/ui/tests/test_hud_draw.cpp	`anonymous-namespace'::test_gpu
-C6262	engine/ui/tests/test_hud_modern.cpp	`anonymous-namespace'::test_controls_parity
 C6262	engine/ui/tests/test_hud_stage2.cpp	`anonymous-namespace'::test_markers
 C6262	engine/ui/tests/test_ui.cpp	`anonymous-namespace'::test_camera
 C6282	engine/apps/game/app/app_script_saveload.cpp	alamo_game_app::script::`anonymous-namespace'::load_selected::<lambda>::()
@@ -343,7 +342,6 @@ C6336	engine/terrain/tests/test_terrain.cpp	`anonymous-namespace'::make_map
 C6336	engine/ui/src/hud_components.cpp	alamo::ui::apply_tactical_fallback_layout
 C6336	engine/ui/tests/test_hud_draw.cpp	`anonymous-namespace'::test_gpu
 C6340	engine/apps/game/tests/test_game_session.cpp	`anonymous-namespace'::skirmish_four_slot_real_test
-C6340	engine/ui/src/modern_tactical_hud.cpp	alamo::ui::ModernTacticalHud::init
 C6385	engine/data/tests/test_data.cpp	test_xml_robustness
 C6385	engine/tactical/movement/src/space_avoid.cpp	alamo::tactical::movement::`anonymous-namespace'::visit_triangles
 C6387	engine/render/tests/reference/test_reference.cpp	`anonymous-namespace'::run_skinning

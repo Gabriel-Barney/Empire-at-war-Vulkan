@@ -1,8 +1,7 @@
 // [port] Fleet groups, phase 1 (sim/fleet_groups.hpp; docs/DECISIONS.md "Fleet groups: exception to the current focus").
 //   * the command payloads round-trip and malformed ones are refused;
 //   * FleetGroups on a fake world: create / lock / slots, the locked-move plan, the slowest-member cap and the straggler
-//     wait, the lagging query (#603), interrupt, prune (deaths, owner change), remove / dissolve / rename rules, the group
-//     cap, save round trip;
+//     wait, interrupt, prune (deaths, owner change), remove / dissolve / rename rules, the group cap, save round trip;
 //   * #173 join_spawned: spawned units join their galactic fleet's group (or a new one), slots from the current centre;
 //   * a space battle (the S10 fixture): with the switch on the human's opening fleet starts as one group of its
 //     galactic fleet; with the switch off every fleet command is refused and moves pass through
@@ -36,14 +35,6 @@ uint64_t digest_of(const FleetGroups& fg) {
     StateHasher h;
     fg.hash(h);
     return h.digest();
-}
-
-// #603: the lagging members of the one moving group (empty when none), checking the query changes nothing.
-std::vector<objects::ObjectId> lagging_of(const FleetGroups& fg, const FleetGroups::InfoFn& info) {
-    const uint64_t before = digest_of(fg);
-    const std::vector<FleetGroups::Lagging> l = fg.lagging(info);
-    CHECK(digest_of(fg) == before && l.size() <= 1);
-    return l.empty() ? std::vector<objects::ObjectId>{} : l[0].members;
 }
 
 void test_commands() {
@@ -165,24 +156,14 @@ void test_logic() {
     const auto take = [&scales](objects::ObjectId id, float s) { scales[id] = s; };
     fg.regulate(info, take);
     CHECK(scales.size() == 2 && near(scales[11], 0.6f) && near(scales[12], 0.6f) && !scales.count(10));
-    CHECK(lagging_of(fg, info).empty());  // all at the start: nobody ahead
     // 11 runs 400 ahead of the straggler 10 (lead 400 > 150): scale 0.6 x max(0.25, 1 - 250 / 150) = 0.15
     {
         const FleetMember& m11 = fg.groups()[0].members[1];
         const mv::V2 dir = (m11.goal - w.units[11].pos) * (1.0f / mv::length(m11.goal - w.units[11].pos));
         w.units[11].pos = w.units[11].pos + dir * 400.0f;
     }
-    // #603: 10 and 12 are 400 behind the leader 11 (past 150): both lag, and asking changes nothing
-    CHECK((lagging_of(fg, info) == std::vector<objects::ObjectId>{10, 12}));
-    {
-        std::map<objects::ObjectId, float> again;
-        FleetGroups copy = fg;
-        copy.regulate(info, [&again](objects::ObjectId id, float s) { again[id] = s; });
-        (void)fg.lagging(info);
-        scales.clear();
-        fg.regulate(info, take);
-        CHECK(scales == again && digest_of(fg) == digest_of(copy));  // the next tick is the same with or without the query
-    }
+    scales.clear();
+    fg.regulate(info, take);
     CHECK(near(scales[11], 0.15f) && near(scales[12], 0.6f));
     // 11 only 200 ahead: 0.6 x (1 - 50 / 150) = 0.4
     {
@@ -190,13 +171,6 @@ void test_logic() {
         const mv::V2 dir = (m11.goal - w.units[11].pos) * (1.0f / mv::length(m11.goal - w.units[11].pos));
         w.units[11].pos = w.units[11].pos - dir * 200.0f;
     }
-    // #603: 12 moves up to 100 behind 11 (inside 150): only 10, 200 behind, lags
-    {
-        const FleetMember& m12 = fg.groups()[0].members[2];
-        const mv::V2 dir = (m12.goal - w.units[12].pos) * (1.0f / mv::length(m12.goal - w.units[12].pos));
-        w.units[12].pos = w.units[12].pos + dir * 100.0f;
-    }
-    CHECK((lagging_of(fg, info) == std::vector<objects::ObjectId>{10}));
     scales.clear();
     fg.regulate(info, take);
     CHECK(near(scales[11], 0.4f, 0.02f));
@@ -206,7 +180,6 @@ void test_logic() {
     scales.clear();
     fg.regulate(info, take);
     CHECK(!fg.any_moving() && scales.empty() && fg.groups()[0].members[1].slot == slot_before);
-    CHECK(fg.lagging(info).empty());  // #603: a finished move reports none
     // another order interrupts a running move
     fg.start_move(moves[0], info);
     const objects::ObjectId i12[] = {12};
@@ -489,14 +462,11 @@ struct FleetRun {
     bool arrived = false;      // the move ended with every member near its slot goal
     bool capped = true;        // no member ran faster than the slowest member's max speed during the move
     bool split_speeds = false; // the members had different max speeds (the cap was tested)
-    uint32_t members = 0, move_ticks = 0, lagging_ticks = 0;  // lagging_ticks: #603 ticks with a lagging member
-    // #608 idle_units: a moving member listed idle (must stay 0); once the move ended, the members idle, the members still
-    // with a target (fighting in place: not idle), and any member that is neither (must stay 0)
-    uint32_t idle_while_moving = 0, idle_after = 0, fighting_after = 0, idle_wrong = 0;
+    uint32_t members = 0, move_ticks = 0;
     float worst_goal = 0.0f, fastest_over = 0.0f;
 };
 
-FleetRun run_fleet_battle(const Data& d, int32_t workers, bool on, bool idle_phase = false) {
+FleetRun run_fleet_battle(const Data& d, int32_t workers, bool on) {
     FleetRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
     SimConfig cfg;
@@ -673,29 +643,6 @@ FleetRun run_fleet_battle(const Data& d, int32_t workers, bool on, bool idle_pha
         if (!g) break;
         if (g->moving) {
             ++out.move_ticks;
-            {  // #603: the HUD's lagging query each tick changes nothing (the digests are the worker / golden check too)
-                StateHasher before;
-                b->hash(before);
-                b->movement().hash_units(before);
-                const std::vector<FleetGroups::Lagging> lag = b->fleet_lagging(*tm);
-                StateHasher after;
-                b->hash(after);
-                b->movement().hash_units(after);
-                CHECK(before.digest() == after.digest() && lag.size() <= 1);
-                if (!lag.empty()) ++out.lagging_ticks;
-            }
-            {  // #608: the HUD's idle query each tick changes nothing, and lists no member with a movement goal
-                StateHasher before;
-                b->hash(before);
-                b->movement().hash_units(before);
-                const std::vector<TacticalBattle::IconLink> idle = b->idle_units(0);
-                StateHasher after;
-                b->hash(after);
-                b->movement().hash_units(after);
-                CHECK(before.digest() == after.digest());
-                for (const TacticalBattle::IconLink& l : idle)
-                    if (b->movement().has_unit(l.unit) && b->movement().view(l.unit).has_goal) ++out.idle_while_moving;
-            }
             for (const FleetMember& m : g->members) {
                 const mv::UnitView v = b->movement().view(m.id);
                 const float over = v.speed - slowest;
@@ -706,64 +653,12 @@ FleetRun run_fleet_battle(const Data& d, int32_t workers, bool on, bool idle_pha
         }
         moving = false;
         out.arrived = true;
-        {
-            const std::vector<TacticalBattle::IconLink> idle = b->idle_units(0);
-            for (const FleetMember& m : g->members) {
-                const bool listed = std::any_of(idle.begin(), idle.end(), [&](const TacticalBattle::IconLink& l) { return l.unit == m.id; });
-                const bool target = b->combat().has_unit(m.id) && (b->combat().current_target(m.id) != tactical::combat::kNoObject ||
-                                                                   b->combat().attack_goal(m.id) != tactical::combat::kNoObject);
-                const bool goal = b->movement().view(m.id).has_goal;
-                if (listed) ++out.idle_after;
-                if (target && !goal) ++out.fighting_after;
-                if (listed == (target || goal)) ++out.idle_wrong;  // idle exactly when it has neither (no queue, no garrison here)
-            }
-        }
         for (const FleetMember& m : g->members) {
             const float dist = mv::distance(b->movement().view(m.id).pos, m.goal);
             out.worst_goal = std::max(out.worst_goal, dist);
             if (dist > 120.0f) out.arrived = false;
         }
         break;
-    }
-    // #608 after the move (the 0-worker run only; no digests, so the worker check is unchanged): the first member attacks
-    // the nearest enemy; each tick a member is listed idle exactly when it has no movement goal, no combat target and no
-    // attack-move goal (nothing is queued here), and the member ticks standing still with a target are fighting in place.
-    if (idle_phase && out.arrived && !ids.empty()) {
-        TacticalBattle* b = battles.battle();
-        TacticalMode* tm = host.tactical();
-        objects::ObjectId enemy = objects::kNoObjectId;
-        if (b && tm) {
-            const objects::ObjectStore& st = tm->primary();
-            const Vec3 p0 = st.position(st.find(ids[0]));
-            float best = 3.0e38f;
-            for (objects::ObjectHandle h : st.owned_by(1)) {
-                if (!st.alive(h) || !b->combat().has_unit(st.id(h))) continue;
-                const Vec3 p = st.position(h);
-                const float d2 = (p.x - p0.x) * (p.x - p0.x) + (p.y - p0.y) * (p.y - p0.y);
-                if (d2 < best) {
-                    best = d2;
-                    enemy = st.id(h);
-                }
-            }
-        }
-        const objects::ObjectId first[] = {ids[0]};
-        if (enemy != objects::kNoObjectId && b->order_attack(*tm, 0, first, enemy, host.random().synced()) == R::None)
-            for (uint64_t t = 0; t < 1500; ++t) {
-                host.tick_once();
-                b = battles.battle();
-                tm = host.tactical();
-                if (!b || !tm) break;
-                const std::vector<TacticalBattle::IconLink> idle = b->idle_units(0);
-                for (const objects::ObjectId id : ids) {
-                    if (!b->movement().has_unit(id)) continue;
-                    const bool listed = std::any_of(idle.begin(), idle.end(), [&](const TacticalBattle::IconLink& l) { return l.unit == id; });
-                    const bool target = b->combat().has_unit(id) && (b->combat().current_target(id) != tactical::combat::kNoObject ||
-                                                                     b->combat().attack_goal(id) != tactical::combat::kNoObject);
-                    const bool goal = b->movement().view(id).has_goal;
-                    if (listed == (target || goal)) ++out.idle_wrong;
-                    if (target && !goal) ++out.fighting_after;
-                }
-            }
     }
     return out;
 }
@@ -831,15 +726,11 @@ int main(int argc, char** argv) {
     const FleetRun off = run_fleet_battle(*d, 0, false);
     CHECK(off.refused_off && off.opening_groups == 0);  // #173 off: no opening group
     std::printf("fleet groups in a space battle: switch on\n");
-    const FleetRun on = run_fleet_battle(*d, 0, true, true);  // #608 with the idle phase
+    const FleetRun on = run_fleet_battle(*d, 0, true);
     CHECK(on.ordered && on.arrived && on.capped);
     CHECK(on.opening_groups == 1 && on.opening_fleet);  // #173 the opening fleet starts as its galactic fleet's group
-    std::printf("  %u members, speeds differ %d, move %u ticks (%u lagging), worst slot distance %.1f, fastest over cap %.3f\n",
-                on.members, on.split_speeds ? 1 : 0, on.move_ticks, on.lagging_ticks, static_cast<double>(on.worst_goal),
-                static_cast<double>(on.fastest_over));
-    std::printf("  #608 idle: %u while moving, %u of %u members idle after the move, %u member ticks fighting in place\n", on.idle_while_moving,
-                on.idle_after, on.members, on.fighting_after);
-    CHECK(on.idle_while_moving == 0 && on.idle_after > 0 && on.idle_wrong == 0 && on.fighting_after > 0);
+    std::printf("  %u members, speeds differ %d, move %u ticks, worst slot distance %.1f, fastest over cap %.3f\n", on.members,
+                on.split_speeds ? 1 : 0, on.move_ticks, static_cast<double>(on.worst_goal), static_cast<double>(on.fastest_over));
     CHECK(on.split_speeds && on.members == 5 && on.previewed);  // the fixture's frigates (3) and corvettes (5): the cap is exercised
     std::error_code ec;
     remove_all_long(d->root, ec);
