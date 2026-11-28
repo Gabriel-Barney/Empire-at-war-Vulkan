@@ -95,14 +95,10 @@ void assign_unit_icons(std::span<HudUnit> units, std::span<const UnitIconLink> l
     members.reserve(sorted.size());
     for (size_t i = 0; i < units.size(); ++i) {
         units[i].unit_icon = false;
-        units[i].squadron_member = false;
         units[i].icon_anchored = false;
         const auto it = std::lower_bound(sorted.begin(), sorted.end(), units[i].id,
                                          [](const UnitIconLink& l, uint32_t id) { return l.unit < id; });
-        if (it != sorted.end() && it->unit == units[i].id) {
-            members.push_back({it->squad, i});
-            units[i].squadron_member = true;
-        }
+        if (it != sorted.end() && it->unit == units[i].id) members.push_back({it->squad, i});
     }
     std::stable_sort(members.begin(), members.end(), [](const Member& a, const Member& b) { return a.squad < b.squad; });
     for (size_t first = 0; first < members.size();) {

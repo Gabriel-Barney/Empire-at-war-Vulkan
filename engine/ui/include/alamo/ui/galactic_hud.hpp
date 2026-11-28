@@ -200,7 +200,6 @@ struct GalacticBuildOption {
     // a Production command the sim would refuse. Host: also set enabled = (block == None).
     HudBuildOption::Block block = HudBuildOption::Block::None;
     uint32_t queued = 0;  // the local player's entries of this type in the planet's queues (Text_Offset2 line, > 0 shown)
-    bool hero = false;    // [port: Gabriel] #593 a hero type (HudTypeInfo::is_hero): the Modern view's Heroes tab
 };
 // HudObjective: tactical_hud.hpp.
 // One g_special_ability row (CommandBarComponents: TextButton beside the planet): the dragged fleet's ability kind at
@@ -373,12 +372,6 @@ struct GalacticHudFrame {
     // the image page holding the loop's current frame, only while a loop plays; -1 = nothing drawn.
     int32_t advisor_page = -1;
     bool advisor_alpha = true;
-    // [port: Gabriel] #593 Modern only (the Classic HUD reads none of them): the hero roster (the Classic hero bar's
-    // entries, HeroPanelFrame::heroes), the events for the alert strip (the host keeps them in a HudAlertLog: enemy fleets
-    // approaching, planets changing hands, production done), the number of planets the local player owns (< 0: not known).
-    std::span<const HeroEntry> heroes;
-    std::span<const HudAlert> alerts;
-    int32_t planets_owned = -1;
     // §5.1 build tab shown (the pads' colour follows each option's `space`); informational.
 };
 
@@ -456,8 +449,7 @@ struct GalacticDrag {
     bool whole_stack = false;
 };
 
-// [port: Gabriel] #613 the organiser rules both HUD styles use: the Classic organiser (GalacticHud) and the Modern one
-// (ModernGalacticHud) call these, so the same drop sends the same commands in either.
+// [port: Gabriel] #613 the organiser rules GalacticHud's organiser calls.
 //
 // The "Drop rules" rows above: onto a fleet pad (merge / launch), onto the land forces (land), onto a planet in the world
 // (move), onto empty space (detach), and onto a fleet slot ("Fleet-slot drops": an empty pane, a slot oval). An ability
@@ -530,7 +522,7 @@ struct GalacticPlanetScreen {
 void galactic_planet_screens(const GalacticHudFrame& f, std::vector<GalacticPlanetScreen>& out);
 // The nearest planet within max(1.2 r, 24 px) of pixel (px, py): its index in `planets`, -1 none.
 int32_t galactic_planet_at(std::span<const GalacticPlanetScreen> planets, float px, float py);
-// The galactic radar's mapping (GalacticHud::build_radar; the Modern map since #613): centre `at`, `size`; +X right, +Y up.
+// The galactic radar's mapping (GalacticHud::build_radar): centre `at`, `size`; +X right, +Y up.
 // #575 (legacy HUD_GAPS §10.1, the radar click 0x3d1260 [H]): retail maps the galactic radar to a fixed galaxy extent,
 // x in +-380 and y in +-460 about the origin (cursor offset from the radar's centre / its half size x 380 / x 460). The
 // port draws and clicks on that one mapping (maintainer decision 2026-11-25), whatever the planets' spread.
@@ -587,7 +579,7 @@ struct GalacticHudStats {
     uint32_t empty_slots = 0, slot_highlights = 0;     // fleet_empty ovals drawn / mouse-over frames on slots
 };
 
-// [port] #593 the galactic build and selection clicks both HUD styles send (component `component`, named `name`):
+// [port] #593 the galactic build and selection clicks (component `component`, named `name`):
 // an option is buyable when enabled, not production-disabled and not blocked (GalacticSim::can_enqueue); a left click on
 // one that is not -> HudAction::BuildRefused (the GUI negative feedback, value = the block reason, unit = the type);
 // a left click on a buyable one -> Production {type, planet}; a right click on it -> the Production cancel of that type
@@ -632,17 +624,6 @@ public:
     void build(const GalacticHudFrame& frame);
     const HudDrawList& draw_list() const { return dl_; }
     const GalacticHudStats& stats() const { return stats_; }
-    // [port: Gabriel] #593 the Modern galactic view over this HUD (ModernGalacticHud). On: build() leaves out what Modern
-    // replaces - the command bar (i_main_commandbar and every component it or a fallback places: the top bar texts, the
-    // controls, the build pads and queue), the fleet organiser (i_main_organize) and its land pads, the radar and the day
-    // pips - and keeps the map layer (labels, fleet buttons and slots, ability rows, drags), the objectives, the battle
-    // prompt, the screen text and the advisor movie. While the advanced planet map is open it is the Classic HUD whole
-    // (the planet map is a Classic side panel in both styles). Off (the default): exactly as before.
-    void set_modern_overlay(bool on) { modern_overlay_ = on; }
-    // [port: Gabriel] #613 drop targets another view draws over this HUD (the Modern organiser's rows): for a HUD component
-    // that is none of this HUD's, true and the target a drag released there takes (galactic_organiser_drop, as an
-    // organiser pad of this HUD would). Unset (the default): such a release does nothing, as before.
-    void set_drop_targets(std::function<bool(int32_t component, GalacticDropTarget& out)> f) { drop_targets_ = std::move(f); }
     // ui4 t12 (GALACTIC_DIALOGS §5.1.1): the build tab - false land (b_planet_tab, the start), true space (b_space_tab).
     // Clicks on b_space_tab / b_planet_tab / b_dial switch it (GUI_Dial_Switch_SFX on a change); planet selection keeps
     // it. set_build_tab is the same switch for the host (a loaded game, a story click).
@@ -762,9 +743,6 @@ private:
     int32_t balance_pip_ = -1, map_shell_ = -1;
     // the planet map (map_shell components) and its state of the last build.
     bool map_open_ = false, map_foreign_ = false, map_surface_full_ = false;
-    bool modern_overlay_ = false;  // set_modern_overlay
-    std::function<bool(int32_t, GalacticDropTarget&)> drop_targets_;  // set_drop_targets
-    bool overlay_ = false;         // this build leaves the command bar to the Modern view (modern_overlay_, map closed)
     uint32_t map_planet_ = 0;
     int32_t map_window_ = -1, radar_adv_ = -1, map_name_ = -1, map_allegiance_ = -1, map_day_ = -1, map_income_ = -1,
             map_weather_ = -1, map_bonus_ = -1, map_back_ = -1, unit_cap_ = -1, building_cap_ = -1;

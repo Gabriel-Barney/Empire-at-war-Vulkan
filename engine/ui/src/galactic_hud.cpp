@@ -660,7 +660,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
     // D12 (25.jpg, bone (175, 257)): the name's line is centred on the bone, inside the top strip. Drawn here because the generic
     // button text hangs a Max_Text_Width block below its anchor, half a line low: onto the Day bar. Bold 9, outlined and the
     // owner's colour are as in 25.jpg and the XML.
-    if (planet_text_ >= 0 && sel && fonts_ && !map_open_ && !overlay_) {
+    if (planet_text_ >= 0 && sel && fonts_ && !map_open_) {
         const auto u = static_cast<uint32_t>(planet_text_);
         const ComponentPlacement& p = layout_.placement(u);
         const CommandBarComponent& c = (*table_)[u];
@@ -722,7 +722,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         if (c.type != ComponentType::Button && c.type != ComponentType::TextButton && c.type != ComponentType::Icon) continue;
         const ComponentPlacement& p = layout_.placement(i);
         if (!p.placed) continue;
-        if ((map_open_ || overlay_) && !p.from_bone) continue;  // the command bar is hidden; no fallback-placed component shows
+        if (map_open_ && !p.from_bone) continue;  // the command bar is hidden; no fallback-placed component shows
         const ButtonRuntime* r = buttons_.find_state(i);
         if (r ? r->hidden : c.hidden) continue;
         const bool has_art = !c.blank_texture.empty() || !c.icon_texture.empty() || !c.icon_alternate_texture.empty() ||
@@ -740,7 +740,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
     // odd pads b_Create_01, 03 .. (lower row), any other GUI_Row the even pads b_Create_00, 02 .. (upper row), each from
     // the left in provider order; past a row's pads the options are dropped (no scrolling: b_scroll_left / _right stay
     // hidden). The shell has no build_padNN bones, so those components stay unused here.
-    if (map_open_ || overlay_) {  // ui4 t04 (GALACTIC_PLANET_MAP §1.2): no build pads or queue under the planet map (#593: nor under Modern)
+    if (map_open_) {  // ui4 t04 (GALACTIC_PLANET_MAP §1.2): no build pads or queue under the planet map
         for (const auto* v : {&create_, &queue_})
             for (const int32_t ci : *v) buttons_.state(static_cast<uint32_t>(ci)).hidden = true;
         return;
@@ -858,7 +858,7 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
         if (f.providers.land_forces) f.providers.land_forces(sel->planet, land);
     }
     // legacy docs/re/UI.md §7.2: pane k = frame q{k+1}; a fleet's pane comes from its orbit slot, not from the provider order
-    // (galactic_organiser_panes, #613 shared with the Modern organiser). The same rule as the map's build_planet_stacks (§1.3).
+    // (galactic_organiser_panes, #613). The same rule as the map's build_planet_stacks (§1.3).
     constexpr size_t kPanes = kOrganiserPanes;
     GalacticOrganiserPanes panes;
     galactic_organiser_panes(fleets, sel && sel->orbit_local, panes);
@@ -1363,8 +1363,6 @@ void GalacticHud::drag_update(const RoutedInput& routed, std::vector<commands::E
     drag_.whole_stack = ctrl_ && drag_.can_drag_stack;
     const PadSlot* over = pad_of(drag_.over_component);
     drag_.over_fleet = over && over->fleet_index >= 0 && !over->foreign && over->fleet != drag_.fleet;  // never merge into a foreign fleet
-    if (GalacticDropTarget t; !over && drag_.over_component >= 0 && drop_targets_ && drop_targets_(drag_.over_component, t))
-        drag_.over_fleet = t.kind == GalacticDropTarget::Kind::Fleet && !t.foreign && t.fleet != drag_.fleet;  // #613
     // #623 over_planet indexes the frame's planets (GalacticPlanetScreen::index), not planet_px_ (the planets on screen).
     const int32_t pi = drag_.over_component < 0 ? planet_at(cur.x, cur.y) : -1;
     drag_.over_planet = pi >= 0 ? static_cast<int32_t>(planet_px_[static_cast<size_t>(pi)].index) : -1;
@@ -1397,7 +1395,7 @@ bool GalacticHud::drop(std::vector<commands::EventData>* out, std::vector<HudAct
     if (drag_.fleet_index >= kMapOrbitIndex) return map_drop(out);  // a planet-map drag
     const PadSlot* over = pad_of(drag_.over_component);
     const bool from_fleet = drag_.fleet_index >= 0;
-    // #613 the rules the Modern organiser shares (galactic_organiser_drop). #763 0x3d0790 [H]: with Ctrl held and the
+    // #613 the organiser rules (galactic_organiser_drop). #763 0x3d0790 [H]: with Ctrl held and the
     // dragged pad Stackable, the whole stack moves (Ctrl as it is now, +0x21a9); otherwise the one unit.
     GalacticOrganiserDrag source{from_fleet, drag_.fleet, drag_.unit, drag_.planet, {}};
     if (ctrl_ && drag_.stackable && drag_.unit != 0) source.stack = drag_.stack;
@@ -1409,9 +1407,6 @@ bool GalacticHud::drop(std::vector<commands::EventData>* out, std::vector<HudAct
         return galactic_organiser_drop(source, Target{Target::Kind::Fleet, over->fleet, over->foreign}, selected_id_, out);
     }
     if (over) return galactic_organiser_drop(source, Target{Target::Kind::LandForces}, selected_id_, out);  // the land forces
-    // #613 another view's organiser row under the cursor (set_drop_targets: the Modern organiser).
-    if (Target t; drag_.over_component >= 0 && drop_targets_ && drop_targets_(drag_.over_component, t))
-        return galactic_organiser_drop(source, t, selected_id_, out);
     if (drag_.over_component >= 0 && drag_.over_component == planet_fleet_) {  // onto a fleet slot
         const StackHit* sh = stack_at(planet_fleet_, drag_.cursor_px.x, drag_.cursor_px.y);
         return sh && slot_drop(*sh, out);
@@ -1630,7 +1625,7 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
     radar_fit_ = {};
     hit(radar, static_cast<uint32_t>(std::max(0, rc.base_layer)), rc_at, size);  // the radar takes clicks
     if (f.planets.empty()) return;
-    const GalacticRadarFit fit = galactic_radar_fit(f.planets);  // #613 shared with the Modern map
+    const GalacticRadarFit fit = galactic_radar_fit(f.planets);  // #613
     radar_at_ = rc_at;
     radar_size_ = size;
     radar_fit_ = fit;
@@ -1867,9 +1862,7 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     if (pause_ >= 0) buttons_.state(static_cast<uint32_t>(pause_)).selected = f.paused;
     // GALACTIC_DIALOGS §4: the organiser shows with a selected planet in the planet close-up (host: organize_open) while
     // the advanced planet map is closed. §1: one of the two battle-prompt shells while the prompt is up.
-    // #593 the Modern view replaces the command bar and the organiser (set_modern_overlay), not the planet map.
-    overlay_ = modern_overlay_ && !f.advanced_map_open;
-    const bool organize = f.organize_open && !f.advanced_map_open && !overlay_;
+    const bool organize = f.organize_open && !f.advanced_map_open;
     const bool prompt2 = f.battle.active && !f.battle.single, prompt1 = f.battle.active && f.battle.single;
     shell_vis_.clear();
     auto shell = [&](int32_t ci, bool on) {
@@ -1882,7 +1875,7 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     shell(story_pending_shell_, prompt1);
     // ui4 t04 (GALACTIC_PLANET_MAP §1.2 / §1.3): the planet map replaces the command bar (and the organiser, above).
     map_open_ = f.advanced_map_open;
-    shell(commandbar_, !map_open_ && !overlay_);
+    shell(commandbar_, !map_open_);
     shell(map_shell_, map_open_);
     stats_.organize_shown = organize;
     // Prompt buttons not shown this frame take no clicks.
@@ -1895,11 +1888,9 @@ void GalacticHud::build(const GalacticHudFrame& f) {
         build_special_abilities(f);
     }
     build_bar(f);
-    if (!overlay_) {
-        build_radar(f);
-        build_day_pips(f);
-        build_fleets(f);
-    }
+    build_radar(f);
+    build_day_pips(f);
+    build_fleets(f);
     build_objectives(f);
     build_battle_prompt(f);
     build_screen_text(f);

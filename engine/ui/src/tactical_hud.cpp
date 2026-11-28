@@ -361,9 +361,6 @@ std::vector<HudAbilityButton> selection_ability_buttons(std::span<const Selected
                 buttons.push_back({a, {}});
                 it = buttons.end() - 1;
             } else {  // merged: ready when any group is; active when any is
-                const bool sooner = a.seconds_left >= 0.0f && (it->ability.seconds_left < 0.0f || a.seconds_left < it->ability.seconds_left);
-                if (a.recharge > it->ability.recharge || (a.recharge == it->ability.recharge && sooner))
-                    it->ability.seconds_left = a.seconds_left;
                 it->ability.recharge = std::max(it->ability.recharge, a.recharge);
                 it->ability.active = it->ability.active || a.active;
                 it->ability.enabled = it->ability.enabled || a.enabled;
@@ -470,43 +467,6 @@ HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string&
     return h;
 }
 
-FleetDisciplineStep fleet_discipline(bool fleet_groups_on, std::span<const HudFleetGroup> groups, std::span<const uint32_t> selection,
-                                     bool tight) {
-    bool any = false, all_locked = true;
-    if (fleet_groups_on)
-        for (const HudFleetGroup& g : groups)
-            if (std::any_of(g.members.begin(), g.members.end(),
-                            [&](uint32_t m) { return std::find(selection.begin(), selection.end(), m) != selection.end(); })) {
-                any = true;
-                all_locked = all_locked && g.locked;
-            }
-    FleetDisciplineStep s;
-    s.lock_available = fleet_groups_on && any;
-    s.selection_locked = s.lock_available && all_locked;
-    s.shown = s.selection_locked ? FleetDiscipline::Locked : tight ? FleetDiscipline::Tight : FleetDiscipline::Loose;
-    switch (s.shown) {
-        case FleetDiscipline::Loose:
-            s.next = FleetDiscipline::Tight;
-            s.cohesion = true;
-            break;
-        case FleetDiscipline::Tight:
-            if (s.lock_available) {
-                s.next = FleetDiscipline::Locked;
-                s.lock = true;
-            } else {
-                s.next = FleetDiscipline::Loose;
-                s.cohesion = false;
-            }
-            break;
-        case FleetDiscipline::Locked:
-            s.next = FleetDiscipline::Loose;
-            s.lock = false;
-            s.cohesion = false;
-            break;
-    }
-    return s;
-}
-
 commands::EventData fleet_lock_event(bool locked) {
     commands::FleetGroupCommand c;
     c.op = commands::FleetGroupOp::SetLock;
@@ -529,18 +489,6 @@ HudAction tactical_cancel_action(int32_t component, const std::string& name, con
     h.value = e.type_index;
     h.ids = {e.queue, e.index};
     return h;
-}
-
-std::u32string build_option_text(const HudBuildOption& o, const TextDatabase* text) {
-    switch (o.block) {
-        case HudBuildOption::Block::QueueFull: return text_or_port(text, "TEXT_PRODUCTION_QUEUE_FULL", U"Queue full");
-        case HudBuildOption::Block::PopCap: return text_or_port(text, "TEXT_PRODUCTION_POP_CAP_REACHED", U"Population cap");
-        case HudBuildOption::Block::Funds: return text_or_port(text, "TEXT_PRODUCTION_INSUFFICIENT_FUNDS", U"Not enough credits");
-        case HudBuildOption::Block::Prerequisite: return text_or_port(text, nullptr, U"Needs technology");
-        case HudBuildOption::Block::Limit: return text_or_port(text, nullptr, U"Limit reached");
-        case HudBuildOption::Block::None: break;
-    }
-    return o.cost >= 0 ? ascii32(std::to_string(o.cost)) : std::u32string();  // the number, as Classic's text2
 }
 
 HudAction tactical_buy_action(int32_t component, const std::string& name, uint32_t builder, const HudBuildOption& o, bool shift,
@@ -746,7 +694,6 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
 void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
                         const FlyTextList* flytext) {
     dl_.clear();
-    world_dl_.clear();
     blobs_.clear();
     hits_.clear();
     wing_ids_.clear();
@@ -763,8 +710,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     layout_.update(canvas_, *table_);
     WorldHudContext wc = frame.world;
     wc.canvas = &canvas_;
-    HudDrawList& wdl = world_split_ ? world_dl_ : dl_;  // #584: the world-space layer
-    world_.build(wc, units, types, *atlas_, *fonts_, wdl, &blobs_, flytext);
+    world_.build(wc, units, types, *atlas_, *fonts_, dl_, &blobs_, flytext);
     stats_.world = world_.stats();
     groups_ = frame.fleet_groups_on ? group_selection_fleets(units, frame.fleet_groups, panel_slot_count())
                                     : group_selection(units);
@@ -793,7 +739,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     for (uint32_t i = 0; i < table_->size(); ++i)
         if ((*table_)[i].tooltip_text.size() > 1) buttons_.state(i).tooltip_index = frame.world.land ? 1 : 0;
     if (!frame.world.interface_hidden) {
-        build_markers(frame, units, wdl);
+        build_markers(frame, units, dl_);
         build_skeleton(frame);
         build_radar(frame, units, types);
         build_panel(frame, types);
@@ -869,7 +815,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         build_wings(frame);
         build_pause_banner(frame);
         // legacy docs/re/UI.md §1.1 5h: the drag rectangle is queued with the main HUD pass (not while the interface is hidden).
-        if (frame.drag_select) stats_.drag_box = add_drag_box(wdl, canvas_, frame.drag_rect) > 0;
+        if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect) > 0;
         // #71 t06 (legacy docs/re/HUD_GAPS.md §2.1 [H]): no component tooltip while a HUD modal is up (HUD +0x26a0 > 0: the
         // pause shell - here the pause banner).
         tooltip_modal_ = frame.paused && frame.pause_banner;
@@ -888,7 +834,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         if (topmost_hit(hits_, canvas_, static_cast<int32_t>(px.x), static_cast<int32_t>(px.y)) == h.component) ++stats_.fleet_tabs;
     }
     stats_.hit_boxes = static_cast<uint32_t>(hits_.size());
-    stats_.quads = static_cast<uint32_t>(dl_.total() + world_dl_.total());
+    stats_.quads = static_cast<uint32_t>(dl_.total());
 }
 
 void TacticalHud::build_markers(const TacticalHudFrame& f, std::span<const HudUnit> units, HudDrawList& dl) {

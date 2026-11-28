@@ -438,12 +438,6 @@ private:
     void save_video_options() {
         if (live_input() && !save_video_profile(video_profile_path_, video_profile_)) std::printf("video options: %s not written\n", video_profile_path_.c_str());
     }
-    // [port: Gabriel] #584 the HUD style this run draws (active_hud_style: Classic unless a live run's profile says Modern)
-    // and the switch (the F9 hotkey, the Modern HUD's switch): flips the profile's style and stores it. Presentation only:
-    // the selection, a targeting mode in progress and the sim are untouched; the next frame builds the other style.
-    ui::HudStyle hud_style() const { return active_hud_style(video_profile_, live_input()); }
-    bool modern_hud() const { return hud_style() == ui::HudStyle::Modern; }
-    void toggle_hud_style();
     render::DrawStats draw_stats_;
     // the frame-time overlay and this frame's phase times (wall clock, presentation only).
     FrameOverlay overlay_;
@@ -465,12 +459,6 @@ private:
     ui::MouseCursor cursor_;
     bool cursor_ok_ = false;
     std::vector<ui::HudObjective> hud_objectives_;  // tactical objectives box (built per frame)
-    // [port: Gabriel] #589 the Modern alert strip's entries: advisor lines, radar events, production done, objectives added
-    // (fill_alerts); cleared at each battle start.
-    ui::HudAlertLog alerts_;
-    std::set<std::u32string> alert_objectives_seen_;  // objectives already announced this battle (by text: the list reorders)
-    uint32_t alert_radar_seen_ = 0;     // the newest radar event id already announced
-    void fill_alerts();
     ui::RadarSettings radar_settings_;
     ui::RadarImage radar_;
     ui::RadarEvents radar_events_;
@@ -540,15 +528,6 @@ private:
     uint32_t hover_ship_ = 0;
     std::vector<ui::HudHardPoint> hud_hardpoints_;
     std::vector<ui::HudBuildOption> build_opts_;  // tactical buy bar of the selected builder (TacticalHudFrame::build_options)
-    std::vector<ui::HudDropZone> drop_zones_;     // #592 TacticalHudFrame::drop_zones
-    // [port: Gabriel] #593 the Modern galactic view's event strip (enemy fleets approaching, planets changing hands,
-    // production done; announcer_feedback).
-    ui::HudAlertLog galactic_alerts_;
-    // The Modern galactic view takes this frame's HUD input and draws (Modern style, the command bar not story-hidden).
-    bool modern_galactic_shown() const { return modern_hud() && !story_present_.command_bar_hidden(); }
-    // #613 the galactic HUD drag in progress: the Modern organiser's while it drags, else the Classic HUD's (map fleets,
-    // the Classic organiser). The drag cursor, its sounds, the route preview and the story's drag state read it.
-    const ui::GalacticDrag& galactic_drag() const;
     std::vector<HardPointRef> hud_hp_refs_;
     ui::ReticleTable reticles_;
     ui::GuiImageResolver hud_images_;
@@ -669,11 +648,7 @@ private:
     void select_wing(size_t wing, bool add, bool centre_only);
     std::vector<ui::HudWing> wings_;
     std::vector<ui::HudFleetGroup> fleet_groups_;
-    std::vector<uint32_t> squadron_strength_;  // #600 squadron_strength's table (by craft type)
-    uint32_t squadron_strength(objects::TypeIndex craft);
     std::vector<ui::HudFleetGoal> fleet_goals_;  // [port: Gabriel] #179 move preview of the aimed move
-    std::vector<ui::HudHeroSlot> hero_slots_;    // #616 the hero bar's shown slots (TacticalHudFrame::hero_slots)
-    std::vector<uint32_t> idle_ids_;             // #608 the Idle shortcut's units (TacticalHudFrame::idle_units)
     int32_t wing_last_ = -1;           // wing selected last and when (double press -> camera)
     double wing_last_s_ = -1.0e30;
     bool interface_hidden_ = false;    // ToggleInterface key (byte 0x140b3069b)

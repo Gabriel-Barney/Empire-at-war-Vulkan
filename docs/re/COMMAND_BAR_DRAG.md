@@ -82,7 +82,6 @@ Base FoC: Yes on 142 of 145 rows. The No rows are the header pads `q1_0000`, `q2
 - [port] The port's organiser has no per-unit slots (its pads are type stacks), so the in-pane re-order has nothing to
   apply to. The detach, planet-move and fleet-slot rows keep the one unit: retail's per-unit detach goes through op 4,
   whose server side is not traced.
-- [port] The Modern organiser (`ModernGalacticHud`) has no CommandBarComponent pads, so it sends the one unit.
 - [port] Retail drags a group of icons (+0x2170, see "Snapping"); the port draws the lead icon only, a whole-stack drag
   included. Not ported.
 - `GalacticDrag::whole_stack` is +0x7dd. The drag icon draws the pad's text by the rule above, and a

@@ -177,17 +177,7 @@ bool App::render_frame() {
         build_galactic_hud(gf, planets);
         gf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;  // FIXPASS_GALACTIC §4.2: Movie_galactic
         gf.advisor_alpha = advisor_movie_.alpha();
-        // #593: in the Modern style the Classic HUD keeps its map layer and the Modern view replaces the command bar.
-        const bool modern = modern_galactic_shown();
-        ui_.galactic_hud.set_modern_overlay(modern);
         ui_.galactic_hud.build(gf);
-        if (modern) {
-            ui_.modern_galactic.sync_options(video_profile_.modern_hud);
-            ui_.modern_galactic.set_classic_drag(ui_.galactic_hud.drag());  // #613 a map fleet over the organiser rows
-            ui_.modern_galactic.build(gf);
-        } else {
-            ui_.modern_galactic.cancel_drag();  // #613 no organiser drag outlives the view
-        }
         // The shells the build wants shown (organiser, the two battle-prompt shells); re-applied to the layout on a change.
         bool shells_changed = false;
         for (const ui::GalacticShellVisibility& v : ui_.galactic_hud.shell_visibility())
@@ -198,7 +188,6 @@ bool App::render_frame() {
                 }
         if (shells_changed) ui_.galactic_shells.apply(ui_.galactic_hud.layout());
         hud_list = ui_.galactic_hud.draw_list();
-        if (modern) hud_list.append(ui_.modern_galactic.draw_list());
         canvas = &ui_.galactic_hud.canvas();
         if (ui_.galactic_shells_ok) {
             drawer = &ui_.galactic_drawer;
@@ -208,13 +197,8 @@ bool App::render_frame() {
     } else if (screen() == Screen::Battle && battle_view && !cinematic_hides_hud()) {  // no HUD during the cinematic
         build_tactical_hud();
         canvas = &ui_.tactical_hud.canvas();
-        if (modern_hud()) {  // #584: the Classic world-space layer, the Modern HUD over it; no Classic shells
-            hud_list = ui_.tactical_hud.world_draw_list();
-            hud_list.append(ui_.modern_hud.draw_list());
-        } else {
-            hud_list = ui_.tactical_hud.draw_list();
-        }
-        if (ui_.tactical_shells_ok && !modern_hud()) {
+        hud_list = ui_.tactical_hud.draw_list();
+        if (ui_.tactical_shells_ok) {
             drawer = &ui_.tactical_drawer;
             shells = &ui_.tactical_shells;
             layout = &ui_.tactical_hud.layout();
@@ -323,8 +307,8 @@ bool App::render_frame() {
     if (panel_shells_ok_) panel_drawer_.make_resident(gpu_.renderer);
     // Radar event models (tactical HUD only): uploaded the first time a ping names them, drawn at the Models2 step.
     std::span<const ui::HudModelDraw> radar_models;
-    if (ui_.radar_models_ok && battle_hud && !galactic) {  // #591: the drawn style's map
-        radar_models = modern_hud() ? std::span<const ui::HudModelDraw>(ui_.modern_hud.radar_models()) : ui_.tactical_hud.radar_models();
+    if (ui_.radar_models_ok && battle_hud && !galactic) {
+        radar_models = ui_.tactical_hud.radar_models();
         std::string merr;
         if (!radar_models.empty() && !ui_.radar_drawer.prepare(gpu_.renderer, radar_models, &merr))
             std::fprintf(stderr, "radar event models: %s\n", merr.c_str());
@@ -550,20 +534,17 @@ void App::frame() {
     if (screen() == Screen::Galactic)
         hooks.hud_hit = [this, panel_hit](int32_t x, int32_t y) {
             if (const int32_t c = panel_hit(x, y); c >= 0) return c;
-            if (modern_galactic_shown())  // #593 the Modern view over the Classic map layer
-                if (const int32_t c = ui_.modern_galactic.hit_test(x, y); c >= 0) return c;
             return ui_.galactic_hud.hit_test(x, y);
         };
     if (screen() == Screen::Galactic)  // right presses on the planet fleet / land-forces buttons reach the planet picking
         hooks.hud_takes = [this, panel_hit](int32_t c, ui::Button b) {
             if (panel_hit(input_.mouse_x(), input_.mouse_y()) >= 0) return true;  // an open panel's component
-            if (modern_galactic_shown() && ui_.modern_galactic.hit_test(input_.mouse_x(), input_.mouse_y()) >= 0) return true;  // #593
             return ui_.galactic_hud.takes_button(c, b);
         };
     else if (screen() == Screen::Battle)
         hooks.hud_hit = [this, panel_hit](int32_t x, int32_t y) {
             const int32_t c = panel_hit(x, y);
-            return c >= 0 ? c : modern_hud() ? ui_.modern_hud.hit_test(x, y) : ui_.tactical_hud.hit_test(x, y);
+            return c >= 0 ? c : ui_.tactical_hud.hit_test(x, y);
         };
     router_.route(raw, hooks, routed_);
     target_input_.update(raw);
