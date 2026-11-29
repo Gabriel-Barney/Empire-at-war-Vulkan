@@ -618,242 +618,152 @@ void App::toggle_pause() {
     }
 }
 
+// #803: the HUD actions through game::plan_hud_action - its commands are sent, then its host requests run here.
+game::HudActionContext App::hud_action_context() {
+    game::HudActionContext c;
+    c.battle = screen() == Screen::Battle;
+    c.galactic = screen() == Screen::Galactic;
+    c.space = bview_.space();
+    c.view_active = bview_.active();
+    c.controls_locked = story_controls_locked();
+    c.galactic_camera_locked = story_present_.scroll_locked() || story_present_.controls_locked();
+    c.session = session_ != nullptr;
+    c.pause_requested = session_ && session_->pause_requested();
+    c.panel_preview = panel_preview_ != 0;
+    c.local_player = local_player();
+    action_selection_ = orders_.selection();
+    c.selection = action_selection_;
+    action_objects_.clear();
+    if (bview_.active())
+        for (const render::SnapshotObject& o : bview_.frame().objects)
+            action_objects_.push_back({static_cast<uint32_t>(o.id), static_cast<uint32_t>(o.type), o.owner, o.position});
+    c.objects = action_objects_;
+    c.tactical = battle();
+    c.galaxy = galaxy();
+    return c;
+}
+
 void App::handle_hud_actions(const std::vector<ui::HudAction>& acts) {
     for (const ui::HudAction& a : acts) {
-        switch (a.kind) {
-            case ui::HudAction::Kind::GalacticSelect: {
-                // A planet fleet button selects its fleet; the land-forces button names the planet: select the planet
-                // (no fleet selection).
-                bool planet = false;
-                if (const galactic::GalacticSim* g = galaxy(); g && a.ids.size() == 1)
-                    for (const galactic::PlanetState& ps : g->planets())
-                        if (g->store().alive(ps.object) && static_cast<uint32_t>(g->store().id(ps.object)) == a.ids.front()) planet = true;
-                if (planet) {
-                    selected_planet_ = a.ids.front();
-                    orders_.set_selection({});
-                } else {
-                    orders_.set_selection(a.ids);
-                }
-                break;
-            }
-            case ui::HudAction::Kind::Rename: {  // [port: Gabriel] double click on an own organiser pad: the rename prompt
-                const galactic::GalacticSim* g = galaxy();
-                if (!g || a.unit == 0) break;
-                const objects::ObjectHandle h = g->store().find(static_cast<objects::ObjectId>(a.unit));
-                rename_.open(a.unit, a.value == 1, g->object_name(h));
-                break;
-            }
-            case ui::HudAction::Kind::BattleBegin: answer_battle_prompt(false); break;  // GALACTIC_DIALOGS §1.5
-            case ui::HudAction::Kind::BattleAutoResolve: answer_battle_prompt(true); break;
-            case ui::HudAction::Kind::ResumeGame:  // the Game Paused banner's Resume Game (pause_event(false))
-                if (session_ && session_->pause_requested()) toggle_pause();
-                break;
-            case ui::HudAction::Kind::RadarCameraJump:
-                // ui4 t07 (HUD_GAPS §10.1): the galactic radar jumps the galaxy camera (instant, no planet selection); ignored
-                // under the story's SCROLL_LOCK.
-                if (screen() == Screen::Galactic) {
-                    if (!story_present_.scroll_locked() && !story_present_.controls_locked()) gview_.camera().set_look_at({a.x, a.y, 0.0f});
-                } else {
-                    bview_.camera().set_look_at({a.x, a.y, 0.0f});
-                }
-                break;
-            case ui::HudAction::Kind::PlanetInfo: {  // GALACTIC_DIALOGS §9: the organiser's planet_info button -> IDD_PLANET_INFO
-                // Single instance: a click while it is open does nothing (the first planet is kept). No pause, no §6.3 gates.
-                if (screens_.planet_info_open()) break;
-                const galactic::GalacticSim* g = galaxy();
-                const PlanetIndex row = g ? planet_index(*g, a.unit) : kInvalidPlanet;
-                if (row == kInvalidPlanet) break;
-                ui::PlanetInfoData d = planet_info_data(*g, row);
-                d.planet = a.unit;
-                if (!screens_.show_planet_info(d)) ctl_.notes.push_back("planet info dialog missing");
-                break;
-            }
-            case ui::HudAction::Kind::BeginReinforcement:  // the drop point is the next left click in the world
-                if (!reinforce_available(static_cast<objects::ObjectId>(a.unit))) {  // cap / retreat / locked
-                    // mcx4 t13 (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_Tactical_Unit_Cap_Reached family", ReinforceEvent
-                    // Execute 0x403cb0): a drop refused for room plays the local faction's line. [port] the port refuses
-                    // at the pad click, before a drop point is picked.
-                    const sim::TacticalBattle* rb = battle();
-                    if (rb && !story_controls_locked() &&
-                        rb->reinforce_block(local_player(), static_cast<objects::ObjectId>(a.unit)) == commands::RejectReason::QueueFull)
-                        audio_.faction_sfx("SFXEvent_Tactical_Unit_Cap_Reached");  // ledger: consumes Faction.SFXEvent_Tactical_Unit_Cap_Reached
-                    else
-                        audio_.negative_feedback();
-                    break;
-                }
-                picks_.begin_reinforcement(a.unit);  // one pick at a time: ends the running one silently
-                // mcx4 t13 (MCX4_T13_RE_ANSWERS "Faction.Reinforcements_Selection_SFXEvent family", 0xdc200): a unit picked
-                // for the drop plays the local faction's line, 2D.
-                audio_.faction_sfx("Reinforcements_Pick_Landing_Zone_SFXEvent");  // ledger: consumes Faction.Reinforcements_Pick_Landing_Zone_SFXEvent
-                bombing_blob_.reset();
-                break;
-            case ui::HudAction::Kind::BeginAbilityTargeting:  // the target is the next world click (TargetingController)
-                if (screen() == Screen::Battle && picks_.begin_ability(a)) bombing_blob_.reset();
-                break;
-            case ui::HudAction::Kind::TacticalBuy:  // Build_NN: Production {type_index, location = builder}
-                if (screen() == Screen::Battle && a.unit != 0 && a.value >= 0)
-                    submit(commands::ev::production(static_cast<uint16_t>(a.value), a.unit));
-                break;
-            case ui::HudAction::Kind::TacticalCancel:  // tqueueNN: Production {type_index, location, cancel, queue, index}
-                if (screen() == Screen::Battle && a.value >= 0 && a.ids.size() >= 2)
-                    submit(commands::ev::production(static_cast<uint16_t>(a.value), a.unit, true,
-                                                    static_cast<uint8_t>(a.ids[0]), static_cast<uint8_t>(a.ids[1])));
-                break;
-            case ui::HudAction::Kind::BuildRefused: {  // a greyed galactic build pad: GUI negative feedback, no command
-                // ui4 t11 (P4_SIM_SYSTEMS §2.7.3): no announcer here - a refused build plays nothing of its own in retail, and
-                // its blockaded speech has no reader.
-                audio_.negative_feedback();
-                ++build_refusals_;
-                break;
-            }
-            case ui::HudAction::Kind::ReinforcementGroup:  // [port: Gabriel] #645 right click on a reinforcement pad
-                if (a.unit && screen() == Screen::Battle) cycle_reserve_group(static_cast<objects::ObjectId>(a.unit));
-                break;
-            case ui::HudAction::Kind::FleetGroupRename:  // [port: Gabriel] right click on a fleet group tab (#176)
-                if (a.value > 0 && screen() == Screen::Battle) rename_.open_fleet_group(static_cast<uint16_t>(a.value), a.name);
-                break;
-            case ui::HudAction::Kind::WingSelect:  // [port: Gabriel] squadron wing button: shift adds, ctrl centres only
-                if (a.value >= 0) select_wing(static_cast<size_t>(a.value), a.shift, a.ctrl);
-                break;
-            case ui::HudAction::Kind::HeroSelect:  // FIXPASS_GALACTIC §2.3 tactical single click: replace the selection
-                if (a.unit && screen() == Screen::Battle) submit(commands::ev::select({a.unit}));
-                break;
-            case ui::HudAction::Kind::HeroSelectGroup: {  // §2.3 tactical double click: the container, else every own object
-                if (screen() != Screen::Battle || !bview_.active() || a.unit == 0) break;  // of the hero's type; then centre
-                std::vector<uint32_t> ids = a.ids;
-                const render::SnapshotObject* hero = nullptr;
-                for (const render::SnapshotObject& o : bview_.frame().objects)
-                    if (static_cast<uint32_t>(o.id) == a.unit) hero = &o;
-                if (!hero) break;
-                if (ids.empty() || ids.front() == commands::kNoObject) {
-                    ids.clear();
-                    for (const render::SnapshotObject& o : bview_.frame().objects)
-                        if (o.type == hero->type && o.owner == local_player()) ids.push_back(static_cast<uint32_t>(o.id));
-                }
-                if (!ids.empty()) submit(commands::ev::select(ids));
-                bview_.camera().jump_to({hero->position.x, hero->position.y, hero->position.z});
-                break;
-            }
-            case ui::HudAction::Kind::HeroFocusPlanet:  // §2.2 galactic single click: centre on the hero's planet, select it
-            case ui::HudAction::Kind::HeroZoomPlanet: {  // §2.2 double click: zoom in (state 0 / 2) / out (1 / 3)
-                const galactic::GalacticSim* g = galaxy();
-                if (!g || screen() != Screen::Galactic || a.ids.empty() || story_controls_locked()) break;
-                const PlanetIndex pi = planet_index(*g, a.ids.front());
-                if (pi == kInvalidPlanet) break;
-                if (a.kind == ui::HudAction::Kind::HeroFocusPlanet) {
-                    const Vec3 c = g->planets()[pi].position;
-                    gview_.camera().set_look_at({c.x, c.y, 0.0f});
-                    selected_planet_ = a.ids.front();  // the hero's fleet is not selected, no panel opens
-                    break;
-                }
-                if (selected_planet_ == 0) break;
-                if (!gview_.camera().zoomed()) {
-                    for (const ui::PickSphere& s : gview_.pick_items())
-                        if (s.kind == ui::PickKind::Planet && s.id == selected_planet_) {
-                            gview_.camera().zoom_to_planet(s.center, s.radius);
-                            zoom_planet_ = s.id;  // L1/S4 wave 1: ZOOM_INTO_PLANET's planet
-                        }
-                } else if (planet_map_open_) {
-                    set_planet_map(false);  // GALACTIC_PLANET_MAP §1.3: zoom out at the close-up only closes the map
-                } else {
-                    gview_.camera().zoom_out();
-                }
-                break;
-            }
-            case ui::HudAction::Kind::PanelClose:
-                for (ui::HudPanel* p : panels())
-                    for (const std::string& n : p->shell_names())
-                        if (n == a.name && session_) {
-                            session_->close_special_dialog();
-                            panel_preview_ = 0;
-                        }
-                break;
-            case ui::HudAction::Kind::Button:
-                // OI host: game speed (legacy docs/re/UI.md §2.3 "play/pause and fast forward = game speed"): b_fast_forward[_t] toggles
-                // single-player fast mode (GameSession::set_fast_forward; wall-clock pacing only).
-                // The HUD's options button (b_option_t / b_option_g) opens the in-game menu, which pauses the sim.
-                if (a.name == "b_option_t" || a.name == "b_option_g") {
-                    if (session_ && !ui_.front.pause_menu_open()) {
-                        paused_ = true;
-                        ui_.front.show_pause_menu();
-                    }
-                    break;
-                }
-                if (tactical_button(a)) break;  // c_button00 / 02 / 04, b_reinforcement, beacon, movie mode, droid
-                // #430 (docs/re/TACTICAL_HOTKEYS.md): the attack-move / waypoint / guard order buttons (c_button01 / 03 / 05) flip their
-                // toggles (fc3 / fc4 / fc0).
-                if (screen() == Screen::Battle && (ascii_iequals(a.name, "c_button01") || ascii_iequals(a.name, "c_button03") || ascii_iequals(a.name, "c_button05"))) {
-                    orders_.toggle_move_toggle(ascii_iequals(a.name, "c_button01")   ? ui::MoveToggle::AttackMove
-                                            : ascii_iequals(a.name, "c_button03") ? ui::MoveToggle::Waypoint
-                                                                           : ui::MoveToggle::GuardMove);
-                    break;
-                }
-                // cu9g t03 (HUD_GAPS §9.4): the land b_special_weapon = the bombing-run button (0x346a80 -> 0x2e7950); a disabled
-                // button never reaches here (HudButtons swallows the click). Space: below.
-                if (screen() == Screen::Battle && !bview_.space() && ascii_iequals(a.name, "b_special_weapon") && a.button == ui::Button::Left) {
-                    bombing_toggle();
-                    break;
-                }
-                // #717 pb_switch (0x379; click handler 0x2e7bc0 through 0x347930): the land orbital-bombardment switch. A
-                // disabled switch swallows the click (HudButtons) unless Lua enabled it.
-                if (screen() == Screen::Battle && !bview_.space() && ascii_iequals(a.name, "pb_switch") && a.button == ui::Button::Left) {
-                    bombard_toggle();
-                    break;
-                }
-                // #718 deathstar_switch (0x107; click handler 0x2f4e90 through 0x3470f0): the space Death Star switch.
-                if (screen() == Screen::Battle && bview_.space() && ascii_iequals(a.name, "deathstar_switch") && a.button == ui::Button::Left) {
-                    tsw_press();
-                    break;
-                }
-                // ui1 t04 (HUD_GAPS §9.4: 0x346a80 in HUD mode 2 fires the space superweapon): aim the local special weapon.
-                if (screen() == Screen::Battle && bview_.space() && ascii_iequals(a.name, "b_special_weapon") && a.button == ui::Button::Left) {
-                    space_weapon_toggle();
-                    break;
-                }
-                if (a.name == "advanced_planetary") {  // GALACTIC_DIALOGS §4: "Base Layout" enters / leaves the planet map
-                    set_planet_map(!planet_map_open_);   // GALACTIC_PLANET_MAP §1.1 open rules
-                    break;
-                }
-                // ui4 t04 (GALACTIC_PLANET_MAP §1.3): back_button closes the map; b_zoom_adv_map at the close-up zooms out,
-                // which with the map open only closes it.
-                if (a.name == "back_button" || a.name == "b_zoom_adv_map") {
-                    if (planet_map_open_) set_planet_map(false);
-                    else if (a.name == "b_zoom_adv_map" && gview_.camera().zoomed()) gview_.camera().zoom_out();
-                    break;
-                }
-                if (a.name == "b_story_arc_g") {  // GALACTIC_DIALOGS §2.1: the holocron button opens the story summary
-                    open_story_summary();
-                    break;
-                }
-                if (a.name == "b_fast_forward" || a.name == "b_fast_forward_t") {
-                    if (session_) {
-                        session_->set_fast_forward(!session_->fast_forward());
-                        ++fast_toggles_;
-                    }
-                    break;
-                }
-                // #455: a fleet dropped on its own planet's g_special_ability row (GalacticHud: unit = fleet, ids = {planet})
-                // -> SpecialAbility kind 1 there; the sim's SpecialDialog then opens the panel.
-                if (a.name == "g_special_ability" && a.ids.size() == 1) activate_special_fleet(a.unit, a.ids[0]);
-                break;
-            // P4 host: the panels' answers (SpecialAbility kinds 2 / 4 / 5 / 6 / 7 through the command stream); the preview
-            // panel of the smoke sends nothing. (#71 t01: the slice pick is IDD_SLICE_DIALOG, ScreenAction::Slice.)
-            case ui::HudAction::Kind::BlackMarketBuy:
-                if (session_ && !panel_preview_) session_->buy_black_market(a.unit);
-                break;
-            case ui::HudAction::Kind::SabotageTarget:
-                if (session_ && !panel_preview_) session_->sabotage_structure(a.unit);
-                break;
-            case ui::HudAction::Kind::HackConfirm:
-                if (session_ && !panel_preview_) session_->hack_super_weapon();
-                break;
-            case ui::HudAction::Kind::CorruptionChoice:
-                if (session_ && !panel_preview_ && a.value >= 0 && a.value < 8) session_->corrupt_planet(static_cast<int8_t>(a.value));
-                break;
-            default: break;  // targeting modes, reinforcement drops
-        }
+        const game::HudActionPlan plan = game::plan_hud_action(a, hud_action_context());
+        for (const game::PlannedCommand& pc : plan.commands) submit(pc.event, pc.voice);
+        for (const game::HostRequest& r : plan.requests) std::visit([this](const auto& q) { host_request(q); }, r);
     }
 }
+
+void App::host_request(const game::host_req::SetSelection& r) { orders_.set_selection(r.ids); }
+void App::host_request(const game::host_req::SelectPlanet& r) { selected_planet_ = r.planet; }
+void App::host_request(const game::host_req::OpenRename& r) {
+    const galactic::GalacticSim* g = galaxy();
+    if (!g) return;
+    rename_.open(r.object, r.fleet, g->object_name(g->store().find(static_cast<objects::ObjectId>(r.object))));
+}
+void App::host_request(const game::host_req::AnswerBattle& r) { answer_battle_prompt(r.auto_resolve); }
+void App::host_request(const game::host_req::TogglePause&) { toggle_pause(); }
+void App::host_request(const game::host_req::CameraLook& r) {
+    if (r.galactic) gview_.camera().set_look_at({r.x, r.y, 0.0f});
+    else bview_.camera().set_look_at({r.x, r.y, 0.0f});
+}
+void App::host_request(const game::host_req::CameraJump& r) { bview_.camera().jump_to({r.at.x, r.at.y, r.at.z}); }
+void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_DIALOGS §9: the organiser's planet_info -> IDD_PLANET_INFO
+    // Single instance: a click while it is open does nothing (the first planet is kept). No pause, no §6.3 gates.
+    if (screens_.planet_info_open()) return;
+    const galactic::GalacticSim* g = galaxy();
+    const PlanetIndex row = g ? planet_index(*g, r.planet) : kInvalidPlanet;
+    if (row == kInvalidPlanet) return;
+    ui::PlanetInfoData d = planet_info_data(*g, row);
+    d.planet = r.planet;
+    if (!screens_.show_planet_info(d)) ctl_.notes.push_back("planet info dialog missing");
+}
+void App::host_request(const game::host_req::BeginReinforcement& r) {  // the drop point is the next left click in the world
+    if (!reinforce_available(static_cast<objects::ObjectId>(r.reserve))) {  // cap / retreat / locked
+        // mcx4 t13 (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_Tactical_Unit_Cap_Reached family", ReinforceEvent Execute
+        // 0x403cb0): a drop refused for room plays the local faction's line. [port] the port refuses at the pad click,
+        // before a drop point is picked.
+        const sim::TacticalBattle* rb = battle();
+        if (rb && !story_controls_locked() &&
+            rb->reinforce_block(local_player(), static_cast<objects::ObjectId>(r.reserve)) == commands::RejectReason::QueueFull)
+            audio_.faction_sfx("SFXEvent_Tactical_Unit_Cap_Reached");  // ledger: consumes Faction.SFXEvent_Tactical_Unit_Cap_Reached
+        else
+            audio_.negative_feedback();
+        return;
+    }
+    picks_.begin_reinforcement(r.reserve);  // one pick at a time: ends the running one silently
+    // mcx4 t13 (MCX4_T13_RE_ANSWERS "Faction.Reinforcements_Selection_SFXEvent family", 0xdc200): a unit picked for the
+    // drop plays the local faction's line, 2D.
+    audio_.faction_sfx("Reinforcements_Pick_Landing_Zone_SFXEvent");  // ledger: consumes Faction.Reinforcements_Pick_Landing_Zone_SFXEvent
+    bombing_blob_.reset();
+}
+void App::host_request(const game::host_req::BeginTargeting& r) {  // the target is the next world click (TargetingController)
+    if (picks_.begin_ability(ui::HudAction(r.targeting))) bombing_blob_.reset();
+}
+void App::host_request(const game::host_req::BuildRefused&) {  // a greyed galactic build pad: GUI negative feedback, no command
+    audio_.negative_feedback();
+    ++build_refusals_;
+}
+void App::host_request(const game::host_req::OpenFleetGroupRename& r) { rename_.open_fleet_group(r.group, r.name); }
+void App::host_request(const game::host_req::SelectWing& r) { select_wing(r.wing, r.add, r.centre_only); }
+void App::host_request(const game::host_req::ZoomPlanet&) {
+    if (selected_planet_ == 0) return;
+    if (!gview_.camera().zoomed()) {
+        for (const ui::PickSphere& s : gview_.pick_items())
+            if (s.kind == ui::PickKind::Planet && s.id == selected_planet_) {
+                gview_.camera().zoom_to_planet(s.center, s.radius);
+                zoom_planet_ = s.id;  // L1/S4 wave 1: ZOOM_INTO_PLANET's planet
+            }
+    } else if (planet_map_open_) {
+        set_planet_map(false);  // GALACTIC_PLANET_MAP §1.3: zoom out at the close-up only closes the map
+    } else {
+        gview_.camera().zoom_out();
+    }
+}
+void App::host_request(const game::host_req::ClosePanel& r) {
+    for (ui::HudPanel* p : panels())
+        for (const std::string& n : p->shell_names())
+            if (n == r.shell && session_) {
+                session_->close_special_dialog();
+                panel_preview_ = 0;
+            }
+}
+void App::host_request(const game::host_req::OpenPauseMenu&) {  // the HUD's options button: the in-game menu pauses the sim
+    if (session_ && !ui_.front.pause_menu_open()) {
+        paused_ = true;
+        ui_.front.show_pause_menu();
+    }
+}
+void App::host_request(const game::host_req::MoveToggle& r) { orders_.toggle_move_toggle(r.toggle, r.exclusive); }
+void App::host_request(const game::host_req::ToggleReinforcementList&) { toggle_reinforcement_list(); }
+void App::host_request(const game::host_req::MovieModeButton&) { camera_button(); }
+void App::host_request(const game::host_req::BeaconButton&) {
+    if (picks_.is(game::WorldPick::Beacon)) {
+        picks_.end(game::WorldPick::Beacon);
+    } else if (now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_) && !story_controls_locked()) {
+        cancel_picks();  // as Esc (a bombing run / bombardment plays its cancel), then any other pick ends silently
+        picks_.begin(game::WorldPick::Beacon);
+    }  // #430 (0x2e7e40 [H]): silent during the cooldown
+}
+void App::host_request(const game::host_req::OpenDroidLog&) { open_holocron(ui::InfoPage::DroidLog); }
+void App::host_request(const game::host_req::BombingToggle&) { bombing_toggle(); }
+void App::host_request(const game::host_req::BombardToggle&) { bombard_toggle(); }
+void App::host_request(const game::host_req::TswPress&) { tsw_press(); }
+void App::host_request(const game::host_req::SpaceWeaponToggle&) { space_weapon_toggle(); }
+void App::host_request(const game::host_req::TogglePlanetMap&) { set_planet_map(!planet_map_open_); }  // GALACTIC_PLANET_MAP §1.1
+void App::host_request(const game::host_req::BackOrZoomOut& r) {
+    if (planet_map_open_) set_planet_map(false);
+    else if (r.zoom && gview_.camera().zoomed()) gview_.camera().zoom_out();
+}
+void App::host_request(const game::host_req::OpenStorySummary&) { open_story_summary(); }
+void App::host_request(const game::host_req::ToggleFastForward&) {
+    session_->set_fast_forward(!session_->fast_forward());
+    ++fast_toggles_;
+}
+void App::host_request(const game::host_req::ActivateSpecialFleet& r) { activate_special_fleet(r.fleet, r.planet); }
+// P4 host: the panels' answers (SpecialAbility kinds 2 / 4 / 5 / 6 / 7 through the command stream); the preview panel of
+// the smoke sends nothing. (#71 t01: the slice pick is IDD_SLICE_DIALOG, ScreenAction::Slice.)
+void App::host_request(const game::host_req::BuyBlackMarket& r) { session_->buy_black_market(r.item); }
+void App::host_request(const game::host_req::Sabotage& r) { session_->sabotage_structure(r.target); }
+void App::host_request(const game::host_req::Hack&) { session_->hack_super_weapon(); }
+void App::host_request(const game::host_req::Corrupt& r) { session_->corrupt_planet(r.type); }
 
 void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSphere>& fleets) {
     // 0x3da30 [H]: while a fleet is dragged, the planet under the cursor (the world pick, else the HUD's hovered planet)
@@ -1468,8 +1378,8 @@ void App::battle_input() {
                 if (const std::vector<uint32_t> u = cmds[i].ids("units"); !u.empty())
                     audio_.ability_button_line(data_.types, type_of(u.front()), static_cast<uint8_t>(cmds[i].u("ability")), cmds[i].u("on") != 0);
         for (size_t i = acts_before; i < acts.size(); ++i)
-            if (acts[i].kind == ui::HudAction::Kind::BeginAbilityTargeting && !acts[i].ids.empty())
-                audio_.ability_button_line(data_.types, type_of(acts[i].ids.front()), acts[i].ability_type, true);
+            if (const auto* t = acts[i].as<ui::hud_act::BeginAbilityTargeting>(); t && !t->users.empty())
+                audio_.ability_button_line(data_.types, type_of(t->users.front()), t->ability_type, true);
     }
     // L1/S4 wave 1 (tactical): STORY_CLICK_GUI to the tactical plot set - the galactic rule (left click on a component that
     // is not disabled, name = its CommandBarComponents name: b_reinforcement, b_special_weapon, ...) on the tactical HUD.
@@ -1807,25 +1717,6 @@ void App::galactic_home() {
     const Vec3 c = g->planets()[pi].position;
     gview_.camera().set_look_at({c.x, c.y, 0.0f});
     selected_planet_ = home_planet_;  // 0x3de570(hud, planet, 0)
-}
-
-// #645 (fleet groups on): the reinforcement pad's right-click cycle (its label: game::reserve_group_label).
-void App::cycle_reserve_group(objects::ObjectId reserve) {
-    const sim::TacticalBattle* b = battle();
-    if (!b || !b->fleet_groups_enabled() || local_player() < 0) return;
-    std::vector<uint16_t> order{commands::kAssignDefault};
-    for (const sim::FleetGroup& g : b->fleet_groups().groups())
-        if (g.owner == static_cast<uint8_t>(local_player())) order.push_back(g.id);
-    order.push_back(commands::kAssignNoGroup);
-    const uint16_t now = b->fleet_groups().reserve_assignment(static_cast<uint32_t>(reserve));
-    size_t at = 0;
-    for (size_t i = 0; i < order.size(); ++i)
-        if (order[i] == now) at = i;
-    commands::FleetGroupCommand c;
-    c.op = commands::FleetGroupOp::AssignReserve;
-    c.group = order[(at + 1) % order.size()];
-    c.reserve = static_cast<uint32_t>(reserve);
-    submit(commands::fleet_group_event(c), false);
 }
 
 }  // namespace alamo_game_app

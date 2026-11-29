@@ -25,6 +25,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <memory>
 #include <span>
 #include <string>
@@ -39,6 +40,8 @@
 #include "alamo/game/game_controls.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
+#include "alamo/game/hud_actions.hpp"
+#include "alamo/commands/fleet_group.hpp"
 #include "alamo/ui/gui_menus.hpp"  // kAutoResolve*
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
@@ -2578,6 +2581,236 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
     std::printf("tactical hud feed: %zu own ships, %u held, path lines %zu\n", mine.size(), 1u, lines);
 }
 
+// #803 game::plan_hud_action, one case per action kind: the commands it sends (with App::submit's voice flag) and the
+// host requests it asks for, under the screen / lock / preview gates. Then the galaxy reads on a running session and
+// the #645 reinforcement-pad group cycle in a fleet-groups battle.
+template <class R>
+std::optional<R> only_request(const game::HudActionPlan& p) {  // a copy: the plans below are temporaries
+    if (p.commands.empty() && p.requests.size() == 1)
+        if (const R* r = std::get_if<R>(&p.requests[0])) return *r;
+    return std::nullopt;
+}
+bool plans_nothing(const game::HudActionPlan& p) { return p.commands.empty() && p.requests.empty(); }
+bool only_command(const game::HudActionPlan& p, const commands::EventData& e, bool voice = true) {
+    return p.requests.empty() && p.commands.size() == 1 && p.commands[0].event == e && p.commands[0].voice == voice;
+}
+
+void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
+    using namespace ui::hud_act;
+    namespace hr = game::host_req;
+    using CB = ui::CommandButton;
+    using ui::HudAction;
+    game::HudActionContext c;  // the battle screen of a running session, two units selected
+    const uint32_t sel[] = {11, 12};
+    c.battle = true;
+    c.session = true;
+    c.local_player = 0;
+    c.selection = sel;
+    const auto plan = [&](HudAction a) { return game::plan_hud_action(a, c); };
+    const auto button = [&](CB id, ui::Button b = ui::Button::Left) { return plan(HudAction(ButtonPress{id, b})); };
+    // The component names, resolved once by the HUD: tactical c_ / b_ names and the switches in any case, the rest exact.
+    CHECK(ui::command_button_of("c_button04") == CB::Stop && ui::command_button_of("C_BUTTON00") == CB::AttackToggle);
+    CHECK(ui::command_button_of("PB_Switch") == CB::Bombard && ui::command_button_of("b_beacon_t") == CB::Beacon);
+    CHECK(ui::command_button_of("b_option_t") == CB::OptionsMenu && ui::command_button_of("B_OPTION_T") == CB::Other);
+    CHECK(ui::command_button_of("b_story_arc_g") == CB::StoryArc && ui::command_button_of("radar") == CB::Other);
+    {  // ButtonPress
+        CHECK(only_request<hr::OpenPauseMenu>(button(CB::OptionsMenu)));
+        auto t = only_request<hr::MoveToggle>(button(CB::AttackToggle));
+        CHECK(t && t->toggle == ui::MoveToggle::Attack && t->exclusive);
+        t = only_request<hr::MoveToggle>(button(CB::MoveToggle));
+        CHECK(t && t->toggle == ui::MoveToggle::Move && t->exclusive);
+        t = only_request<hr::MoveToggle>(button(CB::AttackMoveToggle));
+        CHECK(t && t->toggle == ui::MoveToggle::AttackMove && !t->exclusive);
+        t = only_request<hr::MoveToggle>(button(CB::WaypointToggle));
+        CHECK(t && t->toggle == ui::MoveToggle::Waypoint && !t->exclusive);
+        t = only_request<hr::MoveToggle>(button(CB::GuardToggle));
+        CHECK(t && t->toggle == ui::MoveToggle::GuardMove && !t->exclusive);
+        CHECK(only_command(button(CB::Stop), commands::ev::stop()));
+        CHECK(only_request<hr::ToggleReinforcementList>(button(CB::Reinforcement)));
+        CHECK(only_request<hr::MovieModeButton>(button(CB::MovieMode)) && only_request<hr::BeaconButton>(button(CB::Beacon)));
+        CHECK(only_request<hr::OpenDroidLog>(button(CB::DroidHelp)));
+        CHECK(only_request<hr::BombingToggle>(button(CB::SpecialWeapon)) && plans_nothing(button(CB::SpecialWeapon, ui::Button::Right)));
+        CHECK(only_request<hr::BombardToggle>(button(CB::Bombard)) && plans_nothing(button(CB::DeathStar)));
+        c.space = true;
+        CHECK(only_request<hr::SpaceWeaponToggle>(button(CB::SpecialWeapon)) && only_request<hr::TswPress>(button(CB::DeathStar)));
+        CHECK(plans_nothing(button(CB::Bombard)));
+        c.space = false;
+        CHECK(only_request<hr::TogglePlanetMap>(button(CB::AdvancedPlanetary)) && only_request<hr::OpenStorySummary>(button(CB::StoryArc)));
+        auto back = only_request<hr::BackOrZoomOut>(button(CB::BackButton));
+        auto zoom = only_request<hr::BackOrZoomOut>(button(CB::ZoomAdvMap));
+        CHECK(back && !back->zoom && zoom && zoom->zoom);
+        CHECK(only_request<hr::ToggleFastForward>(button(CB::FastForward)) && plans_nothing(button(CB::Other)));
+        c.selection = {};
+        CHECK(plans_nothing(button(CB::Stop)));  // as the Stop key: nothing to stop
+        c.selection = sel;
+        c.battle = false;  // off the battle screen the battle's buttons do nothing; the menu still opens
+        for (const CB id : {CB::AttackToggle, CB::MoveToggle, CB::Stop, CB::Reinforcement, CB::Beacon, CB::SpecialWeapon, CB::Bombard})
+            CHECK(plans_nothing(button(id)));
+        CHECK(only_request<hr::OpenPauseMenu>(button(CB::OptionsMenu)));
+        c.battle = true;
+        c.session = false;
+        CHECK(plans_nothing(button(CB::FastForward)));
+        c.session = true;
+    }
+    {  // the ability pick, the reinforcement drop, the radar
+        auto t = only_request<hr::BeginTargeting>(plan(HudAction(BeginAbilityTargeting{.ability_type = 30, .users = {11}, .queued = true})));
+        CHECK(t && t->targeting.ability_type == 30 && t->targeting.users == std::vector<uint32_t>{11} && t->targeting.queued);
+        auto r = only_request<hr::BeginReinforcement>(plan(HudAction(BeginReinforcement{555})));
+        CHECK(r && r->reserve == 555);
+        auto j = only_request<hr::CameraLook>(plan(HudAction(RadarCameraJump{250.0f, -500.0f})));
+        CHECK(j && !j->galactic && j->x == 250.0f && j->y == -500.0f);
+        CHECK(plans_nothing(plan(HudAction(RadarPing{"Default_Click", 1.0f, 2.0f}))));
+        c.battle = false;
+        c.galactic = true;
+        CHECK(plans_nothing(plan(HudAction(BeginAbilityTargeting{.ability_type = 30, .users = {11}}))));
+        j = only_request<hr::CameraLook>(plan(HudAction(RadarCameraJump{10.0f, 20.0f})));
+        CHECK(j && j->galactic && j->x == 10.0f);
+        c.galactic_camera_locked = true;  // SCROLL_LOCK
+        CHECK(plans_nothing(plan(HudAction(RadarCameraJump{10.0f, 20.0f}))));
+        c.galactic_camera_locked = false;
+        c.galactic = false;
+        c.battle = true;
+    }
+    {  // the galactic pads and panels without a galaxy: a fleet selection, the planet info, the battle prompt
+        auto s = only_request<hr::SetSelection>(plan(HudAction(GalacticSelect{{902}})));
+        CHECK(s && s->ids == std::vector<uint32_t>{902});
+        auto p = only_request<hr::OpenPlanetInfo>(plan(HudAction(PlanetInfo{101})));
+        CHECK(p && p->planet == 101);
+        auto b = only_request<hr::AnswerBattle>(plan(HudAction(BattleBegin{})));
+        auto a = only_request<hr::AnswerBattle>(plan(HudAction(BattleAutoResolve{})));
+        CHECK(b && !b->auto_resolve && a && a->auto_resolve);
+        CHECK(only_request<hr::BuildRefused>(plan(HudAction(BuildRefused{1, 60}))));
+        CHECK(plans_nothing(plan(HudAction(Rename{9002, false}))));  // the organiser is the galaxy's
+        CHECK(plans_nothing(plan(HudAction(HeroFocusPlanet{4002, 7002}))) && plans_nothing(plan(HudAction(HeroZoomPlanet{4002, 7002}))));
+        auto d = only_request<hr::ActivateSpecialFleet>(plan(HudAction(FleetAbilityDrop{960, 100})));
+        CHECK(d && d->fleet == 960 && d->planet == 100);
+        auto cl = only_request<hr::ClosePanel>(plan(HudAction(PanelClose{"market_frame"})));
+        CHECK(cl && cl->shell == "market_frame");
+    }
+    {  // the P4 panels: only in a session, never from the smoke's preview panel
+        auto m = only_request<hr::BuyBlackMarket>(plan(HudAction(BlackMarketBuy{301, 0, 555})));
+        auto sb = only_request<hr::Sabotage>(plan(HudAction(SabotageTarget{8002, 556})));
+        auto co = only_request<hr::Corrupt>(plan(HudAction(CorruptionChoice{557, 1})));
+        CHECK(m && m->item == 301 && sb && sb->target == 8002 && co && co->type == 1);
+        CHECK(only_request<hr::Hack>(plan(HudAction(HackConfirm{9001, 600}))));
+        CHECK(plans_nothing(plan(HudAction(CorruptionChoice{557, 8}))) && plans_nothing(plan(HudAction(CorruptionChoice{557, -1}))));
+        c.panel_preview = true;
+        CHECK(plans_nothing(plan(HudAction(BlackMarketBuy{301, 0, 555}))) && plans_nothing(plan(HudAction(SabotageTarget{8002, 556}))) &&
+              plans_nothing(plan(HudAction(CorruptionChoice{557, 1}))) && plans_nothing(plan(HudAction(HackConfirm{9001, 600}))));
+        c.panel_preview = false;
+        c.session = false;
+        CHECK(plans_nothing(plan(HudAction(BlackMarketBuy{301, 0, 555}))) && plans_nothing(plan(HudAction(HackConfirm{9001, 600}))));
+        c.session = true;
+        CHECK(plans_nothing(plan(HudAction(ResumeGame{}))));  // not paused
+        c.pause_requested = true;
+        CHECK(only_request<hr::TogglePause>(plan(HudAction(ResumeGame{}))));
+        c.pause_requested = false;
+    }
+    {  // the tactical sidebar: heroes, buy / cancel, wings, fleet group tabs
+        CHECK(only_command(plan(HudAction(HeroSelect{4002})), commands::ev::select({4002})) && plans_nothing(plan(HudAction(HeroSelect{0}))));
+        const std::vector<game::HudObject> objs = {{20, 5, 0, {1.0f, 2.0f, 3.0f}}, {21, 5, 0, {}}, {22, 5, 1, {}}, {23, 6, 0, {}}};
+        c.objects = objs;
+        c.view_active = true;
+        game::HudActionPlan g = plan(HudAction(HeroSelectGroup{20, 0}));  // by type: the own objects of the hero's type
+        const hr::CameraJump* at = g.requests.size() == 1 ? std::get_if<hr::CameraJump>(&g.requests[0]) : nullptr;
+        CHECK(g.commands.size() == 1 && g.commands[0].event == commands::ev::select({20, 21}) && at && at->at.x == 1.0f && at->at.z == 3.0f);
+        g = plan(HudAction(HeroSelectGroup{20, 77}));  // its container
+        CHECK(g.commands.size() == 1 && g.commands[0].event == commands::ev::select({77}) && g.requests.size() == 1);
+        CHECK(plans_nothing(plan(HudAction(HeroSelectGroup{99, 0}))));  // not drawn
+        c.view_active = false;
+        CHECK(plans_nothing(plan(HudAction(HeroSelectGroup{20, 0}))));
+        c.objects = {};
+        CHECK(only_command(plan(HudAction(TacticalBuy{777, 41})), commands::ev::production(41, 777)));
+        CHECK(plans_nothing(plan(HudAction(TacticalBuy{0, 41}))));
+        CHECK(only_command(plan(HudAction(TacticalCancel{900, 33, 0, 1})), commands::ev::production(33, 900, true, 0, 1)));
+        auto w = only_request<hr::SelectWing>(plan(HudAction(WingSelect{1, {}, true, false})));
+        CHECK(w && w->wing == 1 && w->add && !w->centre_only && plans_nothing(plan(HudAction(WingSelect{-1}))));
+        auto f = only_request<hr::OpenFleetGroupRename>(plan(HudAction(FleetGroupRename{7, "Vanguard"})));
+        CHECK(f && f->group == 7 && f->name == "Vanguard" && plans_nothing(plan(HudAction(FleetGroupRename{0, "x"}))));
+        CHECK(plans_nothing(plan(HudAction(ReinforcementGroup{555}))));  // no battle to read
+        c.battle = false;
+        CHECK(plans_nothing(plan(HudAction(TacticalBuy{777, 41}))) && plans_nothing(plan(HudAction(TacticalCancel{900, 33, 0, 1}))) &&
+              plans_nothing(plan(HudAction(HeroSelect{4002}))) && plans_nothing(plan(HudAction(FleetGroupRename{7, "Vanguard"}))));
+        c.battle = true;
+    }
+    // A running session: the galaxy's planets, then its battle with fleet groups on.
+    spec.fleet_groups = true;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    game::GameSession s(data, js, spec);
+    CHECK(s.start(nullptr, nullptr, nullptr));
+    if (!s.started() || !s.galaxy()) return;
+    home_base_setup(s);
+    {
+        const galactic::GalacticSim& g = *s.galaxy();
+        CHECK(!g.planets().empty());
+        if (g.planets().empty()) return;
+        const auto planet = static_cast<uint32_t>(g.store().id(g.planets()[0].object));
+        game::HudActionContext gc;
+        gc.galactic = true;
+        gc.session = true;
+        gc.local_player = s.local_player();
+        gc.galaxy = &g;
+        // the land-forces pad names its planet: select the planet and no fleet
+        game::HudActionPlan p = game::plan_hud_action(HudAction(GalacticSelect{{planet}}), gc);
+        const auto* sp = p.requests.size() == 2 ? std::get_if<hr::SelectPlanet>(&p.requests[0]) : nullptr;
+        const auto* ss = p.requests.size() == 2 ? std::get_if<hr::SetSelection>(&p.requests[1]) : nullptr;
+        CHECK(p.commands.empty() && sp && sp->planet == planet && ss && ss->ids.empty());
+        p = game::plan_hud_action(HudAction(HeroFocusPlanet{4002, planet}), gc);
+        const auto* look = p.requests.size() == 2 ? std::get_if<hr::CameraLook>(&p.requests[0]) : nullptr;
+        sp = p.requests.size() == 2 ? std::get_if<hr::SelectPlanet>(&p.requests[1]) : nullptr;
+        CHECK(look && look->galactic && look->x == g.planets()[0].position.x && look->y == g.planets()[0].position.y && sp && sp->planet == planet);
+        CHECK(only_request<hr::ZoomPlanet>(game::plan_hud_action(HudAction(HeroZoomPlanet{4002, planet}), gc)));
+        CHECK(plans_nothing(game::plan_hud_action(HudAction(HeroFocusPlanet{4002, 0xFFFFFF0u}), gc)));  // no such planet
+        auto rn = only_request<hr::OpenRename>(game::plan_hud_action(HudAction(Rename{900, true}), gc));
+        CHECK(rn && rn->object == 900 && rn->fleet);
+        gc.controls_locked = true;  // story LOCK_CONTROLS
+        CHECK(plans_nothing(game::plan_hud_action(HudAction(HeroFocusPlanet{4002, planet}), gc)));
+    }
+    uint64_t asked = 0;
+    for (uint64_t t = 0; t < 4000 && !s.in_battle(); ++t) {
+        if (s.battle_choice_pending()) {
+            if (asked == 0) asked = t;
+            if (t >= asked + 10) (void)s.choose_battle(galactic::BattleChoice::Fight);
+        }
+        s.tick();
+    }
+    CHECK(s.in_battle());
+    const sim::TacticalBattle* b = s.battle();
+    if (!b) return;
+    const int32_t me = s.local_player();
+    CHECK(b->fleet_groups_enabled() && !b->reserves(me).empty());
+    if (!b->fleet_groups_enabled() || b->reserves(me).empty()) return;
+    const auto reserve = static_cast<uint32_t>(b->reserves(me).front().galactic_id);
+    CHECK(!game::next_reserve_group_order(*b, -1, reserve));
+    // #645: each right click picks the next choice: each of the local player's groups in creation order, no group, then
+    // back to the galactic-fleet rule.
+    std::vector<uint16_t> want;
+    for (const sim::FleetGroup& g : b->fleet_groups().groups())
+        if (g.owner == static_cast<uint8_t>(me)) want.push_back(g.id);
+    want.push_back(commands::kAssignNoGroup);
+    want.push_back(commands::kAssignDefault);
+    game::HudActionContext bc;
+    bc.battle = true;
+    bc.session = true;
+    bc.local_player = me;
+    bc.tactical = b;
+    std::vector<uint16_t> got;
+    CHECK(b->fleet_groups().reserve_assignment(reserve) == commands::kAssignDefault);
+    for (size_t i = 0; i < want.size() + 1 && (got.empty() || got.back() != commands::kAssignDefault); ++i) {
+        const game::HudActionPlan p = game::plan_hud_action(HudAction(ReinforcementGroup{reserve}), bc);
+        CHECK(p.commands.size() == 1 && !p.commands[0].voice && p.requests.empty());  // a fleet group order has no response
+        if (p.commands.size() != 1) break;
+        CHECK(s.submit(p.commands[0].event).ok());
+        for (int k = 0; k < 2; ++k) s.tick();
+        b = s.battle();
+        if (!b) break;
+        bc.tactical = b;
+        got.push_back(b->fleet_groups().reserve_assignment(reserve));
+    }
+    CHECK(got == want);
+    std::printf("hud actions: reserve %u cycled through %zu group choice(s)\n", reserve, got.size());
+}
+
 // HUD_GAPS feeds (hud_feeds.hpp): day pips (§4), hard-point type names / placement (§1), galactic hero roster (§3.2)
 // on a running session galaxy.
 void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
@@ -3761,6 +3994,7 @@ int main() {
         controls_test();
         hud_feeds_test(data, spec);
         tactical_hud_feed_test(data, spec);  // #802
+        hud_actions_test(data, spec);        // #803
         hero_roster_real_test();
         skirmish_map_real_test();  // skm1 t01 / t02
         skirmish_four_slot_real_test();  // skm2 t01 / t02

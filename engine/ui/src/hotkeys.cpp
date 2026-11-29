@@ -462,12 +462,9 @@ void HotkeyDispatcher::update(const InputState& in, const HotkeyTable& table, st
         }
         if (s == hk::kFleetCreate || s == hk::kFleetUngroup || s == hk::kFleetLock) {  // [port] fleet groups
             if (!fleet_on_ || selection.empty()) continue;
-            commands::FleetGroupCommand c;
-            c.op = s == hk::kFleetCreate ? commands::FleetGroupOp::Create
-                 : s == hk::kFleetUngroup ? commands::FleetGroupOp::Dissolve
-                                          : commands::FleetGroupOp::SetLock;
-            c.locked = !fleet_locked_;
-            cmds.push_back(commands::fleet_group_event(c));
+            cmds.push_back(s == hk::kFleetCreate    ? commands::fleet_order::create()
+                           : s == hk::kFleetUngroup ? commands::fleet_order::dissolve()
+                                                    : commands::fleet_order::set_lock(!fleet_locked_));
             continue;
         }
         events.push_back(e);

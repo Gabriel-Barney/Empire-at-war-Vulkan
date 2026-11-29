@@ -15,6 +15,32 @@
 
 namespace alamo::ui {
 
+CommandButton command_button_of(std::string_view n) {
+    struct Entry {
+        std::string_view name;
+        CommandButton id;
+        bool any_case;  // the tactical c_ / b_ buttons and the switches; the galactic and menu names are exact
+    };
+    // [name-ok-begin: CommandBarComponents names of the retail command bar (HUD_GAPS §5 / §9, TACTICAL_HOTKEYS)]
+    static constexpr Entry kButtons[] = {
+        {"b_option_t", CommandButton::OptionsMenu, false},       {"b_option_g", CommandButton::OptionsMenu, false},
+        {"c_button00", CommandButton::AttackToggle, true},        {"c_button01", CommandButton::AttackMoveToggle, true},
+        {"c_button02", CommandButton::MoveToggle, true},          {"c_button03", CommandButton::WaypointToggle, true},
+        {"c_button04", CommandButton::Stop, true},                {"c_button05", CommandButton::GuardToggle, true},
+        {"b_reinforcement", CommandButton::Reinforcement, true},  {"b_camera_t", CommandButton::MovieMode, true},
+        {"b_special_weapon2", CommandButton::Beacon, true},       {"b_beacon_t", CommandButton::Beacon, true},
+        {"b_droid_help_tactical", CommandButton::DroidHelp, true}, {"b_special_weapon", CommandButton::SpecialWeapon, true},
+        {"pb_switch", CommandButton::Bombard, true},              {"deathstar_switch", CommandButton::DeathStar, true},
+        {"advanced_planetary", CommandButton::AdvancedPlanetary, false}, {"back_button", CommandButton::BackButton, false},
+        {"b_zoom_adv_map", CommandButton::ZoomAdvMap, false},     {"b_story_arc_g", CommandButton::StoryArc, false},
+        {"b_fast_forward", CommandButton::FastForward, false},    {"b_fast_forward_t", CommandButton::FastForward, false},
+    };
+    // [name-ok-end]
+    for (const Entry& e : kButtons)
+        if (e.any_case ? ascii_iequals(n, e.name) : n == e.name) return e.id;
+    return CommandButton::Other;
+}
+
 namespace {
 constexpr Rgba8 kPanelBack{12, 18, 28, 190}, kPanelEdge{150, 170, 190, 230};
 constexpr Vec2f kSlotFallback{40, 40};
@@ -124,14 +150,7 @@ std::vector<uint32_t> portrait_select_ids(const SelectedGroup& group, std::span<
 }
 
 HudAction wing_select_action(int32_t wing, std::span<const uint32_t> ids, bool shift, bool ctrl) {
-    HudAction h;
-    h.kind = HudAction::Kind::WingSelect;
-    h.component = kWingHitBase + wing;
-    h.value = wing;
-    h.ids.assign(ids.begin(), ids.end());
-    h.shift = shift;
-    h.ctrl = ctrl;
-    return h;
+    return HudAction(hud_act::WingSelect{wing, std::vector<uint32_t>(ids.begin(), ids.end()), shift, ctrl}, kWingHitBase + wing);
 }
 
 uint32_t add_drag_box(HudDrawList& dl, const HudCanvas& canvas, const DragRect& rect, uint32_t layer) {
@@ -361,15 +380,12 @@ void ability_button_click(const HudAbilityButton& a, int32_t component, const st
     if (button == Button::Right) {
         out.push_back(ability_autofire_event(a.users, a.ability.ability_type, !a.ability.autofire));
     } else if (a.ability.targeted) {
-        HudAction h;
-        h.kind = HudAction::Kind::BeginAbilityTargeting;
-        h.component = component;
-        h.name = name;
-        h.ability_type = a.ability.ability_type;
-        h.value = a.ability.target_kind != 0 ? a.ability.target_kind : -1;  // TargetingController: -1 = by type
-        h.ids = a.users;
-        h.queued = queued;  // [port: Gabriel] queue modifier at the click (the host may apply its own binding)
-        if (actions) actions->push_back(std::move(h));
+        hud_act::BeginAbilityTargeting t;
+        t.ability_type = a.ability.ability_type;
+        t.target_kind = a.ability.target_kind != 0 ? a.ability.target_kind : -1;  // TargetingController: -1 = by type
+        t.users = a.users;
+        t.queued = queued;  // [port: Gabriel] queue modifier at the click (the host may apply its own binding)
+        if (actions) actions->push_back(HudAction(std::move(t), component, name));
     } else {
         out.push_back(ability_mode_event(a.users, a.ability.ability_type, !a.ability.active));
     }
@@ -422,80 +438,35 @@ bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
     return !(u.fog_hidden && !(t && t->visible_on_radar_when_fogged));
 }
 
-HudAction radar_jump_action(int32_t component, Vec2f world) {
-    HudAction a;
-    a.kind = HudAction::Kind::RadarCameraJump;
-    a.component = component;
-    a.x = world.x;
-    a.y = world.y;
-    return a;
-}
+HudAction radar_jump_action(int32_t component, Vec2f world) { return HudAction(hud_act::RadarCameraJump{world.x, world.y}, component); }
 
 void radar_move_click(Vec2f world, float ground_z, std::vector<commands::EventData>& out, std::vector<HudAction>* actions) {
     out.push_back(commands::ev::move_to_position(world.x, world.y, ground_z));  // [port] move order on the radar point
-    HudAction h;
-    h.kind = HudAction::Kind::RadarPing;
-    h.name = "Default_Click";
-    h.x = world.x;
-    h.y = world.y;
-    if (actions) actions->push_back(std::move(h));
+    if (actions) actions->push_back(HudAction(hud_act::RadarPing{"Default_Click", world.x, world.y}));
 }
 
 HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string& name) {
-    HudAction h;
-    h.kind = HudAction::Kind::FleetGroupRename;
-    h.component = component;
-    h.value = id;
-    h.name = name;
-    return h;
+    return HudAction(hud_act::FleetGroupRename{id, name}, component);
 }
 
-commands::EventData fleet_button_event(bool merge) {
-    commands::FleetGroupCommand c;
-    c.op = merge ? commands::FleetGroupOp::Merge : commands::FleetGroupOp::Create;
-    return commands::fleet_group_event(c);
-}
+commands::EventData fleet_button_event(bool merge) { return merge ? commands::fleet_order::merge() : commands::fleet_order::create(); }
 
 HudAction tactical_cancel_action(int32_t component, const std::string& name, const HudQueueEntry& e) {
-    HudAction h;
-    h.kind = HudAction::Kind::TacticalCancel;
-    h.component = component;
-    h.name = name;
-    h.unit = e.location;
-    h.value = e.type_index;
-    h.ids = {e.queue, e.index};
-    return h;
+    return HudAction(hud_act::TacticalCancel{e.location, e.type_index, e.queue, e.index}, component, name);
 }
 
 HudAction tactical_buy_action(int32_t component, const std::string& name, uint32_t builder, const HudBuildOption& o, bool shift,
                               bool ctrl) {
-    HudAction h;
-    h.kind = HudAction::Kind::TacticalBuy;
-    h.component = component;
-    h.name = name;
-    h.unit = builder;
-    h.value = o.type_index;
-    h.shift = shift;
-    h.ctrl = ctrl;
-    return h;
+    (void)ctrl;
+    return HudAction(hud_act::TacticalBuy{builder, o.type_index, shift}, component, name);
 }
 
 HudAction reinforcement_group_action(int32_t component, const std::string& name, const HudReinforcement& r) {
-    HudAction a;
-    a.kind = HudAction::Kind::ReinforcementGroup;
-    a.component = component;
-    a.name = name;
-    a.unit = r.unit;
-    return a;
+    return HudAction(hud_act::ReinforcementGroup{r.unit}, component, name);
 }
 
 HudAction begin_reinforcement_action(int32_t component, const std::string& name, const HudReinforcement& r) {
-    HudAction h;
-    h.kind = HudAction::Kind::BeginReinforcement;
-    h.component = component;
-    h.name = name;
-    h.unit = r.unit;
-    return h;
+    return HudAction(hud_act::BeginReinforcement{r.unit}, component, name);
 }
 
 bool TacticalHud::activate_ability(uint8_t ability_type, bool queued, std::vector<commands::EventData>& out,
@@ -640,13 +611,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         }
         // [port: Gabriel] Game Paused banner: Resume Game -> HudAction::ResumeGame (the host unpauses).
         if (k.component == resume_ && k.button == Button::Left) {
-            if (paused_) {
-                HudAction h;
-                h.kind = HudAction::Kind::ResumeGame;
-                h.component = k.component;
-                h.name = c.name;
-                act(std::move(h));
-            }
+            if (paused_) act(HudAction(hud_act::ResumeGame{}, k.component, c.name));
             continue;
         }
         // [port: Gabriel] pause button (b_play_pause_t / b_play_pause): pause / resume through the command stream.
@@ -654,14 +619,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             out.push_back(pause_event(!paused_));
             continue;
         }
-        HudAction h;
-        h.kind = HudAction::Kind::Button;
-        h.component = k.component;
-        h.name = c.name;
-        h.button = k.button;
-        h.shift = k.shift;
-        h.ctrl = k.ctrl;
-        act(std::move(h));
+        act(HudAction(hud_act::ButtonPress{command_button_of(c.name), k.button, k.shift, k.ctrl}, k.component, c.name));
     }
     if (tooltip_modal_) tooltip_.clear();  // #71 t06: the last build's HUD modal (pause banner) holds it off
     else tooltip_.update(buttons_, *table_, tooltip_cfg_, now);

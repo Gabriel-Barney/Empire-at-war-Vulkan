@@ -49,6 +49,7 @@
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_ui.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
+#include "alamo/game/hud_actions.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
 #include "alamo/render/frame_fade.hpp"
@@ -592,9 +593,6 @@ private:
     };
     std::vector<FlyTextRecord> fly_texts_;
     std::vector<ui::HudFlyText> fly_hud_;
-    // #645 [port] fleet groups on: the next group choice for reserve `reserve` on a right click on its reinforcement pad
-    // (the galactic-fleet rule, each of the local player's groups in creation order, no group), sent as AssignReserve.
-    void cycle_reserve_group(objects::ObjectId reserve);
     // cu9g t03 (HUD_GAPS §9.4 - §9.6): the land bombing-run pick (HUD +0x20b2, picks_): toggled by the b_special_weapon
     // click and the super-weapon hotkey; the world's next left click on a valid point sends command 28. The space
     // special weapon's aim (b_special_weapon in space / hotkey 22) is a pick too.
@@ -626,7 +624,6 @@ private:
     void tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<commands::EventData>& cmds,
                           std::vector<ui::HudAction>& acts);
     void interface_hotkey(uint16_t slot);  // QuickSave / QuickLoad / Screenshot (galactic and tactical)
-    bool tactical_button(const ui::HudAction& a);  // true = handled (c_button00 / 02 / 04, b_reinforcement, beacon, ...)
     bool reinforce_available(objects::ObjectId galactic_id) const override;
     void toggle_reinforcement_list();  // R / b_reinforcement (#463): open / close the reinforcement list
     bool cancel_picks();               // Esc: ends a reinforcement / bombing-run / beacon pick (true when one was on)
@@ -927,6 +924,44 @@ private:
     std::vector<ui::HudPanel*> panels() { return {&hero_panel_, &market_, &sabotage_, &corruption_, &hack_}; }
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
+    // #803: the host state game::plan_hud_action reads, and the host requests it returns.
+    game::HudActionContext hud_action_context();
+    std::vector<uint32_t> action_selection_;
+    std::vector<game::HudObject> action_objects_;
+    void host_request(const game::host_req::SetSelection& r);
+    void host_request(const game::host_req::SelectPlanet& r);
+    void host_request(const game::host_req::OpenRename& r);
+    void host_request(const game::host_req::AnswerBattle& r);
+    void host_request(const game::host_req::TogglePause& r);
+    void host_request(const game::host_req::CameraLook& r);
+    void host_request(const game::host_req::CameraJump& r);
+    void host_request(const game::host_req::OpenPlanetInfo& r);
+    void host_request(const game::host_req::BeginReinforcement& r);
+    void host_request(const game::host_req::BeginTargeting& r);
+    void host_request(const game::host_req::BuildRefused& r);
+    void host_request(const game::host_req::OpenFleetGroupRename& r);
+    void host_request(const game::host_req::SelectWing& r);
+    void host_request(const game::host_req::ZoomPlanet& r);
+    void host_request(const game::host_req::ClosePanel& r);
+    void host_request(const game::host_req::OpenPauseMenu& r);
+    void host_request(const game::host_req::MoveToggle& r);
+    void host_request(const game::host_req::ToggleReinforcementList& r);
+    void host_request(const game::host_req::MovieModeButton& r);
+    void host_request(const game::host_req::BeaconButton& r);
+    void host_request(const game::host_req::OpenDroidLog& r);
+    void host_request(const game::host_req::BombingToggle& r);
+    void host_request(const game::host_req::BombardToggle& r);
+    void host_request(const game::host_req::TswPress& r);
+    void host_request(const game::host_req::SpaceWeaponToggle& r);
+    void host_request(const game::host_req::TogglePlanetMap& r);
+    void host_request(const game::host_req::BackOrZoomOut& r);
+    void host_request(const game::host_req::OpenStorySummary& r);
+    void host_request(const game::host_req::ToggleFastForward& r);
+    void host_request(const game::host_req::ActivateSpecialFleet& r);
+    void host_request(const game::host_req::BuyBlackMarket& r);
+    void host_request(const game::host_req::Sabotage& r);
+    void host_request(const game::host_req::Hack& r);
+    void host_request(const game::host_req::Corrupt& r);
     // `voice`: per cmds entry, 0 = no unit voice response (the double-click order, UiOrder::voice); missing entries = 1.
     void route_commands(std::vector<commands::EventData>& cmds, std::span<const uint8_t> voice = {});
     void toggle_pause();

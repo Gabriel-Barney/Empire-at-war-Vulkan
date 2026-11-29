@@ -41,7 +41,7 @@ WorldPick WorldPicks::begin_special_weapon(objects::ObjectId weapon, int32_t poi
 }
 
 bool WorldPicks::begin_ability(const ui::HudAction& a) {
-    if (a.kind != ui::HudAction::Kind::BeginAbilityTargeting) return false;
+    if (a.kind() != ui::HudAction::Kind::BeginAbilityTargeting) return false;
     start(WorldPick::Ability);
     return ability_.begin(a);
 }

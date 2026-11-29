@@ -82,13 +82,13 @@ commands::EventData ability_mode_point_event(std::span<const uint32_t> users, ui
 }
 
 bool TargetingController::begin(const HudAction& a) {
-    if (a.kind == HudAction::Kind::BeginAbilityTargeting) {
+    if (const auto* t = a.as<hud_act::BeginAbilityTargeting>()) {
         mode_ = Mode::Ability;
-        ability_ = a.ability_type;
-        kind_ = a.value > 0 && a.value <= 3 ? static_cast<TargetKind>(a.value) : ability_target_kind(a.ability_type);
+        ability_ = t->ability_type;
+        kind_ = t->target_kind > 0 && t->target_kind <= 3 ? static_cast<TargetKind>(t->target_kind) : ability_target_kind(t->ability_type);
         if (kind_ == TargetKind::None) kind_ = TargetKind::Object;  // a targeted button without a family [port]
-        users_ = a.ids;
-        queued_ = a.queued;
+        users_ = t->users;
+        queued_ = t->queued;
         return true;
     }
     return false;
@@ -135,8 +135,9 @@ bool TargetingController::update(const InputState& in, const Bindings& keys, con
 }
 
 bool apply_radar_jump(const HudAction& a, TacticalCameraController& camera) {
-    if (a.kind != HudAction::Kind::RadarCameraJump) return false;
-    camera.jump_to({a.x, a.y, camera.look_at().z});
+    const auto* j = a.as<hud_act::RadarCameraJump>();
+    if (!j) return false;
+    camera.jump_to({j->x, j->y, camera.look_at().z});
     camera.stop_scroll();
     return true;
 }

@@ -170,9 +170,7 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
             case hk_::kPrevUnit: select_cycle(-1); break;
             case hk_::kReinforce: toggle_reinforcement_list(); break;
             case hk_::kBeacon: {
-                ui::HudAction a;
-                a.name = "b_special_weapon2";
-                tactical_button(a);
+                handle_hud_actions({ui::HudAction(ui::hud_act::ButtonPress{ui::CommandButton::Beacon})});
                 break;
             }
             case hk_::kCameraTether: tether_id_ = ui::tether_toggle(tether_id_, orders_.selection()); break;
@@ -183,46 +181,6 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
             default: break;
         }
     }
-}
-
-// Command-bar buttons with no HudAction kind of their own (HudAction::Kind::Button by name). True = handled.
-bool App::tactical_button(const ui::HudAction& a) {
-    if (screen() != Screen::Battle) return false;
-    const std::string& n = a.name;
-    if (ascii_iequals(n, "c_button00")) {  // #430 (0x347360): flip Attack; arming clears the other four
-        orders_.toggle_move_toggle(ui::MoveToggle::Attack, true);
-        return true;
-    }
-    if (ascii_iequals(n, "c_button02")) {  // #430 (0x347420): flip Move; arming clears the other four
-        orders_.toggle_move_toggle(ui::MoveToggle::Move, true);
-        return true;
-    }
-    if (ascii_iequals(n, "c_button04")) {  // full stop: StopMovement for the selection (as the Stop key)
-        if (!orders_.selection().empty()) submit(commands::ev::stop());
-        return true;
-    }
-    if (ascii_iequals(n, "b_reinforcement")) {  // #463: as the Reinforce key (0x2e5580)
-        toggle_reinforcement_list();
-        return true;
-    }
-    if (ascii_iequals(n, "b_camera_t")) {  // TEXT_MOVIE_MODE (#462, 0x347100)
-        camera_button();
-        return true;
-    }
-    if (ascii_iequals(n, "b_special_weapon2") || ascii_iequals(n, "b_beacon_t")) {  // TEXT_PLACE_BEACON
-        if (picks_.is(game::WorldPick::Beacon)) {
-            picks_.end(game::WorldPick::Beacon);
-        } else if (now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_) && !story_controls_locked()) {
-            cancel_picks();  // as Esc (a bombing run / bombardment plays its cancel), then any other pick ends silently
-            picks_.begin(game::WorldPick::Beacon);
-        }  // #430 (0x2e7e40 [H]): silent during the cooldown
-        return true;
-    }
-    if (ascii_iequals(n, "b_droid_help_tactical")) {  // the advisor dome, as the Droid Advisor key (capture C2)
-        open_holocron(ui::InfoPage::DroidLog);
-        return true;
-    }
-    return false;
 }
 
 }  // namespace alamo_game_app

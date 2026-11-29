@@ -1612,8 +1612,8 @@ void test_tactical_hud_fleet_groups() {
              {HudPointerEvent::Kind::Release, Button::Right, kFleetTabHitBase, 0, 0},
              {HudPointerEvent::Kind::Click, Button::Right, kFleetTabHitBase, 0, 0}};
     hud.update_input(r, false, false, 1.0, out, &acts);
-    CHECK(out.empty() && acts.size() == 1 && acts[0].kind == HudAction::Kind::FleetGroupRename && acts[0].value == 7 &&
-          acts[0].name == "Vanguard");
+    CHECK(out.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::FleetGroupRename &&
+          acts[0].as<hud_act::FleetGroupRename>()->group == 7 && acts[0].as<hud_act::FleetGroupRename>()->name == "Vanguard");
 
     // #177: Merge on the oldest tab when the selection spans two groups; Split on a tab whose group is partly selected.
     const auto has_box = [&](int32_t component) {
@@ -1873,7 +1873,7 @@ void test_tactical_panels() {
     std::vector<commands::EventData> cmds;
     std::vector<HudAction> acts;
     click(resume, cmds, acts);
-    CHECK(cmds.empty() && acts.size() == 1 && acts[0].kind == HudAction::Kind::ResumeGame && acts[0].name == "attack_button");
+    CHECK(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::ResumeGame && acts[0].component_name == "attack_button");
     fr.pause_banner = false;
     hud.build(fr, {}, {});
     CHECK(!hud.stats().pause_banner && !resume_hit());
