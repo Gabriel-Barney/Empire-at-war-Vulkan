@@ -1899,24 +1899,7 @@ void App::galactic_home() {
     selected_planet_ = home_planet_;  // 0x3de570(hud, planet, 0)
 }
 
-// #645 (fleet groups on): the reinforcement pad's group label and its right-click cycle.
-std::u32string App::reserve_group_label(const sim::TacticalBattle& b, objects::ObjectId reserve) const {
-    bool picked = false;
-    const uint16_t g = b.fleet_reserve_group(local_player(), reserve, picked);
-    std::string s;
-    if (g == commands::kAssignNoGroup) {
-        s = "No group";
-    } else if (g == commands::kAssignDefault) {
-        s = "New group";
-    } else if (const sim::FleetGroup* fg = b.fleet_groups().group(g); fg && !fg->name.empty()) {
-        s = fg->name;
-    } else {
-        s = "Group " + std::to_string(g);
-    }
-    if (!picked) s = "Auto: " + s;  // the galactic-fleet rule (#173), not a pick
-    return ui::utf8_to_utf32(s);
-}
-
+// #645 (fleet groups on): the reinforcement pad's right-click cycle (its label: game::reserve_group_label).
 void App::cycle_reserve_group(objects::ObjectId reserve) {
     const sim::TacticalBattle* b = battle();
     if (!b || !b->fleet_groups_enabled() || local_player() < 0) return;

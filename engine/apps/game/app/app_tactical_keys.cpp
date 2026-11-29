@@ -98,85 +98,11 @@ void App::select_like() {
     if (ids.size() > orders_.selection().size()) submit(commands::ev::select(ids));
 }
 
-// [port: Gabriel, 2026-11-13] Squadron wings: every own squadron (icon_links: unit -> its squadron's lead) whose member type
-// is listed in some Squadron_Units joins the bomber wing when the member's CategoryMask has Bomber, else the fighter wing
-// when it has Fighter. A wing's ids hold whole squadrons up to the selection cap (OrderTranslator::kMaxSelect); its count
-// is every squadron. Selected look = every id of the wing selected.
-void App::fill_wings(ui::TacticalHudFrame& hf) {
-    wings_.assign(2, ui::HudWing{});
-    wings_[0].label = U"FIGHTERS";
-    wings_[0].hotkey = U"F2";
-    wings_[1].label = U"BOMBERS";
-    wings_[1].hotkey = U"F3";
-    const sim::TacticalBattle* b = battle();
-    if (b && bview_.active()) {
-        const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;  // ascending id
-        const objects::EnumConverter& cat = data_.types.enums().get(objects::EnumId::GameObjectCategory);
-        const auto fighter = static_cast<uint64_t>(cat.lookup("Fighter").value_or(0x1));
-        const auto bomber = static_cast<uint64_t>(cat.lookup("Bomber").value_or(0x2));
-        struct Squad {
-            objects::ObjectId lead = objects::kNoObjectId;
-            size_t wing = 0;
-            std::vector<uint32_t> ids;
-        };
-        std::vector<Squad> squads;  // first-seen order (ascending member id)
-        for (const sim::TacticalBattle::IconLink& l : b->icon_links()) {
-            const auto it = std::lower_bound(objs.begin(), objs.end(), l.unit,
-                                             [](const render::SnapshotObject& x, objects::ObjectId v) { return x.id < v; });
-            if (it == objs.end() || it->id != l.unit || it->owner != local_player()) continue;
-            const objects::TypeIndex t = it->type;
-            if (t >= data_.types.size() || !data_.types.squadron_member(t)) continue;
-            const uint64_t mask = data_.types.get_mask(t, "CategoryMask");
-            const size_t wing = (mask & bomber) != 0 ? 1u : (mask & fighter) != 0 ? 0u : 2u;
-            if (wing > 1) continue;
-            Squad* sq = nullptr;
-            for (Squad& s : squads)
-                if (s.lead == l.squad) sq = &s;
-            if (!sq) {
-                squads.push_back(Squad{l.squad, wing, {}});
-                sq = &squads.back();
-            }
-            sq->ids.push_back(static_cast<uint32_t>(l.unit));
-        }
-        for (const Squad& s : squads) {
-            ui::HudWing& w = wings_[s.wing];
-            ++w.squadrons;
-            if (w.ids.size() + s.ids.size() <= ui::OrderTranslator::kMaxSelect) w.ids.insert(w.ids.end(), s.ids.begin(), s.ids.end());
-        }
-        std::vector<uint32_t> sel = orders_.selection();
-        std::sort(sel.begin(), sel.end());
-        for (ui::HudWing& w : wings_) {
-            std::sort(w.ids.begin(), w.ids.end());
-            w.selected = !w.ids.empty() && std::includes(sel.begin(), sel.end(), w.ids.begin(), w.ids.end());
-        }
-    }
-    hf.wings = wings_;
-}
-
-// [port: Gabriel, 2026-11-22, #174] Fleet groups: the local player's groups (creation order) for the selected-unit bar,
-// only while fleet groups are on in this session and battle.
-void App::fill_fleet_groups(ui::TacticalHudFrame& hf) {
-    fleet_groups_.clear();
-    const sim::TacticalBattle* b = battle();
-    hf.fleet_groups_on = session_ && session_->spec().fleet_groups && b && b->fleet_groups_enabled();
-    if (hf.fleet_groups_on)
-        for (const sim::FleetGroup& g : b->fleet_groups().groups()) {
-            if (static_cast<int32_t>(g.owner) != local_player()) continue;
-            ui::HudFleetGroup h;
-            h.id = g.id;
-            h.name = ui::utf8_to_utf32(g.name);
-            h.locked = g.locked;
-            for (const sim::FleetMember& m : g.members) h.members.push_back(static_cast<uint32_t>(m.id));  // ascending id
-            fleet_groups_.push_back(std::move(h));
-        }
-    hf.fleet_groups = fleet_groups_;
-}
-
 // A wing button / F2 / F3: select the wing (`add`: the selection plus the wing); a second press of the same wing within
 // 0.4 s [port], or `centre_only`, centres the camera on the wing's members.
 void App::select_wing(size_t wing, bool add, bool centre_only) {
-    if (screen() != Screen::Battle || !bview_.active() || wing >= wings_.size() || wings_[wing].ids.empty()) return;
-    const std::vector<uint32_t>& members = wings_[wing].ids;
+    if (screen() != Screen::Battle || !bview_.active() || wing >= hud_feed_.wings().size() || hud_feed_.wings()[wing].ids.empty()) return;
+    const std::vector<uint32_t>& members = hud_feed_.wings()[wing].ids;
     const bool again = wing_last_ == static_cast<int32_t>(wing) && now_s_ - wing_last_s_ <= 0.4;
     wing_last_ = static_cast<int32_t>(wing);
     wing_last_s_ = now_s_;
@@ -312,35 +238,6 @@ bool App::tactical_button(const ui::HudAction& a) {
         return true;
     }
     return false;
-}
-
-void App::fill_command_buttons(ui::TacticalHudFrame& hf) const {
-    hf.world.interface_hidden = interface_hidden_;
-    hf.world.health_bar_spacing_px = hud_consts_.health_bar_spacing;  // Health_Bar_Spacing
-    hf.objectives_hidden = objectives_hidden_;  // ENABLE_OBJECTIVE_DISPLAY writes it too (story_present_frame)
-    const sim::TacticalBattle* b = battle();
-    if (!b) return;
-    ui::HudCommandButtons& c = hf.command_buttons;
-    c.present = true;
-    c.controls_locked = story_controls_locked();
-    const int32_t me = local_player();
-    c.retreat_enabled = b->retreat_block(me) == 0 || b->retreat_cancellable(me);  // the second click cancels
-    const float running = b->retreat_countdown_progress();
-    const float allowed = b->retreat_allowed_progress();
-    c.retreat_dial = running >= 0.0f ? running : allowed < 1.0f ? allowed : -1.0f;
-    for (const sim::TacticalBattle::Reserve& r : b->reserves(me)) {
-        ++c.reinforce_count;
-        if (reinforce_available(r.galactic_id)) c.reinforce_enabled = true;
-    }
-    c.reinforce_selected = reinforce_unit_ != 0;
-    c.beacon_enabled = now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_);
-    c.beacon_selected = beacon_pick_;
-    c.movie_mode = cine_.cam.state() == BattleCam::State::Movie;
-    const float cap = b->population_cap(me);
-    if (cap >= 0.0f) {
-        c.pop_used = static_cast<int32_t>(std::lround(b->population_used(me)));
-        c.pop_cap = static_cast<int32_t>(std::lround(cap));
-    }
 }
 
 }  // namespace alamo_game_app

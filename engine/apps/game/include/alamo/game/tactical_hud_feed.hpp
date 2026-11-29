@@ -1,0 +1,107 @@
+// #802 OI host (alamo_game): the tactical HUD feed - a running battle plus the host's view state in, the battle-state
+// parts of a ui::TacticalHudFrame out. Presentation only: const reads of the battle between ticks, nothing the sim reads.
+//
+//   TacticalHudFeed::fill  the frame's battle feed: the hostile test and selection blobs, credits / tech / population /
+//                          fleet cohesion, the overhead status of the drawn records, the sidebar, garrison re-delivery,
+//                          the queued-order markers, the movement path lines, the reinforcement pad, the tactical buy
+//                          bar and build queue, the order buttons (HUD_GAPS §5), the land bombing-run / space special
+//                          weapon button (§9), the bombardment and TSW switches (#717 / #718), the squadron wings, the
+//                          fleet groups and the command buttons (b_retreat, b_reinforcement, beacon, movie mode).
+//   reserve_group_label    #645: the reinforcement pad's fleet group label of a reserve.
+//
+// The host keeps what needs the renderer, the window or the text database: the camera view, the cursor and drag box, the
+// hover pick and reticles, the radar picture and its events, the sell button, fly texts, the objectives, the abilities
+// provider and the advisor movie. It fills `world.view` before fill (the buy bar projects through it).
+// Needs engine/ui's alamo_ui_hud (ALAMO_GAME_HAVE_CONTROLS).
+#pragma once
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "alamo/core/galaxy.hpp"
+#include "alamo/objects/game_object_types.hpp"
+#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/ui/hud_buttons.hpp"
+#include "alamo/ui/hud_markers.hpp"
+#include "alamo/ui/hud_world.hpp"
+#include "alamo/ui/tactical_hud.hpp"
+#include "alamo/ui/upgrade_sidebar.hpp"
+
+namespace alamo::terrain {
+struct MapData;
+}
+namespace alamo::galactic {
+class GalacticSim;
+}
+
+namespace alamo::game {
+
+// One object the HUD draws (the host's render snapshot, ascending id), without the renderer.
+struct HudObject {
+    uint32_t id = 0;
+    uint32_t type = 0;
+    int32_t owner = -1;
+    Vec3 position{};
+};
+
+// The host's view state for one frame.
+struct TacticalHudView {
+    int32_t local_player = -1;
+    bool space = true;                 // a space battle (else land)
+    bool view_active = false;          // the battle view shows a battle (the wings read the drawn objects)
+    std::span<const HudObject> objects;  // ascending id
+    std::span<const uint32_t> selection;  // the synced selection (ascending)
+    bool controls_locked = false;      // story LOCK_CONTROLS / Lua Lock_Controls
+    bool fleet_groups_option = false;  // SessionSpec::fleet_groups
+    bool show_path_lines = false;      // Camera and Controls > Show Unit Path Lines
+    const terrain::MapData* ground = nullptr;  // land: the map (path line heights)
+    double now_s = 0.0;                // wall seconds
+    const objects::GameObjectTypes* types = nullptr;
+    std::span<const ui::HudTypeInfo> hud_types;
+    const ui::HudConstants* consts = nullptr;
+    // command buttons
+    bool interface_hidden = false;
+    bool objectives_hidden = false;
+    bool reinforce_selected = false;   // a reinforcement drop point is being picked
+    bool beacon_ready = false;         // no beacon placed within BeaconPlaceDelay
+    bool beacon_selected = false;      // the beacon point is being picked
+    bool movie_mode = false;
+    // special weapons
+    int32_t faction_icon = 3;          // space_weapon_faction_icon of the local faction
+    int32_t space_weapon_icon = -1;    // the local player's space weapon (App::space_weapon), < 0 none
+    float space_weapon_ready = 0.0f;
+    bool tsw_pressed = false;
+};
+
+// #645: "No group", "New group", the group's name or "Group N"; "Auto: " before it unless the player picked it.
+std::u32string reserve_group_label(const sim::TacticalBattle& b, int32_t local_player, objects::ObjectId reserve);
+
+class TacticalHudFeed {
+public:
+    // Fills `hf` from `battle` (null: no battle - only the view parts) and `galaxy` (null: no credits / population).
+    // `store` = the battle mode's primary store (the buy bar); `units` = the HUD records (their overhead status icons).
+    // The spans `hf` gets point into this feed and stay valid until the next fill or clear.
+    void fill(const sim::TacticalBattle* battle, const galactic::GalacticSim* galaxy, const objects::ObjectStore* store,
+              const TacticalHudView& v, std::span<ui::HudUnit> units, ui::TacticalHudFrame& hf);
+    void clear();
+
+    std::span<const ui::HudWing> wings() const { return wings_; }
+    const std::vector<ui::HudOrderQueue>& queues() const { return queues_; }
+    const std::vector<ui::HudWaypointLine>& waypoints() const { return waypoints_; }
+    // q6: frames the selected builder's buy bar was hidden (builder behind the camera).
+    uint64_t buy_bar_behind_camera() const { return buy_bar_behind_camera_; }
+
+private:
+    std::vector<ui::HudOrderQueue> queues_;
+    std::vector<ui::HudWaypointLine> waypoints_;
+    std::vector<ui::HudBuildOption> build_opts_;
+    std::vector<ui::HudWing> wings_;
+    std::vector<ui::HudFleetGroup> fleet_groups_;
+    ui::SidebarInput sidebar_;
+    uint64_t buy_bar_behind_camera_ = 0;
+};
+
+}  // namespace alamo::game
+#endif

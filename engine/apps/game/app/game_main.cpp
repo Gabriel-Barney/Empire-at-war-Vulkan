@@ -530,7 +530,7 @@ int App::run() {
         std::printf("announcer: %" PRIu64 " galactic announcements\n", announcements_);       // ui4 t08
         std::printf("hud feeds: %" PRIu64 " reticle frames, %" PRIu64 " reticle orders, %" PRIu64 " Lua GUI calls, %zu galactic heroes, "
                     "reticle table %zu, buy bar hidden %" PRIu64 " frames (builder behind the camera)\n",
-                    reticle_frames_, reticle_orders_, gui_calls_applied_, galactic_heroes_.size(), reticles_.size(), buy_bar_behind_camera_);
+                    reticle_frames_, reticle_orders_, gui_calls_applied_, galactic_heroes_.size(), reticles_.size(), hud_feed_.buy_bar_behind_camera());
         std::printf("move acks: %" PRIu64 " (%" PRIu64 " particles spawned, %" PRIu64 " normal acks killed by a double click)\n",
                     move_acks_, move_acks_drawn_, move_ack_kills_);
         // OI host: the camera / controls decisions hold on the tables the run used (scripts never rebind).

@@ -38,6 +38,7 @@
 #include "alamo/game/attract_mode.hpp"
 #include "alamo/game/game_controls.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/ui/gui_menus.hpp"  // kAutoResolve*
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
@@ -2458,8 +2459,127 @@ void hero_roster_real_test() {
     }
 }
 
-// HUD_GAPS feeds (hud_feeds.hpp): day pips (§4), order buttons (§5), hard-point type names / placement (§1), galactic
-// hero roster (§3.2) on a running session galaxy.
+// #802: the tactical HUD feed on a running battle (the skirmish space battle of spec_for: Rebel cap 5 holds the second
+// frigate in the reinforcement pool, three human ships deployed). The frame fields follow the battle's state.
+void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec& spec) {
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    game::GameSession s(data, js, spec);
+    CHECK(s.start(nullptr, nullptr, nullptr));
+    if (!s.started()) return;
+    home_base_setup(s);
+    uint64_t asked = 0;
+    for (uint64_t t = 0; t < 4000 && !s.in_battle(); ++t) {
+        if (s.battle_choice_pending()) {
+            if (asked == 0) asked = t;
+            if (t >= asked + 10) (void)s.choose_battle(galactic::BattleChoice::Fight);
+        }
+        s.tick();
+    }
+    CHECK(s.in_battle());
+    if (!s.in_battle()) return;
+    const int32_t me = s.local_player();
+    const objects::ObjectStore& store = s.host().modes().top_tactical()->primary();
+    std::vector<game::HudObject> objs;
+    auto snapshot = [&] {
+        objs.clear();
+        for (const objects::ObjectHandle h : store.all_objects())
+            if (store.alive(h)) objs.push_back({static_cast<uint32_t>(store.id(h)), static_cast<uint32_t>(store.type(h)), store.owner(h), store.position(h)});
+        std::sort(objs.begin(), objs.end(), [](const game::HudObject& a, const game::HudObject& b) { return a.id < b.id; });
+    };
+    snapshot();
+    const sim::TacticalBattle* b = s.battle();
+    std::vector<uint32_t> mine;
+    uint32_t enemy = 0;
+    int32_t enemy_owner = -1;
+    for (const objects::ObjectId id : b->movement().unit_ids()) {
+        const objects::ObjectHandle h = store.find(id);
+        if (!store.alive(h)) continue;
+        if (store.owner(h) == me) {
+            mine.push_back(static_cast<uint32_t>(id));
+        } else if (enemy == 0 && b->combat().has_unit(id)) {
+            enemy = static_cast<uint32_t>(id);
+            enemy_owner = store.owner(h);
+        }
+    }
+    std::sort(mine.begin(), mine.end());
+    CHECK(mine.size() == 3 && enemy != 0);
+    const ui::HudConstants consts;
+    game::TacticalHudView v;
+    v.local_player = me;
+    v.space = true;
+    v.view_active = true;
+    v.objects = objs;
+    v.selection = mine;
+    v.types = &data.types;
+    v.consts = &consts;
+    v.faction_icon = game::space_weapon_faction_icon("Rebel");
+    v.beacon_ready = true;
+    game::TacticalHudFeed feed;
+    std::vector<ui::HudUnit> units;
+    auto frame = [&](const sim::TacticalBattle* battle) {
+        ui::TacticalHudFrame hf;
+        feed.fill(battle, s.galaxy(), &store, v, units, hf);
+        return hf;
+    };
+    {  // the human ships: guns and engines; the command bar has the held frigate and the cap
+        const ui::TacticalHudFrame hf = frame(b);
+        CHECK(hf.order_buttons.can_attack && hf.order_buttons.can_move && !hf.order_buttons.controls_locked);
+        CHECK(hf.command_buttons.present && hf.command_buttons.reinforce_count == 1 && hf.command_buttons.beacon_enabled);
+        CHECK(hf.command_buttons.pop_cap == 5 && hf.command_buttons.pop_used > 0 && hf.command_buttons.pop_used <= 5);
+        CHECK(hf.pop_cap == 5 && hf.pop == hf.command_buttons.pop_used && hf.credits >= 0);
+        // space, no special weapon: the faction's icon (Rebel 0), disabled with a full dial; pb_switch and the Death Star
+        // switch driven but hidden (a space battle; not the Empire)
+        CHECK(hf.bombing_run.present && hf.bombing_run.icon == 0 && hf.bombing_run.disabled && hf.bombing_run.dial == 1.0f);
+        CHECK(hf.bombard.present && !hf.bombard.shown && hf.tsw.present && !hf.tsw.shown);
+        CHECK(hf.world.hostile && hf.world.hostile(enemy_owner) && !hf.world.hostile(me) && !hf.world.hostile(-1));
+        CHECK(!hf.fleet_groups_on && hf.wings.size() == 2 && hf.wings[0].squadrons == 0);  // no squadrons in this battle
+        CHECK(hf.waypoints.empty() && hf.order_queues.empty());  // nobody moving
+        std::vector<ui::HudReinforcement> pad;
+        CHECK(hf.providers.reinforcements);
+        if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
+        CHECK(pad.size() == 1 && pad[0].count >= 1);
+    }
+    {  // an enemy-only selection enables nothing; the story lock disables everything
+        const uint32_t only_enemy[] = {enemy};
+        v.selection = only_enemy;
+        const ui::TacticalHudFrame e = frame(b);
+        CHECK(!e.order_buttons.can_attack && !e.order_buttons.can_move);
+        v.selection = mine;
+        v.controls_locked = true;
+        const ui::TacticalHudFrame l = frame(b);
+        CHECK(l.order_buttons.controls_locked && !l.order_buttons.can_attack && l.command_buttons.controls_locked);
+        CHECK(!l.command_buttons.reinforce_enabled);
+        v.controls_locked = false;
+    }
+    {  // no battle: only the view parts
+        const ui::TacticalHudFrame n = frame(nullptr);
+        CHECK(!n.command_buttons.present && !n.order_buttons.can_attack && !n.bombing_run.present && n.sidebar == nullptr);
+    }
+    // A move: the path line (Show Unit Path Lines) runs from the ship to its goal; without path lines a plain move draws none.
+    CHECK(s.submit(commands::ev::select({mine[0]})).ok());
+    CHECK(s.submit(commands::ev::move_to_position(1500.0f, -1200.0f, 0.0f)).ok());
+    for (int i = 0; i < 3; ++i) s.tick();
+    b = s.battle();
+    CHECK(b != nullptr);
+    if (!b) return;
+    snapshot();
+    v.objects = objs;
+    const uint32_t mover[] = {mine[0]};
+    v.selection = mover;
+    CHECK(frame(b).waypoints.empty());
+    v.show_path_lines = true;
+    const ui::TacticalHudFrame p = frame(b);
+    size_t lines = 0;
+    for (const ui::HudWaypointLine& l : p.waypoints) {
+        ++lines;
+        CHECK(l.points.size() > 1 && std::fabs(l.points.back().x - 1500.0f) < 1.0f && std::fabs(l.points.back().y + 1200.0f) < 1.0f);
+    }
+    CHECK(lines == 1);
+    std::printf("tactical hud feed: %zu own ships, %u held, path lines %zu\n", mine.size(), 1u, lines);
+}
+
+// HUD_GAPS feeds (hud_feeds.hpp): day pips (§4), hard-point type names / placement (§1), galactic hero roster (§3.2)
+// on a running session galaxy.
 void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
     // ui4 t11 (P4_SIM_SYSTEMS §2.7.2): a shown advisor line's Droid Log rows - "Day N", the text, the separator.
     {
@@ -2567,37 +2687,6 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
     CHECK(game::day_cycle_fraction(0, 0, 1350) == 0.0f && game::day_cycle_fraction(675, 0, 1350) == 0.5f);
     CHECK(game::day_cycle_fraction(1350 + 135, 1350, 1350) == 0.1f && game::day_cycle_fraction(5000, 0, 1350) == 1.0f);
     CHECK(game::day_cycle_fraction(10, 0, 0) < 0.0f);
-    // §5: own units only; attack / move independent; controls locked disables everything.
-    const game::OrderUnitState own_gun{0, true, false}, own_mover{0, false, true}, enemy_both{1, true, true};
-    const game::OrderUnitState a[] = {own_gun, enemy_both};
-    const ui::HudOrderButtons b1 = game::order_buttons(a, 0, false);
-    CHECK(b1.can_attack && !b1.can_move && !b1.controls_locked);
-    CHECK(ui::order_button_enabled(0, b1) && !ui::order_button_enabled(2, b1) && ui::order_button_enabled(1, b1));
-    const game::OrderUnitState m[] = {own_mover};
-    const ui::HudOrderButtons b2 = game::order_buttons(m, 0, false);
-    CHECK(!b2.can_attack && b2.can_move && !ui::order_button_enabled(0, b2) && ui::order_button_enabled(2, b2));
-    const ui::HudOrderButtons b3 = game::order_buttons(a, 0, true);
-    bool any = false;
-    for (uint32_t i = 0; i < 6; ++i) any = any || ui::order_button_enabled(i, b3);
-    CHECK(b3.controls_locked && !any);
-    const game::OrderUnitState e[] = {enemy_both};
-    const ui::HudOrderButtons b4 = game::order_buttons(e, 0, false);
-    CHECK(!b4.can_attack && !b4.can_move);
-    // cu9g §9.2 / §9.3: the land bombing-run button. Space: not driven. Ready: enabled, no dial. Controls locked or not
-    // available: disabled; the dial shows the cooldown fraction, a 0 as a full dial (skirmish before its first run).
-    const ui::HudBombingRunButton sp = game::bombing_run_button(false, false, true, 0.5f);
-    CHECK(!sp.present);
-    const ui::HudBombingRunButton rd = game::bombing_run_button(true, false, true, 1.0f);
-    CHECK(rd.present && !rd.disabled && rd.dial < 0.0f);
-    const ui::HudBombingRunButton lk = game::bombing_run_button(true, true, true, 1.0f);
-    CHECK(lk.present && lk.disabled && lk.dial == 1.0f);
-    const ui::HudBombingRunButton cd = game::bombing_run_button(true, false, false, 0.25f);
-    CHECK(cd.present && cd.disabled && cd.dial == 0.25f);
-    const ui::HudBombingRunButton fresh = game::bombing_run_button(true, false, false, 0.0f);
-    CHECK(fresh.disabled && fresh.dial == 1.0f);
-    // the space special-weapon button - icon / tooltip = the weapon's index; not allowed -> tooltip 4 (requires comm
-    // array), disabled; recharging -> disabled with the readiness dial; ready -> enabled. #431 (0x317d00 [H]): never
-    // hidden - no weapon draws the faction's icon, disabled with a full dial; not allowed, locked or readiness 0 -> full dial.
     {  // #472: the pending-battle prompt rule
         using game::battle_prompt_rule;
         constexpr bool kOptions = true, kLocked = true;
@@ -2614,18 +2703,6 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
         const game::BattlePromptRule locked = battle_prompt_rule(kLocked, kOptions, ui::kAutoResolveAlways, 15.0f, false);
         CHECK(!locked.auto_now && locked.timeout_s == 0.0f);  // the story lock: Begin only, never answered
     }
-    CHECK(!game::space_weapon_button(false, 0, 0, true, false, 1.0f).present);
-    const ui::HudBombingRunButton no_weapon = game::space_weapon_button(true, -1, 1, true, false, 0.0f);
-    CHECK(no_weapon.present && !no_weapon.hidden && no_weapon.disabled && no_weapon.icon == 1 && no_weapon.dial == 1.0f);
-    const ui::HudBombingRunButton ion = game::space_weapon_button(true, 0, 0, true, false, 1.0f);
-    CHECK(ion.present && !ion.hidden && !ion.disabled && ion.icon == 0 && ion.tooltip == 0 && ion.dial < 0.0f);
-    const ui::HudBombingRunButton hv = game::space_weapon_button(true, 1, 1, true, false, 0.4f);
-    CHECK(hv.disabled && hv.icon == 1 && hv.tooltip == 1 && hv.dial == 0.4f);
-    CHECK(game::space_weapon_button(true, 1, 1, true, false, 0.0f).dial == 1.0f);  // readiness 0: a full dial
-    const ui::HudBombingRunButton comm = game::space_weapon_button(true, 2, 2, false, false, 0.5f);
-    CHECK(comm.disabled && comm.icon == 2 && comm.tooltip == 4 && comm.dial == 1.0f);
-    const ui::HudBombingRunButton locked = game::space_weapon_button(true, 0, 0, true, true, 0.5f);
-    CHECK(locked.disabled && locked.dial == 1.0f);  // controls locked
     CHECK(game::space_weapon_faction_icon("REBEL") == 0 && game::space_weapon_faction_icon("Empire") == 1 &&
           game::space_weapon_faction_icon("Underworld") == 2 && game::space_weapon_faction_icon("Pirates") == 3);
     // 0x2ad280: the aim pointer from Special_Weapon_Target_Action_Index (stock: Ion Cannon 1, Hypervelocity Gun 0).
@@ -2644,24 +2721,6 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
         const game::BombingRunStyle bs = game::bombardment_style(fb);
         CHECK(bs.blob_material == "Bombardment_Empire" && bs.blob_size == 400.0f);
         CHECK(game::bombardment_style(galactic::FactionRules{}).blob_material.empty());
-    }
-    {  // #717 (0x314360): pb_switch is always driven in a battle; space or no record hides it; ready needs it shown.
-        const ui::HudBombardSwitch space = game::bombard_switch(false, true, true, 1.0f);
-        CHECK(space.present && !space.shown && !space.ready);
-        const ui::HudBombardSwitch none = game::bombard_switch(true, false, true, 1.0f);
-        CHECK(none.present && !none.shown && !none.ready);
-        const ui::HudBombardSwitch wait = game::bombard_switch(true, true, false, 0.3f);
-        CHECK(wait.shown && !wait.ready && wait.recharge == 0.3f);
-        const ui::HudBombardSwitch ready = game::bombard_switch(true, true, true, 1.0f);
-        CHECK(ready.shown && ready.ready && ready.recharge == 1.0f);
-    }
-    {  // #718 (0x31acd0): deathstar_switch - space, the Empire, a TSW; ready only when shown; the latch passes through.
-        CHECK(game::tsw_switch(false, true, true, true, false).present && !game::tsw_switch(false, true, true, true, false).shown);
-        CHECK(!game::tsw_switch(true, false, true, true, false).shown && !game::tsw_switch(true, true, false, true, false).ready);
-        const ui::HudTswSwitch arming = game::tsw_switch(true, true, true, false, false);
-        CHECK(arming.shown && !arming.ready);
-        const ui::HudTswSwitch ready = game::tsw_switch(true, true, true, true, true);
-        CHECK(ready.shown && ready.ready && ready.pressed);
     }
     // §1: HardPointType names (reticle table keys) and the yaw-rotated attachment point.
     CHECK(std::string(game::hardpoint_type_name(0)) == "HARD_POINT_ENGINE" && std::string(game::hardpoint_type_name(5)) == "HARD_POINT_WEAPON_LASER");
@@ -3701,6 +3760,7 @@ int main() {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         controls_test();
         hud_feeds_test(data, spec);
+        tactical_hud_feed_test(data, spec);  // #802
         hero_roster_real_test();
         skirmish_map_real_test();  // skm1 t01 / t02
         skirmish_four_slot_real_test();  // skm2 t01 / t02
