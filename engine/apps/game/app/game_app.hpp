@@ -611,6 +611,7 @@ private:
     bool bombing_run_ready() const;  // 0x312570's `ready`: controls not locked and the local run available
     void bombing_toggle();           // 0x2e7950 (cancel = 0): start (Select_Target SFX) or cancel (Cancelled SFX)
     void bombing_end(bool cancel_sfx);
+    void strike_cancelled(bool bombard);  // a bombing-run / bombardment pick's cancel: blob off, the faction's cancel SFX
     // #717 the land orbital-bombardment pick (HUD +0x2ae6), toggled by pb_switch (0x2e7bc0): on plays the bombarding ship
     // type's SFXEvent_Bomb_Run_Select_Target (retail's +0x1360 read), a cancel the local faction's SFXEvent_Bombard_Cancelled.
     // It shares bombing_blob_ and the strike counters with the bombing-run pick (one pick at a time).

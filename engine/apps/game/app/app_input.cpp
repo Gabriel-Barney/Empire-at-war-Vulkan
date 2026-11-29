@@ -1329,8 +1329,7 @@ void App::battle_input() {
         const game::PickClick click = world_click();
         const game::PickResult r = picks_.click(pick, click, valid);
         if (r == game::PickResult::Cancelled) {
-            bombing_blob_.reset();
-            audio_.faction_sfx(bombard ? "SFXEvent_Bombard_Cancelled" : "SFXEvent_Bombing_Run_Cancelled");  // as bombard_end / bombing_end(true)
+            strike_cancelled(bombard);
             ++bombing_cancels_;
         } else if (click == game::PickClick::Confirm) {
             bombing_click = true;
@@ -1599,8 +1598,15 @@ void App::bombing_toggle() {
 
 void App::bombing_end(bool cancel_sfx) {
     if (!picks_.end(game::WorldPick::BombingRun)) return;
+    if (cancel_sfx) strike_cancelled(false);
+    else bombing_blob_.reset();
+}
+
+// A strike pick's cancel (right click, Esc, its toggle): the blob goes, the local faction's SFXEvent_Bombing_Run_Cancelled
+// (#717: SFXEvent_Bombard_Cancelled for the bombardment), 2D.
+void App::strike_cancelled(bool bombard) {
     bombing_blob_.reset();
-    if (cancel_sfx) audio_.faction_sfx("SFXEvent_Bombing_Run_Cancelled");
+    audio_.faction_sfx(bombard ? "SFXEvent_Bombard_Cancelled" : "SFXEvent_Bombing_Run_Cancelled");
 }
 
 // #717 0x314360's `shown` (0x528a10): the local player's switch is on the command bar.
@@ -1654,8 +1660,8 @@ void App::tsw_press() {
 
 void App::bombard_end(bool cancel_sfx) {
     if (!picks_.end(game::WorldPick::Bombardment)) return;
-    bombing_blob_.reset();
-    if (cancel_sfx) audio_.faction_sfx("SFXEvent_Bombard_Cancelled");
+    if (cancel_sfx) strike_cancelled(true);
+    else bombing_blob_.reset();
 }
 
 void App::move_ack(const ui::MoveAck& a) {

@@ -132,7 +132,7 @@ bool App::render_frame() {
             bview_.set_heal_selection({});
         }
         // cu9g t03 bombing-run blob; the reinforcement drop preview takes the same slot (one pick at a time).
-        bview_.set_bombing_blob(screen() != Screen::Battle ? std::nullopt : picks_.is(game::WorldPick::BombingRun) || picks_.is(game::WorldPick::Bombardment) ? bombing_blob_ : reinforce_blob_);
+        bview_.set_bombing_blob(screen() != Screen::Battle ? std::nullopt : picks_.strike() ? bombing_blob_ : reinforce_blob_);
         const auto prep0 = Clock::now();
         bview_.set_pulse_time(now_s_);  // light effects run on wall time
         bview_.prepare(gpu_, render_alpha());

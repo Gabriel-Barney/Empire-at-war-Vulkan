@@ -14,6 +14,7 @@ void WorldPicks::start(WorldPick p) {
     kind_ = p;
     unit_ = 0;
     weapon_ = objects::kNoObjectId;
+    pointer_ = 0;
     station_ = false;
 }
 

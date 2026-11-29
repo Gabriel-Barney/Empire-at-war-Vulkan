@@ -1351,7 +1351,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
                 c.targeting = ui::ability_pick_cursor(targeting.target_kind(), targeting.ability_type(), bview_.space(), hit_friendly);
             } else if (picks_.is(game::WorldPick::Reinforcement)) {
                 c.targeting = ui::CursorContext::Targeting::Reinforcement;
-            } else if (picks_.is(game::WorldPick::BombingRun) || picks_.is(game::WorldPick::Bombardment)) {
+            } else if (picks_.strike()) {
                 // POINTER_BOMBING_RUN_TARGET (HUD_GAPS §9.5); #717 0x2f5c80 gives the bombardment pick the same cursor (0x21)
                 c.targeting = ui::CursorContext::Targeting::BombingRun;
             } else if (picks_.is(game::WorldPick::SpecialWeapon)) {  // POINTER_ATTACK_WITH_SPECIAL_WEAPON_n / _INVALID

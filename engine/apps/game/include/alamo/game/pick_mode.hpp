@@ -52,6 +52,7 @@ public:
     WorldPick active() const { return kind_ == WorldPick::Ability && !ability_.active() ? WorldPick::None : kind_; }
     bool is(WorldPick p) const { return active() == p; }
     bool any() const { return active() != WorldPick::None; }
+    bool strike() const { return is(WorldPick::BombingRun) || is(WorldPick::Bombardment); }  // a land strike pick (one blob)
 
     // Starts `p` (Beacon, BombingRun or Bombardment; the others carry data and have their own begin), ending the running
     // pick silently. Returns the pick that was ended (None when none ran).
@@ -79,7 +80,7 @@ public:
 
     uint32_t reinforcement_unit() const { return is(WorldPick::Reinforcement) ? unit_ : 0; }
     objects::ObjectId special_weapon() const { return is(WorldPick::SpecialWeapon) ? weapon_ : objects::kNoObjectId; }
-    int32_t special_weapon_pointer() const { return pointer_; }
+    int32_t special_weapon_pointer() const { return is(WorldPick::SpecialWeapon) ? pointer_ : 0; }
     bool special_weapon_station() const { return is(WorldPick::SpecialWeapon) && station_; }
     const ui::TargetingController& ability() const { return ability_; }
 

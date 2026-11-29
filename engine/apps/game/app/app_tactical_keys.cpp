@@ -32,8 +32,7 @@ bool App::cancel_picks() {
     const game::WorldPick p = picks_.escape();
     if (p == game::WorldPick::Reinforcement) reinforce_blob_.reset();
     if (p == game::WorldPick::BombingRun || p == game::WorldPick::Bombardment) {
-        bombing_blob_.reset();
-        audio_.faction_sfx(p == game::WorldPick::Bombardment ? "SFXEvent_Bombard_Cancelled" : "SFXEvent_Bombing_Run_Cancelled");  // as bombard_end / bombing_end(true)
+        strike_cancelled(p == game::WorldPick::Bombardment);
         ++bombing_cancels_;
     }
     return p != game::WorldPick::None;

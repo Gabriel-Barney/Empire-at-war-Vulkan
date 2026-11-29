@@ -201,6 +201,8 @@ void escape_pause_orders() {
         CHECK(w.is(p) == (p != WorldPick::Ability));
         start(w, p);
         CHECK(w.holds_orders() == (p == WorldPick::BombingRun || p == WorldPick::Bombardment || p == WorldPick::SpecialWeapon));
+        CHECK(w.strike() == (p == WorldPick::BombingRun || p == WorldPick::Bombardment));
+        CHECK((w.special_weapon_pointer() == 3) == (p == WorldPick::SpecialWeapon));
         CHECK(w.end() == p && !w.any() && !w.holds_orders() && !w.escape_goes_to_pick());
     }
     game::WorldPicks w;
