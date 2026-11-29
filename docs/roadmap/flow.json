@@ -264,7 +264,15 @@
         {
           "id": "ARCH4",
           "label": "A4 Inside TacticalBattle",
-          "note": "unit removal · battle in a test · hangar glue"
+          "note": "unit removal · battle in a test · hangar glue",
+          "to": {
+            "ARCH5": "dashed"
+          }
+        },
+        {
+          "id": "ARCH5",
+          "label": "A5 Later: each needs a decision",
+          "note": "GalacticSim parts · galactic AI tests · upscaler names · launcher pages"
         }
       ]
     },
