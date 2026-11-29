@@ -108,37 +108,80 @@ jobs:
             Write-Host "real-time monitoring off: $($pref.DisableRealtimeMonitoring); excluded: $($pref.ExclusionPath -join ', ')"
           } catch { Write-Host "Defender exclusion not applied: $_" }
       - uses: actions/checkout@v7
-      # The runner context is not available in a job's env, so SCCACHE_DIR is set here.
-      - name: Point sccache at the runner's temp directory
-        shell: bash
-        run: echo "SCCACHE_DIR=$RUNNER_TEMP\\sccache" >> "$GITHUB_ENV"
       - uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: ${{ env.ALAMO_SCCACHE_VERSION }}
+      # The shared compiler cache is a Cloudflare R2 bucket (S3 API), read and written by every push to main and every
+      # pull request from a branch of this repository, so what one run compiles is a hit for every later run (#855).
+      # Fork pull requests get no secrets. The credentials go only to this step: it starts the sccache server, which
+      # keeps them and stays up for the job (SCCACHE_IDLE_TIMEOUT=0); the build and test steps, which run the change's
+      # code, get none in their environment. The key prefix carries the sccache version and the toolchain setup
+      # scripts' hash, so a change of either starts an empty namespace. A bucket lifecycle rule deletes old objects,
+      # since the S3 backend ignores SCCACHE_CACHE_SIZE. The server's start checks that it can use the bucket; when
+      # it cannot (not configured, a fork, or R2 unreachable), r2=false and the run uses the actions/cache steps below.
+      - id: r2
+        name: Start sccache on the shared R2 cache
+        shell: bash
+        env:
+          TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+          SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_R2_ENDPOINT }}
+          SCCACHE_BUCKET: ${{ vars.SCCACHE_R2_BUCKET }}
+          SCCACHE_REGION: auto
+          SCCACHE_S3_USE_SSL: "true"
+          SCCACHE_S3_KEY_PREFIX: landing/${{ env.ALAMO_SCCACHE_VERSION }}/${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}/
+          SCCACHE_IDLE_TIMEOUT: "0"
+        run: |
+          r2=false
+          if [ "$TRUSTED" != true ]; then
+            echo "R2 cache: not offered to a fork pull request"
+          elif [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ] || [ -z "$SCCACHE_ENDPOINT" ] || [ -z "$SCCACHE_BUCKET" ]; then
+            echo "R2 cache: not configured (secrets SCCACHE_R2_ACCESS_KEY_ID, SCCACHE_R2_SECRET_ACCESS_KEY, SCCACHE_R2_ENDPOINT; variable SCCACHE_R2_BUCKET)"
+          elif ! sccache --start-server; then
+            echo "::warning::R2 cache: the sccache server did not start on the bucket; using actions/cache"
+          elif sccache --show-stats | tee "$RUNNER_TEMP/sccache-start.txt" | grep -Eq '^Cache location +s3'; then
+            r2=true
+          else
+            echo "::warning::R2 cache: the server started without the S3 backend; using actions/cache"
+            sccache --stop-server || true
+          fi
+          if [ -f "$RUNNER_TEMP/sccache-start.txt" ]; then grep -E '^Cache location' "$RUNNER_TEMP/sccache-start.txt" || true; fi
+          echo "r2=$r2" >> "$GITHUB_OUTPUT"
+          echo "shared R2 compiler cache: $r2"
+      # Without R2 the cache is a directory saved with actions/cache. The runner context is not available in a job's
+      # env, so SCCACHE_DIR is set here.
+      - name: Point sccache at the runner's temp directory
+        if: steps.r2.outputs.r2 != 'true'
+        shell: bash
+        run: echo "SCCACHE_DIR=$RUNNER_TEMP\\sccache" >> "$GITHUB_ENV"
       # One cache entry per commit of main: only push runs save one (the "Save the compiler cache" step), and every
       # pull request restores main's newest entry. Pull request runs save none: each ~3 GB entry would only serve that
       # pull request's next push, and the repository's 10 GB cache quota held about three of them.
       # The key carries the sccache version and the toolchain setup scripts' hash: after either changes, an old cache
       # would only miss, so nothing is restored and the "mode" step can see that the build is cold.
       - id: sccache
+        if: steps.r2.outputs.r2 != 'true'
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}\sccache
           key: sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-
-      # A cold sccache build (every compile a miss, PCH off) took ~37 min on the hosted runner; the PCH build without
-      # sccache takes ~22 min. So a pull request with nothing to restore builds with the PCH. A push to main always
-      # builds through sccache, even cold, because its cache seeds every pull request.
+      # With R2 a run always builds through sccache: the shared cache is cold only for the first run after a toolchain
+      # or sccache change. Without it: a cold sccache build (every compile a miss, PCH off) took ~37 min on the hosted
+      # runner and the PCH build without sccache takes ~22 min, so a pull request with nothing to restore builds with
+      # the PCH, and a push to main always builds through sccache, even cold, because its cache seeds every pull request.
       - id: mode
         name: Choose sccache or the shared PCH
         shell: bash
         env:
+          R2: ${{ steps.r2.outputs.r2 }}
           MATCHED: ${{ steps.sccache.outputs.cache-matched-key }}
           EVENT: ${{ github.event_name }}
         run: |
-          if [ -n "$MATCHED" ] || [ "$EVENT" = push ]; then use=true; else use=false; fi
+          if [ "$R2" = true ] || [ -n "$MATCHED" ] || [ "$EVENT" = push ]; then use=true; else use=false; fi
           echo "sccache=$use" >> "$GITHUB_OUTPUT"
-          echo "restored: ${MATCHED:-nothing}; event: $EVENT; build through sccache: $use"
+          echo "R2: $R2; restored: ${MATCHED:-nothing}; event: $EVENT; build through sccache: $use"
       - id: python
         uses: actions/setup-python@v7
         with:
@@ -201,16 +244,18 @@ jobs:
             if [[ "$f" == *.json ]]; then echo '```json' >> "$GITHUB_STEP_SUMMARY"; cat "$f" >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
             else cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
           done
-      # Stopping the server flushes the cache directory before it is saved, and prints the hit rate.
+      # Stopping the server flushes the cache directory before it is saved, and prints the hit rate (with R2, the
+      # "Cache location" line names the bucket and prefix).
       - name: sccache stats
         if: ${{ always() && steps.mode.outputs.sccache == 'true' }}
         shell: bash
         run: |
           { echo '### sccache'; echo '```'; sccache --stop-server || true; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-      # Only a push to main saves, and always through sccache (a PCH build would leave the cache directory empty, and
-      # an empty saved cache counts as restored, so the next run would build cold through sccache).
+      # Without R2, only a push to main saves, and always through sccache (a PCH build would leave the cache directory
+      # empty, and an empty saved cache counts as restored, so the next run would build cold through sccache). With
+      # R2 every compile was already written to the bucket, and there is no directory to save.
       - name: Save the compiler cache
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.sccache.outcome == 'success' && steps.mode.outputs.sccache == 'true' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.r2.outputs.r2 != 'true' && steps.sccache.outcome == 'success' && steps.mode.outputs.sccache == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}\sccache

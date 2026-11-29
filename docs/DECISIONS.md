@@ -409,10 +409,15 @@ switched in its own commit only after the parity harness shows the new path insi
 Gabriel, 2026-11-13 and 2026-11-19.
 
 The shared PCH (`engine/pch`) holds std headers only and defaults ON only when no compiler cache is active (sccache
-cannot cache `/Fp` compiles). Hosted CI builds through sccache with the PCH off (2026-11-21), except a pull request with no compiler cache to
-restore, which builds with the PCH and without sccache: a cold sccache build took ~37 min, the PCH build ~22 min
-(2026-11-21). Rejected as no gain: lld-link, removing `-U ALAMO_ENGINE_MODULES`. A header diet beyond
-the bo3 split is out of scope: not to be re-added without a new decision here.
+cannot cache `/Fp` compiles). Hosted CI builds through sccache with the PCH off (2026-11-21), except a pull request with
+no compiler cache to restore, which builds with the PCH and without sccache: a cold sccache build took ~37 min, the PCH
+build ~22 min (2026-11-21). Since #855, hosted CI's compiler cache is a shared Cloudflare R2 bucket, so a run with the
+bucket always builds through sccache, and the cold-PR rule above applies only to the `actions/cache` fallback (fork pull
+requests, a run without the R2 settings, R2 unreachable). The bucket's write credentials go to pushes to `main` and to
+pull requests from branches of this repository, whose code runs in the same job: everyone who can push a branch here is
+trusted not to plant objects in the cache. Release and nightly builds do not use sccache. Rejected as no gain: lld-link,
+removing `-U ALAMO_ENGINE_MODULES`. A header diet beyond the bo3 split is out of scope: not to be re-added without a new
+decision here.
 
 ## One development entry point
 
