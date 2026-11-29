@@ -46,6 +46,7 @@
 #include "alamo/game/story_camera.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_ui.hpp"
+#include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
 #include "alamo/render/frame_fade.hpp"
@@ -349,8 +350,8 @@ private:
     const std::map<std::string, uint32_t>& bought() const override { return bought_; }
     uint64_t refused() const override { return refused_; }
     uint64_t reinforce_drops() const override { return reinforce_drops_; }
-    const std::vector<ui::HudWaypointLine>& waypoints() const override { return waypoints_; }
-    const std::vector<ui::HudOrderQueue>& queues() const override { return queues_; }
+    const std::vector<ui::HudWaypointLine>& waypoints() const override { return hud_feed_.waypoints(); }
+    const std::vector<ui::HudOrderQueue>& queues() const override { return hud_feed_.queues(); }
     uint32_t width() const override { return targets_.width; }
     uint32_t height() const override { return targets_.height; }
     const BattleView& battle_view() const override { return bview_; }
@@ -527,7 +528,6 @@ private:
     std::vector<ui::HudUnit> hud_units_;
     uint32_t hover_ship_ = 0;
     std::vector<ui::HudHardPoint> hud_hardpoints_;
-    std::vector<ui::HudBuildOption> build_opts_;  // tactical buy bar of the selected builder (TacticalHudFrame::build_options)
     std::vector<HardPointRef> hud_hp_refs_;
     ui::ReticleTable reticles_;
     ui::GuiImageResolver hud_images_;
@@ -535,7 +535,6 @@ private:
     std::vector<ui::HeroEntry> galactic_heroes_;
     size_t gui_calls_seen_ = 0, gui_log_events_ = 0;
     uint64_t gui_calls_applied_ = 0, reticle_orders_ = 0, reticle_frames_ = 0;
-    uint64_t buy_bar_behind_camera_ = 0;  // q6: frames the selected builder's buy bar was hidden (builder behind the camera)
     bool hud_hit_debug_ = false;
     // ALAMO_HUD_HIT_DEBUG=x,y: probe that fixed pixel instead of the cursor (smoke runs) and list the visible shells.
     int32_t hud_hit_px_ = -1, hud_hit_py_ = -1;
@@ -565,8 +564,8 @@ private:
         objects::ObjectHandle h;
     };
     std::vector<AutoUnit> auto_units_;  // the auto-resolve's forces when it started (losses = the ones gone after)
-    std::vector<ui::HudOrderQueue> queues_;
-    std::vector<ui::HudWaypointLine> waypoints_;  // movement path lines of the selected units (tactical HUD)
+    game::TacticalHudFeed hud_feed_;  // #802 the tactical HUD's battle feed (queue markers, path lines, wings, buttons)
+    std::vector<game::HudObject> hud_objects_;  // the drawn objects handed to the feed (ascending id)
     uint64_t pause_toggles_ = 0;
     ui::CameraSettings camera_;         // FOVs / queue modifier from the options (camera and controls dialog)
     bool tactical_fov_set_ = false;     // the player changed the tactical FOV (else TacticalCameras.xml's applies)
@@ -591,12 +590,9 @@ private:
     };
     std::vector<FlyTextRecord> fly_texts_;
     std::vector<ui::HudFlyText> fly_hud_;
-    // #645 [port] fleet groups on: the reinforcement pad's group label for reserve `reserve` (its pick, else the
-    // galactic-fleet rule's group: the group's name, else "Group <id>"; "No group"; "New group"), and the next choice on a
-    // right click (the rule, each of the local player's groups in creation order, no group), sent as AssignReserve.
-    std::u32string reserve_group_label(const sim::TacticalBattle& b, objects::ObjectId reserve) const;
+    // #645 [port] fleet groups on: the next group choice for reserve `reserve` on a right click on its reinforcement pad
+    // (the galactic-fleet rule, each of the local player's groups in creation order, no group), sent as AssignReserve.
     void cycle_reserve_group(objects::ObjectId reserve);
-    ui::SidebarInput sidebar_in_;  // #478 the skirmish_upgrade sidebar's input of this frame
     // cu9g t03 (HUD_GAPS §9.4 - §9.6): the land bombing-run targeting state (HUD +0x20b2): toggled by the b_special_weapon
     // click and the super-weapon hotkey; the world's next left click on a valid point sends command 28.
     bool bombing_targeting_ = false;
@@ -634,7 +630,6 @@ private:
                           std::vector<ui::HudAction>& acts);
     void interface_hotkey(uint16_t slot);  // QuickSave / QuickLoad / Screenshot (galactic and tactical)
     bool tactical_button(const ui::HudAction& a);  // true = handled (c_button00 / 02 / 04, b_reinforcement, beacon, ...)
-    void fill_command_buttons(ui::TacticalHudFrame& hf) const;  // b_retreat / b_reinforcement / beacon / movie mode state
     bool reinforce_available(objects::ObjectId galactic_id) const override;
     void toggle_reinforcement_list();  // R / b_reinforcement (#463): open / close the reinforcement list
     bool cancel_picks();               // Esc: ends a reinforcement / bombing-run / beacon pick (true when one was on)
@@ -643,11 +638,7 @@ private:
     // [port: Gabriel, 2026-11-13] squadron wings (ui::HudWing): wing 0 = the local player's fighter squadrons, wing 1 =
     // its bomber squadrons (a member type with Bomber in its CategoryMask). F2 / F3 or the wing buttons select one; a
     // second press within 0.4 s centres the camera on it.
-    void fill_wings(ui::TacticalHudFrame& hf);
-    void fill_fleet_groups(ui::TacticalHudFrame& hf);  // [port: Gabriel] fleet groups in the selected-unit bar (#174)
     void select_wing(size_t wing, bool add, bool centre_only);
-    std::vector<ui::HudWing> wings_;
-    std::vector<ui::HudFleetGroup> fleet_groups_;
     std::vector<ui::HudFleetGoal> fleet_goals_;  // [port: Gabriel] #179 move preview of the aimed move
     int32_t wing_last_ = -1;           // wing selected last and when (double press -> camera)
     double wing_last_s_ = -1.0e30;

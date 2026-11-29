@@ -908,7 +908,7 @@ void App::end_battle() {
     bview_.stop(gpu_);
     if (ui_.load.is_open()) ui_.load.close();
     orders_.set_selection({});
-    queues_.clear();
+    hud_feed_.clear();
     if (demo_session()) return;  // OI host: no battle-end screen; the attract controller moves on (screen() stays Menu)
     // story t13 (BT §2.9.6): the battle end took the dialog-skip flag 0x140b305ed of a LINK_TACTICAL record: the dialog
     // callback 0x87770 returns without the battle-summary dialog. [M] It also sets the galactic mode's battle-end-closed flag
