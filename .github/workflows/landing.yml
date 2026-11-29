@@ -1,9 +1,12 @@
 # The required check for every pull request into main (docs/GROUND_UP_WORKFLOW_DESIGN.md "Evidence and integration").
 # One aggregate status, "landing", succeeds only when the jobs the change needs report success for this candidate:
-#   docs-only change  -> docs   (doc-reference lint)
-#   anything else     -> engine (pinned MSVC toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
-#                                through sccache, or with the shared PCH when a pull request has no cache to restore,
-#                                and the synthetic suite)
+#   docs-only change  -> docs     (doc-reference lint)
+#   launcher/ change  -> launcher (pinned MSVC and Rust toolchains, the doc-reference and mod-system lints,
+#                                  dev.cmd launcher-test)
+#   anything else     -> engine   (pinned MSVC toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
+#                                  through sccache, or with the shared PCH when a pull request has no cache to restore,
+#                                  and the synthetic suite)
+# A change can need engine and launcher both; a push to main always runs both.
 # Retail, Vulkan and trace evidence is a recorded local run, never hosted CI (docs/DECISIONS.md "Retail and GPU
 # evidence is a recorded local run").
 name: landing
@@ -30,11 +33,12 @@ concurrency:
 
 jobs:
   # classify, docs and landing run only Python (standard library) and git, so they take the faster-starting Ubuntu
-  # runner; only the engine job needs Windows and MSVC.
+  # runner; only the engine and launcher jobs need Windows and MSVC.
   classify:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.paths.outputs.code }}
+      launcher: ${{ steps.paths.outputs.launcher }}
       simulation: ${{ steps.paths.outputs.simulation }}
     steps:
       - uses: actions/checkout@v7
@@ -44,7 +48,7 @@ jobs:
         with:
           python-version: "3.15"
       # tools/landing_gate.py (self-test: CTest alamo_landing_gate_selftest) prints each path's class and writes
-      # code=true|false; an empty change list or a path it cannot classify fails the job. A simulation change
+      # code= and launcher=true|false; an empty change list or a path it cannot classify fails the job. A simulation change
       # (tests/simulation_paths.txt) fails without a "Behaviour:" line in the description (docs/SIMULATION.md "Declared
       # behaviour changes"), and so does a changed behaviour check reference under "Behaviour: none" (docs/SIMULATION.md
       # "Behaviour check"). The description is read now, not from the event, so re-running the failed jobs after
@@ -66,9 +70,10 @@ jobs:
           if [ "$EVENT" = pull_request ]; then gh pr view "$PR" --json body -q .body > "$body"; fi
           python -I tools/landing_gate.py classify --event "$EVENT" --base "$BASE" --head "$HEAD" --body-file "$body"
 
+  # The launcher job runs the same lint, so a change with launcher paths does not need this job.
   docs:
     needs: classify
-    if: needs.classify.outputs.code == 'false'
+    if: needs.classify.outputs.code == 'false' && needs.classify.outputs.launcher == 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -226,8 +231,69 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # The Command Center launcher (launcher/, Rust): never part of the engine build (docs/DECISIONS.md "Command Center
+  # launcher"). The engine's tests that read launcher files run in the engine job: tools/landing_gate.py classes those
+  # files as code too. The engine job's toolchain cache supplies MSVC and the venv dev.cmd runs from.
+  launcher:
+    needs: classify
+    if: needs.classify.outputs.launcher == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      # Restore only: the engine job owns this cache and saves it.
+      - id: toolchain
+        uses: actions/cache/restore@v6
+        with:
+          path: toolchain
+          key: toolchain-engine-${{ steps.python.outputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
+      # The pinned Rust toolchain (toolchain/12_rust.cmd) and cargo's registry live under toolchain/rust; the release
+      # build's dependencies under launcher/target. One entry per Rust setup script and Cargo.lock, saved by a push to
+      # main only (as the compiler cache), so pull requests restore main's and rebuild only the launcher's own crate.
+      - id: cargo
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            toolchain/rust
+            launcher/target
+          key: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-${{ hashFiles('launcher/Cargo.lock') }}
+          restore-keys: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-
+      - name: Install the pinned toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        shell: cmd
+        # --accept-msvc-license: the Visual Studio license is accepted for CI installs (approved by Gabriel, 2026-11-21).
+        run: call toolchain\2_setup.cmd --engine-only --accept-msvc-license
+      # Reports "present" when the restored cache already has it.
+      - name: Install the pinned Rust toolchain
+        shell: cmd
+        run: |
+          call toolchain\12_rust.cmd || (type toolchain\rust.log & exit /b 1)
+          if exist toolchain\downloads rmdir /s /q toolchain\downloads
+      # The engine's lints that read launcher/ (the engine job runs them as CTest entries).
+      - name: Doc-reference and mod-system lints
+        run: |
+          python -I tools/lint/check_doc_refs.py --root .
+          python -I tools/lint/check_doc_refs.py --selftest
+          python -I tools/lint/check_mod_system.py
+          python -I tools/lint/check_mod_system.py --selftest
+      - name: dev.cmd launcher-test
+        shell: cmd
+        run: call .\dev.cmd launcher-test
+      - name: Save the launcher cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.cargo.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            toolchain/rust
+            launcher/target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+
   landing:
-    needs: [classify, docs, engine]
+    needs: [classify, docs, engine, launcher]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -247,12 +313,15 @@ jobs:
         env:
           CLASSIFY: ${{ needs.classify.result }}
           CODE: ${{ needs.classify.outputs.code }}
+          LAUNCHER: ${{ needs.classify.outputs.launcher }}
           DOCS: ${{ needs.docs.result }}
           ENGINE: ${{ needs.engine.result }}
+          LAUNCHER_JOB: ${{ needs.launcher.result }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           CANDIDATE: ${{ github.sha }}
         run: >-
-          python -I tools/landing_gate.py aggregate --classify "$CLASSIFY" --code "$CODE" --docs "$DOCS" --engine "$ENGINE"
+          python -I tools/landing_gate.py aggregate --classify "$CLASSIFY" --code "$CODE" --launcher "$LAUNCHER"
+          --docs "$DOCS" --engine "$ENGINE" --launcher-job "$LAUNCHER_JOB"
           --event "$EVENT" --base "$BASE" --head "$HEAD" --candidate "$CANDIDATE"
