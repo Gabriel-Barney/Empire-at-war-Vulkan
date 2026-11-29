@@ -95,9 +95,13 @@ jobs:
     # "Build speed"). The check step sets the launcher only when the "mode" step chooses sccache.
     # CTEST_PARALLEL_LEVEL runs the synthetic suite four tests at a time (the hosted runner has 4 vCPUs), as
     # dev.local.cmd does on the development machine; tests that share state carry a CTest RESOURCE_LOCK.
+    # SCCACHE_CACHE_SIZE caps the cache sccache trims to (least recently used first) and so each saved entry. At 3G
+    # every entry sat at the cap (~3.15 GB), one per push to main, and the repository's caches reached 13.2 GB of the
+    # 10 GB quota (2026-11-29). 1536M (sccache takes whole numbers) is the first step
+    # down; watch the hit rate before going lower.
     env:
       CTEST_PARALLEL_LEVEL: 4
-      SCCACHE_CACHE_SIZE: 3G
+      SCCACHE_CACHE_SIZE: 1536M
       ALAMO_SCCACHE_VERSION: v0.19.0
     steps:
       # Keep Defender's real-time scan off the workspace and the runner temp folder (the compiler cache, the build's
@@ -121,8 +125,8 @@ jobs:
         with:
           version: ${{ env.ALAMO_SCCACHE_VERSION }}
       # One cache entry per commit of main: only push runs save one (the "Save the compiler cache" step), and every
-      # pull request restores main's newest entry. Pull request runs save none: each ~3 GB entry would only serve that
-      # pull request's next push, and the repository's 10 GB cache quota held about three of them.
+      # pull request restores main's newest entry. Pull request runs save none: each entry (up to
+      # SCCACHE_CACHE_SIZE) would only serve that pull request's next push, and the 10 GB quota held about three 3 GB ones.
       # The key carries the sccache version and the toolchain setup scripts' hash: after either changes, an old cache
       # would only miss, so nothing is restored and the "mode" step can see that the build is cold.
       - id: sccache
