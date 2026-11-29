@@ -2,7 +2,7 @@
 // canvas), controls (buttons, check / radio groups, sliders, lists, combos, edits), focus and keyboard navigation,
 // modal routing through InputRouter, the menu flow (main menu -> single player -> campaign selection, pause menu ->
 // save / quit, audio options, keyboard capture), load screens (Begin hidden -> shown + focused + GUI_Text_Hint_SFX,
-// multiplayer bars), the galactic HUD (labels, zoom alpha, build pads -> Production, queue cancel, fleet pads,
+// multiplayer rows hidden), the galactic HUD (labels, zoom alpha, build pads -> Production, queue cancel, fleet pads,
 // objectives) and the Lua GUI ops. With ALAMO_FOC_DATA: the shipped files through the VFS and the real campaign list.
 #include <algorithm>
 #include <cmath>
@@ -1547,7 +1547,8 @@ void test_load_screen() {
         art.size = {512.0f, 1024.0f};
         CHECK(!gui_full_screen_art(art));
     }
-    CHECK(d && !d->get("IDC_PROGRESS0")->visible && d->get("IDC_PROGRESS_SOLO")->visible && d->get("IDC_PLANET_ICON")->image == "i_planet_kuat.tga");
+    CHECK(d && !d->get("IDC_PROGRESS0")->visible && !d->get("IDC_PROGRESS1")->visible && !d->get("IDC_PLAYER_NAME_0")->visible &&
+          !d->get("IDC_PLAYER_NAME_1")->visible && d->get("IDC_PROGRESS_SOLO")->visible && d->get("IDC_PLANET_ICON")->image == "i_planet_kuat.tga");
     std::vector<LoadScreenEvent> out;
     progress = 0.4f;
     ls.update({}, out);
@@ -1567,21 +1568,13 @@ void test_load_screen() {
     ls.update(ev, out);
     CHECK(out.size() == 1 && out[0].kind == LoadScreenEvent::Kind::Begin && !ls.is_open() &&
           env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG") == nullptr);
-    // Multiplayer: per-player bars; closes with Begin when everybody is done.
-    info.multiplayer = true;
-    info.players = {U"Alpha", U"Beta"};
+    // Without a Begin button the dialog closes with Begin as soon as loading completes.
+    info.begin_button = false;
     CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, info));
-    d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
-    CHECK(d && d->get("IDC_PROGRESS0")->visible && d->get("IDC_PROGRESS1")->visible && !d->get("IDC_PROGRESS_SOLO")->visible &&
-          d->get("IDC_PLAYER_NAME_1")->text == U"Beta");
     out.clear();
-    ls.set_player_progress(0, 1.0f);
-    ls.set_player_progress(1, 0.5f);
     ls.update({}, out);
-    CHECK(out.empty() && d->get("IDC_PROGRESS1")->value == 50);
-    ls.set_player_progress(1, 1.0f);
-    ls.update({}, out);
-    CHECK(out.size() == 2 && out[1].kind == LoadScreenEvent::Kind::Begin && !ls.is_open());
+    CHECK(out.size() == 2 && out[0].kind == LoadScreenEvent::Kind::Ready && out[1].kind == LoadScreenEvent::Kind::Begin &&
+          !ls.is_open());
     CHECK(std::string(load_screen_dialog(LoadScreenKind::SpaceMission)) == "IDD_SPACE_MISSION_LOAD_DIALOG");
     // #138, legacy docs/re/UI.md §5.1 "Which dialog": a SET_TACTICAL_MAP override (story_map) or a save taken in the battle
     // with its map named (from_save) takes the Mission pair; a LINK_TACTICAL battle (neither) and a save whose battle has

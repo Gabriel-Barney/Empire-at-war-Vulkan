@@ -534,9 +534,6 @@ static void test_hand_cases() {
     s.revealed.set(2, false);
     gp.update(s, 90);
     CHECK(!gp.revealed_mask().test(2) && gp.revealed_mask().test(1));
-    s.multiplayer = true;
-    gp.update(s, 120);
-    CHECK(gp.revealed_mask().test(2));
 
     // The consumer paths are ordinary equations of the language.
     CHECK(gp.consumer_paths().size() == 4 && gp.consumer_paths().equation(0).parsed);

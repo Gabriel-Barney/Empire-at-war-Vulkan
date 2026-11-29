@@ -691,10 +691,8 @@ bool GameSession::auto_resolving() const {
     return local_in_head_conflict();
 }
 
-// --- P4 host: Withdraw (retail's multiplayer-only auto-resolve dialog; no UI caller in the port) and the retreat
-// dialog's Autoresolve, both through the command stream (recorded, replayed, drained at the command phase like
-// battle_choice_event) ---
-bool GameSession::withdraw() { return host_ && submit(commands::EventData(commands::EventType::Withdrawl)).ok(); }
+// --- P4 host: the retreat dialog's Autoresolve, through the command stream (recorded, replayed, drained at the command
+// phase like battle_choice_event) ---
 
 commands::EventData tactical_auto_resolve_event() {
     const uint8_t b = 1;
