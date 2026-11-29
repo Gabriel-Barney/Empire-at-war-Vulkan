@@ -1889,7 +1889,7 @@ void test_leaf_cache() {
     fill_category_masks(tinfo);
     const std::span<const GalacticAiTypeInfo> ti(tinfo);
     const uint64_t frig = static_cast<uint64_t>(ai_category_bit("Frigate"));
-    GalacticSimTokenResolver res(sim, ti, nullptr, {});
+    GalacticSimTokenResolver res(sim, ti, {});
     const int32_t f0 = sim.frame() + 100;  // a stamp of 0 is never a hit (§9.9): start the resolver clock past it
     res.refresh(f0);
     EvalContext c;
@@ -1966,7 +1966,7 @@ void test_leaf_cache() {
     // Save / load keeps the entries, their stamps and the visible flags.
     ByteWriter w;
     res.write(w);
-    GalacticSimTokenResolver copy(sim, ti, nullptr, {});
+    GalacticSimTokenResolver copy(sim, ti, {});
     ByteReader rd(w.bytes());
     CHECK(copy.read(rd) && rd.ok() && copy.cache_size() == res.cache_size() && copy.visible_flags(7, 1) == 0x2B8u);
     ByteWriter w2;
@@ -2160,7 +2160,7 @@ void test_token_registry() {
     std::vector<GalacticAiTypeInfo> tinfo(tTypes);
     fill_category_masks(tinfo);
     const std::span<const GalacticAiTypeInfo> ti(tinfo);
-    GalacticSimTokenResolver res(sim, ti, nullptr, {});
+    GalacticSimTokenResolver res(sim, ti, {});
     res.refresh(sim.frame() + 100);
     EvalContext c;
     c.self = 0;
@@ -2231,7 +2231,7 @@ void test_token_registry() {
     size_t keyed = 0, crossed = 0;
     for (const GalacticSimTokenResolver::FoggedLeaf& l : fogged) {
         CHECK(GalacticSimTokenResolver::path_registered(Root::Target, l.path) && l.mask != 0);
-        GalacticSimTokenResolver fresh(sim, ti, nullptr, {});
+        GalacticSimTokenResolver fresh(sim, ti, {});
         fresh.refresh(sim.frame() + 100);
         CHECK(!fresh.cache_holds(l.key, 7, c.self));
         if (l.path == "HASSTRUCTURE") CHECK(evaluate(eqs, eqs.find("Fog_HasStructure"), c, fresh).ok);

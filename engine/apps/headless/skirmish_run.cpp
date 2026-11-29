@@ -764,7 +764,7 @@ void add_galactic_context([[maybe_unused]] const Session& s, [[maybe_unused]] co
     };
     auto c = std::make_shared<Context>();
     c->types = ai::make_galactic_ai_type_info(s.types);
-    c->res = std::make_unique<ai::GalacticSimTokenResolver>(gs, c->types, nullptr, ai::GalacticSimTokenResolver::Hooks{});
+    c->res = std::make_unique<ai::GalacticSimTokenResolver>(gs, c->types, ai::GalacticSimTokenResolver::Hooks{});
     const galactic::GalacticSim* g = &gs;
     bo.galactic_resolver = [c, g]() -> const ai::TokenResolver* {
         c->res->refresh(g->frame());
