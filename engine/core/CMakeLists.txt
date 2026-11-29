@@ -52,8 +52,7 @@ target_link_libraries(alamo_core_compat_issue_tests PRIVATE alamo_core alamo_tes
 add_test(NAME alamo_core_compat_issue_tests COMMAND alamo_core_compat_issue_tests)
 set_tests_properties(alamo_core_compat_issue_tests PROPERTIES TIMEOUT 60)
 
-# Q1: dmath accuracy vs the CRT. Bit-identical outputs across commits: the scenario dmath of
-# tools/goldens/scenarios.json (--write-golden <file>; no stored digests).
+# Q1: dmath accuracy vs the CRT. Not compared across commits (no stored digests; --write-golden <file> writes them).
 add_executable(alamo_core_dmath_tests tests/test_dmath.cpp)
 target_link_libraries(alamo_core_dmath_tests PRIVATE alamo_core alamo_test_support)
 add_test(NAME alamo_core_dmath_tests

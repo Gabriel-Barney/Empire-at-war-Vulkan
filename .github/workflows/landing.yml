@@ -44,7 +44,8 @@ jobs:
       # tools/landing_gate.py (self-test: CTest alamo_landing_gate_selftest) prints each path's class and writes
       # code=true|false; an empty change list or a path it cannot classify fails the job. A simulation change
       # (tests/simulation_paths.txt) fails without a "Behaviour:" line in the description (docs/SIMULATION.md "Declared
-      # behaviour changes"). The description is read now, not from the event, so re-running the failed jobs after
+      # behaviour changes"), and so does a changed behaviour check reference under "Behaviour: none" (docs/SIMULATION.md
+      # "Behaviour check"). The description is read now, not from the event, so re-running the failed jobs after
       # editing it sees the edit.
       - id: paths
         name: Classify changed paths

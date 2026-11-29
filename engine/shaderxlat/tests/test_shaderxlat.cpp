@@ -463,8 +463,7 @@ void test_emitter(const std::vector<Blob>& syn) {
         if (f.samplers.size() == 3) CHECK(f.samplers[1].dim == TextureDim::Cube);
     }
 
-    // Emitted HLSL across commits: the scenario shaderxlat_emitter (tools/goldens/scenarios.json; no stored
-    // golden). --write-golden / --golden-out write it.
+    // Emitted HLSL is not compared across commits (no stored golden). --write-golden / --golden-out write it.
     if (!g_write_golden) return;
     const std::filesystem::path gdir =
         g_golden_out.empty() ? std::filesystem::path(ALAMO_SHADERXLAT_GOLDEN_DIR) : std::filesystem::path(g_golden_out);

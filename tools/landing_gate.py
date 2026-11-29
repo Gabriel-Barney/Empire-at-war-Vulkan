@@ -4,7 +4,8 @@
   landing_gate.py classify --event E [--base SHA --head SHA --body-file F]
                       which jobs a change needs: prints each path's class and writes code= and simulation=true|false
                       to GITHUB_OUTPUT; a simulation change (tests/simulation_paths.txt) whose pull request
-                      description F has no 'Behaviour:' line fails
+                      description F has no 'Behaviour:' line fails, and so does a changed behaviour check reference
+                      (tests/goldens/behaviour/, other than a new one) under 'Behaviour: none'
   landing_gate.py aggregate --classify R --code C --docs R --engine R [--event E --base SHA --head SHA --candidate SHA]
                       the one "landing" verdict from the job results; the candidate's commits go in the step summary
   landing_gate.py selftest
@@ -111,6 +112,22 @@ def missing_behaviour_error(sim_files: list[str], body: str) -> str | None:
             "description, then re-run the failed jobs (docs/SIMULATION.md \"Declared behaviour changes\")")
 
 
+BEHAVIOUR_REFERENCES = "tests/goldens/behaviour/"
+
+
+def changed_reference_error(files: list[str], body: str, added: frozenset[str] = frozenset()) -> str | None:
+    """The error for a pull request that changes or deletes a behaviour check reference without declaring a behaviour
+    change, or None (docs/SIMULATION.md "Behaviour check"). A reference in `added` is a new scenario's: no change."""
+    refs = sorted(f for f in files if f.startswith(BEHAVIOUR_REFERENCES) and f not in added)
+    declared = behaviour_line(body)
+    if not refs or (declared is not None and declared.strip().rstrip(".").lower() != "none"):
+        return None
+    shown = ", ".join(refs[:5]) + (f" and {len(refs) - 5} more" if len(refs) > 5 else "")
+    return (f"this pull request changes behaviour check references ({shown}) but its 'Behaviour:' line is "
+            f"'{declared or ''}'. A changed reference is a behaviour change: declare it as 'Behaviour: ' and the "
+            "scenarios and systems that change, or restore the references (docs/SIMULATION.md \"Behaviour check\")")
+
+
 def _append(env_var: str, text: str) -> None:
     path = os.environ.get(env_var)
     if path:
@@ -125,7 +142,13 @@ def _changed_files(base: str, head: str) -> list[str]:
     return [f for f in out.splitlines() if f]
 
 
-def cmd_classify(a: argparse.Namespace, changed_files=_changed_files) -> int:
+def _added_files(base: str, head: str) -> list[str]:
+    out = subprocess.run(["git", "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "--diff-filter=A",
+                          f"{base}...{head}"], capture_output=True, encoding="utf-8", check=True).stdout
+    return [f for f in out.splitlines() if f]
+
+
+def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_files=_added_files) -> int:
     if a.event != "pull_request":
         code, sim = True, []
         print("not a pull request: full check")
@@ -139,7 +162,8 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files) -> int:
         if a.body_file:
             with open(a.body_file, encoding="utf-8") as fh:
                 body = fh.read()
-        error = missing_behaviour_error(sorted(sim), body)
+        error = missing_behaviour_error(sorted(sim), body) or changed_reference_error(
+            files, body, frozenset(added_files(a.base, a.head)))
         if error:
             raise GateError(error)
         if sim:
@@ -167,7 +191,7 @@ def cmd_aggregate(a: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str], changed_files=_changed_files) -> int:
+def main(argv: list[str], changed_files=_changed_files, added_files=_added_files) -> int:
     if argv == ["selftest"]:
         return selftest()
     p = argparse.ArgumentParser(prog="landing_gate.py", description=__doc__,
@@ -184,7 +208,7 @@ def main(argv: list[str], changed_files=_changed_files) -> int:
     a = p.parse_args(argv)
     try:
         if a.command == "classify":
-            return cmd_classify(a, changed_files)
+            return cmd_classify(a, changed_files, added_files)
         return cmd_aggregate(a)
     except GateError as e:
         print(f"::error::{e}")
@@ -194,7 +218,8 @@ def main(argv: list[str], changed_files=_changed_files) -> int:
 # ------------------------------------------------------------------------------------------------- self-test
 
 class _RunsMain:
-    def run_main(self, argv: list[str], files: list[str] | None = None) -> tuple[int, str, str, str]:
+    def run_main(self, argv: list[str], files: list[str] | None = None,
+                 added: list[str] | None = None) -> tuple[int, str, str, str]:
         """Runs main() as the workflow does; returns exit code, stdout, GITHUB_OUTPUT and GITHUB_STEP_SUMMARY."""
         with tempfile.TemporaryDirectory() as d:
             out_path, summary_path = os.path.join(d, "output"), os.path.join(d, "summary")
@@ -203,7 +228,8 @@ class _RunsMain:
             buf = io.StringIO()
             try:
                 with contextlib.redirect_stdout(buf):
-                    code = main(argv, changed_files=lambda base, head: list(files or []))
+                    code = main(argv, changed_files=lambda base, head: list(files or []),
+                                added_files=lambda base, head: list(added or []))
             finally:
                 for k, v in old.items():
                     if v is None:
@@ -321,6 +347,27 @@ class _BehaviourTests(_RunsMain, unittest.TestCase):
         self.assertIsNone(missing_behaviour_error(sim, "Behaviour: none"))
         self.assertIsNone(missing_behaviour_error(sim, "Behaviour: unit pathing (movement), space_ai_b2"))
         self.assertIsNone(missing_behaviour_error([], ""))  # no simulation path: no line needed
+
+    def test_changed_reference_needs_a_declared_change(self):
+        ref = ["tests/goldens/behaviour/alamo_headless_replay_workers.crc", "engine/core/src/sim_rng.cpp"]
+        for body in ("Behaviour: none\n", "**Behaviour:** None.\n", ""):
+            reason = changed_reference_error(ref, body)
+            self.assertIn("alamo_headless_replay_workers.crc", reason, body)
+            self.assertIn("Behaviour check", reason)
+        self.assertIsNone(changed_reference_error(ref, "Behaviour: rng stream order (combat), replay\n"))
+        self.assertIsNone(changed_reference_error(["tests/goldens/mods/x.json"], "Behaviour: none\n"))
+        self.assertIsNone(changed_reference_error(ref, "Behaviour: none\n", frozenset(ref[:1])))  # a new scenario
+        with tempfile.TemporaryDirectory() as d:
+            body = os.path.join(d, "body.md")
+            for text, want in (("Behaviour: none\n", 1), ("Behaviour: rng stream order (combat), replay\n", 0)):
+                with open(body, "w", encoding="utf-8") as f:
+                    f.write(text)
+                code, out, _, _ = self.run_main(["classify", "--event", "pull_request", "--body-file", body], ref)
+                self.assertEqual(code, want, out)
+                if want:
+                    self.assertIn("::error::this pull request changes behaviour check references", out)
+                    self.assertEqual(self.run_main(["classify", "--event", "pull_request", "--body-file", body], ref,
+                                                   added=ref[:1])[0], 0)  # added, not changed
 
     def test_classify_undeclared_declared_and_non_simulation_changes(self):
         sim, other = ["engine/core/src/sim_rng.cpp"], ["engine/render/src/jam_fx.cpp"]

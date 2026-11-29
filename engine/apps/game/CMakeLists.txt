@@ -378,8 +378,8 @@ function(alamo_game_add_exe)
   # Smoke tests (need ALAMO_FOC_DATA; exit 0 "skipped" without it): scripted input through the real menus, PNGs to
   # <build>/smoke_out (Int-final: one folder per build, so the three compilers' runs never overwrite each other), per-tick
   # CRC of the run == a fresh presentation-off replay of its command stream, 0 validation messages.
-  # the run's CRC log, command recording and screenshots across commits are the scenarios game_smoke_<kind> of
-  # tools/goldens/scenarios.json (nightly tier; no stored .crc / .rec / baseline PNGs). compare_smoke.cmake still compares
+  # the run's CRC log, command recording and screenshots are not compared across commits (game data; no stored .crc /
+  # .rec / baseline PNGs). compare_smoke.cmake still compares
   # two logs of one build (the screens run against the campaign run; -DHEADLESS for checkpoint logs).
   set(_smoke_headless "")
   if(TARGET alamo_headless)
