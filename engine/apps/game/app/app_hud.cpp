@@ -8,6 +8,13 @@
 namespace alamo_game_app {
 
 // ------------------------------------------------------------------------------------------------ HUD frames
+std::string_view App::displayed_object_name(const galactic::GalacticSim& g, objects::ObjectHandle object) const {
+    if (g.store().alive(object))
+        if (auto pending = pending_renames_.find(static_cast<uint32_t>(g.store().id(object))); pending != pending_renames_.end())
+            return pending->second.name;
+    return g.object_name(object);
+}
+
 // g_planet_fleet faction-emblem index of `player`: GALAXY_MAP_PRESENTATION §1.4, 0x3d18f0 maps the faction NAME to the
 // Icon_Alternate list - Rebel 0, Empire 1, Pirate 2, Underworld 3, any other faction 4 (a retail hard-code, so a mod's
 // factions get emblem 4 as in the original; exact names, any case, instead of the port's old substring match;
@@ -791,6 +798,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     f.screen_text = screen_text_;
     f.time = now_s_;
     f.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
+    f.dialog_has_focus = ui_.gui.has_focus();
     // HUD_GAPS §6: no galactic hover (planet rings, tooltips) under an open GUI dialog (the story dialog).
     if (ui_.gui.hit(input_.mouse_x(), input_.mouse_y()) || bench_active()) f.cursor_px = {-1.0e6f, -1.0e6f};  // BM2a: no hover
     if (hud_hit_debug_) {
@@ -812,7 +820,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     // three panes. The visibility is the map stacks' rule (planet_icons): own and allied fleets always, others with
     // FleetPresence and not all-stealthed, their units only with FleetContents (else one blank unit, as the map's single stack).
     // #515: each unit's fleet-lead flag (GalacticSim::pathfinder) and whether its type may lead (not TACTICAL_SUPER_WEAPON).
-    f.providers.fleets = [s, types, otypes = &data_.types](uint32_t planet, std::vector<ui::GalacticFleet>& out) {
+    f.providers.fleets = [this, s, types, otypes = &data_.types](uint32_t planet, std::vector<ui::GalacticFleet>& out) {
         const galactic::GalacticSim* gs = s ? s->galaxy() : nullptr;
         if (!gs) return;
         const PlanetIndex row = planet_index(*gs, planet);
@@ -830,7 +838,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             gf.fleet = st.alive(fl.object) ? static_cast<uint32_t>(st.id(fl.object)) : 0u;
             gf.slot = fl.slot;
             gf.enemy = fl.owner != me;
-            gf.name = ui::utf8_to_utf32(gs->object_name(fl.object));  // [port: Gabriel] fleet / ship names
+            gf.name = ui::utf8_to_utf32(displayed_object_name(*gs, fl.object));
             bool all_stealth = true;
             for (const objects::ObjectHandle m : fl.contents) {
                 if (!st.alive(m)) continue;
@@ -841,7 +849,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
                 }
                 const objects::TypeIndex t = st.type(m);
                 gf.units.push_back({static_cast<uint32_t>(st.id(m)), t < types->size() ? (*types)[t].icon_name : std::string(), 1, false, t,
-                                    ui::utf8_to_utf32(gs->object_name(m)), gs->pathfinder(m),
+                                    ui::utf8_to_utf32(displayed_object_name(*gs, m)), gs->pathfinder(m),
                                     otypes->has_behavior(t, objects::BehaviorSet::Space, objects::beh::TacticalSuperWeapon)});
             }
             if (gf.units.empty() || gf.fleet == 0 || (!own && all_stealth)) continue;
@@ -1088,6 +1096,7 @@ void App::build_tactical_hud() {
     }
     // Pause look, radar picture (fog of war), queue markers of the selected units (sim queued_orders, const reads).
     hf.paused = session_ && session_->pause_requested();
+    hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
     if (!radar_.empty()) hf.radar_image = &radar_;
     hf.radar_events = &radar_events_;

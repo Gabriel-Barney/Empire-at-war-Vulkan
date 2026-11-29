@@ -1670,15 +1670,14 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 // left edge plus a small inset); when wider than the field less 2 x padding trailing characters are dropped.
                 const size_t sel = static_cast<size_t>(c.selected);
                 const Rgba8* ic = sel < c.item_colors.size() ? &c.item_colors[sel] : nullptr;
-                GuiRect tr{f.min, {f.max.x - bw, f.max.y}};
-                const float avail = tr.width() - 2.0f * kFieldInset;
+                GuiRect tr{{f.min.x + kFieldInset, f.min.y}, {f.max.x - bw - kFieldInset, f.max.y}};
                 std::u32string_view txt = c.items[sel];
-                if (fonts_) {
+                if (tr.width() <= 0.0f) txt = {};
+                if (fonts_ && !c.fit_combo_text) {
                     const HudTextStyle ms = text_style(d, i, false);
                     if (ms.font >= 0)
-                        while (!txt.empty() && measure_text_block(*fonts_, canvas_, txt, 0.0f, ms).width > avail) txt.remove_suffix(1);
+                        while (!txt.empty() && measure_text_block(*fonts_, canvas_, txt, 0.0f, ms).width > tr.width()) txt.remove_suffix(1);
                 }
-                if (c.left_justified) tr.min.x += kFieldInset;
                 draw_text(dl, layer, d, i, txt, tr, c.left_justified ? TextAlign::Left : TextAlign::Center, false, true, !c.enabled && !ic, ic);
             }
             if (c.open) {  // drop-down list on the popup layer

@@ -51,7 +51,9 @@ int32_t display_mode_index(const std::vector<DisplayMode>& modes, uint32_t w, ui
 //                takes exclusive Vulkan full screen when the driver offers it (App::sync_exclusive_fullscreen);
 //   Borderless - the monitor keeps (or gets back) the user's desktop resolution, takes the mode's refresh rate when it is
 //                offered at that resolution, and a frameless window covers the whole monitor (the mode's size is unused).
-bool apply_display_mode(void* hwnd, const DisplayMode& m, std::string* log = nullptr, ui::WindowMode mode = ui::WindowMode::Windowed);
+bool apply_display_mode(void* hwnd, const DisplayMode& m, std::string* log = nullptr, ui::WindowMode mode = ui::WindowMode::Windowed,
+                        std::wstring_view preferred_device = {});
+std::wstring display_device_name(void* hwnd);  // name to keep across a fullscreen focus loss
 // The profile / log name of a window mode ("fullscreen", "borderless", "windowed") and back (unknown text: nullopt).
 const char* window_mode_name(ui::WindowMode m);
 std::optional<ui::WindowMode> parse_window_mode(std::string_view s);

@@ -509,7 +509,12 @@ void App::frame() {
                 c.name = rename_.utf8();
                 submit(commands::fleet_group_event(c), false);
             } else if (r == ui::RenamePrompt::Result::Submit) {
-                submit(commands::rename_object_event(rename_.object(), rename_.utf8()), false);
+                const std::string raw_name = rename_.utf8();
+                const uint32_t object = rename_.object();
+                const commands::SubmitResult queued = submit(commands::rename_object_event(object, raw_name), false);
+                std::string name;
+                if (queued.ok() && commands::normalize_object_name(raw_name, name))
+                    pending_renames_[object] = {queued.scheduled_tick, std::move(name)};
             }
             typed.clear();
             raw.keys_pressed = {};
@@ -668,6 +673,10 @@ void App::frame() {
         }
     }
     const auto render0 = Clock::now();
+    if (session_ && !pending_renames_.empty()) {
+        const uint64_t frame = session_->host().frame();
+        std::erase_if(pending_renames_, [frame](const auto& rename) { return rename.second.tick <= frame; });
+    }
     const bool rendered = render_frame();
     ft_.render = static_cast<float>(ms_since(render0));
     if (!rendered) {

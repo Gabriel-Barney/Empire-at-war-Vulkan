@@ -478,6 +478,10 @@ void HudPanel::draw_slots(const PanelFrame& f) {
 
 void HudPanel::end(const PanelFrame& f) {
     if (!open_ || !table_) return;
+    if (f.dialog_has_focus) {
+        tooltip_.clear();
+        return;
+    }
     tooltip_.update(buttons_, *table_, tooltip_cfg_, f.time);
     if (fonts_) tooltip_.draw(dl_, *atlas_, *fonts_, canvas_, *table_, buttons_, text_, f.cursor_px, f.faction_alt, tooltip_cfg_);
 }
@@ -623,7 +627,8 @@ void HeroPanel::build(const HeroPanelFrame& f) {
         draw_slots(f);
         // FIXPASS_GALACTIC §2.2 hover: the hero type's tooltip after Tooltip_Delay (no tooltip while a button is held).
         const int32_t hc = hover_component();
-        if (hc >= 0 && fonts_ && buttons_.pressed() < 0 && f.time - buttons_.hover_since() + 1e-9 >= tooltip_cfg_.delay)
+        if (!f.dialog_has_focus && hc >= 0 && fonts_ && buttons_.pressed() < 0 &&
+            f.time - buttons_.hover_since() + 1e-9 >= tooltip_cfg_.delay)
             if (const PanelSlot* sl = slot_of(hc); sl && sl->value >= 0 && static_cast<size_t>(sl->value) < shown_.size())
                 TooltipState::draw_text(dl_, *atlas_, *fonts_, canvas_, *table_, shown_[static_cast<size_t>(sl->value)].tooltip,
                                         f.cursor_px, f.faction_alt, tooltip_cfg_);

@@ -1937,7 +1937,7 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     }
     // #71 t06 (legacy docs/re/HUD_GAPS.md §2.1 [H]): no component tooltip while a HUD modal is up (HUD +0x26a0 > 0: the
     // battle-pending shells).
-    if (f.battle.active) {
+    if (f.battle.active || f.dialog_has_focus) {
         tooltip_.clear();
     } else {
         tooltip_.update(buttons_, *table_, tooltip_cfg_, f.time);
