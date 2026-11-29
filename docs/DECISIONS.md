@@ -235,8 +235,8 @@ Gabriel, 2026-11-10, until he lifts it.
 
 Work goes to tier-1 and tier-2 parity (tiers defined in `docs/SIMULATION.md`). Tier-3 work (internals, performance,
 port-only features) is not started unless a section here names it as an exception, as "Fleet groups: exception to the
-current focus", "Mod support: exception to the current focus", "FSR
-upscaling" and "XeSS upscaling" do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
+current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
+current focus", "FSR upscaling" and "XeSS upscaling" do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
 tier (tools, harness, UI) is done when it serves tier-1 or tier-2 work. Lifting the focus is
 Gabriel's call.
 
@@ -565,3 +565,28 @@ Why: the rules `ai_order` keeps are RE-cited as AI-specific (Move_Internal flags
 attack order per target group; the task force as one group order; Attack_Move on a non-hostile object; the task-force
 Order_Attack refusal drop), and there is no [M] or better evidence that retail's AI orders behave like player command
 events. Merging would replace cited AI behaviour with the player path's. Revisit only with such evidence.
+
+## Testable seams in apps/sim: exception to the current focus
+
+Gabriel, 2026-11-28 (#794, recorded by #809). A named exception to "Current focus: parity tiers 1 and 2 only".
+
+Tier-3 work that gives `apps/sim` testable seams may proceed while the current focus stands: a battle read view for
+presentation, one wiring of the script hooks, one session assembly, one unit-removal function, building a battle in a
+test without the whole session, and hangar glue behind its own interface. It covers the tier-3 tickets of phases 2 to 4
+of the architecture roadmap (#794): #810, #811, #812, #815, #817, #818, #820, #821, #822, #823; and #825, #826, #827 once
+each has the decision #794 asks for. Two conditions bind every pull request under it:
+
+- **`Behaviour: none` only.** The pull request declares `Behaviour: none` and keeps every CRC log byte-identical. A
+  change that needs any other `Behaviour:` line is not covered and waits for the focus to lift, or for its own
+  exception.
+- **Only after the behaviour check has landed** (#795: the synthetic scenarios' checkpoint CRC logs compared with the
+  stored references in `landing`), so `Behaviour: none` is verified, not just declared.
+
+Moving the tactical HUD and host rules out of the game host `App` into the library the synthetic tests link (phase 1,
+#802 to #806) is harness work that serves tier 1, and needs no exception: "Work without a tier (tools, harness, UI) is
+done when it serves tier-1 or tier-2 work".
+
+Why: the hot spots the 2026-11-28 audit found (`App`, `sim::TacticalBattle`, the hand-kept save / hash / hook lists) are
+where tier-1 fixes keep landing, and today much of that code is reachable only through the game executable or a full
+session. Seams that change no behaviour make the tier-1 and tier-2 work cheaper to verify; the behaviour check makes
+"no behaviour" a checked fact rather than a claim.
