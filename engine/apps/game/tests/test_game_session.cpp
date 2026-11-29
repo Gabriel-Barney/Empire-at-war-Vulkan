@@ -2659,7 +2659,6 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         CHECK(r && r->reserve == 555);
         auto j = only_request<hr::CameraLook>(plan(HudAction(RadarCameraJump{250.0f, -500.0f})));
         CHECK(j && !j->galactic && j->x == 250.0f && j->y == -500.0f);
-        CHECK(plans_nothing(plan(HudAction(RadarPing{"Default_Click", 1.0f, 2.0f}))));
         c.battle = false;
         c.galactic = true;
         CHECK(plans_nothing(plan(HudAction(BeginAbilityTargeting{.ability_type = 30, .users = {11}}))));

@@ -1362,6 +1362,7 @@ void App::battle_input() {
     story_forced_clicks();  // FORCE_CLICK_GUI
     const size_t cmds_before = cmds.size(), acts_before = acts.size();
     ui_.tactical_hud.update_input(routed_, input_.shift(), input_.ctrl(), now_s_, cmds, &acts);
+    for (const ui::MoveAck& a : ui_.tactical_hud.take_move_acks()) move_ack(a);  // #847 the radar move's ping + particle
     for (size_t i = cmds_before; i < cmds.size(); ++i)  // #477: the sell click closes the button (no second sale)
         if (cmds[i].type() == commands::EventType::TacticalSell) sell_object_ = 0;
     {  // mcx4 t13 (MCX4_T13_RE_ANSWERS "Unit_Ability.SFXEvent_GUI_Unit_Ability_Activated family", 0x307190): the HUD

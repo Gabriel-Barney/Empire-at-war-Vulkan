@@ -2256,7 +2256,7 @@ void test_tactical_stage2() {
         CHECK2(cmds.size() == 1 && cmds[0] == commands::ev::select({22}));
     }
     {
-        // Radar: left press = camera jump to the point under the cursor; right click = move there + ping.
+        // Radar: left press = camera jump to the point under the cursor; right click = move there + its MoveAck (#847).
         const ComponentPlacement& rp = hud.layout().placement(static_cast<uint32_t>(t.find("radar")));
         const RadarView& rv = hud.radar_view();
         CHECK2(rv.valid() && near2(rv.center.x, rp.center.x));
@@ -2290,8 +2290,26 @@ void test_tactical_stage2() {
                   {HudPointerEvent::Kind::Release, Button::Right, ri.hover_component, x, y},
                   {HudPointerEvent::Kind::Click, Button::Right, ri.hover_component, x, y}};
         hud.update_input(ri, false, false, 3.3, cmds, &acts);
-        CHECK2(cmds.size() == 1 && cmds[0].type() == commands::EventType::MoveToPosition && acts.size() == 1 &&
-               acts[0].kind() == HudAction::Kind::RadarPing && acts[0].as<hud_act::RadarPing>()->event == "Default_Click");
+        CHECK2(cmds.size() == 1 && cmds[0].type() == commands::EventType::MoveToPosition && acts.empty());
+        CHECK2(cmds[0].u("flags") == move_flag::kPlayerOrder && near2(cmds[0].f("x"), 250, 15) && near2(cmds[0].f("y"), -500, 15));
+        std::vector<MoveAck> acks = hud.take_move_acks();
+        CHECK2(acks.size() == 1 && near2(acks[0].point.x, cmds[0].f("x"), 0.5f) && near2(acks[0].point.y, cmds[0].f("y"), 0.5f) &&
+               acks[0].space && !acks[0].attack && !acks[0].guard && !acks[0].double_click);
+        CHECK2(acks[0].radar() == AckRadar::Click && acks[0].effect() == AckEffect::Move && hud.take_move_acks().empty());
+        // Ctrl: an attack move (flags 0x05, Default_Attack_Click); Ctrl+Alt: a guard move (0x06, the guard particle).
+        cmds.clear();
+        hud.update_input(ri, false, true, 3.4, cmds, &acts);
+        acks = hud.take_move_acks();
+        CHECK2(cmds.size() == 1 && cmds[0].u("flags") == (move_flag::kPlayerOrder | move_flag::kAttackMove) && acks.size() == 1 &&
+               acks[0].attack && acks[0].radar() == AckRadar::AttackClick && acks[0].effect() == AckEffect::AttackMove);
+        cmds.clear();
+        ri.world.keys_down.set(vk::kAlt);
+        hud.update_input(ri, false, true, 3.5, cmds, &acts);
+        acks = hud.take_move_acks();
+        CHECK2(cmds.size() == 1 && cmds[0].u("flags") == (move_flag::kPlayerOrder | move_flag::kGuardMove) && acks.size() == 1 &&
+               acks[0].guard && !acks[0].attack && acks[0].effect() == AckEffect::GuardMove);
+        ri.world.keys_down.set(vk::kAlt, false);
+        CHECK2(acts.empty());
     }
     // Tooltip: hover b_retreat past the delay -> drawn on the next build.
     {

@@ -72,7 +72,6 @@ struct Planner {
             ask(hr::CameraLook{false, j.x, j.y});
         }
     }
-    void operator()(const RadarPing&) {}  // not consumed (#847)
     void operator()(const GalacticSelect& s) {
         // A planet fleet button selects its fleet; the land-forces button names the planet: select the planet (no fleet
         // selection).

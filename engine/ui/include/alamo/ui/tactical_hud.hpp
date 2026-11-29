@@ -496,6 +496,9 @@ public:
     // layout of the previous build() (what the player sees). `routed.world` gives the cursor for radar drags.
     void update_input(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<commands::EventData>& out,
                       std::vector<HudAction>* actions = nullptr);
+    // #847 the acknowledgements of this frame's radar moves (cleared by the call); the host shows them as the world
+    // moves' (App::move_ack).
+    std::vector<MoveAck> take_move_acks() { return std::exchange(move_acks_, {}); }
     // an ability hotkey = a left click on the first ability button (selection panel order) showing
     // `ability_type`: the same command / BeginAbilityTargeting action as the click (`queued` = the queue modifier).
     // False when no button shows it or it is disabled (nothing emitted). Uses the slots of the previous build().
@@ -611,6 +614,8 @@ private:
     std::vector<HudModelDraw> radar_models_;
     bool radar_drag_ = false;
     float radar_ground_z_ = 0.0f;
+    bool space_ = false;
+    std::vector<MoveAck> move_acks_;
     uint8_t faction_alt_ = 1;
     TacticalHudStats stats_;
 };
@@ -659,14 +664,22 @@ HudAction tactical_cancel_action(int32_t component, const std::string& name, con
 HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string& name);
 // [port] #591 the radar rules: whether `u` has a blip (TacticalHud::build_radar's filter 0x35b4d0:
 // Is_Visible_On_Radar / _Enemy_Radar, jammed / stealthed hostiles, Lua-hidden, contained and fogged units); a left press or
-// drag at world (x, y) -> RadarCameraJump there; a right click with a selection -> the move there plus the RadarPing.
+// drag at world (x, y) -> RadarCameraJump there; a right click with a selection -> the move there and its MoveAck
+// (radar_move_click).
 bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile);
 // Whether `owner` is hostile to the local player: the host's rule (WorldHudContext::hostile), else any other owner.
 inline bool hud_hostile(const WorldHudContext& w, int32_t owner) {
     return w.hostile ? w.hostile(owner) : (owner >= 0 && owner != w.local_player);
 }
 HudAction radar_jump_action(int32_t component, Vec2f world);
-void radar_move_click(Vec2f world, float ground_z, std::vector<commands::EventData>& out, std::vector<HudAction>* actions);
+// #847 the radar right-click move: retail's radar order builder 0x3b090 sends the move and calls the move
+// acknowledgement 0x418b0, the one the world right click uses (0x3b2d6 land, 0x3b2f2 space), which spawns the ack
+// particle and adds the GUI_Movement_Click_Radar_Event_Name radar event (0x41aa2). MoveToPosition at (world, ground_z)
+// with the world move's flags from the modifiers (OrderTranslator::move_flags: 0x04, Ctrl+Alt |0x02 guard, else Ctrl
+// |0x01 attack) [port: the order toggles and the double click are the world move's only]; the MoveAck at the same point.
+// [port] land: retail's per-object "nothing can move" test 0x39ad40 [M] (SFXEvent_GUI_Negative_Feedback, no ack) has
+// no sim equivalent the HUD can read; the move is sent and acknowledged.
+MoveAck radar_move_click(Vec2f world, float ground_z, bool space, bool ctrl, bool alt, std::vector<commands::EventData>& out);
 commands::EventData fleet_button_event(bool merge);
 HudAction tactical_buy_action(int32_t component, const std::string& name, uint32_t builder, const HudBuildOption& o, bool shift,
                               bool ctrl);

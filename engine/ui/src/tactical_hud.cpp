@@ -440,9 +440,17 @@ bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
 
 HudAction radar_jump_action(int32_t component, Vec2f world) { return HudAction(hud_act::RadarCameraJump{world.x, world.y}, component); }
 
-void radar_move_click(Vec2f world, float ground_z, std::vector<commands::EventData>& out, std::vector<HudAction>* actions) {
-    out.push_back(commands::ev::move_to_position(world.x, world.y, ground_z));  // [port] move order on the radar point
-    if (actions) actions->push_back(HudAction(hud_act::RadarPing{"Default_Click", world.x, world.y}));
+MoveAck radar_move_click(Vec2f world, float ground_z, bool space, bool ctrl, bool alt, std::vector<commands::EventData>& out) {
+    MoveAck ack;
+    ack.point = {world.x, world.y, ground_z};
+    ack.space = space;
+    ack.guard = ctrl && alt;
+    ack.attack = ctrl && !alt;
+    uint8_t flags = move_flag::kPlayerOrder;
+    if (ack.guard) flags |= move_flag::kGuardMove;
+    if (ack.attack) flags |= move_flag::kAttackMove;
+    out.push_back(commands::ev::move_to_position(world.x, world.y, ground_z, flags));
+    return ack;
 }
 
 HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string& name) {
@@ -597,7 +605,8 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         if (k.component == radar_ && radar_view_.valid()) {
             const Vec2f w = radar_view_.to_world(canvas_.pixel_to_canvas(static_cast<float>(k.x) + 0.5f,
                                                                          static_cast<float>(k.y) + 0.5f));
-            if (k.button == Button::Right && !groups_.empty()) radar_move_click(w, radar_ground_z_, out, actions);
+            if (k.button == Button::Right && !groups_.empty())
+                move_acks_.push_back(radar_move_click(w, radar_ground_z_, space_, k.ctrl, routed.world.keys_down.test(vk::kAlt), out));
             continue;
         }
         if (k.component == retreat_ && k.button == Button::Left) {
@@ -638,6 +647,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     if (!table_ || !atlas_ || !fonts_) return;
     faction_alt_ = frame.faction_alt;
     radar_ground_z_ = frame.ground_z;
+    space_ = !frame.world.land;  // #847 the radar move's ack scale
     paused_ = frame.paused;
     for (int32_t pc : {pause_, pause_g_})
         if (pc >= 0) buttons_.state(static_cast<uint32_t>(pc)).selected = frame.paused;
