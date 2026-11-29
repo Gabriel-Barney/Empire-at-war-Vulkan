@@ -20,4 +20,4 @@ Commit your work to the current branch.
 
 ## In this repository
 
-When the ticket is in a **landing group** (it carries a `Lands with: #<n>` line, or later tickets name it in theirs; see `eaw-to-tickets`), work the group's tickets on one branch in blocking order, one commit per ticket with that ticket's number in the message, and open one pull request that closes each of them. A ticket that changes simulation behaviour lands in its own pull request.
+When the ticket is in a **batch** (it carries a `Batch: #<n>` line, or later tickets name it in theirs; see `eaw-to-tickets`), work the batch's tickets on one branch in blocking order, one commit per ticket with that ticket's number in the message, and open one pull request for the batch.
