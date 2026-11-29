@@ -114,6 +114,13 @@ if(ALAMO_LINT_PYTHON)
   # reference resolves and no name is taken twice (tools/skills.py; docs/GROUND_UP_WORKFLOW_DESIGN.md).
   add_test(NAME alamo_skills_check COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/skills.py check)
   add_test(NAME alamo_skills_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/skills.py selftest)
+  # Every engine file that registers a CrcRegistry system or installs a SimHost command hook is simulation code by
+  # tests/simulation_paths.txt (tools/lint/check_simulation_paths.py, #796; docs/SIMULATION.md "Declared behaviour changes").
+  add_test(NAME alamo_core_simulation_paths_lint
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_simulation_paths.py --root ${PROJECT_SOURCE_DIR})
+  add_test(NAME alamo_core_simulation_paths_lint_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_simulation_paths.py --selftest)
+  set_tests_properties(alamo_core_simulation_paths_lint alamo_core_simulation_paths_lint_selftest PROPERTIES TIMEOUT 120)
   # The landing gate's path classification and verdict (tools/landing_gate.py; .github/workflows/landing.yml).
   add_test(NAME alamo_landing_gate_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/landing_gate.py selftest)
   # The nightly analyze check's baseline comparison and the nightly record (tools/analyze_report.py,
