@@ -7,15 +7,14 @@
 //   * command handlers: select / move / attack / stop validation, wire id mapping, execute_direct
 //   * synthetic space map (no game data): record a 600-tick run with live orders + AI stand-ins,
 //     save the stream (it must reload byte for byte), replay it at 0/1/4/N workers -> identical CRC logs, = the record
-//     run. Real time pacing gives the same CRCs as the fast runner. No stored golden: --golden-out DIR
-//     writes the stream and CRC log for the scenario sim_tests (tools/goldens/scenarios.json), which diffs them
-//     against the parent commit's.
+//     run. Real time pacing gives the same CRCs as the fast runner. No stored golden and not compared across
+//     commits: --golden-out DIR writes the stream and CRC log to a folder.
 //   * real data (ALAMO_FOC_DATA set; skipped otherwise): FoC space map _SPACE_PLANET_CORELLIA_PIRACY
 //     and land map _LAND_PLANET_BYSS_KIDNAPPING: spawn with real stats, spatial queries = brute
 //     force, the same record / replay at 0/1/4/N workers.
 //   * S4 story (built with engine/lua): synthetic plot + Lua script over a synthetic galactic campaign,
 //     fired-event log identical for 0/1/4/N workers; with ALAMO_FOC_DATA the opening of
-//     Full_Story_Campaign_Underworld (the logs across commits: scenario sim_tests).
+//     Full_Story_Campaign_Underworld.
 //   * q6 game-object Lua scripts (SimConfig::object_scripts): attach order, the service gate and its first-pump
 //     draw, ScriptExit / binding-error / runtime-error / death release, proximity order, a mini company spawner, the
 //     save refusal, identical CRCs for 0/1/4 workers.
@@ -68,8 +67,8 @@ static bool g_regen = false;
 
 using ::alamo::test::env_or_empty;
 
-// --golden-out DIR regenerates into DIR instead of over the tracked testdata (the scenario-result run of
-// tools/goldens/scenarios.json). Only golden and recorded-stream paths go through here.
+// --golden-out DIR regenerates into DIR instead of over the tracked testdata. Only golden and recorded-stream paths
+// go through here.
 static std::string g_golden_out;
 static std::string testdata(const std::string& name) {
     return (g_golden_out.empty() ? std::string(ALAMO_SIM_TESTDATA) : g_golden_out) + "/" + name;

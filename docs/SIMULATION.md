@@ -413,7 +413,43 @@ line may be a list item or bold, in any case; a line inside an HTML comment or a
 `Behaviour: <...>`, does not count. A moved file counts at its old and its new path. The check reads the description when it runs, so after adding the line, re-run the
 failed jobs. Every `landing` run also runs the synthetic `determinism` entries ("Worker-count check"). The entries that
 need game data run in the local `dev.cmd suite retail` that the pull request records (`docs/DECISIONS.md` "Retail and
-GPU evidence is a recorded local run"). The rule is `docs/DECISIONS.md` "Simulation changes are declared".
+GPU evidence is a recorded local run"). The rule is `docs/DECISIONS.md` "Simulation changes are declared". For
+`Behaviour: none`, the behaviour check ("Behaviour check") proves the synthetic scenarios' CRC logs did not move.
+
+## Behaviour check
+
+`Behaviour: none` is checked, not only declared. Each synthetic scenario that runs as a worker-count check with
+`REFERENCE` (`alamo_add_worker_count_check` in `engine/CMakeLists.txt`) has a reference log stored in
+`tests/goldens/behaviour/<name>.crc`, and the ctest entry `<name>_reference` (labels `behaviour` and `determinism`, in
+the required synthetic suite, so `dev.cmd check` and `landing` run it) compares the scenario's 0-worker CRC log with it
+(`tools/goldens/behaviour_check.py compare`). The scenarios:
+
+| Scenario | What runs |
+| --- | --- |
+| `alamo_headless_replay_workers` | a recorded command stream over the synthetic galaxy (galactic AI, 600 ticks) |
+| `alamo_headless_skirmish_ai_synthetic_ai_lane` | the synthetic space and land skirmish battles with the AI lane |
+| `alamo_sim_battle_ai_hero_clash` | the hero-clash land battle (per-tick battle digests) |
+| `alamo_sim_fleet_groups_battle` | a space battle with fleet groups (per-tick battle digests) |
+| `alamo_sim_save_continue` | save, rebuild and load at every 64-tick checkpoint of every battle fixture |
+
+A scenario that writes an `ALAMO_CRC` log is stored as a checkpoint log ("CRC log formats": every 64th tick, the first
+and the last) and compared by "CRC log comparison"; one that writes its own digest lines is stored as it is and
+compared line by line. Line ends do not matter. A failure names the reference, the first differing checkpoint or line
+and the regeneration command. Scenarios that need game data are not covered; they run in the local retail suite.
+
+A pull request whose change is meant to move behaviour regenerates the references in the same pull request and
+declares the change:
+
+```
+python -I tools/goldens/behaviour_check.py regen
+```
+
+It runs `dev.cmd test -L behaviour` on the current build with the compare entries writing instead of comparing; build
+first, then review `git diff tests/goldens/behaviour`. `landing` fails a pull request that changes or deletes a
+reference while its `Behaviour:` line says `none` (`tools/landing_gate.py`); adding the reference of a new scenario is
+not a behaviour change. To add a scenario, give its worker-count check `REFERENCE`, list `<name>_reference` in
+`tests/required_synthetic.txt` and run `regen`. The script's self-test (`alamo_behaviour_check_selftest`) checks that
+a one-record change to every stored reference is caught.
 
 ## Proving the same outcome
 
