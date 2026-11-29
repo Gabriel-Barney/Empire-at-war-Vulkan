@@ -140,13 +140,18 @@ jobs:
             echo "R2 cache: not configured (secrets SCCACHE_R2_ACCESS_KEY_ID, SCCACHE_R2_SECRET_ACCESS_KEY, SCCACHE_R2_ENDPOINT; variable SCCACHE_R2_BUCKET)"
           elif ! sccache --start-server; then
             echo "::warning::R2 cache: the sccache server did not start on the bucket; using actions/cache"
-          elif sccache --show-stats | tee "$RUNNER_TEMP/sccache-start.txt" | grep -Eq '^Cache location +s3'; then
-            r2=true
           else
-            echo "::warning::R2 cache: the server started without the S3 backend; using actions/cache"
-            sccache --stop-server || true
+            # The start checked the bucket (.sccache_check); the stats confirm the S3 backend is in use. Never
+            # call --show-stats after a failed start: the client would start a server of its own.
+            sccache --show-stats > "$RUNNER_TEMP/sccache-start.txt" || true
+            grep -E '^Cache location' "$RUNNER_TEMP/sccache-start.txt" || true
+            if grep -Eq '^Cache location +s3' "$RUNNER_TEMP/sccache-start.txt"; then
+              r2=true
+            else
+              echo "::warning::R2 cache: the server started without the S3 backend; using actions/cache"
+              sccache --stop-server || true
+            fi
           fi
-          if [ -f "$RUNNER_TEMP/sccache-start.txt" ]; then grep -E '^Cache location' "$RUNNER_TEMP/sccache-start.txt" || true; fi
           echo "r2=$r2" >> "$GITHUB_OUTPUT"
           echo "shared R2 compiler cache: $r2"
       # Without R2 the cache is a directory saved with actions/cache. The runner context is not available in a job's
