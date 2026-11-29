@@ -18,7 +18,7 @@
 // alamo_game (battle_input): BeginAbilityTargeting -> begin(); the router's presses of a running pick are NOT in the
 // world's InputState, so the host keeps a second InputState fed with the raw frame for update(); Esc during a pick only
 // cancels it (no pause menu); the pause menu / a modal dialog cancels it; ability_pick_cursor() picks the pointer.
-// BeginReinforcement stays with the host's own drop (apps/game reinforce_unit_), which the smoke goldens pin.
+// BeginReinforcement stays with the host's own drop (apps/game pick_mode.hpp WorldPicks), which the smoke goldens pin.
 #pragma once
 #include <cstdint>
 #include <vector>

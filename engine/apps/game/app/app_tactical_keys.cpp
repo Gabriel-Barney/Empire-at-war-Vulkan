@@ -22,34 +22,21 @@ bool App::reinforce_available(objects::ObjectId galactic_id) const {
 // faction +0x2250) and flashes b_reinforcement; a list entry then starts its drop pick (BeginReinforcement). [port] The
 // open gates: a battle, controls not story-locked, and no drop point being picked (0x3400b0: nothing held [M]).
 void App::toggle_reinforcement_list() {
-    const bool allowed = battle() != nullptr && !story_controls_locked() && reinforce_unit_ == 0;
+    const bool allowed = battle() != nullptr && !story_controls_locked() && !picks_.is(game::WorldPick::Reinforcement);
     if (ui_.tactical_hud.toggle_reinforce_list(allowed) != ui::TacticalHud::ReinforceListToggle::Opened) return;
     audio_.faction_sfx("Reinforcements_Selection_SFXEvent");  // ledger: consumes Faction.Reinforcements_Selection_SFXEvent
     story_present_.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
 }
 
 bool App::cancel_picks() {
-    bool any = false;
-    if (reinforce_unit_ != 0) {
-        reinforce_unit_ = 0;
-        reinforce_blob_.reset();
-        any = true;
-    }
-    if (bombing_targeting_) {
-        bombing_end(true);
+    const game::WorldPick p = picks_.escape();
+    if (p == game::WorldPick::Reinforcement) reinforce_blob_.reset();
+    if (p == game::WorldPick::BombingRun || p == game::WorldPick::Bombardment) {
+        bombing_blob_.reset();
+        audio_.faction_sfx(p == game::WorldPick::Bombardment ? "SFXEvent_Bombard_Cancelled" : "SFXEvent_Bombing_Run_Cancelled");  // as bombard_end / bombing_end(true)
         ++bombing_cancels_;
-        any = true;
     }
-    if (bombard_targeting_) {
-        bombard_end(true);
-        ++bombing_cancels_;
-        any = true;
-    }
-    if (beacon_pick_) {
-        beacon_pick_ = false;
-        any = true;
-    }
-    return any;
+    return p != game::WorldPick::None;
 }
 
 // NextUnit / PreviousUnit (#461, 0x2fb150 [H]; ui::unit_cycle): the candidates are the local player's units, one per
@@ -224,12 +211,11 @@ bool App::tactical_button(const ui::HudAction& a) {
         return true;
     }
     if (ascii_iequals(n, "b_special_weapon2") || ascii_iequals(n, "b_beacon_t")) {  // TEXT_PLACE_BEACON
-        if (beacon_pick_) {
-            beacon_pick_ = false;
+        if (picks_.is(game::WorldPick::Beacon)) {
+            picks_.end(game::WorldPick::Beacon);
         } else if (now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_) && !story_controls_locked()) {
-            cancel_picks();
-            targeting_.cancel();
-            beacon_pick_ = true;
+            cancel_picks();  // as Esc (a bombing run / bombardment plays its cancel), then any other pick ends silently
+            picks_.begin(game::WorldPick::Beacon);
         }  // #430 (0x2e7e40 [H]): silent during the cooldown
         return true;
     }

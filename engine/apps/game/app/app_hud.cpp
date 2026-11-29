@@ -1030,9 +1030,9 @@ void App::build_tactical_hud() {
         v.consts = &hud_consts_;
         v.interface_hidden = interface_hidden_;
         v.objectives_hidden = objectives_hidden_;
-        v.reinforce_selected = reinforce_unit_ != 0;
+        v.reinforce_selected = picks_.is(game::WorldPick::Reinforcement);
         v.beacon_ready = now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_);
-        v.beacon_selected = beacon_pick_;
+        v.beacon_selected = picks_.is(game::WorldPick::Beacon);
         v.movie_mode = cine_.cam.state() == BattleCam::State::Movie;
         v.faction_icon = space_weapon_faction_icon(local_faction());
         if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);

@@ -76,6 +76,7 @@ if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_CONTROLS=1)
   target_sources(alamo_game_core PRIVATE src/radar_feed.cpp)  # radar feeds (radar_feed.hpp)
   target_sources(alamo_game_core PRIVATE src/tactical_hud_feed.cpp)  # #802 the tactical HUD's battle feed
+  target_sources(alamo_game_core PRIVATE src/pick_mode.cpp)  # #804 the tactical world picks (pick_mode.hpp)
 endif()
 if(TARGET alamo_lua_vm)  # Q5 mod check: compiles the data's Lua scripts (mod_check.cpp)
   target_link_libraries(alamo_game_core PRIVATE alamo_lua_vm)
@@ -184,6 +185,15 @@ if(TARGET alamo_ui)
   target_link_libraries(alamo_game_world_pick_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
   add_test(NAME alamo_game_world_pick_tests COMMAND alamo_game_world_pick_tests)
   set_tests_properties(alamo_game_world_pick_tests PROPERTIES TIMEOUT 120)
+endif()
+
+# Data-free (#804): the tactical world picks (pick_mode.hpp): one pick at a time, each pick's left / right click and
+# cancel, Esc, the pause menu and the order hold.
+if(TARGET alamo_ui_hud)
+  add_executable(alamo_game_pick_mode_tests tests/test_pick_mode.cpp)
+  target_link_libraries(alamo_game_pick_mode_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+  add_test(NAME alamo_game_pick_mode_tests COMMAND alamo_game_pick_mode_tests)
+  set_tests_properties(alamo_game_pick_mode_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # Data-free: the tactical super weapon's presentation cues (battle_fx.hpp), the cinematic camera
