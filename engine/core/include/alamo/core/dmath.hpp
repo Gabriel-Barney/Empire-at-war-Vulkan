@@ -1,11 +1,12 @@
 // Engine-owned deterministic math (Q1). Sim code (anything whose results game logic reads, or
-// that feeds the per-tick CRC) uses these instead of <cmath> transcendentals: CRT sin/cos/pow/...
-// differ between MSVC, clang and gcc runtimes even with /fp:precise, these do not.
+// that feeds the per-tick CRC) uses these instead of <cmath> transcendentals: CRT sin/cos/pow/... are not specified to the
+// last bit and can change with an MSVC runtime update or the CPU the CRT picks a code path for; these do not
+// (docs/DECISIONS.md "No C-runtime math in sim code").
 //
 // How: every function is a fixed sequence of IEEE-754 double +, -, *, / (round to nearest),
 // std::sqrt (correctly rounded by IEEE), and exact helpers (std::fmod, bit manipulation). No CRT
-// transcendental is called. The build forbids FMA contraction (/fp:precise, -ffp-contract=off),
-// so every compiler produces the same bits. Polynomials are truncated Taylor / atanh series with
+// transcendental is called. The build forbids FMA contraction (/fp:precise),
+// so every build produces the same bits. Polynomials are truncated Taylor / atanh series with
 // constants computed at compile time (1/n!, 1/(2k+1)), range reduction uses multi-part pi/2 and
 // ln2 constants; pow/log keep a double-double intermediate.
 //

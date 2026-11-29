@@ -78,6 +78,18 @@ which kept clang 20 as a nightly second compiler.
   builds it failed where MSVC passed 14 times, mostly flakes. One pinned toolchain is simpler to install, cache and
   diagnose.
 
+## No C-runtime math in sim code
+
+Gabriel, 2026-11-29. Was listed under "Side goals deferred" as "a C-runtime math ban in sim folders"; it is a
+determinism rule, not a speed goal.
+
+Sim code (`tests/simulation_paths.txt`) does not call CRT transcendentals (`sin`, `cos`, `pow`, `exp`, `log`, `atan2`
+and the rest, with their `f` / `l` variants); it uses `alamo/core/dmath.hpp`, built only from IEEE `+ - * /` and
+`sqrt`. `sqrt`, `floor`, `ceil`, `trunc`, `round`, `fmod` and `fabs` are exact and allowed. The CTest
+`alamo_sim_math_lint` (`tools/lint/check_sim_math.cmake`) enforces it. Why: CRT transcendentals are not specified to
+the last bit, and an MSVC runtime update or the CPU-dependent code paths inside the CRT can change their results, which
+would move per-tick CRCs, saves and goldens with no change to the port.
+
 ## Approved third-party dependencies
 
 Gabriel, 2026-10-27 onward. `engine/` takes no third-party dependency without Gabriel's OK. Each approved one is pinned
@@ -304,7 +316,7 @@ Gabriel, 2026-11-06.
 
 These side goals are off the plan until the core game and mod compatibility are complete: first-launch shader
 precompile, loading and build speed (per-map preload, LTO / PGO, a performance regression gate), CPU efficiency (job
-system rework, scratch arenas, parallel AI scoring, a C-runtime math ban in sim folders), GPU efficiency (half-resolution
+system rework, scratch arenas, parallel AI scoring), GPU efficiency (half-resolution
 particles, cheaper water) and graphics fidelity. Why: performance goals were already met with wide margins (worst tick
 p99 2.2 ms against a 16.7 ms budget). It is a deferral, not a ban: no one starts any of it without a new decision here.
 The definitions are in `legacy docs/DEFERRED_SIDE_GOALS.md`. The repeatable benchmark side goal (fixed saves, recorded
@@ -499,14 +511,16 @@ Gabriel, 2026-11-14 (asked for better frame times at high worker counts).
 scheduled last; above-normal priority halved the loaded frame p99. Scheduling only: nothing reads it, results and CRCs
 do not change. `alamo_headless` and the test executables stay at normal priority.
 
-## fxc ships in test builds
+## fxc is never packaged
 
-Gabriel, 2026-11-16.
+Gabriel, 2026-11-29. Replaces "fxc ships in test builds" (Gabriel, 2026-11-16), which let private test builds carry fxc.
 
-`fxc.exe` and `d3dcompiler_47.dll` (Windows SDK) may ship in test builds, which stay private to Gabriel. With them,
-`alamo_game` and `alamo_mod_check` run the `.fx` prebuild by themselves when a mod is mounted; without them the fallback
-still works and the report says the source is not compiled. A public release needs this asked again. (The same entry's
-one-off permission for Claude to drive `alamo_game` was for two runs on 2026-11-16 only and is not carried over.)
+`fxc.exe` and `d3dcompiler_47.dll` (Windows SDK) are never in a package: `dev.cmd package` refuses them (`tools/dev.py`
+`NEVER_PACKAGED`, README.md "Internal packages"). `alamo_game` and `alamo_mod_check` run the `.fx` prebuild by
+themselves when a mod is mounted and fxc is found (`$ALAMO_FXC`, a copy someone puts in `fxc\` beside the exe, or the
+toolchain's); without it the fallback still works and the report says the source is not compiled. Why: no Microsoft SDK
+redistributable in anything handed to a tester, and one rule instead of two that disagreed. (The 2026-11-16 entry's
+one-off permission for Claude to drive `alamo_game` was for two runs on that day only and is not carried over.)
 
 ## Release symbols
 

@@ -271,8 +271,8 @@ compile keeps the fallback above, and the issue detail gives the fxc error or sa
 
 Whenever a mod is mounted the prebuild runs by itself (`game::prebuild_mod_effects`): `alamo_game` before the renderer
 loads its first effect, `alamo_mod_check` before the shader audit (`--no-fx-prebuild` skips it). fxc is `$ALAMO_FXC`,
-else `fxc\fxc.exe` beside the exe, else the toolchain's. `fxc.exe` and `d3dcompiler_47.dll` may ship in private test
-builds; a public release needs that asked again. Without fxc, cached results still load and other sources report
+else `fxc\fxc.exe` beside the exe, else the toolchain's. `fxc.exe` and `d3dcompiler_47.dll` are never packaged
+(`docs/DECISIONS.md` "fxc is never packaged"). Without fxc, cached results still load and other sources report
 "fxc.exe not found".
 
 ## Fallbacks and report levels
