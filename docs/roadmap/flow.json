@@ -224,6 +224,51 @@
       ]
     },
     {
+      "id": "side6",
+      "title": "Side goal: codebase architecture",
+      "goal": "Make the hottest code testable through its interfaces: the game host class App, TacticalBattle, and the hand-kept lists that tie saved state, hashed state and script hooks together (architecture audit of 2026-11-28, #794). Runs alongside the main stages; nothing on the road to playable waits for it.",
+      "exit": "A pull request that says Behaviour: none is checked against stored CRC logs, the tactical HUD path runs under the hosted checks, presentation code reads a battle through one read view, and a battle can be built in a test without a campaign.",
+      "boxes": [
+        {
+          "id": "ARCH0",
+          "label": "A0 Provable refactors",
+          "note": "behaviour check · simulation paths · hash coverage · port subtypes",
+          "to": {
+            "ARCH2": "solid",
+            "ARCH3": "solid",
+            "ARCH4": "solid"
+          }
+        },
+        {
+          "id": "ARCH1",
+          "label": "A1 Tactical HUD path out of App",
+          "note": "HUD feed · typed actions · world picks · tick gate",
+          "to": {
+            "ARCH2": "solid"
+          }
+        },
+        {
+          "id": "ARCH2",
+          "label": "A2 Battle read view",
+          "note": "HUD feed · audio host · snapshot fill",
+          "to": {
+            "ARCH3": "dashed",
+            "ARCH4": "dashed"
+          }
+        },
+        {
+          "id": "ARCH3",
+          "label": "A3 Script and session adapters",
+          "note": "script hook wiring · BattleAi interface · session assembly"
+        },
+        {
+          "id": "ARCH4",
+          "label": "A4 Inside TacticalBattle",
+          "note": "unit removal · battle in a test · hangar glue"
+        }
+      ]
+    },
+    {
       "id": "st5",
       "title": "Graphics & Performance",
       "goal": "Measure first, then spread and parallelise the heavy work without breaking determinism. Measuring can start at any time. The parallel work waits for the AI and tactical groups, so the edits do not clash. Also the FSR and XeSS upscalers, port features that are off by default (moved here from Stage 8 · Port features on 2026-11-21, Gabriel).",
