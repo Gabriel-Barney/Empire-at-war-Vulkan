@@ -503,11 +503,7 @@ void App::frame() {
                 rename_.update(typed, raw.keys_pressed.test(ui::vk::kBack), raw.keys_pressed.test(ui::vk::kReturn),
                                raw.keys_pressed.test(ui::vk::kEscape));
             if (r == ui::RenamePrompt::Result::Submit && rename_.fleet_group()) {
-                commands::FleetGroupCommand c;
-                c.op = commands::FleetGroupOp::Rename;
-                c.group = static_cast<uint16_t>(rename_.object());
-                c.name = rename_.utf8();
-                submit(commands::fleet_group_event(c), false);
+                submit(commands::fleet_order::rename(static_cast<uint16_t>(rename_.object()), rename_.utf8()), false);
             } else if (r == ui::RenamePrompt::Result::Submit) {
                 submit(commands::rename_object_event(rename_.object(), rename_.utf8()), false);
             }

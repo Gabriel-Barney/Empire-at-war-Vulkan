@@ -24,11 +24,7 @@ constexpr WorldPick kPlain[] = {WorldPick::Reinforcement, WorldPick::Beacon, Wor
                                 WorldPick::SpecialWeapon};
 
 ui::HudAction ability_action(uint8_t type) {
-    ui::HudAction a;
-    a.kind = ui::HudAction::Kind::BeginAbilityTargeting;
-    a.ability_type = type;
-    a.ids = {5};
-    return a;
+    return ui::HudAction(ui::hud_act::BeginAbilityTargeting{.ability_type = type, .users = {5}});
 }
 
 // Starts `p` the way the host does (each with its own data).
@@ -64,9 +60,7 @@ void exclusion() {
     // a HUD action that is no BeginAbilityTargeting starts nothing and keeps the running pick
     game::WorldPicks w;
     w.begin(WorldPick::BombingRun);
-    ui::HudAction other;
-    other.kind = ui::HudAction::Kind::BeginReinforcement;
-    other.unit = 9;
+    const ui::HudAction other(ui::hud_act::BeginReinforcement{9});
     CHECK(!w.begin_ability(other) && w.is(WorldPick::BombingRun));
     // begin() only starts the data-free picks; a reinforcement of unit 0 or no weapon starts nothing
     CHECK(w.begin(WorldPick::Reinforcement) == WorldPick::BombingRun && !w.any());

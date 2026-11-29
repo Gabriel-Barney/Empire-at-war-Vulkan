@@ -1972,13 +1972,13 @@ void test_galactic_dialogs() {
         std::vector<HudAction> acts;
         click("choice_button_left", acts);
         click("choice_button_right", acts);
-        CHECK(acts.size() == 2 && acts[0].kind == HudAction::Kind::BattleBegin && acts[1].kind == HudAction::Kind::BattleAutoResolve);
+        CHECK(acts.size() == 2 && acts[0].kind() == HudAction::Kind::BattleBegin && acts[1].kind() == HudAction::Kind::BattleAutoResolve);
         g.battle.single = true;
         hud.build(g);
         CHECK(hud.stats().battle_prompt && has_hit("attack_button_single") && !has_hit("choice_button_right"));
         acts.clear();
         click("attack_button_single", acts);
-        CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::BattleBegin);
+        CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::BattleBegin);
     }
     // §2.1 / §3.1 screen text and the auto-resolve result line.
     {
@@ -2280,7 +2280,8 @@ void test_galactic_hud() {
             CHECK(on.x == 60.0f && on.y == -5.0f);  // half the half-width right, half the half-height down
             HudAction a;
             CHECK(galactic_radar_click(fx, {0.0f, 0.0f}, {200.0f, 200.0f}, {50.0f, -100.0f}, 7, "radar_galactic", Button::Left, a) &&
-                  a.kind == HudAction::Kind::RadarCameraJump && a.x == 190.0f && a.y == -460.0f);
+                  a.kind() == HudAction::Kind::RadarCameraJump && a.as<hud_act::RadarCameraJump>()->x == 190.0f &&
+                  a.as<hud_act::RadarCameraJump>()->y == -460.0f);
             CHECK(!galactic_radar_click(GalacticRadarFit{}, {0.0f, 0.0f}, {200.0f, 200.0f}, {50.0f, -100.0f}, 7, "radar_galactic",
                                         Button::Left, a));  // no planets: no mapping
             std::vector<GalacticPlanetInfo> moved(g.planets.begin(), g.planets.end());  // a planet past the extent has no blip
@@ -2466,7 +2467,8 @@ void test_galactic_hud() {
         hud.set_sfx_hook({});
     }
     click_component("q1_0002", cmds, acts);
-    CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::GalacticSelect && acts[0].ids == std::vector<uint32_t>{902});
+    CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::GalacticSelect &&
+          acts[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{902});
     // GALACTIC_DIALOGS §5.4: planet_info has no fallback spot (the yellow rectangle); it shows on its shell bone only.
     {
         const int32_t pi = table.find("planet_info");
@@ -2483,7 +2485,7 @@ void test_galactic_hud() {
         hud.build(f);
     }
     click_component("planet_info", cmds, acts);
-    CHECK(acts.size() == 2 && acts[1].kind == HudAction::Kind::PlanetInfo && acts[1].unit == 101);
+    CHECK(acts.size() == 2 && acts[1].kind() == HudAction::Kind::PlanetInfo && acts[1].as<hud_act::PlanetInfo>()->planet == 101);
     // ui4 t04 (GALACTIC_PLANET_MAP): the planet map. map_shell's bones (planetary_mode.alo); the command bar and organiser
     // shells hide; pads sit over map_window at the marker position; an orbit stack dropped on the map lands its unit, a
     // landed unit dropped on an orbit stack launches it into a new fleet.
@@ -2611,7 +2613,8 @@ void test_galactic_hud() {
         CHECK(!state("land_fleet_00")->disabled);  // closing after a full surface leaves the organiser's pads usable
     }
     click_component("b_option_g", cmds, acts);
-    CHECK(acts.size() == 3 && acts[2].kind == HudAction::Kind::Button && acts[2].name == "b_option_g");
+    CHECK(acts.size() == 3 && acts[2].kind() == HudAction::Kind::Button && acts[2].component_name == "b_option_g" &&
+          acts[2].as<hud_act::ButtonPress>()->id == CommandButton::OptionsMenu);
     // Production-disabled options (story DISABLE_BUILDABLE, REMAINING_GAPS §1.5; GALACTIC_DIALOGS §5.1.1): listed greyed,
     // clicks swallowed.
     GalacticHudFrame f3 = f;
@@ -2731,8 +2734,8 @@ void test_galactic_hud() {
         CHECK(cmds.size() == 1 && cmds[0] == commands::ev::production(62, 101));
         CHECK(acts.size() == 2);
         for (size_t k = 0; k < acts.size() && k < 2; ++k)
-            CHECK(acts[k].kind == HudAction::Kind::BuildRefused && acts[k].unit == 60u + k && acts[k].name == pads[k] &&
-                  acts[k].value == static_cast<int32_t>(k + 1));
+            CHECK(acts[k].kind() == HudAction::Kind::BuildRefused && acts[k].as<hud_act::BuildRefused>()->type_index == 60u + k &&
+                  acts[k].component_name == pads[k] && acts[k].as<hud_act::BuildRefused>()->block == static_cast<int32_t>(k + 1));
     }
 }
 

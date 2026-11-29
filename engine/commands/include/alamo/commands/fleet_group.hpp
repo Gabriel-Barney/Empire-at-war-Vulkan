@@ -41,6 +41,15 @@ struct FleetGroupCommand {
 
 // The PortExtension event of `c`.
 EventData fleet_group_event(const FleetGroupCommand& c);
+// #803: the fleet group orders every sender builds (hotkeys, the HUD's tabs, the rename prompt, the reinforcement pad).
+namespace fleet_order {
+EventData create();
+EventData dissolve();
+EventData set_lock(bool locked);
+EventData merge();
+EventData rename(uint16_t group, std::string name);
+EventData assign_reserve(uint16_t group, uint32_t reserve);
+}  // namespace fleet_order
 // The command in a kFleetGroupSubtype payload; nullopt for an unknown op, a short / long payload or an over-long name.
 std::optional<FleetGroupCommand> parse_fleet_group(std::span<const uint8_t> data);
 

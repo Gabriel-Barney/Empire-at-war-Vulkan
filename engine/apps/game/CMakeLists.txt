@@ -79,6 +79,7 @@ if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
   target_sources(alamo_game_core PRIVATE src/radar_feed.cpp)  # radar feeds (radar_feed.hpp)
   target_sources(alamo_game_core PRIVATE src/tactical_hud_feed.cpp)  # #802 the tactical HUD's battle feed
   target_sources(alamo_game_core PRIVATE src/pick_mode.cpp)  # #804 the tactical world picks (pick_mode.hpp)
+  target_sources(alamo_game_core PRIVATE src/hud_actions.cpp)  # #803 the HUD actions' one consumer
 endif()
 if(TARGET alamo_lua_vm)  # Q5 mod check: compiles the data's Lua scripts (mod_check.cpp)
   target_link_libraries(alamo_game_core PRIVATE alamo_lua_vm)

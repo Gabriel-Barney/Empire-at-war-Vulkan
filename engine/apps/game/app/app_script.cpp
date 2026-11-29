@@ -1008,9 +1008,7 @@ ScriptStep step_fleet_slots(std::string sel_file, std::string drag_file) {
                     if (st->fleet == 0) return false;
                     const Vec3 c0 = g->planets()[st->at].position, c1 = g->planets()[st->to].position;
                     a.galactic_camera().set_look_at({0.5f * (c0.x + c1.x), 0.5f * (c0.y + c1.y), 0.0f});
-                    ui::HudAction act;
-                    act.kind = ui::HudAction::Kind::GalacticSelect;
-                    act.ids = {st->fleet};
+                    ui::HudAction act(ui::hud_act::GalacticSelect{{st->fleet}});
                     a.hud_actions({act});
                     st->phase = 1;
                     return false;
@@ -1200,9 +1198,7 @@ ScriptStep step_reinforce() {
                         std::printf("script: reinforcement drop answered: pick refused (cap full)\n");
                         return true;
                     }
-                    ui::HudAction act;
-                    act.kind = ui::HudAction::Kind::BeginReinforcement;
-                    act.unit = static_cast<uint32_t>(pool[0].galactic_id);
+                    ui::HudAction act(ui::hud_act::BeginReinforcement{static_cast<uint32_t>(pool[0].galactic_id)});
                     a.hud_actions({act});
                     st->phase = 1;
                     return false;
@@ -1226,9 +1222,8 @@ ScriptStep step_reinforce_hover(std::string file) {
                 if (!a.session() || a.screen() != Screen::Battle || !a.battle_view().active()) return false;
                 const int32_t ci = a.ui().components.find("r_0000");
                 if (!*opened && !a.ui().tactical_hud.reinforce_list_open()) {  // #463: the pad shows on the opened list
-                    ui::HudAction open;                                          // (one b_reinforcement click)
-                    open.name = "b_reinforcement";
-                    a.hud_actions({open});
+                    // (one b_reinforcement click)
+                    a.hud_actions({ui::HudAction(ui::hud_act::ButtonPress{ui::CommandButton::Reinforcement})});
                     *opened = true;
                 }
                 if (ci < 0 || a.ui().tactical_hud.stats().reinforcements == 0) {
@@ -1273,10 +1268,10 @@ ScriptStep step_ability_pick() {
                 if (!a.session() || a.screen() != Screen::Battle || !a.battle_view().active()) return false;
                 if (st->phase == 0) {
                     a.control().hold_sim = true;  // presentation-only hold: no tick runs during the step (the later steps keep their ticks)
-                    ui::HudAction act;
-                    act.kind = ui::HudAction::Kind::BeginAbilityTargeting;
-                    act.ability_type = 30;  // TRACTOR_BEAM: an object pick
-                    act.ids = a.selection();
+                    ui::hud_act::BeginAbilityTargeting pick;
+                    pick.ability_type = 30;  // TRACTOR_BEAM: an object pick
+                    pick.users = a.selection();
+                    const ui::HudAction act(std::move(pick));
                     st->routed0 = a.session()->order_stats().routed;
                     a.hud_actions({act});
                     if (!a.targeting().active() || a.targeting().target_kind() != ui::TargetKind::Object) {
@@ -1369,9 +1364,7 @@ ScriptStep step_galactic_attack() {
                     return false;
                 }
                 if (st->phase == 2) {  // select the fleet: an orbiting fleet is picked through its HUD planet fleet button
-                    ui::HudAction act;  // (GalacticSelect {fleet}); the map picks transit fleets only
-                    act.kind = ui::HudAction::Kind::GalacticSelect;
-                    act.ids = {st->fleet};
+                    ui::HudAction act(ui::hud_act::GalacticSelect{{st->fleet}});  // (GalacticSelect {fleet}); the map picks transit fleets only
                     a.hud_actions({act});
                     st->phase = 3;
                     return false;
@@ -1403,8 +1396,7 @@ ScriptStep answer_ai_attacks(ScriptStep inner) {
                     const galactic::ConflictInfo* c = a.choice_open() && a.session() ? a.session()->conflict_head() : nullptr;
                     if (!c || c->attacker == a.local_player()) return run(a, f);
                     std::printf("script: battle prompt for an attack by player %d: auto-resolved\n", c->attacker);
-                    ui::HudAction act;
-                    act.kind = ui::HudAction::Kind::BattleAutoResolve;
+                    const ui::HudAction act(ui::hud_act::BattleAutoResolve{});
                     a.hud_actions({act});
                     st->phase = 1;
                     st->wait = 0;
@@ -1498,9 +1490,7 @@ ScriptStep step_galactic_move(bool drag) {
                     // The smoke issues the button's action directly (no screen position for the button), so the drag
                     // variant ends with the same right-click order as the click variant.
                     if (st->phase == 3) {
-                        ui::HudAction act;
-                        act.kind = ui::HudAction::Kind::GalacticSelect;
-                        act.ids = {st->fleet};
+                        ui::HudAction act(ui::hud_act::GalacticSelect{{st->fleet}});
                         a.hud_actions({act});
                         st->phase = 4;
                         return false;
@@ -2069,9 +2059,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                 *no_summary = true;
                 return true;
             }
-            ui::HudAction act;
-            act.kind = ui::HudAction::Kind::Button;
-            act.name = "b_story_arc_g";
+            const ui::HudAction act(ui::hud_act::ButtonPress{ui::command_button_of("b_story_arc_g")});
             a.hud_actions({act});
             return a.story_summary_open() && a.ui().gui.find(ui::dlg::kStorySummary) != nullptr;
         }, 10));
@@ -2132,8 +2120,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_wait("battle prompt shown", [](AppProbe& a) { return a.choice_open(); }, 6000));
         s.push_back(step_shot("game_campaign_battle_choice.png"));
         s.push_back(step_wait("Begin", [](AppProbe& a) {
-            ui::HudAction act;
-            act.kind = ui::HudAction::Kind::BattleBegin;
+            const ui::HudAction act(ui::hud_act::BattleBegin{});
             a.hud_actions({act});
             return !a.choice_open();
         }, 10));
@@ -2146,8 +2133,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_galactic_attack());
         s.push_back(step_wait("battle prompt shown again", [](AppProbe& a) { return a.choice_open(); }, 6000));
         s.push_back(step_wait("Auto-Resolve", [](AppProbe& a) {
-            ui::HudAction act;
-            act.kind = ui::HudAction::Kind::BattleAutoResolve;
+            const ui::HudAction act(ui::hud_act::BattleAutoResolve{});
             a.hud_actions({act});
             return !a.choice_open();
         }, 10));
@@ -2165,9 +2151,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         // options and their video page keep it paused (the video page lists the display modes); Esc x3 closes them all and
         // the session runs again. The galaxy is held already (no tick moves).
         s.push_back(step_wait("options button opens the game menu", [](AppProbe& a) {
-            ui::HudAction act;
-            act.kind = ui::HudAction::Kind::Button;
-            act.name = "b_option_g";
+            const ui::HudAction act(ui::hud_act::ButtonPress{ui::command_button_of("b_option_g")});
             a.hud_actions({act});
             return a.menu_paused() && a.ui().front.pause_menu_open();
         }, 10));

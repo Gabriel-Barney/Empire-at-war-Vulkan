@@ -69,4 +69,37 @@ std::optional<FleetGroupCommand> parse_fleet_group(std::span<const uint8_t> data
     }
 }
 
+namespace fleet_order {
+namespace {
+EventData of(FleetGroupOp op) {
+    FleetGroupCommand c;
+    c.op = op;
+    return fleet_group_event(c);
+}
+}  // namespace
+EventData create() { return of(FleetGroupOp::Create); }
+EventData dissolve() { return of(FleetGroupOp::Dissolve); }
+EventData merge() { return of(FleetGroupOp::Merge); }
+EventData set_lock(bool locked) {
+    FleetGroupCommand c;
+    c.op = FleetGroupOp::SetLock;
+    c.locked = locked;
+    return fleet_group_event(c);
+}
+EventData rename(uint16_t group, std::string name) {
+    FleetGroupCommand c;
+    c.op = FleetGroupOp::Rename;
+    c.group = group;
+    c.name = std::move(name);
+    return fleet_group_event(c);
+}
+EventData assign_reserve(uint16_t group, uint32_t reserve) {
+    FleetGroupCommand c;
+    c.op = FleetGroupOp::AssignReserve;
+    c.group = group;
+    c.reserve = reserve;
+    return fleet_group_event(c);
+}
+}  // namespace fleet_order
+
 }  // namespace alamo::commands
