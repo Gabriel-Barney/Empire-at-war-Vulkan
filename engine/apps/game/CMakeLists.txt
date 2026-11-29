@@ -56,6 +56,7 @@ add_library(alamo_game_core STATIC
   src/benchmark_scenario.cpp
   src/benchmark_save.cpp
   src/save_export.cpp
+  src/sim_gate.cpp            # #806 the sim-tick gate and the retreat routing
 )
 target_include_directories(alamo_game_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(alamo_game_core PUBLIC alamo_sim alamo_vfs alamo_data alamo_core alamo_engine_flags)
@@ -186,6 +187,12 @@ if(TARGET alamo_ui)
   add_test(NAME alamo_game_world_pick_tests COMMAND alamo_game_world_pick_tests)
   set_tests_properties(alamo_game_world_pick_tests PROPERTIES TIMEOUT 120)
 endif()
+
+# Data-free (#806): the sim-tick gate (one check per hold reason, the schedules) and the retreat routing (sim_gate.hpp).
+add_executable(alamo_game_sim_gate_tests tests/test_sim_gate.cpp)
+target_link_libraries(alamo_game_sim_gate_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+add_test(NAME alamo_game_sim_gate_tests COMMAND alamo_game_sim_gate_tests)
+set_tests_properties(alamo_game_sim_gate_tests PROPERTIES TIMEOUT 60)
 
 # Data-free (#804): the tactical world picks (pick_mode.hpp): one pick at a time, each pick's left / right click and
 # cancel, Esc, the pause menu and the order hold.

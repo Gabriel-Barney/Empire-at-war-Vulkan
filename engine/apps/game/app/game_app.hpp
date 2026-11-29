@@ -44,6 +44,7 @@
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/game/sim_gate.hpp"
 #include "alamo/game/story_camera.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_ui.hpp"
@@ -1088,7 +1089,8 @@ private:
     bool open_battle_load(PlanetIndex planet, bool space, bool mission = false);
     void end_load_intro_frame();
     void post_tick();
-    void step_sim();
+    void step_sim();  // #806 sim_gate.hpp decides whether / how the frame ticks
+    game::SimGateInput sim_gate_input() const;
     void galactic_input();
     // ui4 t06 (GALAXY_MAP_PRESENTATION §2.2): the grey route / cursor line while a fleet is dragged on the galaxy.
     void fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSphere>& fleets);
