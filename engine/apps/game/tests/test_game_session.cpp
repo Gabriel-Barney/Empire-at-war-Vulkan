@@ -700,8 +700,9 @@ bool live_run(const game::GameData& data, const game::SessionSpec& spec, command
 
 // The pending-battle choice answered Auto-resolve: the conflict resolves without a battle (conflict log entry with the
 // human as attacker). The prompt's Auto-Resolve forces the result (GALACTIC_DIALOGS §1.5: no AutoResolveDisplayTime
-// wait), so the auto-resolve is normally never observed running; when it is, the dialog's Withdraw (Withdrawl 49, no
-// payload) drains and Set_Retreating takes it. A Withdraw after the result is a silent drop.
+// wait), so the auto-resolve is normally never observed running; when it is, a Withdrawl 49 event (no payload; retail's
+// multiplayer dialog sent it, the port has no sender) drains and Set_Retreating takes it. One after the result is a
+// silent drop.
 bool auto_resolve_run(const game::GameData& data, const game::SessionSpec& spec, commands::CommandRecording& rec, RunResult& out) {
     jobs::JobSystem js(jobs::JobSystemConfig{2});
     game::GameSession s(data, js, spec);
@@ -711,10 +712,10 @@ bool auto_resolve_run(const game::GameData& data, const game::SessionSpec& spec,
     bool chose = false, saw_running = false;
     while (t < 4000 && s.battles()->conflicts().log().empty()) {
         if (!chose && s.battle_choice_pending()) chose = s.choose_battle(galactic::BattleChoice::AutoResolve);
-        if (s.auto_resolving() && !saw_running) {  // the dialog's Withdraw while the auto-resolve runs
+        if (s.auto_resolving() && !saw_running) {  // a Withdrawl while the auto-resolve runs
             saw_running = true;
-            CHECK(s.local_in_head_conflict());  // the Withdraw enable rule: the human is a side of the head conflict
-            CHECK(s.withdraw());
+            CHECK(s.local_in_head_conflict());
+            CHECK(s.submit(commands::EventData(commands::EventType::Withdrawl)).ok());
         }
         CHECK(!s.in_battle());
         s.tick();
@@ -734,9 +735,9 @@ bool auto_resolve_run(const game::GameData& data, const game::SessionSpec& spec,
                 s.port_stats().withdraw_accepted, s.port_stats().withdraw_dropped);
     const uint64_t early = saw_running ? 1u : 0u;
     CHECK(s.port_stats().withdraw == early && s.port_stats().withdraw_accepted == early);
-    // A late Withdraw (the auto-resolve has its result): dropped silently, the command itself succeeds (§9.2).
+    // A late Withdrawl (the auto-resolve has its result): dropped silently, the command itself succeeds (§9.2).
     const uint64_t rej0 = s.host().commands_rejected();
-    CHECK(s.withdraw());
+    CHECK(s.submit(commands::EventData(commands::EventType::Withdrawl)).ok());
     for (int i = 0; i < 3; ++i) s.tick();
     t += 3;
     CHECK(s.port_stats().withdraw == early + 1 && s.port_stats().withdraw_dropped == 1 && s.host().commands_rejected() == rej0);

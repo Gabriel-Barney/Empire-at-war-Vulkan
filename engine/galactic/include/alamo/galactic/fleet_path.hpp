@@ -47,8 +47,8 @@ struct PathRequest {
 
 // Everything Edge_Cost reads, from the MOVING player's point of view, except the fields marked
 // LOCAL, which are the local (this machine's) player's state even when another player paths.
-// That is the original's behaviour (Q5): preserved for single-player parity; in multiplayer it
-// is a desync source of the original, so the sim must decide what to feed there.
+// That is the original's behaviour (Q5), preserved for single-player parity. The original's multiplayer branches (no fog
+// gate, every planet revealed) are not ported (docs/DECISIONS.md "Multiplayer code removed").
 // Every mask is indexed by PlanetIndex; an EMPTY mask (size 0) means the default noted on it.
 // A default-constructed view is a human-branch player (no AI system) that sees every planet,
 // owns nothing, and all planets are non-neutral enemies: with all flags set, everything passes.
@@ -58,7 +58,6 @@ struct PlayerView {
     bool has_ai_system = false;             // PlayerClass +0x360 != null
     bool benefits_from_corruption = false;  // mover faction +0x10b (Benefits_From_Corruption)
     // ---- game --------------------------------------------------------------------------------
-    bool multiplayer = false;               // game type 1, 2 or 4
     bool fog_disabled = false;              // galactic mode +0x340 = Planet_Auto_Reveal (GRC 0; AI fog gate only)
     // ---- per-planet state (galaxy-wide) -------------------------------------------------------
     Bitset revealed;   // LOCAL: data pack +0x2c9 revealed byte. empty => all revealed

@@ -69,9 +69,9 @@ inline constexpr uint16_t kBattleChoiceSubtype = 0x4243;  // "BC"
 commands::EventData battle_choice_event(galactic::BattleChoice choice);
 // P4 host: the retreat dialog's Autoresolve (IDC_AUTORESOLVE in a tactical battle; retail drives the sim from the GUI
 // without a command, legacy docs/re/P4_SIM_SYSTEMS.md §9.3, so the port wraps it in this port event, one byte, for replays).
-// The auto-resolve dialog's Withdraw is the original Withdrawl event (legacy docs/re/COMMANDS.md id 49, no payload, §9.2); retail shows
-// that dialog only in multiplayer, so the port has no dialog for it (GameSession::withdraw has no UI caller). The story
-// summary's Abandon is dead in retail (§9.1): no command. See GameSession::port_event.
+// The original Withdrawl event (legacy docs/re/COMMANDS.md id 49, no payload, §9.2) is still applied when one arrives; retail
+// sends it only from the multiplayer auto-resolve dialog, which the port does not have (docs/DECISIONS.md "Multiplayer code
+// removed"). The story summary's Abandon is dead in retail (§9.1): no command. See GameSession::port_event.
 inline constexpr uint16_t kTacticalAutoResolveSubtype = 0x5441;  // "TA"
 commands::EventData tactical_auto_resolve_event();
 // skm2 t01 (SKIRMISH_SETUP 1.1): the Gameplay options Accept's IDC_RADIO_EASY / _MEDIUM / _HARD (one byte, 0..2) as a port
@@ -199,8 +199,7 @@ public:
     bool battle_choice_pending() const;
     const galactic::ConflictInfo* conflict_head() const;
     // The local player is the head conflict's attacker or defender: battle_choice_pending and auto_resolving add the
-    // conflict state; on its own it is the Withdraw enable rule (was can_withdraw; no Withdraw button yet, the
-    // dialog is multiplayer-only in retail).
+    // conflict state.
     bool local_in_head_conflict() const;
     bool choose_battle(galactic::BattleChoice choice);
     // GALACTIC_DIALOGS §1.4: the banner's one-button test forbids auto-resolving a battle at `planet`: the prompt offers
@@ -215,11 +214,8 @@ public:
     const sim::CampaignBattles::LinkedRecord* linked_banner_record() const;
     bool begin_linked();
     bool auto_resolving() const;
-    // P4 host requests (commands; true when submitted). Their results come at the command phase (port_event):
-    // withdraw = Withdrawl 49 -> ConflictManager::set_retreating(issuer), result ignored (P4_SIM_SYSTEMS §9.2);
-    // auto_resolve_battle = the tactical IDC_AUTORESOLVE -> CampaignBattles::auto_resolve_battle(issuer) (§9.3).
-    // Withdraw's enable rule is local_in_head_conflict.
-    bool withdraw();
+    // P4 host request (a command; true when submitted). Its result comes at the command phase (port_event):
+    // the tactical IDC_AUTORESOLVE -> CampaignBattles::auto_resolve_battle(issuer) (§9.3).
     bool auto_resolve_battle();
     // [port: Gabriel 2026-11-13] Fleet cohesion (sim::TacticalBattle::set_fleet_cohesion): the local player's preference,
     // sent as a command (commands::kPortFleetCohesionSubtype) to the running battle and again to every later battle
