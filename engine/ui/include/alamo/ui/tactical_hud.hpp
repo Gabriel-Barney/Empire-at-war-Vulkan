@@ -94,8 +94,6 @@ struct FleetOutline {
     float radius = 0.0f;
 };
 std::optional<FleetOutline> fleet_outline(const HudFleetGroup& g, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
-// The fleet group SetLock order of the selection's groups (the Lock key Y, commands/fleet_group.hpp).
-commands::EventData fleet_lock_event(bool locked);
 // The "+N" fold the selection bar uses (#585): with more entries than `slots`, the entries from the last slot on become
 // one overflow entry (every unit not shown, ascending; health -1).
 void fold_selection_overflow(std::vector<SelectedGroup>& groups, size_t slots);
@@ -572,8 +570,6 @@ public:
     // c_button00..05 enabled after the previous build() (HUD_GAPS §5.1 rules, Lua overrides); false when the
     // component is missing or hidden. The order hotkeys (Attack, Move, ...) act only while their button would.
     bool order_button_live(uint32_t button) const;
-    // Stage-1 entry point: left click on a selection portrait -> Select{that group's ids} (no state change).
-    void on_pointer(std::span<const HudPointerEvent> events, std::vector<commands::EventData>& out) const;
 
 private:
     void build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types);
