@@ -104,3 +104,7 @@ The end-to-end behaviour this ticket makes work, from the user's perspective, no
 </issue-template>
 
 In either form, avoid specific file paths or code snippets: they go stale fast. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
+
+## In this repository
+
+Every pull request costs two full engine builds: one on the pull request and one when it lands on `main`. When consecutive tickets in a chain are only useful merged together (no state between them that `main`, a user or another ticket needs), make them one **landing group**: each later ticket's body carries a `Lands with: #<first ticket>` line, and the breakdown you quiz the user with shows the group. A landing group is one branch and one pull request, with one commit per ticket. A ticket that changes simulation behaviour lands in its own pull request, so it keeps its own `Behaviour:` line (`docs/SIMULATION.md` "Declared behaviour changes").

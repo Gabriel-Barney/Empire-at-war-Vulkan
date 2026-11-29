@@ -17,3 +17,7 @@ Build and test as you go with `dev.cmd check --target <target> --quick` (MSVC bu
 Once done, call the Skill tool with "eaw-code-review" to review the work.
 
 Commit your work to the current branch.
+
+## In this repository
+
+When the ticket is in a **landing group** (it carries a `Lands with: #<n>` line, or later tickets name it in theirs; see `eaw-to-tickets`), work the group's tickets on one branch in blocking order, one commit per ticket with that ticket's number in the message, and open one pull request that closes each of them. A ticket that changes simulation behaviour lands in its own pull request.
