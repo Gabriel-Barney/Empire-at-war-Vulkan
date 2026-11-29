@@ -228,7 +228,7 @@ bool TacticalBattle::check_save_ledger(std::string* err) const {
     const auto note = [&saved](const char* name, std::string_view how, const void* at, size_t size) {
         if (how == "state") saved.push_back({name, reinterpret_cast<uintptr_t>(at), size, false});
     };
-#define ALAMO_LEDGER_SAVED(m, how) note(#m, #how, std::addressof(m), sizeof(m));
+#define ALAMO_LEDGER_SAVED(m, how, crc) note(#m, #how, std::addressof(m), sizeof(m));
 #define ALAMO_LEDGER_OTHER(m, why) static_assert(sizeof(m) > 0, #m);
     ALAMO_TACTICAL_BATTLE_LEDGER(ALAMO_LEDGER_SAVED, ALAMO_LEDGER_OTHER, ALAMO_LEDGER_OTHER)
     ALAMO_TACTICAL_BATTLE_LEDGER_ANIM(ALAMO_LEDGER_SAVED, ALAMO_LEDGER_OTHER, ALAMO_LEDGER_OTHER)
