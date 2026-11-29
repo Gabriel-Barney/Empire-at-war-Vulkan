@@ -86,7 +86,7 @@ determinism rule, not a speed goal.
 Sim code (`tests/simulation_paths.txt`) does not call CRT transcendentals (`sin`, `cos`, `pow`, `exp`, `log`, `atan2`
 and the rest, with their `f` / `l` variants); it uses `alamo/core/dmath.hpp`, built only from IEEE `+ - * /` and
 `sqrt`. `sqrt`, `floor`, `ceil`, `trunc`, `round`, `fmod` and `fabs` are exact and allowed. The CTest
-`alamo_sim_math_lint` (`tools/lint/check_sim_math.cmake`) enforces it. Why: CRT transcendentals are not specified to
+`alamo_core_sim_math_lint` (`tools/lint/check_sim_math.py`) enforces it. Why: CRT transcendentals are not specified to
 the last bit, and an MSVC runtime update or the CPU-dependent code paths inside the CRT can change their results, which
 would move per-tick CRCs, saves and goldens with no change to the port.
 

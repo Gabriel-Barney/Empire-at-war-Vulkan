@@ -1,0 +1,9 @@
+# Findings the simulation lints keep for now (tools/lint/sim_scope.py, #801): <lint> <file> <count>. A file fails when
+# its count goes above its line (a file with no line: 0). Only goes down; each line is an open item listed on #801.
+# sim_math: terrain's CRT calls; all feed rendering only (decal frames, track splines, the mesh normal table, model
+# placement matrices, light / wind / cloud vectors, water constants; their callers are in engine/render).
+sim_math engine/terrain/src/decorations.cpp 9
+sim_math engine/terrain/src/mesh.cpp 1
+sim_math engine/terrain/src/placement.cpp 3
+sim_math engine/terrain/src/ted_read.cpp 6
+sim_math engine/terrain/src/water.cpp 4

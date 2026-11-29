@@ -12,18 +12,17 @@ it:
     // limit: data <where>                                 read from data (GameConstants, the type); the constant is a default
     // limit: dynamic <why>                                the container grows; the constant is an initial size or a step
     // limit: guard <what it protects>                     a sanity bound far above any real data; refuses, never clamps
-Scope (sim code, tests/simulation_paths.txt): engine/ without render, audio, video, ui, the Phase 3 renderer modules (assets, rhi,
-materials, shaderxlat) and the game app's presentation host (apps/game/app); tests, testdata, tools and bench folders
-are never scanned. Exit 1 on an untagged limit or a malformed tag; 0 otherwise. --list prints every limit with its tag.
+Scope: the limits scope of tools/lint/sim_scope.py (tests/simulation_paths.txt and its `#lint limits` lines: the
+loaders and hosts too); tests, testdata, tools and bench folders are never scanned. A file may keep the findings
+tools/lint/sim_scope_baseline.txt gives it (`limits` lines, #801). Exit 1 on an untagged limit or a malformed tag; 0 otherwise. --list prints every limit with its tag.
 """
 import re
 import sys
 from pathlib import Path
 
-SCOPE = ['core', 'jobs', 'data', 'galactic', 'objects', 'anim', 'commands', 'tactical', 'ai', 'lua', 'vfs', 'terrain',
-         'apps/sim', 'apps/headless', 'apps/game/src', 'apps/game/rules', 'apps/game/include', 'apps/crash']
-SKIP_DIRS = {'tests', 'testdata', 'tools', 'bench', 'benches', 'third_party', 'generated'}
-EXTS = {'.cpp', '.hpp', '.h', '.inl', '.cc'}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sim_scope  # noqa: E402  (the one scope list: tests/simulation_paths.txt)
+
 KINDS = ('retail', 'data', 'dynamic', 'guard')
 
 INT_TYPE = r'(?:std::)?(?:u?int(?:8|16|32|64)_t|size_t|ptrdiff_t|int|unsigned(?:\s+int|\s+long)?|long(?:\s+long)?|short|uint)'
@@ -100,43 +99,38 @@ def scan_text(text):
     return out
 
 
-def files_in(engine):
-    for sub in SCOPE:
-        root = engine / sub
-        if not root.is_dir():
-            continue
-        for p in sorted(root.rglob('*')):
-            if p.suffix not in EXTS or not p.is_file():
-                continue
-            rel = p.relative_to(engine)
-            if any(part in SKIP_DIRS for part in rel.parts[:-1]):
-                continue
-            yield p
-
-
 def run(engine, list_all=False, quiet=False):
     engine = Path(engine)
     bad = total = 0
     kinds = {k: 0 for k in KINDS}
-    files = list(files_in(engine))
+    files = sim_scope.files('limits', engine.parent)
+    errors, counts = [], {}
     for p in files:
         for line, name, kind, detail, err in scan_text(p.read_text(encoding='utf8', errors='replace')):
             total += 1
             rel = p.relative_to(engine.parent).as_posix()
             if err:
-                bad += 1
-                print(f'{rel}:{line}: {name}: {err}')
+                errors.append((rel, f'{rel}:{line}: {name}: {err}'))
+                counts[rel] = counts.get(rel, 0) + 1
             else:
                 kinds[kind] += 1
                 if list_all:
                     print(f'{rel}:{line}: {name}: {kind} {detail}')
+    over, lower = sim_scope.over_baseline('limits', counts)
+    for rel, text in errors:
+        if rel in over:
+            bad += 1
+            print(text)
+    for note in lower:
+        print(f'check_limits: below the baseline, lower it in tools/lint/sim_scope_baseline.txt: {note}')
+    kept = len(errors) - bad
     if bad:
         print(f'check_limits: {bad} of {total} limit(s) untagged or malformed in {len(files)} files '
               '(docs/MODS.md "Limits policy")')
         return 1
     if not quiet:
         print(f'check_limits: OK ({total} limits in {len(files)} files: ' +
-              ', '.join(f'{kinds[k]} {k}' for k in KINDS) + ')')
+              ', '.join(f'{kinds[k]} {k}' for k in KINDS) + (f'; {kept} baselined, #801' if kept else '') + ')')
     return 0
 
 

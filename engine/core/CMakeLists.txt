@@ -59,16 +59,6 @@ add_test(NAME alamo_core_dmath_tests
          COMMAND alamo_core_dmath_tests)
 set_tests_properties(alamo_core_dmath_tests PROPERTIES TIMEOUT 120)
 
-# Q1: sim modules must not call CRT transcendentals (use alamo/core/dmath.hpp).
-add_test(NAME alamo_core_sim_math_lint
-         COMMAND ${CMAKE_COMMAND} -DENGINE_DIR=${PROJECT_SOURCE_DIR}/engine
-                 -P ${PROJECT_SOURCE_DIR}/tools/lint/check_sim_math.cmake)
-# The lint must reject its fixture (std::atan2 in a fake galactic/src file).
-add_test(NAME alamo_core_sim_math_lint_selftest
-         COMMAND ${CMAKE_COMMAND} -DENGINE_DIR=${PROJECT_SOURCE_DIR}/tools/lint/fixture
-                 -P ${PROJECT_SOURCE_DIR}/tools/lint/check_sim_math.cmake)
-set_tests_properties(alamo_core_sim_math_lint_selftest PROPERTIES WILL_FAIL TRUE)
-
 # no mod / faction name literals in engine/ sim code (tools/lint/check_mod_names.py, legacy docs/status/modc-audit.md). The
 # self-test checks the lint against its fixture (tools/lint/fixture_mod_names). Python: the project venv first, as the
 # golden checks. Without python these lints are not registered, and tools/test_suite.py fails a synthetic run because
@@ -76,6 +66,17 @@ set_tests_properties(alamo_core_sim_math_lint_selftest PROPERTIES WILL_FAIL TRUE
 find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
 find_program(ALAMO_LINT_PYTHON NAMES python python3)
 if(ALAMO_LINT_PYTHON)
+  # Q1: sim code does not call CRT transcendentals (use alamo/core/dmath.hpp; tools/lint/check_sim_math.py). The five
+  # simulation lints (sim math, limits, mod names, tag reads, frame casts) take their scope from tests/simulation_paths.txt
+  # through tools/lint/sim_scope.py, and keep the findings of tools/lint/sim_scope_baseline.txt (#801).
+  add_test(NAME alamo_core_sim_math_lint
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_sim_math.py --root ${PROJECT_SOURCE_DIR})
+  add_test(NAME alamo_core_sim_math_lint_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_sim_math.py --selftest)
+  add_test(NAME alamo_core_sim_scope_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/sim_scope.py --selftest)
+  set_tests_properties(alamo_core_sim_math_lint alamo_core_sim_math_lint_selftest alamo_core_sim_scope_selftest
+                       PROPERTIES TIMEOUT 120)
   add_test(NAME alamo_core_mod_names_lint
            COMMAND ${ALAMO_LINT_PYTHON} ${PROJECT_SOURCE_DIR}/tools/lint/check_mod_names.py --engine ${PROJECT_SOURCE_DIR}/engine)
   add_test(NAME alamo_core_mod_names_lint_selftest
