@@ -8,7 +8,7 @@
 //     that the existing R4 attach path (particles::sync_sim_frame) spawns on the jammer, at the first Owner_Particle_Bone_Name
 //     bone when the model has it.
 //   * Jammed units have no visual of their own; the radar drops the blips of hostile jammed units (ui::HudUnit::jammed).
-// No object ids are consumed (CLAUDE.md: parity by behaviour; ABILITY_VISUALS 6.4 decision).
+// No object ids are consumed (docs/SIMULATION.md "Parity tiers": parity by behaviour; ABILITY_VISUALS 6.4 decision).
 // [M] The blob is a flat unit-quad model with the standard MeshAlpha effect (ALPHA blend, texture x Diffuse = Blob_Color) in the
 // Transparent bucket, one model per (material, colour) like the selection circle; the original's alBlob / terrain decal PrimAlpha
 // path is not reproduced exactly (lighting of MeshAlpha applies) and land blobs are flat at the jammer's ground height, not draped.

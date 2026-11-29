@@ -21,7 +21,7 @@ trunc_i32. "Seconds x FPS" is either
 A line ending in the comment `// frame-cast-ok: <reason>` is skipped (an integer product the rule misreads; give the
 reason). Not seen: a product with the integer literal 30 (`secs * 30`), which reads the same as integer frame math.
 Scanned: engine/ C++ (.cpp .hpp .h .inl .cc) except engine/core (the helpers' home) and the code outside the sim
-(CLAUDE.md): render, audio, video, ui and engine/apps/game (the windowed game's presentation: story presenter and camera,
+(tests/simulation_paths.txt): render, audio, video, ui and engine/apps/game (the windowed game's presentation: story presenter and camera,
 movie playback, session setup); tests, testdata and third_party are skipped. Comments and string literals are ignored.
 Exit 1 on a finding, else 0.
 """
