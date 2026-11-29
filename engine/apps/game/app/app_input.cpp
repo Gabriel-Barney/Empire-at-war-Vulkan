@@ -445,35 +445,49 @@ void App::post_tick() {
     }
 }
 
-void App::step_sim() {
-    if (!session_ || ctl_.hold_sim || ctl_.script_hold || paused_ || battle_end_open_ || story_summary_open_) return;
+// #806 the gate's view of this frame (sim_gate.hpp: one field per hold reason).
+static_assert(static_cast<int>(game::SimGateInput::Screen::Menu) == static_cast<int>(Screen::Menu) &&
+              static_cast<int>(game::SimGateInput::Screen::SessionLoad) == static_cast<int>(Screen::SessionLoad) &&
+              static_cast<int>(game::SimGateInput::Screen::Galactic) == static_cast<int>(Screen::Galactic) &&
+              static_cast<int>(game::SimGateInput::Screen::BattleLoad) == static_cast<int>(Screen::BattleLoad) &&
+              static_cast<int>(game::SimGateInput::Screen::Battle) == static_cast<int>(Screen::Battle) &&
+              static_cast<int>(game::SimGateInput::Screen::Quit) == static_cast<int>(Screen::Quit) &&
+              static_cast<int>(game::SimGateInput::Screen::Movie) == static_cast<int>(Screen::Movie),
+              "SimGateInput::Screen mirrors the app's Screen (screen_flow.hpp)");
+game::SimGateInput App::sim_gate_input() const {
+    game::SimGateInput in;
+    in.screen = static_cast<game::SimGateInput::Screen>(screen());
+    in.session = session_ != nullptr;
+    in.probe_hold = ctl_.hold_sim;
+    in.script_hold = ctl_.script_hold;
+    in.paused = paused_;
+    in.battle_end_open = battle_end_open_;
+    in.story_summary_open = story_summary_open_;
     // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q6): a Pause_Game_While_Playing movie holds the game mode while it plays.
-    if ((full_movie_.playing() && full_movie_.pauses_game()) || (advisor_movie_.playing() && advisor_movie_.pauses_game())) return;
-    if (load_intro_frames_ > 0) return;  // the load screen reaches the screen before the push's blocking load
-    const bool demo = screen() == Screen::Menu && demo_session();  // OI host: the attract demo behind the main menu
-    if ((screen() == Screen::Menu && !demo) || screen() == Screen::BattleLoad || screen() == Screen::Quit) return;
-    const bool smoke = !opt_.smoke.empty();
-    if (demo && attract_.idle_paused()) return;  // the attract idle pause (rendering continues)
-    if (demo && !bview_.active()) {  // its hidden skirmish galaxy runs fast until the battle is pushed
-        for (int i = 0; i < 200 && demo_session() && !bview_.active(); ++i)
-            if (session_->tick()) post_tick();
-        return;
-    }
-    if (screen() == Screen::SessionLoad) {  // skirmish: run the hidden galaxy fast until the battle is pushed
-        for (int i = 0; i < 200 && session_ && screen() == Screen::SessionLoad; ++i)
-            if (session_->tick()) post_tick();
-        return;
-    }
-    if (bench_active()) {  // BM2a: the benchmark's own schedule (app_benchmark.cpp)
-        bench_step_sim();
-        return;
-    }
-    if (smoke) {
-        const int n = screen() == Screen::Galactic ? 16 : 4;
-        const Screen at = screen();  // a battle start / end ends the frame's ticks (the presentation catches up)
-        for (int i = 0; i < n && session_ && screen() == at; ++i)
-            if (session_->tick()) post_tick();
-        return;
+    in.movie_pauses_game = (full_movie_.playing() && full_movie_.pauses_game()) || (advisor_movie_.playing() && advisor_movie_.pauses_game());
+    in.load_intro = load_intro_frames_ > 0;
+    in.demo_session = demo_session();  // OI host: the attract demo behind the main menu
+    in.attract_idle = in.demo_session && attract_.idle_paused();
+    in.battle_view_active = bview_.active();
+    in.benchmark = bench_active();
+    in.smoke = !opt_.smoke.empty();
+    return in;
+}
+
+void App::step_sim() {
+    const game::SimGateInput start = sim_gate_input();
+    const game::SimTickPlan plan = game::sim_tick_plan(start);
+    switch (plan.schedule) {
+        case game::SimSchedule::Hold: return;
+        case game::SimSchedule::FastRun:  // the demo's / a skirmish's hidden galaxy runs fast until the battle is pushed
+        case game::SimSchedule::Smoke:    // a battle start / end ends the frame's ticks (the presentation catches up)
+            for (int i = 0; i < plan.max_ticks && game::sim_keeps_ticking(plan, start, sim_gate_input()); ++i)
+                if (session_->tick()) post_tick();
+            return;
+        case game::SimSchedule::Benchmark:  // BM2a: the benchmark's own schedule (app_benchmark.cpp)
+            bench_step_sim();
+            return;
+        case game::SimSchedule::Realtime: break;
     }
     const auto now = static_cast<uint32_t>(ms_since(t0_));
     if (session_->loop_iteration(now)) {
@@ -667,24 +681,32 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
                 story_ui_.generic("drag_land_to_space");  // the drop of a land stack on a fleet pane (0x3cf7d0)
             }
         }
-        // trl2 t04 (MCX4_PRES_RE_ANSWERS_2 Q4.2, 0x30d710 -> 0x3408b0): the local retreater's second click cancels its
-        // retreat (the Retreat command with request 0), no dialog.
-        if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle)
-            if (const sim::TacticalBattle* rb = battle(); rb && rb->retreat_cancellable(local_player())) {
+        // #806 the local player's Retreat in a battle (sim_gate.hpp route_retreat): trl2 t04 (MCX4_PRES_RE_ANSWERS_2 Q4.2,
+        // 0x30d710 -> 0x3408b0) the retreater's second click cancels (the Retreat command with request 0, no dialog);
+        // mcx4 t13 (Q4) a refused request plays the local faction's refusal line and opens nothing (the own running
+        // retreat past its countdown: silent); else IDD_RETREAT_DIALOG asks first.
+        if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle) {
+            const sim::TacticalBattle* rb = battle();
+            game::RetreatState rs;
+            if (rb) {
+                rs.cancellable = rb->retreat_cancellable(local_player());
+                rs.own_retreat_running = rb->retreating_player() == local_player();
+                rs.refusal = rb->retreat_refusal(local_player());
+            }
+            rs.dialog_open = ui_.gui.find(ui::dlg::kRetreat) != nullptr;
+            const game::RetreatRoute route = game::route_retreat(rs);
+            if (route == game::RetreatRoute::Cancel) {
                 submit(commands::ev::retreat(false), ci >= voice.size() || voice[ci] != 0);
                 continue;
             }
-        // mcx4 t13 (MCX4_PRES_RE_ANSWERS_2 Q4): a refused request plays the local faction's refusal line and opens nothing.
-        // The local player's own running retreat past its countdown (not cancellable any more): silent.
-        if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle)
-            if (const sim::TacticalBattle* rb = battle(); rb && rb->retreating_player() != local_player())
-                if (const int32_t code = rb->retreat_refusal(local_player()); code != 0) {
-                    audio_.faction_sfx(GameAudioHost::retreat_refusal_tag(!rb->is_space(), code));
-                    continue;
-                }
-        if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle && !ui_.gui.find(ui::dlg::kRetreat)) {
-            screens_.show_retreat_confirm();
-            continue;
+            if (route == game::RetreatRoute::Refuse) {
+                audio_.faction_sfx(GameAudioHost::retreat_refusal_tag(!rb->is_space(), rs.refusal));
+                continue;
+            }
+            if (route == game::RetreatRoute::Confirm) {
+                screens_.show_retreat_confirm();
+                continue;
+            }
         }
         submit(std::move(e), ci >= voice.size() || voice[ci] != 0);
     }

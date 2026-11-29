@@ -1,0 +1,86 @@
+// #806 two rules of alamo_game's frame, out of App so a hosted test runs them:
+//   sim_tick_plan    when the sim ticks this frame and on which schedule (App::step_sim). A hold means no tick at all
+//                    this frame; the pause itself is a command-stream entry (GameSession::set_paused), which this
+//                    gate only reads, so command timing does not depend on it.
+//   route_retreat    what the local player's Retreat command (the HUD's b_retreat, the Retreat hotkey) does in a battle
+//                    (App::route_commands): cancel a running retreat, refuse it with the faction's line, ask for
+//                    confirmation (IDD_RETREAT_DIALOG), or go to the session as it is.
+// Host-side presentation and command routing only: nothing here reads or writes sim state.
+#pragma once
+#include <cstdint>
+
+namespace alamo::game {
+
+// The first reason, in this order, that holds the sim this frame; None = it ticks.
+enum class SimHold : uint8_t {
+    None,
+    NoSession,     // no game session
+    ProbeHold,     // AppControl::hold_sim: a probe / script step's presentation-only hold
+    ScriptHold,    // AppControl::script_hold: the same for a stretch of script steps
+    Paused,        // the single-player pause (the pause menu and its dialogs)
+    BattleEnd,     // the battle-end screen is open
+    StorySummary,  // the story summary is open
+    Movie,         // a Pause_Game_While_Playing movie plays (full screen or on the advisor slot; mcx4 t14)
+    LoadIntro,     // the load screen's first frames (it reaches the screen before the push's blocking load)
+    Screen,        // the main menu without the attract demo, the battle load screen, quitting
+    AttractIdle,   // the attract demo's idle pause (rendering continues)
+};
+const char* sim_hold_name(SimHold h);
+
+// How the frame's ticks run once nothing holds the sim.
+enum class SimSchedule : uint8_t {
+    Hold,       // no tick (see SimHold)
+    FastRun,    // up to kFastRunTicks while the screen stays (the attract demo's galaxy until its battle is pushed,
+                // a skirmish's hidden galaxy on the session load screen)
+    Benchmark,  // the benchmark's own schedule (benchmark.hpp)
+    Smoke,      // --smoke: a fixed count, ended early by a screen change (16 galactic, 4 otherwise)
+    Realtime,   // GameSession::loop_iteration on the wall clock
+};
+inline constexpr int kFastRunTicks = 200;
+
+// The App state the gate reads, one field per hold reason.
+struct SimGateInput {
+    enum class Screen : uint8_t { Menu, SessionLoad, Galactic, BattleLoad, Battle, Quit, Movie };
+    Screen screen = Screen::Menu;
+    bool session = false;
+    bool probe_hold = false;
+    bool script_hold = false;
+    bool paused = false;
+    bool battle_end_open = false;
+    bool story_summary_open = false;
+    bool movie_pauses_game = false;  // a playing movie (full screen or advisor) with Pause_Game_While_Playing
+    bool load_intro = false;         // load-screen frames still to show before the push
+    bool demo_session = false;       // the attract demo's session
+    bool attract_idle = false;
+    bool battle_view_active = false;
+    bool benchmark = false;
+    bool smoke = false;
+};
+
+struct SimTickPlan {
+    SimHold hold = SimHold::None;
+    SimSchedule schedule = SimSchedule::Hold;
+    int max_ticks = 0;  // FastRun / Smoke: the most ticks this frame; 0 otherwise
+};
+SimTickPlan sim_tick_plan(const SimGateInput& in);
+// A FastRun / Smoke frame ticks again while this holds (`start` = the state the plan was made from, `now` = after the
+// last tick): the demo's until its battle view is up, the others while the session and the screen stay. Every other
+// schedule is one step.
+bool sim_keeps_ticking(const SimTickPlan& plan, const SimGateInput& start, const SimGateInput& now);
+
+// The local player's Retreat in a battle (trl2 t04, mcx4 t13, BATTLE_TRANSITIONS §3.4).
+enum class RetreatRoute : uint8_t {
+    Cancel,   // its own retreat is still cancellable: the Retreat command with request 0 goes instead (no dialog)
+    Refuse,   // a refusal code: the local faction's refusal line plays, nothing is sent or opened
+    Confirm,  // the retreat dialog opens; its Confirm sends the Retreat
+    Submit,   // the dialog is already open: the command goes to the session as it is
+};
+struct RetreatState {
+    bool cancellable = false;        // TacticalBattle::retreat_cancellable(local player)
+    bool own_retreat_running = false;  // TacticalBattle::retreating_player() == local player
+    int32_t refusal = 0;             // TacticalBattle::retreat_refusal(local player): 0 = allowed
+    bool dialog_open = false;        // IDD_RETREAT_DIALOG is up
+};
+RetreatRoute route_retreat(const RetreatState& s);
+
+}  // namespace alamo::game
