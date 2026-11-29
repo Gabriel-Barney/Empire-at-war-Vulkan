@@ -149,31 +149,6 @@ jobs:
           if [ -f "$RUNNER_TEMP/sccache-start.txt" ]; then grep -E '^Cache location' "$RUNNER_TEMP/sccache-start.txt" || true; fi
           echo "r2=$r2" >> "$GITHUB_OUTPUT"
           echo "shared R2 compiler cache: $r2"
-      - name: TEMP probe of sccache S3 failure behaviour (remove before merge)
-        shell: bash
-        env:
-          SCCACHE_SERVER_PORT: "4299"
-          SCCACHE_REGION: auto
-          SCCACHE_BUCKET: probe-bucket
-          SCCACHE_S3_USE_SSL: "true"
-          SCCACHE_S3_KEY_PREFIX: landing/probe/
-          SCCACHE_IDLE_TIMEOUT: "0"
-          AWS_ACCESS_KEY_ID: not-a-key
-          AWS_SECRET_ACCESS_KEY: not-a-secret
-        run: |
-          set +e
-          for ep in https://127.0.0.1:9 https://00000000000000000000000000000000.r2.cloudflarestorage.com; do
-            echo "== unreachable or refused: $ep"
-            start=$(date +%s)
-            SCCACHE_ENDPOINT=$ep timeout 300 sccache --start-server; echo "start exit=$? after $(( $(date +%s) - start )) s"
-            sccache --show-stats | grep -E '^Cache location' ; echo "grep s3: $(sccache --show-stats 2>/dev/null | grep -Ec '^Cache location +s3')"
-            sccache --stop-server >/dev/null 2>&1
-          done
-          echo "== skip check (shows the S3 location line)"
-          SCCACHE_ENDPOINT=https://127.0.0.1:9 SCCACHE_SKIP_CACHE_CHECK=true sccache --start-server; echo "start exit=$?"
-          sccache --show-stats | grep -E '^Cache location'; echo "grep s3: $(sccache --show-stats | grep -Ec '^Cache location +s3')"
-          sccache --stop-server >/dev/null 2>&1
-          exit 0
       # Without R2 the cache is a directory saved with actions/cache. The runner context is not available in a job's
       # env, so SCCACHE_DIR is set here.
       - name: Point sccache at the runner's temp directory
