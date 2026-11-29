@@ -2,9 +2,8 @@
 // Presentation only: it reads the sim between ticks through const references, never writes it, and every random
 // draw is on its own FREE (unsynced) SimRng - so the sim's per-tick CRC is the same with audio on or off.
 //   UI            GUI / HUD SFX hooks -> GameAudio::gui_sfx.
-//   unit response the local player's select / move / attack / guard / stop order -> GameAudio::unit_response on the
-//                 representative unit = the lowest id of the order's units [port; legacy docs/re/AUDIO.md 3.3 M]; played before the
-//                 command is submitted (local only).
+//   unit response the local player's select / move / attack / guard order (respond) -> GameAudio::unit_response on the
+//                 speaking unit respond picks (legacy docs/re/AUDIO.md 3.3); played before the command is submitted (local only).
 //   battle events after every battle tick, in a stable order: new battle units -> object_spawned (engine / ambient
 //                 loops) and object_moving from the movement state (ascending id); deaths -> unit_death
 //                 (Death_SFXEvent_Start_Die); projectile hits -> impact (Projectile_SFXEvent_Detonate); new projectiles
@@ -55,6 +54,12 @@ class CombatSystem;
 }
 namespace alamo::lua {
 struct PresentationEvent;
+}
+namespace alamo::commands {
+class EventData;
+}
+namespace alamo::galactic {
+class GalacticSim;
 }
 
 namespace alamo::game {
@@ -169,76 +174,47 @@ public:
     uint32_t options_sfx_test();
     bool options_speech_test();
     void options_test_stop();
-    // owner = the unit's player (-1 unknown): units of the battle's retreating player give no response (the mode's
-    // "excluded set" = the retreat coordinator's retreating units, STRATEGIC_GAPS §7.4 [M]; stats().excluded).
-    // mcx4 t13 (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Move_Into_Asteroid_Field family" [H]): `dest_fields` = the
-    // space field kinds (tactical::abilities kField* bits) at a local unit's space move destination; the type's
-    // move_into_field_tag line, when set, replaces the move response.
-    // mcx4 t13 (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Attack_Hardpoint", 0x44590 / 0x44cd0 [H]): `hardpoint_kind` =
-    // the HardPointType of an attack order's targeted hard point (-1 none); the type's SFXEvent_Attack_Hardpoint entry
-    // for it ("HARD_POINT_*, Event" lines), when set, replaces the attack response.
-    // #50 t02: `group` = the tactical Move / Attack selection counts more than one object that is not a TEAM, FLEET or
-    // TRANSPORT (Group_Move / Group_Attack, checked before the resolver, 0x442f0 / 0x44590 [H]); `non_hero_ability` =
-    // non_hero_variant_active for the speaker (the resolvers' *_With_Non_Hero_Ability line). Neither plays the group or
-    // variant line when the type does not set it: the plain line does.
-    // #50 t02 (the assist step 0x44547 / 0x44753 [H]): `assist` = a tactical Move / Attack selection. Once the response
-    // has started, pick_assist draws one selected object B; when B's type differs from the speaker's, B is no vehicle
-    // thief and B's type sets SFXEvent_Assist_Move / SFXEvent_Assist_Attack, that line plays when the response ends
-    // (AudioSystem::set_chain_override), attached to the speaker.
-    struct AssistCandidate {
-        uint64_t id = 0;  // 0: a null entry
-        objects::TypeIndex type = objects::kNone;
-        bool vehicle_thief = false;  // has unit ability 46 EJECT_VEHICLE_THIEF (0x3986b0, which also checks team members)
+    // #805 (legacy docs/re/AUDIO.md 3.3; src/game_audio_host_orders.cpp): a local order -> its unit response. App::submit
+    // passes every voiced order here before the command is submitted (local only); respond picks the order's units, the
+    // speaking unit and the line, and plays it. Orders with no response (Stop, Defend, Deploy, ...) play nothing.
+    //   units    Select: `ids`; MoveToPosition / MoveToObject / MoveToRay / MoveToPositionFacing / MoveToRayFacing / Facing
+    //            ([port] a facing drag answers like a move): Move with the facing orders' `units`, else the selection;
+    //            Attack: `attackers`, else the selection; Escort: Guard with the selection; MoveObjectToObject: FleetMove
+    //            with `object`.
+    //   speaker  the best-ranked unit of a multi-selection by Unit_Command_Rankings_By_Category (set_command_rankings;
+    //            MCX4_T11_T12_RE_ANSWERS §C3, 0x38290), [port] equal ranks and no ranking: the lowest id. A galactic fleet
+    //            (FleetMove, or a galactic Select) answers with its first member.
+    //   line     unit_response with the speaker's owner (tactical), the space move's destination fields, an attack's hard
+    //            point kind (ref2 = 1 + HardPointType), Group_* (group_count > 1), the non-hero variant of the speaker's team's
+    //            first member, the resolver's walk (resolve_speaker) and the assist selection.
+    //   music    a Select whose clicked object (take_click_added, #62 t07) is the local player's starts its structure music.
+    // What respond reads of the running battle; the game reads a TacticalBattle (battle_reads), the tests a hand-built one.
+    class BattleReads {
+    public:
+        virtual ~BattleReads() = default;
+        virtual bool space() const = 0;
+        virtual uint32_t field_kinds_at(float x, float y) const = 0;                                    // space field kinds
+        virtual objects::ObjectId team_of(objects::ObjectId id) const = 0;                              // AbilitySystem::container_of
+        virtual std::span<const objects::ObjectId> members_of(objects::ObjectId container) const = 0;  // AbilitySystem::members_of
+        virtual objects::ObjectId contained_by(objects::ObjectId id) const = 0;                         // garrison / thief holder
+        virtual bool ability_active(objects::ObjectId id, uint8_t ability) const = 0;                   // AbilitySystem::is_active
+        virtual bool has_ability(objects::ObjectId id, uint8_t ability) const = 0;                      // AbilitySystem::has_ability
+        virtual bool stolen_vehicle(objects::ObjectId id) const = 0;  // a combat unit with kUnitStolenVehicle
     };
-    // #327 t03 (the response resolvers 0x3739a0 Select / 0x373700 Attack / 0x3738b0 Move [H]): how the resolver reads the
-    // speaker. An Attack also reads the speaker type's SFXEvent_Attack_Override list (0x373820) for the target's type, after
-    // the group line and before the resolver and its exits.
-    struct ResponseResolve {
-        enum class Exit : uint8_t {
-            Normal,    // the speaker type's *_With_Non_Hero_Ability line (non_hero_ability), else `plain_source_type`'s plain
-                       // line, else the speaker type's
-            Plain,     // a structure dummy speaker or a TACTICAL_BUILD_OBJECTS container: the speaker type's plain line
-            MoveLine,  // a stolen-vehicle container (+0x3a2 & 8): the speaker type's SFXEvent_Move in all three
-            Silent,    // a team without members: no line
-        };
-        Exit exit = Exit::Normal;
-        objects::TypeIndex plain_source_type = objects::kNone;  // the team's first member, the container or the speaker
-        objects::TypeIndex attack_target = objects::kNone;  // an Attack order's target type
+    static std::unique_ptr<BattleReads> battle_reads(const sim::TacticalBattle& battle);
+    struct OrderWorld {
+        const objects::ObjectStore* store = nullptr;  // the top game mode's primary store (none: no response)
+        bool tactical = false;                        // the top game mode is a battle
+        int32_t local_player = -1;
+        std::span<const uint32_t> selection;          // the local selection (orders that name no units)
+        std::function<uint32_t()> take_click_added;   // OrderTranslator::take_click_added, asked by a Select only
+        bool alt = false, shift = false;              // the keys structure_music reads
+        const BattleReads* battle = nullptr;          // the running battle (tactical; none: no battle reads)
+        const galactic::GalacticSim* galaxy = nullptr;  // the galactic sim (its fleets)
     };
-    void unit_response(const objects::GameObjectTypes& types, objects::TypeIndex type, uint64_t object, UnitResponse kind,
-                       bool group = false, int32_t owner = -1, uint32_t dest_fields = 0, int32_t hardpoint_kind = -1,
-                       bool non_hero_ability = false, std::span<const AssistCandidate> assist = {},
-                       const ResponseResolve& resolve = {});
-    // #327 t03: the resolvers' walk from the speaker (`container` = its team / parent container, invalid for none;
-    // `members` = the members of the container, or of the speaker when it has none; `container_stolen` = the container is
-    // a stolen vehicle, CombatSystem kUnitStolenVehicle). In order:
-    //   * the speaker has DUMMY_GROUND_STRUCTURE / DUMMY_ORBITAL_STRUCTURE (obj +0x391 / +0x392): Plain;
-    //   * a container with TACTICAL_BUILD_OBJECTS (+0x35b): Plain; a stolen container: MoveLine; else the container
-    //     stands for the speaker;
-    //   * that object has TEAM (+0x348): no members -> Silent, else its first member (0x4ec820);
-    //   * Normal, with plain_source_type = that object's type.
-    static ResponseResolve resolve_speaker(const objects::ObjectStore& store, objects::ObjectHandle speaker,
-                                           objects::ObjectHandle container, std::span<const objects::ObjectId> members,
-                                           bool container_stolen);
-    // #327 t03 (0x373820 [H]; the list is filled by the type post-load 0x377500): the (type name, event) pairs of
-    // SFXEvent_Attack_Override in list order; the first pair whose type is `target_type_name` (case-insensitive) and
-    // whose event exists (`known`) gives the line. A pair whose type or event does not resolve stays an empty entry.
-    static std::string_view attack_override_event(std::span<const std::string_view> tokens, std::string_view target_type_name,
-                                                  const std::function<bool(std::string_view event)>& known);
-    // The assist pick with the free RNG (0x1ffb40 on the Probability gate's generator [H]): int(0, n - 1) over the whole
-    // selection, drawn again on a null entry (not counted) or on the speaker (more than 50 speaker draws: none). None
-    // without a draw for an empty selection or the speaker alone. Returns the index, or SIZE_MAX for none.
-    static size_t pick_assist(std::span<const AssistCandidate> selection, uint64_t speaker, SimRng& rng);
-    // #50 t02 (the response resolvers 0x3739a0 / 0x373700 / 0x3738b0, condition 0x39af50 [H]): the speaker resolved
-    // through its team container to the first member (`member_type`) has the first or second entry of its type's
-    // Unit_Abilities_Data active (`active(ability type)`, Is_Unit_Ability_Active 0x39b950). Only those two entries count.
-    static bool non_hero_variant_active(const objects::GameObjectTypes& types, objects::TypeIndex member_type,
-                                        const std::function<bool(uint8_t ability_type)>& active);
-    // #50 t02: the number of selected objects that count for Group_Move / Group_Attack (not TEAM, FLEET or TRANSPORT:
-    // their behaviour slots +0x348 / +0x336 / +0x337 are unset).
-    static size_t group_count(const objects::ObjectStore& store, std::span<const uint32_t> ids);
-    // Asteroid field (bit 1) first, then nebula (bit 4); "" for neither.
-    static std::string_view move_into_field_tag(uint32_t dest_fields);
+    // GameConstants Unit_Command_Rankings_By_Category (names split on ',', '|' and blanks); "" = no ranking.
+    void set_command_rankings(std::string_view text);
+    void respond(const objects::GameObjectTypes& types, const commands::EventData& order, const OrderWorld& world);
     // Tactical win / lose music (GameAudio::tactical_result_music, modes 9 / 10): `won` = the local player is the
     // winner; `other_faction` = the loser's faction on a win, the winner's on a loss. battle_tick calls it at the victory
     // declare; the battle-end dialogs call it again (a no-op while the mode is unchanged).
@@ -463,11 +439,6 @@ public:
     // The faction toggle list tag for a SetUnitAbilityMode toggle (0x430270): on / off, the local player hostile to the
     // issuer -> the _Enemy_ variant.
     static std::string_view toggle_line_tag(bool on, bool local_hostile);
-    // mcx4 (tac2 handover; MCX4_T11_T12_RE_ANSWERS §C3, GameConstants 0x2c79d0 / 0x2c7bb0, selection 0x38290): the unit of a
-    // multi-selection that speaks the unit response is the best-ranked one. `rankings` is the
-    // Unit_Command_Rankings_By_Category list (names split on ',', '|' and blanks); a type's rank is the index of the
-    // first entry its CategoryMask text names (case-insensitive), rankings.size() when none.
-    static std::vector<std::string> command_rankings(std::string_view text);
     // mcx4 t13 (MCX4_T13_RE_ANSWERS "Tractor_Beam_Attack_Ability.SFXEvent_Unit_Summoned" / "Radioactive_Contaminate_Ability.
     // SFXEvent_Radioactive" / "Buzz_Droids_Ability.Activate_SFX"): the ability element and field whose line plays on an
     // object the ability `ability` created; `local_only` for Buzz_Droids (the droid owner's line). Empty element: none.
@@ -484,7 +455,6 @@ public:
     // mcx4 t13 (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Turret_Rotating_Loop", 0x3a8080 from the turret update
     // 0x632270): the turret is turning on a tick whose pose differs from the last tick's (the first tick seen: not).
     static bool turret_turning(bool seen, float prev_yaw, float prev_elevation, float yaw, float elevation);
-    static size_t command_rank(std::span<const std::string> rankings, std::string_view category_mask);
     // mcx4 t13 (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_HUD_Reinforcement_Point_Contested", 0x501980): a local player's
     // REINFORCEMENT_POINT whose capture progress starts from 0 with a pending controller other than its owner (an owned
     // point is first neutralised) is being contested. [M] "pending != owner" stands for "pending = the neutral player".
@@ -778,6 +748,84 @@ public:
     const GameAudioStats& stats() const { return stats_; }
 
 private:
+    // --- #805: the unit response's speaker choice and lines (respond's steps; private, tested through respond) ---
+    // owner = the unit's player (-1 unknown): units of the battle's retreating player give no response (the mode's
+    // "excluded set" = the retreat coordinator's retreating units, STRATEGIC_GAPS §7.4 [M]; stats().excluded).
+    // mcx4 t13 (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Move_Into_Asteroid_Field family" [H]): `dest_fields` = the
+    // space field kinds (tactical::abilities kField* bits) at a local unit's space move destination; the type's
+    // move_into_field_tag line, when set, replaces the move response.
+    // mcx4 t13 (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Attack_Hardpoint", 0x44590 / 0x44cd0 [H]): `hardpoint_kind` =
+    // the HardPointType of an attack order's targeted hard point (-1 none); the type's SFXEvent_Attack_Hardpoint entry
+    // for it ("HARD_POINT_*, Event" lines), when set, replaces the attack response.
+    // #50 t02: `group` = the tactical Move / Attack selection counts more than one object that is not a TEAM, FLEET or
+    // TRANSPORT (Group_Move / Group_Attack, checked before the resolver, 0x442f0 / 0x44590 [H]); `non_hero_ability` =
+    // non_hero_variant_active for the speaker (the resolvers' *_With_Non_Hero_Ability line). Neither plays the group or
+    // variant line when the type does not set it: the plain line does.
+    // #50 t02 (the assist step 0x44547 / 0x44753 [H]): `assist` = a tactical Move / Attack selection. Once the response
+    // has started, pick_assist draws one selected object B; when B's type differs from the speaker's, B is no vehicle
+    // thief and B's type sets SFXEvent_Assist_Move / SFXEvent_Assist_Attack, that line plays when the response ends
+    // (AudioSystem::set_chain_override), attached to the speaker.
+    struct AssistCandidate {
+        uint64_t id = 0;  // 0: a null entry
+        objects::TypeIndex type = objects::kNone;
+        bool vehicle_thief = false;  // has unit ability 46 EJECT_VEHICLE_THIEF (0x3986b0, which also checks team members)
+    };
+    // #327 t03 (the response resolvers 0x3739a0 Select / 0x373700 Attack / 0x3738b0 Move [H]): how the resolver reads the
+    // speaker. An Attack also reads the speaker type's SFXEvent_Attack_Override list (0x373820) for the target's type, after
+    // the group line and before the resolver and its exits.
+    struct ResponseResolve {
+        enum class Exit : uint8_t {
+            Normal,    // the speaker type's *_With_Non_Hero_Ability line (non_hero_ability), else `plain_source_type`'s plain
+                       // line, else the speaker type's
+            Plain,     // a structure dummy speaker or a TACTICAL_BUILD_OBJECTS container: the speaker type's plain line
+            MoveLine,  // a stolen-vehicle container (+0x3a2 & 8): the speaker type's SFXEvent_Move in all three
+            Silent,    // a team without members: no line
+        };
+        Exit exit = Exit::Normal;
+        objects::TypeIndex plain_source_type = objects::kNone;  // the team's first member, the container or the speaker
+        objects::TypeIndex attack_target = objects::kNone;  // an Attack order's target type
+    };
+    void unit_response(const objects::GameObjectTypes& types, objects::TypeIndex type, uint64_t object, UnitResponse kind,
+                       bool group = false, int32_t owner = -1, uint32_t dest_fields = 0, int32_t hardpoint_kind = -1,
+                       bool non_hero_ability = false, std::span<const AssistCandidate> assist = {},
+                       const ResponseResolve& resolve = {});
+    // #327 t03: the resolvers' walk from the speaker (`container` = its team / parent container, invalid for none;
+    // `members` = the members of the container, or of the speaker when it has none; `container_stolen` = the container is
+    // a stolen vehicle, CombatSystem kUnitStolenVehicle). In order:
+    //   * the speaker has DUMMY_GROUND_STRUCTURE / DUMMY_ORBITAL_STRUCTURE (obj +0x391 / +0x392): Plain;
+    //   * a container with TACTICAL_BUILD_OBJECTS (+0x35b): Plain; a stolen container: MoveLine; else the container
+    //     stands for the speaker;
+    //   * that object has TEAM (+0x348): no members -> Silent, else its first member (0x4ec820);
+    //   * Normal, with plain_source_type = that object's type.
+    static ResponseResolve resolve_speaker(const objects::ObjectStore& store, objects::ObjectHandle speaker,
+                                           objects::ObjectHandle container, std::span<const objects::ObjectId> members,
+                                           bool container_stolen);
+    // #327 t03 (0x373820 [H]; the list is filled by the type post-load 0x377500): the (type name, event) pairs of
+    // SFXEvent_Attack_Override in list order; the first pair whose type is `target_type_name` (case-insensitive) and
+    // whose event exists (`known`) gives the line. A pair whose type or event does not resolve stays an empty entry.
+    static std::string_view attack_override_event(std::span<const std::string_view> tokens, std::string_view target_type_name,
+                                                  const std::function<bool(std::string_view event)>& known);
+    // The assist pick with the free RNG (0x1ffb40 on the Probability gate's generator [H]): int(0, n - 1) over the whole
+    // selection, drawn again on a null entry (not counted) or on the speaker (more than 50 speaker draws: none). None
+    // without a draw for an empty selection or the speaker alone. Returns the index, or SIZE_MAX for none.
+    static size_t pick_assist(std::span<const AssistCandidate> selection, uint64_t speaker, SimRng& rng);
+    // #50 t02 (the response resolvers 0x3739a0 / 0x373700 / 0x3738b0, condition 0x39af50 [H]): the speaker resolved
+    // through its team container to the first member (`member_type`) has the first or second entry of its type's
+    // Unit_Abilities_Data active (`active(ability type)`, Is_Unit_Ability_Active 0x39b950). Only those two entries count.
+    static bool non_hero_variant_active(const objects::GameObjectTypes& types, objects::TypeIndex member_type,
+                                        const std::function<bool(uint8_t ability_type)>& active);
+    // #50 t02: the number of selected objects that count for Group_Move / Group_Attack (not TEAM, FLEET or TRANSPORT:
+    // their behaviour slots +0x348 / +0x336 / +0x337 are unset).
+    static size_t group_count(const objects::ObjectStore& store, std::span<const uint32_t> ids);
+    // Asteroid field (bit 1) first, then nebula (bit 4); "" for neither.
+    static std::string_view move_into_field_tag(uint32_t dest_fields);
+    // mcx4 (tac2 handover; MCX4_T11_T12_RE_ANSWERS §C3, GameConstants 0x2c79d0 / 0x2c7bb0, selection 0x38290): the unit of a
+    // multi-selection that speaks the unit response is the best-ranked one. `rankings` is the
+    // Unit_Command_Rankings_By_Category list (names split on ',', '|' and blanks); a type's rank is the index of the
+    // first entry its CategoryMask text names (case-insensitive), rankings.size() when none.
+    static std::vector<std::string> command_rankings(std::string_view text);
+    static size_t command_rank(std::span<const std::string> rankings, std::string_view category_mask);
+    std::vector<std::string> command_rankings_;  // set_command_rankings
     const audio::UnitSounds& sounds(const objects::GameObjectTypes& types, objects::TypeIndex t);
     Vec3 position_of(uint64_t id) const;
     // mcx4 t13 batch A: health warnings, hard point lost lines and hard point death explosions of this tick.
