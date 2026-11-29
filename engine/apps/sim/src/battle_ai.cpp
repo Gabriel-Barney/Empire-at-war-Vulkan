@@ -16,6 +16,7 @@
 #include "alamo/ai/ai_types.hpp"
 #include "alamo/ai/ai_goals.hpp"  // goal_quota_players
 #include "alamo/ai/tactical/tactical_perception.hpp"
+#include "alamo/commands/port_subtypes.hpp"
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/profile.hpp"
@@ -1225,7 +1226,7 @@ void BattleAi::queue_lane_write(const lua::LaneWrite& w) {
 }
 
 namespace {
-constexpr uint16_t kLaneGlobalSubtype = 0x4147;  // "AG": an AI GlobalValue.Set (name, value)
+constexpr uint16_t kLaneGlobalSubtype = cmd::port_subtype::kLaneGlobal;  // "AG": an AI GlobalValue.Set (name, value)
 void put_global(ByteWriter& w, const lua::AiGlobalValue& v) {
     w.u8(static_cast<uint8_t>(v.kind)).f64(v.number).str(v.text).u32(static_cast<uint32_t>(v.keys.size()));
     for (size_t i = 0; i < v.keys.size(); ++i) {
@@ -2544,7 +2545,7 @@ bool BattleAi::lane_drop_valid(const cmd::Command& c) {
 }
 
 namespace {
-constexpr uint16_t kLaneHostSubtype = 0x4148;  // "AH": ref5 t06, an AI host write (op, player, object, path)
+constexpr uint16_t kLaneHostSubtype = cmd::port_subtype::kLaneHost;  // "AH": ref5 t06, an AI host write (op, player, object, path)
 // kHostAddCredits (b0147): object_id carries the amount's float bits.
 // kHostReleaseCredits (#634): likewise, Release_Credits_For_Tactical's amount (negative: all that is left).
 constexpr uint8_t kHostUnitReleased = 1, kHostUnitLeftTaskForce = 2, kHostAddCredits = 3, kHostReleaseCredits = 4;

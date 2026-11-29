@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "alamo/commands/recording.hpp"
+#include "alamo/commands/port_subtypes.hpp"
 #include "alamo/core/save_file.hpp"
 #include "alamo/galactic/special_systems.hpp"
 #include "alamo/game/game_data.hpp"
@@ -65,20 +66,20 @@ namespace alamo::game {
 
 // The human's answer to a pending conflict as a port-only command (PortExtension subtype kBattleChoiceSubtype, one byte
 // = galactic::BattleChoice); GameSession's port hook hands it to ConflictManager::choose at the command phase.
-inline constexpr uint16_t kBattleChoiceSubtype = 0x4243;  // "BC"
+inline constexpr uint16_t kBattleChoiceSubtype = commands::port_subtype::kBattleChoice;  // "BC"
 commands::EventData battle_choice_event(galactic::BattleChoice choice);
 // P4 host: the retreat dialog's Autoresolve (IDC_AUTORESOLVE in a tactical battle; retail drives the sim from the GUI
 // without a command, legacy docs/re/P4_SIM_SYSTEMS.md §9.3, so the port wraps it in this port event, one byte, for replays).
 // The original Withdrawl event (legacy docs/re/COMMANDS.md id 49, no payload, §9.2) is still applied when one arrives; retail
 // sends it only from the multiplayer auto-resolve dialog, which the port does not have (docs/DECISIONS.md "Multiplayer code
 // removed"). The story summary's Abandon is dead in retail (§9.1): no command. See GameSession::port_event.
-inline constexpr uint16_t kTacticalAutoResolveSubtype = 0x5441;  // "TA"
+inline constexpr uint16_t kTacticalAutoResolveSubtype = commands::port_subtype::kTacticalAutoResolve;  // "TA"
 commands::EventData tactical_auto_resolve_event();
 // skm2 t01 (SKIRMISH_SETUP 1.1): the Gameplay options Accept's IDC_RADIO_EASY / _MEDIUM / _HARD (one byte, 0..2) as a port
 // command, so a replay reproduces it: GameSession::port_event sets the session difficulty and calls Set_Difficulty on every
 // non-human AI player of the running game (GameSession::set_ai_difficulty). Retail does it on the GUI thread (0xa0f30 ->
 // 0x28d760) with no command.
-inline constexpr uint16_t kAiDifficultySubtype = 0x4144;  // "AD"
+inline constexpr uint16_t kAiDifficultySubtype = commands::port_subtype::kAiDifficulty;  // "AD"
 commands::EventData ai_difficulty_event(int32_t difficulty);
 // mcx4 t19 (MCX5_RE_ANSWERS Q3.1, 0x292590 [H]): the custom game options' start / max tech get -1 for a player whose
 // faction has a non-zero Displayed_Tech_Level_Adjustment, else 0 (also 0 for no faction).

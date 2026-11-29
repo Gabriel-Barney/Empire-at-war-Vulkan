@@ -57,6 +57,9 @@
 #include "alamo/core/parallel.hpp"
 #include "alamo/lua/script_remaining.hpp"  // L1 final: RemainingScriptHooks, RemainingObjectState
 #include "alamo/objects/object_store.hpp"
+#if ALAMO_LUA_HAVE_COMMANDS
+#include "alamo/commands/port_subtypes.hpp"
+#endif
 
 namespace alamo {
 class StateHasher;
@@ -77,8 +80,10 @@ namespace alamo::lua {
 class LuaVm;
 struct TacticalScriptHooks;  // script_gaps.hpp (L1/S4 wave 2b)
 
+#if ALAMO_LUA_HAVE_COMMANDS  // the subtypes live in the commands table (port_subtypes.hpp)
 // PortExtension subtype base for Lua object orders: subtype = kLuaOrderSubtype + LuaOrder.
-inline constexpr uint16_t kLuaOrderSubtype = 0x4C00;
+inline constexpr uint16_t kLuaOrderSubtype = commands::port_subtype::kLuaOrderBase;
+#endif
 // Payload (24 bytes, little-endian): u32 object id | u32 target id (0x3FFFFF none) | f32 x | f32 y |
 // f32 z | u32 arg. Floats are stored as their bit patterns.
 enum class LuaOrder : uint8_t {
@@ -142,7 +147,9 @@ enum class LaneWriteOp : uint8_t {
     OrderReplaced = 10,   // ObjectBridge::raise_order_replaced(id) for each of ids
     HostFirst = 64,       // 64..255: the host's own hook writes (apply_lane_write leaves them to the host)
 };
-inline constexpr uint16_t kLaneWriteSubtype = 0x4157;  // "AW"
+#if ALAMO_LUA_HAVE_COMMANDS
+inline constexpr uint16_t kLaneWriteSubtype = commands::port_subtype::kLaneWrite;  // "AW"
+#endif
 struct LaneWrite {
     LaneWriteOp op = LaneWriteOp::SetAutofire;
     uint8_t type = 0;

@@ -46,12 +46,13 @@
 #include <vector>
 
 #include "alamo/commands/command.hpp"
+#include "alamo/commands/port_subtypes.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/sim/story_session.hpp"
 
 namespace alamo::game {
 
-inline constexpr uint16_t kStoryUiSubtype = 0x5355;  // "SU"
+inline constexpr uint16_t kStoryUiSubtype = commands::port_subtype::kStoryUi;  // "SU"
 // limit: guard story UI wire: name bytes (truncated)
 inline constexpr size_t kStoryUiMaxName = 255;
 inline constexpr uint8_t kStoryUiTacticalBit = 0x80;
