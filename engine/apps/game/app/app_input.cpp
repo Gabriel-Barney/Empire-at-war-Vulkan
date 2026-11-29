@@ -505,132 +505,25 @@ std::vector<uint32_t> App::synced_selection() const {
     return v;
 }
 
-// Unit responses (legacy docs/re/AUDIO.md 3.3): the representative unit = the lowest id of the order's units [port].
+// Unit responses (legacy docs/re/AUDIO.md 3.3; #805): GameAudioHost::respond picks the units, the speaker and the line.
 void App::respond(const commands::EventData& ev) {
     if (!session_) return;
-    using T = commands::EventType;
-    UnitResponse kind;
-    std::vector<uint32_t> ids;
-    switch (ev.type()) {
-        case T::Select: kind = UnitResponse::Select; ids = ev.ids("ids"); break;
-        case T::MoveToPosition: case T::MoveToObject: case T::MoveToRay: case T::MoveToPositionFacing: case T::MoveToRayFacing:
-        case T::Facing:  // [port] a facing drag answers like a move
-            kind = UnitResponse::Move;
-            ids = (ev.type() == T::MoveToPositionFacing || ev.type() == T::Facing) && !ev.ids("units").empty() ? ev.ids("units")
-                                                                                                                : orders_.selection();
-            break;
-        case T::Attack: kind = UnitResponse::Attack; ids = ev.ids("attackers").empty() ? orders_.selection() : ev.ids("attackers"); break;
-        case T::Escort: kind = UnitResponse::Guard; ids = orders_.selection(); break;
-        // #50 t02 [H]: no Stop response (its only reader 0x447a0 is never called).
-        case T::MoveObjectToObject: kind = UnitResponse::FleetMove; ids = {ev.u("object")}; break;
-        default: return;
-    }
-    if (ids.empty()) return;
     const sim::GameMode* top = session_->host().modes().top();
     if (!top) return;
-    const objects::ObjectStore& st = top->primary();
-    // #62 t07 (the selection add 0x3a1b0 -> 0x44890 [H]): only the object a click newly added to the selection
-    // (OrderTranslator::take_click_added) may start its structure music (GameAudioHost::structure_music): the other
-    // selected objects, a box select, a deselect and the HUD / hotkey selects never do. The original also returns early
-    // for an object in the retreat set (0x3400c0); a structure never retreats, so that check is left out.
-    if (kind == UnitResponse::Select)
-        if (const uint32_t added = orders_.take_click_added(); added != 0 && std::find(ids.begin(), ids.end(), added) != ids.end()) {
-            const objects::ObjectHandle ah = st.find(static_cast<objects::ObjectId>(added));
-            if (st.active(ah) && st.owner(ah) == local_player())
-                audio_.structure_music(data_.types.name(st.type(ah)), input_.alt(), input_.shift());
-        }
-    // mcx4 (MCX4_T11_T12_RE_ANSWERS §C3, 0x38290): the best-ranked unit of the selection by
-    // Unit_Command_Rankings_By_Category speaks. [port] equal ranks: the lowest id (the port's order before).
-    uint32_t id = *std::min_element(ids.begin(), ids.end());
-    if (ids.size() > 1 && !command_rankings_.empty()) {
-        size_t best = command_rankings_.size() + 1;
-        for (const uint32_t c : ids) {
-            const objects::ObjectHandle ch = st.find(static_cast<objects::ObjectId>(c));
-            if (!st.active(ch)) continue;
-            const size_t rank = GameAudioHost::command_rank(command_rankings_, data_.types.get_string(st.type(ch), "CategoryMask"));
-            if (rank < best || (rank == best && c < id)) {
-                best = rank;
-                id = c;
-            }
-        }
-    }
-    objects::ObjectHandle h = st.find(static_cast<objects::ObjectId>(id));
-    if (!st.active(h)) return;
-    if (kind == UnitResponse::FleetMove || (!top->tactical() && kind == UnitResponse::Select)) {
-        // A galactic fleet answers with its first member.
-        if (const galactic::GalacticSim* g = session_->galaxy())
-            for (const galactic::FleetState& f : g->fleets())
-                if (f.alive && f.object == h && !f.contents.empty() && st.alive(f.contents.front())) {
-                    h = f.contents.front();
-                    break;
-                }
-    }
-    // mcx4 t13 (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Move_Into_Asteroid_Field family"): a local unit's space move
-    // whose destination lies in an asteroid field / nebula. [port] point moves and object moves; ray moves read none.
-    uint32_t fields = 0;
-    if (kind == UnitResponse::Move && top->tactical() && st.owner(h) == local_player())
-        if (const sim::TacticalBattle* b = session_->battle(); b && b->is_space()) {
-            if (ev.type() == T::MoveToPosition || ev.type() == T::MoveToPositionFacing) {
-                fields = b->space_fields().kinds_at(ev.f("x"), ev.f("y"));
-            } else if (ev.type() == T::MoveToObject) {
-                const objects::ObjectHandle th = st.find(static_cast<objects::ObjectId>(ev.u("target")));
-                if (st.alive(th)) fields = b->space_fields().kinds_at(st.position(th).x, st.position(th).y);
-            }
-        }
-    // an attack on a hard point (ref2 = 1 + HardPointType, legacy docs/re/COMMANDS.md 2) names its kind for the response.
-    const uint32_t ref2 = ev.type() == T::Attack ? ev.u("ref2") : 0u;
-    const int32_t hp_kind = ref2 > 0 && ref2 <= 13 ? static_cast<int32_t>(ref2) - 1 : -1;
-    // #50 t02 (0x442f0 / 0x44590 [H]): Group_Move / Group_Attack when a tactical move or attack selection counts more than
-    // one object that is not a TEAM / FLEET / TRANSPORT; the non-hero-ability variant when the speaker's team's first
-    // member (a team speaker: its own first member) has its first or second unit ability active.
-    // #327 t03 (0x373820, the resolvers 0x3739a0 / 0x373700 / 0x3738b0 [H]): the resolver's walk from the speaker
-    // (GameAudioHost::resolve_speaker: its exits and the type whose plain line is read first) and an Attack's target type
-    // for the SFXEvent_Attack_Override list. [port] retail's parent container (+0x2b0) is the garrison or vehicle-thief
-    // holder the speaker is inside (TacticalBattle::contained_by), else the ability system's team container.
-    const bool group = top->tactical() && (kind == UnitResponse::Move || kind == UnitResponse::Attack) &&
-                       GameAudioHost::group_count(st, ids) > 1;
-    bool non_hero = false;
-    GameAudioHost::ResponseResolve resolve;
-    // #50 t02 (0x44547 / 0x44753 [H]): a tactical move or attack offers its whole selection to the assist pick; an id
-    // that no longer names a live object is a null entry.
-    std::vector<GameAudioHost::AssistCandidate> assist;
-    if (top->tactical())
-        if (const sim::TacticalBattle* b = session_->battle()) {
-            const tactical::abilities::AbilitySystem& ab = b->abilities();
-            const objects::ObjectId sid = st.id(h);
-            const objects::ObjectId team = ab.container_of(sid);
-            const std::span<const objects::ObjectId> members = ab.members_of(team != tactical::abilities::kNoObject ? team : sid);
-            const objects::ObjectId m = members.empty() ? sid : members.front();
-            const objects::ObjectHandle mh = st.find(m);
-            if (st.exists(mh))
-                non_hero = GameAudioHost::non_hero_variant_active(data_.types, st.type(mh), [&ab, m](uint8_t t) { return ab.is_active(m, t); });
-            // the parent container: the garrison / vehicle-thief holder the speaker is inside, else its team [port]
-            const objects::ObjectId holder = b->contained_by(sid);
-            const objects::ObjectId container_id = holder != objects::kNoObjectId ? holder : team;
-            const bool has_container = container_id != objects::kNoObjectId && container_id != tactical::abilities::kNoObject;
-            const tactical::combat::CombatSystem& cs = b->combat();
-            const auto combat_id = static_cast<tactical::combat::ObjectId>(container_id);
-            const bool stolen = has_container && cs.has_unit(combat_id) && (cs.flags(combat_id) & tactical::combat::kUnitStolenVehicle) != 0;
-            resolve = GameAudioHost::resolve_speaker(st, h, has_container ? st.find(container_id) : objects::ObjectHandle{},
-                                                     ab.members_of(has_container ? container_id : sid), stolen);
-            if (ev.type() == T::Attack)
-                if (const objects::ObjectHandle th = st.find(static_cast<objects::ObjectId>(ev.u("target"))); st.exists(th))
-                    resolve.attack_target = st.type(th);
-            if (kind == UnitResponse::Move || kind == UnitResponse::Attack) {
-                assist.reserve(ids.size());
-                for (const uint32_t c : ids) {
-                    const objects::ObjectHandle ch = st.find(static_cast<objects::ObjectId>(c));
-                    if (!st.active(ch)) {
-                        assist.emplace_back();
-                        continue;
-                    }
-                    const objects::ObjectId cid = st.id(ch);
-                    assist.push_back({static_cast<uint64_t>(cid), st.type(ch), ab.has_ability(cid, tactical::abilities::kEjectVehicleThief)});
-                }
-            }
-        }
-    audio_.unit_response(data_.types, st.type(h), static_cast<uint64_t>(st.id(h)), kind, group, top->tactical() ? st.owner(h) : -1,
-                         fields, hp_kind, non_hero, assist, resolve);
+    GameAudioHost::OrderWorld world;
+    world.store = &top->primary();
+    world.tactical = top->tactical();
+    world.local_player = local_player();
+    world.selection = orders_.selection();
+    world.take_click_added = [this] { return orders_.take_click_added(); };
+    world.alt = input_.alt();
+    world.shift = input_.shift();
+    std::unique_ptr<GameAudioHost::BattleReads> battle;
+    if (world.tactical)
+        if (const sim::TacticalBattle* b = session_->battle()) battle = GameAudioHost::battle_reads(*b);
+    world.battle = battle.get();
+    world.galaxy = session_->galaxy();
+    audio_.respond(data_.types, ev, world);
 }
 
 void App::submit(commands::EventData ev, bool voice) {
