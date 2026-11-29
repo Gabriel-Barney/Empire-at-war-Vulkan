@@ -12,7 +12,7 @@ it:
     // limit: data <where>                                 read from data (GameConstants, the type); the constant is a default
     // limit: dynamic <why>                                the container grows; the constant is an initial size or a step
     // limit: guard <what it protects>                     a sanity bound far above any real data; refuses, never clamps
-Scope (sim code, CLAUDE.md): engine/ without render, audio, video, ui, the Phase 3 renderer modules (assets, rhi,
+Scope (sim code, tests/simulation_paths.txt): engine/ without render, audio, video, ui, the Phase 3 renderer modules (assets, rhi,
 materials, shaderxlat) and the game app's presentation host (apps/game/app); tests, testdata, tools and bench folders
 are never scanned. Exit 1 on an untagged limit or a malformed tag; 0 otherwise. --list prints every limit with its tag.
 """

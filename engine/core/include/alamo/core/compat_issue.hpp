@@ -6,7 +6,7 @@
 // (alamo_mod_check, report v4), the in-game compat panel and the corpus runner all read the same records.
 //
 // Rules:
-//   * Diagnostics only. Sim logic never reads an IssueSink and nothing in it enters a CRC (CLAUDE.md rule 3).
+//   * Diagnostics only. Sim logic never reads an IssueSink and nothing in it enters a CRC (docs/SIMULATION.md "Determinism rules").
 //   * De-duplicated by (kind, subject, source): a repeat adds to `count`, keeps the first record's text, raises the
 //     severity to the highest seen and keeps retail_equivalent only when every occurrence was retail-equivalent.
 //   * Order is the order of first add, so a report written from it is the same on every run.
