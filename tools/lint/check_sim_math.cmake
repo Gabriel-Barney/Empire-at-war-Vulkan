@@ -1,5 +1,5 @@
-# Q1 lint: sim modules must not call CRT transcendentals (results differ between MSVC and
-# clang runtimes). Use alamo/core/dmath.hpp (alamo::dmath::sin, ...) instead. sqrt, floor, ceil,
+# Q1 lint: sim modules must not call CRT transcendentals (their results can change with an MSVC runtime update or
+# the CPU; docs/DECISIONS.md "No C-runtime math in sim code"). Use alamo/core/dmath.hpp (alamo::dmath::sin, ...) instead. sqrt, floor, ceil,
 # trunc, round, fmod, fabs are exact and allowed.
 #
 #   cmake -DENGINE_DIR=<repo>/engine -P tools/lint/check_sim_math.cmake
