@@ -23,7 +23,7 @@
 
 namespace alamo::commands {
 
-inline constexpr uint16_t kFleetGroupSubtype = 0x4647;  // "FG"
+inline constexpr uint16_t kFleetGroupSubtype = port_subtype::kFleetGroup;  // "FG"
 // limit: guard [port] fleet group name bytes (port-only feature), refuses
 inline constexpr size_t kFleetGroupNameMax = 32;         // bytes; #393: a longer name is refused, never cut
 

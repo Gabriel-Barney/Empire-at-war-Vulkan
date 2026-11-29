@@ -185,7 +185,7 @@ EventData fleet_management_event(FleetOp op, ObjectId target, ObjectId fleet, Ob
 // [port: Gabriel, 2026-11-13] Fleet and ship names (docs/DECISIONS.md "Fleet and ship names"; retail has none). A port-only
 // PortExtension event, subtype kRenameSubtype, data = u32 object id (little-endian) + the name's UTF-8 bytes. An empty
 // name (after normalisation) clears the name: the object shows its default name again. GalacticSim::execute applies it.
-inline constexpr uint16_t kRenameSubtype = 0x524E;   // "RN"
+inline constexpr uint16_t kRenameSubtype = port_subtype::kRename;  // "RN"
 // limit: guard [port] fleet / ship name length (retail has no names)
 inline constexpr size_t kMaxObjectNameChars = 32;    // code points after normalisation
 // limit: guard rename wire: 32 code points are at most 128 UTF-8 bytes

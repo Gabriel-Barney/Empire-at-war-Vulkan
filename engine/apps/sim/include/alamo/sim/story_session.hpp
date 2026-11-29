@@ -141,6 +141,7 @@
 #include <utility>
 #include <vector>
 
+#include "alamo/commands/port_subtypes.hpp"
 #include "alamo/core/parallel.hpp"
 #include "alamo/core/sim_rng.hpp"  // mcx6 RANDOM_STORY stream
 #include "alamo/galactic/campaign.hpp"  // StoryGates (STY1)
@@ -208,7 +209,7 @@ enum class StoryHostEvent : uint8_t { TacticalStarted = 0, TacticalEnded = 1 };
 // the PortExtension subtype of the local player's story Esc (no payload; StorySession::handle_esc). Defined
 // here so every host applies the same command: alamo_game (game story_ui.hpp story_esc_event) and alamo_headless's
 // --story-esc-at.
-inline constexpr uint16_t kStoryEscSubtype = 0x5345;  // "SE"
+inline constexpr uint16_t kStoryEscSubtype = commands::port_subtype::kStoryEsc;  // "SE"
 
 // UI / player-action notifications (StorySession::notify_ui). Story type and evaluator (legacy docs/re/STORY.md 0.1, 5):
 //   SelectUnit       STORY_SELECT_UNIT (SingleObjectName: name = the object's type, filter on its owner)
