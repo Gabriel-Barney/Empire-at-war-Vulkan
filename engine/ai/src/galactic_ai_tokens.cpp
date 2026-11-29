@@ -752,8 +752,8 @@ GalacticSnapshot snapshot_from_sim(const gal::GalacticSim& sim, bool ai_uses_fog
 // ================================================================ resolver
 
 GalacticSimTokenResolver::GalacticSimTokenResolver(const gal::GalacticSim& sim, std::span<const GalacticAiTypeInfo> types,
-                                                   const TokenResolver* s2, Hooks hooks)
-    : sim_(&sim), types_(types), s2_(s2), hooks_(std::move(hooks)) {}
+                                                   Hooks hooks)
+    : sim_(&sim), types_(types), hooks_(std::move(hooks)) {}
 
 void GalacticSimTokenResolver::clear_cache() {
     std::lock_guard<std::mutex> lock(mu_);

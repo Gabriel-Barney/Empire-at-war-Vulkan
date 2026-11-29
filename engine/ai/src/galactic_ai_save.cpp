@@ -1063,14 +1063,6 @@ bool GalacticAiWorld::read(ByteReader& r) {
     m.gate = gate;
     m.snap = std::move(snap);
     m.perc = std::move(perc);
-    // The S2 resolver over the last update's snapshot + memories (as update_player builds it).
-    m.mem.clear();
-    m.s2.reset();
-    if (m.perception_frame >= 0) {
-        for (uint32_t p = 0; p < m.snap.player_count(); ++p) m.mem.push_back(m.perc.memory(static_cast<int32_t>(p)));
-        m.s2 = std::make_unique<GalacticTokenResolver>(m.snap, m.mem);
-    }
-    m.res.set_s2(m.s2.get());
     m.markup = std::move(markup);
     m.world.set_ai_suspended(world.ai_suspended);
     m.world.states() = std::move(world.states);

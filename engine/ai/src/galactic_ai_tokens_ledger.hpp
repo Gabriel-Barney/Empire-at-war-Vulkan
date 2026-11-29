@@ -13,7 +13,7 @@
 #define ALAMO_GALACTIC_AI_TOKENS_LEDGER(SAVED, REBUILT, DERIVED, CHECKED) \
     CHECKED(sim_, "the GalacticSim: read() refuses a planet count other than 0 or the sim's") \
     REBUILT(types_, "the AI type table, set by the owning world") \
-    REBUILT(s2_, "the S2 resolver, set by the owning world") \
+\
     REBUILT(hooks_, "host callbacks, set by the owning world") \
     REBUILT(categories_, "the category enum, set by the owning world") \
     SAVED(frame_, hashed) \
