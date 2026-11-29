@@ -933,7 +933,23 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
                 GalacticFleetSlot hs;
                 hs.object = fd->fleet;
                 hs.name = fd->name;
-                draw_slot(fleet_header_[fl], hs, fd->enemy ? std::vector<uint32_t>{} : std::vector<uint32_t>{fd->fleet}, fi, fd->fleet, 0, fd->enemy);
+                const int32_t header = fleet_header_[fl];
+                const auto index = static_cast<uint32_t>(header);
+                const CommandBarComponent& component = (*table_)[index];
+                // #75 t06: the large header set shares one alternate for map emblem indices 2 and 3.
+                constexpr int32_t kHeaderAlternate[] = {0, 1, 2, 2};
+                const bool has_header_alternate = fd->emblem >= 0 && fd->emblem < static_cast<int32_t>(std::size(kHeaderAlternate));
+                const int32_t alt = has_header_alternate ? kHeaderAlternate[fd->emblem] : f.faction_alt;
+                buttons_.state(index).alt = alt;
+                const std::string* header_icon = pick(component.icon_texture, 0);
+                if (!header_icon) header_icon = pick(component.icon_alternate_texture, alt);
+                // Some header textures are absent from the atlas. Use the same owner emblem as the map fleet.
+                if ((!header_icon || !atlas_->find(*header_icon)) && planet_fleet_ >= 0 && fd->emblem >= 0) {
+                    const CommandBarComponent& map_fleet = (*table_)[static_cast<uint32_t>(planet_fleet_)];
+                    if (const std::string* emblem = pick(map_fleet.icon_alternate_texture, fd->emblem); emblem && atlas_->find(*emblem))
+                        hs.icon = *emblem;
+                }
+                draw_slot(header, hs, fd->enemy ? std::vector<uint32_t>{} : std::vector<uint32_t>{fd->fleet}, fi, fd->fleet, 0, fd->enemy);
             } else {
                 buttons_.state(static_cast<uint32_t>(fleet_header_[fl])).hidden = true;
             }
@@ -1920,8 +1936,13 @@ void GalacticHud::build(const GalacticHudFrame& f) {
                 add_atlas_quad(dl_, kHudLayers - 1, HudList::Alpha, *atlas_, *b, at, {}, c.scale,
                                Rgba8{drag_.tint.r, drag_.tint.g, drag_.tint.b, 200});  // the stack keeps its owner tint
             }
-        if (icon.empty())
-            if (const std::string* a = pick(c.icon_alternate_texture, f.faction_alt)) icon = *a;
+        if (icon.empty()) {
+            const ButtonRuntime* runtime = buttons_.find_state(static_cast<uint32_t>(drag_.component));
+            const int32_t alt = runtime && runtime->alt >= 0 ? runtime->alt : f.faction_alt;
+            const std::string* original = pick(c.icon_texture, 0);
+            if (!original) original = pick(c.icon_alternate_texture, alt);
+            if (original) icon = *original;
+        }
         if (!icon.empty())
             add_atlas_quad(dl_, kHudLayers - 1, HudList::Alpha, *atlas_, icon, at, {}, c.scale, Rgba8{255, 255, 255, 200}, {32, 32});
         // #763 (docs/re/COMMAND_BAR_DRAG.md "Ctrl-drag of a stack", 0x34f160 draw state 5 [H]): a Should_Render_At_Drag_Pos

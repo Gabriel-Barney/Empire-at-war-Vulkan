@@ -175,6 +175,7 @@ struct GalacticFleet {
     int32_t slot = -1;                  // the fleet's own orbit slot 0..2 (galactic FleetState::slot); -1 = unknown, first free pane [port]
     bool enemy = false;                 // not the local player's (foreign or allied): drawn in pane 0, not draggable, clicks do nothing [port]
     std::u32string name{};              // [port: Gabriel] player-given fleet name ("" = none): the q{n}_fleet header's tooltip
+    int32_t emblem = -1;                // index into the map fleet's alternate icon list
 };
 struct GalacticBuildOption {
     uint16_t type_index = 0;

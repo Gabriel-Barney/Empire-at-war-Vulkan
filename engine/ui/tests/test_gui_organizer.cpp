@@ -19,6 +19,8 @@ std::string organizer_xml() {
         add("q" + std::to_string(n) + "_fleet");
         for (int c = 0; c <= kPad; ++c) add("q" + std::to_string(n) + "_000" + std::to_string(c));
     }
+    x += "<CommandBarComponent Name=\"g_planet_fleet\"><Type>Icon</Type>"
+         "<Icon_Alternate_Texture_Name>i_emblem.tga</Icon_Alternate_Texture_Name></CommandBarComponent>";
     return x + "</CommandBarComponents>";
 }
 
@@ -48,6 +50,7 @@ struct Env {
         table.parse(doc.root());
         atlas.texture_width = atlas.texture_height = 128;
         atlas.add({"i_frame.tga", 0, 0, 40, 40, true});
+        atlas.add({"i_emblem.tga", 40, 0, 32, 32, true});
         for (uint32_t id = 900; id < 912; ++id)
             for (uint32_t u = 0; u < 4; ++u) atlas.add({"i_" + std::to_string(id) + "_" + std::to_string(u) + ".tga", 0, 0, 30, 30, true});
         hud.init(table, atlas, fonts);
@@ -406,10 +409,12 @@ void test_names() {
     GalacticFleet f = make_fleet(900, 1, false, 3);
     for (GalacticFleetSlot& u : f.units) u.type = 7;  // one type: an unnamed fleet would be a single stack of 3
     f.name = U"Home Fleet";
+    f.emblem = 0;
     f.units[1].name = U"Avenger";
     e.build({f}, true);
     const auto state = [&](const std::string& n) { return e.hud.buttons().find_state(static_cast<uint32_t>(e.id(n))); };
     CHECK(state("q2_fleet") && state("q2_fleet")->tooltip_text == U"Home Fleet");
+    CHECK(state("q2_fleet") && state("q2_fleet")->icon_override == "i_emblem.tga");
     CHECK(e.filled(1) == 2);  // the stack of the two unnamed units, then the named one on its own pad
     CHECK(state(Env::pad_name(1, 0))->text == U"2" && state(Env::pad_name(1, 0))->tooltip_text.empty());
     CHECK(state(Env::pad_name(1, 1))->text.empty() && state(Env::pad_name(1, 1))->tooltip_text == U"Avenger");

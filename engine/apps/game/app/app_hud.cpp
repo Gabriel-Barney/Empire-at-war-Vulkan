@@ -839,6 +839,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             gf.slot = fl.slot;
             gf.enemy = fl.owner != me;
             gf.name = ui::utf8_to_utf32(displayed_object_name(*gs, fl.object));
+            gf.emblem = galactic_faction_icon(*gs, fl.owner);
             bool all_stealth = true;
             for (const objects::ObjectHandle m : fl.contents) {
                 if (!st.alive(m)) continue;
