@@ -399,7 +399,9 @@ the declarations ("Services chain"):
 ## Declared behaviour changes
 
 A pull request that changes simulation code says what behaviour changes. The simulation paths are listed in
-`tests/simulation_paths.txt`. The pull request's description carries one line:
+`tests/simulation_paths.txt`; `alamo_core_simulation_paths_lint` (`tools/lint/check_simulation_paths.py`) fails
+when an engine file that registers a `CrcRegistry` system or installs a SimHost command hook is not in it. The pull
+request's description carries one line:
 
 - `Behaviour: none` when no observable outcome changes (a refactor, a speed-up that keeps every CRC log byte-identical);
 - `Behaviour: <scenarios and systems>` otherwise, for example `Behaviour: simultaneous combat events tie-break

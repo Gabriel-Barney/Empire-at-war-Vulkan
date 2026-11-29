@@ -6,8 +6,10 @@
 # an fnmatch pattern in which * also matches /. A line starting with ! removes the paths it matches. When code moves
 # into or out of the simulation, update this list in the same pull request.
 
-# Game logic: tick, jobs, commands, objects, tactical and galactic play, AI, Lua bindings and scripts, game data.
+# Game logic: tick, jobs, commands, objects, tactical and galactic play, AI, Lua bindings and scripts, game data, and
+# the sim-side animation state (its "anim" CRC system).
 engine/ai/
+engine/anim/
 engine/commands/
 engine/data/
 engine/galactic/
@@ -18,6 +20,18 @@ engine/tactical/
 engine/terrain/
 engine/apps/sim/
 engine/apps/game/rules/
+
+# Hosts that apply commands to sim state at the command phase (SimHost order and port-event hooks: battle order routing,
+# the port events, AI difficulty) or register CRC systems of their own: the game session and the headless runners'
+# hashers. tools/lint/check_simulation_paths.py fails on an unlisted file that registers a CrcRegistry system or
+# installs a command hook; the functions a hook calls are listed here by hand.
+engine/apps/game/src/game_session.cpp
+engine/apps/game/src/battle_orders.cpp
+engine/apps/headless/main.cpp
+engine/apps/headless/ai_run.cpp
+engine/apps/headless/save_run.cpp
+engine/apps/headless/port_trace.cpp
+engine/apps/headless/tactical_trace.cpp
 
 # Deterministic math, random streams and the per-tick CRC.
 engine/core/include/alamo/core/dmath.hpp
