@@ -406,6 +406,22 @@ void test_targeting() {
               c.look_at().y == -800.0f);
         CHECK(!apply_radar_jump(HudAction(hud_act::BattleBegin{}), c));
     }
+    // #847 the radar right-click move (0x3b090 -> 0x418b0): the move with the world move's flags, and its MoveAck.
+    {
+        std::vector<commands::EventData> out;
+        const MoveAck land = radar_move_click({120.0f, -40.0f}, 3.0f, false, false, false, out);
+        CHECK(out.size() == 1 && out[0] == commands::ev::move_to_position(120.0f, -40.0f, 3.0f, move_flag::kPlayerOrder));
+        CHECK(!land.space && land.point.x == 120.0f && land.point.y == -40.0f && land.point.z == 3.0f && land.radar() == AckRadar::Click &&
+              land.effect() == AckEffect::Move);
+        const MoveAck attack = radar_move_click({1.0f, 2.0f}, 0.0f, true, true, false, out);
+        CHECK(out.size() == 2 && out[1].u("flags") == (move_flag::kPlayerOrder | move_flag::kAttackMove) && attack.space &&
+              attack.radar() == AckRadar::AttackClick && attack.effect() == AckEffect::AttackMove);
+        const MoveAck guard = radar_move_click({1.0f, 2.0f}, 0.0f, true, true, true, out);
+        CHECK(out.size() == 3 && out[2].u("flags") == (move_flag::kPlayerOrder | move_flag::kGuardMove) &&
+              guard.effect() == AckEffect::GuardMove && guard.radar() == AckRadar::Click);
+        const MoveAck alt = radar_move_click({1.0f, 2.0f}, 0.0f, true, false, true, out);  // Alt alone: a plain move
+        CHECK(out.size() == 4 && out[3].u("flags") == move_flag::kPlayerOrder && alt.effect() == AckEffect::Move);
+    }
 
     // #455: g_special_ability rows exist only during a map fleet drag (test_gui_screens_c.cpp); a selected planet alone shows none.
     {

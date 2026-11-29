@@ -61,10 +61,6 @@ struct BeginReinforcement {  // reinforcement chosen: the drop point is picked i
 struct RadarCameraJump {  // look at world (x, y)
     float x = 0.0f, y = 0.0f;
 };
-struct RadarPing {  // radar event to show at (x, y), e.g. Default_Click
-    std::string event;
-    float x = 0.0f, y = 0.0f;
-};
 struct GalacticSelect {  // fleet / land-force pad clicked: the objects to select
     std::vector<uint32_t> ids;
     Button button = Button::Left;
@@ -155,7 +151,6 @@ struct HudAction {
         BeginAbilityTargeting,
         BeginReinforcement,
         RadarCameraJump,
-        RadarPing,
         GalacticSelect,
         PlanetInfo,
         HeroSelect,
@@ -180,7 +175,7 @@ struct HudAction {
         FleetAbilityDrop,
     };
     using Data = std::variant<hud_act::ButtonPress, hud_act::BeginAbilityTargeting, hud_act::BeginReinforcement,
-                              hud_act::RadarCameraJump, hud_act::RadarPing, hud_act::GalacticSelect, hud_act::PlanetInfo,
+                              hud_act::RadarCameraJump, hud_act::GalacticSelect, hud_act::PlanetInfo,
                               hud_act::HeroSelect, hud_act::SabotageTarget, hud_act::CorruptionChoice, hud_act::PanelClose,
                               hud_act::HackConfirm, hud_act::BlackMarketBuy, hud_act::ResumeGame, hud_act::BattleBegin,
                               hud_act::BattleAutoResolve, hud_act::HeroFocusPlanet, hud_act::HeroZoomPlanet,

@@ -4,7 +4,7 @@
 //
 // The gates that need only the context are applied here (the screen, the story lock, an empty selection, a panel
 // preview); the ones that read the app's own state (an open dialog, a pick cooldown, the reinforcement gate's sounds)
-// stay with the request's executor. RadarPing is not consumed (its own ticket, #847).
+// stay with the request's executor.
 // Needs engine/ui's alamo_ui_hud (ALAMO_GAME_HAVE_CONTROLS).
 #pragma once
 #ifdef ALAMO_GAME_HAVE_CONTROLS
