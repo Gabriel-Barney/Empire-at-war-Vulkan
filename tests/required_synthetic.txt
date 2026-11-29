@@ -69,6 +69,7 @@ alamo_game_mod_faction_tests
 alamo_game_mod_fixture_tests
 alamo_game_mod_picker_tests
 alamo_game_open_tests
+alamo_game_pick_mode_tests
 alamo_game_screen_flow_tests
 alamo_game_script_cinematics_tests
 alamo_game_session_spec_tests

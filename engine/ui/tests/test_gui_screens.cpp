@@ -332,7 +332,7 @@ void test_targeting() {
                   e.u("at_position") == 1 && e.u("player") == 0 && std::fabs(e.f("x")) < 1.0f && std::fabs(e.f("y")) < 1.0f);
         }
     }
-    // A reinforcement drop is the host's own (apps/game reinforce_unit_): begin() leaves it and the world click alone.
+    // A reinforcement drop is the host's own (apps/game pick_mode.hpp): begin() leaves it and the world click alone.
     {
         TargetingController tc;
         InputState in;

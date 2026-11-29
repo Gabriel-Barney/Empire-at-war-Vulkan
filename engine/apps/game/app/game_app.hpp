@@ -39,6 +39,7 @@
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/mod_check.hpp"
 #include "alamo/game/mod_picker.hpp"
+#include "alamo/game/pick_mode.hpp"
 #include "alamo/vfs/mod_registry.hpp"  // vfs::ModCatalog: the mod picker's rows
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
@@ -342,7 +343,7 @@ private:
     int32_t hover_component() const override { return routed_.hover_component; }
     int32_t mouse_x() const override { return input_.mouse_x(); }
     int32_t mouse_y() const override { return input_.mouse_y(); }
-    const ui::TargetingController& targeting() const override { return targeting_; }
+    const ui::TargetingController& targeting() const override { return picks_.ability(); }
     const std::vector<uint32_t>& selection() const override { return orders_.selection(); }
     void clear_selection() override { orders_.set_selection({}); }
     void submit_command(commands::EventData ev) override { submit(std::move(ev)); }
@@ -393,9 +394,10 @@ private:
     // world_pick_tests() for the current battle; Mouse_Collide_Override_Sphere_Radius per type.
     ui::WorldPickTests pick_tests_;
     std::vector<float> pick_radii_;
-    // Targeted-ability mode (TargetingController, legacy docs/re/UI.md §4.1): while it is active the router gives it the presses, so it
-    // reads the RAW frame through its own InputState (the world's input_ never sees those clicks).
-    ui::TargetingController targeting_;
+    // #804 the tactical world picks (pick_mode.hpp): ability target, reinforcement drop, beacon, bombing run,
+    // bombardment, space special weapon; one at a time. While the ability pick runs the router gives it the presses, so
+    // it reads the RAW frame through its own InputState (the world's input_ never sees those clicks).
+    game::WorldPicks picks_;
     ui::InputState target_input_;
     std::vector<ui::GuiEvent> gui_events_;
     std::vector<ScriptStep> script_;
@@ -579,7 +581,6 @@ private:
     void resize_ui();  // the GUI, both HUDs and the side panels to the window size at ui_scale_
     uint64_t video_applies_ = 0;
     bool menu_dialog_open() const override;  // the in-game menu or one of its option / save / load / quit dialogs is open
-    uint32_t reinforce_unit_ = 0;       // reinforcement chosen on the pad, waiting for its drop point (0 = none)
     uint32_t sell_object_ = 0;          // #477: the object whose tactical_sell button is open (0 = none)
     // #664 generic_flytext (0x2de390): the local player's kill-bounty texts, by battle frame; a record outside its 60
     // frames (or from an earlier battle, whose frames restart) is dropped when the HUD frame is built.
@@ -593,14 +594,9 @@ private:
     // #645 [port] fleet groups on: the next group choice for reserve `reserve` on a right click on its reinforcement pad
     // (the galactic-fleet rule, each of the local player's groups in creation order, no group), sent as AssignReserve.
     void cycle_reserve_group(objects::ObjectId reserve);
-    // cu9g t03 (HUD_GAPS §9.4 - §9.6): the land bombing-run targeting state (HUD +0x20b2): toggled by the b_special_weapon
-    // click and the super-weapon hotkey; the world's next left click on a valid point sends command 28.
-    bool bombing_targeting_ = false;
-    // the space special weapon being aimed (b_special_weapon in space / hotkey 22; kNoObjectId = none) and its
-    // pointer index (POINTER_ATTACK_WITH_SPECIAL_WEAPON_n).
-    objects::ObjectId sw_weapon_ = objects::kNoObjectId;
-    int32_t sw_icon_ = 0;  // the aim pointer index (POINTER_ATTACK_WITH_SPECIAL_WEAPON_<n>)
-    bool sw_station_ = false;  // the aimed weapon is a station
+    // cu9g t03 (HUD_GAPS §9.4 - §9.6): the land bombing-run pick (HUD +0x20b2, picks_): toggled by the b_special_weapon
+    // click and the super-weapon hotkey; the world's next left click on a valid point sends command 28. The space
+    // special weapon's aim (b_special_weapon in space / hotkey 22) is a pick too.
     // The local player's space special weapon (a ready one first): a SPECIAL_WEAPON object (icon = Special_Weapon_Index)
     // or a station with a special-weapon hard point (icon 2); kNoObjectId when none.
     // `pointer` = the aim pointer index, `station` = a station's special-weapon hard point (#431).
@@ -615,10 +611,10 @@ private:
     bool bombing_run_ready() const;  // 0x312570's `ready`: controls not locked and the local run available
     void bombing_toggle();           // 0x2e7950 (cancel = 0): start (Select_Target SFX) or cancel (Cancelled SFX)
     void bombing_end(bool cancel_sfx);
+    void strike_cancelled(bool bombard);  // a bombing-run / bombardment pick's cancel: blob off, the faction's cancel SFX
     // #717 the land orbital-bombardment pick (HUD +0x2ae6), toggled by pb_switch (0x2e7bc0): on plays the bombarding ship
     // type's SFXEvent_Bomb_Run_Select_Target (retail's +0x1360 read), a cancel the local faction's SFXEvent_Bombard_Cancelled.
     // It shares bombing_blob_ and the strike counters with the bombing-run pick (one pick at a time).
-    bool bombard_targeting_ = false;
     bool bombard_shown() const;
     void bombard_toggle();
     void bombard_end(bool cancel_sfx);
@@ -645,7 +641,6 @@ private:
     bool interface_hidden_ = false;    // ToggleInterface key (byte 0x140b3069b)
     bool objectives_hidden_ = false;   // MissionHolocron key in a battle [port]
     uint32_t tether_id_ = 0;           // CameraTether key (#430): the object the camera follows, 0 = none
-    bool beacon_pick_ = false;         // place-beacon pick (b_special_weapon2 / b_beacon_t / PlaceBeacon key)
     double beacon_last_s_ = -1.0e30;   // wall time of the last beacon (BeaconPlaceDelay)
     float beacon_delay_s_ = 5.0f;      // GameConstants BeaconPlaceDelay (ms) / 1000
     std::vector<std::string> command_rankings_;  // GameConstants Unit_Command_Rankings_By_Category (speaking unit)
