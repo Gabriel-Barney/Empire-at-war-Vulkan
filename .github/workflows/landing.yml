@@ -29,8 +29,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # classify, docs and landing run only Python (standard library) and git, so they take the faster-starting Ubuntu
+  # runner; only the engine job needs Windows and MSVC.
   classify:
-    runs-on: windows-2025
+    runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.paths.outputs.code }}
       simulation: ${{ steps.paths.outputs.simulation }}
@@ -67,7 +69,7 @@ jobs:
   docs:
     needs: classify
     if: needs.classify.outputs.code == 'false'
-    runs-on: windows-2025
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -86,10 +88,25 @@ jobs:
     # sccache caches compiles across runs; CMake reads the launcher variables from the environment at configure time,
     # and dev.cmd passes the environment through. With a launcher set, the shared PCH defaults OFF (docs/DECISIONS.md
     # "Build speed"). The check step sets the launcher only when the "mode" step chooses sccache.
+    # CTEST_PARALLEL_LEVEL runs the synthetic suite four tests at a time (the hosted runner has 4 vCPUs), as
+    # dev.local.cmd does on the development machine; tests that share state carry a CTest RESOURCE_LOCK.
     env:
+      CTEST_PARALLEL_LEVEL: 4
       SCCACHE_CACHE_SIZE: 3G
       ALAMO_SCCACHE_VERSION: v0.19.0
     steps:
+      # Keep Defender's real-time scan off the workspace and the runner temp folder (the compiler cache, the build's
+      # objects and test executables). The hosted image already excludes C:\ and D:\ and turns real-time monitoring
+      # off (actions/runner-images Configure-WindowsDefender.ps1); this keeps the build folders excluded if a later
+      # image changes that. It never fails the job.
+      - name: Exclude the build folders from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP -ErrorAction Stop
+            $pref = Get-MpPreference
+            Write-Host "real-time monitoring off: $($pref.DisableRealtimeMonitoring); excluded: $($pref.ExclusionPath -join ', ')"
+          } catch { Write-Host "Defender exclusion not applied: $_" }
       - uses: actions/checkout@v7
       # The runner context is not available in a job's env, so SCCACHE_DIR is set here.
       - name: Point sccache at the runner's temp directory
@@ -98,8 +115,9 @@ jobs:
       - uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: ${{ env.ALAMO_SCCACHE_VERSION }}
-      # One cache entry per commit. A run restores its own ref's newest entry, else main's; caches saved on a pull
-      # request are visible only to that pull request, so main's push runs are what seed every new pull request.
+      # One cache entry per commit of main: only push runs save one (the "Save the compiler cache" step), and every
+      # pull request restores main's newest entry. Pull request runs save none: each ~3 GB entry would only serve that
+      # pull request's next push, and the repository's 10 GB cache quota held about three of them.
       # The key carries the sccache version and the toolchain setup scripts' hash: after either changes, an old cache
       # would only miss, so nothing is restored and the "mode" step can see that the build is cold.
       - id: sccache
@@ -109,8 +127,8 @@ jobs:
           key: sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-
       # A cold sccache build (every compile a miss, PCH off) took ~37 min on the hosted runner; the PCH build without
-      # sccache takes ~22 min. So a pull request with nothing to restore builds with the PCH and saves no compiler
-      # cache. A push to main always builds through sccache, even cold, because its cache seeds every pull request.
+      # sccache takes ~22 min. So a pull request with nothing to restore builds with the PCH. A push to main always
+      # builds through sccache, even cold, because its cache seeds every pull request.
       - id: mode
         name: Choose sccache or the shared PCH
         shell: bash
@@ -189,10 +207,10 @@ jobs:
         shell: bash
         run: |
           { echo '### sccache'; echo '```'; sccache --stop-server || true; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-      # A PCH build leaves the cache directory empty; saving it would hand the pull request's next run an empty cache
-      # that counts as restored, so that run would build cold through sccache.
+      # Only a push to main saves, and always through sccache (a PCH build would leave the cache directory empty, and
+      # an empty saved cache counts as restored, so the next run would build cold through sccache).
       - name: Save the compiler cache
-        if: ${{ !cancelled() && steps.sccache.outcome == 'success' && steps.mode.outputs.sccache == 'true' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.sccache.outcome == 'success' && steps.mode.outputs.sccache == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}\sccache
@@ -211,9 +229,13 @@ jobs:
   landing:
     needs: [classify, docs, engine]
     if: always()
-    runs-on: windows-2025
+    runs-on: ubuntu-latest
     steps:
+      # The aggregate needs only the gate script.
       - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools/landing_gate.py
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
