@@ -332,17 +332,17 @@ void test_targeting() {
                   e.u("at_position") == 1 && e.u("player") == 0 && std::fabs(e.f("x")) < 1.0f && std::fabs(e.f("y")) < 1.0f);
         }
     }
-    // Reinforcement drop: Reinforce at the ground point.
+    // A reinforcement drop is the host's own (apps/game reinforce_unit_): begin() leaves it and the world click alone.
     {
         TargetingController tc;
         InputState in;
         HudAction a;
         a.kind = HudAction::Kind::BeginReinforcement;
         a.unit = 4242;
-        CHECK(tc.begin(a) && tc.mode() == TargetingController::Mode::Reinforcement);
+        CHECK(!tc.begin(a) && !tc.active());
         std::vector<UiOrder> out;
-        CHECK(click(tc, in, 400, 300, L, 1.0, out));
-        CHECK(out.size() == 1 && out[0].event.type() == commands::EventType::Reinforce && out[0].event.u("unit") == 4242 && !tc.active());
+        CHECK(!click(tc, in, 400, 300, L, 1.0, out));
+        CHECK(out.empty());
     }
     // Host flow (apps/game battle_input): the router gives a running pick the presses (the HUD and the world see none of
     // them), the controller reads the RAW frame through its own InputState; the next press is the world's again.

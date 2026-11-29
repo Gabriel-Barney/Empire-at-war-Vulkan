@@ -88,17 +88,7 @@ bool TargetingController::begin(const HudAction& a) {
         kind_ = a.value > 0 && a.value <= 3 ? static_cast<TargetKind>(a.value) : ability_target_kind(a.ability_type);
         if (kind_ == TargetKind::None) kind_ = TargetKind::Object;  // a targeted button without a family [port]
         users_ = a.ids;
-        unit_ = 0;
         queued_ = a.queued;
-        return true;
-    }
-    if (a.kind == HudAction::Kind::BeginReinforcement) {
-        mode_ = Mode::Reinforcement;
-        unit_ = a.unit;
-        ability_ = 0;
-        kind_ = TargetKind::Point;
-        users_.clear();
-        queued_ = false;
         return true;
     }
     return false;
@@ -117,14 +107,6 @@ bool TargetingController::update(const InputState& in, const Bindings& keys, con
     if (!lb.click) return lb.pressed || lb.released || rb.pressed || rb.released;
     const bool queued = queued_ || keys.queue_held(in);
     Vec3 p{};
-    if (mode_ == Mode::Reinforcement) {
-        if (ground_point(ctx, in.mouse_x(), in.mouse_y(), p)) {
-            out.push_back({reinforce_event(unit_, p), false});
-            ++issued_;
-        }
-        mode_ = Mode::None;  // a click outside the ground plane ends the drop as well
-        return true;
-    }
     switch (kind_) {
         case TargetKind::Object: {
             if (!ctx.trees) return true;

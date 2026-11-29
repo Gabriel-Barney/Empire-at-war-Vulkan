@@ -328,23 +328,6 @@ Vec2f TacticalHud::component_size(uint32_t component, const ComponentPlacement& 
     return component_art_size((*table_)[component], p, *atlas_, {});
 }
 
-void TacticalHud::on_pointer(std::span<const HudPointerEvent> events, std::vector<commands::EventData>& out) const {
-    for (const HudPointerEvent& e : events) {
-        if (e.kind != HudPointerEvent::Kind::Click || e.button != Button::Left || e.component < 0) continue;
-        if (e.component >= kFleetTabHitBase && e.component - kFleetTabHitBase < static_cast<int32_t>(fleet_tab_ids_.size())) {
-            const std::vector<uint32_t>& m = fleet_tab_ids_[static_cast<size_t>(e.component - kFleetTabHitBase)];
-            out.push_back(commands::ev::select(capped(std::vector<commands::ObjectId>(m.begin(), m.end()))));
-            continue;
-        }
-        for (size_t s = 0; s < groups_.size() && s < slot_component_.size(); ++s) {
-            if (slot_component_[s] == e.component) {
-                std::vector<commands::ObjectId> ids(groups_[s].ids.begin(), groups_[s].ids.end());
-                out.push_back(commands::ev::select(capped(std::move(ids))));
-            }
-        }
-    }
-}
-
 std::vector<HudAbilityButton> selection_ability_buttons(std::span<const SelectedGroup> groups, const HudProviders& providers,
                                                         size_t max) {
     std::vector<HudAbilityButton> buttons;
@@ -465,13 +448,6 @@ HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string&
     h.value = id;
     h.name = name;
     return h;
-}
-
-commands::EventData fleet_lock_event(bool locked) {
-    commands::FleetGroupCommand c;
-    c.op = commands::FleetGroupOp::SetLock;
-    c.locked = locked;
-    return commands::fleet_group_event(c);
 }
 
 commands::EventData fleet_button_event(bool merge) {
