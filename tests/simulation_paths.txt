@@ -55,3 +55,29 @@ tests/goldens/
 !*/tests/*
 !*/bench/*
 !*/tools/*
+
+# The simulation lints scan the C++ files this list matches (tools/lint/sim_scope.py: under engine/, outside tests,
+# testdata, tools, bench, third_party and generated folders). Their deliberate differences, one per line:
+#   #lint <lint> <pattern> <reason>    the lint also scans what <pattern> matches
+#   #lint <lint> !<pattern> <reason>   the lint does not scan it
+# The landing gate reads these lines as comments: they change no pull request's Behaviour rule.
+#lint sim_math engine/core/ the whole of core: the math helpers and types the sim calls (core/src/dmath.cpp, the implementation, is allowed)
+#lint limits engine/core/ mod data limits (docs/MODS.md "Limits policy") hold in every loader and host the sim reads through
+#lint limits engine/vfs/ the file system that resolves mod files
+#lint limits engine/apps/headless/ the headless runners
+#lint limits engine/apps/game/src/ the game host
+#lint limits engine/apps/game/include/ the game host
+#lint limits engine/apps/crash/ the crash reporter
+#lint mod_names engine/core/ the agnostic-loading rule (docs/MODS.md) holds in every loader, host and the UI
+#lint mod_names engine/vfs/ the file system that resolves mod files
+#lint mod_names engine/apps/headless/ the headless runners
+#lint mod_names engine/apps/game/src/ the game host
+#lint mod_names engine/apps/game/include/ the game host
+#lint mod_names engine/apps/game/app/ the presentation host (modc t20)
+#lint mod_names engine/ui/ the UI (modc t20)
+#lint tag_reads engine/core/ type tags are read through engine/objects everywhere the sim's types are read
+#lint tag_reads engine/vfs/ as core
+#lint tag_reads engine/apps/headless/ the headless runners
+#lint tag_reads !engine/objects/ engine/objects owns the tag strings
+#lint frame_casts !engine/core/ the frames.hpp helpers' home
+#lint frame_casts engine/apps/headless/ the headless runners
