@@ -175,6 +175,7 @@ Open PowerShell in the project root. This checkout has a local toolchain. On a f
 | `.\dev.cmd suite retail` | Run the retail-data suite; missing game data fails the run |
 | `.\dev.cmd test -R alamo_core_tests` | Run CTest directly with any CTest options |
 | `.\dev.cmd package --commit <sha>` | Build that commit (it must be `HEAD`, with a clean tree) and stage an internal package outside the checkout ("Internal packages") |
+| `.\dev.cmd build-report --preset full` | Show where that tree's last build spent its time: wall and CPU seconds, the costliest targets and files (`tools\build_report.py`) |
 | `.\dev.cmd launcher` | Build `launcher\target\release\command-center.exe` |
 | `.\dev.cmd launcher-test` | Run the launcher tests |
 
