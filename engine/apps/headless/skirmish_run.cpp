@@ -13,6 +13,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <string_view>
 
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
@@ -984,6 +985,36 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
             double walked = 0.0;
         };
         std::map<objects::ObjectId, Fielded> fielded;
+        // #441 (--ai-log only; reads the battle after each tick, never writes it, never hashed): each AI slot player's land
+        // unit with a locomotor, from its first move on - its stationary stretches of 300 battle frames or more ("idle ..."
+        // lines), with who held it (TacticalAiWorld::diagnostic_unit_owner) and its Has_Active_Orders at the stretch's first
+        // frame and 75 frames (2.5 s, past the free store's 2 s unit service) later, its owner changes every 75 frames after
+        // that, and the orders executed on it (signal 0xb, a TEAM member's counting for its container too) during the
+        // stretch. Retail's re-task rule is on issue #441.
+        struct Still {
+            int32_t owner = -1;
+            std::string type;
+            float x = 0.0f, y = 0.0f;
+            bool moved = false;
+            uint32_t since = 0;        // battle frame of the stretch's first stationary frame (0: moving)
+            std::string held, held75;  // owner at `since` and at since + 75
+            std::string later, last;   // owner changes seen every 75 frames after that ("; +<frames> <owner>"); the last seen
+            int hao0 = -1, hao75 = -1;  // Has_Active_Orders at `since` and at since + 75
+            uint32_t orders = 0, first_order = 0;  // orders executed on it (signal 0xb) in the stretch; the first one's frame
+        };
+        std::map<objects::ObjectId, Still> still;
+        std::string idle_text;
+        uint32_t idle_frame = 0;  // the last battle frame read
+        const sim::TacticalBattle* idle_battle = nullptr;  // the battle the order listener below is on
+        auto idle_line = [&](objects::ObjectId id, const Still& u, uint32_t end, bool open) {
+            const uint32_t len = end - u.since;
+            if (len < 300) return;
+            char b[224];
+            std::snprintf(b, sizeof b, "idle p%d %u %s frames %u-%u len %u%s hao %d/%d orders %u first %d owner ", u.owner,
+                          static_cast<unsigned>(id), u.type.c_str(), u.since, end, len, open ? " (open)" : "", u.hao0, u.hao75,
+                          u.orders, u.orders ? static_cast<int>(u.first_order - u.since) : -1);
+            idle_text += b + u.held + " | at +75: " + (u.held75.empty() ? std::string("-") : u.held75) + u.later + "\n";
+        };
         for (; t < max_ticks; ++t) {
             host.tick_once();
             if (!credits_set && battles.battle()) {  // skai: the skirmish starts at MP_Default_Credits (the scaffold galaxy's
@@ -1053,6 +1084,87 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
                             acc.second += static_cast<double>(e.hull_lost + e.absorbed);
                         }
                     }
+                if (!ai_log.empty() && s.land)  // #441 idle stretches
+                    if (sim::TacticalMode* tmode = host.tactical(); tmode && battles.tactical_ai()) {
+                        sim::BattleAi& a = *battles.tactical_ai();
+                        const objects::ObjectStore& ist = tmode->primary();
+                        const uint32_t f = bs.frames;
+                        idle_frame = f;
+                        if (idle_battle != tb) {  // count the orders executed on a stationary unit (or on its team's members)
+                            idle_battle = tb;
+                            sim::TacticalBattle* mb = battles.battle();
+                            mb->add_order_replaced_listener([&still, &idle_frame, mb](objects::ObjectId oid) {
+                                const sim::TacticalBattle::Unit* bu = mb->unit_by_id(oid);  // a TEAM member: its container too
+                                const objects::ObjectId team = bu && bu->container != 0xFFFFFFFFu ? mb->containers()[bu->container].id
+                                                                                                  : objects::kNoObjectId;
+                                for (const objects::ObjectId id : {oid, team}) {
+                                    const auto it = still.find(id);
+                                    if (it == still.end() || !it->second.since) continue;
+                                    if (!it->second.orders++) it->second.first_order = idle_frame + 1;
+                                }
+                            });
+                        }
+                        // as Has_Active_Orders (bind_objects.cpp m_has_active_orders): 2 true with a current target, 1 true from
+                        // the issued-order flag alone, 0 false
+                        auto hao = [&](objects::ObjectId id) {
+                            const lua::ScriptObjectState* ss = a.world().object_bridge().find_state(id);
+                            if (!ss) return 0;
+                            const objects::ObjectHandle th = ist.find(ss->attack_target);
+                            return th && ist.alive(th) ? 2 : ss->has_orders ? 1 : 0;
+                        };
+                        bool synced = false;
+                        std::set<objects::ObjectId> seen;
+                        for (int32_t p = 0; p < 2; ++p) {
+                            if (!a.world().is_ai_player(p)) continue;
+                            for (const objects::ObjectHandle h : ist.owned_by(p)) {
+                                if (!ist.active(h) || !ist.has_behavior(h, objects::beh::Locomotor)) continue;
+                                const objects::ObjectId id = ist.id(h);
+                                seen.insert(id);
+                                const auto pos = ist.position(h);
+                                auto [it, added] = still.try_emplace(id);
+                                Still& u = it->second;
+                                if (added) {
+                                    u.owner = p;
+                                    u.type = ist.type(h) < tmode->types().size() ? std::string(tmode->types().name(ist.type(h))) : "?";
+                                } else if (std::abs(pos.x - u.x) > 0.5f || std::abs(pos.y - u.y) > 0.5f) {
+                                    if (u.since) idle_line(id, u, f, false);
+                                    u.moved = true;
+                                    u.since = 0;
+                                } else if (u.moved && !u.since) {
+                                    if (!synced) a.lane_sync();  // #636: the world itself (a diagnostic read)
+                                    synced = true;
+                                    u.since = f;
+                                    u.held = a.world().diagnostic_unit_owner(id);
+                                    u.hao0 = hao(id);
+                                    u.hao75 = -1;
+                                    u.held75.clear();
+                                    u.later.clear();
+                                    u.orders = u.first_order = 0;
+                                } else if (u.since && f >= u.since + 75 && (f - u.since) % 75 == 0) {
+                                    if (!synced) a.lane_sync();
+                                    synced = true;
+                                    std::string held = a.world().diagnostic_unit_owner(id);
+                                    if (f == u.since + 75) {
+                                        u.hao75 = hao(id);
+                                        u.held75 = std::move(held);
+                                        u.last = u.held75;
+                                    } else if (held != u.last) {  // every 75 frames after: the owner changes
+                                        u.later += "; +" + std::to_string(f - u.since) + " " + held;
+                                        u.last = std::move(held);
+                                    }
+                                }
+                                u.x = pos.x;
+                                u.y = pos.y;
+                            }
+                        }
+                        for (auto it = still.begin(); it != still.end();)  // gone (dead, contained): the stretch ends there
+                            if (!seen.count(it->first)) {
+                                if (it->second.since) idle_line(it->first, it->second, f, false);
+                                it = still.erase(it);
+                            } else {
+                                ++it;
+                            }
+                    }
                 if (!ai_log.empty() && (bs.frames == 1 || bs.frames % 600 == 0)) {
                     state_text += battle_state_text(t + 1, host, *gs, *tb);
                     if (sim::BattleAi* a = battles.tactical_ai()) {
@@ -1085,6 +1197,8 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
                 break;
             }
         }
+        for (const auto& [id, u] : still)  // #441: stretches still running at the end
+            if (u.since) idle_line(id, u, idle_frame, true);
         if (trace.is_open()) {
             std::string terr;
             if (!trace.finish(t < max_ticks ? "mode_changed" : "ticks_reached", terr)) {
@@ -1192,7 +1306,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
                 log_text += "  " + std::to_string(dec.frame) + " p" + std::to_string(dec.player) + " " + dec.text + "\n";
             for (const auto& [k, n] : a->world().stats()) log_text += "  stat " + k + " " + std::to_string(n) + "\n";
         }
-        if (first_run && !ai_log.empty()) log_text += (foc ? map_objects_text(s.types, map) : std::string()) + state_text;
+        if (first_run && !ai_log.empty()) log_text += (foc ? map_objects_text(s.types, map) : std::string()) + state_text + idle_text;
         size_t shown = 0;
         for (const std::string& l : battles.ai_log())
             if (shown++ < 12) out.text += "  " + l + "\n";

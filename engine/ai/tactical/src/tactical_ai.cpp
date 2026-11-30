@@ -4814,6 +4814,52 @@ std::string TacticalAiWorld::diagnostic_holdings(int32_t player) const {
     return out;
 }
 
+std::string TacticalAiWorld::diagnostic_unit_owner(int32_t object_id) const {
+    const Impl& w = *impl_;
+    std::vector<int32_t> ids = {object_id};  // the unit, then its team container (squad members are held as the team)
+    for (size_t i = 0; i < w.w.objects.size() && i < w.facts.size(); ++i)
+        for (const int32_t m : w.facts[i].team_members)
+            if (m == object_id && w.w.objects[i].id != object_id) ids.push_back(w.w.objects[i].id);
+    static const char* const kKinds[] = {"Done", "Failed", "ProduceForce", "Move", "AttackTarget", "Guard", "SpaceReinforce",
+                                         "Ambush", "Ability", "Reinforce", "Explore"};
+    for (const int32_t id : ids) {
+        const std::string via = id == object_id ? std::string() : " (via team " + std::to_string(id) + ")";
+        for (const auto& [tid, tf] : w.tfs) {
+            bool in = false;
+            for (const ObjectHandle u : tf.units) in = in || w.id_of(u) == id;
+            if (!in) continue;
+            const auto pit = w.plans.find(tf.plan);
+            std::string out = "plan " + (pit != w.plans.end() ? w.library.plans[pit->second.plan].name : std::string("?")) + via;
+            const StatusRec* last = nullptr;  // the task force's newest block
+            for (const auto& [sid, s] : w.statuses)
+                if (s.tf == tid) last = &s;
+            if (!last) return out + " block none";
+            out += std::string(" block ") + kKinds[static_cast<size_t>(last->kind)];
+            if (last->kind == StatusKind::Move || last->kind == StatusKind::Guard) out += last->target >= 0 ? "-object" : "-position";
+            out += last->finished ? " finished" : " open";
+            if (last->kind == StatusKind::Move || last->kind == StatusKind::Guard) {
+                // the listed task-force units with a movement goal (a position block finishes when none has one; an
+                // object Attack_Move uses its pending list instead) and whether this unit is one of them / pending
+                size_t listed_n = 0, moving = 0;
+                for (const ObjectHandle u : tf.units) {
+                    const int32_t uid = w.id_of(u);
+                    if (!Impl::listed(*last, uid)) continue;
+                    ++listed_n;
+                    if (const TacticalAiObject* f = w.fact(uid); f && f->moving) ++moving;
+                }
+                const TacticalAiObject* sf = w.fact(id);
+                out += " moving " + std::to_string(moving) + "/" + std::to_string(listed_n) + (sf && sf->moving ? " (self moving)" : "");
+                if (last->target >= 0 && std::find(last->pending.begin(), last->pending.end(), id) != last->pending.end())
+                    out += " (self pending)";
+            }
+            return out;
+        }
+        for (const auto& a : w.ai)
+            if (a && a->fs.contains(id)) return std::string(a->fs.reservation(id) >= 0 ? "free store reserved" : "free store") + via;
+    }
+    return "none";
+}
+
 // The records' CRC fields come from their field lists (tactical_ai_records.hpp); the order of the blocks
 // below is the CRC's own (the save's differs).
 void TacticalAiWorld::hash(StateHasher& h) const {
