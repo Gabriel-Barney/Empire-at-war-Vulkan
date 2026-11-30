@@ -23,18 +23,27 @@ The old repo recorded 5,066 builds across 99 worktrees over 23 days. It recorded
 Matt Pocock’s collection addresses three different sources of rework. `grill-with-docs` and `domain-modeling` clarify behaviour and shared terms before implementation. `tdd` and `diagnosing-bugs` turn guesses into executable feedback. `codebase-design` and the two-axis `code-review` keep module interfaces and implementation aligned with the brief. Those practices form the default path below. The project adaptations account for MSVC, Windows, game fixtures, and the permissions of each client. [skills.sh catalog](https://www.skills.sh/mattpocock/skills) · [Reviewed upstream revision](https://github.com/mattpocock/skills/tree/abeeaf95660ba9e8b7c753eb38f441ca707a8823)
 
 ```mermaid
-flowchart LR
+flowchart TD
     Intake[Triage issue] --> Ready{Routine fix with a clear brief?}
     Ready -->|Yes| Test[Reproduce or write a failing test]
-    Ready -->|Needs planning| Preplan[Preplanning]
-    Preplan --> Plan[Planning]
+    Ready -->|Needs planning| Preplan[Preplanning record on the issue]
+    Preplan --> Open{Open decisions?}
+    Open -->|Yes| Settle[Settle them with the maintainer]
+    Settle --> Preplan
+    Open -->|None| Plan[Planning: spec or tickets]
     Plan --> Test
     Test --> Implement[Implement and verify with MSVC]
-    Implement --> Review[Review standards and spec]
-    Review --> Gate[Check the current PR candidate]
-    Gate -->|Pass| Main[Merge to protected main]
-    Gate -->|Fail| Test
+    Implement --> Check{dev.cmd check passes?}
+    Check -->|No| Diagnose[Diagnose from the first diagnostic]
+    Diagnose --> Test
+    Check -->|Yes| Review[Review standards and spec]
+    Review --> PR[Open a PR with its evidence]
+    PR --> Gate{landing passes on the PR candidate?}
+    Gate -->|Yes| Main[Squash-merge to protected main]
+    Gate -->|No| Diagnose
 ```
+
+Open decisions go to the maintainer through `grill-with-docs`, or `wayfinder` when they span sessions. The PR evidence includes a `Behaviour:` line for a simulation change and the local `dev.cmd suite retail` or `vulkan` run for a test with a game-data or GPU part. A `launcher\` change verifies with `dev.cmd launcher` and `dev.cmd launcher-test` instead of `dev.cmd check`.
 
 | Situation | Upstream skills and repository integration | Evidence that lets work advance |
 | --- | --- | --- |
