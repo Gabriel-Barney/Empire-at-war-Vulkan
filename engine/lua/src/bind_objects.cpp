@@ -1187,7 +1187,7 @@ int m_block_is_finished(Call& c) {
     const ObjectBridge* b = bridge(c);
     if (c.self->reserved == kBlockForever) return push_bool(c, false);
     if (c.self->reserved == kBlockBombingRun) {  // L1 final: BombingBlockStatus (script_remaining.hpp)
-        const RemainingScriptHooks* hk = b ? b->remaining : nullptr;
+        const ScriptHooks* hk = b ? b->script_hooks : nullptr;
         return push_bool(c, !(hk && hk->bombing_run_finished) || hk->bombing_run_finished(c.self->id));
     }
     if (c.self->reserved == detail::kBlockAbility) {  // S7 t15 A1: AbilityBlockStatus (count 1) of one unit
@@ -1212,7 +1212,7 @@ int m_block_is_finished(Call& c) {
 int m_block_result(Call& c) {
     const ObjectBridge* b = bridge(c);
     if (c.self->reserved == kBlockBombingRun) {  // L1 final: undamaged / total bombers ([port] 1 without a host)
-        const RemainingScriptHooks* hk = b ? b->remaining : nullptr;
+        const ScriptHooks* hk = b ? b->script_hooks : nullptr;
         return push_num(c, (hk && hk->bombing_run_result) ? static_cast<double>(hk->bombing_run_result(c.self->id)) : 1.0);
     }
     if (c.self->reserved != kBlockReinforcement) return push_nil(c);
@@ -1907,11 +1907,11 @@ int m_is_under_effects_of_ability(Call& c) {
 
 // Are_Engines_Online() (wave 2b, legacy docs/re/SCRIPT_GAPS.md §2.2 [H]): no locomotor data -> true; else the locomotor engines
 // flag (+0xd0), false while the engines are disabled - permanently once an engine hard point is destroyed, or for
-// a timed disable. Sources in order: the host's locomotor flag (TacticalScriptHooks::engines_online), then S9: the
+// a timed disable. Sources in order: the host's locomotor flag (ScriptMovementHooks::engines_online), then S9: the
 // last ENGINE hard point destroyed (the permanent case); otherwise online.
 int m_are_engines_online(Call& c) {
-    if (const ObjectBridge* b = bridge(c); b && b->tactical && b->tactical->engines_online) {
-        const int32_t v = b->tactical->engines_online(self_object(c));
+    if (const ObjectBridge* b = bridge(c); b && b->script_hooks && b->script_hooks->engines_online) {
+        const int32_t v = b->script_hooks->engines_online(self_object(c));
         if (v >= 0) return push_bool(c, v != 0);
     }
 #if ALAMO_LUA_HAVE_ABILITIES
@@ -2158,11 +2158,11 @@ int m_hyperspace_away(Call& c) {
         return c.script_error_stop("GameObjectWrapper::Hyperspace_Away -- invalid number of parameters. Expected 0 or 1, got %d.", c.nargs);
     // L1 final (L1_S4_REMAINING §3.4): with the host's locomotor call, Hyperspace_Away([bool = true]) = +0x2a8(bool, 0)
     // at once (space only, a locomotor required); returns nothing.
-    if (const ObjectBridge* b = bridge(c); b && b->tactical && b->tactical->hyperspace_out_link) {
+    if (const ObjectBridge* b = bridge(c); b && b->script_hooks && b->script_hooks->hyperspace_out_link) {
         if (store(c)->mode() != objects::ModeKind::Space) return c.script_error_stop("GameObjectWrapper::Hyperspace_Away -- only valid in space mode");
         if (!store(c)->has_behavior(self_object(c), objects::beh::Locomotor))
             return c.script_error_stop("GameObjectWrapper::Hyperspace_Away -- object has no locomotor");
-        b->tactical->hyperspace_out_link(self_object(c), 0, c.nargs == 1 ? lua_toboolean(c.L, c.idx(1)) != 0 : true);
+        b->script_hooks->hyperspace_out_link(self_object(c), 0, c.nargs == 1 ? lua_toboolean(c.L, c.idx(1)) != 0 : true);
         return 0;
     }
     const uint32_t arg = (c.nargs == 1 && to_bool(c, 1)) ? 1u : 0u;
@@ -2291,12 +2291,12 @@ int m_teleport(Call& c) {
     if (position_arg(c, 1, p) != PosArg::Ok)
         return c.script_error_stop("GameObjectWrapper:: Teleport -- unable to deduce a position from parameter 1.");
     // q6 t12 (L1_S4_REMAINING §3.4 "Teleport", 0x5819e0 -> 0x3abb80): the unit's locomotor / transform move, not only the
-    // store position. A host with the tactical teleport (TacticalScriptHooks::teleport: store + movement + combat +
+    // store position. A host with the tactical teleport (ScriptMovementHooks::teleport: store + movement + combat +
     // trees) takes it, the facing kept; otherwise the store position alone.
     objects::ObjectStore* st = store(c);
     const ObjectHandle self = self_object(c);
-    if (const ObjectBridge* b = bridge(c); b && b->tactical && b->tactical->teleport) {
-        b->tactical->teleport(self, p, st->facing(self));
+    if (const ObjectBridge* b = bridge(c); b && b->script_hooks && b->script_hooks->teleport) {
+        b->script_hooks->teleport(self, p, st->facing(self));
         return 0;
     }
     st->set_position(self, p);
@@ -2305,7 +2305,7 @@ int m_teleport(Call& c) {
 
 // Teleport_And_Face(object) (L1_S4_REMAINING §3.4, 0x581ac0): Teleport's move to the target's position, then the
 // facing and orientation := the target's (+0x84, +0x90). A host with the tactical teleport takes the move with the
-// target's facing (TacticalScriptHooks::teleport: store, movement, combat, trees); otherwise the store position and
+// target's facing (ScriptMovementHooks::teleport: store, movement, combat, trees); otherwise the store position and
 // facing. [port] The skip of the facing copy while the object has +0x3a0 bit 0x10 (L1_S4_REMAINING §3.4; ABILITIES_HARDPOINTS
 // reads that bit as "weapons disabled / stunned") is not modelled: the port has no such object flag. Like Teleport, the
 // garrison eject step of 0x5819e0 is not done.
@@ -2323,8 +2323,8 @@ int m_teleport_and_face(Call& c) {
     const ObjectHandle th = detail::object_handle(*t);
     const Vec3 to = st->position(th);
     const Vec3 face = st->facing(th);
-    if (const ObjectBridge* b = bridge(c); b && b->tactical && b->tactical->teleport) {
-        b->tactical->teleport(self, to, face);
+    if (const ObjectBridge* b = bridge(c); b && b->script_hooks && b->script_hooks->teleport) {
+        b->script_hooks->teleport(self, to, face);
         return 0;
     }
     st->set_position(self, to);
@@ -2334,7 +2334,7 @@ int m_teleport_and_face(Call& c) {
 
 // Face_Immediate(target) (0x576110 -> 0x394440, STORYB_T17_HIDDEN_UNITS §5 [H]): the orientation snaps to the target's
 // direction, yaw 0 when the target has the same x and y; on a battle host the movement heading and the combat facing
-// too (TacticalScriptHooks::face_immediate), orders and paths untouched. [port] XY facing only (the pitch toward the
+// too (ScriptMovementHooks::face_immediate), orders and paths untouched. [port] XY facing only (the pitch toward the
 // target is not kept), a stunned unit is not skipped, and no terrain re-seat runs here (movement conforms each tick).
 int m_face_immediate(Call& c) {
     if (c.nargs < 1) return c.script_error_stop("GameObjectWrapper::Face_Immediate -- Missing required position or gameobject parameter.");
@@ -2346,8 +2346,8 @@ int m_face_immediate(Call& c) {
     const float dx = p.x - from.x, dy = p.y - from.y;
     const float len = dmath::sqrt(dx * dx + dy * dy);
     const Vec3 face = len > 0.0f ? Vec3{dx / len, dy / len, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};  // same x and y: yaw 0
-    if (const ObjectBridge* b = bridge(c); b && b->tactical && b->tactical->face_immediate)
-        b->tactical->face_immediate(self_object(c), face);
+    if (const ObjectBridge* b = bridge(c); b && b->script_hooks && b->script_hooks->face_immediate)
+        b->script_hooks->face_immediate(self_object(c), face);
     else
         st->set_facing(self_object(c), face);
     return 0;
@@ -2622,7 +2622,7 @@ void script_lock(Call& c, ObjectHandle h) {
     }
     if (ScriptObjectState* s = edit_state(c, id)) s->orders_locked = true;
     // cu8l t02 (CU8K_T02_T06_RE §3 rule 6): the counter went 0 -> 1 (nothing held the unit): the first lock's split / adopt.
-    if (const ObjectBridge* b = bridge(c); b && b->tactical && b->tactical->movement_first_lock) b->tactical->movement_first_lock(h);
+    if (const ObjectBridge* b = bridge(c); b && b->script_hooks && b->script_hooks->movement_first_lock) b->script_hooks->movement_first_lock(h);
 }
 // 0x3a8e50(h, 0) for the script when locked, else the "is not locked" warning. [port] With no script share the
 // ability's share is released (one counter in the original); a Divert's forced move has no count to release.
@@ -2641,7 +2641,7 @@ void script_unlock(Call& c, ObjectHandle h) {
 #endif
     // s78n t06 review (A1_READINGS §28.9 item 4): a member locked by its hero clash - retail's decrement frees its movement
     // although +0x3b4 stays set (only the TEAM path reaches a clashing unit: Unlock on the hero itself is the error).
-    if (b && b->remaining && b->remaining->release_hero_clash_lock && b->remaining->release_hero_clash_lock(h)) return;
+    if (b && b->script_hooks && b->script_hooks->release_hero_clash_lock && b->script_hooks->release_hero_clash_lock(h)) return;
     if (detail::movement_locked(c, id)) return;
     const std::string name(object_type_name(c, h));
     c.vm->message("SCRIPT WARNING: GameObjectWrapper::Unlock_Current_Orders - object " + name + " is not locked.");
@@ -2673,7 +2673,7 @@ int m_unlock_current_orders(Call& c) {
     objects::ObjectStore* st = store(c);
     const ObjectHandle self = self_object(c);
     // s78n t06 (HERO_CLASH §3.8, A1_READINGS): obj +0x3b4 - the clash holds the lock; nothing is unlocked.
-    if (const ObjectBridge* b = bridge(c); b && b->remaining && b->remaining->in_hero_clash && b->remaining->in_hero_clash(self)) {
+    if (const ObjectBridge* b = bridge(c); b && b->script_hooks && b->script_hooks->in_hero_clash && b->script_hooks->in_hero_clash(self)) {
         const std::string name(object_type_name(c, self));
         return c.script_error_stop("GameObjectWrapper::Unlock_Current_Orders - object %s is locked by a hero clash.  Cannot unlock.",
                                    name.c_str());
@@ -3627,7 +3627,7 @@ bool movement_locked(Call& c, ObjectId id) {
     if (ability_movement_locks(c, id) > 0) return true;
     const ObjectBridge* b = bridge(c);
     if (!b) return false;
-    const RemainingScriptHooks* hk = b->remaining;
+    const ScriptHooks* hk = b->script_hooks;
     const objects::ObjectStore* st = store(c);
     // the clash's movement lock (HERO_CLASH §3.2); review: while its share is held (a TEAM Unlock releases it).
     if (hk && (hk->hero_clash_locked || hk->in_hero_clash)) {
@@ -3867,7 +3867,7 @@ void ObjectBridge::hash(StateHasher& h) const {
         for (const ObjectId u : r.units) h.i32(u);
     }
     // L1/S4 wave 2b: cinematic landing machines (only when there are some: no change to existing CRCs).
-    if (tactical && tactical->transports && !tactical->transports->entries().empty()) tactical->transports->hash(h);
+    if (script_hooks && script_hooks->transports && !script_hooks->transports->entries().empty()) script_hooks->transports->hash(h);
     // L1 final: the remaining family's per-object state (only when there is some: no change to existing CRCs).
     if (const uint32_t n_remaining = remaining_count(); n_remaining != 0) {
         h.u32(n_remaining);

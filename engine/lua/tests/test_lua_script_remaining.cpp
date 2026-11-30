@@ -177,7 +177,7 @@ struct Env {
     objects::IdCounter ids;
     objects::ObjectStore store;
     ObjectBridge bridge;
-    RemainingScriptHooks hooks;
+    ScriptHooks hooks;
     GameRandom rng{1234u, 99u};
     std::unique_ptr<LuaVm> vm;
     Env(const Db& db, objects::ModeKind mode) : store(mode, objects::StoreKind::Primary, db.types, &ids) {
@@ -358,7 +358,7 @@ static void test_fields(const Db& db) {
     CHECK(run(vm, "Find_Nearest_Space_Field(5)") == "" && last_message_has(vm, "could not deduce source position"));
     CHECK(run(vm, "Is_Point_In_Nebula()") == "" && last_message_has(vm, "Expected 1, got 0"));
     // Hooks override the data fallback.
-    e.bridge.remaining = &e.hooks;
+    e.bridge.script_hooks = &e.hooks;
     e.hooks.point_in_field = [](Vec3, uint32_t mask) { return mask == kFieldIonStorm; };
     e.hooks.nearest_field = [](Vec3, uint32_t) { return ObjectHandle{}; };
     CHECK(run(vm, "a = Is_Point_In_Nebula(Ship); c = Ship.Is_In_Ion_Storm(); n = Find_Nearest_Space_Field(Ship)") == "");
@@ -376,7 +376,7 @@ static void test_fields(const Db& db) {
     CHECK(run(lv, "Are_On_Opposite_Sides_Of_Shield(Ship, Ship, 1, 2)") == "" && last_message_has(lv, "Expected player."));
     CHECK(run(lv, "Are_On_Opposite_Sides_Of_Shield(Ship, Ship, P, 2)") == "" && last_message_has(lv, "Expected boolean."));
     CHECK(run(lv, "Are_On_Opposite_Sides_Of_Shield(1, Ship)") == "" && last_message_has(lv, "parameter 1"));
-    land.bridge.remaining = &land.hooks;
+    land.bridge.script_hooks = &land.hooks;
     land.hooks.opposite_sides_of_shield = [](Vec3 a, Vec3 b, int32_t p) { return a.x < b.x && p == -1; };
     land.hooks.opposite_sides_of_shield4 = [](Vec3, Vec3, int32_t p, bool friendly) { return p == 0 && friendly; };
     CHECK(run(lv, "s = Are_On_Opposite_Sides_Of_Shield(Ship, Create_Position(5, 0, 0)); s4 = Are_On_Opposite_Sides_Of_Shield(Ship, Ship, P, true)") ==
@@ -507,7 +507,7 @@ static void test_object_methods(const Db& db) {
     e.global("Spare2", spare);
     CHECK(run(vm, "v2 = Spare2.Is_Valid(); fresh = (Spare2 ~= old)") == "" && gtrue(vm, "v2") && gtrue(vm, "fresh"));
     // Hooks.
-    e.bridge.remaining = &e.hooks;
+    e.bridge.script_hooks = &e.hooks;
     Vec3 goal{};
     bool has_goal = false;
     e.hooks.move_to = [&](ObjectHandle, Vec3 p) {
@@ -572,7 +572,7 @@ static void test_player_methods(const Db& db) {
     e.global("Ship", make(e.store, db.t("Ship"), 0, {0, 0, 0}));
     CHECK(run(vm, "id = P.Get_GameSpy_Stats_Player_ID(); t = P.Give_Random_Sliceable_Tech(); ob = Ship.Get_Type().Is_Obsolete(P)") == "");
     CHECK(gnum(vm, "id") == -1.0 && gnil(vm, "t") && !gtrue(vm, "ob"));
-    e.bridge.remaining = &e.hooks;
+    e.bridge.script_hooks = &e.hooks;
     e.hooks.give_random_sliceable_tech = [&db](int32_t) { return db.t("Fighter"); };
     e.hooks.type_obsolete = [](objects::TypeIndex, int32_t p) { return p == 0; };
     CHECK(run(vm, "t = P.Give_Random_Sliceable_Tech().Get_Name(); ob = Ship.Get_Type().Is_Obsolete(P)") == "");
@@ -663,7 +663,7 @@ static void test_task_forces(const Db& db) {
     // Bombing run / orbital bombardment.
     CHECK(run(vm, "br = TF.Bombing_Run(Tgt)") == "" && gnil(vm, "br") && last_message_has(vm, "No bombing run available"));
     CHECK(run(vm, "ob = TF.Fire_Orbital_Bombardment(Create_Position(1, 2, 3))") == "" && gnil(vm, "ob"));
-    e.bridge.remaining = &e.hooks;
+    e.bridge.script_hooks = &e.hooks;
     Vec3 hit{};
     int fired = 0;
     e.hooks.orbital_bombardment = [&](int32_t p, Vec3 v) {
@@ -898,7 +898,7 @@ static void test_unit_order_targets(const Db& db) {
     CHECK(run(vm, "Ship.Unlock_Current_Orders()") == "");
     {  // s78n t06 (HERO_CLASH §3.2 / §3.8): a hero in a clash - Unlock_Current_Orders is a script error that unlocks nothing,
        // and the clash's lock refuses its orders
-        e.bridge.remaining = &e.hooks;
+        e.bridge.script_hooks = &e.hooks;
         e.hooks.in_hero_clash = [ship](ObjectHandle h) { return h == ship; };
         CHECK(run(vm, "Ship.Unlock_Current_Orders()") == "" &&
               last_message_has(vm, "SCRIPT ERROR: GameObjectWrapper::Unlock_Current_Orders - object Ship is locked by a hero clash.  Cannot unlock.") &&
@@ -907,7 +907,7 @@ static void test_unit_order_targets(const Db& db) {
         CHECK(run(vm, "T1.Unlock_Current_Orders()") == "" && last_message_has(vm, "Unlock_Current_Orders - object Trooper is not locked.") &&
               !stopped());
         e.hooks.in_hero_clash = nullptr;
-        e.bridge.remaining = nullptr;
+        e.bridge.script_hooks = nullptr;
     }
     // Galactic-only order bindings refuse a tactical-only command in a galactic store (Attack_Target / Attack_Move).
     {
@@ -1057,9 +1057,8 @@ static void test_tactical_perception(const Db& db) {
 static void test_l1_system_hooks(const Db& db) {
     Env e(db, objects::ModeKind::Space);
     LuaVm& vm = *e.vm;
-    TacticalScriptHooks th;
-    e.bridge.tactical = &th;
-    e.bridge.remaining = &e.hooks;
+    ScriptHooks& th = e.hooks;  // #825: one hook set
+    e.bridge.script_hooks = &e.hooks;
     const ObjectHandle ship = make(e.store, db.t("Ship"), 0, {0, 0, 0});
     const ObjectHandle prop = make(e.store, db.t("Fighter"), 0, {0, 0, 0});
     e.global("Ship", ship);
@@ -1083,7 +1082,7 @@ static void test_l1_system_hooks(const Db& db) {
     LuaVm& lv = *land.vm;
     FakeAi ai;
     attach_ai_host(lv, &ai, 1);
-    land.bridge.remaining = &land.hooks;
+    land.bridge.script_hooks = &land.hooks;
     const ObjectHandle t1 = make(land.store, db.t("Trooper"), 0, {0, 0, 0});
     ai.units = {t1};
     ai.target = make(land.store, db.t("Bunker"), 1, {300, 0, 0});

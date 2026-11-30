@@ -582,14 +582,14 @@ static void test_find_filters(const Db& db) {
 #ifdef ALAMO_LUA_HAVE_FOG
     // Find_Nearest with a player skips objects fogged for that player (FOW_Object_Hidden, force = 1).
     FogScriptHooks fog;
-    TacticalScriptHooks tac;
+    ScriptHooks tac;
     tac.fog = &fog;
-    bridge.tactical = &tac;
+    bridge.script_hooks = &tac;
     fog.object_hidden = [&](objects::ObjectHandle h, int32_t player, bool force) { return h == tr5 && player == 1 && force; };
     CHECK(run(vm, "h1 = Find_Nearest(t1, p1, false).Get_Object_ID() "  // trooper 5 hidden from p1 -> the team (Squad_Co)
                   "h2 = Find_Nearest(t1, 'Infantry').Get_Object_ID()") == "");  // no player: no fog test
     CHECK(gnum(vm, "h1") == 6.0 && gnum(vm, "h2") == 5.0);
-    bridge.tactical = nullptr;
+    bridge.script_hooks = nullptr;
 #else
     (void)tr5;
 #endif
@@ -735,7 +735,7 @@ static void test_spawn_and_state(const Db& db) {
     CHECK(gnum(vm, "c1") == 1.0 && said("Unlock_Current_Orders - object Trooper is not locked.") == 2);
     {  // s78n t06 review (A1_READINGS §28.9 item 4): a land TEAM Unlock decrements each locked member's counter, so a member
        // locked only by its hero clash moves again (its +0x3b4 stays: Unlock on the member itself is still the error)
-        RemainingScriptHooks hk;
+        ScriptHooks hk;
         bool held = true;
         CHECK(run(vm, "hm = members[1].Get_Object_ID()") == "");
         const objects::ObjectHandle hm = s.store.find(static_cast<objects::ObjectId>(gnum(vm, "hm")));
@@ -746,12 +746,12 @@ static void test_spawn_and_state(const Db& db) {
             held = false;
             return true;
         };
-        s.bridge.remaining = &hk;
+        s.bridge.script_hooks = &hk;
         CHECK(run(vm, "c1 = members[1].Can_Move() and 1 or 0") == "" && gnum(vm, "c1") == 0.0);
         CHECK(run(vm, "team.Unlock_Current_Orders() c1 = members[1].Can_Move() and 1 or 0") == "");
         CHECK(!held && gnum(vm, "c1") == 1.0 && said("Unlock_Current_Orders - object Trooper is not locked.") == 3);  // member 2 only
         CHECK(contains(run_stop(vm, "members[1].Unlock_Current_Orders()"), "is locked by a hero clash.  Cannot unlock."));
-        s.bridge.remaining = nullptr;
+        s.bridge.script_hooks = nullptr;
     }
     CHECK(run(vm, "sq = Spawn_Unit(Find_Object_Type('Squad'), mk, p1)[1] sm = Find_All_Objects_Of_Type('Squaddie') "
                   "sq.Lock_Current_Orders() q1 = sq.Can_Move() and 1 or 0 m1 = sm[1].Can_Move() and 1 or 0 "
@@ -901,7 +901,7 @@ static void test_spawn_and_state(const Db& db) {
     CHECK(contains(run_stop(vm, "t1.Teleport_And_Face(Create_Position(1, 1, 1))"), "Expected game object for parameter 1, got position instead."));
     CHECK(contains(run_stop(vm, "t1.Teleport()"), "GameObjectWrapper::Teleport -- invalid number of parameters. Expected 1, got 0."));
     {  // q6 t12 (L1_S4_REMAINING §3.4): with the tactical teleport hook, Teleport moves the unit there (facing kept)
-        TacticalScriptHooks hk;
+        ScriptHooks hk;
         objects::ObjectHandle moved{};
         Vec3 to{}, face{};
         hk.teleport = [&](objects::ObjectHandle h, Vec3 p, Vec3 f) {
@@ -909,7 +909,7 @@ static void test_spawn_and_state(const Db& db) {
             to = p;
             face = f;
         };
-        s.bridge.tactical = &hk;
+        s.bridge.script_hooks = &hk;
         const Vec3 f2 = s.store.facing(s.trooper2);
         CHECK(run(vm, "t2.Teleport(Create_Position(1, 2, 3))") == "");
         CHECK(moved == s.trooper2 && to.x == 1.0f && to.y == 2.0f && to.z == 3.0f && face.x == f2.x && face.y == f2.y);
@@ -923,7 +923,7 @@ static void test_spawn_and_state(const Db& db) {
         CHECK(s.store.facing(s.trooper2).x == f2.x && s.store.facing(s.trooper2).y == f2.y);  // only the hook moves it
         CHECK(contains(run_stop(vm, "t2.Teleport_And_Face(t1, t1)"),
                        "GameObjectWrapper::Teleport_And_Face -- invalid number of parameters.  Expected 1, got 2."));
-        s.bridge.tactical = nullptr;
+        s.bridge.script_hooks = nullptr;
     }
     CHECK(contains(run_stop(vm, "t1.Face_Immediate()"), "Face_Immediate -- Missing required position or gameobject parameter."));
     // Change_Owner goes through the host hook.

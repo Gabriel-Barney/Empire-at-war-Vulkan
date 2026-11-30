@@ -195,7 +195,7 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
             }
             if (order == lua::LuaOrder::HyperspaceAway) {
                 // Hyperspace_Away of a VM without the hyperspace hook (with it the binding calls
-                // TacticalScriptHooks::hyperspace_out_link itself): the battle's departure for each unit, delay 0, keep =
+                // ScriptMovementHooks::hyperspace_out_link itself): the battle's departure for each unit, delay 0, keep =
                 // the order's argument. Refused when no unit can jump (land, no locomotor, already leaving).
                 bool any = false;
                 for (const objects::ObjectId id : ids) any = hyperspace_out(id, 0, le32(b, 20) != 0) || any;

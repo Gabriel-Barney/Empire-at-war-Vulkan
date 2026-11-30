@@ -47,7 +47,6 @@
     SAVED(story_bridge_, unhashed) \
     DERIVED(bridge_before_spawn_, "inside one battle start (story_begin)") \
     REBUILT(story_hooks_, "hooks of the tactical story VMs, installed again at the battle start") \
-    REBUILT(story_remaining_, "hooks of the tactical story VMs, installed again at the battle start") \
     SAVED(story_transports_, unhashed) \
     SAVED(story_motion_, unhashed) \
     SAVED(story_base_ids_, unhashed) \

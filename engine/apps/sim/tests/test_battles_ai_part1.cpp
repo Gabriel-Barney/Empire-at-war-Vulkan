@@ -754,7 +754,7 @@ void test_battle_ai_lifecycle() {
         BattleAi ai(*b, *tm, host, ts);
         lua::ObjectBridge& br = ai.world().object_bridge();
         CHECK(br.battle_lifecycle && br.spawn && br.take_damage && br.destroy_object && br.change_owner);
-        CHECK(br.tactical && br.tactical->face_immediate);  // Face_Immediate (cinematic transports: br.spawn, #825)
+        CHECK(br.script_hooks && br.script_hooks->face_immediate);  // Face_Immediate (cinematic transports: br.spawn, #825)
         if (!br.spawn || !br.take_damage || !br.destroy_object) break;
         // Spawn_Unit's hook: an adopted battle unit.
         objects::SpawnParams sp;
@@ -2667,13 +2667,13 @@ void test_ai_garrison_hooks() {
         BattleAi ai(*a.b, *a.tm, *a.s.host, ts);
         lua::ObjectBridge& br = ai.world().object_bridge();
         const objects::ObjectStore& st = a.tm->primary();
-        CHECK(br.container_of && br.contents_of && br.ship_name && br.remaining && br.remaining->battle_planet_corruption);
-        if (!br.container_of || !br.contents_of || !br.remaining || !br.remaining->battle_planet_corruption) return;
+        CHECK(br.container_of && br.contents_of && br.ship_name && br.script_hooks && br.script_hooks->battle_planet_corruption);
+        if (!br.container_of || !br.contents_of || !br.script_hooks || !br.script_hooks->battle_planet_corruption) return;
         for (const objects::ObjectId m : a.members) CHECK(br.container_of(st.find(m)) == st.find(a.walker));
         CHECK(ids_of(st, br.contents_of(st.find(a.walker))) == occupants);
         const objects::ObjectHandle wh = st.find(a.walker);
         CHECK(br.container_of(wh) == st.container(wh));  // not garrisoned: the store's link
-        CHECK(br.remaining->battle_planet_corruption() == corrupted);
+        CHECK(br.script_hooks->battle_planet_corruption() == corrupted);
         if (br.ship_name) CHECK(br.ship_name(wh) == a.s.host->ship_name_of(st, wh));
     }
     {  // lane on: the same answers from the capture, without a live battle read
@@ -2687,7 +2687,7 @@ void test_ai_garrison_hooks() {
             const objects::ObjectStore& vs = al.world().view_store();
             for (const objects::ObjectId m : a.members) CHECK(br.container_of(vs.find(m)) == vs.find(a.walker));
             CHECK(ids_of(vs, br.contents_of(vs.find(a.walker))) == occupants);
-            CHECK(br.remaining->battle_planet_corruption() == corrupted);
+            CHECK(br.script_hooks->battle_planet_corruption() == corrupted);
             ran = true;
         });
         CHECK(ran);
@@ -2784,18 +2784,18 @@ void test_ai_station_hooks() {
             tl.ai_lane = true;
             BattleAi al(*b, *tm, host, tl);
             lua::ObjectBridge& br = al.world().object_bridge();
-            CHECK(br.tactical && br.tactical->station_readiness && br.tactical->station_fire);
-            if (!br.tactical || !br.tactical->station_readiness || !br.tactical->station_fire) break;
+            CHECK(br.script_hooks && br.script_hooks->station_readiness && br.script_hooks->station_fire);
+            if (!br.script_hooks || !br.script_hooks->station_readiness || !br.script_hooks->station_fire) break;
             const uint64_t reads_before = ai_lane_live_reads();
             uint64_t fires = 0;
             al.run_as_lane([&] {
                 const objects::ObjectStore& vs = al.world().view_store();
-                CHECK(br.tactical->station_readiness(vs.find(station)) == ready);
+                CHECK(br.script_hooks->station_readiness(vs.find(station)) == ready);
                 CHECK(ai_lane_live_reads() == reads_before);  // no live battle read
-                CHECK(br.tactical->station_fire(vs.find(station), vs.find(target), cs.owner(station)));
+                CHECK(br.script_hooks->station_fire(vs.find(station), vs.find(target), cs.owner(station)));
                 ++fires;
                 if (own != objects::kNoObjectId) {
-                    CHECK(!br.tactical->station_fire(vs.find(station), vs.find(own), cs.owner(station)));
+                    CHECK(!br.script_hooks->station_fire(vs.find(station), vs.find(own), cs.owner(station)));
                     ++fires;
                 }
             });
@@ -2806,7 +2806,7 @@ void test_ai_station_hooks() {
         }
         {  // lane off: the combat system's answers, and the order
             BattleAi ai(*b, *tm, host, ts);
-            lua::TacticalScriptHooks* k = ai.world().object_bridge().tactical;
+            lua::ScriptHooks* k = ai.world().object_bridge().script_hooks;
             CHECK(k && k->station_readiness && k->station_fire);
             if (!k || !k->station_readiness || !k->station_fire) break;
             CHECK(k->station_readiness(sh) == ready);

@@ -999,7 +999,7 @@ public:
     bool hero_clash_locked(objects::ObjectId id) const;
     bool release_hero_clash_lock(objects::ObjectId id);
     // cu8l t02 (CU8K_T02_T06_RE §3 rule 6): a Lua Lock_Current_Orders that took the obj +0x3a8 counter 0 -> 1 (the bridge's
-    // script share, lua::TacticalScriptHooks::movement_first_lock): the first lock's split / adopt (at most one draw of
+    // script share, lua::ScriptMovementHooks::movement_first_lock): the first lock's split / adopt (at most one draw of
     // the battle's synced RNG, at the call).
     void script_first_lock(TacticalMode& mode, objects::ObjectId id);
     // --- end human order API ---
@@ -1118,7 +1118,7 @@ public:
     // --- end queueable unit actions ---
 
     // --- L1 systems (owner: tactical-systems agent; tactical_battle_l1.cpp) ---
-    // The systems behind lua::TacticalScriptHooks (legacy docs/re/SCRIPT_GAPS.md §1-§3): special weapons, lobbing superweapons
+    // The systems behind lua::ScriptHooks (legacy docs/re/SCRIPT_GAPS.md §1-§3): special weapons, lobbing superweapons
     // and the tactical superweapon (tactical::abilities::SpecialWeaponSystem), hyperspace departures, timed engine
     // disables and teleport (tactical::movement::HyperspaceDepartures / EngineControl / MovementSystem::teleport).
     //  * Objects: battle units and objects spawned later (adopt_object, e.g. Spawn_Special_Weapon through the script
@@ -1271,7 +1271,7 @@ public:
     // (live or not: script_damage's) and for a dead object.
     bool script_object_damage(TacticalMode& mode, objects::ObjectHandle h, float amount, bool cannot_die);
     // ref2 t04 review: an effect / script object created for a script (attached effects such as Highlight's, Spawn_Special_Weapon
-    // through TacticalScriptHooks::spawn): TacticalMode::spawn, then adopt_spawned with unit = false (the L1 systems only;
+    // through ObjectBridge::spawn): TacticalMode::spawn, then adopt_spawned with unit = false (the L1 systems only;
     // never a battle unit).
     objects::ObjectHandle script_spawn_effect(TacticalMode& mode, const objects::SpawnParams& p);
     // Lua Take_Damage(amount) on a battle combat unit (ObjectBridge::take_damage): CombatSystem::take_damage with
@@ -1407,7 +1407,7 @@ public:
     // list. TEAM containers answer for their first live member (none for an empty team).
     std::vector<objects::TypeIndex> projectile_types(objects::ObjectId id) const;
     objects::TypeIndex current_projectile(objects::ObjectId id) const;
-    // aitac t06 (AI_TACTICAL §8.1): Lua Should_Switch_Weapons (lua::RemainingScriptHooks::should_switch_weapons): `self`
+    // aitac t06 (AI_TACTICAL §8.1): Lua Should_Switch_Weapons (lua::ScriptCombatHooks::should_switch_weapons): `self`
     // and `target` (kNoObjectId: the before-the-arguments answer) as CombatSystem::should_switch_weapons, each TEAM
     // container replaced by its first live member (an empty team: 0). [port] The current index is the member's (retail
     // reads the container's obj +0x324; open [M] whether they differ).

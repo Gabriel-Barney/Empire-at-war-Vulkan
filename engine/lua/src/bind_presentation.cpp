@@ -5,11 +5,11 @@
 // writes sim state, draws random numbers or changes anything a sim CRC hashes.
 // Argument contracts and messages: legacy docs/re/LUA_API.md "Binding map" (the original's own strings).
 // Behaviour the docs do not give is marked [inferred].
-// Exception: Promote_To_Space_Cinematic_Layer moves the object (TacticalScriptHooks::teleport); likewise (mcx6)
+// Exception: Promote_To_Space_Cinematic_Layer moves the object (ScriptMovementHooks::teleport); likewise (mcx6)
 // Do_End_Cinematic_Cleanup suspends and moves the objects it cleans up (ObjectBridge state + the teleport hook).
 // Exception: Resume_Hyperspace_In also clears the host's reinforcement hold through
-// TacticalScriptHooks::resume_hyperspace_in (script_gaps.hpp) when a tactical host installed it; likewise
-// Set_New_Environment changes the mode's environment through TacticalScriptHooks::set_new_environment.
+// ScriptMovementHooks::resume_hyperspace_in (script_gaps.hpp) when a tactical host installed it; likewise
+// Set_New_Environment changes the mode's environment through ScriptEnvironmentHooks::set_new_environment.
 #include <map>
 #include <string>
 #include <vector>
@@ -372,31 +372,31 @@ int g_set_cinematic_environment(Call& c) {
     if (!need_bool1(c, "LuaSetCinematicEnvironment")) return 0;
     record(c, PresentationOp::SetCinematicEnvironment);
     state(c).cinematic_environment = boolean(c, 1);
-    if (ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; b && b->tactical && b->tactical->set_cinematic_environment)
-        b->tactical->set_cinematic_environment(boolean(c, 1));  // the sim-side environment switch
+    if (ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; b && b->script_hooks && b->script_hooks->set_cinematic_environment)
+        b->script_hooks->set_cinematic_environment(boolean(c, 1));  // the sim-side environment switch
     return 0;
 }
 
 // Set_New_Environment(int) (0x5448a0; legacy docs/re/LUA_API.md contract strings; no shipped call sites): recorded, then
-// the tactical host's TacticalScriptHooks::set_new_environment with the int argument (the mode clamps it,
+// the tactical host's ScriptEnvironmentHooks::set_new_environment with the int argument (the mode clamps it,
 // CU8F_T03_T05_RE §2.2). [port] the number is truncated toward zero like every int argument (detail::to_int).
 int g_set_new_environment(Call& c) {
     if (!c.has(1)) return c.script_error_stop("LuaSetNewEnvironment -- Expected int parameter 1");
     if (!c.is_number(1)) return c.script_error_stop("LuaSetNewEnvironment -- invalid type for parameter 1. Expected int.");
     record(c, PresentationOp::SetNewEnvironment);
-    if (ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; b && b->tactical && b->tactical->set_new_environment)
-        b->tactical->set_new_environment(detail::to_int(c.number(1)));
+    if (ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; b && b->script_hooks && b->script_hooks->set_new_environment)
+        b->script_hooks->set_new_environment(detail::to_int(c.number(1)));
     return 0;
 }
 
 // mcx6 t05 (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §3, 0x5433f0): the object moves to its own position raised by 20000 on z
 // (the cinematic layer above the battlefield) through the reposition 0x3abb80, which Teleport uses too: the tactical host's
-// TacticalScriptHooks::teleport (store, movement, combat, trees), the facing kept; without one the store position. Its
+// ScriptMovementHooks::teleport (store, movement, combat, trees), the facing kept; without one the store position. Its
 // cinematic camera keys and the scripts' Get_Position then see the raised object. Outside a tactical mode retail's
 // "Command only valid in a tactical game." is a script error: the dispatcher's mode gate (bindings.cpp kTacticalGlobals /
 // kGateTexts, before the argument checks). [port] Its "... only valid in a land or space tactical game." for another
 // tactical kind has no port case (every port tactical store is land or space).
-// binding-effect: Promote_To_Space_Cinematic_Layer full z + 20000 through TacticalScriptHooks::teleport (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §3)
+// binding-effect: Promote_To_Space_Cinematic_Layer full z + 20000 through ScriptMovementHooks::teleport (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §3)
 int g_promote_to_space_cinematic_layer(Call& c) {
     if (!c.has(1)) return c.script_error_stop("LuaPromoteToSpaceCinematicLayer -- Expected gameobject parameter 1");
     if (!is_object(c, 1)) return c.script_error_stop("LuaPromoteToSpaceCinematicLayer -- Invalid parameter 1, expected a game object");
@@ -407,8 +407,8 @@ int g_promote_to_space_cinematic_layer(Call& c) {
     const objects::ObjectHandle h = detail::object_handle(*ud);
     Vec3 p = st->position(h);
     p.z += 20000.0f;
-    if (ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; b && b->tactical && b->tactical->teleport)
-        b->tactical->teleport(h, p, st->facing(h));
+    if (ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; b && b->script_hooks && b->script_hooks->teleport)
+        b->script_hooks->teleport(h, p, st->facing(h));
     else
         st->set_position(h, p);
     return 0;
@@ -416,18 +416,18 @@ int g_promote_to_space_cinematic_layer(Call& c) {
 
 // Do_End_Cinematic_Cleanup() (0x541e20 -> 0x38ed10 per object; MCX6_T05_CINEMATIC_BINDINGS §2): recorded, and the game
 // host hides the objects it cleans up (GameSession::script_cinematics). The sim part (mcx6): only in a tactical mode (a
-// bridge with TacticalScriptHooks), every live object of the VM's store with a LOCOMOTOR behaviour, not owned by the
+// bridge with ScriptHooks), every live object of the VM's store with a LOCOMOTOR behaviour, not owned by the
 // neutral player and not marked by In_End_Cinematic(true), in store order, has its behaviours suspended and is moved to
-// (1, 1, 0) through TacticalScriptHooks::teleport (store, movement, trees; the facing kept; without the hook the store
+// (1, 1, 0) through ScriptMovementHooks::teleport (store, movement, trees; the facing kept; without the hook the store
 // position). The suspension is ScriptObjectState::end_cinematic_suspended, which the battle host reads every tick; nothing
 // lifts it, as in retail. [port] It stands for retail's per-behaviour suspend virtual (+0xc0) as the port's per-tick unit
 // controls: the locomotor does not run and the weapons do not fire (Suspend_Locomotor + Prevent_All_Fire's effects).
-// binding-effect: Do_End_Cinematic_Cleanup full locomotor objects suspended (no locomotor run, no fire) and moved to (1, 1, 0) through TacticalScriptHooks::teleport; alamo_game hides them (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §2)
+// binding-effect: Do_End_Cinematic_Cleanup full locomotor objects suspended (no locomotor run, no fire) and moved to (1, 1, 0) through ScriptMovementHooks::teleport; alamo_game hides them (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §2)
 int g_do_end_cinematic_cleanup(Call& c) {
     record(c, PresentationOp::DoEndCinematicCleanup);
     ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr;
     objects::ObjectStore* st = c.vm->host.store;
-    if (!b || !b->tactical || !st) return 0;
+    if (!b || !b->script_hooks || !st) return 0;
     const int32_t neutral = detail::neutral_player_id(c);
     const std::map<int32_t, bool>& marks = state(c).in_end_cinematic;
     std::vector<objects::ObjectHandle> gone;
@@ -440,8 +440,8 @@ int g_do_end_cinematic_cleanup(Call& c) {
     for (const objects::ObjectHandle h : gone) {
         b->state(st->id(h)).end_cinematic_suspended = true;
         const Vec3 corner{1.0f, 1.0f, 0.0f};
-        if (b->tactical->teleport)
-            b->tactical->teleport(h, corner, st->facing(h));
+        if (b->script_hooks->teleport)
+            b->script_hooks->teleport(h, corner, st->facing(h));
         else
             st->set_position(h, corner);
     }
@@ -706,8 +706,8 @@ int m_in_end_cinematic(Call& c) {
 
 int g_resume_hyperspace_in(Call& c) {
     record(c, PresentationOp::ResumeHyperspaceIn);
-    if (ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; b && b->tactical && b->tactical->resume_hyperspace_in)
-        b->tactical->resume_hyperspace_in();  // story t12
+    if (ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; b && b->script_hooks && b->script_hooks->resume_hyperspace_in)
+        b->script_hooks->resume_hyperspace_in();  // story t12
     return 0;
 }
 

@@ -26,8 +26,8 @@
 //
 // Host contract. Every hook is optional; without one the binding answers with the "not available" result named next
 // to it (or the documented data fallback, marked [port]). The battle / galactic hosts set what their systems answer:
-//   * RemainingScriptHooks (this header) on ObjectBridge::remaining - tactical systems (space fields, weather, shields,
-//     diversion, builds / build pads, combat queries, superweapon runs) and the galactic final-blow / tech queries;
+//   * ScriptHooks (script_hooks.hpp, by domain) on ObjectBridge::script_hooks - tactical systems (space fields, weather,
+//     shields, diversion, builds / build pads, combat queries, land strikes) and the galactic tech / bribe queries;
 //   * AiScriptHost / AiTacticalScriptHost virtuals with defaults (ai_bridge.hpp, ai_tactical_bridge.hpp) - task-force
 //     membership, Best_Of, Refit_To_Definition, AI power, explore, bombing run / orbital bombardment;
 //   * GlobalValueStore (below) - the session-wide GlobalValue table for VMs without an AI host;
@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "alamo/lua/ai_bridge.hpp"
+#include "alamo/lua/script_hooks.hpp"  // #825: the hooks by domain
 #include "alamo/objects/object_store.hpp"
 
 namespace alamo {
@@ -62,108 +63,6 @@ inline constexpr uint32_t kFieldAsteroid = 1u, kFieldIonStorm = 2u, kFieldNebula
 // IonStorm, Nebula); unknown words are ignored. 0 = nothing recognised.
 uint32_t parse_space_field_mask(std::string_view text);
 
-struct RemainingScriptHooks {
-    // ---- space fields (tactical-systems agent) ----
-    // Unset: the data fallback [port] - objects of the mode (insertion order) whose type sets Is_Asteroid_Field
-    // (asteroid; Is_Impassable_Asteroid does not count, L1_S4_REMAINING §1.6), Is_Ion_Storm or Is_Nebula and has
-    // SPACE_OBSTACLE: a circle at position + Space_Obstacle_Offset with Space_Obstacle_Radius, XY distance; nearest:
-    // strict <, the first wins ties.
-    std::function<bool(Vec3 point, uint32_t field_mask)> point_in_field;
-    std::function<objects::ObjectHandle(Vec3 point, uint32_t field_mask)> nearest_field;
-    // Is_In_Nebula / _Ion_Storm / _Asteroid_Field of one object (§2.7; kind = one kField* bit, the victim-behaviour time
-    // stamps): 1 / 0, -1 unknown -> the point test at the object's position. TEAM containers: the binding ORs over
-    // the members (rule 1).
-    std::function<int32_t(objects::ObjectHandle object, uint32_t kind)> object_in_field;
-    // ---- shields / weather ----
-    // Are_On_Opposite_Sides_Of_Shield (L1_S4_REMAINING §1.2; land mode only): player = -1 when not given. Unset:
-    // false (no base shield system). The 4-argument form's bool ("shield friendly to player") goes to
-    // opposite_sides_of_shield4 when set, else it is ignored.
-    std::function<bool(Vec3 a, Vec3 b, int32_t player)> opposite_sides_of_shield;
-    std::function<bool(Vec3 a, Vec3 b, int32_t player, bool friendly)> opposite_sides_of_shield4;
-    // Force_Weather(): one phase advance (§3.2). Unset: SCRIPT WARNING, nothing happens.
-    std::function<bool()> force_weather;
-    // ---- movement (Divert / Is_On_Diversion, §2.3) ----
-    // The binding keeps the diversion flag (move flag 0x40) itself: Divert issues a plain move through move_to and
-    // records the goal move_goal reports right after; Is_On_Diversion = that goal is still the unit's current goal.
-    // move_to: a position move of one unit (type 1, mask 0x3f) -> accepted. Unset: Divert answers false.
-    std::function<bool(objects::ObjectHandle unit, Vec3 position)> move_to;
-    // The unit's current (last) move goal: false when it has none (idle / arrived).
-    std::function<bool(objects::ObjectHandle unit, Vec3& goal)> move_goal;
-    // s78n t06 (HERO_CLASH §3.2 / §3.8): the unit is in a hero clash (obj +0x3b4): its movement orders are locked by the
-    // clash (detail::movement_locked) and Unlock_Current_Orders refuses ("...is locked by a hero clash.  Cannot unlock.").
-    // Unset: no hero clashes.
-    std::function<bool(objects::ObjectHandle unit)> in_hero_clash;
-    // s78n t06 review (A1_READINGS §28.9 item 4): the clash's share of the unit's movement lock is held (unset: in_hero_clash
-    // answers), and its release: Unlock_Current_Orders through a land TEAM object decrements each locked member's lock
-    // counter, so a duelling member's clash share goes (its +0x3b4 stays set); true when a share was released. Unset:
-    // nothing to release.
-    std::function<bool(objects::ObjectHandle unit)> hero_clash_locked;
-    std::function<bool(objects::ObjectHandle unit)> release_hero_clash_lock;
-    // ---- builds / build pads (§2.2, §3.6) ----
-    // GameObjectWrapper.Build(type, check_rules) on a pad: 1 started, 0 refused by the game rules (check_rules only),
-    // -1 start failed. Unset: the binding's own start build [port] (rules check, the UC type created at the pad,
-    // recorded as the pad's contents; construction is not serviced).
-    std::function<int(objects::ObjectHandle pad, objects::TypeIndex type, bool check_rules)> build;
-    // The built object, else the under-construction object of a pad. Unset: the binding's record, else the pad's
-    // first live attached child / store content [port], else nothing.
-    std::function<objects::ObjectHandle(objects::ObjectHandle pad)> build_pad_contents;
-    // Lock_Build_Pad_Contents(lock): the host's pad state. The flag is always kept in the family state too.
-    std::function<void(objects::ObjectHandle pad, bool lock)> lock_build_pad;
-    // ---- garrisons (S4 garrison system) ----
-    // Can_Garrison_Fire of a holder. Unset: the type's Property_Flags GarrisonCanFire (legacy docs/re/OBJECT_TYPES.md 9.1.2) [port].
-    std::function<bool(objects::ObjectHandle holder)> can_garrison_fire;
-    // ---- combat (tactical combat system) ----
-    // (Enable_Behavior needs no hook: it drives the store's behaviour disable counter directly, §2.6.)
-    // (Set_Targeting_Stickiness_Time_Threshold needs no hook: it writes the battle's CombatSystem through
-    // ObjectBridge::abilities (set_stickiness_override, TD +0x158); Set_Prefer_Ground_Over_Space writes the player
-    // world's GalacticSim (set_prefer_ground_over_space), read by the galactic AI's auto-land. legacy docs/re/CU8F_T04_T06_RE.md.)
-    // Every projectile type the unit can fire (weapon and hard points, the combat system's order). Unset: the data
-    // fallback [port] = the type's Projectile_Types (hard point data is not in GameObjectTypes).
-    std::function<std::vector<objects::TypeIndex>(objects::ObjectHandle unit)> projectile_types;
-    // Current projectile type (kNone = unknown -> the first of the list above).
-    std::function<objects::TypeIndex(objects::ObjectHandle unit)> current_projectile;
-    // aitac t06 (AI_TACTICAL §8.1): Should_Switch_Weapons(target): 0 false, 1 true, -1 no value; a null `target` asks the
-    // before-the-arguments test (0: fewer than two Projectile_Types entries -> false; 2: go on). Unset: false [port].
-    std::function<int32_t(objects::ObjectHandle unit, objects::ObjectHandle target)> should_switch_weapons;
-    // Get_Energy (§2.12: tactical only, a fraction 0..1): energy (absolute pool) divided by Energy_Capacity; < 0 = no
-    // pool / unknown. Unset: 1 for a type with Energy_Capacity > 0, else 0 [port].
-    std::function<float(objects::ObjectHandle unit)> energy;
-    // Damage tracking (§2.4): rate (damage / s) and the time until death (s); < 0 = unknown. Unset: 0 / 1e18.
-    std::function<double(objects::ObjectHandle unit)> rate_of_damage;
-    std::function<double(objects::ObjectHandle unit)> time_till_dead;
-    // The final-blow player id (obj +0x330, §2.4); -1 = none -> the neutral player. Unset: -1.
-    std::function<int32_t(objects::ObjectHandle object)> final_blow_player;
-    // The AI power-versus weight of `unit`'s type against `other`'s categories (§2.12 M_s; the WeightedTypeList table);
-    // < 0 unknown -> 1 [port]. hook-optional: no host sets it yet; GameObjectWrapper.Get_AI_Power_Vs_Unit is Partial for it
-    // (binding-effect in bind_script_remaining.cpp), the task-force form asks the AI host first.
-    std::function<double(objects::ObjectHandle unit, objects::ObjectHandle other)> ai_power_vs;
-    // ---- galactic ----
-    // (Force_Test_Space_Conflict needs no hook: it runs the arrival test on the players family's GalacticSim
-    // and its conflict hooks.)
-    // Give_Random_Sliceable_Tech(player) -> the chosen type (kNone = none). Unset: §2.9 on the players world.
-    // hook-optional: the binding's own §2.9 path on the players world is the rule.
-    std::function<objects::TypeIndex(int32_t player)> give_random_sliceable_tech;
-    // GameObjectTypeWrapper.Is_Obsolete(player). Unset: the player's obsolete list (players.hpp LuaPlayerState).
-    // hook-optional: the binding reads the galactic sim's locked list itself (STRATEGIC_GAPS §5.1).
-    std::function<bool(objects::TypeIndex type, int32_t player)> type_obsolete;
-    // Get_Bribe_Cost (§2.8): the battle planet of the parent galactic mode: -1 none (the base cost), 0 uncorrupted,
-    // 1 corrupted. Unset: -1.
-    std::function<int(void)> battle_planet_corruption;
-    // Orbital bombardment / bombing run of a land task force's player at a position (no AI host answer). Unset: false.
-    std::function<bool(int32_t player, Vec3 position)> orbital_bombardment;
-    std::function<bool(int32_t player, Vec3 position)> bombing_run;
-    // The land strike managers (§3.7 / §3.8): availability (Bombing_Run's warning choice; the AI perception tokens
-    // IsBombingRunAvailable / IsOrbitalBombardmentAvailable), the BombingBlockStatus of a started run (IsFinished = no
-    // bomber left, Result = undamaged / total) and the PlayerWrapper switches (Disable_Bombing_Run,
-    // Disable_Orbital_Bombardment, Remove_Orbital_Bombardment; the players world keeps its flags as well).
-    std::function<bool(int32_t player)> bombing_run_available;
-    std::function<bool(int32_t player)> bombardment_available;
-    std::function<bool(int32_t player)> bombing_run_finished;
-    std::function<float(int32_t player)> bombing_run_result;
-    std::function<void(int32_t player, bool disabled)> set_bombing_run_disabled;
-    std::function<void(int32_t player, bool disabled)> set_bombardment_disabled;
-    std::function<void(int32_t player, bool removed)> remove_bombardment;
-};
 // BlockingStatus kind of a started bombing run (Ud::reserved; Ud::id = the player; vm_internal.hpp kinds 0..4 taken).
 inline constexpr int32_t kBlockBombingRun = 5;
 

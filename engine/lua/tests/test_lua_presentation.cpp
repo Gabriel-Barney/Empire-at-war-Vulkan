@@ -221,7 +221,7 @@ static void test_object_effects() {
 }
 
 // Set_New_Environment(int) - legacy docs/re/LUA_API.md contract strings; recorded, then the tactical host's
-// TacticalScriptHooks::set_new_environment with the truncated int (the mode clamps).
+// ScriptEnvironmentHooks::set_new_environment with the truncated int (the mode clamps).
 static void test_set_new_environment() {
     World w;
     LuaHost h = w.host();
@@ -235,10 +235,10 @@ static void test_set_new_environment() {
     CHECK(log.events().size() == 1 && log.events()[0].op == PresentationOp::SetNewEnvironment &&
           log.events()[0].args.size() == 1 && log.events()[0].args[0].number == 1.0);
     ObjectBridge bridge;
-    TacticalScriptHooks hooks;
+    ScriptHooks hooks;
     std::vector<int32_t> got;
     hooks.set_new_environment = [&got](int32_t i) { got.push_back(i); };
-    bridge.tactical = &hooks;
+    bridge.script_hooks = &hooks;
     attach_object_bridge(vm, &bridge);
     CHECK(run(vm, "Set_New_Environment(2) Set_New_Environment(3.9) Set_New_Environment(-1)") == "");
     CHECK(got == std::vector<int32_t>({2, 3, -1}) && log.events().size() == 4);
@@ -264,10 +264,10 @@ static void test_promote_to_space_cinematic_layer() {
     CHECK(w.store->position(marker).x == 10.0f && w.store->position(marker).y == 20.0f && w.store->position(marker).z == 20000.0f);
     CHECK(log.events().size() == 1 && log.events()[0].op == PresentationOp::PromoteToSpaceCinematicLayer);
     ObjectBridge bridge;
-    TacticalScriptHooks hooks;
+    ScriptHooks hooks;
     std::vector<Vec3> moved;
     hooks.teleport = [&moved](objects::ObjectHandle, Vec3 p, Vec3) { moved.push_back(p); };
-    bridge.tactical = &hooks;
+    bridge.script_hooks = &hooks;
     attach_object_bridge(vm, &bridge);
     CHECK(run(vm, "Promote_To_Space_Cinematic_Layer(trooper)") == "");
     CHECK(moved.size() == 1 && moved[0].x == -5.0f && moved[0].y == 3.0f && moved[0].z == 20000.0f);
@@ -286,7 +286,7 @@ static void test_promote_to_space_cinematic_layer() {
 }
 
 // mcx6 (MCX6_T05_CINEMATIC_BINDINGS §2, 0x541e20 -> 0x38ed10): Do_End_Cinematic_Cleanup in a tactical mode (a bridge with
-// TacticalScriptHooks) suspends every LOCOMOTOR object not owned by the neutral player (here unknown: -1, no player world)
+// ScriptHooks) suspends every LOCOMOTOR object not owned by the neutral player (here unknown: -1, no player world)
 // and not marked In_End_Cinematic(true), and moves it to (1, 1, 0) through the teleport hook (else the store position).
 // Without a tactical bridge it is only recorded.
 static void test_end_cinematic_cleanup() {
@@ -336,10 +336,10 @@ static void test_end_cinematic_cleanup() {
     ObjectBridge bridge;
     attach_object_bridge(vm, &bridge);
     CHECK(run(vm, "Do_End_Cinematic_Cleanup()") == "" && store.position(mine).x == 100.0f && !bridge.find_state(store.id(mine)));
-    TacticalScriptHooks hooks;
+    ScriptHooks hooks;
     std::vector<std::pair<objects::ObjectId, Vec3>> moved;
     hooks.teleport = [&](objects::ObjectHandle o, Vec3 p, Vec3) { moved.emplace_back(store.id(o), p); };
-    bridge.tactical = &hooks;
+    bridge.script_hooks = &hooks;
     CHECK(run(vm, "Do_End_Cinematic_Cleanup()") == "");
     CHECK(moved.size() == 2 && moved[0].first == store.id(mine) && moved[1].first == store.id(unmarked));
     CHECK(moved.size() == 2 && moved[0].second.x == 1.0f && moved[0].second.y == 1.0f && moved[0].second.z == 0.0f);

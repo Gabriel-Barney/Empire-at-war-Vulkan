@@ -131,10 +131,10 @@ struct Env {
     objects::IdCounter ids;
     objects::ObjectStore store;
     ObjectBridge bridge;
-    TacticalScriptHooks hooks;
+    ScriptHooks hooks;
     std::unique_ptr<LuaVm> vm;
     Env(const Db& db, objects::ModeKind mode) : store(mode, objects::StoreKind::Primary, db.types, &ids) {
-        bridge.tactical = &hooks;
+        bridge.script_hooks = &hooks;
         LuaHost host;
         host.store = &store;
         host.types = &db.types;

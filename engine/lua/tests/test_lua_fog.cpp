@@ -114,7 +114,7 @@ struct Env {
     objects::IdCounter ids;
     objects::ObjectStore store;
     ObjectBridge bridge;
-    TacticalScriptHooks hooks;
+    ScriptHooks hooks;
     FogScriptHooks fog_hooks;
     fw::FogOfWar fog;
     std::unique_ptr<LuaVm> vm;
@@ -145,7 +145,7 @@ struct Env {
             globals_active = active;
         };
         hooks.fog = &fog_hooks;
-        bridge.tactical = &hooks;
+        bridge.script_hooks = &hooks;
         LuaHost host;
         host.store = &store;
         host.types = &db.types;
@@ -233,7 +233,7 @@ static void test_others(const Db& db) {
     e.fog_hooks.fog = nullptr;
     CHECK(run(vm, "r = FogOfWar.Reveal(p0, own)") == "" && gnil(vm, "r") && last_message_has(vm, "Command only valid in a tactical game"));
     CHECK(run(vm, "FogOfWar.Disable_Rendering(true)") == "" && e.globals_set && !e.globals_active);
-    // No hooks at all (no bridge.tactical->fog): the same refusal, Undo_Reveal on an old handle is harmless.
+    // No hooks at all (no bridge.script_hooks->fog): the same refusal, Undo_Reveal on an old handle is harmless.
     e.fog_hooks.fog = &e.fog;
     CHECK(run(vm, "keep = FogOfWar.Reveal(p0, own)") == "" && !gnil(vm, "keep"));
     e.hooks.fog = nullptr;

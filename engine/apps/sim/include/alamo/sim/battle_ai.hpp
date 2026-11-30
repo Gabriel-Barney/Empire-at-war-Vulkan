@@ -48,8 +48,9 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/lua/object_bridge.hpp"     // sp3 slice 4b: LaneAbilityView, LaneWrite
 #include "alamo/lua/fog_bridge.hpp"        // Find_Nearest's fog test in the tactical AI VMs
-#include "alamo/lua/script_gaps.hpp"       // battle host: the tactical AI VMs' TacticalScriptHooks
-#include "alamo/lua/script_remaining.hpp"  // L1 bindings: the tactical AI VMs' RemainingScriptHooks
+#include "alamo/lua/script_gaps.hpp"
+#include "alamo/lua/script_hooks.hpp"  // #825: the tactical AI VMs' ScriptHooks
+#include "alamo/lua/script_remaining.hpp"
 #include "alamo/sim/ai_order_issuer.hpp"     // #147
 #include "alamo/tactical/abilities/special_weapons.hpp"  // sp3 slice 4e: the view's SpecialWeaponSystem copy
 #include "alamo/tactical/movement/common.hpp"  // kThreatOff
@@ -526,8 +527,7 @@ private:
     void queue_lane_write(const lua::LaneWrite& w);
     // slice 4e (part 2): with the lane on, the hooks the AI VMs call answer from the view and queue their writes (host ops
     // of lua::LaneWriteOp::HostFirst..); the live hook sets kept here are what the apply calls.
-    lua::RemainingScriptHooks live_remaining_;
-    lua::TacticalScriptHooks live_tactical_;
+    lua::ScriptHooks live_hooks_;
     uint32_t lane_refused_spawns_ = 0;  // [diagnostic] Spawn_Unit from an AI VM with the lane on (refused)
     void wrap_lane_hooks();
     void capture_l1();
@@ -646,12 +646,13 @@ private:
     std::map<objects::ObjectId, int32_t> unit_ai_second_;
     // signal 0xb (a new order replaces the unit's order) on every unit an executed AI / script order took.
     void order_signals(uint8_t player, const commands::EventData& ev);
-    lua::TacticalScriptHooks tactical_;    // battle host: script_gaps.hpp hooks of the tactical AI VMs (L1 final list)
+    // battle host: the tactical AI VMs' hooks (script_hooks.hpp, by domain: special weapons, Divert, land strikes, damage
+    // stats, fields, weather, shields, ...)
+    lua::ScriptHooks script_hooks_;
 #ifdef ALAMO_LUA_HAVE_FOG
     // object_hidden (Find_Nearest's FOW_Object_Hidden test); fog = the battle's fog (FogOfWar.*).
     lua::FogScriptHooks fog_hooks_;
 #endif
-    lua::RemainingScriptHooks remaining_;  // L1 bindings: script_remaining.hpp hooks of the tactical AI VMs (Divert; Int-final: strikes, damage stats, fields, weather, shields)
 };
 
 }  // namespace alamo::sim

@@ -18,7 +18,7 @@
 // "SCRIPT ERROR: LuaFOWRevealCommandClass -- ..." in LuaVm::messages() and returns nothing. Outside a tactical mode
 // (no hooks / no fog): "Command only valid in a tactical game".
 //
-// Host contract: ObjectBridge::tactical (script_gaps.hpp) -> TacticalScriptHooks::fog -> FogScriptHooks below, one
+// Host contract: ObjectBridge::script_hooks (script_hooks.hpp) -> ScriptHooks::fog -> FogScriptHooks below, one
 // per tactical mode (CampaignBattles sets it to the battle's TacticalBattle::fog() / fog_object()). Without the fog
 // library (ALAMO_LUA_HAVE_FOG unset) the bindings answer as outside a tactical mode.
 //

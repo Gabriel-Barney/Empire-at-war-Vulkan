@@ -362,7 +362,7 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
         };
         // #816: Get_Bribe_Cost's battle planet (ref5 t04, §2.8), the story VMs' rule; read from the capture with the lane on.
         src.battle_planet_corruption = [this] { return battle_planet_corruption_live(); };
-        BattleScriptHookSlots slots{br, tactical_, remaining_};
+        BattleScriptHookSlots slots{br, script_hooks_};
 #ifdef ALAMO_LUA_HAVE_FOG
         slots.fog = &fog_hooks_;
 #endif
@@ -422,7 +422,7 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
         }
         return f(id, serial);
     };
-    remaining_.move_goal = [this, f = std::move(remaining_.move_goal)](objects::ObjectHandle u, Vec3& goal) {
+    script_hooks_.move_goal = [this, f = std::move(script_hooks_.move_goal)](objects::ObjectHandle u, Vec3& goal) {
         if (lane_view()) {
             const objects::ObjectStore& vs = world_->view_store();
             const LaneView::Unit* v = vs.alive(u) ? view_unit(vs.id(u)) : nullptr;
@@ -444,10 +444,9 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
     // tactical game" SCRIPT ERROR. Null when the battle runs without fog (BattleConfig::fog).
     // [port] the AI VMs' FOWCells handles are not in the save (none of the shipped AI scripts keeps one).
     bt->bind_script_fog(fog_hooks_);  // ref3 t06
-    tactical_.fog = &fog_hooks_;
+    script_hooks_.fog = &fog_hooks_;
 #endif
-    br.tactical = &tactical_;
-    br.remaining = &remaining_;
+    br.script_hooks = &script_hooks_;
     // --- fog of war (owner: fog agent): FOW refog (a cell of a player's grid regrew to 0) -> threat-grid refog at
     // the FOW cell centre (FOG_OF_WAR §4.3, AI_TACTICAL_PERCEPTION §4.7). Cleared in the destructor. ---
     // #633: with the AI lane on, queued for the next AI slot.
@@ -482,10 +481,8 @@ enum HostOp : uint8_t {
 }
 
 void BattleAi::wrap_lane_hooks() {
-    live_remaining_ = remaining_;
-    live_tactical_ = tactical_;
-    lua::RemainingScriptHooks& r = remaining_;
-    lua::TacticalScriptHooks& k = tactical_;
+    live_hooks_ = script_hooks_;
+    lua::ScriptHooks& k = script_hooks_;
     // The AI VMs' handles are the snapshot store's: ids for the records and the queued writes.
     auto vid = [this](objects::ObjectHandle h) {
         const objects::ObjectStore& vs = world_->view_store();
@@ -521,34 +518,34 @@ void BattleAi::wrap_lane_hooks() {
         bomb_result_.set_rule([bt](const int32_t& p) { return bt->bombing_run_result(p); });
         retreat_inc_.set_rule([bt](const int32_t& p) { return bt->retreat_increment_frames(p); });
     }
-    r.rate_of_damage = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).rate; };
-    r.time_till_dead = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).ttd; };
-    r.final_blow_player = [this, vid](objects::ObjectHandle o) { return final_blow_.get(lane_view(), vid(o)); };
-    r.projectile_types = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).proj; };
-    r.current_projectile = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).cur_proj; };
+    k.rate_of_damage = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).rate; };
+    k.time_till_dead = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).ttd; };
+    k.final_blow_player = [this, vid](objects::ObjectHandle o) { return final_blow_.get(lane_view(), vid(o)); };
+    k.projectile_types = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).proj; };
+    k.current_projectile = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).cur_proj; };
     // aitac t06 [port]: with the AI lane the answer is false (the combat state it reads is not in the lane view)
-    r.should_switch_weapons = [this, f = r.should_switch_weapons](objects::ObjectHandle u, objects::ObjectHandle t) {
+    k.should_switch_weapons = [this, f = k.should_switch_weapons](objects::ObjectHandle u, objects::ObjectHandle t) {
         return lane_view() ? int32_t{0} : f(u, t);
     };
-    r.energy = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).energy; };
-    r.in_hero_clash = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).clash != 0; };
-    r.hero_clash_locked = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).clash_locked != 0; };
-    r.bombing_run_available = [this](int32_t p) { return bomb_avail_.get(lane_view(), p) != 0; };
-    r.bombardment_available = [this](int32_t p) { return bombard_avail_.get(lane_view(), p) != 0; };
-    r.bombing_run_finished = [this](int32_t p) { return bomb_finished_.get(lane_view(), p) != 0; };
-    r.bombing_run_result = [this](int32_t p) { return bomb_result_.get(lane_view(), p); };
+    k.energy = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).energy; };
+    k.in_hero_clash = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).clash != 0; };
+    k.hero_clash_locked = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).clash_locked != 0; };
+    k.bombing_run_available = [this](int32_t p) { return bomb_avail_.get(lane_view(), p) != 0; };
+    k.bombardment_available = [this](int32_t p) { return bombard_avail_.get(lane_view(), p) != 0; };
+    k.bombing_run_finished = [this](int32_t p) { return bomb_finished_.get(lane_view(), p) != 0; };
+    k.bombing_run_result = [this](int32_t p) { return bomb_result_.get(lane_view(), p); };
     // point_in_field / nearest_field read the space fields, fixed at map setup; nearest_field's handle: the snapshot's
-    r.nearest_field = [this, f = r.nearest_field](Vec3 p, uint32_t mask) {
+    k.nearest_field = [this, f = k.nearest_field](Vec3 p, uint32_t mask) {
         if (!lane_view()) return f(p, mask);
         const objects::ObjectId id = b_->nearest_field(p.x, p.y, mask);
         return id == objects::kNoObjectId ? objects::ObjectHandle{} : world_->view_store().find(id);
     };
-    r.object_in_field = [this, vid, f = r.object_in_field](objects::ObjectHandle o, uint32_t kind) {
+    k.object_in_field = [this, vid, f = k.object_in_field](objects::ObjectHandle o, uint32_t kind) {
         if (!lane_view()) return f(o, kind);  // the battle's answer for every kind (l1_ holds the space fields only)
         const int i = kind == 1u ? 0 : kind == 2u ? 1 : kind == 4u ? 2 : kind == 8u ? 3 : -1;
         return i >= 0 ? static_cast<int32_t>(l1_.get(true, vid(o)).field[i]) : -1;
     };
-    r.build_pad_contents = [this, vid, f = r.build_pad_contents](objects::ObjectHandle pad) {
+    k.build_pad_contents = [this, vid, f = k.build_pad_contents](objects::ObjectHandle pad) {
         if (!lane_view()) return f(pad);
         const objects::ObjectId id = vid(pad);
         for (const LaneView::Pad& p : view_.pads)
@@ -563,14 +560,14 @@ void BattleAi::wrap_lane_hooks() {
     k.engines_online = [this, vid](objects::ObjectHandle u) { return l1_.get(lane_view(), vid(u)).engines; };
     k.retreat_increment_frames = [this](int32_t p) { return retreat_inc_.get(lane_view(), p); };
     // ---- writes: queued (host ops), the same-call answer predicted from the view ----
-    r.move_to = [this, vid, queue, owner_of, f = r.move_to](objects::ObjectHandle u, Vec3 p) {
+    k.move_to = [this, vid, queue, owner_of, f = k.move_to](objects::ObjectHandle u, Vec3 p) {
         if (!lane_view()) return f(u, p);
         const objects::ObjectId id = vid(u);
         const LaneView::Unit* v = view_unit(id);
         queue(kHostDivert, owner_of(id), {id}, p);
         return v && v->live && v->movable;
     };
-    r.build = [this, vid, queue, owner_of, f = r.build](objects::ObjectHandle pad, objects::TypeIndex t, bool check) {
+    k.build = [this, vid, queue, owner_of, f = k.build](objects::ObjectHandle pad, objects::TypeIndex t, bool check) {
         if (!lane_view()) return f(pad, t, check);
         const objects::ObjectId id = vid(pad);
         queue(kHostBuild, owner_of(id), {id}, {}, static_cast<int32_t>(t), check);
@@ -578,38 +575,38 @@ void BattleAi::wrap_lane_hooks() {
             if (p.pad == id) return p.contents == objects::kNoObjectId ? 1 : 0;
         return 0;
     };
-    r.lock_build_pad = [this, vid, queue, owner_of, f = r.lock_build_pad](objects::ObjectHandle pad, bool lock) {
+    k.lock_build_pad = [this, vid, queue, owner_of, f = k.lock_build_pad](objects::ObjectHandle pad, bool lock) {
         if (!lane_view()) return f(pad, lock);
         queue(kHostLockPad, owner_of(vid(pad)), {vid(pad)}, {}, -1, lock);
     };
-    r.orbital_bombardment = [this, queue, f = r.orbital_bombardment](int32_t player, Vec3 p) {
+    k.orbital_bombardment = [this, queue, f = k.orbital_bombardment](int32_t player, Vec3 p) {
         if (!lane_view()) return f(player, p);
         queue(kHostBombard, player, {}, p);
         return bombard_avail_.get(true, player) != 0;
     };
-    r.bombing_run = [this, queue, f = r.bombing_run](int32_t player, Vec3 p) {
+    k.bombing_run = [this, queue, f = k.bombing_run](int32_t player, Vec3 p) {
         if (!lane_view()) return f(player, p);
         queue(kHostBombingRun, player, {}, p);
         return bomb_avail_.get(true, player) != 0;
     };
-    r.set_bombing_run_disabled = [this, queue, f = r.set_bombing_run_disabled](int32_t p, bool on) {
+    k.set_bombing_run_disabled = [this, queue, f = k.set_bombing_run_disabled](int32_t p, bool on) {
         if (!lane_view()) return f(p, on);
         queue(kHostBombingDisabled, p, {}, {}, -1, on);
     };
-    r.set_bombardment_disabled = [this, queue, f = r.set_bombardment_disabled](int32_t p, bool on) {
+    k.set_bombardment_disabled = [this, queue, f = k.set_bombardment_disabled](int32_t p, bool on) {
         if (!lane_view()) return f(p, on);
         queue(kHostBombardDisabled, p, {}, {}, -1, on);
     };
-    r.remove_bombardment = [this, queue, f = r.remove_bombardment](int32_t p, bool on) {
+    k.remove_bombardment = [this, queue, f = k.remove_bombardment](int32_t p, bool on) {
         if (!lane_view()) return f(p, on);
         queue(kHostRemoveBombard, p, {}, {}, -1, on);
     };
-    r.force_weather = [this, queue, f = r.force_weather]() {
+    k.force_weather = [this, queue, f = k.force_weather]() {
         if (!lane_view()) return f();
         queue(kHostForceWeather, -1, {});
         return true;
     };
-    r.release_hero_clash_lock = [this, vid, queue, owner_of, f = r.release_hero_clash_lock](objects::ObjectHandle u) {
+    k.release_hero_clash_lock = [this, vid, queue, owner_of, f = k.release_hero_clash_lock](objects::ObjectHandle u) {
         if (!lane_view()) return f(u);
         const objects::ObjectId id = vid(u);
         queue(kHostReleaseClash, owner_of(id), {id});
@@ -653,11 +650,11 @@ void BattleAi::wrap_lane_hooks() {
         queue(kHostFaceImmediate, owner_of(vid(u)), {vid(u)}, facing);
     };
     // #636: Are_On_Opposite_Sides_Of_Shield from the capture's shields
-    r.opposite_sides_of_shield = [this, f = r.opposite_sides_of_shield](Vec3 a, Vec3 b, int32_t player) {
+    k.opposite_sides_of_shield = [this, f = k.opposite_sides_of_shield](Vec3 a, Vec3 b, int32_t player) {
         if (!lane_view()) return f(a, b, player);
         return view_opposite_sides_of_shield(a, b, -1, true);
     };
-    r.opposite_sides_of_shield4 = [this, f = r.opposite_sides_of_shield4](Vec3 a, Vec3 b, int32_t player, bool friendly) {
+    k.opposite_sides_of_shield4 = [this, f = k.opposite_sides_of_shield4](Vec3 a, Vec3 b, int32_t player, bool friendly) {
         if (!lane_view()) return f(a, b, player, friendly);
         return view_opposite_sides_of_shield(a, b, player, friendly);
     };
@@ -720,7 +717,7 @@ void BattleAi::wrap_lane_hooks() {
         return v && std::binary_search(v->can_fire.begin(), v->can_fire.end(), tid);
     };
     // #816: Get_Bribe_Cost's battle planet, as captured
-    r.battle_planet_corruption = [this, f = r.battle_planet_corruption]() { return lane_view() ? view_.planet_corruption : f(); };
+    k.battle_planet_corruption = [this, f = k.battle_planet_corruption]() { return lane_view() ? view_.planet_corruption : f(); };
     // #634: Set_Garrison_Spawn / Prevent_Opportunity_Fire of the AI VMs (the bridge's switches) are batch writes too.
     lua::ObjectBridge& br = world_->object_bridge();
     // #816: garrison containment (Is_In_Garrison, Has_Garrison, Get_Garrisoned_Units, Get_Parent_Object, ...) from the
@@ -858,19 +855,18 @@ void BattleAi::apply_host_write(const lua::LaneWrite& w) {
     const objects::ObjectStore& st = mode_->primary();
     const objects::ObjectId id = w.ids.empty() ? objects::kNoObjectId : w.ids.front();
     const objects::ObjectHandle h = id == objects::kNoObjectId ? objects::ObjectHandle{} : st.find(id);
-    const lua::RemainingScriptHooks& r = live_remaining_;
-    const lua::TacticalScriptHooks& k = live_tactical_;
+    const lua::ScriptHooks& k = live_hooks_;
     switch (static_cast<uint8_t>(w.op)) {
-        case kHostDivert: if (r.move_to) r.move_to(h, w.p); break;
-        case kHostBuild: if (r.build) r.build(h, static_cast<objects::TypeIndex>(w.value), w.on != 0); break;
-        case kHostLockPad: if (r.lock_build_pad) r.lock_build_pad(h, w.on != 0); break;
-        case kHostBombard: if (r.orbital_bombardment) r.orbital_bombardment(w.owner, w.p); break;
-        case kHostBombingRun: if (r.bombing_run) r.bombing_run(w.owner, w.p); break;
-        case kHostBombingDisabled: if (r.set_bombing_run_disabled) r.set_bombing_run_disabled(w.owner, w.on != 0); break;
-        case kHostBombardDisabled: if (r.set_bombardment_disabled) r.set_bombardment_disabled(w.owner, w.on != 0); break;
-        case kHostRemoveBombard: if (r.remove_bombardment) r.remove_bombardment(w.owner, w.on != 0); break;
-        case kHostForceWeather: if (r.force_weather) r.force_weather(); break;
-        case kHostReleaseClash: if (r.release_hero_clash_lock) r.release_hero_clash_lock(h); break;
+        case kHostDivert: if (k.move_to) k.move_to(h, w.p); break;
+        case kHostBuild: if (k.build) k.build(h, static_cast<objects::TypeIndex>(w.value), w.on != 0); break;
+        case kHostLockPad: if (k.lock_build_pad) k.lock_build_pad(h, w.on != 0); break;
+        case kHostBombard: if (k.orbital_bombardment) k.orbital_bombardment(w.owner, w.p); break;
+        case kHostBombingRun: if (k.bombing_run) k.bombing_run(w.owner, w.p); break;
+        case kHostBombingDisabled: if (k.set_bombing_run_disabled) k.set_bombing_run_disabled(w.owner, w.on != 0); break;
+        case kHostBombardDisabled: if (k.set_bombardment_disabled) k.set_bombardment_disabled(w.owner, w.on != 0); break;
+        case kHostRemoveBombard: if (k.remove_bombardment) k.remove_bombardment(w.owner, w.on != 0); break;
+        case kHostForceWeather: if (k.force_weather) k.force_weather(); break;
+        case kHostReleaseClash: if (k.release_hero_clash_lock) k.release_hero_clash_lock(h); break;
         case kHostSwBegin: if (k.begin_targeting) k.begin_targeting(h); break;
         case kHostSwFire:
             if (k.fire_at_object) k.fire_at_object(h, w.target == objects::kNoObjectId ? objects::ObjectHandle{} : st.find(w.target));

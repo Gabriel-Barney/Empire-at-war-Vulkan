@@ -42,57 +42,57 @@ constexpr BattleScriptHookRow kTable[] = {
     {"ObjectBridge.prevent_ai_usage",                   N, H, N, kR},
     {"ObjectBridge.has_model",                          N, B, N, kR},
     {"ObjectBridge.spawn_facing",                       N, B, N, kR},
-    {"TacticalScriptHooks.weapon_readiness",            B, N, B},
-    {"TacticalScriptHooks.begin_targeting",             B, N, B},
-    {"TacticalScriptHooks.fire_at_object",              B, N, B},
-    {"TacticalScriptHooks.fire_lobbing_at",             B, N, B},
-    {"TacticalScriptHooks.special_weapons_allowed",     B, N, B},
-    {"TacticalScriptHooks.station_readiness",           B, N, B},  // #816 (lane: the captured readiness)
-    {"TacticalScriptHooks.station_fire",                B, N, B},  // #816 (lane: queued, answered from the captured can-fire test)
-    {"TacticalScriptHooks.tsw_state",                   B, N, B},
-    {"TacticalScriptHooks.tsw_fire",                    B, N, B},
-    {"TacticalScriptHooks.engines_online",              B, N, B},
-    {"TacticalScriptHooks.ground_height",               B, N, B},
-    {"TacticalScriptHooks.teleport",                    B, N, B},
-    {"TacticalScriptHooks.face_immediate",              B, N, B},
-    {"TacticalScriptHooks.movement_first_lock",         B, N, B},
-    {"TacticalScriptHooks.hyperspace_out_link",         B, N, B},
-    {"TacticalScriptHooks.resume_hyperspace_in",        H, N, N, kR},
-    {"TacticalScriptHooks.set_new_environment",         B, N, B},
-    {"TacticalScriptHooks.set_cinematic_environment",   B, N, B},
-    {"TacticalScriptHooks.retreat_increment_frames",    B, N, B},
-    {"RemainingScriptHooks.point_in_field",             B, N, B},
-    {"RemainingScriptHooks.nearest_field",              B, N, B},
-    {"RemainingScriptHooks.object_in_field",            B, N, B},
-    {"RemainingScriptHooks.opposite_sides_of_shield",   B, N, B},
-    {"RemainingScriptHooks.opposite_sides_of_shield4",  B, N, B},
-    {"RemainingScriptHooks.force_weather",              B, N, B},
-    {"RemainingScriptHooks.move_to",                    B, N, H},
-    {"RemainingScriptHooks.move_goal",                  B, N, B},
-    {"RemainingScriptHooks.in_hero_clash",              B, N, B},
-    {"RemainingScriptHooks.hero_clash_locked",          B, N, B},
-    {"RemainingScriptHooks.release_hero_clash_lock",    B, N, B},
-    {"RemainingScriptHooks.build",                      B, N, B},
-    {"RemainingScriptHooks.build_pad_contents",         B, N, B},
-    {"RemainingScriptHooks.lock_build_pad",             B, N, B},
-    {"RemainingScriptHooks.can_garrison_fire",          B, N, N, kR},
-    {"RemainingScriptHooks.projectile_types",           B, N, B},
-    {"RemainingScriptHooks.current_projectile",         B, N, B},
-    {"RemainingScriptHooks.should_switch_weapons",      B, N, B},
-    {"RemainingScriptHooks.energy",                     B, N, B},
-    {"RemainingScriptHooks.rate_of_damage",             B, N, B},
-    {"RemainingScriptHooks.time_till_dead",             B, N, B},
-    {"RemainingScriptHooks.final_blow_player",          B, N, B},
-    {"RemainingScriptHooks.battle_planet_corruption",   H, N, H},  // #816 (lane: captured)
-    {"RemainingScriptHooks.orbital_bombardment",        B, N, B},
-    {"RemainingScriptHooks.bombing_run",                B, N, B},
-    {"RemainingScriptHooks.bombing_run_available",      B, N, B},
-    {"RemainingScriptHooks.bombardment_available",      B, N, B},
-    {"RemainingScriptHooks.bombing_run_finished",       B, N, B},
-    {"RemainingScriptHooks.bombing_run_result",         B, N, B},
-    {"RemainingScriptHooks.set_bombing_run_disabled",   B, N, B},
-    {"RemainingScriptHooks.set_bombardment_disabled",   B, N, B},
-    {"RemainingScriptHooks.remove_bombardment",         B, N, B},
+    {"ScriptWeaponHooks.weapon_readiness",              B, N, B},
+    {"ScriptWeaponHooks.begin_targeting",               B, N, B},
+    {"ScriptWeaponHooks.fire_at_object",                B, N, B},
+    {"ScriptWeaponHooks.fire_lobbing_at",               B, N, B},
+    {"ScriptWeaponHooks.special_weapons_allowed",       B, N, B},
+    {"ScriptWeaponHooks.station_readiness",             B, N, B},  // #816 (lane: the captured readiness)
+    {"ScriptWeaponHooks.station_fire",                  B, N, B},  // #816 (lane: queued, answered from the captured can-fire test)
+    {"ScriptWeaponHooks.tsw_state",                     B, N, B},
+    {"ScriptWeaponHooks.tsw_fire",                      B, N, B},
+    {"ScriptMovementHooks.engines_online",              B, N, B},
+    {"ScriptMovementHooks.teleport",                    B, N, B},
+    {"ScriptMovementHooks.face_immediate",              B, N, B},
+    {"ScriptMovementHooks.movement_first_lock",         B, N, B},
+    {"ScriptMovementHooks.hyperspace_out_link",         B, N, B},
+    {"ScriptMovementHooks.resume_hyperspace_in",        H, N, N, kR},
+    {"ScriptMovementHooks.retreat_increment_frames",    B, N, B},
+    {"ScriptMovementHooks.move_to",                     B, N, H},
+    {"ScriptMovementHooks.move_goal",                   B, N, B},
+    {"ScriptCombatHooks.in_hero_clash",                 B, N, B},
+    {"ScriptCombatHooks.hero_clash_locked",             B, N, B},
+    {"ScriptCombatHooks.release_hero_clash_lock",       B, N, B},
+    {"ScriptCombatHooks.can_garrison_fire",             B, N, N, kR},
+    {"ScriptCombatHooks.projectile_types",              B, N, B},
+    {"ScriptCombatHooks.current_projectile",            B, N, B},
+    {"ScriptCombatHooks.should_switch_weapons",         B, N, B},
+    {"ScriptCombatHooks.energy",                        B, N, B},
+    {"ScriptCombatHooks.rate_of_damage",                B, N, B},
+    {"ScriptCombatHooks.time_till_dead",                B, N, B},
+    {"ScriptCombatHooks.final_blow_player",             B, N, B},
+    {"ScriptEnvironmentHooks.ground_height",            B, N, B},
+    {"ScriptEnvironmentHooks.set_new_environment",      B, N, B},
+    {"ScriptEnvironmentHooks.set_cinematic_environment",B, N, B},
+    {"ScriptEnvironmentHooks.point_in_field",           B, N, B},
+    {"ScriptEnvironmentHooks.nearest_field",            B, N, B},
+    {"ScriptEnvironmentHooks.object_in_field",          B, N, B},
+    {"ScriptEnvironmentHooks.opposite_sides_of_shield", B, N, B},
+    {"ScriptEnvironmentHooks.opposite_sides_of_shield4",B, N, B},
+    {"ScriptEnvironmentHooks.force_weather",            B, N, B},
+    {"ScriptBuildPadHooks.build",                       B, N, B},
+    {"ScriptBuildPadHooks.build_pad_contents",          B, N, B},
+    {"ScriptBuildPadHooks.lock_build_pad",              B, N, B},
+    {"ScriptStrikeHooks.orbital_bombardment",           B, N, B},
+    {"ScriptStrikeHooks.bombing_run",                   B, N, B},
+    {"ScriptStrikeHooks.bombing_run_available",         B, N, B},
+    {"ScriptStrikeHooks.bombardment_available",         B, N, B},
+    {"ScriptStrikeHooks.bombing_run_finished",          B, N, B},
+    {"ScriptStrikeHooks.bombing_run_result",            B, N, B},
+    {"ScriptStrikeHooks.set_bombing_run_disabled",      B, N, B},
+    {"ScriptStrikeHooks.set_bombardment_disabled",      B, N, B},
+    {"ScriptStrikeHooks.remove_bombardment",            B, N, B},
+    {"ScriptGalacticHooks.battle_planet_corruption",    H, N, H},  // #816 (lane: captured)
     {"FogScriptHooks.object",                           B, N, B},
     {"FogScriptHooks.object_hidden",                    B, N, B},
     {"FogScriptHooks.set_globals",                      H, N, N, "Disable_Rendering's fallback without a fog (the story host's switches); the AI VMs always have the battle's fog"},
@@ -119,8 +119,7 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
     const auto wire = [vm](std::string_view name) { return battle_script_hook_wire(vm, name); };
     const auto wired = [&wire](std::string_view name) { return wire(name) != HookWire::none; };
     lua::ObjectBridge& b = out.bridge;
-    lua::TacticalScriptHooks& k = out.tactical;
-    lua::RemainingScriptHooks& r = out.remaining;
+    lua::ScriptHooks& k = out.hooks;
 
     // ---- ObjectBridge ----
     if (wired("ObjectBridge.is_enemy"))
@@ -239,43 +238,43 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
             return bt ? bt->script_spawn_facing(pos) : Vec3{1.0f, 0.0f, 0.0f};
         };
 
-    // ---- TacticalScriptHooks: the battle's L1 systems (tactical_battle.hpp "L1 systems") ----
-    if (wired("TacticalScriptHooks.weapon_readiness"))
+    // ---- ScriptHooks (script_hooks.hpp, by domain): the battle's L1 systems (tactical_battle.hpp "L1 systems") ----
+    if (wired("ScriptWeaponHooks.weapon_readiness"))
         k.weapon_readiness = [src](objects::ObjectHandle w) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->sw_readiness(src->id_of(w)) : -1.0f;
         };
-    if (wired("TacticalScriptHooks.begin_targeting"))
+    if (wired("ScriptWeaponHooks.begin_targeting"))
         k.begin_targeting = [src](objects::ObjectHandle w) {
             TacticalBattle* bt = src->battle();
             return bt && bt->sw_begin_targeting(src->id_of(w));
         };
-    if (wired("TacticalScriptHooks.fire_at_object"))
+    if (wired("ScriptWeaponHooks.fire_at_object"))
         k.fire_at_object = [src](objects::ObjectHandle w, objects::ObjectHandle t) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return bt && tm && bt->sw_fire_at_object(*tm, src->id_of(w), src->id_of(t));
         };
-    if (wired("TacticalScriptHooks.fire_lobbing_at"))
+    if (wired("ScriptWeaponHooks.fire_lobbing_at"))
         k.fire_lobbing_at = [src](objects::ObjectHandle w, Vec3 p) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return bt && tm && bt->sw_fire_lobbing_at(*tm, src->id_of(w), p);
         };
-    if (wired("TacticalScriptHooks.special_weapons_allowed"))
+    if (wired("ScriptWeaponHooks.special_weapons_allowed"))
         k.special_weapons_allowed = [src](int32_t player) {
             TacticalBattle* bt = src->battle();
             return !bt || bt->special_weapons_allowed(player);
         };
     // S8: Fire_Special_Weapon on a space station (legacy docs/re/SCRIPT_GAPS.md §1.1 step 5) -> the battle's CombatSystem (the
     // can-fire test refuses targets hidden from the station's owner with force 1).
-    if (wired("TacticalScriptHooks.station_readiness"))
+    if (wired("ScriptWeaponHooks.station_readiness"))
         k.station_readiness = [src](objects::ObjectHandle h) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return (bt && tm) ? bt->combat().special_weapon_readiness(tm->primary().id(h)) : -1.0f;
         };
-    if (wired("TacticalScriptHooks.station_fire"))
+    if (wired("ScriptWeaponHooks.station_fire"))
         k.station_fire = [src](objects::ObjectHandle h, objects::ObjectHandle t, int32_t) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
@@ -283,103 +282,103 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
             const objects::ObjectStore& s = tm->primary();
             return bt->station_special_weapon_fire(s.id(h), s.id(t));
         };
-    if (wired("TacticalScriptHooks.tsw_state"))
+    if (wired("ScriptWeaponHooks.tsw_state"))
         k.tsw_state = [src](objects::ObjectHandle t) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->tsw_state(src->id_of(t)) : -1;
         };
-    if (wired("TacticalScriptHooks.tsw_fire"))
+    if (wired("ScriptWeaponHooks.tsw_fire"))
         k.tsw_fire = [src](objects::ObjectHandle t) {
             TacticalBattle* bt = src->battle();
             return bt && bt->tsw_fire(src->id_of(t));
         };
-    if (wired("TacticalScriptHooks.engines_online"))
+    if (wired("ScriptMovementHooks.engines_online"))
         k.engines_online = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->engines_online(src->id_of(u)) : -1;
         };
-    if (wired("TacticalScriptHooks.ground_height"))
+    if (wired("ScriptEnvironmentHooks.ground_height"))
         k.ground_height = [src](float x, float y) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->ground_height(x, y) : -3.0e38f;
         };
-    if (wired("TacticalScriptHooks.teleport"))
+    if (wired("ScriptMovementHooks.teleport"))
         k.teleport = [src](objects::ObjectHandle u, Vec3 p, Vec3 f) {
             TacticalBattle* bt = src->battle();
             if (TacticalMode* tm = src->mode(); bt && tm) bt->teleport(*tm, src->id_of(u), p, f);
         };
-    if (wired("TacticalScriptHooks.face_immediate"))  // storyb t11: movement facing, presentation
+    if (wired("ScriptMovementHooks.face_immediate"))  // storyb t11: movement facing, presentation
         k.face_immediate = [src](objects::ObjectHandle u, Vec3 f) {
             TacticalBattle* bt = src->battle();
             if (TacticalMode* tm = src->mode(); bt && tm) bt->face_immediate(*tm, src->id_of(u), f);
         };
-    if (wired("TacticalScriptHooks.movement_first_lock"))  // cu8l t02: Lock_Current_Orders' first lock
+    if (wired("ScriptMovementHooks.movement_first_lock"))  // cu8l t02: Lock_Current_Orders' first lock
         k.movement_first_lock = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             if (TacticalMode* tm = src->mode(); bt && tm) bt->script_first_lock(*tm, src->id_of(u));
         };
     // Hyperspace_Away / Start_Cinematic_Space_Retreat
-    if (wired("TacticalScriptHooks.hyperspace_out_link"))
+    if (wired("ScriptMovementHooks.hyperspace_out_link"))
         k.hyperspace_out_link = [src](objects::ObjectHandle u, int32_t delay, bool keep) {
             TacticalBattle* bt = src->battle();
             return bt && bt->hyperspace_out(src->id_of(u), delay, keep);
         };
-    if (wired("TacticalScriptHooks.resume_hyperspace_in")) k.resume_hyperspace_in = src->resume_hyperspace_in;  // story t12
-    if (wired("TacticalScriptHooks.set_new_environment"))  // cu8g t03
+    if (wired("ScriptMovementHooks.resume_hyperspace_in")) k.resume_hyperspace_in = src->resume_hyperspace_in;  // story t12
+    if (wired("ScriptEnvironmentHooks.set_new_environment"))  // cu8g t03
         k.set_new_environment = [src](int32_t index) {
             if (TacticalBattle* bt = src->battle()) bt->set_environment(index);
         };
-    if (wired("TacticalScriptHooks.set_cinematic_environment"))  // ui2 t08
+    if (wired("ScriptEnvironmentHooks.set_cinematic_environment"))  // ui2 t08
         k.set_cinematic_environment = [src](bool on) {
             if (TacticalBattle* bt = src->battle()) bt->set_cinematic_environment(on);
         };
-    if (wired("TacticalScriptHooks.retreat_increment_frames"))
+    if (wired("ScriptMovementHooks.retreat_increment_frames"))
         k.retreat_increment_frames = [src](int32_t player) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->retreat_increment_frames(player) : 0;
         };
 
-    // ---- RemainingScriptHooks (L1 bindings, script_remaining.hpp) ----
+    // ---- ScriptHooks: fields, weather, Divert, hero clashes, build pads, combat queries, land strikes ----
     // Space fields (Is_In_* / Is_Point_In_* / Find_Nearest_Space_Field): the battle's field index (kField* bits are the Lua
     // mask bits).
-    if (wired("RemainingScriptHooks.point_in_field"))
-        r.point_in_field = [src](Vec3 p, uint32_t mask) {
+    if (wired("ScriptEnvironmentHooks.point_in_field"))
+        k.point_in_field = [src](Vec3 p, uint32_t mask) {
             TacticalBattle* bt = src->battle();
             return bt && (bt->field_kinds_at(p.x, p.y) & mask) != 0;
         };
-    if (wired("RemainingScriptHooks.nearest_field"))
-        r.nearest_field = [src](Vec3 p, uint32_t mask) {
+    if (wired("ScriptEnvironmentHooks.nearest_field"))
+        k.nearest_field = [src](Vec3 p, uint32_t mask) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             if (!bt || !tm) return objects::ObjectHandle{};
             const objects::ObjectId id = bt->nearest_field(p.x, p.y, mask);
             return id == objects::kNoObjectId ? objects::ObjectHandle{} : tm->primary().find(id);
         };
-    if (wired("RemainingScriptHooks.object_in_field"))
-        r.object_in_field = [src](objects::ObjectHandle o, uint32_t kind) {
+    if (wired("ScriptEnvironmentHooks.object_in_field"))
+        k.object_in_field = [src](objects::ObjectHandle o, uint32_t kind) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->object_in_field(src->id_of(o), kind) : -1;
         };
-    if (wired("RemainingScriptHooks.opposite_sides_of_shield"))  // 2-argument form: no player filter
-        r.opposite_sides_of_shield = [src](Vec3 a, Vec3 c, int32_t) {
+    if (wired("ScriptEnvironmentHooks.opposite_sides_of_shield"))  // 2-argument form: no player filter
+        k.opposite_sides_of_shield = [src](Vec3 a, Vec3 c, int32_t) {
             TacticalBattle* bt = src->battle();
             return bt && bt->opposite_sides_of_shield(a, c, -1, true);
         };
-    if (wired("RemainingScriptHooks.opposite_sides_of_shield4"))
-        r.opposite_sides_of_shield4 = [src](Vec3 a, Vec3 c, int32_t player, bool friendly) {
+    if (wired("ScriptEnvironmentHooks.opposite_sides_of_shield4"))
+        k.opposite_sides_of_shield4 = [src](Vec3 a, Vec3 c, int32_t player, bool friendly) {
             TacticalBattle* bt = src->battle();
             return bt && bt->opposite_sides_of_shield(a, c, player, friendly);
         };
-    if (wired("RemainingScriptHooks.force_weather"))
-        r.force_weather = [src]() {
+    if (wired("ScriptEnvironmentHooks.force_weather"))
+        k.force_weather = [src]() {
             TacticalBattle* bt = src->battle();
             return bt && bt->force_weather(src->host->random().synced());
         };
     // Divert / Is_On_Diversion (L1_S4_REMAINING §2.3): a one-unit order_move of the unit's owner; the goal is the movement
     // system's current goal. The AI VMs: their host's AI move (HookWire::host).
-    switch (wire("RemainingScriptHooks.move_to")) {
+    switch (wire("ScriptMovementHooks.move_to")) {
         case HookWire::battle:
-            r.move_to = [src](objects::ObjectHandle u, Vec3 p) {
+            k.move_to = [src](objects::ObjectHandle u, Vec3 p) {
                 TacticalBattle* bt = src->battle();
                 TacticalMode* tm = src->mode();
                 if (!bt || !tm || !tm->primary().alive(u)) return false;
@@ -390,11 +389,11 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
                                          commands::RejectReason::None;
             };
             break;
-        case HookWire::host: r.move_to = src->move_to; break;
+        case HookWire::host: k.move_to = src->move_to; break;
         case HookWire::none: break;
     }
-    if (wired("RemainingScriptHooks.move_goal"))
-        r.move_goal = [src](objects::ObjectHandle u, Vec3& goal) {
+    if (wired("ScriptMovementHooks.move_goal"))
+        k.move_goal = [src](objects::ObjectHandle u, Vec3& goal) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             if (!bt || !tm || !tm->primary().alive(u)) return false;
@@ -405,133 +404,133 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
             goal = Vec3{v.goal.x, v.goal.y, 0.0f};
             return true;
         };
-    if (wired("RemainingScriptHooks.in_hero_clash"))  // s78n t06
-        r.in_hero_clash = [src](objects::ObjectHandle u) {
+    if (wired("ScriptCombatHooks.in_hero_clash"))  // s78n t06
+        k.in_hero_clash = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             if (!bt || !tm || !tm->primary().alive(u)) return false;
             const objects::ObjectId id = tm->primary().id(u);
             return bt->combat().has_unit(id) && (bt->combat().flags(id) & tactical::combat::kUnitHeroClash) != 0;
         };
-    if (wired("RemainingScriptHooks.hero_clash_locked"))  // s78n t06 review
-        r.hero_clash_locked = [src](objects::ObjectHandle u) {
+    if (wired("ScriptCombatHooks.hero_clash_locked"))  // s78n t06 review
+        k.hero_clash_locked = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return bt && tm && tm->primary().alive(u) && bt->hero_clash_locked(tm->primary().id(u));
         };
-    if (wired("RemainingScriptHooks.release_hero_clash_lock"))  // s78n t06 review: a TEAM Unlock
-        r.release_hero_clash_lock = [src](objects::ObjectHandle u) {
+    if (wired("ScriptCombatHooks.release_hero_clash_lock"))  // s78n t06 review: a TEAM Unlock
+        k.release_hero_clash_lock = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return bt && tm && tm->primary().alive(u) && bt->release_hero_clash_lock(tm->primary().id(u));
         };
     // Int-final: build pads (Build / Get_Build_Pad_Contents / Lock_Build_Pad_Contents -> the battle's pad host).
-    if (wired("RemainingScriptHooks.build"))
-        r.build = [src](objects::ObjectHandle pad, objects::TypeIndex t, bool check) {
+    if (wired("ScriptBuildPadHooks.build"))
+        k.build = [src](objects::ObjectHandle pad, objects::TypeIndex t, bool check) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return (bt && tm) ? bt->pad_build(*tm, src->id_of(pad), t, check) : -1;
         };
-    if (wired("RemainingScriptHooks.build_pad_contents"))
-        r.build_pad_contents = [src](objects::ObjectHandle pad) {
+    if (wired("ScriptBuildPadHooks.build_pad_contents"))
+        k.build_pad_contents = [src](objects::ObjectHandle pad) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             if (!bt || !tm) return objects::ObjectHandle{};
             const objects::ObjectId id = bt->pad_contents(src->id_of(pad));
             return id == objects::kNoObjectId ? objects::ObjectHandle{} : tm->primary().find(id);
         };
-    if (wired("RemainingScriptHooks.lock_build_pad"))
-        r.lock_build_pad = [src](objects::ObjectHandle pad, bool lock) {
+    if (wired("ScriptBuildPadHooks.lock_build_pad"))
+        k.lock_build_pad = [src](objects::ObjectHandle pad, bool lock) {
             if (TacticalBattle* bt = src->battle()) bt->pad_lock(src->id_of(pad), lock);
         };
-    if (wired("RemainingScriptHooks.can_garrison_fire"))
-        r.can_garrison_fire = [src](objects::ObjectHandle u) {
+    if (wired("ScriptCombatHooks.can_garrison_fire"))
+        k.can_garrison_fire = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return bt && tm && bt->can_garrison_fire(tm->primary().id(u));
         };
-    if (wired("RemainingScriptHooks.projectile_types"))
-        r.projectile_types = [src](objects::ObjectHandle u) {
+    if (wired("ScriptCombatHooks.projectile_types"))
+        k.projectile_types = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->projectile_types(src->id_of(u)) : std::vector<objects::TypeIndex>{};
         };
-    if (wired("RemainingScriptHooks.current_projectile"))
-        r.current_projectile = [src](objects::ObjectHandle u) {
+    if (wired("ScriptCombatHooks.current_projectile"))
+        k.current_projectile = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->current_projectile(src->id_of(u)) : objects::kNone;
         };
-    if (wired("RemainingScriptHooks.should_switch_weapons"))  // aitac t06
-        r.should_switch_weapons = [src](objects::ObjectHandle u, objects::ObjectHandle t) {
+    if (wired("ScriptCombatHooks.should_switch_weapons"))  // aitac t06
+        k.should_switch_weapons = [src](objects::ObjectHandle u, objects::ObjectHandle t) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->should_switch_weapons(src->id_of(u), t ? src->id_of(t) : objects::kNoObjectId) : int32_t{0};
         };
-    if (wired("RemainingScriptHooks.energy"))
-        r.energy = [src](objects::ObjectHandle u) {
+    if (wired("ScriptCombatHooks.energy"))
+        k.energy = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             if (!bt || !src->mode()) return -1.0f;
             const objects::ObjectId id = src->id_of(u);
             return bt->combat().has_unit(id) ? bt->combat().energy(id) : -1.0f;
         };
-    if (wired("RemainingScriptHooks.rate_of_damage"))
-        r.rate_of_damage = [src](objects::ObjectHandle u) {
+    if (wired("ScriptCombatHooks.rate_of_damage"))
+        k.rate_of_damage = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->rate_of_damage(src->id_of(u)) : -1.0;
         };
-    if (wired("RemainingScriptHooks.time_till_dead"))
-        r.time_till_dead = [src](objects::ObjectHandle u) {
+    if (wired("ScriptCombatHooks.time_till_dead"))
+        k.time_till_dead = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->time_till_dead(src->id_of(u)) : -1.0;
         };
-    if (wired("RemainingScriptHooks.final_blow_player"))
-        r.final_blow_player = [src](objects::ObjectHandle o) {
+    if (wired("ScriptCombatHooks.final_blow_player"))
+        k.final_blow_player = [src](objects::ObjectHandle o) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->final_blow_player(src->id_of(o)) : -1;
         };
     // ref5 t04 (Get_Bribe_Cost, §2.8): the battle planet of the parent galactic mode, corrupted or not.
-    if (wired("RemainingScriptHooks.battle_planet_corruption")) r.battle_planet_corruption = src->battle_planet_corruption;
+    if (wired("ScriptGalacticHooks.battle_planet_corruption")) k.battle_planet_corruption = src->battle_planet_corruption;
     // land strikes (Bombing_Run / Fire_Orbital_Bombardment, BombingBlockStatus, availability, PlayerWrapper switches)
-    if (wired("RemainingScriptHooks.orbital_bombardment"))
-        r.orbital_bombardment = [src](int32_t player, Vec3 p) {
+    if (wired("ScriptStrikeHooks.orbital_bombardment"))
+        k.orbital_bombardment = [src](int32_t player, Vec3 p) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return bt && tm && bt->start_bombardment(*tm, player, p, src->host->random().synced());
         };
-    if (wired("RemainingScriptHooks.bombing_run"))
-        r.bombing_run = [src](int32_t player, Vec3 p) {
+    if (wired("ScriptStrikeHooks.bombing_run"))
+        k.bombing_run = [src](int32_t player, Vec3 p) {
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return bt && tm && bt->start_bombing_run(*tm, player, p);
         };
-    if (wired("RemainingScriptHooks.bombing_run_available"))
-        r.bombing_run_available = [src](int32_t p) {
+    if (wired("ScriptStrikeHooks.bombing_run_available"))
+        k.bombing_run_available = [src](int32_t p) {
             TacticalBattle* bt = src->battle();
             return bt && bt->bombing_run_available(p);
         };
-    if (wired("RemainingScriptHooks.bombardment_available"))
-        r.bombardment_available = [src](int32_t p) {
+    if (wired("ScriptStrikeHooks.bombardment_available"))
+        k.bombardment_available = [src](int32_t p) {
             TacticalBattle* bt = src->battle();
             return bt && bt->bombardment_available(p);
         };
-    if (wired("RemainingScriptHooks.bombing_run_finished"))
-        r.bombing_run_finished = [src](int32_t p) {
+    if (wired("ScriptStrikeHooks.bombing_run_finished"))
+        k.bombing_run_finished = [src](int32_t p) {
             TacticalBattle* bt = src->battle();
             return !bt || bt->bombing_run_finished(p);
         };
-    if (wired("RemainingScriptHooks.bombing_run_result"))
-        r.bombing_run_result = [src](int32_t p) {
+    if (wired("ScriptStrikeHooks.bombing_run_result"))
+        k.bombing_run_result = [src](int32_t p) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->bombing_run_result(p) : 1.0f;
         };
-    if (wired("RemainingScriptHooks.set_bombing_run_disabled"))
-        r.set_bombing_run_disabled = [src](int32_t p, bool on) {
+    if (wired("ScriptStrikeHooks.set_bombing_run_disabled"))
+        k.set_bombing_run_disabled = [src](int32_t p, bool on) {
             if (TacticalBattle* bt = src->battle()) bt->set_bombing_run_disabled(p, on);
         };
-    if (wired("RemainingScriptHooks.set_bombardment_disabled"))
-        r.set_bombardment_disabled = [src](int32_t p, bool on) {
+    if (wired("ScriptStrikeHooks.set_bombardment_disabled"))
+        k.set_bombardment_disabled = [src](int32_t p, bool on) {
             if (TacticalBattle* bt = src->battle()) bt->set_bombardment_disabled(p, on);
         };
-    if (wired("RemainingScriptHooks.remove_bombardment"))
-        r.remove_bombardment = [src](int32_t p, bool on) {
+    if (wired("ScriptStrikeHooks.remove_bombardment"))
+        k.remove_bombardment = [src](int32_t p, bool on) {
             if (TacticalBattle* bt = src->battle()) bt->remove_bombardment(p, on);
         };
 

@@ -1,12 +1,12 @@
 #pragma once
 // #815 (ARCH3): one wiring of the battle script hooks. Every Lua VM that runs inside a tactical battle - the tactical story
 // VMs and the game-object script VMs (one bridge, CampaignBattles::story_bridge_begin) and the tactical AI VMs (BattleAi) -
-// gets its battle hooks of lua::ObjectBridge, lua::TacticalScriptHooks, lua::RemainingScriptHooks and lua::FogScriptHooks
+// gets its battle hooks of lua::ObjectBridge, lua::ScriptHooks (its domain structs) and lua::FogScriptHooks
 // from wire_battle_script_hooks. Which VM gets which hook is battle_script_hook_table() (battle_script_hooks.cpp); the
 // wiring reads it, and alamo_sim_battle_story_tests checks the wired sets against it.
 //
 // Not here: the lifecycle hooks of make_object_bridge (battle_object_bridge.hpp, already one function), the pointers a host
-// sets (pipeline, anim, tactical, remaining, fog, transports), and the AI lane's layers on top of the live hooks
+// sets (pipeline, anim, script_hooks, fog, transports), and the AI lane's layers on top of the live hooks
 // (BattleAi: the captured-view reads, wrap_lane_hooks' queued writes).
 #include <cstdint>
 #include <functional>
@@ -33,7 +33,7 @@ enum class BattleVm : uint8_t { Story, ObjectScripts, Ai };
 enum class HookWire : uint8_t { none, battle, host };
 
 struct BattleScriptHookRow {
-    std::string_view name;  // "Struct.hook": ObjectBridge, TacticalScriptHooks, RemainingScriptHooks, FogScriptHooks
+    std::string_view name;  // "Struct.hook": ObjectBridge, a domain struct of lua::ScriptHooks, FogScriptHooks
     HookWire story;
     HookWire object_scripts;  // added to the story hooks when the host runs object scripts
     HookWire ai;
@@ -63,8 +63,7 @@ struct BattleScriptHookSource {
 
 struct BattleScriptHookSlots {
     lua::ObjectBridge& bridge;
-    lua::TacticalScriptHooks& tactical;
-    lua::RemainingScriptHooks& remaining;
+    lua::ScriptHooks& hooks;  // #825: every domain struct's hooks
     lua::FogScriptHooks* fog = nullptr;  // wired with the fog library only (ALAMO_LUA_HAVE_FOG)
 };
 

@@ -55,7 +55,7 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/parallel.hpp"
-#include "alamo/lua/script_remaining.hpp"  // L1 final: RemainingScriptHooks, RemainingObjectState
+#include "alamo/lua/script_remaining.hpp"  // L1 final: RemainingObjectState (and script_hooks.hpp: ScriptHooks)
 #include "alamo/objects/object_store.hpp"
 #if ALAMO_LUA_HAVE_COMMANDS
 #include "alamo/commands/port_subtypes.hpp"
@@ -78,7 +78,6 @@ struct Mat34;
 namespace alamo::lua {
 
 class LuaVm;
-struct TacticalScriptHooks;  // script_gaps.hpp (L1/S4 wave 2b)
 
 #if ALAMO_LUA_HAVE_COMMANDS  // the subtypes live in the commands table (port_subtypes.hpp)
 // PortExtension subtype base for Lua object orders: subtype = kLuaOrderSubtype + LuaOrder.
@@ -390,15 +389,12 @@ public:
     // with an AnimWorld (`anim`) answers through it.
     std::function<bool(objects::ObjectHandle, std::string_view bone, Vec3& out)> bone_position;
 
-    // ---- L1/S4 wave 2b (script_gaps.hpp): special weapons, TSW, engines, cinematic transport / retreat ----
-    // Null: those bindings answer as a mode without the systems. hash() folds in the cinematic transports'
-    // machines when the hooks have some (nothing is added while the list is empty: existing CRCs unchanged).
-    TacticalScriptHooks* tactical = nullptr;
-
-    // ---- L1 final (script_remaining.hpp): space fields, diversion, builds, combat / galactic queries ----
-    // Null: those bindings answer "not available" or use their documented data fallback. Their per-object state
-    // (remaining_state) is hashed after everything else, only when non-empty (existing CRCs unchanged).
-    RemainingScriptHooks* remaining = nullptr;
+    // ---- #825: the mode's host hooks, by domain (script_hooks.hpp: special weapons, movement, combat, environment, build
+    // pads, land strikes, galactic; the cinematic transports and the fog) ----
+    // Null: those bindings answer as a mode without the systems, or use their documented data fallback. hash() folds in
+    // the cinematic transports' machines when the hooks have some (nothing is added while the list is empty), and the
+    // per-object remaining_state after everything else, only when non-empty (existing CRCs unchanged).
+    ScriptHooks* script_hooks = nullptr;
     RemainingObjectState& remaining_state(objects::ObjectId id) {
         ObjectScriptEntry& e = objects_[id];
         e.has_remaining = true;

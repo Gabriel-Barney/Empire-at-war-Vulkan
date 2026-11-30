@@ -40,7 +40,7 @@ using detail::cls_target;
 
 FogScriptHooks* fog_hooks(Call& c) {
     ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr;
-    TacticalScriptHooks* t = b ? b->tactical : nullptr;
+    ScriptHooks* t = b ? b->script_hooks : nullptr;
     return t ? t->fog : nullptr;
 }
 

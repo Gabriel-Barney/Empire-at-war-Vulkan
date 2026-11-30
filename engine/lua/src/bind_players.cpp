@@ -740,30 +740,30 @@ int bool_switch(Call& c, const char* name, bool missing_style, bool LuaPlayerSta
     if (ok) *ok = true;
     return 0;
 }
-// L1 final: the land strike managers of the mode (RemainingScriptHooks, script_remaining.hpp) get the switch too.
-RemainingScriptHooks* strike_hooks(Call& c) {
+// L1 final: the land strike managers of the mode (ScriptHooks, script_remaining.hpp) get the switch too.
+ScriptHooks* strike_hooks(Call& c) {
     ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr;
-    return b ? b->remaining : nullptr;
+    return b ? b->script_hooks : nullptr;
 }
 int m_disable_bombing_run(Call& c) {
     bool ok = false;
     const int r = bool_switch(c, "Disable_Bombing_Run", false, &LuaPlayerState::bombing_run_disabled, &ok);
     if (ok)
-        if (RemainingScriptHooks* hk = strike_hooks(c); hk && hk->set_bombing_run_disabled) hk->set_bombing_run_disabled(c.self->id, to_bool(c, 1));
+        if (ScriptHooks* hk = strike_hooks(c); hk && hk->set_bombing_run_disabled) hk->set_bombing_run_disabled(c.self->id, to_bool(c, 1));
     return r;
 }
 int m_disable_orbital_bombardment(Call& c) {
     bool ok = false;
     const int r = bool_switch(c, "Disable_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_disabled, &ok);
     if (ok)
-        if (RemainingScriptHooks* hk = strike_hooks(c); hk && hk->set_bombardment_disabled) hk->set_bombardment_disabled(c.self->id, to_bool(c, 1));
+        if (ScriptHooks* hk = strike_hooks(c); hk && hk->set_bombardment_disabled) hk->set_bombardment_disabled(c.self->id, to_bool(c, 1));
     return r;
 }
 int m_remove_orbital_bombardment(Call& c) {
     bool ok = false;
     const int r = bool_switch(c, "Remove_Orbital_Bombardment", false, &LuaPlayerState::orbital_bombardment_removed, &ok);
     if (ok)
-        if (RemainingScriptHooks* hk = strike_hooks(c); hk && hk->remove_bombardment) hk->remove_bombardment(c.self->id, to_bool(c, 1));
+        if (ScriptHooks* hk = strike_hooks(c); hk && hk->remove_bombardment) hk->remove_bombardment(c.self->id, to_bool(c, 1));
     return r;
 }
 // P4 lua: the switches are the sim's player flags (P +0x448 / +0x449: black-market tutorial prices, tutorial sabotage

@@ -883,8 +883,7 @@ void test_battle_script_hook_table() {
 #endif
     for (const BattleVm vm : {BattleVm::Story, BattleVm::ObjectScripts, BattleVm::Ai}) {
         lua::ObjectBridge b;
-        lua::TacticalScriptHooks k;
-        lua::RemainingScriptHooks r;
+        lua::ScriptHooks k;
         BattleScriptHookSource src;
         src.battle = [] { return static_cast<TacticalBattle*>(nullptr); };
         src.mode = [] { return static_cast<TacticalMode*>(nullptr); };
@@ -894,7 +893,7 @@ void test_battle_script_hook_table() {
         src.battle_planet_corruption = [] { return -1; };
         src.prevent_ai_usage = [](objects::ObjectHandle, bool) { return lua::PreventAiResult::NoAiPlayer; };
         src.fog_set_globals = [](bool, bool) {};
-        BattleScriptHookSlots slots{b, k, r};
+        BattleScriptHookSlots slots{b, k};
 #ifdef ALAMO_LUA_HAVE_FOG
         lua::FogScriptHooks f;
         slots.fog = &f;
@@ -902,8 +901,7 @@ void test_battle_script_hook_table() {
         wire_battle_script_hooks(vm, std::move(src), slots);
         lua::BridgeHookSets sets;
         sets.objects = {&b};
-        sets.remaining = {&r};
-        sets.tactical = {&k};
+        sets.hooks = {&k};
         size_t wired = 0;
         for (const BattleScriptHookRow& row : table) {
             const bool want = battle_script_hook_wire(vm, row.name) != HookWire::none;
@@ -937,14 +935,14 @@ void test_battle_script_hook_table() {
     }
     // #816 (#808's classification): the parity gaps wired for the AI VMs (ship_name already was, outside the table) ...
     const std::string_view wired_for_ai[] = {"ObjectBridge.ship_name", "ObjectBridge.container_of", "ObjectBridge.contents_of",
-                                             "TacticalScriptHooks.station_readiness", "TacticalScriptHooks.station_fire",
-                                             "RemainingScriptHooks.battle_planet_corruption"};
+                                             "ScriptWeaponHooks.station_readiness", "ScriptWeaponHooks.station_fire",
+                                             "ScriptGalacticHooks.battle_planet_corruption"};
     for (const std::string_view h : wired_for_ai) CHECK(battle_script_hook_wire(BattleVm::Ai, h) != HookWire::none);
-    CHECK(battle_script_hook_wire(BattleVm::Ai, "RemainingScriptHooks.battle_planet_corruption") == HookWire::host);
+    CHECK(battle_script_hook_wire(BattleVm::Ai, "ScriptGalacticHooks.battle_planet_corruption") == HookWire::host);
     // ... and the rest left unwired with #808's reason
-    const std::string_view no_ai_caller[] = {"ObjectBridge.invulnerable_changed", "RemainingScriptHooks.can_garrison_fire",
+    const std::string_view no_ai_caller[] = {"ObjectBridge.invulnerable_changed", "ScriptCombatHooks.can_garrison_fire",
                                              "ObjectBridge.anim_frame", "ObjectBridge.has_model", "ObjectBridge.prevent_ai_usage",
-                                             "ObjectBridge.spawn_facing", "TacticalScriptHooks.resume_hyperspace_in"};
+                                             "ObjectBridge.spawn_facing", "ScriptMovementHooks.resume_hyperspace_in"};
     for (const std::string_view h : no_ai_caller) {
         CHECK(battle_script_hook_wire(BattleVm::Ai, h) == HookWire::none);
         CHECK(battle_script_hook_wire(BattleVm::ObjectScripts, h) != HookWire::none);
@@ -961,8 +959,8 @@ void test_battle_script_hook_table() {
         CHECK(gap == !row.ai_unwired_reason.empty());
     }
     CHECK(story_not_ai == 8);  // the seven above and the fog globals (Disable_Rendering without a fog)
-    CHECK(battle_script_hook_wire(BattleVm::Ai, "RemainingScriptHooks.move_to") == HookWire::host);
-    CHECK(battle_script_hook_wire(BattleVm::Story, "RemainingScriptHooks.move_to") == HookWire::battle);
+    CHECK(battle_script_hook_wire(BattleVm::Ai, "ScriptMovementHooks.move_to") == HookWire::host);
+    CHECK(battle_script_hook_wire(BattleVm::Story, "ScriptMovementHooks.move_to") == HookWire::battle);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ObjectBridge.no_such_hook") == HookWire::none);
 }
 

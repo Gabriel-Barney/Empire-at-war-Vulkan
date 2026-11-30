@@ -40,8 +40,8 @@ struct BindingInfo {
     uint32_t calls;    // call sites in the RE corpora (vanilla FoC + TR 3.3), for prioritising
     BindingEffect effect = BindingEffect::Full;
     const char* consumer = "";  // see BindingEffect
-    // the bridge hooks the binding reads, "Struct.hook" space separated (Struct = ObjectBridge,
-    // RemainingScriptHooks or TacticalScriptHooks), found from the code by gen_bindings.py; "" = none.
+    // the bridge hooks the binding reads, "Struct.hook" space separated (Struct = ObjectBridge or a domain struct of
+    // ScriptHooks, script_hooks.hpp), found from the code by gen_bindings.py; "" = none.
     const char* hooks = "";
 };
 // A binding whose call may not get retail's effect in alamo_game: Recorded with no consumer, NoopGap or Partial (the load
@@ -51,13 +51,12 @@ bool binding_effect_gap(const BindingInfo& b);
 // The generated table: globals sorted by name, then methods sorted by (class, name).
 std::span<const BindingInfo> binding_table();
 
-// every hook of the three hook structs between the bindings and the sim (generated: src/bridge_hooks.inc), with
-// an is-set test; `hooks` points at a struct of type `bridge`.
+// every hook between the bindings and the sim - ObjectBridge's and the domain structs' of ScriptHooks (generated:
+// src/bridge_hooks.inc), with an is-set test; `hooks` points at an ObjectBridge for "ObjectBridge", else at a ScriptHooks.
 class ObjectBridge;
-struct RemainingScriptHooks;
-struct TacticalScriptHooks;
+struct ScriptHooks;
 struct BridgeHookInfo {
-    const char* bridge;  // "ObjectBridge" / "RemainingScriptHooks" / "TacticalScriptHooks"
+    const char* bridge;  // "ObjectBridge" or a domain struct ("ScriptWeaponHooks", "ScriptCombatHooks", ...)
     const char* name;    // the member
     bool (*is_set)(const void* hooks);
 };
@@ -65,8 +64,7 @@ std::span<const BridgeHookInfo> bridge_hook_table();
 // The hook sets one or more hosts built (the story, AI and object-script VMs' bridges).
 struct BridgeHookSets {
     std::vector<const ObjectBridge*> objects;
-    std::vector<const RemainingScriptHooks*> remaining;
-    std::vector<const TacticalScriptHooks*> tactical;
+    std::vector<const ScriptHooks*> hooks;  // #825: every domain struct's hooks
 };
 // True when some set of the hook's struct has it ("ObjectBridge.ship_name"); false for an unknown hook.
 bool bridge_hook_wired(const BridgeHookSets& sets, std::string_view qualified);

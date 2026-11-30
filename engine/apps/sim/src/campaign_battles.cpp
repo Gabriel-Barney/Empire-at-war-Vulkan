@@ -143,8 +143,7 @@ lua::BridgeHookSets CampaignBattles::script_hook_sets() const {
     for (const lua::ObjectBridge* b : script_bridges()) out.objects.push_back(b);
 #ifdef ALAMO_SIM_HAVE_STORY
     if (battle_) {
-        out.remaining.push_back(&story_remaining_);
-        out.tactical.push_back(&story_hooks_);
+        out.hooks.push_back(&story_hooks_);
     }
 #endif
     return out;
@@ -1608,9 +1607,8 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
     // #815: the battle hooks of the story VMs (and, with object scripts, of the game-object VMs) from the one wiring
     // (battle_script_hooks.hpp); the battle and its mode are looked up when a script calls (the bridge is built before the
     // mode is the host's current one, and outlives the battle).
-    story_hooks_ = lua::TacticalScriptHooks{};
+    story_hooks_ = lua::ScriptHooks{};
     story_transports_ = lua::CinematicTransports{};
-    story_remaining_ = lua::RemainingScriptHooks{};
     {
         BattleScriptHookSource src;
         src.battle = [this] { return battle_.get(); };
@@ -1646,7 +1644,7 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
             if (battle_) battle_->set_fog_active(fow_active, render_option);  // battle host (fog agent ask): the battle's carried flags
         };
 #endif
-        BattleScriptHookSlots slots{b, story_hooks_, story_remaining_};
+        BattleScriptHookSlots slots{b, story_hooks_};
 #ifdef ALAMO_LUA_HAVE_FOG
         slots.fog = &story_fog_;
 #endif
@@ -1665,7 +1663,7 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
         if (team && st.id(team) != id) story_bridge_->order_replaced(st.id(team));
     });
     story_hooks_.transports = &story_transports_;
-    b.tactical = &story_hooks_;
+    b.script_hooks = &story_hooks_;
     // The bridge's per-tick unit control: mcx6 (MCX6_T05_CINEMATIC_BINDINGS §2) Do_End_Cinematic_Cleanup's suspension in every
     // session with this bridge (no locomotor run, no weapon fire); STY1 t01's Prevent_All_Fire / Suspend_Locomotor /
     // Set_Cannot_Be_Killed / Override_Max_Speed / Set_In_Limbo / capture switch only with object scripts.
@@ -1688,7 +1686,6 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
             return c;
         });
     }
-    b.remaining = &story_remaining_;
     story_motion_.clear();
     story_base_ids_.clear();
     if (GalacticMode* g = host.galactic_mode(); g && g->sim()) {
