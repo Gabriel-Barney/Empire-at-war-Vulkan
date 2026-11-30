@@ -124,6 +124,9 @@ public:
 
     void set_space_idle_movement_speed(float v) { threshold_ = 1.1f * v; }
     float moving_threshold() const { return threshold_; }
+    // The moving test of a locomotor service: at least 1.1 x SpaceIdleMovementSpeed and not stopped. [port] Retail's
+    // SpaceIdleMovementSpeed is 0.0, so without the `> 0` a ship at rest counted as moving and the idle loop never played.
+    bool moving(float speed) const { return speed > 0.0f && speed >= threshold_; }
 
     void mode_enter(combat::ObjectId id, uint32_t frame) {
         Obj& o = get(id);
@@ -133,9 +136,9 @@ public:
     void locomotor_service(combat::ObjectId id, float speed, bool in_hyperspace, uint32_t frame) {
         if (in_hyperspace) return;
         Obj& o = get(id);
-        const bool moving = speed >= threshold_;
-        set(o, EngineLoop::Moving, moving, frame);  // moving call first
-        set(o, EngineLoop::Idle, !moving, frame);
+        const bool m = moving(speed);
+        set(o, EngineLoop::Moving, m, frame);  // moving call first
+        set(o, EngineLoop::Idle, !m, frame);
     }
     void walk_service(combat::ObjectId id, bool moving, uint32_t frame) {
         Obj& o = get(id);
