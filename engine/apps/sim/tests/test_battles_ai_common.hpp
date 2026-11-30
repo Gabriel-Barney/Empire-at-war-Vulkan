@@ -23,6 +23,8 @@ void test_view_population_capacity();  // #96 t06
 void test_battle_ai_find_team();
 void test_battle_ai_lifecycle();
 void test_battle_map_hints();
+void test_ai_garrison_hooks();  // #816
+void test_ai_station_hooks();   // #816
 void test_battle_attack_team();
 void test_land_team_targeting();
 void test_team_speed_and_owner();

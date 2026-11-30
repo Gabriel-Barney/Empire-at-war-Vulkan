@@ -480,6 +480,22 @@ private:
         std::vector<Vec3> drop_facing;
         std::vector<std::pair<objects::ObjectId, std::string>> map_hints;
         std::map<objects::ObjectId, std::string> ship_names;  // SimHost::ship_names (copied again when it grew)
+        // #816: the AI VMs' garrison hooks - per holder (ascending) its occupants in entry order, and (occupant, holder)
+        // by occupant; the space stations' special-weapon hard points (ascending id; can_fire: the combat units each can
+        // fire at, ascending); Get_Bribe_Cost's battle planet (battle_planet_corruption_live).
+        struct Garrison {
+            objects::ObjectId holder = objects::kNoObjectId;
+            std::vector<objects::ObjectId> occupants;
+        };
+        std::vector<Garrison> garrisons;
+        std::vector<std::pair<objects::ObjectId, objects::ObjectId>> garrisoned;
+        struct Station {
+            objects::ObjectId id = objects::kNoObjectId;
+            float readiness = -1.0f;
+            std::vector<objects::ObjectId> can_fire;
+        };
+        std::vector<Station> stations;
+        int32_t planet_corruption = -1;
     };
     LaneView view_;
     // lane code reads only view_. lane_thinking() holds on the thread running think() (and, lane on, the start scripts)
@@ -487,6 +503,10 @@ private:
     // (ai_lane_live_reads; alamo_headless fails a lane run that had one) and asserts in debug builds.
     void lane_live_read(const char* what) const;
     void capture_lane_rest();  // the ref5 t06 part of capture_lane_view
+    void capture_script_reads();  // #816: garrisons, stations, the bribe planet
+    const LaneView::Station* view_station(objects::ObjectId id) const;
+    objects::ObjectId view_garrison_holder(objects::ObjectId member) const;
+    int32_t battle_planet_corruption_live() const;
     bool view_line_clear(int32_t object_id, const ai::tactical::Vec3f& a, const ai::tactical::Vec3f& b) const;
     bool view_point_fogged(int32_t player, float x, float y) const;
     const LaneView::Reserve* view_reserve(int32_t player, int32_t key) const;

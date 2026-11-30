@@ -2618,3 +2618,208 @@ HeroClashRun run_hero_clash_battle(const Data& d, uint32_t workers, bool save_lo
 }
 #endif
 }  // namespace bo3split
+
+namespace bo3split {
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+namespace {
+TacticalAiSetup hook_test_setup(const Data& d, ai::AiDefinitions& defs, ai::EquationSet& eqs) {
+    TacticalAiSetup ts;
+    ts.defs = &defs;
+    ts.equations = &eqs;
+    ts.files = d.files.get();
+    ts.ai_type = [](int32_t, const galactic::GalacticSim&) { return std::string(); };
+    return ts;
+}
+std::vector<objects::ObjectId> ids_of(const objects::ObjectStore& st, const std::vector<objects::ObjectHandle>& hs) {
+    std::vector<objects::ObjectId> out;
+    for (const objects::ObjectHandle h : hs) out.push_back(st.exists(h) ? st.id(h) : objects::kNoObjectId);
+    return out;
+}
+}  // namespace
+
+// #816 (#808 rows 1, 2, 5): the AI VMs' container_of / contents_of answer the battle's garrisons (a garrisoned squad
+// member's container is the walker, the walker's contents its occupants in entry order), battle_planet_corruption the
+// campaign battle's planet, ship_name the host's names - live with the lane off, from the capture on the AI lane (no live
+// battle read). Before #816 the AI VMs had none of the first three (the store's container links, no bribe planet).
+void test_ai_garrison_hooks() {
+    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+                       false, false, false, true);
+    SquadGarrisonScene a(*d, true);
+    CHECK(a.s.gs != nullptr);
+    if (!a.s.gs || !a.start()) {
+        CHECK(false);
+        return;
+    }
+    for (int i = 0; i < 300; ++i) CHECK(a.tick());  // the squad lays out
+    CHECK(a.b->order_garrison(*a.tm, 0, a.members, a.walker, a.s.host->random().synced()) == commands::RejectReason::None);
+    for (int i = 0; i < 3000 && a.inside() < a.members.size(); ++i) CHECK(a.tick());
+    CHECK(a.inside() == a.members.size());
+    if (a.inside() != a.members.size()) return;
+    ai::AiDefinitions defs;
+    ai::EquationSet eqs;
+    const TacticalAiSetup ts = hook_test_setup(*d, defs, eqs);
+    const std::vector<objects::ObjectId> occupants = a.b->garrisoned_units(a.walker);
+    CHECK(occupants.size() == a.members.size());
+    const PlanetIndex planet = a.b->request().info.planet;
+    CHECK(planet != kInvalidPlanet);
+    const int32_t corrupted = a.s.gs->corrupted(planet) ? 1 : 0;
+    {  // lane off: the battle's answers
+        BattleAi ai(*a.b, *a.tm, *a.s.host, ts);
+        lua::ObjectBridge& br = ai.world().object_bridge();
+        const objects::ObjectStore& st = a.tm->primary();
+        CHECK(br.container_of && br.contents_of && br.ship_name && br.remaining && br.remaining->battle_planet_corruption);
+        if (!br.container_of || !br.contents_of || !br.remaining || !br.remaining->battle_planet_corruption) return;
+        for (const objects::ObjectId m : a.members) CHECK(br.container_of(st.find(m)) == st.find(a.walker));
+        CHECK(ids_of(st, br.contents_of(st.find(a.walker))) == occupants);
+        const objects::ObjectHandle wh = st.find(a.walker);
+        CHECK(br.container_of(wh) == st.container(wh));  // not garrisoned: the store's link
+        CHECK(br.remaining->battle_planet_corruption() == corrupted);
+        if (br.ship_name) CHECK(br.ship_name(wh) == a.s.host->ship_name_of(st, wh));
+    }
+    {  // lane on: the same answers from the capture, without a live battle read
+        TacticalAiSetup tl = ts;
+        tl.ai_lane = true;
+        BattleAi al(*a.b, *a.tm, *a.s.host, tl);
+        lua::ObjectBridge& br = al.world().object_bridge();
+        const uint64_t reads_before = ai_lane_live_reads();
+        bool ran = false;
+        al.run_as_lane([&] {
+            const objects::ObjectStore& vs = al.world().view_store();
+            for (const objects::ObjectId m : a.members) CHECK(br.container_of(vs.find(m)) == vs.find(a.walker));
+            CHECK(ids_of(vs, br.contents_of(vs.find(a.walker))) == occupants);
+            CHECK(br.remaining->battle_planet_corruption() == corrupted);
+            ran = true;
+        });
+        CHECK(ran);
+        CHECK(ai_lane_live_reads() == reads_before);
+    }
+    std::printf("  garrison hooks: %zu occupants of walker %d, battle planet %u corrupted %d\n", occupants.size(),
+                static_cast<int>(a.walker), static_cast<unsigned>(planet), corrupted);
+}
+
+// #816 (#808 rows 3, 4): Fire_Special_Weapon on a space station from an AI VM. The star base carries a special-weapon hard
+// point (HP_S10_Special); station_readiness answers the combat readiness (before #816 the AI VMs got -1: "no special weapon
+// hard point") and station_fire orders the station onto a target it can fire at. On the AI lane both answer from the
+// capture (the fire queued for the apply).
+namespace {
+std::string special_hardpoints(std::string t) {
+    const std::string end = "</HardPoints>";
+    if (const size_t p = t.rfind(end); p != std::string::npos)
+        t.insert(p, " <HardPoint Name=\"HP_S10_Special\"><Type>HARD_POINT_WEAPON_SPECIAL</Type><Health>150</Health>"
+                    "<Is_Targetable>Yes</Is_Targetable><Fire_Projectile_Type>S10_Laser_Proj</Fire_Projectile_Type>"
+                    "<Fire_Min_Recharge_Seconds>30.0</Fire_Min_Recharge_Seconds><Fire_Max_Recharge_Seconds>30.0</Fire_Max_Recharge_Seconds>"
+                    "<Fire_Range_Distance>100000</Fire_Range_Distance><Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height>"
+                    "</HardPoint>\n");
+    return t;
+}
+std::string special_station_types(std::string t) {
+    const std::string at = "<StarBase Name=\"S10_Star_Base_1\">";
+    const size_t sp = t.find(at);
+    const std::string hp = "<HardPoints>HP_S10_Laser_A</HardPoints>";
+    if (sp != std::string::npos)
+        if (const size_t p = t.find(hp, sp); p != std::string::npos) t.replace(p, hp.size(), "<HardPoints>HP_S10_Laser_A, HP_S10_Special</HardPoints>");
+    return t;
+}
+}  // namespace
+
+void test_ai_station_hooks() {
+    const char* prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_ai_tests_816_station";
+    g_hardpoints_patch = special_hardpoints;
+    g_types_patch = special_station_types;
+    auto d = make_data(false, false, false, false, true);  // the star bases carry DUMMY_STAR_BASE here
+    g_types_patch = nullptr;
+    g_hardpoints_patch = nullptr;
+    g_temp_prefix = prefix;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 2026;
+    cfg.players = 4;
+    SimHost host(d->types, js, cfg);
+    galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
+    CHECK(gs != nullptr);
+    if (!gs) return;
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 3000;
+    CampaignBattles battles(host, d->crules, *d->catalog,
+                            [](const std::string& name, terrain::MapData& m) {
+                                if (name != "S10_Space_B") return false;
+                                m = space_map();
+                                return true;
+                            },
+                            opt);
+    CHECK(battles.attach(nullptr));
+    const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
+    if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
+    ai::AiDefinitions defs;
+    ai::EquationSet eqs;
+    const TacticalAiSetup ts = hook_test_setup(*d, defs, eqs);
+    const objects::TypeIndex base_t = d->types.resolve_name("S10_Star_Base_1");
+    bool checked = false, saw_special = false;
+    for (uint64_t t = 0; t < 4000 && !checked; ++t) {
+        host.tick_once();
+        TacticalBattle* b = battles.battle();
+        TacticalMode* tm = host.tactical();
+        if (!b || !tm || b->frame() < 3) continue;
+        const objects::ObjectStore& st = tm->primary();
+        const tc::CombatSystem& cs = b->combat();
+        objects::ObjectId station = objects::kNoObjectId;
+        for (const objects::ObjectHandle h : st.all_objects())
+            if (st.alive(h) && st.type(h) == base_t) station = st.id(h);
+        if (station == objects::kNoObjectId) break;
+        const float ready = cs.special_weapon_readiness(station);
+        saw_special = saw_special || ready >= 0.0f;
+        if (ready < 0.0f) continue;  // the binding asks for the fire only when ready; the hook itself tests range and target
+        objects::ObjectId target = objects::kNoObjectId, own = objects::kNoObjectId;
+        for (size_t i = 0; i < cs.unit_count(); ++i) {
+            const objects::ObjectId u = cs.unit_id_at(i);
+            if (target == objects::kNoObjectId && cs.special_weapon_can_fire(station, u)) target = u;
+            if (own == objects::kNoObjectId && u != station && cs.alive(u) && cs.owner(u) == cs.owner(station)) own = u;
+        }
+        if (target == objects::kNoObjectId) continue;
+        const objects::ObjectHandle sh = st.find(station), th = st.find(target);
+        {  // lane on first (the battle unchanged by it): the capture's answers, the fire queued
+            TacticalAiSetup tl = ts;
+            tl.ai_lane = true;
+            BattleAi al(*b, *tm, host, tl);
+            lua::ObjectBridge& br = al.world().object_bridge();
+            CHECK(br.tactical && br.tactical->station_readiness && br.tactical->station_fire);
+            if (!br.tactical || !br.tactical->station_readiness || !br.tactical->station_fire) break;
+            const uint64_t reads_before = ai_lane_live_reads();
+            uint64_t fires = 0;
+            al.run_as_lane([&] {
+                const objects::ObjectStore& vs = al.world().view_store();
+                CHECK(br.tactical->station_readiness(vs.find(station)) == ready);
+                CHECK(ai_lane_live_reads() == reads_before);  // no live battle read
+                CHECK(br.tactical->station_fire(vs.find(station), vs.find(target), cs.owner(station)));
+                ++fires;
+                if (own != objects::kNoObjectId) {
+                    CHECK(!br.tactical->station_fire(vs.find(station), vs.find(own), cs.owner(station)));
+                    ++fires;
+                }
+            });
+            // each fire is a queued lane write; run_as_lane opens no AI job, so each counts as a write outside one
+            const char* first = nullptr;
+            CHECK(ai_lane_live_reads(&first) == reads_before + fires);
+            CHECK(cs.ordered_target(station) != target);  // queued, not applied
+        }
+        {  // lane off: the combat system's answers, and the order
+            BattleAi ai(*b, *tm, host, ts);
+            lua::TacticalScriptHooks* k = ai.world().object_bridge().tactical;
+            CHECK(k && k->station_readiness && k->station_fire);
+            if (!k || !k->station_readiness || !k->station_fire) break;
+            CHECK(k->station_readiness(sh) == ready);
+            if (own != objects::kNoObjectId) CHECK(!k->station_fire(sh, st.find(own), cs.owner(station)));
+            CHECK(k->station_fire(sh, th, cs.owner(station)));
+            CHECK(cs.ordered_target(station) == target);
+        }
+        std::printf("  station %d special weapon ready %.2f: fired at %d (frame %u)\n", static_cast<int>(station),
+                    static_cast<double>(ready), static_cast<int>(target), b->frame());
+        checked = true;
+    }
+    CHECK(saw_special);
+    CHECK(checked);
+}
+#endif
+}  // namespace bo3split

@@ -66,6 +66,8 @@ inline const char* g_temp_prefix = "alamo_sim_battle_tests";
 inline std::string (*g_types_patch)(std::string) = nullptr;
 // the same for the fighter data's S10BayHardPoints.xml (null: none).
 inline std::string (*g_bay_patch)(std::string) = nullptr;
+// #816: the same for S10HardPoints.xml; a patch adds one hard point record (null: none).
+inline std::string (*g_hardpoints_patch)(std::string) = nullptr;
 // mcx4 tac2: extra GameConstants children make_data inserts before </GameConstants> (null: none).
 inline const char* g_constants_extra = nullptr;
 // #44 t02: extra files make_data writes under the data root before it indexes the tree (binary models; null: none).
@@ -832,7 +834,7 @@ inline std::unique_ptr<Data> make_data(bool fog = false, bool anim = false, bool
     if (bm) write_file(x / "BlackMarketItems.xml", kBmItems);  // P4 tactical
     write_file(x / "HardPointDataFiles.xml", fighters ? "<Hard_Point_Files><File>S10HardPoints.xml</File><File>S10BayHardPoints.xml</File></Hard_Point_Files>\n"
                                                       : "<Hard_Point_Files><File>S10HardPoints.xml</File></Hard_Point_Files>\n");
-    write_file(x / "S10HardPoints.xml", kHardpoints);
+    write_file(x / "S10HardPoints.xml", g_hardpoints_patch ? g_hardpoints_patch(kHardpoints) : std::string(kHardpoints));
     if (fighters)  // the carrier's fighter bay
         write_file(x / "S10BayHardPoints.xml",
                    [](std::string t) { return g_bay_patch ? g_bay_patch(std::move(t)) : t; }(
@@ -885,7 +887,7 @@ inline std::unique_ptr<Data> make_data(bool fog = false, bool anim = false, bool
     CHECK(galactic::load_conflict_rules(*d->files, d->db, d->types, d->rules, d->crules, &diag));
     d->catalog = std::make_unique<BattleCatalog>(d->types, d->files.get(), &d->db.constants(), &diag);
     CHECK(d->crules.contrast.size() == 3);
-    CHECK(d->catalog->hardpoint_records() == (fighters ? 3u : 2u) + (fighters && g_bay_patch ? 1u : 0u));
+    CHECK(d->catalog->hardpoint_records() == (fighters ? 3u : 2u) + (fighters && g_bay_patch ? 1u : 0u) + (g_hardpoints_patch ? 1u : 0u));
     {
         std::vector<uint32_t> idx;
         const auto cd = d->catalog->build({static_cast<uint32_t>(d->types.resolve_name("S10_Frigate")), static_cast<uint32_t>(d->types.resolve_name("S10_Trooper"))}, idx);

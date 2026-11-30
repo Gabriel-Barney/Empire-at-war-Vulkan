@@ -31,6 +31,10 @@ int main(int argc, char** argv) {
     test_battle_ai_lifecycle();
     std::printf("q6 t28: map hint names (.ted 0x482) reach Find_Hint / Get_Hint / Find_All_Objects_With_Hint\n");
     test_battle_map_hints();
+    std::printf("#816: the AI VMs' garrison, bribe-planet and ship-name hooks (live and on the AI lane)\n");
+    test_ai_garrison_hooks();
+    std::printf("#816: the AI VMs' space-station special weapon hooks (live and on the AI lane)\n");
+    test_ai_station_hooks();
     std::printf("q6: an attack ordered on a TEAM container (AI host and human order; nearest member, order ends with the container)\n");
     test_battle_attack_team();
     std::printf("a1g t04 follow-up: BattleAi::land_drop_ok (impassable / fogged / movers / enabling radius)\n");

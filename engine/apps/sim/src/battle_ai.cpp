@@ -28,6 +28,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/battle_object_bridge.hpp"  // ref2 t04
 #include "alamo/sim/battle_script_hooks.hpp"  // #815
+#include "alamo/sim/game_modes.hpp"  // #816: GalacticMode (battle_planet_corruption_live)
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/land_path.hpp"    // line_passable (attack position terrain check)
@@ -359,12 +360,16 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
             if (!b_->movement_locked(id)) b_->fighter_order(std::span<const objects::ObjectId>(&id, 1), 0, Vec3{p.x, p.y, 0.0f});  // S7 t22
             return true;
         };
+        // #816: Get_Bribe_Cost's battle planet (ref5 t04, §2.8), the story VMs' rule; read from the capture with the lane on.
+        src.battle_planet_corruption = [this] { return battle_planet_corruption_live(); };
         BattleScriptHookSlots slots{br, tactical_, remaining_};
 #ifdef ALAMO_LUA_HAVE_FOG
         slots.fog = &fog_hooks_;
 #endif
         wire_battle_script_hooks(BattleVm::Ai, std::move(src), slots);
     }
+    // #816: Get_Name of the AI VMs (the host's ship names; before, CampaignBattles::ai_begin set it after construction).
+    br.ship_name = lane_ship_name(std::move(br.ship_name));
     // sp3 slice 4e / #634: with the AI lane the reads answer from the captured view (the AI's handles are the snapshot
     // store's), in front of the live battle's answer.
     br.is_enemy = [this, f = std::move(br.is_enemy)](int32_t x, int32_t y) {
@@ -471,7 +476,8 @@ enum HostOp : uint8_t {
     kHostRemoveBombard, kHostForceWeather, kHostSwBegin, kHostSwFire, kHostSwLob, kHostTswFire, kHostTeleport, kHostFirstLock,
     kHostHyperspaceOut, kHostSetEnvironment, kHostReleaseClash, kHostFogRevealAll, kHostFogTempReveal, kHostFogDisableRendering,
     kHostSetCinematicEnvironment, kHostGarrisonSpawn, kHostOpportunityFire,  // the last two: #634
-    kHostFaceImmediate  // #636
+    kHostFaceImmediate,  // #636
+    kHostStationFire     // #816
 };
 }
 
@@ -700,8 +706,47 @@ void BattleAi::wrap_lane_hooks() {
         queue_lane_write(w);
     };
 #endif
+    // #816: Fire_Special_Weapon on a space station - the readiness and the can-fire test from the capture, the order queued.
+    k.station_readiness = [this, vid, f = k.station_readiness](objects::ObjectHandle h) {
+        if (!lane_view()) return f(h);
+        const LaneView::Station* v = view_station(vid(h));
+        return v ? v->readiness : -1.0f;
+    };
+    k.station_fire = [this, vid, queue, owner_of, f = k.station_fire](objects::ObjectHandle h, objects::ObjectHandle t, int32_t player) {
+        if (!lane_view()) return f(h, t, player);
+        const objects::ObjectId id = vid(h), tid = vid(t);
+        queue(kHostStationFire, owner_of(id), {id}, {}, player, false, tid);
+        const LaneView::Station* v = view_station(id);
+        return v && std::binary_search(v->can_fire.begin(), v->can_fire.end(), tid);
+    };
+    // #816: Get_Bribe_Cost's battle planet, as captured
+    r.battle_planet_corruption = [this, f = r.battle_planet_corruption]() { return lane_view() ? view_.planet_corruption : f(); };
     // #634: Set_Garrison_Spawn / Prevent_Opportunity_Fire of the AI VMs (the bridge's switches) are batch writes too.
     lua::ObjectBridge& br = world_->object_bridge();
+    // #816: garrison containment (Is_In_Garrison, Has_Garrison, Get_Garrisoned_Units, Get_Parent_Object, ...) from the
+    // captured garrisons; other objects keep the snapshot store's container links, as the live hooks keep the battle store's.
+    br.container_of = [this, f = br.container_of](objects::ObjectHandle o) {
+        if (!lane_view()) return f(o);
+        const objects::ObjectStore& vs = world_->view_store();
+        if (!vs.exists(o)) return objects::ObjectHandle{};
+        const objects::ObjectId holder = view_garrison_holder(vs.id(o));
+        return holder != objects::kNoObjectId ? vs.find(holder) : vs.container(o);
+    };
+    br.contents_of = [this, f = br.contents_of](objects::ObjectHandle o) {
+        if (!lane_view()) return f(o);
+        std::vector<objects::ObjectHandle> res;
+        const objects::ObjectStore& vs = world_->view_store();
+        if (!vs.exists(o)) return res;
+        const objects::ObjectId id = vs.id(o);
+        const auto it = std::lower_bound(view_.garrisons.begin(), view_.garrisons.end(), id,
+                                         [](const LaneView::Garrison& g, objects::ObjectId k) { return g.holder < k; });
+        if (it != view_.garrisons.end() && it->holder == id)
+            for (const objects::ObjectId m : it->occupants) res.push_back(vs.find(m));
+        if (!res.empty()) return res;
+        for (const objects::ObjectHandle m : vs.all_objects())
+            if (vs.container(m) == o) res.push_back(m);
+        return res;
+    };
     const auto lane_switch = [this, vid, queue, owner_of](uint8_t op, std::function<void(objects::ObjectHandle, bool)> f) {
         return [this, vid, queue, owner_of, op, f = std::move(f)](objects::ObjectHandle u, bool on) {
             if (!lane_view()) return f ? f(u, on) : void();
@@ -855,6 +900,9 @@ void BattleAi::apply_host_write(const lua::LaneWrite& w) {
             break;
         case kHostOpportunityFire:
             if (st.alive(h)) b_->script_opportunity_fire(id, w.on != 0);
+            break;
+        case kHostStationFire:  // #816
+            if (k.station_fire) k.station_fire(h, w.target == objects::kNoObjectId ? objects::ObjectHandle{} : st.find(w.target), w.value);
             break;
         default: break;
     }
@@ -1098,6 +1146,8 @@ void BattleAi::capture_lane_view() {
     ALAMO_PROFILE_STEP(steps, "tac.cap.abilities");
     capture_lane_rest();
     ALAMO_PROFILE_STEP(steps, "tac.cap.rest");
+    capture_script_reads();  // #816
+    ALAMO_PROFILE_STEP(steps, "tac.cap.script_reads");
     view_.valid = true;
     facts_.captured();  // ref5 t07
 }
@@ -2237,6 +2287,66 @@ BattleAi::FactEnv BattleAi::live_env() const { return FactEnv{*this, mode_->prim
 BattleAi::FactEnv BattleAi::view_env() const { return FactEnv{*this, world_->view_store(), true}; }
 
 // ---- the AI lane's remaining host answers, from the capture ----------------------------------------------
+
+// #816: what the AI VMs' garrison, space-station and bribe-planet hooks read with the lane on.
+void BattleAi::capture_script_reads() {
+    // the garrisons: every holder with a battle unit inside, its occupants in entry order
+    view_.garrisons.clear();
+    view_.garrisoned.clear();
+    {
+        std::vector<objects::ObjectId> holders;
+        for (const TacticalBattle::Unit& u : b_->units())
+            if (const objects::ObjectId h = b_->garrison_holder_of(u.id); h != objects::kNoObjectId) holders.push_back(h);
+        std::sort(holders.begin(), holders.end());
+        holders.erase(std::unique(holders.begin(), holders.end()), holders.end());
+        for (const objects::ObjectId h : holders) {
+            view_.garrisons.push_back({h, b_->garrisoned_units(h)});
+            for (const objects::ObjectId m : view_.garrisons.back().occupants) view_.garrisoned.emplace_back(m, h);
+        }
+        std::sort(view_.garrisoned.begin(), view_.garrisoned.end());
+    }
+    // the space stations' special-weapon hard points and the combat units each can fire at (space only: a land battle has
+    // no star base)
+    view_.stations.clear();
+    if (b_->is_space()) {
+        const tactical::combat::CombatSystem& cs = b_->combat();
+        std::vector<objects::ObjectId> ids;
+        for (size_t i = 0; i < cs.unit_count(); ++i) ids.push_back(cs.unit_id_at(i));
+        std::sort(ids.begin(), ids.end());
+        for (const objects::ObjectId id : ids) {
+            const float r = cs.special_weapon_readiness(id);
+            if (r < 0.0f) continue;
+            LaneView::Station st;
+            st.id = id;
+            st.readiness = r;
+            for (const objects::ObjectId t : ids)
+                if (cs.special_weapon_can_fire(id, t)) st.can_fire.push_back(t);
+            view_.stations.push_back(std::move(st));
+        }
+    }
+    view_.planet_corruption = battle_planet_corruption_live();
+}
+
+const BattleAi::LaneView::Station* BattleAi::view_station(objects::ObjectId id) const {
+    const auto it = std::lower_bound(view_.stations.begin(), view_.stations.end(), id,
+                                     [](const LaneView::Station& s, objects::ObjectId k) { return s.id < k; });
+    return it != view_.stations.end() && it->id == id ? &*it : nullptr;
+}
+
+objects::ObjectId BattleAi::view_garrison_holder(objects::ObjectId member) const {
+    const auto it = std::lower_bound(view_.garrisoned.begin(), view_.garrisoned.end(), member,
+                                     [](const std::pair<objects::ObjectId, objects::ObjectId>& e, objects::ObjectId k) { return e.first < k; });
+    return it != view_.garrisoned.end() && it->first == member ? it->second : objects::kNoObjectId;
+}
+
+// ref5 t04 (Get_Bribe_Cost, §2.8): the battle planet of the parent galactic mode, corrupted or not; -1 without one (a
+// skirmish). The story VMs' rule (CampaignBattles::story_bridge_begin), on the battle's own request.
+int32_t BattleAi::battle_planet_corruption_live() const {
+    GalacticMode* gm = host_->galactic_mode();
+    const PlanetIndex p = b_->request().info.planet;
+    if (!gm || !gm->sim() || p == kInvalidPlanet || p >= gm->sim()->planets().size()) return -1;
+    return gm->sim()->corrupted(p) ? 1 : 0;
+}
 
 void BattleAi::capture_lane_rest() {
     profile::Steps steps;  // #646: tac.cap.rest by step
