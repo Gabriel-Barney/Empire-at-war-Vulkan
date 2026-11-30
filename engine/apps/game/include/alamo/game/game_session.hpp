@@ -61,6 +61,9 @@
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
 #endif
+#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
+#include "alamo/sim/galactic_ai_wiring.hpp"
+#endif
 
 namespace alamo::game {
 
@@ -353,10 +356,7 @@ private:
     std::unique_ptr<sim::SimAnimation> anim_;  // before host_: outlives the host's hooks / CRC hashers
 #endif
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
-    std::unique_ptr<ai::GalacticAiWorld> galactic_ai_;  // before host_: its "ai.goals" CRC hasher is in the host's registry
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-    std::vector<std::vector<ai::tactical::TacticalBudgetCategory>> budget_rows_;  // A1 land-battle credit transfer
-#endif
+    sim::GalacticAiWiring galactic_ai_;  // before host_: its "ai.goals" CRC hasher is in the host's registry
 #endif
     std::unique_ptr<sim::SimHost> host_;
     std::unique_ptr<sim::CampaignBattles> battles_;  // after host_: destroyed first (clears its hooks)

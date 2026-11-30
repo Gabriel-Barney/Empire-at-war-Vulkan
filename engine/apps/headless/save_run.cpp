@@ -44,6 +44,7 @@
 #include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/galactic_ai.hpp"
+#include "alamo/sim/galactic_ai_wiring.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/core/compat_issue.hpp"
 #include "alamo/data/game_database.hpp"
@@ -106,10 +107,7 @@ private:
 struct Session {
     std::unique_ptr<jobs::JobSystem> js;
 #ifdef ALAMO_SAVE_RUN_GALACTIC
-    std::unique_ptr<ai::GalacticAiWorld> world;
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-    std::vector<std::vector<ai::tactical::TacticalBudgetCategory>> budget_rows;
-#endif
+    sim::GalacticAiWiring world;  // the galactic AI (and its battle hooks' land-battle budget rows)
 #endif
     std::unique_ptr<sim::SimHost> host;
 #ifdef ALAMO_SIM_HAVE_ANIM
@@ -620,7 +618,6 @@ public:
 
     std::unique_ptr<Session> build(uint32_t seed, int32_t workers, std::string& err) override {
         auto s = std::make_unique<Session>();
-        Session* sp = s.get();
         s->js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{workers});
         sim::SimConfig cfg;
         cfg.seed = seed;
@@ -664,63 +661,33 @@ public:
             bo.animation = s->anim.get();
         }
 #endif
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-        s->budget_rows.resize(s->gs->players().size());
-        bo.tactical_budget = [sp](int32_t p) -> std::span<ai::tactical::TacticalBudgetCategory> {
-            if (!sp->world || p < 0 || static_cast<size_t>(p) >= sp->budget_rows.size()) return {};
-            auto& rows = sp->budget_rows[static_cast<size_t>(p)];
-            rows.clear();
-            for (const auto& r : sp->world->tactical_budget_rows(p)) rows.push_back({r.allowance, r.available, r.pool});
-            return rows;
-        };
-#endif
-        bo.object_removed = [sp](int32_t owner, uint32_t type, uint32_t original, bool survived) {
-            if (sp->world) sp->world->record_object_removal(owner, type, original, survived);
-        };
+        s->world.wire_battle_options(bo, s->gs->players().size(), false);  // the galactic AI's battle hooks
         s->battles = std::make_unique<sim::CampaignBattles>(host, crules_, *catalog_, sim::CampaignBattles::file_map_loader(*files_), bo);
         std::vector<std::string> ad;
         if (!s->battles->attach(&ad)) {
             err = "galactic: CampaignBattles::attach failed: " + join(ad, "; ");
             return nullptr;
         }
-        s->battles->conflicts().on_survival_roll = [sp](int32_t owner, uint32_t type, bool survived) {
-            if (sp->world) sp->world->record_auto_resolve_survival(owner, type, survived);
-        };
-        sim::SimHost* hp = &host;
-        ai::GalacticAiConfig wcfg = gcfg_;
-        wcfg.lua_gc_pf = host.parallel_for();  // scheduled Lua collections on the host's job system
-        wcfg.pf = wcfg.path_pf = host.parallel_for();  // #635: batched goal values, the S2 perception, the path recomputes
-        wcfg.background = jobs::make_background_start(host.jobs());  // background path recomputes
-        s->world = std::make_unique<ai::GalacticAiWorld>(
-            *s->gs, host.galactic_mode()->primary(), &types_, files_.get(), host.random(), defs_, eqs_, tinfo_,
-            [hp](uint8_t p, const commands::EventData& ev) { return hp->execute_direct(p, commands::CommandSource::AI, ev); }, wcfg);
-        ai::GalacticAiWorld& world = *s->world;
-        world.set_conflicts(&s->battles->conflicts());  // TimeSince*Defender/Attacker stamps
-        // the plan scripts see the story (Get_Story_Plot, Check_Story_Flag); before load_plans builds their VMs.
-#ifdef ALAMO_SIM_HAVE_STORY
-        if (host.story()) world.attach_story(host.story()->galactic_story_table(), host.story()->first_story_model());
-#endif
+        s->world.wire_conflicts(*s->battles);  // the auto-resolve survival roll
+        sim::GalacticAiStart ga;
+        ga.host = &host;
+        ga.gs = s->gs;
+        ga.battles = s->battles.get();
+        ga.types = &types_;
+        ga.files = files_.get();
+        ga.defs = &defs_;
+        ga.equations = &eqs_;
+        ga.type_info = &tinfo_;
+        ga.plan_files = &plan_files_;
+        ga.config = gcfg_;
+        for (const ai::GalacticAiPlayerConfig& pc : gcfg_.players) ga.controlled_players.push_back(pc.player);
+        ga.skip_players_without_ai = false;  // every controlled player is an AI player (no SWITCH_CONTROL here)
+        ga.save_participant = true;  // N1: the galactic AI's chunk (GalacticAiWorld::write / read)
         std::vector<std::string> wd;
-        if (!world.load_plans(plan_files_, &wd) || !world.start(&wd)) {
+        if (!s->world.start(ga, &wd)) {
             err = "galactic: AI start failed: " + join(wd, "; ");
             return nullptr;
         }
-        world.register_crc(host.crc_registry());
-        world.set_global_values(host.global_values());
-        sim::CampaignBattles* bp = s->battles.get();
-        for (const ai::GalacticAiPlayerConfig& pc : gcfg_.players)
-            host.set_controller(static_cast<uint8_t>(pc.player), [sp, bp](sim::SimHost& h, uint8_t p, uint64_t frame) {
-                const sim::GameMode* top = h.modes().top();
-                const bool galactic_top = top && !top->tactical();
-                const bool busy = bp->conflicts().state() == galactic::ConflictState::AutoRunning;
-                sp->world->update_player(p, static_cast<int64_t>(frame), galactic_top, busy);
-            });
-        // N1: the galactic AI's chunk (GalacticAiWorld::write / read; pending while those are stubs).
-        sim::SaveParticipant ai_part;
-        ai_part.name = "ai";
-        ai_part.write = [sp](ByteWriter& w) { sim::write_system(*sp->world, w); };
-        ai_part.read = [sp](ByteReader& r) { return sim::read_system(*sp->world, r); };
-        host.add_save_participant(std::move(ai_part));
         sim::SessionDescriptor d;
         d.kind = "galactic";
         d.campaign = campaign_;
