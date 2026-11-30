@@ -77,6 +77,7 @@
 #include "alamo/objects/type_tags.hpp"  // buildable_list_tag
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_hangar_glue.hpp"  // #822
+#include "alamo/sim/battle_hangar_works.hpp"  // #882
 #include "alamo/sim/battle_records.hpp"  // #823: the outbound records
 #include "alamo/sim/fleet_groups.hpp"  // [port] fleet groups
 #include "alamo/sim/game_modes.hpp"
@@ -1639,14 +1640,11 @@ public:
     // --- hangars / station upgrade / engine loops (legacy docs/re/STATION_HANGARS_SOUND.md; tactical_battle_hangar.cpp) ---
     float engine_moving_threshold() const { return engine_loops_.moving_threshold(); }
     const tactical::hangar::HangarSystem* hangars() const { return hangars_.get(); }
-    uint32_t hangar_launches() const { return hg_launches_; }
+    uint32_t hangar_launches() const { return hg_.launches; }
     // Station upgrades done so far (battle order): the host copies selection / control groups old -> new and plays the
     // announcement (owner = the upgrade object's owner: own / ally / enemy SFXEvent_Starbase_*_Upgraded).
-    struct StationUpgrade {
-        objects::ObjectId old_station = objects::kNoObjectId, new_station = objects::kNoObjectId;
-        int32_t owner = -1;
-    };
-    std::span<const StationUpgrade> station_upgrades() const { return hg_upgrades_; }
+    using StationUpgrade = BattleHangarState::StationUpgrade;
+    std::span<const StationUpgrade> station_upgrades() const { return hg_.upgrades; }
     int32_t battle_tech_level(int32_t player) const { return hangar_rules().tech(player); }  // galactic tech + upgrade bonus
     // #822: the hangar and production rules (the build check and its parts, the builders, the queue rules, the tech level)
     // over this battle (battle_hangar_glue.hpp; the BattleAi and the tests read them here).
@@ -3389,11 +3387,13 @@ private:
     // only for WALK_LOCOMOTOR (Bike, Flying, JetPack, LandBomber and LandTeamInfantry: the empty stub 0x13b7d0; the
     // land team container 0x5ad3f0 runs the order too - [port] not given, the victim is a unit, never a container).
     void ab_face_direction(objects::ObjectId id, tactical::Vec3 dir);
-    void hg_raise_tech(int32_t player);  // Tactical_Build_Increments_Tech_Level (0x498170)
-    // #822: the live host of hangar_rules() (tactical_battle_hangar.cpp), made by the constructor.
+    // #822: the live host of hangar_rules() (tactical_battle_hangar.cpp), made by the constructor. #882: the same adapter
+    // is the BattleHangarWriteHost of the hangar glue (hg_works; made per call with the mode its writes need).
     friend class TacticalBattleHangarHost;
     std::unique_ptr<BattleHangarHost> hg_host_;
     void hg_make_host();
+    BattleHangarWorks hg_works(BattleHangarWriteHost& host);
+    void hg_production_done(int32_t player, uint32_t type, bool to_pool);  // BattleHangarWriteHost::production_done
     bool hg_engine_unit(const Unit& u) const;    // SimpleSpace engine-loop unit
     bool hg_walk_engine_unit(const Unit& u) const;  // land Walk-locomotor engine-loop unit
     void hg_adopt(const Unit& u, SimRng& rng);   // after add_unit: holster attach, engine mode enter, add_carrier
@@ -3471,7 +3471,7 @@ private:
     void hg_station_upgrade(TacticalMode& mode, const tactical::abilities::SpawnRequest& q);
     void hg_publish_engine_requests();           // tick() end
     void hg_hash(StateHasher& h) const;
-    // station contents / tactical production
+    // station contents / tactical production (#882: BattleHangarWorks, battle_hangar_works.hpp, over this battle)
     void hg_production(TacticalMode& mode, SimRng& rng);  // tick(): before the object services
     // ai: the tactical AI's Produce_Force order (BattleAi): no credit test, no charge (b0147, the plan's escrow pays).
     commands::RejectReason hg_production_command(TacticalMode& mode, uint8_t player, const commands::EventData& ev, bool ai = false);
@@ -3480,23 +3480,10 @@ private:
     objects::ObjectId hg_spawn(TacticalMode& mode, int32_t type, int32_t owner, Vec3 origin, Vec3 facing, Vec3 ring_center,
                                bool launched, SimRng& rng, std::vector<objects::ObjectId>& ordered, bool space_launch = false);
     bool hg_squadron_members(int32_t type, std::vector<int32_t>& members) const;  // #327 t05: Squadron_Units only
-    // a cancelled order: credits back 0x499000's amount (done = its built fraction) and drops its charge record
-    void hg_refund(uint32_t order, float done);
-    void hg_forget(uint32_t order);  // a completed order: drops its charge record
     void hg_remove_silently(objects::ObjectId id, const objects::ObjectStore& store);  // RemoveSilently: contents / abilities bookkeeping of a non-unit
-    struct HgOrderCost {
-        uint32_t order = 0;
-        int32_t player = -1;
-        float cost = 0.0f;  // the entry's price (charged at enqueue unless ai)
-        bool ai = false;    // #222: an AI player's entry (0x289050 true): not charged, refunded the paid fraction
-    };
-    struct HgUpgradeObject {
-        objects::ObjectId id = objects::kNoObjectId;
-        objects::ObjectHandle h;
-    };
     std::unique_ptr<tactical::hangar::ContentsSystem> contents_;
     std::unique_ptr<tactical::hangar::TacticalProduction> production_;
-    std::vector<HgOrderCost> hg_order_cost_;                  // the price per open order (issue order)
+    BattleHangarState hg_;  // #882: the hangar glue's state (order prices, upgrade objects, orphans, tech bonus, upgrades, launches)
     // skm1 t04 (SKIRMISH_SETUP 0x496f00): per player, the tactical AI's difficulty build-time multiplier (Space_ / Land_
     // Build_Time_Multiplier) for non-human AI players, set by BattleAi::start (a load's start sets it again; not saved).
     // Missing entry = 1.0.
@@ -3522,23 +3509,16 @@ private:
     void sk_garrison_tick();                  // tick
     int32_t sk_garrison_delay_frames(int32_t player) const;  // Garrison_Reinforcement_Delay_Seconds in frames (20 s default)
     int32_t sk_pending_delivery(int32_t player, bool pop);  // HangarHost::pending_delivery
-    std::vector<HgUpgradeObject> hg_upgrade_objs_;            // DUMMY_UPGRADE objects created by production (creation order)
     std::vector<std::pair<int32_t, uint32_t>> ga_upgrades_;   // galab: {player, upgrade type} to spawn at setup (not saved)
     bool ga_spawn_ = true;                                    // galab: false for a battle rebuilt by a save load (types only)
     std::vector<std::pair<int32_t, uint32_t>> corruption_upgrades_;   // #68: {player, corruption upgrade type} to spawn (not saved)
     std::vector<std::pair<int32_t, uint32_t>> absent_upgrades_;       // #542: {player, type} of non-fighting players (not saved)
-    std::vector<objects::ObjectId> hg_orphans_;               // contents of a removed container: removed next frame
-    bool prod_used_ = false;
     std::unique_ptr<tactical::hangar::HangarSystem> hangars_;
     std::vector<int32_t> hangar_desc_;           // TypeIndex -> HangarDesc index (-1 none)
     std::vector<std::vector<std::string>> hg_land_bones_;  // per HangarDesc, Spawned_Squadron_Location_Bones
     void hg_land_launch(TacticalMode& mode, const tactical::hangar::LaunchRequest& r, SimRng& rng);  // r3g t03
     bool hg_move_done(objects::ObjectId id) const;  // the "move finished" (signal 10) test of a land launch
     tactical::hangar::EngineLoops engine_loops_;
-    std::vector<int32_t> hg_tech_bonus_;         // per player: station-upgrade tech levels in this battle [port]
-    std::vector<StationUpgrade> hg_upgrades_;
-    uint32_t hg_launches_ = 0;
-    bool hg_used_ = false;                       // hashed once a carrier / upgrade existed
     // --- end hangars ---
 
     // ---- SP5: the tick as a services phase graph (tactical_battle_services.cpp; docs/SIMULATION.md "Services chain") ----

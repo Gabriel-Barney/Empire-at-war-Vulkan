@@ -132,7 +132,7 @@ void TacticalBattle::pay_kill_bounty(const TacticalMode& mode, const Unit& victi
     };
     for (const Unit& u : units_)
         if (&u == &victim || (u.alive && !u.retreated && st.alive(u.h))) add_holder(u.type, st.owner(u.h));
-    for (const HgUpgradeObject& o : hg_upgrade_objs_)
+    for (const BattleHangarState::UpgradeObject& o : hg_.upgrade_objs)
         if (st.alive(o.h)) add_holder(static_cast<uint32_t>(st.type(o.h)), st.owner(o.h));
     for (const auto& [p, t] : absent_upgrades_) add_holder(t, p);  // #542: a non-fighting player's corruption upgrades
     if (held.empty()) return;

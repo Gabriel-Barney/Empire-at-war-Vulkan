@@ -57,10 +57,6 @@ objects::BehaviorTypeId star_base_behavior() {
     static const objects::BehaviorTypeId id = objects::behavior_type_id("DUMMY_STAR_BASE");
     return id;
 }
-objects::BehaviorTypeId dummy_upgrade_behavior() {
-    static const objects::BehaviorTypeId id = objects::behavior_type_id("DUMMY_UPGRADE");
-    return id;
-}
 bool hg_same(std::string_view a, std::string_view b) {
     return ascii_iequals(ascii_trim(a), ascii_trim(b));
 }
@@ -141,7 +137,7 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
     hg_mode_ = &mode;  // the HOLSTER_WEAPON attach of map-load objects runs before l1_setup
     const objects::GameObjectTypes& types = catalog_->types();
     engine_loops_.set_space_idle_movement_speed(catalog_->space_idle_movement_speed());
-    hg_tech_bonus_.assign(bt_players_, 0);
+    hg_.tech_bonus.assign(bt_players_, 0);
     std::vector<th::HangarDesc> descs;
     hangar_desc_.assign(types.size(), -1);
     auto resolve = [&types](std::string_view n) {
@@ -404,30 +400,9 @@ void TacticalBattle::hg_adopt(const Unit& u, SimRng& rng) {
     if (hg_engine_unit(u) || hg_walk_engine_unit(u)) engine_loops_.mode_enter(u.id, frame_);
     if (!hangars_ || u.type >= hangar_desc_.size() || hangar_desc_[u.type] < 0) return;
     if (hangars_->add_carrier(u.id, static_cast<uint32_t>(hangar_desc_[u.type]), frame_, &rng)) {
-        hg_used_ = true;
+        hg_.used = true;
         if (hg_spawn_off_) hangars_->set_spawn_enabled(u.id, false);  // bkg3 b0028: +0x3CB = 0 (tactical_battle.hpp)
     }
-}
-
-void TacticalBattle::hg_unit_removed(objects::ObjectId id) {
-    engine_loops_.remove(id);
-    if (contents_) {
-        // Any removal leaves its container; a container's contents go with it (removed next frame [port: the original's
-        // eject / kill policy for station contents is not specified]) and its build orders are refunded.
-        if (contents_->remove(id)) prod_used_ = true;
-        for (const objects::ObjectId o : contents_->remove_container(id)) {
-            hg_orphans_.push_back(o);
-            prod_used_ = true;
-        }
-    }
-    if (production_)
-        for (const th::BuildOrder& o : production_->builder_removed(id)) {
-            hg_refund(o.id, o.built_fraction());
-            prod_used_ = true;
-        }
-    if (!hangars_) return;
-    if (hangars_->has_carrier(id)) hangars_->remove_carrier(id);
-    if (hangars_->carrier_of(id) != tc::kNoObject) hangars_->squadron_removed(id, frame_);
 }
 
 // SP5 (read old, write new, commit in index order): the per-unit inputs (which service, speed / hyperspace or moving) come
@@ -608,7 +583,7 @@ void TacticalBattle::hg_tick(TacticalMode& mode, SimRng& rng) {
             hg_spawn(mode, r.type, r.owner, hg_sv(r.origin), hg_sv(r.facing), hg_sv(r.flyout), true, rng, ordered, true);
         if (bound == objects::kNoObjectId) continue;
         hangars_->bind_launch(r.serial, bound);
-        ++hg_launches_;
+        ++hg_.launches;
         std::vector<int32_t> squad_members;
         const bool squadron = hg_squadron_members(r.type, squad_members);  // #327 t05: Squadron_Units only (0x594dc0)
         // #50 t06 (§2.5 [H]): a single ship's launch (the faction's Reinforcements_Enroute_SFXEvent for the local player).
@@ -657,7 +632,7 @@ void TacticalBattle::hg_land_launch(TacticalMode& mode, const tactical::hangar::
     }
     if (bound == objects::kNoObjectId) return;
     hangars_->bind_launch(r.serial, bound);
-    ++hg_launches_;
+    ++hg_.launches;
     if (r.leaving && !ordered.empty()) exec_move(mode, ordered, r.flyout.x, r.flyout.y, rng, mv::kNoFacing, false);
 }
 
@@ -675,47 +650,6 @@ bool TacticalBattle::hg_move_done(objects::ObjectId id) const {
         if (v.has_goal || v.pushed) return false;
     }
     return true;
-}
-
-void TacticalBattle::hg_station_upgrade(TacticalMode& mode, const tactical::abilities::SpawnRequest& q) {
-    // legacy docs/re/STATION_HANGARS_SOUND.md §1.2 steps 2-11 (host order, ability SpawnPurpose::StationUpgrade).
-    const objects::GameObjectTypes& types = catalog_->types();
-    objects::ObjectStore& store = mode.primary();
-    Unit* s = unit_by_id(q.source);
-    if (!s || !s->alive || s->retreated || !store.alive(s->h)) return;
-    const objects::TypeIndex next = types.resolve_name(hg_trim(types.get(static_cast<objects::TypeIndex>(s->type), objects::tags::Next_Level_Base)));
-    if (next == objects::kNone || next >= types.size()) return;  // top level: no upgrade
-    const objects::ObjectHandle sh = s->h;
-    const int32_t owner = store.owner(sh);
-    const Vec3 pos = store.position(sh), facing = store.facing(sh);
-    // 3. S' for S's owner at S's position / facing: its own creation draws (hardpoints, SAP init, hangar first-due).
-    const objects::ObjectId sid = q.source;
-    const objects::ObjectId nid = oi_spawn_unit(mode, static_cast<int32_t>(next), pos, facing, owner);
-    if (nid == objects::kNoObjectId) return;
-    // 4, 9, 10 (hangar part): hardpoint copy by index, spawn flag, S dropped from the hangar.
-    th::complete_station_upgrade(*combat_, hangars_.get(), sid, nid, frame_);
-    // 5. contents S -> S' (list order; the upgrade object itself moves with them).
-    if (contents_ && contents_->move_all(sid, nid) > 0) prod_used_ = true;
-    // 7-8. tech +1 for the upgrade object's owner, then every ally in player order [port: battle-local bonus]; each
-    // bumped player's build orders at S continue at S' (progress kept).
-    const objects::ObjectHandle uh = store.find(q.target);
-    const int32_t o = store.alive(uh) ? store.owner(uh) : owner;
-    auto bump = [&](int32_t p) {
-        ++hg_tech_bonus_[static_cast<size_t>(p)];
-        if (production_ && production_->retarget(p, sid, nid) > 0) prod_used_ = true;
-    };
-    if (o >= 0 && static_cast<size_t>(o) < hg_tech_bonus_.size()) {
-        bump(o);
-        for (size_t p = 0; p < hg_tech_bonus_.size(); ++p)
-            if (static_cast<int32_t>(p) != o && !combat_->is_enemy(o, static_cast<int32_t>(p))) bump(static_cast<int32_t>(p));
-    }
-    // 6 / 11: the host copies selection and control groups and plays the announcement (station_upgrades()).
-    hg_upgrades_.push_back(StationUpgrade{sid, nid, o});
-    // 10. S removed silently (no death clone, explosion or survivors); its contents list is empty after the move.
-    if (contents_)
-        for (const objects::ObjectId left : contents_->remove_container(sid)) hg_orphans_.push_back(left);
-    if (Unit* again = unit_by_id(sid)) bt_kill_silently(mode, again->h);
-    hg_used_ = true;
 }
 
 // ---- station contents / skirmish tactical production (contents.hpp HOST WIRING) ----
@@ -753,215 +687,24 @@ std::vector<TacticalBattle::BuildOptionInfo> TacticalBattle::station_build_optio
     return out;
 }
 
-void TacticalBattle::hg_refund(uint32_t order, float done) {
-    for (const HgOrderCost& c : hg_order_cost_)
-        if (c.order == order) {
-            // #222 (legacy docs/re/BKG1_RE_ANSWERS.md §7.3 [H]): cancel 0x498820 refunds 0x499000(entry), the full price for
-            // a payer charged up front (a FoC human) and clamp(1 - remaining / total, 0, 1) x price for one that is not
-            // (0x289050 true: every AI player, whose plan escrow paid), through Add_Credits with the AI notify on
-            // (legacy docs/re/A2K_T10_CREDIT_NOTIFY_RE.md Q3).
-            const float refund = c.ai ? std::clamp(done, 0.0f, 1.0f) * c.cost : c.cost;
-            if (refund > 0.0f) credits_add_notified(c.player, refund);
-            break;
-        }
-    hg_forget(order);
-}
-
-void TacticalBattle::hg_forget(uint32_t order) {
-    for (size_t i = 0; i < hg_order_cost_.size(); ++i)
-        if (hg_order_cost_[i].order == order) {
-            hg_order_cost_.erase(hg_order_cost_.begin() + static_cast<std::ptrdiff_t>(i));
-            return;
-        }
-}
-
-commands::RejectReason TacticalBattle::hg_production_command(TacticalMode& mode, uint8_t player, const commands::EventData& ev, bool ai) {
-    using R = commands::RejectReason;
-    if (!production_enabled()) return R::Unhandled;
-    const objects::GameObjectTypes& types = catalog_->types();
-    const objects::ObjectStore& st = mode.primary();
-    const uint32_t loc = ev.u("location");
-    if (loc == commands::kNoObject || loc > 0x7FFFFFFFu) return R::InvalidTarget;
-    const auto builder = static_cast<objects::ObjectId>(loc);
-    const auto p = static_cast<int32_t>(player);
-    if (ev.u("cancel") != 0) {
-        // The index-th order of the player at this builder (queue order).
-        uint32_t k = 0;
-        const uint32_t want = ev.u("index");
-        for (const th::BuildOrder& o : production_->queue(p)) {
-            if (o.builder != builder) continue;
-            if (k++ != want) continue;
-            const uint32_t id = o.id;
-            const float done = o.built_fraction();
-            present(PresentationEventKind::ProductionCanceled, p, builder, o.type, id);  // ref2 t02 (before cancel drops o)
-            production_->cancel(id);
-            hg_refund(id, done);
-            prod_used_ = hg_used_ = true;
-            return R::None;
-        }
-        return R::InvalidTarget;
-    }
-    const auto type = static_cast<objects::TypeIndex>(ev.u("type_index"));
-    const BattleHangarGlue rules = hangar_rules();
-    if (!rules.buildable(st, p, builder, type)) return R::NotAllowed;
-    if (rules.queue_full(p, type)) return R::NotAllowed;  // a human's queue holds Max_Build_Queue entries
-    // b0147 (legacy docs/re/BKG1_RE_ANSWERS.md §7.3 item 3): enqueue 0x496a20 tests and takes the full cost only when 0x289050
-    // is false (a FoC human); an AI player's entry is not charged here: its plan paid the price at accept into an escrow
-    // that this accepted enqueue draws down (tactical_ai.cpp). The entry still keeps the price, for the cancel refund (#222).
-    const auto cost = static_cast<float>(tactical_price(type));  // #660: 0x496d80's base price 0x3743f0 (campaign: _Campaign)
-    if (!ai && cost > 0.0f) {
-        const float have = credits_get_ ? credits_get_(p) : 0.0f;
-        if (have < cost) return R::CannotAfford;
-        if (credits_add_) credits_add_(p, -cost);
-    }
-    // 0x496f00: Tactical_Build_Time_Seconds x the AI difficulty multiplier for a non-human AI player (Space_ /
-    // Land_Build_Time_Multiplier, set by BattleAi), in the order of SKIRMISH_SETUP §3 [H]: seconds x GC
-    // Tactical_Build_Time_Multiplier (shipped 1.0) x the AI multiplier. [port] The build-time modifiers (list 10)
-    // are not applied. mcx4 t07 (Q7.2): in a campaign battle the faction's
-    // Corruption_Tactical_Production_Time_Multipliers entry (planet corrupted ? 1 : 0) multiplies the time (#660: reached by
-    // a campaign battle's production; a skirmish has no factor). [port] Corruption_Tactical_Production_Price_Multipliers is not
-    // applied (FoC ships 1.0, 1.0: parity tier 1, the same price). 0x496d80's own price factor applies only
-    // while a tactical price modifier is active for the type; the port has no such modifier map, so it is not applied.
-    float seconds = static_cast<float>(types.get(type, objects::tags::Tactical_Build_Time_Seconds));  // int field
-    seconds = seconds * catalog_->tactical_build_time_multiplier();
-    if (static_cast<size_t>(p) < ai_build_time_mult_.size()) seconds *= ai_build_time_mult_[static_cast<size_t>(p)];
-    if (!cfg_.skirmish && galaxy_)
-        seconds *= galaxy_->tactical_corruption_multiplier(req_.info.planet, p, galactic::GalacticSim::TacticalCorruption::ProductionTime);
-    const uint32_t id = production_->enqueue(p, builder, static_cast<int32_t>(type), seconds, frame_, static_cast<uint8_t>(rules.queue_of(type)));
-    hg_order_cost_.push_back(HgOrderCost{id, p, cost, ai});
-    present(PresentationEventKind::ProductionBegin, p, builder, static_cast<int32_t>(type), id);  // ref2 t02
-    prod_used_ = hg_used_ = true;
-    return R::None;
-}
-
 void TacticalBattle::track_upgrade(bool add, objects::ObjectHandle h, const objects::ObjectStore& store) {
     // #459: campaign battles only (the persistence gate of the pads, 0x42f160).
     if (!upgrade_track_ || cfg_.skirmish || req_.sandbox || !store.exists(h)) return;
     upgrade_track_(add, store.owner(h), static_cast<uint32_t>(store.type(h)));
 }
 
-void TacticalBattle::hg_remove_silently(objects::ObjectId id, const objects::ObjectStore& store) {
-    if (contents_ && contents_->remove(id)) prod_used_ = true;
-    if (unit_by_id(id)) return;  // battle units: bt_kill_silently does the rest
-    if (abilities_ && abilities_->has_object(id)) abilities_->remove(id);
-    for (size_t i = 0; i < hg_upgrade_objs_.size(); ++i)
-        if (hg_upgrade_objs_[i].id == id) {
-            // #459 (0x379df0 -> 0x4bb690): an upgrade object that loses its container leaves the planet's records.
-            track_upgrade(false, hg_upgrade_objs_[i].h, store);
-            hg_upgrade_objs_.erase(hg_upgrade_objs_.begin() + static_cast<std::ptrdiff_t>(i));
-            prod_used_ = true;
-            break;
-        }
-}
-
-void TacticalBattle::hg_production(TacticalMode& mode, SimRng& rng) {
-    objects::ObjectStore& store = mode.primary();
-    // Contents of containers removed last frame: removed silently [port].
-    if (!hg_orphans_.empty()) {
-        const std::vector<objects::ObjectId> orphans = std::move(hg_orphans_);
-        hg_orphans_.clear();
-        for (const objects::ObjectId id : orphans) {
-            // mcx4 t04 (REMAINING_GAPS §1.4 callers, kill path 0x391310 [H]; STATION_HANGARS_SOUND §2.9: Kill kills the
-            // contents list): in a skirmish an object with Tactical_Destruction_Decrements_Tech_Level that dies lowers its
-            // owner's tech level by 1 (the owner only, no ally sweep). [M] the orphaned contents of a dead container count
-            // as killed. ledger: consumes GameObjectType.Tactical_Destruction_Decrements_Tech_Level
-            if (cfg_.skirmish) {
-                const objects::ObjectHandle oh = store.find(id);
-                if (store.alive(oh) && catalog_->types().get(store.type(oh), objects::tags::Tactical_Destruction_Decrements_Tech_Level)) {
-                    const int32_t ow = store.owner(oh);
-                    if (ow >= 0 && static_cast<size_t>(ow) < hg_tech_bonus_.size()) --hg_tech_bonus_[static_cast<size_t>(ow)];
-                }
-            }
-            hg_remove_silently(id, store);
-            bt_kill_silently(mode, store.find(id));
-        }
-    }
-    if (!production_enabled()) return;
-    const objects::GameObjectTypes& types = catalog_->types();
-    production_->update(frame_);
-    const std::vector<th::BuildOrder> done(production_->completed().begin(), production_->completed().end());
-    production_->clear_completed();
-    for (const th::BuildOrder& o : done) {
-        prod_used_ = hg_used_ = true;
-        hg_forget(o.id);
-        const Unit* b = unit_by_id(o.builder);
-        if (!b || !b->alive || b->retreated || !store.alive(b->h) || o.type < 0) continue;  // builder gone: dropped
-        present(PresentationEventKind::ProductionCompleted, o.player, o.builder, o.type, o.id);  // ref2 t02
-        const auto t = static_cast<objects::TypeIndex>(o.type);
-        const Vec3 pos = store.position(b->h), facing = store.facing(b->h);
-        if (dummy_upgrade_behavior() != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, dummy_upgrade_behavior())) {
-            // DUMMY_UPGRADE: an object of the player in the builder's contents (no combat unit); its Skirmish_Automatic
-            // ability (e.g. Starbase_Upgrade_Ability) is scheduled by add_container.
-            objects::SpawnParams sp;
-            sp.type = t;
-            sp.owner = o.player;
-            sp.position = pos;
-            sp.facing = facing;
-            const objects::ObjectHandle h = store.create(sp);
-            if (!store.alive(h)) continue;
-            const objects::ObjectId id = store.id(h);
-            contents_->add(o.builder, id);
-            const std::vector<tc::ObjectId> none;
-            abilities_->add_container(id, desc_of(static_cast<uint32_t>(t)), o.player, none, frame_, &rng);
-            hg_upgrade_objs_.push_back(HgUpgradeObject{id, h});
-            track_upgrade(true, h, store);  // #459 (0x498170 -> 0x4b7090): the planet's persistent upgrade objects
-            // s78n t20 fix (SKIRMISH_SETUP §3 "Completion (0x498f70)": signal 0x22 is raised for every finished build,
-            // before the DUMMY_UPGRADE branch; AI_GALACTIC_3 §1.11: the AI build task waits for it): the upgrade's
-            // completion is reported too (no pool entry). Without it a land task force whose to-produce list holds an
-            // upgrade never finished Produce_Force - Tactical_Multiplayer_Build_Land_Units_Generic (not removable by
-            // the goal system) then held its plan for the rest of the battle and its player built no more units.
-            // [port] land only: in space the AI claims the new object of the type (claim_produced).
-            if (!space_) {
-                ProductionDone d;
-                d.player = o.player;
-                d.type = static_cast<uint32_t>(t);
-                records_.production_done_.push_back(d);
-            }
-        } else if (!space_) {
-            // q6 t19 (SKIRMISH_SETUP §3 / §3.1 item 1): a finished land build never spawns. 0x27fad0 appends the type to
-            // the player's reinforcement pool; the human / AI Reinforce drops it later through its landing object
-            // (Company_Transport_Unit, A1_READINGS §35). Signal 0x22 (production_done) tells the AI build task.
-            ProductionDone d;
-            d.player = o.player;
-            d.type = static_cast<uint32_t>(t);
-            (void)add_built_reserve(o.player, d.type, d.key);
-            records_.production_done_.push_back(d);
-        } else {
-            // Space: the normal tactical spawn at the builder [port: SKIRMISH_SETUP §3 puts space builds in the pool too;
-            // no initial order].
-            std::vector<objects::ObjectId> ordered;
-            (void)hg_spawn(mode, o.type, o.player, pos, facing, pos, false, rng, ordered);
-        }
-        // mcx4 t04 (build service 0x498170 [H], REMAINING_GAPS §1.4): a finished build of a type with
-        // Tactical_Build_Increments_Tech_Level sets every player allied with the builder's owner (itself included) that
-        // has the same faction to the owner's tech level + 1 (FoC: the skirmish EC_ / RC_ / UC_Level_*_Tech_Upgrade).
-        if (types.get(t, objects::tags::Tactical_Build_Increments_Tech_Level)) hg_raise_tech(o.player);
-    }
-}
-
-void TacticalBattle::hg_raise_tech(int32_t player) {
-    if (player < 0 || static_cast<size_t>(player) >= hg_tech_bonus_.size() || static_cast<size_t>(player) >= galaxy_->players().size()) return;
-    const int32_t next = hangar_rules().tech(player) + 1;
-    const uint32_t faction = galaxy_->players()[static_cast<size_t>(player)].faction;
-    for (size_t p = 0; p < hg_tech_bonus_.size() && p < galaxy_->players().size(); ++p) {
-        const auto pi = static_cast<int32_t>(p);
-        if (pi != player && (!combat_ || combat_->is_enemy(player, pi))) continue;  // 0x2823e0: allied (itself included)
-        if (galaxy_->players()[p].faction != faction) continue;
-        hg_tech_bonus_[p] = next - static_cast<int32_t>(galaxy_->players()[p].tech_level);
-    }
-    prod_used_ = true;
-}
-
 void TacticalBattle::set_garrison_spawn(objects::ObjectId id, bool on) {
     if (!hangars_ || !hangars_->has_carrier(id)) return;
     hangars_->set_spawn_enabled(id, on);
-    hg_used_ = true;
+    hg_.used = true;
 }
 
-// #822: the live host of BattleHangarGlue (battle_hangar_glue.hpp): reads only, through the battle's own members.
-class TacticalBattleHangarHost final : public BattleHangarHost {
+// #822: the live host of BattleHangarGlue (battle_hangar_glue.hpp): reads through the battle's own members. #882: also
+// the BattleHangarWriteHost of BattleHangarWorks (battle_hangar_works.hpp); `mode` is the battle mode of the writes that
+// spawn or kill (null for the hangar_rules() host, which never writes, and for the calls that need none).
+class TacticalBattleHangarHost final : public BattleHangarWriteHost {
 public:
-    explicit TacticalBattleHangarHost(const TacticalBattle& b) : b_(&b) {}
+    explicit TacticalBattleHangarHost(TacticalBattle& b, TacticalMode* mode = nullptr) : b_(&b), mode_(mode) {}
 
     const objects::GameObjectTypes& types() const override { return b_->catalog_->types(); }
     const objects::ListTag& buildable_list_tag() const override { return b_->buildable_list_tag(); }
@@ -997,7 +740,7 @@ public:
         return n;
     }
     int32_t tech_bonus(int32_t player) const override {
-        const std::vector<int32_t>& t = b_->hg_tech_bonus_;
+        const std::vector<int32_t>& t = b_->hg_.tech_bonus;
         return player >= 0 && static_cast<size_t>(player) < t.size() ? t[static_cast<size_t>(player)] : 0;
     }
 
@@ -1024,11 +767,108 @@ public:
     bool production_enabled() const override { return b_->production_enabled(); }
     const tactical::hangar::TacticalProduction* production() const override { return b_->production_.get(); }
 
+    // --- BattleHangarWriteHost ---
+    uint32_t frame() const override { return b_->frame_; }
+    bool space() const override { return b_->space_; }
+    float credits(int32_t player) const override { return b_->credits_get_ ? b_->credits_get_(player) : 0.0f; }
+    void add_credits(int32_t player, float delta) override {
+        if (b_->credits_add_) b_->credits_add_(player, delta);
+    }
+    void refund_credits(int32_t player, float amount) override { b_->credits_add_notified(player, amount); }
+    bool ai_build_time_multiplier(int32_t player, float& m) const override {
+        if (static_cast<size_t>(player) >= b_->ai_build_time_mult_.size()) return false;
+        m = b_->ai_build_time_mult_[static_cast<size_t>(player)];
+        return true;
+    }
+    bool corruption_time_factor(int32_t player, float& f) const override {
+        if (b_->cfg_.skirmish || !b_->galaxy_) return false;
+        f = b_->galaxy_->tactical_corruption_multiplier(b_->req_.info.planet, player,
+                                                        galactic::GalacticSim::TacticalCorruption::ProductionTime);
+        return true;
+    }
+    void present(PresentationEventKind kind, int32_t player, objects::ObjectId builder, int32_t type, uint32_t order) override {
+        b_->present(kind, player, builder, type, order);
+    }
+    void production_done(int32_t player, uint32_t type, bool to_pool) override { b_->hg_production_done(player, type, to_pool); }
+    void track_upgrade(bool add, objects::ObjectHandle h, const objects::ObjectStore& st) override { b_->track_upgrade(add, h, st); }
+    bool find_unit(objects::ObjectId id, UnitRef& out) const override {
+        const TacticalBattle::Unit* u = b_->unit_by_id(id);
+        if (!u) return false;
+        out.h = u->h;
+        out.type = u->type;
+        out.live = u->alive && !u->retreated;
+        return true;
+    }
+    objects::ObjectId spawn_unit(int32_t type, Vec3 pos, Vec3 facing, int32_t owner) override {
+        return b_->oi_spawn_unit(*mode_, type, pos, facing, owner);
+    }
+    void spawn_built(int32_t type, int32_t owner, Vec3 pos, Vec3 facing, SimRng& rng) override {
+        std::vector<objects::ObjectId> ordered;
+        (void)b_->hg_spawn(*mode_, type, owner, pos, facing, pos, false, rng, ordered);
+    }
+    void add_upgrade_abilities(objects::ObjectId id, objects::TypeIndex type, int32_t owner, SimRng& rng) override {
+        const std::vector<tc::ObjectId> none;
+        b_->abilities_->add_container(id, b_->desc_of(static_cast<uint32_t>(type)), owner, none, b_->frame_, &rng);
+    }
+    void forget_ability_object(objects::ObjectId id) override {
+        if (b_->abilities_ && b_->abilities_->has_object(id)) b_->abilities_->remove(id);
+    }
+    void kill_silently(objects::ObjectHandle h) override { b_->bt_kill_silently(*mode_, h); }
+    void complete_station_upgrade(objects::ObjectId old_station, objects::ObjectId new_station) override {
+        th::complete_station_upgrade(*b_->combat_, b_->hangars_.get(), old_station, new_station, b_->frame_);
+    }
+
 private:
-    const TacticalBattle* b_;
+    TacticalBattle* b_;
+    TacticalMode* mode_;
 };
 
 void TacticalBattle::hg_make_host() { hg_host_ = std::make_unique<TacticalBattleHangarHost>(*this); }
+
+void TacticalBattle::hg_production_done(int32_t player, uint32_t type, bool to_pool) {
+    ProductionDone d;
+    d.player = player;
+    d.type = type;
+    if (to_pool) (void)add_built_reserve(player, d.type, d.key);
+    records_.production_done_.push_back(d);
+}
+
+BattleHangarWorks TacticalBattle::hg_works(BattleHangarWriteHost& host) {
+    return BattleHangarWorks(host, hg_, BattleHangarSystems{contents_.get(), production_.get(), hangars_.get(), &engine_loops_});
+}
+
+// #882: the glue that writes battle state is BattleHangarWorks (battle_hangar_works.cpp); these are its battle entries.
+void TacticalBattle::hg_production(TacticalMode& mode, SimRng& rng) {
+    TacticalBattleHangarHost host(*this, &mode);
+    hg_works(host).production(mode.primary(), rng);
+}
+
+commands::RejectReason TacticalBattle::hg_production_command(TacticalMode& mode, uint8_t player, const commands::EventData& ev, bool ai) {
+    if (!production_enabled()) return commands::RejectReason::Unhandled;
+    BattleHangarWorks::ProductionOrder o;
+    o.location = ev.u("location");
+    if (o.location == commands::kNoObject || o.location > 0x7FFFFFFFu) return commands::RejectReason::InvalidTarget;
+    o.cancel = ev.u("cancel") != 0;
+    if (o.cancel) o.index = ev.u("index");
+    else o.type = ev.u("type_index");
+    TacticalBattleHangarHost host(*this, &mode);
+    return hg_works(host).production_command(mode.primary(), static_cast<int32_t>(player), o, ai);
+}
+
+void TacticalBattle::hg_station_upgrade(TacticalMode& mode, const tactical::abilities::SpawnRequest& q) {
+    TacticalBattleHangarHost host(*this, &mode);
+    hg_works(host).station_upgrade(mode.primary(), q.source, q.target);
+}
+
+void TacticalBattle::hg_unit_removed(objects::ObjectId id) {
+    TacticalBattleHangarHost host(*this);
+    hg_works(host).unit_removed(id);
+}
+
+void TacticalBattle::hg_remove_silently(objects::ObjectId id, const objects::ObjectStore& store) {
+    TacticalBattleHangarHost host(*this);
+    hg_works(host).remove_silently(id, store);
+}
 
 void TacticalBattle::hg_publish_engine_requests() {
     records_.engine_loop_requests_.assign(engine_loops_.requests().begin(), engine_loops_.requests().end());
@@ -1037,21 +877,21 @@ void TacticalBattle::hg_publish_engine_requests() {
 
 void TacticalBattle::hg_hash(StateHasher& h) const {
     if (hangars_) hangars_->hash(h);
-    h.u32(hg_launches_);
-    h.u32(static_cast<uint32_t>(hg_tech_bonus_.size()));
-    for (const int32_t t : hg_tech_bonus_) h.i32(t);
-    if (!prod_used_) return;  // station contents / tactical production (absent until used)
+    h.u32(hg_.launches);
+    h.u32(static_cast<uint32_t>(hg_.tech_bonus.size()));
+    for (const int32_t t : hg_.tech_bonus) h.i32(t);
+    if (!hg_.prod_used) return;  // station contents / tactical production (absent until used)
     if (contents_) contents_->hash(h);
     if (production_) production_->hash(h);
-    h.u32(static_cast<uint32_t>(hg_order_cost_.size()));
-    for (const HgOrderCost& c : hg_order_cost_) {
+    h.u32(static_cast<uint32_t>(hg_.order_cost.size()));
+    for (const BattleHangarState::OrderCost& c : hg_.order_cost) {
         h.u32(c.order);
         h.i32(c.player);
         h.f32(c.cost);
         h.boolean(c.ai);
     }
-    h.u32(static_cast<uint32_t>(hg_upgrade_objs_.size()));
-    for (const HgUpgradeObject& u : hg_upgrade_objs_) h.i32(u.id);
+    h.u32(static_cast<uint32_t>(hg_.upgrade_objs.size()));
+    for (const BattleHangarState::UpgradeObject& u : hg_.upgrade_objs) h.i32(u.id);
 }
 
 }  // namespace alamo::sim
@@ -1111,8 +951,8 @@ void TacticalBattle::ga_spawn_upgrades(TacticalMode& mode) {
         const objects::ObjectId id = store.id(h);
         const std::vector<tc::ObjectId> none;
         abilities_->add_container(id, desc_of(t), player, none, frame_, bt_rng_);
-        hg_upgrade_objs_.push_back(HgUpgradeObject{id, h});
-        prod_used_ = true;
+        hg_.upgrade_objs.push_back(BattleHangarState::UpgradeObject{id, h});
+        hg_.prod_used = true;
     };
     for (const auto& [player, t] : ga_upgrades_) {
         if (t >= types.size()) continue;

@@ -175,11 +175,11 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a.seq(b.oi_respawns_, [](auto& x, auto& r) { x(r.due, r.type, r.owner, r.pos, r.facing); });
     a(b.oi_global_frame_);
     // hangars / station upgrade / production
-    a.seq(b.hg_order_cost_, [](auto& x, auto& c) { x(c.order, c.player, c.cost, c.ai); });
-    a.seq(b.hg_upgrade_objs_, [](auto& x, auto& u) { x(u.id, u.h); });
-    a(b.hg_orphans_, b.prod_used_, b.hg_tech_bonus_);
-    a.seq(b.hg_upgrades_, [](auto& x, auto& u) { x(u.old_station, u.new_station, u.owner); });
-    a(b.hg_launches_, b.hg_used_);
+    a.seq(b.hg_.order_cost, [](auto& x, auto& c) { x(c.order, c.player, c.cost, c.ai); });
+    a.seq(b.hg_.upgrade_objs, [](auto& x, auto& u) { x(u.id, u.h); });
+    a(b.hg_.orphans, b.hg_.prod_used, b.hg_.tech_bonus);
+    a.seq(b.hg_.upgrades, [](auto& x, auto& u) { x(u.old_station, u.new_station, u.owner); });
+    a(b.hg_.launches, b.hg_.used);
     // fighter formations
     a.seq(b.fformations_, [](auto& x, auto& f) { x(f.key, f.flags, f.goal, f.goal_object); });  // no `pushed` (v6)
     // Saber_Throw thrower machines (state version 10)

@@ -88,6 +88,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       # Hangars / station upgrade / engine-loop requests (legacy docs/re/STATION_HANGARS_SOUND.md): engine/tactical/hangar.
       sim/src/tactical_battle_hangar.cpp
       sim/src/battle_hangar_glue.cpp         # #822 the hangar and production rules behind BattleHangarHost
+      sim/src/battle_hangar_works.cpp        # #882 the hangar glue that writes battle state (BattleHangarWriteHost)
     )
     target_link_libraries(alamo_sim_battle PUBLIC alamo_sim_base alamo_tactical_movement alamo_tactical_combat
                                                   alamo_tactical_abilities alamo_tactical_fog alamo_tactical_garrison
