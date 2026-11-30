@@ -5,6 +5,7 @@
 //   * read-only: the synthetic map for 600 ticks with and without a snapshot + interpolation + instance build
 //     after every tick -> identical per-tick CRC logs; the store digest is unchanged by a capture
 //   * thread determinism: snapshot digests per tick identical for 0/1/4/N workers and serial building
+//   * #812 snapshot fill: fill_snapshot from a hand-built battle view (StubBattleView) = the separate calls in the old order
 //   * instance conversion: transform, team colour (B.3), LOD_Bias, fade, background split, sticky hardpoints
 //   * GPU (skipped without a Vulkan 1.3 device): the synthetic sim map drawn offscreen (debug boxes, unlit)
 //     with 0 validation messages, PNG logs/render_sim_synthetic.png; the CRC log of that run = the headless one
@@ -33,6 +34,12 @@
 #include "alamo/render/sim_session.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/sim_view.hpp"
+#ifdef ALAMO_SIM_HAVE_BATTLES
+#include "alamo/render/ability_fx.hpp"     // #812
+#include "alamo/render/hardpoints.hpp"     // kEngineGlow*
+#include "alamo/render/snapshot_fill.hpp"  // #812 the one snapshot fill
+#include "alamo/test/stub_battle_view.hpp"
+#endif
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/terrain/placement.hpp"
 #include "alamo/vfs/vfs.hpp"
@@ -557,6 +564,149 @@ static void test_synthetic(const render::SyntheticSimWorld& w) {
     CHECK(all.objects.size() == 57);
 }
 
+#ifdef ALAMO_SIM_HAVE_BATTLES
+// ------------------------------------------------------------------------- #812 the one snapshot fill
+// The presentation-only object fields digest() leaves out (stealth fade, Lua hide, engine glow).
+static uint64_t presentation_digest(const render::SimSnapshot& s) {
+    uint64_t x = 1469598103934665603ull;
+    auto mix = [&x](uint64_t v) { x = (x ^ v) * 1099511628211ull; };
+    for (const render::SnapshotObject& o : s.objects) {
+        uint32_t st = 0, sp = 0;
+        std::memcpy(&st, &o.stealth_time, 4);
+        std::memcpy(&sp, &o.engine_speed_ratio, 4);
+        for (uint64_t v : {static_cast<uint64_t>(o.id), uint64_t{o.script_hidden ? 1u : 0u}, uint64_t{st}, uint64_t{o.engine_flags},
+                           uint64_t{o.engine_timer_frames}, uint64_t{sp}})
+            mix(v);
+    }
+    return x;
+}
+
+// fill_snapshot from a hand-built battle (StubBattleView: no campaign, no TacticalBattle) on the synthetic map: every
+// reader the view feeds without combat / ability state, and the same snapshot as the separate calls in the order the
+// game's capture made them before #812 (digest and the presentation-only fields).
+static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
+    render::SnapshotTypeTable table;
+    table.build(w.types, objects::ModeKind::Space);
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    render::SimSession s(w.types, js, w.map, *w.index);
+    render::SimSnapshot probe;
+    CHECK(render::capture_snapshot(s.host(), table, probe));
+    CHECK(probe.objects.size() >= 6);
+    if (probe.objects.size() < 6) return;
+    objects::ObjectId id[6];
+    for (size_t k = 0; k < 6; ++k) id[k] = probe.objects[k].id;
+    const objects::TypeIndex drawable = probe.objects[0].type;
+
+    test::StubBattleView v;
+    v.frame_value = 50;
+    v.effects = {{id[0], "SMOKE_A", 75, 40}, {id[1], "", 50, 41}, {999999, "GONE", 75, 42}};  // empty / absent: dropped
+    v.space = true;
+    v.unit(id[1]).holder = id[0];
+    v.unit(id[2]).has_attitude = true;
+    v.unit(id[2]).roll = 0.25f;
+    v.unit(id[2]).pitch = -0.5f;
+    v.unit(id[3]).movable = true;
+    v.unit(id[3]).movement.speed = 5.0f;
+    v.unit(id[3]).movement.max_speed = 10.0f;
+    v.unit(id[3]).engines_online = 0;  // off, timed until frame 80
+    v.unit(id[3]).engine_reenable = 80;
+    v.locomotors[static_cast<uint32_t>(probe.objects[3].type)] = "SIMPLE_SPACE_LOCOMOTOR";
+    v.unit(id[4]).fog_hidden = true;
+    const std::vector<uint8_t> fog_state = {0, 1, 2, 3}, fog_fade = {255, 255, 0, 0};
+    v.fog_on = true;
+    v.fog_view.valid = true;
+    v.fog_view.player = 0;
+    v.fog_view.width = v.fog_view.height = 2;
+    v.fog_view.cell_w = v.fog_view.cell_h = 100.0f;
+    v.fog_view.state = fog_state;
+    v.fog_view.fade = fog_fade;
+    v.reinforce_on = true;
+    v.reinforce_cells = {1, 0, 1, 0};
+
+    render::SimSnapshot prev;  // id[0] had unit ability 3 active: Deactivated now
+    prev.objects = {probe.objects[0]};
+    prev.objects[0].ability_bits[0] = uint64_t{1} << 3;
+    const objects::ObjectId corpse_id = 100000;
+    std::vector<render::SnapshotEffect> host_fx(1), lua_fx(2);
+    host_fx[0] = {id[2], "LOB", 239, 50};
+    lua_fx[0] = {id[0], "LUA_FX", render::kEffectLua, 50};
+    lua_fx[0].lua_seq = 1;
+    lua_fx[1] = {corpse_id, "LUA_ON_CORPSE", render::kEffectLua, 50};  // the corpse comes after the Lua effects: dropped
+    lua_fx[1].lua_seq = 2;
+    render::SnapshotCorpse corpse;
+    corpse.id = corpse_id;
+    corpse.type = drawable;
+    corpse.alpha = 0.5f;
+    const std::vector<render::SnapshotCorpse> corpses = {corpse};
+    const std::vector<render::SnapshotMuzzle> muzzles = {{id[0], "MuzzleA_00", -1, -1}};
+    const std::vector<render::SnapshotFootPlant> plants = {{id[1], 1, {1, 2, 3}, "FP"}};
+
+    render::SnapshotFill in;
+    in.table = &table;
+    in.prev = &prev;
+    in.local_player = 0;
+    in.fog_reinforce = true;
+    in.script_hidden = [&id](objects::ObjectId o) { return o == id[5]; };
+    in.host_effects = host_fx;
+    in.lua_effects = lua_fx;
+    in.corpses = corpses;
+    in.muzzles = muzzles;
+    in.foot_plants = plants;
+    render::AbilityFxTracker fx_a, fx_b;
+    in.ability_fx = &fx_a;
+    render::SimSnapshot snap;
+    CHECK(render::fill_snapshot(s.host(), &v, in, snap));
+    const render::SnapshotObject* o0 = snap.find(id[0]);
+    const render::SnapshotObject *o1 = snap.find(id[1]), *o2 = snap.find(id[2]), *o3 = snap.find(id[3]), *o4 = snap.find(id[4]),
+                                 *o5 = snap.find(id[5]), *oc = snap.find(corpse_id);
+    CHECK(o0 && o1 && o2 && o3 && o4 && o5 && oc);
+    if (!(o0 && o1 && o2 && o3 && o4 && o5 && oc)) return;
+    CHECK(snap.effects.size() == 3 && snap.effects[0].asset == "SMOKE_A" && snap.effects[1].asset == "LUA_FX" &&
+          snap.effects[1].lua_seq == 1 && snap.effects[2].asset == "LOB");  // ascending id, report order per id
+    CHECK((o1->flags & render::kSnapContained) != 0 && (o0->flags & render::kSnapContained) == 0);
+    CHECK(o5->script_hidden && !o0->script_hidden);
+    CHECK((o4->flags & render::kSnapFogHidden) != 0 && (o3->flags & render::kSnapFogHidden) == 0);
+    CHECK(snap.fog && snap.fog->width == 2 && snap.fog->state.size() == 4 && snap.fog->reinforce.size() == 4 && snap.fog->reinforce[2] == 1);
+    CHECK(o2->roll == 0.25f && o2->pitch == -0.5f && o1->roll == 0.0f);
+    CHECK(o3->engine_flags == (render::kEngineGlowUnit | render::kEngineGlowOff) && o3->engine_timer_frames == 30 &&
+          o3->engine_speed_ratio == 0.5f && o2->engine_flags == 0);
+    CHECK((oc->flags & render::kSnapCorpse) != 0 && oc->fade == 0.5f);
+    CHECK(snap.muzzles.size() == 1 && snap.foot_plants.size() == 1 && snap.foot_plants[0].foot == 1);
+    CHECK(snap.ability_events.size() == 1 && snap.ability_events[0].id == id[0] && snap.ability_events[0].type == 3 &&
+          snap.ability_events[0].kind == render::SnapshotAbilityKind::Deactivated);
+    CHECK(snap.projectiles.empty() && snap.beams.empty() && snap.jamming.jammers.empty() && snap.hardpoint_events.empty());
+
+    // The separate calls in the order BattleView::capture made them before #812.
+    render::SimSnapshot ref;
+    CHECK(render::capture_snapshot(s.host(), table, ref));
+    render::apply_battle_state(v, ref, &table, nullptr);
+    render::apply_battle_projectiles(v, ref, table);
+    render::apply_battle_zaps(v, ref, &prev, nullptr);
+    render::apply_battle_jamming(v, 0, ref, &table);
+    render::append_snapshot_effects(ref, host_fx);
+    render::apply_contained(ref, [&v](const render::SnapshotObject& o) { return v.contained_by(o.id) != objects::kNoObjectId; });
+    render::apply_script_hidden(ref, [&id](const render::SnapshotObject& o) { return o.id == id[5]; });
+    render::apply_battle_fog(v, 0, ref);
+    render::apply_battle_fog_reinforce(v, 0, ref);
+    render::append_snapshot_effects(ref, lua_fx);
+    render::add_snapshot_corpses(ref, table, corpses);
+    render::set_snapshot_muzzles(ref, muzzles);
+    render::set_snapshot_foot_plants(ref, plants);
+    render::apply_battle_ability_fx(v, fx_b, {}, nullptr, ref, &table);
+    render::set_snapshot_ability_events(ref, &prev);
+    CHECK(snap.digest() == ref.digest() && presentation_digest(snap) == presentation_digest(ref));
+    std::printf("  snapshot fill: digest %016" PRIx64 " (separate calls %016" PRIx64 "), presentation %016" PRIx64 " (%016" PRIx64 ")\n",
+                snap.digest(), ref.digest(), presentation_digest(snap), presentation_digest(ref));
+
+    // No battle: the store, the corpses / muzzles / foot plants and the ability events only.
+    render::SimSnapshot bare;
+    CHECK(render::fill_snapshot(s.host(), nullptr, in, bare));
+    const render::SnapshotObject* b1 = bare.find(id[1]);
+    CHECK(bare.effects.empty() && !bare.fog && b1 && (b1->flags & render::kSnapContained) == 0 && bare.find(corpse_id) &&
+          bare.muzzles.size() == 1 && bare.ability_events.size() == 1);
+}
+#endif
+
 // --------------------------------------------------------------------------------- instance builder
 static void test_instances(const render::SyntheticSimWorld& w) {
     render::SnapshotTypeTable table;
@@ -871,6 +1021,9 @@ int main() {
     if (world) {
         test_synthetic(*world);
         test_instances(*world);
+#ifdef ALAMO_SIM_HAVE_BATTLES
+        test_snapshot_fill(*world);
+#endif
         test_projectiles(*world);
         test_gpu(*world, src_dir);
     } else {

@@ -281,8 +281,9 @@ public:
 
 private:
     // S8 t31 (legacy docs/re/TACTICAL_COMBAT.md "Charge-up"): the charging lobbing units' Lobbing_Superweapon_Chargeup_Particle on
-    // Lobbing_Superweapon_Chargeup_Particle_Bone_Name as attached effects (percent kEffectLobChargeup).
-    void append_lob_chargeups(const sim::TacticalBattle& battle, render::SimSnapshot& snap);
+    // Lobbing_Superweapon_Chargeup_Particle_Bone_Name as attached effects (percent kEffectLobChargeup): the fill's host
+    // effects (render::SnapshotFill::host_effects). Drops the cues whose order is gone or charged.
+    std::vector<render::SnapshotEffect> lob_chargeup_effects(const sim::TacticalBattle& battle);
 
     GpuCore* gpu_ = nullptr;
     const objects::GameObjectTypes* types_ = nullptr;  // the lobbing XML tags

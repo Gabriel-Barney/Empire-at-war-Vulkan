@@ -17,7 +17,7 @@
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/sim/sim_host.hpp"
 #ifdef ALAMO_SIM_HAVE_BATTLES
-#include "alamo/sim/tactical_battle.hpp"  // Int-B: attached_effects(), combat hardpoints (apply_battle_state)
+#include "alamo/sim/battle_read_view.hpp"  // #812: the battle readers take the battle read view
 #include "alamo/tactical/abilities/ability_system.hpp"  // R4 ability effects, R5 stealth (const queries only)
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"      // R5 hardpoint events
@@ -678,8 +678,13 @@ void apply_snapshot_attitude(SimSnapshot& snap, const std::function<bool(ObjectI
 }
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
-void apply_battle_projectiles(const sim::TacticalBattle& battle, SimSnapshot& snap, const SnapshotTypeTable& table) {
-    const tactical::combat::CombatSystem& combat = battle.combat();
+void apply_battle_projectiles(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable& table) {
+    const tactical::combat::CombatSystem* cs = battle.combat_system();
+    if (!cs) {
+        snap.projectiles.clear();
+        return;
+    }
+    const tactical::combat::CombatSystem& combat = *cs;
     const std::vector<tactical::combat::ProjectileDesc>& descs = combat.data().projectiles;
     std::vector<objects::TypeIndex> types(descs.size(), objects::kNone);
     for (size_t i = 0; i < descs.size(); ++i) types[i] = table.find(descs[i].name);
@@ -696,16 +701,17 @@ void apply_battle_projectiles(const sim::TacticalBattle& battle, SimSnapshot& sn
     set_snapshot_projectiles(snap, views, types);
 }
 
-void apply_battle_state(const sim::TacticalBattle& battle, SimSnapshot& snap, const SnapshotTypeTable* table,
+void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable* table,
                         const BeamStyleTable* beam_styles) {
     std::vector<SnapshotEffect> fx;
     for (const sim::AttachedEffect& e : battle.attached_effects()) fx.push_back({e.id, e.asset, e.percent, e.frame});
-    const tactical::abilities::AbilitySystem& ab = battle.abilities();
-    const tactical::combat::CombatSystem& combat = battle.combat();
+    const tactical::abilities::AbilitySystem* abp = battle.ability_system();
+    const tactical::combat::CombatSystem* cs = battle.combat_system();
     // R5: per object the active unit-ability bits, the stealth mesh state and the shield fraction (const queries).
     for (SnapshotObject& o : snap.objects) {
-        if (combat.has_unit(o.id) && combat.max_shield_of(o.id) > 0.0f) o.shield_fraction = combat.shield_fraction(o.id);
-        if (!ab.has_object(o.id)) continue;
+        if (cs && cs->has_unit(o.id) && cs->max_shield_of(o.id) > 0.0f) o.shield_fraction = cs->shield_fraction(o.id);
+        if (!abp || !abp->has_object(o.id)) continue;
+        const tactical::abilities::AbilitySystem& ab = *abp;
         for (uint32_t t = 0; t <= tactical::abilities::kMaxAbilityType && t < 128; ++t) {
             const auto type = static_cast<uint8_t>(t);
             if (ab.has_ability(o.id, type) && ab.is_active(o.id, type)) o.ability_bits[t / 64] |= uint64_t{1} << (t % 64);
@@ -728,22 +734,22 @@ void apply_battle_state(const sim::TacticalBattle& battle, SimSnapshot& snap, co
     // (its service runs for corvettes, frigates, capitals and transports; #76 t01 checks the token): engines off (a
     // destroyed engine hard point or a disable), the timed disable's frames left, ion stun, v / V.
     if (battle.is_space()) {
-        const tactical::movement::MovementSystem& mv = battle.movement();
         for (SnapshotObject& o : snap.objects) {
             const int32_t on = battle.engines_online(o.id);
-            if (on < 0 || !mv.has_unit(o.id)) continue;
-            const tactical::movement::UnitView v = mv.view(o.id);
+            if (on < 0 || !battle.has_movement(o.id)) continue;
+            const tactical::movement::UnitView v = battle.movement_view(o.id);
             if (v.locomotor == tactical::movement::LocomotorKind::Fighter) continue;
             if (!engine_glow_locomotor(battle.locomotor_token(static_cast<uint32_t>(o.type)))) continue;  // #76 t01
             o.engine_flags = static_cast<uint8_t>(kEngineGlowUnit | (on == 0 ? kEngineGlowOff : 0) |
-                                                  (combat.ion_stunned(o.id, battle.frame()) ? kEngineGlowIonStun : 0));
-            const uint32_t re = battle.engines().reenable_frame(o.id);
+                                                  (cs && cs->ion_stunned(o.id, battle.frame()) ? kEngineGlowIonStun : 0));
+            const uint32_t re = battle.engine_reenable_frame(o.id);
             o.engine_timer_frames = on == 0 && re > battle.frame() ? re - battle.frame() : 0u;
             o.engine_speed_ratio = v.max_speed > 0.0f ? v.speed / v.max_speed : 0.0f;
         }
     }
     // R4: Particle_Effect of active unit abilities (resolved through the type table).
-    if (table) {
+    if (table && abp) {
+        const tactical::abilities::AbilitySystem& ab = *abp;
         for (const SnapshotObject& o : snap.objects) {
             if (!ab.has_object(o.id)) continue;
             for (uint32_t t = 0; t <= tactical::abilities::kMaxAbilityType; ++t) {
@@ -759,24 +765,31 @@ void apply_battle_state(const sim::TacticalBattle& battle, SimSnapshot& snap, co
         }
     }
     set_snapshot_effects(snap, fx);
-    apply_hardpoint_source(
-        snap, [&combat](ObjectId id) { return combat.hardpoint_count(id); },
-        [&combat](ObjectId id, uint32_t k) { return combat.hardpoint_destroyed(id, k); });
     std::vector<SnapshotHardpointEvent> hp;
-    for (const tactical::combat::HardpointEvent& e : combat.hardpoint_events()) hp.push_back({e.owner, e.index});
-    // Only objects whose hardpoint list matches the combat one (apply_hardpoint_source's rule).
-    std::erase_if(hp, [&](const SnapshotHardpointEvent& e) {
-        const SnapshotObject* o = snap.find(e.id);
-        return !o || combat.hardpoint_count(e.id) != o->hardpoint_count;
-    });
+    if (cs) {
+        const tactical::combat::CombatSystem& combat = *cs;
+        apply_hardpoint_source(
+            snap, [&combat](ObjectId id) { return combat.hardpoint_count(id); },
+            [&combat](ObjectId id, uint32_t k) { return combat.hardpoint_destroyed(id, k); });
+        for (const tactical::combat::HardpointEvent& e : combat.hardpoint_events()) hp.push_back({e.owner, e.index});
+        // Only objects whose hardpoint list matches the combat one (apply_hardpoint_source's rule).
+        std::erase_if(hp, [&](const SnapshotHardpointEvent& e) {
+            const SnapshotObject* o = snap.find(e.id);
+            return !o || combat.hardpoint_count(e.id) != o->hardpoint_count;
+        });
+    }
     set_snapshot_hardpoint_events(snap, hp);
     // fighter / flyer roll and pitch (bike lean) from the movement system.
     apply_snapshot_attitude(snap, [&battle](ObjectId id, float& r, float& p) { return battle.unit_attitude(id, r, p); });
     apply_battle_beams(battle, snap, beam_styles);  // R5 ability beams
 }
 
-void apply_battle_beams(const sim::TacticalBattle& battle, SimSnapshot& snap, const BeamStyleTable* styles) {
-    apply_beams(battle.abilities(), battle.combat(), battle.frame(), snap, styles);
+void apply_battle_beams(const sim::BattleReadView& battle, SimSnapshot& snap, const BeamStyleTable* styles) {
+    if (!battle.ability_system() || !battle.combat_system()) {
+        snap.beams.clear();
+        return;
+    }
+    apply_beams(*battle.ability_system(), *battle.combat_system(), battle.frame(), snap, styles);
 }
 
 void apply_beams(const tactical::abilities::AbilitySystem& ab, const tactical::combat::CombatSystem& combat, uint32_t frame,
@@ -843,8 +856,9 @@ void apply_beams(const tactical::abilities::AbilitySystem& ab, const tactical::c
     }
 }
 
-void apply_battle_zaps(const sim::TacticalBattle& battle, SimSnapshot& snap, const SimSnapshot* prev, const BeamStyleTable* styles) {
-    apply_beam_zaps(battle.abilities(), battle.combat(), battle.frame(), snap, prev, styles);
+void apply_battle_zaps(const sim::BattleReadView& battle, SimSnapshot& snap, const SimSnapshot* prev, const BeamStyleTable* styles) {
+    if (!battle.ability_system() || !battle.combat_system()) return;
+    apply_beam_zaps(*battle.ability_system(), *battle.combat_system(), battle.frame(), snap, prev, styles);
 }
 
 void apply_beam_zaps(const tactical::abilities::AbilitySystem& ab, const tactical::combat::CombatSystem& combat, uint32_t frame,
@@ -907,10 +921,11 @@ void apply_beam_zaps(const tactical::abilities::AbilitySystem& ab, const tactica
 }
 
 // R5 sensor jamming (ABILITY_VISUALS §3): jammed objects (Is_Jammed, the radar filter's input) and the jammers' visuals.
-void apply_battle_jamming(const sim::TacticalBattle& battle, int32_t local_player, SimSnapshot& snap, const SnapshotTypeTable* table) {
+void apply_battle_jamming(const sim::BattleReadView& battle, int32_t local_player, SimSnapshot& snap, const SnapshotTypeTable* table) {
     snap.jamming = {};
-    const tactical::abilities::AbilitySystem& ab = battle.abilities();
-    const tactical::combat::CombatSystem& combat = battle.combat();
+    if (!battle.ability_system() || !battle.combat_system()) return;
+    const tactical::abilities::AbilitySystem& ab = *battle.ability_system();
+    const tactical::combat::CombatSystem& combat = *battle.combat_system();
     const uint32_t frame = battle.frame();
     std::vector<SnapshotEffect> fx;
     for (const SnapshotObject& o : snap.objects) {  // ascending id
@@ -951,24 +966,24 @@ void apply_battle_jamming(const sim::TacticalBattle& battle, int32_t local_playe
 #endif
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
-void apply_battle_fog(const sim::TacticalBattle& battle, int32_t local_player, SimSnapshot& snap) {
-    const tactical::fog::FogOfWar* fog = battle.fog();
-    if (!fog) {
+void apply_battle_fog(const sim::BattleReadView& battle, int32_t local_player, SimSnapshot& snap) {
+    if (!battle.has_fog()) {
         snap.fog.reset();
         apply_fog_hidden(snap, nullptr);
         return;
     }
-    snap.fog = fog_frame_input(fog->render_view(local_player));
-    const tactical::abilities::AbilitySystem& ab = battle.abilities();
+    snap.fog = fog_frame_input(battle.fog_render_view(local_player));
+    const tactical::abilities::AbilitySystem* ab = battle.ability_system();
     const uint32_t frame = battle.frame();
     apply_fog_hidden(snap, [&](const SnapshotObject& o) {
         if (battle.fog_object_hidden(local_player, o.id, false)) return true;
         // HideWhenFogged also hides enemy objects that are stealthed (FOG_OF_WAR §5.4, ABILITIES_HARDPOINTS §3.7).
-        return o.owner != local_player && !fog->allied(local_player, o.owner) && ab.has_object(o.id) && ab.is_stealthed(o.id, frame);
+        return o.owner != local_player && !battle.fog_allied(local_player, o.owner) && ab && ab->has_object(o.id) &&
+               ab->is_stealthed(o.id, frame);
     });
 }
 
-void apply_battle_fog_reinforce(const sim::TacticalBattle& battle, int32_t local_player, SimSnapshot& snap) {
+void apply_battle_fog_reinforce(const sim::BattleReadView& battle, int32_t local_player, SimSnapshot& snap) {
     if (!snap.fog) return;
     std::vector<uint8_t> cells;
     if (!battle.fog_reinforce_overlay(local_player, cells) || cells.size() != snap.fog->cells()) return;

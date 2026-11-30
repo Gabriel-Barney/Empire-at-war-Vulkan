@@ -28,7 +28,7 @@
 #include "alamo/render/sim_snapshot.hpp"
 
 namespace alamo::sim {
-class TacticalBattle;
+class BattleReadView;
 }
 namespace alamo::objects {
 class GameObjectTypes;
@@ -101,7 +101,7 @@ void shield_penetration_pose(Vec3 normal, float (&rotation_deg)[3]);
 // the abilities' visual events after tracker.visual_serial (a particle name that is no object type: none, as retail's
 // unknown type); then tracker.apply. `status_bones` = GameConstants
 // Object_Visual_Status_Particle_Attach_Bone_Names (stun / infection placement); `types` gives Particle_Lifetime_Frames.
-void apply_battle_ability_fx(const sim::TacticalBattle& battle, AbilityFxTracker& tracker, std::string_view status_bones,
+void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker& tracker, std::string_view status_bones,
                              const objects::GameObjectTypes* types, SimSnapshot& snap, const SnapshotTypeTable* table);
 #endif
 

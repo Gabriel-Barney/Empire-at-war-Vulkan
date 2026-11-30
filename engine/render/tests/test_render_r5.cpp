@@ -464,7 +464,7 @@ static void test_builder() {
                                              {7, true, {drawable, 0, {0, 0, 0}, {1, 0, 0}}, 0.0f},   // faded out
                                              {9, true, {0xFFFFFFFFu, 0, {0, 0, 0}, {1, 0, 0}}, 1.0f}};
         const std::vector<render::SnapshotCorpse> sc = render::snapshot_corpses(raw, 100);
-        CHECK(sc.size() == 4 && sc[0].id == 3 && sc[0].position.z == 9.0f && sc[0].alpha == 0.5f);
+        CHECK(sc.size() == 4 && sc[0].id == 3 && sc[0].position.z == 9.0f && sc[0].alpha == 0.5f && sc[0].roll == 0.0f);  // #812: no roll
         render::add_snapshot_corpses(s, table, sc);
         CHECK(s.objects.size() == 3 && s.objects[1].id == 3 && (s.objects[1].flags & render::kSnapCorpse) && s.objects[1].fade == 0.5f &&
               s.objects[1].health == 0.0f && s.objects[1].facing.y == 1.0f);
@@ -727,26 +727,12 @@ static void test_stage2_builder() {
     CHECK(fi.objects[0].script_hidden && !fi.objects[1].script_hidden);
     render::apply_script_hidden(s, nullptr);
     CHECK(!s.objects[0].script_hidden);
-    // Corpse roll through the template (a record with info.roll).
-    struct RollCorpse {
-        int32_t id;
-        bool detached;
-        struct {
-            uint32_t object_type;
-            int32_t owner;
-            float position[3];
-            float facing[3];
-            float roll;
-        } info;
-        float alpha(uint64_t) const { return 1.0f; }
-    };
-    const std::vector<RollCorpse> rc = {{9, true, {0, 0, {0, 0, 0}, {1, 0, 0}, 0.75f}}};
-    CHECK(render::snapshot_corpses(rc, 0)[0].roll == 0.75f);
-    // Muzzles by bone index / own weapon (SimAnimation::Muzzle: id, bone, until).
+    // Muzzles by bone index / own weapon (SimAnimation::Muzzle: id, bone, until, hardpoint).
     struct SimMuzzle {
         int32_t id;
         int32_t bone;
         uint64_t until;
+        int32_t hardpoint = -1;
     };
     const std::vector<SimMuzzle> sm = {{4, 2, 10}, {5, -1, 9}, {6, 1, 8}};
     const std::vector<render::SnapshotMuzzle> smz = render::snapshot_muzzles(sm, 8);

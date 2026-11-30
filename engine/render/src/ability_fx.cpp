@@ -10,7 +10,7 @@
 
 #include "alamo/objects/game_object_types.hpp"
 #ifdef ALAMO_SIM_HAVE_BATTLES
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
@@ -137,11 +137,12 @@ std::string join_bones(const std::vector<std::string>& bones) {
 
 }  // namespace
 
-void apply_battle_ability_fx(const sim::TacticalBattle& battle, AbilityFxTracker& tracker, std::string_view status_bones,
+void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker& tracker, std::string_view status_bones,
                              const objects::GameObjectTypes* types, SimSnapshot& snap, const SnapshotTypeTable* table) {
     namespace ab_ns = tactical::abilities;
-    const ab_ns::AbilitySystem& ab = battle.abilities();
-    const tactical::combat::CombatSystem& combat = battle.combat();
+    if (!battle.ability_system() || !battle.combat_system()) return;  // a hand-built view: no ability visuals
+    const ab_ns::AbilitySystem& ab = *battle.ability_system();
+    const tactical::combat::CombatSystem& combat = *battle.combat_system();
     AbilityFxInput in;
     in.frame = battle.frame();
     // [port] the victim keeps no infector type: Infection_Particle of the first special that names one (vanilla: IG-88 only).

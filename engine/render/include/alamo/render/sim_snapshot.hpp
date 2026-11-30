@@ -49,7 +49,7 @@ class GameObjectTypes;
 }
 namespace alamo::sim {
 class SimHost;
-class TacticalBattle;
+class BattleReadView;
 }
 
 namespace alamo::render {
@@ -509,8 +509,9 @@ void set_snapshot_foot_plants(SimSnapshot& snap, std::span<const SnapshotFootPla
 // (Deactivated) in type order, then StealthOn / StealthOff; objects new in `snap` report their active bits as
 // Activated. Ascending id.
 void set_snapshot_ability_events(SimSnapshot& snap, const SimSnapshot* prev);
-// sim::SimAnimation::muzzles(mode) records (fields id, bone, until) still showing at `frame` (frame < until) ->
-// SnapshotMuzzles (bone index, -1 = the object's own Muzzle* bones). Header template: render does not link the sim here.
+// sim::SimAnimation::muzzles(mode) records (fields id, hardpoint, bone, until) still showing at `frame` (frame < until) ->
+// SnapshotMuzzles (bone index, -1 = the object's own Muzzle* bones). Header template: render does not link the sim here;
+// every field is read directly (#812), so a renamed SimAnimation::Muzzle field fails to compile at the game's call.
 template <class MuzzleRange>
 std::vector<SnapshotMuzzle> snapshot_muzzles(const MuzzleRange& muzzles, uint64_t frame) {
     std::vector<SnapshotMuzzle> out;
@@ -519,11 +520,9 @@ std::vector<SnapshotMuzzle> snapshot_muzzles(const MuzzleRange& muzzles, uint64_
         SnapshotMuzzle s;
         s.id = static_cast<objects::ObjectId>(m.id);
         s.bone_index = static_cast<int32_t>(m.bone);
-        // Int-final: records with a hardpoint field (SimAnimation::Muzzle): a fire bone the sim resolved in the object's
-        // skeleton stays a bone-index muzzle on the object; an unresolved one of hardpoint k is placed on k's attached
-        // model (Model_To_Attach: its Muzzle* bones, sim_view.cpp).
-        if constexpr (requires { m.hardpoint; })
-            if (m.bone < 0 && m.hardpoint >= 0) s.hardpoint = static_cast<int32_t>(m.hardpoint);
+        // Int-final: a fire bone the sim resolved in the object's skeleton stays a bone-index muzzle on the object; an
+        // unresolved one of hardpoint k is placed on k's attached model (Model_To_Attach: its Muzzle* bones, sim_view.cpp).
+        if (m.bone < 0 && m.hardpoint >= 0) s.hardpoint = static_cast<int32_t>(m.hardpoint);
         out.push_back(s);
     }
     return out;
@@ -546,32 +545,35 @@ std::vector<SnapshotFootPlant> snapshot_foot_plants(const EventRange& events) {
     return out;
 }
 #ifdef ALAMO_SIM_HAVE_BATTLES
+// The battle readers below take the battle read view (alamo/sim/battle_read_view.hpp) and are the parts of
+// render::fill_snapshot (snapshot_fill.hpp), which runs them in their order; hosts call fill_snapshot. A view without a
+// combat / ability system (a hand-built one) skips what needs it.
 // Both of the above from a running battle (snapshot captured from the battle's tactical mode): attached_effects(),
 // CombatSystem::hardpoint_count / hardpoint_destroyed and (R5) this tick's CombatSystem::hardpoint_events, and
 // the movement attitude of every mover (TacticalBattle::unit_attitude through apply_snapshot_attitude). With `table`
 // (R4) also the Particle_Effect of every active unit ability (AbilitySystem::is_active + record): the name is resolved as
 // a GameObjectType (its model, e.g. a Particles.xml type) and used as an ALO name otherwise; one effect per (object,
 // ability type), SnapshotEffect::percent = kEffectAbilityBase + type. Const reads between ticks only.
-void apply_battle_state(const sim::TacticalBattle& battle, SimSnapshot& snap, const SnapshotTypeTable* table = nullptr,
+void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable* table = nullptr,
                         const BeamStyleTable* beam_styles = nullptr);
 // R5 ability beams (ABILITY_VISUALS §2 / §4 / §6.1): snap.beams from the battle - one record per applied Tractor_Beam (30),
 // Energy_Weapon (31; target hardpoint = the ordered one, else the best, CombatSystem::choose_target_hardpoint), Super_Laser
 // (55, once its active phase runs) and Leech_Shields (58) special; a Laser_Defense (56) zap only while the sim's
 // AbilityEvent::Zap is still pending (the host's tick clears it: use apply_battle_zaps). The beam fields come from `styles`
 // (the ability XML over the GameConstants fallbacks; null = the GC-only defaults). Const reads only. apply_battle_state calls it.
-void apply_battle_beams(const sim::TacticalBattle& battle, SimSnapshot& snap, const BeamStyleTable* styles = nullptr);
+void apply_battle_beams(const sim::BattleReadView& battle, SimSnapshot& snap, const BeamStyleTable* styles = nullptr);
 // R5 laser-defense zaps (kind 56, fixed end) of this tick from `prev` (the previously captured snapshot, null = none) and
 // snap.projectiles: call AFTER apply_battle_projectiles. See apply_beam_zaps (sim_beams.hpp).
-void apply_battle_zaps(const sim::TacticalBattle& battle, SimSnapshot& snap, const SimSnapshot* prev, const BeamStyleTable* styles = nullptr);
+void apply_battle_zaps(const sim::BattleReadView& battle, SimSnapshot& snap, const SimSnapshot* prev, const BeamStyleTable* styles = nullptr);
 // The battle's live projectiles (CombatSystem::projectile(i), alive ones) into snap.projectiles, ascending serial. The
 // type of each ProjectileDesc is the table's type of the same name (ProjectileDesc::name = the GameObjectType name the
 // battle catalog built it from), resolved once per call; unknown names keep kNone (not drawn). Const reads only.
-void apply_battle_projectiles(const sim::TacticalBattle& battle, SimSnapshot& snap, const SnapshotTypeTable& table);
+void apply_battle_projectiles(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable& table);
 // R5 sensor jamming (ABILITY_VISUALS §3): snap.jamming from the battle (AbilitySystem::jamming_special, CombatSystem::is_jammed;
 // const reads between ticks, call after apply_battle_state / apply_battle_fog). `local_player` decides SnapshotJammer::allied
 // (CombatSystem::is_enemy). A jammer with an Owner_Particle_Effect adds a SnapshotEffect (percent kEffectJamming, bone = the
 // first Owner_Particle_Bone_Name, asset resolved through `table` like the R4 ability effects) and no SnapshotJammer.
-void apply_battle_jamming(const sim::TacticalBattle& battle, int32_t local_player, SimSnapshot& snap, const SnapshotTypeTable* table = nullptr);
+void apply_battle_jamming(const sim::BattleReadView& battle, int32_t local_player, SimSnapshot& snap, const SnapshotTypeTable* table = nullptr);
 #endif
 void sort_snapshot_projectiles(SimSnapshot& snap);  // ascending serial (stable)
 // The same from any projectile view list (tests / other hosts): records with fields serial, desc, owner, shooter, pos,
@@ -600,11 +602,11 @@ void set_snapshot_projectiles(SimSnapshot& snap, const ViewRange& views, std::sp
 // reports hidden, or that is an enemy (not FogOfWar::allied) of the local player and AbilitySystem::is_stealthed (FOG_OF_WAR
 // §5.4). The local player must be marked human in the fog (FogOfWar::set_human) - non-human players are never fogged
 // (§5.1 AI gate). Const reads between ticks only; nothing in the sim changes.
-void apply_battle_fog(const sim::TacticalBattle& battle, int32_t local_player, SimSnapshot& snap);
+void apply_battle_fog(const sim::BattleReadView& battle, int32_t local_player, SimSnapshot& snap);
 // R5: the space reinforcement overlay of `local_player` (TacticalBattle::fog_reinforce_overlay, TACTICAL_GAPS §5.5) into
 // snap.fog->reinforce (the fog input is copied once). No-op without a fog input or when the battle samples nothing. Call
 // it after apply_battle_fog, only while the overlay is shown (host: placing a space reinforcement).
-void apply_battle_fog_reinforce(const sim::TacticalBattle& battle, int32_t local_player, SimSnapshot& snap);
+void apply_battle_fog_reinforce(const sim::BattleReadView& battle, int32_t local_player, SimSnapshot& snap);
 #endif
 // R3 detached corpses (sim::SimAnimation::corpses(mode), anim::Corpse with detached = true): plain render records.
 struct SnapshotCorpse {
@@ -614,7 +616,7 @@ struct SnapshotCorpse {
     Vec3 position{};
     Vec3 facing{1, 0, 0};
     float alpha = 1.0f;  // anim::Corpse::alpha(frame): 1 until the fade, then down to 0
-    float roll = 0.0f;   // radians about the facing axis (0 when the record has none)
+    float roll = 0.0f;   // radians about the facing axis (snapshot_corpses: 0, anim::CorpseInfo has none)
 };
 // #357: a spin-away death clone is a store object the sim moves (TacticalBattle::service_spin_wrecks, its roll / pitch
 // through unit_attitude); a detached corpse is drawn where its record says, with no render-side motion.
@@ -625,7 +627,9 @@ struct SnapshotCorpse {
 // (the AnimWorld row the sim keeps for the corpse: AnimPoseCache covers it) and the fade as LIGHT_SCALE.w.
 void add_snapshot_corpses(SimSnapshot& snap, const SnapshotTypeTable& table, std::span<const SnapshotCorpse> corpses);
 // Converts anim::Corpse-like records (fields id, detached, info.object_type / owner / position[3] / facing[3],
-// alpha(frame)) into SnapshotCorpses: detached ones only. Header template so render does not link engine/anim here.
+// alpha(frame)) into SnapshotCorpses: detached ones only. Header template so render does not link engine/anim here; every
+// field is read directly (#812), so a renamed anim::Corpse field fails to compile at the game's call. roll stays 0:
+// anim::CorpseInfo carries none (#357: a spin-away wreck is a store object with its attitude, not a detached corpse).
 template <class CorpseRange>
 std::vector<SnapshotCorpse> snapshot_corpses(const CorpseRange& corpses, uint64_t frame) {
     std::vector<SnapshotCorpse> out;
@@ -638,7 +642,6 @@ std::vector<SnapshotCorpse> snapshot_corpses(const CorpseRange& corpses, uint64_
         s.position = {c.info.position[0], c.info.position[1], c.info.position[2]};
         s.facing = {c.info.facing[0], c.info.facing[1], c.info.facing[2]};
         s.alpha = c.alpha(frame);
-        if constexpr (requires { c.info.roll; }) s.roll = static_cast<float>(c.info.roll);  // when the record carries one
         out.push_back(s);
     }
     return out;
