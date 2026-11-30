@@ -2075,28 +2075,11 @@ public:
     // persistence is then GC Override_Death_Persistence_Duration instead of the clone type's own.
     bool infantry_type(uint32_t type) const;
 
-private:
-    template <class Ar, class Self>
-    static void state_io(Ar& a, Self& b);  // tactical_battle_save.cpp
-    void resume_tick_context();            // tactical_battle.cpp (BattleHooks is defined there)
-    void attach_rocket_terrain();          // land heightmap for spline rockets (setup and after a load)
-    void share_groups_sync();              // squadron share groups (tick start and after a load)
-    friend class BattleHooks;
-    friend class BattleAi;  // A1 tactical AI hookup (battle_ai.hpp): perception snapshot + AI order execution
-    friend struct TacticalBattleTestAccess;  // tests only (engine/apps/sim/tests/tactical_battle_test_access.hpp)
-    tactical::fog::FogOfWar* fog_rw() { return fog_on_ ? &fog_ : nullptr; }  // friends' mutable fog
-    // s78k t05 test seams (ALAMO_SIM_HAVE_ANIM; without it both return false): the combat hook of slot 47 (the attack-idle
-    // pose, CombatHooks::attack_idle) on `id` with the caller's generator, and a clip play on the battle's animation world
-    // (index 0, looping, hard cut). False when the battle has no animation world or `id` has no row in it.
-    bool test_attack_idle(objects::ObjectId id, bool arg, SimRng& rng);
-    bool test_play_clip(objects::ObjectId id, int32_t clip_type);
-    // r3g t05 test seam (MOVEMENT §5.5): `crusher` (a battle unit) crushes `victim` now, as a movement crush event does.
-    // False when either is not a live battle unit.
-    bool test_crush(objects::ObjectId crusher, objects::ObjectId victim);
-    // s78n t09 test seam (TACTICAL_COMBAT §5.4.4 item 1, 0x404450): the joint box half-extents (along / across the
-    // facing) of movement-backed land squad container `id` - the AbilityHost::land_squad_slots input Bribe's E_T folds
-    // (abilities::squad_joint_half_extents). False: not such a container. Const read only.
-    bool squad_joint_box(const objects::ObjectStore& st, objects::ObjectId id, float& hx, float& hy) const;
+    // #817 (architecture roadmap #794, phase A3): the battle's participant, unit and container lists, read-only - what the
+    // tactical AI host (BattleAi, battle_ai.hpp) iterates instead of the private vectors. The records are the battle's own
+    // (no copy) in the vectors' order: participants and containers in creation order, units ascending object id;
+    // Unit::participant indexes participants(), Unit::container containers(). A span is valid until the battle next adds
+    // a participant, unit or container (a tick, a spawn, a reinforcement).
     struct Participant {
         objects::ObjectHandle galactic;
         objects::ObjectId galactic_id = objects::kNoObjectId;
@@ -2148,6 +2131,32 @@ private:
         int32_t owner = -1;  // battle host
         uint32_t squad_type = 0xFFFFFFFFu;  // S7 fighters: the company / squadron type (Squadron_Formation_Error_Tolerance)
     };
+    std::span<const Participant> participants() const { return parts_; }
+    std::span<const Unit> units() const { return units_; }
+    std::span<const Container> containers() const { return containers_; }
+
+private:
+    template <class Ar, class Self>
+    static void state_io(Ar& a, Self& b);  // tactical_battle_save.cpp
+    void resume_tick_context();            // tactical_battle.cpp (BattleHooks is defined there)
+    void attach_rocket_terrain();          // land heightmap for spline rockets (setup and after a load)
+    void share_groups_sync();              // squadron share groups (tick start and after a load)
+    friend class BattleHooks;
+    friend class BattleAi;  // A1 tactical AI hookup (battle_ai.hpp): perception snapshot + AI order execution
+    friend struct TacticalBattleTestAccess;  // tests only (engine/apps/sim/tests/tactical_battle_test_access.hpp)
+    tactical::fog::FogOfWar* fog_rw() { return fog_on_ ? &fog_ : nullptr; }  // friends' mutable fog
+    // s78k t05 test seams (ALAMO_SIM_HAVE_ANIM; without it both return false): the combat hook of slot 47 (the attack-idle
+    // pose, CombatHooks::attack_idle) on `id` with the caller's generator, and a clip play on the battle's animation world
+    // (index 0, looping, hard cut). False when the battle has no animation world or `id` has no row in it.
+    bool test_attack_idle(objects::ObjectId id, bool arg, SimRng& rng);
+    bool test_play_clip(objects::ObjectId id, int32_t clip_type);
+    // r3g t05 test seam (MOVEMENT §5.5): `crusher` (a battle unit) crushes `victim` now, as a movement crush event does.
+    // False when either is not a live battle unit.
+    bool test_crush(objects::ObjectId crusher, objects::ObjectId victim);
+    // s78n t09 test seam (TACTICAL_COMBAT §5.4.4 item 1, 0x404450): the joint box half-extents (along / across the
+    // facing) of movement-backed land squad container `id` - the AbilityHost::land_squad_slots input Bribe's E_T folds
+    // (abilities::squad_joint_half_extents). False: not such a container. Const read only.
+    bool squad_joint_box(const objects::ObjectStore& st, objects::ObjectId id, float& hx, float& hy) const;
     struct TimedObject {  // PARTICLE objects (death frame) and dummy targets (spawn frame)
         objects::ObjectId id = objects::kNoObjectId;
         objects::ObjectHandle h;

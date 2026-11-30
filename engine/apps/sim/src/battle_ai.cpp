@@ -837,8 +837,8 @@ void BattleAi::capture_l1() {
     ALAMO_PROFILE_SCOPE("tac.cap.l1");  // wall clock only
     LaneView& v = view_;
     std::vector<objects::ObjectId> ids;
-    for (const TacticalBattle::Unit& u : b_->units_) ids.push_back(u.id);
-    for (const TacticalBattle::Container& c : b_->containers_) ids.push_back(c.id);
+    for (const TacticalBattle::Unit& u : b_->units()) ids.push_back(u.id);
+    for (const TacticalBattle::Container& c : b_->containers()) ids.push_back(c.id);
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     // slice 4f: the l1_ rule per object in parallel (const battle reads, per-index outputs); as fact tables
@@ -1100,7 +1100,7 @@ void BattleAi::capture_lane_view() {
             view_.faction[static_cast<size_t>(p)] = b_->galaxy_->rules().factions[gps[static_cast<size_t>(p)].faction].name;
     }
     view_.live_units.clear();
-    for (const TacticalBattle::Unit& u : b_->units_)
+    for (const TacticalBattle::Unit& u : b_->units())
         if (u.alive && !u.retreated) view_.live_units.push_back(u.id);
     std::sort(view_.live_units.begin(), view_.live_units.end());
     ALAMO_PROFILE_STEP(steps, "tac.cap.pads_scan");
@@ -1121,9 +1121,9 @@ void BattleAi::capture_lane_view() {
     ALAMO_PROFILE_STEP(steps, "tac.cap.players");
     {  // movement locks: the live battle units and containers (an object not listed reads unlocked)
         std::vector<int32_t> ids;
-        for (const TacticalBattle::Unit& u : b_->units_)
+        for (const TacticalBattle::Unit& u : b_->units())
             if (u.alive && !u.retreated) ids.push_back(u.id);
-        for (const TacticalBattle::Container& c : b_->containers_)
+        for (const TacticalBattle::Container& c : b_->containers())
             if (!c.removed) ids.push_back(c.id);
         facts_.locked.capture(std::move(ids));
     }
@@ -1131,7 +1131,7 @@ void BattleAi::capture_lane_view() {
     {  // timed landings still unloading (owner, key); the AI lane waits for every drop's record anyway
         std::vector<std::pair<int32_t, int32_t>> keys;
         for (const TacticalBattle::Landing& l : b_->landings_) {
-            const TacticalBattle::Participant& p = b_->parts_[l.participant];
+            const TacticalBattle::Participant& p = b_->participants()[l.participant];
             if (l.timed && l.state != 3) keys.emplace_back(p.owner, static_cast<int32_t>(p.galactic_id));
         }
         facts_.in_flight.capture(std::move(keys));
@@ -1147,12 +1147,12 @@ void BattleAi::capture_lane_view() {
     ALAMO_PROFILE_STEP(steps, "tac.cap.damage");
     {
         const objects::ObjectStore& st = mode_->primary();
-        view_.units.resize(b_->units_.size());
+        view_.units.resize(b_->units().size());
         const TacticalBattle* bt = b_;
         // slice 4f: per unit in parallel (const reads, per-index outputs)
-        host_->parallel_for()(static_cast<uint32_t>(b_->units_.size()), 32, [&](uint32_t begin, uint32_t end) {
+        host_->parallel_for()(static_cast<uint32_t>(b_->units().size()), 32, [&](uint32_t begin, uint32_t end) {
             for (uint32_t i = begin; i < end; ++i) {
-                const TacticalBattle::Unit& u = bt->units_[i];
+                const TacticalBattle::Unit& u = bt->units()[i];
                 LaneView::Unit& v = view_.units[i];
                 v = {};
                 v.id = u.id;
@@ -1171,9 +1171,9 @@ void BattleAi::capture_lane_view() {
                 }
             }
         });
-        view_.teams.resize(b_->containers_.size());
-        for (size_t i = 0; i < b_->containers_.size(); ++i) {
-            const TacticalBattle::Container& c = b_->containers_[i];
+        view_.teams.resize(b_->containers().size());
+        for (size_t i = 0; i < b_->containers().size(); ++i) {
+            const TacticalBattle::Container& c = b_->containers()[i];
             view_.teams[i] = {c.id, static_cast<uint8_t>(c.removed ? 1 : 0), static_cast<uint8_t>(c.team && !c.removed && c.alive > 0 ? 1 : 0),
                               c.team && c.type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(c.type) : objects::kNone,
                               c.team && c.squad_type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(c.squad_type) : objects::kNone};
@@ -1977,8 +1977,8 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // --- end fog ---
     // Team containers -> members (battle units, ascending id).
     std::map<objects::ObjectId, std::vector<int32_t>> members;
-    for (const TacticalBattle::Unit& u : b_->units_)
-        if (u.alive && !u.retreated && u.container != 0xFFFFFFFFu) members[b_->containers_[u.container].id].push_back(u.id);
+    for (const TacticalBattle::Unit& u : b_->units())
+        if (u.alive && !u.retreated && u.container != 0xFFFFFFFFu) members[b_->containers()[u.container].id].push_back(u.id);
     // t48: Variable_Self.BaseLevel in a land campaign battle: the conflict planet's ground structures, whoever asks. [inferred] the
     // spec's "without flag 4" = still alive in the galactic store (the flag's meaning is not recorded).
     w.conflict_ground_structures = 0;
@@ -2026,7 +2026,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         o.id = id;
         o.owner = st.owner(h);
         o.type = type;
-        if (u && u->container != 0xFFFFFFFFu) o.rep_type = static_cast<int32_t>(st.type(b_->containers_[u->container].h));
+        if (u && u->container != 0xFFFFFFFFu) o.rep_type = static_cast<int32_t>(st.type(b_->containers()[u->container].h));
         if (const objects::TypeIndex ct = st.carried_type(h); ct != objects::kNone) o.rep_type = static_cast<int32_t>(ct);  // §35.3
         o.has_unit_ai = st.has_behavior(h, kUnitAi) && c.has_unit(id);
         o.team_or_hide_when_fogged = st.has_behavior(h, kTeam) || st.has_behavior(h, kHideWhenFogged);
@@ -2054,7 +2054,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         // of its company type (0x396380, team data +0x58), with that type's tactical power, the first member's attack range
         // and the mean of the members' hull fractions; the members (no UNIT_AI) have no entries.
         if (!u && st.has_behavior(h, kTeam))
-            for (const TacticalBattle::Container& ct : b_->containers_) {
+            for (const TacticalBattle::Container& ct : b_->containers()) {
                 if (ct.id != id || !ct.team) continue;
                 if (ct.squad_type < w.types.size()) {
                     o.type = static_cast<int32_t>(ct.squad_type);
@@ -2256,8 +2256,8 @@ bool BattleAi::attack_position_line_clear(int32_t object_id, const at::Vec3f& a,
     auto mover = static_cast<objects::ObjectId>(object_id);
     if (!b_->movement_->has_unit(mover)) {
         mover = objects::kNoObjectId;
-        for (const TacticalBattle::Unit& u : b_->units_)
-            if (u.alive && !u.retreated && u.container != 0xFFFFFFFFu && b_->containers_[u.container].id == object_id &&
+        for (const TacticalBattle::Unit& u : b_->units())
+            if (u.alive && !u.retreated && u.container != 0xFFFFFFFFu && b_->containers()[u.container].id == object_id &&
                 b_->movement_->has_unit(u.id)) {
                 mover = u.id;
                 break;
@@ -2454,7 +2454,7 @@ void BattleAi::capture_lane_rest() {
     }
     // Reserve entries (the drop tests) and the playable box.
     view_.reserve.clear();
-    for (const TacticalBattle::Participant& q : b_->parts_)
+    for (const TacticalBattle::Participant& q : b_->participants())
         if (q.reserve && !q.deployed)
             view_.reserve.push_back({q.galactic_id, q.owner, q.type, b_->space_ ? 0.0f : b_->drop_yaw(q.side)});
     view_.box = !b_->space_ && b_->map_.playable_box(view_.box_min, view_.box_max);
@@ -3091,7 +3091,7 @@ cmd::RejectReason BattleAi::execute_order(uint8_t player, const cmd::EventData& 
 std::vector<at::TacticalReinforcement> BattleAi::reinforcement_pool(int32_t player) {
     lane_live_read("reinforcement_pool");
     std::vector<at::TacticalReinforcement> out;
-    for (const TacticalBattle::Participant& p : b_->parts_) {
+    for (const TacticalBattle::Participant& p : b_->participants()) {
         if (p.owner != player || !p.reserve || p.deployed) continue;
         at::TacticalReinforcement r;
         r.key = p.galactic_id;
@@ -3167,11 +3167,11 @@ float BattleAi::population_used(int32_t player) {
     lane_live_read("population_used");
     if (!b_->space_) return b_->population_used(player);  // the land list sum (BKG1_RE_ANSWERS §7.1), rounded
     float pop = 0.0f;
-    std::vector<uint8_t> counted(b_->parts_.size(), 0);
-    for (const TacticalBattle::Unit& u : b_->units_)
-        if (u.alive && !u.retreated && b_->parts_[u.participant].owner == player && !counted[u.participant]) {
+    std::vector<uint8_t> counted(b_->participants().size(), 0);
+    for (const TacticalBattle::Unit& u : b_->units())
+        if (u.alive && !u.retreated && b_->participants()[u.participant].owner == player && !counted[u.participant]) {
             counted[u.participant] = 1;
-            pop += b_->parts_[u.participant].pop;
+            pop += b_->participants()[u.participant].pop;
         }
     const float whole = std::floor(pop);
     return pop - whole > allow_reinforcement_fraction_ ? whole + 1.0f : whole;
@@ -3339,7 +3339,7 @@ at::PadCheck BattleAi::pad_check(const FactEnv& env, int32_t player, int32_t pad
 bool BattleAi::space_drop_frame(int32_t player, at::SpaceDropFrame& out) {
     lane_live_read("space_drop_frame");
     uint8_t side = 0;
-    for (const TacticalBattle::Participant& p : b_->parts_)
+    for (const TacticalBattle::Participant& p : b_->participants())
         if (p.owner == player) {
             side = p.side;
             break;
@@ -3397,7 +3397,7 @@ bool BattleAi::space_drop_ok(int32_t player, int32_t key, const at::Vec3f& p, fl
     if (prevention_hit_in(live_env(), player, p)) return false;
     if (!b_->fog_reinforce_point_ok(player, p.x, p.y)) return false;  // fogged for the player (force 1)
     const TacticalBattle::Participant* part = nullptr;
-    for (const TacticalBattle::Participant& q : b_->parts_)
+    for (const TacticalBattle::Participant& q : b_->participants())
         if (q.galactic_id == static_cast<objects::ObjectId>(key) && q.owner == player && q.reserve && !q.deployed) {
             part = &q;
             break;
@@ -3426,7 +3426,7 @@ std::vector<at::OpportunityTargetEvent> BattleAi::opportunity_targets() {
     std::vector<at::OpportunityTargetEvent> out;
     std::vector<std::pair<uint64_t, int32_t>> now;
     const tc::CombatSystem& c = *b_->combat_;
-    for (const TacticalBattle::Unit& u : b_->units_) {
+    for (const TacticalBattle::Unit& u : b_->units()) {
         if (!u.alive || u.retreated || !c.has_unit(u.id)) continue;
         for (uint32_t k = 0; k < c.hardpoint_count(u.id) && k < 256; ++k) {
             const tc::ObjectId t = c.hardpoint_opportunity_target(u.id, k);
@@ -3438,7 +3438,7 @@ std::vector<at::OpportunityTargetEvent> BattleAi::opportunity_targets() {
             if (it != opp_prev_.end() && it->first == key && it->second == t) continue;  // same target as before
             if (!c.alive(t)) continue;
             at::OpportunityTargetEvent e;
-            e.owner = u.container != 0xFFFFFFFFu ? b_->containers_[u.container].id : u.id;  // signal to the team object
+            e.owner = u.container != 0xFFFFFFFFu ? b_->containers()[u.container].id : u.id;  // signal to the team object
             e.target = t;
             e.hardpoint_type = static_cast<int32_t>(c.hardpoint_kind(u.id, k));
             out.push_back(e);
@@ -3478,15 +3478,15 @@ std::vector<at::UnitDamagedSignal> BattleAi::unit_damaged_signals() {
             holder = static_cast<objects::ObjectId>(e.victim);
         } else if (const TacticalBattle::Unit* vu = b_->unit_by_id(static_cast<objects::ObjectId>(e.victim));
                    vu && vu->container != 0xFFFFFFFFu) {
-            const objects::ObjectId cid = b_->containers_[vu->container].id;
+            const objects::ObjectId cid = b_->containers()[vu->container].id;
             const objects::ObjectHandle ch = st.find(cid);
             if (st.alive(ch) && st.has_behavior(ch, kUnitAi)) holder = cid;
         }
         if (holder == objects::kNoObjectId) continue;
         auto attacker = static_cast<objects::ObjectId>(e.source);
         if (const TacticalBattle::Unit* su = b_->unit_by_id(attacker); su && su->container != 0xFFFFFFFFu &&
-                                                                       b_->containers_[su->container].team)
-            attacker = b_->containers_[su->container].id;
+                                                                       b_->containers()[su->container].team)
+            attacker = b_->containers()[su->container].id;
         tc::ObjectId aim = tc::kNoObject;
         if (c.has_unit(e.source)) {
             aim = c.attack_goal(e.source);
@@ -3606,12 +3606,12 @@ bool BattleAi::reinforce_in_flight(int32_t player, int32_t key) {
 
 bool BattleAi::landing_in_flight(int32_t player, int32_t key) const {
     for (const TacticalBattle::Landing& l : b_->landings_) {
-        const TacticalBattle::Participant& p = b_->parts_[l.participant];
+        const TacticalBattle::Participant& p = b_->participants()[l.participant];
         if (l.timed && l.state != 3 && p.owner == player && p.galactic_id == key) return true;
     }
     for (const TacticalBattle::ArrivalRec& r : b_->arrivals_) {  // a space reinforcement still arriving
-        if (r.reinforce < 0 || static_cast<size_t>(r.reinforce) >= b_->parts_.size()) continue;
-        const TacticalBattle::Participant& p = b_->parts_[static_cast<size_t>(r.reinforce)];
+        if (r.reinforce < 0 || static_cast<size_t>(r.reinforce) >= b_->participants().size()) continue;
+        const TacticalBattle::Participant& p = b_->participants()[static_cast<size_t>(r.reinforce)];
         if (p.owner == player && p.galactic_id == key) return true;
     }
     return false;
