@@ -41,6 +41,8 @@ struct GalacticAiStart {
     ai::GalacticAiConfig config;
     // The players that get a T7 controller, in this order (the host calls controllers in player index order).
     std::vector<int32_t> controlled_players;
+    // The galaxy's neutral player (GalacticSim::neutral_player) gets none even when it is listed.
+    bool skip_neutral_player = false;
     // A controller does nothing for a player without an AI (one can get an AI later from a SWITCH_CONTROL reward).
     // false: every controller calls update_player.
     bool skip_players_without_ai = true;

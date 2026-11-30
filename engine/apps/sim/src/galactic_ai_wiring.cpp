@@ -83,7 +83,8 @@ bool GalacticAiWiring::start(const GalacticAiStart& s, std::vector<std::string>*
     ai::GalacticAiWorld* w = &world;
     CampaignBattles* b = s.battles;
     const bool skip = s.skip_players_without_ai;
-    for (const int32_t pi : s.controlled_players)
+    for (const int32_t pi : s.controlled_players) {
+        if (s.skip_neutral_player && pi == s.gs->neutral_player()) continue;
         host.set_controller(static_cast<uint8_t>(pi), [w, b, skip](SimHost& h, uint8_t p, uint64_t frame) {
             if (skip && !w->is_ai_player(p)) return;
             const GameMode* top = h.modes().top();
@@ -91,6 +92,7 @@ bool GalacticAiWiring::start(const GalacticAiStart& s, std::vector<std::string>*
             const bool busy = b->conflicts().state() == galactic::ConflictState::AutoRunning;
             w->update_player(p, static_cast<int64_t>(frame), galactic_top, busy);
         });
+    }
     if (s.save_participant) {  // N1 / t09: the galactic AI's chunk
         SaveParticipant part;
         part.name = "ai";

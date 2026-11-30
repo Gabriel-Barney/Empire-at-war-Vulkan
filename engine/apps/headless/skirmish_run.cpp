@@ -38,6 +38,7 @@
 #include "alamo/sim/map_spawn.hpp"     // skai: TypeCrcIndex (--ai-log map objects)
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/sim/save_session.hpp"  // N1 stage 2: skirmish_save_*
+#include "alamo/sim/session_assembly.hpp"
 #include "alamo/sim/sim_anim.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/vfs/mod_environment.hpp"
@@ -316,13 +317,8 @@ struct Session {
     int32_t human = -1;
 };
 
-bool load_game(Session& s, std::vector<std::string>& diag) {
-    if (!s.db.load(*s.files, {}, &diag) || !s.raw.load(*s.files, &diag) || !s.types.build(s.raw, s.files.get(), &diag) ||
-        !galactic::load_galactic_rules(*s.files, s.db, s.types, s.rules, &diag))
-        return false;
-    galactic::load_conflict_rules(*s.files, s.db, s.types, s.rules, s.crules, &diag);
-    s.catalog = std::make_unique<sim::BattleCatalog>(s.types, s.files.get(), &s.db.constants(), &diag);
-    return true;
+bool load_game(Session& s, std::vector<std::string>& diag) {  // the data chain (sim::load_session_data)
+    return sim::load_session_data(*s.files, {&s.db, &s.raw, &s.types, &s.rules, &s.crules, &s.catalog}, sim::session_data_stage(&diag)).ok();
 }
 
 // 3 planets A - B - C; the defender (player 0) holds B's orbit, the attacker (player 1) moves in from C.
@@ -873,15 +869,17 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
                 return false;
             }
         }
-        sim::SimHost host(s.types, js, cfg);
+        // The session (sim::assemble_session): host, object scripts and GameScoring, galaxy, battles glue.
+        sim::SessionOptions so;
+        so.config = cfg;
         if (opt.object_scripts) {  // q6: game-object scripts, and the GameScoring script that sets the mod's GlobalValues
-            host.set_object_script_files(s.files.get());
-            if (const auto scoring = s.db.constants().get("Game_Scoring_Script_Name"))
-                host.set_scoring_script(s.files.get(), std::string(*scoring));
+            so.object_script_files = s.files.get();
+            if (const auto scoring = s.db.constants().get("Game_Scoring_Script_Name")) {
+                so.scoring_files = s.files.get();
+                so.scoring_script = std::string(*scoring);
+            }
         }
-        galactic::GalacticSim* gs = host.start_galactic(s.rules, s.setup);
-        if (!gs) return false;
-        sim::CampaignBattleOptions bo;
+        sim::CampaignBattleOptions& bo = so.battle;
         bo.conflict.human_choice = galactic::BattleChoice::Fight;
         bo.conflict.fight_ai_battles = true;
         bo.battle.max_frames = s.map_host ? 0 : kBattleFrames;  // skai: a skirmish has no time limit (it ends at --ticks)
@@ -889,18 +887,37 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         bo.battle.skirmish_map = s.map_host;        // skai: team markers, income, skirmish victory
         bo.battle.control_point_domination = s.map_host && s.land && opt.control_points;  // ccpgt t02
         bo.battle.skip_human_units = s.human >= 0;  // skai: the idle human gets no stand-in orders
-        bo.tactical_ai = s.ai;
-        sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), bo);  // Int-final: weather, retreat, strikes data
-        add_galactic_context(s, *gs, bo);  // a1j t07
+        so.tactical_ai = s.ai;
         const terrain::MapData* mp = &map;
-        sim::CampaignBattles battles(host, s.crules, *s.catalog,
-                                     [mp](const std::string&, terrain::MapData& m) {
-                                         m = *mp;
-                                         return true;
-                                     },
-                                     bo);
+        so.map_loader = [mp](const std::string&, terrain::MapData& m) {
+            m = *mp;
+            return true;
+        };
+        sim::SessionHooks hooks;
+        hooks.battle_options = [&s](sim::SimHost&, galactic::GalacticSim& g, sim::CampaignBattleOptions& b) {
+            sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b);  // Int-final: weather, retreat, strikes data
+            add_galactic_context(s, g, b);  // a1j t07
+            return true;
+        };
+        std::unique_ptr<sim::SimHost> host_holder;
+        std::unique_ptr<sim::CampaignBattles> battles_holder;
+        sim::SessionParts parts;
+        parts.host = &host_holder;
+        parts.battles = &battles_holder;
+        sim::SessionInputs in;
+        in.types = &s.types;
+        in.js = &js;
+        in.rules = &s.rules;
+        in.setup = &s.setup;
+        in.crules = &s.crules;
+        in.catalog = s.catalog.get();
+        in.files = s.files.get();
         std::vector<std::string> d;
-        if (!battles.attach(&d)) return false;
+        const sim::SessionResult sr = sim::assemble_session(parts, in, so, hooks, &d);
+        if (!sr.ok()) return false;
+        sim::SimHost& host = *host_holder;
+        sim::CampaignBattles& battles = *battles_holder;
+        galactic::GalacticSim* gs = sr.gs;
         bool invaded = !s.land;
         if (s.map_host) {  // skai: the skirmish starts on its map; each slot's default forces are its starting units
             galactic::BattleRequest r;
@@ -1345,46 +1362,59 @@ const objects::GameObjectTypes& skirmish_save_types(const SkirmishSaveData& d) {
 uint64_t skirmish_save_fingerprint(const SkirmishSaveData& d) { return d.fingerprint; }
 std::string skirmish_save_map(const SkirmishSaveData& d) { return d.s.map; }
 
-bool skirmish_save_start(const SkirmishSaveData& d, sim::SimHost& host, bool anim, SkirmishSaveRun& run, std::string& err) {
+bool skirmish_save_start(const SkirmishSaveData& d, const sim::SessionParts& parts, jobs::JobSystem& js, const sim::SimConfig& cfg,
+                         bool anim, SkirmishSaveRun& run, std::string& err) {
     const Session& s = d.s;
-    galactic::GalacticSim* gs = host.start_galactic(s.rules, s.setup);
-    if (!gs) {
-        err = "skirmish: start_galactic failed";
-        return false;
-    }
-    sim::CampaignBattleOptions bo;  // as skirmish_ai_run
-    bo.conflict.human_choice = galactic::BattleChoice::Fight;
-    bo.conflict.fight_ai_battles = true;
-    bo.battle.max_frames = 30 * 480;
-    bo.battle.skirmish = s.skirmish;
-    bo.tactical_ai = s.ai;
-    sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), bo);
-    add_galactic_context(s, *gs, bo);  // a1j t07
-#ifdef ALAMO_SIM_HAVE_ANIM
-    if (anim) {
-        auto a = std::make_shared<sim::SimAnimation>(s.types, *s.files);
-        a->attach(host, true);
-        bo.animation = a.get();
-        run.anim = a;
-    }
-#else
+#ifndef ALAMO_SIM_HAVE_ANIM
     if (anim) {
         err = "skirmish: this build has no animation (engine/anim)";
         return false;
     }
 #endif
+    // The session (sim::assemble_session) as skirmish_ai_run's: host, galaxy, animation, battles glue.
+    sim::SessionOptions so;
+    so.config = cfg;
+#ifdef ALAMO_SIM_HAVE_ANIM
+    so.animation = anim;
+    so.animation_crc = true;
+#endif
+    sim::CampaignBattleOptions& bo = so.battle;  // as skirmish_ai_run
+    bo.conflict.human_choice = galactic::BattleChoice::Fight;
+    bo.conflict.fight_ai_battles = true;
+    bo.battle.max_frames = 30 * 480;
+    bo.battle.skirmish = s.skirmish;
+    so.tactical_ai = s.ai;
     const terrain::MapData* mp = &d.map;
-    run.battles = std::make_shared<sim::CampaignBattles>(host, s.crules, *s.catalog,
-                                                         [mp](const std::string&, terrain::MapData& m) {
-                                                             m = *mp;
-                                                             return true;
-                                                         },
-                                                         bo);
+    so.map_loader = [mp](const std::string&, terrain::MapData& m) {
+        m = *mp;
+        return true;
+    };
+    sim::SessionHooks hooks;
+    hooks.battle_options = [&s](sim::SimHost&, galactic::GalacticSim& g, sim::CampaignBattleOptions& b) {
+        sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b);
+        add_galactic_context(s, g, b);  // a1j t07
+        return true;
+    };
+    sim::SessionInputs in;
+    in.types = &s.types;
+    in.js = &js;
+    in.rules = &s.rules;
+    in.setup = &s.setup;
+    in.crules = &s.crules;
+    in.catalog = s.catalog.get();
+    in.files = s.files.get();
     std::vector<std::string> ad;
-    if (!run.battles->attach(&ad)) {
+    const sim::SessionResult sr = sim::assemble_session(parts, in, so, hooks, &ad);
+    if (sr.failed == sim::SessionResult::Failed::Galactic) {
+        err = "skirmish: start_galactic failed";
+        return false;
+    }
+    if (!sr.ok()) {
         err = "skirmish: CampaignBattles::attach failed";
         return false;
     }
+    sim::SimHost& host = **parts.host;
+    galactic::GalacticSim* gs = sr.gs;
     if (s.land) {
         const std::vector<objects::ObjectHandle> up = gs->planets()[2].surface;
         if (gs->launch_units(1, 2, up) != commands::RejectReason::None) {
@@ -1432,7 +1462,8 @@ std::shared_ptr<SkirmishSaveData> skirmish_save_load(const std::string&, const s
 const alamo::objects::GameObjectTypes& skirmish_save_types(const SkirmishSaveData& d) { return d.types; }
 uint64_t skirmish_save_fingerprint(const SkirmishSaveData&) { return 0; }
 std::string skirmish_save_map(const SkirmishSaveData&) { return {}; }
-bool skirmish_save_start(const SkirmishSaveData&, alamo::sim::SimHost&, bool, SkirmishSaveRun&, std::string& err) {
+bool skirmish_save_start(const SkirmishSaveData&, const alamo::sim::SessionParts&, alamo::jobs::JobSystem&, const alamo::sim::SimConfig&, bool,
+                         SkirmishSaveRun&, std::string& err) {
     err = "this build has no tactical AI";
     return false;
 }

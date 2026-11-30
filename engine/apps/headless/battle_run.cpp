@@ -22,6 +22,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/session_assembly.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/vfs.hpp"
 #ifdef ALAMO_SIM_HAVE_ANIM
@@ -75,15 +76,21 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
     objects::GameObjectTypes types;
     galactic::GalacticRules rules;
     galactic::ConflictRules crules;
-    if (!db.load(*files, {}, &diag) || !raw.load(*files, &diag) || !types.build(raw, files.get(), &diag) ||
-        !galactic::load_galactic_rules(*files, db, types, rules, &diag)) {
+    std::unique_ptr<sim::BattleCatalog> catalog_holder;
+    std::vector<std::string> cdiag, catalog_diag;  // the conflict rules' (printed when incomplete), the catalog's
+    const sim::SessionDataResult loaded = sim::load_session_data(
+        *files, {&db, &raw, &types, &rules, &crules, &catalog_holder},
+        [&](const char* step_name, const std::function<bool(std::vector<std::string>&)>& step) {
+            const std::string_view n(step_name);
+            return step(n == "conflict rules" ? cdiag : n == "battle catalog" ? catalog_diag : diag);
+        });
+    if (!loaded.ok()) {
         std::fprintf(stderr, "battles: game data incomplete (%zu diagnostics)\n", diag.size());
         return 2;
     }
-    std::vector<std::string> cdiag;
-    if (!galactic::load_conflict_rules(*files, db, types, rules, crules, &cdiag))
+    if (!loaded.conflict_rules)
         for (const auto& d : cdiag) std::fprintf(stderr, "  %s\n", d.c_str());
-    const sim::BattleCatalog catalog(types, files.get(), &db.constants(), &cdiag);
+    const sim::BattleCatalog& catalog = *catalog_holder;
     const std::string name = !opt.map.empty() ? opt.map : (db.campaigns().empty() ? std::string() : db.campaigns().front().name);
     const galactic::GalacticSetup setup = galactic::build_campaign_setup(db, rules, name, {}, &diag);
     if (setup.map.planets.size() == 0) {
@@ -102,34 +109,60 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
         sim::SimConfig cfg;
         cfg.seed = opt.seed;
         cfg.players = sim::session_players(setup.players.size());
-        sim::SimHost host(types, js, cfg);
-        galactic::GalacticSim* gs = host.start_galactic(rules, setup);
-        if (!gs) return false;
-        gs->set_emit_events(true);
-        sim::CampaignBattleOptions bo;
+        // The session (sim::assemble_session): host, galaxy, animation, battles glue; no story, scoring or galactic AI.
+        sim::SessionOptions so;
+        so.config = cfg;
+        sim::CampaignBattleOptions& bo = so.battle;
         bo.conflict.human_choice = bopt.mode == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
         bo.conflict.fight_ai_battles = bopt.mode == "fight-all";
         bo.tactical = bopt.mode != "auto";
         bo.battle.retreat_ratio = bopt.retreat_ratio;
         bo.battle.max_frames = bopt.max_frames;
-        sim::load_tactical_systems(*files, rules, &db.constants(), bo);  // Int-final: weather, retreat, strikes data
-        if (vfs_files) {
-            // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-            bo.map_candidate_source = sim::map_candidate_source(*files, [v = vfs_files](std::string_view g, bool mod) {
-                return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-            });
-        }
+        so.map_loader = sim::CampaignBattles::file_map_loader(*files);
 #ifdef ALAMO_SIM_HAVE_ANIM
-        std::unique_ptr<sim::SimAnimation> animation;
-        if (anim) {
-            animation = std::make_unique<sim::SimAnimation>(types, *files);
-            animation->attach(host, true);
-            bo.animation = animation.get();
-        }
+        so.animation = anim;
+        so.animation_crc = true;
 #endif
-        sim::CampaignBattles battles(host, crules, catalog, sim::CampaignBattles::file_map_loader(*files), bo);
-        std::vector<std::string> ad;
-        if (!battles.attach(&ad)) return false;
+        sim::SessionHooks hooks;
+        hooks.after_galactic = [](sim::SimHost&, galactic::GalacticSim& g) {
+            g.set_emit_events(true);
+            return true;
+        };
+        hooks.battle_options = [&](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
+            sim::load_tactical_systems(*files, rules, &db.constants(), b);  // Int-final: weather, retreat, strikes data
+            if (vfs_files) {
+                // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
+                b.map_candidate_source = sim::map_candidate_source(*files, [v = vfs_files](std::string_view g, bool mod) {
+                    return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
+                });
+            }
+            return true;
+        };
+        std::unique_ptr<sim::SimHost> host_holder;
+#ifdef ALAMO_SIM_HAVE_ANIM
+        std::unique_ptr<sim::SimAnimation> animation;  // before the battles glue that points at it
+#endif
+        std::unique_ptr<sim::CampaignBattles> battles_holder;
+        sim::SessionParts parts;
+        parts.host = &host_holder;
+        parts.battles = &battles_holder;
+#ifdef ALAMO_SIM_HAVE_ANIM
+        parts.animation = &animation;
+#endif
+        sim::SessionInputs in;
+        in.types = &types;
+        in.js = &js;
+        in.rules = &rules;
+        in.setup = &setup;
+        in.crules = &crules;
+        in.catalog = &catalog;
+        in.files = files.get();
+        std::vector<std::string> sdiag;
+        const sim::SessionResult sr = sim::assemble_session(parts, in, so, hooks, &sdiag);
+        if (!sr.ok()) return false;
+        sim::SimHost& host = *host_holder;
+        sim::CampaignBattles& battles = *battles_holder;
+        galactic::GalacticSim* gs = sr.gs;
         if (bopt.aggressor_period > 0)
             for (uint32_t p = 0; p < host.players() && p < gs->players().size(); ++p)
                 host.set_controller(static_cast<uint8_t>(p), sim::CampaignAggressor{bopt.aggressor_period});
