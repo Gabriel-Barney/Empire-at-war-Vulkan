@@ -63,6 +63,8 @@ namespace fs = std::filesystem;
 //     §1.9) without a TestValid; retail's Move_To raises this for a dead object target (LUA_API, Move_To target table).
 constexpr std::string_view kRetailLuaErrors[] = {
     "BOBAFETTFLAMEINFANTRY: SCRIPT ERROR: GameObjectWrapper::Move_To -- Target is already dead.",
+    // #816: StealVehicle's wait loop (docs/SIMULATION.md "Retail Lua errors in outcome tests")
+    "STEALVEHICLE: SCRIPT ERROR: GameObjectWrapper::Guard_Target -- Target is already dead.",
 };
 
 // MP_Default_Credits through GameConstants::shared (0 without a GameConstants.xml, as before).
