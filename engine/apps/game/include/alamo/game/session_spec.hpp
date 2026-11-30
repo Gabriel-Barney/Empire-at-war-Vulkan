@@ -70,14 +70,15 @@ struct SessionSpec {
     // the campaign's advanced game options (ui::GameOptionsSetup; game_options false = the campaign's own
     // Starting_Credits / tech levels). Credits, start and max tech apply to every player the campaign names; the
     // auto-resolve option (0 always / 1 never / 2 ask / 3 overwhelming odds) is the host's battle prompt rule; game_options
-    // with random events off makes the galactic AI's Game.InterventionsEnabled 0.0. Not saved, as in retail (#472,
-    // docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md "Load" [H]: only the replay header holds the record): a load leaves
-    // game_options false, so a loaded game asks, which matches retail after a fresh launch.
+    // with random events off makes the galactic AI's Game.InterventionsEnabled 0.0. [port] Saved in the session
+    // descriptor (#914): start() writes the credits and tech into the setup the save's data fingerprint hashes, so a load
+    // needs them; the auto-resolve option comes back with them. Retail keeps the record only in the replay header (#472,
+    // docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md "Load" [H]), so a retail load asks again.
     bool game_options = false;
     int32_t start_credits = 6000, start_tech = 1, max_tech = 5, auto_resolve_option = 2;
     bool random_events = false;
-    // Game.InterventionsEnabled was off in the saved game (save key spec.interventions_off; the options above are
-    // not saved). interventions_enabled() = the galactic AI's Game.InterventionsEnabled.
+    // Game.InterventionsEnabled was off in the saved game (save key spec.interventions_off; a story LOAD_CAMPAIGN reward
+    // carries it too). interventions_enabled() = the galactic AI's Game.InterventionsEnabled.
     bool interventions_off = false;
     bool interventions_enabled() const { return !interventions_off && (!game_options || random_events); }
     // [port] fleet groups (docs/DECISIONS.md "Fleet groups: exception to the current focus"): off = retail. Copied into

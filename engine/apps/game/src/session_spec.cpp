@@ -120,6 +120,7 @@ SessionSpec make_session_spec(const SessionChoice& c, const SessionOptions& o) {
             }
             s.faction = c.faction;
             s.interventions_off = c.interventions_off;
+            if (c.saved_kind == SessionKind::Campaign) apply_campaign_options(s, c.game_options);  // #914
             break;
     }
     return s;

@@ -1217,6 +1217,7 @@ struct OptionReader {
         return n;
     }
     uint32_t u32(const char* key) { return static_cast<uint32_t>(std::clamp<int64_t>(integer(key), 0, 0xFFFFFFFFll)); }
+    int32_t i32(const char* key) { return static_cast<int32_t>(std::clamp<int64_t>(integer(key), -0x80000000ll, 0x7FFFFFFFll)); }
 };
 
 }  // namespace
@@ -1245,8 +1246,18 @@ void GameSession::describe_session() {
     d.set_option("spec.story", flag(spec_.story));
     d.set_option("spec.ask_battle_choice", flag(spec_.ask_battle_choice));
     if (spec_.fleet_groups) d.set_option("spec.fleet_groups", flag(true));  // [port] fleet groups: written only when on
-    // the advanced options are not saved, so keep Game.InterventionsEnabled's off state (written only when off).
+    // Game.InterventionsEnabled's off state (written only when off; a story LOAD_CAMPAIGN reward carries it on).
     if (!spec_.interventions_enabled()) d.set_option("spec.interventions_off", flag(true));
+    // #914: a campaign's advanced options (written only when on; absent = the campaign's own). start() writes their
+    // credits and tech into setup_, which the data fingerprint below hashes, so a load must build the same setup_.
+    if (campaign && spec_.game_options) {
+        d.set_option("spec.game_options", flag(true));
+        d.set_option("spec.start_credits", std::to_string(spec_.start_credits));
+        d.set_option("spec.start_tech", std::to_string(spec_.start_tech));
+        d.set_option("spec.max_tech", std::to_string(spec_.max_tech));
+        d.set_option("spec.auto_resolve_option", std::to_string(spec_.auto_resolve_option));
+        d.set_option("spec.random_events", flag(spec_.random_events));
+    }
     if (!campaign) {
         const SkirmishSetup& s = spec_.skirmish;
         d.set_option("skirmish.human_faction", s.human_faction);
@@ -1479,6 +1490,15 @@ bool GameSession::spec_from_save(const SaveFile& save, SessionSpec& out, std::st
     so.ask_battle_choice = o.boolean("spec.ask_battle_choice");
     so.fleet_groups = o.has("spec.fleet_groups") && o.boolean("spec.fleet_groups");  // [port] absent = off
     c.interventions_off = o.has("spec.interventions_off") && o.boolean("spec.interventions_off");  // mcx8 t07, absent = on
+    if (c.saved_kind == SessionKind::Campaign && o.has("spec.game_options") && o.boolean("spec.game_options")) {  // #914, absent = off
+        CampaignOptions& g = c.game_options;
+        g.set = true;
+        g.credits = o.i32("spec.start_credits");
+        g.start_tech = o.i32("spec.start_tech");
+        g.max_tech = o.i32("spec.max_tech");
+        g.auto_resolve = o.i32("spec.auto_resolve_option");
+        g.random_events = o.boolean("spec.random_events");
+    }
     if (c.saved_kind == SessionKind::Skirmish) {
         SkirmishSetup& sk = c.skirmish;
         sk.human_faction = std::string(o.text("skirmish.human_faction"));
