@@ -90,6 +90,9 @@ jobs:
     if: needs.classify.outputs.code == 'true'
     runs-on: windows-2025
     timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: write  # the "Delete older compiler caches" step; a pull request from a fork still gets read only
     # sccache caches compiles across runs; CMake reads the launcher variables from the environment at configure time,
     # and dev.cmd passes the environment through. With a launcher set, the shared PCH defaults OFF (docs/DECISIONS.md
     # "Build speed"). The check step sets the launcher only when the "mode" step chooses sccache.
@@ -219,11 +222,31 @@ jobs:
       # Only a push to main saves, and always through sccache (a PCH build would leave the cache directory empty, and
       # an empty saved cache counts as restored, so the next run would build cold through sccache).
       - name: Save the compiler cache
+        id: save-sccache
         if: ${{ !cancelled() && github.event_name == 'push' && steps.sccache.outcome == 'success' && steps.mode.outputs.sccache == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}\sccache
           key: ${{ steps.sccache.outputs.cache-primary-key }}
+      # Every run restores only main's newest compiler cache, so the older ones only use up the 10 GB quota (four 3 GB
+      # entries put it at 13.7 GB on 2026-11-29). Delete main's entries saved before this one. Two pushes to main can
+      # run at once: comparing creation times leaves the newer run's entry in place whichever run finishes last.
+      # Failing to prune never fails the job; GitHub then evicts the old entries itself.
+      - name: Delete older compiler caches
+        if: ${{ !cancelled() && steps.save-sccache.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ steps.sccache.outputs.cache-primary-key }}
+        run: |
+          # gh's built-in jq reads the key from the environment (env.KEY); it prints nothing when the saved entry is
+          # not listed yet, so nothing is deleted then.
+          gh cache list --ref refs/heads/main --key sccache-engine- --limit 100 --json id,key,createdAt --jq '
+            (map(select(.key == env.KEY))[0].createdAt // "") as $t
+            | .[] | select($t != "" and .key != env.KEY and .createdAt[0:19] < $t[0:19]) | "\(.id) \(.key)"' |
+            while read -r id key; do echo "delete $key"; gh cache delete "$id"; done
       - name: Upload test results and logs
         if: always()
         uses: actions/upload-artifact@v7
