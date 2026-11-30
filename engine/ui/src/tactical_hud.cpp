@@ -762,7 +762,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect) > 0;
         // #71 t06 (legacy docs/re/HUD_GAPS.md §2.1 [H]): no component tooltip while a HUD modal is up (HUD +0x26a0 > 0: the
         // pause shell - here the pause banner).
-        tooltip_modal_ = frame.paused && frame.pause_banner;
+        tooltip_modal_ = frame.dialog_has_focus || (frame.paused && frame.pause_banner);
         if (tooltip_modal_) {
             tooltip_.clear();
         } else {

@@ -526,8 +526,8 @@ void App::respond(const commands::EventData& ev) {
     audio_.respond(data_.types, ev, world);
 }
 
-void App::submit(commands::EventData ev, bool voice) {
-    if (!session_) return;
+commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
+    if (!session_) return {commands::RejectReason::NotScheduled};
     if (voice) respond(ev);  // UiOrder::voice false: the double-click order replays no unit response (spec §1.4)
     // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, click path 0x37250): the selected objects flash (rapid GUI flash). [port] every
     // local Select order in battle (click, double click, box); retail's box path was not traced.
@@ -545,6 +545,7 @@ void App::submit(commands::EventData ev, bool voice) {
     }
     if (std::getenv("ALAMO_GAME_TRACE")) std::printf("trace: submit %s at tick %" PRIu64 "\n", name.c_str(), session_->host().frame());
     last_submit_frame_ = session_->host().frame() + 1;
+    return r;
 }
 
 // Commands of this frame (translator, HUD, hotkeys, panels, screens) -> the session. Pause entries toggle the pause
@@ -656,7 +657,7 @@ void App::host_request(const game::host_req::SelectPlanet& r) { selected_planet_
 void App::host_request(const game::host_req::OpenRename& r) {
     const galactic::GalacticSim* g = galaxy();
     if (!g) return;
-    rename_.open(r.object, r.fleet, g->object_name(g->store().find(static_cast<objects::ObjectId>(r.object))));
+    rename_.open(r.object, r.fleet, displayed_object_name(*g, g->store().find(static_cast<objects::ObjectId>(r.object))));
 }
 void App::host_request(const game::host_req::AnswerBattle& r) { answer_battle_prompt(r.auto_resolve); }
 void App::host_request(const game::host_req::TogglePause&) { toggle_pause(); }

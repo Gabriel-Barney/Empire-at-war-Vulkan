@@ -21,21 +21,40 @@
 namespace alamo::game {
 
 namespace {
-// The GDI device name of the monitor showing `hwnd` (the primary display when null or unknown).
-std::wstring monitor_device(void* hwnd) {
+std::wstring monitor_device_name(HMONITOR mon) {
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof mi;
-    const HMONITOR mon = hwnd ? MonitorFromWindow(static_cast<HWND>(hwnd), MONITOR_DEFAULTTONEAREST)
-                              : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     if (!mon || !GetMonitorInfoW(mon, &mi)) return {};
     return mi.szDevice;
 }
+
+HMONITOR monitor_with_device(std::wstring_view device) {
+    if (device.empty()) return nullptr;
+    struct Search {
+        std::wstring_view device;
+        HMONITOR monitor = nullptr;
+    } search{device};
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM param) -> BOOL {
+        auto& target = *reinterpret_cast<Search*>(param);
+        if (monitor_device_name(monitor) != target.device) return TRUE;
+        target.monitor = monitor;
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.monitor;
+}
+
+bool size_window_on_monitor(HWND wnd, uint32_t w, uint32_t h, bool borderless, HMONITOR monitor);
 std::wstring changed_device;  // the monitor apply_display_mode switched (restore_display_mode puts it back)
 }  // namespace
 
+std::wstring display_device_name(void* hwnd) {
+    return monitor_device_name(hwnd ? MonitorFromWindow(static_cast<HWND>(hwnd), MONITOR_DEFAULTTONEAREST)
+                                    : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
+}
+
 std::vector<DisplayMode> display_modes(void* hwnd) {
     std::vector<DisplayMode> out;
-    const std::wstring dev = monitor_device(hwnd);
+    const std::wstring dev = display_device_name(hwnd);
     DEVMODEW dm{};
     dm.dmSize = sizeof dm;
     for (DWORD i = 0; EnumDisplaySettingsW(dev.empty() ? nullptr : dev.c_str(), i, &dm); ++i) {
@@ -141,18 +160,20 @@ std::optional<ui::WindowMode> parse_window_mode(std::string_view s) {
     return std::nullopt;
 }
 
-bool apply_display_mode(void* hwnd, const DisplayMode& m, std::string* log, ui::WindowMode mode) {
+bool apply_display_mode(void* hwnd, const DisplayMode& m, std::string* log, ui::WindowMode mode, std::wstring_view preferred_device) {
     const bool windowed = mode == ui::WindowMode::Windowed, borderless = mode == ui::WindowMode::Borderless;
     HWND wnd = static_cast<HWND>(hwnd);
     if (!wnd || m.width == 0 || m.height == 0) return false;
-    const std::wstring dev = monitor_device(hwnd);
+    HMONITOR monitor = monitor_with_device(preferred_device);
+    if (!monitor) monitor = MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST);
+    const std::wstring dev = monitor_device_name(monitor);
     DEVMODEW cur{}, reg{};
     cur.dmSize = reg.dmSize = sizeof cur;
     MONITORINFO mi{};
     mi.cbSize = sizeof mi;
     std::string what;
     if (!dev.empty() && EnumDisplaySettingsW(dev.c_str(), ENUM_CURRENT_SETTINGS, &cur) &&
-        EnumDisplaySettingsW(dev.c_str(), ENUM_REGISTRY_SETTINGS, &reg) && GetMonitorInfoW(MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+        EnumDisplaySettingsW(dev.c_str(), ENUM_REGISTRY_SETTINGS, &reg) && GetMonitorInfoW(monitor, &mi)) {
         // A mode that does not fit the work area (of the user's own desktop resolution) becomes a borderless window over
         // the monitor: the monitor takes the mode's resolution too. A smaller (framed) mode runs on the user's desktop
         // resolution and takes only the rate.
@@ -198,16 +219,20 @@ bool apply_display_mode(void* hwnd, const DisplayMode& m, std::string* log, ui::
             what = "display unchanged (" + std::to_string(cur.dmDisplayFrequency) + " Hz)";
         }
     }
+    // #75 t03: Windows may reposition the window when a mode switch changes the desktop bounds.
+    // Resolve the original device again before sizing the window on the updated desktop.
+    monitor = monitor_with_device(dev);
+    if (!monitor) monitor = MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST);
     uint32_t cw = m.width, ch = m.height;
     if (borderless) {  // the whole monitor, at whatever resolution it is on now
         MONITORINFO now{};
         now.cbSize = sizeof now;
-        if (GetMonitorInfoW(MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST), &now)) {
+        if (GetMonitorInfoW(monitor, &now)) {
             cw = static_cast<uint32_t>(now.rcMonitor.right - now.rcMonitor.left);
             ch = static_cast<uint32_t>(now.rcMonitor.bottom - now.rcMonitor.top);
         }
     }
-    const bool ok = set_window_client_size(hwnd, cw, ch, !windowed);
+    const bool ok = size_window_on_monitor(wnd, cw, ch, !windowed, monitor);
     if (log) *log = std::string(window_mode_name(mode)) + " " + std::to_string(cw) + "x" + std::to_string(ch) +
                     (ok ? " applied" : " refused") + (what.empty() ? "" : ", " + what);
     return ok;
@@ -235,12 +260,12 @@ void set_process_priority(bool above) {
     (void)SetPriorityClass(GetCurrentProcess(), above ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
 }
 
-bool set_window_client_size(void* hwnd, uint32_t w, uint32_t h, bool borderless) {
-    HWND wnd = static_cast<HWND>(hwnd);
+namespace {
+bool size_window_on_monitor(HWND wnd, uint32_t w, uint32_t h, bool borderless, HMONITOR monitor) {
     if (!wnd || w == 0 || h == 0) return false;
     MONITORINFO mi{};
     mi.cbSize = sizeof mi;
-    if (!GetMonitorInfoW(MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    if (!GetMonitorInfoW(monitor, &mi)) return false;
     const RECT& mon = mi.rcMonitor;
     const RECT& work = mi.rcWork;
     const auto ex = static_cast<DWORD>(GetWindowLongPtrW(wnd, GWL_EXSTYLE));
@@ -267,6 +292,12 @@ bool set_window_client_size(void* hwnd, uint32_t w, uint32_t h, bool borderless)
     }
     SetWindowLongPtrW(wnd, GWL_STYLE, static_cast<LONG_PTR>(style | visible));
     return SetWindowPos(wnd, nullptr, x, y, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != FALSE;
+}
+}  // namespace
+
+bool set_window_client_size(void* hwnd, uint32_t w, uint32_t h, bool borderless) {
+    const HWND wnd = static_cast<HWND>(hwnd);
+    return wnd && size_window_on_monitor(wnd, w, h, borderless, MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST));
 }
 
 uint32_t monitor_refresh_hz(void* hwnd) {

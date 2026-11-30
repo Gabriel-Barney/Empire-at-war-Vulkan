@@ -314,8 +314,8 @@ BEGIN
     LTEXT           "",IDC_PORT_FRAME_CAP_VALUE,499,163,46,18
     RTEXT           "",IDC_PORT_GAMMA_VALUE,143,297,32,21
     LTEXT           "",IDC_PORT_DISPLAY_INFO,22,376,236,18
-    LTEXT           "Display Mode",IDC_PORT_WINDOW_MODE_TEXT,264,350,112,18
-    COMBOBOX        IDC_PORT_WINDOW_MODE,378,348,170,70,CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT           "Display Mode",IDC_PORT_WINDOW_MODE_TEXT,264,350,89,18
+    COMBOBOX        IDC_PORT_WINDOW_MODE,357,348,191,120,CBS_DROPDOWNLIST | WS_TABSTOP
     LTEXT           "UI Scale",IDC_PORT_UI_SCALE_TEXT,264,376,112,18
     COMBOBOX        IDC_PORT_UI_SCALE,378,374,170,130,CBS_DROPDOWNLIST | WS_TABSTOP
 END
@@ -1421,6 +1421,8 @@ void FrontEnd::fill_video(GuiDialog& d) {
     d.set_value("IDC_PORT_FRAME_CAP_SLIDER", custom_cap);
     d.set_text("IDC_PORT_FRAME_CAP_VALUE", fps_text(*gui_, custom_cap));
     use_ui_font(d, {"IDC_PORT_VSYNC_MODE", "IDC_PORT_FRAME_CAP", "IDC_PORT_WINDOW_MODE", "IDC_PORT_UI_SCALE"});
+    for (const char* id : {"IDC_PORT_VSYNC_MODE", "IDC_PORT_FRAME_CAP", "IDC_PORT_WINDOW_MODE"})
+        if (GuiControl* combo = d.get(id)) combo->fit_combo_text = true;
     d.set_text("IDC_PORT_DISPLAY_INFO", gui_->port_text(v.display_info));
     // t47 [port]: the value column (143..175) sits inside the shipped caption box (41..187):
     // the caption ends where its value starts and is narrowed to fit, or a long one runs under the number.
@@ -1645,7 +1647,10 @@ void FrontEnd::setup(GuiDialog& d) {
         const char* slot = ascii_iequals(n, kOptions) ? "IDC_MAIN_OPTIONS_MODS" : "IDC_IN_GAME_OPTIONS_NETWORK";
         const bool port = gui_->has_dialog(kPortControlsDialog);
         d.show(slot, port);
-        if (port) d.set_text(slot, gui_->port_text(U"Camera and Controls"));
+        if (port) {
+            d.set_text(slot, gui_->port_text(U"Camera and Controls"));
+            use_ui_font(d, {slot});
+        }
         // [port: Gabriel] Display / Graphics split: Video is Display; the Graphics button under it opens the advanced dialog.
         const bool main = ascii_iequals(n, kOptions);
         const char* graphics = main ? "IDC_PORT_MAIN_OPTIONS_GRAPHICS" : "IDC_PORT_IN_GAME_OPTIONS_GRAPHICS";

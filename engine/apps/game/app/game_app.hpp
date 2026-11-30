@@ -448,6 +448,12 @@ private:
     FrameOverlay overlay_;
     // [port: Gabriel, 2026-11-13] fleet / ship rename prompt (HudAction::Rename opens it; app_frame.cpp feeds and draws it).
     ui::RenamePrompt rename_;
+    struct PendingRename {
+        uint64_t tick = 0;
+        std::string name;
+    };
+    std::map<uint32_t, PendingRename> pending_renames_;
+    std::string_view displayed_object_name(const galactic::GalacticSim& galaxy, objects::ObjectHandle object) const;
     FrameTimes ft_;
     Clock::time_point frame_t0_{};
     uint64_t battles_seen_ = 0;
@@ -577,6 +583,7 @@ private:
     ui::WindowMode window_mode_ = ui::WindowMode::Windowed;  // UI5 t01 / [port: Gabriel] Options > Video > Display Mode
     bool windowed() const { return window_mode_ == ui::WindowMode::Windowed; }
     DisplayMode applied_mode_{};  // the mode apply_display last set (restored when Fullscreen regains the foreground)
+    std::wstring fullscreen_restore_device_;
     // [port: Gabriel] Options > Video > UI Scale in percent (live play: the profile's, 100 at first start); 0 in scripted /
     // smoke / benchmark runs, which keep the original fitted UI so their captures do not depend on the window size.
     int32_t ui_scale_ = 0;
@@ -975,7 +982,7 @@ private:
     void set_present_mode(rhi::PresentMode m);
     // [port: Gabriel 2026-11-13] apply_display_mode for the current window_mode_ (logged as "video: ..."), remembered for
     // alt-tab, then sync_exclusive_fullscreen.
-    void apply_display(const DisplayMode& m);
+    void apply_display(const DisplayMode& m, std::wstring_view preferred_device = {});
     // Fullscreen takes exclusive Vulkan full screen (rhi::Swapchain) when the driver offers it; the other modes release it.
     void sync_exclusive_fullscreen();
     // Fullscreen losing the foreground minimizes the window and gives the desktop its resolution back; regaining it
@@ -1134,7 +1141,7 @@ private:
     void battle_input();
     // the world pick tests over the top tactical mode (null outside a battle). Valid until the next tick.
     const ui::WorldPickTests* world_pick_tests() override;
-    void submit(commands::EventData ev, bool voice = true);
+    commands::SubmitResult submit(commands::EventData ev, bool voice = true);
     void respond(const commands::EventData& ev);
     bool render_frame();
     void build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPlanetInfo>& planets);

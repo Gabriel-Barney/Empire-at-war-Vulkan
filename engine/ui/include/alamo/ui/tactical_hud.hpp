@@ -395,6 +395,7 @@ struct TacticalHudFrame {
     // [port: Gabriel, original screenshot] Game Paused banner (pause_shell: yellow TEXT_GAME_PAUSED bar at the top
     // centre, red TEXT_BUTTON_RESUME_GAME button under it - a click emits HudAction::ResumeGame) while `paused`.
     bool pause_banner = true;
+    bool dialog_has_focus = false;
     // [port: Gabriel, original screenshot] Mission Objectives box at the bottom right (objective_back / _header_text /
     // _text / _icon components): header (TEXT_TEST_OBJECTIVE_HEADER "Mission Objectives"), a rule, then the numbered
     // objectives word-wrapped to the box. Empty = no box.

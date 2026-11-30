@@ -165,6 +165,7 @@ struct PanelFrame {
     bool shells_loaded = false;
     double time = 0.0;
     Vec2f cursor_px{};
+    bool dialog_has_focus = false;
 };
 
 class HudPanel {

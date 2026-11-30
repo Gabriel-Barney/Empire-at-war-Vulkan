@@ -39,9 +39,9 @@ void App::set_present_mode(rhi::PresentMode m) {
     std::printf("video: present mode %s\n", pm == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo");
 }
 
-void App::apply_display(const DisplayMode& m) {
+void App::apply_display(const DisplayMode& m, std::wstring_view preferred_device) {
     std::string line;
-    apply_display_mode(win_.native_handle(), m, &line, window_mode_);
+    apply_display_mode(win_.native_handle(), m, &line, window_mode_, preferred_device);
     applied_mode_ = m;
     std::printf("video: %s\n", line.c_str());
     sync_exclusive_fullscreen();
@@ -59,12 +59,14 @@ void App::sync_exclusive_fullscreen() {
 void App::on_activation_changed() {
     if (window_mode_ != ui::WindowMode::Fullscreen || !live_input()) return;
     if (!win_.app_active()) {
+        fullscreen_restore_device_ = display_device_name(win_.native_handle());
         minimize_window(win_.native_handle());
         restore_display_mode();
         std::printf("video: full screen left (another application is active)\n");
     } else if (applied_mode_.width && applied_mode_.height) {
         restore_window(win_.native_handle());
-        apply_display(applied_mode_);
+        apply_display(applied_mode_, fullscreen_restore_device_);
+        fullscreen_restore_device_.clear();
         update_display_rate(true);
     }
 }
@@ -1027,6 +1029,11 @@ bool App::story_controls_locked() const {
 // Encyclopedia pop-up for what the cursor is over (presentation only): galactic = a planet (its type), battle = the
 // nearest object whose screen position is within 24 px of the cursor [port]. Delays from the panel's TooltipConfig.
 void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
+    if (ui_.gui.has_focus()) {
+        tooltip_trigger_fleet_ = 0;
+        ency_.update(-1, 0, now_s_);
+        return;
+    }
     const int32_t mx = input_.mouse_x(), my = input_.mouse_y();
     uint32_t object = 0;
     objects::TypeIndex type = objects::kNone;
@@ -1388,6 +1395,7 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
         f.shells_loaded = panel_shells_ok_;
         f.time = now_s_;
         f.cursor_px = cur;
+        f.dialog_has_focus = ui_.gui.has_focus();
     };
     // Hero roster (battle): the local player's named heroes on the map, and the types with Show_Hero_Head.
     std::vector<ui::HeroEntry> heroes;

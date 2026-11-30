@@ -20,8 +20,10 @@
 // Game data: --game DIR or ALAMO_FOC_DATA (the FoC "corruption" folder).
 #include "game_app.hpp"
 #include "app_script.hpp"  // script::make_script
+#include <algorithm>
 #include <filesystem>
 
+#include "alamo/assets/texture.hpp"
 #include "alamo/core/bytes.hpp"  // write_text_file
 #include "alamo/crash/crash_handler.hpp"
 #include "alamo/vfs/steam_workshop.hpp"
@@ -286,11 +288,11 @@ bool App::init() {
         v.mailbox_available = sc_.supports(rhi::PresentMode::Mailbox);
         v.frame_cap = opt_.frame_cap;
         const VkPresentModeKHR pm = sc_.present_mode();
-        const char* used = pm == VK_PRESENT_MODE_MAILBOX_KHR ? "v-sync (Mailbox)" : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "no v-sync" : "v-sync (FIFO)";
         // [port-text-begin: the port's display line, shown as a port string]
-        v.display_info = port_text(ui::utf8_to_utf32((refresh_hz_ ? "Display " + std::to_string(refresh_hz_) + " Hz, " : std::string("Display ")) +
-                                           "presenting with " + used + (sc_.exclusive() ? ", exclusive full screen" : "") +
-                                           (limiter_.fps() ? ", capped at " + std::to_string(limiter_.fps()) + " fps" : std::string())));
+        const char* used = pm == VK_PRESENT_MODE_MAILBOX_KHR ? "Mailbox" : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "No V-sync" : "FIFO";
+        v.display_info = ui::utf8_to_utf32((refresh_hz_ ? std::to_string(refresh_hz_) + " Hz, " : std::string()) + used +
+                                         (sc_.exclusive() ? ", Exclusive" : "") +
+                                         (limiter_.fps() ? ", " + std::to_string(limiter_.fps()) + " fps cap" : std::string()));
         // [port-text-end]
         v.device = ui::utf8_to_utf32(ctx_.caps().name);
         return v;
@@ -308,6 +310,23 @@ bool App::init() {
     std::printf("saves: %s\n", saves_dir_.empty() ? "(no folder: %LOCALAPPDATA% unset)" : saves_dir_.c_str());
     mp.saves = [this] {
         std::vector<ui::SaveGameInfo> v;
+        // #75 t01: older metadata can omit the suffix or name a texture absent from this installation.
+        // Keep the normal atlas and file lookup first, then try the TGA suffix and the faction's alternate art.
+        auto resolve_icon = [this](std::string_view name) -> std::string {
+            if (name.empty()) return {};
+            const auto exists = [this](std::string_view texture) {
+                if (ui_.atlas.find(texture)) return true;
+                const auto candidates = assets::texture_candidates(texture);
+                return std::any_of(candidates.begin(), candidates.end(), [this](const std::string& path) {
+                    return data_.files->exists(path);
+                });
+            };
+            if (exists(name)) return std::string(name);
+            const size_t last_delimiter = name.find_last_of(".\\/");
+            if (last_delimiter != std::string_view::npos && name[last_delimiter] == '.') return {};
+            std::string tga = std::string(name) + ".tga";
+            return exists(tga) ? std::move(tga) : std::string();
+        };
         // #308: the rows' words through the text path (no retail key; pseudo-localised under ALAMO_PSEUDO_LOC)
         const SaveRowWords row_words{ui::utf32_to_utf8(port_text(U"(unnamed)")), ui::utf32_to_utf8(port_text(U"Week "))};
         for (const SaveEntry& e : list_saves(saves_dir_)) {
@@ -329,7 +348,9 @@ bool App::init() {
             const galactic::FactionRules* fr = nullptr;
             for (const galactic::FactionRules& f : data_.rules.factions)
                 if (ascii_iequals(f.name, m.faction)) fr = &f;
-            i.icon = !m.faction_icon.empty() ? m.faction_icon : fr ? fr->icon : std::string();
+            i.icon = resolve_icon(m.faction_icon);
+            if (i.icon.empty() && fr) i.icon = resolve_icon(fr->icon);
+            if (i.icon.empty() && fr) i.icon = resolve_icon(fr->xml_text("Alternate_Icon_Name"));
             i.label = ui::utf8_to_utf32(save_row_label(m, row_words));
             const std::string what = m.title.empty() ? m.campaign : m.title;
             // [port-text-begin: the port's save-list group names (no retail key), shown through port_text]

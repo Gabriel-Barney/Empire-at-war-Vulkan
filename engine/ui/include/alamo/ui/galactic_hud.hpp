@@ -175,6 +175,7 @@ struct GalacticFleet {
     int32_t slot = -1;                  // the fleet's own orbit slot 0..2 (galactic FleetState::slot); -1 = unknown, first free pane [port]
     bool enemy = false;                 // not the local player's (foreign or allied): drawn in pane 0, not draggable, clicks do nothing [port]
     std::u32string name{};              // [port: Gabriel] player-given fleet name ("" = none): the q{n}_fleet header's tooltip
+    int32_t emblem = -1;                // index into the map fleet's alternate icon list
 };
 struct GalacticBuildOption {
     uint16_t type_index = 0;
@@ -334,6 +335,7 @@ struct GalacticHudFrame {
     std::u32string objectives_header;  // "" = TEXT_TEST_OBJECTIVE_HEADER (#45 t08)
     double time = 0.0;
     Vec2f cursor_px{};
+    bool dialog_has_focus = false;
     GalacticProviders providers;
     // §5.1.1 (0x3e8a80): the selected planet's surface is accessible. False forces the space tab and disables
     // b_planet_tab (the dial cannot reach the land tab either).

@@ -81,12 +81,15 @@ void RenamePrompt::build(HudDrawList& dl, FontCache& fonts, const HudCanvas& c, 
     if (!active_) return;
     HudTextStyle st;
     st.font = fonts.font("Arial", 9.0f, c.screen_height);
-    if (st.font < 0) return;
+    if (st.font < 0 || c.screen_width <= 72) return;
     st.color = {235, 235, 235, 255};
     st.outline = true;
     st.align = TextAlign::Center;
     const float lh = static_cast<float>(std::max(fonts.metrics(st.font).line_height, 12));
-    const float w = std::min(460.0f, static_cast<float>(c.screen_width) - 32.0f), pad = 10.0f;
+    const std::u32string hint = u32("Enter: save   Esc: cancel   empty: default name");
+    const float pad = 10.0f;
+    const float hint_width = static_cast<float>(fonts.measure(st.font, hint));
+    const float w = std::min(std::max(460.0f, hint_width + 4.0f * pad), static_cast<float>(c.screen_width) - 32.0f);
     const float h = pad * 2.0f + lh * 3.0f + 8.0f;
     const float cx = static_cast<float>(c.screen_width) * 0.5f;
     const float x0 = cx - w * 0.5f, y0 = static_cast<float>(c.screen_height) * 0.22f;
@@ -95,6 +98,8 @@ void RenamePrompt::build(HudDrawList& dl, FontCache& fonts, const HudCanvas& c, 
     const auto line = [&](int row, const std::u32string& text, Rgba8 color) {
         HudTextStyle s = st;
         s.color = color;
+        const float width = static_cast<float>(fonts.measure(st.font, text));
+        if (width > 0.0f) s.width_scale = std::min(1.0f, (w - 4.0f * pad) / width);
         const float y = y0 + pad + (static_cast<float>(row) + 0.5f) * lh + (row >= 1 ? 4.0f : 0.0f) + (row >= 2 ? 4.0f : 0.0f);
         add_text(dl, kHudLayers - 1, HudList::Text, fonts, c, text, c.pixel_to_canvas(cx, y), s);
     };
@@ -106,7 +111,7 @@ void RenamePrompt::build(HudDrawList& dl, FontCache& fonts, const HudCanvas& c, 
     std::u32string shown = text_;
     shown += caret ? U'|' : U' ';
     line(1, shown, {255, 255, 255, 255});
-    line(2, u32("Enter: save   Esc: cancel   empty: default name"), {170, 180, 195, 255});
+    line(2, hint, {170, 180, 195, 255});
 }
 
 }  // namespace alamo::ui

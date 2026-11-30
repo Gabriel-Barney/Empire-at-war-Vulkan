@@ -140,6 +140,7 @@ struct GuiControl {
     int32_t top = 0;                   // first visible list row
     bool open = false;                 // combo drop-down shown
     bool left_justified = false;       // combo: closed-field text starts at the left edge + inset instead of centred (legacy docs/re/UI.md §3.7.1)
+    bool fit_combo_text = false;       // [port] fit the selected label in the closed field
     size_t caret = 0;                  // edit caret (code points)
     size_t sel_anchor = 0;             // edit: other end of the selection (== caret: nothing selected)
     size_t scroll_x = 0;               // edit: first code point drawn (ES_AUTOHSCROLL keeps the caret in view)
