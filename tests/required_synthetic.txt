@@ -194,6 +194,7 @@ alamo_sim_story_rewards_tests
 alamo_sim_tests
 alamo_sim_trl2_tests
 alamo_sim_tru1_tests
+alamo_sim_unit_removal_tests
 alamo_skills_check
 alamo_skills_selftest
 alamo_tactical_abilities_tests

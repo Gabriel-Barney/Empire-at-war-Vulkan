@@ -888,6 +888,7 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
         if (!u || !u->alive) return;  // not a battle unit (dummy targets are invulnerable)
         u->alive = false;
         --parts_[u->participant].alive;
+        rm_note(u->id, RemovalStep::Hangar);
         hg_unit_removed(u->id);  // hangars: carrier / single launched ship gone; engine loops forgotten
         // battle host: object removal record (death)
         bt_removals_.push_back({store.owner(u->h), u->type, u->container != kNoContainer ? containers_[u->container].type : u->type, false});
@@ -904,17 +905,24 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
         // not reach the death handler
         if (!silent) pay_kill_bounty(mode, *u, killer);
         if (!silent) store.set_health(u->h, 0.0f);  // storyb t17 (STORYB_T17 §3.1 [H]): Die sets health 0 before the kill
+        rm_note(u->id, RemovalStep::Destroy);
         mode.destroy(u->h);
         vm_deaths_.push_back(u->id);  // the victory monitor sees this tick's deaths in this order
+        rm_note(u->id, RemovalStep::Hover);
         s4_hover_death(u->id, at, face);  // s78n t20 batch 2: before the mover (and its hover state) goes
         const DeathMotion motion = death_motion(*u);  // #357: the clone's V and orientation, before the mover goes
+        rm_note(u->id, RemovalStep::Movement);
         if (u->movable) movement_->remove_unit(u->id);
         else {
             (void)movement_->remove_unit(u->id);  // s78n t23 step 0: a registered mine obstacle (no-op otherwise)
+            rm_note(u->id, RemovalStep::ObjectRemoved);
             movement_->object_removed(u->id);     // s78f review: blocks naming a station / structure (fighter formations)
         }
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-        if (u->tracked) damage_tracking_.disable(u->id);
+        if (u->tracked) {
+            rm_note(u->id, RemovalStep::DamageTracking);
+            damage_tracking_.disable(u->id);
+        }
 #endif
         ++stats_.deaths;
         // Die step 8 clone (0x29f270, legacy docs/re/S9_DEATH_CLONE_SHIELDS.md §1.1 / §1.6 [H]): every tactical death with kind != 15
@@ -959,7 +967,11 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
 #endif
         if (!silent && corpse_path) spawn_death_explosion_start(mode, static_cast<uint32_t>(d.death_clone), at, owner, rng, false);  // #358
         // #327 t06: the death for the presentation (Unit_Lost, the clone's Start_Die), late and between-tick deaths too.
-        if (!silent) present_unit_died(owner, u->id, u->type, d.death_clone, ch ? store.id(ch) : objects::kNoObjectId, at);
+        if (!silent) {
+            rm_note(u->id, RemovalStep::Presented);
+            present_unit_died(owner, u->id, u->type, d.death_clone, ch ? store.id(ch) : objects::kNoObjectId, at);
+        }
+        rm_note(u->id, RemovalStep::Container);
         unit_gone(mode, *u);
     }
 }

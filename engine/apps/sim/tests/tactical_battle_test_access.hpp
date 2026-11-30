@@ -76,6 +76,32 @@ struct TacticalBattleTestAccess {
             }
         return false;
     }
+    // #819: the unit-removal trace (TacticalBattle::removal_trace_; null detaches it), and the removal sites without a
+    // public entry: the post-retreat of `player`'s side, and a garrison Killed event for an occupant with no combat entry.
+    using RemovalStep = TacticalBattle::RemovalStep;
+    using RemovalNote = TacticalBattle::RemovalNote;
+    static void set_removal_trace(TacticalBattle& b, std::vector<RemovalNote>* trace) { b.removal_trace_ = trace; }
+    static void complete_retreat(TacticalBattle& b, TacticalMode& mode, int32_t player) { b.complete_retreat(mode, b.owner_side(player)); }
+    static bool garrison_kill(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
+        const objects::ObjectStore& st = mode.primary();
+        const objects::ObjectHandle hh = st.find(holder);
+        if (!st.alive(hh) || !b.garrison_.board(occupant, holder, st.position(hh), b.frame_)) return false;
+        b.s4_apply(mode);                                                           // Entered
+        if (b.combat_->has_unit(occupant)) (void)b.combat_->remove_unit(occupant);  // no combat entry: the direct removal
+        b.garrison_.remove(holder, st.position(hh), st.facing(hh), b.frame_, true);  // the occupants die with the host
+        b.s4_apply(mode);                                                           // Killed
+        return true;
+    }
+    // a battle unit's flags (false: not a battle unit)
+    static bool unit_flags(TacticalBattle& b, objects::ObjectId id, bool& alive, bool& retreated, bool& movable, bool& tracked) {
+        const TacticalBattle::Unit* u = b.unit_by_id(id);
+        if (!u) return false;
+        alive = u->alive;
+        retreated = u->retreated;
+        movable = u->movable;
+        tracked = u->tracked;
+        return true;
+    }
     // #221: the battle's-end removal of every death clone left (no Death_Explosions_End spawn).
     static void drop_death_clones(TacticalBattle& b, TacticalMode& mode) { b.remove_death_clones(mode, nullptr); }
     // the joint box half-extents of movement-backed land squad container `id`.

@@ -672,20 +672,30 @@ void TacticalBattle::l1_motion(TacticalMode& mode, SimRng& rng) {
         // kept: a death (the galactic counterpart is death-marked).
         if (e.keep_parent_link) {
             // #327 t06 [port]: a death without a death clone; the dying type stands for its own clone.
-            if (st.exists(u->h))
+            if (st.exists(u->h)) {
+                rm_note(u->id, RemovalStep::Presented);
                 present_unit_died(st.owner(u->h), u->id, u->type, static_cast<int32_t>(u->type), objects::kNoObjectId, st.position(u->h));
+            }
             u->alive = false;
             --parts_[u->participant].alive;
             ++stats_.deaths;
         } else {
             u->retreated = true;
         }
+        rm_note(u->id, RemovalStep::Abilities);
         abilities_->remove(u->id);
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-        if (u->tracked) damage_tracking_.disable(u->id);
+        if (u->tracked) {
+            rm_note(u->id, RemovalStep::DamageTracking);
+            damage_tracking_.disable(u->id);
+        }
 #endif
+        rm_note(u->id, RemovalStep::Container);
         unit_gone(mode, *u);
-        if (st.alive(u->h)) mode.destroy(u->h);
+        if (st.alive(u->h)) {
+            rm_note(u->id, RemovalStep::Destroy);
+            mode.destroy(u->h);
+        }
     }
 }
 

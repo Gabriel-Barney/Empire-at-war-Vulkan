@@ -28,6 +28,7 @@
     DERIVED(land_obstacle_none_, "per-type cache (filled from type data on first use)") \
     DERIVED(drop_pos_, "scratch inside one call or tick") \
     DERIVED(despawning_, "scratch inside one call (script_despawn)") \
+    DERIVED(removal_trace_, "#819: test-only trace sink (null in engine runs, never read by the sim)") \
     SAVED(consumed_, state, "unhashed: follow-up candidate (#797): consume_events' positions in this tick's combat event lists") \
     DERIVED(deploy_unload_, "scratch inside one call or tick") \
     DERIVED(drop_face_, "scratch inside one call or tick") \

@@ -2789,6 +2789,19 @@ private:
     std::vector<ContainedUnit> contained_;  // #754: from the request; saved and hashed (#758)
     std::vector<Unit> units_;  // ascending object id
     bool despawning_ = false;  // ref2 t04 review: inside script_despawn (a TEAM container leaving with it is no loss)
+    // #819: the unit-removal trace, for tests only (TacticalBattleTestAccess::set_removal_trace). Each of the seven sites a
+    // unit leaves the battle through (death, retreat, silent kill, pad sale, garrison kill, hyperspace out, pad replace)
+    // notes the systems it tells, in call order. Null in every engine run: nothing reads it, so it changes nothing hashed,
+    // saved or shown.
+    enum class RemovalStep : uint8_t { Hangar, Abilities, Hover, Movement, ObjectRemoved, DamageTracking, Presented, Destroy, Container };
+    struct RemovalNote {
+        objects::ObjectId id;
+        RemovalStep step;
+    };
+    std::vector<RemovalNote>* removal_trace_ = nullptr;
+    void rm_note(objects::ObjectId id, RemovalStep s) {
+        if (removal_trace_) removal_trace_->push_back({id, s});
+    }
     std::vector<Container> containers_;
     std::vector<TimedObject> particles_;  // spawn order; frame = death frame
     std::vector<TimedObject> dummies_;    // spawn order; frame = spawn frame
