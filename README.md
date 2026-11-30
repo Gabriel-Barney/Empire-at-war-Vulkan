@@ -382,7 +382,7 @@ playable as a flowchart, with live progress read from the GitHub issues. In shor
 | Stage | Done | Open |
 | --- | --- | --- |
 | Foundations | Land battle flow, game host UI wiring, save / load and replay, in-game capture, retail reference traces | Production audit and safety net |
-| Finish the core systems | Animation states, save / load and capture follow-ups, the finished reverse-engineering specs | Movement and combat (an air-led land approach and its retail probe), abilities (one Endor spawner timing), galactic and tactical AI readings, trace parity gaps, maps and map loading |
+| Finish the core systems | Animation states, save / load and capture follow-ups, the finished reverse-engineering specs | Movement and combat (an air-led land approach and its retail probe), abilities (one Endor spawner timing), galactic and tactical AI readings, trace parity gaps, maps and map loading, save system hardening (the 2026-11-30 audit's load-path bugs) |
 | Campaigns and menus | Fleet groups phases 1 to 3 | UI art and fonts, audio, story campaigns end to end, fleet groups' last issue |
 | Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, asset salvage, registry, stacks and saves | Data values and limits, the mod corpus and grades |
 | Graphics and performance | FSR and XeSS upscaling, built | Their in-game checks, multithreading and smooth ticks, the parallel simulation redesign |

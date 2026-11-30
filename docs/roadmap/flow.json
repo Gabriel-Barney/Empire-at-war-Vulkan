@@ -31,7 +31,8 @@
           "note": "galactic · battles · AI · Lua VMs · menus",
           "done": true,
           "to": {
-            "FOLLOW": "solid"
+            "FOLLOW": "solid",
+            "SAVE": "solid"
           }
         },
         {
@@ -72,6 +73,14 @@
           "label": "N1 and G1 follow-ups",
           "note": "save tests · capture leftovers",
           "done": true
+        },
+        {
+          "id": "SAVE",
+          "label": "Save system hardening",
+          "note": "load-path bugs · save-continue checks · load order",
+          "to": {
+            "QAFULL": "dashed"
+          }
         },
         {
           "id": "RE",
