@@ -48,7 +48,8 @@
       "adaptations": [
         {"file": "SKILL.md",
          "find": "### 2. Explore the codebase (optional)\n\nIf you have not already explored the codebase, do so to understand the current state of the code. Ticket titles and descriptions should use the project's domain glossary vocabulary, and respect ADRs in the area you're touching.",
-         "replace": "### 2. Preplanning\n\nDo the preplanning in `docs/agents/preplanning.md` first, unless the spec or issue already has a current `## Preplanning` record. If the record leaves open decisions, stop and bring them to the user instead of drafting tickets. Ticket titles and descriptions should use the project's domain glossary vocabulary, and respect the decisions in `docs/DECISIONS.md` (this repository's ADRs) in the area you're touching."}
+         "replace": "### 2. Preplanning\n\nDo the preplanning in `docs/agents/preplanning.md` first, unless the spec or issue already has a current `## Preplanning` record. If the record leaves open decisions, stop and bring them to the user instead of drafting tickets. Ticket titles and descriptions should use the project's domain glossary vocabulary, and respect the decisions in `docs/DECISIONS.md` (this repository's ADRs) in the area you're touching."},
+        {"file": "SKILL.md", "append": "## In this repository\n\nEvery pull request costs two full engine builds: one on the pull request and one when it lands on `main`. When tickets depend on each other and are only useful merged together (no state between them that `main`, a user or another ticket needs), make them one **batch**: each ticket after the first carries a `Batch: #<first ticket>` line, and the breakdown you quiz the user with shows the batch. A batch is one branch and one pull request with one commit per ticket, so review stays per ticket; the pull request still lands as one squashed commit (`docs/DECISIONS.md` \"Pull requests land squashed without an up-to-date rule\"). A ticket that changes simulation behaviour is its own pull request, so its behaviour change lands as its own commit and its pull request's description declares it on the `Behaviour:` line (`docs/SIMULATION.md` \"Declared behaviour changes\")."}
       ]
     },
     "implement": {
@@ -57,7 +58,8 @@
       "adaptations": [
         {"file": "SKILL.md",
          "find": "Run typechecking regularly, single test files regularly, and the full test suite once at the end.",
-         "replace": "Build and test as you go with `dev.cmd check --target <target> --quick` (MSVC builds with `/WX`, so the compiler is the typechecker), and run `dev.cmd check` once at the end: it is the check every change needs (`AGENTS.md`). When the change has a game-data or GPU part, also run `dev.cmd suite retail` or `dev.cmd suite vulkan` and record the result on the pull request (`docs/DECISIONS.md` \"Retail and GPU evidence is a recorded local run\")."}
+         "replace": "Build and test as you go with `dev.cmd check --target <target> --quick` (MSVC builds with `/WX`, so the compiler is the typechecker), and run `dev.cmd check` once at the end: it is the check every change needs (`AGENTS.md`). When the change has a game-data or GPU part, also run `dev.cmd suite retail` or `dev.cmd suite vulkan` and record the result on the pull request (`docs/DECISIONS.md` \"Retail and GPU evidence is a recorded local run\")."},
+        {"file": "SKILL.md", "append": "## In this repository\n\nWhen the ticket is in a **batch** (it carries a `Batch: #<n>` line, or later tickets name it in theirs; see `eaw-to-tickets`), work the batch's tickets on one branch in blocking order, one commit per ticket with that ticket's number in the message, and open one pull request for the batch."}
       ]
     },
     "tdd": {
@@ -88,7 +90,7 @@
       "path": "skills/engineering/pr",
       "invocation": "model",
       "adaptations": [
-        {"file": "SKILL.md", "append": "## In this repository\n\nLink the issue the pull request closes. Evidence names the commit and where each check ran: `landing` on the pull request, and for a change with a game-data or GPU part, the counts and skip reasons of the local `dev.cmd suite retail` or `vulkan` run (`docs/DECISIONS.md` \"Retail and GPU evidence is a recorded local run\"). For a simulation change, say which scenarios and systems change behaviour, or that none do."}
+        {"file": "SKILL.md", "append": "## In this repository\n\nLink the issue the pull request closes. A batch pull request (`eaw-to-tickets`) closes every ticket in the batch, one `Closes #<n>` line each, and gives the evidence per ticket. Evidence names the commit and where each check ran: `landing` on the pull request, and for a change with a game-data or GPU part, the counts and skip reasons of the local `dev.cmd suite retail` or `vulkan` run (`docs/DECISIONS.md` \"Retail and GPU evidence is a recorded local run\"). For a simulation change, say which scenarios and systems change behaviour, or that none do."}
       ]
     },
     "handoff": {

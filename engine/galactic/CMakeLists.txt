@@ -56,8 +56,8 @@ if("data" IN_LIST ALAMO_ENGINE_MODULES AND "objects" IN_LIST ALAMO_ENGINE_MODULE
     target_compile_definitions(alamo_galactic_economy_tests PRIVATE ALAMO_GALACTIC_TESTS_HAVE_VFS=1)
   endif()
   # One exe, three ctest entries (run in parallel under ctest -j): unit / scenario tests, the scripted synthetic
-  # campaign and the FoC campaign (each campaign: 0/1/4/N-worker CRC logs identical; across commits the scenarios
-  # galactic_synthetic / galactic_foc of tools/goldens/scenarios.json).
+  # campaign and the FoC campaign (each campaign: 0/1/4/N-worker CRC logs identical; not compared across commits,
+  # no stored reference).
   add_test(NAME alamo_galactic_economy_tests COMMAND alamo_galactic_economy_tests --only units)
   add_test(NAME alamo_galactic_economy_synthetic_campaign
            COMMAND alamo_galactic_economy_tests --only synthetic)

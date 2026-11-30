@@ -534,9 +534,6 @@ static void test_hand_cases() {
     s.revealed.set(2, false);
     gp.update(s, 90);
     CHECK(!gp.revealed_mask().test(2) && gp.revealed_mask().test(1));
-    s.multiplayer = true;
-    gp.update(s, 120);
-    CHECK(gp.revealed_mask().test(2));
 
     // The consumer paths are ordinary equations of the language.
     CHECK(gp.consumer_paths().size() == 4 && gp.consumer_paths().equation(0).parsed);
@@ -672,8 +669,8 @@ static void test_determinism(bool write_golden) {
         b.hash(hb);
         CHECK(ha.digest() == hb.digest());
     }
-    // The digests across commits and compilers: the scenario ai_perception (tools/goldens/scenarios.json; no
-    // stored golden). --write-golden / --golden-out write them.
+    // Not compared across commits (no stored golden; docs/SIMULATION.md "Behaviour check").
+    // --write-golden / --golden-out write them.
     if (!write_golden) return;
     const std::string text = golden_text(serial);
     const std::string dir = g_golden_out.empty() ? std::string(ALAMO_AI_GOLDEN_DIR) : g_golden_out;

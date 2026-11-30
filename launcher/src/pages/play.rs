@@ -421,7 +421,6 @@ fn diagnostics_input(app: &App, report: Option<&Report>) -> diagnostics::Input {
             .filter(|p| !p.trim().is_empty())
             .map(|p| (p.clone(), video::preset_path(p))),
         extra_args: profile.options.extra_args.clone(),
-        launcher_dir: std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())),
         system_dir: diagnostics::system_dir(),
         order_warnings: report.map(|r| r.order_warnings().iter().map(|w| w.text.clone()).collect()),
     }

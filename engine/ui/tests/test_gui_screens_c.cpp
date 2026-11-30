@@ -358,8 +358,9 @@ void test_anim_hack_drag() {
     std::vector<HudAction> acts;
     env.click(hp, "hack_hack", acts);
     env.click(hp, "hack_close", acts);
-    CHECK(acts.size() == 2 && acts[0].kind == HudAction::Kind::HackConfirm && acts[0].unit == 9001 && acts[0].ids == std::vector<uint32_t>{600} &&
-          acts[1].kind == HudAction::Kind::PanelClose && acts[1].name == "hack_shell");
+    CHECK(acts.size() == 2 && acts[0].kind() == HudAction::Kind::HackConfirm && acts[0].as<hud_act::HackConfirm>()->target == 9001 &&
+          acts[0].as<hud_act::HackConfirm>()->planet == 600 && acts[1].kind() == HudAction::Kind::PanelClose &&
+          acts[1].as<hud_act::PanelClose>()->shell == "hack_shell");
 
     // Fleet drag and drop on the galactic HUD.
     ComponentTable ft;
@@ -460,7 +461,7 @@ void test_anim_hack_drag() {
     r.hud = {{HudPointerEvent::Kind::Press, Button::Left, fc, 0, 0}, {HudPointerEvent::Kind::Release, Button::Left, fc, 0, 0},
              {HudPointerEvent::Kind::Click, Button::Left, fc, 0, 0}};
     hud.update_input(r, false, false, 2.0, co, &ga);
-    CHECK(co.empty() && ga.size() == 1 && ga[0].kind == HudAction::Kind::GalacticSelect);
+    CHECK(co.empty() && ga.size() == 1 && ga[0].kind() == HudAction::Kind::GalacticSelect);
 
     // GALAXY_MAP_PRESENTATION Â§1 map fleet buttons (one g_planet_fleet component, one instance per slot): a left click
     // picks the instance under the cursor -> GalacticSelect {fleet}; right click nothing; an own fleet drags to another
@@ -533,13 +534,13 @@ void test_anim_hack_drag() {
         };
         if (fleet_px.size() == 2) {
             std::vector<HudAction> a = click_at(gpf, fleet_px[1], Button::Left);
-            CHECK(a.size() == 1 && a[0].kind == HudAction::Kind::GalacticSelect && a[0].ids == std::vector<uint32_t>{960} &&
-                  a[0].unit == 100 && a[0].value == 2);
+            CHECK(a.size() == 1 && a[0].kind() == HudAction::Kind::GalacticSelect &&
+                  a[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{960});
             a = click_at(gpf, fleet_px[0], Button::Left);
-            CHECK(a.size() == 1 && a[0].ids == std::vector<uint32_t>{990} && a[0].value == 0);
+            CHECK(a.size() == 1 && a[0].as<hud_act::GalacticSelect>() && a[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{990});
             CHECK(click_at(gpf, fleet_px[1], Button::Right).empty());
             a = click_at(gpl, land_px, Button::Left);
-            CHECK(a.size() == 1 && a[0].ids == std::vector<uint32_t>{970} && a[0].value == -1);
+            CHECK(a.size() == 1 && a[0].as<hud_act::GalacticSelect>() && a[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{970});
             // Drag the own fleet onto planet 101.
             auto drag_stack = [&](Vec2f from, Vec2f to) {
                 std::vector<commands::EventData> out;
@@ -624,8 +625,9 @@ void test_anim_hack_drag() {
                 };
                 std::vector<HudAction> row_acts;
                 std::vector<commands::EventData> row_out = drop_on_row(0, row_acts);  // its own planet
-                CHECK(row_out.empty() && row_acts.size() == 1 && row_acts[0].kind == HudAction::Kind::Button &&
-                      row_acts[0].name == "g_special_ability" && row_acts[0].unit == 960 && row_acts[0].ids == std::vector<uint32_t>{100});
+                CHECK(row_out.empty() && row_acts.size() == 1 && row_acts[0].kind() == HudAction::Kind::FleetAbilityDrop &&
+                      row_acts[0].component_name == "g_special_ability" && row_acts[0].as<hud_act::FleetAbilityDrop>()->fleet == 960 &&
+                      row_acts[0].as<hud_act::FleetAbilityDrop>()->planet == 100);
                 row_acts.clear();
                 row_out = drop_on_row(1, row_acts);  // another planet: the move
                 CHECK(row_acts.empty() && row_out.size() == 1 && row_out[0] == commands::ev::move_object_to_object(960, 101));
@@ -691,7 +693,8 @@ void test_anim_hack_drag() {
                       {HudPointerEvent::Kind::Click, Button::Left, ri.hover_component, x, y}};
             hud.update_input(ri, false, false, 5.0, cmds, &acts);
             CHECK(cmds.empty());
-            return acts.size() == 1 && acts[0].ids.size() == 1 && acts[0].value == k ? acts[0].ids[0] : 0u;
+            const auto* sel = acts.size() == 1 ? acts[0].as<hud_act::GalacticSelect>() : nullptr;
+            return sel && sel->ids.size() == 1 ? sel->ids[0] : 0u;
         };
         CHECK(hud.hit_test(static_cast<int32_t>(slot_px(0, 2).x), static_cast<int32_t>(slot_px(0, 2).y)) == gpf);  // empty oval
         CHECK(fleet_at(0, 0) == 960 && fleet_at(0, 1) == 961 && fleet_at(0, 2) == 0);

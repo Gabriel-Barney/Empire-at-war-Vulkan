@@ -484,8 +484,7 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_galactic_attack());
     s.push_back(step_wait("battle prompt shown", [](AppProbe& a) { return a.choice_open(); }, 6000));
     s.push_back(step_wait("Fight", [](AppProbe& a) {
-        ui::HudAction act;
-        act.kind = ui::HudAction::Kind::BattleBegin;
+        const ui::HudAction act(ui::hud_act::BattleBegin{});
         a.hud_actions({act});
         return !a.choice_open();
     }, 10));

@@ -1,11 +1,10 @@
 // P2: consumers of the tactical HUD's host actions (legacy docs/re/UI.md §4.1 "modal targeting controller"):
 //   BeginAbilityTargeting -> TargetingController (ability mode: the next world click picks the target)
-//   BeginReinforcement    -> TargetingController (drop mode: the next world click picks the landing point)
 //   RadarCameraJump       -> apply_radar_jump (the tactical camera looks at the clicked radar point)
 // Presentation only: the picked target leaves as a command (legacy docs/re/COMMANDS.md §2: 40 TacticalSpecialAbility on an object,
 // 57 TacticalSpecialAbilityWithDummyTarget on a ground point - the host / sim spawns the dummy target -, 43
-// SetUnitAbilityMode with the point for the position-via-43 types, 12 Reinforce at the drop point; 47
-// FIRE_LOBBING_SUPERWEAPON's ground point leaves as 25 SpecialWeaponFire at position).
+// SetUnitAbilityMode with the point for the position-via-43 types; 47 FIRE_LOBBING_SUPERWEAPON's ground point leaves as
+// 25 SpecialWeaponFire at position).
 //
 // Ability families (legacy docs/re/ABILITIES_HARDPOINTS.md §2.9 table [H for the lists]): ability_target_kind(). [port] HUNT / LURE /
 // AVOID_DANGER (optional target) and TARGETED_INVULNERABILITY take an object; JET_PACK a ground point (57).
@@ -19,7 +18,7 @@
 // alamo_game (battle_input): BeginAbilityTargeting -> begin(); the router's presses of a running pick are NOT in the
 // world's InputState, so the host keeps a second InputState fed with the raw frame for update(); Esc during a pick only
 // cancels it (no pause menu); the pause menu / a modal dialog cancels it; ability_pick_cursor() picks the pointer.
-// BeginReinforcement stays with the host's own drop (apps/game reinforce_unit_), which the smoke goldens pin.
+// BeginReinforcement stays with the host's own drop (apps/game pick_mode.hpp WorldPicks), which the smoke goldens pin.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -57,23 +56,21 @@ void special_weapon_point_events(std::span<const uint32_t> users, Vec3 point, in
 
 class TargetingController {
 public:
-    enum class Mode : uint8_t { None, Ability, Reinforcement };
+    enum class Mode : uint8_t { None, Ability };
 
-    // Starts the mode of a BeginAbilityTargeting / BeginReinforcement action (replacing a running one); false for any
-    // other action kind (left for the host).
+    // Starts the mode of a BeginAbilityTargeting action (replacing a running one); false for any other action kind
+    // (left for the host: BeginReinforcement is the host's own drop).
     bool begin(const HudAction& a);
     void cancel() { mode_ = Mode::None; }
     bool active() const { return mode_ != Mode::None; }
     Mode mode() const { return mode_; }
     uint8_t ability_type() const { return ability_; }
     TargetKind target_kind() const { return kind_; }
-    uint32_t unit() const { return unit_; }
     const std::vector<uint32_t>& users() const { return users_; }
 
     // One frame of world input (see the header). Left click: ability -> 40 on the object under the cursor (Object; no
-    // object = keep waiting), 57 / 43 at the ground point (Point / PointMode); reinforcement -> Reinforce at the ground
-    // point. Right click or Esc cancels. The mode ends after a command. Returns true when a click / Esc of this frame
-    // was used by the targeting mode.
+    // object = keep waiting), 57 / 43 at the ground point (Point / PointMode). Right click or Esc cancels. The mode ends
+    // after a command. Returns true when a click / Esc of this frame was used by the targeting mode.
     bool update(const InputState& in, const Bindings& keys, const OrderContext& ctx, std::vector<UiOrder>& out);
 
     uint64_t issued() const { return issued_; }
@@ -83,7 +80,6 @@ private:
     Mode mode_ = Mode::None;
     uint8_t ability_ = 0;
     TargetKind kind_ = TargetKind::None;
-    uint32_t unit_ = 0;
     bool queued_ = false;
     std::vector<uint32_t> users_;
     tactical::QueryContext qctx_;

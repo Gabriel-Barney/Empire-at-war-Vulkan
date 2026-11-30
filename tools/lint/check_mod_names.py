@@ -3,10 +3,12 @@
     python tools/lint/check_mod_names.py [--engine DIR] [--names FILE] [--quiet]
     python tools/lint/check_mod_names.py --selftest
 
-Scans the sim code of engine/ plus the game's presentation host and UI (SCOPE below: every module except render, audio
-and video; engine/apps/game/app and engine/ui since modc t20; tests, testdata and tools folders are never scanned) for string literals that contain a name of
+Scans the mod_names scope of tools/lint/sim_scope.py: the sim code of tests/simulation_paths.txt plus its `#lint
+mod_names` lines (the loaders, the game host, its presentation host and the UI; tests, testdata and tools folders are
+never scanned) for string literals that contain a name of
 tools/lint/mod_names.txt as a whole token, or that are a Steam workshop item id (9+ digits). Comments are not code and
-are never flagged. Exit 1 on any violation or malformed marker; 0 otherwise.
+are never flagged. A file may keep the violations tools/lint/sim_scope_baseline.txt gives it (`mod_names` lines,
+#801). Exit 1 on any other violation or a malformed marker; 0 otherwise.
 
 Allowed uses carry a marker in a comment (the reason is required; it cites the docs/re spec and address for a retail
 name, or the roadmap task that replaces a kept port rule):
@@ -18,9 +20,9 @@ import re
 import sys
 from pathlib import Path
 
-SCOPE = ['core', 'jobs', 'data', 'galactic', 'objects', 'anim', 'commands', 'tactical', 'ai', 'lua', 'vfs',
-         'apps/sim', 'apps/headless', 'apps/game/src', 'apps/game/rules', 'apps/game/include',
-         'apps/game/app', 'ui']  # the presentation host and the UI
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sim_scope  # noqa: E402  (the one scope list: tests/simulation_paths.txt)
+
 SKIP_DIRS = {'tests', 'testdata', 'tools', 'bench', 'benches'}
 EXTS = {'.cpp', '.hpp', '.h', '.inl', '.cc'}
 WORKSHOP_ID = re.compile(r'^[1-9]\d{8,10}$')
@@ -211,7 +213,17 @@ def check_file(path, rel, names, out):
     return bad, ok
 
 
-def scan(engine, names, scope=SCOPE):
+def scan(engine, names, scope=None):
+    """scope None: the mod_names scope of sim_scope (engine is a repository's engine/); else the given module folders of
+    engine (the fixture tree)."""
+    if scope is None:
+        files = sim_scope.files('mod_names', engine.parent)
+        out, bad, ok = [], 0, 0
+        for p in files:
+            b, o = check_file(p, p.relative_to(engine).as_posix(), names, out)
+            bad += b
+            ok += o
+        return files, out, bad, ok
     files = []
     for mod in scope:
         root = engine / mod
@@ -235,13 +247,29 @@ def scan(engine, names, scope=SCOPE):
 def run(engine, names_file, quiet=False):
     names = load_names(names_file)
     files, out, bad, ok = scan(Path(engine), names)
+
+    def file_of(line):
+        return 'engine/' + line.split()[1].rsplit(':', 1)[0]
+    counts = {}
     for line in out:
+        if line.startswith('VIOLATION '):
+            counts[file_of(line)] = counts.get(file_of(line), 0) + 1
+    over, lower = sim_scope.over_baseline('mod_names', counts)
+    kept = 0
+    for line in out:
+        if line.startswith('VIOLATION ') and file_of(line) not in over:
+            kept += 1
+            continue
         print(line)
+    bad -= kept
+    for note in lower:
+        print(f'check_mod_names: below the baseline, lower it in tools/lint/sim_scope_baseline.txt: {note}')
     if bad:
         print(f'check_mod_names: {bad} violation(s) in {len(files)} files (legacy docs/status/modc-audit.md)')
         return 1
     if not quiet:
-        print(f'check_mod_names: OK ({len(files)} files, {ok} allowed by marker, {len(names)} names)')
+        print(f'check_mod_names: OK ({len(files)} files, {ok} allowed by marker, {len(names)} names'
+              + (f'; {kept} baselined, #801' if kept else '') + ')')
     return 0
 
 
@@ -265,7 +293,7 @@ def selftest(here):
     expect(find_names('1125571106', names) == ['workshop id'], 'workshop id')
     expect(find_names('Data\\XML\\FactionFiles.xml', names) == [], 'plain literal')
     # The fixture tree.
-    files, out, bad, ok = scan(here / 'fixture_mod_names', names)
+    files, out, bad, ok = scan(here / 'fixture_mod_names', names, scope=['galactic'])
     got = sorted(o.split(':')[0] + ':' + o.split(':')[1] for o in out)
     want = sorted(['VIOLATION galactic/src/bad.cpp:4', 'VIOLATION galactic/src/bad.cpp:5', 'VIOLATION galactic/src/bad.cpp:7',
                    'VIOLATION galactic/src/bad.cpp:9', 'VIOLATION galactic/src/bad.cpp:12', 'MARKER galactic/src/bad.cpp:14',

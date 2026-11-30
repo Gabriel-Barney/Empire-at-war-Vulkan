@@ -115,9 +115,10 @@ impl VideoOptions {
 
     /// Lines that aren't comments, blanks, or keys the launcher edits.
     pub fn unknown_keys(&self) -> Vec<String> {
-        const KNOWN: [&str; 22] = [
-            "width", "height", "refresh_hz", "vsync", "vsync_mode", "hardware_mouse", "frame_cap",
-            "detail", "anti_alias", "gamma", "particle_detail", "mesh_detail", "texture_detail",
+        // Every key alamo_game writes (game_display.cpp, save_video_profile), plus "anti_alias", which older files carry.
+        const KNOWN: [&str; 27] = [
+            "width", "height", "refresh_hz", "vsync", "vsync_mode", "window_mode", "ui_scale", "frame_cap",
+            "detail", "anti_alias", "aa_mode", "upscaler", "upscale_quality", "render_scale", "gamma", "particle_detail", "mesh_detail", "texture_detail",
             "water_detail", "shader_detail", "shadow_detail", "environment_detail", "anisotropy",
             "soft_shadows", "heat_distortion", "bloom", "ambient_occlusion",
         ];
@@ -428,6 +429,37 @@ mod tests {
         assert!(check_preset_name_in(dir, "laptop", None).is_err());
         assert_eq!(check_preset_name_in(dir, "LAPTOP", Some("Laptop")).as_deref(), Ok("LAPTOP"));
         assert!(check_preset_name_in(dir, "laptop", Some("Other")).is_err());
+    }
+
+    #[test]
+    fn the_games_own_lines_are_known() {
+        // A file as alamo_game writes it (game_display.cpp, save_video_profile).
+        let s = Scratch::new("video-game-keys");
+        let path = s.0.join("video.txt");
+        std::fs::write(
+            &path,
+            "# alamo_game video options
+width=1920
+height=1080
+refresh_hz=0
+vsync=1
+vsync_mode=fifo
+             window_mode=borderless
+ui_scale=100
+detail=3
+frame_cap=0
+gamma=50
+aa_mode=taa
+upscaler=off
+             upscale_quality=quality
+render_scale=100
+bloom=1
+hardware_mouse=1
+",
+        )
+        .unwrap();
+        // hardware_mouse is a removed option: the game ignores it, so it shows as unknown.
+        assert_eq!(VideoOptions::load(&path).unknown_keys(), ["hardware_mouse=1"]);
     }
 
     #[test]

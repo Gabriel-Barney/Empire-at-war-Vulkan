@@ -22,28 +22,6 @@ float galactic_cycle_fraction(const galactic::GalacticSim& g) {
     return day_cycle_fraction(g.frame(), g.last_cycle_frame(), galactic::econ::fiscal_period_frames(g.rules().constants.fiscal_cycle_seconds));
 }
 
-ui::HudOrderButtons order_buttons(std::span<const OrderUnitState> selection, int32_t local_player, bool controls_locked) {
-    ui::HudOrderButtons b;
-    b.controls_locked = controls_locked;
-    if (controls_locked) return b;  // the scan is skipped (HUD_GAPS §5.1)
-    for (const OrderUnitState& u : selection) {
-        if (u.owner != local_player || local_player < 0) continue;  // enemy / allied units in the selection are ignored
-        b.can_attack = b.can_attack || u.can_attack;
-        b.can_move = b.can_move || u.can_move;
-    }
-    return b;
-}
-
-ui::HudBombingRunButton bombing_run_button(bool land, bool controls_locked, bool available, float fraction) {
-    ui::HudBombingRunButton b;
-    if (!land) return b;
-    b.present = true;
-    const bool ready = !controls_locked && available;
-    b.disabled = !ready;
-    if (!ready) b.dial = fraction > 0.0f ? std::min(fraction, 1.0f) : 1.0f;
-    return b;
-}
-
 BattlePromptRule battle_prompt_rule(bool story_locked, bool game_options, int32_t option, float vote_timeout_s,
                                     bool vote_default_tactical) {
     BattlePromptRule r;
@@ -57,20 +35,6 @@ BattlePromptRule battle_prompt_rule(bool story_locked, bool game_options, int32_
         r.timeout_auto = !vote_default_tactical;
     }
     return r;
-}
-
-ui::HudBombingRunButton space_weapon_button(bool space, int32_t icon, int32_t faction_icon, bool allowed, bool controls_locked,
-                                            float readiness) {
-    ui::HudBombingRunButton b;
-    if (!space) return b;
-    b.present = true;
-    b.icon = icon >= 0 ? icon : faction_icon;
-    b.hidden = false;
-    b.tooltip = allowed ? b.icon : 4;
-    const bool live = icon >= 0 && allowed && !controls_locked;
-    b.disabled = !(live && readiness >= 1.0f);
-    if (b.disabled) b.dial = live && readiness > 0.0f ? std::min(readiness, 1.0f) : 1.0f;
-    return b;
 }
 
 int32_t space_weapon_faction_icon(std::string_view faction) {
@@ -96,24 +60,6 @@ BombingRunStyle bombardment_style(const galactic::FactionRules& faction) {
     BombingRunStyle s;
     s.blob_material = std::string(faction.xml_text("Bombardment_Shadow_Blob_Material_Name"));
     if (const std::string_view v = faction.xml_text("Bombardment_Blob_Size"); !v.empty()) s.blob_size = 2.0f * static_cast<float>(objects::c_atof(v));
-    return s;
-}
-
-ui::HudBombardSwitch bombard_switch(bool land, bool shown, bool available, float recharge) {
-    ui::HudBombardSwitch s;
-    s.present = true;
-    s.shown = land && shown;
-    s.ready = s.shown && available;
-    s.recharge = recharge;
-    return s;
-}
-
-ui::HudTswSwitch tsw_switch(bool space, bool empire, bool has_tsw, bool ready, bool pressed) {
-    ui::HudTswSwitch s;
-    s.present = true;
-    s.shown = space && empire && has_tsw;
-    s.ready = s.shown && ready;
-    s.pressed = pressed;
     return s;
 }
 

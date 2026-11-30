@@ -106,7 +106,6 @@ struct GalacticSnapshot {
     std::vector<std::vector<uint32_t>> visibility;
     // LOCAL player (this machine) state, copied into PlayerView as the original does:
     galactic::Bitset revealed, hidden, in_battle, ownership_visible, local_orbit_visible;
-    bool multiplayer = false;
     // AIUsesFogOfWarGalactic off (GC +0x2EC): every player sees every planet's units (sees()). Not the reveal state.
     bool fog_disabled = false;
     // Galactic mode +0x340 Planet_Auto_Reveal (GALACTIC_REVEAL_CORRUPTION 0.1): Is_Planet_Revealed answers true for

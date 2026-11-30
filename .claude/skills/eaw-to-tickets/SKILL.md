@@ -105,3 +105,7 @@ The end-to-end behaviour this ticket makes work, from the user's perspective, no
 </issue-template>
 
 In either form, avoid specific file paths or code snippets: they go stale fast. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
+
+## In this repository
+
+Every pull request costs two full engine builds: one on the pull request and one when it lands on `main`. When tickets depend on each other and are only useful merged together (no state between them that `main`, a user or another ticket needs), make them one **batch**: each ticket after the first carries a `Batch: #<first ticket>` line, and the breakdown you quiz the user with shows the batch. A batch is one branch and one pull request with one commit per ticket, so review stays per ticket; the pull request still lands as one squashed commit (`docs/DECISIONS.md` "Pull requests land squashed without an up-to-date rule"). A ticket that changes simulation behaviour is its own pull request, so its behaviour change lands as its own commit and its pull request's description declares it on the `Behaviour:` line (`docs/SIMULATION.md` "Declared behaviour changes").

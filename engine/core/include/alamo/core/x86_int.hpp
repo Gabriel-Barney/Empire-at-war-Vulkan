@@ -3,12 +3,11 @@
 // The original converts "seconds * frames per second" to an int32 frame count with a truncating conversion
 // (cvttss2si) and counts it down with a 32-bit decrement. On x86 both are defined: a value outside the int32 range (or
 // NaN) gives 0x80000000 ("integer indefinite"), and 0x80000000 - 1 wraps to 0x7fffffff. In C++ both are undefined
-// behaviour, and the two compilers of the port really do differ: Star Wars: Age of Legends sets
+// behaviour, and compilers really did differ while the port still had a clang build: Star Wars: Age of Legends sets
 // Defense_Duration_In_Secs to 99999999999 (a laser defense that never ends) on about a hundred units, and the clang build
-// dropped the effect after one frame while the MSVC build (like retail) kept it, so the mod's skirmish CRC differed
-// between the compilers from tick 2 (mod golden aol_space). These helpers give the x86 result on every compiler, so a
-// mod value out of int32 range keeps the per-tick CRC equal between MSVC and clang (CLAUDE.md rule 3,
-// docs/MODS.md "Determinism with mods").
+// dropped the effect after one frame while the MSVC build (like retail) kept it (mod golden aol_space). These helpers
+// spell out the x86 result instead of relying on undefined behaviour, so a mod value out of int32 range gives retail's
+// result whatever the optimiser does (docs/SIMULATION.md "Determinism rules", docs/MODS.md "Determinism with mods").
 //
 // Use them wherever sim code turns a data-driven float into an int (static_cast<int32_t>(float) is UB out of range) and
 // wherever it decrements an int32 countdown that may start at INT32_MIN.

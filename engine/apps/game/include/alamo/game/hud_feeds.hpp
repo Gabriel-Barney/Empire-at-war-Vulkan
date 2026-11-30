@@ -3,12 +3,9 @@
 //   day_cycle_fraction / galactic_cycle_fraction   §4: the fiscal-cycle (income) timer behind the 10 day pips:
 //                        (mode frame - cycle start frame) / round(30 x Fiscal_Cycle_Time_In_Secs), clamped 0..1; < 0
 //                        (pips hidden) without a cycle length.
-//   order_buttons        §5: c_button00..05 enable inputs from the local player's OWN selected units (attack behaviour,
-//                        locomotor); controls locked (story LOCK_CONTROLS / Lua Lock_Controls) disables all.
-//   bombing_run_button   §9.2 / §9.3 (cu9g): the land b_special_weapon button: disabled := controls locked or the run not
-//                        available; dial = the 0x495250 cooldown fraction (0 shown as a full dial, none when ready).
+//   (the command-bar buttons of §5 / §9 are filled by TacticalHudFeed, tactical_hud_feed.hpp)
 //   bombing_run_style    §9.4 / §9.5: the faction's Bombing_Run_Shadow_Blob_Material_Name and Bombing_Run_Blob_Size.
-//   bombard_switch / bombardment_style  #717: the land pb_switch / pb_switch_recharge, and the bombardment pick's blob.
+//   bombardment_style    #717: the bombardment pick's blob.
 //   hardpoint_type_name  §1.5: HardPointType name of a combat HardpointKind (the reticle texture table key).
 //   hardpoint_world      §1.3: a hard point's unit-local attachment offset (x forward, y left, z up) in world space.
 //   galactic_hero_entries §3.2: the galactic hero roster of a player - named heroes with an Icon_Name on the map (one
@@ -70,18 +67,6 @@ namespace alamo::game {
 float day_cycle_fraction(int32_t mode_frame, int32_t cycle_start, int32_t cycle_frames);
 float galactic_cycle_fraction(const galactic::GalacticSim& g);
 
-struct OrderUnitState {
-    int32_t owner = -1;
-    bool can_attack = false;  // attack behaviour (a live weapon)
-    bool can_move = false;    // locomotor
-};
-ui::HudOrderButtons order_buttons(std::span<const OrderUnitState> selection, int32_t local_player, bool controls_locked);
-
-// HUD_GAPS §9.2: `land` = a land battle (else the button is not driven); ready = !controls_locked && available
-// (TacticalBattle::bombing_run_available); `fraction` = TacticalBattle::bombing_run_cooldown_fraction. Not ready:
-// dial = fraction, a 0 shown as 1.0 (§9.3 rule 4: a skirmish before its first run is disabled with a full dial); ready:
-// no dial [port, §9.9 item 1].
-ui::HudBombingRunButton bombing_run_button(bool land, bool controls_locked, bool available, float fraction);
 // The galactic pending-battle prompt (GALACTIC_DIALOGS §1), from retail's state machines 0x2b92e0 / 0x2b76a0 and the
 // banner 0x3ca480 (#472: docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md t14 [H]), by the advanced options' auto-resolve option:
 // - "always" (0): resolve without asking;
@@ -99,13 +84,6 @@ struct BattlePromptRule {
 };
 BattlePromptRule battle_prompt_rule(bool story_locked, bool game_options, int32_t option, float vote_timeout_s,
                                     bool vote_default_tactical);
-// ui1 t04 (HUD_GAPS §9.1) / #431 (docs/re/SPACE_SPECIAL_WEAPON_UI.md, 0x317d00 [H]): the space b_special_weapon. `space` = a
-// space battle (else not driven); `icon` = the local player's weapon (its Special_Weapon_Index, a station 2), < 0 = none,
-// which draws `faction_icon`. Never hidden; ready = readiness >= 1, allowed and controls not locked. With no weapon, not
-// allowed or locked it is disabled with a full dial; a weapon at readiness 0 also shows a full dial. [L] the tooltip:
-// the icon, or 4 when not allowed (retail's rule 0x2e32f0 is not traced).
-ui::HudBombingRunButton space_weapon_button(bool space, int32_t icon, int32_t faction_icon, bool allowed, bool controls_locked,
-                                            float readiness);
 // 0x317d00: the button icon by the local faction's name - Rebel 0, Empire 1, Underworld 2, any other 3 [M: the HUD strings
 // it compares with].
 int32_t space_weapon_faction_icon(std::string_view faction);
@@ -121,15 +99,6 @@ BombingRunStyle bombing_run_style(const galactic::FactionRules& faction);
 // #717 0x2e7bc0 / 0x30c3b0 [H]: the orbital-bombardment pick's blob, Bombardment_Shadow_Blob_Material_Name with a full side
 // of 2 x Bombardment_Blob_Size (the bombing run's side is its blob size itself); no Bombardment_Blob_Size: 100.
 BombingRunStyle bombardment_style(const galactic::FactionRules& faction);
-// #717 0x314360 [H]: pb_switch / pb_switch_recharge. Always driven in a battle, so a space battle hides them; shown = land
-// and TacticalBattle::bombardment_shown; ready = shown and bombardment_available (0x528970; [port] the player's gate is
-// read at once rather than through the service's `available`); recharge = bombardment_recharge.
-ui::HudBombardSwitch bombard_switch(bool land, bool shown, bool available, float recharge);
-// #718 0x31acd0 [H]: deathstar_switch. Always driven in a battle; shown = space, the local faction is the HUD's Empire
-// (space_weapon_faction_icon 1, the +0x2728 string) and the battle has a TSW (its first, any owner); `ready` = that TSW
-// in state 4 (0x42a6b0); `pressed` = the app's once-per-battle latch (HUD +0x2040).
-ui::HudTswSwitch tsw_switch(bool space, bool empire, bool has_tsw, bool ready, bool pressed);
-
 const char* hardpoint_type_name(uint8_t kind);
 ui::Vec3 hardpoint_world(ui::Vec3 position, ui::Vec3 facing, ui::Vec3 offset);
 

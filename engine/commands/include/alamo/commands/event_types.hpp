@@ -25,6 +25,8 @@
 #include <span>
 #include <string_view>
 
+#include "alamo/commands/port_subtypes.hpp"
+
 namespace alamo::commands {
 
 // limit: retail COMMANDS §1.2 (highest event type id 0x3A)
@@ -113,7 +115,7 @@ inline constexpr uint32_t kNoGuiIndex = 0xFFF;
 // [port: Gabriel 2026-11-13] Fleet cohesion: PortExtension subtype with one data byte (0 loose, 1 tight) setting the
 // issuing player's cohesion in the running tactical battle (sim::TacticalBattle::set_fleet_cohesion; GameSession's port
 // hook applies it). Shared by the game host and the UI hotkey. Not in retail.
-inline constexpr uint16_t kPortFleetCohesionSubtype = 0x4643;  // "FC"
+inline constexpr uint16_t kPortFleetCohesionSubtype = port_subtype::kFleetCohesion;  // "FC"
 
 enum class FieldKind : uint8_t { Bits, Id, Player, Quant, List, CountedIds, Str, WStr, Opaque };
 

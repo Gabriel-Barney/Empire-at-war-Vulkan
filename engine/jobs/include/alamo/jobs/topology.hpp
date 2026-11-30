@@ -8,7 +8,7 @@
 // Windows CPU sets (GetSystemCpuSetInformation) give core, cache domain and efficiency class per
 // logical processor; GetLogicalProcessorInformationEx gives the L3 sizes.
 //
-// Everything here is wall clock / scheduling only: no result the sim reads may depend on it (CLAUDE.md rule 3; results
+// Everything here is wall clock / scheduling only: no result the sim reads may depend on it (docs/SIMULATION.md "Determinism rules"; results
 // are already identical for every worker count).
 #pragma once
 #include <cstdint>

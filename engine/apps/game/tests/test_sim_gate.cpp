@@ -1,0 +1,170 @@
+// alamo_game_sim_gate_tests (#806, data-free): alamo_game's sim-tick gate and retreat routing (sim_gate.hpp).
+//   * one check per hold reason: that reason alone holds the sim, and it wins over every reason after it;
+//   * the schedules once nothing holds: the attract demo's and the session load's fast run, the benchmark, the smoke's
+//     fixed counts, the wall clock; when a fast run / smoke frame stops early;
+//   * the Retreat routing: cancel, refuse, confirm (the dialog), and the command as it is with the dialog open.
+#include <cstdio>
+#include <string_view>
+
+#include "alamo/game/sim_gate.hpp"
+#include "alamo/test/support.hpp"
+
+using ::alamo::test::g_fail;
+namespace game = alamo::game;
+using game::SimHold;
+using game::SimSchedule;
+using Screen = game::SimGateInput::Screen;
+
+namespace {
+
+// A battle in a running game: nothing holds, the sim ticks on the wall clock.
+game::SimGateInput running() {
+    game::SimGateInput in;
+    in.screen = Screen::Battle;
+    in.session = true;
+    return in;
+}
+
+void holds() {
+    CHECK(game::sim_tick_plan(running()).hold == SimHold::None && game::sim_tick_plan(running()).schedule == SimSchedule::Realtime);
+    struct Case {
+        SimHold want;
+        void (*set)(game::SimGateInput&);
+    };
+    // in the gate's order: each case also has every later reason set, which it must win over
+    const Case cases[] = {
+        {SimHold::NoSession, [](game::SimGateInput& i) { i.session = false; }},
+        {SimHold::ProbeHold, [](game::SimGateInput& i) { i.probe_hold = true; }},
+        {SimHold::ScriptHold, [](game::SimGateInput& i) { i.script_hold = true; }},
+        {SimHold::Paused, [](game::SimGateInput& i) { i.paused = true; }},
+        {SimHold::BattleEnd, [](game::SimGateInput& i) { i.battle_end_open = true; }},
+        {SimHold::StorySummary, [](game::SimGateInput& i) { i.story_summary_open = true; }},
+        {SimHold::Movie, [](game::SimGateInput& i) { i.movie_pauses_game = true; }},
+        {SimHold::LoadIntro, [](game::SimGateInput& i) { i.load_intro = true; }},
+        {SimHold::Screen, [](game::SimGateInput& i) { i.screen = Screen::BattleLoad; }},
+    };
+    const size_t n = sizeof(cases) / sizeof(cases[0]);
+    for (size_t k = 0; k < n; ++k) {
+        game::SimGateInput alone = running();
+        cases[k].set(alone);
+        const game::SimTickPlan p = game::sim_tick_plan(alone);
+        CHECK(p.hold == cases[k].want && p.schedule == SimSchedule::Hold && p.max_ticks == 0);
+        game::SimGateInput all = running();
+        for (size_t j = k; j < n; ++j) cases[j].set(all);
+        CHECK(game::sim_tick_plan(all).hold == cases[k].want);
+    }
+    // the screens that hold: the main menu without the demo, the battle load screen, quitting; the others tick
+    for (const Screen s : {Screen::Menu, Screen::BattleLoad, Screen::Quit}) {
+        game::SimGateInput in = running();
+        in.screen = s;
+        CHECK(game::sim_tick_plan(in).hold == SimHold::Screen);
+    }
+    for (const Screen s : {Screen::Galactic, Screen::Battle, Screen::Movie, Screen::SessionLoad}) {
+        game::SimGateInput in = running();
+        in.screen = s;
+        CHECK(game::sim_tick_plan(in).hold == SimHold::None);
+    }
+    // the attract demo behind the main menu ticks, except in its idle pause
+    game::SimGateInput demo = running();
+    demo.screen = Screen::Menu;
+    demo.demo_session = true;
+    CHECK(game::sim_tick_plan(demo).hold == SimHold::None);
+    demo.attract_idle = true;
+    CHECK(game::sim_tick_plan(demo).hold == SimHold::AttractIdle);
+    demo.paused = true;  // an earlier reason wins
+    CHECK(game::sim_tick_plan(demo).hold == SimHold::Paused);
+    // the idle flag outside the demo does nothing
+    game::SimGateInput idle = running();
+    idle.attract_idle = true;
+    CHECK(game::sim_tick_plan(idle).hold == SimHold::None);
+    CHECK(std::string_view(game::sim_hold_name(SimHold::Paused)) == "paused");
+}
+
+void schedules() {
+    // the demo's hidden galaxy runs fast until its battle view is up, then on the wall clock
+    game::SimGateInput demo = running();
+    demo.screen = Screen::Menu;
+    demo.demo_session = true;
+    game::SimTickPlan p = game::sim_tick_plan(demo);
+    CHECK(p.schedule == SimSchedule::FastRun && p.max_ticks == 200);
+    demo.battle_view_active = true;
+    CHECK(game::sim_tick_plan(demo).schedule == SimSchedule::Realtime);
+    // a skirmish's hidden galaxy on the session load screen: fast, even in a smoke or a benchmark
+    game::SimGateInput load = running();
+    load.screen = Screen::SessionLoad;
+    load.smoke = load.benchmark = true;
+    p = game::sim_tick_plan(load);
+    CHECK(p.schedule == SimSchedule::FastRun && p.max_ticks == 200);
+    // the benchmark's own schedule wins over the smoke's
+    game::SimGateInput bench = running();
+    bench.benchmark = bench.smoke = true;
+    CHECK(game::sim_tick_plan(bench).schedule == SimSchedule::Benchmark && game::sim_tick_plan(bench).max_ticks == 0);
+    // --smoke: 16 ticks a frame on the galactic map, 4 in a battle
+    game::SimGateInput smoke = running();
+    smoke.smoke = true;
+    p = game::sim_tick_plan(smoke);
+    CHECK(p.schedule == SimSchedule::Smoke && p.max_ticks == 4);
+    smoke.screen = Screen::Galactic;
+    p = game::sim_tick_plan(smoke);
+    CHECK(p.schedule == SimSchedule::Smoke && p.max_ticks == 16);
+    CHECK(game::sim_tick_plan(running()).max_ticks == 0);
+
+    // a frame's ticks stop at a screen change (smoke, session load) or once the demo's battle is up
+    game::SimGateInput now = smoke;
+    CHECK(game::sim_keeps_ticking(p, smoke, now));
+    now.screen = Screen::BattleLoad;  // a battle start ends the frame's ticks
+    CHECK(!game::sim_keeps_ticking(p, smoke, now));
+    now = smoke;
+    now.session = false;
+    CHECK(!game::sim_keeps_ticking(p, smoke, now));
+    const game::SimTickPlan lp = game::sim_tick_plan(load);
+    now = load;
+    CHECK(game::sim_keeps_ticking(lp, load, now));
+    now.screen = Screen::Battle;
+    CHECK(!game::sim_keeps_ticking(lp, load, now));
+    demo.battle_view_active = false;
+    const game::SimTickPlan dp = game::sim_tick_plan(demo);
+    now = demo;
+    CHECK(game::sim_keeps_ticking(dp, demo, now));
+    now.battle_view_active = true;
+    CHECK(!game::sim_keeps_ticking(dp, demo, now));
+    now = demo;
+    now.demo_session = false;
+    CHECK(!game::sim_keeps_ticking(dp, demo, now));
+    // one-step schedules never continue
+    CHECK(!game::sim_keeps_ticking(game::sim_tick_plan(running()), running(), running()));
+    CHECK(!game::sim_keeps_ticking(game::sim_tick_plan(bench), bench, bench));
+}
+
+void retreat() {
+    using game::RetreatRoute;
+    game::RetreatState s;
+    CHECK(game::route_retreat(s) == RetreatRoute::Confirm);  // allowed, no dialog: ask first
+    s.dialog_open = true;
+    CHECK(game::route_retreat(s) == RetreatRoute::Submit);  // the dialog is up: the command goes on
+    s = {};
+    s.refusal = 3;
+    CHECK(game::route_retreat(s) == RetreatRoute::Refuse);  // a refusal plays the line, opens nothing
+    s.dialog_open = true;
+    CHECK(game::route_retreat(s) == RetreatRoute::Refuse);
+    s = {};
+    s.cancellable = true;
+    s.own_retreat_running = true;
+    CHECK(game::route_retreat(s) == RetreatRoute::Cancel);  // the second click cancels the running retreat
+    s.refusal = 3;
+    s.dialog_open = true;
+    CHECK(game::route_retreat(s) == RetreatRoute::Cancel);  // cancel wins over everything
+    s = {};
+    s.own_retreat_running = true;  // past its countdown: no refusal line
+    s.refusal = 3;
+    CHECK(game::route_retreat(s) == RetreatRoute::Confirm);
+}
+
+}  // namespace
+
+int main() {
+    holds();
+    schedules();
+    retreat();
+    return ::alamo::test::report("alamo_game_sim_gate_tests");
+}

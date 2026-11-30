@@ -779,19 +779,13 @@ void App::begin_battle(bool from_save) {
     capture_owner_seen_.clear();  // mcx4 t14
     pulse_activation_seen_ = 0;   // mcx4 t15
     win_banner_.clear();
-    reinforce_unit_ = 0;  // no drop point pending from an earlier battle
+    picks_.end();  // no pick (drop point, ability, beacon, bombing run, bombardment, special weapon) from an earlier battle
     sell_object_ = 0;     // #477: no sell button open from an earlier battle (ids repeat across replays)
     fly_texts_.clear();   // #664: nor a bounty text (a load's frames can fall inside an old record's 60)
-    bombing_targeting_ = false;  // nor a bombing-run pick
-    bombard_targeting_ = false;  // nor a bombardment pick (#717)
     tsw_pressed_ = false;        // #718 the Death Star switch's latch (the battle reset 0x2f8ff0 clears HUD +0x2040)
     autofire_seen_.clear();  // the default autofire is sent for this battle's objects
-    sw_weapon_ = objects::kNoObjectId;  // nor a space special-weapon aim
-    sw_station_ = false;
     bombing_blob_.reset();
-    targeting_.cancel();  // nor a targeted ability
-    reinforce_blob_.reset();  // nor a drop preview / beacon pick; tether and interface keys reset per battle [port]
-    beacon_pick_ = false;
+    reinforce_blob_.reset();  // nor a drop preview; tether and interface keys reset per battle [port]
     tether_id_ = 0;
     ui_.tactical_hud.close_reinforce_list();  // #463: each battle starts with the reinforcement list closed
     // L1/S4 wave 1: the battle's tactical plots (loaded by CampaignBattles at the tactical push) for STORY_MISSION_LOST;
@@ -908,7 +902,7 @@ void App::end_battle() {
     bview_.stop(gpu_);
     if (ui_.load.is_open()) ui_.load.close();
     orders_.set_selection({});
-    queues_.clear();
+    hud_feed_.clear();
     if (demo_session()) return;  // OI host: no battle-end screen; the attract controller moves on (screen() stays Menu)
     // story t13 (BT §2.9.6): the battle end took the dialog-skip flag 0x140b305ed of a LINK_TACTICAL record: the dialog
     // callback 0x87770 returns without the battle-summary dialog. [M] It also sets the galactic mode's battle-end-closed flag
