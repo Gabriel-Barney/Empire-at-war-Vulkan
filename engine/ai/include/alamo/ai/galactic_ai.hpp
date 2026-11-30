@@ -220,6 +220,12 @@ public:
     uint64_t orders_rejected() const;
     const GalacticSimTokenResolver& resolver() const;
 
+    // ---- tests / diagnostics (#828) ----
+    // Each is either a read-only view of AI state or the same entry a script call takes (FreeStore.Move_Object,
+    // FindTarget.Reachable_Target, Move_To's FleetObject read, a proposal's PotentialPlan solve), which draws the synced
+    // RNG or fills a cache as that call does. None sets AI state a running game could not reach. The caller is
+    // alamo_ai_galactic_tests (engine/ai/tests/test_ai_galactic_part*.cpp), whose scenarios reach the state through
+    // update_player.
     // A2 galactic, tests / diagnostics: solves the PotentialPlan of `plan` for (goal type, target) for an AI player as a
     // proposal would (it draws the synced RNG the same way) and returns the selected types in selection order; empty
     // with *ok = false when the solve fails; *eta = the PotentialPlan's ETA (s) when solved. No AI state changes besides
@@ -264,19 +270,13 @@ public:
     size_t pending_free_store_moves() const;
     // a1h t07, tests / diagnostics: free_store_supply = the free-store test 0x4d2bd0 a build task of an AllowFreeStoreUnits
     // plan takes its unit from (null = none; the entry's +0x30 owner is not read, A1_READINGS §28.5); free_store_owner =
-    // a unit's entry +0x30 (the PotentialPlan handle, -1 = none); set_free_store_owner stands in for an accept's
-    // reservation (0x6c2b20; -1 clears).
+    // a unit's entry +0x30 (the PotentialPlan handle, -1 = none), set by an accept's reservation (0x6c2b20). Read-only.
     objects::ObjectHandle free_store_supply(int32_t player, uint32_t type) const;
     int32_t free_store_owner(objects::ObjectHandle unit) const;
-    void set_free_store_owner(objects::ObjectHandle unit, int32_t pp);
     // a2m t02, tests / diagnostics: the FleetObject (TF +0x120, a GalacticSim fleet index) of the AI player's live task
     // force named `tf_name` (lowest task-force id first), read as Move_To reads it (re-elected when it is gone or holds
     // no member any more, A2L_T01_RE_ANSWERS Q8.2); galactic::kNoFleet when there is no such task force or no fleet.
     uint32_t task_force_fleet_object(int32_t player, std::string_view tf_name);
-    // a2m t03, tests: Add_Force, in selection order, of every free-store unit the PotentialPlan of the AI player's live
-    // task force named `tf_name` (lowest id first) selected for it. A task force starts with no members (retail,
-    // A2M_T03_PRODUCE_FORCE_CLAIMS Q1); this stands in for an assembly the test does not want. False without such a TF.
-    bool take_selection_units(int32_t player, std::string_view tf_name);
     int32_t reachable_target(int32_t player, std::string_view perception, std::string_view application,
                              std::string_view reachability, double probability, PlanetIndex source = kInvalidPlanet,
                              double max_distance = -1.0);

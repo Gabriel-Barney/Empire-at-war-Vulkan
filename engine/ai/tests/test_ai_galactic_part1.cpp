@@ -2310,31 +2310,25 @@ void test_home_planet() {
     std::printf("home planet: Self.HomePlanet.Type.Token resolves through Home_Location; none -> the leaf fails\n");
 }
 
-// a test plan that calls Wait_For_Members gets the units its PotentialPlan selected (take_selection_units)
-// once it is waiting; the task force starts with no members (A2M_T03_PRODUCE_FORCE_CLAIMS Q1).
-void take_when_ready(ParityWorld& pw, lua::GlobalValueStore& gv) {
-    if (gv.get("take_ready").kind != lua::AiGlobalValue::Number || gv.get("take_done").kind == lua::AiGlobalValue::Number) return;
-    CHECK(pw.world->take_selection_units(0, "MainForce"));
-    lua::AiGlobalValue d;
-    d.kind = lua::AiGlobalValue::Number;
-    d.number = 1.0;
-    gv.set("take_done", d);
-}
-
 // a build task of an AllowFreeStoreUnits plan takes its unit through 0x4d2bd0, which does not read the free-store
-// entry's +0x30 owner (A1_READINGS §28.5): a unit another PotentialPlan reserved is still supplied.
+// entry's +0x30 owner (A1_READINGS §28.5): a unit another PotentialPlan reserved is still supplied. #828: the reservation
+// is a running plan's own accept (HeroHold, 0x6c2d60 -> 0x6c2b20), reached through update_player.
 void test_free_store_supply() {
-    ParityWorld pw(false, {"HeroAttach"});
-    pw.run(2);
-    const objects::ObjectHandle f = pw.world->free_store_supply(0, tFrigate);  // the Empire's starting frigate at P0
-    CHECK(static_cast<bool>(f) && pw.world->free_store_owner(f) == -1);
+    ParityWorld pw(false, {"HeroHold"});
+    const objects::ObjectHandle h = pw.world->free_store_supply(0, pw.hero);  // the Empire's starting hero at P0
+    CHECK(static_cast<bool>(h) && pw.world->free_store_owner(h) == -1);
     CHECK(!pw.world->free_store_supply(0, tCorvette));  // none on the store
     CHECK(!pw.world->free_store_supply(1, tFrigate));   // not an AI player of this world
-    pw.world->set_free_store_owner(f, 12345);           // reserved by another plan's accept (0x6c2b20)
-    CHECK(pw.world->free_store_owner(f) == 12345 && pw.world->free_store_supply(0, tFrigate) == f);
-    pw.world->set_free_store_owner(f, -1);
-    CHECK(pw.world->free_store_owner(f) == -1);
-    std::printf("free-store supply: a reserved unit is supplied (0x4d2bd0 ignores +0x30)\n");
+    int32_t f = 1;
+    for (; f <= 30 * 60 && pw.world->free_store_owner(h) < 0; ++f) {
+        pw.sim->update();
+        pw.world->update_player(0, f, true, false);
+    }
+    const int32_t owner = pw.world->free_store_owner(h);
+    std::printf("free-store supply: hero reserved by PP %d at frame %d, supplied %s\n", owner, f - 1,
+                pw.world->free_store_supply(0, pw.hero) == h ? "yes" : "no");
+    CHECK(owner >= 0);                                    // reserved by HeroHold's accept (0x6c2b20)
+    CHECK(pw.world->free_store_supply(0, pw.hero) == h);  // and still supplied (0x4d2bd0 ignores +0x30)
 }
 
 // the production source planets of a planet target are the target's own reachability list (0x665160 with
@@ -2709,19 +2703,51 @@ static void frigate_at_p1(gal::GalacticSetup& s) {
 
 // a2m t02 (A2L_T01_RE_ANSWERS Q8.1 / Q8.2) [H]: Move_To moves the task force's FleetObject only (the parent fleet of
 // the first member added, TF +0x120); a member in another fleet stays where it is and is still counted.
+// #828: the members join through Produce_Force (Gather_Members: the FleetObject is elected at the first claim and the
+// gather ends with both members in it at P0); the test then detaches the other member into a fleet of its own, as a
+// player's FleetManagement order would, and Move_To runs.
+struct A2mSplit {
+    uint32_t elected = gal::kNoFleet;       // the FleetObject when first seen (one member's starting fleet)
+    uint32_t fleet_object = gal::kNoFleet;  // after the gather
+    int64_t planet = -1;                    // the gather's planet (the stage)
+    objects::ObjectHandle first, second;    // the member whose fleet was elected; the other one (detached)
+    bool gathered_together = false, detached = false;
+};
+// Steps the A2mMoveTo split after every update (frigate_at_p1: the hero and the frigate start in two fleets).
+static void a2m_split_step(ParityWorld& pw, lua::GlobalValueStore& gv, A2mSplit& st) {
+    const auto num = [&gv](const char* n) { const lua::AiGlobalValue v = gv.get(n); return v.kind == lua::AiGlobalValue::Number ? v.number : -1.0; };
+    if (st.elected == gal::kNoFleet) {
+        st.elected = pw.world->task_force_fleet_object(0, "MainForce");
+        const objects::ObjectHandle hero = pw.unit_of(0, pw.hero), frigate = pw.unit_of(0, tFrigate);
+        if (st.elected != gal::kNoFleet) {
+            const bool hero_first = pw.sim->fleet_containing(hero) == st.elected;
+            st.first = hero_first ? hero : frigate;
+            st.second = hero_first ? frigate : hero;
+        }
+    }
+    if (st.detached || !st.first || num("a2m_gathered") < 0.0) return;
+    st.fleet_object = pw.world->task_force_fleet_object(0, "MainForce");
+    st.gathered_together = st.fleet_object != gal::kNoFleet && pw.sim->fleet_containing(st.first) == st.fleet_object &&
+                           pw.sim->fleet_containing(st.second) == st.fleet_object && !pw.sim->fleets()[st.fleet_object].moving;
+    if (st.gathered_together) st.planet = static_cast<int64_t>(pw.sim->fleets()[st.fleet_object].planet);
+    st.detached = fleet_detach(pw, st.second);
+    lua::AiGlobalValue go;
+    go.kind = lua::AiGlobalValue::Number;
+    go.number = 1.0;
+    gv.set("a2m_go", go);
+}
+
 void test_move_to_fleet_object() {
     ParityWorld pw(false, {"A2mMoveTo"}, frigate_at_p1);
     lua::GlobalValueStore gv;
     pw.world->set_global_values(&gv);
     auto num = [&gv](const char* n) { const lua::AiGlobalValue v = gv.get(n); return v.kind == lua::AiGlobalValue::Number ? v.number : -1.0; };
-    auto where = [&pw](uint32_t type) -> int64_t {  // the planet of the Empire's unit of this type; -2 in transit
-        for (const gal::FleetState& f : pw.sim->fleets())
-            if (f.alive && f.owner == 0)
-                for (const objects::ObjectHandle u : f.contents)
-                    if (pw.store->alive(u) && pw.store->type(u) == type) return f.moving ? -2 : static_cast<int64_t>(f.planet);
-        return -1;
+    auto where = [&pw](objects::ObjectHandle u) -> int64_t {  // the unit's planet; -2 in transit, -1 gone
+        const uint32_t f = pw.sim->fleet_containing(u);
+        if (f == gal::kNoFleet) return -1;
+        return pw.sim->fleets()[f].moving ? -2 : static_cast<int64_t>(pw.sim->fleets()[f].planet);
     };
-    CHECK(where(pw.hero) == 0 && where(tFrigate) == 1);
+    CHECK(where(pw.unit_of(0, pw.hero)) == 0 && where(pw.unit_of(0, tFrigate)) == 1);
     // #432: the FleetObject is the parent fleet of the first member added, the solve's first selection.
     const std::vector<uint32_t> sel = pw.world->solve_potential_plan(0, "A2mMoveTo", "Conquer_Planet", 3);
     std::printf("move_to fleet object: selection");
@@ -2729,25 +2755,27 @@ void test_move_to_fleet_object() {
     std::printf("\n");
     CHECK(sel.size() == 2);
     if (sel.size() != 2) return;
-    // the first member's starting fleet (the hero's at P0 or the frigate's at P1; one unit of each type)
-    const uint32_t first_fleet = pw.sim->fleet_containing(pw.unit_of(0, sel.front()));
-    uint32_t fleet_object = gal::kNoFleet;
-    bool hero_left = false, frigate_left = false;
+    A2mSplit st;
+    bool first_left = false, second_left = false;
     for (int32_t f = 1; f <= 30 * 300 && num("a2m_done") < 0.0; ++f) {
         pw.sim->update();
         pw.world->update_player(0, f, true, false);
-        take_when_ready(pw, gv);
-        if (fleet_object == gal::kNoFleet && num("a2m_count0") >= 0.0) fleet_object = pw.world->task_force_fleet_object(0, "MainForce");
-        hero_left = hero_left || where(pw.hero) != 0;
-        frigate_left = frigate_left || where(tFrigate) != 1;
+        a2m_split_step(pw, gv, st);
+        if (num("a2m_count0") < 0.0) continue;  // from the detach on
+        first_left = first_left || where(st.first) != st.planet;
+        second_left = second_left || where(st.second) != st.planet;
     }
-    std::printf("move_to fleet object: block %.0f, members %.0f -> %.0f, hero moved %s, frigate moved %s, FleetObject %u "
-                "(first member's fleet %u)\n", num("a2m_block"), num("a2m_count0"), num("a2m_count1"), hero_left ? "yes" : "no",
-                frigate_left ? "yes" : "no", fleet_object, first_fleet);
+    std::printf("move_to fleet object: FleetObject %u at election (the %s's fleet), %u after the gather (both in it "
+                "%s), detached %s; block %.0f, members %.0f -> %.0f, first member moved %s, detached member moved %s\n",
+                st.elected, st.first && pw.store->type(st.first) == pw.hero ? "hero" : "frigate", st.fleet_object,
+                st.gathered_together ? "yes" : "no",
+                st.detached ? "yes" : "no", num("a2m_block"), num("a2m_count0"), num("a2m_count1"), first_left ? "yes" : "no",
+                second_left ? "yes" : "no");
+    CHECK(st.first && st.first == pw.unit_of(0, sel.front()));  // elected from the first member added
+    CHECK(st.gathered_together && st.detached);
     CHECK(num("a2m_done") == 1.0 && num("a2m_block") == 1.0);
-    CHECK(num("a2m_count0") == 2.0 && num("a2m_count1") == 2.0);    // the member left behind is still in the task force
-    CHECK(first_fleet != gal::kNoFleet && fleet_object == first_fleet);  // the first member's fleet is the FleetObject
-    CHECK(sel.front() == pw.hero ? (hero_left && !frigate_left) : (frigate_left && !hero_left));  // and only it moved
+    CHECK(num("a2m_count0") == 2.0 && num("a2m_count1") == 2.0);  // the member left behind is still in the task force
+    CHECK(first_left && !second_left);                            // only the FleetObject moved
     pw.world->set_global_values(nullptr);
 }
 
@@ -2774,10 +2802,11 @@ void test_move_to_fleet_save() {
         lua::GlobalValueStore gv;
         pw.world->set_global_values(&gv);
         auto num = [&gv](const char* n) { const lua::AiGlobalValue v = gv.get(n); return v.kind == lua::AiGlobalValue::Number ? v.number : -1.0; };
+        A2mSplit split;
         for (int32_t frame = 1; frame <= 30 * 300 && num("a2m_done") < 0.0; ++frame) {
             pw.sim->update();
             pw.world->update_player(0, frame, true, false);
-            take_when_ready(pw, gv);
+            a2m_split_step(pw, gv, split);
             const uint32_t fo = num("a2m_block") >= 0.0 ? pw.world->task_force_fleet_object(0, "MainForce") : gal::kNoFleet;
             const bool moving = fo != gal::kNoFleet && fo < pw.sim->fleets().size() && pw.sim->fleets()[fo].moving;
             if (!save || !moving || out.saved_at >= 0) continue;
@@ -2813,16 +2842,18 @@ void test_move_to_fleet_save() {
 
 // a2m t02 (A2L_T01_RE_ANSWERS Q8.2) [H; M on 0x1b]: the FleetObject (TF +0x120) is re-elected when it is destroyed
 // (signal 0x10) and, the port's [M] reading of the members' 0x1b, when it no longer holds any task-force member. The
-// hero (P0) and the frigate (P1) start in two fleets and the test destroys the member that is in the FleetObject. In
-// the "emptied" case a Corvette that is not a member shares each starting fleet, so the FleetObject lives on without a
-// member. Either way the new FleetObject is the other member's fleet, and Move_To moves that fleet and nothing else.
+// members gather into one fleet at the stage (P1, Produce_Force), the test gives the hero a fleet of its own there and
+// destroys the member that is in the FleetObject. In the "emptied" case a Corvette that is not a member joins each of the
+// two fleets, so the FleetObject lives on without a member. Either way the new FleetObject is the other member's fleet,
+// and Move_To moves that fleet and nothing else. (#828: the fleets are arranged by FleetManagement orders through the
+// sim, not by writing the task force.)
 void test_fleet_object_reelection() {
     for (const bool emptied : {false, true}) {
         ParityWorld pw(false, {"A2mReelect"}, [emptied](gal::GalacticSetup& s) {
             for (gal::StartingForce& f : s.forces)
                 if (f.player == 0 && f.type == tFrigate) f.planet = 1;
-            if (emptied) {
-                s.forces.push_back({0, 0, tCorvette});
+            if (emptied) {  // two non-members at P1, the stage the members gather at
+                s.forces.push_back({0, 1, tCorvette});
                 s.forces.push_back({0, 1, tCorvette});
             }
         });
@@ -2830,15 +2861,34 @@ void test_fleet_object_reelection() {
         pw.world->set_global_values(&gv);
         auto num = [&gv](const char* n) { const lua::AiGlobalValue v = gv.get(n); return v.kind == lua::AiGlobalValue::Number ? v.number : -1.0; };
         int32_t frame = 1;
-        auto step = [&pw, &frame, &gv]() {
+        auto step = [&pw, &frame]() {
             pw.sim->update();
             pw.world->update_player(0, frame, true, false);
-            take_when_ready(pw, gv);
             ++frame;
         };
         while (frame <= 30 * 120 && num("a2m_r_ready") < 0.0) step();
         CHECK(num("a2m_r_ready") == 1.0);
         const uint32_t fo = pw.world->task_force_fleet_object(0, "MainForce");
+        // #828: both members gathered into the FleetObject; FleetManagement orders give the hero a fleet of its own and,
+        // in the "emptied" case, put one non-member Corvette into each of the two fleets.
+        {
+            const objects::ObjectHandle hero = pw.unit_of(0, pw.hero);
+            CHECK(fo != gal::kNoFleet && pw.sim->fleet_containing(hero) == fo &&
+                  pw.sim->fleet_containing(pw.unit_of(0, tFrigate)) == fo);
+            CHECK(fleet_detach(pw, hero));
+            if (emptied) {
+                std::vector<objects::ObjectHandle> spare;
+                for (const gal::FleetState& fs : pw.sim->fleets())
+                    if (fs.alive && fs.owner == 0)
+                        for (const objects::ObjectHandle u : fs.contents)
+                            if (pw.store->alive(u) && pw.store->type(u) == tCorvette) spare.push_back(u);
+                CHECK(spare.size() == 2);
+                if (spare.size() == 2) {
+                    CHECK(fleet_merge(pw, spare[0], fo));
+                    CHECK(fleet_merge(pw, spare[1], pw.sim->fleet_containing(hero)));
+                }
+            }
+        }
         CHECK(fo != gal::kNoFleet && fo < pw.sim->fleets().size());
         if (fo == gal::kNoFleet || fo >= pw.sim->fleets().size()) continue;
         // The member in the FleetObject (destroyed) and the member in the other fleet (kept); the non-member Corvette that

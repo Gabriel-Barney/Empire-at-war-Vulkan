@@ -79,8 +79,12 @@ void test_land_units_owner_rule() {
         Result r;
         ParityWorld pw(false, {"A2mLand"},
                        [](gal::GalacticSetup& s) {
-                           for (gal::StartingForce& f : s.forces)
+                           for (gal::StartingForce& f : s.forces) {
                                if (f.player == 0 && f.type == tInfantry) f.planet = 0;  // with the hero at P0
+                               // #828: the frigate away from P0, so the hero's fleet is P0's only orbit fleet once
+                               // the members gathered (the launches go to the shared orbit fleet, launch_and_form)
+                               if (f.player == 0 && f.type == tFrigate) f.planet = 5;
+                           }
                        },
                        [max_forces](gal::GalacticRules& rr) { rr.constants.max_ground_forces_on_planet = max_forces; });
         lua::GlobalValueStore gv;
@@ -93,7 +97,6 @@ void test_land_units_owner_rule() {
         for (int32_t f = 1; f <= 30 * 400 && num("a2m_l_done") < 0.0; ++f) {
             pw.sim->update();
             pw.world->update_player(0, f, true, false);
-            take_when_ready(pw, gv);
             if (num("a2m_l_launched") >= 0.0 && num("a2m_l_landed") < 0.0) {
                 const auto& surf = pw.sim->planets()[0].surface;
                 r.home_landed += std::find(surf.begin(), surf.end(), inf) != surf.end() ? 1 : 0;
@@ -223,7 +226,6 @@ void test_no_units_remaining_counted_entries() {
         for (const int32_t e = f + frames; f < e; ++f) {
             pw.sim->update();
             pw.world->update_player(0, f, true, false);
-            take_when_ready(pw, gv);
         }
     };
     while (f <= 30 * 120 && num("a2m_n_started") < 0.0) step(1);
@@ -1400,15 +1402,17 @@ void test_btime_none_speed_factor() {
 //
 // Commit's 0x6c4a50 re-solves a new proposal's PP honouring the free-store reservations (A1_READINGS §28.6 step 3), and
 // AllowedTime reads the re-solved selection. HeroDeny's team "HeroShip | Corvette = 1,1": the proposal's first
-// solve takes the free-store hero (build time 50 s -> nominal 50); the hero is then reserved by another PP before the
-// Commit, so the re-solve produces a Corvette (100 s -> nominal 100). The activated goal's nominal_time is the new one's.
+// solve takes the free-store hero (build time 50 s -> nominal 50) although another PP holds it (the first solve ignores
+// +0x30, §28.5); the Commit's re-solve skips it and produces a Corvette (100 s -> nominal 100). The activated goal's
+// nominal_time is the new one's. #828: the other PP is a running plan's own (HeroHold, a global goal whose thread never
+// produces), reached through update_player.
 // 0x6c4a50 also copies the re-solved net cost and ETA to the goal (G +0x78 / +0x7C, A2H_T06_TACTICAL_ETA §2.1) [H],
 // so Resolve's fundable test and the budget add see them: the free hero's net 0 becomes the produced Corvette's cost. (The
 // port kept the proposal's cost: on HotM the Empire's Build_Space_Forces reserved the first solve's Acclamator, 2500,
 // while the re-solve built Tartan + Broadside, 3050, which left room for Build_Ground_Forces at frame 42.)
 void test_goal_nominal_time_resolve() {
     ParityWorld pw(
-        false, {"HeroDeny"}, [](gal::GalacticSetup& s) { s.planet_type[2] = tPlanet; },  // P2 (the target) lets Corvettes in
+        false, {"HeroHold", "HeroDeny"}, [](gal::GalacticSetup& s) { s.planet_type[2] = tPlanet; },  // P2 (the target) lets Corvettes in
         [](gal::GalacticRules& r) {
             r.types[tTypes].build_time_seconds = 50;  // HeroShip (pushed at tTypes)
             r.types[tCorvette].build_time_seconds = 100;
@@ -1431,8 +1435,9 @@ void test_goal_nominal_time_resolve() {
                 const std::vector<uint32_t> sel = pw.world->potential_plan_selection(g.pp_handle);
                 at_proposal.emplace(g.serial, std::make_pair(sel, g.nominal_time));
                 cost_at_proposal.emplace(g.serial, std::make_pair(g.cost, g.eta));
-                if (!reserved && pw.has(sel, pw.hero) && pw.world->free_store_owner(hero) == -1) {
-                    pw.world->set_free_store_owner(hero, 1 << 30);  // another PP's reservation (0x6c2b20)
+                // a HeroDeny proposal (targeted) that selected the hero while HeroHold's PP holds it
+                const int32_t holder = pw.world->free_store_owner(hero);
+                if (!reserved && g.target >= 0 && pw.has(sel, pw.hero) && holder >= 0 && holder != g.pp_handle) {
                     reserved = true;
                     watched = g.serial;
                 }
