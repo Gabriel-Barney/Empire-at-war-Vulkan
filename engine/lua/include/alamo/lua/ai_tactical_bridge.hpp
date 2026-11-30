@@ -105,6 +105,13 @@ public:
     // Release_Reinforcements() (0x6e8a70, land and space): the reinforcement-pool reservations of the task force's accepted
     // tactical plan are freed until its next Commit. Default: nothing.
     virtual void tf_release_reinforcements(int32_t /*tf*/) {}
+
+    // ---- #442 (decision-log diagnostic only, no sim effect) ----
+    // When wants_order_caller() is true, the task-force Guard_Target and Attack_Target bindings first pass the Lua
+    // function that called them to order_caller(): the calling function's name, or the plan thread's start function when
+    // the call is in a thread's body ("" when unknown). The host reads it in the order call that follows.
+    virtual bool wants_order_caller() const { return false; }
+    virtual void order_caller(std::string_view /*function*/) {}
 };
 
 // Makes `host` reachable from `vm`'s tactical bindings (nullptr detaches). Owner thread only.

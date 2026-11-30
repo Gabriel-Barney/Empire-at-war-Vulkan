@@ -78,6 +78,20 @@ const char* tf_class_name(Call& c) {
 
 // ---------------------------------------------------------------- task force orders
 
+// #442 (decision-log diagnostic only): tell the host which Lua function issues this order - the caller's name, or the
+// running plan thread's start function when the caller is that thread's body (a coroutine's base function has no name).
+void note_order_caller(Call& c, AiTacticalScriptHost& h) {
+    if (!h.wants_order_caller()) return;
+    std::string fn;
+    lua_Debug ar;
+    if (lua_getstack(c.L, 1, &ar) != 0 && lua_getinfo(c.L, "n", &ar) != 0 && ar.name) {
+        fn = ar.name;
+    } else if (lua_getstack(c.L, 2, &ar) == 0 && c.vm) {
+        if (const auto it = c.vm->threads.find(c.vm->current_thread); it != c.vm->threads.end()) fn = it->second.function;
+    }
+    h.order_caller(fn);
+}
+
 int tf_order(Call& c, AiTacticalOrder order, const char* name) {
     AiArg a;
     AiPoint p;
@@ -89,6 +103,7 @@ int tf_order(Call& c, AiTacticalOrder order, const char* name) {
         if (is_bool(c, i)) flag = lua_toboolean(c.L, c.idx(i)) != 0;
     AiTacticalScriptHost* h = host_of(c.L);
     if (!h) return push_nil(c);
+    if (order == AiTacticalOrder::GuardTarget) note_order_caller(c, *h);
     return push_status(c, h->tf_tactical_order(c.self->id, order, a, p, number, flag));
 }
 // A GameObjectWrapper of a dead object at argument i (arg_of leaves it absent).
@@ -167,6 +182,7 @@ int m_attack_target(Call& c) {
     if (c.is_string(2)) hp = std::string(c.string(2));
     AiTacticalScriptHost* h = host_of(c.L);
     if (!h) return push_nil(c);
+    note_order_caller(c, *h);
     return push_status(c, h->tf_attack_target(c.self->id, a, hp));
 }
 

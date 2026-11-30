@@ -31,6 +31,7 @@
 #include "alamo/ai/tactical/target_list.hpp"
 #include "alamo/ai/tactical/zone_reachability.hpp"
 #include "alamo/commands/pipeline.hpp"
+#include "alamo/core/ascii.hpp"  // #442 diagnostic
 #include "alamo/core/dmath.hpp"  // space reinforcement ring directions
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"  // A2 tactical: crc32 (perception '#' reseed)
@@ -244,6 +245,80 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     std::vector<std::string> errors;
     std::map<std::string, uint32_t> stats;
     uint64_t orders = 0, rejected = 0, eval_count = 0;
+
+    // #442 (decision log only: kept while cfg.log_decisions is on, never hashed, saved or read by the AI): Guard_Target
+    // calls per AI player by source, and the PGTaskForce Escort loop runs measured as the retail Lua probe measured them
+    // (a task force's Produce_Force return to its plan's end, PDONE or PEXIT). Shown as "guard-target" stats lines.
+    struct GuardDiag {
+        struct Player {
+            uint32_t escort_loop = 0;   // task-force Guard_Target called from PGTaskForce Escort
+            uint32_t escort_entry = 0;  // an Escort thread's first Guard_Target, just before its Escort loop
+            uint32_t tf_other = 0;      // any other task-force Guard_Target
+            uint32_t free_store = 0;    // object Guard_Target while the free store is serviced (Service_Guard)
+            uint32_t object_other = 0;  // any other object Guard_Target (plan scripts)
+            uint32_t runs = 0;          // Escort runs (task forces that entered the Escort loop)
+            int64_t loop_frames = 0;    // ended runs: Produce_Force return to plan end
+        };
+        std::string caller;  // the Lua function issuing the current task-force order (order_caller)
+        std::map<int32_t, Player> players;
+        std::map<int32_t, int64_t> produced;                  // task force -> frame its Produce_Force returned
+        std::map<int32_t, std::pair<int32_t, int64_t>> open;  // running Escort run: task force -> (player, start frame)
+        std::set<int32_t> seen;                               // task forces already counted as an Escort run
+    } guard_diag;
+    // The shipped land Escort threads (EscortForce_Thread / GuardForce_Thread of SecureBuildPad[Escorted],
+    // SecureVictoryControlPoint and Destroy_*, LandEscortPlan's MainForce_Thread) give one Guard_Target from the thread
+    // body right before `while ... do Escort(...) end`.
+    bool escort_thread_entry(const TfRec& t, const std::string& fn) const {
+        if (fn != t.name + "_Thread") return false;
+        if (t.name == "EscortForce" || t.name == "GuardForce") return true;
+        const auto it = plans.find(t.plan);
+        return t.name == "MainForce" && it != plans.end() && it->second.plan < library.plans.size() &&
+               ascii_iequals(library.plans[it->second.plan].name, "LandEscortPlan");
+    }
+    void escort_run(const TfRec& t) {
+        if (!guard_diag.seen.insert(t.id).second) return;
+        const auto p = guard_diag.produced.find(t.id);
+        guard_diag.open[t.id] = {t.player, p != guard_diag.produced.end() ? p->second : now};
+        ++guard_diag.players[t.player].runs;
+    }
+    void escort_run_end(int32_t tf) {
+        guard_diag.produced.erase(tf);
+        const auto it = guard_diag.open.find(tf);
+        if (it == guard_diag.open.end()) return;
+        guard_diag.players[it->second.first].loop_frames += now - it->second.second;
+        guard_diag.open.erase(it);
+    }
+    void note_tf_guard(const TfRec& t) {
+        if (!logging()) return;
+        const std::string fn = std::exchange(guard_diag.caller, std::string());
+        GuardDiag::Player& p = guard_diag.players[t.player];
+        if (fn == "Escort") {
+            ++p.escort_loop;
+            escort_run(t);
+        } else if (escort_thread_entry(t, fn)) {
+            ++p.escort_entry;
+            escort_run(t);
+        } else {
+            ++p.tf_other;
+        }
+    }
+    void guard_diag_stats() {
+        if (!logging()) return;
+        for (const auto& [player, d] : guard_diag.players) {
+            int64_t frames = d.loop_frames;
+            for (const auto& [tf, run] : guard_diag.open)
+                if (run.first == player) frames += now - run.second;
+            const std::string k = "guard-target p" + std::to_string(player) + " ";
+            stats[k + "calls: escort loop"] = d.escort_loop;
+            stats[k + "calls: escort entry"] = d.escort_entry;
+            stats[k + "calls: task force other"] = d.tf_other;
+            stats[k + "calls: free store"] = d.free_store;
+            stats[k + "calls: object other"] = d.object_other;
+            stats[k + "escort runs"] = d.runs;
+            stats[k + "escort loop seconds"] = static_cast<uint32_t>(frames / kFramesPerSecond);
+            stats[k + "game seconds"] = static_cast<uint32_t>(now / kFramesPerSecond);
+        }
+    }
 
     // --- A2 tactical: PotentialPlans (solved at proposal, slot 10) and their reservations. The free-store entry +0x30
     // lives in the player's TacticalFreeStore (A1_READINGS §28). ---
@@ -554,6 +629,10 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
         };
         static constexpr const char* kNames[] = {"?", "move", "attack-move", "guard", "stop", "hyperspace", "cancel-hyperspace"};
         const uint32_t k = sub - lua::kLuaOrderSubtype;
+        if (k == 3) {  // #442 diagnostic: an object Guard_Target, the free store's Service_Guard or a plan script's
+            GuardDiag::Player& gp = guard_diag.players[player];
+            ++(fs_servicing >= 0 ? gp.free_store : gp.object_other);
+        }
         const auto unit = static_cast<int32_t>(le(0));
         const PerceptionObject* uo = object(unit);
         const uint32_t target = le(4);
@@ -809,6 +888,8 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     }
 
     // ================= lua::AiTacticalScriptHost =================
+    bool wants_order_caller() const override { return logging(); }
+    void order_caller(std::string_view function) override { guard_diag.caller = function; }
     int32_t tf_tactical_order(int32_t tf, lua::AiTacticalOrder order, const lua::AiArg& dest, const lua::AiPoint& point,
                               double number, bool flag) override;
     int32_t tf_attack_target(int32_t tf, const lua::AiArg& target, std::string_view hardpoint) override;
@@ -2579,6 +2660,7 @@ void TacticalAiWorld::Impl::end_plan(int32_t id, bool by_goal_system) {
     if (pi.pp >= 0) pp_refund_escrow(pi.pp);  // b0147: 0x5f6a50 refunds the plan's escrow
     for (auto s = statuses.begin(); s != statuses.end();) s = s->second.plan == id ? statuses.erase(s) : std::next(s);
     for (const int32_t t : pi.tfs) {
+        escort_run_end(t);  // #442 diagnostic (nothing unless logging)
         const auto tit = tfs.find(t);
         if (tit == tfs.end()) continue;
         const std::vector<ObjectHandle> units = tit->second.units;
@@ -2827,6 +2909,7 @@ bool TacticalAiWorld::Impl::step_status(StatusRec& s) {
                 if (t->producing.size() < before) units_lost(*t);  // a build entry failed
             }
             if (!t->producing.empty()) return false;
+            if (logging()) guard_diag.produced.emplace(t->id, now);  // #442 diagnostic: Produce_Force returns
             return finish(true);  // §1.11.1: ProduceForceBlockStatus Result is the base true, finished or cancelled
         case StatusKind::Move: {
             if (!t && s.unit) {  // L1 final: one-unit move (Explore_Area on an object)
@@ -3158,6 +3241,10 @@ bool TacticalAiWorld::Impl::explore_point(int32_t player, int32_t target, uint32
 int32_t TacticalAiWorld::Impl::tf_tactical_order(int32_t tf, lua::AiTacticalOrder order_kind, const lua::AiArg& dest,
                                                   const lua::AiPoint& point, double number, bool) {
     TfRec* t = tf_rec(tf);
+    if (order_kind == AiTacticalOrder::GuardTarget) {  // #442 diagnostic
+        if (t) note_tf_guard(*t);
+        guard_diag.caller.clear();
+    }
     if (!t) return -1;
     prune_tf(*t);
     if (order_kind == AiTacticalOrder::FireSpecialWeapon) return new_status(t->plan, tf, StatusKind::Done);  // [port] no special weapons
@@ -3575,6 +3662,8 @@ void TacticalAiWorld::Impl::status_signals() {
 
 int32_t TacticalAiWorld::Impl::tf_attack_target(int32_t tf, const lua::AiArg& target, std::string_view hardpoint) {
     TfRec* t = tf_rec(tf);
+    if (logging() && t && guard_diag.caller == "Escort") escort_run(*t);  // #442 diagnostic: an Escort loop's attack
+    guard_diag.caller.clear();
     if (!t) return -1;
     prune_tf(*t);
     ObjectHandle h = target.object;
@@ -4635,6 +4724,7 @@ uint64_t TacticalAiWorld::orders_rejected() const { return impl_->rejected; }
 size_t TacticalAiWorld::pending_order_results() const { return impl_->pipeline.events().pending().size(); }
 const std::map<std::string, uint32_t>& TacticalAiWorld::stats() const {
     impl_->stats["~ evaluations"] = static_cast<uint32_t>(impl_->eval_count);
+    impl_->guard_diag_stats();
     return impl_->stats;
 }
 const PlanLibrary& TacticalAiWorld::plans() const { return impl_->library; }
