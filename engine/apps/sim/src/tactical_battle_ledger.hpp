@@ -231,25 +231,18 @@
     REBUILT(hg_mode_, "the battle mode pointer, set again by setup / the first tick") \
     SAVED(contents_, part, hashed) \
     SAVED(production_, part, hashed) \
-    SAVED(hg_order_cost_, state, hashed) \
+    SAVED(hg_, state, hashed) \
     REBUILT(ai_build_time_mult_, "set by BattleAi when it attaches (rebuilt with the battle)") \
     SAVED(sk_garrisons_, state, hashed) \
-    SAVED(hg_upgrade_objs_, state, hashed) \
     REBUILT(ga_upgrades_, "set by the host that starts the battle, the same on a rebuild (a rebuild keeps the saved objects)") \
     REBUILT(ga_spawn_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(corruption_upgrades_, "#68: set by the host that starts the battle, the same on a rebuild (spawned only with ga_spawn_)") \
     REBUILT(absent_upgrades_, "#542: set by the host that starts the battle, the same on a rebuild (bounty holders, no objects)") \
-    SAVED(hg_orphans_, state, "unhashed: follow-up candidate (#797): container contents removed next frame") \
-    SAVED(prod_used_, state, hashed) \
     SAVED(hangars_, part, hashed) \
     REBUILT(hangar_desc_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(hg_land_bones_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(hg_host_, "#822: the hangar_rules() host adapter, made by the constructor") \
     SAVED(engine_loops_, part, "unhashed: follow-up candidate (#797): engine loop / holster state") \
-    SAVED(hg_tech_bonus_, state, hashed) \
-    SAVED(hg_upgrades_, state, "unhashed: follow-up candidate (#797): station upgrades (the battle AI and CampaignBattles read them)") \
-    SAVED(hg_launches_, state, hashed) \
-    SAVED(hg_used_, state, hashed) \
     DERIVED(tick_, "the tick context; read_part resumes it (resume_tick_context)") \
     DERIVED(svc_graph_, "built on the first tick") \
     DERIVED(svc_owner_, "built on the first tick") \
