@@ -3536,6 +3536,51 @@ void linked_banner_save_real_test() {
     CHECK(b.in_battle() && b.battle()->request().linked && !b.linked_banner_pending());
 }
 
+// #912: tight fleet cohesion set in a battle survives a save and load. The battle saves each player's setting; the loaded
+// session takes the local player's preference from it, so the first tick after the load sends no "loose" command.
+void cohesion_load_test(const game::GameData& data, game::SessionSpec spec) {
+    spec.animation = false;
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    SaveFile f;
+    std::string err;
+    {
+        game::GameSession a(data, js, spec);
+        CHECK(a.start(nullptr, nullptr, nullptr));
+        if (!a.started()) return;
+        uint64_t asked = 0, t = 0;
+        while (t < 4000 && !a.in_battle()) {
+            if (a.battle_choice_pending()) {
+                if (asked == 0) asked = t;
+                if (t >= asked + 10) a.choose_battle(galactic::BattleChoice::Fight);
+            }
+            a.tick();
+            ++t;
+        }
+        CHECK(a.in_battle());
+        if (!a.in_battle()) return;
+        for (int i = 0; i < 10; ++i) a.tick();
+        CHECK(a.set_fleet_cohesion(true));
+        for (int i = 0; i < 3; ++i) a.tick();
+        const uint8_t local = static_cast<uint8_t>(a.local_player());
+        CHECK(a.battle() && a.battle()->fleet_cohesion(local));
+        CHECK(a.check_save().empty() && a.save(f, a.save_meta("cohesion", 1), &err));
+    }
+    game::SessionSpec back;
+    CHECK(game::GameSession::spec_from_save(f, back, &err));
+    back.skirmish_map_data = spec.skirmish_map_data;
+    game::GameSession b(data, js, back);
+    const bool ok = b.start_from_save(f, &err);
+    if (!ok) std::printf("  cohesion load: %s\n", err.c_str());
+    CHECK(ok && b.in_battle());
+    if (!ok || !b.in_battle()) return;
+    const uint8_t local = static_cast<uint8_t>(b.local_player());
+    CHECK(b.fleet_cohesion());  // the preference is the loaded battle's
+    for (int i = 0; i < 3; ++i) b.tick();
+    const bool tight = b.battle() && b.battle()->fleet_cohesion(local);
+    std::printf("cohesion after load: preference %d, battle %d\n", b.fleet_cohesion() ? 1 : 0, tight ? 1 : 0);
+    CHECK(tight && b.fleet_cohesion());
+}
+
 }  // namespace
 
 // L1/S4 wave 1: UI transitions -> story notifications (galactic view), one-shot events, the command codec.
@@ -4065,6 +4110,7 @@ int main() {
         // N1 / t09: saved games and GameSession save / load.
         save_files_test();
         save_load_test(data, spec);
+        cohesion_load_test(data, spec);       // #912
         different_data_save_test(dir, spec);  // mcx3 t05
         linked_banner_save_real_test();       // #921
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
