@@ -3,7 +3,7 @@
 // no sim system reads one, so they are saved (galactic.state v7, src/galactic_save.cpp) but not hashed, and a campaign
 // without names has the same CRCs as before.
 //
-// Storage: names_ = {ObjectId, name} id-ascending (never pointer- or hash-keyed). A name stays with its object: a unit
+// Storage: records_.names = {ObjectId, name} id-ascending (never pointer- or hash-keyed). A name stays with its object: a unit
 // keeps its name when it changes fleets, lands, launches or fights a battle (the galactic object lives on); a fleet that
 // is merged away, or a unit that dies, loses its name (dropped by prune_names on the next rename, skipped by write).
 #include <algorithm>
@@ -16,12 +16,12 @@ namespace alamo::galactic {
 std::string_view GalacticSim::object_name(ObjectHandle object) const {
     if (!store_->alive(object)) return {};
     const int32_t id = static_cast<int32_t>(store_->id(object));
-    const auto it = std::lower_bound(names_.begin(), names_.end(), id, [](const auto& e, int32_t v) { return e.first < v; });
-    return it != names_.end() && it->first == id ? std::string_view(it->second) : std::string_view{};
+    const auto it = std::lower_bound(records_.names.begin(), records_.names.end(), id, [](const auto& e, int32_t v) { return e.first < v; });
+    return it != records_.names.end() && it->first == id ? std::string_view(it->second) : std::string_view{};
 }
 
 void GalacticSim::prune_names() {
-    std::erase_if(names_, [this](const auto& e) { return !store_->alive(store_->find(e.first)); });
+    std::erase_if(records_.names, [this](const auto& e) { return !store_->alive(store_->find(e.first)); });
 }
 
 RejectReason GalacticSim::rename(int32_t player, ObjectHandle object, std::string_view name) {
@@ -51,14 +51,14 @@ RejectReason GalacticSim::rename(int32_t player, ObjectHandle object, std::strin
 
     prune_names();
     const int32_t id = static_cast<int32_t>(store_->id(object));
-    const auto it = std::lower_bound(names_.begin(), names_.end(), id, [](const auto& e, int32_t v) { return e.first < v; });
-    const bool found = it != names_.end() && it->first == id;
+    const auto it = std::lower_bound(records_.names.begin(), records_.names.end(), id, [](const auto& e, int32_t v) { return e.first < v; });
+    const bool found = it != records_.names.end() && it->first == id;
     if (normalized.empty()) {
-        if (found) names_.erase(it);
+        if (found) records_.names.erase(it);
     } else if (found) {
         it->second = std::move(normalized);
     } else {
-        names_.insert(it, {id, std::move(normalized)});
+        records_.names.insert(it, {id, std::move(normalized)});
     }
     return RejectReason::None;
 }

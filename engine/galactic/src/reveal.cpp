@@ -36,7 +36,7 @@ uint32_t transition_frames(float seconds) {
 
 bool GalacticSim::is_planet_revealed(PlanetIndex planet) const {
     if (!valid_planet(planet) || !planets_[planet].is_planet || planets_[planet].hidden) return false;
-    if (auto_reveal_) return true;
+    if (reveal_.auto_reveal) return true;
     return planets_[planet].revealed;
 }
 
@@ -59,8 +59,8 @@ void GalacticSim::reveal_all_planets() {
 }
 
 bool GalacticSim::consume_reveal_sfx() {
-    const bool r = reveal_sfx_;
-    reveal_sfx_ = false;
+    const bool r = reveal_.sfx;
+    reveal_.sfx = false;
     return r;
 }
 
@@ -73,8 +73,8 @@ bool GalacticSim::reveal_one(PlanetIndex planet) {
 
 void GalacticSim::reveal_prestep() {
     // GRC 1.3 [H]. Nothing without a local player.
-    if (!valid_player(local_player_)) return;
-    const int32_t local = local_player_;
+    if (!valid_player(reveal_.local_player)) return;
+    const int32_t local = reveal_.local_player;
     // threshold = (float)FPS x Planet_Reveal_Delay_Time (float, no FMA).
     const float threshold = static_cast<float>(econ::kFramesPerSecond) * rules_->constants.planet_reveal_delay_seconds;
     const double r = static_cast<double>(map_.max_fleet_move_distance);
@@ -106,7 +106,7 @@ void GalacticSim::reveal_prestep() {
         }
         if (!source) continue;
         newly = reveal_one(i) || newly;  // 4.
-        if (!auto_reveal_) continue;
+        if (!reveal_.auto_reveal) continue;
         // 6. auto-reveal spread: planets not owned by the local player within MaximumFleetMovementDistance (squared,
         // float products summed in double, strict <), then the trade-route neighbours.
         const Vec3 c = d.position;
@@ -123,7 +123,7 @@ void GalacticSim::reveal_prestep() {
             if (valid_planet(nb)) newly = reveal_one(nb) || newly;
         }
     }
-    if (newly && frame_ > 0) reveal_sfx_ = true;  // SFXEvent_Planet_Revealed (frameArg > 0 [L])
+    if (newly && frame_ > 0) reveal_.sfx = true;  // SFXEvent_Planet_Revealed (frameArg > 0 [L])
 }
 
 // ---- corruption transitions ------------------------------------------------------------------------------------------
@@ -270,11 +270,11 @@ void GalacticSim::rebuild_corruption_pairs(PlanetIndex planet) {
 // ---- the fleet visibility vote (MCX4_GAL2_RE_ANSWERS Q3, 0x433090) [H] ---------------------------------------
 // Presentation only: no rule reads it. Steps 1-10 of Q3 with the local player L, owner O.
 bool GalacticSim::fleet_visible_to_local(uint32_t fleet) const {
-    if (local_player_ == kNoPlayer) return true;  // 1. the vote only means something for L
+    if (reveal_.local_player == kNoPlayer) return true;  // 1. the vote only means something for L
     if (fleet >= fleets_.size() || !fleets_[fleet].alive) return false;  // 2. [port] no fleet data / contained fleet
     const FleetState& f = fleets_[fleet];
     // 3. [port] the player +0x368 "sees everything" flag is 0 in a fresh game and is not modelled.
-    if (f.owner == local_player_) return true;
+    if (f.owner == reveal_.local_player) return true;
     const auto type_of = [this](ObjectHandle h) -> const TypeInfo* {
         if (!store_->exists(h)) return nullptr;
         const auto t = static_cast<uint32_t>(store_->type(h));
@@ -282,7 +282,7 @@ bool GalacticSim::fleet_visible_to_local(uint32_t fleet) const {
     };
     const bool fleet_hidden = hidden(f.object);
     // 4. the current hop's destination (0x4329c0, path[index + 1]) [M] held by L.
-    if (!fleet_hidden && !f.path.empty() && valid_planet(f.to) && planets_[f.to].owner == local_player_) return true;
+    if (!fleet_hidden && !f.path.empty() && valid_planet(f.to) && planets_[f.to].owner == reveal_.local_player) return true;
     // 5. a Super content ([port] one level: fleet members, not a transport's cargo).
     for (const ObjectHandle u : f.contents)
         if (const TypeInfo* ti = type_of(u); ti && ti->super) return true;
@@ -311,15 +311,15 @@ bool GalacticSim::fleet_visible_to_local(uint32_t fleet) const {
     const float bribery_r = rules_->constants.bribery_fleet_reveal_range;
     const auto unit_reveals = [&](ObjectHandle u, const Vec3& at) {
         const TypeInfo* ti = type_of(u);
-        return ti && store_->owner(u) == local_player_ && ti->fleet_reveal_range > 0.0f && in_range(at, ti->fleet_reveal_range);
+        return ti && store_->owner(u) == reveal_.local_player && ti->fleet_reveal_range > 0.0f && in_range(at, ti->fleet_reveal_range);
     };
     for (const FleetState& g : fleets_)
-        if (g.alive && g.owner == local_player_)
+        if (g.alive && g.owner == reveal_.local_player)
             for (const ObjectHandle u : g.contents)
                 if (unit_reveals(u, g.position)) return true;
     for (const PlanetState& p : planets_) {
         if (!p.is_planet) continue;
-        if (p.owner == local_player_ && p.type < rules_->types.size() && rules_->types[p.type].fleet_reveal_range > 0.0f &&
+        if (p.owner == reveal_.local_player && p.type < rules_->types.size() && rules_->types[p.type].fleet_reveal_range > 0.0f &&
             p.corruption != kIntimidation)
             if (in_range(p.position, p.corruption == kBribery ? bribery_r : rules_->types[p.type].fleet_reveal_range)) return true;
         for (const ObjectHandle u : p.surface)
@@ -336,7 +336,7 @@ bool GalacticSim::fleet_visible_to_local(uint32_t fleet) const {
 // ---- CRC ---------------------------------------------------------------------------------------------------------------
 
 bool GalacticSim::reveal_state_default() const {
-    if (local_player_ != kNoPlayer || !auto_reveal_) return false;
+    if (reveal_.local_player != kNoPlayer || !reveal_.auto_reveal) return false;
     for (const PlanetState& p : planets_)
         if (p.revealed || p.corruption_removing || p.corruption_start != 0 || p.corruption_end != 0 ||
             p.corruption_changed != 0 || p.corruption_pending != kCorruptionNone || p.corruption_pending_player != kNoPlayer)
@@ -346,8 +346,8 @@ bool GalacticSim::reveal_state_default() const {
 
 void GalacticSim::hash_reveal(StateHasher& h) const {
     h.u32(0x52564331u);  // "RVC1"
-    h.i32(local_player_);
-    h.boolean(auto_reveal_);
+    h.i32(reveal_.local_player);
+    h.boolean(reveal_.auto_reveal);
     for (const PlanetState& p : planets_) {
         if (!p.is_planet) continue;
         h.boolean(p.revealed);

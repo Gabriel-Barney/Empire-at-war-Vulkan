@@ -14,16 +14,16 @@ namespace alamo::galactic {
 // ---- income ticks --------------------------------------------------------------------------------------------
 
 uint32_t GalacticSim::add_income_hook(IncomeHook hook) {
-    const uint32_t id = next_hook_id_++;
-    if (next_hook_id_ == 0) next_hook_id_ = 1;
-    income_hooks_.emplace_back(id, std::move(hook));
+    const uint32_t id = hooks_.next_id++;
+    if (hooks_.next_id == 0) hooks_.next_id = 1;
+    hooks_.income.emplace_back(id, std::move(hook));
     return id;
 }
 
 uint32_t GalacticSim::add_credit_notify_hook(CreditNotifyHook hook) {
-    const uint32_t id = next_hook_id_++;
-    if (next_hook_id_ == 0) next_hook_id_ = 1;
-    credit_hooks_.emplace_back(id, std::move(hook));
+    const uint32_t id = hooks_.next_id++;
+    if (hooks_.next_id == 0) hooks_.next_id = 1;
+    hooks_.credit.emplace_back(id, std::move(hook));
     return id;
 }
 
@@ -31,7 +31,7 @@ uint32_t GalacticSim::add_credit_notify_hook(CreditNotifyHook hook) {
 // mode is (A2K_T10_CREDIT_NOTIFY_RE Q1).
 void GalacticSim::notify_ai_credits(int32_t player, float applied) {
     if (!valid_player(player) || !players_[static_cast<size_t>(player)].ai) return;
-    const std::vector<std::pair<uint32_t, CreditNotifyHook>> hooks = credit_hooks_;  // a listener may register another
+    const std::vector<std::pair<uint32_t, CreditNotifyHook>> hooks = hooks_.credit;  // a listener may register another
     for (const auto& h : hooks) h.second(player, applied);
 }
 
@@ -80,7 +80,7 @@ ObjectHandle GalacticSim::spawn_unit(int32_t player, PlanetIndex planet, uint32_
     last_spawn_ = {};
     if (!create_unit(player, planet, type)) return {};
     const ObjectHandle made = last_spawn_;  // the hook may spawn again
-    if (spawn_hook_) spawn_hook_(player, planet, type);
+    if (hooks_.spawn) hooks_.spawn(player, planet, type);
     return made;
 }
 
@@ -288,7 +288,7 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
         if (want_slot < static_cast<uint32_t>(kOrbitSlots)) place_in_slot(nf, static_cast<int32_t>(want_slot));
     };
     const auto new_fleet_conflict = [this, player](PlanetIndex p) {
-        if (conflicts_ && orbit_conflict(p, player)) conflicts_->on_space_conflict(p, player);  // Initiate_Space_Conflict
+        if (hooks_.conflicts && orbit_conflict(p, player)) hooks_.conflicts->on_space_conflict(p, player);  // Initiate_Space_Conflict
     };
     // Land (0x4f3bd0, galactic): refused while the surface holds Max_Ground_Forces_On_Planet, unless the planet is in
     // battle (the current battle planet [port: the conflict list]).
@@ -422,7 +422,7 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
     }
     case kFleetMerge: {  // the source fleet (or one of its units) into the target fleet
         // ENABLE_FLEET_COMBINE 0 (STY1; the human's drop-onto-own-fleet merge, STORY_REWARDS_GALACTIC §3.4).
-        if (!story_gates_.fleet_combine && valid_player(player) && players_[static_cast<size_t>(player)].human)
+        if (!story_.gates.fleet_combine && valid_player(player) && players_[static_cast<size_t>(player)].human)
             return RejectReason::NotAllowed;
         const uint32_t dst = fleet_of(find(ev.u("target")));
         if (!own_idle(src)) return RejectReason::InvalidUnit;

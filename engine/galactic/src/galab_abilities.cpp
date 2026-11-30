@@ -494,7 +494,7 @@ bool GalacticSim::neutralize_do(int32_t player, PlanetIndex planet, ObjectHandle
     const uint32_t counted = c.siphon ? p.siphon_type : static_cast<uint32_t>(store_->type(target));  // the real type
     // the "neutralized" object signal (Galactic_Neutralized_Event) is raised before the despawn, while the
     // neutralizer is still on the map; the siphon entry counts without it [GAME_SCORING §3 lists the object signal only].
-    if (!c.siphon && scoring_hooks_.neutralized) scoring_hooks_.neutralized(counted, neutralizer);
+    if (!c.siphon && hooks_.scoring.neutralized) hooks_.scoring.neutralized(counted, neutralizer);
     if (!c.siphon) {
         hero_depart(target, planet, c.target_respawn);
     } else {

@@ -229,33 +229,33 @@ int32_t victory_outcome(const GalacticSim& sim, int32_t player) {
 // ---- GalacticSim: the monitor's records and event-driven tests (campaign.hpp) ------------------------
 
 void GalacticSim::set_victory_rules(VictoryRules rules) {
-    victory_rules_ = std::move(rules);
-    victory_records_.clear();
-    victory_side_.assign(players_.size(), 0);
+    victory_.rules = std::move(rules);
+    victory_.records.clear();
+    victory_.side.assign(players_.size(), 0);
     for (size_t i = 0; i < players_.size(); ++i) {
         const int32_t p = static_cast<int32_t>(i);
         const uint32_t f = players_[i].faction;
         const FactionRules* fr = f < rules_->factions.size() ? &rules_->factions[f] : nullptr;
         if (!fr || fr->is_neutral) continue;  // 0x289a90: no records for an Is_Neutral faction (+0x108)
-        const bool human = victory_rules_.starting_active_faction.empty()
+        const bool human = victory_.rules.starting_active_faction.empty()
                                ? players_[i].human  // [port] hand-built rules without a Starting_Active_Player
-                               : ascii_iequals(fr->name, victory_rules_.starting_active_faction);
-        victory_side_[i] = human ? 1 : 2;
-        const VictorySide& side = human ? victory_rules_.human : victory_rules_.ai;
+                               : ascii_iequals(fr->name, victory_.rules.starting_active_faction);
+        victory_.side[i] = human ? 1 : 2;
+        const VictorySide& side = human ? victory_.rules.human : victory_.rules.ai;
         for (VictoryCondition k : side.conditions) {
             if (k == VictoryCondition::Unknown) continue;
             VictoryRecord r;
             r.player = p;
             r.type = k;
             r.human_side = human;
-            victory_records_.push_back(r);
+            victory_.records.push_back(r);
         }
         if (!human && !side.conditions.empty()) {  // the implicit type 1, only when the AI list is non-empty
             VictoryRecord r;
             r.player = p;
             r.type = VictoryCondition::OpponentControlsNoPlanets;
             r.implicit = true;
-            victory_records_.push_back(r);
+            victory_.records.push_back(r);
         }
     }
 }
@@ -267,7 +267,7 @@ bool GalacticSim::victory_ai_player(int32_t player) const {
 }
 
 const VictoryClaim* GalacticSim::victory_declared() const {
-    for (const VictoryClaim& c : claims_)
+    for (const VictoryClaim& c : victory_.claims)
         if (registered(*this, c.player, c.type)) return &c;
     return nullptr;
 }
@@ -275,15 +275,15 @@ const VictoryClaim* GalacticSim::victory_declared() const {
 bool GalacticSim::victory_test(int32_t player, VictoryCondition type) {
     const uint8_t t = static_cast<uint8_t>(type);
     if (!valid_player(player) || !registered(*this, player, t) || type == VictoryCondition::StoryTriggered) return false;
-    if (victory_hold_ > 0) {  // 0x344710 gate: defer {type, player}, no duplicates (0x341f40)
+    if (victory_.hold > 0) {  // 0x344710 gate: defer {type, player}, no duplicates (0x341f40)
         const std::pair<int32_t, uint8_t> e{player, t};
-        if (std::find(victory_deferred_.begin(), victory_deferred_.end(), e) == victory_deferred_.end()) victory_deferred_.push_back(e);
+        if (std::find(victory_.deferred.begin(), victory_.deferred.end(), e) == victory_.deferred.end()) victory_.deferred.push_back(e);
         return false;
     }
     if (const VictoryClaim* d = victory_declared()) return d->player == player && d->type == t;
     // [port] a player with two records of the type (an AI list that names type 1 and the implicit one): any passing
     // record declares, with that record's countdown (both 30).
-    for (const VictoryRecord& r : victory_records_) {
+    for (const VictoryRecord& r : victory_.records) {
         if (r.player != player || r.type != type) continue;
         if (!victory_condition_met(*this, side_of(*this, r), type, player)) continue;
         claim_victory(player, t, r.countdown);
@@ -293,18 +293,18 @@ bool GalacticSim::victory_test(int32_t player, VictoryCondition type) {
 }
 
 void GalacticSim::victory_tests(std::initializer_list<VictoryCondition> types) {
-    if (victory_records_.empty()) return;
+    if (victory_.records.empty()) return;
     for (size_t i = 0; i < players_.size(); ++i)
         for (VictoryCondition k : types)
             if (victory_test(static_cast<int32_t>(i), k)) return;  // first pass wins
 }
 
 void GalacticSim::victory_hold_release() {
-    if (victory_hold_ <= 0) return;
-    if (--victory_hold_ > 0) return;
+    if (victory_.hold <= 0) return;
+    if (--victory_.hold > 0) return;
     // 0x3440a0 replay 1: the deferred tests, in queue order, against the state now; the first declaration stops.
-    const std::vector<std::pair<int32_t, uint8_t>> queue = std::move(victory_deferred_);
-    victory_deferred_.clear();
+    const std::vector<std::pair<int32_t, uint8_t>> queue = std::move(victory_.deferred);
+    victory_.deferred.clear();
     for (const auto& e : queue)
         if (victory_test(e.first, static_cast<VictoryCondition>(e.second))) break;
 }

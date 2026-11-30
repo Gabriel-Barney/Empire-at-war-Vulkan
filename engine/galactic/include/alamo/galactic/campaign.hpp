@@ -48,6 +48,7 @@
 #include "alamo/galactic/economy.hpp"
 #include "alamo/galactic/fleet_path.hpp"
 #include "alamo/galactic/galactic_events.hpp"
+#include "alamo/galactic/galactic_parts.hpp"  // #829 domain parts
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/galactic/planet_graph.hpp"
 #include "alamo/galactic/special_systems.hpp"  // P4 sim
@@ -208,98 +209,7 @@ struct BuildCheck {
     uint32_t detail = 0xFFFFFFFFu;
 };
 
-// OI galactic: an event-driven galactic victory (STRATEGIC_GAPS 1.4: 0x343b90 "VICTORY - Victory type %d"), recorded
-// by the sim whatever the campaign's conditions; victory.hpp grants it to players whose side lists the type once the
-// countdown (mode frames) ran out. Types: 3 Super_Weapon_Destruction, 6 Super_Weapon_Destroys_Last_Enemy_Planet,
-// 7 Super_Weapon_Kills_Enemy_Leader.
-struct VictoryClaim {
-    int32_t player = -1;
-    uint8_t type = 0;
-    int32_t frame = 0;      // mode frame of the declaration
-    int32_t countdown = 0;  // frames
-};
-
-// STY1 lane B: the campaign rules the story rewards switch (legacy docs/re/STORY_REWARDS_GALACTIC.md). Plain data owned,
-// saved and hashed by the story session (sim::StorySession), handed to the sim with GalacticSim::set_story_gates; every
-// default leaves the game as it was without a story. `planet` holds one bit set per planet row (sized on first write).
-struct StoryGates {
-    static constexpr uint8_t kRestricted = 1;    // SET_PLANET_RESTRICTED
-    static constexpr uint8_t kNoInvasion = 2;    // ENABLE_INVASION planet 0
-    static constexpr uint8_t kNoSabotage = 4;    // RESTRICT_SABOTAGE planet 1
-    static constexpr uint8_t kNoCorruption = 8;  // RESTRICT_CORRUPTION planet 1
-    // mcx6 (STORY_REWARDS_GALACTIC §1.21): the manager's black-market list (+0x2d0, RESTRICT_BLACK_MARKET) and its
-    // all-abilities list (+0x2a0, RESTRICT_ALL_ABILITIES and SET_PLANET_RESTRICTED P3). Retail reads both only in the
-    // human's galactic planet-ability slot (0x3d2020); the sim has no reader, the game host reads story_gates().
-    static constexpr uint8_t kNoBlackMarket = 16;
-    static constexpr uint8_t kNoAbilities = 32;
-    std::vector<uint8_t> planet;
-    bool direct_invasion_disabled = false;  // DISABLE_DIRECT_INVASION
-    bool fleet_combine = true;              // ENABLE_FLEET_COMBINE
-    bool bounty_collection = true;          // ENABLE / DISABLE_BOUNTY_COLLECTION
-    bool campaign_victory_movie = false;    // ENABLE_CAMPAIGN_VICTORY_MOVIE
-    // mcx6 (§1.21): ENABLE_SABOTAGE (+0x29a, ctor 1): off = a human player's sabotage is refused (the AI's path reads
-    // neither this nor the lists). ENABLE_COMBAT_CINEMATIC (+0x29c, ctor 1): off = the game host's cinematic-view key
-    // does nothing (no sim reader).
-    bool sabotage_enabled = true;
-    bool combat_cinematic = true;
-    // mcx6 SET_PLANET_SPAWN (§1.8): the planet block's spawn map (+0x2d0), one entry per (planet, key); `key` = Reward_Param2
-    // as written (retail keys the map by its CRC: crc = alamo::crc32 of it), chance = atof(Reward_Param3). An existing key is
-    // overwritten; nothing removes one. Read at every tactical battle start at that planet (0x4b71c0, map order = ascending
-    // crc): TacticalBattle::apply_planet_spawn.
-    struct PlanetSpawn {
-        PlanetIndex planet = kInvalidPlanet;
-        uint32_t crc = 0;
-        std::string key;
-        float chance = 0.0f;
-        friend bool operator==(const PlanetSpawn&, const PlanetSpawn&) = default;
-    };
-    std::vector<PlanetSpawn> planet_spawn;  // sorted by (planet, crc)
-    // mcx6 STATISTIC_CHANGE (§1.17): per planet row, the planet block's political control (+0x22c, read instead of the
-    // planet type's Political_Control) and max starbase level (+0x238, the AI's MaxStarbaseLevel); kUnsetStat = not
-    // written (the type's / map's value). The income base (+0x228) is PlanetState::base_value.
-    static constexpr int32_t kUnsetStat = INT32_MIN;
-    std::vector<int32_t> political_control, max_starbase;
-    int32_t stat(const std::vector<int32_t>& v, PlanetIndex row) const { return row < v.size() ? v[row] : kUnsetStat; }
-    void set_stat(std::vector<int32_t>& v, PlanetIndex row, int32_t value) {
-        if (row >= v.size()) v.resize(static_cast<size_t>(row) + 1, kUnsetStat);
-        v[row] = value;
-    }
-    // The mcx6 fields above at their defaults (the story hash adds them only when not).
-    bool mcx6_default() const {
-        for (const uint8_t b : planet)
-            if ((b & (kNoBlackMarket | kNoAbilities)) != 0) return false;
-        for (const std::vector<int32_t>* v : {&political_control, &max_starbase})
-            for (const int32_t x : *v)
-                if (x != kUnsetStat) return false;
-        return sabotage_enabled && combat_cinematic && planet_spawn.empty();
-    }
-    // NEW_POWER_FOR_ALL / REMOVE_POWER_FROM_ALL: the plot player's (type, ability name CRC) table, newest value wins.
-    struct Power {
-        int32_t player = -1;
-        uint32_t type = 0;
-        uint32_t name_crc = 0;  // special_name_crc(ability name)
-        bool revoked = false;
-        friend bool operator==(const Power&, const Power&) = default;
-    };
-    std::vector<Power> powers;
-    // The story's own INVADE_PLANET reward is issued through the Invade command: not refused by the invasion gates. Transient.
-    bool script_invade = false;
-    uint8_t bits(PlanetIndex row) const { return row < planet.size() ? planet[row] : uint8_t{0}; }
-    bool has(PlanetIndex row, uint8_t bit) const { return (bits(row) & bit) != 0; }
-    void set(PlanetIndex row, uint8_t bit, bool on) {
-        if (row >= planet.size()) {
-            if (!on) return;
-            planet.resize(static_cast<size_t>(row) + 1, uint8_t{0});
-        }
-        planet[row] = on ? static_cast<uint8_t>(planet[row] | bit) : static_cast<uint8_t>(planet[row] & ~bit);
-    }
-    bool is_default() const {
-        for (const uint8_t b : planet)
-            if (b != 0) return false;
-        return !direct_invasion_disabled && fleet_combine && bounty_collection && !campaign_victory_movie && powers.empty() &&
-               mcx6_default();
-    }
-};
+// VictoryClaim and StoryGates: galactic_parts.hpp.
 
 // Player relation (player +0x370 table; L1_S4_REMAINING "Relations": 0 = allied incl. self, 1 = enemy). The values
 // match lua::PlayerRelation so the Lua bridge can cast. Defaults [inferred, = the former stand-in]: Self on the
@@ -565,7 +475,7 @@ public:
     // queued conflict (0x2b0350). Only the local player counts, whoever issued the command: an AI player's orders run
     // while the local player is in no queued conflict, and are dropped like the human's while it is.
     bool story_block() const {
-        return linked_battle_pending_ && conflicts_ && conflicts_->in_queued_conflict(local_player_);
+        return linked_battle_pending_ && hooks_.conflicts && hooks_.conflicts->in_queued_conflict(reveal_.local_player);
     }
     // REMAINING_GAPS 6.4 (GMM +0xf0): set when story LINK_TACTICAL or a corruption mission queues its battle (0x28bd70;
     // refused - returns false - while one is already queued), cleared when that battle starts (0x28c640). Its effect on
@@ -620,7 +530,7 @@ public:
     // completion (0x402840 -> 0x499000) [H]; 0 for an object that was never produced (starting forces, spawns).
     float paid_cost(ObjectHandle object) const;
     void set_paid_cost(ObjectHandle object, float credits);  // 0 drops the record
-    const std::vector<std::pair<int32_t, float>>& paid_costs() const { return paid_costs_; }  // (ObjectId, credits) ascending
+    const std::vector<std::pair<int32_t, float>>& paid_costs() const { return records_.paid_costs; }  // (ObjectId, credits) ascending
     // GalacticSell (command 46, GalacticSellEventClass::Execute 0x5327a0) [H]: the object found by id (no owner check)
     // is removed with what it carries, and `player` (the issuer) gets back round(paid / 2) when paid > 1, nothing when
     // 0 < paid <= 1, else Build_Cost_Credits / 2 (integer halving). InvalidUnit when no live object has the id.
@@ -660,7 +570,7 @@ public:
     // ---- GRC: planet reveal (src/reveal.cpp) -------------------------------------------------------------------
     // The local player = the first human player in player order, pinned at start (kNoPlayer: nothing is revealed by
     // the pre-step). Multiplayer is not modelled (Is_Planet_Revealed would answer true).
-    int32_t local_player() const { return local_player_; }
+    int32_t local_player() const { return reveal_.local_player; }
     // Is_Planet_Revealed 0x3fa420 (takes no player: the local player's byte): no planet / hidden -> false;
     // auto-reveal -> true; else the byte.
     bool is_planet_revealed(PlanetIndex planet) const;
@@ -672,8 +582,8 @@ public:
     // only: reads sim state, writes nothing, outside the CRC. True for the local player's own fleets and with no local
     // player; false for a dead fleet.
     bool fleet_visible_to_local(uint32_t fleet) const;
-    bool planet_auto_reveal() const { return auto_reveal_; }
-    void set_planet_auto_reveal(bool on) { auto_reveal_ = on; }  // story ENABLE_GALACTIC_REVEAL (0x44)
+    bool planet_auto_reveal() const { return reveal_.auto_reveal; }
+    void set_planet_auto_reveal(bool on) { reveal_.auto_reveal = on; }  // story ENABLE_GALACTIC_REVEAL (0x44)
     // Story rewards (GRC 1.5): REVEAL_PLANET (0x33) on every planet of a type (`on` = atoi(Param2) != 0) and
     // REVEAL_ALL_PLANETS (0x39).
     void reveal_planets_of_type(uint32_t planet_type, bool on);
@@ -834,14 +744,10 @@ public:
     // battle on that planet reuses the remembered marker before the normal placement (pass 1). The original keeps both on the
     // object; the port keeps one record per galactic object id (id-ascending). Saved (v9, live objects only), hashed in the
     // "MSL1" tail once a live entry exists.
-    struct StructureSlot {
-        int32_t object = objects::kNoObjectId;
-        int32_t slot = -1;
-        int32_t marker = -1;
-    };
+    using StructureSlot = galactic::StructureSlot;  // galactic_parts.hpp
     const StructureSlot* structure_slot(objects::ObjectId object) const;
     void set_structure_slot(objects::ObjectId object, int32_t slot, int32_t marker);
-    std::span<const StructureSlot> structure_slots() const { return structure_slots_; }
+    std::span<const StructureSlot> structure_slots() const { return records_.structure_slots; }
     // ui4 t13 (COMMANDS kind 53 SetMarkerID, execute 0x5b0660; GALACTIC_PLANET_MAP §4.4-§6.2): the marker alone (+0x3b0) of
     // any object, kept in the same records - a structure's for its next battle placement, a landed unit's for its planet-map
     // pad. The slot (+0x3ac) is kept; a record with neither (slot and marker -1, the object's default) is erased.
@@ -858,7 +764,7 @@ public:
     // fleet, the state the organiser drop itself leaves, so the lead rule reads the same unit; tier 2].
     bool pathfinder(ObjectHandle unit) const;
     RejectReason set_gui_index(int32_t player, ObjectHandle unit, uint32_t index);
-    std::span<const int32_t> pathfinders() const { return pathfinders_; }
+    std::span<const int32_t> pathfinders() const { return records_.pathfinders; }
     // Owner filter 0x4b7d90: erase every record of `planet` whose owner is not `keep`, walking last to first (the order of
     // the rest is unchanged). Called after every land result (ConflictManager: fought battle, land auto-resolve, invasion
     // without a battle); other owner changes keep the records.
@@ -879,7 +785,7 @@ public:
     std::string_view object_name(ObjectHandle object) const;
     RejectReason rename(int32_t player, ObjectHandle object, std::string_view name);
     // Every stored name {ObjectId, name}, id-ascending (names of dead objects are dropped on the next rename / save).
-    std::span<const std::pair<int32_t, std::string>> object_names() const { return names_; }
+    std::span<const std::pair<int32_t, std::string>> object_names() const { return records_.names; }
     float credits(int32_t player) const { return players_[static_cast<size_t>(player)].account.credits; }
     int32_t neutral_player() const { return neutral_player_; }
     int32_t player_of_faction(std::string_view faction) const;
@@ -967,7 +873,7 @@ public:
     ObjectHandle spawn_unit(int32_t player, PlanetIndex planet, uint32_t type);
     // Not saved (the story session installs it); a hook may re-enter the sim (its rewards spawn more).
     using SpawnHook = std::function<void(int32_t player, PlanetIndex planet, uint32_t type)>;
-    void set_spawn_hook(SpawnHook hook) { spawn_hook_ = std::move(hook); }
+    void set_spawn_hook(SpawnHook hook) { hooks_.spawn = std::move(hook); }
     // Step 2 (MagicPlanStealing or a named hero): the first live object of exactly `type` owned by `player`, walking
     // the owner's object list newest first (A2GAL_READINGS 3 [H]: ObjectStore::owned_by in reverse, so a captured
     // object counts as the owner's newest), that is not at `destination` (units in a fleet in transit never are;
@@ -993,7 +899,7 @@ public:
     // AI production market hook (AI_GALACTIC_3 §5): called for each planet inside the production service, in planet
     // service order (newest registered first), right before that planet's queues advance. The hook may enqueue or
     // cancel at that planet (the AIPlanetBuildQueue market). Not hashed. One slot (null = none; the galactic AI uses it).
-    void set_production_service_hook(std::function<void(PlanetIndex)> hook) { production_hook_ = std::move(hook); }
+    void set_production_service_hook(std::function<void(PlanetIndex)> hook) { hooks_.production = std::move(hook); }
     // A2k t04 (A2J_RE_BUILD_MARKET §4) [H]: the initial last-run frame of AIPlanetBuildQueue `queue` (0 ground, 1 space)
     // at `planet`. The ctor 0x53b5c0 draws it as synced Get_Int(1, (int)(FPS + 0.5)) = [1, 30] (0x1ffb40); the
     // ProductionDataPack ctor 0x559680 makes queue 0 then queue 1 when the planet's PRODUCTION behaviour attaches at
@@ -1008,7 +914,7 @@ public:
     // the credits floor at 0 and the build advances) or a negative value (the build pauses). Without a hook every
     // player pays as a human: credits >= a, then a. Not hashed.
     using InstallmentHook = std::function<float(PlanetIndex planet, uint32_t queue, const BuildEntry& head, float a)>;
-    void set_installment_hook(InstallmentHook hook) { installment_hook_ = std::move(hook); }
+    void set_installment_hook(InstallmentHook hook) { hooks_.installment = std::move(hook); }
 
     // ---- story / script event stream (S4, galactic_events.hpp) --------------------------------------------
     // Off by default. Events are appended in emission order; the stream is not part of hash_state.
@@ -1021,21 +927,21 @@ public:
         std::function<void(ObjectHandle object)> destroyed;
         std::function<void(uint32_t hero_type, ObjectHandle neutralizer)> neutralized;
     };
-    void set_scoring_hooks(ScoringHooks hooks) { scoring_hooks_ = std::move(hooks); }
+    void set_scoring_hooks(ScoringHooks hooks) { hooks_.scoring = std::move(hooks); }
     // #65 t05 (legacy docs/re/STY1_OBJECT_SETTERS_RE_ANSWERS.md §3 [H]): whether `shooter` checks contested space before a
     // Planet_Destruction shot, the object bit +0x3a2 & 0x40 the Lua Set_Check_Contested_Space writes (set on every new
     // object). The bit lives with the script state, so the story session answers through the hook; no hook = set. Not
     // saved or hashed here (the script state saves it).
     using ContestedCheckHook = std::function<bool(ObjectHandle shooter)>;
-    void set_contested_check_hook(ContestedCheckHook hook) { contested_check_hook_ = std::move(hook); }
-    bool checks_contested_space(ObjectHandle shooter) const { return !contested_check_hook_ || contested_check_hook_(shooter); }
+    void set_contested_check_hook(ContestedCheckHook hook) { hooks_.contested_check = std::move(hook); }
+    bool checks_contested_space(ObjectHandle shooter) const { return !hooks_.contested_check || hooks_.contested_check(shooter); }
     const std::vector<GalacticEvent>& events() const { return events_; }
     // Moves the pending events to the end of `out` (stream order) and clears the stream.
     void drain_events(std::vector<GalacticEvent>& out);
 
     // ---- S10 battle transitions (conflicts.hpp) ----------------------------------------------------------
-    void set_conflict_hooks(ConflictHooks* hooks) { conflicts_ = hooks; }
-    ConflictHooks* conflict_hooks() const { return conflicts_; }
+    void set_conflict_hooks(ConflictHooks* hooks) { hooks_.conflicts = hooks; }
+    ConflictHooks* conflict_hooks() const { return hooks_.conflicts; }
     // Hostility = relation(a, b) == Enemy (every galactic consumer: interception, blockade, conflicts, victory, AI).
     bool is_hostile(int32_t a, int32_t b) const { return hostile(a, b); }
     // ---- diplomacy (Lua Make_Ally / Make_Enemy / Is_Ally / Is_Enemy) ----
@@ -1351,7 +1257,7 @@ public:
     // checks_contested_space(shooter) itself and passes false (#65 t05).
     bool super_weapon_destroy_planet(PlanetIndex planet, int32_t attacker, bool check_contested_space = true);
     bool contested_space(PlanetIndex planet, int32_t attacker) const;
-    std::span<const VictoryClaim> victory_claims() const { return claims_; }
+    std::span<const VictoryClaim> victory_claims() const { return victory_.claims; }
     void claim_victory(int32_t player, uint8_t type, int32_t countdown);
     // the galactic plot sets' ENABLE_VICTORY / VICTORY rewards on the galactic monitor (BT §3.1a item 3, the
     // same monitor code as the battle's: hold +0x5c). ENABLE_VICTORY atoi(P1) == 0 -> raise (max(0, h + 1));
@@ -1361,16 +1267,16 @@ public:
     // the side's conditions (the reward adds its own record). Tests made while held are deferred
     // (victory_test) and replayed when the hold reaches 0. Saved; hashed in the "OIG1" tail once non-zero.
     static constexpr uint8_t kVictoryStoryClaim = 0x10;
-    void victory_hold_raise() { victory_hold_ = victory_hold_ < 0 ? 1 : victory_hold_ + 1; }
+    void victory_hold_raise() { victory_.hold = victory_.hold < 0 ? 1 : victory_.hold + 1; }
     // Release one level; when the hold reaches 0 the deferred tests are replayed in order (0x3440a0 replay 1) and the
     // first declaration stops the replay. [port] the queue is emptied by the replay.
     void victory_hold_release();
     bool story_victory(int32_t player, bool short_silent);  // false: invalid player (nothing changes)
-    int32_t victory_hold() const { return victory_hold_; }
+    int32_t victory_hold() const { return victory_.hold; }
     // STY1 lane B: the story's campaign rules (StoryGates). Owned and saved by the story session, which hands every change
     // to the sim; not part of the sim's own save or hash. Default-constructed = nothing refused.
-    void set_story_gates(const StoryGates& gates) { story_gates_ = gates; }
-    const StoryGates& story_gates() const { return story_gates_; }
+    void set_story_gates(const StoryGates& gates) { story_.gates = gates; }
+    const StoryGates& story_gates() const { return story_.gates; }
     // mcx4 t07 (legacy docs/re/MCX4_RE_ANSWERS_GALACTIC.md Q7.4 / Q7.6): the campaign's auto-resolve rules, read by the conflict
     // manager. campaign_autoresolve_disabled() = the campaign's Is_Autoresolve_Allowed false, the start value of the story
     // manager's global lock +0x41 (a running story session takes it over: sim::StorySession). autoresolve_excluded():
@@ -1378,8 +1284,8 @@ public:
     // the Autoresolve_Exclusion_Locations list. autoresolve_exclusion_won(): 0x448cb0, the local player won a fought
     // battle there (land 0x32f4d0 / space 0x32f570): the first matching pair leaves the list. Saved (v10); not hashed (like
     // the story lock).
-    bool campaign_autoresolve_disabled() const { return autoresolve_disabled_; }
-    bool story_campaign() const { return story_campaign_; }
+    bool campaign_autoresolve_disabled() const { return story_.autoresolve_disabled; }
+    bool story_campaign() const { return story_.story_campaign; }
     bool autoresolve_excluded(PlanetIndex planet, bool land) const;
     // mcx4 t05 (legacy docs/re/MCX4_RE_ANSWERS_GALACTIC.md Q5.1, 0x4313e0 for MoveThroughObjects 0x3c4460): the route toll of
     // moving `fleet` along `path` (source first) for a mover whose faction has Benefits_From_Corruption; 0 otherwise.
@@ -1402,7 +1308,7 @@ public:
     // orbit that is not hidden (0x3a9760), else of the first hidden one, else kNoPlayer.
     int32_t orbit_controller(PlanetIndex planet) const;
     void autoresolve_exclusion_won(PlanetIndex planet, bool land);
-    const std::vector<std::pair<uint32_t, bool>>& autoresolve_exclusions() const { return autoresolve_exclusions_; }
+    const std::vector<std::pair<uint32_t, bool>>& autoresolve_exclusions() const { return story_.autoresolve_exclusions; }
     // the planet's max starbase level 0x372780 (planet block +0x238): STATISTIC_CHANGE MAX_STARBASE_LEVEL's value when
     // written, else the map's Max_Space_Base (absent -> 5 [port], as the AI readers had it).
     int32_t max_starbase_level(PlanetIndex planet) const;
@@ -1422,11 +1328,11 @@ public:
     // the current player list (start() calls it with setup.victory; tests and hosts may call it after start()). Not
     // saved: start() rebuilds it from the same setup before a load.
     void set_victory_rules(VictoryRules rules);
-    const VictoryRules& victory_rules() const { return victory_rules_; }
-    std::span<const VictoryRecord> victory_records() const { return victory_records_; }
+    const VictoryRules& victory_rules() const { return victory_.rules; }
+    std::span<const VictoryRecord> victory_records() const { return victory_.records; }
     // 0 = no records (neutral), 1 = Human_ list, 2 = AI_ list.
     uint8_t victory_side(int32_t player) const {
-        return valid_player(player) && static_cast<size_t>(player) < victory_side_.size() ? victory_side_[static_cast<size_t>(player)] : uint8_t{0};
+        return valid_player(player) && static_cast<size_t>(player) < victory_.side.size() ? victory_.side[static_cast<size_t>(player)] : uint8_t{0};
     }
     // [port] (headless AI-vs-AI): a player counts as AI for the type 1 "both AI" skip only when it is AI-controlled, not
     // human and not on the Human_ side, so the Starting_Active_Player slot an AI plays stays "the human".
@@ -1438,7 +1344,7 @@ public:
     // The declared claim: the first claim whose {type, player} is registered (a record, or a story claim), else null.
     const VictoryClaim* victory_declared() const;
     // Deferred {player, type} tests (monitor +0x60), queue order. Saved (v6), hashed in the "OIG1" tail once non-empty.
-    std::span<const std::pair<int32_t, uint8_t>> victory_deferred() const { return victory_deferred_; }
+    std::span<const std::pair<int32_t, uint8_t>> victory_deferred() const { return victory_.deferred; }
 
     // ---- CRC ----------------------------------------------------------------------------------------------
     // Ordered digest of every S3 data pack (players, planets incl. queues and income lists, fleets, cycle).
@@ -1636,34 +1542,10 @@ private:
     bool emit_events_ = false;
     // mcx4 Q4: true only inside destroy_object_auto_resolve (not state, not hashed or saved): tags ObjectDestroyed.
     bool destroy_auto_resolve_ = false;
-    std::vector<std::pair<int32_t, std::vector<uint32_t>>> company_survivors_;  // (ObjectId, members), ascending id
-    std::vector<std::pair<int32_t, float>> paid_costs_;  // #191: (ObjectId, credits paid), ascending id; non-zero only
-    ScoringHooks scoring_hooks_;  // storyb t14
-    ContestedCheckHook contested_check_hook_;  // #65 t05
     ObjectHandle last_spawn_;  // newest object made by spawn() (event payloads only, never hashed)
     std::vector<GalacticEvent> events_;  // S4 stream (not hashed)
-    ConflictHooks* conflicts_ = nullptr;  // S10 (not owned)
-    // A2 galactic (not hashed: listeners and the last cycle's gains, both re-derived by hosts / the next cycle)
-    std::vector<std::pair<uint32_t, IncomeHook>> income_hooks_;
-    std::vector<std::pair<uint32_t, CreditNotifyHook>> credit_hooks_;
-    uint32_t next_hook_id_ = 1;
-    std::vector<float> last_income_;  // per player
-    std::function<void(PlanetIndex)> production_hook_;
-    SpawnHook spawn_hook_;  // a2k t12
-    InstallmentHook installment_hook_;
-    // OI galactic (hashed in the "OIG1" tail once non-default)
-    std::vector<int32_t> stealthed_;      // ObjectIds with the galactic stealth byte set, ascending
-    std::vector<int32_t> ground_shy_;     // ObjectIds with Prefer_Ground_Over_Space false, ascending
-    std::vector<VictoryClaim> claims_;    // declaration order
-    int32_t victory_hold_ = 0;            // galactic monitor hold (+0x5c)
-    StoryGates story_gates_;              // STY1 lane B: set by the story session, never saved here
-    bool autoresolve_disabled_ = false;   // !Is_Autoresolve_Allowed (story manager +0x41 at L14)
-    bool story_campaign_ = false;         // Is_Story_Campaign (0x140b303c2)
-    std::vector<std::pair<uint32_t, bool>> autoresolve_exclusions_;  // story manager +0x268, (planet type, land)
-    std::vector<std::pair<int32_t, uint8_t>> victory_deferred_;  // {player, type}, monitor +0x60
-    std::vector<std::pair<int32_t, std::string>> names_;  // [port] fleet / ship names {ObjectId, name}, id-ascending (v7)
-    std::vector<StructureSlot> structure_slots_;  // structure marker memory, object-id-ascending (v9)
-    std::vector<int32_t> pathfinders_;  // #515 fleet-lead units (UI record +0x32), ObjectId-ascending (v17)
+    // A2 galactic: the last cycle's raw income per player (re-derived by the next cycle; saved, not hashed)
+    std::vector<float> last_income_;
     void set_pathfinder(objects::ObjectId object, bool on);
     void keep_one_lead(uint32_t fleet, const std::vector<ObjectHandle>& moved);  // before `moved` join `fleet`
     // #515: `moved` left their fleet for no fleet (landed) or a fleet of their own (detach, a new moving fleet): their lead
@@ -1680,14 +1562,7 @@ private:
     std::vector<NeutralizedEntry> neutralized_;
     std::vector<NeutralizeCandidate> neutralize_offer_;  // UI only (not saved, not hashed)
     void prune_names();                                     // drops names of objects that are no longer alive
-    // from set_victory_rules (definition-derived, not saved, not hashed)
-    VictoryRules victory_rules_;
-    std::vector<VictoryRecord> victory_records_;  // player order, then the side's list order, implicit last
-    std::vector<uint8_t> victory_side_;           // per player: 0 none, 1 human, 2 AI
-    // GRC reveal / corruption transitions (src/reveal.cpp; hashed in the "RVC1" tail once non-default)
-    int32_t local_player_ = kNoPlayer;
-    bool auto_reveal_ = true;   // galactic mode +0x340
-    bool reveal_sfx_ = false;   // presentation latch (not hashed)
+    // GRC reveal / corruption transitions (src/reveal.cpp)
     void reveal_prestep();      // 0x4b2600
     void sync_starbases();      // a starbase object removed outside the sim -> level 0 (starbase_type())
     bool reveal_one(PlanetIndex planet);  // pre-step step 4: true when the byte was clear
@@ -1707,6 +1582,26 @@ private:
     void expire_visibility(PlanetIndex planet);  // planet service 0x3fe1b0 -> 0x285e40
     bool visibility_state_default() const;
     void hash_visibility(StateHasher& h) const;
+
+    // ---- #829 domain parts (galactic_parts.hpp; the ledger lists each part, the part comments give its fields' kinds) ----
+    // The host's listeners and callbacks. Not saved, not hashed: the hosts register them again.
+    struct Hooks {
+        ConflictHooks* conflicts = nullptr;  // S10 (not owned)
+        // A2 galactic listeners (registration order) and their ids
+        std::vector<std::pair<uint32_t, IncomeHook>> income;
+        std::vector<std::pair<uint32_t, CreditNotifyHook>> credit;
+        uint32_t next_id = 1;
+        std::function<void(PlanetIndex)> production;
+        SpawnHook spawn;  // a2k t12
+        InstallmentHook installment;
+        ScoringHooks scoring;              // storyb t14
+        ContestedCheckHook contested_check;  // #65 t05
+    };
+    Hooks hooks_;
+    GalacticObjectRecords records_;
+    GalacticVictory victory_;
+    GalacticReveal reveal_;
+    GalacticStoryRules story_;
 };
 
 template <class F>

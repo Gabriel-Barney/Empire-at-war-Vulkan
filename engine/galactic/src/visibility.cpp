@@ -97,7 +97,7 @@ uint32_t faction_default_visibility(std::string_view faction_name) {
 uint32_t GalacticSim::visibility_baseline(PlanetIndex planet, int32_t player) const {
     // 0x3fa490: the local player only. Planet_Owner when the planet's owner is the local player, else the local
     // faction's default by name.
-    if (player != local_player_ || !valid_player(player)) return 0;
+    if (player != reveal_.local_player || !valid_player(player)) return 0;
     if (planets_[planet].owner == player) return kVisPlanetOwner;
     return faction_default_visibility(faction_of(player).name);
 }

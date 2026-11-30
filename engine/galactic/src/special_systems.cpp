@@ -356,7 +356,7 @@ bool GalacticSim::schedule_hero_respawn(ObjectHandle hero, PlanetIndex planet, f
 ActivatedAbilitySlot GalacticSim::activated_ability_slot(ObjectHandle unit, PlanetIndex planet) const {
     ActivatedAbilitySlot out;
     if (!store_->alive(unit) || !valid_planet(planet)) return out;
-    if (planet < story_gates_.planet.size() && (story_gates_.planet[planet] & StoryGates::kNoAbilities) != 0) return out;
+    if (planet < story_.gates.planet.size() && (story_.gates.planet[planet] & StoryGates::kNoAbilities) != 0) return out;
     // 0x2e6fe0 recurses into a fleet of exactly one unit; a larger fleet never matches.
     if (const uint32_t f = fleet_of(unit); f != kNoFleet) {
         if (fleets_[f].contents.size() != 1) return out;
@@ -623,7 +623,7 @@ void GalacticSim::set_sabotage_tutorial(int32_t player, bool on) {
 std::vector<uint8_t> GalacticSim::sabotage_options_of(const SpecialAbilityDef& a, PlanetIndex planet, int32_t player) const {
     std::vector<uint8_t> out;
     if (!valid_planet(planet)) return out;
-    if (story_gates_.has(planet, StoryGates::kNoSabotage)) return out;  // RESTRICT_SABOTAGE (STY1)
+    if (story_.gates.has(planet, StoryGates::kNoSabotage)) return out;  // RESTRICT_SABOTAGE (STY1)
     const PlanetState& p = planets_[planet];
     bool has_structure = false;
     for (ObjectHandle s : p.structures) has_structure = has_structure || store_->alive(s);
@@ -706,7 +706,7 @@ bool GalacticSim::apply_sabotage(const SpecialAbilityDef& a, ObjectHandle sabote
     if (!ps.human && !ps.ai) return false;  // 1. (a human is the local player in the port's SP model)
     // mcx6 ENABLE_SABOTAGE off (STORY_REWARDS_GALACTIC §1.21, 0x2e6770): the human's sabotage slot is never offered, so
     // a human sabotage does not start [port: the slot test sits in the GUI; the sim refuses the use]. The AI ignores it.
-    if (ps.human && !story_gates_.sabotage_enabled) return false;
+    if (ps.human && !story_.gates.sabotage_enabled) return false;
     const std::vector<uint8_t> opts = sabotage_options_of(a, planet, player);
     if (opts.empty()) {  // 2.
         emit_special(GalacticEventKind::SpecialError, player, planet, saboteur, kNoIndex, 0, -1);
@@ -797,9 +797,9 @@ RejectReason GalacticSim::sabotage_execute_structure(int32_t player, PlanetIndex
     // 0x5b21a0(structure, cost, R, saboteur, planet, story = 0) [H].
     if (!valid_player(player)) return RejectReason::InvalidPlayer;
     if (!valid_planet(planet)) return RejectReason::InvalidTarget;
-    if (story_gates_.has(planet, StoryGates::kNoSabotage)) return RejectReason::NotAllowed;  // RESTRICT_SABOTAGE (STY1)
+    if (story_.gates.has(planet, StoryGates::kNoSabotage)) return RejectReason::NotAllowed;  // RESTRICT_SABOTAGE (STY1)
     // mcx6 ENABLE_SABOTAGE off: the dialog confirm 0x3cf2e0 queues no command for the human (§1.21).
-    if (players_[static_cast<size_t>(player)].human && !story_gates_.sabotage_enabled) return RejectReason::NotAllowed;
+    if (players_[static_cast<size_t>(player)].human && !story_.gates.sabotage_enabled) return RejectReason::NotAllowed;
     if (!store_->alive(saboteur) || store_->owner(saboteur) != player) return RejectReason::InvalidUnit;
     const float c = commands::requantize(kQuantAmount, cost);
     const float r = commands::requantize(kQuantDuration, respawn_seconds);
@@ -1283,7 +1283,7 @@ float GalacticSim::economy_income_for_tag(int32_t player, uint32_t tag) const {
 
 std::span<const CorruptionChoiceDef> GalacticSim::corruption_choices(PlanetIndex planet) const {
     if (!valid_planet(planet)) return {};
-    if (story_gates_.has(planet, StoryGates::kNoCorruption)) return {};  // RESTRICT_CORRUPTION (STY1)
+    if (story_.gates.has(planet, StoryGates::kNoCorruption)) return {};  // RESTRICT_CORRUPTION (STY1)
     return special().type(planets_[planet].type).corruption;
 }
 
