@@ -558,7 +558,10 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
                 if (combat_->has_unit(e.unit)) {
                     combat_->kill_unit(e.unit, tc::kNoObject, tc::kKindNormal, frame_);
                     if (bt_rng_) consume_kill_events(mode, *bt_rng_);
-                    if (!u->alive) break;
+                    // consume_kill_events can spawn units (a survivor event), which may reallocate units_: look the
+                    // occupant up again rather than keep a pointer into the old storage.
+                    u = unit_by_id(e.unit);
+                    if (!u || !u->alive) break;
                 }
                 // no combat entry, no battle RNG, or a kill the combat refused (cannot die): the occupant is removed directly
                 // #327 t06 [port]: no death clone on this path; the dying type stands for its own clone.

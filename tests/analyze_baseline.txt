@@ -100,6 +100,7 @@ C6262	engine/apps/sim/tests/test_battle_trl2.cpp	`anonymous-namespace'::space_ba
 C6262	engine/apps/sim/tests/test_battle_tru1.cpp	`anonymous-namespace'::run_land
 C6262	engine/apps/sim/tests/test_battle_tru1.cpp	`anonymous-namespace'::run_space
 C6262	engine/apps/sim/tests/test_battles.cpp	`anonymous-namespace'::campaign_battle_posts
+C6262	engine/apps/sim/tests/test_battles.cpp	`anonymous-namespace'::flagship_run
 C6262	engine/apps/sim/tests/test_battles.cpp	`anonymous-namespace'::run_anim_campaign
 C6262	engine/apps/sim/tests/test_battles.cpp	`anonymous-namespace'::run_bm_campaign
 C6262	engine/apps/sim/tests/test_battles.cpp	`anonymous-namespace'::run_capture_streams
@@ -292,18 +293,17 @@ C6262	engine/terrain/tests/test_terrain.cpp	`anonymous-namespace'::test_round_tr
 C6262	engine/terrain/tests/test_terrain.cpp	`anonymous-namespace'::test_surface_types
 C6262	engine/terrain/tests/test_terrain.cpp	`anonymous-namespace'::test_track_budget
 C6262	engine/terrain/tests/test_terrain.cpp	`anonymous-namespace'::test_track_malformed
-C6262	engine/ui/src/gui_menus.cpp	alamo::ui::FrontEnd::on_click
 C6262	engine/ui/tests/test_gui.cpp	`anonymous-namespace'::test_galactic_hud
 C6262	engine/ui/tests/test_gui.cpp	`anonymous-namespace'::test_main_campaign
 C6262	engine/ui/tests/test_gui_draw.cpp	`anonymous-namespace'::test_real
 C6262	engine/ui/tests/test_gui_screens.cpp	test_gui_screens_t::test_real_data
 C6262	engine/ui/tests/test_gui_screens.cpp	test_targeting
 C6262	engine/ui/tests/test_gui_screens_b.cpp	test_gui_screens_t::test_panels
+C6262	engine/ui/tests/test_gui_screens_c.cpp	test_gui_screens_t::test_anim_hack_drag
 C6262	engine/ui/tests/test_gui_screens_c.cpp	test_gui_screens_t::test_controls
 C6262	engine/ui/tests/test_gui_skirmish_maps.cpp	test_gui_screens_t::test_skirmish_colours
 C6262	engine/ui/tests/test_gui_skirmish_maps.cpp	test_gui_screens_t::test_skirmish_maps
 C6262	engine/ui/tests/test_hud.cpp	`anonymous-namespace'::test_world
-C6262	engine/ui/tests/test_hud_draw.cpp	`anonymous-namespace'::test_gpu
 C6262	engine/ui/tests/test_hud_stage2.cpp	`anonymous-namespace'::test_markers
 C6262	engine/ui/tests/test_ui.cpp	`anonymous-namespace'::test_camera
 C6282	engine/apps/game/app/app_script_saveload.cpp	alamo_game_app::script::`anonymous-namespace'::load_selected::<lambda>::()
