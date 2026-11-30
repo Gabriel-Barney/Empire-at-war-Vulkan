@@ -45,6 +45,7 @@
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/ai/galactic_ai.hpp"
 #include "alamo/sim/galactic_ai_wiring.hpp"
+#include "alamo/sim/session_assembly.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/core/compat_issue.hpp"
 #include "alamo/data/game_database.hpp"
@@ -128,7 +129,7 @@ struct Session {
         if (world) n += world->background_jobs_in_flight();
 #endif
 #if defined(ALAMO_SIM_HAVE_BATTLES) && defined(ALAMO_SIM_HAVE_AI_TACTICAL)
-        const sim::CampaignBattles* b = battles ? battles.get() : skirmish.battles.get();
+        const sim::CampaignBattles* b = battles.get();
         if (const sim::BattleAi* a = b ? b->tactical_ai() : nullptr)
             n += a->world().background_jobs_in_flight();  // after sync_ai_lane: no lane job runs
 #endif
@@ -137,14 +138,14 @@ struct Session {
     // #636: a scheduled save's in-flight check joins the AI lane's job first (else one is in flight at almost every tick).
     void sync_ai_lane() {
 #if defined(ALAMO_SIM_HAVE_BATTLES) && defined(ALAMO_SIM_HAVE_AI_TACTICAL)
-        sim::CampaignBattles* b = battles ? battles.get() : skirmish.battles.get();
+        sim::CampaignBattles* b = battles.get();
         if (sim::BattleAi* a = b ? b->tactical_ai() : nullptr) a->lane_sync();
 #endif
     }
     // A conflict queued / being decided on the galaxy, no battle running (--save-when pending).
     bool conflict_pending() const {
 #ifdef ALAMO_SIM_HAVE_BATTLES
-        const sim::CampaignBattles* b = battles ? battles.get() : skirmish.battles.get();
+        const sim::CampaignBattles* b = battles.get();
         if (!b || tactical_top()) return false;
         const galactic::ConflictManager& cm = b->conflicts();
         return cm.state() != galactic::ConflictState::Idle || !cm.space_queue().empty() || !cm.land_queue().empty();
@@ -540,14 +541,12 @@ public:
         }
         files_ = std::move(opened.env);
         std::vector<std::string> diag;
-        if (!db_.load(*files_, {}, &diag) || !raw_.load(*files_, &diag) || !types_.build(raw_, files_.get(), &diag) ||
-            !galactic::load_galactic_rules(*files_, db_, types_, rules_, &diag)) {
+        std::vector<std::string> cdiag;  // the conflict rules' and the catalog's (not reported)
+        if (!sim::load_session_data(*files_, {&db_, &raw_, &types_, &rules_, &crules_, &catalog_}, sim::session_data_stage(&diag, &cdiag))
+                 .ok()) {
             err = "galactic: game data incomplete (" + std::to_string(diag.size()) + " diagnostics)";
             return -1;
         }
-        std::vector<std::string> cdiag;
-        galactic::load_conflict_rules(*files_, db_, types_, rules_, crules_, &cdiag);
-        catalog_ = std::make_unique<sim::BattleCatalog>(types_, files_.get(), &db_.constants(), &cdiag);
         const auto lister = [this](std::string_view g) { return files_->vfs().list(g); };
         if (!ai::load_ai_definitions(*files_, ai::list_ai_data(lister), defs_)) {
             err = "galactic: no AI definitions found";
@@ -623,56 +622,27 @@ public:
         cfg.seed = seed;
         cfg.story_crc = ho_.story;
         cfg.players = sim::session_players(setup_.players.size());
-        s->host = std::make_unique<sim::SimHost>(types_, *s->js, cfg);
-        sim::SimHost& host = *s->host;
-        s->gs = host.start_galactic(rules_, setup_);
-        if (!s->gs) {
-            err = "galactic: start_galactic failed";
-            return nullptr;
-        }
-#ifdef ALAMO_SIM_HAVE_STORY
-        if (ho_.story) {  // N1 stage 2: the campaign's story plot sets (as map_run.cpp story_run)
-            sim::StoryStart st;
-            st.files = files_.get();
-            st.plot_sets = sim::campaign_plot_sets(*db_.find_campaign(campaign_), *s->gs);
-            std::vector<std::string> sd;
-            if (!host.start_story(st, &sd) || !host.story()) {
-                err = "galactic: start_story failed: " + join(sd, "; ");
-                return nullptr;
-            }
-        }
+        // The session (sim::assemble_session): host, galaxy, story, animation, battles glue, galactic AI.
+        sim::SessionOptions so;
+        so.config = cfg;
+        so.story = ho_.story;  // N1 stage 2: the campaign's story plot sets (as map_run.cpp story_run), before the battles
+        so.story_before_battles = true;
+        so.story_required = true;
+#ifdef ALAMO_SIM_HAVE_ANIM
+        so.animation = ho_.anim;
+        so.animation_crc = true;
 #endif
-        sim::CampaignBattleOptions bo;
+        sim::CampaignBattleOptions& bo = so.battle;
         bo.conflict.human_choice = ho_.battles == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
         bo.conflict.fight_ai_battles = ho_.battles == "fight-all";
         bo.tactical = ho_.battles != "auto";
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-        bo.tactical_ai = tai_;
+        so.tactical_ai = tai_;
 #endif
-        sim::load_tactical_systems(*files_, rules_, &db_.constants(), bo);
-        // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
-        bo.map_candidate_source = sim::map_candidate_source(*files_, [v = &files_->vfs()](std::string_view g, bool mod) {
-            return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
-        });
-#ifdef ALAMO_SIM_HAVE_ANIM
-        if (ho_.anim) {
-            s->anim = std::make_unique<sim::SimAnimation>(types_, *files_);
-            s->anim->attach(host, true);
-            bo.animation = s->anim.get();
-        }
-#endif
-        s->world.wire_battle_options(bo, s->gs->players().size(), false);  // the galactic AI's battle hooks
-        s->battles = std::make_unique<sim::CampaignBattles>(host, crules_, *catalog_, sim::CampaignBattles::file_map_loader(*files_), bo);
-        std::vector<std::string> ad;
-        if (!s->battles->attach(&ad)) {
-            err = "galactic: CampaignBattles::attach failed: " + join(ad, "; ");
-            return nullptr;
-        }
-        s->world.wire_conflicts(*s->battles);  // the auto-resolve survival roll
-        sim::GalacticAiStart ga;
-        ga.host = &host;
-        ga.gs = s->gs;
-        ga.battles = s->battles.get();
+        so.map_loader = sim::CampaignBattles::file_map_loader(*files_);
+        so.galactic_resolver = false;
+        so.galactic_ai = true;
+        sim::GalacticAiStart& ga = so.galactic_ai_start;
         ga.types = &types_;
         ga.files = files_.get();
         ga.defs = &defs_;
@@ -683,11 +653,55 @@ public:
         for (const ai::GalacticAiPlayerConfig& pc : gcfg_.players) ga.controlled_players.push_back(pc.player);
         ga.skip_players_without_ai = false;  // every controlled player is an AI player (no SWITCH_CONTROL here)
         ga.save_participant = true;  // N1: the galactic AI's chunk (GalacticAiWorld::write / read)
-        std::vector<std::string> wd;
-        if (!s->world.start(ga, &wd)) {
-            err = "galactic: AI start failed: " + join(wd, "; ");
-            return nullptr;
+        sim::SessionHooks hooks;
+        hooks.story = [this](galactic::GalacticSim& g, sim::StoryStart& st) {
+            st.plot_sets = sim::campaign_plot_sets(*db_.find_campaign(campaign_), g);
+            return true;
+        };
+        hooks.battle_options = [this](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
+            sim::load_tactical_systems(*files_, rules_, &db_.constants(), b);
+            // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
+            b.map_candidate_source = sim::map_candidate_source(*files_, [v = &files_->vfs()](std::string_view g, bool mod) {
+                return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
+            });
+            return true;
+        };
+        sim::SessionParts parts;
+        parts.host = &s->host;
+        parts.battles = &s->battles;
+#ifdef ALAMO_SIM_HAVE_ANIM
+        parts.animation = &s->anim;
+#endif
+        parts.galactic_ai = &s->world;
+        sim::SessionInputs in;
+        in.types = &types_;
+        in.js = s->js.get();
+        in.rules = &rules_;
+        in.setup = &setup_;
+        in.crules = &crules_;
+        in.catalog = catalog_.get();
+        in.files = files_.get();
+        std::vector<std::string> sdiag;
+        const sim::SessionResult sr = sim::assemble_session(parts, in, so, hooks, &sdiag);
+        const std::vector<std::string> failed(sdiag.begin() + static_cast<std::ptrdiff_t>(std::min(sr.failed_diag_first, sdiag.size())), sdiag.end());
+        switch (sr.failed) {
+            case sim::SessionResult::Failed::None:
+                break;
+            case sim::SessionResult::Failed::Galactic:
+                err = "galactic: start_galactic failed";
+                return nullptr;
+            case sim::SessionResult::Failed::Story:
+                err = "galactic: start_story failed: " + join(failed, "; ");
+                return nullptr;
+            case sim::SessionResult::Failed::Battles:
+                err = "galactic: CampaignBattles::attach failed: " + join(failed, "; ");
+                return nullptr;
+            default:
+                err = "galactic: AI start failed: " + join(failed, "; ");
+                return nullptr;
         }
+        s->gs = sr.gs;
+        sim::SimHost& host = *s->host;
         sim::SessionDescriptor d;
         d.kind = "galactic";
         d.campaign = campaign_;
@@ -749,8 +763,13 @@ public:
         sim::SimConfig cfg;
         cfg.seed = seed;
         cfg.players = 4;  // as skirmish_ai_run
-        s->host = std::make_unique<sim::SimHost>(skirmish_save_types(*data_), *s->js, cfg);
-        if (!skirmish_save_start(*data_, *s->host, ho_.anim, s->skirmish, err)) return nullptr;
+        sim::SessionParts parts;  // skirmish_save_start builds the session into the session's slots
+        parts.host = &s->host;
+        parts.battles = &s->battles;
+#ifdef ALAMO_SIM_HAVE_ANIM
+        parts.animation = &s->anim;
+#endif
+        if (!skirmish_save_start(*data_, parts, *s->js, cfg, ho_.anim, s->skirmish, err)) return nullptr;
         s->after_tick = s->skirmish.after_tick;
         if (sim::GalacticMode* g = s->host->galactic_mode()) s->gs = g->sim();
         sim::SessionDescriptor d;

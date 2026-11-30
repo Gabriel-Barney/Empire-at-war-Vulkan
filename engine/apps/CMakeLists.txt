@@ -266,11 +266,17 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
   set_tests_properties(alamo_sim_bench_tests PROPERTIES TIMEOUT 120)
 endif()
 
-# #818: the galactic AI's wiring into a session (sim/include/alamo/sim/galactic_ai_wiring.hpp), one copy for alamo_game's
-# GameSession and alamo_headless's galactic runs (ai_run, save_run). Its own library: alamo_sim does not link the galactic AI.
-if(_alamo_sim AND TARGET alamo_sim_campaign AND TARGET alamo_ai_galactic)
-  add_library(alamo_sim_galactic_ai STATIC sim/src/galactic_ai_wiring.cpp)
-  target_link_libraries(alamo_sim_galactic_ai PUBLIC alamo_sim alamo_ai_galactic)
+# #826: the session assembly (sim/include/alamo/sim/session_assembly.hpp): the data chain and the session (host, story,
+# animation, battles glue, galactic AI) for alamo_game's GameSession and alamo_headless's runners. With the galactic AI it
+# also holds #818's wiring (galactic_ai_wiring.hpp); its own library because alamo_sim does not link the galactic AI.
+if(_alamo_sim AND TARGET alamo_sim_campaign)
+  add_library(alamo_sim_session STATIC sim/src/session_assembly.cpp)
+  target_link_libraries(alamo_sim_session PUBLIC alamo_sim alamo_data)
+  if(TARGET alamo_ai_galactic)
+    target_sources(alamo_sim_session PRIVATE sim/src/galactic_ai_wiring.cpp)
+    target_link_libraries(alamo_sim_session PUBLIC alamo_ai_galactic)
+    target_compile_definitions(alamo_sim_session PUBLIC ALAMO_SIM_SESSION_HAVE_GALACTIC_AI=1)
+  endif()
 endif()
 
 # alamo_game_rules (game/rules), the skirmish rules alamo_headless's skirmish host and alamo_game share.
@@ -293,6 +299,9 @@ target_link_libraries(alamo_headless PRIVATE alamo_game_open)  # ref4 t05
 if(_alamo_sim)
   target_sources(alamo_headless PRIVATE headless/map_run.cpp headless/battle_run.cpp)
   target_link_libraries(alamo_headless PRIVATE alamo_sim)
+  if(TARGET alamo_sim_session)  # #826: the session assembly (ai_run, battle_run, save_run, skirmish_run)
+    target_link_libraries(alamo_headless PRIVATE alamo_sim_session)
+  endif()
   target_compile_definitions(alamo_headless PRIVATE ALAMO_HEADLESS_HAVE_SIM=1)
   # --- A2: --economy --galactic-ai (AI-vs-AI galactic campaign, headless/ai_run.cpp) ---
   target_sources(alamo_headless PRIVATE headless/ai_run.cpp headless/port_trace.cpp)
@@ -303,9 +312,6 @@ if(_alamo_sim)
   endif()
   if(TARGET alamo_ai_galactic)
     target_link_libraries(alamo_headless PRIVATE alamo_ai_galactic)
-    if(TARGET alamo_sim_galactic_ai)  # #818: the galactic AI's session wiring (ai_run, save_run)
-      target_link_libraries(alamo_headless PRIVATE alamo_sim_galactic_ai)
-    endif()
     target_compile_definitions(alamo_headless PRIVATE ALAMO_HEADLESS_HAVE_GALACTIC_AI=1)
     # FoC Heart of the Maw, 10 min of galactic time, every faction an AI; skipped (exit 0) without
     # ALAMO_FOC_DATA. Its AI log and CRC are not compared across commits (game data; no stored reference).

@@ -14,6 +14,7 @@
 #include "alamo/galactic/economy.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/sim/save_session.hpp"
+#include "alamo/sim/session_assembly.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"  // map candidates per layer
@@ -266,45 +267,38 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
             local_player_ = static_cast<int32_t>(p);
             break;
         }
-    // 2. The host (a replay rebuilds the pipeline and takes the recorded seed before the session starts).
-    sim::SimConfig cfg;
-    cfg.seed = spec_.seed;
-    cfg.players = sim::session_players(setup_.players.size());
+    // 2.-6. The session (sim::assemble_session, the order alamo_headless's runners share): the host, the galaxy, the
+    // battles glue, the story, the galactic AI. A replay rebuilds the pipeline and takes the recorded seed before the
+    // session starts.
+    sim::SessionOptions so;
+    so.config.seed = spec_.seed;
+    so.config.players = sim::session_players(setup_.players.size());
     // q6 (legacy docs/re/OBJECT_SCRIPTS.md "Port status"): game-object Lua scripts, in every session that has the game's files
     // (vanilla, mods and the attract demo alike). q6 t23 (2026-11-13): the retail probe (legacy docs/re/Q6_T15_RETAIL_RUN.md row 2b)
     // showed vanilla objects run their Lua_Script, so the 2026-11-04 interim rule (on only with a mod layer) is gone.
-    cfg.object_scripts = d.files != nullptr;
-    host_ = std::make_unique<sim::SimHost>(d.types, *js_, cfg);
-    if (cfg.object_scripts) host_->set_object_script_files(d.files.get());
-    // ref5 t04 (MCX8_BINDINGS_OBJECTS §"Ship names"): GameConstants ShipNameTextFiles, read through the session's files;
-    // the attract demo names nothing.
-    if (const auto ship_lists = d.db.constants().get("ShipNameTextFiles"); ship_lists && d.files && !spec_.attract) {
-        auto names = std::make_unique<sim::ShipNames>();
-        const FileProvider* fp = d.files.get();
-        names->load(*ship_lists, d.types,
-                    [fp](const std::string& name) -> std::optional<std::vector<uint8_t>> {
-                        std::vector<uint8_t> bytes;
-                        if (!fp->read(name, bytes)) return std::nullopt;
-                        return bytes;
-                    },
-                    diag);
-        host_->set_ship_names(std::move(names));
-    }
-    if (replay) host_->replay_from(replay);
+    so.config.object_scripts = d.files != nullptr;
+    if (so.config.object_scripts) so.object_script_files = d.files.get();
     // the GameScoring script, re-created by every new session before the players and plots (legacy docs/re/GAME_SCORING.md).
-    if (const auto scoring = d.db.constants().get("Game_Scoring_Script_Name"))
-        host_->set_scoring_script(d.files.get(), std::string(*scoring));
-    galactic::GalacticSim* gs = host_->start_galactic(d.rules, setup_, diag);
-    if (!gs) return fail("galactic session did not start");
-    gs->set_emit_events(true);
-#ifdef ALAMO_SIM_HAVE_ANIM
-    if (spec_.animation) {
-        anim_ = std::make_unique<sim::SimAnimation>(d.types, *d.files);
-        anim_->attach(*host_, false);
+    if (const auto scoring = d.db.constants().get("Game_Scoring_Script_Name")) {
+        so.scoring_files = d.files.get();
+        so.scoring_script = std::string(*scoring);
     }
+    // 5. Story (campaigns with plots): StorySession at T9, after the battles glue and its hooks; its AI requests reach the
+    // galactic AI (attached in 6). A2i t01 (legacy docs/re/A2I_T01_FRAME_ORDER.md §6): started BEFORE the galactic AI, as
+    // alamo_headless does. start_story ends with the load-time STORY_TECH_LEVEL pass, whose hero spawns (HotM: the Accuser,
+    // Home_One, ...) must be starting units for the AI: GalacticAiWorld::start takes the players' units present then as
+    // known (no On_Unit_Added at its first service).
+#ifdef ALAMO_SIM_HAVE_STORY
+    so.story = spec_.kind == SessionKind::Campaign && spec_.story && sim::SimHost::story_supported();
+#endif
+    so.story_before_battles = false;
+    so.story_required = false;  // a campaign without plots (or whose story does not start) runs without one
+#ifdef ALAMO_SIM_HAVE_ANIM
+    so.animation = spec_.animation;
+    so.animation_crc = false;
 #endif
     // 3. Battles: human conflicts fought as tactical battles, AI-vs-AI auto-resolved.
-    sim::CampaignBattleOptions bo;
+    sim::CampaignBattleOptions& bo = so.battle;
     bo.conflict.human_choice = galactic::BattleChoice::Fight;  // without ask_battle_choice: every human conflict is fought
     bo.conflict.fight_ai_battles = spec_.attract;  // OI host: the attract demo's AI-vs-AI battle is fought
     // #472: the advanced options' auto-resolve "never" (1) skips the overrun check.
@@ -345,81 +339,30 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         if (spec_.kind == SessionKind::Skirmish)  // each slot's own difficulty
             for (int32_t k = 0; k < skirmish_slot_count(spec_.skirmish); ++k) ts->player_difficulty.push_back(ai_difficulty_of(k));
         tactical_setup_ = ts;  // a live difficulty change updates it for later battles
-        bo.tactical_ai = std::move(ts);
+        so.tactical_ai = std::move(ts);
     }
-#endif
-#ifdef ALAMO_SIM_HAVE_ANIM
-    bo.animation = anim_.get();
-#endif
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
-    // the galactic AI's battle hooks (land-battle budget, survival learning, the galactic resolver); without a galactic AI
-    // (CampaignAggressor / AI data missing) they do nothing.
-    galactic_ai_.wire_battle_options(bo, gs->players().size(), true);
 #endif
     // #50 t09: the battle's last tick's presentation events, before CampaignBattles drops it (collect_presentation).
     bo.battle_dropping = [this](sim::TacticalBattle& b) {
         if (presentation_on_) b.drain_presentation(dropped_presentation_);
     };
-    sim::CampaignBattles::MapLoader loader;
     if (spec_.kind == SessionKind::Skirmish) {
         const terrain::MapData* mp = &skirmish_map_;
-        loader = [mp](const std::string&, terrain::MapData& m) {
+        so.map_loader = [mp](const std::string&, terrain::MapData& m) {
             m = *mp;
             return true;
         };
     } else {
-        loader = sim::CampaignBattles::file_map_loader(*d.files);
+        so.map_loader = sim::CampaignBattles::file_map_loader(*d.files);
     }
-    battles_ = std::make_unique<sim::CampaignBattles>(*host_, d.crules, *d.catalog, std::move(loader), bo);
-    if (!battles_->attach(diag)) return fail("battles: attach failed");
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
-    galactic_ai_.wire_conflicts(*battles_);  // the auto-resolve survival roll
-#endif
-    // The pending-battle choice: the conflict waits in Vote until the battle_choice_event drains (replays: the recorded
-    // event does the same at the same tick).
-    if (spec_.ask_battle_choice) battles_->conflicts().decide = [](const galactic::ConflictInfo&) { return galactic::BattleChoice::Pending; };
-    // 4. Human orders into the running battle (P host hook in SimHost::apply).
-    host_->set_order_hook([this](sim::SimHost& h, uint8_t player, const commands::EventData& ev, const std::vector<objects::ObjectId>& sel) {
-        return route_battle_order(*battles_, h, player, ev, sel, &order_stats_);
-    });
-    // Pause / resume (docs/DECISIONS.md "Camera and controls"): a port-only command; a drained pause stops the host from
-    // ticking (replays tick through it: a pause changes when ticks run, never what they compute).
-    host_->set_port_event_hook([this](sim::SimHost&, uint8_t player, const commands::EventData& ev) { return port_event(player, ev); });
-    // P4 host: the galactic special events (dialogs, SFX) are tapped before the story drains the stream at T9.
-    host_->set_before_story_hook([this](sim::SimHost& h) { tap_events(h.story() != nullptr); });
-    // OI host: the Lua presentation's cinematic rate lock -> pacing + parity, right after T9 (see cinematic_rate_lock()).
-    host_->set_after_story_hook([this](sim::SimHost& h) { after_story(h); });
-    // 5. Story (campaigns with plots): StorySession at T9; its AI requests reach the galactic AI (attached in 6).
-    // A2i t01 (legacy docs/re/A2I_T01_FRAME_ORDER.md §6): started BEFORE the galactic AI, as alamo_headless does. start_story ends with the
-    // load-time STORY_TECH_LEVEL pass, whose hero spawns (HotM: the Accuser, Home_One, ...) must be starting units for the
-    // AI: GalacticAiWorld::start takes the players' units present then as known (no On_Unit_Added at its first service).
-#ifdef ALAMO_SIM_HAVE_STORY
-    if (spec_.kind == SessionKind::Campaign && spec_.story && sim::SimHost::story_supported())
-        if (const data::CampaignDef* camp = d.db.find_campaign(spec_.campaign)) {
-            sim::StoryStart st;
-            st.files = d.files.get();
-            st.plot_sets = sim::campaign_plot_sets(*camp, *gs);
-            if (!st.plot_sets.empty() && host_->start_story(st, diag)) {
-                // OI host: events raised inside T9 (Lua Activate_Ability, story rewards) reach the presentation tap
-                // from the story's later drain rounds (round 0 = what the before-story tap already saw).
-                host_->story()->set_drain_tap([this](int round, const std::vector<galactic::GalacticEvent>& evs) {
-                    const galactic::GalacticSim* g = round > 0 ? galaxy() : nullptr;
-                    if (g)
-                        for (const galactic::GalacticEvent& e : evs) tap_event(*g, e);
-                });
-            }
-        }
-#endif
-    // 6. AI players: A2's galactic AI (T7, player index order); without it the S10 stand-in (campaign only).
-#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
+    // the galactic AI's battle hooks (land-battle budget, survival learning, the galactic resolver); without a galactic AI
+    // (CampaignAggressor / AI data missing) they do nothing. 6. AI players: A2's galactic AI (T7, player index order),
+    // started last; without it the S10 stand-in (campaign only).
+    so.galactic_resolver = true;
+    so.galactic_ai = use_ai;
     if (use_ai) {
-        // q6: every player but the human and the neutral player gets the T7 controller, because the story reward
-        // SWITCH_CONTROL (below) can give a player an AI later; a player without an AI does nothing there (as before:
-        // no update_player call for it).
-        sim::GalacticAiStart ga;
-        ga.host = host_.get();
-        ga.gs = gs;
-        ga.battles = battles_.get();
+        sim::GalacticAiStart& ga = so.galactic_ai_start;
         ga.types = &d.types;
         ga.files = d.files.get();
         ga.defs = &d.ai->defs;
@@ -427,29 +370,107 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         ga.type_info = &d.ai->type_info;
         ga.plan_files = &d.ai->plan_files;
         ga.config = std::move(gcfg);
+        // q6: every player but the human and the neutral player gets the T7 controller, because the story reward
+        // SWITCH_CONTROL (below) can give a player an AI later; a player without an AI does nothing there (as before:
+        // no update_player call for it).
         for (size_t pi = 0; pi < setup_.players.size(); ++pi)
-            if (!setup_.players[pi].human && static_cast<int32_t>(pi) != gs->neutral_player())
-                ga.controlled_players.push_back(static_cast<int32_t>(pi));
+            if (!setup_.players[pi].human) ga.controlled_players.push_back(static_cast<int32_t>(pi));
+        ga.skip_neutral_player = true;
         ga.attach_story_world = true;  // story Find_Path, the story's AI requests
         ga.story_perception = true;    // as in alamo_headless (Thrawn's Revenge's VictoryHandler / StoryUtil)
         ga.save_participant = true;    // N1 / t09: the "ai" chunk, as alamo_headless save_run registers it
-        std::vector<std::string> wd;
-        if (!galactic_ai_.start(ga, &wd)) {
-            if (diag)
-                for (const std::string& s : wd) diag->push_back("galactic AI: " + s);
-            galactic_ai_.reset();
-            use_ai = false;
-            ai_types_.clear();
-        } else {
-            // q6: story reward SWITCH_CONTROL (legacy docs/re/AI_GALACTIC.md §1.2: Player::Set_AI_Type, then the difficulty) -> the
-            // galactic AI, while the reward applies in T9: the new AI takes its first service at the next T7. Difficulty =
-            // the session's [M: the original reads the session difficulty global]; the human keeps its control [port].
-            host_->set_switch_control_hook([this](const sim::StorySwitchControl& sw) {
-                if (!galactic_ai_ || sw.player < 0 || static_cast<size_t>(sw.player) >= setup_.players.size()) return;
-                if (setup_.players[static_cast<size_t>(sw.player)].human) return;
-                galactic_ai_->set_ai_type(sw.player, sw.ai_type, std::clamp(spec_.difficulty, 0, 2));
-            });
+    }
+#endif
+    sim::SessionHooks hooks;
+    hooks.after_host = [&](sim::SimHost& host) {
+        // ref5 t04 (MCX8_BINDINGS_OBJECTS §"Ship names"): GameConstants ShipNameTextFiles, read through the session's files;
+        // the attract demo names nothing.
+        if (const auto ship_lists = d.db.constants().get("ShipNameTextFiles"); ship_lists && d.files && !spec_.attract) {
+            auto names = std::make_unique<sim::ShipNames>();
+            const FileProvider* fp = d.files.get();
+            names->load(*ship_lists, d.types,
+                        [fp](const std::string& name) -> std::optional<std::vector<uint8_t>> {
+                            std::vector<uint8_t> bytes;
+                            if (!fp->read(name, bytes)) return std::nullopt;
+                            return bytes;
+                        },
+                        diag);
+            host.set_ship_names(std::move(names));
         }
+        if (replay) host.replay_from(replay);
+    };
+    hooks.after_galactic = [](sim::SimHost&, galactic::GalacticSim& g) {
+        g.set_emit_events(true);
+        return true;
+    };
+    hooks.after_attach = [this](sim::SimHost& host, sim::CampaignBattles& battles) {
+        // The pending-battle choice: the conflict waits in Vote until the battle_choice_event drains (replays: the recorded
+        // event does the same at the same tick).
+        if (spec_.ask_battle_choice) battles.conflicts().decide = [](const galactic::ConflictInfo&) { return galactic::BattleChoice::Pending; };
+        // 4. Human orders into the running battle (P host hook in SimHost::apply).
+        host.set_order_hook([this](sim::SimHost& h, uint8_t player, const commands::EventData& ev, const std::vector<objects::ObjectId>& sel) {
+            return route_battle_order(*battles_, h, player, ev, sel, &order_stats_);
+        });
+        // Pause / resume (docs/DECISIONS.md "Camera and controls"): a port-only command; a drained pause stops the host from
+        // ticking (replays tick through it: a pause changes when ticks run, never what they compute).
+        host.set_port_event_hook([this](sim::SimHost&, uint8_t player, const commands::EventData& ev) { return port_event(player, ev); });
+        // P4 host: the galactic special events (dialogs, SFX) are tapped before the story drains the stream at T9.
+        host.set_before_story_hook([this](sim::SimHost& h) { tap_events(h.story() != nullptr); });
+        // OI host: the Lua presentation's cinematic rate lock -> pacing + parity, right after T9 (see cinematic_rate_lock()).
+        host.set_after_story_hook([this](sim::SimHost& h) { after_story(h); });
+    };
+    hooks.story = [&](galactic::GalacticSim& g, sim::StoryStart& st) {
+        const data::CampaignDef* camp = d.db.find_campaign(spec_.campaign);
+        if (!camp) return false;
+        st.plot_sets = sim::campaign_plot_sets(*camp, g);
+        return !st.plot_sets.empty();
+    };
+    hooks.after_story = [this](sim::SimHost& host) {
+        // OI host: events raised inside T9 (Lua Activate_Ability, story rewards) reach the presentation tap
+        // from the story's later drain rounds (round 0 = what the before-story tap already saw).
+        host.story()->set_drain_tap([this](int round, const std::vector<galactic::GalacticEvent>& evs) {
+            const galactic::GalacticSim* g = round > 0 ? galaxy() : nullptr;
+            if (g)
+                for (const galactic::GalacticEvent& e : evs) tap_event(*g, e);
+        });
+    };
+    sim::SessionParts parts;
+    parts.host = &host_;
+    parts.battles = &battles_;
+#ifdef ALAMO_SIM_HAVE_ANIM
+    parts.animation = &anim_;
+#endif
+#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
+    parts.galactic_ai = &galactic_ai_;
+#endif
+    sim::SessionInputs in;
+    in.types = &d.types;
+    in.js = js_;
+    in.rules = &d.rules;
+    in.setup = &setup_;
+    in.crules = &d.crules;
+    in.catalog = d.catalog.get();
+    in.files = d.files.get();
+    const sim::SessionResult sr = sim::assemble_session(parts, in, so, hooks, diag);
+    if (sr.failed == sim::SessionResult::Failed::Galactic) return fail("galactic session did not start");
+    if (sr.failed == sim::SessionResult::Failed::Battles) return fail("battles: attach failed");
+    galactic::GalacticSim* gs = sr.gs;
+#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
+    if (sr.failed == sim::SessionResult::Failed::GalacticAi) {
+        if (diag)
+            for (size_t k = sr.failed_diag_first; k < diag->size(); ++k) (*diag)[k] = "galactic AI: " + (*diag)[k];
+        galactic_ai_.reset();
+        use_ai = false;
+        ai_types_.clear();
+    } else if (use_ai) {
+        // q6: story reward SWITCH_CONTROL (legacy docs/re/AI_GALACTIC.md §1.2: Player::Set_AI_Type, then the difficulty) -> the
+        // galactic AI, while the reward applies in T9: the new AI takes its first service at the next T7. Difficulty =
+        // the session's [M: the original reads the session difficulty global]; the human keeps its control [port].
+        host_->set_switch_control_hook([this](const sim::StorySwitchControl& sw) {
+            if (!galactic_ai_ || sw.player < 0 || static_cast<size_t>(sw.player) >= setup_.players.size()) return;
+            if (setup_.players[static_cast<size_t>(sw.player)].human) return;
+            galactic_ai_->set_ai_type(sw.player, sw.ai_type, std::clamp(spec_.difficulty, 0, 2));
+        });
     }
 #endif
     if (!use_ai && spec_.kind == SessionKind::Campaign && spec_.aggressor_period > 0)

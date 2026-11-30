@@ -14,6 +14,7 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/sim/save_session.hpp"
+#include "alamo/sim/session_assembly.hpp"
 #include "alamo/terrain/chunk.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
@@ -43,30 +44,29 @@ bool stage(GameData& out, const char* name, F&& step) {
 void load_faction_skirmish_data(GameData& out);
 
 bool load_common(GameData& out, std::string* err) {
-    if (!stage(out, "game database", [&](std::vector<std::string>& diag) { return out.db.load(*out.files, {}, &diag); })) {
-        if (err) *err = "game database: load failed under " + out.root;
-        return false;
+    // #826: the data chain shared with alamo_headless (sim::load_session_data), one Q5 stage per step.
+    sim::SessionDataSlots slots;
+    slots.db = &out.db;
+    slots.raw = &out.raw;
+    slots.types = &out.types;
+    slots.rules = &out.rules;
+    slots.crules = &out.crules;
+    slots.catalog = &out.catalog;
+    const sim::SessionDataResult r = sim::load_session_data(
+        *out.files, slots, [&out](const char* name, const std::function<bool(std::vector<std::string>&)>& step) { return stage(out, name, step); });
+    switch (r.failed) {
+        case sim::SessionDataResult::Failed::Database:
+            if (err) *err = "game database: load failed under " + out.root;
+            return false;
+        case sim::SessionDataResult::Failed::ObjectTypes:
+            if (err) *err = "GameObjectFiles.xml not found / object types failed under " + out.root;
+            return false;
+        case sim::SessionDataResult::Failed::GalacticRules:
+            if (err) *err = "galactic rules: load failed";
+            return false;
+        case sim::SessionDataResult::Failed::None:
+            break;
     }
-    if (!stage(out, "object types", [&](std::vector<std::string>& diag) {
-            return out.raw.load(*out.files, &diag) && out.types.build(out.raw, out.files.get(), &diag);
-        })) {
-        if (err) *err = "GameObjectFiles.xml not found / object types failed under " + out.root;
-        return false;
-    }
-    if (!stage(out, "galactic rules", [&](std::vector<std::string>& diag) {
-            return galactic::load_galactic_rules(*out.files, out.db, out.types, out.rules, &diag);
-        })) {
-        if (err) *err = "galactic rules: load failed";
-        return false;
-    }
-    stage(out, "conflict rules", [&](std::vector<std::string>& diag) {
-        galactic::load_conflict_rules(*out.files, out.db, out.types, out.rules, out.crules, &diag);  // missing parts: defaults
-        return true;
-    });
-    stage(out, "battle catalog", [&](std::vector<std::string>& diag) {
-        out.catalog = std::make_unique<sim::BattleCatalog>(out.types, out.files.get(), &out.db.constants(), &diag);
-        return true;
-    });
     load_faction_skirmish_data(out);  // no stage of its own (the Q5 stage list stays as it was)
     return true;
 }

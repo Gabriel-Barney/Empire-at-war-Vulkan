@@ -46,15 +46,16 @@ class FileProvider;
 namespace objects {
 class GameObjectTypes;
 }
+namespace jobs {
+class JobSystem;
+}
 namespace sim {
-class SimHost;
-class CampaignBattles;
+struct SessionParts;
+struct SimConfig;
 }  // namespace sim
 }  // namespace alamo
 struct SkirmishSaveData;
-struct SkirmishSaveRun {  // shared_ptr: complete types only where they are created (skirmish_run.cpp)
-    std::shared_ptr<void> anim;                           // SimAnimation; before the battles glue (it points at it)
-    std::shared_ptr<alamo::sim::CampaignBattles> battles;
+struct SkirmishSaveRun {
     std::function<void()> after_tick;
 };
 std::shared_ptr<SkirmishSaveData> skirmish_save_load(const std::string& kind, const std::string& game_dir,
@@ -63,4 +64,6 @@ std::shared_ptr<SkirmishSaveData> skirmish_save_load(const std::string& kind, co
 const alamo::objects::GameObjectTypes& skirmish_save_types(const SkirmishSaveData& d);
 uint64_t skirmish_save_fingerprint(const SkirmishSaveData& d);
 std::string skirmish_save_map(const SkirmishSaveData& d);
-bool skirmish_save_start(const SkirmishSaveData& d, alamo::sim::SimHost& host, bool anim, SkirmishSaveRun& run, std::string& err);
+// The session goes into `parts` (host, battles glue and, with `anim`, the animation; sim::assemble_session).
+bool skirmish_save_start(const SkirmishSaveData& d, const alamo::sim::SessionParts& parts, alamo::jobs::JobSystem& js,
+                         const alamo::sim::SimConfig& cfg, bool anim, SkirmishSaveRun& run, std::string& err);
