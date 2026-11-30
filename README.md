@@ -16,22 +16,76 @@ It is not affiliated with or endorsed by Petroglyph, Lucasfilm, LucasArts, Disne
 **Forks are welcome.** The project is public domain (see [LICENSE](LICENSE)), so you can fork it, change it and build on
 it for any purpose without asking.
 
+## Contents
+
+- [Project status](#project-status)
+- [Goals](#goals)
+- [Improvements over the original](#improvements-over-the-original)
+- [Architecture](#architecture)
+- [How correctness is checked](#how-correctness-is-checked)
+- [Repository layout](#repository-layout)
+- [Performance examples](#performance-examples)
+- [Roadmap and progress](#roadmap-and-progress)
+- [Forks and contributions](#forks-and-contributions)
+- Developer guide: [Build and test](#build-and-test), [Continuous integration](#continuous-integration),
+  [Internal packages](#internal-packages), [Roadmap](#roadmap), [Game data](#game-data), [Test suites](#test-suites),
+  [Test slots](#test-slots), [Working with Claude Code or Codex](#working-with-claude-code-or-codex)
+
+## Project status
+
+**Work in progress, not yet a complete game.** As of late November 2026 the foundations are done and most core systems
+work; the remaining work is mostly animation states, maps, audio, story campaigns, UI art, and the full parity check
+against the retail game.
+
+| Area | State |
+| --- | --- |
+| Galactic conquest | Plays: economy, production, fleets, travel, the galactic AI, Forces of Corruption's special systems (corruption and the Underworld), hero abilities and victory rules |
+| Tactical battles | Space and land battles play through to an outcome: movement, combat, abilities, hardpoints, garrisons, hangars, fog of war, reinforcements, weather and the tactical AI |
+| Saves and replays | Done: save and load across galactic conquest, battles, AI and every Lua VM, plus replays of recorded orders |
+| Lua scripting | Lua 5.0.2 with the game's script API bound; story and AI scripts run |
+| Rendering | Vulkan renderer with the game's own effects translated to SPIR-V; FSR and XeSS upscaling work, with follow-ups open |
+| Mods | The mod system loads real mods; Thrawn's Revenge is the first full compatibility case |
+| Front end | The retail HUD and menus, skirmish setup, the mod picker, and the Command Center launcher |
+| Still in progress | Animation states, maps and map loading, audio hookups, story campaigns end to end, UI art and fonts, the milestone parity check and a full QA pass |
+
+Some numbers, from 2026-11-29: about 555,000 lines of C++ in `engine/` (tests included), about 27,500 lines of Rust in
+the launcher, 241 required synthetic test entries that run on every change, and 357 closed and 112 open issues.
+
+The work currently goes to tier-1 and tier-2 parity with the retail game (see [How correctness is
+checked](#how-correctness-is-checked)), with named exceptions for mod support, fleet groups, the upscalers and the
+architecture work (`docs/DECISIONS.md "Current focus: parity tiers 1 and 2 only"`).
+
 ## Goals
 
-- **Play like the original.** Base Forces of Corruption is the measuring stick. The simulation is checked against the
-  retail game by its behaviour within a tolerance, and with no mod loaded the port behaves the way base FoC does.
-- **A modern renderer.** Vulkan in place of the original Direct3D 9, with modern anti-aliasing, upscaling, high refresh
-  rates and any resolution or aspect ratio.
-- **Use every core and stay smooth.** The simulation spreads its work across CPU cores while giving the same results for
-  any number of worker threads, so saves, replays and checks stay exact.
-- **Run mods without special cases.** Mods load through the same data mechanisms the original uses. The engine has no
-  mod-specific code: a gap a mod exposes is fixed as a general mechanism, never as "if this is mod X".
-- **Optional quality of life.** Features the original never had, such as pause, queued orders and fleet groups, are
-  added carefully. Each is a port feature that never changes the results of the original rules, and many can be turned off.
-- **Tested and reproducible.** A fixed 30-tick-per-second simulation with a per-tick checksum, saves and replays, and a
-  large automated test suite that runs on every change.
+Each goal below is a rule the code is held to, not only an aim. Where a goal has a check, the check runs in CI.
 
-Out of scope: multiplayer, platforms other than Windows x64, and loading the original game's save files.
+- **Play like the original.** Base Forces of Corruption is the measuring stick. With no mod loaded, the port should
+  behave the way base FoC does: the same formulas and constants, the same XML and Lua reading, the same visible unit
+  states, the same feel. Randomness-driven results (AI decisions, battle outcomes, campaign flow) are compared with
+  the retail game as distributions over many seeds. Retail bugs that balance or mods rely on are kept on purpose.
+- **A modern renderer.** Vulkan in place of the original Direct3D 9. The game's own shaders are translated from their
+  Direct3D 9 bytecode, so effects look the way they did, and the renderer adds modern anti-aliasing, upscaling, high
+  refresh rates and any resolution or aspect ratio. Everything graphical is presentation only: the simulation never
+  reads it.
+- **Use every core and stay smooth.** The simulation spreads its work across CPU cores and gives identical results for
+  any number of worker threads, so saves, replays and checks stay exact. Long AI and pathfinding work runs as
+  background jobs whose results are applied a fixed number of ticks later, so no single tick stalls.
+- **Run mods without special cases.** Mods load through the same data mechanisms the original uses: MEG archives, XML,
+  Lua, models and effects layered over the base game. The engine has no mod-specific code; a gap a mod exposes is fixed
+  as a general mechanism, never as "if this is mod X". A mod that uses something the engine cannot load gets a report
+  instead of a crash.
+- **Optional quality of life.** Features the original never had, such as pause, queued orders and fleet groups, are
+  added carefully. Each is a port feature that never changes the results of the original rules, goes through the
+  recorded command stream so replays stay valid, and many can be turned off.
+- **Tested and reproducible.** A fixed 30-tick-per-second simulation with a per-tick checksum, saves and replays, and a
+  large automated test suite that runs on every change. A change that moves simulation results has to say so.
+- **A codebase agents and people can work in.** The engine is built mostly by AI agents, so the design favours small
+  checked rules over tribal knowledge: lints for the simulation's rules, a declared behaviour line on every simulation
+  change, standing decisions written down in `docs/DECISIONS.md`, and an ongoing refactor that gives large classes
+  testable seams.
+
+**Out of scope:** multiplayer (the old multiplayer code was removed), platforms other than Windows x64, compilers other
+than MSVC, and loading the original game's save files. The port has its own save format.
 
 ## Improvements over the original
 
@@ -42,7 +96,7 @@ Out of scope: multiplayer, platforms other than Windows x64, and loading the ori
 | Vulkan renderer | Replaces the original Direct3D 9 renderer; shaders compiled to SPIR-V |
 | Smooth motion at any refresh rate | The view blends between simulation steps, so motion is smooth at 144 Hz and beyond instead of stepping at 30 Hz |
 | Anti-aliasing | Off, SMAA, TAA, or MSAA 2x / 4x / 8x |
-| Upscaling (in progress) | AMD FSR 4.1 / 3.1 and Intel XeSS Super Resolution |
+| Upscaling | AMD FSR 4.1 / 3.1 and Intel XeSS Super Resolution, falling back to TAA where the GPU or driver lacks them |
 | Ambient occlusion | Screen-space AO for land battles |
 | Anisotropic filtering | Up to 16x on world textures |
 | V-sync and frame cap | Standard or low-latency V-sync, and a frame-rate cap from 30 to 240 fps |
@@ -63,6 +117,9 @@ Out of scope: multiplayer, platforms other than Windows x64, and loading the ori
 | Fleet groups (optional) | Persistent, nameable unit groups in battle that can be locked into formation, merged and split |
 | Mission holocron | Opens by itself at the start of a new campaign instead of only flashing its button |
 
+The retail HUD is the only HUD; a second "Modern" HUD style was built and then removed
+(`docs/DECISIONS.md "Modern HUD removed"`).
+
 ### Mods
 
 - Finds mods from command-line switches, mod folders and your Steam Workshop subscriptions, and stacks them in a defined order.
@@ -81,6 +138,196 @@ diagnostics. It reads Workshop state from Steam's own files and contains no Valv
 - Save and load across galactic conquest, battles, AI and Lua scripts, plus replays of recorded orders.
 - A repeatable benchmark with fixed saves, recorded orders and a scripted camera.
 - Lua 5.0.2, the same version the original uses, so scripts keep their behaviour.
+
+## Architecture
+
+The engine is a set of static libraries under `engine/`, one per module, linked into a few executables. The modules
+split into three layers: a **deterministic simulation** that owns all game state, **presentation** that only reads
+it, and **hosts** that wire the two together. The only way into the simulation is the command stream, so anything the
+simulation does can be recorded, replayed, saved and checked.
+
+```mermaid
+flowchart TB
+  subgraph hosts["Hosts (engine/apps)"]
+    game["alamo_game<br/>window, input, HUD, audio, video"]
+    headless["alamo_headless<br/>runs, benchmarks, traces, checks"]
+    play["Play.exe<br/>tester entry point"]
+  end
+  subgraph pres["Presentation: reads the simulation, never writes it"]
+    ui["ui<br/>retail HUD, GUI screens, picking"]
+    render["render<br/>frame graph, TAA / FSR / XeSS"]
+    rhi["rhi<br/>Vulkan 1.3"]
+    mat["materials + shaderxlat<br/>D3D9 effects to SPIR-V"]
+    art["assets, terrain, anim"]
+    av["audio, video"]
+  end
+  subgraph simlayer["Deterministic simulation"]
+    sim["apps/sim<br/>SimHost, TacticalBattle, CampaignBattles"]
+    galactic["galactic<br/>GalacticSim"]
+    tactical["tactical<br/>combat, movement, abilities, fog, hangars"]
+    ai["ai<br/>galactic and tactical AI"]
+    lua["lua<br/>Lua 5.0.2 + game API"]
+  end
+  subgraph base["Foundations"]
+    cmd["commands<br/>command stream, replays"]
+    jobs["jobs<br/>deterministic job system"]
+    obj["objects + data<br/>XML game database, object types"]
+    vfs["vfs<br/>MEG archives, mod layers, Workshop"]
+    core["core<br/>CRC, saves, RNG, fixed-point helpers"]
+  end
+  launcher["Command Center (launcher/, Rust)<br/>never links engine code"]
+
+  launcher -. starts .-> game
+  game --> ui --> render --> rhi
+  render --> mat
+  render --> art
+  game --> av
+  game --> sim
+  headless --> sim
+  play -. starts .-> game
+  ui -. reads .-> sim
+  sim --> galactic
+  sim --> tactical
+  sim --> ai
+  sim --> lua
+  ai --> galactic
+  sim --> cmd
+  tactical --> jobs
+  galactic --> obj
+  obj --> vfs
+  cmd --> core
+  jobs --> core
+  vfs --> core
+```
+
+### The simulation
+
+- **Fixed step.** The simulation runs at 30 ticks per second. Player orders, AI orders and port features such as pause
+  enter only as events in the command stream (`engine/commands`), each scheduled for a tick. A recording of that stream
+  is a replay.
+- **Deterministic by construction.** No C-runtime math in simulation code, defined helpers for out-of-range
+  conversions, one compiler (MSVC), and canonical orders for every reduction and container walk. Services converted to
+  run in parallel draw from counter-based random streams keyed by tick and entity, behind flags until the parity
+  harness clears them. Lints in `tools/lint/` check these rules on every change.
+- **Parallel without changing results.** The job system (`engine/jobs`) splits per-object passes across cores and
+  merges their writes in a fixed order. The AI runs on its own lane against a frozen snapshot of the battle, and its
+  decisions are applied a fixed number of ticks later, so the result is the same with any number of workers
+  (`docs/SIMULATION.md "Parallel simulation design"` and `"AI lane"`).
+- **Checksums.** Every tick produces a CRC of the simulation state, hashed as a tree of per-item loops so a difference
+  points at the subsystem and object that moved (`docs/SIMULATION.md "Checksums"`).
+- **Two campaign scales.** `GalacticSim` (`engine/galactic`) runs the galaxy: planets, fleets, economy, production and
+  FoC's special systems. A conflict there starts a `TacticalBattle` (`engine/apps/sim`), which owns the battle and
+  drives the systems in `engine/tactical`: combat, movement and collision, abilities, fog of war, garrisons and hangars.
+  `CampaignBattles` connects the two, and `SimHost` assembles a session.
+- **AI and scripts.** The galactic and tactical AI (`engine/ai`) run the game's own AI plans, written in Lua.
+  `engine/lua` vendors Lua 5.0.2 and binds the game's script API for story missions, object scripts and AI plans. AI
+  orders keep their own semantics and do not go through the player order path
+  (`docs/DECISIONS.md "AI and player orders stay separate"`).
+- **Saves.** The port's own chunked save format covers galactic state, battles, AI state and every Lua VM. A loaded
+  save continues with the same checksums as the run that made it.
+
+### Data and mods
+
+- **One virtual file system.** `engine/vfs` mounts the game's MEG archives and loose files, then layers mods over them
+  in a defined stack order. One catalog and one resolver answer every file lookup, and each file remembers which layer
+  it came from.
+- **Data as the original reads it.** `engine/data` and `engine/objects` read the game's XML into a game database and
+  typed object definitions. A tag ledger records every XML tag the engine reads, so new tags and mod tags are tracked
+  rather than silently ignored.
+- **The agnostic-loading rule.** No code in `engine/` names a mod. A mod that needs something new gets a general
+  mechanism, and base FoC's results stay byte-identical (`docs/MODS.md "The agnostic-loading rule"`).
+- **Fault containment.** A missing asset, a bad XML value or a failing script is contained and listed in the load
+  report (`alamo.mod_report`) instead of ending the game.
+
+### Rendering and presentation
+
+- **RHI.** `engine/rhi` is a thin Vulkan 1.3 layer: device and swapchain, memory through VMA, descriptors, pipelines,
+  upload rings and timers.
+- **The game's own shaders.** The original ships Direct3D 9 effects. `engine/materials` reads the `.fx` effects and their
+  render states, and `engine/shaderxlat` translates the shader bytecode to HLSL and compiles it to SPIR-V with DXC. Mods
+  that bring their own effects go through the same path.
+- **Renderer.** `engine/render` builds draw lists from the simulation's snapshots and renders models, terrain, water,
+  particles, beams, shadows and the galactic map through a frame graph. TAA, SMAA, MSAA, SSAO, FSR and XeSS are passes
+  in that graph. The view interpolates between the last two simulation snapshots, so motion is smooth at any refresh
+  rate.
+- **UI.** `engine/ui` implements the retail HUD, GUI screens and dialogs, picking and targeting, and the camera.
+  Through the ongoing architecture work, HUD feeds and typed HUD actions are assembled in a library the synthetic tests
+  link, so HUD behaviour is testable without a GPU.
+- **Audio and video.** `engine/audio` plays the game's sound events through miniaudio; `engine/video` plays Bink movies
+  through an LGPL build of FFmpeg's Bink decoder, loaded at run time.
+
+### Executables
+
+| Program | What it is for |
+| --- | --- |
+| `alamo_game` | The game: window, input, renderer, audio, front end and saves |
+| `alamo_headless` | The simulation without a window: scripted battles and campaigns, AI runs, save round trips, CRC traces, benchmarks and self-checks |
+| `Play.exe` | A tester's entry point in an internal package: finds the game and starts `alamo_game` |
+| Command Center | The Rust launcher in `launcher/`: profiles, mods, Workshop items, saves, graphics options, diagnostics |
+| Format tools | `megtool` (MEG archives), `alo2gltf` (models and animations to glTF) and others in `tools/formats/` |
+
+Every third-party dependency needs the maintainer's approval and is pinned by exact version and SHA-256
+(`docs/DECISIONS.md "Approved third-party dependencies"`).
+
+### Ongoing architecture work
+
+An audit on 2026-11-28 found that the hot spots for parity fixes were a few very large classes: the game host `App`,
+`TacticalBattle`, and hand-kept lists for saves, hashes and script hooks. The architecture roadmap (issue
+[#794](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/794)) gives them testable seams, one step at a
+time, with every step declared `Behaviour: none` and checked against the stored checksum logs:
+
+| Phase | What | State |
+| --- | --- | --- |
+| A0 Provable refactors | The behaviour check in CI, complete simulation path lists, hash coverage, one table of port subtypes | Done |
+| A1 Tactical HUD out of `App` | HUD feed, typed HUD actions, world picks and the tick gate moved into the tested game library | Done |
+| A2 Battle read view | One read-only interface between the battle and presentation (HUD, audio, radar) | In progress |
+| A3 Script and session adapters | Battle script hooks wired once, a declared AI interface, one session assembly for game and headless | In progress |
+| A4 Inside `TacticalBattle` | One unit-removal function, building a battle in a test without a whole campaign, hangar glue behind an interface | In progress |
+| A5 Later | Splitting `GalacticSim` inside, galactic AI scenario tests, upscaler-neutral names, launcher page state | Each needs a decision |
+
+The tier-3 parts of this run under a narrow exception to the current focus
+(`docs/DECISIONS.md "Testable seams in apps/sim: exception to the current focus"`).
+
+## How correctness is checked
+
+Parity with base Forces of Corruption is judged by behaviour, not by matching the retail game's checksums bit for bit.
+The port must reach retail's outcome but may get there its own way. Every difference is marked `[port]` in the code,
+with the reason and the tier that shows it is harmless (`docs/SIMULATION.md "Parity tiers"`).
+
+| Tier | What | How it is checked |
+| --- | --- | --- |
+| 1, exact | What a player or modder sees or relies on: formulas, constants, XML and Lua reading, visible unit states, feel | Specs from reverse-engineering notes (`docs/re/`), unit tests, and play by a person |
+| 2, statistical | What randomness drives: AI decisions, battle and auto-resolve outcomes, campaign flow | The parity harness (`tools/parity`) compares the port's distribution over many seeds with retail's |
+| 3, free | Internals: data structures, threading, memory layout, algorithms, save format | Allowed to differ, as long as tiers 1 and 2 hold |
+
+On top of the tiers:
+
+- **The behaviour check.** Synthetic scenarios record checkpoint CRC logs, which CI compares with references stored in
+  `tests/goldens/behaviour/`. A pull request that changes simulation code must carry a `Behaviour:` line, and a change
+  that moves a CRC fails unless it says so and regenerates the references (`docs/SIMULATION.md "Behaviour check"`).
+- **Worker-count checks.** The same scenarios run with different worker counts and must produce identical CRCs.
+- **Test suites.** Every test belongs to one suite: `synthetic` (runs anywhere, required in CI), `retail` (needs the
+  game's data), `vulkan` (needs a GPU) or `traces` (needs captures from the retail game). Retail and GPU results are
+  recorded local runs on the pull request.
+- **Nightly checks.** An AddressSanitizer build of the synthetic suite and MSVC `/analyze` against a stored baseline.
+- **Mod corpus.** A set of real mods is loaded and graded against a checklist (`tools/modcorpus`,
+  `docs/MODS.md "Compatibility target"`).
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `engine/` | The C++20 engine: one folder per module (`core`, `jobs`, `commands`, `vfs`, `data`, `objects`, `galactic`, `tactical`, `ai`, `lua`, `rhi`, `render`, `materials`, `shaderxlat`, `assets`, `terrain`, `anim`, `audio`, `video`, `ui`) and the hosts in `engine/apps/` (`sim`, `game`, `headless`, `crash`) |
+| `launcher/` | The Command Center launcher (Rust, egui) |
+| `tests/` | Suite lists, required-test lists, quarantine, and the stored behaviour references |
+| `tools/` | The development command (`dev.py`), lints, the parity harness, benchmark and mod-corpus tools, format tools, the landing gate |
+| `toolchain/` | Setup scripts that install the pinned compiler, SDK, CMake, Ninja, Rust and dependencies |
+| `docs/` | Standing decisions, the simulation and mod rules, reverse-engineering notes (`docs/re/`), the roadmap page |
+| `workflow/` | The source of the agent workflow skills |
+
+The standing documents are [docs/DECISIONS.md](docs/DECISIONS.md) (scope, platform, dependencies, port features, build
+policy), [docs/SIMULATION.md](docs/SIMULATION.md) (determinism, parity tiers, checksums, behaviour checks) and
+[docs/MODS.md](docs/MODS.md) (mod loading and compatibility).
 
 ## Performance examples
 
@@ -127,15 +374,23 @@ unless a note gives a later date, and compare the port with its own earlier buil
 The full measurement log, with every table and the fixes that were tried and not shipped, is
 [legacy docs/PERFORMANCE.md](https://github.com/Gabriel-Barney/Empire-at-war-vulkan-old/blob/7f911b51f0d12d0d10e8218e726af3d7ace5d9c5/docs/PERFORMANCE.md).
 
-## Status
+## Roadmap and progress
 
-**Work in progress, not yet a complete game.** The foundations are done: battles play through to an outcome, saves and
-replays work, and the mod system loads real mods such as Thrawn's Revenge. Animation states, maps, audio, story campaigns, UI art and the
-full parity check against the retail game are still being worked on.
+The [roadmap page](https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/) shows every stage of the road to
+playable as a flowchart, with live progress read from the GitHub issues. In short:
 
-The [roadmap](https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/) shows every stage of the road to
-playable, with live progress from the GitHub issues. Standing design decisions are in
-[docs/DECISIONS.md](docs/DECISIONS.md), and the simulation rules are in [docs/SIMULATION.md](docs/SIMULATION.md).
+| Stage | Done | Open |
+| --- | --- | --- |
+| Foundations | Land battle flow, game host UI wiring, save / load and replay, in-game capture, retail reference traces | Production audit and safety net |
+| Finish the core systems | Movement and combat, abilities, the finished reverse-engineering specs | Animation states, galactic and tactical AI readings, trace parity gaps, maps and map loading |
+| Campaigns and menus | Fleet groups phases 1 to 3 | UI art and fonts, audio, story campaigns end to end |
+| Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, registry, stacks and saves | Data values and limits, asset salvage, the mod corpus and grades |
+| Graphics and performance | FSR and XeSS upscaling | Multithreading and smooth ticks, the parallel simulation redesign |
+| Benchmark (side goal) | Benchmark core, rendered runs, stress scenes and reports | In-game benchmark screen |
+| Architecture (side goal) | A0, A1 | A2 to A5 |
+| Parity and QA | | Milestone 1 parity check, full QA pass |
+
+How the roadmap page is kept is under [Roadmap](#roadmap) in the developer guide.
 
 ## Forks and contributions
 
