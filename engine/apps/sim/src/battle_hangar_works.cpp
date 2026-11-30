@@ -1,6 +1,7 @@
 // #882: the battle's hangar glue that writes battle state, over a BattleHangarWriteHost (battle_hangar_works.hpp). Moved
 // from tactical_battle_hangar.cpp (hg_production, hg_production_command, hg_station_upgrade, hg_raise_tech, hg_refund,
-// hg_forget, hg_unit_removed, hg_remove_silently); the steps and their order are unchanged.
+// hg_forget, hg_unit_removed, hg_remove_silently; part 2: hg_tick, hg_spawn, hg_land_launch, hg_squadron_members,
+// hg_adopt, hg_engine_service, hg_holster_*, saber_throw_service); the steps and their order are unchanged.
 #include "alamo/sim/battle_hangar_works.hpp"
 
 #include <algorithm>
@@ -13,12 +14,14 @@
 #include "alamo/tactical/hangar/contents.hpp"
 #include "alamo/tactical/hangar/engine_loops.hpp"
 #include "alamo/tactical/hangar/hangar_system.hpp"
+#include "alamo/tactical/services/stream_rng.hpp"  // counter-based streams
 
 namespace alamo::sim {
 
 namespace th = alamo::tactical::hangar;
 
 namespace {
+Vec3 sv(tactical::Vec3 v) { return Vec3{v.x, v.y, v.z}; }
 objects::BehaviorTypeId dummy_upgrade_behavior() {
     static const objects::BehaviorTypeId id = objects::behavior_type_id("DUMMY_UPGRADE");
     return id;
@@ -210,7 +213,8 @@ void BattleHangarWorks::production(objects::ObjectStore& store, SimRng& rng) {
         } else {
             // Space: the normal tactical spawn at the builder [port: SKIRMISH_SETUP §3 puts space builds in the pool too;
             // no initial order].
-            host_->spawn_built(o.type, o.player, pos, facing, rng);
+            std::vector<objects::ObjectId> ordered;
+            (void)spawn(store, o.type, o.player, pos, facing, pos, false, rng, ordered);
         }
         // mcx4 t04 (build service 0x498170 [H], REMAINING_GAPS §1.4): a finished build of a type with
         // Tactical_Build_Increments_Tech_Level sets every player allied with the builder's owner (itself included) that
@@ -275,6 +279,254 @@ void BattleHangarWorks::station_upgrade(objects::ObjectStore& store, objects::Ob
     BattleHangarWriteHost::UnitRef again;
     if (host_->find_unit(sid, again)) host_->kill_silently(again.h);
     s_->used = true;
+}
+
+// ---- part 2: launches and spawns, adoption, engine loops, holsters, Saber_Throw ----
+
+bool BattleHangarWorks::squadron_members(const objects::GameObjectTypes& types, int32_t type, std::vector<int32_t>& members) {
+    members.clear();
+    if (type < 0 || static_cast<size_t>(type) >= types.size()) return false;
+    for (const std::string_view n : types.get(static_cast<objects::TypeIndex>(type), objects::tags::Squadron_Units)) {
+        const objects::TypeIndex m = types.resolve_name(ascii_trim(n));
+        if (m != objects::kNone) members.push_back(static_cast<int32_t>(m));
+    }
+    return !members.empty();
+}
+
+objects::ObjectId BattleHangarWorks::spawn(objects::ObjectStore& store, int32_t type, int32_t owner, Vec3 origin, Vec3 facing, Vec3 ring_center,
+                                           bool launched, SimRng& rng, std::vector<objects::ObjectId>& ordered, bool space_launch) {
+    // A launched / produced unit: a squadron (company members at `origin` with `facing`, ids ascending, then its team
+    // container) or a single ship on the first free ring spot around `ring_center`. Returns the object the hangar binds
+    // (team container, else the first member / the ship); `ordered` gets the movable units for the initial order.
+    std::vector<int32_t> members;
+    const bool squadron = space_launch ? squadron_members(host_->types(), type, members)
+                                       : host_->company_members(type, members) && !members.empty();
+    if (squadron) return host_->spawn_squadron(type, members, owner, origin, facing, launched, rng, ordered);
+    // Single ship: the first free spot on rings r = 0, 200, ..., 800 around the flyout point, 45 degree steps
+    // [port: "free" = no live battle unit within 100 units] (BattleHangarGlue::ring_spot).
+    std::vector<Vec3> occupied;
+    std::vector<BattleHangarWriteHost::UnitRow> rows;
+    host_->unit_rows(rows);
+    for (const BattleHangarWriteHost::UnitRow& u : rows)
+        if (u.live && store.alive(u.h)) occupied.push_back(store.position(u.h));
+    Vec3 at;
+    const bool found = BattleHangarGlue::ring_spot(ring_center, occupied, at);
+    // #327 t05 (0x595650 [H]): a space launch tests every ring spot and creates the ship only on one that passes; with
+    // none free nothing is created (the unbound launch rolls back in HangarSystem::clear_requests).
+    if (!found && space_launch) return objects::kNoObjectId;
+    const objects::ObjectId id = host_->spawn_unit(type, at, facing, owner);
+    if (id == objects::kNoObjectId) return objects::kNoObjectId;
+    if (host_->unit_movable(id)) ordered.push_back(id);
+    return id;
+}
+
+void BattleHangarWorks::launches(objects::ObjectStore& store, SimRng& rng) {
+    th::HangarSystem* const hangars = sys_.hangars;
+    if (!hangars) return;
+    const uint32_t frame = host_->frame();
+    // with the Hangar stream on, each carrier's entry / bay draws come from its own counter-based stream.
+    uint32_t seed = 0;
+    if (host_->hangar_stream(seed)) {
+        const th::HangarSystem::StreamOf own = [seed, frame](th::ObjectId carrier) {
+            return tactical::services::stream_rng(seed, frame, tactical::services::StreamId::Hangar,
+                                                  static_cast<uint64_t>(static_cast<uint32_t>(carrier)));
+        };
+        hangars->update(frame, rng, &own);
+    } else {
+        hangars->update(frame, rng);
+    }
+    const std::vector<th::LaunchRequest> requests(hangars->launches().begin(), hangars->launches().end());
+    for (const th::LaunchRequest& r : requests) {
+        if (r.type < 0) continue;
+        if (r.land) {  // a land structure's unit
+            land_launch(store, r, rng);
+            continue;
+        }
+        std::vector<objects::ObjectId> ordered;
+        const objects::ObjectId bound = spawn(store, r.type, r.owner, sv(r.origin), sv(r.facing), sv(r.flyout), true, rng, ordered, true);
+        if (bound == objects::kNoObjectId) continue;
+        hangars->bind_launch(r.serial, bound);
+        ++s_->launches;
+        std::vector<int32_t> squad_members;
+        const bool squadron = squadron_members(host_->types(), r.type, squad_members);  // #327 t05: Squadron_Units only (0x594dc0)
+        // #50 t06 (§2.5 [H]): a single ship's launch (the faction's Reinforcements_Enroute_SFXEvent for the local player).
+        if (!squadron) host_->present(PresentationEventKind::HangarLaunch, r.owner, bound, r.type, 0);
+        // Initial order (STATION_HANGARS_SOUND §2.5): escort -> guard the carrier (order kind 3 with the carrier as target;
+        // block flags 0x02, slot goal = the carrier, Guard_Chase_Range, followed by the movement layer); else (a
+        // station, or the carrier already gone) a formation move to the flyout point. S7 t25 (FIGHTER_FLYING §4.10 E): a
+        // single launched ship (no Squadron_Units) gets no move order.
+        if (!ordered.empty() && squadron) {
+            BattleHangarWriteHost::UnitRef c;
+            const bool carrier = r.escort && host_->find_unit(r.carrier, c) && c.live && store.alive(c.h);
+            if (carrier) {
+                // the move carries the carrier as its object goal (Coordinator::Move_To kind 3): the movement layer
+                // follows it (A1_READINGS §33.4.1).
+                host_->order_guard(ordered, store.position(c.h), r.carrier, rng);
+            } else {
+                host_->order_move(ordered, sv(r.flyout), rng);
+            }
+        }
+    }
+    hangars->clear_requests();
+    // r3g t03 (signal 10): a land unit that has finished its exit move has left its structure (Close).
+    for (const objects::ObjectId id : hangars->leaving_units())
+        if (host_->move_done(id)) hangars->unit_left(id, frame);
+}
+
+void BattleHangarWorks::land_launch(objects::ObjectStore& store, const th::LaunchRequest& r, SimRng& rng) {
+    // r3g t03 (0x594dc0 land branch): the unit (or a company: its members at the spawn point, then the team container) at
+    // the spawn point with the spawn facing, spawned flag, then a move to the fly-out point (along the facing).
+    // #44 t02 (Spawn_Garrison_On_Load, 0x593960 [H]): the bulk spawn (no leaving unit) creates its units at the fly-out
+    // point itself, with the same facing, and gives them no move.
+    const Vec3 at = r.leaving ? sv(r.origin) : sv(r.flyout);
+    std::vector<objects::ObjectId> ordered;
+    objects::ObjectId bound = objects::kNoObjectId;
+    std::vector<int32_t> members;
+    if (host_->company_members(r.type, members) && !members.empty()) {
+        bound = spawn(store, r.type, r.owner, at, sv(r.facing), at, true, rng, ordered);
+    } else {
+        bound = host_->spawn_unit(r.type, at, sv(r.facing), r.owner);
+        BattleHangarWriteHost::UnitRef u;
+        if (host_->find_unit(bound, u)) {
+            host_->mark_hangar_spawned(bound);  // spawned (+0x3a2 |= 2)
+            if (host_->unit_movable(bound)) ordered.push_back(bound);
+        }
+    }
+    if (bound == objects::kNoObjectId) return;
+    sys_.hangars->bind_launch(r.serial, bound);
+    ++s_->launches;
+    if (r.leaving && !ordered.empty()) host_->order_move(ordered, sv(r.flyout), rng);
+}
+
+const BattleHolsterType* BattleHangarWorks::holster_type(objects::TypeIndex t) {
+    const objects::GameObjectTypes& types = host_->types();
+    if (t >= types.size() || !sys_.holster_types) return nullptr;
+    std::vector<BattleHolsterType>& cache = *sys_.holster_types;
+    if (cache.size() != types.size()) cache.resize(types.size());
+    BattleHolsterType& h = cache[t];
+    if (!h.known) {
+        h.known = 1;
+        constexpr uint32_t kFps = 30;
+        h.desc.transition_frames = th::holster_frames(types.get(t, objects::tags::Holster_Transition_Time_In_Secs), kFps);
+        h.desc.min_drawn_frames = th::holster_frames(types.get(t, objects::tags::Holster_Minimum_Drawn_Time_In_Secs), kFps);
+        h.desc.disable_engine_loops = types.get(t, objects::tags::Holster_Disable_Engine_Loops);
+        h.bone = std::string(ascii_trim(types.get(t, objects::tags::Holster_Weapon_Bone_Name)));
+        h.has_bone_name = h.bone.empty() ? 0 : 1;
+    }
+    return &h;
+}
+
+void BattleHangarWorks::holster_attach(const objects::ObjectStore& st, objects::ObjectHandle h, objects::ObjectId id) {
+    // Initialise (0x6355c0) / placed (0x635180): only for an object that carries HOLSTER_WEAPON in its current behaviour
+    // list and whose model has Holster_Weapon_Bone_Name (BattleCatalog model data); else the behaviour does nothing.
+    if (!st.alive(h) || !st.has_behavior(h, objects::beh::HolsterWeapon)) return;
+    const BattleHolsterType* ht = holster_type(st.type(h));
+    if (!ht || !ht->has_bone_name) return;
+    if (host_->model_bone(st, h, ht->bone) <= 0) return;
+    sys_.loops->holster_attach(id, host_->frame());
+}
+
+void BattleHangarWorks::adopt(const objects::ObjectStore* st, objects::ObjectHandle h, objects::ObjectId id, uint32_t type, bool engine_loop,
+                              SimRng& rng) {
+    if (st) holster_attach(*st, h, id);  // before mode enter, so a holster hero starts suppressed (no hum)
+    const uint32_t frame = host_->frame();
+    if (engine_loop) sys_.loops->mode_enter(id, frame);
+    th::HangarSystem* const hangars = sys_.hangars;
+    const std::vector<int32_t>* const desc = sys_.hangar_desc;
+    if (!hangars || !desc || type >= desc->size() || (*desc)[type] < 0) return;
+    if (hangars->add_carrier(id, static_cast<uint32_t>((*desc)[type]), frame, &rng)) {
+        s_->used = true;
+        if (host_->spawn_off()) hangars->set_spawn_enabled(id, false);  // bkg3 b0028: +0x3CB = 0 (tactical_battle.hpp)
+    }
+}
+
+void BattleHangarWorks::engine_service() {
+    // SP5: the per-unit inputs come from the host's const reads (gathered in parallel there); EngineLoops (sorted records,
+    // an op list) is then serviced serially in unit order.
+    std::vector<BattleHangarWriteHost::EngineInput> in;
+    host_->engine_inputs(in);
+    const uint32_t frame = host_->frame();
+    for (const BattleHangarWriteHost::EngineInput& e : in) {
+        if (e.kind == 1) sys_.loops->locomotor_service(e.id, e.speed, e.flag, frame);
+        else if (e.kind == 2) sys_.loops->walk_service(e.id, e.flag, frame);
+    }
+}
+
+void BattleHangarWorks::holster_service(const objects::ObjectStore& st) {
+    // Service 0x635750 (interval 1), ascending id. Engaged: a current attack target (0x397a40), a running Berserker (SAP
+    // +0x2cc), the current clip ATTACK / SPINMOVE, or a hero clash (+0x3b4, kUnitHeroClash). cu8j t03
+    // (CU8F_T01_T02_T07_RE §2.6 / §2.7): a thrown saber is in flight from the throw up to and including the ability's end
+    // (the stand-in scheduled by saber_schedule); on the end frame the service still sees it in flight, so the held draw
+    // transition clears and the hum is unsuppressed on the next frame, as in retail.
+    th::EngineLoops& loops = *sys_.loops;
+    const uint32_t frame = host_->frame();
+    std::vector<BattleHangarWriteHost::UnitRow> rows;
+    host_->unit_rows(rows);
+    for (const BattleHangarWriteHost::UnitRow& u : rows) {
+        const objects::ObjectId id = u.id;
+        if (!u.live || !loops.has_holster(id) || !st.alive(u.h)) continue;
+        const BattleHolsterType* ht = holster_type(st.type(u.h));
+        if (!ht) continue;
+        const bool engaged = host_->holster_engaged(id);
+        // the scheduled throw, then the service (the saber in flight from the throw to the ability's end), then
+        // the catch snap (only a real catch) and the end.
+        loops.saber_service(id, frame, true);
+        loops.holster_service(id, ht->desc, engaged, loops.saber_in_flight(id), frame);
+        loops.saber_service(id, frame, false);
+    }
+}
+
+void BattleHangarWorks::saber_throw_service(const objects::ObjectStore& st) {
+    // cu8k t01 (legacy docs/re/CU8F_T01_T02_T07_RE.md §2.7 items 1, 2, 4): the throw at SWORD_THROW's half (kSaberThrowDelay [M]); from the
+    // throw + 6 SWORD_CONTROL: the saber gone (expired / detonated) -> the ability ends now; within Catch_Dist (3D, the
+    // thrower's position to the saber's) -> SWORD_CATCH (snap drawn now) and the end 11 frames later. A thrower that is
+    // gone drops its record (the saber flies on as a projectile).
+    std::vector<BattleHangarState::SaberThrow>& sabers = s_->sabers;
+    if (sabers.empty()) return;
+    th::EngineLoops& loops = *sys_.loops;
+    const uint32_t frame = host_->frame();
+    size_t w = 0;
+    for (size_t k = 0; k < sabers.size(); ++k) {
+        BattleHangarState::SaberThrow& s = sabers[k];
+        BattleHangarWriteHost::UnitRef u;
+        bool keep = host_->find_unit(s.thrower, u) && u.live && st.alive(u.h) && host_->in_combat(s.thrower);
+        // r3h t01 (§2.7 item 2): SWORD_THROW finishes 5 frames after the throw -> SWORD_CONTROL (0x6d) loops (speed 1)
+        // while the saber flies. [port] blend 0.1 (as the throw); SWORDSPIN (0x6f) on the saber needs a model row the
+        // port's saber projectile does not have.
+        if (keep && s.serial != 0 && s.end_frame == 0 && frame == s.throw_frame + 5) host_->play_clip(s.thrower, 0x6d, true, 1.0f, 0.1f);
+        if (keep && s.serial == 0) {
+            if (frame >= s.throw_frame) {
+                // Spawn_Projectile 0x54ade0: shooter the thrower, target the recorded object, fire-at point T, max travel =
+                // the Saber_Name type's Projectile_Max_Flight_Distance (+ radius + |dz|). [port] spawned at the thrower's
+                // target point (position + Ranged_Target_Z_Adjust): retail's spawn point is about 19 units off (a bone).
+                s.serial = s.projectile >= 0 ? host_->launch_saber(s) : 0u;
+                if (s.serial == 0) {  // spawn failure: the ability ends
+                    loops.saber_resolve(s.thrower, 0u, frame);
+                    keep = false;
+                }
+            }
+        } else if (keep && s.end_frame != 0) {
+            keep = frame < s.end_frame;
+        } else if (keep && frame >= s.throw_frame + 6) {
+            Vec3 sp;
+            if (!host_->saber_position(s.serial, sp)) {  // gone: end now (epsilon 0: the saber stepped before)
+                loops.saber_resolve(s.thrower, 0u, frame);
+                keep = false;
+            } else {
+                const Vec3 me = host_->combat_position(s.thrower);
+                const float dx = sp.x - me.x, dy = sp.y - me.y, dz = sp.z - me.z;
+                if (s.catch_dist > 0.0f && dx * dx + dy * dy + dz * dz < s.catch_dist * s.catch_dist) {
+                    s.end_frame = frame + 11u;  // SWORD_CATCH (30 frames at speed 3) finishes at the 10th advance after its play
+                    loops.saber_resolve(s.thrower, frame, s.end_frame);
+                    host_->play_clip(s.thrower, 0x6e, false, 3.0f, 0.1f);  // SWORD_CATCH (0x6e), speed 3 [port: blend 0.1]
+                }
+            }
+        }
+        if (!keep) continue;
+        if (w != k) sabers[w] = sabers[k];
+        ++w;
+    }
+    sabers.resize(w);
 }
 
 }  // namespace alamo::sim

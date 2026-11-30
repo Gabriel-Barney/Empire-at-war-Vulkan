@@ -17,7 +17,11 @@
 //     the tech raise of Tactical_Build_Increments_Tech_Level, a gone builder;
 //   * unit_removed / remove_silently: a builder's orders refunded, a container's contents removed the next frame (the
 //     skirmish tech decrement of Tactical_Destruction_Decrements_Tech_Level);
-//   * station_upgrade: the new station, the contents move, tech +1 for the owner and its allies, the old one killed.
+//   * station_upgrade: the new station, the contents move, tech +1 for the owner and its allies, the old one killed;
+//   * spawn: a single ship on a free ring spot (none: nothing for a space launch), a company through the battle's
+//     squadron spawn;
+//   * adopt / engine_service: the engine mode enter and the per-unit loop services;
+//   * saber_throw_service: the throw, SWORD_CONTROL, the catch and the end, a gone saber or thrower, a failed spawn.
 
 #include "battle_test_fixture.hpp"
 #include "alamo/sim/battle_hangar_glue.hpp"
@@ -169,7 +173,6 @@ struct FakeHost final : BattleHangarWriteHost {
         note("spawn %lld %lld %lld", type, owner, id);
         return id;
     }
-    void spawn_built(int32_t type, int32_t owner, Vec3, Vec3, SimRng&) override { note("built %lld %lld", type, owner); }
     void add_upgrade_abilities(objects::ObjectId id, objects::TypeIndex type, int32_t owner, SimRng&) override {
         note("abilities %lld %lld %lld", id, type, owner);
     }
@@ -182,6 +185,83 @@ struct FakeHost final : BattleHangarWriteHost {
     }
     void complete_station_upgrade(objects::ObjectId old_station, objects::ObjectId new_station) override {
         note("upgrade %lld %lld", old_station, new_station);
+    }
+
+    // --- launches, engine loops, holsters, Saber_Throw (#882 part 2) ---
+    std::map<int32_t, std::vector<int32_t>> companies;  // company_members
+    std::map<objects::ObjectId, bool> movable;          // unit_movable (absent: true)
+    std::map<objects::ObjectId, bool> moved;            // move_done (absent: false)
+    std::map<objects::ObjectId, int> bones;             // model_bone per object id (absent: 0)
+    std::map<objects::ObjectId, bool> engaged;          // holster_engaged
+    std::map<uint32_t, Vec3> saber_at;                  // saber_position per serial (absent: gone)
+    std::map<objects::ObjectId, Vec3> combat_at;
+    uint32_t next_serial = 0;                           // 0: launch_saber fails
+    bool off = false;
+    std::vector<EngineInput> engine;
+    bool hangar_stream(uint32_t&) const override { return false; }
+    bool company_members(int32_t type, std::vector<int32_t>& members) const override {
+        const auto it = companies.find(type);
+        members = it == companies.end() ? std::vector<int32_t>{} : it->second;
+        return it != companies.end();
+    }
+    objects::ObjectId spawn_squadron(int32_t type, std::span<const int32_t> members, int32_t owner, Vec3 origin, Vec3, bool launched, SimRng&,
+                                     std::vector<objects::ObjectId>& ordered) override {
+        objects::ObjectId first = objects::kNoObjectId;
+        for (const int32_t m : members) {
+            const objects::ObjectId id = add_unit(static_cast<objects::TypeIndex>(m), owner, origin, true);
+            if (first == objects::kNoObjectId) first = id;
+            ordered.push_back(id);
+        }
+        note("squadron %lld %lld %lld", type, owner, launched);
+        return first;
+    }
+    void mark_hangar_spawned(objects::ObjectId id) override { note("spawned %lld", id); }
+    bool unit_movable(objects::ObjectId id) const override {
+        const auto it = movable.find(id);
+        return unit_refs.count(id) && (it == movable.end() || it->second);
+    }
+    void unit_rows(std::vector<UnitRow>& out) const override {
+        out.clear();
+        for (const auto& [id, live] : unit_list) {
+            const auto it = unit_refs.find(id);
+            out.push_back(UnitRow{id, it == unit_refs.end() ? objects::ObjectHandle{} : it->second.h, live && it != unit_refs.end() && it->second.live});
+        }
+    }
+    void order_move(std::span<const objects::ObjectId> ids, Vec3 to, SimRng&) override {
+        note("move %lld %lld %lld", static_cast<long long>(ids.size()), static_cast<long long>(to.x), static_cast<long long>(to.y));
+    }
+    void order_guard(std::span<const objects::ObjectId> ids, Vec3, objects::ObjectId carrier, SimRng&) override {
+        note("guard %lld %lld", static_cast<long long>(ids.size()), carrier);
+    }
+    bool move_done(objects::ObjectId id) const override {
+        const auto it = moved.find(id);
+        return it != moved.end() && it->second;
+    }
+    bool spawn_off() const override { return off; }
+    void engine_inputs(std::vector<EngineInput>& out) const override { out = engine; }
+    int model_bone(const objects::ObjectStore& st, objects::ObjectHandle h, std::string_view) const override {
+        const auto it = bones.find(st.id(h));
+        return it == bones.end() ? 0 : it->second;
+    }
+    bool holster_engaged(objects::ObjectId id) const override {
+        const auto it = engaged.find(id);
+        return it != engaged.end() && it->second;
+    }
+    bool in_combat(objects::ObjectId id) const override { return unit_refs.count(id) > 0; }
+    void play_clip(objects::ObjectId id, int32_t anim, bool loop, float, float) override { note("clip %lld %lld %lld", id, anim, loop); }
+    uint32_t launch_saber(const BattleHangarState::SaberThrow& s) override {
+        note("saber %lld %lld", s.thrower, s.projectile);
+        return next_serial;
+    }
+    bool saber_position(uint32_t serial, Vec3& out) const override {
+        const auto it = saber_at.find(serial);
+        if (it == saber_at.end()) return false;
+        out = it->second;
+        return true;
+    }
+    Vec3 combat_position(objects::ObjectId id) const override {
+        const auto it = combat_at.find(id);
+        return it == combat_at.end() ? Vec3{} : it->second;
     }
 };
 
@@ -417,7 +497,8 @@ void test_production_completion(const Data& d) {
     // alone)
     w.host.prod->enqueue(0, base0, frigate, 0.0f, 0, 0);
     k.w.production(w.store, rng);
-    CHECK(logged(w.host, line("built %lld %lld", frigate, 0)));
+    CHECK(std::any_of(w.host.log.begin(), w.host.log.end(),
+                      [&](const std::string& s) { return s.rfind(line("spawn %lld %lld ", frigate, 0), 0) == 0; }));
     w.host.in_space = false;
     w.host.prod->enqueue(0, base0, frigate, 0.0f, 0, 0);
     w.host.prod->enqueue(2, base0, static_cast<int32_t>(ti(d, "S10_Land_Upgrade")), 0.0f, 0, 1);
@@ -499,6 +580,133 @@ void test_station_upgrade(const Data& d) {
     std::printf("  station upgrade: ok\n");
 }
 
+// a Works with engine loops and the per-type tables (part 2)
+struct Works2 {
+    BattleHangarState s;
+    tactical::hangar::ContentsSystem contents;
+    tactical::hangar::EngineLoops loops;
+    std::vector<int32_t> desc;
+    std::vector<BattleHolsterType> holsters;
+    BattleHangarWorks w;
+    explicit Works2(World& world)
+        : w(world.host, s, BattleHangarSystems{&contents, world.host.prod.get(), nullptr, &loops, &desc, &holsters}) {
+        s.tech_bonus.assign(world.host.players.size(), 0);
+    }
+};
+
+bool starts(const FakeHost& h, const std::string& prefix) {
+    return std::any_of(h.log.begin(), h.log.end(), [&](const std::string& s) { return s.rfind(prefix, 0) == 0; });
+}
+
+void test_spawn(const Data& d) {
+    World w(d);
+    Works2 k(w);
+    SimRng rng(7);
+    const auto frigate = static_cast<int32_t>(ti(d, "S10_Frigate")), trooper = static_cast<int32_t>(ti(d, "S10_Trooper"));
+    const Vec3 c{1000.0f, 0.0f, 0.0f}, face{1.0f, 0.0f, 0.0f};
+    // a single ship: the first free ring spot (a live unit on the centre, so ring 1's first spot: +200 on x); movable
+    // units are ordered
+    w.host.add_unit(ti(d, "S10_Frigate"), 1, c, true);
+    std::vector<objects::ObjectId> ordered;
+    const objects::ObjectId ship = k.w.spawn(w.store, frigate, 0, c, face, c, true, rng, ordered, true);
+    CHECK(ship != objects::kNoObjectId && ordered == std::vector<objects::ObjectId>({ship}));
+    CHECK(w.store.position(w.store.find(ship)).x == c.x + 200.0f && w.store.owner(w.store.find(ship)) == 0);
+    // a dead unit's position does not block a spot; an immobile ship is not ordered
+    const objects::ObjectId dead = w.host.add_unit(ti(d, "S10_Frigate"), 1, Vec3{-5000.0f, 0.0f, 0.0f}, false);
+    w.host.movable[dead + 1] = false;  // the next id: the ship spawned below
+    ordered.clear();
+    const objects::ObjectId at_dead = k.w.spawn(w.store, frigate, 0, Vec3{}, face, Vec3{-5000.0f, 0.0f, 0.0f}, true, rng, ordered, true);
+    CHECK(at_dead == dead + 1 && w.store.position(w.store.find(at_dead)).x == -5000.0f && ordered.empty());
+    // the rings full: a space launch creates nothing; any other spawn goes to the centre
+    for (int i = 0; i < 40; ++i) {
+        std::vector<objects::ObjectId> o;
+        (void)k.w.spawn(w.store, frigate, 0, Vec3{}, face, Vec3{0.0f, 5000.0f, 0.0f}, true, rng, o, true);
+    }
+    const size_t before = w.host.log.size();
+    ordered.clear();
+    CHECK(k.w.spawn(w.store, frigate, 0, Vec3{}, face, Vec3{0.0f, 5000.0f, 0.0f}, true, rng, ordered, true) == objects::kNoObjectId);
+    CHECK(w.host.log.size() == before);
+    const objects::ObjectId centre = k.w.spawn(w.store, frigate, 0, Vec3{}, face, Vec3{0.0f, 5000.0f, 0.0f}, false, rng, ordered, false);
+    CHECK(centre != objects::kNoObjectId && w.store.position(w.store.find(centre)).y == 5000.0f);
+    // a company (not a space launch): the battle's squadron spawn with its members; a space launch reads Squadron_Units only
+    w.host.companies[trooper] = {trooper, trooper};
+    ordered.clear();
+    const objects::ObjectId squad = k.w.spawn(w.store, trooper, 2, c, face, c, true, rng, ordered);
+    CHECK(squad != objects::kNoObjectId && ordered.size() == 2 && logged(w.host, line("squadron %lld %lld %lld", trooper, 2, 1)));
+    std::vector<int32_t> members;
+    CHECK(!BattleHangarWorks::squadron_members(d.types, trooper, members) && members.empty());
+    CHECK(!BattleHangarWorks::squadron_members(d.types, -1, members));
+    std::printf("  spawns: %zu writes\n", w.host.log.size());
+}
+
+void test_adopt_and_engine_loops(const Data& d) {
+    World w(d);
+    Works2 k(w);
+    SimRng rng(7);
+    const objects::ObjectId a = w.unit("S10_Frigate", 0), b = w.unit("S10_Frigate", 1);
+    // adopt: an engine-loop unit enters its mode (Idle on); a type without a hangar descriptor adds no carrier
+    k.w.adopt(&w.store, w.host.unit_refs[a].h, a, static_cast<uint32_t>(ti(d, "S10_Frigate")), true, rng);
+    k.w.adopt(nullptr, w.host.unit_refs[b].h, b, 0xFFFFFFFFu, false, rng);
+    CHECK(!k.loops.requests().empty() && k.loops.requests().front().id == a && !k.s.used);
+    for (const auto& r : k.loops.requests()) CHECK(r.id == a);
+    k.loops.clear_requests();
+    // the engine service: a fast SimpleSpace unit turns its moving loop on, a moving Walk unit too; kind 0 nothing
+    w.host.engine = {{a, 1, false, 1000.0f}, {b, 0, false, 0.0f}};
+    k.w.engine_service();
+    const size_t moving = k.loops.requests().size();
+    CHECK(moving > 0);
+    for (const auto& r : k.loops.requests()) CHECK(r.id == a && r.frame == w.host.now);
+    // in hyperspace: no service
+    k.loops.clear_requests();
+    w.host.engine = {{a, 1, true, 0.0f}};
+    k.w.engine_service();
+    CHECK(k.loops.requests().empty());
+    std::printf("  adopt and engine loops: %zu requests\n", moving);
+}
+
+void test_saber_throw(const Data& d) {
+    World w(d);
+    Works2 k(w);
+    const objects::ObjectId luke = w.unit("S10_Trooper", 0), gone = w.unit("S10_Trooper", 0, false);
+    using S = BattleHangarState::SaberThrow;
+    w.host.now = 50;
+    // before the throw frame: waiting; a thrower that is gone drops its record; a projectile that fails ends the ability
+    k.s.sabers = {S{luke, objects::kNoObjectId, Vec3{}, 52, 0, 3, 40.0f, 0}, S{gone, objects::kNoObjectId, Vec3{}, 50, 0, 3, 40.0f, 0},
+                  S{luke, objects::kNoObjectId, Vec3{}, 50, 0, -1, 40.0f, 0}};
+    k.w.saber_throw_service(w.store);
+    CHECK(k.s.sabers.size() == 1 && k.s.sabers[0].serial == 0 && !starts(w.host, "saber"));
+    // the throw: the projectile spawned (serial kept)
+    w.host.now = 52;
+    w.host.next_serial = 9;
+    k.w.saber_throw_service(w.store);
+    CHECK(k.s.sabers.size() == 1 && k.s.sabers[0].serial == 9 && logged(w.host, line("saber %lld %lld", luke, 3)));
+    // throw + 5: SWORD_CONTROL loops; throw + 6 with the saber far: flying on
+    w.host.saber_at[9] = Vec3{500.0f, 0.0f, 0.0f};
+    w.host.now = 57;
+    k.w.saber_throw_service(w.store);
+    CHECK(logged(w.host, line("clip %lld %lld %lld", luke, 0x6d, 1)));
+    w.host.now = 58;
+    k.w.saber_throw_service(w.store);
+    CHECK(k.s.sabers.size() == 1 && k.s.sabers[0].end_frame == 0);
+    // within Catch_Dist: SWORD_CATCH and the end 11 frames later; the record goes on the end frame
+    w.host.saber_at[9] = Vec3{30.0f, 0.0f, 10.0f};
+    w.host.now = 60;
+    k.w.saber_throw_service(w.store);
+    CHECK(k.s.sabers.size() == 1 && k.s.sabers[0].end_frame == 71 && logged(w.host, line("clip %lld %lld %lld", luke, 0x6e, 0)));
+    w.host.now = 70;
+    k.w.saber_throw_service(w.store);
+    CHECK(k.s.sabers.size() == 1);
+    w.host.now = 71;
+    k.w.saber_throw_service(w.store);
+    CHECK(k.s.sabers.empty());
+    // a saber that is gone: the ability ends at once
+    k.s.sabers = {S{luke, objects::kNoObjectId, Vec3{}, 60, 4, 3, 40.0f, 0}};
+    w.host.now = 80;
+    k.w.saber_throw_service(w.store);
+    CHECK(k.s.sabers.empty());
+    std::printf("  Saber_Throw: ok\n");
+}
+
 }  // namespace
 
 int main() {
@@ -521,6 +729,12 @@ int main() {
     test_removal_and_orphans(*d);
     std::printf("#882 hangar works: station upgrade\n");
     test_station_upgrade(*d);
+    std::printf("#882 hangar works: spawns\n");
+    test_spawn(*d);
+    std::printf("#882 hangar works: adopt and engine loops\n");
+    test_adopt_and_engine_loops(*d);
+    std::printf("#882 hangar works: Saber_Throw\n");
+    test_saber_throw(*d);
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

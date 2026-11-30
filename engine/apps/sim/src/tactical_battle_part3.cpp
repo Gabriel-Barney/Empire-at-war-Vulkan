@@ -768,9 +768,10 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
             st.aim = Vec3{e.point.x, e.point.y, e.point.z};
             st.throw_frame = frame_ + ta::kSaberThrowDelay;
             if (abilities_) abilities_->saber_params(e.id, st.projectile, st.catch_dist);
-            sabers_.erase(std::remove_if(sabers_.begin(), sabers_.end(), [&](const SaberThrowState& x) { return x.thrower == e.id; }),
-                          sabers_.end());  // a new throw replaces a pending one (as saber_schedule)
-            sabers_.push_back(st);
+            std::vector<SaberThrowState>& sabers = hg_.sabers;
+            sabers.erase(std::remove_if(sabers.begin(), sabers.end(), [&](const SaberThrowState& x) { return x.thrower == e.id; }),
+                         sabers.end());  // a new throw replaces a pending one (as saber_schedule)
+            sabers.push_back(st);
             engine_loops_.saber_schedule(e.id, st.throw_frame, 0u, tactical::hangar::EngineLoops::kSaberOpenEnd);
             // r3h t01 (CU8F_T01_T02_T07_RE §2.7 item 1): the apply plays SWORD_THROW (0x6c) one-shot, blend 0.1, speed 3.
             play_battle_clip(e.id, 0x6c, false, 3.0f, 0.1f);
