@@ -2142,9 +2142,10 @@ private:
     void attach_rocket_terrain();          // land heightmap for spline rockets (setup and after a load)
     void share_groups_sync();              // squadron share groups (tick start and after a load)
     friend class BattleHooks;
-    friend class BattleAi;  // A1 tactical AI hookup (battle_ai.hpp): perception snapshot + AI order execution
     friend struct TacticalBattleTestAccess;  // tests only (engine/apps/sim/tests/tactical_battle_test_access.hpp)
-    tactical::fog::FogOfWar* fog_rw() { return fog_on_ ? &fog_ : nullptr; }  // friends' mutable fog
+public:  // #817 BattleAi host interface
+    tactical::fog::FogOfWar* fog_rw() { return fog_on_ ? &fog_ : nullptr; }  // mutable fog (the AI's lane writes; null: no fog)
+private:
     // s78k t05 test seams (ALAMO_SIM_HAVE_ANIM; without it both return false): the combat hook of slot 47 (the attack-idle
     // pose, CombatHooks::attack_idle) on `id` with the caller's generator, and a clip play on the battle's animation world
     // (index 0, looping, hard cut). False when the battle has no animation world or `id` has no row in it.
@@ -2203,6 +2204,7 @@ private:
     bool deploy_unload_ = false;  // deploy places a landing object's company (keeps the side facing; transient)
     std::vector<Vec3> drop_face_;  // per member (deploy's member index), the landing unload facing (transient)
     // a1i t04 (A1_READINGS §35.2): one landing object (TransportDataPack fields in brackets).
+public:  // #817 BattleAi host interface
     struct Landing {
         objects::ObjectId id = objects::kNoObjectId;
         objects::ObjectHandle h;
@@ -2220,6 +2222,7 @@ private:
         std::vector<Vec3> targets;       // [+0x78] exit targets (world), one per step
         std::vector<objects::ObjectId> units;  // [+0xa8] unloaded units (locked while unloading)
     };
+private:
     // The land landing object of a Company_Transport_Unit company (id kNoObjectId: none).
     Landing spawn_landing(TacticalMode& mode, const Participant& p, float x, float y);
     uint32_t landing_step_frames(int32_t player) const;  // 2 s x (1 + Reinforcement_Deploy_Time_Multiplier list)
@@ -2271,7 +2274,9 @@ private:
     // The S10 stand-in [port] (the one copy; BattleAi::standin_orders calls it): each movable unit not skipped
     // attacks its nearest enemy (land: the auto-attack block push; space: a move to 70 % of its range). `skip_owner`
     // leaves out the owners another orderer drives (BattleAi: the players its tactical AI controls); empty = none.
+public:  // #817 BattleAi host interface
     void issue_orders(TacticalMode& mode, SimRng& rng, const std::function<bool(int32_t)>& skip_owner = {});
+private:
     void retreat_policy();
     void complete_retreat(TacticalMode& mode, uint8_t side);
     // --- space retreat jump-out flight (TRU1_C_RE §2; tactical_battle_retreat.cpp) ---
@@ -2391,15 +2396,19 @@ private:
     bool victory_relevant(uint32_t type);
     void finish(int32_t winner, uint8_t victory, int32_t retreated);
     float side_power(uint8_t side) const;
+public:  // #817 BattleAi host interface
     int32_t side_player(uint8_t side) const {
         return side == 0 ? req_.info.defender : side == 1 ? req_.info.attacker : skirmish_slot_player(side);
     }
+private:
     uint8_t owner_side(int32_t owner) const;  // 0 the defender, a skirmish slot k >= 2 -> k, else 1
     // #334 t01: a unit a retreat of `side` takes along (the flag, the list, the turn, the attrition, the end): one of the
     // side's own, not a third party's (a map unit of neither side, which owner_side also puts on side 1). Retail's retreat
     // is per player (SpaceRetreatCoordinatorClass vf11 0x5335f0 [H]: the retreating player's objects).
     bool retreat_side_unit(const Unit& u, int32_t side) const;
+public:  // #817 BattleAi host interface
     Unit* unit_by_id(objects::ObjectId id);
+private:
     // cu8j t02 (MOVEMENT §4.7.1): the adopt 0x39bcb0 of object h - the predicate (not a TEAM member; the mode's locomotor
     // kind, a TEAM_LOCOMOTOR container only when a member's locomotor admits; [port] builders and hyperspacing objects are
     // not tested), then for a movement unit MovementSystem::adopt (no draw while it has a coordinator; `leave` first leaves
@@ -2504,7 +2513,9 @@ private:
     // S7 t22 (FIGHTER_FLYING §4.9): the formation records (FighterFormationRecord, sorted by key, saved in battle.state).
     // fighter_order: a move / attack order of `ids` (fighters only; members map to their squadron) replaces their
     // formation (flags 0x01 attack-move / 0x02 guard, slot goal, object block); fighter_order_clear: Stop.
+public:  // #817 BattleAi host interface
     void fighter_order(std::span<const objects::ObjectId> ids, uint8_t flags, Vec3 goal, objects::ObjectId goal_object = kNoObjectId);
+private:
     void fighter_order_clear(std::span<const objects::ObjectId> ids);
     objects::ObjectId fighter_key(const Unit& u) const;  // the squadron container's id (TEAM container), else the unit's
     FighterFormationRecord* fighter_formation_mut(objects::ObjectId key);
@@ -2565,7 +2576,9 @@ private:
     // land_order: a land order of `ids` (members map to their mover) replaces their record; land_order_clear: Stop.
     void land_order(std::span<const objects::ObjectId> ids, uint8_t flags, Vec3 goal, objects::ObjectId goal_object = kNoObjectId);
     void land_order_clear(std::span<const objects::ObjectId> ids);
+public:  // #817 BattleAi host interface
     const LandFormationRecord* land_formation(objects::ObjectId mover) const;
+private:
     // 0x4160a0(F, u, c, &Rr) on land (BKR1 Q8 [H]; FIGHTER_FLYING §4.10 A without the Space_Layer gate) for mover record `r`
     // and its TARGETING unit `unit`; c = kNoObjectId: the scan cube test. Read-only (combat's parallel gather calls it).
     uint8_t land_chase(const objects::ObjectStore& store, const LandFormationRecord& r, objects::ObjectId unit, objects::ObjectId cand,
@@ -2575,7 +2588,9 @@ private:
     // Service_Land 0x634810's Auto_Engage (LocomotorCommon 0x42d0f0) per record, the auto block's checks (0x4192b0 step 4 /
     // 0x410a60 with n = 2) and pops, and the land kUnitScanQuery flags. Serial, ascending mover, before the attack blocks.
     void land_engage_service(TacticalMode& mode, SimRng& rng);
+public:  // #817 BattleAi host interface
     bool land_auto_pushed(objects::ObjectId unit) const;  // the unit's mover record holds an auto block
+private:
     std::vector<objects::ObjectId> land_mover_units(objects::ObjectId mover) const;  // a squad's members, else the mover
     objects::ObjectId land_mover_target_unit(objects::ObjectId mover);  // its TARGETING unit (the container, else the lead)
     // Push 0x41fd30 of an auto / step-10 attack block on object t (unit tu: the record's TARGETING unit)
@@ -2593,8 +2608,10 @@ private:
     void land_run_top(TacticalMode& mode, std::span<const objects::ObjectId> movers, SimRng& rng);  // plan the new top
     void land_pop_effects(const tactical::movement::FighterBlock& t, objects::ObjectId mover);  // #491: Pop's member loop
     // #490: the guard follow's 30-frame check drops a guard top with waypoints below it once the guarded object stops
+public:  // #817 BattleAi host interface
     std::vector<objects::ObjectId> land_guard_pop(TacticalMode& mode, std::span<const objects::ObjectId> movers, objects::ObjectId target,
                                                   SimRng& rng);  // -> the movers whose guard was dropped
+private:
     static constexpr float kLandPatrolRadius = 20.0f;  // 0x420f70: the land patrol-loop radius (space 80)
     uint32_t land_type_of(objects::ObjectId mover) const;
     // cmb1 review: a block's object as a live unit - the unit, or for a land TEAM container its first live member ([port],
@@ -2729,7 +2746,9 @@ private:
     objects::ObjectId team_pick(const TacticalMode& mode, const Container& c, Vec3 from, objects::ObjectId group,
                                 std::vector<TeamPick>& picks) const;
     void team_attack_set(objects::ObjectId attacker, objects::ObjectId container, objects::ObjectId member, bool goal);
+public:  // #817 BattleAi host interface
     void team_attack_drop(std::span<const objects::ObjectId> ids);
+private:
     void team_attack_service(TacticalMode& mode, SimRng& rng);  // after the combat tick's events
     // ---- s78n t20 stage A: land attack blocks (FIGHTER_FLYING §4.11 A / E [H], MOVEMENT §4.3.2 items 6 / 8) ----
     // One record per mover (a steering squad's container, else the unit) that was given an attack on an object: the
@@ -2779,11 +2798,15 @@ private:
     // AttackBlock::flags host-only bit (0x40) - a unit Attack_Move on a non-hostile attackable object (kind 3 with
     // flag 0x01, no Order_Attack, no lock: BKT1_ATTACK_RE §3 [H]); masked off the movement order's flags.
     static constexpr uint8_t kAttackBlockNoLock = 0x40;  // (0x40: no movement flag uses it in the port)
+public:  // #817 BattleAi host interface
     objects::ObjectId attack_mover(objects::ObjectId unit) const;  // the squad container `unit` steers to, else `unit`
+private:
     // Stage A's c (0x40edd0): CombatSystem::can_hit of `unit`, for a steering squad member from its container's position
     // (s78n t20 review: TeamTargeting's origin, TACTICAL_COMBAT §5.4.4 item 2.1; the combat system's team positions are
     // only set for the combat tick, so between ticks can_hit alone tests from the head member's own position).
+public:  // #817 BattleAi host interface
     tactical::combat::CanHit attack_can_hit(objects::ObjectId unit, objects::ObjectId target) const;
+private:
     // The stand-in loops' arrived re-check (land): `u`'s mover has no goal and no top record, and u cannot hit `enemy`.
     bool standin_recheck(const Unit& u, objects::ObjectId enemy) const;
     // cmb2 t06 (BKT1_ATTACK_RE §3.2 [H]): attack_can_hit, or for a target that is not a combat unit (a story marker) the
@@ -2793,7 +2816,9 @@ private:
                           int32_t hp = -1);  // land only; hp: cmb2 t04, the block's hard point
     void attack_block_drop(std::span<const objects::ObjectId> ids);
     void attack_block_service(TacticalMode& mode, SimRng& rng);
+public:  // #817 BattleAi host interface
     enum class AttackPlan : uint8_t { None, Stopped, Moved, Failed };  // Failed: cmb2 t03, the plan failed (retry stamped)
+private:
     // s78n t25.3 (MOVEMENT §4.3.2, FIGHTER_FLYING §4.11 A / E): every land attack order on an object - the human and AI
     // Attack (one call per resolved target), the AI's Attack_Move on an enemy object (flags 0x01), the stand-in loops'
     // auto-attack pushes (0x41fd30, one unit), the TEAM re-pick and the stage A re-plans (replan) - is one movement order
@@ -2811,12 +2836,16 @@ private:
     // s78n t26 review round 3: c's fog / stealth terms (attack_target_unseen for the first unit) gate the item-6 stop
     // (mv::LandAttack::unseen); `repath` = a re-path of a moving formation (FIGHTER_FLYING §4.11 G 5: in-range members
     // that stand keep their own path, mv::LandAttack::repath).
+public:  // #817 BattleAi host interface
     AttackPlan land_attack_order(TacticalMode& mode, std::span<const objects::ObjectId> ids, objects::ObjectId target, Vec3 tp,
                                  uint8_t flags, bool replan, SimRng& rng, bool guard = false, bool repath = false);
+private:
     // s78n t26 review round 3 (FIGHTER_FLYING §4.11 C / E [H]): `target` hidden for `unit`'s owner (FOW_Object_Hidden
     // 0x35f470, force 1), or stealthed (0x39b140) while `unit`'s type lacks Target_Stealth_Units.
+public:  // #817 BattleAi host interface
     void attack_target_unseen(const objects::ObjectStore& st, const Unit& unit, objects::ObjectId target, bool& hidden,
                               bool& stealthed);
+private:
     // s78n t25.3 / bkt1 t01 (0x40e260, BKT1_ATTACK_RE §1.1 / §1.2.1 [H]): G = T's position, unless the unit M with the
     // largest min range (Targeting_Min_Attack_Distance, or a pending ability's Activation_Min_Range) is inside it: then
     // the free-position search 0x440f90 around M (rings from min - |M - T|, counter-clockwise from T -> M, inside the map
@@ -2828,7 +2857,9 @@ private:
     bool pending_ability_ranges(objects::ObjectId unit, float& min_range, float& max_range, objects::ObjectId& on) const;
     // the unit that answers for mover `mover` (0x40edd0 tests a team container through its first member): a
     // land squad container's first live member in team slot order, else the mover; kNoObjectId when none.
+public:  // #817 BattleAi host interface
     objects::ObjectId attack_lead(objects::ObjectId mover);
+private:
     // exec_attack's approach (space): a movable, unlocked unit farther than 80 % of max(range, 100) from `tp` moves to
     // 70 %. With a `goal` (the order's object block), a fighter's move names it, and in range the fighter still gets a new
     // formation. On land with a `target` it is land_attack_order for the one unit (`replan` for the TEAM re-pick).
@@ -2850,7 +2881,9 @@ private:
     terrain::MapData map_;
     std::optional<tactical::Aabb> land_box_;  // #156: land_terrain_box(map_.terrain), set with map_ in setup()
     uint32_t desc_of(uint32_t type) const;
+public:  // #817 BattleAi host interface
     std::vector<uint32_t> spawn_types(const Participant& p) const;
+private:
 
     std::unique_ptr<BattleTables> tables_;
     std::vector<uint32_t> types_used_;  // every type spawned in this battle, first-use order
@@ -3046,9 +3079,13 @@ private:
     // one source of the land fog box (fog_begin) and the BattleAi threat grid, which must use the same box
     // (AI_TACTICAL_PERCEPTION §4.1). #54: kPerceptionTracedExtents true, so it is the traced box too (false keeps the
     // playable-box stand-in; the foc-land Burn_Units_Land comparison of the two is on the issue).
+public:  // #817 BattleAi host interface
     enum class ExtentsUse : uint8_t { Traced, Perception };
+private:
     static constexpr bool kPerceptionTracedExtents = true;
+public:  // #817 BattleAi host interface
     tactical::Aabb map_extents(const TacticalMode& mode, ExtentsUse use = ExtentsUse::Traced) const;
+private:
     // #156: the land terrain box of map_extents (x / y the vertex grid, z over every vertex height with 0 inside), from the
     // terrain alone; nullopt without a terrain grid. setup() computes it once into land_box_ (the terrain never changes
     // during a battle; a loaded battle runs setup() first), so the staging search and the fog / threat-grid box do not
@@ -3149,6 +3186,7 @@ private:
         int32_t shot = 0, salvo = 0;
         Vec3 target;
     };
+public:  // #817 BattleAi host interface
     struct L1Bomber {
         objects::ObjectId id = objects::kNoObjectId, marker = objects::kNoObjectId;
         Vec3 pos, dir, exit;
@@ -3165,6 +3203,7 @@ private:
         std::vector<L1Bomber> bombers;
         uint32_t total = 0;
     };
+private:
     std::vector<L1Bombard> l1_bombard_;
     std::vector<L1BombingRun> l1_runs_;
     int64_t l1_bombing_run_ready_frame(const L1BombingRun& r) const;  // 0x4950f0 absolute frame, -1 = disabled
@@ -3175,7 +3214,9 @@ private:
     void l1_strikes(TacticalMode& mode, SimRng& rng);  // tick after consume_events
     void l1_add_strike_projectiles();  // constructor: Bombardment_Projectile types appended to the tables
     int32_t l1_projectile_of_type(int32_t type) const;
+public:  // #817 BattleAi host interface
     bool l1_base_shield_covers(Vec3 p) const;
+private:
     std::vector<int32_t> l1_retreat_increments_;
     std::vector<float> l1_flight_increments_;
     TacticalMode* l1_mode_ = nullptr;
@@ -3195,6 +3236,7 @@ private:
     void l1_tsw_debris(TacticalMode& mode, const tactical::abilities::SpecialWeaponEvent& e);
     // --- end L1 systems ---
     // --- Int-final: build pads (tactical_battle_pads.cpp) ---
+public:  // #817 BattleAi host interface
     struct PadState {
         objects::ObjectId pad = objects::kNoObjectId;
         objects::ObjectId uc = objects::kNoObjectId, built = objects::kNoObjectId;
@@ -3203,6 +3245,7 @@ private:
         bool locked = false;
         objects::TypeIndex built_type = objects::kNone;  // §6.5: the built child's type (persistence removal)
     };
+private:
     // §9.4 galactic persistence add (0x4b6c70, `pos` = the finished object's position) / remove (0x4bb3a0, `pos` = the
     // child's position) behind the gate 0x42f160 (set_pad_persistence).
     void pad_persist(const objects::ObjectStore& st, objects::ObjectHandle pad, objects::TypeIndex type, const Vec3& pos, bool add);
@@ -3217,7 +3260,9 @@ private:
     bool pads_used_ = false;
     TacticalMode* pads_mode_ = nullptr;
     PadState* pad_state(objects::ObjectId pad, bool create);
+public:  // #817 BattleAi host interface
     const PadState* pad_state(objects::ObjectId pad) const;
+private:
     void pads_tick(TacticalMode& mode);
     void pads_hash(StateHasher& h) const;
     // --- end Int-final ---
@@ -3276,7 +3321,9 @@ private:
     std::vector<MapMarker> bt_markers_;  // MARKER objects with an owner, map (GOM list) order
     // S10 land outcome: the start markers for the AI's IsFriendly / IsEnemyStartLocation (AI_TACTICAL_PERCEPTION §3):
     // (true = Defending Forces Position, false = Attacker Entry Position, position), map order.
+public:  // #817 BattleAi host interface
     std::vector<std::pair<bool, Vec3>> bt_start_markers() const;
+private:
     uint32_t bt_players_ = 0;            // the host's player count (valid map owner ids)
     void bt_map_prepass();                                  // setup: base-level filter + discard rule, map types -> tables
     void bt_map_load(TacticalMode& mode, SimRng& rng);      // setup: spawn the kept placements (spawn-table draws)
@@ -3285,11 +3332,15 @@ private:
     bool bt_owner_neutral(int32_t owner) const;  // owner's faction Is_Neutral
     // S7 t30 (TACTICAL_COMBAT §2.10): the start value of the relation table entry (row p, column q): 0 friendly, 1 enemy,
     // 2 neutral. Skirmish (cfg_.skirmish) or campaign rules; the combat matrix's enemy flag = (value == 1).
+public:  // #817 BattleAi host interface
     int32_t bt_relation(int32_t p, int32_t q) const;
     bool bt_allied(int32_t p, int32_t q) const { return bt_relation(p, q) == 0; }  // 0x39a230 / 0x39a2c0 (AI_TACTICAL §7.5.1)
+private:
     // q6 t19 rule 0x42e400 per object (alive + Influences_Capture_Point tested by the caller): no BASE_SHIELD, no
     // DUMMY_GROUND_STRUCTURE, owner not allied with `pad_owner`.
+public:  // #817 BattleAi host interface
     bool pad_rule_blocker(const objects::ObjectStore& st, objects::ObjectHandle h, int32_t pad_owner) const;
+private:
     int32_t bt_map_owner(uint32_t raw) const;    // .ted owner (faction index) -> player [probe 2026-10-29]; -1 = unknown
     void s4_capture_grant(TacticalMode& mode, objects::ObjectId point, int32_t owner);  // landing point -> attacker
     void bt_kill_silently(TacticalMode& mode, objects::ObjectHandle h);  // 0x391310 flag 1 (no death events)
@@ -3347,10 +3398,12 @@ private:
     std::function<float(int32_t)> credits_get_;
     std::function<void(int32_t, float)> credits_add_;
     std::function<void(int32_t, float)> credits_add_notify_;  // #222: Add_Credits with the AI notify on (set_credit_hooks)
+public:  // #817 BattleAi host interface
     void credits_add_notified(int32_t player, float amount) {
         if (credits_add_notify_) credits_add_notify_(player, amount);
         else if (credits_add_) credits_add_(player, amount);
     }
+private:
     std::function<bool()> arrival_hold_;  // story t12
     std::function<void(objects::ObjectHandle, int32_t)> scoring_death_;  // storyb t14
     std::function<void()> before_map_load_;  // modc t32
@@ -3458,7 +3511,9 @@ private:
     void hg_raise_tech(int32_t player);  // Tactical_Build_Increments_Tech_Level (0x498170)
     // the build manager queue of a type (Tactical_Production_Queue - 2: 0 units, 1 upgrades; -1 not buildable
     // in a battle) and whether `player` (a human) already holds Max_Build_Queue entries in that queue.
+public:  // #817 BattleAi host interface
     int32_t hg_queue_of(objects::TypeIndex type) const;
+private:
     bool hg_queue_full(int32_t player, objects::TypeIndex type) const;
     bool hg_engine_unit(const Unit& u) const;    // SimpleSpace engine-loop unit
     bool hg_walk_engine_unit(const Unit& u) const;  // land Walk-locomotor engine-loop unit
@@ -3510,6 +3565,7 @@ private:
     // 0x624dc0: lock released, a new coordinator holding its position - one space composition at the next step 10).
     // Container record: the TEAM container's lock (taken by the placement's vf82 0x62f800), released once none of its
     // members' records is left (0x630390: a new coordinator - one composition). Ascending id per kind.
+public:  // #817 BattleAi host interface
     struct ArrivalRec {
         objects::ObjectId id = objects::kNoObjectId;
         uint32_t container = 0xFFFFFFFFu;  // containers_ index of a container record
@@ -3520,6 +3576,7 @@ private:
         // fleet's arrival.
         int32_t reinforce = -1;  // participants_ index
     };
+private:
     static constexpr int32_t kArrivalState5 = -2, kArrivalState4 = -1;
     std::vector<ArrivalRec> arrivals_;  // saved (battle state version 11)
     void arrival_service(TacticalMode& mode, SimRng& rng);  // tick: after the L1 motion services, before step 10
@@ -3545,7 +3602,9 @@ private:
                                bool launched, SimRng& rng, std::vector<objects::ObjectId>& ordered, bool space_launch = false);
     bool hg_squadron_members(int32_t type, std::vector<int32_t>& members) const;  // #327 t05: Squadron_Units only
     // 0 ok, 1 not buildable here, 4 prerequisite missing, 5 build limit reached (BuildOptionInfo::block values).
+public:  // #817 BattleAi host interface
     uint8_t hg_build_check(const objects::ObjectStore& st, int32_t player, objects::ObjectId builder, objects::TypeIndex type) const;
+private:
     // #646: hg_build_check in parts. hg_type_buildable: its tests before the builder (false: 1); hg_type_priced: the
     // type-only tests after the buildable list (false: 1); hg_build_limits: the tests after those (0, 4 or 5; they never
     // read the builder).
@@ -3553,6 +3612,7 @@ private:
     bool hg_type_priced(objects::TypeIndex type) const;  // #663: a price and a build time (after the list; type only)
     // The store's active objects per (type, owner), counted once for many hg_build_limits calls (`counts`: what its
     // object scans count; null: it scans the store).
+public:  // #817 BattleAi host interface
     struct HgTypeCounts {
         std::vector<std::pair<uint64_t, uint32_t>> n;  // ((type << 32) | uint32(owner), count), ascending
         uint32_t get(objects::TypeIndex type, int32_t owner) const;
@@ -3560,13 +3620,16 @@ private:
     static HgTypeCounts hg_type_counts(const objects::ObjectStore& st);
     uint8_t hg_build_limits(const objects::ObjectStore& st, int32_t player, objects::TypeIndex type,
                             const HgTypeCounts* counts = nullptr) const;
+private:
     // #646: for each of `types`, the player's active objects (ascending id) for which hg_build_check is not 1 (the AI's
     // tactical_builders), in one pass over the battle's live units. `rows` (optional, kept by the caller across calls): the
     // builder types' faction-row tokens (their match keys: trimmed, upper case), per (builder type, faction) - type data,
     // never stale within a battle.
+public:  // #817 BattleAi host interface
     using HgRowCache = std::unordered_map<uint64_t, std::vector<std::string>>;
     void hg_builders(const objects::ObjectStore& st, int32_t player, std::span<const objects::TypeIndex> types,
                      std::vector<std::vector<objects::ObjectId>>& out, HgRowCache* rows = nullptr) const;
+private:
     bool hg_buildable(const objects::ObjectStore& st, int32_t player, objects::ObjectId builder, objects::TypeIndex type) const {
         return hg_build_check(st, player, builder, type) == 0;
     }
@@ -3687,6 +3750,36 @@ private:
     SimRng& svc_rng(uint32_t stream, uint64_t entity, SimRng& rng, SimRng& own) const;
     std::unique_ptr<tactical::services::Checker> svc_check_;
     // --- end SP5 ---
+public:
+    // ---- #817 (architecture roadmap #794, phase A3): the tactical AI host's interface ----
+    // BattleAi (battle_ai.hpp) reads and drives a battle only through public members: the reads below, the lists
+    // participants() / units() / containers(), and the declarations marked "#817 BattleAi host interface" above (the AI
+    // order rules, pads, production, relations and their record types). The subsystem pointers are null until setup
+    // builds them; the non-const ones are the AI's movement / combat / ability writes (threat function, script locks,
+    // priority overrides, lane writes).
+    const BattleConfig& config() const { return cfg_; }
+    const galactic::GalacticSim* galaxy() const { return galaxy_; }
+    const BattleCatalog* catalog() const { return catalog_; }
+    const galactic::ConflictRules* conflict_rules() const { return rules_; }
+    const TacticalMode* l1_mode() const { return l1_mode_; }  // the strikes' mode (null before setup)
+    const std::vector<uint32_t>& types_used() const { return types_used_; }
+    Vec3 side_anchor(uint8_t side) const { return anchor_[side]; }
+    Vec3 side_facing(uint8_t side) const { return facing_[side]; }
+    int32_t retreat_side() const { return retreat_side_; }
+    uint32_t retreat_allowed_frame() const { return retreat_allowed_frame_; }
+    const std::vector<Landing>& landings() const { return landings_; }
+    const std::vector<ArrivalRec>& arrivals() const { return arrivals_; }
+    const std::vector<PadState>& pads() const { return pads_; }
+    const std::vector<std::pair<objects::ObjectId, std::string>>& map_hints() const { return map_hints_; }
+    const std::vector<std::pair<objects::ObjectId, int32_t>>& final_blows() const { return l1_final_blow_; }
+    const std::vector<L1BombingRun>& bombing_runs() const { return l1_runs_; }
+    tactical::movement::MovementSystem* movement_system() { return movement_.get(); }
+    const tactical::movement::MovementSystem* movement_system() const { return movement_.get(); }
+    tactical::combat::CombatSystem* combat_system() { return combat_.get(); }
+    const tactical::combat::CombatSystem* combat_system() const { return combat_.get(); }
+    tactical::abilities::AbilitySystem* ability_system() { return abilities_.get(); }
+    const tactical::abilities::AbilitySystem* ability_system() const { return abilities_.get(); }
+    BattleStats& stats_rw() { return stats_; }  // the AI's guard-follow counters
 };
 
 // --- P4 tactical: campaign Black Market gate (ABILITIES_HARDPOINTS 2.4, P4_SIM_SYSTEMS 1.5) ---

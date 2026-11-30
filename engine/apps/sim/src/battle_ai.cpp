@@ -215,15 +215,15 @@ void load_tactical_ai_data(TacticalAiSetup& s, const FileProvider& files, const 
 
 BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, const TacticalAiSetup& setup)
     : b_(&battle), mode_(&mode), host_(&host) {
-    const galactic::GalacticSim& g = *b_->galaxy_;
+    const galactic::GalacticSim& g = *b_->galaxy();
     at::TacticalAiConfig cfg;
-    cfg.mode = b_->space_ ? at::TacticalMode::Space : at::TacticalMode::Land;
+    cfg.mode = b_->is_space() ? at::TacticalMode::Space : at::TacticalMode::Land;
     cfg.difficulties = setup.difficulties;
-    cfg.attacker = b_->req_.info.attacker;
-    cfg.defender = b_->req_.info.defender;
+    cfg.attacker = b_->request().info.attacker;
+    cfg.defender = b_->request().info.defender;
     // t48: the port's skirmish battles also run under a galaxy, but are not campaign battles. t50: that holds for land skirmish
     // too now that it has its skirmish base (TacticalBattle::bt_skirmish_base): the shipped skirmish equations and plans run.
-    cfg.campaign = !b_->cfg_.skirmish;
+    cfg.campaign = !b_->config().skirmish;
     cfg.constants = setup.constants;
     cfg.log_decisions = setup.log_decisions;
     cfg.game_seed = host.session_seed();  // A2 tactical: perception '#' reseed (AI_GALACTIC_3 §7.3)
@@ -247,18 +247,18 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
     cfg.k_ai = setup.k_ai == 0 ? 1 : setup.k_ai;
     // A2 tactical (§3.2). One source with the battle's land count (TacticalBattle::population_used reads the
     // catalog's GameConstants value).
-    allow_reinforcement_fraction_ = b_->catalog_ ? b_->catalog_->allow_reinforcement_fraction() : setup.constants.allow_reinforcement_percentage;
+    allow_reinforcement_fraction_ = b_->catalog() ? b_->catalog()->allow_reinforcement_fraction() : setup.constants.allow_reinforcement_percentage;
     use_reinforcement_points_ = setup.constants.use_reinforcement_points;           // a1g t04 follow-up (land drops)
     // the threat grid's box is the fog box (AI_TACTICAL_PERCEPTION §4.1): one source, TacticalBattle::map_extents
     const tactical::Aabb bb = b_->map_extents(mode, TacticalBattle::ExtentsUse::Perception);
     cfg.map = {bb.min.x, bb.min.y, bb.max.x, bb.max.y};
 #ifdef ALAMO_AI_TACTICAL_HAVE_TERRAIN
-    if (!b_->space_) zones_ = at::hint_zones_from_map(b_->map_);
-    if (b_->space_) at::space_region_bounds(b_->map_, cfg.region_map);  // A1_READINGS §8: the camera box
+    if (!b_->is_space()) zones_ = at::hint_zones_from_map(b_->map());
+    if (b_->is_space()) at::space_region_bounds(b_->map(), cfg.region_map);  // A1_READINGS §8: the camera box
 #endif
     zone_locator_.build(zones_);
     cfg.zones = zones_;
-    cfg.plan_files = b_->space_ ? setup.space_plans : setup.land_plans;
+    cfg.plan_files = b_->is_space() ? setup.space_plans : setup.land_plans;
     const uint32_t players = host.players();
     ai_side_.assign(players, 0);
     for (uint32_t p = 0; p < players; ++p) {
@@ -357,15 +357,15 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
             const LaneView::Unit* u = view_unit(id);
             return !u || !u->mv || !u->has_goal;
         }
-        return !bt->movement_->has_unit(id) || !bt->movement_->view(id).has_goal;
+        return !bt->movement_system()->has_unit(id) || !bt->movement_system()->view(id).has_goal;
     };
     // OI follow-up t03 (A1_READINGS §28.9): this bridge's shares of the movement lock - Lock_Current_Orders, and the
     // locomotor's forced-move term while a Divert is the unit's current move (goal unchanged, not yet arrived).
     // sp3 slice 4e: with the lane on, from the facts published with the AI's batch (the bridge belongs to the AI lane).
     bt->set_script_movement_lock(this, [this, bt, &br](objects::ObjectId id) {
         const auto goal = [bt](objects::ObjectId u, Vec3& g) {
-            if (!bt->movement_->has_unit(u)) return false;
-            const auto v = bt->movement_->view(u);
+            if (!bt->movement_system()->has_unit(u)) return false;
+            const auto v = bt->movement_system()->view(u);
             if (!v.has_goal || v.arrived) return false;
             g = Vec3{v.goal.x, v.goal.y, 0.0f};
             return true;
@@ -404,7 +404,7 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
     };
     // REMAINING_GAPS §4.2: movement threat mode reads the AI threat grid (point danger 0x653ff0) for the order's owner.
     // #633: with the AI lane on, the copy published as of the last collected job (the live grid changes inside think()).
-    bt->movement_->set_threat_fn([this](int32_t owner, mv::V2 p) {
+    bt->movement_system()->set_threat_fn([this](int32_t owner, mv::V2 p) {
         return world_->ai_lane() ? world_->point_danger_from(lane_danger_, owner, p.x, p.y) : world_->point_danger(owner, p.x, p.y);
     });
     // --- L1 bindings (script_remaining.hpp): Divert / Is_On_Diversion of the AI scripts (L1_S4_REMAINING §2.3) ---
@@ -417,8 +417,8 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
         return true;
     };
     remaining_.in_hero_clash = [bt, ast](objects::ObjectHandle u) {  // s78n t06
-        if (!ast->alive(u) || !bt->combat_->has_unit(ast->id(u))) return false;
-        return (bt->combat_->flags(ast->id(u)) & tactical::combat::kUnitHeroClash) != 0;
+        if (!ast->alive(u) || !bt->combat_system()->has_unit(ast->id(u))) return false;
+        return (bt->combat_system()->flags(ast->id(u)) & tactical::combat::kUnitHeroClash) != 0;
     };
     remaining_.hero_clash_locked = [bt, ast](objects::ObjectHandle u) { return ast->alive(u) && bt->hero_clash_locked(ast->id(u)); };
     remaining_.release_hero_clash_lock = [bt, ast](objects::ObjectHandle u) {  // s78n t06 review: a TEAM Unlock
@@ -432,8 +432,8 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
             goal = Vec3{v->gx, v->gy, 0.0f};
             return true;
         }
-        if (!ast->alive(u) || !bt->movement_->has_unit(ast->id(u))) return false;
-        const mv::UnitView v = bt->movement_->view(ast->id(u));
+        if (!ast->alive(u) || !bt->movement_system()->has_unit(ast->id(u))) return false;
+        const mv::UnitView v = bt->movement_system()->view(ast->id(u));
         if (!v.has_goal) return false;
         goal = Vec3{v.goal.x, v.goal.y, 0.0f};
         return true;
@@ -827,7 +827,7 @@ BattleAi::L1Fact BattleAi::l1_fact(objects::ObjectId id) const {
     o.energy = bt->combat().has_unit(id) ? bt->combat().energy(id) : -1.0f;
     o.clash = bt->combat().has_unit(id) && (bt->combat().flags(id) & tactical::combat::kUnitHeroClash) != 0 ? 1 : 0;
     o.clash_locked = bt->hero_clash_locked(id) ? 1 : 0;
-    if (bt->space_)
+    if (bt->is_space())
         for (int k = 0; k < 4; ++k) o.field[k] = static_cast<int8_t>(bt->object_in_field(id, 1u << k));
     o.proj = bt->projectile_types(id);
     return o;
@@ -845,7 +845,7 @@ void BattleAi::capture_l1() {
     l1_.capture(std::move(ids), host_->parallel_for(), 16);
     {
         std::vector<objects::ObjectId> blows;
-        for (const auto& [id, player] : b_->l1_final_blow_) blows.push_back(id);
+        for (const auto& [id, player] : b_->final_blows()) blows.push_back(id);
         final_blow_.capture(std::move(blows));
     }
     {
@@ -858,7 +858,7 @@ void BattleAi::capture_l1() {
         bomb_result_.capture(all);
         retreat_inc_.capture(all);
     }
-    v.sw = b_->l1_sw_;
+    v.sw = b_->special_weapons();
     const TacticalBattle* bt = b_;
     ALAMO_PROFILE_SCOPE("tac.cap.fog");  // wall clock only
     // slice 4e (part 3): the AI players' fogged test of every object (force 1)
@@ -894,12 +894,12 @@ void BattleAi::capture_l1() {
         }
     // TacticalBattle::tsw_fire's planet gate (0x42a720)
     v.tsw_planet_ok = false;
-    const auto planet = b_->req_.info.planet;
-    if (!b_->finished_ && !b_->l1_planet_destroyed_ && planet < b_->galaxy_->planets().size() && !b_->galaxy_->planets()[planet].destroyed) {
-        const uint32_t gt = b_->galaxy_->planets()[planet].type;
-        if (gt < b_->galaxy_->rules().types.size()) {
-            const objects::TypeIndex t = b_->catalog_->types().resolve_name(b_->galaxy_->rules().types[gt].name);
-            v.tsw_planet_ok = t != objects::kNone && b_->catalog_->types().get(t, objects::tags::Planet_Is_Destroyable_By_TSW);
+    const auto planet = b_->request().info.planet;
+    if (!b_->finished() && !b_->tsw_planet_destroyed() && planet < b_->galaxy()->planets().size() && !b_->galaxy()->planets()[planet].destroyed) {
+        const uint32_t gt = b_->galaxy()->planets()[planet].type;
+        if (gt < b_->galaxy()->rules().types.size()) {
+            const objects::TypeIndex t = b_->catalog()->types().resolve_name(b_->galaxy()->rules().types[gt].name);
+            v.tsw_planet_ok = t != objects::kNone && b_->catalog()->types().get(t, objects::tags::Planet_Is_Destroyable_By_TSW);
         }
     }
 }
@@ -962,7 +962,7 @@ BattleAi::~BattleAi() {
     } catch (...) {  // a job's exception: the destructor does not throw
     }
     b_->remove_order_replaced_listener(order_listener_);
-    if (b_->movement_) b_->movement_->set_threat_fn({});  // the battle outlives its AI
+    if (b_->movement_system()) b_->movement_system()->set_threat_fn({});  // the battle outlives its AI
     b_->set_script_movement_lock(this, {});
     b_->set_script_unit_control(this, {});
     b_->set_fog_refog({});  // fog: the battle outlives its AI (CampaignBattles resets ai_ first)
@@ -1026,7 +1026,7 @@ bool BattleAi::start(std::vector<std::string>* diag) {
 // skm1 t04 (SKIRMISH_SETUP 0x496f00): the tactical build queue's AI difficulty factor, for the non-human players the world
 // created an AI for (TacticalAiWorld::build_time_multiplier); everyone else 1.0.
 void BattleAi::set_build_time_multipliers() {
-    const auto& gps = b_->galaxy_->players();
+    const auto& gps = b_->galaxy()->players();
     for (uint32_t p = 0; p < host_->players(); ++p) {
         const auto pi = static_cast<int32_t>(p);
         b_->set_ai_build_time_multiplier(pi, p < gps.size() && !gps[p].human && controls(pi) ? world_->build_time_multiplier(pi) : 1.0f);
@@ -1038,14 +1038,14 @@ bool BattleAi::controls(int32_t player) const {
 }
 
 void BattleAi::update() {
-    if (b_->finished_) return;
+    if (b_->finished()) return;
     follow_service();
     if (world_->ai_lane()) {  // sp3 t02
         lane_collect();
         lane_deliver_pushes();  // #633: before the snapshot the job reads
         capture_lane_view();
         world_->set_lane_global_overlay(global_overlay());  // slice 4e (part 3)
-        world_->publish(static_cast<int64_t>(host_->frame()), b_->frame_);
+        world_->publish(static_cast<int64_t>(host_->frame()), b_->frame());
         lane_job_.pending = true;
         lane_job_.frame = host_->frame();
         lane_job_.seq0 = lane_seq_;  // #632: the job's own sequence base (lane_seq_ moves at collect)
@@ -1068,7 +1068,7 @@ void BattleAi::update() {
             lane_wait_ = [t = lane_thread_.get()] { t->wait(); };
         }
     } else {
-        world_->update(static_cast<int64_t>(host_->frame()), b_->frame_);
+        world_->update(static_cast<int64_t>(host_->frame()), b_->frame());
     }
     standin_orders();
 }
@@ -1085,19 +1085,19 @@ void BattleAi::capture_lane_view() {
     view_.enemy.assign(np * np, 0);
     // Pads (build_pads / build_pad_check run on the AI lane from these and the snapshot store): pad states, relations of
     // the galactic players, their factions, the live battle units.
-    view_.frame = b_->frame_;
+    view_.frame = b_->frame();
     view_.pads.clear();
-    for (const TacticalBattle::PadState& p : b_->pads_)
+    for (const TacticalBattle::PadState& p : b_->pads())
         view_.pads.push_back({p.pad, p.built != objects::kNoObjectId ? p.built : p.uc, p.cooldown_end});
-    const auto& gps = b_->galaxy_->players();
+    const auto& gps = b_->galaxy()->players();
     view_.allied_n = static_cast<int32_t>(gps.size());
     view_.allied.assign(gps.size() * gps.size(), 0);
     view_.faction.assign(gps.size(), std::string());
     for (int32_t p = 0; p < view_.allied_n; ++p) {
         for (int32_t q = 0; q < view_.allied_n; ++q)
             view_.allied[static_cast<size_t>(p * view_.allied_n + q)] = b_->bt_allied(p, q) ? 1 : 0;
-        if (gps[static_cast<size_t>(p)].faction < b_->galaxy_->rules().factions.size())
-            view_.faction[static_cast<size_t>(p)] = b_->galaxy_->rules().factions[gps[static_cast<size_t>(p)].faction].name;
+        if (gps[static_cast<size_t>(p)].faction < b_->galaxy()->rules().factions.size())
+            view_.faction[static_cast<size_t>(p)] = b_->galaxy()->rules().factions[gps[static_cast<size_t>(p)].faction].name;
     }
     view_.live_units.clear();
     for (const TacticalBattle::Unit& u : b_->units())
@@ -1116,7 +1116,7 @@ void BattleAi::capture_lane_view() {
     }
     for (int32_t p = 0; p < players; ++p) {
         const auto pi = static_cast<size_t>(p);
-        for (int32_t q = 0; q < players; ++q) view_.enemy[pi * np + static_cast<size_t>(q)] = b_->combat_->is_enemy(p, q) ? 1 : 0;
+        for (int32_t q = 0; q < players; ++q) view_.enemy[pi * np + static_cast<size_t>(q)] = b_->combat_system()->is_enemy(p, q) ? 1 : 0;
     }
     ALAMO_PROFILE_STEP(steps, "tac.cap.players");
     {  // movement locks: the live battle units and containers (an object not listed reads unlocked)
@@ -1130,7 +1130,7 @@ void BattleAi::capture_lane_view() {
     ALAMO_PROFILE_STEP(steps, "tac.cap.locked");
     {  // timed landings still unloading (owner, key); the AI lane waits for every drop's record anyway
         std::vector<std::pair<int32_t, int32_t>> keys;
-        for (const TacticalBattle::Landing& l : b_->landings_) {
+        for (const TacticalBattle::Landing& l : b_->landings()) {
             const TacticalBattle::Participant& p = b_->participants()[l.participant];
             if (l.timed && l.state != 3) keys.emplace_back(p.owner, static_cast<int32_t>(p.galactic_id));
         }
@@ -1139,10 +1139,10 @@ void BattleAi::capture_lane_view() {
     // Weather sight factors by Weather_Category (the categories of the types, resolved once).
     resolve_weather_categories();
     view_.weather_sight.assign(weather_categories_.size(), 1.0f);
-    if (!b_->space_)
+    if (!b_->is_space())
         for (size_t c = 0; c < weather_categories_.size(); ++c) view_.weather_sight[c] = b_->weather().sight_modifier(weather_categories_[c]);
     ALAMO_PROFILE_STEP(steps, "tac.cap.weather");
-    view_.damage = b_->damage_tracking_;
+    view_.damage = b_->damage_tracking();
     facts_.damage_copy = &view_.damage;  // ref5 t07
     ALAMO_PROFILE_STEP(steps, "tac.cap.damage");
     {
@@ -1160,14 +1160,14 @@ void BattleAi::capture_lane_view() {
                 v.container = u.container;
                 v.live = static_cast<uint8_t>(u.alive && !u.retreated ? 1 : 0);
                 v.movable = static_cast<uint8_t>(u.movable ? 1 : 0);
-                if (bt->movement_ && bt->movement_->has_unit(u.id)) {  // slice 4e
-                    const mv::UnitView m = bt->movement_->view(u.id);
+                if (bt->movement_system() && bt->movement_system()->has_unit(u.id)) {  // slice 4e
+                    const mv::UnitView m = bt->movement_system()->view(u.id);
                     v.mv = 1;
                     v.has_goal = m.has_goal ? 1 : 0;
                     v.arrived = m.arrived ? 1 : 0;
                     v.gx = m.goal.x;
                     v.gy = m.goal.y;
-                    if (!bt->space_) v.mask = bt->movement_->mask_of(u.id);  // the attack-position line test
+                    if (!bt->is_space()) v.mask = bt->movement_system()->mask_of(u.id);  // the attack-position line test
                 }
             }
         });
@@ -1178,10 +1178,10 @@ void BattleAi::capture_lane_view() {
                               c.team && c.type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(c.type) : objects::kNone,
                               c.team && c.squad_type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(c.squad_type) : objects::kNone};
         }
-        view_.finished = b_->finished_;  // #634
+        view_.finished = b_->finished();  // #634
         view_.drop_facing.resize(np + 1);
         for (size_t p = 0; p <= np; ++p) view_.drop_facing[p] = b_->player_drop_facing(p < np ? static_cast<int32_t>(p) : -1);
-        if (view_.map_hints.size() != b_->map_hints_.size()) view_.map_hints = b_->map_hints_;  // the list only grows
+        if (view_.map_hints.size() != b_->map_hints().size()) view_.map_hints = b_->map_hints();  // the list only grows
         if (const ShipNames* sn = host_->ship_names(); sn && view_.ship_names.size() != sn->names().size())
             view_.ship_names = sn->names();  // likewise
         view_.retreat_ok.assign(np, 0);
@@ -1283,9 +1283,9 @@ bool BattleAi::lane_write_command(const cmd::EventData& ev) {
 // The calls the binding makes on the critical lane (bind_objects.cpp AbilityAccess), at the battle frame of the apply.
 void BattleAi::apply_lane_write(const cmd::Command& c) {
     lua::LaneWrite w;
-    if (b_->finished_ || !lua::decode_lane_write(c.payload.bytes_view("data"), w)) return;
+    if (b_->finished() || !lua::decode_lane_write(c.payload.bytes_view("data"), w)) return;
     if (static_cast<uint8_t>(w.op) >= static_cast<uint8_t>(lua::LaneWriteOp::HostFirst)) return apply_host_write(w);  // slice 4e
-    const int32_t n = lua::apply_lane_write(*b_->abilities_, b_->frame(), w, world_->object_bridge());
+    const int32_t n = lua::apply_lane_write(*b_->ability_system(), b_->frame(), w, world_->object_bridge());
     if (n >= 0 && n != w.value) count_mismatch();
 }
 
@@ -1712,13 +1712,13 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     ensure_type_facts();  // before the parallel build below reads it
     const objects::ObjectStore& st = mode_->primary();
     const objects::GameObjectTypes& types = mode_->types();
-    const galactic::GalacticSim& g = *b_->galaxy_;
-    const tc::CombatSystem& c = *b_->combat_;
+    const galactic::GalacticSim& g = *b_->galaxy();
+    const tc::CombatSystem& c = *b_->combat_system();
     const uint32_t players = host_->players();
     if (w.types.empty()) {
         // Static parts (types indexed by objects::TypeIndex, players, relations, map, hard points).
-        w.mode = b_->space_ ? at::TacticalMode::Space : at::TacticalMode::Land;
-        w.campaign = !b_->cfg_.skirmish;  // as TacticalAiConfig::campaign above
+        w.mode = b_->is_space() ? at::TacticalMode::Space : at::TacticalMode::Land;
+        w.campaign = !b_->config().skirmish;  // as TacticalAiConfig::campaign above
         const tactical::Aabb& bb = mode_->bounds();
         w.map = {bb.min.x, bb.min.y, bb.max.x, bb.max.y};
         // S10 land outcome: the campaign start markers behind IsFriendly / IsEnemyStartLocation (AI_TACTICAL_PERCEPTION
@@ -1740,7 +1740,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
                 at::StartMarker m;
                 m.kind = at::StartMarker::Kind::PlayerPosition;
                 m.player_id = b_->side_player(side);
-                m.position = {b_->anchor_[side].x, b_->anchor_[side].y, b_->anchor_[side].z};
+                m.position = {b_->side_anchor(side).x, b_->side_anchor(side).y, b_->side_anchor(side).z};
                 w.markers.push_back(m);
             }
         }
@@ -1825,7 +1825,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
                 pi.neutral_faction = g.rules().factions[g.players()[a].faction].is_neutral;
                 pi.is_human = g.players()[a].human;
             }
-            pi.attacker = static_cast<int32_t>(a) == b_->req_.info.attacker;
+            pi.attacker = static_cast<int32_t>(a) == b_->request().info.attacker;
             // #243: the player's tech level (+0x84: galactic tech + the battle's upgrade bonus) for TechLevel and Timeline.
             pi.tech_level = static_cast<float>(b_->battle_tech_level(static_cast<int32_t>(a)));
             // skm2 t03 (AI_TACTICAL_PERCEPTION IsDifficulty 0x6e0620): the AI player's difficulty (AIPlayer +0x58); none for a
@@ -1868,7 +1868,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         w.players[a].pop_used = static_cast<int32_t>(population_used(static_cast<int32_t>(a)));
         const float cap = population_cap(static_cast<int32_t>(a));
         w.players[a].pop_cap = cap < 0.0f ? 0 : static_cast<int32_t>(cap);
-        w.players[a].can_retreat = b_->retreat_side_ < 0 && b_->frame_ >= b_->retreat_allowed_frame_ &&
+        w.players[a].can_retreat = b_->retreat_side() < 0 && b_->frame() >= b_->retreat_allowed_frame() &&
                                    !b_->retreat_prevented(static_cast<int32_t>(a));  // cu8 t01
         // Int-final: IsBombingRunAvailable / IsOrbitalBombardmentAvailable from the battle's land strike managers.
         w.players[a].bombing_run_available = b_->bombing_run_available(static_cast<int32_t>(a));
@@ -1879,8 +1879,8 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // A1_READINGS §26: TimeLastSeen's cell test - the base passability word (.ted 0x10A, not the effective word with
     // stamped objects) of cell ((int)((x + 10) / 20), (int)((y + 10) / 20)); off the grid counts as blocked. A map
     // without a passability chunk keeps base Clear (MOVEMENT §1.1).
-    if (!b_->space_ && !w.point_blocked) {
-        const terrain::MapData* map = &b_->map_;
+    if (!b_->is_space() && !w.point_blocked) {
+        const terrain::MapData* map = &b_->map();
         w.point_blocked = [map](float x, float y) {
             const float fx = (x + 10.0f) / 20.0f, fy = (y + 10.0f) / 20.0f;
             if (!(fx > -1.0f) || !(fy > -1.0f) || !(fx < 65536.0f) || !(fy < 65536.0f)) return true;
@@ -1891,8 +1891,8 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             return (map->passability_at(cx, cy) & (terrain::kPassSteep | terrain::kPassWater)) != 0u;
         };
     }
-    if (!b_->space_ && !w.point_explore_blocked) {  // Explore_Area's cell test (0x26)
-        const terrain::MapData* map = &b_->map_;
+    if (!b_->is_space() && !w.point_explore_blocked) {  // Explore_Area's cell test (0x26)
+        const terrain::MapData* map = &b_->map();
         w.point_explore_blocked = [map](float x, float y) {
             const float fx = (x + 10.0f) / 20.0f, fy = (y + 10.0f) / 20.0f;
             if (!(fx > -1.0f) || !(fy > -1.0f) || !(fx < 65536.0f) || !(fy < 65536.0f)) return true;
@@ -1906,7 +1906,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // A1_READINGS §30.3: game type in {1..4} = skirmish / MP. [port] no MP; the port's skirmish battles are game type 3.
     // Set every fill (a load restores it too); the callbacks below are installed whenever missing, so a world read
     // from a save (which keeps only the callbacks its owner copies) gets them back at the next fill.
-    w.skirmish_or_mp = b_->cfg_.skirmish;
+    w.skirmish_or_mp = b_->config().skirmish;
     // Game.IsLandControlGame (AI_GALACTIC_TOKENS 0x6e2060) = GameModeManager +0x20 == 4, a game-setup value written only
     // when a game starts, so it is fixed for the whole battle. skai t15 [H, measured]: 0 in a conquest land skirmish.
     // Retail run 20261116-171531 (Utapau, won by destroying the base) proposes Hold_Position at 10, then 5 (20 - 15, one
@@ -1914,12 +1914,12 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // it from 20 * IsLandControlGame (SKAI_T15_PLAN_RETEST "IsLandControlGame"). [port] the control-point win condition
     // stands for type 4. It gates Hold_Position, Secure_Victory_Control_Point and May_Lose_Land_Control_Game
     // (which, when 1, holds back the opening unit builds).
-    w.land_control = b_->cfg_.skirmish && b_->cfg_.control_point_domination && !b_->space_;
-    w.interventions_enabled = b_->cfg_.interventions_enabled;  // mcx8 t09 Game.InterventionsEnabled (game settings flags)
+    w.land_control = b_->config().skirmish && b_->config().control_point_domination && !b_->is_space();
+    w.interventions_enabled = b_->config().interventions_enabled;  // mcx8 t09 Game.InterventionsEnabled (game settings flags)
     if (!w.parent_rep_type) {
         // The parent-mode (galactic) object by id (0x28aa50), not found -> -1; its type [M: 0x3973b0 on the galactic
         // object; the port's galactic units / companies are their own representative type, no TRANSPORT carried type].
-        const galactic::GalacticSim* gal = b_->galaxy_;
+        const galactic::GalacticSim* gal = b_->galaxy();
         w.parent_rep_type = [gal](int32_t id) -> int32_t {
             if (!gal || id < 0) return -1;
             const objects::ObjectStore& gs = gal->store();
@@ -1929,7 +1929,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     }
     // A1_READINGS §30.4: IsValidBombingTarget's shield step = inside any player's active BASE_SHIELD (3-D), the L1
     // strike validity test. `inside_shield` (IsInside*Shield) stays unset: always 0 in shipped data.
-    if (!b_->space_ && !w.in_active_base_shield) {
+    if (!b_->is_space() && !w.in_active_base_shield) {
         const TacticalBattle* sb = b_;
         if (world_->ai_lane()) {
             // ref5 t06 (TRU1_A_RE_ANSWERS A1): l1_base_shield_covers on the shields the capture found on (combat's
@@ -1982,12 +1982,12 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // t48: Variable_Self.BaseLevel in a land campaign battle: the conflict planet's ground structures, whoever asks. [inferred] the
     // spec's "without flag 4" = still alive in the galactic store (the flag's meaning is not recorded).
     w.conflict_ground_structures = 0;
-    if (const auto pl = b_->req_.info.planet; !b_->space_ && static_cast<size_t>(pl) < g.planets().size())
+    if (const auto pl = b_->request().info.planet; !b_->is_space() && static_cast<size_t>(pl) < g.planets().size())
         for (const objects::ObjectHandle s : g.planets()[pl].structures)
             if (g.store().alive(s)) ++w.conflict_ground_structures;
     // Objects of a live bombing run (the land mode's +0x38 bombing-run manager set, A1_READINGS §6.2 item 9), ascending.
     std::vector<objects::ObjectId> bombing_run_objects;
-    for (const TacticalBattle::L1BombingRun& run : b_->l1_runs_)
+    for (const TacticalBattle::L1BombingRun& run : b_->bombing_runs())
         for (const TacticalBattle::L1Bomber& bm : run.bombers) bombing_run_objects.push_back(bm.id);
     std::sort(bombing_run_objects.begin(), bombing_run_objects.end());
     // skai: the structures standing on build pads, ascending (TacticalBuiltStructureCount): finished (PadState::built) and,
@@ -1995,7 +1995,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // first units and early upgrade (both gated by Num_Refineries > 0) at 2295, 386 frames after the Mineral Processor's
     // UC object appears (1909) and 364 before it is finished (2659) [H, trace: SKAI_T06_LAND_RUNS s7].
     std::vector<objects::ObjectId> pad_built;
-    for (const TacticalBattle::PadState& ps : b_->pads_) {
+    for (const TacticalBattle::PadState& ps : b_->pads()) {
         if (ps.built != objects::kNoObjectId) pad_built.push_back(ps.built);
         if (ps.uc != objects::kNoObjectId) pad_built.push_back(ps.uc);
     }
@@ -2048,7 +2048,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             o.shield = c.shield_fraction(id);
             o.max_attack_range = u ? u->range : 0.0f;
         }
-        if (o.mobile && b_->movement_->has_unit(id)) o.speed = b_->movement_->view(id).speed * 30.0f;  // [M] units per second
+        if (o.mobile && b_->movement_system()->has_unit(id)) o.speed = b_->movement_system()->view(id).speed * 30.0f;  // [M] units per second
         o.combat_power = u ? u->power : (static_cast<size_t>(type) < w.types.size() ? w.types[static_cast<size_t>(type)].combat_power : 0.0f);
         // A1_READINGS §29 [H]: a TEAM container is in the threat grid (UNIT_AI from its own type) as one whole-object entry
         // of its company type (0x396380, team data +0x58), with that type's tactical power, the first member's attack range
@@ -2071,7 +2071,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
                 }
                 break;
             }
-        o.has_damage_tracking = b_->damage_tracking_.tracks(id);
+        o.has_damage_tracking = b_->damage_tracking().tracks(id);
         o.is_build_pad = st.has_behavior(h, kBuildObjects);
         o.is_cash_point = st.has_behavior(h, kCashPoint);
         // Variable_Target.IsContestable (AI_TACTICAL_PERCEPTION §3, 0x731400 [M]): behaviour 0x3D (CAPTURE_POINT,
@@ -2146,7 +2146,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         // (TacticalBattle::Unit::container, store container) is not read as "contained" here.
         fs.subobject_f8_nonempty = b_->garrison_holder_of(id) != objects::kNoObjectId || static_cast<bool>(st.attach_parent(h)) ||
                                    (u != nullptr && u->attached_to != objects::kNoObjectId);
-        fs.in_mode_manager_set = !b_->space_ && std::binary_search(bombing_run_objects.begin(), bombing_run_objects.end(), id);
+        fs.in_mode_manager_set = !b_->is_space() && std::binary_search(bombing_run_objects.begin(), bombing_run_objects.end(), id);
         fs.dead_or_removing = (u != nullptr && !u->alive) || !st.alive(h);  // dead and dying (refix t01 clone) objects are skipped above: always false here
         fs.in_world = true;  // [M] obj +0x3c8: every listed battle object is in the world (retreated units are skipped above)
         fs.type_squadron_member = tf.squadron_member;
@@ -2156,7 +2156,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         fs.type_dummy_star_base = tf.dummy_star_base;
         fs.has_tactical_super_weapon = st.has_behavior(h, kTacticalSuperWeapon);
         if (mt != members.end()) a.team_members = mt->second;
-        a.moving = o.mobile && b_->movement_->has_unit(id) && b_->movement_->view(id).has_goal;
+        a.moving = o.mobile && b_->movement_system()->has_unit(id) && b_->movement_system()->view(id).has_goal;
         a.attack_target = c.has_unit(id) && c.current_target(id) != tc::kNoObject ? c.current_target(id) : -1;
         // A1 t06 [port]: a TEAM container has no movement / combat entry of its own (its orders go to the live members,
         // team_units), so its move and attack state is its members': moving while any member has a movement goal, the
@@ -2168,7 +2168,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             for (const int32_t m : mt->second) {
                 const auto mid = static_cast<objects::ObjectId>(m);
                 const TacticalBattle::Unit* mu = b_->unit_by_id(mid);
-                if (mu && mu->movable && b_->movement_->has_unit(mid) && b_->movement_->view(mid).has_goal) a.moving = true;
+                if (mu && mu->movable && b_->movement_system()->has_unit(mid) && b_->movement_system()->view(mid).has_goal) a.moving = true;
                 if (a.attack_target < 0 && c.has_unit(mid) && c.current_target(mid) != tc::kNoObject) a.attack_target = c.current_target(mid);
             }
         }
@@ -2236,7 +2236,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             const auto sit = unit_ai_second_.find(id);
             s.second = sit != unit_ai_second_.end() ? sit->second : it->second;  // [port] a pre-mcx6 save kept only the first
         } else {
-            s = at::draw_unit_ai_stamps(host_->random().synced(), b_->frame_);
+            s = at::draw_unit_ai_stamps(host_->random().synced(), b_->frame());
         }
         stamps.emplace(id, s.reprojection_check);
         seconds.emplace(id, s.second);
@@ -2251,20 +2251,20 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
 // passability grid for the unit's movement class (a TEAM container: its first live member's, ascending id); space and units
 // without a movement entry: clear.
 bool BattleAi::attack_position_line_clear(int32_t object_id, const at::Vec3f& a, const at::Vec3f& b) {
-    if (b_->space_) return true;
+    if (b_->is_space()) return true;
     lane_live_read("attack_position_line_clear");
     auto mover = static_cast<objects::ObjectId>(object_id);
-    if (!b_->movement_->has_unit(mover)) {
+    if (!b_->movement_system()->has_unit(mover)) {
         mover = objects::kNoObjectId;
         for (const TacticalBattle::Unit& u : b_->units())
             if (u.alive && !u.retreated && u.container != 0xFFFFFFFFu && b_->containers()[u.container].id == object_id &&
-                b_->movement_->has_unit(u.id)) {
+                b_->movement_system()->has_unit(u.id)) {
                 mover = u.id;
                 break;
             }
         if (mover == objects::kNoObjectId) return true;
     }
-    return mv::line_passable(b_->movement_->grid(), mv::V2{a.x, a.y}, mv::V2{b.x, b.y}, b_->movement_->mask_of(mover));
+    return mv::line_passable(b_->movement_system()->grid(), mv::V2{a.x, a.y}, mv::V2{b.x, b.y}, b_->movement_system()->mask_of(mover));
 }
 
 // What the store-reading fact rules read: the battle (env.view false), or the lane view (the snapshot store, the captured
@@ -2280,7 +2280,7 @@ struct BattleAi::FactEnv {
         return ai.view_.allied[static_cast<size_t>(p * n + q)] != 0;
     }
     bool enemy(int32_t a, int32_t b) const {  // CombatSystem::is_enemy
-        if (!view) return ai.b_->combat_->is_enemy(a, b);
+        if (!view) return ai.b_->combat_system()->is_enemy(a, b);
         const int32_t n = ai.view_.players;
         return a >= 0 && b >= 0 && a < n && b < n && ai.view_.enemy[static_cast<size_t>(a * n + b)] != 0;
     }
@@ -2297,7 +2297,7 @@ struct BattleAi::FactEnv {
     bool in_cooldown(objects::ObjectId pad) const {  // the pad's rebuild cooldown runs past the battle frame
         if (!view) {
             const TacticalBattle::PadState* s = ai.b_->pad_state(pad);
-            return s && s->cooldown_end > ai.b_->frame_;
+            return s && s->cooldown_end > ai.b_->frame();
         }
         const LaneView::Pad* p = view_pad(pad);
         return p && p->cooldown_end > ai.view_.frame;
@@ -2314,9 +2314,9 @@ struct BattleAi::FactEnv {
     }
     std::string faction(int32_t player) const {
         if (view) return player >= 0 && static_cast<size_t>(player) < ai.view_.faction.size() ? ai.view_.faction[static_cast<size_t>(player)] : std::string();
-        const auto& ps = ai.b_->galaxy_->players();
-        if (player >= 0 && static_cast<size_t>(player) < ps.size() && ps[static_cast<size_t>(player)].faction < ai.b_->galaxy_->rules().factions.size())
-            return ai.b_->galaxy_->rules().factions[ps[static_cast<size_t>(player)].faction].name;
+        const auto& ps = ai.b_->galaxy()->players();
+        if (player >= 0 && static_cast<size_t>(player) < ps.size() && ps[static_cast<size_t>(player)].faction < ai.b_->galaxy()->rules().factions.size())
+            return ai.b_->galaxy()->rules().factions[ps[static_cast<size_t>(player)].faction].name;
         return {};
     }
     template <class F>
@@ -2338,14 +2338,14 @@ void BattleAi::capture_lane_rest() {
     profile::Steps steps;  // #646: tac.cap.rest by step
     // Base shields: the ones l1_base_shield_covers counts (store order; the test is an any-of).
     view_.shields.clear();
-    if (b_->l1_mode_ && !b_->space_) {
+    if (b_->l1_mode() && !b_->is_space()) {
         static const objects::BehaviorTypeId kBaseShield = objects::behavior_type_id("BASE_SHIELD");
-        const objects::ObjectStore& st = b_->l1_mode_->primary();
+        const objects::ObjectStore& st = b_->l1_mode()->primary();
         if (kBaseShield != objects::kNoBehavior)
             for (const objects::ObjectHandle h : st.all_objects()) {
                 if (!st.active(h) || !st.has_behavior(h, kBaseShield)) continue;
-                if (b_->combat_->has_unit(st.id(h)) && !b_->combat_->base_shield_active(st.id(h))) continue;
-                const float r = b_->catalog_->types().get(st.type(h), objects::tags::Base_Shield_Radius);
+                if (b_->combat_system()->has_unit(st.id(h)) && !b_->combat_system()->base_shield_active(st.id(h))) continue;
+                const float r = b_->catalog()->types().get(st.type(h), objects::tags::Base_Shield_Radius);
                 if (!(r > 0.0f)) continue;
                 const Vec3 c = st.position(h);
                 view_.shields.push_back({c.x, c.y, c.z, r * r, -1});
@@ -2353,23 +2353,23 @@ void BattleAi::capture_lane_rest() {
     }
     // #636: Are_On_Opposite_Sides_Of_Shield's (the same filter as TacticalBattle::opposite_sides_of_shield)
     view_.side_shields.clear();
-    if (b_->l1_mode_ && !b_->space_) {
+    if (b_->l1_mode() && !b_->is_space()) {
         static const objects::BehaviorTypeId kBaseShield = objects::behavior_type_id("BASE_SHIELD");
-        const objects::ObjectStore& st = b_->l1_mode_->primary();
+        const objects::ObjectStore& st = b_->l1_mode()->primary();
         if (kBaseShield != objects::kNoBehavior)
             for (const objects::ObjectHandle h : st.all_objects()) {
                 if (!st.alive(h) || !st.has_behavior(h, kBaseShield)) continue;
-                const float r = b_->catalog_->types().get(st.type(h), objects::tags::Base_Shield_Radius);
+                const float r = b_->catalog()->types().get(st.type(h), objects::tags::Base_Shield_Radius);
                 if (!(r > 0.0f)) continue;
-                if (b_->combat_->has_unit(st.id(h)) && !b_->combat_->base_shield_active(st.id(h))) continue;
+                if (b_->combat_system()->has_unit(st.id(h)) && !b_->combat_system()->base_shield_active(st.id(h))) continue;
                 const Vec3 c = st.position(h);
                 view_.side_shields.push_back({c.x, c.y, c.z, r * r, st.owner(h)});
             }
     }
     ALAMO_PROFILE_STEP(steps, "tac.cap.rest.shields");
     // The land passability grid (copied when it changed since the last capture).
-    if (!b_->space_ && b_->movement_) {
-        const mv::PassabilityGrid& g = b_->movement_->grid();
+    if (!b_->is_space() && b_->movement_system()) {
+        const mv::PassabilityGrid& g = b_->movement_system()->grid();
         if (!view_.grid_valid || view_.grid_version != g.version() || view_.grid_w != g.width() || view_.grid_h != g.height()) {
             const std::span<const uint32_t> eff = g.effective_values();
             view_.grid_eff.assign(eff.begin(), eff.end());
@@ -2386,7 +2386,7 @@ void BattleAi::capture_lane_rest() {
     // Combat hard points of every combat object (ascending id).
     view_.hp_index.clear();
     view_.hps.clear();
-    if (const tc::CombatSystem* cs = b_->combat_.get()) {
+    if (const tc::CombatSystem* cs = b_->combat_system()) {
         const objects::ObjectStore& st = mode_->primary();
         std::vector<objects::ObjectId> ids;
         for (const objects::ObjectHandle h : st.all_objects())
@@ -2412,14 +2412,14 @@ void BattleAi::capture_lane_rest() {
         std::vector<std::pair<int32_t, int32_t>> keys;
         if (b_->production_enabled()) {
             // #646: the candidates again only when the battle's type list grew (it is only appended to: extend_battle)
-            if (hg_cand_used_ != b_->types_used_.size()) {
-                const objects::GameObjectTypes& types = b_->catalog_->types();
+            if (hg_cand_used_ != b_->types_used().size()) {
+                const objects::GameObjectTypes& types = b_->catalog()->types();
                 hg_cand_.clear();
-                for (const uint32_t t : b_->types_used_)
+                for (const uint32_t t : b_->types_used())
                     if (t < types.size() && b_->hg_queue_of(static_cast<objects::TypeIndex>(t)) >= 0) hg_cand_.push_back(static_cast<int32_t>(t));
                 std::sort(hg_cand_.begin(), hg_cand_.end());
                 hg_cand_.erase(std::unique(hg_cand_.begin(), hg_cand_.end()), hg_cand_.end());
-                hg_cand_used_ = b_->types_used_.size();
+                hg_cand_used_ = b_->types_used().size();
             }
             for (int32_t p = 0; p < static_cast<int32_t>(host_->players()); ++p)
                 if (controls(p))
@@ -2456,8 +2456,8 @@ void BattleAi::capture_lane_rest() {
     view_.reserve.clear();
     for (const TacticalBattle::Participant& q : b_->participants())
         if (q.reserve && !q.deployed)
-            view_.reserve.push_back({q.galactic_id, q.owner, q.type, b_->space_ ? 0.0f : b_->drop_yaw(q.side)});
-    view_.box = !b_->space_ && b_->map_.playable_box(view_.box_min, view_.box_max);
+            view_.reserve.push_back({q.galactic_id, q.owner, q.type, b_->is_space() ? 0.0f : b_->drop_yaw(q.side)});
+    view_.box = !b_->is_space() && b_->map().playable_box(view_.box_min, view_.box_max);
     ALAMO_PROFILE_STEP(steps, "tac.cap.rest.reserve");
 }
 
@@ -2500,19 +2500,19 @@ const BattleAi::LaneView::Reserve* BattleAi::view_reserve(int32_t player, int32_
 // capture. [port] tier 2, lane only: the footprint and reinforcement-radius tests (3-4) run at the Reinforce's apply
 // (lane_drop_valid), so a spot they refuse fails the drop instead of moving it to the next ring spot.
 bool BattleAi::view_land_drop_ok(int32_t player, int32_t key, const at::Vec3f& p) const {
-    if (b_->space_ || !b_->movement_) return true;  // land only (as land_drop_valid)
+    if (b_->is_space() || !b_->movement_system()) return true;  // land only (as land_drop_valid)
     if (!std::isfinite(p.x) || !std::isfinite(p.y)) return false;
     const LaneView::Reserve* r = view_reserve(player, key);
     if (!r) return false;
-    const objects::GameObjectTypes& types = b_->catalog_->types();
-    const LandDropLayout lay = land_drop_layout(land_drop_shape(types, b_->catalog_, *b_->rules_, r->type), p.x, p.y, r->yaw);
+    const objects::GameObjectTypes& types = b_->catalog()->types();
+    const LandDropLayout lay = land_drop_layout(land_drop_shape(types, b_->catalog(), *b_->conflict_rules(), r->type), p.x, p.y, r->yaw);
     if (!lay.ok) return false;
     for (const LandDropSlot& s : lay.slots) {
         if (view_.box && (s.x < view_.box_min[0] || s.x > view_.box_max[0] || s.y < view_.box_min[1] || s.y > view_.box_max[1])) return false;
         if (s.type >= types.size()) return false;
         if (view_.grid_valid) {
             const mv::UnitDesc md = mv::unit_desc_from_type(types, s.type);
-            const uint32_t mask = b_->movement_->classes().mask(md.movement_class);
+            const uint32_t mask = b_->movement_system()->classes().mask(md.movement_class);
             const int32_t cx = mv::world_to_cell(s.x), cy = mv::world_to_cell(s.y);
             const bool in = cx >= 0 && cy >= 0 && static_cast<uint32_t>(cx) < view_.grid_w && static_cast<uint32_t>(cy) < view_.grid_h;
             if (!mv::passable(in ? view_.grid_eff[static_cast<size_t>(cy) * view_.grid_w + static_cast<size_t>(cx)] : mv::kOutOfRangeCell, mask))
@@ -2538,7 +2538,7 @@ bool BattleAi::lane_drop_valid(const cmd::Command& c) {
     const auto player = static_cast<int32_t>(c.header.player);
     const auto key = static_cast<int32_t>(c.payload.u("unit"));
     const at::Vec3f p{c.payload.f("x"), c.payload.f("y"), c.payload.f("z")};
-    if (!b_->space_) return land_drop_valid(player, key, p, false);
+    if (!b_->is_space()) return land_drop_valid(player, key, p, false);
     at::SpaceDropFrame f;
     if (!space_drop_frame(player, f)) f = at::SpaceDropFrame{};
     return space_drop_ok(player, key, p, f.entry_facing_deg, world_->space_reinforcement_sweep());
@@ -2611,10 +2611,10 @@ void BattleAi::follow_add(const std::vector<objects::ObjectId>& units, objects::
     // R = half the lead member's max attack range (0x3749d0 / 2); cmb1 t04 (FIGHTER_FLYING §4.11 G 1 [H]): a land guard top
     // caps it at Land_Guard_Range (GC +0x11ec4, 150)
     f.r = lead ? 0.5f * lead->range : 0.0f;
-    if (guard && !b_->space_) f.r = std::min(f.r, b_->movement_->constants().land_guard_range);
+    if (guard && !b_->is_space()) f.r = std::min(f.r, b_->movement_system()->constants().land_guard_range);
     f.threat = threat;
     f.guard = guard;  // s78n t25.4
-    f.next = b_->frame_ + 30;  // the formation update runs at most once per FPS frames
+    f.next = b_->frame() + 30;  // the formation update runs at most once per FPS frames
     follows_.push_back(std::move(f));
 }
 
@@ -2640,15 +2640,15 @@ void BattleAi::follow_service() {
         if (!st.alive(th) || (tu && (!tu->alive || tu->retreated))) f.units.clear();  // signal 0x10: the goal ends
         if (f.units.empty()) continue;
         // a land guard's formation step runs every tick (C 3), its re-path / re-check on the 30-frame timer
-        if (f.guard && !b_->space_) {
+        if (f.guard && !b_->is_space()) {
             guard_follow_step(f, st.position(th));
             continue;
         }
-        if (b_->frame_ < f.next) continue;
-        f.next = b_->frame_ + 30;
+        if (b_->frame() < f.next) continue;
+        f.next = b_->frame() + 30;
         // cmb1 t01 (FIGHTER_FLYING §4.11 B 3 [H]): while an auto attack block is on top of the object block, the follow
         // (0x4192b0 step 3) is skipped; the block's own checks run (TacticalBattle::land_engage_service)
-        if (!b_->space_ && b_->land_auto_pushed(f.units.front())) continue;
+        if (!b_->is_space() && b_->land_auto_pushed(f.units.front())) continue;
         // [port] the object's goal point (0x583150) is read as its position; the path copy of a moving object (0x40dbc0)
         // is the same re-path.
         const Vec3 tp = st.position(th);
@@ -2657,7 +2657,7 @@ void BattleAi::follow_service() {
         // mcx6 t06 (legacy docs/re/LUA_API.md "Readers of UnitAI +0x38" 2, FIGHTER_FLYING §4.11 E): members[0]'s UNIT_AI vetoes the
         // re-path (0x4f5780) while its attack-positioning flag is set (Keep_Moving_In_Battle: unset in FoC, not read).
         // [port] a TEAM member holds no UNIT_AI of its own here: its container's flag is read. Space never sets it.
-        if (!b_->space_) {
+        if (!b_->is_space()) {
             const objects::ObjectId lead = f.units.front();
             const objects::ObjectHandle lh = st.find(lead);
             const objects::ObjectHandle ch = st.exists(lh) ? st.container(lh) : objects::ObjectHandle{};
@@ -2692,9 +2692,9 @@ void BattleAi::guard_follow_step(ObjectFollow& f, Vec3 tp) {
     bool moving = false, pushed = false, failed = false;
     for (const objects::ObjectId id : f.units) {
         const objects::ObjectId m = b_->attack_mover(id);
-        if (!b_->movement_->has_unit(m) || std::find(movers.begin(), movers.end(), m) != movers.end()) continue;
+        if (!b_->movement_system()->has_unit(m) || std::find(movers.begin(), movers.end(), m) != movers.end()) continue;
         movers.push_back(m);
-        const mv::UnitView v = b_->movement_->view(m);
+        const mv::UnitView v = b_->movement_system()->view(m);
         moving = moving || v.has_goal;
         pushed = pushed || v.pushed;
         failed = failed || v.failed;
@@ -2702,7 +2702,7 @@ void BattleAi::guard_follow_step(ObjectFollow& f, Vec3 tp) {
     if (movers.empty()) return;
     // cmb2 t03 (BKR2 Q7 item 6 [H]): after a failed plan the formation is in state 0 until 2 x FPS < now - the failure
     // frame (f.next, stamped by replan below): no C 3, no check
-    if (failed && !moving && b_->frame_ < f.next) return;
+    if (failed && !moving && b_->frame() < f.next) return;
     const objects::ObjectId lead_id = b_->attack_lead(movers.front());
     const TacticalBattle::Unit* lead = lead_id == objects::kNoObjectId ? nullptr : b_->unit_by_id(lead_id);
     if (!lead) return;
@@ -2713,13 +2713,13 @@ void BattleAi::guard_follow_step(ObjectFollow& f, Vec3 tp) {
         // cmb2 t03 (BKR2 Q7 item 6 [H]): a failed plan keeps the guard block; the next try waits until 2 x FPS < now - frame
         if (b_->land_attack_order(*mode_, f.units, f.target, goal, mv::kMoveFlagGuardMove, true, rng, true) ==
             TacticalBattle::AttackPlan::Failed)
-            f.next = b_->frame_ + 61;
+            f.next = b_->frame() + 61;
     };
     // BKR2 Q6 [H] (review): every plan, re-path and C 3 test reads the guard's last-observed point P - seen: the object's
     // position (tp); hidden for the lead's owner: frozen (LandFormationRecord::seen); stealthed against the lead's type: the
     // formation lead's position (the mover nearest the movers' centroid L, strict <, the first wins)
     mv::V2 L{0.0f, 0.0f};
-    for (const objects::ObjectId m : movers) L = L + b_->movement_->view(m).pos;
+    for (const objects::ObjectId m : movers) L = L + b_->movement_system()->view(m).pos;
     L = L * (1.0f / static_cast<float>(movers.size()));
     bool hidden = false, stealthed = false;
     b_->attack_target_unseen(st, *lead, f.target, hidden, stealthed);
@@ -2730,7 +2730,7 @@ void BattleAi::guard_follow_step(ObjectFollow& f, Vec3 tp) {
         objects::ObjectId near = movers.front();
         float best = 3.0e38f;
         for (const objects::ObjectId m : movers) {
-            const mv::V2 q = b_->movement_->view(m).pos;
+            const mv::V2 q = b_->movement_system()->view(m).pos;
             const float dd = (q.x - L.x) * (q.x - L.x) + (q.y - L.y) * (q.y - L.y);
             if (dd < best) {
                 best = dd;
@@ -2739,25 +2739,25 @@ void BattleAi::guard_follow_step(ObjectFollow& f, Vec3 tp) {
         }
         const objects::ObjectId nl = b_->attack_lead(near);
         const TacticalBattle::Unit* nu = nl == objects::kNoObjectId ? nullptr : b_->unit_by_id(nl);
-        P = nu ? st.position(nu->h) : Vec3{b_->movement_->view(near).pos.x, b_->movement_->view(near).pos.y, 0.0f};
+        P = nu ? st.position(nu->h) : Vec3{b_->movement_system()->view(near).pos.x, b_->movement_system()->view(near).pos.y, 0.0f};
     }
     if (!moving && !pushed) {
         if (hidden || stealthed) {
             const float dx = L.x - P.x, dy = L.y - P.y;
             if (dx * dx + dy * dy >= 40.0f * 40.0f) {
-                f.next = b_->frame_ + 30;
-                ++b_->stats_.guard_unseen_plans;
+                f.next = b_->frame() + 30;
+                ++b_->stats_rw().guard_unseen_plans;
                 replan(P);
                 return;
             }
             b_->ai_guard_drop(*mode_, movers, L, rng);
-            ++b_->stats_.guard_unseen_drops;
+            ++b_->stats_rw().guard_unseen_drops;
             f.units.clear();
             return;
         }
     }
-    if (b_->frame_ < f.next) return;
-    f.next = b_->frame_ + 30;
+    if (b_->frame() < f.next) return;
+    f.next = b_->frame() + 30;
     // #490 (0x4192b0 step 3): a guard top with shift-queued waypoints below it lasts only while G moves - dropped, those
     // movers walk on and leave this follow (the others keep it)
     if (const std::vector<objects::ObjectId> popped = b_->land_guard_pop(*mode_, movers, f.target, rng); !popped.empty()) {
@@ -2769,20 +2769,20 @@ void BattleAi::guard_follow_step(ObjectFollow& f, Vec3 tp) {
     if (moving) {
         const float dx = P.x - f.gx, dy = P.y - f.gy;
         if (dx * dx + dy * dy <= f.r * f.r) return;
-        ++b_->stats_.guard_repaths;
+        ++b_->stats_rw().guard_repaths;
         replan(P);
         return;
     }
     if (pushed) return;
     // a TEAM container object is tested through a member (§4.11 D 7: the viewer's TARGETING pick; [port] its first live one)
-    const objects::ObjectId tgt = b_->movement_->is_land_team_container(f.target) ? b_->attack_lead(f.target) : f.target;
+    const objects::ObjectId tgt = b_->movement_system()->is_land_team_container(f.target) ? b_->attack_lead(f.target) : f.target;
     if (tgt == objects::kNoObjectId) return;
     for (const objects::ObjectId m : movers) {
         const objects::ObjectId id = b_->attack_lead(m);
-        if (id == objects::kNoObjectId || !b_->combat_->has_unit(id)) continue;
+        if (id == objects::kNoObjectId || !b_->combat_system()->has_unit(id)) continue;
         const tactical::combat::CanHit c = b_->attack_can_hit(id, tgt);
         if (c == tactical::combat::CanHit::Yes || c == tactical::combat::CanHit::NoTarget) continue;
-        ++b_->stats_.guard_rechecks;
+        ++b_->stats_rw().guard_rechecks;
         replan(P);
         return;
     }
@@ -2889,7 +2889,7 @@ cmd::RejectReason BattleAi::predict_order(uint8_t player, const cmd::EventData& 
     using T = cmd::EventType;
     // sp3 slice 4c: reads the lane view and the snapshot store only (#634: the captured finished flag; finished_ is set
     // on the critical lane before the AI slot of the deciding tick).
-    if (lane_view() ? view_.finished : b_->finished_) return R::NotAllowed;
+    if (lane_view() ? view_.finished : b_->finished()) return R::NotAllowed;
     const objects::ObjectStore& st = world_->view_store();
     const auto movable = [this](objects::ObjectId id) {
         const LaneView::Unit* u = view_unit(id);
@@ -2956,7 +2956,7 @@ cmd::RejectReason BattleAi::predict_order(uint8_t player, const cmd::EventData& 
             const auto it = std::find_if(pool.begin(), pool.end(), [key](const at::TacticalReinforcement& e) { return e.key == key; });
             if (it == pool.end()) return R::NotAllowed;
             const float cap = facts_.population_cap(pi);
-            if (!b_->space_ && cap >= 0.0f && facts_.population_used(pi) + it->population > cap) return R::QueueFull;
+            if (!b_->is_space() && cap >= 0.0f && facts_.population_used(pi) + it->population > cap) return R::QueueFull;
             return std::isfinite(ev.f("x")) && std::isfinite(ev.f("y")) ? R::None : R::InvalidPosition;
         }
         case T::Retreat:
@@ -3122,9 +3122,9 @@ std::vector<at::TacticalReinforcement> BattleAi::reinforcement_pool(int32_t play
 
 bool BattleAi::can_reinforce(int32_t player) {
     lane_live_read("can_reinforce");
-    if (b_->finished_) return false;
-    const int32_t side = player == b_->req_.info.defender ? 0 : player == b_->req_.info.attacker ? 1 : -1;
-    return side >= 0 && b_->retreat_side_ != side;
+    if (b_->finished()) return false;
+    const int32_t side = player == b_->request().info.defender ? 0 : player == b_->request().info.attacker ? 1 : -1;
+    return side >= 0 && b_->retreat_side() != side;
 }
 
 // --- A2 tactical: tactical population caps (AI_GALACTIC_3 §3.3) [H]: space = the faction's Space_Tactical_Unit_Cap;
@@ -3135,27 +3135,27 @@ bool BattleAi::can_reinforce(int32_t player) {
 float BattleAi::population_cap(int32_t player) {
     lane_live_read("population_cap");
     ensure_type_facts();
-    const auto& ps = b_->galaxy_->players();
+    const auto& ps = b_->galaxy()->players();
     const uint32_t f = player >= 0 && static_cast<size_t>(player) < ps.size() ? ps[static_cast<size_t>(player)].faction : galactic::kNoIndex;
-    if (b_->space_) return b_->rules_->faction(f).space_unit_cap;
+    if (b_->is_space()) return b_->conflict_rules()->faction(f).space_unit_cap;
     if (b_->skirmish_land()) {
         const float curve = b_->skirmish_land_unit_cap(player);
         const objects::ObjectStore& st = mode_->primary();
         const objects::GameObjectTypes& types = mode_->types();
-        int32_t capacity = f < b_->galaxy_->rules().factions.size() ? b_->galaxy_->rules().factions[f].base_population_capacity : 0;
+        int32_t capacity = f < b_->galaxy()->rules().factions.size() ? b_->galaxy()->rules().factions[f].base_population_capacity : 0;
         for (int32_t q = 0; q < static_cast<int32_t>(ps.size()); ++q) {
-            if (q != player && b_->combat_->is_enemy(player, q)) continue;
+            if (q != player && b_->combat_system()->is_enemy(player, q)) continue;
             for (const objects::ObjectHandle h : st.owned_by(q))
                 if (st.active(h) && st.type(h) < types.size()) capacity += type_facts(st.type(h)).additional_population_capacity;
         }
         const float cap = static_cast<float>(capacity);
         return curve < 0.0f ? cap : std::min(cap, curve);
     }
-    const float planet_cap = static_cast<float>(b_->galaxy_->rules().constants.max_ground_forces_on_planet);
-    if (player == b_->req_.info.defender) return planet_cap;
+    const float planet_cap = static_cast<float>(b_->galaxy()->rules().constants.max_ground_forces_on_planet);
+    if (player == b_->request().info.defender) return planet_cap;
     const objects::ObjectStore& st = mode_->primary();
     const objects::GameObjectTypes& types = mode_->types();
-    int32_t capacity = f < b_->galaxy_->rules().factions.size() ? b_->galaxy_->rules().factions[f].base_population_capacity : 0;
+    int32_t capacity = f < b_->galaxy()->rules().factions.size() ? b_->galaxy()->rules().factions[f].base_population_capacity : 0;
     for (const objects::ObjectHandle h : st.owned_by(player))
         if (st.active(h) && st.type(h) < types.size()) capacity += type_facts(st.type(h)).additional_population_capacity;
     return std::min(planet_cap, static_cast<float>(capacity));
@@ -3165,7 +3165,7 @@ float BattleAi::population_cap(int32_t player) {
 // (int)sum + 1 when the fraction exceeds Allow_Reinforcement_Percentage_Normalized (shipped 0.0: any fraction rounds up).
 float BattleAi::population_used(int32_t player) {
     lane_live_read("population_used");
-    if (!b_->space_) return b_->population_used(player);  // the land list sum (BKG1_RE_ANSWERS §7.1), rounded
+    if (!b_->is_space()) return b_->population_used(player);  // the land list sum (BKG1_RE_ANSWERS §7.1), rounded
     float pop = 0.0f;
     std::vector<uint8_t> counted(b_->participants().size(), 0);
     for (const TacticalBattle::Unit& u : b_->units())
@@ -3181,7 +3181,7 @@ float BattleAi::type_population(int32_t type) const {  // pop(T, mode) 0x373500
     const objects::GameObjectTypes& types = mode_->types();
     if (type < 0 || static_cast<size_t>(type) >= types.size()) return 0.0f;
     const auto ti = static_cast<objects::TypeIndex>(type);
-    const objects::IntTag& tag = b_->space_ ? objects::tags::Space_Override_Population_Value : objects::tags::Land_Override_Population_Value;
+    const objects::IntTag& tag = b_->is_space() ? objects::tags::Space_Override_Population_Value : objects::tags::Land_Override_Population_Value;
     if (!types.get_string(ti, tag).empty() && types.get(ti, tag) >= 0) return static_cast<float>(types.get(ti, tag));
     return static_cast<float>(types.get(ti, objects::tags::Population_Value));
 }
@@ -3222,7 +3222,7 @@ std::vector<int32_t> BattleAi::tactical_builders(int32_t player, int32_t type) {
 // faction row, prerequisites, Build_Limit_Current_For_All_Allies). Credits are the PotentialPlan's own check.
 // can_build_now's type tests (#646: also the capture's)
 bool BattleAi::type_buildable_now(objects::TypeIndex t) const {
-    const objects::GameObjectTypes& types = b_->catalog_->types();
+    const objects::GameObjectTypes& types = b_->catalog()->types();
     return t < types.size() && !types.get(t, objects::tags::Cinematic_Object_Only) && b_->tactical_price(t) > 0;
 }
 
@@ -3344,7 +3344,7 @@ bool BattleAi::space_drop_frame(int32_t player, at::SpaceDropFrame& out) {
             side = p.side;
             break;
         }
-    const Vec3 f = b_->facing_[side];
+    const Vec3 f = b_->side_facing(side);
     out.entry_facing_deg = static_cast<float>(dmath::atan2(static_cast<double>(f.y), static_cast<double>(f.x)) * (180.0 / dmath::kPi));
     const tactical::Aabb& bb = mode_->bounds();
     out.has_box = true;
@@ -3375,7 +3375,7 @@ bool BattleAi::prevention_hit_in(const FactEnv& env, int32_t player, const at::V
 }
 
 bool BattleAi::base_alive_in(const FactEnv& env, int32_t player) const {
-    if (!b_->cfg_.skirmish) return true;  // 0x28afb0: the rule is the skirmish's
+    if (!b_->config().skirmish) return true;  // 0x28afb0: the rule is the skirmish's
     // with the lane view, the snapshot store and the captured alliance table (think() never reads the battle)
     const objects::ObjectStore& st = env.st;
     const auto allied = [&](int32_t o) { return o == player || env.allied(player, o); };
@@ -3402,7 +3402,7 @@ bool BattleAi::space_drop_ok(int32_t player, int32_t key, const at::Vec3f& p, fl
             part = &q;
             break;
         }
-    if (!part || !b_->movement_) return false;
+    if (!part || !b_->movement_system()) return false;
     const objects::GameObjectTypes& types = mode_->types();
     const auto ti = static_cast<objects::TypeIndex>(part->type);
     if (ti >= types.size()) return false;
@@ -3413,8 +3413,8 @@ bool BattleAi::space_drop_ok(int32_t player, int32_t key, const at::Vec3f& p, fl
     dmath::sincos(static_cast<double>(facing_deg) * (dmath::kPi / 180.0), sn, cs);
     const mv::V2 to{p.x, p.y};
     const mv::V2 from{p.x - sweep * static_cast<float>(cs), p.y - sweep * static_cast<float>(sn)};
-    const float now = static_cast<float>(b_->frame_);
-    return b_->movement_->space().query_segment(from, to, now, now + 115.0f, ud.radius, layer | 8u, tc::kNoObject, true, b_->frame_) == 0;
+    const float now = static_cast<float>(b_->frame());
+    return b_->movement_system()->space().query_segment(from, to, now, now + 115.0f, ud.radius, layer | 8u, tc::kNoObject, true, b_->frame()) == 0;
 }
 
 // ---- a1g t04 follow-up: land TF.Reinforce drop validity (header; TACTICAL_GAPS §4.2.1) ----
@@ -3425,7 +3425,7 @@ bool BattleAi::land_drop_valid(int32_t player, int32_t key, const at::Vec3f& p, 
 std::vector<at::OpportunityTargetEvent> BattleAi::opportunity_targets() {
     std::vector<at::OpportunityTargetEvent> out;
     std::vector<std::pair<uint64_t, int32_t>> now;
-    const tc::CombatSystem& c = *b_->combat_;
+    const tc::CombatSystem& c = *b_->combat_system();
     for (const TacticalBattle::Unit& u : b_->units()) {
         if (!u.alive || u.retreated || !c.has_unit(u.id)) continue;
         for (uint32_t k = 0; k < c.hardpoint_count(u.id) && k < 256; ++k) {
@@ -3450,7 +3450,7 @@ std::vector<at::OpportunityTargetEvent> BattleAi::opportunity_targets() {
 
 std::vector<at::AttackStateSignal> BattleAi::attack_state_signals() {
     std::vector<at::AttackStateSignal> out;
-    for (const tc::AttackStateEvent& e : b_->combat_->attack_state_events()) out.push_back({e.unit, e.target});
+    for (const tc::AttackStateEvent& e : b_->combat_system()->attack_state_events()) out.push_back({e.unit, e.target});
     return out;
 }
 
@@ -3463,9 +3463,9 @@ std::vector<at::AttackStateSignal> BattleAi::attack_state_signals() {
 // [port] land only for now (2026-11-16): the space task forces get it with lane skai-b's space work.
 std::vector<at::UnitDamagedSignal> BattleAi::unit_damaged_signals() {
     std::vector<at::UnitDamagedSignal> out;
-    if (b_->space_ || !b_->combat_) return out;
+    if (b_->is_space() || !b_->combat_system()) return out;
     const objects::ObjectStore& st = mode_->primary();
-    const tc::CombatSystem& c = *b_->combat_;
+    const tc::CombatSystem& c = *b_->combat_system();
     for (const tc::DamageEvent& e : c.damage_events()) {
         if (e.source == tc::kNoObject || !(e.after_multipliers > 0.0f)) continue;
         const objects::ObjectHandle sh = st.find(static_cast<objects::ObjectId>(e.source));
@@ -3506,10 +3506,10 @@ at::TacticalReinforcement BattleAi::hijack_unit(int32_t player, int32_t type, bo
     lane_live_read("hijack_unit");
     facts_.wrote();  // ref5 t07
     GalacticMode* gm = host_->galactic_mode();
-    if (b_->finished_ || !gm || !gm->sim() || type < 0 || !b_->can_add_reserve(static_cast<uint32_t>(type))) return fail;
+    if (b_->finished() || !gm || !gm->sim() || type < 0 || !b_->can_add_reserve(static_cast<uint32_t>(type))) return fail;
     galactic::GalacticSim& gs = *gm->sim();
-    const PlanetIndex planet = b_->req_.info.planet;  // step 1: the destination is the battle planet
-    const bool hero = b_->rules_->type(static_cast<uint32_t>(type)).hero;
+    const PlanetIndex planet = b_->request().info.planet;  // step 1: the destination is the battle planet
+    const bool hero = b_->conflict_rules()->type(static_cast<uint32_t>(type)).hero;
     const objects::ObjectHandle h = gs.magic_spawn(player, planet, static_cast<uint32_t>(type), steal, hero);  // steps 2-4
     if (!gs.store().alive(h)) return fail;
     // Step 5: a unit created on the surface launches into the orbit fleet (op 4 + form; FAILED when blockaded).
@@ -3562,24 +3562,24 @@ void BattleAi::add_credits_live(int32_t player, float amount) {
 }
 
 void BattleAi::unit_released_live(int32_t player, int32_t object_id, ai::tactical::TacticalAiHost::UnitRelease path) {
-    if (b_->finished_ || !b_->abilities_ || object_id < 0) return;
+    if (b_->finished() || !b_->ability_system() || object_id < 0) return;
     const objects::ObjectStore& st = mode_->primary();
     const objects::ObjectHandle h = st.find(static_cast<objects::ObjectId>(object_id));
     if (!st.alive(h) || st.owner(h) != player) return;
-    alamo::tactical::abilities::AbilitySystem& ab = *b_->abilities_;
+    alamo::tactical::abilities::AbilitySystem& ab = *b_->ability_system();
     if (!ab.has_object(object_id)) return;
     // 0x5ff610: no Active_By_Default while movement is locked (0x39ad40: the counter's shares and the forced-move term,
     // A1_READINGS §28.9; HUNT is not part of it).
     if (path == ai::tactical::TacticalAiHost::UnitRelease::TaskForce && b_->movement_locked(object_id)) return;
-    ab.apply_active_by_default(object_id, b_->frame_);
+    ab.apply_active_by_default(object_id, b_->frame());
 }
 
 void BattleAi::unit_left_task_force_live(int32_t object_id) {
-    if (b_->finished_ || !b_->combat_ || object_id < 0) return;
-    if (b_->combat_->priority_override(object_id) >= 0) b_->combat_->set_priority_override(object_id, -1);
+    if (b_->finished() || !b_->combat_system() || object_id < 0) return;
+    if (b_->combat_system()->priority_override(object_id) >= 0) b_->combat_system()->set_priority_override(object_id, -1);
     // cu8f t04a (CU8F_T04_T06_RE §1.1 writer 3, 0x5ff610): the stickiness threshold := the type's value, the unit first,
     // then each TEAM member (store order [port: the team list]; each member's own type).
-    tc::CombatSystem& cs = *b_->combat_;
+    tc::CombatSystem& cs = *b_->combat_system();
     if (cs.has_unit(object_id)) cs.reset_stickiness(object_id);
     const objects::ObjectStore& st = mode_->primary();
     const objects::ObjectHandle h = st.find(static_cast<objects::ObjectId>(object_id));
@@ -3605,11 +3605,11 @@ bool BattleAi::reinforce_in_flight(int32_t player, int32_t key) {
 }
 
 bool BattleAi::landing_in_flight(int32_t player, int32_t key) const {
-    for (const TacticalBattle::Landing& l : b_->landings_) {
+    for (const TacticalBattle::Landing& l : b_->landings()) {
         const TacticalBattle::Participant& p = b_->participants()[l.participant];
         if (l.timed && l.state != 3 && p.owner == player && p.galactic_id == key) return true;
     }
-    for (const TacticalBattle::ArrivalRec& r : b_->arrivals_) {  // a space reinforcement still arriving
+    for (const TacticalBattle::ArrivalRec& r : b_->arrivals()) {  // a space reinforcement still arriving
         if (r.reinforce < 0 || static_cast<size_t>(r.reinforce) >= b_->participants().size()) continue;
         const TacticalBattle::Participant& p = b_->participants()[static_cast<size_t>(r.reinforce)];
         if (p.owner == player && p.galactic_id == key) return true;
@@ -3638,7 +3638,7 @@ std::vector<ai::tactical::ReinforcementsUnloaded> BattleAi::reinforcements_unloa
 }
 // The Weather_Category of every type, resolved once per type table: weather_category_[type] indexes weather_categories_.
 void BattleAi::resolve_weather_categories() {
-    const objects::GameObjectTypes& types = b_->catalog_->types();
+    const objects::GameObjectTypes& types = b_->catalog()->types();
     if (weather_category_.size() == types.size()) return;
     weather_category_.assign(types.size(), -1);
     weather_categories_.clear();
@@ -3652,7 +3652,7 @@ void BattleAi::resolve_weather_categories() {
 
 float BattleAi::sight_weather_factor(int32_t type, int32_t) {
     lane_live_read("sight_weather_factor");
-    if (b_->space_ || type < 0) return 1.0f;
+    if (b_->is_space() || type < 0) return 1.0f;
     resolve_weather_categories();  // the cached category, not a per-call type string lookup
     if (static_cast<size_t>(type) >= weather_category_.size()) return 1.0f;
     const int32_t c = weather_category_[static_cast<size_t>(type)];
@@ -3724,21 +3724,21 @@ void BattleAi::wire_facts() {
     };
     f.land_drop.snapshot = [this](int32_t p, int32_t key, at::Vec3f pt) { return view_land_drop_ok(p, key, pt); };
     f.line_clear.live = [this](int32_t id, at::Vec3f a, at::Vec3f b) { return attack_position_line_clear(id, a, b); };
-    f.line_clear.snapshot = [this](int32_t id, at::Vec3f a, at::Vec3f b) { return b_->space_ || view_line_clear(id, a, b); };
+    f.line_clear.snapshot = [this](int32_t id, at::Vec3f a, at::Vec3f b) { return b_->is_space() || view_line_clear(id, a, b); };
     f.weather.live = [this](int32_t type, int32_t id) { return sight_weather_factor(type, id); };
     f.weather.snapshot = [this](int32_t type, int32_t) {  // the categories were resolved at the capture
         if (type < 0 || static_cast<size_t>(type) >= weather_category_.size()) return 1.0f;
         const int32_t c = weather_category_[static_cast<size_t>(type)];
         return c < 0 ? 1.0f : view_.weather_sight[static_cast<size_t>(c)];
     };
-    f.damage_live = &b_->damage_tracking_;
-    f.contrast_table = &b_->rules_->contrast;
+    f.damage_live = &b_->damage_tracking();
+    f.contrast_table = &b_->conflict_rules()->contrast;
 }
 
 // [port] The S10 stand-in (TacticalBattle::issue_orders) for the sides that have no tactical AI, on its own
 // cadence; the players this AI controls are left out.
 void BattleAi::standin_orders() {
-    if (b_->frame_ == 0 || (b_->frame_ - 1) % kStandinInterval != 0) return;
+    if (b_->frame() == 0 || (b_->frame() - 1) % kStandinInterval != 0) return;
     b_->issue_orders(*mode_, host_->random().synced(), [this](int32_t owner) { return controls(owner); });
 }
 
