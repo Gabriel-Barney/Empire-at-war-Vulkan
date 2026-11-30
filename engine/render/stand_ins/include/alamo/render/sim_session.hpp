@@ -1,4 +1,4 @@
-// alamo_render - R1 sim driver for the renderer (alamo_render --sim, the R1 tests). A tactical map run through
+// alamo_render_stand_ins - R1 sim driver for the renderer (alamo_render --sim, the R1 tests). A tactical map run through
 // alamo_sim's public API exactly as sim::run_map does it (session start, mode by map kind, spawn_map, the
 // AiStandIn controller on every player slot, RandomOrders between ticks: once before the first tick and once
 // after every tick), but one tick at a time so the caller can snapshot / render between ticks. With the same

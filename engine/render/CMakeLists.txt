@@ -367,7 +367,7 @@ function(alamo_render_add_sim_targets)
     return()
   endif()
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
-  add_library(alamo_render_sim STATIC ${_dir}/src/sim_snapshot.cpp ${_dir}/src/sim_view.cpp ${_dir}/src/sim_session.cpp
+  add_library(alamo_render_sim STATIC ${_dir}/src/sim_snapshot.cpp ${_dir}/src/sim_view.cpp
               ${_dir}/src/sim_decorations.cpp)
   target_include_directories(alamo_render_sim PUBLIC ${_dir}/include)
   target_link_libraries(alamo_render_sim PUBLIC alamo_render alamo_sim alamo_objects PRIVATE alamo_engine_flags)
@@ -449,3 +449,7 @@ endif()
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/anim/CMakeLists.txt)
   add_subdirectory(anim)
 endif()
+
+# Tool-and-test stand-ins (SimSession, GalacticSession, SimAnimDriver): alamo_render_stand_ins, which the game never
+# links. Last, so its deferred call runs after the R1 / R2 ones.
+add_subdirectory(stand_ins)

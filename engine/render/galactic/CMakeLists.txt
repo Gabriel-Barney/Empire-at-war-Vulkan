@@ -15,7 +15,7 @@ function(alamo_render_add_galactic_targets)
   add_library(alamo_render_galactic STATIC
     ${_dir}/src/galactic_snapshot.cpp
     ${_dir}/src/galactic_view.cpp
-    ${_dir}/src/galactic_session.cpp
+    ${_dir}/src/galactic_view_options.cpp
     ${_dir}/src/planet_portrait.cpp)
   target_include_directories(alamo_render_galactic PUBLIC ${_dir}/include)
   target_link_libraries(alamo_render_galactic PUBLIC alamo_render_sim alamo_sim alamo_data PRIVATE alamo_engine_flags)

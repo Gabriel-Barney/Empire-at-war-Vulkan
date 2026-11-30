@@ -10,7 +10,7 @@
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/game/mod_check.hpp"  // prebuild_mod_effects
-#include "alamo/render/galactic/galactic_session.hpp"
+#include "alamo/render/galactic/galactic_view_options.hpp"
 #include "alamo/render/pipelines.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/ui/render_bridge.hpp"
