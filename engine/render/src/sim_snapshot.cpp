@@ -219,7 +219,9 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
         }
         // [inferred] Is_Marker types (map editor flags: Attacker Entry Position, Defending Forces Position, ...) carry a model
         // but never show in the base game (fixpass_capture C2_space_*: no flag at the start positions; playtest V3). The drawing
-        // rule itself is not traced. In_Background markers (Death_Star_Position: a backdrop model) stay drawn.
+        // rule itself is not traced. In_Background markers are hidden too: Death_Star_Position (w_planet_deathstar.alo) is on
+        // every planet's space map, and the Death Star shown in a battle is the Death_Star unit spawned at it (TACTICAL_GAPS
+        // §4.8), so drawing the marker put the Death Star behind every space battle.
         const bool marker = types.get_bool(t, "Is_Marker") || yes_text(type_text(types, t, "Is_Marker"));
         // storyb t16 [port]: a SKY_DOME object (the battle's environment sky dome, STORYB_T16_SKY_DOME) is drawn by the map
         // scene from the environment (MapScene skydomes), so its store object adds no snapshot model.
@@ -232,7 +234,7 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             const TypeRenderInfo ri = resolver->render_info(ti.name_crc);
             ti.lod_bias = ri.lod_bias;
             ti.in_background = ri.in_background;
-            if (marker && !ti.in_background) ti.model.clear();
+            if (marker) ti.model.clear();
             if (sky_dome) ti.model.clear();
             ti.has_no_colorization = ri.has_no_colorization;
             ti.no_colorization = ri.no_colorization;
@@ -253,7 +255,7 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
         ti.lod_bias = finite(lb) && lb >= 0.0f ? lb : kDefaultLodBias;
         const std::string bg = type_text(types, t, "In_Background");
         ti.in_background = yes_text(bg);
-        if (marker && !ti.in_background) ti.model.clear();
+        if (marker) ti.model.clear();
         if (sky_dome) ti.model.clear();
         const auto& hp_names = types.hardpoint_names();
         for (uint32_t h : types.hardpoints(t))
