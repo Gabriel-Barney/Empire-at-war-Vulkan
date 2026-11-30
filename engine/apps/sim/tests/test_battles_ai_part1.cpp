@@ -754,7 +754,7 @@ void test_battle_ai_lifecycle() {
         BattleAi ai(*b, *tm, host, ts);
         lua::ObjectBridge& br = ai.world().object_bridge();
         CHECK(br.battle_lifecycle && br.spawn && br.take_damage && br.destroy_object && br.change_owner);
-        CHECK(br.tactical && br.tactical->face_immediate && br.tactical->spawn);  // Face_Immediate, cinematic transport
+        CHECK(br.tactical && br.tactical->face_immediate);  // Face_Immediate (cinematic transports: br.spawn, #825)
         if (!br.spawn || !br.take_damage || !br.destroy_object) break;
         // Spawn_Unit's hook: an adopted battle unit.
         objects::SpawnParams sp;

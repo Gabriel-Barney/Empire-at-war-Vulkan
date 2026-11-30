@@ -3869,8 +3869,8 @@ void ObjectBridge::hash(StateHasher& h) const {
     // L1/S4 wave 2b: cinematic landing machines (only when there are some: no change to existing CRCs).
     if (tactical && tactical->transports && !tactical->transports->entries().empty()) tactical->transports->hash(h);
     // L1 final: the remaining family's per-object state (only when there is some: no change to existing CRCs).
-    if (const uint32_t remaining = remaining_count(); remaining != 0) {
-        h.u32(remaining);
+    if (const uint32_t n_remaining = remaining_count(); n_remaining != 0) {
+        h.u32(n_remaining);
         for (const auto& [id, e] : objects_) {
             if (!e.has_remaining) continue;
             const RemainingObjectState& s = e.remaining;
