@@ -579,10 +579,9 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
         return store.exists(h) ? store.owner(h) : -1;
     };
     // Battle units new since the last tick: ambient loop + engine mode enter (object_spawned). STATION_HANGARS_SOUND §3:
-    // every locomotor service reports moving (speed >= 1.1 x SpaceIdleMovementSpeed, the sim's threshold) - ambient
+    // every locomotor service reports moving (the sim's test: speed > 0 and >= 1.1 x SpaceIdleMovementSpeed) - ambient
     // moving chatter and the audio-side engine switch; outside hyperspace states. Audible = not Lua-hidden or fogged for
     // the local player (object_mute; running loops are muted, never stopped).
-    const float threshold = battle.engine_moving_threshold();
     if (!super_weapon_types_ready_) {  // legacy docs/re/AUDIO.md §2.3: the factions' Faction_Super_Weapon types
         super_weapon_types_ready_ = true;
         for (const audio::FactionAudio& f : game_data_->factions()) {
@@ -612,7 +611,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
         if (mute.hidden) hidden_.insert(static_cast<uint64_t>(id));
         else hidden_.erase(static_cast<uint64_t>(id));
         if (rv.hyperspace_departing(id)) continue;  // hyperspace states: the locomotor leaves the loops alone
-        const bool moving = rv.movement_view(id).speed >= threshold;
+        const bool moving = battle.engine_moving(rv.movement_view(id).speed);
         moving_[id] = moving;
         game_->object_moving(static_cast<uint64_t>(id), moving);
     }

@@ -186,6 +186,9 @@ struct BattleConfig {
     // ccpgt t02 (SKIRMISH_SETUP §4.2): the Capture Control Points game type (4), land only: each player's win condition is 0x15
     // CONTROL_POINT_DOMINATION instead of the map kind's default. Off: unchanged rules.
     bool control_point_domination = false;
+    // #482 / #651: MovementConfig::air_formation_approach for the battle's movement world (0x417520's type-2 approach of an
+    // air-led land attack formation at its formation updates). Off by default; alamo_headless --air-formation-approach.
+    bool air_formation_approach = false;
     // mcx8 t09 (AI_GALACTIC_TOKENS §4): the tactical AI's Game.InterventionsEnabled (the session's game-settings flags).
     bool interventions_enabled = true;
     // skm2 t02 (SKIRMISH_SETUP §1, §2.2, TACTICAL_COMBAT §2.10 "Skirmish with ... +0xb5"): the skirmish slots of a skirmish
@@ -1638,7 +1641,7 @@ public:
     // the land formation records (LandFormationRecord, ascending mover; tests and diagnostics)
     std::span<const LandFormationRecord> land_formations() const { return lformations_; }
     // --- hangars / station upgrade / engine loops (legacy docs/re/STATION_HANGARS_SOUND.md; tactical_battle_hangar.cpp) ---
-    float engine_moving_threshold() const { return engine_loops_.moving_threshold(); }
+    bool engine_moving(float speed) const { return engine_loops_.moving(speed); }  // EngineLoops' moving test
     const tactical::hangar::HangarSystem* hangars() const { return hangars_.get(); }
     uint32_t hangar_launches() const { return hg_.launches; }
     // Station upgrades done so far (battle order): the host copies selection / control groups old -> new and plays the

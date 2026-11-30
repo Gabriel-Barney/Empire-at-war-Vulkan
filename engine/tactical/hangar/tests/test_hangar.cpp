@@ -498,6 +498,21 @@ void test_engine_loops() {
     expect({{6, L::Moving, false, 16}, {6, L::Idle, true, 16}});
 }
 
+// Retail's SpaceIdleMovementSpeed is 0.0 (GameConstants): a ship at rest still hears its idle loop, and only a ship
+// that moves switches to the moving one. With `speed >= 0` alone every ship counted as moving.
+void test_engine_loops_zero_idle_speed() {
+    EngineLoops e(0.0f);
+    CHECK(!e.moving(0.0f) && e.moving(0.01f));
+    e.mode_enter(7, 1);
+    e.clear_requests();
+    e.locomotor_service(7, 0.0f, false, 2);  // at rest: the idle loop stays, no moving loop
+    CHECK(e.requests().empty() && e.idle_on(7) && !e.moving_on(7));
+    e.locomotor_service(7, 5.0f, false, 3);
+    CHECK(e.moving_on(7) && !e.idle_on(7));
+    e.locomotor_service(7, 0.0f, false, 4);  // stopped again: back to idle
+    CHECK(!e.moving_on(7) && e.idle_on(7));
+}
+
 // cu8g t01 (legacy docs/re/CU8F_T01_T02_T07_RE.md §2.3): HOLSTER_WEAPON.
 void test_holster_weapon() {
     using Op = EngineLoopOp;
@@ -1818,6 +1833,7 @@ int main() {
     test_tech_community_pending();
     test_carrier_death();
     test_engine_loops();
+    test_engine_loops_zero_idle_speed();
     test_holster_weapon();  // cu8g t01
     test_saber_throw();     // cu8g t01
     test_determinism();
