@@ -2008,12 +2008,15 @@ static void test_stealth_type_table() {
     CHECK(u.has_stealth_color && close_to(u.stealth_color[1], 64.0f / 255.0f) && close_to(u.stealth_color[3], 120.0f / 255.0f) && close_to(u.stealth_time, 0.6f));
     CHECK(table[phantom].has_stealth_color && close_to(table[phantom].stealth_time, 0.8f) && close_to(table[phantom].stealth_color[3], 1.0f));
     CHECK(table[luke].has_cloak_color && close_to(table[luke].cloak_time, 0.4f) && !table[luke].has_stealth_color);
-    // Playtest V3: map marker flags have no drawable model (so no snapshot object); a backdrop marker and real units keep theirs.
-    for (const char* flag : {"Attacker Entry Position", "Defending Forces Position", "Garrison Position", "Space Station Position"}) {
+    // Playtest V3: map marker flags have no drawable model (so no snapshot object); real units keep theirs. The In_Background
+    // Death_Star_Position marker (on every planet's space map) is hidden too: only the Death_Star unit spawned at it shows.
+    for (const char* flag : {"Attacker Entry Position", "Defending Forces Position", "Garrison Position", "Space Station Position",
+                             "Death_Star_Position"}) {
         const objects::TypeIndex m = table.find(flag);
         CHECK(m != objects::kNone && table[m].model.empty());
     }
-    const objects::TypeIndex ds = table.find("Death_Star_Position");
+    const objects::TypeIndex ds_pos = table.find("Death_Star_Position"), ds = table.find("Death_Star");
+    CHECK(ds_pos != objects::kNone && table[ds_pos].in_background);
     CHECK(ds != objects::kNone && !table[ds].model.empty() && table[ds].in_background);
     CHECK(!table[phantom].model.empty());
     uint32_t with_color = 0;
