@@ -210,11 +210,11 @@ function Base_Definitions()
   PlanDefinitionLoad = nil
   if Definitions then Definitions() end
 end
--- a2m t03 (A2M_T03_PRODUCE_FORCE_CLAIMS Q1): a task force starts with no members, so the tests that read members
--- without assembling them first wait here until the test has added the selected units (take_selection_units).
-function Wait_For_Members()
-  GlobalValue.Set("take_ready", 1)
-  while not GlobalValue.Get("take_done") do Sleep(1) end
+-- a2m t03 (A2M_T03_PRODUCE_FORCE_CLAIMS Q1-Q2): a task force starts with no members. #828: the tests that need members
+-- assemble them the game's way: Produce_Force to the task force's stage claims the PotentialPlan's free-store units,
+-- which join the task force and gather at the stage (one fleet, the FleetObject).
+function Gather_Members(tf)
+  BlockOnCommand(tf.Produce_Force(tf.Get_Stage()))
 end
 )";
 inline const char* kPlanBuildSpace = R"(
@@ -391,6 +391,20 @@ function Definitions()
 end
 function MainForce_Thread() ScriptExit() end
 )";
+// #828: a global plan that holds the free-store hero: its accept reserves the hero (0x6c2d60 -> 0x6c2b20) and its
+// thread never produces, so the reservation stays while the plan runs.
+inline const char* kPlanHeroHold = R"(
+require("SynAICommands")
+function Definitions()
+  Category = "Build_Space_Forces"
+  IgnoreTarget = true
+  TaskForce = { { "HoldForce", "DenyHeroAttach", "HeroShip = 1" } }
+end
+function HoldForce_Thread()
+  HoldForce.Set_As_Goal_System_Removable(false)
+  while true do Sleep(1) end
+end
+)";
 inline const char* kPlanMagic = R"(
 require("SynAICommands")
 ScriptPoolCount = 1
@@ -544,6 +558,7 @@ function MainForce_Thread()
 end
 )";
 // a2m t02 (A2L_T01_RE_ANSWERS Q8): a task force whose two members sit in two fleets; Move_To moves only the FleetObject.
+// The thread gathers the members, then waits for the test to detach one of them (#828).
 inline const char* kPlanA2mMoveTo = R"(
 require("SynAICommands")
 function Definitions()
@@ -552,7 +567,9 @@ function Definitions()
 end
 function MainForce_Thread()
   MainForce.Set_As_Goal_System_Removable(false)
-  Wait_For_Members()
+  Gather_Members(MainForce)
+  GlobalValue.Set("a2m_gathered", 1)
+  while not GlobalValue.Get("a2m_go") do Sleep(1) end
   GlobalValue.Set("a2m_count0", MainForce.Get_Force_Count())
   local block = MainForce.Move_To(Target)
   if block then GlobalValue.Set("a2m_block", 1) else GlobalValue.Set("a2m_block", 0) end
@@ -573,7 +590,7 @@ function Definitions()
 end
 function MainForce_Thread()
   MainForce.Set_As_Goal_System_Removable(false)
-  Wait_For_Members()
+  Gather_Members(MainForce)
   BlockOnCommand(MainForce.Launch_Units())
   Sleep(2)
   GlobalValue.Set("a2m_l_launched", 1)
@@ -604,7 +621,7 @@ function Definitions()
 end
 function MainForce_Thread()
   MainForce.Set_As_Goal_System_Removable(false)
-  Wait_For_Members()
+  Gather_Members(MainForce)
   GlobalValue.Set("a2m_n_started", MainForce.Get_Force_Count())
   while true do Sleep(1) end
 end
@@ -629,9 +646,9 @@ function MainForce_Thread()
   ScriptExit()
 end
 )";
-// a2m t02 (A2L_T01_RE_ANSWERS Q8.2): the thread waits for the test to remove a member, then calls Move_To. The test
-// destroys the member in the FleetObject (TF +0x120); Move_To must move the re-elected fleet. The thread then stays
-// alive, so the task force can still be read.
+// a2m t02 (A2L_T01_RE_ANSWERS Q8.2): the thread gathers the members, then waits for the test to remove a member, then
+// calls Move_To. The test splits the members into two fleets and destroys the member in the FleetObject (TF +0x120);
+// Move_To must move the re-elected fleet. The thread then stays alive, so the task force can still be read.
 inline const char* kPlanA2mReelect = R"(
 require("SynAICommands")
 function Definitions()
@@ -640,7 +657,7 @@ function Definitions()
 end
 function MainForce_Thread()
   MainForce.Set_As_Goal_System_Removable(false)
-  Wait_For_Members()
+  Gather_Members(MainForce)
   GlobalValue.Set("a2m_r_ready", 1)
   while not GlobalValue.Get("a2m_r_go") do Sleep(1) end
   GlobalValue.Set("a2m_r_count", MainForce.Get_Force_Count())
@@ -839,6 +856,7 @@ struct ParityWorld {
         syn_data(files, defs, eqs, plan_files);
         files.add("Data\\Scripts\\AI\\HeroAttach.lua", kPlanHeroAttach);
         files.add("Data\\Scripts\\AI\\HeroDeny.lua", kPlanHeroDeny);
+        files.add("Data\\Scripts\\AI\\HeroHold.lua", kPlanHeroHold);  // #828
         files.add("Data\\Scripts\\GameObject\\HeroShipScript.lua", kObjHeroShip);
         files.add("Data\\Scripts\\GameObject\\SpaceOnlyScript.lua", kObjSpaceOnly);
         files.add("Data\\Scripts\\AI\\MagicSpace.lua", kPlanMagic);
@@ -945,7 +963,25 @@ struct ParityWorld {
         return h;
     }
 };
-void take_when_ready(ParityWorld& pw, lua::GlobalValueStore& gv);
+// #828: FleetManagement orders for player 0 as a player gives them (GalacticSim::execute), for the tests that rearrange
+// a task force's fleets after its members gathered (Gather_Members). Detach: the unit becomes a fleet of its own at its
+// planet. Merge: the unit leaves its fleet for `dest` (both idle in orbit of one planet). False when refused.
+inline uint32_t order_id(const ParityWorld& pw, objects::ObjectHandle h) { return static_cast<uint32_t>(pw.store->id(h)); }
+inline bool fleet_detach(ParityWorld& pw, objects::ObjectHandle u) {
+    const uint32_t f = pw.sim->fleet_containing(u);
+    if (f == gal::kNoFleet || pw.sim->fleets()[f].moving) return false;
+    const gal::FleetState& fs = pw.sim->fleets()[f];
+    const commands::EventData ev = gal::fleet_management_event(gal::kFleetDetach, order_id(pw, pw.sim->planets()[fs.planet].object),
+                                                               order_id(pw, fs.object), order_id(pw, u));
+    return pw.sim->execute(0, ev) == commands::RejectReason::None;
+}
+inline bool fleet_merge(ParityWorld& pw, objects::ObjectHandle u, uint32_t dest) {
+    const uint32_t f = pw.sim->fleet_containing(u);
+    if (f == gal::kNoFleet || dest >= pw.sim->fleets().size()) return false;
+    const commands::EventData ev = gal::fleet_management_event(gal::kFleetMerge, order_id(pw, pw.sim->fleets()[dest].object),
+                                                               order_id(pw, pw.sim->fleets()[f].object), order_id(pw, u));
+    return pw.sim->execute(0, ev) == commands::RejectReason::None;
+}
 void test_free_store_supply();
 void own_p2(gal::GalacticSetup& s);
 void test_escort_flag();

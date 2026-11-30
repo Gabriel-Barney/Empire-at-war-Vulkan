@@ -3024,31 +3024,10 @@ int32_t GalacticAiWorld::free_store_owner(objects::ObjectHandle unit) const {
     return it == impl_->unit_reserved.end() ? -1 : it->second;
 }
 
-void GalacticAiWorld::set_free_store_owner(objects::ObjectHandle unit, int32_t pp) {
-    if (pp < 0) impl_->unit_reserved.erase(impl_->store.id(unit));
-    else impl_->unit_reserved[impl_->store.id(unit)] = pp;
-}
-
 uint32_t GalacticAiWorld::task_force_fleet_object(int32_t player, std::string_view tf_name) {
     for (auto& [id, tf] : impl_->tfs)  // id order
         if (tf.player == player && tf.name == tf_name) return impl_->tf_fleet_object(tf);
     return gal::kNoFleet;
-}
-
-bool GalacticAiWorld::take_selection_units(int32_t player, std::string_view tf_name) {
-    Impl& w = *impl_;
-    for (auto& [id, tf] : w.tfs) {  // id order
-        if (tf.player != player || tf.name != tf_name || !tf.alive) continue;
-        const auto pit = w.plans.find(tf.plan);
-        if (pit == w.plans.end()) return false;
-        const auto ppit = w.pps.find(pit->second.pp);
-        if (ppit == w.pps.end()) return false;
-        const std::vector<PpSelection> sel = ppit->second.sel;
-        for (const PpSelection& s : sel)
-            if (s.unit && s.tf == static_cast<int32_t>(tf.def)) w.tf_add_unit(id, s.unit);
-        return true;
-    }
-    return false;
 }
 
 int32_t GalacticAiWorld::reachable_target(int32_t player, std::string_view perception, std::string_view application,
