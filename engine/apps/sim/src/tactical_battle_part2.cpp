@@ -1850,6 +1850,95 @@ void TacticalBattle::retreat_policy() {
         }
 }
 
+TacticalBattle::RemovalPolicy TacticalBattle::removal_policy(RemovalCause cause) const {
+    // The table of #819 (alamo_sim_unit_removal_tests), cause by cause as the seven sites did it before #820.
+    using D = RemovalDestroy;
+    RemovalPolicy p;
+    switch (cause) {
+        case RemovalCause::Death:  // the store object goes before hover / movement; abilities: the combat tick removes the dead
+            p.hangar = p.hover = p.movement = p.object_removed = p.damage_tracking = true;
+            p.destroy = D::Early;
+            break;
+        case RemovalCause::Retreat:  // [port] with an end hold the map stays on screen: the ship is gone, not left frozen there
+            p.retreat = p.hangar = p.abilities = p.movement = p.object_removed = p.damage_tracking = true;
+            p.destroy = cfg_.end_hold_frames > 0 ? D::Last : D::None;
+            break;
+        case RemovalCause::SilentKill:
+            p.hangar = p.abilities = p.hover = p.movement = p.object_removed = true;
+            p.destroy = D::Last;
+            break;
+        case RemovalCause::PadSale:
+            p.abilities = true;
+            p.destroy = D::Last;
+            break;
+        case RemovalCause::GarrisonKill:
+            p.movement = true;
+            p.destroy = D::Early;
+            break;
+        case RemovalCause::HyperspaceDeath:
+        case RemovalCause::HyperspaceRetreat:  // the mover went at the jump order (hyperspace_out)
+            p.retreat = cause == RemovalCause::HyperspaceRetreat;
+            p.abilities = p.damage_tracking = true;
+            p.destroy = D::LastIfAlive;
+            break;
+        case RemovalCause::PadReplace:  // the site destroys the object after the finished one is spawned
+            p.abilities = true;
+            break;
+    }
+    return p;
+}
+
+void TacticalBattle::remove_unit(TacticalMode& mode, Unit& u, RemovalCause cause, const std::function<void()>& before_destroy,
+                                 const std::function<void()>& before_container) {
+    const RemovalPolicy p = removal_policy(cause);
+    objects::ObjectStore& st = mode.primary();
+    if (p.retreat) {
+        u.retreated = true;
+    } else {
+        u.alive = false;
+        --parts_[u.participant].alive;
+    }
+    const Vec3 at = p.hover ? st.position(u.h) : Vec3{}, face = p.hover ? st.facing(u.h) : Vec3{};  // before the store removal
+    if (p.hangar) {
+        rm_note(u.id, RemovalStep::Hangar);
+        hg_unit_removed(u.id);  // hangars: carrier / launched ship / station contents; engine loops forgotten
+    }
+    if (p.abilities) {
+        rm_note(u.id, RemovalStep::Abilities);
+        abilities_->remove(u.id);  // the combat unit too
+    }
+    if (before_destroy) before_destroy();
+    if (p.destroy == RemovalDestroy::Early) {
+        rm_note(u.id, RemovalStep::Destroy);
+        mode.destroy(u.h);
+    }
+    if (p.hover) {
+        rm_note(u.id, RemovalStep::Hover);
+        s4_hover_death(u.id, at, face);  // s78n t20 batch 2: before the mover (and its hover state) goes
+    }
+    if (p.movement) {
+        rm_note(u.id, RemovalStep::Movement);
+        (void)movement_->remove_unit(u.id);  // the mover; for a unit without one, a registered mine obstacle (s78n t23 step 0)
+        if (!u.movable && p.object_removed) {
+            rm_note(u.id, RemovalStep::ObjectRemoved);
+            movement_->object_removed(u.id);  // s78f review: fighter formation blocks naming a station / structure
+        }
+    }
+#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
+    if (p.damage_tracking && u.tracked) {
+        rm_note(u.id, RemovalStep::DamageTracking);
+        damage_tracking_.disable(u.id);
+    }
+#endif
+    if (before_container) before_container();
+    rm_note(u.id, RemovalStep::Container);
+    unit_gone(mode, u);
+    if (p.destroy == RemovalDestroy::Last || (p.destroy == RemovalDestroy::LastIfAlive && st.alive(u.h))) {
+        rm_note(u.id, RemovalStep::Destroy);
+        mode.destroy(u.h);
+    }
+}
+
 void TacticalBattle::unit_gone(TacticalMode& mode, Unit& u) {
     if (u.container == kNoContainer) return;
     Container& c = containers_[u.container];
@@ -1906,34 +1995,9 @@ void TacticalBattle::complete_retreat(TacticalMode& mode, uint8_t side) {
         if (!retreat_side_unit(u, side) || !u.alive || u.retreated) continue;
         // battle host: retreat attrition victims stay to be killed at this tick's combat phase D (§4.9)
         if (std::find(bt_attrition_ids_.begin(), bt_attrition_ids_.end(), u.id) != bt_attrition_ids_.end()) continue;
-        u.retreated = true;
         // aud1 t05 / TRU1 t06 (legacy docs/re/AUDIO.md §9.6, TRU1_C_RE §2.3): the jump sound plays when the flight releases the unit
         // (rt_flight_tick), not here; without the retreat cinematic nothing flies and no jump sound plays.
-        rm_note(u.id, RemovalStep::Hangar);
-        hg_unit_removed(u.id);     // hangars / engine loops: the object leaves the battle
-        rm_note(u.id, RemovalStep::Abilities);
-        abilities_->remove(u.id);  // combat unit removed too
-        rm_note(u.id, RemovalStep::Movement);
-        if (u.movable) movement_->remove_unit(u.id);
-        else {
-            (void)movement_->remove_unit(u.id);  // s78n t23 step 0: a registered mine obstacle (no-op otherwise)
-            rm_note(u.id, RemovalStep::ObjectRemoved);
-            movement_->object_removed(u.id);     // s78f review
-        }
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-        if (u.tracked) {
-            rm_note(u.id, RemovalStep::DamageTracking);
-            damage_tracking_.disable(u.id);
-        }
-#endif
-        rm_note(u.id, RemovalStep::Container);
-        unit_gone(mode, u);
-        // [port] with an end hold the map stays on screen: the ship is gone (it flew out during the jump-out flight, or
-        // there was none), not left frozen there.
-        if (cfg_.end_hold_frames > 0) {
-            rm_note(u.id, RemovalStep::Destroy);
-            mode.destroy(u.h);
-        }
+        remove_unit(mode, u, RemovalCause::Retreat);
     }
     // #87 (vf11 0x5335f0 [H]): the post-retreat destroys every remaining object of the player that is not retreated, not
     // inside a retreated flagship and not a fleet object (0x391310(obj, 0)). In space that includes the campaign ground

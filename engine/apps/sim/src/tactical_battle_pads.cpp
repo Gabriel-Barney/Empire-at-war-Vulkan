@@ -253,14 +253,7 @@ void TacticalBattle::pads_tick(TacticalMode& mode) {
                 Unit* ucu = unit_by_id(s.uc);
                 if (ucu && ucu->alive && combat_->has_unit(s.uc) && combat_->max_health(s.uc) > 0.0f)
                     frac = combat_->health(s.uc) / combat_->max_health(s.uc);
-                if (ucu && ucu->alive) {
-                    ucu->alive = false;
-                    --parts_[ucu->participant].alive;
-                    rm_note(ucu->id, RemovalStep::Abilities);
-                    abilities_->remove(ucu->id);
-                    rm_note(ucu->id, RemovalStep::Container);
-                    unit_gone(mode, *ucu);
-                }
+                if (ucu && ucu->alive) remove_unit(mode, *ucu, RemovalCause::PadReplace);  // #820
                 ucu = nullptr;  // units_ may grow below
                 objects::ObjectHandle bh{};
                 if (ft != objects::kNone && ft < types.size()) {
