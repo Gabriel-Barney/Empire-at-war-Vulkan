@@ -11,6 +11,7 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"  // c_atof
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/hangar/contents.hpp"
@@ -570,8 +571,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
                                 int32_t local_player, const std::function<bool(objects::ObjectId)>& script_hidden) {
     if (!game_) return;
     retreating_player_ = battle.retreating_player();
-    const tactical::combat::CombatSystem& cs = battle.combat();
-    const tactical::movement::MovementSystem& mv = battle.movement();
+    const sim::LiveBattleReadView rv(battle);  // #811: the battle subsystems through the read view
     bool combat = false;
     auto handle_of = [&store](int64_t id) { return store.find(static_cast<objects::ObjectId>(id)); };
     auto owner_of = [&](int64_t id) {
@@ -582,7 +582,6 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     // every locomotor service reports moving (speed >= 1.1 x SpaceIdleMovementSpeed, the sim's threshold) - ambient
     // moving chatter and the audio-side engine switch; outside hyperspace states. Audible = not Lua-hidden or fogged for
     // the local player (object_mute; running loops are muted, never stopped).
-    const tactical::abilities::AbilitySystem& ab = battle.abilities();
     const float threshold = battle.engine_moving_threshold();
     if (!super_weapon_types_ready_) {  // legacy docs/re/AUDIO.md §2.3: the factions' Faction_Super_Weapon types
         super_weapon_types_ready_ = true;
@@ -594,7 +593,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     }
     bool super_weapon = false;
     std::vector<objects::ObjectId> live;
-    for (const objects::ObjectId id : mv.unit_ids()) {
+    for (const objects::ObjectId id : rv.movement_unit_ids()) {
         const objects::ObjectHandle h = store.find(id);
         if (!store.alive(h)) continue;
         live.push_back(id);
@@ -605,15 +604,15 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
             game_->object_spawned(static_cast<uint64_t>(id), sounds(types, store.type(h)), store.position(h));
             ++stats_.spawned;
         }
-        const ObjectMute mute = object_mute(ab.is_stealthed(id, battle.frame()),
+        const ObjectMute mute = object_mute(rv.is_stealthed(id, battle.frame()),
                                             script_hidden && script_hidden(id),  // Lua Hide(true) mutes the object's sound
                                             battle.fog_object_hidden(local_player, id, false));
         if (mute.inaudible) inaudible_.insert(static_cast<uint64_t>(id));
         else inaudible_.erase(static_cast<uint64_t>(id));
         if (mute.hidden) hidden_.insert(static_cast<uint64_t>(id));
         else hidden_.erase(static_cast<uint64_t>(id));
-        if (battle.hyperspace().departing(id)) continue;  // hyperspace states: the locomotor leaves the loops alone
-        const bool moving = mv.view(id).speed >= threshold;
+        if (rv.hyperspace_departing(id)) continue;  // hyperspace states: the locomotor leaves the loops alone
+        const bool moving = rv.movement_view(id).speed >= threshold;
         moving_[id] = moving;
         game_->object_moving(static_cast<uint64_t>(id), moving);
     }
@@ -657,7 +656,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     std::vector<objects::ObjectId> died;
     // #327 t06: the death sounds come from the presentation stream (on_events, UnitDied), which also carries the late and
     // between-tick deaths this list never holds; here only the bookkeeping.
-    for (const tactical::combat::DeathEvent& d : cs.deaths()) {
+    for (const tactical::combat::DeathEvent& d : rv.deaths()) {
         const objects::ObjectHandle h = handle_of(d.id);
         if (!store.exists(h)) continue;
         moving_.erase(static_cast<objects::ObjectId>(d.id));
@@ -685,7 +684,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     for (; upgrades_seen_ < battle.station_upgrades().size(); ++upgrades_seen_) {
         const int32_t o = battle.station_upgrades()[upgrades_seen_].owner;
         const char* ev = o == local_player ? "SFXEvent_Starbase_Upgraded"
-                         : (o >= 0 && local_player >= 0 && !cs.is_enemy(local_player, o)) ? "SFXEvent_Starbase_Ally_Upgraded"
+                         : (o >= 0 && local_player >= 0 && !rv.is_enemy(local_player, o)) ? "SFXEvent_Starbase_Ally_Upgraded"
                                                                                           : "SFXEvent_Starbase_Enemy_Upgraded";
         faction_sfx(ev);
         ++stats_.station_upgrades;
@@ -713,14 +712,14 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     // it, any owner; it stops when the countdown is cancelled or the unit blows up (gone from the battle).
     {
         std::vector<SelfDestructCue> counting;
-        for (const objects::ObjectId id : battle.movement().unit_ids()) {
+        for (const objects::ObjectId id : rv.movement_unit_ids()) {
             const objects::ObjectHandle h = store.find(id);
             if (!store.alive(h)) continue;
             const objects::TypeIndex t = store.type(h);
             if (t == objects::kNone || t >= types.size()) continue;
             // ledger: consumes GameObjectType.Selt_Destruct_SFXEvent_Start_Die
             const std::string_view ev = types.get_string(t, "Selt_Destruct_SFXEvent_Start_Die");
-            if (ev.empty() || !battle.abilities().is_active(id, tactical::abilities::kSelfDestruct)) continue;
+            if (ev.empty() || !rv.ability_active(id, tactical::abilities::kSelfDestruct)) continue;
             counting.push_back({static_cast<uint64_t>(id), ev, position_of(static_cast<uint64_t>(id))});
         }
         self_destruct_lines(counting);
@@ -731,19 +730,18 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     // form when the local player is hostile to the TSW owner. [M] the first service's ETA is the baseline (no line).
     if (local_player >= 0 && local_player < static_cast<int32_t>(player_factions_.size()))
         if (const audio::FactionAudio* lf = game_data_->find_faction(player_factions_[static_cast<size_t>(local_player)]))
-            for (const objects::ObjectId id : battle.movement().unit_ids()) {
+            for (const objects::ObjectId id : rv.movement_unit_ids()) {
                 const int32_t s = battle.tsw_state(id);
                 if (s < 0) continue;
                 const objects::ObjectHandle h = store.find(id);
                 if (!store.alive(h)) continue;
                 const int32_t o = store.owner(h);
-                const bool enemy = o != local_player && o >= 0 && cs.is_enemy(local_player, o);
+                const bool enemy = o != local_player && o >= 0 && rv.is_enemy(local_player, o);
                 TswApproach& a = tsw_approach_[static_cast<int64_t>(id)];
                 std::string_view tag;
                 if (s == 3) {
                     const Vec3 tp = store.position(h);
-                    const float eta = battle.special_weapons().tsw_eta_seconds(static_cast<tactical::abilities::ObjectId>(id),
-                                                                               tactical::Vec3{tp.x, tp.y, tp.z});
+                    const float eta = rv.tsw_eta_seconds(id, tactical::Vec3{tp.x, tp.y, tp.z});
                     if (a.arming) {
                         const int32_t t = tsw_threshold_crossed(a.eta, eta);
                         const uint8_t bit = t == 60 ? 1u : t == 30 ? 2u : t == 15 ? 4u : t == 5 ? 8u : 0u;
@@ -772,7 +770,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
         for (const sim::TacticalBattle::StrikeEvent& e : battle.strike_starts()) {
             if (e.bombard) continue;
             if (e.player < 0 || static_cast<size_t>(e.player) >= player_factions_.size() || e.first_bomber == objects::kNoObjectId) continue;
-            if (e.player != local_player && cs.is_enemy(local_player, e.player)) continue;
+            if (e.player != local_player && rv.is_enemy(local_player, e.player)) continue;
             const audio::FactionAudio* f = game_data_->find_faction(player_factions_[static_cast<size_t>(e.player)]);
             // ledger: consumes Faction.SFXEvent_Bombing_Run_Begin_Crosstalk
             const std::string_view ev = f ? f->get("SFXEvent_Bombing_Run_Begin_Crosstalk") : std::string_view();
@@ -782,8 +780,8 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     // Turret motor loop (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Turret_Rotating_Loop"): attached, any owner, started
     // when the turret begins to turn and stopped when it stops. [port] the turrets the movement system models
     // (UnitDesc::turret, the Deploys units); a turret pose that changed this tick = turning.
-    for (const objects::ObjectId id : battle.movement().unit_ids()) {
-        const tactical::movement::UnitView v = battle.movement().view(id);
+    for (const objects::ObjectId id : rv.movement_unit_ids()) {
+        const tactical::movement::UnitView v = rv.movement_view(id);
         const auto [it, fresh] = turret_turn_.try_emplace(static_cast<int64_t>(id));
         TurretTurn& tt = it->second;
         const bool turning = turret_turning(!fresh, tt.yaw, tt.elevation, v.turret_yaw, v.turret_elevation);
@@ -807,10 +805,9 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
         namespace ta = tactical::abilities;
         static constexpr uint8_t kLoopKinds[] = {ta::kTractorBeam, ta::kEnergyWeapon, ta::kRadioactiveContaminate,
                                                  ta::kForceSight, ta::kSuperLaser, ta::kLeechShields};
-        const ta::AbilitySystem& abs = battle.abilities();
         for (auto it = ability_loop_.begin(); it != ability_loop_.end();) {  // ends first
             const auto id = static_cast<objects::ObjectId>(it->first.first);
-            if (store.alive(store.find(id)) && abs.is_active(id, it->first.second)) {
+            if (store.alive(store.find(id)) && rv.ability_active(id, it->first.second)) {
                 ++it;
                 continue;
             }
@@ -818,9 +815,9 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
             if (it->second.target != 0) game_->stop_object_sfx(it->second.target, it->second.event);
             it = ability_loop_.erase(it);
         }
-        for (const objects::ObjectId id : battle.movement().unit_ids())
+        for (const objects::ObjectId id : rv.movement_unit_ids())
             for (const uint8_t k : kLoopKinds) {
-                if (!abs.is_active(id, k) || ability_loop_.count({static_cast<int64_t>(id), k})) continue;
+                if (!rv.ability_active(id, k) || ability_loop_.count({static_cast<int64_t>(id), k})) continue;
                 const objects::ObjectHandle h = store.find(id);
                 if (!store.alive(h)) continue;
                 // ledger: consumes Unit_Ability.SFXEvent_Special_Ability_Loop
@@ -830,8 +827,8 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
                 l.event = std::string(ev);
                 game_->object_sfx(static_cast<uint64_t>(id), ev, store.position(h));
                 if (!special_ability_loop_on_target(k)) continue;
-                const ta::UnitAbilityRecord* rec = abs.record(id, k);
-                const ta::ObjectId tg = rec ? abs.special_target(id, rec->gui_name_crc) : ta::kNoObject;
+                const ta::UnitAbilityRecord* rec = rv.ability_record(id, k);
+                const ta::ObjectId tg = rec ? rv.special_target(id, rec->gui_name_crc) : ta::kNoObject;
                 if (tg == ta::kNoObject) continue;
                 const objects::ObjectHandle th = store.find(static_cast<objects::ObjectId>(tg));
                 if (!store.alive(th)) continue;
@@ -860,7 +857,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
             if (e.player < 0 || static_cast<size_t>(e.player) >= player_factions_.size()) continue;
             const audio::FactionAudio* f = game_data_->find_faction(player_factions_[static_cast<size_t>(e.player)]);
             if (!f) continue;
-            const bool hostile = e.player != local_player && cs.is_enemy(local_player, e.player);
+            const bool hostile = e.player != local_player && rv.is_enemy(local_player, e.player);
             const std::vector<std::string> v =
                 f->pair_values(toggle_line_tag(e.on, hostile), tactical::abilities::ability_type_info(e.ability).name);
             if (!v.empty() && !v.front().empty() && game_->gui_sfx(v.front())) ++stats_.ability_lines;
@@ -905,8 +902,8 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     }
     // HERO_CLASH §3.8: a clash end plays the winner's First_ / Second_Hero_Win_Speech (speech queue).
     {
-        const auto& ends = battle.hero_clashes().ended();
-        const tactical::combat::HeroClashData* cd = battle.hero_clashes().data();
+        const auto ends = rv.hero_clash_ends();
+        const tactical::combat::HeroClashData* cd = rv.hero_clash_data();
         if (ends.size() < clash_ends_seen_) clash_ends_seen_ = 0;  // cleared (load / new battle)
         for (; clash_ends_seen_ < ends.size(); ++clash_ends_seen_) {
             const auto& e = ends[clash_ends_seen_];
@@ -920,16 +917,16 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     {
         const int32_t timer = battle.control_point_timer(), leader = battle.control_point_leader();
         const std::string_view line =
-            control_point_line(cp_timer_, timer, leader, local_player, leader >= 0 && local_player >= 0 && cs.is_enemy(local_player, leader));
+            control_point_line(cp_timer_, timer, leader, local_player, leader >= 0 && local_player >= 0 && rv.is_enemy(local_player, leader));
         cp_timer_ = timer;
         if (!line.empty()) {
             faction_sfx(line);
             ++stats_.control_point_lines;
         }
     }
-    for (const tactical::combat::HitEvent& e : cs.hit_events()) {
-        if (e.projectile_desc < cs.data().projectiles.size()) {
-            const objects::TypeIndex pt = types.resolve_name(cs.data().projectiles[e.projectile_desc].name);
+    for (const tactical::combat::HitEvent& e : rv.hit_events()) {
+        if (e.projectile_desc < rv.combat_data().projectiles.size()) {
+            const objects::TypeIndex pt = types.resolve_name(rv.combat_data().projectiles[e.projectile_desc].name);
             // tru1 t08 (TRU1_A_RE_ANSWERS B1): the expiry / commanded paths play the detonation sound only when their
             // lifetime particle exists; a ground hit always plays it.
             const bool silent = e.victim == tactical::combat::kNoObject && !e.ground && pt != objects::kNone &&
@@ -954,10 +951,10 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     // (spawn_frame after this frame) plays nothing at the shot; its sound plays on the frame equal to its appearance
     // frame, at the projectile's position then (still the muzzle: it is held there), if the projectile and shooter remain.
     uint32_t max_serial = last_serial_;
-    const auto shots = cs.shot_events();
+    const auto shots = rv.shot_events();
     const uint32_t now = battle.frame();
-    for (size_t i = 0; i < cs.projectile_count(); ++i) {
-        const tactical::combat::ProjectileView v = cs.projectile(i);
+    for (size_t i = 0; i < rv.projectile_count(); ++i) {
+        const tactical::combat::ProjectileView v = rv.projectile(i);
         if (have_serial_ && v.serial <= last_serial_) continue;
         max_serial = std::max(max_serial, v.serial);
         const objects::ObjectHandle sh = handle_of(v.shooter);
@@ -968,7 +965,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
                     hp = e.hardpoint;
                     break;
                 }
-            const std::string& hp_fire = hardpoint_fire_sfx(types, cs, hp);
+            const std::string& hp_fire = hardpoint_fire_sfx(types, rv.combat_data(), hp);
             const std::string_view own_fire = sounds(types, store.type(sh)).fire;
             if (!delayed_shots_.offer({v.serial, v.spawn_frame, v.shooter, hp, hp_fire, std::string(own_fire)}, now))
                 weapon_fired(static_cast<uint64_t>(v.shooter), hp_fire, own_fire, v3(v.pos));
@@ -978,8 +975,8 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     last_serial_ = max_serial;
     have_serial_ = true;
     delayed_shots_.take_due(now, [&](const DelayedFireSounds::Shot& d) {
-        for (size_t i = 0; i < cs.projectile_count(); ++i) {
-            const tactical::combat::ProjectileView v = cs.projectile(i);
+        for (size_t i = 0; i < rv.projectile_count(); ++i) {
+            const tactical::combat::ProjectileView v = rv.projectile(i);
             if (v.serial != d.serial) continue;
             if (v.alive) weapon_fired(static_cast<uint64_t>(d.shooter), d.hardpoint_fire, d.shooter_fire, v3(v.pos));
             break;
@@ -991,8 +988,8 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     // aud1 t02 (L1_S4_REMAINING §3.2): the land weather's type and intensity after the tick -> the weather audio manager
     // and the faction's SFXEvent_Weather_Begin / _End lines (GameAudio::set_weather; unchanged values do nothing). Weather
     // off (no scenario, space) = CLEAR at 1.0, as retail's 0x323110(0, 1.0).
-    weather(weather_name(battle.weather().active() ? static_cast<uint8_t>(battle.weather().type()) : uint8_t{0}),
-            battle.weather().active() ? battle.weather().intensity() : 1.0f, local_player < 0 || ab.weather_affected(local_player));
+    weather(weather_name(rv.weather_active() ? static_cast<uint8_t>(rv.weather_type()) : uint8_t{0}),
+            rv.weather_active() ? rv.weather_intensity() : 1.0f, local_player < 0 || rv.weather_affected(local_player));
     // aud1 t08 (legacy docs/re/AUDIO.md §9.8): this tick's hits on the local player's (or a community-property ally's) base objects.
     bool base_hit = false;
     Vec3 base_victim{};  // #479: the radar ping's position
@@ -1007,7 +1004,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
         }
         const bool space = battle.is_space_battle();
         const BehaviorSet set = space ? BehaviorSet::Space : BehaviorSet::Land;
-        for (const tactical::combat::DamageEvent& d : cs.damage_events()) {
+        for (const tactical::combat::DamageEvent& d : rv.damage_events()) {
             if (base_hit) break;
             const ObjectHandle vh = handle_of(d.victim);
             if (!store.exists(vh) || d.source_owner < 0) continue;
@@ -1020,8 +1017,8 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
                 return id != kNoBehavior && (types.has_behavior(vt, set, id) || types.has_behavior(vt, BehaviorSet::Generic, id));
             };
             const bool is_base = has(a) || has(b);
-            const bool ally = vo >= 0 && vo != local_player && !cs.is_enemy(local_player, vo);
-            base_hit = base_attacked(is_base, cs.is_enemy(d.source_owner, vo), vo, local_player, ally,
+            const bool ally = vo >= 0 && vo != local_player && !rv.is_enemy(local_player, vo);
+            base_hit = base_attacked(is_base, rv.is_enemy(d.source_owner, vo), vo, local_player, ally,
                                      ally && types.get_bool(vt, "Is_Community_Property"));
             if (base_hit) base_victim = store.position(vh);
         }
@@ -1161,7 +1158,7 @@ bool GameAudioHost::combat(bool local_involved, bool local_base_attacked, const 
 void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::ObjectStore& store, const objects::GameObjectTypes& types,
                               int32_t local_player) {
     namespace tcb = tactical::combat;
-    const tcb::CombatSystem& cs = battle.combat();
+    const sim::LiveBattleReadView rv(battle);  // #811: the battle subsystems through the read view
     const auto type_of = [&](int64_t id) {
         const objects::ObjectHandle h = store.find(static_cast<objects::ObjectId>(id));
         return store.exists(h) ? store.type(h) : objects::kNone;
@@ -1174,20 +1171,20 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
     // crosses a threshold. The tick's damage events are replayed in order from the health before the tick (the health now
     // plus every hull loss of the tick). [port] a killing hit plays none [L]; 2D.
     std::map<tcb::ObjectId, float> lost;  // victim -> hull lost this tick (lookup by id; presentation only)
-    for (const tcb::DamageEvent& d : cs.damage_events()) lost[d.victim] += std::max(0.0f, d.hull_lost);
+    for (const tcb::DamageEvent& d : rv.damage_events()) lost[d.victim] += std::max(0.0f, d.hull_lost);
     std::map<tcb::ObjectId, float> running;
-    for (const tcb::DamageEvent& d : cs.damage_events()) {
+    for (const tcb::DamageEvent& d : rv.damage_events()) {
         if (d.hull_lost <= 0.0f || d.killed) continue;
-        const float max_h = cs.max_health(d.victim);
+        const float max_h = rv.max_health(d.victim);
         if (!(max_h > 0.0f)) continue;
         auto [it, fresh] = running.try_emplace(d.victim, 0.0f);
-        if (fresh) it->second = cs.health(d.victim) + lost[d.victim];
+        if (fresh) it->second = rv.health(d.victim) + lost[d.victim];
         const float before = it->second, after = before - d.hull_lost;
         it->second = after;
         // The attacker: the source object, or for a projectile its shooter (this tick's hit on the victim).
         int64_t attacker = static_cast<int64_t>(d.source);
         if (d.source_is_projectile)
-            for (const tcb::HitEvent& h : cs.hit_events())
+            for (const tcb::HitEvent& h : rv.hit_events())
                 if (h.victim == d.victim && h.shooter != tcb::kNoObject) attacker = static_cast<int64_t>(h.shooter);
         const bool local_victim = local_player >= 0 && owner_of(static_cast<int64_t>(d.victim)) == local_player;
         const bool local_attacker = local_player >= 0 && d.source_owner == local_player;
@@ -1221,9 +1218,9 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
             bool enemy_tsw = false, own_killer = false;
             const int32_t players = static_cast<int32_t>(player_factions_.size());
             for (int32_t p = 0; p < players && !enemy_tsw; ++p) {
-                const bool enemy = p != local_player && cs.is_enemy(local_player, p);
+                const bool enemy = p != local_player && rv.is_enemy(local_player, p);
                 if (!enemy && p != local_player) continue;
-                for (const objects::ObjectId id : battle.movement().unit_ids()) {  // [port] the battle units
+                for (const objects::ObjectId id : rv.movement_unit_ids()) {  // [port] the battle units
                     const objects::ObjectHandle h = store.find(id);
                     if (!store.alive(h) || store.owner(h) != p) continue;
                     const objects::TypeIndex t = store.type(h);
@@ -1236,7 +1233,7 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
                 }
             }
             const bool local_won = winner == local_player;
-            const bool hostile = !local_won && cs.is_enemy(local_player, winner);
+            const bool hostile = !local_won && rv.is_enemy(local_player, winner);
             const std::string_view line = battle_result_line(local_won, hostile, space, enemy_tsw, own_killer, corruption_mission_);
             // ledger: consumes Faction.SFXEvent_HUD_Won_Land_Battle
             // ledger: consumes Faction.SFXEvent_HUD_Lost_Land_Battle
@@ -1267,7 +1264,7 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
                 const objects::TypeIndex t = type_of(static_cast<int64_t>(e.id));
                 if (o < 0 || t == objects::kNone) continue;
                 if (!fired && !battle.special_weapons_allowed(o)) continue;
-                const bool own = o == local_player || !cs.is_enemy(local_player, o);
+                const bool own = o == local_player || !rv.is_enemy(local_player, o);
                 std::string_view ev;
                 // ledger: consumes GameObjectType.SFXEvent_Special_Weapon_Ready
                 if (!fired && own) ev = types.get_string(t, "SFXEvent_Special_Weapon_Ready");
@@ -1278,14 +1275,14 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
     // Land damage stages (MCX4_T13_RE_ANSWERS "GameObjectType.Land_Damage_SFX"): a damaged object whose stage changed this
     // tick plays the stage's Land_Damage_SFX entry attached to it (3D at its position), any owner. The first hit of an
     // object compares with the full-health stage.
-    for (const tcb::DamageEvent& d : cs.damage_events()) {
+    for (const tcb::DamageEvent& d : rv.damage_events()) {
         const objects::TypeIndex t = type_of(static_cast<int64_t>(d.victim));
         if (t == objects::kNone) continue;
         const std::span<const std::string_view> th = types.get_list(t, "Land_Damage_Thresholds");
         if (th.empty()) continue;
-        const float max_h = cs.max_health(d.victim);
+        const float max_h = rv.max_health(d.victim);
         if (!(max_h > 0.0f)) continue;
-        const int32_t stage = land_damage_stage(th, std::max(0.0f, cs.health(d.victim)) / max_h);
+        const int32_t stage = land_damage_stage(th, std::max(0.0f, rv.health(d.victim)) / max_h);
         auto [it, fresh] = land_damage_stage_.try_emplace(static_cast<int64_t>(d.victim), land_damage_stage(th, 1.0f));
         if (it->second == stage) continue;
         it->second = stage;
@@ -1299,7 +1296,7 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
     }
     // #688 (0x636e80 [H]): an infected unit's cough: the type's SFXEvent_Cough_Override (0x2d5320), else the event
     // Unit_Infantry_Coughing by name (0x2d50e0), at the unit (3D), any owner.
-    for (const objects::ObjectId id : cs.cough_events()) {
+    for (const objects::ObjectId id : rv.cough_events()) {
         const objects::TypeIndex t = type_of(static_cast<int64_t>(id));
         if (t == objects::kNone) continue;
         // ledger: consumes GameObjectType.SFXEvent_Cough_Override
@@ -1311,13 +1308,13 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
     // battle plays the unit-type line; otherwise an enemy's sighting plays SFXEvent_Enemy_Spotted, once per battle.
     // [M] own units are never "sighted"; the +0x33a slot and attacker / defender tests are not modelled.
     if (local_player >= 0)
-        for (const objects::ObjectId id : battle.movement().unit_ids()) {
+        for (const objects::ObjectId id : rv.movement_unit_ids()) {
             const objects::ObjectHandle h = store.find(id);
             if (!store.alive(h)) continue;
             const int32_t o = store.owner(h);
             if (o < 0 || o == local_player || battle.fog_object_hidden(local_player, id, false)) continue;
             if (!sighted_.insert(static_cast<int64_t>(id)).second) continue;
-            unit_sighted(types, store.type(h), cs.is_enemy(local_player, o));  // #50 t03
+            unit_sighted(types, store.type(h), rv.is_enemy(local_player, o));  // #50 t03
         }
     // Strike availability (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_Bombard_Available family"): per manager, every player's
     // available flag is tracked; the first player (index order) whose flag went 0 -> 1 this tick is announced in that
@@ -1337,7 +1334,7 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
                 announced = true;
                 const audio::FactionAudio* pf = game_data_->find_faction(player_factions_[p]);
                 const std::string_view ev =
-                    pf ? pf->get(strike_available_tag(bombard, pi == local_player, !cs.is_enemy(local_player, pi))) : std::string_view();
+                    pf ? pf->get(strike_available_tag(bombard, pi == local_player, !rv.is_enemy(local_player, pi))) : std::string_view();
                 if (!ev.empty() && game_->gui_sfx(ev)) ++stats_.strike_lines;
             }
         }
@@ -1363,7 +1360,7 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
     // Base shields (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_HUD_Base_Shield_Online family"; TRU1_A_RE_ANSWERS Set_State
     // 0x56b540 step 2): a generator's Set_State that changed its on / off state plays the local faction's line, 2D. The
     // previous state is the host's (the first report is the 0 -> 1 / 0 -> 2 evaluation: silent).
-    for (const tcb::CombatSystem::BaseShieldSetState& e : cs.base_shield_set_states()) {
+    for (const tcb::CombatSystem::BaseShieldSetState& e : rv.base_shield_set_states()) {
         uint8_t& prev = base_shield_state_[static_cast<int64_t>(e.id)];
         const uint8_t was = prev, now = e.on ? 1 : 2;
         prev = now;
@@ -1381,22 +1378,22 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
         if (local_player < 0 || was == 0 || was == now) continue;
         const int32_t o = owner_of(static_cast<int64_t>(e.id));
         if (o < 0) continue;
-        faction_sfx(base_shield_line(now == 1, o == local_player || !cs.is_enemy(local_player, o)));
+        faction_sfx(base_shield_line(now == 1, o == local_player || !rv.is_enemy(local_player, o)));
         ++stats_.base_shield_lines;
     }
     // Reinforcement point contested (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_HUD_Reinforcement_Point_Contested"): local
     // faction, 2D, once per capture attempt (progress restarting from 0).
-    if (const tactical::garrison::CapturePointSystem* cps = battle.captures()) {
+    if (rv.capture_points_enabled()) {
         static const objects::BehaviorTypeId kPoint = objects::behavior_type_id("REINFORCEMENT_POINT");
-        for (size_t i = 0; i < cps->point_count(); ++i) {
-            const auto pid = cps->point_at(i);
-            const float prog = cps->progress(pid);
+        for (size_t i = 0; i < rv.capture_point_count(); ++i) {
+            const auto pid = rv.capture_point_at(i);
+            const float prog = rv.capture_progress(pid);
             float& prev = point_progress_[static_cast<int64_t>(pid)];
             const float was = prev;
             prev = prog;
             const objects::ObjectHandle h = store.find(static_cast<objects::ObjectId>(pid));
             const bool rp = store.alive(h) && kPoint != objects::kNoBehavior && store.has_behavior(h, kPoint);
-            if (point_contested(rp, cps->owner(pid), local_player, was, prog, cps->pending(pid))) {
+            if (point_contested(rp, rv.capture_owner(pid), local_player, was, prog, rv.capture_pending(pid))) {
                 faction_sfx("SFXEvent_HUD_Reinforcement_Point_Contested");  // ledger: consumes Faction.SFXEvent_HUD_Reinforcement_Point_Contested
                 ++stats_.control_lines;
             }
@@ -1405,7 +1402,7 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
     // Base shield absorb (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_HUD_Base_Shield_Online family", 0x56ba20): a hit the dome
     // absorbed plays the shield owner's faction line, 3D at the hit ([port] the source's position when it still exists,
     // else the generator's). Any owner.
-    for (const tcb::DamageEvent& d : cs.damage_events()) {
+    for (const tcb::DamageEvent& d : rv.damage_events()) {
         if (d.hardpoint != tcb::kHardpointBaseShieldDome || !(d.absorbed > 0.0f)) continue;
         const int32_t o = owner_of(static_cast<int64_t>(d.victim));
         if (o < 0 || static_cast<size_t>(o) >= player_factions_.size()) continue;
@@ -1426,7 +1423,7 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
             const bool local = rp == local_player;
             bool played = false;
             if (local)
-                for (const objects::ObjectId id : battle.movement().unit_ids()) {
+                for (const objects::ObjectId id : rv.movement_unit_ids()) {
                     const objects::ObjectHandle h = store.find(id);
                     if (!store.alive(h) || store.owner(h) != rp) continue;
                     const std::string_view ev = types.get_string(store.type(h), "SFXEvent_Retreat_Start");
@@ -1434,7 +1431,7 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
                     played = game_->gui_sfx(ev) != 0;
                     break;
                 }
-            const std::string_view line = retreat_begin_tag(local, !local && cs.is_enemy(local_player, rp), battle.is_space());
+            const std::string_view line = retreat_begin_tag(local, !local && rv.is_enemy(local_player, rp), battle.is_space());
             if (!played && !line.empty()) {
                 faction_sfx(line);
                 played = true;
@@ -1483,8 +1480,8 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
             const audio::FactionAudio* f = game_data_->find_faction(player_factions_[static_cast<size_t>(p)]);
             return f && data::parse_bool_or(f->get("Is_Neutral"), false);
         };
-        const auto rel_friendly = [&](int32_t p) { return p >= 0 && (p == local_player || !cs.is_enemy(local_player, p)); };
-        const auto rel_hostile = [&](int32_t p) { return p >= 0 && p != local_player && cs.is_enemy(local_player, p); };
+        const auto rel_friendly = [&](int32_t p) { return p >= 0 && (p == local_player || !rv.is_enemy(local_player, p)); };
+        const auto rel_hostile = [&](int32_t p) { return p >= 0 && p != local_player && rv.is_enemy(local_player, p); };
         for (const sim::TacticalBattle::StoryCaptureEvent& e : battle.story_captured()) {
             if (!lf) break;
             const objects::TypeIndex t = type_of(static_cast<int64_t>(e.object));
@@ -1503,12 +1500,12 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
         }
     }
     // Hard point losses (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Hardpoint_Destroyed family", 0x386660).
-    for (const tcb::HardpointEvent& e : cs.hardpoint_events()) {
+    for (const tcb::HardpointEvent& e : rv.hardpoint_events()) {
         const objects::TypeIndex pt = type_of(static_cast<int64_t>(e.owner));
         if (pt == objects::kNone) continue;
         const auto kind = static_cast<uint8_t>(e.kind);
         bool weapons_left = false;
-        for (uint8_t k = 5; k <= 10; ++k) weapons_left = weapons_left || cs.live_hardpoints(e.owner, static_cast<tcb::HardpointKind>(k)) > 0;
+        for (uint8_t k = 5; k <= 10; ++k) weapons_left = weapons_left || rv.live_hardpoints(e.owner, static_cast<tcb::HardpointKind>(k)) > 0;
         const std::string_view tag =
             hardpoint_lost_tag(kind, local_player >= 0 && owner_of(static_cast<int64_t>(e.owner)) == local_player, e.owner_dying,
                                e.last_of_kind, weapons_left);
@@ -1529,20 +1526,20 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
             boom = sounds(types, static_cast<objects::TypeIndex>(e.breakoff_type)).death_start;
         if (boom.empty()) continue;
         tactical::Vec3 hp_pos{};
-        const Vec3 at = cs.hardpoint_world(e.owner, static_cast<int32_t>(e.index), hp_pos) ? v3(hp_pos)
+        const Vec3 at = rv.hardpoint_world(e.owner, static_cast<int32_t>(e.index), hp_pos) ? v3(hp_pos)
                                                                                            : position_of(static_cast<uint64_t>(e.owner));
         // #50 t08: gate 9 tests the hard point's parent ship (0x386660 / 0x384a30 pass it).
         if (game_->impact(boom, at, static_cast<uint64_t>(e.owner))) ++stats_.hardpoint_explosions;
     }
 }
 
-const std::string& GameAudioHost::hardpoint_fire_sfx(const objects::GameObjectTypes& types, const tactical::combat::CombatSystem& cs,
+const std::string& GameAudioHost::hardpoint_fire_sfx(const objects::GameObjectTypes& types, const tactical::combat::CombatData& cd,
                                                      int32_t hardpoint) {
     static const std::string kNone;
-    if (hardpoint < 0 || static_cast<size_t>(hardpoint) >= cs.data().hardpoints.size()) return kNone;
+    if (hardpoint < 0 || static_cast<size_t>(hardpoint) >= cd.hardpoints.size()) return kNone;
     auto it = hardpoint_fire_.find(hardpoint);
     if (it == hardpoint_fire_.end()) {
-        const objects::TypeIndex t = types.resolve_name(cs.data().hardpoints[static_cast<size_t>(hardpoint)].name);
+        const objects::TypeIndex t = types.resolve_name(cd.hardpoints[static_cast<size_t>(hardpoint)].name);
         it = hardpoint_fire_.emplace(hardpoint, t != objects::kNone ? std::string(types.get_string(t, "Fire_SFXEvent")) : std::string()).first;
     }
     return it->second;

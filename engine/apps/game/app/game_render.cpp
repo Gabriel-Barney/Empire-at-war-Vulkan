@@ -12,6 +12,7 @@
 #include "alamo/game/mod_check.hpp"  // prebuild_mod_effects
 #include "alamo/render/galactic/galactic_view_options.hpp"
 #include "alamo/render/pipelines.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/ui/render_bridge.hpp"
 #ifdef ALAMO_SIM_HAVE_ANIM
@@ -691,7 +692,8 @@ constexpr uint8_t kEffectLobChargeup = 239;
 
 void BattleView::append_lob_chargeups(const sim::TacticalBattle& battle, render::SimSnapshot& snap) {
     // The order is gone (cancelled, unit dead) or charged: no particle.
-    std::erase_if(lob_chargeups_, [&battle](const TswCue& c) { return battle.combat().fire_at_position_state(c.object) != 1; });
+    const sim::LiveBattleReadView rv(battle);  // #811
+    std::erase_if(lob_chargeups_, [&rv](const TswCue& c) { return rv.fire_at_position_state(c.object) != 1; });
     if (lob_chargeups_.empty() || types_ == nullptr) return;
     std::vector<render::SnapshotEffect> fx;
     for (const TswCue& c : lob_chargeups_) {
@@ -729,12 +731,11 @@ void BattleView::capture(const GameSession& session) {
         if (!space_) {
             const terrain::Environment* env = render::active_environment(b->map(), b->environment_index());
             if (env) w.lightning = env->lightning_intensity;
-            const tactical::combat::WeatherSystem& ws = b->weather();
-            if (ws.active()) {
+            if (const sim::LiveBattleReadView rv(*b); rv.weather_active()) {  // #811
                 w.active = true;
-                w.emitter_intensity = ws.intensity();
-                w.lightning = ws.lightning();
-                w.fog_alpha = ws.fog_alpha();
+                w.emitter_intensity = rv.weather_intensity();
+                w.lightning = rv.weather_lightning();
+                w.fog_alpha = rv.weather_fog_alpha();
                 if (env && b->weather_data())
                     if (const tactical::combat::WeatherScenario* sc = b->weather_data()->find(env->weather_effect)) w.emitter = sc->emitter;
             }

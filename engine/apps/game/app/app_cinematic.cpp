@@ -225,10 +225,10 @@ struct ClashEntry {
     uint64_t key;
     std::vector<objects::ObjectId> who;
 };
-std::vector<ClashEntry> clash_list(const tactical::combat::HeroClashManager& m) {
+std::vector<ClashEntry> clash_list(const sim::BattleReadView& v) {
     std::vector<ClashEntry> list;
-    for (const auto& c : m.clashes()) list.push_back({(uint64_t{1} << 32) | static_cast<uint32_t>(c.hero1), {c.hero1, c.hero2}});
-    for (const auto& c : m.action_clashes())
+    for (const auto& c : v.hero_clashes()) list.push_back({(uint64_t{1} << 32) | static_cast<uint32_t>(c.hero1), {c.hero1, c.hero2}});
+    for (const auto& c : v.hero_action_clashes())
         if (!c.objects.empty()) list.push_back({(uint64_t{2} << 32) | static_cast<uint32_t>(c.objects.front()), c.objects});
     return list;
 }
@@ -261,7 +261,7 @@ BattleCamPicks App::battle_cam_picks() {
     p.clash = [this](uint64_t after, BattleCamShot& out) {
         const sim::TacticalBattle* b = battle();
         if (!b || bview_.space()) return false;  // space and galactic have no clash list (vf +0x210 = null)
-        const std::vector<ClashEntry> list = clash_list(b->hero_clashes());
+        const std::vector<ClashEntry> list = clash_list(sim::LiveBattleReadView(*b));
         if (list.empty()) return false;
         size_t pick = 0;
         for (size_t i = 0; i < list.size(); ++i)
@@ -312,6 +312,7 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     const sim::TacticalBattle* b = battle();
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!b || !tm || !bview_.active()) return false;
+    const sim::LiveBattleReadView rv(*b);  // #811
     const objects::ObjectStore& st = tm->primary();
     const bool space = bview_.space();
     constexpr uint8_t kGone = render::kSnapDying | render::kSnapDeathClone | render::kSnapCorpse | render::kSnapContained;
@@ -339,17 +340,17 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
         return o && (o->flags & kGone) == 0;
     };
     // #571: the hardpoint's target as 0x3856a0 returns it: drawn, with a model.
-    const auto hardpoint_target = [this, b](uint32_t id, uint32_t hp) -> uint32_t {
-        const objects::ObjectId t = b->combat().hardpoint_target(static_cast<objects::ObjectId>(id), hp);
+    const auto hardpoint_target = [this, rv](uint32_t id, uint32_t hp) -> uint32_t {
+        const objects::ObjectId t = rv.hardpoint_target(static_cast<objects::ObjectId>(id), hp);
         const render::SnapshotObject* o = t != objects::kNoObjectId ? drawn_object(t, nullptr) : nullptr;
         return o && (o->flags & render::kSnapDrawable) != 0 ? static_cast<uint32_t>(t) : 0u;
     };
-    w.hardpoint_count = [b](uint32_t id) { return b->combat().hardpoint_count(static_cast<objects::ObjectId>(id)); };
-    w.hardpoint_ready = [b, &hardpoint_target](uint32_t id, uint32_t hp) {
-        return !b->combat().hardpoint_destroyed(static_cast<objects::ObjectId>(id), hp) && hardpoint_target(id, hp) != 0;
+    w.hardpoint_count = [rv](uint32_t id) { return rv.hardpoint_count(static_cast<objects::ObjectId>(id)); };
+    w.hardpoint_ready = [rv, &hardpoint_target](uint32_t id, uint32_t hp) {
+        return !rv.hardpoint_destroyed(static_cast<objects::ObjectId>(id), hp) && hardpoint_target(id, hp) != 0;
     };
-    w.target = [this, b, &has](uint32_t id) -> uint32_t {
-        const objects::ObjectId t = b->combat().current_target(static_cast<objects::ObjectId>(id));
+    w.target = [this, rv, &has](uint32_t id) -> uint32_t {
+        const objects::ObjectId t = rv.current_target(static_cast<objects::ObjectId>(id));
         const render::SnapshotObject* o = t != objects::kNoObjectId ? drawn_object(t, nullptr) : nullptr;
         if (!o || (o->flags & (kGone | render::kSnapFogHidden)) != 0 || (o->flags & render::kSnapDrawable) == 0) return 0;
         if (has(t, beh::Team) || has(t, beh::Transport)) return 0;
@@ -377,8 +378,8 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
         f.y = o->position.y;
         f.health = o->health;
         for (const render::SnapshotObject* c : step_c)
-            if (b->combat().current_target(c->id) == o->id) f.targets += 1.0f;
-        f.speed = b->movement().view(o->id).speed;
+            if (rv.current_target(c->id) == o->id) f.targets += 1.0f;
+        f.speed = rv.movement_view(o->id).speed;
         w.candidate_ids.push_back(static_cast<uint32_t>(o->id));
         w.candidate_types.push_back(static_cast<int32_t>(o->type));
         w.candidate_features.push_back(f);
@@ -397,7 +398,7 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     io.frame = frame;
     io.type_name = data_.types.name(o->type);
     // #570 0x397a40(obj, 0): the current target, any drawn object (the attack run and the structure shot read it).
-    if (const objects::ObjectId t = b->combat().current_target(o->id); t != objects::kNoObjectId) {
+    if (const objects::ObjectId t = rv.current_target(o->id); t != objects::kNoObjectId) {
         ObjectFrame tf;
         if (const render::SnapshotObject* to = drawn_object(t, &tf)) {
             io.combat_target.id = static_cast<uint32_t>(t);
@@ -602,7 +603,7 @@ void App::battle_cam_step() {
         return;
     }
     if (const uint64_t clash = cine_.cam.shot().clash; clash != 0) {  // 0x2cbc40: the framed clash ended
-        const std::vector<ClashEntry> list = clash_list(b->hero_clashes());
+        const std::vector<ClashEntry> list = clash_list(sim::LiveBattleReadView(*b));
         if (std::none_of(list.begin(), list.end(), [clash](const ClashEntry& e) { return e.key == clash; }))
             cine_.cam.clash_ended(battle_cam_picks());
     }
@@ -626,12 +627,13 @@ void App::battle_cam_step() {
 bool App::hardpoint_frame(const render::SnapshotObject& o, int32_t hp, const ObjectFrame& object_frame, ObjectFrame& out) {
     const sim::TacticalBattle* b = battle();
     if (!b || hp < 0) return false;
-    const tactical::combat::CombatSystem& cs = b->combat();
-    if (static_cast<uint32_t>(hp) >= cs.hardpoint_count(o.id)) return false;
-    const tactical::combat::UnitDesc& ud = cs.data().units[cs.desc_index(o.id)];
+    const sim::LiveBattleReadView rv(*b);  // #811
+    if (static_cast<uint32_t>(hp) >= rv.hardpoint_count(o.id)) return false;
+    const tactical::combat::CombatData& cd = rv.combat_data();
+    const tactical::combat::UnitDesc& ud = cd.units[rv.combat_desc_index(o.id)];
     std::string_view attach, fire;
-    if (static_cast<size_t>(hp) < ud.hardpoints.size() && ud.hardpoints[static_cast<size_t>(hp)] < cs.data().hardpoints.size()) {
-        const objects::TypeIndex ht = data_.types.resolve_name(cs.data().hardpoints[ud.hardpoints[static_cast<size_t>(hp)]].name);
+    if (static_cast<size_t>(hp) < ud.hardpoints.size() && ud.hardpoints[static_cast<size_t>(hp)] < cd.hardpoints.size()) {
+        const objects::TypeIndex ht = data_.types.resolve_name(cd.hardpoints[ud.hardpoints[static_cast<size_t>(hp)]].name);
         if (ht != objects::kNone) {
             attach = ascii_trim(data_.types.get_string(ht, "Attachment_Bone"));
             fire = ascii_trim(data_.types.get_string(ht, "Fire_Bone_A"));
@@ -642,7 +644,7 @@ bool App::hardpoint_frame(const render::SnapshotObject& o, int32_t hp, const Obj
     ui::Vec3 at;
     if (have_a) at = {ma.m[0][3], ma.m[1][3], ma.m[2][3]};
     else if (have_f) at = {mf.m[0][3], mf.m[1][3], mf.m[2][3]};
-    else if (tactical::Vec3 p; cs.hardpoint_world(o.id, hp, p)) at = p;
+    else if (tactical::Vec3 p; rv.hardpoint_world(o.id, hp, p)) at = p;
     else at = object_frame.position;
     const ui::Vec3 d = have_f ? ui::Vec3{mf.m[0][0], mf.m[1][0], mf.m[2][0]} : object_frame.axis[0];
     out = hardpoint_eye_frame(at, d);

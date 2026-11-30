@@ -104,22 +104,23 @@ void App::stop_attract() {
 void App::demo_camera() {
     const sim::TacticalBattle* b = battle();
     if (!b || !bview_.active()) return;
+    const sim::LiveBattleReadView rv(*b);  // #811
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;
     const render::SnapshotObject* target = nullptr;
     const DemoCameraTuning tune;
     for (const render::SnapshotObject& o : objs)
-        if (o.id == demo_target_ && b->combat().has_unit(o.id)) target = &o;
+        if (o.id == demo_target_ && rv.has_combat_unit(o.id)) target = &o;
     if (!target || demo_shot_t0_ < 0.0 || now_s_ - demo_shot_t0_ > tune.shot_seconds) {
         std::vector<const render::SnapshotObject*> units;
         // [M] only hulls that are drawn (model, not fogged / contained / dying) and fly (no stations).
         constexpr uint8_t kNotShown = render::kSnapDying | render::kSnapBackground | render::kSnapFogHidden | render::kSnapCorpse | render::kSnapContained;
         for (const render::SnapshotObject& o : objs)
-            if (o.owner >= 0 && b->combat().has_unit(o.id) && (o.flags & render::kSnapDrawable) != 0 && (o.flags & kNotShown) == 0 &&
-                b->movement().view(o.id).max_speed > 0.0f)
+            if (o.owner >= 0 && rv.has_combat_unit(o.id) && (o.flags & render::kSnapDrawable) != 0 && (o.flags & kNotShown) == 0 &&
+                rv.movement_view(o.id).max_speed > 0.0f)
                 units.push_back(&o);
         if (units.empty())
             for (const render::SnapshotObject& o : objs)
-                if (o.owner >= 0 && b->combat().has_unit(o.id)) units.push_back(&o);
+                if (o.owner >= 0 && rv.has_combat_unit(o.id)) units.push_back(&o);
         if (units.empty()) return;
         // mcx4 (MCX4_T11_T12_RE_ANSWERS §C2): the interesting object by the Saliency_* score. [port] the shown target is
         // left out while another candidate exists (variety between shots); size = the squared target radius, power =
@@ -129,15 +130,15 @@ void App::demo_camera() {
         for (const render::SnapshotObject* u : units) {
             if (units.size() > 1 && u->id == demo_target_) continue;
             game::SaliencyFeatures f;
-            const float r = b->combat().target_radius(u->id);
+            const float r = rv.target_radius(u->id);
             f.size = r * r;
             f.power = data_.types.get_float(u->type, "AI_Combat_Power");
             f.x = u->position.x;
             f.y = u->position.y;
             f.health = u->health;
             for (const render::SnapshotObject* o : units)
-                if (o != u && b->combat().current_target(o->id) == u->id) f.targets += 1.0f;
-            f.speed = b->movement().view(u->id).speed;
+                if (o != u && rv.current_target(o->id) == u->id) f.targets += 1.0f;
+            f.speed = rv.movement_view(u->id).speed;
             feats.push_back(f);
             cands.push_back(u);
         }
@@ -172,7 +173,7 @@ void App::demo_camera() {
         demo_stats_.run = 0;
     }
     for (const render::SnapshotObject& o : objs) {
-        if (o.owner < 0 || !b->combat().has_unit(o.id)) continue;
+        if (o.owner < 0 || !rv.has_combat_unit(o.id)) continue;
         const float dx = o.position.x - cp.target.x, dy = o.position.y - cp.target.y;
         if (dx * dx + dy * dy > cam.distance() * cam.distance()) continue;  // roughly what is on screen
         ++demo_stats_.hulls;

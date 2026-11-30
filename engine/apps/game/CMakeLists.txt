@@ -219,6 +219,17 @@ if(TARGET alamo_ui_hud)
   set_tests_properties(alamo_game_tactical_hud_feed_tests PROPERTIES TIMEOUT 60)
 endif()
 
+# #811: the game host reads a battle's subsystems only through the battle read view (tools/lint/check_game_host_reads.py).
+find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
+find_program(ALAMO_LINT_PYTHON NAMES python python3)
+if(ALAMO_LINT_PYTHON)
+  add_test(NAME alamo_game_host_reads_lint
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_game_host_reads.py --root ${PROJECT_SOURCE_DIR})
+  add_test(NAME alamo_game_host_reads_lint_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_game_host_reads.py --selftest)
+  set_tests_properties(alamo_game_host_reads_lint alamo_game_host_reads_lint_selftest PROPERTIES TIMEOUT 60)
+endif()
+
 # Data-free (#804): the tactical world picks (pick_mode.hpp): one pick at a time, each pick's left / right click and
 # cancel, Esc, the pause menu and the order hold.
 if(TARGET alamo_ui_hud)

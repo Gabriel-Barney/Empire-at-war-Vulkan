@@ -47,10 +47,11 @@ struct UnitSounds;
 }  // namespace alamo::audio
 namespace alamo::sim {
 class TacticalBattle;
+class BattleReadView;
 }
 namespace alamo::tactical::combat {
 struct HeroClashData;
-class CombatSystem;
+struct CombatData;
 }
 namespace alamo::lua {
 struct PresentationEvent;
@@ -188,20 +189,9 @@ public:
     //            point kind (ref2 = 1 + HardPointType), Group_* (group_count > 1), the non-hero variant of the speaker's team's
     //            first member, the resolver's walk (resolve_speaker) and the assist selection.
     //   music    a Select whose clicked object (take_click_added, #62 t07) is the local player's starts its structure music.
-    // What respond reads of the running battle; the game reads a TacticalBattle (battle_reads), the tests a hand-built one.
-    class BattleReads {
-    public:
-        virtual ~BattleReads() = default;
-        virtual bool space() const = 0;
-        virtual uint32_t field_kinds_at(float x, float y) const = 0;                                    // space field kinds
-        virtual objects::ObjectId team_of(objects::ObjectId id) const = 0;                              // AbilitySystem::container_of
-        virtual std::span<const objects::ObjectId> members_of(objects::ObjectId container) const = 0;  // AbilitySystem::members_of
-        virtual objects::ObjectId contained_by(objects::ObjectId id) const = 0;                         // garrison / thief holder
-        virtual bool ability_active(objects::ObjectId id, uint8_t ability) const = 0;                   // AbilitySystem::is_active
-        virtual bool has_ability(objects::ObjectId id, uint8_t ability) const = 0;                      // AbilitySystem::has_ability
-        virtual bool stolen_vehicle(objects::ObjectId id) const = 0;  // a combat unit with kUnitStolenVehicle
-    };
-    static std::unique_ptr<BattleReads> battle_reads(const sim::TacticalBattle& battle);
+    // respond reads the running battle through its read view (#811: sim::LiveBattleReadView in the game, a hand-built
+    // alamo::test::StubBattleView in the tests): is_space, field_kinds_at, container_of, members_of, contained_by,
+    // ability_active, has_ability, and has_combat_unit / combat_flags (a stolen vehicle).
     struct OrderWorld {
         const objects::ObjectStore* store = nullptr;  // the top game mode's primary store (none: no response)
         bool tactical = false;                        // the top game mode is a battle
@@ -209,7 +199,7 @@ public:
         std::span<const uint32_t> selection;          // the local selection (orders that name no units)
         std::function<uint32_t()> take_click_added;   // OrderTranslator::take_click_added, asked by a Select only
         bool alt = false, shift = false;              // the keys structure_music reads
-        const BattleReads* battle = nullptr;          // the running battle (tactical; none: no battle reads)
+        const sim::BattleReadView* battle = nullptr;  // the running battle (tactical; none: no battle reads)
         const galactic::GalacticSim* galaxy = nullptr;  // the galactic sim (its fleets)
     };
     // GameConstants Unit_Command_Rankings_By_Category (names split on ',', '|' and blanks); "" = no ranking.
@@ -868,7 +858,7 @@ private:
     };
     std::map<std::pair<int64_t, uint8_t>, AbilityLoop> ability_loop_;  // (user, ability) -> running loop (lookup only)
     // Fire_SFXEvent of a CombatData::hardpoints entry (resolved by its HardPoint type name, cached; "" none).
-    const std::string& hardpoint_fire_sfx(const objects::GameObjectTypes& types, const tactical::combat::CombatSystem& cs, int32_t hardpoint);
+    const std::string& hardpoint_fire_sfx(const objects::GameObjectTypes& types, const tactical::combat::CombatData& cd, int32_t hardpoint);
 
     std::unique_ptr<audio::AudioDatabase> db_;
     std::unique_ptr<audio::GameAudioData> game_data_;

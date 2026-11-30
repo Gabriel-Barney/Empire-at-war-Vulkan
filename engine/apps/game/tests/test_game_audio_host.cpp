@@ -20,6 +20,7 @@
 #include "alamo/tactical/combat/hero_clash.hpp"
 #include "alamo/objects/object_types.hpp"            // aud1 t05
 #include "alamo/tactical/abilities/ability_types.hpp"  // aud1 t05
+#include "alamo/test/stub_battle_view.hpp"  // #811
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_system.hpp"
@@ -1889,32 +1890,18 @@ void test_gui_only_attract() {
 #endif
 }
 
-// #805: GameAudioHost::respond's battle reads, by hand (the game reads a TacticalBattle through battle_reads).
-struct FakeBattle final : GameAudioHost::BattleReads {
-    bool is_space = true;
-    uint32_t fields = 0;  // the field kinds at every point
-    std::map<objects::ObjectId, objects::ObjectId> team, holder;
-    std::map<objects::ObjectId, std::vector<objects::ObjectId>> members;
-    std::set<std::pair<objects::ObjectId, uint8_t>> active, abilities;
-    std::set<objects::ObjectId> stolen;
-    bool space() const override { return is_space; }
-    uint32_t field_kinds_at(float, float) const override { return fields; }
-    objects::ObjectId team_of(objects::ObjectId id) const override {
-        const auto it = team.find(id);
-        return it == team.end() ? objects::kNoObjectId : it->second;
-    }
-    std::span<const objects::ObjectId> members_of(objects::ObjectId c) const override {
-        const auto it = members.find(c);
-        return it == members.end() ? std::span<const objects::ObjectId>() : std::span<const objects::ObjectId>(it->second);
-    }
-    objects::ObjectId contained_by(objects::ObjectId id) const override {
-        const auto it = holder.find(id);
-        return it == holder.end() ? objects::kNoObjectId : it->second;
-    }
-    bool ability_active(objects::ObjectId id, uint8_t a) const override { return active.count({id, a}) != 0; }
-    bool has_ability(objects::ObjectId id, uint8_t a) const override { return abilities.count({id, a}) != 0; }
-    bool stolen_vehicle(objects::ObjectId id) const override { return stolen.count(id) != 0; }
-};
+// #805 / #811: GameAudioHost::respond reads the battle through its read view; the tests hand-build one.
+using StubBattle = alamo::test::StubBattleView;
+// Exactly the (unit, ability) pairs `on` active.
+void set_active(StubBattle& b, std::initializer_list<std::pair<objects::ObjectId, uint8_t>> on) {
+    for (auto& [id, x] : b.units) x.active.clear();
+    for (const auto& [id, k] : on) b.unit(id).active.insert(k);
+}
+// Exactly the (unit, ability) pairs `on` owned.
+void set_abilities(StubBattle& b, std::initializer_list<std::pair<objects::ObjectId, uint8_t>> on) {
+    for (auto& [id, x] : b.units) x.abilities.clear();
+    for (const auto& [id, k] : on) b.unit(id).abilities.insert(k);
+}
 
 #ifdef ALAMO_GAME_HAVE_AUDIO
 // The SFX events `names` (2D, eight instances) as SFXEventsTest.xml of a make_tree tree.
@@ -1974,7 +1961,8 @@ void test_respond_speaker_805() {
     GameAudioHost h;
     CHECK(h.init(data, AudioBackendKind::Null, 3));
     if (!h.active()) return;
-    FakeBattle battle;
+    StubBattle battle;
+    battle.space = true;
     std::vector<uint32_t> selection;
     GameAudioHost::OrderWorld world;
     world.store = &store;
@@ -2007,7 +1995,7 @@ void test_respond_speaker_805() {
     // the field lines
     selection = {scout};
     const auto move = [&](uint32_t fields) {
-        battle.fields = fields;
+        battle.field_kinds = fields;
         respond(commands::ev::move_to_position(1.0f, 2.0f, 0.0f));
     };
     move(1u);
@@ -2020,7 +2008,7 @@ void test_respond_speaker_805() {
     move(2u);
     move(8u);
     CHECK(starts(h, "Sc_Move") == 3);
-    battle.fields = 1u;
+    battle.field_kinds = 1u;
     respond(commands::ev::move_to_object(f));  // an object move reads the target's position
     CHECK(starts(h, "Sc_Asteroid") == 3);
     commands::EventData ray(commands::EventType::MoveToRay);
@@ -2030,7 +2018,7 @@ void test_respond_speaker_805() {
     move(1u);  // not the local player's unit
     CHECK(starts(h, "Sc_Move") == 5);
     selection = {scout};
-    battle.is_space = false;
+    battle.space = false;
     move(1u);  // a land battle has no space fields
     CHECK(starts(h, "Sc_Move") == 6 && starts(h, "Sc_Asteroid") == 3);
 #else
@@ -2085,7 +2073,8 @@ void test_unit_responses_50() {
     CHECK(h.init(data, AudioBackendKind::Null, 3));
     if (!h.active()) return;
     namespace ta = tactical::abilities;
-    FakeBattle battle;
+    StubBattle battle;
+    battle.space = true;
     std::vector<uint32_t> selection;
     GameAudioHost::OrderWorld world;
     world.store = &store;
@@ -2101,36 +2090,36 @@ void test_unit_responses_50() {
         selection = std::move(ids);
         respond(commands::ev::move_to_position(1.0f, 2.0f, 0.0f));
     };
-    battle.active = {{a, ta::kStealth}};
+    set_active(battle, {{a, ta::kStealth}});
     attack({u(a), u(b)});  // group first (0x44590 step 2)
     CHECK(starts(h, "Bs_Group_Attack") == 1 && starts(h, "Bs_Barrage") == 0);
     attack({u(a)});  // the resolver's variant
     CHECK(starts(h, "Bs_Barrage") == 1);
-    battle.active = {{a, ta::kSprint}};  // the second entry counts too
+    set_active(battle, {{a, ta::kSprint}});  // the second entry counts too
     attack({u(a)});
     CHECK(starts(h, "Bs_Barrage") == 2);
-    battle.active = {{a, ta::kEnergyWeapon}};  // the third entry does not
+    set_active(battle, {{a, ta::kEnergyWeapon}});  // the third entry does not
     attack({u(a)});
     CHECK(starts(h, "Bs_Attack") == 1);
     // the variant is read from the speaker's team's first member
-    battle.active = {{b, ta::kStealth}};
-    battle.team[a] = team;
-    battle.members[team] = {b};
+    set_active(battle, {{b, ta::kStealth}});
+    battle.unit(a).container = team;
+    battle.unit(team).members = {b};
     attack({u(a)});
     CHECK(starts(h, "Bs_Barrage") == 3);
-    battle.team.clear();
-    battle.members.clear();
-    battle.active.clear();
+    battle.unit(a).container = objects::kNoObjectId;
+    battle.unit(team).members.clear();
+    set_active(battle, {});
     // group_count: a TEAM container and a gone id do not count
     attack({u(a), u(team)});
     attack({u(a), gone});
     CHECK(starts(h, "Bs_Attack") == 3 && starts(h, "Bs_Group_Attack") == 1);
     move({u(a), u(b)});  // no Group_Move: the plain line
     CHECK(starts(h, "Bs_Move") == 1);
-    battle.active = {{p, ta::kStealth}};
+    set_active(battle, {{p, ta::kStealth}});
     move({u(p)});  // no variant set: the plain line
     CHECK(starts(h, "Pl_Move") == 1);
-    battle.active.clear();
+    set_active(battle, {});
     // The assist step: B's line follows the response, attached to the speaker; not for a B of the speaker's type, a
     // vehicle thief, a B type without the line, or a Select.
     const auto settle = [&h] {
@@ -2151,7 +2140,7 @@ void test_unit_responses_50() {
     move({u(a), u(wing)});
     settle();
     CHECK(chained("Wm_Assist_Move", u(a)) == 1);
-    battle.abilities = {{thief, ta::kEjectVehicleThief}};
+    set_abilities(battle, {{thief, ta::kEjectVehicleThief}});
     move({u(a), u(b)});
     move({u(a), u(thief)});
     move({u(a), u(p)});
@@ -2163,7 +2152,7 @@ void test_unit_responses_50() {
     move({u(a), gone, u(wing), gone});  // null entries are drawn again
     settle();
     CHECK(chained("Wm_Assist_Move", u(a)) == 2 && h.stats().assists == 3);
-    battle.abilities.clear();
+    set_abilities(battle, {});
     attack({u(p), u(wing)});  // no lead line: no assist
     settle();
     CHECK(h.stats().assists == 3);
@@ -2233,12 +2222,17 @@ void test_response_resolver_327() {
     CHECK(h.init(data, AudioBackendKind::Null, 3));
     if (!h.active()) return;
     namespace ta = tactical::abilities;
-    FakeBattle battle;
-    battle.is_space = false;
-    battle.team = {{in_team, company}, {on_pad, company}, {in_empty, empty_company}};
-    battle.members = {{company, {member}}};
-    battle.holder = {{on_pad, pad}, {in_stolen, stolen_walker}, {in_walker, walker}};
-    battle.stolen = {stolen_walker};
+    StubBattle battle;
+    battle.space = false;
+    battle.unit(in_team).container = company;
+    battle.unit(on_pad).container = company;
+    battle.unit(in_empty).container = empty_company;
+    battle.unit(company).members = {member};
+    battle.unit(on_pad).holder = pad;
+    battle.unit(in_stolen).holder = stolen_walker;
+    battle.unit(in_walker).holder = walker;
+    battle.unit(stolen_walker).combat = true;  // a combat unit with kUnitStolenVehicle
+    battle.unit(stolen_walker).flags = tactical::combat::kUnitStolenVehicle;
     GameAudioHost::OrderWorld world;
     world.store = &store;
     world.tactical = true;
@@ -2256,12 +2250,12 @@ void test_response_resolver_327() {
     CHECK(starts(h, "Sp_Select") == 1);
     attack({u(company)});  // a team selected: its first member
     CHECK(starts(h, "Mb_Attack") == 2);
-    battle.active = {{member, ta::kStealth}};
+    set_active(battle, {{member, ta::kStealth}});
     attack({u(in_team)});  // the speaker's variant beats the member's plain line
     CHECK(starts(h, "Sp_Variant") == 1);
     attack({u(on_pad)});  // a build container: the speaker's plain line, no variant (its team's member is active)
     CHECK(starts(h, "Sp_Attack") == 2 && starts(h, "Sp_Variant") == 1 && starts(h, "Mb_Attack") == 2);
-    battle.active.clear();
+    set_active(battle, {});
     attack({u(dummy)});  // a structure dummy: its own plain line
     CHECK(starts(h, "Dm_Attack") == 1);
     attack({u(in_stolen)});  // a stolen-vehicle container: the Move line in every resolver

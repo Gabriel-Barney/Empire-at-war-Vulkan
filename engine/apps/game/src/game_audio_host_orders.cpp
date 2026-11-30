@@ -6,7 +6,7 @@
 
 #include "alamo/commands/command.hpp"
 #include "alamo/galactic/campaign.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
@@ -15,33 +15,12 @@ namespace alamo::game {
 
 namespace {
 
-class TacticalBattleReads final : public GameAudioHost::BattleReads {
-public:
-    explicit TacticalBattleReads(const sim::TacticalBattle& b) : b_(b) {}
-    bool space() const override { return b_.is_space(); }
-    uint32_t field_kinds_at(float x, float y) const override { return b_.space_fields().kinds_at(x, y); }
-    objects::ObjectId team_of(objects::ObjectId id) const override { return b_.abilities().container_of(id); }
-    std::span<const objects::ObjectId> members_of(objects::ObjectId container) const override {
-        return b_.abilities().members_of(container);
-    }
-    objects::ObjectId contained_by(objects::ObjectId id) const override { return b_.contained_by(id); }
-    bool ability_active(objects::ObjectId id, uint8_t ability) const override { return b_.abilities().is_active(id, ability); }
-    bool has_ability(objects::ObjectId id, uint8_t ability) const override { return b_.abilities().has_ability(id, ability); }
-    bool stolen_vehicle(objects::ObjectId id) const override {
-        const tactical::combat::CombatSystem& cs = b_.combat();
-        const auto c = static_cast<tactical::combat::ObjectId>(id);
-        return cs.has_unit(c) && (cs.flags(c) & tactical::combat::kUnitStolenVehicle) != 0;
-    }
-
-private:
-    const sim::TacticalBattle& b_;
-};
+// A combat unit with kUnitStolenVehicle.
+bool stolen_vehicle(const sim::BattleReadView& b, objects::ObjectId id) {
+    return b.has_combat_unit(id) && (b.combat_flags(id) & tactical::combat::kUnitStolenVehicle) != 0;
+}
 
 }  // namespace
-
-std::unique_ptr<GameAudioHost::BattleReads> GameAudioHost::battle_reads(const sim::TacticalBattle& battle) {
-    return std::make_unique<TacticalBattleReads>(battle);
-}
 
 void GameAudioHost::set_command_rankings(std::string_view text) { command_rankings_ = command_rankings(text); }
 
@@ -102,12 +81,12 @@ void GameAudioHost::respond(const objects::GameObjectTypes& types, const command
                     break;
                 }
     }
-    const BattleReads* b = tactical ? world.battle : nullptr;
+    const sim::BattleReadView* b = tactical ? world.battle : nullptr;
     // mcx4 t13 (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Move_Into_Asteroid_Field family"): a local unit's space move
     // whose destination lies in an asteroid field / nebula. [port] point moves and object moves; ray moves read none.
     uint32_t fields = 0;
     if (kind == UnitResponse::Move && tactical && st.owner(h) == world.local_player)
-        if (b && b->space()) {
+        if (b && b->is_space()) {
             if (ev.type() == T::MoveToPosition || ev.type() == T::MoveToPositionFacing) {
                 fields = b->field_kinds_at(ev.f("x"), ev.f("y"));
             } else if (ev.type() == T::MoveToObject) {
@@ -133,7 +112,7 @@ void GameAudioHost::respond(const objects::GameObjectTypes& types, const command
     std::vector<AssistCandidate> assist;
     if (b) {
         const objects::ObjectId sid = st.id(h);
-        const objects::ObjectId team = b->team_of(sid);
+        const objects::ObjectId team = b->container_of(sid);
         const std::span<const objects::ObjectId> members = b->members_of(team != tactical::abilities::kNoObject ? team : sid);
         const objects::ObjectId m = members.empty() ? sid : members.front();
         const objects::ObjectHandle mh = st.find(m);
@@ -142,7 +121,7 @@ void GameAudioHost::respond(const objects::GameObjectTypes& types, const command
         const objects::ObjectId holder = b->contained_by(sid);
         const objects::ObjectId container_id = holder != objects::kNoObjectId ? holder : team;
         const bool has_container = container_id != objects::kNoObjectId && container_id != tactical::abilities::kNoObject;
-        const bool stolen = has_container && b->stolen_vehicle(container_id);
+        const bool stolen = has_container && stolen_vehicle(*b, container_id);
         resolve = resolve_speaker(st, h, has_container ? st.find(container_id) : objects::ObjectHandle{},
                                   b->members_of(has_container ? container_id : sid), stolen);
         if (ev.type() == T::Attack)

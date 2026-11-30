@@ -1073,13 +1073,12 @@ void App::build_tactical_hud() {
     // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.End_Control_Transition_Radar_Event"): a capture point changing hands
     // raises its type's radar event at the point when the local player is friendly to the old or the new owner.
     if (const sim::TacticalBattle* b = battle())
-        if (const tactical::garrison::CapturePointSystem* cps = b->captures()) {
-            const auto& cs = b->combat();
+        if (const sim::LiveBattleReadView rv(*b); rv.capture_points_enabled()) {
             const int32_t me = local_player();
-            const auto friendly = [&cs, me](int32_t o) { return me >= 0 && o >= 0 && (o == me || !cs.is_enemy(me, o)); };
-            for (size_t i = 0; i < cps->point_count(); ++i) {
-                const auto pid = cps->point_at(i);
-                const int32_t now = cps->owner(pid);
+            const auto friendly = [&rv, me](int32_t o) { return me >= 0 && o >= 0 && (o == me || !rv.is_enemy(me, o)); };
+            for (size_t i = 0; i < rv.capture_point_count(); ++i) {
+                const auto pid = rv.capture_point_at(i);
+                const int32_t now = rv.capture_owner(pid);
                 const auto [it, fresh] = capture_owner_seen_.try_emplace(static_cast<int64_t>(pid), now);
                 const int32_t was = it->second;
                 it->second = now;
@@ -1132,7 +1131,7 @@ void App::build_tactical_hud() {
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // Command bar ability buttons (special_button_NN) of the selection: S9 read-only queries between ticks.
     if (const sim::TacticalBattle* b = battle())
-        hf.providers.abilities = ui::s9_ability_provider(b->abilities(), [b] { return b->frame(); });
+        hf.providers.abilities = ui::s9_ability_provider(*sim::LiveBattleReadView(*b).ability_system(), [b] { return b->frame(); });
 #endif
     hf.hardpoints = hud_hardpoints_;
     hf.reticles = &reticles_;
@@ -1190,35 +1189,35 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& uni
     hud_hp_refs_.clear();
     const sim::TacticalBattle* b = battle();
     if (!b || hover == 0 || !bview_.space()) return;
-    const tactical::combat::CombatSystem& cs = b->combat();
+    const sim::LiveBattleReadView rv(*b);  // #811
     const auto id = static_cast<tactical::combat::ObjectId>(hover);
-    const uint32_t n = cs.hardpoint_count(id);
+    const uint32_t n = rv.hardpoint_count(id);
     if (n == 0) return;
-    const tactical::combat::CombatData& cd = cs.data();
-    const uint32_t desc = cs.desc_index(id);
-    const int32_t owner = cs.owner(id);
-    const bool enemy = owner != local_player() && cs.is_enemy(local_player(), owner);
-    ui::Vec3 pos = cs.position(id);
+    const tactical::combat::CombatData& cd = rv.combat_data();
+    const uint32_t desc = rv.combat_desc_index(id);
+    const int32_t owner = rv.combat_owner(id);
+    const bool enemy = owner != local_player() && rv.is_enemy(local_player(), owner);
+    ui::Vec3 pos = rv.combat_position(id);
     for (const ui::HudUnit& u : units)
         if (u.id == hover) pos = u.position;  // the interpolated draw position
-    const ui::Vec3 facing = cs.facing(id);
+    const ui::Vec3 facing = rv.combat_facing(id);
     for (uint32_t hp = 0; hp < n; ++hp) {
-        if (!cs.hardpoint_targetable(id, hp)) continue;  // destroyed or not Is_Targetable (§1.2)
-        const bool disabled = cs.hardpoint_disabled(id, hp);  // legacy docs/re/HARDPOINT_DISABLED.md: grey / Friendly_Disabled
+        if (!rv.hardpoint_targetable(id, hp)) continue;  // destroyed or not Is_Targetable (§1.2)
+        const bool disabled = rv.hardpoint_disabled(id, hp);  // legacy docs/re/HARDPOINT_DISABLED.md: grey / Friendly_Disabled
         if (enemy && disabled) continue;                       // §1.2: no reticle for an enemy ship's disabled hard point
         ui::Vec3 offset{};
         if (desc < cd.units.size() && hp < cd.units[desc].hardpoints.size() && cd.units[desc].hardpoints[hp] < cd.hardpoints.size())
             offset = cd.hardpoints[cd.units[desc].hardpoints[hp]].attach_offset;
-        const auto kind = static_cast<uint8_t>(cs.hardpoint_kind(id, hp));
+        const auto kind = static_cast<uint8_t>(rv.hardpoint_kind(id, hp));
         ui::HudHardPoint p;
         p.position = hardpoint_world(pos, facing, offset);
         p.type = hardpoint_type_name(kind);
         p.enemy = enemy;
         p.parent = hover;
-        const float mx_hp = cs.hardpoint_max(id, hp);
-        p.health = mx_hp > 0.0f ? std::clamp(cs.hardpoint_health(id, hp) / mx_hp, 0.0f, 1.0f) : 1.0f;
+        const float mx_hp = rv.hardpoint_max(id, hp);
+        p.health = mx_hp > 0.0f ? std::clamp(rv.hardpoint_health(id, hp) / mx_hp, 0.0f, 1.0f) : 1.0f;
         p.disabled = disabled;
-        p.repairing = !enemy && cs.hardpoint_repaired_by(id, hp, local_player());  // §1.3 blink: repaired by the local player
+        p.repairing = !enemy && rv.hardpoint_repaired_by(id, hp, local_player());  // §1.3 blink: repaired by the local player
         p.tracked = hovered_ref.ship == hover && hovered_ref.index == hp && reticle >= 0;
         const auto f = hp_flash_.find((static_cast<uint64_t>(hover) << 8) | hp);
         p.flash_start = f != hp_flash_.end() ? f->second : -1.0;
@@ -1290,9 +1289,10 @@ bool App::reticle_orders(const ui::OrderContext& ctx, std::vector<commands::Even
 bool App::selection_can_repair() const {
     const sim::TacticalBattle* b = battle();
     if (!b) return false;
+    const sim::LiveBattleReadView rv(*b);  // #811
     for (const uint32_t u : orders_.selection()) {
         const auto uid = static_cast<tactical::combat::ObjectId>(u);
-        if (b->combat().owner(uid) == local_player() && b->combat().can_repair_hardpoints(uid)) return true;
+        if (rv.combat_owner(uid) == local_player() && rv.can_repair_hardpoints(uid)) return true;
     }
     return false;
 }

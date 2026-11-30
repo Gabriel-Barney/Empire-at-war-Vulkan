@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
@@ -492,10 +493,11 @@ void GameAudioHost::object_events(const sim::TacticalBattle& battle, const objec
         return f ? f->get(tag) : std::string_view{};
     };
     // Abilities: EffectOn = the activation presentation (light, particle, sound), event order (the kept copy).
-    ability_activations(battle.abilities().activation_events(), store, types);
+    const sim::LiveBattleReadView rv(battle);  // #811: the battle subsystems through the read view
+    ability_activations(rv.ability_activations(), store, types);
     // mcx4 t13 (MCX4_T13_RE_ANSWERS "Laser_Defense_Ability.Zap_SFXEvent", "Tactical_Bribe_Ability.SFXEvent_Success
     // family"): a laser-defense zap, a refused bribe and a paid bribe play the ability's line attached to the user; any owner.
-    for (const tactical::abilities::AbilityEvent& e : battle.abilities().events()) {
+    for (const tactical::abilities::AbilityEvent& e : rv.ability_events()) {
         using K = tactical::abilities::AbilityEventKind;
         if (e.kind == K::StealthRevealed) {  // #67 t02: by name, 2D, any owner (0x592ae0 -> 0x2d5010)
             stealth_reveal();
@@ -540,9 +542,8 @@ void GameAudioHost::object_events(const sim::TacticalBattle& battle, const objec
         }
     }
     // Shields (0x549810): down on the fall to 0 points, back up on the first regen above 0; only types with a tag.
-    const tactical::combat::CombatSystem& cs = battle.combat();
-    for (size_t i = 0; i < cs.unit_count(); ++i) {
-        const tactical::combat::ObjectId cid = cs.unit_id_at(i);
+    for (size_t i = 0; i < rv.combat_unit_count(); ++i) {
+        const tactical::combat::ObjectId cid = rv.combat_unit_at(i);
         const objects::ObjectHandle h = store.find(static_cast<objects::ObjectId>(cid));
         if (!store.alive(h)) continue;
         const objects::TypeIndex t = store.type(h);
@@ -553,7 +554,7 @@ void GameAudioHost::object_events(const sim::TacticalBattle& battle, const objec
                                                 std::string(ascii_trim(types.get_string(t, "SFXEvent_Shields_Go_Back_Up")))))
                      .first;
         if (st->second.first.empty() && st->second.second.empty()) continue;
-        const float fraction = cs.shield_fraction(cid);
+        const float fraction = rv.shield_fraction(cid);
         const objects::ObjectId id = static_cast<objects::ObjectId>(cid);
         auto su = shield_up_.find(id);
         const int was = su == shield_up_.end() ? -1 : su->second;
