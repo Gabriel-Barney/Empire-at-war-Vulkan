@@ -1051,7 +1051,9 @@ void App::build_tactical_hud() {
         v.faction_icon = space_weapon_faction_icon(local_faction());
         if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);
         v.tsw_pressed = tsw_pressed_;
-        hud_feed_.fill(battle(), galaxy(), tm ? &tm->primary() : nullptr, v, units, hf);
+        hud_battle_view_.reset();
+        if (const sim::TacticalBattle* b = battle()) hud_battle_view_.emplace(*b);
+        hud_feed_.fill(hud_battle_view_ ? &*hud_battle_view_ : nullptr, galaxy(), tm ? &tm->primary() : nullptr, v, units, hf);
     }
     // Pause look, radar picture (fog of war).
     hf.paused = session_ && session_->pause_requested();

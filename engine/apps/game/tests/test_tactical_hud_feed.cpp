@@ -1,0 +1,243 @@
+// alamo_game_tactical_hud_feed_tests (#810, data-free): the tactical HUD feed (tactical_hud_feed.hpp) on a hand-built
+// battle read view (alamo/test/stub_battle_view.hpp): no campaign, session or TacticalBattle. Each check sets one piece of
+// battle state in the view and reads the frame field the feed derives from it.
+//   * diplomacy: the hostile test follows the view's enemies; no battle keeps WorldHud's default;
+//   * order buttons: the local player's own selected units only; the story lock disables all;
+//   * command buttons: the reinforcement pad count / gate, the population cap and the retreat dial;
+//   * queue markers and the movement line of a moving unit with a queued move point;
+//   * special weapons: the land bombing run, pb_switch and the Death Star switch;
+//   * fleet groups, the #645 pad group labels and the build queue provider.
+// The live adapter (sim::LiveBattleReadView over a running battle) is covered by alamo_game_session_tests'
+// tactical_hud_feed_test.
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "alamo/game/tactical_hud_feed.hpp"
+#include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/support.hpp"
+
+using ::alamo::test::g_fail;
+namespace game = alamo::game;
+namespace ui = alamo::ui;
+namespace sim = alamo::sim;
+namespace commands = alamo::commands;
+using alamo::test::StubBattleView;
+
+namespace {
+
+constexpr int32_t kMe = 0;
+constexpr int32_t kEnemy = 1;
+constexpr int32_t kAlly = 2;
+
+// Two own ships (10 armed, 11 movable), an ally's (12) and an enemy's (20), ascending id.
+struct Scene {
+    StubBattleView view;
+    std::vector<game::HudObject> objects{{10, 0, kMe, {0, 0, 0}}, {11, 0, kMe, {100, 0, 5}}, {12, 0, kAlly, {200, 0, 0}},
+                                         {20, 0, kEnemy, {900, 0, 0}}};
+    std::vector<uint32_t> selection{10, 11, 20};
+    ui::HudConstants consts;
+    game::TacticalHudView v;
+    game::TacticalHudFeed feed;
+    std::vector<ui::HudUnit> units;
+
+    Scene() {
+        view.enemies = {{kMe, kEnemy}};
+        view.unit(10).can_attack = true;
+        view.unit(11).movable = true;
+        view.unit(20).can_attack = true;
+        view.unit(20).movable = true;
+        v.local_player = kMe;
+        v.space = true;
+        v.objects = objects;
+        v.selection = selection;
+        v.consts = &consts;
+    }
+    ui::TacticalHudFrame frame(bool with_battle = true) {
+        ui::TacticalHudFrame hf;
+        feed.fill(with_battle ? &view : nullptr, nullptr, nullptr, v, units, hf);
+        return hf;
+    }
+};
+
+void diplomacy() {
+    Scene s;
+    const ui::TacticalHudFrame hf = s.frame();
+    CHECK(hf.world.hostile && hf.world.hostile(kEnemy) && !hf.world.hostile(kAlly) && !hf.world.hostile(kMe) &&
+          !hf.world.hostile(-1));
+    s.view.enemies.push_back({kAlly, kMe});  // the battle's diplomacy, not the owner test
+    CHECK(s.frame().world.hostile(kAlly));
+    CHECK(!s.frame(false).world.hostile);  // no battle: WorldHud's default stays
+}
+
+void order_buttons() {
+    Scene s;
+    ui::TacticalHudFrame hf = s.frame();
+    CHECK(hf.order_buttons.can_attack && hf.order_buttons.can_move && !hf.order_buttons.controls_locked);
+    const uint32_t enemy_only[] = {20};  // armed and movable, but not the local player's
+    s.v.selection = enemy_only;
+    hf = s.frame();
+    CHECK(!hf.order_buttons.can_attack && !hf.order_buttons.can_move);
+    const uint32_t armed_only[] = {10};
+    s.v.selection = armed_only;
+    hf = s.frame();
+    CHECK(hf.order_buttons.can_attack && !hf.order_buttons.can_move);
+    s.v.selection = s.selection;
+    s.v.controls_locked = true;
+    hf = s.frame();
+    CHECK(hf.order_buttons.controls_locked && !hf.order_buttons.can_attack && !hf.order_buttons.can_move);
+}
+
+void command_buttons() {
+    Scene s;
+    StubBattleView::Player& me = s.view.player(kMe);
+    me.population_used = 3.4f;
+    me.population_cap = 7.0f;
+    me.reserves = {{.galactic_id = 501, .type = 0, .units = 2}, {.galactic_id = 502, .type = 0, .units = 1}};
+    s.view.reinforce_refusals[501] = commands::RejectReason::QueueFull;
+    me.retreat_block = 0;
+    s.view.retreat_allowed = 0.25f;
+    ui::TacticalHudFrame hf = s.frame();
+    const ui::HudCommandButtons& c = hf.command_buttons;
+    CHECK(c.present && c.reinforce_count == 2 && c.reinforce_enabled);  // 502 can be called
+    CHECK(c.pop_used == 3 && c.pop_cap == 7 && c.retreat_enabled && c.retreat_dial == 0.25f);
+    std::vector<ui::HudReinforcement> pad;
+    CHECK(hf.providers.reinforcements);
+    if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
+    CHECK(pad.size() == 2 && pad[0].unit == 501 && !pad[0].available && pad[0].count == 2 && pad[1].available);
+    CHECK(pad.size() == 2 && pad[0].group.empty());  // fleet groups off: no group label
+    s.view.reinforce_refusals[502] = commands::RejectReason::QueueFull;
+    me.retreat_block = 3;
+    s.view.retreat_countdown = 0.5f;  // a running retreat's countdown wins over the allowed dial
+    hf = s.frame();
+    CHECK(!hf.command_buttons.reinforce_enabled && !hf.command_buttons.retreat_enabled && hf.command_buttons.retreat_dial == 0.5f);
+    me.population_cap = -1.0f;  // land: no cap, no r_pop_text
+    hf = s.frame();
+    CHECK(hf.command_buttons.pop_cap == -1 && hf.command_buttons.pop_used == -1);
+    CHECK(!s.frame(false).command_buttons.present);
+}
+
+void queues_and_path_lines() {
+    Scene s;
+    using QK = sim::BattleReadView::QueuedOrder::Kind;
+    StubBattleView::Unit& u = s.view.unit(11);
+    u.movement.has_goal = true;
+    u.movement.goal = {400.0f, 50.0f};
+    u.queued = {{.kind = QK::Move, .x = 600.0f, .y = 80.0f}, {.kind = QK::Attack, .target = 20}};
+    ui::TacticalHudFrame hf = s.frame();
+    CHECK(hf.order_queues.size() == 1);
+    if (hf.order_queues.size() == 1) {
+        const ui::HudOrderQueue& q = hf.order_queues[0];
+        CHECK(q.unit == 11 && q.steps.size() == 2);
+        CHECK(q.steps.size() == 2 && q.steps[0].kind == ui::HudQueuedStep::Kind::Move && q.steps[0].point.x == 600.0f &&
+              q.steps[0].point.z == 5.0f);
+        CHECK(q.steps.size() == 2 && q.steps[1].kind == ui::HudQueuedStep::Kind::Attack && q.steps[1].point.x == 900.0f);
+    }
+    // the queued move draws the line: here, the goal, then the queued point (at the unit's height)
+    CHECK(hf.waypoints.size() == 1);
+    if (hf.waypoints.size() == 1) {
+        const std::vector<ui::Vec3>& p = hf.waypoints[0].points;
+        CHECK(p.size() == 3 && p[0].x == 100.0f && p[1].x == 400.0f && p[2].x == 600.0f && p[2].y == 80.0f && p[2].z == 5.0f);
+    }
+    u.movement.arrived = true;  // arrived: no line, the markers stay
+    hf = s.frame();
+    CHECK(hf.waypoints.empty() && hf.order_queues.size() == 1);
+    u.movement.arrived = false;
+    u.movable = false;  // not a movement unit: no line
+    CHECK(s.frame().waypoints.empty());
+    // Show Unit Path Lines: the unit standing for its marker, along its land path to the goal, then the queued point
+    u.movable = true;
+    u.land_path = {{200.0f, 10.0f}, {300.0f, 30.0f}};
+    s.view.icons = {{.unit = 11, .squad = 11}};
+    s.v.show_path_lines = true;
+    s.v.selection = {};
+    hf = s.frame();
+    CHECK(hf.waypoints.size() == 1);
+    if (hf.waypoints.size() == 1) {
+        const ui::HudWaypointLine& l = hf.waypoints[0];
+        CHECK(l.points.size() >= 3 && l.points.back().x == 600.0f && l.color == ui::kPathLineMove);
+    }
+}
+
+void special_weapons() {
+    Scene s;
+    s.v.space = false;
+    StubBattleView::Player& me = s.view.player(kMe);
+    me.bombing_run_available = false;
+    me.bombing_run_cooldown_fraction = 0.4f;
+    me.bombardment_shown = true;
+    me.bombardment_available = true;
+    me.bombardment_recharge = 0.75f;
+    ui::TacticalHudFrame hf = s.frame();
+    CHECK(hf.bombing_run.present && hf.bombing_run.disabled && std::fabs(hf.bombing_run.dial - 0.4f) < 1e-6f);
+    CHECK(hf.bombard.present && hf.bombard.shown && hf.bombard.ready && hf.bombard.recharge == 0.75f);
+    CHECK(hf.tsw.present && !hf.tsw.shown);  // land
+    me.bombing_run_available = true;
+    CHECK(!s.frame().bombing_run.disabled);
+    // space, the Empire, the battle's TSW at state 4
+    s.v.space = true;
+    s.v.faction_icon = 1;
+    s.view.tsw = 77;
+    s.view.tsw_state_value = alamo::tactical::abilities::kTswReady;
+    hf = s.frame();
+    CHECK(hf.tsw.shown && hf.tsw.ready && !hf.bombard.shown);
+    s.view.tsw_state_value = 2;
+    CHECK(s.frame().tsw.shown && !s.frame().tsw.ready);
+    s.v.faction_icon = 0;  // the Rebels see no Death Star switch
+    CHECK(!s.frame().tsw.shown);
+}
+
+void fleet_groups_and_queue() {
+    Scene s;
+    s.view.groups_on = true;
+    s.v.fleet_groups_option = true;
+    sim::FleetGroup a;
+    a.id = 3;
+    a.owner = kMe;
+    a.name = "Strike";
+    a.members = {{.id = 10}, {.id = 11}};
+    sim::FleetGroup b;
+    b.id = 4;
+    b.owner = kEnemy;
+    s.view.groups = {a, b};
+    StubBattleView::Player& me = s.view.player(kMe);
+    me.reserves = {{.galactic_id = 601}, {.galactic_id = 602}, {.galactic_id = 603}};
+    s.view.reserve_group[601] = {.group = 3, .picked = true};
+    s.view.reserve_group[602] = {.group = 9, .picked = false};
+    s.view.reserve_group[603] = {.group = commands::kAssignNoGroup, .picked = true};
+    ui::TacticalHudFrame hf = s.frame();
+    CHECK(hf.fleet_groups_on && hf.fleet_groups.size() == 1);
+    if (hf.fleet_groups.size() == 1) CHECK(hf.fleet_groups[0].id == 3 && hf.fleet_groups[0].name == U"Strike" && hf.fleet_groups[0].members.size() == 2);
+    std::vector<ui::HudReinforcement> pad;
+    if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
+    CHECK(pad.size() == 3);
+    if (pad.size() == 3) CHECK(pad[0].group == U"Strike" && pad[1].group == U"Auto: Group 9" && pad[2].group == U"No group");
+    CHECK(game::reserve_group_label(s.view, kMe, 999) == U"Auto: New group");
+    s.v.fleet_groups_option = false;  // the session option off: no bar
+    CHECK(!s.frame().fleet_groups_on);
+    // the build queue provider: queue order, index = position among the builder's orders, built fraction
+    s.view.production_on = true;
+    me.production = {{.builder = 40, .type = 2, .total_frames = 100, .frames_left = 25},
+                     {.builder = 41, .type = 3, .total_frames = 10, .frames_left = 10},
+                     {.builder = 40, .type = 5}};
+    hf = s.frame();
+    std::vector<ui::HudQueueEntry> q;
+    CHECK(hf.providers.build_queue);
+    if (hf.providers.build_queue) hf.providers.build_queue(q);
+    CHECK(q.size() == 3);
+    if (q.size() == 3)
+        CHECK(q[0].location == 40 && q[0].index == 0 && std::fabs(q[0].progress - 0.75f) < 1e-6f && q[1].index == 0 && q[2].index == 1 &&
+              q[2].type_index == 5 && q[2].progress == 0.0f);
+}
+
+}  // namespace
+
+int main() {
+    diplomacy();
+    order_buttons();
+    command_buttons();
+    queues_and_path_lines();
+    special_weapons();
+    fleet_groups_and_queue();
+    return ::alamo::test::report("alamo_game_tactical_hud_feed_tests");
+}
