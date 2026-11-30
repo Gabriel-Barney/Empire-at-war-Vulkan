@@ -46,6 +46,22 @@ jobs:
         run: |
           call toolchain\2_setup.cmd --engine-only --accept-msvc-license || exit /b 1
           if exist toolchain\downloads rmdir /s /q toolchain\downloads
+      # Command Center ships in the package (docs/DECISIONS.md "Command Center ships"): the pinned Rust toolchain and
+      # the launcher's crates, restored from the cache the landing workflow's launcher job saves (restore only).
+      - id: cargo
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            toolchain/rust
+            launcher/target
+          key: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-${{ hashFiles('launcher/Cargo.lock') }}
+          restore-keys: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-
+      # Reports "present" when the restored cache already has it.
+      - name: Install the pinned Rust toolchain
+        shell: cmd
+        run: |
+          call toolchain\12_rust.cmd || (type toolchain\rust.log & exit /b 1)
+          if exist toolchain\downloads rmdir /s /q toolchain\downloads
       - name: dev.cmd doctor
         shell: cmd
         run: call .\dev.cmd doctor --engine-only

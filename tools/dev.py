@@ -18,7 +18,8 @@
   dev.cmd suite [NAME] [--preset P] [tools/test_suite.py options] [-- CTEST ARGS]
   dev.cmd package --commit SHA [--out DIR]
                                           build HEAD (it must be SHA, with a clean tree) in build-package\\ with
-                                          PDBs and stage an internal package outside the checkout (default
+                                          PDBs, and Command Center with cargo (needs toolchain\\12_rust.cmd),
+                                          and stage an internal package outside the checkout (default
                                           %LOCALAPPDATA%\\alamo-dev\\packages): alamo-<sha>\\ with MANIFEST.json and
                                           SHA256SUMS, alamo-<sha>.zip, and the PDBs in alamo-<sha>-pdb.zip
   dev.cmd build-report [--preset P] [--top N] [--json FILE]
@@ -484,17 +485,40 @@ def cmd_launcher(r: Runner, args: list[str], verb: str) -> None:
     r.run(f"cargo {verb}", [os.path.join(ROOT, "launcher", "cargo.cmd"), verb, "--release", "--locked", *args])
 
 
+def cargo_metadata(r: Runner) -> dict:
+    """`cargo metadata` of launcher/ for Windows x64, offline: the crates the launcher build just fetched."""
+    step = "cargo metadata"
+    cmd = [os.path.join(ROOT, "launcher", "cargo.cmd"), "metadata", "--format-version", "1", "--locked", "--offline",
+           "--filter-platform", "x86_64-pc-windows-msvc"]
+    print(f"dev.cmd: {step}", flush=True)
+    r.log.write(f"\n=== {step}: {subprocess.list2cmdline(cmd)}\n")
+    p = subprocess.run(cmd, capture_output=True, cwd=os.path.join(ROOT, "launcher"))
+    err = p.stderr.decode("utf-8", "replace")
+    r.log.write(err)
+    if p.returncode:
+        raise StepFailed(step, p.returncode, err.splitlines())
+    return json.loads(p.stdout.decode("utf-8"))
+
+
 # ------------------------------------------------------------------------------------------------- packaging (#29)
 
 PACKAGE_PRESET = "package"
-PACKAGE_TARGETS = ("alamo_game", "alamo_headless", "alamo_play")
+PACKAGE_TARGETS = ("alamo_game", "alamo_headless", "alamo_play", "alamo_mod_check")
+# Command Center, built by cargo (dev.cmd launcher) from launcher/ and shipped beside the game, which it picks up there
+# on its first run, and alamo_mod_check.exe, which it runs for the mod list, conflicts and stacks (launcher/src/catalog.rs).
+COMMAND_CENTER_EXE = "launcher/target/release/command-center.exe"
+# Generated at package time from the crates command-center.exe is built from (command_center_notice).
+COMMAND_CENTER_NOTICE = "licenses/command-center-third-party.txt"
 # (path in the package, source): "bin:<name>" is the build tree's bin folder; anything else is relative to the
 # checkout, and one "*" matches a versioned toolchain folder. #27 decision 3 lists what ships; Play.exe (alamo_play)
-# is the double-click entry, since alamo_game alone exits with only a console line when no game folder is given.
+# is the double-click entry, since alamo_game alone exits with only a console line when no game folder is given;
+# command-center.exe is the launcher with mods, profiles and saves (docs/DECISIONS.md "Command Center ships").
 PACKAGE_FILES = (
     ("Play.exe", "bin:Play.exe"),
+    ("command-center.exe", COMMAND_CENTER_EXE),
     ("alamo_game.exe", "bin:alamo_game.exe"),
     ("alamo_headless.exe", "bin:alamo_headless.exe"),
+    ("alamo_mod_check.exe", "bin:alamo_mod_check.exe"),
     ("dxcompiler.dll", "bin:dxcompiler.dll"),
     ("dxil.dll", "bin:dxil.dll"),
     ("avcodec-62.dll", "bin:avcodec-62.dll"),
@@ -516,10 +540,10 @@ PACKAGE_FILES = (
     ("licenses/dxc-LICENSE-MS.txt", "toolchain/dxc/LICENSE-MS.txt"),
 )
 # The symbols go in their own archive, never the package (docs/DECISIONS.md "Release symbols").
-PACKAGE_SYMBOLS = (("alamo_game.pdb", "bin:alamo_game.pdb"), ("alamo_headless.pdb", "bin:alamo_headless.pdb"))
-# Never in the package (#27 decision 3): fxc and its DLL, which the release build does not need; the symbols; and
-# Command Center, which needs the Rust toolchain.
-NEVER_PACKAGED = re.compile(r"(^|/)(fxc\.exe|d3dcompiler_47\.dll|command-center\.exe)$|\.pdb$", re.I)
+PACKAGE_SYMBOLS = (("alamo_game.pdb", "bin:alamo_game.pdb"), ("alamo_headless.pdb", "bin:alamo_headless.pdb"),
+                   ("alamo_mod_check.pdb", "bin:alamo_mod_check.pdb"))
+# Never in the package (#27 decision 3): fxc and its DLL, which the release build does not need; and the symbols.
+NEVER_PACKAGED = re.compile(r"(^|/)(fxc\.exe|d3dcompiler_47\.dll)$|\.pdb$", re.I)
 
 
 class PackageError(Exception):
@@ -600,6 +624,77 @@ def remove_build_outputs(bin_dir: str) -> list[str]:
     return removed
 
 
+# A crate's licence files: at its top level the names that start with a licence word; one folder down (fonts/,
+# licenses/) the names that hold one, and any .txt beside a font file, which is that font's licence.
+LICENCE_WORDS = r"(licen[cs]e|copying|notice|copyright|unlicense|ofl|ufl)"
+TOP_LICENCE_FILE = re.compile("^" + LICENCE_WORDS, re.I)
+SUB_LICENCE_FILE = re.compile(LICENCE_WORDS, re.I)
+NOT_LICENCE_DIRS = {"src", "tests", "benches", "examples", "target"}
+
+
+def cargo_shipped_packages(metadata: dict) -> list[dict]:
+    """The packages `cargo metadata` lists that the root crate reaches through normal or build dependencies (no
+    dev-dependencies), without the root itself, sorted by name and version."""
+    packages = {p["id"]: p for p in metadata["packages"]}
+    nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
+    root = metadata["resolve"]["root"]
+    seen, todo = set(), [root]
+    while todo:
+        node = todo.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        todo += [d["pkg"] for d in nodes[node]["deps"] if any(k["kind"] != "dev" for k in d["dep_kinds"])]
+    seen.discard(root)
+    return sorted((packages[i] for i in seen), key=lambda p: (p["name"], p["version"]))
+
+
+def crate_licence_files(crate_dir: str) -> list[str]:
+    """The licence files a crate ships, as paths relative to its folder with '/', sorted."""
+    out = []
+    for name in os.listdir(crate_dir):
+        path = os.path.join(crate_dir, name)
+        if os.path.isfile(path) and TOP_LICENCE_FILE.match(name):
+            out.append(name)
+        elif os.path.isdir(path) and name.lower() not in NOT_LICENCE_DIRS:
+            sub = os.listdir(path)
+            fonts = any(n.lower().endswith((".ttf", ".otf")) for n in sub)
+            out += [f"{name}/{n}" for n in sub if os.path.isfile(os.path.join(path, n)) and
+                    (SUB_LICENCE_FILE.search(n) or (fonts and n.lower().endswith(".txt")))]
+    return sorted(out, key=str.lower)
+
+
+def command_center_notice(metadata: dict) -> str:
+    """licenses/command-center-third-party.txt: every crate command-center.exe is built from, with its declared licence,
+    its repository and the licence files it ships. A text met before is named by the crate that carried it first."""
+    lines = ["Command Center (command-center.exe): third-party notices", "",
+             "command-center.exe is built from launcher/ with the Rust crates below (launcher/Cargo.lock, Windows x64,",
+             "development-only crates left out). Each entry gives the crate, its licence as the crate declares it, its",
+             "repository and the licence files the crate ships; a text already printed for an earlier crate is named",
+             "instead of repeated.", ""]
+    first_with: dict[str, str] = {}
+    for p in cargo_shipped_packages(metadata):
+        crate = f"{p['name']} {p['version']}"
+        lines += ["=" * 100, crate, f"Licence: {p.get('license') or 'not declared'}"]
+        if p.get("repository"):
+            lines.append(f"Repository: {p['repository']}")
+        crate_dir = os.path.dirname(p["manifest_path"])
+        files = crate_licence_files(crate_dir)
+        if not files:
+            lines.append("The published crate holds no licence file; its licence text is in its repository.")
+        for rel in files:
+            with open(os.path.join(crate_dir, rel.replace("/", os.sep)), encoding="utf-8", errors="replace") as f:
+                text = f.read().replace("\r\n", "\n").strip()
+            key = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if key in first_with:
+                lines += ["", f"--- {rel}: the same text as {first_with[key]} above"]
+            else:
+                first_with[key] = f"{crate} {rel}"
+                lines += ["", f"--- {rel}", text]
+        lines.append("")
+    return "\n".join(lines)
+
+
 def package_refusal(commit: str, head: str, status: str, out_dir: str, root: str) -> str | None:
     """Why dev.cmd package must not run, or None. #27 decisions 2 and 3: the exact, clean HEAD, staged outside."""
     if commit != head:
@@ -644,8 +739,14 @@ def cmd_package(r: Runner, args: list[str]) -> None:
     remove_build_outputs(bin_dir)
     for target in PACKAGE_TARGETS:
         build(r, bdir, target)
+    with contextlib.suppress(FileNotFoundError):  # cargo relinks a missing exe: nothing left over can ship
+        os.remove(os.path.join(ROOT, COMMAND_CENTER_EXE.replace("/", os.sep)))
+    cmd_launcher(r, [], "build")
+    notice = os.path.join(bdir, os.path.basename(COMMAND_CENTER_NOTICE))
+    with open(notice, "w", encoding="utf-8", newline="\n") as f:
+        f.write(command_center_notice(cargo_metadata(r)))
     try:
-        files = resolve_package_files(PACKAGE_FILES, bin_dir, ROOT)
+        files = resolve_package_files(PACKAGE_FILES, bin_dir, ROOT) + [(COMMAND_CENTER_NOTICE, notice)]
         symbols = resolve_package_files(PACKAGE_SYMBOLS, bin_dir, ROOT, symbols=True)
     except PackageError as e:
         raise StepFailed("stage package", 1, [f"error: {e}"],
@@ -827,7 +928,8 @@ class _Tests(unittest.TestCase):
 
     def test_package_lists_the_runtime_and_licence_notices(self):
         dests = {d for d, _ in PACKAGE_FILES}
-        for name in ("Play.exe", "alamo_game.exe", "alamo_headless.exe", "dxcompiler.dll", "dxil.dll", "avcodec-62.dll",
+        for name in ("Play.exe", "command-center.exe", "alamo_game.exe", "alamo_headless.exe",
+                     "alamo_mod_check.exe", "dxcompiler.dll", "dxil.dll", "avcodec-62.dll",
                      "avformat-62.dll", "avutil-60.dll", "amd_fidelityfx_loader_vk.dll",
                      "amd_fidelityfx_upscaler_vk.dll", "libxess.dll"):
             self.assertIn(name, dests)
@@ -835,13 +937,15 @@ class _Tests(unittest.TestCase):
         self.assertIn("licenses/LICENSE.txt", dests)  # the project's own
         for part in ("lua", "miniaudio", "smaa", "ffmpeg", "fidelityfx", "xess", "dxc"):
             self.assertIn(part, notices.lower())
-        self.assertEqual({d for d, _ in PACKAGE_SYMBOLS}, {"alamo_game.pdb", "alamo_headless.pdb"})
+        self.assertEqual({d for d, _ in PACKAGE_SYMBOLS}, {"alamo_game.pdb", "alamo_headless.pdb",
+                                                          "alamo_mod_check.pdb"})
 
-    def test_package_never_holds_fxc_d3dcompiler_pdbs_or_command_center(self):
+    def test_package_never_holds_fxc_d3dcompiler_or_pdbs(self):
         for d, _ in PACKAGE_FILES:
             self.assertIsNone(NEVER_PACKAGED.search(d), d)
-        for bad in ("fxc.exe", "D3DCompiler_47.dll", "alamo_game.pdb", "x/command-center.exe"):
+        for bad in ("fxc.exe", "D3DCompiler_47.dll", "alamo_game.pdb", "x/command-center.pdb"):
             self.assertIsNotNone(NEVER_PACKAGED.search(bad), bad)
+        self.assertIsNone(NEVER_PACKAGED.search("command-center.exe"))
         with self.assertRaises(PackageError):
             resolve_package_files((("fxc.exe", "bin:fxc.exe"),), "E:\\nowhere", "E:\\nowhere")
 
@@ -858,6 +962,60 @@ class _Tests(unittest.TestCase):
                 resolve_package_files(PACKAGE_FILES, bdir, root)
             self.assertIn("libxess.dll", str(e.exception))
             self.assertIn("lua-COPYRIGHT.txt", str(e.exception))
+
+    def test_package_command_center_notice_lists_every_shipped_crate_once(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            def crate(name: str, files: dict[str, str]) -> str:
+                for rel, text in files.items():
+                    path = os.path.join(d, name, rel.replace("/", os.sep))
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w", encoding="utf-8", newline="") as f:
+                        f.write(text)
+                return os.path.join(d, name, "Cargo.toml")
+
+            mit = "MIT License\r\nCopyright (c) Someone\r\n"
+            pkgs = [
+                {"id": "root", "name": "command-center", "version": "0.1.0", "license": None,
+                 "manifest_path": crate("root", {"Cargo.toml": "", "LICENSE": "ours"})},
+                {"id": "a", "name": "alpha", "version": "1.0.0", "license": "MIT OR Apache-2.0",
+                 "repository": "https://example.invalid/alpha",
+                 "manifest_path": crate("a", {"Cargo.toml": "", "LICENSE-MIT": mit, "LICENSE-APACHE": "Apache",
+                                              "src/license.rs": "code", "README.md": "readme"})},
+                {"id": "b", "name": "beta", "version": "2.0.0", "license": "MIT",
+                 "manifest_path": crate("b", {"Cargo.toml": "", "LICENSE": mit})},
+                {"id": "f", "name": "fonts", "version": "0.3.0", "license": "OFL-1.1",
+                 "manifest_path": crate("f", {"Cargo.toml": "", "fonts/X.ttf": "", "fonts/X.txt": "font licence",
+                                              "fonts/OFL.txt": "ofl"})},
+                {"id": "n", "name": "nofile", "version": "1.0.0", "license": "Apache-2.0",
+                 "manifest_path": crate("n", {"Cargo.toml": ""})},
+                {"id": "t", "name": "testonly", "version": "1.0.0", "license": "MIT",
+                 "manifest_path": crate("t", {"Cargo.toml": "", "LICENSE": "test only"})},
+                {"id": "u", "name": "unused", "version": "1.0.0", "license": "MIT",
+                 "manifest_path": crate("u", {"Cargo.toml": "", "LICENSE": "not reached"})},
+            ]
+            normal, build, dev = [{"kind": None}], [{"kind": "build"}], [{"kind": "dev"}]
+            meta = {"packages": pkgs, "resolve": {"root": "root", "nodes": [
+                {"id": "root", "deps": [{"pkg": "a", "dep_kinds": normal}, {"pkg": "t", "dep_kinds": dev},
+                                        {"pkg": "f", "dep_kinds": build}]},
+                {"id": "a", "deps": [{"pkg": "b", "dep_kinds": normal}, {"pkg": "n", "dep_kinds": normal}]},
+                {"id": "b", "deps": [{"pkg": "a", "dep_kinds": normal}]},  # a cycle is walked once
+                {"id": "f", "deps": []}, {"id": "n", "deps": []}, {"id": "t", "deps": []}, {"id": "u", "deps": []}]}}
+            self.assertEqual([p["name"] for p in cargo_shipped_packages(meta)], ["alpha", "beta", "fonts", "nofile"])
+            self.assertEqual(crate_licence_files(os.path.dirname(pkgs[1]["manifest_path"])),
+                             ["LICENSE-APACHE", "LICENSE-MIT"])
+            self.assertEqual(crate_licence_files(os.path.dirname(pkgs[3]["manifest_path"])),
+                             ["fonts/OFL.txt", "fonts/X.txt"])
+            text = command_center_notice(meta)
+            self.assertNotIn("\r", text)
+            for want in ("alpha 1.0.0\nLicence: MIT OR Apache-2.0\nRepository: https://example.invalid/alpha",
+                         "--- LICENSE-MIT\nMIT License\nCopyright (c) Someone",
+                         "--- LICENSE: the same text as alpha 1.0.0 LICENSE-MIT above",
+                         "--- fonts/X.txt\nfont licence", "nofile 1.0.0\nLicence: Apache-2.0\nThe published crate "
+                         "holds no licence file"):
+                self.assertIn(want, text)
+            for absent in ("command-center 0.1.0", "testonly", "unused", "ours", "readme", "code"):
+                self.assertNotIn(absent, text)
 
     def test_package_build_outputs_are_removed_before_the_build(self):
         import tempfile
