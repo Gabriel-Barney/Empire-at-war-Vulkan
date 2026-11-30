@@ -28,6 +28,7 @@
 
 #include "alamo/commands/command.hpp"
 #include "alamo/commands/fleet_group.hpp"  // [port] fleet group tab buttons (#177)
+#include "alamo/ui/hud_action.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 #include "alamo/ui/hud_canvas.hpp"
 #include "alamo/ui/hud_components.hpp"
@@ -61,22 +62,11 @@ struct HudFleetGroup {
     std::u32string name;            // "" = unnamed
     bool locked = false;
     std::vector<uint32_t> members;  // every member, ascending (selected or not)
-    float health = -1.0f;           // #600 aggregate health 0..1 (the members' mean hull fraction); < 0 unknown
-    // #603 the members a running locked move is waiting for (host: TacticalBattle::fleet_lagging), ascending; empty while
-    // no move runs or nobody lags
-    std::vector<uint32_t> lagging;
 };
 // #179: one member's destination slot of a locked group move being aimed (host feed: TacticalBattle::fleet_move_preview).
 struct HudFleetGoal {
     uint32_t id = 0;  // the member
     float x = 0.0f, y = 0.0f;
-};
-// #616 a shown slot of the hero bar (HeroPanel::shown_slots): its hero and the slot's box in pixels (top-left origin), with
-// the layer the bar draws it on. Modern badges the heroes in a group or wing over these.
-struct HudHeroSlot {
-    uint32_t hero = 0;
-    uint32_t layer = 0;
-    Vec2f min_px{}, max_px{};
 };
 inline constexpr int32_t kFleetTabHitBase = 0x41000000;  // hit-box ids of the group header tabs (index into the runs)
 // #177: a tab's Merge button (on the oldest tab when the selection spans two or more groups; sends FleetGroupOp::Merge)
@@ -87,7 +77,7 @@ inline constexpr int32_t kFleetMergeHitBase = 0x42000000, kFleetSplitHitBase = 0
 // `slots`, the entries from the last slot on fold into one overflow entry ("+N", every unit not shown).
 std::vector<SelectedGroup> group_selection_fleets(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets,
                                                   size_t slots);
-// [port] #588 the fleet group tabs both HUD styles draw. Per feed group, its selected members (`units` selected).
+// [port] #588 the fleet group tabs. Per feed group, its selected members (`units` selected).
 std::vector<size_t> fleet_selected_counts(std::span<const HudUnit> units, std::span<const HudFleetGroup> fleets);
 // The tab of group `id`: the feed group (null: not in the feed), and its buttons - Merge on the oldest tab when the
 // selection spans two or more groups, Split on a tab whose group is only partly selected.
@@ -98,37 +88,17 @@ struct HudFleetTabState {
 HudFleetTabState fleet_tab_state(std::span<const HudFleetGroup> fleets, std::span<const size_t> selected, uint16_t id);
 // A tab's left click: Select of its members; with Shift added to `selection` (at most 127).
 std::vector<uint32_t> fleet_tab_select_ids(std::span<const uint32_t> members, std::span<const uint32_t> selection, bool shift);
-// [port: Gabriel] #178 the ground outline of a fleet group (shared by the Classic outline and the Modern outline tag,
-// #602): the circle round its live members (`units` ascending id) - their mean position, the farthest member's distance
+// [port: Gabriel] #178 the ground outline of a fleet group: the circle round its live members (`units` ascending id) - their mean position, the farthest member's distance
 // plus its select box, plus a 12-unit margin. None without a live member.
 struct FleetOutline {
     Vec3 centre{};
     float radius = 0.0f;
 };
 std::optional<FleetOutline> fleet_outline(const HudFleetGroup& g, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
-// [port: Gabriel] #599 (#596) fleet discipline: the player's fleet cohesion (per player) and the lock of the selection's
-// fleet groups (per group) shown as one cycle for the selection, Loose -> Tight -> Locked, through the existing orders.
-// Shown: Locked when fleet groups are on, the selection holds members of a group and every such group is locked; else
-// Tight when the cohesion is Tight; else Loose. Next: Loose -> Tight sets cohesion Tight; Tight -> Locked locks the
-// groups with selected members (SetLock true), or with no such group / fleet groups off Tight -> Loose sets cohesion
-// Loose; Locked -> Loose unlocks them (SetLock false) and sets cohesion Loose, in two orders. Ungrouped selected units
-// are not touched by the lock. `selection` = the selected own unit ids (any order).
-enum class FleetDiscipline : uint8_t { Loose, Tight, Locked };
-struct FleetDisciplineStep {
-    FleetDiscipline shown = FleetDiscipline::Loose, next = FleetDiscipline::Tight;
-    bool lock_available = false;    // fleet groups on and a group with selected members: Locked is a step
-    bool selection_locked = false;  // ... and every such group is locked (the Lock key's SetLock(!selection_locked))
-    std::optional<bool> lock;       // the next step's SetLock (true = lock), none = no lock order
-    std::optional<bool> cohesion;   // the next step's cohesion (true = Tight), none = no cohesion change
-};
-FleetDisciplineStep fleet_discipline(bool fleet_groups_on, std::span<const HudFleetGroup> groups, std::span<const uint32_t> selection,
-                                     bool tight);
-// The fleet group SetLock order of the selection's groups (the Lock key Y, commands/fleet_group.hpp).
-commands::EventData fleet_lock_event(bool locked);
-// The "+N" fold both selection bars use (#585): with more entries than `slots`, the entries from the last slot on become
+// The "+N" fold the selection bar uses (#585): with more entries than `slots`, the entries from the last slot on become
 // one overflow entry (every unit not shown, ascending; health -1).
 void fold_selection_overflow(std::vector<SelectedGroup>& groups, size_t slots);
-// A left click on a selection portrait / card (#585, shared by both HUD styles): the ids of the Select command - the
+// A left click on a selection portrait (#585): the ids of the Select command - the
 // group; with Shift the selection without the group; with Ctrl the group's first unit - at most 127.
 std::vector<uint32_t> portrait_select_ids(const SelectedGroup& group, std::span<const uint32_t> selection, bool shift, bool ctrl);
 
@@ -138,8 +108,6 @@ struct HudAbility {
     uint8_t ability_type = 0;   // 1..76 (legacy docs/re/COMMANDS.md §2 TacticalSpecialAbility)
     std::string icon;           // atlas texture (e.g. "i_sa_*.tga")
     float recharge = 1.0f;      // 0..1, 1 = ready (the dial shows recharge x 100 while < 1)
-    float seconds_left = -1.0f;  // [port] #586 the recharge's seconds left (< 0 unknown): the Modern ring's count
-    std::string type_name;       // [port] #586 the ABILITIES_HARDPOINTS 2.1 type name ("" unknown): the Modern key badge
     bool active = false;        // mode on (selected look)
     bool enabled = true;
     bool targeted = false;      // needs a target: a click starts the targeting mode (HudAction)
@@ -189,7 +157,7 @@ struct HudProviders {
     std::function<void(std::vector<HudQueueEntry>& out)> build_queue;
     std::function<void(std::vector<HudReinforcement>& out)> reinforcements;
 };
-// [port] One ability button of the selection (#586, shared by both HUD styles): the ability and every selected unit of
+// [port] One ability button of the selection (#586): the ability and every selected unit of
 // the groups having it (sorted).
 struct HudAbilityButton {
     HudAbility ability;
@@ -201,79 +169,7 @@ struct HudAbilityButton {
 std::vector<HudAbilityButton> selection_ability_buttons(std::span<const SelectedGroup> groups, const HudProviders& providers,
                                                         size_t max);
 
-// A request the HUD cannot turn into a command by itself (the host / targeting controller / P4 handle it).
-struct HudAction {
-    enum class Kind : uint8_t {
-        Button,                 // a game button (component name): menu, camera, beacon, special weapon, speed, ...
-        BeginAbilityTargeting,  // targeted ability chosen: ability_type, ids = users, value = TargetKind (-1 by type)
-        BeginReinforcement,     // reinforcement chosen: unit (drop point picked in the world -> reinforce_event)
-        RadarCameraJump,        // look at world (x, y)
-        RadarPing,              // radar event to show (name) at (x, y), e.g. Default_Click
-        // P4 galactic HUD (galactic_hud.hpp):
-        GalacticSelect,         // fleet / land-force pad clicked: ids = objects to select (host -> Select command)
-        PlanetInfo,             // planet_info / Planet name clicked: unit = planet object id
-        // P4 panels (hud_panels.hpp), appended 2026-10-27:
-        HeroSelect,             // hero roster slot: unit = hero object (host -> Select / camera)
-        SabotageTarget,         // sabotage target: unit = target object, ids = {planet}
-        CorruptionChoice,       // corruption option: unit = planet, value = corruption type
-        PanelClose,             // *_close button / right click: name = the panel's shell component
-        HackConfirm,            // hack_shell hack_hack button: unit = the hacked target, ids = {planet}
-        BlackMarketBuy,         // P4 host, appended: black-market item: unit = item id, ids = {planet}, value = row
-        ResumeGame,             // OI 2026-10-28, appended: "Resume Game" on the tactical Game Paused banner (pause_shell,
-                                // attack_button): the host unpauses (pause_event(false)); name = "attack_button"
-        BattleBegin,            // GALACTIC_DIALOGS §1.5, appended: "Begin" on the battle-pending prompt (choice_button_left /
-                                // attack_button_single): host -> conflict state 3 (start the tactical battle), release pause
-        BattleAutoResolve,      // "Auto-Resolve" (choice_button_right): host -> conflict state 6 with force, release pause
-        // FIXPASS_GALACTIC §2 hero bar (hud_panels.hpp HeroPanel), appended 2026-10-28:
-        HeroFocusPlanet,        // galactic left click: unit = hero, ids = {planet}: centre the galactic camera on the
-                                // planet and select / focus it (fleet not selected, no panel)
-        HeroZoomPlanet,         // galactic double click (after HeroFocusPlanet): unit = hero, ids = {planet}: zoom state
-                                // 0 / 2 -> zoom into the planet; 1 / 3 -> zoom out (or close the advanced map)
-        HeroSelectGroup,        // tactical double click (after HeroSelect): unit = hero, ids = {container} or {} = all
-                                // objects of the hero's type; then centre the tactical camera on the hero
-        // Tactical production (TacticalHud), appended 2026-10-28:
-        TacticalBuy,            // Build_NN left click on an enabled option: unit = builder (TacticalHudFrame::builder),
-                                // value = type_index, shift: host -> Production {type_index, location = builder}
-        TacticalCancel,         // tqueueNN left click: unit = location, value = type_index, ids = {queue, index}: host ->
-                                // Production {type_index, location, cancel = 1, queue, index}
-        // ui4 t02, appended 2026-11-13: a left click on a greyed galactic build pad (GalacticBuildOption::block != None):
-        // value = the Block, name = the pad component; the host plays the GUI negative feedback, no command is sent.
-        BuildRefused,
-        // [port: Gabriel] appended 2026-11-13: a double click on an own galactic organiser pad (fleet header or unit pad):
-        // unit = the fleet object (header) or the pad's unit (a stack: its first unit), ids = {fleet}, value = 1 for a
-        // fleet / 0 for a unit, name = the component name. Host: open the rename prompt (current name from the sim).
-        Rename,
-        // [port: Gabriel] appended 2026-11-13: a squadron wing button (HudWing) clicked: value = the wing index into
-        // TacticalHudFrame::wings, ids = the wing's members, shift = add to the selection, ctrl = centre the camera only
-        // [port]. Host: select them (shift: the selection plus them); a second click within the double-click time also
-        // centres the camera on the wing.
-        WingSelect,
-        // [port: Gabriel] appended 2026-11-22 (#176): a right click on a fleet group's header tab in the selected-unit bar:
-        // value = the group id, name = its name (UTF-8). Host: open the rename prompt for the group.
-        FleetGroupRename,
-        // [port: Gabriel] appended 2026-11-25 (#584, docs/DECISIONS.md "Modern HUD: exception to the current focus"): the
-        // HUD style switch drawn on the Modern HUD was clicked. Host: switch Classic <-> Modern (presentation only).
-        HudStyleToggle,
-        // [port: Gabriel] appended 2026-11-25 (#599): the Modern fleet discipline control's cohesion step: value = 1 Tight,
-        // 0 Loose. Host: GameSession::set_fleet_cohesion (the O key's toggle sets the same preference).
-        FleetCohesion,
-        // [port: Gabriel] appended 2026-11-26 (#645): a right click on a reinforcement pad while fleet groups are on: unit =
-        // the reserve (Reinforce "unit"), name = the pad component. Host: the next group choice for it (the galactic-fleet
-        // rule, each of the player's groups, no group), sent as the AssignReserve fleet group command.
-        ReinforcementGroup,
-    };
-    Kind kind = Kind::Button;
-    int32_t component = -1;
-    std::string name;           // component name / radar event name
-    uint8_t ability_type = 0;
-    int32_t value = -1;         // panel-specific (CorruptionChoice type)
-    uint32_t unit = 0;
-    bool queued = false;        // [port: Gabriel] issued with the queue modifier (BeginAbilityTargeting: queue the order)
-    std::vector<uint32_t> ids;
-    float x = 0, y = 0;
-    Button button = Button::Left;
-    bool shift = false, ctrl = false;
-};
+// HudAction (hud_action.hpp): a request the HUD cannot turn into a command by itself.
 
 // A 3D model the HUD wants drawn through an ortho camera (radar event models, legacy docs/re/UI.md §1.7: RadarMap.xml
 // Event_Model_Name, e.g. I_minimap_*.alo). Model space -> canvas: translate(center) x uniform `scale` (canvas units per
@@ -299,20 +195,9 @@ struct HudObjective {
 };
 
 // An objective's line text: its own `text`, else the key's MasterTextFile entry (GUI escapes resolved), else the key
-// itself without a text database. Shared by the Classic objectives box and the Modern objectives panel (#589).
+// itself without a text database.
 std::u32string hud_objective_text(const TextDatabase* text, const HudObjective& o);
 
-// [port: Gabriel] (#589, docs/DECISIONS.md "Modern HUD: exception to the current focus") one entry of the Modern HUD's
-// alert strip: an advisor line or an event the host already reacts to. Presentation only (never read by the sim).
-struct HudAlert {
-    enum class Kind : uint8_t { Advisor, Radar, Production, Objective };
-    Kind kind = Kind::Advisor;
-    std::u32string text;
-    bool has_position = false;  // Jump (HudAction::RadarCameraJump) goes to (x, y)
-    float x = 0.0f, y = 0.0f;
-    double time = 0.0;          // wall seconds when it was raised
-    float age = 0.0f;           // seconds since then (HudAlertLog::update)
-};
 
 // Tactical order buttons c_button00..05 (attack, attack-move, move, waypoint, full stop, guard; legacy docs/re/HUD_GAPS.md §5):
 // never hidden - visible whenever the tactical command bar is - only enabled / disabled every frame from the local
@@ -406,15 +291,10 @@ struct HudWing {
     uint32_t squadrons = 0;          // squadrons in the wing (drawn as the count)
     std::vector<uint32_t> ids;       // every member of the wing's squadrons, ascending
     bool selected = false;           // the whole wing is in the selection (the selected look)
-    // #600: the wing's craft alive / in full strength (its squadrons' Squadron_Units), its aggregate health 0..1 (the
-    // craft's mean hull fraction; < 0 unknown).
-    uint32_t craft_alive = 0, craft_total = 0;
-    float health = -1.0f;
 };
 inline constexpr int32_t kWingHitBase = 0x40000000;  // hit-box ids of the wing buttons (not CommandBarComponents)
 inline constexpr size_t kMaxWings = 4;
-struct HudAction;
-// A left click on wing button `wing` (#585, shared by both HUD styles): HudAction::WingSelect (component kWingHitBase + wing).
+// A left click on wing button `wing` (#585): HudAction::WingSelect (component kWingHitBase + wing).
 HudAction wing_select_action(int32_t wing, std::span<const uint32_t> ids, bool shift, bool ctrl);
 
 // #477: see TacticalHudFrame::sell.
@@ -446,14 +326,6 @@ struct HudFlyText {
 // 0x2dd250's caption, L" %s %s ($ %d) ": the localized TEXT_BUTTON_SELL, the type's name and the refund.
 std::u32string tactical_sell_text(std::u32string_view sell, std::u32string_view name, int32_t refund);
 
-// [port] #592 a land reinforcement zone for the Modern map (TACTICAL_GAPS §4.2.1 test 4, check-radius drops): an allied
-// object's Reinforcement_Enabling_Radius (with Use_Reinforcement_Points: drops are allowed inside it) or a non-allied
-// object's Reinforcement_Prevention_Radius (drops are refused inside it). World units.
-struct HudDropZone {
-    float x = 0.0f, y = 0.0f, radius = 0.0f;
-    bool enabling = true;  // false: a prevention radius
-};
-
 struct TacticalHudFrame {
     WorldHudContext world;          // canvas is filled by TacticalHud
     // Radar mapping: world rectangle shown by the radar (the map's playable box).
@@ -463,7 +335,6 @@ struct TacticalHudFrame {
     // Text_Tactical_Tech ("Tech: 3", TEXT_TECH), Text_Planetary_Pop ("13/20"; Text_Pop_Cap without it); empty / < 0 = blank.
     std::u32string planet_name;
     std::u32string cohesion_text;  // [port: Gabriel 2026-11-13] fleet cohesion line above the planet name ("" = none)
-    bool cohesion_tight = false;   // #599 the local player's fleet cohesion is Tight (with cohesion_text: a space battle)
     int32_t tech = -1, pop = -1, pop_cap = -1;
     // FIXPASS_GALACTIC §4.2 bottom-left advisor frame (i_main_skirmish = i_tactical_controls.alo bones: Movie_tactical
     // (50, 288), b_droid_help_tactical (19, 255), Text_tactical_help (65, 309), Text_Planet_tactical (179, 239); the
@@ -503,7 +374,6 @@ struct TacticalHudFrame {
     // HudHardPoint::parent set - only the hovered one's are drawn (filter_hardpoints). `images` resolves the stand-alone I_Hard_Point_Reticle_* DDS textures
     // to image pages (the GUI's resolver; null = [port] corner outlines).
     std::span<const HudHardPoint> hardpoints;
-    std::span<const HudDropZone> drop_zones;  // #592 land: the reinforcement zones the Modern map marks
     const ReticleTable* reticles = nullptr;
     const GuiImageResolver* images = nullptr;
     const MoveAcks* move_acks = nullptr;
@@ -521,16 +391,6 @@ struct TacticalHudFrame {
     // garrison_respawn), drawn as the component's Build_Texture_Name dial; < 0 hides it.
     float garrison_respawn = -1.0f;
     HudCommandButtons command_buttons;  // b_retreat, b_reinforcement, beacon, movie mode, reinforcement texts
-    // [port] #587 for the Modern deck: whether Classic's reinforcement list is open (TacticalHud::reinforce_list_open: the
-    // b_reinforcement button / Reinforce key toggle it), and the local player's station to select with nothing selected
-    // (kNoObject: none).
-    bool reinforce_list_open = false;
-    uint32_t station = commands::kNoObject;
-    // #608 for the Modern deck's Idle shortcut (nothing selected): the local player's idle units to select
-    // (TacticalBattle::idle_units, whole squadrons, at most OrderTranslator::kMaxSelect ids) and the count the shortcut shows (a
-    // squadron or company once). Empty / 0: no shortcut.
-    std::span<const uint32_t> idle_units;
-    uint32_t idle_count = 0;
     bool objectives_hidden = false;     // ui3 t01 [port]: the Mission Holocron key (Tab) toggles the objectives box
     // [port: Gabriel, original screenshot] Game Paused banner (pause_shell: yellow TEXT_GAME_PAUSED bar at the top
     // centre, red TEXT_BUTTON_RESUME_GAME button under it - a click emits HudAction::ResumeGame) while `paused`.
@@ -540,8 +400,6 @@ struct TacticalHudFrame {
     // objectives word-wrapped to the box. Empty = no box.
     std::span<const HudObjective> objectives;
     std::u32string objectives_header;   // "" = TEXT_TEST_OBJECTIVE_HEADER
-    // [port: Gabriel] #589: the Modern alert strip's entries (HudAlertLog, oldest first); the Classic HUD ignores them.
-    std::span<const HudAlert> alerts;
     // Drag-select box (legacy docs/re/UI.md §1.1 step 5h "drag rectangle"; Playtest 3): while the world owns a left drag past the drag
     // threshold (InputState ButtonState::dragging), the press -> cursor rectangle in pixels (ButtonState::drag). Drawn
     // by add_drag_box over the same bounds box_select uses on release (drag_select_bounds). The corner marker of the
@@ -554,7 +412,6 @@ struct TacticalHudFrame {
     bool fleet_groups_on = false;
     std::span<const HudFleetGroup> fleet_groups;
     std::span<const HudFleetGoal> fleet_preview;  // #179: faint circles at these slots (fleet groups on only)
-    std::span<const HudHeroSlot> hero_slots;      // #616 the hero bar's shown good slots (read by Modern only)
     // #477 tactical_sell (0x217, TACTICAL_COMMANDBAR_COMPONENTS.md "Tactical sell"): the button the host opened over an own
     // object with a sell offer (object 0 = none), at its projected pixel; text tactical_sell_text(TEXT_BUTTON_SELL, name,
     // refund). A left click sends TacticalSell {object}.
@@ -630,12 +487,6 @@ public:
     // Radar event models of the last build (pings inside the radar whose RadarMap.xml type names a model), in event order.
     const std::vector<HudModelDraw>& radar_models() const { return radar_models_; }
     const TooltipState& tooltip() const { return tooltip_; }
-    // [port: Gabriel] (#584) World-space split for the Modern HUD style: while on, build() puts the world-space layer
-    // (brackets, bars, fly text, waypoint lines, move acknowledgements, hard-point reticles, queued-order markers, the
-    // drag box) into world_draw_list() instead of draw_list(), which then holds the Classic panels only. Off (the
-    // default): world_draw_list() stays empty and draw_list() is the whole Classic HUD, exactly as before.
-    void set_world_split(bool on) { world_split_ = on; }
-    const HudDrawList& world_draw_list() const { return world_dl_; }
 
     // Topmost HUD component under a pixel (-1: none) - RouteHooks::hud_hit.
     int32_t hit_test(int32_t px, int32_t py) const;
@@ -645,6 +496,9 @@ public:
     // layout of the previous build() (what the player sees). `routed.world` gives the cursor for radar drags.
     void update_input(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<commands::EventData>& out,
                       std::vector<HudAction>* actions = nullptr);
+    // #847 the acknowledgements of this frame's radar moves (cleared by the call); the host shows them as the world
+    // moves' (App::move_ack).
+    std::vector<MoveAck> take_move_acks() { return std::exchange(move_acks_, {}); }
     // an ability hotkey = a left click on the first ability button (selection panel order) showing
     // `ability_type`: the same command / BeginAbilityTargeting action as the click (`queued` = the queue modifier).
     // False when no button shows it or it is disabled (nothing emitted). Uses the slots of the previous build().
@@ -653,8 +507,6 @@ public:
     // c_button00..05 enabled after the previous build() (HUD_GAPS §5.1 rules, Lua overrides); false when the
     // component is missing or hidden. The order hotkeys (Attack, Move, ...) act only while their button would.
     bool order_button_live(uint32_t button) const;
-    // Stage-1 entry point: left click on a selection portrait -> Select{that group's ids} (no state change).
-    void on_pointer(std::span<const HudPointerEvent> events, std::vector<commands::EventData>& out) const;
 
 private:
     void build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types);
@@ -699,8 +551,6 @@ private:
     bool tooltip_modal_ = false;  // #71 t06: the last build had a HUD modal up (no tooltip)
     TooltipConfig tooltip_cfg_;
     HudDrawList dl_;
-    HudDrawList world_dl_;      // #584: the world-space layer while world_split_ (else empty)
-    bool world_split_ = false;
     std::vector<SelectionBlob> blobs_;
     std::vector<SelectedGroup> groups_;
     std::vector<HudHitBox> hits_;
@@ -764,6 +614,8 @@ private:
     std::vector<HudModelDraw> radar_models_;
     bool radar_drag_ = false;
     float radar_ground_z_ = 0.0f;
+    bool space_ = false;
+    std::vector<MoveAck> move_acks_;
     uint8_t faction_alt_ = 1;
     TacticalHudStats stats_;
 };
@@ -786,7 +638,6 @@ std::u32string hud_thousands(int64_t v);
 // jumps to a new amount (no tick: Credits_Scroll_Rate is the end credits roll's). '$' is the fonts' credits sign.
 std::u32string hud_credits_text(int64_t credits);
 // The Text_Tactical_Tech text: TEXT_TECH, a space and the level ("Tech 3"); "" for tech < 0. `text` null: the key itself.
-// Shared by the Classic and Modern HUD styles (#584).
 std::u32string hud_tech_text(const TextDatabase* text, int32_t tech);
 // The Text_Planetary_Pop text: "used/cap", or "used" with no cap (cap < 0); "" for used < 0. Shared as hud_tech_text.
 std::u32string hud_pop_text(int32_t used, int32_t cap);
@@ -804,27 +655,32 @@ commands::EventData ability_autofire_event(std::span<const uint32_t> units, uint
 // SetUnitAbilityMode toggled.
 void ability_button_click(const HudAbilityButton& a, int32_t component, const std::string& name, Button button, bool queued,
                           std::vector<commands::EventData>& out, std::vector<HudAction>* actions);
-// [port] #587 the production and reinforcement clicks both HUD styles send (component `component`, named `name`):
+// [port] #587 the production and reinforcement clicks (component `component`, named `name`):
 // a queue entry's left click -> TacticalCancel; a buyable option's left click -> TacticalBuy at `builder`; an available
 // reinforcement entry's left click -> BeginReinforcement.
 HudAction tactical_cancel_action(int32_t component, const std::string& name, const HudQueueEntry& e);
 // #588 a fleet tab's right click: HudAction::FleetGroupRename of group `id` (`name` UTF-8); Merge / Split: the fleet
 // group command (Merge; Split = Create of the synced selection).
 HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string& name);
-// [port] #591 the radar rules both HUD styles use: whether `u` has a blip (TacticalHud::build_radar's filter 0x35b4d0:
+// [port] #591 the radar rules: whether `u` has a blip (TacticalHud::build_radar's filter 0x35b4d0:
 // Is_Visible_On_Radar / _Enemy_Radar, jammed / stealthed hostiles, Lua-hidden, contained and fogged units); a left press or
-// drag at world (x, y) -> RadarCameraJump there; a right click with a selection -> the move there plus the RadarPing.
+// drag at world (x, y) -> RadarCameraJump there; a right click with a selection -> the move there and its MoveAck
+// (radar_move_click).
 bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile);
 // Whether `owner` is hostile to the local player: the host's rule (WorldHudContext::hostile), else any other owner.
 inline bool hud_hostile(const WorldHudContext& w, int32_t owner) {
     return w.hostile ? w.hostile(owner) : (owner >= 0 && owner != w.local_player);
 }
 HudAction radar_jump_action(int32_t component, Vec2f world);
-void radar_move_click(Vec2f world, float ground_z, std::vector<commands::EventData>& out, std::vector<HudAction>* actions);
+// #847 the radar right-click move: retail's radar order builder 0x3b090 sends the move and calls the move
+// acknowledgement 0x418b0, the one the world right click uses (0x3b2d6 land, 0x3b2f2 space), which spawns the ack
+// particle and adds the GUI_Movement_Click_Radar_Event_Name radar event (0x41aa2). MoveToPosition at (world, ground_z)
+// with the world move's flags from the modifiers (OrderTranslator::move_flags: 0x04, Ctrl+Alt |0x02 guard, else Ctrl
+// |0x01 attack) [port: the order toggles and the double click are the world move's only]; the MoveAck at the same point.
+// [port] land: retail's per-object "nothing can move" test 0x39ad40 [M] (SFXEvent_GUI_Negative_Feedback, no ack) has
+// no sim equivalent the HUD can read; the move is sent and acknowledged.
+MoveAck radar_move_click(Vec2f world, float ground_z, bool space, bool ctrl, bool alt, std::vector<commands::EventData>& out);
 commands::EventData fleet_button_event(bool merge);
-// #592 a buy option's line both Modern placements show: its cost, or its blocked reason (Build_NN Tooltip_Text[0..2] for
-// QueueFull / PopCap / Funds, port strings for the others).
-std::u32string build_option_text(const HudBuildOption& o, const TextDatabase* text);
 HudAction tactical_buy_action(int32_t component, const std::string& name, uint32_t builder, const HudBuildOption& o, bool shift,
                               bool ctrl);
 HudAction begin_reinforcement_action(int32_t component, const std::string& name, const HudReinforcement& r);
@@ -836,7 +692,7 @@ inline bool script_hidden(int8_t script_visible, bool feed_hidden) { return scri
 inline bool script_disabled(int8_t script_enabled, bool feed_disabled) {
     return script_enabled >= 0 ? script_enabled == 0 : feed_disabled;
 }
-// The tactical production / reinforcement slots of the command bar (TacticalHud::init, shared with the Modern deck).
+// The tactical production / reinforcement slots of the command bar (TacticalHud::init).
 inline constexpr int kTacticalBuyButtons = 6, kTacticalQueueSlots = 20, kReinforceRows = 5, kReinforceColumns = 4;
 
 }  // namespace alamo::ui

@@ -80,7 +80,7 @@ if("vfs" IN_LIST ALAMO_ENGINE_MODULES AND "terrain" IN_LIST ALAMO_ENGINE_MODULES
   target_link_libraries(alamo_ai_tactical_tests PRIVATE alamo_vfs)
   target_compile_definitions(alamo_ai_tactical_tests PRIVATE ALAMO_AI_TACTICAL_HAVE_DATA=1)
 endif()
-# Scenario CRC across commits and compilers: the scenario ai_tactical_scenario (tools/goldens/scenarios.json).
+# Not compared across commits: no stored reference (docs/SIMULATION.md "Behaviour check" lists the scenarios that are).
 add_test(NAME alamo_ai_tactical_tests COMMAND alamo_ai_tactical_tests)
 set_tests_properties(alamo_ai_tactical_tests PROPERTIES TIMEOUT 600)
 
@@ -93,5 +93,5 @@ if(TARGET alamo_vfs)
   target_compile_definitions(alamo_ai_tactical_perception_tests PRIVATE ALAMO_AI_TACTICAL_HAVE_VFS=1)
 endif()
 add_test(NAME alamo_ai_tactical_perception_tests
-         COMMAND alamo_ai_tactical_perception_tests)  # scenario CRC: ai_tactical_perception (scenarios.json)
+         COMMAND alamo_ai_tactical_perception_tests)  # no stored reference across commits
 set_tests_properties(alamo_ai_tactical_perception_tests PROPERTIES TIMEOUT 600)

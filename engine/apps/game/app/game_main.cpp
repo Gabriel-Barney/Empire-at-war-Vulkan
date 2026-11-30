@@ -232,9 +232,6 @@ bool App::init() {
         return pv;
     };
     mp.camera_settings = [this] { return camera_; };
-    mp.hud_settings = [this] {  // [port: Gabriel] #590 the Interface page
-        return ui::HudPageSettings{video_profile_.hud_style, ui_scale_ > 0 ? ui_scale_ : video_profile_.ui_scale, video_profile_.modern_hud};
-    };
     mp.gameplay = [this] { return gameplay_; };
     mp.audio = [this] { return audio_opts_; };  // ui1 t02
     {  // the advanced game options' defaults (GameConstants MP_Default_*) and the credits range
@@ -395,7 +392,7 @@ bool App::init() {
         beacon_delay_s_ = gc.get_float("BeaconPlaceDelay", 5000.0f) / 1000.0f;  // ms between two beacons
         // mcx4 (MCX4_T11_T12_RE_ANSWERS §C3): the unit-response speaker ranking.
         if (const auto v = gc.get("Unit_Command_Rankings_By_Category"))  // ledger: consumes GameConstants.Unit_Command_Rankings_By_Category
-            command_rankings_ = GameAudioHost::command_rankings(*v);
+            audio_.set_command_rankings(*v);
         if (const auto v = gc.get("Object_Visual_Status_Particle_Attach_Bone_Names")) bview_.set_status_particle_bones(std::string(*v));  // vis1 t06
     }
     // The unsynced presentation generator (0x140a2ab18, seeded from the performance counter at boot); smoke runs fixed.
@@ -533,7 +530,7 @@ int App::run() {
         std::printf("announcer: %" PRIu64 " galactic announcements\n", announcements_);       // ui4 t08
         std::printf("hud feeds: %" PRIu64 " reticle frames, %" PRIu64 " reticle orders, %" PRIu64 " Lua GUI calls, %zu galactic heroes, "
                     "reticle table %zu, buy bar hidden %" PRIu64 " frames (builder behind the camera)\n",
-                    reticle_frames_, reticle_orders_, gui_calls_applied_, galactic_heroes_.size(), reticles_.size(), buy_bar_behind_camera_);
+                    reticle_frames_, reticle_orders_, gui_calls_applied_, galactic_heroes_.size(), reticles_.size(), hud_feed_.buy_bar_behind_camera());
         std::printf("move acks: %" PRIu64 " (%" PRIu64 " particles spawned, %" PRIu64 " normal acks killed by a double click)\n",
                     move_acks_, move_acks_drawn_, move_ack_kills_);
         // OI host: the camera / controls decisions hold on the tables the run used (scripts never rebind).

@@ -34,7 +34,7 @@ GalacticAiWorld::Impl::Impl(gal::GalacticSim& s, objects::ObjectStore& st, const
                             const FileProvider* fp, GameRandom& r, const AiDefinitions& d, const EquationSet& e,
                             std::vector<GalacticAiTypeInfo> ti, AiOrderSink snk, GalacticAiConfig c)
     : sim(s), store(st), types(ty), files(fp), rng(r), defs(d), eqs(e), tinfo(std::move(ti)), sink(std::move(snk)),
-      cfg(std::move(c)), res(s, tinfo, nullptr, {}) {
+      cfg(std::move(c)), res(s, tinfo, {}) {
     if (types) cat_enum = &types->enums().get(objects::EnumId::GameObjectCategory);  // the loaded enum
     res.set_category_enum(cat_enum);
     for (GalacticAiTypeInfo& t : tinfo)
@@ -2888,13 +2888,6 @@ void GalacticAiWorld::update_player(int32_t player, int64_t now, bool galactic_o
         {
             ALAMO_PROFILE_SCOPE("ai.gal.perception");  // OPT2 t11
             w.perc.update(w.snap, static_cast<uint32_t>(w.sim.frame()), w.cfg.pf);  // #635: per-planet fan-out
-        }
-        {
-            ALAMO_PROFILE_SCOPE("ai.gal.memcopy");  // OPT2 t11
-            w.mem.clear();
-            for (uint32_t p = 0; p < w.snap.player_count(); ++p) w.mem.push_back(w.perc.memory(static_cast<int32_t>(p)));
-            w.s2 = std::make_unique<GalacticTokenResolver>(w.snap, w.mem);
-            w.res.set_s2(w.s2.get());
         }
         {
             ALAMO_PROFILE_SCOPE("ai.gal.refresh");  // OPT2 t11

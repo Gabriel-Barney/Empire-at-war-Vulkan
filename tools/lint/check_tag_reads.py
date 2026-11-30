@@ -4,11 +4,11 @@ Object-type tags are read through the typed handles of engine/objects (alamo/obj
 tag, GameObjectTypes::get(t, tags::X), name(t), sub_objects(t, tags::X)). A string read - types.get_float(t, "Tag"),
 find_type_field("Tag"), raw().types().name[t] - outside engine/objects gives 0 on a typo and lets each reader carry its
 own default, so this lint counts them per file in sim code and refuses any file whose count grows past
-tools/lint/tag_reads_baseline.txt. Since 2026-11-20 the baseline is empty: every sim file reads 0, so any string read
-fails (a hard rule). Read a new tag through a new ALAMO_TYPE_TAGS row; the objects test checks its default.
+tools/lint/tag_reads_baseline.txt. Since 2026-11-20 every sim file reads 0 but the one #801's wider scope found
+(engine/apps/game/rules/skirmish_rules.cpp), so any other string read fails (a hard rule). Read a new tag through a new ALAMO_TYPE_TAGS row; the objects test checks its default.
 
-Sim code here: engine/{core,vfs,data,jobs,galactic,anim,commands,tactical,lua,ai} and engine/apps/{sim,headless};
-tests, tools and benchmarks are not counted; engine/objects owns the strings.
+Sim code here: the tag_reads scope of tools/lint/sim_scope.py (tests/simulation_paths.txt and its `#lint tag_reads`
+lines; engine/objects, which owns the strings, is left out); tests, tools and benchmarks are not counted.
 
 Usage: check_tag_reads.py [--update | --selftest | --list FILE]
   (none)     exit 1 when a file reads more than its baseline (or a new file reads any); prints files now below it
@@ -19,13 +19,13 @@ Runs as the ctest entry alamo_objects_tag_reads_lint.
 import os
 import re
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 BASELINE = os.path.join(HERE, 'tag_reads_baseline.txt')
-SIM_DIRS = ['engine/' + d for d in ('core', 'vfs', 'data', 'jobs', 'galactic', 'anim', 'commands', 'tactical', 'lua', 'ai')] + \
-    ['engine/apps/sim', 'engine/apps/headless']
-SKIP_PARTS = ('/tests/', '/tools/', '/bench/', '/benchmark/', '/third_party/', '/testdata/')
+sys.path.insert(0, HERE)
+import sim_scope  # noqa: E402  (the one scope list: tests/simulation_paths.txt)
 READ = re.compile(r'(?:\.|->)get_(?:bool|int|float|string|vec|list|sub_objects|type_ref|type_refs|enum|mask)\s*\(\s*(?:[^;"()]|\([^;"()]*\))*?,\s*'  # one level of nested ( ) in the first argument
                   r'(?:(?:[^;",()]|\([^;"()]*\))*\?\s*)?"[A-Za-z_][A-Za-z0-9_]*"'  # also the first name of `cond ? "A" : "B"`
                   r'|\bfind_type_field\s*\(\s*"'
@@ -43,20 +43,12 @@ def count(text):
 
 def scan(root=ROOT):
     out = {}
-    for d in SIM_DIRS:
-        base = os.path.join(root, d)
-        for dp, _, fs in os.walk(base):
-            for f in fs:
-                if not f.endswith(('.cpp', '.hpp', '.inc', '.h')):
-                    continue
-                p = os.path.join(dp, f)
-                rel = os.path.relpath(p, root).replace('\\', '/')
-                if any(s in '/' + rel for s in SKIP_PARTS):
-                    continue
-                with open(p, encoding='utf8', errors='replace') as fh:
-                    n = count(fh.read())
-                if n:
-                    out[rel] = n
+    for p in sim_scope.files('tag_reads', Path(root)):
+        rel = p.relative_to(root).as_posix()
+        with open(p, encoding='utf8', errors='replace') as fh:
+            n = count(fh.read())
+        if n:
+            out[rel] = n
     return out
 
 

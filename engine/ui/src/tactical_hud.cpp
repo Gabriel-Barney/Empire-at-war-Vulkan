@@ -15,6 +15,32 @@
 
 namespace alamo::ui {
 
+CommandButton command_button_of(std::string_view n) {
+    struct Entry {
+        std::string_view name;
+        CommandButton id;
+        bool any_case;  // the tactical c_ / b_ buttons and the switches; the galactic and menu names are exact
+    };
+    // [name-ok-begin: CommandBarComponents names of the retail command bar (HUD_GAPS §5 / §9, TACTICAL_HOTKEYS)]
+    static constexpr Entry kButtons[] = {
+        {"b_option_t", CommandButton::OptionsMenu, false},       {"b_option_g", CommandButton::OptionsMenu, false},
+        {"c_button00", CommandButton::AttackToggle, true},        {"c_button01", CommandButton::AttackMoveToggle, true},
+        {"c_button02", CommandButton::MoveToggle, true},          {"c_button03", CommandButton::WaypointToggle, true},
+        {"c_button04", CommandButton::Stop, true},                {"c_button05", CommandButton::GuardToggle, true},
+        {"b_reinforcement", CommandButton::Reinforcement, true},  {"b_camera_t", CommandButton::MovieMode, true},
+        {"b_special_weapon2", CommandButton::Beacon, true},       {"b_beacon_t", CommandButton::Beacon, true},
+        {"b_droid_help_tactical", CommandButton::DroidHelp, true}, {"b_special_weapon", CommandButton::SpecialWeapon, true},
+        {"pb_switch", CommandButton::Bombard, true},              {"deathstar_switch", CommandButton::DeathStar, true},
+        {"advanced_planetary", CommandButton::AdvancedPlanetary, false}, {"back_button", CommandButton::BackButton, false},
+        {"b_zoom_adv_map", CommandButton::ZoomAdvMap, false},     {"b_story_arc_g", CommandButton::StoryArc, false},
+        {"b_fast_forward", CommandButton::FastForward, false},    {"b_fast_forward_t", CommandButton::FastForward, false},
+    };
+    // [name-ok-end]
+    for (const Entry& e : kButtons)
+        if (e.any_case ? ascii_iequals(n, e.name) : n == e.name) return e.id;
+    return CommandButton::Other;
+}
+
 namespace {
 constexpr Rgba8 kPanelBack{12, 18, 28, 190}, kPanelEdge{150, 170, 190, 230};
 constexpr Vec2f kSlotFallback{40, 40};
@@ -124,14 +150,7 @@ std::vector<uint32_t> portrait_select_ids(const SelectedGroup& group, std::span<
 }
 
 HudAction wing_select_action(int32_t wing, std::span<const uint32_t> ids, bool shift, bool ctrl) {
-    HudAction h;
-    h.kind = HudAction::Kind::WingSelect;
-    h.component = kWingHitBase + wing;
-    h.value = wing;
-    h.ids.assign(ids.begin(), ids.end());
-    h.shift = shift;
-    h.ctrl = ctrl;
-    return h;
+    return HudAction(hud_act::WingSelect{wing, std::vector<uint32_t>(ids.begin(), ids.end()), shift, ctrl}, kWingHitBase + wing);
 }
 
 uint32_t add_drag_box(HudDrawList& dl, const HudCanvas& canvas, const DragRect& rect, uint32_t layer) {
@@ -328,23 +347,6 @@ Vec2f TacticalHud::component_size(uint32_t component, const ComponentPlacement& 
     return component_art_size((*table_)[component], p, *atlas_, {});
 }
 
-void TacticalHud::on_pointer(std::span<const HudPointerEvent> events, std::vector<commands::EventData>& out) const {
-    for (const HudPointerEvent& e : events) {
-        if (e.kind != HudPointerEvent::Kind::Click || e.button != Button::Left || e.component < 0) continue;
-        if (e.component >= kFleetTabHitBase && e.component - kFleetTabHitBase < static_cast<int32_t>(fleet_tab_ids_.size())) {
-            const std::vector<uint32_t>& m = fleet_tab_ids_[static_cast<size_t>(e.component - kFleetTabHitBase)];
-            out.push_back(commands::ev::select(capped(std::vector<commands::ObjectId>(m.begin(), m.end()))));
-            continue;
-        }
-        for (size_t s = 0; s < groups_.size() && s < slot_component_.size(); ++s) {
-            if (slot_component_[s] == e.component) {
-                std::vector<commands::ObjectId> ids(groups_[s].ids.begin(), groups_[s].ids.end());
-                out.push_back(commands::ev::select(capped(std::move(ids))));
-            }
-        }
-    }
-}
-
 std::vector<HudAbilityButton> selection_ability_buttons(std::span<const SelectedGroup> groups, const HudProviders& providers,
                                                         size_t max) {
     std::vector<HudAbilityButton> buttons;
@@ -361,9 +363,6 @@ std::vector<HudAbilityButton> selection_ability_buttons(std::span<const Selected
                 buttons.push_back({a, {}});
                 it = buttons.end() - 1;
             } else {  // merged: ready when any group is; active when any is
-                const bool sooner = a.seconds_left >= 0.0f && (it->ability.seconds_left < 0.0f || a.seconds_left < it->ability.seconds_left);
-                if (a.recharge > it->ability.recharge || (a.recharge == it->ability.recharge && sooner))
-                    it->ability.seconds_left = a.seconds_left;
                 it->ability.recharge = std::max(it->ability.recharge, a.recharge);
                 it->ability.active = it->ability.active || a.active;
                 it->ability.enabled = it->ability.enabled || a.enabled;
@@ -381,15 +380,12 @@ void ability_button_click(const HudAbilityButton& a, int32_t component, const st
     if (button == Button::Right) {
         out.push_back(ability_autofire_event(a.users, a.ability.ability_type, !a.ability.autofire));
     } else if (a.ability.targeted) {
-        HudAction h;
-        h.kind = HudAction::Kind::BeginAbilityTargeting;
-        h.component = component;
-        h.name = name;
-        h.ability_type = a.ability.ability_type;
-        h.value = a.ability.target_kind != 0 ? a.ability.target_kind : -1;  // TargetingController: -1 = by type
-        h.ids = a.users;
-        h.queued = queued;  // [port: Gabriel] queue modifier at the click (the host may apply its own binding)
-        if (actions) actions->push_back(std::move(h));
+        hud_act::BeginAbilityTargeting t;
+        t.ability_type = a.ability.ability_type;
+        t.target_kind = a.ability.target_kind != 0 ? a.ability.target_kind : -1;  // TargetingController: -1 = by type
+        t.users = a.users;
+        t.queued = queued;  // [port: Gabriel] queue modifier at the click (the host may apply its own binding)
+        if (actions) actions->push_back(HudAction(std::move(t), component, name));
     } else {
         out.push_back(ability_mode_event(a.users, a.ability.ability_type, !a.ability.active));
     }
@@ -442,136 +438,43 @@ bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
     return !(u.fog_hidden && !(t && t->visible_on_radar_when_fogged));
 }
 
-HudAction radar_jump_action(int32_t component, Vec2f world) {
-    HudAction a;
-    a.kind = HudAction::Kind::RadarCameraJump;
-    a.component = component;
-    a.x = world.x;
-    a.y = world.y;
-    return a;
-}
+HudAction radar_jump_action(int32_t component, Vec2f world) { return HudAction(hud_act::RadarCameraJump{world.x, world.y}, component); }
 
-void radar_move_click(Vec2f world, float ground_z, std::vector<commands::EventData>& out, std::vector<HudAction>* actions) {
-    out.push_back(commands::ev::move_to_position(world.x, world.y, ground_z));  // [port] move order on the radar point
-    HudAction h;
-    h.kind = HudAction::Kind::RadarPing;
-    h.name = "Default_Click";
-    h.x = world.x;
-    h.y = world.y;
-    if (actions) actions->push_back(std::move(h));
+MoveAck radar_move_click(Vec2f world, float ground_z, bool space, bool ctrl, bool alt, std::vector<commands::EventData>& out) {
+    MoveAck ack;
+    ack.point = {world.x, world.y, ground_z};
+    ack.space = space;
+    ack.guard = ctrl && alt;
+    ack.attack = ctrl && !alt;
+    uint8_t flags = move_flag::kPlayerOrder;
+    if (ack.guard) flags |= move_flag::kGuardMove;
+    if (ack.attack) flags |= move_flag::kAttackMove;
+    out.push_back(commands::ev::move_to_position(world.x, world.y, ground_z, flags));
+    return ack;
 }
 
 HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string& name) {
-    HudAction h;
-    h.kind = HudAction::Kind::FleetGroupRename;
-    h.component = component;
-    h.value = id;
-    h.name = name;
-    return h;
+    return HudAction(hud_act::FleetGroupRename{id, name}, component);
 }
 
-FleetDisciplineStep fleet_discipline(bool fleet_groups_on, std::span<const HudFleetGroup> groups, std::span<const uint32_t> selection,
-                                     bool tight) {
-    bool any = false, all_locked = true;
-    if (fleet_groups_on)
-        for (const HudFleetGroup& g : groups)
-            if (std::any_of(g.members.begin(), g.members.end(),
-                            [&](uint32_t m) { return std::find(selection.begin(), selection.end(), m) != selection.end(); })) {
-                any = true;
-                all_locked = all_locked && g.locked;
-            }
-    FleetDisciplineStep s;
-    s.lock_available = fleet_groups_on && any;
-    s.selection_locked = s.lock_available && all_locked;
-    s.shown = s.selection_locked ? FleetDiscipline::Locked : tight ? FleetDiscipline::Tight : FleetDiscipline::Loose;
-    switch (s.shown) {
-        case FleetDiscipline::Loose:
-            s.next = FleetDiscipline::Tight;
-            s.cohesion = true;
-            break;
-        case FleetDiscipline::Tight:
-            if (s.lock_available) {
-                s.next = FleetDiscipline::Locked;
-                s.lock = true;
-            } else {
-                s.next = FleetDiscipline::Loose;
-                s.cohesion = false;
-            }
-            break;
-        case FleetDiscipline::Locked:
-            s.next = FleetDiscipline::Loose;
-            s.lock = false;
-            s.cohesion = false;
-            break;
-    }
-    return s;
-}
-
-commands::EventData fleet_lock_event(bool locked) {
-    commands::FleetGroupCommand c;
-    c.op = commands::FleetGroupOp::SetLock;
-    c.locked = locked;
-    return commands::fleet_group_event(c);
-}
-
-commands::EventData fleet_button_event(bool merge) {
-    commands::FleetGroupCommand c;
-    c.op = merge ? commands::FleetGroupOp::Merge : commands::FleetGroupOp::Create;
-    return commands::fleet_group_event(c);
-}
+commands::EventData fleet_button_event(bool merge) { return merge ? commands::fleet_order::merge() : commands::fleet_order::create(); }
 
 HudAction tactical_cancel_action(int32_t component, const std::string& name, const HudQueueEntry& e) {
-    HudAction h;
-    h.kind = HudAction::Kind::TacticalCancel;
-    h.component = component;
-    h.name = name;
-    h.unit = e.location;
-    h.value = e.type_index;
-    h.ids = {e.queue, e.index};
-    return h;
-}
-
-std::u32string build_option_text(const HudBuildOption& o, const TextDatabase* text) {
-    switch (o.block) {
-        case HudBuildOption::Block::QueueFull: return text_or_port(text, "TEXT_PRODUCTION_QUEUE_FULL", U"Queue full");
-        case HudBuildOption::Block::PopCap: return text_or_port(text, "TEXT_PRODUCTION_POP_CAP_REACHED", U"Population cap");
-        case HudBuildOption::Block::Funds: return text_or_port(text, "TEXT_PRODUCTION_INSUFFICIENT_FUNDS", U"Not enough credits");
-        case HudBuildOption::Block::Prerequisite: return text_or_port(text, nullptr, U"Needs technology");
-        case HudBuildOption::Block::Limit: return text_or_port(text, nullptr, U"Limit reached");
-        case HudBuildOption::Block::None: break;
-    }
-    return o.cost >= 0 ? ascii32(std::to_string(o.cost)) : std::u32string();  // the number, as Classic's text2
+    return HudAction(hud_act::TacticalCancel{e.location, e.type_index, e.queue, e.index}, component, name);
 }
 
 HudAction tactical_buy_action(int32_t component, const std::string& name, uint32_t builder, const HudBuildOption& o, bool shift,
                               bool ctrl) {
-    HudAction h;
-    h.kind = HudAction::Kind::TacticalBuy;
-    h.component = component;
-    h.name = name;
-    h.unit = builder;
-    h.value = o.type_index;
-    h.shift = shift;
-    h.ctrl = ctrl;
-    return h;
+    (void)ctrl;
+    return HudAction(hud_act::TacticalBuy{builder, o.type_index, shift}, component, name);
 }
 
 HudAction reinforcement_group_action(int32_t component, const std::string& name, const HudReinforcement& r) {
-    HudAction a;
-    a.kind = HudAction::Kind::ReinforcementGroup;
-    a.component = component;
-    a.name = name;
-    a.unit = r.unit;
-    return a;
+    return HudAction(hud_act::ReinforcementGroup{r.unit}, component, name);
 }
 
 HudAction begin_reinforcement_action(int32_t component, const std::string& name, const HudReinforcement& r) {
-    HudAction h;
-    h.kind = HudAction::Kind::BeginReinforcement;
-    h.component = component;
-    h.name = name;
-    h.unit = r.unit;
-    return h;
+    return HudAction(hud_act::BeginReinforcement{r.unit}, component, name);
 }
 
 bool TacticalHud::activate_ability(uint8_t ability_type, bool queued, std::vector<commands::EventData>& out,
@@ -702,7 +605,8 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         if (k.component == radar_ && radar_view_.valid()) {
             const Vec2f w = radar_view_.to_world(canvas_.pixel_to_canvas(static_cast<float>(k.x) + 0.5f,
                                                                          static_cast<float>(k.y) + 0.5f));
-            if (k.button == Button::Right && !groups_.empty()) radar_move_click(w, radar_ground_z_, out, actions);
+            if (k.button == Button::Right && !groups_.empty())
+                move_acks_.push_back(radar_move_click(w, radar_ground_z_, space_, k.ctrl, routed.world.keys_down.test(vk::kAlt), out));
             continue;
         }
         if (k.component == retreat_ && k.button == Button::Left) {
@@ -716,13 +620,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         }
         // [port: Gabriel] Game Paused banner: Resume Game -> HudAction::ResumeGame (the host unpauses).
         if (k.component == resume_ && k.button == Button::Left) {
-            if (paused_) {
-                HudAction h;
-                h.kind = HudAction::Kind::ResumeGame;
-                h.component = k.component;
-                h.name = c.name;
-                act(std::move(h));
-            }
+            if (paused_) act(HudAction(hud_act::ResumeGame{}, k.component, c.name));
             continue;
         }
         // [port: Gabriel] pause button (b_play_pause_t / b_play_pause): pause / resume through the command stream.
@@ -730,14 +628,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             out.push_back(pause_event(!paused_));
             continue;
         }
-        HudAction h;
-        h.kind = HudAction::Kind::Button;
-        h.component = k.component;
-        h.name = c.name;
-        h.button = k.button;
-        h.shift = k.shift;
-        h.ctrl = k.ctrl;
-        act(std::move(h));
+        act(HudAction(hud_act::ButtonPress{command_button_of(c.name), k.button, k.shift, k.ctrl}, k.component, c.name));
     }
     if (tooltip_modal_) tooltip_.clear();  // #71 t06: the last build's HUD modal (pause banner) holds it off
     else tooltip_.update(buttons_, *table_, tooltip_cfg_, now);
@@ -746,7 +637,6 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
 void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
                         const FlyTextList* flytext) {
     dl_.clear();
-    world_dl_.clear();
     blobs_.clear();
     hits_.clear();
     wing_ids_.clear();
@@ -757,14 +647,14 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     if (!table_ || !atlas_ || !fonts_) return;
     faction_alt_ = frame.faction_alt;
     radar_ground_z_ = frame.ground_z;
+    space_ = !frame.world.land;  // #847 the radar move's ack scale
     paused_ = frame.paused;
     for (int32_t pc : {pause_, pause_g_})
         if (pc >= 0) buttons_.state(static_cast<uint32_t>(pc)).selected = frame.paused;
     layout_.update(canvas_, *table_);
     WorldHudContext wc = frame.world;
     wc.canvas = &canvas_;
-    HudDrawList& wdl = world_split_ ? world_dl_ : dl_;  // #584: the world-space layer
-    world_.build(wc, units, types, *atlas_, *fonts_, wdl, &blobs_, flytext);
+    world_.build(wc, units, types, *atlas_, *fonts_, dl_, &blobs_, flytext);
     stats_.world = world_.stats();
     groups_ = frame.fleet_groups_on ? group_selection_fleets(units, frame.fleet_groups, panel_slot_count())
                                     : group_selection(units);
@@ -793,7 +683,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     for (uint32_t i = 0; i < table_->size(); ++i)
         if ((*table_)[i].tooltip_text.size() > 1) buttons_.state(i).tooltip_index = frame.world.land ? 1 : 0;
     if (!frame.world.interface_hidden) {
-        build_markers(frame, units, wdl);
+        build_markers(frame, units, dl_);
         build_skeleton(frame);
         build_radar(frame, units, types);
         build_panel(frame, types);
@@ -869,7 +759,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         build_wings(frame);
         build_pause_banner(frame);
         // legacy docs/re/UI.md §1.1 5h: the drag rectangle is queued with the main HUD pass (not while the interface is hidden).
-        if (frame.drag_select) stats_.drag_box = add_drag_box(wdl, canvas_, frame.drag_rect) > 0;
+        if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect) > 0;
         // #71 t06 (legacy docs/re/HUD_GAPS.md §2.1 [H]): no component tooltip while a HUD modal is up (HUD +0x26a0 > 0: the
         // pause shell - here the pause banner).
         tooltip_modal_ = frame.paused && frame.pause_banner;
@@ -888,7 +778,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         if (topmost_hit(hits_, canvas_, static_cast<int32_t>(px.x), static_cast<int32_t>(px.y)) == h.component) ++stats_.fleet_tabs;
     }
     stats_.hit_boxes = static_cast<uint32_t>(hits_.size());
-    stats_.quads = static_cast<uint32_t>(dl_.total() + world_dl_.total());
+    stats_.quads = static_cast<uint32_t>(dl_.total());
 }
 
 void TacticalHud::build_markers(const TacticalHudFrame& f, std::span<const HudUnit> units, HudDrawList& dl) {

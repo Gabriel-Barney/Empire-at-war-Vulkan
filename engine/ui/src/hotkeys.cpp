@@ -121,11 +121,6 @@ constexpr HotkeySlotInfo kSlots[kHotkeySlots] = {
     // Y lock / unlock (G, L and O are Guard, Waypoint and FleetCohesion; Ctrl+Y is Select All).
     {"FleetGroupCreate", HK::Order, {K('N'), N}}, {"FleetGroupUngroup", HK::Order, {K('U'), N}},
     {"FleetGroupLock", HK::Order, {K('Y'), N}},
-    // 166 [port] #584 HUD style switch Classic <-> Modern (docs/DECISIONS.md "Modern HUD: exception to the current focus"):
-    // F9, a free key (Ctrl+H, drawn on the design canvas, is Ability_DeployTroopers).
-    {"HudStyleToggle", HK::Interface, {kVkF9, N}},
-    // 167 [port] #589 Jump to the newest alert of the Modern alert strip: F4 (Space, drawn on the design canvas, is MovieMode).
-    {"AlertJump", HK::Interface, {kVkF4, N}},
 };
 
 }  // namespace
@@ -187,13 +182,6 @@ std::string_view hotkey_ability_name2(uint16_t slot) {
     if (name == "Ability_SwapWeapons") return "ROCKET_ATTACK";  // 0x648fe
     if (name == "Ability_ForceCloak") return "STEALTH";         // 0x64cb2
     return {};
-}
-
-int32_t ability_hotkey_slot(const HotkeyTable& keys, std::string_view type_name) {
-    if (type_name.empty()) return -1;
-    for (uint16_t s = 0; s < kHotkeySlots; ++s)
-        if ((hotkey_ability_name(s) == type_name || hotkey_ability_name2(s) == type_name) && keys.binding(s).key >= 0) return s;
-    return -1;
 }
 
 uint32_t tether_toggle(uint32_t current, std::span<const uint32_t> selection) {
@@ -474,12 +462,9 @@ void HotkeyDispatcher::update(const InputState& in, const HotkeyTable& table, st
         }
         if (s == hk::kFleetCreate || s == hk::kFleetUngroup || s == hk::kFleetLock) {  // [port] fleet groups
             if (!fleet_on_ || selection.empty()) continue;
-            commands::FleetGroupCommand c;
-            c.op = s == hk::kFleetCreate ? commands::FleetGroupOp::Create
-                 : s == hk::kFleetUngroup ? commands::FleetGroupOp::Dissolve
-                                          : commands::FleetGroupOp::SetLock;
-            c.locked = !fleet_locked_;
-            cmds.push_back(commands::fleet_group_event(c));
+            cmds.push_back(s == hk::kFleetCreate    ? commands::fleet_order::create()
+                           : s == hk::kFleetUngroup ? commands::fleet_order::dissolve()
+                                                    : commands::fleet_order::set_lock(!fleet_locked_));
             continue;
         }
         events.push_back(e);

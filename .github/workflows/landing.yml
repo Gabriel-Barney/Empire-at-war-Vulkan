@@ -1,9 +1,12 @@
 # The required check for every pull request into main (docs/GROUND_UP_WORKFLOW_DESIGN.md "Evidence and integration").
 # One aggregate status, "landing", succeeds only when the jobs the change needs report success for this candidate:
-#   docs-only change  -> docs   (doc-reference lint)
-#   anything else     -> engine (pinned MSVC toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
-#                                through sccache, or with the shared PCH when a pull request has no cache to restore,
-#                                and the synthetic suite)
+#   docs-only change  -> docs     (doc-reference lint)
+#   launcher/ change  -> launcher (pinned MSVC and Rust toolchains, the doc-reference and mod-system lints,
+#                                  dev.cmd launcher-test)
+#   anything else     -> engine   (pinned MSVC toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
+#                                  through sccache, or with the shared PCH when a pull request has no cache to restore,
+#                                  and the synthetic suite)
+# A change can need engine and launcher both; a push to main always runs both.
 # Retail, Vulkan and trace evidence is a recorded local run, never hosted CI (docs/DECISIONS.md "Retail and GPU
 # evidence is a recorded local run").
 name: landing
@@ -29,10 +32,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # classify, docs and landing run only Python (standard library) and git, so they take the faster-starting Ubuntu
+  # runner; only the engine and launcher jobs need Windows and MSVC.
   classify:
-    runs-on: windows-2025
+    runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.paths.outputs.code }}
+      launcher: ${{ steps.paths.outputs.launcher }}
       simulation: ${{ steps.paths.outputs.simulation }}
     steps:
       - uses: actions/checkout@v7
@@ -42,9 +48,10 @@ jobs:
         with:
           python-version: "3.15"
       # tools/landing_gate.py (self-test: CTest alamo_landing_gate_selftest) prints each path's class and writes
-      # code=true|false; an empty change list or a path it cannot classify fails the job. A simulation change
+      # code= and launcher=true|false; an empty change list or a path it cannot classify fails the job. A simulation change
       # (tests/simulation_paths.txt) fails without a "Behaviour:" line in the description (docs/SIMULATION.md "Declared
-      # behaviour changes"). The description is read now, not from the event, so re-running the failed jobs after
+      # behaviour changes"), and so does a changed behaviour check reference under "Behaviour: none" (docs/SIMULATION.md
+      # "Behaviour check"). The description is read now, not from the event, so re-running the failed jobs after
       # editing it sees the edit.
       - id: paths
         name: Classify changed paths
@@ -63,10 +70,11 @@ jobs:
           if [ "$EVENT" = pull_request ]; then gh pr view "$PR" --json body -q .body > "$body"; fi
           python -I tools/landing_gate.py classify --event "$EVENT" --base "$BASE" --head "$HEAD" --body-file "$body"
 
+  # The launcher job runs the same lint, so a change with launcher paths does not need this job.
   docs:
     needs: classify
-    if: needs.classify.outputs.code == 'false'
-    runs-on: windows-2025
+    if: needs.classify.outputs.code == 'false' && needs.classify.outputs.launcher == 'false'
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -82,13 +90,35 @@ jobs:
     if: needs.classify.outputs.code == 'true'
     runs-on: windows-2025
     timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: write  # the "Delete older compiler caches" step; a pull request from a fork still gets read only
     # sccache caches compiles across runs; CMake reads the launcher variables from the environment at configure time,
     # and dev.cmd passes the environment through. With a launcher set, the shared PCH defaults OFF (docs/DECISIONS.md
     # "Build speed"). The check step sets the launcher only when the "mode" step chooses sccache.
+    # CTEST_PARALLEL_LEVEL runs the synthetic suite four tests at a time (the hosted runner has 4 vCPUs), as
+    # dev.local.cmd does on the development machine; tests that share state carry a CTest RESOURCE_LOCK.
+    # SCCACHE_CACHE_SIZE caps the cache sccache trims to (least recently used first) and so each saved entry. At 3G
+    # every entry sat at the cap (~3.15 GB), one per push to main, and the repository's caches reached 13.2 GB of the
+    # 10 GB quota (2026-11-29). 1536M (sccache takes whole numbers) is the first step
+    # down; watch the hit rate before going lower.
     env:
-      SCCACHE_CACHE_SIZE: 3G
+      CTEST_PARALLEL_LEVEL: 4
+      SCCACHE_CACHE_SIZE: 1536M
       ALAMO_SCCACHE_VERSION: v0.19.0
     steps:
+      # Keep Defender's real-time scan off the workspace and the runner temp folder (the compiler cache, the build's
+      # objects and test executables). The hosted image already excludes C:\ and D:\ and turns real-time monitoring
+      # off (actions/runner-images Configure-WindowsDefender.ps1); this keeps the build folders excluded if a later
+      # image changes that. It never fails the job.
+      - name: Exclude the build folders from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP -ErrorAction Stop
+            $pref = Get-MpPreference
+            Write-Host "real-time monitoring off: $($pref.DisableRealtimeMonitoring); excluded: $($pref.ExclusionPath -join ', ')"
+          } catch { Write-Host "Defender exclusion not applied: $_" }
       - uses: actions/checkout@v7
       # The runner context is not available in a job's env, so SCCACHE_DIR is set here.
       - name: Point sccache at the runner's temp directory
@@ -97,8 +127,9 @@ jobs:
       - uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: ${{ env.ALAMO_SCCACHE_VERSION }}
-      # One cache entry per commit. A run restores its own ref's newest entry, else main's; caches saved on a pull
-      # request are visible only to that pull request, so main's push runs are what seed every new pull request.
+      # One cache entry per commit of main: only push runs save one (the "Save the compiler cache" step), and every
+      # pull request restores main's newest entry. Pull request runs save none: each entry (up to
+      # SCCACHE_CACHE_SIZE) would only serve that pull request's next push, and the 10 GB quota held about three 3 GB ones.
       # The key carries the sccache version and the toolchain setup scripts' hash: after either changes, an old cache
       # would only miss, so nothing is restored and the "mode" step can see that the build is cold.
       - id: sccache
@@ -108,8 +139,8 @@ jobs:
           key: sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-
       # A cold sccache build (every compile a miss, PCH off) took ~37 min on the hosted runner; the PCH build without
-      # sccache takes ~22 min. So a pull request with nothing to restore builds with the PCH and saves no compiler
-      # cache. A push to main always builds through sccache, even cold, because its cache seeds every pull request.
+      # sccache takes ~22 min. So a pull request with nothing to restore builds with the PCH. A push to main always
+      # builds through sccache, even cold, because its cache seeds every pull request.
       - id: mode
         name: Choose sccache or the shared PCH
         shell: bash
@@ -188,14 +219,34 @@ jobs:
         shell: bash
         run: |
           { echo '### sccache'; echo '```'; sccache --stop-server || true; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-      # A PCH build leaves the cache directory empty; saving it would hand the pull request's next run an empty cache
-      # that counts as restored, so that run would build cold through sccache.
+      # Only a push to main saves, and always through sccache (a PCH build would leave the cache directory empty, and
+      # an empty saved cache counts as restored, so the next run would build cold through sccache).
       - name: Save the compiler cache
-        if: ${{ !cancelled() && steps.sccache.outcome == 'success' && steps.mode.outputs.sccache == 'true' }}
+        id: save-sccache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.sccache.outcome == 'success' && steps.mode.outputs.sccache == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}\sccache
           key: ${{ steps.sccache.outputs.cache-primary-key }}
+      # Every run restores only main's newest compiler cache, so the older ones only use up the 10 GB quota (four 3 GB
+      # entries put it at 13.7 GB on 2026-11-29). Delete main's entries saved before this one. Two pushes to main can
+      # run at once: comparing creation times leaves the newer run's entry in place whichever run finishes last.
+      # Failing to prune never fails the job; GitHub then evicts the old entries itself.
+      - name: Delete older compiler caches
+        if: ${{ !cancelled() && steps.save-sccache.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ steps.sccache.outputs.cache-primary-key }}
+        run: |
+          # gh's built-in jq reads the key from the environment (env.KEY); it prints nothing when the saved entry is
+          # not listed yet, so nothing is deleted then.
+          gh cache list --ref refs/heads/main --key sccache-engine- --limit 100 --json id,key,createdAt --jq '
+            (map(select(.key == env.KEY))[0].createdAt // "") as $t
+            | .[] | select($t != "" and .key != env.KEY and .createdAt[0:19] < $t[0:19]) | "\(.id) \(.key)"' |
+            while read -r id key; do echo "delete $key"; gh cache delete "$id"; done
       - name: Upload test results and logs
         if: always()
         uses: actions/upload-artifact@v7
@@ -207,12 +258,77 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  landing:
-    needs: [classify, docs, engine]
-    if: always()
+  # The Command Center launcher (launcher/, Rust): never part of the engine build (docs/DECISIONS.md "Command Center
+  # launcher"). The engine's tests that read launcher files run in the engine job: tools/landing_gate.py classes those
+  # files as code too. The engine job's toolchain cache supplies MSVC and the venv dev.cmd runs from.
+  launcher:
+    needs: classify
+    if: needs.classify.outputs.launcher == 'true'
     runs-on: windows-2025
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      # Restore only: the engine job owns this cache and saves it.
+      - id: toolchain
+        uses: actions/cache/restore@v6
+        with:
+          path: toolchain
+          key: toolchain-engine-${{ steps.python.outputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
+      # The pinned Rust toolchain (toolchain/12_rust.cmd) and cargo's registry live under toolchain/rust; the release
+      # build's dependencies under launcher/target. One entry per Rust setup script and Cargo.lock, saved by a push to
+      # main only (as the compiler cache), so pull requests restore main's and rebuild only the launcher's own crate.
+      - id: cargo
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            toolchain/rust
+            launcher/target
+          key: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-${{ hashFiles('launcher/Cargo.lock') }}
+          restore-keys: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-
+      - name: Install the pinned toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        shell: cmd
+        # --accept-msvc-license: the Visual Studio license is accepted for CI installs (approved by Gabriel, 2026-11-21).
+        run: call toolchain\2_setup.cmd --engine-only --accept-msvc-license
+      # Reports "present" when the restored cache already has it.
+      - name: Install the pinned Rust toolchain
+        shell: cmd
+        run: |
+          call toolchain\12_rust.cmd || (type toolchain\rust.log & exit /b 1)
+          if exist toolchain\downloads rmdir /s /q toolchain\downloads
+      # The engine's lints that read launcher/ (the engine job runs them as CTest entries).
+      - name: Doc-reference and mod-system lints
+        run: |
+          python -I tools/lint/check_doc_refs.py --root .
+          python -I tools/lint/check_doc_refs.py --selftest
+          python -I tools/lint/check_mod_system.py
+          python -I tools/lint/check_mod_system.py --selftest
+      - name: dev.cmd launcher-test
+        shell: cmd
+        run: call .\dev.cmd launcher-test
+      - name: Save the launcher cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.cargo.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            toolchain/rust
+            launcher/target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+
+  landing:
+    needs: [classify, docs, engine, launcher]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      # The aggregate needs only the gate script.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools/landing_gate.py
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
@@ -224,12 +340,15 @@ jobs:
         env:
           CLASSIFY: ${{ needs.classify.result }}
           CODE: ${{ needs.classify.outputs.code }}
+          LAUNCHER: ${{ needs.classify.outputs.launcher }}
           DOCS: ${{ needs.docs.result }}
           ENGINE: ${{ needs.engine.result }}
+          LAUNCHER_JOB: ${{ needs.launcher.result }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           CANDIDATE: ${{ github.sha }}
         run: >-
-          python -I tools/landing_gate.py aggregate --classify "$CLASSIFY" --code "$CODE" --docs "$DOCS" --engine "$ENGINE"
+          python -I tools/landing_gate.py aggregate --classify "$CLASSIFY" --code "$CODE" --launcher "$LAUNCHER"
+          --docs "$DOCS" --engine "$ENGINE" --launcher-job "$LAUNCHER_JOB"
           --event "$EVENT" --base "$BASE" --head "$HEAD" --candidate "$CANDIDATE"

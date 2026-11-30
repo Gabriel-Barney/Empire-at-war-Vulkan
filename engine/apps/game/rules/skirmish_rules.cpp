@@ -46,7 +46,7 @@ std::vector<uint32_t> buildable_units(const galactic::GalacticRules& rules, cons
             t.squadron_member || t.build_initially_locked || t.limit_lifetime == 0 || t.limit_current == 0 || !t.required_planets.empty() ||
             t.squadron_capacity < min_capacity)
             continue;
-        if (!land && (i >= types.size() || !(types.get_float(i, "Max_Speed") > 0.0f))) continue;  // stations
+        if (!land && (i >= types.size() || !(types.get(i, objects::tags::Max_Speed) > 0.0f))) continue;  // stations
         const bool any = t.affiliation.empty() && !t.data_rules;  // hand-built rules: empty = any
         if (!any && std::find(t.affiliation.begin(), t.affiliation.end(), faction) == t.affiliation.end()) continue;
         c.push_back(i);
@@ -180,7 +180,8 @@ std::vector<uint32_t> skirmish_buy_list(const galactic::GalacticRules& rules, co
         const galactic::TypeInfo& ti = rules.types[t];
         if (ti.build_cost <= 0) continue;                                                                     // 1.
         if (std::find(ti.affiliation.begin(), ti.affiliation.end(), faction) == ti.affiliation.end()) continue;  // 2.
-        if (!types.get_bool(t, "Available_In_Skirmish") && !types.get_bool(t, land ? "Build_Tab_Land_Units" : "Build_Tab_Space_Units"))
+        if (!types.get(t, objects::tags::Available_In_Skirmish) &&
+            !types.get(t, land ? objects::tags::Build_Tab_Land_Units : objects::tags::Build_Tab_Space_Units))
             continue;                                                                                         // 3.
         if (ti.cinematic_only) continue;                                                                      // 4.
         if (ti.named_hero && !options.heroes) continue;                                                       // rows: heroes option
@@ -198,7 +199,7 @@ bool skirmish_buy_allowed(const galactic::GalacticRules& rules, const objects::G
     // already in the bought list is refused.
     if (type >= rules.types.size() || type >= types.size()) return false;
     if (static_cast<int64_t>(rules.types[type].build_cost) > budget) return false;
-    return !(bought > 0 && types.get_bool(type, "Can_Be_Only_One"));
+    return !(bought > 0 && types.get(type, objects::tags::Can_Be_Only_One));
 }
 
 std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::string_view map) {

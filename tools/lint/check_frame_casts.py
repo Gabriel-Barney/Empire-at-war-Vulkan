@@ -20,18 +20,17 @@ trunc_i32. "Seconds x FPS" is either
   conversion within the next 40 lines (the two-step form: `const float d = secs * fps; ... static_cast<int32_t>(d)`).
 A line ending in the comment `// frame-cast-ok: <reason>` is skipped (an integer product the rule misreads; give the
 reason). Not seen: a product with the integer literal 30 (`secs * 30`), which reads the same as integer frame math.
-Scanned: engine/ C++ (.cpp .hpp .h .inl .cc) except engine/core (the helpers' home) and the code outside the sim
-(CLAUDE.md): render, audio, video, ui and engine/apps/game (the windowed game's presentation: story presenter and camera,
-movie playback, session setup); tests, testdata and third_party are skipped. Comments and string literals are ignored.
-Exit 1 on a finding, else 0.
+Scanned: the frame_casts scope of tools/lint/sim_scope.py (tests/simulation_paths.txt and its `#lint frame_casts`
+lines; engine/core, the helpers' home, is left out). Comments and string literals are ignored. A file may keep the
+findings tools/lint/sim_scope_baseline.txt gives it (`frame_casts` lines, #801). Exit 1 on another finding, else 0.
 """
 import re
 import sys
 from pathlib import Path
 
-CPP_EXTS = {'.cpp', '.hpp', '.h', '.inl', '.cc'}
-SKIP_DIRS = {'tests', 'testdata', 'third_party'}
-SKIP_PATHS = {('core',), ('render',), ('audio',), ('video',), ('ui',), ('apps', 'game')}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sim_scope  # noqa: E402  (the one scope list: tests/simulation_paths.txt)
+
 INT_T = r'(?:std::)?(?:u?int(?:8|16|32|64)_t|unsigned(?:\s+int)?|int|long(?:\s+long)?|short|size_t)'
 CAST = re.compile(r'static_cast\s*<\s*' + INT_T + r'\s*>\s*\(|(?<![\w>)\]])\(\s*' + INT_T + r'\s*\)\s*\(|'
                   r'(?<![\w:<.>])(?:std::)?u?int(?:8|16|32|64)_t\s*\(|\bstd::l?lround\s*\(')
@@ -137,22 +136,19 @@ def findings_in(text):
 
 
 def scanned(root):
-    eng = root / 'engine'
-    for p in sorted(eng.rglob('*')):
-        if p.suffix not in CPP_EXTS or not p.is_file():
-            continue
-        rel = p.relative_to(eng).parts
-        if rel[:1] in SKIP_PATHS or rel[:2] in SKIP_PATHS or SKIP_DIRS.intersection(rel[:-1]):
-            continue
-        yield p
+    yield from sim_scope.files('frame_casts', Path(root))
 
 
 def check(root):
-    bad = []
+    """The findings in files above their baseline, and notes for the files below it."""
+    found, counts = [], {}
     for p in scanned(root):
+        rel = p.relative_to(root).as_posix()
         for line, cast in findings_in(p.read_text(encoding='utf-8', errors='replace')):
-            bad.append(f'{p.relative_to(root).as_posix()}:{line}: {cast}')
-    return bad
+            found.append((rel, f'{rel}:{line}: {cast}'))
+            counts[rel] = counts.get(rel, 0) + 1
+    over, lower = sim_scope.over_baseline('frame_casts', counts)
+    return [text for rel, text in found if rel in over], lower
 
 
 def selftest():
@@ -213,9 +209,11 @@ def main(argv):
     if '--selftest' in argv:
         return selftest()
     root = Path(argv[argv.index('--root') + 1]) if '--root' in argv else Path(__file__).resolve().parents[2]
-    bad = check(root)
+    bad, lower = check(root)
     for b in bad:
         print(b)
+    for note in lower:
+        print(f'frame casts: below the baseline, lower it in tools/lint/sim_scope_baseline.txt: {note}')
     print(f'frame casts: {len(bad)} finding(s); use alamo/core/frames.hpp (tools/lint/check_frame_casts.py)' if bad
           else 'frame casts: ok')
     return 1 if bad else 0

@@ -499,7 +499,7 @@ void GalacticSnapshot::write(ByteWriter& w) const {
     for (const std::vector<uint32_t>& v : visibility) put_vec(w, v);
     for (const galactic::Bitset* b : {&revealed, &hidden, &in_battle, &ownership_visible, &local_orbit_visible})
         save::put_bitset(w, *b);
-    w.boolean(multiplayer);
+    w.boolean(false);  // was `multiplayer` (removed: docs/DECISIONS.md "Multiplayer code removed"); the layout keeps the byte
     w.boolean(fog_disabled);
     w.boolean(planet_auto_reveal);
 }
@@ -536,7 +536,7 @@ bool GalacticSnapshot::read(ByteReader& r) {
         if (!get_vec(r, v)) return false;
     for (galactic::Bitset* b : {&s.revealed, &s.hidden, &s.in_battle, &s.ownership_visible, &s.local_orbit_visible})
         if (!save::get_bitset(r, *b)) return false;
-    s.multiplayer = r.boolean();
+    r.boolean();  // the former `multiplayer` byte, always 0
     s.fog_disabled = r.boolean();
     s.planet_auto_reveal = r.boolean();
     if (!r.ok()) return false;

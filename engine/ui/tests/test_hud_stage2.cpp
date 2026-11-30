@@ -875,6 +875,14 @@ void test_buttons() {
                !space_reinforce_overlay_shown(kFoc, kListShut, kPlacing) && !space_reinforce_overlay_shown(kFoc, kListShut, kIdle));
         CHECK2(space_reinforce_overlay_shown(kDragOnly, kListShut, kPlacing) && space_reinforce_overlay_shown(kDragOnly, kListOpen, kPlacing) &&
                !space_reinforce_overlay_shown(kDragOnly, kListOpen, kIdle));
+        // #727 the build-queue pad tints (0x3e6220 [H], FoC 128 128 255 215 / 255 128 128 215).
+        // ledger: verifies GameConstants.Left_Queue_Tint
+        // ledger: verifies GameConstants.Right_Queue_Tint
+        CHECK2((h0.left_queue_tint == Rgba8{128, 128, 255, 215}) && (h0.right_queue_tint == Rgba8{255, 128, 128, 215}));
+        const data::XmlDocument gqt = data::XmlDocument::parse(std::string_view(
+            "<GameConstants><Left_Queue_Tint>1 2 3 4</Left_Queue_Tint><Right_Queue_Tint>5 6 7</Right_Queue_Tint></GameConstants>"));
+        const HudConstants hqt = hud_constants_from(gqt.root());
+        CHECK2((hqt.left_queue_tint == Rgba8{1, 2, 3, 4}) && (hqt.right_queue_tint == Rgba8{5, 6, 7, 255}));
         // ledger: verifies GameConstants.CB_Flash_Count
         const data::XmlDocument g5 = data::XmlDocument::parse(std::string_view("<GameConstants><CB_Flash_Count>7</CB_Flash_Count></GameConstants>"));
         CHECK2(h0.cb_flash_count == 4 && hud_constants_from(g5.root()).cb_flash_count == 7);  // CB_Flash_Count (FoC 4)
@@ -992,6 +1000,16 @@ void test_radar() {
     CHECK2(inter && inter->persistent && inter->single_instance);
     // the Event_* scratch values carry over (Interdict_Activated has no Event_Duration: Default_Click's .8).
     CHECK2(inter && near2(inter->duration, 0.8f) && near2(inter->scale, 0.001f));
+    {  // #727 Use_Event_System (0x355e00 [H]): on by default (0x355650); off, an add places nothing.
+        // ledger: verifies RadarMapSettings.Use_Event_System
+        const data::XmlDocument ud = data::XmlDocument::parse(std::string_view(
+            "<RadarMap><RadarMapSettings><Use_Event_System>No</Use_Event_System></RadarMapSettings></RadarMap>"));
+        RadarSettings off;
+        CHECK2(s.use_event_system && off.parse(ud.root()) && !off.use_event_system);
+        RadarEvents ev;
+        CHECK2(ev.add(off, "Default_Click", 1.0f, 2.0f) == 0 && ev.items().empty());
+        CHECK2(ev.add(s, "Default_Click", 1.0f, 2.0f) != 0 && ev.items().size() == 1);
+    }
     {  // whole-file walk: no path check, known tags at any depth; a fresh record keeps 0.0125 / 2.0 until an Event_* field
         const char* walk = R"(<Mod_Radar><Radar_Map_Event name="A"><Event_Model_Name>a.alo</Event_Model_Name></Radar_Map_Event>
           <Wrapper><Radar_Map_Event name="B"><Event_Persistent>Yes</Event_Persistent></Radar_Map_Event>
@@ -2141,8 +2159,9 @@ void test_tactical_stage2() {
     }
     {
         auto [cmds, acts] = click("special_button_01", Button::Left);
-        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind == HudAction::Kind::BeginAbilityTargeting &&
-               acts[0].ability_type == 12 && acts[0].ids == (std::vector<uint32_t>{22}));
+        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::BeginAbilityTargeting &&
+               acts[0].as<hud_act::BeginAbilityTargeting>()->ability_type == 12 &&
+               acts[0].as<hud_act::BeginAbilityTargeting>()->users == (std::vector<uint32_t>{22}));
     }
     {
         // QA D5: a disabled ability keeps its icon, dimmed, over the dark back (one quad; none while it is enabled).
@@ -2170,8 +2189,9 @@ void test_tactical_stage2() {
         std::vector<std::string> cancel_sfx;  // Cancel_Production plays GUI_Cancel_SFX
         hud.set_sfx_hook([&](std::string_view e, int32_t) { cancel_sfx.emplace_back(e); });
         auto [cmds, acts] = click("tqueue00", Button::Left);
-        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind == HudAction::Kind::TacticalCancel && acts[0].unit == 900 &&
-               acts[0].value == 33 && acts[0].ids == (std::vector<uint32_t>{0, 1}));
+        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::TacticalCancel &&
+               acts[0].as<hud_act::TacticalCancel>()->location == 900 && acts[0].as<hud_act::TacticalCancel>()->type_index == 33 &&
+               acts[0].as<hud_act::TacticalCancel>()->queue == 0 && acts[0].as<hud_act::TacticalCancel>()->index == 1);
         CHECK2(std::count(cancel_sfx.begin(), cancel_sfx.end(), std::string("GUI_Cancel_SFX")) == 1);
         hud.set_sfx_hook({});
     }
@@ -2206,7 +2226,8 @@ void test_tactical_stage2() {
             return acts;
         };
         std::vector<HudAction> a = buy_click("Build_00", Button::Left);
-        CHECK2(a.size() == 1 && a[0].kind == HudAction::Kind::TacticalBuy && a[0].unit == 777 && a[0].value == 41);
+        CHECK2(a.size() == 1 && a[0].kind() == HudAction::Kind::TacticalBuy && a[0].as<hud_act::TacticalBuy>()->builder == 777 &&
+               a[0].as<hud_act::TacticalBuy>()->type_index == 41);
         CHECK2(buy_click("Build_01", Button::Left).empty());   // disabled
         CHECK2(buy_click("Build_00", Button::Right).empty());
         // Anchored on the builder's pixel: Build_00 at anchor + (-54, -67).
@@ -2224,10 +2245,12 @@ void test_tactical_stage2() {
     {
         CHECK2(hud.reinforce_list_open());  // #463: opened above
         auto [cmds, acts] = click("r_0000", Button::Left);
-        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind == HudAction::Kind::BeginReinforcement && acts[0].unit == 555);
+        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::BeginReinforcement &&
+               acts[0].as<hud_act::BeginReinforcement>()->reserve == 555);
         // #645: a right click asks for the next group choice of that reserve
         auto [rc, ra] = click("r_0000", Button::Right);
-        CHECK2(rc.empty() && ra.size() == 1 && ra[0].kind == HudAction::Kind::ReinforcementGroup && ra[0].unit == 555);
+        CHECK2(rc.empty() && ra.size() == 1 && ra[0].kind() == HudAction::Kind::ReinforcementGroup &&
+               ra[0].as<hud_act::ReinforcementGroup>()->reserve == 555);
         const commands::EventData re = reinforce_event(555, {10, 20, 0});
         CHECK2(re.type() == commands::EventType::Reinforce && re.u("unit") == 555 && re.valid());
     }
@@ -2237,14 +2260,15 @@ void test_tactical_stage2() {
     }
     {
         auto [cmds, acts] = click("b_option_t", Button::Left);
-        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind == HudAction::Kind::Button && acts[0].name == "b_option_t");
+        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::Button &&
+               acts[0].as<hud_act::ButtonPress>()->id == CommandButton::OptionsMenu && acts[0].component_name == "b_option_t");
     }
     {
         auto [cmds, acts] = click("s_select_00", Button::Left, true);  // shift: drop group 0 (ids 20, 21)
         CHECK2(cmds.size() == 1 && cmds[0] == commands::ev::select({22}));
     }
     {
-        // Radar: left press = camera jump to the point under the cursor; right click = move there + ping.
+        // Radar: left press = camera jump to the point under the cursor; right click = move there + its MoveAck (#847).
         const ComponentPlacement& rp = hud.layout().placement(static_cast<uint32_t>(t.find("radar")));
         const RadarView& rv = hud.radar_view();
         CHECK2(rv.valid() && near2(rv.center.x, rp.center.x));
@@ -2261,14 +2285,14 @@ void test_tactical_stage2() {
         std::vector<commands::EventData> cmds;
         std::vector<HudAction> acts;
         hud.update_input(ri, false, false, 3.0, cmds, &acts);
-        CHECK2(acts.size() == 1 && acts[0].kind == HudAction::Kind::RadarCameraJump && near2(acts[0].x, 250, 15) &&
-               near2(acts[0].y, -500, 15));
+        CHECK2(acts.size() == 1 && acts[0].kind() == HudAction::Kind::RadarCameraJump &&
+               near2(acts[0].as<hud_act::RadarCameraJump>()->x, 250, 15) && near2(acts[0].as<hud_act::RadarCameraJump>()->y, -500, 15));
         // Drag: still held, cursor moved -> another jump; release ends it.
         ri.hud.clear();
         ri.world.mouse_x = x + 10;
         acts.clear();
         hud.update_input(ri, false, false, 3.1, cmds, &acts);
-        CHECK2(acts.size() == 1 && acts[0].x > 250);
+        CHECK2(acts.size() == 1 && acts[0].as<hud_act::RadarCameraJump>() && acts[0].as<hud_act::RadarCameraJump>()->x > 250);
         ri.hud = {{HudPointerEvent::Kind::Release, Button::Left, ri.hover_component, x, y}};
         ri.owner[static_cast<size_t>(Button::Left)] = PointerTarget::None;
         acts.clear();
@@ -2278,8 +2302,26 @@ void test_tactical_stage2() {
                   {HudPointerEvent::Kind::Release, Button::Right, ri.hover_component, x, y},
                   {HudPointerEvent::Kind::Click, Button::Right, ri.hover_component, x, y}};
         hud.update_input(ri, false, false, 3.3, cmds, &acts);
-        CHECK2(cmds.size() == 1 && cmds[0].type() == commands::EventType::MoveToPosition && acts.size() == 1 &&
-               acts[0].kind == HudAction::Kind::RadarPing && acts[0].name == "Default_Click");
+        CHECK2(cmds.size() == 1 && cmds[0].type() == commands::EventType::MoveToPosition && acts.empty());
+        CHECK2(cmds[0].u("flags") == move_flag::kPlayerOrder && near2(cmds[0].f("x"), 250, 15) && near2(cmds[0].f("y"), -500, 15));
+        std::vector<MoveAck> acks = hud.take_move_acks();
+        CHECK2(acks.size() == 1 && near2(acks[0].point.x, cmds[0].f("x"), 0.5f) && near2(acks[0].point.y, cmds[0].f("y"), 0.5f) &&
+               acks[0].space && !acks[0].attack && !acks[0].guard && !acks[0].double_click);
+        CHECK2(acks[0].radar() == AckRadar::Click && acks[0].effect() == AckEffect::Move && hud.take_move_acks().empty());
+        // Ctrl: an attack move (flags 0x05, Default_Attack_Click); Ctrl+Alt: a guard move (0x06, the guard particle).
+        cmds.clear();
+        hud.update_input(ri, false, true, 3.4, cmds, &acts);
+        acks = hud.take_move_acks();
+        CHECK2(cmds.size() == 1 && cmds[0].u("flags") == (move_flag::kPlayerOrder | move_flag::kAttackMove) && acks.size() == 1 &&
+               acks[0].attack && acks[0].radar() == AckRadar::AttackClick && acks[0].effect() == AckEffect::AttackMove);
+        cmds.clear();
+        ri.world.keys_down.set(vk::kAlt);
+        hud.update_input(ri, false, true, 3.5, cmds, &acts);
+        acks = hud.take_move_acks();
+        CHECK2(cmds.size() == 1 && cmds[0].u("flags") == (move_flag::kPlayerOrder | move_flag::kGuardMove) && acks.size() == 1 &&
+               acks[0].guard && !acks[0].attack && acks[0].effect() == AckEffect::GuardMove);
+        ri.world.keys_down.set(vk::kAlt, false);
+        CHECK2(acts.empty());
     }
     // Tooltip: hover b_retreat past the delay -> drawn on the next build.
     {

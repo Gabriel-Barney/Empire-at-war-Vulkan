@@ -2,8 +2,8 @@
 """Run one mod scenario (tests/goldens/mods/<name>.json; roadmap mcx7 t04, docs/MODS.md "Determinism with mods").
 
 A mod scenario is a short headless skirmish of a reference mod. Its CRC log used to be stored as tests/goldens/mods/<name>.crc;
-since wr1 t07 (2026-11-21) it is a scenario of tools/goldens/scenarios.json, computed on the parent and the commit and
-diffed by tools/goldens/behaviour_check.py (nightly tier). The spec file names the mod and the run:
+since wr1 t07 (2026-11-21) it is not stored and not compared across commits (it needs game data, so the behaviour
+check, docs/SIMULATION.md "Behaviour check", does not cover it). The spec file names the mod and the run:
   {"name": "...", "mod": "<workshop id>", "stack": ["STEAMMOD=<id>", ...], "args": [alamo_headless arguments],
    "fingerprint": "<data fingerprint of the mod when the spec was made; informational>"}
   python -I tools/goldens/mod_golden.py --spec S --exe alamo_headless.exe [more alamo_headless arguments, e.g. --crc-out F]

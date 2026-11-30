@@ -147,6 +147,7 @@
 #include "alamo/ai/galactic_perception.hpp"
 #include "alamo/ai/galactic_seed.hpp"
 #include "alamo/commands/pipeline.hpp"
+#include "alamo/commands/port_subtypes.hpp"
 #include "alamo/commands/recording.hpp"
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/compat_issue.hpp"
@@ -316,9 +317,9 @@ alamo::GalaxyMap make_synthetic(uint32_t n, uint32_t seed) {
 // Anything else, or bad indices/payloads, is rejected by the handler (counted in the "commands"
 // CRC system, as is the pipeline's per-tick canonical batch CRC).
 namespace cmd = alamo::commands;
-constexpr uint16_t kRawSetPerception = 0x8001;
-constexpr uint16_t kRawSetRevealed = 0x8002;
-constexpr uint16_t kRawFleetMove = 0x8003;
+constexpr uint16_t kRawSetPerception = cmd::port_subtype::kHeadlessSetPerception;
+constexpr uint16_t kRawSetRevealed = cmd::port_subtype::kHeadlessSetRevealed;
+constexpr uint16_t kRawFleetMove = cmd::port_subtype::kHeadlessFleetMove;
 
 struct RunResult {
     std::string name;

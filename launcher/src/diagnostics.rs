@@ -165,8 +165,6 @@ pub struct Input {
     /// The graphics preset the profile names, and the file it would be read from.
     pub video_preset: Option<(String, PathBuf)>,
     pub extra_args: String,
-    /// The folder the launcher's own exe is in.
-    pub launcher_dir: Option<PathBuf>,
     /// `C:\Windows\System32`.
     pub system_dir: Option<PathBuf>,
     /// Load-order warnings from the conflict check; `None` while it hasn't finished.
@@ -410,7 +408,6 @@ pub fn checks(input: &Input, gpus: Option<Result<Vec<Gpu>, String>>) -> Vec<Find
     check_mods(input, &mut out);
     check_workshop(input, &mut out);
     check_game_files(input, &mut out);
-    check_launcher_files(input, &mut out);
     check_vulkan(input, gpus, &mut out);
     check_saves(input, &mut out);
     check_preset(input, &mut out);
@@ -554,19 +551,6 @@ fn check_game_files(input: &Input, out: &mut Vec<Finding>) {
                 missing.join(" and "),
                 if missing.len() == 1 { "it" } else { "them" }
             ),
-            Some(Fix::OpenFolder(dir.to_path_buf())),
-        ));
-    }
-}
-
-fn check_launcher_files(input: &Input, out: &mut Vec<Finding>) {
-    let Some(dir) = input.launcher_dir.as_deref() else { return };
-    if dir.join("steam_api64.dll").is_file() {
-        out.push(Finding::ok("Steam library is in place", "steam_api64.dll is next to the launcher."));
-    } else {
-        out.push(Finding::warn(
-            "steam_api64.dll is missing",
-            "Workshop features (connecting to Steam, subscribing, browsing) need steam_api64.dll next to the launcher's exe. The game itself starts without it.",
             Some(Fix::OpenFolder(dir.to_path_buf())),
         ));
     }
@@ -747,14 +731,12 @@ mod tests {
             self.dir("steam/corruption/Data");
             self.file("steam/GameData/sweaw.exe", "");
             self.dir("mods/Alpha/Data");
-            self.file("launcher/steam_api64.dll", "");
             self.file("system/vulkan-1.dll", "");
             Input {
                 game_exe: Some(exe),
                 foc: Some(self.0.join("steam/corruption")),
                 mods: vec![ModEntry { name: "Alpha".into(), path: self.0.join("mods/Alpha"), ..Default::default() }],
                 saves_dir: Some(self.dir("saves")),
-                launcher_dir: Some(self.0.join("launcher")),
                 system_dir: Some(self.0.join("system")),
                 order_warnings: Some(Vec::new()),
                 ..Default::default()
@@ -827,7 +809,7 @@ mod tests {
         assert!(titles(&f, Severity::Error).is_empty(), "{f:?}");
         assert!(titles(&f, Severity::Warning).is_empty(), "{f:?}");
         assert_eq!(summary(&f), format!("{} checks passed", f.len()));
-        assert!(f.len() >= 8, "{f:?}");
+        assert!(f.len() >= 7, "{f:?}");
         // The write test cleans up after itself.
         assert_eq!(std::fs::read_dir(input.saves_dir.unwrap()).unwrap().count(), 0);
     }
@@ -868,7 +850,6 @@ mod tests {
         let mut input = s.healthy();
         std::fs::remove_file(s.0.join("game/dxil.dll")).unwrap();
         std::fs::remove_file(s.0.join("steam/GameData/sweaw.exe")).unwrap();
-        std::fs::remove_file(s.0.join("launcher/steam_api64.dll")).unwrap();
         std::fs::remove_dir_all(s.0.join("mods/Alpha/Data")).unwrap();
         input.video_preset = Some(("Cinematic".into(), s.0.join("presets/Cinematic.txt")));
         input.order_warnings = Some(vec!["B looks like a submod of A and should be above it.".into()]);
@@ -879,17 +860,16 @@ mod tests {
         for expected in [
             "Empire at War wasn't found",
             "Alpha has no Data folder",
-            "steam_api64.dll is missing",
             "The graphics preset is missing",
             "The load order looks wrong",
         ] {
             assert!(warnings.contains(&expected), "{expected} not in {warnings:?}");
         }
-        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        assert_eq!(warnings.len(), 4, "{warnings:?}");
         let fix = |title: &str| f.iter().find(|x| x.title == title).unwrap().fix.clone();
         assert_eq!(fix("Alpha has no Data folder"), Some(Fix::OpenFolder(s.0.join("mods/Alpha"))));
         assert_eq!(fix("The load order looks wrong"), Some(Fix::OpenProfiles));
-        assert!(summary(&f).ends_with("1 error, 5 warnings"), "{}", summary(&f));
+        assert!(summary(&f).ends_with("1 error, 4 warnings"), "{}", summary(&f));
         assert!(as_text(&f).contains("[ERROR] dxil.dll missing"));
     }
 

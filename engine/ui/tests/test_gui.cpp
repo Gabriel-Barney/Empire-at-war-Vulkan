@@ -2,7 +2,7 @@
 // canvas), controls (buttons, check / radio groups, sliders, lists, combos, edits), focus and keyboard navigation,
 // modal routing through InputRouter, the menu flow (main menu -> single player -> campaign selection, pause menu ->
 // save / quit, audio options, keyboard capture), load screens (Begin hidden -> shown + focused + GUI_Text_Hint_SFX,
-// multiplayer bars), the galactic HUD (labels, zoom alpha, build pads -> Production, queue cancel, fleet pads,
+// multiplayer rows hidden), the galactic HUD (labels, zoom alpha, build pads -> Production, queue cancel, fleet pads,
 // objectives) and the Lua GUI ops. With ALAMO_FOC_DATA: the shipped files through the VFS and the real campaign list.
 #include <algorithm>
 #include <cmath>
@@ -16,6 +16,7 @@
 #include "alamo/data/xml.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/galactic_hud.hpp"
+#include "alamo/ui/hud_buttons.hpp"
 #include "alamo/ui/gui_dialog.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/ui/gui_resource.hpp"
@@ -1546,7 +1547,8 @@ void test_load_screen() {
         art.size = {512.0f, 1024.0f};
         CHECK(!gui_full_screen_art(art));
     }
-    CHECK(d && !d->get("IDC_PROGRESS0")->visible && d->get("IDC_PROGRESS_SOLO")->visible && d->get("IDC_PLANET_ICON")->image == "i_planet_kuat.tga");
+    CHECK(d && !d->get("IDC_PROGRESS0")->visible && !d->get("IDC_PROGRESS1")->visible && !d->get("IDC_PLAYER_NAME_0")->visible &&
+          !d->get("IDC_PLAYER_NAME_1")->visible && d->get("IDC_PROGRESS_SOLO")->visible && d->get("IDC_PLANET_ICON")->image == "i_planet_kuat.tga");
     std::vector<LoadScreenEvent> out;
     progress = 0.4f;
     ls.update({}, out);
@@ -1566,21 +1568,13 @@ void test_load_screen() {
     ls.update(ev, out);
     CHECK(out.size() == 1 && out[0].kind == LoadScreenEvent::Kind::Begin && !ls.is_open() &&
           env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG") == nullptr);
-    // Multiplayer: per-player bars; closes with Begin when everybody is done.
-    info.multiplayer = true;
-    info.players = {U"Alpha", U"Beta"};
+    // Without a Begin button the dialog closes with Begin as soon as loading completes.
+    info.begin_button = false;
     CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, info));
-    d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
-    CHECK(d && d->get("IDC_PROGRESS0")->visible && d->get("IDC_PROGRESS1")->visible && !d->get("IDC_PROGRESS_SOLO")->visible &&
-          d->get("IDC_PLAYER_NAME_1")->text == U"Beta");
     out.clear();
-    ls.set_player_progress(0, 1.0f);
-    ls.set_player_progress(1, 0.5f);
     ls.update({}, out);
-    CHECK(out.empty() && d->get("IDC_PROGRESS1")->value == 50);
-    ls.set_player_progress(1, 1.0f);
-    ls.update({}, out);
-    CHECK(out.size() == 2 && out[1].kind == LoadScreenEvent::Kind::Begin && !ls.is_open());
+    CHECK(out.size() == 2 && out[0].kind == LoadScreenEvent::Kind::Ready && out[1].kind == LoadScreenEvent::Kind::Begin &&
+          !ls.is_open());
     CHECK(std::string(load_screen_dialog(LoadScreenKind::SpaceMission)) == "IDD_SPACE_MISSION_LOAD_DIALOG");
     // #138, legacy docs/re/UI.md §5.1 "Which dialog": a SET_TACTICAL_MAP override (story_map) or a save taken in the battle
     // with its map named (from_save) takes the Mission pair; a LINK_TACTICAL battle (neither) and a save whose battle has
@@ -1829,6 +1823,9 @@ void test_galactic_dialogs() {
         e.land = false;
         out.push_back(e);  // space -> queue01
     };
+    const HudConstants foc_consts{};
+    f.left_queue_tint = foc_consts.left_queue_tint;
+    f.right_queue_tint = foc_consts.right_queue_tint;
     hud.build(f);
     auto state = [&](const char* n) { return hud.buttons().find_state(static_cast<uint32_t>(table.find(n))); };
     auto has_hit = [&](const char* n) {
@@ -1895,6 +1892,13 @@ void test_galactic_dialogs() {
     // §5.2 queue: space entries on queue00.., ground on queue05...
     CHECK(has_hit("queue00") && has_hit("queue01") && has_hit("queue05") && !has_hit("queue02") && !has_hit("queue06") &&
           hud.stats().queue_entries == 3);
+    {  // #727 0x3e6220: the space queue's pads take Left_Queue_Tint, the ground queue's Right_Queue_Tint
+        const ButtonRuntime* q0 = state("queue00");
+        const ButtonRuntime* q1 = state("queue01");
+        const ButtonRuntime* q5 = state("queue05");
+        CHECK(q0 && q1 && q5 && q0->tint == foc_consts.left_queue_tint && q1->tint == foc_consts.left_queue_tint &&
+              q5->tint == foc_consts.right_queue_tint && !(q0->tint == q5->tint));
+    }
     {
         const ComponentPlacement& q0 = hud.layout().placement(static_cast<uint32_t>(table.find("queue00")));
         CHECK(q0.placed && std::fabs(q0.center.y - (-384.0f + 174.0f)) < 1e-3f);  // dome row (fallback = the bone)
@@ -1968,13 +1972,13 @@ void test_galactic_dialogs() {
         std::vector<HudAction> acts;
         click("choice_button_left", acts);
         click("choice_button_right", acts);
-        CHECK(acts.size() == 2 && acts[0].kind == HudAction::Kind::BattleBegin && acts[1].kind == HudAction::Kind::BattleAutoResolve);
+        CHECK(acts.size() == 2 && acts[0].kind() == HudAction::Kind::BattleBegin && acts[1].kind() == HudAction::Kind::BattleAutoResolve);
         g.battle.single = true;
         hud.build(g);
         CHECK(hud.stats().battle_prompt && has_hit("attack_button_single") && !has_hit("choice_button_right"));
         acts.clear();
         click("attack_button_single", acts);
-        CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::BattleBegin);
+        CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::BattleBegin);
     }
     // §2.1 / §3.1 screen text and the auto-resolve result line.
     {
@@ -2276,7 +2280,8 @@ void test_galactic_hud() {
             CHECK(on.x == 60.0f && on.y == -5.0f);  // half the half-width right, half the half-height down
             HudAction a;
             CHECK(galactic_radar_click(fx, {0.0f, 0.0f}, {200.0f, 200.0f}, {50.0f, -100.0f}, 7, "radar_galactic", Button::Left, a) &&
-                  a.kind == HudAction::Kind::RadarCameraJump && a.x == 190.0f && a.y == -460.0f);
+                  a.kind() == HudAction::Kind::RadarCameraJump && a.as<hud_act::RadarCameraJump>()->x == 190.0f &&
+                  a.as<hud_act::RadarCameraJump>()->y == -460.0f);
             CHECK(!galactic_radar_click(GalacticRadarFit{}, {0.0f, 0.0f}, {200.0f, 200.0f}, {50.0f, -100.0f}, 7, "radar_galactic",
                                         Button::Left, a));  // no planets: no mapping
             std::vector<GalacticPlanetInfo> moved(g.planets.begin(), g.planets.end());  // a planet past the extent has no blip
@@ -2462,7 +2467,8 @@ void test_galactic_hud() {
         hud.set_sfx_hook({});
     }
     click_component("q1_0002", cmds, acts);
-    CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::GalacticSelect && acts[0].ids == std::vector<uint32_t>{902});
+    CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::GalacticSelect &&
+          acts[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{902});
     // GALACTIC_DIALOGS §5.4: planet_info has no fallback spot (the yellow rectangle); it shows on its shell bone only.
     {
         const int32_t pi = table.find("planet_info");
@@ -2479,7 +2485,7 @@ void test_galactic_hud() {
         hud.build(f);
     }
     click_component("planet_info", cmds, acts);
-    CHECK(acts.size() == 2 && acts[1].kind == HudAction::Kind::PlanetInfo && acts[1].unit == 101);
+    CHECK(acts.size() == 2 && acts[1].kind() == HudAction::Kind::PlanetInfo && acts[1].as<hud_act::PlanetInfo>()->planet == 101);
     // ui4 t04 (GALACTIC_PLANET_MAP): the planet map. map_shell's bones (planetary_mode.alo); the command bar and organiser
     // shells hide; pads sit over map_window at the marker position; an orbit stack dropped on the map lands its unit, a
     // landed unit dropped on an orbit stack launches it into a new fleet.
@@ -2607,7 +2613,8 @@ void test_galactic_hud() {
         CHECK(!state("land_fleet_00")->disabled);  // closing after a full surface leaves the organiser's pads usable
     }
     click_component("b_option_g", cmds, acts);
-    CHECK(acts.size() == 3 && acts[2].kind == HudAction::Kind::Button && acts[2].name == "b_option_g");
+    CHECK(acts.size() == 3 && acts[2].kind() == HudAction::Kind::Button && acts[2].component_name == "b_option_g" &&
+          acts[2].as<hud_act::ButtonPress>()->id == CommandButton::OptionsMenu);
     // Production-disabled options (story DISABLE_BUILDABLE, REMAINING_GAPS §1.5; GALACTIC_DIALOGS §5.1.1): listed greyed,
     // clicks swallowed.
     GalacticHudFrame f3 = f;
@@ -2727,8 +2734,8 @@ void test_galactic_hud() {
         CHECK(cmds.size() == 1 && cmds[0] == commands::ev::production(62, 101));
         CHECK(acts.size() == 2);
         for (size_t k = 0; k < acts.size() && k < 2; ++k)
-            CHECK(acts[k].kind == HudAction::Kind::BuildRefused && acts[k].unit == 60u + k && acts[k].name == pads[k] &&
-                  acts[k].value == static_cast<int32_t>(k + 1));
+            CHECK(acts[k].kind() == HudAction::Kind::BuildRefused && acts[k].as<hud_act::BuildRefused>()->type_index == 60u + k &&
+                  acts[k].component_name == pads[k] && acts[k].as<hud_act::BuildRefused>()->block == static_cast<int32_t>(k + 1));
     }
 }
 

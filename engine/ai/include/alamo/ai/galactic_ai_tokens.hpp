@@ -307,15 +307,13 @@ public:
         // AIGoalCategoryType name -> value (the Parameter_Category enum of BudgetAllocation); -1 = unknown.
         std::function<int32_t(std::string_view name)> goal_category;
     };
-    GalacticSimTokenResolver(const galactic::GalacticSim& sim, std::span<const GalacticAiTypeInfo> types,
-                             const TokenResolver* s2, Hooks hooks);
+    GalacticSimTokenResolver(const galactic::GalacticSim& sim, std::span<const GalacticAiTypeInfo> types, Hooks hooks);
 
     // Once per frame before evaluating: event stamps (signals 0x12 / 0x14 / 0x1A, corruption), neighbour lists.
     // `logic_frame` = the global logic frame (FrameSynchronizer +0, the host frame; it keeps counting while a battle
     // runs), the clock of the player TimeSince*er tokens; < 0 = `frame`. The player conflict stamps (signals 0x11 /
     // 0x13 of AI_GALACTIC_TOKENS §8.2) are taken after it by observe_conflicts.
     void refresh(int32_t frame, int64_t logic_frame = -1);
-    void set_s2(const TokenResolver* s2) { s2_ = s2; }
     void set_hooks(Hooks hooks) { hooks_ = std::move(hooks); }
     // The loaded GameObjectCategoryType enum for Parameter_Category masks and the Capital default (null = vanilla table).
     void set_category_enum(const objects::EnumConverter* categories) { categories_ = categories; }
@@ -448,7 +446,6 @@ private:
     void build_neighbours();  // planet evaluator neighbour lists (0x661da0)
     const galactic::GalacticSim* sim_;
     std::span<const GalacticAiTypeInfo> types_;
-    const TokenResolver* s2_;
     Hooks hooks_;
     const objects::EnumConverter* categories_ = nullptr;
     int32_t frame_ = 0;

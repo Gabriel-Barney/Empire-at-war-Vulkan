@@ -278,12 +278,6 @@ std::vector<FleetGroups::LockedMove> TacticalBattle::fleet_move_preview(const Ta
     return moves;
 }
 
-std::vector<FleetGroups::Lagging> TacticalBattle::fleet_lagging(const TacticalMode& mode) const {
-    if (!fleet_on_ || !fleet_.any_moving() || !movement_) return {};
-    const objects::ObjectStore& st = mode.primary();
-    return fleet_.lagging([this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); });
-}
-
 static_assert(FleetGroup::kNoFleet == galactic::kNoFleet, "#173: FleetGroup::fleet holds galactic fleet ids");
 
 void TacticalBattle::fleet_join_spawned(const TacticalMode& mode, uint32_t pi, size_t first, bool last) {
@@ -404,25 +398,6 @@ std::vector<TacticalBattle::IconLink> TacticalBattle::icon_links() const {
         out.push_back({u.id, *lead});
     }
     return out;
-}
-
-bool TacticalBattle::unit_idle(objects::ObjectId id) const {
-    if (contained_by(id) != objects::kNoObjectId || !queued_orders(id).empty() || order_busy(id, nullptr)) return false;
-    return !combat_->has_unit(id) || (combat_->current_target(id) == tc::kNoObject && combat_->attack_goal(id) == tc::kNoObject);
-}
-
-std::vector<TacticalBattle::IconLink> TacticalBattle::idle_units(int32_t player) const {
-    std::vector<IconLink> mine;
-    std::vector<objects::ObjectId> busy;  // squad leads with a member that is not idle
-    for (const IconLink& l : icon_links()) {
-        const auto u = std::lower_bound(units_.begin(), units_.end(), l.unit, [](const Unit& x, objects::ObjectId v) { return x.id < v; });
-        if (u == units_.end() || u->id != l.unit || u->participant >= parts_.size() || parts_[u->participant].owner != player) continue;
-        mine.push_back(l);
-        if (!unit_idle(l.unit)) busy.push_back(l.squad);
-    }
-    std::sort(busy.begin(), busy.end());
-    std::erase_if(mine, [&](const IconLink& l) { return std::binary_search(busy.begin(), busy.end(), l.squad); });
-    return mine;
 }
 
 float TacticalBattle::population_cap(int32_t player) const {

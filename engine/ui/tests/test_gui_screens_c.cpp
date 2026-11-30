@@ -358,8 +358,9 @@ void test_anim_hack_drag() {
     std::vector<HudAction> acts;
     env.click(hp, "hack_hack", acts);
     env.click(hp, "hack_close", acts);
-    CHECK(acts.size() == 2 && acts[0].kind == HudAction::Kind::HackConfirm && acts[0].unit == 9001 && acts[0].ids == std::vector<uint32_t>{600} &&
-          acts[1].kind == HudAction::Kind::PanelClose && acts[1].name == "hack_shell");
+    CHECK(acts.size() == 2 && acts[0].kind() == HudAction::Kind::HackConfirm && acts[0].as<hud_act::HackConfirm>()->target == 9001 &&
+          acts[0].as<hud_act::HackConfirm>()->planet == 600 && acts[1].kind() == HudAction::Kind::PanelClose &&
+          acts[1].as<hud_act::PanelClose>()->shell == "hack_shell");
 
     // Fleet drag and drop on the galactic HUD.
     ComponentTable ft;
@@ -460,7 +461,7 @@ void test_anim_hack_drag() {
     r.hud = {{HudPointerEvent::Kind::Press, Button::Left, fc, 0, 0}, {HudPointerEvent::Kind::Release, Button::Left, fc, 0, 0},
              {HudPointerEvent::Kind::Click, Button::Left, fc, 0, 0}};
     hud.update_input(r, false, false, 2.0, co, &ga);
-    CHECK(co.empty() && ga.size() == 1 && ga[0].kind == HudAction::Kind::GalacticSelect);
+    CHECK(co.empty() && ga.size() == 1 && ga[0].kind() == HudAction::Kind::GalacticSelect);
 
     // GALAXY_MAP_PRESENTATION Â§1 map fleet buttons (one g_planet_fleet component, one instance per slot): a left click
     // picks the instance under the cursor -> GalacticSelect {fleet}; right click nothing; an own fleet drags to another
@@ -533,13 +534,13 @@ void test_anim_hack_drag() {
         };
         if (fleet_px.size() == 2) {
             std::vector<HudAction> a = click_at(gpf, fleet_px[1], Button::Left);
-            CHECK(a.size() == 1 && a[0].kind == HudAction::Kind::GalacticSelect && a[0].ids == std::vector<uint32_t>{960} &&
-                  a[0].unit == 100 && a[0].value == 2);
+            CHECK(a.size() == 1 && a[0].kind() == HudAction::Kind::GalacticSelect &&
+                  a[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{960});
             a = click_at(gpf, fleet_px[0], Button::Left);
-            CHECK(a.size() == 1 && a[0].ids == std::vector<uint32_t>{990} && a[0].value == 0);
+            CHECK(a.size() == 1 && a[0].as<hud_act::GalacticSelect>() && a[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{990});
             CHECK(click_at(gpf, fleet_px[1], Button::Right).empty());
             a = click_at(gpl, land_px, Button::Left);
-            CHECK(a.size() == 1 && a[0].ids == std::vector<uint32_t>{970} && a[0].value == -1);
+            CHECK(a.size() == 1 && a[0].as<hud_act::GalacticSelect>() && a[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{970});
             // Drag the own fleet onto planet 101.
             auto drag_stack = [&](Vec2f from, Vec2f to) {
                 std::vector<commands::EventData> out;
@@ -624,8 +625,9 @@ void test_anim_hack_drag() {
                 };
                 std::vector<HudAction> row_acts;
                 std::vector<commands::EventData> row_out = drop_on_row(0, row_acts);  // its own planet
-                CHECK(row_out.empty() && row_acts.size() == 1 && row_acts[0].kind == HudAction::Kind::Button &&
-                      row_acts[0].name == "g_special_ability" && row_acts[0].unit == 960 && row_acts[0].ids == std::vector<uint32_t>{100});
+                CHECK(row_out.empty() && row_acts.size() == 1 && row_acts[0].kind() == HudAction::Kind::FleetAbilityDrop &&
+                      row_acts[0].component_name == "g_special_ability" && row_acts[0].as<hud_act::FleetAbilityDrop>()->fleet == 960 &&
+                      row_acts[0].as<hud_act::FleetAbilityDrop>()->planet == 100);
                 row_acts.clear();
                 row_out = drop_on_row(1, row_acts);  // another planet: the move
                 CHECK(row_acts.empty() && row_out.size() == 1 && row_out[0] == commands::ev::move_object_to_object(960, 101));
@@ -691,7 +693,8 @@ void test_anim_hack_drag() {
                       {HudPointerEvent::Kind::Click, Button::Left, ri.hover_component, x, y}};
             hud.update_input(ri, false, false, 5.0, cmds, &acts);
             CHECK(cmds.empty());
-            return acts.size() == 1 && acts[0].ids.size() == 1 && acts[0].value == k ? acts[0].ids[0] : 0u;
+            const auto* sel = acts.size() == 1 ? acts[0].as<hud_act::GalacticSelect>() : nullptr;
+            return sel && sel->ids.size() == 1 ? sel->ids[0] : 0u;
         };
         CHECK(hud.hit_test(static_cast<int32_t>(slot_px(0, 2).x), static_cast<int32_t>(slot_px(0, 2).y)) == gpf);  // empty oval
         CHECK(fleet_at(0, 0) == 960 && fleet_at(0, 1) == 961 && fleet_at(0, 2) == 0);
@@ -1230,7 +1233,7 @@ void test_controls() {
     CHECK(pause_event(true).type() == commands::EventType::PortExtension && pause_event(true).u("subtype") == kPortPauseSubtype);
     {
         HotkeyTable table;
-        CHECK(table.binding(hk::kPause).key == vk::kPause && kHotkeySlots == 168 && hotkey_slot("Pause") == hk::kPause);
+        CHECK(table.binding(hk::kPause).key == vk::kPause && kHotkeySlots == 166 && hotkey_slot("Pause") == hk::kPause);
         HotkeyDispatcher disp;
         InputState in;
         std::vector<commands::EventData> cmds;
@@ -1345,7 +1348,7 @@ void test_controls() {
         // #175: the fleet groups checkbox shows the setting; unticked here, so Accept reports it off.
         CHECK(d && d->get("IDC_PORT_FLEET_GROUPS") && d->get("IDC_PORT_FLEET_GROUPS")->checked);
         if (d && d->get("IDC_PORT_FLEET_GROUPS")) d->set_checked("IDC_PORT_FLEET_GROUPS", false);
-        // Slider moves update the value label; key capture rebinds Pause to F8 (F9 is the HUD style key, #584); the queue modifier becomes Ctrl.
+        // Slider moves update the value label; key capture rebinds Pause to F8; the queue modifier becomes Ctrl.
         d->set_value("IDC_PORT_GALACTIC_FOV_SLIDER", 35);
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::ValueChanged, kPortControlsDialog, "IDC_PORT_GALACTIC_FOV_SLIDER", 35)},
                   InputFrame{}, acts);
@@ -1364,95 +1367,6 @@ void test_controls() {
               acts[1].kind == MenuAction::Kind::KeybindingsChanged);
         CHECK(keys.binding(hk::kPause).key == 0x77 && binds.binding(Action::Pause, 0).key == 0x77 && binds.queue_mods() == kModCtrl);
         CHECK(env.gui.find(kPortControlsDialog) == nullptr);
-    }
-    // #590 the Interface page: opened from the camera and controls page; it shows the host's settings, greys the Modern
-    // rows while Classic is chosen, and Accept reports the page (ApplyHud) and commits its two keys only.
-    {
-        Env env;
-        CHECK(env.script.merge(kPortDialogsRc) && env.gui.has_dialog(kPortHudDialog));
-        FrontEnd fe;
-        HotkeyTable keys;
-        Bindings binds;
-        MenuProviders p;
-        p.hotkeys = &keys;
-        p.bindings = &binds;
-        HudPageSettings hs;
-        hs.ui_scale = 125;
-        hs.modern.text_scale = 150;
-        hs.modern.colours = HudColours::ColourBlind;
-        hs.modern.panel_opacity = 60;
-        p.hud_settings = [&] { return hs; };
-        fe.init(env.gui, {}, p);
-        std::vector<MenuAction> acts;
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_MODS")}, InputFrame{}, acts);
-        CHECK(fe.top() == kPortControlsDialog);
-        const GuiDialog* c = env.gui.top();
-        CHECK(c && c->get("IDC_PORT_OPEN_HUD") && c->get("IDC_PORT_OPEN_HUD")->visible);
-        // An edit on the camera and controls page (Pause to F8) is not committed by the Interface page's Accept.
-        GuiDialog* cd = env.gui.top();
-        cd->focus("IDC_EDIT_PORT_PAUSE");
-        InputFrame f8;
-        f8.keys_pressed.set(0x77);
-        f8.keys_down.set(0x77);
-        fe.update({}, f8, acts);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortControlsDialog, "IDC_PORT_OPEN_HUD")}, InputFrame{}, acts);
-        CHECK(fe.top() == kPortHudDialog);
-        GuiDialog* d = env.gui.top();
-        CHECK(d && d->get("IDC_PORT_HUD_STYLE")->selected == 0 && d->get("IDC_PORT_HUD_TEXT_SIZE")->selected == 3 &&
-              d->get("IDC_PORT_HUD_COLOURS")->selected == 1 && d->get("IDC_PORT_HUD_OPACITY_SLIDER")->value == 60 &&
-              d->get("IDC_PORT_HUD_OPACITY_VALUE")->text == U"60 %" && d->get("IDC_PORT_HUD_KEY_HINTS")->checked &&
-              d->get("IDC_EDIT_PORT_HUD_STYLE")->text == U"F9" && d->get("IDC_EDIT_PORT_ALERT_JUMP")->text == U"F4");
-        CHECK(d && d->get("IDC_PORT_HUD_UI_SCALE")->items.size() == std::size(kUiScaleChoices));
-        CHECK(d && !d->get("IDC_PORT_HUD_TEXT_SIZE")->enabled && !d->get("IDC_PORT_HUD_CONTEXTUAL")->enabled);  // Classic: greyed
-        // The map side (#591) and the contextual deck (#587) are shown.
-        CHECK(d && d->get("IDC_PORT_HUD_MAP_SIDE")->visible && d->get("IDC_PORT_HUD_CONTEXTUAL")->visible &&
-              d->get("IDC_PORT_HUD_KEY_HINTS")->visible);
-        // Picking Modern enables the rows; the slider's label follows it.
-        d->set_selected("IDC_PORT_HUD_STYLE", 1);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortHudDialog, "IDC_PORT_HUD_STYLE", 1)}, InputFrame{}, acts);
-        CHECK(d->get("IDC_PORT_HUD_TEXT_SIZE")->enabled && d->get("IDC_PORT_HUD_CONTEXTUAL")->enabled &&
-              d->get("IDC_PORT_HUD_OPACITY_SLIDER")->enabled);
-        // High contrast has near-opaque panels: the opacity slider is greyed while it is chosen.
-        d->set_selected("IDC_PORT_HUD_COLOURS", 2);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortHudDialog, "IDC_PORT_HUD_COLOURS", 2)}, InputFrame{}, acts);
-        CHECK(!d->get("IDC_PORT_HUD_OPACITY_SLIDER")->enabled && d->get("IDC_PORT_HUD_TEXT_SIZE")->enabled);
-        d->set_selected("IDC_PORT_HUD_COLOURS", 1);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortHudDialog, "IDC_PORT_HUD_COLOURS", 1)}, InputFrame{}, acts);
-        CHECK(d->get("IDC_PORT_HUD_OPACITY_SLIDER")->enabled);
-        d->set_value("IDC_PORT_HUD_OPACITY_SLIDER", 90);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::ValueChanged, kPortHudDialog, "IDC_PORT_HUD_OPACITY_SLIDER", 90)}, InputFrame{}, acts);
-        CHECK(d->get("IDC_PORT_HUD_OPACITY_VALUE")->text == U"90 %");
-        d->set_selected("IDC_PORT_HUD_TEXT_SIZE", 5);
-        d->set_selected("IDC_PORT_HUD_MAP_SIDE", 1);
-        d->set_checked("IDC_PORT_HUD_ORDER_LABELS", false);
-        d->focus("IDC_EDIT_PORT_ALERT_JUMP");  // Jump to Alert -> F7 (free by default)
-        InputFrame f7;
-        f7.keys_pressed.set(0x76);
-        f7.keys_down.set(0x76);
-        fe.update({}, f7, acts);
-        CHECK(d->get("IDC_EDIT_PORT_ALERT_JUMP")->text == U"F7");
-        acts.clear();
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortHudDialog, "IDC_BUTTON_ACCEPT")}, InputFrame{}, acts);
-        CHECK(acts.size() == 2 && acts[0].kind == MenuAction::Kind::ApplyHud && acts[1].kind == MenuAction::Kind::KeybindingsChanged);
-        if (acts.size() == 2) {
-            const HudPageSettings& got = acts[0].hud;
-            CHECK(got.style == HudStyle::Modern && got.ui_scale == 125 && got.modern.text_scale == 200 && got.modern.map_right &&
-                  !got.modern.order_labels && got.modern.panel_opacity == 90 && got.modern.colours == HudColours::ColourBlind);
-        }
-        CHECK(keys.binding(hk::kAlertJump).key == 0x76 && keys.binding(hk::kPause).key != 0x77);
-        CHECK(fe.top() == kPortControlsDialog);  // back to the page it was opened from
-        // A stored text size between rows (118 %) is kept while its row is untouched; Defaults then Accept gives 115 %.
-        hs.modern.text_scale = 118;
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortControlsDialog, "IDC_PORT_OPEN_HUD")}, InputFrame{}, acts);
-        acts.clear();
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortHudDialog, "IDC_BUTTON_ACCEPT")}, InputFrame{}, acts);
-        CHECK(!acts.empty() && acts[0].kind == MenuAction::Kind::ApplyHud && acts[0].hud.modern.text_scale == 118);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortControlsDialog, "IDC_PORT_OPEN_HUD")}, InputFrame{}, acts);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortHudDialog, "IDC_DEFAULTS_BUTTON")}, InputFrame{}, acts);
-        acts.clear();
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortHudDialog, "IDC_BUTTON_ACCEPT")}, InputFrame{}, acts);
-        CHECK(!acts.empty() && acts[0].kind == MenuAction::Kind::ApplyHud && acts[0].hud.modern.text_scale == kModernTextScaleDefaultPct &&
-              acts[0].hud.style == HudStyle::Classic);
     }
     // the mod picker. The port's main-menu Mods button (shown only with a mods provider), the rows (the active one
     // marked and selected first), a selection asks the host for the row's report (CheckMod), the report arriving enables

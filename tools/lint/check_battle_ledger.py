@@ -21,11 +21,17 @@ TacticalBattle (the first ledger) keeps its own rules, described here:
 Every data member of TacticalBattle (engine/apps/sim/include/alamo/sim/tactical_battle.hpp) is declared once in the
 ledger engine/apps/sim/src/tactical_battle_ledger.hpp as SAVED (written by state_io or a module save part), REBUILT (set
 again by the rebuilt battle's setup from the same inputs) or DERIVED (recomputed from saved state: caches, per-tick
-scratch, host-fed gates). This check fails when
+scratch, host-fed gates). A SAVED entry also says whether the per-tick CRC covers it (#797): SAVED(member, how, hashed)
+or SAVED(member, how, "unhashed: <reason>"). Hashed means named by a battle hash function: TacticalBattle::hash*,
+TacticalBattle::*_hash, or an inline TacticalBattle accessor that a CampaignBattles::hash_* body calls on battle_
+(battle_->movement().hash_units(h) hashes movement_). This check fails when
   - a member is missing from the ledger, or listed twice, or the ledger names something that is not a member;
   - state_io (tactical_battle_save.cpp) touches a member the ledger does not mark SAVED, or a SAVED entry of kind
     "state" is not touched by state_io;
-  - a SAVED entry of kind "part" (a module system written by write_part) is not named in write_part.
+  - a SAVED entry of kind "part" (a module system written by write_part) is not named in write_part;
+  - a SAVED entry has no `hashed` / "unhashed: <reason>" (a new saved member must say), a `hashed` one is in no battle
+    hash function, or an "unhashed" one is in one (fix the ledger, not the hash: adding a member to the hash moves every
+    CRC log and is a declared behaviour change of its own).
 The battle itself checks the state_io side at run time too (TacticalBattle::check_save_ledger, a probe archive: every
 field state_io walks lies inside a SAVED member and every SAVED "state" member is walked), from the save-and-continue
 test (alamo_sim_save_continue_tests).
@@ -49,6 +55,9 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 HEADER = os.path.join(ROOT, "engine", "apps", "sim", "include", "alamo", "sim", "tactical_battle.hpp")
 LEDGER = os.path.join(ROOT, "engine", "apps", "sim", "src", "tactical_battle_ledger.hpp")
 SAVE = os.path.join(ROOT, "engine", "apps", "sim", "src", "tactical_battle_save.cpp")
+SIM_SRC = os.path.join(ROOT, "engine", "apps", "sim", "src")
+CAMPAIGN = os.path.join(SIM_SRC, "campaign_battles.cpp")
+BATTLE_HASH_FNS = [r"hash\w*", r"\w+_hash"]
 
 # Statements that declare no instance data. `static` data members are shared by every battle, not battle state.
 SKIP_STARTS = ("using ", "friend ", "static ", "static_assert", "template", "typedef ", "#", "explicit ", "virtual ",
@@ -301,7 +310,90 @@ def chunk_writer(header_text, name):
                for m in re.finditer(r"\bvoid\s+write_\w+\s*\([^)]*\)\s*const\s*\{([^{}]*)\}", t))
 
 
-def check(header_text, ledger_text, save_text):
+def without_line_comments(text):
+    """`//` comments out, string literals kept (the ledger's reasons are strings)."""
+    out = []
+    for line in text.splitlines():
+        in_str, k = False, 0
+        while k < len(line):
+            c = line[k]
+            if c == '"' and (k == 0 or line[k - 1] != "\\"):
+                in_str = not in_str
+            elif not in_str and line.startswith("//", k):
+                line = line[:k]
+                break
+            k += 1
+        out.append(line)
+    return "\n".join(out)
+
+
+SAVED_CRC_RE = re.compile(r'\bSAVED\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_]+)\s*(?:,\s*(hashed|unhashed|"(?:[^"\\]|\\.)*"))?\s*\)')
+
+
+def ledger_crc(text):
+    """{member: the third SAVED argument as written ('' when absent)} of every SAVED entry."""
+    out = {}
+    for m in SAVED_CRC_RE.finditer(without_line_comments(text)):
+        if m.group(1) in ("m", "member", "name"):
+            continue  # the macro's own parameter list
+        out[m.group(1)] = m.group(3) or ""
+    return out
+
+
+def battle_hash_use(header_text, battle_texts, campaign_text):
+    """{member: [hash function names]} for the TacticalBattle members the battle's CRC systems name: the bodies of
+    TacticalBattle::hash* / *_hash (out of class in battle_texts, inline in the class) and of the inline accessors a
+    CampaignBattles::hash_* body calls on battle_."""
+    members = data_members(header_text)
+    if members is None:
+        return {}
+    body = class_body(re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text)), "TacticalBattle")
+    bodies = function_bodies(battle_texts, "TacticalBattle", BATTLE_HASH_FNS, body)
+    accessors = set()
+    for _, b in function_bodies([campaign_text], "CampaignBattles", [r"hash_\w+"]):
+        accessors |= set(re.findall(r"\bbattle_\s*->\s*([A-Za-z_]\w*)\s*\(", b))
+    accessors = sorted(a for a in accessors if not any(re.fullmatch(p, a) for p in BATTLE_HASH_FNS))
+    if accessors:
+        bodies += function_bodies([], "TacticalBattle", [re.escape(a) for a in accessors], body)
+    return named(bodies, set(members))
+
+
+def battle_hash_sources():
+    """The comment-stripped texts battle_hash_use reads: TacticalBattle's sources (tactical_battle*.cpp / .hpp) and
+    campaign_battles.cpp."""
+    texts = []
+    for f in sorted(os.listdir(SIM_SRC)):
+        if f.startswith("tactical_battle") and f.endswith((".cpp", ".hpp")):
+            with open(os.path.join(SIM_SRC, f), encoding="utf-8") as fh:
+                texts.append(strip_comments(fh.read()))
+    with open(CAMPAIGN, encoding="utf-8") as fh:
+        return texts, strip_comments(fh.read())
+
+
+def check_crc(entries, crc, use):
+    """The hashed / unhashed claims of the SAVED entries against the hash functions' use."""
+    errors = []
+    for kind, name, how in entries:
+        if kind != "SAVED":
+            continue
+        claim = crc.get(name, "")
+        hashed_by = sorted(set(use.get(name, [])))
+        if claim == "hashed":
+            if not hashed_by:
+                errors.append(f"ledger: SAVED({name}, {how}, hashed) is named by no battle hash function "
+                              f"(TacticalBattle::hash* / *_hash, or a CampaignBattles::hash_* accessor): mark it "
+                              f"\"unhashed: <reason>\"")
+        elif claim.startswith('"unhashed:') and claim[len('"unhashed:'):-1].strip():
+            if hashed_by:
+                errors.append(f"ledger: SAVED({name}, {how}, unhashed) is named by {', '.join(hashed_by)} (mark it hashed)")
+        else:
+            errors.append(f"ledger: SAVED({name}, {how}) needs `hashed` or \"unhashed: <reason>\" as its third "
+                          f"argument (is it in the per-tick CRC?)")
+    return errors
+
+
+def check(header_text, ledger_text, save_text, hash_sources=None):
+    """hash_sources: (battle texts, campaign_battles text) for the hashed / unhashed claims; None reads the real files."""
     errors = []
     members = data_members(header_text)
     if members is None:
@@ -346,6 +438,9 @@ def check(header_text, ledger_text, save_text):
             errors.append(f"write_part: SAVED({name}, part) is not written by write_part")
         if how == "chunk" and not chunk_writer(header_text, name):
             errors.append(f"SAVED({name}, chunk): no inline TacticalBattle::write_*() const in tactical_battle.hpp writes it")
+    battle_texts, campaign_text = hash_sources if hash_sources is not None else battle_hash_sources()
+    errors += check_crc(entries, ledger_crc(ledger_text),
+                        battle_hash_use(header_text, battle_texts + [strip_comments(header_text)], campaign_text))
     return errors
 
 
@@ -651,6 +746,7 @@ def selftest():
 
 
 def selftest_battle():
+    check_real = globals()["check"]
     header = """
 class TacticalBattle {
 public:
@@ -677,11 +773,11 @@ private:
 """
     ledger = """
 #define ALAMO_TACTICAL_BATTLE_LEDGER(SAVED, REBUILT, DERIVED) \\
-    SAVED(groups_, chunk) \
-    SAVED(a_, state, "x") \\
-    SAVED(b_, state, "x") \\
-    SAVED(arr_, state, "") \\
-    SAVED(sys_, part, "") \\
+    SAVED(groups_, chunk, "unhashed: written by its own chunk") \
+    SAVED(a_, state, hashed) \\
+    SAVED(b_, state, hashed) \\
+    SAVED(arr_, state, "unhashed: a // cache") \\
+    SAVED(sys_, part, hashed) \\
     REBUILT(hints_, "map load") \\
     DERIVED(cb_, "host") \\
     DERIVED(own_, "cache") \
@@ -690,11 +786,34 @@ private:
     save = """
 void TacticalBattle::state_io(Ar& a, Self& b) { a(b.a_, b.b_); a(b.arr_[0]); (void)b.g(); }
 void TacticalBattle::write_part(SavePart p, ByteWriter& w) const { put_system(w, sys_.get()); }
+void TacticalBattle::hash(StateHasher& h) const { h.i32(a_); s4_hash(h); }
+void TacticalBattle::s4_hash(StateHasher& h) const { h.i32(b_); }
 """
+    campaign = """
+void CampaignBattles::hash_sys(StateHasher& h) const { if (battle_) battle_->sys().hash(h); }
+void CampaignBattles::write_state(ByteWriter& w) const { battle_->groups().write(w); }
+"""
+    header = header.replace("    void write_groups(", "    X& sys() { return *sys_; }\n    Groups& groups() { return groups_; }\n    void write_groups(")
+
+    def check(h, ld, sv):  # the real check, with this test's hash sources
+        return check_real(h, ld, sv, ([strip_comments(sv)], strip_comments(campaign)))
     got = data_members(header)
     want = ["cb_", "groups_", "a_", "b_", "hints_", "arr_", "sys_", "own_", "c_"]
     assert got == want, got
     assert check(header, ledger, save) == [], check(header, ledger, save)
+    # the hashed / unhashed claims (#797): an unmarked SAVED entry, a hashed one no hash names, an unhashed one a hash names
+    e = check(header, ledger.replace("SAVED(b_, state, hashed)", "SAVED(b_, state)"), save)
+    assert len(e) == 1 and "SAVED(b_, state) needs `hashed`" in e[0], e
+    e = check(header, ledger, save.replace("h.i32(b_);", ""))
+    assert len(e) == 1 and "SAVED(b_, state, hashed) is named by no battle hash function" in e[0], e
+    e = check(header, ledger, save.replace("h.i32(b_);", "h.i32(b_); h.u32(arr_[0]);"))
+    assert len(e) == 1 and "SAVED(arr_, state, unhashed) is named by s4_hash" in e[0], e
+    e = check(header, ledger.replace('"unhashed: a // cache"', '"unhashed: "'), save)
+    assert len(e) == 1 and "SAVED(arr_, state) needs" in e[0], e
+    e = check(header, ledger.replace('"unhashed: a // cache"', '"cache"'), save)
+    assert len(e) == 1 and "SAVED(arr_, state) needs" in e[0], e
+    e = check(header, ledger.replace("SAVED(sys_, part, hashed)", 'SAVED(sys_, part, "unhashed: x")'), save)
+    assert len(e) == 1 and "SAVED(sys_, part, unhashed) is named by sys" in e[0], e  # through the accessor
     # a member missing from the ledger
     e = check(header.replace("int c_{3};", "int c_{3};\n    bool d_ = false;"), ledger, save)
     assert len(e) == 1 and "d_ is missing" in e[0], e

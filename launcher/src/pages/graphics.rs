@@ -809,7 +809,7 @@ fn settings(app: &App, st: &mut State, ui: &mut egui::Ui, todo: &mut Option<Do>)
                 }
             });
             ui.label(theme::faint(
-                "The game always runs in a window. A size larger than the desktop work area becomes a borderless window covering the monitor.",
+                "Full screen, borderless or windowed is chosen in the game's own Video options. In windowed mode, a size larger than the desktop work area becomes a borderless window covering the monitor.",
             ));
             ui.add_space(4.0);
             theme::separator(ui);
@@ -835,7 +835,6 @@ fn settings(app: &App, st: &mut State, ui: &mut egui::Ui, todo: &mut Option<Do>)
                     opts.set("frame_cap", v);
                 }
             });
-            flag_row(ui, opts, "hardware_mouse", "Hardware mouse cursor", "Let Windows draw the cursor instead of the game.");
         });
         ui.add_space(6.0);
 

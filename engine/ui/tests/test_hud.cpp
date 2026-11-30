@@ -1578,14 +1578,22 @@ void test_tactical_hud_fleet_groups() {
         const Vec2f px = hud.canvas().canvas_to_pixel(c.x, c.y);
         CHECK(hud.hit_test(static_cast<int32_t>(px.x), static_cast<int32_t>(px.y)) == kFleetTabHitBase);
     }
+    // #177: a left click as the router delivers it (press, release, click), through update_input.
+    const auto left_click = [&](int32_t component) {
+        std::vector<commands::EventData> o;
+        RoutedInput ri;
+        ri.hover_component = component;
+        ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, component, 0, 0},
+                  {HudPointerEvent::Kind::Release, Button::Left, component, 0, 0},
+                  {HudPointerEvent::Kind::Click, Button::Left, component, 0, 0}};
+        hud.update_input(ri, false, false, 1.0, o, nullptr);
+        return o;
+    };
     // A tab click selects the whole group (15 included); a portrait click in the run selects its units of that type.
-    std::vector<commands::EventData> cmds;
-    const HudPointerEvent tab_click{HudPointerEvent::Kind::Click, Button::Left, kFleetTabHitBase, 0, 0};
-    hud.on_pointer(std::span<const HudPointerEvent>(&tab_click, 1), cmds);
-    const HudPointerEvent slot_click{HudPointerEvent::Kind::Click, Button::Left, t.find("s_select_00"), 0, 0};
-    hud.on_pointer(std::span<const HudPointerEvent>(&slot_click, 1), cmds);
-    CHECK(cmds.size() == 2 && cmds[0] == commands::ev::select({10, 11, 15}) && cmds.size() == 2 &&
-          cmds[1] == commands::ev::select({10, 11}));
+    std::vector<commands::EventData> cmds = left_click(kFleetTabHitBase);
+    CHECK(cmds.size() == 1 && cmds[0] == commands::ev::select({10, 11, 15}));
+    cmds = left_click(t.find("s_select_00"));
+    CHECK(cmds.size() == 1 && cmds[0] == commands::ev::select({10, 11}));
     // Overflow with two slots: 12 (type 2) joins a second group, so three entries: the second slot is "+N".
     std::vector<HudFleetGroup> two = one;
     two.push_back(HudFleetGroup{8, U"", false, {12}});
@@ -1604,20 +1612,10 @@ void test_tactical_hud_fleet_groups() {
              {HudPointerEvent::Kind::Release, Button::Right, kFleetTabHitBase, 0, 0},
              {HudPointerEvent::Kind::Click, Button::Right, kFleetTabHitBase, 0, 0}};
     hud.update_input(r, false, false, 1.0, out, &acts);
-    CHECK(out.empty() && acts.size() == 1 && acts[0].kind == HudAction::Kind::FleetGroupRename && acts[0].value == 7 &&
-          acts[0].name == "Vanguard");
+    CHECK(out.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::FleetGroupRename &&
+          acts[0].as<hud_act::FleetGroupRename>()->group == 7 && acts[0].as<hud_act::FleetGroupRename>()->name == "Vanguard");
 
     // #177: Merge on the oldest tab when the selection spans two groups; Split on a tab whose group is partly selected.
-    const auto left_click = [&](int32_t component) {
-        std::vector<commands::EventData> o;
-        RoutedInput ri;
-        ri.hover_component = component;
-        ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, component, 0, 0},
-                  {HudPointerEvent::Kind::Release, Button::Left, component, 0, 0},
-                  {HudPointerEvent::Kind::Click, Button::Left, component, 0, 0}};
-        hud.update_input(ri, false, false, 1.0, o, nullptr);
-        return o;
-    };
     const auto has_box = [&](int32_t component) {
         for (const HudHitBox& hb : hud.hit_boxes())
             if (hb.component == component) return true;
@@ -1675,12 +1673,23 @@ void test_tactical_hud() {
         const int32_t hit = hud.hit_test(static_cast<int32_t>(px.x), static_cast<int32_t>(px.y));
         CHECK(hit == t.find("s_select_00"));
         CHECK(hud.hit_test(static_cast<int32_t>(w / 2), 10) == -1);
-        std::vector<commands::EventData> cmds;
-        const HudPointerEvent click{HudPointerEvent::Kind::Click, Button::Left, hit, 0, 0};
-        hud.on_pointer(std::span<const HudPointerEvent>(&click, 1), cmds);
-        const HudPointerEvent rclick{HudPointerEvent::Kind::Click, Button::Right, hit, 0, 0};
-        hud.on_pointer(std::span<const HudPointerEvent>(&rclick, 1), cmds);
+        // through update_input (the game's path): press, release, click as the router delivers them
+        const auto click_at = [&](Button b) {
+            std::vector<commands::EventData> o;
+            RoutedInput ri;
+            ri.hover_component = hit;
+            ri.hud = {{HudPointerEvent::Kind::Press, b, hit, 0, 0}, {HudPointerEvent::Kind::Release, b, hit, 0, 0},
+                      {HudPointerEvent::Kind::Click, b, hit, 0, 0}};
+            hud.update_input(ri, false, false, 1.0, o, nullptr);
+            return o;
+        };
+        std::vector<commands::EventData> cmds = click_at(Button::Left);
         CHECK(cmds.size() == 1 && cmds[0] == commands::ev::select({10, 11}));
+        CHECK(click_at(Button::Right).empty());
+        {  // the pointer leaves the HUD again (no hover look in the draw lists below)
+            std::vector<commands::EventData> o;
+            hud.update_input(RoutedInput{}, false, false, 1.0, o, nullptr);
+        }
         // Determinism: the same inputs give the same draw list.
         const uint64_t d1 = hud.draw_list().digest();
         hud.build(fr, units, types);
@@ -1864,7 +1873,7 @@ void test_tactical_panels() {
     std::vector<commands::EventData> cmds;
     std::vector<HudAction> acts;
     click(resume, cmds, acts);
-    CHECK(cmds.empty() && acts.size() == 1 && acts[0].kind == HudAction::Kind::ResumeGame && acts[0].name == "attack_button");
+    CHECK(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::ResumeGame && acts[0].component_name == "attack_button");
     fr.pause_banner = false;
     hud.build(fr, {}, {});
     CHECK(!hud.stats().pause_banner && !resume_hit());

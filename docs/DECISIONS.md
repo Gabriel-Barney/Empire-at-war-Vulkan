@@ -78,6 +78,18 @@ which kept clang 20 as a nightly second compiler.
   builds it failed where MSVC passed 14 times, mostly flakes. One pinned toolchain is simpler to install, cache and
   diagnose.
 
+## No C-runtime math in sim code
+
+Gabriel, 2026-11-29. Was listed under "Side goals deferred" as "a C-runtime math ban in sim folders"; it is a
+determinism rule, not a speed goal.
+
+Sim code (`tests/simulation_paths.txt`) does not call CRT transcendentals (`sin`, `cos`, `pow`, `exp`, `log`, `atan2`
+and the rest, with their `f` / `l` variants); it uses `alamo/core/dmath.hpp`, built only from IEEE `+ - * /` and
+`sqrt`. `sqrt`, `floor`, `ceil`, `trunc`, `round`, `fmod` and `fabs` are exact and allowed. The CTest
+`alamo_core_sim_math_lint` (`tools/lint/check_sim_math.py`) enforces it. Why: CRT transcendentals are not specified to
+the last bit, and an MSVC runtime update or the CPU-dependent code paths inside the CRT can change their results, which
+would move per-tick CRCs, saves and goldens with no change to the port.
+
 ## Approved third-party dependencies
 
 Gabriel, 2026-10-27 onward. `engine/` takes no third-party dependency without Gabriel's OK. Each approved one is pinned
@@ -206,26 +218,16 @@ retail behaviour. Design: the claude.ai doc "Fleet groups design" (2026-11-13). 
   arrival falls back to the galactic-fleet rule. A landing that unloads in steps follows the pick at every step. The
   pad's label shows the pick, or with "Auto:" what the galactic-fleet rule would give.
 
-## Modern HUD: exception to the current focus
+## Modern HUD removed
 
-Gabriel, 2026-11-24. A named exception to "Current focus: parity tiers 1 and 2 only".
+Gabriel, 2026-11-28. Replaces "Modern HUD: exception to the current focus" (2026-11-24, issue #520).
 
-A second HUD style, Modern, is built for tactical battles (space and land) and the galactic map, although retail has
-only one HUD. Spec: issue #520; design: the claude.ai canvas "Modern HUD redesign" (v2, 2026-11-24). Rules:
-
-- **Classic is the retail HUD and stays exactly as it is.** Modern is a separate view over the same HUD feed
-  (`TacticalHudFrame`, `GalacticHudFrame`); it does not change the retail shells, `HudLayout` or the Classic HUD code, so
-  Classic goldens and retail captures must not change.
-- **The player chooses.** Modern or Classic in a port options page, from a switch on the HUD and with a rebindable
-  hotkey; the switch takes effect at once, in battle too. Profile key `hud_style=classic|modern`. **Classic is the
-  default**, and scripted, smoke and benchmark runs always use Classic.
-- **Presentation only.** For the same intent Modern sends the same commands and HUD actions as Classic; the style, its
-  options and its hotkey are never read by the simulation, are not in the command stream, saves or tick CRC.
-- **Modern's readability rules:** text meets Xbox accessibility guideline 101 (18 px at 1080p) at its default text size
-  of 115 %, scalable to 200 %; friend and enemy, hull and shields, and enabled and disabled controls differ by shape or
-  pattern as well as colour.
-- Not part of the exception: restyling the galactic dialogs and side panels, the front end and the pause menu, and a
-  high-legibility font (a font asset needs its own dependency decision under "Approved third-party dependencies").
+The second HUD style is removed, not kept on disk: the Modern tactical and galactic views, the Modern / Classic switch
+(its F9 and F4 hotkeys and the `hud_style` profile key), the Interface options page with the Modern options, and the HUD
+feeds and read-only sim queries only Modern read (the alert strip, drop zones, idle units, lagging fleet members, group
+and wing health, hero slots). The retail HUD is the only HUD. Click and draw rules that were pulled into shared functions
+while Modern was built stay, because the retail HUD calls them. A video profile that still has `hud_style` or `hud_*`
+Modern keys loads; the keys are ignored and dropped on the next save.
 
 ## Current focus: parity tiers 1 and 2 only
 
@@ -233,8 +235,8 @@ Gabriel, 2026-11-10, until he lifts it.
 
 Work goes to tier-1 and tier-2 parity (tiers defined in `docs/SIMULATION.md`). Tier-3 work (internals, performance,
 port-only features) is not started unless a section here names it as an exception, as "Fleet groups: exception to the
-current focus", "Modern HUD: exception to the current focus", "Mod support: exception to the current focus", "FSR
-upscaling" and "XeSS upscaling" do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
+current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
+current focus", "FSR upscaling" and "XeSS upscaling" do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
 tier (tools, harness, UI) is done when it serves tier-1 or tier-2 work. Lifting the focus is
 Gabriel's call.
 
@@ -314,7 +316,7 @@ Gabriel, 2026-11-06.
 
 These side goals are off the plan until the core game and mod compatibility are complete: first-launch shader
 precompile, loading and build speed (per-map preload, LTO / PGO, a performance regression gate), CPU efficiency (job
-system rework, scratch arenas, parallel AI scoring, a C-runtime math ban in sim folders), GPU efficiency (half-resolution
+system rework, scratch arenas, parallel AI scoring), GPU efficiency (half-resolution
 particles, cheaper water) and graphics fidelity. Why: performance goals were already met with wide margins (worst tick
 p99 2.2 ms against a 16.7 ms budget). It is a deferral, not a ban: no one starts any of it without a new decision here.
 The definitions are in `legacy docs/DEFERRED_SIDE_GOALS.md`. The repeatable benchmark side goal (fixed saves, recorded
@@ -509,14 +511,16 @@ Gabriel, 2026-11-14 (asked for better frame times at high worker counts).
 scheduled last; above-normal priority halved the loaded frame p99. Scheduling only: nothing reads it, results and CRCs
 do not change. `alamo_headless` and the test executables stay at normal priority.
 
-## fxc ships in test builds
+## fxc is never packaged
 
-Gabriel, 2026-11-16.
+Gabriel, 2026-11-29. Replaces "fxc ships in test builds" (Gabriel, 2026-11-16), which let private test builds carry fxc.
 
-`fxc.exe` and `d3dcompiler_47.dll` (Windows SDK) may ship in test builds, which stay private to Gabriel. With them,
-`alamo_game` and `alamo_mod_check` run the `.fx` prebuild by themselves when a mod is mounted; without them the fallback
-still works and the report says the source is not compiled. A public release needs this asked again. (The same entry's
-one-off permission for Claude to drive `alamo_game` was for two runs on 2026-11-16 only and is not carried over.)
+`fxc.exe` and `d3dcompiler_47.dll` (Windows SDK) are never in a package: `dev.cmd package` refuses them (`tools/dev.py`
+`NEVER_PACKAGED`, README.md "Internal packages"). `alamo_game` and `alamo_mod_check` run the `.fx` prebuild by
+themselves when a mod is mounted and fxc is found (`$ALAMO_FXC`, a copy someone puts in `fxc\` beside the exe, or the
+toolchain's); without it the fallback still works and the report says the source is not compiled. Why: no Microsoft SDK
+redistributable in anything handed to a tester, and one rule instead of two that disagreed. (The 2026-11-16 entry's
+one-off permission for Claude to drive `alamo_game` was for two runs on that day only and is not carried over.)
 
 ## Release symbols
 
@@ -561,3 +565,28 @@ Why: the rules `ai_order` keeps are RE-cited as AI-specific (Move_Internal flags
 attack order per target group; the task force as one group order; Attack_Move on a non-hostile object; the task-force
 Order_Attack refusal drop), and there is no [M] or better evidence that retail's AI orders behave like player command
 events. Merging would replace cited AI behaviour with the player path's. Revisit only with such evidence.
+
+## Testable seams in apps/sim: exception to the current focus
+
+Gabriel, 2026-11-28 (#794, recorded by #809). A named exception to "Current focus: parity tiers 1 and 2 only".
+
+Tier-3 work that gives `apps/sim` testable seams may proceed while the current focus stands: a battle read view for
+presentation, one wiring of the script hooks, one session assembly, one unit-removal function, building a battle in a
+test without the whole session, and hangar glue behind its own interface. It covers the tier-3 tickets of phases 2 to 4
+of the architecture roadmap (#794): #810, #811, #812, #815, #817, #818, #820, #821, #822, #823; and #825, #826, #827 once
+each has the decision #794 asks for. Two conditions bind every pull request under it:
+
+- **`Behaviour: none` only.** The pull request declares `Behaviour: none` and keeps every CRC log byte-identical. A
+  change that needs any other `Behaviour:` line is not covered and waits for the focus to lift, or for its own
+  exception.
+- **Only after the behaviour check has landed** (#795: the synthetic scenarios' checkpoint CRC logs compared with the
+  stored references in `landing`), so `Behaviour: none` is verified, not just declared.
+
+Moving the tactical HUD and host rules out of the game host `App` into the library the synthetic tests link (phase 1,
+#802 to #806) is harness work that serves tier 1, and needs no exception: "Work without a tier (tools, harness, UI) is
+done when it serves tier-1 or tier-2 work".
+
+Why: the hot spots the 2026-11-28 audit found (`App`, `sim::TacticalBattle`, the hand-kept save / hash / hook lists) are
+where tier-1 fixes keep landing, and today much of that code is reachable only through the game executable or a full
+session. Seams that change no behaviour make the tier-1 and tier-2 work cheaper to verify; the behaviour check makes
+"no behaviour" a checked fact rather than a claim.

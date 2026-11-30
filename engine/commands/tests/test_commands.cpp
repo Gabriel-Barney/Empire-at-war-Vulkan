@@ -19,6 +19,7 @@
 #include "alamo/commands/event_types.hpp"
 #include "alamo/commands/events.hpp"
 #include "alamo/commands/pipeline.hpp"
+#include "alamo/commands/port_subtypes.hpp"
 #include "alamo/commands/recording.hpp"
 #include "alamo/commands/scheduler.hpp"
 #include "alamo/core/bytes.hpp"
@@ -899,6 +900,38 @@ void test_wide_players() {
     CHECK(std::vector<uint8_t>(w3.bytes().begin(), w3.bytes().end()) == v2);
 }
 
+// #798: the port subtypes (PortExtension 63) are one table. Every id is distinct, none falls in the Lua order range, and
+// each keeps the value recorded command streams and saves carry (never renumbered or regrouped).
+void test_port_subtypes() {
+    namespace ps = port_subtype;
+    for (size_t i = 0; i < kPortSubtypes.size(); ++i) {
+        const PortSubtype& a = kPortSubtypes[i];
+        CHECK(!a.name.empty());
+        CHECK(a.id < ps::kLuaOrderBase || a.id > ps::kLuaOrderLast);
+        for (size_t j = i + 1; j < kPortSubtypes.size(); ++j) {
+            CHECK(a.id != kPortSubtypes[j].id);
+            CHECK(a.name != kPortSubtypes[j].name);
+        }
+    }
+    CHECK(ps::kLuaOrderBase == 0x4C00 && ps::kLuaOrderLast == 0x4CFF);
+    // the wire values, byte for byte
+    CHECK(ps::kRename == 0x524E && kRenameSubtype == 0x524E);
+    CHECK(ps::kFleetCohesion == 0x4643 && kPortFleetCohesionSubtype == 0x4643);
+    CHECK(ps::kFleetGroup == 0x4647);
+    CHECK(ps::kPause == 0x5041);
+    CHECK(ps::kBattleChoice == 0x4243);
+    CHECK(ps::kTacticalAutoResolve == 0x5441);
+    CHECK(ps::kAiDifficulty == 0x4144);
+    CHECK(ps::kStoryUi == 0x5355);
+    CHECK(ps::kStoryEsc == 0x5345);
+    CHECK(ps::kLaneGlobal == 0x4147);
+    CHECK(ps::kLaneHost == 0x4148);
+    CHECK(ps::kLaneWrite == 0x4157);
+    CHECK(ps::kHeadlessSetPerception == 0x8001);
+    CHECK(ps::kHeadlessSetRevealed == 0x8002);
+    CHECK(ps::kHeadlessFleetMove == 0x8003);
+}
+
 int main() {
     test_catalogue();
     test_quantizers();
@@ -913,6 +946,7 @@ int main() {
     test_pipeline_save();
     test_old_streams();
     test_wide_players();
+    test_port_subtypes();
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);
         return 1;

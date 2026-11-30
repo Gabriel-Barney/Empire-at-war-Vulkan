@@ -263,8 +263,6 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // perception
     GalacticSnapshot snap;
     GalacticPerception perc;
-    std::vector<PerceptionMemory> mem;
-    std::unique_ptr<GalacticTokenResolver> s2;
     GalacticSimTokenResolver res;
     int64_t perception_frame = -1;
     // Script_<File> evaluators: one shared Lua instance per file, loaded on first use (AI_GALACTIC_2 §4.4).

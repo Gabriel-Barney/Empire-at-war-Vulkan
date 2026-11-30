@@ -458,9 +458,6 @@ void test_edge_cost_rules() {
     human.revealed = Bitset();
     human.hidden = mk({1});
     CHECK(d.run(human, all) == via_mid);    // hidden byte ignored on the human path
-    human.revealed = mk({0, 2, 3});
-    human.multiplayer = true;
-    CHECK(d.run(human, all) == via_mid);    // multiplayer: no gate
 
     PlayerView ai;  // non-human with an AI system: gated by flag 5, both ends Is_Planet_Revealed
     ai.has_ai_system = true;
@@ -473,8 +470,6 @@ void test_edge_cost_rules() {
     CHECK(d.run(ai, all) == via_mid);
     ai.hidden = mk({1});
     CHECK(d.run(ai, all) == via_alt);       // hidden beats the fog option
-    ai.multiplayer = true;
-    CHECK(d.run(ai, all) == via_mid);       // multiplayer: Is_Planet_Revealed is true
     PlayerView noai;                         // non-human without AI system: no gate at all
     noai.revealed = mk({0, 2, 3});
     noai.hidden = mk({1});

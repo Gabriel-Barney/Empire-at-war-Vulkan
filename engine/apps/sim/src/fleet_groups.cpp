@@ -430,37 +430,6 @@ float FleetGroups::progress(const FleetMember& m, const FleetUnitInfo& u) {
     return m.start_dist > 1.0e-3f ? 1.0f - mv::distance(u.pos, m.goal) / m.start_dist : 1.0f;
 }
 
-std::vector<FleetGroups::Lagging> FleetGroups::lagging(const InfoFn& info) const {
-    std::vector<Lagging> out;
-    if (!(straggler_distance > 0.0f)) return out;
-    struct Moving {
-        objects::ObjectId id;
-        float p, start_dist;
-        bool leader;
-    };
-    std::vector<Moving> moving;
-    for (const FleetGroup& g : groups_) {
-        if (!g.moving) continue;
-        moving.clear();
-        for (const FleetMember& m : g.members) {
-            if (!m.moving) continue;
-            const FleetUnitInfo u = info(m.id);
-            if (!u.valid || !u.has_goal) continue;
-            moving.push_back({m.id, progress(m, u), m.start_dist, u.max_speed > 0.0f});
-        }
-        Lagging l;
-        l.group = g.id;
-        for (const Moving& s : moving)
-            for (const Moving& lead : moving)
-                if (lead.leader && lead.id != s.id && (lead.p - s.p) * lead.start_dist > straggler_distance) {
-                    l.members.push_back(s.id);
-                    break;
-                }
-        if (!l.members.empty()) out.push_back(std::move(l));
-    }
-    return out;
-}
-
 void FleetGroups::hash(StateHasher& h) const {
     h.u16(next_id_);
     if (!assigned_.empty()) {  // #645: only once a pick exists, so a battle without one hashes as before

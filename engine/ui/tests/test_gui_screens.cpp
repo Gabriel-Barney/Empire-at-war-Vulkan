@@ -268,27 +268,19 @@ void test_targeting() {
     {
         TargetingController tc;
         InputState in;
-        HudAction a;
-        a.kind = HudAction::Kind::BeginAbilityTargeting;
-        a.ability_type = 30;
-        a.ids = {5, 6};
-        a.queued = true;
+        const HudAction a(hud_act::BeginAbilityTargeting{.ability_type = 30, .users = {5, 6}, .queued = true});
         CHECK(tc.begin(a) && tc.active() && tc.target_kind() == TargetKind::Object);
         std::vector<UiOrder> out;
         CHECK(click(tc, in, 400, 300, L, 1.0, out));
         CHECK(out.size() == 1 && out[0].queued && out[0].event == commands::ev::ability({5, 6}, 30, 77) && !tc.active() && tc.issued() == 1);
-        HudAction other;
-        other.kind = HudAction::Kind::RadarPing;
+        const HudAction other(hud_act::BattleBegin{});
         CHECK(!tc.begin(other) && !tc.active());
     }
     // Point ability (14 Force Whirlwind): command 57 at the ground point; a click on empty sky keeps waiting.
     {
         TargetingController tc;
         InputState in;
-        HudAction a;
-        a.kind = HudAction::Kind::BeginAbilityTargeting;
-        a.ability_type = 14;
-        a.ids = {5};
+        HudAction a(hud_act::BeginAbilityTargeting{.ability_type = 14, .users = {5}});
         CHECK(tc.begin(a));
         std::vector<UiOrder> out;
         CHECK(click(tc, in, 400, 300, L, 1.0, out));
@@ -296,7 +288,7 @@ void test_targeting() {
               out[0].event.u("ability") == 14 && std::fabs(out[0].event.f("x")) < 1.0f && std::fabs(out[0].event.f("y")) < 1.0f &&
               out[0].event.ids("users") == std::vector<uint32_t>{5});
         // position via 43 (26 Distract): SetUnitAbilityMode on, with the point
-        a.ability_type = 26;
+        a = HudAction(hud_act::BeginAbilityTargeting{.ability_type = 26, .users = {5}});
         CHECK(tc.begin(a) && tc.target_kind() == TargetKind::PointMode);
         out.clear();
         CHECK(click(tc, in, 400, 300, L, 2.0, out));
@@ -317,11 +309,7 @@ void test_targeting() {
         CHECK(ability_target_kind(47) == TargetKind::Point);
         TargetingController tc;
         InputState in;
-        HudAction a;
-        a.kind = HudAction::Kind::BeginAbilityTargeting;
-        a.ability_type = 47;
-        a.ids = {11, 12};
-        a.queued = true;
+        const HudAction a(hud_act::BeginAbilityTargeting{.ability_type = 47, .users = {11, 12}, .queued = true});
         CHECK(tc.begin(a) && tc.target_kind() == TargetKind::Point);
         std::vector<UiOrder> out;
         CHECK(click(tc, in, 400, 300, L, 1.0, out));
@@ -332,17 +320,15 @@ void test_targeting() {
                   e.u("at_position") == 1 && e.u("player") == 0 && std::fabs(e.f("x")) < 1.0f && std::fabs(e.f("y")) < 1.0f);
         }
     }
-    // Reinforcement drop: Reinforce at the ground point.
+    // A reinforcement drop is the host's own (apps/game pick_mode.hpp): begin() leaves it and the world click alone.
     {
         TargetingController tc;
         InputState in;
-        HudAction a;
-        a.kind = HudAction::Kind::BeginReinforcement;
-        a.unit = 4242;
-        CHECK(tc.begin(a) && tc.mode() == TargetingController::Mode::Reinforcement);
+        const HudAction a(hud_act::BeginReinforcement{4242});
+        CHECK(!tc.begin(a) && !tc.active());
         std::vector<UiOrder> out;
-        CHECK(click(tc, in, 400, 300, L, 1.0, out));
-        CHECK(out.size() == 1 && out[0].event.type() == commands::EventType::Reinforce && out[0].event.u("unit") == 4242 && !tc.active());
+        CHECK(!click(tc, in, 400, 300, L, 1.0, out));
+        CHECK(out.empty());
     }
     // Host flow (apps/game battle_input): the router gives a running pick the presses (the HUD and the world see none of
     // them), the controller reads the RAW frame through its own InputState; the next press is the world's again.
@@ -372,11 +358,7 @@ void test_targeting() {
         frame(50, 300, L, L, 0, 1.0);
         frame(50, 300, 0, 0, L, 1.05);
         CHECK(routed.hud.size() == 2 && routed.hud[1].kind == HudPointerEvent::Kind::Click && !tc.active());
-        HudAction a;
-        a.kind = HudAction::Kind::BeginAbilityTargeting;
-        a.ability_type = 30;
-        a.value = -1;
-        a.ids = {5};
+        const HudAction a(hud_act::BeginAbilityTargeting{.ability_type = 30, .target_kind = -1, .users = {5}});
         CHECK(tc.begin(a));
         // the pick runs: a click on the strip is the pick's (nothing under it: it keeps waiting), the HUD hears nothing
         CHECK(frame(50, 300, L, L, 0, 2.0) && routed.hud.empty() && routed.owner[0] == PointerTarget::Targeting);
@@ -420,13 +402,25 @@ void test_targeting() {
     // Radar camera jump.
     {
         TacticalCameraController c;
-        HudAction a;
-        a.kind = HudAction::Kind::RadarCameraJump;
-        a.x = 1200;
-        a.y = -800;
-        CHECK(apply_radar_jump(a, c) && c.look_at().x == 1200.0f && c.look_at().y == -800.0f);
-        a.kind = HudAction::Kind::RadarPing;
-        CHECK(!apply_radar_jump(a, c));
+        CHECK(apply_radar_jump(HudAction(hud_act::RadarCameraJump{1200, -800}), c) && c.look_at().x == 1200.0f &&
+              c.look_at().y == -800.0f);
+        CHECK(!apply_radar_jump(HudAction(hud_act::BattleBegin{}), c));
+    }
+    // #847 the radar right-click move (0x3b090 -> 0x418b0): the move with the world move's flags, and its MoveAck.
+    {
+        std::vector<commands::EventData> out;
+        const MoveAck land = radar_move_click({120.0f, -40.0f}, 3.0f, false, false, false, out);
+        CHECK(out.size() == 1 && out[0] == commands::ev::move_to_position(120.0f, -40.0f, 3.0f, move_flag::kPlayerOrder));
+        CHECK(!land.space && land.point.x == 120.0f && land.point.y == -40.0f && land.point.z == 3.0f && land.radar() == AckRadar::Click &&
+              land.effect() == AckEffect::Move);
+        const MoveAck attack = radar_move_click({1.0f, 2.0f}, 0.0f, true, true, false, out);
+        CHECK(out.size() == 2 && out[1].u("flags") == (move_flag::kPlayerOrder | move_flag::kAttackMove) && attack.space &&
+              attack.radar() == AckRadar::AttackClick && attack.effect() == AckEffect::AttackMove);
+        const MoveAck guard = radar_move_click({1.0f, 2.0f}, 0.0f, true, true, true, out);
+        CHECK(out.size() == 3 && out[2].u("flags") == (move_flag::kPlayerOrder | move_flag::kGuardMove) &&
+              guard.effect() == AckEffect::GuardMove && guard.radar() == AckRadar::Click);
+        const MoveAck alt = radar_move_click({1.0f, 2.0f}, 0.0f, true, false, true, out);  // Alt alone: a plain move
+        CHECK(out.size() == 4 && out[3].u("flags") == move_flag::kPlayerOrder && alt.effect() == AckEffect::Move);
     }
 
     // #455: g_special_ability rows exist only during a map fleet drag (test_gui_screens_c.cpp); a selected planet alone shows none.
@@ -510,7 +504,7 @@ void test_targeting() {
         abilities_from_s9(as, grp, 2, out);
         CHECK(out.size() == 2 && out[0].ability_type == kDefend && out[1].ability_type == kTractorBeam);
         CHECK(out.size() == 2 && !out[0].targeted && out[1].targeted && out[1].target_kind == static_cast<uint8_t>(TargetKind::Object) &&
-              out[0].icon == "i_sa_defend_mode.tga" && out[0].recharge == 1.0f && out[0].seconds_left < 0.0f && !out[0].active && out[0].enabled);
+              out[0].icon == "i_sa_defend_mode.tga" && out[0].recharge == 1.0f && !out[0].active && out[0].enabled);
         const tactical::combat::ObjectId ids[] = {1};
         CHECK(as.set_unit_ability_mode(ids, kDefend, true, 2) == 1);
         out.clear();
@@ -527,8 +521,6 @@ void test_targeting() {
         auto provider = s9_ability_provider(as, [] { return 32u; });
         provider(grp, out);
         CHECK(!out.empty() && !out[0].active && out[0].recharge < 1.0f);
-        // #586: the seconds left, from the countdown's frames (1/30 s each), at most the 20 s recharge; -1 when ready.
-        CHECK(!out.empty() && out[0].seconds_left > 0.0f && out[0].seconds_left <= 20.0f + 1e-3f);
         {  // #476: off and recharging - no overhead icon; a unit without abilities has none either
             std::string icons[2] = {"x", "x"};
             overhead_ability_icons(as, 1, 32, icons);

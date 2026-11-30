@@ -26,9 +26,8 @@ PathRequest PathRequest::for_ai_mode(PlanetIndex src, PlanetIndex dst, int m) {
 }
 
 bool PlayerView::is_planet_revealed(PlanetIndex p) const {
-    // Q6 step 1, Is_Planet_Revealed (0x3fa420): multiplayer => true; no data pack / hidden =>
-    // false; auto-reveal (mode +0x340, `fog_disabled`) => true; else the revealed byte.
-    if (multiplayer) return true;
+    // Q6 step 1, Is_Planet_Revealed (0x3fa420), single player: no data pack / hidden => false; auto-reveal (mode +0x340,
+    // `fog_disabled`) => true; else the revealed byte.
     if (bit(hidden, p, false)) return false;
     if (fog_disabled) return true;
     return bit(revealed, p, true);
@@ -56,7 +55,7 @@ float edge_cost(const PlanetGraph& graph, const PlayerView& view, const PathRequ
         if (req.fog_rule && view.has_ai_system &&
             (!view.is_planet_revealed(from) || !view.is_planet_revealed(to)))
             return kRejectedEdge;
-    } else if (!view.multiplayer && !PlayerView::bit(view.revealed, to, true)) {
+    } else if (!PlayerView::bit(view.revealed, to, true)) {
         return kRejectedEdge;  // human, single-player: B's revealed byte only (flag 5 / hidden ignored)
     }
     // 2. Base cost: distance, or distance / HS_Speed_Factor with a route.

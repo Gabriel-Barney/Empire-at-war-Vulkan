@@ -35,12 +35,12 @@
 // so a mod's own problems can be told from the base game's (base FoC itself names missing cinematic models and unread tags).
 // It does not run a session: run-time gaps past a script's main chunk (functions the session calls later) show up in
 // alamo_headless --story / --galactic-ai runs.
-//   compat     (version 4; docs/MODS.md "Load report (alamo.mod_report)") what the port does less than retail for this data:
+//   compat     (version 5; docs/MODS.md "Load report (alamo.mod_report)") what the port does less than retail for this data:
 //              honour gaps (tags the data sets that the tag ledger says the port does not act on), calls to bindings
 //              with an effect gap, story rewards the port lacks and event types it dispatches partly, perception token
 //              paths its galactic resolver does not evaluate, the findings retail shares (retail_equivalent), and the
 //              static part of the compatibility grade. None of it counts as a warning.
-// format_mod_report_json: the machine-readable summary, schema "alamo.mod_report" version 4 (docs/MODS.md "Load report (alamo.mod_report)").
+// format_mod_report_json: the machine-readable summary, schema "alamo.mod_report" version 5 (docs/MODS.md "Load report (alamo.mod_report)").
 // Used by alamo_mod_check (tools/mod_check_main.cpp) and its tests. Render-free.
 #pragma once
 #include <cstdint>
@@ -72,7 +72,7 @@ struct ModCheckOptions {
     bool xml_tags = true;   // unknown XML tags of the object types and the other databases
     bool submod = true;     // look for the parent of a mod whose own data names missing files
     bool shaders = true;    // audit every effect (materials::audit_effects; needs the materials module)
-    bool compat = true;     // honour gaps, story ledger, perception token coverage, grade (report version 4)
+    bool compat = true;     // honour gaps, story ledger, perception token coverage, grade (report version 5)
     bool assets = true;     // with compat: decode every asset the mod layers serve (asset_audit.hpp)
     bool strict = false;    // --strict: an asset that loads only under a salvage rule counts as rejected (mod authors)
     std::string asset_cache_dir;  // --corpus-cache: the asset audit's content-hash cache folder; "" = none
@@ -188,7 +188,7 @@ struct ShaderCheck {
     std::vector<ShaderIssueEntry> issues;  // audit order: by effect, then kind
 };
 
-// ---- report version 4 (docs/MODS.md "Load report (alamo.mod_report)"). Not counted in errors / warnings: the findings
+// ---- report version 5 (docs/MODS.md "Load report (alamo.mod_report)"). Not counted in errors / warnings: the findings
 // below are what the port does less than retail (or what retail refuses too), and feed the compatibility grade.
 // first_file / first_script of a finding with in_mod is the first file in a mod folder (a light mod's finding cites the
 // mod's file even when base FoC sets the tag earlier in load order); without in_mod, the first file.

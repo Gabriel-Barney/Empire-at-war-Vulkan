@@ -378,45 +378,29 @@ void test_panels() {
     heroes.build(hf);
     CHECK(heroes.open() && heroes.active_shell() == env.table.find("good_hero_frame") && heroes.hit_boxes().size() == 2 &&
           heroes.slots().size() == 4);
-    // #616 shown_slots: the good bar's two slots in slot order, each with its hero and its hit box in pixels; the enemy
-    // bar has none (no callbacks, no badges).
-    {
-        const std::vector<HudHeroSlot> ss = heroes.shown_slots();
-        const HudHitBox& h0 = heroes.hit_boxes()[0];
-        const Vec2f p0 = heroes.canvas().canvas_to_pixel(h0.min.x, h0.max.y);
-        CHECK(ss.size() == 2 && ss[0].hero == 4001 && ss[1].hero == 4002 && ss[0].layer == h0.layer);
-        CHECK(std::fabs(ss[0].min_px.x - p0.x) < 1e-3f && std::fabs(ss[0].min_px.y - p0.y) < 1e-3f);
-        CHECK(ss[0].min_px.x < ss[0].max_px.x && ss[0].min_px.y < ss[0].max_px.y);
-        hf.good = false;
-        heroes.build(hf);
-        CHECK(heroes.shown_slots().empty());
-        hf.good = true;
-        heroes.build(hf);
-    }
     std::vector<HudAction> acts;
     // FIXPASS_GALACTIC Â§2.2 galactic: left -> HeroFocusPlanet {hero, {planet}}; double -> + HeroZoomPlanet; right: nothing.
     env.click(heroes, "hero_slot_good01", acts, Button::Left, 1.0);
-    CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::HeroFocusPlanet && acts[0].unit == 4002 &&
-          acts[0].ids == std::vector<uint32_t>{7002});
+    CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::HeroFocusPlanet &&
+          acts[0].as<hud_act::HeroFocusPlanet>()->hero == 4002 && acts[0].as<hud_act::HeroFocusPlanet>()->planet == 7002);
     acts.clear();
     env.click(heroes, "hero_slot_good01", acts, Button::Left, 1.3);
-    CHECK(acts.size() == 2 && acts[0].kind == HudAction::Kind::HeroFocusPlanet &&
-          acts[1].kind == HudAction::Kind::HeroZoomPlanet && acts[1].ids == std::vector<uint32_t>{7002});
+    CHECK(acts.size() == 2 && acts[0].kind() == HudAction::Kind::HeroFocusPlanet &&
+          acts[1].kind() == HudAction::Kind::HeroZoomPlanet && acts[1].as<hud_act::HeroZoomPlanet>()->planet == 7002);
     acts.clear();
     env.click(heroes, "hero_slot_good01", acts, Button::Left, 1.5);  // third click: a new single
-    CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::HeroFocusPlanet);
+    CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::HeroFocusPlanet);
     acts.clear();
     env.click(heroes, "hero_slot_good00", acts, Button::Left, 3.0);
     env.click(heroes, "hero_slot_good00", acts, Button::Left, 3.7);  // too slow: two singles
-    CHECK(acts.size() == 2 && acts[0].kind == HudAction::Kind::HeroFocusPlanet && acts[1].kind == HudAction::Kind::HeroFocusPlanet &&
-          acts[1].unit == 4001);
+    CHECK(acts.size() == 2 && acts[0].kind() == HudAction::Kind::HeroFocusPlanet && acts[1].kind() == HudAction::Kind::HeroFocusPlanet &&
+          acts[1].as<hud_act::HeroFocusPlanet>()->hero == 4001);
     acts.clear();
     env.click(heroes, "hero_slot_good00", acts, Button::Right, 5.0);
     CHECK(acts.empty());
     hs[0].planet = commands::kNoObject;  // hyperspace
     hs[1].object = 0;                    // building / respawning
     heroes.build(hf);
-    CHECK(heroes.shown_slots().size() == 1 && heroes.shown_slots()[0].hero == 4001);  // #616: no slot without a hero object
     env.click(heroes, "hero_slot_good00", acts, Button::Left, 7.0);
     env.click(heroes, "hero_slot_good01", acts, Button::Left, 9.0);
     CHECK(acts.empty());
@@ -426,16 +410,16 @@ void test_panels() {
     hf.tactical = true;
     heroes.build(hf);
     env.click(heroes, "hero_slot_good01", acts, Button::Left, 11.0);
-    CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::HeroSelect && acts[0].unit == 4002 &&
-          acts[0].ids == std::vector<uint32_t>{4002});
+    CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::HeroSelect && acts[0].as<hud_act::HeroSelect>()->hero == 4002);
     acts.clear();
     env.click(heroes, "hero_slot_good01", acts, Button::Left, 11.2);
-    CHECK(acts.size() == 2 && acts[1].kind == HudAction::Kind::HeroSelectGroup && acts[1].unit == 4002 &&
-          acts[1].ids == std::vector<uint32_t>{5002});
+    CHECK(acts.size() == 2 && acts[1].kind() == HudAction::Kind::HeroSelectGroup &&
+          acts[1].as<hud_act::HeroSelectGroup>()->hero == 4002 && acts[1].as<hud_act::HeroSelectGroup>()->container == 5002);
     acts.clear();
     env.click(heroes, "hero_slot_good00", acts, Button::Left, 13.0);
     env.click(heroes, "hero_slot_good00", acts, Button::Left, 13.2);
-    CHECK(acts.size() == 3 && acts[2].kind == HudAction::Kind::HeroSelectGroup && acts[2].unit == 4001 && acts[2].ids.empty());
+    CHECK(acts.size() == 3 && acts[2].kind() == HudAction::Kind::HeroSelectGroup &&
+          acts[2].as<hud_act::HeroSelectGroup>()->hero == 4001 && acts[2].as<hud_act::HeroSelectGroup>()->container == 0);
     acts.clear();
     // Hover: the good slot's hero for the encyclopedia.
     {
@@ -479,8 +463,9 @@ void test_panels() {
     acts.clear();
     env.click(bm, "market_01", acts);  // disabled: swallowed
     env.click(bm, "market_00", acts);
-    CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::BlackMarketBuy && acts[0].unit == 301 &&
-          acts[0].value == 0 && acts[0].ids == std::vector<uint32_t>{555});
+    CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::BlackMarketBuy &&
+          acts[0].as<hud_act::BlackMarketBuy>()->item == 301 && acts[0].as<hud_act::BlackMarketBuy>()->row == 0 &&
+          acts[0].as<hud_act::BlackMarketBuy>()->planet == 555);
     acts.clear();
     // hovering item 0 shows its description / cost on market_title02 / 03 at the next build
     bm.build(bf);
@@ -490,8 +475,8 @@ void test_panels() {
     CHECK(desc);
     env.click(bm, "market_close", acts);
     env.click(bm, "market_00", acts, Button::Right);
-    CHECK(acts.size() == 2 && acts[0].kind == HudAction::Kind::PanelClose && acts[0].name == "market_frame" &&
-          acts[1].kind == HudAction::Kind::PanelClose);
+    CHECK(acts.size() == 2 && acts[0].kind() == HudAction::Kind::PanelClose &&
+          acts[0].as<hud_act::PanelClose>()->shell == "market_frame" && acts[1].kind() == HudAction::Kind::PanelClose);
     // Sabotage and corruption.
     SabotagePanel sab;
     CHECK(sab.init(env.table, env.atlas, env.fonts));
@@ -503,7 +488,8 @@ void test_panels() {
     sab.build(sf);
     acts.clear();
     env.click(sab, "bm_0001", acts);
-    CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::SabotageTarget && acts[0].unit == 8002 && acts[0].ids == std::vector<uint32_t>{556});
+    CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::SabotageTarget &&
+          acts[0].as<hud_act::SabotageTarget>()->target == 8002 && acts[0].as<hud_act::SabotageTarget>()->planet == 556);
     CorruptionPanel cor;
     CHECK(cor.init(env.table, env.atlas, env.fonts));
     CorruptionOption opts[2];
@@ -522,7 +508,8 @@ void test_panels() {
     acts.clear();
     env.click(cor, "corrupt_button_icon_a", acts);
     env.click(cor, "corrupt_button_icon_b", acts);
-    CHECK(acts.size() == 1 && acts[0].kind == HudAction::Kind::CorruptionChoice && acts[0].unit == 557 && acts[0].value == 1);
+    CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::CorruptionChoice &&
+          acts[0].as<hud_act::CorruptionChoice>()->planet == 557 && acts[0].as<hud_act::CorruptionChoice>()->type == 1);
     // A component of another panel is not owned.
     CHECK(!cor.owns(env.table.find("market_00")));
 }

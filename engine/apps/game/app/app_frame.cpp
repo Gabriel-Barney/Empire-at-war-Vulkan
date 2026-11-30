@@ -114,6 +114,9 @@ bool App::render_frame() {
         ui::CameraParams cp = gview_.camera_params(w, h);
         bench_camera(cp, 1, w, h);  // a scenario's scripted camera
         const auto prep0 = Clock::now();
+        // #727 0x2be640: the galactic pause, the mode's pause count (GalacticSim::paused: the battle banner, a story block)
+        // or the port's session pause, which stops the ticks.
+        gview_.set_paused((session_ && session_->pause_requested()) || (galaxy() && galaxy()->paused()));
         gview_.prepare(render_alpha(), now_s_, selected_planet_, &cp);
         ft_.prepare += static_cast<float>(ms_since(prep0));
         gview_.use_scene(gpu_);
@@ -129,7 +132,7 @@ bool App::render_frame() {
             bview_.set_heal_selection({});
         }
         // cu9g t03 bombing-run blob; the reinforcement drop preview takes the same slot (one pick at a time).
-        bview_.set_bombing_blob(screen() != Screen::Battle ? std::nullopt : bombing_targeting_ || bombard_targeting_ ? bombing_blob_ : reinforce_blob_);
+        bview_.set_bombing_blob(screen() != Screen::Battle ? std::nullopt : picks_.strike() ? bombing_blob_ : reinforce_blob_);
         const auto prep0 = Clock::now();
         bview_.set_pulse_time(now_s_);  // light effects run on wall time
         bview_.prepare(gpu_, render_alpha());
@@ -174,17 +177,7 @@ bool App::render_frame() {
         build_galactic_hud(gf, planets);
         gf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;  // FIXPASS_GALACTIC §4.2: Movie_galactic
         gf.advisor_alpha = advisor_movie_.alpha();
-        // #593: in the Modern style the Classic HUD keeps its map layer and the Modern view replaces the command bar.
-        const bool modern = modern_galactic_shown();
-        ui_.galactic_hud.set_modern_overlay(modern);
         ui_.galactic_hud.build(gf);
-        if (modern) {
-            ui_.modern_galactic.sync_options(video_profile_.modern_hud);
-            ui_.modern_galactic.set_classic_drag(ui_.galactic_hud.drag());  // #613 a map fleet over the organiser rows
-            ui_.modern_galactic.build(gf);
-        } else {
-            ui_.modern_galactic.cancel_drag();  // #613 no organiser drag outlives the view
-        }
         // The shells the build wants shown (organiser, the two battle-prompt shells); re-applied to the layout on a change.
         bool shells_changed = false;
         for (const ui::GalacticShellVisibility& v : ui_.galactic_hud.shell_visibility())
@@ -195,7 +188,6 @@ bool App::render_frame() {
                 }
         if (shells_changed) ui_.galactic_shells.apply(ui_.galactic_hud.layout());
         hud_list = ui_.galactic_hud.draw_list();
-        if (modern) hud_list.append(ui_.modern_galactic.draw_list());
         canvas = &ui_.galactic_hud.canvas();
         if (ui_.galactic_shells_ok) {
             drawer = &ui_.galactic_drawer;
@@ -205,13 +197,8 @@ bool App::render_frame() {
     } else if (screen() == Screen::Battle && battle_view && !cinematic_hides_hud()) {  // no HUD during the cinematic
         build_tactical_hud();
         canvas = &ui_.tactical_hud.canvas();
-        if (modern_hud()) {  // #584: the Classic world-space layer, the Modern HUD over it; no Classic shells
-            hud_list = ui_.tactical_hud.world_draw_list();
-            hud_list.append(ui_.modern_hud.draw_list());
-        } else {
-            hud_list = ui_.tactical_hud.draw_list();
-        }
-        if (ui_.tactical_shells_ok && !modern_hud()) {
+        hud_list = ui_.tactical_hud.draw_list();
+        if (ui_.tactical_shells_ok) {
             drawer = &ui_.tactical_drawer;
             shells = &ui_.tactical_shells;
             layout = &ui_.tactical_hud.layout();
@@ -320,8 +307,8 @@ bool App::render_frame() {
     if (panel_shells_ok_) panel_drawer_.make_resident(gpu_.renderer);
     // Radar event models (tactical HUD only): uploaded the first time a ping names them, drawn at the Models2 step.
     std::span<const ui::HudModelDraw> radar_models;
-    if (ui_.radar_models_ok && battle_hud && !galactic) {  // #591: the drawn style's map
-        radar_models = modern_hud() ? std::span<const ui::HudModelDraw>(ui_.modern_hud.radar_models()) : ui_.tactical_hud.radar_models();
+    if (ui_.radar_models_ok && battle_hud && !galactic) {
+        radar_models = ui_.tactical_hud.radar_models();
         std::string merr;
         if (!radar_models.empty() && !ui_.radar_drawer.prepare(gpu_.renderer, radar_models, &merr))
             std::fprintf(stderr, "radar event models: %s\n", merr.c_str());
@@ -516,11 +503,7 @@ void App::frame() {
                 rename_.update(typed, raw.keys_pressed.test(ui::vk::kBack), raw.keys_pressed.test(ui::vk::kReturn),
                                raw.keys_pressed.test(ui::vk::kEscape));
             if (r == ui::RenamePrompt::Result::Submit && rename_.fleet_group()) {
-                commands::FleetGroupCommand c;
-                c.op = commands::FleetGroupOp::Rename;
-                c.group = static_cast<uint16_t>(rename_.object());
-                c.name = rename_.utf8();
-                submit(commands::fleet_group_event(c), false);
+                submit(commands::fleet_order::rename(static_cast<uint16_t>(rename_.object()), rename_.utf8()), false);
             } else if (r == ui::RenamePrompt::Result::Submit) {
                 submit(commands::rename_object_event(rename_.object(), rename_.utf8()), false);
             }
@@ -536,7 +519,7 @@ void App::frame() {
     hooks.dialog_hit = [this](int32_t x, int32_t y) { return ui_.gui.hit(x, y); };
     hooks.dialog_focus = [this] { return ui_.gui.has_focus(); };
     // A running targeted-ability pick (not under a dialog or the pause menu) takes the presses before dialogs and the HUD.
-    hooks.targeting_active = [this] { return screen() == Screen::Battle && targeting_.active() && !paused_ && !ui_.gui.has_focus(); };
+    hooks.targeting_active = [this] { return screen() == Screen::Battle && picks_.is(game::WorldPick::Ability) && !paused_ && !ui_.gui.has_focus(); };
     // HUD hit test: open panels first, then the galactic / tactical HUD (hud_panels.hpp host wiring).
     auto panel_hit = [this](int32_t x, int32_t y) {
         for (ui::HudPanel* p : panels())
@@ -547,20 +530,17 @@ void App::frame() {
     if (screen() == Screen::Galactic)
         hooks.hud_hit = [this, panel_hit](int32_t x, int32_t y) {
             if (const int32_t c = panel_hit(x, y); c >= 0) return c;
-            if (modern_galactic_shown())  // #593 the Modern view over the Classic map layer
-                if (const int32_t c = ui_.modern_galactic.hit_test(x, y); c >= 0) return c;
             return ui_.galactic_hud.hit_test(x, y);
         };
     if (screen() == Screen::Galactic)  // right presses on the planet fleet / land-forces buttons reach the planet picking
         hooks.hud_takes = [this, panel_hit](int32_t c, ui::Button b) {
             if (panel_hit(input_.mouse_x(), input_.mouse_y()) >= 0) return true;  // an open panel's component
-            if (modern_galactic_shown() && ui_.modern_galactic.hit_test(input_.mouse_x(), input_.mouse_y()) >= 0) return true;  // #593
             return ui_.galactic_hud.takes_button(c, b);
         };
     else if (screen() == Screen::Battle)
         hooks.hud_hit = [this, panel_hit](int32_t x, int32_t y) {
             const int32_t c = panel_hit(x, y);
-            return c >= 0 ? c : modern_hud() ? ui_.modern_hud.hit_test(x, y) : ui_.tactical_hud.hit_test(x, y);
+            return c >= 0 ? c : ui_.tactical_hud.hit_test(x, y);
         };
     router_.route(raw, hooks, routed_);
     target_input_.update(raw);
@@ -616,7 +596,7 @@ void App::frame() {
     }
     if (!movie_key && session_ && !paused_ && (screen() == Screen::Galactic || screen() == Screen::Battle) && routed_.keys_to_world &&
         input_.key_pressed(ui::vk::kEscape) && script_.empty() &&
-        !(screen() == Screen::Battle && (targeting_.active() || reinforce_unit_ != 0 || bombing_targeting_ || bombard_targeting_ || beacon_pick_))) {
+        !(screen() == Screen::Battle && picks_.escape_goes_to_pick())) {
         // bkc1 t01 (BKC1_RE_ANSWERS Q1): with the story's cinematic camera on, Esc goes to the plots' Story_Handle_Esc
         // and consumes the key (no pause menu); otherwise it opens the pause menu.
         if (!session_->story_esc()) {
@@ -628,7 +608,7 @@ void App::frame() {
     // confirm) set the tactical pause in single player - no ticks while any of them is open, whatever opened it.
     if (session_ && !demo_session() && (screen() == Screen::Galactic || screen() == Screen::Battle) && menu_dialog_open()) paused_ = true;
     if (paused_ && !menu_dialog_open()) paused_ = false;
-    if (paused_ || ui_.gui.has_focus()) targeting_.cancel();  // a pick does not outlive the pause menu / a dialog
+    if (paused_ || ui_.gui.has_focus()) picks_.pause();  // an ability pick does not outlive the pause menu / a dialog
     if (session_ && !paused_) {
         if (screen() == Screen::Galactic) galactic_input();
         else if (screen() == Screen::Battle) battle_input();
