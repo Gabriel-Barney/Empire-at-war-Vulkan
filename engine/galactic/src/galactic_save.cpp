@@ -138,8 +138,8 @@ void GalacticSim::write(ByteWriter& w) const {
 
     w.i32(frame_).i32(pause_).i32(last_cycle_frame_).i32(next_cycle_frame_).i32(cycle_counter_);
     w.boolean(linked_battle_pending_);
-    w.i32(neutral_player_).i32(local_player_);
-    w.boolean(auto_reveal_).boolean(reveal_sfx_).boolean(true).boolean(emit_events_).boolean(slot_choices_);
+    w.i32(neutral_player_).i32(reveal_.local_player);
+    w.boolean(reveal_.auto_reveal).boolean(reveal_.sfx).boolean(true).boolean(emit_events_).boolean(slot_choices_);
 
     records::Writer rec(w, st);  // the records' fields from one list (galactic_records.hpp)
     for (size_t i = 0; i < players_.size(); ++i) {
@@ -154,48 +154,48 @@ void GalacticSim::write(ByteWriter& w) const {
     w.u32(static_cast<uint32_t>(fleets_.size()));
     for (const FleetState& f : fleets_) records::visit(rec, f);
 
-    w.u32(static_cast<uint32_t>(stealthed_.size()));
-    for (int32_t id : stealthed_) w.i32(id);
-    w.u32(static_cast<uint32_t>(claims_.size()));
-    for (const VictoryClaim& c : claims_) w.i32(c.player).u8(c.type).i32(c.frame).i32(c.countdown);
-    w.i32(victory_hold_);
+    w.u32(static_cast<uint32_t>(records_.stealthed.size()));
+    for (int32_t id : records_.stealthed) w.i32(id);
+    w.u32(static_cast<uint32_t>(victory_.claims.size()));
+    for (const VictoryClaim& c : victory_.claims) w.i32(c.player).u8(c.type).i32(c.frame).i32(c.countdown);
+    w.i32(victory_.hold);
     w.u32(static_cast<uint32_t>(events_.size()));
     for (const GalacticEvent& e : events_) {
         w.i32(e.frame).u8(static_cast<uint8_t>(e.kind)).i32(e.player).i32(e.other_player);
         w.u32(e.planet).u32(e.other_planet).u32(e.fleet).u32(e.type).i32(e.object).i32(e.value);
     }
-    w.u32(static_cast<uint32_t>(ground_shy_.size()));  // cu8f t04b (v5)
-    for (int32_t id : ground_shy_) w.i32(id);
-    w.u32(static_cast<uint32_t>(victory_deferred_.size()));  // q6 t21 (v6)
-    for (const auto& e : victory_deferred_) w.i32(e.first).u8(e.second);
+    w.u32(static_cast<uint32_t>(records_.ground_shy.size()));  // cu8f t04b (v5)
+    for (int32_t id : records_.ground_shy) w.i32(id);
+    w.u32(static_cast<uint32_t>(victory_.deferred.size()));  // q6 t21 (v6)
+    for (const auto& e : victory_.deferred) w.i32(e.first).u8(e.second);
     uint32_t live_names = 0;  // v7: names of live objects only (a dead object's name is dropped)
-    for (const auto& e : names_) live_names += st.alive(st.find(e.first)) ? 1u : 0u;
+    for (const auto& e : records_.names) live_names += st.alive(st.find(e.first)) ? 1u : 0u;
     w.u32(live_names);
-    for (const auto& e : names_)
+    for (const auto& e : records_.names)
         if (st.alive(st.find(e.first))) w.i32(e.first).str(e.second);
     for (const PlayerState& p : players_) w.u32(p.home);  // v8 (galab)
     for (const PlanetState& p : planets_) w.u32(p.siphon_type).i32(p.siphon_source).i32(p.bonus_holder);
     w.u32(static_cast<uint32_t>(neutralized_.size()));  // GA §7 neutralized counts, (player, type)-ascending
     for (const NeutralizedEntry& e : neutralized_) w.i32(e.player).u32(e.type).i32(e.count);
     uint32_t live_slots = 0;  // map1 t06 (v9): structure marker memory of live objects only
-    for (const StructureSlot& e : structure_slots_) live_slots += st.alive(st.find(e.object)) ? 1u : 0u;
+    for (const StructureSlot& e : records_.structure_slots) live_slots += st.alive(st.find(e.object)) ? 1u : 0u;
     w.u32(live_slots);
-    for (const StructureSlot& e : structure_slots_)
+    for (const StructureSlot& e : records_.structure_slots)
         if (st.alive(st.find(e.object))) w.i32(e.object).i32(e.slot).i32(e.marker);
     for (const PlanetState& p : planets_) {  // mcx4 t01 (v10)
         w.u32(static_cast<uint32_t>(p.initial_placement.size()));
         for (uint32_t t : p.initial_placement) w.u32(t);
     }
-    w.boolean(autoresolve_disabled_).boolean(story_campaign_);  // mcx4 t07 (v10)
-    w.u32(static_cast<uint32_t>(autoresolve_exclusions_.size()));
-    for (const auto& [t, land] : autoresolve_exclusions_) w.u32(t).boolean(land);
+    w.boolean(story_.autoresolve_disabled).boolean(story_.story_campaign);  // mcx4 t07 (v10)
+    w.u32(static_cast<uint32_t>(story_.autoresolve_exclusions.size()));
+    for (const auto& [t, land] : story_.autoresolve_exclusions) w.u32(t).boolean(land);
     uint32_t locked = 0;  // mcx4 t20 (v11)
     for (const FleetState& f : fleets_) locked += f.story_autoresolve_lock ? 1u : 0u;
     w.u32(locked);
     for (uint32_t i = 0; i < fleets_.size(); ++i)
         if (fleets_[i].story_autoresolve_lock) w.u32(i);
-    w.u32(static_cast<uint32_t>(company_survivors_.size()));  // mcx4 t22 (v12), ascending ObjectId
-    for (const auto& [id, members] : company_survivors_) {
+    w.u32(static_cast<uint32_t>(records_.company_survivors.size()));  // mcx4 t22 (v12), ascending ObjectId
+    for (const auto& [id, members] : records_.company_survivors) {
         w.i32(id).u32(static_cast<uint32_t>(members.size()));
         for (const uint32_t m : members) w.u32(m);
     }
@@ -217,12 +217,12 @@ void GalacticSim::write(ByteWriter& w) const {
     w.u32(cleared);
     for (uint32_t i = 0; i < fleets_.size(); ++i)
         if (!fleets_[i].counts_for_starbase) w.u32(i);
-    w.u32(static_cast<uint32_t>(paid_costs_.size()));  // #191 (v16), ascending ObjectId
-    for (const auto& [id, credits] : paid_costs_) w.i32(id).f32(credits);
+    w.u32(static_cast<uint32_t>(records_.paid_costs.size()));  // #191 (v16), ascending ObjectId
+    for (const auto& [id, credits] : records_.paid_costs) w.i32(id).f32(credits);
     uint32_t live_leads = 0;  // #515 (v17): the fleet-lead units, live objects only, ascending ObjectId
-    for (const int32_t id : pathfinders_) live_leads += st.alive(st.find(static_cast<objects::ObjectId>(id))) ? 1u : 0u;
+    for (const int32_t id : records_.pathfinders) live_leads += st.alive(st.find(static_cast<objects::ObjectId>(id))) ? 1u : 0u;
     w.u32(live_leads);
-    for (const int32_t id : pathfinders_)
+    for (const int32_t id : records_.pathfinders)
         if (st.alive(st.find(static_cast<objects::ObjectId>(id)))) w.i32(id);
 }
 
@@ -436,8 +436,8 @@ bool GalacticSim::read(ByteReader& r) {
             }
         }
     }
-    bool ar_disabled = autoresolve_disabled_, ar_story = story_campaign_;  // mcx4 t07; older saves: start()'s values
-    std::vector<std::pair<uint32_t, bool>> ar_excl = autoresolve_exclusions_;
+    bool ar_disabled = story_.autoresolve_disabled, ar_story = story_.story_campaign;  // mcx4 t07; older saves: start()'s values
+    std::vector<std::pair<uint32_t, bool>> ar_excl = story_.autoresolve_exclusions;
     if (version >= 10) {
         ar_disabled = r.boolean();
         ar_story = r.boolean();
@@ -559,12 +559,12 @@ bool GalacticSim::read(ByteReader& r) {
     cycle_counter_ = cycle;
     linked_battle_pending_ = linked;
     neutral_player_ = neutral;
-    local_player_ = local;
-    auto_reveal_ = auto_reveal;
-    autoresolve_disabled_ = ar_disabled;
-    story_campaign_ = ar_story;
-    autoresolve_exclusions_ = std::move(ar_excl);
-    reveal_sfx_ = reveal_sfx;
+    reveal_.local_player = local;
+    reveal_.auto_reveal = auto_reveal;
+    story_.autoresolve_disabled = ar_disabled;
+    story_.story_campaign = ar_story;
+    story_.autoresolve_exclusions = std::move(ar_excl);
+    reveal_.sfx = reveal_sfx;
     emit_events_ = emit;
     slot_choices_ = slot_choices;
     players_ = std::move(players);
@@ -572,21 +572,21 @@ bool GalacticSim::read(ByteReader& r) {
     relations_ = std::move(relations);
     planets_ = std::move(planets);
     fleets_ = std::move(fleets);
-    company_survivors_ = std::move(survivors);
-    paid_costs_ = std::move(paid);
+    records_.company_survivors = std::move(survivors);
+    records_.paid_costs = std::move(paid);
     if (version < 13)  // #68: the lists of a save from before them, from the current corruption (planet order)
         for (PlanetIndex i = 0; i < planets_.size(); ++i)
             if (planets_[i].is_planet && planets_[i].corruption != kCorruptionNone)
                 corruption_upgrades(i, planets_[i].corruption, kCorruptionNone, first_corruption_player());
-    pathfinders_ = std::move(leads);
-    stealthed_ = std::move(stealthed);
-    ground_shy_ = std::move(ground_shy);
-    claims_ = std::move(claims);
-    victory_hold_ = hold;
-    victory_deferred_ = std::move(deferred);
-    names_ = std::move(names);
+    records_.pathfinders = std::move(leads);
+    records_.stealthed = std::move(stealthed);
+    records_.ground_shy = std::move(ground_shy);
+    victory_.claims = std::move(claims);
+    victory_.hold = hold;
+    victory_.deferred = std::move(deferred);
+    records_.names = std::move(names);
     neutralized_ = std::move(neutralized);
-    structure_slots_ = std::move(slots);
+    records_.structure_slots = std::move(slots);
     neutralize_offer_.clear();
     events_ = std::move(events);
     // Rebuilt caches: store slot -> fleet / planet (creation order, so a reused slot maps to the newest fleet as

@@ -285,31 +285,31 @@ void GalacticSim::oi_on_spawn(ObjectHandle h) {
 void GalacticSim::set_galactic_stealth(ObjectHandle object, bool on) {
     if (!store_->exists(object)) return;
     const int32_t id = static_cast<int32_t>(store_->id(object));
-    const auto it = std::lower_bound(stealthed_.begin(), stealthed_.end(), id);
-    const bool has = it != stealthed_.end() && *it == id;
-    if (on && !has) stealthed_.insert(it, id);
-    if (!on && has) stealthed_.erase(it);
+    const auto it = std::lower_bound(records_.stealthed.begin(), records_.stealthed.end(), id);
+    const bool has = it != records_.stealthed.end() && *it == id;
+    if (on && !has) records_.stealthed.insert(it, id);
+    if (!on && has) records_.stealthed.erase(it);
 }
 
 void GalacticSim::set_prefer_ground_over_space(ObjectHandle object, bool on) {
     if (!store_->exists(object)) return;
     const int32_t id = static_cast<int32_t>(store_->id(object));
-    const auto it = std::lower_bound(ground_shy_.begin(), ground_shy_.end(), id);
-    const bool has = it != ground_shy_.end() && *it == id;
-    if (!on && !has) ground_shy_.insert(it, id);
-    if (on && has) ground_shy_.erase(it);
+    const auto it = std::lower_bound(records_.ground_shy.begin(), records_.ground_shy.end(), id);
+    const bool has = it != records_.ground_shy.end() && *it == id;
+    if (!on && !has) records_.ground_shy.insert(it, id);
+    if (on && has) records_.ground_shy.erase(it);
 }
 
 bool GalacticSim::prefer_ground_over_space(ObjectHandle object) const {
     if (!store_->exists(object)) return true;
     const int32_t id = static_cast<int32_t>(store_->id(object));
-    return !std::binary_search(ground_shy_.begin(), ground_shy_.end(), id);
+    return !std::binary_search(records_.ground_shy.begin(), records_.ground_shy.end(), id);
 }
 
 bool GalacticSim::galactic_stealth(ObjectHandle object) const {
     if (!store_->exists(object)) return false;
     const int32_t id = static_cast<int32_t>(store_->id(object));
-    return std::binary_search(stealthed_.begin(), stealthed_.end(), id);
+    return std::binary_search(records_.stealthed.begin(), records_.stealthed.end(), id);
 }
 
 bool GalacticSim::hidden(ObjectHandle object) const {
@@ -428,19 +428,19 @@ bool GalacticSim::can_see_groundbase_info(int32_t player, PlanetIndex planet) co
 
 void GalacticSim::claim_victory(int32_t player, uint8_t type, int32_t countdown) {
     if (!valid_player(player)) return;
-    for (const VictoryClaim& c : claims_)
+    for (const VictoryClaim& c : victory_.claims)
         if (c.player == player && c.type == type) return;
     VictoryClaim c;
     c.player = player;
     c.type = type;
     c.frame = frame_;
     c.countdown = countdown;
-    claims_.push_back(c);
+    victory_.claims.push_back(c);
 }
 
 bool GalacticSim::story_victory(int32_t player, bool short_silent) {
     if (!valid_player(player)) return false;
-    victory_hold_ = 0;  // 0x343f80(..., 0): every level, no replay
+    victory_.hold = 0;  // 0x343f80(..., 0): every level, no replay
     claim_victory(player, kVictoryStoryClaim, short_silent ? 30 : 210);
     return true;
 }
@@ -549,10 +549,10 @@ bool GalacticSim::tsw_destroy_planet(PlanetIndex planet, int32_t tsw_owner, bool
 // ---- CRC tail --------------------------------------------------------------------------------------------------------------
 
 bool GalacticSim::oi_state_default() const {
-    if (!claims_.empty() || linked_battle_pending_ || victory_hold_ != 0 || !victory_deferred_.empty()) return false;
-    for (int32_t id : stealthed_)
+    if (!victory_.claims.empty() || linked_battle_pending_ || victory_.hold != 0 || !victory_.deferred.empty()) return false;
+    for (int32_t id : records_.stealthed)
         if (store_->alive(store_->find(static_cast<objects::ObjectId>(id)))) return false;
-    for (int32_t id : ground_shy_)  // cu8f t04b
+    for (int32_t id : records_.ground_shy)  // cu8f t04b
         if (store_->alive(store_->find(static_cast<objects::ObjectId>(id)))) return false;
     for (const PlayerState& p : players_)
         if (p.max_tech_level != 5 || !p.built.empty()) return false;
@@ -563,36 +563,36 @@ void GalacticSim::hash_oi(StateHasher& h) const {
     h.u32(0x4F494731u);  // "OIG1"
     h.boolean(linked_battle_pending_);
     uint32_t live = 0;
-    for (int32_t id : stealthed_) live += store_->alive(store_->find(static_cast<objects::ObjectId>(id))) ? 1u : 0u;
+    for (int32_t id : records_.stealthed) live += store_->alive(store_->find(static_cast<objects::ObjectId>(id))) ? 1u : 0u;
     h.u32(live);
-    for (int32_t id : stealthed_)
+    for (int32_t id : records_.stealthed)
         if (store_->alive(store_->find(static_cast<objects::ObjectId>(id)))) h.i32(id);
-    h.u32(static_cast<uint32_t>(claims_.size()));
-    for (const VictoryClaim& c : claims_) {
+    h.u32(static_cast<uint32_t>(victory_.claims.size()));
+    for (const VictoryClaim& c : victory_.claims) {
         h.i32(c.player);
         h.u8(c.type);
         h.i32(c.frame);
         h.i32(c.countdown);
     }
-    if (victory_hold_ != 0) {  // story t11 (only once used, so older captures keep their CRC)
+    if (victory_.hold != 0) {  // story t11 (only once used, so older captures keep their CRC)
         h.u32(0x56484C44u);  // "VHLD"
-        h.i32(victory_hold_);
+        h.i32(victory_.hold);
     }
-    if (!victory_deferred_.empty()) {  // deferred victory tests (only once used, so older captures keep their CRC)
+    if (!victory_.deferred.empty()) {  // deferred victory tests (only once used, so older captures keep their CRC)
         h.u32(0x56444652u);  // "VDFR"
-        h.u32(static_cast<uint32_t>(victory_deferred_.size()));
-        for (const auto& e : victory_deferred_) {
+        h.u32(static_cast<uint32_t>(victory_.deferred.size()));
+        for (const auto& e : victory_.deferred) {
             h.i32(e.first);
             h.u8(e.second);
         }
     }
     {  // live units with Prefer_Ground_Over_Space false (only once used, so older captures keep their CRC)
         uint32_t shy = 0;
-        for (int32_t id : ground_shy_) shy += store_->alive(store_->find(static_cast<objects::ObjectId>(id))) ? 1u : 0u;
+        for (int32_t id : records_.ground_shy) shy += store_->alive(store_->find(static_cast<objects::ObjectId>(id))) ? 1u : 0u;
         if (shy != 0) {
             h.u32(0x50474F53u);  // "PGOS"
             h.u32(shy);
-            for (int32_t id : ground_shy_)
+            for (int32_t id : records_.ground_shy)
                 if (store_->alive(store_->find(static_cast<objects::ObjectId>(id)))) h.i32(id);
         }
     }

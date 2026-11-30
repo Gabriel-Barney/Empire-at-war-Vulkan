@@ -191,7 +191,7 @@ PlayerView GalacticSim::player_view(int32_t player) const {
     // remembered owner and ai_eval_failed. Evaluation never fails here (ai_eval_failed stays empty = none) [port].
     if (v.has_ai_system) v.ai_perceived_non_neutral.resize(n);
     // GRC 1.1: the LOCAL player's raw revealed bytes (hop gate) and the mode's auto-reveal (Is_Planet_Revealed).
-    v.fog_disabled = auto_reveal_;
+    v.fog_disabled = reveal_.auto_reveal;
     v.revealed.resize(n);
     for (size_t i = 0; i < n; ++i) v.revealed.set(i, planets_[i].revealed);
     for (size_t i = 0; i < n; ++i) {
@@ -208,12 +208,12 @@ PlayerView GalacticSim::player_view(int32_t player) const {
     }
     // GRC 2: the LOCAL player's visibility mask (+0x1a8, the original reads the local mask whatever the mover: quirk kept)
     // bits 0x1 Planet_Ownership and 0x10 Fleet_Presence. No local player: left empty (= all visible).
-    if (valid_player(local_player_)) {
+    if (valid_player(reveal_.local_player)) {
         v.ownership_visible.resize(n);
         v.local_orbit_visible.resize(n);
         for (size_t i = 0; i < n; ++i) {
             if (!planets_[i].is_planet) continue;
-            const uint32_t m = visibility_mask(static_cast<PlanetIndex>(i), local_player_);
+            const uint32_t m = visibility_mask(static_cast<PlanetIndex>(i), reveal_.local_player);
             v.ownership_visible.set(i, (m & kVisPlanetOwnership) != 0);
             v.local_orbit_visible.set(i, (m & kVisFleetPresence) != 0);
         }
@@ -236,27 +236,27 @@ bool GalacticSim::start(const GalacticSetup& setup, std::vector<std::string>* di
     relations_.clear();
     planets_.assign(n, PlanetState{});
     fleets_.clear();
-    company_survivors_.clear();  // mcx4 t22
-    paid_costs_.clear();         // #191
-    pathfinders_.clear();        // #515
+    records_.company_survivors.clear();  // mcx4 t22
+    records_.paid_costs.clear();         // #191
+    records_.pathfinders.clear();        // #515
     fleet_by_slot_.clear();
     planet_by_slot_.clear();
-    stealthed_.clear();  // OI galactic
-    ground_shy_.clear();  // cu8f t04b
+    records_.stealthed.clear();  // OI galactic
+    records_.ground_shy.clear();  // cu8f t04b
     slot_choices_ = false;
-    claims_.clear();
-    victory_hold_ = 0;  // story t11
-    victory_deferred_.clear();  // q6 t21
-    victory_records_.clear();   // built from setup.victory once the players exist (below)
-    victory_side_.clear();
+    victory_.claims.clear();
+    victory_.hold = 0;  // story t11
+    victory_.deferred.clear();  // q6 t21
+    victory_.records.clear();   // built from setup.victory once the players exist (below)
+    victory_.side.clear();
     frame_ = pause_ = last_cycle_frame_ = next_cycle_frame_ = cycle_counter_ = 0;
     linked_battle_pending_ = false;
-    local_player_ = kNoPlayer;  // GRC: pinned below
-    auto_reveal_ = setup.planet_auto_reveal;
-    reveal_sfx_ = false;
-    autoresolve_disabled_ = !setup.autoresolve_allowed;  // mcx4 t07 (Q7.6 / Q7.4, L14)
-    story_campaign_ = setup.story_campaign;
-    autoresolve_exclusions_ = setup.autoresolve_exclusions;
+    reveal_.local_player = kNoPlayer;  // GRC: pinned below
+    reveal_.auto_reveal = setup.planet_auto_reveal;
+    reveal_.sfx = false;
+    story_.autoresolve_disabled = !setup.autoresolve_allowed;  // mcx4 t07 (Q7.6 / Q7.4, L14)
+    story_.story_campaign = setup.story_campaign;
+    story_.autoresolve_exclusions = setup.autoresolve_exclusions;
 
     for (const PlayerSetup& ps : setup.players) {
         PlayerState p;
@@ -351,10 +351,10 @@ bool GalacticSim::start(const GalacticSetup& setup, std::vector<std::string>* di
     recompute_credit_caps();
     // GRC 1.4: the local player (first human, player order [port]) and its Home_Location planet's revealed byte. The
     // other owned planets are revealed by the first pre-step.
-    for (size_t i = 0; i < players_.size() && local_player_ == kNoPlayer; ++i)
-        if (players_[i].human) local_player_ = static_cast<int32_t>(i);
-    if (local_player_ != kNoPlayer && static_cast<size_t>(local_player_) < setup.players.size()) {
-        const PlanetIndex home = setup.players[static_cast<size_t>(local_player_)].home;
+    for (size_t i = 0; i < players_.size() && reveal_.local_player == kNoPlayer; ++i)
+        if (players_[i].human) reveal_.local_player = static_cast<int32_t>(i);
+    if (reveal_.local_player != kNoPlayer && static_cast<size_t>(reveal_.local_player) < setup.players.size()) {
+        const PlanetIndex home = setup.players[static_cast<size_t>(reveal_.local_player)].home;
         if (valid_planet(home) && planets_[home].is_planet) planets_[home].revealed = true;
     }
     // mcx4 t07 (MCX4_RE_ANSWERS_GALACTIC Q7.4, 0x28dbe0 at L14, after the owners are set): Corruption_Level_Override puts
@@ -559,7 +559,7 @@ void GalacticSim::fiscal_cycle() {
     // that player's Add_Credits, with the raw Player_Income I (before the AI Credit_Multiplier, the zero floor and the
     // cap clamp), only for a non-human AI player, and never on a zero-income cycle. The accrual (0x614340) belongs to
     // engine/ai: it listens through the income hooks; listeners only read the sim.
-    const std::vector<std::pair<uint32_t, IncomeHook>> hooks = income_hooks_;  // a listener may register another
+    const std::vector<std::pair<uint32_t, IncomeHook>> hooks = hooks_.income;  // a listener may register another
     IncomeTick tick;
     tick.period_seconds = rules_->constants.fiscal_cycle_seconds;  // T = Fiscal_Cycle_Time_In_Secs (AI_GALACTIC_3 §8)
     tick.day = cycle_counter_ + 1;  // the day this cycle completes (the counter itself increments after the loop)
@@ -629,7 +629,7 @@ int32_t GalacticSim::residual_owner(PlanetIndex planet) const {
 int32_t GalacticSim::political_control_level(PlanetIndex planet) const {
     const PlanetState& p = planets_[planet];
     if (p.type >= rules_->types.size()) return 0;
-    const int32_t written = story_gates_.stat(story_gates_.political_control, planet);
+    const int32_t written = story_.gates.stat(story_.gates.political_control, planet);
     return std::clamp(written != StoryGates::kUnsetStat ? written : rules_->types[p.type].political_control, 0, 5);
 }
 
@@ -1150,8 +1150,8 @@ void GalacticSim::service_production(PlanetIndex planet) {
         const float a = econ::payg_installment(e.remaining, rem, e.build_time, e.cost);
         const PlayerState& owner = players_[static_cast<size_t>(e.player)];
         float pay = -1.0f;
-        if (installment_hook_ && owner.ai && !owner.human)
-            pay = installment_hook_(planet, q, e, a);
+        if (hooks_.installment && owner.ai && !owner.human)
+            pay = hooks_.installment(planet, q, e, a);
         else if (owner.account.credits >= a)
             pay = a;
         if (pay >= 0.0f) {
@@ -1166,7 +1166,7 @@ void GalacticSim::service_production(PlanetIndex planet) {
 
 // ProductionBehavior::Service (AI_GALACTIC_3 §5): the AI market of the planet (A2 galactic hook), then its queues.
 void GalacticSim::planet_production(PlanetIndex planet) {
-    if (production_hook_) production_hook_(planet);
+    if (hooks_.production) hooks_.production(planet);
     if (valid_planet(planet)) service_production(planet);
 }
 
@@ -1206,25 +1206,25 @@ void GalacticSim::complete_build(PlanetIndex planet, const BuildEntry& e) {
 }
 
 float GalacticSim::paid_cost(ObjectHandle object) const {
-    if (paid_costs_.empty() || !store_->exists(object)) return 0.0f;
+    if (records_.paid_costs.empty() || !store_->exists(object)) return 0.0f;
     const int32_t id = static_cast<int32_t>(store_->id(object));
-    const auto it = std::lower_bound(paid_costs_.begin(), paid_costs_.end(), id,
+    const auto it = std::lower_bound(records_.paid_costs.begin(), records_.paid_costs.end(), id,
                                      [](const std::pair<int32_t, float>& e, int32_t k) { return e.first < k; });
-    return it != paid_costs_.end() && it->first == id ? it->second : 0.0f;
+    return it != records_.paid_costs.end() && it->first == id ? it->second : 0.0f;
 }
 
 void GalacticSim::set_paid_cost(ObjectHandle object, float credits) {
     if (!store_->exists(object)) return;
     const int32_t id = static_cast<int32_t>(store_->id(object));
-    auto it = std::lower_bound(paid_costs_.begin(), paid_costs_.end(), id,
+    auto it = std::lower_bound(records_.paid_costs.begin(), records_.paid_costs.end(), id,
                                [](const std::pair<int32_t, float>& e, int32_t k) { return e.first < k; });
-    const bool found = it != paid_costs_.end() && it->first == id;
+    const bool found = it != records_.paid_costs.end() && it->first == id;
     if (credits == 0.0f) {
-        if (found) paid_costs_.erase(it);
+        if (found) records_.paid_costs.erase(it);
     } else if (found) {
         it->second = credits;
     } else {
-        paid_costs_.insert(it, {id, credits});
+        records_.paid_costs.insert(it, {id, credits});
     }
 }
 
@@ -1399,7 +1399,7 @@ void GalacticSim::emit_cancel(PlanetIndex planet, uint32_t queue, const BuildEnt
 void GalacticSim::set_company_survivors(ObjectHandle company, std::vector<uint32_t> member_types) {
     if (!store_->exists(company)) return;
     const int32_t id = static_cast<int32_t>(store_->id(company));
-    auto it = std::lower_bound(company_survivors_.begin(), company_survivors_.end(), id,
+    auto it = std::lower_bound(records_.company_survivors.begin(), records_.company_survivors.end(), id,
                                [](const std::pair<int32_t, std::vector<uint32_t>>& e, int32_t v) { return e.first < v; });
     const auto t = static_cast<uint32_t>(store_->type(company));
     bool full = member_types.empty();
@@ -1408,19 +1408,19 @@ void GalacticSim::set_company_survivors(ObjectHandle company, std::vector<uint32
         full = all == member_types;
     }
     if (full) {
-        if (it != company_survivors_.end() && it->first == id) company_survivors_.erase(it);
+        if (it != records_.company_survivors.end() && it->first == id) records_.company_survivors.erase(it);
         return;
     }
-    if (it != company_survivors_.end() && it->first == id) it->second = std::move(member_types);
-    else company_survivors_.insert(it, {id, std::move(member_types)});
+    if (it != records_.company_survivors.end() && it->first == id) it->second = std::move(member_types);
+    else records_.company_survivors.insert(it, {id, std::move(member_types)});
 }
 
 const std::vector<uint32_t>* GalacticSim::company_survivors(ObjectHandle company) const {
-    if (company_survivors_.empty() || !store_->exists(company)) return nullptr;
+    if (records_.company_survivors.empty() || !store_->exists(company)) return nullptr;
     const int32_t id = static_cast<int32_t>(store_->id(company));
-    const auto it = std::lower_bound(company_survivors_.begin(), company_survivors_.end(), id,
+    const auto it = std::lower_bound(records_.company_survivors.begin(), records_.company_survivors.end(), id,
                                      [](const std::pair<int32_t, std::vector<uint32_t>>& e, int32_t v) { return e.first < v; });
-    return it != company_survivors_.end() && it->first == id ? &it->second : nullptr;
+    return it != records_.company_survivors.end() && it->first == id ? &it->second : nullptr;
 }
 
 std::vector<uint32_t> GalacticSim::company_members(ObjectHandle company) const {
@@ -1459,14 +1459,14 @@ bool GalacticSim::destroy_object_auto_resolve(ObjectHandle object) {
 bool GalacticSim::destroy_object(ObjectHandle object) {
     if (!store_->alive(object)) return false;
     auto destroyed = [this](ObjectHandle h, PlanetIndex at, bool fleet) {
-        if (!fleet && scoring_hooks_.destroyed && store_->alive(h)) scoring_hooks_.destroyed(h);  // storyb t14
-        if (!company_survivors_.empty() && store_->exists(h)) {  // mcx4 t22
+        if (!fleet && hooks_.scoring.destroyed && store_->alive(h)) hooks_.scoring.destroyed(h);  // storyb t14
+        if (!records_.company_survivors.empty() && store_->exists(h)) {  // mcx4 t22
             const int32_t id = static_cast<int32_t>(store_->id(h));
-            std::erase_if(company_survivors_, [id](const std::pair<int32_t, std::vector<uint32_t>>& e) { return e.first == id; });
+            std::erase_if(records_.company_survivors, [id](const std::pair<int32_t, std::vector<uint32_t>>& e) { return e.first == id; });
         }
-        if (!paid_costs_.empty() && store_->exists(h)) {  // #191
+        if (!records_.paid_costs.empty() && store_->exists(h)) {  // #191
             const int32_t id = static_cast<int32_t>(store_->id(h));
-            std::erase_if(paid_costs_, [id](const std::pair<int32_t, float>& e) { return e.first == id; });
+            std::erase_if(records_.paid_costs, [id](const std::pair<int32_t, float>& e) { return e.first == id; });
         }
         if (!emit_events_ || !store_->alive(h)) return;
         GalacticEvent ev;
@@ -1548,7 +1548,7 @@ RejectReason GalacticSim::invade(int32_t player, PlanetIndex planet, std::span<c
         if (store_->alive(s) && hostile(store_->owner(s), player)) defended = true;
     for (ObjectHandle s : p.surface)
         if (store_->alive(s) && hostile(store_->owner(s), player)) defended = true;
-    if (defended && !conflicts_) return RejectReason::NotAllowed;  // needs a battle [L]
+    if (defended && !hooks_.conflicts) return RejectReason::NotAllowed;  // needs a battle [L]
     std::vector<ObjectHandle> landing;
     for (uint32_t f : fleets_at(planet, player)) {
         if (fleets_[f].moving) continue;
@@ -1559,7 +1559,7 @@ RejectReason GalacticSim::invade(int32_t player, PlanetIndex planet, std::span<c
     }
     if (landing.empty()) return RejectReason::InvalidUnit;
     if (defended)  // S10: Land_Invade queues a land conflict (BATTLE_TRANSITIONS §1.3)
-        return conflicts_->on_invade(player, planet, landing) ? RejectReason::None : RejectReason::NotAllowed;
+        return hooks_.conflicts->on_invade(player, planet, landing) ? RejectReason::None : RejectReason::NotAllowed;
     for (ObjectHandle m : landing) {
         for (uint32_t f : fleets_at(planet, player)) {
             FleetState& fl = fleets_[f];
@@ -1591,7 +1591,7 @@ RejectReason GalacticSim::move_fleet(int32_t player, uint32_t fleet, PlanetIndex
     if (f.owner != player) return RejectReason::NotOwner;
     if (f.moving || f.planet == kInvalidPlanet) return RejectReason::NotAllowed;  // GE 3.1 step 1 [H]
     if (!valid_planet(destination)) return RejectReason::InvalidTarget;
-    if (story_gates_.has(destination, StoryGates::kRestricted)) return RejectReason::NotAllowed;  // SET_PLANET_RESTRICTED (STY1)
+    if (story_.gates.has(destination, StoryGates::kRestricted)) return RejectReason::NotAllowed;  // SET_PLANET_RESTRICTED (STY1)
     // Player orders path with every request flag set (move mode 5) [M]: the event carries no mode.
     PathRequest req;
     req.source = f.planet;
@@ -1611,7 +1611,7 @@ RejectReason GalacticSim::move_fleet_path(int32_t player, uint32_t fleet, std::s
     std::vector<PlanetIndex> p(path.begin(), path.end());
     if (p.empty() || p.front() != f.planet) p.insert(p.begin(), f.planet);
     for (size_t i = 1; i < p.size(); ++i)
-        if (story_gates_.has(p[i], StoryGates::kRestricted)) return RejectReason::NotAllowed;  // SET_PLANET_RESTRICTED (STY1)
+        if (story_.gates.has(p[i], StoryGates::kRestricted)) return RejectReason::NotAllowed;  // SET_PLANET_RESTRICTED (STY1)
     for (size_t i = 0; i + 1 < p.size(); ++i) {
         if (!valid_planet(p[i + 1])) return RejectReason::InvalidTarget;
         bool adjacent = false;
@@ -1829,7 +1829,7 @@ void GalacticSim::arrive(uint32_t fleet) {
     const int32_t want = f.want_planet == at ? f.want_slot : -1;
     f.want_planet = kInvalidPlanet;
     f.want_slot = -1;
-    if (conflict && conflicts_) conflicts_->on_space_conflict(at, mover);  // S10: Initiate_Space_Conflict
+    if (conflict && hooks_.conflicts) hooks_.conflicts->on_space_conflict(at, mover);  // S10: Initiate_Space_Conflict
     // Merge partner (no conflict, requested slot 1 or 2 only): the first fleet in orbit order holding that slot (0x3f9370,
     // any owner); merged (0x433dd0) only when it has the same owner. A requested slot 0 is a notification only, and no
     // request or a conflict never merges.
@@ -1871,7 +1871,7 @@ void GalacticSim::update() {
         // under the story block only.
         if (pause_ == 0) service_respawns();
         // S10: the conflict tail still runs; the story block's skip of the state machines is the hook's (0x2be640 step 2).
-        if (conflicts_) conflicts_->on_service_tail();
+        if (hooks_.conflicts) hooks_.conflicts->on_service_tail();
         return;
     }
     // 1. Object services, newest registered first; only objects registered before the loop [M].
@@ -1930,7 +1930,7 @@ void GalacticSim::update() {
     // 3. delayed creations + deferred-delete flush.
     store_->update(static_cast<uint32_t>(frame_), {});
     // S10: conflict processing at the end of the GOM service (BATTLE_TRANSITIONS §1.4).
-    if (conflicts_) conflicts_->on_service_tail();
+    if (hooks_.conflicts) hooks_.conflicts->on_service_tail();
     // 4. fiscal cycle [H].
     if (next_cycle_frame_ <= frame_) fiscal_cycle();
     // q6 t21 (Q6_T15 "ELIM C", galactic tick 0x4b2ef0) [H]: Kill_Enemy_Leader every 30 frames, every player in order,
@@ -2047,7 +2047,7 @@ RejectReason GalacticSim::execute(uint8_t player_id, const commands::EventData& 
         if (paused()) return RejectReason::NotAllowed;
         // STY1 (STORY_REWARDS_GALACTIC §1.7 / §3.1): the story's invasion locks refuse the command path; the story's own
         // INVADE_PLANET reward is exempt. DISABLE_DIRECT_INVASION's reader was not found in retail [L]: refused here.
-        if (!story_gates_.script_invade && (story_gates_.direct_invasion_disabled || story_gates_.has(p, StoryGates::kNoInvasion)))
+        if (!story_.gates.script_invade && (story_.gates.direct_invasion_disabled || story_.gates.has(p, StoryGates::kNoInvasion)))
             return RejectReason::NotAllowed;
         const std::vector<uint32_t>& ids = ev.ids("units");
         std::vector<ObjectHandle> units;
@@ -2165,17 +2165,17 @@ int32_t GalacticSim::route_toll(int32_t player, uint32_t fleet, std::span<const 
 }
 
 bool GalacticSim::autoresolve_excluded(PlanetIndex planet, bool land) const {
-    if (!story_campaign_ || !valid_planet(planet)) return false;  // 0x3ca480 / 0x30d710 / 0x30e2f0 test only story campaigns
+    if (!story_.story_campaign || !valid_planet(planet)) return false;  // 0x3ca480 / 0x30d710 / 0x30e2f0 test only story campaigns
     const uint32_t t = planets_[planet].type;
-    return std::any_of(autoresolve_exclusions_.begin(), autoresolve_exclusions_.end(),
+    return std::any_of(story_.autoresolve_exclusions.begin(), story_.autoresolve_exclusions.end(),
                        [t, land](const std::pair<uint32_t, bool>& e) { return e.first == t && e.second == land; });
 }
 void GalacticSim::autoresolve_exclusion_won(PlanetIndex planet, bool land) {
     if (!valid_planet(planet)) return;
     const uint32_t t = planets_[planet].type;
-    const auto it = std::find_if(autoresolve_exclusions_.begin(), autoresolve_exclusions_.end(),
+    const auto it = std::find_if(story_.autoresolve_exclusions.begin(), story_.autoresolve_exclusions.end(),
                                  [t, land](const std::pair<uint32_t, bool>& e) { return e.first == t && e.second == land; });
-    if (it != autoresolve_exclusions_.end()) autoresolve_exclusions_.erase(it);
+    if (it != story_.autoresolve_exclusions.end()) story_.autoresolve_exclusions.erase(it);
 }
 void GalacticSim::set_black_market_influence(PlanetIndex planet, bool on) {
     if (valid_planet(planet)) planets_[planet].black_market_influences = on;
@@ -2250,67 +2250,67 @@ void GalacticSim::set_in_battle(PlanetIndex planet, bool on) {
 }
 
 const GalacticSim::StructureSlot* GalacticSim::structure_slot(objects::ObjectId object) const {
-    const auto it = std::lower_bound(structure_slots_.begin(), structure_slots_.end(), object,
+    const auto it = std::lower_bound(records_.structure_slots.begin(), records_.structure_slots.end(), object,
                                      [](const StructureSlot& e, objects::ObjectId v) { return e.object < v; });
-    return it != structure_slots_.end() && it->object == object ? &*it : nullptr;
+    return it != records_.structure_slots.end() && it->object == object ? &*it : nullptr;
 }
 
 void GalacticSim::set_structure_slot(objects::ObjectId object, int32_t slot, int32_t marker) {
     if (object == objects::kNoObjectId) return;
-    const auto it = std::lower_bound(structure_slots_.begin(), structure_slots_.end(), object,
+    const auto it = std::lower_bound(records_.structure_slots.begin(), records_.structure_slots.end(), object,
                                      [](const StructureSlot& e, objects::ObjectId v) { return e.object < v; });
-    if (it != structure_slots_.end() && it->object == object) {
+    if (it != records_.structure_slots.end() && it->object == object) {
         it->slot = slot;
         it->marker = marker;
         return;
     }
-    structure_slots_.insert(it, StructureSlot{object, slot, marker});
+    records_.structure_slots.insert(it, StructureSlot{object, slot, marker});
 }
 
 void GalacticSim::set_object_marker(objects::ObjectId object, int32_t marker) {
     if (object == objects::kNoObjectId) return;
-    const auto it = std::lower_bound(structure_slots_.begin(), structure_slots_.end(), object,
+    const auto it = std::lower_bound(records_.structure_slots.begin(), records_.structure_slots.end(), object,
                                      [](const StructureSlot& e, objects::ObjectId v) { return e.object < v; });
-    const bool found = it != structure_slots_.end() && it->object == object;
+    const bool found = it != records_.structure_slots.end() && it->object == object;
     if (found && it->slot < 0 && marker < 0) {
-        structure_slots_.erase(it);
+        records_.structure_slots.erase(it);
     } else if (found) {
         it->marker = marker;
     } else if (marker >= 0) {
-        structure_slots_.insert(it, StructureSlot{object, -1, marker});
+        records_.structure_slots.insert(it, StructureSlot{object, -1, marker});
     }
 }
 
 bool GalacticSim::pathfinder(ObjectHandle unit) const {
-    if (pathfinders_.empty() || !store_->alive(unit)) return false;
-    return std::binary_search(pathfinders_.begin(), pathfinders_.end(), static_cast<int32_t>(store_->id(unit)));
+    if (records_.pathfinders.empty() || !store_->alive(unit)) return false;
+    return std::binary_search(records_.pathfinders.begin(), records_.pathfinders.end(), static_cast<int32_t>(store_->id(unit)));
 }
 
 void GalacticSim::set_pathfinder(objects::ObjectId object, bool on) {
     const auto id = static_cast<int32_t>(object);
-    const auto it = std::lower_bound(pathfinders_.begin(), pathfinders_.end(), id);
-    const bool found = it != pathfinders_.end() && *it == id;
-    if (on && !found) pathfinders_.insert(it, id);
-    else if (!on && found) pathfinders_.erase(it);
+    const auto it = std::lower_bound(records_.pathfinders.begin(), records_.pathfinders.end(), id);
+    const bool found = it != records_.pathfinders.end() && *it == id;
+    if (on && !found) records_.pathfinders.insert(it, id);
+    else if (!on && found) records_.pathfinders.erase(it);
 }
 
 RejectReason GalacticSim::set_gui_index(int32_t player, ObjectHandle unit, uint32_t index) {
     if (!store_->alive(unit)) return RejectReason::InvalidUnit;
     if (store_->owner(unit) != player) return RejectReason::NotOwner;  // [port] retail's execute checks no owner
-    std::erase_if(pathfinders_, [this](int32_t id) { return !store_->alive(store_->find(static_cast<objects::ObjectId>(id))); });
+    std::erase_if(records_.pathfinders, [this](int32_t id) { return !store_->alive(store_->find(static_cast<objects::ObjectId>(id))); });
     set_pathfinder(store_->id(unit), index == commands::kPathfinderGuiIndex);
     return RejectReason::None;
 }
 
 void GalacticSim::keep_one_lead(uint32_t fleet, const std::vector<ObjectHandle>& moved) {
-    if (pathfinders_.empty() || fleet >= fleets_.size()) return;
+    if (records_.pathfinders.empty() || fleet >= fleets_.size()) return;
     bool has = false;
     for (const ObjectHandle m : fleets_[fleet].contents) has = has || pathfinder(m);
     if (has) leave_leads(moved);
 }
 
 void GalacticSim::leave_leads(const std::vector<ObjectHandle>& moved) {
-    if (pathfinders_.empty()) return;
+    if (records_.pathfinders.empty()) return;
     for (const ObjectHandle m : moved)
         if (store_->alive(m)) set_pathfinder(store_->id(m), false);
 }
@@ -2472,18 +2472,18 @@ void GalacticSim::hash_state(StateHasher& h) const {
     h.u32(live);
     for (const FleetState& f : fleets_)
         if (f.alive) records::visit(rec, f);
-    if (!paid_costs_.empty()) {  // #191: hashed only once an object has a paid cost
+    if (!records_.paid_costs.empty()) {  // #191: hashed only once an object has a paid cost
         h.u32(0x50444331u);  // "PDC1"
-        h.u32(static_cast<uint32_t>(paid_costs_.size()));
-        for (const auto& [id, credits] : paid_costs_) {
+        h.u32(static_cast<uint32_t>(records_.paid_costs.size()));
+        for (const auto& [id, credits] : records_.paid_costs) {
             h.i32(id);
             h.f32(credits);
         }
     }
-    if (!company_survivors_.empty()) {  // hashed only once a company lost members
+    if (!records_.company_survivors.empty()) {  // hashed only once a company lost members
         h.u32(0x43535631u);  // "CSV1"
-        h.u32(static_cast<uint32_t>(company_survivors_.size()));
-        for (const auto& [id, members] : company_survivors_) {
+        h.u32(static_cast<uint32_t>(records_.company_survivors.size()));
+        for (const auto& [id, members] : records_.company_survivors) {
             h.i32(id);
             h.u32(static_cast<uint32_t>(members.size()));
             for (const uint32_t m : members) h.u32(m);
@@ -2524,11 +2524,11 @@ void GalacticSim::hash_state(StateHasher& h) const {
     if (!galab_state_default()) hash_galab(h);  // galab: planet bonus holders, siphon sources, neutralized counts
     // structure marker memory of live objects only (the save keeps only those, so a loaded session hashes alike)
     uint32_t live_slots = 0;
-    for (const StructureSlot& e : structure_slots_) live_slots += store_->alive(store_->find(e.object)) ? 1u : 0u;
+    for (const StructureSlot& e : records_.structure_slots) live_slots += store_->alive(store_->find(e.object)) ? 1u : 0u;
     if (live_slots != 0) {
         h.u32(0x314C534Du);  // section marker "MSL1"
         h.u32(live_slots);
-        for (const StructureSlot& e : structure_slots_) {
+        for (const StructureSlot& e : records_.structure_slots) {
             if (!store_->alive(store_->find(e.object))) continue;
             h.i32(e.object);
             h.i32(e.slot);
@@ -2537,11 +2537,11 @@ void GalacticSim::hash_state(StateHasher& h) const {
     }
     // #515 fleet-lead flags of live objects only (as the save), absent until a lead is set
     uint32_t live_leads = 0;
-    for (const int32_t id : pathfinders_) live_leads += store_->alive(store_->find(static_cast<objects::ObjectId>(id))) ? 1u : 0u;
+    for (const int32_t id : records_.pathfinders) live_leads += store_->alive(store_->find(static_cast<objects::ObjectId>(id))) ? 1u : 0u;
     if (live_leads != 0) {
         h.u32(0x314C4650u);  // section marker "PFL1"
         h.u32(live_leads);
-        for (const int32_t id : pathfinders_)
+        for (const int32_t id : records_.pathfinders)
             if (store_->alive(store_->find(static_cast<objects::ObjectId>(id)))) h.i32(id);
     }
 }

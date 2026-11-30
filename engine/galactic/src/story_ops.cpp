@@ -96,8 +96,8 @@ bool GalacticSim::change_owner(ObjectHandle object, int32_t player) {
         if (store_->alive(p.starbase)) destroy_object(p.starbase);
         reevaluate_queue(pi, kSpaceQueue, 0);
         p.starbase_owner = kNoPlayer;
-        if (old != kNoPlayer && old == local_player_) {
-            if (conflicts_) conflicts_->evacuate_owner_change(pi, old);
+        if (old != kNoPlayer && old == reveal_.local_player) {
+            if (hooks_.conflicts) hooks_.conflicts->evacuate_owner_change(pi, old);
         } else {
             const auto remove = [this](ObjectHandle h) {  // 0x4b7670 / 0x4b7860 body: heroes leave, then the object goes
                 std::vector<ObjectHandle> heroes;
@@ -311,7 +311,7 @@ uint32_t GalacticSim::story_move_fleets(int32_t plot_player, PlanetIndex from, P
 
 bool GalacticSim::ability_ready(const SpecialAbilityDef& a, int32_t owner, uint32_t type) const {
     bool ready = a.initially_enabled;
-    for (const StoryGates::Power& p : story_gates_.powers)
+    for (const StoryGates::Power& p : story_.gates.powers)
         if (p.player == owner && p.type == type && p.name_crc == a.name_crc) ready = !p.revoked;
     return ready;
 }
@@ -319,7 +319,7 @@ bool GalacticSim::ability_ready(const SpecialAbilityDef& a, int32_t owner, uint3
 // ---- mcx6 story rewards (legacy docs/re/STORY_REWARDS_GALACTIC.md §1.10, §1.17) ----------------------------------------------
 
 int32_t GalacticSim::max_starbase_level(PlanetIndex planet) const {
-    const int32_t written = story_gates_.stat(story_gates_.max_starbase, planet);
+    const int32_t written = story_.gates.stat(story_.gates.max_starbase, planet);
     if (written != StoryGates::kUnsetStat) return written;
     const auto& m = map_.planets.max_space_base;
     return planet < m.size() && m[planet] >= 0 ? m[planet] : 5;
@@ -330,7 +330,7 @@ void GalacticSim::story_set_base_value(PlanetIndex planet, int32_t value) {
 }
 
 int32_t GalacticSim::story_switch_sides(std::string_view faction) {
-    if (!valid_player(local_player_) || players_.empty()) return kNoPlayer;
+    if (!valid_player(reveal_.local_player) || players_.empty()) return kNoPlayer;
     const auto n = static_cast<int32_t>(players_.size());
     auto switchable = [this](int32_t i) {
         const uint32_t f = players_[static_cast<size_t>(i)].faction;
@@ -338,11 +338,11 @@ int32_t GalacticSim::story_switch_sides(std::string_view faction) {
     };
     // One step of 0x297e80: the next switchable index after the local one (wrapping); then the human flags.
     auto step = [&]() {
-        int32_t i = local_player_;
+        int32_t i = reveal_.local_player;
         for (int32_t k = 0; k < n; ++k) {
             i = (i + 1) % n;
             if (!switchable(i)) continue;
-            local_player_ = i;
+            reveal_.local_player = i;
             if (!players_[static_cast<size_t>(i)].ai)  // no AI system: the new local player is the only human
                 for (int32_t p = 0; p < n; ++p) players_[static_cast<size_t>(p)].human = p == i;
             return true;
@@ -351,16 +351,16 @@ int32_t GalacticSim::story_switch_sides(std::string_view faction) {
     };
     if (faction.empty()) {
         step();
-        return local_player_;
+        return reveal_.local_player;
     }
-    const uint32_t f0 = players_[static_cast<size_t>(local_player_)].faction;
+    const uint32_t f0 = players_[static_cast<size_t>(reveal_.local_player)].faction;
     // [port] at most one round of n steps: retail loops forever when F0 is not switchable and P1 cannot be reached.
     for (int32_t round = 0; round < n; ++round) {
         if (!step()) break;
-        const uint32_t f = players_[static_cast<size_t>(local_player_)].faction;
+        const uint32_t f = players_[static_cast<size_t>(reveal_.local_player)].faction;
         if (f == f0 || f == rules_->find_faction(faction)) break;  // P1 looked up by name each round (0x3303d0)
     }
-    return local_player_;
+    return reveal_.local_player;
 }
 
 }  // namespace alamo::galactic
