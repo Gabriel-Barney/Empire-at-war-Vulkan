@@ -16,6 +16,7 @@ alamo_audio_tests
 alamo_behaviour_check_selftest
 alamo_bench_compare_tool
 alamo_bench_worker_sweep_tool
+alamo_build_report_selftest
 alamo_commands_tests slow
 alamo_core_atomic_file_tests
 alamo_core_compat_issue_tests
