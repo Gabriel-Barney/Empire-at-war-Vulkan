@@ -470,6 +470,9 @@ public:
     // q6 land end (diagnostics only): who holds `player`'s mobile units - the free store (reserved ones counted), each
     // running plan's task forces (plan name, target, units), and the mobile units held by neither (by type).
     std::string diagnostic_holdings(int32_t player) const;
+    // #441 (diagnostics only, never hashed): who holds unit `object_id` (or, failing that, its team container) now -
+    // "plan <name> block <kind>[-object|-position] open|finished" (the task force's newest block), "free store" or "none".
+    std::string diagnostic_unit_owner(int32_t object_id) const;
 
     void hash(StateHasher& h) const;
     void register_crc(CrcRegistry& registry, const std::string& name = "ai.tactical") const;
