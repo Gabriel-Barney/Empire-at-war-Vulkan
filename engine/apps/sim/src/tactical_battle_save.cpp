@@ -183,7 +183,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     // fighter formations
     a.seq(b.fformations_, [](auto& x, auto& f) { x(f.key, f.flags, f.goal, f.goal_object); });  // no `pushed` (v6)
     // Saber_Throw thrower machines (state version 10)
-    a.seq(b.sabers_, [](auto& x, auto& t) { x(t.thrower, t.target, t.aim, t.throw_frame, t.serial, t.projectile, t.catch_dist, t.end_frame); });
+    a.seq(b.hg_.sabers, [](auto& x, auto& t) { x(t.thrower, t.target, t.aim, t.throw_frame, t.serial, t.projectile, t.catch_dist, t.end_frame); });
     // the start fleet's hyperspace arrivals (state version 11; a version 10 battle has none)
     a.seq(b.arrivals_, [](auto& x, auto& r) { x(r.id, r.container, r.timer, r.composes, r.reinforce); });  // reinforce: v21
     // s78n t20 stage A: the land attack blocks (state version 12)

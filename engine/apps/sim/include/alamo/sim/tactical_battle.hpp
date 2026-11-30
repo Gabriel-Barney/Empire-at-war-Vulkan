@@ -3399,32 +3399,13 @@ private:
     void hg_adopt(const Unit& u, SimRng& rng);   // after add_unit: holster attach, engine mode enter, add_carrier
     void hg_unit_removed(objects::ObjectId id);  // death / silent kill / retreat / container removal
     void hg_engine_service();                    // tick(): after the movement commit
-    // cu8g t01 HOLSTER_WEAPON (legacy docs/re/CU8F_T01_T02_T07_RE.md §2.3; EngineLoops holds the state): per-type data (lazy, derived,
-    // not saved), the attach at adopt, the per-frame service (tick(): after the hangar services), the Saber_Throw throw.
-    struct HgHolsterType {
-        uint8_t known = 0, has_bone_name = 0;
-        tactical::hangar::HolsterDesc desc;
-        std::string bone;
-    };
-    const HgHolsterType* hg_holster_type(objects::TypeIndex t);
-    void hg_holster_attach(const Unit& u);
+    // cu8g t01 HOLSTER_WEAPON (legacy docs/re/CU8F_T01_T02_T07_RE.md §2.3; EngineLoops holds the state): the attach at adopt and
+    // the per-frame service (tick(): after the hangar services) - BattleHangarWorks (#882).
     void hg_holster_service();
-    // cu8k t01 (legacy docs/re/CU8F_T01_T02_T07_RE.md §2.7 items 1-4): Saber_Throw's thrower machine. The apply records the target point
-    // T (event point); kSaberThrowDelay frames later the throw spawns the Saber_Name projectile (CombatSystem::
-    // launch_saber); from the throw + 6 (SWORD_CONTROL) the thrower ends the ability as soon as the saber is gone, or
-    // catches it within Catch_Dist (3D) and ends 11 frames later (SWORD_CATCH). Serviced after the combat tick (the saber
-    // steps before the thrower's update, as retail's service order: epsilon 0) and before hg_holster_service, which runs
-    // the EngineLoops throw / catch snaps. Saved in the battle state (version 10).
-    struct SaberThrowState {
-        objects::ObjectId thrower = objects::kNoObjectId, target = objects::kNoObjectId;
-        Vec3 aim;                       // T: the target point at the apply
-        uint32_t throw_frame = 0;       // the throw (spawn) frame
-        uint32_t serial = 0;            // the saber projectile, 0 = not thrown yet
-        int32_t projectile = -1;        // its ProjectileDesc
-        float catch_dist = 0.0f;
-        uint32_t end_frame = 0;         // 0 = still flying / waiting; set at the catch (catch + 11)
-    };
-    std::vector<SaberThrowState> sabers_;  // apply order
+    // cu8k t01: Saber_Throw's thrower machines (BattleHangarState::sabers, #882; serviced by BattleHangarWorks after the
+    // combat tick - the saber steps before the thrower's update, as retail's service order: epsilon 0 - and before
+    // hg_holster_service, which runs the EngineLoops throw / catch snaps).
+    using SaberThrowState = BattleHangarState::SaberThrow;
     // --- the campaign space fleet placement 0x4fbb10 and the start fleet's hyperspace arrival
     // (CU8K_T03_T08_T09_RE §1, §4; tactical_battle_bt.cpp) ---
     struct FleetEntry {      // a registration (object, group) of the campaign spawn 0x2a00b0 (0x4fc7e0)
@@ -3465,7 +3446,7 @@ private:
     uint32_t state_io_version_ = 0;  // the battle state version state_io reads (0: the current one)
     void saber_throw_service(TacticalMode& mode);
     bool anim_engaged_clip(objects::ObjectId id) const;  // tactical_battle.cpp: current clip ATTACK (5) / SPINMOVE (0x68)
-    std::vector<HgHolsterType> hg_holster_types_;
+    std::vector<BattleHolsterType> hg_holster_types_;  // the HOLSTER_WEAPON per-type cache (lazy, not saved)
     const TacticalMode* hg_mode_ = nullptr;  // set by hg_setup (before the map load)
     void hg_tick(TacticalMode& mode, SimRng& rng);  // tick(): after the combat tick and its events
     void hg_station_upgrade(TacticalMode& mode, const tactical::abilities::SpawnRequest& q);
@@ -3475,11 +3456,10 @@ private:
     void hg_production(TacticalMode& mode, SimRng& rng);  // tick(): before the object services
     // ai: the tactical AI's Produce_Force order (BattleAi): no credit test, no charge (b0147, the plan's escrow pays).
     commands::RejectReason hg_production_command(TacticalMode& mode, uint8_t player, const commands::EventData& ev, bool ai = false);
-    // #327 t05: `space_launch` = a space hangar's launch (0x594dc0 [H]): a squadron only by Squadron_Units (Company_Units is
-    // the land branch's), and a single ship needs a free ring spot (0x595650: no spot, nothing created).
-    objects::ObjectId hg_spawn(TacticalMode& mode, int32_t type, int32_t owner, Vec3 origin, Vec3 facing, Vec3 ring_center,
-                               bool launched, SimRng& rng, std::vector<objects::ObjectId>& ordered, bool space_launch = false);
-    bool hg_squadron_members(int32_t type, std::vector<int32_t>& members) const;  // #327 t05: Squadron_Units only
+    // #882: a squadron's spawn and adoption for BattleHangarWorks::spawn (BattleHangarWriteHost::spawn_squadron): the
+    // members at the bay origin with its facing (ids ascending), then the team container.
+    objects::ObjectId hg_spawn_squadron(TacticalMode& mode, int32_t type, std::span<const int32_t> members, int32_t owner, Vec3 origin,
+                                        Vec3 facing, bool launched, SimRng& rng, std::vector<objects::ObjectId>& ordered);
     void hg_remove_silently(objects::ObjectId id, const objects::ObjectStore& store);  // RemoveSilently: contents / abilities bookkeeping of a non-unit
     std::unique_ptr<tactical::hangar::ContentsSystem> contents_;
     std::unique_ptr<tactical::hangar::TacticalProduction> production_;
@@ -3516,7 +3496,6 @@ private:
     std::unique_ptr<tactical::hangar::HangarSystem> hangars_;
     std::vector<int32_t> hangar_desc_;           // TypeIndex -> HangarDesc index (-1 none)
     std::vector<std::vector<std::string>> hg_land_bones_;  // per HangarDesc, Spawned_Squadron_Location_Bones
-    void hg_land_launch(TacticalMode& mode, const tactical::hangar::LaunchRequest& r, SimRng& rng);  // r3g t03
     bool hg_move_done(objects::ObjectId id) const;  // the "move finished" (signal 10) test of a land launch
     tactical::hangar::EngineLoops engine_loops_;
     // --- end hangars ---

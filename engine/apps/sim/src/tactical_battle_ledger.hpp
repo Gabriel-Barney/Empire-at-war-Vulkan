@@ -224,7 +224,6 @@
     DERIVED(oi_anim_plays_, "scratch inside one call or tick") \
     SAVED(oi_respawns_, state, hashed) \
     SAVED(oi_global_frame_, state, "unhashed: a copy of the host's hashed global frame, set again at each tick start") \
-    SAVED(sabers_, state, "unhashed: follow-up candidate (#797): saber throws in flight") \
     SAVED(arrivals_, state, "unhashed: follow-up candidate (#797): arrival records") \
     DERIVED(state_io_version_, "set only while read_part reads") \
     REBUILT(hg_holster_types_, "made by setup() from the battle inputs, the same on a rebuild") \
