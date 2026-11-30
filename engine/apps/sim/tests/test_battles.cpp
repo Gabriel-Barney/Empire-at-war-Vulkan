@@ -11,6 +11,7 @@
 // With ALAMO_FOC_DATA (FoC "corruption" folder) a real FoC space map battle runs as well.
 
 #include "battle_test_fixture.hpp"
+#include "direct_battle.hpp"  // #821
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 #include "alamo/core/parallel.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -3686,38 +3687,27 @@ void test_battlefield_modifier_gates() {
 
 // t41: the battle's loss records hold the deaths of the tick that ends the battle. The host can no longer read that tick's
 // death events (the battle is gone when the tick returns), so counting them per tick falls short of the records.
+// #821: built on DirectBattle (no SimHost, CampaignBattles or conflict manager): the S10 space battle at S10_B, the
+// Underworld fleet (moved there from S10_C in the setup) attacking the Empire's frigate, corvette and starbase.
 void test_final_tick_losses(const Data& d) {
-    jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
-    SimHost host(d.types, js, cfg);
-    galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, false));
-    CHECK(gs != nullptr);
-    if (!gs) return;
-    CampaignBattleOptions opt;
-    opt.conflict.human_choice = galactic::BattleChoice::Fight;
-    opt.battle.max_frames = 6000;
-    CampaignBattles battles(host, d.crules, *d.catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Space_B") return false;
-                                m = space_map();
-                                return true;
-                            },
-                            opt);
-    CHECK(battles.attach(nullptr));
-    const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
-    if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
+    galactic::GalacticSetup setup = make_setup(d, false);
+    for (galactic::StartingForce& f : setup.forces)
+        if (f.player == 1) f.planet = 1;
+    DirectBattle db(d, setup);
+    CHECK(db.ok());
+    if (!db.ok()) return;
+    BattleConfig cfg;
+    cfg.max_frames = 6000;
+    TacticalBattle& b = db.start(db.space_request(1, 1, 0, "S10_Space_B"), space_map(), cfg);
     size_t seen = 0;
-    for (uint64_t t = 0; t < 7000; ++t) {
-        host.tick_once();
-        if (const TacticalBattle* b = battles.battle()) seen += b->combat().deaths().size();
-        else if (battles.battles_fought() > 0) break;
+    for (uint64_t t = 0; t < 7000 && !b.finished(); ++t) {
+        db.tick();
+        seen += b.combat().deaths().size();
     }
-    CHECK(battles.battles_fought() == 1 && !battles.battle());
-    const size_t recorded = battles.last_battle_losses().size();
-    std::printf("  final tick: %zu deaths seen per tick, %zu in the loss records\n", seen, recorded);
-    // the battle now ends 210 frames after the victory declaration, so the deaths come before the final tick;
+    CHECK(b.finished());
+    const size_t recorded = b.unit_losses().size();
+    std::printf("  final tick: %zu deaths seen per tick, %zu in the loss records (%s)\n", seen, recorded, b.summary().c_str());
+    // the battle ends 210 frames after the victory declaration, so the deaths come before the final tick;
     // the records still hold every one of them.
     CHECK(seen > 0 && recorded >= seen);
 }
