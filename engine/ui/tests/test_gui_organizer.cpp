@@ -9,8 +9,25 @@ using namespace test_gui_screens_t;
 
 constexpr int kPad = 3;  // unit pads per pane in the synthetic table (q{n}_0001 .. q{n}_0003; q{n}_0000 is the header pad, legacy docs/re/UI.md §7.4)
 
-std::string organizer_xml() {
+// #75 t06: the organiser shell's tab components, as in CommandBarComponents.xml (fonts, the stealth / raid marker) and the
+// components the port does not drive.
+std::string organizer_shell_xml() {
+    std::string x = "<CommandBarComponent Name=\"i_main_organize\"><Type>Shell</Type><Model_Name>i_galactic_organize.alo</Model_Name></CommandBarComponent>\n";
+    for (int n = 1; n <= 3; ++n) {
+        x += "<CommandBarComponent Name=\"text_fleet" + std::to_string(n) +
+             "\"><Type>TextButton</Type><Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>10</Font_Point_Size></CommandBarComponent>\n";
+        x += "<CommandBarComponent Name=\"icon_fleet0" + std::to_string(n) +
+             "\"><Type>TextButton</Type><Icon_Alternate_Texture_Name>i_stealth.tga i_raid.tga</Icon_Alternate_Texture_Name>"
+             "<Tooltip_Text>TEXT_STEALTH_FLEET TEXT_RAID_FLEET</Tooltip_Text></CommandBarComponent>\n";
+    }
+    for (const char* n : {"Slot_00", "space_Pad_1", "space_Pad_02"})
+        x += std::string("<CommandBarComponent Name=\"") + n + "\"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name></CommandBarComponent>\n";
+    return x;
+}
+
+std::string organizer_xml(bool shell = false) {
     std::string x = "<CommandBarComponents>\n";
+    if (shell) x += organizer_shell_xml();
     auto add = [&](const std::string& name) {
         x += "<CommandBarComponent Name=\"" + name +
              "\"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>\n";
@@ -44,16 +61,39 @@ struct Env {
     std::vector<GalacticPlanetInfo> planets;
     GalacticCameraController cam;
 
-    Env() {
-        const std::string xml = organizer_xml();
+    explicit Env(bool shell = false) {
+        const std::string xml = organizer_xml(shell);
         const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "organizer.xml");
         table.parse(doc.root());
         atlas.texture_width = atlas.texture_height = 128;
         atlas.add({"i_frame.tga", 0, 0, 40, 40, true});
         atlas.add({"i_emblem.tga", 40, 0, 32, 32, true});
+        atlas.add({"i_stealth.tga", 72, 0, 20, 20, true});
+        atlas.add({"i_raid.tga", 92, 0, 20, 20, true});
         for (uint32_t id = 900; id < 912; ++id)
             for (uint32_t u = 0; u < 4; ++u) atlas.add({"i_" + std::to_string(id) + "_" + std::to_string(u) + ".tga", 0, 0, 30, 30, true});
         hud.init(table, atlas, fonts);
+        if (shell) {
+            // The retail i_galactic_organize.alo bones of pane 1 and the undriven components (pane 2 / 3 likewise, shifted).
+            auto bone = [](std::string n, float x, float y) {
+                ShellBone b;
+                b.name = std::move(n);
+                b.x = x;
+                b.y = y;
+                return b;
+            };
+            std::vector<ShellBone> bones;
+            for (int n = 1; n <= 3; ++n) {
+                const float dx = 347.0f * static_cast<float>(n - 1);
+                bones.push_back(bone("Text_Fleet" + std::to_string(n), -471.0f + dx, 90.0f));
+                bones.push_back(bone("icon_fleet0" + std::to_string(n), -494.0f + dx, 90.0f));
+                bones.push_back(bone("q" + std::to_string(n) + "_fleet", -231.0f + dx, -606.0f));
+            }
+            bones.push_back(bone("Slot_00", -230.0f, 35.0f));
+            bones.push_back(bone("space_Pad_1", -481.0f, 40.0f));
+            bones.push_back(bone("space_Pad_02", -481.0f, -13.0f));
+            hud.layout().set_shell_bones(static_cast<uint32_t>(table.find("i_main_organize")), std::move(bones));
+        }
         hud.resize(1024, 768);
         planets.resize(2);
         planets[0].planet = 100;
@@ -400,6 +440,65 @@ void test_closed_while_dragging() {
     }
 }
 
+// #75 t06 (retail shell bones): the fleet header sits on its pane's tab right of the "Fleet n" label, scaled to the tab,
+// not on its off-screen bone; icon_fleet0{n} shows only a stealth / raid fleet's marker; Slot_00 and space_Pad_1 / _02
+// never draw, during a drag included.
+void test_tab_header() {
+    Env e(true);
+    const auto box = [&](const std::string& name, HudHitBox& out) {
+        const int32_t c = e.id(name);
+        for (const HudHitBox& h : e.hud.hit_boxes())
+            if (h.component == c) {
+                out = h;
+                return true;
+            }
+        return false;
+    };
+    GalacticFleet f = make_fleet(900, 1, false, 2);
+    f.emblem = 0;
+    e.build({f}, true);
+    const ComponentPlacement& label = e.hud.layout().placement(static_cast<uint32_t>(e.id("text_fleet2")));
+    CHECK(label.placed && label.from_bone);
+    HudHitBox h;
+    CHECK(box("q2_fleet", h));
+    const float cy = 0.5f * (h.min.y + h.max.y);
+    CHECK(h.min.x > label.center.x && std::fabs(cy - label.center.y) < 0.5f);  // right of the label start, on its line
+    CHECK(std::fabs((h.max.y - h.min.y) - 22.0f) < 0.5f);                    // the tab's height
+    const Vec2f px = e.center_px("q2_fleet");
+    CHECK(px.x >= 0 && px.x < 1024 && px.y >= 0 && px.y < 768);  // on screen (the bone is not)
+    CHECK(e.hud.draggable(e.id("q2_fleet")));
+    // No stealth / raid: no marker; the panes without a fleet have no header either.
+    CHECK(e.hidden("icon_fleet02") && !box("icon_fleet02", h) && e.hidden("q1_fleet") && e.hidden("icon_fleet01"));
+    f.stealth = true;
+    e.build({f}, true);
+    const ButtonRuntime* r = e.hud.buttons().find_state(static_cast<uint32_t>(e.id("icon_fleet02")));
+    CHECK(r && !r->hidden && r->alt == 0 && r->tooltip_index == 0 && box("icon_fleet02", h));
+    f.stealth = false;
+    f.raid = true;
+    e.build({f}, true);
+    r = e.hud.buttons().find_state(static_cast<uint32_t>(e.id("icon_fleet02")));
+    CHECK(r && !r->hidden && r->alt == 1 && r->tooltip_index == 1);
+    // The undriven components: no hit box (nothing drawn), before and during a drag.
+    const auto none = [&] { return !box("Slot_00", h) && !box("space_Pad_1", h) && !box("space_Pad_02", h); };
+    CHECK(none());
+    e.build({make_fleet(900, 1, false, 2)}, true);
+    const Vec2f p = e.center_px("q2_0001");
+    std::vector<commands::EventData> out;
+    RoutedInput ri;
+    ri.world.mouse_x = static_cast<int32_t>(p.x);
+    ri.world.mouse_y = static_cast<int32_t>(p.y);
+    ri.hover_component = e.id("q2_0001");
+    ri.owner[static_cast<size_t>(Button::Left)] = PointerTarget::Hud;
+    ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, ri.hover_component, ri.world.mouse_x, ri.world.mouse_y}};
+    e.hud.update_input(ri, false, false, 1.0, out);
+    ri.hud.clear();
+    ri.world.mouse_x += 10;
+    e.hud.update_input(ri, false, false, 1.05, out);
+    CHECK(e.hud.drag().active);
+    e.hud.build(e.frame);
+    CHECK(none() && !e.hidden("q3_0001"));  // the empty pads show as drop targets; the undriven components do not
+}
+
 }  // namespace
 
 namespace {
@@ -504,6 +603,7 @@ int main() {
     test_empty_pads();
     test_closed();
     test_closed_while_dragging();
+    test_tab_header();
     if (g_fail) {
         std::printf("alamo_ui_organizer_tests: %d failure(s)\n", g_fail);
         return 1;

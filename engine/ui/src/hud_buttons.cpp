@@ -161,7 +161,7 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     const float blink = blink_alpha(c, r.blink_start, now);
     const Rgba8 base = mul(c.has_color ? c.color : Rgba8{}, with_alpha(r.tint, blink));
     // #767 Scale_Duration (0x34ff70 [H]): a running scale-up draws at Scale x elapsed / Scale_Duration (FoC 0.125 s).
-    float sc = c.scale;
+    float sc = c.scale * r.draw_scale;
     if (r.scale_up_start >= 0.0)
         if (const float dur = data::parse_float_or(c.raw_value("SCALE_DURATION"), 0.0f); dur > 0.0f)
             sc *= static_cast<float>(std::clamp((now - r.scale_up_start) / static_cast<double>(dur), 0.0, 1.0));

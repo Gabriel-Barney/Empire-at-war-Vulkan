@@ -176,6 +176,8 @@ struct GalacticFleet {
     bool enemy = false;                 // not the local player's (foreign or allied): drawn in pane 0, not draggable, clicks do nothing [port]
     std::u32string name{};              // [port: Gabriel] player-given fleet name ("" = none): the q{n}_fleet header's tooltip
     int32_t emblem = -1;                // index into the map fleet's alternate icon list
+    // The map stack's badges (GalacticPlanetStack::stealth / raid): the pane's icon_fleet0{n} marker shows the first fleet's.
+    bool stealth = false, raid = false;
 };
 struct GalacticBuildOption {
     uint16_t type_index = 0;
@@ -817,6 +819,15 @@ private:
     Rgba8 empty_slot_color_{255, 255, 255, 255};  // GalacticHudFrame::empty_slot_color
     bool slot_drop(const StackHit& sh, std::vector<commands::EventData>* out);  // false: nothing to do
     std::vector<int32_t> fleet_header_;  // q{n}_fleet
+    // #75 t06 [port]: retail parks the q{n}_fleet bones below the screen (y -606 .. -815 in both organiser models), so the
+    // header is drawn on the pane's tab, right of its "Fleet n" label: the label's right edge and centre line (canvas units),
+    // recorded when the label is drawn.
+    struct TabLabel {
+        bool placed = false;
+        float right = 0.0f, y = 0.0f;
+    };
+    TabLabel tab_label_[3];
+    std::vector<int32_t> fleet_badge_;  // icon_fleet0{n}: the pane fleet's stealth (alternate 0) or raid (1) marker
 };
 
 }  // namespace alamo::ui

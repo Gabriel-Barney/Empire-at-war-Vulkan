@@ -859,6 +859,14 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
                                     otypes->has_behavior(t, objects::BehaviorSet::Space, objects::beh::TacticalSuperWeapon)});
             }
             if (gf.units.empty() || gf.fleet == 0 || (!own && all_stealth)) continue;
+            // The map stack's badges (planet_icons): stealth when every unit is hidden, else raid by the conflict rule.
+            gf.stealth = all_stealth;
+            if (!gf.stealth && session_ && session_->battles()) {
+                std::vector<objects::ObjectHandle> live;
+                for (const objects::ObjectHandle m : fl.contents)
+                    if (st.alive(m)) live.push_back(m);
+                gf.raid = session_->battles()->conflicts().raid_force(fl.owner, live);
+            }
             out.push_back(std::move(gf));
         }
     };
