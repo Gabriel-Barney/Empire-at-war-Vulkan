@@ -49,7 +49,6 @@ constexpr BattleScriptHookRow kTable[] = {
     {"TacticalScriptHooks.tsw_state",                   B, N, B},
     {"TacticalScriptHooks.tsw_fire",                    B, N, B},
     {"TacticalScriptHooks.engines_online",              B, N, B},
-    {"TacticalScriptHooks.spawn",                       B, N, B},
     {"TacticalScriptHooks.ground_height",               B, N, B},
     {"TacticalScriptHooks.teleport",                    B, N, B},
     {"TacticalScriptHooks.face_immediate",              B, N, B},
@@ -295,14 +294,6 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
         k.engines_online = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             return bt ? bt->engines_online(src->id_of(u)) : -1;
-        };
-    // Script spawns through the mode; special weapons / TSWs among them join the L1 systems (Spawn_Special_Weapon).
-    if (wired("TacticalScriptHooks.spawn"))
-        k.spawn = [src](const objects::SpawnParams& p) {
-            TacticalMode* tm = src->mode();
-            if (!tm) return objects::ObjectHandle{};
-            if (TacticalBattle* bt = src->battle()) return bt->script_spawn_effect(*tm, p);  // the adopt step (L1 systems)
-            return tm->spawn(p);
         };
     if (wired("TacticalScriptHooks.ground_height"))
         k.ground_height = [src](float x, float y) {

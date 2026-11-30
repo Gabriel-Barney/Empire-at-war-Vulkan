@@ -207,8 +207,8 @@ int m_is_tactical_superweapon_ready(Call& c) {
 // ---------------------------------------------------------------- §1.3 Spawn_Special_Weapon
 
 ObjectHandle spawn(Call& c, const objects::SpawnParams& sp) {
-    TacticalScriptHooks* hk = hooks(c);
-    if (hk && hk->spawn) return hk->spawn(sp);
+    ObjectBridge* b = bridge(c);  // #825: the one spawn hook
+    if (b && b->tactical && b->spawn) return b->spawn(sp, ScriptSpawn::Script);
     return store(c)->create(sp);
 }
 

@@ -73,8 +73,6 @@ struct TacticalScriptHooks {
     std::function<int32_t(objects::ObjectHandle unit)> engines_online;
 
     // ---- cinematics (§3) ----
-    // Object creation through the host (trees, movement, combat). Unset: ObjectStore::create on the VM's store.
-    std::function<objects::ObjectHandle(const objects::SpawnParams& p)> spawn;
     // max(terrain height, water height) at x, y (Create_Cinematic_Transport). Unset: the position's own z only.
     std::function<float(float x, float y)> ground_height;
     // Cinematic landing state machines (the host services them every frame). Null: transports are created, their

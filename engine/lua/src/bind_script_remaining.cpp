@@ -681,8 +681,7 @@ int m_build(Call& c) {
     sp.position = st->position(pad);
     sp.facing = st->facing(pad);
     ObjectBridge* b = bridge(c);
-    TacticalScriptHooks* th = b ? b->tactical : nullptr;
-    const ObjectHandle uc = (th && th->spawn) ? th->spawn(sp) : st->create(sp);
+    const ObjectHandle uc = (b && b->tactical && b->spawn) ? b->spawn(sp, ScriptSpawn::Script) : st->create(sp);  // #825
     if (!uc || !st->alive(uc))
         return c.script_error_stop("%s -- unknown error starting build of %s at %s.  Perhaps there are some asserts to offer a clue?", kName,
                                    name.c_str(), object_name(c, pad).c_str());

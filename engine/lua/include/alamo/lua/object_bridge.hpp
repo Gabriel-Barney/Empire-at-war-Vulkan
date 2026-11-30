@@ -244,6 +244,17 @@ struct ReinforceState {
     std::vector<objects::ObjectId> units;  // BlockingStatus.Result(): the new units, creation order
 };
 
+// #825: what a binding creates through ObjectBridge::spawn.
+//   Unit     Spawn_Unit / Create_Generic_Object (q6, OBJECT_SCRIPTS §6.1 step 3: the unit and each Company_Units member).
+//            Null: fall back to ObjectStore::create (refused with battle_lifecycle).
+//   Company  Spawn_Unit of a company type when the host lays out companies itself (a battle: members as battle units plus
+//            their TEAM containers). Returns the object Spawn_Unit hands to Lua; null = not handled.
+//   Effect   an effect object a binding creates for presentation (Highlight's Object_Highlight; the L1 systems only,
+//            never a battle unit). Used only with battle_lifecycle.
+//   Script   a script object of the L1 systems (Spawn_Special_Weapon, Build's under-construction object): as Effect, but
+//            not behind the battle's lifecycle gate (the AI lane refuses it on its own, counted).
+enum class ScriptSpawn : uint8_t { Unit, Company, Effect, Script };
+
 class ObjectBridge {
 public:
     // ---- host inputs ----
@@ -298,20 +309,10 @@ public:
     // origin, as Spawn_Unit, in every mode (TACTICAL_COMBAT §3.1.1 "other spawns"); a host hook applies the same rule.
     std::function<std::vector<objects::ObjectHandle>(objects::TypeIndex type, int32_t player, Vec3 position)>
         spawn_from_pool;
-    // q6 object scripts (legacy docs/re/OBJECT_SCRIPTS.md §6.1 step 3): Spawn_Unit / Create_Generic_Object-style direct creation
-    // (bind_objects.cpp spawn(): the unit and each Company_Units member) through the host, which links the object into
-    // its systems (a tactical battle: trees, and combat / movement when the type is in the battle tables). Returns the
-    // new object, or a null handle to fall back to ObjectStore::create. Unset (default): ObjectStore::create.
-    std::function<objects::ObjectHandle(const objects::SpawnParams& p)> spawn_unit;
-    // Spawn_Unit of a company type (one with Company_Units) when the host lays out companies itself (a tactical
-    // battle: its members as battle units plus their TEAM containers, TacticalBattle::script_spawn_company). Returns the
-    // object Spawn_Unit hands to Lua; null = not handled (the binding creates the company and its members itself, each
-    // through spawn_unit). Unset (default): the binding's own layout.
-    std::function<objects::ObjectHandle(const objects::SpawnParams& p)> spawn_company;
-    // an effect object a binding creates for presentation (detail::spawn_attached_effect: Highlight's
-    // Object_Highlight) through the host (a tactical battle: the mode's trees and the L1 systems, never a battle unit).
-    // Used only with battle_lifecycle; unset there: refused.
-    std::function<objects::ObjectHandle(const objects::SpawnParams& p)> spawn_effect;
+    // #825: the one spawn hook - every object a binding creates goes through the host (a tactical battle: its trees, and
+    // combat / movement for a battle unit), the kind saying which (ScriptSpawn above). Unset (default): ObjectStore::create
+    // (Effect with battle_lifecycle: refused; Company: the binding's own layout).
+    std::function<objects::ObjectHandle(const objects::SpawnParams& p, ScriptSpawn kind)> spawn;
     // Take_Damage(amount) without a hardpoint name through the host's damage system (a tactical battle: the
     // combat Take_Damage with kind 0, TacticalBattle::script_damage); `cannot_die` = the object's Set_Cannot_Be_Killed.
     // True = applied by the host (the death, if any, processed there); false or unset: the store-only health change.
@@ -356,7 +357,7 @@ public:
     // for a Stormtrooper_Team container). Unset or kNone: the binding uses the representative type.
     std::function<objects::TypeIndex(objects::ObjectHandle)> team_company_type;
     // set by a tactical battle's bridge factory (sim make_object_bridge, battle_object_bridge.hpp): the battle owns
-    // its objects' lifecycle, so spawn_unit / spawn_company / take_damage / change_owner / destroy_object are the only
+    // its objects' lifecycle, so spawn (Unit / Company) / take_damage / change_owner / destroy_object are the only
     // way a binding creates, damages, re-owns or removes one. A hook that declines (or is unset) is a refusal: no object,
     // no damage, no owner change, no removal - never the bare ObjectStore write the bindings fall back to otherwise.
     bool battle_lifecycle = false;
@@ -398,10 +399,14 @@ public:
     // Null: those bindings answer "not available" or use their documented data fallback. Their per-object state
     // (remaining_state) is hashed after everything else, only when non-empty (existing CRCs unchanged).
     RemainingScriptHooks* remaining = nullptr;
-    RemainingObjectState& remaining_state(objects::ObjectId id) { return remaining_states_[id]; }
+    RemainingObjectState& remaining_state(objects::ObjectId id) {
+        ObjectScriptEntry& e = objects_[id];
+        e.has_remaining = true;
+        return e.remaining;
+    }
     const RemainingObjectState* find_remaining_state(objects::ObjectId id) const {
-        const auto it = remaining_states_.find(id);
-        return it == remaining_states_.end() ? nullptr : &it->second;
+        const auto it = objects_.find(id);
+        return it == objects_.end() || !it->second.has_remaining ? nullptr : &it->second.remaining;
     }
 
     // ---- reinforcement requests (ids from 1, never reused) ----
@@ -444,24 +449,30 @@ public:
     }
 
     // ---- per-object script state ----
-    ScriptObjectState& state(objects::ObjectId id) { return states_[id]; }
-    const ScriptObjectState* find_state(objects::ObjectId id) const {
-        const auto it = states_.find(id);
-        return it == states_.end() ? nullptr : &it->second;
+    ScriptObjectState& state(objects::ObjectId id) {
+        ObjectScriptEntry& e = objects_[id];
+        e.has_object = true;
+        return e.object;
     }
-    void set_hint(objects::ObjectId id, std::string hint) { states_[id].hint = std::move(hint); }
+    const ScriptObjectState* find_state(objects::ObjectId id) const {
+        const auto it = objects_.find(id);
+        return it == objects_.end() || !it->second.has_object ? nullptr : &it->second.object;
+    }
+    void set_hint(objects::ObjectId id, std::string hint) { state(id).hint = std::move(hint); }
     // Drops the state of ids no longer registered in `store` (call after its flush).
     void prune(const objects::ObjectStore& store) {
-        for (auto it = states_.begin(); it != states_.end();)
-            it = store.find(it->first) ? std::next(it) : states_.erase(it);
-        for (auto it = remaining_states_.begin(); it != remaining_states_.end();)
-            it = store.find(it->first) ? std::next(it) : remaining_states_.erase(it);
+        for (auto it = objects_.begin(); it != objects_.end();)
+            it = store.find(it->first) ? std::next(it) : objects_.erase(it);
         for (auto it = ability_signals_.begin(); it != ability_signals_.end();)
             it = store.find(it->first) ? std::next(it) : ability_signals_.erase(it);
         for (auto it = hidden_sub_objects_.begin(); it != hidden_sub_objects_.end();)
             it = store.find(it->first) ? std::next(it) : hidden_sub_objects_.erase(it);
     }
-    size_t state_count() const { return states_.size(); }
+    size_t state_count() const {  // objects with a ScriptObjectState
+        size_t n = 0;
+        for (const auto& [id, e] : objects_) n += e.has_object ? 1u : 0u;
+        return n;
+    }
     // Hide_Sub_Object (legacy docs/re/STORYB_T17_HIDDEN_UNITS.md §1.1: the named sub-mesh of an object is hidden): per object
     // the hidden mesh names, upper case, sorted. Presentation only: drawn by the renderer (render, shadow and selection
     // passes), saved with the bridge (version 3 and up), kept apart from the per-object script states so it is not in the
@@ -492,8 +503,22 @@ public:
     bool read(ByteReader& r);
 
 private:
-    std::map<objects::ObjectId, ScriptObjectState> states_;
-    std::map<objects::ObjectId, RemainingObjectState> remaining_states_;  // L1 final
+    // #825: one per-object script state map. An entry holds the object's ScriptObjectState (state(), the "object part")
+    // and / or its RemainingObjectState (remaining_state(), L1 final); each part exists from its accessor's first call, as
+    // the two maps this one replaced did, so find_*, the save (two sections, each with its count) and the hash (the
+    // remaining block only when some entry has that part) keep their bytes.
+    struct ObjectScriptEntry {
+        ScriptObjectState object;
+        RemainingObjectState remaining;
+        bool has_object = false;
+        bool has_remaining = false;
+    };
+    std::map<objects::ObjectId, ObjectScriptEntry> objects_;
+    uint32_t remaining_count() const {  // objects with a RemainingObjectState
+        uint32_t n = 0;
+        for (const auto& [id, e] : objects_) n += e.has_remaining ? 1u : 0u;
+        return n;
+    }
     std::map<uint32_t, ReinforceState> reinforcements_;
     uint32_t next_reinforcement_ = 1;
     std::map<objects::ObjectId, uint32_t> ability_signals_;  // S7 t15 A1: watched units' signal 0x29 counts

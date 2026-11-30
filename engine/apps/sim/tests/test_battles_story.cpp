@@ -863,7 +863,7 @@ void test_story_block_host(const Data& d) {
 }
 
 // #815: one wiring of the battle script hooks. Wired with no battle (no hook runs; only the slots are set), each VM gets
-// exactly its column of battle_script_hook_table(), and the table keeps today's sets: 57 hooks for story and AI VMs alike,
+// exactly its column of battle_script_hook_table(), and the table keeps today's sets: 56 hooks for story and AI VMs alike,
 // 10 more for the story VMs, 5 more with object scripts (opportunity_fire_changed among them, which the AI VMs also get),
 // order_finished for the AI VMs only (the fog library adds 3 rows: 2 for both, 1 story-only).
 // The 11 hooks story or object-script VMs get and AI VMs do not are #808 / #816's to classify.
@@ -931,7 +931,7 @@ void test_battle_script_hook_table() {
             if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
             CHECK(listed);
         }
-        const size_t want_count = vm == BattleVm::Story ? 64 + kFog : vm == BattleVm::ObjectScripts ? 69 + kFog : 57 + (kFog ? 2 : 0);
+        const size_t want_count = vm == BattleVm::Story ? 63 + kFog : vm == BattleVm::ObjectScripts ? 68 + kFog : 56 + (kFog ? 2 : 0);
         std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
         CHECK(wired == want_count);
     }

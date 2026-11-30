@@ -767,12 +767,13 @@ static void test_spawn_and_state(const Db& db) {
     CHECK(run(vm, "team.Despawn() alive = team.Is_Valid() and 1 or 0 m1 = members[1].Is_Valid() and 1 or 0 "
                   "m2 = members[2].Is_Valid() and 1 or 0 cnt2 = team.Get_Contained_Object_Count()") == "");
     CHECK(gnum(vm, "alive") == 1.0 && gnum(vm, "m1") == 0.0 && gnum(vm, "m2") == 0.0 && gnum(vm, "cnt2") == 0.0);
-    {  // a host that lays out companies (ObjectBridge::spawn_company) takes a company; a plain type is not
+    {  // a host that lays out companies (ObjectBridge::spawn, ScriptSpawn::Company) takes a company; a plain type is not
        // offered; a null answer falls back to the store container + members.
         int calls = 0;
         objects::TypeIndex asked = objects::kNone;
         objects::ObjectHandle give = s.trooper1;
-        s.bridge.spawn_company = [&](const objects::SpawnParams& p) {
+        s.bridge.spawn = [&](const objects::SpawnParams& p, ScriptSpawn kind) {
+            if (kind != ScriptSpawn::Company) return objects::ObjectHandle{};  // units: the store
             ++calls;
             asked = p.type;
             return give;
@@ -784,7 +785,7 @@ static void test_spawn_and_state(const Db& db) {
         CHECK(run(vm, "fb = Spawn_Unit(Find_Object_Type('Trooper_Team'), mk, p1)[1] fbn = fb.Get_Contained_Object_Count() "
                       "fb.Despawn()") == "");
         CHECK(calls == 2 && gnum(vm, "fbn") == 2.0);
-        s.bridge.spawn_company = nullptr;
+        s.bridge.spawn = nullptr;
     }
     // Create_Generic_Object: name or type, one object.
     CHECK(run(vm, "g = Create_Generic_Object('Tank', Create_Position(1, 2, 3), p1) gx, gy, gz = g.Get_Position().Get_XYZ() "
