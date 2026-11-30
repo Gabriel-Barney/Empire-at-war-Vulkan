@@ -19,7 +19,7 @@
         {
           "id": "HOSTUI",
           "label": "Game host UI wiring",
-          "note": "all groups done",
+          "note": "all groups done · Interface page dropped (#518)",
           "done": true,
           "to": {
             "N1": "dashed"

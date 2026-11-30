@@ -382,12 +382,12 @@ playable as a flowchart, with live progress read from the GitHub issues. In shor
 | Stage | Done | Open |
 | --- | --- | --- |
 | Foundations | Land battle flow, game host UI wiring, save / load and replay, in-game capture, retail reference traces | Production audit and safety net |
-| Finish the core systems | Movement and combat, abilities, the finished reverse-engineering specs | Animation states, galactic and tactical AI readings, trace parity gaps, maps and map loading |
-| Campaigns and menus | Fleet groups phases 1 to 3 | UI art and fonts, audio, story campaigns end to end |
-| Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, registry, stacks and saves | Data values and limits, asset salvage, the mod corpus and grades |
-| Graphics and performance | FSR and XeSS upscaling | Multithreading and smooth ticks, the parallel simulation redesign |
+| Finish the core systems | Animation states, save / load and capture follow-ups, the finished reverse-engineering specs | Movement and combat (an air-led land approach and its retail probe), abilities (one Endor spawner timing), galactic and tactical AI readings, trace parity gaps, maps and map loading |
+| Campaigns and menus | Fleet groups phases 1 to 3 | UI art and fonts, audio, story campaigns end to end, fleet groups' last issue |
+| Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, asset salvage, registry, stacks and saves | Data values and limits, the mod corpus and grades |
+| Graphics and performance | FSR and XeSS upscaling, built | Their in-game checks, multithreading and smooth ticks, the parallel simulation redesign |
 | Benchmark (side goal) | Benchmark core, rendered runs, stress scenes and reports | In-game benchmark screen |
-| Architecture (side goal) | A0, A1, A2 | A3 to A5 |
+| Architecture (side goal) | A0, A1, A2, A3, A5 | A4's galaxy read interface for TacticalBattle; the audit's roadmap issue closes with it |
 | Parity and QA | | Milestone 1 parity check, full QA pass |
 
 How the roadmap page is kept is under [Roadmap](#roadmap) in the developer guide.
