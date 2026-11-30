@@ -517,7 +517,7 @@ struct RunResult {
                 line += "; ";
             }
             skirmish[tick] = line;
-            tech_seen = tech_seen || TacticalBattleTestAccess::tech_bonus(b, 0) > 0;  // the upgrade's +1 (no other source here)
+            tech_seen = tech_seen || b.hangar_rules().tech_bonus(0) > 0;  // the upgrade's +1 (no other source here)
         }
     }
 };

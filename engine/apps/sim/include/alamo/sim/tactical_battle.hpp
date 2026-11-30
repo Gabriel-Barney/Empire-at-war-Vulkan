@@ -76,6 +76,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/objects/type_tags.hpp"  // buildable_list_tag
 #include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/battle_hangar_glue.hpp"  // #822
 #include "alamo/sim/battle_records.hpp"  // #823: the outbound records
 #include "alamo/sim/fleet_groups.hpp"  // [port] fleet groups
 #include "alamo/sim/game_modes.hpp"
@@ -1646,7 +1647,10 @@ public:
         int32_t owner = -1;
     };
     std::span<const StationUpgrade> station_upgrades() const { return hg_upgrades_; }
-    int32_t battle_tech_level(int32_t player) const { return hg_tech(player); }  // galactic tech + upgrade bonus
+    int32_t battle_tech_level(int32_t player) const { return hangar_rules().tech(player); }  // galactic tech + upgrade bonus
+    // #822: the hangar and production rules (the build check and its parts, the builders, the queue rules, the tech level)
+    // over this battle (battle_hangar_glue.hpp; the BattleAi and the tests read them here).
+    BattleHangarGlue hangar_rules() const { return BattleHangarGlue(*hg_host_); }
     // Station contents (DUMMY_UPGRADE objects in their station) and the tactical production queues (contents.hpp).
     // Production {type_index, location = the builder, cancel, index} buys the buildable_list_tag() types of an own builder
     // (the player's faction row: _Multiplayer in a skirmish, _Campaign in any other battle, #660) - prerequisites
@@ -3343,14 +3347,11 @@ private:
     // only for WALK_LOCOMOTOR (Bike, Flying, JetPack, LandBomber and LandTeamInfantry: the empty stub 0x13b7d0; the
     // land team container 0x5ad3f0 runs the order too - [port] not given, the victim is a unit, never a container).
     void ab_face_direction(objects::ObjectId id, tactical::Vec3 dir);
-    int32_t hg_tech(int32_t player) const;
     void hg_raise_tech(int32_t player);  // Tactical_Build_Increments_Tech_Level (0x498170)
-    // the build manager queue of a type (Tactical_Production_Queue - 2: 0 units, 1 upgrades; -1 not buildable
-    // in a battle) and whether `player` (a human) already holds Max_Build_Queue entries in that queue.
-public:  // #817 BattleAi host interface
-    int32_t hg_queue_of(objects::TypeIndex type) const;
-private:
-    bool hg_queue_full(int32_t player, objects::TypeIndex type) const;
+    // #822: the live host of hangar_rules() (tactical_battle_hangar.cpp), made by the constructor.
+    friend class TacticalBattleHangarHost;
+    std::unique_ptr<BattleHangarHost> hg_host_;
+    void hg_make_host();
     bool hg_engine_unit(const Unit& u) const;    // SimpleSpace engine-loop unit
     bool hg_walk_engine_unit(const Unit& u) const;  // land Walk-locomotor engine-loop unit
     void hg_adopt(const Unit& u, SimRng& rng);   // after add_unit: holster attach, engine mode enter, add_carrier
@@ -3437,38 +3438,6 @@ private:
     objects::ObjectId hg_spawn(TacticalMode& mode, int32_t type, int32_t owner, Vec3 origin, Vec3 facing, Vec3 ring_center,
                                bool launched, SimRng& rng, std::vector<objects::ObjectId>& ordered, bool space_launch = false);
     bool hg_squadron_members(int32_t type, std::vector<int32_t>& members) const;  // #327 t05: Squadron_Units only
-    // 0 ok, 1 not buildable here, 4 prerequisite missing, 5 build limit reached (BuildOptionInfo::block values).
-public:  // #817 BattleAi host interface
-    uint8_t hg_build_check(const objects::ObjectStore& st, int32_t player, objects::ObjectId builder, objects::TypeIndex type) const;
-private:
-    // #646: hg_build_check in parts. hg_type_buildable: its tests before the builder (false: 1); hg_type_priced: the
-    // type-only tests after the buildable list (false: 1); hg_build_limits: the tests after those (0, 4 or 5; they never
-    // read the builder).
-    bool hg_type_buildable(int32_t player, objects::TypeIndex type) const;
-    bool hg_type_priced(objects::TypeIndex type) const;  // #663: a price and a build time (after the list; type only)
-    // The store's active objects per (type, owner), counted once for many hg_build_limits calls (`counts`: what its
-    // object scans count; null: it scans the store).
-public:  // #817 BattleAi host interface
-    struct HgTypeCounts {
-        std::vector<std::pair<uint64_t, uint32_t>> n;  // ((type << 32) | uint32(owner), count), ascending
-        uint32_t get(objects::TypeIndex type, int32_t owner) const;
-    };
-    static HgTypeCounts hg_type_counts(const objects::ObjectStore& st);
-    uint8_t hg_build_limits(const objects::ObjectStore& st, int32_t player, objects::TypeIndex type,
-                            const HgTypeCounts* counts = nullptr) const;
-private:
-    // #646: for each of `types`, the player's active objects (ascending id) for which hg_build_check is not 1 (the AI's
-    // tactical_builders), in one pass over the battle's live units. `rows` (optional, kept by the caller across calls): the
-    // builder types' faction-row tokens (their match keys: trimmed, upper case), per (builder type, faction) - type data,
-    // never stale within a battle.
-public:  // #817 BattleAi host interface
-    using HgRowCache = std::unordered_map<uint64_t, std::vector<std::string>>;
-    void hg_builders(const objects::ObjectStore& st, int32_t player, std::span<const objects::TypeIndex> types,
-                     std::vector<std::vector<objects::ObjectId>>& out, HgRowCache* rows = nullptr) const;
-private:
-    bool hg_buildable(const objects::ObjectStore& st, int32_t player, objects::ObjectId builder, objects::TypeIndex type) const {
-        return hg_build_check(st, player, builder, type) == 0;
-    }
     // a cancelled order: credits back 0x499000's amount (done = its built fraction) and drops its charge record
     void hg_refund(uint32_t order, float done);
     void hg_forget(uint32_t order);  // a completed order: drops its charge record

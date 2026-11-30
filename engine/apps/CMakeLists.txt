@@ -87,6 +87,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/battle_read_view.cpp           # #810 the battle read view's live adapter (presentation reads)
       # Hangars / station upgrade / engine-loop requests (legacy docs/re/STATION_HANGARS_SOUND.md): engine/tactical/hangar.
       sim/src/tactical_battle_hangar.cpp
+      sim/src/battle_hangar_glue.cpp         # #822 the hangar and production rules behind BattleHangarHost
     )
     target_link_libraries(alamo_sim_battle PUBLIC alamo_sim_base alamo_tactical_movement alamo_tactical_combat
                                                   alamo_tactical_abilities alamo_tactical_fog alamo_tactical_garrison
@@ -168,6 +169,12 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     alamo_add_worker_count_check(alamo_sim_fleet_groups_battle REFERENCE
         COMMAND alamo_sim_fleet_groups_tests --fleet
         TIMEOUT 600)
+    # #822: the hangar and production rules (BattleHangarGlue) against a fake BattleHangarHost: no battle, no campaign.
+    add_executable(alamo_sim_hangar_glue_tests sim/tests/test_hangar_glue.cpp)
+    target_link_libraries(alamo_sim_hangar_glue_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
+    target_compile_definitions(alamo_sim_hangar_glue_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
+    add_test(NAME alamo_sim_hangar_glue_tests COMMAND alamo_sim_hangar_glue_tests)
+    set_tests_properties(alamo_sim_hangar_glue_tests PROPERTIES TIMEOUT 300)
     # --- L1 systems (owner: tactical-systems agent): special weapons / TSW / hyperspace / engines in a campaign battle ---
     add_executable(alamo_sim_l1_tests sim/tests/test_battle_l1.cpp)
     target_link_libraries(alamo_sim_l1_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)

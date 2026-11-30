@@ -181,6 +181,7 @@ alamo_sim_fleet_groups_battle_w16
 alamo_sim_fleet_groups_battle_w4
 alamo_sim_fleet_groups_battle_wmax
 alamo_sim_fleet_groups_tests
+alamo_sim_hangar_glue_tests
 alamo_sim_l1_tests
 alamo_sim_map1_tests
 alamo_sim_r3g_tests

@@ -185,7 +185,7 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
     hangars_ = std::make_unique<th::HangarSystem>(*combat_, std::move(descs), hc);
     hangars_->set_abilities(abilities_.get());
     th::HangarHost h;
-    h.tech_level = [this](int32_t p) { return hg_tech(p); };
+    h.tech_level = [this](int32_t p) { return hangar_rules().tech(p); };
     h.in_hyperspace = [this](tc::ObjectId id) { return l1_jumps_.departing(static_cast<objects::ObjectId>(id)); };
     // the skirmish start-force re-delivery list (SKIRMISH_SETUP §2.4; skirmish map battles only).
     if (skirmish_map()) h.pending_delivery = [this](int32_t p, bool pop) { return sk_pending_delivery(p, pop); };
@@ -264,14 +264,6 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
     hangars_->set_host(std::move(h));
     contents_ = std::make_unique<th::ContentsSystem>();
     production_ = std::make_unique<th::TacticalProduction>();
-}
-
-int32_t TacticalBattle::hg_tech(int32_t player) const {
-    int32_t t = 0;
-    if (player >= 0 && static_cast<size_t>(player) < galaxy_->players().size())
-        t = static_cast<int32_t>(galaxy_->players()[static_cast<size_t>(player)].tech_level);
-    if (player >= 0 && static_cast<size_t>(player) < hg_tech_bonus_.size()) t += hg_tech_bonus_[static_cast<size_t>(player)];
-    return t;
 }
 
 void TacticalBattle::hg_ability_host(tactical::abilities::AbilityHost& h) {
@@ -574,31 +566,12 @@ objects::ObjectId TacticalBattle::hg_spawn(TacticalMode& mode, int32_t type, int
         }
     } else {
         // Single ship: the first free spot on rings r = 0, 200, ..., 800 around the flyout point, 45 degree steps
-        // [port: "free" = no live battle unit within 100 units].
-        Vec3 at = ring_center;
-        bool found = false;
-        for (int ring = 0; ring <= 4 && !found; ++ring) {
-            const int steps = ring == 0 ? 1 : 8;
-            for (int k = 0; k < steps && !found; ++k) {
-                const float a = static_cast<float>(k) * (dmath::kPiF / 4.0f);
-                const float rr = 200.0f * static_cast<float>(ring);
-                const Vec3 p{ring_center.x + rr * dmath::cos(a), ring_center.y + rr * dmath::sin(a), ring_center.z};
-                bool free = true;
-                for (const Unit& u : units_) {
-                    if (!u.alive || u.retreated || !store.alive(u.h)) continue;
-                    const Vec3 q = store.position(u.h);
-                    const float dx = q.x - p.x, dy = q.y - p.y;
-                    if (dx * dx + dy * dy < 100.0f * 100.0f) {
-                        free = false;
-                        break;
-                    }
-                }
-                if (free) {
-                    at = p;
-                    found = true;
-                }
-            }
-        }
+        // [port: "free" = no live battle unit within 100 units] (BattleHangarGlue::ring_spot).
+        std::vector<Vec3> occupied;
+        for (const Unit& u : units_)
+            if (u.alive && !u.retreated && store.alive(u.h)) occupied.push_back(store.position(u.h));
+        Vec3 at;
+        const bool found = BattleHangarGlue::ring_spot(ring_center, occupied, at);
         // #327 t05 (0x595650 [H]): a space launch tests every ring spot and creates the ship only on one that passes; with
         // none free nothing is created (the unbound launch rolls back in HangarSystem::clear_requests).
         if (!found && space_launch) return objects::kNoObjectId;
@@ -747,247 +720,6 @@ void TacticalBattle::hg_station_upgrade(TacticalMode& mode, const tactical::abil
 
 // ---- station contents / skirmish tactical production (contents.hpp HOST WIRING) ----
 
-bool TacticalBattle::hg_type_buildable(int32_t player, objects::TypeIndex type) const {
-    const objects::GameObjectTypes& types = catalog_->types();
-    if (!production_enabled() || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return false;
-    if (type == objects::kNone || type >= types.size()) return false;
-    // mcx4 t04 (check 0x497140, first test [H]; SKIRMISH_SETUP §7): the type's Tactical_Production_Queue (+0xa30) must be
-    // Tactical_Units (2) or Tactical_Upgrades (3); the default -1 (and Land / Space) is never built in a battle.
-    if (hg_queue_of(type) < 0) return false;
-    if (std::find(types_used_.begin(), types_used_.end(), static_cast<uint32_t>(type)) == types_used_.end()) return false;
-    // skm1 t02 (0x288b80): named heroes (+0x13 Is_Named_Hero) only with the heroes option bit 0x1, skirmish super weapons
-    // (+0x1c Is_Skirmish_Tactical_Super_Weapon) only with bit 0x4 (BattleConfig::skirmish_options, skirmish battles).
-    if (cfg_.skirmish && cfg_.skirmish_options.set) {
-        if (!cfg_.skirmish_options.heroes && types.get(type, objects::tags::Is_Named_Hero)) return false;
-        if (!cfg_.skirmish_options.super_weapons && types.get(type, objects::tags::Is_Skirmish_Tactical_Super_Weapon)) return false;
-    }
-    return true;
-}
-
-namespace {
-// The builder type's buildable-list entries in `faction`'s row (buildable_list_tag, #660): the tokens naming a type
-// after the faction's row marker; a token naming no type is a row marker.
-// hg_same(a, b) == (hg_match_key(a) == hg_match_key(b)): trimmed, upper case.
-std::string hg_match_key(std::string_view s) {
-    std::string k(ascii_trim(s));
-    for (char& c : k) c = ascii_to_upper(c);
-    return k;
-}
-// The match keys of those tokens.
-std::vector<std::string> hg_row_tokens(const objects::GameObjectTypes& types, const objects::ListTag& tag, objects::TypeIndex builder_type,
-                                       const std::string& faction) {
-    std::vector<std::string> out;
-    bool in_row = false;
-    for (const std::string_view tok : types.get(builder_type, tag)) {
-        if (types.resolve_name(hg_trim(tok)) == objects::kNone) {
-            in_row = hg_same(tok, faction);
-            continue;
-        }
-        if (in_row) out.push_back(hg_match_key(tok));
-    }
-    return out;
-}
-}  // namespace
-
-void TacticalBattle::hg_builders(const objects::ObjectStore& st, int32_t player, std::span<const objects::TypeIndex> types_in,
-                                 std::vector<std::vector<objects::ObjectId>>& out, HgRowCache* rows) const {
-    out.assign(types_in.size(), {});
-    // the types passing the tests before the builder and the type-only ones after its list (price and time, #663); the
-    // builders are the player's own (tactical_builders), so the list row is the player's faction
-    std::vector<size_t> ok;
-    for (size_t i = 0; i < types_in.size(); ++i)
-        if (hg_type_buildable(player, types_in[i]) && hg_type_priced(types_in[i])) ok.push_back(i);
-    if (ok.empty()) return;
-    const objects::GameObjectTypes& types = catalog_->types();
-    std::string faction;
-    const uint32_t f = galaxy_->players()[static_cast<size_t>(player)].faction;
-    if (f < galaxy_->rules().factions.size()) faction = galaxy_->rules().factions[f].name;
-    // the types by name match key (two types may share one)
-    std::unordered_map<std::string, std::vector<size_t>> by_name;
-    for (const size_t i : ok)
-        by_name[hg_match_key(types_in[i] < galaxy_->rules().types.size() ? std::string_view(galaxy_->rules().types[types_in[i]].name)
-                                                                         : std::string_view())]
-            .push_back(i);
-    // hg_build_check's unit test: the last units_ entry with the id decides (reverse order, stable sort, first kept)
-    std::vector<std::pair<objects::ObjectId, bool>> unit_live;
-    unit_live.reserve(units_.size());
-    for (auto u = units_.rbegin(); u != units_.rend(); ++u) unit_live.emplace_back(u->id, u->alive && !u->retreated);
-    std::stable_sort(unit_live.begin(), unit_live.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    unit_live.erase(std::unique(unit_live.begin(), unit_live.end(), [](const auto& a, const auto& b) { return a.first == b.first; }),
-                    unit_live.end());
-    // per builder type: the indexes of `types_in` its faction row lists (the tests are all-of: the cheap ones first)
-    std::unordered_map<objects::TypeIndex, std::vector<size_t>> lists;
-    HgRowCache local;
-    HgRowCache& row_cache = rows ? *rows : local;
-    const auto listed_for = [&](objects::TypeIndex bt) -> const std::vector<size_t>& {
-        auto it = lists.find(bt);
-        if (it == lists.end()) {
-            const uint64_t key = (static_cast<uint64_t>(bt) << 32) | f;
-            auto row = row_cache.find(key);
-            if (row == row_cache.end()) row = row_cache.emplace(key, hg_row_tokens(types, buildable_list_tag(), bt, faction)).first;
-            std::vector<size_t> listed;  // each type once, whatever the number of tokens naming it
-            for (const std::string& tok : row->second)
-                if (const auto n = by_name.find(tok); n != by_name.end()) listed.insert(listed.end(), n->second.begin(), n->second.end());
-            std::sort(listed.begin(), listed.end());
-            listed.erase(std::unique(listed.begin(), listed.end()), listed.end());
-            it = lists.emplace(bt, std::move(listed)).first;
-        }
-        return it->second;
-    };
-    // The player's active objects that are live battle units: walked from the units (fewer than the player's objects;
-    // the store's owned_by(player) holds exactly the objects it owns, and the lists are sorted below).
-    for (const auto& [id, live] : unit_live) {
-        if (!live) continue;
-        const objects::ObjectHandle h = st.find(id);
-        if (!st.active(h) || !st.alive(h) || st.owner(h) != player) continue;
-        for (const size_t i : listed_for(st.type(h))) out[i].push_back(id);
-    }
-    for (std::vector<objects::ObjectId>& v : out) std::sort(v.begin(), v.end());
-}
-
-uint8_t TacticalBattle::hg_build_check(const objects::ObjectStore& st, int32_t player, objects::ObjectId builder,
-                                       objects::TypeIndex type) const {
-    if (!hg_type_buildable(player, type)) return 1;
-    const objects::GameObjectTypes& types = catalog_->types();
-    // #663 (0x497140 [H]): the builder is the player's or an ally's (0x39a2c0: relation 0, bt_allied).
-    const objects::ObjectHandle bh = st.find(builder);
-    if (!st.alive(bh)) return 1;
-    const int32_t builder_owner = st.owner(bh);
-    if (builder_owner != player && !bt_allied(player, builder_owner)) return 1;
-    bool unit = false;
-    for (const Unit& u : units_)
-        if (u.id == builder) unit = u.alive && !u.retreated;
-    if (!unit) return 1;
-    // The builder type's buildable list (buildable_list_tag, #660), the row of the builder owner's faction (#663, 0x497140
-    // [H]: an ally's builder offers its own faction's row).
-    std::string faction;
-    if (builder_owner >= 0 && static_cast<size_t>(builder_owner) < galaxy_->players().size()) {
-        const uint32_t f = galaxy_->players()[static_cast<size_t>(builder_owner)].faction;
-        if (f < galaxy_->rules().factions.size()) faction = galaxy_->rules().factions[f].name;
-    }
-    const std::string name = type < galaxy_->rules().types.size() ? galaxy_->rules().types[type].name : std::string();
-    bool listed = false, in_row = false;
-    for (const std::string_view tok : types.get(st.type(bh), buildable_list_tag())) {
-        if (types.resolve_name(hg_trim(tok)) == objects::kNone) {
-            in_row = hg_same(tok, faction);
-            continue;
-        }
-        listed = listed || (in_row && hg_same(tok, name));
-    }
-    if (!listed) return 1;
-    if (!hg_type_priced(type)) return 1;  // #663
-    return hg_build_limits(st, player, type);
-}
-
-// #663 (0x497140 [H]): the price 0x496d80 (tactical_price) and the build time 0x496f00 (Tactical_Build_Time_Seconds x the
-// GC Tactical_Build_Time_Multiplier; the AI and corruption factors are > 0) must both be > 0. [port] tested after the list
-// (retail: after the build limits): parity tier 1, the same types are buildable (only the port's HUD block code of a type
-// failing both differs).
-bool TacticalBattle::hg_type_priced(objects::TypeIndex type) const {
-    const objects::GameObjectTypes& types = catalog_->types();
-    if (tactical_price(type) <= 0) return false;
-    return static_cast<float>(types.get(type, objects::tags::Tactical_Build_Time_Seconds)) * catalog_->tactical_build_time_multiplier() > 0.0f;
-}
-
-namespace {
-uint64_t hg_count_key(objects::TypeIndex type, int32_t owner) {
-    return (static_cast<uint64_t>(type) << 32) | static_cast<uint32_t>(owner);
-}
-}  // namespace
-
-uint32_t TacticalBattle::HgTypeCounts::get(objects::TypeIndex type, int32_t owner) const {
-    const uint64_t k = hg_count_key(type, owner);
-    const auto it = std::lower_bound(n.begin(), n.end(), k, [](const std::pair<uint64_t, uint32_t>& e, uint64_t x) { return e.first < x; });
-    return it != n.end() && it->first == k ? it->second : 0u;
-}
-
-TacticalBattle::HgTypeCounts TacticalBattle::hg_type_counts(const objects::ObjectStore& st) {
-    std::vector<uint64_t> keys;
-    for (const objects::ObjectHandle h : st.all_objects())
-        if (st.active(h)) keys.push_back(hg_count_key(st.type(h), st.owner(h)));
-    std::sort(keys.begin(), keys.end());
-    HgTypeCounts c;
-    for (const uint64_t k : keys) {
-        if (c.n.empty() || c.n.back().first != k) c.n.emplace_back(k, 0u);
-        ++c.n.back().second;
-    }
-    return c;
-}
-
-uint8_t TacticalBattle::hg_build_limits(const objects::ObjectStore& st, int32_t player, objects::TypeIndex type,
-                                        const HgTypeCounts* counts) const {
-    const objects::GameObjectTypes& types = catalog_->types();
-    // Tactical_Build_Prerequisites: every listed type owned alive by the player [port: all-of].
-    for (const std::string_view tok : types.get(type, objects::tags::Tactical_Build_Prerequisites)) {
-        const objects::TypeIndex pre = types.resolve_name(hg_trim(tok));
-        if (pre == objects::kNone) continue;
-        bool have = false;
-        if (counts) {
-            have = counts->get(pre, player) > 0;
-        } else {
-            for (const objects::ObjectHandle h : st.all_objects())
-                if (st.active(h) && st.type(h) == pre && st.owner(h) == player) {
-                    have = true;
-                    break;
-                }
-        }
-        if (!have) return 4;
-    }
-    // mcx4 t04 (check 0x497140, SKIRMISH_SETUP §7 [H]): the lifetime limits. Build_Limit_Lifetime_Per_Player (+0x888) and
-    // Build_Limit_Lifetime_For_All_Allies (+0x88c): 0 refuses; > 0 refuses once the lifetime count (player +0x198, read by
-    // 0x281c70) reaches it - the player's own count, or the sum over the player and its allies. [port] the lifetime count
-    // is the galactic campaign's built count (GalacticSim player `built`) plus this battle's completed builds; 0x281c70's
-    // company / squadron member terms (+0x958, +0x938, +0x978) are not added.
-    auto lifetime = [&](int32_t p) -> int64_t {
-        int64_t n = production_->built_count(p, static_cast<int32_t>(type));
-        if (p >= 0 && static_cast<size_t>(p) < galaxy_->players().size())
-            for (const auto& [bt, k] : galaxy_->players()[static_cast<size_t>(p)].built)
-                if (bt == static_cast<uint32_t>(type)) n += k;
-        return n;
-    };
-    const int32_t life_own = types.get(type, objects::tags::Build_Limit_Lifetime_Per_Player);  // default -1: none
-    if (life_own == 0 || (life_own > 0 && lifetime(player) >= life_own)) return 5;
-    const int32_t life_allies = types.get(type, objects::tags::Build_Limit_Lifetime_For_All_Allies);  // default -1: none
-    if (life_allies == 0) return 5;
-    if (life_allies > 0) {
-        int64_t n = 0;
-        for (uint32_t p = 0; p < bt_players_; ++p)
-            if (static_cast<int32_t>(p) == player || (combat_ && !combat_->is_enemy(player, static_cast<int32_t>(p)))) n += lifetime(static_cast<int32_t>(p));
-        if (n >= life_allies) return 5;
-    }
-    // Build_Limit_Current_For_All_Allies: live objects of the player and allies plus their queued orders.
-    const int32_t limit = types.get(type, objects::tags::Build_Limit_Current_For_All_Allies);  // default -1: none
-    if (limit > 0) {
-        auto allied = [&](int32_t o) { return o == player || (o >= 0 && combat_ && !combat_->is_enemy(player, o)); };
-        uint32_t n = 0;
-        if (counts) {
-            for (auto it = std::lower_bound(counts->n.begin(), counts->n.end(), hg_count_key(type, 0),
-                                            [](const std::pair<uint64_t, uint32_t>& e, uint64_t x) { return (e.first >> 32) < (x >> 32); });
-                 it != counts->n.end() && (it->first >> 32) == static_cast<uint64_t>(type); ++it)
-                if (allied(static_cast<int32_t>(static_cast<uint32_t>(it->first)))) n += it->second;
-        } else {
-            for (const objects::ObjectHandle h : st.all_objects())
-                if (st.active(h) && st.type(h) == type && allied(st.owner(h))) ++n;
-        }
-        for (uint32_t p = 0; p < bt_players_; ++p)
-            if (allied(static_cast<int32_t>(p))) n += production_->count_type(static_cast<int32_t>(p), static_cast<int32_t>(type));
-        if (n >= static_cast<uint32_t>(limit)) return 5;
-    }
-    // skai t10 (STRATEGIC_GAPS 23, the galactic rule; SKAI_T06_LAND_RUNS 3 item 6: retail fields one Han_Solo_Team_Land_MP,
-    // the port landed a second while the first lived): Build_Limit_Current_Per_Player 0 -> fail; > 0 -> the player's live
-    // count + queued orders < limit. [port] Live count = the player's battle participants of that type (one per galactic-level
-    // object: a company counts once) that wait in the reinforcement pool or are on the field with a live unit.
-    const int32_t per_player = types.get(type, objects::tags::Build_Limit_Current_Per_Player);  // default -1: none
-    if (per_player == 0) return 5;
-    if (per_player > 0) {
-        uint32_t n = production_->count_type(player, static_cast<int32_t>(type));
-        for (const Participant& q : parts_)
-            if (q.owner == player && q.type == static_cast<uint32_t>(type) && ((q.reserve && !q.deployed) || (q.deployed && q.alive > 0))) ++n;
-        if (n >= static_cast<uint32_t>(per_player)) return 5;
-    }
-    return 0;
-}
-
 std::vector<TacticalBattle::BuildOptionInfo> TacticalBattle::station_build_options(const objects::ObjectStore& st, int32_t player,
                                                                                    objects::ObjectId builder) const {
     std::vector<BuildOptionInfo> out;
@@ -1012,10 +744,10 @@ std::vector<TacticalBattle::BuildOptionInfo> TacticalBattle::station_build_optio
         o.cost = tactical_price(t);  // #660: 0x496d80's base price 0x3743f0 (campaign: _Campaign, else _Multiplayer)
         for (const th::BuildOrder& q : production_->queue(player))
             if (q.builder == builder && q.type == o.type) ++o.queued;
-        const uint8_t c = hg_build_check(st, player, builder, t);
+        const uint8_t c = hangar_rules().build_check(st, player, builder, t);
         if (c == 1) continue;  // not buildable here (e.g. outside the battle tables)
         o.block = c != 0 ? c : (static_cast<float>(o.cost) > credits ? uint8_t{3} : uint8_t{0});
-        if (o.block == 0 && hg_queue_full(player, t)) o.block = 1;  // QueueFull (build bar item 4)
+        if (o.block == 0 && hangar_rules().queue_full(player, t)) o.block = 1;  // QueueFull (build bar item 4)
         out.push_back(o);
     }
     return out;
@@ -1070,8 +802,9 @@ commands::RejectReason TacticalBattle::hg_production_command(TacticalMode& mode,
         return R::InvalidTarget;
     }
     const auto type = static_cast<objects::TypeIndex>(ev.u("type_index"));
-    if (!hg_buildable(st, p, builder, type)) return R::NotAllowed;
-    if (hg_queue_full(p, type)) return R::NotAllowed;  // a human's queue holds Max_Build_Queue entries
+    const BattleHangarGlue rules = hangar_rules();
+    if (!rules.buildable(st, p, builder, type)) return R::NotAllowed;
+    if (rules.queue_full(p, type)) return R::NotAllowed;  // a human's queue holds Max_Build_Queue entries
     // b0147 (legacy docs/re/BKG1_RE_ANSWERS.md §7.3 item 3): enqueue 0x496a20 tests and takes the full cost only when 0x289050
     // is false (a FoC human); an AI player's entry is not charged here: its plan paid the price at accept into an escrow
     // that this accepted enqueue draws down (tactical_ai.cpp). The entry still keeps the price, for the cancel refund (#222).
@@ -1094,7 +827,7 @@ commands::RejectReason TacticalBattle::hg_production_command(TacticalMode& mode,
     if (static_cast<size_t>(p) < ai_build_time_mult_.size()) seconds *= ai_build_time_mult_[static_cast<size_t>(p)];
     if (!cfg_.skirmish && galaxy_)
         seconds *= galaxy_->tactical_corruption_multiplier(req_.info.planet, p, galactic::GalacticSim::TacticalCorruption::ProductionTime);
-    const uint32_t id = production_->enqueue(p, builder, static_cast<int32_t>(type), seconds, frame_, static_cast<uint8_t>(hg_queue_of(type)));
+    const uint32_t id = production_->enqueue(p, builder, static_cast<int32_t>(type), seconds, frame_, static_cast<uint8_t>(rules.queue_of(type)));
     hg_order_cost_.push_back(HgOrderCost{id, p, cost, ai});
     present(PresentationEventKind::ProductionBegin, p, builder, static_cast<int32_t>(type), id);  // ref2 t02
     prod_used_ = hg_used_ = true;
@@ -1206,25 +939,9 @@ void TacticalBattle::hg_production(TacticalMode& mode, SimRng& rng) {
     }
 }
 
-int32_t TacticalBattle::hg_queue_of(objects::TypeIndex type) const {
-    const int32_t q = catalog_->types().get(type, objects::tags::Tactical_Production_Queue);
-    return q == 2 || q == 3 ? q - 2 : -1;  // the build manager's queue index (+0 / +0x18)
-}
-
-bool TacticalBattle::hg_queue_full(int32_t player, objects::TypeIndex type) const {
-    // mcx4 t04 (SKIRMISH_SETUP §3 [H], build bar item 4): a human player's queue for the type's Tactical_Production_Queue
-    // takes fewer than GC Max_Build_Queue entries; an AI player is not limited.
-    if (!production_ || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return false;
-    if (!galaxy_->players()[static_cast<size_t>(player)].human) return false;
-    const int32_t q = hg_queue_of(type);
-    if (q < 0) return false;
-    const int32_t cap = galaxy_->rules().constants.max_build_queue;
-    return static_cast<int64_t>(production_->count_queue(player, static_cast<uint8_t>(q))) >= static_cast<int64_t>(cap);
-}
-
 void TacticalBattle::hg_raise_tech(int32_t player) {
     if (player < 0 || static_cast<size_t>(player) >= hg_tech_bonus_.size() || static_cast<size_t>(player) >= galaxy_->players().size()) return;
-    const int32_t next = hg_tech(player) + 1;
+    const int32_t next = hangar_rules().tech(player) + 1;
     const uint32_t faction = galaxy_->players()[static_cast<size_t>(player)].faction;
     for (size_t p = 0; p < hg_tech_bonus_.size() && p < galaxy_->players().size(); ++p) {
         const auto pi = static_cast<int32_t>(p);
@@ -1240,6 +957,78 @@ void TacticalBattle::set_garrison_spawn(objects::ObjectId id, bool on) {
     hangars_->set_spawn_enabled(id, on);
     hg_used_ = true;
 }
+
+// #822: the live host of BattleHangarGlue (battle_hangar_glue.hpp): reads only, through the battle's own members.
+class TacticalBattleHangarHost final : public BattleHangarHost {
+public:
+    explicit TacticalBattleHangarHost(const TacticalBattle& b) : b_(&b) {}
+
+    const objects::GameObjectTypes& types() const override { return b_->catalog_->types(); }
+    const objects::ListTag& buildable_list_tag() const override { return b_->buildable_list_tag(); }
+    bool in_battle_tables(uint32_t type) const override {
+        return std::find(b_->types_used_.begin(), b_->types_used_.end(), type) != b_->types_used_.end();
+    }
+    HangarSkirmishOptions skirmish_options() const override {
+        const BattleConfig::SkirmishOptions& o = b_->cfg_.skirmish_options;
+        return HangarSkirmishOptions{b_->cfg_.skirmish, o.set, o.heroes, o.super_weapons};
+    }
+    int32_t tactical_price(objects::TypeIndex type) const override { return b_->tactical_price(type); }
+    float build_time_multiplier() const override { return b_->catalog_->tactical_build_time_multiplier(); }
+    int32_t max_build_queue() const override { return b_->galaxy_->rules().constants.max_build_queue; }
+    std::string_view type_name(objects::TypeIndex type) const override {
+        const auto& gt = b_->galaxy_->rules().types;
+        return type < gt.size() ? std::string_view(gt[type].name) : std::string_view();
+    }
+
+    size_t player_count() const override { return b_->galaxy_->players().size(); }
+    uint32_t faction(int32_t player) const override { return b_->galaxy_->players()[static_cast<size_t>(player)].faction; }
+    std::string_view faction_name(uint32_t f) const override {
+        const auto& fs = b_->galaxy_->rules().factions;
+        return f < fs.size() ? std::string_view(fs[f].name) : std::string_view();
+    }
+    bool human(int32_t player) const override { return b_->galaxy_->players()[static_cast<size_t>(player)].human; }
+    int32_t galactic_tech_level(int32_t player) const override {
+        return static_cast<int32_t>(b_->galaxy_->players()[static_cast<size_t>(player)].tech_level);
+    }
+    int64_t galactic_built(int32_t player, uint32_t type) const override {
+        int64_t n = 0;
+        for (const auto& [bt, k] : b_->galaxy_->players()[static_cast<size_t>(player)].built)
+            if (bt == type) n += k;
+        return n;
+    }
+    int32_t tech_bonus(int32_t player) const override {
+        const std::vector<int32_t>& t = b_->hg_tech_bonus_;
+        return player >= 0 && static_cast<size_t>(player) < t.size() ? t[static_cast<size_t>(player)] : 0;
+    }
+
+    uint32_t battle_players() const override { return b_->bt_players_; }
+    bool allied(int32_t a, int32_t b) const override { return b_->bt_allied(a, b); }
+    bool friendly(int32_t a, int32_t b) const override { return b_->combat_ && !b_->combat_->is_enemy(a, b); }
+    void units(std::vector<std::pair<objects::ObjectId, bool>>& out) const override {
+        out.clear();
+        out.reserve(b_->units_.size());
+        for (const TacticalBattle::Unit& u : b_->units_) out.emplace_back(u.id, u.alive && !u.retreated);
+    }
+    bool unit_live(objects::ObjectId id) const override {
+        bool live = false;
+        for (const TacticalBattle::Unit& u : b_->units_)
+            if (u.id == id) live = u.alive && !u.retreated;
+        return live;
+    }
+    uint32_t participants(int32_t player, uint32_t type) const override {
+        uint32_t n = 0;
+        for (const TacticalBattle::Participant& q : b_->parts_)
+            if (q.owner == player && q.type == type && ((q.reserve && !q.deployed) || (q.deployed && q.alive > 0))) ++n;
+        return n;
+    }
+    bool production_enabled() const override { return b_->production_enabled(); }
+    const tactical::hangar::TacticalProduction* production() const override { return b_->production_.get(); }
+
+private:
+    const TacticalBattle* b_;
+};
+
+void TacticalBattle::hg_make_host() { hg_host_ = std::make_unique<TacticalBattleHangarHost>(*this); }
 
 void TacticalBattle::hg_publish_engine_requests() {
     records_.engine_loop_requests_.assign(engine_loops_.requests().begin(), engine_loops_.requests().end());

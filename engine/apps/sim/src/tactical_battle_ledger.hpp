@@ -243,6 +243,7 @@
     SAVED(hangars_, part, hashed) \
     REBUILT(hangar_desc_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(hg_land_bones_, "made by setup() from the battle inputs, the same on a rebuild") \
+    REBUILT(hg_host_, "#822: the hangar_rules() host adapter, made by the constructor") \
     SAVED(engine_loops_, part, "unhashed: follow-up candidate (#797): engine loop / holster state") \
     SAVED(hg_tech_bonus_, state, hashed) \
     SAVED(hg_upgrades_, state, "unhashed: follow-up candidate (#797): station upgrades (the battle AI and CampaignBattles read them)") \

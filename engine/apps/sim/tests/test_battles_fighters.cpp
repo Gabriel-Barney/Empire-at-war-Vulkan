@@ -1382,52 +1382,6 @@ void test_hangar_launch_presentation() {
     CHECK(company.first > 0 && company.second);  // #327 t05
 }
 
-// #327 t05 (0x595650 [H]): a space launch's single ship takes the first free spot of the rings around the flyout point and
-// is not created when none is free (the port created it at the flyout point). Launches around one point in one tick
-// fill the rings (at most 1 + 4 x 8 spots); then nothing more is created there.
-void test_hangar_ring_full() {
-    FighterBattle fb;
-    if (!start_fighter_battle(fb, false, true)) return;
-    TacticalBattle* b = nullptr;
-    for (int t = 0; t < 1000 && !b; ++t) {
-        fb.host->tick_once();
-        b = fb.battles->battle();
-    }
-    TacticalMode* tm = fb.host->tactical();
-    CHECK(b != nullptr && tm != nullptr);
-    if (!b || !tm) return;
-    objects::ObjectStore& st = tm->primary();
-    const auto tie = static_cast<int32_t>(type_of(*fb.d, "S10_TIE"));
-    const auto carrier_type = static_cast<objects::TypeIndex>(type_of(*fb.d, "S10_Carrier"));
-    objects::ObjectHandle carrier;
-    for (const objects::ObjectHandle h : st.owned_by(0))
-        if (st.alive(h) && st.type(h) == carrier_type) carrier = h;
-    CHECK(st.alive(carrier));
-    if (!st.alive(carrier)) return;
-    const Vec3 c = st.position(carrier);
-    SimRng rng;
-    rng.seed(5);
-    uint32_t created = 0, refused = 0;
-    std::vector<Vec3> spots;
-    for (int i = 0; i < 60; ++i) {
-        const objects::ObjectId id = TacticalBattleTestAccess::hangar_space_launch(*b, *tm, tie, 0, c, rng);
-        if (id == objects::kNoObjectId) {
-            ++refused;
-            continue;
-        }
-        ++created;
-        spots.push_back(st.position(st.find(id)));
-    }
-    bool apart = true;
-    for (size_t i = 0; i < spots.size(); ++i)
-        for (size_t j = i + 1; j < spots.size(); ++j) {
-            const float dx = spots[i].x - spots[j].x, dy = spots[i].y - spots[j].y;
-            apart = apart && dx * dx + dy * dy >= 100.0f * 100.0f;
-        }
-    std::printf("  hangar ring full: %u ships created around the carrier, %u launches refused\n", created, refused);
-    CHECK(created > 0 && created <= 41 && refused == 60 - created && apart);
-}
-
 // trl2 t06 (STATION_HANGARS_SOUND §2.4 items 2 and 7): a campaign space battle at a Corruption_Bribery planet whose owner's
 // faction (Empire) lacks Benefits_From_Corruption launches nothing; another corruption type does not stop launches; a
 // battle planet whose type restricts the spawn type launches nothing of it.
@@ -1477,7 +1431,6 @@ int main(int argc, char** argv) {
     test_reinforce_streams();  // #128 t01
     std::printf("#50 t06: a single-ship hangar launch is a HangarLaunch presentation event\n");
     test_hangar_launch_presentation();
-    test_hangar_ring_full();  // #327 t05
     std::printf("trl2 t06: hangar gates of the battle planet (Corruption_Bribery owner faction, Planet_Restricted_Unit_Types)\n");
     test_hangar_planet_gates();
     if (g_fail) {
