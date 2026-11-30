@@ -1267,7 +1267,7 @@ public:
     // the side's conditions (the reward adds its own record). Tests made while held are deferred
     // (victory_test) and replayed when the hold reaches 0. Saved; hashed in the "OIG1" tail once non-zero.
     static constexpr uint8_t kVictoryStoryClaim = 0x10;
-    void victory_hold_raise() { victory_.hold = victory_.hold < 0 ? 1 : victory_.hold + 1; }
+    void victory_hold_raise();
     // Release one level; when the hold reaches 0 the deferred tests are replayed in order (0x3440a0 replay 1) and the
     // first declaration stops the replay. [port] the queue is emptied by the replay.
     void victory_hold_release();
