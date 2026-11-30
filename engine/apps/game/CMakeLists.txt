@@ -66,6 +66,7 @@ target_link_libraries(alamo_game_core PUBLIC alamo_game_open)  # open_game_data 
 target_link_libraries(alamo_game_core PUBLIC alamo_game_rules)  # skirmish rules shared with alamo_headless (rules/)
 if(TARGET alamo_ai_galactic)  # A2 galactic AI for the AI players (needs engine/ai + engine/lua)
   target_link_libraries(alamo_game_core PUBLIC alamo_ai_galactic)
+  target_link_libraries(alamo_game_core PUBLIC alamo_sim_galactic_ai)  # #818: the galactic AI's session wiring
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_GALACTIC_AI=1)
 endif()
 if(TARGET alamo_ui)  # pause_event (orders.hpp)

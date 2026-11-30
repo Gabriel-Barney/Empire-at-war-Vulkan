@@ -37,6 +37,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/galactic_ai_wiring.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"  // the holocron list
 #include "alamo/sim/story_session.hpp"
@@ -251,7 +252,7 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
         jobs::JobSystem js(jobs::JobSystemConfig{workers});
         // Declared before the host: the host's CRC registry captures the world (hashers may still run while
         // the host shuts down), so the world must outlive it.
-        std::unique_ptr<ai::GalacticAiWorld> world_holder;
+        sim::GalacticAiWiring galactic_ai;
         sim::SimConfig cfg;
         cfg.seed = opt.seed;
         cfg.story_crc = aopt.story;
@@ -365,82 +366,48 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
         bo.map_candidate_source = sim::map_candidate_source(*files, [v = files](std::string_view g, bool mod) {
             return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);
         });
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-        // --- A2 hook: the AI's galactic budget categories for the A1 land-battle credit transfer ---
-        std::vector<std::vector<ai::tactical::TacticalBudgetCategory>> budget_rows(gs->players().size());
-        bo.tactical_budget = [&world_ptr, &budget_rows](int32_t p) -> std::span<ai::tactical::TacticalBudgetCategory> {
-            if (!world_ptr || p < 0 || static_cast<size_t>(p) >= budget_rows.size()) return {};
-            auto& rows = budget_rows[static_cast<size_t>(p)];
-            rows.clear();
-            for (const auto& r : world_ptr->tactical_budget_rows(p)) rows.push_back({r.allowance, r.available, r.pool});
-            return rows;
-        };
-#endif
-        // battle host: battle objects leaving the mode -> the galactic AI's survival learning (0x3a8380).
-        bo.object_removed = [&world_ptr](int32_t owner, uint32_t type, uint32_t original, bool survived) {
-            if (world_ptr) world_ptr->record_object_removal(owner, type, original, survived);
-        };
+        // the galactic AI's battle hooks: the A1 land-battle budget and the survival learning (no galactic resolver).
+        galactic_ai.wire_battle_options(bo, gs->players().size(), false);
         sim::CampaignBattles battles(host, crules, catalog, sim::CampaignBattles::file_map_loader(*files), bo);
         std::vector<std::string> ad;
         if (!battles.attach(&ad)) {
             for (const std::string& d : ad) std::fprintf(stderr, "galactic-ai: battles: %s\n", d.c_str());
             return false;
         }
-        // battle host: the auto-resolve survival roll -> the galactic AI's survival learning (STRATEGIC_GAPS 1.1).
-        battles.conflicts().on_survival_roll = [&world_ptr](int32_t owner, uint32_t type, bool survived) {
-            if (world_ptr) world_ptr->record_auto_resolve_survival(owner, type, survived);
-        };
-        ai::GalacticAiConfig wcfg = gcfg;
-        wcfg.lua_gc_pf = host.parallel_for();  // scheduled Lua collections on the host's job system
-        wcfg.pf = wcfg.path_pf = host.parallel_for();  // #635: batched goal values, the S2 perception, the path recomputes
-        wcfg.background = jobs::make_background_start(host.jobs());  // background path recomputes
-        if (opt.ai_latency >= 0) wcfg.path_latency = static_cast<uint32_t>(opt.ai_latency);  // parity knobs
-        wcfg.stagger = opt.ai_stagger == 1;  // a2m r4: galactic default = the original timing (AI_GALACTIC §1.3)
-        world_holder = std::make_unique<ai::GalacticAiWorld>(
-            *gs, host.galactic_mode()->primary(), &types, files, host.random(), defs, eqs, tinfo,
-            [&host](uint8_t p, const commands::EventData& ev) { return host.execute_direct(p, commands::CommandSource::AI, ev); },
-            wcfg);
-        ai::GalacticAiWorld& world = *world_holder;
-        world_ptr = &world;
-        world.set_conflicts(&battles.conflicts());  // TimeSince*Defender/Attacker stamps
-#ifdef ALAMO_SIM_HAVE_STORY
-        // the plan scripts see the story (Get_Story_Plot, Check_Story_Flag); before load_plans builds their VMs.
-        if (aopt.story && host.story())
-            world.attach_story(host.story()->galactic_story_table(), host.story()->first_story_model());
-#endif
+        galactic_ai.wire_conflicts(battles);  // the auto-resolve survival roll
+        sim::GalacticAiStart ga;
+        ga.host = &host;
+        ga.gs = gs;
+        ga.battles = &battles;
+        ga.types = &types;
+        ga.files = files;
+        ga.defs = &defs;
+        ga.equations = &eqs;
+        ga.type_info = &tinfo;
+        ga.plan_files = &plan_files;
+        ga.config = gcfg;
+        if (opt.ai_latency >= 0) ga.config.path_latency = static_cast<uint32_t>(opt.ai_latency);  // parity knobs
+        ga.config.stagger = opt.ai_stagger == 1;  // a2m r4: galactic default = the original timing (AI_GALACTIC §1.3)
+        // T7: every player but the scripted human gets a controller, because a SWITCH_CONTROL reward can give a player an
+        // AI later; a player without an AI does nothing there (as before: no update_player call).
+        for (size_t pi = 0; pi < setup.players.size(); ++pi)
+            if (static_cast<int32_t>(pi) != human) ga.controlled_players.push_back(static_cast<int32_t>(pi));
+        // q6: the plot scripts' EvaluatePerception answers from the galactic AI (Thrawn's Revenge's VictoryHandler /
+        // StoryUtil read Max_Shipyard_Level etc. every service). No story player world attached (as before).
+        ga.story_perception = true;
         std::vector<std::string> wd;
-        if (!world.load_plans(plan_files, &wd) || !world.start(&wd)) {
+        if (!galactic_ai.start(ga, &wd)) {
             for (const auto& d : wd) std::fprintf(stderr, "  %s\n", d.c_str());
             return false;
         }
-        world.register_crc(host.crc_registry());
-        world.set_global_values(host.global_values());  // Int-final: session-wide GlobalValue table
+        ai::GalacticAiWorld& world = *galactic_ai.world();
+        world_ptr = &world;
 #ifdef ALAMO_SIM_HAVE_STORY
-        if (aopt.story && host.story()) {
-#if defined(ALAMO_LUA_PLAYERS)
-            // q6: the plot scripts' EvaluatePerception (STORY_LUA: the player's galactic perception) answers from the
-            // galactic AI's equations and token resolver, as the AI's own scripts do (Thrawn's Revenge's VictoryHandler /
-            // StoryUtil read Max_Shipyard_Level etc. every service). The world outlives the host (world_holder).
-            if (lua::LuaPlayerWorld* sw = host.story()->player_world())
-                sw->set_perception({&eqs, &world.resolver()}, {&eqs, &world.resolver()});
-#endif
+        if (aopt.story && host.story()) {  // SWITCH_CONTROL rewards from before the AI world existed
             for (const sim::StorySwitchControl& sw : switch_pending) apply_switch(sw);
             switch_pending.clear();
         }
 #endif
-        // T7: the AI players' updates, player index order (SimHost calls controllers in index order). Every player
-        // but the scripted human gets one, because a SWITCH_CONTROL reward can give a player an AI later; a player
-        // without an AI does nothing there (as before: no update_player call).
-        for (size_t pi = 0; pi < setup.players.size(); ++pi) {
-            if (static_cast<int32_t>(pi) == human) continue;
-            host.set_controller(static_cast<uint8_t>(pi), [&world, &battles](sim::SimHost& h, uint8_t p, uint64_t frame) {
-                if (!world.is_ai_player(p)) return;
-                const sim::GameMode* top = h.modes().top();
-                const bool galactic_top = top && !top->tactical();
-                const bool busy = battles.conflicts().state() == galactic::ConflictState::AutoRunning;
-                world.update_player(p, static_cast<int64_t>(frame), galactic_top, busy);
-            });
-        }
         // The scripted human (--human): its recorded commands go through the scheduled pipeline (SimHost::submit).
         std::vector<std::string> human_log;
         size_t next_cmd = 0;

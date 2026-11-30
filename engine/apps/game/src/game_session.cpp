@@ -59,7 +59,7 @@ GameSession::~GameSession() {
 
 bool GameSession::galactic_ai_running() const {
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
-    return galactic_ai_ != nullptr;
+    return galactic_ai_.world() != nullptr;
 #else
     return false;
 #endif
@@ -351,26 +351,10 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
 #ifdef ALAMO_SIM_HAVE_ANIM
     bo.animation = anim_.get();
 #endif
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_AI_TACTICAL)
-    // A2 -> A1: the AI players' galactic budget categories for the land-battle credit transfer.
-    budget_rows_.assign(gs->players().size(), {});
-    bo.tactical_budget = [this](int32_t p) -> std::span<ai::tactical::TacticalBudgetCategory> {
-        if (!galactic_ai_ || p < 0 || static_cast<size_t>(p) >= budget_rows_.size()) return {};
-        auto& rows = budget_rows_[static_cast<size_t>(p)];
-        rows.clear();
-        for (const auto& r : galactic_ai_->tactical_budget_rows(p)) rows.push_back({r.allowance, r.available, r.pool});
-        return rows;
-    };
-#endif
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
-    // battle host: battle objects leaving the mode -> the galactic AI's survival learning (0x3a8380), as alamo_headless
-    // ai_run does. No galactic AI (CampaignAggressor / AI data missing): nothing is recorded.
-    bo.object_removed = [this](int32_t owner, uint32_t type, uint32_t original, bool survived) {
-        if (galactic_ai_) galactic_ai_->record_object_removal(owner, type, original, survived);
-    };
-    // a1j t07 (A1_READINGS §38): Evaluate_In_Galactic_Context / Release_Credits_For_Tactical in a land battle read the galactic
-    // AI's world (0x69e1b0).
-    bo.galactic_resolver = [this]() -> const ai::TokenResolver* { return galactic_ai_ ? &galactic_ai_->resolver() : nullptr; };
+    // the galactic AI's battle hooks (land-battle budget, survival learning, the galactic resolver); without a galactic AI
+    // (CampaignAggressor / AI data missing) they do nothing.
+    galactic_ai_.wire_battle_options(bo, gs->players().size(), true);
 #endif
     // #50 t09: the battle's last tick's presentation events, before CampaignBattles drops it (collect_presentation).
     bo.battle_dropping = [this](sim::TacticalBattle& b) {
@@ -389,10 +373,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     battles_ = std::make_unique<sim::CampaignBattles>(*host_, d.crules, *d.catalog, std::move(loader), bo);
     if (!battles_->attach(diag)) return fail("battles: attach failed");
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
-    // battle host: the auto-resolve survival roll -> the galactic AI's survival learning (STRATEGIC_GAPS 1.1).
-    battles_->conflicts().on_survival_roll = [this](int32_t owner, uint32_t type, bool survived) {
-        if (galactic_ai_) galactic_ai_->record_auto_resolve_survival(owner, type, survived);
-    };
+    galactic_ai_.wire_conflicts(*battles_);  // the auto-resolve survival roll
 #endif
     // The pending-battle choice: the conflict waits in Vote until the battle_choice_event drains (replays: the recorded
     // event does the same at the same tick).
@@ -432,56 +413,34 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     // 6. AI players: A2's galactic AI (T7, player index order); without it the S10 stand-in (campaign only).
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
     if (use_ai) {
-        sim::SimHost* h = host_.get();
-        gcfg.lua_gc_pf = host_->parallel_for();  // scheduled Lua collections on the host's job system
-        gcfg.pf = gcfg.path_pf = host_->parallel_for();  // #635: batched goal values, the S2 perception, the path recomputes
-        gcfg.background = jobs::make_background_start(host_->jobs());  // background path recomputes
-        galactic_ai_ =std::make_unique<ai::GalacticAiWorld>(
-            *gs, host_->galactic_mode()->primary(), &d.types, d.files.get(), host_->random(), d.ai->defs, d.ai->equations, d.ai->type_info,
-            [h](uint8_t p, const commands::EventData& ev) { return h->execute_direct(p, commands::CommandSource::AI, ev); }, gcfg);
-#ifdef ALAMO_SIM_HAVE_STORY
-        // the plan scripts see the story (Get_Story_Plot, Check_Story_Flag); before load_plans builds their VMs.
-        if (host_->story())
-            galactic_ai_->attach_story(host_->story()->galactic_story_table(), host_->story()->first_story_model());
-#endif
+        // q6: every player but the human and the neutral player gets the T7 controller, because the story reward
+        // SWITCH_CONTROL (below) can give a player an AI later; a player without an AI does nothing there (as before:
+        // no update_player call for it).
+        sim::GalacticAiStart ga;
+        ga.host = host_.get();
+        ga.gs = gs;
+        ga.battles = battles_.get();
+        ga.types = &d.types;
+        ga.files = d.files.get();
+        ga.defs = &d.ai->defs;
+        ga.equations = &d.ai->equations;
+        ga.type_info = &d.ai->type_info;
+        ga.plan_files = &d.ai->plan_files;
+        ga.config = std::move(gcfg);
+        for (size_t pi = 0; pi < setup_.players.size(); ++pi)
+            if (!setup_.players[pi].human && static_cast<int32_t>(pi) != gs->neutral_player())
+                ga.controlled_players.push_back(static_cast<int32_t>(pi));
+        ga.attach_story_world = true;  // story Find_Path, the story's AI requests
+        ga.story_perception = true;    // as in alamo_headless (Thrawn's Revenge's VictoryHandler / StoryUtil)
+        ga.save_participant = true;    // N1 / t09: the "ai" chunk, as alamo_headless save_run registers it
         std::vector<std::string> wd;
-        if (!galactic_ai_->load_plans(d.ai->plan_files, &wd) || !galactic_ai_->start(&wd)) {
+        if (!galactic_ai_.start(ga, &wd)) {
             if (diag)
                 for (const std::string& s : wd) diag->push_back("galactic AI: " + s);
             galactic_ai_.reset();
             use_ai = false;
             ai_types_.clear();
         } else {
-            galactic_ai_->register_crc(host_->crc_registry());
-            galactic_ai_->set_global_values(host_->global_values());  // Int-final: session-wide GlobalValue table
-            galactic_ai_->set_conflicts(&battles_->conflicts());  // TimeSince*Defender/Attacker stamps
-#ifdef ALAMO_SIM_HAVE_STORY
-            if (host_->story()) {
-                galactic_ai_->attach_story_world(host_->story()->player_world());  // story Find_Path
-#if defined(ALAMO_LUA_PLAYERS)
-                // q6: the plot scripts' EvaluatePerception answers from the galactic AI's equations and token resolver,
-                // as in alamo_headless (Thrawn's Revenge's VictoryHandler / StoryUtil read perceptions every service).
-                if (lua::LuaPlayerWorld* sw = host_->story()->player_world())
-                    sw->set_perception({&d.ai->equations, &galactic_ai_->resolver()},
-                                       {&d.ai->equations, &galactic_ai_->resolver()});
-#endif
-            }
-#endif
-            ai::GalacticAiWorld* w = galactic_ai_.get();
-            sim::CampaignBattles* b = battles_.get();
-            // q6: every player but the human and the neutral player gets the T7 controller, because the story reward
-            // SWITCH_CONTROL (below) can give a player an AI later; a player without an AI does nothing there (as before:
-            // no update_player call for it).
-            for (size_t pi = 0; pi < setup_.players.size(); ++pi) {
-                if (setup_.players[pi].human || static_cast<int32_t>(pi) == gs->neutral_player()) continue;
-                host_->set_controller(static_cast<uint8_t>(pi), [w, b](sim::SimHost& hh, uint8_t p, uint64_t frame) {
-                    if (!w->is_ai_player(p)) return;
-                    const sim::GameMode* top = hh.modes().top();
-                    const bool galactic_top = top && !top->tactical();
-                    const bool busy = b->conflicts().state() == galactic::ConflictState::AutoRunning;
-                    w->update_player(p, static_cast<int64_t>(frame), galactic_top, busy);
-                });
-            }
             // q6: story reward SWITCH_CONTROL (legacy docs/re/AI_GALACTIC.md §1.2: Player::Set_AI_Type, then the difficulty) -> the
             // galactic AI, while the reward applies in T9: the new AI takes its first service at the next T7. Difficulty =
             // the session's [M: the original reads the session difficulty global]; the human keeps its control [port].
@@ -490,12 +449,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
                 if (setup_.players[static_cast<size_t>(sw.player)].human) return;
                 galactic_ai_->set_ai_type(sw.player, sw.ai_type, std::clamp(spec_.difficulty, 0, 2));
             });
-            // N1 / t09: the galactic AI's chunk, as alamo_headless save_run registers it.
-            sim::SaveParticipant ai_part;
-            ai_part.name = "ai";
-            ai_part.write = [w](ByteWriter& bw) { sim::write_system(*w, bw); };
-            ai_part.read = [w](ByteReader& br) { return sim::read_system(*w, br); };
-            host_->add_save_participant(std::move(ai_part));
         }
     }
 #endif
