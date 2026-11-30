@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "alamo/sim/tactical_battle.hpp"
@@ -184,6 +185,21 @@ public:
     virtual int32_t capture_owner(ObjectId point) const = 0;
     virtual int32_t capture_pending(ObjectId point) const = 0;      // -1: none
     virtual float capture_progress(ObjectId point) const = 0;
+    // --- snapshot fill (#812: render::fill_snapshot, alamo/render/snapshot_fill.hpp) ---
+    // The combat state the snapshot readers take (projectiles, hardpoints, shields, jamming, beams, stun visuals). Null:
+    // none (a hand-built view without combat). Like ability_system(), a narrow reach: the readers query it per object,
+    // per projectile and per event, which the view does not copy into values.
+    virtual const tactical::combat::CombatSystem* combat_system() const = 0;
+    virtual std::span<const AttachedEffect> attached_effects() const = 0;  // damaged-smoke reports, report order
+    virtual int32_t engines_online(ObjectId id) const = 0;          // < 0: no engine state; 0: engines off
+    virtual uint32_t engine_reenable_frame(ObjectId id) const = 0;  // the timed engine disable's end (0: not timed)
+    virtual std::string_view locomotor_token(uint32_t type) const = 0;  // the mode's *_LOCOMOTOR token ("" = none)
+    virtual bool unit_attitude(ObjectId id, float& roll_rad, float& pitch_rad) const = 0;  // false: no attitude
+    virtual bool has_fog() const = 0;                               // the battle runs fog of war
+    virtual tactical::fog::FogRenderView fog_render_view(int32_t player) const = 0;  // has_fog() first
+    virtual bool fog_allied(int32_t player, int32_t owner) const = 0;                // has_fog() first
+    virtual bool fog_object_hidden(int32_t player, ObjectId id, bool force) const = 0;
+    virtual bool fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const = 0;
 };
 
 class LiveBattleReadView final : public BattleReadView {
@@ -309,6 +325,17 @@ public:
     int32_t capture_owner(ObjectId point) const override;
     int32_t capture_pending(ObjectId point) const override;
     float capture_progress(ObjectId point) const override;
+    const tactical::combat::CombatSystem* combat_system() const override;
+    std::span<const AttachedEffect> attached_effects() const override;
+    int32_t engines_online(ObjectId id) const override;
+    uint32_t engine_reenable_frame(ObjectId id) const override;
+    std::string_view locomotor_token(uint32_t type) const override;
+    bool unit_attitude(ObjectId id, float& roll_rad, float& pitch_rad) const override;
+    bool has_fog() const override;
+    tactical::fog::FogRenderView fog_render_view(int32_t player) const override;
+    bool fog_allied(int32_t player, int32_t owner) const override;
+    bool fog_object_hidden(int32_t player, ObjectId id, bool force) const override;
+    bool fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const override;
 
 private:
     const TacticalBattle* b_;

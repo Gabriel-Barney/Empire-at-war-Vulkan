@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "alamo/sim/battle_read_view.hpp"
@@ -78,6 +80,12 @@ public:
         uint8_t sw_kinds = 0;
         float sw_readiness = -1.0f;
         float tsw_eta = 0.0f;
+        // #812 snapshot fill
+        int32_t engines_online = -1;  // < 0: no engine state
+        uint32_t engine_reenable = 0;
+        bool has_attitude = false;
+        float roll = 0.0f, pitch = 0.0f;
+        bool fog_hidden = false;      // fog_object_hidden for every player
     };
     struct CapturePoint {
         ObjectId id = objects::kNoObjectId;
@@ -131,6 +139,14 @@ public:
     uint32_t field_kinds = 0;  // the field kinds at every point
     bool captures_on = false;
     std::vector<CapturePoint> capture_points;
+    // #812 snapshot fill (combat_system() is null: the combat readers fill nothing; is_space: `space` above)
+    std::vector<sim::AttachedEffect> effects;          // attached_effects, report order
+    std::map<uint32_t, std::string> locomotors;        // type -> locomotor token
+    bool fog_on = false;
+    tactical::fog::FogRenderView fog_view;             // every player's (its spans point at the test's storage)
+    std::vector<std::pair<int32_t, int32_t>> fog_allies;  // (player, owner) pairs, either order; a player is its own ally
+    bool reinforce_on = false;
+    std::vector<uint8_t> reinforce_cells;
 
     Player& player(int32_t p) { return players[p]; }
     Unit& unit(ObjectId id) { return units[id]; }
@@ -198,6 +214,35 @@ public:
     bool retreat_cancellable(int32_t p) const override { return get(p).retreat_cancellable; }
     float retreat_allowed_progress() const override { return retreat_allowed; }
     float retreat_countdown_progress() const override { return retreat_countdown; }
+    // #812 snapshot fill (is_space / contained_by: #811 below)
+    const tactical::combat::CombatSystem* combat_system() const override { return nullptr; }
+    std::span<const sim::AttachedEffect> attached_effects() const override { return effects; }
+    int32_t engines_online(ObjectId id) const override { return u(id) ? u(id)->engines_online : -1; }
+    uint32_t engine_reenable_frame(ObjectId id) const override { return u(id) ? u(id)->engine_reenable : 0u; }
+    std::string_view locomotor_token(uint32_t type) const override {
+        const auto it = locomotors.find(type);
+        return it == locomotors.end() ? std::string_view{} : std::string_view(it->second);
+    }
+    bool unit_attitude(ObjectId id, float& roll_rad, float& pitch_rad) const override {
+        if (!u(id) || !u(id)->has_attitude) return false;
+        roll_rad = u(id)->roll;
+        pitch_rad = u(id)->pitch;
+        return true;
+    }
+    bool has_fog() const override { return fog_on; }
+    tactical::fog::FogRenderView fog_render_view(int32_t) const override { return fog_view; }
+    bool fog_allied(int32_t p, int32_t owner) const override {
+        if (p == owner) return true;
+        for (const auto& [x, y] : fog_allies)
+            if ((x == p && y == owner) || (x == owner && y == p)) return true;
+        return false;
+    }
+    bool fog_object_hidden(int32_t, ObjectId id, bool) const override { return u(id) && u(id)->fog_hidden; }
+    bool fog_reinforce_overlay(int32_t, std::vector<uint8_t>& out) const override {
+        if (!reinforce_on) return false;
+        out = reinforce_cells;
+        return true;
+    }
 
     // #811
     bool is_space() const override { return space; }

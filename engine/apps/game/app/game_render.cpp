@@ -12,7 +12,8 @@
 #include "alamo/game/mod_check.hpp"  // prebuild_mod_effects
 #include "alamo/render/galactic/galactic_view_options.hpp"
 #include "alamo/render/pipelines.hpp"
-#include "alamo/sim/battle_read_view.hpp"
+#include "alamo/render/snapshot_fill.hpp"  // #812 the one snapshot fill
+#include "alamo/sim/battle_read_view.hpp"  // #812 the fill reads the battle through the view
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/ui/render_bridge.hpp"
 #ifdef ALAMO_SIM_HAVE_ANIM
@@ -690,12 +691,12 @@ void BattleView::stop(GpuCore& gpu) {
 // SnapshotEffect::percent of a lobbing charge-up particle [port: one free key next to kEffectJamming].
 constexpr uint8_t kEffectLobChargeup = 239;
 
-void BattleView::append_lob_chargeups(const sim::TacticalBattle& battle, render::SimSnapshot& snap) {
+std::vector<render::SnapshotEffect> BattleView::lob_chargeup_effects(const sim::TacticalBattle& battle) {
     // The order is gone (cancelled, unit dead) or charged: no particle.
     const sim::LiveBattleReadView rv(battle);  // #811
     std::erase_if(lob_chargeups_, [&rv](const TswCue& c) { return rv.fire_at_position_state(c.object) != 1; });
-    if (lob_chargeups_.empty() || types_ == nullptr) return;
     std::vector<render::SnapshotEffect> fx;
+    if (lob_chargeups_.empty() || types_ == nullptr) return fx;
     for (const TswCue& c : lob_chargeups_) {
         if (c.type == objects::kNone || c.type >= types_->size()) continue;
         const std::string_view particle = types_->get_string(c.type, "Lobbing_Superweapon_Chargeup_Particle");
@@ -710,7 +711,7 @@ void BattleView::append_lob_chargeups(const sim::TacticalBattle& battle, render:
         e.bone = std::string(types_->get_string(c.type, "Lobbing_Superweapon_Chargeup_Particle_Bone_Name"));
         fx.push_back(std::move(e));
     }
-    render::append_snapshot_effects(snap, fx);
+    return fx;
 }
 
 void BattleView::capture(const GameSession& session) {
@@ -742,60 +743,75 @@ void BattleView::capture(const GameSession& session) {
         }
         weather_ = std::move(w);
     }
-    if (!render::capture_snapshot(host, table_, *snap, pf)) return;
-    if (const sim::TacticalBattle* b = session.battle()) {
-        render::apply_battle_state(*b, *snap, &table_, &beam_styles_);  // R5: + the ability beam records
-        render::apply_battle_projectiles(*b, *snap, table_);  // live projectiles (lasers, missiles) as plain data
-        render::apply_battle_zaps(*b, *snap, buffer_.latest().curr.get(), &beam_styles_);  // R5: laser-defense zaps (the tick clears the sim event)
-        render::apply_battle_jamming(*b, local_, *snap, &table_);  // R5: Is_Jammed ids, jammer blobs / owner particles
-        append_lob_chargeups(*b, *snap);                            // lobbing charge-up particles
-        // Int-final: garrisoned objects (the battle's garrison host) are not drawn (R3 kSnapContained).
-        render::apply_contained(*snap, [b](const render::SnapshotObject& o) { return b->contained_by(o.id) != objects::kNoObjectId; });
-        // q6 t19 (OBJECT_SCRIPTS §10.3): Lua Hide(true) - no model, particles, ghost or surface FX (presentation only).
-        render::apply_script_hidden(*snap, [&session](const render::SnapshotObject& o) { return session.script_hidden(o.id); });
-        // R5: the local player's FOW grid + HideWhenFogged marks. Not in the attract demo (GameSession::view_draws_fog): the
-        // original's cinematic camera clears the FOW render option at every shot start, so the demo never draws fog, with or
-        // without a DEMO_CONTROLLER reveal (legacy docs/re/MAIN_MENU_BACKGROUND.md §4a). Presentation only: the demo's sim fog is unchanged.
-        if (session.view_draws_fog()) render::apply_battle_fog(*b, local_, *snap);
-        // --- OI render: space reinforcement overlay cells (TACTICAL_GAPS §5.5) while the overlay is shown; Lua
-        // Attach_Particle_Effect requests of the story VMs (lua::PresentationLog::particle_effects, made since this
-        // battle's first frame [port: the request frame is the VM's sim frame]) as attached effects ---
-        // binding-consumer: GameObjectWrapper.Attach_Particle_Effect (engine/lua/tools/gen_bindings.py effect ledger)
-        if (space_ && fog_.space_reinforce()) render::apply_battle_fog_reinforce(*b, local_, *snap);
+    // #812: the fill's inputs from the host (plain data, only while there is a tactical mode to capture), then the one
+    // fill with the order inside it (render/snapshot_fill.hpp).
+    const sim::TacticalBattle* b = session.battle();
+    const bool tactical = host.modes().top_tactical() != nullptr;
+    std::optional<sim::LiveBattleReadView> view;
+    if (b) view.emplace(*b);
+    render::SnapshotFill in;
+    in.table = &table_;
+    in.beam_styles = &beam_styles_;
+    in.prev = buffer_.latest().curr.get();  // R5: laser-defense zaps (the tick clears the sim event), ability events
+    in.local_player = local_;
+    // R5: the local player's FOW grid + HideWhenFogged marks. Not in the attract demo (GameSession::view_draws_fog): the
+    // original's cinematic camera clears the FOW render option at every shot start, so the demo never draws fog, with or
+    // without a DEMO_CONTROLLER reveal (legacy docs/re/MAIN_MENU_BACKGROUND.md §4a). Presentation only: the demo's sim fog is unchanged.
+    in.draw_fog = session.view_draws_fog();
+    // OI render: space reinforcement overlay cells (TACTICAL_GAPS §5.5) while the overlay is shown.
+    in.fog_reinforce = space_ && fog_.space_reinforce();
+    // q6 t19 (OBJECT_SCRIPTS §10.3): Lua Hide(true) - no model, particles, ghost or surface FX (presentation only).
+    in.script_hidden = [&session](objects::ObjectId id) { return session.script_hidden(id); };
+    std::vector<render::SnapshotEffect> lob_fx, lua_fx;
+    if (b && tactical) lob_fx = lob_chargeup_effects(*b);  // lobbing charge-up particles
+    in.host_effects = lob_fx;
 #ifdef ALAMO_SIM_HAVE_STORY
+    // --- OI render: Lua Attach_Particle_Effect requests of the story VMs (lua::PresentationLog::particle_effects, made since
+    // this battle's first frame [port: the request frame is the VM's sim frame]) as attached effects ---
+    // binding-consumer: GameObjectWrapper.Attach_Particle_Effect (engine/lua/tools/gen_bindings.py effect ledger)
+    if (b)
         if (const sim::StorySession* story = host.story())
             if (const sim::TacticalMode* tm = host.modes().top_tactical())
                 // presentation() is a non-const getter; the log is only read here (between ticks).
                 if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
                     emitter_groups_ = game::emitter_overrides(log->state().emitters);  // Show_Emitter
                     const uint64_t since = host.frame() >= tm->frame() ? host.frame() - tm->frame() : 0;
-                    const std::vector<render::SnapshotEffect> lua_fx = render::snapshot_lua_effects(log->particle_effects(), table_, since);
-                    render::append_snapshot_effects(*snap, lua_fx);
+                    lua_fx = render::snapshot_lua_effects(log->particle_effects(), table_, since);
                 }
+    // --- end OI render ---
 #endif
-        // --- end OI render ---
-    }
+    in.lua_effects = lua_fx;
+    std::vector<render::SnapshotCorpse> corpses;
+    std::vector<render::SnapshotMuzzle> muzzles;
+    std::vector<render::SnapshotFootPlant> foot_plants;
+    bool animated = false;
 #ifdef ALAMO_SIM_HAVE_ANIM
-    // R3 corpses: detached ones (the battle removed the store object at death) exist only in SimAnimation.
+    // R3 corpses: detached ones (the battle removed the store object at death) exist only in SimAnimation. R3/R5 render:
+    // muzzle flashes (shown while frame < until) and SURFACE animation events (foot plants).
     if (const sim::SimAnimation* a = session.animation())
-        if (const sim::GameMode* top = host.modes().top()) {
-            const std::vector<render::SnapshotCorpse> corpses = render::snapshot_corpses(a->corpses(*top), host.frame());
-            render::add_snapshot_corpses(*snap, table_, corpses);
-            stats_.corpses += static_cast<uint32_t>(corpses.size());
-            // a death clone (the dying unit's own-type clone included) is a store object that plays the death
-            // and stays until its corpse is done, so it is drawn through the store path, never as a detached corpse.
-            for (const render::SnapshotObject& o : snap->objects)
-                if ((o.flags & render::kSnapDeathClone) != 0 && (o.flags & render::kSnapDrawable) != 0) ++stats_.corpses;
-            // --- R3/R5 render: muzzle flashes (shown while frame < until) and SURFACE animation events (foot plants) ---
-            render::set_snapshot_muzzles(*snap, render::snapshot_muzzles(a->muzzles(*top), host.frame()));
-            stats_.muzzles += snap->muzzles.size();
-            render::set_snapshot_foot_plants(*snap, render::snapshot_foot_plants(a->events(*top)));
-            // --- end R3/R5 render ---
+        if (const sim::GameMode* top = host.modes().top(); top && tactical) {
+            animated = true;
+            corpses = render::snapshot_corpses(a->corpses(*top), host.frame());
+            muzzles = render::snapshot_muzzles(a->muzzles(*top), host.frame());
+            foot_plants = render::snapshot_foot_plants(a->events(*top));
         }
 #endif
-    // vis1 t06 (ABILITY_PARTICLES): ability target / status particles, after the corpses so a one-shot on a unit the
-    // ability killed (Force_Lightning's primary) stays on its corpse [port: retail's child-on-parent-death rule is not read].
-    if (const sim::TacticalBattle* b = session.battle()) render::apply_battle_ability_fx(*b, ability_fx_, status_bones_, types_, *snap, &table_);
+    in.corpses = corpses;
+    in.muzzles = muzzles;
+    in.foot_plants = foot_plants;
+    // vis1 t06 (ABILITY_PARTICLES): ability target / status particles.
+    in.ability_fx = &ability_fx_;
+    in.status_bones = status_bones_;
+    in.types = types_;
+    if (!render::fill_snapshot(host, view ? &*view : nullptr, in, *snap, pf)) return;
+    if (animated) {
+        stats_.corpses += static_cast<uint32_t>(corpses.size());
+        // a death clone (the dying unit's own-type clone included) is a store object that plays the death
+        // and stays until its corpse is done, so it is drawn through the store path, never as a detached corpse.
+        for (const render::SnapshotObject& o : snap->objects)
+            if ((o.flags & render::kSnapDeathClone) != 0 && (o.flags & render::kSnapDrawable) != 0) ++stats_.corpses;
+        stats_.muzzles += snap->muzzles.size();
+    }
     if (captured_any_ && snap->tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(snap->tick - last_tick_);
     captured_any_ = true;
     last_tick_ = snap->tick;
@@ -810,9 +826,6 @@ void BattleView::capture(const GameSession& session) {
     stats_.objects = static_cast<uint32_t>(snap->objects.size());
     stats_.effects = static_cast<uint32_t>(snap->effects.size());
     stats_.fog = snap->fog != nullptr;
-    // --- OI render: this tick's ability events = state changes against the previous snapshot (the sim clears its own) ---
-    render::set_snapshot_ability_events(*snap, buffer_.latest().curr.get());
-    // --- end OI render ---
     buffer_.publish(std::move(snap));
 }
 

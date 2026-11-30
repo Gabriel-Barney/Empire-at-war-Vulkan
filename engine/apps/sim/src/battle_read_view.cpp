@@ -165,4 +165,22 @@ int32_t LiveBattleReadView::capture_owner(ObjectId point) const { return b_->cap
 int32_t LiveBattleReadView::capture_pending(ObjectId point) const { return b_->captures() ? b_->captures()->pending(point) : -1; }
 float LiveBattleReadView::capture_progress(ObjectId point) const { return b_->captures() ? b_->captures()->progress(point) : 0.0f; }
 
+const tactical::combat::CombatSystem* LiveBattleReadView::combat_system() const { return &b_->combat(); }
+std::span<const AttachedEffect> LiveBattleReadView::attached_effects() const { return b_->attached_effects(); }
+int32_t LiveBattleReadView::engines_online(ObjectId id) const { return b_->engines_online(id); }
+uint32_t LiveBattleReadView::engine_reenable_frame(ObjectId id) const { return b_->engines().reenable_frame(id); }
+std::string_view LiveBattleReadView::locomotor_token(uint32_t type) const { return b_->locomotor_token(type); }
+bool LiveBattleReadView::unit_attitude(ObjectId id, float& roll_rad, float& pitch_rad) const {
+    return b_->unit_attitude(id, roll_rad, pitch_rad);
+}
+bool LiveBattleReadView::has_fog() const { return b_->fog() != nullptr; }
+tactical::fog::FogRenderView LiveBattleReadView::fog_render_view(int32_t player) const { return b_->fog()->render_view(player); }
+bool LiveBattleReadView::fog_allied(int32_t player, int32_t owner) const { return b_->fog()->allied(player, owner); }
+bool LiveBattleReadView::fog_object_hidden(int32_t player, ObjectId id, bool force) const {
+    return b_->fog_object_hidden(player, id, force);
+}
+bool LiveBattleReadView::fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const {
+    return b_->fog_reinforce_overlay(player, out);
+}
+
 }  // namespace alamo::sim
