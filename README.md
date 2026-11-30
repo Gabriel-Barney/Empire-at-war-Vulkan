@@ -251,8 +251,8 @@ flowchart TB
   in that graph. The view interpolates between the last two simulation snapshots, so motion is smooth at any refresh
   rate.
 - **UI.** `engine/ui` implements the retail HUD, GUI screens and dialogs, picking and targeting, and the camera.
-  Through the ongoing architecture work, HUD feeds and typed HUD actions are assembled in a library the synthetic tests
-  link, so HUD behaviour is testable without a GPU.
+  HUD feeds and typed HUD actions are assembled in a library the synthetic tests link, and the game host reads the
+  battle only through a read-only battle view, so HUD behaviour is testable without a GPU.
 - **Audio and video.** `engine/audio` plays the game's sound events through miniaudio; `engine/video` plays Bink movies
   through an LGPL build of FFmpeg's Bink decoder, loaded at run time.
 
@@ -280,7 +280,7 @@ time, with every step declared `Behaviour: none` and checked against the stored 
 | --- | --- | --- |
 | A0 Provable refactors | The behaviour check in CI, complete simulation path lists, hash coverage, one table of port subtypes | Done |
 | A1 Tactical HUD out of `App` | HUD feed, typed HUD actions, world picks and the tick gate moved into the tested game library | Done |
-| A2 Battle read view | One read-only interface between the battle and presentation (HUD, audio, radar) | In progress |
+| A2 Battle read view | One read-only interface between the battle and presentation (HUD, audio, radar) | Done |
 | A3 Script and session adapters | Battle script hooks wired once, a declared AI interface, one session assembly for game and headless | In progress |
 | A4 Inside `TacticalBattle` | One unit-removal function, building a battle in a test without a whole campaign, hangar glue behind an interface | In progress |
 | A5 Later | Splitting `GalacticSim` inside, galactic AI scenario tests, upscaler-neutral names, launcher page state | Each needs a decision |
@@ -387,7 +387,7 @@ playable as a flowchart, with live progress read from the GitHub issues. In shor
 | Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, registry, stacks and saves | Data values and limits, asset salvage, the mod corpus and grades |
 | Graphics and performance | FSR and XeSS upscaling | Multithreading and smooth ticks, the parallel simulation redesign |
 | Benchmark (side goal) | Benchmark core, rendered runs, stress scenes and reports | In-game benchmark screen |
-| Architecture (side goal) | A0, A1 | A2 to A5 |
+| Architecture (side goal) | A0, A1, A2 | A3 to A5 |
 | Parity and QA | | Milestone 1 parity check, full QA pass |
 
 How the roadmap page is kept is under [Roadmap](#roadmap) in the developer guide.
