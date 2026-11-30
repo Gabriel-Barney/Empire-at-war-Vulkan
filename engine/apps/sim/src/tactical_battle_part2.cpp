@@ -1909,20 +1909,31 @@ void TacticalBattle::complete_retreat(TacticalMode& mode, uint8_t side) {
         u.retreated = true;
         // aud1 t05 / TRU1 t06 (legacy docs/re/AUDIO.md §9.6, TRU1_C_RE §2.3): the jump sound plays when the flight releases the unit
         // (rt_flight_tick), not here; without the retreat cinematic nothing flies and no jump sound plays.
+        rm_note(u.id, RemovalStep::Hangar);
         hg_unit_removed(u.id);     // hangars / engine loops: the object leaves the battle
+        rm_note(u.id, RemovalStep::Abilities);
         abilities_->remove(u.id);  // combat unit removed too
+        rm_note(u.id, RemovalStep::Movement);
         if (u.movable) movement_->remove_unit(u.id);
         else {
             (void)movement_->remove_unit(u.id);  // s78n t23 step 0: a registered mine obstacle (no-op otherwise)
+            rm_note(u.id, RemovalStep::ObjectRemoved);
             movement_->object_removed(u.id);     // s78f review
         }
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-        if (u.tracked) damage_tracking_.disable(u.id);
+        if (u.tracked) {
+            rm_note(u.id, RemovalStep::DamageTracking);
+            damage_tracking_.disable(u.id);
+        }
 #endif
+        rm_note(u.id, RemovalStep::Container);
         unit_gone(mode, u);
         // [port] with an end hold the map stays on screen: the ship is gone (it flew out during the jump-out flight, or
         // there was none), not left frozen there.
-        if (cfg_.end_hold_frames > 0) mode.destroy(u.h);
+        if (cfg_.end_hold_frames > 0) {
+            rm_note(u.id, RemovalStep::Destroy);
+            mode.destroy(u.h);
+        }
     }
     // #87 (vf11 0x5335f0 [H]): the post-retreat destroys every remaining object of the player that is not retreated, not
     // inside a retreated flagship and not a fleet object (0x391310(obj, 0)). In space that includes the campaign ground

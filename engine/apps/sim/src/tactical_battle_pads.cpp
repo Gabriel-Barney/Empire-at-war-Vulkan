@@ -256,7 +256,9 @@ void TacticalBattle::pads_tick(TacticalMode& mode) {
                 if (ucu && ucu->alive) {
                     ucu->alive = false;
                     --parts_[ucu->participant].alive;
+                    rm_note(ucu->id, RemovalStep::Abilities);
                     abilities_->remove(ucu->id);
+                    rm_note(ucu->id, RemovalStep::Container);
                     unit_gone(mode, *ucu);
                 }
                 ucu = nullptr;  // units_ may grow below
@@ -280,6 +282,7 @@ void TacticalBattle::pads_tick(TacticalMode& mode) {
                         hg_spawn_off_ = false;
                     }
                 }
+                rm_note(s.uc, RemovalStep::Destroy);
                 mode.destroy(uh);
                 s.uc = objects::kNoObjectId;
                 s.builder = -1;

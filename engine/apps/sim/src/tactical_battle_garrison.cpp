@@ -562,14 +562,19 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
                 }
                 // no combat entry, no battle RNG, or a kill the combat refused (cannot die): the occupant is removed directly
                 // #327 t06 [port]: no death clone on this path; the dying type stands for its own clone.
-                if (mode.primary().exists(u->h))
+                if (mode.primary().exists(u->h)) {
+                    rm_note(u->id, RemovalStep::Presented);
                     present_unit_died(mode.primary().owner(u->h), u->id, u->type, static_cast<int32_t>(u->type), objects::kNoObjectId,
                                       mode.primary().position(u->h));
+                }
                 u->alive = false;
                 --parts_[u->participant].alive;
+                rm_note(u->id, RemovalStep::Destroy);
                 mode.destroy(u->h);
+                rm_note(u->id, RemovalStep::Movement);
                 movement_->remove_unit(e.unit);
                 ++stats_.deaths;
+                rm_note(u->id, RemovalStep::Container);
                 unit_gone(mode, *u);
                 break;
             }

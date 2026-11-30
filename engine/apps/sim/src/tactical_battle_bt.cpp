@@ -426,9 +426,12 @@ cmd::RejectReason TacticalBattle::tactical_sell(TacticalMode& mode, uint8_t play
     if (Unit* u = unit_by_id(object); u && u->alive) {
         u->alive = false;
         --parts_[u->participant].alive;
+        rm_note(u->id, RemovalStep::Abilities);
         abilities_->remove(u->id);
+        rm_note(u->id, RemovalStep::Container);
         unit_gone(mode, *u);
     }
+    rm_note(object, RemovalStep::Destroy);
     mode.destroy(h);
     return R::None;
 }
@@ -2430,16 +2433,23 @@ void TacticalBattle::bt_kill_silently(TacticalMode& mode, objects::ObjectHandle 
     if (Unit* u = unit_by_id(id); u && u->alive && !u->retreated) {
         u->alive = false;
         --parts_[u->participant].alive;
+        rm_note(id, RemovalStep::Hangar);
         hg_unit_removed(id);  // hangars / engine loops
+        rm_note(id, RemovalStep::Abilities);
         abilities_->remove(id);
+        rm_note(id, RemovalStep::Hover);
         s4_hover_death(id, st.position(h), st.facing(h));  // s78n t20 batch 2: before the mover (and its hover state) goes
+        rm_note(id, RemovalStep::Movement);
         if (u->movable) movement_->remove_unit(id);
         else {
             (void)movement_->remove_unit(id);  // s78n t23 step 0: a registered mine obstacle (no-op otherwise)
+            rm_note(id, RemovalStep::ObjectRemoved);
             movement_->object_removed(id);     // s78f review: fighter formation blocks naming it
         }
+        rm_note(id, RemovalStep::Container);
         unit_gone(mode, *u);
     }
+    rm_note(id, RemovalStep::Destroy);
     mode.destroy(h);
 }
 
