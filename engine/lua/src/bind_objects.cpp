@@ -144,7 +144,7 @@ ObjectHandle detail::spawn_attached_effect(Call& c, ObjectHandle parent, TypeInd
     if (object_has_model(c, parent)) sp.attach_parent = parent;
     // a battle's VMs create through the battle (TacticalBattle::script_spawn_effect: the mode's trees, L1 only)
     const ObjectBridge* b = bridge(c);
-    if (b && b->battle_lifecycle) return b->spawn_effect ? b->spawn_effect(sp) : ObjectHandle{};
+    if (b && b->battle_lifecycle) return b->spawn ? b->spawn(sp, ScriptSpawn::Effect) : ObjectHandle{};
     return st->create(sp);
 }
 
@@ -794,20 +794,20 @@ ObjectHandle spawn(Call& c, TypeIndex type, int32_t owner, Vec3 pos, ObjectHandl
     }
     if (location && st->mode() == objects::ModeKind::Galactic) sp.container = location;
     // q6 object scripts: a host that adopts script-spawned units into its systems (the battle's trees / combat /
-    // movement) creates them through ObjectBridge::spawn_unit; unset (every host before q6): the store alone.
+    // movement) creates them through ObjectBridge::spawn (ScriptSpawn::Unit); unset (every host before q6): the store alone.
     const ObjectBridge* b = bridge(c);
     if (company && !sp.container && b && b->spawn_facing) sp.facing = b->spawn_facing(pos);  // Spawn_Unit (§10.4 step 2)
     auto create = [&](const objects::SpawnParams& p) {
-        if (b && b->spawn_unit) {
-            const ObjectHandle made = b->spawn_unit(p);
+        if (b && b->spawn) {
+            const ObjectHandle made = b->spawn(p, ScriptSpawn::Unit);
             if (made) return made;
         }
         if (b && b->battle_lifecycle) return ObjectHandle{};  // the battle refused; no bare store object
         return st->create(p);
     };
     // a host that lays out companies itself (the battle: members as units + TEAM containers) takes the company.
-    if (company && b && b->spawn_company && !sp.container && types(c) && !types(c)->get_type_refs(type, objects::tags::Company_Units).empty()) {
-        const ObjectHandle made = b->spawn_company(sp);
+    if (company && b && b->spawn && !sp.container && types(c) && !types(c)->get_type_refs(type, objects::tags::Company_Units).empty()) {
+        const ObjectHandle made = b->spawn(sp, ScriptSpawn::Company);
         if (made || b->battle_lifecycle) return made;  // a battle's refusal is final
     }
     const ObjectHandle h = create(sp);
@@ -3818,25 +3818,22 @@ bool decode_lane_write(std::span<const uint8_t> bytes, LaneWrite& out) {
 
 std::vector<ScriptLockFact> ObjectBridge::script_lock_facts() const {
     std::vector<ScriptLockFact> out;
-    for (const auto& [id, st] : states_)
-        if (st.orders_locked) out.push_back({id, 1, 0, Vec3{}});
-    for (const auto& [id, r] : remaining_states_) {
-        if (!r.diverted) continue;
-        const auto it = std::lower_bound(out.begin(), out.end(), id, [](const ScriptLockFact& f, ObjectId v) { return f.id < v; });
-        if (it != out.end() && it->id == id) {
-            it->diverted = 1;
-            it->goal = r.divert_goal;
-        } else {
-            out.insert(it, ScriptLockFact{id, 0, 1, r.divert_goal});
-        }
+    for (const auto& [id, e] : objects_) {  // id order
+        const bool locked = e.has_object && e.object.orders_locked;
+        const bool diverted = e.has_remaining && e.remaining.diverted;
+        if (locked || diverted)
+            out.push_back(ScriptLockFact{id, static_cast<uint8_t>(locked ? 1 : 0), static_cast<uint8_t>(diverted ? 1 : 0),
+                                         diverted ? e.remaining.divert_goal : Vec3{}});
     }
     return out;
 }
 
 void ObjectBridge::hash(StateHasher& h) const {
     h.u32(orders_issued);
-    h.u32(static_cast<uint32_t>(states_.size()));
-    for (const auto& [id, s] : states_) {
+    h.u32(static_cast<uint32_t>(state_count()));
+    for (const auto& [id, e] : objects_) {
+        if (!e.has_object) continue;
+        const ScriptObjectState& s = e.object;
         h.i32(id);
         h.str(s.hint);
         for (const bool b : {s.hidden, s.prevent_ai_usage, s.prevent_all_fire, s.prevent_opportunity_fire, s.invulnerable,
@@ -3872,9 +3869,11 @@ void ObjectBridge::hash(StateHasher& h) const {
     // L1/S4 wave 2b: cinematic landing machines (only when there are some: no change to existing CRCs).
     if (tactical && tactical->transports && !tactical->transports->entries().empty()) tactical->transports->hash(h);
     // L1 final: the remaining family's per-object state (only when there is some: no change to existing CRCs).
-    if (!remaining_states_.empty()) {
-        h.u32(static_cast<uint32_t>(remaining_states_.size()));
-        for (const auto& [id, s] : remaining_states_) {
+    if (const uint32_t n_remaining = remaining_count(); n_remaining != 0) {
+        h.u32(n_remaining);
+        for (const auto& [id, e] : objects_) {
+            if (!e.has_remaining) continue;
+            const RemainingObjectState& s = e.remaining;
             h.i32(id);
             h.boolean(s.dynamic_lod);
             h.boolean(s.build_pad_locked);
@@ -3918,8 +3917,10 @@ auto bridge_flags(S& s) {
 
 void ObjectBridge::write(ByteWriter& w) const {
     w.u32(kBridgeSaveVersion).u32(orders_issued);
-    w.u32(static_cast<uint32_t>(states_.size()));
-    for (const auto& [id, s] : states_) {
+    w.u32(static_cast<uint32_t>(state_count()));
+    for (const auto& [id, e] : objects_) {
+        if (!e.has_object) continue;
+        const ScriptObjectState& s = e.object;
         w.i32(id).str(s.hint);
         for (const bool* b : bridge_flags(s)) w.boolean(*b);
         w.u8(static_cast<uint8_t>(s.selectable)).f32(s.max_speed_override).f32(s.shield).f32(s.highlight_offset);
@@ -3927,8 +3928,10 @@ void ObjectBridge::write(ByteWriter& w) const {
         w.u32(static_cast<uint32_t>(s.abilities.size()));
         for (const auto& [a, st] : s.abilities) w.u8(a).boolean(st.active).boolean(st.autofire);
     }
-    w.u32(static_cast<uint32_t>(remaining_states_.size()));
-    for (const auto& [id, s] : remaining_states_) {
+    w.u32(remaining_count());
+    for (const auto& [id, e] : objects_) {
+        if (!e.has_remaining) continue;
+        const RemainingObjectState& s = e.remaining;
         w.i32(id).boolean(s.dynamic_lod).boolean(s.build_pad_locked).u8(static_cast<uint8_t>(s.prefer_ground));
         w.f32(s.stickiness).u32(static_cast<uint32_t>(s.behaviors.size()));
         for (const auto& [b, on] : s.behaviors) w.i32(b).boolean(on);
@@ -3949,10 +3952,10 @@ void ObjectBridge::write(ByteWriter& w) const {
     }
     // Version 4: the objects Do_End_Cinematic_Cleanup suspended, id order.
     uint32_t suspended = 0;
-    for (const auto& [id, s] : states_) suspended += s.end_cinematic_suspended ? 1u : 0u;
+    for (const auto& [id, e] : objects_) suspended += e.has_object && e.object.end_cinematic_suspended ? 1u : 0u;
     w.u32(suspended);
-    for (const auto& [id, s] : states_)
-        if (s.end_cinematic_suspended) w.i32(id);
+    for (const auto& [id, e] : objects_)
+        if (e.has_object && e.object.end_cinematic_suspended) w.i32(id);
 }
 
 bool ObjectBridge::read(ByteReader& r) {
@@ -3961,11 +3964,13 @@ bool ObjectBridge::read(ByteReader& r) {
     const uint32_t orders = r.u32();
     uint32_t n = r.u32();
     if (!r.ok() || n > r.remaining() / 40) return false;
-    std::map<ObjectId, ScriptObjectState> states;
+    std::map<ObjectId, ObjectScriptEntry> entries;
     for (uint32_t i = 0; i < n; ++i) {
         const ObjectId id = r.i32();
-        if (!r.ok() || (!states.empty() && id <= states.rbegin()->first)) return false;
-        ScriptObjectState& s = states[id];
+        if (!r.ok() || (!entries.empty() && id <= entries.rbegin()->first)) return false;
+        ObjectScriptEntry& e = entries[id];
+        e.has_object = true;
+        ScriptObjectState& s = e.object;
         s.hint = r.str();
         for (bool* b : bridge_flags(s)) *b = r.boolean();
         s.selectable = static_cast<int8_t>(r.u8());
@@ -3990,11 +3995,16 @@ bool ObjectBridge::read(ByteReader& r) {
     }
     n = r.u32();
     if (!r.ok() || n > r.remaining() / 32) return false;
-    std::map<ObjectId, RemainingObjectState> remaining_states;
+    bool any_remaining = false;
+    ObjectId last_remaining = 0;
     for (uint32_t i = 0; i < n; ++i) {
         const ObjectId id = r.i32();
-        if (!r.ok() || (!remaining_states.empty() && id <= remaining_states.rbegin()->first)) return false;
-        RemainingObjectState& s = remaining_states[id];
+        if (!r.ok() || (any_remaining && id <= last_remaining)) return false;
+        any_remaining = true;
+        last_remaining = id;
+        ObjectScriptEntry& e = entries[id];
+        e.has_remaining = true;
+        RemainingObjectState& s = e.remaining;
         s.dynamic_lod = r.boolean();
         s.build_pad_locked = r.boolean();
         s.prefer_ground = static_cast<int8_t>(r.u8());
@@ -4061,14 +4071,15 @@ bool ObjectBridge::read(ByteReader& r) {
             const ObjectId id = r.i32();
             if (!r.ok() || (i > 0 && id <= last)) return false;
             last = id;
-            states[id].end_cinematic_suspended = true;
+            ObjectScriptEntry& e = entries[id];
+            e.has_object = true;
+            e.object.end_cinematic_suspended = true;
         }
     }
     if (!r.ok()) return false;
     orders_issued = orders;
     ability_signals_ = std::move(ability_signals);
-    states_ = std::move(states);
-    remaining_states_ = std::move(remaining_states);
+    objects_ = std::move(entries);
     reinforcements_ = std::move(reinforcements);
     next_reinforcement_ = next;
     hidden_sub_objects_ = std::move(hidden_sub_objects);

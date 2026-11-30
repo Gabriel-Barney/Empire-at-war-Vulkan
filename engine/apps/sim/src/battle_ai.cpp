@@ -712,8 +712,8 @@ void BattleAi::wrap_lane_hooks() {
     br.garrison_spawn_changed = lane_switch(kHostGarrisonSpawn, br.garrison_spawn_changed);
     br.opportunity_fire_changed = lane_switch(kHostOpportunityFire, br.opportunity_fire_changed);
     // A spawned object is used at once (its handle): not available off the critical lane (no shipped AI script spawns).
-    k.spawn = [this, f = k.spawn](const objects::SpawnParams& p) {
-        if (!lane_view()) return f(p);
+    br.spawn = [this, f = br.spawn](const objects::SpawnParams& p, lua::ScriptSpawn kind) {  // #825: the Script kind
+        if (kind != lua::ScriptSpawn::Script || !lane_view()) return f(p, kind);
         ++lane_refused_spawns_;
         g_lane_refused_spawns.fetch_add(1);
         return objects::ObjectHandle{};

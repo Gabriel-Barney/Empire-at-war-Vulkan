@@ -3,9 +3,11 @@
 // (the story / object-script VMs: CampaignBattles::story_bridge_begin; the tactical AI VMs: BattleAi) gets its create,
 // damage, owner-change and removal hooks from make_object_bridge, so a script's object goes through the battle's adopt
 // step and its systems instead of the bare ObjectStore:
-//   spawn_unit             Spawn_Unit / Create_Generic_Object                    -> TacticalBattle::script_spawn
-//   spawn_company          Spawn_Unit of a company type                          -> TacticalBattle::script_spawn_company
-//   spawn_effect           attached effects (Highlight)                           -> TacticalBattle::script_spawn_effect
+//   spawn (#825, by ScriptSpawn kind):
+//     Unit                 Spawn_Unit / Create_Generic_Object                    -> TacticalBattle::script_spawn
+//     Company              Spawn_Unit of a company type                          -> TacticalBattle::script_spawn_company
+//     Effect               attached effects (Highlight)                           -> TacticalBattle::script_spawn_effect
+//     Script               Spawn_Special_Weapon, Build (not behind `allowed`)     -> TacticalBattle::script_spawn_effect
 //   take_damage            Take_Damage(amount)                -> TacticalBattle::script_damage, else script_object_damage
 //   take_hardpoint_damage  Take_Damage(amount, hardpoint)                         -> TacticalBattle::script_hardpoint_damage
 //   change_owner           Change_Owner                                           -> TacticalBattle::script_change_owner

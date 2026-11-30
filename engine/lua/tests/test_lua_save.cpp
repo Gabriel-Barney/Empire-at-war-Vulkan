@@ -659,6 +659,14 @@ static void test_bridges() {
             CHECK(b.hidden_sub_objects(7).empty() && b.find_state(11) == nullptr);
         }
         CHECK(b.find_state(5) && b.find_state(5)->end_cinematic_suspended && !b.find_state(2)->end_cinematic_suspended);
+        // #825: one per-object state map, its two parts apart as the two maps were: 7 has only a RemainingObjectState, 2 and
+        // 5 only a ScriptObjectState, so the save's first section (after version and orders_issued) counts 2 objects.
+        CHECK(b.find_state(7) == nullptr && b.find_remaining_state(7) && !b.find_remaining_state(5) && !b.find_remaining_state(2));
+        CHECK(a.state_count() == 2 && b.state_count() == 2);
+        {
+            ByteReader head(w.bytes());
+            CHECK(head.u32() == 4 && head.u32() == 9 && head.u32() == 2);
+        }
         StateHasher ha, hb;
         a.hash(ha);
         b.hash(hb);

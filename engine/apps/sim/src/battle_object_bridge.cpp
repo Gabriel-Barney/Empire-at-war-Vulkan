@@ -26,17 +26,20 @@ void make_object_bridge(TacticalBattle& battle, std::function<TacticalMode*()> m
         return ctx->first ? ctx->first() : nullptr;
     };
     out.battle_lifecycle = true;
-    out.spawn_unit = [bt, mode_for](const objects::SpawnParams& p) {
+    // #825: the one spawn hook. Unit / Company / Effect behind the lifecycle gate; Script (Spawn_Special_Weapon, Build's
+    // under-construction object) only needs the mode (the AI lane refuses it in BattleAi::wrap_lane_hooks).
+    out.spawn = [bt, ctx, mode_for](const objects::SpawnParams& p, lua::ScriptSpawn kind) {
+        if (kind == lua::ScriptSpawn::Script) {
+            TacticalMode* tm = ctx->first ? ctx->first() : nullptr;
+            return tm ? bt->script_spawn_effect(*tm, p) : objects::ObjectHandle{};
+        }
         TacticalMode* tm = mode_for();
-        return tm ? bt->script_spawn(*tm, p) : objects::ObjectHandle{};
-    };
-    out.spawn_company = [bt, mode_for](const objects::SpawnParams& p) {
-        TacticalMode* tm = mode_for();
-        return tm ? bt->script_spawn_company(*tm, p) : objects::ObjectHandle{};
-    };
-    out.spawn_effect = [bt, mode_for](const objects::SpawnParams& p) {
-        TacticalMode* tm = mode_for();
-        return tm ? bt->script_spawn_effect(*tm, p) : objects::ObjectHandle{};
+        if (!tm) return objects::ObjectHandle{};
+        switch (kind) {
+            case lua::ScriptSpawn::Unit: return bt->script_spawn(*tm, p);
+            case lua::ScriptSpawn::Company: return bt->script_spawn_company(*tm, p);
+            default: return bt->script_spawn_effect(*tm, p);
+        }
     };
     // A combat unit through combat; any other live object of the mode (a prop with health) by the battle's store damage.
     out.take_damage = [bt, mode_for](objects::ObjectHandle u, float amount, bool cannot_die) {

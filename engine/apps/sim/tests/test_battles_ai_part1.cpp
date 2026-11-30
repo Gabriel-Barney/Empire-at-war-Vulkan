@@ -753,16 +753,16 @@ void test_battle_ai_lifecycle() {
         };
         BattleAi ai(*b, *tm, host, ts);
         lua::ObjectBridge& br = ai.world().object_bridge();
-        CHECK(br.battle_lifecycle && br.spawn_unit && br.spawn_company && br.take_damage && br.destroy_object && br.change_owner);
-        CHECK(br.tactical && br.tactical->face_immediate && br.tactical->spawn);  // Face_Immediate, cinematic transport
-        if (!br.spawn_unit || !br.take_damage || !br.destroy_object) break;
+        CHECK(br.battle_lifecycle && br.spawn && br.take_damage && br.destroy_object && br.change_owner);
+        CHECK(br.tactical && br.tactical->face_immediate);  // Face_Immediate (cinematic transports: br.spawn, #825)
+        if (!br.spawn || !br.take_damage || !br.destroy_object) break;
         // Spawn_Unit's hook: an adopted battle unit.
         objects::SpawnParams sp;
         sp.type = trooper;
         sp.owner = 1;
         sp.position = st.position(st.find(troopers().front()));
         sp.facing = Vec3{1.0f, 0.0f, 0.0f};
-        const objects::ObjectHandle made = br.spawn_unit(sp);
+        const objects::ObjectHandle made = br.spawn(sp, lua::ScriptSpawn::Unit);
         const bool spawned = st.alive(made) && cs.has_unit(st.id(made));
         CHECK(spawned);
         CHECK(b->adoption_violations(*tm).empty());
