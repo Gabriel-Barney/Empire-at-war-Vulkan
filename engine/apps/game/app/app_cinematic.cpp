@@ -2,7 +2,7 @@
 // explosion shake it carries (legacy docs/re/TSW_PLANET_DESTROY.md §11; the math is battle_fx.hpp), and the battle cam
 // (#462, docs/re/BATTLE_CAM.md; battle_cam.hpp): Movie Mode, Cinematic View and b_camera_t.
 //
-// Presentation only. The shot starts on the Fire cue (TacticalBattle::special_weapon_events, read after the tick), runs on
+// Presentation only. The shot starts on the Fire cue (BattleRecords::special_weapon_events, read after the tick), runs on
 // the tactical frame count (stops while paused, 30 Hz steps), and only overrides what is drawn and heard: the RTS camera
 // controller is saved at the start and restored at the end, the HUD and the cursor are hidden, mouse input is swallowed
 // or ends the shot. Nothing here is written into the sim; the shake's NoiseOffset draws come from cine_.rng (unsynced).

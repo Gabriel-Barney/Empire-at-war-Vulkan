@@ -498,7 +498,7 @@ void test_unit_died_presentation() {
     land_battle(*d, nullptr, 900, [&](TacticalBattle& b, TacticalMode& tm, SimHost&) {
         b.set_emit_presentation(true);
         pres.clear();
-        b.drain_presentation(pres);
+        b.records().drain_presentation(pres);
         const objects::ObjectStore& st = tm.primary();
         for (const PresentationEvent& e : pres) {
             if (e.kind != PresentationEventKind::UnitDied) continue;

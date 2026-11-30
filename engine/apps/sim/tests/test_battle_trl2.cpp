@@ -288,7 +288,7 @@ void test_retreat_cancel() {
                 if (b.frame() < mark + 10) return true;
                 cancel_ok = b.retreat_cancellable(0) && !b.retreat_cancellable(1) && b.cancel_retreat(0, true) &&
                             b.retreating_player() < 0 && b.retreat_block(0) == 0;
-                const auto recs = b.retreat_cancels();
+                const auto recs = b.records().retreat_cancels();
                 record_ok = recs.size() == 1 && recs[0].player == 0 && recs[0].by_player;
                 record_units = recs.empty() ? 0 : recs[0].units.size();
                 for (const objects::ObjectId id : movers) yaw_at_cancel.push_back(b.movement().view(id).yaw);
@@ -298,7 +298,7 @@ void test_retreat_cancel() {
             }
             if (phase == 2) {
                 if (b.frame() == mark + 1) {  // a cancel between ticks is still reported after the next tick (audio host read)
-                    const auto kept = b.retreat_cancels();
+                    const auto kept = b.records().retreat_cancels();
                     record_kept = kept.size() == 1 && kept[0].by_player;
                 }
                 for (size_t i = 0; i < movers.size(); ++i) {
@@ -311,7 +311,7 @@ void test_retreat_cancel() {
                 phase = 3;
                 return rerequest;
             }
-            const auto recs = b.retreat_cancels();
+            const auto recs = b.records().retreat_cancels();
             auto_ok = b.retreating_player() < 0 && recs.size() == 1 && recs[0].player == 0 && !recs[0].by_player;
             return false;
         },

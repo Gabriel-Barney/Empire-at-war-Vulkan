@@ -525,7 +525,7 @@ void GameAudioHost::object_events(const sim::TacticalBattle& battle, const objec
     // reinforcement held in hyperspace (LINK_TACTICAL Param9 = 2) is logged only after the script's Resume_Hyperspace_In
     // clears the hold (TacticalBattle::arrival_held; L1_S4_REMAINING §3.4, 0x543570):
     // binding-consumer: Resume_Hyperspace_In (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §6)
-    const std::span<const sim::TacticalBattle::HyperspaceSfx> log = battle.hyperspace_sfx();
+    const std::span<const sim::TacticalBattle::HyperspaceSfx> log = battle.records().hyperspace_sfx();
     if (log.size() < hyperspace_seen_) hyperspace_seen_ = 0;
     for (; hyperspace_seen_ < log.size(); ++hyperspace_seen_) {
         const sim::TacticalBattle::HyperspaceSfx& r = log[hyperspace_seen_];

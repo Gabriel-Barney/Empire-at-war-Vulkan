@@ -309,7 +309,7 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
                     lay = land_drop_layout(b->land_drop_shape(squad), c.x, c.y, b->player_drop_yaw(1), 3.0f);
                     CHECK(lay.ok && lay.slots.size() == 4 && lay.group_x.size() == 2);  // two teams of Max_Squad_Size 2
                     CHECK(b->reserves(1).empty());
-                    const auto recs = b->landings_unloaded();
+                    const auto recs = b->records().landings_unloaded();
                     // The landing object.
                     objects::ObjectHandle lh;
                     if (timed) {
@@ -367,7 +367,7 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
             if (since < 180u) {
                 CHECK(st.alive(lh));
                 if (since == 179u) seen_alive_late = true;
-                if (since == 1u) CHECK(b->landings_unloaded().empty());  // cleared by the next tick
+                if (since == 1u) CHECK(b->records().landings_unloaded().empty());  // cleared by the next tick
             } else {
                 CHECK(!st.alive(lh));
                 gone = true;
@@ -382,11 +382,11 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
         if ((since == 61u || since == 121u) && (destroy_at == 0 || since < destroy_at)) {
             const uint32_t want = since == 61u ? 2u : 4u;
             CHECK(spawned == want);
-            const objects::ObjectId uid = b->story_reinforced().empty() ? objects::kNoObjectId : b->story_reinforced().back();
+            const objects::ObjectId uid = b->records().story_reinforced().empty() ? objects::kNoObjectId : b->records().story_reinforced().back();
             CHECK(uid != objects::kNoObjectId && b->movement_locked(uid));  // the locked exit move
             const Vec3 mp = st.position(st.find(uid));
             CHECK(std::fabs(mp.x - st.position(lh).x) < 30.0f && std::fabs(mp.y - st.position(lh).y) < 30.0f);  // spawned at the landing
-            CHECK(b->landings_in_flight(1) == 1 && b->landings_unloaded().empty());
+            CHECK(b->landings_in_flight(1) == 1 && b->records().landings_unloaded().empty());
         }
         if (destroy_at > 0) {  // the landing destroyed mid-unload
             if (since == destroy_at) {
@@ -395,7 +395,7 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
             }
             if (since == destroy_at + 1u) {
                 const uint32_t out = destroy_at > 61u ? 2u : 0u;
-                const auto recs = b->landings_unloaded();
+                const auto recs = b->records().landings_unloaded();
                 CHECK(recs.size() == 1 && b->landings_in_flight(1) == 0 && spawned == out);
                 if (recs.size() == 1) {
                     CHECK(recs[0].landing == landing_id && recs[0].galactic_id == key && recs[0].owner == 1 && recs[0].units.size() == out);
@@ -405,7 +405,7 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
                 continue;
             }
             if (since > destroy_at + 1u) {
-                CHECK(spawned == (destroy_at > 61u ? 2u : 0u) && b->landings_unloaded().empty());  // the rest never comes
+                CHECK(spawned == (destroy_at > 61u ? 2u : 0u) && b->records().landings_unloaded().empty());  // the rest never comes
                 if (since >= 200u) gone = true;
             }
             continue;
@@ -447,7 +447,7 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
             if (since == 180u) seen_alive_late = true;
         } else {
             CHECK(!st.alive(lh));
-            const auto recs = b->landings_unloaded();
+            const auto recs = b->records().landings_unloaded();
             CHECK(recs.size() == 1 && b->landings_in_flight(1) == 0);
             if (recs.size() == 1) {
                 CHECK(recs[0].landing == landing_id && recs[0].galactic_id == key && recs[0].carried_type == squad);
@@ -556,7 +556,7 @@ inline void test_vehicle_landing_exit() {
             psi_yaw = std::atan2(static_cast<double>(psi.y), static_cast<double>(psi.x)) * 57.29577951308232;
             continue;
         }
-        for (const objects::ObjectId id : b->story_reinforced()) {  // one vehicle per step
+        for (const objects::ObjectId id : b->records().story_reinforced()) {  // one vehicle per step
             const objects::ObjectHandle h = st.find(id);
             if (!st.alive(h) || st.type(h) != tank_t) continue;
             Track k;

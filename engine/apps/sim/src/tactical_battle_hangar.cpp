@@ -1182,7 +1182,7 @@ void TacticalBattle::hg_production(TacticalMode& mode, SimRng& rng) {
                 ProductionDone d;
                 d.player = o.player;
                 d.type = static_cast<uint32_t>(t);
-                production_done_.push_back(d);
+                records_.production_done_.push_back(d);
             }
         } else if (!space_) {
             // q6 t19 (SKIRMISH_SETUP §3 / §3.1 item 1): a finished land build never spawns. 0x27fad0 appends the type to
@@ -1192,7 +1192,7 @@ void TacticalBattle::hg_production(TacticalMode& mode, SimRng& rng) {
             d.player = o.player;
             d.type = static_cast<uint32_t>(t);
             (void)add_built_reserve(o.player, d.type, d.key);
-            production_done_.push_back(d);
+            records_.production_done_.push_back(d);
         } else {
             // Space: the normal tactical spawn at the builder [port: SKIRMISH_SETUP §3 puts space builds in the pool too;
             // no initial order].
@@ -1242,7 +1242,7 @@ void TacticalBattle::set_garrison_spawn(objects::ObjectId id, bool on) {
 }
 
 void TacticalBattle::hg_publish_engine_requests() {
-    engine_loop_requests_.assign(engine_loops_.requests().begin(), engine_loops_.requests().end());
+    records_.engine_loop_requests_.assign(engine_loops_.requests().begin(), engine_loops_.requests().end());
     engine_loops_.clear_requests();
 }
 

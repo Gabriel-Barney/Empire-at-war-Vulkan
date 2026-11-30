@@ -536,14 +536,14 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
                 }
                 if (abilities_->has_object(e.holder))
                     abilities_->set_garrison_count(e.holder, static_cast<int32_t>(garrison_.occupants(e.holder).size()));
-                story_garrisoned_.push_back({e.unit, e.holder});
+                records_.story_garrisoned_.push_back({e.unit, e.holder});
                 if (garrison_.reserved(e.holder) == 0) s4_host_undeploy(e.holder);  // host +0xf0 (0x636090)
                 break;
             }
             case tg::GarrisonEventKind::Exited:
             case tg::GarrisonEventKind::Ejected:
                 s4_leave(mode, e.unit, s4_squad_leave(mode, e, outs, events), e.holder);  // a squad leaves as one
-                story_vacated_.push_back({e.unit, e.holder});
+                records_.story_vacated_.push_back({e.unit, e.holder});
                 if (abilities_->has_object(e.holder))
                     abilities_->set_garrison_count(e.holder, static_cast<int32_t>(garrison_.occupants(e.holder).size()));
                 break;
@@ -605,7 +605,7 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
         for (const tg::CaptureEvent& c : caps) {
             vm_cp_capture(c.point, c.new_owner);  // 0x360d90 runs before the owner is written
             s4_set_owner(mode, c.point, c.new_owner);
-            story_captured_.push_back({c.point, c.old_owner, c.new_owner});
+            records_.story_captured_.push_back({c.point, c.old_owner, c.new_owner});
         }
     }
     // s78n t18 review: who is inside / walking in changed - the movement pair gates and "hidden" follow at once (a

@@ -132,7 +132,7 @@ bool TacticalBattle::rt_flight_tick(TacticalMode& mode) {
                 // not modelled.
                 if (rt_.release >= 0 && rt_.release < n)
                     if (const Unit* u = unit_by_id(rt_.list[static_cast<size_t>(rt_.release)]); u && u->alive && !u->retreated && st.alive(u->h))
-                        hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Depart, u->id, u->type, st.owner(u->h), st.position(u->h)});
+                        records_.hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Depart, u->id, u->type, st.owner(u->h), st.position(u->h)});
                 ++rt_.sound;
             }
             const int32_t released = std::min(rt_.release, n - 1);

@@ -720,7 +720,7 @@ void BattleView::capture(const GameSession& session) {
     const ParallelFor pf = jobs::make_parallel_for(*gpu_->js);
     if (const sim::TacticalBattle* b = session.battle()) {  // every tick's cues, also when no snapshot is made
         if (const sim::TacticalMode* tm = host.modes().top_tactical())
-            track_lob_chargeups(lob_chargeups_, tsw_cues(b->special_weapon_events(), tm->primary()));
+            track_lob_chargeups(lob_chargeups_, tsw_cues(b->records().special_weapon_events(), tm->primary()));
         // the environment the script switched to (applied by prepare): the bindings change the battle's
         // index through ScriptHooks (CU8F_T03_T05_RE §2.2, CU8G_T02_ENV_PICK_RE §5).
         // binding-consumer: Set_New_Environment

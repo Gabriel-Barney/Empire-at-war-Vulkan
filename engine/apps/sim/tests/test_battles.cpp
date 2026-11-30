@@ -2610,7 +2610,7 @@ void test_land_upgrade_production_done() {
             bought_frame = b->frame();
             continue;
         }
-        for (const TacticalBattle::ProductionDone& p : b->production_done())
+        for (const TacticalBattle::ProductionDone& p : b->records().production_done())
             if (p.player == 0 && p.type == up) {
                 signalled = true;
                 signal_frame = b->frame();
@@ -2870,7 +2870,7 @@ void test_skirmish_redelivery() {
         if (armed_at != 0 && b->frame() == armed_at + 300) respawn_half = b->garrison_respawn(0);
         if (pooled(*b) > pool0) {
             delivered_at = b->frame();
-            fed = b->garrison_redelivered().size() == 1 && b->garrison_redelivered()[0] == 0;
+            fed = b->records().garrison_redelivered().size() == 1 && b->records().garrison_redelivered()[0] == 0;
             respawn_after = b->garrison_respawn(0);
         }
     }
@@ -3455,7 +3455,7 @@ void test_tactical_tech_upgrade() {
             continue;
         }
         if (!ordered) continue;
-        b->drain_presentation(pres);  // ref2 t02
+        b->records().drain_presentation(pres);  // ref2 t02
         // The tech upgrade object, wherever it is held (the base upgrade may have replaced the station by then).
         objects::ObjectId obj = objects::kNoObjectId;
         for (const objects::ObjectHandle h : st.owned_by(0))
@@ -3532,7 +3532,7 @@ void test_battle_dropping_presentation() {
     opt.battle_dropping = [&](TacticalBattle& b) {
         ++calls;
         had_battle = b.frame() > 0;
-        b.drain_presentation(last);
+        b.records().drain_presentation(last);
     };
     CampaignBattles battles(host, d->crules, *d->catalog,
                             [](const std::string& name, terrain::MapData& m) {

@@ -50,7 +50,7 @@ No option is read on this path: the flash does not depend on DynamicLighting [H]
 
 - `render::BombardFlashes` (`engine/render/include/alamo/render/bombard_flash.hpp`): the envelope, the direction and
   the ambient share.
-- `TacticalBattle::bombard_flashes()`: one presentation event per shot that makes a light (salvo-index lookup, the
+- `BattleRecords::bombard_flashes()`: one presentation event per shot that makes a light (salvo-index lookup, the
   seconds gate), not saved or hashed.
 - The battle view steps the lights once per sim tick, after that tick's new shots are added. The battle host reads the
   feed after each tick.

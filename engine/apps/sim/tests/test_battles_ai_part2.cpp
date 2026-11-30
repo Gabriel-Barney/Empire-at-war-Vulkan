@@ -556,7 +556,7 @@ void test_reserve_drop_facing(bool attacker_marker) {
             }
         CHECK(dropped);
         if (!dropped) break;
-        CHECK(b->landings_unloaded().empty() && b->landings_in_flight(1) == 0);  // no landing object
+        CHECK(b->records().landings_unloaded().empty() && b->landings_in_flight(1) == 0);  // no landing object
         CHECK(b->stats().spawned > spawned_before);
         const Vec3 df = b->player_drop_facing(1);
         size_t new_troopers = 0, new_teams = 0;

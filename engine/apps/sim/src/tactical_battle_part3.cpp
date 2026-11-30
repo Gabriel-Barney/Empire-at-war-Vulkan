@@ -730,12 +730,12 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
         ++stats_.smoke;
     }
     // f. ability events.
-    engines_restarted_.clear();
+    records_.engines_restarted_.clear();
     for (const ta::AbilityEvent& e : abilities_->events()) {
         ++stats_.ability_events;
         if (e.kind == ta::AbilityEventKind::Activated) {
             ++stats_.activations;
-            story_generics_.push_back({"activate_deployed_ability", -1});  // STY1 t03 (0x4b4d70 case 1) [port: every activation]
+            records_.story_generics_.push_back({"activate_deployed_ability", -1});  // STY1 t03 (0x4b4d70 case 1) [port: every activation]
         }
         if (e.kind == ta::AbilityEventKind::EnginesOffline)
             if (Unit* u = unit_by_id(e.id)) {
@@ -752,7 +752,7 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
             if (Unit* u = unit_by_id(e.id)) {  // an ENGINE hardpoint repaired to max (0x393980 -> 0x554640)
                 if (l1_engines_.repair_online(e.id, frame_)) l1_used_ = true;
                 u->engines_offline = false;
-                engines_restarted_.push_back(e.id);
+                records_.engines_restarted_.push_back(e.id);
                 engine_loops_.engines_online(e.id, frame_);  // §3.3: idle loop on
             }
         if (e.kind == ta::AbilityEventKind::SpawnObject) spawn_ability_object(mode, e);  // fog follow-up: FOW_REVEAL_PING
@@ -777,8 +777,8 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
         }
         // S7 t15 A1 (ABILITIES_HARDPOINTS §2.6): every ability end raises signal 0x29, including the Remote_Bomb toss, which
         // ends at its Toss_Anim end (LOB_SOLVER §3.5 step 4).
-        if (e.kind == ta::AbilityEventKind::Ended) ability_finished_.push_back(e.id);
-        if (e.kind == ta::AbilityEventKind::GravityFieldPower) gravity_power_.push_back({e.id, e.value != 0});  // mcx4 t13
+        if (e.kind == ta::AbilityEventKind::Ended) records_.ability_finished_.push_back(e.id);
+        if (e.kind == ta::AbilityEventKind::GravityFieldPower) records_.gravity_power_.push_back({e.id, e.value != 0});  // mcx4 t13
         // S7 t26 (AI_TACTICAL §7.3.3 item 3): DEPLOY raises 0x29 when the deploy (anim 25 -> state 0x19) or undeploy (anim
         // 26 -> state 0) clip ends, at once on a blocked reverse: oi_deploy_sync raises it from the movement deploy
         // events, not the AbilitySystem Deployed event, which fires at the request.
@@ -1280,7 +1280,7 @@ void TacticalBattle::combat_sync(const objects::ObjectStore& store) {
     if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, body);
     else body(0, n);
     for (uint32_t i = 0; i < n; ++i)
-        if (swapped_back[i]) ability_finished_.push_back(units_[i].id);
+        if (swapped_back[i]) records_.ability_finished_.push_back(units_[i].id);
 }
 
 // S7 t27 (MOVEMENT §3.1.1 step 6): the swap back raises signal 0x29 at once. The combat_pre loop sees the swaps of the
@@ -1303,7 +1303,7 @@ void TacticalBattle::late_swap_back_signals() {
     if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, body);
     else body(0, n);
     for (uint32_t i = 0; i < n; ++i)
-        if (back[i]) ability_finished_.push_back(units_[i].id);
+        if (back[i]) records_.ability_finished_.push_back(units_[i].id);
 }
 
 // ---- signal 0xb (AI_TACTICAL §7.3.3 item 2, A1_READINGS §33.3) ----------------------------------------------
@@ -1633,7 +1633,7 @@ cmd::RejectReason TacticalBattle::handle_ability(TacticalMode& mode, uint8_t pla
             const uint32_t n = abilities_->set_unit_ability_mode(ids, static_cast<uint8_t>(ev.u("ability")), ev.u("on") != 0, frame_,
                                                                  object_of(ev.u("object")));
             if (n > 0 && ev.u("play_response") != 0)  // presentation feed (the toggle lines)
-                ability_toggles_.push_back({static_cast<int32_t>(player), static_cast<uint8_t>(ev.u("ability")), ev.u("on") != 0});
+                records_.ability_toggles_.push_back({static_cast<int32_t>(player), static_cast<uint8_t>(ev.u("ability")), ev.u("on") != 0});
             return n > 0 ? R::None : R::AbilityNotReady;
         }
         case T::TacticalSpecialAbility: {  // 40

@@ -719,7 +719,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                 if (id != objects::kNoObjectId) (void)abilities_->bind_spawn(q.serial, id);
                 // the summon / contamination / buzz-droid line hangs off the new object (presentation feed)
                 if (q.purpose == ta::SpawnPurpose::Summon && id != objects::kNoObjectId)
-                    summon_spawns_.push_back({id, q.source, q.owner, q.ability_type});
+                    records_.summon_spawns_.push_back({id, q.source, q.owner, q.ability_type});
                 break;
             }
             case ta::SpawnPurpose::Bomber: {  // mcx4 t06 (Spawn_Ability, MCX4_RE_ANSWERS_TACTICAL §14)
@@ -990,7 +990,7 @@ void TacticalBattle::oi_deploy_sync(TacticalMode& mode) {
         if (abilities_) abilities_->set_deploy_state(e.id, static_cast<uint8_t>(e.to));
         // AI_TACTICAL Â§7.3.3 item 3: Walk vf6 0x61e930 raises 0x29 at the end of the Deploy / Undeploy clip, Deploy(true)
         // 0x61d300 at once on a blocked reverse. This is the deploy's "unit ability finished".
-        if (e.finished) ability_finished_.push_back(e.id);
+        if (e.finished) records_.ability_finished_.push_back(e.id);
     }
     // s78n t26 closing review (MOVEMENT §3.2.1 Helpers, item 4 row "deploying (0x18), d < 150", item 6): D = 0x39a390 is
     // +0x2b3 set or state 0x19, so a deploying (0x18) unit whose walking-deployed flag an order set (d < M) is deployed for

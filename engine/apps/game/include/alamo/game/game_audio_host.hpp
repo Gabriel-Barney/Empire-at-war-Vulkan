@@ -346,7 +346,7 @@ public:
     //   ability   AbilitySystem EffectOn (the activation presentation 0x48e4d0): the special ability's SFXEvent_Activate
     //             attached to the user, SFXEvent_Target_Affected attached to the target when there is one. Read from
     //             activation_events() after the last serial played (the battle clears events() inside its tick).
-    //   hyperspace TacticalBattle::hyperspace_sfx(): Arrive -> the owner faction's SFXEvent_Arrive_From_Hyperspace attached
+    //   hyperspace BattleRecords::hyperspace_sfx(): Arrive -> the owner faction's SFXEvent_Arrive_From_Hyperspace attached
     //             to the object; Depart -> the type's SFXEvent_Retreat_Engines_Jump, else the owner faction's
     //             SFXEvent_Exit_Into_Hyperspace, 3D at the object's position (not attached).
     //   shields   the type's SFXEvent_Shields_Go_Down when the shield falls to 0, SFXEvent_Shields_Go_Back_Up when it
@@ -489,7 +489,7 @@ private:
     std::map<std::pair<objects::TypeIndex, uint8_t>, AbilitySfx> ability_sfx_cache_;  // lookup only
     std::map<objects::TypeIndex, std::pair<std::string, std::string>> shield_tags_;   // type -> (down, back up)
     std::map<objects::ObjectId, int> shield_up_;                                      // ascending id
-    size_t hyperspace_seen_ = 0;  // TacticalBattle::hyperspace_sfx() entries already played
+    size_t hyperspace_seen_ = 0;  // BattleRecords::hyperspace_sfx() entries already played
     uint32_t activation_seen_ = 0;  // the last AbilityActivation::serial played
     uint64_t ability_sfx_played_ = 0, hyperspace_sfx_played_ = 0, shield_sfx_played_ = 0;
 

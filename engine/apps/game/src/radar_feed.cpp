@@ -110,7 +110,7 @@ std::vector<RadarGravityNote> RadarFeed::gravity_notes(const sim::TacticalBattle
             if (h && store.alive(h) && rv.gravity_field_on(store.id(h))) notes.push_back(at(h, store.id(h), true));
         }
     }
-    for (const sim::TacticalBattle::GravityPowerEvent& e : battle.gravity_power_changes()) {
+    for (const sim::TacticalBattle::GravityPowerEvent& e : battle.records().gravity_power_changes()) {
         const objects::ObjectHandle h = store.find(e.generator);
         if (store.exists(h)) {
             notes.push_back(at(h, e.generator, e.on));

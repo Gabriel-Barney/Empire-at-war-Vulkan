@@ -2,7 +2,7 @@
 // explosion shake and the TSW firing shot. Spec: legacy docs/re/TSW_PLANET_DESTROY.md §3 (state table), §4 steps
 // 4-5, §11 (presentation: camera shake 0x2cdbb0 / 0x2cdc00, firing camera 0x2ccf30 / 0x4a5ef0), legacy docs/re/TACTICAL_GAPS.md §7.1.
 //
-//   tsw_cues        turns one battle tick's TacticalBattle::special_weapon_events() into cues the hosts play:
+//   tsw_cues        turns one battle tick's BattleRecords::special_weapon_events() into cues the hosts play:
 //                     Firing          fire accepted (state 5): the TSW type's TSW_SFXEvent_Activate_Voice,
 //                                     TSW_SFXEvent_Weapon_Power_Up and music TSW_MusicEvent_Activation_Start (mode 8);
 //                                     the firing shot (§11.2) starts
