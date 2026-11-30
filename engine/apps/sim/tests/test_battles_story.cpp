@@ -4,6 +4,10 @@
 #include "battle_test_fixture.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
+#ifdef ALAMO_SIM_HAVE_STORY
+#include "alamo/lua/bindings.hpp"
+#include "alamo/sim/battle_script_hooks.hpp"
+#endif
 
 namespace {
 
@@ -858,6 +862,99 @@ void test_story_block_host(const Data& d) {
                 t, frozen);
 }
 
+// #815: one wiring of the battle script hooks. Wired with no battle (no hook runs; only the slots are set), each VM gets
+// exactly its column of battle_script_hook_table(), and the table keeps today's sets: 57 hooks for story and AI VMs alike,
+// 10 more for the story VMs, 5 more with object scripts (opportunity_fire_changed among them, which the AI VMs also get),
+// order_finished for the AI VMs only (the fog library adds 3 rows: 2 for both, 1 story-only).
+// The 11 hooks story or object-script VMs get and AI VMs do not are #808 / #816's to classify.
+void test_battle_script_hook_table() {
+    const std::span<const BattleScriptHookRow> table = battle_script_hook_table();
+    const auto qualified = [](const lua::BridgeHookInfo& h) { return std::string(h.bridge) + "." + h.name; };
+    for (size_t i = 0; i < table.size(); ++i) {  // every row a real hook, once
+        bool known = table[i].name.starts_with("FogScriptHooks.");
+        for (const lua::BridgeHookInfo& h : lua::bridge_hook_table()) known = known || qualified(h) == table[i].name;
+        CHECK(known);
+        for (size_t j = 0; j < i; ++j) CHECK(table[j].name != table[i].name);
+    }
+#ifdef ALAMO_LUA_HAVE_FOG
+    constexpr size_t kFog = 3;
+#else
+    constexpr size_t kFog = 0;
+#endif
+    for (const BattleVm vm : {BattleVm::Story, BattleVm::ObjectScripts, BattleVm::Ai}) {
+        lua::ObjectBridge b;
+        lua::TacticalScriptHooks k;
+        lua::RemainingScriptHooks r;
+        BattleScriptHookSource src;
+        src.battle = [] { return static_cast<TacticalBattle*>(nullptr); };
+        src.mode = [] { return static_cast<TacticalMode*>(nullptr); };
+        src.id_of = [](objects::ObjectHandle) { return objects::kNoObjectId; };
+        src.move_to = [](objects::ObjectHandle, Vec3) { return false; };
+        src.resume_hyperspace_in = [] {};
+        src.battle_planet_corruption = [] { return -1; };
+        src.prevent_ai_usage = [](objects::ObjectHandle, bool) { return lua::PreventAiResult::NoAiPlayer; };
+        src.fog_set_globals = [](bool, bool) {};
+        BattleScriptHookSlots slots{b, k, r};
+#ifdef ALAMO_LUA_HAVE_FOG
+        lua::FogScriptHooks f;
+        slots.fog = &f;
+#endif
+        wire_battle_script_hooks(vm, std::move(src), slots);
+        lua::BridgeHookSets sets;
+        sets.objects = {&b};
+        sets.remaining = {&r};
+        sets.tactical = {&k};
+        size_t wired = 0;
+        for (const BattleScriptHookRow& row : table) {
+            const bool want = battle_script_hook_wire(vm, row.name) != HookWire::none;
+            bool got = false;
+            if (!row.name.starts_with("FogScriptHooks.")) {
+                got = lua::bridge_hook_wired(sets, row.name);
+            } else {
+#ifdef ALAMO_LUA_HAVE_FOG
+                got = row.name == "FogScriptHooks.object" ? static_cast<bool>(f.object)
+                      : row.name == "FogScriptHooks.object_hidden" ? static_cast<bool>(f.object_hidden)
+                      : row.name == "FogScriptHooks.set_globals" ? static_cast<bool>(f.set_globals) : true;
+#else
+                got = want;
+#endif
+            }
+            if (got != want) std::printf("  %.*s: wired %d, table %d\n", static_cast<int>(row.name.size()), row.name.data(), got, want);
+            CHECK(got == want);
+            wired += want && (kFog != 0 || !row.name.starts_with("FogScriptHooks.")) ? 1 : 0;
+        }
+        for (const lua::BridgeHookInfo& h : lua::bridge_hook_table()) {  // nothing outside the table
+            const std::string q = qualified(h);
+            if (!lua::bridge_hook_wired(sets, q)) continue;
+            bool listed = false;
+            for (const BattleScriptHookRow& row : table) listed = listed || row.name == q;
+            if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
+            CHECK(listed);
+        }
+        const size_t want_count = vm == BattleVm::Story ? 64 + kFog : vm == BattleVm::ObjectScripts ? 69 + kFog : 57 + (kFog ? 2 : 0);
+        std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
+        CHECK(wired == want_count);
+    }
+    // the 11 drift hooks: story or object-script VMs only
+    const std::string_view drift[] = {"ObjectBridge.ship_name", "ObjectBridge.anim_frame", "ObjectBridge.container_of",
+                                      "ObjectBridge.contents_of", "ObjectBridge.invulnerable_changed",
+                                      "ObjectBridge.prevent_ai_usage", "ObjectBridge.has_model", "ObjectBridge.spawn_facing",
+                                      "TacticalScriptHooks.station_readiness", "TacticalScriptHooks.station_fire",
+                                      "RemainingScriptHooks.can_garrison_fire"};
+    for (const std::string_view h : drift) {
+        CHECK(battle_script_hook_wire(BattleVm::Ai, h) == HookWire::none);
+        CHECK(battle_script_hook_wire(BattleVm::ObjectScripts, h) != HookWire::none);
+    }
+    size_t story_not_ai = 0;  // the drift plus the story host's own three (hyperspace hold, bribe planet, fog globals)
+    for (const BattleScriptHookRow& row : table)
+        story_not_ai += battle_script_hook_wire(BattleVm::ObjectScripts, row.name) != HookWire::none &&
+                        battle_script_hook_wire(BattleVm::Ai, row.name) == HookWire::none;
+    CHECK(story_not_ai == 14);
+    CHECK(battle_script_hook_wire(BattleVm::Ai, "RemainingScriptHooks.move_to") == HookWire::host);
+    CHECK(battle_script_hook_wire(BattleVm::Story, "RemainingScriptHooks.move_to") == HookWire::battle);
+    CHECK(battle_script_hook_wire(BattleVm::Story, "ObjectBridge.no_such_hook") == HookWire::none);
+}
+
 void test_story_battle(const Data& d) {
     const fs::path x = d.root / "Data/XML";
     write_file(x / "Story_Plots_S10.xml", "<Story_Mode_Plots><Active_Plot>Story_S10.xml</Active_Plot></Story_Mode_Plots>\n");
@@ -1470,6 +1567,8 @@ int main(int argc, char** argv) {
     std::printf("story block freezes the conflict state machines and the galactic frame (a1j t05)\n");
     test_story_block_host(*d);
 #ifdef ALAMO_SIM_HAVE_STORY
+    std::printf("battle script hooks: one wiring, the table's sets per VM (#815)\n");
+    test_battle_script_hook_table();
     std::printf("story battle (L1/S4 wave 2a)\n");
     test_story_battle(*d);
     std::printf("mcx6 t03: WIN/LOSE_BATTLES composition recorded at an auto-resolved space conflict\n");

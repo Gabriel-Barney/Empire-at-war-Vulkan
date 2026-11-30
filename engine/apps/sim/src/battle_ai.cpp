@@ -27,6 +27,7 @@
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/battle_object_bridge.hpp"  // ref2 t04
+#include "alamo/sim/battle_script_hooks.hpp"  // #815
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/land_path.hpp"    // line_passable (attack position terrain check)
@@ -304,61 +305,6 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
                                                    *setup.equations, *this, std::move(cfg));
     lua::ObjectBridge& br = world_->object_bridge();
     TacticalBattle* bt = b_;  // abilities / ability_frame: make_object_bridge below
-    br.is_enemy = [this, bt](int32_t x, int32_t y) {  // sp3 slice 4e: the view with the lane on
-        if (!lane_view()) return bt->combat().is_enemy(x, y);
-        return x >= 0 && x < 256 && view_hostile(static_cast<uint8_t>(x), y);
-    };
-    // Find_All_Objects_Of_Type / Find_Nearest match TEAM containers on their company / team type.
-    const objects::ObjectStore* rep_store = &mode.primary();
-    br.representative_type = [this, bt, rep_store](objects::ObjectHandle o) {
-        if (lane_view()) {  // sp3 slice 4e: the AI's handles are the snapshot store's
-            const objects::ObjectStore& vs = world_->view_store();
-            if (!vs.exists(o)) return objects::kNone;
-            const objects::ObjectId id = vs.id(o);
-            for (const LaneView::Team& t : view_.teams)
-                if (t.id == id) return t.rep_type;
-            return objects::kNone;
-        }
-        return rep_store->exists(o) ? bt->representative_type(rep_store->id(o)) : objects::kNone;
-    };
-    // Get_Game_Scoring_Type answers a TEAM container's company type (the lane: the captured view).
-    br.team_company_type = [this, bt, rep_store](objects::ObjectHandle o) {
-        if (lane_view()) {
-            const objects::ObjectStore& vs = world_->view_store();
-            if (!vs.exists(o)) return objects::kNone;
-            const objects::ObjectId id = vs.id(o);
-            for (const LaneView::Team& t : view_.teams)
-                if (t.id == id) return t.company_type;
-            return objects::kNone;
-        }
-        return rep_store->exists(o) ? bt->team_company_type(rep_store->id(o)) : objects::kNone;
-    };
-    // Find_Hint / Get_Hint see the map objects' .ted hint names.
-    br.map_hint = [this, bt, rep_store](objects::ObjectHandle o) {
-        if (lane_view()) {  // #634: the captured hints
-            const objects::ObjectStore& vs = world_->view_store();
-            if (!vs.exists(o)) return std::string_view();
-            const objects::ObjectId id = vs.id(o);
-            const auto& v = view_.map_hints;
-            const auto it = std::lower_bound(v.begin(), v.end(), id,
-                                             [](const std::pair<objects::ObjectId, std::string>& e, objects::ObjectId k) { return e.first < k; });
-            return it != v.end() && it->first == id ? std::string_view(it->second) : std::string_view();
-        }
-        return rep_store->exists(o) ? bt->map_hint(rep_store->id(o)) : std::string_view();
-    };
-    // the Reinforce_Unit stand-in faces the owner's entry-facing record (TACTICAL_COMBAT §3.1.1 "other spawns").
-    br.reinforce_facing = [this, bt](int32_t player) {
-        if (!lane_view() || view_.drop_facing.empty()) return bt->player_drop_facing(player);
-        const size_t n = view_.drop_facing.size() - 1;  // #634: the captured records; the last: no side
-        return view_.drop_facing[player >= 0 && static_cast<size_t>(player) < n ? static_cast<size_t>(player) : n];
-    };
-    br.order_finished = [this, bt](objects::ObjectId id, uint32_t) {
-        if (lane_view()) {  // sp3 slice 4e
-            const LaneView::Unit* u = view_unit(id);
-            return !u || !u->mv || !u->has_goal;
-        }
-        return !bt->movement_system()->has_unit(id) || !bt->movement_system()->view(id).has_goal;
-    };
     // OI follow-up t03 (A1_READINGS §28.9): this bridge's shares of the movement lock - Lock_Current_Orders, and the
     // locomotor's forced-move term while a Divert is the unit's current move (goal unchanged, not yet arrived).
     // sp3 slice 4e: with the lane on, from the facts published with the AI's batch (the bridge belongs to the AI lane).
@@ -396,141 +342,107 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
     // off the critical lane, so every lifecycle call is refused there (no shipped AI script makes one).
     TacticalMode* owner_mode = &mode;
     make_object_bridge(*bt, [owner_mode] { return owner_mode; }, br, [this] { return !world_->ai_lane(); });
-    br.garrison_spawn_changed = [bt, owner_mode](objects::ObjectHandle o, bool on) {  // Lua Set_Garrison_Spawn
-        if (owner_mode->primary().alive(o)) bt->set_garrison_spawn(owner_mode->primary().id(o), on);
-    };
-    br.opportunity_fire_changed = [bt, owner_mode](objects::ObjectHandle o, bool on) {  // Lua Prevent_Opportunity_Fire
-        if (owner_mode->primary().alive(o)) bt->script_opportunity_fire(owner_mode->primary().id(o), on);
-    };
-    // REMAINING_GAPS §4.2: movement threat mode reads the AI threat grid (point danger 0x653ff0) for the order's owner.
-    // #633: with the AI lane on, the copy published as of the last collected job (the live grid changes inside think()).
-    bt->movement_system()->set_threat_fn([this](int32_t owner, mv::V2 p) {
-        return world_->ai_lane() ? world_->point_danger_from(lane_danger_, owner, p.x, p.y) : world_->point_danger(owner, p.x, p.y);
-    });
-    // --- L1 bindings (script_remaining.hpp): Divert / Is_On_Diversion of the AI scripts (L1_S4_REMAINING §2.3) ---
+    // #815: the AI VMs' battle hooks from the one wiring the story VMs use (battle_script_hooks.hpp; which hook each VM
+    // gets is its table). Ids: the battle mode's store; a handle that does not exist there is kNoObjectId.
     objects::ObjectStore* ast = &mode.primary();
-    remaining_.move_to = [this, ast](objects::ObjectHandle u, Vec3 p) {
-        if (!ast->alive(u)) return false;
-        const objects::ObjectId id = ast->id(u);
-        if (!b_->ai_move_unit(*mode_, host_->random().synced(), id, p.x, p.y)) return false;
-        if (!b_->movement_locked(id)) b_->fighter_order(std::span<const objects::ObjectId>(&id, 1), 0, Vec3{p.x, p.y, 0.0f});  // S7 t22
-        return true;
+    {
+        BattleScriptHookSource src;
+        src.battle = [bt] { return bt; };
+        src.mode = [owner_mode] { return owner_mode; };
+        src.id_of = [ast](objects::ObjectHandle o) { return ast->exists(o) ? ast->id(o) : objects::kNoObjectId; };
+        src.host = &host;
+        // Divert / Is_On_Diversion of the AI scripts (L1_S4_REMAINING §2.3): the AI's move order, and the fighters' (S7 t22).
+        src.move_to = [this, ast](objects::ObjectHandle u, Vec3 p) {
+            if (!ast->alive(u)) return false;
+            const objects::ObjectId id = ast->id(u);
+            if (!b_->ai_move_unit(*mode_, host_->random().synced(), id, p.x, p.y)) return false;
+            if (!b_->movement_locked(id)) b_->fighter_order(std::span<const objects::ObjectId>(&id, 1), 0, Vec3{p.x, p.y, 0.0f});  // S7 t22
+            return true;
+        };
+        BattleScriptHookSlots slots{br, tactical_, remaining_};
+#ifdef ALAMO_LUA_HAVE_FOG
+        slots.fog = &fog_hooks_;
+#endif
+        wire_battle_script_hooks(BattleVm::Ai, std::move(src), slots);
+    }
+    // sp3 slice 4e / #634: with the AI lane the reads answer from the captured view (the AI's handles are the snapshot
+    // store's), in front of the live battle's answer.
+    br.is_enemy = [this, f = std::move(br.is_enemy)](int32_t x, int32_t y) {
+        if (!lane_view()) return f(x, y);
+        return x >= 0 && x < 256 && view_hostile(static_cast<uint8_t>(x), y);
     };
-    remaining_.in_hero_clash = [bt, ast](objects::ObjectHandle u) {  // s78n t06
-        if (!ast->alive(u) || !bt->combat_system()->has_unit(ast->id(u))) return false;
-        return (bt->combat_system()->flags(ast->id(u)) & tactical::combat::kUnitHeroClash) != 0;
+    br.representative_type = [this, f = std::move(br.representative_type)](objects::ObjectHandle o) {
+        if (lane_view()) {
+            const objects::ObjectStore& vs = world_->view_store();
+            if (!vs.exists(o)) return objects::kNone;
+            const objects::ObjectId id = vs.id(o);
+            for (const LaneView::Team& t : view_.teams)
+                if (t.id == id) return t.rep_type;
+            return objects::kNone;
+        }
+        return f(o);
     };
-    remaining_.hero_clash_locked = [bt, ast](objects::ObjectHandle u) { return ast->alive(u) && bt->hero_clash_locked(ast->id(u)); };
-    remaining_.release_hero_clash_lock = [bt, ast](objects::ObjectHandle u) {  // s78n t06 review: a TEAM Unlock
-        return ast->alive(u) && bt->release_hero_clash_lock(ast->id(u));
+    br.team_company_type = [this, f = std::move(br.team_company_type)](objects::ObjectHandle o) {
+        if (lane_view()) {
+            const objects::ObjectStore& vs = world_->view_store();
+            if (!vs.exists(o)) return objects::kNone;
+            const objects::ObjectId id = vs.id(o);
+            for (const LaneView::Team& t : view_.teams)
+                if (t.id == id) return t.company_type;
+            return objects::kNone;
+        }
+        return f(o);
     };
-    remaining_.move_goal = [this, bt, ast](objects::ObjectHandle u, Vec3& goal) {
-        if (lane_view()) {  // sp3 slice 4e
+    br.map_hint = [this, f = std::move(br.map_hint)](objects::ObjectHandle o) {
+        if (lane_view()) {  // #634: the captured hints
+            const objects::ObjectStore& vs = world_->view_store();
+            if (!vs.exists(o)) return std::string_view();
+            const objects::ObjectId id = vs.id(o);
+            const auto& v = view_.map_hints;
+            const auto it = std::lower_bound(v.begin(), v.end(), id,
+                                             [](const std::pair<objects::ObjectId, std::string>& e, objects::ObjectId k) { return e.first < k; });
+            return it != v.end() && it->first == id ? std::string_view(it->second) : std::string_view();
+        }
+        return f(o);
+    };
+    br.reinforce_facing = [this, f = std::move(br.reinforce_facing)](int32_t player) {
+        if (!lane_view() || view_.drop_facing.empty()) return f(player);
+        const size_t n = view_.drop_facing.size() - 1;  // #634: the captured records; the last: no side
+        return view_.drop_facing[player >= 0 && static_cast<size_t>(player) < n ? static_cast<size_t>(player) : n];
+    };
+    br.order_finished = [this, f = std::move(br.order_finished)](objects::ObjectId id, uint32_t serial) {
+        if (lane_view()) {
+            const LaneView::Unit* u = view_unit(id);
+            return !u || !u->mv || !u->has_goal;
+        }
+        return f(id, serial);
+    };
+    remaining_.move_goal = [this, f = std::move(remaining_.move_goal)](objects::ObjectHandle u, Vec3& goal) {
+        if (lane_view()) {
             const objects::ObjectStore& vs = world_->view_store();
             const LaneView::Unit* v = vs.alive(u) ? view_unit(vs.id(u)) : nullptr;
             if (!v || !v->mv || !v->has_goal) return false;
             goal = Vec3{v->gx, v->gy, 0.0f};
             return true;
         }
-        if (!ast->alive(u) || !bt->movement_system()->has_unit(ast->id(u))) return false;
-        const mv::UnitView v = bt->movement_system()->view(ast->id(u));
-        if (!v.has_goal) return false;
-        goal = Vec3{v.goal.x, v.goal.y, 0.0f};
-        return true;
+        return f(u, goal);
     };
-    // --- Int-final: the battle's L1 systems answer the AI VMs too (as the story VMs' l1_hooks in campaign_battles.cpp):
-    //     land strikes (Bombing_Run / Fire_Orbital_Bombardment, BombingBlockStatus, availability, PlayerWrapper switches),
-    //     damage statistics, projectile queries, space fields, weather, base shields. Ids: the battle mode's store. ---
-    {
-        TacticalMode* md = &mode;
-        SimHost* hs = &host;
-        auto bid = [ast](objects::ObjectHandle o) { return ast->exists(o) ? ast->id(o) : objects::kNoObjectId; };
-        lua::RemainingScriptHooks& r = remaining_;
-        r.rate_of_damage = [bt, bid](objects::ObjectHandle u) { return bt->rate_of_damage(bid(u)); };
-        r.time_till_dead = [bt, bid](objects::ObjectHandle u) { return bt->time_till_dead(bid(u)); };
-        r.final_blow_player = [bt, bid](objects::ObjectHandle o) { return bt->final_blow_player(bid(o)); };
-        r.projectile_types = [bt, bid](objects::ObjectHandle u) { return bt->projectile_types(bid(u)); };
-        r.current_projectile = [bt, bid](objects::ObjectHandle u) { return bt->current_projectile(bid(u)); };
-        r.should_switch_weapons = [bt, bid](objects::ObjectHandle u, objects::ObjectHandle t) {  // aitac t06
-            return bt->should_switch_weapons(bid(u), t ? bid(t) : objects::kNoObjectId);
-        };
-        r.energy = [bt, bid](objects::ObjectHandle u) {
-            const objects::ObjectId id = bid(u);
-            return bt->combat().has_unit(id) ? bt->combat().energy(id) : -1.0f;
-        };
-        r.orbital_bombardment = [bt, md, hs](int32_t player, Vec3 p) { return bt->start_bombardment(*md, player, p, hs->random().synced()); };
-        r.bombing_run = [bt, md](int32_t player, Vec3 p) { return bt->start_bombing_run(*md, player, p); };
-        r.bombing_run_available = [bt](int32_t p) { return bt->bombing_run_available(p); };
-        r.bombardment_available = [bt](int32_t p) { return bt->bombardment_available(p); };
-        r.bombing_run_finished = [bt](int32_t p) { return bt->bombing_run_finished(p); };
-        r.bombing_run_result = [bt](int32_t p) { return bt->bombing_run_result(p); };
-        r.set_bombing_run_disabled = [bt](int32_t p, bool on) { bt->set_bombing_run_disabled(p, on); };
-        r.set_bombardment_disabled = [bt](int32_t p, bool on) { bt->set_bombardment_disabled(p, on); };
-        r.remove_bombardment = [bt](int32_t p, bool on) { bt->remove_bombardment(p, on); };
-        r.force_weather = [bt, hs]() { return bt->force_weather(hs->random().synced()); };
-        r.opposite_sides_of_shield = [bt](Vec3 a, Vec3 b, int32_t) { return bt->opposite_sides_of_shield(a, b, -1, true); };
-        r.opposite_sides_of_shield4 = [bt](Vec3 a, Vec3 b, int32_t player, bool friendly) {
-            return bt->opposite_sides_of_shield(a, b, player, friendly);
-        };
-        r.point_in_field = [bt](Vec3 p, uint32_t mask) { return (bt->field_kinds_at(p.x, p.y) & mask) != 0; };
-        r.nearest_field = [bt, ast](Vec3 p, uint32_t mask) {
-            const objects::ObjectId id = bt->nearest_field(p.x, p.y, mask);
-            return id == objects::kNoObjectId ? objects::ObjectHandle{} : ast->find(id);
-        };
-        r.object_in_field = [bt, bid](objects::ObjectHandle o, uint32_t kind) { return bt->object_in_field(bid(o), kind); };
-        r.build = [bt, md, bid](objects::ObjectHandle pad, objects::TypeIndex t, bool check) { return bt->pad_build(*md, bid(pad), t, check); };
-        r.build_pad_contents = [bt, ast, bid](objects::ObjectHandle pad) {
-            const objects::ObjectId id = bt->pad_contents(bid(pad));
-            return id == objects::kNoObjectId ? objects::ObjectHandle{} : ast->find(id);
-        };
-        r.lock_build_pad = [bt, bid](objects::ObjectHandle pad, bool lock) { bt->pad_lock(bid(pad), lock); };
-    }
+    // REMAINING_GAPS §4.2: movement threat mode reads the AI threat grid (point danger 0x653ff0) for the order's owner.
+    // #633: with the AI lane on, the copy published as of the last collected job (the live grid changes inside think()).
+    bt->movement_system()->set_threat_fn([this](int32_t owner, mv::V2 p) {
+        return world_->ai_lane() ? world_->point_danger_from(lane_danger_, owner, p.x, p.y) : world_->point_danger(owner, p.x, p.y);
+    });
     world_->set_global_values(host.global_values());  // the session-wide GlobalValue table (L1_S4_REMAINING §1.5)
-    // --- end Int-final ---
-    // --- battle host (L1 final list): the battle's L1 systems behind lua::TacticalScriptHooks for the AI VMs too (the
-    //     story VMs' l1_hooks in campaign_battles.cpp): special weapons, TSW, engines, ground height, teleport, hyperspace
-    //     out (Hyperspace_Away / Start_Cinematic_Space_Retreat), retreat increments, script spawns adopted by the battle. ---
-    {
-        TacticalMode* md = &mode;
-        auto bid = [ast](objects::ObjectHandle o) { return ast->exists(o) ? ast->id(o) : objects::kNoObjectId; };
-        lua::TacticalScriptHooks& k = tactical_;
-        k.weapon_readiness = [bt, bid](objects::ObjectHandle w) { return bt->sw_readiness(bid(w)); };
-        k.begin_targeting = [bt, bid](objects::ObjectHandle w) { return bt->sw_begin_targeting(bid(w)); };
-        k.fire_at_object = [bt, md, bid](objects::ObjectHandle w, objects::ObjectHandle t) { return bt->sw_fire_at_object(*md, bid(w), bid(t)); };
-        k.fire_lobbing_at = [bt, md, bid](objects::ObjectHandle w, Vec3 p) { return bt->sw_fire_lobbing_at(*md, bid(w), p); };
-        k.special_weapons_allowed = [bt](int32_t player) { return bt->special_weapons_allowed(player); };
-        k.tsw_state = [bt, bid](objects::ObjectHandle t) { return bt->tsw_state(bid(t)); };
-        k.tsw_fire = [bt, bid](objects::ObjectHandle t) { return bt->tsw_fire(bid(t)); };
-        k.engines_online = [bt, bid](objects::ObjectHandle u) { return bt->engines_online(bid(u)); };
-        k.ground_height = [bt](float x, float y) { return bt->ground_height(x, y); };
-        k.teleport = [bt, md, bid](objects::ObjectHandle u, Vec3 p, Vec3 f) { bt->teleport(*md, bid(u), p, f); };
-        // Face_Immediate of an AI VM through the battle (movement facing, presentation), as the story VMs';
-        // before, the binding set the bare store facing
-        k.face_immediate = [bt, md, bid](objects::ObjectHandle u, Vec3 f) { bt->face_immediate(*md, bid(u), f); };
-        k.movement_first_lock = [bt, md, bid](objects::ObjectHandle u) { bt->script_first_lock(*md, bid(u)); };  // cu8l t02
-        k.hyperspace_out_link = [bt, bid](objects::ObjectHandle u, int32_t delay, bool keep) { return bt->hyperspace_out(bid(u), delay, keep); };
-        k.retreat_increment_frames = [bt](int32_t player) { return bt->retreat_increment_frames(player); };
-        k.set_new_environment = [bt](int32_t index) { bt->set_environment(index); };  // cu8g t03
-        k.set_cinematic_environment = [bt](bool on) { bt->set_cinematic_environment(on); };  // ui2 t08
-        k.spawn = [bt, md](const objects::SpawnParams& p) { return bt->script_spawn_effect(*md, p); };  // the adopt step
 #ifdef ALAMO_LUA_HAVE_FOG
-        // Find_Nearest(obj, filter, player, bool) skips objects fogged for the player (0x35f470, force = 1).
-        fog_hooks_.object_hidden = [bt, bid](objects::ObjectHandle o, int32_t player, bool force) {
-            return bt->fog_object_hidden(player, bid(o), force);
-        };
-        // the AI VMs' FogOfWar.* (Reveal_All in BurnUnits' fire sale, Reveal, Temporary_Reveal) run on the
-        // battle's fog, as the story VMs' (CampaignBattles::story_begin); before, `fog` stayed null and every call was a
-        // "Command only valid in a tactical game" SCRIPT ERROR. Null when the battle runs without fog (BattleConfig::fog).
-        // [port] the AI VMs' FOWCells handles are not in the save (none of the shipped AI scripts keeps one).
-        bt->bind_script_fog(fog_hooks_);  // ref3 t06
-        fog_hooks_.object = [bt, bid](objects::ObjectHandle o, tactical::fog::FogObject& out) { return bt->fog_object(bid(o), out); };
-        k.fog = &fog_hooks_;
+    // the AI VMs' FogOfWar.* (Reveal_All in BurnUnits' fire sale, Reveal, Temporary_Reveal) run on the battle's fog, as the
+    // story VMs' (CampaignBattles::story_begin); before, `fog` stayed null and every call was a "Command only valid in a
+    // tactical game" SCRIPT ERROR. Null when the battle runs without fog (BattleConfig::fog).
+    // [port] the AI VMs' FOWCells handles are not in the save (none of the shipped AI scripts keeps one).
+    bt->bind_script_fog(fog_hooks_);  // ref3 t06
+    tactical_.fog = &fog_hooks_;
 #endif
-        br.tactical = &tactical_;
-    }
-    // --- end battle host ---
+    br.tactical = &tactical_;
     br.remaining = &remaining_;
-    // --- end L1 bindings ---
     // --- fog of war (owner: fog agent): FOW refog (a cell of a player's grid regrew to 0) -> threat-grid refog at
     // the FOW cell centre (FOG_OF_WAR §4.3, AI_TACTICAL_PERCEPTION §4.7). Cleared in the destructor. ---
     // #633: with the AI lane on, queued for the next AI slot.
@@ -547,14 +459,6 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
         if (world_->ai_lane()) lane_pushes_.push_back({LanePushKind::OrderReplaced, static_cast<int32_t>(id), 0, false, 0.0f, 0.0f});
         else world_->order_replaced(static_cast<int32_t>(id));
     });
-    br.raise_order_replaced = [bt](objects::ObjectId id) { bt->raise_order_replaced(id); };
-    // S7 t32 (AI_TACTICAL §7.3.3 part 6): Activate_Ability of ids 50 67 71 73 74 (and the port's JET_PACK point) on a
-    // Dummy_Barrage_Target, as the story VMs (CampaignBattles::story_begin); before, the AI VMs sent the event instead.
-    {
-        TacticalMode* md = &mode;
-        SimHost* hs = &host;
-        br.spawn_ability_target = [bt, md, hs](Vec3 p, int32_t owner) { return bt->spawn_dummy_target(*md, owner, p, hs->random().synced()); };
-    }
     if (world_->ai_lane()) wrap_lane_hooks();  // sp3 slice 4e (part 2)
     wire_facts();  // ref5 t07
 }
