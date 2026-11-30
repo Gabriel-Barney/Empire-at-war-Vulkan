@@ -173,4 +173,4 @@ The blast radius is the potential impact or scope of the changes introduced by t
 
 ## In this repository
 
-Link the issue the pull request closes. Evidence names the commit and where each check ran: `landing` on the pull request, and for a change with a game-data or GPU part, the counts and skip reasons of the local `dev.cmd suite retail` or `vulkan` run (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run"). For a simulation change, say which scenarios and systems change behaviour, or that none do.
+Link the issue the pull request closes. A batch pull request (`eaw-to-tickets`) closes every ticket in the batch, one `Closes #<n>` line each, and gives the evidence per ticket. Evidence names the commit and where each check ran: `landing` on the pull request, and for a change with a game-data or GPU part, the counts and skip reasons of the local `dev.cmd suite retail` or `vulkan` run (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run"). For a simulation change, say which scenarios and systems change behaviour, or that none do.
