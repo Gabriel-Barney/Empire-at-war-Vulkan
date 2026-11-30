@@ -477,12 +477,12 @@ private:
     // --- end L1/S4 wave 2b ---
     // --- fog follow-up (owner: fog follow-up agent) ---
     // story_begin -> story_fog_begin: the battle's FogOfWar for the tactical story VMs (story_hooks_.fog = story_fog_:
-    // FogOfWar.* / Undo_Reveal, epoch = battle number), STORY_FOG_POSITION_REVEAL / STORY_FOG_OBJECT_REVEAL polls
-    // (StoryBattleStart fog hooks = !fog_point_fogged / !fog_object_hidden, force 0) and the space-station special
-    // weapon of Fire_Special_Weapon (story_hooks_.station_readiness / station_fire -> CombatSystem, fog force 1).
+    // FogOfWar.* / Undo_Reveal, epoch = battle number; its hooks and the space-station special weapon of
+    // Fire_Special_Weapon come from the one wiring, battle_script_hooks.hpp), STORY_FOG_POSITION_REVEAL /
+    // STORY_FOG_OBJECT_REVEAL polls (StoryBattleStart fog hooks = !fog_point_fogged / !fog_object_hidden, force 0).
     // ENABLE_FOW story rewards (StorySession::set_enable_fow_hook, installed by hook() once a story runs): the running
     // battle's fog, else the carried fog_active_ / fog_render_.
-    void story_fog_begin();                     // story_hooks_ / story_fog_ (bridge half)
+    void story_fog_begin();                     // story_fog_ fog and epoch (bridge half)
     void story_fog_start(StoryBattleStart& st);  // the StoryBattleStart fog polls (session half)
     void story_fog_reward(bool has_param, int32_t value);
     StorySession* story_fog_session_ = nullptr;  // the session the ENABLE_FOW (and story t09 victory) hooks are installed on
@@ -499,11 +499,8 @@ private:
 #endif
     // --- end fog follow-up ---
     // --- L1 systems (owner: tactical-systems agent; campaign_battles.cpp "L1 systems" block) ---
-    // story_begin -> l1_hooks: the TacticalScriptHooks the battle's L1 systems answer (special weapons, TSW, engines,
-    // ground height, teleport, hyperspace out, retreat increment; the script spawn hook adopts special weapons) and
-    // the RemainingScriptHooks of the space fields / weather / bombardment systems. l1_clip_frames: Land / Takeoff clip
-    // lengths of cinematic transports (CinematicTransports::service).
-    void l1_hooks(SimHost& host);
+    // The hooks the battle's L1 systems answer come from the one wiring (battle_script_hooks.hpp, #815). l1_clip_frames:
+    // Land / Takeoff clip lengths of cinematic transports (CinematicTransports::service).
     std::function<uint32_t(objects::ObjectId, uint8_t)> l1_clip_frames();
     void l1_transport_step(const lua::CinematicStep& st);
     // --- end L1 systems ---

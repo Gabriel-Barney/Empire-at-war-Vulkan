@@ -15,6 +15,9 @@
 #endif
 #include "save_io.hpp"  // N1 stage 2
 #include "alamo/sim/battle_object_bridge.hpp"  // ref2 t04
+#ifdef ALAMO_SIM_HAVE_STORY
+#include "alamo/sim/battle_script_hooks.hpp"  // #815
+#endif
 #if defined(ALAMO_SIM_HAVE_STORY) || defined(ALAMO_SIM_HAVE_TACTICAL_AI)
 #include "alamo/lua/object_bridge.hpp"  // script_bridges
 #endif
@@ -1598,44 +1601,58 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
     if (opt_.animation) b.anim = &opt_.animation->world(mode);
 #endif
     SimHost* h = &host;
-    b.anim_frame = [h] { return h->frame(); };
     // the battle lifecycle (Spawn_Unit, companies, Take_Damage, Change_Owner, Despawn) through the battle, for
     // every session with this bridge (before, the spawn / damage hooks were set with object scripts only, and the story
     // VMs' Spawn_Unit / Take_Damage / Despawn wrote the bare store).
     make_object_bridge(*battle_, [h] { return h->tactical(); }, b);
-    b.garrison_spawn_changed = [this](objects::ObjectHandle o, bool on) {  // Lua Set_Garrison_Spawn -> hangar spawn flag
-        TacticalMode* tm = host_->tactical();
-        if (battle_ && tm && tm->primary().alive(o)) battle_->set_garrison_spawn(tm->primary().id(o), on);
-    };
-    b.is_enemy = [this](int32_t x, int32_t y) { return battle_ && battle_->combat().is_enemy(x, y); };
-    // Find_All_Objects_Of_Type / Find_Nearest match TEAM containers on their company / team type.
-    b.representative_type = [this](objects::ObjectHandle o) {
-        TacticalMode* tm = host_->tactical();
-        return (battle_ && tm && tm->primary().exists(o)) ? battle_->representative_type(tm->primary().id(o)) : objects::kNone;
-    };
-    // Get_Game_Scoring_Type answers a TEAM container's company type.
-    b.team_company_type = [this](objects::ObjectHandle o) {
-        TacticalMode* tm = host_->tactical();
-        return (battle_ && tm && tm->primary().exists(o)) ? battle_->team_company_type(tm->primary().id(o)) : objects::kNone;
-    };
-    // Get_Name (the host's ship names, MCX8_BINDINGS_OBJECTS §"Ship names").
-    b.ship_name = [this](objects::ObjectHandle o) {
-        const TacticalMode* tm = host_->tactical();
-        return tm ? host_->ship_name_of(tm->primary(), o) : std::string_view();
-    };
-    // q6 t28 (TERRAIN_WATER_POST 1.6): Find_Hint / Get_Hint see the map objects' .ted hint names.
-    b.map_hint = [this](objects::ObjectHandle o) {
-        TacticalMode* tm = host_->tactical();
-        return (battle_ && tm && tm->primary().exists(o)) ? battle_->map_hint(tm->primary().id(o)) : std::string_view();
-    };
-    // the Reinforce_Unit stand-in faces the owner's entry-facing record (TACTICAL_COMBAT §3.1.1 "other spawns").
-    b.reinforce_facing = [this](int32_t player) { return battle_ ? battle_->player_drop_facing(player) : Vec3{1.0f, 0.0f, 0.0f}; };
+    // #815: the battle hooks of the story VMs (and, with object scripts, of the game-object VMs) from the one wiring
+    // (battle_script_hooks.hpp); the battle and its mode are looked up when a script calls (the bridge is built before the
+    // mode is the host's current one, and outlives the battle).
+    story_hooks_ = lua::TacticalScriptHooks{};
+    story_transports_ = lua::CinematicTransports{};
+    story_remaining_ = lua::RemainingScriptHooks{};
+    {
+        BattleScriptHookSource src;
+        src.battle = [this] { return battle_.get(); };
+        src.mode = [h] { return h->tactical(); };
+        src.id_of = [h](objects::ObjectHandle o) {
+            TacticalMode* tm = h->tactical();
+            return tm ? tm->primary().id(o) : objects::kNoObjectId;
+        };
+        src.host = h;
+        src.resume_hyperspace_in = [this] { resume_hyperspace_in(); };  // story t12
+        // ref5 t04 (Get_Bribe_Cost, §2.8): -1 without a parent galactic mode (a skirmish).
+        src.battle_planet_corruption = [this, h]() {
+            auto* gm = h->galactic_mode();
+            const PlanetIndex p = pending_req_.info.planet;
+            if (!gm || !gm->sim() || p == kInvalidPlanet || p >= gm->sim()->planets().size()) return -1;
+            return gm->sim()->corrupted(p) ? 1 : 0;
+        };
+        // Prevent_AI_Usage -> the owner's AI free store. [port] Object-script sessions only.
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+        src.prevent_ai_usage = [this, h](objects::ObjectHandle u, bool on) {
+            TacticalMode* tm = h->tactical();
+            if (!ai_ || !tm || !tm->primary().alive(u)) return lua::PreventAiResult::NoAiPlayer;
+            const objects::ObjectStore& s2 = tm->primary();
+            return ai_->prevent_ai_usage(s2.id(u), s2.owner(u), on);  // #633: queued with the AI lane on
+        };
+#else
+        src.prevent_ai_usage = [](objects::ObjectHandle, bool) { return lua::PreventAiResult::NoAiPlayer; };
+#endif
+#ifdef ALAMO_LUA_HAVE_FOG
+        src.fog_set_globals = [this](bool fow_active, bool render_option) {
+            fog_active_ = fow_active;
+            fog_render_ = render_option;
+            if (battle_) battle_->set_fog_active(fow_active, render_option);  // battle host (fog agent ask): the battle's carried flags
+        };
+#endif
+        BattleScriptHookSlots slots{b, story_hooks_, story_remaining_};
+#ifdef ALAMO_LUA_HAVE_FOG
+        slots.fog = &story_fog_;
+#endif
+        wire_battle_script_hooks(scripts ? BattleVm::ObjectScripts : BattleVm::Story, std::move(src), slots);
+    }
     b.pipeline = &host.pipeline();
-    // --- L1/S4 wave 2b: Dummy_Barrage_Target for Lua position-targeted abilities, script hooks, feed state ---
-    b.spawn_ability_target = [this, h](Vec3 p, int32_t owner) {
-        TacticalMode* tm = h->tactical();
-        return (battle_ && tm) ? battle_->spawn_dummy_target(*tm, owner, p, h->random().synced()) : objects::kNoObjectId;
-    };
     // S7 t31 (AI_TACTICAL §7.3.3): signal 0xb of every host reaches the story VMs' Activate_Ability blocks (the unit, and its
     // team container); their own Activate_Ability raises it through the battle. The listener dies with the battle.
     battle_->add_order_replaced_listener([this](objects::ObjectId id) {
@@ -1647,20 +1664,11 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
         const objects::ObjectHandle team = st.exists(oh) ? st.container(oh) : objects::ObjectHandle{};
         if (team && st.id(team) != id) story_bridge_->order_replaced(st.id(team));
     });
-    b.raise_order_replaced = [this](objects::ObjectId id) {
-        if (battle_) battle_->raise_order_replaced(id);
-    };
-    story_hooks_ = lua::TacticalScriptHooks{};
-    story_transports_ = lua::CinematicTransports{};
-    story_hooks_.spawn = [h](const objects::SpawnParams& p) {
-        TacticalMode* tm = h->tactical();
-        return tm ? tm->spawn(p) : objects::ObjectHandle{};
-    };
     story_hooks_.transports = &story_transports_;
     b.tactical = &story_hooks_;
     // The bridge's per-tick unit control: mcx6 (MCX6_T05_CINEMATIC_BINDINGS §2) Do_End_Cinematic_Cleanup's suspension in every
     // session with this bridge (no locomotor run, no weapon fire); STY1 t01's Prevent_All_Fire / Suspend_Locomotor /
-    // Set_Cannot_Be_Killed / Override_Max_Speed / Set_In_Limbo / capture switch only with object scripts (their hooks below).
+    // Set_Cannot_Be_Killed / Override_Max_Speed / Set_In_Limbo / capture switch only with object scripts.
     {
         const lua::ObjectBridge* sb = &b;
         const bool sty1 = scripts != nullptr;
@@ -1680,56 +1688,7 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
             return c;
         });
     }
-    // --- L1 bindings (script_remaining.hpp): hooks the battle's systems answer today; the rest keep their
-    //     documented "not available" / data-fallback answers (space fields: the type-data fallback) ---
-    story_remaining_ = lua::RemainingScriptHooks{};
-    story_remaining_.energy = [this](objects::ObjectHandle u) {
-        TacticalMode* tm = host_->tactical();
-        if (!battle_ || !tm) return -1.0f;
-        const objects::ObjectId id = tm->primary().id(u);
-        return battle_->combat().has_unit(id) ? battle_->combat().energy(id) : -1.0f;
-    };
-    // Divert / Is_On_Diversion (L1_S4_REMAINING §2.3): a one-unit order_move of the unit's owner; the goal is the
-    // movement system's current goal.
-    story_remaining_.move_to = [this, h](objects::ObjectHandle u, Vec3 p) {
-        TacticalMode* tm = h->tactical();
-        if (!battle_ || !tm || !tm->primary().alive(u)) return false;
-        const objects::ObjectId id = tm->primary().id(u);
-        const int32_t owner = tm->primary().owner(u);
-        const objects::ObjectId one[] = {id};
-        return owner >= 0 && battle_->order_move(*tm, static_cast<uint8_t>(owner), one, p.x, p.y, h->random().synced()) ==
-                                 commands::RejectReason::None;
-    };
-    story_remaining_.in_hero_clash = [this, h](objects::ObjectHandle u) {  // s78n t06
-        TacticalMode* tm = h->tactical();
-        if (!battle_ || !tm || !tm->primary().alive(u)) return false;
-        const objects::ObjectId id = tm->primary().id(u);
-        return battle_->combat().has_unit(id) && (battle_->combat().flags(id) & tactical::combat::kUnitHeroClash) != 0;
-    };
-    story_remaining_.hero_clash_locked = [this, h](objects::ObjectHandle u) {  // s78n t06 review
-        TacticalMode* tm = h->tactical();
-        return battle_ && tm && tm->primary().alive(u) && battle_->hero_clash_locked(tm->primary().id(u));
-    };
-    story_remaining_.release_hero_clash_lock = [this, h](objects::ObjectHandle u) {  // s78n t06 review: a TEAM Unlock
-        TacticalMode* tm = h->tactical();
-        return battle_ && tm && tm->primary().alive(u) && battle_->release_hero_clash_lock(tm->primary().id(u));
-    };
-    story_remaining_.move_goal = [this, h](objects::ObjectHandle u, Vec3& goal) {
-        TacticalMode* tm = h->tactical();
-        if (!battle_ || !tm || !tm->primary().alive(u)) return false;
-        const objects::ObjectId id = tm->primary().id(u);
-        if (!battle_->movement().has_unit(id)) return false;
-        const tactical::movement::UnitView v = battle_->movement().view(id);
-        if (!v.has_goal) return false;
-        goal = Vec3{v.goal.x, v.goal.y, 0.0f};
-        return true;
-    };
-    story_remaining_.can_garrison_fire = [this](objects::ObjectHandle u) {
-        TacticalMode* tm = host_->tactical();
-        return battle_ && tm && battle_->can_garrison_fire(tm->primary().id(u));
-    };
     b.remaining = &story_remaining_;
-    // --- end L1 bindings ---
     story_motion_.clear();
     story_base_ids_.clear();
     if (GalacticMode* g = host.galactic_mode(); g && g->sim()) {
@@ -1738,97 +1697,8 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
         for (const objects::ObjectHandle sh : pending_req_.structures)
             if (gst.exists(sh)) story_base_ids_.push_back(gst.id(sh));
     }
-    // --- end L1/S4 wave 2b ---
     story_fog_begin();  // fog follow-up
-    l1_hooks(host);      // L1 systems: special weapons, TSW, engines, teleport, hyperspace, fields, weather
-    // --- L1 bindings (script_remaining.hpp / script_gaps.hpp): the L1 systems APIs without a hook in l1_hooks ---
-    {
-        auto bid = [h](objects::ObjectHandle o) {
-            TacticalMode* tm = h->tactical();
-            return tm ? tm->primary().id(o) : objects::kNoObjectId;
-        };
-        story_hooks_.hyperspace_out_link = [this, bid](objects::ObjectHandle u, int32_t delay, bool keep) {
-            return battle_ && battle_->hyperspace_out(bid(u), delay, keep);
-        };
-        story_hooks_.resume_hyperspace_in = [this] { resume_hyperspace_in(); };  // story t12
-        lua::RemainingScriptHooks& rb = story_remaining_;
-        // ref5 t04 (Get_Bribe_Cost, §2.8): the battle planet of the parent galactic mode, corrupted or not; -1 without one
-        // (a skirmish, no galactic mode).
-        rb.battle_planet_corruption = [this, h]() {
-            auto* gm = h->galactic_mode();
-            const PlanetIndex p = pending_req_.info.planet;
-            if (!gm || !gm->sim() || p == kInvalidPlanet || p >= gm->sim()->planets().size()) return -1;
-            return gm->sim()->corrupted(p) ? 1 : 0;
-        };
-        rb.object_in_field = [this, bid](objects::ObjectHandle o, uint32_t kind) { return battle_ ? battle_->object_in_field(bid(o), kind) : -1; };
-        rb.bombing_run_available = [this](int32_t p) { return battle_ && battle_->bombing_run_available(p); };
-        rb.bombardment_available = [this](int32_t p) { return battle_ && battle_->bombardment_available(p); };
-        rb.bombing_run_finished = [this](int32_t p) { return !battle_ || battle_->bombing_run_finished(p); };
-        rb.bombing_run_result = [this](int32_t p) { return battle_ ? battle_->bombing_run_result(p) : 1.0f; };
-        rb.set_bombing_run_disabled = [this](int32_t p, bool on) {
-            if (battle_) battle_->set_bombing_run_disabled(p, on);
-        };
-        rb.set_bombardment_disabled = [this](int32_t p, bool on) {
-            if (battle_) battle_->set_bombardment_disabled(p, on);
-        };
-        rb.remove_bombardment = [this](int32_t p, bool on) {
-            if (battle_) battle_->remove_bombardment(p, on);
-        };
-        // disable_engines / enable_engines and weather(): no Lua binding of the RE table reads or drives them.
-    }
-    // --- end L1 bindings ---
-    // --- S4 (owner: S4 agent): garrison containment for the tactical story VMs (Is_In_Garrison, Has_Garrison,
-    // Get_Garrisoned_Units, Eject_Garrison, Get_Parent_Object): a garrisoned unit's container is its holder, a holder's
-    // contents its occupants (entry order); other objects keep the store's container links. ---
-    b.container_of = [this](objects::ObjectHandle o) {
-        TacticalMode* tm = host_->tactical();
-        if (!tm || !battle_) return objects::ObjectHandle{};
-        const objects::ObjectStore& s2 = tm->primary();
-        if (!s2.exists(o)) return objects::ObjectHandle{};
-        const objects::ObjectId holder = battle_->garrison_holder_of(s2.id(o));
-        return holder != objects::kNoObjectId ? s2.find(holder) : s2.container(o);
-    };
-    b.contents_of = [this](objects::ObjectHandle o) {
-        std::vector<objects::ObjectHandle> out;
-        TacticalMode* tm = host_->tactical();
-        if (!tm || !battle_) return out;
-        const objects::ObjectStore& s2 = tm->primary();
-        if (!s2.exists(o)) return out;
-        for (const objects::ObjectId id : battle_->garrisoned_units(s2.id(o))) out.push_back(s2.find(id));
-        if (!out.empty()) return out;
-        for (const objects::ObjectHandle m : s2.all_objects())
-            if (s2.container(m) == o) out.push_back(m);
-        return out;
-    };
-    // --- end S4 ---
-    if (scripts) {  // q6: the object-script hooks (Spawn_Unit / Take_Damage: make_object_bridge above, every session)
-        // q6 (OBJECT_SCRIPTS §10.1-10.3): Make_Invulnerable -> combat's damage-kind gate, Prevent_AI_Usage -> the owner's
-        // AI free store, Hide -> the model test. [port] Object-script sessions only, like the hooks above.
-        b.invulnerable_changed = [this, h](objects::ObjectHandle u, bool on) {
-            TacticalMode* tm = h->tactical();
-            if (battle_ && tm && tm->primary().alive(u)) battle_->script_invulnerable(tm->primary().id(u), on);
-        };
-        b.opportunity_fire_changed = [this, h](objects::ObjectHandle u, bool on) {  // Lua Prevent_Opportunity_Fire
-            TacticalMode* tm = h->tactical();
-            if (battle_ && tm && tm->primary().alive(u)) battle_->script_opportunity_fire(tm->primary().id(u), on);
-        };
-        // Prevent_All_Fire / Suspend_Locomotor / Set_Cannot_Be_Killed / Override_Max_Speed -> the battle's tick
-        // through the bridge's unit control installed above.
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-        b.prevent_ai_usage = [this, h](objects::ObjectHandle u, bool on) {
-            TacticalMode* tm = h->tactical();
-            if (!ai_ || !tm || !tm->primary().alive(u)) return lua::PreventAiResult::NoAiPlayer;
-            const objects::ObjectStore& s2 = tm->primary();
-            return ai_->prevent_ai_usage(s2.id(u), s2.owner(u), on);  // #633: queued with the AI lane on
-        };
-#else
-        b.prevent_ai_usage = [](objects::ObjectHandle, bool) { return lua::PreventAiResult::NoAiPlayer; };
-#endif
-        b.has_model = [this, h](objects::ObjectHandle u) {
-            TacticalMode* tm = h->tactical();
-            return !battle_ || !tm || battle_->script_has_model(*tm, u);
-        };
-        b.spawn_facing = [this](Vec3 pos) { return battle_ ? battle_->script_spawn_facing(pos) : Vec3{1.0f, 0.0f, 0.0f}; };
+    if (scripts) {  // q6: the object-script VMs share this bridge
         scripts->set_bridge(mode.primary(), &b);
 #if defined(ALAMO_LUA_PLAYERS)
         scripts->set_player_world(mode.primary(), s ? s->player_world() : host.object_script_players());
@@ -1952,40 +1822,15 @@ void CampaignBattles::story_fog_start(StoryBattleStart& st) {
 }
 
 void CampaignBattles::story_fog_begin() {
-    // S8: Fire_Special_Weapon on a space station (legacy docs/re/SCRIPT_GAPS.md §1.1 step 5) -> the battle's CombatSystem (the
-    // can-fire test refuses targets hidden from the station's owner with force 1).
-    story_hooks_.station_readiness = [this](objects::ObjectHandle h) {
-        TacticalMode* tm = host_->tactical();
-        return (battle_ && tm) ? battle_->combat().special_weapon_readiness(tm->primary().id(h)) : -1.0f;
-    };
-    story_hooks_.station_fire = [this](objects::ObjectHandle h, objects::ObjectHandle t, int32_t) {
-        TacticalMode* tm = host_->tactical();
-        if (!battle_ || !tm) return false;
-        const objects::ObjectStore& s = tm->primary();
-        return battle_->station_special_weapon_fire(s.id(h), s.id(t));
-    };
 #ifdef ALAMO_LUA_HAVE_FOG
-    // L1: FogOfWar.* / Undo_Reveal of the tactical story VMs on the battle's fog (null when BattleConfig::fog is off).
+    // L1: FogOfWar.* / Undo_Reveal of the tactical story VMs on the battle's fog (null when BattleConfig::fog is off); the
+    // fog hooks come from the one wiring (story_bridge_begin).
     story_fog_.fog = nullptr;
     if (battle_) battle_->bind_script_fog(story_fog_);  // ref3 t06
     // modc t32 review: inside setup (the early object bridge) ++fought_ has not run yet; the epoch is this battle's number
     // either way, so a reveal made by a map object's Base_Definitions can be undone later in the battle.
     story_fog_.epoch = fought_ + (bridge_before_spawn_ ? 1u : 0u);
     story_fog_.cells.clear();
-    story_fog_.object = [this](objects::ObjectHandle h, tactical::fog::FogObject& out) {
-        TacticalMode* tm = host_->tactical();
-        return battle_ && tm && battle_->fog_object(tm->primary().id(h), out);
-    };
-    // Find_Nearest with a player (FOW_Object_Hidden, FOG_OF_WAR §5).
-    story_fog_.object_hidden = [this](objects::ObjectHandle h, int32_t player, bool force) {
-        TacticalMode* tm = host_->tactical();
-        return battle_ && tm && tm->primary().exists(h) && battle_->fog_object_hidden(player, tm->primary().id(h), force);
-    };
-    story_fog_.set_globals = [this](bool fow_active, bool render_option) {
-        fog_active_ = fow_active;
-        fog_render_ = render_option;
-        if (battle_) battle_->set_fog_active(fow_active, render_option);  // battle host (fog agent ask): the battle's carried flags
-    };
     story_hooks_.fog = &story_fog_;
 #endif
 }
@@ -2236,99 +2081,6 @@ void CampaignBattles::galactic_context_begin(ModeKind kind) {
     ai_->world().player_world().set_tactical_galactic(std::move(c));
 }
 #endif
-
-// --- L1 systems (owner: tactical-systems agent): lua::TacticalScriptHooks / RemainingScriptHooks answered by the
-// running battle's L1 systems (tactical_battle.hpp "L1 systems"). Handles are the battle mode's primary store. ---
-void CampaignBattles::l1_hooks(SimHost& host) {
-    SimHost* h = &host;
-    auto id_of = [h](objects::ObjectHandle o) {
-        TacticalMode* tm = h->tactical();
-        return tm ? tm->primary().id(o) : objects::kNoObjectId;
-    };
-    lua::TacticalScriptHooks& k = story_hooks_;
-    k.weapon_readiness = [this, id_of](objects::ObjectHandle w) { return battle_ ? battle_->sw_readiness(id_of(w)) : -1.0f; };
-    k.begin_targeting = [this, id_of](objects::ObjectHandle w) { return battle_ && battle_->sw_begin_targeting(id_of(w)); };
-    k.fire_at_object = [this, h, id_of](objects::ObjectHandle w, objects::ObjectHandle t) {
-        TacticalMode* tm = h->tactical();
-        return battle_ && tm && battle_->sw_fire_at_object(*tm, id_of(w), id_of(t));
-    };
-    k.fire_lobbing_at = [this, h, id_of](objects::ObjectHandle w, Vec3 p) {
-        TacticalMode* tm = h->tactical();
-        return battle_ && tm && battle_->sw_fire_lobbing_at(*tm, id_of(w), p);
-    };
-    k.special_weapons_allowed = [this](int32_t player) { return !battle_ || battle_->special_weapons_allowed(player); };
-    k.tsw_state = [this, id_of](objects::ObjectHandle t) { return battle_ ? battle_->tsw_state(id_of(t)) : -1; };
-    k.tsw_fire = [this, id_of](objects::ObjectHandle t) { return battle_ && battle_->tsw_fire(id_of(t)); };
-    k.engines_online = [this, id_of](objects::ObjectHandle u) { return battle_ ? battle_->engines_online(id_of(u)) : -1; };
-    k.ground_height = [this](float x, float y) { return battle_ ? battle_->ground_height(x, y) : -3.0e38f; };
-    k.teleport = [this, h, id_of](objects::ObjectHandle u, Vec3 p, Vec3 f) {
-        if (TacticalMode* tm = h->tactical(); battle_ && tm) battle_->teleport(*tm, id_of(u), p, f);
-    };
-    k.face_immediate = [this, h, id_of](objects::ObjectHandle u, Vec3 f) {  // storyb t11
-        if (TacticalMode* tm = h->tactical(); battle_ && tm) battle_->face_immediate(*tm, id_of(u), f);
-    };
-    k.movement_first_lock = [this, h, id_of](objects::ObjectHandle u) {  // Lock_Current_Orders' first lock
-        if (TacticalMode* tm = h->tactical(); battle_ && tm) battle_->script_first_lock(*tm, id_of(u));
-    };
-    k.retreat_increment_frames = [this](int32_t player) { return battle_ ? battle_->retreat_increment_frames(player) : 0; };
-    k.set_new_environment = [this](int32_t index) { if (battle_) battle_->set_environment(index); };  // cu8g t03
-    k.set_cinematic_environment = [this](bool on) { if (battle_) battle_->set_cinematic_environment(on); };  // ui2 t08
-    // Script spawns through the mode; special weapons / TSWs among them join the L1 systems (Spawn_Special_Weapon).
-    k.spawn = [this, h](const objects::SpawnParams& p) {
-        TacticalMode* tm = h->tactical();
-        if (!tm) return objects::ObjectHandle{};
-        if (battle_) return battle_->script_spawn_effect(*tm, p);  // the adopt step (L1 systems)
-        return tm->spawn(p);
-    };
-    // Space fields (Is_In_* / Is_Point_In_* / Find_Nearest_Space_Field): the battle's field index (kField* bits are
-    // the Lua mask bits).
-    lua::RemainingScriptHooks& r = story_remaining_;    r.force_weather = [this, h]() { return battle_ && battle_->force_weather(h->random().synced()); };
-    r.opposite_sides_of_shield = [this](Vec3 a, Vec3 b, int32_t) {  // 2-argument form: no player filter
-        return battle_ && battle_->opposite_sides_of_shield(a, b, -1, true);
-    };
-    r.opposite_sides_of_shield4 = [this](Vec3 a, Vec3 b, int32_t player, bool friendly) {
-        return battle_ && battle_->opposite_sides_of_shield(a, b, player, friendly);
-    };
-    r.projectile_types = [this, id_of](objects::ObjectHandle u) {
-        return battle_ ? battle_->projectile_types(id_of(u)) : std::vector<objects::TypeIndex>{};
-    };
-    r.rate_of_damage = [this, id_of](objects::ObjectHandle u) { return battle_ ? battle_->rate_of_damage(id_of(u)) : -1.0; };
-    r.time_till_dead = [this, id_of](objects::ObjectHandle u) { return battle_ ? battle_->time_till_dead(id_of(u)) : -1.0; };
-    r.final_blow_player = [this, id_of](objects::ObjectHandle o) { return battle_ ? battle_->final_blow_player(id_of(o)) : -1; };
-    r.current_projectile = [this, id_of](objects::ObjectHandle u) { return battle_ ? battle_->current_projectile(id_of(u)) : objects::kNone; };
-    r.should_switch_weapons = [this, id_of](objects::ObjectHandle u, objects::ObjectHandle t) {  // aitac t06
-        return battle_ ? battle_->should_switch_weapons(id_of(u), t ? id_of(t) : objects::kNoObjectId) : int32_t{0};
-    };
-    r.orbital_bombardment = [this, h](int32_t player, Vec3 p) {
-        TacticalMode* tm = h->tactical();
-        return battle_ && tm && battle_->start_bombardment(*tm, player, p, h->random().synced());
-    };
-    r.bombing_run = [this, h](int32_t player, Vec3 p) {
-        TacticalMode* tm = h->tactical();
-        return battle_ && tm && battle_->start_bombing_run(*tm, player, p);
-    };
-    r.point_in_field = [this](Vec3 p, uint32_t mask) { return battle_ && (battle_->field_kinds_at(p.x, p.y) & mask) != 0; };
-    r.nearest_field = [this, h](Vec3 p, uint32_t mask) {
-        TacticalMode* tm = h->tactical();
-        if (!battle_ || !tm) return objects::ObjectHandle{};
-        const objects::ObjectId id = battle_->nearest_field(p.x, p.y, mask);
-        return id == objects::kNoObjectId ? objects::ObjectHandle{} : tm->primary().find(id);
-    };
-    // Int-final: build pads (Build / Get_Build_Pad_Contents / Lock_Build_Pad_Contents -> the battle's pad host).
-    r.build = [this, h, id_of](objects::ObjectHandle pad, objects::TypeIndex t, bool check) {
-        TacticalMode* tm = h->tactical();
-        return (battle_ && tm) ? battle_->pad_build(*tm, id_of(pad), t, check) : -1;
-    };
-    r.build_pad_contents = [this, h, id_of](objects::ObjectHandle pad) {
-        TacticalMode* tm = h->tactical();
-        if (!battle_ || !tm) return objects::ObjectHandle{};
-        const objects::ObjectId id = battle_->pad_contents(id_of(pad));
-        return id == objects::kNoObjectId ? objects::ObjectHandle{} : tm->primary().find(id);
-    };
-    r.lock_build_pad = [this, id_of](objects::ObjectHandle pad, bool lock) {
-        if (battle_) battle_->pad_lock(id_of(pad), lock);
-    };
-}
 
 std::function<uint32_t(objects::ObjectId, uint8_t)> CampaignBattles::l1_clip_frames() {
     return [this](objects::ObjectId id, uint8_t anim) {
