@@ -2519,9 +2519,12 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
     v.beacon_ready = true;
     game::TacticalHudFeed feed;
     std::vector<ui::HudUnit> units;
+    std::optional<sim::LiveBattleReadView> view;  // #810: the feed reads the battle through its read view
     auto frame = [&](const sim::TacticalBattle* battle) {
         ui::TacticalHudFrame hf;
-        feed.fill(battle, s.galaxy(), &store, v, units, hf);
+        view.reset();
+        if (battle) view.emplace(*battle);
+        feed.fill(view ? &*view : nullptr, s.galaxy(), &store, v, units, hf);
         return hf;
     };
     {  // the human ships: guns and engines; the command bar has the held frigate and the cap

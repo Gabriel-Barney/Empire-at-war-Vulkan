@@ -1,5 +1,6 @@
 // #802 OI host (alamo_game): the tactical HUD feed - a running battle plus the host's view state in, the battle-state
 // parts of a ui::TacticalHudFrame out. Presentation only: const reads of the battle between ticks, nothing the sim reads.
+// #810: the battle is read only through its read view (sim::BattleReadView), so a test can hand-build it.
 //
 //   TacticalHudFeed::fill  the frame's battle feed: the hostile test and selection blobs, credits / tech / population /
 //                          fleet cohesion, the overhead status of the drawn records, the sidebar, garrison re-delivery,
@@ -22,7 +23,7 @@
 
 #include "alamo/core/galaxy.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 #include "alamo/ui/hud_markers.hpp"
 #include "alamo/ui/hud_world.hpp"
@@ -76,14 +77,14 @@ struct TacticalHudView {
 };
 
 // #645: "No group", "New group", the group's name or "Group N"; "Auto: " before it unless the player picked it.
-std::u32string reserve_group_label(const sim::TacticalBattle& b, int32_t local_player, objects::ObjectId reserve);
+std::u32string reserve_group_label(const sim::BattleReadView& b, int32_t local_player, objects::ObjectId reserve);
 
 class TacticalHudFeed {
 public:
     // Fills `hf` from `battle` (null: no battle - only the view parts) and `galaxy` (null: no credits / population).
     // `store` = the battle mode's primary store (the buy bar); `units` = the HUD records (their overhead status icons).
     // The spans `hf` gets point into this feed and stay valid until the next fill or clear.
-    void fill(const sim::TacticalBattle* battle, const galactic::GalacticSim* galaxy, const objects::ObjectStore* store,
+    void fill(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy, const objects::ObjectStore* store,
               const TacticalHudView& v, std::span<ui::HudUnit> units, ui::TacticalHudFrame& hf);
     void clear();
 

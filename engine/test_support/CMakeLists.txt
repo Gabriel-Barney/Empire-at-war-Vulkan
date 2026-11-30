@@ -2,6 +2,7 @@
 #   alamo/test/support.hpp             CHECK / g_fail / section / report, env_or_empty / env_or, the FoC / EaW data
 #                                      roots, write_file / read_file, kSkipReturnCode (77)
 #   alamo/test/thread_parallel_for.hpp the one std::thread ParallelFor pool the 1 / 4 / N-thread CRC tests use
+#   alamo/test/stub_battle_view.hpp    #810 the hand-built battle read view (sim::BattleReadView; the user links sim)
 add_library(alamo_test_support INTERFACE)
 add_library(alamo::test_support ALIAS alamo_test_support)
 target_include_directories(alamo_test_support INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
