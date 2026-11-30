@@ -886,44 +886,40 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
     {
         Unit* u = unit_by_id(d.id);
         if (!u || !u->alive) return;  // not a battle unit (dummy targets are invulnerable)
-        u->alive = false;
-        --parts_[u->participant].alive;
-        rm_note(u->id, RemovalStep::Hangar);
-        hg_unit_removed(u->id);  // hangars: carrier / single launched ship gone; engine loops forgotten
-        // battle host: object removal record (death)
-        bt_removals_.push_back({store.owner(u->h), u->type, u->container != kNoContainer ? containers_[u->container].type : u->type, false});
-        const Vec3 at = store.position(u->h);
-        const Vec3 face = store.facing(u->h);
-        const int32_t owner = store.owner(u->h);
-        if (!silent && !contained_.empty() && u->participant < parts_.size())  // #755: Die only (0x37a060)
-            contents_host_died(parts_[u->participant].galactic_id, at, face);
-        int32_t killer = -1;  // the killer's player (-1 when the killer is unknown or gone)
-        if (const Unit* k = d.killer != tc::kNoObject ? unit_by_id(d.killer) : nullptr; k && store.alive(k->h))
-            killer = store.owner(k->h);
-        if (scoring_death_) scoring_death_(u->h, killer);  // Tactical_Unit_Destroyed_Event while the object is still in the store
-        // #574 (Die 0x39bdb0 -> 0x392600 [H]): the Bounty_On_Faction kill bounty; a silent removal (Remove_From_World) does
-        // not reach the death handler
-        if (!silent) pay_kill_bounty(mode, *u, killer);
-        if (!silent) store.set_health(u->h, 0.0f);  // storyb t17 (STORYB_T17 §3.1 [H]): Die sets health 0 before the kill
-        rm_note(u->id, RemovalStep::Destroy);
-        mode.destroy(u->h);
-        vm_deaths_.push_back(u->id);  // the victory monitor sees this tick's deaths in this order
-        rm_note(u->id, RemovalStep::Hover);
-        s4_hover_death(u->id, at, face);  // s78n t20 batch 2: before the mover (and its hover state) goes
-        const DeathMotion motion = death_motion(*u);  // #357: the clone's V and orientation, before the mover goes
-        rm_note(u->id, RemovalStep::Movement);
-        if (u->movable) movement_->remove_unit(u->id);
-        else {
-            (void)movement_->remove_unit(u->id);  // s78n t23 step 0: a registered mine obstacle (no-op otherwise)
-            rm_note(u->id, RemovalStep::ObjectRemoved);
-            movement_->object_removed(u->id);     // s78f review: blocks naming a station / structure (fighter formations)
-        }
-#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-        if (u->tracked) {
-            rm_note(u->id, RemovalStep::DamageTracking);
-            damage_tracking_.disable(u->id);
-        }
-#endif
+        Vec3 at{}, face{};
+        int32_t owner = -1;
+        DeathMotion motion;
+        // remove_unit (#820, RemovalCause::Death): dead, hangars, [the death handler's records], the store object, hover,
+        // movement, damage tracking, [the death effects], the container.
+        remove_unit(mode, *u, RemovalCause::Death, [&] {
+            // battle host: object removal record (death)
+            bt_removals_.push_back({store.owner(u->h), u->type, u->container != kNoContainer ? containers_[u->container].type : u->type, false});
+            at = store.position(u->h);
+            face = store.facing(u->h);
+            owner = store.owner(u->h);
+            if (!silent && !contained_.empty() && u->participant < parts_.size())  // #755: Die only (0x37a060)
+                contents_host_died(parts_[u->participant].galactic_id, at, face);
+            int32_t killer = -1;  // the killer's player (-1 when the killer is unknown or gone)
+            if (const Unit* k = d.killer != tc::kNoObject ? unit_by_id(d.killer) : nullptr; k && store.alive(k->h))
+                killer = store.owner(k->h);
+            if (scoring_death_) scoring_death_(u->h, killer);  // Tactical_Unit_Destroyed_Event while the object is still in the store
+            // #574 (Die 0x39bdb0 -> 0x392600 [H]): the Bounty_On_Faction kill bounty; a silent removal (Remove_From_World) does
+            // not reach the death handler
+            if (!silent) pay_kill_bounty(mode, *u, killer);
+            if (!silent) store.set_health(u->h, 0.0f);  // storyb t17 (STORYB_T17 §3.1 [H]): Die sets health 0 before the kill
+            vm_deaths_.push_back(u->id);  // the victory monitor sees this tick's deaths in this order
+            motion = death_motion(*u);    // #357: the clone's V and orientation, before the mover goes
+        }, [&] { death_effects(mode, *u, d, rng, silent, at, face, owner, motion); });
+    }
+}
+
+// process_death's effects once the unit has left its systems (remove_unit's before_container step): the death count, the
+// death clone / corpse, Death_Explosions, the animation, the presentation record.
+void TacticalBattle::death_effects(TacticalMode& mode, Unit& unit, const tc::DeathEvent& d, SimRng& rng, bool silent, Vec3 at, Vec3 face,
+                                   int32_t owner, const DeathMotion& motion) {
+    objects::ObjectStore& store = mode.primary();
+    {
+        Unit* u = &unit;
         ++stats_.deaths;
         // Die step 8 clone (0x29f270, legacy docs/re/S9_DEATH_CLONE_SHIELDS.md §1.1 / §1.6 [H]): every tactical death with kind != 15
         // makes one - the picked Death_Clone type, else the dying type itself - at the dying object's transform,
@@ -971,8 +967,6 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
             rm_note(u->id, RemovalStep::Presented);
             present_unit_died(owner, u->id, u->type, d.death_clone, ch ? store.id(ch) : objects::kNoObjectId, at);
         }
-        rm_note(u->id, RemovalStep::Container);
-        unit_gone(mode, *u);
     }
 }
 

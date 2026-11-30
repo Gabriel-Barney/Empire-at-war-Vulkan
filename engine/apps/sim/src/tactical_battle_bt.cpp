@@ -424,12 +424,8 @@ cmd::RejectReason TacticalBattle::tactical_sell(TacticalMode& mode, uint8_t play
     if (st.alive(ph)) play_battle_clip(s->pad, 0x75, false, 1.0f, 0.0f);  // release 0x42ecd0 plays Pad_Sell (L1_S4 §3.6)
     records_.pad_events_.push_back({PadEvent::Kind::Sold, false, object, objects::kNoObjectId, bt, static_cast<int32_t>(player), st.position(h)});
     if (Unit* u = unit_by_id(object); u && u->alive) {
-        u->alive = false;
-        --parts_[u->participant].alive;
-        rm_note(u->id, RemovalStep::Abilities);
-        abilities_->remove(u->id);
-        rm_note(u->id, RemovalStep::Container);
-        unit_gone(mode, *u);
+        remove_unit(mode, *u, RemovalCause::PadSale);  // #820
+        return R::None;
     }
     rm_note(object, RemovalStep::Destroy);
     mode.destroy(h);
@@ -2431,23 +2427,8 @@ void TacticalBattle::bt_kill_silently(TacticalMode& mode, objects::ObjectHandle 
     if (!st.alive(h)) return;
     const objects::ObjectId id = st.id(h);
     if (Unit* u = unit_by_id(id); u && u->alive && !u->retreated) {
-        u->alive = false;
-        --parts_[u->participant].alive;
-        rm_note(id, RemovalStep::Hangar);
-        hg_unit_removed(id);  // hangars / engine loops
-        rm_note(id, RemovalStep::Abilities);
-        abilities_->remove(id);
-        rm_note(id, RemovalStep::Hover);
-        s4_hover_death(id, st.position(h), st.facing(h));  // s78n t20 batch 2: before the mover (and its hover state) goes
-        rm_note(id, RemovalStep::Movement);
-        if (u->movable) movement_->remove_unit(id);
-        else {
-            (void)movement_->remove_unit(id);  // s78n t23 step 0: a registered mine obstacle (no-op otherwise)
-            rm_note(id, RemovalStep::ObjectRemoved);
-            movement_->object_removed(id);     // s78f review: fighter formation blocks naming it
-        }
-        rm_note(id, RemovalStep::Container);
-        unit_gone(mode, *u);
+        remove_unit(mode, *u, RemovalCause::SilentKill);  // #820
+        return;
     }
     rm_note(id, RemovalStep::Destroy);
     mode.destroy(h);

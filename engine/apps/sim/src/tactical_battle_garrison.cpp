@@ -567,15 +567,8 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
                     present_unit_died(mode.primary().owner(u->h), u->id, u->type, static_cast<int32_t>(u->type), objects::kNoObjectId,
                                       mode.primary().position(u->h));
                 }
-                u->alive = false;
-                --parts_[u->participant].alive;
-                rm_note(u->id, RemovalStep::Destroy);
-                mode.destroy(u->h);
-                rm_note(u->id, RemovalStep::Movement);
-                movement_->remove_unit(e.unit);
                 ++stats_.deaths;
-                rm_note(u->id, RemovalStep::Container);
-                unit_gone(mode, *u);
+                remove_unit(mode, *u, RemovalCause::GarrisonKill);  // #820
                 break;
             }
             case tg::GarrisonEventKind::OrderDropped:

@@ -2350,6 +2350,31 @@ private:
     // tick, ascending object id; FighterAvoidFn = tactical::movement::space_avoid over them.
     void avoid_snapshot(const objects::ObjectStore& store);
     void unit_gone(TacticalMode& mode, Unit& u);  // container bookkeeping after a death / retreat
+    // #820: a battle unit leaves the battle through remove_unit. The cause picks, by removal_policy, which systems are
+    // told; the order is fixed: the unit's flag (dead, or retreated), hangars, abilities, [before_destroy], an early store
+    // removal, hover, movement (+ object_removed for a unit without a mover), damage tracking, [before_container], the
+    // container bookkeeping (unit_gone), a late store removal. The per-cause table is pinned by alamo_sim_unit_removal_tests
+    // (#819); a difference between causes is kept as it was (the drift questions are on #819).
+    enum class RemovalCause : uint8_t {
+        Death,              // process_death (Die, and Remove_From_World's silent form)
+        Retreat,            // complete_retreat
+        SilentKill,         // bt_kill_silently (Despawn, pad upgrade kill list, bomber despawn, hangar orphans)
+        PadSale,            // tactical_sell
+        GarrisonKill,       // s4_apply Killed, an occupant without a combat entry
+        HyperspaceDeath,    // the L1 jump-out Killed event, parent link kept
+        HyperspaceRetreat,  // the L1 jump-out Killed event, parent link cleared
+        PadReplace,         // pads_tick: the under-construction object replaced by the finished one (the site destroys it later)
+    };
+    enum class RemovalDestroy : uint8_t { None, Early, Last, LastIfAlive };
+    struct RemovalPolicy {
+        bool retreat = false;  // the unit is marked retreated (else dead, one fewer alive in its participant)
+        bool hangar = false, abilities = false, hover = false, movement = false, object_removed = false, damage_tracking = false;
+        RemovalDestroy destroy = RemovalDestroy::None;
+    };
+    RemovalPolicy removal_policy(RemovalCause cause) const;
+    void remove_unit(TacticalMode& mode, Unit& u, RemovalCause cause, const std::function<void()>& before_destroy,
+                     const std::function<void()>& before_container);
+    void remove_unit(TacticalMode& mode, Unit& u, RemovalCause cause) { remove_unit(mode, u, cause, nullptr, nullptr); }
     // S10-int steps
     void apply_speed_factors();
     std::vector<float> retreat_pursue_factors() const;  // per player (MOVEMENT §3.4 item 6)
@@ -2514,6 +2539,10 @@ private:
     // s78n t12 review: `silent` = a world removal without Die (CombatSystem::remove_from_world: the vehicle a thief's clone
     // replaces) - the object leaves as for a death, without the Death_Explosions particle and the death clip.
     void process_death(TacticalMode& mode, const tactical::combat::DeathEvent& d, SimRng& rng, bool silent = false);
+    // #820: process_death's death count, clone / corpse, Death_Explosions, animation and presentation record (remove_unit's
+    // before_container step of a death)
+    void death_effects(TacticalMode& mode, Unit& unit, const tactical::combat::DeathEvent& d, SimRng& rng, bool silent, Vec3 at, Vec3 face,
+                       int32_t owner, const DeathMotion& motion);
     // consume_events step c for one hardpoint destruction: Death_Explosion_Particles, then Death_Breakoff_Prop.
     void consume_hardpoint_event(TacticalMode& mode, const tactical::combat::HardpointEvent& e);
     // #360 / #382 / #402: the combat events no consumer has read yet - a kill made outside the tick's consumers (a garrison
