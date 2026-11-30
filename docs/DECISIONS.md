@@ -522,6 +522,19 @@ toolchain's); without it the fallback still works and the report says the source
 redistributable in anything handed to a tester, and one rule instead of two that disagreed. (The 2026-11-16 entry's
 one-off permission for Claude to drive `alamo_game` was for two runs on that day only and is not carried over.)
 
+## Command Center ships
+
+Gabriel, 2026-11-30. Replaces the part of #27 decision 3 that kept Command Center out of packages because it needs the
+Rust toolchain.
+
+`dev.cmd package` builds Command Center (`cargo build --release --locked`) and ships `command-center.exe` with
+`alamo_mod_check.exe` beside the game, so a test build has the mod launcher: profiles, mod stacks, Workshop items,
+conflicts and saves. Packaging needs the pinned Rust toolchain (`toolchain\12_rust.cmd`); the release workflow installs
+it. `licenses\command-center-third-party.txt` is generated at package time from `cargo metadata` and the crates' own
+licence files (`tools/dev.py` `command_center_notice`); a crate that publishes no licence file is listed with its
+declared licence and repository. `Play.exe` stays the plain double-click entry. Why: Gabriel asked for a way to launch
+mods from a test build, and Command Center already does it with the port's own mod check.
+
 ## Release symbols
 
 Gabriel, 2026-11-15.
