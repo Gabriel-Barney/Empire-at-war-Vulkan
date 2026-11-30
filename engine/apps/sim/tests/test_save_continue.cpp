@@ -28,6 +28,8 @@
 // and the story fixture checkpoints its clock event fired and, after the battle, a battle counter. On every running
 // battle the save ledger self-check holds too
 // (TacticalBattle::check_save_ledger: state_io walks exactly the SAVED members of tactical_battle_ledger.hpp).
+// #920: a battle save with a damaged first-pass chunk (galactic.state, battles) fails to load naming that chunk, and
+// no battle is rebuilt.
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
@@ -775,6 +777,38 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
     return "# " + std::string(f.name) + "\n" + checkpoints_text(a.checkpoints);
 }
 
+// #920: a battle save whose first-pass chunk is damaged. The load fails naming that chunk, and the battle is not rebuilt
+// (the first pass's failure stops the load before the rebuild callbacks).
+void test_first_pass_failure(const Data& d, uint32_t workers) {
+    const Fixture& f = kFixtures[0];  // space
+    auto s = std::make_unique<Session>(d, f, workers, true);
+    if (!s->gs) return;
+    for (uint64_t t = 0; t < f.ticks && !s->battle(); ++t) s->tick();
+    CHECK(s->battle() != nullptr);
+    if (!s->battle()) return;
+    SaveFile save;
+    std::string why;
+    CHECK(s->host->save(save, &why));
+    for (const char* chunk : {"galactic.state", "battles"}) {
+        SaveFile bad = save;
+        const SaveChunk* c = bad.find(chunk);
+        CHECK(c != nullptr);
+        if (!c) continue;
+        CHECK(bad.replace(chunk, c->version, ByteWriter{}));  // an empty payload: the chunk's read fails
+        auto fresh = std::make_unique<Session>(d, f, workers, false);
+        if (!fresh->gs) continue;
+        LoadReport rep;
+        const bool loaded = fresh->host->load(bad, &why, &rep);
+        const bool named = std::find(rep.failed.begin(), rep.failed.end(), chunk) != rep.failed.end();
+        const bool rebuilt = fresh->battles->battle() != nullptr || fresh->host->modes().depth() != 1;
+        std::printf("  first pass, %s damaged: load %d, reason '%s', rebuilt %d\n", chunk, loaded ? 1 : 0, rep.text().c_str(),
+                    rebuilt ? 1 : 0);
+        CHECK(!loaded);
+        CHECK(named);
+        CHECK(!rebuilt);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -858,6 +892,7 @@ int main(int argc, char** argv) {
                              : f.flagship_kill_frame > 0 ? *df
                                                         : *d,
                              f, workers);
+    test_first_pass_failure(*d, workers);  // #920
     if (!out_path.empty()) {
         std::ofstream o(out_path, std::ios::binary | std::ios::trunc);
         o << text;
