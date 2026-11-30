@@ -9,10 +9,6 @@ namespace alamo::sim {
 struct TacticalBattleTestAccess {
     // #661: mark the running battle a sandbox story battle (BattleRequest::sandbox; the pad / upgrade persistence gates).
     static void set_sandbox(TacticalBattle& b, bool sandbox) { b.req_.sandbox = sandbox; }
-    // #420: the battle's tech level bonus of `player` (Tactical_Build_Increments_Tech_Level builds minus destructions)
-    static int32_t tech_bonus(const TacticalBattle& b, int32_t player) {
-        return player >= 0 && static_cast<size_t>(player) < b.hg_tech_bonus_.size() ? b.hg_tech_bonus_[static_cast<size_t>(player)] : 0;
-    }
     // #418: the BOMBARD_DELAY story reward's override (TacticalBattle::reward_bombard_delay; 0 = none)
     static float bombard_delay_override(const TacticalBattle& b) { return b.bombard_delay_override_; }
     static tactical::abilities::AbilitySystem& abilities(TacticalBattle& b) { return *b.abilities_; }
@@ -39,20 +35,6 @@ struct TacticalBattleTestAccess {
         to = u->attached_to;
         bone = u->attach_bone;
         return true;
-    }
-    // #646: the build check and its parts (the AI capture's one-pass builders).
-    static uint8_t build_check(const TacticalBattle& b, const objects::ObjectStore& st, int32_t p, objects::ObjectId id, objects::TypeIndex t) {
-        return b.hg_build_check(st, p, id, t);
-    }
-    static uint8_t build_limits(const TacticalBattle& b, const objects::ObjectStore& st, int32_t p, objects::TypeIndex t,
-                                bool counted = false) {
-        if (!counted) return b.hg_build_limits(st, p, t);
-        const TacticalBattle::HgTypeCounts c = TacticalBattle::hg_type_counts(st);
-        return b.hg_build_limits(st, p, t, &c);
-    }
-    static void builders(const TacticalBattle& b, const objects::ObjectStore& st, int32_t p, std::span<const objects::TypeIndex> types,
-                         std::vector<std::vector<objects::ObjectId>>& out) {
-        b.hg_builders(st, p, types, out);
     }
     // The battle's fog, mutable (null when fog is off or the battle is not set up).
     static tactical::fog::FogOfWar* fog(TacticalBattle& b) { return b.fog_rw(); }
@@ -110,19 +92,9 @@ struct TacticalBattleTestAccess {
             }
         return false;
     }
-    // #222: a Production command as the battle AI issues it (BattleHost Production: hg_production_command with ai = true).
-    static commands::RejectReason ai_production(TacticalBattle& b, TacticalMode& mode, uint8_t player, const commands::EventData& ev) {
-        return b.hg_production_command(mode, player, ev, true);
-    }
     // the 8 (x, y) points of object `h`'s fog multisample footprint.
     static void fog_footprint(const TacticalBattle& b, const objects::ObjectStore& st, objects::ObjectHandle h, float* xy16) {
         b.fog_footprint_samples(st, h, xy16);
-    }
-    // #327 t05: one space hangar launch of `type` with its flyout point `center` (hg_spawn, space_launch).
-    static objects::ObjectId hangar_space_launch(TacticalBattle& b, TacticalMode& mode, int32_t type, int32_t owner, Vec3 center,
-                                                 SimRng& rng) {
-        std::vector<objects::ObjectId> ordered;
-        return b.hg_spawn(mode, type, owner, center, Vec3{1.0f, 0.0f, 0.0f}, center, true, rng, ordered, true);
     }
 };
 

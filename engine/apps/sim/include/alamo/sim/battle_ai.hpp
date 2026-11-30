@@ -52,6 +52,7 @@
 #include "alamo/lua/script_hooks.hpp"  // #825: the tactical AI VMs' ScriptHooks
 #include "alamo/lua/script_remaining.hpp"
 #include "alamo/sim/ai_order_issuer.hpp"     // #147
+#include "alamo/sim/battle_hangar_glue.hpp"  // #822: BattleHangarGlue::RowCache
 #include "alamo/tactical/abilities/special_weapons.hpp"  // sp3 slice 4e: the view's SpecialWeaponSystem copy
 #include "alamo/tactical/movement/common.hpp"  // kThreatOff
 
@@ -594,7 +595,7 @@ private:
     std::unique_ptr<LaneThread> lane_thread_;
     std::function<void()> lane_wait_;
     WorldCounts lane_counts_;  // #636: world_counts() with the lane on, published at each join
-    std::unordered_map<uint64_t, std::vector<std::string>> hg_rows_;  // #646: TacticalBattle::HgRowCache (hg_builders)
+    BattleHangarGlue::RowCache hg_rows_;  // #646: the builder rows (BattleHangarGlue::builders)
     std::vector<int32_t> hg_cand_;  // #646: the capture's production candidates (types_used_ with a tactical queue)
     size_t hg_cand_used_ = static_cast<size_t>(-1);  // types_used_'s size when hg_cand_ was built
     void publish_counts();

@@ -2416,7 +2416,7 @@ void BattleAi::capture_lane_rest() {
     view_.upgrades.clear();
     for (const TacticalBattle::StationUpgrade& u : b_->station_upgrades()) view_.upgrades.emplace_back(u.old_station, u.new_station);
     ALAMO_PROFILE_STEP(steps, "tac.cap.rest.upgrades");
-    // Skirmish production: every type hg_build_check can accept (in types_used_, a tactical queue), per AI player
+    // Skirmish production: every type the build check can accept (in types_used_, a tactical queue), per AI player
     // (the builders and can_build fact tables; can_build only where some builder lists the type).
     {
         std::vector<std::pair<int32_t, int32_t>> keys;
@@ -2426,7 +2426,7 @@ void BattleAi::capture_lane_rest() {
                 const objects::GameObjectTypes& types = b_->catalog()->types();
                 hg_cand_.clear();
                 for (const uint32_t t : b_->types_used())
-                    if (t < types.size() && b_->hg_queue_of(static_cast<objects::TypeIndex>(t)) >= 0) hg_cand_.push_back(static_cast<int32_t>(t));
+                    if (t < types.size() && b_->hangar_rules().queue_of(static_cast<objects::TypeIndex>(t)) >= 0) hg_cand_.push_back(static_cast<int32_t>(t));
                 std::sort(hg_cand_.begin(), hg_cand_.end());
                 hg_cand_.erase(std::unique(hg_cand_.begin(), hg_cand_.end()), hg_cand_.end());
                 hg_cand_used_ = b_->types_used().size();
@@ -2437,12 +2437,13 @@ void BattleAi::capture_lane_rest() {
         }
         ALAMO_PROFILE_STEP(steps, "tac.cap.rest.prod_keys");
         // #646: the builders and can_build rules' answers (tactical_builders, can_build_now) for every key, with one pass
-        // over each player's objects (TacticalBattle::hg_builders) and one limits check per listed key (hg_build_check
+        // over each player's objects (BattleHangarGlue::builders) and one limits check per listed key (build_check
         // answers the same for every builder that lists the type).
         std::vector<std::pair<std::pair<int32_t, int32_t>, std::vector<int32_t>>> built;
         std::vector<std::pair<std::pair<int32_t, int32_t>, bool>> can;
         const objects::ObjectStore& st = mode_->primary();
-        const TacticalBattle::HgTypeCounts counts = keys.empty() ? TacticalBattle::HgTypeCounts{} : TacticalBattle::hg_type_counts(st);
+        const BattleHangarGlue rules = b_->hangar_rules();
+        const BattleHangarGlue::TypeCounts counts = keys.empty() ? BattleHangarGlue::TypeCounts{} : BattleHangarGlue::type_counts(st);
         std::vector<objects::TypeIndex> ts;
         std::vector<std::vector<objects::ObjectId>> ids;
         for (size_t a = 0; a < keys.size();) {
@@ -2450,10 +2451,10 @@ void BattleAi::capture_lane_rest() {
             size_t z = a;
             ts.clear();
             for (; z < keys.size() && keys[z].first == p; ++z) ts.push_back(static_cast<objects::TypeIndex>(keys[z].second));
-            b_->hg_builders(st, p, ts, ids, &hg_rows_);
+            rules.builders(st, p, ts, ids, &hg_rows_);
             for (size_t i = 0; i < ts.size(); ++i) {
                 std::vector<int32_t> v(ids[i].begin(), ids[i].end());
-                if (!v.empty()) can.emplace_back(keys[a + i], type_buildable_now(ts[i]) && b_->hg_build_limits(st, p, ts[i], &counts) == 0);
+                if (!v.empty()) can.emplace_back(keys[a + i], type_buildable_now(ts[i]) && rules.build_limits(st, p, ts[i], &counts) == 0);
                 built.emplace_back(keys[a + i], std::move(v));
             }
             a = z;
@@ -3218,10 +3219,11 @@ std::vector<int32_t> BattleAi::tactical_builders(int32_t player, int32_t type) {
     lane_live_read("tactical_builders");
     if (!b_->production_enabled() || type < 0) return out;
     const objects::ObjectStore& st = mode_->primary();
+    const BattleHangarGlue rules = b_->hangar_rules();
     for (const objects::ObjectHandle h : st.owned_by(player)) {
         if (!st.active(h)) continue;
         const objects::ObjectId id = st.id(h);
-        if (b_->hg_build_check(st, player, id, static_cast<objects::TypeIndex>(type)) != 1) out.push_back(static_cast<int32_t>(id));
+        if (rules.build_check(st, player, id, static_cast<objects::TypeIndex>(type)) != 1) out.push_back(static_cast<int32_t>(id));
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -3243,7 +3245,7 @@ bool BattleAi::can_build_now(int32_t player, int32_t type) {
     if (!type_buildable_now(t)) return false;
     const objects::ObjectStore& st = mode_->primary();
     for (const int32_t id : tactical_builders(player, type))
-        if (b_->hg_build_check(st, player, static_cast<objects::ObjectId>(id), t) == 0) return true;
+        if (b_->hangar_rules().build_check(st, player, static_cast<objects::ObjectId>(id), t) == 0) return true;
     return false;
 }
 // --- end A2 tactical ---
