@@ -7,7 +7,7 @@
 use crate::app::{open_in_explorer, take_shortcut, App, Page};
 use crate::steam::same_path;
 use crate::theme::{self, icon};
-use crate::{config, pages, runner, saves};
+use crate::{config, runner, saves};
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Id, Key, Layout, Modifiers, Rect, RichText,
     Sense, Stroke, ViewportId,
@@ -384,7 +384,7 @@ fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::Diagnostics => {
             // The results show in the Play page's diagnostics panel.
             app.navigate(Page::Play);
-            pages::play::run_diagnostics(app, ctx);
+            app.run_diagnostics(ctx);
         }
         Action::Checkpoint => match app.saves_dir() {
             _ if app.runner.is_running() => {

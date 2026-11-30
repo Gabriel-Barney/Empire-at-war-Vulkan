@@ -1,7 +1,7 @@
 //! Graphics: edits the port's `video_options.txt`, and the named presets (complete option
 //! files of their own) that a profile can be launched with instead.
 
-use crate::app::App;
+use super::{Actions, Ctx};
 use crate::launch;
 use crate::theme::{self, icon};
 use crate::video::{self, Starter, VideoOptions};
@@ -190,14 +190,14 @@ fn watch_disk(st: &mut State) {
     }
 }
 
-pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    let mut st = std::mem::take(&mut app.graphics_ui);
-    body(app, &mut st, ui);
-    app.graphics_ui = st;
+pub fn show(st: &mut State, cx: &Ctx, ui: &mut egui::Ui) -> Actions {
+    let mut out = Actions::default();
+    body(cx, st, &mut out, ui);
+    out
 }
 
 /// The "Editing" card: which file the page edits, the preset actions, and who uses it.
-fn target_card(app: &App, st: &State, ui: &mut Ui) -> Option<Do> {
+fn target_card(cx: &Ctx, st: &State, ui: &mut Ui) -> Option<Do> {
     let mut todo = None;
     let target = st.target.as_deref();
     let is = |name: &str| target.is_some_and(|t| video::same_preset(t, name));
@@ -271,10 +271,10 @@ fn target_card(app: &App, st: &State, ui: &mut Ui) -> Option<Do> {
             }
         }
 
-        let active = app.cfg.active();
+        let active = cx.cfg.active();
         match target {
             Some(name) => {
-                let users = video::profiles_using(&app.cfg.profiles, name);
+                let users = video::profiles_using(&cx.cfg.profiles, name);
                 let in_use = active.video_preset.as_deref().is_some_and(|v| video::same_preset(v, name));
                 ui.horizontal_wrapped(|ui| {
                     if in_use {
@@ -334,14 +334,14 @@ fn target_card(app: &App, st: &State, ui: &mut Ui) -> Option<Do> {
 
         // Profiles pointing at a preset that is gone are launched with the game's own file.
         let mut missing: Vec<&str> = Vec::new();
-        for v in app.cfg.profiles.iter().filter_map(|p| p.video_preset.as_deref()).filter(|v| !v.trim().is_empty()) {
+        for v in cx.cfg.profiles.iter().filter_map(|p| p.video_preset.as_deref()).filter(|v| !v.trim().is_empty()) {
             let exists = st.presets.iter().any(|p| video::same_preset(p, v));
             if !exists && !missing.iter().any(|m| video::same_preset(m, v)) {
                 missing.push(v);
             }
         }
         for preset in missing {
-            let users = video::profiles_using(&app.cfg.profiles, preset).join(", ");
+            let users = video::profiles_using(&cx.cfg.profiles, preset).join(", ");
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(icon::WARNING).color(theme::WARN));
                 ui.label(
@@ -360,7 +360,7 @@ fn target_card(app: &App, st: &State, ui: &mut Ui) -> Option<Do> {
     todo
 }
 
-fn body(app: &mut App, st: &mut State, ui: &mut egui::Ui) {
+fn body(cx: &Ctx, st: &mut State, out: &mut Actions, ui: &mut egui::Ui) {
     theme::page_header(
         ui,
         "Graphics",
@@ -371,17 +371,28 @@ fn body(app: &mut App, st: &mut State, ui: &mut egui::Ui) {
     } else {
         watch_disk(st);
     }
-    let mut todo = target_card(app, st, ui);
+    let mut todo = target_card(cx, st, ui);
     ui.add_space(6.0);
-    settings(app, st, ui, &mut todo);
+    settings(cx, st, ui, &mut todo);
     if let Some(todo) = todo {
-        perform(app, st, todo);
+        perform(cx, st, out, todo);
     }
-    dialogs(app, st, ui.ctx());
+    dialogs(cx, st, out, ui.ctx());
+}
+
+/// Points the profiles that use the preset `old` at `new` (`None`: the game's own file).
+fn retarget(cx: &Ctx, out: &mut Actions, old: &str, new: Option<&str>) {
+    let mut users = cx.cfg.profiles.clone();
+    if video::retarget_profiles(&mut users, old, new) > 0 {
+        let (old, new) = (old.to_owned(), new.map(str::to_owned));
+        out.edit(move |c| {
+            video::retarget_profiles(&mut c.profiles, &old, new.as_deref());
+        });
+    }
 }
 
 /// Writes the values on screen to their file. True when that worked.
-fn save(app: &mut App, st: &mut State) -> bool {
+fn save(st: &mut State, out: &mut Actions) -> bool {
     let Some(opts) = st.opts.as_mut() else { return false };
     opts.sync_detail();
     match opts.save() {
@@ -389,14 +400,14 @@ fn save(app: &mut App, st: &mut State) -> bool {
             st.pristine = Some(opts.clone());
             st.disk_stamp = modified(&opts.path);
             st.changed_on_disk = false;
-            app.ok(match &st.target {
+            out.ok(match &st.target {
                 Some(name) => format!("Preset \"{name}\" saved"),
                 None => "Graphics settings saved".to_owned(),
             });
             true
         }
         Err(e) => {
-            app.err(e);
+            out.err(e);
             false
         }
     }
@@ -407,7 +418,7 @@ fn open(st: &mut State, dialog: Dialog) {
     st.dialog_focus = true;
 }
 
-fn perform(app: &mut App, st: &mut State, todo: Do) {
+fn perform(cx: &Ctx, st: &mut State, out: &mut Actions, todo: Do) {
     let dirty = st.pristine != st.opts;
     match todo {
         Do::Switch(target) => {
@@ -434,53 +445,49 @@ fn perform(app: &mut App, st: &mut State, todo: Do) {
             match video::duplicate_preset(&name) {
                 Ok(copy) => {
                     st.presets = video::list_presets();
-                    app.ok(if dirty {
+                    out.ok(if dirty {
                         format!("Created \"{copy}\" from the saved preset. The unsaved changes are not in it.")
                     } else {
                         format!("Created \"{copy}\"")
                     });
                 }
-                Err(e) => app.err(e),
+                Err(e) => out.err(e),
             }
         }
         Do::CopyFrom(source) => {
             let Some(path) = path_of(source.as_deref()) else {
-                app.err("Windows didn't report a local app data folder, so video_options.txt can't be located.");
+                out.err("Windows didn't report a local app data folder, so video_options.txt can't be located.");
                 return;
             };
             let from = VideoOptions::load(&path);
             if !from.existed {
-                app.err(format!("There is nothing to copy: {} doesn't exist yet.", path.display()));
+                out.err(format!("There is nothing to copy: {} doesn't exist yet.", path.display()));
                 return;
             }
             if let Some(opts) = st.opts.as_mut() {
                 opts.copy_values_from(&from);
                 st.custom_res = is_custom(opts);
-                app.ok(format!("Copied the values of {}. Save to keep them.", label_of(source.as_deref())));
+                out.ok(format!("Copied the values of {}. Save to keep them.", label_of(source.as_deref())));
             }
         }
         Do::Assign(on) => {
             let Some(name) = st.target.clone() else { return };
-            app.cfg.active_mut().video_preset = on.then_some(name);
-            app.touch();
+            let id = cx.cfg.active().id;
+            out.edit_profile(id, move |p| p.video_preset = on.then_some(name));
         }
         Do::Starter(starter) => {
             let Some(opts) = &st.opts else { return };
             match video::create_preset(starter.name(), &starter.options(opts)) {
                 Ok((name, _)) => {
                     st.presets = video::list_presets();
-                    app.ok(format!("Preset \"{name}\" created"));
+                    out.ok(format!("Preset \"{name}\" created"));
                 }
-                Err(e) => app.err(e),
+                Err(e) => out.err(e),
             }
         }
-        Do::Forget(preset) => {
-            if video::retarget_profiles(&mut app.cfg.profiles, &preset, None) > 0 {
-                app.touch();
-            }
-        }
+        Do::Forget(preset) => retarget(cx, out, &preset, None),
         Do::Save => {
-            save(app, st);
+            save(st, out);
         }
         Do::Revert => load(st),
     }
@@ -544,7 +551,7 @@ fn name_modal(
     out
 }
 
-fn dialogs(app: &mut App, st: &mut State, ctx: &egui::Context) {
+fn dialogs(cx: &Ctx, st: &mut State, out: &mut Actions, ctx: &egui::Context) {
     let Some(dialog) = st.dialog.take() else { return };
     let focus = std::mem::take(&mut st.dialog_focus);
     match dialog {
@@ -569,10 +576,10 @@ fn dialogs(app: &mut App, st: &mut State, ctx: &egui::Context) {
                             st.changed_on_disk = false;
                             st.pristine = Some(saved.clone());
                             st.opts = Some(saved);
-                            app.ok(format!("Preset \"{name}\" created"));
+                            out.ok(format!("Preset \"{name}\" created"));
                         }
                         Err(e) => {
-                            app.err(e);
+                            out.err(e);
                             st.dialog = Some(Dialog::SaveAs(text));
                         }
                     }
@@ -592,18 +599,16 @@ fn dialogs(app: &mut App, st: &mut State, ctx: &egui::Context) {
                         for opts in [st.opts.as_mut(), st.pristine.as_mut()].into_iter().flatten() {
                             opts.path = path.clone();
                         }
-                        if video::retarget_profiles(&mut app.cfg.profiles, &old, Some(&new)) > 0 {
-                            app.touch();
-                        }
+                        retarget(cx, out, &old, Some(&new));
                         st.disk_stamp = modified(&path);
                         st.presets = video::list_presets();
                         if new != old {
-                            app.ok(format!("Renamed to \"{new}\""));
+                            out.ok(format!("Renamed to \"{new}\""));
                         }
                         st.target = Some(new);
                     }
                     Err(e) => {
-                        app.err(e);
+                        out.err(e);
                         st.dialog = Some(Dialog::Rename(text));
                     }
                 },
@@ -611,7 +616,7 @@ fn dialogs(app: &mut App, st: &mut State, ctx: &egui::Context) {
         }
         Dialog::Delete => {
             let Some(name) = st.target.clone() else { return };
-            let users = video::profiles_using(&app.cfg.profiles, &name);
+            let users = video::profiles_using(&cx.cfg.profiles, &name);
             let mut confirm = false;
             let mut cancel = false;
             let modal = egui::Modal::new(egui::Id::new("gfx_delete")).show(ctx, |ui| {
@@ -643,14 +648,12 @@ fn dialogs(app: &mut App, st: &mut State, ctx: &egui::Context) {
             if confirm {
                 match video::delete_preset(&name) {
                     Ok(()) => {
-                        if video::retarget_profiles(&mut app.cfg.profiles, &name, None) > 0 {
-                            app.touch();
-                        }
+                        retarget(cx, out, &name, None);
                         st.target = None;
                         load(st);
-                        app.ok(format!("Preset \"{name}\" deleted"));
+                        out.ok(format!("Preset \"{name}\" deleted"));
                     }
-                    Err(e) => app.err(e),
+                    Err(e) => out.err(e),
                 }
             } else if !cancel && !modal.should_close() {
                 st.dialog = Some(Dialog::Delete);
@@ -684,7 +687,7 @@ fn dialogs(app: &mut App, st: &mut State, ctx: &egui::Context) {
                 });
             });
             if save_first {
-                if save(app, st) {
+                if save(st, out) {
                     st.target = target;
                     load(st);
                 }
@@ -699,7 +702,7 @@ fn dialogs(app: &mut App, st: &mut State, ctx: &egui::Context) {
 }
 
 /// The save row and the cards of settings for the file being edited.
-fn settings(app: &App, st: &mut State, ui: &mut egui::Ui, todo: &mut Option<Do>) {
+fn settings(cx: &Ctx, st: &mut State, ui: &mut egui::Ui, todo: &mut Option<Do>) {
     let Some(opts) = st.opts.as_mut() else {
         theme::empty_state(
             ui,
@@ -741,7 +744,7 @@ fn settings(app: &App, st: &mut State, ui: &mut egui::Ui, todo: &mut Option<Do>)
             );
         });
     }
-    if app.runner.is_running() {
+    if cx.runner.is_running() {
         ui.horizontal(|ui| {
             ui.label(RichText::new(icon::WARNING).color(theme::WARN));
             ui.label(

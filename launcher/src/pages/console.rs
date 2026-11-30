@@ -1,7 +1,8 @@
 //! Game console: live output from the running game, how the last run ended, saved logs,
 //! bug reports, and the hunt for a crashing mod.
 
-use crate::app::{clock, open_in_explorer, reveal_in_explorer, App};
+use super::{Action, Actions, Ctx};
+use crate::app::{clock, open_in_explorer, reveal_in_explorer};
 use crate::bisect::{self, Bisect, Outcome, Test, TestKind, Verdict};
 use crate::runner::{self, ConsoleLine, LineKind, Runner};
 use crate::steam::same_path;
@@ -62,6 +63,9 @@ pub struct State {
     last_pass: u64,
     was_running: bool,
     hunt: Option<Hunt>,
+    /// `Runner::runs` when the current step's launch was asked for; the next frame tells
+    /// whether the game started.
+    step_asked: Option<u64>,
 }
 
 impl State {
@@ -70,37 +74,44 @@ impl State {
     }
 }
 
-pub fn show(app: &mut App, ui: &mut Ui) {
+pub fn show(st: &mut State, cx: &Ctx, ui: &mut Ui) -> Actions {
+    let mut out = Actions::default();
     theme::page_header(ui, "Game console", "What the game prints while it runs, and how the last run ended.");
 
     // Re-read the log folder when the page is opened or a run ends, not every frame.
     let pass = ui.ctx().cumulative_pass_nr();
-    let running = app.runner.is_running();
-    {
-        let st = &mut app.console_ui;
-        if st.last_pass == 0 || pass > st.last_pass + 1 || (st.was_running && !running) {
-            st.logs = read_logs();
+    let running = cx.runner.is_running();
+    if st.last_pass == 0 || pass > st.last_pass + 1 || (st.was_running && !running) {
+        st.logs = read_logs();
+    }
+    st.last_pass = pass.max(1);
+    st.was_running = running;
+
+    // The step's launch was asked for last frame: the run it started, if it did.
+    if let Some(before) = st.step_asked.take() {
+        if cx.runner.runs != before {
+            if let Some(h) = st.hunt.as_mut() {
+                h.launched = Some(before + 1);
+            }
         }
-        st.last_pass = pass.max(1);
-        st.was_running = running;
     }
 
     let mut act: Option<Act> = None;
     // The hunt is offered for a crash of the active profile, when there is something to halve.
-    let active = app.cfg.active();
-    let can_hunt = app.console_ui.hunt.is_none()
+    let active = cx.cfg.active();
+    let can_hunt = st.hunt.is_none()
         && active.mods.len() >= 2
-        && app.runner.last_run.as_ref().map(|r| r.profile_id) == Some(active.id);
-    status_card(&mut app.runner, can_hunt, ui, &mut act);
-    if let Some(hunt) = &app.console_ui.hunt {
+        && cx.runner.last_run.as_ref().map(|r| r.profile_id) == Some(active.id);
+    status_card(cx.runner, can_hunt, ui, &mut act, &mut out);
+    if let Some(hunt) = &st.hunt {
         ui.add_space(4.0);
-        hunt_card(hunt, &app.runner, app.cfg.active().id, ui, &mut act);
+        hunt_card(hunt, cx.runner, cx.cfg.active().id, ui, &mut act);
     }
     ui.add_space(4.0);
 
     // The output card takes whatever height the saved-logs card (measured last frame) leaves.
     let avail = ui.available_rect_before_wrap();
-    let logs_h = if app.console_ui.logs_height > 0.0 { app.console_ui.logs_height } else { 62.0 };
+    let logs_h = if st.logs_height > 0.0 { st.logs_height } else { 62.0 };
     let bottom_pad = 20.0;
     let out_bottom = (avail.bottom() - bottom_pad - logs_h - 12.0).max(avail.top() + 140.0);
     let out_rect = Rect::from_min_max(avail.min, pos2(avail.right(), out_bottom));
@@ -110,25 +121,26 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let mut out_ui = ui.new_child(
         egui::UiBuilder::new().id_salt("console_output").max_rect(out_rect).layout(Layout::top_down(Align::Min)),
     );
-    output_card(&mut app.console_ui, &mut app.runner, &mut out_ui, &mut toast);
+    output_card(st, cx.runner, &mut out_ui, &mut toast, &mut out);
 
     let mut logs_ui = ui.new_child(
         egui::UiBuilder::new().id_salt("console_logs").max_rect(logs_rect).layout(Layout::top_down(Align::Min)),
     );
-    logs_card(&mut app.console_ui, &mut logs_ui);
+    logs_card(st, &mut logs_ui);
     let measured = logs_ui.min_rect().height();
-    if (measured - app.console_ui.logs_height).abs() > 0.5 {
-        app.console_ui.logs_height = measured;
+    if (measured - st.logs_height).abs() > 0.5 {
+        st.logs_height = measured;
         ui.ctx().request_repaint();
     }
     ui.allocate_rect(avail, Sense::hover());
 
     if let Some(t) = toast {
-        app.ok(t);
+        out.ok(t);
     }
     if let Some(a) = act {
-        perform(app, ui.ctx(), a);
+        perform(st, cx, &mut out, ui.ctx(), a);
     }
+    out
 }
 
 // ------------------------------------------------------------------ status
@@ -138,7 +150,7 @@ fn dot(ui: &mut Ui, color: Color32) {
     ui.painter().circle_filled(r.center(), 4.5, color);
 }
 
-fn status_card(runner: &mut Runner, can_hunt: bool, ui: &mut Ui, act: &mut Option<Act>) {
+fn status_card(runner: &Runner, can_hunt: bool, ui: &mut Ui, act: &mut Option<Act>, out: &mut Actions) {
     theme::card(ui, |ui| {
         if runner.is_running() {
             ui.horizontal(|ui| {
@@ -147,7 +159,7 @@ fn status_card(runner: &mut Runner, can_hunt: bool, ui: &mut Ui, act: &mut Optio
                 ui.label(theme::muted(clock(runner.elapsed())));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if theme::danger_button(ui, "Stop").on_hover_text("Ends the game right away, without saving").clicked() {
-                        runner.stop();
+                        out.push(Action::StopGame);
                     }
                 });
             });
@@ -213,8 +225,8 @@ fn status_card(runner: &mut Runner, can_hunt: bool, ui: &mut Ui, act: &mut Optio
 
 // ------------------------------------------------------------------ bug report
 
-fn report_text(app: &App) -> Option<String> {
-    let run = app.runner.last_run.as_ref()?;
+fn report_text(cx: &Ctx) -> Option<String> {
+    let run = cx.runner.last_run.as_ref()?;
     let stamp = |t: SystemTime| {
         let dt: chrono::DateTime<chrono::Local> = t.into();
         dt.format("%Y-%m-%d %H:%M:%S").to_string()
@@ -224,9 +236,9 @@ fn report_text(app: &App) -> Option<String> {
         .mods
         .iter()
         .map(|path| {
-            let info = app.find_mod(path);
+            let info = cx.find_mod(path);
             runner::ReportMod {
-                name: app.mod_name(path),
+                name: cx.mod_name(path),
                 version: info.map(|m| m.version.clone()).unwrap_or_default(),
                 source: match info {
                     Some(m) => m.source.label().to_owned(),
@@ -238,14 +250,14 @@ fn report_text(app: &App) -> Option<String> {
             }
         })
         .collect();
-    let running = app.runner.is_running();
-    let exit = app.runner.last_exit.as_ref().filter(|_| !running).map(|e| runner::ReportExit {
+    let running = cx.runner.is_running();
+    let exit = cx.runner.last_exit.as_ref().filter(|_| !running).map(|e| runner::ReportExit {
         summary: e.summary(),
         code: e.code,
         ran_for: e.ran_for,
         ended: stamp(e.when),
     });
-    let total = app.runner.lines.len();
+    let total = cx.runner.lines.len();
     let input = runner::ReportInput {
         generated: stamp(SystemTime::now()),
         launcher_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -259,8 +271,8 @@ fn report_text(app: &App) -> Option<String> {
         profile: run.profile_name.clone(),
         mods,
         exit,
-        running_for: running.then(|| app.runner.elapsed()),
-        lines: app.runner.lines.iter().skip(total.saturating_sub(runner::REPORT_LINES)).cloned().collect(),
+        running_for: running.then(|| cx.runner.elapsed()),
+        lines: cx.runner.lines.iter().skip(total.saturating_sub(runner::REPORT_LINES)).cloned().collect(),
         total_lines: total,
     };
     Some(runner::build_report(&input))
@@ -524,18 +536,18 @@ fn hunt_result(hunt: &Hunt, machine: &Bisect, verdict: &Verdict, ui: &mut Ui, ac
     });
 }
 
-fn perform(app: &mut App, ctx: &egui::Context, act: Act) {
+fn perform(st: &mut State, cx: &Ctx, out: &mut Actions, ctx: &egui::Context, act: Act) {
     match act {
-        Act::CopyReport => match report_text(app) {
+        Act::CopyReport => match report_text(cx) {
             Some(text) => {
                 ctx.copy_text(text);
-                app.ok("Bug report copied. Your Windows user name was replaced with <user>.");
+                out.ok("Bug report copied. Your Windows user name was replaced with <user>.");
             }
-            None => app.err("There is no run to report yet. Launch the game first."),
+            None => out.err("There is no run to report yet. Launch the game first."),
         },
         Act::SaveReport => {
-            let Some(text) = report_text(app) else {
-                app.err("There is no run to report yet. Launch the game first.");
+            let Some(text) = report_text(cx) else {
+                out.err("There is no run to report yet. Launch the game first.");
                 return;
             };
             let name = format!("command-center-report-{}.txt", chrono::Local::now().format("%Y%m%d-%H%M%S"));
@@ -543,17 +555,17 @@ fn perform(app: &mut App, ctx: &egui::Context, act: Act) {
                 return;
             };
             match std::fs::write(&path, text) {
-                Ok(()) => app.ok(format!("Bug report saved to {}.", path.display())),
-                Err(e) => app.err(format!("Couldn't write {}: {e}", path.display())),
+                Ok(()) => out.ok(format!("Bug report saved to {}.", path.display())),
+                Err(e) => out.err(format!("Couldn't write {}: {e}", path.display())),
             }
         }
         Act::OfferHunt => {
-            let profile = app.cfg.active();
+            let profile = cx.cfg.active();
             let mods = profile.mods.clone();
-            app.console_ui.hunt = Some(Hunt {
+            st.hunt = Some(Hunt {
                 profile_id: profile.id,
                 profile_name: profile.name.clone(),
-                names: mods.iter().map(|m| app.mod_name(m)).collect(),
+                names: mods.iter().map(|m| cx.mod_name(m)).collect(),
                 mods,
                 machine: None,
                 launched: None,
@@ -562,12 +574,12 @@ fn perform(app: &mut App, ctx: &egui::Context, act: Act) {
         }
         Act::StartHunt => {
             // Dependencies come from the catalog rows already in memory (`dependency_roots`, `modinfo_numbers`).
-            let Some(hunt) = app.console_ui.hunt.as_ref() else { return };
+            let Some(hunt) = st.hunt.as_ref() else { return };
             let meta: Vec<bisect::ModMeta> = hunt
                 .mods
                 .iter()
                 .map(|p| {
-                    let info = app.find_mod(p);
+                    let info = cx.find_mod(p);
                     bisect::ModMeta {
                         path: p.clone(),
                         workshop_id: info.and_then(|i| i.workshop_id.clone()),
@@ -577,27 +589,22 @@ fn perform(app: &mut App, ctx: &egui::Context, act: Act) {
                 })
                 .collect();
             let parents = bisect::detect_parents(&meta);
-            if let Some(hunt) = app.console_ui.hunt.as_mut() {
+            if let Some(hunt) = st.hunt.as_mut() {
                 hunt.machine = Some(Bisect::new(hunt.mods.clone(), parents));
             }
         }
-        Act::StopHunt => app.console_ui.hunt = None,
+        Act::StopHunt => st.hunt = None,
         Act::LaunchStep => {
-            let Some(paths) = app.console_ui.hunt.as_ref().and_then(|h| h.machine.as_ref()).map(|m| m.enabled_paths())
-            else {
+            let Some(paths) = st.hunt.as_ref().and_then(|h| h.machine.as_ref()).map(|m| m.enabled_paths()) else {
                 return;
             };
-            let before = app.runner.runs;
-            // Shows its own error if the game can't be started.
-            app.launch_with(ctx, Some(paths));
-            if app.runner.runs != before {
-                if let Some(h) = app.console_ui.hunt.as_mut() {
-                    h.launched = Some(app.runner.runs);
-                }
-            }
+            // The launch shows its own error if the game can't be started; the next frame sees
+            // whether it did.
+            st.step_asked = Some(cx.runner.runs);
+            out.push(Action::Launch(Some(paths)));
         }
         Act::Answer(outcome) => {
-            if let Some(h) = app.console_ui.hunt.as_mut() {
+            if let Some(h) = st.hunt.as_mut() {
                 if let Some(m) = h.machine.as_mut() {
                     m.answer(outcome);
                 }
@@ -605,48 +612,45 @@ fn perform(app: &mut App, ctx: &egui::Context, act: Act) {
             }
         }
         Act::RemoveFromProfile(i) => {
-            let Some((path, name, id, profile_name)) = app
-                .console_ui
+            let Some((path, name, id, profile_name)) = st
                 .hunt
                 .as_ref()
                 .and_then(|h| Some((h.mods.get(i)?.clone(), h.names.get(i)?.clone(), h.profile_id, h.profile_name.clone())))
             else {
                 return;
             };
-            match app.cfg.profiles.iter_mut().find(|p| p.id == id) {
+            match cx.cfg.profiles.iter().find(|p| p.id == id) {
                 Some(profile) => {
-                    let before = profile.mods.len();
-                    profile.mods.retain(|m| !same_path(m, &path));
-                    let removed = profile.mods.len() != before;
+                    let removed = profile.mods.iter().any(|m| same_path(m, &path));
                     let profile_name = profile.name.clone();
                     if removed {
-                        app.touch();
-                        app.ok(format!(
+                        out.edit_profile(id, move |p| p.mods.retain(|m| !same_path(m, &path)));
+                        out.ok(format!(
                             "\"{name}\" was removed from \"{profile_name}\". Add it back on the Profiles page if you change your mind."
                         ));
                     } else {
-                        app.ok(format!("\"{name}\" is no longer in \"{profile_name}\"."));
+                        out.ok(format!("\"{name}\" is no longer in \"{profile_name}\"."));
                     }
-                    if let Some(h) = app.console_ui.hunt.as_mut() {
+                    if let Some(h) = st.hunt.as_mut() {
                         h.removed = true;
                     }
                 }
-                None => app.err(format!("The profile \"{profile_name}\" no longer exists.")),
+                None => out.err(format!("The profile \"{profile_name}\" no longer exists.")),
             }
         }
         Act::OpenFolder(i) => {
-            let path = app.console_ui.hunt.as_ref().and_then(|h| h.mods.get(i).cloned());
+            let path = st.hunt.as_ref().and_then(|h| h.mods.get(i).cloned());
             match path {
                 Some(p) if p.is_dir() => open_in_explorer(&p),
-                Some(p) => app.err(format!("The folder {} isn't there any more.", p.display())),
+                Some(p) => out.err(format!("The folder {} isn't there any more.", p.display())),
                 None => {}
             }
         }
         Act::CopyResult => {
-            let text = app.console_ui.hunt.as_ref().and_then(|h| h.machine.as_ref().map(|m| m.summary(&h.names)));
+            let text = st.hunt.as_ref().and_then(|h| h.machine.as_ref().map(|m| m.summary(&h.names)));
             if let Some(text) = text {
                 ctx.copy_text(text);
-                app.ok("Result copied.");
+                out.ok("Result copied.");
             }
         }
     }
@@ -723,7 +727,7 @@ fn line_color(line: &ConsoleLine) -> Color32 {
     }
 }
 
-fn output_card(st: &mut State, runner: &mut Runner, ui: &mut Ui, toast: &mut Option<String>) {
+fn output_card(st: &mut State, runner: &Runner, ui: &mut Ui, toast: &mut Option<String>, out: &mut Actions) {
     theme::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.set_min_height(ui.available_height());
@@ -761,9 +765,7 @@ fn output_card(st: &mut State, runner: &mut Runner, ui: &mut Ui, toast: &mut Opt
                 });
                 ui.add_enabled_ui(!runner.lines.is_empty(), |ui| {
                     if theme::button(ui, "Clear").on_hover_text("Empty this view. The log file keeps everything.").clicked() {
-                        runner.clear();
-                        refresh_filter(st, runner);
-                        ui.ctx().request_repaint();
+                        out.push(Action::ClearOutput);
                     }
                 });
                 let total = runner.lines.len();

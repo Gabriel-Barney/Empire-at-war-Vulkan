@@ -1,6 +1,7 @@
 //! Settings: what was detected, where the game is, extra mod folders, launcher options.
 
-use crate::app::{open_in_explorer, App};
+use super::{Action, Actions, Ctx};
+use crate::app::open_in_explorer;
 use crate::steam::same_path;
 use crate::theme::{self, icon};
 use crate::{config, launch, mods};
@@ -9,24 +10,26 @@ use std::path::Path;
 
 const LABEL_W: f32 = 200.0;
 
-pub fn show(app: &mut App, ui: &mut Ui) {
+pub fn show(cx: &Ctx, ui: &mut Ui) -> Actions {
+    let mut out = Actions::default();
     theme::page_header(ui, "Settings", "Where the game lives and how the launcher behaves.");
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        detection_card(app, ui);
+        detection_card(cx, &mut out, ui);
         ui.add_space(6.0);
-        game_card(app, ui);
+        game_card(cx, &mut out, ui);
         ui.add_space(6.0);
-        extra_dirs_card(app, ui);
+        extra_dirs_card(cx, &mut out, ui);
         ui.add_space(6.0);
-        workshop_card(app, ui);
+        workshop_card(cx, &mut out, ui);
         ui.add_space(6.0);
-        launcher_card(app, ui);
+        launcher_card(cx, &mut out, ui);
         ui.add_space(24.0);
     });
+    out
 }
 
 /// The optional Steam Web API key that lets the Workshop's Browse tab search in the launcher.
-fn workshop_card(app: &mut App, ui: &mut Ui) {
+fn workshop_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) {
     let show_id = egui::Id::new("settings_show_steam_key");
     let mut show = ui.data(|d| d.get_temp::<bool>(show_id).unwrap_or(false));
     theme::card(ui, |ui| {
@@ -38,9 +41,10 @@ fn workshop_card(app: &mut App, ui: &mut Ui) {
             fixed(ui, LABEL_W, |ui| {
                 ui.label(theme::muted("Steam Web API key"));
             });
-            let before = app.cfg.settings.steam_web_api_key.clone();
+            let before = &cx.cfg.settings.steam_web_api_key;
+            let mut key = before.clone();
             ui.add(
-                egui::TextEdit::singleline(&mut app.cfg.settings.steam_web_api_key)
+                egui::TextEdit::singleline(&mut key)
                     .password(!show)
                     .desired_width(300.0)
                     .hint_text("Not set"),
@@ -48,14 +52,13 @@ fn workshop_card(app: &mut App, ui: &mut Ui) {
             if theme::icon_button(ui, icon::EYE, if show { "Hide the key" } else { "Show the key" }).clicked() {
                 show = !show;
             }
-            if app.cfg.settings.steam_web_api_key != before {
-                let trimmed = app.cfg.settings.steam_web_api_key.trim().to_owned();
-                app.cfg.settings.steam_web_api_key = trimmed;
-                app.touch();
+            if key != *before {
+                let trimmed = key.trim().to_owned();
+                out.edit(move |c| c.settings.steam_web_api_key = trimmed);
             }
             if theme::button(ui, "Get a key").on_hover_text("steamcommunity.com/dev/apikey, signed in to Steam").clicked() {
                 if let Err(e) = open_web("https://steamcommunity.com/dev/apikey") {
-                    app.err(e);
+                    out.err(e);
                 }
             }
         });
@@ -113,7 +116,7 @@ fn detect_row(ui: &mut Ui, label: &str, path: Option<&Path>, found: bool) {
 
 // ------------------------------------------------------------------ detection
 
-fn detection_card(app: &mut App, ui: &mut Ui) {
+fn detection_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) {
     let mut redetect = false;
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -124,7 +127,7 @@ fn detection_card(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
-        let s = &app.steam;
+        let s = cx.steam;
         detect_row(ui, "Steam folder", s.steam_dir.as_deref(), s.steam_dir.as_ref().is_some_and(|p| p.is_dir()));
         if s.libraries.is_empty() {
             detect_row(ui, "Steam library", None, false);
@@ -133,8 +136,8 @@ fn detection_card(app: &mut App, ui: &mut Ui) {
             let label = if s.libraries.len() == 1 { "Steam library".to_owned() } else { format!("Steam library {}", i + 1) };
             detect_row(ui, &label, Some(lib), lib.is_dir());
         }
-        let foc = mods::foc_dir(s, &app.cfg.settings);
-        let overridden = match (&foc, &app.cfg.settings.foc_dir_override) {
+        let foc = mods::foc_dir(s, &cx.cfg.settings);
+        let overridden = match (&foc, &cx.cfg.settings.foc_dir_override) {
             (Some(f), Some(o)) => same_path(f, o),
             _ => false,
         };
@@ -150,23 +153,30 @@ fn detection_card(app: &mut App, ui: &mut Ui) {
         detect_row(ui, "Workshop folder", s.workshop_dir.as_deref(), s.workshop_dir.as_ref().is_some_and(|p| p.is_dir()));
     });
     if redetect {
-        app.rescan_mods();  // the install and the mods again, from alamo_mod_check --list
-        if mods::foc_dir(&app.steam, &app.cfg.settings).is_some() {
-            app.ok(format!("Detection finished. {} mods found.", app.mods.len()));
-        } else {
-            app.err("Forces of Corruption still wasn't found. Choose its folder under Game.");
-        }
+        out.push(Action::RescanMods); // the install and the mods again, from alamo_mod_check --list
+        out.then(detection_result);
     }
+}
+
+/// What "Detect again" found, said once the rescan is done.
+fn detection_result(cx: &Ctx) -> Actions {
+    let mut out = Actions::default();
+    if mods::foc_dir(cx.steam, &cx.cfg.settings).is_some() {
+        out.ok(format!("Detection finished. {} mods found.", cx.mods.len()));
+    } else {
+        out.err("Forces of Corruption still wasn't found. Choose its folder under Game.");
+    }
+    out
 }
 
 // ------------------------------------------------------------------ game
 
-fn game_card(app: &mut App, ui: &mut Ui) {
+fn game_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) {
     theme::card(ui, |ui| {
         theme::overline(ui, "Game");
 
         // ---- alamo_game.exe
-        let exe = app.cfg.settings.game_exe.clone();
+        let exe = cx.cfg.settings.game_exe.clone();
         ui.horizontal(|ui| {
             ui.label(theme::strong("alamo_game.exe"));
             match &exe {
@@ -178,8 +188,7 @@ fn game_card(app: &mut App, ui: &mut Ui) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let clear = ui.add_enabled_ui(exe.is_some(), |ui| theme::button(ui, "Clear")).inner;
                 if clear.clicked() {
-                    app.cfg.settings.game_exe = None;
-                    app.touch();
+                    out.edit(|c| c.settings.game_exe = None);
                 }
                 if theme::button(ui, "Browse").clicked() {
                     let mut dialog =
@@ -188,8 +197,7 @@ fn game_card(app: &mut App, ui: &mut Ui) {
                         dialog = dialog.set_directory(dir);
                     }
                     if let Some(p) = dialog.pick_file() {
-                        app.cfg.settings.game_exe = Some(p);
-                        app.touch();
+                        out.edit(move |c| c.settings.game_exe = Some(p));
                     }
                 }
             });
@@ -211,8 +219,8 @@ fn game_card(app: &mut App, ui: &mut Ui) {
         ui.add_space(6.0);
 
         // ---- Forces of Corruption override
-        let over = app.cfg.settings.foc_dir_override.clone();
-        let effective = mods::foc_dir(&app.steam, &app.cfg.settings);
+        let over = cx.cfg.settings.foc_dir_override.clone();
+        let effective = mods::foc_dir(cx.steam, &cx.cfg.settings);
         ui.horizontal(|ui| {
             ui.label(theme::strong("Forces of Corruption folder"));
             match (&over, &effective) {
@@ -224,9 +232,8 @@ fn game_card(app: &mut App, ui: &mut Ui) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let reset = ui.add_enabled_ui(over.is_some(), |ui| theme::button(ui, "Use detected")).inner;
                 if reset.clicked() {
-                    app.cfg.settings.foc_dir_override = None;
-                    app.touch();
-                    app.rescan_mods();
+                    out.edit(|c| c.settings.foc_dir_override = None);
+                    out.push(Action::RescanMods);
                 }
                 if theme::button(ui, "Browse").clicked() {
                     let mut dialog = rfd::FileDialog::new().set_title("Choose the Forces of Corruption folder");
@@ -235,11 +242,10 @@ fn game_card(app: &mut App, ui: &mut Ui) {
                     }
                     if let Some(p) = dialog.pick_folder() {
                         if p.join("Data").is_dir() {
-                            app.cfg.settings.foc_dir_override = Some(p);
-                            app.touch();
-                            app.rescan_mods();
+                            out.edit(move |c| c.settings.foc_dir_override = Some(p));
+                            out.push(Action::RescanMods);
                         } else {
-                            app.err(format!(
+                            out.err(format!(
                                 "{} has no Data folder, so it isn't a Forces of Corruption folder.",
                                 p.display()
                             ));
@@ -269,7 +275,7 @@ fn game_card(app: &mut App, ui: &mut Ui) {
 
 // ------------------------------------------------------------------ extra mod folders
 
-fn extra_dirs_card(app: &mut App, ui: &mut Ui) {
+fn extra_dirs_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) {
     let mut remove: Option<usize> = None;
     let mut add = false;
     theme::card(ui, |ui| {
@@ -284,11 +290,11 @@ fn extra_dirs_card(app: &mut App, ui: &mut Ui) {
         ui.label(theme::faint(
             "Looked in as well as the game's Mods folder and the Workshop. A folder can be one mod, or a folder full of mods.",
         ));
-        if app.cfg.settings.extra_mod_dirs.is_empty() {
+        if cx.cfg.settings.extra_mod_dirs.is_empty() {
             theme::empty_state(ui, icon::FOLDER, "No extra folders", "Add one if you keep mods somewhere else.");
             return;
         }
-        for (i, dir) in app.cfg.settings.extra_mod_dirs.iter().enumerate() {
+        for (i, dir) in cx.cfg.settings.extra_mod_dirs.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon::FOLDER).color(theme::MUTED));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -307,27 +313,36 @@ fn extra_dirs_card(app: &mut App, ui: &mut Ui) {
         }
     });
     if let Some(i) = remove {
-        app.cfg.settings.extra_mod_dirs.remove(i);
-        app.touch();
-        app.rescan_mods();
+        out.edit(move |c| {
+            c.settings.extra_mod_dirs.remove(i);
+        });
+        out.push(Action::RescanMods);
     }
     if add {
         if let Some(p) = rfd::FileDialog::new().set_title("Choose a mod folder, or a folder of mods").pick_folder() {
-            if app.cfg.settings.extra_mod_dirs.iter().any(|d| same_path(d, &p)) {
-                app.err("That folder is already in the list.");
-            } else {
-                app.cfg.settings.extra_mod_dirs.push(p);
-                app.touch();
-                let before = app.mods.len();
-                app.rescan_mods();
-                match app.mods.len().saturating_sub(before) {
-                    0 => app.ok("Folder added. No new mods were found in it."),
-                    1 => app.ok("Folder added. 1 new mod found."),
-                    n => app.ok(format!("Folder added. {n} new mods found.")),
-                }
-            }
+            add_extra_dir(cx, out, p);
         }
     }
+}
+
+/// Adds a folder to look for mods in, rescans, and says how many new mods it brought.
+fn add_extra_dir(cx: &Ctx, out: &mut Actions, dir: std::path::PathBuf) {
+    if cx.cfg.settings.extra_mod_dirs.iter().any(|d| same_path(d, &dir)) {
+        out.err("That folder is already in the list.");
+        return;
+    }
+    out.edit(move |c| c.settings.extra_mod_dirs.push(dir));
+    let before = cx.mods.len();
+    out.push(Action::RescanMods);
+    out.then(move |cx| {
+        let mut out = Actions::default();
+        match cx.mods.len().saturating_sub(before) {
+            0 => out.ok("Folder added. No new mods were found in it."),
+            1 => out.ok("Folder added. 1 new mod found."),
+            n => out.ok(format!("Folder added. {n} new mods found.")),
+        }
+        out
+    });
 }
 
 // ------------------------------------------------------------------ launcher
@@ -353,13 +368,14 @@ fn info_row(ui: &mut Ui, label: &str, path: Option<&Path>, open: bool) {
     });
 }
 
-fn launcher_card(app: &mut App, ui: &mut Ui) {
+fn launcher_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) {
     let mut changed = false;
+    let mut gpu = cx.cfg.settings.gpu_rendering;
     theme::card(ui, |ui| {
         theme::overline(ui, "Launcher");
         changed = theme::toggle_row(
             ui,
-            &mut app.cfg.settings.gpu_rendering,
+            &mut gpu,
             "Draw the launcher window with the GPU",
             "Off uses a software renderer so the launcher never touches the graphics card. Takes effect the next time the launcher starts.",
         );
@@ -374,6 +390,40 @@ fn launcher_card(app: &mut App, ui: &mut Ui) {
         ));
     });
     if changed {
-        app.touch();
+        out.edit(move |c| c.settings.gpu_rendering = gpu);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::testing::{frame, toasts, World};
+
+    #[test]
+    fn the_page_draws_from_a_context_alone() {
+        let world = World::default();
+        let mut actions = Vec::new();
+        frame(|ui| actions = show(&world.ctx(), ui).into_vec());
+        assert!(actions.is_empty(), "drawing alone asks for nothing");
+    }
+
+    #[test]
+    fn adding_an_extra_folder_edits_the_config_rescans_and_reports_the_new_mods() {
+        let mut world = World::default();
+        let dir = std::path::PathBuf::from(r"D:\More mods");
+        let mut out = Actions::default();
+        add_extra_dir(&world.ctx(), &mut out, dir.clone());
+
+        let rest = world.apply(out.into_vec());
+        assert_eq!(world.cfg.settings.extra_mod_dirs, vec![dir.clone()]);
+        assert!(matches!(rest.first(), Some(Action::RescanMods)), "the rescan comes before the report");
+        assert_eq!(toasts(&rest), vec![("Folder added. No new mods were found in it.".to_owned(), false)]);
+
+        // The same folder again is refused, and nothing changes.
+        let mut out = Actions::default();
+        add_extra_dir(&world.ctx(), &mut out, dir);
+        let rest = world.apply(out.into_vec());
+        assert_eq!(world.cfg.settings.extra_mod_dirs.len(), 1);
+        assert_eq!(toasts(&rest), vec![("That folder is already in the list.".to_owned(), true)]);
     }
 }

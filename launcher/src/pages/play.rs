@@ -1,11 +1,12 @@
 //! The landing page: what's about to be launched, and the button that launches it.
 
-use super::profiles;
-use crate::app::{clock, open_in_explorer, App, Page};
+use super::{profiles, Action, Actions, Ctx};
+use crate::app::{clock, open_in_explorer, Page};
 use crate::conflicts::Report;
 use crate::diagnostics::{self, Finding, Fix, Severity};
 use crate::saves::{self, SaveInfo};
 use crate::theme::{self, icon};
+use crate::workshop::Workshop;
 use crate::{launch, mods, runner, video};
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Layout, Rect, RichText,
@@ -33,27 +34,28 @@ const FRAME_CAPS: [(Option<i32>, &str); 10] = [
     (Some(240), "240 fps"),
 ];
 
-pub fn show(app: &mut App, ui: &mut Ui) {
+/// `report` is the conflict check's report for the active profile (shared with Profiles), `None`
+/// while it is being worked out.
+pub fn show(cx: &Ctx, ws: &Workshop, report: Option<&Report>, ui: &mut Ui) -> Actions {
+    let mut out = Actions::default();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         theme::page_header(ui, "Play", "Start the game with the active profile.");
 
         // Only these stop the Launch button. Everything else on this page is advice.
-        let blockers = launch::blockers(&app.cfg, &app.steam);
-        hero(app, ui, blockers.is_empty());
+        let blockers = launch::blockers(cx.cfg, cx.steam);
+        hero(cx, &mut out, ui, blockers.is_empty());
 
-        // The conflict check runs in the background; its report is shared with Profiles.
-        let report = profiles::conflict_report(app, ui.ctx());
         let mut run_diagnostics = false;
 
         if !blockers.is_empty() {
             ui.add_space(4.0);
-            run_diagnostics |= problem_strip(app, ui, &blockers);
+            run_diagnostics |= problem_strip(&mut out, ui, &blockers);
         }
-        if let Some(report) = report.as_deref() {
+        if let Some(report) = report {
             let order: Vec<&str> = report.order_warnings().iter().map(|w| w.text.as_str()).collect();
             if !order.is_empty() {
                 ui.add_space(4.0);
-                run_diagnostics |= order_strip(app, ui, &order);
+                run_diagnostics |= order_strip(&mut out, ui, &order);
             }
         }
 
@@ -61,26 +63,27 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
             ui.columns(3, |cols| {
-                play_time_card(app, &mut cols[0]);
-                saves_card(app, &mut cols[1]);
-                options_card(app, &mut cols[2]);
+                play_time_card(cx, &mut cols[0]);
+                saves_card(cx, &mut out, &mut cols[1]);
+                options_card(cx, &mut out, &mut cols[2]);
             });
         });
 
         ui.add_space(6.0);
-        run_diagnostics |= command_card(app, ui);
+        run_diagnostics |= command_card(cx, &mut out, ui);
         ui.add_space(24.0);
 
         if run_diagnostics {
-            start_diagnostics(app, ui.ctx(), report.as_deref());
+            start_diagnostics(cx, ws, ui.ctx(), report);
         }
-        diagnostics_modal(app, ui.ctx(), report.as_deref());
+        diagnostics_modal(cx, ws, &mut out, ui.ctx(), report);
     });
+    out
 }
 
 // ------------------------------------------------------------------ hero banner
 
-fn hero(app: &mut App, ui: &mut Ui, launchable: bool) {
+fn hero(cx: &Ctx, out: &mut Actions, ui: &mut Ui, launchable: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BANNER_H), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
@@ -89,14 +92,14 @@ fn hero(app: &mut App, ui: &mut Ui, launchable: bool) {
     let radius = CornerRadius::same(BANNER_RADIUS);
 
     // Art: the first mod in load order whose picture can actually be shown.
-    let splashes: Vec<PathBuf> = app
+    let splashes: Vec<PathBuf> = cx
         .cfg
         .active()
         .mods
         .iter()
-        .filter_map(|p| app.find_mod(p).and_then(|m| m.splash.clone()))
+        .filter_map(|p| cx.find_mod(p).and_then(|m| m.splash.clone()))
         .collect();
-    let art = splashes.iter().find_map(|p| app.tex.get(&ctx, p));
+    let art = splashes.iter().find_map(|p| cx.tex.get(&ctx, p));
 
     let painter = ui.painter().clone();
     painter.rect_filled(rect, radius, Color32::from_rgb(9, 13, 24));
@@ -121,7 +124,7 @@ fn hero(app: &mut App, ui: &mut Ui, launchable: bool) {
     painter.rect_stroke(rect, radius, Stroke::new(7.0_f32, theme::BG), StrokeKind::Outside);
     painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, Color32::from_white_alpha(20)), StrokeKind::Inside);
 
-    let running = app.runner.is_running();
+    let running = cx.runner.is_running();
     let pad = 26.0;
 
     // ---- launch / stop button
@@ -166,9 +169,9 @@ fn hero(app: &mut App, ui: &mut Ui, launchable: bool) {
     };
     if resp.clicked() {
         if running {
-            app.runner.stop();
+            out.push(Action::StopGame);
         } else {
-            app.launch(&ctx);
+            out.push(Action::Launch(None));
         }
     }
 
@@ -178,7 +181,7 @@ fn hero(app: &mut App, ui: &mut Ui, launchable: bool) {
         let text_rect = painter.text(
             pos2(btn.left() - 18.0, btn.center().y),
             Align2::RIGHT_CENTER,
-            format!("Running · {}", clock(app.runner.elapsed())),
+            format!("Running · {}", clock(cx.runner.elapsed())),
             FontId::new(14.0, theme::semibold()),
             Color32::WHITE,
         );
@@ -187,10 +190,10 @@ fn hero(app: &mut App, ui: &mut Ui, launchable: bool) {
     }
 
     // ---- profile name and mods, bottom-left
-    let mods_line = if app.cfg.active().mods.is_empty() {
+    let mods_line = if cx.cfg.active().mods.is_empty() {
         "Unmodded Forces of Corruption".to_owned()
     } else {
-        app.cfg.active().mods.iter().map(|p| app.mod_name(p)).collect::<Vec<_>>().join("  ›  ")
+        cx.cfg.active().mods.iter().map(|p| cx.mod_name(p)).collect::<Vec<_>>().join("  ›  ")
     };
     let left = rect.left() + pad;
     let right = (rect.right() - pad - reserved).max(left + 140.0).min(rect.right() - pad);
@@ -202,7 +205,7 @@ fn hero(app: &mut App, ui: &mut Ui, launchable: bool) {
     child.add(egui::Label::new(RichText::new(mods_line).size(14.0).color(Color32::from_rgb(208, 215, 228))).truncate());
     child.add(
         egui::Label::new(
-            RichText::new(app.cfg.active().name.clone()).size(30.0).family(theme::semibold()).color(Color32::WHITE),
+            RichText::new(cx.cfg.active().name.clone()).size(30.0).family(theme::semibold()).color(Color32::WHITE),
         )
         .truncate(),
     );
@@ -311,17 +314,17 @@ fn warning_strip(ui: &mut Ui, heading: &str, lines: &[&str], note: &str, buttons
         });
 }
 
-fn apply_fix(app: &mut App, fix: &Fix) {
+fn apply_fix(out: &mut Actions, fix: &Fix) {
     match fix {
-        Fix::OpenSettings => app.page = Page::Settings,
-        Fix::OpenProfiles => app.page = Page::Profiles,
-        Fix::OpenMods => app.page = Page::Mods,
+        Fix::OpenSettings => out.navigate(Page::Settings),
+        Fix::OpenProfiles => out.navigate(Page::Profiles),
+        Fix::OpenMods => out.navigate(Page::Mods),
         Fix::OpenFolder(path) => open_in_explorer(path),
     }
 }
 
 /// What stops the game from launching. Returns true when "Run diagnostics" was pressed.
-fn problem_strip(app: &mut App, ui: &mut Ui, blockers: &[Finding]) -> bool {
+fn problem_strip(out: &mut Actions, ui: &mut Ui, blockers: &[Finding]) -> bool {
     let lines: Vec<&str> = blockers.iter().map(|f| f.detail.as_str()).collect();
     // One button per place a problem can be fixed.
     let mut fixes: Vec<&Fix> = Vec::new();
@@ -341,13 +344,13 @@ fn problem_strip(app: &mut App, ui: &mut Ui, blockers: &[Finding]) -> bool {
         run = theme::button(ui, "Run diagnostics").clicked();
     });
     if let Some(fix) = chosen {
-        apply_fix(app, &fix);
+        apply_fix(out, &fix);
     }
     run
 }
 
 /// Advice from the conflict check. It never disables Launch.
-fn order_strip(app: &mut App, ui: &mut Ui, warnings: &[&str]) -> bool {
+fn order_strip(out: &mut Actions, ui: &mut Ui, warnings: &[&str]) -> bool {
     let mut open = false;
     let mut run = false;
     warning_strip(
@@ -361,7 +364,7 @@ fn order_strip(app: &mut App, ui: &mut Ui, warnings: &[&str]) -> bool {
         },
     );
     if open {
-        app.page = Page::Profiles;
+        out.navigate(Page::Profiles);
     }
     run
 }
@@ -385,10 +388,9 @@ fn diagnostics_state(ctx: &egui::Context) -> Arc<Mutex<Diagnostics>> {
 }
 
 /// Everything the checks need, gathered on the UI thread (no disk access worth the name).
-fn diagnostics_input(app: &App, report: Option<&Report>) -> diagnostics::Input {
-    let profile = app.cfg.active();
-    let ws = app.mods_ui.workshop();
-    let workshop_dir = app.steam.workshop_dir.as_deref();
+fn diagnostics_input(cx: &Ctx, ws: &Workshop, report: Option<&Report>) -> diagnostics::Input {
+    let profile = cx.cfg.active();
+    let workshop_dir = cx.steam.workshop_dir.as_deref();
     let mods = profile
         .mods
         .iter()
@@ -406,15 +408,15 @@ fn diagnostics_input(app: &App, report: Option<&Report>) -> diagnostics::Input {
                     percent: s.percent(),
                 }
             });
-            diagnostics::ModEntry { name: app.mod_name(path), path: path.clone(), workshop_id: id, steam }
+            diagnostics::ModEntry { name: cx.mod_name(path), path: path.clone(), workshop_id: id, steam }
         })
         .collect();
     diagnostics::Input {
-        game_exe: app.cfg.settings.game_exe.clone(),
-        foc: mods::foc_dir(&app.steam, &app.cfg.settings),
+        game_exe: cx.cfg.settings.game_exe.clone(),
+        foc: mods::foc_dir(cx.steam, &cx.cfg.settings),
         mods,
         workshop_acf: workshop_dir.and_then(diagnostics::workshop_acf_path),
-        saves_dir: app.saves_dir(),
+        saves_dir: cx.saves_dir(),
         video_preset: profile
             .video_preset
             .as_ref()
@@ -427,8 +429,9 @@ fn diagnostics_input(app: &App, report: Option<&Report>) -> diagnostics::Input {
 }
 
 /// Opens the panel and starts a run on a worker thread (some checks read files and ask
-/// the graphics driver).
-fn start_diagnostics(app: &mut App, ctx: &egui::Context, report: Option<&Report>) {
+/// the graphics driver). The command palette's "Run diagnostics" calls it too; the results
+/// show on this page.
+pub fn start_diagnostics(cx: &Ctx, ws: &Workshop, ctx: &egui::Context, report: Option<&Report>) {
     let state = diagnostics_state(ctx);
     let mut d = state.lock().unwrap_or_else(|e| e.into_inner());
     d.open = true;
@@ -437,8 +440,8 @@ fn start_diagnostics(app: &mut App, ctx: &egui::Context, report: Option<&Report>
     }
     d.results = None;
     d.error = None;
-    d.profile = app.cfg.active().name.clone();
-    let input = diagnostics_input(app, report);
+    d.profile = cx.cfg.active().name.clone();
+    let input = diagnostics_input(cx, ws, report);
     let (tx, rx) = mpsc::channel();
     let repaint = ctx.clone();
     let spawned = std::thread::Builder::new().name("diagnostics".into()).spawn(move || {
@@ -450,14 +453,6 @@ fn start_diagnostics(app: &mut App, ctx: &egui::Context, report: Option<&Report>
         Ok(_) => d.running = Some(rx),
         Err(e) => d.error = Some(format!("The diagnostics couldn't start: {e}")),
     }
-}
-
-/// Starts a diagnostics run and opens its panel, from outside the page (the command
-/// palette's "Run diagnostics"). The results show on the Play page.
-#[allow(dead_code)] // called by the command palette
-pub fn run_diagnostics(app: &mut App, ctx: &egui::Context) {
-    let report = profiles::conflict_report(app, ctx);
-    start_diagnostics(app, ctx, report.as_deref());
 }
 
 fn finding_row(ui: &mut Ui, f: &Finding, chosen: &mut Option<Fix>) {
@@ -495,7 +490,7 @@ fn finding_row(ui: &mut Ui, f: &Finding, chosen: &mut Option<Fix>) {
     });
 }
 
-fn diagnostics_modal(app: &mut App, ctx: &egui::Context, report: Option<&Report>) {
+fn diagnostics_modal(cx: &Ctx, ws: &Workshop, out: &mut Actions, ctx: &egui::Context, report: Option<&Report>) {
     let state = diagnostics_state(ctx);
     let mut close = false;
     let mut rerun = false;
@@ -589,13 +584,13 @@ fn diagnostics_modal(app: &mut App, ctx: &egui::Context, report: Option<&Report>
         }
     }
     if let Some(fix) = chosen {
-        apply_fix(app, &fix);
+        apply_fix(out, &fix);
     }
     if copied {
-        app.ok("Diagnostics copied");
+        out.ok("Diagnostics copied");
     }
     if rerun {
-        start_diagnostics(app, ctx, report);
+        start_diagnostics(cx, ws, ctx, report);
     }
 }
 
@@ -609,24 +604,24 @@ fn stat_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn play_time_card(app: &mut App, ui: &mut Ui) {
-    let profile = app.cfg.active();
+fn play_time_card(cx: &Ctx, ui: &mut Ui) {
+    let profile = cx.cfg.active();
     let live = |id: u64| {
         // Time from the session in progress isn't banked until the game exits.
-        if app.runner.running_profile() == Some(id) {
-            app.runner.elapsed().as_secs()
+        if cx.runner.running_profile() == Some(id) {
+            cx.runner.elapsed().as_secs()
         } else {
             0
         }
     };
     let mine = profile.play_seconds + live(profile.id);
-    let total: u64 = app.cfg.profiles.iter().map(|p| p.play_seconds + live(p.id)).sum();
+    let total: u64 = cx.cfg.profiles.iter().map(|p| p.play_seconds + live(p.id)).sum();
     let last = match profile.last_played {
         Some(ts) if ts > 0 => theme::fmt_time(SystemTime::UNIX_EPOCH + Duration::from_secs(ts as u64)),
         _ => "Never".to_owned(),
     };
     let name = profile.name.clone();
-    let count = app.cfg.profiles.len();
+    let count = cx.cfg.profiles.len();
 
     stat_card(ui, |ui| {
         theme::overline(ui, "Play time");
@@ -651,9 +646,9 @@ struct SavesCache {
     total: usize,
 }
 
-fn latest_saves(app: &App, ui: &Ui) -> SavesCache {
+fn latest_saves(cx: &Ctx, ui: &Ui) -> SavesCache {
     let id = egui::Id::new("play_latest_saves");
-    let dir = app.saves_dir();
+    let dir = cx.saves_dir();
     let now = ui.input(|i| i.time);
     if let Some(c) = ui.data(|d| d.get_temp::<SavesCache>(id)) {
         if c.dir == dir && now - c.read_at < 3.0 {
@@ -668,8 +663,8 @@ fn latest_saves(app: &App, ui: &Ui) -> SavesCache {
     cache
 }
 
-fn saves_card(app: &mut App, ui: &mut Ui) {
-    let cache = latest_saves(app, ui);
+fn saves_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) {
+    let cache = latest_saves(cx, ui);
     stat_card(ui, |ui| {
         ui.horizontal(|ui| {
             theme::overline(ui, "Latest saves");
@@ -679,7 +674,7 @@ fn saves_card(app: &mut App, ui: &mut Ui) {
                     .add(egui::Button::new(RichText::new(label).size(12.0).color(theme::ACCENT_HI)).frame(false))
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 if link.clicked() {
-                    app.page = Page::Saves;
+                    out.navigate(Page::Saves);
                 }
             });
         });
@@ -752,10 +747,11 @@ fn small_empty(ui: &mut Ui, glyph: &str, heading: &str, body: &str) {
     });
 }
 
-fn options_card(app: &mut App, ui: &mut Ui) {
+fn options_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) {
     let mut changed = false;
+    let mut options = cx.cfg.active().options.clone();
     stat_card(ui, |ui| {
-        let o = &mut app.cfg.active_mut().options;
+        let o = &mut options;
         theme::overline(ui, "Quick launch options");
         ui.add_space(2.0);
         changed |= theme::toggle_row(ui, &mut o.skip_intro, "Skip intro", "Go straight to the main menu");
@@ -782,16 +778,17 @@ fn options_card(app: &mut App, ui: &mut Ui) {
             });
     });
     if changed {
-        app.touch();
+        let id = cx.cfg.active().id;
+        out.edit_profile(id, move |p| p.options = options);
     }
 }
 
 // ------------------------------------------------------------------ command line
 
 /// Returns true when "Run diagnostics" was pressed.
-fn command_card(app: &mut App, ui: &mut Ui) -> bool {
-    let args = launch::args_for(&app.cfg, &app.steam, app.cfg.active());
-    let exe = app.cfg.settings.game_exe.clone();
+fn command_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) -> bool {
+    let args = launch::args_for(cx.cfg, cx.steam, cx.cfg.active());
+    let exe = cx.cfg.settings.game_exe.clone();
     let exe_text = match &exe {
         Some(p) => runner::display_args(&[p.to_string_lossy().into_owned()]),
         None => "alamo_game.exe".to_owned(),
@@ -825,7 +822,7 @@ fn command_card(app: &mut App, ui: &mut Ui) -> bool {
         };
     });
     if copied {
-        app.ok("Command copied");
+        out.ok("Command copied");
     }
     run_diagnostics
 }
