@@ -37,7 +37,11 @@ struct BattleScriptHookRow {
     HookWire story;
     HookWire object_scripts;  // added to the story hooks when the host runs object scripts
     HookWire ai;
+    // #816: why a hook the story or object-script VMs get is not wired for the AI VMs (empty: wired for them, or story-only
+    // host plumbing with no AI counterpart). kNoShippedAiCaller: #808's script scan found no battle-AI caller.
+    std::string_view ai_unwired_reason{};
 };
+inline constexpr std::string_view kNoShippedAiCaller = "no shipped AI script reaches it; behaviour change without evidence";
 std::span<const BattleScriptHookRow> battle_script_hook_table();
 // The row's wire for `vm` (ObjectScripts: the story column, else the object_scripts column); none for an unknown hook.
 HookWire battle_script_hook_wire(BattleVm vm, std::string_view name);

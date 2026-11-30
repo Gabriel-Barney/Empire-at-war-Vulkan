@@ -931,25 +931,36 @@ void test_battle_script_hook_table() {
             if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
             CHECK(listed);
         }
-        const size_t want_count = vm == BattleVm::Story ? 63 + kFog : vm == BattleVm::ObjectScripts ? 68 + kFog : 56 + (kFog ? 2 : 0);
+        const size_t want_count = vm == BattleVm::Story ? 63 + kFog : vm == BattleVm::ObjectScripts ? 68 + kFog : 62 + (kFog ? 2 : 0);
         std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
         CHECK(wired == want_count);
     }
-    // the 11 drift hooks: story or object-script VMs only
-    const std::string_view drift[] = {"ObjectBridge.ship_name", "ObjectBridge.anim_frame", "ObjectBridge.container_of",
-                                      "ObjectBridge.contents_of", "ObjectBridge.invulnerable_changed",
-                                      "ObjectBridge.prevent_ai_usage", "ObjectBridge.has_model", "ObjectBridge.spawn_facing",
-                                      "TacticalScriptHooks.station_readiness", "TacticalScriptHooks.station_fire",
-                                      "RemainingScriptHooks.can_garrison_fire"};
-    for (const std::string_view h : drift) {
+    // #816 (#808's classification): the parity gaps wired for the AI VMs (ship_name already was, outside the table) ...
+    const std::string_view wired_for_ai[] = {"ObjectBridge.ship_name", "ObjectBridge.container_of", "ObjectBridge.contents_of",
+                                             "TacticalScriptHooks.station_readiness", "TacticalScriptHooks.station_fire",
+                                             "RemainingScriptHooks.battle_planet_corruption"};
+    for (const std::string_view h : wired_for_ai) CHECK(battle_script_hook_wire(BattleVm::Ai, h) != HookWire::none);
+    CHECK(battle_script_hook_wire(BattleVm::Ai, "RemainingScriptHooks.battle_planet_corruption") == HookWire::host);
+    // ... and the rest left unwired with #808's reason
+    const std::string_view no_ai_caller[] = {"ObjectBridge.invulnerable_changed", "RemainingScriptHooks.can_garrison_fire",
+                                             "ObjectBridge.anim_frame", "ObjectBridge.has_model", "ObjectBridge.prevent_ai_usage",
+                                             "ObjectBridge.spawn_facing", "TacticalScriptHooks.resume_hyperspace_in"};
+    for (const std::string_view h : no_ai_caller) {
         CHECK(battle_script_hook_wire(BattleVm::Ai, h) == HookWire::none);
         CHECK(battle_script_hook_wire(BattleVm::ObjectScripts, h) != HookWire::none);
+        for (const BattleScriptHookRow& row : table)
+            if (row.name == h) CHECK(row.ai_unwired_reason == kNoShippedAiCaller);
     }
-    size_t story_not_ai = 0;  // the drift plus the story host's own three (hyperspace hold, bribe planet, fog globals)
-    for (const BattleScriptHookRow& row : table)
-        story_not_ai += battle_script_hook_wire(BattleVm::ObjectScripts, row.name) != HookWire::none &&
-                        battle_script_hook_wire(BattleVm::Ai, row.name) == HookWire::none;
-    CHECK(story_not_ai == 14);
+    // every hook the story or object-script VMs get and the AI VMs do not carries a reason; a wired one none
+    size_t story_not_ai = 0;
+    for (const BattleScriptHookRow& row : table) {
+        const bool gap = battle_script_hook_wire(BattleVm::ObjectScripts, row.name) != HookWire::none &&
+                         battle_script_hook_wire(BattleVm::Ai, row.name) == HookWire::none;
+        story_not_ai += gap ? 1 : 0;
+        if (gap != !row.ai_unwired_reason.empty()) std::printf("  %.*s: reason %s\n", static_cast<int>(row.name.size()), row.name.data(), gap ? "missing" : "on a wired row");
+        CHECK(gap == !row.ai_unwired_reason.empty());
+    }
+    CHECK(story_not_ai == 8);  // the seven above and the fog globals (Disable_Rendering without a fog)
     CHECK(battle_script_hook_wire(BattleVm::Ai, "RemainingScriptHooks.move_to") == HookWire::host);
     CHECK(battle_script_hook_wire(BattleVm::Story, "RemainingScriptHooks.move_to") == HookWire::battle);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ObjectBridge.no_such_hook") == HookWire::none);

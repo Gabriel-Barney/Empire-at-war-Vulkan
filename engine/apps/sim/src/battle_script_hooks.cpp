@@ -17,8 +17,11 @@ constexpr HookWire N = HookWire::none;
 constexpr HookWire B = HookWire::battle;
 constexpr HookWire H = HookWire::host;
 
-// Which VM gets which hook: today's sets, unchanged by #815. Columns: story VMs, added for object-script sessions, AI VMs.
-// The story-only rows marked "drift" are the 11 hooks #808 / #816 classify (wired for story VMs, not for AI VMs).
+// Which VM gets which hook. Columns: story VMs, added for object-script sessions, AI VMs, and for a hook the story VMs get
+// and the AI VMs do not, why (#816, from #808's classification: a hook is wired for the AI VMs when a shipped battle-AI
+// script reaches it, otherwise left unwired with kNoShippedAiCaller). The AI VMs' wiring is BattleAi's constructor; with
+// the AI lane on it also layers the captured-view reads and queued writes on top (BattleAi::wrap_lane_hooks).
+constexpr std::string_view kR = kNoShippedAiCaller;
 constexpr BattleScriptHookRow kTable[] = {
     // name                                          story object_scripts ai
     {"ObjectBridge.is_enemy",                           B, N, B},
@@ -27,25 +30,25 @@ constexpr BattleScriptHookRow kTable[] = {
     {"ObjectBridge.team_company_type",                  B, N, B},
     {"ObjectBridge.map_hint",                           B, N, B},
     {"ObjectBridge.reinforce_facing",                   B, N, B},
-    {"ObjectBridge.ship_name",                          B, N, N},  // drift
-    {"ObjectBridge.anim_frame",                         B, N, N},  // drift
+    {"ObjectBridge.ship_name",                          B, N, B},  // #816: was wired for the AI VMs outside the table (CampaignBattles::ai_begin)
+    {"ObjectBridge.anim_frame",                         B, N, N, kR},
     {"ObjectBridge.spawn_ability_target",               B, N, B},
     {"ObjectBridge.raise_order_replaced",               B, N, B},
-    {"ObjectBridge.container_of",                       B, N, N},  // drift
-    {"ObjectBridge.contents_of",                        B, N, N},  // drift
+    {"ObjectBridge.container_of",                       B, N, B},  // #816 (lane: the captured garrisons)
+    {"ObjectBridge.contents_of",                        B, N, B},  // #816 (lane: the captured garrisons)
     {"ObjectBridge.order_finished",                     N, N, B},
-    {"ObjectBridge.invulnerable_changed",               N, B, N},  // drift
+    {"ObjectBridge.invulnerable_changed",               N, B, N, kR},
     {"ObjectBridge.opportunity_fire_changed",           N, B, B},
-    {"ObjectBridge.prevent_ai_usage",                   N, H, N},  // drift
-    {"ObjectBridge.has_model",                          N, B, N},  // drift
-    {"ObjectBridge.spawn_facing",                       N, B, N},  // drift
+    {"ObjectBridge.prevent_ai_usage",                   N, H, N, kR},
+    {"ObjectBridge.has_model",                          N, B, N, kR},
+    {"ObjectBridge.spawn_facing",                       N, B, N, kR},
     {"TacticalScriptHooks.weapon_readiness",            B, N, B},
     {"TacticalScriptHooks.begin_targeting",             B, N, B},
     {"TacticalScriptHooks.fire_at_object",              B, N, B},
     {"TacticalScriptHooks.fire_lobbing_at",             B, N, B},
     {"TacticalScriptHooks.special_weapons_allowed",     B, N, B},
-    {"TacticalScriptHooks.station_readiness",           B, N, N},  // drift
-    {"TacticalScriptHooks.station_fire",                B, N, N},  // drift
+    {"TacticalScriptHooks.station_readiness",           B, N, B},  // #816 (lane: the captured readiness)
+    {"TacticalScriptHooks.station_fire",                B, N, B},  // #816 (lane: queued, answered from the captured can-fire test)
     {"TacticalScriptHooks.tsw_state",                   B, N, B},
     {"TacticalScriptHooks.tsw_fire",                    B, N, B},
     {"TacticalScriptHooks.engines_online",              B, N, B},
@@ -54,7 +57,7 @@ constexpr BattleScriptHookRow kTable[] = {
     {"TacticalScriptHooks.face_immediate",              B, N, B},
     {"TacticalScriptHooks.movement_first_lock",         B, N, B},
     {"TacticalScriptHooks.hyperspace_out_link",         B, N, B},
-    {"TacticalScriptHooks.resume_hyperspace_in",        H, N, N},
+    {"TacticalScriptHooks.resume_hyperspace_in",        H, N, N, kR},
     {"TacticalScriptHooks.set_new_environment",         B, N, B},
     {"TacticalScriptHooks.set_cinematic_environment",   B, N, B},
     {"TacticalScriptHooks.retreat_increment_frames",    B, N, B},
@@ -72,7 +75,7 @@ constexpr BattleScriptHookRow kTable[] = {
     {"RemainingScriptHooks.build",                      B, N, B},
     {"RemainingScriptHooks.build_pad_contents",         B, N, B},
     {"RemainingScriptHooks.lock_build_pad",             B, N, B},
-    {"RemainingScriptHooks.can_garrison_fire",          B, N, N},  // drift
+    {"RemainingScriptHooks.can_garrison_fire",          B, N, N, kR},
     {"RemainingScriptHooks.projectile_types",           B, N, B},
     {"RemainingScriptHooks.current_projectile",         B, N, B},
     {"RemainingScriptHooks.should_switch_weapons",      B, N, B},
@@ -80,7 +83,7 @@ constexpr BattleScriptHookRow kTable[] = {
     {"RemainingScriptHooks.rate_of_damage",             B, N, B},
     {"RemainingScriptHooks.time_till_dead",             B, N, B},
     {"RemainingScriptHooks.final_blow_player",          B, N, B},
-    {"RemainingScriptHooks.battle_planet_corruption",   H, N, N},
+    {"RemainingScriptHooks.battle_planet_corruption",   H, N, H},  // #816 (lane: captured)
     {"RemainingScriptHooks.orbital_bombardment",        B, N, B},
     {"RemainingScriptHooks.bombing_run",                B, N, B},
     {"RemainingScriptHooks.bombing_run_available",      B, N, B},
@@ -92,7 +95,7 @@ constexpr BattleScriptHookRow kTable[] = {
     {"RemainingScriptHooks.remove_bombardment",         B, N, B},
     {"FogScriptHooks.object",                           B, N, B},
     {"FogScriptHooks.object_hidden",                    B, N, B},
-    {"FogScriptHooks.set_globals",                      H, N, N},
+    {"FogScriptHooks.set_globals",                      H, N, N, "Disable_Rendering's fallback without a fog (the story host's switches); the AI VMs always have the battle's fog"},
 };
 }  // namespace
 
