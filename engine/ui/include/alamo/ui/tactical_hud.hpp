@@ -28,6 +28,7 @@
 
 #include "alamo/commands/command.hpp"
 #include "alamo/commands/fleet_group.hpp"  // [port] fleet group tab buttons (#177)
+#include "alamo/ui/hud_action.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 #include "alamo/ui/hud_canvas.hpp"
 #include "alamo/ui/hud_components.hpp"
@@ -94,8 +95,6 @@ struct FleetOutline {
     float radius = 0.0f;
 };
 std::optional<FleetOutline> fleet_outline(const HudFleetGroup& g, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
-// The fleet group SetLock order of the selection's groups (the Lock key Y, commands/fleet_group.hpp).
-commands::EventData fleet_lock_event(bool locked);
 // The "+N" fold the selection bar uses (#585): with more entries than `slots`, the entries from the last slot on become
 // one overflow entry (every unit not shown, ascending; health -1).
 void fold_selection_overflow(std::vector<SelectedGroup>& groups, size_t slots);
@@ -170,73 +169,7 @@ struct HudAbilityButton {
 std::vector<HudAbilityButton> selection_ability_buttons(std::span<const SelectedGroup> groups, const HudProviders& providers,
                                                         size_t max);
 
-// A request the HUD cannot turn into a command by itself (the host / targeting controller / P4 handle it).
-struct HudAction {
-    enum class Kind : uint8_t {
-        Button,                 // a game button (component name): menu, camera, beacon, special weapon, speed, ...
-        BeginAbilityTargeting,  // targeted ability chosen: ability_type, ids = users, value = TargetKind (-1 by type)
-        BeginReinforcement,     // reinforcement chosen: unit (drop point picked in the world -> reinforce_event)
-        RadarCameraJump,        // look at world (x, y)
-        RadarPing,              // radar event to show (name) at (x, y), e.g. Default_Click
-        // P4 galactic HUD (galactic_hud.hpp):
-        GalacticSelect,         // fleet / land-force pad clicked: ids = objects to select (host -> Select command)
-        PlanetInfo,             // planet_info / Planet name clicked: unit = planet object id
-        // P4 panels (hud_panels.hpp), appended 2026-10-27:
-        HeroSelect,             // hero roster slot: unit = hero object (host -> Select / camera)
-        SabotageTarget,         // sabotage target: unit = target object, ids = {planet}
-        CorruptionChoice,       // corruption option: unit = planet, value = corruption type
-        PanelClose,             // *_close button / right click: name = the panel's shell component
-        HackConfirm,            // hack_shell hack_hack button: unit = the hacked target, ids = {planet}
-        BlackMarketBuy,         // P4 host, appended: black-market item: unit = item id, ids = {planet}, value = row
-        ResumeGame,             // OI 2026-10-28, appended: "Resume Game" on the tactical Game Paused banner (pause_shell,
-                                // attack_button): the host unpauses (pause_event(false)); name = "attack_button"
-        BattleBegin,            // GALACTIC_DIALOGS §1.5, appended: "Begin" on the battle-pending prompt (choice_button_left /
-                                // attack_button_single): host -> conflict state 3 (start the tactical battle), release pause
-        BattleAutoResolve,      // "Auto-Resolve" (choice_button_right): host -> conflict state 6 with force, release pause
-        // FIXPASS_GALACTIC §2 hero bar (hud_panels.hpp HeroPanel), appended 2026-10-28:
-        HeroFocusPlanet,        // galactic left click: unit = hero, ids = {planet}: centre the galactic camera on the
-                                // planet and select / focus it (fleet not selected, no panel)
-        HeroZoomPlanet,         // galactic double click (after HeroFocusPlanet): unit = hero, ids = {planet}: zoom state
-                                // 0 / 2 -> zoom into the planet; 1 / 3 -> zoom out (or close the advanced map)
-        HeroSelectGroup,        // tactical double click (after HeroSelect): unit = hero, ids = {container} or {} = all
-                                // objects of the hero's type; then centre the tactical camera on the hero
-        // Tactical production (TacticalHud), appended 2026-10-28:
-        TacticalBuy,            // Build_NN left click on an enabled option: unit = builder (TacticalHudFrame::builder),
-                                // value = type_index, shift: host -> Production {type_index, location = builder}
-        TacticalCancel,         // tqueueNN left click: unit = location, value = type_index, ids = {queue, index}: host ->
-                                // Production {type_index, location, cancel = 1, queue, index}
-        // ui4 t02, appended 2026-11-13: a left click on a greyed galactic build pad (GalacticBuildOption::block != None):
-        // value = the Block, name = the pad component; the host plays the GUI negative feedback, no command is sent.
-        BuildRefused,
-        // [port: Gabriel] appended 2026-11-13: a double click on an own galactic organiser pad (fleet header or unit pad):
-        // unit = the fleet object (header) or the pad's unit (a stack: its first unit), ids = {fleet}, value = 1 for a
-        // fleet / 0 for a unit, name = the component name. Host: open the rename prompt (current name from the sim).
-        Rename,
-        // [port: Gabriel] appended 2026-11-13: a squadron wing button (HudWing) clicked: value = the wing index into
-        // TacticalHudFrame::wings, ids = the wing's members, shift = add to the selection, ctrl = centre the camera only
-        // [port]. Host: select them (shift: the selection plus them); a second click within the double-click time also
-        // centres the camera on the wing.
-        WingSelect,
-        // [port: Gabriel] appended 2026-11-22 (#176): a right click on a fleet group's header tab in the selected-unit bar:
-        // value = the group id, name = its name (UTF-8). Host: open the rename prompt for the group.
-        FleetGroupRename,
-        // [port: Gabriel] appended 2026-11-26 (#645): a right click on a reinforcement pad while fleet groups are on: unit =
-        // the reserve (Reinforce "unit"), name = the pad component. Host: the next group choice for it (the galactic-fleet
-        // rule, each of the player's groups, no group), sent as the AssignReserve fleet group command.
-        ReinforcementGroup,
-    };
-    Kind kind = Kind::Button;
-    int32_t component = -1;
-    std::string name;           // component name / radar event name
-    uint8_t ability_type = 0;
-    int32_t value = -1;         // panel-specific (CorruptionChoice type)
-    uint32_t unit = 0;
-    bool queued = false;        // [port: Gabriel] issued with the queue modifier (BeginAbilityTargeting: queue the order)
-    std::vector<uint32_t> ids;
-    float x = 0, y = 0;
-    Button button = Button::Left;
-    bool shift = false, ctrl = false;
-};
+// HudAction (hud_action.hpp): a request the HUD cannot turn into a command by itself.
 
 // A 3D model the HUD wants drawn through an ortho camera (radar event models, legacy docs/re/UI.md §1.7: RadarMap.xml
 // Event_Model_Name, e.g. I_minimap_*.alo). Model space -> canvas: translate(center) x uniform `scale` (canvas units per
@@ -361,7 +294,6 @@ struct HudWing {
 };
 inline constexpr int32_t kWingHitBase = 0x40000000;  // hit-box ids of the wing buttons (not CommandBarComponents)
 inline constexpr size_t kMaxWings = 4;
-struct HudAction;
 // A left click on wing button `wing` (#585): HudAction::WingSelect (component kWingHitBase + wing).
 HudAction wing_select_action(int32_t wing, std::span<const uint32_t> ids, bool shift, bool ctrl);
 
@@ -565,6 +497,9 @@ public:
     // layout of the previous build() (what the player sees). `routed.world` gives the cursor for radar drags.
     void update_input(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<commands::EventData>& out,
                       std::vector<HudAction>* actions = nullptr);
+    // #847 the acknowledgements of this frame's radar moves (cleared by the call); the host shows them as the world
+    // moves' (App::move_ack).
+    std::vector<MoveAck> take_move_acks() { return std::exchange(move_acks_, {}); }
     // an ability hotkey = a left click on the first ability button (selection panel order) showing
     // `ability_type`: the same command / BeginAbilityTargeting action as the click (`queued` = the queue modifier).
     // False when no button shows it or it is disabled (nothing emitted). Uses the slots of the previous build().
@@ -573,8 +508,6 @@ public:
     // c_button00..05 enabled after the previous build() (HUD_GAPS §5.1 rules, Lua overrides); false when the
     // component is missing or hidden. The order hotkeys (Attack, Move, ...) act only while their button would.
     bool order_button_live(uint32_t button) const;
-    // Stage-1 entry point: left click on a selection portrait -> Select{that group's ids} (no state change).
-    void on_pointer(std::span<const HudPointerEvent> events, std::vector<commands::EventData>& out) const;
 
 private:
     void build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types);
@@ -682,6 +615,8 @@ private:
     std::vector<HudModelDraw> radar_models_;
     bool radar_drag_ = false;
     float radar_ground_z_ = 0.0f;
+    bool space_ = false;
+    std::vector<MoveAck> move_acks_;
     uint8_t faction_alt_ = 1;
     TacticalHudStats stats_;
 };
@@ -730,14 +665,22 @@ HudAction tactical_cancel_action(int32_t component, const std::string& name, con
 HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string& name);
 // [port] #591 the radar rules: whether `u` has a blip (TacticalHud::build_radar's filter 0x35b4d0:
 // Is_Visible_On_Radar / _Enemy_Radar, jammed / stealthed hostiles, Lua-hidden, contained and fogged units); a left press or
-// drag at world (x, y) -> RadarCameraJump there; a right click with a selection -> the move there plus the RadarPing.
+// drag at world (x, y) -> RadarCameraJump there; a right click with a selection -> the move there and its MoveAck
+// (radar_move_click).
 bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile);
 // Whether `owner` is hostile to the local player: the host's rule (WorldHudContext::hostile), else any other owner.
 inline bool hud_hostile(const WorldHudContext& w, int32_t owner) {
     return w.hostile ? w.hostile(owner) : (owner >= 0 && owner != w.local_player);
 }
 HudAction radar_jump_action(int32_t component, Vec2f world);
-void radar_move_click(Vec2f world, float ground_z, std::vector<commands::EventData>& out, std::vector<HudAction>* actions);
+// #847 the radar right-click move: retail's radar order builder 0x3b090 sends the move and calls the move
+// acknowledgement 0x418b0, the one the world right click uses (0x3b2d6 land, 0x3b2f2 space), which spawns the ack
+// particle and adds the GUI_Movement_Click_Radar_Event_Name radar event (0x41aa2). MoveToPosition at (world, ground_z)
+// with the world move's flags from the modifiers (OrderTranslator::move_flags: 0x04, Ctrl+Alt |0x02 guard, else Ctrl
+// |0x01 attack) [port: the order toggles and the double click are the world move's only]; the MoveAck at the same point.
+// [port] land: retail's per-object "nothing can move" test 0x39ad40 [M] (SFXEvent_GUI_Negative_Feedback, no ack) has
+// no sim equivalent the HUD can read; the move is sent and acknowledged.
+MoveAck radar_move_click(Vec2f world, float ground_z, bool space, bool ctrl, bool alt, std::vector<commands::EventData>& out);
 commands::EventData fleet_button_event(bool merge);
 HudAction tactical_buy_action(int32_t component, const std::string& name, uint32_t builder, const HudBuildOption& o, bool shift,
                               bool ctrl);

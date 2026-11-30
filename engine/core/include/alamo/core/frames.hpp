@@ -5,7 +5,7 @@
 // A plain static_cast of such a float to an integer is undefined behaviour out of range, and MSVC and clang really differ
 // there (the Age of Legends Defense_Duration_In_Secs split of the mod golden aol_space, 9632d392 / a2b08a39). Every sim
 // conversion of data-driven seconds to frames goes through these, so a mod value out of range gives the same frame count
-// on both compilers (CLAUDE.md rule 3); tools/lint/check_frame_casts.py flags a new cast outside engine/core.
+// on every build (docs/SIMULATION.md "Determinism rules"); tools/lint/check_frame_casts.py flags a new cast outside engine/core.
 //
 // The argument is the frame value exactly as the site computes it, in float or double as the original does: seconds x
 // frames per second, in either order; the "add half, then truncate" form the original writes as (int)(x + 0.5) is

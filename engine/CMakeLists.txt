@@ -133,12 +133,15 @@ endfunction()
 #       [CHECK_ARGS arg...]   extra args for the other entries only
 #       [WORKERS n...]        counts besides 0 (default 1 4 16, plus <name>_wmax at the machine default; duplicates and 0 dropped)
 #       [TIMEOUT s] [SLOW]    TIMEOUT for every entry; SLOW labels them all "slow" (do it for runs over ~5 s)
-#       [PROPERTIES p v...])  more test properties for every entry (e.g. SKIP_RETURN_CODE 77)
+#       [PROPERTIES p v...]   more test properties for every entry (e.g. SKIP_RETURN_CODE 77)
+#       [REFERENCE])          the behaviour check (docs/SIMULATION.md "Behaviour check"): <name>_reference compares the
+#                             0-worker log with tests/goldens/behaviour/<name>.crc (tools/goldens/behaviour_check.py;
+#                             label behaviour). Synthetic scenarios only: the reference is the same on every machine.
 # More entries can compare against the same log: FIXTURES_REQUIRED <name>_w0 and --golden <bin>/<name>_w0.crc
 # (the path is also in <name>_CRC in the caller's scope). For short scenarios the in-process form is
 # alamo::jobs::check_worker_counts() (engine/jobs crc_recorder.hpp).
 function(alamo_add_worker_count_check name)
-  cmake_parse_arguments(PARSE_ARGV 1 _wc "SLOW" "TIMEOUT" "COMMAND;SETUP_ARGS;CHECK_ARGS;WORKERS;PROPERTIES")
+  cmake_parse_arguments(PARSE_ARGV 1 _wc "SLOW;REFERENCE" "TIMEOUT" "COMMAND;SETUP_ARGS;CHECK_ARGS;WORKERS;PROPERTIES")
   if(NOT _wc_COMMAND)
     message(FATAL_ERROR "alamo_add_worker_count_check(${name}): COMMAND is required")
   endif()
@@ -182,6 +185,16 @@ function(alamo_add_worker_count_check name)
   endforeach()
   # tools/test_suite.py never retries a determinism check: a second run of one proves nothing
   set_property(TEST ${name} APPEND PROPERTY LABELS determinism)
+  if(_wc_REFERENCE)
+    find_program(ALAMO_BEHAVIOUR_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
+    find_program(ALAMO_BEHAVIOUR_PYTHON NAMES python python3)
+    if(NOT ALAMO_BEHAVIOUR_PYTHON)
+      message(FATAL_ERROR "alamo_add_worker_count_check(${name} REFERENCE): no python for the behaviour check")
+    endif()
+    add_test(NAME ${name}_reference
+             COMMAND ${ALAMO_BEHAVIOUR_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/goldens/behaviour_check.py compare ${name} ${_crc})
+    set_tests_properties(${name}_reference PROPERTIES FIXTURES_REQUIRED ${name}_w0 TIMEOUT 60 LABELS "behaviour;determinism")
+  endif()
   set(${name}_CRC ${_crc} PARENT_SCOPE)
 endfunction()
 

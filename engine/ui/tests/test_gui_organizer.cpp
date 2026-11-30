@@ -218,7 +218,8 @@ void test_foreign_orbit() {
     CHECK(e.hud.draggable(e.id("q2_fleet")) && e.hud.draggable(e.id("q2_0001")) && e.hud.draggable(e.id("q3_0001")));
     CHECK(e.click("q1_0001").empty() && e.click("q1_fleet").empty());
     const std::vector<HudAction> own = e.click("q2_0001");
-    CHECK(own.size() == 1 && own[0].kind == HudAction::Kind::GalacticSelect && own[0].ids == std::vector<uint32_t>{9011});
+    CHECK(own.size() == 1 && own[0].kind() == HudAction::Kind::GalacticSelect &&
+          own[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{9011});
     // Dropping an own unit on a foreign pad merges nothing; on an own fleet's pad it merges (op 3).
     bool valid = true;
     CHECK(e.drag("q2_0001", "q1_0001", &valid).empty() && !valid);
@@ -276,7 +277,7 @@ void test_header_pad() {
     CHECK(e.icon(0, -1) == "i_900_1.tga" && e.filled(0) == 2 && e.icon(0, 0) == "i_900_0.tga" && e.icon(0, 1) == "i_900_2.tga");
     CHECK(e.hud.draggable(e.id("q1_0000")));
     std::vector<HudAction> a = e.click("q1_0000");
-    CHECK(a.size() == 1 && a[0].ids == std::vector<uint32_t>{9002});
+    CHECK(a.size() == 1 && a[0].as<hud_act::GalacticSelect>() && a[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{9002});
     // Another unit of the pane replaces it: the old lead is cleared first.
     o = e.drag("q1_0001", "q1_0000", &valid);
     CHECK(valid && o.size() == 2 && o[0] == set(9002, commands::kNoGuiIndex) && o[1] == set(9001, commands::kPathfinderGuiIndex));
@@ -313,7 +314,8 @@ void test_stacks() {
     CHECK(text(0) == U"3" && text(1).empty() && text(2).empty());
     // Clicking a stack selects all its members; dragging it takes its first unit only.
     const std::vector<HudAction> a = e.click("q1_0001");
-    CHECK(a.size() == 1 && a[0].ids == std::vector<uint32_t>({9001, 9003, 9004}));
+    CHECK(a.size() == 1 && a[0].as<hud_act::GalacticSelect>() &&
+          a[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>({9001, 9003, 9004}));
     // Two fleets do not share stacks even with equal types (a drag names one fleet).
     GalacticFleet g = make_fleet(901, 0, false, 0);
     g.units.push_back({9101, "i_901_0.tga", 7, false, 7});
@@ -423,19 +425,19 @@ void test_names() {
     const auto renames = [](const std::vector<HudAction>& acts) {
         std::vector<HudAction> out;
         for (const HudAction& a : acts)
-            if (a.kind == HudAction::Kind::Rename) out.push_back(a);
+            if (a.kind() == HudAction::Kind::Rename) out.push_back(a);
         return out;
     };
-    // A double click on the named unit's pad: one Rename for that unit (value 0), after the usual select.
+    // A double click on the named unit's pad: one Rename for that unit (not the fleet), after the usual select.
     CHECK(renames(e.click(Env::pad_name(1, 1), 3.0)).empty());
     std::vector<HudAction> r = renames(e.click(Env::pad_name(1, 1), 3.3));
-    CHECK(r.size() == 1 && r[0].unit == 9002 && r[0].value == 0 && r[0].ids == std::vector<uint32_t>{900});
+    CHECK(r.size() == 1 && r[0].as<hud_act::Rename>()->object == 9002 && !r[0].as<hud_act::Rename>()->fleet);
     CHECK(renames(e.click(Env::pad_name(1, 1), 3.5)).empty());  // a third click starts over
-    // The header: the fleet (value 1). Too slow a second click is no double click.
+    // The header: the fleet. Too slow a second click is no double click.
     CHECK(renames(e.click("q2_fleet", 5.0)).empty());
     CHECK(renames(e.click("q2_fleet", 5.7)).empty());
     r = renames(e.click("q2_fleet", 5.9));
-    CHECK(r.size() == 1 && r[0].unit == 900 && r[0].value == 1);
+    CHECK(r.size() == 1 && r[0].as<hud_act::Rename>()->object == 900 && r[0].as<hud_act::Rename>()->fleet);
     // Two different pads are no double click.
     CHECK(renames(e.click(Env::pad_name(1, 0), 7.0)).empty());
     CHECK(renames(e.click(Env::pad_name(1, 1), 7.1)).empty());

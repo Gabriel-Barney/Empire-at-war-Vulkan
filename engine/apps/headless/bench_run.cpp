@@ -1,7 +1,7 @@
 // alamo_headless BM1 benchmark: see bench_run.hpp.
 //
 // Determinism: the timings, the profiler and the machine probe are read here, in the driver, after or around ticks; the
-// sim never sees any of them (CLAUDE.md rule 3). The CRCs are the sim's own per-tick log.
+// sim never sees any of them (docs/SIMULATION.md "Determinism rules"). The CRCs are the sim's own per-tick log.
 #include "bench_run.hpp"
 
 #include <algorithm>

@@ -52,23 +52,12 @@ target_link_libraries(alamo_core_compat_issue_tests PRIVATE alamo_core alamo_tes
 add_test(NAME alamo_core_compat_issue_tests COMMAND alamo_core_compat_issue_tests)
 set_tests_properties(alamo_core_compat_issue_tests PROPERTIES TIMEOUT 60)
 
-# Q1: dmath accuracy vs the CRT. Bit-identical outputs across commits: the scenario dmath of
-# tools/goldens/scenarios.json (--write-golden <file>; no stored digests).
+# Q1: dmath accuracy vs the CRT. Not compared across commits (no stored digests; --write-golden <file> writes them).
 add_executable(alamo_core_dmath_tests tests/test_dmath.cpp)
 target_link_libraries(alamo_core_dmath_tests PRIVATE alamo_core alamo_test_support)
 add_test(NAME alamo_core_dmath_tests
          COMMAND alamo_core_dmath_tests)
 set_tests_properties(alamo_core_dmath_tests PROPERTIES TIMEOUT 120)
-
-# Q1: sim modules must not call CRT transcendentals (use alamo/core/dmath.hpp).
-add_test(NAME alamo_core_sim_math_lint
-         COMMAND ${CMAKE_COMMAND} -DENGINE_DIR=${PROJECT_SOURCE_DIR}/engine
-                 -P ${PROJECT_SOURCE_DIR}/tools/lint/check_sim_math.cmake)
-# The lint must reject its fixture (std::atan2 in a fake galactic/src file).
-add_test(NAME alamo_core_sim_math_lint_selftest
-         COMMAND ${CMAKE_COMMAND} -DENGINE_DIR=${PROJECT_SOURCE_DIR}/tools/lint/fixture
-                 -P ${PROJECT_SOURCE_DIR}/tools/lint/check_sim_math.cmake)
-set_tests_properties(alamo_core_sim_math_lint_selftest PROPERTIES WILL_FAIL TRUE)
 
 # no mod / faction name literals in engine/ sim code (tools/lint/check_mod_names.py, legacy docs/status/modc-audit.md). The
 # self-test checks the lint against its fixture (tools/lint/fixture_mod_names). Python: the project venv first, as the
@@ -77,6 +66,17 @@ set_tests_properties(alamo_core_sim_math_lint_selftest PROPERTIES WILL_FAIL TRUE
 find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
 find_program(ALAMO_LINT_PYTHON NAMES python python3)
 if(ALAMO_LINT_PYTHON)
+  # Q1: sim code does not call CRT transcendentals (use alamo/core/dmath.hpp; tools/lint/check_sim_math.py). The five
+  # simulation lints (sim math, limits, mod names, tag reads, frame casts) take their scope from tests/simulation_paths.txt
+  # through tools/lint/sim_scope.py, and keep the findings of tools/lint/sim_scope_baseline.txt (#801).
+  add_test(NAME alamo_core_sim_math_lint
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_sim_math.py --root ${PROJECT_SOURCE_DIR})
+  add_test(NAME alamo_core_sim_math_lint_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_sim_math.py --selftest)
+  add_test(NAME alamo_core_sim_scope_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/sim_scope.py --selftest)
+  set_tests_properties(alamo_core_sim_math_lint alamo_core_sim_math_lint_selftest alamo_core_sim_scope_selftest
+                       PROPERTIES TIMEOUT 120)
   add_test(NAME alamo_core_mod_names_lint
            COMMAND ${ALAMO_LINT_PYTHON} ${PROJECT_SOURCE_DIR}/tools/lint/check_mod_names.py --engine ${PROJECT_SOURCE_DIR}/engine)
   add_test(NAME alamo_core_mod_names_lint_selftest
@@ -110,10 +110,20 @@ if(ALAMO_LINT_PYTHON)
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_doc_refs.py --selftest)
   # The dev.cmd implementation's own unit tests (diagnostic extraction, presets, argument handling).
   add_test(NAME alamo_dev_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/dev.py selftest)
+  # dev.cmd build-report's .ninja_log reading: runs, steps with several outputs, the summary (tools/build_report.py).
+  add_test(NAME alamo_build_report_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/build_report.py selftest)
   # Project skills: .claude/skills and .agents/skills match workflow/skills, their metadata parses, every skill
   # reference resolves and no name is taken twice (tools/skills.py; docs/GROUND_UP_WORKFLOW_DESIGN.md).
   add_test(NAME alamo_skills_check COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/skills.py check)
   add_test(NAME alamo_skills_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/skills.py selftest)
+  # Every engine file that registers a CrcRegistry system or installs a SimHost command hook is simulation code by
+  # tests/simulation_paths.txt (tools/lint/check_simulation_paths.py, #796; docs/SIMULATION.md "Declared behaviour changes").
+  add_test(NAME alamo_core_simulation_paths_lint
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_simulation_paths.py --root ${PROJECT_SOURCE_DIR})
+  add_test(NAME alamo_core_simulation_paths_lint_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_simulation_paths.py --selftest)
+  set_tests_properties(alamo_core_simulation_paths_lint alamo_core_simulation_paths_lint_selftest PROPERTIES TIMEOUT 120)
   # The landing gate's path classification and verdict (tools/landing_gate.py; .github/workflows/landing.yml).
   add_test(NAME alamo_landing_gate_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/landing_gate.py selftest)
   # The nightly analyze check's baseline comparison and the nightly record (tools/analyze_report.py,

@@ -4,11 +4,16 @@
 // a MusicEvent_Frame cue is mode 17. Movies without those flags never reach the host (MovieSlot only calls it for them).
 // Without engine/audio the host is inactive: the test then only checks that every call is a harmless no-op.
 #include <cstdio>
+#include <initializer_list>
 #include <map>
 #include <memory>
+#include <set>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "alamo/commands/command.hpp"  // #805: respond takes orders
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/game_data.hpp"
@@ -118,6 +123,52 @@ void test_structure_music() {
     CHECK(h.structure_music("Ground_Cantina_E", true, true) && cur(h) == "Structure_Cantina_Music_Event");
     CHECK(!h.structure_music("Ground_Cantina_X", true, true) && !h.structure_music("Ground_Hutt_Palace", true, true));
     CHECK(cur(h) == "Structure_Cantina_Music_Event");
+    // #805: respond starts it for the local object a click newly added to a Select (take_click_added, asked by a Select
+    // only), with the keys of the order's world.
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T62S.xml</File></L>");
+    files.add("Data\\XML\\T62S.xml", R"(<?xml version="1.0"?>
+<GroundStructures><GroundStructure Name="Ground_Hutt_Palace_E"/><GroundStructure Name="Ground_Cantina_E"/></GroundStructures>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::ObjectStore store(objects::ModeKind::Land, objects::StoreKind::Primary, types);
+    const auto make = [&](const char* type, int32_t owner) {
+        objects::SpawnParams sp;
+        sp.type = types.resolve_name(type);
+        sp.owner = owner;
+        return static_cast<uint32_t>(store.id(store.create(sp)));
+    };
+    const uint32_t palace = make("Ground_Hutt_Palace_E", 0), cantina = make("Ground_Cantina_E", 0),
+                   enemy_palace = make("Ground_Hutt_Palace_E", 1);
+    uint32_t clicked = 0;
+    int asked = 0;
+    GameAudioHost::OrderWorld world;
+    world.store = &store;
+    world.tactical = true;
+    world.local_player = 0;
+    world.alt = world.shift = true;
+    world.take_click_added = [&] {
+        ++asked;
+        return std::exchange(clicked, 0u);
+    };
+    const auto click = [&](uint32_t added, std::vector<uint32_t> ids) {
+        clicked = added;
+        h.respond(types, commands::ev::select(std::move(ids)), world);
+    };
+    click(palace, {cantina});  // the clicked object is not in the order
+    click(enemy_palace, {enemy_palace});  // not the local player's
+    world.alt = false;
+    click(palace, {palace});  // Alt is up
+    CHECK(cur(h) == "Structure_Cantina_Music_Event" && asked == 3);
+    world.alt = true;
+    click(palace, {cantina, palace});
+    CHECK(cur(h) == "Structure_Hutt_Palace_Music_Event" && asked == 4);
+    clicked = cantina;
+    h.respond(types, commands::ev::attack(commands::kNoObject, {cantina}), world);  // not a Select: not asked
+    CHECK(cur(h) == "Structure_Hutt_Palace_Music_Event" && asked == 4);
 }
 
 void test_movie_music() {
@@ -386,17 +437,6 @@ void test_special_weapon_lines() {
     CHECK(H::nth_field(f, "SFXEvent_HUD_Enemy_Special_Weapon_Ready", 0) == "E_HV" && H::nth_field(f, "X", -1).empty());
 }
 
-// mcx4 t13 (legacy docs/re/MCX4_T13_RE_ANSWERS.md "GameObjectType.SFXEvent_Move_Into_Asteroid_Field family"; both builds).
-// ledger: verifies GameObjectType.SFXEvent_Move_Into_Asteroid_Field
-// ledger: verifies GameObjectType.SFXEvent_Move_Into_Nebula
-void test_move_into_field() {
-    using H = GameAudioHost;
-    CHECK(H::move_into_field_tag(1u) == "SFXEvent_Move_Into_Asteroid_Field");
-    CHECK(H::move_into_field_tag(4u) == "SFXEvent_Move_Into_Nebula");
-    CHECK(H::move_into_field_tag(5u) == "SFXEvent_Move_Into_Asteroid_Field");  // asteroid tested first
-    CHECK(H::move_into_field_tag(0u).empty() && H::move_into_field_tag(2u).empty() && H::move_into_field_tag(8u).empty());
-}
-
 // mcx4 t13 batch I (legacy docs/re/MCX4_T13_RE_ANSWERS.md "Faction.SFXEvent_HUD_Base_Shield_Online family"; both builds).
 // ledger: verifies Faction.SFXEvent_HUD_Base_Shield_Online
 // ledger: verifies Faction.SFXEvent_HUD_Base_Shield_Offline
@@ -498,18 +538,6 @@ void test_turret_turning() {
     CHECK(!H::turret_turning(false, 0.0f, 0.0f, 10.0f, 0.0f));  // first tick seen: no baseline
     CHECK(H::turret_turning(true, 0.0f, 0.0f, 2.0f, 0.0f) && H::turret_turning(true, 0.0f, 0.0f, 0.0f, -1.0f));
     CHECK(!H::turret_turning(true, 5.0f, 1.0f, 5.0f, 1.0f));     // held: stopped
-}
-
-void test_command_rank() {
-    using H = GameAudioHost;
-    const std::vector<std::string> r =
-        H::command_rankings(" Hero, Super, Capital, Frigate, Corvette, Transport, Bomber, Fighter, Air, Vehicle, Infantry, Structure ");
-    CHECK(r.size() == 12 && r.front() == "Hero" && r.back() == "Structure");
-    CHECK(H::command_rank(r, " Bomber | AntiCapital") == 6);
-    CHECK(H::command_rank(r, " Fighter | AntiBomber") == 7);
-    CHECK(H::command_rank(r, "infantry|hero") == 0);  // the first ranked category it names, any case
-    CHECK(H::command_rank(r, "Unknown") == r.size() && H::command_rank(r, "") == r.size());
-    CHECK(H::command_rank({}, "Hero") == 0);
 }
 
 void test_point_contested() {
@@ -1861,11 +1889,160 @@ void test_gui_only_attract() {
 #endif
 }
 
-// #50 t02 (0x442f0 / 0x44590 / the resolvers [H]): the group line comes before the non-hero variant and falls back to the
-// plain line when the type has none; the variant needs the first or second Unit_Abilities_Data entry active; a group
-// counts objects that are not TEAM / FLEET / TRANSPORT.
+// #805: GameAudioHost::respond's battle reads, by hand (the game reads a TacticalBattle through battle_reads).
+struct FakeBattle final : GameAudioHost::BattleReads {
+    bool is_space = true;
+    uint32_t fields = 0;  // the field kinds at every point
+    std::map<objects::ObjectId, objects::ObjectId> team, holder;
+    std::map<objects::ObjectId, std::vector<objects::ObjectId>> members;
+    std::set<std::pair<objects::ObjectId, uint8_t>> active, abilities;
+    std::set<objects::ObjectId> stolen;
+    bool space() const override { return is_space; }
+    uint32_t field_kinds_at(float, float) const override { return fields; }
+    objects::ObjectId team_of(objects::ObjectId id) const override {
+        const auto it = team.find(id);
+        return it == team.end() ? objects::kNoObjectId : it->second;
+    }
+    std::span<const objects::ObjectId> members_of(objects::ObjectId c) const override {
+        const auto it = members.find(c);
+        return it == members.end() ? std::span<const objects::ObjectId>() : std::span<const objects::ObjectId>(it->second);
+    }
+    objects::ObjectId contained_by(objects::ObjectId id) const override {
+        const auto it = holder.find(id);
+        return it == holder.end() ? objects::kNoObjectId : it->second;
+    }
+    bool ability_active(objects::ObjectId id, uint8_t a) const override { return active.count({id, a}) != 0; }
+    bool has_ability(objects::ObjectId id, uint8_t a) const override { return abilities.count({id, a}) != 0; }
+    bool stolen_vehicle(objects::ObjectId id) const override { return stolen.count(id) != 0; }
+};
+
+#ifdef ALAMO_GAME_HAVE_AUDIO
+// The SFX events `names` (2D, eight instances) as SFXEventsTest.xml of a make_tree tree.
+std::unique_ptr<MemoryProvider> response_tree(std::initializer_list<const char*> names) {
+    auto tree = make_tree(true);
+    std::string sfx = "<?xml version=\"1.0\"?>\n<SFXEvents>\n";
+    for (const char* e : names)
+        sfx += std::string("  <SFXEvent Name=\"") + e +
+               "\"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>A.WAV</Samples></SFXEvent>\n";
+    sfx += "</SFXEvents>\n";
+    tree->add("Data\\XML\\SFXEventsTest.xml", sfx);
+    return tree;
+}
+#endif
+
+// mcx4 (tac2 handover; MCX4_T11_T12_RE_ANSWERS §C3, 0x38290) through respond: the best-ranked unit of a multi-selection
+// by Unit_Command_Rankings_By_Category speaks (the first ranked category its CategoryMask names, any case); equal ranks
+// and no ranking: the lowest id.
+// mcx4 t13 (legacy docs/re/MCX4_T13_RE_ANSWERS.md "GameObjectType.SFXEvent_Move_Into_Asteroid_Field family"): a local
+// unit's space move into an asteroid field (tested first) or a nebula plays the type's field line instead of the move line.
+// ledger: verifies GameObjectType.SFXEvent_Move_Into_Asteroid_Field
+// ledger: verifies GameObjectType.SFXEvent_Move_Into_Nebula
+void test_respond_speaker_805() {
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T805.xml</File></L>");
+    files.add("Data\\XML\\T805.xml", R"(<?xml version="1.0"?>
+<SpaceUnits>
+  <SpaceUnit Name="Fighter_U"><CategoryMask> Fighter | AntiBomber </CategoryMask><SFXEvent_Select> F_Select </SFXEvent_Select></SpaceUnit>
+  <SpaceUnit Name="Bomber_U"><CategoryMask> Bomber | AntiCapital </CategoryMask><SFXEvent_Select> B_Select </SFXEvent_Select></SpaceUnit>
+  <SpaceUnit Name="Odd2_U"><CategoryMask> AntiBomber </CategoryMask><SFXEvent_Select> O2_Select </SFXEvent_Select></SpaceUnit>
+  <SpaceUnit Name="Odd_U"><CategoryMask> AntiBomber </CategoryMask><SFXEvent_Select> O_Select </SFXEvent_Select></SpaceUnit>
+  <SpaceUnit Name="Hero_U"><CategoryMask> Hero </CategoryMask><SFXEvent_Select> H_Select </SFXEvent_Select></SpaceUnit>
+  <SpaceUnit Name="Mixed_U"><CategoryMask> infantry|hero </CategoryMask><SFXEvent_Select> X_Select </SFXEvent_Select></SpaceUnit>
+  <SpaceUnit Name="Scout"><SFXEvent_Move> Sc_Move </SFXEvent_Move>
+    <SFXEvent_Move_Into_Asteroid_Field> Sc_Asteroid </SFXEvent_Move_Into_Asteroid_Field>
+    <SFXEvent_Move_Into_Nebula> Sc_Nebula </SFXEvent_Move_Into_Nebula></SpaceUnit>
+</SpaceUnits>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    const auto make = [&](const char* type, int32_t owner = 0) {
+        objects::SpawnParams sp;
+        sp.type = types.resolve_name(type);
+        sp.owner = owner;
+        CHECK(sp.type != objects::kNone);
+        return static_cast<uint32_t>(store.id(store.create(sp)));
+    };
+    const uint32_t f = make("Fighter_U"), b = make("Bomber_U"), odd2 = make("Odd2_U"), odd = make("Odd_U"), hero = make("Hero_U"),
+                   mixed = make("Mixed_U"), scout = make("Scout"), enemy_scout = make("Scout", 1);
+#ifdef ALAMO_GAME_HAVE_AUDIO
+    GameData data;
+    data.files = response_tree({"F_Select", "B_Select", "O2_Select", "O_Select", "H_Select", "X_Select", "Sc_Move", "Sc_Asteroid",
+                                "Sc_Nebula"});
+    GameAudioHost h;
+    CHECK(h.init(data, AudioBackendKind::Null, 3));
+    if (!h.active()) return;
+    FakeBattle battle;
+    std::vector<uint32_t> selection;
+    GameAudioHost::OrderWorld world;
+    world.store = &store;
+    world.tactical = true;
+    world.local_player = 0;
+    world.battle = &battle;
+    const auto respond = [&](const commands::EventData& ev) {
+        world.selection = selection;
+        h.respond(types, ev, world);
+    };
+    // the speaker
+    respond(commands::ev::select({b, f}));  // no ranking: the lowest id
+    CHECK(starts(h, "F_Select") == 1 && starts(h, "B_Select") == 0);
+    h.set_command_rankings(" Hero, Super, Capital, Frigate, Corvette, Transport, Bomber, Fighter, Air, Vehicle, Infantry, Structure ");
+    respond(commands::ev::select({f, b}));  // Bomber (6) before Fighter (7)
+    CHECK(starts(h, "B_Select") == 1);
+    respond(commands::ev::select({f, b, hero}));
+    CHECK(starts(h, "H_Select") == 1);
+    respond(commands::ev::select({b, mixed}));  // the first ranked category it names, any case
+    CHECK(starts(h, "X_Select") == 1);
+    respond(commands::ev::select({odd, odd2}));  // equal ranks (no ranked category): the lowest id
+    CHECK(starts(h, "O2_Select") == 1 && starts(h, "O_Select") == 0);
+    respond(commands::ev::select({odd, f}));
+    CHECK(starts(h, "F_Select") == 2);
+    respond(commands::ev::select({0x7FFFF0u, b}));  // a gone id does not speak
+    CHECK(starts(h, "B_Select") == 2);
+    respond(commands::ev::select({}));  // no units: nothing
+    respond(commands::ev::move_to_position(1.0f, 2.0f, 0.0f));  // the selection moves; none selected: nothing
+    CHECK(h.stats().responses == 7);
+    // the field lines
+    selection = {scout};
+    const auto move = [&](uint32_t fields) {
+        battle.fields = fields;
+        respond(commands::ev::move_to_position(1.0f, 2.0f, 0.0f));
+    };
+    move(1u);
+    CHECK(starts(h, "Sc_Asteroid") == 1);
+    move(4u);
+    CHECK(starts(h, "Sc_Nebula") == 1);
+    move(5u);  // asteroid first
+    CHECK(starts(h, "Sc_Asteroid") == 2 && starts(h, "Sc_Nebula") == 1);
+    move(0u);
+    move(2u);
+    move(8u);
+    CHECK(starts(h, "Sc_Move") == 3);
+    battle.fields = 1u;
+    respond(commands::ev::move_to_object(f));  // an object move reads the target's position
+    CHECK(starts(h, "Sc_Asteroid") == 3);
+    commands::EventData ray(commands::EventType::MoveToRay);
+    respond(ray);  // ray moves read none
+    CHECK(starts(h, "Sc_Move") == 4);
+    selection = {enemy_scout};
+    move(1u);  // not the local player's unit
+    CHECK(starts(h, "Sc_Move") == 5);
+    selection = {scout};
+    battle.is_space = false;
+    move(1u);  // a land battle has no space fields
+    CHECK(starts(h, "Sc_Move") == 6 && starts(h, "Sc_Asteroid") == 3);
+#else
+    (void)f, (void)b, (void)odd2, (void)odd, (void)hero, (void)mixed, (void)scout, (void)enemy_scout;
+#endif
+}
+
+// #50 t02 (0x442f0 / 0x44590 / the resolvers [H]) through respond: the group line comes before the non-hero variant and
+// falls back to the plain line when the type has none; the variant needs the first or second Unit_Abilities_Data entry
+// of the speaker's team's first member active; a group counts objects that are not TEAM / FLEET / TRANSPORT. The assist
+// pick draws a selected object other than the speaker (null entries and the speaker drawn again).
 void test_unit_responses_50() {
-    using H = GameAudioHost;
     MemoryProvider files;
     files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T50R.xml</File></L>");
     files.add("Data\\XML\\T50R.xml", R"(<?xml version="1.0"?>
@@ -1888,74 +2065,72 @@ void test_unit_responses_50() {
     objects::GameObjectTypes types;
     CHECK(types.build(raw));
     const objects::TypeIndex bs = types.resolve_name("Broadside"), plain = types.resolve_name("Plain");
-    CHECK(bs != objects::kNone && plain != objects::kNone);
+    CHECK(bs != objects::kNone && plain != objects::kNone && types.resolve_name("Wingman") != objects::kNone);
     if (bs == objects::kNone || plain == objects::kNone) return;
-    namespace ta = tactical::abilities;
-    const auto only = [](uint8_t t) { return [t](uint8_t a) { return a == t; }; };
-    CHECK(H::non_hero_variant_active(types, bs, only(ta::kStealth)) && H::non_hero_variant_active(types, bs, only(ta::kSprint)));
-    CHECK(!H::non_hero_variant_active(types, bs, only(ta::kEnergyWeapon)));  // the third entry does not count
-    CHECK(!H::non_hero_variant_active(types, bs, [](uint8_t) { return false; }) &&
-          !H::non_hero_variant_active(types, plain, [](uint8_t) { return true; }));
-    // group_count: plain units count; a TEAM container and an unknown id do not.
     objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
-    objects::SpawnParams sp;
-    sp.type = bs;
-    sp.owner = 0;
-    const uint32_t a = static_cast<uint32_t>(store.id(store.create(sp)));
-    const uint32_t b = static_cast<uint32_t>(store.id(store.create(sp)));
-    sp.type = types.resolve_name("Squad_Team");
-    const uint32_t team = static_cast<uint32_t>(store.id(store.create(sp)));
-    const std::vector<uint32_t> two = {a, b}, one = {a}, gone = {a, 0x7FFFFFF0u}, with_team = {a, team};
-    CHECK(H::group_count(store, two) == 2 && H::group_count(store, one) == 1 && H::group_count(store, gone) == 1);
-    CHECK(H::group_count(store, with_team) == 1);
-    // pick_assist (0x44547 / 0x44753 [H]): no draw for an empty selection or the speaker alone; a null entry and the
-    // speaker are drawn again; more than 50 speaker draws give up.
-    const objects::TypeIndex wing = types.resolve_name("Wingman");
-    CHECK(wing != objects::kNone);
-    using C = H::AssistCandidate;
-    SimRng rng;
-    rng.seed(7);
-    const C speaker{5, bs, false}, other{9, wing, false}, null_entry{};
-    CHECK(H::pick_assist({}, 5, rng) == SIZE_MAX && H::pick_assist(std::vector<C>{speaker}, 5, rng) == SIZE_MAX);
-    CHECK(rng.draws() == 0);
-    for (int i = 0; i < 20; ++i) {
-        CHECK(H::pick_assist(std::vector<C>{speaker, other}, 5, rng) == 1);
-        CHECK(H::pick_assist(std::vector<C>{null_entry, speaker, other, null_entry}, 5, rng) == 2);
-    }
-    CHECK(rng.draws() > 40);
-    const uint64_t before = rng.draws();
-    CHECK(H::pick_assist(std::vector<C>{speaker, speaker}, 5, rng) == SIZE_MAX);
-    CHECK(rng.draws() - before == 51);  // int(0, 1) never rejects a step: 51 speaker draws, then none
-    CHECK(H::pick_assist(std::vector<C>{other}, 5, rng) == 0);  // one entry that is not the speaker
-    CHECK(H::pick_assist(std::vector<C>{null_entry, null_entry}, 5, rng) == SIZE_MAX);  // [port] retail would draw forever
+    const auto make = [&](const char* type) {
+        objects::SpawnParams sp;
+        sp.type = types.resolve_name(type);
+        sp.owner = 0;
+        return store.id(store.create(sp));
+    };
+    const objects::ObjectId a = make("Broadside"), b = make("Broadside"), p = make("Plain"), team = make("Squad_Team"),
+                            wing = make("Wingman"), thief = make("Wingman");
+    const auto u = [](objects::ObjectId id) { return static_cast<uint32_t>(id); };
+    const uint32_t gone = 0x7FFFF0u;
 #ifdef ALAMO_GAME_HAVE_AUDIO
-    auto tree = make_tree(true);
-    tree->add("Data\\XML\\SFXEventsTest.xml", R"(<?xml version="1.0"?>
-<SFXEvents>
-  <SFXEvent Name="Bs_Attack"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>A.WAV</Samples></SFXEvent>
-  <SFXEvent Name="Bs_Move"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>M.WAV</Samples></SFXEvent>
-  <SFXEvent Name="Bs_Group_Attack"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>G.WAV</Samples></SFXEvent>
-  <SFXEvent Name="Bs_Barrage"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>B.WAV</Samples></SFXEvent>
-  <SFXEvent Name="Pl_Move"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>P.WAV</Samples></SFXEvent>
-  <SFXEvent Name="Wm_Assist_Move"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>WM.WAV</Samples></SFXEvent>
-  <SFXEvent Name="Wm_Assist_Attack"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>WA.WAV</Samples></SFXEvent>
-</SFXEvents>
-)");
     GameData data;
-    data.files = std::move(tree);
-    H h;
+    data.files = response_tree({"Bs_Attack", "Bs_Move", "Bs_Group_Attack", "Bs_Barrage", "Pl_Move", "Wm_Assist_Move", "Wm_Assist_Attack"});
+    GameAudioHost h;
     CHECK(h.init(data, AudioBackendKind::Null, 3));
     if (!h.active()) return;
-    h.unit_response(types, bs, 5, UnitResponse::Attack, true, 0, 0, -1, true);  // group first (0x44590 step 2)
+    namespace ta = tactical::abilities;
+    FakeBattle battle;
+    std::vector<uint32_t> selection;
+    GameAudioHost::OrderWorld world;
+    world.store = &store;
+    world.tactical = true;
+    world.local_player = 0;
+    world.battle = &battle;
+    const auto respond = [&](const commands::EventData& ev) {
+        world.selection = selection;
+        h.respond(types, ev, world);
+    };
+    const auto attack = [&](std::vector<uint32_t> ids) { respond(commands::ev::attack(commands::kNoObject, std::move(ids))); };
+    const auto move = [&](std::vector<uint32_t> ids) {
+        selection = std::move(ids);
+        respond(commands::ev::move_to_position(1.0f, 2.0f, 0.0f));
+    };
+    battle.active = {{a, ta::kStealth}};
+    attack({u(a), u(b)});  // group first (0x44590 step 2)
     CHECK(starts(h, "Bs_Group_Attack") == 1 && starts(h, "Bs_Barrage") == 0);
-    h.unit_response(types, bs, 5, UnitResponse::Attack, false, 0, 0, -1, true);  // the resolver's variant
+    attack({u(a)});  // the resolver's variant
     CHECK(starts(h, "Bs_Barrage") == 1);
-    h.unit_response(types, bs, 5, UnitResponse::Attack, false, 0, 0, -1, false);
+    battle.active = {{a, ta::kSprint}};  // the second entry counts too
+    attack({u(a)});
+    CHECK(starts(h, "Bs_Barrage") == 2);
+    battle.active = {{a, ta::kEnergyWeapon}};  // the third entry does not
+    attack({u(a)});
     CHECK(starts(h, "Bs_Attack") == 1);
-    h.unit_response(types, bs, 5, UnitResponse::Move, true, 0, 0, -1, false);  // no Group_Move: the plain line
+    // the variant is read from the speaker's team's first member
+    battle.active = {{b, ta::kStealth}};
+    battle.team[a] = team;
+    battle.members[team] = {b};
+    attack({u(a)});
+    CHECK(starts(h, "Bs_Barrage") == 3);
+    battle.team.clear();
+    battle.members.clear();
+    battle.active.clear();
+    // group_count: a TEAM container and a gone id do not count
+    attack({u(a), u(team)});
+    attack({u(a), gone});
+    CHECK(starts(h, "Bs_Attack") == 3 && starts(h, "Bs_Group_Attack") == 1);
+    move({u(a), u(b)});  // no Group_Move: the plain line
     CHECK(starts(h, "Bs_Move") == 1);
-    h.unit_response(types, plain, 6, UnitResponse::Move, false, 0, 0, -1, true);  // no variant set: the plain line
+    battle.active = {{p, ta::kStealth}};
+    move({u(p)});  // no variant set: the plain line
     CHECK(starts(h, "Pl_Move") == 1);
+    battle.active.clear();
     // The assist step: B's line follows the response, attached to the speaker; not for a B of the speaker's type, a
     // vehicle thief, a B type without the line, or a Select.
     const auto settle = [&h] {
@@ -1969,35 +2144,43 @@ void test_unit_responses_50() {
         return n;
     };
     settle();
-    const std::vector<C> with_wing = {speaker, other};
-    h.unit_response(types, bs, 5, UnitResponse::Attack, true, 0, 0, -1, false, with_wing);
+    attack({u(a), u(wing)});
     settle();
-    CHECK(starts(h, "Bs_Group_Attack") == 2 && chained("Wm_Assist_Attack", 5) == 1 && starts(h, "Wm_Assist_Attack") == 1);
+    CHECK(starts(h, "Bs_Group_Attack") == 2 && chained("Wm_Assist_Attack", u(a)) == 1 && starts(h, "Wm_Assist_Attack") == 1);
     CHECK(h.stats().assists == 1);
-    h.unit_response(types, bs, 5, UnitResponse::Move, true, 0, 0, -1, false, with_wing);
+    move({u(a), u(wing)});
     settle();
-    CHECK(chained("Wm_Assist_Move", 5) == 1);
-    h.unit_response(types, bs, 5, UnitResponse::Move, true, 0, 0, -1, false, std::vector<C>{speaker, C{6, bs, false}});
-    h.unit_response(types, bs, 5, UnitResponse::Move, true, 0, 0, -1, false, std::vector<C>{speaker, C{9, wing, true}});
-    h.unit_response(types, bs, 5, UnitResponse::Move, true, 0, 0, -1, false, std::vector<C>{speaker, C{6, plain, false}});
-    h.unit_response(types, bs, 5, UnitResponse::Select, false, 0, 0, -1, false, with_wing);
+    CHECK(chained("Wm_Assist_Move", u(a)) == 1);
+    battle.abilities = {{thief, ta::kEjectVehicleThief}};
+    move({u(a), u(b)});
+    move({u(a), u(thief)});
+    move({u(a), u(p)});
+    respond(commands::ev::select({u(a), u(wing)}));
+    move({u(a)});  // the speaker alone: no draw
+    move({u(a), gone});  // a null entry and the speaker only: none
     settle();
-    CHECK(chained("Wm_Assist_Move", 5) == 1 && h.stats().assists == 2);
-    h.unit_response(types, plain, 5, UnitResponse::Attack, false, 0, 0, -1, false, with_wing);  // no lead line: no assist
+    CHECK(chained("Wm_Assist_Move", u(a)) == 1 && h.stats().assists == 2);
+    move({u(a), gone, u(wing), gone});  // null entries are drawn again
     settle();
-    CHECK(h.stats().assists == 2);
+    CHECK(chained("Wm_Assist_Move", u(a)) == 2 && h.stats().assists == 3);
+    battle.abilities.clear();
+    attack({u(p), u(wing)});  // no lead line: no assist
+    settle();
+    CHECK(h.stats().assists == 3);
+#else
+    (void)a, (void)b, (void)p, (void)team, (void)wing, (void)thief, (void)u, (void)gone;
 #endif
 }
 
-// #327 t03 (the response resolvers 0x3739a0 / 0x373700 / 0x3738b0 and the Attack_Override step 0x373820 [H]):
-//   * resolve_speaker: a structure dummy or a TACTICAL_BUILD_OBJECTS container gives the plain line, a stolen-vehicle
+// #327 t03 (the response resolvers 0x3739a0 / 0x373700 / 0x3738b0 and the Attack_Override step 0x373820 [H]) through
+// respond:
+//   * the resolver's walk: a structure dummy or a TACTICAL_BUILD_OBJECTS container gives the plain line, a stolen-vehicle
 //     container the Move line, a team without members nothing; otherwise the plain line is read from the team's first
 //     member (or the container, or the speaker itself) first;
-//   * attack_override_event: the first (target type, event) pair whose type is the target and whose event exists;
-//   * unit_response: group line, then Attack_Override, then the resolver (variant, member's plain line, speaker's).
+//   * SFXEvent_Attack_Override: the first (target type, event) pair whose type is the target and whose event exists;
+//   * the order: group line, then Attack_Override, then the resolver (variant, member's plain line, speaker's);
+//   * an attack on a hard point (ref2 = 1 + HardPointType) plays the type's SFXEvent_Attack_Hardpoint line for its kind.
 void test_response_resolver_327() {
-    using H = GameAudioHost;
-    using R = H::ResponseResolve;
     MemoryProvider files;
     files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T327.xml</File></L>");
     files.add("Data\\XML\\T327.xml", R"(<?xml version="1.0"?>
@@ -2008,15 +2191,17 @@ void test_response_resolver_327() {
     <SFXEvent_Attack_Override> No_Such_Type, Sp_Over_A </SFXEvent_Attack_Override>
     <SFXEvent_Attack_Override> Target_A, Sp_Over_A </SFXEvent_Attack_Override>
     <SFXEvent_Attack_Override> Target_B, No_Such_Event </SFXEvent_Attack_Override>
-    <SFXEvent_Attack_Override> Target_B, Sp_Over_B </SFXEvent_Attack_Override></GroundInfantry>
-  <GroundInfantry Name="Member"><SFXEvent_Attack> Mb_Attack </SFXEvent_Attack></GroundInfantry>
+    <SFXEvent_Attack_Override> Target_B, Sp_Over_B </SFXEvent_Attack_Override>
+    <SFXEvent_Attack_Hardpoint> HARD_POINT_WEAPON_LASER, Sp_HP_Laser </SFXEvent_Attack_Hardpoint></GroundInfantry>
+  <GroundInfantry Name="Member"><SFXEvent_Attack> Mb_Attack </SFXEvent_Attack>
+    <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>STEALTH</Type></Unit_Ability></Unit_Abilities_Data></GroundInfantry>
   <GroundInfantry Name="Target_A"/>
   <GroundInfantry Name="Target_B"/>
   <GroundInfantry Name="Target_C"/>
   <GroundCompany Name="Company"><Behavior>TEAM</Behavior></GroundCompany>
-  <GroundStructure Name="Dummy"><Behavior>DUMMY_GROUND_STRUCTURE</Behavior></GroundStructure>
+  <GroundStructure Name="Dummy"><Behavior>DUMMY_GROUND_STRUCTURE</Behavior><SFXEvent_Attack> Dm_Attack </SFXEvent_Attack></GroundStructure>
   <GroundStructure Name="Pad"><Behavior>TACTICAL_BUILD_OBJECTS</Behavior></GroundStructure>
-  <GroundVehicle Name="Walker"/>
+  <GroundVehicle Name="Walker"><SFXEvent_Attack> Wk_Attack </SFXEvent_Attack></GroundVehicle>
 </GroundUnits>
 )");
     objects::ObjectTypeDatabase raw;
@@ -2024,93 +2209,95 @@ void test_response_resolver_327() {
     objects::GameObjectTypes types;
     CHECK(types.build(raw));
     const auto ty = [&types](const char* n) { return types.resolve_name(n); };
-    const objects::TypeIndex speaker_t = ty("Speaker"), member_t = ty("Member");
-    CHECK(speaker_t != objects::kNone && member_t != objects::kNone && ty("Company") != objects::kNone && ty("Dummy") != objects::kNone);
-    if (speaker_t == objects::kNone || member_t == objects::kNone) return;
+    CHECK(ty("Speaker") != objects::kNone && ty("Member") != objects::kNone && ty("Company") != objects::kNone && ty("Dummy") != objects::kNone);
+    if (ty("Speaker") == objects::kNone || ty("Member") == objects::kNone) return;
     objects::ObjectStore store(objects::ModeKind::Land, objects::StoreKind::Primary, types);
-    const auto make = [&store](objects::TypeIndex t) {
+    const auto make = [&](const char* type) {
         objects::SpawnParams sp;
-        sp.type = t;
+        sp.type = ty(type);
         sp.owner = 0;
-        return store.create(sp);
+        return store.id(store.create(sp));
     };
-    const objects::ObjectHandle speaker = make(speaker_t), member = make(member_t), company = make(ty("Company")),
-                                dummy = make(ty("Dummy")), pad = make(ty("Pad")), walker = make(ty("Walker"));
-    const std::vector<objects::ObjectId> members = {store.id(member)}, none = {};
-    // resolve_speaker
-    const R lone = H::resolve_speaker(store, speaker, {}, none, false);
-    CHECK(lone.exit == R::Exit::Normal && lone.plain_source_type == speaker_t);
-    const R in_team = H::resolve_speaker(store, speaker, company, members, false);
-    CHECK(in_team.exit == R::Exit::Normal && in_team.plain_source_type == member_t);
-    const R team_speaker = H::resolve_speaker(store, company, {}, members, false);  // a team selected: its first member
-    CHECK(team_speaker.exit == R::Exit::Normal && team_speaker.plain_source_type == member_t);
-    CHECK(H::resolve_speaker(store, company, {}, none, false).exit == R::Exit::Silent);   // a team without members
-    CHECK(H::resolve_speaker(store, speaker, company, none, false).exit == R::Exit::Silent);
-    CHECK(H::resolve_speaker(store, dummy, company, members, true).exit == R::Exit::Plain);  // the dummy test comes first
-    CHECK(H::resolve_speaker(store, speaker, pad, members, true).exit == R::Exit::Plain);   // build container before stolen
-    CHECK(H::resolve_speaker(store, speaker, walker, none, true).exit == R::Exit::MoveLine);
-    const R in_walker = H::resolve_speaker(store, speaker, walker, none, false);  // a plain container: read like a member
-    CHECK(in_walker.exit == R::Exit::Normal && in_walker.plain_source_type == ty("Walker"));
-    // attack_override_event: list order, the type must be the target and the event must exist
-    const auto known = [](std::string_view e) { return e != "No_Such_Event"; };
-    const std::span<const std::string_view> list = types.get_list(speaker_t, "SFXEvent_Attack_Override");
-    CHECK(H::attack_override_event(list, "Target_A", known) == "Sp_Over_A");
-    CHECK(H::attack_override_event(list, "target_b", known) == "Sp_Over_B");  // the unknown event's entry is skipped
-    CHECK(H::attack_override_event(list, "Target_C", known).empty() && H::attack_override_event(list, "", known).empty());
+    // creation order = id order: the speakers first, so each is the lowest id of its order
+    const objects::ObjectId lone = make("Speaker"), in_team = make("Speaker"), on_pad = make("Speaker"), in_stolen = make("Speaker"),
+                            in_walker = make("Speaker"), in_empty = make("Speaker"), member = make("Member"), company = make("Company"),
+                            empty_company = make("Company"), dummy = make("Dummy"), pad = make("Pad"), walker = make("Walker"),
+                            stolen_walker = make("Walker"), target_a = make("Target_A"), target_b = make("Target_B"),
+                            target_c = make("Target_C");
+    const auto u = [](objects::ObjectId id) { return static_cast<uint32_t>(id); };
 #ifdef ALAMO_GAME_HAVE_AUDIO
-    auto tree = make_tree(true);
-    std::string sfx = "<?xml version=\"1.0\"?>\n<SFXEvents>\n";
-    for (const char* e : {"Sp_Select", "Sp_Move", "Sp_Attack", "Sp_Group", "Sp_Variant", "Sp_Over_A", "Sp_Over_B", "Mb_Attack"})
-        sfx += std::string("  <SFXEvent Name=\"") + e +
-               "\"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>A.WAV</Samples></SFXEvent>\n";
-    sfx += "</SFXEvents>\n";
-    tree->add("Data\\XML\\SFXEventsTest.xml", sfx);
     GameData data;
-    data.files = std::move(tree);
-    H h;
+    data.files = response_tree({"Sp_Select", "Sp_Move", "Sp_Attack", "Sp_Group", "Sp_Variant", "Sp_Over_A", "Sp_Over_B", "Sp_HP_Laser",
+                                "Mb_Attack", "Dm_Attack", "Wk_Attack"});
+    GameAudioHost h;
     CHECK(h.init(data, AudioBackendKind::Null, 3));
     if (!h.active()) return;
-    const auto respond = [&](UnitResponse kind, R r, bool group = false, bool non_hero = false) {
-        h.unit_response(types, speaker_t, 5, kind, group, 0, 0, -1, non_hero, {}, r);
+    namespace ta = tactical::abilities;
+    FakeBattle battle;
+    battle.is_space = false;
+    battle.team = {{in_team, company}, {on_pad, company}, {in_empty, empty_company}};
+    battle.members = {{company, {member}}};
+    battle.holder = {{on_pad, pad}, {in_stolen, stolen_walker}, {in_walker, walker}};
+    battle.stolen = {stolen_walker};
+    GameAudioHost::OrderWorld world;
+    world.store = &store;
+    world.tactical = true;
+    world.local_player = 0;
+    world.battle = &battle;
+    const auto respond = [&](const commands::EventData& ev) { h.respond(types, ev, world); };
+    const auto attack = [&](std::vector<uint32_t> ids, objects::ObjectId target = objects::kNoObjectId) {
+        respond(commands::ev::attack(u(target), std::move(ids)));
     };
-    R m;
-    m.plain_source_type = member_t;
-    respond(UnitResponse::Attack, m);  // the member's plain line first
+    attack({u(lone)});  // alone: the speaker's own line
+    CHECK(starts(h, "Sp_Attack") == 1);
+    attack({u(in_team)});  // the member's plain line first
     CHECK(starts(h, "Mb_Attack") == 1);
-    respond(UnitResponse::Select, m);  // the member's type sets no Select: the speaker's
+    respond(commands::ev::select({u(in_team)}));  // the member's type sets no Select: the speaker's
     CHECK(starts(h, "Sp_Select") == 1);
-    respond(UnitResponse::Attack, m, false, true);  // the speaker's variant beats the member's plain line
-    CHECK(starts(h, "Sp_Variant") == 1);
-    R plain = m;
-    plain.exit = R::Exit::Plain;
-    respond(UnitResponse::Attack, plain, false, true);  // dummy / build container: the speaker's plain line, no variant
-    CHECK(starts(h, "Sp_Attack") == 1 && starts(h, "Sp_Variant") == 1 && starts(h, "Mb_Attack") == 1);
-    R stolen = m;
-    stolen.exit = R::Exit::MoveLine;
-    respond(UnitResponse::Attack, stolen, false, true);  // a stolen-vehicle container: the Move line in every resolver
-    respond(UnitResponse::Select, stolen);
-    CHECK(starts(h, "Sp_Move") == 2);
-    R silent = m;
-    silent.exit = R::Exit::Silent;
-    const auto before = h.stats().responses;
-    respond(UnitResponse::Attack, silent);  // a team without members: nothing
-    CHECK(h.stats().responses == before);
-    respond(UnitResponse::Attack, silent, true);  // Group_Attack comes before the resolver
-    CHECK(starts(h, "Sp_Group") == 1);
-    R over = silent;
-    over.attack_target = ty("Target_A");
-    respond(UnitResponse::Attack, over, false, true);  // Attack_Override comes before the resolver and its exits
-    CHECK(starts(h, "Sp_Over_A") == 1);
-    respond(UnitResponse::Attack, over, true);  // ... and after the group line
-    CHECK(starts(h, "Sp_Group") == 2 && starts(h, "Sp_Over_A") == 1);
-    R over_c = m;
-    over_c.attack_target = ty("Target_C");
-    respond(UnitResponse::Attack, over_c);  // no entry for the target: the resolver
+    attack({u(company)});  // a team selected: its first member
     CHECK(starts(h, "Mb_Attack") == 2);
-    R over_b = m;
-    over_b.attack_target = ty("Target_B");
-    respond(UnitResponse::Move, over_b);  // only an Attack reads the list
-    CHECK(starts(h, "Sp_Move") == 3 && starts(h, "Sp_Over_B") == 0);
+    battle.active = {{member, ta::kStealth}};
+    attack({u(in_team)});  // the speaker's variant beats the member's plain line
+    CHECK(starts(h, "Sp_Variant") == 1);
+    attack({u(on_pad)});  // a build container: the speaker's plain line, no variant (its team's member is active)
+    CHECK(starts(h, "Sp_Attack") == 2 && starts(h, "Sp_Variant") == 1 && starts(h, "Mb_Attack") == 2);
+    battle.active.clear();
+    attack({u(dummy)});  // a structure dummy: its own plain line
+    CHECK(starts(h, "Dm_Attack") == 1);
+    attack({u(in_stolen)});  // a stolen-vehicle container: the Move line in every resolver
+    respond(commands::ev::select({u(in_stolen)}));
+    CHECK(starts(h, "Sp_Move") == 2);
+    attack({u(in_walker)});  // a plain container: read like a member
+    CHECK(starts(h, "Wk_Attack") == 1);
+    const auto before = h.stats().responses;
+    attack({u(in_empty)});  // a team without members: nothing
+    attack({u(empty_company)});
+    CHECK(h.stats().responses == before);
+    attack({u(in_empty), u(target_c)});  // Group_Attack comes before the resolver
+    CHECK(starts(h, "Sp_Group") == 1);
+    attack({u(in_empty)}, target_a);  // Attack_Override comes before the resolver and its exits
+    CHECK(starts(h, "Sp_Over_A") == 1);
+    attack({u(in_empty), u(target_c)}, target_a);  // ... and after the group line
+    CHECK(starts(h, "Sp_Group") == 2 && starts(h, "Sp_Over_A") == 1);
+    attack({u(in_team)}, target_b);  // the unknown event's entry is skipped
+    CHECK(starts(h, "Sp_Over_B") == 1);
+    attack({u(in_team)}, target_c);  // no entry for the target: the resolver
+    CHECK(starts(h, "Mb_Attack") == 3);
+    const std::vector<uint32_t> selected = {u(in_team)};
+    world.selection = selected;
+    respond(commands::ev::move_to_object(u(target_b)));  // only an Attack reads the list
+    CHECK(starts(h, "Sp_Move") == 3 && starts(h, "Sp_Over_B") == 1);
+    commands::EventData hp = commands::ev::attack(u(target_c), {u(lone)});
+    hp.set("ref2", 1 + 5);  // HARD_POINT_WEAPON_LASER
+    respond(hp);
+    CHECK(starts(h, "Sp_HP_Laser") == 1);
+    hp.set("ref2", 1 + 6);  // a kind the type names no line for: the attack response
+    respond(hp);
+    CHECK(starts(h, "Sp_HP_Laser") == 1 && starts(h, "Sp_Attack") == 3);
+#else
+    (void)lone, (void)in_team, (void)on_pad, (void)in_stolen, (void)in_walker, (void)in_empty, (void)member, (void)company,
+        (void)empty_company, (void)dummy, (void)pad, (void)walker, (void)stolen_walker, (void)target_a, (void)target_b, (void)target_c,
+        (void)u;
 #endif
 }
 
@@ -2275,7 +2462,6 @@ int main() {
     test_battle_result_lines();         // mcx4 t13 batch D
     test_retreat_begin_lines();         // mcx4 t13 batch E
     test_special_weapon_lines();        // mcx4 t13 batch G
-    test_move_into_field();             // mcx4 t13 batch G
     test_base_shield_lines();           // mcx4 t13 batch I
     test_unit_room();                   // mcx4 t13 batch J
     test_strike_available_tags();       // mcx4 t13 batch M
@@ -2284,7 +2470,7 @@ int main() {
     test_pad_lines();                   // mcx4 t13 batch P
     test_tsw_approach();                // mcx4 t13 batch S
     test_point_contested();             // mcx4 t13 batch U
-    test_command_rank();                // mcx4 tac2 handover
+    test_respond_speaker_805();         // mcx4 tac2 handover / t13 field lines, through respond (#805)
     test_turret_turning();              // mcx4 t13
     test_retreat_refusal_tag();         // mcx4 t13
     test_intro_speech_t07();

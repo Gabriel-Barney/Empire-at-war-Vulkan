@@ -39,13 +39,17 @@
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/mod_check.hpp"
 #include "alamo/game/mod_picker.hpp"
+#include "alamo/game/pick_mode.hpp"
 #include "alamo/vfs/mod_registry.hpp"  // vfs::ModCatalog: the mod picker's rows
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/game/sim_gate.hpp"
 #include "alamo/game/story_camera.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_ui.hpp"
+#include "alamo/game/tactical_hud_feed.hpp"
+#include "alamo/game/hud_actions.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
 #include "alamo/render/frame_fade.hpp"
@@ -341,7 +345,7 @@ private:
     int32_t hover_component() const override { return routed_.hover_component; }
     int32_t mouse_x() const override { return input_.mouse_x(); }
     int32_t mouse_y() const override { return input_.mouse_y(); }
-    const ui::TargetingController& targeting() const override { return targeting_; }
+    const ui::TargetingController& targeting() const override { return picks_.ability(); }
     const std::vector<uint32_t>& selection() const override { return orders_.selection(); }
     void clear_selection() override { orders_.set_selection({}); }
     void submit_command(commands::EventData ev) override { submit(std::move(ev)); }
@@ -349,8 +353,8 @@ private:
     const std::map<std::string, uint32_t>& bought() const override { return bought_; }
     uint64_t refused() const override { return refused_; }
     uint64_t reinforce_drops() const override { return reinforce_drops_; }
-    const std::vector<ui::HudWaypointLine>& waypoints() const override { return waypoints_; }
-    const std::vector<ui::HudOrderQueue>& queues() const override { return queues_; }
+    const std::vector<ui::HudWaypointLine>& waypoints() const override { return hud_feed_.waypoints(); }
+    const std::vector<ui::HudOrderQueue>& queues() const override { return hud_feed_.queues(); }
     uint32_t width() const override { return targets_.width; }
     uint32_t height() const override { return targets_.height; }
     const BattleView& battle_view() const override { return bview_; }
@@ -392,9 +396,10 @@ private:
     // world_pick_tests() for the current battle; Mouse_Collide_Override_Sphere_Radius per type.
     ui::WorldPickTests pick_tests_;
     std::vector<float> pick_radii_;
-    // Targeted-ability mode (TargetingController, legacy docs/re/UI.md §4.1): while it is active the router gives it the presses, so it
-    // reads the RAW frame through its own InputState (the world's input_ never sees those clicks).
-    ui::TargetingController targeting_;
+    // #804 the tactical world picks (pick_mode.hpp): ability target, reinforcement drop, beacon, bombing run,
+    // bombardment, space special weapon; one at a time. While the ability pick runs the router gives it the presses, so
+    // it reads the RAW frame through its own InputState (the world's input_ never sees those clicks).
+    game::WorldPicks picks_;
     ui::InputState target_input_;
     std::vector<ui::GuiEvent> gui_events_;
     std::vector<ScriptStep> script_;
@@ -533,7 +538,6 @@ private:
     std::vector<ui::HudUnit> hud_units_;
     uint32_t hover_ship_ = 0;
     std::vector<ui::HudHardPoint> hud_hardpoints_;
-    std::vector<ui::HudBuildOption> build_opts_;  // tactical buy bar of the selected builder (TacticalHudFrame::build_options)
     std::vector<HardPointRef> hud_hp_refs_;
     ui::ReticleTable reticles_;
     ui::GuiImageResolver hud_images_;
@@ -541,7 +545,6 @@ private:
     std::vector<ui::HeroEntry> galactic_heroes_;
     size_t gui_calls_seen_ = 0, gui_log_events_ = 0;
     uint64_t gui_calls_applied_ = 0, reticle_orders_ = 0, reticle_frames_ = 0;
-    uint64_t buy_bar_behind_camera_ = 0;  // q6: frames the selected builder's buy bar was hidden (builder behind the camera)
     bool hud_hit_debug_ = false;
     // ALAMO_HUD_HIT_DEBUG=x,y: probe that fixed pixel instead of the cursor (smoke runs) and list the visible shells.
     int32_t hud_hit_px_ = -1, hud_hit_py_ = -1;
@@ -571,8 +574,8 @@ private:
         objects::ObjectHandle h;
     };
     std::vector<AutoUnit> auto_units_;  // the auto-resolve's forces when it started (losses = the ones gone after)
-    std::vector<ui::HudOrderQueue> queues_;
-    std::vector<ui::HudWaypointLine> waypoints_;  // movement path lines of the selected units (tactical HUD)
+    game::TacticalHudFeed hud_feed_;  // #802 the tactical HUD's battle feed (queue markers, path lines, wings, buttons)
+    std::vector<game::HudObject> hud_objects_;  // the drawn objects handed to the feed (ascending id)
     uint64_t pause_toggles_ = 0;
     ui::CameraSettings camera_;         // FOVs / queue modifier from the options (camera and controls dialog)
     bool tactical_fov_set_ = false;     // the player changed the tactical FOV (else TacticalCameras.xml's applies)
@@ -587,7 +590,6 @@ private:
     void resize_ui();  // the GUI, both HUDs and the side panels to the window size at ui_scale_
     uint64_t video_applies_ = 0;
     bool menu_dialog_open() const override;  // the in-game menu or one of its option / save / load / quit dialogs is open
-    uint32_t reinforce_unit_ = 0;       // reinforcement chosen on the pad, waiting for its drop point (0 = none)
     uint32_t sell_object_ = 0;          // #477: the object whose tactical_sell button is open (0 = none)
     // #664 generic_flytext (0x2de390): the local player's kill-bounty texts, by battle frame; a record outside its 60
     // frames (or from an earlier battle, whose frames restart) is dropped when the HUD frame is built.
@@ -598,20 +600,9 @@ private:
     };
     std::vector<FlyTextRecord> fly_texts_;
     std::vector<ui::HudFlyText> fly_hud_;
-    // #645 [port] fleet groups on: the reinforcement pad's group label for reserve `reserve` (its pick, else the
-    // galactic-fleet rule's group: the group's name, else "Group <id>"; "No group"; "New group"), and the next choice on a
-    // right click (the rule, each of the local player's groups in creation order, no group), sent as AssignReserve.
-    std::u32string reserve_group_label(const sim::TacticalBattle& b, objects::ObjectId reserve) const;
-    void cycle_reserve_group(objects::ObjectId reserve);
-    ui::SidebarInput sidebar_in_;  // #478 the skirmish_upgrade sidebar's input of this frame
-    // cu9g t03 (HUD_GAPS §9.4 - §9.6): the land bombing-run targeting state (HUD +0x20b2): toggled by the b_special_weapon
-    // click and the super-weapon hotkey; the world's next left click on a valid point sends command 28.
-    bool bombing_targeting_ = false;
-    // the space special weapon being aimed (b_special_weapon in space / hotkey 22; kNoObjectId = none) and its
-    // pointer index (POINTER_ATTACK_WITH_SPECIAL_WEAPON_n).
-    objects::ObjectId sw_weapon_ = objects::kNoObjectId;
-    int32_t sw_icon_ = 0;  // the aim pointer index (POINTER_ATTACK_WITH_SPECIAL_WEAPON_<n>)
-    bool sw_station_ = false;  // the aimed weapon is a station
+    // cu9g t03 (HUD_GAPS §9.4 - §9.6): the land bombing-run pick (HUD +0x20b2, picks_): toggled by the b_special_weapon
+    // click and the super-weapon hotkey; the world's next left click on a valid point sends command 28. The space
+    // special weapon's aim (b_special_weapon in space / hotkey 22) is a pick too.
     // The local player's space special weapon (a ready one first): a SPECIAL_WEAPON object (icon = Special_Weapon_Index)
     // or a station with a special-weapon hard point (icon 2); kNoObjectId when none.
     // `pointer` = the aim pointer index, `station` = a station's special-weapon hard point (#431).
@@ -626,10 +617,10 @@ private:
     bool bombing_run_ready() const;  // 0x312570's `ready`: controls not locked and the local run available
     void bombing_toggle();           // 0x2e7950 (cancel = 0): start (Select_Target SFX) or cancel (Cancelled SFX)
     void bombing_end(bool cancel_sfx);
+    void strike_cancelled(bool bombard);  // a bombing-run / bombardment pick's cancel: blob off, the faction's cancel SFX
     // #717 the land orbital-bombardment pick (HUD +0x2ae6), toggled by pb_switch (0x2e7bc0): on plays the bombarding ship
     // type's SFXEvent_Bomb_Run_Select_Target (retail's +0x1360 read), a cancel the local faction's SFXEvent_Bombard_Cancelled.
     // It shares bombing_blob_ and the strike counters with the bombing-run pick (one pick at a time).
-    bool bombard_targeting_ = false;
     bool bombard_shown() const;
     void bombard_toggle();
     void bombard_end(bool cancel_sfx);
@@ -640,8 +631,6 @@ private:
     void tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<commands::EventData>& cmds,
                           std::vector<ui::HudAction>& acts);
     void interface_hotkey(uint16_t slot);  // QuickSave / QuickLoad / Screenshot (galactic and tactical)
-    bool tactical_button(const ui::HudAction& a);  // true = handled (c_button00 / 02 / 04, b_reinforcement, beacon, ...)
-    void fill_command_buttons(ui::TacticalHudFrame& hf) const;  // b_retreat / b_reinforcement / beacon / movie mode state
     bool reinforce_available(objects::ObjectId galactic_id) const override;
     void toggle_reinforcement_list();  // R / b_reinforcement (#463): open / close the reinforcement list
     bool cancel_picks();               // Esc: ends a reinforcement / bombing-run / beacon pick (true when one was on)
@@ -650,21 +639,15 @@ private:
     // [port: Gabriel, 2026-11-13] squadron wings (ui::HudWing): wing 0 = the local player's fighter squadrons, wing 1 =
     // its bomber squadrons (a member type with Bomber in its CategoryMask). F2 / F3 or the wing buttons select one; a
     // second press within 0.4 s centres the camera on it.
-    void fill_wings(ui::TacticalHudFrame& hf);
-    void fill_fleet_groups(ui::TacticalHudFrame& hf);  // [port: Gabriel] fleet groups in the selected-unit bar (#174)
     void select_wing(size_t wing, bool add, bool centre_only);
-    std::vector<ui::HudWing> wings_;
-    std::vector<ui::HudFleetGroup> fleet_groups_;
     std::vector<ui::HudFleetGoal> fleet_goals_;  // [port: Gabriel] #179 move preview of the aimed move
     int32_t wing_last_ = -1;           // wing selected last and when (double press -> camera)
     double wing_last_s_ = -1.0e30;
     bool interface_hidden_ = false;    // ToggleInterface key (byte 0x140b3069b)
     bool objectives_hidden_ = false;   // MissionHolocron key in a battle [port]
     uint32_t tether_id_ = 0;           // CameraTether key (#430): the object the camera follows, 0 = none
-    bool beacon_pick_ = false;         // place-beacon pick (b_special_weapon2 / b_beacon_t / PlaceBeacon key)
     double beacon_last_s_ = -1.0e30;   // wall time of the last beacon (BeaconPlaceDelay)
     float beacon_delay_s_ = 5.0f;      // GameConstants BeaconPlaceDelay (ms) / 1000
-    std::vector<std::string> command_rankings_;  // GameConstants Unit_Command_Rankings_By_Category (speaking unit)
     std::optional<render::JamBlob> reinforce_blob_;  // the drop-point preview blob (green valid / red invalid)
     uint64_t reinforce_invalid_clicks_ = 0, beacons_placed_ = 0, hotkey_abilities_ = 0;
     // P1 move acknowledgement (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3): GameConstants values by ui::AckEffect / ui::AckRadar index.
@@ -948,6 +931,44 @@ private:
     std::vector<ui::HudPanel*> panels() { return {&hero_panel_, &market_, &sabotage_, &corruption_, &hack_}; }
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
+    // #803: the host state game::plan_hud_action reads, and the host requests it returns.
+    game::HudActionContext hud_action_context();
+    std::vector<uint32_t> action_selection_;
+    std::vector<game::HudObject> action_objects_;
+    void host_request(const game::host_req::SetSelection& r);
+    void host_request(const game::host_req::SelectPlanet& r);
+    void host_request(const game::host_req::OpenRename& r);
+    void host_request(const game::host_req::AnswerBattle& r);
+    void host_request(const game::host_req::TogglePause& r);
+    void host_request(const game::host_req::CameraLook& r);
+    void host_request(const game::host_req::CameraJump& r);
+    void host_request(const game::host_req::OpenPlanetInfo& r);
+    void host_request(const game::host_req::BeginReinforcement& r);
+    void host_request(const game::host_req::BeginTargeting& r);
+    void host_request(const game::host_req::BuildRefused& r);
+    void host_request(const game::host_req::OpenFleetGroupRename& r);
+    void host_request(const game::host_req::SelectWing& r);
+    void host_request(const game::host_req::ZoomPlanet& r);
+    void host_request(const game::host_req::ClosePanel& r);
+    void host_request(const game::host_req::OpenPauseMenu& r);
+    void host_request(const game::host_req::MoveToggle& r);
+    void host_request(const game::host_req::ToggleReinforcementList& r);
+    void host_request(const game::host_req::MovieModeButton& r);
+    void host_request(const game::host_req::BeaconButton& r);
+    void host_request(const game::host_req::OpenDroidLog& r);
+    void host_request(const game::host_req::BombingToggle& r);
+    void host_request(const game::host_req::BombardToggle& r);
+    void host_request(const game::host_req::TswPress& r);
+    void host_request(const game::host_req::SpaceWeaponToggle& r);
+    void host_request(const game::host_req::TogglePlanetMap& r);
+    void host_request(const game::host_req::BackOrZoomOut& r);
+    void host_request(const game::host_req::OpenStorySummary& r);
+    void host_request(const game::host_req::ToggleFastForward& r);
+    void host_request(const game::host_req::ActivateSpecialFleet& r);
+    void host_request(const game::host_req::BuyBlackMarket& r);
+    void host_request(const game::host_req::Sabotage& r);
+    void host_request(const game::host_req::Hack& r);
+    void host_request(const game::host_req::Corrupt& r);
     // `voice`: per cmds entry, 0 = no unit voice response (the double-click order, UiOrder::voice); missing entries = 1.
     void route_commands(std::vector<commands::EventData>& cmds, std::span<const uint8_t> voice = {});
     void toggle_pause();
@@ -1109,7 +1130,8 @@ private:
     bool open_battle_load(PlanetIndex planet, bool space, bool mission = false);
     void end_load_intro_frame();
     void post_tick();
-    void step_sim();
+    void step_sim();  // #806 sim_gate.hpp decides whether / how the frame ticks
+    game::SimGateInput sim_gate_input() const;
     void galactic_input();
     // ui4 t06 (GALAXY_MAP_PRESENTATION §2.2): the grey route / cursor line while a fleet is dragged on the galaxy.
     void fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSphere>& fleets);

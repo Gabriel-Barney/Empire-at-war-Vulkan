@@ -679,7 +679,7 @@ void test_player_conflict_tokens() {
         // The N1 image carries the stamps and the logic frame.
         ByteWriter w;
         g.pw.world->resolver().write(w);
-        GalacticSimTokenResolver copy(*g.pw.sim, {}, nullptr, {});
+        GalacticSimTokenResolver copy(*g.pw.sim, {}, {});
         ByteReader rd(w.bytes());
         CHECK(copy.read(rd) && rd.ok());
         for (int which = 0; which < 4; ++which)

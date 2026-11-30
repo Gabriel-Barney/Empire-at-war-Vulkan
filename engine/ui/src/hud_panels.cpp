@@ -502,12 +502,8 @@ std::vector<ButtonClick> HudPanel::clicks(const RoutedInput& routed, bool shift,
 namespace {
 void close_action(std::vector<HudAction>* actions, const ComponentTable& t, int32_t shell, const ButtonClick& k) {
     if (!actions) return;
-    HudAction a;
-    a.kind = HudAction::Kind::PanelClose;
-    a.component = k.component;
-    a.name = shell >= 0 ? t[static_cast<size_t>(shell)].name : std::string();
-    a.button = k.button;
-    actions->push_back(std::move(a));
+    actions->push_back(HudAction(hud_act::PanelClose{shell >= 0 ? t[static_cast<size_t>(shell)].name : std::string()}, k.component,
+                                 t[static_cast<size_t>(k.component)].name));
 }
 }  // namespace
 
@@ -526,28 +522,26 @@ void HudPanel::add_close(std::string_view name) {
     slots_.push_back(std::move(close));
 }
 
-HudAction HudPanel::click_action(const ButtonClick& k, HudAction::Kind kind) const {
+HudAction HudPanel::click_action(const ButtonClick& k, HudAction::Data data) const {
     HudAction a;
-    a.kind = kind;
+    a.data = std::move(data);
     a.component = k.component;
-    a.name = (*table_)[static_cast<size_t>(k.component)].name;
+    a.component_name = (*table_)[static_cast<size_t>(k.component)].name;
     return a;
 }
 
 // The click loop of the shell panels (market, slice, sabotage, corruption, hack): the close slot or any right click gives
-// PanelClose; a left click on an enabled slot that `accept` takes gives `kind`, completed by `fill`.
-template <class Accept, class Fill>
+// PanelClose; a left click on an enabled slot that `accept` takes gives the action `make` makes of the slot.
+template <class Accept, class Make>
 void HudPanel::shell_clicks(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<HudAction>* actions,
-                            HudAction::Kind kind, Accept accept, Fill fill) {
+                            Accept accept, Make make) {
     for (const ButtonClick& k : clicks(routed, shift, ctrl, now)) {
         const PanelSlot* s = slot_of(k.component);
         if (!s) continue;
         if (s->value == kRoleClose || k.button == Button::Right) {
             close_action(actions, *table_, active_shell(), k);
         } else if (actions && k.button == Button::Left && !s->disabled && accept(*s)) {
-            HudAction a = click_action(k, kind);
-            fill(a, *s);
-            actions->push_back(std::move(a));
+            actions->push_back(click_action(k, make(*s)));
         }
     }
 }
@@ -667,27 +661,16 @@ void HeroPanel::update_input(const RoutedInput& routed, bool shift, bool ctrl, d
         if (!actions || static_cast<size_t>(s->value) >= shown_.size()) continue;
         const HeroEntry& h = shown_[static_cast<size_t>(s->value)];
         if (h.object == 0 || h.object == commands::kNoObject) continue;  // building / respawning: no object
-        auto emit = [&](HudAction::Kind kind, std::vector<uint32_t> ids) {
-            HudAction a = click_action(k, kind);
-            a.unit = h.object;
-            a.ids = std::move(ids);
-            a.button = k.button;
-            a.shift = k.shift;
-            a.ctrl = k.ctrl;
-            actions->push_back(std::move(a));
-        };
+        auto emit = [&](HudAction::Data d) { actions->push_back(click_action(k, std::move(d))); };
         if (!tactical_) {
             const uint32_t planet = hero_focus_planet(h);
             if (planet == 0) continue;  // hyperspace: no planet up the parent chain
-            emit(HudAction::Kind::HeroFocusPlanet, {planet});
-            if (dbl) emit(HudAction::Kind::HeroZoomPlanet, {planet});
+            emit(hud_act::HeroFocusPlanet{h.object, planet});
+            if (dbl) emit(hud_act::HeroZoomPlanet{h.object, planet});
         } else {
-            emit(HudAction::Kind::HeroSelect, {h.object});
-            if (dbl) {
-                std::vector<uint32_t> ids;
-                if (h.container != commands::kNoObject && h.container != 0) ids.push_back(h.container);
-                emit(HudAction::Kind::HeroSelectGroup, std::move(ids));
-            }
+            emit(hud_act::HeroSelect{h.object});
+            // 0 = no container: every own object of the hero's type
+            if (dbl) emit(hud_act::HeroSelectGroup{h.object, h.container != commands::kNoObject ? h.container : 0u});
         }
     }
 }
@@ -751,13 +734,8 @@ void BlackMarketPanel::build(const BlackMarketFrame& f) {
 void BlackMarketPanel::update_input(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<HudAction>* actions,
                                     float) {
     shell_clicks(
-        routed, shift, ctrl, now, actions, HudAction::Kind::BlackMarketBuy,
-        [this](const PanelSlot& s) { return s.value >= 0 && planet_ != commands::kNoObject; },
-        [this](HudAction& a, const PanelSlot& s) {
-            a.unit = s.id;
-            a.value = s.value;
-            a.ids = {planet_};
-        });
+        routed, shift, ctrl, now, actions, [this](const PanelSlot& s) { return s.value >= 0 && planet_ != commands::kNoObject; },
+        [this](const PanelSlot& s) { return hud_act::BlackMarketBuy{s.id, s.value, planet_}; });
 }
 
 // ==== Sabotage =====================================================================================================
@@ -804,11 +782,8 @@ void SabotagePanel::build(const SabotageFrame& f) {
 void SabotagePanel::update_input(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<HudAction>* actions,
                                  float) {
     shell_clicks(
-        routed, shift, ctrl, now, actions, HudAction::Kind::SabotageTarget, [](const PanelSlot& s) { return s.value >= 0; },
-        [this](HudAction& a, const PanelSlot& s) {
-            a.unit = s.id;
-            a.ids = {planet_};
-        });
+        routed, shift, ctrl, now, actions, [](const PanelSlot& s) { return s.value >= 0; },
+        [this](const PanelSlot& s) { return hud_act::SabotageTarget{s.id, planet_}; });
 }
 
 // ==== Corruption ===================================================================================================
@@ -869,11 +844,8 @@ void CorruptionPanel::build(const CorruptionFrame& f) {
 void CorruptionPanel::update_input(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<HudAction>* actions,
                                    float) {
     shell_clicks(
-        routed, shift, ctrl, now, actions, HudAction::Kind::CorruptionChoice, [](const PanelSlot& s) { return s.value >= 0; },
-        [this](HudAction& a, const PanelSlot& s) {
-            a.unit = planet_;
-            a.value = s.value;
-        });
+        routed, shift, ctrl, now, actions, [](const PanelSlot& s) { return s.value >= 0; },
+        [this](const PanelSlot& s) { return hud_act::CorruptionChoice{planet_, s.value}; });
 }
 
 // ==== Hack =========================================================================================================
@@ -909,11 +881,8 @@ void HackPanel::build(const HackFrame& f) {
 void HackPanel::update_input(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<HudAction>* actions,
                              float) {
     shell_clicks(
-        routed, shift, ctrl, now, actions, HudAction::Kind::HackConfirm, [](const PanelSlot& s) { return s.value == 0; },
-        [this](HudAction& a, const PanelSlot&) {
-            a.unit = target_;
-            a.ids = {planet_};
-        });
+        routed, shift, ctrl, now, actions, [](const PanelSlot& s) { return s.value == 0; },
+        [this](const PanelSlot&) { return hud_act::HackConfirm{target_, planet_}; });
 }
 
 }  // namespace alamo::ui

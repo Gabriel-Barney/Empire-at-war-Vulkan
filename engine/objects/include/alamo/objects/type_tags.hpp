@@ -581,7 +581,12 @@ struct SubObjectsTag {
     X(Bool, Last_State_Visible_Under_FOW, false)                                                                      \
     X(Bool, Initial_State_Visible_Under_FOW, false)                                                                   \
     X(Bool, Is_Dummy, false)                                                                                          \
-    X(Int, Population_Value, 0)
+    X(Int, Population_Value, 0)                                                                                       \
+    /* skirmish unit lists and buy limits (SKIRMISH_SETUP §2.7): apps/game rules/skirmish_rules.cpp */                \
+    X(Bool, Available_In_Skirmish, false)                                                                             \
+    X(Bool, Build_Tab_Land_Units, false)                                                                              \
+    X(Bool, Build_Tab_Space_Units, false)                                                                             \
+    X(Bool, Can_Be_Only_One, false)
 
 namespace tags {
 #define ALAMO_TYPE_TAG_DECL_Float(name, def) inline constexpr FloatTag name{#name, def};

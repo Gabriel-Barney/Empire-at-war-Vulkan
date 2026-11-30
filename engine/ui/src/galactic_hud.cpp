@@ -1436,14 +1436,8 @@ bool GalacticHud::drop(std::vector<commands::EventData>* out, std::vector<HudAct
             // fleet's own planet it uses the ability there (the host's SpecialAbility activate).
             if (r.planet != drag_.planet) return emit(commands::ev::move_object_to_object(drag_.fleet, r.planet));
             if (out && actions) {
-                HudAction a;
-                a.kind = HudAction::Kind::Button;
-                a.component = special_;
-                a.name = (*table_)[static_cast<size_t>(special_)].name;
-                a.unit = drag_.fleet;
-                a.ids = {r.planet};
-                a.button = Button::Left;
-                actions->push_back(std::move(a));
+                actions->push_back(HudAction(hud_act::FleetAbilityDrop{drag_.fleet, r.planet}, special_,
+                                             (*table_)[static_cast<size_t>(special_)].name));
             }
             return true;
         }
@@ -2005,24 +1999,12 @@ bool galactic_radar_click(const GalacticRadarFit& fit, Vec2f at, Vec2f size, Vec
                           Button button, HudAction& out) {
     if (button != Button::Left || !fit.mapped() || size.x <= 0.0f || size.y <= 0.0f) return false;
     const Vec2f w = fit.to_world(at, size, c);
-    out = {};
-    out.kind = HudAction::Kind::RadarCameraJump;
-    out.component = component;
-    out.name = name;
-    out.x = w.x;
-    out.y = w.y;
-    out.button = button;
+    out = HudAction(hud_act::RadarCameraJump{w.x, w.y}, component, name);
     return true;
 }
 
 HudAction galactic_refused_action(int32_t component, const std::string& name, const GalacticBuildOption& o) {
-    HudAction a;
-    a.kind = HudAction::Kind::BuildRefused;
-    a.component = component;
-    a.name = name;
-    a.value = static_cast<int32_t>(o.block);
-    a.unit = o.type_index;
-    return a;
+    return HudAction(hud_act::BuildRefused{static_cast<int32_t>(o.block), o.type_index}, component, name);
 }
 
 void galactic_option_click(const GalacticBuildOption& o, Button button, uint32_t planet, std::vector<commands::EventData>& out) {
@@ -2036,14 +2018,7 @@ commands::EventData galactic_queue_cancel(const HudQueueEntry& q) {
 }
 
 HudAction galactic_select_action(int32_t component, std::vector<uint32_t> ids, Button button, bool shift, bool ctrl) {
-    HudAction a;
-    a.kind = HudAction::Kind::GalacticSelect;
-    a.component = component;
-    a.ids = std::move(ids);
-    a.button = button;
-    a.shift = shift;
-    a.ctrl = ctrl;
-    return a;
+    return HudAction(hud_act::GalacticSelect{std::move(ids), button, shift, ctrl}, component);
 }
 
 void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl, double now,
@@ -2091,14 +2066,8 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
                     const bool dbl = last_pad_click_ == k.component && now - last_pad_click_time_ <= 0.5 &&
                                      std::abs(k.x - last_pad_click_x_) <= 4 && std::abs(k.y - last_pad_click_y_) <= 4;
                     if (dbl && (s.unit != 0 || s.fleet != 0)) {
-                        HudAction r;
-                        r.kind = HudAction::Kind::Rename;
-                        r.component = k.component;
-                        r.name = (*table_)[static_cast<size_t>(k.component)].name;
-                        r.unit = s.unit != 0 ? s.unit : s.fleet;
-                        r.value = s.unit != 0 ? 0 : 1;
-                        if (s.fleet != 0) r.ids = {s.fleet};
-                        act(std::move(r));
+                        act(HudAction(hud_act::Rename{s.unit != 0 ? s.unit : s.fleet, s.unit == 0}, k.component,
+                                      (*table_)[static_cast<size_t>(k.component)].name));
                         last_pad_click_ = -1;
                     } else {
                         last_pad_click_ = k.component;
@@ -2117,17 +2086,8 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             // GALAXY_MAP_PRESENTATION §1 map fleet / land-forces button: left click selects that fleet [port: right = none].
             const StackHit* sh = stack_at(k.component, static_cast<float>(k.x), static_cast<float>(k.y));
             if (sh && sh->fleet != 0 && k.button == Button::Left) {  // [inferred] an empty slot oval: no click action
-                HudAction a;
-                a.kind = HudAction::Kind::GalacticSelect;
-                a.component = k.component;
-                a.name = (*table_)[static_cast<size_t>(k.component)].name;
-                a.ids = {sh->fleet};
-                a.unit = sh->planet;
-                a.value = sh->slot;
-                a.button = k.button;
-                a.shift = k.shift;
-                a.ctrl = k.ctrl;
-                act(std::move(a));
+                act(HudAction(hud_act::GalacticSelect{{sh->fleet}, k.button, k.shift, k.ctrl}, k.component,
+                              (*table_)[static_cast<size_t>(k.component)].name));
             }
             continue;
         }
@@ -2150,23 +2110,16 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             out.push_back(pause_event(!paused_));
             continue;
         }
-        HudAction a;
-        a.component = k.component;
-        a.name = (*table_)[static_cast<size_t>(k.component)].name;
-        a.button = k.button;
-        a.shift = k.shift;
-        a.ctrl = k.ctrl;
+        const std::string& cname = (*table_)[static_cast<size_t>(k.component)].name;
         if (k.component == planet_info_) {
-            a.kind = HudAction::Kind::PlanetInfo;
-            a.unit = selected_id_;
+            act(HudAction(hud_act::PlanetInfo{selected_id_}, k.component, cname));
         } else if (k.button == Button::Left && (k.component == choice_left_ || k.component == single_button_)) {
-            a.kind = HudAction::Kind::BattleBegin;  // GALACTIC_DIALOGS §1.5
+            act(HudAction(hud_act::BattleBegin{}, k.component, cname));  // GALACTIC_DIALOGS §1.5
         } else if (k.button == Button::Left && k.component == choice_right_) {
-            a.kind = HudAction::Kind::BattleAutoResolve;
+            act(HudAction(hud_act::BattleAutoResolve{}, k.component, cname));
         } else {
-            a.kind = HudAction::Kind::Button;
+            act(HudAction(hud_act::ButtonPress{command_button_of(cname), k.button, k.shift, k.ctrl}, k.component, cname));
         }
-        act(std::move(a));
     }
 }
 

@@ -151,7 +151,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
                                                      sim/tests/test_battles_ai_part3.cpp)  # land Auto_Engage / scan range
     # s78n t06 review: the hero-clash land battle per worker count (alamo_add_worker_count_check; the exe's --hero-clash
     # mode writes / compares its per-tick battle digests; each count has its own fixture folder).
-    alamo_add_worker_count_check(alamo_sim_battle_ai_hero_clash
+    alamo_add_worker_count_check(alamo_sim_battle_ai_hero_clash REFERENCE
         COMMAND alamo_sim_battle_ai_tests --hero-clash
         TIMEOUT 600)
     # [port] fleet groups, phase 1 (docs/DECISIONS.md "Fleet groups: exception to the current focus"): commands, the group
@@ -161,7 +161,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     target_compile_definitions(alamo_sim_fleet_groups_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
     add_test(NAME alamo_sim_fleet_groups_tests COMMAND alamo_sim_fleet_groups_tests)
     set_tests_properties(alamo_sim_fleet_groups_tests PROPERTIES TIMEOUT 600)
-    alamo_add_worker_count_check(alamo_sim_fleet_groups_battle
+    alamo_add_worker_count_check(alamo_sim_fleet_groups_battle REFERENCE
         COMMAND alamo_sim_fleet_groups_tests --fleet
         TIMEOUT 600)
     # --- L1 systems (owner: tactical-systems agent): special weapons / TSW / hyperspace / engines in a campaign battle ---
@@ -215,7 +215,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     add_executable(alamo_sim_save_continue_tests sim/tests/test_save_continue.cpp)
     target_link_libraries(alamo_sim_save_continue_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
     target_compile_definitions(alamo_sim_save_continue_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
-    alamo_add_worker_count_check(alamo_sim_save_continue
+    alamo_add_worker_count_check(alamo_sim_save_continue REFERENCE
         COMMAND alamo_sim_save_continue_tests
         WORKERS 1 4
         TIMEOUT 900)
@@ -238,8 +238,8 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
 
   # Tests: pacing, mode stack (only the top mode ticks), per-tick step order, synthetic map with a
   # live-recorded command stream replayed at 0/1/4/N workers (no game data needed), and the real FoC space / land maps when
-  # ALAMO_FOC_DATA is set (skipped otherwise). No stored golden: --golden-out DIR writes the results for the
-  # scenario sim_tests of tools/goldens/scenarios.json; ALAMO_SIM_TESTDATA is only the --regen default folder.
+  # ALAMO_FOC_DATA is set (skipped otherwise). No stored golden and not compared across commits: --golden-out DIR
+  # writes the results to a folder; ALAMO_SIM_TESTDATA is only the --regen default folder.
   add_executable(alamo_sim_tests sim/tests/test_sim.cpp)
   target_link_libraries(alamo_sim_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
   target_compile_definitions(alamo_sim_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
@@ -294,7 +294,7 @@ if(_alamo_sim)
     target_link_libraries(alamo_headless PRIVATE alamo_ai_galactic)
     target_compile_definitions(alamo_headless PRIVATE ALAMO_HEADLESS_HAVE_GALACTIC_AI=1)
     # FoC Heart of the Maw, 10 min of galactic time, every faction an AI; skipped (exit 0) without
-    # ALAMO_FOC_DATA. Its AI log and CRC are the scenario galactic_ai_hotm (tools/goldens/scenarios.json).
+    # ALAMO_FOC_DATA. Its AI log and CRC are not compared across commits (game data; no stored reference).
     add_test(NAME alamo_headless_galactic_ai
              COMMAND alamo_headless --economy --galactic-ai --ticks 18000 --workers 4 --quiet)
     set_tests_properties(alamo_headless_galactic_ai PROPERTIES TIMEOUT 1200)
@@ -344,8 +344,9 @@ if(_alamo_sim)
     set_tests_properties(alamo_headless_eval_uw_infra PROPERTIES TIMEOUT 300)
   endif()
   # --- end A2 ---
-  # --- A1 stage 2 (owner: A1 agent): --skirmish-ai synthetic|foc (headless/skirmish_run.cpp). Results: the scenarios
-  # skirmish_ai_* of tools/goldens/scenarios.json (no stored goldens). ---
+  # --- A1 stage 2 (owner: A1 agent): --skirmish-ai synthetic|foc (headless/skirmish_run.cpp). Across commits: the
+  # synthetic battles' behaviour check (alamo_headless_skirmish_ai_synthetic_ai_lane REFERENCE); foc has no stored
+  # reference. ---
   target_sources(alamo_headless PRIVATE headless/skirmish_run.cpp headless/tactical_trace.cpp)
   target_link_libraries(alamo_headless PRIVATE alamo_game_rules)  # AI types, default forces, map planet type
   if(TARGET alamo_ai_tactical_world)
@@ -357,7 +358,7 @@ if(_alamo_sim)
     set_tests_properties(alamo_headless_skirmish_ai_synthetic alamo_headless_skirmish_ai_foc PROPERTIES TIMEOUT 1200)
     # #636: the synthetic battles with the AI lane on: think() on the job system's AI priority at 1 / 4 / 16 / max workers,
     # inline at 0, per-tick CRCs compared. Synthetic, so the ASan nightly runs the threaded lane.
-    alamo_add_worker_count_check(alamo_headless_skirmish_ai_synthetic_ai_lane
+    alamo_add_worker_count_check(alamo_headless_skirmish_ai_synthetic_ai_lane REFERENCE
         COMMAND alamo_headless --skirmish-ai synthetic --quiet --ai-lane
         TIMEOUT 600 PROPERTIES RESOURCE_LOCK alamo_a1_skirmish_ai)  # the synthetic data folder, as the other synthetic runs
     # skai: the skirmish host on _MP_SPACE_GEONOSIS with an idle human Empire (the retail Geonosis trace's setup): stations
@@ -710,10 +711,10 @@ add_test(NAME alamo_headless_selfcheck COMMAND alamo_headless --selfcheck)
 
 # Q1 replay: a fixed recorded command stream must give identical per-tick CRC sequences for 0/1/4/N workers.
 # alamo_headless_replay_workers* is the OPT3 t07 worker-count check (one process per count); alamo_headless_replay_golden
-# runs the in-process form (--check-workers, jobs::check_worker_counts). The result across commits is the scenario replay
-# of tools/goldens/scenarios.json (no stored golden).
+# runs the in-process form (--check-workers, jobs::check_worker_counts). Across commits: the behaviour check
+# (REFERENCE: alamo_headless_replay_workers_reference, tests/goldens/behaviour/).
 set(_q1_data ${CMAKE_CURRENT_SOURCE_DIR}/headless/testdata)
-alamo_add_worker_count_check(alamo_headless_replay_workers
+alamo_add_worker_count_check(alamo_headless_replay_workers REFERENCE
     COMMAND alamo_headless --replay ${_q1_data}/replay_stream.acmd
     TIMEOUT 300)
 add_test(NAME alamo_headless_replay_golden
@@ -741,6 +742,11 @@ if(ALAMO_GOLDEN_PYTHON)
   add_test(NAME alamo_goldens_convert_selftest
            COMMAND ${ALAMO_GOLDEN_PYTHON} ${CMAKE_SOURCE_DIR}/tools/goldens/convert_goldens.py --selftest)
   set_tests_properties(alamo_goldens_convert_selftest PROPERTIES TIMEOUT 60)
+  # The behaviour check's own tests: compare / regen on canned logs, and an injected one-record change to every stored
+  # reference in tests/goldens/behaviour must be caught (docs/SIMULATION.md "Behaviour check").
+  add_test(NAME alamo_behaviour_check_selftest
+           COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${CMAKE_SOURCE_DIR}/tools/goldens/behaviour_check.py selftest)
+  set_tests_properties(alamo_behaviour_check_selftest PROPERTIES TIMEOUT 60)
   # #349: the mod golden fingerprint lookup (alamo_mod_check --list-mods content_hash) on a canned mod list
   add_test(NAME alamo_goldens_mod_golden_selftest
            COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${CMAKE_SOURCE_DIR}/tools/goldens/mod_golden.py --selftest)
@@ -748,8 +754,8 @@ if(ALAMO_GOLDEN_PYTHON)
 endif()
 
 # mod scenarios (docs/MODS.md "Determinism with mods"): one short headless skirmish per reference mod, the run in
-# tests/goldens/mods/<name>.json. The ctest entry checks the mod loads and runs; its CRC log across commits is the scenario
-# mod_<name> of tools/goldens/scenarios.json (no stored .crc). tools/goldens/mod_golden.py skips when
+# tests/goldens/mods/<name>.json. The ctest entry checks the mod loads and runs; its CRC log is not compared across
+# commits (game data; no stored .crc). tools/goldens/mod_golden.py skips when
 # ALAMO_FOC_DATA is unset or the workshop item is not installed.
 if(ALAMO_GOLDEN_PYTHON AND TARGET alamo_ai_tactical_world)
   file(GLOB _alamo_mod_goldens CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/goldens/mods/*.json)

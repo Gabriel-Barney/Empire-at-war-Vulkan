@@ -208,10 +208,10 @@ protected:
     // Shared by build() and update_input() of the shell panels.
     void add_text_slot(std::string_view name, std::u32string text);  // a text-only slot (text role)
     void add_close(std::string_view name);                           // the shell's close button slot
-    HudAction click_action(const ButtonClick& k, HudAction::Kind kind) const;  // kind + component + component name
-    template <class Accept, class Fill>
+    HudAction click_action(const ButtonClick& k, HudAction::Data data) const;  // data + component + component name
+    template <class Accept, class Make>
     void shell_clicks(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<HudAction>* actions,
-                      HudAction::Kind kind, Accept accept, Fill fill);
+                      Accept accept, Make make);
     const PanelSlot* slot_of(int32_t component) const;
     int32_t find(std::string_view name) const { return table_ ? table_->find(name) : -1; }
     virtual void fallback_layout() = 0;  // [port] positions without shell bones

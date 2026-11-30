@@ -42,7 +42,6 @@ bool LoadScreen::open(GuiManager& gui, LoadScreenKind kind, const LoadScreenInfo
     info_ = info;
     local_ = 0.0f;
     ready_ = false;
-    players_.assign(info.multiplayer ? std::min<size_t>(info.players.size(), 9) : 0, 0.0f);
     d->show("IDC_BEGIN_BUTTON", false);  // hidden while loading (§5.1 step 1)
     d->set_text("IDC_STATIC_PLANET_NAME", gui_no_asset_name(info.planet_name));
     // Caption + its label (IDC_STATIC_MED*, GUIDialogs.rc): an empty text hides both.
@@ -70,16 +69,13 @@ bool LoadScreen::open(GuiManager& gui, LoadScreenKind kind, const LoadScreenInfo
     gui.set_paragraphs(*d, "IDC_LIST_ADVANTAGE", info.advantages, kSkinColor, kPlanetListWidth);
     gui.set_paragraphs(*d, "IDC_LIST_REFERENCE", info.history, kSkinColor, kPlanetListWidth);
     d->set_value("IDC_PROGRESS_SOLO", 0);
-    d->show("IDC_PROGRESS_SOLO", !info.multiplayer);
+    d->show("IDC_PROGRESS_SOLO", true);
     char id[32];
-    for (size_t p = 0; p < 9; ++p) {
-        const bool used = info.multiplayer && p < players_.size();
+    for (size_t p = 0; p < 9; ++p) {  // the multiplayer rows [port]
         std::snprintf(id, sizeof id, "IDC_PROGRESS%zu", p);
-        d->show(id, used);
-        d->set_value(id, 0);
+        d->show(id, false);
         std::snprintf(id, sizeof id, "IDC_PLAYER_NAME_%zu", p);
-        d->show(id, used);
-        if (used) d->set_text(id, info.players[p]);
+        d->show(id, false);
     }
     return true;
 }
@@ -87,10 +83,6 @@ bool LoadScreen::open(GuiManager& gui, LoadScreenKind kind, const LoadScreenInfo
 void LoadScreen::close() {
     if (gui_ && !dialog_.empty()) gui_->close(dialog_);
     gui_ = nullptr;
-}
-
-void LoadScreen::set_player_progress(size_t player, float fraction) {
-    if (player < players_.size()) players_[player] = std::clamp(fraction, 0.0f, 1.0f);
 }
 
 void LoadScreen::update(std::span<const GuiEvent> events, std::vector<LoadScreenEvent>& out) {
@@ -101,23 +93,12 @@ void LoadScreen::update(std::span<const GuiEvent> events, std::vector<LoadScreen
         return;
     }
     if (progress_) local_ = std::clamp(progress_(), 0.0f, 1.0f);
-    bool done = local_ >= 1.0f;
-    if (info_.multiplayer) {
-        char id[32];
-        done = !players_.empty();
-        for (size_t p = 0; p < players_.size(); ++p) {
-            std::snprintf(id, sizeof id, "IDC_PROGRESS%zu", p);
-            d->set_value(id, pct(players_[p]));
-            done = done && players_[p] >= 1.0f;
-        }
-    } else {
-        d->set_value("IDC_PROGRESS_SOLO", pct(local_));
-    }
-    if (done && !ready_) {
+    d->set_value("IDC_PROGRESS_SOLO", pct(local_));
+    if (local_ >= 1.0f && !ready_) {
         ready_ = true;
         d->set_value("IDC_PROGRESS_SOLO", 100);
         out.push_back({LoadScreenEvent::Kind::Ready});
-        if (info_.multiplayer || !info_.begin_button) {
+        if (!info_.begin_button) {
             out.push_back({LoadScreenEvent::Kind::Begin});
             close();
             return;

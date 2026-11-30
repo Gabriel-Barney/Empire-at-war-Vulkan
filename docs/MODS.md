@@ -271,8 +271,8 @@ compile keeps the fallback above, and the issue detail gives the fxc error or sa
 
 Whenever a mod is mounted the prebuild runs by itself (`game::prebuild_mod_effects`): `alamo_game` before the renderer
 loads its first effect, `alamo_mod_check` before the shader audit (`--no-fx-prebuild` skips it). fxc is `$ALAMO_FXC`,
-else `fxc\fxc.exe` beside the exe, else the toolchain's. `fxc.exe` and `d3dcompiler_47.dll` may ship in private test
-builds; a public release needs that asked again. Without fxc, cached results still load and other sources report
+else `fxc\fxc.exe` beside the exe, else the toolchain's. `fxc.exe` and `d3dcompiler_47.dll` are never packaged
+(`docs/DECISIONS.md` "fxc is never packaged"). Without fxc, cached results still load and other sources report
 "fxc.exe not found".
 
 ## Fallbacks and report levels
@@ -408,7 +408,7 @@ A mod plays when all of these hold:
    `--story --scoring --object-scripts` with AI decisions and orders and no port-caused Lua error.
 5. **Story.** A story campaign reaches its first story events.
 6. **Stable and deterministic.** No crash or hang; the same mod and command line give the same per-tick CRC on every
-   worker count and compiler; the base-FoC goldens do not move.
+   worker count; the base-FoC goldens do not move.
 
 Speed is not in the checklist while tier-3 work is paused; a mod too slow to play is filed.
 
@@ -574,7 +574,7 @@ evaluators (TacticalLocation 0x72ef80, LandLocation 0x6d5b70). The report lists 
 - **No abort.** Data, asset and script errors never abort the process; Lua panics, state-creation failures and
   wrong-thread asserts stay because they are programming errors. A sim invariant broken by data (an object without a
   required behaviour, a null hardpoint target) skips the object or command and records an issue, identically on every
-  worker count and compiler.
+  worker count.
 - **Runaway scripts.** [port] `LuaVmOptions::script_budget` caps the Lua instructions of one resume of a script thread
   (or one host call), far above any normal script. Retail hangs on a script that never yields; the port stops it and
   reports `script_runaway`. The budget is a pure count, so it is deterministic.

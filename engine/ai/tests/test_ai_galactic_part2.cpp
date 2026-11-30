@@ -2044,7 +2044,7 @@ void test_budget_fraction_in_progress() {
         const auto it = tasks.find(static_cast<PlanetIndex>(planet));
         return it == tasks.end() ? QT{} : it->second;
     };
-    GalacticSimTokenResolver res(sim, tinfo, nullptr, hooks);
+    GalacticSimTokenResolver res(sim, tinfo, hooks);
     res.refresh(sim.frame());
     auto token = [&](const char* text, bool& ok) {
         res.clear_cache();  // every case reads the leaf afresh

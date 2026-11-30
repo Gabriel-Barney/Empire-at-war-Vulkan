@@ -552,7 +552,7 @@ bool read_corruption_command(const commands::EventData& ev, uint32_t& defiler_id
 // Retail draws int(0, n - 1) on the FREE RNG (QPC-seeded at boot). [port] The draw is the same int(0, n - 1) on a local
 // SimRng seeded with FNV-1a over (space, terrain, faction, base_level, preferred, n): deterministic, neither session
 // stream (the synced one is not drawn in retail; the port's free stream is presentation-only and its draw count depends
-// on the presentation attached, CLAUDE.md rule 3). Retail's draw is unseeded noise, so any fixed choice is behaviour-equivalent.
+// on the presentation attached, docs/SIMULATION.md "Determinism rules"). Retail's draw is unseeded noise, so any fixed choice is behaviour-equivalent.
 std::string pick_random_map(const std::vector<CampaignBattleOptions::MapCandidate>& candidates, bool space, int32_t terrain,
                             int32_t faction, int32_t base_level, std::string_view preferred = {});
 // One table entry from a .ted file (top chunk 0's minis, §1.2; later chunks are not trusted). False when the file has no

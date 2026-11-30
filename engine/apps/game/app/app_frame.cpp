@@ -132,7 +132,7 @@ bool App::render_frame() {
             bview_.set_heal_selection({});
         }
         // cu9g t03 bombing-run blob; the reinforcement drop preview takes the same slot (one pick at a time).
-        bview_.set_bombing_blob(screen() != Screen::Battle ? std::nullopt : bombing_targeting_ || bombard_targeting_ ? bombing_blob_ : reinforce_blob_);
+        bview_.set_bombing_blob(screen() != Screen::Battle ? std::nullopt : picks_.strike() ? bombing_blob_ : reinforce_blob_);
         const auto prep0 = Clock::now();
         bview_.set_pulse_time(now_s_);  // light effects run on wall time
         bview_.prepare(gpu_, render_alpha());
@@ -503,11 +503,7 @@ void App::frame() {
                 rename_.update(typed, raw.keys_pressed.test(ui::vk::kBack), raw.keys_pressed.test(ui::vk::kReturn),
                                raw.keys_pressed.test(ui::vk::kEscape));
             if (r == ui::RenamePrompt::Result::Submit && rename_.fleet_group()) {
-                commands::FleetGroupCommand c;
-                c.op = commands::FleetGroupOp::Rename;
-                c.group = static_cast<uint16_t>(rename_.object());
-                c.name = rename_.utf8();
-                submit(commands::fleet_group_event(c), false);
+                submit(commands::fleet_order::rename(static_cast<uint16_t>(rename_.object()), rename_.utf8()), false);
             } else if (r == ui::RenamePrompt::Result::Submit) {
                 const std::string raw_name = rename_.utf8();
                 const uint32_t object = rename_.object();
@@ -528,7 +524,7 @@ void App::frame() {
     hooks.dialog_hit = [this](int32_t x, int32_t y) { return ui_.gui.hit(x, y); };
     hooks.dialog_focus = [this] { return ui_.gui.has_focus(); };
     // A running targeted-ability pick (not under a dialog or the pause menu) takes the presses before dialogs and the HUD.
-    hooks.targeting_active = [this] { return screen() == Screen::Battle && targeting_.active() && !paused_ && !ui_.gui.has_focus(); };
+    hooks.targeting_active = [this] { return screen() == Screen::Battle && picks_.is(game::WorldPick::Ability) && !paused_ && !ui_.gui.has_focus(); };
     // HUD hit test: open panels first, then the galactic / tactical HUD (hud_panels.hpp host wiring).
     auto panel_hit = [this](int32_t x, int32_t y) {
         for (ui::HudPanel* p : panels())
@@ -605,7 +601,7 @@ void App::frame() {
     }
     if (!movie_key && session_ && !paused_ && (screen() == Screen::Galactic || screen() == Screen::Battle) && routed_.keys_to_world &&
         input_.key_pressed(ui::vk::kEscape) && script_.empty() &&
-        !(screen() == Screen::Battle && (targeting_.active() || reinforce_unit_ != 0 || bombing_targeting_ || bombard_targeting_ || beacon_pick_))) {
+        !(screen() == Screen::Battle && picks_.escape_goes_to_pick())) {
         // bkc1 t01 (BKC1_RE_ANSWERS Q1): with the story's cinematic camera on, Esc goes to the plots' Story_Handle_Esc
         // and consumes the key (no pause menu); otherwise it opens the pause menu.
         if (!session_->story_esc()) {
@@ -617,14 +613,14 @@ void App::frame() {
     // confirm) set the tactical pause in single player - no ticks while any of them is open, whatever opened it.
     if (session_ && !demo_session() && (screen() == Screen::Galactic || screen() == Screen::Battle) && menu_dialog_open()) paused_ = true;
     if (paused_ && !menu_dialog_open()) paused_ = false;
-    if (paused_ || ui_.gui.has_focus()) targeting_.cancel();  // a pick does not outlive the pause menu / a dialog
+    if (paused_ || ui_.gui.has_focus()) picks_.pause();  // an ability pick does not outlive the pause menu / a dialog
     if (session_ && !paused_) {
         if (screen() == Screen::Galactic) galactic_input();
         else if (screen() == Screen::Battle) battle_input();
     }
     // The space reinforcement grid only while a drop point is being picked (battle_input does not run while paused or
     // outside the battle screen, so the flag is kept here too).
-    if (bview_.active()) bview_.set_space_reinforcement_overlay(screen() == Screen::Battle && bview_.space() && reinforce_unit_ != 0);
+    if (bview_.active()) bview_.set_space_reinforcement_overlay(screen() == Screen::Battle && bview_.space() && picks_.is(game::WorldPick::Reinforcement));
     // 3. Sim, then the story's presentation ops (movies, audio) of the ticks just run; Lua movies advance.
     if (battle_view_pending_ && load_intro_frames_ == 0) start_battle_view();  // the load screen is already up
     story_script_mode_check();  // before the sim and the Lua ops of this frame (a new mode's first calls must survive)

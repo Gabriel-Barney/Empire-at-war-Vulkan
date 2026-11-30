@@ -1,0 +1,471 @@
+#include "alamo/game/tactical_hud_feed.hpp"
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+#include <algorithm>
+#include <cmath>
+
+#include "alamo/core/ascii.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/objects/object_store.hpp"
+#include "alamo/terrain/ted.hpp"
+#include "alamo/ui/orders.hpp"
+#ifdef ALAMO_UI_HAVE_ABILITIES
+#include "alamo/ui/hud_abilities.hpp"
+#endif
+
+namespace alamo::game {
+namespace {
+
+const HudObject* object_of(std::span<const HudObject> objs, uint32_t id) {
+    const auto it = std::lower_bound(objs.begin(), objs.end(), id, [](const HudObject& x, uint32_t v) { return x.id < v; });
+    return it != objs.end() && it->id == id ? &*it : nullptr;
+}
+
+// HUD_GAPS §5: c_button00..05 enable inputs from the local player's OWN selected units (attack behaviour, locomotor);
+// controls locked (story LOCK_CONTROLS / Lua Lock_Controls) disables all and skips the scan (§5.1).
+ui::HudOrderButtons order_buttons(const sim::TacticalBattle* b, const TacticalHudView& v) {
+    ui::HudOrderButtons o;
+    o.controls_locked = v.controls_locked;
+    if (v.controls_locked || v.local_player < 0) return o;
+    for (const uint32_t id : v.selection) {
+        const HudObject* x = object_of(v.objects, id);
+        if (!x || x->owner != v.local_player) continue;  // enemy / allied units in the selection are ignored
+        o.can_attack = o.can_attack || (b && b->combat().can_attack(static_cast<tactical::combat::ObjectId>(id)));
+        o.can_move = o.can_move || (b && b->movement().has_unit(static_cast<objects::ObjectId>(id)));
+    }
+    return o;
+}
+
+// HUD_GAPS §9.2 / §9.3 (cu9g): the land b_special_weapon. Ready = !controls_locked && available; not ready: dial = the
+// 0x495250 cooldown fraction, a 0 shown as a full dial (§9.3 rule 4: a skirmish before its first run); ready: no dial
+// [port, §9.9 item 1].
+ui::HudBombingRunButton bombing_run_button(bool controls_locked, bool available, float fraction) {
+    ui::HudBombingRunButton b;
+    b.present = true;
+    const bool ready = !controls_locked && available;
+    b.disabled = !ready;
+    if (!ready) b.dial = fraction > 0.0f ? std::min(fraction, 1.0f) : 1.0f;
+    return b;
+}
+
+// ui1 t04 (HUD_GAPS §9.1) / #431 (docs/re/SPACE_SPECIAL_WEAPON_UI.md, 0x317d00 [H]): the space b_special_weapon. `icon` =
+// the local player's weapon (its Special_Weapon_Index, a station 2), < 0 = none, which draws `faction_icon`. Never
+// hidden; ready = readiness >= 1, allowed and controls not locked. With no weapon, not allowed or locked it is disabled
+// with a full dial; a weapon at readiness 0 also shows a full dial. [L] the tooltip: the icon, or 4 when not allowed
+// (retail's rule 0x2e32f0 is not traced).
+ui::HudBombingRunButton space_weapon_button(int32_t icon, int32_t faction_icon, bool allowed, bool controls_locked, float readiness) {
+    ui::HudBombingRunButton b;
+    b.present = true;
+    b.icon = icon >= 0 ? icon : faction_icon;
+    b.hidden = false;
+    b.tooltip = allowed ? b.icon : 4;
+    const bool live = icon >= 0 && allowed && !controls_locked;
+    b.disabled = !(live && readiness >= 1.0f);
+    if (b.disabled) b.dial = live && readiness > 0.0f ? std::min(readiness, 1.0f) : 1.0f;
+    return b;
+}
+
+void fill_wings(const sim::TacticalBattle* b, const TacticalHudView& v, std::vector<ui::HudWing>& wings) {
+    wings.assign(2, ui::HudWing{});
+    wings[0].label = U"FIGHTERS";
+    wings[0].hotkey = U"F2";
+    wings[1].label = U"BOMBERS";
+    wings[1].hotkey = U"F3";
+    if (!b || !v.view_active || !v.types) return;
+    const objects::GameObjectTypes& types = *v.types;
+    const objects::EnumConverter& cat = types.enums().get(objects::EnumId::GameObjectCategory);
+    const auto fighter = static_cast<uint64_t>(cat.lookup("Fighter").value_or(0x1));
+    const auto bomber = static_cast<uint64_t>(cat.lookup("Bomber").value_or(0x2));
+    struct Squad {
+        objects::ObjectId lead = objects::kNoObjectId;
+        size_t wing = 0;
+        std::vector<uint32_t> ids;
+    };
+    std::vector<Squad> squads;  // first-seen order (ascending member id)
+    for (const sim::TacticalBattle::IconLink& l : b->icon_links()) {
+        const HudObject* o = object_of(v.objects, static_cast<uint32_t>(l.unit));
+        if (!o || o->owner != v.local_player) continue;
+        const auto t = static_cast<objects::TypeIndex>(o->type);
+        if (t >= types.size() || !types.squadron_member(t)) continue;
+        const uint64_t mask = types.get_mask(t, "CategoryMask");
+        const size_t wing = (mask & bomber) != 0 ? 1u : (mask & fighter) != 0 ? 0u : 2u;
+        if (wing > 1) continue;
+        Squad* sq = nullptr;
+        for (Squad& s : squads)
+            if (s.lead == l.squad) sq = &s;
+        if (!sq) {
+            squads.push_back(Squad{l.squad, wing, {}});
+            sq = &squads.back();
+        }
+        sq->ids.push_back(static_cast<uint32_t>(l.unit));
+    }
+    for (const Squad& s : squads) {
+        ui::HudWing& w = wings[s.wing];
+        ++w.squadrons;
+        if (w.ids.size() + s.ids.size() <= ui::OrderTranslator::kMaxSelect) w.ids.insert(w.ids.end(), s.ids.begin(), s.ids.end());
+    }
+    std::vector<uint32_t> sel(v.selection.begin(), v.selection.end());
+    std::sort(sel.begin(), sel.end());
+    for (ui::HudWing& w : wings) {
+        std::sort(w.ids.begin(), w.ids.end());
+        w.selected = !w.ids.empty() && std::includes(sel.begin(), sel.end(), w.ids.begin(), w.ids.end());
+    }
+}
+
+bool reinforce_available(const sim::TacticalBattle* b, const TacticalHudView& v, objects::ObjectId galactic_id) {
+    return b && !v.controls_locked && b->reinforce_block(v.local_player, galactic_id) == commands::RejectReason::None;
+}
+
+void fill_command_buttons(const sim::TacticalBattle* b, const TacticalHudView& v, ui::TacticalHudFrame& hf) {
+    hf.world.interface_hidden = v.interface_hidden;
+    if (v.consts) hf.world.health_bar_spacing_px = v.consts->health_bar_spacing;  // Health_Bar_Spacing
+    hf.objectives_hidden = v.objectives_hidden;  // ENABLE_OBJECTIVE_DISPLAY writes it too (story_present_frame)
+    if (!b) return;
+    ui::HudCommandButtons& c = hf.command_buttons;
+    c.present = true;
+    c.controls_locked = v.controls_locked;
+    const int32_t me = v.local_player;
+    c.retreat_enabled = b->retreat_block(me) == 0 || b->retreat_cancellable(me);  // the second click cancels
+    const float running = b->retreat_countdown_progress();
+    const float allowed = b->retreat_allowed_progress();
+    c.retreat_dial = running >= 0.0f ? running : allowed < 1.0f ? allowed : -1.0f;
+    for (const sim::TacticalBattle::Reserve& r : b->reserves(me)) {
+        ++c.reinforce_count;
+        if (reinforce_available(b, v, r.galactic_id)) c.reinforce_enabled = true;
+    }
+    c.reinforce_selected = v.reinforce_selected;
+    c.beacon_enabled = v.beacon_ready;
+    c.beacon_selected = v.beacon_selected;
+    c.movie_mode = v.movie_mode;
+    const float cap = b->population_cap(me);
+    if (cap >= 0.0f) {
+        c.pop_used = static_cast<int32_t>(std::lround(b->population_used(me)));
+        c.pop_cap = static_cast<int32_t>(std::lround(cap));
+    }
+}
+
+}  // namespace
+
+std::u32string reserve_group_label(const sim::TacticalBattle& b, int32_t local_player, objects::ObjectId reserve) {
+    bool picked = false;
+    const uint16_t g = b.fleet_reserve_group(local_player, reserve, picked);
+    std::string s;
+    if (g == commands::kAssignNoGroup) {
+        s = "No group";
+    } else if (g == commands::kAssignDefault) {
+        s = "New group";
+    } else if (const sim::FleetGroup* fg = b.fleet_groups().group(g); fg && !fg->name.empty()) {
+        s = fg->name;
+    } else {
+        s = "Group " + std::to_string(g);
+    }
+    if (!picked) s = "Auto: " + s;  // the galactic-fleet rule (#173), not a pick
+    return ui::utf8_to_utf32(s);
+}
+
+void TacticalHudFeed::clear() {
+    queues_.clear();
+    waypoints_.clear();
+    build_opts_.clear();
+    wings_.clear();
+    fleet_groups_.clear();
+}
+
+void TacticalHudFeed::fill(const sim::TacticalBattle* b, const galactic::GalacticSim* g, const objects::ObjectStore* store,
+                           const TacticalHudView& v, std::span<ui::HudUnit> units, ui::TacticalHudFrame& hf) {
+    const int32_t me = v.local_player;
+    const std::span<const HudObject> objs = v.objects;
+    hf.world.land = !v.space;
+    hf.world.local_player = me;
+    // #536: hostile by the battle's diplomacy (CombatSystem::is_enemy), as retail's allied test for the overhead record
+    // (0x39a2c0 -> 0x2823e0, relation 0): an ally's units are not hostile, nor is a neutral owner (< 0). Without a battle
+    // or a local player, WorldHud's default (any other owner) stays.
+    if (b && me >= 0) hf.world.hostile = [b, me](int32_t owner) { return owner >= 0 && owner != me && b->combat().is_enemy(me, owner); };
+    // legacy docs/re/UI.md selection circle: the owner faction's Land_ / Space_Mode_Selection_Blob_Material_Name (by data).
+    if (g)
+        hf.world.selection_material = [g](int32_t owner, bool land, bool) {
+            if (owner < 0 || static_cast<size_t>(owner) >= g->players().size()) return std::string();
+            const uint32_t f = g->players()[static_cast<size_t>(owner)].faction;
+            if (f >= g->rules().factions.size()) return std::string();
+            const galactic::FactionRules& fr = g->rules().factions[f];
+            return land ? fr.land_selection_blob : fr.space_selection_blob;
+        };
+    if (g) {
+        hf.credits = static_cast<int64_t>(g->credits(me));
+        // ui ask 7: tech level and population (used / space unit cap); the host adds the planet name.
+        hf.tech = g->players()[static_cast<size_t>(me)].tech_level;
+        if (b) {
+            hf.pop = static_cast<int32_t>(std::lround(b->population_used(me)));
+            // [port: Gabriel 2026-11-13] fleet cohesion: the battle's setting (space only; O toggles it)
+            if (v.space) hf.cohesion_text = b->fleet_cohesion(static_cast<uint8_t>(me)) ? U"Fleet cohesion: Tight (O)" : U"Fleet cohesion: Loose (O)";
+            const float cap = b->population_cap(me);
+            hf.pop_cap = cap >= 0.0f ? static_cast<int32_t>(std::lround(cap)) : -1;
+        }
+    }
+    if (b) {
+        std::vector<ui::UnitIconLink> icons;  // QA U7: one marker per squadron, at its centre
+        for (const sim::TacticalBattle::IconLink& l : b->icon_links())
+            icons.push_back({static_cast<uint32_t>(l.unit), static_cast<uint32_t>(l.squad)});
+        ui::assign_unit_icons(units, icons);
+        // #478 skirmish_upgrade: the local player's and its allies' upgrades (TacticalBattle::sidebar_feed); its weather
+        // icon name is #296's lt_weather_icon source too.
+        sim::TacticalBattle::SidebarFeed feed;
+        b->sidebar_feed(me, feed);
+        const std::string feed_weather_icon = feed.weather_icon;
+        // #475: the overhead status icons of the units WorldHud draws a record for (selected or hovered).
+        for (ui::HudUnit& u : units) {
+            if (!u.selected && !u.hovered) continue;
+            const sim::TacticalBattle::UnitHudStatus s = b->unit_hud_status(static_cast<objects::ObjectId>(u.id));
+            u.bribed = s.bribed;
+            u.bomb = s.bombs > 0;
+            u.garrison_flag = s.garrison_flag;
+            u.garrison_slots = static_cast<uint8_t>(std::clamp(s.garrison_slots, 0, 255));
+            u.garrison_used = static_cast<uint8_t>(std::clamp(s.garrison_used, 0, 255));
+            if (v.consts)
+                u.weather_icon = ui::weather_status_icon(feed_weather_icon, s.weather_accuracy, s.weather_sight,
+                                                         v.consts->min_accuracy_for_icon, v.consts->min_sight_range_for_icon);
+#ifdef ALAMO_UI_HAVE_ABILITIES
+            // #476: st_ability_icon, the active abilities of slots 0 / 1 (WorldHud draws them for allied units only).
+            ui::overhead_ability_icons(b->abilities(), u.id, b->frame(), u.ability_icon);
+#endif
+        }
+        hf.garrison_respawn = b->garrison_respawn(me);  // #474: the local player's re-delivery fill, -1 = none
+        sidebar_.completed.assign(feed.completed.begin(), feed.completed.end());
+        sidebar_.building.clear();
+        for (const auto& [t, p] : feed.building) sidebar_.building.push_back({static_cast<int32_t>(t), p});
+        sidebar_.weather_icon = std::move(feed.weather_icon);
+        sidebar_.interdicted = feed.interdicted;
+        const objects::GameObjectTypes* st = v.types;
+        const std::span<const ui::HudTypeInfo> ht = v.hud_types;
+        sidebar_.type = [st, ht](int32_t t) {
+            ui::SidebarType o;
+            if (!st || t < 0 || static_cast<size_t>(t) >= st->size()) return o;
+            const auto ti = static_cast<objects::TypeIndex>(t);
+            o.tray = st->get_bool(ti, objects::tags::Show_In_Sidebar_Tray);
+            const auto level = [st, ti](const auto& tag) {
+                const objects::TypeIndex x = st->resolve_name(ascii_trim(st->get_string(ti, tag)));
+                return x == objects::kNone ? -1 : static_cast<int32_t>(x);
+            };
+            o.previous = level(objects::tags::Previous_Upgrade_Level_Type);
+            o.next = level(objects::tags::Next_Upgrade_Level_Type);
+            o.icon = ti < ht.size() ? ht[ti].icon_name : std::string();
+            return o;
+        };
+        hf.sidebar = &sidebar_;
+        if (v.consts) hf.icons_per_column = v.consts->icons_per_column;
+    }
+    // Queue markers of the selected units (sim queued_orders, const reads).
+    queues_.clear();
+    if (b)
+        for (const uint32_t id : v.selection) {
+            const auto q = b->queued_orders(static_cast<objects::ObjectId>(id));
+            const HudObject* o = object_of(objs, id);
+            if (q.empty() || !o) continue;
+            ui::HudOrderQueue hq;
+            hq.unit = id;
+            hq.position = {o->position.x, o->position.y, o->position.z};
+            using QK = sim::TacticalBattle::QueuedOrder::Kind;
+            for (const sim::TacticalBattle::QueuedOrder& e : q) {
+                ui::HudQueuedStep s;
+                s.kind = e.kind == QK::Attack ? ui::HudQueuedStep::Kind::Attack
+                         : e.kind == QK::Ability ? ui::HudQueuedStep::Kind::Ability
+                         : e.kind == QK::Move    ? ui::HudQueuedStep::Kind::Move
+                                                 : ui::HudQueuedStep::Kind::Other;
+                if (e.kind == QK::Move) {
+                    s.point = {e.x, e.y, o->position.z};
+                } else if (const HudObject* tg = object_of(objs, static_cast<uint32_t>(e.target))) {
+                    s.point = {tg->position.x, tg->position.y, tg->position.z};
+                } else {
+                    s.has_point = false;
+                }
+                hq.steps.push_back(s);
+            }
+            queues_.push_back(std::move(hq));
+        }
+    hf.order_queues = queues_;
+    // Movement path lines (HudWaypointLine dots): every selected local unit with queued move points - its position, its
+    // current movement goal, then those points (sim const reads between ticks). [port] goal height = the unit's.
+    // [port] A plain move draws no line (playtest video R1: with a whole fleet selected, one 3 px dotted line per fighter
+    // covered the battle and read as laser fire); the original's waypoint line belongs to the Alt-queued path (legacy docs/re/UI.md 1.5).
+    // [port: Gabriel, 2026-11-13] With Camera and Controls > Show Unit Path Lines on, every moving unit of the local
+    // player, selected or not, gets a line along its planned path (land: the walked path at terrain height; space: the
+    // flown curve of its waypoint track at the unit's height; no path yet: straight to the goal), then its queued move
+    // points: a thin solid line, no destination marker (Gabriel's EaW Remake screenshots, 2026-11-13). One line per
+    // squadron / company: only the unit standing for its marker (icon_links, unit == squad).
+    waypoints_.clear();
+    const bool path_lines = v.show_path_lines;
+    const terrain::MapData* ground = !v.space ? v.ground : nullptr;
+    std::vector<uint32_t> line_units;
+    if (b && path_lines) {
+        for (const sim::TacticalBattle::IconLink& k : b->icon_links())
+            if (k.unit == k.squad) line_units.push_back(static_cast<uint32_t>(k.unit));
+    } else {
+        line_units.assign(v.selection.begin(), v.selection.end());
+    }
+    if (b)
+        for (const uint32_t id : line_units) {
+            const auto oid = static_cast<objects::ObjectId>(id);
+            const HudObject* o = object_of(objs, id);
+            if (!o || o->owner != me || !b->movement().has_unit(oid)) continue;
+            const tactical::movement::UnitView mv = b->movement().view(oid);
+            if (!mv.has_goal || mv.arrived) continue;
+            ui::HudWaypointLine l;
+            const ui::Vec3 here{o->position.x, o->position.y, o->position.z};
+            if (path_lines) {
+                auto at = [&](float x, float y) {
+                    return ui::Vec3{x, y, ground ? ground->terrain.sample_height(x, y) + 1.0f : o->position.z};
+                };
+                std::vector<ui::Vec3> path;
+                for (const tactical::movement::V2 p : b->movement().land_path(oid)) path.push_back(at(p.x, p.y));
+                // Space: the flown Hermite curve (turns included), sampled every 40 units / 10 degrees at most.
+                if (path.empty())
+                    for (const tactical::movement::V2 p : tactical::movement::sample_space_path(b->movement().space_path(oid), 40.0f))
+                        path.push_back(at(p.x, p.y));
+                l.points = ui::remaining_route(here, path, at(mv.goal.x, mv.goal.y));
+                l.color = mv.atk_target >= 0 ? ui::kPathLineAttack : ui::kPathLineMove;
+                l.width_px = ui::kPathLineWidthPx;
+                for (const sim::TacticalBattle::QueuedOrder& e : b->queued_orders(oid)) {
+                    if (e.kind != sim::TacticalBattle::QueuedOrder::Kind::Move) continue;
+                    const ui::Vec3 p = at(e.x, e.y);
+                    if (p.x != l.points.back().x || p.y != l.points.back().y) l.points.push_back(p);
+                }
+                if (l.points.size() > 1) waypoints_.push_back(std::move(l));
+                continue;
+            }
+            // #727 0x3e240 [H]: on land the line is dashed in world units, the dashes scrolling by DashVelocity a frame
+            // [port] (tier 1, presentation: docs/SIMULATION.md "Parity tiers"): a frame is 1/30 s of wall time.
+            if (!v.space && v.consts) {
+                l.dash_world = v.consts->waypoint_dash_length;
+                l.gap_world = v.consts->waypoint_gap_length;
+                if (const double period = ui::waypoint_dash_period(l.dash_world, l.gap_world); period > 0.0)
+                    l.phase_world = static_cast<float>(
+                        std::fmod(v.now_s * 30.0 * static_cast<double>(v.consts->waypoint_dash_velocity), period));
+            }
+            l.points.push_back(here);
+            l.points.push_back({mv.goal.x, mv.goal.y, o->position.z});
+            for (const sim::TacticalBattle::QueuedOrder& e : b->queued_orders(oid)) {
+                if (e.kind != sim::TacticalBattle::QueuedOrder::Kind::Move) continue;
+                const ui::Vec3 p{e.x, e.y, o->position.z};
+                if (p.x != l.points.back().x || p.y != l.points.back().y) l.points.push_back(p);
+            }
+            if (l.points.size() > 2) waypoints_.push_back(std::move(l));
+        }
+    hf.waypoints = waypoints_;
+    // Reinforcement pad: the local player's undeployed reserves (TacticalBattle::reserves, const read between ticks).
+    const std::span<const ui::HudTypeInfo> htypes = v.hud_types;
+    const TacticalHudView view = v;  // the providers run inside this frame's TacticalHud::build
+    hf.providers.reinforcements = [b, view, htypes](std::vector<ui::HudReinforcement>& out) {
+        if (!b) return;
+        for (const sim::TacticalBattle::Reserve& r : b->reserves(view.local_player)) {
+            ui::HudReinforcement e;
+            e.unit = static_cast<uint32_t>(r.galactic_id);
+            e.icon = r.type < htypes.size() ? htypes[r.type].icon_name : std::string();
+            e.count = r.units;
+            e.available = reinforce_available(b, view, r.galactic_id);  // the unit cap / retreat / hold gate of order_reinforce
+            if (b->fleet_groups_enabled()) e.group = reserve_group_label(*b, view.local_player, r.galactic_id);  // #645
+            out.push_back(std::move(e));
+        }
+    };
+    // Tactical buy bar: the first selected own builder with production options (skirmish space stations), its options
+    // with price / queued count / block reason, anchored at the builder's projected pixel.
+    // q6 [port]: the buttons are the i_build_buttons model at the builder in the world (legacy docs/re/UI.md: tactical build pads), so a
+    // builder behind the camera shows none. Before, ui::TacticalHud put them at its no-anchor stand-in point near the
+    // screen centre, where they took the right clicks meant for the world (Thrawn's Revenge land smoke: a select-all
+    // holding the Rebel barracks, the camera on an enemy). A builder in front of the camera is drawn as before.
+    build_opts_.clear();
+    if (b && store && b->production_enabled()) {
+        const objects::ObjectStore& st = *store;
+        for (const uint32_t id : v.selection) {
+            if (id > 0x7FFFFFFFu) continue;
+            const auto opts = b->station_build_options(st, me, static_cast<objects::ObjectId>(id));
+            if (opts.empty()) continue;
+            const Vec3 p = st.position(st.find(static_cast<objects::ObjectId>(id)));
+            float sx = 0.0f, sy = 0.0f;
+            if (!ui::project(hf.world.view, {p.x, p.y, p.z}, sx, sy)) {
+                ++buy_bar_behind_camera_;
+                break;
+            }
+            hf.has_build_anchor = true;
+            hf.build_anchor_px = {sx, sy};
+            hf.builder = id;
+            for (const sim::TacticalBattle::BuildOptionInfo& o : opts) {
+                ui::HudBuildOption e;
+                e.type_index = static_cast<uint16_t>(o.type);
+                e.icon = static_cast<size_t>(o.type) < htypes.size() ? htypes[static_cast<size_t>(o.type)].icon_name : std::string();
+                e.cost = o.cost;
+                e.queued = o.queued;
+                e.block = static_cast<ui::HudBuildOption::Block>(o.block);
+                // a buyable option's tooltip = the type's name text (Text_ID) [port: the original's unit tooltip
+                // also draws the price / icon rows of tooltip_price / tooltip_icon]
+                if (v.types && static_cast<size_t>(o.type) < v.types->size())
+                    e.tooltip_key = std::string(ascii_trim(v.types->get_string(static_cast<objects::TypeIndex>(o.type), "Text_ID")));
+                build_opts_.push_back(std::move(e));
+            }
+            break;
+        }
+    }
+    hf.build_options = build_opts_;
+    // Build queue: the local player's skirmish station production orders (queue order); index = the order's position
+    // among the player's orders at its builder (the Production cancel index).
+    hf.providers.build_queue = [b, me, htypes](std::vector<ui::HudQueueEntry>& out) {
+        if (!b || !b->production_enabled()) return;
+        const auto orders = b->production()->queue(me);
+        for (size_t i = 0; i < orders.size(); ++i) {
+            const tactical::hangar::BuildOrder& o = orders[i];
+            if (o.type < 0) continue;
+            uint8_t index = 0;
+            for (size_t k = 0; k < i; ++k)
+                if (orders[k].builder == o.builder) ++index;
+            ui::HudQueueEntry e;
+            e.type_index = static_cast<uint16_t>(o.type);
+            e.icon = static_cast<size_t>(o.type) < htypes.size() ? htypes[static_cast<size_t>(o.type)].icon_name : std::string();
+            e.progress = o.total_frames > 0 ? 1.0f - static_cast<float>(o.frames_left) / static_cast<float>(o.total_frames) : 0.0f;
+            e.location = static_cast<uint32_t>(o.builder);
+            e.index = index;
+            out.push_back(std::move(e));
+        }
+    };
+    // HUD_GAPS §5: order buttons from the local player's own selected units; story / Lua Lock_Controls disables all.
+    hf.order_buttons = order_buttons(b, v);
+    if (b) {
+        // cu9g t03 (HUD_GAPS §9): the land b_special_weapon = the bombing-run button (disabled, icon 3, tooltip 3, cooldown dial).
+        if (!v.space) hf.bombing_run = bombing_run_button(v.controls_locked, b->bombing_run_available(me), b->bombing_run_cooldown_fraction(me));
+        // #717 (0x314360): pb_switch is always driven in a battle; space or no record hides it; ready needs it shown.
+        ui::HudBombardSwitch& bs = hf.bombard;
+        bs.present = true;
+        bs.shown = !v.space && b->bombardment_shown(me);
+        bs.ready = bs.shown && b->bombardment_available(me);
+        bs.recharge = b->bombardment_recharge(me);
+        // #718 (0x31acd0): deathstar_switch - space, the HUD's Empire, the battle's first TSW (any owner); ready = state 4;
+        // pressed = the host's once-per-battle latch.
+        const objects::ObjectId tsw = b->special_weapons().first_tsw();
+        ui::HudTswSwitch& ts = hf.tsw;
+        ts.present = true;
+        ts.shown = v.space && v.faction_icon == 1 && tsw != objects::kNoObjectId;
+        ts.ready = ts.shown && b->tsw_state(tsw) == tactical::abilities::kTswReady;
+        ts.pressed = v.tsw_pressed;
+        if (v.space)  // ui1 t04 (HUD_GAPS §9.1): the space special-weapon button
+            hf.bombing_run = space_weapon_button(v.space_weapon_icon, v.faction_icon, b->special_weapons_allowed(me), v.controls_locked,
+                                                 v.space_weapon_ready);
+    }
+    fill_wings(b, v, wings_);  // [port: Gabriel] squadron wing buttons
+    hf.wings = wings_;
+    // [port: Gabriel, 2026-11-22, #174] Fleet groups: the local player's groups (creation order) for the selected-unit
+    // bar, only while fleet groups are on in this session and battle.
+    fleet_groups_.clear();
+    hf.fleet_groups_on = v.fleet_groups_option && b && b->fleet_groups_enabled();
+    if (hf.fleet_groups_on)
+        for (const sim::FleetGroup& fg : b->fleet_groups().groups()) {
+            if (static_cast<int32_t>(fg.owner) != me) continue;
+            ui::HudFleetGroup h;
+            h.id = fg.id;
+            h.name = ui::utf8_to_utf32(fg.name);
+            h.locked = fg.locked;
+            for (const sim::FleetMember& m : fg.members) h.members.push_back(static_cast<uint32_t>(m.id));  // ascending id
+            fleet_groups_.push_back(std::move(h));
+        }
+    hf.fleet_groups = fleet_groups_;
+    fill_command_buttons(b, v, hf);  // b_retreat / b_reinforcement / beacon / movie mode, reinforcement texts
+}
+
+}  // namespace alamo::game
+#endif

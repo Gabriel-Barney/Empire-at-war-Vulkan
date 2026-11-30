@@ -242,8 +242,7 @@ void GalacticPerception::evaluate(const GalacticSnapshot& s, const ParallelFor& 
     // Is_Planet_Revealed (0x3fa420) from the LOCAL masks.
     for (uint32_t i = 0; i < planets_; ++i) {
         bool r = true;
-        if (s.multiplayer) r = true;
-        else if (!s.hidden.empty() && i < s.hidden.size() && s.hidden.test(i)) r = false;
+        if (!s.hidden.empty() && i < s.hidden.size() && s.hidden.test(i)) r = false;
         else if (s.planet_auto_reveal) r = true;
         else r = s.revealed.empty() || (i < s.revealed.size() && s.revealed.test(i));
         revealed_.set(i, r);
@@ -316,7 +315,6 @@ void GalacticPerception::fill_view(const GalacticSnapshot& s, PlayerId p, galact
     view.is_human = me.is_human;
     view.has_ai_system = me.has_ai_system;
     view.benefits_from_corruption = me.benefits_from_corruption;
-    view.multiplayer = s.multiplayer;
     view.fog_disabled = s.planet_auto_reveal;  // PlayerView::fog_disabled = mode +0x340 auto-reveal
     view.revealed = s.revealed;
     view.hidden = s.hidden;

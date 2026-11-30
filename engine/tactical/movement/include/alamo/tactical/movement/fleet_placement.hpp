@@ -10,7 +10,7 @@
 // rows behind the core; with L0..L3 all empty the transports form the grid instead. Results in placement order (supers,
 // core, screen, leads, transports), the order of the adopt draws.
 //
-// All arithmetic is float, angles turn into radians as theta * (2 pi / 360) (dmath sin / cos), no FMA (CLAUDE.md rule 3).
+// All arithmetic is float, angles turn into radians as theta * (2 pi / 360) (dmath sin / cos), no FMA (docs/SIMULATION.md "Determinism rules").
 #pragma once
 #include <cstdint>
 #include <span>

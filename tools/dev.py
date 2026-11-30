@@ -21,6 +21,10 @@
                                           PDBs and stage an internal package outside the checkout (default
                                           %LOCALAPPDATA%\\alamo-dev\\packages): alamo-<sha>\\ with MANIFEST.json and
                                           SHA256SUMS, alamo-<sha>.zip, and the PDBs in alamo-<sha>-pdb.zip
+  dev.cmd build-report [--preset P] [--top N] [--json FILE]
+                                          where the preset tree's last build spent its time, from its .ninja_log:
+                                          wall and CPU time, compile / link / archive, the costliest targets and
+                                          files (tools\\build_report.py)
   dev.cmd launcher | launcher-test        build or test the Rust Command Center launcher
   dev.cmd selftest                        this script's own unit tests
 
@@ -469,6 +473,13 @@ def cmd_suite(r: Runner, args: list[str]) -> None:
     test_suite(r, bdir, name + rest)
 
 
+def cmd_build_report(r: Runner, args: list[str]) -> None:
+    preset, rest = take_preset(args)
+    bdir = build_dir(preset)
+    r.run("build report", [sys.executable, "-I", os.path.join(ROOT, "tools", "build_report.py"), "report", "--build",
+                           bdir, *rest])
+
+
 def cmd_launcher(r: Runner, args: list[str], verb: str) -> None:
     r.run(f"cargo {verb}", [os.path.join(ROOT, "launcher", "cargo.cmd"), verb, "--release", "--locked", *args])
 
@@ -678,6 +689,7 @@ COMMANDS = {
     "test": cmd_test,
     "suite": cmd_suite,
     "package": cmd_package,
+    "build-report": cmd_build_report,
     "launcher": lambda r, a: cmd_launcher(r, a, "build"),
     "launcher-test": lambda r, a: cmd_launcher(r, a, "test"),
 }

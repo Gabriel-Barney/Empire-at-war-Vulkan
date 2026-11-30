@@ -23,6 +23,7 @@ add_library(alamo_game_core STATIC
   src/game_audio_host.cpp
   src/game_audio_host_objects.cpp
   src/game_audio_host_intro.cpp
+  src/game_audio_host_orders.cpp   # #805: respond, a local order's unit response
   src/battle_fx.cpp
   src/battle_cam.cpp          # #462: the battle-cam controller (Movie Mode, Cinematic View)
   src/story_script.cpp
@@ -56,6 +57,7 @@ add_library(alamo_game_core STATIC
   src/benchmark_scenario.cpp
   src/benchmark_save.cpp
   src/save_export.cpp
+  src/sim_gate.cpp            # #806 the sim-tick gate and the retreat routing
 )
 target_include_directories(alamo_game_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(alamo_game_core PUBLIC alamo_sim alamo_vfs alamo_data alamo_core alamo_engine_flags)
@@ -75,6 +77,9 @@ if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
   target_link_libraries(alamo_game_core PUBLIC alamo_ui_hud)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_CONTROLS=1)
   target_sources(alamo_game_core PRIVATE src/radar_feed.cpp)  # radar feeds (radar_feed.hpp)
+  target_sources(alamo_game_core PRIVATE src/tactical_hud_feed.cpp)  # #802 the tactical HUD's battle feed
+  target_sources(alamo_game_core PRIVATE src/pick_mode.cpp)  # #804 the tactical world picks (pick_mode.hpp)
+  target_sources(alamo_game_core PRIVATE src/hud_actions.cpp)  # #803 the HUD actions' one consumer
 endif()
 if(TARGET alamo_lua_vm)  # Q5 mod check: compiles the data's Lua scripts (mod_check.cpp)
   target_link_libraries(alamo_game_core PRIVATE alamo_lua_vm)
@@ -183,6 +188,21 @@ if(TARGET alamo_ui)
   target_link_libraries(alamo_game_world_pick_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
   add_test(NAME alamo_game_world_pick_tests COMMAND alamo_game_world_pick_tests)
   set_tests_properties(alamo_game_world_pick_tests PROPERTIES TIMEOUT 120)
+endif()
+
+# Data-free (#806): the sim-tick gate (one check per hold reason, the schedules) and the retreat routing (sim_gate.hpp).
+add_executable(alamo_game_sim_gate_tests tests/test_sim_gate.cpp)
+target_link_libraries(alamo_game_sim_gate_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+add_test(NAME alamo_game_sim_gate_tests COMMAND alamo_game_sim_gate_tests)
+set_tests_properties(alamo_game_sim_gate_tests PROPERTIES TIMEOUT 60)
+
+# Data-free (#804): the tactical world picks (pick_mode.hpp): one pick at a time, each pick's left / right click and
+# cancel, Esc, the pause menu and the order hold.
+if(TARGET alamo_ui_hud)
+  add_executable(alamo_game_pick_mode_tests tests/test_pick_mode.cpp)
+  target_link_libraries(alamo_game_pick_mode_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+  add_test(NAME alamo_game_pick_mode_tests COMMAND alamo_game_pick_mode_tests)
+  set_tests_properties(alamo_game_pick_mode_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # Data-free: the tactical super weapon's presentation cues (battle_fx.hpp), the cinematic camera
@@ -378,8 +398,8 @@ function(alamo_game_add_exe)
   # Smoke tests (need ALAMO_FOC_DATA; exit 0 "skipped" without it): scripted input through the real menus, PNGs to
   # <build>/smoke_out (Int-final: one folder per build, so the three compilers' runs never overwrite each other), per-tick
   # CRC of the run == a fresh presentation-off replay of its command stream, 0 validation messages.
-  # the run's CRC log, command recording and screenshots across commits are the scenarios game_smoke_<kind> of
-  # tools/goldens/scenarios.json (nightly tier; no stored .crc / .rec / baseline PNGs). compare_smoke.cmake still compares
+  # the run's CRC log, command recording and screenshots are not compared across commits (game data; no stored .crc /
+  # .rec / baseline PNGs). compare_smoke.cmake still compares
   # two logs of one build (the screens run against the campaign run; -DHEADLESS for checkpoint logs).
   set(_smoke_headless "")
   if(TARGET alamo_headless)

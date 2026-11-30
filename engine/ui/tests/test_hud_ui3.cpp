@@ -211,8 +211,9 @@ void test_tactical_controls() {
         CHECK(cmds.size() == 1 && acts.empty() && !cmds.empty() && cmds[0] == ability_mode_event(users, 7, true));
         cmds.clear();
         CHECK(hud.activate_ability(12, true, cmds, &acts));
-        CHECK(cmds.empty() && acts.size() == 1 && !acts.empty() && acts[0].kind == HudAction::Kind::BeginAbilityTargeting &&
-              acts[0].ability_type == 12 && acts[0].queued && acts[0].name == "special_button_01");
+        CHECK(cmds.empty() && acts.size() == 1 && !acts.empty() && acts[0].kind() == HudAction::Kind::BeginAbilityTargeting &&
+              acts[0].as<hud_act::BeginAbilityTargeting>()->ability_type == 12 && acts[0].as<hud_act::BeginAbilityTargeting>()->queued &&
+              acts[0].component_name == "special_button_01");
         acts.clear();
         CHECK(!hud.activate_ability(9, false, cmds, &acts) && cmds.empty() && acts.empty());
         disabled = true;

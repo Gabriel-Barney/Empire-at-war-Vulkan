@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compatibility grades G0-G3 for one mod or stack (docs/MODS.md "Compatibility grades").
 
-The corpus runner (run_corpus.py) collects one *result* per setup: the load report summary of `alamo_mod_check` (v4) and
+The corpus runner (run_corpus.py) collects one *result* per setup: the load report summary of `alamo_mod_check` (v5) and
 the outcome of each headless run and smoke. This module turns that into a grade, the blockers that keep it from the next
 grade, and compares two sweeps (a grade drop is a regression). The rules live here once; the C++ load report supplies
 only its static part (`grade.grade` G0 / G1 and `grade.g3_static` with its `blocking` list).
