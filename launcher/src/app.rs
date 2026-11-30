@@ -4,20 +4,21 @@
 use crate::config::{mod_key, Config, WhileRunning};
 use crate::layout::{self, Place, Side};
 use crate::mods::{self, ModInfo};
-use crate::pages;
+use crate::pages::{self, Action, Ctx};
 use crate::palette::Palette;
 use crate::runner::Runner;
 use crate::steam::{self, SteamInfo};
 use crate::theme::{self, icon};
-use crate::{launch, notify, saves, steam::same_path, Cli};
+use crate::{launch, notify, saves, Cli};
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Id, Layout, Margin, Rect, RichText, Sense,
     Stroke, StrokeKind, ViewportCommand, ViewportId,
 };
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
@@ -115,28 +116,28 @@ pub struct Toast {
     pub until: Instant,
 }
 
-/// Lazily decoded mod art.
+/// Lazily decoded mod art. A cache, so pages can fill it through a shared reference.
 #[derive(Default)]
 pub struct Textures {
-    map: HashMap<PathBuf, Option<egui::TextureHandle>>,
-    budget: u32,
+    map: RefCell<HashMap<PathBuf, Option<egui::TextureHandle>>>,
+    budget: Cell<u32>,
 }
 
 impl Textures {
     pub fn begin_frame(&mut self) {
-        self.budget = 1;
+        self.budget.set(1);
     }
 
-    pub fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
-        if let Some(t) = self.map.get(path) {
+    pub fn get(&self, ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
+        if let Some(t) = self.map.borrow().get(path) {
             return t.clone();
         }
         // Decode at most one image per frame so scrolling a page of mods stays smooth.
-        if self.budget == 0 {
+        if self.budget.get() == 0 {
             ctx.request_repaint();
             return None;
         }
-        self.budget -= 1;
+        self.budget.set(self.budget.get() - 1);
         let tex = image::open(path).ok().map(|img| {
             let img = if img.width() > 1280 || img.height() > 1280 {
                 img.resize(1280, 1280, image::imageops::FilterType::Triangle)
@@ -148,13 +149,13 @@ impl Textures {
             let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
             ctx.load_texture(path.to_string_lossy(), color, egui::TextureOptions::LINEAR)
         });
-        self.map.insert(path.to_path_buf(), tex.clone());
+        self.map.borrow_mut().insert(path.to_path_buf(), tex.clone());
         ctx.request_repaint();
         tex
     }
 
     pub fn clear(&mut self) {
-        self.map.clear();
+        self.map.get_mut().clear();
     }
 }
 
@@ -220,8 +221,8 @@ pub struct App {
     pub mod_check: Option<PathBuf>,
     /// Why the last catalog load failed (shown once per new reason).
     pub catalog_error: Option<String>,
-    /// The page in the focused pane of the main window. Pages may assign it to navigate
-    /// (`app.page = Page::Settings`); [`App::navigate`] does the same thing.
+    /// The page in the focused pane of the main window. Assigning it navigates, like
+    /// [`App::navigate`]; a page asks for that with [`Action::Navigate`].
     pub page: Page,
     pub mods: Vec<ModInfo>,
     pub tex: Textures,
@@ -266,6 +267,11 @@ pub struct App {
     pub units_ui: pages::units::State,
     pub graphics_ui: pages::graphics::State,
     pub console_ui: pages::console::State,
+    /// The Steam connection. The Mods page drives it; Profiles and Play read it.
+    workshop: crate::workshop::Workshop,
+    /// The conflict and load-order check for the active profile, on a worker thread. Play and
+    /// Profiles show its report ([`App::conflict_report`]).
+    conflicts: crate::conflicts::Checker,
 }
 
 fn env_text(name: &str) -> Option<String> {
@@ -411,6 +417,8 @@ impl App {
             units_ui: Default::default(),
             graphics_ui: Default::default(),
             console_ui: Default::default(),
+            workshop: Default::default(),
+            conflicts: Default::default(),
         };
         if dirty {
             app.touch();
@@ -451,23 +459,75 @@ impl App {
         self.catalog_error = error;
     }
 
-    pub fn find_mod(&self, path: &Path) -> Option<&ModInfo> {
-        self.mods.iter().find(|m| same_path(&m.path, path))
-    }
-
     /// The user's own name for a mod, else its modinfo name, else the folder name.
     pub fn mod_name(&self, path: &Path) -> String {
-        if let Some(n) = self.cfg.mod_names.get(&mod_key(path)) {
-            return n.clone();
-        }
-        match self.find_mod(path) {
-            Some(m) => m.name.clone(),
-            None => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string()),
-        }
+        self.cx().mod_name(path)
     }
 
     pub fn saves_dir(&self) -> Option<PathBuf> {
         launch::saves_dir(self.cfg.active())
+    }
+
+    /// What the pages read.
+    fn cx(&self) -> Ctx<'_> {
+        Ctx {
+            cfg: &self.cfg,
+            steam: &self.steam,
+            mods: &self.mods,
+            mod_check: self.mod_check.as_deref(),
+            runner: &self.runner,
+            tex: &self.tex,
+        }
+    }
+
+    /// The conflict report for the active profile, or `None` while it is being worked out in the
+    /// background. Starts the check when the profile's mods or their order changed; with `idle`
+    /// false (the game is running) it waits, since reading every mod folder would compete with
+    /// the game for the disk.
+    fn conflict_report(&mut self, ctx: &egui::Context, idle: bool) -> Option<Arc<crate::conflicts::Report>> {
+        let input = pages::profiles::conflict_input(&self.cx());
+        self.conflicts.poll(&input, ctx, idle)
+    }
+
+    /// Starts a diagnostics run and opens its panel on the Play page (the command palette's
+    /// "Run diagnostics").
+    pub fn run_diagnostics(&mut self, ctx: &egui::Context) {
+        let idle = !self.runner.is_running();
+        let report = self.conflict_report(ctx, idle);
+        pages::play::start_diagnostics(&self.cx(), &self.workshop, ctx, report.as_deref());
+    }
+
+    /// Carries out what a page asked for, in order.
+    fn apply_actions(&mut self, ctx: &egui::Context, actions: Vec<Action>) {
+        if actions.is_empty() {
+            return;
+        }
+        let mut queue: VecDeque<Action> = actions.into();
+        while let Some(action) = queue.pop_front() {
+            match action {
+                Action::Toast { text, error: false } => self.ok(text),
+                Action::Toast { text, error: true } => self.err(text),
+                Action::Edit(change) => {
+                    change(&mut self.cfg);
+                    self.touch();
+                }
+                Action::Navigate(page) => self.page = page,
+                Action::Launch(mods) => self.launch_with(ctx, mods),
+                Action::StopGame => self.runner.stop(),
+                Action::ClearOutput => self.runner.clear(),
+                Action::RescanMods => self.rescan_mods(),
+                Action::WorkshopTitles => crate::mods::apply_workshop_titles(&mut self.mods, self.workshop.titles()),
+                Action::RecheckConflicts => self.conflicts.refresh(),
+                Action::Subscribe(id) => self.workshop.subscribe(id),
+                Action::Then(next) => {
+                    for (i, a) in next(&self.cx()).into_iter().enumerate() {
+                        queue.insert(i, a);
+                    }
+                }
+            }
+        }
+        // What the page drew this frame may be out of date now.
+        ctx.request_repaint();
     }
 }
 
@@ -1515,17 +1575,39 @@ fn main_window_handle(cc: &eframe::CreationContext<'_>) -> Option<isize> {
 }
 
 impl App {
+    /// Draws a page from its own state and the read-only context, then applies what it asked for.
     fn show_page(&mut self, page: Page, ui: &mut egui::Ui) {
-        match page {
-            Page::Play => pages::play::show(self, ui),
-            Page::Profiles => pages::profiles::show(self, ui),
-            Page::Mods => pages::mods::show(self, ui),
-            Page::Saves => pages::saves::show(self, ui),
-            Page::Units => pages::units::show(self, ui),
-            Page::Graphics => pages::graphics::show(self, ui),
-            Page::Console => pages::console::show(self, ui),
-            Page::Settings => pages::settings::show(self, ui),
-        }
+        let ctx = ui.ctx().clone();
+        let report = match page {
+            // Profiles always keeps its report current; Play waits while the game runs.
+            Page::Profiles => self.conflict_report(&ctx, true),
+            Page::Play => {
+                let idle = !self.runner.is_running();
+                self.conflict_report(&ctx, idle)
+            }
+            _ => None,
+        };
+        let check = pages::Check { report: report.as_deref(), error: self.conflicts.error.as_deref() };
+        // Field by field rather than `self.cx()`, so the page's own state can be lent out beside it.
+        let cx = Ctx {
+            cfg: &self.cfg,
+            steam: &self.steam,
+            mods: &self.mods,
+            mod_check: self.mod_check.as_deref(),
+            runner: &self.runner,
+            tex: &self.tex,
+        };
+        let actions = match page {
+            Page::Play => pages::play::show(&cx, &self.workshop, check.report, ui),
+            Page::Profiles => pages::profiles::show(&mut self.profiles_ui, &cx, &self.workshop, check, ui),
+            Page::Mods => pages::mods::show(&mut self.mods_ui, &mut self.workshop, &cx, ui),
+            Page::Saves => pages::saves::show(&mut self.saves_ui, &cx, ui),
+            Page::Units => pages::units::show(&mut self.units_ui, &cx, ui),
+            Page::Graphics => pages::graphics::show(&mut self.graphics_ui, &cx, ui),
+            Page::Console => pages::console::show(&mut self.console_ui, &cx, ui),
+            Page::Settings => pages::settings::show(&cx, ui),
+        };
+        self.apply_actions(&ctx, actions.into_vec());
     }
 
     /// Draws a page, at most once per frame: pages keep one state each, and their widget
@@ -1688,7 +1770,18 @@ impl eframe::App for App {
         }
 
         self.game_tick(ctx);
-        pages::mods::background(self, ctx);
+        let cx = Ctx {
+            cfg: &self.cfg,
+            steam: &self.steam,
+            mods: &self.mods,
+            mod_check: self.mod_check.as_deref(),
+            runner: &self.runner,
+            tex: &self.tex,
+        };
+        // The Mods page's bookkeeping runs every frame, so a finished Workshop download is noticed
+        // (and the mods rescanned) while another page shows.
+        let actions = pages::mods::background(&mut self.mods_ui, &mut self.workshop, &cx, ctx);
+        self.apply_actions(ctx, actions.into_vec());
         if std::mem::take(&mut self.autolaunch) {
             self.launch(ctx);
         }

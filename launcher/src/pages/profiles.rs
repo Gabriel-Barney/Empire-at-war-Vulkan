@@ -2,7 +2,8 @@
 
 use super::graphics::setting_row;
 use super::mods::paint_icon;
-use crate::app::{open_in_explorer, App};
+use super::{Action, Actions, Check, Ctx};
+use crate::app::open_in_explorer;
 use crate::config::Objective;
 use crate::conflicts::{self, PairOverlap, Report, Severity as ConflictSeverity};
 use crate::mods::{self, ModInfo, ModSource};
@@ -10,12 +11,12 @@ use crate::profile_io::{self, Installed, ProfileFile, Status as ImportStatus};
 use crate::shortcut;
 use crate::steam::same_path;
 use crate::theme::{self, icon};
+use crate::workshop::Workshop;
 use crate::{launch, video, workshop};
 use egui::{
     vec2, Align, Align2, CornerRadius, CursorIcon, FontFamily, FontId, Layout, Margin, Rect, RichText, Sense, Stroke,
 };
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 #[derive(Default)]
 pub struct State {
@@ -23,9 +24,6 @@ pub struct State {
     drag: Option<usize>,
     confirm_delete: Option<u64>,
     new_objective: String,
-    /// The conflict and load-order check for the active profile. It runs on a worker
-    /// thread; the Play page reads it through [`conflict_report`].
-    pub conflicts: conflicts::Checker,
     /// A profile file that was opened and is waiting in the review dialog.
     import: Option<Import>,
     presets: Option<PresetCache>,
@@ -65,55 +63,57 @@ const FRAME_CAPS: [(Option<i32>, &str); 10] = [
     (Some(240), "240 fps"),
 ];
 
-pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    let mut st = std::mem::take(&mut app.profiles_ui);
+/// `ws` is the Steam connection (Workshop mods not on disk yet); `check` the conflict check of
+/// the active profile, which the app runs for this page and Play ([`conflict_input`]).
+pub fn show(st: &mut State, cx: &Ctx, ws: &Workshop, check: Check, ui: &mut egui::Ui) -> Actions {
+    let mut out = Actions::default();
     theme::page_header(ui, "Profiles", "Named sets of mods.");
-    let report = st.conflicts.poll(&conflict_input(app), ui.ctx(), true);
     let avail = ui.available_size();
     if avail.x < NARROW {
         // A narrow pane (the page shares the window with another): the list becomes a
         // picker above the editor, and everything scrolls together.
         egui::ScrollArea::vertical().id_salt("profile_editor").auto_shrink([false, false]).show(ui, |ui| {
-            profile_picker(app, &mut st, ui);
+            profile_picker(cx, st, &mut out, ui);
             ui.add_space(6.0);
-            let id = app.cfg.active().id;
-            ui.push_id(id, |ui| editor(app, &mut st, ui, report.as_deref()));
+            let id = cx.cfg.active().id;
+            ui.push_id(id, |ui| editor(cx, ws, st, &mut out, ui, check));
             ui.add_space(24.0);
         });
     } else {
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(270.0, avail.y), Layout::top_down(Align::Min), |ui| {
-                profile_list(app, &mut st, ui, avail.y);
+                profile_list(cx, st, &mut out, ui, avail.y);
             });
             ui.add_space(8.0);
             let w = ui.available_width();
             ui.allocate_ui_with_layout(vec2(w, avail.y), Layout::top_down(Align::Min), |ui| {
                 egui::ScrollArea::vertical().id_salt("profile_editor").auto_shrink([false, false]).show(ui, |ui| {
-                    let id = app.cfg.active().id;
-                    ui.push_id(id, |ui| editor(app, &mut st, ui, report.as_deref()));
+                    let id = cx.cfg.active().id;
+                    ui.push_id(id, |ui| editor(cx, ws, st, &mut out, ui, check));
                     ui.add_space(24.0);
                 });
             });
         });
     }
-    delete_modal(app, &mut st, ui.ctx());
-    import_modal(app, &mut st, ui.ctx());
-    app.profiles_ui = st;
+    delete_modal(cx, st, &mut out, ui.ctx());
+    import_modal(cx, ws, st, &mut out, ui.ctx());
+    out
 }
 
 // ------------------------------------------------------------------ conflicts (shared with Play)
 
-fn conflict_input(app: &App) -> conflicts::Input {
+/// What the conflict check reads for the active profile.
+pub fn conflict_input(cx: &Ctx) -> conflicts::Input {
     conflicts::Input {
-        mods: app
+        mods: cx
             .cfg
             .active()
             .mods
             .iter()
             .map(|path| {
-                let info = app.find_mod(path);
+                let info = cx.find_mod(path);
                 conflicts::ModInput {
-                    name: app.mod_name(path),
+                    name: cx.mod_name(path),
                     path: path.clone(),
                     workshop_id: info.and_then(|m| m.workshop_id.clone()),
                     present: info.is_some(),
@@ -121,18 +121,9 @@ fn conflict_input(app: &App) -> conflicts::Input {
                 }
             })
             .collect(),
-        foc: mods::foc_dir(&app.steam, &app.cfg.settings),
-        exe: app.mod_check.clone(),
+        foc: mods::foc_dir(cx.steam, &cx.cfg.settings),
+        exe: cx.mod_check.map(Path::to_path_buf),
     }
-}
-
-/// The conflict report for the active profile, or `None` while it is being worked out
-/// in the background. Starts the check when the profile's mods or their order changed,
-/// unless the game is running: reading every mod folder would compete with it for the disk.
-pub fn conflict_report(app: &mut App, ctx: &egui::Context) -> Option<Arc<Report>> {
-    let input = conflict_input(app);
-    let idle = !app.runner.is_running();
-    app.profiles_ui.conflicts.poll(&input, ctx, idle)
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -161,9 +152,9 @@ fn overlap_text(p: &PairOverlap) -> String {
 
 // ------------------------------------------------------------------ left: list
 
-fn profile_list(app: &mut App, st: &mut State, ui: &mut egui::Ui, height: f32) {
-    let running = app.runner.running_profile();
-    let active = app.cfg.active().id;
+fn profile_list(cx: &Ctx, st: &mut State, out: &mut Actions, ui: &mut egui::Ui, height: f32) {
+    let running = cx.runner.running_profile();
+    let active = cx.cfg.active().id;
     let mut import = false;
     let mut export = false;
     theme::card(ui, |ui| {
@@ -171,7 +162,7 @@ fn profile_list(app: &mut App, st: &mut State, ui: &mut egui::Ui, height: f32) {
         let mut select = None;
         egui::ScrollArea::vertical().id_salt("profile_list").max_height((height - 240.0).max(120.0)).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            for p in &app.cfg.profiles {
+            for p in &cx.cfg.profiles {
                 let (resp, _) = theme::list_row(ui, p.id == active, |ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     let name = if p.name.trim().is_empty() { "Unnamed profile".to_owned() } else { p.name.clone() };
@@ -189,29 +180,29 @@ fn profile_list(app: &mut App, st: &mut State, ui: &mut egui::Ui, height: f32) {
             }
         });
         if let Some(id) = select {
-            select_profile(app, st, id);
+            select_profile(cx, st, out, id);
         }
 
         ui.add_space(4.0);
         theme::separator(ui);
         ui.add_space(4.0);
         if theme::primary_button(ui, &format!("{}  New profile", icon::ADD)).clicked() {
-            new_profile(app, st);
+            new_profile(st, out);
         }
-        ui.horizontal(|ui| profile_buttons(app, st, ui, false));
+        ui.horizontal(|ui| profile_buttons(cx, st, out, ui, false));
         ui.horizontal(|ui| (import, export) = share_buttons(ui));
     });
     if import {
-        start_import(app, st);
+        start_import(cx, st, out);
     }
     if export {
-        export_active(app);
+        export_active(cx, out);
     }
 }
 
 /// The profile list for a narrow pane: a drop-down and a row of buttons.
-fn profile_picker(app: &mut App, st: &mut State, ui: &mut egui::Ui) {
-    let active = app.cfg.active().id;
+fn profile_picker(cx: &Ctx, st: &mut State, out: &mut Actions, ui: &mut egui::Ui) {
+    let active = cx.cfg.active().id;
     let mut import = false;
     let mut export = false;
     theme::card(ui, |ui| {
@@ -220,69 +211,70 @@ fn profile_picker(app: &mut App, st: &mut State, ui: &mut egui::Ui) {
         let mut select = None;
         egui::ComboBox::from_id_salt("profile_picker")
             .width(ui.available_width())
-            .selected_text(label(&app.cfg.active().name))
+            .selected_text(label(&cx.cfg.active().name))
             .show_ui(ui, |ui| {
-                for p in &app.cfg.profiles {
+                for p in &cx.cfg.profiles {
                     if ui.selectable_label(p.id == active, label(&p.name)).clicked() {
                         select = Some(p.id);
                     }
                 }
             });
         if let Some(id) = select {
-            select_profile(app, st, id);
+            select_profile(cx, st, out, id);
         }
         ui.horizontal_wrapped(|ui| {
-            profile_buttons(app, st, ui, true);
+            profile_buttons(cx, st, out, ui, true);
             (import, export) = share_buttons(ui);
         });
     });
     if import {
-        start_import(app, st);
+        start_import(cx, st, out);
     }
     if export {
-        export_active(app);
+        export_active(cx, out);
     }
 }
 
-fn select_profile(app: &mut App, st: &mut State, id: u64) {
-    if id != app.cfg.active().id {
-        app.cfg.active_profile = id;
+fn select_profile(cx: &Ctx, st: &mut State, out: &mut Actions, id: u64) {
+    if id != cx.cfg.active().id {
+        out.edit(move |c| c.active_profile = id);
         st.drag = None;
         st.new_objective.clear();
-        app.touch();
     }
 }
 
-fn new_profile(app: &mut App, st: &mut State) {
-    let id = app.cfg.add_profile("New profile");
-    app.cfg.active_profile = id;
+fn new_profile(st: &mut State, out: &mut Actions) {
+    out.edit(|c| {
+        let id = c.add_profile("New profile");
+        c.active_profile = id;
+    });
     st.drag = None;
-    app.touch();
 }
 
 /// Duplicate and Delete, and New when `with_new` (the wide list has its own, bigger one).
-fn profile_buttons(app: &mut App, st: &mut State, ui: &mut egui::Ui, with_new: bool) {
-    let running = app.runner.running_profile();
-    let active = app.cfg.active().id;
+fn profile_buttons(cx: &Ctx, st: &mut State, out: &mut Actions, ui: &mut egui::Ui, with_new: bool) {
+    let running = cx.runner.running_profile();
+    let active = cx.cfg.active().id;
     if with_new && theme::primary_button(ui, &format!("{}  New", icon::ADD)).clicked() {
-        new_profile(app, st);
+        new_profile(st, out);
         return;
     }
     if theme::button(ui, "Duplicate").on_hover_text("Copy the active profile").clicked() {
-        if let Some(id) = app.cfg.duplicate_profile(active) {
-            app.cfg.active_profile = id;
-            st.drag = None;
-            app.touch();
-        }
+        out.edit(move |c| {
+            if let Some(id) = c.duplicate_profile(active) {
+                c.active_profile = id;
+            }
+        });
+        st.drag = None;
     }
-    let only = app.cfg.profiles.len() <= 1;
+    let only = cx.cfg.profiles.len() <= 1;
     let delete = ui
         .add_enabled_ui(!only, |ui| theme::danger_button(ui, "Delete"))
         .inner
         .on_disabled_hover_text("The last profile can't be deleted.");
     if delete.clicked() {
         if running == Some(active) {
-            app.err("The game is running with this profile. Close the game before deleting it.");
+            out.err("The game is running with this profile. Close the game before deleting it.");
         } else {
             st.confirm_delete = Some(active);
         }
@@ -296,9 +288,9 @@ fn share_buttons(ui: &mut egui::Ui) -> (bool, bool) {
     (import, export)
 }
 
-fn delete_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
+fn delete_modal(cx: &Ctx, st: &mut State, out: &mut Actions, ctx: &egui::Context) {
     let Some(id) = st.confirm_delete else { return };
-    let Some(name) = app.cfg.profiles.iter().find(|p| p.id == id).map(|p| p.name.clone()) else {
+    let Some(name) = cx.cfg.profiles.iter().find(|p| p.id == id).map(|p| p.name.clone()) else {
         st.confirm_delete = None;
         return;
     };
@@ -322,22 +314,31 @@ fn delete_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
     });
     if confirm {
         st.confirm_delete = None;
-        if app.cfg.profiles.len() <= 1 {
-            app.err("The last profile can't be deleted.");
-        } else if app.runner.running_profile() == Some(id) {
-            app.err("The game is running with this profile. Close the game before deleting it.");
-        } else if let Some(idx) = app.cfg.profiles.iter().position(|p| p.id == id) {
-            app.cfg.profiles.remove(idx);
-            if app.cfg.active_profile == id || !app.cfg.profiles.iter().any(|p| p.id == app.cfg.active_profile) {
-                let next = idx.min(app.cfg.profiles.len() - 1);
-                app.cfg.active_profile = app.cfg.profiles[next].id;
-            }
+        if cx.cfg.profiles.len() <= 1 {
+            out.err("The last profile can't be deleted.");
+        } else if cx.runner.running_profile() == Some(id) {
+            out.err("The game is running with this profile. Close the game before deleting it.");
+        } else if cx.cfg.profiles.iter().any(|p| p.id == id) {
+            out.edit(move |c| delete_profile(c, id));
             st.drag = None;
-            app.touch();
-            app.ok(format!("Deleted profile \"{name}\""));
+            out.ok(format!("Deleted profile \"{name}\""));
         }
     } else if cancel || modal.should_close() {
         st.confirm_delete = None;
+    }
+}
+
+/// Removes a profile, never the last one. When it was the active one, the profile that took its
+/// place in the list becomes active.
+fn delete_profile(c: &mut crate::config::Config, id: u64) {
+    let Some(idx) = c.profiles.iter().position(|p| p.id == id) else { return };
+    if c.profiles.len() <= 1 {
+        return;
+    }
+    c.profiles.remove(idx);
+    if c.active_profile == id || !c.profiles.iter().any(|p| p.id == c.active_profile) {
+        let next = idx.min(c.profiles.len() - 1);
+        c.active_profile = c.profiles[next].id;
     }
 }
 
@@ -353,10 +354,10 @@ fn installed_of(m: &ModInfo) -> Installed {
     }
 }
 
-fn export_active(app: &mut App) {
-    let profile = app.cfg.active().clone();
+fn export_active(cx: &Ctx, out: &mut Actions) {
+    let profile = cx.cfg.active().clone();
     let exported =
-        profile_io::export(&profile, |p| app.find_mod(p).map(installed_of), app.steam.workshop_dir.as_deref());
+        profile_io::export(&profile, |p| cx.find_mod(p).map(installed_of), cx.steam.workshop_dir.as_deref());
     let picked = rfd::FileDialog::new()
         .set_title("Export profile")
         .add_filter("Command Center profile", &[profile_io::EXTENSION])
@@ -372,13 +373,13 @@ fn export_active(app: &mut App) {
             if exported.dropped_extra_args {
                 text.push_str(". The extra arguments were left out because they contain a folder path.");
             }
-            app.ok(text);
+            out.ok(text);
         }
-        Err(e) => app.err(e),
+        Err(e) => out.err(e),
     }
 }
 
-fn start_import(app: &mut App, st: &mut State) {
+fn start_import(cx: &Ctx, st: &mut State, out: &mut Actions) {
     let picked = rfd::FileDialog::new()
         .set_title("Import profile")
         .add_filter("Command Center profile", &[profile_io::EXTENSION])
@@ -387,10 +388,10 @@ fn start_import(app: &mut App, st: &mut State) {
     let Some(path) = picked else { return };
     match profile_io::load(&path) {
         Ok(file) => {
-            let names: Vec<String> = app.cfg.profiles.iter().map(|p| p.name.clone()).collect();
+            let names: Vec<String> = cx.cfg.profiles.iter().map(|p| p.name.clone()).collect();
             st.import = Some(Import { name: profile_io::unique_name(&file.name, &names), file, source: path });
         }
-        Err(e) => app.err(e),
+        Err(e) => out.err(e),
     }
 }
 
@@ -402,14 +403,13 @@ struct MissingItem {
     progress: Option<String>,
 }
 
-fn import_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
+fn import_modal(cx: &Ctx, ws: &Workshop, st: &mut State, out: &mut Actions, ctx: &egui::Context) {
     let Some(imp) = st.import.as_mut() else { return };
-    let installed: Vec<Installed> = app.mods.iter().map(installed_of).collect();
-    let workshop_dir = app.steam.workshop_dir.clone();
+    let installed: Vec<Installed> = cx.mods.iter().map(installed_of).collect();
+    let workshop_dir = cx.steam.workshop_dir.clone();
     let resolved = profile_io::resolve(&imp.file, &installed, workshop_dir.as_deref());
-    let names: Vec<String> = app.cfg.profiles.iter().map(|p| p.name.clone()).collect();
+    let names: Vec<String> = cx.cfg.profiles.iter().map(|p| p.name.clone()).collect();
 
-    let ws = app.mods_ui.workshop();
     let state_of = |id: u64| {
         let status = ws.item_status(id);
         MissingItem {
@@ -629,22 +629,26 @@ fn import_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
     });
 
     for id in subscribe {
-        app.mods_ui.workshop_mut().subscribe(id);
+        out.push(Action::Subscribe(id));
     }
     if create {
         let Some(imp) = st.import.take() else { return };
         let typed = imp.name.trim();
         let name = profile_io::unique_name(if typed.is_empty() { "Imported profile" } else { typed }, &names);
-        let id = app.cfg.add_profile(&name);
-        let built = profile_io::build_profile(id, &name, &imp.file, &resolved);
+        // Built here for the message; it takes the id the config gives the new profile.
+        let mut built = profile_io::build_profile(0, &name, &imp.file, &resolved);
         let placed = built.mods.len();
-        if let Some(slot) = app.cfg.profiles.iter_mut().find(|p| p.id == id) {
-            *slot = built;
-        }
-        app.cfg.active_profile = id;
+        let added = name.clone();
+        out.edit(move |c| {
+            let id = c.add_profile(&added);
+            built.id = id;
+            if let Some(slot) = c.profiles.iter_mut().find(|p| p.id == id) {
+                *slot = built;
+            }
+            c.active_profile = id;
+        });
         st.drag = None;
         st.new_objective.clear();
-        app.touch();
         let left_out = resolved.len() - placed;
         let waiting = missing_ws.len().min(placed);
         let mut text = format!("Imported \"{name}\" with {}", plural(placed, "mod", "mods"));
@@ -654,7 +658,7 @@ fn import_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
         if left_out > 0 {
             text.push_str(&format!(". {} left out", plural(left_out, "mod was", "mods were")));
         }
-        app.ok(text);
+        out.ok(text);
     } else if cancel || modal.should_close() {
         st.import = None;
     }
@@ -716,15 +720,18 @@ fn presets<'a>(st: &'a mut State, current: Option<&str>, now: f64) -> &'a Preset
     st.presets.as_ref().unwrap()
 }
 
-fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Report>) {
+/// The active profile's settings. They are edited on a copy, which replaces the profile when
+/// anything changed.
+fn editor(cx: &Ctx, ws: &Workshop, st: &mut State, out: &mut Actions, ui: &mut egui::Ui, check: Check) {
     let mut changed = false;
     let mut error: Option<String> = None;
     let mut done: Option<String> = None;
+    let mut draft = cx.cfg.active().clone();
 
     // ---- Name
     theme::card(ui, |ui| {
         theme::overline(ui, "Name");
-        let p = app.cfg.active_mut();
+        let p = &mut draft;
         changed |= ui
             .add(
                 egui::TextEdit::singleline(&mut p.name)
@@ -738,18 +745,18 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
     ui.add_space(6.0);
 
     // ---- Mods & load order
-    changed |= mods_card(app, st, ui, report);
+    changed |= mods_card(cx, ws, st, out, ui, check, &mut draft.mods);
     ui.add_space(6.0);
 
     // ---- Launch options
     let now = ui.input(|i| i.time);
-    let current_preset = app.cfg.active().video_preset.clone().filter(|p| !p.trim().is_empty());
+    let current_preset = draft.video_preset.clone().filter(|p| !p.trim().is_empty());
     let (preset_names, preset_missing) = {
         let cache = presets(st, current_preset.as_deref(), now);
         (cache.names.clone(), cache.missing)
     };
     let launch_summary = {
-        let p = app.cfg.active();
+        let p = &draft;
         let o = &p.options;
         let mut parts: Vec<String> = Vec::new();
         if o.skip_intro {
@@ -776,9 +783,9 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
             parts.join(" · ")
         }
     };
-    let game_exe = app.cfg.settings.game_exe.clone(); // its flag list checks the extra arguments
+    let game_exe = cx.cfg.settings.game_exe.clone(); // its flag list checks the extra arguments
     section(ui, "launch", "Launch options", &launch_summary, true, |ui| {
-        let p = app.cfg.active_mut();
+        let p = &mut draft;
         let o = &mut p.options;
         changed |= theme::toggle_row(ui, &mut o.skip_intro, "Skip intro", "Go straight to the main menu (--no-intro).");
         changed |= theme::toggle_row(
@@ -880,7 +887,7 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
 
     // ---- Saves
     let saves_summary = {
-        let p = app.cfg.active();
+        let p = &draft;
         let mut parts = vec![if p.separate_saves { "Own save folder" } else { "Shared save folder" }.to_owned()];
         if p.checkpoint_before_launch {
             parts.push(format!("Checkpoint before launch (keep {})", p.checkpoint_keep));
@@ -891,7 +898,7 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
         parts.join(" · ")
     };
     section(ui, "saves", "Saves", &saves_summary, true, |ui| {
-        let p = app.cfg.active_mut();
+        let p = &mut draft;
         changed |= theme::toggle_row(
             ui,
             &mut p.separate_saves,
@@ -953,7 +960,11 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
         if p.checkpoint_before_launch || p.checkpoint_every_minutes > 0 {
             setting_row(ui, "Keep the last", "Older automatic checkpoints are removed when a new one is taken.", |ui| {
                 ui.label(theme::muted("automatic checkpoints"));
-                p.checkpoint_keep = p.checkpoint_keep.clamp(1, 50);
+                let keep = p.checkpoint_keep.clamp(1, 50);
+                if keep != p.checkpoint_keep {
+                    p.checkpoint_keep = keep;
+                    changed = true;
+                }
                 changed |= ui.add(egui::DragValue::new(&mut p.checkpoint_keep).range(1..=50).speed(0.1)).changed();
             });
         }
@@ -965,7 +976,7 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
 
     // ---- Campaign objectives
     theme::card(ui, |ui| {
-        let p = app.cfg.active_mut();
+        let p = &mut draft;
         let total = p.objectives.len();
         let done = p.objectives.iter().filter(|o| o.done).count();
         ui.horizontal(|ui| {
@@ -1044,7 +1055,7 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
     // ---- Notes
     theme::card(ui, |ui| {
         ui.label(theme::title("Notes"));
-        let p = app.cfg.active_mut();
+        let p = &mut draft;
         changed |= ui
             .add(
                 egui::TextEdit::multiline(&mut p.notes)
@@ -1057,8 +1068,12 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
     ui.add_space(6.0);
 
     // ---- Shortcuts and sharing
-    let name = app.cfg.active().name.clone();
-    let same_name = app.cfg.profiles.iter().filter(|p| p.name.trim().eq_ignore_ascii_case(name.trim())).count() > 1;
+    let name = draft.name.clone();
+    let same_name = cx
+        .cfg
+        .profiles
+        .iter()
+        .any(|p| p.id != draft.id && p.name.trim().eq_ignore_ascii_case(name.trim()));
     let mut place: Option<shortcut::Place> = None;
     let mut export = false;
     let mut import = false;
@@ -1108,7 +1123,7 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
     });
 
     if changed {
-        app.touch();
+        out.edit_profile(draft.id, move |p| *p = draft);
     }
     if let Some(place) = place {
         match shortcut::create(name.trim(), place) {
@@ -1117,16 +1132,16 @@ fn editor(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Repo
         }
     }
     if export {
-        export_active(app);
+        export_active(cx, out);
     }
     if import {
-        start_import(app, st);
+        start_import(cx, st, out);
     }
     if let Some(text) = done {
-        app.ok(text);
+        out.ok(text);
     }
     if let Some(e) = error {
-        app.err(e);
+        out.err(e);
     }
 }
 
@@ -1200,25 +1215,31 @@ fn conflict_lines(report: &Report, i: usize) -> Vec<String> {
     lines
 }
 
-fn mods_card(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&Report>) -> bool {
-    let workshop_dir = app.steam.workshop_dir.clone();
-    let ws = app.mods_ui.workshop();
-    let rows: Vec<Row> = app
-        .cfg
-        .active()
-        .mods
+/// The profile's mod list, `mods`, edited in place. True when it changed.
+fn mods_card(
+    cx: &Ctx,
+    ws: &Workshop,
+    st: &mut State,
+    out: &mut Actions,
+    ui: &mut egui::Ui,
+    check: Check,
+    mods: &mut Vec<PathBuf>,
+) -> bool {
+    let report = check.report;
+    let workshop_dir = cx.steam.workshop_dir.clone();
+    let rows: Vec<Row> = mods
         .iter()
         .enumerate()
         .map(|(i, path)| {
-            let info = app.find_mod(path);
+            let info = cx.find_mod(path);
             let missing = !path.is_dir();
-            let mut name = app.mod_name(path);
+            let mut name = cx.mod_name(path);
             let mut pending = None;
             let mut can_subscribe = false;
             let item = if missing { workshop_item_of(path, workshop_dir.as_deref()) } else { None };
             if let Some(id) = item {
                 // Not on disk, so the scan has no name for it: use Steam's, if it is known.
-                if !app.cfg.mod_names.contains_key(&crate::config::mod_key(path)) {
+                if !cx.cfg.mod_names.contains_key(&crate::config::mod_key(path)) {
                     name = ws.title(id);
                 }
                 let status = ws.item_status(id);
@@ -1255,22 +1276,22 @@ fn mods_card(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&R
             }
         })
         .collect();
-    let candidates: Vec<(PathBuf, String)> = app
+    let candidates: Vec<(PathBuf, String)> = cx
         .mods
         .iter()
         .filter(|m| !rows.iter().any(|r| same_path(&r.path, &m.path)))
-        .map(|m| (m.path.clone(), app.mod_name(&m.path)))
+        .map(|m| (m.path.clone(), cx.mod_name(&m.path)))
         .collect();
-    let installed = app.mods.len();
+    let installed = cx.mods.len();
     let n = rows.len();
     let checking = report.is_none();
-    let check_error = st.conflicts.error.clone();
+    let check_error = check.error.map(str::to_owned);
     let mut act: Option<Act> = None;
     // the resolved stack, when it is for the mods the profile has now.
     let resolving = st.resolver.poll();
-    let profile_mods = app.cfg.active().mods.clone();
-    let foc = mods::foc_dir(&app.steam, &app.cfg.settings);
-    let mod_check = app.mod_check.clone();
+    let profile_mods = mods.clone();
+    let foc = mods::foc_dir(cx.steam, &cx.cfg.settings);
+    let mod_check = cx.mod_check.map(Path::to_path_buf);
     let resolved = st.resolver.result.clone().filter(|_| st.resolver.for_mods == profile_mods);
     let stack_paths: Option<Vec<PathBuf>> = match (&resolved, &foc) {
         (Some(Ok(r)), Some(foc)) if r.errors.is_empty() && !r.base_eaw => {
@@ -1280,7 +1301,7 @@ fn mods_card(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&R
         }
         _ => None,
     };
-    let tex = &mut app.tex;
+    let tex = cx.tex;
 
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -1525,7 +1546,6 @@ fn mods_card(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&R
         }
     });
 
-    let mods = &mut app.cfg.active_mut().mods;
     match act {
         Some(Act::Move(from, to)) if from < mods.len() && to < mods.len() && from != to => {
             let m = mods.remove(from);
@@ -1541,21 +1561,21 @@ fn mods_card(app: &mut App, st: &mut State, ui: &mut egui::Ui, report: Option<&R
             true
         }
         Some(Act::Subscribe(id)) => {
-            app.mods_ui.workshop_mut().subscribe(id);
+            out.push(Action::Subscribe(id));
             false
         }
         Some(Act::OpenSteam(id)) => {
             if let Err(e) = workshop::open_item_page(id) {
-                app.err(e);
+                out.err(e);
             }
             false
         }
         Some(Act::Recheck) => {
-            st.conflicts.refresh();
+            out.push(Action::RecheckConflicts);
             false
         }
         Some(Act::Copied(count)) => {
-            app.ok(format!("Copied {}", plural(count, "path", "paths")));
+            out.ok(format!("Copied {}", plural(count, "path", "paths")));
             false
         }
         Some(Act::Resolve) => {
@@ -1648,4 +1668,37 @@ fn conflicts_section(ui: &mut egui::Ui, report: &Report, mods: usize, act: &mut 
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::testing::{frame, World};
+
+    #[test]
+    fn drawing_the_page_changes_nothing() {
+        let world = World::default();
+        let mut st = State::default();
+        let mut actions = Vec::new();
+        frame(|ui| actions = show(&mut st, &world.ctx(), &Workshop::default(), Check::default(), ui).into_vec());
+        assert!(actions.is_empty(), "an untouched editor asks for no config edit");
+    }
+
+    #[test]
+    fn a_new_profile_becomes_active_and_deleting_it_activates_its_neighbour() {
+        let mut world = World::default();
+        let mut st = State::default();
+        let mut out = Actions::default();
+        new_profile(&mut st, &mut out);
+        assert!(world.apply(out.into_vec()).is_empty());
+        let added = world.cfg.active_profile;
+        assert_eq!(world.cfg.profiles.len(), 2);
+        assert_ne!(added, 1);
+
+        delete_profile(&mut world.cfg, added);
+        assert_eq!(world.cfg.active_profile, 1);
+        // The last profile stays.
+        delete_profile(&mut world.cfg, 1);
+        assert_eq!(world.cfg.profiles.len(), 1);
+    }
 }

@@ -1,6 +1,7 @@
 //! Unit database: browse, compare and edit the XML definitions the active profile loads.
 
-use crate::app::{reveal_in_explorer, App, Page};
+use super::{Actions, Ctx};
+use crate::app::{reveal_in_explorer, Page};
 use crate::mods;
 use crate::theme::{self, icon};
 use crate::unitdb::{
@@ -200,23 +201,22 @@ impl State {
     }
 }
 
-pub fn show(app: &mut App, ui: &mut Ui) {
-    // Taken out for the frame so the page can use `app` and its own state side by side.
-    let mut st = std::mem::take(&mut app.units_ui);
-    body(app, &mut st, ui);
-    app.units_ui = st;
+pub fn show(st: &mut State, cx: &Ctx, ui: &mut Ui) -> Actions {
+    let mut out = Actions::default();
+    body(cx, &mut out, st, ui);
+    out
 }
 
-fn body(app: &mut App, st: &mut State, ui: &mut Ui) {
+fn body(cx: &Ctx, out: &mut Actions, st: &mut State, ui: &mut Ui) {
     theme::page_header(
         ui,
         "Unit database",
         "Every XML definition the active profile loads, found the way the game finds them: mods in load order, then loose base-game XML, then the game's archives.",
     );
     let ctx = ui.ctx().clone();
-    poll(app, st);
+    poll(out, st);
 
-    let Some(foc) = mods::foc_dir(&app.steam, &app.cfg.settings) else {
+    let Some(foc) = mods::foc_dir(cx.steam, &cx.cfg.settings) else {
         theme::card(ui, |ui| {
             theme::empty_state(
                 ui,
@@ -226,18 +226,18 @@ fn body(app: &mut App, st: &mut State, ui: &mut Ui) {
             );
             ui.vertical_centered(|ui| {
                 if theme::button(ui, "Open Settings").clicked() {
-                    app.page = Page::Settings;
+                    out.navigate(Page::Settings);
                 }
             });
             ui.add_space(12.0);
         });
         return;
     };
-    let sig: Sig = (app.cfg.active().id, app.cfg.active().mods.clone(), foc);
+    let sig: Sig = (cx.cfg.active().id, cx.cfg.active().mods.clone(), foc);
 
     if st.db.is_none() && st.job.is_none() && !st.auto_tried {
         st.auto_tried = true;
-        start_build(app, st, &ctx, sig.clone());
+        start_build(cx, st, &ctx, sig.clone());
     }
 
     if let Some(job) = &st.job {
@@ -273,7 +273,7 @@ fn body(app: &mut App, st: &mut State, ui: &mut Ui) {
             ui.add_space(12.0);
         });
         if rebuild {
-            start_build(app, st, &ctx, sig);
+            start_build(cx, st, &ctx, sig);
         }
         return;
     };
@@ -326,7 +326,7 @@ fn body(app: &mut App, st: &mut State, ui: &mut Ui) {
     }
 
     if rebuild {
-        start_build(app, st, &ctx, sig);
+        start_build(cx, st, &ctx, sig);
         return;
     }
 
@@ -342,22 +342,22 @@ fn body(app: &mut App, st: &mut State, ui: &mut Ui) {
     }
     ui.scope_builder(UiBuilder::new().max_rect(left.shrink(14.0)), |ui| {
         ui.set_clip_rect(left.shrink(1.0).intersect(ui.clip_rect()));
-        left_pane(app, st, ui);
+        left_pane(out, st, ui);
     });
     ui.scope_builder(UiBuilder::new().max_rect(right.shrink(14.0)), |ui| {
         ui.set_clip_rect(right.shrink(1.0).intersect(ui.clip_rect()));
-        right_pane(app, st, ui);
+        right_pane(out, st, ui);
     });
 
-    edit_modal(app, st, &ctx);
-    hardpoint_modal(app, st, &ctx);
-    restore_modal(app, st, &ctx);
+    edit_modal(out, st, &ctx);
+    hardpoint_modal(out, st, &ctx);
+    restore_modal(out, st, &ctx);
 }
 
 // ------------------------------------------------------------------ building
 
-fn start_build(app: &App, st: &mut State, ctx: &egui::Context, sig: Sig) {
-    let input = BuildInput { mods: sig.1.iter().map(|p| (app.mod_name(p), p.clone())).collect(), foc: sig.2.clone() };
+fn start_build(cx: &Ctx, st: &mut State, ctx: &egui::Context, sig: Sig) {
+    let input = BuildInput { mods: sig.1.iter().map(|p| (cx.mod_name(p), p.clone())).collect(), foc: sig.2.clone() };
     let progress = Arc::new(Progress::default());
     let (tx, rx) = mpsc::channel();
     let (thread_progress, thread_ctx) = (progress.clone(), ctx.clone());
@@ -369,7 +369,7 @@ fn start_build(app: &App, st: &mut State, ctx: &egui::Context, sig: Sig) {
     st.job = Some(Job { rx, progress, sig });
 }
 
-fn poll(app: &mut App, st: &mut State) {
+fn poll(out: &mut Actions, st: &mut State) {
     let Some(job) = st.job.as_ref() else { return };
     match job.rx.try_recv() {
         Ok(db) => {
@@ -379,7 +379,7 @@ fn poll(app: &mut App, st: &mut State) {
         Err(TryRecvError::Empty) => {}
         Err(TryRecvError::Disconnected) => {
             st.job = None;
-            app.err("Building the unit database stopped unexpectedly. Try Refresh.");
+            out.err("Building the unit database stopped unexpectedly. Try Refresh.");
         }
     }
 }
@@ -412,7 +412,7 @@ fn install(st: &mut State, db: UnitDb, sig: Option<Sig>) {
     st.hp = None;
 }
 
-fn apply(app: &mut App, st: &mut State, act: Option<Action>) {
+fn apply(out: &mut Actions, st: &mut State, act: Option<Action>) {
     match act {
         None => {}
         Some(Action::Select(i)) => {
@@ -424,7 +424,7 @@ fn apply(app: &mut App, st: &mut State, act: Option<Action>) {
             if let Some(pos) = st.compare.iter().position(|&c| c == i) {
                 st.compare.remove(pos);
             } else if st.compare.len() >= MAX_COMPARE {
-                app.err("You can compare up to four at a time. Remove one first.");
+                out.err("You can compare up to four at a time. Remove one first.");
             } else {
                 st.compare.push(i);
             }
@@ -475,7 +475,7 @@ fn apply(app: &mut App, st: &mut State, act: Option<Action>) {
                         error: None,
                     });
                 }
-                Err(e) => app.err(e),
+                Err(e) => out.err(e),
             }
         }
     }
@@ -526,7 +526,7 @@ fn category_label(c: Category) -> &'static str {
 
 // ------------------------------------------------------------------ left: search + list
 
-fn left_pane(app: &mut App, st: &mut State, ui: &mut Ui) {
+fn left_pane(out: &mut Actions, st: &mut State, ui: &mut Ui) {
     let Some(db) = st.db.as_ref() else { return };
     let mut act = None;
 
@@ -650,12 +650,12 @@ fn left_pane(app: &mut App, st: &mut State, ui: &mut Ui) {
         }
     });
 
-    apply(app, st, act);
+    apply(out, st, act);
 }
 
 // ------------------------------------------------------------------ right: tabs
 
-fn right_pane(app: &mut App, st: &mut State, ui: &mut Ui) {
+fn right_pane(out: &mut Actions, st: &mut State, ui: &mut Ui) {
     let before = st.tab;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -674,13 +674,13 @@ fn right_pane(app: &mut App, st: &mut State, ui: &mut Ui) {
     }
     theme::separator(ui);
     match st.tab {
-        Tab::Details => details_tab(app, st, ui),
-        Tab::Compare => compare_tab(app, st, ui),
+        Tab::Details => details_tab(out, st, ui),
+        Tab::Compare => compare_tab(out, st, ui),
         Tab::History => history_tab(st, ui),
     }
 }
 
-fn details_tab(app: &mut App, st: &mut State, ui: &mut Ui) {
+fn details_tab(out: &mut Actions, st: &mut State, ui: &mut Ui) {
     let Some(db) = st.db.as_mut() else { return };
     let Some(sel) = st.selected.filter(|&s| s < db.defs.len()) else {
         theme::empty_state(ui, icon::DATABASE, "Pick a definition", "Select one in the list to see its values.");
@@ -807,7 +807,7 @@ fn details_tab(app: &mut App, st: &mut State, ui: &mut Ui) {
         Ok(r) => r,
         Err(e) => {
             ui.add(egui::Label::new(RichText::new(e.as_str()).color(theme::BAD)).wrap());
-            apply(app, st, act);
+            apply(out, st, act);
             return;
         }
     };
@@ -890,7 +890,7 @@ fn details_tab(app: &mut App, st: &mut State, ui: &mut Ui) {
         });
     }
 
-    apply(app, st, act);
+    apply(out, st, act);
 }
 
 // ------------------------------------------------------------------ compare
@@ -931,7 +931,7 @@ fn build_compare(db: &mut UnitDb, set: &[usize]) -> CmpCache {
     CmpCache { set: set.to_vec(), keys, cells, differs, errors, shown: Vec::new(), shown_only_diff: None }
 }
 
-fn compare_tab(app: &mut App, st: &mut State, ui: &mut Ui) {
+fn compare_tab(out: &mut Actions, st: &mut State, ui: &mut Ui) {
     let Some(db) = st.db.as_mut() else { return };
     st.compare.retain(|&i| i < db.defs.len());
     if st.compare.is_empty() {
@@ -1058,7 +1058,7 @@ fn compare_tab(app: &mut App, st: &mut State, ui: &mut Ui) {
         });
     });
 
-    apply(app, st, act);
+    apply(out, st, act);
 }
 
 // ------------------------------------------------------------------ edit history
@@ -1133,7 +1133,7 @@ fn history_tab(st: &mut State, ui: &mut Ui) {
     }
 }
 
-fn restore_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
+fn restore_modal(out: &mut Actions, st: &mut State, ctx: &egui::Context) {
     let Some(entry) = st.confirm_restore.as_ref() else { return };
     let name = entry.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| entry.file.display().to_string());
     let (mut cancel, mut confirm) = (false, false);
@@ -1165,9 +1165,9 @@ fn restore_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
                 }
                 st.rows = None;
                 st.cmp = None;
-                app.ok(format!("Restored {name}. The previous contents are in the history."));
+                out.ok(format!("Restored {name}. The previous contents are in the history."));
             }
-            Err(e) => app.err(e),
+            Err(e) => out.err(e),
         }
         st.history = None;
     } else if cancel {
@@ -1216,7 +1216,7 @@ fn diff_view(ui: &mut Ui, diff: &[DiffLine], max_height: f32) {
     });
 }
 
-fn edit_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
+fn edit_modal(out: &mut Actions, st: &mut State, ctx: &egui::Context) {
     if st.db.is_none() {
         st.edit = None;
         return;
@@ -1251,11 +1251,11 @@ fn edit_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
             if save {
                 match db.apply_edit(preview) {
                     Ok(_) => {
-                        app.ok("Saved. Backup kept in edit history.");
+                        out.ok("Saved. Backup kept in edit history.");
                         saved = true;
                     }
                     Err(e) => {
-                        app.err(e.clone());
+                        out.err(e.clone());
                         ed.error = Some(e);
                     }
                 }
@@ -1430,7 +1430,7 @@ fn hp_blocked_reason(rows: &[HpRow]) -> String {
     out
 }
 
-fn hardpoint_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
+fn hardpoint_modal(out: &mut Actions, st: &mut State, ctx: &egui::Context) {
     if st.db.is_none() {
         st.hp = None;
         return;
@@ -1475,7 +1475,7 @@ fn hardpoint_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
                 wrote = true;
                 match db.apply_batch(preview) {
                     Ok(_) => {
-                        app.ok(format!(
+                        out.ok(format!(
                             "Adjusted {} in {}. Backups are in edit history.",
                             plural(preview.edits, "hardpoint"),
                             plural(files, "file")
@@ -1483,7 +1483,7 @@ fn hardpoint_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
                         saved = true;
                     }
                     Err(e) => {
-                        app.err(e.clone());
+                        out.err(e.clone());
                         hp.error = Some(e);
                     }
                 }

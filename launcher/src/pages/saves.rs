@@ -3,7 +3,8 @@
 #[path = "campaign_map.rs"]
 mod campaign_map;
 
-use crate::app::{open_in_explorer, reveal_in_explorer, App};
+use super::{Actions, Ctx};
+use crate::app::{open_in_explorer, reveal_in_explorer};
 use crate::config::{self, SaveNote};
 use crate::galaxy::pretty;
 use crate::saves::{self as store, BackupOnly, BackupStatus, Checkpoint, SaveInfo, SaveSort};
@@ -126,16 +127,13 @@ impl State {
     }
 }
 
-pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    // The page state is moved out for the frame so it and the app can be borrowed freely.
-    let refresh = app.saves_ui.refresh;
-    let mut st = std::mem::take(&mut app.saves_ui);
-    st.refresh = refresh;
-    page(app, &mut st, ui);
-    app.saves_ui = st;
+pub fn show(st: &mut State, cx: &Ctx, ui: &mut egui::Ui) -> Actions {
+    let mut out = Actions::default();
+    page(cx, &mut out, st, ui);
+    out
 }
 
-fn reload(app: &mut App, st: &mut State, dir: &Option<PathBuf>) {
+fn reload(cx: &Ctx, out: &mut Actions, st: &mut State, dir: &Option<PathBuf>) {
     st.saves = dir.as_deref().map(store::list).unwrap_or_default();
     st.checkpoints = dir.as_deref().map(store::list_checkpoints).unwrap_or_default();
     st.dir_exists = dir.as_deref().map(|d| d.is_dir()).unwrap_or(false);
@@ -148,28 +146,31 @@ fn reload(app: &mut App, st: &mut State, dir: &Option<PathBuf>) {
     // could be read: an unplugged disk must not cost anyone their notes.
     if let Some(d) = dir.as_deref().filter(|d| std::fs::read_dir(d).is_ok()) {
         let present: HashSet<String> = st.saves.iter().map(|s| config::mod_key(&s.path)).collect();
-        let removed = store::prune_notes(&mut app.cfg.save_notes, d, |k| present.contains(k) || Path::new(k).exists());
-        if removed > 0 {
-            app.touch();
+        let exists = move |k: &str| present.contains(k) || Path::new(k).exists();
+        if store::prune_notes(&mut cx.cfg.save_notes.clone(), d, &exists) > 0 {
+            let d = d.to_path_buf();
+            out.edit(move |c| {
+                store::prune_notes(&mut c.save_notes, &d, exists);
+            });
         }
     }
 }
 
-fn page(app: &mut App, st: &mut State, ui: &mut Ui) {
+fn page(cx: &Ctx, out: &mut Actions, st: &mut State, ui: &mut Ui) {
     theme::page_header(
         ui,
         "Saves & checkpoints",
         "Browse your saves, keep verified checkpoints, and look at a campaign's galaxy.",
     );
 
-    let dir = app.saves_dir();
+    let dir = cx.saves_dir();
     if !st.loaded || st.refresh || st.dir != dir {
         if st.loaded && st.dir != dir {
             st.map.clear();
             st.confirm = None;
             st.note_edit = None;
         }
-        reload(app, st, &dir);
+        reload(cx, out, st, &dir);
     }
     // COMMAND_CENTER_PAGE=checkpoints|map opens this page on that tab (once).
     if let Some(tab) = st.start_tab.take() {
@@ -191,8 +192,8 @@ fn page(app: &mut App, st: &mut State, ui: &mut Ui) {
         }
     }
 
-    poll_job(app, st, &dir);
-    let backup = app.cfg.settings.backup_dir.clone();
+    poll_job(cx, out, st, &dir);
+    let backup = cx.cfg.settings.backup_dir.clone();
     if st.tab == Tab::Checkpoints {
         keep_backup_view_fresh(st, ui.ctx(), &dir, backup.as_deref());
     }
@@ -202,16 +203,16 @@ fn page(app: &mut App, st: &mut State, ui: &mut Ui) {
     ui.add_space(12.0);
 
     match st.tab {
-        Tab::Saves => saves_tab(ui, st, &app.cfg.save_notes, &mut action),
-        Tab::Checkpoints => checkpoints_tab(ui, st, app.runner.is_running(), backup.as_deref(), &mut action),
-        Tab::Map => campaign_map::show(&mut st.map, app, &st.saves, ui),
+        Tab::Saves => saves_tab(ui, st, &cx.cfg.save_notes, &mut action),
+        Tab::Checkpoints => checkpoints_tab(ui, st, cx.runner.is_running(), backup.as_deref(), &mut action),
+        Tab::Map => campaign_map::show(&mut st.map, cx, &st.saves, ui),
     }
 
     confirm_modal(ui.ctx(), st, &mut action);
-    note_modal(ui.ctx(), app, st);
+    note_modal(ui.ctx(), cx, out, st);
 
     if let Some(a) = action {
-        run(app, st, ui.ctx(), dir, a);
+        run(cx, out, st, ui.ctx(), dir, a);
     }
 }
 
@@ -480,12 +481,12 @@ fn save_row(ui: &mut Ui, s: &SaveInfo, note: Option<&SaveNote>, action: &mut Opt
 }
 
 /// The note editor. Saving an empty note with no tags removes the entry.
-fn note_modal(ctx: &egui::Context, app: &mut App, st: &mut State) {
+fn note_modal(ctx: &egui::Context, cx: &Ctx, out: &mut Actions, st: &mut State) {
     let Some(edit) = st.note_edit.as_mut() else { return };
     let key = config::mod_key(&edit.path);
     // Tags used on other saves, offered as one-click suggestions.
     let mut known: BTreeSet<String> = BTreeSet::new();
-    for (k, n) in &app.cfg.save_notes {
+    for (k, n) in &cx.cfg.save_notes {
         if *k != key {
             known.extend(n.tags.iter().cloned());
         }
@@ -578,13 +579,16 @@ fn note_modal(ctx: &egui::Context, app: &mut App, st: &mut State) {
             let typed = std::mem::take(&mut edit.input);
             add(&mut edit.tags, &typed);
             let note = SaveNote { note: edit.note.trim().to_owned(), tags: edit.tags };
-            let changed = if note.note.is_empty() && note.tags.is_empty() {
-                app.cfg.save_notes.remove(&key).is_some()
-            } else {
-                app.cfg.save_notes.insert(key, note.clone()) != Some(note)
-            };
-            if changed {
-                app.touch();
+            if note.note.is_empty() && note.tags.is_empty() {
+                if cx.cfg.save_notes.contains_key(&key) {
+                    out.edit(move |c| {
+                        c.save_notes.remove(&key);
+                    });
+                }
+            } else if cx.cfg.save_notes.get(&key) != Some(&note) {
+                out.edit(move |c| {
+                    c.save_notes.insert(key, note);
+                });
             }
         }
     } else if cancel || resp.should_close() {
@@ -900,21 +904,21 @@ fn scan_backup(st: &mut State, ctx: &egui::Context, key: ScanKey, deep: bool) {
     });
 }
 
-fn poll_job(app: &mut App, st: &mut State, dir: &Option<PathBuf>) {
+fn poll_job(cx: &Ctx, out: &mut Actions, st: &mut State, dir: &Option<PathBuf>) {
     let Some(job) = &st.job else { return };
     let done = match job.rx.try_recv() {
         Ok(d) => d,
         Err(TryRecvError::Empty) => return,
         Err(TryRecvError::Disconnected) => {
             st.job = None;
-            app.err("The job stopped before it finished. Try again.");
+            out.err("The job stopped before it finished. Try again.");
             return;
         }
     };
     st.job = None;
-    let warn = |app: &mut App, cp: &Checkpoint| {
+    let warn = |out: &mut Actions, cp: &Checkpoint| {
         if let Some(w) = &cp.backup_warning {
-            app.err(w.clone());
+            out.err(w.clone());
         }
     };
     match done {
@@ -935,15 +939,15 @@ fn poll_job(app: &mut App, st: &mut State, dir: &Option<PathBuf>) {
             if deep {
                 view.checked = available.then(std::time::SystemTime::now);
                 if !available {
-                    app.err(format!("The backup folder {} isn't available.", key.0.display()));
+                    out.err(format!("The backup folder {} isn't available.", key.0.display()));
                 } else {
                     let bad = view.status.values().filter(|s| matches!(s, BackupStatus::Differs(_))).count();
                     let missing = view.status.values().filter(|s| matches!(s, BackupStatus::Missing)).count();
                     let good = view.status.len() - bad - missing;
                     if bad == 0 && missing == 0 {
-                        app.ok(format!("All {good} backup copies are intact. Every file matches its checksum."));
+                        out.ok(format!("All {good} backup copies are intact. Every file matches its checksum."));
                     } else {
-                        app.err(format!(
+                        out.err(format!(
                             "{good} backup copies are intact, {bad} differ and {missing} are missing. Back up all now puts that right."
                         ));
                     }
@@ -955,75 +959,75 @@ fn poll_job(app: &mut App, st: &mut State, dir: &Option<PathBuf>) {
             return;
         }
         Done::Created(Ok(cp)) => {
-            let backed_up = app.cfg.settings.backup_dir.is_some() && cp.backup_warning.is_none();
-            app.ok(format!(
+            let backed_up = cx.cfg.settings.backup_dir.is_some() && cp.backup_warning.is_none();
+            out.ok(format!(
                 "Checkpoint \"{}\" created and verified ({}){}.",
                 store::display_label(&cp),
                 theme::fmt_bytes(cp.total_size()),
                 if backed_up { ", and copied to the backup folder" } else { "" }
             ));
-            warn(app, &cp);
+            warn(out, &cp);
             st.new_label.clear();
         }
-        Done::Created(Err(e)) => app.err(e),
+        Done::Created(Err(e)) => out.err(e),
         Done::Verified(label, Ok(())) => {
-            app.ok(format!("\"{label}\" is intact. Every file matches its checksum."));
+            out.ok(format!("\"{label}\" is intact. Every file matches its checksum."));
             return;
         }
         Done::Verified(_, Err(e)) => {
-            app.err(e);
+            out.err(e);
             return;
         }
         Done::Restored(label, Ok(safety)) => {
             st.map.clear();
             match &safety {
                 Some(s) => {
-                    app.ok(format!(
+                    out.ok(format!(
                         "Restored \"{label}\". Your previous saves were kept as the safety checkpoint \"{}\".",
                         store::display_label(s)
                     ));
-                    warn(app, s);
+                    warn(out, s);
                 }
-                None => app.ok(format!("Restored \"{label}\". The folder was empty, so no safety checkpoint was needed.")),
+                None => out.ok(format!("Restored \"{label}\". The folder was empty, so no safety checkpoint was needed.")),
             }
         }
         Done::Restored(_, Err(e)) => {
             // A failed restore may still have replaced some files.
             st.map.clear();
-            app.err(e);
+            out.err(e);
         }
         Done::Deleted { label, local, mirror } => match (local, mirror) {
-            (Err(e), _) => app.err(e),
+            (Err(e), _) => out.err(e),
             (Ok(()), Some(Ok(true))) => {
-                app.ok(format!("The checkpoint \"{label}\" was moved to the Recycle Bin and its backup copy deleted."))
+                out.ok(format!("The checkpoint \"{label}\" was moved to the Recycle Bin and its backup copy deleted."))
             }
             (Ok(()), Some(Err(e))) => {
-                app.ok(format!("The checkpoint \"{label}\" was moved to the Recycle Bin."));
-                app.err(e);
+                out.ok(format!("The checkpoint \"{label}\" was moved to the Recycle Bin."));
+                out.err(e);
             }
-            (Ok(()), _) => app.ok(format!("The checkpoint \"{label}\" was moved to the Recycle Bin.")),
+            (Ok(()), _) => out.ok(format!("The checkpoint \"{label}\" was moved to the Recycle Bin.")),
         },
         Done::BackedUp { done, failed } => {
             if done > 0 || failed.is_empty() {
-                app.ok(match done {
+                out.ok(match done {
                     1 => "1 checkpoint is in the backup folder, every file verified.".to_owned(),
                     n => format!("{n} checkpoints are in the backup folder, every file verified."),
                 });
             }
             if let Some(first) = failed.first() {
-                app.err(match failed.len() {
+                out.err(match failed.len() {
                     1 => first.clone(),
                     n => format!("{first} ({} more couldn't be copied either.)", n - 1),
                 });
             }
         }
-        Done::Imported(Ok(cp)) => app.ok(format!(
+        Done::Imported(Ok(cp)) => out.ok(format!(
             "\"{}\" was copied back from the backup folder and verified. It can be restored like any other checkpoint.",
             store::display_label(&cp)
         )),
-        Done::Imported(Err(e)) => app.err(e),
+        Done::Imported(Err(e)) => out.err(e),
     }
-    reload(app, st, dir);
+    reload(cx, out, st, dir);
 }
 
 // ------------------------------------------------------------------ confirm + actions
@@ -1088,11 +1092,11 @@ fn confirm_modal(ctx: &egui::Context, st: &mut State, action: &mut Option<Action
     }
 }
 
-fn run(app: &mut App, st: &mut State, ctx: &egui::Context, dir: Option<PathBuf>, action: Action) {
+fn run(cx: &Ctx, out: &mut Actions, st: &mut State, ctx: &egui::Context, dir: Option<PathBuf>, action: Action) {
     const BUSY: &str = "The game is running and may be writing saves. Close it first.";
     const NO_DIR: &str = "The save folder couldn't be worked out.";
     const WAIT: &str = "Another checkpoint job is still running. Try again when it has finished.";
-    let backup = app.cfg.settings.backup_dir.clone();
+    let backup = cx.cfg.settings.backup_dir.clone();
     // The checkpoint actions each start a background job, and those run one at a time.
     let needs_worker = matches!(
         action,
@@ -1105,11 +1109,11 @@ fn run(app: &mut App, st: &mut State, ctx: &egui::Context, dir: Option<PathBuf>,
             | Action::Confirmed(Confirm::DeleteCheckpoint(..))
     );
     if needs_worker && st.job.is_some() {
-        app.err(WAIT);
+        out.err(WAIT);
         return;
     }
     match action {
-        Action::Reload => reload(app, st, &dir),
+        Action::Reload => reload(cx, out, st, &dir),
         Action::OpenFolder => {
             if let Some(d) = &dir {
                 open_in_explorer(d);
@@ -1127,7 +1131,7 @@ fn run(app: &mut App, st: &mut State, ctx: &egui::Context, dir: Option<PathBuf>,
         }
         Action::Ask(c) => st.confirm = Some(c),
         Action::EditNote(path, name) => {
-            let existing = app.cfg.save_notes.get(&config::mod_key(&path)).cloned().unwrap_or_default();
+            let existing = cx.cfg.save_notes.get(&config::mod_key(&path)).cloned().unwrap_or_default();
             st.note_edit = Some(NoteEdit {
                 path,
                 name,
@@ -1147,22 +1151,20 @@ fn run(app: &mut App, st: &mut State, ctx: &egui::Context, dir: Option<PathBuf>,
             let own = config::mod_key(&config::data_dir().join("checkpoints"));
             let key = config::mod_key(&picked);
             if key == own || key.starts_with(&format!("{own}\\")) {
-                app.err("That is where the launcher keeps the checkpoints themselves. Choose a folder somewhere else, ideally on another disk.");
+                out.err("That is where the launcher keeps the checkpoints themselves. Choose a folder somewhere else, ideally on another disk.");
                 return;
             }
-            app.cfg.settings.backup_dir = Some(picked);
-            app.touch();
+            out.edit(move |c| c.settings.backup_dir = Some(picked));
             st.backup = BackupView { stale: true, ..Default::default() };
         }
         Action::ClearBackup => {
-            app.cfg.settings.backup_dir = None;
-            app.touch();
+            out.edit(|c| c.settings.backup_dir = None);
             st.backup = BackupView::default();
-            app.ok("Checkpoints are no longer copied to a backup folder. The copies already there were left alone.");
+            out.ok("Checkpoints are no longer copied to a backup folder. The copies already there were left alone.");
         }
         Action::OpenBackup => match backup.as_deref() {
             Some(b) if b.is_dir() => open_in_explorer(b),
-            Some(b) => app.err(format!("The backup folder {} isn't available right now.", b.display())),
+            Some(b) => out.err(format!("The backup folder {} isn't available right now.", b.display())),
             None => {}
         },
         Action::CheckBackups => {
@@ -1179,14 +1181,14 @@ fn run(app: &mut App, st: &mut State, ctx: &egui::Context, dir: Option<PathBuf>,
             });
         }
         Action::Import(cp) => match dir {
-            None => app.err(NO_DIR),
+            None => out.err(NO_DIR),
             Some(d) => spawn(st, ctx, "Copying the checkpoint back from the backup folder…", move || {
                 Done::Imported(store::import_checkpoint(&cp, &d))
             }),
         },
         Action::Create => match dir {
-            _ if app.runner.is_running() => app.err(BUSY),
-            None => app.err(NO_DIR),
+            _ if cx.runner.is_running() => out.err(BUSY),
+            None => out.err(NO_DIR),
             Some(d) => {
                 let label = st.new_label.clone();
                 spawn(st, ctx, "Creating the checkpoint…", move || {
@@ -1201,14 +1203,17 @@ fn run(app: &mut App, st: &mut State, ctx: &egui::Context, dir: Option<PathBuf>,
             match store::to_recycle_bin(&path) {
                 Ok(()) => {
                     st.map.forget(&path);
-                    if app.cfg.save_notes.remove(&config::mod_key(&path)).is_some() {
-                        app.touch();
+                    let key = config::mod_key(&path);
+                    if cx.cfg.save_notes.contains_key(&key) {
+                        out.edit(move |c| {
+                            c.save_notes.remove(&key);
+                        });
                     }
-                    app.ok(format!("\"{name}\" was moved to the Recycle Bin."));
+                    out.ok(format!("\"{name}\" was moved to the Recycle Bin."));
                 }
-                Err(e) => app.err(e),
+                Err(e) => out.err(e),
             }
-            reload(app, st, &dir);
+            reload(cx, out, st, &dir);
         }
         Action::Confirmed(Confirm::DeleteCheckpoint(cp, also)) => {
             let mirror = backup.filter(|_| also == Some(true));
@@ -1223,8 +1228,8 @@ fn run(app: &mut App, st: &mut State, ctx: &egui::Context, dir: Option<PathBuf>,
             });
         }
         Action::Confirmed(Confirm::Restore(cp)) => match dir {
-            _ if app.runner.is_running() => app.err(BUSY),
-            None => app.err(NO_DIR),
+            _ if cx.runner.is_running() => out.err(BUSY),
+            None => out.err(NO_DIR),
             Some(d) => spawn(st, ctx, "Restoring the checkpoint…", move || {
                 Done::Restored(store::display_label(&cp), store::restore_checkpoint_mirrored(&cp, &d, backup.as_deref()))
             }),

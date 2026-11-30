@@ -1,7 +1,7 @@
 //! The campaign map tab of the saves page: a galactic save drawn as a galaxy, on its own or
 //! compared with another save of the same campaign.
 
-use crate::app::App;
+use super::Ctx;
 use crate::galaxy::{self, pretty, Galaxy, GalaxyDiff, Planet, Stack, Tally};
 use crate::saves::SaveInfo;
 use crate::theme::{self, icon};
@@ -277,16 +277,16 @@ impl MapState {
         self.center_on = None;
     }
 
-    fn start(&mut self, app: &App, ctx: &egui::Context, target: Target, path: PathBuf) -> Result<(), String> {
-        let exe = app
+    fn start(&mut self, cx: &Ctx, ctx: &egui::Context, target: Target, path: PathBuf) -> Result<(), String> {
+        let exe = cx
             .cfg
             .settings
             .game_exe
             .clone()
             .ok_or("alamo_game.exe hasn't been chosen yet. Pick it in Settings, then try again.")?;
-        let foc = crate::mods::foc_dir(&app.steam, &app.cfg.settings)
+        let foc = crate::mods::foc_dir(cx.steam, &cx.cfg.settings)
             .ok_or("Forces of Corruption wasn't found. Set its folder in Settings, then try again.")?;
-        let args = crate::launch::data_args(app.cfg.active());
+        let args = crate::launch::data_args(cx.cfg.active());
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -303,7 +303,7 @@ impl MapState {
 
     /// Collects a finished export and starts the next one that is wanted: the shown save
     /// first, then the one it is compared with.
-    fn pump(&mut self, app: &App, ctx: &egui::Context) {
+    fn pump(&mut self, cx: &Ctx, ctx: &egui::Context) {
         if let Some(job) = &self.job {
             let result = match job.rx.try_recv() {
                 Ok(r) => Some(r),
@@ -334,13 +334,13 @@ impl MapState {
         }
         if self.job.is_none() {
             if let Some(path) = self.save.clone().filter(|_| self.loaded.is_none() && self.error.is_none()) {
-                if let Err(e) = self.start(app, ctx, Target::Main, path) {
+                if let Err(e) = self.start(cx, ctx, Target::Main, path) {
                     self.error = Some(e);
                 }
             } else if self.loaded.is_some() {
                 let wanted = self.compare.as_ref().filter(|c| c.other.is_none() && c.error.is_none()).map(|c| c.path.clone());
                 if let Some(path) = wanted {
-                    if let Err(e) = self.start(app, ctx, Target::Other, path) {
+                    if let Err(e) = self.start(cx, ctx, Target::Other, path) {
                         if let Some(c) = &mut self.compare {
                             c.error = Some(e);
                         }
@@ -377,9 +377,9 @@ fn save_name(saves: &[SaveInfo], path: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub(super) fn show(map: &mut MapState, app: &mut App, saves: &[SaveInfo], ui: &mut Ui) {
+pub(super) fn show(map: &mut MapState, cx: &Ctx, saves: &[SaveInfo], ui: &mut Ui) {
     let ctx = ui.ctx().clone();
-    map.pump(app, &ctx);
+    map.pump(cx, &ctx);
 
     let campaign_saves = || saves.iter().filter(|s| s.error.is_none() && s.is_campaign());
     let mut pick: Option<PathBuf> = None;
@@ -456,11 +456,11 @@ pub(super) fn show(map: &mut MapState, app: &mut App, saves: &[SaveInfo], ui: &m
     });
     if let Some(p) = pick {
         map.request(p);
-        map.pump(app, &ctx);
+        map.pump(cx, &ctx);
     }
     if let Some(p) = pick_other {
         map.compare_with(p);
-        map.pump(app, &ctx);
+        map.pump(cx, &ctx);
     }
     compare_bar(map, saves, ui);
     ui.add_space(10.0);

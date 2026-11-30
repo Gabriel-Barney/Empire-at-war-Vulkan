@@ -1,7 +1,8 @@
 //! Mods: everything the scan found as a grid of cards, and Steam Workshop (your
 //! subscriptions, and browsing for more) once the launcher is connected to Steam.
 
-use crate::app::{open_in_explorer, App, Page, Textures};
+use super::{Action, Actions, Ctx};
+use crate::app::{open_in_explorer, Page, Textures};
 use crate::config::{mod_key, Config};
 use crate::mods::{self, ModInfo, ModSource, Sizes};
 use crate::steam::same_path;
@@ -13,7 +14,7 @@ use egui::{
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 /// How often Steam's Workshop records are looked at again while the launcher is in use.
@@ -102,7 +103,7 @@ impl Filters {
 
 /// One card on the Installed tab, with everything that decided its place in the list.
 struct Entry {
-    /// Index into `app.mods`.
+    /// Index into the mod list.
     index: usize,
     key: String,
     name: String,
@@ -152,8 +153,6 @@ pub struct State {
     listing: Option<Listing>,
     edit: Option<EditEntry>,
     edit_focus: bool,
-    /// The Steam connection. Nothing talks to Steam until the user presses Connect.
-    ws: Workshop,
     ws_tab: WsTab,
     browse_text: String,
     browse_sort: Sort,
@@ -165,7 +164,7 @@ pub struct State {
     /// Item waiting for the unsubscribe confirmation.
     unsubscribe: Option<u64>,
 
-    /// Hash of `app.mods` as of the last frame, to notice rescans.
+    /// Hash of the mod list as of the last frame, to notice rescans.
     mods_stamp: u64,
     /// The user pressed Rescan: look at everything again, and measure folders afresh.
     rescanned: bool,
@@ -186,16 +185,6 @@ pub struct State {
 }
 
 impl State {
-    /// The Steam connection, for other pages that show Workshop status or subscribe
-    /// (profile import, diagnostics). It is polled every frame by [`background`].
-    pub fn workshop(&self) -> &Workshop {
-        &self.ws
-    }
-
-    pub fn workshop_mut(&mut self) -> &mut Workshop {
-        &mut self.ws
-    }
-
     /// Shows the Installed tab searching for `text`, with no other filter in the way.
     /// The command palette uses it to jump to one mod.
     pub fn focus_mod(&mut self, text: &str) {
@@ -375,22 +364,22 @@ fn fmt_count(n: u64) -> String {
     out
 }
 
-fn add_to_profile(app: &mut App, path: PathBuf) {
-    let mods = &mut app.cfg.active_mut().mods;
-    if !mods.iter().any(|p| same_path(p, &path)) {
-        mods.push(path);
-        app.touch();
+fn add_to_profile(cx: &Ctx, out: &mut Actions, path: PathBuf) {
+    let active = cx.cfg.active();
+    if !active.mods.iter().any(|p| same_path(p, &path)) {
+        out.edit_profile(active.id, move |p| p.mods.push(path));
     }
 }
 
-fn remove_from_profile(app: &mut App, path: &Path) {
-    app.cfg.active_mut().mods.retain(|p| !same_path(p, path));
-    app.touch();
+fn remove_from_profile(cx: &Ctx, out: &mut Actions, path: PathBuf) {
+    out.edit_profile(cx.cfg.active().id, move |p| p.mods.retain(|m| !same_path(m, &path)));
 }
 
-pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    let mut st = std::mem::take(&mut app.mods_ui);
-    tick(app, &mut st, ui.ctx());
+/// `ws` is the Steam connection: nothing talks to Steam until the user presses Connect. This
+/// page drives it; Profiles and Play only read it.
+pub fn show(st: &mut State, ws: &mut Workshop, cx: &Ctx, ui: &mut egui::Ui) -> Actions {
+    let mut out = Actions::default();
+    tick(st, ws, cx, &mut out, ui.ctx());
 
     theme::page_header(
         ui,
@@ -401,54 +390,54 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(4.0);
 
     let act = match st.tab {
-        Tab::Installed => installed_tab(app, &mut st, ui),
-        Tab::Workshop => workshop_tab(app, &mut st, ui),
+        Tab::Installed => installed_tab(st, ws, cx, &mut out, ui),
+        Tab::Workshop => workshop_tab(st, ws, cx, &mut out, ui),
     };
     if let Some(act) = act {
-        run(app, &mut st, act);
+        run(st, ws, cx, &mut out, act);
     }
 
-    edit_modal(app, &mut st, ui.ctx());
-    open_item_modal(app, &mut st, ui.ctx());
-    unsubscribe_modal(app, &mut st, ui.ctx());
-    app.mods_ui = st;
+    edit_modal(st, cx, &mut out, ui.ctx());
+    open_item_modal(st, &mut out, ui.ctx());
+    unsubscribe_modal(st, ws, cx, ui.ctx());
+    out
 }
 
 /// Called by the app every frame, so Workshop downloads finishing are noticed (and the
 /// mod list rescanned) even while another page is showing.
-pub fn background(app: &mut App, ctx: &egui::Context) {
-    let mut st = std::mem::take(&mut app.mods_ui);
-    tick(app, &mut st, ctx);
-    app.mods_ui = st;
+pub fn background(st: &mut State, ws: &mut Workshop, cx: &Ctx, ctx: &egui::Context) -> Actions {
+    let mut out = Actions::default();
+    tick(st, ws, cx, &mut out, ctx);
+    out
 }
 
 /// Takes in what Steam's records and web API reported since the last frame.
-fn tick(app: &mut App, st: &mut State, ctx: &egui::Context) {
-    st.ws.configure(ctx, app.steam.workshop_dir.as_deref(), &app.cfg.settings.steam_web_api_key);
-    for notice in st.ws.poll(ctx) {
+fn tick(st: &mut State, ws: &mut Workshop, cx: &Ctx, out: &mut Actions, ctx: &egui::Context) {
+    ws.configure(ctx, cx.steam.workshop_dir.as_deref(), &cx.cfg.settings.steam_web_api_key);
+    for notice in ws.poll(ctx) {
         match notice {
-            Notice::Error(e) => app.err(e),
-            Notice::Info(text) => app.ok(text),
+            Notice::Error(e) => out.err(e),
+            Notice::Info(text) => out.ok(text),
             Notice::Rescan => {
-                app.rescan_mods();
+                out.push(Action::RescanMods);
                 // Steam just changed something on disk: read its records again right away.
                 st.local_checked = None;
             }
-            Notice::TitlesChanged => mods::apply_workshop_titles(&mut app.mods, st.ws.titles()),
+            Notice::TitlesChanged => out.push(Action::WorkshopTitles),
         }
     }
     if !st.titles_asked {
         // Installed Workshop mods that don't name themselves: ask Steam what they're called.
         st.titles_asked = true;
-        let ids: Vec<u64> = app
+        let ids: Vec<u64> = cx
             .mods
             .iter()
             .filter(|m| !m.own_name || !m.own_summary)
             .filter_map(|m| m.workshop_id.as_ref()?.parse().ok())
             .collect();
-        st.ws.request_details(&ids);
+        ws.request_details(&ids);
     }
-    track(app, st, ctx);
+    track(st, cx, out, ctx);
 }
 
 /// The Workshop item Steam installs and updates in this mod's folder. A copy of a Workshop
@@ -488,16 +477,16 @@ fn hash_mods(mods: &[ModInfo]) -> u64 {
 /// Keeps what the page knows beyond the scan up to date: Steam's records, the memory of
 /// what each mod looked like last time, and folder sizes. Runs every frame; does nothing
 /// unless the mod list or Steam's file changed.
-fn track(app: &mut App, st: &mut State, ctx: &egui::Context) {
+fn track(st: &mut State, cx: &Ctx, out: &mut Actions, ctx: &egui::Context) {
     let (measured, problems) = st.sizes.poll();
     if measured {
         st.sizes_rev += 1;
     }
     for problem in problems {
-        app.err(problem);
+        out.err(problem);
     }
 
-    let stamp = hash_mods(&app.mods);
+    let stamp = hash_mods(cx.mods);
     let rescanned = std::mem::take(&mut st.rescanned);
     let mods_changed = stamp != st.mods_stamp || st.seen.is_none() || rescanned;
     st.mods_stamp = stamp;
@@ -505,7 +494,7 @@ fn track(app: &mut App, st: &mut State, ctx: &egui::Context) {
     let mut local_changed = false;
     if mods_changed || st.local_checked.is_none_or(|t| t.elapsed() >= LOCAL_RECHECK) {
         st.local_checked = Some(Instant::now());
-        local_changed = reload_local(app, st);
+        local_changed = reload_local(st, cx, out);
     }
     if !mods_changed && !local_changed {
         return;
@@ -515,23 +504,23 @@ fn track(app: &mut App, st: &mut State, ctx: &egui::Context) {
     let seen_file = mods::seen_path();
     let seen = st.seen.get_or_insert_with(|| mods::load_seen(&seen_file));
     let mut noted = false;
-    for m in &app.mods {
+    for m in cx.mods {
         noted |= mods::note_seen(seen, &mod_key(&m.path), &m.version, steam_time(st.local.as_ref(), m));
     }
     if noted {
         st.seen_rev += 1;
         if let Err(e) = mods::save_seen(&seen_file, seen) {
-            app.err(e);
+            out.err(e);
         }
     }
     if st.sizes_wanted {
-        measure(app, st, ctx, rescanned);
+        measure(st, cx, out, ctx, rescanned);
     }
 }
 
 /// Reads Steam's Workshop records again if the file changed. True when what they say changed.
-fn reload_local(app: &mut App, st: &mut State) -> bool {
-    let path = app.steam.workshop_dir.as_deref().and_then(workshop::local_state_path);
+fn reload_local(st: &mut State, cx: &Ctx, out: &mut Actions) -> bool {
+    let path = cx.steam.workshop_dir.as_deref().and_then(workshop::local_state_path);
     let file = path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| (m.modified().ok(), m.len()));
     if file == st.local_file {
         return false;
@@ -544,7 +533,7 @@ fn reload_local(app: &mut App, st: &mut State) -> bool {
                 // only say something if it still can't be read then.
                 st.local_failures += 1;
                 if st.local_failures == 2 {
-                    app.err(e);
+                    out.err(e);
                 }
                 return false;
             }
@@ -563,49 +552,48 @@ fn reload_local(app: &mut App, st: &mut State) -> bool {
 
 /// Queues every mod folder for measuring. Folders that didn't change come straight from
 /// the cache unless `force` is set.
-fn measure(app: &mut App, st: &mut State, ctx: &egui::Context, force: bool) {
+fn measure(st: &mut State, cx: &Ctx, out: &mut Actions, ctx: &egui::Context, force: bool) {
     let folders: Vec<(PathBuf, i64)> =
-        app.mods.iter().map(|m| (m.path.clone(), steam_time(st.local.as_ref(), m))).collect();
+        cx.mods.iter().map(|m| (m.path.clone(), steam_time(st.local.as_ref(), m))).collect();
     if let Err(e) = st.sizes.request(ctx, folders, force) {
-        app.err(e);
+        out.err(e);
     }
     // Which folders are waiting to be measured is part of what the list shows.
     st.sizes_rev += 1;
 }
 
-fn run(app: &mut App, st: &mut State, act: Act) {
+fn run(st: &mut State, ws: &mut Workshop, cx: &Ctx, out: &mut Actions, act: Act) {
     match act {
         Act::Add(path) => {
             if path.is_dir() {
-                add_to_profile(app, path);
+                add_to_profile(cx, out, path);
             } else {
-                app.err(format!("Folder no longer exists: {}", path.display()));
+                out.err(format!("Folder no longer exists: {}", path.display()));
             }
         }
-        Act::Remove(path) => remove_from_profile(app, &path),
+        Act::Remove(path) => remove_from_profile(cx, out, path),
         Act::Edit(path) => {
             let key = mod_key(&path);
             st.edit = Some(EditEntry {
-                name: app.cfg.mod_names.get(&key).cloned().unwrap_or_default(),
-                description: app.cfg.mod_descriptions.get(&key).cloned().unwrap_or_default(),
-                tags: app.cfg.mod_tags.get(&key).cloned().unwrap_or_default(),
+                name: cx.cfg.mod_names.get(&key).cloned().unwrap_or_default(),
+                description: cx.cfg.mod_descriptions.get(&key).cloned().unwrap_or_default(),
+                tags: cx.cfg.mod_tags.get(&key).cloned().unwrap_or_default(),
                 tag_input: String::new(),
                 path,
             });
             st.edit_focus = true;
         }
-        Act::ToggleFavourite(key) => {
-            if !app.cfg.mod_favourites.remove(&key) {
-                app.cfg.mod_favourites.insert(key);
+        Act::ToggleFavourite(key) => out.edit(move |c| {
+            if !c.mod_favourites.remove(&key) {
+                c.mod_favourites.insert(key);
             }
-            app.touch();
-        }
+        }),
         Act::DismissChange(key) => {
             if let Some(seen) = st.seen.as_mut() {
                 if mods::dismiss_change(seen, &key) {
                     st.seen_rev += 1;
                     if let Err(e) = mods::save_seen(&mods::seen_path(), seen) {
-                        app.err(e);
+                        out.err(e);
                     }
                 }
             }
@@ -614,17 +602,17 @@ fn run(app: &mut App, st: &mut State, act: Act) {
             if path.is_dir() {
                 open_in_explorer(&path);
             } else {
-                app.err(format!("Folder no longer exists: {}", path.display()));
+                out.err(format!("Folder no longer exists: {}", path.display()));
             }
         }
         Act::OpenSteam(id) => {
             if let Err(e) = workshop::open_item_page(id) {
-                app.err(e);
+                out.err(e);
             }
         }
-        Act::Subscribe(id) => st.ws.subscribe(id),
+        Act::Subscribe(id) => ws.subscribe(id),
         Act::AskUnsubscribe(id) => st.unsubscribe = Some(id),
-        Act::Download(id) => st.ws.download(id),
+        Act::Download(id) => ws.download(id),
     }
 }
 
@@ -632,23 +620,23 @@ fn run(app: &mut App, st: &mut State, act: Act) {
 
 /// Hash of everything the Installed tab's list is made from. Cheap next to rebuilding and
 /// re-sorting the list, which only happens when this changes.
-fn listing_key(app: &App, st: &State) -> u64 {
+fn listing_key(st: &State, ws: &Workshop, cx: &Ctx) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (st.mods_stamp, &st.search, &st.view, st.sizes_rev, st.local_rev, st.seen_rev).hash(&mut h);
-    let cfg = &app.cfg;
+    let cfg = cx.cfg;
     cfg.active_profile.hash(&mut h);
     for p in &cfg.profiles {
         (p.id, &p.name, &p.mods).hash(&mut h);
     }
     (&cfg.mod_names, &cfg.mod_favourites, &cfg.mod_tags, &cfg.mod_last_used).hash(&mut h);
-    for id in app.mods.iter().filter_map(steam_id) {
-        st.ws.known_status(id).map(|s| (s.installed, s.needs_update, s.downloading)).hash(&mut h);
+    for id in cx.mods.iter().filter_map(steam_id) {
+        ws.known_status(id).map(|s| (s.installed, s.needs_update, s.downloading)).hash(&mut h);
     }
     h.finish()
 }
 
-fn build_listing(app: &App, st: &State, key: u64) -> Listing {
-    let cfg = &app.cfg;
+fn build_listing(st: &State, cx: &Ctx, key: u64) -> Listing {
+    let cfg = cx.cfg;
     let mut used: HashMap<String, Vec<&str>> = HashMap::new();
     for p in &cfg.profiles {
         for m in &p.mods {
@@ -666,7 +654,7 @@ fn build_listing(app: &App, st: &State, key: u64) -> Listing {
     // Lower-cased tag to its spelling and the number of mods carrying it.
     let mut tag_counts: BTreeMap<String, (String, usize)> = BTreeMap::new();
     let mut items = Vec::new();
-    for (index, m) in app.mods.iter().enumerate() {
+    for (index, m) in cx.mods.iter().enumerate() {
         let key = mod_key(&m.path);
         let tags = cfg.mod_tags.get(&key).cloned().unwrap_or_default();
         for tag in &tags {
@@ -740,15 +728,15 @@ fn build_listing(app: &App, st: &State, key: u64) -> Listing {
 }
 
 /// Makes sure `st.listing` matches the current state, rebuilding it only if it doesn't.
-fn refresh_listing(app: &App, st: &mut State) {
-    let key = listing_key(app, st);
+fn refresh_listing(st: &mut State, ws: &Workshop, cx: &Ctx) {
+    let key = listing_key(st, ws, cx);
     if st.listing.as_ref().is_none_or(|l| l.key != key) {
-        st.listing = Some(build_listing(app, st, key));
+        st.listing = Some(build_listing(st, cx, key));
     }
 }
 
-fn installed_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act> {
-    if app.mods.is_empty() {
+fn installed_tab(st: &mut State, ws: &mut Workshop, cx: &Ctx, out: &mut Actions, ui: &mut egui::Ui) -> Option<Act> {
+    if cx.mods.is_empty() {
         theme::card(ui, |ui| {
             theme::empty_state(
                 ui,
@@ -758,13 +746,13 @@ fn installed_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act
             );
             ui.vertical_centered(|ui| {
                 if theme::primary_button(ui, "Open Settings").clicked() {
-                    app.page = Page::Settings;
+                    out.navigate(Page::Settings);
                 }
                 if theme::button(ui, "Go to Workshop").clicked() {
                     st.tab = Tab::Workshop;
                 }
                 if theme::button(ui, "Rescan").clicked() {
-                    app.rescan_mods();
+                    out.push(Action::RescanMods);
                     st.rescanned = true;
                 }
                 ui.add_space(16.0);
@@ -776,16 +764,16 @@ fn installed_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act
     // Folder sizes are only worth measuring once somebody looks at this tab.
     if !st.sizes_wanted {
         st.sizes_wanted = true;
-        measure(app, st, ui.ctx(), false);
+        measure(st, cx, out, ui.ctx(), false);
     }
-    refresh_listing(app, st);
+    refresh_listing(st, ws, cx);
     let all_tags: Vec<(String, usize)> = st.listing.as_ref().map(|l| l.tags.clone()).unwrap_or_default();
     // A tag nobody carries any more can't stay selected: it would hide everything.
     st.view.tags.retain(|t| all_tags.iter().any(|(known, _)| known.to_lowercase() == t.to_lowercase()));
 
     // ---- row 1: search, sort, rescan
     let mut rescan = false;
-    let total = app.mods.len();
+    let total = cx.mods.len();
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut st.search)
@@ -891,19 +879,22 @@ fn installed_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act
         }
     });
     if rescan {
-        app.rescan_mods();
+        // The next frame's look at the mods sees the new scan and measures every folder afresh.
+        out.push(Action::RescanMods);
         st.rescanned = true;
-        // Straight away, so the list below is made from the new scan.
-        track(app, st, ui.ctx());
-        let n = app.mods.len();
-        app.ok(if n == 1 { "Found 1 mod".to_owned() } else { format!("Found {n} mods") });
+        out.then(|cx| {
+            let mut out = Actions::default();
+            let n = cx.mods.len();
+            out.ok(if n == 1 { "Found 1 mod".to_owned() } else { format!("Found {n} mods") });
+            out
+        });
     }
 
     // ---- what to show (the header may just have changed it)
-    refresh_listing(app, st);
+    refresh_listing(st, ws, cx);
     let listing = st.listing.take()?;
     let items = &listing.items;
-    let profile_name = app.cfg.active().name.clone();
+    let profile_name = cx.cfg.active().name.clone();
     let count = if items.len() == total {
         format!("{total} {}", if total == 1 { "mod" } else { "mods" })
     } else {
@@ -949,8 +940,8 @@ fn installed_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act
             return;
         }
         card_grid(ui, items, |ui, e, card_w| {
-            let Some(m) = app.mods.get(e.index) else { return };
-            if let Some(a) = mod_card(ui, &mut app.tex, &mut st.ws, &app.cfg, m, e, sort, card_w) {
+            let Some(m) = cx.mods.get(e.index) else { return };
+            if let Some(a) = mod_card(ui, cx.tex, ws, cx.cfg, m, e, sort, card_w) {
                 act = Some(a);
             }
         });
@@ -994,7 +985,7 @@ fn fact_line(ui: &mut Ui, text: String) -> Response {
 #[allow(clippy::too_many_arguments)]
 fn mod_card(
     ui: &mut Ui,
-    tex: &mut Textures,
+    tex: &Textures,
     ws: &mut Workshop,
     cfg: &Config,
     m: &ModInfo,
@@ -1189,8 +1180,8 @@ fn mod_card(
 
 // ------------------------------------------------------------------ workshop
 
-fn workshop_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act> {
-    let subscribed_label = match st.ws.subscribed() {
+fn workshop_tab(st: &mut State, ws: &mut Workshop, cx: &Ctx, out: &mut Actions, ui: &mut egui::Ui) -> Option<Act> {
+    let subscribed_label = match ws.subscribed() {
         Some(ids) => format!("Subscribed  {}", ids.len()),
         None => "Subscribed".to_owned(),
     };
@@ -1203,21 +1194,21 @@ fn workshop_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act>
             }
             if theme::icon_button(ui, icon::GLOBE, "Browse the Workshop in Steam").clicked() {
                 if let Err(e) = workshop::open_workshop_home() {
-                    app.err(e);
+                    out.err(e);
                 }
             }
         });
     });
     match st.ws_tab {
-        WsTab::Subscribed => subscribed_tab(app, st, ui),
-        WsTab::Browse => browse_tab(app, st, ui),
+        WsTab::Subscribed => subscribed_tab(st, ws, cx, ui),
+        WsTab::Browse => browse_tab(st, ws, cx, out, ui),
     }
 }
 
-fn subscribed_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act> {
-    let Some(mut ids) = st.ws.subscribed().map(<[u64]>::to_vec) else {
+fn subscribed_tab(st: &mut State, ws: &mut Workshop, cx: &Ctx, ui: &mut egui::Ui) -> Option<Act> {
+    let Some(mut ids) = ws.subscribed().map(<[u64]>::to_vec) else {
         theme::card(ui, |ui| {
-            if app.steam.workshop_dir.is_none() {
+            if cx.steam.workshop_dir.is_none() {
                 theme::empty_state(
                     ui,
                     icon::WARNING,
@@ -1235,16 +1226,16 @@ fn subscribed_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Ac
         });
         return None;
     };
-    ids.sort_by_cached_key(|id| st.ws.title(*id).to_lowercase());
+    ids.sort_by_cached_key(|id| ws.title(*id).to_lowercase());
 
-    let active_mods = app.cfg.active().mods.clone();
-    let profile_name = app.cfg.active().name.clone();
+    let active_mods = cx.cfg.active().mods.clone();
+    let profile_name = cx.cfg.active().name.clone();
     ui.horizontal(|ui| {
         let count = if ids.len() == 1 { "1 subscription".to_owned() } else { format!("{} subscriptions", ids.len()) };
         ui.label(theme::faint(format!("{count} · adding to profile \"{profile_name}\"")));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if theme::icon_button(ui, icon::REFRESH, "Read Steam's records again").clicked() {
-                st.ws.refresh_subscribed();
+                ws.refresh_subscribed();
             }
         });
     });
@@ -1270,7 +1261,7 @@ fn subscribed_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Ac
         }
         let offline = Offline { local: st.local.as_ref(), sizes: &st.sizes };
         card_grid(ui, &ids, |ui, id, card_w| {
-            let card = workshop_card(ui, &mut app.tex, &mut st.ws, &offline, *id, WsTab::Subscribed, &active_mods, card_w);
+            let card = workshop_card(ui, cx.tex, ws, &offline, *id, WsTab::Subscribed, &active_mods, card_w);
             if let Some(a) = card {
                 act = Some(a);
             }
@@ -1282,7 +1273,7 @@ fn subscribed_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Ac
 
 /// Browse without a Steam Web API key: Steam answers searches only with one, so the search
 /// opens in the Steam client instead.
-fn browse_in_steam(app: &mut App, st: &mut State, ui: &mut egui::Ui) {
+fn browse_in_steam(st: &mut State, out: &mut Actions, ui: &mut egui::Ui) {
     let mut go = false;
     egui::ScrollArea::vertical().id_salt("ws_browse_steam").auto_shrink([false, false]).show(ui, |ui| {
         theme::card(ui, |ui| {
@@ -1324,20 +1315,20 @@ fn browse_in_steam(app: &mut App, st: &mut State, ui: &mut egui::Ui) {
     });
     if go {
         if let Err(e) = workshop::open_search_in_steam(&st.browse_text, st.browse_sort) {
-            app.err(e);
+            out.err(e);
         }
     }
 }
 
-fn browse_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act> {
-    if !st.ws.can_search() {
-        browse_in_steam(app, st, ui);
+fn browse_tab(st: &mut State, ws: &mut Workshop, cx: &Ctx, out: &mut Actions, ui: &mut egui::Ui) -> Option<Act> {
+    if !ws.can_search() {
+        browse_in_steam(st, out, ui);
         return None;
     }
-    if !st.ws.browse().started {
-        st.ws.search(&st.browse_text, st.browse_sort, 1);
+    if !ws.browse().started {
+        ws.search(&st.browse_text, st.browse_sort, 1);
     }
-    let browse = st.ws.browse().clone();
+    let browse = ws.browse().clone();
 
     // ---- search row
     let mut submit: Option<u32> = None;
@@ -1385,7 +1376,7 @@ fn browse_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act> {
     ui.label(theme::faint(summary));
 
     // ---- results
-    let active_mods = app.cfg.active().mods.clone();
+    let active_mods = cx.cfg.active().mods.clone();
     let mut act = None;
     egui::ScrollArea::vertical()
         // A new page starts at the top.
@@ -1418,7 +1409,7 @@ fn browse_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act> {
             }
             let offline = Offline { local: st.local.as_ref(), sizes: &st.sizes };
             card_grid(ui, &browse.items, |ui, id, card_w| {
-                let card = workshop_card(ui, &mut app.tex, &mut st.ws, &offline, *id, WsTab::Browse, &active_mods, card_w);
+                let card = workshop_card(ui, cx.tex, ws, &offline, *id, WsTab::Browse, &active_mods, card_w);
                 if let Some(a) = card {
                     act = Some(a);
                 }
@@ -1435,7 +1426,7 @@ fn browse_tab(app: &mut App, st: &mut State, ui: &mut egui::Ui) -> Option<Act> {
         });
 
     if let Some(page) = submit {
-        st.ws.search(&st.browse_text, st.browse_sort, page);
+        ws.search(&st.browse_text, st.browse_sort, page);
     }
     act
 }
@@ -1506,7 +1497,7 @@ struct Offline<'a> {
 #[allow(clippy::too_many_arguments)]
 fn workshop_card(
     ui: &mut Ui,
-    tex: &mut Textures,
+    tex: &Textures,
     ws: &mut Workshop,
     offline: &Offline,
     id: u64,
@@ -1724,10 +1715,10 @@ fn tag_button(ui: &mut Ui, label: String, color: Color32) -> Response {
     )
 }
 
-fn edit_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
+fn edit_modal(st: &mut State, cx: &Ctx, out: &mut Actions, ctx: &egui::Context) {
     let Some(edit) = st.edit.as_mut() else { return };
     let key = mod_key(&edit.path);
-    let (own_name, own_summary) = match app.find_mod(&edit.path) {
+    let (own_name, own_summary) = match cx.find_mod(&edit.path) {
         Some(m) => (m.name.clone(), m.summary.split_whitespace().collect::<Vec<_>>().join(" ")),
         None => (edit.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), String::new()),
     };
@@ -1738,7 +1729,7 @@ fn edit_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
     } else {
         own_summary.clone()
     };
-    let known = known_tags(&app.cfg);
+    let known = known_tags(cx.cfg);
     let focus = std::mem::take(&mut st.edit_focus);
 
     let mut save = false;
@@ -1853,26 +1844,16 @@ fn edit_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
         // Empty text, or the mod's own text typed back in, means "no override".
         let name = edit.name.trim();
         let description = edit.description.trim();
-        let mut changed = if name.is_empty() || name == own_name {
-            app.cfg.mod_names.remove(&key).is_some()
-        } else {
-            app.cfg.mod_names.insert(key.clone(), name.to_owned()).as_deref() != Some(name)
-        };
-        changed |= if description.is_empty() || description == own_summary {
-            app.cfg.mod_descriptions.remove(&key).is_some()
-        } else {
-            app.cfg.mod_descriptions.insert(key.clone(), description.to_owned()).as_deref() != Some(description)
-        };
+        let name = (!name.is_empty() && name != own_name).then(|| name.to_owned());
+        let description = (!description.is_empty() && description != own_summary).then(|| description.to_owned());
         // A tag still sitting in the input counts too.
         let mut tags = edit.tags.clone();
         add_tag(&mut tags, &edit.tag_input, &known);
-        changed |= if tags.is_empty() {
-            app.cfg.mod_tags.remove(&key).is_some()
-        } else {
-            app.cfg.mod_tags.insert(key, tags.clone()) != Some(tags)
-        };
-        if changed {
-            app.touch();
+        let entry = (key, name, description, tags);
+        if set_entry(&mut cx.cfg.clone(), entry.clone()) {
+            out.edit(move |c| {
+                set_entry(c, entry);
+            });
         }
         st.edit = None;
     } else if cancel || modal.should_close() {
@@ -1880,7 +1861,7 @@ fn edit_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
     }
 }
 
-fn open_item_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
+fn open_item_modal(st: &mut State, out: &mut Actions, ctx: &egui::Context) {
     let Some(text) = st.open_item.as_mut() else { return };
     let focus = std::mem::take(&mut st.open_item_focus);
     let id = workshop::parse_item_id(text);
@@ -1923,7 +1904,7 @@ fn open_item_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
     if open {
         if let Some(id) = id {
             if let Err(e) = workshop::open_item_page(id) {
-                app.err(e);
+                out.err(e);
             }
         }
         st.open_item = None;
@@ -1932,12 +1913,31 @@ fn open_item_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
     }
 }
 
-fn unsubscribe_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
+/// The launcher's own name, description and tags for the mod `key`; `None` or no tags clears
+/// them. True when anything changed.
+fn set_entry(cfg: &mut Config, (key, name, description, tags): (String, Option<String>, Option<String>, Vec<String>)) -> bool {
+    let mut changed = match name {
+        None => cfg.mod_names.remove(&key).is_some(),
+        Some(name) => cfg.mod_names.insert(key.clone(), name.clone()) != Some(name),
+    };
+    changed |= match description {
+        None => cfg.mod_descriptions.remove(&key).is_some(),
+        Some(description) => cfg.mod_descriptions.insert(key.clone(), description.clone()) != Some(description),
+    };
+    changed |= if tags.is_empty() {
+        cfg.mod_tags.remove(&key).is_some()
+    } else {
+        cfg.mod_tags.insert(key, tags.clone()) != Some(tags)
+    };
+    changed
+}
+
+fn unsubscribe_modal(st: &mut State, ws: &mut Workshop, cx: &Ctx, ctx: &egui::Context) {
     let Some(id) = st.unsubscribe else { return };
-    let title = st.ws.title(id);
-    let folder = st.ws.item_status(id).folder;
+    let title = ws.title(id);
+    let folder = ws.item_status(id).folder;
     let used_by: Vec<String> = match &folder {
-        Some(f) => app
+        Some(f) => cx
             .cfg
             .profiles
             .iter()
@@ -1972,7 +1972,7 @@ fn unsubscribe_modal(app: &mut App, st: &mut State, ctx: &egui::Context) {
     });
 
     if confirm {
-        st.ws.unsubscribe(id);
+        ws.unsubscribe(id);
         st.unsubscribe = None;
     } else if cancel || modal.should_close() {
         st.unsubscribe = None;
