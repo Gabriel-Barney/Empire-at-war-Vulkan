@@ -54,19 +54,15 @@ add_library(alamo_audio STATIC
 add_library(alamo::audio ALIAS alamo_audio)
 target_include_directories(alamo_audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(alamo_audio PUBLIC alamo_data alamo_vfs alamo_core alamo_engine_flags PRIVATE alamo_miniaudio)
-# Lua presentation log -> audio player bridge (only when engine/lua is configured).
-if(TARGET alamo_lua)
-  target_sources(alamo_audio PRIVATE src/lua_audio.cpp)
-  target_link_libraries(alamo_audio PUBLIC alamo_lua)
-  target_compile_definitions(alamo_audio PUBLIC ALAMO_AUDIO_HAVE_LUA=1)
-endif()
+# The Lua presentation log -> audio player bridge lives in the game host (engine/apps/game lua_audio, #814):
+# engine/audio does not link engine/lua.
 
 add_executable(alamo_audio_tests tests/test_audio.cpp)
 target_link_libraries(alamo_audio_tests PRIVATE alamo_audio alamo_test_support)
 add_test(NAME alamo_audio_tests COMMAND alamo_audio_tests)
 set_tests_properties(alamo_audio_tests PROPERTIES TIMEOUT 300)
 
-# Game-host layer: ambience (weather / map), conversations, GameAudio event hooks, Lua bridge via GameAudio.
+# Game-host layer: ambience (weather / map), conversations, GameAudio event hooks.
 add_executable(alamo_audio_game_tests tests/test_game_audio.cpp)
 target_link_libraries(alamo_audio_game_tests PRIVATE alamo_audio alamo_test_support)
 add_test(NAME alamo_audio_game_tests COMMAND alamo_audio_game_tests)

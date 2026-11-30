@@ -22,8 +22,8 @@
 #include "alamo/audio/miniaudio_backend.hpp"
 #include "alamo/audio/sample_source.hpp"
 #include "alamo/vfs/vfs.hpp"
-#ifdef ALAMO_AUDIO_HAVE_LUA
-#include "alamo/audio/lua_audio.hpp"
+#ifdef ALAMO_GAME_HAVE_LUA_AUDIO
+#include "alamo/game/lua_audio.hpp"
 #endif
 #else
 namespace alamo::audio {  // complete stand-ins for the owned pointers (no engine/audio in this build)
@@ -1771,9 +1771,9 @@ void GameAudioHost::set_log_limit(size_t limit) {
 }
 
 void GameAudioHost::apply_presentation(const std::vector<lua::PresentationEvent>& events, uint32_t* next_seq) {
-#ifdef ALAMO_AUDIO_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_LUA_AUDIO
     if (game_ && next_seq)
-        audio::apply_presentation_audio(*game_, events, next_seq, [this](int32_t id) -> std::optional<Vec3> {
+        apply_presentation_audio(*game_, events, next_seq, [this](int32_t id) -> std::optional<Vec3> {
             const auto it = positions_.find(static_cast<uint64_t>(id));
             if (it == positions_.end()) return std::nullopt;
             return it->second;

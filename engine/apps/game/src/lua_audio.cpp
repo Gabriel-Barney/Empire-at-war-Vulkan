@@ -1,9 +1,14 @@
-#include "alamo/audio/lua_audio.hpp"
+#include "alamo/game/lua_audio.hpp"
 
 #include "alamo/audio/game_audio.hpp"
 
-namespace alamo::audio {
+namespace alamo::game {
 namespace {
+
+using audio::AudioSystem;
+using audio::GameAudio;
+using audio::SfxPlay;
+namespace music_mode = audio::music_mode;
 
 using lua::PresentationArg;
 using lua::PresentationEvent;
@@ -124,4 +129,4 @@ LuaAudioResult apply_presentation_audio(GameAudio& game, const std::vector<Prese
     return apply(game.audio(), &game, events, next_seq, position);
 }
 
-}  // namespace alamo::audio
+}  // namespace alamo::game

@@ -24,7 +24,7 @@
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_system.hpp"
 #endif
-#ifdef ALAMO_AUDIO_HAVE_LUA
+#ifdef ALAMO_GAME_HAVE_LUA_AUDIO
 #include "alamo/lua/presentation.hpp"  // aud8 t05
 #endif
 
@@ -1811,7 +1811,7 @@ void test_aud2() {
 // aud8 t05: object positions are fed only during battles. Leaving the battle scene drops them, so a Lua Play_SFX_Event in
 // galactic mode is not placed at the position its object id had in the battle.
 void test_galactic_lua_sfx_position() {
-#if defined(ALAMO_GAME_HAVE_AUDIO) && defined(ALAMO_AUDIO_HAVE_LUA)
+#if defined(ALAMO_GAME_HAVE_AUDIO) && defined(ALAMO_GAME_HAVE_LUA_AUDIO)
     auto tree = make_tree(true);
     tree->add("Data\\XML\\SFXEventsTest.xml", R"(<?xml version="1.0"?>
 <SFXEvents>

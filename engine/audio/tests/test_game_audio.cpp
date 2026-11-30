@@ -6,7 +6,7 @@
 //   * GameAudio hooks: mode music (galactic / pending / load screen / ambient / battle / peace / super weapon /
 //     win-lose / front end), listener from the camera, unit responses, battle events, object loops and
 //     chatter, base-attack announcement rate limit, weather announcements, enemy spotted, GUI pumping,
-//     leave_mode, Lua presentation ops through GameAudio, determinism (free RNG only);
+//     leave_mode, determinism (free RNG only); the Lua presentation bridge is tested in engine/apps/game;
 //   * real data (ALAMO_FOC_DATA / ALAMO_EAW_DATA; skipped when unset): every weather / ambient / faction
 //     audio reference resolved against the SFX and music databases, per-faction mode music for every
 //     environment, unit responses of every shipped unit type, a weather session with real sample lengths,
@@ -29,9 +29,6 @@
 #include "alamo/audio/decode.hpp"
 #include "alamo/audio/game_audio.hpp"
 #include "alamo/audio/game_audio_data.hpp"
-#ifdef ALAMO_AUDIO_HAVE_LUA
-#include "alamo/audio/lua_audio.hpp"
-#endif
 #include "alamo/audio/sample_source.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"
@@ -1210,52 +1207,6 @@ void test_engine_loops() {
     std::printf("engine loops: %zu log entries\n", a.log().size());
 }
 
-#ifdef ALAMO_AUDIO_HAVE_LUA
-void test_lua_game() {
-    Rig rig;
-    AudioSystem& a = *rig.a;
-    GameAudio g(a, rig.data, rig.rng);
-    g.set_local_faction("Rebel");
-    TacticalSetup land;
-    land.environment = "Temperate";
-    g.enter_tactical(land);
-    using lua::PresentationArg;
-    using lua::PresentationEvent;
-    using lua::PresentationOp;
-    auto boolean = [](bool v) {
-        PresentationArg x;
-        x.kind = PresentationArg::Kind::Bool;
-        x.b = v;
-        return x;
-    };
-    PresentationArg mgr;
-    mgr.kind = PresentationArg::Kind::Other;
-    mgr.text = "LuaSFXCommandsClassClass";
-    std::vector<PresentationEvent> ev;
-    auto add = [&](PresentationOp op, std::vector<PresentationArg> args) {
-        PresentationEvent e;
-        e.seq = static_cast<uint32_t>(ev.size());
-        e.op = op;
-        e.args = std::move(args);
-        ev.push_back(std::move(e));
-    };
-    add(PresentationOp::WeatherAudioPause, {boolean(true)});
-    add(PresentationOp::SfxAllowEnemySightedVo, {mgr, boolean(false)});
-    add(PresentationOp::MasterVolumeRestore, {});
-    add(PresentationOp::WeatherAudioPause, {});
-    a.save_master_volume();  // 0.8 (#223: nothing is saved at first)
-    a.set_bus_level(AudioBus::Master, 0.2f);
-    uint32_t next = 0;
-    LuaAudioResult r = apply_presentation_audio(g, ev, &next);
-    CHECK(r.applied == 3 && r.unhandled == 0 && r.bad_args == 1 && next == 4);
-    CHECK(g.ambience().paused() && g.unit_type_spotted("Darth_Vader") == 0 && near(a.bus_level(AudioBus::Master), 0.8f));
-    // The AudioSystem overload has no GameAudio: Weather_Audio_Pause x2 and Allow_Enemy_Sighted_VO unhandled.
-    uint32_t n2 = 0;
-    r = apply_presentation_audio(a, ev, &n2);
-    CHECK(r.unhandled == 3 && r.applied == 1);
-}
-#endif
-
 // Same inputs -> same log; only the free RNG is drawn.
 std::string scripted(uint32_t seed, GameRandom& gr) {
     MemoryProvider tree = make_tree();
@@ -1583,11 +1534,6 @@ int main() {
     test_hooks();
     test_master_volume_restore();  // #223
     test_engine_loops();
-#ifdef ALAMO_AUDIO_HAVE_LUA
-    test_lua_game();
-#else
-    std::printf("lua bridge: lua module not configured, skipped\n");
-#endif
     test_determinism();
     const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
     if (foc.empty() && eaw.empty()) std::printf("real data: ALAMO_FOC_DATA / ALAMO_EAW_DATA not set, skipped\n");

@@ -96,6 +96,12 @@ if(TARGET alamo_audio)
   target_link_libraries(alamo_game_core PUBLIC alamo_audio)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_AUDIO=1)
 endif()
+# #814: the Lua presentation log -> audio player bridge (lua_audio.hpp), here so engine/audio does not link engine/lua.
+if(TARGET alamo_audio AND TARGET alamo_lua)
+  target_sources(alamo_game_core PRIVATE src/lua_audio.cpp)
+  target_link_libraries(alamo_game_core PUBLIC alamo_lua)
+  target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_LUA_AUDIO=1)
+endif()
 # mcx2 t01 asset audit (asset_audit.hpp): ALO / ALA parse through tools/formats; Bink header probe for movies.
 target_link_libraries(alamo_game_core PRIVATE alamo_formats)
 if(TARGET alamo_video)
@@ -180,6 +186,15 @@ add_executable(alamo_game_audio_host_tests tests/test_game_audio_host.cpp)
 target_link_libraries(alamo_game_audio_host_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
 add_test(NAME alamo_game_audio_host_tests COMMAND alamo_game_audio_host_tests)
 set_tests_properties(alamo_game_audio_host_tests PROPERTIES TIMEOUT 120)
+
+# Data-free (#814, moved from engine/audio): the Lua presentation log -> audio bridge on synthetic audio trees and the
+# null backend, through AudioSystem and through GameAudio.
+if(TARGET alamo_audio AND TARGET alamo_lua)
+  add_executable(alamo_game_lua_audio_tests tests/test_lua_audio.cpp)
+  target_link_libraries(alamo_game_lua_audio_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+  add_test(NAME alamo_game_lua_audio_tests COMMAND alamo_game_lua_audio_tests)
+  set_tests_properties(alamo_game_lua_audio_tests PROPERTIES TIMEOUT 120)
+endif()
 
 # Data-free: the tactical world pick (HUD_GAPS §2.2; world_pick.hpp + engine/ui pick_world) on a SpaceMode
 # with hand-built model collision data: mesh hit, box-but-not-mesh miss, Mouse_Collide_Override_Sphere_Radius, nearest hit.

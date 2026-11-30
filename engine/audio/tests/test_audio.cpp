@@ -26,9 +26,6 @@
 #include "alamo/audio/audio_db.hpp"
 #include "alamo/audio/audio_system.hpp"
 #include "alamo/audio/decode.hpp"
-#ifdef ALAMO_AUDIO_HAVE_LUA
-#include "alamo/audio/lua_audio.hpp"
-#endif
 #include "alamo/audio/miniaudio_backend.hpp"
 #include "alamo/audio/sample_source.hpp"
 #include "alamo/core/file_provider.hpp"
@@ -1407,67 +1404,6 @@ void test_streams() {
     }
 }
 
-// ------------------------------------------------------------------ Lua presentation bridge
-
-#ifdef ALAMO_AUDIO_HAVE_LUA
-void test_lua_bridge() {
-    Rig rig;
-    using lua::PresentationArg;
-    using lua::PresentationEvent;
-    using lua::PresentationOp;
-    auto str = [](const char* s) {
-        PresentationArg a;
-        a.kind = PresentationArg::Kind::String;
-        a.text = s;
-        return a;
-    };
-    auto obj = [](int32_t id) {
-        PresentationArg a;
-        a.kind = PresentationArg::Kind::Object;
-        a.id = id;
-        return a;
-    };
-    auto boolean = [](bool v) {
-        PresentationArg a;
-        a.kind = PresentationArg::Kind::Bool;
-        a.b = v;
-        return a;
-    };
-    PresentationArg mgr;
-    mgr.kind = PresentationArg::Kind::Other;
-    mgr.text = "LuaSFXCommandsClassClass";
-    std::vector<PresentationEvent> ev;
-    auto add = [&](PresentationOp op, std::vector<PresentationArg> args) {
-        PresentationEvent e;
-        e.seq = static_cast<uint32_t>(ev.size());
-        e.op = op;
-        e.args = std::move(args);
-        ev.push_back(std::move(e));
-    };
-    add(PresentationOp::PlayMusic, {str("Menu")});
-    add(PresentationOp::SfxAllowUnitResponseVo, {mgr, boolean(false)});
-    add(PresentationOp::ObjectPlaySfxEvent, {obj(12), str("Unit_Select_A")});
-    add(PresentationOp::SfxAllowUnitResponseVo, {mgr, boolean(true)});
-    add(PresentationOp::ObjectPlaySfxEvent, {obj(12), str("Engine_Loop")});
-    add(PresentationOp::FadeScreenIn, {});
-    add(PresentationOp::ResumeModeBasedMusic, {});
-    add(PresentationOp::PlayMusic, {});
-    uint32_t next = 0;
-    LuaAudioResult r = apply_presentation_audio(*rig.a, ev, &next, [](int32_t id) -> std::optional<Vec3> {
-        return Vec3{static_cast<float>(id), 0, 0};
-    });
-    CHECK(r.applied == 6 && r.ignored == 1 && r.unhandled == 0 && r.bad_args == 1 && next == 8);
-    CHECK(rig.a->current_music() == "Menu");
-    CHECK(last_op(*rig.a, LogOp::SfxReject)->reason == "unit_response_vo_off");
-    CHECK(rig.a->live_instances() == 1 && last_op(*rig.a, LogOp::SfxStart)->owner == 12);
-    add(PresentationOp::ObjectStopSfxEvent, {obj(12), str("Engine_Loop")});
-    r = apply_presentation_audio(*rig.a, ev, &next);
-    CHECK(r.applied == 1 && next == 9);
-    rig.a->update(2.0);
-    CHECK(rig.a->live_instances() == 0);
-}
-#endif
-
 // ------------------------------------------------------------------ real data
 
 using ::alamo::test::env_or_empty;
@@ -1896,11 +1832,6 @@ int main() {
     test_streams();
     test_aud2_mixer();
     test_aud2_sfx_lookup();
-#ifdef ALAMO_AUDIO_HAVE_LUA
-    test_lua_bridge();
-#else
-    std::printf("lua bridge: lua module not configured, skipped\n");
-#endif
     const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
     if (foc.empty() && eaw.empty()) std::printf("real data: ALAMO_FOC_DATA / ALAMO_EAW_DATA not set, skipped\n");
     if (!foc.empty()) test_real("foc", foc, false);
