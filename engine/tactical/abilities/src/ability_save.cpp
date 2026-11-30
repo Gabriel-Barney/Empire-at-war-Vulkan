@@ -14,7 +14,7 @@
 //         v4: u32 + trooper squad numbers, i32 squads formed, u8 LURE running, i32 pulses, u32 next pulse,
 //         i32 effect object
 //   (only kAbilitySaveVersion is read, cu6)
-//   u32 + spawn requests (v4: + i32 trooper squad), mines, Battlefield_Modifier player entries (the Enable_*
+//   u32 + spawn requests (v4: + i32 trooper squad, v11: + u8 cancelled), mines, Battlefield_Modifier player entries (the Enable_*
 //   gate lists use list numbers 4..6, same layout), interdict / retreat / weatherproof entries,
 //   remote bombs, v8 (mcx4): u32 + buzz-droid clouds (u32 serial, i32 id, u32 made / end, f32 chase / radius / own /
 //   enemy, vec3 point), events, v7 (r3h): queued animation plays (i32 id, i32 type, u32 variant, u8 loop / direct /
@@ -49,8 +49,9 @@ namespace {
 // DEPLOY_TROOPERS machine and the rope landing, r3g t04 the cable hold count; 7: r3h the queued animation plays (a
 // play queued after the host drained the queue - AI / Lua activations, damage listeners, deaths - waits for the next
 // tick); 8: buzz-droid clouds; 9: #57 t02 the rope landing's Rope Land state (rope_state 4; in state 2 rope_end is the
-// slide's end); 10: #475 the bribed flag. Only the current version is read (cu6).
-constexpr uint32_t kAbilitySaveVersion = 10;
+// slide's end); 10: #475 the bribed flag; 11: #910 the spawn request's cancelled flag (a LURE switched off before the host
+// bound its effect). Only the current version is read (cu6).
+constexpr uint32_t kAbilitySaveVersion = 11;
 constexpr uint32_t kSpecialWeaponSaveVersion = 2;  // 2: #487 the pack's duplicate counter and pulse gap
 constexpr uint32_t kSpaceFieldSaveVersion = 1;
 
@@ -129,6 +130,7 @@ void AbilitySystem::write(ByteWriter& w) const {
         put_vec3(w, s.position);
         put_vec3(w, s.facing);
         w.i32(s.owner).i32(s.source).i32(s.target).u8(s.ability_type).f32(s.fuse_seconds).i32(s.bone).i32(s.squad);
+        w.u8(s.cancelled);  // v11
     }
     w.u32(static_cast<uint32_t>(mines_.size()));
     for (const Mine& m : mines_) {
@@ -327,7 +329,9 @@ bool AbilitySystem::read(ByteReader& r) {
         s.fuse_seconds = r.f32();
         s.bone = r.i32();
         s.squad = r.i32();
-        if (!r.ok() || purpose > static_cast<uint8_t>(SpawnPurpose::Bomber)) return false;  // + Bomber (older saves hold none)
+        const uint8_t cancelled = r.u8();  // v11 (#910)
+        s.cancelled = cancelled != 0;
+        if (!r.ok() || purpose > static_cast<uint8_t>(SpawnPurpose::Bomber) || cancelled > 1) return false;  // + Bomber (older saves hold none)
         s.purpose = static_cast<SpawnPurpose>(purpose);
     }
     if (!r.count(n, 38)) return false;
