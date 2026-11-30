@@ -540,7 +540,7 @@ Run run(const Data& d, int32_t workers, int follow = 0, bool via_command = false
             if (follow == 1) CHECK(b->request_retreat(0));  // the Empire retreats: complete ~30 frames later, inside the hold
         }
         const TacticalBattle* cb = b;
-        for (const auto& e : cb->special_weapon_events()) {
+        for (const auto& e : cb->records().special_weapon_events()) {
             trace.u8(static_cast<uint8_t>(e.kind));
             trace.i32(e.id);
             trace.i32(e.value);
@@ -829,15 +829,15 @@ LandRun run_land(const Data& d, int32_t workers, bool via_command = false) {
                 out.bombard_started = b->start_bombardment(*tm, 1, wire, host.random().synced());
             }
             out.recharge_at_start = b->bombardment_recharge(1);
-            out.bombard_fed = out.bombard_started && !b->strike_starts().empty() && b->strike_starts().back().bombard &&
-                              b->strike_starts().back().player == 1;
+            out.bombard_fed = out.bombard_started && !b->records().strike_starts().empty() && b->records().strike_starts().back().bombard &&
+                              b->records().strike_starts().back().player == 1;
         }
         if (out.bombard_started && !out.bombard_reset) {
             const float rc = b->bombardment_recharge(1);
             if (rc < 0.0f || rc > 1.0f) out.recharge_ok = false;
             if (rc > 0.0f && rc < 1.0f) out.recharge_partial = true;
         }
-        for (const TacticalBattle::BombardFlashEvent& e : b->bombard_flashes()) out.flashes.push_back(e);  // #314
+        for (const TacticalBattle::BombardFlashEvent& e : b->records().bombard_flashes()) out.flashes.push_back(e);  // #314
         if (out.bombard_started && !out.bombard_hit && b->combat().has_unit(victim) && b->combat().health(victim) < hp0) out.bombard_hit = true;
         if (out.bombard_hit && !out.bombard_reset && !b->bombardment_available(1) && bombard_end_ready == 0) bombard_end_ready = f;
         if (out.bombard_hit && b->bombardment_available(1) && f > 120) out.bombard_reset = true;
@@ -858,9 +858,9 @@ LandRun run_land(const Data& d, int32_t workers, bool via_command = false) {
                 out.run_started = b->start_bombing_run(*tm, 1, wire);
             }
             out.dial_at_start = b->bombing_run_cooldown_fraction(1);
-            out.run_fed = out.run_started && !b->strike_starts().empty() && !b->strike_starts().back().bombard &&
-                          b->strike_starts().back().first_bomber != objects::kNoObjectId;
-            if (out.run_fed) out.first_bomber = b->strike_starts().back().first_bomber;
+            out.run_fed = out.run_started && !b->records().strike_starts().empty() && !b->records().strike_starts().back().bombard &&
+                          b->records().strike_starts().back().first_bomber != objects::kNoObjectId;
+            if (out.run_fed) out.first_bomber = b->records().strike_starts().back().first_bomber;
         }
         if (out.run_started && !out.run_done) {
             const float dial = b->bombing_run_cooldown_fraction(1);
@@ -1294,7 +1294,7 @@ JetRun run_jet(const Data& d, int32_t workers, bool force_back = false) {
         const bool suspended = (b->combat().flags(jet) & tactical::combat::kUnitWeaponsSuspended) != 0;
         out.mirror = out.mirror && suspended == v.secondary_locomotor;
         if (suspended) ++out.suspended_frames;
-        for (const objects::ObjectId e : b->ability_finished_events())
+        for (const objects::ObjectId e : b->records().ability_finished_events())
             if (e == jet) {
                 ++out.ability_finished;
                 out.finished_at_clear += was_suspended && !suspended ? 1u : 0u;
@@ -1709,7 +1709,7 @@ DeployRun run_deploy(const Data& d, bool pad = false, bool build = true) {
             if (act && out.deployed_at == 0) out.deployed_at = f;
             if (out.off_frame != 0 && !act && out.undeployed_at == 0) out.undeployed_at = f;
         }
-        for (const objects::ObjectId e : b->ability_finished_events()) {
+        for (const objects::ObjectId e : b->records().ability_finished_events()) {
             if (e != dep) {
                 ++out.other_signals;
                 continue;
@@ -2572,7 +2572,7 @@ SwFireRun run_sw_fire(const Data& d) {
         }
         if (!out.fired) continue;
         // (d) the charge-up and the shot at the point.
-        for (const tactical::abilities::SpecialWeaponEvent& e : static_cast<const TacticalBattle*>(b)->special_weapon_events()) {
+        for (const tactical::abilities::SpecialWeaponEvent& e : static_cast<const TacticalBattle*>(b)->records().special_weapon_events()) {
             if (e.id != weapon) continue;
             const bool at_point = e.point.x == point.x && e.point.y == point.y && e.point.z == point.z;
             if (e.kind == K::LobChargeup && !out.chargeup) {

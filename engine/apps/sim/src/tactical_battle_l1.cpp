@@ -155,7 +155,7 @@ void TacticalBattle::l1_fields(uint32_t frame, SimRng& rng) {
                 r.amount = l1_k_.asteroid_field_damage;
                 r.damage_type = asteroid_damage_type;
                 combat_->take_damage(r, frame);
-                l1_asteroid_hits_.push_back(u.id);  // presentation feed
+                records_.l1_asteroid_hits_.push_back(u.id);  // presentation feed
                 // One Asteroid_Damage_Hit_Particles entry (synced int); [port] no skeleton: the model centre + 90 z,
                 // no bone draw.
                 const auto list = types.get(st.type(h), objects::tags::Asteroid_Damage_Hit_Particles);
@@ -463,7 +463,7 @@ bool TacticalBattle::hyperspace_out(objects::ObjectId id, int32_t delay_frames, 
     }
     if (abilities_->has_object(id)) abilities_->set_locomotor_busy(id, true);
     l1_used_ = true;
-    story_generics_.push_back({"start_hyperspace", owner});  // STY1 t03 (0x41f70): the jump order was accepted
+    records_.story_generics_.push_back({"start_hyperspace", owner});  // STY1 t03 (0x41f70): the jump order was accepted
     return true;
 }
 
@@ -663,7 +663,7 @@ void TacticalBattle::l1_motion(TacticalMode& mode, SimRng& rng) {
     for (const mv::HyperspaceEvent& e : l1_jumps_.events()) {
         if (e.kind == mv::HyperspaceEvent::Kind::Jumped) {  // aud1 t05 (legacy docs/re/AUDIO.md §9.6): the jump sound (presentation log)
             if (const Unit* j = unit_by_id(e.id); j && j->alive && !j->retreated && st.alive(j->h))
-                hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Depart, j->id, j->type, st.owner(j->h), st.position(j->h)});
+                records_.hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Depart, j->id, j->type, st.owner(j->h), st.position(j->h)});
         }
         if (e.kind != mv::HyperspaceEvent::Kind::Killed) continue;  // Jumped: presentation (SFX, model stretch)
         Unit* u = unit_by_id(e.id);
@@ -690,8 +690,8 @@ void TacticalBattle::l1_motion(TacticalMode& mode, SimRng& rng) {
 }
 
 void TacticalBattle::l1_weapons(TacticalMode& mode, SimRng& rng) {
-    l1_sw_events_.clear();    l1_damage_stats();
-    l1_tsw_kill_owner_ = -1;  // this tick's TSW planet kill (read by the battle host after the tick)
+    records_.l1_sw_events_.clear();    l1_damage_stats();
+    records_.l1_tsw_kill_owner_ = -1;  // this tick's TSW planet kill (read by the battle host after the tick)
     l1_strikes(mode, rng);
     // the lobbing charge-up events of this tick's combat step (presentation, ascending id per combat order).
     if (combat_)
@@ -701,7 +701,7 @@ void TacticalBattle::l1_weapons(TacticalMode& mode, SimRng& rng) {
             ev.id = e.id;
             ev.frame = e.frame;
             ev.point = e.point;
-            l1_sw_events_.push_back(ev);
+            records_.l1_sw_events_.push_back(ev);
         }
 
     if (l1_sw_.empty()) return;
@@ -731,7 +731,7 @@ void TacticalBattle::l1_weapons(TacticalMode& mode, SimRng& rng) {
         combat_->launch_projectile(l, frame_);  // a dead / non-combat target: the pulse is lost [port]
     }
     for (const ta::SpecialWeaponEvent& e : l1_sw_.events()) {
-        l1_sw_events_.push_back(e);
+        records_.l1_sw_events_.push_back(e);
         if (e.kind == ta::SwEventKind::TswPlanetDestroyed) l1_tsw_destruction(mode, e);
         if (e.kind == ta::SwEventKind::TswDebris) l1_tsw_debris(mode, e);
     }
@@ -764,7 +764,7 @@ void TacticalBattle::l1_tsw_destruction(TacticalMode& mode, const ta::SpecialWea
     l1_tsw_debris_.push_back(d);
     l1_planet_destroyed_ = true;  // D +0x2c8 of the battle planet (SpecialWeaponsAllowed, TSW Fire)
     const objects::ObjectHandle th = st.find(e.id);
-    l1_tsw_kill_owner_ = st.alive(th) ? st.owner(th) : -1;  // the galactic part (host, same tick)
+    records_.l1_tsw_kill_owner_ = st.alive(th) ? st.owner(th) : -1;  // the galactic part (host, same tick)
 }
 
 // State-10 end (§3 / §4): every Death_By_TSW_Replacements entry of the dead dummy's type at its saved transform, for

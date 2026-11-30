@@ -345,8 +345,8 @@ void App::post_tick() {
                         bview_.start_light_pulse(static_cast<uint32_t>(dmg.victim), p, now_s_);
                     }
             }
-            bview_.bombard_tick(b->bombard_flashes());  // #314 the bombardment lights, once per tick
-            for (const sim::TacticalBattle::BountyPaid& e : b->bounties_paid()) {  // #664 0x392600: the local player's only
+            bview_.bombard_tick(b->records().bombard_flashes());  // #314 the bombardment lights, once per tick
+            for (const sim::TacticalBattle::BountyPaid& e : b->records().bounties_paid()) {  // #664 0x392600: the local player's only
                 if (e.player != local_player()) continue;
                 char n[16];
                 std::snprintf(n, sizeof n, "%+d", e.amount);  // DAT_14085ceb0 L"%+d"
@@ -419,7 +419,7 @@ void App::post_tick() {
                             break;
                         }
             }
-            for (const TswCue& c : tsw_cues(b->special_weapon_events(), st)) {  // legacy docs/re/TSW_PLANET_DESTROY.md §11
+            for (const TswCue& c : tsw_cues(b->records().special_weapon_events(), st)) {  // legacy docs/re/TSW_PLANET_DESTROY.md §11
                 if (c.kind == TswCue::Kind::Firing) tsw_shot_begin(c, *b, st);              // 0x2ccf30: the firing shot
                 else if (c.kind == TswCue::Kind::PlanetDestroyed) tsw_shake(c, *b);        // 0x2cdbb0 at the dummy
             }

@@ -1002,7 +1002,7 @@ void test_tactical_bounty() {
             return true;
         }
         if (stage == 1) {
-            feed.assign(b.bounties_paid().begin(), b.bounties_paid().end());
+            feed.assign(b.records().bounties_paid().begin(), b.records().bounties_paid().end());
             first = paid;
             paid.clear();
             CHECK(alamo::sim::TacticalBattleTestAccess::crush(b, other_of[0], trooper_of[1]));  // the Empire kills an Underworld trooper

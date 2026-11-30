@@ -1351,7 +1351,7 @@ std::pair<uint32_t, bool> hangar_launch_events(const char* type = "S10_TIE") {
         if (!b || !tm) continue;
         b->set_emit_presentation(true);
         pres.clear();
-        b->drain_presentation(pres);
+        b->records().drain_presentation(pres);
         for (const PresentationEvent& e : pres) {
             if (e.kind != PresentationEventKind::HangarLaunch) continue;
             n += e.player == 0 ? 1u : 0u;

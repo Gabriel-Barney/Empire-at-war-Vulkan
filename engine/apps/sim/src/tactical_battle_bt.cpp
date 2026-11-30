@@ -422,7 +422,7 @@ cmd::RejectReason TacticalBattle::tactical_sell(TacticalMode& mode, uint8_t play
     // starts no cooldown: the pad keeps its owner until someone captures it (the capture rules of an empty pad).
     if (st.alive(ph)) pad_persist(st, ph, bt, st.position(h), false);  // §9.4: the sale removes the persistent record (the object's x, y)
     if (st.alive(ph)) play_battle_clip(s->pad, 0x75, false, 1.0f, 0.0f);  // release 0x42ecd0 plays Pad_Sell (L1_S4 §3.6)
-    pad_events_.push_back({PadEvent::Kind::Sold, false, object, objects::kNoObjectId, bt, static_cast<int32_t>(player), st.position(h)});
+    records_.pad_events_.push_back({PadEvent::Kind::Sold, false, object, objects::kNoObjectId, bt, static_cast<int32_t>(player), st.position(h)});
     if (Unit* u = unit_by_id(object); u && u->alive) {
         u->alive = false;
         --parts_[u->participant].alive;
@@ -2308,7 +2308,7 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
         }
         // aud1 t05 (legacy docs/re/AUDIO.md §9.6): the arrival sound at state 4's timer 35 (presentation log, no sim reader).
         if (r.timer == 35 && !held)
-            hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Arrive, u->id, u->type, st.owner(u->h), st.position(u->h)});
+            records_.hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Arrive, u->id, u->type, st.owner(u->h), st.position(u->h)});
         keep.push_back(r);
     }
     arrivals_.swap(keep);
@@ -2373,7 +2373,7 @@ void TacticalBattle::space_reinforce_arrived(uint32_t participant) {
     rec.carried_type = p.type;
     for (const Unit& u : units_)
         if (u.participant == participant && u.alive && !u.retreated) rec.units.push_back(u.id);
-    landings_unloaded_.push_back(std::move(rec));
+    records_.landings_unloaded_.push_back(std::move(rec));
 }
 
 // ---- build pads: attachment bone, kill list, persistence (REMAINING_GAPS §6.5) --------------------------------------

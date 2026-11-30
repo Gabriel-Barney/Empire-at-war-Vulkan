@@ -221,9 +221,9 @@ public:
     //   opportunity: hard points whose opportunity target changed to a new live target since the previous call (ascending
     //     unit id, then hard-point index [port: no in-tick order]); owner = the unit's team container when it has one.
     //   attack_states: s78f t08, CombatSystem::attack_state_events. damaged: skai t15, signal 0x18 (unit_damaged_signals).
-    //   ability_finished: S7 t15 A1, TacticalBattle::ability_finished_events (signal 0x29, in order).
-    //   unloaded: a1j t01, TacticalBattle::landings_unloaded() (owner, galactic id, units), then the lane applies' records.
-    //   produced: q6 t19, TacticalBattle::production_done (land builds that went to the reinforcement pool).
+    //   ability_finished: S7 t15 A1, BattleRecords::ability_finished_events (signal 0x29, in order).
+    //   unloaded: a1j t01, BattleRecords::landings_unloaded() (owner, galactic id, units), then the lane applies' records.
+    //   produced: q6 t19, BattleRecords::production_done (land builds that went to the reinforcement pool).
     void frame_events(uint32_t kinds, ai::tactical::FrameEvents& out) override;
     commands::RejectReason execute(uint8_t player, const commands::EventData& ev) override;
     // the rules of every fact family are this class's private answers below (wire_facts); with the AI lane on,

@@ -570,7 +570,7 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
                     const bool gated = reinforcement_vulnerability_disabled(p.owner);
                     for (size_t k = first; k < units_.size(); ++k)
                         if (!gated || units_[k].container == kNoContainer) apply_elevated_vulnerability(units_[k].id);
-                    landings_unloaded_.push_back(std::move(rec));
+                    records_.landings_unloaded_.push_back(std::move(rec));
                     landing.state = 3;
                     landing.remove_frame = frame_ + (static_cast<uint32_t>(landing.targets.size()) + 1u) * landing_step_frames(p.owner);
                     landings_.push_back(std::move(landing));
@@ -1128,7 +1128,7 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
         rec.owner = P.owner;
         rec.carried_type = P.type;
         rec.units = l.units;
-        landings_unloaded_.push_back(std::move(rec));
+        records_.landings_unloaded_.push_back(std::move(rec));
     };
     // start clip `anim` at 1.15 on the landing (0 count: none) and read its progress.
     constexpr float kLandingClipSpeed = 1.15f;
@@ -1795,7 +1795,7 @@ bool TacticalBattle::cancel_retreat(int32_t player, bool by_player) {
     retreat_side_ = -1;
     retreat_done_frame_ = 0;
     land_retreat_list_.clear();  // #84
-    retreat_cancels_.push_back(std::move(rec));
+    records_.retreat_cancels_.push_back(std::move(rec));
     return true;
 }
 

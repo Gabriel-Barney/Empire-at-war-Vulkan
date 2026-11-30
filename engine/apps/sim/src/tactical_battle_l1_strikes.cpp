@@ -503,9 +503,9 @@ bool TacticalBattle::start_bombardment(TacticalMode& mode, int32_t player, Vec3 
             StrikeEvent e;
             e.player = player;
             e.bombard = true;
-            strike_starts_.push_back(e);
+            records_.strike_starts_.push_back(e);
         }
-        story_generics_.push_back({"start_bombard", player});  // STY1 t03 (0x528140): raised last, every player
+        records_.story_generics_.push_back({"start_bombard", player});  // STY1 t03 (0x528140): raised last, every player
         return true;
     }
     return false;
@@ -559,7 +559,7 @@ bool TacticalBattle::start_bombing_run(TacticalMode& mode, int32_t player, Vec3 
         }
         r.total = static_cast<uint32_t>(r.bombers.size());
         // presentation feed (SFXEvent_Bombing_Run_Begin_Crosstalk on the first bomber)
-        strike_starts_.push_back({player, false, r.bombers.empty() ? objects::kNoObjectId : r.bombers.front().id});
+        records_.strike_starts_.push_back({player, false, r.bombers.empty() ? objects::kNoObjectId : r.bombers.front().id});
         return true;
     }
     return false;
@@ -616,7 +616,7 @@ void TacticalBattle::l1_strikes(TacticalMode& mode, SimRng& rng) {
             e.color = si < f.light_colors.size() ? f.light_colors[si] : Vec3{};
             e.intensity = si < f.light_intensities.size() ? f.light_intensities[si] : 0.0f;
             e.seconds = f.light_seconds[si];
-            bombard_flashes_.push_back(e);
+            records_.bombard_flashes_.push_back(e);
         }
         // Advance: next shot / next salvo (particle) / finish.
         if (r.shot + 1 < f.shots_per_salvo) {

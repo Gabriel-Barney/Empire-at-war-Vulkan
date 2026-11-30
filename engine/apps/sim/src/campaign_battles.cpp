@@ -1024,11 +1024,11 @@ void CampaignBattles::hook(SimHost& host) {
     TacticalMode* tm = host.tactical();
     if (!tm) return;
     battle_->tick(*tm, host.random().synced(), host.parallel_for(), host.sim_time(), host.frame());
-    for (const TacticalBattle::ProductionDone& d : battle_->production_done())  // signal 0x22
+    for (const TacticalBattle::ProductionDone& d : battle_->records().production_done())  // signal 0x22
         host.scoring_tactical_production(d.type, d.player);
     // L1 systems (TSW_PLANET_DESTROY §4 steps 7-9): the TSW's state-9 frame destroys the galactic planet now, mid-battle
     // (the parent galaxy is mutated while the tactical mode runs); only with a parent conflict (not a map battle).
-    if (const int32_t tsw_owner = battle_->tsw_kill_owner(); tsw_owner >= 0 && !direct_ && cm_) {
+    if (const int32_t tsw_owner = battle_->records().tsw_kill_owner(); tsw_owner >= 0 && !direct_ && cm_) {
         GalacticMode* g = host.galactic_mode();
         const PlanetIndex planet = battle_->request().info.planet;
         bool leader = false;
@@ -1046,7 +1046,7 @@ void CampaignBattles::hook(SimHost& host) {
     // S7 t15 A1: signal 0x29 for the story VMs' blocking Activate_Ability (the unit, and its team container).
     if (story_bridge_) {
         const objects::ObjectStore& st = tm->primary();
-        for (const objects::ObjectId id : battle_->ability_finished_events()) {
+        for (const objects::ObjectId id : battle_->records().ability_finished_events()) {
             story_bridge_->ability_finished(id);
             const objects::ObjectHandle h = st.find(id);
             const objects::ObjectHandle team = st.exists(h) ? st.container(h) : objects::ObjectHandle{};
@@ -1727,8 +1727,8 @@ void CampaignBattles::story_feed(SimHost& host) {
         s->notify_tactical(n);
     }
     // STORY_GENERIC names raised by the battle (hyperspace / bombard / ability) and the super laser's shot.
-    for (const TacticalBattle::StoryGeneric& g : battle_->story_generics()) s->notify_ui({StoryUiEvent::Generic, g.player, 0, g.name, true});
-    for (const tactical::abilities::SpecialWeaponEvent& e : battle_->special_weapon_events())
+    for (const TacticalBattle::StoryGeneric& g : battle_->records().story_generics()) s->notify_ui({StoryUiEvent::Generic, g.player, 0, g.name, true});
+    for (const tactical::abilities::SpecialWeaponEvent& e : battle_->records().special_weapon_events())
         if (e.kind == tactical::abilities::SwEventKind::Fired && battle_->is_space_battle())
             s->notify_ui({StoryUiEvent::Generic, -1, 0, "super_laser_fired", true});  // [port] any space special weapon fire
     // --- L1/S4 wave 2b feeds ---
@@ -1745,7 +1745,7 @@ void CampaignBattles::story_feed(SimHost& host) {
         s->notify_tactical(n);
     }
     // STORY_REINFORCE: reserve units deployed this tick.
-    for (const objects::ObjectId id : battle_->story_reinforced()) {
+    for (const objects::ObjectId id : battle_->records().story_reinforced()) {
         TacticalStoryNotification n;
         n.kind = TacticalStoryEvent::Reinforced;
         n.object = id;
@@ -1774,14 +1774,14 @@ void CampaignBattles::story_feed(SimHost& host) {
     // --- S4 (owner: S4 agent): STORY_GARRISON_UNIT (name = the entering unit's type, filter owner = its owner, other =
     // the holder [inferred: SingleObjectName on the unit]) and STORY_CAPTURE_STRUCTURE (the captured structure, filter
     // owner = its new owner) from this tick's battle garrison / capture events. ---
-    for (const TacticalBattle::StoryGarrisonEvent& e : battle_->story_garrisoned()) {
+    for (const TacticalBattle::StoryGarrisonEvent& e : battle_->records().story_garrisoned()) {
         TacticalStoryNotification n;
         n.kind = TacticalStoryEvent::Garrisoned;
         n.object = e.unit;
         n.other = e.holder;
         s->notify_tactical(n);
     }
-    for (const TacticalBattle::StoryCaptureEvent& e : battle_->story_captured()) {
+    for (const TacticalBattle::StoryCaptureEvent& e : battle_->records().story_captured()) {
         TacticalStoryNotification n;
         n.kind = TacticalStoryEvent::StructureCaptured;
         n.object = e.object;

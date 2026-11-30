@@ -32,10 +32,7 @@
     DERIVED(deploy_unload_, "scratch inside one call or tick") \
     DERIVED(drop_face_, "scratch inside one call or tick") \
     SAVED(landings_, state, hashed) \
-    DERIVED(landings_unloaded_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(retreat_cancels_, "trl2 t04: cancel records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(production_done_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(presentation_, "ref2 t02: presentation records since the host's last drain (never read by the sim)") \
+    DERIVED(records_, "#823: the outbound records (BattleRecords): the records of the last tick for the host, cleared or trimmed at the next tick start, and the presentation records since its last drain") \
     REBUILT(emit_presentation_, "ref2 t02: host switch, armed again by the host after a load (GameSession)") \
     SAVED(rt_, state, hashed) \
     SAVED(sp_spawners_, state, hashed) \
@@ -71,8 +68,6 @@
     REBUILT(rules_, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(req_, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(cfg_, "set by the host that starts the battle, the same on a rebuild") \
-    DERIVED(engines_restarted_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(hyperspace_sfx_, "records of the last tick for the host (cleared at the next tick start)") \
     REBUILT(space_, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(map_, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(land_box_, "#156: land_terrain_box(map_.terrain), computed with map_ in setup(), the same on a rebuild") \
@@ -101,32 +96,12 @@
     SAVED(spin_wrecks_, state, hashed) \
     REBUILT(clone_models_, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(effects_, state, "unhashed: attached damage effects for the renderer (attached_effects -> sim_snapshot)") \
-    DERIVED(story_generics_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(story_reinforced_, "records of the last tick for the host (cleared at the next tick start)") \
     DERIVED(retreat_off_, "synced from the story session (saved) by CampaignBattles::story_sync_switches") \
     DERIVED(reinf_off_, "synced from the story session (saved) by CampaignBattles::story_sync_switches") \
     SAVED(bombard_delay_override_, state, "unhashed: follow-up candidate (#797): the BOMBARD_DELAY story reward") \
-    DERIVED(ability_finished_, "records of the last tick for the host (cleared at the next tick start)") \
     REBUILT(order_replaced_listeners_, "host callback, registered again on a rebuild") \
     REBUILT(formation_leave_, "#539: host callback, set again by the battle AI on a rebuild") \
     REBUILT(next_listener_token_, "host callback, registered again on a rebuild") \
-    DERIVED(story_garrisoned_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(story_captured_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(story_vacated_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(ability_toggles_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(strike_starts_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(strike_starts_mark_, "how much of an event list the last tick reported (reset with the list)") \
-    DERIVED(bombard_flashes_, "#314 records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(bombard_flashes_mark_, "how much of an event list the last tick reported (reset with the list)") \
-    DERIVED(bounties_paid_, "#664 records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(bounties_paid_mark_, "how much of an event list the last tick reported (reset with the list)") \
-    DERIVED(retreat_cancels_mark_, "trl2 t04: how much of the cancel records the last tick reported") \
-    DERIVED(summon_spawns_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(summon_spawns_mark_, "how much of an event list the last tick reported (reset with the list)") \
-    DERIVED(ability_toggles_mark_, "how much of an event list the last tick reported (reset with the list)") \
-    DERIVED(story_vacated_mark_, "how much of an event list the last tick reported (reset with the list)") \
-    DERIVED(pad_events_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(pad_events_mark_, "how much of an event list the last tick reported (reset with the list)") \
     DERIVED(pad_build_sfx_, "scratch inside one call or tick") \
     SAVED(garrison_, part, hashed) \
     SAVED(captures_, part, hashed) \
@@ -174,14 +149,11 @@
     DERIVED(force_disable_range_, "per-type cache (filled from type data on first use)") \
     SAVED(l1_sw_, part, hashed) \
     SAVED(l1_desc_cache_, state, "unhashed: a lookup cache (type -> descriptor index), its answers follow from the tables") \
-    DERIVED(l1_sw_events_, "records of the last tick for the host (cleared at the next tick start)") \
     SAVED(l1_jumps_, part, hashed) \
     SAVED(l1_engines_, part, hashed) \
     SAVED(l1_fields_, part, "unhashed: follow-up candidate (#797): the space field index (nebula / ion storm / asteroid areas)") \
     REBUILT(l1_k_, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(l1_in_asteroid_, state, hashed) \
-    DERIVED(l1_asteroid_hits_, "records of the last tick for the host (cleared at the next tick start)") \
-    DERIVED(gravity_power_, "records of the last tick for the host (cleared at the next tick start)") \
     DERIVED(oi_crush_, "scratch inside one call or tick") \
     DERIVED(hero_clash_hits_, "scratch inside one call or tick") \
     SAVED(hero_clash_, part, hashed) \
@@ -204,7 +176,6 @@
     REBUILT(l1_mode_, "the battle mode pointer, set again by setup / the first tick") \
     SAVED(l1_used_, state, hashed) \
     SAVED(l1_planet_destroyed_, state, hashed) \
-    DERIVED(l1_tsw_kill_owner_, "records of the last tick for the host (cleared at the next tick start)") \
     SAVED(l1_tsw_story_winner_, state, hashed) \
     SAVED(l1_tsw_debris_, state, hashed) \
     SAVED(pad_levels_, state, "unhashed: follow-up candidate (#797): build pad levels") \
@@ -262,7 +233,6 @@
     SAVED(hg_order_cost_, state, hashed) \
     REBUILT(ai_build_time_mult_, "set by BattleAi when it attaches (rebuilt with the battle)") \
     SAVED(sk_garrisons_, state, hashed) \
-    DERIVED(sk_redelivered_, "records of the last tick for the host (cleared at the next tick start)") \
     SAVED(hg_upgrade_objs_, state, hashed) \
     REBUILT(ga_upgrades_, "set by the host that starts the battle, the same on a rebuild (a rebuild keeps the saved objects)") \
     REBUILT(ga_spawn_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
@@ -274,7 +244,6 @@
     REBUILT(hangar_desc_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(hg_land_bones_, "made by setup() from the battle inputs, the same on a rebuild") \
     SAVED(engine_loops_, part, "unhashed: follow-up candidate (#797): engine loop / holster state") \
-    DERIVED(engine_loop_requests_, "records of the last tick for the host (cleared at the next tick start)") \
     SAVED(hg_tech_bonus_, state, hashed) \
     SAVED(hg_upgrades_, state, "unhashed: follow-up candidate (#797): station upgrades (the battle AI and CampaignBattles read them)") \
     SAVED(hg_launches_, state, hashed) \

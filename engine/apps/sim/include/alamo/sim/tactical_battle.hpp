@@ -76,6 +76,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/objects/type_tags.hpp"  // buildable_list_tag
 #include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/battle_records.hpp"  // #823: the outbound records
 #include "alamo/sim/fleet_groups.hpp"  // [port] fleet groups
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/presentation_events.hpp"  // ref2 t02
@@ -591,9 +592,6 @@ public:
     // (ObjectOwnerChanged) + the fog / garrison owner hooks. False when the object is dead or the owner negative.
     bool script_change_owner(TacticalMode& mode, objects::ObjectHandle h, int32_t owner);
 
-    // --- L1/S4 wave 2b story hooks (owner: L1/S4 agent; keep other hooks separate) ---
-    // Reserve units deployed during the last tick() (StorySession STORY_REINFORCE), deploy order.
-    std::span<const objects::ObjectId> story_reinforced() const { return story_reinforced_; }
     // --- STY1 t06 story rewards on the battle (tactical_battle_story_rewards.cpp, STORY_REWARDS_GALACTIC §4) ---
     // DISABLE_REINFORCEMENTS: a player whose switch is off cannot call reinforcements (order_reinforce / reinforce_block refuse
     // with NotAllowed; the stand-in auto deploy skips its reserves). The campaign host copies the story's switches each tick.
@@ -626,18 +624,6 @@ public:
     // the shield off while it is set (CombatSystem kUnitShieldStoryOff).
     int32_t reward_disable_special_structure(TacticalMode& mode, objects::TypeIndex type, bool off);
     // --- end STY1 t06 ---
-    // STORY_GENERIC names the battle raised this tick (start_hyperspace, start_bombard, activate_deployed_ability),
-    // each with the acting player (-1 = every plot set).
-    struct StoryGeneric {
-        const char* name;
-        int32_t player;
-    };
-    std::span<const StoryGeneric> story_generics() const { return story_generics_; }
-    // S7 t15 A1 - "unit ability finished" (object signal 0x29) raised during the last tick(), in order: ability ends
-    // (AbilitySystem Ended: countdown expiry, special removals, the Remote_Bomb toss at its Toss_Anim end) and the jetpack's swap
-    // back to the primary locomotor (MOVEMENT §3.1.1 step 6, seen as the end of the weapons suspension before the combat
-    // tick, or at the end of the tick when the swap runs after that point: S7 t27). The tactical AI and the story bridge read it.
-    std::span<const objects::ObjectId> ability_finished_events() const { return ability_finished_; }
     // object signal 0xb "a new order replaces this unit's order" (AI_TACTICAL §7.3.3 item 2, A1_READINGS §33.3),
     // raised synchronously on each unit an order takes: the human / story orders (order_move / _facing / _attack /
     // _move_to_object / _stop, garrison enter / exit), ability commands 40 / 43 / 57 of the 0xb ability ids (before
@@ -655,28 +641,11 @@ public:
     void set_formation_leave(std::function<void(objects::ObjectId)> fn) { formation_leave_ = std::move(fn); }
     // True for the ability ids whose command raises 0xb on the unit before executing (0x570a50 list, §7.3.3 item 1).
     static bool ability_raises_order_replaced(uint8_t ability);
-    // a1i t04 (A1_READINGS §35.3): signal 0x19 (ReinforcementsUnloadedDataClass) of the land landing objects that finished
-    // their unload during the last tick() or the commands before it (cleared when tick() starts): the landing object, the
-    // reserve's galactic id, the owner, the carried company type and the unloaded units in spawn order. No listener yet.
-    struct LandingUnload {
-        objects::ObjectId landing = objects::kNoObjectId;
-        objects::ObjectId galactic_id = objects::kNoObjectId;
-        int32_t owner = -1;
-        uint32_t carried_type = 0;
-        std::vector<objects::ObjectId> units;
-    };
-    std::span<const LandingUnload> landings_unloaded() const { return landings_unloaded_; }
     // q6 t19 (SKIRMISH_SETUP §3 / §3.1): a finished land tactical build (not DUMMY_UPGRADE) never spawns: 0x27fad0 appends
     // the type to the player's reinforcement pool (a reserve participant with no galactic counterpart, built = true, key
-    // kBuiltReserveKeyBase + its participant index) and signal 0x22 tells the build task it completed. The records of
-    // the tick just run (transient, not saved), in completion order.
+    // kBuiltReserveKeyBase + its participant index) and signal 0x22 tells the build task it completed
+    // (records().production_done()).
     static constexpr objects::ObjectId kBuiltReserveKeyBase = 0x01000000;
-    struct ProductionDone {
-        int32_t player = -1;
-        uint32_t type = 0;
-        objects::ObjectId key = objects::kNoObjectId;  // the pool entry, kNoObjectId when the pool refused the type
-    };
-    std::span<const ProductionDone> production_done() const { return production_done_; }
     // Appends `type` to `owner`'s pool (above). False (nothing added) when the battle finished or a type it spawns is not
     // in this battle's tables. Returns the key through `key`.
     bool add_built_reserve(int32_t owner, uint32_t type, objects::ObjectId& key);
@@ -741,38 +710,8 @@ public:
     // reach handle_command. Each tick (after the combat events): dead / retreated hosts eject (or kill), approaches /
     // entering units advance (movement removed, kUnitGarrisoned, position = the host's, fire range x garrisoned
     // multiplier, or no fire without GarrisonCanFire [port: FireRange -1000]), exits re-enter movement at the exit point;
-    // capture points change owner (store, trees, battle side). Story feeds (this tick, cleared at the start of tick()):
-    struct StoryGarrisonEvent {
-        objects::ObjectId unit = objects::kNoObjectId, holder = objects::kNoObjectId;
-    };
-    struct StoryCaptureEvent {
-        objects::ObjectId object = objects::kNoObjectId;
-        int32_t old_owner = -1, new_owner = -1;
-    };
-    std::span<const StoryGarrisonEvent> story_garrisoned() const { return story_garrisoned_; }
-    std::span<const StoryCaptureEvent> story_captured() const { return story_captured_; }
-    // mcx4 t13 (presentation feed): units that left a garrison (Exited / Ejected) in this tick or in the command phase
-    // before it, in event order.
-    std::span<const StoryGarrisonEvent> story_vacated() const { return story_vacated_; }
-    // mcx4 t13 (presentation feed; MCX4_T13_RE_ANSWERS "Faction.SFXEvent_Tactical_Object_Building_Started family"): build
-    // pad starts (0x42dbd0; `object` = the under-construction object, `type` its type), completions (0x42e890; `object` =
-    // the finished object, `uc` = the gone under-construction object, `type` the UC type) and sales (0x5248b0; `object` =
-    // the sold object, gone by now, `type` its type), in this tick or in the command phase before it, in event order.
-    // `owner` = the builder / the finished object's owner / the seller; `sfx` = the start came from a build command (the
-    // Lua pad.Build start passes sfx 0).
-    struct PadEvent {
-        enum class Kind : uint8_t { Started, Completed, Sold };
-        Kind kind = Kind::Started;
-        bool sfx = false;
-        objects::ObjectId object = objects::kNoObjectId, uc = objects::kNoObjectId;
-        objects::TypeIndex type = objects::kNone;
-        int32_t owner = -1;
-        Vec3 position{};
-    };
-    std::span<const PadEvent> pad_events() const { return pad_events_; }
-    // mcx4 t13 (presentation feed; MCX4_T13_RE_ANSWERS "Faction.Reinforcements_Selection_SFXEvent family", Player::Update
-    // 0x287e70): players whose skirmish start-force re-delivery timer expired this tick, slot order.
-    std::span<const int32_t> garrison_redelivered() const { return sk_redelivered_; }
+    // capture points change owner (store, trees, battle side). Story feeds: records() (story_garrisoned, story_captured,
+    // story_vacated).
     // #474 (docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md "Garrison respawn counter", 0x287e70 -> 0x311a60 [H]): the fill of
     // `player`'s start-force re-delivery timer, elapsed / Garrison_Reinforcement_Delay_Seconds (0 when it arms, towards 1
     // at expiry), or -1 while no timer runs (the counter is hidden).
@@ -794,44 +733,6 @@ public:
         float weather_sight = 1.0f;
     };
     UnitHudStatus unit_hud_status(objects::ObjectId id) const;
-    // mcx4 t13 (presentation feed; MCX4_T13_RE_ANSWERS "Faction.SFXEvent_GUI_Toggle_Non_Hero_Ability_On family",
-    // SetUnitAbilityModeEvent 0x430270): a SetUnitAbilityMode with its sound flag that toggled at least one unit, in this
-    // tick or in the command phase before it, in event order.
-    struct AbilityToggleEvent {
-        int32_t player = -1;
-        uint8_t ability = 0;
-        bool on = false;
-    };
-    std::span<const AbilityToggleEvent> ability_toggles() const { return ability_toggles_; }
-    // mcx4 t13 (presentation feed; MCX4_T13_RE_ANSWERS "Faction.SFXEvent_Bombard_Available family"): land strikes started
-    // in this tick or in the command phase before it. A bombing run names its first bomber (0x492d60). A bombardment's
-    // SFXEvent_Bombard_Incoming is the app's, from the bombard click (#717, bombardment_ship_type).
-    struct StrikeEvent {
-        int32_t player = -1;
-        bool bombard = false;
-        objects::ObjectId first_bomber = objects::kNoObjectId;
-    };
-    std::span<const StrikeEvent> strike_starts() const { return strike_starts_; }
-    // #314 (presentation feed; docs/re/BOMBARD_FLASH.md, 0x52a110 [H]): the bombardment shots of this tick that make a
-    // light: the faction's Bombardment_Lighting_Seconds_List entry for the shot's salvo index is > 0. The colour and
-    // intensity are that salvo's entries (0 past the end of their lists). Not saved or hashed.
-    struct BombardFlashEvent {
-        Vec3 at;
-        Vec3 color;
-        float intensity = 0.0f;
-        float seconds = 0.0f;
-    };
-    std::span<const BombardFlashEvent> bombard_flashes() const { return bombard_flashes_; }
-    // #664 (presentation feed; 0x392600's tactical branch [H]): the kill bounties paid this tick, one per paid player, for
-    // the floating "+n" text at the victim (0x2de390). `at` = the victim's position, `type` its type (the host adds the
-    // type's +0x4dc height, Ranged_Target_Z_Adjust [H]). Not saved or hashed.
-    struct BountyPaid {
-        int32_t player = -1;
-        int32_t amount = 0;
-        Vec3 at{};
-        int32_t type = -1;
-    };
-    std::span<const BountyPaid> bounties_paid() const { return bounties_paid_; }
     // #478 (presentation read; the skirmish_upgrade sidebar 0x317480 [H], docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md):
     // for `player` (the local player):
     // - completed: the live DUMMY_UPGRADE objects of the player and its allies (0x2823e0: relation 0) whose type has
@@ -848,17 +749,6 @@ public:
         bool interdicted = false;
     };
     void sidebar_feed(int32_t player, SidebarFeed& out) const;
-    // mcx4 t13 (presentation; MCX4_T13_RE_ANSWERS "Tractor_Beam_Attack_Ability.SFXEvent_Unit_Summoned",
-    // "Radioactive_Contaminate_Ability.SFXEvent_Radioactive", "Buzz_Droids_Ability.Activate_SFX"): objects a Summon /
-    // Radioactive_Contaminate / Buzz_Droids ability created since the last tick, request order. `ability` = the unit
-    // ability type (kSummon / kRadioactiveContaminate / kBuzzDroids), `source` = the user. Not saved or hashed.
-    struct SummonSpawn {
-        objects::ObjectId spawned = objects::kNoObjectId;
-        objects::ObjectId source = objects::kNoObjectId;
-        int32_t owner = -1;
-        uint8_t ability = 0;
-    };
-    std::span<const SummonSpawn> summon_spawns() const { return summon_spawns_; }
     // Garrison API for the Lua bindings (Can_Garrison / Garrison / Leave_Garrison / Eject_Garrison / Can_Garrison_Fire /
     // Is_In_Garrison / Get_Garrisoned_Units). Orders: `player` = the units' owner (script orders pass the unit's owner);
     // units must be live battle units of that player. can_garrison = the Lua Can_Garrison rule (legacy docs/re/L1_S4_REMAINING.md §2.5:
@@ -1148,12 +1038,11 @@ public:
     bool tsw_planet_destroyed() const { return l1_planet_destroyed_; }      // the TSW destroyed the battle planet
     // TSW planet destruction (legacy docs/re/TSW_PLANET_DESTROY.md): state 9 kills the target dummy (its Death_Explosions pick
     // for the neutral player) and latches the destroyed planet; the battle host then destroys the galactic planet in the
-    // same tick (tsw_kill_owner() = the TSW owner on that tick, else -1; GalacticSim::tsw_destroy_planet) and, when the
+    // same tick (records().tsw_kill_owner() = the TSW owner on that tick, else -1; GalacticSim::tsw_destroy_planet) and, when the
     // leader test hit, calls set_tsw_story_victory(owner). State-10 end: every Death_By_TSW_Replacements entry at the
     // saved dummy transform (neutral). Victory hold (§2): while a TSW is in states 5..13 no victory check runs (retreat,
     // all destroyed, station / base, time limit); at the release the checks run once that frame, a pending story victory
     // first: (TSW owner, 0x10, the other side retreats).
-    int32_t tsw_kill_owner() const { return l1_tsw_kill_owner_; }
     // adds the monitor record {0x10, player, 30 frames} and tests it (queued while held: it then fires at the
     // TSW's state-13 release). tsw_story_victory() = that player until the monitor declares (-1 none).
     void set_tsw_story_victory(int32_t player);
@@ -1301,7 +1190,6 @@ public:
     const tactical::abilities::SpecialWeaponSystem& special_weapons() const { return l1_sw_; }
     const tactical::movement::HyperspaceDepartures& hyperspace() const { return l1_jumps_; }
     const tactical::movement::EngineControl& engines() const { return l1_engines_; }
-    std::span<const tactical::abilities::SpecialWeaponEvent> special_weapon_events() const { return l1_sw_events_; }  // this tick
     // Space fields (space_fields.hpp; built at setup from the mode's field objects): kinds (kField* bits: asteroid 1,
     // ion storm 2, nebula 4) at a point, and the nearest field object of `mask` (kNoObjectId when none).
     uint32_t field_kinds_at(float x, float y) const { return l1_fields_.kinds_at(x, y); }
@@ -1310,16 +1198,6 @@ public:
     // containers: the bindings OR over the members (rule 1).
     int32_t object_in_field(objects::ObjectId id, uint32_t kind) const;
     const tactical::abilities::SpaceFieldIndex& space_fields() const { return l1_fields_; }
-    // mcx4 t13 (presentation feed, this tick, cleared at the start of tick()): the victim of every asteroid field damage
-    // hit, in service order (SFXEvent_Damaged_By_Asteroid, 0x436920).
-    std::span<const objects::ObjectId> asteroid_hits() const { return l1_asteroid_hits_; }
-    // mcx4 t13 (presentation feed, this tick): gravity control generators that came under base power (on) or lost it
-    // (AbilityEventKind::GravityFieldPower, legacy docs/re/TRU1_GRAVITY_FIELD.md §1.2), in event order.
-    struct GravityPowerEvent {
-        objects::ObjectId generator = objects::kNoObjectId;
-        bool on = false;
-    };
-    std::span<const GravityPowerEvent> gravity_power_changes() const { return gravity_power_; }
     // Field effects (L1_S4_REMAINING §3.3), serviced at the start of the combat object pass (phase D, ascending id):
     // NEBULA objects - entry cancels every active ability, lockout stamp (Nebula_Ability_Disable_Time); SHIELDED
     // objects - ion-storm stamp (shields down, DEFEND blocked for Ion_Storm_Shield_Disable_Time); ASTEROID_FIELD_DAMAGE
@@ -1757,27 +1635,7 @@ public:
     }
     // the land formation records (LandFormationRecord, ascending mover; tests and diagnostics)
     std::span<const LandFormationRecord> land_formations() const { return lformations_; }
-    // legacy docs/re/HARDPOINT_DISABLED.md §9.1 (presentation): units whose engines came back online this tick (EnginesOnline: an ENGINE
-    // hardpoint repaired to max) - the host restarts their SFXEvent_Engine_Idle_Loop. Not hashed.
-    const std::vector<objects::ObjectId>& engines_restarted() const { return engines_restarted_; }
-    // aud1 t05 (legacy docs/re/AUDIO.md §9.6; presentation only: never hashed, never saved, no sim reader): the hyperspace sound moments
-    // of this battle, an append-only log (the audio host reads it from its own cursor, so it works whatever runs between
-    // ticks; a save / load starts it empty). Arrive: a start-fleet arrival record's timer reaching 35 (state 4) and,
-    // [port], a space reserve deployment (the stand-in reinforcement has no arrival state, so its sound comes at the
-    // deploy). Depart: a Hyperspace_Away departure's jump (timer 90) and a completed space retreat's units.
-    struct HyperspaceSfx {
-        enum class Kind : uint8_t { Arrive, Depart };
-        Kind kind = Kind::Arrive;
-        objects::ObjectId id = objects::kNoObjectId;
-        uint32_t type = 0;  // TypeIndex
-        int32_t owner = -1;
-        Vec3 position;
-    };
-    std::span<const HyperspaceSfx> hyperspace_sfx() const { return hyperspace_sfx_; }
     // --- hangars / station upgrade / engine loops (legacy docs/re/STATION_HANGARS_SOUND.md; tactical_battle_hangar.cpp) ---
-    // Engine-loop requests of the last tick (EngineLoops: Set_Engine_Idle_Loop / Set_Engine_Moving_Loop in call order;
-    // start = fade-in, stop = fade-out) for the audio host. Not hashed (presentation).
-    std::span<const tactical::hangar::EngineLoopRequest> engine_loop_requests() const { return engine_loop_requests_; }
     float engine_moving_threshold() const { return engine_loops_.moving_threshold(); }
     const tactical::hangar::HangarSystem* hangars() const { return hangars_.get(); }
     uint32_t hangar_launches() const { return hg_launches_; }
@@ -1804,13 +1662,28 @@ public:
     // #662: the tactical AI's facts (builders, can-build, prices) too; its Produce_Force buys in a skirmish only
     // (AI_GALACTIC_3 §1.11 [H branch], tactical_ai.cpp).
     bool production_enabled() const { return production_ != nullptr; }
-    // ref2 t02 (presentation_events.hpp): the presentation events since the last drain. Off until a host turns emission on;
-    // not hashed, not saved, never read by the sim.
+    // ref2 t02 (presentation_events.hpp): emission of the presentation events (records().drain_presentation). Off until a
+    // host turns it on; not hashed, not saved, never read by the sim.
     void set_emit_presentation(bool on) { emit_presentation_ = on; }
-    void drain_presentation(PresentationEvents& out) {
-        out.insert(out.end(), presentation_.begin(), presentation_.end());
-        presentation_.clear();
-    }
+    // #823 (battle_records.hpp): the one outbound channel - every per-tick record the battle hands its host, and the
+    // presentation events (drain_presentation, the only non-const use).
+    const BattleRecords& records() const { return records_; }
+    BattleRecords& records() { return records_; }
+    // the record types, by their earlier names
+    using StoryGeneric = BattleRecords::StoryGeneric;
+    using LandingUnload = BattleRecords::LandingUnload;
+    using ProductionDone = BattleRecords::ProductionDone;
+    using StoryGarrisonEvent = BattleRecords::StoryGarrisonEvent;
+    using StoryCaptureEvent = BattleRecords::StoryCaptureEvent;
+    using PadEvent = BattleRecords::PadEvent;
+    using AbilityToggleEvent = BattleRecords::AbilityToggleEvent;
+    using StrikeEvent = BattleRecords::StrikeEvent;
+    using BombardFlashEvent = BattleRecords::BombardFlashEvent;
+    using BountyPaid = BattleRecords::BountyPaid;
+    using SummonSpawn = BattleRecords::SummonSpawn;
+    using GravityPowerEvent = BattleRecords::GravityPowerEvent;
+    using HyperspaceSfx = BattleRecords::HyperspaceSfx;
+    using RetreatCancel = BattleRecords::RetreatCancel;
     // Lua Set_Garrison_Spawn (obj +0x3CB) for a SPAWN_SQUADRON object: HangarSystem::set_spawn_enabled. Unknown ids are
     // ignored. Not called yet: the Lua object bridge has no hook for the setter (it only stores
     // ScriptObjectState::garrison_spawn).
@@ -1848,14 +1721,6 @@ public:
     // is not cancelled. False when `player` has no cancellable retreat.
     bool cancel_retreat(int32_t player, bool by_player);
     bool retreat_cancellable(int32_t player) const;
-    // the cancels of the last tick and of the commands before it (presentation read for the
-    // *_Retreat_Cancel_SFXEvent lines; dropped at the next tick's start once a tick reported them, not saved).
-    struct RetreatCancel {
-        int32_t player = -1;
-        bool by_player = false;
-        std::vector<objects::ObjectId> units;  // the retreat list at the cancel (the side's live movers, ascending id)
-    };
-    std::span<const RetreatCancel> retreat_cancels() const { return retreat_cancels_; }
     // mcx4 t13 (presentation read; MCX4_PRES_RE_ANSWERS_2 Q4, 0x340920): retail's refusal code for the HUD line: as
     // retreat_block, with its 6 split into 3 (an interdict entry), 4 (a Retreat_Prevention entry), 1 (the story's
     // DISABLE_RETREAT) and 6 (a super weapon in space).
@@ -2237,14 +2102,10 @@ private:
     // height; each placed member blocks the later ones; no free spot -> `at`.
     void script_member_spots(const TacticalMode& mode, std::span<const uint32_t> members, Vec3 at, float yaw_deg,
                              std::vector<Vec3>& out) const;
-    std::vector<LandingUnload> landings_unloaded_;    // transient (not saved): see landings_unloaded()
-    std::vector<RetreatCancel> retreat_cancels_;      // trl2 t04, transient (not saved): see retreat_cancels()
-    size_t retreat_cancels_mark_ = 0;                 // how many of them the last tick reported
-    std::vector<ProductionDone> production_done_;     // q6 t19, transient (not saved): see production_done()
-    PresentationEvents presentation_;  // transient, outside the CRC (drain_presentation)
+    BattleRecords records_;  // #823: the outbound records (records(); not saved, not hashed)
     bool emit_presentation_ = false;
     void present(PresentationEventKind kind, int32_t player, objects::ObjectId builder, int32_t type, uint32_t order) {
-        if (emit_presentation_) presentation_.push_back({kind, player, type, builder, order, frame_});
+        if (emit_presentation_) records_.presentation_.push_back({kind, player, type, builder, order, frame_});
     }
     // #327 t06: PresentationEventKind::UnitDied (presentation_events.hpp).
     void present_unit_died(int32_t owner, objects::ObjectId id, uint32_t type, int32_t clone_type, objects::ObjectId clone,
@@ -2257,7 +2118,7 @@ private:
         e.y = at.y;
         e.z = at.z;
         e.spin = clone != objects::kNoObjectId && spin_wreck(clone) != nullptr;  // #357: Start_Die at the wreck's end
-        presentation_.push_back(e);
+        records_.presentation_.push_back(e);
     }
     // #357: PresentationEventKind::SpinAwayEnded - spin-away wreck `clone` (of `clone_type`, owned by `owner`) ended at `at`.
     void present_spin_end(int32_t owner, objects::ObjectId clone, int32_t clone_type, const Vec3& at) {
@@ -2268,7 +2129,7 @@ private:
         e.x = at.x;
         e.y = at.y;
         e.z = at.z;
-        presentation_.push_back(e);
+        records_.presentation_.push_back(e);
     }
     void reinforce(TacticalMode& mode, SimRng& rng, bool force_empty_sides);
     // The S10 stand-in [port] (the one copy; BattleAi::standin_orders calls it): each movable unit not skipped
@@ -2875,8 +2736,6 @@ private:
     const galactic::ConflictRules* rules_;
     galactic::BattleRequest req_;
     BattleConfig cfg_;
-    std::vector<objects::ObjectId> engines_restarted_;  // engines_restarted() (presentation)
-    std::vector<HyperspaceSfx> hyperspace_sfx_;         // hyperspace_sfx() (presentation, not saved / hashed)
     bool space_ = true;
     terrain::MapData map_;
     std::optional<tactical::Aabb> land_box_;  // #156: land_terrain_box(map_.terrain), set with map_ in setup()
@@ -2965,32 +2824,13 @@ private:
     void register_clone_obstacle(TacticalMode& mode, objects::ObjectHandle clone, int32_t clone_type);
     void kill_pushed_clones(TacticalMode& mode, SimRng& rng);
     std::vector<AttachedEffect> effects_;
-    std::vector<StoryGeneric> story_generics_;  // this tick's generic story names
-    std::vector<objects::ObjectId> story_reinforced_;  // L1/S4 wave 2b: reserve units deployed this tick
     std::vector<uint8_t> retreat_off_;                // per player, 1 = retreat disabled by the story
     std::vector<uint8_t> reinf_off_;                  // per player, 1 = reinforcements disabled by the story
     float bombard_delay_override_ = 0.0f;             // BOMBARD_DELAY seconds
-    std::vector<objects::ObjectId> ability_finished_;  // S7 t15 A1: signal 0x29 this tick (not saved: read the same tick)
     std::vector<std::pair<uint32_t, OrderReplacedListener>> order_replaced_listeners_;  // token order
     std::function<void(objects::ObjectId)> formation_leave_;  // #539: set_formation_leave (the battle AI's follow drop)
     uint32_t next_listener_token_ = 1;
     // --- S4 garrisons / capture (owner: S4 agent; tactical_battle_garrison.cpp; no-ops without the garrison lib) ---
-    std::vector<StoryGarrisonEvent> story_garrisoned_;
-    std::vector<StoryCaptureEvent> story_captured_;
-    std::vector<StoryGarrisonEvent> story_vacated_;  // presentation only (not saved / hashed)
-    std::vector<AbilityToggleEvent> ability_toggles_;  // presentation only (not saved / hashed)
-    std::vector<StrikeEvent> strike_starts_;           // presentation only (not saved / hashed)
-    size_t strike_starts_mark_ = 0;
-    std::vector<BombardFlashEvent> bombard_flashes_;   // #314 presentation only (not saved / hashed)
-    size_t bombard_flashes_mark_ = 0;
-    std::vector<BountyPaid> bounties_paid_;            // #664 presentation only (not saved / hashed)
-    size_t bounties_paid_mark_ = 0;
-    std::vector<SummonSpawn> summon_spawns_;           // presentation only (not saved / hashed)
-    size_t summon_spawns_mark_ = 0;
-    size_t ability_toggles_mark_ = 0;
-    size_t story_vacated_mark_ = 0;                  // entries the last tick reported
-    std::vector<PadEvent> pad_events_;               // presentation only (not saved / hashed)
-    size_t pad_events_mark_ = 0;
     bool pad_build_sfx_ = false;                     // set by tactical_build around its pad_build call
     void s4_owner_changed(TacticalMode& mode, objects::ObjectId id, int32_t old_owner, int32_t owner);  // change_owner()
     // one object's script owner change (change_owner(), else store + trees + fog / garrison hooks), and the
@@ -3136,14 +2976,11 @@ private:
     tactical::abilities::SpecialWeaponWorld l1_target_world(const TacticalMode& mode) const;  // the target-test hooks only
     tactical::abilities::SpecialWeaponSystem l1_sw_;
     std::vector<std::pair<int32_t, uint32_t>> l1_desc_cache_;  // (type, desc index), lookup only
-    std::vector<tactical::abilities::SpecialWeaponEvent> l1_sw_events_;
     tactical::movement::HyperspaceDepartures l1_jumps_;
     tactical::movement::EngineControl l1_engines_;
     tactical::abilities::SpaceFieldIndex l1_fields_;
     L1Constants l1_k_;
     std::vector<objects::ObjectId> l1_in_asteroid_;  // ASTEROID_FIELD_DAMAGE stamps set (ascending id)
-    std::vector<objects::ObjectId> l1_asteroid_hits_;  // presentation only (not saved / hashed)
-    std::vector<GravityPowerEvent> gravity_power_;     // presentation only (not saved / hashed)
     void l1_fields(uint32_t frame, SimRng& rng);  // BattleHooks::before_units (combat phase D start)
     // --- OI tactical: crush (MOVEMENT.md 5.5): the movement tick's CrushEvents, applied as Take_Damage at combat phase
     //     D start (BattleHooks::before_units) so the deaths are reported by this tick's combat. ---
@@ -3229,7 +3066,6 @@ private:
         int32_t type = -1;  // the dead dummy's type (Death_By_TSW_Replacements)
         Vec3 pos{}, facing{};
     };
-    int32_t l1_tsw_kill_owner_ = -1;
     int32_t l1_tsw_story_winner_ = -1;
     std::vector<L1TswDebris> l1_tsw_debris_;
     void l1_tsw_destruction(TacticalMode& mode, const tactical::abilities::SpecialWeaponEvent& e);
@@ -3667,7 +3503,6 @@ private:
         std::vector<uint32_t> pending;        // space: types not launched yet
     };
     std::vector<SkGarrison> sk_garrisons_;
-    std::vector<int32_t> sk_redelivered_;     // this tick's expiries (presentation only, not saved / hashed)
     void sk_garrison_setup();                 // setup, after the start forces are placed
     // tru3 t05 (Garrison_Upgrade_Ability, AbilityHost::garrison_types): append to / erase the first occurrence from
     // `player`'s garrison type list. [port] A player without a garrison entry (no start-force member) is skipped: retail's
@@ -3689,7 +3524,6 @@ private:
     void hg_land_launch(TacticalMode& mode, const tactical::hangar::LaunchRequest& r, SimRng& rng);  // r3g t03
     bool hg_move_done(objects::ObjectId id) const;  // the "move finished" (signal 10) test of a land launch
     tactical::hangar::EngineLoops engine_loops_;
-    std::vector<tactical::hangar::EngineLoopRequest> engine_loop_requests_;
     std::vector<int32_t> hg_tech_bonus_;         // per player: station-upgrade tech levels in this battle [port]
     std::vector<StationUpgrade> hg_upgrades_;
     uint32_t hg_launches_ = 0;

@@ -146,7 +146,7 @@ void TacticalBattle::pay_kill_bounty(const TacticalMode& mode, const Unit& victi
         if (!(f > 0.0f)) continue;
         const int32_t n = bounty_credits(f, b);
         credits_add_(p, static_cast<float>(n));
-        bounties_paid_.push_back({p, n, st.position(victim.h), static_cast<int32_t>(victim.type)});  // #664
+        records_.bounties_paid_.push_back({p, n, st.position(victim.h), static_cast<int32_t>(victim.type)});  // #664
         ++stats_.bounties;
         stats_.bounty_credits += n;
     }

@@ -112,7 +112,7 @@ struct CampaignBattleOptions {
     // GalacticAiWorld::record_object_removal (which filters AI owners / UNIT_AI / TRANSPORT). Unset: nothing.
     std::function<void(int32_t owner, uint32_t object_type, uint32_t original_type, bool survived)> object_removed;
     // #50 t09: presentation only. Called once at each battle end, after the battle's last tick and just before the
-    // battle is dropped, so a host can drain what the last tick emitted (TacticalBattle::drain_presentation); the host's
+    // battle is dropped, so a host can drain what the last tick emitted (BattleRecords::drain_presentation); the host's
     // own per-tick drain runs after the tick, when the battle is already gone. Unset: nothing.
     std::function<void(TacticalBattle& battle)> battle_dropping;
     // --- end battle host ---

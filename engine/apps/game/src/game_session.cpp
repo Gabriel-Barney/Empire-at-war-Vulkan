@@ -344,7 +344,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
 #endif
     // #50 t09: the battle's last tick's presentation events, before CampaignBattles drops it (collect_presentation).
     bo.battle_dropping = [this](sim::TacticalBattle& b) {
-        if (presentation_on_) b.drain_presentation(dropped_presentation_);
+        if (presentation_on_) b.records().drain_presentation(dropped_presentation_);
     };
     if (spec_.kind == SessionKind::Skirmish) {
         const terrain::MapData* mp = &skirmish_map_;
@@ -961,7 +961,7 @@ void GameSession::collect_presentation() {
     }
     if (sim::TacticalBattle* b = battles_->battle()) {
         b->set_emit_presentation(true);
-        b->drain_presentation(presentation_);
+        b->records().drain_presentation(presentation_);
     }
 }
 

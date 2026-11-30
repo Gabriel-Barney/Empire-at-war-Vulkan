@@ -3598,9 +3598,9 @@ void BattleAi::unit_left_task_force_live(int32_t object_id) {
         if (st.alive(m) && st.container(m) == h && cs.has_unit(st.id(m))) cs.reset_stickiness(st.id(m));
 }
 
-// S7 t15 A1: the tick's signal 0x29 list (TacticalBattle::ability_finished_events).
+// S7 t15 A1: the tick's signal 0x29 list (BattleRecords::ability_finished_events).
 std::vector<int32_t> BattleAi::ability_finished() {
-    const std::span<const objects::ObjectId> ids = b_->ability_finished_events();
+    const std::span<const objects::ObjectId> ids = b_->records().ability_finished_events();
     return std::vector<int32_t>(ids.begin(), ids.end());
 }
 
@@ -3629,13 +3629,13 @@ bool BattleAi::landing_in_flight(int32_t player, int32_t key) const {
 
 std::vector<ai::tactical::TacticalAiHost::ProductionCompleted> BattleAi::production_completed() {
     std::vector<ai::tactical::TacticalAiHost::ProductionCompleted> out;
-    for (const TacticalBattle::ProductionDone& d : b_->production_done()) out.push_back({d.player, static_cast<int32_t>(d.type)});
+    for (const TacticalBattle::ProductionDone& d : b_->records().production_done()) out.push_back({d.player, static_cast<int32_t>(d.type)});
     return out;
 }
 
 std::vector<ai::tactical::ReinforcementsUnloaded> BattleAi::reinforcements_unloaded() {
     std::vector<ai::tactical::ReinforcementsUnloaded> out;
-    for (const TacticalBattle::LandingUnload& rec : b_->landings_unloaded()) {
+    for (const TacticalBattle::LandingUnload& rec : b_->records().landings_unloaded()) {
         ai::tactical::ReinforcementsUnloaded r;
         r.player = rec.owner;
         r.key = rec.galactic_id;

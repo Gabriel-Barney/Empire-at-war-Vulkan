@@ -137,38 +137,8 @@ void TacticalBattle::build_service_graph() {
             consume_kill_events(*tick_.mode, *tick_.rng);
         }
     });
-    g.add("clear", 0, bit(cSignals), [this] {
-        story_generics_.clear();
-        story_reinforced_.clear();  // L1/S4 wave 2b story hook: this tick's reserve deployments
-        ability_finished_.clear();  // S7 t15 A1: this tick's signal 0x29
-        landings_unloaded_.clear();  // signal 0x19 records of the last tick
-        // the cancel records the last tick reported; a player cancel from this tick's commands (before the tick)
-        // stays for the host's read after it.
-        retreat_cancels_.erase(retreat_cancels_.begin(), retreat_cancels_.begin() + static_cast<std::ptrdiff_t>(retreat_cancels_mark_));
-        retreat_cancels_mark_ = 0;
-        production_done_.clear();    // signal 0x22 records of the last tick
-        story_garrisoned_.clear();  // S4: this tick's garrison entries / structure captures
-        story_captured_.clear();
-        l1_asteroid_hits_.clear();  // mcx4 t13
-        gravity_power_.clear();
-        sk_redelivered_.clear();
-        // drop only what the last tick already reported; exits ordered between ticks (Leave_Garrison, eject)
-        // stay for this tick's readers.
-        story_vacated_.erase(story_vacated_.begin(), story_vacated_.begin() + static_cast<std::ptrdiff_t>(story_vacated_mark_));
-        story_vacated_mark_ = 0;
-        pad_events_.erase(pad_events_.begin(), pad_events_.begin() + static_cast<std::ptrdiff_t>(pad_events_mark_));
-        pad_events_mark_ = 0;
-        ability_toggles_.erase(ability_toggles_.begin(), ability_toggles_.begin() + static_cast<std::ptrdiff_t>(ability_toggles_mark_));
-        ability_toggles_mark_ = 0;
-        strike_starts_.erase(strike_starts_.begin(), strike_starts_.begin() + static_cast<std::ptrdiff_t>(strike_starts_mark_));
-        strike_starts_mark_ = 0;
-        bombard_flashes_.erase(bombard_flashes_.begin(), bombard_flashes_.begin() + static_cast<std::ptrdiff_t>(bombard_flashes_mark_));
-        bombard_flashes_mark_ = 0;
-        bounties_paid_.erase(bounties_paid_.begin(), bounties_paid_.begin() + static_cast<std::ptrdiff_t>(bounties_paid_mark_));
-        bounties_paid_mark_ = 0;
-        summon_spawns_.erase(summon_spawns_.begin(), summon_spawns_.begin() + static_cast<std::ptrdiff_t>(summon_spawns_mark_));
-        summon_spawns_mark_ = 0;
-    });
+    // the last tick's records go (BattleRecords::begin_tick: a list the commands add to between ticks keeps those)
+    g.add("clear", 0, bit(cSignals), [this] { records_.begin_tick(); });
     // S8 t17 (FIGHTER_FLYING §4.10 B): squadron of the shared team target, before this tick's orders
     g.add("share_groups", kAll, kAll, [this] { share_groups_sync(); });
     g.add("weather", kAll, kAll, [this] { l1_weather_tick(*tick_.rng); });  // L1 systems: land weather service
@@ -403,14 +373,7 @@ void TacticalBattle::tick(TacticalMode& mode, SimRng& rng, const ParallelFor& pf
     }
     svc_graph_->run(pf, svc_mode_, svc_check_.get());
     tick_ = TickContext{};
-    story_vacated_mark_ = story_vacated_.size();  // reported by this tick
-    pad_events_mark_ = pad_events_.size();
-    ability_toggles_mark_ = ability_toggles_.size();
-    strike_starts_mark_ = strike_starts_.size();
-    bombard_flashes_mark_ = bombard_flashes_.size();
-    bounties_paid_mark_ = bounties_paid_.size();
-    summon_spawns_mark_ = summon_spawns_.size();
-    retreat_cancels_mark_ = retreat_cancels_.size();
+    records_.end_tick();  // the records so far are this tick's report
 }
 
 }  // namespace alamo::sim

@@ -205,7 +205,7 @@ public:
     // the call) [port: a wrapper the script keeps resolves only during the call].
     void scoring_tactical_death(objects::ObjectStore& store, objects::ObjectHandle object, int32_t killer);
     // storyb t14 (signal 0x22, a tactical build finished): Tactical_Production_End_Event(type, player, nil location);
-    // the battle host calls it for TacticalBattle::production_done after its tick (land builds go to the pool).
+    // the battle host calls it for BattleRecords::production_done after its tick (land builds go to the pool).
     void scoring_tactical_production(uint32_t type, int32_t player);
     // ui1 t05 (legacy docs/re/GAME_SCORING.md §7, 0x485760): the statistics dialog's value for `control_id`
     // (IDC_MILITARY_EFFICIENCY_STATIC, IDC_CONQUEST_EFFICIENCY_STATIC, IDC_KILL_EFFICIENCY_STATIC, IDC_TITLE_STATIC, ...):
