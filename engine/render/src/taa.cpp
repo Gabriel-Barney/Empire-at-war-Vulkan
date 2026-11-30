@@ -165,8 +165,8 @@ static_assert(sizeof(VelocityPush) == 80);
 constexpr VkFormat kVelocityFormat = VK_FORMAT_R32G32B32A32_SFLOAT;  // previous uv, previous NDC depth, valid
 
 constexpr VkFormat kHistoryFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-constexpr VkFormat kFsrMotionFormat = VK_FORMAT_R32G32_SFLOAT;  // [port] FSR motion vectors (the RHI has no RG16F)
-constexpr VkFormat kFsrDepthFormat = VK_FORMAT_R32_SFLOAT;      // [port] FSR depth copy
+constexpr VkFormat kUpscaleMotionFormat = VK_FORMAT_R32G32_SFLOAT;  // [port] FSR motion vectors (the RHI has no RG16F)
+constexpr VkFormat kUpscaleDepthFormat = VK_FORMAT_R32_SFLOAT;      // [port] FSR depth copy
 constexpr VkFormat kDepthHistoryFormat = VK_FORMAT_R32_SFLOAT;  // linear view distance, written by the DEPTH pass
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;  // VS declares the block too
 
@@ -235,8 +235,8 @@ void TaaPass::shutdown() {
     for (rhi::RenderTarget& t : history_) t.shutdown();
     for (rhi::RenderTarget& t : depth_history_) t.shutdown();
     velocity_.shutdown();
-    fsr_motion_.shutdown();
-    fsr_depth_.shutdown();
+    upscale_motion_.shutdown();
+    upscale_depth_.shutdown();
     cache_.shutdown(false);
     samplers_.shutdown();
     ctx_ = nullptr;
@@ -375,14 +375,14 @@ ViewMatrices TaaPass::begin_frame(const ViewMatrices& view, bool provisional) {
     }
     float jx = 0, jy = 0;
     ViewMatrices j;
-    if (fsr_phases_ > 0) {  // [port] FSR: its sequence; pixel space y down, render()'s NDC y up
-        upscale_jitter_pixels(frame_++, fsr_phases_, jx, jy);
-        fsr_jx_ = jx;
-        fsr_jy_ = jy;
+    if (upscale_phases_ > 0) {  // [port] FSR: its sequence; pixel space y down, render()'s NDC y up
+        upscale_jitter_pixels(frame_++, upscale_phases_, jx, jy);
+        upscale_jx_ = jx;
+        upscale_jy_ = jy;
         j = jitter_view(view, jx, -jy);
     } else {
         taa_jitter_pixels(frame_++, jx, jy);
-        fsr_jx_ = fsr_jy_ = 0.0f;
+        upscale_jx_ = upscale_jy_ = 0.0f;
         j = jitter_view(view, jx, jy);
     }
     cam_ = taa_camera(view);
@@ -611,15 +611,15 @@ bool TaaPass::ensure_fsr_targets(VkExtent2D ext) {
     auto same = [&](const rhi::RenderTarget& t) {
         return t.has_color() && t.extent().width == ext.width && t.extent().height == ext.height;
     };
-    if (same(fsr_motion_) && same(fsr_depth_) && same(velocity_)) return true;
-    if (fsr_motion_.has_color() || velocity_.has_color()) ctx_->wait_idle();  // resize: old images may be in flight
+    if (same(upscale_motion_) && same(upscale_depth_) && same(velocity_)) return true;
+    if (upscale_motion_.has_color() || velocity_.has_color()) ctx_->wait_idle();  // resize: old images may be in flight
     struct Spec {
         rhi::RenderTarget* t;
         VkFormat f;
         const char* name;
     };
-    const Spec specs[3] = {{&fsr_motion_, kFsrMotionFormat, "render.fsr_motion"},
-                           {&fsr_depth_, kFsrDepthFormat, "render.fsr_depth"},
+    const Spec specs[3] = {{&upscale_motion_, kUpscaleMotionFormat, "render.upscale_motion"},
+                           {&upscale_depth_, kUpscaleDepthFormat, "render.upscale_depth"},
                            {&velocity_, kVelocityFormat, "render.taa_velocity"}};
     for (const Spec& sp : specs) {
         sp.t->shutdown();
@@ -628,8 +628,8 @@ bool TaaPass::ensure_fsr_targets(VkExtent2D ext) {
         d.name = sp.name;
         if (!sp.t->init(*alloc_, d, ext)) {
             log::errorf("render", "FSR input target %s (%ux%u) could not be created", sp.name, ext.width, ext.height);
-            fsr_motion_.shutdown();
-            fsr_depth_.shutdown();
+            upscale_motion_.shutdown();
+            upscale_depth_.shutdown();
             velocity_.shutdown();
             return false;
         }
@@ -646,7 +646,7 @@ bool TaaPass::ensure_motion_pipeline() {
     if (motion_pipe_) return true;
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes({g_taa_vs, sizeof(g_taa_vs)});
     const std::vector<uint32_t> ps = rhi::spirv_from_bytes({g_taa_ps_motion, sizeof(g_taa_ps_motion)});
-    const VkFormat formats[2] = {kFsrMotionFormat, kFsrDepthFormat};
+    const VkFormat formats[2] = {kUpscaleMotionFormat, kUpscaleDepthFormat};
     rhi::GraphicsPipelineDesc d;
     d.vs_spirv = vs;
     d.fs_spirv = ps;
@@ -655,13 +655,13 @@ bool TaaPass::ensure_motion_pipeline() {
     d.raster.cull = VK_CULL_MODE_NONE;
     d.color_formats = {formats, 2};
     d.layout = layout_motion_;
-    d.name = "render.fsr_motion";
+    d.name = "render.upscale_motion";
     motion_pipe_ = cache_.create_graphics(d);
     if (!motion_pipe_) log::errorf("render", "FSR motion-vector pipeline could not be created");
     return motion_pipe_ != VK_NULL_HANDLE;
 }
 
-bool TaaPass::fsr_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0) {
+bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0) {
     history_valid_ = false;  // set again below once this frame's camera is the previous one
     if (!scene.has_color() || !scene.has_depth()) return false;
     const VkExtent2D ext = scene.extent();
@@ -681,8 +681,8 @@ bool TaaPass::fsr_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarg
     pc.texel[2] = w;
     pc.texel[3] = h;
     // Jittered uv - un-jittered uv: the projection moved by (jx, -jy) pixels in y-up NDC = (jx, jy) pixels in y-down uv.
-    pc.params[0] = fsr_jx_ / w;
-    pc.params[1] = fsr_jy_ / h;
+    pc.params[0] = upscale_jx_ / w;
+    pc.params[1] = upscale_jy_ / h;
     pc.params[2] = reset_now_ ? 1.0f : 0.0f;
     const bool velocity = !reset_now_ && !movers_.empty() && hot_set0 && ensure_velocity_pipelines(scene.depth().vk_format());
     pc.params[3] = velocity ? 1.0f : 0.0f;
@@ -711,10 +711,10 @@ bool TaaPass::fsr_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarg
         }
         fn.vkUpdateDescriptorSets(ctx_->device(), 2, wr, 0, nullptr);
     }
-    fsr_motion_.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
-    fsr_depth_.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
+    upscale_motion_.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
+    upscale_depth_.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
     VkRenderingAttachmentInfo ca[2];
-    rhi::RenderTarget* outs[2] = {&fsr_motion_, &fsr_depth_};
+    rhi::RenderTarget* outs[2] = {&upscale_motion_, &upscale_depth_};
     for (int i = 0; i < 2; ++i) {
         ca[i] = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
         const rhi::Image& im = outs[i]->color();
@@ -741,8 +741,8 @@ bool TaaPass::fsr_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarg
     fn.vkCmdPushConstants(cmd, layout_motion_, kPushStages, 0, sizeof pc, &pc);
     fn.vkCmdDraw(cmd, 3, 1, 0, 0);
     fn.vkCmdEndRendering(cmd);
-    fsr_motion_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
-    fsr_depth_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
+    upscale_motion_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
+    upscale_depth_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     prev_ = cam_;
     history_valid_ = true;
     return true;
@@ -750,8 +750,8 @@ bool TaaPass::fsr_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarg
 
 // ------------------------------------------------------------------------------------------- Renderer hooks
 
-ViewMatrices RendererCore::taa_begin(const ViewMatrices& view, const RecordOptions& opts, uint32_t fsr_phases) {
-    if (!opts.taa && fsr_phases == 0) {
+ViewMatrices RendererCore::taa_begin(const ViewMatrices& view, const RecordOptions& opts, uint32_t upscale_phases) {
+    if (!opts.taa && upscale_phases == 0) {
         if (taa_) taa_->reset();  // the history is stale once a frame went without it (mode switch)
         return view;
     }
@@ -763,7 +763,7 @@ ViewMatrices RendererCore::taa_begin(const ViewMatrices& view, const RecordOptio
             return view;
         }
     }
-    taa_->set_fsr_jitter(fsr_phases);  // a change of mode or of the render / display ratio restarts the history
+    taa_->set_upscale_jitter(upscale_phases);  // a change of mode or of the render / display ratio restarts the history
     return taa_->begin_frame(view, opts.taa_provisional);
 }
 

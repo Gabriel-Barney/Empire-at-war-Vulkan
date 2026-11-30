@@ -1152,11 +1152,11 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         }
         taa_->commit_motion(instances);
         if (xess_on) {  // [port] XeSS: the same inputs as FSR, then the upscale into xess_->output()
-            fsr_out = taa_->fsr_inputs(frame, primary, out, b.set0) && xess_->dispatch(primary, out, *taa_, taa_->history_reset());
+            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0) && xess_->dispatch(primary, out, *taa_, taa_->history_reset());
             st.xess = fsr_out;
             st.taa_reset = fsr_out && taa_->history_reset();
         } else if (fsr_on) {  // [port] FSR: motion vectors + depth of the resolved scene, then the upscale into fsr_->output()
-            fsr_out = taa_->fsr_inputs(frame, primary, out, b.set0) &&
+            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0) &&
                       fsr_->dispatch(primary, out, *taa_, opts.fsr_sharpness, opts.frame_ms, taa_->history_reset());
             st.fsr = fsr_out;
             st.taa_reset = fsr_out && taa_->history_reset();

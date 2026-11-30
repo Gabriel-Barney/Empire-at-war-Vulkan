@@ -205,8 +205,8 @@ bool FsrPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& t
     const VkExtent2D render = scene.extent();
     scene.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     output_.transition_color(fn, cmd, rhi::ImageState::General);
-    rhi::RenderTarget& mv = taa.fsr_motion();
-    rhi::RenderTarget& depth = taa.fsr_depth();
+    rhi::RenderTarget& mv = taa.upscale_motion();
+    rhi::RenderTarget& depth = taa.upscale_depth();
     const uint32_t read = FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ;  // SHADER_READ_ONLY_OPTIMAL (the inputs' ShaderRead)
     ffxDispatchDescUpscale dd{};
     dd.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
@@ -216,7 +216,7 @@ bool FsrPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& t
     dd.motionVectors = image_resource(mv.color().handle, mv.color().vk_format(), render, FFX_API_RESOURCE_USAGE_READ_ONLY, read);
     dd.output = image_resource(output_.color().handle, output_.color().vk_format(), display_, FFX_API_RESOURCE_USAGE_UAV,
                                FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
-    dd.jitterOffset = {taa.fsr_jitter_x(), taa.fsr_jitter_y()};
+    dd.jitterOffset = {taa.upscale_jitter_x(), taa.upscale_jitter_y()};
     dd.motionVectorScale = {static_cast<float>(render.width), static_cast<float>(render.height)};  // uv -> pixels
     dd.renderSize = {render.width, render.height};
     dd.upscaleSize = {display_.width, display_.height};

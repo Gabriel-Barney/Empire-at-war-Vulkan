@@ -278,8 +278,8 @@ bool XessPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& 
     const VkExtent2D render = scene.extent();
     scene.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     output_.transition_color(fn, cmd, rhi::ImageState::General);
-    rhi::RenderTarget& mv = taa.fsr_motion();
-    rhi::RenderTarget& depth = taa.fsr_depth();
+    rhi::RenderTarget& mv = taa.upscale_motion();
+    rhi::RenderTarget& depth = taa.upscale_depth();
     // Velocity in uv units -> pixels of the input (the scale is a context setting; render size can change per frame).
     rt_->velocity_scale(rt_->ctx, static_cast<float>(render.width), static_cast<float>(render.height));
     xess_vk_execute_params_t ep{};
@@ -289,8 +289,8 @@ bool XessPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& 
     ep.outputTexture = view_info(output_.color(), display_);
     // Render pixels, +y down: the same convention as FSR's jitterOffset (checked 2026-11-13 on Endor: the three flipped
     // signs blur the picture and keep a still camera moving, alamo_render_xess_tests' settle check fails).
-    ep.jitterOffsetX = taa.fsr_jitter_x();
-    ep.jitterOffsetY = taa.fsr_jitter_y();
+    ep.jitterOffsetX = taa.upscale_jitter_x();
+    ep.jitterOffsetY = taa.upscale_jitter_y();
     ep.exposureScale = 1.0f;
     ep.resetHistory = reset ? 1u : 0u;
     ep.inputWidth = render.width;
