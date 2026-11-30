@@ -1,5 +1,5 @@
-# R3 render side - animated sim units: SimAnimDriver (interim visual driver over alamo_anim, fed from R1 snapshots)
-# whose poses reach the GPU through Instance::bone_world (the renderer's skinned palettes). No Vulkan code here.
+# R3 render side - animated sim units: AnimPoseCache (poses of the sim-owned AnimWorld; the snapshot-fed
+# SimAnimDriver fallback lives in engine/render/stand_ins, alamo_render_stand_ins) whose poses reach the GPU through Instance::bone_world (the renderer's skinned palettes). No Vulkan code here.
 # Hooked into alamo_render --sim (app/sim_main.cpp, ALAMO_RENDER_HAVE_ANIM_DRIVER) and SimInstanceBuilder's pose
 # source. Needs engine/anim built with engine/objects (anim::type_anim_params).
 if(NOT TARGET alamo_anim OR NOT TARGET alamo_objects OR NOT TARGET alamo_assets)
@@ -7,7 +7,7 @@ if(NOT TARGET alamo_anim OR NOT TARGET alamo_objects OR NOT TARGET alamo_assets)
   return()
 endif()
 
-add_library(alamo_render_anim STATIC src/sim_anim_driver.cpp src/anim_pose_cache.cpp)
+add_library(alamo_render_anim STATIC src/anim_pose_cache.cpp)  # SimAnimDriver: engine/render/stand_ins
 add_library(alamo::render_anim ALIAS alamo_render_anim)
 target_include_directories(alamo_render_anim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(alamo_render_anim PUBLIC alamo_anim alamo_assets alamo_objects PRIVATE alamo_engine_flags)

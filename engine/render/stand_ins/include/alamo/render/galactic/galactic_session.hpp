@@ -1,4 +1,4 @@
-// alamo_render_galactic - R2 galactic campaign driver for the renderer (alamo_render --galactic, the R2 tests):
+// alamo_render_stand_ins - R2 galactic campaign driver for the renderer (alamo_render --galactic, the R2 tests):
 // SimHost::start_galactic on a campaign (synthetic galaxy or a real FoC campaign), one tick at a time so the caller
 // can snapshot / render between ticks, plus GalacticOrders, a deterministic stand-in for the players' galactic
 // orders so fleets fly and planets change hands on screen. It is a renderer test stand-in; the game's galactic AI
@@ -29,6 +29,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/render/galactic/galactic_snapshot.hpp"
 #include "alamo/render/galactic/galactic_view.hpp"
+#include "alamo/render/galactic/galactic_view_options.hpp"
 #include "alamo/sim/sim_host.hpp"
 
 namespace alamo::render {
@@ -95,12 +96,6 @@ std::unique_ptr<GalacticWorld> load_galactic_world(std::unique_ptr<FileProvider>
                                                    std::string* error = nullptr);
 inline constexpr const char* kDefaultGalacticCampaign = "Sandbox_Heart_Of_The_Maw_Underworld";
 
-// Viewpoint (route colours) and neutral-player flags of a running sim: the first human player (else 0). Route sides
-// (FIXPASS_GALACTIC 3.1) by faction NAME: GameConstants Good_Side_Name (GalacticRules constants) -> kRouteSideGood,
-// `evil_side_name` (default "": GameConstants Evil_Side_Name from the GalacticRules constants; no built-in
-// name) -> kRouteSideEvil, any other non-neutral faction -> kRouteSideOther (Corrupt).
-GalacticViewOptions galactic_view_options(const galactic::GalacticSim& sim, std::string_view evil_side_name = {});
-// Per player id: 1 when the player is not hostile to `viewpoint` (relation != Enemy, 0x2823e0 [H]; the route Ally rule).
-std::vector<uint8_t> route_friendly_players(const galactic::GalacticSim& sim, int32_t viewpoint);
+// galactic_view_options / route_friendly_players: galactic_view_options.hpp (alamo_render_galactic).
 
 }  // namespace alamo::render
