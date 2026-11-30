@@ -389,11 +389,13 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             // loaded units, containers and garrison state now (after each of the three parts: whichever is read last
             // sees all of them), so a command before the next tick meets them as in the saving run.
             feed_pair_gates();
+            share_groups_sync();  // #915: likewise the squadron share groups (units and containers, Movement's squads, Combat)
             return true;
         }
         case SavePart::Movement:
             if (!(get_system(r, movement_.get()) && get_system(r, &l1_jumps_) && get_system(r, &l1_engines_) && r.done())) return false;
             feed_pair_gates();
+            share_groups_sync();
             return true;
         case SavePart::Combat:
             l1_weather_.set_data(l1_weather_data_.get());  // the saved scenario resolves in it (weather starts on the first service)
@@ -406,7 +408,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             (void)hero_clash_.take_changed();
             hero_clash_sync();
             attach_rocket_terrain();  // the host terrain is not part of the save
-            share_groups_sync();  // derived, not saved (State and Movement are read before Combat)
+            share_groups_sync();  // derived, not saved; synced again after State and Movement (whichever is read last)
             return true;
         case SavePart::Abilities:
             return get_system(r, abilities_.get()) && get_system(r, &l1_sw_) && get_system(r, &l1_fields_) && r.done();
