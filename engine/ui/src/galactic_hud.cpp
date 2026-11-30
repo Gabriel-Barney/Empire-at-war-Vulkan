@@ -213,6 +213,8 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
         if (const int32_t i = find_fmt(table, "land_fleet_%02d", k); i >= 0) land_.push_back(i);
     fleet_header_.clear();
     for (int k = 1; k <= 3; ++k) fleet_header_.push_back(find_fmt(table, "q%d_fleet", k));
+    fleet_badge_.clear();
+    for (int k = 1; k <= 3; ++k) fleet_badge_.push_back(find_fmt(table, "icon_fleet%02d", k));
     pathfinder_.assign(3, -1);
     for (int fl = 0; fl < 3; ++fl)
         for (int r = 0; r < 5; ++r)
@@ -254,8 +256,12 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
                       obj_text_, obj_icon_, balance_pip_, choice_text_, choice_left_, choice_right_, graph_left_, graph_right_,
                       single_text_, single_button_})
         mark(i);
-    for (const auto* v : {&build_pad_, &create_, &queue_, &land_, &fleet_header_})
+    for (const auto* v : {&build_pad_, &create_, &queue_, &land_, &fleet_header_, &fleet_badge_})
         for (int32_t i : *v) mark(i);
+    // #75 t06: organiser-shell components the port does not drive yet, kept off the generic loop (which drew them always,
+    // over the planet's base layout). Slot_00 is retail's lone-hero ability slot, shown only while a pane pad holding one hero
+    // is dragged (docs/re/GALACTIC_ABILITY_ROWS.md, 0x3e8890); space_Pad_1 / space_Pad_02 have no traced driver.
+    for (const char* n : {"Slot_00", "space_Pad_1", "space_Pad_02"}) mark(f(n));
     for (const auto& v : fleet_)
         for (int32_t i : v) mark(i);
     for (int32_t i : pathfinder_) mark(i);
@@ -698,6 +704,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
     set_text(planet_info_, text_or("TEXT_BUTTON_PLANET_INFO", U"Planet Info"));
     // [port: 26.jpg] the tab labels start at their bone (Text_Fleet1 x -471.4 = the text's left edge) with the line's
     // vertical centre on it, so they are drawn here rather than by the generic (centred, wrapped) button text.
+    for (TabLabel& t : tab_label_) t = {};
     for (int k = 0; k < 3 && fonts_; ++k) {
         const int32_t ci = find_fmt(*table_, "text_fleet%d", k + 1);
         if (ci < 0) continue;
@@ -712,7 +719,8 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         if (st.font < 0) continue;
         st.color = c.has_text_color ? c.text_color : Rgba8{0, 0, 0, 255};
         st.align = TextAlign::Left;
-        add_text(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, text_or(key, U"Fleet " + num32(k + 1)), p.center, st);
+        const float width = add_text(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, text_or(key, U"Fleet " + num32(k + 1)), p.center, st);
+        tab_label_[k] = {true, p.center.x + width, p.center.y};
     }
 
     // Generic buttons / texts of the placed components (shell bones or fallbacks).
@@ -862,8 +870,12 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
     constexpr size_t kPanes = kOrganiserPanes;
     GalacticOrganiserPanes panes;
     galactic_organiser_panes(fleets, sel && sel->orbit_local, panes);
+    // `place` (canvas centre, size) replaces the component's own placement: the fleet header on its pane's tab.
+    struct Place {
+        Vec2f center, size;
+    };
     auto draw_slot = [&](int32_t ci, const GalacticFleetSlot& s, std::vector<uint32_t> select, int32_t fleet_index, uint32_t fleet,
-                         uint32_t unit, bool foreign, bool empty = false) {
+                         uint32_t unit, bool foreign, bool empty = false, const Place* place = nullptr) {
         const auto u = static_cast<uint32_t>(ci);
         ButtonRuntime& r = buttons_.state(u);
         r.hidden = false;
@@ -887,9 +899,14 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
         if (!p.placed) return false;
         const CommandBarComponent& c = (*table_)[u];
         const uint32_t layer = layer_of(c, p);
-        const Vec2f sz = buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, p.center, p.size, f.faction_alt, f.time,
-                                       static_cast<int32_t>(layer) - c.base_layer);
-        hit(ci, layer, p.size.x > 0 ? p.rect_center : p.center, p.size.x > 0 ? p.size : (sz.x > 0 ? sz : component_size(u, p)));
+        if (place) {
+            buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, place->center, {}, f.faction_alt, f.time, static_cast<int32_t>(layer) - c.base_layer);
+            hit(ci, layer, place->center, place->size);
+        } else {
+            const Vec2f sz = buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, p.center, p.size, f.faction_alt, f.time,
+                                           static_cast<int32_t>(layer) - c.base_layer);
+            hit(ci, layer, p.size.x > 0 ? p.rect_center : p.center, p.size.x > 0 ? p.size : (sz.x > 0 ? sz : component_size(u, p)));
+        }
         PadSlot ps;
         ps.component = ci;
         ps.select = std::move(select);
@@ -918,6 +935,7 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
         for (size_t fl = 0; fl < fleet_.size(); ++fl) {
             for (const int32_t ci : fleet_[fl]) hide(ci);
             if (fl < fleet_header_.size()) hide(fleet_header_[fl]);
+            if (fl < fleet_badge_.size()) hide(fleet_badge_[fl]);
             if (fl < pathfinder_.size()) hide(pathfinder_[fl]);
         }
     }
@@ -940,7 +958,8 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
                 constexpr int32_t kHeaderAlternate[] = {0, 1, 2, 2};
                 const bool has_header_alternate = fd->emblem >= 0 && fd->emblem < static_cast<int32_t>(std::size(kHeaderAlternate));
                 const int32_t alt = has_header_alternate ? kHeaderAlternate[fd->emblem] : f.faction_alt;
-                buttons_.state(index).alt = alt;
+                ButtonRuntime& hr = buttons_.state(index);
+                hr.alt = alt;
                 const std::string* header_icon = pick(component.icon_texture, 0);
                 if (!header_icon) header_icon = pick(component.icon_alternate_texture, alt);
                 // Some header textures are absent from the atlas. Use the same owner emblem as the map fleet.
@@ -949,9 +968,45 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
                     if (const std::string* emblem = pick(map_fleet.icon_alternate_texture, fd->emblem); emblem && atlas_->find(*emblem))
                         hs.icon = *emblem;
                 }
-                draw_slot(header, hs, fd->enemy ? std::vector<uint32_t>{} : std::vector<uint32_t>{fd->fleet}, fi, fd->fleet, 0, fd->enemy);
+                // #75 t06 [port, Gabriel 2026-11-30]: the retail bone is off screen, so the header sits on the pane's tab,
+                // right of the "Fleet n" label, its art scaled to the tab's height. Without the label it keeps its bone.
+                const TabLabel& tab = tab_label_[fl];
+                const std::string* drawn = !hs.icon.empty() ? &hs.icon : header_icon;
+                const AtlasEntry* art = drawn ? atlas_->find(*drawn) : nullptr;
+                hr.draw_scale = 1.0f;
+                Place place{};
+                const bool on_tab = tab.placed;
+                if (on_tab) {
+                    constexpr float kTabHeaderHeight = 22.0f, kTabHeaderGap = 6.0f;  // canvas units
+                    float w = kTabHeaderHeight;  // no art: a square drag handle
+                    if (art && art->height > 0 && component.scale > 0.0f) {
+                        hr.draw_scale = kTabHeaderHeight / (static_cast<float>(art->height) * component.scale);
+                        w = static_cast<float>(art->width) * component.scale * hr.draw_scale;
+                    }
+                    place = {{tab.right + kTabHeaderGap + 0.5f * w, tab.y}, {w, kTabHeaderHeight}};
+                }
+                draw_slot(header, hs, fd->enemy ? std::vector<uint32_t>{} : std::vector<uint32_t>{fd->fleet}, fi, fd->fleet, 0, fd->enemy,
+                          false, on_tab ? &place : nullptr);
             } else {
                 buttons_.state(static_cast<uint32_t>(fleet_header_[fl])).hidden = true;
+            }
+        }
+        // icon_fleet0{n} (Icon_Alternate i_icon_stealth_zoomed / i_icon_raid_zoomed, Tooltip_Text TEXT_STEALTH_FLEET /
+        // TEXT_RAID_FLEET): the pane's first fleet's stealth or raid marker, as the map stack's badge; hidden otherwise.
+        if (fl < fleet_badge_.size() && fleet_badge_[fl] >= 0) {
+            const auto u = static_cast<uint32_t>(fleet_badge_[fl]);
+            ButtonRuntime& r = buttons_.state(u);
+            const int32_t kind = fd && fd->stealth ? 0 : fd && fd->raid ? 1 : -1;
+            r.hidden = kind < 0;
+            const ComponentPlacement& p = layout_.placement(u);
+            if (kind >= 0 && p.placed) {
+                r.alt = kind;
+                r.tooltip_index = kind;
+                const CommandBarComponent& c = (*table_)[u];
+                const uint32_t layer = layer_of(c, p);
+                const Vec2f sz = buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, p.center, p.size, f.faction_alt, f.time,
+                                               static_cast<int32_t>(layer) - c.base_layer);
+                hit(fleet_badge_[fl], layer, p.size.x > 0 ? p.rect_center : p.center, p.size.x > 0 ? p.size : (sz.x > 0 ? sz : component_size(u, p)));
             }
         }
         const uint32_t pane_fleet = fd ? fd->fleet : 0;

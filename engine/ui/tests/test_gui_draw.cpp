@@ -837,6 +837,7 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
         f.providers.fleets = [](uint32_t, std::vector<ui::GalacticFleet>& out) {
             ui::GalacticFleet fl;
             fl.fleet = 5000;
+            fl.emblem = 1;  // the Empire, as the host's galactic_faction_icon gives (#75 t06: the header on the Fleet 1 tab)
             fl.units = {{5001, "i_button_victory_class.tga", 1, false}, {5002, "I_BUTTON_TIE_FIGHTER.TGA", 3, true}};
             out.push_back(fl);
         };
