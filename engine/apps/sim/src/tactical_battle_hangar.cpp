@@ -1,4 +1,6 @@
-// Battle host side of the hangars, the skirmish station upgrade and the engine-loop requests
+// Battle host side of the hangars, the skirmish station upgrade and the engine-loop requests. #882: the glue that
+// writes battle state is BattleHangarWorks (battle_hangar_works.cpp); this file keeps the setup, the squadron spawn, the
+// live adapter (TacticalBattleHangarHost) and the battle entries that forward to the works.
 // (legacy docs/re/STATION_HANGARS_SOUND.md; engine/tactical/hangar: HangarSystem, EngineLoops, complete_station_upgrade).
 //
 //  * Setup: every battle type with SPAWN_SQUADRON gets a HangarDesc (Starting / Reserve_Spawned_Units_Tech_0..5,
