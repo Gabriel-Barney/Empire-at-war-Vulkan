@@ -1032,6 +1032,44 @@ void test_human_fight() {
     CHECK(!w.sim.planets()[rB].in_battle);
 }
 
+// [port: Gabriel 2026-11-30] a galactic space attack: the attacker's fleet lead (#515) jumps in alone and the rest of its
+// fleet waits in the reserve for the player to bring in; without a lead the cap split starts everything that fits.
+void test_attacker_fleet_lead_first() {
+    for (const bool with_lead : {true, false}) {
+        World w({{pEmpire, rA, tFrigate}, {pEmpire, rA, tCorvette}, {pEmpire, rA, tCorvette}, {pUnder, rB, tFrigate}}, true);
+        w.cm->config().human_choice = BattleChoice::Fight;
+        BattleRequest got;
+        int started = 0;
+        w.cm->start_battle = [&](const BattleRequest& r) {
+            got = r;
+            ++started;
+            return true;
+        };
+        const uint32_t f = w.fleet(rA, pEmpire);
+        CHECK(f != kNoFleet);
+        if (f == kNoFleet) continue;
+        objects::ObjectHandle lead;
+        if (with_lead) {
+            for (objects::ObjectHandle m : w.sim.fleets()[f].contents)
+                if (!w.store.alive(lead) && static_cast<uint32_t>(w.store.type(m)) == tCorvette) lead = m;
+            CHECK(w.sim.execute(pEmpire, commands::ev::set_gui_index(static_cast<uint32_t>(w.store.id(lead)), commands::kPathfinderGuiIndex)) ==
+                  commands::RejectReason::None);
+        }
+        const PlanetIndex hop[] = {rA, rB};
+        CHECK(w.sim.move_fleet_path(pEmpire, f, hop) == commands::RejectReason::None);
+        for (int n = 0; n < 2000 && w.sim.fleets()[f].alive && w.sim.fleets()[f].moving; ++n) w.sim.update();
+        CHECK(started == 1);
+        CHECK(got.forces.size() == 2);
+        if (got.forces.size() != 2) continue;
+        const BattleForces& a = got.forces[1];
+        std::printf("attacker fleet lead %s: start %zu reserve %zu\n", with_lead ? "set" : "unset", a.start.size(), a.reserve.size());
+        CHECK(a.player == pEmpire);
+        if (with_lead) CHECK(a.start.size() == 1 && a.start[0] == lead && a.reserve.size() == 2);
+        else CHECK(a.start.size() == 3 && a.reserve.empty());
+        CHECK(got.forces[0].start.size() == 1);  // the defender's frigate is already there
+    }
+}
+
 // cu8f t03 (CU8F_T03_T05_RE §1.3 / §1.4): the picker runs whenever the planet type names no map, with the planet's stored
 // pick as the preferred name and the defender's map faction; its answer is stored back every time, an empty one included.
 void test_map_picker_store() {
@@ -1955,6 +1993,7 @@ int main() {
     test_overrun_strength();
     test_autoresolve_bypass_rules();
     test_human_fight();
+    test_attacker_fleet_lead_first();
     test_map_picker_store();
     test_human_retreat_after_battle();
     std::printf("pending choice\n");

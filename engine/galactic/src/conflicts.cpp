@@ -1422,6 +1422,16 @@ bool ConflictManager::begin_battle(const ConflictInfo& head, Linked linked, uint
                 for (ObjectHandle m : units)
                     if (sim_->pathfinder(m)) leads.push_back(m);
                 split_space_forces(pl, units, f, forced_type, flagship, leads);
+            } else if (pl == head.attacker && human(pl)) {
+                // [port: Gabriel 2026-11-30] a human attacker's fleet lead (#515) jumps in alone and the rest of its forces wait
+                // in the reserve for the player to bring in, as rule 3 (flagship split) does for a sandbox battle; with no
+                // lead set, the cap split. The defender's orbit forces are already there and an AI side places no
+                // reinforcements, so they keep the cap split.
+                const std::vector<ObjectHandle> units = orbit_units(head.planet, pl);
+                std::vector<ObjectHandle> leads;
+                for (ObjectHandle m : units)
+                    if (sim_->pathfinder(m)) leads.push_back(m);
+                split_space_forces(pl, units, f, kNoIndex, true, leads);
             } else {
                 split_space_forces(pl, orbit_units(head.planet, pl), f);
             }
