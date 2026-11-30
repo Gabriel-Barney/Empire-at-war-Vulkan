@@ -30,6 +30,7 @@ if("data" IN_LIST ALAMO_ENGINE_MODULES AND "objects" IN_LIST ALAMO_ENGINE_MODULE
     src/story_ops.cpp  # L1/S4: Change_Owner, Assemble_Fleet, containment queries
     src/ai_hooks.cpp  # A2 galactic: income ticks, production queries, FleetManagement, AI operations
     src/victory.cpp  # A2 galactic: [port] campaign victory check (victory.hpp)
+    src/victory_monitor.cpp  # #888: the victory monitor behind its part (victory_monitor.hpp)
     src/reveal.cpp     # GALACTIC_REVEAL_CORRUPTION: revealed bytes, pre-step, corruption transitions
     src/visibility.cpp # GALACTIC_REVEAL_CORRUPTION 2: planet visibility modifier lists, sources, fold
     src/fleet_slots.cpp  # Playtest 3 t07: authoritative fleet orbit slots (campaign.hpp FleetState::slot)
@@ -70,6 +71,11 @@ if("data" IN_LIST ALAMO_ENGINE_MODULES AND "objects" IN_LIST ALAMO_ENGINE_MODULE
   add_executable(alamo_galactic_conflict_tests tests/test_conflicts.cpp)
   target_link_libraries(alamo_galactic_conflict_tests PRIVATE alamo_galactic_sim alamo_test_support)
   add_test(NAME alamo_galactic_conflict_tests COMMAND alamo_galactic_conflict_tests)
+
+  # #888: the galactic victory monitor (victory_monitor.hpp) against a fake VictoryHost.
+  add_executable(alamo_galactic_victory_monitor_tests tests/test_victory_monitor.cpp)
+  target_link_libraries(alamo_galactic_victory_monitor_tests PRIVATE alamo_galactic_sim alamo_test_support)
+  add_test(NAME alamo_galactic_victory_monitor_tests COMMAND alamo_galactic_victory_monitor_tests)
 
   # P4 sim - FoC galactic special systems (legacy docs/re/P4_SIM_SYSTEMS.md): hero trigger / respawn, black market, sabotage,
   # hack, income abilities, corruption requirements; 0/1/4/N-worker CRC check; FoC data with ALAMO_FOC_DATA.

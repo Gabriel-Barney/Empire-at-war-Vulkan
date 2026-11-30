@@ -426,24 +426,7 @@ bool GalacticSim::can_see_groundbase_info(int32_t player, PlanetIndex planet) co
 
 // ---- SG 1.4: event-driven victories ------------------------------------------------------------------------------------
 
-void GalacticSim::claim_victory(int32_t player, uint8_t type, int32_t countdown) {
-    if (!valid_player(player)) return;
-    for (const VictoryClaim& c : victory_.claims)
-        if (c.player == player && c.type == type) return;
-    VictoryClaim c;
-    c.player = player;
-    c.type = type;
-    c.frame = frame_;
-    c.countdown = countdown;
-    victory_.claims.push_back(c);
-}
-
-bool GalacticSim::story_victory(int32_t player, bool short_silent) {
-    if (!valid_player(player)) return false;
-    victory_.hold = 0;  // 0x343f80(..., 0): every level, no replay
-    claim_victory(player, kVictoryStoryClaim, short_silent ? 30 : 210);
-    return true;
-}
+// claim_victory / story_victory: victory.cpp (GalacticVictoryMonitor, #888).
 
 ObjectHandle GalacticSim::super_weapon_at(PlanetIndex planet) const {
     if (!valid_planet(planet)) return {};
