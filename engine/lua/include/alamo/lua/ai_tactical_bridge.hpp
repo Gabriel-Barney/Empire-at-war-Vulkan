@@ -81,7 +81,7 @@ public:
                                      double& out) = 0;
 
     // ---- L1 final (script_remaining.hpp). Defaults: -2 = not handled here (the binding then uses the mode's
-    // RemainingScriptHooks; without them it answers nil) ----
+    // ScriptStrikeHooks; without them it answers nil) ----
     // LandTaskForceClass.Bombing_Run(target) / Fire_Orbital_Bombardment(target or position) -> status id, -1 = nil.
     virtual int32_t tf_bombing_run(int32_t /*tf*/, const AiArg& /*target*/, const AiPoint& /*point*/) { return -2; }
     virtual int32_t tf_orbital_bombardment(int32_t /*tf*/, const AiArg& /*target*/, const AiPoint& /*point*/) { return -2; }

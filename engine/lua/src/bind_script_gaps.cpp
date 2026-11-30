@@ -55,9 +55,9 @@ uint32_t cls_markup() {
 }
 
 ObjectBridge* bridge(Call& c) { return c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; }
-TacticalScriptHooks* hooks(Call& c) {
+ScriptHooks* hooks(Call& c) {
     ObjectBridge* b = bridge(c);
-    return b ? b->tactical : nullptr;
+    return b ? b->script_hooks : nullptr;
 }
 objects::ObjectStore* store(Call& c) { return c.vm->host.store; }
 const objects::GameObjectTypes* types(Call& c) { return c.vm->host.types; }
@@ -125,13 +125,13 @@ void destroy_after_sweep(Call& c, int32_t player) {
         if (st->alive(h) && st->has_behavior(h, kBehDestroyAfterFire)) destroy(c, h);
 }
 
-float readiness(TacticalScriptHooks* hk, ObjectHandle h) { return (hk && hk->weapon_readiness) ? hk->weapon_readiness(h) : -1.0f; }
+float readiness(ScriptHooks* hk, ObjectHandle h) { return (hk && hk->weapon_readiness) ? hk->weapon_readiness(h) : -1.0f; }
 
 // §1.1 upgrade gate: SpecialWeaponsAllowed for the player when a space mode exists (this port: the VM's store is a
 // space mode - a land mode's stack holds no space mode) [port]. Unset hook: allowed.
 bool upgrade_gate(Call& c, int32_t player) {
     if (store(c)->mode() != objects::ModeKind::Space) return true;
-    TacticalScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     return !(hk && hk->special_weapons_allowed) || hk->special_weapons_allowed(player);
 }
 
@@ -151,7 +151,7 @@ int m_fire_special_weapon(Call& c) {
     if (ta == TargetArg::Invalid) return c.script_error_stop("%s -- invalid target", kName);
     const Ud* player = c.userdata(2, detail::cls_player());
     if (!player) return c.script_error_stop("%s -- invalid type for parameter 2. Expected player.", kName);
-    TacticalScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     if (station) {
         // §1.1 step 5: the station's special-weapon hard point.
         const float r = (hk && hk->station_readiness) ? hk->station_readiness(self) : -1.0f;
@@ -191,7 +191,7 @@ int m_fire_tactical_superweapon(Call& c) {
     const ObjectHandle self = self_object(c);
     if (!store(c)->has_behavior(self, objects::beh::TacticalSuperWeapon))
         return c.script_error_stop("GameObjectWrapper::Fire_Tactical_Superweapon -- %s is not a tactical superweapon", object_name(c, self).c_str());
-    TacticalScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     return push_bool(c, hk && hk->tsw_fire && hk->tsw_fire(self));
 }
 
@@ -200,7 +200,7 @@ int m_is_tactical_superweapon_ready(Call& c) {
     if (!store(c)->has_behavior(self, objects::beh::TacticalSuperWeapon))
         return c.script_error_stop("GameObjectWrapper::Is_Tactical_Superweapon_Ready -- %s is not a tactical superweapon",
                             object_name(c, self).c_str());
-    TacticalScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     return push_bool(c, hk && hk->tsw_state && hk->tsw_state(self) == 4);  // state 4 = ready [H]
 }
 
@@ -208,7 +208,7 @@ int m_is_tactical_superweapon_ready(Call& c) {
 
 ObjectHandle spawn(Call& c, const objects::SpawnParams& sp) {
     ObjectBridge* b = bridge(c);  // #825: the one spawn hook
-    if (b && b->tactical && b->spawn) return b->spawn(sp, ScriptSpawn::Script);
+    if (b && b->script_hooks && b->spawn) return b->spawn(sp, ScriptSpawn::Script);
     return store(c)->create(sp);
 }
 
@@ -313,7 +313,7 @@ int g_create_cinematic_transport(Call& c) {
     if (t == objects::kNone || t >= ty->size()) return push_nil(c);
     // 0x2cb7a0: TRANSPORT and type byte +0x65 (Has_Space_Evaluator [M]) clear, else nothing is created.
     if (!type_has(c, t, objects::beh::Transport) || ty->get(t, objects::tags::Has_Space_Evaluator)) return push_nil(c);
-    TacticalScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     float z = pos.z;
     if (hk && hk->ground_height) z = std::max(z, hk->ground_height(pos.x, pos.y));
     z += ty->get(t, objects::tags::Hover_Offset);
@@ -349,7 +349,7 @@ int g_start_cinematic_space_retreat(Call& c) {
     int32_t delay = 0;
     if (c.is_number(2)) delay = detail::to_int(c.number(2) * 30.0);
     const objects::GameObjectTypes* ty = types(c);
-    TacticalScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     // 1. The retreating units (vf8) [port]: the player's live top-level objects with a locomotor, insertion order.
     struct Entry {
         ObjectHandle h;
@@ -575,7 +575,7 @@ namespace {
 int land_task_force_fire_special_weapon(Call& c, const char* kName, const std::vector<ObjectHandle>& units) {
     objects::ObjectStore* st = store(c);
     const objects::GameObjectTypes* ty = types(c);
-    TacticalScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     if (c.nargs != 2) return c.script_error_stop("%s -- invalid number of parameters: expected 2 got %d", kName, c.nargs);
     if (!c.is_string(1)) return c.script_error_stop("%s -- invalid type for parameter 1. Expected string", kName);
     const std::string name(c.string(1));
@@ -611,7 +611,7 @@ int detail::task_force_fire_special_weapon(Call& c, bool space, const std::vecto
     objects::ObjectStore* st = store(c);
     if (!st) return push_bool(c, false);
     const objects::GameObjectTypes* ty = types(c);
-    TacticalScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     if (!space) return land_task_force_fire_special_weapon(c, kName, units);
     std::string name;
     const TypeIndex t = type_arg(c, 1, name);

@@ -465,8 +465,7 @@ private:
     // STORY_FULL_STOP (movement transitions [inferred]), STORY_DESTROY_BASE (the starbase / a ground structure died)
     // and story-forced battles from StorySession::linked_tactical() (LINK_TACTICAL -> ConflictManager::start_linked,
     // pushed in the same hook).
-    lua::TacticalScriptHooks story_hooks_;
-    lua::RemainingScriptHooks story_remaining_;  // L1 bindings: script_remaining.hpp hooks of the tactical story VMs
+    lua::ScriptHooks story_hooks_;  // #825: the tactical story VMs' hooks, by domain (script_hooks.hpp)
     lua::CinematicTransports story_transports_;
     std::map<objects::ObjectId, uint8_t> story_motion_;  // per movable unit: bit 0 arrived, bit 1 moving (lookup by id)
     std::vector<objects::ObjectId> story_base_ids_;      // galactic ids of the request's starbase / structures

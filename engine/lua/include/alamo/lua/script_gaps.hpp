@@ -21,7 +21,8 @@
 // defaults of Create_Cinematic_Transport). Logged lines: "SCRIPT ERROR: ..." / "SCRIPT WARNING: ..." in
 // LuaVm::messages(). Argument-count errors of the dispatcher (dead receiver) still raise as before.
 //
-// Host contract: ObjectBridge::tactical (object_bridge.hpp) points at a TacticalScriptHooks of the mode. Every hook
+// Host contract: ObjectBridge::script_hooks (object_bridge.hpp) points at the mode's ScriptHooks (script_hooks.hpp, by
+// domain); these bindings read its weapon, movement and environment hooks and its cinematic transports. Every hook
 // is optional; without one the binding answers as a mode without that system would (no special-weapon data pack:
 // "not ready" / error per the doc, TSW state unknown: not ready / false). The battle host (engine/apps/sim
 // CampaignBattles) sets the ones its systems can answer.
@@ -32,6 +33,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/lua/script_hooks.hpp"  // #825: the hooks by domain
 #include "alamo/objects/object_store.hpp"
 
 namespace alamo {
@@ -43,71 +45,6 @@ namespace alamo::lua {
 class LuaVm;
 class CinematicTransports;
 struct FogScriptHooks;  // fog_bridge.hpp (fog follow-up)
-
-struct TacticalScriptHooks {
-    // ---- special weapons (§1.1, §1.6) ----
-    // Readiness of the object's special-weapon data pack (obj +0x158): 0..1 ("ready" = 1); < 0 = no pack.
-    std::function<float(objects::ObjectHandle weapon)> weapon_readiness;
-    // Begin targeting (0x491b40): toggles the targeting flag; false = failed (already targeting / another weapon of
-    // the owner targeting in space).
-    std::function<bool(objects::ObjectHandle weapon)> begin_targeting;
-    // Fire at an object (0x491cd0, with its own checks: ready, not allied, valid category, not self). True = fired.
-    std::function<bool(objects::ObjectHandle weapon, objects::ObjectHandle target)> fire_at_object;
-    // Fire a lobbing superweapon at a position (0x4ea3f0: base power, recharge restart). True = fired.
-    std::function<bool(objects::ObjectHandle weapon, Vec3 position)> fire_lobbing_at;
-    // SpecialWeaponsAllowed (0x527620) for a player of the mode: battle planet destroyed -> false; skirmish -> the
-    // Enable_Special_Weapons modifier; campaign -> true. Unset: true.
-    std::function<bool(int32_t player)> special_weapons_allowed;
-    // Space station (DUMMY_STAR_BASE): readiness of its special-weapon hard point (0x385c00; < 0 = no such hard
-    // point) and the can-fire test + target assignment (0x386220 range / arc / fog / protection, 0x3822e0).
-    std::function<float(objects::ObjectHandle station)> station_readiness;
-    std::function<bool(objects::ObjectHandle station, objects::ObjectHandle target, int32_t player)> station_fire;
-
-    // ---- tactical superweapon (§1.2) ----
-    std::function<int32_t(objects::ObjectHandle tsw)> tsw_state;  // data pack +0x20; < 0 = unknown
-    std::function<bool(objects::ObjectHandle tsw)> tsw_fire;       // 0x42a200 (planet / state / target checks inside)
-
-    // ---- engines (§2.2) ----
-    // The locomotor engines flag (+0xd0): 1 online, 0 disabled (destroyed engines or a timed disable); < 0 = no
-    // locomotor data (the binding then answers "online" unless the S9 engine hard points say otherwise).
-    std::function<int32_t(objects::ObjectHandle unit)> engines_online;
-
-    // ---- cinematics (§3) ----
-    // max(terrain height, water height) at x, y (Create_Cinematic_Transport). Unset: the position's own z only.
-    std::function<float(float x, float y)> ground_height;
-    // Cinematic landing state machines (the host services them every frame). Null: transports are created, their
-    // landing parameters are not kept.
-    CinematicTransports* transports = nullptr;
-    // Teleport (Start_Cinematic_Space_Retreat line-up, 0x3a8f90): store + movement + trees. Unset: store only.
-    std::function<void(objects::ObjectHandle unit, Vec3 position, Vec3 facing)> teleport;
-    // storyb t11 (STORYB_T17_HIDDEN_UNITS §5): Face_Immediate's orientation snap on the battle (store + combat + the
-    // movement heading; orders and paths kept). Unset: the store facing only.
-    std::function<void(objects::ObjectHandle unit, Vec3 facing)> face_immediate;
-    // cu8l t02 (CU8K_T02_T06_RE §3 rule 6): Lock_Current_Orders took the movement lock counter 0 -> 1 on `unit` (0x3a8e50's
-    // first lock: the split from its formation or the adopt, at most one synced draw). Unset: no draw.
-    std::function<void(objects::ObjectHandle unit)> movement_first_lock;
-    // Locomotor vtable +0x2a8: hyperspace out after `delay_frames` (sets the in-end-cinematic flag obj +0x3c9), with
-    // its keep_parent_link flag (L1 final, L1_S4_REMAINING §3.4): Hyperspace_Away([bool = true]) -> (unit, 0, bool);
-    // Start_Cinematic_Space_Retreat -> (unit, delay, false). False = not such a unit. Unset: Hyperspace_Away keeps its
-    // Lua order on the direct path; the space retreat line-up happens, nobody jumps (logged).
-    std::function<bool(objects::ObjectHandle unit, int32_t delay_frames, bool keep_parent_link)> hyperspace_out_link;
-    // Resume_Hyperspace_In() (0x543570) clears the reinforcement hyperspace hold 0x140b27d5f (LINK_TACTICAL
-    // P9 == 2, L1_S4_REMAINING §3.4). Unset: only the presentation event is recorded.
-    std::function<void()> resume_hyperspace_in;
-    // Set_New_Environment(int) (0x5448a0 -> mode vf25, CU8F_T03_T05_RE §2.2): the mode's active environment
-    // index := clamp(index, 0, n - 1) (the battle's TacticalBattle::set_environment; land weather re-inits on its next
-    // service, the renderer re-applies lighting / fog / clouds / sky / land wind). Unset: only the presentation event.
-    std::function<void(int32_t index)> set_new_environment;
-    // Set_Cinematic_Environment(bool) (0x5441a0, CU8G_T02_ENV_PICK_RE 5): true switches to the map's "Cinematic"
-    // environment (the replaced index is remembered), false restores it (TacticalBattle::set_cinematic_environment). Unset:
-    // only the presentation state.
-    std::function<void(bool on)> set_cinematic_environment;
-    // The player's faction Space_Retreat_Unit_Increment_Wait_Frames (+0x20c0). Unset: 0 [port].
-    std::function<int32_t(int32_t player)> retreat_increment_frames;
-
-    // ---- fog of war (fog follow-up: FogOfWar.* / Undo_Reveal, fog_bridge.hpp) ----
-    FogScriptHooks* fog = nullptr;  // null: FogOfWar.* answer "Command only valid in a tactical game"
-};
 
 // ---- Create_Cinematic_Transport landing state machine (§3.1, TransportLandingBehaviorClass 0x643c30) ----
 // Animation ids: Land 43, Takeoff 44 (the doc's anim numbers). Progress of a playing animation at frame f =

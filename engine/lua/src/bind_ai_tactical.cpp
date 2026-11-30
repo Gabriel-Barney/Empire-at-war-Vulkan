@@ -350,7 +350,7 @@ int m_is_good_against(Call& c) {
 
 // aitac t06 (AI_TACTICAL §8.1, 0x580c50): unit.Should_Switch_Weapons(target) - would another entry of my Projectile_Types
 // do more damage to the target's current defence layer than the one I fire now (the battle's
-// RemainingScriptHooks::should_switch_weapons; [port] false without the hook). Order: no object -> nothing; fewer than two
+// ScriptCombatHooks::should_switch_weapons; [port] false without the hook). Order: no object -> nothing; fewer than two
 // entries -> false before any argument test; the argument count and type errors; a dead target or an AI target with no
 // object -> error; then the score.
 int m_should_switch_weapons(Call& c) {
@@ -358,7 +358,7 @@ int m_should_switch_weapons(Call& c) {
     if (!detail::object_alive(*c.vm, *c.self)) return 0;  // step 1: no object behind the wrapper -> no value
     const objects::ObjectHandle self = detail::object_handle(*c.self);
     ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr;
-    RemainingScriptHooks* hk = b ? b->remaining : nullptr;
+    ScriptHooks* hk = b ? b->script_hooks : nullptr;
     if (!hk || !hk->should_switch_weapons) return push_bool(c, false);
     if (hk->should_switch_weapons(self, objects::ObjectHandle{}) == 0) return push_bool(c, false);  // steps 2-3
     if (c.nargs != 1) return c.script_error_stop("%s -- invalid number of parameters.  Expected 1, got %d.", kName, c.nargs);

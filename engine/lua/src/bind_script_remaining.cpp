@@ -85,9 +85,9 @@ uint32_t cls_script_wrapper() {
 using detail::is_task_force_class;
 
 ObjectBridge* bridge(Call& c) { return c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; }
-RemainingScriptHooks* hooks(Call& c) {
+ScriptHooks* hooks(Call& c) {
     ObjectBridge* b = bridge(c);
-    return b ? b->remaining : nullptr;
+    return b ? b->script_hooks : nullptr;
 }
 AiScriptHost* ai(Call& c) { return c.vm->owner ? ai_host(*c.vm->owner) : nullptr; }
 AiTacticalScriptHost* ai_tactical(Call& c) { return c.vm->owner ? ai_tactical_host(*c.vm->owner) : nullptr; }
@@ -230,7 +230,7 @@ double xy_dist_sq(Vec3 a, Vec3 b) {
     return dx * dx + dy * dy;
 }
 bool point_in_field(Call& c, Vec3 p, uint32_t mask) {
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->point_in_field) return hk->point_in_field(p, mask);
+    if (ScriptHooks* hk = hooks(c); hk && hk->point_in_field) return hk->point_in_field(p, mask);
     for (const FieldHit& f : space_fields(c, mask)) {
         const double r = static_cast<double>(f.radius);
         if (r > 0.0 && xy_dist_sq(p, f.centre) <= r * r) return true;
@@ -238,7 +238,7 @@ bool point_in_field(Call& c, Vec3 p, uint32_t mask) {
     return false;
 }
 ObjectHandle nearest_field(Call& c, Vec3 p, uint32_t mask) {
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->nearest_field) return hk->nearest_field(p, mask);
+    if (ScriptHooks* hk = hooks(c); hk && hk->nearest_field) return hk->nearest_field(p, mask);
     ObjectHandle best;
     double best_d = 0.0;
     for (const FieldHit& f : space_fields(c, mask)) {
@@ -312,13 +312,13 @@ int g_are_on_opposite_sides_of_shield(Call& c) {
     const objects::ObjectStore* ps = detail::parent_store(*c.vm);
     if (store(c)->mode() != objects::ModeKind::Land && !(ps && ps->mode() == objects::ModeKind::Land))
         return c.script_error_stop("%s -- only valid in land mode", kName);
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     if (hk && c.nargs == 4 && hk->opposite_sides_of_shield4) return push_bool(c, hk->opposite_sides_of_shield4(a, b, player, friendly));
     return push_bool(c, hk && hk->opposite_sides_of_shield && hk->opposite_sides_of_shield(a, b, player));
 }
 
 int g_force_weather(Call& c) {
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     if (!(hk && hk->force_weather)) return c.script_warning("Force_Weather -- no weather system in this mode");
     hk->force_weather();
     return 0;
@@ -584,7 +584,7 @@ bool has_beh(Call& c, ObjectHandle h, const char* name) {
 // The pad's contents [port without a host]: the recorded under-construction object, else the first live object
 // attached to / contained by the pad (insertion order).
 ObjectHandle pad_contents(Call& c, ObjectHandle pad) {
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->build_pad_contents) return hk->build_pad_contents(pad);
+    if (ScriptHooks* hk = hooks(c); hk && hk->build_pad_contents) return hk->build_pad_contents(pad);
     const objects::ObjectStore* st = store(c);
     if (const ObjectBridge* b = bridge(c))
         if (const RemainingObjectState* s = b->find_remaining_state(st->id(pad)); s && s->pad_uc != objects::kNoObjectId) {
@@ -658,7 +658,7 @@ int m_build(Call& c) {
         check = to_bool(c, 2);
     }
     objects::ObjectStore* st = store(c);
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->build) {
+    if (ScriptHooks* hk = hooks(c); hk && hk->build) {
         const int r = hk->build(pad, t, check);
         if (r == 0) {
             c.script_warning("%s -- game rules prevent building %s at %s.", kName, name.c_str(), object_name(c, pad).c_str());
@@ -681,7 +681,7 @@ int m_build(Call& c) {
     sp.position = st->position(pad);
     sp.facing = st->facing(pad);
     ObjectBridge* b = bridge(c);
-    const ObjectHandle uc = (b && b->tactical && b->spawn) ? b->spawn(sp, ScriptSpawn::Script) : st->create(sp);  // #825
+    const ObjectHandle uc = (b && b->script_hooks && b->spawn) ? b->spawn(sp, ScriptSpawn::Script) : st->create(sp);  // #825
     if (!uc || !st->alive(uc))
         return c.script_error_stop("%s -- unknown error starting build of %s at %s.  Perhaps there are some asserts to offer a clue?", kName,
                                    name.c_str(), object_name(c, pad).c_str());
@@ -707,13 +707,13 @@ int m_lock_build_pad_contents(Call& c) {
     if (!pad_contents(c, pad)) return c.script_warning("%s -- cannot lock an empty build pad", kName);
     const bool lock = to_bool(c, 1);
     if (RemainingObjectState* s = edit_state(c, c.self->id)) s->build_pad_locked = lock;
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->lock_build_pad) hk->lock_build_pad(pad, lock);
+    if (ScriptHooks* hk = hooks(c); hk && hk->lock_build_pad) hk->lock_build_pad(pad, lock);
     return 0;
 }
 
 // Can_Garrison_Fire(): the S4 garrison system, else the object's Property_Flags GarrisonCanFire [port].
 int m_can_garrison_fire(Call& c) {
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->can_garrison_fire) return push_bool(c, hk->can_garrison_fire(self_object(c)));
+    if (ScriptHooks* hk = hooks(c); hk && hk->can_garrison_fire) return push_bool(c, hk->can_garrison_fire(self_object(c)));
     const objects::GameObjectTypes* ty = types(c);
     const TypeIndex t = store(c)->type(self_object(c));
     if (!ty || t >= ty->size()) return push_bool(c, false);
@@ -729,7 +729,7 @@ int m_divert(Call& c) {
     constexpr const char* kName = "GameObjectWrapper::Divert";
     const ObjectHandle self = self_object(c);
     if (!has_locomotor(c, self)) return c.script_error_stop("%s -- this object cannot move", kName);
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     if (!(hk && hk->move_to)) {  // no movement host: the formation is missing ("between moves")
         c.script_warning("%s -- unable to divert - object %s is between moves", kName, object_name(c, self).c_str());
         return push_bool(c, false);
@@ -764,7 +764,7 @@ int m_is_on_diversion(Call& c) {
     ObjectBridge* b = bridge(c);
     const RemainingObjectState* s = b ? b->find_remaining_state(c.self->id) : nullptr;
     if (!s || !s->diverted) return push_bool(c, false);
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     Vec3 g{};
     const bool on = hk && hk->move_goal && hk->move_goal(self, g) && g.x == s->divert_goal.x && g.y == s->divert_goal.y &&
                     g.z == s->divert_goal.z;
@@ -865,14 +865,14 @@ double health_fraction(Call& c, ObjectHandle u) {
     return static_cast<double>(store(c)->health(u)) / static_cast<double>(max);
 }
 double power_weight(Call& c, ObjectHandle u, ObjectHandle other) {
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->ai_power_vs) {
+    if (ScriptHooks* hk = hooks(c); hk && hk->ai_power_vs) {
         const double v = hk->ai_power_vs(u, other);
         if (v >= 0.0) return v;
     }
     return 1.0;  // [port] no power-versus table
 }
 // Get_AI_Power_Vs_Unit(target) (§2.12 [M]): P_s x H_s x M_s - P_t x H_t x M_t.
-// binding-effect: GameObjectWrapper.Get_AI_Power_Vs_Unit partial no host sets RemainingScriptHooks::ai_power_vs: the power-versus weight M is 1 [port]
+// binding-effect: GameObjectWrapper.Get_AI_Power_Vs_Unit partial no host sets ScriptCombatHooks::ai_power_vs: the power-versus weight M is 1 [port]
 int m_get_ai_power_vs_unit(Call& c) {
     if (c.nargs != 1) return c.script_error_stop("Get_AI_Power_Vs_Unit -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     const AiArg other = ai_arg(c, 1);
@@ -923,7 +923,7 @@ int m_get_affiliated_indigenous_type(Call& c) {
 // the type's Projectile_Types (hard-point data is not in GameObjectTypes).
 std::vector<TypeIndex> projectile_types(Call& c, ObjectHandle u) {
     std::vector<TypeIndex> out;
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->projectile_types) {
+    if (ScriptHooks* hk = hooks(c); hk && hk->projectile_types) {
         for (const TypeIndex p : hk->projectile_types(u))
             if (valid_type(c, p)) out.push_back(p);
         return out;
@@ -948,7 +948,7 @@ int m_get_all_projectile_types(Call& c) {
 // Get_Current_Projectile_Type() (§2.1): the current weapon index into the type's projectile list (the combat hook);
 // [port] without one, index 0. Out of range -> nothing.
 int m_get_current_projectile_type(Call& c) {
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->current_projectile) {
+    if (ScriptHooks* hk = hooks(c); hk && hk->current_projectile) {
         const TypeIndex t = hk->current_projectile(self_object(c));
         return t == objects::kNone ? 0 : push_type(c, t);
     }
@@ -966,7 +966,7 @@ int m_get_energy(Call& c) {
     if (store(c)->mode() == objects::ModeKind::Galactic)
         return c.script_error_stop("GameObjectWrapper::Get_Energy -- only valid in tactical mode");
     const ObjectHandle self = self_object(c);
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     const objects::GameObjectTypes* ty = types(c);
     const TypeIndex t = store(c)->type(self);
     const float cap = (ty && t < ty->size()) ? ty->get(t, objects::tags::Energy_Capacity) : 0.0f;
@@ -996,7 +996,7 @@ int32_t detail::neutral_player_id(Call& c) { return neutral_player(c); }
 namespace {
 // Get_Final_Blow_Player() (§2.4): obj +0x330 (the hook), -1 -> the neutral player; nothing without such a player.
 int m_get_final_blow_player(Call& c) {
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     int32_t p = (hk && hk->final_blow_player) ? hk->final_blow_player(self_object(c)) : -1;
     if (p < 0) p = neutral_player(c);
     if (p < 0) return 0;
@@ -1005,12 +1005,12 @@ int m_get_final_blow_player(Call& c) {
 }
 
 int m_get_rate_of_damage_taken(Call& c) {
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     const double v = (hk && hk->rate_of_damage) ? hk->rate_of_damage(self_object(c)) : -1.0;
     return push_num(c, v >= 0.0 ? v : 0.0);  // no tracker: 0 (§2.4)
 }
 int m_get_time_till_dead(Call& c) {
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     const double v = (hk && hk->time_till_dead) ? hk->time_till_dead(self_object(c)) : -1.0;
     return push_num(c, v >= 0.0 ? v : 1.0e18);  // no tracker / rate 0: 1e18 (§2.4)
 }
@@ -1024,7 +1024,7 @@ bool object_in_field(Call& c, ObjectHandle h, uint32_t mask, int depth) {
             if (st->alive(m) && st->container(m) == h && object_in_field(c, m, mask, depth + 1)) return true;
         return false;
     }
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->object_in_field) {
+    if (ScriptHooks* hk = hooks(c); hk && hk->object_in_field) {
         const int32_t v = hk->object_in_field(h, mask);
         if (v >= 0) return v != 0;
     }
@@ -1131,7 +1131,7 @@ int m_type_get_bribe_cost(Call& c) {
     const auto t = static_cast<TypeIndex>(c.self->value);
     if (!valid_type(c, t)) return push_num(c, 0.0);
     const double base = static_cast<double>(types(c)->get(t, objects::tags::Tactical_Bribe_Cost));
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     const int corrupted = (hk && hk->battle_planet_corruption) ? hk->battle_planet_corruption() : -1;
     if (c.nargs == 0 || corrupted < 0) return push_num(c, base);
     const Ud* o = c.userdata(1, detail::cls_game_object());
@@ -1152,7 +1152,7 @@ int m_type_is_obsolete(Call& c) {
     const Ud* player = c.userdata(1, detail::cls_player());
     if (!player) return c.script_error_stop("GameObjectTypeWrapper::Is_Obsolete -- invalid type for parameter 1. Expected player");
     const auto t = static_cast<TypeIndex>(c.self->value);
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->type_obsolete) return push_bool(c, hk->type_obsolete(t, player->id));
+    if (ScriptHooks* hk = hooks(c); hk && hk->type_obsolete) return push_bool(c, hk->type_obsolete(t, player->id));
 #if ALAMO_LUA_PLAYERS
     if (LuaPlayerWorld* w = players(c); w && w->valid(player->id)) {
         if (const galactic::GalacticSim* sim = w->galactic()) return push_bool(c, sim->type_locked(player->id, t));
@@ -1169,7 +1169,7 @@ int m_get_gamespy_stats_player_id(Call& c) { return push_num(c, -1.0); }  // [po
 // Give_Random_Sliceable_Tech() (§2.9).
 int m_give_random_sliceable_tech(Call& c) {
     const int32_t player = c.self->id;
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->give_random_sliceable_tech) {
+    if (ScriptHooks* hk = hooks(c); hk && hk->give_random_sliceable_tech) {
         const TypeIndex t = hk->give_random_sliceable_tech(player);
         return t == objects::kNone ? 0 : push_type(c, t);
     }
@@ -1430,7 +1430,7 @@ int m_tf_bombing_run(Call& c) {
         const int32_t s = t->tf_bombing_run(c.self->id, a, AiPoint{});
         if (s != -2) return push_ai_status(c, s);
     }
-    RemainingScriptHooks* hk = hooks(c);
+    ScriptHooks* hk = hooks(c);
     if (!(hk && hk->bombing_run)) return c.script_warning("%s -- No bombing run available", kName);
     const int32_t player = tf_owner(c, tf_units(c, c.self->id));
     if (!hk->bombing_run(player, pos)) {
@@ -1460,7 +1460,7 @@ int m_tf_fire_orbital_bombardment(Call& c) {
         pt.z = pos.z;
         if (t->tf_orbital_bombardment(c.self->id, ai_arg(c, 1), pt) != -2) return 0;
     }
-    if (RemainingScriptHooks* hk = hooks(c); hk && hk->orbital_bombardment) hk->orbital_bombardment(tf_owner(c, tf_units(c, c.self->id)), pos);
+    if (ScriptHooks* hk = hooks(c); hk && hk->orbital_bombardment) hk->orbital_bombardment(tf_owner(c, tf_units(c, c.self->id)), pos);
     return 0;
 }
 

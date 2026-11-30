@@ -1414,7 +1414,7 @@ public:
     int32_t closest_hardpoint(ObjectId target, Vec3 from, bool targetable_only) const;  // 0x394a80
     bool can_attack(ObjectId id) const;  // has a live weapon
     // ---- fog follow-up: space-station special weapon (legacy docs/re/SCRIPT_GAPS.md §1.1 step 5; Lua Fire_Special_Weapon on a
-    // DUMMY_STAR_BASE through lua::TacticalScriptHooks::station_readiness / station_fire) ----
+    // DUMMY_STAR_BASE through lua::ScriptWeaponHooks::station_readiness / station_fire) ----
     // The special-weapon hard point: the first WEAPON_SPECIAL hardpoint in HardPoints order (0x394e60), -1 none.
     int32_t special_weapon_hardpoint(ObjectId station) const;
     // Readiness (0x385c00 [port]: the recharge formula is not reproduced): < 0 no such hard point, 0 destroyed /

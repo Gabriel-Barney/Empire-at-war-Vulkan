@@ -1,5 +1,5 @@
 // L1 systems - tactical special weapons, lobbing superweapons and tactical superweapons (the systems behind the Lua
-// hooks lua::TacticalScriptHooks weapon_readiness / begin_targeting / fire_at_object / fire_lobbing_at / tsw_state /
+// hooks lua::ScriptHooks weapon_readiness / begin_targeting / fire_at_object / fire_lobbing_at / tsw_state /
 // tsw_fire). Spec: legacy docs/re/SCRIPT_GAPS.md §1 (conventions, §1.1, §1.2, §1.6) and legacy docs/re/L1_S4_REMAINING.md.
 //
 // OBJECTS
