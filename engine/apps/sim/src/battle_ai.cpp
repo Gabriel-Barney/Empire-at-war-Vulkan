@@ -1621,6 +1621,7 @@ bool BattleAi::read(ByteReader& r) {
     world_->object_bridge().lane_abilities = nullptr;  // sp3 slice 4b: likewise the ability records
     lane_unloaded_.clear();  // sp3 slice 4d: consumed within the tick of its apply
     if (world_->ai_lane()) publish_counts();  // #636: the loaded world's
+    set_build_time_multipliers();  // #911: the loaded world's difficulties (a Set_Difficulty after the start)
     return true;
 }
 

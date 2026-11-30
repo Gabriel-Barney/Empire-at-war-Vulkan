@@ -413,6 +413,9 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     const PlayerAi* player_ai(int32_t p) const {
         return p >= 0 && static_cast<size_t>(p) < ai.size() ? ai[static_cast<size_t>(p)].get() : nullptr;
     }
+    // Set_Difficulty's state (TacticalAiWorld::set_difficulty, a load): the level and what it sets from the
+    // DifficultyAdjustments (goal sleep, contrast and build time multipliers, the player's config entry).
+    void apply_difficulty(PlayerAi& p, int32_t d);
     uint32_t equation(const std::string& name) const {
         return eqs.find(ai_trim(name));  // EquationSet::find upper-cases the name
     }
@@ -4655,21 +4658,25 @@ bool TacticalAiWorld::set_difficulty(int32_t player, int32_t difficulty) {
     PlayerAi* p = w.player_ai(player);
     const int32_t d = std::clamp(difficulty, 0, 2);
     if (!p || p->difficulty == d) return false;
-    p->difficulty = d;
-    float sleep = 0.0f;
-    p->contrast_mult = 1.0f;
-    const std::string& dname = p->type->difficulty[static_cast<size_t>(d)];
-    for (const TacticalAiDifficulty& e : w.cfg.difficulties)  // as start()
-        if (ai_iequal(e.name, dname)) {
-            sleep = w.cfg.mode == TacticalMode::Land ? e.land_goal_sleep : e.space_goal_sleep;
-            p->contrast_mult = w.cfg.mode == TacticalMode::Land ? e.land_contrast : e.space_contrast;
-        }
-    p->build_time_mult = tactical_build_time_multiplier(w.cfg.difficulties, dname, w.cfg.mode);
-    p->ctx.goals.set_sleep_frames(frames_trunc(static_cast<float>(kAiFps) * sleep));
-    for (TacticalAiPlayerConfig& pc : w.cfg.players)
-        if (pc.player == player) pc.difficulty = d;
+    w.apply_difficulty(*p, d);
     w.decide(player, [&] { return "difficulty " + std::to_string(d); });
     return true;
+}
+
+void TacticalAiWorld::Impl::apply_difficulty(PlayerAi& p, int32_t d) {
+    p.difficulty = d;
+    float sleep = 0.0f;
+    p.contrast_mult = 1.0f;
+    const std::string& dname = p.type->difficulty[static_cast<size_t>(d)];
+    for (const TacticalAiDifficulty& e : cfg.difficulties)  // as start()
+        if (ai_iequal(e.name, dname)) {
+            sleep = cfg.mode == TacticalMode::Land ? e.land_goal_sleep : e.space_goal_sleep;
+            p.contrast_mult = cfg.mode == TacticalMode::Land ? e.land_contrast : e.space_contrast;
+        }
+    p.build_time_mult = tactical_build_time_multiplier(cfg.difficulties, dname, cfg.mode);
+    p.ctx.goals.set_sleep_frames(frames_trunc(static_cast<float>(kAiFps) * sleep));
+    for (TacticalAiPlayerConfig& pc : cfg.players)
+        if (pc.player == p.player) pc.difficulty = d;
 }
 
 float TacticalAiWorld::build_time_multiplier(int32_t player) const {
@@ -4946,8 +4953,11 @@ constexpr uint32_t kTacticalAiSaveVersionNoAttackPos = 16, kTacticalAiLaneSaveVe
 // 20 / 21 add the PPs' escrow block (b0147: net cost, escrow, TacticalBuild picks; the last block) and a pending solve's
 // net cost; 18 / 19 still load (nothing held).
 constexpr uint32_t kTacticalAiSaveVersionNoEscrow = 18, kTacticalAiLaneSaveVersionNoEscrow = 19;
-constexpr uint32_t kTacticalAiLaneSaveVersion = 21;  // kTacticalAiSaveVersion plus the AI-lane block (13 before b0416) (k_ai, the AI-owned GameRandom)
-constexpr uint32_t kTacticalAiSaveVersion = 20;  // 20: b0147 PP escrow; 18: mcx6 t06 attack positioning; 16: skai t15 PP re-test state; 14: b0416 pad_occupied fact (12 before); 2: six space free-store facts; 3: re-projection stamp; 4: flood sets;
+// 22 / 23 add the script block (#911: the Prevent_AI_Usage pending ids, each AI player's Set_Difficulty level; the last
+// block); 20 / 21 still load (nothing pending, the difficulties the battle started with).
+constexpr uint32_t kTacticalAiSaveVersionNoScript = 20, kTacticalAiLaneSaveVersionNoScript = 21;
+constexpr uint32_t kTacticalAiLaneSaveVersion = 23;  // kTacticalAiSaveVersion plus the AI-lane block (13 before b0416) (k_ai, the AI-owned GameRandom)
+constexpr uint32_t kTacticalAiSaveVersion = 22;  // 22: #911 script block; 20: b0147 PP escrow; 18: mcx6 t06 attack positioning; 16: skai t15 PP re-test state; 14: b0416 pad_occupied fact (12 before); 2: six space free-store facts; 3: re-projection stamp; 4: flood sets;
                                                  // 5: refixf t06 space reinforcement status fields; 6: a1g t01 PP+0x100,
                                                  // entry +0x30 moved into the free store; 7: S7 t20/t21/t15 A1 (no had_units /
                                                  // no_units_sent; ambush / ability status fields); 8: a1j t01 land
@@ -5215,6 +5225,10 @@ void TacticalAiWorld::write(ByteWriter& w) const {
             io::put_count(w, pp.buys.size());
             for (const auto& [type, pad] : pp.buys) w.i32(type).i32(pad);
         }
+    // ---- #911 (version 22 / 23): Prevent_AI_Usage ids not perceived yet (ascending), each AI player's difficulty ----
+    io::put_vec(w, m.unadmit_pending);
+    for (const auto& a : m.ai)
+        if (a) w.i32(a->difficulty);
 }
 
 bool TacticalAiWorld::read(ByteReader& r) {
@@ -5232,13 +5246,15 @@ bool TacticalAiWorld::read(ByteReader& r) {
     // versions 12 / 13 (the same layout without the pad_occupied fact) still load: stored benchmark scenarios hold them.
     const bool lane_image = version == kTacticalAiLaneSaveVersion || version == kTacticalAiLaneSaveVersionNoPad ||
                             version == kTacticalAiLaneSaveVersionNoRetest || version == kTacticalAiLaneSaveVersionNoAttackPos ||
-                            version == kTacticalAiLaneSaveVersionNoEscrow;
-    const bool has_escrow = version == kTacticalAiSaveVersion || version == kTacticalAiLaneSaveVersion;  // b0147
+                            version == kTacticalAiLaneSaveVersionNoEscrow || version == kTacticalAiLaneSaveVersionNoScript;
+    const bool has_script = version == kTacticalAiSaveVersion || version == kTacticalAiLaneSaveVersion;  // #911
+    const bool has_escrow = has_script || version == kTacticalAiSaveVersionNoScript || version == kTacticalAiLaneSaveVersionNoScript;  // b0147
     const bool has_attack_pos = has_escrow || version == kTacticalAiSaveVersionNoEscrow || version == kTacticalAiLaneSaveVersionNoEscrow;  // mcx6 t06
     const bool has_retest = has_attack_pos || version == kTacticalAiSaveVersionNoAttackPos || version == kTacticalAiLaneSaveVersionNoAttackPos;
     const bool has_pad_fact = has_retest || version == kTacticalAiSaveVersionNoRetest || version == kTacticalAiLaneSaveVersionNoRetest;
     if (!r.ok() || !(version == kTacticalAiSaveVersion || version == kTacticalAiSaveVersionNoPad || version == kTacticalAiSaveVersionNoRetest ||
-                     version == kTacticalAiSaveVersionNoAttackPos || version == kTacticalAiSaveVersionNoEscrow || (m.cfg.ai_lane && lane_image)))
+                     version == kTacticalAiSaveVersionNoAttackPos || version == kTacticalAiSaveVersionNoEscrow ||
+                     version == kTacticalAiSaveVersionNoScript || (m.cfg.ai_lane && lane_image)))
         return io::bad(r);
     // The records' fields come from their field lists (tactical_ai_records.hpp); older images lack some.
     io::Features features;
@@ -5585,6 +5601,19 @@ bool TacticalAiWorld::read(ByteReader& r) {
         }
         if (!r.ok()) return false;
     }
+    // ---- #911: the script block (absent before version 22 / 23: nothing pending, the battle-start difficulties) ----
+    std::vector<int32_t> new_unadmit;
+    std::vector<int32_t> new_difficulty(m.ai.size(), -1);  // -1: keep the player's current difficulty
+    if (has_script) {
+        if (!io::get_vec(r, new_unadmit)) return false;
+        for (size_t i = 1; i < new_unadmit.size(); ++i)
+            if (new_unadmit[i - 1] >= new_unadmit[i]) return io::bad(r);  // ascending ids (binary searched)
+        for (size_t i = 0; i < m.ai.size(); ++i) {
+            if (!m.ai[i]) continue;
+            new_difficulty[i] = r.i32();
+            if (!r.ok() || new_difficulty[i] < 0 || new_difficulty[i] > 2) return io::bad(r);
+        }
+    }
     // ---- the shared perception: validated on a probe built like the constructor's, then read in place ----
     {
         TacticalPerception probe;
@@ -5655,7 +5684,10 @@ bool TacticalAiWorld::read(ByteReader& r) {
         pa.pp_plans = std::move(sp.pp_plans);
         pa.pp_out = std::move(sp.pp_out);
         pa.pp_out_ready = sp.pp_pending;
+        // #911: after the goal system (its sleep frames are not saved); a world already at the level keeps its values
+        if (new_difficulty[i] >= 0 && new_difficulty[i] != pa.difficulty) m.apply_difficulty(pa, new_difficulty[i]);
     }
+    m.unadmit_pending = std::move(new_unadmit);
     m.plans = std::move(new_plans);  // the replaced plan VMs are destroyed (not pooled)
     m.tfs = std::move(new_tfs);
     m.statuses = std::move(new_statuses);
