@@ -763,7 +763,7 @@ void App::build_radar_terrain() {
     std::array<float, 4> camera_box{};  // #320: the land camera box = the playable box
     const sim::TacticalMode* tm = session_->host().modes().top_tactical();
     if (tm) camera_box = {tm->bounds().min.x, tm->bounds().min.y, tm->bounds().max.x, tm->bounds().max.y};
-    radar_terrain_ = radar_land_terrain(b->map(), b->movement().grid(), radar_settings_.palette(biome), kRadarTerrainSize, box.min_x,
+    radar_terrain_ = radar_land_terrain(b->map(), sim::LiveBattleReadView(*b).passability(), radar_settings_.palette(biome), kRadarTerrainSize, box.min_x,
                                         box.min_y, box.max_x, box.max_y, tm ? &camera_box : nullptr);
 }
 
@@ -774,7 +774,7 @@ void App::update_radar() {
     if (!radar_fields_built_) {
         if (const sim::TacticalBattle* b = battle()) {
             radar_fields_built_ = true;
-            if (bview_.space()) radar_fields_ = radar_asteroid_fields(b->space_fields().fields());
+            if (bview_.space()) radar_fields_ = radar_asteroid_fields(sim::LiveBattleReadView(*b).space_fields());
             radar_fields_dirty_ = !radar_fields_.empty();
         }
     }
@@ -1246,7 +1246,7 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
     const tactical::Ray ray = ui::pixel_ray(v, input_.mouse_x(), input_.mouse_y());
     tactical::QueryContext qc;
     const auto hit = ui::pick_world(tm->trees().all(), v, ray, tactical::kSkipDead, qc, world_pick_tests());
-    const auto& cb = tb->combat();
+    const sim::LiveBattleReadView rv(*tb);  // #811
     const std::vector<uint32_t>& sel = orders_.selection();
     if (!hit) {
         c.hover = H::Ground;
@@ -1260,23 +1260,22 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
             if (!ui::ray_plane_z(ray, z, p)) return;
             z = m->terrain.sample_height(p.x, p.y);
         }
-        const auto& mv = tb->movement();
         bool any_land = false;
         for (const uint32_t u : sel) {
             const auto id = static_cast<objects::ObjectId>(u);
-            if (!mv.has_unit(id)) continue;
+            if (!rv.has_movement(id)) continue;
             any_land = true;
-            if (mv.grid().passable_world({p.x, p.y}, mv.mask_of(id))) return;  // passable stays true
+            if (rv.passability().passable_world({p.x, p.y}, rv.movement_mask(id))) return;  // passable stays true
         }
         c.passable = !any_land;
         return;
     }
     const auto target = static_cast<tactical::combat::ObjectId>(hit->id);
     bview_.set_hover(static_cast<uint32_t>(hit->id));  // Mouse_Over_Highlight_Scale
-    const int32_t owner = cb.owner(target);
+    const int32_t owner = rv.combat_owner(target);
     const int32_t me = local_player();
     if (owner == me) c.hover = H::Own;
-    else if (owner >= 0 && cb.is_enemy(me, owner)) c.hover = H::Enemy;
+    else if (owner >= 0 && rv.is_enemy(me, owner)) c.hover = H::Enemy;
     else if (owner >= 0) c.hover = H::Friendly;
     else c.hover = H::Neutral;
     // #477 (0x2ad280 hover action 10): an own object with a sell offer gives POINTER_TACTICAL_SELL, selection or not.
@@ -1287,12 +1286,12 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
         bool attack = false, range = false;
         for (const uint32_t u : sel) {
             const auto uid = static_cast<tactical::combat::ObjectId>(u);
-            if (cb.owner(uid) != me) continue;
-            const tactical::combat::CanHit r = cb.can_hit(uid, target);
+            if (rv.combat_owner(uid) != me) continue;
+            const tactical::combat::CanHit r = rv.can_hit(uid, target);
             if (r == tactical::combat::CanHit::NoTarget) continue;
             attack = true;
             if (r == tactical::combat::CanHit::Yes || r == tactical::combat::CanHit::LineBlocked ||
-                tb->movement().has_unit(static_cast<objects::ObjectId>(u)))
+                rv.has_movement(static_cast<objects::ObjectId>(u)))
                 range = true;
         }
         c.can_attack = attack;
@@ -1353,7 +1352,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
                     const auto hit = ui::pick_world(tm->trees().all(), v, ui::pixel_ray(v, input_.mouse_x(), input_.mouse_y()),
                                                     tactical::kSkipDead, qc, world_pick_tests());
                     c.target_valid = hit.has_value();  // no object under the cursor: the pick keeps waiting
-                    hit_friendly = hit && !tb->combat().is_enemy(local_player(), tb->combat().owner(static_cast<tactical::combat::ObjectId>(hit->id)));
+                    hit_friendly = hit && !sim::LiveBattleReadView(*tb).is_enemy(local_player(), sim::LiveBattleReadView(*tb).combat_owner(static_cast<tactical::combat::ObjectId>(hit->id)));
                 }
                 c.targeting = ui::ability_pick_cursor(targeting.target_kind(), targeting.ability_type(), bview_.space(), hit_friendly);
             } else if (picks_.is(game::WorldPick::Reinforcement)) {
@@ -1414,7 +1413,7 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
                 // kNoObject (a double click then selects every object of the hero's type).
                 e.container = commands::kNoObject;
                 if (const sim::TacticalBattle* b = battle())
-                    if (const tactical::combat::ObjectId c = b->abilities().container_of(static_cast<tactical::combat::ObjectId>(o.id));
+                    if (const tactical::combat::ObjectId c = sim::LiveBattleReadView(*b).container_of(static_cast<tactical::combat::ObjectId>(o.id));
                         c != tactical::combat::kNoObject)
                         e.container = static_cast<uint32_t>(c);
                 e.tooltip = type_label(data_, ui_.text, o.type);

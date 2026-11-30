@@ -59,4 +59,110 @@ bool LiveBattleReadView::retreat_cancellable(int32_t player) const { return b_->
 float LiveBattleReadView::retreat_allowed_progress() const { return b_->retreat_allowed_progress(); }
 float LiveBattleReadView::retreat_countdown_progress() const { return b_->retreat_countdown_progress(); }
 
+// #811: the game host's remaining reads.
+bool LiveBattleReadView::is_space() const { return b_->is_space(); }
+objects::ObjectId LiveBattleReadView::contained_by(ObjectId id) const { return b_->contained_by(id); }
+
+bool LiveBattleReadView::has_combat_unit(ObjectId id) const { return b_->combat().has_unit(id); }
+size_t LiveBattleReadView::combat_unit_count() const { return b_->combat().unit_count(); }
+objects::ObjectId LiveBattleReadView::combat_unit_at(size_t index) const { return b_->combat().unit_id_at(index); }
+int32_t LiveBattleReadView::combat_owner(ObjectId id) const { return b_->combat().owner(id); }
+uint32_t LiveBattleReadView::combat_flags(ObjectId id) const { return b_->combat().flags(id); }
+uint32_t LiveBattleReadView::combat_desc_index(ObjectId id) const { return b_->combat().desc_index(id); }
+const tactical::combat::CombatData& LiveBattleReadView::combat_data() const { return b_->combat().data(); }
+tactical::Vec3 LiveBattleReadView::combat_position(ObjectId id) const { return b_->combat().position(id); }
+tactical::Vec3 LiveBattleReadView::combat_facing(ObjectId id) const { return b_->combat().facing(id); }
+float LiveBattleReadView::health(ObjectId id) const { return b_->combat().health(id); }
+float LiveBattleReadView::max_health(ObjectId id) const { return b_->combat().max_health(id); }
+float LiveBattleReadView::shield_fraction(ObjectId id) const { return b_->combat().shield_fraction(id); }
+float LiveBattleReadView::target_radius(ObjectId id) const { return b_->combat().target_radius(id); }
+objects::ObjectId LiveBattleReadView::current_target(ObjectId id) const { return b_->combat().current_target(id); }
+tactical::combat::CanHit LiveBattleReadView::can_hit(ObjectId attacker, ObjectId target) const { return b_->combat().can_hit(attacker, target); }
+bool LiveBattleReadView::can_repair_hardpoints(ObjectId id) const { return b_->combat().can_repair_hardpoints(id); }
+float LiveBattleReadView::station_weapon_readiness(ObjectId station) const { return b_->combat().special_weapon_readiness(station); }
+uint8_t LiveBattleReadView::fire_at_position_state(ObjectId id) const { return b_->combat().fire_at_position_state(id); }
+uint32_t LiveBattleReadView::hardpoint_count(ObjectId id) const { return b_->combat().hardpoint_count(id); }
+objects::ObjectId LiveBattleReadView::hardpoint_target(ObjectId id, uint32_t hp) const { return b_->combat().hardpoint_target(id, hp); }
+bool LiveBattleReadView::hardpoint_destroyed(ObjectId id, uint32_t hp) const { return b_->combat().hardpoint_destroyed(id, hp); }
+bool LiveBattleReadView::hardpoint_targetable(ObjectId id, uint32_t hp) const { return b_->combat().hardpoint_targetable(id, hp); }
+bool LiveBattleReadView::hardpoint_disabled(ObjectId id, uint32_t hp) const { return b_->combat().hardpoint_disabled(id, hp); }
+tactical::combat::HardpointKind LiveBattleReadView::hardpoint_kind(ObjectId id, uint32_t hp) const { return b_->combat().hardpoint_kind(id, hp); }
+float LiveBattleReadView::hardpoint_max(ObjectId id, uint32_t hp) const { return b_->combat().hardpoint_max(id, hp); }
+float LiveBattleReadView::hardpoint_health(ObjectId id, uint32_t hp) const { return b_->combat().hardpoint_health(id, hp); }
+bool LiveBattleReadView::hardpoint_repaired_by(ObjectId id, uint32_t hp, int32_t player) const {
+    return b_->combat().hardpoint_repaired_by(id, hp, player);
+}
+bool LiveBattleReadView::hardpoint_world(ObjectId id, int32_t hp, tactical::Vec3& out) const { return b_->combat().hardpoint_world(id, hp, out); }
+uint32_t LiveBattleReadView::live_hardpoints(ObjectId id, tactical::combat::HardpointKind kind) const {
+    return b_->combat().live_hardpoints(id, kind);
+}
+std::span<const tactical::combat::DeathEvent> LiveBattleReadView::deaths() const { return b_->combat().deaths(); }
+std::span<const tactical::combat::DamageEvent> LiveBattleReadView::damage_events() const { return b_->combat().damage_events(); }
+std::span<const tactical::combat::HitEvent> LiveBattleReadView::hit_events() const { return b_->combat().hit_events(); }
+std::span<const tactical::combat::ShotEvent> LiveBattleReadView::shot_events() const { return b_->combat().shot_events(); }
+std::span<const tactical::combat::ObjectId> LiveBattleReadView::cough_events() const { return b_->combat().cough_events(); }
+std::span<const tactical::combat::HardpointEvent> LiveBattleReadView::hardpoint_events() const { return b_->combat().hardpoint_events(); }
+std::span<const tactical::combat::CombatSystem::BaseShieldSetState> LiveBattleReadView::base_shield_set_states() const {
+    return b_->combat().base_shield_set_states();
+}
+size_t LiveBattleReadView::projectile_count() const { return b_->combat().projectile_count(); }
+tactical::combat::ProjectileView LiveBattleReadView::projectile(size_t index) const { return b_->combat().projectile(index); }
+
+std::vector<objects::ObjectId> LiveBattleReadView::movement_unit_ids() const { return b_->movement().unit_ids(); }
+const tactical::movement::PassabilityGrid& LiveBattleReadView::passability() const { return b_->movement().grid(); }
+uint32_t LiveBattleReadView::movement_mask(ObjectId id) const { return b_->movement().mask_of(id); }
+bool LiveBattleReadView::hyperspace_departing(ObjectId id) const { return b_->hyperspace().departing(id); }
+
+objects::ObjectId LiveBattleReadView::container_of(ObjectId member) const { return b_->abilities().container_of(member); }
+std::span<const objects::ObjectId> LiveBattleReadView::members_of(ObjectId container) const { return b_->abilities().members_of(container); }
+bool LiveBattleReadView::ability_active(ObjectId id, uint8_t ability) const { return b_->abilities().is_active(id, ability); }
+bool LiveBattleReadView::has_ability(ObjectId id, uint8_t ability) const { return b_->abilities().has_ability(id, ability); }
+bool LiveBattleReadView::ability_autofire(ObjectId id, uint8_t ability) const { return b_->abilities().is_autofire(id, ability); }
+const tactical::abilities::UnitAbilityRecord* LiveBattleReadView::ability_record(ObjectId id, uint8_t ability) const {
+    return b_->abilities().record(id, ability);
+}
+const tactical::abilities::SpecialAbilityDesc* LiveBattleReadView::special_desc(uint32_t index) const { return b_->abilities().special_desc(index); }
+objects::ObjectId LiveBattleReadView::special_target(ObjectId id, uint32_t ability_name_crc) const {
+    return b_->abilities().special_target(id, ability_name_crc);
+}
+bool LiveBattleReadView::is_stealthed(ObjectId id, uint32_t frame) const { return b_->abilities().is_stealthed(id, frame); }
+bool LiveBattleReadView::weather_affected(int32_t player) const { return b_->abilities().weather_affected(player); }
+bool LiveBattleReadView::gravity_field_on(ObjectId generator) const { return b_->abilities().gravity_field_on(generator); }
+std::span<const tactical::abilities::AbilityActivation> LiveBattleReadView::ability_activations() const {
+    return b_->abilities().activation_events();
+}
+std::span<const tactical::abilities::AbilityEvent> LiveBattleReadView::ability_events() const { return b_->abilities().events(); }
+
+uint8_t LiveBattleReadView::special_weapon_kinds(ObjectId id) const { return b_->special_weapons().kinds(id); }
+float LiveBattleReadView::special_weapon_readiness(ObjectId id, uint32_t frame) const { return b_->special_weapons().readiness(id, frame); }
+float LiveBattleReadView::tsw_eta_seconds(ObjectId tsw, tactical::Vec3 position) const {
+    return b_->special_weapons().tsw_eta_seconds(tsw, position);
+}
+
+const FleetGroup* LiveBattleReadView::fleet_group_of(ObjectId id) const { return b_->fleet_groups().group_of(id); }
+uint16_t LiveBattleReadView::fleet_reserve_assignment(uint32_t reserve) const { return b_->fleet_groups().reserve_assignment(reserve); }
+
+std::span<const tactical::combat::HeroClashManager::Clash> LiveBattleReadView::hero_clashes() const { return b_->hero_clashes().clashes(); }
+std::span<const tactical::combat::HeroClashManager::ActionClash> LiveBattleReadView::hero_action_clashes() const {
+    return b_->hero_clashes().action_clashes();
+}
+std::span<const tactical::combat::HeroClashManager::EndEvent> LiveBattleReadView::hero_clash_ends() const { return b_->hero_clashes().ended(); }
+const tactical::combat::HeroClashData* LiveBattleReadView::hero_clash_data() const { return b_->hero_clashes().data(); }
+
+bool LiveBattleReadView::weather_active() const { return b_->weather().active(); }
+tactical::combat::WeatherType LiveBattleReadView::weather_type() const { return b_->weather().type(); }
+float LiveBattleReadView::weather_intensity() const { return b_->weather().intensity(); }
+float LiveBattleReadView::weather_lightning() const { return b_->weather().lightning(); }
+float LiveBattleReadView::weather_fog_alpha() const { return b_->weather().fog_alpha(); }
+
+std::span<const tactical::abilities::SpaceField> LiveBattleReadView::space_fields() const { return b_->space_fields().fields(); }
+uint32_t LiveBattleReadView::field_kinds_at(float x, float y) const { return b_->space_fields().kinds_at(x, y); }
+
+bool LiveBattleReadView::capture_points_enabled() const { return b_->captures() != nullptr; }
+size_t LiveBattleReadView::capture_point_count() const { return b_->captures() ? b_->captures()->point_count() : 0; }
+objects::ObjectId LiveBattleReadView::capture_point_at(size_t index) const { return b_->captures()->point_at(index); }
+int32_t LiveBattleReadView::capture_owner(ObjectId point) const { return b_->captures() ? b_->captures()->owner(point) : -1; }
+int32_t LiveBattleReadView::capture_pending(ObjectId point) const { return b_->captures() ? b_->captures()->pending(point) : -1; }
+float LiveBattleReadView::capture_progress(ObjectId point) const { return b_->captures() ? b_->captures()->progress(point) : 0.0f; }
+
 }  // namespace alamo::sim

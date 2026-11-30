@@ -3,7 +3,9 @@
 // built. Every query answers from these fields; an id the test did not set reads as an absent unit. Header-only; the
 // test links the sim library that declares BattleReadView.
 #pragma once
+#include <algorithm>
 #include <map>
+#include <set>
 #include <vector>
 
 #include "alamo/sim/battle_read_view.hpp"
@@ -38,6 +40,49 @@ public:
         std::vector<QueuedOrder> queued;
         UnitHudStatus hud;
         std::vector<BuildOptionInfo> build_options;  // a production builder's options
+        // #811: combat (has_combat_unit = combat)
+        struct Hardpoint {
+            ObjectId target = objects::kNoObjectId;
+            bool destroyed = false, targetable = true, disabled = false;
+            tactical::combat::HardpointKind kind{};
+            float max = 0.0f, health = 0.0f;
+            std::vector<int32_t> repaired_by;  // players repairing it
+            bool placed = false;               // hardpoint_world answers `world`
+            tactical::Vec3 world{};
+        };
+        bool combat = false;
+        int32_t owner = -1;
+        uint32_t flags = 0;
+        uint32_t desc_index = 0;
+        tactical::Vec3 position{}, facing{};
+        float health = 0.0f, max_health = 0.0f, shield = 0.0f, radius = 0.0f;
+        ObjectId target = objects::kNoObjectId;
+        tactical::combat::CanHit hit = tactical::combat::CanHit::NoTarget;  // can_hit against any target
+        bool repairs_hardpoints = false;
+        float station_weapon = -1.0f;
+        uint8_t fire_at_position = 0;
+        std::vector<Hardpoint> hardpoints;
+        // movement
+        uint32_t movement_mask = 0;
+        bool departing = false;  // hyperspace
+        // abilities and garrison
+        ObjectId container = objects::kNoObjectId;  // the team container
+        ObjectId holder = objects::kNoObjectId;     // contained_by
+        std::vector<ObjectId> members;              // as a container
+        std::set<uint8_t> active, abilities, autofire;
+        std::map<uint8_t, tactical::abilities::UnitAbilityRecord> records;
+        ObjectId special_target = objects::kNoObjectId;  // any ability name
+        bool stealthed = false;
+        bool gravity_field = false;
+        // special weapons
+        uint8_t sw_kinds = 0;
+        float sw_readiness = -1.0f;
+        float tsw_eta = 0.0f;
+    };
+    struct CapturePoint {
+        ObjectId id = objects::kNoObjectId;
+        int32_t owner = -1, pending = -1;
+        float progress = 0.0f;
     };
 
     std::map<int32_t, Player> players;
@@ -58,6 +103,34 @@ public:
     uint32_t frame_value = 0;
     float retreat_allowed = 1.0f;
     float retreat_countdown = -1.0f;
+    // #811
+    bool space = false;
+    tactical::combat::CombatData combat_tables;
+    std::vector<tactical::combat::DeathEvent> death_log;
+    std::vector<tactical::combat::DamageEvent> damage_log;
+    std::vector<tactical::combat::HitEvent> hit_log;
+    std::vector<tactical::combat::ShotEvent> shot_log;
+    std::vector<tactical::combat::ObjectId> cough_log;
+    std::vector<tactical::combat::HardpointEvent> hardpoint_log;
+    std::vector<tactical::combat::CombatSystem::BaseShieldSetState> base_shield_log;
+    std::vector<tactical::combat::ProjectileView> projectiles;  // serial order
+    tactical::movement::PassabilityGrid grid;
+    std::vector<tactical::abilities::AbilityActivation> activation_log;
+    std::vector<tactical::abilities::AbilityEvent> ability_log;
+    std::vector<tactical::abilities::SpecialAbilityDesc> specials;  // special_desc(index)
+    std::set<int32_t> weather_affected_players;
+    std::map<uint32_t, uint16_t> reserve_assignment;  // absent: kAssignDefault
+    std::vector<tactical::combat::HeroClashManager::Clash> clashes;
+    std::vector<tactical::combat::HeroClashManager::ActionClash> action_clashes;
+    std::vector<tactical::combat::HeroClashManager::EndEvent> clash_ends;
+    const tactical::combat::HeroClashData* clash_data = nullptr;
+    bool weather_on = false;
+    tactical::combat::WeatherType weather_kind = tactical::combat::WeatherType::Clear;
+    float weather_level = 1.0f, lightning = 0.0f, fog_alpha = 0.0f;
+    std::vector<tactical::abilities::SpaceField> fields;
+    uint32_t field_kinds = 0;  // the field kinds at every point
+    bool captures_on = false;
+    std::vector<CapturePoint> capture_points;
 
     Player& player(int32_t p) { return players[p]; }
     Unit& unit(ObjectId id) { return units[id]; }
@@ -126,7 +199,147 @@ public:
     float retreat_allowed_progress() const override { return retreat_allowed; }
     float retreat_countdown_progress() const override { return retreat_countdown; }
 
+    // #811
+    bool is_space() const override { return space; }
+    ObjectId contained_by(ObjectId id) const override { return u(id) ? u(id)->holder : objects::kNoObjectId; }
+    bool has_combat_unit(ObjectId id) const override { return c(id) != nullptr; }
+    size_t combat_unit_count() const override {
+        size_t n = 0;
+        for (const auto& [id, x] : units) n += x.combat ? 1 : 0;
+        return n;
+    }
+    ObjectId combat_unit_at(size_t index) const override {
+        for (const auto& [id, x] : units)
+            if (x.combat && index-- == 0) return id;
+        return objects::kNoObjectId;
+    }
+    int32_t combat_owner(ObjectId id) const override { return c(id) ? c(id)->owner : -1; }
+    uint32_t combat_flags(ObjectId id) const override { return c(id) ? c(id)->flags : 0u; }
+    uint32_t combat_desc_index(ObjectId id) const override { return c(id) ? c(id)->desc_index : 0u; }
+    const tactical::combat::CombatData& combat_data() const override { return combat_tables; }
+    tactical::Vec3 combat_position(ObjectId id) const override { return c(id) ? c(id)->position : tactical::Vec3{}; }
+    tactical::Vec3 combat_facing(ObjectId id) const override { return c(id) ? c(id)->facing : tactical::Vec3{}; }
+    float health(ObjectId id) const override { return c(id) ? c(id)->health : 0.0f; }
+    float max_health(ObjectId id) const override { return c(id) ? c(id)->max_health : 0.0f; }
+    float shield_fraction(ObjectId id) const override { return c(id) ? c(id)->shield : 0.0f; }
+    float target_radius(ObjectId id) const override { return c(id) ? c(id)->radius : 0.0f; }
+    ObjectId current_target(ObjectId id) const override { return c(id) ? c(id)->target : objects::kNoObjectId; }
+    tactical::combat::CanHit can_hit(ObjectId attacker, ObjectId) const override {
+        return c(attacker) ? c(attacker)->hit : tactical::combat::CanHit::NoTarget;
+    }
+    bool can_repair_hardpoints(ObjectId id) const override { return c(id) && c(id)->repairs_hardpoints; }
+    float station_weapon_readiness(ObjectId id) const override { return c(id) ? c(id)->station_weapon : -1.0f; }
+    uint8_t fire_at_position_state(ObjectId id) const override { return c(id) ? c(id)->fire_at_position : uint8_t{0}; }
+    uint32_t hardpoint_count(ObjectId id) const override { return c(id) ? static_cast<uint32_t>(c(id)->hardpoints.size()) : 0u; }
+    ObjectId hardpoint_target(ObjectId id, uint32_t hp) const override { return h(id, hp) ? h(id, hp)->target : objects::kNoObjectId; }
+    bool hardpoint_destroyed(ObjectId id, uint32_t hp) const override { return h(id, hp) && h(id, hp)->destroyed; }
+    bool hardpoint_targetable(ObjectId id, uint32_t hp) const override { return h(id, hp) && h(id, hp)->targetable; }
+    bool hardpoint_disabled(ObjectId id, uint32_t hp) const override { return h(id, hp) && h(id, hp)->disabled; }
+    tactical::combat::HardpointKind hardpoint_kind(ObjectId id, uint32_t hp) const override {
+        return h(id, hp) ? h(id, hp)->kind : tactical::combat::HardpointKind{};
+    }
+    float hardpoint_max(ObjectId id, uint32_t hp) const override { return h(id, hp) ? h(id, hp)->max : 0.0f; }
+    float hardpoint_health(ObjectId id, uint32_t hp) const override { return h(id, hp) ? h(id, hp)->health : 0.0f; }
+    bool hardpoint_repaired_by(ObjectId id, uint32_t hp, int32_t player) const override {
+        const Unit::Hardpoint* p = h(id, hp);
+        return p && std::find(p->repaired_by.begin(), p->repaired_by.end(), player) != p->repaired_by.end();
+    }
+    bool hardpoint_world(ObjectId id, int32_t hp, tactical::Vec3& out) const override {
+        const Unit::Hardpoint* p = hp >= 0 ? h(id, static_cast<uint32_t>(hp)) : nullptr;
+        if (!p || !p->placed) return false;
+        out = p->world;
+        return true;
+    }
+    uint32_t live_hardpoints(ObjectId id, tactical::combat::HardpointKind kind) const override {
+        uint32_t n = 0;
+        if (const Unit* x = c(id))
+            for (const Unit::Hardpoint& p : x->hardpoints) n += p.kind == kind && !p.destroyed && !p.disabled ? 1 : 0;
+        return n;
+    }
+    std::span<const tactical::combat::DeathEvent> deaths() const override { return death_log; }
+    std::span<const tactical::combat::DamageEvent> damage_events() const override { return damage_log; }
+    std::span<const tactical::combat::HitEvent> hit_events() const override { return hit_log; }
+    std::span<const tactical::combat::ShotEvent> shot_events() const override { return shot_log; }
+    std::span<const tactical::combat::ObjectId> cough_events() const override { return cough_log; }
+    std::span<const tactical::combat::HardpointEvent> hardpoint_events() const override { return hardpoint_log; }
+    std::span<const tactical::combat::CombatSystem::BaseShieldSetState> base_shield_set_states() const override { return base_shield_log; }
+    size_t projectile_count() const override { return projectiles.size(); }
+    tactical::combat::ProjectileView projectile(size_t index) const override { return projectiles[index]; }
+    std::vector<ObjectId> movement_unit_ids() const override {
+        std::vector<ObjectId> ids;
+        for (const auto& [id, x] : units)
+            if (x.movable) ids.push_back(id);
+        return ids;
+    }
+    const tactical::movement::PassabilityGrid& passability() const override { return grid; }
+    uint32_t movement_mask(ObjectId id) const override { return u(id) ? u(id)->movement_mask : 0u; }
+    bool hyperspace_departing(ObjectId id) const override { return u(id) && u(id)->departing; }
+    ObjectId container_of(ObjectId id) const override { return u(id) ? u(id)->container : objects::kNoObjectId; }
+    std::span<const ObjectId> members_of(ObjectId id) const override {
+        return u(id) ? std::span<const ObjectId>(u(id)->members) : std::span<const ObjectId>{};
+    }
+    bool ability_active(ObjectId id, uint8_t a) const override { return u(id) && u(id)->active.count(a) != 0; }
+    bool has_ability(ObjectId id, uint8_t a) const override { return u(id) && u(id)->abilities.count(a) != 0; }
+    bool ability_autofire(ObjectId id, uint8_t a) const override { return u(id) && u(id)->autofire.count(a) != 0; }
+    const tactical::abilities::UnitAbilityRecord* ability_record(ObjectId id, uint8_t a) const override {
+        if (!u(id)) return nullptr;
+        const auto it = u(id)->records.find(a);
+        return it == u(id)->records.end() ? nullptr : &it->second;
+    }
+    const tactical::abilities::SpecialAbilityDesc* special_desc(uint32_t index) const override {
+        return index < specials.size() ? &specials[index] : nullptr;
+    }
+    ObjectId special_target(ObjectId id, uint32_t) const override { return u(id) ? u(id)->special_target : objects::kNoObjectId; }
+    bool is_stealthed(ObjectId id, uint32_t) const override { return u(id) && u(id)->stealthed; }
+    bool weather_affected(int32_t p) const override { return weather_affected_players.count(p) != 0; }
+    bool gravity_field_on(ObjectId id) const override { return u(id) && u(id)->gravity_field; }
+    std::span<const tactical::abilities::AbilityActivation> ability_activations() const override { return activation_log; }
+    std::span<const tactical::abilities::AbilityEvent> ability_events() const override { return ability_log; }
+    uint8_t special_weapon_kinds(ObjectId id) const override { return u(id) ? u(id)->sw_kinds : uint8_t{0}; }
+    float special_weapon_readiness(ObjectId id, uint32_t) const override { return u(id) ? u(id)->sw_readiness : -1.0f; }
+    float tsw_eta_seconds(ObjectId id, tactical::Vec3) const override { return u(id) ? u(id)->tsw_eta : 0.0f; }
+    const sim::FleetGroup* fleet_group_of(ObjectId id) const override {
+        for (const sim::FleetGroup& g : groups)
+            for (const sim::FleetMember& m : g.members)
+                if (m.id == id) return &g;
+        return nullptr;
+    }
+    uint16_t fleet_reserve_assignment(uint32_t reserve) const override {
+        const auto it = reserve_assignment.find(reserve);
+        return it == reserve_assignment.end() ? commands::kAssignDefault : it->second;
+    }
+    std::span<const tactical::combat::HeroClashManager::Clash> hero_clashes() const override { return clashes; }
+    std::span<const tactical::combat::HeroClashManager::ActionClash> hero_action_clashes() const override { return action_clashes; }
+    std::span<const tactical::combat::HeroClashManager::EndEvent> hero_clash_ends() const override { return clash_ends; }
+    const tactical::combat::HeroClashData* hero_clash_data() const override { return clash_data; }
+    bool weather_active() const override { return weather_on; }
+    tactical::combat::WeatherType weather_type() const override { return weather_kind; }
+    float weather_intensity() const override { return weather_level; }
+    float weather_lightning() const override { return lightning; }
+    float weather_fog_alpha() const override { return fog_alpha; }
+    std::span<const tactical::abilities::SpaceField> space_fields() const override { return fields; }
+    uint32_t field_kinds_at(float, float) const override { return field_kinds; }
+    bool capture_points_enabled() const override { return captures_on; }
+    size_t capture_point_count() const override { return captures_on ? capture_points.size() : 0; }
+    ObjectId capture_point_at(size_t index) const override { return capture_points[index].id; }
+    int32_t capture_owner(ObjectId id) const override { return cp(id) ? cp(id)->owner : -1; }
+    int32_t capture_pending(ObjectId id) const override { return cp(id) ? cp(id)->pending : -1; }
+    float capture_progress(ObjectId id) const override { return cp(id) ? cp(id)->progress : 0.0f; }
+
 private:
+    const Unit* c(ObjectId id) const {
+        const Unit* x = u(id);
+        return x && x->combat ? x : nullptr;
+    }
+    const Unit::Hardpoint* h(ObjectId id, uint32_t hp) const {
+        const Unit* x = c(id);
+        return x && hp < x->hardpoints.size() ? &x->hardpoints[hp] : nullptr;
+    }
+    const CapturePoint* cp(ObjectId id) const {
+        for (const CapturePoint& p : capture_points)
+            if (p.id == id) return &p;
+        return nullptr;
+    }
     const Player& get(int32_t p) const {
         static const Player none{};
         const auto it = players.find(p);

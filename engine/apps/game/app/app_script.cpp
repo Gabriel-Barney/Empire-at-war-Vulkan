@@ -289,7 +289,7 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
     const auto own_group = [](AppProbe& a) -> const sim::FleetGroup* {
         const sim::TacticalBattle* b = a.battle();
         if (!b) return nullptr;
-        for (const sim::FleetGroup& g : b->fleet_groups().groups())
+        for (const sim::FleetGroup& g : sim::LiveBattleReadView(*b).fleet_groups())
             if (static_cast<int32_t>(g.owner) == a.local_player()) return &g;
         return nullptr;
     };
@@ -1620,7 +1620,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                 if (st->pos.empty()) {
                     st->t0 = b->frame();
                     for (const render::SnapshotObject& o : objs)
-                        if (o.owner >= 0 && b->combat().has_unit(o.id)) st->pos[o.id] = {o.position.x, o.position.y};
+                        if (o.owner >= 0 && sim::LiveBattleReadView(*b).has_combat_unit(o.id)) st->pos[o.id] = {o.position.x, o.position.y};
                     return false;
                 }
                 if (b->frame() < st->t0 + 120) return false;
@@ -1682,7 +1682,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                 const sim::TacticalBattle* b = a.session()->battle();
                 bool any_unit = false;
                 for (const render::SnapshotObject& o : a.battle_view().frame().objects)
-                    if (b && o.owner >= 0 && b->combat().has_unit(o.id)) any_unit = true;
+                    if (b && o.owner >= 0 && sim::LiveBattleReadView(*b).has_combat_unit(o.id)) any_unit = true;
                 if (st.frames == 0 && !any_unit) {
                     a.control().notes.push_back("attract demo: no combat unit on the demo map, camera check skipped");
                 } else if (st.frames == 0 || st.target_nose_on * 4 > st.frames) {

@@ -7,17 +7,17 @@ bool App::in_battle() const { return battle() != nullptr; }
 
 bool App::unit_moves(objects::ObjectId id) const {
     const sim::TacticalBattle* b = battle();
-    return b && b->movement().has_unit(id);
+    return b && sim::LiveBattleReadView(*b).has_movement(id);
 }
 
 bool App::unit_fights(objects::ObjectId id) const {
     const sim::TacticalBattle* b = battle();
-    return b && b->combat().has_unit(id);
+    return b && sim::LiveBattleReadView(*b).has_combat_unit(id);
 }
 
 bool App::hostile(int32_t a, int32_t b) const {
     const sim::TacticalBattle* tb = battle();
-    return tb && tb->combat().is_enemy(a, b);
+    return tb && sim::LiveBattleReadView(*tb).is_enemy(a, b);
 }
 
 std::vector<ProbeUnit> App::battle_units() const {
@@ -26,10 +26,11 @@ std::vector<ProbeUnit> App::battle_units() const {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!b || !tm) return out;
     const objects::ObjectStore& store = tm->primary();
-    for (const objects::ObjectId id : b->movement().unit_ids()) {
+    const sim::LiveBattleReadView rv(*b);  // #811
+    for (const objects::ObjectId id : rv.movement_unit_ids()) {
         const objects::ObjectHandle h = store.find(id);
         if (!store.alive(h)) continue;
-        out.push_back({id, store.owner(h), store.position(h), b->combat().has_unit(id)});
+        out.push_back({id, store.owner(h), store.position(h), rv.has_combat_unit(id)});
     }
     return out;
 }

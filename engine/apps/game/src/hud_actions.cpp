@@ -4,6 +4,7 @@
 
 #include "alamo/commands/fleet_group.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 
 namespace alamo::game {
 namespace {
@@ -167,11 +168,12 @@ struct Planner {
 
 std::optional<commands::EventData> next_reserve_group_order(const sim::TacticalBattle& b, int32_t local_player, uint32_t reserve) {
     if (!b.fleet_groups_enabled() || local_player < 0) return std::nullopt;
+    const sim::LiveBattleReadView rv(b);  // #811
     std::vector<uint16_t> order{commands::kAssignDefault};
-    for (const sim::FleetGroup& g : b.fleet_groups().groups())
+    for (const sim::FleetGroup& g : rv.fleet_groups())
         if (g.owner == static_cast<uint8_t>(local_player)) order.push_back(g.id);
     order.push_back(commands::kAssignNoGroup);
-    const uint16_t now = b.fleet_groups().reserve_assignment(reserve);
+    const uint16_t now = rv.fleet_reserve_assignment(reserve);
     size_t at = 0;
     for (size_t i = 0; i < order.size(); ++i)
         if (order[i] == now) at = i;

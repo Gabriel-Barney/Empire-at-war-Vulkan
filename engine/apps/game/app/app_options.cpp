@@ -92,14 +92,14 @@ void App::queue_default_autofire(std::vector<commands::EventData>& cmds) {
         if (!std::binary_search(autofire_seen_.begin(), autofire_seen_.end(), id)) fresh.push_back(id);
     if (fresh.empty()) return;
     std::sort(fresh.begin(), fresh.end());
-    const auto& ab = tb->abilities();
+    const sim::LiveBattleReadView rv(*tb);  // #811
     for (uint32_t t = 1; t <= 75; ++t) {
         const auto type = static_cast<uint8_t>(t);
         std::vector<uint32_t> ids;
         for (const uint32_t id : fresh) {
             const auto oid = static_cast<tactical::abilities::ObjectId>(id);
-            if (!ab.has_ability(oid, type) || ab.is_autofire(oid, type)) continue;
-            if (const tactical::abilities::UnitAbilityRecord* r = ab.record(oid, type); r && r->supports_autofire) ids.push_back(id);
+            if (!rv.has_ability(oid, type) || rv.ability_autofire(oid, type)) continue;
+            if (const tactical::abilities::UnitAbilityRecord* r = rv.ability_record(oid, type); r && r->supports_autofire) ids.push_back(id);
         }
         for (size_t at = 0; at < ids.size(); at += ui::OrderTranslator::kMaxSelect) {
             const size_t n = std::min(ids.size() - at, ui::OrderTranslator::kMaxSelect);
@@ -134,6 +134,7 @@ objects::ObjectId App::space_weapon(int32_t& icon, float& readiness, int32_t* po
     for (const tactical::EntityHandle id : tm->trees().player(static_cast<uint32_t>(me)).query_aabb(all, tactical::kSkipDead, qc))
         ids.push_back(id);
     std::sort(ids.begin(), ids.end());
+    const sim::LiveBattleReadView rv(*tb);  // #811
     const objects::ObjectStore& store = tm->primary();
     objects::ObjectId best = objects::kNoObjectId;
     for (const uint32_t u : ids) {
@@ -141,13 +142,13 @@ objects::ObjectId App::space_weapon(int32_t& icon, float& readiness, int32_t* po
         int32_t ic = -1, pt = 0;
         float r = -1.0f;
         bool st = false;
-        if ((tb->special_weapons().kinds(id) & tactical::abilities::kSwSpecialWeapon) != 0) {
+        if ((rv.special_weapon_kinds(id) & tactical::abilities::kSwSpecialWeapon) != 0) {
             const objects::ObjectHandle h = store.find(id);
             if (!store.exists(h)) continue;
             ic = std::clamp(data_.types.get_int(store.type(h), "Special_Weapon_Index"), 0, 2);
             pt = special_weapon_pointer_index(data_.types.get_int(store.type(h), "Special_Weapon_Target_Action_Index"));
-            r = tb->special_weapons().readiness(id, tb->frame());
-        } else if (const float sr = tb->combat().special_weapon_readiness(static_cast<tactical::combat::ObjectId>(id)); sr >= 0.0f) {
+            r = rv.special_weapon_readiness(id, tb->frame());
+        } else if (const float sr = rv.station_weapon_readiness(id); sr >= 0.0f) {
             ic = 2;
             r = sr;
             st = true;

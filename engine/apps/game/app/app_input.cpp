@@ -308,7 +308,7 @@ void App::post_tick() {
                 const int32_t me = local_player(), winner = b->victory_declared_player();
                 if (me >= 0 && winner >= 0 &&
                     game::GameAudioHost::battle_result_gate(b->victory_declared_type(), b->victory_declared_silent())) {
-                    const bool won = winner == me || !b->combat().is_enemy(me, winner);
+                    const bool won = winner == me || !sim::LiveBattleReadView(*b).is_enemy(me, winner);
                     const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;
                     win_banner_ = txt(game::win_lose_banner_text(won, corrupt), U"");
                     // ledger: consumes GameConstants.Win_Message_Color
@@ -326,17 +326,17 @@ void App::post_tick() {
                     p.pulses = l.pulses;
                     return p;
                 };
-                const auto& ab = b->abilities();
-                for (const tactical::abilities::AbilityActivation& a : ab.activation_events()) {
+                const sim::LiveBattleReadView rv(*b);
+                for (const tactical::abilities::AbilityActivation& a : rv.ability_activations()) {
                     if (a.serial <= pulse_activation_seen_) continue;
                     pulse_activation_seen_ = a.serial;
-                    const tactical::abilities::SpecialAbilityDesc* d = ab.special_desc(a.special);
+                    const tactical::abilities::SpecialAbilityDesc* d = rv.special_desc(a.special);
                     if (!d) continue;
                     bview_.start_light_pulse(static_cast<uint32_t>(a.id), to_pulse(d->owner_light), now_s_);
                     if (a.target != tactical::abilities::kNoObject)
                         bview_.start_light_pulse(static_cast<uint32_t>(a.target), to_pulse(d->target_light), now_s_);
                 }
-                for (const tactical::combat::DamageEvent& dmg : b->combat().damage_events())
+                for (const tactical::combat::DamageEvent& dmg : rv.damage_events())
                     if (dmg.absorbed > 0.0f && dmg.hardpoint != tactical::combat::kHardpointBaseShieldDome) {
                         render::LightPulse p;
                         p.type = 1;  // Color_Flash
@@ -518,10 +518,10 @@ void App::respond(const commands::EventData& ev) {
     world.take_click_added = [this] { return orders_.take_click_added(); };
     world.alt = input_.alt();
     world.shift = input_.shift();
-    std::unique_ptr<GameAudioHost::BattleReads> battle;
+    std::optional<sim::LiveBattleReadView> battle;  // #811 respond's battle reads
     if (world.tactical)
-        if (const sim::TacticalBattle* b = session_->battle()) battle = GameAudioHost::battle_reads(*b);
-    world.battle = battle.get();
+        if (const sim::TacticalBattle* b = session_->battle()) battle.emplace(*b);
+    world.battle = battle ? &*battle : nullptr;
     world.galaxy = session_->galaxy();
     audio_.respond(data_.types, ev, world);
 }
@@ -1006,7 +1006,7 @@ void App::battle_input() {
     ctx.view = ui::make_view(cp, w, h);
     ctx.trees = &tm->trees();  // const reads between ticks (P1 picking contract)
     ctx.pick_tests = world_pick_tests();  // precise model test, then the override sphere (HUD_GAPS §2.2)
-    // #549: hostile by the battle's diplomacy (combat().is_enemy), so a right click on an ally's object is no attack;
+    // #549: hostile by the battle's diplomacy (is_enemy), so a right click on an ally's object is no attack;
     // neutral (owner < 0) is not hostile.
     if (const int32_t me = local_player(); me >= 0)
         ctx.hostile = [this, me](int32_t owner) { return owner >= 0 && owner != me && hostile(me, owner); };
@@ -1292,7 +1292,7 @@ void App::battle_input() {
         bool any = false, all_locked = true;
         if (on)
             for (const uint32_t id : orders_.selection())
-                if (const sim::FleetGroup* g = tb->fleet_groups().group_of(static_cast<objects::ObjectId>(id))) {
+                if (const sim::FleetGroup* g = sim::LiveBattleReadView(*tb).fleet_group_of(static_cast<objects::ObjectId>(id))) {
                     any = true;
                     all_locked = all_locked && g->locked;
                 }
@@ -1471,7 +1471,7 @@ void App::tsw_press() {
     const sim::TacticalBattle* b = battle();
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!b || !tm) return;
-    const objects::ObjectId tsw = b->special_weapons().first_tsw();
+    const objects::ObjectId tsw = sim::LiveBattleReadView(*b).first_tsw();
     if (tsw == objects::kNoObjectId) return;
     const objects::ObjectHandle h = tm->primary().find(tsw);
     if (!tm->primary().alive(h) || tm->primary().owner(h) != local_player()) return;
