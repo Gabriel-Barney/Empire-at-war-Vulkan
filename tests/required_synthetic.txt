@@ -65,6 +65,7 @@ alamo_game_conformance_stacks_tests
 alamo_game_conformance_values_tests
 alamo_game_display_tests
 alamo_game_list_flags
+alamo_game_lua_audio_tests
 alamo_game_mod_check_tests
 alamo_game_mod_faction_tests
 alamo_game_mod_fixture_tests

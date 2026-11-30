@@ -296,7 +296,7 @@ public:
     uint32_t speech(std::string_view event) { return audio_->queue_speech(event); }  // FIFO ticket (§3.1)
     uint32_t conversation(Conversation c) { return conversations_.start(std::move(c)); }
 
-    // ---------------- Lua presentation ops that need more than AudioSystem (lua_audio.hpp routes them)
+    // ---------------- Lua presentation ops that need more than AudioSystem (alamo/game/lua_audio.hpp routes them)
     void weather_audio_pause(bool paused) { ambience_.set_paused(paused); }
     void master_volume_restore() { audio_->master_volume_restore(); }
 
