@@ -939,6 +939,10 @@ struct FakeTactical final : AiTacticalScriptHost {
     int32_t attack_pos_calls = 0, attack_pos_tf = -2;  // mcx6 t06
     bool attack_pos_on = false;
     std::vector<int32_t> released;
+    bool callers_wanted = false;  // #442
+    std::vector<std::string> callers;
+    bool wants_order_caller() const override { return callers_wanted; }
+    void order_caller(std::string_view f) override { callers.emplace_back(f); }
     void tf_enable_attack_positioning(int32_t t, bool on) override {
         ++attack_pos_calls;
         attack_pos_tf = t;
@@ -1046,6 +1050,14 @@ static void test_tactical_perception(const Db& db) {
     // Release_Reinforcements (0x6e8a70, land and space): arguments ignored, no error path, nothing returned.
     CHECK(run(vm, "r1 = TF.Release_Reinforcements(1, 'x'); STF.Release_Reinforcements()") == "" && gnil(vm, "r1") &&
           th.released == (std::vector<int32_t>{3, 4}) && !vm.exit_requested() && vm.messages().size() == clean);
+    // #442 (decision-log diagnostic): only when the host asks, the task-force Guard_Target / Attack_Target bindings name
+    // their Lua caller first ("" for a top-level chunk); the other orders never do.
+    CHECK(run(vm, "function Escort(tf, t) tf.Guard_Target(t) end; Escort(TF, AITarget)") == "" && th.callers.empty());
+    th.callers_wanted = true;
+    CHECK(run(vm, "function GuardForce_Thread() TF.Guard_Target(AITarget) end; GuardForce_Thread(); Escort(TF, AITarget); "
+                  "TF.Guard_Target(AITarget); TF.Attack_Target(AITarget); TF.Attack_Move(AITarget)") == "");
+    CHECK(th.callers == (std::vector<std::string>{"GuardForce_Thread", "Escort", "", ""}));
+    th.callers_wanted = false;
     attach_ai_tactical_host(vm, nullptr);
     const int32_t calls = th.calls;
     run(vm, "z = EvaluatePerception('Syn_Destroy_Desire', P, AITarget)");  // the players family's own path
