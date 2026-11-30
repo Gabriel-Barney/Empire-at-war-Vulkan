@@ -6,7 +6,7 @@
 //                rhi::ContextDesc::upscaler_features enables VK_EXT_mutable_descriptor_type and the core features);
 //   prepare():   the XeSS context for this display size and quality preset (created once, xessVKInit again when the
 //                display size or preset changes) and the render size XeSS wants (xessGetOptimalInputResolution);
-//   dispatch():  scene colour (render size) + TaaPass::fsr_motion() / fsr_depth() -> output() (display size, RGBA16F
+//   dispatch():  scene colour (render size) + TaaPass::upscale_motion() / upscale_depth() -> output() (display size, RGBA16F
 //                storage image, left in General), with the frame's jitter - the same inputs as FSR.
 // Colour: the frame graph's 8-bit back-buffer colour is display-referred (gamma), so XeSS is told it is LDR
 // (XESS_INIT_FLAG_LDR_INPUT_COLOR, exposure 1, no auto exposure) - XeSS's documented "after tone mapping" mode.

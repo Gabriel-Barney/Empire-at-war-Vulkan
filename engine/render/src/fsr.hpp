@@ -4,7 +4,7 @@
 // (ALAMO_RENDER_HAVE_FFX unset) or without the DLLs, available() stays false and render() draws with TAA instead.
 //   prepare():  the FSR context for this display size (created / recreated when the display size changes; the maximum
 //               render size is the display size, so the quality mode can change without a new context);
-//   dispatch(): scene colour (render size, any tracked state) + TaaPass::fsr_motion() / fsr_depth() -> output()
+//   dispatch(): scene colour (render size, any tracked state) + TaaPass::upscale_motion() / upscale_depth() -> output()
 //               (display size, RGBA16F storage image, left in General), with the frame's jitter and camera.
 // Colour: the frame graph's 8-bit back-buffer colour is display-referred (gamma), so the context is created with
 // FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE and dispatched with FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB; auto exposure on.

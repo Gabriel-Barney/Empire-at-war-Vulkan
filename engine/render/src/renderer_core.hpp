@@ -376,8 +376,8 @@ private:
     std::unique_ptr<SsaoPass> ssao_;  // [port] created on first use (RecordOptions::ambient_occlusion)
     std::unique_ptr<SmaaPass> smaa_;  // [port] created on first use (RecordOptions::smaa)
     std::unique_ptr<TaaPass> taa_;    // [port] created on first use (RecordOptions::taa)
-    // taa.cpp: jittered camera (or `view`); fsr_phases > 0: FSR's jitter sequence of that length (FSR frame).
-    ViewMatrices taa_begin(const ViewMatrices& view, const RecordOptions& opts, uint32_t fsr_phases = 0);
+    // taa.cpp: jittered camera (or `view`); upscale_phases > 0: FSR's jitter sequence of that length (FSR frame).
+    ViewMatrices taa_begin(const ViewMatrices& view, const RecordOptions& opts, uint32_t upscale_phases = 0);
     std::unique_ptr<FsrPass> fsr_;   // [port] created on first use (RecordOptions::upscaler)
     std::unique_ptr<XessPass> xess_;  // [port] created on first use (RecordOptions::upscaler = Upscaler::Xess)
     // FSR / XeSS hooks in taa.cpp: true when this frame is drawn at `render` and upscaled by opts.upscaler.
