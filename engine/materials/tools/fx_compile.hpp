@@ -13,12 +13,12 @@
 
 namespace alamo::materials {
 
-// $ALAMO_FXC if set, else fxc\fxc.exe beside the running exe (test builds ship it there with d3dcompiler_47.dll,
+// $ALAMO_FXC if set, else fxc\fxc.exe beside the running exe (a copy someone puts there with d3dcompiler_47.dll,
 // modc t36), else the fxc.exe CMake found under toolchain\msvc\Windows Kits\10\bin\<ver>\x64 (empty path when none
 // exists).
 std::filesystem::path default_fxc_path();
 // "fxc <SDK version> <size of fxc.exe>/<size of the d3dcompiler_47.dll beside it>"; "" if missing. The version is the
-// first line of SDK_VERSION.txt beside fxc.exe when there is one (test builds), else the SDK's bin\<ver> folder name.
+// first line of SDK_VERSION.txt beside fxc.exe when there is one (such a copy), else the SDK's bin\<ver> folder name.
 std::string fxc_identity(const std::filesystem::path& fxc);
 
 // Writes `src` (the .fx and its includes, at their game paths) to a fresh temporary folder, runs

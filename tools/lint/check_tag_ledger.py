@@ -1,4 +1,4 @@
-"""Ledger lint (docs/MOD_COMPAT_DESIGN.md §7.2 and §9.1).
+"""Ledger lint (legacy docs/MOD_COMPAT_DESIGN.md §7.2 and §9.1).
 
 Checks that the generated ledgers match the code, without writing anything:
   tag ledger      engine/objects/generated/tag_ledger.inc (engine/objects/tools/gen_tag_ledger.py)
@@ -11,7 +11,7 @@ Checks that the generated ledgers match the code, without writing anything:
                   - every RETAIL_UNUSED entry (roadmap mcx4) names a row nothing reads and cites an existing docs/re
                     page that names the tag; such a row is retail_unused, settled like a consumed one.
                   - every OUT_OF_SCOPE entry names a row nothing reads, is not also RETAIL_UNUSED and gives a
-                    scope reason labelled in docs/DECISIONS.md "Out-of-scope tag-ledger rows"; such a row is out_of_scope,
+                    scope reason labelled in docs/MODS.md "Out-of-scope tag-ledger rows"; such a row is out_of_scope,
                     not a gap.
                   - every MISFILED entry (mcx4) names a row nothing reads under its class, is named Class.Tag in
                     docs/re/XML_FIELD_TABLE_SEGMENTS.md and gives an existing engine file that names the tag in a
@@ -110,9 +110,10 @@ GAP_GROUPS = [
                  r"|HardwareConfiguration\.(Type|Apply_To_All_Allies|Additional_Garrison_Units))$"),
     ("ui", r"^(Campaign\.Is_Multiplayer|GameObjectType\.MP_Encyclopedia_Text"
            r"|GameConstants\.(MP_Default_\w+|Multiplayer_Losing_Team_Bonus_Credit_Percentage))$"),
-    # Out of the port's scope: the rows of OUT_OF_SCOPE in gen_tag_ledger.py (docs/DECISIONS.md "Out-of-scope tag-ledger
-    # rows": multiplayer, hardware detection, graphic detail levels, debug keys, localised splash / credits). Rows in
-    # that table are out_of_scope, not gaps; a new row matching here is a candidate for it.
+    # Out of the port's scope: the rows of OUT_OF_SCOPE in gen_tag_ledger.py
+    # (docs/MODS.md "Out-of-scope tag-ledger rows": multiplayer, hardware detection, graphic detail levels, debug keys,
+    # localised splash / credits). Rows in that table are out_of_scope, not gaps; a new row matching here is a
+    # candidate for it.
     ("scope", r"(^|\.)(MP_|Multiplayer|Quickmatch|Debug_|Message_Of_The_Day|Create_Player_In_Multiplayer|Is_Multiplayer"
               r"|Is_Quickmatch|Default_Bounty_By_Category_MP|Override_Bounty_MP|MP_Encyclopedia|AutoResolveVote"
               r"|Distribute_Credit_Quantum|SyncedFrameInterval|ShouldDisplay|ShowUnitAIPlanAttachment|SFXEvent_Debug"
@@ -272,17 +273,17 @@ def selftest_move_only(gen):
     if scan(trees["before"], newer, committed)[0] != out["before"][0]:
         print("selftest: a new docs/re page that sorts first rewrote a row's spec")
         bad += 1
-    if gen.parse_inc(scan(trees["before"], newer)[0])[key]["spec"] != "docs/re/AAA_NEW.md":
+    if gen.parse_inc(scan(trees["before"], newer)[0])[key]["spec"] != "docs/re/AAA_NEW.md":  # doc-ref-ok
         print("selftest: an unpinned row does not take the first page")
         bad += 1
-    if (gen.pick_spec(["docs/re/A.md", "docs/re/B.md"], "docs/re/B.md"), gen.pick_spec(["docs/re/A.md"], "docs/re/B.md"),
-            gen.pick_spec([], "docs/re/B.md")) != ("docs/re/B.md", "docs/re/A.md", ""):
+    if (gen.pick_spec(["docs/re/A.md", "docs/re/B.md"], "docs/re/B.md"), gen.pick_spec(["docs/re/A.md"], "docs/re/B.md"),  # doc-ref-ok
+            gen.pick_spec([], "docs/re/B.md")) != ("docs/re/B.md", "docs/re/A.md", ""):  # doc-ref-ok
         print("selftest: pick_spec")
         bad += 1
     # parse_inc reads both row shapes (the nine-column one written before ref1 t01) and C escapes.
-    old_row = '{"Faction", "Fleet_Icon_Name", 0x17, LedgerState::Stored, 0, "", "docs/re/X.md \\"Q\\"", 4, 1},\n'
-    new_row = '{"Faction", "Fleet_Icon_Name", 0x17, LedgerState::Stored, "docs/re/X.md \\"Q\\"", 4, 1},\n'
-    want = {"class": "Faction", "tag": "Fleet_Icon_Name", "code": 0x17, "state": "stored", "spec": 'docs/re/X.md "Q"',
+    old_row = '{"Faction", "Fleet_Icon_Name", 0x17, LedgerState::Stored, 0, "", "docs/re/X.md \\"Q\\"", 4, 1},\n'  # doc-ref-ok
+    new_row = '{"Faction", "Fleet_Icon_Name", 0x17, LedgerState::Stored, "docs/re/X.md \\"Q\\"", 4, 1},\n'  # doc-ref-ok
+    want = {"class": "Faction", "tag": "Fleet_Icon_Name", "code": 0x17, "state": "stored", "spec": 'docs/re/X.md "Q"',  # doc-ref-ok
             "base_uses": 4, "tier": 1}
     for text in (old_row, new_row):
         if gen.parse_inc(text).get(("Faction", "fleet_icon_name")) != want:
@@ -326,7 +327,7 @@ def selftest(gen):
     probs = gen.retail_unused_problems(rows, {("GameConstants", "income_redistribution"): {"engine/x.cpp"}}, {
         ("GameConstants", "Income_Redistribution"): page,
         ("GameConstants", "No_Such_Tag"): page,
-        ("GameConstants", "Progressive_Taxation"): "docs/re/NO_SUCH_PAGE.md",
+        ("GameConstants", "Progressive_Taxation"): "docs/re/NO_SUCH_PAGE.md",  # doc-ref-ok
     })
     if len(probs) != 3:
         print("selftest: RETAIL_UNUSED problems", probs)

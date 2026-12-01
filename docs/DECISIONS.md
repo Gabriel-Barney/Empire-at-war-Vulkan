@@ -59,16 +59,18 @@ which kept clang 20 as a nightly second compiler.
   project code. Vendored sources keep their own.
 - **What covers clang's checks.** Per change: `engine/CMakeLists.txt` turns on off-by-default MSVC warnings for the
   conversion family (C4365, C4388, C5219, C4242, C4254, C4826, C4800, C4287, C4296, C4265, C4062) in C++ engine code.
-  Nightly, and before a high-risk change lands: MSVC `/analyze`, an MSVC AddressSanitizer build, Debug and optimized
-  Release runs, and the determinism checks in `docs/SIMULATION.md`. `.github/workflows/nightly.yml` runs
+  Nightly: MSVC `/analyze` and an MSVC AddressSanitizer build, both Release. Before a high-risk change lands: those
+  two, Debug and optimized Release runs, and the determinism checks in `docs/SIMULATION.md`.
+  `.github/workflows/nightly.yml` runs
   `dev.cmd check --preset analyze`, which fails on an `/analyze` finding not in `tests/analyze_baseline.txt`; the issue
   "Nightly checks: last passing" holds the dated last-passing commit. Before a high-risk change lands, run that check
   locally; `landing` does not require it yet (Gabriel, 2026-11-21, #10 decision 3). `/analyze` findings are not
-  compiler errors (`/analyze:WX-`): the first full run had 319 (241 of them C6262 stack size, mostly in tests), so the
-  baseline holds them as debt to work down and only a new finding fails. Third-party code is out of scope through
+  compiler errors (`/analyze:WX-`): the first full run (2026-11-21) had 319 (241 of them C6262 stack size, mostly in
+  tests), so the baseline holds them as debt to work down and only a new finding fails;
+  `tests/analyze_baseline.txt` is the current list. Third-party code is out of scope through
   `/analyze:external-` and the repository-path filter. The same workflow runs `dev.cmd check --preset asan`: the
   synthetic suite built with `/fsanitize=address` and PDBs, without the tests labelled `no_asan` (deliberate crashes
-  that ASan would intercept); any ASan report fails it. Open on 2026-11-22: #24, so that leg fails until it is fixed.
+  that ASan would intercept); any ASan report fails it.
 - **Limits.** Compiler portability is not promised. Undefined behaviour and races are caught only by the MSVC checks,
   the tests and review, so code that converts out-of-range values keeps using the defined helpers
   (`alamo/core/x86_int.hpp`, `alamo/core/frames.hpp`).
@@ -86,17 +88,25 @@ determinism rule, not a speed goal.
 Sim code (`tests/simulation_paths.txt`) does not call CRT transcendentals (`sin`, `cos`, `pow`, `exp`, `log`, `atan2`
 and the rest, with their `f` / `l` variants); it uses `alamo/core/dmath.hpp`, built only from IEEE `+ - * /` and
 `sqrt`. `sqrt`, `floor`, `ceil`, `trunc`, `round`, `fmod` and `fabs` are exact and allowed. The CTest
-`alamo_core_sim_math_lint` (`tools/lint/check_sim_math.py`) enforces it. Why: CRT transcendentals are not specified to
+`alamo_core_sim_math_lint` (`tools/lint/check_sim_math.py`) enforces it. The lint scans the C++ files of the
+simulation paths and of `engine/core`, with the exclusions `tests/simulation_paths.txt` lists (`core/src/dmath.cpp`,
+the implementation, is one). Older calls it still tolerates are in `tools/lint/sim_scope_baseline.txt`, which only
+shrinks. Why: CRT transcendentals are not specified to
 the last bit, and an MSVC runtime update or the CPU-dependent code paths inside the CRT can change their results, which
 would move per-tick CRCs, saves and goldens with no change to the port.
 
 ## Approved third-party dependencies
 
 Gabriel, 2026-10-27 onward. `engine/` takes no third-party dependency without Gabriel's OK. Each approved one is pinned
-by exact version and SHA-256 with a setup step under `toolchain\` (`toolchain\2_setup.cmd`).
+by exact version and SHA-256 with a setup step under `toolchain\` (`toolchain\2_setup.cmd`), or vendored in the tree
+where its row says so.
 
 - **Lua VM:** Lua 5.0.2 (see the scope section).
-- **Audio + video:** miniaudio for audio (`toolchain\8_miniaudio.cmd`); FFmpeg's Bink decoder for the game's Bink
+- **Renderer:** Vulkan-Headers 1.3.296.0, Vulkan Memory Allocator 3.3.0 (MIT, approved 2026-10-26) and DXC 1.8.2407
+  (`dxc.exe` at build time; `dxcompiler.dll` and `dxil.dll` loaded at run time, approved 2026-10-26), pinned in
+  `toolchain\3_renderer_deps.cmd`. The validation layers (`toolchain\4_validation_layers.cmd`) are a development tool
+  and never ship.
+- **Audio + video:** miniaudio 0.11.25 for audio (`toolchain\8_miniaudio.cmd`); FFmpeg's Bink decoder for the game's Bink
   video. FFmpeg 8.1.3 is built by `toolchain\9_ffmpeg_bink.cmd` as an LGPL v2.1-or-later shared build with only the
   `bink` / `binkaudio_rdft` / `binkaudio_dct` decoders and the `bink` demuxer (no gpl, version3 or nonfree parts).
   Licence mode is dynamic linking: `engine/video` loads the unmodified DLLs at run time (no import libs), they ship beside
@@ -160,8 +170,9 @@ planet's surface). A double click on an own fleet-organiser pad (fleet header or
 32 characters (`kMaxObjectNameChars`), Enter saves, Esc cancels, an empty name restores the default. The rename is a
 port-only command in the stream (PortExtension subtype `RN`, `kRenameSubtype`) applied by `GalacticSim::rename`. A name
 belongs to its object: a ship keeps it across fleets, landings and battles; a merged-away fleet loses it. Names are
-presentation only: saved (`galactic.state` v7; v6 saves load with no names) but not hashed, so CRCs and goldens do not
-change. They show as organiser-pad tooltips; a named ship gets its own pad instead of joining its type's stack. Not yet:
+presentation only: saved since `galactic.state` v7 but not hashed, so CRCs and goldens do not change. The reader still
+accepts older versions today; they go when "Save versions: only the current one until 1.0" is carried out. Names show as
+organiser-pad tooltips; a named ship gets its own pad instead of joining its type's stack. Not yet:
 names on the galaxy map's fleet buttons and in tactical battles.
 
 ## Fleet cohesion
@@ -187,7 +198,7 @@ retail behaviour. Design: the claude.ai doc "Fleet groups design" (2026-11-13). 
 - **Off by default** (`[port]` option; `alamo_game --fleet-groups`, `SessionSpec::fleet_groups`,
   `TacticalBattle::enable_fleet_groups`). Off, no group can exist: every tier-1 rule, tier-2 distribution and golden CRC
   is unchanged. With it on, the save carries the `battle.fleet_groups` chunk in every battle, and group state enters
-  the tick CRC only once a group or a reinforcement pick (#645) exists; a save made with it on loads only in a session with it on. The player turns it
+  the tick CRC only once a group or a reinforcement pick (#645) has been made in the battle; a save made with it on loads only in a session with it on. The player turns it
   on with "Fleet Groups (new games)" in the port's Camera and Controls dialog (profile key `fleet_groups`, 2026-11-22):
   it applies to games started afterwards, while a game in progress and a loaded save keep the setting they started
   with. `--fleet-groups` turns it on whatever the option says. (The retail Gameplay dialog takes no port controls.)
@@ -199,7 +210,7 @@ retail behaviour. Design: the claude.ai doc "Fleet groups design" (2026-11-13). 
   (leaders slow down when a member falls behind).
 - Fleet cohesion stays separate: a locked group's move is one single-ship order per member, which Tight cohesion leaves
   uncapped, so the group's own cap applies.
-- Merge and split (2026-11-22): a group's tab in the bar shows Merge when the selection spans two or more groups (the
+- Merge and split (2026-11-22): the oldest selected group's tab shows Merge when the selection spans two or more groups (the
   groups fold into the oldest, which keeps its id, name and lock; slots are recaptured; at most 40 members) and Split
   when the group is only partly selected (a new group of the selected units). A right click on a tab renames the group.
 - World visuals (2026-11-22), presentation only, drawn with the unit selection circles (no new art): a selected locked
@@ -223,7 +234,7 @@ retail behaviour. Design: the claude.ai doc "Fleet groups design" (2026-11-13). 
 Gabriel, 2026-11-28. Replaces "Modern HUD: exception to the current focus" (2026-11-24, issue #520).
 
 The second HUD style is removed, not kept on disk: the Modern tactical and galactic views, the Modern / Classic switch
-(its F9 and F4 hotkeys and the `hud_style` profile key), the Interface options page with the Modern options, and the HUD
+(its F9 hotkey and the `hud_style` profile key), the alert jump key (F4), the Interface options page with the Modern options, and the HUD
 feeds and read-only sim queries only Modern read (the alert strip, drop zones, idle units, lagging fleet members, group
 and wing health, hero slots). The retail HUD is the only HUD. Click and draw rules that were pulled into shared functions
 while Modern was built stay, because the retail HUD calls them. A video profile that still has `hud_style` or `hud_*`
@@ -236,20 +247,23 @@ Gabriel, 2026-11-10, until he lifts it.
 Work goes to tier-1 and tier-2 parity (tiers defined in `docs/SIMULATION.md`). Tier-3 work (internals, performance,
 port-only features) is not started unless a section here names it as an exception, as "Fleet groups: exception to the
 current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
-current focus", "Save system hardening: exception to the current focus", "FSR upscaling" and "XeSS upscaling" do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
+current focus", "Save system hardening: exception to the current focus", "FSR upscaling", "XeSS upscaling" and the parallel
+simulation redesign in "Performance goal" (steps P0-P7 only) do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
 tier (tools, harness, UI) is done when it serves tier-1 or tier-2 work. Lifting the focus is
 Gabriel's call.
 
 ## Graphics and display
 
 Gabriel, 2026-10-28 (later rows dated). Port features beyond the original. Presentation only, never read by the sim;
-marked `[port: Gabriel]` in code. Each is a Video or Advanced video option the player can turn off.
+marked `[port: Gabriel]` in code. Most are settings on the Display or
+Graphics page. Two have no setting: refresh-rate interpolation is always on in live play and real-time benchmarks, and
+galactic Hor+ always applies above 4:3.
 
 - **Refresh-rate aware:** views interpolate between the last two sim snapshots (render alpha from tick timing), so
   motion is smooth at any refresh rate instead of stepping at 30 Hz.
-- **V-sync mode:** FIFO (standard) or Mailbox (low latency); V-sync off = Immediate. Mailbox falls back to FIFO where the
-  device lacks it, and the Video dialog shows the mode in use.
-- **Frame rate cap:** Off, the display's refresh rate, or 30 to 240 fps; works with V-sync on.
+- **V-sync mode:** FIFO (standard) or Mailbox (low latency); V-sync off asks for Immediate and falls back to
+  Mailbox, then FIFO. Mailbox falls back to FIFO where the device lacks it, and the Display dialog shows the mode in use.
+- **Frame rate cap:** Off, the display's refresh rate, or a custom 20 to 500 fps; works with V-sync on.
 - **Anti-aliasing list** (2026-11-13): the original's D3D9 back-buffer MSAA was never ported; the list is one exclusive
   choice of Off, SMAA, TAA, MSAA 2x, MSAA 4x, MSAA 8x, one fixed level each. The renderer keeps `RecordOptions::taa`,
   `smaa` and `msaa` independent so they can stack through options and `alamo_render` flags. TAA uses Halton(2,3)
@@ -257,6 +271,11 @@ marked `[port: Gabriel]` in code. Each is a Video or Advanced video option the p
   rejection; skeleton animation is not in the motion vectors. Alpha-tested foliage gets no MSAA smoothing.
 - **Ambient occlusion:** half-resolution screen-space AO from depth, land battles only.
 - **Anisotropic filtering:** Off, 2x, 4x, 8x, 16x (clamped to the device) for every linear-filtered world texture.
+- **Render Scale:** 50, 60, 67, 75, 85 or 100 % of the window's pixels for the 3D scene; HUD and dialogs stay native
+  (profile key `render_scale`).
+- **Upscaler lists:** Upscaler (Off, AMD FSR, Intel XeSS; key `upscaler`) and Upscaler Quality (Native AA, Quality,
+  Balanced, Performance, Ultra Perf., each with its ratio; key `upscale_quality`), apart from Anti-aliasing. While
+  Upscaler is Off, Upscaler Quality is greyed out; while an upscaler is on, Anti-aliasing and Render Scale are.
 - **Display Mode list** (2026-11-13): replaces "Run in window". **Fullscreen** switches the monitor to the picked mode
   and takes exclusive Vulkan full screen (`VK_EXT_full_screen_exclusive`; alt-tab minimizes and restores the desktop
   resolution; without the extension a frameless window over the switched monitor). **Borderless fullscreen** keeps the
@@ -294,8 +313,9 @@ XeLL): the headers `xess.h` / `xess_vk.h` and the Intel-signed `libxess.dll` fro
 (`8fe81bdb`), pinned by SHA-256 in `toolchain\13_xess.cmd`. Binary-only under the Intel Simplified Software License:
 the unmodified DLL may be redistributed with its notice (copied beside the exes as `intel_xess_license.txt`); no reverse
 engineering or modification. Loaded at run time; any failure turns XeSS off and the frame falls back to TAA.
-`rhi::ContextDesc::upscaler_features` also enables `VK_EXT_mutable_descriptor_type` for it. Five list rows (Native AA,
-Quality 1.7x, Balanced 2x, Performance 2.3x, Ultra Performance 3x) sit next to the FSR rows; the render size is the
+`rhi::ContextDesc::upscaler_features` also enables `VK_EXT_mutable_descriptor_type` for it. XeSS is one choice in the
+Upscaler list; its five quality levels show as Native AA (1x), Quality (1.7x), Balanced (2x), Performance (2.3x) and
+Ultra Perf. (3x); the render size is the
 runtime's `xessGetOptimalInputResolution`. `[port]` choices: the same inputs and jitter sequence as FSR, and the
 display-referred 8-bit colour passed as LDR input (exposure 1), since the frame graph has no HDR scene colour.
 
@@ -372,8 +392,8 @@ Why:
   Thrawn's Revenge (281 s). That figure is the whole checker process, start-up included. The game's own peak is not
   the limit: x64 has no address-space pressure, and the copy is freed when the report ends.
 - **Cost:** a child process needs a JSON reader for the whole `ModCheckReport`, kept in step with the writer.
-  `alamo_mod_check` would have to ship next to `alamo_game` and be found at run time, and the game would need
-  process-spawn and timeout plumbing.
+  `alamo_mod_check` now ships next to `alamo_game` ("Command Center ships"), but the game would still have to find it
+  at run time and would need process-spawn and timeout plumbing.
 - **Responsiveness:** the menu already stays responsive, because the check runs on a worker thread.
 
 Revisit if a checker crash ever takes the game down (a child process would isolate it), or if the picker must cancel a
@@ -397,10 +417,10 @@ long check. Today a running check is not cancelled; the newest request waits for
 
 Gabriel, 2026-10-30; later amended by the AI stagger rows above.
 
-Use the cores better and keep large game or AI updates off single ticks (budget 33 ms per tick at 30 ticks/s): measure
+Use the cores better and keep large game or AI updates off single ticks (budget: tick p99 below 16.7 ms and no tick above 33.3 ms, `docs/SIMULATION.md`): measure
 first, then move long AI and pathing work to background jobs applied a fixed number of ticks later, parallelise serial
 per-object passes, budget Lua GC. Results must stay identical for any worker count (`docs/SIMULATION.md`). The parallel
-sim redesign (`docs/SIMULATION.md` "Parallel simulation design"; steps P0-P7, an exception to the current focus since 2026-11-14)
+sim redesign (`docs/SIMULATION.md` "Parallel simulation design"; steps P0-P7 of `legacy docs/SIM_PARALLEL_DESIGN.md`, an exception to the current focus since 2026-11-14)
 lands every step that moves AI decisions or random draws behind a config flag defaulting to the old path; the default is
 switched in its own commit only after the parity harness shows the new path inside the old path's distribution.
 
@@ -460,7 +480,7 @@ Gabriel, 2026-11-21.
 
 The architecture decision records (ADRs) of `docs/GROUND_UP_WORKFLOW_DESIGN.md` are sections of this file, written as
 its introduction says; there is no `docs/adr/` folder. Simulation and mod rules stay in `docs/SIMULATION.md` and
-`docs/MODS.md`. Terms go in `GLOSSARY.md`, created with the workflow skills.
+`docs/MODS.md`. Terms go in `GLOSSARY.md`, created when the first term is settled.
 
 Why: code already cites these headings and `tools/lint/check_doc_refs.py` checks them, so one file keeps every
 decision findable by its heading.
@@ -519,8 +539,7 @@ Gabriel, 2026-11-29. Replaces "fxc ships in test builds" (Gabriel, 2026-11-16), 
 `NEVER_PACKAGED`, README.md "Internal packages"). `alamo_game` and `alamo_mod_check` run the `.fx` prebuild by
 themselves when a mod is mounted and fxc is found (`$ALAMO_FXC`, a copy someone puts in `fxc\` beside the exe, or the
 toolchain's); without it the fallback still works and the report says the source is not compiled. Why: no Microsoft SDK
-redistributable in anything handed to a tester, and one rule instead of two that disagreed. (The 2026-11-16 entry's
-one-off permission for Claude to drive `alamo_game` was for two runs on that day only and is not carried over.)
+redistributable in anything handed to a tester, and one rule instead of two that disagreed.
 
 ## Command Center ships
 
@@ -592,8 +611,8 @@ each has the decision #794 asks for. Two conditions bind every pull request unde
 - **`Behaviour: none` only.** The pull request declares `Behaviour: none` and keeps every CRC log byte-identical. A
   change that needs any other `Behaviour:` line is not covered and waits for the focus to lift, or for its own
   exception.
-- **Only after the behaviour check has landed** (#795: the synthetic scenarios' checkpoint CRC logs compared with the
-  stored references in `landing`), so `Behaviour: none` is verified, not just declared.
+- **The behaviour check must pass** (#795, landed 2026-11-29: the synthetic scenarios' checkpoint CRC logs compared
+  with the stored references in `landing`), so `Behaviour: none` is verified for those scenarios, not just declared.
 
 Moving the tactical HUD and host rules out of the game host `App` into the library the synthetic tests link (phase 1,
 #802 to #806) is harness work that serves tier 1, and needs no exception: "Work without a tier (tools, harness, UI) is
@@ -629,8 +648,8 @@ the chunk.
 
 Gabriel, 2026-11-30 (#909).
 
-Until 1.0 every saved system reads only its current version and refuses older ones, as the tactical battle, movement
-and combat systems already do. Readers kept for older versions are removed, once the benchmark `.alsv` saves are checked to
+Until 1.0 every saved system reads only its current version and refuses older ones, as the tactical battle's State part,
+movement and combat systems already do. Readers kept for older versions are removed, once the benchmark `.alsv` saves are checked to
 load at the current versions (and re-saved if they do not). A version bump says in its pull request which saves stop
 loading.
 

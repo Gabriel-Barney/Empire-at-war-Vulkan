@@ -20,7 +20,7 @@
 //
 // sqrt is IEEE-exact everywhere, so dmath::sqrt is just std::sqrt (kept here so sim code needs
 // a single include). floor/ceil/trunc/round/fmod/fabs from <cmath> are exact and may be used
-// directly. tools/lint/check_sim_math.cmake (ctest alamo_sim_math_lint) rejects direct CRT
+// directly. tools/lint/check_sim_math.py (ctest alamo_core_sim_math_lint) rejects direct CRT
 // transcendental calls in the sim modules.
 #pragma once
 #include <cstdint>
