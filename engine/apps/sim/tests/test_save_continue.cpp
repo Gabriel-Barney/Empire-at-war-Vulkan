@@ -32,6 +32,9 @@
 // no battle is rebuilt.
 // #916: a land battle on a planet with a persisted pad record of a type no pad lists (on the planet at the battle start,
 // made during it, or removed during it) loads with the saving battle's type list.
+// #942: every load (each fixture's reloads, the first-pass and pad-record tests) reads a copy of the save that went through
+// its bytes (SaveFile::encode, then SaveFile::decode), so a chunk that only survives in memory fails; a decode failure
+// names the fixture and tick.
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
@@ -552,6 +555,16 @@ void check_ledger(const TacticalBattle& b, RunResult& r, const char* fixture) {
     }
 }
 
+// #942: `out` is `save` after a trip through its bytes (encode, then decode), the copy every load in this test reads.
+// `what` names the fixture and tick a decode failure is reported with.
+bool through_bytes(const SaveFile& save, SaveFile& out, const std::string& what) {
+    std::string err;
+    const std::vector<uint8_t> bytes = save.encode();
+    if (SaveFile::decode(bytes, out, &err)) return true;
+    std::printf("  %s: the save's %zu bytes do not decode: %s\n", what.c_str(), bytes.size(), err.c_str());
+    return false;
+}
+
 RunResult run(const Data& d, const Fixture& f, uint32_t workers, bool reload) {
     RunResult r;
     auto s = std::make_unique<Session>(d, f, workers, true);
@@ -584,6 +597,11 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, bool reload) {
             r.load_ok = false;
             break;
         }
+        SaveFile copy;
+        if (!through_bytes(save, copy, std::string(f.name) + " at tick " + std::to_string(tick))) {
+            r.load_ok = false;
+            break;
+        }
         auto fresh = std::make_unique<Session>(d, f, workers, false);
         if (!fresh->gs) break;
         fresh->invaded = s->invaded;  // the test's own invasion order, given once (the save holds its effect)
@@ -594,7 +612,7 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, bool reload) {
         fresh->skirmish_bought = s->skirmish_bought;  // #420: and the purchase
         fresh->flagship_killed = s->flagship_killed;  // #758: and the lead's death
         LoadReport rep;
-        if (!fresh->host->load(save, &why, &rep)) {
+        if (!fresh->host->load(copy, &why, &rep)) {
             std::printf("  %s: load at tick %" PRIu64 " failed: %s\n", f.name, tick, rep.text().c_str());
             r.load_ok = false;
             break;
@@ -839,10 +857,15 @@ void test_first_pass_failure(const Data& d, uint32_t workers) {
         CHECK(c != nullptr);
         if (!c) continue;
         CHECK(bad.replace(chunk, c->version, ByteWriter{}));  // an empty payload: the chunk's read fails
+        SaveFile copy;
+        const bool decoded = through_bytes(bad, copy, std::string(f.name) + " first pass, " + chunk + " damaged, at tick " +
+                                                          std::to_string(s->host->frame()));
+        CHECK(decoded);
+        if (!decoded) continue;
         auto fresh = std::make_unique<Session>(d, f, workers, false);
         if (!fresh->gs) continue;
         LoadReport rep;
-        const bool loaded = fresh->host->load(bad, &why, &rep);
+        const bool loaded = fresh->host->load(copy, &why, &rep);
         const bool named = std::find(rep.failed.begin(), rep.failed.end(), chunk) != rep.failed.end();
         const bool rebuilt = fresh->battles->battle() != nullptr || fresh->host->modes().depth() != 1;
         std::printf("  first pass, %s damaged: load %d, reason '%s', rebuilt %d\n", chunk, loaded ? 1 : 0, rep.text().c_str(),
@@ -906,10 +929,14 @@ void test_pad_record_types(const Data& d, uint32_t workers) {
         SaveFile save;
         CHECK(s->host->save(save, &why));
         const std::vector<uint32_t> want = s->battle() ? s->battle()->types_used() : std::vector<uint32_t>{};
+        SaveFile copy;
+        const bool decoded = through_bytes(save, copy, std::string(f.name) + " pad record, at tick " + std::to_string(s->host->frame()));
+        CHECK(decoded);
+        if (!decoded) return;
         auto fresh = std::make_unique<Session>(d, f, workers, false);
         if (!fresh->gs) return;
         LoadReport rep;
-        const bool loaded = fresh->host->load(save, &why, &rep);
+        const bool loaded = fresh->host->load(copy, &why, &rep);
         const TacticalBattle* lb = fresh->battles->battle();
         const bool same = lb && lb->types_used() == want;
         std::printf("  pad record %s the battle: load %d (%s), type lists equal %d\n",
