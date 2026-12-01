@@ -3472,6 +3472,70 @@ void save_load_test(const game::GameData& data, game::SessionSpec spec) {
     remove_all_long(dir, ec);
 }
 
+// #921: the linked battle's banner answered (Begin sent) and saved before the banner goes down: the loaded session does
+// not offer the banner again, and the Begin in flight still starts the linked battle.
+void linked_banner_save_real_test() {
+    const char* foc = std::getenv("ALAMO_FOC_DATA");
+    if (!foc || !*foc) {
+        std::printf("linked banner save (real data): ALAMO_FOC_DATA not set: skipped\n");
+        return;
+    }
+    game::GameData data;
+    std::string err;
+    if (!game::load_game_data(foc, {}, data, &err)) {
+        std::printf("linked banner save (real data): load failed: %s\n", err.c_str());
+        CHECK(false);
+        return;
+    }
+    game::SessionSpec spec;
+    spec.kind = game::SessionKind::Campaign;
+    spec.campaign = "Full_Story_Campaign_Underworld";
+    spec.faction = "Underworld";
+    spec.seed = 11;
+    spec.ask_battle_choice = true;
+    spec.animation = false;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SaveFile f;
+    {
+        game::GameSession a(data, js, spec);
+        CHECK(a.start(nullptr, nullptr, nullptr));
+        if (!a.started() || !a.galaxy() || !a.battles()) return;
+        // a P13 = 1 record queued before the first tick (the campaign's own Kessel record is then refused): Kessel, the
+        // Underworld attacking (test_game_save.cpp "story link banner").
+        sim::CampaignBattles::LinkedRecord rec;
+        rec.kind = galactic::ConflictKind::Land;
+        const auto& planets = a.galaxy()->map().planets;
+        for (size_t p = 0; p < planets.size(); ++p)
+            if (ascii_iequals(planets.name[p], "Kessel")) rec.planet = static_cast<PlanetIndex>(p);
+        rec.attacker = a.local_player();
+        rec.map = "UM01_A_Crimelord_Unleashed.TED";
+        rec.defender = "Empire";
+        rec.resolution = galactic::LinkedResolution::RetreatPlayer;
+        rec.banner = true;
+        CHECK(rec.planet != kInvalidPlanet && a.battles()->queue_linked(rec));
+        for (uint64_t i = 0; i < 40 && !a.linked_banner_pending() && !a.in_battle(); ++i) a.tick();
+        CHECK(a.linked_banner_pending());
+        if (!a.linked_banner_pending()) return;
+        CHECK(a.begin_linked() && !a.linked_banner_pending());
+        const std::string why = a.check_save();
+        std::printf("linked banner save (real data): answered, banner up %d, save: %s\n", a.battles()->linked_banner_up() ? 1 : 0,
+                    why.empty() ? "allowed" : why.c_str());
+        CHECK(why.empty() && a.battles()->linked_banner_up() && a.save(f, a.save_meta("banner", 1), &err));
+    }
+    game::SessionSpec back;
+    CHECK(game::GameSession::spec_from_save(f, back, &err));
+    game::GameSession b(data, js, back);
+    const bool ok = b.start_from_save(f, &err);
+    if (!ok) std::printf("  linked banner load: %s\n", err.c_str());
+    CHECK(ok);
+    if (!ok) return;
+    std::printf("linked banner save (real data): loaded, banner up %d, pending %d\n", b.battles()->linked_banner_up() ? 1 : 0,
+                b.linked_banner_pending() ? 1 : 0);
+    CHECK(!b.linked_banner_pending() && !b.begin_linked());
+    for (uint64_t i = 0; i < 40 && !b.in_battle(); ++i) b.tick();
+    CHECK(b.in_battle() && b.battle()->request().linked && !b.linked_banner_pending());
+}
+
 }  // namespace
 
 // L1/S4 wave 1: UI transitions -> story notifications (galactic view), one-shot events, the command codec.
@@ -4002,6 +4066,7 @@ int main() {
         save_files_test();
         save_load_test(data, spec);
         different_data_save_test(dir, spec);  // mcx3 t05
+        linked_banner_save_real_test();       // #921
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
         ai_type_difficulty_row_test(dir, spec);  // gai1 t06
 #endif
