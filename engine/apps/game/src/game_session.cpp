@@ -1547,6 +1547,10 @@ bool GameSession::start_from_save(const SaveFile& save, std::string* err, const 
         return fail(e);
     }
     sync_rate_lock(*host_);  // the loaded story's cinematic lock -> pacing + parity, as after T9
+    // #912: the cohesion preference is not in the "game" chunk; a loaded battle holds the local player's setting, so
+    // after_tick does not send the default back to it.
+    if (local_player_ >= 0)
+        if (const sim::TacticalBattle* b = battle()) fleet_cohesion_ = b->fleet_cohesion(static_cast<uint8_t>(local_player_));
     load_point_ = {save.tick, commands::save_digest(save.encode())};
     if (replay) {
         if (!host_->replay_after_load(replay, load_point_, &e)) return fail("replay: " + e);

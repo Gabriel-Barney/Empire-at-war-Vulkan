@@ -223,7 +223,8 @@ public:
     bool auto_resolve_battle();
     // [port: Gabriel 2026-11-13] Fleet cohesion (sim::TacticalBattle::set_fleet_cohesion): the local player's preference,
     // sent as a command (commands::kPortFleetCohesionSubtype) to the running battle and again to every later battle
-    // while it differs there (after_tick), so it lasts across battles. Not saved [port]: a new session starts loose.
+    // while it differs there (after_tick), so it lasts across battles. Not saved [port]: a new session starts loose; a
+    // session loaded in a battle takes it from the loaded battle (#912).
     bool set_fleet_cohesion(bool tight);
     bool toggle_fleet_cohesion() { return set_fleet_cohesion(!fleet_cohesion_); }
     // skm2 t01 (SKIRMISH_SETUP 1.1): the Gameplay options difficulty radio accepted during the game: sends kAiDifficultySubtype
