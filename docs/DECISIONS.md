@@ -60,7 +60,8 @@ which kept clang 20 as a nightly second compiler.
 - **What covers clang's checks.** Per change: `engine/CMakeLists.txt` turns on off-by-default MSVC warnings for the
   conversion family (C4365, C4388, C5219, C4242, C4254, C4826, C4800, C4287, C4296, C4265, C4062) in C++ engine code.
   Nightly: MSVC `/analyze` and an MSVC AddressSanitizer build, both Release. Before a high-risk change lands: those
-  two, Debug and optimized Release runs, and the determinism checks in `docs/SIMULATION.md`.
+  two, Debug (no `debug` preset yet: #965) and optimized Release runs, and the determinism checks in
+  `docs/SIMULATION.md`.
   `.github/workflows/nightly.yml` runs
   `dev.cmd check --preset analyze`, which fails on an `/analyze` finding not in `tests/analyze_baseline.txt`; the issue
   "Nightly checks: last passing" holds the dated last-passing commit. Before a high-risk change lands, run that check
@@ -346,8 +347,8 @@ exception there wins.
 
 ## Galactic ability rows
 
-Lane-3 run, 2026-11-25, #455 (docs/re/GALACTIC_ABILITY_ROWS.md). Retail's row placement and its valid-move test `0x3f0010`
-are not read. While an own map fleet is dragged:
+Lane-3 run, 2026-11-25, #455 (docs/re/GALACTIC_ABILITY_ROWS.md); ratified by Gabriel, 2026-12-01.
+Retail's row placement and its valid-move test `0x3f0010` are not read. While an own map fleet is dragged:
 - each planet's one `g_special_ability` row sits at the planet centre plus the component's Offset;
 - another planet shows its row when `fleet_drag_route` reaches it;
 - the fleet's own planet shows its row when the fleet is not moving, and never shows the raid row there (a raid is a
@@ -355,25 +356,27 @@ are not read. While an own map fleet is dragged:
 
 ## Front-end and skirmish choices
 
-- **New Campaign by data** (lane-3 run, 2026-11-25, #452): New Campaign opens FoC's `IDD_MAIN_CAMPAIGN_DIALOG`, with the
-  first-click tutorial question, only when the data has both that dialog and the campaign its Start plays
-  (`Full_Story_Campaign_Underworld`). Other data keeps the story-set list `IDD_CAMPAIGN_SELECTION_DIALOG`, with no question.
-  This covers EaW, whose GUIDialogs.rc also has an `IDD_MAIN_CAMPAIGN_DIALOG`, and mods. EaW's own New Campaign handler is
-  not reverse-engineered, and the list starts every story campaign the data has. Esc on the question closes it, and the
-  tutorial list it opens goes back to the main menu as it does from there; retail's answers for both are not traced.
+- **New Campaign by data** (lane-3 run, 2026-11-25, #452; ratified by Gabriel, 2026-12-01): New Campaign opens FoC's
+  `IDD_MAIN_CAMPAIGN_DIALOG`, with the first-click tutorial question, only when the data has both that dialog and the
+  campaign its Start plays (`Full_Story_Campaign_Underworld`). Other data keeps the story-set list
+  `IDD_CAMPAIGN_SELECTION_DIALOG`, with no question. This covers EaW, whose GUIDialogs.rc also has an
+  `IDD_MAIN_CAMPAIGN_DIALOG`, and mods. EaW's own New Campaign handler is not reverse-engineered, and the list starts
+  every story campaign the data has. Esc on the question closes it, and the tutorial list it opens goes back to the
+  main menu as it does from there; retail's answers for both are not traced.
 - **EaW main-menu attract demo** (Gabriel, 2026-10-28): the port does not replay `.rec` recordings. For EaW's
   `Front_end_demo_attract.rec` it reads only the map path from the header and runs the same live AI-vs-AI battle as the
   FoC attract path. Replay would need tick-exact parity with the EaW exe and an undecoded command format.
 - **Pre-battle skirmish buy screen kept** (Gabriel, 2026-11-04): the port keeps its buy-units screen between skirmish
   staging and Start Game, although retail single-player skirmish has none (its buy dialog opens only inside a battle).
   Its list follows retail's filter. Revisit if the in-battle buy dialog is built.
-- **Screenshot files** (lane-3 run, 2026-11-24, #466): the screenshot key keeps retail's name
-  `EAW_<YYYYMMDD>_<HHMMSScc>` and `ScreenShots` folder, but writes a PNG (the port's capture path already encodes PNG;
-  retail writes TGA) into a folder beside the saves, not under the game's working folder (the port's executable folder
-  can be read-only).
-- **Credits logos** (lane-3 run, 2026-11-24, #458): retail loads the three logo textures when the roll starts; the port
-  loads them through the GUI image pages over the next frames, so a logo is drawn and counted by the end test from the
-  frame its texture first resolves (long before it reaches the screen), and keeps that size afterwards.
+- **Screenshot files** (lane-3 run, 2026-11-24, #466; ratified by Gabriel, 2026-12-01): the screenshot key keeps
+  retail's name `EAW_<YYYYMMDD>_<HHMMSScc>` and `ScreenShots` folder, but writes a PNG (the port's capture path
+  already encodes PNG; retail writes TGA) into a folder beside the saves, not under the game's working folder (the
+  port's executable folder can be read-only).
+- **Credits logos** (lane-3 run, 2026-11-24, #458; ratified by Gabriel, 2026-12-01): retail loads the three logo
+  textures when the roll starts; the port loads them through the GUI image pages over the next frames, so a logo is
+  drawn and counted by the end test from the frame its texture first resolves (long before it reaches the screen), and
+  keeps that size afterwards.
 
 ## Mod picker load report stays in-process
 
@@ -406,6 +409,8 @@ long check. Today a running check is not cancelled; the newest request waits for
   default; `--no-object-scripts` turns them off.
 - **Headless GameScoring stays opt-in** (Gabriel, 2026-11-04): `alamo_headless` runs the GameScoring script only with
   `--scoring`; `alamo_game` always runs it, as the game does. Without it the headless CRC goldens stay fixed.
+  Exception (Gabriel, 2026-12-01): a `--skirmish-ai` run loads the GameScoring script when the data names one and
+  object scripts are on, so `--no-object-scripts` turns both off.
 - **Galactic AI stagger stays off** (Gabriel, 2026-11-12): every player's galactic AI clocks run on the same frames, as
   retail (`GalacticAiConfig::stagger = false`). A per-player phase moved random-driven outcomes out of retail's range.
   `alamo_headless --ai-stagger` keeps it as a benchmark knob.
@@ -469,10 +474,10 @@ Gabriel, 2026-11-21.
 `tools/skills.py` keeps generating `.agents/skills/` for Codex from the same source as `.claude/skills/`, and
 `alamo_skills_check` keeps checking both trees. The workflow is acceptance-tested in Claude Code only: no sample issue
 is run in Codex, and no cross-client resume (one client plans, the other implements) is required. When Codex comes into
-use, run one user-invoked and one model-invoked skill in it first and check for name clashes.
+use, run one user-invoked and one model-invoked skill in it first and check for name clashes. Codex is in occasional
+use since 2026-11-30 (Gabriel, 2026-12-01); those two checks are still to be run and their result recorded here.
 
-Why: Codex is not installed on the development machine, and the cross-client proofs cost more than they buy for one
-maintainer working in Claude Code.
+Why: the cross-client proofs cost more than they buy for one maintainer working in Claude Code.
 
 ## Decisions live in DECISIONS.md
 
@@ -520,6 +525,10 @@ A very large `.cpp` is split into `<stem>.cpp` plus `<stem>_partN.cpp` and a sha
 The file's anonymous namespace becomes the named namespace `bo3split` in that header (helpers `inline`), so every part
 shares one definition. Test executables keep one `main`, their test names and `add_test` entries; the parts move only
 `Class::member` and external function definitions. Behaviour, goldens and CRCs do not change.
+
+Feature files added later beside a class split this way (`tactical_battle_chase.cpp`, `tactical_battle_retreat.cpp`,
+`tactical_battle_spin.cpp`) use the same header, and some of its helpers are declared there and defined in one file.
+That does not make topic a way to split an existing file (Gabriel, 2026-12-01; #794).
 
 ## alamo_game runs at above-normal process priority
 
@@ -614,6 +623,12 @@ each has the decision #794 asks for. Two conditions bind every pull request unde
 - **The behaviour check must pass** (#795, landed 2026-11-29: the synthetic scenarios' checkpoint CRC logs compared
   with the stored references in `landing`), so `Behaviour: none` is verified for those scenarios, not just declared.
 
+Extended on 2026-11-30, on the same two conditions, to #882 and to the same kind of seam outside `apps/sim`: #828
+(`engine/ai`), #829 and #888 (`engine/galactic`) (Gabriel, 2026-12-01). Every ticket named here is closed. #827 was
+answered during the A4 run (keep `BattleHooks`), ratified by Gabriel, 2026-12-01. #830 and #831 of the same batch were
+renderer and launcher work with no tier and are not part of this exception. Further seam work, #879 included, needs a
+new line here naming its tickets.
+
 Moving the tactical HUD and host rules out of the game host `App` into the library the synthetic tests link (phase 1,
 #802 to #806) is harness work that serves tier 1, and needs no exception: "Work without a tier (tools, harness, UI) is
 done when it serves tier-1 or tier-2 work".
@@ -635,7 +650,9 @@ during a load). Phase 3 (one shared write / read / hash codec) is not covered. W
 load skeleton and a new-battle step is decided after Phase 1 shows how much the rebuild leaks.
 
 - **A run with no save is unchanged.** A pull request under this exception keeps every CRC log of a run that never
-  loads a save byte-identical; what it changes after a load it declares on its `Behaviour:` line.
+  loads a save byte-identical; what it changes after a load it declares on its `Behaviour:` line. Two changes are
+  outside this rule (Gabriel, 2026-12-01): #957 changes when `alamo_game` records a save's CRC ("A save records its
+  CRC when it is written"), and a member added to the hash under the next bullet is its own declared change.
 - **Unhashed saved members (#797) stay out of the per-tick CRC** until the Phase 1 comparisons find one that matters;
   then it is added as its own declared change, one at a time.
 
@@ -662,6 +679,12 @@ Gabriel, 2026-11-30 (#909).
 
 A save captures the CRC record at the point the save is written, not when the save dialog opens
 (`GameSession::check_save`). Opening the dialog changes nothing a replay of the commands would see.
+
+Gabriel, 2026-12-01: a save is written when the save file has replaced its destination. The log then has one record
+at the save tick, however many saves share the tick. Opening or cancelling the dialog, a refused save and a failed
+write add none. When a run is replayed for comparison, the replay records the same off-cadence ticks the live log
+still holds, so both logs have the same records; the command recording is unchanged and a save is not an input to
+the replay. #957 implements this; until it lands the record is still taken in `GameSession::check_save`.
 
 Why: a replay has no dialog, so a record taken when the dialog opens is one a replay of the same commands can never
 produce.
