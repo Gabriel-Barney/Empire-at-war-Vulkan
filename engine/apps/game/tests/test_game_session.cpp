@@ -3242,6 +3242,19 @@ void save_files_test() {
     uint64_t tick = 0;
     std::string text, err;
     CHECK(game::read_save_header(game::save_path(d, "old"), tick, text, &err) && tick == 10 && text.rfind("old  -  C", 0) == 0);
+    {  // #919: the header is read without decoding the body: a current save damaged after its header still lists
+        write("damaged", 4000, 50);
+        const fs::path p = dir / "damaged.alsv";
+        const uintmax_t size = fs::file_size(p, ec);
+        CHECK(!ec && size > 16);
+        fs::resize_file(p, size - 16, ec);  // the body's end and the checksum gone
+        SaveFile full;
+        CHECK(!game::read_save_file(game::save_path(d, "damaged"), full, &err));  // the full decode refuses it
+        tick = 0;
+        text.clear();
+        CHECK(game::read_save_header(game::save_path(d, "damaged"), tick, text, &err) && tick == 50 && text.rfind("damaged  -  C", 0) == 0);
+        fs::remove(p, ec);
+    }
     CHECK(game::save_exists(d, "new") && game::save_exists(d, "NEW") && !game::save_exists(d, "missing"));
     CHECK(game::delete_save(d, "new", &err) && !game::save_exists(d, "new") && game::list_saves(d).size() == 4);
     CHECK(!game::delete_save(d, "missing", &err) && !err.empty());

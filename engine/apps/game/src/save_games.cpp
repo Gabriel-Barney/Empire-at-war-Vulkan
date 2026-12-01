@@ -45,7 +45,6 @@ bool read_bytes(const std::string& path, std::vector<uint8_t>& out, size_t max_b
 }
 
 constexpr const char* kMarker = "alamo_game_save 1";
-constexpr uint32_t kHeaderFormat = 1;          // the SaveFile layout read_save_header understands without a full decode
 constexpr size_t kHeaderBytes = 64u * 1024u;   // description longer than this: full read
 
 // Save list order: lower-cased bytes compared as char. Not ascii_iless (upper-cased unsigned bytes), which would sort '_'
@@ -360,7 +359,9 @@ bool read_save_header(const std::string& path, uint64_t& tick, std::string& desc
         ByteReader r(head);
         const uint32_t magic = r.u32(), version = r.u32();
         if (!r.ok() || magic != kSaveMagic) return fail(err, "not a saved game");
-        if (version == kHeaderFormat) {
+        // #919: the SaveFile layout read here without a full decode (magic, version, tick, description: the same in
+        // every format so far); keyed to the format SaveFile::decode reads, so an older file takes the decode's refusal.
+        if (version == kSaveFormatVersion) {
             const uint64_t t = r.u64();
             std::string d = r.str();
             if (r.ok()) {
