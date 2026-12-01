@@ -506,6 +506,29 @@ static void test_private_log_and_digest() {
         CHECK(presentation(vm).events().size() == 3 && presentation(vm).events()[0].frame == 5);
         CHECK(presentation(vm).fade_level(20) == 0.5 && presentation(vm).state().letterbox.at(5) == 1.0);
         d1 = presentation(vm).digest();
+        // #918: the private log is outside the Lua state, so the VM still saves (AI script VMs keep such a log), and
+        // a VM read from that image starts with an empty one.
+        ByteWriter img;
+        vm.write(img);
+        CHECK(vm.save_error().empty());
+        LuaVm back(h);
+        ByteReader r(img.bytes());
+        CHECK(back.read(r) && r.done() && presentation(back).events().empty());
+    }
+    {  // #918: a host log (LuaHost::presentation) takes the calls of a VM without an attached one, outside its image
+        PresentationLog host_log;
+        LuaHost hh = h;
+        hh.presentation = &host_log;
+        LuaVm vm(hh);
+        CHECK(run(vm, "Fade_Screen_Out(1)") == "");
+        CHECK(host_log.events().size() == 1 && &presentation(vm) == &host_log);
+        ByteWriter img;
+        vm.write(img);
+        CHECK(vm.save_error().empty());
+        PresentationLog attached;
+        attach_presentation(vm, &attached);  // an attached log comes first
+        CHECK(run(vm, "Letter_Box_On()") == "" && attached.events().size() == 1 && host_log.events().size() == 1);
+        attach_presentation(vm, nullptr);
     }
     {
         LuaVm vm(h);

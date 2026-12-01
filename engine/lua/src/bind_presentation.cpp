@@ -29,7 +29,7 @@ using Arg = PresentationArg;
 
 namespace {
 
-PresentationLog& log_of(Call& c) { return detail::presentation_of(c.L); }
+PresentationLog& log_of(Call& c) { return detail::presentation_of(*c.vm); }
 uint32_t frame_of(const Call& c) { return c.vm->frame; }
 
 using detail::is_bool;  // vm_internal.hpp
@@ -155,9 +155,9 @@ void append_position(Call& c, PresentationEvent& e, int i) {
 // Result: nil (both originals share the trivial 0x17d070 Result). [inferred] the table form.
 
 int block_is_finished(lua_State* L) {
-    const auto* vm = static_cast<const LuaVm::Impl*>(lua_touserdata(L, lua_upvalueindex(1)));
+    auto* vm = static_cast<LuaVm::Impl*>(lua_touserdata(L, lua_upvalueindex(1)));
     const auto id = static_cast<uint32_t>(lua_tonumber(L, lua_upvalueindex(2)));
-    lua_pushboolean(L, detail::presentation_of(L).block_finished(id, vm->frame) ? 1 : 0);
+    lua_pushboolean(L, detail::presentation_of(*vm).block_finished(id, vm->frame) ? 1 : 0);
     return 1;
 }
 

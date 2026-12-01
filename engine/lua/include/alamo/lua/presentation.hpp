@@ -20,8 +20,10 @@
 // finishes at a fixed sim frame (start + duration frames), or earlier when the host / a script stops
 // it (Stop_Bink_Movie) - never on render timing, so a script resumes on the same frame everywhere.
 //
-// Ownership: a LuaVm records into the log attached with attach_presentation(); without one it
-// creates a private log on first use (owned by the VM's Lua state). Owner-thread rule as LuaVm.
+// Ownership: a LuaVm records into the log attached with attach_presentation(); without one into its host's
+// (LuaHost::presentation), and without that into a private log it makes on first use (owned by the VM, outside its
+// Lua state). Only an attached log is part of a saved VM image's world: the other two never block a save (#918).
+// Owner-thread rule as LuaVm.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -292,8 +294,8 @@ public:
     // requests (u32 frame, u32 seq, i32 object, i32 type, str type name, str bone). An arg = u8 kind, bool, f64 number
     // (bit pattern), i32 id, str text. Not saved: config() (the host's). Block ids are kept, so the block status
     // tables in a restored VM image stay valid. read(): false and unchanged on bad data; reads its own fields only
-    // (the owner checks done()). The log of a VM without attach_presentation lives inside the VM (a raw userdata) and
-    // cannot be saved: LuaVm::write refuses such a VM; hosts that save VMs attach a log and save it with this.
+    // (the owner checks done()). Hosts that save VMs and present their calls attach a log and save it with this; a
+    // host log (LuaHost::presentation) or a VM's own log is not saved (#918): its blocks count as finished after a load.
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
 
@@ -312,10 +314,7 @@ private:
 
 // Routes a VM's presentation calls to `log` (must outlive the VM or be detached with nullptr).
 void attach_presentation(LuaVm& vm, PresentationLog* log);
-// The VM's log (the attached one, else its private one, created on first use).
+// The VM's log: the attached one, else the host's (LuaHost::presentation), else its private one, created on first use.
 PresentationLog& presentation(LuaVm& vm);
-namespace detail {
-PresentationLog& presentation_of(lua_State* L);
-}
 
 }  // namespace alamo::lua

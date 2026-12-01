@@ -2312,7 +2312,103 @@ static void test_save_load(const OsWorld& w) {
                 gv_text(*b, key.c_str()).c_str());
 }
 
+// #918: an object script's presentation call (Play_SFX_Event, as the FoC UM02 props make) leaves the session saveable.
+// With a story the call lands in the story's presentation log (the presenter's); without one in the host's own log,
+// which is not saved. Both sessions save after the calls, load into a rebuilt session and continue with the
+// uninterrupted run's CRCs, the script still calling every pump.
+static void test_presentation_save() {
+    const fs::path root = fs::temp_directory_path() / "alamo_sim_os_presentation";
+    std::error_code ec;
+    remove_all_long(root, ec);
+    // Object types in story_test::rules() order (the galactic store's objects carry rules type indices): the Empire's
+    // starting barracks carries the script.
+    const std::string xml =
+        "<OsP>\n"
+        " <Planet Name=\"PlanetA\"><Behavior>PLANET</Behavior></Planet>\n"
+        " <Planet Name=\"PlanetB\"><Behavior>PLANET</Behavior></Planet>\n"
+        " <Planet Name=\"PlanetC\"><Behavior>PLANET</Behavior></Planet>\n"
+        " <Planet Name=\"PlanetD\"><Behavior>PLANET</Behavior></Planet>\n"
+        " <StarBase Name=\"SB1\"/>\n"
+        " <SpaceUnit Name=\"Corvette\"/>\n"
+        " <GroundInfantry Name=\"Infantry\"/>\n"
+        " <GroundStructure Name=\"Barracks\"><Lua_Script>OsP_Sfx</Lua_Script></GroundStructure>\n"
+        " <SpaceUnit Name=\"Fighters\"/>\n"
+        "</OsP>\n";
+    write_file(root / "Data/XML/GameObjectFiles.xml", "<GameObjectFiles><File>OsP.xml</File></GameObjectFiles>\n");
+    write_file(root / "Data/XML/OsP.xml", xml);
+    // a presentation call every pump (a FoC UM02 prop's Play_SFX_Event), counted in GlobalValue
+    script(root, "OsP_Sfx",
+           "function Base_Definitions() ServiceRate = 0 end\n"
+           "function main() while true do Object.Play_SFX_Event('Unit_Test_Sfx') "
+           "GlobalValue.Set('Sfx', (GlobalValue.Get('Sfx') or 0) + 1) coroutine.yield(true) end end\n");
+    write_file(root / "Data/XML/Story_Plots_OsP.xml",
+               "<Story_Mode_Plots><Lua_Script>Story_OsP</Lua_Script><Active_Plot>Story_OsP.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(root / "Data/XML/Story_OsP.xml",
+               "<Story><Event Name=\"Idle\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>NEVER</Event_Param2></Event></Story>\n");
+    write_file(root / "Data/Scripts/Story/Story_OsP.lua", "function Base_Definitions() ServiceRate = 0.01 end\nfunction main() end\n");
+    OsWorld w;
+    w.root = root;
+    w.files = std::make_unique<DirectoryProvider>(path_to_utf8(root));
+    CHECK(w.db.load(*w.files) && w.types.build(w.db));
+    auto sfx_events = [](const lua::PresentationLog* log) {
+        size_t n = 0;
+        if (log)
+            for (const lua::PresentationEvent& e : log->events()) n += e.op == lua::PresentationOp::ObjectPlaySfxEvent ? 1u : 0u;
+        return n;
+    };
+    const galactic::GalacticRules rules = story_test::rules();  // outlives the sessions (they keep a reference)
+    for (const bool with_story : {false, true}) {
+        auto build = [&](jobs::JobSystem& js) {
+            auto h = std::make_unique<SimHost>(w.types, js, os_config(true));
+            h->set_object_script_files(w.files.get());
+            CHECK(h->start_galactic(rules, story_test::setup()) != nullptr);
+            if (with_story) {
+                StoryStart st;
+                st.files = w.files.get();
+                st.plot_sets = {{story_test::pEmpire, "Story_Plots_OsP.xml"}};
+                std::vector<std::string> diag;
+                CHECK(h->start_story(st, &diag) && h->story());
+                for (const std::string& d : diag) std::printf("  presentation story diag: %s\n", d.c_str());
+            }
+            return h;
+        };
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        auto a = build(js);
+        if (!a->galactic_mode() || (with_story && !a->story())) continue;
+        a->run_fast(30);
+        const double calls = gv_num(*a, "Sfx");
+        CHECK(calls >= 1.0);
+        if (with_story) CHECK(sfx_events(a->story()->presentation()) == static_cast<size_t>(calls));  // the presenter's log
+        std::string why;
+        SaveFile save;
+        const bool saved = a->save(save, &why);
+        if (!saved) std::printf("  presentation save (%s): %s\n", with_story ? "story" : "no story", why.c_str());
+        CHECK(saved);
+        if (!saved) continue;
+        a->run_fast(60);
+        CrcLog log_a;
+        for (const CrcRecord& rec : a->crc_log().records)
+            if (rec.tick >= save.tick) log_a.records.push_back(rec);
+        log_a.systems = a->crc_log().systems;
+        log_a.parity_parts = a->crc_log().parity_parts;
+        auto b = build(js);
+        LoadReport rep;
+        CHECK(b->load(save, &why, &rep));
+        if (!rep.ok()) std::printf("  presentation load (%s): %s\n", with_story ? "story" : "no story", rep.text().c_str());
+        CHECK(b->run_fast(60) == 60);
+        const CrcDivergence dv = first_divergence(log_a, b->crc_log());
+        if (dv.diverged) std::printf("  presentation save (%s): %s\n", with_story ? "story" : "no story", dv.message.c_str());
+        CHECK(!dv.diverged && gv_num(*b, "Sfx") == gv_num(*a, "Sfx") && gv_num(*b, "Sfx") > calls);
+        SaveFile again;
+        CHECK(b->save(again, &why));  // the loaded session's calls leave it saveable too
+        std::printf("object script presentation save (%s): %g calls, save / load / 60 ticks %s\n", with_story ? "story" : "no story",
+                    gv_num(*b, "Sfx"), dv.diverged ? "DIVERGED" : "identical");
+    }
+    remove_all_long(root, ec);
+}
+
 static void test_object_scripts() {
+    test_presentation_save();
     const auto w = make_os_world();
     test_attach_and_gate(*w);
     test_release(*w);

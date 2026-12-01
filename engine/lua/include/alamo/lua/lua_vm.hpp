@@ -60,6 +60,8 @@ class GameObjectTypes;
 
 namespace alamo::lua {
 
+class PresentationLog;
+
 // What a VM can reach in the engine. Pointers must outlive the VM (or be reset to null).
 struct LuaHost {
     objects::ObjectStore* store = nullptr;            // current mode's primary store
@@ -68,6 +70,9 @@ struct LuaHost {
     bool multiplayer = false;                         // Free_Random falls back to the synced stream
     bool campaign = false;                            // Is_Campaign_Game (a galactic campaign session)
     const FileProvider* files = nullptr;              // require / dofile / loadfile
+    // #918: where presentation calls go when no log is attached (attach_presentation): the host's log, kept outside
+    // the VM's saved image. Null: the VM's own log (presentation.hpp "Ownership").
+    PresentationLog* presentation = nullptr;
 };
 
 struct LuaVmOptions {
@@ -234,6 +239,7 @@ public:
     struct Impl;
 
 private:
+    friend PresentationLog& presentation(LuaVm& vm);  // presentation.hpp: the VM's own log lives in the Impl
     void check_owner() const;
     std::unique_ptr<Impl> impl_;
     std::thread::id owner_;
