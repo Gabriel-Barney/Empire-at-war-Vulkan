@@ -234,9 +234,17 @@ void TacticalBattle::bt_add_pad_types(const terrain::MapData& map) {
             const objects::TypeIndex ft = types.resolve_name(types.get(uc, objects::tags::Tactical_Buildable_Constructed));
             if (ft != objects::kNone && ft < types.size()) use(ft);
         }
-    if (pad_records_ && pad_restore_ && !cfg_.skirmish && !pads.empty())  // §9.4: the finished types bt_pad_restore may create
-        for (const PadRecord& r : *pad_records_)
-            if (r.type < types.size()) use(r.type);
+    if (!cfg_.skirmish && !pads.empty()) {  // §9.4: the finished types bt_pad_restore may create
+        // #916: a new battle takes them from the planet's records; a rebuilt one was given the saved battle's list.
+        if (pad_records_ && pad_restore_) {
+            pad_start_types_.clear();
+            for (const PadRecord& r : *pad_records_)
+                if (r.type < types.size() && std::find(pad_start_types_.begin(), pad_start_types_.end(), r.type) == pad_start_types_.end())
+                    pad_start_types_.push_back(r.type);
+        }
+        for (const uint32_t t : pad_start_types_)
+            if (t < types.size()) use(t);
+    }
     if (types_used_.size() != before) tables_extend();
 }
 

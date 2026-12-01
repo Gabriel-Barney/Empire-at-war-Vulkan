@@ -293,9 +293,10 @@ bool CampaignBattles::attach(std::vector<std::string>* diag) {
 
 // --- N1 save / load (owner: n1-host; stage 2 n2-host; campaign_battles.hpp) ---
 namespace {
-constexpr uint32_t kBattlesSaveVersion = 5;  // 2: + the battle in flight (stage 2); 3: + the linked-battle state;
+constexpr uint32_t kBattlesSaveVersion = 6;  // 2: + the battle in flight (stage 2); 3: + the linked-battle state;
                                              // 4: the pad records moved to the planets (galactic save v2, q6);
-                                             // 5: + the battle in flight's story_map flag (#51 t04)
+                                             // 5: + the battle in flight's story_map flag (#51 t04);
+                                             // 6: + a running battle's pad record types at its start (#916)
 constexpr uint32_t kBattleLevelVersion = 1;
 // limit: guard save decode: counts, refuses
 constexpr uint32_t kMaxBattlesCount = 1u << 24;
@@ -360,6 +361,11 @@ void CampaignBattles::write_state(ByteWriter& w) const {
         o(pending_req_.sandbox);  // v4
         o(pending_req_.story_map);  // v5: a pending linked battle keeps its SET_TACTICAL_MAP Mission load screen
     }
+    if (flight == 2) {  // v6 (#916): the record types the running battle's setup added (its rebuild adds the same)
+        const std::vector<uint32_t>& pad_types = battle_->pad_start_types();
+        w.u32(static_cast<uint32_t>(pad_types.size()));
+        for (const uint32_t t : pad_types) w.u32(t);
+    }
     write_linked(w);  // v3
 }
 
@@ -419,6 +425,10 @@ bool CampaignBattles::read_state(ByteReader& r) {
         if (version >= 4) in(req.sandbox);
         if (version >= 5) in(req.story_map);  // older saves: false (the Battle pair)
     }
+    // v6 (#916): a running battle's pad record types at its start. An older save has none: its rebuild adds no record
+    // types, as before v6.
+    std::vector<uint32_t> pad_types(flight == 2 && version >= 6 ? read_count(r) : 0u);
+    for (uint32_t& t : pad_types) t = r.u32();
     LinkedState linked_state;  // v3 (older saves: the defaults, no record)
     if (version >= 3) read_linked(r, linked_state);
     if (!r.ok() || !r.done() || flight > 2) return false;
@@ -427,6 +437,7 @@ bool CampaignBattles::read_state(ByteReader& r) {
     if (flight == 2 && battle_ &&
         (req.info.kind != pending_req_.info.kind || req.info.planet != pending_req_.info.planet || req.map != pending_req_.map))
         return false;
+    if (flight == 2 && battle_ && version >= 6 && pad_types != battle_->pad_start_types()) return false;  // #916: rebuilt from them
     if (flight != 2 && battle_) return false;  // a running battle the save does not have
     terrain::MapData map;
     if (flight == 1 && !load_battle_map(loader_, req, map)) return false;
@@ -451,7 +462,11 @@ bool CampaignBattles::read_state(ByteReader& r) {
     ai_log_ = std::move(ai_log);
 #endif
     resume_.reset();
-    if (flight == 2 && !battle_) resume_ = std::make_unique<galactic::BattleRequest>(std::move(req));
+    resume_pad_types_.clear();
+    if (flight == 2 && !battle_) {
+        resume_ = std::make_unique<galactic::BattleRequest>(std::move(req));
+        resume_pad_types_ = std::move(pad_types);
+    }
     if (flight == 1) {
         pending_req_ = std::move(req);
         pending_map_ = std::move(map);
@@ -833,6 +848,10 @@ void CampaignBattles::push_battle(SimHost& host) {
     // not the sandbox battle). A battle rebuilt by a save load does not recreate them (the save has the battle's objects).
     if (pending_req_.info.planet != kInvalidPlanet)
         battle_->set_pad_persistence(g->sim()->built_objects(pending_req_.info.planet), !rebuilding_);
+    // #916: a rebuilt battle adds the saved battle's start record types to its tables, not the planet's records now (a
+    // build or a sale during the saved battle changed them)
+    if (rebuilding_) battle_->set_pad_start_types(std::move(resume_pad_types_));
+    resume_pad_types_.clear();
     // #459: the battle planet's persistent upgrade objects (the battle applies the campaign gate).
     if (const PlanetIndex up = pending_req_.info.planet; up != kInvalidPlanet) {
         galactic::GalacticSim* gs = g->sim();

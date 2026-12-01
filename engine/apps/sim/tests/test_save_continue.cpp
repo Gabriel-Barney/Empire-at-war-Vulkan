@@ -30,6 +30,8 @@
 // (TacticalBattle::check_save_ledger: state_io walks exactly the SAVED members of tactical_battle_ledger.hpp).
 // #920: a battle save with a damaged first-pass chunk (galactic.state, battles) fails to load naming that chunk, and
 // no battle is rebuilt.
+// #916: a land battle on a planet with a persisted pad record of a type no pad lists (on the planet at the battle start,
+// made during it, or removed during it) loads with the saving battle's type list.
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
@@ -851,6 +853,73 @@ void test_first_pass_failure(const Data& d, uint32_t workers) {
     }
 }
 
+// #916: the records fixture's data plus a pad record type (S10_Pad_Turret, which no pad lists and the battle does not
+// use otherwise) and a type a later setup step adds: the trooper's Destruction_Survivors (S10_Pad_Survivor, added by
+// oi_add_ability_types after the pad types).
+std::string pad_record_types(std::string t) {
+    t = records_types(std::move(t));
+    const std::string trooper = "<GroundInfantry Name=\"S10_Trooper\">";
+    if (const size_t at = t.find(trooper); at != std::string::npos)
+        t.insert(at + trooper.size(), "<Destruction_Survivors>S10_Pad_Survivor, 1.0</Destruction_Survivors>");
+    const std::string end = "</S10>";
+    if (const size_t at = t.rfind(end); at != std::string::npos)
+        t.insert(at, " <GroundInfantry Name=\"S10_Pad_Survivor\"><Tactical_Health>10</Tactical_Health></GroundInfantry>\n"
+                     " <GroundStructure Name=\"S10_Pad_Turret\"><Tactical_Health>500</Tactical_Health></GroundStructure>\n");
+    return t;
+}
+
+// #916: the land battle of the records fixture on a planet with a persisted pad record whose type no pad lists.
+// `at_start`: the record is on the planet when the battle starts (its setup adds the type to the tables, before the
+// survivor type), else it is made during the battle (as pad_persist does after a build of an unlisted type: the saved
+// battle never had the type); `removed`: a start record is gone at the save (its object was sold or died). The battle
+// is saved and loaded; the loaded battle's type list is the saving battle's.
+void test_pad_record_types(const Data& d, uint32_t workers) {
+    const Fixture& f = kFixtures[3];  // land_records
+    const uint32_t turret = type_of(d, "S10_Pad_Turret"), survivor = type_of(d, "S10_Pad_Survivor");
+    CHECK(turret < d.types.size() && survivor < d.types.size());
+    if (turret >= d.types.size() || survivor >= d.types.size()) return;
+    galactic::PersistedBuiltObject rec;
+    rec.type = turret;
+    rec.x = rec.y = -12345.0f;  // at no pad (nothing is recreated: only the type list is under test)
+    rec.owner = 0;
+    for (const auto& [at_start, removed] : {std::pair{true, false}, std::pair{false, false}, std::pair{true, true}}) {
+        auto s = std::make_unique<Session>(d, f, workers, true);
+        if (!s->gs) return;
+        std::vector<galactic::PersistedBuiltObject>* recs = s->gs->built_objects(1);  // S10_B, the invaded planet
+        CHECK(recs != nullptr);
+        if (!recs) return;
+        if (at_start) recs->push_back(rec);
+        for (uint64_t t = 0; t < f.ticks && !s->battle(); ++t) s->tick();
+        TacticalBattle* b = s->battle();
+        CHECK(b != nullptr);
+        if (!b) return;
+        const std::vector<uint32_t>& used = b->types_used();
+        const auto at_turret = std::find(used.begin(), used.end(), turret), at_survivor = std::find(used.begin(), used.end(), survivor);
+        CHECK(at_survivor != used.end());
+        CHECK((at_turret != used.end()) == at_start);
+        if (at_start) CHECK(at_turret < at_survivor);  // the record's type comes before the later setup step's
+        if (!at_start) recs->push_back(rec);
+        if (removed) recs->clear();
+        for (int k = 0; k < 10; ++k) s->tick();
+        std::string why;
+        CHECK(s->host->save_allowed(&why));
+        SaveFile save;
+        CHECK(s->host->save(save, &why));
+        const std::vector<uint32_t> want = s->battle() ? s->battle()->types_used() : std::vector<uint32_t>{};
+        auto fresh = std::make_unique<Session>(d, f, workers, false);
+        if (!fresh->gs) return;
+        LoadReport rep;
+        const bool loaded = fresh->host->load(save, &why, &rep);
+        const TacticalBattle* lb = fresh->battles->battle();
+        const bool same = lb && lb->types_used() == want;
+        std::printf("  pad record %s the battle: load %d (%s), type lists equal %d\n",
+                    removed ? "before and removed during" : at_start ? "before" : "made during", loaded ? 1 : 0, rep.text().c_str(),
+                    same ? 1 : 0);
+        CHECK(loaded);
+        CHECK(same);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -873,6 +942,13 @@ int main(int argc, char** argv) {
     g_temp_prefix = records_prefix.c_str();
     g_types_patch = records_types;
     auto dr = make_data();
+    g_types_patch = nullptr;
+    // #916: the records data with an unlisted pad record type and a trooper survivor type
+    static std::string pad_record_prefix;
+    pad_record_prefix = prefix + "_pad_record";
+    g_temp_prefix = pad_record_prefix.c_str();
+    g_types_patch = pad_record_types;
+    auto dp = make_data();
     g_types_patch = nullptr;
     // #419: the hangar fixture's data (the fighter types: a TIE squadron and a carrier with one bay)
     static std::string hangar_prefix;
@@ -935,6 +1011,7 @@ int main(int argc, char** argv) {
                                                         : *d,
                              f, workers);
     test_first_pass_failure(*d, workers);  // #920
+    test_pad_record_types(*dp, workers);  // #916
     if (!out_path.empty()) {
         std::ofstream o(out_path, std::ios::binary | std::ios::trunc);
         o << text;
@@ -953,6 +1030,7 @@ int main(int argc, char** argv) {
     std::error_code ec;
     remove_all_long(d->root, ec);
     remove_all_long(dr->root, ec);
+    remove_all_long(dp->root, ec);
     remove_all_long(dh->root, ec);
     remove_all_long(dg->root, ec);
     remove_all_long(dk->root, ec);

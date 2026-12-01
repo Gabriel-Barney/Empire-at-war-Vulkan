@@ -353,6 +353,7 @@ private:
     void write_battle_level(ByteWriter& w) const;
     bool read_battle_level(ByteReader& r);
     std::unique_ptr<galactic::BattleRequest> resume_;  // load pass 1: the running battle to rebuild
+    std::vector<uint32_t> resume_pad_types_;           // #916: and its setup's pad record types (TacticalBattle::pad_start_types)
     // --- end N1 stage 2 ---
     // --- battle host (BT pass) ---
     class ConflictGate;                       // story-block forwarder in front of the ConflictManager (BT §1.4 step 2)
