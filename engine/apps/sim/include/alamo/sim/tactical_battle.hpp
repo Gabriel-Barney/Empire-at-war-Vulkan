@@ -1516,6 +1516,12 @@ public:
         pad_records_ = records;
         pad_restore_ = restore;
     }
+    // #916: the persisted record types setup() added to the tables (bt_add_pad_types, in the records' order, each once).
+    // A new battle takes them from the planet's records at its start. A battle rebuilt by a save load must add the saved
+    // battle's list instead (the records may have changed during that battle: a build or a sale), so the host sets it
+    // before setup (CampaignBattles keeps it in the battles chunk).
+    const std::vector<uint32_t>& pad_start_types() const { return pad_start_types_; }
+    void set_pad_start_types(std::vector<uint32_t> types) { pad_start_types_ = std::move(types); }
     // Credits of the galactic player (campaign battles spend the galactic account). Unset: every player has 0 credits
     // and refunds are dropped. CampaignBattles installs GalacticSim::credits / add_credits. `add` is Add_Credits 0x27f370
     // with the AI notify off; `add_notify` with it on (legacy docs/re/A2K_T10_CREDIT_NOTIFY_RE.md Q3: the cancel refund
@@ -3233,6 +3239,7 @@ private:
     std::function<void(bool, int32_t, uint32_t)> upgrade_track_;  // #459 (set_upgrade_tracking); not saved, re-installed
     void track_upgrade(bool add, objects::ObjectHandle h, const objects::ObjectStore& store);
     bool pad_restore_ = true;                         // §9.4 recreate at setup (false while a save is loaded)
+    std::vector<uint32_t> pad_start_types_;           // #916: the record types setup added to the tables (pad_start_types)
     void bt_pad_restore(TacticalMode& mode);          // setup: persistent pad children back on their pads
     // #334 t03: the map load's pads with a pre-placed type (pad data 0x476/1 mini 2), {pad, type}, ascending pad; consumed
     // by bt_pad_restore (the campaign pre-build) and cleared there

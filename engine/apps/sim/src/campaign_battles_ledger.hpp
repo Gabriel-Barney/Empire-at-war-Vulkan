@@ -15,6 +15,7 @@
 
 #define ALAMO_CAMPAIGN_BATTLES_LEDGER(SAVED, REBUILT, DERIVED, CHECKED) \
     DERIVED(resume_, "load pass 1: the running battle to rebuild, set by read_state") \
+    DERIVED(resume_pad_types_, "#916: load pass 1: its setup's pad record types, set by read_state, consumed by rebuild()") \
     REBUILT(gate_, "story-block forwarder, made by attach()") \
     CHECKED(host_, "the host whose save participants and CRC registry these chunks are") \
     REBUILT(rules_, "the conflict rules handed to the constructor") \
