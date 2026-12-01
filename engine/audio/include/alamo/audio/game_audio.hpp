@@ -120,8 +120,6 @@ public:
     // Front-end menu music, mode 13 (main menu, staging / campaign / internet dialogs, "Game_Credits_Music_Event"
     // [port: credits in 13]); refused while the attract lock is set (AudioSystem::set_music_lock).
     void enter_front_end(std::string_view music_event = "Main_Menu_Music_Event");
-    // Splash screen music, mode 11 (excluded from automatic mode music).
-    void splash_screen(std::string_view music_event = "Splash_E3_Music_Event");
     // Tactical super weapon activation (the TSW type's TSW_MusicEvent_Activation_Start), mode 8 (excluded from
     // automatic mode music, so combat / peace switches do not replace it until the next mode entry).
     void super_weapon_activation(std::string_view music_event);
