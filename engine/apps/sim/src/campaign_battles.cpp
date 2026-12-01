@@ -531,6 +531,9 @@ void CampaignBattles::register_battle_chunks() {
         return battle_ && get_section(r, [this](ByteReader& sub) { return battle_->read_part(Part::State, sub); }) &&
                get_section(r, [this](ByteReader& sub) { return read_battle_level(sub); }) && r.done();
     };
+    st.finalize = [this] {  // #951: once, after every chunk of the load (the rebuild registered it before pass 2)
+        if (battle_) battle_->finalize_load();
+    };
     host_->add_save_participant(std::move(st));
     if (battle_->fleet_groups_enabled()) {  // [port] fleet groups: only with the switch on (no chunk otherwise)
         SaveParticipant fg;

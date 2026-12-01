@@ -7,6 +7,9 @@
 //   REBUILT(member, "why")  set again from the same inputs when a load rebuilds the battle (the host, setup(), the map
 //                           load) before the saved parts are read;
 //   DERIVED(member, "why")  recomputed from saved state, a per-type cache, scratch, or the records of one tick.
+// Derived state that spans parts (read from more than one chunk) is recomputed in the load finalize step
+// (TacticalBattle::finalize_load, #951: the squadron share groups), after every chunk is read, not in a part read that
+// assumes another part came first. #952 moves the rest (pair gates, hero clashes) there.
 // A member that is none of these is the bug the seven earlier "forgotten state" fixes repaired (111b08b0, e203c759,
 // 32dccdff, 3cc0db7b, dcab66a0, 81a0907b, 5b1b6c24). Checks:
 //   - tools/lint/check_battle_ledger.py (ctest alamo_sim_battle_ledger_lint): every member is listed

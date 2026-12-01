@@ -745,7 +745,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
 }
 
 // S8 t17 (FIGHTER_FLYING §4.10 B): each combat unit's squadron for the shared team target. Derived state (not saved):
-// refreshed at the tick start and after a load, so a command applied before the first tick after a load sees the same
+// refreshed at the tick start and in the load finalize step (finalize_load), so a command applied before the first tick after a load sees the same
 // groups as an uninterrupted run.
 void TacticalBattle::share_groups_sync() {
     if (!space_ || !movement_ || !combat_) return;

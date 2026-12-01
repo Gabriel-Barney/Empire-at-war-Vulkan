@@ -611,6 +611,10 @@ bool SimHost::load(const SaveFile& in, std::string* err, LoadReport* report) {
     if (rep.ok() && frame_ != in.tick) rep.descriptor_error = "frame chunk (" + std::to_string(frame_) + ") != save tick " +
                                                               std::to_string(in.tick);
     if (!rep.ok()) return finish(false);
+    // #951: every chunk is read; each participant's finalize step once, in registration order (those a rebuild registered
+    // included). Each callback is copied before it runs, so one that changes the participant list cannot invalidate it.
+    for (size_t i = 0; i < participants_.size(); ++i)
+        if (const std::function<void()> fin = participants_[i].finalize) fin();
     // The CRC log restarts at the loaded frame: the next tick first records the loaded state (tick_once).
     make_recorder();
     if (story_) story_->set_command_pipeline(pipeline_.get());
