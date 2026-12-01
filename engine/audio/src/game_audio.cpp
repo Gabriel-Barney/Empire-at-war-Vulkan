@@ -118,10 +118,6 @@ void GameAudio::enter_front_end(std::string_view music_event) {
     if (!music_event.empty()) audio_->play_music(music_event, music_mode::kFrontEnd, false, false);
 }
 
-void GameAudio::splash_screen(std::string_view music_event) {
-    if (!music_event.empty()) audio_->play_music(music_event, music_mode::kSplash, false, false);
-}
-
 void GameAudio::super_weapon_activation(std::string_view music_event) {
     if (!music_event.empty()) audio_->play_music(music_event, music_mode::kSuperWeapon, false, false);
 }

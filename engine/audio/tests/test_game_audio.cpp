@@ -699,8 +699,9 @@ void test_music_modes_gaps() {
     auto run = [&](double seconds) {
         for (int i = 0; i < static_cast<int>(seconds); ++i) g.update(1.0);
     };
-    // Splash (11): excluded from unforced automatic mode music.
-    g.splash_screen();
+    // Splash (11): excluded from unforced automatic mode music. The port has no splash screen (docs/DECISIONS.md
+    // "Front-end and skirmish choices"), so the mode is entered on the audio system directly.
+    CHECK(a.play_music("Splash_E3_Music_Event", music_mode::kSplash, false, false));
     CHECK(a.current_music() == "Splash_E3_Music_Event" && a.music_mode() == music_mode::kSplash && a.music_mode() == 11);
     a.resume_mode_based_music(false);
     CHECK(a.current_music() == "Splash_E3_Music_Event");

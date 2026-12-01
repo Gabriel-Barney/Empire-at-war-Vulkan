@@ -366,6 +366,10 @@ Retail's row placement and its valid-move test `0x3f0010` are not read. While an
 - **EaW main-menu attract demo** (Gabriel, 2026-10-28): the port does not replay `.rec` recordings. For EaW's
   `Front_end_demo_attract.rec` it reads only the map path from the header and runs the same live AI-vs-AI battle as the
   FoC attract path. Replay would need tick-exact parity with the EaW exe and an undecoded command format.
+- **No startup splash screen** (Gabriel, 2026-12-01, #80): the port opens on the main menu and does not play
+  `Splash_E3_Music_Event`. `GameAudio::splash_screen`, which nothing called, is removed. `AudioSystem` keeps retail's
+  music mode 11 and its rule (unforced mode music does not replace it), which a test still covers. Whether retail plays
+  that event at startup is not traced. The per-language splash rows are already out of scope (`docs/xml-scope.md`).
 - **Pre-battle skirmish buy screen kept** (Gabriel, 2026-11-04): the port keeps its buy-units screen between skirmish
   staging and Start Game, although retail single-player skirmish has none (its buy dialog opens only inside a battle).
   Its list follows retail's filter. Revisit if the in-battle buy dialog is built.
