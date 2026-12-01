@@ -56,6 +56,7 @@ bool state_round_trip(TacticalBattle& b) {
     b.write_part(TacticalBattle::SavePart::State, w);
     ByteReader r(w.bytes());
     if (!b.read_part(TacticalBattle::SavePart::State, r)) return false;
+    b.finalize_load();  // #952: as SimHost::load's finalize step after the chunks
     StateHasher h1;
     b.hash(h1);
     return h0.digest() == h1.digest();

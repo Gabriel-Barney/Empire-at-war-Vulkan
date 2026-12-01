@@ -1934,8 +1934,9 @@ public:
     void write_part(SavePart p, ByteWriter& w) const;
     bool read_part(SavePart p, ByteReader& r);
     // #951: once after every part (and every other chunk) of a successful load is read (the "battle.state" participant's
-    // SaveParticipant::finalize): syncs the derived state that spans parts - the squadron share groups. A part read does
-    // not sync it. (Not yet moved here, #952: the movement pair gates and the hero clashes, still synced by the reads.)
+    // SaveParticipant::finalize): syncs the host-fed state derived from more than one part - the squadron share groups,
+    // the movement pair gates and the hero clash pairs (#952). No part read syncs them: a test that reads parts
+    // directly calls this after the last one, as the load does.
     void finalize_load();
     // each data member is SAVED, REBUILT or DERIVED in the save ledger (src/tactical_battle_ledger.hpp; new
     // member: add it there, tools/lint/check_battle_ledger.py). This self-check runs state_io on a probe: true when it

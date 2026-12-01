@@ -272,6 +272,7 @@ LandStep10Run run_land_step10(const Data& d) {
         b->write_part(TacticalBattle::SavePart::State, w);
         ByteReader rd(w.bytes());
         const bool read = b->read_part(TacticalBattle::SavePart::State, rd);
+        b->finalize_load();  // #952: as SimHost::load's finalize step after the chunks
         StateHasher h1;
         b->hash(h1);
         const LandFormationRecord* r1 = record_of(*b, sq);
@@ -528,6 +529,7 @@ LandWaypointRun run_land_waypoints(const Data& d) {
             b->write_part(TacticalBattle::SavePart::State, w);
             ByteReader rd(w.bytes());
             const bool read = b->read_part(TacticalBattle::SavePart::State, rd);
+            b->finalize_load();  // #952: as SimHost::load's finalize step after the chunks
             StateHasher h1;
             b->hash(h1);
             r = record_of(*b, sq);

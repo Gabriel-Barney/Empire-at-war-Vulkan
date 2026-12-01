@@ -1229,6 +1229,7 @@ inline void fog_bm_probe(TacticalBattle& b, TacticalMode& tm, Run& out) {
             ByteReader r2(part.bytes());
             StateHasher after;
             const bool loaded = b.read_part(TacticalBattle::SavePart::Fog, r2);
+            b.finalize_load();  // #952: as SimHost::load's finalize step after the chunks
             f = alamo::sim::TacticalBattleTestAccess::fog(b);
             if (f) f->hash(after);
             out.bm_save_ok = read && copy.player_reveal_bonus(0) == 0.5f && copied.digest() == before.digest() && loaded && f &&

@@ -138,6 +138,7 @@ struct HeroClashRun {
     bool started = false, flagged = true, locked = true, untargeted = true, ended = false, released = false;
     bool hunt_locked = true, hunt_after = false;                       // review finding 3
     bool save_ok = false, load_ok = false, load_same = false;          // review finding 7
+    bool load_pairs = false, part_read_kept = false, finalized = false;  // #952: the clash pairs after a load / part read
     bool queued = false, queue_dropped = false, queue_moved = false;   // review finding 1
     uint32_t start_frame = 0, end_frame = 0, exchanges = 0, save_tick = 0, compared = 0;
     float health_a = 0.0f, health_b = 0.0f;
@@ -417,6 +418,7 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
             b->write_part(TacticalBattle::SavePart::State, w);
             ByteReader r(w.bytes());
             CHECK(b->read_part(TacticalBattle::SavePart::State, r));
+            b->finalize_load();  // #952: as SimHost::load's finalize step after the chunks
             // s78f t02 / q6: battle state version 8 (the two version-7 branches merged: FighterFormationRecord::pushed dropped
             // and the q6 TEAM-container attacks); version 9 (the domination timer); version 10 (the
             // thrown sabers); version 11 (the start fleet arrivals); s78n t20 stage A: version 12 (the land attack
@@ -2595,6 +2597,21 @@ inline void test_land_squad_garrison_save_load() {
     const uint32_t approach_frame = a.b->frame();
     if (auto f = load_copy("approach")) {
         CHECK(!gate(*f, a.team, gh) && gh == a.walker);  // fed after the load: no collision object with the host
+        // #952: the gates are fed by the load's finalize step only. With the team's gate cleared, the Movement and
+        // Garrison parts read in place leave it unfed; finalize_load feeds it again.
+        CHECK(alamo::sim::TacticalBattleTestAccess::movement(*f->b).set_pair_gate(a.team, -1, false));
+        for (const TacticalBattle::SavePart p : {TacticalBattle::SavePart::Movement, TacticalBattle::SavePart::Garrison}) {
+            ByteWriter w;
+            f->b->write_part(p, w);
+            ByteReader r(w.bytes());
+            CHECK(f->b->read_part(p, r));
+        }
+        const bool unfed = !gate(*f, a.team, gh) && gh == -1;
+        f->b->finalize_load();
+        const bool fed = !gate(*f, a.team, gh) && gh == a.walker;
+        std::printf("  squad garrison load (#952): part reads leave the gate unfed %d, finalize_load feeds it %d\n", unfed ? 1 : 0,
+                    fed ? 1 : 0);
+        CHECK(unfed && fed);
         lockstep(*f, 40, "approach");
     }
     // 2. the entry fade (30 frames from EnterStarted)

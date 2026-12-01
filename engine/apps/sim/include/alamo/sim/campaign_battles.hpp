@@ -335,7 +335,8 @@ public:
     // (TacticalBattle::write_part), battle.state (TacticalBattle's own state + this object's battle-level state: credit
     // transfers, station upgrades passed on, the story bridge, cinematic transports, unit motion bits, base ids, Lua fog
     // cells + epoch), battle.ai (BattleAi, while a tactical AI runs). battle.state's finalize step (#951, save_session.hpp
-    // "FINALIZE") runs TacticalBattle::finalize_load once after every chunk of a successful load.
+    // "FINALIZE") runs once after every chunk of a successful load: the battle's pad persistence list and structure
+    // memory relinked to the loaded galaxy (#952), then TacticalBattle::finalize_load.
     // save_blocker(): a battle that has ended or was stopped for auto-resolve and is popped at the next hook.
     std::string save_blocker() const;
     // An accepted battle waiting for the next hook to push it (the save's "battle in flight" 1).

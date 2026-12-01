@@ -385,16 +385,10 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             // The combat hooks' tick context (the synced RNG + the global frame of the last battle tick) is used by
             // command-phase hooks before the next battle tick: as in the saving run.
             resume_tick_context();
-            // s78n t18 review: the movement system's pair gates / "hidden" are host-fed, not saved - set them from the
-            // loaded units, containers and garrison state now (after each of the three parts: whichever is read last
-            // sees all of them), so a command before the next tick meets them as in the saving run.
-            feed_pair_gates();
-            return true;
+            return true;  // the host-fed pair gates are set in finalize_load (#952)
         }
         case SavePart::Movement:
-            if (!(get_system(r, movement_.get()) && get_system(r, &l1_jumps_) && get_system(r, &l1_engines_) && r.done())) return false;
-            feed_pair_gates();
-            return true;
+            return get_system(r, movement_.get()) && get_system(r, &l1_jumps_) && get_system(r, &l1_engines_) && r.done();
         case SavePart::Combat:
             l1_weather_.set_data(l1_weather_data_.get());  // the saved scenario resolves in it (weather starts on the first service)
             if (!(get_system(r, combat_.get()) && get_system(r, &l1_weather_))) return false;
@@ -403,8 +397,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             hero_clash_.clear();
             if (version >= 2u && !get_system(r, &hero_clash_)) return false;
             if (!r.done()) return false;
-            (void)hero_clash_.take_changed();
-            hero_clash_sync();
+            (void)hero_clash_.take_changed();  // the pairs reach the combat in finalize_load (#952)
             attach_rocket_terrain();  // the host terrain is not part of the save
             return true;
         case SavePart::Abilities:
@@ -427,9 +420,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
                 if (!r.ok() || (has_cash && !cashes_)) return false;
                 if (has_cash && !get_section(r, [this](ByteReader& sub) { return read_system(*cashes_, sub); })) return false;
             }
-            if (!r.done()) return false;
-            feed_pair_gates();
-            return true;
+            return r.done();
         }
         case SavePart::Hangar:
             return get_system(r, hangars_.get()) && get_system(r, contents_.get()) && get_system(r, production_.get()) &&
@@ -454,10 +445,15 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
 }
 
 // #951: the battle's load finalize step (CampaignBattles registers it on "battle.state"; SimHost::load runs it once after
-// every chunk is read). #915: the squadron share groups are derived from the units and containers (State), Movement's
-// squads and Combat's units, so they are synced here, after all three, rather than in whichever part read came last.
+// every chunk is read). The host-fed state derived from more than one part is synced here, after all of them, rather
+// than in whichever part read came last, so a command before the next tick meets it as in the saving run:
+//   #915 the squadron share groups (the units and containers of State, Movement's squads, Combat's units);
+//   #952 the movement pair gates / "hidden" (s78n t18 review: State's units and containers, Garrison's holders, set on
+//        Movement's units) and the running hero clash pairs (the HeroClashManager read with Combat -> CombatSystem).
 void TacticalBattle::finalize_load() {
     share_groups_sync();
+    feed_pair_gates();
+    hero_clash_sync();
 }
 
 }  // namespace alamo::sim
