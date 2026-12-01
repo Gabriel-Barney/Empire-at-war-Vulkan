@@ -2653,6 +2653,11 @@ inline void test_cu8f_lure() {
         CHECK(u.ab->set_unit_ability_mode(one, kLure, true, u.frame) == 1);
         if (kill) u.sys->kill_unit(1, kNoObject, kKindNormal, u.frame);
         else CHECK(u.ab->set_unit_ability_mode(one, kLure, false, u.frame) == 1);
+        {  // #910: a save taken while the cancelled request waits keeps it cancelled
+            const std::vector<uint8_t> b = ability_bytes(*u.ab);
+            ByteReader rd(b);
+            CHECK(u.ab->read(rd) && ability_bytes(*u.ab) == b);
+        }
         size_t n = 0;
         for (const SpawnRequest& s : u.ab->spawn_requests())
             if (s.purpose == SpawnPurpose::LureEffect) {
