@@ -3156,6 +3156,11 @@ void save_files_test() {
     CHECK(game::sanitize_save_name(std::string(100, 'x')).size() == game::kMaxSaveName);
     CHECK(game::save_path("d", "").empty());
     CHECK(game::sanitize_save_name(game::kQuickSaveName) == "[QuickSave]");  // #430: the quick slot's name is kept
+    // #913: a new battle writes [AutoSave]; a battle begun by loading a save taken in it does not (nor the demo, nor
+    // a session without a saves folder).
+    CHECK(game::autosave_at_battle_begin(false, false, true));
+    CHECK(!game::autosave_at_battle_begin(true, false, true));
+    CHECK(!game::autosave_at_battle_begin(false, true, true) && !game::autosave_at_battle_begin(false, false, false));
     game::SaveMeta m;
     m.name = "Week 3";
     m.kind = "campaign";

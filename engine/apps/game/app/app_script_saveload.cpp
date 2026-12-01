@@ -53,7 +53,16 @@ struct Mark {
 };
 struct Run {
     Mark first, main, extra, battle;
+    uint64_t autosave_tick = 0;  // #913: [AutoSave]'s tick, written when the battle began
 };
+
+// [AutoSave]'s saved tick in the run's folder (0 = none).
+uint64_t autosave_tick(AppProbe& a) {
+    uint64_t tick = 0;
+    std::string desc;
+    if (!save_exists(a.saves_dir(), kAutoSaveName) || !read_save_header(save_path(a.saves_dir(), kAutoSaveName), tick, desc)) return 0;
+    return tick;
+}
 
 void fail(AppProbe& a, const std::string& step, const std::string& why) {
     std::fprintf(stderr, "saveload: %s: FAILED: %s\n", step.c_str(), why.c_str());
@@ -491,6 +500,11 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_wait("load screen ready", [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 6000));
     s.push_back(step_begin_battle());
     s.push_back(step_wait("in the battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_view().active(); }, 600));
+    s.push_back(step_wait("the battle wrote [AutoSave]", [run](AppProbe& a) {
+        run->autosave_tick = autosave_tick(a);
+        if (run->autosave_tick == 0) fail(a, "autosave", "no [AutoSave] after the battle began");
+        return true;
+    }, 10));
     s.push_back(step_ticks("battle runs", 60));
     open_game_menu(s, "b_option_t", true);
     save_typed(s, kBattleSave, 4, &run->battle, png + "battle_save.png");
@@ -512,6 +526,12 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_shot(png + "battle_load_screen.png"));
     s.push_back(step_begin_battle());
     s.push_back(step_wait("back in the battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_view().active(); }, 600));
+    s.push_back(step_wait("the battle save's load kept [AutoSave]", [run](AppProbe& a) {  // #913
+        const uint64_t t = autosave_tick(a);
+        std::printf("saveload: [AutoSave] at tick %" PRIu64 " after the battle load (written at %" PRIu64 ")\n", t, run->autosave_tick);
+        if (t != run->autosave_tick) fail(a, "autosave", "loading the battle save replaced [AutoSave]");
+        return true;
+    }, 10));
     s.push_back(step_wait("the first tick after the load is a battle tick", [run](AppProbe& a) {
         if (a.session()->ticks() == 0) return false;
         std::printf("saveload: first tick after the battle load: tick %" PRIu64 " on the %s screen\n", a.session()->host().frame(), screen_name(a.screen()));

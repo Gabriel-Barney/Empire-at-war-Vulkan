@@ -96,6 +96,10 @@ std::vector<SaveEntry> list_saves(const std::string& dir);
 // STY1 t07 (legacy docs/re/STY1_GENERIC_AUTOSAVE.md §2): retail's autosave is a save named "[AutoSave]", overwritten when a battle load
 // begins; Retry (TEXT_LOAD_AUTOSAVE) and the story-mission lost dialog load it. Users cannot save under this name.
 inline constexpr const char* kAutoSaveName = "[AutoSave]";
+// #913: whether App::begin_battle writes [AutoSave]: retail writes it at the start of every new load that is not a save
+// load, so a battle begun from a loaded save (from_save) keeps the player's autosave. Never for the attract demo or
+// without a saves folder.
+constexpr bool autosave_at_battle_begin(bool from_save, bool demo, bool have_saves_dir) { return !from_save && !demo && have_saves_dir; }
 
 std::string sanitize_save_name(std::string_view typed);
 std::string save_path(const std::string& dir, std::string_view name);  // dir \ sanitize(name) + ".alsv" ("" for an empty name)

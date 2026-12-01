@@ -822,8 +822,9 @@ void App::begin_battle(bool from_save) {
                         lp.presentation_b ? "on" : "off");
     }
     // retail writes [AutoSave] at the start of every new load that is not a save load, before the mode starts
-    // (campaign and skirmish; not multiplayer): here the battle that was just begun, so Retry restarts the mission.
-    if (session_ && !saves_dir_.empty() && !demo_session() && session_->check_save().empty()) {
+    // (campaign and skirmish; not multiplayer): here the battle that was just begun, so Retry restarts the mission. A
+    // battle save's load keeps the existing one (#913).
+    if (session_ && autosave_at_battle_begin(from_save, demo_session(), !saves_dir_.empty()) && session_->check_save().empty()) {
         std::string err;
         if (!save_game(*session_, saves_dir_, kAutoSaveName, session_title(), unix_now(), nullptr, &err))
             std::fprintf(stderr, "autosave: %s\n", err.c_str());
