@@ -236,7 +236,7 @@ Gabriel, 2026-11-10, until he lifts it.
 Work goes to tier-1 and tier-2 parity (tiers defined in `docs/SIMULATION.md`). Tier-3 work (internals, performance,
 port-only features) is not started unless a section here names it as an exception, as "Fleet groups: exception to the
 current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
-current focus", "FSR upscaling" and "XeSS upscaling" do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
+current focus", "Save system hardening: exception to the current focus", "FSR upscaling" and "XeSS upscaling" do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
 tier (tools, harness, UI) is done when it serves tier-1 or tier-2 work. Lifting the focus is
 Gabriel's call.
 
@@ -603,3 +603,46 @@ Why: the hot spots the 2026-11-28 audit found (`App`, `sim::TacticalBattle`, the
 where tier-1 fixes keep landing, and today much of that code is reachable only through the game executable or a full
 session. Seams that change no behaviour make the tier-1 and tier-2 work cheaper to verify; the behaviour check makes
 "no behaviour" a checked fact rather than a claim.
+
+## Save system hardening: exception to the current focus
+
+Gabriel, 2026-11-30 (#909). A named exception to "Current focus: parity tiers 1 and 2 only".
+
+The tier-3 phases of the save system audit may proceed: Phase 1 (checks that name the chunk: a save, load and save
+again before any tick compared chunk by chunk; a delayed comparison of a loaded run against one never saved; a ledger
+lint that checks the fields of saved inner records, piloted on one record in #925; save fixtures the continue test
+lacks) and Phase 2 (load order: one step after every chunk is read, a first pass that fails loudly, no story Lua run
+during a load). Phase 3 (one shared write / read / hash codec) is not covered. Whether to split battle setup into a
+load skeleton and a new-battle step is decided after Phase 1 shows how much the rebuild leaks.
+
+- **A run with no save is unchanged.** A pull request under this exception keeps every CRC log of a run that never
+  loads a save byte-identical; what it changes after a load it declares on its `Behaviour:` line.
+- **Unhashed saved members (#797) stay out of the per-tick CRC** until the Phase 1 comparisons find one that matters;
+  then it is added as its own declared change, one at a time.
+
+Why: save-continue failures keep coming back from three causes the audit named (a battle load that runs a new battle's
+setup and overwrites it, derived state synced inside single chunk reads, field lists kept by hand), and save corruption
+is fixed regardless of tier. The Phase 0 fixes treated the symptoms; these phases make the next one fail a test naming
+the chunk.
+
+## Save versions: only the current one until 1.0
+
+Gabriel, 2026-11-30 (#909).
+
+Until 1.0 every saved system reads only its current version and refuses older ones, as the tactical battle, movement
+and combat systems already do. Readers kept for older versions are removed, once the benchmark `.alsv` saves are checked to
+load at the current versions (and re-saved if they do not). A version bump says in its pull request which saves stop
+loading.
+
+Why: each kept reader is a second load path that has to stay in step with the write and the hash, and before 1.0 no
+player depends on an old save. 1.0 is where a compatibility promise starts.
+
+## A save records its CRC when it is written
+
+Gabriel, 2026-11-30 (#909).
+
+A save captures the CRC record at the point the save is written, not when the save dialog opens
+(`GameSession::check_save`). Opening the dialog changes nothing a replay of the commands would see.
+
+Why: a replay has no dialog, so a record taken when the dialog opens is one a replay of the same commands can never
+produce.
