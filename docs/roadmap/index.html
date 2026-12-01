@@ -272,6 +272,7 @@ select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; ba
       <div class="card go">
         <h2>Most important</h2>
         <p class="small">Open issues by tier, then boxes that can start now, then by where they sit on the road (earlier stages first). Select one to see its box.</p>
+        <select id="f-role-imp" aria-label="Who can take it"><option value="">Anyone</option><option value="ready-for-agent">Ready for an agent</option><option value="ready-for-human">Ready for a human</option><option value="needs-info">Needs info</option><option value="needs-triage">Needs triage</option></select>
         <ol class="nextlist" id="important"></ol>
       </div>
     </aside>
@@ -302,13 +303,14 @@ select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; ba
       </div>
       <div class="scroll" id="scroll">
         <section class="view" id="v-now">
-          <p class="small">The stages and boxes come from <code>flow.json</code>; the work is the repository's GitHub issues, read live. An issue joins a box through its <code>roadmap:&lt;box&gt;</code> label, and a box's progress counts its closed issues and checklist items.</p>
+          <p class="small">The stages and boxes come from <code>flow.json</code>; the work is the repository's GitHub issues, read live. An issue joins a box through its <code>roadmap:&lt;box&gt;</code> label, and a box's progress counts its closed issues and checklist items. An issue labelled <code>chart-exclude</code> (a status log, or an index of other issues) is listed in its box but not counted.</p>
           <div class="stages" id="stages"></div>
         </section>
         <section class="view" id="v-box" hidden></section>
         <section class="view" id="v-all" hidden>
           <div class="toolbar">
             <select id="f-tier" aria-label="Tier"><option value="">Any tier</option><option>T1</option><option>T2</option><option>T3</option><option value="none">No tier</option></select>
+            <select id="f-role" aria-label="Who can take it"><option value="">Anyone</option><option value="ready-for-agent">Ready for an agent</option><option value="ready-for-human">Ready for a human</option><option value="needs-info">Needs info</option><option value="needs-triage">Needs triage</option><option value="none">No role label</option></select>
             <select id="f-state" aria-label="State"><option value="open">Open</option><option value="closed">Closed</option><option value="">Open and closed</option></select>
           </div>
           <ul class="iss-list" id="all-list"></ul>
@@ -359,8 +361,14 @@ function tasksOf(body) {
   const done = (body.match(/^\s*[-*] \[[xX]\]/gm) || []).length;
   return { open, done };
 }
+// The triage role labels (docs/agents/triage-labels.md): who can take the issue next.
+const ROLES = { "ready-for-agent": "for an agent", "ready-for-human": "for a human", "needs-info": "needs info", "needs-triage": "needs triage" };
 function parseIssue(i) {
   const labels = i.labels.map((l) => (typeof l === "string" ? l : l.name));
+  // chart-exclude: not a unit of work (a status log, or an index of other issues). It keeps its box, so it is never
+  // "not on the chart", but it is left out of the box's status and of every count.
+  const excluded = labels.includes("chart-exclude");
+  const role = labels.find((l) => l in ROLES) || "none";
   const box = (labels.find((l) => l.startsWith("roadmap:")) || "").slice(8) || null;
   const t = tasksOf(i.body || "");
   const closed = i.state === "closed";
@@ -369,7 +377,7 @@ function parseIssue(i) {
   // A closed issue counts all its tasks done; an issue without a checklist counts as one task.
   const total = Math.max(1, t.open + t.done);
   return {
-    number: i.number, title: i.title, url: i.html_url, closed, dropped, labels, box, tier: tierOf(i.title),
+    number: i.number, title: i.title, url: i.html_url, closed, dropped, excluded, role, labels, box, tier: tierOf(i.title),
     tasksTotal: total, tasksDone: closed ? total : Math.min(t.done, total), updated: i.updated_at,
   };
 }
@@ -414,13 +422,13 @@ function computeBoxes() {
   state.boxes = new Map();
   let order = 0;
   for (const s of flow.stages) for (const b of s.boxes) {
-    state.boxes.set(b.id, { ...b, stage: s.id, order: order++, issues: [], from: [] });
+    state.boxes.set(b.id, { ...b, stage: s.id, order: order++, issues: [], tracking: [], from: [] });
   }
   for (const b of state.boxes.values()) for (const [to, kind] of Object.entries(b.to || {})) {
     const t = state.boxes.get(to);
     if (t) t.from.push({ id: b.id, kind });
   }
-  for (const i of state.issues) if (!i.dropped && i.box && state.boxes.has(i.box)) state.boxes.get(i.box).issues.push(i);
+  for (const i of state.issues) if (!i.dropped && i.box && state.boxes.has(i.box)) state.boxes.get(i.box)[i.excluded ? "tracking" : "issues"].push(i);
   for (const b of state.boxes.values()) {
     b.open = b.issues.filter((i) => !i.closed).length;
     b.closedCount = b.issues.length - b.open;
@@ -455,7 +463,7 @@ const bar = (a, b, cls = "") => `<div class="bar ${cls}" aria-hidden="true"><i s
 /* ---------- top bar and stage strip ---------- */
 function renderHead() {
   const open = state.issues.filter((i) => !i.closed);
-  const onChart = state.issues.filter((i) => i.box && !i.dropped);
+  const onChart = state.issues.filter((i) => i.box && state.boxes.has(i.box) && !i.dropped && !i.excluded);
   const tasks = onChart.reduce((n, i) => n + i.tasksTotal, 0), tasksDone = onChart.reduce((n, i) => n + i.tasksDone, 0);
   const boxes = [...state.boxes.values()], boxesDone = boxes.filter((b) => b.status === "done").length;
   $("overall").innerHTML =
@@ -491,22 +499,24 @@ function tierTag(t) { return `<span class="tier ${t === "none" ? "" : t}">${t ==
 function shortTitle(i) { return i.title.replace(/^\[(T[123]|no tier)\]\s*/, ""); }
 
 function renderImportant() {
-  const list = state.issues.filter((i) => !i.closed && i.tier !== "none" && i.box && state.boxes.has(i.box)).sort(byRank).slice(0, 25);
+  const role = $("f-role-imp").value;
+  const list = state.issues.filter((i) => !i.closed && !i.excluded && i.tier !== "none" && i.box && state.boxes.has(i.box) && (!role || i.role === role)).sort(byRank).slice(0, 25);
   $("important").innerHTML = list.map((i, n) => {
     const b = state.boxes.get(i.box);
-    const why = [esc(b.label), b.start ? "can start now" : "", i.tasksTotal > 1 ? `${i.tasksDone}/${i.tasksTotal} tasks` : ""].filter(Boolean).join(" · ");
+    const why = [esc(b.label), b.start ? "can start now" : "", i.tasksTotal > 1 ? `${i.tasksDone}/${i.tasksTotal} tasks` : "", ROLES[i.role] || ""].filter(Boolean).join(" · ");
     return `<li><button class="nextbtn" type="button" data-goto="${esc(b.id)}"><span class="nt"><span class="rk">${n + 1}.</span>${tierTag(i.tier)}${esc(shortTitle(i))}</span><span class="why">${why}</span></button>` +
            `<a class="nd8" href="${esc(i.url)}" target="_blank" rel="noopener" title="Open the issue on GitHub">#${i.number}</a></li>`;
-  }).join("") || '<li class="empty">No open tiered issues on the chart.</li>';
+  }).join("") || `<li class="empty">${role ? "No open tiered issue on the chart has that label." : "No open tiered issues on the chart."}</li>`;
 }
 
 /* ---------- panel: issue rows ---------- */
 function issueLi(i, showBox = true) {
   const b = i.box && state.boxes.get(i.box);
   const where = showBox ? (b ? `<button type="button" data-goto="${esc(b.id)}" title="Open this box on the chart">${esc(b.label)}</button>` : "<span>not on the chart</span>") : "";
-  const tasks = i.tasksTotal > 1 ? `<span>${i.tasksDone}/${i.tasksTotal} tasks</span>` : "";
+  const tasks = i.excluded ? "<span>not counted</span>" : i.tasksTotal > 1 ? `<span>${i.tasksDone}/${i.tasksTotal} tasks</span>` : "";
+  const who = !i.closed && ROLES[i.role] ? `<span>${ROLES[i.role]}</span>` : "";
   return `<li class="iss ${i.closed ? "closed" : ""}">${tierTag(i.tier)}<a class="tx" href="${esc(i.url)}" target="_blank" rel="noopener"><span class="no">#${i.number}</span>${esc(shortTitle(i))}</a>` +
-         `<span class="meta2"><span>${i.dropped ? "closed, not planned" : i.closed ? "closed" : "open"}</span>${tasks}${where}</span></li>`;
+         `<span class="meta2"><span>${i.dropped ? "closed, not planned" : i.closed ? "closed" : "open"}</span>${who}${tasks}${where}</span></li>`;
 }
 
 /* ---------- panel: overview (stages and their boxes) ---------- */
@@ -540,7 +550,7 @@ function renderBoxView() {
   const nb = (f) => { const x = state.boxes.get(f.id); return `<button class="nb ${f.kind === "dashed" ? "dash" : ""}" type="button" data-goto="${esc(x.id)}" style="--c:var(${STATUS[look(x)].c})" title="${f.kind === "dashed" ? "Feeds into" : "Needed first"}">${esc(x.label)}</button>`; };
   const before = b.from.map(nb).join("");
   const after = Object.entries(b.to || {}).filter(([id]) => state.boxes.has(id)).map(([id, kind]) => nb({ id, kind })).join("");
-  const issues = [...b.issues].sort((x, y) => (x.closed - y.closed) || byRank(x, y));
+  const issues = [...b.issues].sort((x, y) => (x.closed - y.closed) || byRank(x, y)).concat(b.tracking);
   $("v-box").innerHTML = `<div class="boxhead">
       <div class="crumb"><button class="linkish" type="button" data-stage-go="${esc(st.id)}">${esc(stageLabel(st))}</button><button class="closex" type="button" data-close="1" aria-label="Close this box">Close · Esc</button></div>
       <h2>${esc(b.label)}</h2>
@@ -561,10 +571,11 @@ function queryMatches(i, q) {
   return (`#${i.number} ${i.title} ${i.labels.join(" ")} ${b ? b.label : ""}`).toLowerCase().includes(q);
 }
 function renderLists() {
-  const q = $("search").value.trim().toLowerCase(), tier = $("f-tier").value, st = $("f-state").value;
+  const q = $("search").value.trim().toLowerCase(), tier = $("f-tier").value, st = $("f-state").value, role = $("f-role").value;
   const list = state.issues.filter((i) => {
     if (st && (st === "open") === i.closed) return false;
     if (tier && i.tier !== tier) return false;
+    if (role && i.role !== role) return false;
     return !q || queryMatches(i, q);
   }).sort(byRank);
   $("all-list").innerHTML = list.slice(0, 400).map((i) => issueLi(i)).join("") || '<li class="empty">Nothing matches. Clear the search or change a filter.</li>';
@@ -942,7 +953,8 @@ document.addEventListener("keydown", (e) => {
   if (state.selected) closeBox();
 });
 $("search").addEventListener("input", () => { if (!state.flow) return; if (state.selected) closeBox(); setView("all"); renderLists(); lightChart(); });
-for (const id of ["f-tier", "f-state"]) $(id).addEventListener("input", () => { if (state.flow) renderLists(); });
+for (const id of ["f-tier", "f-state", "f-role"]) $(id).addEventListener("input", () => { if (state.flow) renderLists(); });
+$("f-role-imp").addEventListener("input", () => { if (state.flow) renderImportant(); });
 $("reload").addEventListener("click", () => load(true));
 $("theme").addEventListener("click", () => {
   const light = document.documentElement.dataset.theme === "light";
