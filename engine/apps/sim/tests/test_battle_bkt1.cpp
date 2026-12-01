@@ -1437,6 +1437,7 @@ GuardSaveRun run_guard_save(const Data& d, bool reload) {
                     ByteReader r(saved[k]);
                     out.loaded = out.loaded && b->read_part(parts[k], r) && r.done();
                 }
+                b->finalize_load();  // #951: as SimHost::load's finalize step after every chunk
                 ByteReader ar(ai_bytes.bytes());
                 out.loaded = out.loaded && bai->read(ar) && ar.done();
                 s.host->random().synced() = rng;

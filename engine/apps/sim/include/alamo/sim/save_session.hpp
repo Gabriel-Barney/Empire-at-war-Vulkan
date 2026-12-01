@@ -57,6 +57,9 @@
 //           interval configs and mode bindings, pointers between systems) stays as the rebuild made it.
 //   pass 2  the mode depth must now equal the saved one; every chunk (host, story, participants incl. the new battle
 //           chunks) is read strictly, as for a galactic save.
+// FINALIZE (#951). After the last chunk of a successful load (either kind), every participant's finalize step runs once,
+// in registration order (the battle chunks a rebuild registered included): the derived state that spans chunks is
+// synced there, not in a chunk read (e.g. the running battle's squadron share groups, TacticalBattle::finalize_load).
 // WHEN SAVING IS REFUSED (SimHost::save_allowed): no session; a tactical mode on the stack while no participant has a
 // rebuild callback (e.g. alamo_headless --map runs a bare tactical mode); a story blocker; a participant blocker (e.g.
 // CampaignBattles: a battle that has ended or was stopped for auto-resolve and has not been popped yet). save() itself
@@ -174,6 +177,9 @@ uint64_t combine_fingerprints(std::initializer_list<uint64_t> parts);
 // session; it pushes the modes / systems the participant owns from what its pass-1 read staged and returns "" or why it
 // cannot (the load then fails with that reason). A participant with a rebuild callback is what makes a tactical mode
 // on the stack saveable.
+// `finalize` (optional, #951): called by SimHost::load once after the last chunk of a successful load (single-pass and
+// battle loads), in registration order, including participants a rebuild registered; never on a failed load, never
+// between the passes. Derived state that spans chunks is synced here, so no read() assumes another chunk came first.
 struct SaveParticipant {
     std::string name;     // chunk name: non-empty, no whitespace, unique (not a host chunk name)
     uint32_t version = 1;
@@ -181,6 +187,7 @@ struct SaveParticipant {
     std::function<bool(ByteReader&)> read;
     std::function<std::string()> blocker;
     std::function<std::string()> rebuild;
+    std::function<void()> finalize;
 };
 
 // What SimHost::load found (every chunk is tried, so one load names every failing chunk).

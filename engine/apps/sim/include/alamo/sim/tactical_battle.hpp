@@ -1933,6 +1933,10 @@ public:
     static const char* save_part_name(SavePart p);  // "battle.state", "battle.movement", ...
     void write_part(SavePart p, ByteWriter& w) const;
     bool read_part(SavePart p, ByteReader& r);
+    // #951: once after every part (and every other chunk) of a successful load is read (the "battle.state" participant's
+    // SaveParticipant::finalize): syncs the derived state that spans parts - the squadron share groups. A part read does
+    // not sync it. (Not yet moved here, #952: the movement pair gates and the hero clashes, still synced by the reads.)
+    void finalize_load();
     // each data member is SAVED, REBUILT or DERIVED in the save ledger (src/tactical_battle_ledger.hpp; new
     // member: add it there, tools/lint/check_battle_ledger.py). This self-check runs state_io on a probe: true when it
     // walks every SAVED(.., state) member and nothing else; else *err names the first difference. For the save tests.
@@ -2016,7 +2020,7 @@ private:
     static void state_io(Ar& a, Self& b);  // tactical_battle_save.cpp
     void resume_tick_context();            // tactical_battle.cpp (BattleHooks is defined there)
     void attach_rocket_terrain();          // land heightmap for spline rockets (setup and after a load)
-    void share_groups_sync();              // squadron share groups (tick start and after a load)
+    void share_groups_sync();              // squadron share groups (tick start and the load finalize step)
     friend class BattleHooks;
     friend struct TacticalBattleTestAccess;  // tests only (engine/apps/sim/tests/tactical_battle_test_access.hpp)
 public:  // #817 BattleAi host interface

@@ -784,6 +784,111 @@ static void test_save_session(const World& w) {
     CHECK(!g2->host->load(tsave, &err, &rep) && !rep.descriptor_error.empty());
     std::printf("save session (stage 2): tactical mode saved at %" PRIu64 ", rebuilt on load, 30 ticks %s; no rebuilder refused (%s)\n",
                 tsave.tick, tdv.diverged ? "DIVERGED" : "identical", rep.descriptor_error.c_str());
+
+    // #951: a participant's finalize runs once after the last chunk of a successful load (single-pass and battle loads),
+    // in registration order, including participants a rebuild registers; never on a failed load, never on a save.
+    using Trace = std::vector<std::string>;
+    auto add_traced = [](SimHost& h, const std::shared_ptr<Trace>& t, const std::string& name) {
+        SaveParticipant p;
+        p.name = name;
+        p.write = [](ByteWriter& out) { out.u32(7); };
+        p.read = [t, name](ByteReader& in) {
+            t->push_back("read " + name);
+            return in.u32() == 7 && in.ok();
+        };
+        p.finalize = [t, name] { t->push_back("finalize " + name); };
+        h.add_save_participant(std::move(p));
+    };
+    auto add_battle = [add_traced](SimHost& h, const std::shared_ptr<Trace>& t) {
+        auto resume = std::make_shared<bool>(false);
+        SimHost* hp = &h;
+        SaveParticipant p;
+        p.name = "test.fbattle";
+        p.write = [hp](ByteWriter& out) { out.boolean(hp->modes().depth() > 1); };
+        p.read = [hp, t, resume](ByteReader& in) {
+            const bool tactical = in.boolean();
+            t->push_back("read test.fbattle");
+            *resume = tactical && hp->modes().depth() == 1;
+            return in.ok();
+        };
+        p.rebuild = [hp, t, resume, add_traced] {
+            if (!*resume) return std::string();
+            *resume = false;
+            t->push_back("rebuild test.fbattle");
+            hp->start_game(ModeKind::Space);
+            add_traced(*hp, t, "test.late");  // as CampaignBattles registers the battle chunks at the rebuilt battle start
+            return std::string();
+        };
+        p.finalize = [t] { t->push_back("finalize test.fbattle"); };
+        h.add_save_participant(std::move(p));
+    };
+    {
+        auto sa = build(11);
+        const auto st = std::make_shared<Trace>();
+        add_traced(*sa->host, st, "test.f1");
+        add_traced(*sa->host, st, "test.f2");
+        CHECK(sa->host->run_fast(20) == 20);
+        SaveFile fsave;
+        CHECK(sa->host->save(fsave, &err));
+        CHECK(st->empty());  // a save runs no finalize
+        auto la = build(11);
+        const auto lt = std::make_shared<Trace>();
+        add_traced(*la->host, lt, "test.f1");
+        add_traced(*la->host, lt, "test.f2");
+        CHECK(la->host->load(fsave, &err, &rep));
+        CHECK((*lt == Trace{"read test.f1", "read test.f2", "finalize test.f1", "finalize test.f2"}));
+        // a failed load (a broken participant chunk, a missing host chunk) finalizes nothing
+        SaveFile fbroken, fpartial;
+        fbroken.tick = fpartial.tick = fsave.tick;
+        for (const SaveChunk& ch : fsave.chunks()) {
+            fbroken.add(ch.name, ch.version, ch.name == "test.f2" ? std::vector<uint8_t>{} : ch.data);
+            if (ch.name != "rng") fpartial.add(ch.name, ch.version, ch.data);
+        }
+        for (const SaveFile* bad : {&fbroken, &fpartial}) {
+            auto lb = build(11);
+            const auto bt = std::make_shared<Trace>();
+            add_traced(*lb->host, bt, "test.f1");
+            add_traced(*lb->host, bt, "test.f2");
+            CHECK(!lb->host->load(*bad, &err, &rep));
+            CHECK(std::none_of(bt->begin(), bt->end(), [](const std::string& e) { return e.starts_with("finalize"); }));
+        }
+    }
+    {
+        auto sb = build(11);
+        const auto st = std::make_shared<Trace>();
+        add_battle(*sb->host, st);
+        add_traced(*sb->host, st, "test.f1");
+        CHECK(sb->host->run_fast(20) == 20);
+        sb->host->start_game(ModeKind::Space);
+        add_traced(*sb->host, st, "test.late");
+        CHECK(sb->host->run_fast(10) == 10);
+        SaveFile bsave;
+        CHECK(sb->host->save(bsave, &err) && bsave.find("test.late") != nullptr);
+        CHECK(st->empty());
+        auto lb = build(11);
+        const auto lt = std::make_shared<Trace>();
+        add_battle(*lb->host, lt);
+        add_traced(*lb->host, lt, "test.f1");
+        CHECK(lb->host->load(bsave, &err, &rep));
+        if (!rep.ok()) std::printf("  finalize battle load: %s\n", rep.text().c_str());
+        // pass 1, the rebuild (registers test.late), pass 2, then every finalize once in registration order
+        CHECK((*lt == Trace{"read test.fbattle", "read test.f1", "rebuild test.fbattle", "read test.fbattle", "read test.f1",
+                            "read test.late", "finalize test.fbattle", "finalize test.f1", "finalize test.late"}));
+        // a battle load that fails after the rebuild (pass 2: the rebuilt participant's chunk is missing) finalizes nothing
+        SaveFile bpartial;
+        bpartial.tick = bsave.tick;
+        for (const SaveChunk& ch : bsave.chunks())
+            if (ch.name != "test.late") bpartial.add(ch.name, ch.version, ch.data);
+        auto lf = build(11);
+        const auto ft = std::make_shared<Trace>();
+        add_battle(*lf->host, ft);
+        add_traced(*lf->host, ft, "test.f1");
+        CHECK(!lf->host->load(bpartial, &err, &rep) && rep.missing == std::vector<std::string>{"test.late"});
+        CHECK(std::find(ft->begin(), ft->end(), "rebuild test.fbattle") != ft->end());
+        CHECK(std::none_of(ft->begin(), ft->end(), [](const std::string& e) { return e.starts_with("finalize"); }));
+    }
+    std::printf("save session (#951): finalize once after the last chunk, registration order, rebuild-registered included, "
+                "none on a failed load\n");
 }
 
 static void test_realtime_equals_fast(const World& w) {
