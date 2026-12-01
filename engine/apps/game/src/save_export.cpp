@@ -291,10 +291,10 @@ bool export_session_json(const GameData& data, const GameSession& session, const
 }
 
 bool export_save(const GameData& data, jobs::JobSystem& js, const std::string& save_path, const std::string& out_path,
-                 std::span<const ExportColor> colors, std::string* err) {
+                 std::span<const ExportColor> colors, std::string* err, bool* different_data) {
     SaveFile file;
     std::string e;
-    std::unique_ptr<GameSession> session = load_game(data, js, save_path, &e, nullptr, nullptr, &file);
+    std::unique_ptr<GameSession> session = load_game(data, js, save_path, &e, nullptr, nullptr, &file, false, different_data);
     if (!session) {
         if (err) *err = e;
         return false;

@@ -4,7 +4,9 @@
 //   alamo_game --game DIR [MODPATH=..] --export-save SAVE.alsv --out FILE.json
 //     loads the save exactly as the Load menu does (game::load_game: the same game data and mods it was saved with,
 //     else refused), without a window, Vulkan or audio, writes the JSON and exits 0. Exit 1 + a message on stderr when
-//     the save does not load or has no galactic map.
+//     the save does not load or has no galactic map; #922: exit kExitDifferentData + the message when the refusal is
+//     only that the save's game data (its mods) differs from the data loaded (load_game's different_data), so the
+//     launcher can say "switch to the profile it was played with" without reading the message.
 //
 // JSON (format 1; UTF-8; names as written in the XML, no localisation):
 //   format, save {name, kind, campaign, title, faction, difficulty, week, gameSeconds, savedAt, tick},
@@ -30,6 +32,9 @@
 namespace alamo::game {
 
 inline constexpr int kSaveExportFormat = 1;
+// #922: alamo_game --export-save's exit code for a save refused only for different game data (the launcher's
+// EXIT_DIFFERENT_DATA, launcher/src/galaxy.rs).
+inline constexpr int kExitDifferentData = 3;
 
 // A faction's map colour for the export (the exe fills these from Factions.xml; empty = no colours).
 struct ExportColor {
@@ -41,8 +46,9 @@ struct ExportColor {
 // session has no galactic mode.
 bool export_session_json(const GameData& data, const GameSession& session, const SaveFile& file, std::span<const ExportColor> colors,
                          std::string& out, std::string* err = nullptr);
-// load_game(save_path) -> export_session_json -> written to out_path (temporary file + rename). False + *err.
+// load_game(save_path) -> export_session_json -> written to out_path (temporary file + rename). False + *err;
+// *different_data (optional) = load_game's: the save was refused only because its game data differs.
 bool export_save(const GameData& data, jobs::JobSystem& js, const std::string& save_path, const std::string& out_path,
-                 std::span<const ExportColor> colors, std::string* err = nullptr);
+                 std::span<const ExportColor> colors, std::string* err = nullptr, bool* different_data = nullptr);
 
 }  // namespace alamo::game

@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const MAGIC: u32 = 0x5653_4C41;
+/// The container format the game reads (kSaveFormatVersion, engine/core save_file.hpp).
+const SAVE_FORMAT: u32 = 2;
 
 #[derive(Clone, Debug)]
 pub struct SaveInfo {
@@ -24,7 +26,8 @@ pub struct SaveInfo {
     pub error: Option<String>,
     pub format: u32,
     pub tick: u64,
-    /// "campaign" or "skirmish".
+    /// "campaign" or "skirmish" for a game save; empty for an engine save (alamo_headless, the
+    /// engine tests), whose description has none of the game's fields.
     pub kind: String,
     pub campaign: String,
     pub title: String,
@@ -47,6 +50,15 @@ impl SaveInfo {
             _ => "—",
         }
     }
+    /// "Campaign", "Skirmish", "Engine save" (no kind), or a kind the launcher doesn't know as written.
+    pub fn kind_label(&self) -> String {
+        match self.kind.as_str() {
+            "campaign" => "Campaign".into(),
+            "skirmish" => "Skirmish".into(),
+            "" => "Engine save".into(),
+            other => other.replace('_', " "),
+        }
+    }
     pub fn display_title(&self) -> String {
         let t = if self.title.is_empty() { &self.campaign } else { &self.title };
         if t.is_empty() {
@@ -54,7 +66,7 @@ impl SaveInfo {
         } else if self.is_campaign() {
             t.replace('_', " ")
         } else {
-            format!("Skirmish · {}", t.replace('_', " "))
+            format!("{} · {}", self.kind_label(), t.replace('_', " "))
         }
     }
     pub fn when(&self) -> SystemTime {
@@ -99,6 +111,12 @@ fn parse_into(path: &Path, info: &mut SaveInfo) -> Result<(), String> {
         return Err("Not an ALSV save (wrong signature).".into());
     }
     info.format = u32at(4);
+    if info.format != SAVE_FORMAT {
+        return Err(format!(
+            "Save is in format {}; this launcher reads format {SAVE_FORMAT} (saved by another version of the game).",
+            info.format
+        ));
+    }
     info.tick = u64::from_le_bytes(head[8..16].try_into().unwrap());
     let len = u32at(16) as usize;
     if len > 1 << 20 {
@@ -133,7 +151,9 @@ fn parse_into(path: &Path, info: &mut SaveInfo) -> Result<(), String> {
         }
     }
     if !in_fields {
-        return Err("Save has no readable description.".into());
+        // An engine save (alamo_headless, the engine tests): its description is one line of its
+        // own. Listed under that line, as the game's Load menu does (save_games.cpp list_saves).
+        info.title = desc.lines().next().unwrap_or_default().trim().to_owned();
     }
     Ok(())
 }
@@ -860,7 +880,7 @@ mod tests {
             size: 1,
             modified: SystemTime::UNIX_EPOCH,
             error: None,
-            format: 1,
+            format: 2,
             tick: 0,
             kind: kind.to_owned(),
             campaign: "Sandbox_Equal_Footing".to_owned(),
@@ -1141,6 +1161,62 @@ mod tests {
         assert_eq!(order(SaveSort::Oldest), ["bravo", "Charlie", "Alpha"]);
         assert_eq!(order(SaveSort::Name), ["Alpha", "bravo", "Charlie"]);
         assert_eq!(order(SaveSort::Week), ["bravo", "Alpha", "Charlie"]);
+    }
+
+    /// An `.alsv` header as the engine writes it (save_file.cpp): magic, format, tick, description.
+    fn alsv(format: u32, tick: u64, description: &str) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(&MAGIC.to_le_bytes());
+        b.extend_from_slice(&format.to_le_bytes());
+        b.extend_from_slice(&tick.to_le_bytes());
+        b.extend_from_slice(&(description.len() as u32).to_le_bytes());
+        b.extend_from_slice(description.as_bytes());
+        b.extend_from_slice(b"packed body");
+        b
+    }
+
+    fn header_of(s: &Scratch, file: &str, bytes: &[u8]) -> SaveInfo {
+        let path = s.0.join(file);
+        write(&path, bytes);
+        read_header(&path)
+    }
+
+    #[test]
+    fn a_save_format_the_launcher_does_not_know_is_refused() {
+        let s = Scratch::new("format");
+        let desc = "Kuat  -  Equal Footing\nalamo_game_save 1\nname=Kuat\nkind=campaign\ncampaign=Sandbox_Equal_Footing\nweek=4\n";
+        let current = header_of(&s, "current.alsv", &alsv(2, 90, desc));
+        assert_eq!(current.error, None);
+        assert_eq!((current.format, current.tick, current.week), (2, 90, 4));
+        for format in [1, 3] {
+            let other = header_of(&s, &format!("format{format}.alsv"), &alsv(format, 90, desc));
+            assert_eq!(other.format, format);
+            let e = other.error.expect("an unknown format is an error");
+            assert!(e.contains(&format!("format {format}")), "{e}");
+        }
+    }
+
+    #[test]
+    fn each_kind_of_save_is_labelled_by_its_kind() {
+        let s = Scratch::new("kinds");
+        let game = |kind: &str| format!("x  -  y\nalamo_game_save 1\nname=N\nkind={kind}\ncampaign=Some_Map\ntitle=Some Title\n");
+        let campaign = header_of(&s, "c.alsv", &alsv(2, 1, &game("campaign")));
+        let skirmish = header_of(&s, "s.alsv", &alsv(2, 1, &game("skirmish")));
+        let other = header_of(&s, "o.alsv", &alsv(2, 1, &game("tutorial")));
+        // alamo_headless and the engine tests write their own description, without the game's fields (sim_host_save.cpp).
+        let engine = header_of(&s, "e.alsv", &alsv(2, 1200, "Sandbox_Equal_Footing, frame 1200"));
+        for (info, label, title) in [
+            (&campaign, "Campaign", "Some Title"),
+            (&skirmish, "Skirmish", "Skirmish · Some Title"),
+            (&other, "tutorial", "tutorial · Some Title"),
+            (&engine, "Engine save", "Engine save · Sandbox Equal Footing, frame 1200"),
+        ] {
+            assert_eq!(info.error, None, "{label}");
+            assert_eq!(info.kind_label(), label);
+            assert_eq!(info.display_title(), title);
+        }
+        assert!(campaign.is_campaign() && !skirmish.is_campaign() && !other.is_campaign() && !engine.is_campaign());
+        assert_eq!((engine.name.as_str(), engine.tick), ("e", 1200));
     }
 
     #[test]

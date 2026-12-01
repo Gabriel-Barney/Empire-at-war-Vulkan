@@ -16,7 +16,8 @@
 //                   ends with the presentation-on/off check (the run's per-tick CRC log == a fresh presentation-free
 //                   replay of its recorded command stream) and 0 validation messages. Exit 0 "skipped" without data.
 //        alamo_game --export-save SAVE.alsv --out FILE.json [--game DIR] [MODPATH=..]   a save's galactic state as JSON for
-//                   tools (save_export.hpp): no window, Vulkan or audio; exit 0, or 1 + a message on stderr.
+//                   tools (save_export.hpp): no window, Vulkan or audio; exit 0, or 1 + a message on stderr
+//                   (3 = kExitDifferentData: refused only because the save's game data / mods differ).
 // Game data: --game DIR or ALAMO_FOC_DATA (the FoC "corruption" folder).
 #include "game_app.hpp"
 #include "app_script.hpp"  // script::make_script
@@ -58,9 +59,10 @@ static int export_save_main(const Options& opt, const std::string& save, const s
         colors.push_back({f.name, byte(f.color.x), byte(f.color.y), byte(f.color.z)});
     }
     jobs::JobSystem js(jobs::JobSystemConfig{opt.workers});
-    if (!export_save(data, js, save, out, colors, &err)) {
+    bool different_data = false;
+    if (!export_save(data, js, save, out, colors, &err, &different_data)) {
         std::fprintf(stderr, "export: %s\n", err.c_str());
-        return 1;
+        return different_data ? game::kExitDifferentData : 1;
     }
     std::printf("exported %s\n", out.c_str());
     return 0;

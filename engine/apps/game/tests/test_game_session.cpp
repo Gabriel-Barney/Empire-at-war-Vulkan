@@ -46,6 +46,8 @@
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/game_session.hpp"
+#include "alamo/game/save_export.hpp"
+#include "alamo/terrain/ted.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/game/story_script.hpp"
 #include "alamo/game/story_ui.hpp"
@@ -4015,6 +4017,13 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
     if (at == std::string::npos) return;
     t.replace(at, before.size(), after);
     write_file(types, t);
+    // #922: the in-memory test map on disk too, so load_game (which cannot be given it) rebuilds the session.
+    if (spec.skirmish_map_data) {
+        const std::vector<uint8_t> ted = terrain::write_ted(*spec.skirmish_map_data);
+        fs::create_directories(cur_dir / "Data" / "Art" / "Maps", ec);
+        write_file(cur_dir / "Data" / "Art" / "Maps" / (spec.skirmish_map + ".ted"),
+                   std::string_view(reinterpret_cast<const char*>(ted.data()), ted.size()));
+    }
 
     const auto stack = [](const char* version, uint64_t content_hash) {
         vfs::ModDescriptor m;
@@ -4054,6 +4063,21 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
         std::printf("different data: refused: %s\n", r.load_report().descriptor_error.c_str());
         CHECK(r.load_report().different_data && !r.loaded_with_different_data());
         CHECK(r.load_report().descriptor_error == "Stack Sub updated since this save (version 1.0 -> 1.1)");
+    }
+    // #922: the launcher's exporter says the refusal is a data difference (alamo_game's kExitDifferentData), and a
+    // file that is not a save is not one.
+    {
+        const fs::path out = saves / "export.json";
+        bool different = false;
+        std::string e;
+        CHECK(!game::export_save(cur_data, js, path, path_to_utf8(out), {}, &e, &different));
+        std::printf("different data: export refused (%s): %s\n", different ? "different data" : "other", e.c_str());
+        CHECK(different && e == "Stack Sub updated since this save (version 1.0 -> 1.1)" && !fs::exists(out));
+        const fs::path junk = saves / "junk.alsv";
+        write_file(junk, "not a save");
+        different = true;
+        CHECK(!game::export_save(cur_data, js, path_to_utf8(junk), path_to_utf8(out), {}, &e, &different));
+        CHECK(!different && !fs::exists(out));
     }
     // Load anyway: the type list is unchanged, every chunk reads; the session is marked.
     {

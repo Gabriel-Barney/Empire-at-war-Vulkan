@@ -373,29 +373,45 @@ pub fn export(exe: &Path, foc: &Path, data_args: &[String], save: &Path) -> Resu
     }
     let output = cmd.output().map_err(|e| format!("Couldn't run {}: {e}", exe.display()))?;
     if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        let all = format!("{err}{}", String::from_utf8_lossy(&output.stdout));
-        let lower = all.to_lowercase();
-        if output.status.code() == Some(2) && lower.contains("usage") {
-            return Err("This build of alamo_game.exe doesn't have the save exporter (--export-save). The campaign map needs a build that includes it.".into());
-        }
-        let detail = err
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("no message")
-            .trim()
-            .to_owned();
-        let hint = if lower.contains("mismatch") || lower.contains("data_args") || lower.contains("fingerprint") {
-            " This save was made with a different mod list than the active profile; switch to the profile it was played with."
-        } else {
-            ""
-        };
-        return Err(format!("The game couldn't read this save: {detail}.{hint}"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(refusal(output.status.code(), &stderr, &String::from_utf8_lossy(&output.stdout)));
     }
     let text = std::fs::read_to_string(&out).map_err(|e| format!("The exporter wrote no file: {e}"))?;
     let _ = std::fs::remove_file(&out);
-    serde_json::from_str::<Galaxy>(&text).map_err(|e| format!("Couldn't understand the exported save: {e}"))
+    parse_export(&text)
+}
+
+/// The export format this launcher reads (kSaveExportFormat, engine/apps/game save_export.hpp).
+const EXPORT_FORMAT: i32 = 1;
+/// alamo_game --export-save's exit code for a save whose game data (mods) differ from the
+/// loaded data (save_export.hpp).
+const EXIT_DIFFERENT_DATA: i32 = 3;
+
+/// The player's message for a failed export: the exporter's last line on stderr, and the hint
+/// to switch profile when the exit code says the save's mod stack differs.
+fn refusal(code: Option<i32>, stderr: &str, stdout: &str) -> String {
+    if code == Some(2) && format!("{stderr}{stdout}").to_lowercase().contains("usage") {
+        return "This build of alamo_game.exe doesn't have the save exporter (--export-save). The campaign map needs a build that includes it.".into();
+    }
+    let detail = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no message").trim();
+    let hint = if code == Some(EXIT_DIFFERENT_DATA) {
+        " This save was made with a different mod list than the active profile; switch to the profile it was played with."
+    } else {
+        ""
+    };
+    format!("The game couldn't read this save: {detail}.{hint}")
+}
+
+/// The exporter's JSON, refused when it is in a format this launcher doesn't know.
+fn parse_export(text: &str) -> Result<Galaxy, String> {
+    let galaxy = serde_json::from_str::<Galaxy>(text).map_err(|e| format!("Couldn't understand the exported save: {e}"))?;
+    if galaxy.format != EXPORT_FORMAT {
+        return Err(format!(
+            "The game exported this save in format {}; this launcher reads format {EXPORT_FORMAT}. Update the launcher or the game so they match.",
+            galaxy.format
+        ));
+    }
+    Ok(galaxy)
 }
 
 #[cfg(test)]
@@ -617,5 +633,40 @@ mod tests {
         b.save.title = "Equal Footing".into();
         let e = comparable(&a, &b).unwrap_err();
         assert!(e.contains("different campaigns") && e.contains("Heart of the Maw") && e.contains("Equal Footing"), "{e}");
+    }
+
+    const MOD_HINT: &str = "different mod list";
+
+    #[test]
+    fn a_save_from_another_mod_stack_shows_the_hint() {
+        // The refusal alamo_game writes for a mod stack that changed since the save (SessionDescriptor::mod_changes),
+        // with the exit code it gives a game-data difference.
+        let e = refusal(Some(EXIT_DIFFERENT_DATA), "export: Stack Sub updated since this save (version 1.0 -> 1.1)\n", "");
+        assert!(e.contains("Stack Sub updated since this save (version 1.0 -> 1.1)"), "{e}");
+        assert!(e.contains(MOD_HINT), "{e}");
+        let e = refusal(Some(EXIT_DIFFERENT_DATA), "export: game data differs (fingerprint 00ff -> 0100)\n", "");
+        assert!(e.contains(MOD_HINT), "{e}");
+    }
+
+    #[test]
+    fn other_refusals_have_no_mod_hint() {
+        let e = refusal(Some(1), "export: session seed 7 != 8\n", "");
+        assert_eq!(e, "The game couldn't read this save: export: session seed 7 != 8.");
+        // Words in the message alone do not decide it: only the exit code does.
+        let e = refusal(Some(1), "export: data arguments mismatch, fingerprint\n", "");
+        assert!(!e.contains(MOD_HINT), "{e}");
+        let e = refusal(Some(2), "usage: alamo_game [options]\n", "");
+        assert!(e.contains("--export-save"), "{e}");
+        assert_eq!(refusal(None, "", ""), "The game couldn't read this save: no message.");
+    }
+
+    #[test]
+    fn an_export_format_the_launcher_does_not_know_is_refused() {
+        let text = include_str!("testdata/galaxy_sample.json");
+        assert_eq!(parse_export(text).expect("format 1 reads").planets.len(), 13);
+        let other = text.replacen("\"format\":1", "\"format\":2", 1);
+        assert_ne!(other, text, "the sample starts with its format");
+        let e = parse_export(&other).unwrap_err();
+        assert!(e.contains("format 2"), "{e}");
     }
 }
