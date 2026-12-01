@@ -447,6 +447,22 @@ std::vector<std::string> garrison_readout(const TacticalBattle& b, const Tactica
     return out;
 }
 
+// #915: every live combat unit's squadron share group ("id group"); `squads`: how many are in a squadron (a group set).
+std::vector<std::string> share_groups(const TacticalBattle& b, const TacticalMode& tm, uint32_t& squads) {
+    std::vector<std::string> out;
+    const tactical::combat::CombatSystem& c = b.combat();
+    const objects::ObjectStore& st = tm.primary();
+    for (const objects::ObjectHandle h : st.all_objects()) {
+        if (!st.alive(h) || !c.has_unit(st.id(h))) continue;
+        const objects::ObjectId id = st.id(h);
+        const auto g = c.share_group(id);
+        squads += g != tactical::combat::kNoObject ? 1u : 0u;
+        out.push_back(std::to_string(id) + " " + std::to_string(g));
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 struct RunResult {
     std::vector<Checkpoint> checkpoints;
     std::map<uint64_t, std::vector<std::string>> answers;  // checkpoint tick -> lookup answers (the reloaded run: after the load)
@@ -465,6 +481,7 @@ struct RunResult {
     uint32_t loads_inside = 0, loads_released = 0;  // #758: battle loads with the flagship record inside / released
     uint32_t battle_checkpoints = 0, reloads = 0, battle_reloads = 0, refused = 0;
     uint32_t ledger_checks = 0;
+    uint32_t share_mismatches = 0, share_squads_seen = 0;  // #915: loads whose share groups differ from the saving run's
     bool ledger_ok = true, load_ok = true;
     uint64_t last_tick = 0;
 
@@ -554,6 +571,9 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, bool reload) {
             ++r.refused;
             continue;
         }
+        std::vector<std::string> share_want;  // #915: the saving run's share groups (the loaded battle has them before a tick)
+        uint32_t squads = 0;
+        if (b) share_want = share_groups(*b, *s->host->tactical(), squads);
         SaveFile save;
         if (!s->host->save(save, &why)) {
             std::printf("  %s: save at tick %" PRIu64 " failed: %s\n", f.name, tick, why.c_str());
@@ -586,6 +606,23 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, bool reload) {
                 r.loads_released += c.state == TacticalBattle::ContainedState::Released ? 1u : 0u;
             }
             check_ledger(*lb, r, f.name);
+            uint32_t got_squads = 0;
+            const std::vector<std::string> share_got = share_groups(*lb, *s->host->tactical(), got_squads);
+            r.share_squads_seen += got_squads;
+            if (share_got != share_want) {
+                if (r.share_mismatches == 0) {
+                    std::printf("  %s: share groups differ after the load at tick %" PRIu64 " (%zu vs %zu):\n", f.name, tick,
+                                share_want.size(), share_got.size());
+                    for (size_t i = 0, shown = 0; i < std::max(share_want.size(), share_got.size()) && shown < 6; ++i) {
+                        const char* w = i < share_want.size() ? share_want[i].c_str() : "-";
+                        const char* g = i < share_got.size() ? share_got[i].c_str() : "-";
+                        if (std::string_view(w) == g) continue;
+                        std::printf("    want %-24s got %s\n", w, g);
+                        ++shown;
+                    }
+                }
+                ++r.share_mismatches;
+            }
             r.record(tick, *lb, *s->host->tactical());
         }
     }
@@ -759,6 +796,11 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
     if (f.garrison_frame > 0) {  // the garrison fixture is saved and loaded with the bunker occupied
         std::printf("  %s: a garrisoned holder seen %d / after a load %d\n", f.name, a.garrisoned_seen ? 1 : 0, b.garrisoned_seen ? 1 : 0);
         CHECK(a.garrisoned_seen && b.garrisoned_seen);
+    }
+    CHECK(b.share_mismatches == 0);  // #915: a loaded battle has the saving run's squadron share groups before its next tick
+    if (f.hangar_kill_frame > 0) {   // #915: saved and loaded with a launched squadron's members in their group
+        std::printf("  %s: squadron members seen after a load %u\n", f.name, b.share_squads_seen);
+        CHECK(b.share_squads_seen > 0);
     }
     if (f.hangar_kill_frame > 0) {  // the hangar fixture is saved and loaded with a squadron out and with the bay waiting
         std::printf("  %s: hangar launched seen %d / %d, re-launch wait seen %d / %d\n", f.name, a.hangar_live_seen ? 1 : 0,
