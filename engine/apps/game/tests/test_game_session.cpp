@@ -3479,6 +3479,67 @@ void save_load_test(const game::GameData& data, game::SessionSpec spec) {
     remove_all_long(dir, ec);
 }
 
+// #957 (DECISIONS.md "A save records its CRC when it is written"): asking whether the game can be saved records no CRC;
+// a written save records one at the save tick (one however many saves share the tick); a refused save and a failed write
+// record none. The cadence is 30 so the save tick (off the grid) has no record of its own.
+void save_crc_record_test(const game::GameData& data, game::SessionSpec spec) {
+    spec.animation = false;
+    const fs::path dir = fs::temp_directory_path() / "alamo_game_save_crc_test";
+    std::error_code ec;
+    remove_all_long(dir, ec);
+    fs::create_directories(dir, ec);
+    const std::string d = path_to_utf8(dir);
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    std::string err;
+    auto has_record = [](const CrcLog& log, uint64_t tick) {
+        for (const CrcRecord& r : log.records)
+            if (r.tick == tick) return true;
+        return false;
+    };
+    {
+        game::GameSession a(data, js, spec);
+        CHECK(a.start(nullptr, nullptr, nullptr));
+        if (!a.started()) return;
+        a.host().set_crc_cadence(30, 0);
+        for (int i = 0; i < 20; ++i) a.tick();
+        const uint64_t tick = a.host().frame();
+        CHECK(tick % 30 != 0);
+        const size_t before = a.host().crc_log().records.size();
+        CHECK(a.check_save().empty());
+        a.tick();  // the check's cache is dropped: a second check at a new tick
+        const uint64_t tick2 = a.host().frame();
+        CHECK(tick2 % 30 != 0 && a.check_save().empty() && a.check_save().empty());
+        CHECK(a.host().crc_log().records.size() == before && !has_record(a.host().crc_log(), tick) &&
+              !has_record(a.host().crc_log(), tick2));
+        // A failed write (the folder cannot be made: a file is in the way) records none.
+        write_file(dir / "blocked", "a file, not a folder");
+        CHECK(!game::save_game(a, path_to_utf8(dir / "blocked" / "saves"), "crc", "", 1, nullptr, &err));
+        CHECK(a.host().crc_log().records.size() == before);
+        // A written save records the save tick, once however many saves share it.
+        CHECK(game::save_game(a, d, "crc", "", 1, nullptr, &err));
+        CHECK(a.host().crc_log().records.size() == before + 1 && a.host().crc_log().records.back().tick == tick2);
+        CHECK(game::save_game(a, d, "crc again", "", 1, nullptr, &err));
+        CHECK(a.host().crc_log().records.size() == before + 1);
+        std::printf("save CRC record: checks at ticks %" PRIu64 " / %" PRIu64 " recorded none, the save at %" PRIu64 " one\n", tick, tick2, tick2);
+    }
+    {  // a refused save (a system that cannot be saved yet) records none
+        game::GameSession p(data, js, spec);
+        CHECK(p.start(nullptr, nullptr, nullptr));
+        if (!p.started()) return;
+        p.host().set_crc_cadence(30, 0);
+        sim::SaveParticipant part;
+        part.name = "pending_test";
+        part.write = [](ByteWriter&) {};
+        part.read = [](ByteReader&) { return false; };
+        p.host().add_save_participant(std::move(part));
+        for (int i = 0; i < 20; ++i) p.tick();
+        const size_t before = p.host().crc_log().records.size();
+        CHECK(!p.check_save().empty() && !game::save_game(p, d, "pending", "", 1, nullptr, &err));
+        CHECK(p.host().crc_log().records.size() == before && !has_record(p.host().crc_log(), p.host().frame()));
+    }
+    remove_all_long(dir, ec);
+}
+
 // #921: the linked battle's banner answered (Begin sent) and saved before the banner goes down: the loaded session does
 // not offer the banner again, and the Begin in flight still starts the linked battle.
 void linked_banner_save_real_test() {
@@ -4190,6 +4251,7 @@ int main() {
         // N1 / t09: saved games and GameSession save / load.
         save_files_test();
         save_load_test(data, spec);
+        save_crc_record_test(data, spec);     // #957
         cohesion_load_test(data, spec);       // #912
         different_data_save_test(dir, spec);  // mcx3 t05
         linked_banner_save_real_test();       // #921

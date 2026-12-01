@@ -316,6 +316,9 @@ public:
     std::string check_save();
     // The session as a save (description = encode_description(meta)). False + *err with check_save()'s reason.
     bool save(SaveFile& out, const SaveMeta& meta, std::string* err = nullptr);
+    // The file save() gave has replaced its destination: the CRC record at the save tick (DECISIONS.md "A save records
+    // its CRC when it is written"; neither check_save nor save records one). save_game calls it.
+    void save_written();
     // The description fields of this session now (name and wall-clock time from the caller; title = the campaign name).
     SaveMeta save_meta(std::string name, int64_t saved_at) const;
     // [port: Gabriel] the playthrough this session's saves belong to (SaveMeta::playthrough / playthrough_started): the
@@ -438,7 +441,7 @@ private:
 
 // ---- N1 / t09: the menus' save / load paths (alamo_game's Save / Load dialogs and the save tests use these) ----
 // check_save -> save(save_meta(name, saved_at), title shown instead of the campaign name when non-empty) ->
-// write_save_file(save_path(dir, name)) (overwrites). False + *err (check_save's reason or the write error);
+// write_save_file(save_path(dir, name)) (overwrites) -> save_written (the CRC record). False + *err (check_save's reason or the write error);
 // *path_out = the file written.
 bool save_game(GameSession& session, const std::string& dir, std::string_view name, const std::string& title, int64_t saved_at,
                std::string* path_out = nullptr, std::string* err = nullptr);

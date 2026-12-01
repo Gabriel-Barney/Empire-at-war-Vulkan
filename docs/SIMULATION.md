@@ -318,8 +318,8 @@ Every system registered with the CRC registry hashes its state per captured tick
 changes, never the sim.
 
 - `every` = 1 (headless, tests, `--crc-out`): every tick.
-- `every` > 1: the initial state, ticks with `tick % every == 0`, and on-demand captures (save, a benchmark's end, before a
-  compare); the log is a checkpoint log. `alamo_game` uses 64 with a 4096-record ring in live play, a benchmark scenario's
+- `every` > 1: the initial state, ticks with `tick % every == 0`, and on-demand captures (a written save, a benchmark's end,
+  before a compare); the log is a checkpoint log. `alamo_game` uses 64 with a 4096-record ring in live play, a benchmark scenario's
   fingerprint cadence when it has one, and 64 for other benchmark modes.
 
 ### Tree hash of per-item loops

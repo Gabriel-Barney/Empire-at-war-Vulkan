@@ -733,7 +733,7 @@ Gabriel, 2026-12-01: a save is written when the save file has replaced its desti
 at the save tick, however many saves share the tick. Opening or cancelling the dialog, a refused save and a failed
 write add none. When a run is replayed for comparison, the replay records the same off-cadence ticks the live log
 still holds, so both logs have the same records; the command recording is unchanged and a save is not an input to
-the replay. #957 implements this; until it lands the record is still taken in `GameSession::check_save`.
+the replay. #957 implements this (`GameSession::save_written`, called by `save_game`).
 
 Why: a replay has no dialog, so a record taken when the dialog opens is one a replay of the same commands can never
 produce.
