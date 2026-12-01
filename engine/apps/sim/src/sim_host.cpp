@@ -163,6 +163,7 @@ void SimHost::register_crc() {
 GameMode& SimHost::start_game(ModeKind kind) {
     if (modes_.empty()) {
         // New session: FrameSynchronizer reset (frame 0), synced RNG seeded, id counter reset.
+        if (object_scripts_) object_scripts_->set_presentation(nullptr);  // #918: before the story's log goes
         story_.reset();
         if (session_used_) {
             frame_ = 0;
@@ -595,6 +596,7 @@ bool SimHost::start_story(const StoryStart& start, std::vector<std::string>* dia
         object_scripts_->set_player_world(g->primary(), story_->player_world());
 #endif
         object_scripts_->set_bridge(g->primary(), story_->object_bridge());
+        object_scripts_->set_presentation(story_->presentation());  // #918: every store's scripts reach the presenter
     }
     if (lua::ObjectBridge* ob = story_->object_bridge())  // Get_Name on galactic objects
         ob->ship_name = [this, st = &g->primary()](objects::ObjectHandle h) { return ship_name_of(*st, h); };
@@ -681,7 +683,10 @@ bool SimHost::end_game_mode() {
         if (modes_.depth() <= 1) object_players_.reset();
     }
     if (story_) {
-        if (modes_.depth() <= 1) story_.reset();  // the galactic mode (bottom) ends: the story with it
+        if (modes_.depth() <= 1) {  // the galactic mode (bottom) ends: the story with it
+            if (object_scripts_) object_scripts_->set_presentation(nullptr);  // #918: pooled instances keep a host
+            story_.reset();
+        }
         else if (modes_.top() && modes_.top()->tactical()) story_->host_event(StoryHostEvent::TacticalEnded, frame_);
     }
     if (!modes_.pop()) return false;

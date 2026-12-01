@@ -80,6 +80,7 @@ class LuaVm;
 class ObjectBridge;
 class LuaPlayerWorld;
 class GlobalValueStore;
+class PresentationLog;
 }  // namespace alamo::lua
 
 namespace alamo::sim {
@@ -107,6 +108,10 @@ public:
     void set_files(const FileProvider* files);
     void set_global_values(lua::GlobalValueStore* g) { globals_ = g; }
     void set_campaign(bool campaign) { campaign_ = campaign; }
+    // #918: the session's presentation log (the story's, saved with it), for every instance now and later. Null: the
+    // host's own log, which no presenter reads and which is not saved (its events are dropped at each service). Either
+    // way an instance's presentation calls never make it unsaveable. The log must outlive its use (reset it first).
+    void set_presentation(lua::PresentationLog* log);
 
     // SimHost::start_game: hooks the mode's primary store (scripts attach from now on).
     void mode_pushed(GameMode& mode);
@@ -181,10 +186,13 @@ private:
     void collect(uint64_t frame, Instance& in, objects::ObjectId id);
     void release(StoreScripts& ss, Script& s, uint64_t& counter);
     void note(uint64_t frame, const std::string& name, objects::ObjectId id, const std::string& what, bool error);
+    lua::PresentationLog* presentation_log();  // the instances' LuaHost::presentation (#918)
 
     GameRandom* random_;
     const FileProvider* files_ = nullptr;
     lua::GlobalValueStore* globals_ = nullptr;
+    lua::PresentationLog* presentation_ = nullptr;   // set_presentation (the story's), else own_presentation_
+    std::shared_ptr<lua::PresentationLog> own_presentation_;  // #918: not saved; made with the first instance
     bool campaign_ = false;
     std::vector<std::unique_ptr<StoreScripts>> stores_;  // push order
     // §1.4: name -> the pool's instances in list order (string keys; lookups and in-order walks only).

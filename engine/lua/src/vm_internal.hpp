@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,6 +29,7 @@
 #include "alamo/core/profile.hpp"
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/lua/presentation.hpp"
 
 namespace alamo::lua {
 
@@ -239,6 +241,9 @@ struct LuaVm::Impl {
     int32_t store_tag = 0;
     std::string save_error;  // N1: why the last LuaVm::write could not save ("" = it saved)
     bool touched = false;    // LuaVm::fresh() is !touched
+    // #918: the log of a VM with neither an attached log nor a host one (presentation_of), made on first use. Outside
+    // the Lua state, so not in the saved image (nothing reads it but presentation(vm)).
+    std::unique_ptr<PresentationLog> own_presentation;
 
     void message(std::string line);
     void kill_thread(int32_t id);  // marks; removal happens in reap()
@@ -249,6 +254,10 @@ struct LuaVm::Impl {
 };
 
 namespace detail {
+
+// The log a presentation call of `vm` records into: the attached one (attach_presentation), else the host's
+// (LuaHost::presentation), else the VM's own (Impl::own_presentation). None of them is in the VM's saved image.
+PresentationLog& presentation_of(LuaVm::Impl& vm);
 
 // One binding invocation. Script argument i (1-based) is at stack index first + i - 1.
 struct Call {

@@ -10,6 +10,7 @@
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/object_bridge.hpp"
+#include "alamo/lua/presentation.hpp"
 #include "alamo/lua/script_remaining.hpp"
 #include "alamo/lua/script_save.hpp"
 #if defined(ALAMO_LUA_PLAYERS)
@@ -121,6 +122,31 @@ void ObjectScriptHost::set_bridge(const objects::ObjectStore& store, lua::Object
 #ifdef ALAMO_SIM_HAVE_STORY
     for (const std::unique_ptr<Script>& s : ss->scripts)
         if (s->inst) lua::attach_object_bridge(*s->inst->vm, bridge);
+#endif
+}
+
+lua::PresentationLog* ObjectScriptHost::presentation_log() {
+#ifdef ALAMO_SIM_HAVE_STORY
+    if (presentation_) return presentation_;
+    if (!own_presentation_) own_presentation_ = std::make_shared<lua::PresentationLog>();
+    return own_presentation_.get();
+#else
+    return nullptr;
+#endif
+}
+
+void ObjectScriptHost::set_presentation(lua::PresentationLog* log) {
+    presentation_ = log;
+#ifdef ALAMO_SIM_HAVE_STORY
+    lua::PresentationLog* const to = presentation_log();
+    auto set = [to](Instance* in) {
+        if (in && in->vm) in->vm->host().presentation = to;
+    };
+    for (const std::unique_ptr<StoreScripts>& ss : stores_)
+        for (const std::unique_ptr<Script>& s : ss->scripts) set(s->inst);
+    for (const std::unique_ptr<TypeScript>& ts : type_scripts_) set(ts->inst);
+    for (const auto& pool : pools_)
+        for (const std::unique_ptr<Instance>& in : pool.second) set(in.get());
 #endif
 }
 
@@ -247,6 +273,7 @@ std::unique_ptr<ObjectScriptHost::Instance> ObjectScriptHost::load(StoreScripts&
     host.rng = random_;
     host.files = files_;
     host.campaign = campaign_;
+    host.presentation = presentation_log();  // #918
     lua::LuaVmOptions opt;
     opt.script_name = name;
     opt.upper_type_names = true;  // OBJECT_SCRIPTS §6.1 step 4
@@ -322,6 +349,7 @@ ObjectScriptHost::Instance* ObjectScriptHost::acquire(StoreScripts& ss, const st
     host.store = ss.store;
     host.types = &ss.mode->types();
     host.campaign = campaign_;
+    host.presentation = presentation_log();  // #918
     vm.rebind_host(host);
     return got;
 #else
@@ -481,6 +509,7 @@ void ObjectScriptHost::release(StoreScripts& ss, Script& s, uint64_t& counter) {
 
 void ObjectScriptHost::service(GameMode& mode) {
 #ifdef ALAMO_SIM_HAVE_STORY
+    if (own_presentation_) own_presentation_->clear_events();  // #918: no presenter reads the host's own log
     StoreScripts* ssp = find(mode.primary());
     if (!ssp || ssp->scripts.empty()) return;
     StoreScripts& ss = *ssp;
@@ -740,6 +769,7 @@ bool ObjectScriptHost::read(ByteReader& r, std::string* err) {
         host.rng = random_;
         host.files = files_;
         host.campaign = campaign_;
+        host.presentation = presentation_log();  // #918
         lua::LuaVmOptions opt;
         opt.script_name = name;
         opt.upper_type_names = true;

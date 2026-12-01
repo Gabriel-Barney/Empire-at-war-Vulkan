@@ -2505,7 +2505,7 @@ int highlight(Call& c, const char* method, bool small) {
         if (c.nargs == 2) s->highlight_offset = static_cast<float>(c.number(2));
         // the host draws the highlight (retail spawns the Object_Highlight[_Small] effect on the target,
         // legacy docs/re/STORY_PRESENTATION_LUA.md 5.1): receiver, on, z offset (default 0).
-        PresentationEvent& e = detail::presentation_of(c.L).record(c.vm->frame, small ? PresentationOp::ObjectHighlightSmall : PresentationOp::ObjectHighlight);
+        PresentationEvent& e = detail::presentation_of(*c.vm).record(c.vm->frame, small ? PresentationOp::ObjectHighlightSmall : PresentationOp::ObjectHighlight);
         PresentationArg self;
         self.kind = PresentationArg::Kind::Object;
         self.id = c.self->id;

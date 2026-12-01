@@ -487,45 +487,31 @@ namespace {
 
 constexpr char kLogKey[] = "alamo.presentation";
 
-// Lua 5.0 userdata blocks are aligned like L_Umaxalign (double / void* / long): 8 bytes here.
-static_assert(alignof(PresentationLog) <= 8, "Lua 5.0 userdata alignment");
-
-int owned_log_gc(lua_State* L) {
-    auto* log = static_cast<PresentationLog*>(lua_touserdata(L, 1));
-    if (log) log->~PresentationLog();
-    return 0;
-}
-
 }  // namespace
 
-PresentationLog& detail::presentation_of(lua_State* L) {
+PresentationLog& detail::presentation_of(LuaVm::Impl& vm) {
+    lua_State* L = vm.L;
     lua_pushstring(L, kLogKey);
     lua_rawget(L, LUA_REGISTRYINDEX);
-    if (lua_type(L, -1) == LUA_TLIGHTUSERDATA || lua_type(L, -1) == LUA_TUSERDATA) {
+    if (lua_type(L, -1) == LUA_TLIGHTUSERDATA) {
         auto* log = static_cast<PresentationLog*>(lua_touserdata(L, -1));
         lua_pop(L, 1);
         return *log;
     }
     lua_pop(L, 1);
-    // VM-owned log: a full userdata in the registry, destroyed by __gc at lua_close.
-    void* mem = lua_newuserdata(L, sizeof(PresentationLog));
-    auto* log = new (mem) PresentationLog();
-    lua_newtable(L);
-    lua_pushstring(L, "__gc");
-    lua_pushcfunction(L, owned_log_gc);
-    lua_rawset(L, -3);
-    lua_setmetatable(L, -2);
-    lua_pushstring(L, kLogKey);
-    lua_pushvalue(L, -2);
-    lua_rawset(L, LUA_REGISTRYINDEX);
-    lua_pop(L, 1);
-    return *log;
+    if (vm.host.presentation) return *vm.host.presentation;
+    // #918: the VM's own log lives in the Impl, not in the Lua state (a userdata there made the VM unsaveable).
+    if (!vm.own_presentation) vm.own_presentation = std::make_unique<PresentationLog>();
+    return *vm.own_presentation;
 }
 
 void attach_presentation(LuaVm& vm, PresentationLog* log) {
     detail::set_registry_ptr(vm.state(), kLogKey, log);
 }
 
-PresentationLog& presentation(LuaVm& vm) { return detail::presentation_of(vm.state()); }
+PresentationLog& presentation(LuaVm& vm) {
+    (void)vm.state();  // the owner-thread check
+    return detail::presentation_of(*vm.impl_);
+}
 
 }  // namespace alamo::lua
