@@ -2669,7 +2669,8 @@ struct SaveSession {
         cfg.mode = g_land ? TacticalMode::Land : TacticalMode::Space;
         cfg.ai_lane = g_ai_lane;  // sp3
         cfg.players = {{0, "SynEmpire", 1}, {1, "SynRebel", 1}};
-        cfg.difficulties = {{"Easy_Default", 15.0f, 15.0f, 0.67f, 0.75f}, {"Normal_Default", 0.0f, 0.0f, 1.0f, 1.0f}};
+        // Easy's build time multiplier is read only after a Set_Difficulty (test_set_difficulty_save, #911)
+        cfg.difficulties = {{"Easy_Default", 15.0f, 15.0f, 0.67f, 0.75f, 1.5f, 1.5f}, {"Normal_Default", 0.0f, 0.0f, 1.0f, 1.0f}};
         lua::LuaPlayerSetup a, b;
         a.faction = "Empire";
         a.ai = true;
@@ -2737,9 +2738,9 @@ uint32_t first_u32(const std::vector<uint8_t>& b) {
                                    (static_cast<uint32_t>(b[3]) << 24);
 }
 
-// sp3 (TacticalAiConfig::ai_lane): an AI-lane world draws from its own stream, not the session's, and saves it (version 21
-// since b0147, 19 since mcx6 t06) so a load continues identically; a lane-off save (version 20) loads into a lane-on
-// world; a lane-on save does not load into a lane-off world; the lane-off bytes keep version 20.
+// sp3 (TacticalAiConfig::ai_lane): an AI-lane world draws from its own stream, not the session's, and saves it (version 23
+// since #911, 21 since b0147) so a load continues identically; a lane-off save (version 22) loads into a lane-on
+// world; a lane-on save does not load into a lane-off world; the lane-off bytes keep version 22.
 void test_ai_lane_save() {
     const int32_t save_at = 30 * 35;
     g_ai_lane = false;
@@ -2751,13 +2752,13 @@ void test_ai_lane_save() {
         off_image = a.ai_bytes();
         off_session_draws = a.rng.synced().draws();
     }
-    CHECK(first_u32(off_image) == 20u);
+    CHECK(first_u32(off_image) == 22u);
     g_ai_lane = true;
     test_save_load(1, 30 * 30, 30 * 60);  // round trip and continuation with the lane on (variant 0's corruption offsets are v12's)
     SaveSession a(0);
     for (int32_t f = 1; f <= save_at; ++f) a.step(f);
     const std::vector<uint8_t> on_image = a.ai_bytes();
-    CHECK(first_u32(on_image) == 21u);
+    CHECK(first_u32(on_image) == 23u);
     // The AI's own draws left the session stream (what remains are the host's).
     CHECK(a.rng.synced().draws() < off_session_draws);
     {
@@ -2766,7 +2767,7 @@ void test_ai_lane_save() {
         SaveSession from(0);
         for (int32_t f = 1; f <= save_at; ++f) from.step(f);
         CHECK(b.restore_host(from) && b.load_ai(off_image));
-        CHECK(first_u32(b.ai_bytes()) == 21u);
+        CHECK(first_u32(b.ai_bytes()) == 23u);
     }
     {
         g_ai_lane = false;
@@ -2895,7 +2896,7 @@ void test_escrow_save() {
     CHECK(save_at > 0);
     if (save_at < 0) return;
     const std::vector<uint8_t> image = a.ai_bytes();
-    CHECK(first_u32(image) == 20u);
+    CHECK(first_u32(image) == 22u);
     SaveSession b(0);
     CHECK(b.restore_host(a) && b.load_ai(image));
     CHECK(b.crc() == a.crc() && b.ai_bytes() == image);
@@ -3909,6 +3910,66 @@ void test_attack_positioning_save() {
     g_land = false;
 }
 
+// #911: Prevent_AI_Usage(true) on a unit the AI has not perceived yet holds it out of the free store at its first
+// admission, and a save taken in between keeps that pending id: after the load the AI still leaves the unit alone.
+void test_prevent_ai_usage_save() {
+    SaveSession a(0);
+    const int32_t save_at = 30 * 10;
+    for (int32_t f = 1; f <= save_at; ++f) a.step(f);
+    const int32_t unit = a.host.spawn(0, tCorvette, -2800.0f, 400.0f);  // not perceived before the next update
+    CHECK(a.world->prevent_ai_usage(unit, 0, true) == lua::PreventAiResult::Done);
+    const size_t fs_at_save = a.world->free_store_size(0);
+    const std::vector<uint8_t> image = a.ai_bytes();
+    SaveSession b(0);
+    CHECK(b.restore_host(a) && b.load_ai(image));
+    CHECK(b.ai_bytes() == image);
+    a.step(save_at + 1);
+    b.step(save_at + 1);
+    // the new unit is perceived, and not admitted (the free store does not grow)
+    CHECK(a.world->free_store_size(0) == fs_at_save);
+    CHECK(b.world->free_store_size(0) == fs_at_save);
+    int32_t first_diff = -1;
+    for (int32_t f = save_at + 2; f <= save_at + 30 * 20; ++f) {
+        a.step(f);
+        b.step(f);
+        if (first_diff < 0 && a.crc() != b.crc()) first_diff = f;
+    }
+    std::printf("prevent ai usage save: unit %d held out of the free store across the load, %s\n", unit,
+                first_diff < 0 ? "identical" : "DIVERGED");
+    CHECK(first_diff < 0);
+}
+
+// #911: a Set_Difficulty mid-battle survives a save: the loaded world has the saved difficulty and its build time
+// multiplier (Easy_Default: 1.5 in this session), and the run goes on identically (goal sleep, contrast multiplier).
+void test_set_difficulty_save() {
+    SaveSession a(0);
+    const int32_t change_at = 30 * 5, save_at = 30 * 10;
+    for (int32_t f = 1; f <= save_at; ++f) {
+        a.step(f);
+        if (f == change_at) CHECK(a.world->set_difficulty(0, 0));
+    }
+    CHECK(a.world->difficulty(0) == 0 && a.world->build_time_multiplier(0) == 1.5f);
+    const std::vector<uint8_t> image = a.ai_bytes();
+    SaveSession b(0);
+    CHECK(b.world->difficulty(0) == 1 && b.world->build_time_multiplier(0) == 1.0f);  // the battle-start difficulty
+    CHECK(b.restore_host(a) && b.load_ai(image));
+    CHECK(b.world->difficulty(0) == 0 && b.world->build_time_multiplier(0) == 1.5f && b.world->difficulty(1) == 1);
+    CHECK(b.ai_bytes() == image);
+    const size_t dec_a = a.world->decision_log().size(), dec_b = b.world->decision_log().size();
+    int32_t first_diff = -1;
+    for (int32_t f = save_at + 1; f <= save_at + 30 * 60; ++f) {
+        a.step(f);
+        b.step(f);
+        if (first_diff < 0 && a.crc() != b.crc()) first_diff = f;
+    }
+    std::vector<std::string> da, db;
+    for (size_t i = dec_a; i < a.world->decision_log().size(); ++i) da.push_back(decision_line(a.world->decision_log()[i]));
+    for (size_t i = dec_b; i < b.world->decision_log().size(); ++i) db.push_back(decision_line(b.world->decision_log()[i]));
+    std::printf("set difficulty save: Easy from frame %d, saved at %d; %zu decisions after the load %s\n", change_at, save_at,
+                da.size(), first_diff < 0 && da == db ? "identical" : "DIVERGED");
+    CHECK(first_diff < 0 && da == db);
+}
+
 // mcx6 t07 (legacy docs/re/LUA_API.md "Discovery scans list *.lua only"): the plan discovery asks every plan folder for *.lua only, so a
 // plan that exists only as .lc is never found (a VFS-like lister: the folder prefix and the pattern's extension).
 void test_plan_discovery_lua_only() {
@@ -4045,6 +4106,8 @@ int main(int argc, char** argv) {
     scenario("attack_move_result", test_attack_move_result);  // q6 t19
     scenario("attack_positioning", test_attack_positioning);  // mcx6 t06
     scenario("attack_positioning_save", test_attack_positioning_save);  // mcx6 t06
+    scenario("prevent_ai_usage_save", test_prevent_ai_usage_save);      // #911
+    scenario("set_difficulty_save", test_set_difficulty_save);          // #911
     scenario("plan_discovery_lua_only", test_plan_discovery_lua_only);  // mcx6 t07
     if (list) return 0;
     if (only && ran == 0) {

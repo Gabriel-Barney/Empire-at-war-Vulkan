@@ -1532,7 +1532,7 @@ public:
     void apply_skirmish_start_credits();
     // skm1 t04 (SKIRMISH_SETUP 0x496f00): the factor the tactical build queue applies to `player`'s Tactical_Build_Time_Seconds
     // (BattleAi sets each non-human AI player's Space_ / Land_Build_Time_Multiplier at its start; default 1.0; not saved: a
-    // loaded battle's AI start sets it again).
+    // loaded battle's AI start sets it again, and BattleAi::read from the loaded difficulties, #911).
     void set_ai_build_time_multiplier(int32_t player, float m) {
         if (player < 0) return;
         if (ai_build_time_mult_.size() <= static_cast<size_t>(player)) ai_build_time_mult_.resize(static_cast<size_t>(player) + 1, 1.0f);

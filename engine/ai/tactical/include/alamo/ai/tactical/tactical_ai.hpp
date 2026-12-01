@@ -488,7 +488,9 @@ public:
     // bonuses, the home-zone cache and the land path finder (cadence + node costs; matrices rebuilt and checked); the
     // plans with their Lua VMs; task forces (units as value + id); blocking statuses; PotentialPlans and the three
     // reservation maps; opportunity-fire subscriptions (non-empty lists); the plan runtime's pools (a still-pristine VM
-    // by digest) and created counter; the Script_ evaluator VMs and missing names. Lua VMs are length-prefixed
+    // by digest) and created counter; the Script_ evaluator VMs and missing names; then the later blocks (attack
+    // positioning, escrow, and the #911 script block: Prevent_AI_Usage ids not perceived yet, each AI player's
+    // Set_Difficulty level, whose DifficultyAdjustments values the load sets again). Lua VMs are length-prefixed
     // LuaVm::write images (a VM whose state cannot be saved makes the save unreadable: LuaVm::save_error()).
     // NOT SAVED: definitions, equations, plan library, config, the land zone graph (rebuilt by the constructor), the
     // equation-name cache, host wiring (pipeline handler, callbacks, attached GlobalValue store) and the AI pipeline's
