@@ -919,7 +919,11 @@ void test_battle_script_hook_table() {
             }
             if (got != want) std::printf("  %.*s: wired %d, table %d\n", static_cast<int>(row.name.size()), row.name.data(), got, want);
             CHECK(got == want);
-            wired += want && (kFog != 0 || !row.name.starts_with("FogScriptHooks.")) ? 1 : 0;
+            bool counted = want;
+#ifndef ALAMO_LUA_HAVE_FOG
+            counted = counted && !row.name.starts_with("FogScriptHooks.");  // fog rows are wired only with the fog VM
+#endif
+            wired += counted ? 1 : 0;
         }
         for (const lua::BridgeHookInfo& h : lua::bridge_hook_table()) {  // nothing outside the table
             const std::string q = qualified(h);

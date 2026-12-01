@@ -593,7 +593,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
                 submit(commands::ev::retreat(false), ci >= voice.size() || voice[ci] != 0);
                 continue;
             }
-            if (route == game::RetreatRoute::Refuse) {
+            if (route == game::RetreatRoute::Refuse && rb) {  // Refuse needs rs.refusal, set only from rb
                 audio_.faction_sfx(GameAudioHost::retreat_refusal_tag(!rb->is_space(), rs.refusal));
                 continue;
             }
