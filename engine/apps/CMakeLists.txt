@@ -228,7 +228,8 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     add_test(NAME alamo_sim_tests_every_map COMMAND alamo_sim_map1_tests --every-map)
     set_tests_properties(alamo_sim_tests_every_map PROPERTIES TIMEOUT 3600 LABELS slow)
     # save and continue on every battle fixture (save / rebuild / load at every 64-tick checkpoint, checkpoint
-    # CRCs and lookup answers against a run that never stopped), one entry per worker count; and the battle save ledger
+    # CRCs and lookup answers against a run that never stopped; #943 each loaded session re-saved before a tick against
+    # its file, chunk by chunk, sim/tests/save_compare.hpp), one entry per worker count; and the battle save ledger
     # lint (tools/lint/check_battle_ledger.py, ctest alamo_sim_battle_ledger_lint).
     add_executable(alamo_sim_save_continue_tests sim/tests/test_save_continue.cpp)
     target_link_libraries(alamo_sim_save_continue_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
