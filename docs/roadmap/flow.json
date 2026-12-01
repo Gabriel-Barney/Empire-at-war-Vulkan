@@ -99,7 +99,6 @@
           "id": "MOVE",
           "label": "Movement and combat",
           "note": "per-id cell query · collision layer",
-          "done": true,
           "to": {
             "OPT": "solid",
             "QAFULL": "dashed"
@@ -108,8 +107,7 @@
         {
           "id": "ABIL",
           "label": "Abilities",
-          "note": "OI abilities done; probe confirmed 2026-11-04",
-          "done": true,
+          "note": "OI abilities · Endor load-time spawner draw",
           "to": {
             "Q4": "solid",
             "QAFULL": "dashed"
@@ -186,7 +184,7 @@
         {
           "id": "FLEETG",
           "label": "Fleet groups",
-          "note": "phases 1-3 done"
+          "note": "phases 1-3 done · cohesion and names parked"
         }
       ]
     },
@@ -280,7 +278,7 @@
         },
         {
           "id": "ARCH5",
-          "label": "A5 Later: each needs a decision",
+          "label": "A5 Later decisions",
           "note": "GalacticSim parts · galactic AI tests · upscaler names · launcher pages"
         }
       ]

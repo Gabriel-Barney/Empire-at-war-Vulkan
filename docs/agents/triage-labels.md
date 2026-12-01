@@ -16,3 +16,9 @@ state label.
 
 Each issue also gets one `roadmap:<box>` label, the box of the roadmap flowchart it belongs to (README.md "Roadmap"). An
 issue with no box shows under "Not on the chart" on the roadmap page. Imported issues also carry `imported`.
+
+`chart-exclude` marks an open issue that is not a unit of work: a status log that never closes (#41), or an index issue
+whose own checklist only repeats its child tickets (#689, #690, #794, #909). It keeps its `roadmap:<box>` label; the roadmap
+page lists it in the box but leaves it out of the box's status and of every count. Do not put it on a parent that has an
+acceptance criterion of its own (#77, #100): that work would vanish from the chart. It changes nothing for triage, so an
+index issue is still `ready-for-human`, never `ready-for-agent`.
