@@ -205,8 +205,15 @@ void test_saved() {
     game::SessionSpec s = game::make_session_spec(c, o);
     CHECK(s.kind == game::SessionKind::Campaign && s.campaign == "Sandbox_Rebel" && s.faction == "Rebel" && s.difficulty == 0);
     CHECK(!s.ask_battle_choice && s.battle_end_hold_frames == 0 && !s.galactic_ai && s.seed == 5);
-    CHECK(s.interventions_off && !s.game_options);  // the advanced options are not saved
+    CHECK(s.interventions_off && !s.game_options);  // a save without the advanced options (#914: absent = off)
     check_options(s, o);
+    c.game_options.set = true;  // #914: a save with them (spec_from_save read the descriptor keys)
+    c.game_options.credits = 9000;
+    c.game_options.start_tech = 3;
+    c.game_options.auto_resolve = 1;
+    s = game::make_session_spec(c, o);
+    CHECK(s.game_options && s.start_credits == 9000 && s.start_tech == 3 && s.auto_resolve_option == 1);
+    c.game_options = {};
 
     c.saved_kind = game::SessionKind::Skirmish;
     c.map = "_SPACE_PLANET_KUAT_01";

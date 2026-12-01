@@ -3586,6 +3586,57 @@ void cohesion_load_test(const game::GameData& data, game::SessionSpec spec) {
     CHECK(tight && b.fleet_cohesion());
 }
 
+// #914: a campaign started with the Advanced Game Options (other credits and tech, auto-resolve never, random events on)
+// is saved and loaded back: no data mismatch, the same options and the same overrun check as the saving session.
+void game_options_load_real_test() {
+    const char* foc = std::getenv("ALAMO_FOC_DATA");
+    if (!foc || !*foc) {
+        std::printf("game options load (real data): ALAMO_FOC_DATA not set: skipped\n");
+        return;
+    }
+    game::GameData data;
+    std::string err;
+    if (!game::load_game_data(foc, {}, data, &err)) {
+        std::printf("game options load (real data): load failed: %s\n", err.c_str());
+        CHECK(false);
+        return;
+    }
+    game::SessionSpec spec;
+    spec.kind = game::SessionKind::Campaign;
+    spec.campaign = "Sandbox_Heart_Of_The_Maw_Empire";
+    spec.faction = "Empire";
+    spec.seed = 5;
+    spec.animation = false;
+    spec.game_options = true;
+    spec.start_credits = 12345;
+    spec.start_tech = 2;
+    spec.max_tech = 4;
+    spec.auto_resolve_option = ui::kAutoResolveNever;
+    spec.random_events = true;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SaveFile f;
+    bool saved_overrun = true;
+    {
+        game::GameSession a(data, js, spec);
+        CHECK(a.start(nullptr, nullptr, nullptr));
+        if (!a.started()) return;
+        for (int i = 0; i < 30; ++i) a.tick();
+        saved_overrun = a.battles()->conflicts().config().overrun_check;
+        CHECK(!saved_overrun);  // "never" skips the overrun check
+        CHECK(a.check_save().empty() && a.save(f, a.save_meta("options", 1), &err));
+    }
+    game::SessionSpec back;
+    CHECK(game::GameSession::spec_from_save(f, back, &err));
+    CHECK(back.game_options && back.start_credits == 12345 && back.start_tech == 2 && back.max_tech == 4 &&
+          back.auto_resolve_option == ui::kAutoResolveNever && back.random_events && back.interventions_enabled());
+    game::GameSession b(data, js, back);
+    const bool ok = b.start_from_save(f, &err);
+    std::printf("game options load (real data): %s\n", ok ? "loaded" : err.c_str());
+    CHECK(ok && !b.load_report().different_data);
+    if (!ok) return;
+    CHECK(b.battles()->conflicts().config().overrun_check == saved_overrun);
+}
+
 }  // namespace
 
 // L1/S4 wave 1: UI transitions -> story notifications (galactic view), one-shot events, the command codec.
@@ -4118,6 +4169,7 @@ int main() {
         cohesion_load_test(data, spec);       // #912
         different_data_save_test(dir, spec);  // mcx3 t05
         linked_banner_save_real_test();       // #921
+        game_options_load_real_test();        // #914
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
         ai_type_difficulty_row_test(dir, spec);  // gai1 t06
 #endif
