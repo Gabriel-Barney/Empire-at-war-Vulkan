@@ -36,7 +36,6 @@ SKIP_DIRS = ('build/', 'launcher/target/', 'toolchain/', 'extracted/', 'logs/', 
              'workflow/skills/upstream/', '.claude/skills/', '.agents/skills/')
 # Files whose .md names are literal test data, not citations.
 SKIP_FILES = {
-    'tools/lint/check_tag_ledger.py',  # self-test fixtures: made-up docs/re pages (A.md, X.md, AAA_NEW.md, ...)
     'tools/lint/fixture_mod_names/galactic/src/bad.cpp',  # fixture of check_mod_names.py (a made-up docs/re page)
     'tools/lint/check_doc_refs.py',  # this lint: its doc string and self-test name made-up documents
 }

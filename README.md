@@ -99,7 +99,7 @@ than MSVC, and loading the original game's save files. The port has its own save
 | Upscaling | AMD FSR 4.1 / 3.1 and Intel XeSS Super Resolution, falling back to TAA where the GPU or driver lacks them |
 | Ambient occlusion | Screen-space AO for land battles |
 | Anisotropic filtering | Up to 16x on world textures |
-| V-sync and frame cap | Standard or low-latency V-sync, and a frame-rate cap from 30 to 240 fps |
+| V-sync and frame cap | Standard or low-latency V-sync, and a frame-rate cap from 20 to 500 fps |
 | Display modes | Exclusive fullscreen, borderless fullscreen or windowed, at any resolution the monitor offers |
 | Wide and ultrawide screens | The galactic map widens its view instead of stretching or cropping |
 | UI scale | 100 % to 500 %, so the HUD stays readable on 1440p and 4K screens |
@@ -454,7 +454,7 @@ In Command Center, select `build\bin\alamo_game.exe` as the engine executable an
 
 A tester who wants mods, profiles or saves double-clicks `command-center.exe`. On its first run it picks up the `alamo_game.exe` beside it, and it lists mods through the `alamo_mod_check.exe` beside it (`docs\DECISIONS.md` "Command Center ships").
 
-A tester double-clicks `Play.exe`. It finds Forces of Corruption (`game_path.txt` beside it, `ALAMO_FOC_DATA`, the Steam libraries), or asks for the folder once and keeps it in `game_path.txt`. It then starts `alamo_game.exe` with `--game`, writes the game's output to `alamo_game_log.txt`, and offers that log in a message box if the game exits with an error. `alamo_game.exe` started on its own needs `--game <corruption dir>` or `ALAMO_FOC_DATA`, and otherwise exits with only a console line.
+A tester double-clicks `Play.exe`. It finds Forces of Corruption (`game_path.txt` beside it, `ALAMO_FOC_DATA`, the Steam libraries), or asks for the folder once and keeps it in `game_path.txt`. It then starts `alamo_game.exe` with `--game`, writes the game's output to `alamo_game_log.txt`, and offers that log in a message box if the game exits with an error. `alamo_game.exe` started on its own looks for the game itself (`game_path.txt`, Steam, the registry, then the fixed drives) and exits with only a console line if it finds none.
 - `alamo-<sha>.zip` is that folder.
 - `alamo-<sha>-pdb.zip` holds the PDBs, which never go in the package.
 
