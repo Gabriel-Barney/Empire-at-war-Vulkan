@@ -118,6 +118,33 @@ where its row says so.
 - **Dropped:** no binary XML cache and no Lua bytecode cache (Gabriel, 2026-10-30): scripts and XML load from source.
   No Tracy; no AVX2 dispatch (baseline SSE2, no CPU-feature dispatch).
 
+## Retail shaders are translated at run time
+
+Gabriel, 2026-12-01, recording what the code has done since before the 2026-11-21 migration; runtime DXC was approved
+2026-10-26.
+
+The port has no closed list of effects: every effect is looked up by name through the VFS, mod folders first. A
+fixed-function pass uses a built-in program. So does a programmable pass whose effect name is in the built-in table
+(`engine/materials/src/programs.cpp`, the most used base-game effects), even when a mod supplies that effect file.
+Built-in programs are compiled at build time by `dxc.exe`. Any other pass with a supported vertex and pixel shader pair
+(shader model 1 to 3; a model-3 stage needs both stages at model 3) is translated: `shaderxlat` to HLSL, then runtime
+DXC to SPIR-V, on background jobs where the job system has workers, and cached on disk. `dxcompiler.dll` and
+`dxil.dll` are loaded at run time and copied beside the exe; nothing links against them. Effect selection, fallbacks
+and unsupported cases are in `docs/MODS.md`.
+
+Why: the game and its mods ship effects as compiled bytecode, so hand-written shaders alone cover only a fixed part of
+the base game.
+
+## Vulkan is loaded at run time
+
+Gabriel, 2026-12-01, recording what the code has done since before the 2026-11-21 migration.
+
+No target links the Vulkan loader. The Vulkan headers are built with `VK_NO_PROTOTYPES`, the renderer resolves its entry
+points when it starts, and VMA is given its functions at run time. (`alamo_headless` links DXGI, only to report the GPU
+name and driver in benchmark results.)
+
+Why: headless runs, tools and tests that draw nothing do not need a graphics backend to start.
+
 ## Command Center launcher
 
 Gabriel, 2026-11-13.
@@ -277,6 +304,10 @@ galactic Hor+ always applies above 4:3.
 - **Upscaler lists:** Upscaler (Off, AMD FSR, Intel XeSS; key `upscaler`) and Upscaler Quality (Native AA, Quality,
   Balanced, Performance, Ultra Perf., each with its ratio; key `upscale_quality`), apart from Anti-aliasing. While
   Upscaler is Off, Upscaler Quality is greyed out; while an upscaler is on, Anti-aliasing and Render Scale are.
+- **Detail lists** (Gabriel, 2026-12-01, recording the code): the original's seven 0 to 100 detail sliders are lists
+  of named levels on the Graphics page. Particle, Mesh, Shader and Environment have Low, Medium, High and Ultra; Water
+  and Texture have Low, Medium and High; Shadow has Off and On. A Detail Level list (Low, Medium, High, Ultra, Custom)
+  sets all seven, and a mix that matches no level shows as Custom. The profile keeps the 0 to 100 values.
 - **Display Mode list** (2026-11-13): replaces "Run in window". **Fullscreen** switches the monitor to the picked mode
   and takes exclusive Vulkan full screen (`VK_EXT_full_screen_exclusive`; alt-tab minimizes and restores the desktop
   resolution; without the extension a frameless window over the switched monitor). **Borderless fullscreen** keeps the
@@ -610,6 +641,20 @@ Why: the rules `ai_order` keeps are RE-cited as AI-specific (Move_Internal flags
 attack order per target group; the task force as one group order; Attack_Move on a non-hostile object; the task-force
 Order_Attack refusal drop), and there is no [M] or better evidence that retail's AI orders behave like player command
 events. Merging would replace cited AI behaviour with the player path's. Revisit only with such evidence.
+
+## Objects have a gameplay id and an internal handle
+
+Gabriel, 2026-12-01, recording what the code has done since before the 2026-11-21 migration.
+
+`ObjectId` is the original's gameplay-visible id: Lua, saves and ordering use it. The primary stores of all modes share
+one counter per game, a secondary store has its own, ids are never reused and `0x3FFFFF` is never handed out.
+`ObjectHandle` (generation and slot) is the port's internal reference and detects a reference to a reused slot.
+`destroy()` marks an object dead at once and unlinks it in the flush at the end of the update
+(`engine/objects/include/alamo/objects/object_store.hpp`). A refactor of saves, Lua or the object store keeps all
+three.
+
+Why: scripts and saves need retail's creation-order ids, while the engine needs references that fail safely after a
+removal.
 
 ## Testable seams in apps/sim: exception to the current focus
 
