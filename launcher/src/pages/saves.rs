@@ -439,11 +439,8 @@ fn save_row(ui: &mut Ui, s: &SaveInfo, note: Option<&SaveNote>, action: &mut Opt
             ui.horizontal(|ui| {
                 ui.add(egui::Label::new(theme::strong(s.name.clone())).truncate());
                 if ok {
-                    if s.is_campaign() {
-                        theme::chip(ui, "Campaign", theme::ACCENT_HI);
-                    } else {
-                        theme::chip(ui, "Skirmish", theme::MUTED);
-                    }
+                    let color = if s.is_campaign() { theme::ACCENT_HI } else { theme::MUTED };
+                    theme::chip(ui, s.kind_label(), color);
                 }
                 for tag in note.map(|n| n.tags.as_slice()).unwrap_or_default() {
                     theme::chip(ui, tag.clone(), TAG);
