@@ -582,6 +582,13 @@ bool SimHost::load(const SaveFile& in, std::string* err, LoadReport* report) {
         load_base_depth_ = have;
         read_chunks(in, pass1);
         load_base_depth_ = 0;
+        // #920: a first-pass chunk that failed (or is missing) stops the load before the rebuild, which would run on partly
+        // loaded state. Its chunks of the upper modes are "unexpected" here (their systems are made by the rebuild).
+        if (!pass1.failed.empty() || !pass1.missing.empty()) {
+            rep.failed = std::move(pass1.failed);
+            rep.missing = std::move(pass1.missing);
+            return finish(false);
+        }
         const size_t n = participants_.size();  // rebuild callbacks may register new participants (not rebuilt again)
         for (size_t i = 0; i < n && i < participants_.size(); ++i) {
             const std::function<std::string()> rebuild = participants_[i].rebuild;
