@@ -1346,8 +1346,17 @@ void test_land_invasion() {
     }
     CHECK(invaders.size() == 3);
     // There is also an orbit conflict at B (Underworld frigate vs nothing in orbit: no defender fleet).
+    w.sim.set_emit_events(true);
     CHECK(w.sim.invade(pUnder, rB, invaders) == commands::RejectReason::None);
     CHECK(w.cm->land_queue().size() == 1);
+    // #999 (Land_Invade 0x2b0520): a defended invasion raises one LandInvade (the invasion announcer) and no landing.
+    size_t invades = 0, landed = 0;
+    for (const GalacticEvent& e : w.sim.events()) {
+        if (e.kind == GalacticEventKind::LandInvade && e.player == pUnder && e.planet == rB) ++invades;
+        if (e.kind == GalacticEventKind::UnitsLanded) ++landed;
+    }
+    CHECK(invades == 1 && landed == 0);
+    w.sim.set_emit_events(false);
     w.sim.update();
     CHECK(w.cm->land_queue().empty());
     CHECK(w.cm->log().size() == 1 && w.cm->log()[0].kind == ConflictKind::Land && w.cm->log()[0].how == 1);

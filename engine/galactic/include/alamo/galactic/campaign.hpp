@@ -487,6 +487,15 @@ public:
     }
     void clear_linked_battle() { linked_battle_pending_ = false; }
     bool linked_battle_pending() const { return linked_battle_pending_; }
+    // #999: the LandInvade presentation event of a Land_Invade call (galactic_events.hpp); invade() and the host's
+    // story-linked land battle start raise it. No state changes.
+    void land_invade_presented(int32_t player, PlanetIndex planet) {
+        GalacticEvent ev;
+        ev.kind = GalacticEventKind::LandInvade;
+        ev.player = player;
+        ev.planet = planet;
+        emit(ev);
+    }
 
     // ---- commands -----------------------------------------------------------------------------------
     // Applies one event for `player` (scheduled path and AI/Lua direct path alike). Handled:

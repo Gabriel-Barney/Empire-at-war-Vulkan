@@ -3046,6 +3046,15 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
             ev.player = me;
             CHECK(game::galactic_announcement(gg, ev, me) == nullptr);
         }
+        // #999 (P4_SIM_SYSTEMS §2.7.3, Land_Invade 0x2b0520): every Land_Invade of the local player announces the
+        // invasion; another player's says nothing to the local player.
+        ev = galactic::GalacticEvent{};
+        ev.kind = K::LandInvade;
+        ev.planet = mine;
+        ev.player = me;
+        CHECK(std::string_view(game::galactic_announcement(gg, ev, me)) == "SFXEvent_Land_Invasion_Commencing");
+        ev.player = other;
+        CHECK(game::galactic_announcement(gg, ev, me) == nullptr);
     }
     // ui4 t06 (GALAXY_MAP_PRESENTATION §2.2): the drag preview route of an orbiting fleet of the local player - origin first,
     // target last, every hop a graph edge; its own planet, an unknown fleet or an invalid target give nothing.

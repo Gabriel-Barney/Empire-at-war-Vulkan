@@ -1339,6 +1339,10 @@ CampaignBattles::LinkedStart CampaignBattles::start_linked_record() {
     }
     if (rec.corruption_type >= 0)  // §4.5: the pending corruption mission (0x28bbf0) of this battle
         corruption_queued_.push_back({rec.planet, rec.attacker, rec.corruption_type, rec.kind, rec.plots});
+    // #999: 0x28f590 starts a land record through Land_Invade 0x2b0520, which announces the invasion; for the pending
+    // corruption mission's attacker it plays the mission speech instead (the Commencing note at the push).
+    else if (!space)
+        gs.land_invade_presented(rec.attacker, rec.planet);
     return LinkedStart::Started;
 }
 

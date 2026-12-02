@@ -759,7 +759,9 @@ void test_synthetic() {
     // #191: galactic save v16 adds the paid costs, and the produced objects' paid costs enter the hash ("PDC1").
     // #515: galactic save v17 adds the fleet-lead count (0 here) to the save part.
     // #758: conflict save v7 adds each pending request force's flagship contents (none here) to the save part.
-    sc.pin = 0x5cecd8b6da7217f5ull;
+    // #999: the invasions' LandInvade presentation events sit in the saved pending events (the scenario never drains);
+    // only the save part moves.
+    sc.pin = 0xe69f4f89186f788aull;
     run_scenario(sc);
 }
 

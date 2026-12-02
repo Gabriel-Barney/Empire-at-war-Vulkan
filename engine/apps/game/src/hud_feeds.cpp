@@ -391,6 +391,8 @@ const char* galactic_announcement(const galactic::GalacticSim& g, const galactic
     using K = galactic::GalacticEventKind;
     if (me < 0) return nullptr;
     switch (e.kind) {
+        case K::LandInvade:  // #999 (P4_SIM_SYSTEMS §2.7.3): every Land_Invade 0x2b0520 of the local player
+            return e.player == me ? "SFXEvent_Land_Invasion_Commencing" : nullptr;
         case K::PlanetOwnerChanged:
             if (e.player == me && e.other_player != me) return "SFXEvent_Planet_Gained_Control";
             if (e.other_player == me && e.player >= 0 && e.player != me) return "SFXEvent_Planet_Lost_Control";

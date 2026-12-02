@@ -45,7 +45,7 @@ namespace {
 // and #330's SpecialPresented (presentation only, no story event).
 bool story_visible(const galactic::GalacticEvent& e) {
     if (e.kind == galactic::GalacticEventKind::PlanetDestroyed && e.value == 1) return false;
-    return e.kind != galactic::GalacticEventKind::SpecialPresented;
+    return e.kind != galactic::GalacticEventKind::SpecialPresented && e.kind != galactic::GalacticEventKind::LandInvade;  // #999
 }
 
 int32_t to_int(std::string_view s, int32_t fallback) {
