@@ -2696,6 +2696,13 @@ void test_galactic_hud() {
         hud.build(f4);
         hud.set_build_tab(false);
         CHECK(!hud.build_space_tab() && sfx.size() == 4);
+        // #1003 (§5.1.1, HUD +0x21ac saved and restored; map setup re-applies it silently): a loaded game's tab, no sound.
+        hud.restore_build_tab(true);
+        hud.build(f4);
+        CHECK(hud.build_space_tab() && sfx.size() == 4 && hud.buttons().state(static_cast<uint32_t>(table.find("b_space_tab"))).selected);
+        hud.restore_build_tab(false);
+        hud.build(f4);
+        CHECK(!hud.build_space_tab() && sfx.size() == 4 && hud.buttons().state(static_cast<uint32_t>(table.find("b_planet_tab"))).selected);
         hud.set_sfx_hook({});
         {
             const ComponentPlacement& c0 = hud.layout().placement(static_cast<uint32_t>(table.find("b_Create_00")));

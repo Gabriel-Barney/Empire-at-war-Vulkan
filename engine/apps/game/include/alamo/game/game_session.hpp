@@ -25,7 +25,8 @@
 //   participants as alamo_headless save_run: "ai" (GalacticAiWorld write / read) after the chunks CampaignBattles
 //                ("galactic.conflicts", "battles") and SimAnimation ("anim") register, then "game" = this session's own
 //                state that later ticks read (pause / pause pending, the land skirmish's Invade sent, a battle choice in
-//                flight) and, from v2, the host's presentation state (set_presentation_writer).
+//                flight) and, from v2, the host's presentation state (set_presentation_writer); from v4 the galactic
+//                build tab (set_build_tab_source, #1003).
 //   save         save_blocker() (cheap: a real game, SimHost::save_allowed) -> check_save() (a full SimHost::save: also
 //                refused when a chunk is written EMPTY - a system whose save has not landed, e.g. "anim", whose read
 //                fails, so the save could not be loaded) -> save() hands that save out (kept while nothing ticks).
@@ -349,6 +350,12 @@ public:
     // presentation state, or taken already) - the host then falls back to replaying the lasting rewards.
     void set_presentation_writer(std::function<void(ByteWriter&)> writer) { presentation_writer_ = std::move(writer); }
     std::optional<std::vector<uint8_t>> take_loaded_presentation();
+    // #1003 (legacy docs/re/GALACTIC_DIALOGS.md §5.1.1 [H]: the galactic build tab, HUD +0x21ac, is saved with the game and
+    // restored): the "game" chunk (v4) carries it, outside the sim and the CRC. `source` reads the HUD's tab at each save
+    // (true = the space tab); with none set the loaded value is written back. loaded_build_tab_space(): the loaded save's
+    // tab (false, the land tab, for a session that was not loaded).
+    void set_build_tab_source(std::function<bool()> source) { build_tab_source_ = std::move(source); }
+    bool loaded_build_tab_space() const { return loaded_build_tab_space_; }
     const commands::SavePoint& load_point() const { return load_point_; }  // {save tick, save digest} of the loaded save
     const sim::LoadReport& load_report() const { return load_report_; }
 
@@ -434,6 +441,8 @@ private:
     std::function<void(ByteWriter&)> presentation_writer_;  // ref4 t01
     std::vector<uint8_t> loaded_presentation_;               // the loaded save's presentation bytes
     bool presentation_taken_ = false;
+    std::function<bool()> build_tab_source_;  // #1003
+    bool loaded_build_tab_space_ = false;     // #1003: the loaded save's galactic build tab
     void write_game_state(ByteWriter& w) const;
     bool read_game_state(ByteReader& r);
     void sync_rate_lock(sim::SimHost& h);  // the cinematic rate lock -> pacing + parity, from the current story state
