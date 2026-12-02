@@ -40,6 +40,7 @@ add_library(alamo_render_particles STATIC
   src/particle_sim.cpp
   src/particle_gpu.cpp
   src/particle_attach.cpp
+  src/particle_bump.cpp
   src/particle_synthetic.cpp
   ${_pt_headers}
 )
