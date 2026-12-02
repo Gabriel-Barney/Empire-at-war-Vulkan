@@ -1750,6 +1750,122 @@ void test_tactical_sell_button() {
     CHECK2(!hud.stats().sell_button && !sell_box() && cmds.empty());
 }
 
+// #296 the ability palette (cs_ability_button / cs_ability_text, 0x307de0 / 0x2ff5a0 [H]): rows for the unit's first two
+// abilities, row 0's button at the click + Offset (40, 0), row 1 Default_Offset.y (-22) lower, each name bar from
+// Default_Offset.x (10) right of its button, as wide as the wider name + Size.x (10); a click on a row is that ability's
+// button click over the unit; closed past 150 units from row 0's button or for a unit without an ability.
+void test_ability_palette() {
+    const std::string xml =
+        "<CommandBarComponents><CommandBarComponent Name=\"cs_ability_button\"><Type>TextButton</Type>"
+        "<Mouse_Over_Texture_Name>i_special_border_button_mouseover.tga</Mouse_Over_Texture_Name>"
+        "<Build_Texture_Name>i_button_sa_recharge.tga</Build_Texture_Name><Font_Name>Arial</Font_Name>"
+        "<Font_Point_Size>8</Font_Point_Size><Base_Layer>5</Base_Layer><No_Shell>True</No_Shell><Offset>40 0</Offset>"
+        "<Default_Offset>10 -22</Default_Offset></CommandBarComponent>"
+        "<CommandBarComponent Name=\"cs_ability_text\"><Type>TextButton</Type>"
+        "<Icon_Texture_Name>i_sa_blank_button.tga</Icon_Texture_Name><Mouse_Over_Texture_Name>i_sa_blank_button_over.tga"
+        "</Mouse_Over_Texture_Name><Font_Name>Arial</Font_Name><Font_Point_Size>8</Font_Point_Size>"
+        "<Text_Color>0 0 0 255</Text_Color><Text_Offset>4 0</Text_Offset><Base_Layer>5</Base_Layer>"
+        "<Left_Justified>True</Left_Justified><No_Shell>True</No_Shell><Size>10 0</Size></CommandBarComponent>"
+        "</CommandBarComponents>";
+    ComponentTable t;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "palette.xml");
+    CHECK2(doc.ok());
+    t.parse(doc.root());
+    TextureAtlas atlas = stage2_atlas();
+    atlas.add({"i_sa_blank_button.tga", 0, 200, 40, 12, true});
+    atlas.add({"i_sa_blank_button_over.tga", 48, 200, 40, 12, true});
+    atlas.add({"i_special_border_button_mouseover.tga", 96, 200, 24, 25, true});
+    atlas.add({"i_sa_seven.tga", 128, 200, 24, 25, true});
+    atlas.add({"i_sa_twelve.tga", 160, 200, 24, 25, true});
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    TacticalHud hud;
+    hud.init(t, atlas, fonts);
+    hud.resize(1024, 768);
+    TacticalHudFrame fr;
+    fr.world.view = top_view2(1024, 768);
+    fr.providers.abilities = [](const SelectedGroup& g, std::vector<HudAbility>& out) {
+        if (g.ids != std::vector<uint32_t>{5}) return;  // unit 9 has none
+        HudAbility a;
+        a.ability_type = 7;
+        a.icon = "i_sa_seven.tga";
+        a.name_key = "TEXT_SEVEN";
+        out.push_back(a);
+        a.ability_type = 12;
+        a.icon = "i_sa_twelve.tga";
+        a.name_key = "TEXT_TWELVE_LONGER";
+        a.targeted = true;
+        a.recharge = 0.5f;
+        out.push_back(a);
+    };
+    auto box_of = [&](int32_t id) -> const HudHitBox* {
+        for (const HudHitBox& h : hud.hit_boxes())
+            if (h.component == id) return &h;
+        return nullptr;
+    };
+    auto centre = [](const HudHitBox& h) { return Vec2f{0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y)}; };
+    hud.build(fr, {}, {});  // closed
+    CHECK2(hud.stats().palette_rows == 0 && !hud.palette_closed() && !box_of(kPaletteHitBase));
+    fr.palette.unit = 5;
+    fr.palette.click_px = {400.0f, 300.0f};
+    fr.cursor_px = {400.0f, 300.0f};
+    hud.build(fr, {}, {});
+    CHECK2(hud.stats().palette_rows == 2 && !hud.palette_closed());
+    const Vec2f click = hud.canvas().pixel_to_canvas(400.0f, 300.0f);
+    HudTextStyle st;
+    st.font = fonts.component_font("Arial", 8.0f, FontUse::Button, hud.canvas().font_height());
+    const float name_w = measure_text_block(fonts, hud.canvas(), U"TEXT_TWELVE_LONGER", 0.0f, st).width;
+    const HudHitBox *b0 = box_of(kPaletteHitBase), *t0 = box_of(kPaletteHitBase + 1), *b1 = box_of(kPaletteHitBase + 2),
+                    *t1 = box_of(kPaletteHitBase + 3);
+    CHECK2(b0 && t0 && b1 && t1);
+    if (b0 && t0 && b1 && t1) {
+        std::printf("ability palette: row 0 button (%.1f, %.1f), bar x %.1f..%.1f; row 1 button (%.1f, %.1f)\n", centre(*b0).x,
+                    centre(*b0).y, t0->min.x, t0->max.x, centre(*b1).x, centre(*b1).y);
+        CHECK2(near2(centre(*b0).x, click.x + 40.0f) && near2(centre(*b0).y, click.y));
+        CHECK2(near2(centre(*b1).x, click.x + 40.0f) && near2(centre(*b1).y, click.y - 22.0f));
+        CHECK2(near2(t0->min.x, click.x + 50.0f) && near2(t0->max.x - t0->min.x, name_w + 10.0f));
+        CHECK2(near2(t1->min.x, t0->min.x) && near2(t1->max.x, t0->max.x) && near2(centre(*t1).y, click.y - 22.0f));
+    }
+    auto click_row = [&](int32_t id, Button b) {
+        RoutedInput r;
+        r.hover_component = id;
+        r.hud = {{HudPointerEvent::Kind::Press, b, id, 0, 0}, {HudPointerEvent::Kind::Release, b, id, 0, 0},
+                 {HudPointerEvent::Kind::Click, b, id, 0, 0}};
+        std::pair<std::vector<commands::EventData>, std::vector<HudAction>> res;
+        hud.update_input(r, false, false, 1.0, res.first, &res.second);
+        return res;
+    };
+    const uint32_t users[1] = {5};
+    {
+        auto [cmds, acts] = click_row(kPaletteHitBase + 1, Button::Left);  // row 0's bar: ability 7 on
+        CHECK2(cmds.size() == 1 && acts.empty() && cmds[0] == ability_mode_event(users, 7, true));
+    }
+    {
+        auto [cmds, acts] = click_row(kPaletteHitBase, Button::Right);  // row 0's button, right: autofire
+        CHECK2(cmds.size() == 1 && cmds[0] == ability_autofire_event(users, 7, true));
+    }
+    {
+        auto [cmds, acts] = click_row(kPaletteHitBase + 2, Button::Left);  // row 1: ability 12 is targeted
+        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::BeginAbilityTargeting &&
+               acts[0].as<hud_act::BeginAbilityTargeting>()->ability_type == 12 &&
+               acts[0].as<hud_act::BeginAbilityTargeting>()->users == (std::vector<uint32_t>{5}));
+    }
+    fr.cursor_px = {400.0f + 40.0f + 149.0f, 300.0f};  // 149 units from row 0's button (1:1 at 1024 x 768): still open
+    hud.build(fr, {}, {});
+    CHECK2(hud.stats().palette_rows == 2 && !hud.palette_closed());
+    fr.cursor_px = {400.0f + 40.0f + 151.0f, 300.0f};
+    hud.build(fr, {}, {});
+    CHECK2(hud.stats().palette_rows == 0 && hud.palette_closed() && !box_of(kPaletteHitBase));
+    {
+        auto [cmds, acts] = click_row(kPaletteHitBase, Button::Left);  // closed: a stale click does nothing
+        CHECK2(cmds.empty() && acts.empty());
+    }
+    fr.cursor_px = fr.palette.click_px;
+    fr.palette.unit = 9;  // no ability: closed
+    hud.build(fr, {}, {});
+    CHECK2(hud.stats().palette_rows == 0 && hud.palette_closed());
+}
+
 // #664 generic_flytext (0x305890 / 0x2ff5a0 [H]): solid for 30 frames, a 30-frame fade, gone after 60; rising 70 over its
 // life; drawn at the projected point in the component's font.
 void test_fly_texts() {
@@ -2377,6 +2493,7 @@ int run_stage2_tests() {
     test_tsw_switch();
     test_garrison_respawn_counter();  // #474
     test_tactical_sell_button();  // #477
+    test_ability_palette();       // #296
     test_fly_texts();             // #664
     test_upgrade_sidebar_draw();  // #478
     test_drag_box();

@@ -1149,7 +1149,20 @@ void App::build_tactical_hud() {
     // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_tactical (the HUD's own component), only while it plays.
     hf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;
     hf.advisor_alpha = advisor_movie_.alpha();
+    // #296 the ability palette: open while its unit lives and is the local player's; TacticalHud closes it when the cursor
+    // leaves its reach (0x2ff5a0) or the unit has no ability left.
+    if (palette_unit_ != 0) {
+        const sim::TacticalBattle* pb = battle();
+        const objects::ObjectHandle ph = pb && tm ? tm->primary().find(static_cast<objects::ObjectId>(palette_unit_)) : objects::ObjectHandle{};
+        if (pb && tm && tm->primary().alive(ph) && tm->primary().owner(ph) == local_player()) {
+            hf.palette.unit = palette_unit_;
+            hf.palette.click_px = palette_px_;
+        } else {
+            palette_unit_ = 0;
+        }
+    }
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
+    if (ui_.tactical_hud.palette_closed()) palette_unit_ = 0;
     if (ui_.tactical_hud.stats().reticles > 0) ++reticle_frames_;
 }
 

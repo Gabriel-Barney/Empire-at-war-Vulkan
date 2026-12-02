@@ -114,6 +114,7 @@ struct HudAbility {
     uint8_t target_kind = 0;    // targeting.hpp TargetKind (0 = by ability_target_kind); BeginAbilityTargeting `value`
     bool autofire = false;      // autofire on (overlay shown); right click toggles
     std::string tooltip_key;    // MasterTextFile key for the tooltip ("" = the component's)
+    std::string name_key;       // the ability's name key (0x43f340: Alternate_Name_Text, else TEXT_TOOLTIP_ABILITY_<n>_NAME)
 };
 struct HudQueueEntry {
     uint16_t type_index = 0;
@@ -297,6 +298,15 @@ inline constexpr size_t kMaxWings = 4;
 // A left click on wing button `wing` (#585): HudAction::WingSelect (component kWingHitBase + wing).
 HudAction wing_select_action(int32_t wing, std::span<const uint32_t> ids, bool shift, bool ctrl);
 
+// #296 cs_ability_button / cs_ability_text, the tactical special ability palette (docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md
+// "Ability palette"): the unit the palette is open for (0 = closed) and the pixel of the click that opened it.
+struct HudAbilityPalette {
+    uint32_t unit = 0;
+    Vec2f click_px{};  // pixels, +Y down
+};
+inline constexpr int32_t kPaletteHitBase = 0x44000000;  // hit ids: + row x 2 (+ 1 for the row's text bar)
+inline constexpr float kPaletteReach = 150.0f;           // 0x2ff5a0: closed once the cursor is farther (GUI units)
+
 // #477: see TacticalHudFrame::sell.
 struct HudSellButton {
     uint32_t object = 0;
@@ -417,6 +427,9 @@ struct TacticalHudFrame {
     // object with a sell offer (object 0 = none), at its projected pixel; text tactical_sell_text(TEXT_BUTTON_SELL, name,
     // refund). A left click sends TacticalSell {object}.
     HudSellButton sell;
+    // #296 the ability palette the host opened (unit 0 = none): its rows are the unit's first two abilities
+    // (providers.abilities over the unit alone), placed from click_px; closed when the cursor leaves kPaletteReach.
+    HudAbilityPalette palette;
     std::span<const HudFlyText> fly_texts;  // #664 generic_flytext records in front of the camera
     // #478 skirmish_upgrade (0x232): what the sidebar shows (nullptr: no sidebar), and GameConstants Icons_Per_Column.
     const SidebarInput* sidebar = nullptr;
@@ -435,6 +448,7 @@ struct TacticalHudStats {
     bool pause_banner = false;          // Game Paused banner drawn
     bool sell_button = false;           // #477 tactical_sell button drawn
     uint32_t fly_texts = 0;             // #664 generic_flytext texts drawn
+    uint32_t palette_rows = 0;          // #296 ability palette rows drawn
     uint32_t sidebar_slots = 0;         // #478 skirmish_upgrade slots drawn
     bool bombard_bar = false;           // #717 pb_switch_recharge drawn
     uint32_t objectives = 0, objective_lines = 0;
@@ -460,6 +474,9 @@ public:
     const ComponentTable& components() const { return *table_; }
     // #477: the tactical_sell component (-1 = none in the data): the host's sell cursor over it.
     int32_t sell_component() const { return sell_; }
+    // #296: the last build found the palette's unit without an ability, or the cursor out of kPaletteReach (0x2ff5a0
+    // closes it then): the host closes it.
+    bool palette_closed() const { return palette_closed_; }
     HudButtons& buttons() { return buttons_; }
     // ui2 t02 (FLASH_SPECIAL_ABILITY, REWARDS 3.6): the special_button_NN component bound to an ability type, -1 when none.
     int32_t ability_component(uint8_t ability_type) const {
@@ -526,6 +543,7 @@ private:
     void build_bombard_recharge();
     void build_garrison_respawn(const TacticalHudFrame& f);
     void build_sell(const TacticalHudFrame& f);
+    void build_palette(const TacticalHudFrame& f);
     void build_fly_texts(const TacticalHudFrame& f);
     void build_sidebar(const TacticalHudFrame& f);
     void apply_command_buttons(const HudCommandButtons& s);
@@ -587,6 +605,11 @@ private:
     UpgradeSidebar sidebar_list_;                         // its lists, kept across frames (HUD +0x1130 / +0x1148)
     int32_t sell_ = -1;                                   // tactical_sell (#477)
     uint32_t sell_drawn_ = 0;                             // the object of the sell button drawn this frame (0 = none)
+    int32_t palette_button_ = -1, palette_text_ = -1;     // cs_ability_button / cs_ability_text (#296)
+    uint32_t palette_unit_ = 0;                           // the palette's unit of the last build (0 = none drawn)
+    std::vector<HudAbility> palette_rows_;                // its rows (at most two)
+    bool palette_closed_ = false;
+    int32_t palette_hover_ = -1;                          // the palette row under the cursor, -1 none
     int32_t special_weapon_ = -1;                         // b_special_weapon (land: the bombing-run button)
     int32_t pb_switch_ = -1, pb_recharge_ = -1;           // pb_switch / pb_switch_recharge (#717)
     int32_t ds_switch_ = -1;                              // deathstar_switch (#718)

@@ -124,9 +124,10 @@ Port (#477):
 - **Cursor.** `fill_cursor_hover` sets `CursorContext::sellable` for an own object with an offer, and `choose_pointer` gives
   POINTER_TACTICAL_SELL for it, selection or not ([port] before GARRISON_IN; the hover actions' order is not traced).
   `over_sell` gives the same pointer over the button.
-- **Button.** A world left click on such an object opens the button (`App::sell_object_`) and is spent there, as 0x41f70
-  case 9 suggests: no order, no selection. [port] any other world left click closes it (retail's close path besides
-  death is not traced), and so do the sell click, the offer ending (sold, dead, changed owner) and a new battle.
+- **Button.** A world right click on such an object opens the button (`App::sell_object_`) and is spent there: no order.
+  This is code 4 (the right button up) dispatching action 10 to 0x41f70 case 9 (see "The right click"; #477 had the
+  left click, which selects in retail). [port] Any other world click closes it (retail's close path besides death is not
+  traced), and so do the sell click, the offer ending (sold, dead, changed owner) and a new battle.
 - **Draw.** `TacticalHud::build_sell` draws tactical_sell at the projected point with the caption `tactical_sell_text`
   (" TEXT_BUTTON_SELL <Text_ID name> ($ <refund>) ") in the component's font, colour and outline. [port] the button is the
   Icon_Texture_Name (Mouse_Over_Texture_Name while hovered) stretched to the text's width at its atlas height x Scale; the
@@ -195,11 +196,80 @@ Each slot is a clone of 0x232.
 - **"Object order"** is the port's insertion order of the battle's objects [M].
 
 ### Corruption / FoC
-- **cs_ability_button / cs_ability_text: tactical ability palette [H build, L trigger].** Action 11 (0x2ad280, 0x398470(obj): an
-  own unit with abilities in a selection state) -> 0x41f70 case 10 "Activate command bar tactical special ability palette menu"
-  -> 0x307de0: for the clicked allied unit, button+text per ability slot (slot 1 hidden if none), icon 0x43eaf0, fill =
-  recharge 0x3108b0, text = the ability's name text (0x43f340); placed at the click point (+0x212c) + Offset, rows by
-  Default_Offset. 0x2ff5a0 refreshes the fill and closes it when the cursor is > 150 px away or the unit is gone.
+- **cs_ability_button / cs_ability_text: tactical ability palette [H] (#296, 2026-12-02).** See "Ability palette" below.
+
+### The right click: hover actions 10 (sell) and 11 (ability palette) [H]
+- **Mouse events.** The window procedure maps WM_RBUTTONDOWN (0x204) to event 2 and WM_RBUTTONUP (0x205) to event 3 and
+  passes them to 0x30fc0. With the default mouse scheme (+0x121, table 0x9cf230) event 3 becomes code 4; the other scheme
+  (+0x120, table 0x9cf2a0) maps the events to 9..17.
+- **Code 4 (right button up).** In tactical (mode vf +0xf0) it classifies the hovered object (0x39980 -> 0x2ad280) and, for
+  action 10 or 11, calls 0x41f70 with it: case 9 (sell, 0x2dd250) or case 10 (palette, 0x307de0). The right button down
+  (code 3) runs the same dispatch through 0x319ea, whose filter also lets 10 and 11 through.
+- **Code 1 (left button up).** Actions 10 and 11 become action 1 (0x41f70 case 0, select the object). So a left click on
+  an own sellable building or ability unit selects it, and the right click opens the button or palette.
+- **Not traced:** the path at 0x30fc0 that dispatches 9..11 on a left button up while 0x35f790 (mode +0x1f0 +0x30) is
+  set.
+- **Action 11 (0x2ad280) [H].** The object is the local player's (or allied with type byte +0x27 set). It is in the local
+  player's selection (0x20a980 on the selection at +0x1c0 + player x 0x48: the not-selected branch returns 1 / 4 / 0x20 /
+  0x21 first), action 0x21 does not apply, and 0x398470 holds.
+- **0x398470 [H].** It returns 1 when the object has any special ability, type 1..0x4c (its own ability pointer at +0x7c +
+  2 x type). For a team object, when the registry 0x43fa90 says the type is a member's, it walks the members (behaviour
+  0x16) with 0x3986b0. So: "has an ability", not a particular palette set (this corrects the earlier [M] reading).
+
+Port: `App` (app_input.cpp) opens both on a world right click: the tactical_sell button (#477 had the left click) and the
+palette for an own selected unit with an ability (`abilities_from_s9` over it). Neither is an order. [port] Only own units
+(not the allied +0x27 case); the other mouse scheme and the 0x35f790 path are not ported.
+
+### Ability palette: cs_ability_button (0x278) / cs_ability_text (0x279) [H]
+The data (COMMANDBARCOMPONENTS.XML): the button is a TextButton with Mouse_Over_Texture_Name
+`i_special_border_button_mouseover`, Build_Texture_Name `i_button_sa_recharge` (the dial), Base_Layer 5, Offset (40, 0) and
+Default_Offset (10, -22). The text is a TextButton with Icon_Texture_Name `i_sa_blank_button` (mouse-over `_over`), Arial 8
+black, Text_Offset (4, 0), Left_Justified, Base_Layer 5, Size (10, 0).
+
+**Build `0x307de0(hud, obj)`**, tactical modes only (+0x211c is 2 or 3), for an object allied to the local player
+(0x39a2c0(obj, local, 0)):
+- **Slots.** kind0 = 0x2f62f0(hud, obj, &type, 0), kind1 = the same for slot 1: the type's ability in that slot (0x374b50),
+  0 when the record (obj +0xf0) timers block it or 0x39bbd0 refuses. kind0 == 0: the palette is closed (+0x20ac = 0) and
+  nothing is built.
+- **Rows.** Row 0 is one clone of each component (+0x2070 button, +0x2080 text) with user data (kind0, state == 1, type, 0,
+  ...). Row 1 (+0x2078, +0x2088) has user data (kind1, ..., type, 1, kind0) and is hidden when kind1 == 0.
+- **Content.** The button icon is 0x43eaf0(slot, type): the record's Alternate_Icon_Name, else the per-kind default. Its fill
+  comes from 0x3108b0. The text is 0x43f340(slot, type): the record's Alternate_Name_Text, else
+  `TEXT_TOOLTIP_ABILITY_<name>_NAME`, localized.
+- **Width.** w = (int)(max(text width row 0, row 1) x HUD +0x1000) + the text's Size.x. Both bars get width w and the pivot
+  (w / 2, 0) (vf +0x240 / +0x248).
+- **Placement.** The click pixel (+0x212c / +0x2130) is unprojected into the GUI scene (0x261a70, camera +0xfc0). Row 0's
+  button is at that point + Offset (kept as +0x20a0); row 0's text at + Default_Offset.x (0x34c050, the widescreen value
+  at an aspect of 1.75 or more); row 1 is Default_Offset.y lower. Each point is projected back (0x261e40) and scaled to
+  pixels (+0x1008 / +0x100c).
+- **0x3108b0 (state and fill).** It reads the slot's state as 0x2f6410 does: 2 = active, 3 = recharging (fill from
+  0x2f9870), 4 = cannot activate. It returns the recharge fill for state 3, else 0; the button is never disabled
+  (vf +0x80(0)).
+
+**Update `0x2ff5a0`, every frame while open:**
+- **Close.** The palette closes (0x2f8d00 hides all four) when the unit dies (+0x3a0 & 2), or when the cursor's GUI point
+  is more than **150** from row 0's button. 0x2f8d00 is also called when the unit is removed (0x2f.., HUD +0x2098 ==
+  obj) and at the HUD reset.
+- **Refresh.** Otherwise the fills are refreshed: 0x3108b0's value, 1.0 when that is 0.
+
+**The ability lists `0x31b590`.** While open, the unit is added to the command bar's user list of kind0 and kind1, so the
+command bar's ability buttons for those kinds also act on it.
+
+**Click [M].** The clones keep the user-data layout of the special ability buttons. The ability click 0x346ea0 reads kind
+[0] and the list selector ([3] == 1 -> [4]), so a palette click acts as the command bar's button for that kind. 0x30edf0,
+the autofire toggle, reads the same data. The clones' own click handler is not traced (vtable).
+
+Port (`TacticalHud::build_palette`, `HudAbilityPalette`, test `test_ability_palette`):
+- **Rows.** The host passes the unit and the click pixel. The rows are `providers.abilities` over the unit alone, the
+  first two, each with its icon, recharge dial, active (selected) look and name (`HudAbility::name_key`). [port] A slot is
+  the command-bar button order (ascending ability type), as for st_ability_icon (#476); the 0x2f62f0 gates are not
+  ported.
+- **Placement and close.** As above. [M] GUI units are canvas units. [M] The bar's left edge is at its point (the w / 2
+  pivot). Closed past kPaletteReach (150), or for a unit with no ability; the host also closes it when the unit is gone or
+  no longer the player's.
+- **Click.** A left or right click on a row's button or bar is `ability_button_click` for that ability, with users = the
+  selection's users of it plus the unit. [port] The row under the cursor draws the Mouse_Over textures (the rows are hit
+  ids `kPaletteHitBase`, not components).
 - **bribe_display 0x339: both.** Galactic drag cost (0x3e1500, red when > credits) and tactical: 0x2ad280 -> 0x3e3f20 while
   bribe-targeting a valid target: TEXT_BRIBE_DISPLAY_TEXT + cost 0x5b0ec0 = Tactical_Bribe_Cost x Bribe_Modifier_On_(Un)Corrupted
   [H]; hidden otherwise. Position: none set in code [L].
@@ -283,11 +353,10 @@ of after the switch's animation and sends op 2 only (state 0 takes the refusal p
    `std::string ability_icon[2]` filled from the provider's HudAbility (icon, active) for allied units, drawn above the bar.
 4. **tactical_sell** [H]: done in #477 (see "Port (#477)" above). The plan was input hover/click on an own object with the
    sell behaviour -> HUD button text above -> tactical_sell command.
-5. cs ability palette (trigger [L]), skirmish_upgrade sidebar (large), lt_weather_icon / surface_mod_icon ([L] parts),
-   tactical bribe_display (position [L]): not ready.
+5. cs ability palette: done in #296 (see "Ability palette"). skirmish_upgrade (#478) and lt_weather_icon (#769) are
+   done too; surface_mod_icon and tactical bribe_display: see their entries.
 
 ## 3. Open (needs-info)
-- cs_ability palette trigger: what 0x398470 / the 0x2ad280 branch returning 0xb means in play.
 - lt_weather_icon thresholds (DAT_140b16bbc / bc0, runtime) and the texture name derivation; surface_mod_icon's obj +0xf0 class.
 - bribe_display tactical position; skirmish_upgrade's kind-3 interdictor slot meaning.
 - Pixel placement of 0x352650 positions (centre vs corner) for the respawn counter [M].
