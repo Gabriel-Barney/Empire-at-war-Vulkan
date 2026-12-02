@@ -47,6 +47,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/scenario.hpp"
+#include "alamo/sim/sim_anim.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
@@ -779,6 +780,30 @@ static void test_save_session(const World& w) {
     const CrcDivergence tdv = first_divergence(log_e, tl->host->crc_log());
     if (tdv.diverged) std::printf("  tactical save test: %s\n", tdv.message.c_str());
     CHECK(!tdv.diverged);
+#ifdef ALAMO_SIM_HAVE_ANIM
+    {  // #956: with the animation service attached (its "anim" chunk holds one section per mode, the battle's included),
+       // the battle save still loads: pass 1 leaves "anim" to pass 2. Before, pass 1 refused it, so every battle save of
+       // alamo_game failed to load ("chunks failed to read: anim").
+        auto as = build(11);
+        SimAnimation anim_s(w.types, *w.files);
+        anim_s.attach(*as->host, false);
+        add_glue(*as->host);
+        CHECK(as->host->run_fast(30) == 30);
+        as->host->start_game(ModeKind::Space);
+        CHECK(as->host->run_fast(10) == 10);
+        SaveFile asave;
+        CHECK(as->host->save(asave, &err) && asave.find("anim") != nullptr);
+        auto al = build(11);
+        SimAnimation anim_l(w.types, *w.files);
+        anim_l.attach(*al->host, false);
+        const auto ag = add_glue(*al->host);
+        LoadReport arep;
+        const bool loaded = al->host->load(asave, &err, &arep);
+        std::printf("  battle save with the anim chunk: %s\n", loaded ? "loaded" : arep.text().c_str());
+        CHECK(loaded && al->host->modes().depth() == 2 && ag->rebuilds == 1 && al->host->frame() == asave.tick);
+        CHECK(std::find(arep.loaded.begin(), arep.loaded.end(), "anim") != arep.loaded.end());
+    }
+#endif
     // Without a participant that rebuilds: the load stops after pass 1 with a named reason.
     auto g2 = build(11);
     CHECK(!g2->host->load(tsave, &err, &rep) && !rep.descriptor_error.empty());

@@ -484,6 +484,7 @@ constexpr FirstPassPartial kFirstPassPartialChunks[] = {
     {"frame", "pass 1 restores the bottom modes only; the upper modes' sections are read in pass 2, after the rebuild"},
     {"objects", "pass 1 restores the bottom modes' stores only; the upper modes' stores are read in pass 2"},
     {"object_scripts", "not read in pass 1: the battle's object-script store is pushed by the rebuild, pass 2 reads it"},
+    {"anim", "not read in pass 1: its sections are per mode, and the battle's mode is pushed by the rebuild; pass 2 reads it"},
 };
 
 bool first_pass_partial(std::string_view chunk) {
