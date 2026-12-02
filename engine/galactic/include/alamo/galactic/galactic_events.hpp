@@ -101,6 +101,11 @@ enum class GalacticEventKind : uint8_t {
     // raises no SpecialApplied (Planet_Destruction: 0x707670 calls no story 0x3284c0): player, planet, object = the
     // user, type = its type, value = the ability ref (as SpecialApplied). Presentation only.
     SpecialPresented,
+    // #999 (legacy docs/re/P4_SIM_SYSTEMS.md §2.7.3): a Land_Invade call (0x2b0520): player = the invader, planet. Raised by
+    // invade() before it lands or queues the conflict, and by a story-linked land battle's start (0x28f590 calls
+    // Land_Invade) that is not a corruption mission. The host plays the invader's SFXEvent_Land_Invasion_Commencing.
+    // Presentation only: no story trigger (story_visible), not hashed.
+    LandInvade,
     Count
 };
 

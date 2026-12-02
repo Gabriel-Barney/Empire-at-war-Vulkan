@@ -1558,6 +1558,7 @@ RejectReason GalacticSim::invade(int32_t player, PlanetIndex planet, std::span<c
         }
     }
     if (landing.empty()) return RejectReason::InvalidUnit;
+    land_invade_presented(player, planet);  // #999: Land_Invade 0x2b0520 announces before the attacker / defender test
     if (defended)  // S10: Land_Invade queues a land conflict (BATTLE_TRANSITIONS §1.3)
         return hooks_.conflicts->on_invade(player, planet, landing) ? RejectReason::None : RejectReason::NotAllowed;
     for (ObjectHandle m : landing) {
@@ -2448,6 +2449,7 @@ std::string_view galactic_event_name(GalacticEventKind kind) {
     case GalacticEventKind::NeutralizeDialog: return "NeutralizeDialog";
     case GalacticEventKind::NeutralizeVigilance: return "NeutralizeVigilance";
     case GalacticEventKind::SpecialPresented: return "SpecialPresented";
+    case GalacticEventKind::LandInvade: return "LandInvade";
     case GalacticEventKind::Count: break;
     }
     return "?";

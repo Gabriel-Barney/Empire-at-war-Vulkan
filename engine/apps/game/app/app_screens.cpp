@@ -655,13 +655,8 @@ void App::open_battle_prompt(const galactic::GalacticSim& g, const galactic::Con
     const BattlePromptRule rule = battle_prompt_rule(
         prompt_.story_pending, session_->spec().game_options, session_->spec().auto_resolve_option,
         static_cast<float>(gc.get_int("AutoResolveVoteDefaultTimeOut", 15)), gc.get_bool("AutoResolveVoteDefaultToTactical", false));
-    if (!rule.auto_now) {  // "always" answers at once: no pending SFX for a prompt that never shows
-        audio_.battle_pending(prompt_.land);
-        if (prompt_.land && c.attacker == me) {  // ui4 t08 [port]: the local player's land invasion begins (the battle prompt)
-            audio_.faction_sfx("SFXEvent_Land_Invasion_Commencing");
-            ++announcements_;
-        }
-    }
+    // #999: SFXEvent_Land_Invasion_Commencing plays at the Land_Invade itself (galactic_announcement LandInvade), not here.
+    if (!rule.auto_now) audio_.battle_pending(prompt_.land);  // "always" answers at once: no pending SFX for a prompt that never shows
     choice_open_ = true;  // the banner (GalacticHudFrame::battle) until Begin / Auto-Resolve
     ++choices_;
     if (prompt_.story_pending) ++prompts_story_;

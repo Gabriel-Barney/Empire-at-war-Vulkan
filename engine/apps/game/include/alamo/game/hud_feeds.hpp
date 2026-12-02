@@ -37,7 +37,8 @@
 //                        the local player owns the planet or is the corrupter (GALACTIC_REVEAL_CORRUPTION §4.4 step 4 [H]);
 //                        FleetDeparted: SFXEvent_Enemy_Fleet_Approaching_Planet when a hostile fleet that is not all galactic-
 //                        stealthed sets off towards a planet of the local player that has a local fleet in orbit (ui4 t11,
-//                        P4_SIM_SYSTEMS §2.7.3; the 5 s limit and the advisor line are the host's).
+//                        P4_SIM_SYSTEMS §2.7.3; the 5 s limit and the advisor line are the host's); LandInvade:
+//                        SFXEvent_Land_Invasion_Commencing for every Land_Invade of the local player (#999, §2.7.3 [H]).
 //   fleet_drag_route     ui4 t06 (GALAXY_MAP_PRESENTATION §2.2, 0x3da30 [H]): the planets (origin first) of the grey preview
 //                        line while the local player drags fleet object `fleet_id` onto planet `target`: the fleet path
 //                        finder from the fleet's orbit planet with the preview's request flags - unknown / neutral (0),

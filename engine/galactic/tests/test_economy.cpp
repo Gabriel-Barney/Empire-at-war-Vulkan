@@ -832,10 +832,11 @@ void test_event_stream() {
     std::vector<K> kinds;
     for (const GalacticEvent& e : o) kinds.push_back(e.kind);
     // D -> C runs through B (D_B, B_C routes): pass-through arrival + departure at B.
+    // #999: an undefended landing is a Land_Invade too (LandInvade, then UnitsLanded).
     const std::vector<K> expect = {K::FleetDeparted,      K::FleetArrived,       K::FleetDeparted,     K::FleetArrived,
-                                   K::UnitsLanded,        K::PlanetOwnerChanged, K::CorruptionChanged, K::ProductionBegin,
-                                   K::ProductionBegin,    K::ProductionCanceled, K::ProductionCompleted, K::TechLevelChanged,
-                                   K::CorruptionChanged,  K::ObjectDestroyed,    K::ObjectDestroyed};
+                                   K::LandInvade,         K::UnitsLanded,        K::PlanetOwnerChanged, K::CorruptionChanged,
+                                   K::ProductionBegin,    K::ProductionBegin,    K::ProductionCanceled, K::ProductionCompleted,
+                                   K::TechLevelChanged,   K::CorruptionChanged,  K::ObjectDestroyed,    K::ObjectDestroyed};
     CHECK(kinds == expect);
     if (kinds != expect) std::printf("%s", event_digest(evs).c_str());
     if (kinds.size() == expect.size()) {
@@ -843,16 +844,17 @@ void test_event_stream() {
         CHECK(o[1].planet == rB && o[1].value == kArrivePassThrough && o[1].frame > o[0].frame);
         CHECK(o[2].planet == rB && o[2].other_planet == rC && o[2].frame == o[1].frame);
         CHECK(o[3].planet == rC && o[3].value == kArriveFinal && o[3].fleet == o[0].fleet);
-        CHECK(o[4].planet == rC && o[4].value == 1);
-        CHECK(o[5].planet == rC && o[5].player == pUnder && o[5].other_player == pNeutral &&
-              o[5].frame == o[4].frame);
-        CHECK(o[6].value == kCorruptionRacketeering && o[6].player == pUnder);
-        CHECK(o[7].type == tTechUp && o[7].value == kSpaceQueue && o[8].type == tInfantry);
-        CHECK(o[9].type == tInfantry && o[9].other_player == 1);
-        CHECK(cancel_voiced(o[9]));  // #67 t04: the command cancel voices the build-cancelled line
-        CHECK(o[10].type == tTechUp && o[10].object == 0 && o[11].value == 2 && o[11].other_player == 1);
-        CHECK(o[12].planet == rB && o[12].value == kCorruptionPiracy);
-        CHECK(o[13].type == tFrigate && o[13].planet == rA && o[14].type == kNoIndex);
+        CHECK(o[4].planet == rC && o[4].player == pUnder && o[4].frame == o[5].frame);
+        CHECK(o[5].planet == rC && o[5].value == 1);
+        CHECK(o[6].planet == rC && o[6].player == pUnder && o[6].other_player == pNeutral &&
+              o[6].frame == o[5].frame);
+        CHECK(o[7].value == kCorruptionRacketeering && o[7].player == pUnder);
+        CHECK(o[8].type == tTechUp && o[8].value == kSpaceQueue && o[9].type == tInfantry);
+        CHECK(o[10].type == tInfantry && o[10].other_player == 1);
+        CHECK(cancel_voiced(o[10]));  // #67 t04: the command cancel voices the build-cancelled line
+        CHECK(o[11].type == tTechUp && o[11].object == 0 && o[12].value == 2 && o[12].other_player == 1);
+        CHECK(o[13].planet == rB && o[13].value == kCorruptionPiracy);
+        CHECK(o[14].type == tFrigate && o[14].planet == rA && o[15].type == kNoIndex);
     }
 }
 
