@@ -280,6 +280,7 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     if (fonts && (!r.text.empty() || !r.text2.empty())) {
         HudTextStyle st = button_text_style(c, *fonts, canvas);
         st.color = with_alpha(r.text_color_set ? r.text_color : st.color, blink);
+        st.width_scale = r.text_width_scale;  // #75 t04
         if (!r.text.empty()) {
             const Vec2f at = offset_down(center, c.text_offset);
             if (c.max_text_width > 0.0f)

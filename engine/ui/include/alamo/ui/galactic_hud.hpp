@@ -549,6 +549,18 @@ struct GalacticRadarFit {
 };
 // The fixed extent above, at the planets' mean height; no mapping without planets.
 GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets);
+
+// #75 t04 [port] (a test-build defect; retail's 1024 x 768 layout never meets it): the resource row's Text_Tech_Level
+// (left-justified from `tech_left`, `tech_w` wide), Text_Pop_Cap (right-justified to `pop_right`, `pop_w` wide, its
+// i_icon_planet_pop icon ending at `icon_right`) and Text_Credits (right-justified to `credits_right`, `credits_w` wide)
+// share one line of the resource panel (legacy docs/re/GALACTIC_DIALOGS.md §5.3: bones x 66 / 184 / 289). The port's
+// fonts and UI-scale text growth can make them run together; each factor narrows its line (HudTextStyle::width_scale,
+// at most to half, fit_width_scale) to keep `gap` canvas units before the next item. 1 = unchanged.
+struct GalacticResourceRowFit {
+    float tech = 1.0f, credits = 1.0f;
+};
+GalacticResourceRowFit galactic_resource_row_fit(float tech_left, float tech_w, float pop_right, float pop_w, float icon_right,
+                                                 float credits_right, float credits_w, float gap);
 // The camera's footprint on that radar: the bounding box (a = min, b = max corner, canvas) of `view`'s four ground corners
 // at the fit's height, clipped to the rectangle; false when less than a unit wide or high (not drawn).
 bool galactic_radar_view(const GalacticRadarFit& fit, const View& view, Vec2f at, Vec2f size, Vec2f& a, Vec2f& b);
@@ -683,6 +695,7 @@ private:
     // #723 the dragged pad's ghost (docs/re/COMMAND_BAR_DRAG.md "Ghosting"): `count` = the pad's stack count.
     void ghost_dragged_pad(int32_t component, int32_t count, ButtonRuntime& r);
     void build_bar(const GalacticHudFrame& f);
+    void fit_resource_row();  // #75 t04 (galactic_resource_row_fit)
     void build_radar(const GalacticHudFrame& f);
     void build_fleets(const GalacticHudFrame& f);
     void build_objectives(const GalacticHudFrame& f);

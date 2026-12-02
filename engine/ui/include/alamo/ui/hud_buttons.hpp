@@ -68,6 +68,9 @@ struct ButtonRuntime {
     // [port] multiplies the component's Scale for every texture of the button (blank, icon, states); the galactic fleet
     // header uses it to fit its big fleet icon on the organiser tab (#75 t06).
     float draw_scale = 1.0f;
+    // [port] the text's width factor (HudTextStyle::width_scale): the galactic resource row narrows a line that would run
+    // into the next item (#75 t04, galactic_resource_row_fit).
+    float text_width_scale = 1.0f;
     // P4 Lua GUI control (gui_script.hpp): GUI_Text_Color override, GUI_Component_Play_Anim state (anim_start >= 0: the
     // Can_Animate frame animation plays, anim_frame / HudButtons::draw).
     bool text_color_set = false;
