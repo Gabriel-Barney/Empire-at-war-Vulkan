@@ -1137,7 +1137,8 @@ commands::SubmitResult GameSession::submit(commands::EventData ev) {
 namespace {
 
 // 3 = #921: the linked banner's Begin in flight (banner_sent_) after the presentation section; 2 = ref4 t01: the host's
-// presentation state follows as a section (game_session.hpp, set_presentation_writer); 1 = none.
+// presentation state follows as a section (game_session.hpp, set_presentation_writer); 1 = none. Only the current version
+// is read (docs/DECISIONS.md "Save versions: only the current one until 1.0").
 constexpr uint32_t kGameChunkVersion = 3;
 
 std::string join_names(const std::vector<std::string>& v) {
@@ -1330,17 +1331,17 @@ void GameSession::write_game_state(ByteWriter& w) const {
 
 bool GameSession::read_game_state(ByteReader& r) {
     const uint32_t version = r.u32();
-    if (version < 1 || version > kGameChunkVersion) return false;
+    if (!r.ok() || !save_version_current("game (GameSession)", version, {kGameChunkVersion})) return false;
     const bool paused = r.boolean(), pending = r.boolean(), invaded = r.boolean(), choice = r.boolean();
     const uint64_t seen = r.u64();
     std::vector<uint8_t> presentation;
-    if (version >= 2 && !get_section(r, [&](ByteReader& s) {
+    if (!get_section(r, [&](ByteReader& s) {
             const std::span<const uint8_t> b = s.raw(s.remaining());
             presentation.assign(b.begin(), b.end());
             return true;
         }))
         return false;
-    const bool banner = version >= 3 && r.boolean();  // older: no Begin in flight
+    const bool banner = r.boolean();
     if (!r.ok()) return false;
     banner_sent_ = banner;
     loaded_presentation_ = std::move(presentation);

@@ -196,10 +196,10 @@ void CommandScheduler::write(ByteWriter& w) const {
 
 bool CommandScheduler::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if ((version != kSaveVersion && version != 1) || !r.ok()) return false;
+    if (!r.ok() || !save_version_current("commands (CommandScheduler)", version, {kSaveVersion})) return false;
     SchedulerConfig cfg;
     cfg.delay = r.u32();
-    cfg.max_players = static_cast<uint16_t>(version == 1 ? r.u8() : r.u16());
+    cfg.max_players = r.u16();
     const uint8_t late = r.u8(), mode = r.u8();
     const uint32_t turn = r.u32(), max_ahead = r.u32();
     cfg.first_tick = r.u64();

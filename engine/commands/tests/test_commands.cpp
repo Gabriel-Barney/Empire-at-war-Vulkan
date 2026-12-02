@@ -25,6 +25,7 @@
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -836,7 +837,7 @@ void test_old_streams() {
 }  // namespace
 
 // more than 255 players (no 64-slot cap): the scheduler, the stream header, the EventBus save; the version-1
-// scheduler save (u8 max_players) still reads.
+// scheduler save (u8 max_players) is refused (#962: only the current version is read).
 void test_wide_players() {
     SchedulerConfig cfg;
     cfg.max_players = 300;
@@ -879,7 +880,7 @@ void test_wide_players() {
     EventBus bus2;
     ByteReader r(w.bytes());
     CHECK(bus2.read(r) && r.done() && bus2.pending().size() == 1 && std::get<CommandResult>(bus2.pending()[0]) == cr);
-    // Scheduler save v2 -> the same state written as v1 (u8 max_players): reads, and writes v2 again byte for byte.
+    // Scheduler save v2 -> the same state written as v1 (u8 max_players): refused, naming the chunk and the version.
     SchedulerConfig small;
     small.max_players = 4;
     small.delay = 3;
@@ -892,9 +893,19 @@ void test_wide_players() {
     std::vector<uint8_t> v1 = v2;
     v1[0] = 1;
     v1.erase(v1.begin() + 9);  // u32 version | u32 delay | u8 max_players
+    std::vector<std::string> warnings;
+    log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
+        if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+    });
     CommandScheduler loaded;
     ByteReader r1(v1);
-    CHECK(loaded.read(r1) && r1.done() && loaded.config().max_players == 4 && loaded.pending() == 1);
+    const bool v1_read = loaded.read(r1);
+    log::set_sink(nullptr);
+    CHECK(!v1_read && loaded.pending() == 0);
+    CHECK(warnings.size() == 1 && warnings[0].find("commands (CommandScheduler) is save version 1") != std::string::npos &&
+          warnings[0].find("reads only version 2") != std::string::npos);
+    ByteReader r2(v2);
+    CHECK(loaded.read(r2) && r2.done() && loaded.config().max_players == 4 && loaded.pending() == 1);
     ByteWriter w3;
     loaded.write(w3);
     CHECK(std::vector<uint8_t>(w3.bytes().begin(), w3.bytes().end()) == v2);

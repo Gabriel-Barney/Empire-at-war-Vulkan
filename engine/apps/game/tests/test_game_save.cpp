@@ -557,7 +557,7 @@ int main(int argc, char** argv) {
         CHECK(!ok && err.find("seed") != std::string::npos);
     }
     // the game chunk (v2) carries the host's presentation bytes (the App's StoryPresenter) through a save and a load;
-    // a session with no writer writes the loaded bytes back as they were; a v1 chunk (no presentation) still loads.
+    // a session with no writer writes the loaded bytes back as they were; a v1 or v2 chunk is refused (#962).
     if (!path.empty()) {
         SaveFile f;
         game::SessionSpec s;
@@ -586,21 +586,21 @@ int main(int argc, char** argv) {
         game::GameSession r4(data, js, s);
         CHECK(r4.start_from_save(f4, &err));
         CHECK(r4.take_loaded_presentation() == std::optional<std::vector<uint8_t>>(std::vector<uint8_t>{8, 9}));
-        SaveFile v1;  // the same save with a v1 game chunk: version 1, the fields before the presentation section
-        v1.tick = f2.tick;
-        v1.description = f2.description;
-        for (const SaveChunk& c : f2.chunks()) {
-            std::vector<uint8_t> d = c.data;
-            if (c.name == "game") {
-                d.resize(4 + 4 + 8);
-                d[0] = 1;
+        for (const uint8_t old_version : {uint8_t{1}, uint8_t{2}}) {
+            SaveFile old;  // the same save with the game chunk stamped with a version read before #962
+            old.tick = f2.tick;
+            old.description = f2.description;
+            for (const SaveChunk& c : f2.chunks()) {
+                std::vector<uint8_t> d = c.data;
+                if (c.name == "game") d[0] = old_version;
+                old.add(c.name, c.version, std::move(d));
             }
-            v1.add(c.name, c.version, std::move(d));
+            game::GameSession r3(data, js, s);
+            err.clear();
+            const bool old_ok = r3.start_from_save(old, &err);
+            std::printf("game chunk v%u: %s\n", static_cast<unsigned>(old_version), old_ok ? "LOADED" : err.c_str());
+            CHECK(!old_ok && err.find("game") != std::string::npos);
         }
-        game::GameSession r3(data, js, s);
-        const bool v1_ok = r3.start_from_save(v1, &err);
-        std::printf("game chunk v1: %s\n", v1_ok ? "LOADED" : err.c_str());
-        CHECK(v1_ok && !r3.take_loaded_presentation());
     }
 #ifdef ALAMO_SIM_HAVE_ANIM
     // Animation on: the check either refuses (naming the chunk) or the save it offers loads.
