@@ -620,6 +620,10 @@ public:
     const lua::StoryHolocron* holocron() const;
     void mark_holocron_read(size_t index);
     size_t script_count() const;
+    // #954 (a probe): the times this session ran story Lua - a script's require, its Base_Definitions call, its main
+    // thread made, a resume of its threads (at load or at a service) or a delivery of queued story events. A load runs
+    // none: a battle rebuilt from a save makes its tactical scripts by name and fills them from the save.
+    uint64_t script_runs() const { return script_runs_; }
     // Text form of the whole run: "# header", then every trigger ("T ...") and fired event ("F ...") in
     // the order they happened. Byte-identical across worker counts and compilers.
     std::string log_text(std::string_view header = {}) const;
@@ -642,11 +646,15 @@ public:
     // part and stages the tactical identity; the next begin_battle (the battle host's rebuild) then attaches the tactical
     // story WITHOUT the battle-start trigger / STORY_*_TACTICAL dispatch and loads the saved plots file for the saved
     // player and set number; read() with the tactical story attached (pass 2) checks the identity and restores it.
+    // #954: that rebuild runs no story Lua - each tactical plot script is made by name with its attachments (no require,
+    // Base_Definitions, main or first resume) and read_scripts fills it from the save (lua::ScriptLoad::FromSave); a save
+    // without the tactical scripts fails at "story.lua". The galactic sets are start()ed as before.
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
     // "story.lua" (version 2: + the tactical set's scripts after the galactic sets'): every plot script's LuaVm
     // (LuaVm::write) + its service gate (rate, last service), set / script order. Without an attached tactical story the
-    // saved tactical scripts are skipped (pass 1).
+    // saved tactical scripts are skipped (pass 1). A resumed battle's tactical scripts (nothing run, #954) are read with
+    // lua::ScriptLoad::FromSave, the galactic sets' rebuilt ones with ScriptLoad::Any.
     void write_scripts(ByteWriter& w) const;
     bool read_scripts(ByteReader& r);
     // "story.bridge" / "story.players": the families shared by the story VMs (lua::ObjectBridge script state,
@@ -867,8 +875,9 @@ private:
     void route_tactical(uint64_t frame);
     void poll_tactical();
     // number_override: the set number of a resumed battle (N1 stage 2); default = after the galactic sets and headers.
+    // from_save (#954): a resumed battle's set - its scripts are made by name and run nothing (read_scripts fills them).
     bool load_tactical(const std::string& plots, int32_t player, std::vector<std::string>* diagnostics,
-                       uint32_t number_override = UINT32_MAX);
+                       uint32_t number_override = UINT32_MAX, bool from_save = false);
     // ---- N1 stage 2 (n2-host): mid-battle load (read() pass 1 stages, begin_battle resumes) ----
     struct TacticalResume {
         bool has_set = false;
@@ -888,6 +897,7 @@ private:
     std::vector<std::string> lines_;  // "T ..." / "F ..." lines in happening order (log_text)
     uint64_t frame_ = 0;
     double seconds_ = 0.0;
+    uint64_t script_runs_ = 0;  // #954: script_runs()
 };
 
 }  // namespace alamo::sim

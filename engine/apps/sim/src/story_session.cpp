@@ -139,6 +139,7 @@ struct StorySession::Script {
     double last_service = 0.0;
     bool serviced = false;
     size_t errors_seen = 0;
+    bool from_save = false;  // #954: made by name for a load, nothing run; read_scripts fills it (ScriptLoad::FromSave)
 };
 
 struct StorySession::Families {
@@ -584,8 +585,10 @@ bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnos
             lua::attach_presentation(*sc.vm, &lua_->presentation);
             if (global_values_) lua::attach_global_values(*sc.vm, global_values_);  // Int-final
             std::string err;
+            ++script_runs_;
             if (!sc.vm->require(script, &err)) lua_note(sc, "require: " + err);
-            else if (!sc.vm->call("Base_Definitions", &err)) lua_note(sc, "Base_Definitions: " + err);
+            else if (++script_runs_, !sc.vm->call("Base_Definitions", &err)) lua_note(sc, "Base_Definitions: " + err);
+            ++script_runs_;
             if (sc.vm->create_thread("main") < 0) lua_note(sc, "no main()");
             s.model.set_script_vm(p, sc.vm.get());  // Story_Event_Trigger synchronously at Fire (§1.5)
             s.scripts.push_back(std::move(sc));
@@ -1885,6 +1888,7 @@ void StorySession::collect_one(Set& s, uint32_t number, std::string_view via) {
 void StorySession::start_threads_at_load(Set& s, uint32_t number, Script& sc, double seconds) {
     sc.vm->set_time(seconds);
     sc.vm->set_frame(static_cast<uint32_t>(frame_));
+    ++script_runs_;
     sc.vm->service_threads();
     const auto& errors = sc.vm->errors();
     for (; sc.errors_seen < errors.size(); ++sc.errors_seen) lua_note(sc, errors[sc.errors_seen]);
@@ -1898,7 +1902,7 @@ void StorySession::service_script(size_t si, Script& sc, uint64_t frame, double 
 
 void StorySession::service_script_in(Set& s, uint32_t si, Script& sc, uint64_t frame, double seconds) {
     std::string err;
-    s.model.deliver_script_triggers(sc.plot, *sc.vm, &err);  // only fires made before the VM existed
+    script_runs_ += s.model.deliver_script_triggers(sc.plot, *sc.vm, &err);  // only fires made before the VM existed
     if (!err.empty()) lua_note(sc, err);
     collect_set(s, si, "lua");
     // #51 t05 service gate (0x52f720 [H]): the script's own Lua globals, read on every T9. No numeric ServiceRate: no
@@ -1922,6 +1926,7 @@ void StorySession::service_script_in(Set& s, uint32_t si, Script& sc, uint64_t f
     if (global_number("LastService", last) && !(now - last > rate)) return;
     sc.vm->set_time(seconds);
     sc.vm->set_frame(static_cast<uint32_t>(frame));
+    ++script_runs_;
     sc.vm->service_threads();
     if (!sc.vm->exit_requested()) {  // retail releases an exited script instead [port: its threads are already killed]
         lua_pushstring(L, "LastService");
@@ -2194,7 +2199,7 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
             note("story: the resumed battle's tactical plots " + res.file + " cannot load (no store / file provider)");
             return false;
         }
-        return load_tactical(res.file, res.player, diagnostics, res.number);
+        return load_tactical(res.file, res.player, diagnostics, res.number, true);  // #954: no script runs
     }
     battle_.reset();
     // Battle snapshot (request order: defender forces, attacker forces, then the starbase / structures).
@@ -2328,7 +2333,7 @@ void StorySession::attach_tactical(const StoryBattleStart& s, uint64_t frame) {
 }
 
 bool StorySession::load_tactical(const std::string& plots, int32_t player, std::vector<std::string>* diagnostics,
-                                 uint32_t number_override) {
+                                 uint32_t number_override, bool from_save) {
     auto set = std::make_unique<Set>();
     set->player = player;
     set->number = number_override != UINT32_MAX ? number_override : static_cast<uint32_t>(sets_.size() + tactical_headers_.size());
@@ -2390,9 +2395,17 @@ bool StorySession::load_tactical(const std::string& plots, int32_t player, std::
         lua::attach_object_bridge(*sc.vm, tactical_->bridge);
         lua::attach_presentation(*sc.vm, &lua_->presentation);
         if (global_values_) lua::attach_global_values(*sc.vm, global_values_);  // Int-final
+        if (from_save) {  // #954: the instance a load fills (LUA_SAVE §4.1): attachments only, nothing run
+            sc.from_save = true;
+            s.model.set_script_vm(p, sc.vm.get());
+            s.scripts.push_back(std::move(sc));
+            continue;
+        }
         std::string e;
+        ++script_runs_;
         if (!sc.vm->require(script, &e)) lua_note(sc, "require: " + e);
-        else if (!sc.vm->call("Base_Definitions", &e)) lua_note(sc, "Base_Definitions: " + e);
+        else if (++script_runs_, !sc.vm->call("Base_Definitions", &e)) lua_note(sc, "Base_Definitions: " + e);
+        ++script_runs_;
         if (sc.vm->create_thread("main") < 0) lua_note(sc, "no main()");
         s.model.set_script_vm(p, sc.vm.get());
         s.scripts.push_back(std::move(sc));
@@ -3363,14 +3376,18 @@ bool StorySession::read_scripts(ByteReader& r) {
     if (!r.ok() || !r.done()) return false;
     if (tactical_ && tactical_->set && !has_tac) return false;  // a tactical story the save does not have
     // Each read is all-or-nothing (see read() for a later refusal). v4: the script block (legacy docs/re/LUA_SAVE.md §2 / §4): it names
-    // the script and its thread records; the session's rebuilt VM (Base_Definitions and main already ran at start())
-    // is replaced whole, keeping only its host attachments (ScriptLoad::Any). Earlier versions hold the bare image.
+    // the script and its thread records; the session's rebuilt VM (a galactic set's: Base_Definitions and main already
+    // ran at start()) is replaced whole, keeping only its host attachments (ScriptLoad::Any); a resumed battle's tactical
+    // VM was made by name and ran nothing (#954), so it must still be the from-save instance (ScriptLoad::FromSave).
+    // Earlier versions hold the bare image.
     for (size_t i = 0; i < in.size(); ++i)
         for (size_t k = 0; k < in[i].size(); ++k) {
             ByteReader vr(in[i][k].vm);
-            lua::LuaVm& vm = *targets[i]->scripts[k].vm;
+            const Script& target = targets[i]->scripts[k];
+            lua::LuaVm& vm = *target.vm;
+            const lua::ScriptLoad mode = target.from_save ? lua::ScriptLoad::FromSave : lua::ScriptLoad::Any;
             std::string err;
-            const bool ok = version >= 4 ? lua::read_script_block(vr, vm, lua::ScriptLoad::Any, &err) : vm.read(vr);
+            const bool ok = version >= 4 ? lua::read_script_block(vr, vm, mode, &err) : vm.read(vr);
             if (!ok || !vr.ok() || !vr.done()) {
                 if (!err.empty()) log::write(log::Level::Warn, "story", "cannot load script '" + in[i][k].name + "': " + err);
                 return false;
@@ -3379,6 +3396,7 @@ bool StorySession::read_scripts(ByteReader& r) {
     for (size_t i = 0; i < in.size(); ++i)
         for (size_t k = 0; k < in[i].size(); ++k) {
             Script& sc = targets[i]->scripts[k];
+            sc.from_save = false;  // filled
             sc.rate = in[i][k].rate;
             sc.last_service = in[i][k].last_service;
             sc.serviced = in[i][k].serviced;

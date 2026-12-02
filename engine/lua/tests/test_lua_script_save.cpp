@@ -6,6 +6,8 @@
 //     bytes at the end; shared references, cycles and wrapper identity survive;
 //   * the header names the script, its options and the thread records (no second `main`);
 //   * an object-script style instance (Base_Definitions, `main`, `Object`) continues without re-running its OnEnter;
+//   * #954: a story plot script (attach_story) made by name for a load - its story model attached, nothing run - is
+//     filled from the block: its main goes on raising story events at the saved pace and never raises its first one again;
 //   * refusals leave the target unchanged: another script name, other options, a target that is not fresh
 //     (ScriptLoad::FromSave), damaged / truncated blocks, a VM that could not be saved.
 #include <cstdint>
@@ -25,6 +27,7 @@
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/lua/players.hpp"
 #include "alamo/lua/script_save.hpp"
+#include "alamo/lua/story_model.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
@@ -411,6 +414,71 @@ end
     CHECK(b.messages().empty());  // no second 'spawn', no 'object changed'
 }
 
+// #954: a tactical plot script as the story session makes it: a StoryModel from plot files, the VM attached to it. The
+// normal start (require, Base_Definitions, main, a first resume) raises BLK_START; services raise BLK_PING at the eighth.
+// Saved after four services, it is restored into a from-save instance (made by name, its story attached, nothing run)
+// beside a fresh model: both run in step, the restored one raises BLK_PING at the same service and never BLK_START.
+static void test_story_script(const World& w) {
+    write_file(w.root / "Data/XML/Story_Plots_Blk.xml",
+               "<Story_Mode_Plots><Lua_Script>Story_Blk</Lua_Script><Active_Plot>Story_Blk.xml</Active_Plot></Story_Mode_Plots>\n");
+    write_file(w.root / "Data/XML/Story_Blk.xml",
+               "<Story>\n"
+               " <Event Name=\"Start\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>BLK_START</Event_Param2></Event>\n"
+               " <Event Name=\"Ping\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>BLK_PING</Event_Param2></Event>\n"
+               "</Story>\n");
+    write_file(w.root / "Data/Scripts/Story/Story_Blk.lua",
+               "function Base_Definitions() ServiceRate = 0.1 services = 0 end\n"
+               "function main() Story_Event('BLK_START')\n"
+               "  while true do services = services + 1\n"
+               "    if services == 8 then Story_Event('BLK_PING') end\n"
+               "    coroutine.yield(true) end end\n");
+    const DirectoryProvider files(w.root.string());  // a fresh index: the files were written after the world's
+    StoryModel ma, mb;
+    std::string err;
+    CHECK(ma.load_plots(files, "Story_Plots_Blk.xml", &err) && mb.load_plots(files, "Story_Plots_Blk.xml", &err));
+    if (ma.plot_count() != 1 || mb.plot_count() != 1) return;
+    LuaVmOptions o;
+    o.script_name = "Story_Blk";
+    GameRandom rng_a(3, 3);
+    LuaHost ha = w.host(&rng_a);
+    ha.files = &files;
+    LuaVm a(ha, o);
+    attach_story(a, &ma);
+    ma.set_script_vm(0, &a);
+    CHECK(a.require("Story_Blk", &err) && a.call("Base_Definitions", &err) && a.create_thread("main") == 0);
+    auto fired = [](const StoryModel& m, const char* name) {
+        int n = 0;
+        for (const StoryFired& f : m.fired()) n += f.event_name == name ? 1 : 0;
+        return n;
+    };
+    for (uint32_t f = 0; f < 4; ++f) step(a, f);
+    CHECK(fired(ma, "Start") == 1 && fired(ma, "Ping") == 0);
+    const std::vector<uint8_t> saved = block(a);
+
+    GameRandom rng_b = rng_a;
+    LuaHost hb = w.host(&rng_b);
+    hb.files = &files;
+    LuaVm b(hb, o);  // made by name: no require, no Base_Definitions, no main
+    attach_story(b, &mb);
+    mb.set_script_vm(0, &b);
+    CHECK(b.fresh());
+    CHECK(restore(b, saved, ScriptLoad::FromSave, &err));
+    if (!err.empty()) std::printf("  story restore: %s\n", err.c_str());
+    CHECK(fired(mb, "Start") == 0);  // the load ran nothing
+    int ping_a = -1, ping_b = -1;
+    for (uint32_t f = 4; f < 20; ++f) {
+        step(a, f);
+        step(b, f);
+        if (ping_a < 0 && fired(ma, "Ping") == 1) ping_a = static_cast<int>(f);
+        if (ping_b < 0 && fired(mb, "Ping") == 1) ping_b = static_cast<int>(f);
+    }
+    std::printf("  story script: BLK_PING at frame %d / restored %d, BLK_START after the load %d\n", ping_a, ping_b, fired(mb, "Start"));
+    CHECK(ping_a >= 4 && ping_a == ping_b);
+    CHECK(fired(mb, "Start") == 0 && fired(ma, "Start") == 1);
+    CHECK(a.thread_list() == b.thread_list() && gstr(a, "services") == gstr(b, "services"));
+    CHECK(b.errors().empty());
+}
+
 int main() {
     log::set_min_level(log::Level::Error);
     World w;
@@ -422,6 +490,8 @@ int main() {
     test_refusals(w);
     std::printf("object script\n");
     test_object_script(w);
+    std::printf("story script\n");  // #954
+    test_story_script(w);
     std::printf(g_fail ? "lua script save tests: %d FAILED\n" : "lua script save tests: all passed\n", g_fail);
     return g_fail ? 1 : 0;
 }
