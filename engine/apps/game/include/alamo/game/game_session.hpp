@@ -26,7 +26,7 @@
 //                ("galactic.conflicts", "battles") and SimAnimation ("anim") register, then "game" = this session's own
 //                state that later ticks read (pause / pause pending, the land skirmish's Invade sent, a battle choice in
 //                flight) and, from v2, the host's presentation state (set_presentation_writer); from v4 the galactic
-//                build tab (set_build_tab_source, #1003).
+//                build tab (set_build_tab_source, #1003); from v5 the story fade and bars (set_overlay_writer, #1014).
 //   save         save_blocker() (cheap: a real game, SimHost::save_allowed) -> check_save() (a full SimHost::save: also
 //                refused when a chunk is written EMPTY - a system whose save has not landed, e.g. "anim", whose read
 //                fails, so the save could not be loaded) -> save() hands that save out (kept while nothing ticks).
@@ -356,6 +356,12 @@ public:
     // tab (false, the land tab, for a session that was not loaded).
     void set_build_tab_source(std::function<bool()> source) { build_tab_source_ = std::move(source); }
     bool loaded_build_tab_space() const { return loaded_build_tab_space_; }
+    // #1014 (retail saves its cinematic overlay with the game, writer 0x44c120 / reader 0x44b770 [H]): the host's story
+    // fade and letterbox bars, a section of the "game" chunk (v5) after the build tab, outside the sim and the CRC.
+    // `writer` adds them at each save; with none set the loaded bytes are written back. take_loaded_overlay(): the
+    // loaded save's bytes, once (nullopt: none, or taken already).
+    void set_overlay_writer(std::function<void(ByteWriter&)> writer) { overlay_writer_ = std::move(writer); }
+    std::optional<std::vector<uint8_t>> take_loaded_overlay();
     const commands::SavePoint& load_point() const { return load_point_; }  // {save tick, save digest} of the loaded save
     const sim::LoadReport& load_report() const { return load_report_; }
 
@@ -443,6 +449,9 @@ private:
     bool presentation_taken_ = false;
     std::function<bool()> build_tab_source_;  // #1003
     bool loaded_build_tab_space_ = false;     // #1003: the loaded save's galactic build tab
+    std::function<void(ByteWriter&)> overlay_writer_;  // #1014
+    std::vector<uint8_t> loaded_overlay_;               // #1014: the loaded save's story fade / bars bytes
+    bool overlay_taken_ = false;
     void write_game_state(ByteWriter& w) const;
     bool read_game_state(ByteReader& r);
     void sync_rate_lock(sim::SimHost& h);  // the cinematic rate lock -> pacing + parity, from the current story state

@@ -854,6 +854,12 @@ private:
     uint32_t cine_frame_ = 0;
     void story_script_mode_check();
     void story_script_frame();
+    // #1014: the fade and bars in the "game" chunk; a loaded game's bytes wait for the mode check on the screen the save
+    // comes back to (the battle for a save taken in one, else the galactic map).
+    void story_overlay_write(ByteWriter& w) const;
+    void story_overlay_restore(const std::vector<uint8_t>& bytes);
+    std::optional<std::vector<uint8_t>> story_overlay_pending_;
+    Screen story_overlay_screen_ = Screen::Galactic;
     // Play_Lightning_Effect bolts (battle frames, 30 per second) and the Enable_Fog / Enable_Distance_Fog switches.
     struct StoryLightning {
         std::string name;

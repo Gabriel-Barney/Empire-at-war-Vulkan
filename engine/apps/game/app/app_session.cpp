@@ -696,6 +696,11 @@ void App::session_started(const std::vector<std::string>& diag) {
     // #1003 (GALACTIC_DIALOGS §5.1.1): the build tab is saved with the game; a loaded game re-applies it silently.
     session_->set_build_tab_source([this] { return ui_.galactic_hud.build_space_tab(); });
     if (session_->loaded()) ui_.galactic_hud.restore_build_tab(session_->loaded_build_tab_space());
+    // #1014: the story fade and bars too; a loaded game's come back after the mode check of the screen it returns to
+    // (story_script_mode_check, which clears them on the load's screen change).
+    session_->set_overlay_writer([this](ByteWriter& w) { story_overlay_write(w); });
+    story_overlay_pending_ = session_->loaded() ? session_->take_loaded_overlay() : std::nullopt;
+    story_overlay_screen_ = session_->in_battle() ? Screen::Battle : Screen::Galactic;
     if (session_->loaded() && !session_->story_running()) {
         story_present_.reset();
         story_present_restore();
@@ -774,6 +779,7 @@ void App::end_session() {
         gpu_.hud.clear_image_page(kAdvisorPage);
     }
     light_loop_ = false;
+    story_overlay_pending_.reset();  // #1014: a loaded game's fade / bars not yet restored go with it
     session_.reset();
     ui_.front.set_in_game(false);
 }

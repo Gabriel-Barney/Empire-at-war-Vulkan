@@ -1137,11 +1137,12 @@ commands::SubmitResult GameSession::submit(commands::EventData ev) {
 // --- N1 / t09: save / load (game_session.hpp file comment) ---
 namespace {
 
+// 5 = #1014: the host's story fade and letterbox bars as a section after the build tab (set_overlay_writer);
 // 4 = #1003: the galactic build tab (HUD +0x21ac, GALACTIC_DIALOGS §5.1.1) after banner_sent_; 3 = #921: the linked
 // banner's Begin in flight (banner_sent_) after the presentation section; 2 = ref4 t01: the host's
 // presentation state follows as a section (game_session.hpp, set_presentation_writer); 1 = none. Only the current version
 // is read (docs/DECISIONS.md "Save versions: only the current one until 1.0").
-constexpr uint32_t kGameChunkVersion = 4;
+constexpr uint32_t kGameChunkVersion = 5;
 
 std::string join_names(const std::vector<std::string>& v) {
     std::string s;
@@ -1330,6 +1331,10 @@ void GameSession::write_game_state(ByteWriter& w) const {
     });
     w.boolean(banner_sent_);
     w.boolean(build_tab_source_ ? build_tab_source_() : loaded_build_tab_space_);  // v4 (#1003)
+    put_section(w, [this](ByteWriter& s) {  // v5 (#1014)
+        if (overlay_writer_) overlay_writer_(s);
+        else s.raw(loaded_overlay_);
+    });
 }
 
 bool GameSession::read_game_state(ByteReader& r) {
@@ -1346,9 +1351,18 @@ bool GameSession::read_game_state(ByteReader& r) {
         return false;
     const bool banner = r.boolean();
     const bool space_tab = r.boolean();  // v4 (#1003)
+    std::vector<uint8_t> overlay;        // v5 (#1014)
+    if (!get_section(r, [&](ByteReader& s) {
+            const std::span<const uint8_t> b = s.raw(s.remaining());
+            overlay.assign(b.begin(), b.end());
+            return true;
+        }))
+        return false;
     if (!r.ok()) return false;
     banner_sent_ = banner;
     loaded_build_tab_space_ = space_tab;
+    loaded_overlay_ = std::move(overlay);
+    overlay_taken_ = false;
     loaded_presentation_ = std::move(presentation);
     presentation_taken_ = false;
     paused_ = paused;
@@ -1363,6 +1377,12 @@ std::optional<std::vector<uint8_t>> GameSession::take_loaded_presentation() {
     if (presentation_taken_ || loaded_presentation_.empty()) return std::nullopt;
     presentation_taken_ = true;
     return loaded_presentation_;
+}
+
+std::optional<std::vector<uint8_t>> GameSession::take_loaded_overlay() {
+    if (overlay_taken_ || loaded_overlay_.empty()) return std::nullopt;
+    overlay_taken_ = true;
+    return loaded_overlay_;
 }
 
 std::string GameSession::save_blocker() const {

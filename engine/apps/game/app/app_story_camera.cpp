@@ -10,6 +10,8 @@
 // keys on the tactical frame count (§2.3, 30 per second, a pause stops them), SCROLL_CAMERA on the mode's game seconds.
 #include "game_app.hpp"
 
+#include "alamo/core/bytes.hpp"
+
 namespace alamo_game_app {
 
 namespace {
@@ -259,6 +261,32 @@ void App::story_script_mode_check() {
         story_lua_mode_ = false;
         story_lightning_.clear();  // the effects and fog switches belong to the mode
         story_fog_master_ = story_fog_distance_ = true;
+    }
+    // #1014: a loaded game's fade and bars land once the check has run on the screen the save comes back to (the load's
+    // screen change above cleared them).
+    if (story_overlay_pending_ && screen() == story_overlay_screen_) {
+        story_overlay_restore(*story_overlay_pending_);
+        story_overlay_pending_.reset();
+    }
+}
+
+// #1014 (retail's cinematic overlay is saved with the game, 0x44c120 / 0x44b770 [H]): the fade on the render clock, the
+// bars on the overlay clock, each relative to its clock. [port] Retail's +0x83 "fade in from black on load" byte is
+// unsettled and not ported.
+void App::story_overlay_write(ByteWriter& w) const {
+    story_fade_.write(w, now_s_);
+    story_box_.write(w, story_clock_.now());
+}
+
+void App::story_overlay_restore(const std::vector<uint8_t>& bytes) {
+    ByteReader r(bytes);
+    ScreenFade fade;
+    ScreenLetterbox box;
+    if (fade.read(r, now_s_) && box.read(r, story_clock_.now()) && r.done()) {
+        story_fade_ = fade;
+        story_box_ = box;
+    } else {
+        std::fprintf(stderr, "session: the saved story fade / letterbox did not read; none restored\n");
     }
 }
 

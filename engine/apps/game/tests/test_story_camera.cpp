@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "alamo/core/bytes.hpp"
 #include "alamo/game/story_camera.hpp"
 #include "alamo/test/support.hpp"
 
@@ -60,6 +61,69 @@ void letterbox_test() {
     l.bar_out(2.0, 6.0);  // mid-animation reversal scales the time by the fraction showing
     l.bar_in(2.0, 6.5);   // back in from 0.75
     CHECK(near(l.level(6.5), 0.75f) && near(l.level(6.5 + 0.5), 1.0f));
+}
+
+void save_test() {
+    alamo::test::section("#1014: the fade and the bars are saved with the game, times relative to their clocks");
+    using alamo::ByteReader;
+    using alamo::ByteWriter;
+    {  // a fade-out half way: saved at render time 11, loaded at 100 - still half way, black one second later
+        ScreenFade f;
+        f.fade_out(2.0, 10.0);
+        ByteWriter w;
+        f.write(w, 11.0);
+        ScreenFade g;
+        ByteReader r(w.bytes());
+        CHECK(g.read(r, 100.0) && r.done() && g.active());
+        CHECK(near(g.alpha(100.0), 0.5f) && near(g.alpha(101.0), 1.0f));
+    }
+    {  // black (Fade_Screen_On, or a finished fade-out) stays black; clear stays clear
+        ScreenFade f;
+        f.on();
+        ByteWriter w;
+        f.write(w, 5.0);
+        ScreenFade g;
+        ByteReader r(w.bytes());
+        CHECK(g.read(r, 0.0) && near(g.alpha(0.0), 1.0f));
+        ScreenFade c, d;
+        d.on();
+        ByteWriter wc;
+        c.write(wc, 5.0);
+        ByteReader rc(wc.bytes());
+        CHECK(d.read(rc, 1.0) && !d.active() && near(d.alpha(1.0), 0.0f));
+    }
+    {  // a bad mode byte is refused and leaves the fade as it was
+        ByteWriter w;
+        w.u8(9).f64(0.0).f64(1.0);
+        ScreenFade g;
+        ByteReader r(w.bytes());
+        CHECK(!g.read(r, 0.0) && !g.active());
+    }
+    {  // bars mid Letter_Box_In: saved on the overlay clock at 11 of a 2 s bar-in from 10, loaded at 50 - they continue
+        ScreenLetterbox l;
+        l.bar_in(2.0, 10.0);
+        ByteWriter w;
+        l.write(w, 11.0);
+        ScreenLetterbox m;
+        ByteReader r(w.bytes());
+        CHECK(m.read(r, 50.0) && r.done() && m.hud_hidden());
+        CHECK(near(m.level(50.0), 0.5f) && near(m.level(51.0), 1.0f));
+    }
+    {  // no bars loads no bars and the HUD shown
+        ScreenLetterbox l, m;
+        m.on();
+        ByteWriter w;
+        l.write(w, 3.0);
+        ByteReader r(w.bytes());
+        CHECK(m.read(r, 0.0) && !m.hud_hidden() && near(m.level(0.0), 0.0f));
+    }
+    {  // a level outside 0..1 is refused
+        ByteWriter w;
+        w.f32(2.0f).f32(1.0f).f64(0.0).f64(0.0).boolean(true);
+        ScreenLetterbox m;
+        ByteReader r(w.bytes());
+        CHECK(!m.read(r, 0.0) && !m.hud_hidden());
+    }
 }
 
 ScriptKeyCall call(Vec3 base, float a = 0, float b = 0, float c = 0, bool euler = false, int32_t object = -1, bool rot = false) {
@@ -226,5 +290,6 @@ int main() {
     letterbox_test();
     camera_test();
     leftovers_test();
+    save_test();
     return alamo::test::report("story_camera");
 }

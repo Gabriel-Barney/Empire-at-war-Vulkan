@@ -12,6 +12,11 @@
 #include "alamo/game/battle_fx.hpp"  // ObjectFrame, shot_accel
 #include "alamo/tactical/geometry.hpp"
 
+namespace alamo {
+class ByteWriter;
+class ByteReader;
+}  // namespace alamo
+
 namespace alamo::game {
 
 // One Set_/Transition_Cinematic_Camera_Key / _Target_Key call as the script gave it (§2.4).
@@ -88,6 +93,11 @@ public:
     void clear() { mode_ = Mode::Clear; }  // the mode ended (§1.5)
     float alpha(double now) const;         // 0 clear .. 1 black
     bool active() const { return mode_ != Mode::Clear; }
+    // #1014 (retail saves its cinematic overlay with the game, 0x44c120 / 0x44b770 [H]): the mode and the fade's start
+    // relative to `now` (the render clock at the save / at the load). read() refuses a bad mode or a non-finite time and
+    // then leaves the fade as it was.
+    void write(ByteWriter& w, double now) const;
+    bool read(ByteReader& r, double now);
 
 private:
     enum class Mode : uint8_t { Clear, Out, In, Black };
@@ -107,6 +117,10 @@ public:
     float level(double now) const;
     bool hud_hidden() const { return hud_hidden_; }
     void update(double now);  // finishes a bar-out: the HUD shows again
+    // #1014: the bars' animation (its start relative to `now`, the overlay clock at the save / at the load) and the HUD
+    // flag. read() refuses a level outside 0..1 or a non-finite time and then leaves the bars as they were.
+    void write(ByteWriter& w, double now) const;
+    bool read(ByteReader& r, double now);
 
 private:
     float from_ = 0.0f, to_ = 0.0f;
