@@ -238,17 +238,30 @@ public:
     //              Corruption_N_Mission_Commencing_Speech_Event is queued; without one the faction's
     //              SFXEvent_Tactical_Corruption_Mission_Commencing plays 2D instead.
     //   Success / Failure (the mission's end; Success also for a direct corruption): Corruption_N_Success_Speech_Event /
-    //              Corruption_N_Failure_Speech_Event is queued (none: silent). [port] the planet data +0x2e4 gate on the
-    //              success line [M, meaning unknown] is taken as set; the *_Bink_Hologram_Name talking head is not shown.
+    //              Corruption_N_Failure_Speech_Event is queued (none: silent). corruption_speech still queues it
+    //              directly, but the game no longer calls it for these two: #331 (docs/re/AUDIO_BINARY_ANSWERS.md §5 [H])
+    //              retail hands the line and its Corruption_N_*_Bink_Hologram_Name talking head to the galactic mode's
+    //              External Hologram (game::ExternalHologram), and only when the planet's
+    //              ENABLE_GALACTIC_CORRUPTION_HOLOGRAM flag (+0x2e4, default on) is set.
     // True when something was queued or played.
     enum class CorruptionSpeech : uint8_t { Commencing, Success, Failure };
     struct CorruptionSlot {
         int32_t type = -1;  // Corruption_N_Type (CorruptionTypeEnum)
         std::string commencing, success, failure;
+        std::string success_bink, failure_bink;  // #331 Corruption_N_Success / _Failure_Bink_Hologram_Name (0x371650 / 0x371370)
     };
     static std::vector<CorruptionSlot> corruption_slots(const objects::GameObjectTypes& types, objects::TypeIndex planet_type);
     static std::string_view corruption_speech_event(std::span<const CorruptionSlot> slots, int32_t type, CorruptionSpeech kind);
+    // #331: the talking head of the first slot of that type: success_bink / failure_bink ("" for Commencing or none).
+    static std::string_view corruption_bink(std::span<const CorruptionSlot> slots, int32_t type, CorruptionSpeech kind);
     bool corruption_speech(CorruptionSpeech kind, std::span<const CorruptionSlot> slots, int32_t type);
+    // #331 the External Hologram's speech queue reads (AudioSystem; inactive host: 0 / false / ""):
+    //   hologram_speech  queues `event` like speech() (0x321170) and returns its queue ticket (0 = not queued)
+    //   speech_pending   the ticket's line is still queued or playing (0x320d50)
+    //   current_speech   the speech event playing now (0x320c80; "" none)
+    uint32_t hologram_speech(std::string_view event);
+    bool speech_pending(uint32_t ticket) const;
+    std::string current_speech() const;
     // Movie music (STRATEGIC_GAPS §7.3 / §7.4), called by MovieSlot for the movie's Movies.xml flags: movie_started with the
     // movie-music flag (Has_Credits, +0xD0) starts mode 14 music (kCreditsMusicEvent [M for the name]; one pass, then the
     // previous music resumes), with Halt_Game_Music (+0xD4) stops the game's music; movie_cue = a MusicEvent_Frame cue
@@ -393,11 +406,11 @@ public:
                                                                 const std::function<galactic::SpecialAbilityClass(uint32_t)>& class_of,
                                                                 int32_t local_player);
     // #62 t06: plays that presentation: the ability's SFXEvent_Activate attached to the hero (`user`), its
-    // SFXEvent_Target_Affected attached to the planet object (`planet`, 0 = none). 2D or 3D as the event's data says
-    // (GameAudio::object_sfx; see ability_effect for the 2D [port]). Returns how many started.
+    // SFXEvent_Target_Affected attached to the planet object (`planet`, 0 = none). #331 (0x48e4d0 [H]): an Is_2D event
+    // (SFXEvent +0x2a) plays 2D, unattached (0x2d5290); any other plays on its object (0x2d5320). Returns how many started.
     // [port] tier 3: both start from the planet's position. A hero at a planet has no galactic position of its own in the
     // port; it sits at that planet, so only where a 3D sound would stay if the hero left differs.
-    // Gap (follow-up): the light and particles of 0x48e4d0 are not played (no galactic ability visuals yet).
+    // The light and particles of 0x48e4d0 are galactic_ability_fx (galactic_ability_fx.hpp), shown by the galactic view.
     uint32_t galactic_ability_effect(const objects::GameObjectTypes& types, objects::TypeIndex t, std::string_view ability,
                                      uint64_t user, uint64_t planet, const Vec3& position);
     // mcx4 t13 (MCX4_T13_RE_ANSWERS "Unit_Ability.SFXEvent_GUI_Unit_Ability_Activated family", 0x374b90): `tag` of the

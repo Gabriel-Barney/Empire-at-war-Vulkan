@@ -235,6 +235,7 @@ void GalacticView::attach(const galactic::GalacticSim& sim, int32_t local_player
         }
     camera_.set_look_at({look.x, look.y, 0});
     buffer_.clear();
+    pulses_.clear();  // #331 another galaxy: no light effect carries over
 }
 
 void GalacticView::capture(const sim::SimHost& host) {
@@ -271,6 +272,12 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
     }
     builder_->set_selection(sel);
     builder_->set_route_zoom(camera_.zoom_blend());  // FIXPASS_GALACTIC §3.3: route tint blend with the zoom
+    if (now_s >= 0.0) {  // #331 the ability light effects (wall time); ended ones are dropped
+        const float one[3] = {1.0f, 1.0f, 1.0f};
+        float scratch[3];
+        std::erase_if(pulses_, [&](const auto& e) { return !render::light_pulse_rgb(e.second, now_s, one, scratch); });
+    }
+    builder_->set_light_pulses(pulses_.empty() || now_s < 0.0 ? nullptr : &pulses_, now_s);
     builder_->build(frame_, *models_, main, background);
     // Corruption smoke: kept alive by key; the particles advance on wall time (presentation only, the galactic map
     // animates while paused too [port]).
@@ -289,10 +296,43 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
             if (e.scalars) pattach_->set_effect_scalars(e.key, e.brightness, e.scale, e.energy);  // GRC 4.5 transition ramp
         }
         pattach_->end();
+        // #331 an ability particle object's lifetime ran out: its system stops spawning, its particles finish.
+        std::erase_if(timed_fx_, [&](const TimedParticle& t) {
+            if (!pworld_->valid(t.handle)) return true;
+            if (now_s < 0.0 || now_s < t.release_s) return false;
+            pworld_->release(t.handle);
+            return true;
+        });
         const double dt = now_s >= 0.0 && last_frame_s_ >= 0.0 ? std::clamp(now_s - last_frame_s_, 0.0, 0.1) : 1.0 / 30.0;
         if (now_s >= 0.0) last_frame_s_ = now_s;
         pworld_->update(static_cast<float>(dt));
     }
+#endif
+}
+
+bool GalacticView::spawn_planet_particle(std::string_view type, uint32_t planet, std::span<const std::string> bones,
+                                         int32_t lifetime_frames, double now) {
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    if (!pworld_ || !plib_ || !builder_ || !models_ || type.empty() || planet == 0) return false;
+    const render::GalacticPlanetSnap* p = nullptr;
+    for (const render::GalacticPlanetSnap& s : frame_.planets)
+        if (s.id == static_cast<objects::ObjectId>(planet)) {
+            p = &s;
+            break;
+        }
+    const objects::TypeIndex t = types_.find(std::string(type));
+    if (!p || !types_.valid(t) || types_[t].model.empty()) return false;
+    render::particles::SystemPtr def = plib_->get(types_[t].model);
+    if (!def) return false;
+    const render::Mat3x4 m = builder_->planet_attach_transform(*p, *models_, bones, types_[t].scale);
+    const render::particles::ParticleWorld::Handle h = pworld_->create(std::move(def), m);
+    if (h == 0) return false;
+    const int32_t frames = lifetime_frames > 0 ? lifetime_frames : 30;
+    timed_fx_.push_back({h, (now >= 0.0 ? now : 0.0) + static_cast<double>(frames) / galactic::econ::kFramesPerSecond});
+    return true;
+#else
+    (void)type, (void)planet, (void)bones, (void)lifetime_frames, (void)now;
+    return false;
 #endif
 }
 
@@ -324,6 +364,8 @@ void GalacticView::destroy() {
     plib_.reset();
     pworld_.reset();
 #endif
+    timed_fx_.clear();  // their systems went with the world
+    pulses_.clear();
     if (models_) models_->destroy();
     models_.reset();
     if (portraits_) portraits_->destroy();  // before its models
@@ -626,12 +668,7 @@ bool BattleView::kill_nearest_move_ack(ui::Vec3 p) {
 }
 
 void BattleView::start_light_pulse(uint32_t id, render::LightPulse p, double now) {
-    if (p.type == 0 || id == 0) return;
-    const float one[3] = {1.0f, 1.0f, 1.0f};
-    float scratch[3];
-    if (const auto it = pulses_.find(id); it != pulses_.end() && render::light_pulse_rgb(it->second, now, one, scratch)) return;
-    p.start = now;
-    pulses_[id] = p;
+    (void)render::start_light_pulse(pulses_, id, p, now);
 }
 
 void BattleView::rapid_flash(uint32_t id, double now) {

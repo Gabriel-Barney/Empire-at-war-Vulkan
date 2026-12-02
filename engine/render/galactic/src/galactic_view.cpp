@@ -13,6 +13,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
+#include "alamo/render/hardpoints.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 
 namespace alamo::render {
@@ -785,6 +786,32 @@ std::span<const assets::Mat3x4> GalacticSceneBuilder::pose(RowAnim& a, const Gpu
     return a.world;
 }
 
+assets::Mat3x4 GalacticSceneBuilder::planet_attach_transform(const GalacticPlanetSnap& p, GalacticModelSource& models,
+                                                             std::span<const std::string> bones, float effect_scale) const {
+    const float parent_scale = types_->valid(p.type) ? (*types_)[p.type].scale : 1.0f;
+    assets::Mat3x4 out = object_transform(p.position, kIdentityFacing, parent_scale);
+    if (types_->valid(p.type)) {
+        const std::string name = planet_model(p);
+        const GpuModel* m = name.empty() ? nullptr : models.model(name);
+        if (m && m->asset) {
+            int32_t bone = -1;  // 0x48e6b0: the first listed bone the model has; none: ROOT (0x38d230: else bone 0)
+            for (const std::string& b : bones) {
+                const std::string_view t = ascii_trim(b);
+                if (!t.empty() && (bone = m->asset->skeleton.find(t)) >= 0) break;
+            }
+            if (bone < 0) bone = m->asset->skeleton.find("ROOT");
+            std::span<const assets::Mat3x4> pose;
+            if (p.row < anims_.size() && anims_[p.row].asset == m->asset.get()) pose = anims_[p.row].world;
+            if (bone >= 0) out = attachment_transform(*m->asset, out, pose, bone);
+        }
+    }
+    // 0x38d320: local scale = child / parent Scale_Factor, so the child keeps its own scale.
+    const float k = parent_scale != 0.0f ? effect_scale / parent_scale : effect_scale;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) out.m[r][c] *= k;
+    return out;
+}
+
 void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource& models, std::vector<Instance>& main,
                                  std::vector<Instance>& background, GalacticViewStats* stats) {
     GalacticViewStats st;
@@ -825,8 +852,15 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
         in.lod_bias = ti.lod_bias;
         in.alt = fog ? kFogPlanetAlt : 0;
         // the selected planet pulses towards red (0x3ca480 overrides the cycle colour to 6, 0, 0).
-        if (p.id == sel_.planet && sel_.planet != objects::kNoObjectId && sel_.cycle_darken > 0.0f)
+        if (p.id == sel_.planet && sel_.planet != objects::kNoObjectId && sel_.cycle_darken > 0.0f) {
             in.light_scale = cycle_light_scale(in.light_scale, Vec3{6.0f, 0.0f, 0.0f}, sel_.cycle_phase, sel_.cycle_darken);
+        } else if (pulses_ && p.id != objects::kNoObjectId) {  // #331 a running light effect replaces the RGB
+            if (const auto it = pulses_->find(static_cast<uint64_t>(p.id)); it != pulses_->end()) {
+                const float base[3] = {in.light_scale.x, in.light_scale.y, in.light_scale.z};
+                float rgb[3];
+                if (light_pulse_rgb(it->second, pulse_now_, base, rgb)) in.light_scale = {rgb[0], rgb[1], rgb[2], in.light_scale.w};
+            }
+        }
         in.bone_world = pose(anims_[p.row], m, name, ti, frame.anim_frames + frame.pause_anim_frames, models);
         st.animated += in.bone_world.empty() ? 0u : 1u;
         st.fogged += fog ? 1u : 0u;

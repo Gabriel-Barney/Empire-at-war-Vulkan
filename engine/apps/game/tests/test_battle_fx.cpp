@@ -16,6 +16,7 @@
 
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/battle_fx.hpp"
+#include "alamo/game/galactic_ability_fx.hpp"
 #include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/objects/game_object_types.hpp"
@@ -579,9 +580,61 @@ void test_inactive() {
     CHECK(h.stats().tsw_activations == 0);
 }
 
+// #331 (0x48e4d0 [H]): the light and particle fields of a hero type's <Abilities> entry, by its Name (case-insensitive);
+// the Target_Particle_Bone_Name list in order; the particle type's Particle_Lifetime_Frames, 30 when unset.
+void test_galactic_ability_fx() {
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>G331.xml</File></L>");
+    files.add("Data\\XML\\G331.xml", R"(<?xml version="1.0"?>
+<G>
+ <SpaceUnit Name="G_Death_Star">
+  <Abilities SubObjectList="Yes">
+   <Planet_Destruction_Ability Name="G_Destroy">
+    <Owner_Light_Effect_Type>Smooth_Pulse</Owner_Light_Effect_Type>
+    <Owner_Light_Effect_Color>0.5, 1.0, 2.0</Owner_Light_Effect_Color>
+    <Owner_Light_Effect_Duration>1.5</Owner_Light_Effect_Duration>
+    <Owner_Light_Effect_Pulse_Count>3</Owner_Light_Effect_Pulse_Count>
+    <Owner_Particle_Effect>G_Charge</Owner_Particle_Effect>
+    <Owner_Particle_Bone_Name>MuzzleA_00</Owner_Particle_Bone_Name>
+    <Target_Light_Effect_Type>Color_Flash</Target_Light_Effect_Type>
+    <Target_Light_Effect_Color>3, 0, 0</Target_Light_Effect_Color>
+    <Target_Light_Effect_Duration>0.5</Target_Light_Effect_Duration>
+    <Target_Particle_Effect> G_Boom </Target_Particle_Effect>
+    <Target_Particle_Bone_Name>B_Core, B_Shell</Target_Particle_Bone_Name>
+   </Planet_Destruction_Ability>
+   <Siphon_Credits_Ability Name="G_Bare"><SFXEvent_Activate>X</SFXEvent_Activate></Siphon_Credits_Ability>
+  </Abilities>
+ </SpaceUnit>
+ <Particle Name="G_Boom"><Galactic_Model_Name>p_boom.alo</Galactic_Model_Name><Particle_Lifetime_Frames>45</Particle_Lifetime_Frames></Particle>
+ <Particle Name="G_Charge"><Galactic_Model_Name>p_charge.alo</Galactic_Model_Name></Particle>
+</G>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    const objects::TypeIndex ds = types.resolve_name("G_Death_Star");
+    CHECK(ds != objects::kNone);
+    if (ds == objects::kNone) return;
+    const GalacticAbilityFx fx = galactic_ability_fx(types, ds, "g_destroy");
+    CHECK(!fx.empty());
+    CHECK(fx.owner_light.type == 3 && fx.owner_light.color[0] == 0.5f && fx.owner_light.color[2] == 2.0f &&
+          fx.owner_light.duration == 1.5f && fx.owner_light.pulses == 3);
+    CHECK(fx.target_light.type == 1 && fx.target_light.color[0] == 3.0f && fx.target_light.color[1] == 0.0f &&
+          fx.target_light.duration == 0.5f && fx.target_light.pulses == 1);
+    CHECK(fx.owner_particle.type == "G_Charge" && fx.owner_particle.bones.size() == 1 && fx.owner_particle.bones[0] == "MuzzleA_00" &&
+          fx.owner_particle.lifetime_frames == 30);
+    CHECK(fx.target_particle.type == "G_Boom" && fx.target_particle.bones.size() == 2 && fx.target_particle.bones[0] == "B_Core" &&
+          fx.target_particle.bones[1] == "B_Shell" && fx.target_particle.lifetime_frames == 45);
+    CHECK(galactic_ability_fx(types, ds, "G_Bare").empty());
+    CHECK(galactic_ability_fx(types, ds, "Other").empty());
+    CHECK(galactic_ability_fx(types, objects::kNone, "G_Destroy").empty());
+}
+
 }  // namespace
 
 int main() {
+    test_galactic_ability_fx();
     test_tsw_cues();
     test_lob_cues();
     test_noise();

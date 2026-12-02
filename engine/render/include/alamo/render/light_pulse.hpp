@@ -62,4 +62,17 @@ inline bool light_pulse_rgb(const LightPulse& p, double now, const float base[3]
     return true;
 }
 
+// Starts `p` on object `id` at `now` (0x48e4d0 / 0x48e880 [H]): only when the object runs no light effect, so a running
+// pulse is kept; a pulse that has ended is replaced. Type 0 or id 0: nothing. True when it started.
+template <class Map>
+inline bool start_light_pulse(Map& pulses, uint64_t id, LightPulse p, double now) {
+    if (p.type == 0 || id == 0) return false;
+    const float one[3] = {1.0f, 1.0f, 1.0f};
+    float scratch[3];
+    if (const auto it = pulses.find(id); it != pulses.end() && light_pulse_rgb(it->second, now, one, scratch)) return false;
+    p.start = now;
+    pulses[id] = p;
+    return true;
+}
+
 }  // namespace alamo::render

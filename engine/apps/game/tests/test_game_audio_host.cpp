@@ -15,6 +15,7 @@
 
 #include "alamo/commands/command.hpp"  // #805: respond takes orders
 #include "alamo/core/file_provider.hpp"
+#include "alamo/game/external_hologram.hpp"
 #include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/tactical/combat/hero_clash.hpp"
@@ -855,6 +856,55 @@ void test_corruption_speech() {
 #endif
 }
 
+// #331 (0x362510 / 0x3639d0 [H]): the External Hologram. An offer is taken only while nothing is pending or running; the
+// frame update starts the line and its looping Bink when no other line plays, drops the pair when one does, and stops
+// the Bink when the line is no longer queued or playing. Nothing happens while a modal dialog is open.
+void test_external_hologram_331() {
+    using A = ExternalHologram::Action::Kind;
+    using H = GameAudioHost;
+    std::vector<H::CorruptionSlot> slots(2);
+    slots[0].type = 4;
+    slots[0].success = "PIR_WIN";
+    slots[0].success_bink = "Bossk_Loop";
+    slots[0].failure_bink = "Bossk_Loop_F";
+    slots[1].type = 3;
+    CHECK(H::corruption_bink(slots, 4, H::CorruptionSpeech::Success) == "Bossk_Loop");
+    CHECK(H::corruption_bink(slots, 4, H::CorruptionSpeech::Failure) == "Bossk_Loop_F");
+    CHECK(H::corruption_bink(slots, 4, H::CorruptionSpeech::Commencing).empty() && H::corruption_bink(slots, 3, H::CorruptionSpeech::Success).empty());
+    ExternalHologram x;
+    CHECK(!x.offer("", "Bossk_Loop") && !x.offer("PIR_WIN", " "));  // [port] both needed
+    CHECK(x.offer(" PIR_WIN ", "Bossk_Loop"));
+    CHECK(!x.offer("OTHER", "Other_Loop"));          // pending: refused, not queued
+    CHECK(x.update("", false, true).kind == A::None);  // a modal dialog: waits
+    ExternalHologram::Action a = x.update("", false, false);
+    CHECK(a.kind == A::Start && a.speech == "PIR_WIN" && a.bink == "Bossk_Loop" && x.running());
+    CHECK(x.update("", true, false).kind == A::None);         // queued, not playing yet: started once only
+    CHECK(x.update("pir_win", true, false).kind == A::None);  // playing
+    CHECK(!x.offer("OTHER", "Other_Loop"));                   // running: refused
+    a = x.update("", false, false);                           // the line ended
+    CHECK(a.kind == A::Stop && a.speech == "PIR_WIN" && !x.running() && x.pending_speech().empty());
+    CHECK(x.offer("PIR_WIN", "Bossk_Loop"));
+    a = x.update("OTHER_LINE", false, false);  // another line plays: the pair is dropped
+    CHECK(a.kind == A::Abort && !x.running() && x.pending_speech().empty());
+    CHECK(x.update("", false, false).kind == A::None);
+#ifdef ALAMO_GAME_HAVE_AUDIO
+    GameData data;
+    auto tree = make_tree(true);
+    tree->add("Data\\XML\\SpeechEvents.xml", "<SpeechEvents><SpeechEvent Name=\"PIR_WIN\"><Files> W_ENG.MP3 </Files></SpeechEvent></SpeechEvents>");
+    data.files = std::move(tree);
+    GameAudioHost h;
+    CHECK(h.init(data, AudioBackendKind::Null, 7));
+    if (!h.active()) return;
+    CHECK(h.current_speech().empty() && !h.speech_pending(0));
+    const uint32_t ticket = h.hologram_speech("PIR_WIN");
+    CHECK(ticket != 0 && h.speech_pending(ticket));
+    CHECK(h.hologram_speech("NO_SUCH_LINE") == 0);
+    h.system()->stop_all_speech();
+    h.update(0.1);
+    CHECK(!h.speech_pending(ticket));
+#endif
+}
+
 #ifdef ALAMO_GAME_HAVE_AUDIO
 // aud1 (legacy docs/re/AUDIO.md §9): a scripted land battle (Temperate, rain) and a space battle through GameAudioHost - ambient then
 // battle music from the map terrain's list, the weather loop and SFXEvent_Weather_Begin, an AnimationSFXMaps SOUND row,
@@ -1152,13 +1202,15 @@ void test_galactic_activate_t06() {
     if (!h.active()) return;
     h.set_listener(Vec3{0, 0, 100}, Vec3{0, 0, 0});
     CHECK(h.galactic_ability_effect(types, hero, "Sab", 5, 9, Vec3{10, 0, 0}) == 2);
-    bool user = false, target = false;
+    // #331 (0x48e4d0 [H]): an Is_2D event (SFXEvent +0x2a) plays 2D unattached (0x2d5290), else 3D on its object (0x2d5320).
+    bool user = false, user_attached = false, target = false;
     for (const audio::LogEntry& e : h.system()->log()) {
         if (e.op != audio::LogOp::SfxStart) continue;
-        user = user || (e.event == "Sab_Line" && e.owner == 5);
+        user = user || (e.event == "Sab_Line" && e.owner == 0);
+        user_attached = user_attached || (e.event == "Sab_Line" && e.owner == 5);
         target = target || (e.event == "Sab_Target" && e.owner == 9);
     }
-    CHECK(user && target);
+    CHECK(user && !user_attached && target);
     CHECK(h.galactic_ability_effect(types, hero, "Sab", 5, 0, Vec3{10, 0, 0}) == 1);  // no planet object: the activation only
     CHECK(h.galactic_ability_effect(types, hero, "Clean", 5, 9, Vec3{}) == 1 && starts(h, "Clean_Line") == 1);
     CHECK(h.galactic_ability_effect(types, hero, "Other", 5, 9, Vec3{}) == 0);
@@ -2469,6 +2521,7 @@ int main() {
     test_retreat_refusal_tag();         // mcx4 t13
     test_intro_speech_t07();
     test_corruption_speech();  // #62 t05
+    test_external_hologram_331();
     test_aud2();
     test_presentation_events_ref2();  // ref2 t02
     test_unit_responses_50();          // #50 t02

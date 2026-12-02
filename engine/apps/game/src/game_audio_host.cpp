@@ -272,6 +272,11 @@ std::vector<GameAudioHost::CorruptionSlot> GameAudioHost::corruption_slots(const
         {"Corruption_3_Type", "Corruption_3_Mission_Commencing_Speech_Event", "Corruption_3_Success_Speech_Event",
          "Corruption_3_Failure_Speech_Event"},
     };
+    static constexpr const char* kBinks[3][2] = {  // #331
+        {"Corruption_1_Success_Bink_Hologram_Name", "Corruption_1_Failure_Bink_Hologram_Name"},
+        {"Corruption_2_Success_Bink_Hologram_Name", "Corruption_2_Failure_Bink_Hologram_Name"},
+        {"Corruption_3_Success_Bink_Hologram_Name", "Corruption_3_Failure_Bink_Hologram_Name"},
+    };
     std::vector<CorruptionSlot> out;
     if (planet_type >= types.size()) return out;
     for (const auto& f : kFields) {
@@ -281,6 +286,8 @@ std::vector<GameAudioHost::CorruptionSlot> GameAudioHost::corruption_slots(const
         s.commencing = std::string(ascii_trim(types.get_string(planet_type, f[1])));
         s.success = std::string(ascii_trim(types.get_string(planet_type, f[2])));
         s.failure = std::string(ascii_trim(types.get_string(planet_type, f[3])));
+        s.success_bink = std::string(ascii_trim(types.get_string(planet_type, kBinks[&f - kFields][0])));
+        s.failure_bink = std::string(ascii_trim(types.get_string(planet_type, kBinks[&f - kFields][1])));
         out.push_back(std::move(s));
     }
     return out;
@@ -294,6 +301,16 @@ std::string_view GameAudioHost::corruption_speech_event(std::span<const Corrupti
         case CorruptionSpeech::Success: return s.success;
         case CorruptionSpeech::Failure: return s.failure;
         }
+    }
+    return {};
+}
+
+std::string_view GameAudioHost::corruption_bink(std::span<const CorruptionSlot> slots, int32_t type, CorruptionSpeech kind) {
+    for (const CorruptionSlot& s : slots) {  // 0x371650 / 0x371370: slots 1, 2, 3 in order, the first match
+        if (s.type != type) continue;
+        return kind == CorruptionSpeech::Success ? std::string_view(s.success_bink)
+               : kind == CorruptionSpeech::Failure ? std::string_view(s.failure_bink)
+                                                   : std::string_view{};
     }
     return {};
 }
@@ -408,6 +425,17 @@ void GameAudioHost::ui(std::string_view event) {
 void GameAudioHost::speech(std::string_view event) {
     if (game_ && !event.empty() && game_->speech(event)) ++stats_.speech;
 }
+
+uint32_t GameAudioHost::hologram_speech(std::string_view event) {
+    if (!game_ || event.empty()) return 0;
+    const uint32_t ticket = game_->speech(event);
+    if (ticket != 0) ++stats_.speech;
+    return ticket;
+}
+
+bool GameAudioHost::speech_pending(uint32_t ticket) const { return system_ && ticket != 0 && system_->speech_pending(ticket); }
+
+std::string GameAudioHost::current_speech() const { return system_ ? system_->current_speech() : std::string{}; }
 
 void GameAudioHost::faction_sfx(std::string_view faction_tag) {
     if (!game_) return;
@@ -1793,6 +1821,9 @@ const audio::UnitSounds& GameAudioHost::sounds(const objects::GameObjectTypes&, 
 }
 void GameAudioHost::ui(std::string_view) {}
 void GameAudioHost::speech(std::string_view) {}
+uint32_t GameAudioHost::hologram_speech(std::string_view) { return 0; }
+bool GameAudioHost::speech_pending(uint32_t) const { return false; }
+std::string GameAudioHost::current_speech() const { return {}; }
 void GameAudioHost::faction_sfx(std::string_view) {}
 void GameAudioHost::negative_feedback() {}
 uint32_t GameAudioHost::options_sfx_test() { return 0; }

@@ -279,6 +279,8 @@ public:
     bool hide_autoresolve() const { return hide_autoresolve_; }
     bool advisor_enabled(uint8_t mode) const { return mode < 3 && advisor_[mode]; }
     bool retreat_disabled(std::string_view faction) const;  // DISABLE_RETREAT: that faction cannot retreat
+    // ENABLE_GALACTIC_CORRUPTION_HOLOGRAM (planet type name, flag): the planet's corruption success / failure talking head
+    // and line play (game::ExternalHologram). #331: on unless the story turned it off [H for the gate, M for the default].
     bool corruption_hologram(std::string_view planet) const;
     // SHOW_*_SLOT / SHOW_SPECIAL_SLOT: the slot (RAID, SMUGGLE, STEAL, BLACK_MARKET, SABOTAGE, CORRUPTION, ...) is forced
     // visible on that planet (§5.7).

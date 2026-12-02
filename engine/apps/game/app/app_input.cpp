@@ -4,6 +4,7 @@
 #include "alamo/data/values.hpp"  // data::trim
 #include "alamo/galactic/economy.hpp"  // build countdown speech
 #include "alamo/galactic/leader_planet.hpp"
+#include "alamo/game/galactic_ability_fx.hpp"  // #331
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"  // aud1 t03
 #endif
@@ -42,7 +43,57 @@ void App::corruption_speech_feedback() {
         const GameAudioHost::CorruptionSpeech kind = n.kind == K::Commencing ? GameAudioHost::CorruptionSpeech::Commencing
                                                      : n.kind == K::Success  ? GameAudioHost::CorruptionSpeech::Success
                                                                              : GameAudioHost::CorruptionSpeech::Failure;
-        audio_.corruption_speech(kind, GameAudioHost::corruption_slots(data_.types, static_cast<objects::TypeIndex>(t)), n.type);
+        const std::vector<GameAudioHost::CorruptionSlot> slots = GameAudioHost::corruption_slots(data_.types, static_cast<objects::TypeIndex>(t));
+        if (kind == GameAudioHost::CorruptionSpeech::Commencing) {
+            audio_.corruption_speech(kind, slots, n.type);
+            continue;
+        }
+        // #331 (0x28bf10 / 0x52bf50 -> 0x362510 [H]): the success / failure line and its talking head go to the galactic
+        // mode's External Hologram, when the planet's ENABLE_GALACTIC_CORRUPTION_HOLOGRAM flag is on; a pair already
+        // pending or running refuses it.
+        if (!story_present_.corruption_hologram(data_.types.name(static_cast<objects::TypeIndex>(t)))) continue;
+        (void)hologram_.offer(GameAudioHost::corruption_speech_event(slots, n.type, kind), GameAudioHost::corruption_bink(slots, n.type, kind));
+    }
+}
+
+void App::hologram_reset() {
+    if (!hologram_movie_.empty() && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), hologram_movie_)) {
+        advisor_movie_.stop(audio_);
+        gpu_.hud.clear_image_page(kAdvisorPage);
+    }
+    hologram_.reset();
+    hologram_ticket_ = 0;
+    hologram_movie_.clear();
+}
+
+// #331 the galactic mode's frame update 0x3639d0 (external_hologram.hpp): only on the galactic screen. Start queues the
+// line and plays the Bink looping on the command bar's advisor slot (0x2fc7a0(name, 1), the slot the story's talking
+// heads use; it replaces what the slot plays). [port] a story dialog's MOVIE on the slot keeps it (the line still
+// plays), as for the tactical intro movie. Stop ends the Bink when its line is gone.
+void App::hologram_step() {
+    if (!session_ || screen() != Screen::Galactic) return;
+    using A = game::ExternalHologram::Action::Kind;
+    const game::ExternalHologram::Action a = hologram_.update(audio_.current_speech(), audio_.speech_pending(hologram_ticket_),
+                                                              ui_.gui.has_focus());
+    if (a.kind == A::Start) {
+        hologram_ticket_ = audio_.hologram_speech(a.speech);
+        std::string err;
+        if (story_movie_) {
+            // the story's talking head stays
+        } else if (advisor_movie_.open(data_, audio_, a.bink, true, &err)) {
+            light_loop_ = false;  // the hologram owns the advisor slot now
+            intro_movie_line_.clear();
+            hologram_movie_ = a.bink;
+        } else {
+            std::fprintf(stderr, "corruption hologram %s: %s\n", a.bink.c_str(), err.c_str());
+        }
+    } else if (a.kind == A::Stop) {
+        hologram_ticket_ = 0;
+        if (!hologram_movie_.empty() && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), hologram_movie_)) {
+            advisor_movie_.stop(audio_);  // 0x30ac40
+            gpu_.hud.clear_image_page(kAdvisorPage);
+        }
+        hologram_movie_.clear();
     }
 }
 
@@ -61,9 +112,33 @@ void App::special_feedback() {
             if (a.planet >= g->planets().size() || a.type >= data_.types.size()) continue;
             const galactic::PlanetState& p = g->planets()[a.planet];
             const uint64_t planet = g->store().exists(p.object) ? static_cast<uint64_t>(g->store().id(p.object)) : 0u;
-            if (audio_.galactic_ability_effect(data_.types, static_cast<objects::TypeIndex>(a.type), g->special_def(a.ability).name,
-                                               static_cast<uint64_t>(a.hero), planet, p.position) != 0)
+            const objects::TypeIndex hero_type = static_cast<objects::TypeIndex>(a.type);
+            const std::string& ability = g->special_def(a.ability).name;
+            if (audio_.galactic_ability_effect(data_.types, hero_type, ability, static_cast<uint64_t>(a.hero), planet, p.position) != 0)
                 ++special_sfx_;
+            // #331 its lights and particles (galactic_ability_fx.hpp). The user's light runs on the hero, which the
+            // galactic map does not draw (an orbiting hero is a HUD button), so only the planet's shows. [port] tier 3:
+            // the hero has no galactic model or position of its own in the port; its particle plays at the planet it
+            // sits at (ROOT; Owner_Particle_Bone_Name names bones of the hero's model). No vanilla galactic ability sets
+            // an owner particle.
+            const game::GalacticAbilityFx fx = game::galactic_ability_fx(data_.types, hero_type, ability);
+            if (fx.empty()) continue;
+            const auto pulse = [](const tactical::abilities::LightEffectDesc& l) {
+                render::LightPulse r;
+                r.type = l.type;
+                std::copy(l.color, l.color + 3, r.c1);
+                std::copy(l.color2, l.color2 + 3, r.c2);
+                r.duration = l.duration;
+                r.pulses = l.pulses;
+                return r;
+            };
+            if (a.hero != 0) gview_.start_light_pulse(static_cast<uint64_t>(a.hero), pulse(fx.owner_light), now_s_);
+            if (planet != 0) {
+                gview_.spawn_planet_particle(fx.owner_particle.type, static_cast<uint32_t>(planet), {}, fx.owner_particle.lifetime_frames, now_s_);
+                gview_.start_light_pulse(planet, pulse(fx.target_light), now_s_);
+                gview_.spawn_planet_particle(fx.target_particle.type, static_cast<uint32_t>(planet), fx.target_particle.bones,
+                                             fx.target_particle.lifetime_frames, now_s_);
+            }
         }
     }
     for (const galactic::GalacticEvent& e : batch) {
