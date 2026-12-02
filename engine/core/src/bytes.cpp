@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/log.hpp"
 
 namespace alamo {
 namespace {
@@ -13,6 +14,18 @@ bool fail(std::string* err, std::string msg) {
     return false;
 }
 }  // namespace
+
+bool save_version_current(std::string_view chunk, uint32_t version, std::initializer_list<uint32_t> current) {
+    std::string reads;
+    for (const uint32_t v : current) {
+        if (v == version) return true;
+        reads += (reads.empty() ? "" : " or ") + std::to_string(v);
+    }
+    log::write(log::Level::Warn, "save",
+               "load: " + std::string(chunk) + " is save version " + std::to_string(version) + "; this build reads only version " + reads +
+                   " (docs/DECISIONS.md \"Save versions: only the current one until 1.0\")");
+    return false;
+}
 
 ByteWriter& ByteWriter::u8(uint8_t v) {
     buf_.push_back(v);

@@ -2,6 +2,7 @@
 // for the CRC log files. (The command wire format lives in engine/commands.)
 #pragma once
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
@@ -81,6 +82,12 @@ bool get_section(ByteReader& r, F&& fn) {
     ByteReader sub(d);
     return fn(sub) && sub.ok() && sub.done();
 }
+
+// A saved system's own version check (docs/DECISIONS.md "Save versions: only the current one until 1.0"): true when
+// `version` is one of `current` (a system that writes two layouts, e.g. AI lane off / on, lists both). Otherwise false,
+// and a warning on the "save" log channel names `chunk` (the save chunk, or the chunk and the system inside it), the
+// saved version and the version(s) this build reads.
+bool save_version_current(std::string_view chunk, uint32_t version, std::initializer_list<uint32_t> current);
 
 // Whole-file helpers (binary mode, so text is byte-identical on every platform/CRT).
 bool read_text_file(const std::string& path, std::string& out, std::string* err = nullptr);

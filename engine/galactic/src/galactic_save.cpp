@@ -48,45 +48,25 @@ namespace alamo::galactic {
 
 namespace {
 
-// v2: + i32 victory hold; v3 (q6, AI_GALACTIC_TOKENS §9.4): + PlanetState::built_objects; v4 (A2k t04 /
-// t01): + i32 x 2 build queue phases per planet, - the two PlanetState build bonus floats (the production modifiers are
-// derived, GalacticSim::production_bonus); v5: + the Prefer_Ground_Over_Space false ids; v6: + the
-// deferred victory tests; v7 (2026-11-13, [port: Gabriel]): + the fleet / ship names. Only the current version is read,
-// and v6 (no names: read as none), so saves from before the names still load. v8 (galab): + per player the home planet,
-// per planet the siphon source type / object and the bonus holder, then the neutralized counts {player, type, count};
-// v6 / v7 read them as the session's start() values (home) and none. v9: + the structure marker memory
-// {i32 object, i32 slot, i32 marker}, object-id-ascending, live objects only; v6 - v8 read it as none. v10:
-// + per planet the initial-placement list {u32 count, u32 type...} (Special_Case_Production), then the campaign's
-// auto-resolve rules {bool disabled, bool story campaign, u32 count, {u32 planet type, bool land}...}; v6 - v9 keep the
-// session's start() values. v11: + last, the fleets holding the sticky story auto-resolve lock {u32 count,
-// u32 fleet index...} ascending; v10 and older derive it from each fleet's current contents. v12: + the company
-// survivor records. v13: + last, per player (player order) the planet_upgrades list {u32 count, {u32 planet, u32 type}...};
-// v12 and older rebuild them from each planet's corruption type ([port] tier 3, save format): as a completion with old
-// type none and P = the first Benefits_From_Corruption player.
-// v14 (#459): + last, the planets' persistent upgrade objects {u32 planets with records, {u32 planet, u32 n, {u32 type,
-// i32 owner, i32 frame}...}...} planet-ascending; v13 and older read none.
-// v15 (#456): + last, the fleets whose counts_for_starbase (fleet data +0x94) is clear {u32 count, u32 fleet index...}
-// ascending; v14 and older read every fleet as set.
-// v16 (#191): + last, the objects' paid costs {u32 count, {i32 ObjectId, f32 credits}...} id-ascending; v15 and older read
-// none (a sold object then refunds half its build cost).
-// v17 (#515): + last, the fleet-lead units {u32 count, i32 ObjectId...} ascending, live objects only; v16 and older
-// read none.
-constexpr uint32_t kGalacticSaveVersion = 17;  // 17: + the fleet-lead units after the paid costs (#515)
-constexpr uint32_t kGalacticSaveVersionNoLeads = 16;
-constexpr uint32_t kGalacticSaveVersionNoPaidCosts = 15;
-constexpr uint32_t kGalacticSaveVersionNoStarbaseFlag = 14;
-constexpr uint32_t kGalacticSaveVersionNoUpgradeObjects = 13;
-constexpr uint32_t kGalacticSaveVersionNoPlanetUpgrades = 12;
-constexpr uint32_t kGalacticSaveVersionNoSurvivors = 11;
-constexpr uint32_t kGalacticSaveVersionNoLocks = 10;
-constexpr uint32_t kGalacticSaveVersionNoPlacement = 9;
-// limit: guard not a limit: save format version 8 (before the marker slots)
-constexpr uint32_t kGalacticSaveVersionNoSlots = 8;
-constexpr uint32_t kGalacticSaveVersionNoGalab = 7;
-constexpr uint32_t kGalacticSaveVersionNoNames = 6;
-// v2: BattleRequest::linked; v3: BattleRequest::sandbox (q6); v4: ArCombatant::strength_bonus; v5: ArCombatant::spawned /
-// shot (#193); v6: ArCombatant::planet (#558); v7: BattleForces::flagship_contents (#758: per force, the units then their
-// flagships; v1 - v6 read none)
+// GalacticSim versions: v2: + i32 victory hold; v3 (q6, AI_GALACTIC_TOKENS §9.4): + PlanetState::built_objects; v4 (A2k
+// t04 / t01): + i32 x 2 build queue phases per planet, - the two PlanetState build bonus floats (the production modifiers
+// are derived, GalacticSim::production_bonus); v5: + the Prefer_Ground_Over_Space false ids; v6: + the deferred victory
+// tests; v7 (2026-11-13, [port: Gabriel]): + the fleet / ship names; v8 (galab): + per player the home planet, per planet
+// the siphon source type / object and the bonus holder, then the neutralized counts {player, type, count}; v9: + the
+// structure marker memory {i32 object, i32 slot, i32 marker}, object-id-ascending, live objects only; v10: + per planet
+// the initial-placement list {u32 count, u32 type...} (Special_Case_Production), then the campaign's auto-resolve rules
+// {bool disabled, bool story campaign, u32 count, {u32 planet type, bool land}...}; v11: + the fleets holding the sticky
+// story auto-resolve lock {u32 count, u32 fleet index...} ascending; v12: + the company survivor records; v13 (#68): + per
+// player (player order) the planet_upgrades list {u32 count, {u32 planet, u32 type}...}; v14 (#459): + the planets'
+// persistent upgrade objects {u32 planets with records, {u32 planet, u32 n, {u32 type, i32 owner, i32 frame}...}...}
+// planet-ascending; v15 (#456): + the fleets whose counts_for_starbase (fleet data +0x94) is clear {u32 count, u32 fleet
+// index...} ascending; v16 (#191): + the objects' paid costs {u32 count, {i32 ObjectId, f32 credits}...} id-ascending;
+// v17 (#515): + last, the fleet-lead units {u32 count, i32 ObjectId...} ascending, live objects only.
+// Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0").
+constexpr uint32_t kGalacticSaveVersion = 17;
+// ConflictManager versions: v2: BattleRequest::linked; v3: BattleRequest::sandbox (q6); v4: ArCombatant::strength_bonus;
+// v5: ArCombatant::spawned / shot (#193); v6: ArCombatant::planet (#558); v7: BattleForces::flagship_contents (#758: per
+// force, the units then their flagships). Only the current version is read.
 constexpr uint32_t kConflictSaveVersion = 7;
 
 using records::get_handle;
@@ -229,10 +209,7 @@ void GalacticSim::write(ByteWriter& w) const {
 bool GalacticSim::read(ByteReader& r) {
     const objects::ObjectStore& st = *store_;
     const uint32_t version = r.u32();
-    if ((version != kGalacticSaveVersion && version != kGalacticSaveVersionNoLeads && version != kGalacticSaveVersionNoPaidCosts && version != kGalacticSaveVersionNoStarbaseFlag && version != kGalacticSaveVersionNoUpgradeObjects && version != kGalacticSaveVersionNoPlanetUpgrades && version != kGalacticSaveVersionNoSurvivors && version != kGalacticSaveVersionNoLocks && version != kGalacticSaveVersionNoPlacement && version != kGalacticSaveVersionNoSlots && version != kGalacticSaveVersionNoGalab &&
-         version != kGalacticSaveVersionNoNames) ||
-        !r.ok())
-        return false;
+    if (!r.ok() || !save_version_current("galactic.state (GalacticSim)", version, {kGalacticSaveVersion})) return false;
     const uint32_t rows = r.u32(), routes = r.u32(), types = r.u32(), np = r.u32();
     if (!r.ok() || rows != planets_.size() || routes != map_.routes.size() || types != rules_->types.size() ||
         np != players_.size())
@@ -363,8 +340,8 @@ bool GalacticSim::read(ByteReader& r) {
             if (!r.ok() || !player_ok(e.first)) return false;
         }
     }
-    std::vector<std::pair<int32_t, std::string>> names;  // v7 ([port] fleet / ship names)
-    if (version >= 7) {
+    std::vector<std::pair<int32_t, std::string>> names;  // [port] fleet / ship names
+    {
         uint32_t nn = 0;
         if (!r.count(nn, 8)) return false;
         names.resize(nn);
@@ -379,25 +356,18 @@ bool GalacticSim::read(ByteReader& r) {
             if (i > 0 && names[i].first <= names[i - 1].first) return false;  // ascending, unique
         }
     }
-    std::vector<NeutralizedEntry> neutralized;
-    for (size_t i = 0; i < players.size(); ++i)  // galab (v8); older saves: the session's start() home, no state
-        players[i].home = i < players_.size() ? players_[i].home : kInvalidPlanet;
-    for (PlanetState& p : planets) {
-        p.siphon_type = kNoIndex;
-        p.siphon_source = 0;
-        p.bonus_holder = kNoPlayer;
+    std::vector<NeutralizedEntry> neutralized;  // galab
+    for (PlayerState& p : players) {
+        p.home = r.u32();
+        if (!r.ok() || (p.home != kInvalidPlanet && p.home >= rows)) return false;
     }
-    if (version >= 8) {
-        for (PlayerState& p : players) {
-            p.home = r.u32();
-            if (!r.ok() || (p.home != kInvalidPlanet && p.home >= rows)) return false;
-        }
-        for (PlanetState& p : planets) {
-            p.siphon_type = r.u32();
-            p.siphon_source = r.i32();
-            p.bonus_holder = r.i32();
-            if (!r.ok() || (p.siphon_type != kNoIndex && p.siphon_type >= types) || !player_ok(p.bonus_holder)) return false;
-        }
+    for (PlanetState& p : planets) {
+        p.siphon_type = r.u32();
+        p.siphon_source = r.i32();
+        p.bonus_holder = r.i32();
+        if (!r.ok() || (p.siphon_type != kNoIndex && p.siphon_type >= types) || !player_ok(p.bonus_holder)) return false;
+    }
+    {
         const uint32_t nn = r.u32();
         if (!r.ok() || nn > types * np) return false;
         neutralized.resize(nn);
@@ -412,8 +382,8 @@ bool GalacticSim::read(ByteReader& r) {
                 return false;  // ascending, unique
         }
     }
-    std::vector<StructureSlot> slots;  // map1 t06 (v9)
-    if (version >= 9) {
+    std::vector<StructureSlot> slots;  // map1 t06
+    {
         uint32_t nslots = 0;
         if (!r.count(nslots, 12)) return false;
         slots.resize(nslots);
@@ -425,22 +395,18 @@ bool GalacticSim::read(ByteReader& r) {
             if (i > 0 && slots[i].object <= slots[i - 1].object) return false;  // ascending, unique
         }
     }
-    if (version >= 10) {  // mcx4 t01; older saves keep the session's start() lists (planets is a copy of planets_)
-        for (PlanetState& p : planets) {
-            uint32_t nt = 0;
-            if (!r.count(nt, 4)) return false;
-            p.initial_placement.resize(nt);
-            for (uint32_t& t : p.initial_placement) {
-                t = r.u32();
-                if (!r.ok() || t >= types) return false;
-            }
+    for (PlanetState& p : planets) {  // mcx4 t01
+        uint32_t nt = 0;
+        if (!r.count(nt, 4)) return false;
+        p.initial_placement.resize(nt);
+        for (uint32_t& t : p.initial_placement) {
+            t = r.u32();
+            if (!r.ok() || t >= types) return false;
         }
     }
-    bool ar_disabled = story_.autoresolve_disabled, ar_story = story_.story_campaign;  // mcx4 t07; older saves: start()'s values
-    std::vector<std::pair<uint32_t, bool>> ar_excl = story_.autoresolve_exclusions;
-    if (version >= 10) {
-        ar_disabled = r.boolean();
-        ar_story = r.boolean();
+    const bool ar_disabled = r.boolean(), ar_story = r.boolean();  // mcx4 t07
+    std::vector<std::pair<uint32_t, bool>> ar_excl;
+    {
         uint32_t n_excl = 0;
         if (!r.count(n_excl, 5)) return false;
         ar_excl.resize(n_excl);
@@ -450,7 +416,7 @@ bool GalacticSim::read(ByteReader& r) {
             if (!r.ok() || t >= types) return false;
         }
     }
-    if (version >= 11) {  // the locked fleets, ascending
+    {  // the locked fleets, ascending
         uint32_t n_locked = 0;
         if (!r.count(n_locked, 4)) return false;
         uint32_t prev = 0;
@@ -460,15 +426,9 @@ bool GalacticSim::read(ByteReader& r) {
             fleets[i].story_autoresolve_lock = true;
             prev = i;
         }
-    } else {  // v10 and older: each fleet's current contents
-        for (FleetState& f : fleets)
-            for (const ObjectHandle m : f.contents) {
-                const uint32_t t = st.exists(m) ? static_cast<uint32_t>(st.type(m)) : kNoIndex;
-                if (t < rules_->types.size() && rules_->types[t].prevents_story_autoresolve) f.story_autoresolve_lock = true;
-            }
     }
-    std::vector<std::pair<int32_t, std::vector<uint32_t>>> survivors;  // mcx4 t22 (v12)
-    if (version >= 12) {
+    std::vector<std::pair<int32_t, std::vector<uint32_t>>> survivors;  // mcx4 t22
+    {
         uint32_t n_surv = 0;
         if (!r.count(n_surv, 8)) return false;
         survivors.resize(n_surv);
@@ -483,20 +443,18 @@ bool GalacticSim::read(ByteReader& r) {
             }
         }
     }
-    for (PlayerState& p : players) p.planet_upgrades.clear();  // #68 (v13); v12 and older: rebuilt after the commit
-    if (version >= 13)
-        for (PlayerState& p : players) {
-            uint32_t n_up = 0;
-            if (!r.count(n_up, 8)) return false;
-            p.planet_upgrades.resize(n_up);
-            for (auto& [planet, t] : p.planet_upgrades) {
-                planet = r.u32();
-                t = r.u32();
-                if (!r.ok() || planet >= rows || t >= types) return false;
-            }
+    for (PlayerState& p : players) {  // #68: per player the per-planet tactical upgrade list
+        uint32_t n_up = 0;
+        if (!r.count(n_up, 8)) return false;
+        p.planet_upgrades.resize(n_up);
+        for (auto& [planet, t] : p.planet_upgrades) {
+            planet = r.u32();
+            t = r.u32();
+            if (!r.ok() || planet >= rows || t >= types) return false;
         }
-    for (PlanetState& p : planets) p.upgrade_objects.clear();  // #459: v13 and older have none
-    if (version >= 14) {  // the planets' persistent upgrade objects, one record per owner + type
+    }
+    for (PlanetState& p : planets) p.upgrade_objects.clear();
+    {  // #459: the planets' persistent upgrade objects, one record per owner + type
         uint32_t n_pl = 0;
         if (!r.count(n_pl, 8)) return false;
         uint32_t prev = 0;
@@ -517,7 +475,7 @@ bool GalacticSim::read(ByteReader& r) {
             prev = pl;
         }
     }
-    if (version >= 15) {  // #456: the fleets cleared by an AI magic spawn, ascending; v14 and older: every fleet set
+    {  // #456: the fleets cleared by an AI magic spawn, ascending
         uint32_t n_cleared = 0;
         if (!r.count(n_cleared, 4)) return false;
         uint32_t prev = 0;
@@ -528,8 +486,8 @@ bool GalacticSim::read(ByteReader& r) {
             prev = i;
         }
     }
-    std::vector<std::pair<int32_t, float>> paid;  // #191 (v16)
-    if (version >= 16) {
+    std::vector<std::pair<int32_t, float>> paid;  // #191
+    {
         uint32_t n_paid = 0;
         if (!r.count(n_paid, 8)) return false;
         paid.resize(n_paid);
@@ -539,8 +497,8 @@ bool GalacticSim::read(ByteReader& r) {
             if (!r.ok() || paid[k].second == 0.0f || (k > 0 && paid[k].first <= paid[k - 1].first)) return false;
         }
     }
-    std::vector<int32_t> leads;  // #515 (v17); v16 and older: none
-    if (version >= 17) {
+    std::vector<int32_t> leads;  // #515
+    {
         uint32_t n_leads = 0;
         if (!r.count(n_leads, 4)) return false;
         leads.resize(n_leads);
@@ -574,10 +532,6 @@ bool GalacticSim::read(ByteReader& r) {
     fleets_ = std::move(fleets);
     records_.company_survivors = std::move(survivors);
     records_.paid_costs = std::move(paid);
-    if (version < 13)  // #68: the lists of a save from before them, from the current corruption (planet order)
-        for (PlanetIndex i = 0; i < planets_.size(); ++i)
-            if (planets_[i].is_planet && planets_[i].corruption != kCorruptionNone)
-                corruption_upgrades(i, planets_[i].corruption, kCorruptionNone, first_corruption_player());
     records_.pathfinders = std::move(leads);
     records_.stealthed = std::move(stealthed);
     records_.ground_shy = std::move(ground_shy);
@@ -743,7 +697,7 @@ void ConflictManager::write(ByteWriter& w) const {
 bool ConflictManager::read(ByteReader& r) {
     const objects::ObjectStore& st = sim_->store();
     const uint32_t version = r.u32();
-    if (version < 1 || version > kConflictSaveVersion || !r.ok()) return false;
+    if (!r.ok() || !save_version_current("galactic.conflicts", version, {kConflictSaveVersion})) return false;
     const uint32_t rows = r.u32();
     if (!r.ok() || rows != sim_->planets().size()) return false;
     const int32_t P = static_cast<int32_t>(sim_->players().size());
@@ -801,7 +755,7 @@ bool ConflictManager::read(ByteReader& r) {
             l.type = r.u32();
             l.power = r.f32();
         }
-        if (version >= 4) {  // older saves: no pairs (base FoC sets no Unit_Strength_Factor)
+        {
             uint32_t nb = 0;
             if (!r.count(nb, 5)) return false;
             c.strength_bonus.resize(nb);
@@ -816,18 +770,14 @@ bool ConflictManager::read(ByteReader& r) {
             p.power = r.f32();
             p.name = p.type < types.size() ? std::string_view(types[p.type].name) : std::string_view();
         };
-        if (version >= 5) {  // #193: the spawned pieces and the one shot
+        {  // #193: the spawned pieces and the one shot
             uint32_t ns = 0;
             if (!r.count(ns, 16)) return false;
             c.spawned.resize(ns);
             for (ArPiece& p : c.spawned) get_piece(p);
             get_piece(c.shot);
-        } else if (!c.pieces.empty()) {
-            // [port] an older in-flight auto-resolve: the last piece (the own one, or a member) fires (tier 3: save format)
-            c.shot = c.pieces.back();
         }
-        // #558; [port] a v5 land auto-resolve in flight keeps its structure combatants and no planet (tier 3: save format)
-        if (version >= 6) c.planet = r.boolean();
+        c.planet = r.boolean();  // #558
         if (!r.ok()) return false;
     }
     uint32_t nsides = 0;
@@ -883,14 +833,13 @@ bool ConflictManager::read(ByteReader& r) {
     if (!get_handle(r, st, req.starbase) || !get_handles(r, st, req.structures)) return false;
     req.land_base_destruction_forces_retreat = r.boolean();
     req.space_station_destruction_forces_retreat = r.boolean();
-    if (version >= 2) req.linked = r.boolean();
-    if (version >= 3) req.sandbox = r.boolean();
-    if (version >= 7)  // #758
-        for (BattleForces& f : req.forces) {
-            std::vector<ObjectHandle> units, flagships;
-            if (!get_handles(r, st, units) || !get_handles(r, st, flagships) || units.size() != flagships.size()) return false;
-            for (size_t i = 0; i < units.size(); ++i) f.flagship_contents.push_back({units[i], flagships[i]});
-        }
+    req.linked = r.boolean();
+    req.sandbox = r.boolean();
+    for (BattleForces& f : req.forces) {  // #758
+        std::vector<ObjectHandle> units, flagships;
+        if (!get_handles(r, st, units) || !get_handles(r, st, flagships) || units.size() != flagships.size()) return false;
+        for (size_t i = 0; i < units.size(); ++i) f.flagship_contents.push_back({units[i], flagships[i]});
+    }
 
     uint32_t nmaps = 0;
     if (!r.ok() || !r.count(nmaps, 4)) return false;
