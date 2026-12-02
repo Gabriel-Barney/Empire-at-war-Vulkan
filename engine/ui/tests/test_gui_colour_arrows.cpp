@@ -92,6 +92,7 @@ END
 // Per-control fonts as in GUIDialogs.xml: the colour combos use a big Arial Unicode MS glyph squashed by Stretch_Factor.
 const char* kSkinXml = R"(<GUIDialogs><Textures File="MT_CommandBar"><Default>
   <Frame_Background>i_dialogue_00.tga</Frame_Background>
+  <Scanlines>i_scan_lines.tga</Scanlines>
 </Default></Textures><Fonts><Default><Global_Default><Name>Arial</Name><Size>8</Size></Global_Default></Default>
   <IDC_PLAYER_COLOR_0><Name>Arial Unicode MS</Name><Character_Padding>0</Character_Padding><Stretch_Factor>.25</Stretch_Factor>
     <Size>35</Size><Bottom_Color>33,37,47,255</Bottom_Color><Top_Color>33,37,47,255</Top_Color><Emboss>No</Emboss><Outline>No</Outline></IDC_PLAYER_COLOR_0>
@@ -118,6 +119,7 @@ struct Fix {
         skin.parse(doc.root());
         atlas.texture_width = atlas.texture_height = 256;
         atlas.add({"i_dialogue_00.tga", 0, 0, 16, 16, true});
+        atlas.add({"i_scan_lines.tga", 32, 0, 16, 16, true});
         gui.init(script, skin, atlas, fonts, &text);
         gui.resize(1024, 768);
     }
@@ -391,6 +393,69 @@ void test_fleet_dividers() {
     CHECK(d && d->get("IDC_HEROES_DIVIDERS1")->visible && d->get("IDC_HEROES_DIVIDERS1")->image == "i_tree_arrow_right.tga");
 }
 
+// #319 t04 (GUIGadgetCustomImageClass +0x2a9 / vf15 0x1ebb60 [H]): the summary screens' planet icons carry the scanlines
+// flag; while the cursor is on one, the Scanlines texture is tiled over it one texel per pixel, its V phase scrolling, and
+// entering plays GUI_Common_Dialog_Button_Hilight.
+void test_summary_scanlines() {
+    Fix f;
+    std::vector<std::string> sounds;
+    f.gui.set_sfx_hook([&](std::string_view e, int32_t) { sounds.emplace_back(e); });
+    InfoScreens is;
+    is.init(f.gui);
+    SummaryInfo sm;
+    sm.fleets.push_back({"i_planet.tga", U"Kuat", {}, {}});
+    is.set_summary(sm);
+    CHECK(is.show_info(InfoPage::SummaryFleets));
+    GuiDialog* d = f.gui.find(dlg::kSummaryFleets);
+    CHECK(d != nullptr);
+    if (!d) return;
+    CHECK(d->get("IDC_PLANET_ICON0")->scanlines && !d->get("IDC_PLANET_NAME0")->scanlines);
+    const GuiImage sl = f.gui.image("i_scan_lines.tga");
+    auto scan_quads = [&](const HudDrawList& dl) {
+        std::vector<HudQuad> out;
+        for (const HudQuad& q : list_quads(dl, HudList::Alpha))
+            if (q.page == sl.page && q.uv0.x >= sl.uv0.x - 1e-6f && q.uv1.x <= sl.uv1.x + 1e-6f && q.uv0.y >= sl.uv0.y - 1e-6f &&
+                q.uv1.y <= sl.uv1.y + 1e-6f)
+                out.push_back(q);
+        return out;
+    };
+    auto move_to = [&](Vec2f p) {
+        const Vec2f px = f.gui.canvas().canvas_to_pixel(p.x, p.y);
+        InputFrame in;
+        in.width = 1024;
+        in.height = 768;
+        in.mouse_x = static_cast<int32_t>(px.x);
+        in.mouse_y = static_cast<int32_t>(px.y);
+        RoutedInput ri;
+        std::vector<GuiEvent> ev;
+        f.gui.update(in, ri, f.now, ev);
+    };
+    const GuiRect r = d->control_rect(static_cast<size_t>(d->find("IDC_PLANET_ICON0")));
+    CHECK(scan_quads(f.draw()).empty());  // cursor elsewhere: no scanlines
+    sounds.clear();
+    move_to({0.5f * (r.min.x + r.max.x), 0.5f * (r.min.y + r.max.y)});
+    const auto hilights = static_cast<size_t>(std::count(sounds.begin(), sounds.end(), std::string("GUI_Common_Dialog_Button_Hilight")));
+    const std::vector<HudQuad> qs = scan_quads(f.draw());
+    const Bounds b = bounds(qs);
+    std::printf("scanlines: %zu tiles over the %.1f x %.1f icon, bounds x %.1f..%.1f y %.1f..%.1f, hilight %zu\n", qs.size(),
+                r.width(), r.height(), b.x0, b.x1, b.y0, b.y1, hilights);
+    CHECK(!qs.empty() && hilights == 1);
+    CHECK(std::fabs(b.x0 - r.min.x) < 1e-3f && std::fabs(b.x1 - r.max.x) < 1e-3f && std::fabs(b.y0 - r.min.y) < 1e-3f &&
+          std::fabs(b.y1 - r.max.y) < 1e-3f);
+    // one texel per pixel: a full tile is 16 pixels wide
+    const float tile_w = 16.0f * f.gui.canvas().units_per_pixel_x;
+    bool sized = true;
+    for (const HudQuad& q : qs) sized = sized && q.max.x - q.min.x <= tile_w + 1e-3f;
+    CHECK(sized);
+    // the V phase moves with time
+    f.now += 0.5;
+    const std::vector<HudQuad> later = scan_quads(f.draw());
+    CHECK(!later.empty() && std::fabs(later[0].uv0.y - qs[0].uv0.y) > 1e-6f);
+    // leaving the icon: gone
+    move_to({r.max.x + 50.0f, r.max.y + 50.0f});
+    CHECK(scan_quads(f.draw()).empty());
+}
+
 }  // namespace
 
 int main() {
@@ -401,6 +466,7 @@ int main() {
     test_tech_tree_arrows();
     test_battle_end_arrows();
     test_fleet_dividers();
+    test_summary_scanlines();
     if (g_fail) {
         std::printf("alamo_ui_colour_arrows_tests: %d failure(s)\n", g_fail);
         return 1;

@@ -169,6 +169,12 @@ bool GuiDialog::set_image(std::string_view id, std::string texture) {
     c->image = std::move(texture);
     return true;
 }
+bool GuiDialog::set_scanlines(std::string_view id, bool on) {
+    GuiControl* c = get(id);
+    if (!c) return false;
+    c->scanlines = on;
+    return true;
+}
 bool GuiDialog::focus(std::string_view id) {
     const int32_t i = find(id);
     if (i < 0) return false;
@@ -347,6 +353,10 @@ void GuiManager::close(std::string_view name) {
             hover_dialog_ = nullptr;
             hover_control_ = -1;
         }
+        if (scan_dialog_ == p) {
+            scan_dialog_ = nullptr;
+            scan_control_ = -1;
+        }
         if (press_dialog_ == p) {
             press_dialog_ = nullptr;
             press_control_ = -1;
@@ -360,8 +370,8 @@ void GuiManager::close(std::string_view name) {
 
 void GuiManager::close_all() {
     stack_.clear();
-    hover_dialog_ = press_dialog_ = nullptr;
-    hover_control_ = press_control_ = -1;
+    hover_dialog_ = press_dialog_ = scan_dialog_ = nullptr;
+    hover_control_ = press_control_ = scan_control_ = -1;
     slider_drag_ = false;
     slider_thumb_ = false;
 }
@@ -1048,6 +1058,24 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
     }
     hover_scroll_ = in_scroll;
     hover_field_ = in_field;
+    // #319 t04: the scanlines image under the cursor (0x1ebb60: inside its rectangle, with the flag); entering one plays
+    // GUI_Common_Dialog_Button_Hilight (vf9's mouse-enter case for a flagged image).
+    {
+        int32_t sc = -1;
+        if (target && raw.mouse_inside)
+            for (size_t k = target->size(); k-- > 0;) {
+                const GuiControl& c = (*target)[k];
+                if (c.visible && c.scanlines && c.type == GuiGadgetType::CustomImage && target->control_rect(k).contains(cursor_)) {
+                    sc = static_cast<int32_t>(k);
+                    break;
+                }
+            }
+        if (target != scan_dialog_ || sc != scan_control_) {
+            if (target && sc >= 0) sfx("GUI_Common_Dialog_Button_Hilight", sc);
+            scan_dialog_ = target;
+            scan_control_ = sc;
+        }
+    }
 
     const uint8_t lb = button_bit(Button::Left);
     const bool dialog_owns_left = routed.owner[static_cast<size_t>(Button::Left)] == PointerTarget::Dialog;
@@ -1290,6 +1318,39 @@ bool GuiManager::quad(HudDrawList& dl, uint32_t layer, std::string_view tex, Gui
     q.page = img.page;
     dl.add(layer, HudList::Alpha, q);
     return true;
+}
+
+// #319 t04 (GUIGadgetCustomImageClass vf9 0x1e9c40 / vf15 0x1ebb60 [H]): the Scanlines texture (style slot 0x57) on a
+// rectangle the size of the image, one texel per pixel (UVs 0..w_px / tex_w, 0..h_px / tex_h), its V range moved
+// 0.25 / tex_h back per update and wrapped. [port] The pages clamp, so the repeat is drawn as tiles; one update is a
+// kScanlineFps-th of a second [L: retail runs vf15 once per GUI update]; straight alpha [L].
+void GuiManager::scanlines(HudDrawList& dl, uint32_t layer, const GuiDialog& d, size_t i, GuiRect r, double now) const {
+    constexpr double kScanlineFps = 30.0;
+    if (!skin_) return;
+    const GuiImage img = image(skin_->texture(d.name(), d[i].id(), "Scanlines"));
+    if (!img.valid || img.size.x <= 0.0f || img.size.y <= 0.0f || r.width() <= 0.0f || r.height() <= 0.0f) return;
+    const float tw = img.size.x * canvas_.units_per_pixel_x, th = img.size.y * canvas_.units_per_pixel_y;
+    double v0 = std::fmod(-now * kScanlineFps * 0.25 / static_cast<double>(img.size.y), 1.0);
+    if (v0 < 0.0) v0 += 1.0;
+    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+    float v = static_cast<float>(v0);
+    for (float y = r.max.y; y > r.min.y + 1e-4f;) {  // rows from the top, the first one starting at v
+        const float span = std::min((1.0f - v) * th, y - r.min.y);
+        const float v1 = v + span / th;
+        for (float x = r.min.x; x < r.max.x - 1e-4f; x += tw) {
+            const float w = std::min(tw, r.max.x - x);
+            HudQuad q;
+            q.min = {x, y - span};
+            q.max = {x + w, y};
+            q.uv0 = {img.uv0.x, lerp(img.uv0.y, img.uv1.y, v)};
+            q.uv1 = {lerp(img.uv0.x, img.uv1.x, w / tw), lerp(img.uv0.y, img.uv1.y, v1)};
+            q.color = {255, 255, 255, 255};
+            q.page = img.page;
+            dl.add(layer, HudList::Alpha, q);
+        }
+        y -= span;
+        v = 0.0f;
+    }
 }
 
 GuiRect GuiManager::tooltip_box(Vec2f cursor, Vec2f size) const {
@@ -1733,6 +1794,7 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
         }
         case GuiGadgetType::CustomImage:
             if (!c.image.empty()) quad(dl, layer, c.image, r, c.tint);
+            if (c.scanlines && scan_dialog_ == &d && scan_control_ == static_cast<int32_t>(i)) scanlines(dl, layer, d, i, r, now);
             {  // legacy docs/re/UI.md 9.6.1: each label centred on its point, in the control's font, inside the rect inset by 5 %
                 const float ax = r.min.x + 0.05f * r.width(), ay = r.max.y - 0.05f * r.height();
                 const float aw = 0.9f * r.width(), ah = 0.9f * r.height();

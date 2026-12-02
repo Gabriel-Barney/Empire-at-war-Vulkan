@@ -27,6 +27,13 @@ void image(GuiDialog& d, const std::string& id, const std::string& tex) {
     d.show(id, !tex.empty());
 }
 
+// #319 t04: the summary screens' planet icons scroll the Scanlines texture while the cursor is on them (0x1c3b70 on
+// IDC_PLANET_ICON%d after each fill of IDD_SUMMARY_SCREEN_PRODUCTION / _FLEETS / _ECONOMY [H]).
+void planet_icon(GuiDialog& d, const std::string& id, const std::string& tex) {
+    image(d, id, tex);
+    d.set_scanlines(id, true);
+}
+
 constexpr int32_t kProductionRows = 6, kFleetRows = 10, kEconomyRows = 6;
 constexpr const char* kTabs[4] = {"IDC_DROID_LOG_RADIO", "IDC_DATA_CHART_RADIO", "IDC_TECH_TREE_RADIO", "IDC_SUMMARY_SCREEN_RADIO"};
 
@@ -395,7 +402,7 @@ void InfoScreens::fill_summary(GuiDialog& d) {
         for (int32_t r = 0; r < kProductionRows; ++r) {
             const auto k = static_cast<size_t>(summary_off_ + r);
             const SummaryProductionRow* row = k < rows.size() ? &rows[k] : nullptr;
-            image(d, id_n("IDC_PLANET_ICON%d", r), row ? row->icon : std::string());
+            planet_icon(d, id_n("IDC_PLANET_ICON%d", r), row ? row->icon : std::string());
             d.show(id_n("IDC_PLANET_NAME%d", r), row != nullptr);
             d.show(id_n("IDC_PER_SP_STATIC%d", r), row != nullptr);
             d.show(id_n("IDC_PER_GP_STATIC%d", r), row != nullptr);
@@ -416,7 +423,7 @@ void InfoScreens::fill_summary(GuiDialog& d) {
         for (int32_t r = 0; r < kFleetRows; ++r) {
             const auto k = static_cast<size_t>(summary_off_ + r);
             const SummaryFleetRow* row = k < rows.size() ? &rows[k] : nullptr;
-            image(d, id_n("IDC_PLANET_ICON%d", r), row ? row->icon : std::string());
+            planet_icon(d, id_n("IDC_PLANET_ICON%d", r), row ? row->icon : std::string());
             d.show(id_n("IDC_PLANET_NAME%d", r), row != nullptr);
             if (row) set(id_n("IDC_PLANET_NAME%d", r), row->name);
             for (int32_t f = 0; f < 15; ++f)
@@ -432,7 +439,7 @@ void InfoScreens::fill_summary(GuiDialog& d) {
         for (int32_t r = 0; r < kEconomyRows; ++r) {
             const auto k = static_cast<size_t>(summary_off_ + r);
             const SummaryEconomyRow* row = k < rows.size() ? &rows[k] : nullptr;
-            image(d, id_n("IDC_PLANET_ICON%d", r), row ? row->icon : std::string());
+            planet_icon(d, id_n("IDC_PLANET_ICON%d", r), row ? row->icon : std::string());
             image(d, id_n("IDC_MINING_FACILITY_ICON_%d", r), row && row->mining_count > 0 ? row->mining_icon : std::string());
             for (const char* f : {"IDC_PLANET_NAME%d", "IDC_TOTAL_INCOME_%d", "IDC_BASE_CREDIT_VALUE_%d", "IDC_TRADE_ROUTE_INCOME_%d",
                                   "IDC_MINING_FACILITY_INCOME_%d"})
