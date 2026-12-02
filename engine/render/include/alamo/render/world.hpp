@@ -89,6 +89,7 @@ struct DecorationStats {
     uint32_t land_tracks = 0, water_tracks = 0, decals = 0, dynamic_tracks = 0, blobs = 0;
     uint32_t draws = 0, ff_draws = 0, translated_draws = 0, pending = 0, fow_draws = 0, water_track_draws = 0;
     uint32_t pipeline_binds = 0, space_fow_draws = 0;
+    uint32_t blob_effect_draws = 0;  // #315: blob batches drawn with their material's own effect (one per batch, every pass)
     uint64_t triangles = 0;
     bool fow = false;
 };
@@ -326,6 +327,17 @@ private:
         uint32_t first_index = 0, index_count = 0;  // u32 indices
         float u_speed = 0, v_speed = 0; // map tracks: texture-matrix scroll
         assets::Aabb bounds;            // culling (invalid = always drawn)
+        uint32_t blob_material = UINT32_MAX;  // shadow blobs: the material (its Shader_Name effect, blob_fx_)
+    };
+    // #315: a blob material's Shader_Name effect (BlobStencilMasked.fx), drawn pass by pass over the blob mesh.
+    struct BlobPass {
+        const materials::ResolvedPass* pass = nullptr;
+        std::unique_ptr<materials::FfDrawTemplate> tpl;
+        int texture = -1;  // textures_ of the pass's stage-0 texture parameter (Texture0 = Texture_Name, Texture1 = _2)
+    };
+    struct BlobEffect {
+        std::shared_ptr<const materials::MaterialEffect> fx;
+        std::vector<BlobPass> passes;  // empty: the material's Render_Mode prim draw
     };
     struct DynSlot {
         rhi::Buffer buffer;             // vertices then indices, host visible
@@ -342,6 +354,7 @@ private:
     std::vector<terrain::TerrainDecal> fading_records_;
     std::vector<terrain::ShadowBlobMaterial> blob_materials_;
     std::vector<int> blob_texture_;                  // per blob material
+    std::vector<BlobEffect> blob_fx_;                // per blob material
     std::vector<DynamicTrackMesh> dyn_tracks_;
     std::vector<BlobMesh> blobs_;
     std::vector<terrain::DecalGeometry> runtime_decals_;  // R5

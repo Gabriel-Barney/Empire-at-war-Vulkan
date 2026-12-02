@@ -896,8 +896,7 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
         // --- end R3/R5 render ---
         // vis1 t02 (WEATHER_VISUALS §4): object blob shadows on the terrain (land; the type's Blob_Shadow_* fields).
         if (!space_) {
-            blob_shadows_.build(frame_, table_, shadow_detail_, beam_bone_, shadow_blobs_);
-            scene_->set_shadow_blobs(shadow_blobs_);
+            blob_shadows_.build(frame_, table_, shadow_detail_, beam_bone_, shadow_blobs_);  // set below with the selection circles
         }
         // R5 ability beams: the frame's tractor / energy / super laser / zap records with world endpoints (render pass: transparent bucket)
         if (beams_on_) {
@@ -927,18 +926,22 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
         }
 #endif
     }
-    // Selection circles (P2): the blob's own material; land: laid on the terrain under the unit.
-    if (scene_ && !blobs_.empty()) {
-        std::function<float(float, float)> ground;
-        if (!space_) {
-            const terrain::MapData* map = &scene_->map();
-            ground = [map](float x, float y) { return map->terrain.sample_height(x, y); };
+    // Selection circles (P2): the blob's own material. Space: a flat blob instance at the unit. Land (#315): a terrain
+    // shadow blob draped over the grid (retail's alTerrainShadowBlob), drawn after the object blob shadows of the same
+    // material table (WorldRenderer decorations: the material's BlobStencilMasked passes).
+    if (scene_ && !space_) {
+        scene_blobs_.assign(shadow_blobs_.begin(), shadow_blobs_.end());
+        for (const ui::SelectionBlob& b : blobs_) {
+            const uint32_t idx = selection_material(b.material);
+            if (idx < blob_mats_.size()) scene_blobs_.push_back(ui::selection_ground_blob(b, idx));
         }
+        scene_->set_shadow_blobs(scene_blobs_);
+    } else if (scene_ && !blobs_.empty()) {
         for (const ui::SelectionBlob& b : blobs_) {
             render::GpuModel* m = selection_model(gpu, b.material);
             if (!m) continue;
             gpu.renderer.make_resident(*m);
-            main.push_back(ground ? ui::selection_blob_ground_instance(*m, b, ground) : ui::selection_blob_instance(*m, b));
+            main.push_back(ui::selection_blob_instance(*m, b));
         }
     }
     // R5 sensor jamming (ABILITY_VISUALS 3): radius blobs of the allied jammers (jam_fx.hpp), flat at the jammer's height
@@ -1004,14 +1007,15 @@ void BattleView::apply_environment() {
 
 // the uploaded model of a selection material by name (case-insensitive; unknown / empty: the fallback). Null when
 // there is no material or its upload failed.
-render::GpuModel* BattleView::selection_model(GpuCore& gpu, const std::string& material) {
-    uint32_t idx = blob_fallback_;
+uint32_t BattleView::selection_material(const std::string& material) const {
     if (!material.empty())
         for (size_t i = 0; i < blob_mats_.size(); ++i)
-            if (ascii_iequals(blob_mats_[i].name, material)) {
-                idx = static_cast<uint32_t>(i);
-                break;
-            }
+            if (ascii_iequals(blob_mats_[i].name, material)) return static_cast<uint32_t>(i);
+    return blob_fallback_;
+}
+
+render::GpuModel* BattleView::selection_model(GpuCore& gpu, const std::string& material) {
+    const uint32_t idx = selection_material(material);
     if (idx >= blob_mats_.size()) return nullptr;
     for (const std::unique_ptr<SelectionModel>& m : sel_models_)
         if (m->material == idx) return m->ok ? &m->model : nullptr;
