@@ -44,6 +44,10 @@
 // there, chunk by chunk; and a third run per fixture loads once, at its first battle checkpoint, and its save at every
 // later checkpoint equals the continuous run's (as do its checkpoint records). This catches unsaved state that drives the
 // simulation, hashed or not. Known differences are listed in kKnownDelayed, as for #943.
+// #946: a space battle under a story whose plot names a tactical plot set (STORY_SPACE_TACTICAL) with a Lua script: main
+// raises a story event at its first resume and after 20 services, a tactical story-clock event fires, and their rewards
+// set and add to a flag a STORY_FLAG event waits for. The tactical plot's event states, the flag and the script's threads
+// and service count after a load equal the continuous run's, and checkpoints (loads too) fall with main running.
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
@@ -74,6 +78,7 @@ struct Fixture {
     uint64_t skirmish_buy_frame = 0; // #420: a skirmish battle (production data); the frame the Empire buys S10_Tech_Upgrade
     bool story = false;              // #420: a story session (Story_Plots_SC.xml) runs from the start (story CRC on)
     uint64_t flagship_kill_frame = 0;  // #758: flagship data, an Underworld hero inside its lead; the frame the lead dies (0: none)
+    bool tactical_plot = false;        // #946: the story's plot names a tactical plot set whose Lua script runs in the battle
 };
 
 const Fixture kFixtures[] = {
@@ -89,6 +94,7 @@ const Fixture kFixtures[] = {
     {"space_skirmish", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 2},
     {"space_story", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, true},
     {"space_flagship", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 160},
+    {"space_tactical_plot", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, true, 0, true},
 };
 
 // #420: the story fixture's file provider (made after its plots were written beside the default data)
@@ -226,7 +232,7 @@ struct Session {
         if (f.story) {  // #420: both sessions start the story (a load then replaces its state)
             StoryStart st;
             st.files = g_story_files.get();
-            st.plot_sets = {{0, "Story_Plots_SC.xml"}};
+            st.plot_sets = {{0, f.tactical_plot ? "Story_Plots_TP.xml" : "Story_Plots_SC.xml"}};  // #946: or the tactical plot's
             CHECK(host->start_story(st));
         }
         CampaignBattleOptions opt;
@@ -552,6 +558,7 @@ struct RunResult {
     std::map<uint64_t, std::string> skirmish;                 // #420: checkpoint tick -> tech levels and queues (likewise)
     std::map<uint64_t, std::vector<std::string>> story;       // #420: checkpoint tick -> the plot's event states (every checkpoint)
     bool story_clock_seen = false, story_battle_seen = false; // #420: the clock event fired / a battle counter counted
+    bool tac_thread_seen = false, tac_clock_seen = false, tac_flag_seen = false;  // #946: main running / Tac_Clock / Tac_Flag fired
     bool rain_seen = false, tech_seen = false;                // #420: rain at a checkpoint / the bought tech level
     bool ability_active_seen = false, ability_recharge_seen = false, bombard_delay_seen = false;
     bool hangar_live_seen = false, hangar_wait_seen = false;  // #419: a launched unit alive / a launch pending
@@ -576,10 +583,40 @@ struct RunResult {
                 lines.push_back(p.name + " " + p.events[e].name + " " + (st.fired ? "fired" : "-") + " " + (st.armed ? "armed" : "-") + " " +
                                 std::to_string(st.fire_count) + " " + std::to_string(st.count));
                 if (st.fired && p.events[e].name == "Clock") story_clock_seen = true;
-                if (st.count > 0 || (st.fired && p.events[e].name != "Clock")) story_battle_seen = true;
+                if (st.count > 0 || (st.fired && p.events[e].name != "Clock" && p.events[e].name != "Go_Space")) story_battle_seen = true;
             }
         }
+        if (const lua::StoryModel* t = s->tactical_model()) record_tactical(*t, lines);  // #946
         story[tick] = std::move(lines);
+    }
+
+    // #946: the tactical plot set's event states, its flag and every plot script's threads and service count
+    void record_tactical(const lua::StoryModel& m, std::vector<std::string>& lines) {
+        for (uint32_t i = 0; i < m.plot_count(); ++i) {
+            const lua::StoryPlot& p = m.plot(i);
+            for (size_t e = 0; e < p.events.size() && e < p.state.size(); ++e) {
+                const lua::StoryEventState& st = p.state[e];
+                lines.push_back("tac " + p.name + " " + p.events[e].name + " " + (st.fired ? "fired" : "-") + " " + (st.armed ? "armed" : "-") +
+                                " " + std::to_string(st.fire_count) + " " + std::to_string(st.count));
+                if (st.fired && p.events[e].name == "Tac_Clock") tac_clock_seen = true;
+                if (st.fired && p.events[e].name == "Tac_Flag") tac_flag_seen = true;
+            }
+            lua::LuaVm* vm = m.script_vm(i);
+            if (!vm) continue;
+            std::string line = "tac vm " + p.name + " threads";
+            bool main_running = false;
+            for (const lua::LuaVm::ThreadInfo& t : vm->thread_list()) {
+                line += " [" + std::to_string(t.id) + " " + t.function + (t.started ? " started" : "") + (t.killed ? " killed" : "") + "]";
+                main_running = main_running || (t.function == "main" && t.started && !t.killed);
+            }
+            double services = -1.0;
+            (void)vm->get_number("services", services);
+            line += " next " + std::to_string(vm->next_thread_id()) + " services " + std::to_string(static_cast<int64_t>(services)) +
+                    " errors " + std::to_string(vm->errors().size());
+            lines.push_back(std::move(line));
+            tac_thread_seen = tac_thread_seen || (main_running && services > 0.0);
+        }
+        lines.push_back("tac flag TAC_FLAG " + std::to_string(m.flag("TAC_FLAG")));
     }
 
     // the lookup answers and ability readout of a battle at checkpoint `tick`
@@ -932,6 +969,12 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
                     b.story_clock_seen ? 1 : 0, a.story_battle_seen ? 1 : 0, b.story_battle_seen ? 1 : 0);
         CHECK(a.story_clock_seen && b.story_clock_seen && a.story_battle_seen && b.story_battle_seen);
     }
+    if (f.tactical_plot) {  // #946: checkpoints (and loads) with the tactical script's main thread running, after its events
+        std::printf("  %s: tactical main thread running seen %d / %d, Tac_Clock %d / %d, Tac_Flag %d / %d\n", f.name,
+                    a.tac_thread_seen ? 1 : 0, b.tac_thread_seen ? 1 : 0, a.tac_clock_seen ? 1 : 0, b.tac_clock_seen ? 1 : 0,
+                    a.tac_flag_seen ? 1 : 0, b.tac_flag_seen ? 1 : 0);
+        CHECK(a.tac_thread_seen && b.tac_thread_seen && a.tac_clock_seen && b.tac_clock_seen && a.tac_flag_seen && b.tac_flag_seen);
+    }
     if (f.weather) {
         std::printf("  %s: rain seen %d / after a load %d\n", f.name, a.rain_seen ? 1 : 0, b.rain_seen ? 1 : 0);
         CHECK(a.rain_seen && b.rain_seen);
@@ -1156,6 +1199,39 @@ int main(int argc, char** argv) {
                    " <Event Name=\"Lost_Space\"><Event_Type>STORY_LOSE_BATTLES</Event_Type><Event_Param1>1</Event_Param1>"
                    "<Event_Param2>SPACE</Event_Param2></Event>\n"
                    "</Story>\n");
+        // #946: the tactical plot fixture's story: its galactic plot names a tactical plot set (STORY_SPACE_TACTICAL) whose plot
+        // runs a Lua script. main's first resume raises TAC_START (Tac_Start sets TAC_FLAG 1); the tactical story clock
+        // (Tac_Clock, 3 s) and the script's 20th service (TAC_PING) each add 1; Tac_Flag fires at 3.
+        write_file(x / "Story_Plots_TP.xml", "<Story_Mode_Plots><Active_Plot>Story_TP.xml</Active_Plot></Story_Mode_Plots>\n");
+        write_file(x / "Story_TP.xml",
+                   "<Story>\n"
+                   " <Event Name=\"Go_Space\"><Event_Type>STORY_SPACE_TACTICAL</Event_Type><Event_Param1>Story_Plots_TP_Tac.xml"
+                   "</Event_Param1></Event>\n"
+                   " <Event Name=\"Clock\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>5</Event_Param1></Event>\n"
+                   " <Event Name=\"Won_Space\"><Event_Type>STORY_WIN_BATTLES</Event_Type><Event_Param1>1</Event_Param1>"
+                   "<Event_Param2>SPACE</Event_Param2></Event>\n"
+                   " <Event Name=\"Lost_Space\"><Event_Type>STORY_LOSE_BATTLES</Event_Type><Event_Param1>1</Event_Param1>"
+                   "<Event_Param2>SPACE</Event_Param2></Event>\n"
+                   "</Story>\n");
+        write_file(x / "Story_Plots_TP_Tac.xml",
+                   "<Story_Mode_Plots><Lua_Script>Story_TP_Tac</Lua_Script><Active_Plot>Story_TP_Tac.xml</Active_Plot></Story_Mode_Plots>\n");
+        write_file(x / "Story_TP_Tac.xml",
+                   "<Story>\n"
+                   " <Event Name=\"Tac_Start\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>TAC_START</Event_Param2>"
+                   "<Reward_Type>SET_FLAG</Reward_Type><Reward_Param1>TAC_FLAG</Reward_Param1><Reward_Param2>1</Reward_Param2></Event>\n"
+                   " <Event Name=\"Tac_Clock\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>3</Event_Param1>"
+                   "<Reward_Type>INCREMENT_FLAG</Reward_Type><Reward_Param1>TAC_FLAG</Reward_Param1><Reward_Param2>1</Reward_Param2></Event>\n"
+                   " <Event Name=\"Tac_Ping\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>TAC_PING</Event_Param2>"
+                   "<Reward_Type>INCREMENT_FLAG</Reward_Type><Reward_Param1>TAC_FLAG</Reward_Param1><Reward_Param2>1</Reward_Param2></Event>\n"
+                   " <Event Name=\"Tac_Flag\"><Event_Type>STORY_FLAG</Event_Type><Event_Param1>TAC_FLAG</Event_Param1>"
+                   "<Event_Param2>3</Event_Param2></Event>\n"
+                   "</Story>\n");
+        write_file(d->root / "Data/Scripts/Story/Story_TP_Tac.lua",
+                   "function Base_Definitions() ServiceRate = 0.1 services = 0 end\n"
+                   "function main() Story_Event('TAC_START')\n"
+                   "  while true do services = services + 1\n"
+                   "    if services == 20 then Story_Event('TAC_PING') end\n"
+                   "    coroutine.yield(true) end end\n");
         g_story_files = std::make_unique<DirectoryProvider>(path_to_utf8(d->root));
     }
     std::string text;
