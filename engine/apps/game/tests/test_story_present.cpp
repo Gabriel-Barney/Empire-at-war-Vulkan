@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/log.hpp"
 
 #include "alamo/data/xml.hpp"
 #include "alamo/game/story_present.hpp"
@@ -529,14 +530,28 @@ void save_test() {
         game::StoryPresenter keep = make();
         ByteReader br(bad);
         CHECK(!keep.read(br, 0.0) && keep.advisor_clock().mode == 255);
-        // a v2 blob (no clock at the end): reads, the clock starts afresh
-        std::vector<uint8_t> v2 = i1.bytes();
-        v2.resize(v2.size() - (1 + 4 + 8 + 1));
-        v2[0] = 2;
-        game::StoryPresenter old = make();
-        ByteReader vr(v2);
-        CHECK(old.read(vr, 5.0) && vr.done() && old.controls_locked() && old.advisor_clock().mode == 255 &&
-              !old.advisor_clock().galactic_started && old.advisor_clock().galactic_seconds == 0.0);
+        // Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #959: v1
+        // and v2 were read before): the current bytes stamped with an older version are refused, change nothing, and each
+        // refusal names the chunk, the saved version and the version this build reads on the "save" log channel.
+        std::vector<std::string> warnings;
+        const log::Level level = log::min_level();
+        log::set_min_level(log::Level::Warn);
+        log::set_sink([&warnings](log::Level lv, std::string_view channel, std::string_view message) {
+            if (lv == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+        });
+        for (uint8_t v = 1; v < 3; ++v) {
+            std::vector<uint8_t> older = i1.bytes();
+            older[0] = v;
+            game::StoryPresenter old = make();
+            ByteReader vr(older);
+            CHECK(!old.read(vr, 5.0) && !old.controls_locked() && old.advisor_clock().mode == 255);
+        }
+        log::set_sink(nullptr);
+        log::set_min_level(level);
+        CHECK(warnings.size() == 2);
+        CHECK(!warnings.empty() && warnings.back().find("StoryPresenter") != std::string::npos &&
+              warnings.back().find("save version 2") != std::string::npos &&
+              warnings.back().find("reads only version 3") != std::string::npos);
     }
 
     alamo::test::section("ref4 t01: a bad blob is refused and changes nothing");
@@ -550,9 +565,10 @@ void save_test() {
     ByteReader rw(wrong);
     CHECK(!c.read(rw, 0.0) && c.controls_locked() && c.handled() == 1);
 
-    alamo::test::section("ref4 t01: a v1 save replays the lasting rewards");
+    alamo::test::section("ref4 t01: a story without restored presenter state replays the lasting rewards");
     game::StoryPresenter full = make(), replayed = make();
-    // The same feed, recorded: the v1 fallback feeds only the lasting ones again.
+    // The same feed, recorded: a story session without saved presenter state (story_reward_step) feeds only the lasting
+    // ones again.
     struct Fed {
         std::string type;
         P p;
@@ -610,12 +626,10 @@ void handler_test() {
         z.on_reward("DUAL_FLASH", P{}, 0.0, 0);
         z.on_reward("FLASH_GUI", P{"b_zoom"}, 0.0, 0);
         CHECK(z.component_flashing("b_zoom", 0.1));
-        ByteWriter zw;  // a v1 blob (no DUAL_FLASH tail: bool, f64, f64, u32 count; no v3 clock: u8, u32, f64, bool) still reads
+        ByteWriter zw;  // it saves and loads with the flash running
         z.write(zw, 0.0);
-        std::vector<uint8_t> v1(zw.bytes().begin(), zw.bytes().end() - 21 - 14);
-        v1[0] = 1;
         game::StoryPresenter zr = make();
-        ByteReader zrr(v1);
+        ByteReader zrr(zw.bytes());
         CHECK(zr.read(zrr, 0.0) && zrr.done() && zr.component_flashing("b_zoom", 0.1));
     }
     s.on_reward("FLASH_GUI", P{"b_next"}, 20.0, 0);  // the pair disarmed it: a flash at once

@@ -610,9 +610,9 @@ void StorySession::write_sty1(ByteWriter& w) const {
     w.u32(static_cast<uint32_t>(t.finished.size()));
     for (const std::string& f : t.finished) w.str(f);
     w.boolean(t.skirmish_rules).u32(t.filter_resets).u32(t.sandbox_requests);
-    w.u32(static_cast<uint32_t>(retreat_off_.size()));  // v5
+    w.u32(static_cast<uint32_t>(retreat_off_.size()));  // DISABLE_RETREAT
     for (const uint8_t b : retreat_off_) w.u8(b);
-    // v6 (mcx6): sabotage / combat-cinematic flags, the planet spawn map, the written planet statistics. (The black-market
+    // mcx6: sabotage / combat-cinematic flags, the planet spawn map, the written planet statistics. (The black-market
     // and all-abilities planet bits ride in gates_.planet above.)
     w.boolean(gates_.sabotage_enabled).boolean(gates_.combat_cinematic);
     w.u32(static_cast<uint32_t>(gates_.planet_spawn.size()));
@@ -623,7 +623,7 @@ void StorySession::write_sty1(ByteWriter& w) const {
     }
 }
 
-bool StorySession::read_sty1(ByteReader& r, Sty1Save& out, uint32_t version) {
+bool StorySession::read_sty1(ByteReader& r, Sty1Save& out) {
     // limit: guard save decode: STY1 gate list counts, refuses
     constexpr uint32_t kMax = 1u << 20;
     uint32_t n = r.u32();
@@ -658,29 +658,26 @@ bool StorySession::read_sty1(ByteReader& r, Sty1Save& out, uint32_t version) {
     t.skirmish_rules = r.boolean();
     t.filter_resets = r.u32();
     t.sandbox_requests = r.u32();
-    if (version >= 5) {  // DISABLE_RETREAT
-        n = r.u32();
-        if (n > kMax) r.fail();
-        for (uint32_t i = 0; i < n && r.ok(); ++i) out.retreat_off.push_back(r.u8());
+    n = r.u32();  // DISABLE_RETREAT
+    if (n > kMax) r.fail();
+    for (uint32_t i = 0; i < n && r.ok(); ++i) out.retreat_off.push_back(r.u8());
+    // mcx6
+    out.gates.sabotage_enabled = r.boolean();
+    out.gates.combat_cinematic = r.boolean();
+    n = r.u32();
+    if (n > kMax) r.fail();
+    for (uint32_t i = 0; i < n && r.ok(); ++i) {
+        StoryGates::PlanetSpawn e;
+        e.planet = r.u32();
+        e.crc = r.u32();
+        e.key = r.str();
+        e.chance = r.f32();
+        out.gates.planet_spawn.push_back(std::move(e));
     }
-    if (version >= 6) {  // mcx6
-        out.gates.sabotage_enabled = r.boolean();
-        out.gates.combat_cinematic = r.boolean();
+    for (std::vector<int32_t>* v : {&out.gates.political_control, &out.gates.max_starbase}) {
         n = r.u32();
         if (n > kMax) r.fail();
-        for (uint32_t i = 0; i < n && r.ok(); ++i) {
-            StoryGates::PlanetSpawn e;
-            e.planet = r.u32();
-            e.crc = r.u32();
-            e.key = r.str();
-            e.chance = r.f32();
-            out.gates.planet_spawn.push_back(std::move(e));
-        }
-        for (std::vector<int32_t>* v : {&out.gates.political_control, &out.gates.max_starbase}) {
-            n = r.u32();
-            if (n > kMax) r.fail();
-            for (uint32_t i = 0; i < n && r.ok(); ++i) v->push_back(r.i32());
-        }
+        for (uint32_t i = 0; i < n && r.ok(); ++i) v->push_back(r.i32());
     }
     return r.ok();
 }

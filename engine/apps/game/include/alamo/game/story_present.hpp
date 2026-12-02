@@ -293,8 +293,8 @@ public:
     // the presenter's own save, carried in GameSession's "game" chunk (v2). Everything the queries above return is
     // written (the hooks, colours and config are set up from the game data again and are not). Host times are written relative
     // to `now` and read back relative to the loading host's `now`; a time nothing reads (the start of a hint that is not
-    // shown) is written as 0, so an idle presenter's save / load / save is byte-identical at any clocks (#149). read() rejects a wrong version or a short / corrupt blob
-    // and then leaves the presenter as it was.
+    // shown) is written as 0, so an idle presenter's save / load / save is byte-identical at any clocks (#149). read() rejects a version other than the current
+    // one (a "save" warning) or a short / corrupt blob and then leaves the presenter as it was.
     void write(ByteWriter& w, double now) const;
     bool read(ByteReader& r, double now);
     // A save without presenter state (game chunk v1): the rewards whose state lasts (locks, switches, the per-faction /

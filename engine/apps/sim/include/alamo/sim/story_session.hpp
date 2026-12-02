@@ -635,7 +635,7 @@ public:
     // "" when the session can be saved, else why not. Stage 2 (n2-host): nothing refuses any more (an attached
     // tactical story saves with the battle).
     std::string save_blocker() const;
-    // "story" (version 2; version 1 = stage 1, no tactical part, still read): session state (T9 clock, trigger stream +
+    // "story" (only its current version loads): session state (T9 clock, trigger stream +
     // queued host / UI triggers, fired log, battle snapshot, LINK_TACTICAL records, planet polls, corruption mission,
     // tactical map slots, autoresolve lock) and every plot set's StoryModel, then the attached tactical story: start
     // frame, seconds per frame, the tactical plot set (identity: player, number, plots file, plot / script counts; poll
@@ -651,8 +651,8 @@ public:
     // without the tactical scripts fails at "story.lua". The galactic sets are start()ed as before.
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
-    // "story.lua" (version 2: + the tactical set's scripts after the galactic sets'): every plot script's LuaVm
-    // (LuaVm::write) + its service gate (rate, last service), set / script order. Without an attached tactical story the
+    // "story.lua" (only its current version loads): every plot script's Lua state as a script block
+    // (lua::write_script_block), galactic sets then the tactical set, + its service gate (rate, last service), set / script order. Without an attached tactical story the
     // saved tactical scripts are skipped (pass 1). A resumed battle's tactical scripts (nothing run, #954) are read with
     // lua::ScriptLoad::FromSave, the galactic sets' rebuilt ones with ScriptLoad::Any.
     void write_scripts(ByteWriter& w) const;
@@ -851,10 +851,10 @@ private:
         galactic::StoryGates gates;
         StoryTutorialState tutorial;
         std::vector<uint8_t> reinforce_off;
-        std::vector<uint8_t> retreat_off;  // save v5
+        std::vector<uint8_t> retreat_off;
     };
     void write_sty1(ByteWriter& w) const;
-    static bool read_sty1(ByteReader& r, Sty1Save& out, uint32_t version);
+    static bool read_sty1(ByteReader& r, Sty1Save& out);
     void hash_sty1(StateHasher& h) const;
     void note(const std::string& text) { lua_messages_.push_back(std::to_string(frame_) + " story: " + text); }
     bool autoresolve_disabled_ = false;              // OI galactic: story lock global flag (+0x41)
@@ -884,8 +884,8 @@ private:
         int32_t player = -1;
         uint32_t number = 0;
         std::string file;
-        // v9: the sandbox spawner objectives (Tactical::sandbox*); has_sandbox false = an older save
-        bool has_sandbox = false, sandbox = false, sandbox_built = false;
+        // the sandbox spawner objectives (Tactical::sandbox*)
+        bool sandbox = false, sandbox_built = false;
         int32_t sandbox_player = -1;
         std::vector<uint32_t> sandbox_types;
         std::vector<uint8_t> sandbox_paid;
