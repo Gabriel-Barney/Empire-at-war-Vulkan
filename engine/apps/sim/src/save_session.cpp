@@ -19,14 +19,14 @@ constexpr uint32_t kMaxCount = 1u << 20;  // sanity bound for counts read from a
 
 void write_scheduler(ByteWriter& w, const commands::SchedulerConfig& c) {
     // late / mode / turn / max_ahead: the retired lockstep bytes (commands/scheduler.hpp), kept as constants.
-    // mcx5 t01 (descriptor version 2): max_players is a u16; version 1 wrote a u8.
+    // max_players is a u16 (mcx5 t01, descriptor version 2).
     w.u32(c.delay).u16(c.max_players).u8(commands::kSchedLateByte).u64(c.first_tick).u8(commands::kSchedModeByte);
     w.u32(commands::kSchedTurn).u32(commands::kSchedMaxAhead);
 }
 
-bool read_scheduler(ByteReader& r, commands::SchedulerConfig& c, uint32_t version) {
+bool read_scheduler(ByteReader& r, commands::SchedulerConfig& c) {
     c.delay = r.u32();
-    c.max_players = static_cast<uint16_t>(version == 1 ? r.u8() : r.u16());
+    c.max_players = r.u16();
     const uint8_t late = r.u8();
     c.first_tick = r.u64();
     const uint8_t mode = r.u8();
@@ -103,7 +103,7 @@ void SessionDescriptor::write(ByteWriter& w) const {
 
 bool SessionDescriptor::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if (version != kVersion && version != 1) return false;  // 1: before mcx5 (u8 scheduler max_players)
+    if (!save_version_current("session (SessionDescriptor)", version, {kVersion})) return false;
     SessionDescriptor d;
     d.kind = r.str();
     d.campaign = r.str();
@@ -113,7 +113,7 @@ bool SessionDescriptor::read(ByteReader& r) {
     for (uint32_t i = 0; i < na && r.ok(); ++i) d.data_args.push_back(r.str());
     d.seed = r.u32();
     d.players = r.u32();
-    if (!read_scheduler(r, d.scheduler, version)) return false;
+    if (!read_scheduler(r, d.scheduler)) return false;
     d.story_crc = r.boolean();
     const uint32_t np = r.u32();
     if (!r.ok() || np > kMaxCount) return false;
@@ -244,8 +244,19 @@ bool read_session(const SaveFile& save, SessionDescriptor& out, std::string* err
         return false;
     }
     ByteReader r(c->data);
-    if ((c->version != SessionDescriptor::kVersion && c->version != 1) || !out.read(r)) {
-        if (err) *err = "session chunk: unknown version or bad data";
+    // Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0"); the refusal
+    // names the chunk and the saved version (the envelope's, else the descriptor's own leading u32).
+    ByteReader vr(c->data);
+    const uint32_t inner = vr.u32();
+    const uint32_t saved = c->version != SessionDescriptor::kVersion ? c->version : inner;
+    if (!vr.ok() || !save_version_current("session (SessionDescriptor)", saved, {SessionDescriptor::kVersion})) {
+        if (err)
+            *err = "session chunk is save version " + std::to_string(saved) + "; this build reads only version " +
+                   std::to_string(SessionDescriptor::kVersion);
+        return false;
+    }
+    if (!out.read(r)) {
+        if (err) *err = "session chunk: bad data";
         return false;
     }
     return true;

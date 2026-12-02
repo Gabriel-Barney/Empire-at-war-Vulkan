@@ -541,7 +541,8 @@ static void test_save_session(const World& w) {
     CHECK(e.read(dr) && dr.done());
     CHECK(SessionDescriptor::mismatch(d, e).empty() && e.option("a") == "1" && e.option("zz", "x") == "x");
     {
-        // a version-1 descriptor (written before the 64-slot cap went: u8 scheduler max_players) still reads.
+        // a version-1 descriptor (written before the 64-slot cap went: u8 scheduler max_players) is refused (#962), and
+        // a save carrying it fails to load, naming the session chunk and the version.
         // Layout: u32 version | 3 str | u32 n + str data_args | u32 seed | u32 players | u32 delay | max_players | ...
         std::vector<uint8_t> v1(dw.bytes().begin(), dw.bytes().end());
         size_t at = 4;
@@ -551,9 +552,29 @@ static void test_save_session(const World& w) {
         CHECK(v1[0] == SessionDescriptor::kVersion && v1[at] == 8 && v1[at + 1] == 0);
         v1[0] = 1;
         v1.erase(v1.begin() + static_cast<std::ptrdiff_t>(at) + 1);
+        const log::Level level_before = log::min_level();  // main() keeps only errors
+        log::set_min_level(log::Level::Warn);
+        std::vector<std::string> warnings;
+        log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
+            if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+        });
         SessionDescriptor old;
         ByteReader vr(v1);
-        CHECK(old.read(vr) && vr.done() && SessionDescriptor::mismatch(d, old).empty() && old.scheduler == d.scheduler);
+        const bool v1_read = old.read(vr);
+        SaveFile old_save;  // the same descriptor in a save: the envelope at 1, then at 2 with the descriptor's own 1
+        old_save.add("session", 1, v1);
+        SessionDescriptor out;
+        std::string err;
+        const bool envelope_read = read_session(old_save, out, &err);
+        const std::string envelope_err = err;
+        SaveFile inner_save;
+        inner_save.add("session", SessionDescriptor::kVersion, v1);
+        const bool inner_read = read_session(inner_save, out, &err);
+        log::set_sink(nullptr);
+        log::set_min_level(level_before);
+        CHECK(!v1_read && !envelope_read && !inner_read);
+        CHECK(envelope_err == "session chunk is save version 1; this build reads only version 2" && err == envelope_err);
+        CHECK(warnings.size() == 3 && warnings.back().find("session (SessionDescriptor) is save version 1") != std::string::npos);
     }
     SessionDescriptor f = e;
     f.data_root = "D:/elsewhere";
