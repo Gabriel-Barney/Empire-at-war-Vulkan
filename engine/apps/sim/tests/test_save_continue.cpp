@@ -62,6 +62,8 @@
 // in a second fixture, on. The "battle.ai" chunk is in every battle save; a fourth run that never saves tells whether the
 // continuous run's saves move its CRC (the chunk's write first syncs the AI lane: BattleAi::lane_sync). The first-pass
 // tests run on both.
+// #949: a land skirmish battle started directly on its map (CampaignBattles::start_map_battle, BattleConfig::skirmish_map;
+// no fleet move, no conflict), saved and loaded mid-battle like the others; the first-pass tests run on it too.
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
@@ -95,6 +97,7 @@ struct Fixture {
     bool tactical_plot = false;        // #946: the story's plot names a tactical plot set whose Lua script runs in the battle
     bool object_script = false;        // #947: object scripts on; the star base type names a Lua script (S10_Os_Probe)
     uint8_t tactical_ai = 0;           // #948: the tactical AI on (1: lane off, 2: lane on)
+    bool map_battle = false;           // #949: a skirmish battle started on S10_Land_B (start_map_battle), production data
 };
 
 const Fixture kFixtures[] = {
@@ -114,6 +117,7 @@ const Fixture kFixtures[] = {
     {"space_object_script", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 0, false, true},
     {"space_tactical_ai", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 0, false, false, 1},
     {"space_tactical_ai_lane", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 0, false, false, 2},
+    {"land_skirmish_map", true, 0.0f, false, 3000, 0, 0, 0.0f, 0, 0, false, 0, false, 0, false, false, 0, true},
 };
 
 // #420: the story fixture's file provider (made after its plots were written beside the default data)
@@ -297,6 +301,7 @@ struct Session {
         : land(f.land), ability_frame(f.ability_frame), reward_frame(f.reward_frame), hangar_kill_frame(f.hangar_kill_frame),
           garrison_frame(f.garrison_frame), skirmish_buy_frame(f.skirmish_buy_frame), bombard_delay(f.bombard_delay),
           flagship_kill_frame(f.flagship_kill_frame) {
+        invaded = f.map_battle;  // #949: no invasion order (the battle is started on its map)
         js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{static_cast<int32_t>(workers)});
         SimConfig cfg;
         cfg.seed = 2026;
@@ -331,7 +336,8 @@ struct Session {
         opt.battle.retreat_ratio = f.retreat_ratio;
         opt.battle.fog = true;
         if (f.weather) opt.weather = g_weather;           // #420
-        opt.battle.skirmish = f.skirmish_buy_frame > 0;   // #420
+        opt.battle.skirmish = f.skirmish_buy_frame > 0 || f.map_battle;  // #420, #949
+        opt.battle.skirmish_map = f.map_battle;                           // #949
         opt.conflict.attach_to_flagship = f.flagship_kill_frame > 0;  // #758
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         if (f.tactical_ai) opt.tactical_ai = f.tactical_ai == 2 ? g_tactical_ai_lane : g_tactical_ai;  // #948
@@ -351,6 +357,23 @@ struct Session {
                                                     opt);
         CHECK(battles->attach(nullptr));
         if (!launch) return;  // the save holds the galaxy (the caller carries `invaded` over)
+        if (f.map_battle) {  // #949: the skirmish starts on S10_Land_B with each side's surface units (no galactic hop)
+            galactic::BattleRequest r;
+            r.info.kind = galactic::ConflictKind::Land;
+            r.info.planet = 1;
+            r.info.defender = 0;
+            r.info.attacker = 1;
+            r.info.map = r.map = "S10_Land_B";
+            for (int32_t p = 0; p < 2; ++p) {
+                galactic::BattleForces bf;
+                bf.player = p;
+                for (const objects::ObjectHandle h : gs->planets()[static_cast<size_t>(p == 0 ? 1 : 2)].surface)
+                    if (gs->store().alive(h) && gs->store().owner(h) == p) bf.start.push_back(h);
+                r.forces.push_back(std::move(bf));
+            }
+            CHECK(battles->start_map_battle(std::move(r)));
+            return;
+        }
         if (f.skirmish_buy_frame > 0) gs->add_credits(0, 1000.0f, false);  // #420: the purchase's credits
         if (f.land) {
             std::vector<objects::ObjectHandle> up;
@@ -1195,7 +1218,7 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
 // #920: a battle save whose first-pass chunk is damaged. The load fails naming that chunk, and the battle is not rebuilt
 // (the first pass's failure stops the load before the rebuild callbacks). Run on the space fixture, (#947) on the
 // object-script fixture, whose battle save carries an "object_scripts" chunk, and (#948) on the tactical AI fixtures
-// ("battle.ai").
+// ("battle.ai"), and (#949) on the skirmish map battle.
 void test_first_pass_failure(const Data& d, const Fixture& f, uint32_t workers) {
     auto s = std::make_unique<Session>(d, f, workers, true);
     if (!s->gs) return;
@@ -1516,14 +1539,15 @@ int main(int argc, char** argv) {
         return f.records                ? *dr
                : f.hangar_kill_frame > 0  ? *dh
                : f.garrison_frame > 0     ? *dg
-               : f.skirmish_buy_frame > 0 ? *dk
+               : f.skirmish_buy_frame > 0 || f.map_battle ? *dk
                : f.flagship_kill_frame > 0 ? *df
                : f.object_script          ? *dos
                                           : *d;
     };
     for (const Fixture& f : kFixtures) text += test_fixture(data_of(f), f, workers);
     for (const Fixture& f : kFixtures)  // #920 / #953: the space fixture; #947 / #948: and the object-script and AI fixtures
-        if (std::string_view(f.name) == "space" || f.object_script || f.tactical_ai) test_first_pass_failure(data_of(f), f, workers);
+        if (std::string_view(f.name) == "space" || f.object_script || f.tactical_ai || f.map_battle)  // #949: and the map battle
+            test_first_pass_failure(data_of(f), f, workers);
     test_pad_record_types(*dp, workers);  // #916
     test_tactical_scripts_missing(*d, workers);  // #954
     if (!out_path.empty()) {
