@@ -1594,6 +1594,7 @@ struct BribeRun {
     size_t refused = 0, changed = 0;
     float paid = -1.0f;
     bool bribed = false, user_bribed = false;  // #475: obj +0x3cc of the target / the user after the run
+    float display_cost = -2.0f;  // #296 targeting_bribe_cost before the order (the bribe_display figure)
 };
 inline BribeRun oi_bribe(const AbilityObjectDesc& target, int32_t target_owner, uint64_t target_cats, float credits = -1.0f,
                   bool corrupted = false, uint32_t target_flags = 0, int pad = -1) {
@@ -1629,6 +1630,7 @@ inline BribeRun oi_bribe(const AbilityObjectDesc& target, int32_t target_owner, 
     w.add(2, td, target_owner, {300, 0, 0});
     if (target_flags != 0) w.sys->set_flag(2, target_flags, true);
     const ObjectId one[] = {1};
+    out.display_cost = w.ab->targeting_bribe_cost(one, kTacticalBribe, 2, w.frame);
     out.accepted = w.ab->targeted_ability(one, kTacticalBribe, 2, -1, w.frame);
     for (int i = 0; i < 5; ++i) w.tick();
     out.owner_after = w.sys->owner(2);
@@ -1731,10 +1733,11 @@ inline void test_bribe_hack_accept() {
     {  // cost 100 x Bribe_Modifier_On_Uncorrupted_Planets 1.5 = 150 paid
         const BribeRun r = oi_bribe(priced, 1, kCatInfantry, 1000.0f);
         CHECK(r.accepted == 1 && r.owner_after == 0 && r.paid == 150.0f && r.refused == 0);
+        CHECK(r.display_cost == 150.0f);  // #296 bribe_display shows what the order will pay
     }
     {  // corrupted planet: x 3
         const BribeRun r = oi_bribe(priced, 1, kCatInfantry, 1000.0f, true);
-        CHECK(r.accepted == 1 && r.owner_after == 0 && r.paid == 300.0f);
+        CHECK(r.accepted == 1 && r.owner_after == 0 && r.paid == 300.0f && r.display_cost == 300.0f);
     }
     {  // too few credits: accepted as a target, the apply plays the "cannot" event, no conversion
         const BribeRun r = oi_bribe(priced, 1, kCatInfantry, 100.0f);
@@ -1752,7 +1755,7 @@ inline void test_bribe_hack_accept() {
     }
     {  // an ally (same owner) is not a target
         const BribeRun r = oi_bribe(AbilityObjectDesc{}, 0, kCatInfantry);
-        CHECK(r.accepted == 0 && r.changed == 0);
+        CHECK(r.accepted == 0 && r.changed == 0 && r.display_cost == -1.0f);  // #296 not accepted: no display
     }
     for (int32_t c : {0, 1}) {  // Tactical_Bribe_Cost <= 1: cost 0, rejected
         AbilityObjectDesc cheap;

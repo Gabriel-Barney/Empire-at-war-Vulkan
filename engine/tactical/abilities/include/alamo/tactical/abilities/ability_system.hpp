@@ -481,6 +481,10 @@ public:
 
     // ---- queries ----
     bool has_object(ObjectId id) const { return find(id) >= 0; }
+    // #296 bribe_display (0x2ad280 -> 0x3e3f20 [H]): while a Tactical_Bribe targeting runs, the cost (0x5b0ec0) for the
+    // first of `users` whose bribe ability accepts `target` (targeted_ability's checks, acting on nothing); -1 when no user
+    // does or the cost has no data. Presentation only.
+    float targeting_bribe_cost(std::span<const ObjectId> users, uint8_t type, ObjectId target, uint32_t frame) const;
     // Team membership (TEAM slot +0x348): the team container a member was added with (add_unit `container`, or
     // add_container's member list), kNoObject when none / unknown; and a container's members (add order; dead members
     // stay listed until the host removes them). Empty for a non-container.

@@ -281,6 +281,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     sell_ = table.find("tactical_sell");
     palette_button_ = table.find("cs_ability_button");
     palette_text_ = table.find("cs_ability_text");
+    bribe_ = table.find("bribe_display");
     flytext_ = table.find("generic_flytext");
     sidebar_ = table.find("skirmish_upgrade");
     sidebar_list_.clear();
@@ -305,7 +306,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
         for (int32_t i : *v) mark(i);
     for (int32_t i : buy_component_) mark(i);
     for (int32_t i : {radar_, radar_blip_, credits_, pause_text_, resume_, obj_back_, obj_header_, obj_text_, obj_icon_, movie_,
-                      garrison_respawn_, sell_, sidebar_, palette_button_, palette_text_})
+                      garrison_respawn_, sell_, sidebar_, palette_button_, palette_text_, bribe_})
         mark(i);
     for (uint32_t i = 0; i < table.size(); ++i) {
         const std::string& n = table[i].name;
@@ -735,6 +736,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         build_garrison_respawn(frame);
         build_sell(frame);
         build_palette(frame);
+        build_bribe(frame);
         build_fly_texts(frame);
         build_sidebar(frame);
         // C2 (FIXPASS_GALACTIC §4.2): the name's line is centred on the bone (250, 745 vs bone 252, 744). Drawn here because the
@@ -1493,6 +1495,36 @@ void TacticalHud::build_palette(const TacticalHudFrame& f) {
     }
     r = keep;
     r.hidden = true;  // the component itself is only drawn as these rows
+}
+
+// #296 bribe_display (0x339; docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md "bribe_display" [H]): 0x3e3f20 fills it while a
+// Tactical_Bribe targeting runs over an accepted target - text TEXT_BRIBE_DISPLAY_TEXT, text 2 the cost ("%d") - and shows
+// it only for a cost above 0; 0x3ddee0 places it: centre = cursor + (w / 2 + 20, -(h / 2 + 20)) in GUI space (y down),
+// moved w + 40 left when it would pass the right edge and h + 40 down when it would pass the bottom edge.
+// [M] its size is the Icon_Texture_Name (I_bribe.tga) at Scale; GUI units are canvas units.
+void TacticalHud::build_bribe(const TacticalHudFrame& f) {
+    if (bribe_ < 0 || f.bribe_cost <= 0) return;
+    const auto ci = static_cast<uint32_t>(bribe_);
+    const CommandBarComponent& c = (*table_)[ci];
+    const std::string* tex = c.icon_texture.empty() || c.icon_texture[0].empty() ? nullptr : &c.icon_texture[0];
+    const AtlasEntry* e = tex ? atlas_->find(*tex) : nullptr;
+    const Vec2f size = e ? Vec2f{static_cast<float>(e->width) * c.scale, static_cast<float>(e->height) * c.scale} : Vec2f{};
+    const Vec2f cur = canvas_.pixel_to_canvas(f.cursor_px.x, f.cursor_px.y);
+    const float hw = 0.5f * canvas_.width, hh = 0.5f * canvas_.height;
+    Vec2f at{cur.x + 0.5f * size.x + 20.0f, cur.y + 0.5f * size.y + 20.0f};  // canvas +Y up: GUI "- (h / 2 + 20)"
+    if (at.x + 0.5f * size.x > hw) at.x -= size.x + 40.0f;
+    if (at.y - 0.5f * size.y < -hh) at.y -= size.y + 40.0f;
+    ButtonRuntime& r = buttons_.state(ci);
+    const ButtonRuntime keep = r;
+    r.hidden = false;
+    r.text = text_or(text_, "TEXT_BRIBE_DISPLAY_TEXT");
+    char n[16];
+    std::snprintf(n, sizeof n, "%d", f.bribe_cost);
+    r.text2 = ascii32(n);
+    buttons_.draw(dl_, *atlas_, fonts_, canvas_, ci, at, {}, f.faction_alt, f.time, 0);
+    r = keep;
+    r.hidden = true;  // only drawn here, at the cursor
+    stats_.bribe_display = true;
 }
 
 FlyTextLook fly_text_look(int32_t age) {

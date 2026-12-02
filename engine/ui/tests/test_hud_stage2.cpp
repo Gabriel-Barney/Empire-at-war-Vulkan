@@ -1754,6 +1754,58 @@ void test_tactical_sell_button() {
 // abilities, row 0's button at the click + Offset (40, 0), row 1 Default_Offset.y (-22) lower, each name bar from
 // Default_Offset.x (10) right of its button, as wide as the wider name + Size.x (10); a click on a row is that ability's
 // button click over the unit; closed past 150 units from row 0's button or for a unit without an ability.
+// #296 bribe_display (0x339): drawn at the cursor only for a cost above 0 (0x3e3f20), placed by 0x3ddee0 - right of and
+// above the cursor by half its size + 20, moved left / down by its size + 40 at the right / bottom edge.
+void test_bribe_display() {
+    const std::string xml =
+        "<CommandBarComponents><CommandBarComponent Name=\"bribe_display\"><Type>TextButton</Type>"
+        "<Icon_Texture_Name>I_bribe.tga</Icon_Texture_Name><Font_Name>Arial</Font_Name><Font_Point_Size>7</Font_Point_Size>"
+        "<Text_Color>64 255 64 255</Text_Color><Base_Layer>1</Base_Layer><Left_Justified>True</Left_Justified>"
+        "<Text_Offset>-78 7</Text_Offset><Text_Offset2>47 7</Text_Offset2><No_Shell>True</No_Shell></CommandBarComponent>"
+        "</CommandBarComponents>";
+    ComponentTable t;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "bribe.xml");
+    CHECK2(doc.ok());
+    t.parse(doc.root());
+    TextureAtlas atlas = stage2_atlas();
+    atlas.add({"I_bribe.tga", 0, 200, 200, 40, true});
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    TacticalHud hud;
+    hud.init(t, atlas, fonts);
+    hud.resize(1024, 768);
+    TacticalHudFrame fr;
+    fr.world.view = top_view2(1024, 768);
+    auto icon_centre = [&](Vec2f& out) {
+        for (const HudQuad& q : hud.draw_list().items(1, HudList::Alpha))
+            if (std::fabs((q.max.x - q.min.x) - 200.0f) < 0.5f && std::fabs((q.max.y - q.min.y) - 40.0f) < 0.5f) {
+                out = {0.5f * (q.min.x + q.max.x), 0.5f * (q.min.y + q.max.y)};
+                return true;
+            }
+        return false;
+    };
+    auto texts = [&] { return hud.draw_list().items(1, HudList::Text).size(); };
+    fr.cursor_px = {300.0f, 400.0f};
+    hud.build(fr, {}, {});  // no cost: nothing
+    Vec2f at{};
+    CHECK2(!hud.stats().bribe_display && !icon_centre(at));
+    fr.bribe_cost = 250;
+    hud.build(fr, {}, {});
+    CHECK2(hud.stats().bribe_display && icon_centre(at) && texts() > 0);
+    const Vec2f cur = hud.canvas().pixel_to_canvas(300.0f, 400.0f);
+    std::printf("bribe_display: cursor (%.1f, %.1f) -> centre (%.1f, %.1f)\n", cur.x, cur.y, at.x, at.y);
+    CHECK2(near2(at.x, cur.x + 120.0f) && near2(at.y, cur.y + 40.0f));
+    // the right edge: moved left by w + 40 (the box sits above the cursor, so the bottom-edge rule needs a box taller than
+    // the gap; not reached here).
+    fr.cursor_px = {1020.0f, 766.0f};
+    const Vec2f c2 = hud.canvas().pixel_to_canvas(1020.0f, 766.0f);
+    hud.build(fr, {}, {});
+    CHECK2(icon_centre(at) && near2(at.x, c2.x + 120.0f - 240.0f));
+    fr.bribe_cost = 0;  // a cost of 0 (Tactical_Bribe_Cost <= 1) shows nothing
+    hud.build(fr, {}, {});
+    CHECK2(!hud.stats().bribe_display);
+}
+
 void test_ability_palette() {
     const std::string xml =
         "<CommandBarComponents><CommandBarComponent Name=\"cs_ability_button\"><Type>TextButton</Type>"
@@ -2494,6 +2546,7 @@ int run_stage2_tests() {
     test_garrison_respawn_counter();  // #474
     test_tactical_sell_button();  // #477
     test_ability_palette();       // #296
+    test_bribe_display();         // #296
     test_fly_texts();             // #664
     test_upgrade_sidebar_draw();  // #478
     test_drag_box();
