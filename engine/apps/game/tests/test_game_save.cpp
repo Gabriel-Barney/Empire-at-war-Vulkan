@@ -573,7 +573,7 @@ int main(int argc, char** argv) {
         CHECK(!ok && err.find("seed") != std::string::npos);
     }
     // the game chunk (v2) carries the host's presentation bytes (the App's StoryPresenter) through a save and a load;
-    // a session with no writer writes the loaded bytes back as they were; a v1, v2 or v3 chunk is refused (#962, #1003).
+    // a session with no writer writes the loaded bytes back as they were; a v1 .. v4 chunk is refused (#962, #1003, #1014).
     if (!path.empty()) {
         SaveFile f;
         game::SessionSpec s;
@@ -618,7 +618,21 @@ int main(int argc, char** argv) {
         CHECK(r4.save(f7, r4.save_meta("tab", 0), &err));
         game::GameSession r6(data, js, s);
         CHECK(r6.start_from_save(f7, &err) && !r6.loaded_build_tab_space());
-        for (const uint8_t old_version : {uint8_t{1}, uint8_t{2}, uint8_t{3}}) {
+        // #1014 (retail's cinematic overlay is saved with the game, 0x44c120 / 0x44b770): the host's story fade and bars
+        // ride in the game chunk (v5) as a section, like the presenter's; a session with no writer writes the loaded
+        // bytes back as they were.
+        CHECK(!r6.take_loaded_overlay());  // saved without a writer
+        const std::vector<uint8_t> overlay{3, 0, 1, 255};
+        r6.set_overlay_writer([&overlay](ByteWriter& w) { w.raw(overlay); });
+        SaveFile f8, f9;
+        CHECK(r6.save(f8, r6.save_meta("overlay", 0), &err));
+        game::GameSession r7(data, js, s);
+        CHECK(r7.start_from_save(f8, &err));
+        CHECK(r7.save(f9, r7.save_meta("overlay", 0), &err));  // no writer: the loaded bytes go back out
+        CHECK(f8.find("game") && f9.find("game") && f8.find("game")->data == f9.find("game")->data);
+        CHECK(r7.take_loaded_overlay() == std::optional<std::vector<uint8_t>>(overlay) && !r7.take_loaded_overlay());
+        CHECK(r7.take_loaded_presentation() == std::optional<std::vector<uint8_t>>(std::vector<uint8_t>{8, 9}));
+        for (const uint8_t old_version : {uint8_t{1}, uint8_t{2}, uint8_t{3}, uint8_t{4}}) {
             SaveFile old;  // the same save with the game chunk stamped with a version read before #962
             old.tick = f2.tick;
             old.description = f2.description;

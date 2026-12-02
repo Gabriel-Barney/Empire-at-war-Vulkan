@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "alamo/core/bytes.hpp"
+
 namespace alamo::game {
 
 using tactical::Vec3;
@@ -248,6 +250,23 @@ float ScreenFade::alpha(double now) const {
     return 0.0f;
 }
 
+void ScreenFade::write(ByteWriter& w, double now) const {
+    w.u8(static_cast<uint8_t>(mode_)).f64(start_ - now).f64(seconds_);
+}
+
+bool ScreenFade::read(ByteReader& r, double now) {
+    const uint8_t mode = r.u8();
+    const double start = r.f64(), seconds = r.f64();
+    if (!r.ok() || mode > static_cast<uint8_t>(Mode::Black) || !std::isfinite(start) || !std::isfinite(seconds)) {
+        r.fail();
+        return false;
+    }
+    mode_ = static_cast<Mode>(mode);
+    start_ = start + now;
+    seconds_ = seconds;
+    return true;
+}
+
 // ---- letterbox ----------------------------------------------------------------------------------------------------
 
 float ScreenLetterbox::level(double now) const {
@@ -284,6 +303,27 @@ void ScreenLetterbox::off() {
     from_ = to_ = 0.0f;
     seconds_ = 0.0;
     hud_hidden_ = false;
+}
+
+void ScreenLetterbox::write(ByteWriter& w, double now) const {
+    w.f32(from_).f32(to_).f64(t0_ - now).f64(seconds_).boolean(hud_hidden_);
+}
+
+bool ScreenLetterbox::read(ByteReader& r, double now) {
+    const float from = r.f32(), to = r.f32();
+    const double t0 = r.f64(), seconds = r.f64();
+    const bool hidden = r.boolean();
+    const auto unit = [](float v) { return v >= 0.0f && v <= 1.0f; };  // false for NaN too
+    if (!r.ok() || !unit(from) || !unit(to) || !std::isfinite(t0) || !std::isfinite(seconds)) {
+        r.fail();
+        return false;
+    }
+    from_ = from;
+    to_ = to;
+    t0_ = t0 + now;
+    seconds_ = seconds;
+    hud_hidden_ = hidden;
+    return true;
 }
 
 void ScreenLetterbox::update(double now) {
