@@ -346,6 +346,7 @@ public:
     // ---- Lua script delivery ----
     // Story_Event_Trigger(name) is called synchronously at Fire in `vm` (nullptr: queued instead).
     void set_script_vm(uint32_t plot, LuaVm* vm);
+    LuaVm* script_vm(uint32_t plot) const { return plot < script_vms_.size() ? script_vms_[plot] : nullptr; }  // the set one, or null
     // Errors raised by synchronous Story_Event_Trigger calls (host drains it).
     std::vector<std::string>& script_errors() { return script_errors_; }
     // Calls Story_Event_Trigger(name) in `vm` for each queued fired event of `plot` (firing order),
