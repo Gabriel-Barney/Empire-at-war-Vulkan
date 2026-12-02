@@ -430,6 +430,10 @@ struct TacticalHudFrame {
     // #296 the ability palette the host opened (unit 0 = none): its rows are the unit's first two abilities
     // (providers.abilities over the unit alone), placed from click_px; closed when the cursor leaves kPaletteReach.
     HudAbilityPalette palette;
+    // #296 bribe_display (0x339; TACTICAL_COMMANDBAR_COMPONENTS.md "bribe_display"): while a Tactical_Bribe targeting runs
+    // over a target the ability accepts, its cost (AbilitySystem::targeting_bribe_cost, truncated); drawn at the cursor when
+    // > 0.
+    int32_t bribe_cost = 0;
     std::span<const HudFlyText> fly_texts;  // #664 generic_flytext records in front of the camera
     // #478 skirmish_upgrade (0x232): what the sidebar shows (nullptr: no sidebar), and GameConstants Icons_Per_Column.
     const SidebarInput* sidebar = nullptr;
@@ -449,6 +453,7 @@ struct TacticalHudStats {
     bool sell_button = false;           // #477 tactical_sell button drawn
     uint32_t fly_texts = 0;             // #664 generic_flytext texts drawn
     uint32_t palette_rows = 0;          // #296 ability palette rows drawn
+    bool bribe_display = false;         // #296 bribe_display drawn at the cursor
     uint32_t sidebar_slots = 0;         // #478 skirmish_upgrade slots drawn
     bool bombard_bar = false;           // #717 pb_switch_recharge drawn
     uint32_t objectives = 0, objective_lines = 0;
@@ -544,6 +549,7 @@ private:
     void build_garrison_respawn(const TacticalHudFrame& f);
     void build_sell(const TacticalHudFrame& f);
     void build_palette(const TacticalHudFrame& f);
+    void build_bribe(const TacticalHudFrame& f);
     void build_fly_texts(const TacticalHudFrame& f);
     void build_sidebar(const TacticalHudFrame& f);
     void apply_command_buttons(const HudCommandButtons& s);
@@ -606,6 +612,7 @@ private:
     int32_t sell_ = -1;                                   // tactical_sell (#477)
     uint32_t sell_drawn_ = 0;                             // the object of the sell button drawn this frame (0 = none)
     int32_t palette_button_ = -1, palette_text_ = -1;     // cs_ability_button / cs_ability_text (#296)
+    int32_t bribe_ = -1;                                  // bribe_display (#296)
     uint32_t palette_unit_ = 0;                           // the palette's unit of the last build (0 = none drawn)
     std::vector<HudAbility> palette_rows_;                // its rows (at most two)
     bool palette_closed_ = false;

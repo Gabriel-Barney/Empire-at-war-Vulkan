@@ -1818,6 +1818,24 @@ uint32_t AbilitySystem::targeted_ability(std::span<const ObjectId> users, uint8_
     return n;
 }
 
+float AbilitySystem::targeting_bribe_cost(std::span<const ObjectId> users, uint8_t type, ObjectId target,
+                                          uint32_t frame) const {
+    if (type < 1 || type > kMaxAbilityType + 1 || !alive_unit(target)) return -1.0f;
+    for (ObjectId id : users) {
+        const Obj* o = obj(id);
+        if (!o || o->dead || o->container != kNoObject) continue;
+        if (!can(*o, type, true, true, frame) || !bm_ok(*o, type)) continue;
+        const UnitAbilityRecord* r = record_of(*o, type);
+        const SpecialState* sp = r ? special_by_crc(*o, r->gui_name_crc) : nullptr;
+        if (!sp) continue;
+        const SpecialAbilityDesc& s = data_->specials[sp->desc];
+        if (s.cls != SpecialClass::TacticalBribe) continue;
+        if (!allowed(s) || !enabled(*o, s) || !accepts(*o, s, target, frame)) continue;
+        return bribe_cost(*o, target);
+    }
+    return -1.0f;
+}
+
 void AbilitySystem::set_autofire(std::span<const ObjectId> objects, uint8_t type, bool on) {
     // Command 58 (0x4b3860) on listed non-member objects that have it, through the setter 0x3a78b0 (OI abilities: slot
     // byte + map entry, Supports_Autofire gate).

@@ -1161,6 +1161,25 @@ void App::build_tactical_hud() {
             palette_unit_ = 0;
         }
     }
+#ifdef ALAMO_UI_HAVE_ABILITIES
+    // #296 bribe_display (0x2ad280 -> 0x3e3f20 [H]): during a Tactical_Bribe pick, the cost of the object under the cursor
+    // when the users' bribe accepts it.
+    if (const sim::TacticalBattle* bb = battle(); bb && tm && picks_.is(game::WorldPick::Ability) &&
+                                                  picks_.ability().ability_type() == tactical::abilities::kTacticalBribe) {
+        tactical::QueryContext qc;
+        const auto hit = ui::pick_world(tm->trees().all(), hf.world.view,
+                                        ui::pixel_ray(hf.world.view, input_.mouse_x(), input_.mouse_y()), tactical::kSkipDead,
+                                        qc, world_pick_tests());
+        if (hit) {
+            std::vector<tactical::abilities::ObjectId> users;
+            for (uint32_t u : picks_.ability().users()) users.push_back(static_cast<tactical::abilities::ObjectId>(u));
+            const float cost = sim::LiveBattleReadView(*bb).ability_system()->targeting_bribe_cost(
+                users, tactical::abilities::kTacticalBribe, static_cast<tactical::abilities::ObjectId>(hit->id),
+                static_cast<uint32_t>(bb->frame()));
+            hf.bribe_cost = cost > 0.0f ? static_cast<int32_t>(cost) : 0;
+        }
+    }
+#endif
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
     if (ui_.tactical_hud.palette_closed()) palette_unit_ = 0;
     if (ui_.tactical_hud.stats().reticles > 0) ++reticle_frames_;

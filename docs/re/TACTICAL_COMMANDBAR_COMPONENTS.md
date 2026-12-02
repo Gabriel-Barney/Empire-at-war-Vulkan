@@ -270,9 +270,22 @@ Port (`TacticalHud::build_palette`, `HudAbilityPalette`, test `test_ability_pale
 - **Click.** A left or right click on a row's button or bar is `ability_button_click` for that ability, with users = the
   selection's users of it plus the unit. [port] The row under the cursor draws the Mouse_Over textures (the rows are hit
   ids `kPaletteHitBase`, not components).
-- **bribe_display 0x339: both.** Galactic drag cost (0x3e1500, red when > credits) and tactical: 0x2ad280 -> 0x3e3f20 while
-  bribe-targeting a valid target: TEXT_BRIBE_DISPLAY_TEXT + cost 0x5b0ec0 = Tactical_Bribe_Cost x Bribe_Modifier_On_(Un)Corrupted
-  [H]; hidden otherwise. Position: none set in code [L].
+- **bribe_display 0x339: both.** The galactic use (0x3e1500 fills it with the drag cost, red when above the credits; 0x3dd890
+  places it) belongs to the galactic HUD. Tactical [H]:
+  - **When.** 0x2ad280 (the hover handler) hides it (0x3d28d0) for every object, except while a Tactical_Bribe targeting
+    runs over a target the bribe accepts (0x37c380): then it calls 0x3e3f20(HUD, user, target).
+  - **Content.** 0x3e3f20 sets the primary text (vf148(..., 1, 0)) to TEXT_BRIBE_DISPLAY_TEXT and the second text
+    (vf148(..., 0, 0)) to "%d" of the cost 0x5b0ec0 (Tactical_Bribe_Cost x Bribe_Modifier_On_(Un)Corrupted_Planets; the
+    target's team container when it is a member). It shows the component only when (int)cost > 0.
+  - **Position.** 0x3ddee0, in GUI space (y down), with the size from vf 0x2a8: x = cursor.x + w/2 + 20,
+    y = cursor.y - (h/2 + 20); if x + w/2 passes the right edge (HUD +0xff8), x -= w + 40; if y + h/2 passes the bottom
+    edge (+0xffc), y += h + 40.
+  - **Look.** The XML: I_bribe.tga, EmpireAtWar-Medium 7, green 64 255 64, emboss, Base_Layer 1, Left_Justified, Text_Offset
+    (-78, 7), Text_Offset2 (47, 7).
+  - **Port (#296).** `AbilitySystem::targeting_bribe_cost(users, 59, target, frame)` runs targeted_ability's checks without
+    acting and returns the cost (-1 when no user's bribe accepts). The app feeds it as `TacticalHudFrame::bribe_cost` while
+    the Ability pick is a bribe, for the object under the cursor; `TacticalHud::build_bribe` draws the component there.
+    [M] The size is I_bribe.tga at Scale; the right and bottom edges are the canvas's.
 - **ds_shell 0x106: dead [M].** No lookup; the Death Star switches are deathstar_switch etc. (port already handles them).
 
 ### Orbital bombardment switch: pb_switch (0x379) and pb_switch_recharge (0x37a) [H]
@@ -354,9 +367,9 @@ of after the switch's animation and sends op 2 only (state 0 takes the refusal p
 4. **tactical_sell** [H]: done in #477 (see "Port (#477)" above). The plan was input hover/click on an own object with the
    sell behaviour -> HUD button text above -> tactical_sell command.
 5. cs ability palette: done in #296 (see "Ability palette"). skirmish_upgrade (#478) and lt_weather_icon (#769) are
-   done too; surface_mod_icon and tactical bribe_display: see their entries.
+   done too, and so is the tactical bribe_display (#296, see its entry); surface_mod_icon: see its entry.
 
 ## 3. Open (needs-info)
 - lt_weather_icon thresholds (DAT_140b16bbc / bc0, runtime) and the texture name derivation; surface_mod_icon's obj +0xf0 class.
-- bribe_display tactical position; skirmish_upgrade's kind-3 interdictor slot meaning.
+- skirmish_upgrade's kind-3 interdictor slot meaning.
 - Pixel placement of 0x352650 positions (centre vs corner) for the respawn counter [M].
