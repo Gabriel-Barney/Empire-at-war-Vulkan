@@ -1062,6 +1062,15 @@ void App::build_tactical_hud() {
         hud_battle_view_.reset();
         if (const sim::TacticalBattle* b = battle()) hud_battle_view_.emplace(*b);
         hud_feed_.fill(hud_battle_view_ ? &*hud_battle_view_ : nullptr, galaxy(), tm ? &tm->primary() : nullptr, v, units, hf);
+        // #319 (legacy docs/re/UI.md 1.5): the waypoint lines are WaypointLineSubClass objects in the 3D scene; the battle view
+        // draws them with the beams when it can, and the HUD keeps only the [port] unit path lines (width_px > 0).
+        hud_waypoints_.clear();
+        world_waypoints_.clear();
+        if (bview_.draws_waypoint_lines()) {
+            for (const ui::HudWaypointLine& l : hf.waypoints) (l.width_px > 0.0f ? hud_waypoints_ : world_waypoints_).push_back(l);
+            hf.waypoints = hud_waypoints_;
+        }
+        bview_.set_waypoint_lines(world_waypoints_);
     }
     // Pause look, radar picture (fog of war).
     hf.paused = session_ && session_->pause_requested();

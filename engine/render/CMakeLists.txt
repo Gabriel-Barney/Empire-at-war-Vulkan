@@ -96,6 +96,7 @@ add_library(alamo_render STATIC
   src/lasers.cpp
   src/beams.cpp
   src/beams_draw.cpp
+  src/waypoint_lines.cpp
   src/ssao.cpp
   ${_render_shader_headers}
   ${_render_ssao_headers}

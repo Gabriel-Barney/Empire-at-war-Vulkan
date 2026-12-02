@@ -26,6 +26,7 @@
 #include "alamo/render/renderer.hpp"
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/render/sim_snapshot.hpp"
+#include "alamo/render/waypoint_lines.hpp"
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/vfs/vfs.hpp"
@@ -53,6 +54,66 @@ static std::span<const uint8_t> bytes_of(const std::string& s) {
 }
 static float len3(const Float3& a, const Float3& b) {
     return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+}
+
+// ------------------------------------------------------------------------------------------------ #319 waypoint lines
+static void test_waypoint_lines() {
+    using Dash = std::pair<float, float>;
+    // 0x428db0: dashes from the segment start, pattern coordinate (s + phase) mod (dash + gap) < dash
+    CHECK((render::waypoint_segment_dashes(20.0f, 5.0f, 5.0f, 0.0f) == std::vector<Dash>{{0.0f, 5.0f}, {10.0f, 15.0f}}));
+    CHECK((render::waypoint_segment_dashes(20.0f, 5.0f, 5.0f, 3.0f) == std::vector<Dash>{{0.0f, 2.0f}, {7.0f, 12.0f}, {17.0f, 20.0f}}));
+    CHECK((render::waypoint_segment_dashes(20.0f, 5.0f, 5.0f, 7.0f) == std::vector<Dash>{{3.0f, 8.0f}, {13.0f, 18.0f}}));  // phase in the gap
+    CHECK(render::waypoint_segment_dashes(20.0f, 5.0f, 5.0f, -1.0f) == render::waypoint_segment_dashes(20.0f, 5.0f, 5.0f, 0.0f));
+    CHECK(render::waypoint_segment_dashes(20.0f, 5.0f, 5.0f, 10.0f) == render::waypoint_segment_dashes(20.0f, 5.0f, 5.0f, 0.0f));
+    CHECK(render::waypoint_segment_dashes(20.0f, 5.0f, 5.0f, 12.0f) == render::waypoint_segment_dashes(20.0f, 5.0f, 5.0f, 0.0f));
+    CHECK(render::waypoint_segment_dashes(20.0f, 0.0f, 5.0f, 0.0f).empty() && render::waypoint_segment_dashes(0.0f, 5.0f, 5.0f, 0.0f).empty());
+    CHECK(render::waypoint_segment_dashes(1e6f, 0.001f, 0.001f, 0.0f).size() == render::kMaxWaypointLineDashes);
+    // 0x3e240: segments from the last point back to the first, the phase carried by the segment lengths
+    render::WaypointLine l;
+    l.points = {{0, 0, 0}, {10, 0, 0}, {10, 20, 0}};
+    std::vector<std::pair<Float3, Float3>> ps;
+    render::waypoint_line_pieces(l, ps);  // solid: one piece per segment, the later point first
+    CHECK(ps.size() == 2 && ps[0].first.y == 20.0f && ps[0].second.y == 0.0f && ps[1].first.x == 10.0f && ps[1].second.x == 0.0f);
+    l.dash = 5.0f;
+    l.gap = 5.0f;
+    ps.clear();
+    render::waypoint_line_pieces(l, ps);  // C->B (20 long): 0-5, 10-15; phase 20 wraps to 0; B->A (10): 0-5
+    CHECK(ps.size() == 3);
+    if (ps.size() == 3) {
+        CHECK(ps[0].first.y == 20.0f && ps[0].second.y == 15.0f && ps[1].first.y == 10.0f && ps[1].second.y == 5.0f);
+        CHECK(ps[2].first.x == 10.0f && ps[2].second.x == 5.0f && ps[2].first.y == 0.0f);
+    }
+    l.phase = 3.0f;  // C->B: 0-2, 7-12, 17-20; phase 23 -> 3; B->A: 0-2, 7-10
+    ps.clear();
+    render::waypoint_line_pieces(l, ps);
+    CHECK(ps.size() == 5 && len3(ps[0].first, ps[0].second) == 2.0f && ps[4].second.x == 0.0f);
+    // geometry: camera-facing quads one pixel wide on the screen, colour (255, 128, 128, 128) as a D3D colour, UV 0
+    render::OrbitCamera cam;
+    cam.target = {0, 0, 0};
+    cam.pitch = 1.2f;
+    cam.distance = 500.0f;
+    const render::ViewMatrices v = render::make_view(cam, 1280, 720, 10.0f, 7000.0f);
+    render::WaypointLine w;
+    w.points = {{-100, 0, 0}, {100, 30, 0}};
+    render::WaypointLineGeometry geo;
+    geo.build(std::span<const render::WaypointLine>(&w, 1), v);
+    CHECK(geo.lines == 1 && geo.pieces == 1 && geo.vertices.size() == 4 && geo.indices.size() == 6);
+    CHECK(!geo.vertices.empty() && geo.vertices[0].color == 0x80FF8080u && geo.vertices[0].uv[0] == 0.0f && geo.vertices[0].uv[1] == 0.0f);
+    auto to_px = [&](const render::PrimVertex& p, float& x, float& y) {
+        const render::Float4 c = v.view_proj * render::Float4{p.pos[0], p.pos[1], p.pos[2], 1.0f};
+        x = (c.x / c.w + 1.0f) * 0.5f * 1280.0f;
+        y = (1.0f - c.y / c.w) * 0.5f * 720.0f;
+    };
+    for (size_t e = 0; e + 1 < geo.vertices.size(); e += 2) {
+        float ax = 0, ay = 0, bx = 0, by = 0;
+        to_px(geo.vertices[e], ax, ay);
+        to_px(geo.vertices[e + 1], bx, by);
+        const float wpx = std::sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
+        CHECK(wpx > 0.85f && wpx <= 1.01f);  // 1 px across (less when the piece is seen at a slant)
+        std::printf("waypoint line: end %zu is %.3f px wide\n", e / 2, wpx);
+    }
+    geo.build({}, v);
+    CHECK(geo.vertices.empty() && geo.lines == 0);
 }
 
 // ------------------------------------------------------------------------------------------------ data
@@ -925,6 +986,65 @@ static void test_beams_gpu(Gpu& g, [[maybe_unused]] const std::string& src_dir) 
     size_t lit2 = 0;
     for (size_t i = 0; i < px2.size(); i += 4) lit2 += (px2[i] + px2[i + 1] + px2[i + 2]) > 8 ? 1u : 0u;
     CHECK(lit2 == 0);
+    // #319 waypoint lines (no beams): a dashed line 400 long at y = -60 and a solid one at y = 60, PrimAlpha (255, 128, 128, 128)
+    {
+        render::WaypointLine wl[2];
+        wl[0].points = {{-200, -60, 0}, {200, -60, 0}};
+        wl[0].dash = 5.0f;
+        wl[0].gap = 5.0f;
+        wl[1].points = {{-200, 60, 0}, {0, 60, 0}, {200, 60, 0}};
+        render::DrawStats sw;
+        bool ok = false;
+        for (int k = 0; k < 100 && !ok; ++k) {
+            rr.set_waypoint_lines(wl);
+            CHECK(render_frame(g, rr, o, v, sw, clear));
+            ok = sw.waypoint_pieces > 0 && sw.beam_pending == 0;
+            rr.wait_pipelines();
+        }
+        std::printf("waypoint lines gpu: %u lines, %u pieces, %u pending\n", sw.waypoint_lines, sw.waypoint_pieces, sw.beam_pending);
+        CHECK(sw.waypoint_lines == 2 && sw.waypoint_pieces == 40 + 2 && sw.beam_pending == 0);
+        const std::vector<uint8_t> pw = o.pixels();
+        CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/render_waypoint_lines.png", o.w, o.h, [&] {
+            std::vector<uint8_t> p = pw;
+            for (size_t i = 3; i < p.size(); i += 4) p[i] = 255;
+            return p;
+        }()));
+        // per screen row across the line: the lit pixels and their colour
+        auto across = [&](float wx, float wy, int& lit, int& r, int& gch) {
+            const render::Float4 c = v.view_proj * render::Float4{wx, wy, 0.0f, 1.0f};
+            const int cx = static_cast<int>((c.x / c.w + 1.0f) * 0.5f * static_cast<float>(o.w));
+            const int cy = static_cast<int>((1.0f - c.y / c.w) * 0.5f * static_cast<float>(o.h));
+            lit = r = gch = 0;
+            for (int x = cx - 6; x <= cx + 6; ++x) {  // yaw 0: world X runs down the screen, so the line crosses a screen row
+                if (x < 0 || cy < 0 || x >= static_cast<int>(o.w) || cy >= static_cast<int>(o.h)) continue;
+                const uint8_t* q = pw.data() + 4 * (static_cast<size_t>(cy) * o.w + static_cast<size_t>(x));
+                if (q[0] + q[1] + q[2] > 30) {
+                    ++lit;
+                    r = std::max(r, int{q[0]});
+                    gch = std::max(gch, int{q[1]});
+                }
+            }
+        };
+        int solid_rows = 0, solid_max_px = 0, dash_rows = 0, samples = 0, r = 0, gc2 = 0;
+        for (float x = -150.0f; x <= 150.0f; x += 1.0f) {
+            int lit = 0;
+            across(x, 60.0f, lit, r, gc2);
+            solid_rows += lit > 0 ? 1 : 0;
+            solid_max_px = std::max(solid_max_px, lit);
+            if (lit > 0) CHECK(r > gc2 + 30 && r >= 100 && r <= 160);  // (255, 128, 128) at alpha 128 over black: about (128, 64, 64)
+            across(x, -60.0f, lit, r, gc2);
+            dash_rows += lit > 0 ? 1 : 0;
+            ++samples;
+        }
+        std::printf("waypoint lines gpu: solid lit on %d of %d rows (at most %d px across), dashed lit in %d\n", solid_rows, samples, solid_max_px,
+                    dash_rows);
+        CHECK(solid_rows == samples && solid_max_px <= 2);  // unbroken, one pixel thick (two where it straddles columns)
+        CHECK(dash_rows > samples * 3 / 10 && dash_rows < samples * 7 / 10);  // dashes 5 on, 5 off
+        rr.set_waypoint_lines({});
+        render::DrawStats s0;
+        CHECK(render_frame(g, rr, o, v, s0, clear));
+        CHECK(s0.waypoint_pieces == 0);
+    }
     o.destroy(g);
 }
 
@@ -940,6 +1060,7 @@ int main() {
     test_drain_beams();  // vis1 t08
     test_snapshot_fields();
     test_apply_beams();
+    test_waypoint_lines();  // #319
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
