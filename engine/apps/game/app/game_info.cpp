@@ -153,13 +153,11 @@ void Holocron::sample(const galactic::GalacticSim& g) {
     const int32_t day = g.galactic_day();
     if (!days_.empty() && days_.back() == day) return;
     if (players_.empty()) {
-        for (size_t p = 0; p < g.players().size(); ++p) {
-            if (static_cast<int32_t>(p) == g.neutral_player()) continue;
-            // [port] a faction that can neither play nor hold planets (the campaign's Hostile player) has no statistics.
-            const uint32_t f = g.players()[p].faction;
-            if (f < g.rules().factions.size() && !g.rules().factions[f].is_playable && !g.rules().factions[f].can_control_planets) continue;
-            players_.push_back(static_cast<int32_t>(p));
-        }
+        // #997 (docs/re/HOLOCRON_CHART_PLAYERS.md): retail charts only the Rebel, Empire and Underworld players.
+        std::vector<std::string_view> factions(g.players().size());
+        for (size_t p = 0; p < g.players().size(); ++p)
+            if (const uint32_t f = g.players()[p].faction; f < g.rules().factions.size()) factions[p] = g.rules().factions[f].name;
+        players_ = holocron_chart_players(factions);
         econ_.assign(players_.size(), {});
         mil_.assign(players_.size(), {});
         planets_.assign(players_.size(), {});

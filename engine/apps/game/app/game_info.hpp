@@ -35,7 +35,8 @@ ui::EncyclopediaEntry encyclopedia_entry(const GameData& d, const ui::TextDataba
                                          objects::TypeIndex t, bool skirmish_battle = false);
 
 // Holocron pages from the galactic sim. The data chart needs a history: sample() once per frame on the galactic map
-// (one sample per galactic day per non-neutral player: credits, combat power, planets owned).
+// (one sample per galactic day per charted player - holocron_chart_players: Rebel, Empire, Underworld - credits, combat
+// power, planets owned).
 class Holocron {
 public:
     void reset() {
