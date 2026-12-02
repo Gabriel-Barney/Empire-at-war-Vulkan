@@ -23,6 +23,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -34,6 +35,7 @@
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/hash.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/test/support.hpp"
@@ -1606,6 +1608,25 @@ void test_save() {
         std::vector<uint8_t> bad = bb;
         bad[1] ^= 0x10;  // version
         CHECK(behaviours_reject(bad));
+        {  // only version 4 is read (#961: 1-3, the old fixed-hold flinch, were read before): the same bytes stamped with
+           // an older version are refused, each refusal naming the chunk and its version on the "save" log channel
+            std::vector<std::string> warnings;
+            alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
+                if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
+            });
+            for (const uint8_t v : {uint8_t{1}, uint8_t{2}, uint8_t{3}}) {
+                CHECK(bb[0] == 4 && bb[1] == 0);
+                bad = bb;
+                bad[0] = v;
+                CHECK(behaviours_reject(bad));
+            }
+            alamo::log::set_sink(nullptr);
+            CHECK(warnings.size() == 3);
+            for (size_t k = 0; k < warnings.size(); ++k)
+                CHECK(warnings[k].find("anim (AnimBehaviors)") != std::string::npos &&
+                      warnings[k].find("save version " + std::to_string(k + 1) + ";") != std::string::npos &&
+                      warnings[k].find("reads only version 4") != std::string::npos);
+        }
         uint32_t entries = 0;
         std::memcpy(&entries, bb.data() + 4, 4);
         // Entry offsets: fixed part + 8 bytes per record (record count at the entry's last 4 fixed bytes).

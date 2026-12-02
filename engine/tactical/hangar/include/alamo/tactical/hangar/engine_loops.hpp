@@ -65,8 +65,8 @@
 //                             there is a catch, and the end clears the flight. So the held draw transition clears and the
 //                             hum is unsuppressed the frame after the end (retail §2.6: "catch" = the end).
 //   Frame counts: holster_frames(s, fps) = round-half-away(fps x s) (0x27c9a0 -> 0x22f9c0): 0.17 s -> 5, 15 s -> 450 at 30.
-//   Saved with the flags (save version 4; 2 and 3 are still read): attached, drawn, transition start / end frames, last
-//   engaged frame, the thrown saber's throw / catch / end frames (version 4; version 3 had the cu8i catch frame).
+//   Saved with the flags (save version 4; only 4 is read, #961): attached, drawn, transition start / end frames, last
+//   engaged frame, the thrown saber's throw / catch / end frames.
 #pragma once
 #include <algorithm>
 #include <cmath>

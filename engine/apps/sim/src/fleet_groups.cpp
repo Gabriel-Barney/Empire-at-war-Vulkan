@@ -13,7 +13,7 @@ using R = commands::RejectReason;
 
 namespace {
 
-constexpr uint32_t kSaveVersion = 3;  // 3: + the reserve assignments (#645); 2: FleetGroup::fleet (#173); 1 and 2 still load
+constexpr uint32_t kSaveVersion = 3;  // 3: + the reserve assignments (#645); 2: FleetGroup::fleet (#173); only 3 is read (#961)
 
 std::vector<objects::ObjectId> sorted_unique(std::span<const objects::ObjectId> units) {
     std::vector<objects::ObjectId> v(units.begin(), units.end());
@@ -475,13 +475,13 @@ void FleetGroups::write(ByteWriter& w) const {
             w.i32(m.id).f32(m.slot.x).f32(m.slot.y).f32(m.goal.x).f32(m.goal.y).f32(m.start_dist).boolean(m.moving);
         }
     }
-    w.u32(static_cast<uint32_t>(assigned_.size()));  // #645 (v3)
+    w.u32(static_cast<uint32_t>(assigned_.size()));  // #645
     for (const ReserveAssignment& a : assigned_) w.u32(a.reserve).u8(a.owner).u16(a.group);
 }
 
 bool FleetGroups::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if ((version != 1 && version != 2 && version != kSaveVersion) || !r.ok()) return false;
+    if (!r.ok() || !save_version_current("battle.fleet_groups", version, {kSaveVersion})) return false;
     const uint16_t next = r.u16();
     const bool used = r.boolean();
     uint32_t n = 0;
@@ -492,7 +492,7 @@ bool FleetGroups::read(ByteReader& r) {
         FleetGroup g;
         g.id = r.u16();
         g.owner = r.u8();
-        if (version >= 2) g.fleet = r.u32();
+        g.fleet = r.u32();
         g.locked = r.boolean();
         g.moving = r.boolean();
         g.facing_deg = r.f32();
@@ -516,18 +516,16 @@ bool FleetGroups::read(ByteReader& r) {
         groups.push_back(std::move(g));
     }
     std::vector<ReserveAssignment> assigned;
-    if (version >= 3) {
-        uint32_t na = 0;
-        if (!r.count(na, 7)) return false;
-        for (uint32_t k = 0; k < na; ++k) {
-            ReserveAssignment a;
-            a.reserve = r.u32();
-            a.owner = r.u8();
-            a.group = r.u16();
-            if (!r.ok() || a.group == commands::kAssignDefault || (!assigned.empty() && !(assigned.back().reserve < a.reserve)))
-                return false;
-            assigned.push_back(a);
-        }
+    uint32_t na = 0;
+    if (!r.count(na, 7)) return false;
+    for (uint32_t k = 0; k < na; ++k) {
+        ReserveAssignment a;
+        a.reserve = r.u32();
+        a.owner = r.u8();
+        a.group = r.u16();
+        if (!r.ok() || a.group == commands::kAssignDefault || (!assigned.empty() && !(assigned.back().reserve < a.reserve)))
+            return false;
+        assigned.push_back(a);
     }
     if (!r.ok()) return false;
     groups_ = std::move(groups);

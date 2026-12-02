@@ -461,7 +461,7 @@ void ObjectStore::hash_state(StateHasher& hs) const {
 
 // ---- N1 save / load ----------------------------------------------------------------------------------
 //
-// Layout (v2, little-endian, ByteWriter; v1 = the same without the last line):
+// Layout (v3, little-endian, ByteWriter):
 //   u32 version | u8 mode | u8 kind | u64 type count | u64 types digest | i32 id counter next()
 //   u32 last update frame | u64 attach draws
 //   u32 slot count, per slot (all slots, free ones too):
@@ -478,7 +478,7 @@ void ObjectStore::hash_state(StateHasher& hs) const {
 //                     | u64 container | u64 attach parent                     delayed creations (queue order)
 //   u32 n + u64 handles        dead objects pending the flush (destroy order)
 //   u32 n, per entry: u32 slot | u32 type       carried types, slot ascending, objects that have one
-//   u32 n + u32 slots          landing persist flags (version 3), slot ascending, objects that have it
+//   u32 n + u32 slots          landing persist flags, slot ascending, objects that have it
 namespace {
 
 constexpr size_t kSlotMinBytes = 4 + 1 + 4 + 4 + 4 + 4 + 7 * 4 + 1 + 1 + 8 + 8 + 4;
@@ -582,7 +582,7 @@ void ObjectStore::write(ByteWriter& w) const {
 
 bool ObjectStore::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if (version < 1 || version > kSaveVersion || !r.ok()) return false;
+    if (!r.ok() || !save_version_current("objects (ObjectStore)", version, {kSaveVersion})) return false;
     const uint8_t saved_mode = r.u8(), saved_kind = r.u8();
     const uint64_t type_count = r.u64(), digest = r.u64();
     if (!r.ok() || saved_mode != static_cast<uint8_t>(mode_) || saved_kind != static_cast<uint8_t>(kind_) ||
@@ -735,28 +735,24 @@ bool ObjectStore::read(ByteReader& r) {
     if (!get_handles(r, t.pending_) ||
         !check_list(t.pending_, want_dead, [&t](uint32_t s) { return (t.flags_[s] & kFlagDead) != 0; }))
         return false;
-    if (version >= 2) {  // carried types: registered transports only, slot ascending, each a valid type
-        uint32_t ncarried = 0;
-        if (!get_count(r, 8, ncarried)) return false;
-        for (uint32_t i = 0, prev_slot = 0; i < ncarried; ++i) {
-            const uint32_t s = r.u32();
-            const TypeIndex carried = r.u32();
-            if (!r.ok() || (i > 0 && s <= prev_slot) || s >= cap || !t.used_[s] || carried >= ntypes) return false;
-            if (t.behavior_index_[s][beh::Transport] == 0xFF && t.behavior_index_[s][beh::TransportLanding] == 0xFF) return false;
-            t.carried_type_[s] = carried;
-            prev_slot = s;
-        }
+    uint32_t ncarried = 0;  // carried types: registered transports only, slot ascending, each a valid type
+    if (!get_count(r, 8, ncarried)) return false;
+    for (uint32_t i = 0, prev_slot = 0; i < ncarried; ++i) {
+        const uint32_t s = r.u32();
+        const TypeIndex carried = r.u32();
+        if (!r.ok() || (i > 0 && s <= prev_slot) || s >= cap || !t.used_[s] || carried >= ntypes) return false;
+        if (t.behavior_index_[s][beh::Transport] == 0xFF && t.behavior_index_[s][beh::TransportLanding] == 0xFF) return false;
+        t.carried_type_[s] = carried;
+        prev_slot = s;
     }
-    if (version >= 3) {  // landing persist flags: registered transports only, slot ascending
-        uint32_t npersist = 0;
-        if (!get_count(r, 4, npersist)) return false;
-        for (uint32_t i = 0, prev_slot = 0; i < npersist; ++i) {
-            const uint32_t s = r.u32();
-            if (!r.ok() || (i > 0 && s <= prev_slot) || s >= cap || !t.used_[s]) return false;
-            if (t.behavior_index_[s][beh::Transport] == 0xFF && t.behavior_index_[s][beh::TransportLanding] == 0xFF) return false;
-            t.landing_persist_[s] = 1;
-            prev_slot = s;
-        }
+    uint32_t npersist = 0;  // landing persist flags: registered transports only, slot ascending
+    if (!get_count(r, 4, npersist)) return false;
+    for (uint32_t i = 0, prev_slot = 0; i < npersist; ++i) {
+        const uint32_t s = r.u32();
+        if (!r.ok() || (i > 0 && s <= prev_slot) || s >= cap || !t.used_[s]) return false;
+        if (t.behavior_index_[s][beh::Transport] == 0xFF && t.behavior_index_[s][beh::TransportLanding] == 0xFF) return false;
+        t.landing_persist_[s] = 1;
+        prev_slot = s;
     }
     if (!r.ok()) return false;
 

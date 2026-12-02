@@ -21,7 +21,7 @@ namespace {
 
 constexpr uint32_t kBattleStateVersion = 30;  // 30: #758 the contained units (their host, state, release transform); 29: #660 campaign-battle production (the _Campaign build lists join the type tables); 28: #510 the land formation records' state-6 wait; 27: #402 how far the combat event lists are consumed; 26: #488 land formation records hold the block stack; 25: #357 spin-away wrecks and the units' motion snapshots; 24: #84 land retreat list taken at the request; 23: #222 HgOrderCost::ai (AI production entries keep their price); 22: tru2 t01 INDIGENOUS_UNIT list and spawner homes; 21: aitac t05 space reinforcement arrivals (ArrivalRec::reinforce); 20: ref2 t01 save ledger (BOMBARD_DELAY reward, map hints, marker names, pad levels); 19: cmb2 t03 / t04 AttackBlock::retry / hp; 18: cmb1 t01 land formation records; 17: skm2 t02 skirmish sides 2..7 (anchors, facings, records); 16: r3g t01 landing Land / Takeoff clip timing; 15: skm1 t07 skirmish garrison re-delivery; 14: TRU1 t06 retreat flight, t05 / t07 spawners and debris; 13: [port] fleet cohesion per player; 2: S7 t22 fighter formations; 3: S7 t24 formation follow_next / a1i t04 landing objects (two branches); 4: S7 t37 follow_next dropped (the follow is in the movement layer); 5: both merged (formations + landing objects); 6: story t06 victory monitor (replaces the end-hold fields); 7: q6 attacks on TEAM containers / s78f t02 FighterFormationRecord::pushed dropped (the auto blocks are in the movement save) (two branches); 8: both merged; 9: ccpgt t02 domination timer; 10: cu8k t01 Saber_Throw thrower machines; 11: cu8l t03 start fleet arrivals; 12: s78n t20 land attack blocks (exact: older versions are refused)
 constexpr uint32_t kBattlePartVersion = 3;  // 3: mcx4 t05 cash points in the Garrison part; 2: s78n t06 running hero clashes in
-                                            // the Combat part (1 and 2 still read: none of the later state)
+                                            // the Combat part (only the current version is read, #961)
 
 // One module system in a part: presence flag + a section with its own write.
 template <class T>
@@ -331,7 +331,9 @@ bool TacticalBattle::read_types(ByteReader& r) {
 bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
     const uint32_t version = r.u32();
     if (!r.ok()) return false;
-    if (p == SavePart::State ? version != kBattleStateVersion : (version < 1u || version > kBattlePartVersion))
+    // docs/DECISIONS.md "Save versions: only the current one until 1.0" (#961: part versions 1 and 2 were read before)
+    if (!save_version_current(std::string(save_part_name(p)) + (p == SavePart::State ? " (TacticalBattle state)" : " (TacticalBattle part)"),
+                              version, {p == SavePart::State ? kBattleStateVersion : kBattlePartVersion}))
         return false;
     switch (p) {
         case SavePart::State: {
@@ -392,10 +394,10 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
         case SavePart::Combat:
             l1_weather_.set_data(l1_weather_data_.get());  // the saved scenario resolves in it (weather starts on the first service)
             if (!(get_system(r, combat_.get()) && get_system(r, &l1_weather_))) return false;
-            // the running hero clashes (part version 2; a version 1 battle has none). The manager's entries and
-            // resolved types are the host's (set_hero_clash_data), so the saved entry indices resolve against them.
+            // the running hero clashes. The manager's entries and resolved types are the host's (set_hero_clash_data),
+            // so the saved entry indices resolve against them.
             hero_clash_.clear();
-            if (version >= 2u && !get_system(r, &hero_clash_)) return false;
+            if (!get_system(r, &hero_clash_)) return false;
             if (!r.done()) return false;
             (void)hero_clash_.take_changed();  // the pairs reach the combat in finalize_load (#952)
             attach_rocket_terrain();  // the host terrain is not part of the save
@@ -415,7 +417,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             if (has_captures && !captures_) s4_init();
             if (has_captures != (captures_ != nullptr)) return false;
             if (captures_ && !get_section(r, [this](ByteReader& sub) { return read_system(*captures_, sub); })) return false;
-            if (version >= 3u) {  // the cash points (an older battle had none)
+            {  // the cash points
                 const bool has_cash = r.boolean();
                 if (!r.ok() || (has_cash && !cashes_)) return false;
                 if (has_cash && !get_section(r, [this](ByteReader& sub) { return read_system(*cashes_, sub); })) return false;

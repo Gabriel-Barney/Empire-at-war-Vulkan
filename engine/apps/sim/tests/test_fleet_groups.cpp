@@ -12,6 +12,7 @@
 #include "alamo/commands/fleet_group.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/sim/fleet_groups.hpp"
 
 namespace mv = alamo::tactical::movement;
@@ -316,15 +317,24 @@ void test_join_spawned() {
     FleetGroups back;
     ByteReader br(bw.bytes());
     CHECK(back.read(br) && digest_of(back) == digest_of(fg) && back.groups()[1].fleet == 8);
-    // a version-1 chunk (no fleet key) still loads; its groups belong to no galactic fleet
-    ByteWriter v1;
-    v1.u32(1).u16(3).boolean(true).u32(1);
-    v1.u16(2).u8(0).boolean(true).boolean(false).f32(90.0f).str("Red");
-    v1.u32(1).i32(10).f32(1.0f).f32(2.0f).f32(0.0f).f32(0.0f).f32(0.0f).boolean(false);
-    FleetGroups old;
-    ByteReader r1(v1.bytes());
-    CHECK(old.read(r1) && old.groups().size() == 1 && old.groups()[0].fleet == FleetGroup::kNoFleet &&
-          old.groups()[0].locked && old.groups()[0].name == "Red" && near(old.groups()[0].members[0].slot.y, 2.0f));
+    // only version 3 is read (docs/DECISIONS.md "Save versions: only the current one until 1.0"): the same chunk stamped
+    // with version 1 (no fleet key) or 2 (no reserve assignments), both read before #961, is refused, and each refusal
+    // names the chunk and its version on the "save" log channel
+    std::vector<std::string> warnings;
+    alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
+        if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
+    });
+    for (const uint8_t v : {uint8_t{1}, uint8_t{2}}) {
+        std::vector<uint8_t> older = bw.bytes();
+        older[0] = v;
+        FleetGroups old;
+        ByteReader r1(older);
+        CHECK(!old.read(r1) && old.groups().empty());
+    }
+    alamo::log::set_sink(nullptr);
+    CHECK(warnings.size() == 2 && warnings[0].find("battle.fleet_groups") != std::string::npos &&
+          warnings[0].find("save version 1;") != std::string::npos && warnings[1].find("save version 2;") != std::string::npos &&
+          warnings[1].find("reads only version 3") != std::string::npos);
 }
 
 // #645: a reserve's pick. Picking a group of the player's, no group, or the default; another player's group is refused;

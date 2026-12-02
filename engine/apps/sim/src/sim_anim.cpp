@@ -80,6 +80,7 @@ void SimAnimation::attach(SimHost& host, bool crc) {
 // ------------------------------------------------------------------------------------ N1 save / load
 namespace {
 constexpr uint32_t kAnimChunkVersion = 4;  // 2: refix t01 pending clone death kinds; 3: refixf t04 pending clone plans; 4: #359 slots
+                                           // (only 4 is read, #961)
 // limit: guard save decode: counts, refuses
 constexpr uint32_t kMaxAnimCount = 1u << 24;
 
@@ -124,7 +125,7 @@ void SimAnimation::write(const SimHost& host, ByteWriter& w) const {
 bool SimAnimation::read(SimHost& host, ByteReader& r) {
     GameModeManager& modes = host.modes();
     const uint32_t version = r.u32();
-    if (version != kAnimChunkVersion && version != 3 && version != 2) return false;
+    if (!r.ok() || !save_version_current("anim", version, {kAnimChunkVersion})) return false;
     const uint32_t depth = r.u32();
     if (!r.ok()) return false;
     // Pass 1 of a save taken during a battle (SimHost::load): the saved battle's mode is not on the stack yet (the rebuild
@@ -149,35 +150,25 @@ bool SimAnimation::read(SimHost& host, ByteReader& r) {
         m.world = r.raw(r.u32());
         m.max_seen = r.i32();
         if (!r.ok()) return false;
-        if (version == 2) {  // ids, then kinds (unplanned: the death draws at the next sync)
-            std::vector<ObjectId> ids;
-            if (!read_id_list(r, ids) || ids.size() > r.remaining()) return false;
-            m.clones.resize(ids.size());
-            for (size_t i = 0; i < ids.size(); ++i) m.clones[i].id = ids[i];
-            for (ModeWorld::PendingClone& pc : m.clones) pc.kind = r.u8();
-        } else {
-            const uint32_t nc = r.u32();
-            constexpr uint64_t kCloneBytes = 15u, kSlotBytes = 18u;  // version 3 per clone; version 4 adds the slot
-            const uint64_t per = version >= 4 ? kCloneBytes + kSlotBytes : kCloneBytes;
-            if (!r.ok() || nc > kMaxAnimCount || static_cast<uint64_t>(nc) * per > r.remaining()) return false;
-            m.clones.resize(nc);
-            for (ModeWorld::PendingClone& pc : m.clones) {
-                pc.id = r.i32();
-                pc.kind = r.u8();
-                pc.planned = r.boolean();
-                pc.plan.spin = r.boolean();
-                pc.plan.type = r.i32();
-                pc.plan.variant = r.u32();
-                if (version < 4) continue;
-                const bool copied = r.boolean();
-                anim::PlayRequest s;
-                s.type = r.i32();
-                s.index = r.u32();
-                s.loop = r.boolean();
-                s.start_frame = r.f32();
-                s.speed = r.f32();
-                if (copied) pc.slot = s;
-            }
+        const uint32_t nc = r.u32();
+        constexpr uint64_t kCloneBytes = 15u + 18u;  // the clone and its plan, then the slot
+        if (!r.ok() || nc > kMaxAnimCount || static_cast<uint64_t>(nc) * kCloneBytes > r.remaining()) return false;
+        m.clones.resize(nc);
+        for (ModeWorld::PendingClone& pc : m.clones) {
+            pc.id = r.i32();
+            pc.kind = r.u8();
+            pc.planned = r.boolean();
+            pc.plan.spin = r.boolean();
+            pc.plan.type = r.i32();
+            pc.plan.variant = r.u32();
+            const bool copied = r.boolean();
+            anim::PlayRequest s;
+            s.type = r.i32();
+            s.index = r.u32();
+            s.loop = r.boolean();
+            s.start_frame = r.f32();
+            s.speed = r.f32();
+            if (copied) pc.slot = s;
         }
         if (!r.ok() || !read_id_list(r, m.event_rows)) return false;
         const uint32_t nm = r.u32();

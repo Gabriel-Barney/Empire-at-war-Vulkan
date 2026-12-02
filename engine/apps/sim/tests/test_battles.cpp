@@ -16,6 +16,7 @@
 #include "alamo/core/parallel.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128
 #include "alamo/tactical/tree_set.hpp"
 
@@ -1225,6 +1226,7 @@ struct AnimRun {
     // death clone objects (+0x3a0 |= 0xc0) seen in the tactical store, battle clone count, searches
     uint32_t max_dying = 0, clone_objects = 0, dying_found = 0;
     bool corpse_path_trooper = false, corpse_path_trooper_k4 = true, corpse_path_frigate = true;
+    int anim_old_refused = -1;  // #961: the "anim" chunk mid-battle stamped with versions 2 and 3 refused, warnings name it (-1: not tried)
 };
 
 AnimRun run_anim_campaign(const Data& d, bool land, int32_t workers, uint64_t ticks) {
@@ -1319,6 +1321,28 @@ AnimRun run_anim_campaign(const Data& d, bool land, int32_t workers, uint64_t ti
             for (const anim::Corpse& c : animation.corpses(*tm)) detached += c.detached ? 1u : 0u;
             out.max_detached = std::max(out.max_detached, detached);
             out.max_corpses = std::max(out.max_corpses, static_cast<uint32_t>(animation.corpses(*tm).size()));
+            if (out.anim_old_refused < 0 && animation.find_world(*tm)) {
+                // #961: only version 4 is read (2 and 3 were read before); the refusal is the version check, before any read
+                ByteWriter aw;
+                animation.write(host, aw);
+                std::vector<std::string> warnings;
+                alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
+                    if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
+                });
+                bool refused = aw.bytes().size() > 4 && aw.bytes()[0] == 4;
+                for (const uint8_t v : {uint8_t{2}, uint8_t{3}}) {
+                    std::vector<uint8_t> older = aw.bytes();
+                    older[0] = v;
+                    ByteReader ro(older);
+                    refused = refused && !animation.read(host, ro);
+                }
+                alamo::log::set_sink(nullptr);
+                refused = refused && warnings.size() == 2;
+                for (size_t k = 0; refused && k < warnings.size(); ++k)
+                    refused = warnings[k].rfind("load: anim is save version " + std::to_string(k + 2) + ";", 0) == 0 &&
+                              warnings[k].find("reads only version 4") != std::string::npos;
+                out.anim_old_refused = refused ? 1 : 0;
+            }
             if (const anim::AnimWorld* w = animation.find_world(*tm))
                 for (ObjectId id : w->ids()) out.flinch_seen += anim::is_flinch(w->current_type(id)) ? 1u : 0u;
             if (const anim::AnimWorld* w = animation.find_world(*tm); w && animation.find_behaviors(*tm))
@@ -1590,7 +1614,7 @@ void test_anim_battles() {
         CHECK(a.dying_found == 0);  // find_all_of_type skips dying objects
         bool has_anim_system = false;
         for (const std::string& n : a.crc.systems) has_anim_system = has_anim_system || n == "anim";
-        CHECK(has_anim_system && !a.battles.empty());
+        CHECK(has_anim_system && !a.battles.empty() && a.anim_old_refused == 1);
         CHECK(s.deaths > 0);
         if (land) {
             // Troopers flinch on blaster hits, play DIE, persist 1 s + fade 0.5 s as detached corpse rows, then go.
@@ -4463,6 +4487,7 @@ struct FlagshipRun {
     // #758 (kill_lead, frame 30: one record released, one inside): the battle state written and read back in place
     // gives the same hash; the same bytes with the previous state version (29) are refused and leave the battle as it was
     bool state_same = false, stale_refused = false;
+    bool parts_old_refused = false;  // #961: every module part stamped with versions 1 and 2 is refused, the warnings name it
 };
 // One scenario of the flagship test (the Underworld side's events; all off: the #754 run, to frame 300).
 struct FlagshipCase {
@@ -4561,8 +4586,35 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             b->write_part(TacticalBattle::SavePart::State, w);
             std::vector<uint8_t> stale = w.bytes();
             if (stale.size() >= 4) stale[0] = 29, stale[1] = stale[2] = stale[3] = 0;  // u32 version, little-endian
+            std::vector<std::string> warnings;
+            alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
+                if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
+            });
             ByteReader rs(stale);
             out.stale_refused = !b->read_part(TacticalBattle::SavePart::State, rs);
+            out.stale_refused = out.stale_refused && warnings.size() == 1 && warnings[0].find("battle.state") != std::string::npos &&
+                                warnings[0].find("save version 29;") != std::string::npos &&
+                                warnings[0].find("reads only version 30") != std::string::npos;
+            // #961: the module parts read only version 3 (1 and 2 were read before): each part stamped with them is refused
+            // before anything is read, and the warning names the part's chunk and the version.
+            out.parts_old_refused = true;
+            for (uint8_t pi = 1; pi < static_cast<uint8_t>(TacticalBattle::SavePart::Count); ++pi) {
+                const auto part = static_cast<TacticalBattle::SavePart>(pi);
+                ByteWriter pw;
+                b->write_part(part, pw);
+                for (const uint8_t v : {uint8_t{1}, uint8_t{2}}) {
+                    std::vector<uint8_t> older = pw.bytes();
+                    older[0] = v;
+                    warnings.clear();
+                    ByteReader ro(older);
+                    out.parts_old_refused = out.parts_old_refused && !b->read_part(part, ro) && warnings.size() == 1 &&
+                                            warnings[0].find(std::string(TacticalBattle::save_part_name(part)) + " (TacticalBattle part)") !=
+                                                std::string::npos &&
+                                            warnings[0].find("save version " + std::to_string(v) + ";") != std::string::npos &&
+                                            warnings[0].find("reads only version 3") != std::string::npos;
+                }
+            }
+            alamo::log::set_sink(nullptr);
             ByteReader rd(w.bytes());
             const bool read = b->read_part(TacticalBattle::SavePart::State, rd);
             b->finalize_load();  // #952: as SimHost::load's finalize step after the chunks
@@ -4658,9 +4710,9 @@ void test_flagship_contents() {
                     "killed %d, record state %u\n",
                     rel.pending ? 1 : 0, rel.released_frame, static_cast<double>(rel.release_offset), rel.facing_ok ? 1 : 0,
                     rel.targetable ? 1 : 0, rel.killed ? 1 : 0, rel.record_state);
-        std::printf("  #758 battle state at frame 30: read back same %d, version 29 refused %d\n", rel.state_same ? 1 : 0,
-                    rel.stale_refused ? 1 : 0);
-        CHECK(rel.state_same && rel.stale_refused);
+        std::printf("  #758 battle state at frame 30: read back same %d, version 29 refused %d; #961 module parts v1 / v2 refused %d\n",
+                    rel.state_same ? 1 : 0, rel.stale_refused ? 1 : 0, rel.parts_old_refused ? 1 : 0);
+        CHECK(rel.state_same && rel.stale_refused && rel.parts_old_refused);
         CHECK(rel.pending && rel.released_frame == 21 && rel.release_offset >= 0.0f && rel.release_offset < 1.0f && rel.facing_ok &&
               rel.targetable && rel.killed && rel.record_state == 2);
         // #756: a hero inside its retreating flagship leaves with it and is alive in its fleet after the battle. One released

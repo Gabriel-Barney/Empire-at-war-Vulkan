@@ -4,16 +4,16 @@
 // player indices and descriptor / entry / hardpoint indices.
 //
 // HangarSystem (version kHangarSaveVersion): u32 descriptor count (checked); u32 request serial; u32 + carriers (id,
-// desc, owner, spawn player, due, next, state, enabled, deploy latch, bays-gone, version 2: clip end, leaving serial,
-// leaving unit; version 3: u8 loaded; u32 + bays, u32 + entries, u32 + spawned);
-// u32 + launch requests; u32 + events.
+// desc, owner, spawn player, due, next, state, enabled, deploy latch, bays-gone, clip end, leaving serial, leaving unit,
+// u8 loaded; u32 + bays, u32 + entries, u32 + spawned); u32 + launch requests; u32 + events.
 // ContentsSystem (kContentsSaveVersion): u32 + lists (container, u32 + objects).
 // TacticalProduction (kProductionSaveVersion): u32 next order id; u32 + players (u32 + orders); u32 + completed orders.
-// An order: u32 id, i32 player, i32 builder, i32 type, u32 total / left frames, u32 issued, u8 queue (version 2).
-// Version 2 then: u32 + players (u32 + (i32 type, u32 completed builds)). Version 1 is still read (queue 0, no counts).
+// An order: u32 id, i32 player, i32 builder, i32 type, u32 total / left frames, u32 issued, u8 queue.
+// Then: u32 + players (u32 + (i32 type, u32 completed builds)).
 // EngineLoops (kEngineLoopsSaveVersion): u32 + objects (id, idle, moving, suppressed, holster, drawn, transition start /
-// end, last engaged, version 4: the thrown saber's throw / catch / end frames); u32 + requests (id, loop, start, frame, op,
-// fade). Versions 2 (no saber state) and 3 (the cu8i catch frame) are still read.
+// end, last engaged, the thrown saber's throw / catch / end frames); u32 + requests (id, loop, start, frame, op, fade).
+// Each system reads only its current version (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #961:
+// Hangar 1-2, Production 1 and EngineLoops 2-3 were read before).
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -34,7 +34,7 @@ namespace {
 
 constexpr uint32_t kHangarSaveVersion = 3;  // 3: #135 Carrier::loaded; 2: r3g t03 land state (clip end, leaving unit; request land / leaving)
 constexpr uint32_t kContentsSaveVersion = 1;
-constexpr uint32_t kProductionSaveVersion = 2;  // 2: mcx4 t04 the order's queue index (v1 orders read as queue 0)
+constexpr uint32_t kProductionSaveVersion = 2;  // 2: mcx4 t04 the order's queue index
 constexpr uint32_t kEngineLoopsSaveVersion = 4;  // 2: cu8g t01 holster state per object, request op + fade; 3: cu8i t01 catch frame; 4: cu8j t03 throw / catch / end
 
 void put_order(ByteWriter& w, const BuildOrder& o) {
@@ -42,7 +42,7 @@ void put_order(ByteWriter& w, const BuildOrder& o) {
     w.u8(o.queue);  // version 2
 }
 
-BuildOrder get_order(ByteReader& r, uint32_t version) {
+BuildOrder get_order(ByteReader& r) {
     BuildOrder o;
     o.id = r.u32();
     o.player = r.i32();
@@ -51,7 +51,7 @@ BuildOrder get_order(ByteReader& r, uint32_t version) {
     o.total_frames = r.u32();
     o.frames_left = r.u32();
     o.issued = r.u32();
-    if (version >= 2) o.queue = r.u8();
+    o.queue = r.u8();
     return o;
 }
 
@@ -92,11 +92,11 @@ void HangarSystem::write(ByteWriter& w) const {
 
 bool HangarSystem::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if (version < 1 || version > kHangarSaveVersion || !r.ok()) return false;
+    if (!r.ok() || !save_version_current("battle.hangar (Hangar)", version, {kHangarSaveVersion})) return false;
     const uint32_t ndesc = r.u32(), serial = r.u32();
     if (!r.ok() || ndesc != descs_.size()) return false;
     uint32_t n = 0;
-    if (!r.count(n, version >= 3 ? 53u : version >= 2 ? 52u : 40u)) return false;
+    if (!r.count(n, 53)) return false;
     std::vector<Carrier> carriers(n);
     for (size_t i = 0; i < carriers.size(); ++i) {
         Carrier& c = carriers[i];
@@ -110,12 +110,10 @@ bool HangarSystem::read(ByteReader& r) {
         c.enabled = r.u8();
         c.deploy_latch = r.u8();
         c.bays_gone = r.u8();
-        if (version >= 2) {
-            c.clip_end = r.u32();
-            c.leaving_serial = r.u32();
-            c.leaving = r.i32();
-        }
-        if (version >= 3) c.loaded = r.u8();
+        c.clip_end = r.u32();
+        c.leaving_serial = r.u32();
+        c.leaving = r.i32();
+        c.loaded = r.u8();
         if (!r.ok() || c.desc >= ndesc || (i > 0 && c.id <= carriers[i - 1].id)) return false;
         uint32_t m = 0;
         if (!r.count(m, 4)) return false;
@@ -129,8 +127,6 @@ bool HangarSystem::read(ByteReader& r) {
             e.max = r.i32();
             e.remaining = r.i32();
         }
-        // The old rule: a land garrison-on-load carrier whose list built has run its load (others never set the flag).
-        if (version < 3) c.loaded = (cfg_.land && descs_[c.desc].garrison_on_load && !c.entries.empty()) ? 1 : 0;
         if (!r.count(m, 17)) return false;
         c.spawned.resize(m);
         const auto entries = static_cast<int32_t>(c.entries.size());
@@ -144,7 +140,7 @@ bool HangarSystem::read(ByteReader& r) {
         }
         if (!r.ok()) return false;
     }
-    if (!r.count(n, version >= 2 ? 76u : 74u)) return false;
+    if (!r.count(n, 76)) return false;
     std::vector<LaunchRequest> requests(n);
     for (LaunchRequest& q : requests) {
         q.serial = r.u32();
@@ -159,10 +155,8 @@ bool HangarSystem::read(ByteReader& r) {
         q.direction = get_vec3<Vec3>(r);
         q.facing = get_vec3<Vec3>(r);
         q.escort = r.boolean();
-        if (version >= 2) {
-            q.land = r.boolean();
-            q.leaving = r.boolean();
-        }
+        q.land = r.boolean();
+        q.leaving = r.boolean();
     }
     if (!r.count(n, 17)) return false;
     std::vector<HangarEvent> events(n);
@@ -195,7 +189,8 @@ void ContentsSystem::write(ByteWriter& w) const {
 }
 
 bool ContentsSystem::read(ByteReader& r) {
-    if (r.u32() != kContentsSaveVersion || !r.ok()) return false;
+    const uint32_t version = r.u32();
+    if (!r.ok() || !save_version_current("battle.hangar (Contents)", version, {kContentsSaveVersion})) return false;
     uint32_t n = 0;
     if (!r.count(n, 8)) return false;
     std::vector<List> lists(n);
@@ -225,7 +220,7 @@ void TacticalProduction::write(ByteWriter& w) const {
     }
     w.u32(static_cast<uint32_t>(done_.size()));
     for (const BuildOrder& o : done_) put_order(w, o);
-    w.u32(static_cast<uint32_t>(built_.size()));  // version 2: the completed-build counts
+    w.u32(static_cast<uint32_t>(built_.size()));  // the completed-build counts
     for (const auto& l : built_) {
         w.u32(static_cast<uint32_t>(l.size()));
         for (const auto& [type, n] : l) w.i32(type).u32(n);
@@ -234,8 +229,8 @@ void TacticalProduction::write(ByteWriter& w) const {
 
 bool TacticalProduction::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if (version < 1 || version > kProductionSaveVersion || !r.ok()) return false;
-    const uint32_t order_bytes = version >= 2 ? 29u : 28u;
+    if (!r.ok() || !save_version_current("battle.hangar (Production)", version, {kProductionSaveVersion})) return false;
+    constexpr uint32_t order_bytes = 29;
     const uint32_t next_id = r.u32();
     uint32_t n = 0;
     if (!r.count(n, 4)) return false;
@@ -244,24 +239,21 @@ bool TacticalProduction::read(ByteReader& r) {
         uint32_t m = 0;
         if (!r.count(m, order_bytes)) return false;
         list.resize(m);
-        for (BuildOrder& o : list) o = get_order(r, version);
+        for (BuildOrder& o : list) o = get_order(r);
         if (!r.ok()) return false;
     }
     if (!r.count(n, order_bytes)) return false;
     std::vector<BuildOrder> done(n);
-    for (BuildOrder& o : done) o = get_order(r, version);
-    std::vector<std::vector<std::pair<int32_t, uint32_t>>> built;
-    if (version >= 2) {
-        if (!r.count(n, 4)) return false;
-        built.resize(n);
-        for (auto& l : built) {
-            uint32_t m = 0;
-            if (!r.count(m, 8)) return false;
-            l.resize(m);
-            for (auto& [type, k] : l) {
-                type = r.i32();
-                k = r.u32();
-            }
+    for (BuildOrder& o : done) o = get_order(r);
+    if (!r.count(n, 4)) return false;
+    std::vector<std::vector<std::pair<int32_t, uint32_t>>> built(n);
+    for (auto& l : built) {
+        uint32_t m = 0;
+        if (!r.count(m, 8)) return false;
+        l.resize(m);
+        for (auto& [type, k] : l) {
+            type = r.i32();
+            k = r.u32();
         }
     }
     if (!r.ok() || !r.done()) return false;
@@ -279,8 +271,8 @@ void EngineLoops::write(ByteWriter& w) const {
     w.u32(static_cast<uint32_t>(objs_.size()));
     for (const Obj& o : objs_) {
         w.i32(o.id).u8(o.idle).u8(o.moving).u8(o.suppressed);
-        w.u8(o.holster).u8(o.drawn).u32(o.t_start).u32(o.t_end).u32(o.last_engaged);  // version 2: cu8g t01 holster
-        w.u32(o.throw_frame).u32(o.catch_frame).u32(o.end_frame);                     // version 4: cu8j t03
+        w.u8(o.holster).u8(o.drawn).u32(o.t_start).u32(o.t_end).u32(o.last_engaged);  // cu8g t01 holster
+        w.u32(o.throw_frame).u32(o.catch_frame).u32(o.end_frame);                     // cu8j t03
     }
     w.u32(static_cast<uint32_t>(requests_.size()));
     for (const EngineLoopRequest& q : requests_)
@@ -289,10 +281,9 @@ void EngineLoops::write(ByteWriter& w) const {
 
 bool EngineLoops::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    // 2: no saber state (none in flight); 3: the cu8i catch frame (in flight up to it, then caught and ended).
-    if (version < 2 || version > kEngineLoopsSaveVersion || !r.ok()) return false;
+    if (!r.ok() || !save_version_current("battle.hangar (EngineLoops)", version, {kEngineLoopsSaveVersion})) return false;
     uint32_t n = 0;
-    if (!r.count(n, version >= 4 ? 33u : version == 3 ? 25u : 21u)) return false;
+    if (!r.count(n, 33)) return false;
     std::vector<Obj> objs(n);
     for (size_t i = 0; i < objs.size(); ++i) {
         Obj& o = objs[i];
@@ -305,14 +296,10 @@ bool EngineLoops::read(ByteReader& r) {
         o.t_start = r.u32();
         o.t_end = r.u32();
         o.last_engaged = r.u32();
-        if (version >= 4) {
-            o.throw_frame = r.u32();
-            o.catch_frame = r.u32();
-            o.end_frame = r.u32();
-            if (o.end_frame == 0 ? (o.throw_frame | o.catch_frame) != 0 : o.end_frame < o.throw_frame) return false;
-        } else if (version == 3) {
-            o.catch_frame = o.end_frame = r.u32();
-        }
+        o.throw_frame = r.u32();
+        o.catch_frame = r.u32();
+        o.end_frame = r.u32();
+        if (o.end_frame == 0 ? (o.throw_frame | o.catch_frame) != 0 : o.end_frame < o.throw_frame) return false;
         if (!r.ok() || (i > 0 && o.id <= objs[i - 1].id)) return false;
     }
     if (!r.count(n, 15)) return false;
