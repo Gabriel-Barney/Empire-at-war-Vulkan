@@ -1152,13 +1152,15 @@ void test_galactic_activate_t06() {
     if (!h.active()) return;
     h.set_listener(Vec3{0, 0, 100}, Vec3{0, 0, 0});
     CHECK(h.galactic_ability_effect(types, hero, "Sab", 5, 9, Vec3{10, 0, 0}) == 2);
-    bool user = false, target = false;
+    // #331 (0x48e4d0 [H]): an Is_2D event (SFXEvent +0x2a) plays 2D unattached (0x2d5290), else 3D on its object (0x2d5320).
+    bool user = false, user_attached = false, target = false;
     for (const audio::LogEntry& e : h.system()->log()) {
         if (e.op != audio::LogOp::SfxStart) continue;
-        user = user || (e.event == "Sab_Line" && e.owner == 5);
+        user = user || (e.event == "Sab_Line" && e.owner == 0);
+        user_attached = user_attached || (e.event == "Sab_Line" && e.owner == 5);
         target = target || (e.event == "Sab_Target" && e.owner == 9);
     }
-    CHECK(user && target);
+    CHECK(user && !user_attached && target);
     CHECK(h.galactic_ability_effect(types, hero, "Sab", 5, 0, Vec3{10, 0, 0}) == 1);  // no planet object: the activation only
     CHECK(h.galactic_ability_effect(types, hero, "Clean", 5, 9, Vec3{}) == 1 && starts(h, "Clean_Line") == 1);
     CHECK(h.galactic_ability_effect(types, hero, "Other", 5, 9, Vec3{}) == 0);

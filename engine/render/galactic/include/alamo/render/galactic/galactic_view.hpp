@@ -43,6 +43,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/render/galactic/galactic_snapshot.hpp"
+#include "alamo/render/light_pulse.hpp"
 #include "alamo/render/lighting.hpp"
 #include "alamo/render/renderer.hpp"
 
@@ -304,6 +305,20 @@ public:
     // reads) ribbons of width 2.0 x corruption_width_scale [port: the original passes 2.0 to the same line builder as the
     // corruption paths' Corruption_Path_Width, so the same unit scale]; no zoom fade (the drag runs on the galaxy view).
     void set_drag_lines(std::vector<GalacticDragLine> lines) { drag_lines_ = std::move(lines); }
+    // #331 (0x48e4d0 / 0x48e880 [H]): the running object light effects (render::LightPulse by object id, wall time `now`)
+    // for the next build(); null = none. A planet with a running pulse has its LIGHT_SCALE.rgb replaced by
+    // light_pulse_rgb, as the tactical view does (SimInstanceBuilder::set_light_pulses). The selected planet's colour
+    // cycle wins over it: retail runs one colour effect per object [M: the cycle is the colour callback's mode 4].
+    void set_light_pulses(const std::map<uint64_t, LightPulse>* pulses, double now) {
+        pulses_ = pulses;
+        pulse_now_ = now;
+    }
+    // #331 (0x48e6b0 -> 0x38d230 / 0x38d320 [M]): the world transform of a particle object attached to planet `p` at the
+    // first of `bones` its model has (else ROOT: the model's root, the planet's transform), in the planet's current pose
+    // when the last build() posed it, else the bind pose. The attach keeps the child's own scale (local scale = child
+    // Scale_Factor / parent Scale_Factor), so the result has scale `effect_scale` and the bone's rotation.
+    assets::Mat3x4 planet_attach_transform(const GalacticPlanetSnap& p, GalacticModelSource& models, std::span<const std::string> bones,
+                                           float effect_scale) const;
     // [port] (QA D6) galaxy-layer overlays (ownership rings, route sparkles, fleet lines, selection model) are world-space
     // and huge from the close-up camera: 1 at f == 0, 0 from f >= 0.25 on. Sparks and lines also narrow with it (their
     // primitives are opaque), the rest fades or is dropped at 0. Routes and corruption paths stay (FIXPASS_GALACTIC §3).
@@ -350,6 +365,8 @@ private:
     float route_zoom_ = 0.0f;
     std::vector<CorruptionPathLine> paths_;
     std::vector<GalacticDragLine> drag_lines_;
+    const std::map<uint64_t, LightPulse>* pulses_ = nullptr;
+    double pulse_now_ = 0.0;
 };
 
 // Underworld corruption smoke (STRATEGIC_GAPS §6.1 scenes [H data]): GameConstants Corruption_Particle_Name (FoC

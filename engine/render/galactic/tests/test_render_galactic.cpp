@@ -40,6 +40,7 @@
 #include "alamo/render/galactic/planet_portrait.hpp"
 #include "alamo/render/pipelines.hpp"
 #include "alamo/assets/asset_cache.hpp"
+#include "alamo/assets/model.hpp"
 #include "alamo/render/png.hpp"
 #include "alamo/render/sim_view.hpp"
 #include "alamo/rhi/rhi.hpp"
@@ -811,6 +812,92 @@ static void test_scene_rules(const render::GalacticWorld& w) {
     CHECK(mv.x == 3.0f && mv.y == 4.0f && mv.z == 5.0f);
 }
 
+// #331 (0x48e4d0 / 0x48e880 [H]): a planet's running light effect replaces its LIGHT_SCALE.rgb (an ended one does not;
+// the selected planet's colour cycle wins); render::start_light_pulse keeps a running pulse. 0x48e6b0 / 0x38d320 [M]:
+// a particle attached to a planet sits at the first listed bone the model has (else ROOT) with its own scale.
+static void test_ability_pulse_and_attach(const render::GalacticWorld& w) {
+    render::GalacticTypeTable types;
+    types.build(w.types);
+    const objects::TypeIndex kuat = types.find("SYN_KUAT");
+    CHECK(kuat != objects::kNone);
+    if (kuat == objects::kNone) return;
+    render::GalacticFrame frame;
+    frame.planets.resize(1);
+    render::GalacticPlanetSnap& p = frame.planets[0];
+    p.row = 0;
+    p.id = static_cast<objects::ObjectId>(100);
+    p.type = kuat;
+    p.position = {40, 50, 0};
+    p.flags = render::kGalPlanet | render::kGalDrawable;
+    render::GalacticSceneBuilder b(types);
+    b.options().routes = b.options().rings = b.options().starbases = b.options().fleet_lines = false;
+    b.options().route_sparks = b.options().selection = false;
+    FakeModels models;
+    std::vector<render::Instance> fg, bg;
+    b.build(frame, models, fg, bg);
+    CHECK(fg.size() == 1);
+    if (fg.size() != 1) return;
+    const materials::float4 base = fg[0].light_scale;
+    std::map<uint64_t, render::LightPulse> pulses;
+    render::LightPulse flash;
+    flash.type = 1;  // Color_Flash: C1 at the start, back to the base over D
+    flash.c1[0] = 3.0f;
+    flash.c1[1] = flash.c1[2] = 0.0f;
+    flash.duration = 1.0f;
+    CHECK(render::start_light_pulse(pulses, 100, flash, 10.0));
+    render::LightPulse other = flash;
+    other.c1[0] = 9.0f;
+    CHECK(!render::start_light_pulse(pulses, 100, other, 10.5) && pulses[100].c1[0] == 3.0f);  // runs: kept
+    CHECK(!render::start_light_pulse(pulses, 0, flash, 10.0) && pulses.size() == 1);
+    b.set_light_pulses(&pulses, 10.0);
+    b.build(frame, models, fg, bg);
+    CHECK(fg.size() == 1 && near(fg[0].light_scale.x, 3.0f) && near(fg[0].light_scale.y, 0.0f) && fg[0].light_scale.w == base.w);
+    b.set_light_pulses(&pulses, 10.5);
+    b.build(frame, models, fg, bg);
+    CHECK(fg.size() == 1 && near(fg[0].light_scale.x, 0.5f * (3.0f + base.x)));
+    b.set_light_pulses(&pulses, 12.0);  // ended
+    b.build(frame, models, fg, bg);
+    CHECK(fg.size() == 1 && near(fg[0].light_scale.x, base.x) && near(fg[0].light_scale.y, base.y));
+    CHECK(render::start_light_pulse(pulses, 100, other, 12.0) && pulses[100].c1[0] == 9.0f);  // ended: replaced
+    {  // the selection's colour cycle wins
+        render::GalacticSelection sel;
+        sel.planet = 100;
+        sel.cycle_darken = 0.5f;
+        b.set_selection(sel);
+        b.set_light_pulses(&pulses, 12.0);
+        b.build(frame, models, fg, bg);
+        CHECK(fg.size() == 1 && !near(fg[0].light_scale.x, 9.0f));
+        b.set_selection({});
+    }
+    b.set_light_pulses(nullptr, 0.0);
+    // ROOT: no model skeleton -> the planet's position, scale = the particle's own.
+    const std::string bones_none[] = {"B_Core"};
+    assets::Mat3x4 at = b.planet_attach_transform(p, models, bones_none, 2.0f);
+    CHECK(near(at.m[0][3], 40.0f) && near(at.m[1][3], 50.0f) && near(at.m[2][3], 0.0f));
+    const float s0 = std::sqrt(at.m[0][0] * at.m[0][0] + at.m[1][0] * at.m[1][0] + at.m[2][0] * at.m[2][0]);
+    CHECK(near(s0, 2.0f));
+    // A model with bones: the first listed bone it has.
+    auto asset = std::make_shared<assets::ModelAsset>();
+    asset->skeleton.names = {"Root", "B_Core", "B_Shell"};
+    asset->skeleton.parents = {-1, 0, 0};
+    asset->skeleton.visible = {1, 1, 1};
+    asset->skeleton.billboard_mode = {0, 0, 0};
+    asset->skeleton.bind_local.resize(3);
+    asset->skeleton.bind_local[1].m[2][3] = 10.0f;  // B_Core 10 up
+    asset->skeleton.bind_local[2].m[0][3] = 5.0f;   // B_Shell 5 along +X
+    asset->skeleton.finalize();
+    // the planet's model as the source hands it out (a synthetic type's is a primitive)
+    const_cast<render::GpuModel*>(models.model(b.planet_model(p)))->asset = asset;
+    const std::string bones[] = {"B_Missing", "b_shell", "B_Core"};
+    at = b.planet_attach_transform(p, models, bones, 1.0f);
+    const float ps = types[kuat].scale;
+    const assets::Mat3x4 planet = render::object_transform(p.position, render::kIdentityFacing, ps);
+    const assets::Float3 want = planet.transform_point({5.0f, 0.0f, 0.0f});
+    CHECK(near(at.m[0][3], want.x) && near(at.m[1][3], want.y) && near(at.m[2][3], want.z));
+    const float s1 = std::sqrt(at.m[0][0] * at.m[0][0] + at.m[1][0] * at.m[1][0] + at.m[2][0] * at.m[2][0]);
+    CHECK(near(s1, 1.0f));
+}
+
 // GALAXY_MAP_PRESENTATION §2.1 / §3 on a hand-made frame: fleets drawn only in transit, one _ALT each (stealth -> 1),
 // along the sim facing; the selection model at the selected planet, facing the camera, tinted with the owner colour
 // (fogged: the unrevealed colour), none without a selection. Snapshot: kGalFleetStealthed from the members' stealth bytes.
@@ -1437,6 +1524,7 @@ int main() {
         test_simplified_colors(*world);
         test_corruption_fraction(*world);
         test_fleets_and_selection(*world);
+        test_ability_pulse_and_attach(*world);
         test_synthetic(*world);
         test_thread_determinism(*world);
         test_gpu(*world, src_dir);

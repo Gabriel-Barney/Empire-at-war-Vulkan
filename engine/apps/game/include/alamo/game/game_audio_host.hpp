@@ -393,11 +393,11 @@ public:
                                                                 const std::function<galactic::SpecialAbilityClass(uint32_t)>& class_of,
                                                                 int32_t local_player);
     // #62 t06: plays that presentation: the ability's SFXEvent_Activate attached to the hero (`user`), its
-    // SFXEvent_Target_Affected attached to the planet object (`planet`, 0 = none). 2D or 3D as the event's data says
-    // (GameAudio::object_sfx; see ability_effect for the 2D [port]). Returns how many started.
+    // SFXEvent_Target_Affected attached to the planet object (`planet`, 0 = none). #331 (0x48e4d0 [H]): an Is_2D event
+    // (SFXEvent +0x2a) plays 2D, unattached (0x2d5290); any other plays on its object (0x2d5320). Returns how many started.
     // [port] tier 3: both start from the planet's position. A hero at a planet has no galactic position of its own in the
     // port; it sits at that planet, so only where a 3D sound would stay if the hero left differs.
-    // Gap (follow-up): the light and particles of 0x48e4d0 are not played (no galactic ability visuals yet).
+    // The light and particles of 0x48e4d0 are galactic_ability_fx (galactic_ability_fx.hpp), shown by the galactic view.
     uint32_t galactic_ability_effect(const objects::GameObjectTypes& types, objects::TypeIndex t, std::string_view ability,
                                      uint64_t user, uint64_t planet, const Vec3& position);
     // mcx4 t13 (MCX4_T13_RE_ANSWERS "Unit_Ability.SFXEvent_GUI_Unit_Ability_Activated family", 0x374b90): `tag` of the

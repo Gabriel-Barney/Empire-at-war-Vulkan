@@ -4,6 +4,7 @@
 #include "alamo/data/values.hpp"  // data::trim
 #include "alamo/galactic/economy.hpp"  // build countdown speech
 #include "alamo/galactic/leader_planet.hpp"
+#include "alamo/game/galactic_ability_fx.hpp"  // #331
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"  // aud1 t03
 #endif
@@ -61,9 +62,33 @@ void App::special_feedback() {
             if (a.planet >= g->planets().size() || a.type >= data_.types.size()) continue;
             const galactic::PlanetState& p = g->planets()[a.planet];
             const uint64_t planet = g->store().exists(p.object) ? static_cast<uint64_t>(g->store().id(p.object)) : 0u;
-            if (audio_.galactic_ability_effect(data_.types, static_cast<objects::TypeIndex>(a.type), g->special_def(a.ability).name,
-                                               static_cast<uint64_t>(a.hero), planet, p.position) != 0)
+            const objects::TypeIndex hero_type = static_cast<objects::TypeIndex>(a.type);
+            const std::string& ability = g->special_def(a.ability).name;
+            if (audio_.galactic_ability_effect(data_.types, hero_type, ability, static_cast<uint64_t>(a.hero), planet, p.position) != 0)
                 ++special_sfx_;
+            // #331 its lights and particles (galactic_ability_fx.hpp). The user's light runs on the hero, which the
+            // galactic map does not draw (an orbiting hero is a HUD button), so only the planet's shows. [port] tier 3:
+            // the hero has no galactic model or position of its own in the port; its particle plays at the planet it
+            // sits at (ROOT; Owner_Particle_Bone_Name names bones of the hero's model). No vanilla galactic ability sets
+            // an owner particle.
+            const game::GalacticAbilityFx fx = game::galactic_ability_fx(data_.types, hero_type, ability);
+            if (fx.empty()) continue;
+            const auto pulse = [](const tactical::abilities::LightEffectDesc& l) {
+                render::LightPulse r;
+                r.type = l.type;
+                std::copy(l.color, l.color + 3, r.c1);
+                std::copy(l.color2, l.color2 + 3, r.c2);
+                r.duration = l.duration;
+                r.pulses = l.pulses;
+                return r;
+            };
+            if (a.hero != 0) gview_.start_light_pulse(static_cast<uint64_t>(a.hero), pulse(fx.owner_light), now_s_);
+            if (planet != 0) {
+                gview_.spawn_planet_particle(fx.owner_particle.type, static_cast<uint32_t>(planet), {}, fx.owner_particle.lifetime_frames, now_s_);
+                gview_.start_light_pulse(planet, pulse(fx.target_light), now_s_);
+                gview_.spawn_planet_particle(fx.target_particle.type, static_cast<uint32_t>(planet), fx.target_particle.bones,
+                                             fx.target_particle.lifetime_frames, now_s_);
+            }
         }
     }
     for (const galactic::GalacticEvent& e : batch) {

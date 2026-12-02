@@ -136,11 +136,26 @@ public:
     // after Uploader::record_acquires and outside any render pass.
     void record_portraits(rhi::Frame& frame, VkCommandBuffer cmd);
     render::PlanetPortraits* portraits() { return portraits_.get(); }
+    // #331 the galactic ability activation's visuals (0x48e4d0, galactic_ability_fx.hpp; wall time `now`).
+    // start_light_pulse: an object light effect (render::start_light_pulse: kept while one runs); the planets show it.
+    void start_light_pulse(uint64_t id, render::LightPulse p, double now) { (void)render::start_light_pulse(pulses_, id, p, now); }
+    // A one-shot particle of the Particle type `type` (its Galactic_Model_Name) attached to the planet with object id
+    // `planet` at the first of `bones` its model has, else ROOT (GalacticSceneBuilder::planet_attach_transform); its
+    // system is released after `lifetime_frames` 30 Hz frames (the particle object's removal). False when not shown
+    // (no such planet this frame, no particle model, no particle renderer).
+    bool spawn_planet_particle(std::string_view type, uint32_t planet, std::span<const std::string> bones, int32_t lifetime_frames,
+                               double now);
 
     std::vector<render::Instance> main, background;
     render::RecordOptions ropt;
 
 private:
+    std::map<uint64_t, render::LightPulse> pulses_;  // #331 running object light effects
+    struct TimedParticle {
+        uint64_t handle = 0;
+        double release_s = 0.0;
+    };
+    std::vector<TimedParticle> timed_fx_;  // #331 ability particles, released at their object's lifetime
     render::GalacticTypeTable types_;
     render::GalacticPalette palette_;
     render::GalacticSnapshotBuffer buffer_;

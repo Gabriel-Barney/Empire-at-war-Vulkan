@@ -8,6 +8,7 @@
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
+#include "alamo/audio/audio_system.hpp"
 #include "alamo/audio/game_audio.hpp"
 #include "alamo/audio/game_audio_data.hpp"
 #endif
@@ -409,9 +410,17 @@ uint32_t GameAudioHost::galactic_ability_effect(const objects::GameObjectTypes& 
                                                 uint64_t user, uint64_t planet, const Vec3& position) {
     if (!game_) return 0;
     const AbilitySfx s = ability_sfx_named(types, t, ability);
+    // #331 (0x48e4d0 [H]): an Is_2D event (SFXEvent +0x2a) plays 2D, unattached (0x2d5290); any other 3D on its object
+    // (0x2d5320, GameAudio::object_sfx).
+    const auto play = [this](uint64_t object, std::string_view ev, const Vec3& at) -> uint32_t {
+        const audio::AudioDatabase& db = system_->database();
+        const uint32_t i = db.find_sfx(ev);
+        if (i != audio::kNoEvent && db.sfx()[i].is_2d) return game_->sfx_2d(ev);
+        return game_->object_sfx(object, ev, at);
+    };
     uint32_t n = 0;
-    if (!s.activate.empty() && game_->object_sfx(user, s.activate, position) != 0) ++n;
-    if (planet != 0 && !s.target_affected.empty() && game_->object_sfx(planet, s.target_affected, position) != 0) ++n;
+    if (!s.activate.empty() && play(user, s.activate, position) != 0) ++n;
+    if (planet != 0 && !s.target_affected.empty() && play(planet, s.target_affected, position) != 0) ++n;
     ability_sfx_played_ += n;
     return n;
 }

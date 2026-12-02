@@ -93,8 +93,41 @@ and only `cancel_all` is called today. The hero-clash dialogue is not ported; it
 **The port:** a successful Planet_Destruction apply raises `GalacticEventKind::SpecialPresented`. This is
 presentation only: no story event, since `0x707670` calls no `0x3284c0`. The game plays SFXEvent_Activate on the shooter
 and SFXEvent_Target_Affected on the planet through the same `GameAudioHost::galactic_ability_effect` as the other
-galactic abilities. The light effects and particles of `0x48e4d0`, and its Is_2D branch, are not ported for galactic
-abilities (every one plays 3D at its object).
+galactic abilities.
+
+### 3.1 The rest of 0x48e4d0 (#331)
+
+- **Is_2D** is the SFXEvent's own flag at +0x2a (`Is_2D`, field table: +0x29 is `Is_3D`) [H]. Set: `0x2d5290(event)`,
+  2D with no object. Clear: `0x2d5320(event, object)`, on the object. Both sounds take the same branch.
+- **The light effects** [H for the code]: `0x48e4d0` starts the owner's when the ability's type (+0xb0) is set and the user's
+  colour-effect record (+0x1a8) is null or idle (`+8 == 0`); `0x48e880` does the same for the target with +0xd4..+0xf4.
+  Each writes colour (+0xb4 / +0xd8), colour 2 (+0xc0 / +0xe4), duration (+0xcc / +0xf0) and pulse count (+0xd0 / +0xf4)
+  through `0x3a8b70 / 0x3a8b40 / 0x3a8ba0 / 0x3a8bc0`, then starts it (`0x39f2a0`). These are the tactical object light
+  pulses (`render::LightPulse`, MCX4_PRES_RE_ANSWERS_2 Q7): a pulse on the model's colour multiplier.
+- **The particles** (`0x48e6b0(ability, object, particle type, bone list)`) [H for the code]: nothing without an object
+  or a type. When the object has a model (+0x2a0), the first name in the list that the model has is the bone. Otherwise
+  the bone is `"ROOT"` (0x544f4f52). `0x38d230` spawns the Particle object at the parent (`0x29f810`). It looks the bone
+  up again (none: index 0) and attaches the particle there (`0x38d320`, zero offset).
+- `0x38d320` sets the child's local scale to child Scale_Factor / parent Scale_Factor (+0x658 of each type, or +0x40 of
+  an override record) [M]. So the attached particle keeps its own scale at the bone.
+- The vanilla FoC data sets a galactic visual on two abilities only: `Death_Star_Planet_Destruction` and
+  `IG88_Hack_Death_Star` both carry `Target_Particle_Effect` Planet_Explosion_Galactic (`p_explosion_empire_small00.alo`,
+  `Particle_Lifetime_Frames` 30). The Death Star's ability also has an empty `Target_Particle_Bone_Name`. No galactic
+  ability sets a light effect or an owner particle.
+
+**The port** (#331, `game::galactic_ability_fx`, `GalacticView`):
+
+- The Is_2D branch is ported for the galactic sounds. The tactical `ability_effect` keeps its [port] 2D-attached play.
+- The target light pulses the planet model: `GalacticSceneBuilder::set_light_pulses`. A running pulse is kept
+  (`render::start_light_pulse`, the "runs none" gate). The selected planet's colour cycle wins over a pulse [M].
+- The target particle is a one-shot system at `planet_attach_transform`: the first listed bone the planet model has,
+  else ROOT, in the particle's own scale. Its system is released after the particle type's `Particle_Lifetime_Frames`
+  (30 Hz; [port] 30 when unset, the tactical default), so it stops spawning and its particles finish.
+- [port] tier 3: the owner light pulses the hero, which the galactic map never draws (an orbiting hero is a HUD
+  button), so nothing shows it. The owner particle plays at the planet's ROOT, where the port's hero sits; it has no
+  galactic model to carry the bone.
+- Not covered here: GameConstants `Sabotage_Particle_Effect` and `Hack_Super_Weapon_Particle_Effect`. Other functions
+  read them, not `0x48e4d0`.
 
 ## 4. What ends a hero-clash talking exchange (#655)
 

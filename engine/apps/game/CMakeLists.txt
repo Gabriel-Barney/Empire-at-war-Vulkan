@@ -25,6 +25,7 @@ add_library(alamo_game_core STATIC
   src/game_audio_host_intro.cpp
   src/game_audio_host_orders.cpp   # #805: respond, a local order's unit response
   src/battle_fx.cpp
+  src/galactic_ability_fx.cpp  # #331 the galactic ability activation's lights and particles
   src/battle_cam.cpp          # #462: the battle-cam controller (Movie Mode, Cinematic View)
   src/story_script.cpp
   src/game_controls.cpp
