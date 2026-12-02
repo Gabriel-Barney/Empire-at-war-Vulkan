@@ -57,6 +57,11 @@
 // object's id. Every live object script of the battle (threads, next thread id, counters, errors) after a load equals the
 // continuous run's; the "object_scripts" chunk is loaded at battle checkpoints, with both threads running. The #920 / #953
 // first-pass tests run on this fixture too (a trailing byte after "object_scripts" fails pass 2 naming it).
+// #948: a space battle with the tactical AI on (CampaignBattleOptions::tactical_ai, "battle.ai" in the checkpoint records):
+// the Underworld runs a small synthetic AIPlayerType (a space goal set and template, no plans), with the AI lane off and,
+// in a second fixture, on. The "battle.ai" chunk is in every battle save; a fourth run that never saves tells whether the
+// continuous run's saves move its CRC (the chunk's write first syncs the AI lane: BattleAi::lane_sync). The first-pass
+// tests run on both.
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
@@ -89,6 +94,7 @@ struct Fixture {
     uint64_t flagship_kill_frame = 0;  // #758: flagship data, an Underworld hero inside its lead; the frame the lead dies (0: none)
     bool tactical_plot = false;        // #946: the story's plot names a tactical plot set whose Lua script runs in the battle
     bool object_script = false;        // #947: object scripts on; the star base type names a Lua script (S10_Os_Probe)
+    uint8_t tactical_ai = 0;           // #948: the tactical AI on (1: lane off, 2: lane on)
 };
 
 const Fixture kFixtures[] = {
@@ -106,10 +112,64 @@ const Fixture kFixtures[] = {
     {"space_flagship", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 160},
     {"space_tactical_plot", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, true, 0, true},
     {"space_object_script", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 0, false, true},
+    {"space_tactical_ai", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 0, false, false, 1},
+    {"space_tactical_ai_lane", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 0, false, false, 2},
 };
 
 // #420: the story fixture's file provider (made after its plots were written beside the default data)
 std::unique_ptr<DirectoryProvider> g_story_files;
+
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+// #948: the tactical AI fixtures' setups (lane off / on), over g_ai_defs / g_ai_eqs (made once in main)
+ai::AiDefinitions g_ai_defs;
+ai::EquationSet g_ai_eqs;
+std::shared_ptr<const TacticalAiSetup> g_tactical_ai, g_tactical_ai_lane;
+
+// #948: a small space AIPlayerType for the Underworld (default_tactical_ai_type: its Basic_AI, AI_Player_Underworld): goals
+// on enemy units, the tactical locations and two global ones, one template turning them on; no plans and no free-store
+// script, so the AI's state is its goal system, UnitAI and perception (all in "battle.ai").
+void make_tactical_ai(const Data& d) {
+    g_ai_defs.add_goals(R"(<Goals>
+  <Sc_Destroy_Unit><AIGoalApplicationFlags>Enemy_Unit | Enemy_Structure</AIGoalApplicationFlags><GameMode>Space</GameMode>
+    <Category>Tactical_Targeted</Category><Reachability>Any</Reachability><Time_Limit>120</Time_Limit><Tracking_Duration>60</Tracking_Duration><Per_Failure_Desire_Adjust>-0.5</Per_Failure_Desire_Adjust></Sc_Destroy_Unit>
+  <Sc_Sweep_Area><AIGoalApplicationFlags>Tactical_Location</AIGoalApplicationFlags><GameMode>Space</GameMode>
+    <Category>Tactical_Targeted</Category><Reachability>Any</Reachability><Tracking_Duration>60</Tracking_Duration><Per_Failure_Desire_Adjust>-0.5</Per_Failure_Desire_Adjust></Sc_Sweep_Area>
+  <Sc_Escort><AIGoalApplicationFlags>Global</AIGoalApplicationFlags><GameMode>Space</GameMode><Category>Defensive</Category></Sc_Escort>
+  <Sc_Retreat><AIGoalApplicationFlags>Global</AIGoalApplicationFlags><GameMode>Space</GameMode><Category>Defensive</Category></Sc_Retreat>
+</Goals>)", "Sc_Goals.xml");
+    g_ai_defs.link();
+    g_ai_defs.add_function_set("Sc_Space_Set", R"(<FunctionSet>
+  <A><Goal>Sc_Destroy_Unit</Goal><Function>Sc_Destroy_Desire</Function></A>
+  <B><Goal>Sc_Sweep_Area</Goal><Function>Sc_Sweep_Desire</Function></B>
+  <C><Goal>Sc_Escort</Goal><Function>One</Function></C>
+  <D><Goal>Sc_Retreat</Goal><Function>Sc_Want_Retreat</Function></D>
+</FunctionSet>)", "Sc_Space_Set.xml");
+    g_ai_defs.add_templates(R"(<AITemplates>
+  <Sc_Space><Priority>1</Priority><Trigger>One</Trigger>
+    <Turn_On><Goals><Category>Tactical_Targeted</Category><Category>Defensive</Category></Goals>
+      <Plans><Goal_Category>Tactical_Targeted</Goal_Category><Goal_Category>Defensive</Goal_Category></Plans></Turn_On>
+  </Sc_Space>
+</AITemplates>)", "Sc_Templates.xml");
+    g_ai_defs.add_players(R"(<AIPlayerType><Name>AI_Player_Underworld</Name>
+  <GoalProposalFunctionSets>Sc_Space_Set</GoalProposalFunctionSets>
+  <Templates><Space>Sc_Space</Space></Templates>
+</AIPlayerType>)", "Sc_Player.xml");
+    g_ai_eqs.add("One", "1.0");
+    g_ai_eqs.add("Sc_Destroy_Desire", "2 - Variable_Target.Health");
+    g_ai_eqs.add("Sc_Sweep_Desire", "(Variable_Target.EnemyForceUnnormalized > 0) * 0.5");
+    g_ai_eqs.add("Sc_Want_Retreat", "(Game.Age > 75) * 3");
+    g_ai_eqs.link();
+    auto ts = std::make_shared<TacticalAiSetup>();
+    ts->defs = &g_ai_defs;
+    ts->equations = &g_ai_eqs;
+    ts->files = d.files.get();
+    ts->ai_lane = false;
+    auto tl = std::make_shared<TacticalAiSetup>(*ts);
+    tl->ai_lane = true;
+    g_tactical_ai = std::move(ts);
+    g_tactical_ai_lane = std::move(tl);
+}
+#endif
 
 // #420: the weather fixture's tables (the Rain_Test scenario of test_battle_l1: CLEAR 4 s, RAIN 6 s), loaded once.
 std::shared_ptr<const tactical::combat::WeatherData> g_weather;
@@ -273,6 +333,9 @@ struct Session {
         if (f.weather) opt.weather = g_weather;           // #420
         opt.battle.skirmish = f.skirmish_buy_frame > 0;   // #420
         opt.conflict.attach_to_flagship = f.flagship_kill_frame > 0;  // #758
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+        if (f.tactical_ai) opt.tactical_ai = f.tactical_ai == 2 ? g_tactical_ai_lane : g_tactical_ai;  // #948
+#endif
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
         battles_budget_hook(opt, budget, *gs);
 #endif
@@ -625,6 +688,8 @@ struct RunResult {
     std::map<uint64_t, std::vector<std::string>> object_scripts;  // #947: checkpoint tick -> the battle's object scripts (likewise)
     bool object_script_running_seen = false;                      // #947: both threads running, pumped, the id stamped
     uint32_t object_script_loads = 0;  // #947: battle loads of a save with the "object_scripts" chunk, a script live after
+    uint32_t ai_saves = 0, ai_battle_loads = 0;  // #948: battle saves with the "battle.ai" chunk / battle loads with an AI after
+    size_t ai_decisions = 0;                      // #948: the AI's decision log at the continuous run's checkpoints (max)
     bool rain_seen = false, tech_seen = false;                // #420: rain at a checkpoint / the bought tech level
     bool ability_active_seen = false, ability_recharge_seen = false, bombard_delay_seen = false;
     bool hangar_live_seen = false, hangar_wait_seen = false;  // #419: a launched unit alive / a launch pending
@@ -753,7 +818,8 @@ void compare_delayed(RunResult& r, uint64_t tick, const SaveFile* got, const std
 
 // The runs of a fixture: continuous (ticked straight through, saved at every checkpoint), reloaded (saved and loaded into
 // a fresh session at every checkpoint) and #944 loaded once (at its first battle checkpoint, then saved at every later one).
-enum class Mode { Continuous, Reload, LoadOnce };
+// #948: NoSave, the continuous run without its checkpoint saves (does saving move the CRC?).
+enum class Mode { Continuous, Reload, LoadOnce, NoSave };
 
 // `reference`: the continuous run, whose saves a loaded run's saves are compared with (#944).
 RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, const RunResult* reference = nullptr) {
@@ -774,6 +840,7 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
             check_ledger(*b, r, f.name);
             if (continuous) r.record(tick, *b, *s->host->tactical(), *s->host);
         }
+        if (mode == Mode::NoSave) continue;  // #948
         std::string why;
         const bool allowed = s->host->save_allowed(&why);
         SaveFile save;
@@ -782,7 +849,13 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
             r.load_ok = false;
             break;
         }
+        if (allowed && b && save.find("battle.ai")) ++r.ai_saves;  // #948
         if (continuous) {  // #944: the reference saves (saving changes nothing: the checkpoint records stay the golden's)
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+            // #948: the AI's goal decisions so far (read after the save, whose "battle.ai" write synced the lane)
+            if (const BattleAi* ai = allowed && b ? s->battles->tactical_ai() : nullptr)
+                r.ai_decisions = std::max(r.ai_decisions, ai->world().decision_log().size());
+#endif
             if (allowed) r.saves.emplace(tick, std::move(save));
             continue;
         }
@@ -861,6 +934,9 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
             // #952: the pair gates and hero clash pairs are the saving run's before a tick (the load's finalize step)
             if (gates_and_clashes(*lb, *s->host->tactical(), r.gated_seen) != gates_want && r.gate_mismatches++ == 0)
                 std::printf("  %s: pair gates / hero clash pairs differ after the load at tick %" PRIu64 "\n", f.name, tick);
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+            if (s->battles->tactical_ai()) ++r.ai_battle_loads;  // #948
+#endif
             const ObjectScriptHost* os = s->host->object_scripts();  // #947
             if (copy.find("object_scripts") && os && os->live(s->host->tactical()->primary()) > 0) ++r.object_script_loads;
             r.record(tick, *lb, *s->host->tactical(), *s->host);
@@ -1067,6 +1143,18 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
                     c.object_script_loads);
         CHECK(a.object_script_running_seen && b.object_script_running_seen && b.object_script_loads >= 4 && c.object_script_loads == 1);
     }
+    if (f.tactical_ai) {  // #948: the AI chunk at every battle checkpoint, an AI after every battle load; saving and the CRC
+        const RunResult n = run(d, f, workers, Mode::NoSave);
+        const std::string moved = first_difference(n.checkpoints, a.checkpoints);
+        std::printf("  %s: battle saves with battle.ai %u / %u, battle loads with an AI %u / %u, AI decisions %zu; the continuous "
+                    "run's saves %s\n",
+                    f.name, a.ai_saves, a.battle_checkpoints, b.ai_battle_loads, b.battle_reloads, a.ai_decisions,
+                    moved.empty() ? "move no checkpoint CRC" : ("move its CRC (" + moved + ")").c_str());
+        CHECK(a.ai_saves == a.battle_checkpoints && b.ai_battle_loads == b.battle_reloads && c.ai_battle_loads == 1);
+        CHECK(a.ai_decisions > 0);  // the AI's goal system runs (the fixture is not an idle AI)
+        CHECK(n.checkpoints.size() == a.checkpoints.size());
+        CHECK(moved.empty());
+    }
     if (f.weather) {
         std::printf("  %s: rain seen %d / after a load %d\n", f.name, a.rain_seen ? 1 : 0, b.rain_seen ? 1 : 0);
         CHECK(a.rain_seen && b.rain_seen);
@@ -1105,8 +1193,9 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
 }
 
 // #920: a battle save whose first-pass chunk is damaged. The load fails naming that chunk, and the battle is not rebuilt
-// (the first pass's failure stops the load before the rebuild callbacks). Run on the space fixture and (#947) on the
-// object-script fixture, whose battle save carries an "object_scripts" chunk.
+// (the first pass's failure stops the load before the rebuild callbacks). Run on the space fixture, (#947) on the
+// object-script fixture, whose battle save carries an "object_scripts" chunk, and (#948) on the tactical AI fixtures
+// ("battle.ai").
 void test_first_pass_failure(const Data& d, const Fixture& f, uint32_t workers) {
     auto s = std::make_unique<Session>(d, f, workers, true);
     if (!s->gs) return;
@@ -1117,6 +1206,7 @@ void test_first_pass_failure(const Data& d, const Fixture& f, uint32_t workers) 
     std::string why;
     CHECK(s->host->save(save, &why));
     if (f.object_script) CHECK(save.find("object_scripts") != nullptr);  // #947: its trailing byte is a case below
+    if (f.tactical_ai) CHECK(save.find("battle.ai") != nullptr);         // #948: likewise
     for (const char* chunk : {"galactic.state", "battles"}) {
         SaveFile bad = save;
         const SaveChunk* c = bad.find(chunk);
@@ -1359,6 +1449,9 @@ int main(int argc, char** argv) {
     g_types_patch = nullptr;
     g_data_extra = nullptr;
     g_temp_prefix = prefix.c_str();
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    make_tactical_ai(*d);  // #948
+#endif
     {  // #420: the weather tables beside the default data (only the weather fixture's battles get them)
         const fs::path x = d->root / "Data/XML";
         write_file(x / "WeatherScenarios.xml",
@@ -1419,17 +1512,18 @@ int main(int argc, char** argv) {
         g_story_files = std::make_unique<DirectoryProvider>(path_to_utf8(d->root));
     }
     std::string text;
-    for (const Fixture& f : kFixtures)
-        text += test_fixture(f.records                ? *dr
-                             : f.hangar_kill_frame > 0  ? *dh
-                             : f.garrison_frame > 0     ? *dg
-                             : f.skirmish_buy_frame > 0 ? *dk
-                             : f.flagship_kill_frame > 0 ? *df
-                             : f.object_script          ? *dos
-                                                        : *d,
-                             f, workers);
-    for (const Fixture& f : kFixtures)  // #920 / #953: the space fixture; #947: and the object-script fixture
-        if (std::string_view(f.name) == "space" || f.object_script) test_first_pass_failure(f.object_script ? *dos : *d, f, workers);
+    const auto data_of = [&](const Fixture& f) -> const Data& {
+        return f.records                ? *dr
+               : f.hangar_kill_frame > 0  ? *dh
+               : f.garrison_frame > 0     ? *dg
+               : f.skirmish_buy_frame > 0 ? *dk
+               : f.flagship_kill_frame > 0 ? *df
+               : f.object_script          ? *dos
+                                          : *d;
+    };
+    for (const Fixture& f : kFixtures) text += test_fixture(data_of(f), f, workers);
+    for (const Fixture& f : kFixtures)  // #920 / #953: the space fixture; #947 / #948: and the object-script and AI fixtures
+        if (std::string_view(f.name) == "space" || f.object_script || f.tactical_ai) test_first_pass_failure(data_of(f), f, workers);
     test_pad_record_types(*dp, workers);  // #916
     test_tactical_scripts_missing(*d, workers);  // #954
     if (!out_path.empty()) {
