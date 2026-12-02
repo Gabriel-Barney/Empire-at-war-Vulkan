@@ -16,6 +16,9 @@
 //       from T on (first_divergence names the first diverging tick + system). Also: a session with another seed
 //       must refuse the save. Every chunk must load: a chunk that fails to load fails the check (exit 1), and a
 //       failed load lists the CRC systems that already differ at the save tick.
+//       #963: saves compared chunk by chunk (alamo/core/save_compare.hpp): B saved again before any tick equals the file,
+//       and B's saves every 600 ticks after T and at T+K equal the original's there (which never loaded). A differing
+//       chunk prints its first tick and byte; it fails the check unless save_run.cpp kKnownSaveCheck lists it (filed under #909).
 //
 // Sessions:
 //   synthetic  no game data: a 5-planet galaxy (Empire / Underworld / Neutral), a story plot set with a Lua script

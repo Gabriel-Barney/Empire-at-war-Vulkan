@@ -57,7 +57,7 @@
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
 //   [--golden F]                  and --golden compares them with that file (alamo_add_worker_count_check: 0 / 1 / 4)
 #include "battle_test_fixture.hpp"
-#include "save_compare.hpp"           // #943: saves compared chunk by chunk
+#include "alamo/core/save_compare.hpp"  // #943: saves compared chunk by chunk
 #include "alamo/lua/story_model.hpp"  // #420: the story fixture's plot readout
 
 #include <bit>

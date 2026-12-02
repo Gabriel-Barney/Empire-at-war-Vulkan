@@ -8,6 +8,7 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/compress.hpp"
+#include "alamo/core/save_compare.hpp"
 #include "alamo/core/save_file.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/test/support.hpp"
@@ -247,9 +248,42 @@ static void test_save_file_packing() {
     CHECK(!alamo::SaveFile::decode(old, back, &err) && err == "unsupported save format version 1");
 }
 
+// #943 / #963: compare_saves lists the header, missing / extra chunks, versions, bytes and order; known_issue looks one up.
+static void test_save_compare() {
+    namespace sc = alamo::save_compare;
+    alamo::SaveFile want;
+    want.tick = 64;
+    want.add("a", 1, std::vector<uint8_t>{1, 2, 3});
+    want.add("b", 2, std::vector<uint8_t>{4});
+    want.add("c", 1, std::vector<uint8_t>{});
+    CHECK(sc::compare_saves(want, want).empty());
+
+    alamo::SaveFile got;
+    got.tick = 65;
+    got.add("b", 3, std::vector<uint8_t>{4});
+    got.add("a", 1, std::vector<uint8_t>{1, 9, 3, 4});
+    got.add("d", 1, std::vector<uint8_t>{});
+    const std::vector<sc::ChunkDifference> d = sc::compare_saves(want, got);
+    CHECK(d.size() == 6);
+    if (d.size() == 6) {
+        CHECK(d[0].chunk == "(header)" && d[0].what == "tick 64, got 65");
+        CHECK(d[1].chunk == "a" && d[1].what == "bytes" && d[1].offset == 1 && d[1].want_size == 3 && d[1].got_size == 4);
+        CHECK(d[1].want_bytes == "02 03" && d[1].got_bytes == "09 03 04");
+        CHECK(d[2].chunk == "b" && d[2].what == "version 2, got 3");
+        CHECK(d[3].chunk == "c" && d[3].what == "missing");
+        CHECK(d[4].chunk == "d" && d[4].what == "extra");
+        CHECK(d[5].chunk == "(order)" && d[5].what == "chunk 0 is 'a', got 'b'");
+    }
+    const std::vector<sc::KnownDifference> known = {{"hotm", "a", 1001}, {"*", "b", 1002}};
+    CHECK(sc::known_issue(known, "hotm", "a") == 1001);
+    CHECK(sc::known_issue(known, "skirmish", "a") == 0);
+    CHECK(sc::known_issue(known, "skirmish", "b") == 1002);
+}
+
 int main() {
     test_byte_helpers();
     test_save_file();
+    test_save_compare();
     test_lz_codec();
     test_lz_window();
     test_save_file_packing();
