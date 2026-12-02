@@ -19,6 +19,7 @@
 #include "alamo/commands/recording.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/save_compare.hpp"  // #963: the check's saves compared chunk by chunk
 #include "alamo/core/save_file.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/galactic/campaign.hpp"
@@ -1087,6 +1088,68 @@ int run_child(const SaveRunOptions& opt, const std::string& crc_path) {
 #endif
 }
 
+// #963: the known differences of the check's chunk comparisons, each filed as a sub-issue of #909: printed, not failed.
+// The fixture is the save file's name without its folder and extension (n2_save_skirmish_foc, ...); "*": every check.
+const std::vector<save_compare::KnownDifference> kKnownSaveCheck = {};
+
+// #963: the delayed comparison saves the original and the loaded run every kCompareEvery ticks after the save tick, and at T+K.
+constexpr uint64_t kCompareEvery = 600;
+
+std::vector<uint64_t> compare_ticks(uint64_t T, uint64_t K) {
+    std::vector<uint64_t> out;
+    for (uint64_t t = T + kCompareEvery; t < T + K; t += kCompareEvery) out.push_back(t);
+    if (K > 0) out.push_back(T + K);
+    return out;
+}
+
+// The session's save at its current tick; false (`why`) when saving is refused there.
+bool save_now(const Session& s, SaveFile& out, std::string& why) {
+    return s.host->save_allowed(&why) && s.host->save(out, &why);
+}
+
+std::string save_fixture(const std::string& path) {
+    const size_t slash = path.find_last_of("/\\");
+    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+    if (const size_t dot = name.find_last_of('.'); dot != std::string::npos && dot > 0) name.resize(dot);
+    return name;
+}
+
+// #963: the chunk differences of one of the check's save comparisons: per chunk, how many comparisons it differed in and
+// the first.
+struct SaveDiffs {
+    uint32_t compared = 0;
+    struct Chunk {
+        uint32_t count = 0;
+        uint64_t first_tick = 0;
+        save_compare::ChunkDifference first;
+    };
+    std::map<std::string, Chunk> chunks;
+
+    void add(uint64_t tick, const SaveFile& want, const SaveFile& got) {
+        ++compared;
+        for (save_compare::ChunkDifference& c : save_compare::compare_saves(want, got)) note(tick, std::move(c));
+    }
+    void note(uint64_t tick, save_compare::ChunkDifference c) {
+        Chunk& k = chunks[c.chunk];
+        if (k.count++ == 0) {
+            k.first_tick = tick;
+            k.first = std::move(c);
+        }
+    }
+    // Prints the comparison and every differing chunk (first tick, first differing byte); returns the unknown ones.
+    std::vector<std::string> report(const std::string& fixture, const char* what) const {
+        std::printf("%s: %u compared, %zu chunk(s) differ\n", what, compared, chunks.size());
+        std::vector<std::string> unknown;
+        for (const auto& [name, k] : chunks) {
+            const int issue = save_compare::known_issue(kKnownSaveCheck, fixture, name);
+            const std::string tag = issue ? " - known difference #" + std::to_string(issue) : std::string();
+            std::printf("  tick %" PRIu64 ": %s (%u of %u)%s\n", k.first_tick, k.first.text().c_str(), k.count, compared, tag.c_str());
+            if (!issue) unknown.push_back(name);
+        }
+        return unknown;
+    }
+};
+
 // --save-session KIND --save-check --save-at T FILE --ticks K
 int check_mode(Harness& hz, const SaveRunOptions& opt) {
     std::string err;
@@ -1101,6 +1164,9 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
     CrcRecord at_save;
     CrcLog log_a;
     SimRng rng_save, rng_end;  // N1 stage 2: the synced RNG at the save tick / at T+K
+    std::map<uint64_t, SaveFile> later;            // #963: the original's saves at the checkpoints after T
+    std::map<uint64_t, std::string> later_refused;  // #963: and why saving was refused at the others
+    const std::string fixture = save_fixture(opt.save_file);
     {
         auto a = hz.build(opt.seed, opt.workers, err);
         if (!a) {
@@ -1114,9 +1180,17 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
         }
         at_save = a->host->crc_log().records.back();
         rng_save = a->host->random().synced();
-        if (!run_ticks(*a, opt.ticks, err)) {
-            std::fprintf(stderr, "check: %s\n", err.c_str());
-            return 1;
+        // #963: the original never loads; its saves at the later checkpoints are what the loaded run's must equal (saving
+        // changes nothing: C, D and E, which do not save, compare their CRCs with this run's).
+        for (const uint64_t c : compare_ticks(save.tick, opt.ticks)) {
+            if (!run_ticks(*a, c - a->host->frame(), err)) {
+                std::fprintf(stderr, "check: %s\n", err.c_str());
+                return 1;
+            }
+            SaveFile f;
+            std::string why;
+            if (save_now(*a, f, why)) later.emplace(c, std::move(f));
+            else later_refused.emplace(c, why);
         }
         log_a = records_from(a->host->crc_log(), save.tick);
         rng_end = a->host->random().synced();
@@ -1179,10 +1253,47 @@ int check_mode(Harness& hz, const SaveRunOptions& opt) {
         return 1;
     }
 
-    // Every chunk loaded: B continues to T+K recording its orders as a stream continuing the save.
+    // #963: B saved again before any tick is the file it was loaded from, chunk by chunk (catches what a load leaves of the
+    // rebuild's setup and a read that does not match its write).
+    {
+        SaveDiffs resave;
+        SaveFile file, again;
+        std::string why;
+        if (!SaveFile::read_file(opt.save_file, file, &why)) fail("B: reading back " + opt.save_file + ": " + why);
+        else if (!save_now(*b, again, why)) {
+            ++resave.compared;
+            resave.note(T, {"(save)", "refused: " + why});
+        } else resave.add(T, file, again);
+        for (const std::string& c : resave.report(fixture, "B re-saved before a tick vs the file"))
+            fail("B re-save: chunk '" + c + "' differs (not a known difference)");
+    }
+
+    // Every chunk loaded: B continues to T+K recording its orders as a stream continuing the save. #963: at each of the
+    // original's later checkpoints B saves too, and its save equals the original's chunk by chunk (catches unsaved state
+    // that drives the simulation, hashed or not).
     commands::CommandRecording rec_b;
     b->host->record_after_load(&rec_b, at);
-    if (!run_ticks(*b, opt.ticks, err)) fail("B: " + err);
+    {
+        SaveDiffs delayed;
+        for (const uint64_t c : compare_ticks(T, opt.ticks)) {
+            if (!run_ticks(*b, c - b->host->frame(), err)) {
+                fail("B: " + err);
+                break;
+            }
+            SaveFile f;
+            std::string why;
+            const bool saved = save_now(*b, f, why);
+            const auto it = later.find(c);
+            if (saved && it != later.end()) delayed.add(c, it->second, f);
+            else if (saved || it != later.end()) {
+                ++delayed.compared;
+                delayed.note(c, {"(save)", saved ? "allowed, refused in the original (" + later_refused[c] + ")"
+                                                 : "refused (" + why + "), allowed in the original"});
+            }
+        }
+        for (const std::string& c : delayed.report(fixture, "B saves after the load vs the original's (never loaded)"))
+            fail("B later save: chunk '" + c + "' differs (not a known difference)");
+    }
     {
         const auto d = first_divergence(log_a, b->host->crc_log());
         std::printf("B in-process load vs original, ticks %" PRIu64 "..%" PRIu64 ": %s\n", T, T + opt.ticks, d.message.c_str());

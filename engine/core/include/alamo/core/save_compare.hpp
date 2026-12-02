@@ -1,4 +1,5 @@
-// #943: two saves compared chunk by chunk (sim test support; header-only, alamo/core/save_file.hpp only).
+// #943: two saves compared chunk by chunk (header-only, alamo/core/save_file.hpp only): the sim save-continue test and, #963,
+// alamo_headless --save-check.
 //
 // compare_saves(want, got) lists every way `got` differs from `want`: the header (tick, description), a chunk missing or
 // extra, the chunk order, a chunk's version, and a chunk's bytes (the first differing byte offset, the two lengths and a
@@ -17,7 +18,7 @@
 
 #include "alamo/core/save_file.hpp"
 
-namespace save_compare {
+namespace alamo::save_compare {
 
 struct ChunkDifference {
     std::string chunk;   // the chunk's name ("(header)" for the tick / description, "(order)" for the chunk order)
@@ -47,14 +48,14 @@ inline std::string hex_at(const std::vector<uint8_t>& d, size_t at) {
 }
 
 // Every difference of `got` from `want`, in `want`'s chunk order (then the extra chunks, then the order).
-inline std::vector<ChunkDifference> compare_saves(const alamo::SaveFile& want, const alamo::SaveFile& got) {
+inline std::vector<ChunkDifference> compare_saves(const SaveFile& want, const SaveFile& got) {
     std::vector<ChunkDifference> out;
     if (want.tick != got.tick)
         out.push_back({"(header)", "tick " + std::to_string(want.tick) + ", got " + std::to_string(got.tick)});
     if (want.description != got.description)
         out.push_back({"(header)", "description '" + want.description + "', got '" + got.description + "'"});
-    for (const alamo::SaveChunk& w : want.chunks()) {
-        const alamo::SaveChunk* g = got.find(w.name);
+    for (const SaveChunk& w : want.chunks()) {
+        const SaveChunk* g = got.find(w.name);
         if (!g) {
             out.push_back({w.name, "missing"});
             continue;
@@ -72,13 +73,13 @@ inline std::vector<ChunkDifference> compare_saves(const alamo::SaveFile& want, c
             out.push_back(std::move(c));
         }
     }
-    for (const alamo::SaveChunk& g : got.chunks())
+    for (const SaveChunk& g : got.chunks())
         if (!want.find(g.name)) out.push_back({g.name, "extra"});
     // the order of the chunks both saves have
     std::vector<std::string_view> wo, go;
-    for (const alamo::SaveChunk& w : want.chunks())
+    for (const SaveChunk& w : want.chunks())
         if (got.find(w.name)) wo.push_back(w.name);
-    for (const alamo::SaveChunk& g : got.chunks())
+    for (const SaveChunk& g : got.chunks())
         if (want.find(g.name)) go.push_back(g.name);
     for (size_t i = 0; i < wo.size() && i < go.size(); ++i)
         if (wo[i] != go[i]) {
@@ -102,4 +103,4 @@ inline int known_issue(std::span<const KnownDifference> known, std::string_view 
     return 0;
 }
 
-}  // namespace save_compare
+}  // namespace alamo::save_compare
