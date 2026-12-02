@@ -37,7 +37,10 @@ field state_io walks lies inside a SAVED member and every SAVED "state" member i
 test (alamo_sim_save_continue_tests).
 
 Scope: each class's own non-static data members (a record's fields are not covered: a field added to PlanetState, Unit,
-... must be added to its save / hash by hand, or the record walked by one visit function). The parser reads
+... must be added to its save / hash by hand, or the record walked by one visit function). The one exception is the
+record pilot of #925, RECORDS below (SpawnRequest): every field of the record is named by the loop over it in the owner's
+save function and assigned by the loop in its read function, or listed there as unsaved with a reason (the write and the
+read walk, not the hash). The parser reads
 declarations, not C++: --selftest holds the forms it must find, the generic rules on a synthetic class, and plants a
 member in every class of TABLE (the real files) expecting exactly one new "missing" error.
 Usage: check_battle_ledger.py [--selftest] [--list [Class]] [--only Class]
@@ -646,6 +649,111 @@ def check_generic(entry, header_text, ledger_text, texts):
     return errors
 
 
+# ---------------------------------------------------------------------------------------------- inner records (#925)
+
+class Record:
+    """One record a saved member holds (a pilot, #925): every field of struct `name` (in `header`) must be named by the
+    loop over that record in the owner's save function (`for (const Name& s : ...)` in Owner::save) and assigned by the
+    loop in its read function (`s.field = ...` in Owner::read), or be listed in `unsaved` as {field: "reason"}."""
+
+    def __init__(self, name, header, owner, sources, save, read, unsaved=None):
+        self.name, self.header, self.owner, self.sources = name, header, owner, sources
+        self.save, self.read, self.unsaved = save, read, unsaved or {}
+
+
+RECORDS = [
+    Record("SpawnRequest", ENG + "tactical/abilities/include/alamo/tactical/abilities/ability_system.hpp",
+           "AbilitySystem", [ENG + "tactical/abilities/src/ability_save.cpp"], save="write", read="read"),
+]
+
+
+def record_loops(bodies, name):
+    """(variable, loop body) of every `for (const? Name& v : ...)` in the function bodies."""
+    out = []
+    loop = re.compile(r"\bfor\s*\(\s*(?:const\s+)?" + re.escape(name) + r"\s*&\s*([A-Za-z_]\w*)\s*:[^)]*\)\s*")
+    for _, b in bodies:
+        for m in loop.finditer(b):
+            if b[m.end():m.end() + 1] == "{":
+                out.append((m.group(1), brace_block(b, m.end())))
+            else:  # a single statement
+                out.append((m.group(1), b[m.end():b.find(";", m.end()) + 1]))
+    return out
+
+
+def check_record(rec, header_text, texts):
+    """The field rules (Record) for one record; a list of error strings."""
+    fields = data_members(header_text, rec.name)
+    if fields is None:
+        return [f"{rec.header}: struct {rec.name} not found"]
+    errors = []
+    for f in sorted(set(rec.unsaved) - set(fields)):
+        errors.append(f"{rec.name}: unsaved field {f} is not a {rec.name} field (renamed or removed?)")
+    for key, fn in (("save", rec.save), ("read", rec.read)):
+        loops = record_loops(function_bodies(texts, rec.owner, [fn]), rec.name)
+        if not loops:
+            errors.append(f"{rec.name}: no `for ({rec.name}& x : ...)` loop in {rec.owner}::{fn} "
+                          f"({', '.join(rec.sources)})")
+            continue
+        for f in fields:
+            if f in rec.unsaved:
+                continue
+            if key == "save":  # named (`w.u8(s.f)`, `put_vec3(w, s.f)`)
+                hit = any(re.search(r"\b" + re.escape(v) + r"\s*\.\s*" + re.escape(f) + r"\b", b) for v, b in loops)
+            else:  # restored: assigned (`s.f = ...`, not `==`) or handed to a getter (`get_x(r, s.f)`)
+                hit = any(re.search(r"\b" + re.escape(v) + r"\s*\.\s*" + re.escape(f) + r"\s*=(?!=)", b) or
+                          re.search(r"\bget\w*\s*\([^;]*\b" + re.escape(v) + r"\s*\.\s*" + re.escape(f) + r"\b", b)
+                          for v, b in loops)
+            if not hit:
+                what = "written" if key == "save" else "restored"
+                errors.append(f"{rec.name}::{f} is not {what} by {rec.owner}::{fn} ({', '.join(rec.sources)}): "
+                              f"add its save line, or list it as unsaved with a reason (RECORDS in "
+                              f"tools/lint/check_battle_ledger.py)")
+    return errors
+
+
+def record_texts(rec):
+    out = []
+    for s in rec.sources:
+        with open(os.path.join(ROOT, s), encoding="utf-8") as f:
+            out.append(strip_comments(f.read()))
+    return out
+
+
+def run_record(rec, header_override=None, source_override=None):
+    for p in [rec.header] + rec.sources:
+        if not os.path.isfile(os.path.join(ROOT, p)):
+            return [f"{p} is missing"], 2
+    header = header_override if header_override is not None else read_text(rec.header)
+    texts = [strip_comments(source_override)] if source_override is not None else record_texts(rec)
+    return check_record(rec, header, texts), 0
+
+
+def selftest_records():
+    """The SpawnRequest pilot (#925) on the real files: the cancelled write line, read line, or both removed name
+    SpawnRequest::cancelled; a planted field with no save line fails."""
+    rec = RECORDS[0]
+    base, code = run_record(rec)
+    assert code == 0 and base == [], base
+    src = read_text(rec.sources[0])
+    write_line, read_line = "w.u8(s.cancelled);", "s.cancelled = cancelled != 0;"
+    assert src.count(write_line) == 1 and src.count(read_line) == 1, "the cancelled save lines moved: update this test"
+    for label, s, want in (("write", src.replace(write_line, ""), ["written"]),
+                           ("read", src.replace(read_line, ""), ["restored"]),
+                           ("both", src.replace(write_line, "").replace(read_line, ""), ["written", "restored"])):
+        got, _ = run_record(rec, source_override=s)
+        assert len(got) == len(want) and all(g.startswith("SpawnRequest::cancelled is not " + w)
+                                             for g, w in zip(got, want)), (label, got)
+    got, _ = run_record(rec, header_override=plant(read_text(rec.header), rec.name))
+    assert len(got) == 2 and all(g.startswith("SpawnRequest::planted_member_ is not") for g in got), got
+    marked = Record(rec.name, rec.header, rec.owner, rec.sources, rec.save, rec.read, {"planted_member_": "test"})
+    got, _ = run_record(marked, header_override=plant(read_text(rec.header), rec.name))
+    assert got == [], got
+    stale = Record(rec.name, rec.header, rec.owner, rec.sources, rec.save, rec.read, {"gone": "test"})
+    got, _ = run_record(stale)
+    assert len(got) == 1 and "unsaved field gone" in got[0], got
+    print(f"check_battle_ledger selftest (record fields: {', '.join(r.name for r in RECORDS)}): ok")
+
+
 def plant(header_text, cls):
     """The header with one more data member in class `cls` (right after its opening brace)."""
     m = re.search(r"\b(?:class|struct)\s+" + re.escape(cls) + r"\s*(?:final\s*)?(?::[^;{]*)?\{", header_text)
@@ -742,6 +850,7 @@ def selftest():
     selftest_battle()
     selftest_generic()
     selftest_planted()
+    selftest_records()
     return 0
 
 
@@ -902,6 +1011,17 @@ def main(argv):
                 print(f"{entry.cls} {k:8} {h:9} {flags} {n}")
             continue
         errors, code = run_entry(entry)
+        if code:
+            print(f"save ledger: {errors[0]}")
+            status = 2
+            continue
+        for e in errors:
+            print(f"save ledger: {e}")
+        total += len(errors)
+    for rec in RECORDS:
+        if "--list" in argv or only not in (None, rec.name, rec.owner):
+            continue
+        errors, code = run_record(rec)
         if code:
             print(f"save ledger: {errors[0]}")
             status = 2
