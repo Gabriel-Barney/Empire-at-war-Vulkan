@@ -7,7 +7,9 @@
 //   * real data (ALAMO_FOC_DATA / ALAMO_EAW_DATA): every shipped particle file loads (FoC 179 files / 471 emitters,
 //     EaW 409 / 1019) and the proxies of every shipped model resolve as in B.3
 //   * GPU (skipped without a Vulkan 1.3 device): the synthetic systems simulated + drawn through Renderer::render's scene
-//     hook (buckets 7 / 8), 0 validation messages, PNG logs/particles_synthetic.png
+//     hook (buckets 7 / 8), 0 validation messages, PNG logs/particles_synthetic.png; blend mode 11 (#313): the bump draw
+//     against the CPU reference, PNG logs/particles_bump.png
+//   * blend mode 11 (PrimParticleBumpAlpha, particle_bump.hpp): draw modes, light constants, tangent frame, pixel maths
 //   * sim (alamo_render_sim present): the synthetic sim map with particle proxies on every object, particles on vs off
 //     -> identical per-tick CRC logs
 #include <algorithm>
@@ -19,6 +21,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "alamo/assets/model.hpp"
@@ -27,6 +30,7 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/render/particles/particle_attach.hpp"
+#include "alamo/render/particles/particle_bump.hpp"
 #include "alamo/render/particles/particle_data.hpp"
 #include "alamo/render/particles/particle_gpu.hpp"
 #include "alamo/render/particles/particle_sim.hpp"
@@ -561,7 +565,7 @@ static void scan_corpus(const char* what, const std::string& root, bool eaw, uin
     if (!v) return;
     const std::vector<std::string> alos = v->list("Data\\Art\\Models\\*.alo");
     uint32_t files = 0, emitters = 0, failed = 0, heat = 0, sorted = 0, linked = 0, capped = 0, maxpool = 0;
-    uint32_t blend[16] = {};
+    uint32_t blend[16] = {}, bump_named = 0;
     ParticleLibrary lib(v.get());
     std::vector<std::string> models;
     for (const std::string& a : alos) {
@@ -581,6 +585,7 @@ static void scan_corpus(const char* what, const std::string& root, bool eaw, uin
         for (const EmitterDef& e : s.emitters) {
             ++emitters;
             ++blend[std::min<uint32_t>(e.blend_mode, 15)];
+            bump_named += e.blend_mode == 11 && !e.bump_texture.empty() ? 1u : 0u;  // #313: the 0x45 normal map
             heat += e.heat ? 1u : 0u;
             sorted += e.sorted() ? 1u : 0u;
             linked += e.parent >= 0 ? 1u : 0u;
@@ -593,6 +598,8 @@ static void scan_corpus(const char* what, const std::string& root, bool eaw, uin
                 "pool max %u (%u capped)\n",
                 what, files, emitters, failed, blend[1], blend[2], blend[11], heat, sorted, linked, maxpool, capped);
     CHECK(files == want_files && emitters == want_emitters && failed == 0);
+    std::printf("%s: blend 11 emitters naming a bump texture: %u of %u\n", what, bump_named, blend[11]);
+    CHECK(bump_named == blend[11] && (eaw ? blend[11] == 21 : blend[11] == 0));
     // Proxies of every model (B.3): exact name, after _ALT / _LOD stripping, or nothing.
     uint32_t proxies = 0, exact = 0, stripped = 0, none = 0;
     for (const std::string& mp : models) {
@@ -649,6 +656,72 @@ static void test_real_data() {
     // legacy docs/re/ANIM_PARTICLES.md B.3: 5,685 proxies, 2,206 resolve only after stripping (3,345 exact / 134 nothing there; this
     // scan finds 3,347 / 132: two names resolve as written here).
     CHECK(proxies == 5685 && stripped == 2206 && exact + none == 3479);
+}
+
+// ------------------------------------------------------------------------------------------ blend mode 11 (#313)
+static bool near3(const render::Float3& a, const render::Float3& b, float eps = 1e-4f) {
+    return std::fabs(a.x - b.x) < eps && std::fabs(a.y - b.y) < eps && std::fabs(a.z - b.z) < eps;
+}
+
+static void test_bump() {
+    // Draw modes (SPEC 3.1): 11 is the bump draw unless the effect runs t0 (0x182a60); heat emitters stay PrimAlpha.
+    EmitterDef e = basic_emitter(10, 1.0f);
+    const uint32_t want[12] = {kDrawOpaque, kDrawAdditive, kDrawAlpha, kDrawModulate, kDrawAdditive, kDrawAlpha,
+                               kDrawModulate, kDrawAlpha, kDrawAlpha, kDrawAlpha, kDrawAlpha, kDrawBump};
+    for (uint32_t m = 0; m < 12; ++m) {
+        e.blend_mode = m;
+        CHECK(particle_draw_mode(e) == want[m]);
+    }
+    e.blend_mode = 11;
+    CHECK(particle_draw_mode(e, false) == kDrawAlpha);
+    e.heat = true;
+    CHECK(particle_draw_mode(e) == kDrawAlpha);
+
+    // Scene light: DIR_LIGHT_VEC_0 normalised, DIFFUSE = colour x intensity, SPECULAR = specular x 2 x intensity, the fill SH.
+    render::Lighting l;
+    l.sun.direction = {0, 0, 2};
+    l.sun.color = {0.5f, 1.0f, 1.0f};
+    l.sun.specular = {0.25f, 0.5f, 1.0f};
+    l.sun.intensity = 2.0f;
+    l.fill[0].intensity = l.fill[1].intensity = 0.0f;
+    l.ambient = {0.1f, 0.2f, 0.3f};
+    const BumpLight bl = bump_light(l);
+    CHECK(near3(bl.vector, {0, 0, 1}) && near3(bl.diffuse, {1, 2, 2}) && near3(bl.specular, {1, 2, 4}));
+    const render::SceneLightConstants slc = render::scene_light_constants(l);
+    for (size_t i = 0; i < bl.sph_fill.size(); ++i) CHECK(std::memcmp(&bl.sph_fill[i], &slc.sph_fill[i], sizeof bl.sph_fill[i]) == 0);
+    CHECK(near3(bump_fill(bl, {0, 0, 5}), {0.1f, 0.2f, 0.3f}, 1e-3f));  // ambient only: the sun is not in the fill
+    l.sun.intensity = 0.0f;
+    CHECK(near3(bump_light(l).vector, {0, 0, 0}));
+
+    // Tangent frame: T = the quad's rotated right axis, N = the view's z axis, B = cross(N, T).
+    const render::Float3 right{1, 0, 0}, up{0, 1, 0}, back{0, 0, 1};
+    const BumpFrame f0 = bump_frame(0.0f, right, up, back);
+    CHECK(near3(f0.t, right) && near3(f0.b, up) && near3(f0.n, back));
+    const BumpFrame f90 = bump_frame(1.5707963f, right, up, back);
+    CHECK(near3(f90.t, up) && near3(f90.b, {-1, 0, 0}));
+    CHECK(near3(bump_tangent(f0, {0, 0, 3}), {0, 0, 1}) && near3(bump_tangent(f90, {1, 0, 0}), {0, -1, 0}));
+    CHECK(near3(bump_tangent(f0, {0, 0, 0}), {0, 0, 0}));
+
+    // Pixel (bump_ps / bump_spec_ps): 2 x base x (saturate(n.L) x light diffuse + fill) [+ n.a x saturate(n.H)^5 x specular].
+    BumpLight unit;
+    unit.diffuse = {1, 1, 1};
+    unit.specular = {2, 2, 2};
+    const assets::Float4 flat{0.5f, 0.5f, 1.0f, 1.0f}, base{0.5f, 0.25f, 1.0f, 0.8f};
+    const render::Float3 fill{0.1f, 0.1f, 0.1f}, z{0, 0, 1};
+    auto near4 = [](const assets::Float4& a, float r, float g, float b, float al) {
+        return std::fabs(a.x - r) < 1e-4f && std::fabs(a.y - g) < 1e-4f && std::fabs(a.z - b) < 1e-4f && std::fabs(a.w - al) < 1e-4f;
+    };
+    CHECK(near4(bump_shade(base, flat, 0.5f, z, z, fill, unit, false), 1.1f, 0.55f, 2.2f, 0.4f));
+    CHECK(near4(bump_shade(base, flat, 0.5f, z, z, fill, unit, true), 3.1f, 2.55f, 4.2f, 0.4f));
+    const render::Float3 h60{0.8660254f, 0.0f, 0.5f};  // n.H = 0.5: 0.5^5 x 2 = 0.0625 (the power is 5, not 8)
+    CHECK(near4(bump_shade(base, flat, 0.5f, z, h60, fill, unit, true), 1.1625f, 0.6125f, 2.2625f, 0.4f));
+    const assets::Float4 matte{0.5f, 0.5f, 1.0f, 0.0f};  // normal-map alpha = gloss
+    CHECK(near4(bump_shade(base, matte, 0.5f, z, z, fill, unit, true), 1.1f, 0.55f, 2.2f, 0.4f));
+    CHECK(near4(bump_shade(base, flat, 0.5f, {0, 0, -1}, z, fill, unit, false), 0.1f, 0.05f, 0.2f, 0.4f));  // lit from behind
+    // Alpha test ALPHAREF 8, GREATER.
+    CHECK(bump_shade({1, 1, 1, 8.0f / 255.0f}, flat, 1.0f, z, z, fill, unit, false).w == 0.0f);
+    CHECK(bump_shade({1, 1, 1, 9.0f / 255.0f}, flat, 1.0f, z, z, fill, unit, false).w > 0.0f);
+    std::printf("bump (blend mode 11): OK\n");
 }
 
 // ------------------------------------------------------------------------------------------ GPU
@@ -722,7 +795,35 @@ static void test_gpu(const std::string& src_dir) {
     ParticleWorld world(1u << 18);
     world.set_throttle(false);  // per-update stepping (the throttle: test_throttle)
     ParticleRenderer pr;
-    const bool pinit = rinit && pr.init(g.ctx, g.alloc, g.up, world, nullptr);
+    // Built-in textures for the bump draw (#313); every other name is "missing" (the soft dot).
+    auto textures = [](std::string_view name) -> std::shared_ptr<const assets::TextureAsset> {
+        const int kind = name == "SYN_WHITE" ? 0 : name == "SYN_BUMP_FLAT" ? 1 : name == "SYN_BUMP_AWAY" ? 2 : name == "SYN_BUMP_DOME" ? 3 : -1;
+        if (kind < 0) return nullptr;
+        auto t = std::make_shared<assets::TextureAsset>();
+        t->name = std::string(name);
+        t->format = assets::TextureFormat::RGBA8;
+        t->width = t->height = 32;
+        t->mip_levels = 1;
+        t->data.resize(32 * 32 * 4);
+        for (uint32_t y = 0; y < 32; ++y)
+            for (uint32_t x = 0; x < 32; ++x) {
+                uint8_t* p = &t->data[(y * 32 + x) * 4];
+                const float u = (static_cast<float>(x) + 0.5f) / 16.0f - 1.0f, v = 1.0f - (static_cast<float>(y) + 0.5f) / 16.0f;
+                float n[3] = {0.0f, 0.0f, kind == 2 ? -1.0f : 1.0f};
+                if (kind == 3) {  // a hemisphere: n = (u, v, sqrt(1 - u^2 - v^2)), the rim clamped to the unit circle
+                    const float r = std::sqrt(u * u + v * v), s = r > 1.0f ? 1.0f / r : 1.0f;
+                    n[0] = u * s;
+                    n[1] = v * s;
+                    n[2] = std::sqrt(std::max(0.0f, 1.0f - n[0] * n[0] - n[1] * n[1]));
+                }
+                for (int c = 0; c < 3; ++c)
+                    p[c] = kind == 0 ? uint8_t{255} : static_cast<uint8_t>(std::lround(std::clamp(n[c] * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f));
+                p[3] = kind == 0 ? uint8_t{255} : uint8_t{0};
+            }
+        t->levels.push_back({0, 0, 32, 32, 0, t->data.size()});
+        return t;
+    };
+    const bool pinit = rinit && pr.init(g.ctx, g.alloc, g.up, world, textures);
     CHECK(pinit);
     Offscreen o;
     CHECK(o.create(g, 640, 360));
@@ -862,6 +963,79 @@ static void test_gpu(const std::string& src_dir) {
             std::printf("gpu: ground behaviour - lit pixels below the ground: none %u, die %u, bounce %u\n", below[0], below[1], below[2]);
             CHECK(below[0] > 100 && below[1] < below[0] / 20 && below[2] < below[0] / 20);
             for (ParticleWorld::Handle h : gh) {
+                world.set_visible(h, false);
+                world.release(h);
+            }
+        }
+        // #313 blend mode 11 (PrimParticleBumpAlpha): three opaque white particles with a flat normal map, one facing away
+        // and a dome, lit by a sun near the view axis and an ambient fill. The flat and away pixels match the CPU
+        // reference (particle_bump.hpp); the dome is brighter on the light's side. PNG logs/particles_bump.png.
+        {
+            const render::Float3 right{vm.view.m[0][0], vm.view.m[0][1], vm.view.m[0][2]};
+            const render::Float3 up{vm.view.m[1][0], vm.view.m[1][1], vm.view.m[1][2]};
+            const render::Float3 back{vm.view.m[2][0], vm.view.m[2][1], vm.view.m[2][2]};
+            render::Lighting l;
+            l.sun.direction = {back.x + 0.6f * right.x + 0.3f * up.x, back.y + 0.6f * right.y + 0.3f * up.y,
+                               back.z + 0.6f * right.z + 0.3f * up.z};
+            l.sun.color = {0.25f, 0.25f, 0.25f};
+            l.sun.specular = {0, 0, 0};  // no highlight: the pixels are the diffuse + fill terms only
+            l.sun.intensity = 1.0f;
+            l.fill[0].intensity = l.fill[1].intensity = 0.0f;
+            l.ambient = {0.1f, 0.1f, 0.1f};
+            g.renderer.set_lighting(l);
+            const char* bumps[3] = {"SYN_BUMP_FLAT", "SYN_BUMP_AWAY", "SYN_BUMP_DOME"};
+            const float bx[3] = {-60.0f, 0.0f, 60.0f};
+            ParticleWorld::Handle bh[3] = {};
+            for (uint32_t k = 0; k < 3; ++k) {
+                auto s = std::make_shared<SystemDef>();
+                s->name = "SYN_BUMP";
+                EmitterDef e = basic_emitter(4, 30.0f, 44.0f);
+                e.blend_mode = 11;
+                e.color_texture = "SYN_WHITE";
+                e.bump_texture = bumps[k];
+                for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+                s->emitters.push_back(e);
+                finalize_system(*s);
+                assets::Mat3x4 t;
+                t.m[0][3] = bx[k];
+                t.m[2][3] = 15.0f;
+                bh[k] = world.create(s, t);
+            }
+            bool bok = true;
+            for (int f = 0; f < 20; ++f) {
+                world.update(ParticleWorld::tick_delta(1));
+                bok = frame(g, o, vm, {}, ro) && bok;
+            }
+            CHECK(bok && pr.last_stats().bump_emitters == 3);
+            const auto* bp = static_cast<const uint8_t*>(o.readback.mapped());
+            auto pixel = [&](float wx, float dx_px) {
+                const render::Float4 cl = vm.view_proj * render::Float4{wx, 0.0f, 15.0f, 1.0f};
+                const int x = static_cast<int>((cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w) + dx_px);
+                const int y = static_cast<int>((0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h));
+                const uint8_t* q = bp + (static_cast<size_t>(std::clamp(y, 0, static_cast<int>(o.h) - 1)) * o.w +
+                                         static_cast<size_t>(std::clamp(x, 0, static_cast<int>(o.w) - 1))) * 4;
+                return static_cast<int>(q[0]);
+            };
+            const BumpLight bl = bump_light(l);
+            const BumpFrame bf = bump_frame(0.0f, right, up, back);
+            const render::Float3 lt = bump_tangent(bf, bl.vector), fill = bump_fill(bl, back);
+            auto want = [&](const assets::Float4& nm) {
+                const assets::Float4 c = bump_shade({1, 1, 1, 1}, nm, 1.0f, lt, lt, fill, bl, false);
+                return static_cast<int>(std::lround(std::clamp(c.x, 0.0f, 1.0f) * 255.0f));
+            };
+            const int flat = pixel(bx[0], 0), away = pixel(bx[1], 0), want_flat = want({0.5f, 0.5f, 1.0f, 0}),
+                      want_away = want({0.5f, 0.5f, 0.0f, 0});
+            const int dome_l = pixel(bx[2], -35), dome_r = pixel(bx[2], 35);
+            std::printf("gpu: bump - flat %d (want %d), away %d (want %d), dome left %d right %d\n", flat, want_flat, away, want_away,
+                        dome_l, dome_r);
+            CHECK(std::abs(flat - want_flat) <= 8 && std::abs(away - want_away) <= 8 && flat > away + 40);
+            CHECK(dome_r > dome_l + 20);
+            std::vector<uint8_t> bump_rgba(bp, bp + static_cast<size_t>(o.w) * o.h * 4);
+            for (size_t i = 3; i < bump_rgba.size(); i += 4) bump_rgba[i] = 255;
+            const std::string bump_png = ::alamo::test::artifact_dir() + "/particles_bump.png";
+            CHECK(render::write_png_rgba(bump_png, o.w, o.h, bump_rgba));
+            std::printf("wrote %s\n", bump_png.c_str());
+            for (ParticleWorld::Handle h : bh) {
                 world.set_visible(h, false);
                 world.release(h);
             }
@@ -1216,6 +1390,7 @@ int main() {
     test_attach();
     test_spawn_sources();
     test_real_data();
+    test_bump();
     test_gpu(src_dir);
 #if defined(ALAMO_PARTICLES_HAVE_SIM)
     test_sim();

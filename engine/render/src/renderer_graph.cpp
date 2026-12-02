@@ -740,6 +740,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         float fx = 0.0f, fy = 1.0f;
         const bool fog_on = mode == DrawMode::Lit && scene_fog_vals(lighting_, fx, fy);
         hook->scene_fog(fog_on, lighting_.fog_color, fx, fy);
+        hook->scene_lighting(lighting_);
         hook->prepare(frame, primary, view);
     }
     const bool hook_heat = hook && hook->has(PhaseBucket::Heat);

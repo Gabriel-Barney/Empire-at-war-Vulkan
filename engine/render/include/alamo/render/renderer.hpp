@@ -414,6 +414,8 @@ public:
     virtual ~SceneHook() = default;
     // Scene fog of the frame (render() calls it before prepare): enabled, colour and FOG_VALS (scene_fog_vals).
     virtual void scene_fog(bool /*enabled*/, const assets::Float3& /*color*/, float /*fog_x*/, float /*fog_y*/) {}
+    // Scene lighting of the frame (render() calls it before prepare; particle blend mode 11 reads light 0 and the fill).
+    virtual void scene_lighting(const Lighting& /*lighting*/) {}
     virtual void prepare(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view) = 0;
     virtual bool has(PhaseBucket bucket) const = 0;
     virtual void draw(const SceneHookPass& pass) = 0;

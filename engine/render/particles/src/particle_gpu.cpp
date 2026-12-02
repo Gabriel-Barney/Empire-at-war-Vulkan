@@ -9,6 +9,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/render/convert.hpp"
 #include "alamo/render/frustum.hpp"
+#include "alamo/render/particles/particle_bump.hpp"
 #include "particles_cs_clear.h"
 #include "particles_cs_sort.h"
 #include "particles_cs_spawn.h"
@@ -57,10 +58,12 @@ struct FrameConsts {
     float fog_color[4];  // scene fog (set_scene_fog)
     float fog_vals[4];   // FOG_VALS x, y
     float ground[4];     // terrain grid width, height, spacing, enabled (1 / 0)
+    float light0_vec[4], light0_dif[4], light0_spec[4];  // blend mode 11 (particle_bump.hpp)
+    float sph_fill[12][4];
 };
-static_assert(sizeof(FrameConsts) == 208);
+static_assert(sizeof(FrameConsts) == 448);
 struct Push {
-    uint32_t emitter = 0, mode = 0, fog = 0, pad1 = 0;
+    uint32_t emitter = 0, mode = 0, fog = 0, flags = 0;  // flags bit 0: the bump draw's specular
 };
 
 enum : uint32_t {
@@ -134,18 +137,6 @@ void rows(const Mat3x4& m, float (&out)[12]) {
         for (int c = 0; c < 4; ++c) out[r * 4 + c] = m.m[r][c];
 }
 
-// Draw mode of a blend mode (SPEC 3.1 table): 0 opaque, 1 additive, 2 alpha, 3 modulate.
-uint32_t draw_mode(uint32_t blend) {
-    switch (blend) {
-        case 0: return 0;
-        case 1:
-        case 4: return 1;
-        case 3:
-        case 6: return 3;
-        default: return 2;
-    }
-}
-
 VkDescriptorBufferInfo range_of(const rhi::UniformAlloc& a) { return {a.buffer, a.offset, a.size}; }
 
 }  // namespace
@@ -167,13 +158,15 @@ bool ParticleRenderer::create_layouts() {
     ci.bindingCount = static_cast<uint32_t>(b0.size());
     ci.pBindings = b0.data();
     if (fn.vkCreateDescriptorSetLayout(ctx_->device(), &ci, nullptr, &set0_) != VK_SUCCESS) return false;
-    VkDescriptorSetLayoutBinding b1{};
-    b1.binding = 0;
-    b1.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    b1.descriptorCount = 1;
-    b1.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    ci.bindingCount = 1;
-    ci.pBindings = &b1;
+    std::array<VkDescriptorSetLayoutBinding, 2> b1{};  // colour texture, bump texture (mode 4)
+    for (uint32_t i = 0; i < 2; ++i) {
+        b1[i].binding = i;
+        b1[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        b1[i].descriptorCount = 1;
+        b1[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    ci.bindingCount = static_cast<uint32_t>(b1.size());
+    ci.pBindings = b1.data();
     if (fn.vkCreateDescriptorSetLayout(ctx_->device(), &ci, nullptr, &set1_) != VK_SUCCESS) return false;
     const VkDescriptorSetLayout sets[2] = {set0_, set1_};
     layout_ = rhi::create_pipeline_layout(*ctx_, sets, sizeof(Push), all);
@@ -229,36 +222,38 @@ bool ParticleRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploa
         shutdown();
         return false;
     }
-    // Built-in soft dot (missing / fallback textures): 64x64 white, alpha = radial falloff.
-    {
-        assets::TextureAsset t;
-        t.name = "<particle dot>";
-        t.format = assets::TextureFormat::RGBA8;
-        t.width = t.height = 64;
-        t.mip_levels = 1;
-        t.data.resize(64 * 64 * 4);
-        for (uint32_t y = 0; y < 64; ++y)
-            for (uint32_t x = 0; x < 64; ++x) {
-                const float dx = (static_cast<float>(x) + 0.5f) / 32.0f - 1.0f, dy = (static_cast<float>(y) + 0.5f) / 32.0f - 1.0f;
-                const float a = std::clamp(1.0f - std::sqrt(dx * dx + dy * dy), 0.0f, 1.0f);
-                uint8_t* p = &t.data[(y * 64 + x) * 4];
-                p[0] = p[1] = p[2] = 255;
-                p[3] = static_cast<uint8_t>(std::lround(a * a * 255.0f));
-            }
-        t.levels.push_back({0, 0, 64, 64, 0, t.data.size()});
+    // Built-in textures: the soft dot (missing / fallback colour textures, 64x64 white, alpha = radial falloff) and a flat
+    // normal map (missing bump textures of mode 11: n = (0, 0, 1), gloss 0).
+    auto builtin = [&](GpuTexture& g, uint32_t size, const char* name, auto texel) {
+        std::vector<uint8_t> data(static_cast<size_t>(size) * size * 4);
+        for (uint32_t y = 0; y < size; ++y)
+            for (uint32_t x = 0; x < size; ++x) texel(x, y, &data[(static_cast<size_t>(y) * size + x) * 4]);
         rhi::ImageDesc d;
         d.format = rhi::Format::RGBA8;
-        d.width = d.height = 64;
+        d.width = d.height = size;
         d.mips = 1;
-        d.name = "particles.dot";
-        if (!alloc.create_image(d, default_tex_.image)) {
-            shutdown();
-            return false;
-        }
-        const rhi::SubresourceData sub{0, 0, t.level_bytes(t.levels[0])};
-        default_tex_.ticket = up.upload_image(default_tex_.image, std::span<const rhi::SubresourceData>(&sub, 1));
-        default_tex_.ok = static_cast<bool>(default_tex_.ticket);
-        if (default_tex_.ok) default_tex_.ok = up.finish(default_tex_.ticket);
+        d.name = name;
+        if (!alloc.create_image(d, g.image)) return false;
+        const rhi::SubresourceData sub{0, 0, std::span<const uint8_t>(data)};
+        g.ticket = up.upload_image(g.image, std::span<const rhi::SubresourceData>(&sub, 1));
+        g.ok = static_cast<bool>(g.ticket);
+        if (g.ok) g.ok = up.finish(g.ticket);
+        return g.ok;  // every set-1 descriptor samples both built-ins: init fails without them
+    };
+    const bool dot_ok = builtin(default_tex_, 64, "particles.dot", [](uint32_t x, uint32_t y, uint8_t* p) {
+        const float dx = (static_cast<float>(x) + 0.5f) / 32.0f - 1.0f, dy = (static_cast<float>(y) + 0.5f) / 32.0f - 1.0f;
+        const float a = std::clamp(1.0f - std::sqrt(dx * dx + dy * dy), 0.0f, 1.0f);
+        p[0] = p[1] = p[2] = 255;
+        p[3] = static_cast<uint8_t>(std::lround(a * a * 255.0f));
+    });
+    const bool flat_ok = dot_ok && builtin(flat_bump_, 4, "particles.flat_bump", [](uint32_t, uint32_t, uint8_t* p) {
+        p[0] = p[1] = 128;
+        p[2] = 255;
+        p[3] = 0;
+    });
+    if (!flat_ok) {
+        shutdown();
+        return false;
     }
     world.set_record_packets(true);
     // Every range allocated before init must be cleared on the GPU before its first use.
@@ -292,6 +287,11 @@ void ParticleRenderer::shutdown() {
         alloc_->destroy(default_tex_.image);
     }
     default_tex_ = GpuTexture{};
+    if (flat_bump_.image) {
+        up_->forget(flat_bump_.image.handle);
+        alloc_->destroy(flat_bump_.image);
+    }
+    flat_bump_ = GpuTexture{};
     for (rhi::Buffer* b : {&particles_, &order_, &death_, &heights_})
         if (*b) alloc_->destroy(*b);
     ground_[3] = 0.0f;
@@ -325,8 +325,9 @@ bool ParticleRenderer::set_terrain(std::span<const float> heights, uint32_t widt
     return true;
 }
 
-const ParticleRenderer::GpuTexture* ParticleRenderer::texture(const std::string& name) {
-    if (name.empty() || !source_) return &default_tex_;
+const ParticleRenderer::GpuTexture* ParticleRenderer::texture(const std::string& name, const GpuTexture* fallback) {
+    if (!fallback) fallback = &default_tex_;
+    if (name.empty() || !source_) return fallback;
     auto [it, inserted] = textures_.try_emplace(name);
     if (inserted) {
         it->second = std::make_unique<GpuTexture>();
@@ -352,32 +353,38 @@ const ParticleRenderer::GpuTexture* ParticleRenderer::texture(const std::string&
                 g.ok = static_cast<bool>(g.ticket);
             }
         }
-        if (!g.ok) log::warnf("particles", "texture %s missing / unusable: soft dot used", name.c_str());
+        if (!g.ok) log::warnf("particles", "texture %s missing / unusable: built-in texture used", name.c_str());
     }
     const GpuTexture& g = *it->second;
-    if (!g.ok) return &default_tex_;
+    if (!g.ok) return fallback;
     if (!up_->ready(g.ticket)) {
         ++stats_.textures_pending;
-        return &default_tex_;
+        return fallback;
     }
     return &g;
 }
 
-VkDescriptorSet ParticleRenderer::texture_set(rhi::Frame& frame, const GpuTexture* t) {
-    auto it = tex_sets_.find(t);
+VkDescriptorSet ParticleRenderer::texture_set(rhi::Frame& frame, const GpuTexture* t, const GpuTexture* bump) {
+    const auto key = std::make_pair(t, bump);
+    auto it = tex_sets_.find(key);
     if (it != tex_sets_.end()) return it->second;
     const VkDescriptorSet s = frame.descriptors(0).allocate(set1_);
     if (s) {
-        VkDescriptorImageInfo ii{samplers_.get(rhi::SamplerKey::linear_clamp()), t->image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        auto w = rhi::vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
-        w.dstSet = s;
-        w.dstBinding = 0;
-        w.descriptorCount = 1;
-        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        w.pImageInfo = &ii;
-        ctx_->vkd().vkUpdateDescriptorSets(ctx_->device(), 1, &w, 0, nullptr);
+        const VkSampler smp = samplers_.get(rhi::SamplerKey::linear_clamp());
+        const VkDescriptorImageInfo ii[2] = {{smp, t->image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                             {smp, bump->image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+        VkWriteDescriptorSet w[2];
+        for (uint32_t i = 0; i < 2; ++i) {
+            w[i] = rhi::vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+            w[i].dstSet = s;
+            w[i].dstBinding = i;
+            w[i].descriptorCount = 1;
+            w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w[i].pImageInfo = &ii[i];
+        }
+        ctx_->vkd().vkUpdateDescriptorSets(ctx_->device(), 2, w, 0, nullptr);
     }
-    tex_sets_.emplace(t, s);
+    tex_sets_.emplace(key, s);
     return s;
 }
 
@@ -394,7 +401,8 @@ VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p) {
     d.fs_entry = "PSMain";
     d.raster.cull = VK_CULL_MODE_NONE;
     d.depth.depth_test = p.depth_format != VK_FORMAT_UNDEFINED;
-    d.depth.depth_write = mode == 0 && d.depth.depth_test;
+    // Opaque (0) and the bump draw (PrimParticleBumpAlpha t1 / t2: ZWRITEENABLE 1) write depth.
+    d.depth.depth_write = (mode == kDrawOpaque || mode == kDrawBump) && d.depth.depth_test;
     d.depth.depth_op = VK_COMPARE_OP_LESS_OR_EQUAL;
     switch (mode) {
         case 1:  // ONE / ONE
@@ -404,6 +412,7 @@ VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p) {
             d.blend.dst_alpha = VK_BLEND_FACTOR_ONE;
             break;
         case 2:  // SRCALPHA / INVSRCALPHA
+        case 4:  // bump (blend mode 11): SRCALPHA / INVSRCALPHA
             d.blend.enable = true;
             d.blend.src_color = VK_BLEND_FACTOR_SRC_ALPHA;
             d.blend.dst_color = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -473,6 +482,19 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
     fc.fog_vals[0] = fog_x_;
     fc.fog_vals[1] = fog_y_;
     for (int i = 0; i < 4; ++i) fc.ground[i] = ground_[i];
+    const Float3* lv[3] = {&light_.vector, &light_.diffuse, &light_.specular};
+    float* lo[3] = {fc.light0_vec, fc.light0_dif, fc.light0_spec};
+    for (int k = 0; k < 3; ++k) {
+        lo[k][0] = lv[k]->x;
+        lo[k][1] = lv[k]->y;
+        lo[k][2] = lv[k]->z;
+    }
+    for (size_t r = 0; r < light_.sph_fill.size(); ++r) {
+        fc.sph_fill[r][0] = light_.sph_fill[r].x;
+        fc.sph_fill[r][1] = light_.sph_fill[r].y;
+        fc.sph_fill[r][2] = light_.sph_fill[r].z;
+        fc.sph_fill[r][3] = light_.sph_fill[r].w;
+    }
 
     // ---- Draw list (B.5): visible systems with parent fade > 0.01, AABB vs frustum, back-to-front.
     std::vector<EmitterGpu> draw_table;
@@ -525,8 +547,10 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             DrawItem di;
             di.entry = entry;
             di.pool = e.pool;
-            di.mode = e.def->heat ? 2u : draw_mode(e.def->blend_mode);  // heat: PrimAlpha (SPEC 0x3B)
+            di.mode = particle_draw_mode(*e.def);  // heat: PrimAlpha (SPEC 0x3B); 11: the lit bump draw
             di.tex = texture(e.def->color_texture);
+            di.bump = di.mode == kDrawBump ? texture(e.def->bump_texture, &flat_bump_) : &flat_bump_;
+            if (di.mode == kDrawBump) ++stats_.bump_emitters;
             (e.def->heat ? heat : main).items.push_back(di);
             ++stats_.emitters_drawn;
         }
@@ -745,13 +769,13 @@ void ParticleRenderer::draw_range(const SceneHookPass& p, uint32_t begin, uint32
                 bound = pl;
                 bound_tex = VK_NULL_HANDLE;
             }
-            const VkDescriptorSet ts = texture_set(*p.frame, d.tex);
+            const VkDescriptorSet ts = texture_set(*p.frame, d.tex, d.bump);
             if (!ts) continue;
             if (ts != bound_tex) {
                 fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &ts, 0, nullptr);
                 bound_tex = ts;
             }
-            const Push pc{d.entry, d.mode, fog_on_ && li != 2 ? 1u : 0u, 0};
+            const Push pc{d.entry, d.mode, fog_on_ && li != 2 ? 1u : 0u, bump_specular_ ? 1u : 0u};
             fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                   sizeof pc, &pc);
             fn.vkCmdDraw(cmd, 6, d.pool, 0, 0);

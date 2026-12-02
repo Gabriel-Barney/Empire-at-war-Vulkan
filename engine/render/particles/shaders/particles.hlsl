@@ -66,6 +66,11 @@ struct FrameConsts {
     float4 fog_color; // scene fog colour (rgb)
     float4 fog_vals;  // FOG_VALS x, y: f = saturate(x * camera depth + y) (1 = no fog)
     float4 ground;    // terrain grid width, height (vertices), spacing, enabled
+    // Blend mode 11 (PrimParticleBumpAlpha, particle_bump.hpp): the scene's light 0 and fill.
+    float4 light0_vec;    // DIR_LIGHT_VEC_0 (world, towards the light; zero = no sun)
+    float4 light0_dif;    // DIR_LIGHT_DIFFUSE_0
+    float4 light0_spec;   // DIR_LIGHT_SPECULAR_0
+    float4 sph_fill[12];  // SPH_LIGHT_FILL register image (R rows 0..3, G 4..7, B 8..11)
 };
 
 static const uint kFObjectSpace = 1u;
@@ -104,9 +109,9 @@ static const uint kEDeathParent = 4u;
 
 struct Push {
     uint emitter;  // draw / sort: entry of Emitters
-    uint mode;     // draw: 0 opaque, 1 additive, 2 alpha, 3 modulate
+    uint mode;     // draw: 0 opaque, 1 additive, 2 alpha, 3 modulate, 4 bump (blend mode 11)
     uint fog;      // draw: 1 = scene fog on this draw (main scene buckets; never the heat pass)
-    uint pad1;
+    uint flags;    // draw: bit 0 = the bump draw's specular (technique t2, bump_spec_ps)
 };
 [[vk::push_constant]] Push PC;
 
@@ -373,13 +378,33 @@ void CSSort(uint3 lid : SV_GroupThreadID) {
 // ------------------------------------------------------------------------------------------- draw
 [[vk::combinedImageSampler]][[vk::binding(0, 1)]] Texture2D<float4> ColorTex;
 [[vk::combinedImageSampler]][[vk::binding(0, 1)]] SamplerState ColorSmp;
+[[vk::combinedImageSampler]][[vk::binding(1, 1)]] Texture2D<float4> BumpTex;  // mode 4: the emitter's 0x45 normal map
+[[vk::combinedImageSampler]][[vk::binding(1, 1)]] SamplerState BumpSmp;
+
+static const uint kDrawBump = 4u;
 
 struct VSOut {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;
-    float4 col : COLOR0;
+    float4 col : COLOR0;     // mode 4: rgb = the fill at N, a = the particle alpha
     float fogf : TEXCOORD1;  // linear scene fog factor (1 = clear)
+    float3 lt : TEXCOORD2;   // mode 4: light vector in the particle's tangent frame
+    float3 ht : TEXCOORD3;   // mode 4: half vector in the particle's tangent frame
 };
+
+// normalize(v.T, v.B, v.N), zero for a zero vector (particle_bump.hpp bump_tangent).
+float3 bump_tangent(float3 t, float3 b, float3 n, float3 v) {
+    const float3 r = float3(dot(v, t), dot(v, b), dot(v, n));
+    const float l = length(r);
+    return l > 1e-6 ? r / l : float3(0, 0, 0);
+}
+// SPH_LIGHT_FILL at n (common.hlsli SphIrradiance).
+float3 sph_fill(float3 n) {
+    const float4 n1 = float4(n, 1.0);
+    return float3(dot(n1, FC.sph_fill[0] * n.x + FC.sph_fill[1] * n.y + FC.sph_fill[2] * n.z + FC.sph_fill[3]),
+                  dot(n1, FC.sph_fill[4] * n.x + FC.sph_fill[5] * n.y + FC.sph_fill[6] * n.z + FC.sph_fill[7]),
+                  dot(n1, FC.sph_fill[8] * n.x + FC.sph_fill[9] * n.y + FC.sph_fill[10] * n.z + FC.sph_fill[11]));
+}
 
 float4 mul_vp(float3 p) {
     const float4 v = float4(p, 1.0);
@@ -392,6 +417,8 @@ VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     o.uv = float2(0, 0);
     o.col = float4(0, 0, 0, 0);
     o.fogf = 1.0;
+    o.lt = float3(0, 0, 0);
+    o.ht = float3(0, 0, 0);
     const EmitterGpu e = Emitters[PC.emitter];
     if (inst >= e.info.y) return o;
     uint slot = inst;
@@ -451,6 +478,19 @@ VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     const uint cell = min((uint)max(track(d, 5u, f), 0.0), cells - 1u);
     const float2 uv01 = float2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
     o.uv = (float2((float)(cell % cols), (float)(cell / cols)) + uv01) / (float)cols;
+    if (PC.mode == kDrawBump) {
+        // particle_bump_vs: T = the quad's rotated right axis (the 0x16b3d0 table colour), N = the view's z axis,
+        // B = cross(N, T); L and H = normalize(normalize(eye - v) + L) into that frame; COLOR0.rgb = the fill at N.
+        const float3 n = -FC.fwd.xyz;
+        const float3 t = FC.right.xyz * cos(p.misc.x) + FC.up.xyz * sin(p.misc.x);
+        const float3 b = cross(n, t);
+        const float3 l = FC.light0_vec.xyz;
+        const float3 to_eye = FC.eye.xyz - (wp + offset);
+        const float el = length(to_eye);
+        o.lt = bump_tangent(t, b, n, l);
+        o.ht = bump_tangent(t, b, n, (el > 1e-6 ? to_eye / el : float3(0, 0, 0)) + l);
+        col.rgb = saturate(sph_fill(normalize(n)));
+    }
     o.col = col;
     return o;
 }
@@ -458,6 +498,20 @@ VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
 float4 PSMain(VSOut i) : SV_Target0 {
     const float4 t = ColorTex.Sample(ColorSmp, i.uv);
     float4 c = t * i.col;
+    if (PC.mode == kDrawBump) {
+        // bump_ps / bump_spec_ps (particle_bump.hpp bump_shade): 2 x base x (saturate(n.L) x light diffuse + fill),
+        // + normal.a x saturate(n.H)^5 x light specular (t2); alpha base.a x vertex alpha, alpha test > 8.
+        const float4 nm = BumpTex.Sample(BumpSmp, i.uv);
+        const float3 n = nm.xyz * 2.0 - 1.0;
+        float3 rgb = 2.0 * t.rgb * (saturate(dot(n, i.lt)) * FC.light0_dif.rgb + i.col.rgb);
+        if ((PC.flags & 1u) != 0u) {
+            const float h = saturate(dot(n, i.ht));
+            const float h2 = h * h;
+            rgb += nm.a * (h * h2 * h2) * FC.light0_spec.rgb;
+        }
+        c = float4(rgb, t.a * i.col.a);
+        if (c.a <= 8.0 / 255.0) discard;
+    }
     // Scene fog [port: the Prim* particle effects' fog state is untraced]: blended modes fade to the fog colour, additive
     // fades out (adding the fog colour would brighten fogged particles), modulate fades to white (no effect).
     if (PC.fog != 0u) {
