@@ -59,7 +59,8 @@
 //           chunks) is read strictly, as for a galactic save.
 // FINALIZE (#951). After the last chunk of a successful load (either kind), every participant's finalize step runs once,
 // in registration order (the battle chunks a rebuild registered included): the derived state that spans chunks is
-// synced there, not in a chunk read (e.g. the running battle's squadron share groups, TacticalBattle::finalize_load).
+// synced there, not in a chunk read (e.g. the running battle's squadron share groups, pair gates and hero clash pairs,
+// TacticalBattle::finalize_load).
 // WHEN SAVING IS REFUSED (SimHost::save_allowed): no session; a tactical mode on the stack while no participant has a
 // rebuild callback (e.g. alamo_headless --map runs a bare tactical mode); a story blocker; a participant blocker (e.g.
 // CampaignBattles: a battle that has ended or was stopped for auto-resolve and has not been popped yet). save() itself

@@ -1114,6 +1114,7 @@ EnvRun run_env(const Data& d, int32_t workers) {
             b->write_part(TacticalBattle::SavePart::State, w);
             ByteReader r(w.bytes());
             const bool ok = b->read_part(TacticalBattle::SavePart::State, r);
+            b->finalize_load();  // #952: as SimHost::load's finalize step after the chunks
             StateHasher h1;
             b->hash(h1);
             // the index is not saved; a load takes the map's start index (0) without a draw, the saved

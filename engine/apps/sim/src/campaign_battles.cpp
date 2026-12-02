@@ -472,14 +472,7 @@ bool CampaignBattles::read_state(ByteReader& r) {
         pending_map_ = std::move(map);
     }
     if (!battle_) pending_ = flight == 1;
-    if (battle_ && pending_req_.info.planet != kInvalidPlanet) {
-        // Pass 2: the galactic read replaced the planet rows; the battle's pad persistence list is relinked (as push_battle
-        // links it; no recreate: the battle was set up already).
-        GalacticMode* gm = host_->galactic_mode();
-        battle_->set_pad_persistence(gm && gm->sim() ? gm->sim()->built_objects(pending_req_.info.planet) : nullptr, false);
-        battle_->set_structure_memory(gm ? gm->sim() : nullptr, false);  // relinked, read only
-    }
-    return true;
+    return true;  // a running battle's pad persistence / structure memory: relinked in its finalize step (#952)
 }
 
 // SaveParticipant::rebuild of "battles" (load, between the passes): the save's running battle, started exactly as hook()
@@ -532,7 +525,16 @@ void CampaignBattles::register_battle_chunks() {
                get_section(r, [this](ByteReader& sub) { return read_battle_level(sub); }) && r.done();
     };
     st.finalize = [this] {  // #951: once, after every chunk of the load (the rebuild registered it before pass 2)
-        if (battle_) battle_->finalize_load();
+        if (!battle_) return;
+        if (pending_req_.info.planet != kInvalidPlanet) {
+            // #952: the galactic read replaced the planet rows; the battle's pad persistence list is relinked (as
+            // push_battle links it; no recreate: the battle was set up already), and the structure marker memory (read
+            // only).
+            GalacticMode* gm = host_->galactic_mode();
+            battle_->set_pad_persistence(gm && gm->sim() ? gm->sim()->built_objects(pending_req_.info.planet) : nullptr, false);
+            battle_->set_structure_memory(gm ? gm->sim() : nullptr, false);
+        }
+        battle_->finalize_load();
     };
     host_->add_save_participant(std::move(st));
     if (battle_->fleet_groups_enabled()) {  // [port] fleet groups: only with the switch on (no chunk otherwise)

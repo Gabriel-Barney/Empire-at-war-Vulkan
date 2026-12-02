@@ -8,8 +8,8 @@
 //                           load) before the saved parts are read;
 //   DERIVED(member, "why")  recomputed from saved state, a per-type cache, scratch, or the records of one tick.
 // Derived state that spans parts (read from more than one chunk) is recomputed in the load finalize step
-// (TacticalBattle::finalize_load, #951: the squadron share groups), after every chunk is read, not in a part read that
-// assumes another part came first. #952 moves the rest (pair gates, hero clashes) there.
+// (TacticalBattle::finalize_load: #951 the squadron share groups, #952 the pair gates and hero clash pairs), after every
+// chunk is read, not in a part read that assumes another part came first.
 // A member that is none of these is the bug the seven earlier "forgotten state" fixes repaired (111b08b0, e203c759,
 // 32dccdff, 3cc0db7b, dcab66a0, 81a0907b, 5b1b6c24). Checks:
 //   - tools/lint/check_battle_ledger.py (ctest alamo_sim_battle_ledger_lint): every member is listed
@@ -190,14 +190,14 @@
     SAVED(map_hints_, state, "unhashed: follow-up candidate (#797): map AI hints (the battle AI reads them)") \
     SAVED(map_marker_names_, state, "unhashed: follow-up candidate (#797): map marker names") \
     REBUILT(map_stats_, "made by the map load in setup(), the same on a rebuild") \
-    REBUILT(slot_memory_, "set by the host that starts the battle, the same on a rebuild; relinked by CampaignBattles::read") \
+    REBUILT(slot_memory_, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
     REBUILT(slot_memory_write_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(have_focus_, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
     REBUILT(focus_, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
     REBUILT(focus_player_, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
     SAVED(bt_markers_, state, "unhashed: follow-up candidate (#797): owned MARKER objects") \
     REBUILT(bt_players_, "made by setup() from the battle inputs, the same on a rebuild") \
-    REBUILT(pad_records_, "set by the host that starts the battle, the same on a rebuild; relinked by CampaignBattles::read") \
+    REBUILT(pad_records_, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
     REBUILT(pad_restore_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(pad_start_types_, "#916: setup() takes it from the planet's records; a rebuild gets the saved battle's list from the host (battles chunk v6)") \
     DERIVED(map_preplaced_, "#334 t03: scratch of the map load, consumed and cleared by setup's bt_pad_restore") \

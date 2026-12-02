@@ -317,6 +317,9 @@ void test_hero_clash_battle(const Data& d) {
     CHECK(a.exchanges >= 2);               // 500 health against 188 / 75 per lost exchange: never one exchange
     CHECK(a.hunt_locked && a.hunt_after);  // review finding 3: the abilities' lock test sees the clash
     CHECK(a.save_ok && a.load_ok && a.load_same && a.compared > 0);  // review finding 7: mid-fight save / load
+    std::printf("  hero clash load (#952): pairs as saved %d, kept by a Combat part read %d, synced by finalize_load %d\n",
+                a.load_pairs ? 1 : 0, a.part_read_kept ? 1 : 0, a.finalized ? 1 : 0);
+    CHECK(a.load_pairs && a.part_read_kept && a.finalized);
     const HeroClashRun q = run_hero_clash_battle(d, 0, false, true);
     std::printf("  hero clash with queued moves: start frame %u, end frame %u; queue dropped %d, moved to a queued point %d\n",
                 q.start_frame, q.end_frame, q.queue_dropped ? 1 : 0, q.queue_moved ? 1 : 0);

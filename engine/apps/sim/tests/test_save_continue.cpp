@@ -519,6 +519,23 @@ struct SaveDiffs {
     }
 };
 
+// #952: every movement unit's pair gate ("gate id host hidden") and the combat's hero clash pairs ("clash a b"), in order;
+// `gated`: how many gates name a garrison host.
+std::vector<std::string> gates_and_clashes(const TacticalBattle& b, const TacticalMode& tm, uint32_t& gated) {
+    std::vector<std::string> out;
+    const objects::ObjectStore& st = tm.primary();
+    for (const objects::ObjectHandle h : st.all_objects()) {
+        tactical::movement::ObjectId host = -1;
+        bool hidden = false;
+        if (!st.exists(h) || !b.movement().pair_gate(st.id(h), host, hidden)) continue;
+        gated += host != -1 ? 1u : 0u;
+        out.push_back("gate " + std::to_string(st.id(h)) + " " + std::to_string(host) + (hidden ? " hidden" : ""));
+    }
+    std::sort(out.begin(), out.end());
+    for (const auto& [x, y] : b.combat().hero_clashes()) out.push_back("clash " + std::to_string(x) + " " + std::to_string(y));
+    return out;
+}
+
 struct RunResult {
     std::vector<Checkpoint> checkpoints;
     SaveDiffs resave;  // #943: each loaded session's save before any tick against the file it was loaded from
@@ -542,6 +559,7 @@ struct RunResult {
     uint32_t battle_checkpoints = 0, reloads = 0, battle_reloads = 0, refused = 0;
     uint32_t ledger_checks = 0;
     uint32_t share_mismatches = 0, share_squads_seen = 0;  // #915: loads whose share groups differ from the saving run's
+    uint32_t gate_mismatches = 0, gated_seen = 0;  // #952: loads whose pair gates / hero clash pairs differ (and gates with a host)
     bool ledger_ok = true, load_ok = true;
     uint64_t last_tick = 0;
 
@@ -672,6 +690,8 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
         std::vector<std::string> share_want;  // #915: the saving run's share groups (the loaded battle has them before a tick)
         uint32_t squads = 0;
         if (b) share_want = share_groups(*b, *s->host->tactical(), squads);
+        uint32_t gated = 0;  // #952
+        const std::vector<std::string> gates_want = b ? gates_and_clashes(*b, *s->host->tactical(), gated) : std::vector<std::string>{};
         SaveFile copy;
         if (!through_bytes(save, copy, std::string(f.name) + " at tick " + std::to_string(tick))) {
             r.load_ok = false;
@@ -730,6 +750,9 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
                 }
                 ++r.share_mismatches;
             }
+            // #952: the pair gates and hero clash pairs are the saving run's before a tick (the load's finalize step)
+            if (gates_and_clashes(*lb, *s->host->tactical(), r.gated_seen) != gates_want && r.gate_mismatches++ == 0)
+                std::printf("  %s: pair gates / hero clash pairs differ after the load at tick %" PRIu64 "\n", f.name, tick);
             r.record(tick, *lb, *s->host->tactical());
         }
     }
@@ -920,6 +943,11 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
     if (f.garrison_frame > 0) {  // the garrison fixture is saved and loaded with the bunker occupied
         std::printf("  %s: a garrisoned holder seen %d / after a load %d\n", f.name, a.garrisoned_seen ? 1 : 0, b.garrisoned_seen ? 1 : 0);
         CHECK(a.garrisoned_seen && b.garrisoned_seen);
+    }
+    CHECK(b.gate_mismatches == 0);  // #952: and its pair gates and hero clash pairs
+    if (f.garrison_frame > 0) {  // #952: loads with walkers gated on the bunker (the check above is not vacuous)
+        std::printf("  %s: pair gates naming a host after a load %u\n", f.name, b.gated_seen);
+        CHECK(b.gated_seen > 0);
     }
     CHECK(b.share_mismatches == 0);  // #915: a loaded battle has the saving run's squadron share groups before its next tick
     if (f.hangar_kill_frame > 0) {   // #915: saved and loaded with a launched squadron's members in their group

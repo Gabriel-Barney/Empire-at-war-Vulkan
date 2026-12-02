@@ -2498,6 +2498,7 @@ HeroClashRun run_hero_clash_battle(const Data& d, uint32_t workers, bool save_lo
     std::vector<Vec3> queued_at;
     SaveFile save;
     std::vector<uint64_t> after_save;  // the original's digests of the ticks after its save
+    std::vector<std::pair<tc::ObjectId, tc::ObjectId>> save_pairs;  // #952: the combat's hero clash pairs at the save
     uint32_t after_end = 0;
     for (uint64_t t = 0; t < 8000 && after_end < 30; ++t) {
         TacticalBattle* b = s.tick();
@@ -2560,6 +2561,7 @@ HeroClashRun run_hero_clash_battle(const Data& d, uint32_t workers, bool save_lo
                     out.save_ok = s.host->save(save, &why);
                     if (!out.save_ok) std::printf("  hero clash save: %s\n", why.c_str());
                     out.save_tick = static_cast<uint32_t>(s.host->frame());
+                    save_pairs = cs.hero_clashes();
                 }
             }
         } else if (out.started && !out.ended) {
@@ -2586,6 +2588,18 @@ HeroClashRun run_hero_clash_battle(const Data& d, uint32_t workers, bool save_lo
     if (!out.load_ok) std::printf("  hero clash load: %s\n", rep.text().c_str());
     f.invaded = true;
     out.load_same = out.load_ok && f.host->frame() == out.save_tick;
+    if (TacticalBattle* lb = out.load_ok ? f.battles->battle() : nullptr) {
+        // #952: the loaded combat has the saving run's clash pairs before a tick. They are host-set, synced by the load's
+        // finalize step only: a Combat part read in place (the pairs cleared first) leaves them empty until finalize_load.
+        out.load_pairs = !save_pairs.empty() && lb->combat().hero_clashes() == save_pairs;
+        ByteWriter w;
+        lb->write_part(TacticalBattle::SavePart::Combat, w);
+        alamo::sim::TacticalBattleTestAccess::combat(*lb).set_hero_clashes({});
+        ByteReader r(w.bytes());
+        out.part_read_kept = lb->read_part(TacticalBattle::SavePart::Combat, r) && lb->combat().hero_clashes().empty();
+        lb->finalize_load();
+        out.finalized = lb->combat().hero_clashes() == save_pairs;
+    }
     for (size_t i = 0; out.load_ok && i < after_save.size(); ++i) {
         TacticalBattle* b = f.tick();
         if (!b || b->frame() < 1) {

@@ -16,6 +16,8 @@ struct TacticalBattleTestAccess {
     static tactical::abilities::SpecialWeaponSystem& special_weapons(TacticalBattle& b) { return b.l1_sw_; }
     // #88: the battle's movement system, mutable (a test puts fighters in Dead_Stop, whose retail writer is untraced).
     static tactical::movement::MovementSystem& movement(TacticalBattle& b) { return *b.movement_; }
+    // #952: the battle's combat system, mutable (a test clears the host-set hero clash pairs before a part read).
+    static tactical::combat::CombatSystem& combat(TacticalBattle& b) { return *b.combat_; }
     // #755: Die on a battle unit between ticks, its events consumed as a script kill's (consume_kill_events)
     static void kill(TacticalBattle& b, TacticalMode& mode, objects::ObjectId id) {
         b.combat_->kill_unit(id, tactical::combat::kNoObject, tactical::combat::kKindNormal, b.frame_);

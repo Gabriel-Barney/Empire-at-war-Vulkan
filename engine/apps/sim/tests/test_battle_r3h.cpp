@@ -805,6 +805,7 @@ SpinRun run_spin_wreck(bool save_load) {
             b.write_part(TacticalBattle::SavePart::State, w);
             ByteReader rd(w.bytes());
             CHECK(b.read_part(TacticalBattle::SavePart::State, rd));
+            b.finalize_load();  // #952: as SimHost::load's finalize step after the chunks
             StateHasher h1;
             b.hash(h1);
             out.save_same = h0.digest() == h1.digest();

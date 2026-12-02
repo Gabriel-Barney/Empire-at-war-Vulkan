@@ -4565,6 +4565,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             out.stale_refused = !b->read_part(TacticalBattle::SavePart::State, rs);
             ByteReader rd(w.bytes());
             const bool read = b->read_part(TacticalBattle::SavePart::State, rd);
+            b->finalize_load();  // #952: as SimHost::load's finalize step after the chunks
             StateHasher h1;
             b->hash(h1);
             out.state_same = read && h0.digest() == h1.digest();
