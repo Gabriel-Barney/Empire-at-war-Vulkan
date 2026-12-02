@@ -939,6 +939,24 @@ void test_queue_slot_hole_save() {
     b.world->write(w);
     b.world.reset();
     b.make_world();
+    {  // #960: only the current version (11) is read; the image stamped with an older one (6 - 10 were read before) is
+       // refused, and the refusal names the chunk, the saved version and the version this build reads
+        std::vector<std::string> warnings;
+        log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
+            if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+        });
+        bool all_refused = w.bytes().size() > 4 && w.bytes()[0] == 11;
+        for (uint8_t v = 6; v <= 10; ++v) {
+            std::vector<uint8_t> older = w.bytes();
+            older[0] = v;
+            ByteReader ro(older);
+            all_refused = !b.world->read(ro) && all_refused;
+        }
+        log::set_sink(nullptr);
+        CHECK(all_refused && warnings.size() == 5);
+        CHECK(!warnings.empty() && warnings.back().find("ai (GalacticAiWorld) is save version 10") != std::string::npos &&
+              warnings.back().find("reads only version 11") != std::string::npos);
+    }
     ByteReader r(w.bytes());
     const bool loaded = b.world->read(r) && r.done();
     CHECK(loaded);

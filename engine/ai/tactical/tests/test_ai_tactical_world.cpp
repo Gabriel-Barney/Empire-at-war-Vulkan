@@ -35,6 +35,7 @@
 #include "alamo/ai/tactical/tactical_pp.hpp"
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/file_provider.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/galactic/auto_resolve.hpp"
@@ -2773,6 +2774,29 @@ void test_ai_lane_save() {
         g_ai_lane = false;
         SaveSession c(0);  // a lane-on image is refused by a lane-off world
         CHECK(c.restore_host(a) && !c.load_ai(on_image, true));
+    }
+    {  // #960: only the current pair is read; an image stamped with an older version (12 - 21 were read before) is refused,
+       // and the refusal names the chunk, the saved version and the version this build reads (lane off here: 22)
+        SaveSession d(0);  // lane on (g_ai_lane is still true)
+        g_ai_lane = false;
+        SaveSession from(0);
+        for (int32_t f = 1; f <= save_at; ++f) from.step(f);
+        CHECK(d.restore_host(from));
+        std::vector<std::string> warnings;
+        log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
+            if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+        });
+        bool all_refused = true;
+        for (uint8_t v = 12; v <= 21; ++v) {
+            std::vector<uint8_t> older = off_image;
+            older[0] = v;
+            all_refused = !d.load_ai(older, true) && all_refused;
+        }
+        log::set_sink(nullptr);
+        CHECK(all_refused && warnings.size() == 10);
+        CHECK(!warnings.empty() && warnings.back().find("battle.ai (TacticalAiWorld) is save version 21") != std::string::npos &&
+              warnings.back().find("reads only version 22") != std::string::npos);
+        CHECK(d.load_ai(off_image));  // the current image still loads into the same world
     }
     g_ai_lane = false;
     std::printf("sp3 ai_lane save: lane-off image %zu bytes (v12), lane-on %zu bytes (v13); session draws %llu off, %llu on\n",

@@ -185,10 +185,6 @@ template <class Self>
 class SaveWriterOf {
 public:
     explicit SaveWriterOf(ByteWriter& w, const objects::ObjectStore* st = nullptr) : w_(w), st_(st) {}
-    template <class F>
-    static bool since(F) {
-        return true;
-    }
     template <class T>
     void field(const T& v, In in = In::Both) {
         if (in != In::Hash) put<T>(w_, v);
@@ -234,8 +230,6 @@ public:
         for (const T& x : v) fn(static_cast<Self&>(*this), x);
     }
     void hash_tag(uint8_t) {}
-    template <class T, class U>
-    void absent(const T&, const U&) {}
     // A field the record no longer has, kept in the save so its byte layout stays: `value` is written, the reader drops it.
     template <class T>
     void former(const T& value) {
@@ -247,15 +241,11 @@ private:
     const objects::ObjectStore* st_;
 };
 
-// The save-format features an older image lacks: Features::has(feature) (the writer and the hasher always have them).
-template <class Self, class Features>
+// Reads the current save version's bytes only (docs/DECISIONS.md "Save versions: only the current one until 1.0").
+template <class Self>
 class SaveReaderOf {
 public:
-    explicit SaveReaderOf(ByteReader& r, const objects::ObjectStore* st = nullptr, Features f = {}) : r_(r), st_(st), f_(f) {}
-    template <class F>
-    bool since(F x) const {
-        return f_.has(x);
-    }
+    explicit SaveReaderOf(ByteReader& r, const objects::ObjectStore* st = nullptr) : r_(r), st_(st) {}
     bool ok() const { return r_.ok(); }
     template <class T>
     void field(T& v, In in = In::Both) {
@@ -308,10 +298,6 @@ public:
         }
     }
     void hash_tag(uint8_t) {}
-    template <class T, class U>
-    void absent(T& x, const U& value) {  // a field this image's version does not have
-        x = static_cast<T>(value);
-    }
     template <class T>
     void former(const T&) {
         (void)get<T>(r_);
@@ -320,17 +306,12 @@ public:
 private:
     ByteReader& r_;
     const objects::ObjectStore* st_;
-    Features f_;
 };
 
 template <class Self>
 class RecordHasherOf {
 public:
     explicit RecordHasherOf(StateHasher& h, const objects::ObjectStore* st = nullptr) : h_(h), st_(st) {}
-    template <class F>
-    static bool since(F) {
-        return true;
-    }
     template <class T>
     void field(const T& v, In in = In::Both) {
         if (in != In::Save) h_.value(v);
@@ -377,8 +358,6 @@ public:
         for (const T& x : v) fn(static_cast<Self&>(*this), x);
     }
     void hash_tag(uint8_t t) { h_.u8(t); }
-    template <class T, class U>
-    void absent(const T&, const U&) {}
     template <class T>
     void former(const T&) {}
 

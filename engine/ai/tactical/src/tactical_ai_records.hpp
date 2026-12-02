@@ -270,11 +270,9 @@ void visit(Ar& ar, R& pp) {
         ar.list(pp.buys, In::Hash, kPairBytes, pair_fields(In::Hash));
     }
     ar.list(pp.picks, In::Both, kPickBytes, visit_each);
-    if (ar.since(Feature::Retest)) {
-        ar.field(pp.layer_space, In::Save);
-        ar.field(pp.layer_ground, In::Save);
-        ar.field(pp.contrast_failed, In::Save);
-    }
+    ar.field(pp.layer_space, In::Save);
+    ar.field(pp.layer_ground, In::Save);
+    ar.field(pp.contrast_failed, In::Save);
 }
 
 // Without its object id (the map key).
@@ -302,11 +300,9 @@ void visit(Ar& ar, R& o) {
     ar.template field_as<uint32_t>(o.candidates, In::Save);
     ar.str(o.last_veto, In::Save);
     ar.list(o.picks, In::Save, kPickBytes, visit_each);
-    if (ar.since(Feature::Retest)) {
-        ar.field(o.layer_space, In::Save);
-        ar.field(o.layer_ground, In::Save);
-    }
-    if (ar.since(Feature::Escrow)) ar.field(o.net, In::Save);  // b0147
+    ar.field(o.layer_space, In::Save);
+    ar.field(o.layer_ground, In::Save);
+    ar.field(o.net, In::Save);  // b0147
 }
 
 // The last update's per-object facts; saved only (the CRC reads the snapshot through the perception).
@@ -338,10 +334,7 @@ void visit(Ar& ar, R& f) {
     ar.field(f.reprojection_stamp, In::Save);
     ar.field(f.valid_target, In::Save);  // q6 t19
     ar.field(f.hero_clash, In::Save);
-    if (ar.since(Feature::PadFact))  // b0416 (absent before version 14 / 15: false)
-        ar.field(f.pad_occupied, In::Save);
-    else
-        ar.absent(f.pad_occupied, false);
+    ar.field(f.pad_occupied, In::Save);  // b0416
 }
 
 }  // namespace save_io

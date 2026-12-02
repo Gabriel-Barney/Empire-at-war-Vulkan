@@ -231,9 +231,9 @@ uint64_t crc(const R& x, const Store& s) {
 }
 
 template <class R>
-bool load(std::span<const uint8_t> bytes, const Store& s, R& out, uint32_t version = UINT32_MAX) {
+bool load(std::span<const uint8_t> bytes, const Store& s, R& out) {
     ByteReader r(bytes);
-    io::SaveReader a(r, &s.store, io::Features{version});
+    io::SaveReader a(r, &s.store);
     visit(a, out);
     return r.ok() && r.done();
 }
@@ -263,10 +263,6 @@ namespace alamo::ai::galactic_io {
 class ChangeField {
 public:
     ChangeField(size_t k, objects::ObjectHandle other) : k_(k), other_(other) {}
-    template <class F>
-    static bool since(F) {
-        return true;
-    }
     bool hit() const { return hit_; }
     // Saved / hashed: from every place the list names the changed member.
     bool saved() const { return roles(In::Save); }
@@ -314,8 +310,6 @@ public:
         outer_.pop_back();
     }
     void hash_tag(uint8_t) {}
-    template <class T, class U>
-    void absent(T&, const U&) {}
     template <class T>
     void former(const T&) {}
 
@@ -417,8 +411,7 @@ void old_handles(ByteWriter& w, const objects::ObjectStore& st, const std::vecto
     for (const objects::ObjectHandle h : v) save::put_handle(w, st, h);
 }
 
-// Version 6 (no sync gather state, no fleet) when `version` < 7, version 7 (no fleet) when < 8.
-void old_tf(ByteWriter& w, const TaskForceRec& t, const objects::ObjectStore& st, uint32_t version = 11) {
+void old_tf(ByteWriter& w, const TaskForceRec& t, const objects::ObjectStore& st) {
     w.i32(t.plan);
     w.i32(t.player);
     w.u32(t.def);
@@ -429,21 +422,19 @@ void old_tf(ByteWriter& w, const TaskForceRec& t, const objects::ObjectStore& st
     save::put_vec(w, t.builds);
     w.i32(t.stage);
     w.i32(t.area);
-    if (version >= 7) {
-        w.boolean(t.sync);
-        w.boolean(t.sync_started);
-        w.f64(t.sync_left);
-        w.i64(t.sync_frame);
-        old_handles(w, st, t.sync_units);
-        save::put_vec(w, t.sync_etas);
-    }
-    if (version >= 8) w.u32(t.fleet);
+    w.boolean(t.sync);
+    w.boolean(t.sync_started);
+    w.f64(t.sync_left);
+    w.i64(t.sync_frame);
+    old_handles(w, st, t.sync_units);
+    save::put_vec(w, t.sync_etas);
+    w.u32(t.fleet);
     w.boolean(t.had_units);
     w.boolean(t.no_units_sent);
     w.boolean(t.alive);
 }
 
-void old_status(ByteWriter& w, const StatusRec& s, uint32_t version = 11) {
+void old_status(ByteWriter& w, const StatusRec& s) {
     w.i32(s.plan);
     w.i32(s.tf);
     w.u8(static_cast<uint8_t>(s.kind));
@@ -451,7 +442,7 @@ void old_status(ByteWriter& w, const StatusRec& s, uint32_t version = 11) {
     w.u8(static_cast<uint8_t>(s.result));
     w.u32(s.dest);
     w.u8(s.mode);
-    if (version >= 8) w.u32(s.fleet);
+    w.u32(s.fleet);
     w.i64(s.started);
     w.u8(static_cast<uint8_t>(s.op));
     w.f64(s.amount);
@@ -480,7 +471,7 @@ void old_pp(ByteWriter& w, const PotentialPlanRec& pp, const objects::ObjectStor
     save::put_vec(w, pp.reserved_units);
 }
 
-void old_build(ByteWriter& w, const BuildTask& b, uint32_t version = 11) {
+void old_build(ByteWriter& w, const BuildTask& b) {
     w.i32(b.plan);
     w.i32(b.tf);
     w.i32(b.player);
@@ -502,7 +493,7 @@ void old_build(ByteWriter& w, const BuildTask& b, uint32_t version = 11) {
     w.i32(b.category);
     w.boolean(b.listed);
     w.boolean(b.reclaimed);
-    if (version >= 9) w.i64(b.claimed);  // v9
+    w.i64(b.claimed);
 }
 
 void old_queue(ByteWriter& w, const PlanetBuildQueue& q) {
@@ -670,54 +661,6 @@ void test_crc_pin(const Store& s) {
     CHECK(ok);
 }
 
-// Save versions 6-10: the layouts GalacticAiWorld::read accepted before #145, read with the lacking fields at the
-// record's defaults.
-void test_old_versions(const Store& s) {
-    const objects::ObjectStore& st = s.store;
-    const TaskForceRec t = sample_tf(s);
-    for (const uint32_t version : {6u, 7u, 8u, 9u, 10u}) {
-        ByteWriter w;
-        old_tf(w, t, st, version);
-        TaskForceRec y;
-        const bool ok = load(w.bytes(), s, y, version);
-        const TaskForceRec d;
-        std::printf("  task force, version %u: %s\n", version, ok ? "read" : "FAILED");
-        CHECK(ok && y.stage == t.stage && y.area == t.area && y.alive == t.alive && y.units.size() == 1);
-        CHECK(y.fleet == (version >= 8 ? t.fleet : galactic::kNoFleet));  // #432: no fleet before version 8
-        CHECK(version >= 7 ? (y.sync == t.sync && y.sync_left == t.sync_left && y.sync_etas == t.sync_etas)
-                           : (y.sync == d.sync && y.sync_left == d.sync_left && y.sync_etas.empty()));
-    }
-    {
-        const StatusRec x = sample_status(s);
-        ByteWriter w;
-        old_status(w, x, 7);
-        StatusRec y;
-        // #432: a version-7 status has no fleet: kNoFleet until the MoveTo step fills it from the FleetObject
-        CHECK(load(w.bytes(), s, y, 7) && y.fleet == galactic::kNoFleet && y.dest == x.dest && y.amount == x.amount);
-    }
-    {
-        const BuildTask x = sample_build(s);
-        ByteWriter w;
-        old_build(w, x, 8);
-        BuildTask y;
-        CHECK(load(w.bytes(), s, y, 8) && y.claimed == BuildTask{}.claimed && y.reclaimed && y.queue_id == x.queue_id);
-    }
-    {
-        const PendingBonus x = sample_bonus(s);
-        ByteWriter w;
-        w.u32(x.goal_type).i32(x.target).f32(x.bonus).i64(x.deadline);  // version 9: no blocking status
-        PendingBonus y;
-        CHECK(load(w.bytes(), s, y, 9) && y.status == PendingBonus{}.status && y.deadline == x.deadline);
-    }
-    // the current image of every record is read by the current version only: an older reader stops short of its end
-    {
-        ByteWriter w;
-        old_build(w, sample_build(s), 11);
-        BuildTask y;
-        CHECK(!load(w.bytes(), s, y, 8));
-    }
-}
-
 void test_coverage(const Store& s) {
     size_t fields = 0;
     bool ok = coverage<PendingBonus>("PendingBonus", sample_bonus, s, fields);
@@ -746,8 +689,6 @@ int main() {
     test_save_pin(s);
     alamo::test::section("CRC pin");
     test_crc_pin(s);
-    alamo::test::section("older save versions");
-    test_old_versions(s);
     alamo::test::section("field coverage");
     test_coverage(s);
     return alamo::test::report("alamo_ai_galactic_records_tests");
