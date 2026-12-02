@@ -126,7 +126,11 @@ bool SimAnimation::read(SimHost& host, ByteReader& r) {
     const uint32_t version = r.u32();
     if (version != kAnimChunkVersion && version != 3 && version != 2) return false;
     const uint32_t depth = r.u32();
-    if (!r.ok() || depth != modes.depth()) return false;
+    if (!r.ok()) return false;
+    // Pass 1 of a save taken during a battle (SimHost::load): the saved battle's mode is not on the stack yet (the rebuild
+    // pushes it), so this chunk is left for pass 2, which reads every mode's section ("anim" is a first-pass partial chunk).
+    if (depth > modes.depth()) return true;
+    if (depth != modes.depth()) return false;
     struct ModeIn {
         bool has = false;
         std::span<const uint8_t> behaviors, world;
