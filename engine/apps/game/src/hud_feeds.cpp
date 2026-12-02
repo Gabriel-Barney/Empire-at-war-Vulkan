@@ -47,6 +47,21 @@ int32_t space_weapon_faction_icon(std::string_view faction) {
     return 3;
 }
 
+std::vector<int32_t> holocron_chart_players(std::span<const std::string_view> player_factions) {
+    // [name-ok-begin: retail 0x970b0 looks up the factions named by the HUD strings 0xb16ae0 / 0xb16b20 / 0xb16b60,
+    // docs/re/HOLOCRON_CHART_PLAYERS.md]
+    static constexpr std::string_view kCharted[] = {"Rebel", "Empire", "Underworld"};
+    // [name-ok-end]
+    std::vector<int32_t> out;
+    for (const std::string_view faction : kCharted)
+        for (size_t p = 0; p < player_factions.size(); ++p)
+            if (ascii_iequals(player_factions[p], faction)) {
+                out.push_back(static_cast<int32_t>(p));
+                break;
+            }
+    return out;
+}
+
 int32_t special_weapon_pointer_index(int32_t target_action_index) { return std::clamp(target_action_index, 0, 2); }
 
 BombingRunStyle bombing_run_style(const galactic::FactionRules& faction) {

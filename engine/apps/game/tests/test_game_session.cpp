@@ -2949,6 +2949,15 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
     }
     CHECK(game::space_weapon_faction_icon("REBEL") == 0 && game::space_weapon_faction_icon("Empire") == 1 &&
           game::space_weapon_faction_icon("Underworld") == 2 && game::space_weapon_faction_icon("Pirates") == 3);
+    {  // #997 (docs/re/HOLOCRON_CHART_PLAYERS.md, 0x970b0): Rebel, Empire, Underworld in that order, the first player of each.
+        using V = std::vector<int32_t>;
+        const std::string_view foc[] = {"Neutral", "Hutts", "EMPIRE", "Pirates", "Underworld", "rebel", "Empire"};
+        CHECK((game::holocron_chart_players(foc) == V{5, 2, 4}));
+        const std::string_view eaw[] = {"Rebel", "Empire", "Neutral", "Pirates"};
+        CHECK((game::holocron_chart_players(eaw) == V{0, 1}));
+        const std::string_view none[] = {"Neutral", "Hutts"};
+        CHECK(game::holocron_chart_players(none).empty());
+    }
     // 0x2ad280: the aim pointer from Special_Weapon_Target_Action_Index (stock: Ion Cannon 1, Hypervelocity Gun 0).
     CHECK(game::special_weapon_pointer_index(1) == 1 && game::special_weapon_pointer_index(0) == 0 &&
           game::special_weapon_pointer_index(-1) == 0 && game::special_weapon_pointer_index(5) == 2);

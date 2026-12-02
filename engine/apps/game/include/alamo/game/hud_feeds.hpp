@@ -87,6 +87,10 @@ BattlePromptRule battle_prompt_rule(bool story_locked, bool game_options, int32_
 // 0x317d00: the button icon by the local faction's name - Rebel 0, Empire 1, Underworld 2, any other 3 [M: the HUD strings
 // it compares with].
 int32_t space_weapon_faction_icon(std::string_view faction);
+// #997 (docs/re/HOLOCRON_CHART_PLAYERS.md, 0x970b0): the Holocron data chart's players from each player's faction name
+// (player order) - for the factions Rebel, Empire, Underworld in that order (case-insensitive), the first player of that
+// faction; a faction without a player has no line. Every other faction (Neutral, Hutts, Pirates) is never charted.
+std::vector<int32_t> holocron_chart_players(std::span<const std::string_view> player_factions);
 // 0x2ad280 [H]: the aim pointer, POINTER_ATTACK_WITH_SPECIAL_WEAPON_<n>, from the weapon type's
 // Special_Weapon_Target_Action_Index: negative -> 0, capped at 2. A station aims with 0.
 int32_t special_weapon_pointer_index(int32_t target_action_index);
