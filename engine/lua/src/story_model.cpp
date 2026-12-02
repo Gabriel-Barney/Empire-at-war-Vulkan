@@ -1577,7 +1577,7 @@ size_t StoryModel::deliver_script_triggers(uint32_t plot, LuaVm& vm, std::string
 
 namespace {
 constexpr uint32_t kSaveVersion = 3;  // 2: + Story_Dialog of a Lua-edited event (Set_Dialog); 3: + blip
-                                       // position; 1 and 2 still read
+                                       // position; only the current version loads
 // limit: guard save decode: counts / string lengths, refuses
 constexpr uint32_t kSaveMaxCount = 1u << 24;  // sanity bound for counts / string lengths
 
@@ -1641,7 +1641,7 @@ bool get_bool(ByteReader& r) { return r.u8() != 0; }
 // the record lists write() and hash() share (the event state of each event, then the flag / objective / blip /
 // highlight / AI flag tables and the fired log). Each archive keeps its stream's encoding (the save's put_str strings and
 // bytes for bools, StateHasher's own strings); a field marked Save is saved, not hashed. read() decodes the save layout
-// (with its versions) on its own.
+// (its current version only) on its own.
 namespace story_records {
 
 enum class In : uint8_t { Both, Save };
@@ -1836,7 +1836,7 @@ void StoryModel::write(ByteWriter& w) const {
 
 bool StoryModel::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if (!r.ok() || version < 1 || version > kSaveVersion) return false;
+    if (!r.ok() || !save_version_current("story (StoryModel)", version, {kSaveVersion})) return false;
     const uint32_t frame = r.u32();
     const double time = r.f64();
     const bool paused = get_bool(r);
@@ -1866,11 +1866,9 @@ bool StoryModel::read(ByteReader& r) {
         StoryBlip b;
         if (!get_str(r, b.name)) return false;
         b.object_id = r.i32();
-        if (version >= 3) {
-            b.x = r.f32();
-            b.y = r.f32();
-            b.z = r.f32();
-        }
+        b.x = r.f32();
+        b.y = r.f32();
+        b.z = r.f32();
         blips.push_back(std::move(b));
     }
     std::vector<StoryHighlight> highlights;
@@ -1920,7 +1918,7 @@ bool StoryModel::read(ByteReader& r) {
             st.lua_edits = r.u32();
             if (st.lua_edits && (!get_str(r, def.reward_type) || !get_params(r, def.event_params) ||
                                  !get_params(r, def.reward_params) || !get_strs(r, def.dialog) ||
-                                 (version >= 2 && !get_str(r, def.story_dialog))))
+                                 !get_str(r, def.story_dialog)))
                 return false;
         }
         if (!get_strs(r, plot.pending_script_triggers)) return false;

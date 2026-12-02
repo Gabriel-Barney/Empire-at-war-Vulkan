@@ -546,7 +546,7 @@ std::vector<std::string> StoryPresenter::take_forced_clicks() { return std::exch
 // ---- save / read ----
 namespace {
 
-constexpr uint32_t kPresenterSaveVersion = 3;  // 3: + the advisor clock (#149); 2: + the DUAL_FLASH state; 1 and 2 still read
+constexpr uint32_t kPresenterSaveVersion = 3;  // 3: + the advisor clock (#149); 2: + the DUAL_FLASH state; only the current version loads
 
 void put_u32s(ByteWriter& w, std::u32string_view s) {
     w.u32(static_cast<uint32_t>(s.size()));
@@ -650,14 +650,14 @@ void StoryPresenter::write(ByteWriter& w, double now) const {
     put_set(w, hologram_);
     put_set(w, slots_);
     w.u64(handled_);
-    w.boolean(dual_.armed).f64(dual_.time).f64(dual_.rate);  // v2
+    w.boolean(dual_.armed).f64(dual_.time).f64(dual_.rate);  // DUAL_FLASH
     put_list(w, dual_.held, [&](const DualHeld& d) { w.boolean(d.planet).str(d.target); });
-    w.u8(advisor_clock_.mode).u32(advisor_clock_.last_tick).f64(advisor_clock_.galactic_seconds).boolean(advisor_clock_.galactic_started);  // v3
+    w.u8(advisor_clock_.mode).u32(advisor_clock_.last_tick).f64(advisor_clock_.galactic_seconds).boolean(advisor_clock_.galactic_started);  // #149
 }
 
 bool StoryPresenter::read(ByteReader& r, double now) {
     const uint32_t version = r.u32();
-    if (version < 1 || version > kPresenterSaveVersion || !r.ok()) return false;
+    if (!r.ok() || !save_version_current("game (StoryPresenter)", version, {kPresenterSaveVersion})) return false;
     StoryPresenter t;
     bool ok = get_list(r, t.lines_, 30, [&] {
         StoryTextLine l;
@@ -769,26 +769,22 @@ bool StoryPresenter::read(ByteReader& r, double now) {
     }
     if (!get_set(r, t.retreat_off_) || !get_set(r, t.hologram_) || !get_set(r, t.slots_)) return false;
     t.handled_ = r.u64();
-    if (version >= 2) {
-        t.dual_.armed = r.boolean();
-        t.dual_.time = r.f64();
-        t.dual_.rate = r.f64();
-        if (!get_list(r, t.dual_.held, 5, [&] {
-                DualHeld d;
-                d.planet = r.boolean();
-                d.target = r.str();
-                return d;
-            }))
-            return false;
-    }
-    if (version >= 3) {  // #149; older saves: the clock starts afresh (each mode begins again, as before)
-        t.advisor_clock_.mode = r.u8();
-        t.advisor_clock_.last_tick = r.u32();
-        t.advisor_clock_.galactic_seconds = r.f64();
-        t.advisor_clock_.galactic_started = r.boolean();
-        const AdvisorClock& c = t.advisor_clock_;
-        if ((c.mode >= 3 && c.mode != 255) || !std::isfinite(c.galactic_seconds) || c.galactic_seconds < 0.0) return false;
-    }
+    t.dual_.armed = r.boolean();  // DUAL_FLASH
+    t.dual_.time = r.f64();
+    t.dual_.rate = r.f64();
+    if (!get_list(r, t.dual_.held, 5, [&] {
+            DualHeld d;
+            d.planet = r.boolean();
+            d.target = r.str();
+            return d;
+        }))
+        return false;
+    t.advisor_clock_.mode = r.u8();  // #149
+    t.advisor_clock_.last_tick = r.u32();
+    t.advisor_clock_.galactic_seconds = r.f64();
+    t.advisor_clock_.galactic_started = r.boolean();
+    const AdvisorClock& c = t.advisor_clock_;
+    if ((c.mode >= 3 && c.mode != 255) || !std::isfinite(c.galactic_seconds) || c.galactic_seconds < 0.0) return false;
     if (!r.ok()) return false;
     t.hooks_ = std::move(hooks_);
     t.colors_ = colors_;

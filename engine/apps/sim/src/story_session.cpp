@@ -2182,18 +2182,12 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
         const TacticalResume res = std::move(*resume_tactical_);
         resume_tactical_.reset();
         attach_tactical(s, frame);
-        // the saved sandbox state (v9); an older save: from the saved battle's kind ([port] a LINK_TACTICAL
-        // battle of a v8 save is not recognised).
-        if (res.has_sandbox) {
-            tactical_->sandbox = res.sandbox;
-            tactical_->sandbox_built = res.sandbox_built;
-            tactical_->sandbox_player = res.sandbox_player;
-            tactical_->sandbox_types.assign(res.sandbox_types.begin(), res.sandbox_types.end());
-            tactical_->sandbox_paid = res.sandbox_paid;
-        } else {
-            tactical_->sandbox = battle_ && battle_->kind != static_cast<int32_t>(galactic::ConflictKind::Space) && !s.multiplayer;
-            tactical_->sandbox_player = sim_->local_player();
-        }
+        // the saved sandbox state
+        tactical_->sandbox = res.sandbox;
+        tactical_->sandbox_built = res.sandbox_built;
+        tactical_->sandbox_player = res.sandbox_player;
+        tactical_->sandbox_types.assign(res.sandbox_types.begin(), res.sandbox_types.end());
+        tactical_->sandbox_paid = res.sandbox_paid;
         if (!res.has_set) return false;
         if (!s.store || !files_) {
             note("story: the resumed battle's tactical plots " + res.file + " cannot load (no store / file provider)");
@@ -2790,12 +2784,13 @@ void StorySession::poll_tactical() {
 // (owner: n1-host) SimHost chunks "story", "story.lua", "story.bridge", "story.players" (story_session.hpp).
 namespace {
 
-// 2 (stage 2): + the attached tactical story; 3: + the holocron list (GALACTIC_DIALOGS §2.8). 1 and 2 still load
-// (with an empty holocron); 3 loads with default STY1 state.
+// 2 (stage 2): + the attached tactical story; 3: + the holocron list (GALACTIC_DIALOGS §2.8). Only the current version
+// loads (docs/DECISIONS.md "Save versions: only the current one until 1.0").
 constexpr uint32_t kStorySaveVersion = 10;  // 10 (#330): a trigger with no galactic event writes kNoEventKind, not
 // GalacticEventKind::Count (a version 9 save holds the Count of its day, the value of SpecialPresented now); 9: the tactical story's sandbox spawner objectives after its bridge; 8 (mcx6 review): each definition edit's tactical flag, the RANDOM_STORY stream after the edits; 7: the battle snapshot without its CategoryMask list / base flag, + the orbit record's Ship_Class lists after the STY1 block; 6 (mcx6): + the definition edits after the clock, the mcx6 story gates at the end of the STY1 block; 5: + the DISABLE_RETREAT switches at the end of the STY1 block; 4 (STY1 lane B): + the story rule gates / tutorial state / reinforcement switches
 // "story.lua" (write_scripts): 1 galactic sets, 2 + the tactical set, 3 = 2 (it followed kStorySaveVersion), 4:
-// each script's Lua state is a script block (alamo/lua/script_save.hpp, legacy docs/re/LUA_SAVE.md §2) instead of a bare LuaVm image.
+// each script's Lua state is a script block (alamo/lua/script_save.hpp, legacy docs/re/LUA_SAVE.md §2) instead of a bare
+// LuaVm image. Only the current version loads.
 constexpr uint32_t kStoryScriptsVersion = 4;
 // limit: guard save decode: counts, refuses
 constexpr uint32_t kMaxSaveCount = 1u << 24;
@@ -2820,8 +2815,6 @@ bool read_strings(ByteReader& r, std::vector<std::string>& v) {
 
 // A trigger's "no galactic event" (GalacticEventKind::Count in memory) on disk, fixed so new kinds do not move it.
 constexpr uint32_t kNoEventKind = 0xFFFFFFFFu;
-// The value Count had in a version 9 save: the kinds before SpecialPresented (#330) were all there were.
-constexpr uint32_t kV9NoEventKind = static_cast<uint32_t>(galactic::GalacticEventKind::SpecialPresented);
 
 void write_event(ByteWriter& w, const galactic::GalacticEvent& e) {
     const uint32_t kind = e.kind == galactic::GalacticEventKind::Count ? kNoEventKind : static_cast<uint32_t>(e.kind);
@@ -2830,12 +2823,12 @@ void write_event(ByteWriter& w, const galactic::GalacticEvent& e) {
     w.i32(e.object).i32(e.value);
 }
 
-bool read_event(ByteReader& r, galactic::GalacticEvent& e, uint32_t version) {
+bool read_event(ByteReader& r, galactic::GalacticEvent& e) {
     e.frame = r.i32();
     uint32_t kind = r.u32();
-    if (version >= 10 ? kind == kNoEventKind : kind == kV9NoEventKind)
+    if (kind == kNoEventKind)
         kind = static_cast<uint32_t>(galactic::GalacticEventKind::Count);
-    else if (kind >= (version >= 10 ? static_cast<uint32_t>(galactic::GalacticEventKind::Count) : kV9NoEventKind))
+    else if (kind >= static_cast<uint32_t>(galactic::GalacticEventKind::Count))
         r.fail();
     e.kind = static_cast<galactic::GalacticEventKind>(kind);
     e.player = r.i32();
@@ -2856,11 +2849,11 @@ void write_trigger(ByteWriter& w, const StoryTrigger& t) {
     write_strings(w, t.units);
 }
 
-bool read_trigger(ByteReader& r, StoryTrigger& t, uint32_t version) {
+bool read_trigger(ByteReader& r, StoryTrigger& t) {
     t.frame = r.u64();
     t.index = r.u32();
     t.kind = r.str();
-    if (!read_event(r, t.event, version)) return false;
+    if (!read_event(r, t.event)) return false;
     t.planet = r.str();
     t.other_planet = r.str();
     t.type = r.str();
@@ -2874,13 +2867,13 @@ void write_triggers(ByteWriter& w, const std::vector<StoryTrigger>& v) {
     for (const StoryTrigger& t : v) write_trigger(w, t);
 }
 
-bool read_triggers(ByteReader& r, std::vector<StoryTrigger>& v, uint32_t version) {
+bool read_triggers(ByteReader& r, std::vector<StoryTrigger>& v) {
     const uint32_t n = read_count(r);
     v.clear();
     v.reserve(n);
     for (uint32_t i = 0; i < n && r.ok(); ++i) {
         StoryTrigger t;
-        if (!read_trigger(r, t, version)) return false;
+        if (!read_trigger(r, t)) return false;
         v.push_back(std::move(t));
     }
     return r.ok();
@@ -2895,8 +2888,8 @@ std::string StorySession::save_blocker() const {
 void StorySession::write(ByteWriter& w) const {
     w.u32(kStorySaveVersion);
     w.u64(frame_).f64(seconds_);
-    // v6 (mcx6): the RANDOM_STORY counter and the plot definition edits (v8: + each one's tactical flag, then the
-    // RANDOM_STORY stream), applied by read() once the save passed its checks.
+    // mcx6: the RANDOM_STORY counter, the plot definition edits (each with its tactical flag), then the RANDOM_STORY
+    // stream, applied by read() once the save passed its checks.
     {
         save_io::Out a(w);
         a(random_story_count_);
@@ -2982,37 +2975,20 @@ void StorySession::write(ByteWriter& w) const {
 
 bool StorySession::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if (version < 1 || version > kStorySaveVersion) return false;
+    if (!r.ok() || !save_version_current("story (StorySession)", version, {kStorySaveVersion})) return false;
     const uint64_t frame = r.u64();
     const double seconds = r.f64();
-    uint32_t random_story_count = 0;
+    // The definition edits, applied below once every check passed (they add plots: counts).
+    const uint32_t random_story_count = r.u32();
     std::vector<DefinitionEdit> def_edits;
-    SimRng random_story_rng;
-    if (version >= 6) {  // the definition edits, applied below once every check passed (they add plots: counts)
-        random_story_count = r.u32();
-        if (version >= 8) {
-            save_io::In a(r);
-            a.seq(def_edits, kEditFields);
-        } else {  // v6 / v7: the edits before their tactical flag (the field list less its last field; no longer written)
-            const uint32_t n = read_count(r);
-            for (uint32_t i = 0; i < n && r.ok(); ++i) {
-                DefinitionEdit e;
-                e.kind = r.u8();
-                e.set = r.u32();
-                e.a = r.str();
-                e.b = r.str();
-                def_edits.push_back(std::move(e));
-            }
-        }
-        for (const DefinitionEdit& e : def_edits)
-            if (e.kind > 1) r.fail();
-        if (version >= 8) {
-            if (!random_story_rng.read(r)) return false;
-        } else if (random_story_count != 0) {
-            random_story_rng.seed(kRandomStorySalt ^ random_story_count);  // [port] older saves drew the free RNG
-        }
-        if (!r.ok()) return false;
+    {
+        save_io::In a(r);
+        a.seq(def_edits, kEditFields);
     }
+    for (const DefinitionEdit& e : def_edits)
+        if (e.kind > 1) r.fail();
+    SimRng random_story_rng;
+    if (!random_story_rng.read(r) || !r.ok()) return false;
     // The edits to undo and to apply: the session's current ones are replaced by the save's. Galactic and tactical edits
     // change different plot sets, so each group keeps its own order. Tactical ones apply only to an attached tactical set
     // (pass 2 of a battle load; pass 1 keeps them for it).
@@ -3068,9 +3044,7 @@ bool StorySession::read(ByteReader& r) {
             return false;
     }
     std::vector<StoryTrigger> triggers, pending_host, pending_ui;
-    if (!read_triggers(r, triggers, version) || !read_triggers(r, pending_host, version) ||
-        !read_triggers(r, pending_ui, version))
-        return false;
+    if (!read_triggers(r, triggers) || !read_triggers(r, pending_host) || !read_triggers(r, pending_ui)) return false;
     std::vector<uint8_t> destroyed_seen(read_count(r));
     for (uint8_t& d : destroyed_seen) d = r.u8();
     const bool destroyed_init = r.boolean();
@@ -3083,14 +3057,6 @@ bool StorySession::read(ByteReader& r) {
         battle->kind = r.i32();
         battle->attacker = r.i32();
         battle->defender = r.i32();
-        if (version < 7) {  // the old snapshot's base flag and (owner, CategoryMask) list: no reader any more
-            (void)r.boolean();
-            const uint32_t nm = read_count(r);
-            for (uint32_t i = 0; i < nm && r.ok(); ++i) {
-                (void)r.i32();
-                (void)r.u64();
-            }
-        }
         const uint32_t nn = read_count(r);
         for (uint32_t i = 0; i < nn && r.ok(); ++i) {
             const int32_t owner = r.i32();
@@ -3124,30 +3090,26 @@ bool StorySession::read(ByteReader& r) {
         e.via = r.str();
     }
     if (!read_strings(r, lines) || !read_strings(r, lua_messages) || !r.ok()) return false;
-    bool has_holocron = false;
+    const bool has_holocron = r.boolean();
     std::span<const uint8_t> holocron_bytes;
-    if (version >= 3) {
-        has_holocron = r.boolean();
-        if (has_holocron) holocron_bytes = r.raw(r.u32());
-        if (!r.ok()) return false;
-    }
+    if (has_holocron) holocron_bytes = r.raw(r.u32());
+    if (!r.ok()) return false;
     Sty1Save sty1;
-    if (version >= 4 && !read_sty1(r, sty1, version)) return false;
-    std::vector<int32_t> comp[2];  // v7: the orbit record; older saves: none recorded
-    if (version >= 7)
-        for (std::vector<int32_t>& v : comp) {
-            v.resize(read_count(r));
-            for (int32_t& c : v) c = r.i32();
-        }
-    // v2: the attached tactical story (stage 2; see the header for the two load passes).
-    bool has_tac = false, has_set = false, has_own = false;
+    if (!read_sty1(r, sty1)) return false;
+    std::vector<int32_t> comp[2];  // the orbit record
+    for (std::vector<int32_t>& v : comp) {
+        v.resize(read_count(r));
+        for (int32_t& c : v) c = r.i32();
+    }
+    // The attached tactical story (stage 2; see the header for the two load passes).
+    bool has_set = false, has_own = false;
     uint64_t tac_start = 0;
     double tac_spf = 0.0;
     TacticalResume tac_id;
     SetIn tac_set;
     std::span<const uint8_t> own_bridge;
     std::vector<Tactical::Pending> pending;
-    if (version >= 2) has_tac = r.boolean();
+    const bool has_tac = r.boolean();
     if (has_tac) {
         tac_start = r.u64();
         tac_spf = r.f64();
@@ -3168,7 +3130,7 @@ bool StorySession::read(ByteReader& r) {
         }
         pending.resize(read_count(r));
         for (Tactical::Pending& p : pending) {
-            if (!read_trigger(r, p.trigger, version)) return false;
+            if (!read_trigger(r, p.trigger)) return false;
             const uint8_t kind = r.u8();
             if (kind > static_cast<uint8_t>(TacticalStoryEvent::Count)) r.fail();
             p.kind = static_cast<TacticalStoryEvent>(kind);
@@ -3183,16 +3145,14 @@ bool StorySession::read(ByteReader& r) {
         }
         has_own = r.boolean();
         if (has_own) own_bridge = r.raw(r.u32());
-        if (version >= 9) {  // mcx4 t09
-            tac_id.has_sandbox = true;
-            tac_id.sandbox = r.boolean();
-            tac_id.sandbox_built = r.boolean();
-            tac_id.sandbox_player = r.i32();
-            const uint32_t n = read_count(r);
-            for (uint32_t i = 0; i < n && r.ok(); ++i) {
-                tac_id.sandbox_types.push_back(r.u32());
-                tac_id.sandbox_paid.push_back(r.u8());
-            }
+        // mcx4 t09: the sandbox spawner objectives
+        tac_id.sandbox = r.boolean();
+        tac_id.sandbox_built = r.boolean();
+        tac_id.sandbox_player = r.i32();
+        const uint32_t n = read_count(r);
+        for (uint32_t i = 0; i < n && r.ok(); ++i) {
+            tac_id.sandbox_types.push_back(r.u32());
+            tac_id.sandbox_paid.push_back(r.u8());
         }
     }
     if (!r.ok() || !r.done()) return false;
@@ -3231,7 +3191,7 @@ bool StorySession::read(ByteReader& r) {
         ByteReader mr(tac_set.model);
         if (!s.model.read(mr) || !mr.ok() || !mr.done() || tac_set.fired_seen > s.model.fired().size()) return false;
     }
-    // The holocron (v3; older saves: none) after the models, then its references re-linked to the loaded plot sets (the
+    // The holocron after the models, then its references re-linked to the loaded plot sets (the
     // tactical one only in pass 2, when the battle is rebuilt).
     lua::StoryHolocron* holo = !sets_.empty() ? &sets_.front()->model.holocron()
                                : tactical_ && tactical_->set ? &tactical_->set->model.holocron() : nullptr;
@@ -3251,13 +3211,11 @@ bool StorySession::read(ByteReader& r) {
         tactical_->start_frame = tac_start;
         tactical_->spf = tac_spf;
         tactical_->pending = std::move(pending);
-        if (tac_id.has_sandbox) {  // mcx4 t09 (v9)
-            tactical_->sandbox = tac_id.sandbox;
-            tactical_->sandbox_built = tac_id.sandbox_built;
-            tactical_->sandbox_player = tac_id.sandbox_player;
-            tactical_->sandbox_types.assign(tac_id.sandbox_types.begin(), tac_id.sandbox_types.end());
-            tactical_->sandbox_paid = tac_id.sandbox_paid;
-        }
+        tactical_->sandbox = tac_id.sandbox;  // mcx4 t09
+        tactical_->sandbox_built = tac_id.sandbox_built;
+        tactical_->sandbox_player = tac_id.sandbox_player;
+        tactical_->sandbox_types.assign(tac_id.sandbox_types.begin(), tac_id.sandbox_types.end());
+        tactical_->sandbox_paid = tac_id.sandbox_paid;
         if (Set* s = tactical_->set.get()) {
             s->credits_seen = tac_set.credits_seen;
             s->last_credits = tac_set.last_credits;
@@ -3295,7 +3253,7 @@ bool StorySession::read(ByteReader& r) {
     autoresolve_planets_ = std::move(autoresolve_planets);
     comp_local_ = std::move(comp[0]);  // mcx6 t03
     comp_other_ = std::move(comp[1]);
-    gates_ = std::move(sty1.gates);  // STY1 lane B (defaults for a version-3 save)
+    gates_ = std::move(sty1.gates);  // STY1 lane B
     tutorial_ = std::move(sty1.tutorial);
     reinforce_off_ = std::move(sty1.reinforce_off);
     retreat_off_ = std::move(sty1.retreat_off);
@@ -3314,13 +3272,13 @@ void StorySession::write_scripts(ByteWriter& w) const {
         for (const Script& sc : s.scripts) {
             w.u32(sc.plot).str(sc.name).f64(sc.rate).f64(sc.last_service).boolean(sc.serviced);
             w.u64(static_cast<uint64_t>(sc.errors_seen));
-            put_section(w, [&sc](ByteWriter& sub) { lua::write_script_block(sub, *sc.vm); });  // v4
+            put_section(w, [&sc](ByteWriter& sub) { lua::write_script_block(sub, *sc.vm); });
         }
     };
     w.u32(kStoryScriptsVersion);
     w.u32(static_cast<uint32_t>(sets_.size()));
     for (const auto& sp : sets_) write_set(*sp);
-    const Set* tac = tactical_ ? tactical_->set.get() : nullptr;  // v2: the tactical set's scripts
+    const Set* tac = tactical_ ? tactical_->set.get() : nullptr;  // the tactical set's scripts
     w.boolean(tac != nullptr);
     if (tac) write_set(*tac);
 }
@@ -3354,7 +3312,7 @@ bool StorySession::read_scripts(ByteReader& r) {
         return true;
     };
     const uint32_t version = r.u32();
-    if (version < 1 || version > kStoryScriptsVersion) return false;
+    if (!r.ok() || !save_version_current("story.lua (StorySession scripts)", version, {kStoryScriptsVersion})) return false;
     const uint32_t nsets = read_count(r);
     if (!r.ok() || nsets != sets_.size()) return false;
     std::vector<Set*> targets;
@@ -3363,7 +3321,7 @@ bool StorySession::read_scripts(ByteReader& r) {
         if (!parse_set(in[i]) || !matches(*sets_[i], in[i])) return false;
         targets.push_back(sets_[i].get());
     }
-    const bool has_tac = version >= 2 && r.boolean();
+    const bool has_tac = r.boolean();
     if (has_tac) {
         std::vector<ScriptIn> tac;
         if (!parse_set(tac)) return false;
@@ -3375,11 +3333,10 @@ bool StorySession::read_scripts(ByteReader& r) {
     }
     if (!r.ok() || !r.done()) return false;
     if (tactical_ && tactical_->set && !has_tac) return false;  // a tactical story the save does not have
-    // Each read is all-or-nothing (see read() for a later refusal). v4: the script block (legacy docs/re/LUA_SAVE.md §2 / §4): it names
+    // Each read is all-or-nothing (see read() for a later refusal). The script block (legacy docs/re/LUA_SAVE.md §2 / §4): it names
     // the script and its thread records; the session's rebuilt VM (a galactic set's: Base_Definitions and main already
     // ran at start()) is replaced whole, keeping only its host attachments (ScriptLoad::Any); a resumed battle's tactical
     // VM was made by name and ran nothing (#954), so it must still be the from-save instance (ScriptLoad::FromSave).
-    // Earlier versions hold the bare image.
     for (size_t i = 0; i < in.size(); ++i)
         for (size_t k = 0; k < in[i].size(); ++k) {
             ByteReader vr(in[i][k].vm);
@@ -3387,7 +3344,7 @@ bool StorySession::read_scripts(ByteReader& r) {
             lua::LuaVm& vm = *target.vm;
             const lua::ScriptLoad mode = target.from_save ? lua::ScriptLoad::FromSave : lua::ScriptLoad::Any;
             std::string err;
-            const bool ok = version >= 4 ? lua::read_script_block(vr, vm, mode, &err) : vm.read(vr);
+            const bool ok = lua::read_script_block(vr, vm, mode, &err);
             if (!ok || !vr.ok() || !vr.done()) {
                 if (!err.empty()) log::write(log::Level::Warn, "story", "cannot load script '" + in[i][k].name + "': " + err);
                 return false;

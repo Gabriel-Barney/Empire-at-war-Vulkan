@@ -204,6 +204,28 @@ static void test_synthetic() {
         const uint64_t tb = digest(trunc);
         ByteReader rt(cut);
         CHECK(!trunc.read(rt) && digest(trunc) == tb);
+        // Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #959: v1
+        // and v2 were read before): the same bytes stamped with an older version are refused, change nothing, and each
+        // refusal names the chunk and system, the saved version and the version this build reads on the "save" channel.
+        CHECK(w.bytes().size() > 4 && w.bytes()[0] == 3);
+        std::vector<std::string> warnings;
+        log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
+            if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+        });
+        for (uint8_t v = 1; v < 3; ++v) {
+            std::vector<uint8_t> older = w.bytes();
+            older[0] = v;
+            StoryModel old;
+            CHECK(old.add_plot("Story_Test.xml", kPlot, true, "Story_Test", &err) == 0);
+            const uint64_t ob = digest(old);
+            ByteReader rv(older);
+            CHECK(!old.read(rv) && digest(old) == ob);
+        }
+        log::set_sink(nullptr);
+        CHECK(warnings.size() == 2);
+        CHECK(!warnings.empty() && warnings.back().find("StoryModel") != std::string::npos &&
+              warnings.back().find("save version 2") != std::string::npos &&
+              warnings.back().find("reads only version 3") != std::string::npos);
     }
     // OI lua (STORY §7 item 3): T9 time = (float)(mode frame) x seconds-per-frame, in float.
     CHECK(StoryModel::t9_seconds(150, 1.0f / 30.0f) == static_cast<double>(150.0f * (1.0f / 30.0f)));

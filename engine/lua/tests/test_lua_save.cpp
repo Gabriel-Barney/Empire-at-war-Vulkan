@@ -667,6 +667,30 @@ static void test_bridges() {
             ByteReader head(w.bytes());
             CHECK(head.u32() == 4 && head.u32() == 9 && head.u32() == 2);
         }
+        {  // Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #959: v2
+           // and v3 were read before): the same bytes stamped with an older version are refused, change nothing, and each
+           // refusal names the chunk and system, the saved version and the version this build reads on the "save" channel.
+            std::vector<std::string> warnings;
+            const log::Level level = log::min_level();
+            log::set_min_level(log::Level::Warn);
+            log::set_sink([&warnings](log::Level lv, std::string_view channel, std::string_view message) {
+                if (lv == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+            });
+            for (uint8_t v = 1; v < 4; ++v) {
+                std::vector<uint8_t> older = w.bytes();
+                older[0] = v;
+                ObjectBridge old;
+                old.set_hint(1, "x");
+                ByteReader ro(older);
+                CHECK(!old.read(ro) && old.state_count() == 1 && old.find_state(1) && old.find_state(1)->hint == "x");
+            }
+            log::set_sink(nullptr);
+            log::set_min_level(level);
+            CHECK(warnings.size() == 3);
+            CHECK(!warnings.empty() && warnings.back().find("ObjectBridge") != std::string::npos &&
+                  warnings.back().find("save version 3") != std::string::npos &&
+                  warnings.back().find("reads only version 4") != std::string::npos);
+        }
         StateHasher ha, hb;
         a.hash(ha);
         b.hash(hb);

@@ -3904,7 +3904,7 @@ void ObjectBridge::hash(StateHasher& h) const {
 // ---- N1 save / load ----
 
 namespace {
-constexpr uint32_t kBridgeSaveVersion = 4;  // 2: S7 t15 A1 ability-signal counts; 3: mcx6 t04 hidden sub-objects; 4: mcx6 end-cinematic suspensions (2, 3 still read)
+constexpr uint32_t kBridgeSaveVersion = 4;  // 2: S7 t15 A1 ability-signal counts; 3: mcx6 t04 hidden sub-objects; 4: mcx6 end-cinematic suspensions (only the current version loads)
 // ScriptObjectState's flags in save order (shared by write and read).
 template <class S>
 auto bridge_flags(S& s) {
@@ -3944,13 +3944,13 @@ void ObjectBridge::write(ByteWriter& w) const {
     }
     w.u32(static_cast<uint32_t>(ability_signals_.size()));
     for (const auto& [id, n] : ability_signals_) w.i32(id).u32(n);
-    // Version 3: the objects with hidden sub-objects (Hide_Sub_Object), id order.
+    // The objects with hidden sub-objects (Hide_Sub_Object), id order.
     w.u32(static_cast<uint32_t>(hidden_sub_objects_.size()));
     for (const auto& [id, meshes] : hidden_sub_objects_) {
         w.i32(id).u32(static_cast<uint32_t>(meshes.size()));
         for (const std::string& m : meshes) w.str(m);
     }
-    // Version 4: the objects Do_End_Cinematic_Cleanup suspended, id order.
+    // The objects Do_End_Cinematic_Cleanup suspended, id order.
     uint32_t suspended = 0;
     for (const auto& [id, e] : objects_) suspended += e.has_object && e.object.end_cinematic_suspended ? 1u : 0u;
     w.u32(suspended);
@@ -3960,7 +3960,7 @@ void ObjectBridge::write(ByteWriter& w) const {
 
 bool ObjectBridge::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if (version < 2 || version > kBridgeSaveVersion || !r.ok()) return false;
+    if (!r.ok() || !save_version_current("story.bridge (ObjectBridge)", version, {kBridgeSaveVersion})) return false;
     const uint32_t orders = r.u32();
     uint32_t n = r.u32();
     if (!r.ok() || n > r.remaining() / 40) return false;
@@ -4049,8 +4049,7 @@ bool ObjectBridge::read(ByteReader& r) {
         ability_signals.emplace(id, k);
     }
     std::map<ObjectId, std::vector<std::string>> hidden_sub_objects;
-    if (version >= 3) {  // hidden sub-objects (their own map; a save written before they moved out of the
-                         // per-object states has the same layout)
+    {  // hidden sub-objects (their own map)
         n = r.u32();
         if (!r.ok() || n > r.remaining() / 8) return false;
         ObjectId last = 0;
@@ -4063,7 +4062,7 @@ bool ObjectBridge::read(ByteReader& r) {
             for (uint32_t k = 0; k < nm; ++k) v.push_back(r.str());
         }
     }
-    if (version >= 4) {  // end-cinematic suspensions
+    {  // end-cinematic suspensions
         n = r.u32();
         if (!r.ok() || n > r.remaining() / 4) return false;
         ObjectId last = 0;

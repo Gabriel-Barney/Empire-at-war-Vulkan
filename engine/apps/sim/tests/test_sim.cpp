@@ -3226,6 +3226,7 @@ struct Result {
     bool ability_ok = false;  // #252: no ability LAND_ON / DEPLOY before the apply
     size_t holocron = 0;      // q6 t14
     bool holocron_saved = false;
+    bool old_versions_refused = false;  // #959
 };
 
 static Result run(const objects::GameObjectTypes& types, const FileProvider& files, int32_t workers) {
@@ -3381,6 +3382,44 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
         out.holocron_saved = h->size() == 1 && story.read(rd) && h->size() == 1 && h->entries()[0].tag == "Era_Tag" &&
                              h->entries()[0].read && h->entries()[0].model == &story.model(0) && h->entries()[0].chapter == 2;
     }
+    // Only the current versions are read (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #959: "story"
+    // v1 - v9 and "story.lua" v1 - v3 were read before): the session's bytes stamped with an older version are refused,
+    // and each refusal names the chunk, the saved version and the version this build reads on the "save" log channel.
+    {
+        ByteWriter ws, wl;
+        story.write(ws);
+        story.write_scripts(wl);
+        std::vector<std::string> warnings;
+        const log::Level level = log::min_level();
+        log::set_min_level(log::Level::Warn);
+        log::set_sink([&warnings](log::Level lv, std::string_view channel, std::string_view message) {
+            if (lv == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+        });
+        bool refused = ws.bytes().size() > 4 && ws.bytes()[0] == 10 && wl.bytes().size() > 4 && wl.bytes()[0] == 4;
+        for (uint8_t v = 1; v < 10; ++v) {
+            std::vector<uint8_t> older = ws.bytes();
+            older[0] = v;
+            ByteReader ro(older);
+            refused = refused && !story.read(ro);
+        }
+        for (uint8_t v = 1; v < 4; ++v) {
+            std::vector<uint8_t> older = wl.bytes();
+            older[0] = v;
+            ByteReader ro(older);
+            refused = refused && !story.read_scripts(ro);
+        }
+        log::set_sink(nullptr);
+        log::set_min_level(level);
+        const auto names = [&warnings](size_t i, const char* chunk, const char* saved, const char* reads) {
+            return i < warnings.size() && warnings[i].find(chunk) != std::string::npos &&
+                   warnings[i].find(saved) != std::string::npos && warnings[i].find(reads) != std::string::npos;
+        };
+        ByteReader rs(ws.bytes()), rl(wl.bytes());  // the current bytes still read
+        out.old_versions_refused = refused && warnings.size() == 12 &&
+                                   names(8, "story (StorySession)", "save version 9", "reads only version 10") &&
+                                   names(11, "story.lua (StorySession scripts)", "save version 3", "reads only version 4") &&
+                                   story.read(rs) && story.read_scripts(rl);
+    }
     return out;
 }
 }  // namespace story_wave1
@@ -3420,6 +3459,7 @@ static void test_story_wave1() {
     CHECK(a.ability_ok && a.log.find(" Ability_Land_A ") < a.log.find(" Neutralized ") &&
           a.log.find(" Ability_Deploy_A ") < a.log.find(" Neutralized "));
     CHECK(a.holocron == 1 && a.holocron_saved);  // q6 t14
+    CHECK(a.old_versions_refused);  // #959
     CHECK(a.log.find("UiSelectUnit") != std::string::npos && a.log.find("PlanetDestroyed") != std::string::npos);
     CHECK(!a.log.empty() && a.log == b.log);
     std::printf("story wave 1: %zu log bytes, identical for 0/1/4/15 workers: %s\n", a.log.size(), a.log == b.log ? "yes" : "NO");
