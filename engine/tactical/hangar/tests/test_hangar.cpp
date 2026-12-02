@@ -10,12 +10,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
@@ -1404,6 +1406,33 @@ std::vector<uint8_t> bytes_of(const S& s) {
     return w.bytes();
 }
 
+// docs/DECISIONS.md "Save versions: only the current one until 1.0" (#961): `bytes` (a current image, u32 version first)
+// stamped with each of `older` is refused by `read`, and each refusal warns on the "save" log channel naming `chunk`, the
+// saved version and `current`.
+template <class Read>
+void check_old_versions_refused(const std::vector<uint8_t>& bytes, std::initializer_list<uint32_t> older, uint32_t current,
+                                const std::string& chunk, Read&& read) {
+    std::vector<std::string> warnings;
+    alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
+        if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
+    });
+    for (const uint32_t v : older) {
+        std::vector<uint8_t> img = bytes;
+        for (int i = 0; i < 4; ++i) img[static_cast<size_t>(i)] = static_cast<uint8_t>(v >> (8 * i));
+        ByteReader r(img);
+        CHECK(!read(r));
+    }
+    alamo::log::set_sink(nullptr);
+    CHECK(warnings.size() == older.size());
+    size_t k = 0;
+    for (const uint32_t v : older) {
+        CHECK(k < warnings.size() && warnings[k].find(chunk) != std::string::npos &&
+              warnings[k].find("save version " + std::to_string(v) + ";") != std::string::npos &&
+              warnings[k].find("reads only version " + std::to_string(current)) != std::string::npos);
+        ++k;
+    }
+}
+
 // The scripted_digest battle (two carriers, squadrons lost every 97 frames), with World::step split at the host step so
 // a save can hold pending launch requests.
 void hangar_scene(World& w) {
@@ -1506,9 +1535,8 @@ void test_hangar_save() {
     std::vector<uint8_t> bad = hg_bytes;
     bad.push_back(0);
     CHECK(rejected(bad));
-    bad = hg_bytes;
-    bad[0] = 4;  // versions 1 to 3 are read (#135: 3); 4 is unknown
-    CHECK(rejected(bad));
+    // only version 3 (#135) is read: 1 and 2 (read before #961) and the unknown 4 are refused
+    check_old_versions_refused(hg_bytes, {1u, 2u, 4u}, 3u, "battle.hangar (Hangar)", [&c](ByteReader& r) { return c.hg->read(r); });
     bad = hg_bytes;
     bad[4] = 3;  // descriptor count 3, the battle has 2
     CHECK(rejected(bad));
@@ -1561,16 +1589,13 @@ void test_contents_production_loops_save() {
     tp.enqueue(0, 3, 9, 0.1f, 0, 1);
     for (uint32_t f = 1; f <= 10; ++f) tp.update(f);
     CHECK(tp.completed().size() == 2);
-    {  // a version 1 production (no queue byte, no counts) still loads
-        ByteWriter w1;
-        w1.u32(1).u32(5).u32(1).u32(1);
-        w1.u32(4).i32(0).i32(1).i32(7).u32(30).u32(20).u32(0);  // one order, v1 layout
-        w1.u32(0);
-        TacticalProduction old(30);
-        ByteReader r1(w1.bytes());
-        CHECK(old.read(r1) && old.queue(0).size() == 1 && old.queue(0)[0].queue == 0 && old.built_count(0, 7) == 0);
-    }
     const std::vector<uint8_t> pb = bytes_of(tp);
+    {  // only version 2 is read: a version 1 production (read before #961, no queue byte, no counts) is refused
+        TacticalProduction old(30);
+        const std::vector<uint8_t> old_before = bytes_of(old);
+        check_old_versions_refused(pb, {1u}, 2u, "battle.hangar (Production)", [&old](ByteReader& r1) { return old.read(r1); });
+        CHECK(bytes_of(old) == old_before);
+    }
     ByteReader rp(pb);
     CHECK(tp2.read(rp) && bytes_of(tp2) == pb && tp2.completed().size() == 2 && tp2.count_type(0, 7) == 1);
     uint32_t diverged = 0;
@@ -1656,21 +1681,9 @@ void test_contents_production_loops_save() {
     bad[4 + 4 + 132 + 4 + 4] = 9;
     ByteReader reb(bad);
     CHECK(accepted == 0 && !e3.read(reb) && bytes_of(e3) == e3_before);
-    // version 2 (no catch frame) still reads, with no saber in flight; version 3 (the catch frame 40:
-    // in flight up to it, which is also the end) too; other versions do not.
-    for (const uint32_t version : {2u, 3u, 1u, 5u}) {
-        ByteWriter w2;
-        w2.u32(version).u32(1);
-        w2.i32(4).u8(0).u8(0).u8(1).u8(1).u8(1).u32(10).u32(15).u32(10);
-        if (version == 3) w2.u32(40);
-        w2.u32(0);
-        EngineLoops e4(10.0f);
-        ByteReader r4(w2.bytes());
-        const bool ok = e4.read(r4);
-        CHECK(ok == (version == 2 || version == 3));
-        if (ok) CHECK(e4.has_holster(4) && e4.holster_drawn(4) && e4.suppressed(4) && e4.saber_in_flight(4) == (version == 3));
-        if (ok && version == 3) CHECK(e4.saber_catch_frame(4) == 40 && e4.saber_end_frame(4) == 40);
-    }
+    // only version 4 is read: 2 (no catch frame) and 3 (the cu8i catch frame), read before #961, are refused, as are 1 and 5
+    check_old_versions_refused(eb, {1u, 2u, 3u, 5u}, 4u, "battle.hangar (EngineLoops)", [&e3](ByteReader& r4) { return e3.read(r4); });
+    CHECK(bytes_of(e3) == e3_before);
     {  // version 4: an end frame before the throw, or a throw / catch without an end, is refused
         for (const std::array<uint32_t, 3> t : {std::array<uint32_t, 3>{50, 0, 40}, std::array<uint32_t, 3>{50, 60, 0}}) {
             ByteWriter w2;

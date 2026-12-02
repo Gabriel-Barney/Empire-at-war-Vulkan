@@ -3,6 +3,7 @@
 
 #include "battle_test_fixture.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/bindings.hpp"
@@ -1089,6 +1090,7 @@ struct S4Run {
     // #51 t04: the "battles" chunk written and read back while a battle is pending across a tick (a galactic save taken
     // between the SET_TACTICAL_MAP override and the battle start), and the started battle's story_map flag.
     bool pending_saved = false, pending_reloaded = false, story_map = false;
+    bool pending_old_refused = false;  // #961: the chunk stamped with versions 1-5 is refused, the warnings name it
 };
 
 terrain::MapData s4_map(bool sensor = false) {
@@ -1207,6 +1209,25 @@ S4Run run_s4_battle(const Data& d, const FileProvider& files, int32_t workers, i
         if (!out.pending_saved && battles.battle_pending()) {
             ByteWriter w;
             battles.write_state(w);
+            {  // #961: only version 6 is read (1-5 were read before): each older stamp is refused before anything changes
+                std::vector<std::string> warnings;
+                alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
+                    if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
+                });
+                out.pending_old_refused = w.bytes().size() > 4 && w.bytes()[0] == 6;
+                for (uint8_t v = 1; v < 6; ++v) {
+                    std::vector<uint8_t> older = w.bytes();
+                    older[0] = v;
+                    ByteReader ro(older);
+                    out.pending_old_refused = out.pending_old_refused && !battles.read_state(ro);
+                }
+                alamo::log::set_sink(nullptr);
+                out.pending_old_refused = out.pending_old_refused && warnings.size() == 5;
+                for (size_t k = 0; k < warnings.size(); ++k)
+                    out.pending_old_refused = out.pending_old_refused && warnings[k].find("battles") != std::string::npos &&
+                                              warnings[k].find("save version " + std::to_string(k + 1) + ";") != std::string::npos &&
+                                              warnings[k].find("reads only version 6") != std::string::npos;
+            }
             ByteReader r(w.bytes());
             out.pending_reloaded = battles.read_state(r);  // the pending battle's map is loaded again (maps[1])
             out.pending_saved = true;
@@ -1513,7 +1534,7 @@ void test_s4_battle(const Data& d) {
     CHECK(started_line);
     // #51 t04: the linked mission waits one tick pending with the SET_TACTICAL_MAP override; the "battles" chunk written and
     // read back then loads the map again and keeps the story_map flag, so the battle-load screen is still the Mission pair.
-    CHECK(n.pending_saved && n.pending_reloaded && n.story_map);
+    CHECK(n.pending_saved && n.pending_reloaded && n.pending_old_refused && n.story_map);
     CHECK(n.maps.size() == 2 && n.maps[0] == "S4_Land_Alt" && n.maps[1] == "S4_Land_Alt");
     const S4Run c4 = run_s4_battle(d, files, 4, 1);
     CHECK(c4.log == c.log && !first_divergence(c.crc, c4.crc).diverged);

@@ -311,9 +311,8 @@ public:
     // counter (a primary store's shared counter gets the same value from every store of that game).
     // False and nothing changed (store and counter) on a version / mode / kind / types mismatch, an
     // inconsistent list or truncated data. Like SimRng / StoryModel it does not require r.done(): the
-    // caller checks that at the end of its chunk. Version 2 adds the carried types at the end; a version 1
-    // save still loads (no carried types). Version 3 adds the landing persist flags after them (v1 / v2 load
-    // with none).
+    // caller checks that at the end of its chunk. Version 2 adds the carried types at the end, version 3 the
+    // landing persist flags after them; only the current version is read (#961: versions 1 and 2 were read before).
     static constexpr uint32_t kSaveVersion = 3;
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);

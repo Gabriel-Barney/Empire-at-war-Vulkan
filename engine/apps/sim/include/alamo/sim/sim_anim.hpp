@@ -104,8 +104,8 @@ public:
     // N1 save chunk "anim" (owner: n2-host): u32 version 4, u32 mode depth, then per mode bottom -> top: bool has-world;
     // if so a section with AnimBehaviors::write, a section with AnimWorld::write (primary world), i32 max_seen, the
     // pending death clones (u32 count; per clone i32 id, u8 kind, bool planned, bool spin, i32 type, u32 variant, then #359
-    // bool copied, i32 slot type, u32 slot variant, bool slot loop, f32 slot frame, f32 slot speed (unused when not copied); version 3: without the
-    // slot (not copied); version 2: the id list then the kinds, unplanned), the event-row ids, the muzzles (id, hardpoint, bone, until). read() validates every mode
+    // bool copied, i32 slot type, u32 slot variant, bool slot loop, f32 slot frame, f32 slot speed (unused when not copied)), the
+    // event-row ids, the muzzles (id, hardpoint, bone, until). Only version 4 is read (#961: 2 and 3 were). read() validates every mode
     // on scratch copies, then reads the live worlds in place (battle hooks / script bridges hold pointers to them): rows
     // come back with the host's model choice (the store object's type, else the corpse's), nothing is re-created at
     // the next sync (max_seen restored) and no RNG is drawn. Not saved: the secondary (cosmetic) worlds - re-created at

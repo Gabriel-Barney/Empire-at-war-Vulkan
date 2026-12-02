@@ -1486,17 +1486,36 @@ static void test_store_save() {
         ByteReader r(bytes);
         CHECK(s2.read(r) && r.done() && store_digest(s2) == store_digest(s1) && s2.id_counter().next() == s1.id_counter().next());
     }
-    // version 1 (no carried-type section) and version 2 (no landing-persist section) saves still
-    // load; this store has no transports, so the v3 save ends with two empty sections (u32 0 each).
-    for (const uint8_t ver : {uint8_t{1}, uint8_t{2}}) {
-        std::vector<uint8_t> old = saved;
-        CHECK(old.size() > 8 && old[old.size() - 8] == 0 && old[old.size() - 1] == 0);
-        old[0] = ver;
-        old.resize(old.size() - (ver == 1 ? 8u : 4u));
-        IdCounter iv;
-        ObjectStore v(ModeKind::Space, StoreKind::Primary, types, &iv);
-        ByteReader r(old);
-        CHECK(v.read(r) && r.done() && store_bytes(v) == saved);  // a moved on after the save point; it saves as v3
+    // Only version 3 is read (docs/DECISIONS.md "Save versions: only the current one until 1.0"): version 1 (no
+    // carried-type section) and version 2 (no landing-persist section), read before #961, are refused - in their own
+    // layout (this store has no transports, so the v3 save ends with two empty sections, u32 0 each) and as the current
+    // bytes stamped with the old version - and each refusal names the chunk and its version on the "save" log channel.
+    {
+        std::vector<std::string> warnings;
+        const alamo::log::Level min_level = alamo::log::min_level();  // main() keeps only errors
+        alamo::log::set_min_level(alamo::log::Level::Warn);
+        alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
+            if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
+        });
+        for (const uint8_t ver : {uint8_t{1}, uint8_t{2}})
+            for (const bool own_layout : {true, false}) {
+                std::vector<uint8_t> old = saved;
+                CHECK(old.size() > 8 && old[old.size() - 8] == 0 && old[old.size() - 1] == 0);
+                old[0] = ver;
+                if (own_layout) old.resize(old.size() - (ver == 1 ? 8u : 4u));
+                IdCounter iv;
+                ObjectStore v(ModeKind::Space, StoreKind::Primary, types, &iv);
+                const std::vector<uint8_t> v_before = store_bytes(v);
+                ByteReader r(old);
+                CHECK(!v.read(r) && store_bytes(v) == v_before);
+            }
+        alamo::log::set_sink(nullptr);
+        alamo::log::set_min_level(min_level);
+        CHECK(warnings.size() == 4);
+        for (size_t k = 0; k < warnings.size(); ++k)
+            CHECK(warnings[k].find("objects (ObjectStore)") != std::string::npos &&
+                  warnings[k].find(k < 2 ? "save version 1;" : "save version 2;") != std::string::npos &&
+                  warnings[k].find("reads only version 3") != std::string::npos);
     }
     remove_all_long(root, ec);
 }

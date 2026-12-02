@@ -380,29 +380,13 @@ bool CampaignBattles::read_state(ByteReader& r) {
         m.kind = static_cast<galactic::ConflictKind>(kind);
         m.plots = r.str();
     };
-    const uint32_t version = r.u32();
-    if (version < 1 || version > kBattlesSaveVersion) return false;
+    if (!save_version_current("battles", r.u32(), {kBattlesSaveVersion})) return false;
     const uint32_t fought = r.u32();
     const bool fog_active = r.boolean(), fog_render = r.boolean(), ar_requested = r.boolean(), direct = r.boolean();
     const uint8_t last = r.u8();
     if (last > static_cast<uint8_t>(CorruptionStart::MissionQueued)) r.fail();
     std::vector<std::string> log(read_count(r));
     for (std::string& l : log) l = r.str();
-    // v1-3: the per-planet pad records lived here {u32 planet, u32 n, n x {u32 type, f32 x, y, z, i32 level, i32 value}};
-    // they move to the planets' built_objects below (v4 keeps them in the galactic save).
-    std::vector<std::pair<PlanetIndex, std::vector<galactic::PersistedBuiltObject>>> pads(version < 4 ? read_count(r) : 0u);
-    for (auto& [planet, recs] : pads) {
-        planet = static_cast<PlanetIndex>(r.u32());
-        recs.resize(read_count(r));
-        for (galactic::PersistedBuiltObject& p : recs) {
-            p.type = r.u32();
-            p.x = r.f32();
-            p.y = r.f32();
-            p.z = r.f32();
-            p.base_level = r.i32();
-            p.owner = r.i32();
-        }
-    }
     std::vector<CorruptionMission> queued(read_count(r));
     for (CorruptionMission& m : queued) read_mission(m);
     CorruptionMission active;
@@ -416,28 +400,26 @@ bool CampaignBattles::read_state(ByteReader& r) {
 #endif
     std::vector<std::string> ai_log(read_count(r));
     for (std::string& l : ai_log) l = r.str();
-    const uint8_t flight = version >= 2 ? r.u8() : uint8_t{0};
+    const uint8_t flight = r.u8();
     galactic::BattleRequest req;
     if (flight != 0) {
         save_io::In in(r);
         request_io(in, req);
-        if (version >= 3) in(req.linked);
-        if (version >= 4) in(req.sandbox);
-        if (version >= 5) in(req.story_map);  // older saves: false (the Battle pair)
+        in(req.linked);
+        in(req.sandbox);
+        in(req.story_map);
     }
-    // v6 (#916): a running battle's pad record types at its start. An older save has none: its rebuild adds no record
-    // types, as before v6.
-    std::vector<uint32_t> pad_types(flight == 2 && version >= 6 ? read_count(r) : 0u);
+    std::vector<uint32_t> pad_types(flight == 2 ? read_count(r) : 0u);  // #916: a running battle's pad record types at its start
     for (uint32_t& t : pad_types) t = r.u32();
-    LinkedState linked_state;  // v3 (older saves: the defaults, no record)
-    if (version >= 3) read_linked(r, linked_state);
+    LinkedState linked_state;
+    read_linked(r, linked_state);
     if (!r.ok() || !r.done() || flight > 2) return false;
     // The battle in flight. Running: without a battle (load pass 1) the request is staged for rebuild(); with one (pass 2,
     // after the rebuild) it must be the saved battle. Pending: the map is loaded again (the battle is pushed at the next hook).
     if (flight == 2 && battle_ &&
         (req.info.kind != pending_req_.info.kind || req.info.planet != pending_req_.info.planet || req.map != pending_req_.map))
         return false;
-    if (flight == 2 && battle_ && version >= 6 && pad_types != battle_->pad_start_types()) return false;  // #916: rebuilt from them
+    if (flight == 2 && battle_ && pad_types != battle_->pad_start_types()) return false;  // #916: rebuilt from them
     if (flight != 2 && battle_) return false;  // a running battle the save does not have
     terrain::MapData map;
     if (flight == 1 && !load_battle_map(loader_, req, map)) return false;
@@ -448,10 +430,7 @@ bool CampaignBattles::read_state(ByteReader& r) {
     direct_ = direct;
     last_corruption_ = static_cast<CorruptionStart>(last);
     log_ = std::move(log);
-    if (!pads.empty())
-        if (GalacticMode* gm = host_->galactic_mode(); gm && gm->sim())
-            for (auto& [planet, recs] : pads)
-                if (std::vector<galactic::PersistedBuiltObject>* dst = gm->sim()->built_objects(planet)) *dst = std::move(recs);
+
     corruption_queued_ = std::move(queued);
     corruption_active_ = std::move(active);
     lk_ = std::move(linked_state);
