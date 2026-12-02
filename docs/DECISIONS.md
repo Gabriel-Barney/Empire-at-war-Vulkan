@@ -696,7 +696,7 @@ again before any tick compared chunk by chunk; a delayed comparison of a loaded 
 lint that checks the fields of saved inner records, piloted on one record in #925; save fixtures the continue test
 lacks) and Phase 2 (load order: one step after every chunk is read, a first pass that fails loudly, no story Lua run
 during a load). Phase 3 (one shared write / read / hash codec) is not covered. Whether to split battle setup into a
-load skeleton and a new-battle step is decided after Phase 1 shows how much the rebuild leaks.
+load skeleton and a new-battle step was decided after Phase 1: no split ("A battle load keeps the rebuild").
 
 - **A run with no save is unchanged.** A pull request under this exception keeps every CRC log of a run that never
   loads a save byte-identical; what it changes after a load it declares on its `Behaviour:` line. Two changes are
@@ -737,3 +737,30 @@ the replay. #957 implements this (`GameSession::save_written`, called by `save_g
 
 Why: a replay has no dialog, so a record taken when the dialog opens is one a replay of the same commands can never
 produce.
+
+## A battle load keeps the rebuild
+
+Gabriel, 2026-12-01 (#955, delegated: the recommended option).
+
+A save taken during a battle keeps loading as it does now: `CampaignBattles::rebuild` runs the battle's full
+`TacticalBattle::setup()` between the two load passes, and pass 2 replaces what it made. `setup()` is not split into a
+load skeleton and a new-battle step.
+
+- **The comparisons are the guard.** The re-save comparison (#943) and the delayed comparison (#944) keep running in
+  `alamo_sim_save_continue` and in the headless `--save-check` (#963). A chunk they find differing is fixed in the
+  system that leaks; it is listed as known only while its fix is open.
+- **What setup makes, a load can unmake.** A change that lets setup-made state go away mid-battle also clears the
+  rebuilt copy when the save has none. The known case is #917: removing a cash point when its structure dies.
+- **No new effect outside the saved state.** A step added to `setup()` whose effect lands outside what pass 2 reads
+  (Lua, a host callback, anything a later save does not hold) is skipped on a rebuild, as the tactical story scripts
+  are since #954. The one such step left, the object-script attach of the objects setup spawns, is covered by the
+  `space_object_script` fixture (#947).
+
+Revisit when a comparison finds a leak that a fix in the leaking system cannot close.
+
+Why: across the 14 save-continue fixtures and the 11 retail save-checks the comparisons found no differing chunk, and
+any leak they are built for (saved state setup leaves, unsaved state that drives the simulation) fails a test that
+names the chunk. A skeleton would move the map load's derived state (cash points, obstacle stamps, the map's
+statistics and team swap, the type tables' order) from "made again by setup" to "saved or recomputed". That changes every battle
+load and likely the battle save version, for roughly 600 to 1,000 lines in about 12 files, and each moved item is a new
+place for the next escape.
