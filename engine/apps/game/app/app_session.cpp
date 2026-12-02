@@ -686,6 +686,7 @@ void App::session_started(const std::vector<std::string>& diag) {
     map_marker_sent_.clear();
     story_cursor_ = 0;
     corruption_speech_seen_ = 0;  // #62 t05: a new battles host
+    hologram_reset();  // #331
     story_ui_.reset();  // L1/S4 wave 1: a new session's UI state
     reward_cursor_.clear();  // ... and its story reward media from the start
     story_present_story_ = nullptr;  // the presenter starts afresh (a reused story address must not keep the old locks)
@@ -764,6 +765,7 @@ void App::end_session() {
     if (ui_.load.is_open()) ui_.load.close();
     battle_view_pending_ = false;
     load_intro_frames_ = 0;
+    hologram_reset();  // #331 its talking head ends with the session
     if (light_loop_held()) {  // the HUD's Light_Loop ends with the session (light_loop_step no longer runs)
         advisor_movie_.stop(audio_);
         gpu_.hud.clear_image_page(kAdvisorPage);

@@ -238,17 +238,30 @@ public:
     //              Corruption_N_Mission_Commencing_Speech_Event is queued; without one the faction's
     //              SFXEvent_Tactical_Corruption_Mission_Commencing plays 2D instead.
     //   Success / Failure (the mission's end; Success also for a direct corruption): Corruption_N_Success_Speech_Event /
-    //              Corruption_N_Failure_Speech_Event is queued (none: silent). [port] the planet data +0x2e4 gate on the
-    //              success line [M, meaning unknown] is taken as set; the *_Bink_Hologram_Name talking head is not shown.
+    //              Corruption_N_Failure_Speech_Event is queued (none: silent). corruption_speech still queues it
+    //              directly, but the game no longer calls it for these two: #331 (docs/re/AUDIO_BINARY_ANSWERS.md §5 [H])
+    //              retail hands the line and its Corruption_N_*_Bink_Hologram_Name talking head to the galactic mode's
+    //              External Hologram (game::ExternalHologram), and only when the planet's
+    //              ENABLE_GALACTIC_CORRUPTION_HOLOGRAM flag (+0x2e4, default on) is set.
     // True when something was queued or played.
     enum class CorruptionSpeech : uint8_t { Commencing, Success, Failure };
     struct CorruptionSlot {
         int32_t type = -1;  // Corruption_N_Type (CorruptionTypeEnum)
         std::string commencing, success, failure;
+        std::string success_bink, failure_bink;  // #331 Corruption_N_Success / _Failure_Bink_Hologram_Name (0x371650 / 0x371370)
     };
     static std::vector<CorruptionSlot> corruption_slots(const objects::GameObjectTypes& types, objects::TypeIndex planet_type);
     static std::string_view corruption_speech_event(std::span<const CorruptionSlot> slots, int32_t type, CorruptionSpeech kind);
+    // #331: the talking head of the first slot of that type: success_bink / failure_bink ("" for Commencing or none).
+    static std::string_view corruption_bink(std::span<const CorruptionSlot> slots, int32_t type, CorruptionSpeech kind);
     bool corruption_speech(CorruptionSpeech kind, std::span<const CorruptionSlot> slots, int32_t type);
+    // #331 the External Hologram's speech queue reads (AudioSystem; inactive host: 0 / false / ""):
+    //   hologram_speech  queues `event` like speech() (0x321170) and returns its queue ticket (0 = not queued)
+    //   speech_pending   the ticket's line is still queued or playing (0x320d50)
+    //   current_speech   the speech event playing now (0x320c80; "" none)
+    uint32_t hologram_speech(std::string_view event);
+    bool speech_pending(uint32_t ticket) const;
+    std::string current_speech() const;
     // Movie music (STRATEGIC_GAPS §7.3 / §7.4), called by MovieSlot for the movie's Movies.xml flags: movie_started with the
     // movie-music flag (Has_Credits, +0xD0) starts mode 14 music (kCreditsMusicEvent [M for the name]; one pass, then the
     // previous music resumes), with Halt_Game_Music (+0xD4) stops the game's music; movie_cue = a MusicEvent_Frame cue

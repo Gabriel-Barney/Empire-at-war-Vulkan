@@ -638,6 +638,7 @@ void App::frame() {
     }
     lua_presentation();
     linked_ui_step();  // after this frame's Lua ops
+    hologram_step();  // #331 the corruption talking head (External Hologram), every galactic frame, story or not
     story_reward_step();  // L1/S4 wave 1: START_MOVIE / MULTIMEDIA reward media
     story_script_frame();  // the script's bars / camera moves / camera rewards, mode-change reset
     if (screen() == Screen::Galactic && session_) galactic_screens();

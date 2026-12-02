@@ -251,8 +251,15 @@ void lock_test() {
     s.on_reward("HIDE_SMUGGLE_SLOT", P{"NalHutta"}, 0.0, 0);
     s.on_reward("SHOW_SPECIAL_SLOT", P{"NalHutta_Prologue", "CORRUPTION_SLOT", "0"}, 0.0, 0);
     CHECK(!s.slot_forced("NalHutta", "SMUGGLE") && !s.slot_forced("NalHutta_Prologue", "CORRUPTION"));
+    // #331 (reward 0x8c -> planet +0x2e4): on by default, off with a 0, on again with a 1 (or no flag).
+    CHECK(s.corruption_hologram("Kuat") && s.corruption_hologram("Shola"));
+    s.on_reward("ENABLE_GALACTIC_CORRUPTION_HOLOGRAM", P{"Kuat", "0"}, 0.0, 0);
+    CHECK(!s.corruption_hologram("KUAT") && s.corruption_hologram("Shola"));
     s.on_reward("ENABLE_GALACTIC_CORRUPTION_HOLOGRAM", P{"Kuat", "1"}, 0.0, 0);
     CHECK(s.corruption_hologram("KUAT"));
+    s.on_reward("ENABLE_GALACTIC_CORRUPTION_HOLOGRAM", P{"Shola", "0"}, 0.0, 0);
+    s.on_reward("ENABLE_GALACTIC_CORRUPTION_HOLOGRAM", P{"Shola"}, 0.0, 0);
+    CHECK(s.corruption_hologram("Shola"));
     // Camera commands and TUTORIAL_DIALOG queue for the host.
     s.on_reward("POSITION_CAMERA", P{"Bothawui", "0,-80,0"}, 0.0, 0);
     s.on_reward("SELECT_PLANET", P{"Ryloth"}, 0.0, 0);
@@ -397,7 +404,7 @@ void feed_everything(game::StoryPresenter& s) {
     s.on_reward("HIDE_AUTORESOLVE", P{}, t, 2);
     s.on_reward("USE_RETRY_DIALOG", P{}, t, 2);
     s.on_reward("ACTIVATE_RETRY_DIALOG", P{}, t, 2);
-    s.on_reward("ENABLE_GALACTIC_CORRUPTION_HOLOGRAM", P{"Kuat", "1"}, t, 0);
+    s.on_reward("ENABLE_GALACTIC_CORRUPTION_HOLOGRAM", P{"Kuat", "0"}, t, 0);
     s.on_reward("SHOW_SMUGGLE_SLOT", P{"NalHutta"}, t, 0);
     s.on_reward("SHOW_RAID_SLOT", P{"Tatooine"}, t, 0);
     s.on_reward("HIDE_RAID_SLOT", P{"Tatooine"}, t, 0);
@@ -471,6 +478,7 @@ void same_presenter(game::StoryPresenter& a, double ta, game::StoryPresenter& b,
     for (uint8_t m = 0; m < 3; ++m) CHECK(a.advisor_enabled(m) == b.advisor_enabled(m) && a.next_hint_index(m) == b.next_hint_index(m));
     for (const char* f : {"REBEL", "EMPIRE"}) CHECK(a.retreat_disabled(f) == b.retreat_disabled(f));
     for (const char* p : {"KUAT", "RYLOTH"}) CHECK(a.corruption_hologram(p) == b.corruption_hologram(p));
+    CHECK(!b.corruption_hologram("KUAT") && b.corruption_hologram("RYLOTH"));  // #331 the turned-off planet survives the load
     for (const char* p : {"NalHutta", "Tatooine", "Kuat", "Corulag", "NalHutta_Prologue"})
         for (const char* sl : {"SMUGGLE", "RAID", "STEAL", "CORRUPTION"}) CHECK(a.slot_forced(p, sl) == b.slot_forced(p, sl));
     CHECK(a.handled() == b.handled());

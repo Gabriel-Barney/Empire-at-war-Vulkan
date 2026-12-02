@@ -359,9 +359,14 @@ std::span<const StoryPresenter::RewardHandler> StoryPresenter::reward_handlers()
         {"ACTIVATE_RETRY_DIALOG", [](P& s, const RC&) { s.retry_requested_ = true; }},
         {"ENABLE_GALACTIC_CORRUPTION_HOLOGRAM",
          [](P& s, const RC& c) {
+             // #331 (reward 0x8c -> planet behaviour +0x2e4 [H], set by the behaviour's constructor [M]): the flag is on
+             // until the story turns it off; hologram_ keeps the planets turned off as "!NAME" (a pre-#331 save's plain
+             // "NAME" entries, the planets it turned on, read as on, so the save layout is unchanged).
              if (param(c.p, 1).empty()) return;
-             if (flag_at(c, 2, true)) s.hologram_.insert(upper(param(c.p, 1)));
-             else s.hologram_.erase(upper(param(c.p, 1)));
+             const std::string name = upper(param(c.p, 1));
+             s.hologram_.erase(name);
+             if (flag_at(c, 2, true)) s.hologram_.erase("!" + name);
+             else s.hologram_.insert("!" + name);
          }},
         {"SHOW_SMUGGLE_SLOT", [](P& s, const RC& c) { s.force_slot(c, "SMUGGLE", true); }},
         {"HIDE_SMUGGLE_SLOT", [](P& s, const RC& c) { s.force_slot(c, "SMUGGLE", false); }},
@@ -534,7 +539,7 @@ bool StoryPresenter::component_flashing(std::string_view component, double now) 
 }
 
 bool StoryPresenter::retreat_disabled(std::string_view faction) const { return retreat_off_.count(upper(faction)) != 0; }
-bool StoryPresenter::corruption_hologram(std::string_view planet) const { return hologram_.count(upper(planet)) != 0; }
+bool StoryPresenter::corruption_hologram(std::string_view planet) const { return hologram_.count("!" + upper(planet)) == 0; }
 bool StoryPresenter::slot_forced(std::string_view planet, std::string_view slot) const {
     return slots_.count(upper(planet) + "|" + upper(slot)) != 0;
 }

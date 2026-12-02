@@ -193,3 +193,43 @@ can desync [M, inferred; not observed].
 the line state (state, index) in the sim, and a line length taken from data, not from the audio host. One such rule is
 the length of the event's first file (sample frames / sample rate, read from game data at load) rounded up to 30 Hz
 ticks, plus one tick between the two lines. A missing file or a failed read would give one tick per line.
+
+## 5. The corruption talking head: the galactic "External Hologram" (#331)
+
+Source: the FoC retail decompilation (`corruption__StarWarsG.exe`). Addresses are image offsets.
+
+- `0x371650` returns the type's `Corruption_N_Success_Bink_Hologram_Name` for corruption kind N (+0x2530 / +0x26d0 /
+  +0x2870 ...). `0x371370` returns `Corruption_N_Failure_Bink_Hologram_Name` (+0x2578 ...) [H].
+- There are two callers. `0x28bf10` handles a corruption battle's end: the success pair when the local player is the
+  corrupter, the failure pair when the local corrupter lost. `0x52bf50` handles direct corruption. Both test the planet
+  behaviour's +0x2e4 flag first and then call `0x362510(galactic mode, speech, bink)` [H].
+- `0x362510` stores the pair only if nothing is pending or running: +0x2d8 speech, +0x2e0/+0x2f0 the Bink name, +0x2d4
+  the running speech id. Otherwise the pair is dropped [H].
+- `0x3639d0`, the galactic mode's frame update, logs the "External Hologram" strings [H]:
+  - While a pair is running and its speech is no longer pending (`0x320d50`), it stops the Bink (`0x30ac40`) and
+    clears the state.
+  - It acts on a pending pair only while `DAT_140a785a8` is 0. That is read as "no modal dialog open" [M].
+  - If another speech is current (`0x320c80`), the pair is aborted.
+  - Otherwise it queues the speech (`0x321170`) and plays the Bink looping with `0x2fc7a0(name, 1)` on
+    `DAT_140b27f60`. That object is the command bar's advisor movie slot, the one the story's `*_Loop` talking heads
+    and the tactical intro movie use [H].
+  - It also shows a subtitle line [M], which the port does not show.
+- The +0x2e4 flag is set by story reward `ENABLE_GALACTIC_CORRUPTION_HOLOGRAM` (0x8c): param1 is the planet and param2
+  is passed through `atoi`, so 0 turns it off [H]. The planet behaviour's constructor `FUN_1404b54f0` sets it to 1 [M].
+  The Underworld campaign turns it off and on again for Honoghr_Story, Shola, Mandalore_Story and Kuat.
+- In the vanilla FoC `PLANETS.XML`, every corruption speech slot has a Bink: 144 slots, none without one.
+- So the speech and the head are gated together by the hologram flag. Before #331 the port played the success and
+  failure speech on its own, whatever the flag.
+
+**The port** (`game::ExternalHologram`, `App::hologram_step`, `GameAudioHost::corruption_bink`):
+
+- `offer` is `0x362510`. `update` is `0x3639d0`'s state machine, called on every galactic frame, story or not. The
+  modal test is `ui_.gui.has_focus()`.
+- The Start action queues the line (`GameAudioHost::hologram_speech`, a ticket) and opens the Bink looping on the
+  advisor slot. The Stop action fires when the ticket is no longer pending, and it stops the slot only if it still
+  plays the hologram's movie.
+- [port] A pair with an empty Bink is refused. The vanilla data has none.
+- [port] A story dialog's movie already on the slot keeps it. The line still plays.
+- [port] The flag is kept in the story presenter's hologram set as "!PLANET" for a disabled planet, so the presenter's
+  save version does not change. A planet with no reward is on, the constructor default.
+- The Commencing line (`0x52bf50`'s other speech) is not a hologram pair and plays as before.

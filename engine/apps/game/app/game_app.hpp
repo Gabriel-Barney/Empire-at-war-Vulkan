@@ -32,6 +32,7 @@
 #include "alamo/game/benchmark_save.hpp"
 #include "alamo/game/host_text.hpp"  // #137: UTF-8 host paths
 #include "alamo/game/benchmark_scenario.hpp"
+#include "alamo/game/external_hologram.hpp"  // #331
 #include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/game_controls.hpp"
 #include "alamo/game/game_data.hpp"
@@ -1024,6 +1025,14 @@ private:
     void update_radar();
     void corruption_speech_feedback();  // #62 t05
     size_t corruption_speech_seen_ = 0;  // CampaignBattles::corruption_speech read position (reset per session)
+    // #331 the galactic mode's External Hologram (external_hologram.hpp): the corruption success / failure line with its
+    // Bink talking head on the advisor slot. hologram_step runs it every galactic frame; hologram_ticket_ = its line's
+    // speech queue ticket, hologram_movie_ = the advisor movie it opened ("" none).
+    game::ExternalHologram hologram_;
+    uint32_t hologram_ticket_ = 0;
+    std::string hologram_movie_;
+    void hologram_step();
+    void hologram_reset();
     ui::RadarFieldPaint radar_world_box() const;  // the top tactical mode's bounds (unset: RadarFieldPaint's default box)
     void build_radar_terrain();                   // radar_terrain_ for the current battle (#69 t04)
 
