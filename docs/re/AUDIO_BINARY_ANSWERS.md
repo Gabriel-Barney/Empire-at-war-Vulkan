@@ -95,3 +95,68 @@ presentation only: no story event, since `0x707670` calls no `0x3284c0`. The gam
 and SFXEvent_Target_Affected on the planet through the same `GameAudioHost::galactic_ability_effect` as the other
 galactic abilities. The light effects and particles of `0x48e4d0`, and its Is_2D branch, are not ported for galactic
 abilities (every one plays 3D at its object).
+
+## 4. What ends a hero-clash talking exchange (#655)
+
+Answers the one open question of #655: the end of a talking exchange (mode 4) follows **real audio playback**, polled
+once per main-loop frame. It is not a fixed duration or a frame count [H].
+
+**The dispatch.** The speech-done list `0x140b2b378` is the `DynamicVectorClass<void(*)(SpeechEventClass const*)>` at
+SpeechEventManager (`0x140b2b300`) +0x78; the array is at +0x80 and the count at +0x88 (ctor `0x3207e0`) [H].
+
+- Three callbacks are registered: `0x322400` (the clash dialogue, `0x3226e0`), then `0x32e230` and `0x107ed0` (the
+  init chain right after "TheSFXConversationManager.System_Initialize") [H].
+- The only code that walks the list is `0x321dc0`, SpeechEventManager System_Update [H]. It does two things to the
+  queue's front entry (`{event, playing flag +8, language +0xc, stream handle +0x10, file index +0x14}`):
+  1. **Playing:** it polls `0x22ccf0(&0x140a7dfe0, handle)`. That returns true only while
+     `AIL_stream_status(stream) == 4` (SMP_PLAYING) [H for the code, M for the Miles constant]. While true, it returns.
+     Otherwise it logs "Speech stream ended naturally (System_Update)", removes the entry and calls every callback with
+     the event (re-entry guard `0x140b2b390`) [H].
+  2. **Not started:** it picks one of the event's files with `0x1ffb40(&0x140a13e20, ..)` (the unsynced UI random,
+     not the sim one `0x140a13e24` that `0x6ad230` uses), builds `Data\Audio\Speech\<language>\<file>` (the language
+     table `0x140a14190` indexed by +0xc; a non-zero language localizes the name, `0x200240`) and starts it with
+     `0x22ca30` (Miles `AIL_open_stream` / `AIL_start_stream`) [H].
+- `0x321dc0` is called from the frame function `0x5d990` once per main-loop iteration, after the game-logic update
+  (`0x2c2910` / `0x2c0c70`). It is not a sim-tick job. It runs only while `0x1409cf314` is set (cleared on
+  WM_ACTIVATEAPP deactivate, `0x60c60`) and while the manager's pause count (+4) is 0 [H].
+- The time stamp written into each stream (`timeGetTime()`, `0x22ca30`) is not read by the speech path [H for
+  `0x321dc0`].
+
+**So a talking exchange lasts** [H by the code, M for the frame order]:
+
+- line 1's playback, plus one main-loop frame to start line 2 (the callback only queues it, `0x321170`), plus line 2's
+  playback;
+- and then until the next sim step of `0x6ad230` sees state 3 / 4 (`0x3223f0` false).
+- The length depends on the machine's frame rate, the speech language, the file variant (unsynced random) and Miles
+  stream timing.
+- **The queue is FIFO and shared with all other speech** [H]. The start `0x3225a0` kills every other line first. A
+  line queued while line 1 plays (an advisor line, for one) plays before line 2 does, and so lengthens the exchange.
+  That other speech can be local to one player [M, not traced].
+
+**When the line cannot play** [H unless marked]:
+
+- `0x22ca30` returns -1 when the stream manager has no Miles driver (`*this == 0` or driver +0xff0 == 0), when its
+  enable byte (+8) is 0, when the stream limit is full of higher-priority streams, or when `AIL_open_stream` fails (a
+  missing file [M: the Miles behaviour]). `0x321dc0` then calls every callback at once and drops the entry.
+- So with no sound device, audio off or a missing file, each line ends one main-loop frame after it is queued. The
+  exchange ends after about two frames (one or two sim steps). **It does not hang.**
+- A stream evicted by a higher-priority one is no longer found by `0x22ccf0`, so it counts as ended [H].
+- When TheSpeechEventManager is not initialized, the name lookup `0x320a50` fails. `0x3225a0` then sets state 0 and
+  the exchange ends on the next step. Talking then repeats every other exchange, one step each, which is what the
+  port's stub does today [H].
+- **It can stall** while the window is inactive: `0x5d990` skips `0x321dc0` and the manager's pause count is raised.
+  The game-pause paths `0xa2fe0` / `0xa3b80` / `0x31f870` also raise it. If the sim keeps running (multiplayer), the
+  talking exchange holds until the window is active again [H for the skip, M for the sim running on].
+- A killed line (`0x321830`) never calls the callbacks. It goes to the story "killed name list" (`0x140b15418` +0xa0)
+  instead [H].
+
+**Multiplayer** [H for the references]: nothing treats the conversation state as sync state. Only `0x3223c0`,
+`0x3223f0`, `0x322400`, `0x3225a0`, `0x3226e0`, `0x322730`, `0x322780`, `0x6ac1b0`, `0x6ad230` and the static init
+`0x7ef6a0` read or write `0x140a17250` / `0x140b2b398` / `0x140b2b3a0`. No save, CRC or network code reads them.
+Since the talk state gates a synced draw (`0x6ac1b0`) and the exchange timing, a flag-Yes mod in retail multiplayer
+can desync [M, inferred; not observed].
+
+**For the port** [port]: retail has no deterministic rule to copy. A port that keeps docs/SIMULATION.md's rules needs
+the line state (state, index) in the sim, and a line length taken from data, not from the audio host. One such rule is
+the length of the event's first file (sample frames / sample rate, read from game data at load) rounded up to 30 Hz
+ticks, plus one tick between the two lines. A missing file or a failed read would give one tick per line.
