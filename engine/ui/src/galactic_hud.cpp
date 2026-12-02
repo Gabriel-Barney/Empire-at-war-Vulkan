@@ -611,6 +611,41 @@ void GalacticHud::set_build_tab(bool space) {
     buttons_.play_sfx("GUI_Dial_Switch_SFX", space ? space_tab_ : planet_tab_);
 }
 
+// #75 t04 [port]: measure the resource row's three items where they are drawn (the bone plus Text_Offset; the pop icon at
+// Icon_Offset, half its atlas width times Scale to its right edge) and narrow what would run into the next one.
+void GalacticHud::fit_resource_row() {
+    for (const int32_t ci : {tech_, credits_})
+        if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).text_width_scale = 1.0f;
+    if (!fonts_ || !table_ || tech_ < 0 || pop_ < 0 || credits_ < 0) return;
+    struct Item {
+        float anchor = 0.0f, width = 0.0f;
+        bool placed = false;
+    };
+    auto item = [&](int32_t ci) {
+        Item it;
+        const auto u = static_cast<uint32_t>(ci);
+        const ComponentPlacement& p = layout_.placement(u);
+        const ButtonRuntime& r = buttons_.state(u);
+        if (!p.placed || r.hidden || r.text.empty()) return it;
+        const CommandBarComponent& c = (*table_)[u];
+        it.placed = true;
+        it.anchor = p.center.x + c.text_offset.x;
+        it.width = measure_text_block(*fonts_, canvas_, r.text, 0.0f, button_text_style(c, *fonts_, canvas_)).width;
+        return it;
+    };
+    const Item tech = item(tech_), pop = item(pop_), credits = item(credits_);
+    if (!pop.placed) return;
+    const CommandBarComponent& pc = (*table_)[static_cast<size_t>(pop_)];
+    float icon_right = layout_.placement(static_cast<uint32_t>(pop_)).center.x + pc.icon_offset.x;
+    if (atlas_ && !pc.icon_texture.empty())
+        if (const AtlasEntry* e = atlas_->find(pc.icon_texture.front())) icon_right += 0.5f * static_cast<float>(e->width) * pc.scale;
+    constexpr float kGap = 4.0f;  // canvas units between two items [port]
+    const GalacticResourceRowFit fit = galactic_resource_row_fit(tech.anchor, tech.placed ? tech.width : 0.0f, pop.anchor, pop.width,
+                                                                 icon_right, credits.anchor, credits.placed ? credits.width : 0.0f, kGap);
+    buttons_.state(static_cast<uint32_t>(tech_)).text_width_scale = fit.tech;
+    buttons_.state(static_cast<uint32_t>(credits_)).text_width_scale = fit.credits;
+}
+
 void GalacticHud::build_bar(const GalacticHudFrame& f) {
     // ui4 t12 (GALACTIC_DIALOGS §5.1.1, 0x3e8a80): an inaccessible surface forces the space tab and disables the land tab;
     // the tab buttons show the current tab Selected, the dial its arrow (land: Icon_Alternate 1 i_button_dial_right,
@@ -654,6 +689,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
     }
     set_text(day_, f.day >= 0 ? label("TEXT_CYCLES", U"Day", f.day, U" ") : std::u32string());
     set_text(tech_, f.tech >= 0 ? label("TEXT_TECH", U"Tech", f.tech, U" ") : std::u32string());
+    fit_resource_row();
     const GalacticPlanetInfo* sel = selected_ >= 0 ? &f.planets[static_cast<size_t>(selected_)] : nullptr;
     // GALACTIC_DIALOGS §5.3 (25.jpg): planet name in capitals and planet income, both in the owner's colour; the owner's
     // emblem on Text_Allegiance_A; the credits symbol is the font's '$' (blue like the number in 25.jpg, so not the fixed
@@ -2016,6 +2052,14 @@ void GalacticHud::build(const GalacticHudFrame& f) {
                                            tooltip_cfg_);
     }
     stats_.hit_boxes = static_cast<uint32_t>(hits_.size());
+}
+
+GalacticResourceRowFit galactic_resource_row_fit(float tech_left, float tech_w, float pop_right, float pop_w, float icon_right,
+                                                 float credits_right, float credits_w, float gap) {
+    GalacticResourceRowFit out;
+    if (tech_w > 0.0f && pop_w > 0.0f) out.tech = fit_width_scale(tech_w, pop_right - pop_w - gap - tech_left);
+    if (credits_w > 0.0f) out.credits = fit_width_scale(credits_w, credits_right - gap - icon_right);
+    return out;
 }
 
 GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets) {

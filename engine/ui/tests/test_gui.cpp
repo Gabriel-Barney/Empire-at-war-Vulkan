@@ -2275,6 +2275,20 @@ void test_galactic_hud() {
         // Credit amounts carry the credits symbol ('$' in the EmpireAtWar fonts).
         CHECK(text_of("Text_Credits") == U"$ 13,000" && text_of("Text_Day_Credits") == U"$ 1,668");
         CHECK(text_of("Text_Day_Counter") == U"Day: 1" && text_of("Text_Tech_Level") == U"Tech: 3");
+        {  // #75 t04 [port]: the resource row keeps "Tech: n" clear of the population text and the credits clear of the
+           // population icon, narrowing a line that would reach the next item (at most to half); a row that fits is unchanged.
+            const GalacticResourceRowFit fits = galactic_resource_row_fit(-446.0f, 40.0f, -328.0f, 50.0f, -297.0f, -223.0f, 60.0f, 4.0f);
+            CHECK(fits.tech == 1.0f && fits.credits == 1.0f);
+            // tech from -446, 60 wide; pop text ends at -328, 50 wide (left edge -378): room for 68 - 4 = 64 -> fits.
+            CHECK(galactic_resource_row_fit(-446.0f, 60.0f, -328.0f, 50.0f, -297.0f, -223.0f, 60.0f, 4.0f).tech == 1.0f);
+            // 80 wide: narrowed to 64 / 80.
+            const GalacticResourceRowFit tight = galactic_resource_row_fit(-446.0f, 80.0f, -328.0f, 50.0f, -297.0f, -223.0f, 90.0f, 4.0f);
+            CHECK(std::fabs(tight.tech - 64.0f / 80.0f) < 1e-5f);
+            // credits end at -223, 90 wide (left edge -313) past the icon's right edge -297: room for 74 - 4 = 70.
+            CHECK(std::fabs(tight.credits - 70.0f / 90.0f) < 1e-5f);
+            // never below half.
+            CHECK(galactic_resource_row_fit(-446.0f, 400.0f, -328.0f, 50.0f, -297.0f, -223.0f, 600.0f, 4.0f).tech == 0.5f);
+        }
         CHECK(h2.stats().radar_blips == 2 && h2.stats().radar_view);
         {  // #575 (0x3d1260): retail's fixed +-380 x +-460 extent, whatever the planets' spread, for the blips and the click
             const GalacticRadarFit fx = galactic_radar_fit(g.planets);
