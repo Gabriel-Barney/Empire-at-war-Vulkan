@@ -39,6 +39,11 @@
 // file it was loaded from chunk by chunk (save_compare.hpp: same chunks, order, versions and bytes). This catches what a
 // load leaves of the rebuild's setup and a read that does not match its write. A difference prints the fixture, the tick,
 // the chunk and its first differing byte; one listed in kKnownResave (filed under #909) is printed, not failed.
+// #944: the continuous run also saves at every checkpoint (which changes nothing: its checkpoint records are the golden).
+// The reloaded run's save at each checkpoint (of the session loaded at the one before) equals the continuous run's save
+// there, chunk by chunk; and a third run per fixture loads once, at its first battle checkpoint, and its save at every
+// later checkpoint equals the continuous run's (as do its checkpoint records). This catches unsaved state that drives the
+// simulation, hashed or not. Known differences are listed in kKnownDelayed, as for #943.
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
@@ -477,6 +482,8 @@ std::vector<std::string> share_groups(const TacticalBattle& b, const TacticalMod
 
 // #943: the known differences of a re-save before any tick (each filed as a sub-issue of #909): printed, not failed.
 const std::vector<save_compare::KnownDifference> kKnownResave = {};
+// #944: the known differences of a loaded run's later save from the continuous run's (likewise filed and printed).
+const std::vector<save_compare::KnownDifference> kKnownDelayed = {};
 
 // The chunk differences of a fixture's save comparisons: per chunk, how many comparisons it differed in and the first.
 struct SaveDiffs {
@@ -515,6 +522,9 @@ struct SaveDiffs {
 struct RunResult {
     std::vector<Checkpoint> checkpoints;
     SaveDiffs resave;  // #943: each loaded session's save before any tick against the file it was loaded from
+    std::map<uint64_t, SaveFile> saves;  // #944: the continuous run's save at each checkpoint (where saving is allowed)
+    SaveDiffs delayed;                   // #944: a loaded run's later saves against the continuous run's
+    uint64_t first_load_tick = 0;        // the tick of the run's first load (0: none yet)
     std::map<uint64_t, std::vector<std::string>> answers;  // checkpoint tick -> lookup answers (the reloaded run: after the load)
     std::map<uint64_t, std::vector<std::string>> abilities;  // #146: checkpoint tick -> POWER_TO_WEAPONS states (likewise)
     std::map<uint64_t, float> bombard_delays;                 // #418: checkpoint tick -> the BOMBARD_DELAY override (likewise)
@@ -608,38 +618,60 @@ bool through_bytes(const SaveFile& save, SaveFile& out, const std::string& what)
     return false;
 }
 
-RunResult run(const Data& d, const Fixture& f, uint32_t workers, bool reload) {
+// #944: a loaded run's save at `tick` (`got`; null: refused, `why`) against the continuous run's save there.
+void compare_delayed(RunResult& r, uint64_t tick, const SaveFile* got, const std::string& why, const RunResult& reference) {
+    const auto it = reference.saves.find(tick);
+    if (got && it != reference.saves.end()) r.delayed.add(tick, it->second, *got);
+    else if (got || it != reference.saves.end()) {
+        ++r.delayed.compared;
+        r.delayed.note(tick, {"(save)", got ? "allowed, refused in the continuous run" : "refused (" + why + "), allowed in the continuous run"});
+    }
+}
+
+// The runs of a fixture: continuous (ticked straight through, saved at every checkpoint), reloaded (saved and loaded into
+// a fresh session at every checkpoint) and #944 loaded once (at its first battle checkpoint, then saved at every later one).
+enum class Mode { Continuous, Reload, LoadOnce };
+
+// `reference`: the continuous run, whose saves a loaded run's saves are compared with (#944).
+RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, const RunResult* reference = nullptr) {
     RunResult r;
     auto s = std::make_unique<Session>(d, f, workers, true);
     if (!s->gs) return r;
+    const bool continuous = mode == Mode::Continuous;
     for (uint64_t t = 0; t < f.ticks; ++t) {
         s->tick();
         collect(*s, r.checkpoints);
         const uint64_t tick = s->host->frame();
         r.last_tick = tick;
         if (tick % kCheckpoint != 0) continue;
-        if (!reload) r.record_story(tick, *s->host);  // #420
+        if (continuous) r.record_story(tick, *s->host);  // #420
         TacticalBattle* b = s->battle();
         if (b) {
             ++r.battle_checkpoints;
             check_ledger(*b, r, f.name);
-            if (!reload) r.record(tick, *b, *s->host->tactical());
+            if (continuous) r.record(tick, *b, *s->host->tactical());
         }
-        if (!reload) continue;
         std::string why;
-        if (!s->host->save_allowed(&why)) {
-            ++r.refused;
-            continue;
-        }
-        std::vector<std::string> share_want;  // #915: the saving run's share groups (the loaded battle has them before a tick)
-        uint32_t squads = 0;
-        if (b) share_want = share_groups(*b, *s->host->tactical(), squads);
+        const bool allowed = s->host->save_allowed(&why);
         SaveFile save;
-        if (!s->host->save(save, &why)) {
+        if (allowed && !s->host->save(save, &why)) {
             std::printf("  %s: save at tick %" PRIu64 " failed: %s\n", f.name, tick, why.c_str());
             r.load_ok = false;
             break;
         }
+        if (continuous) {  // #944: the reference saves (saving changes nothing: the checkpoint records stay the golden's)
+            if (allowed) r.saves.emplace(tick, std::move(save));
+            continue;
+        }
+        if (r.first_load_tick > 0 && reference) compare_delayed(r, tick, allowed ? &save : nullptr, why, *reference);  // #944
+        if (!allowed) {
+            ++r.refused;
+            continue;
+        }
+        if (mode == Mode::LoadOnce && (r.first_load_tick > 0 || !b)) continue;  // #944: one load, at the first battle checkpoint
+        std::vector<std::string> share_want;  // #915: the saving run's share groups (the loaded battle has them before a tick)
+        uint32_t squads = 0;
+        if (b) share_want = share_groups(*b, *s->host->tactical(), squads);
         SaveFile copy;
         if (!through_bytes(save, copy, std::string(f.name) + " at tick " + std::to_string(tick))) {
             r.load_ok = false;
@@ -671,6 +703,7 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, bool reload) {
             }
         }
         ++r.reloads;
+        if (r.first_load_tick == 0) r.first_load_tick = tick;
         s = std::move(fresh);
         r.record_story(tick, *s->host);  // #420: the loaded story state
         if (TacticalBattle* lb = s->battle()) {
@@ -741,8 +774,9 @@ std::string checkpoints_text(const std::vector<Checkpoint>& cps) {
 }
 
 std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
-    const RunResult a = run(d, f, workers, false);
-    const RunResult b = run(d, f, workers, true);
+    const RunResult a = run(d, f, workers, Mode::Continuous);
+    const RunResult b = run(d, f, workers, Mode::Reload, &a);
+    const RunResult c = run(d, f, workers, Mode::LoadOnce, &a);  // #944
     std::printf("  %s (%u workers): %zu checkpoints (%u in battle), %u reloads (%u in battle, %u refused), %u ledger checks\n", f.name,
                 workers, a.checkpoints.size(), a.battle_checkpoints, b.reloads, b.battle_reloads, b.refused,
                 a.ledger_checks + b.ledger_checks);
@@ -757,6 +791,20 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
     }
     b.resave.report(f.name, "re-saved before a tick", kKnownResave);  // #943
     CHECK(b.resave.compared == b.reloads);
+    // #944: a run loaded at t, saved at the next checkpoint, against the continuous run's save there; and one run loaded
+    // once, at its first battle checkpoint, against it at every later checkpoint (its CRC records too)
+    CHECK(a.load_ok && c.load_ok);
+    b.delayed.report(f.name, "loaded at a checkpoint, saved at the next", kKnownDelayed);
+    const std::string loaded_once = "loaded once at tick " + std::to_string(c.first_load_tick) + ", saved at every later checkpoint";
+    c.delayed.report(f.name, loaded_once.c_str(), kKnownDelayed);
+    c.resave.report(f.name, "loaded once, re-saved before a tick", kKnownResave);
+    CHECK(b.delayed.compared + 1 >= b.reloads);
+    CHECK(c.reloads == 1 && c.battle_reloads == 1);
+    CHECK(c.delayed.compared >= 3);
+    CHECK(c.last_tick == a.last_tick);
+    const std::string once_diff = first_difference(a.checkpoints, c.checkpoints);
+    if (!once_diff.empty()) std::printf("  %s: checkpoint CRCs differ after the one load: %s\n", f.name, once_diff.c_str());
+    CHECK(once_diff.empty());
     const std::string diff = first_difference(a.checkpoints, b.checkpoints);
     if (!diff.empty()) std::printf("  %s: checkpoint CRCs differ after a load: %s\n", f.name, diff.c_str());
     CHECK(diff.empty());
