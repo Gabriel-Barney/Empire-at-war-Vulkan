@@ -49,6 +49,9 @@
 // raises a story event at its first resume and after 20 services, a tactical story-clock event fires, and their rewards
 // set and add to a flag a STORY_FLAG event waits for. The tactical plot's event states, the flag and the script's threads
 // and service count after a load equal the continuous run's, and checkpoints (loads too) fall with main running.
+// #954: no story Lua runs while a save loads (StorySession::script_runs, a probe, does not move across SimHost::load: the
+// rebuilt battle's tactical scripts are made by name and filled from the save); a battle save whose "story.lua" chunk
+// lacks the tactical scripts fails naming story.lua.
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
@@ -568,6 +571,7 @@ struct RunResult {
     uint32_t ledger_checks = 0;
     uint32_t share_mismatches = 0, share_squads_seen = 0;  // #915: loads whose share groups differ from the saving run's
     uint32_t gate_mismatches = 0, gated_seen = 0;  // #952: loads whose pair gates / hero clash pairs differ (and gates with a host)
+    uint64_t load_script_runs = 0;  // #954: story Lua runs during the run's loads (the probe: none)
     bool ledger_ok = true, load_ok = true;
     uint64_t last_tick = 0;
 
@@ -745,11 +749,14 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
         fresh->skirmish_bought = s->skirmish_bought;  // #420: and the purchase
         fresh->flagship_killed = s->flagship_killed;  // #758: and the lead's death
         LoadReport rep;
+        const StorySession* story = fresh->host->story();
+        const uint64_t runs_before = story ? story->script_runs() : 0;  // #954
         if (!fresh->host->load(copy, &why, &rep)) {
             std::printf("  %s: load at tick %" PRIu64 " failed: %s\n", f.name, tick, rep.text().c_str());
             r.load_ok = false;
             break;
         }
+        if (story) r.load_script_runs += story->script_runs() - runs_before;
         CHECK(fresh->host->frame() == tick);
         {  // #943: the loaded session saved before any tick is the file it was loaded from
             SaveFile again;
@@ -970,6 +977,10 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
                     b.story_clock_seen ? 1 : 0, a.story_battle_seen ? 1 : 0, b.story_battle_seen ? 1 : 0);
         CHECK(a.story_clock_seen && b.story_clock_seen && a.story_battle_seen && b.story_battle_seen);
     }
+    if (f.story) {  // #954: no story Lua ran during any load (the tactical plot fixture's battle loads included)
+        std::printf("  %s: story Lua runs during the loads: %" PRIu64 " / %" PRIu64 "\n", f.name, b.load_script_runs, c.load_script_runs);
+        CHECK(b.load_script_runs == 0 && c.load_script_runs == 0);
+    }
     if (f.tactical_plot) {  // #946: checkpoints (and loads) with the tactical script's main thread running, after its events
         std::printf("  %s: tactical main thread running seen %d / %d, Tac_Clock %d / %d, Tac_Flag %d / %d\n", f.name,
                     a.tac_thread_seen ? 1 : 0, b.tac_thread_seen ? 1 : 0, a.tac_clock_seen ? 1 : 0, b.tac_clock_seen ? 1 : 0,
@@ -1158,6 +1169,51 @@ void test_pad_record_types(const Data& d, uint32_t workers) {
     }
 }
 
+// #954: a battle save of the tactical plot fixture whose "story.lua" chunk lacks the tactical set's scripts (the battle's
+// tactical scripts then have nothing to be filled from) fails to load naming story.lua; so does one whose tactical set
+// lists no scripts.
+void test_tactical_scripts_missing(const Data& d, uint32_t workers) {
+    const Fixture* fp = nullptr;
+    for (const Fixture& f : kFixtures)
+        if (f.tactical_plot) fp = &f;
+    CHECK(fp != nullptr);
+    if (!fp) return;
+    const Fixture& f = *fp;
+    auto s = std::make_unique<Session>(d, f, workers, true);
+    if (!s->gs) return;
+    for (uint64_t t = 0; t < f.ticks && (!s->battle() || s->battle()->frame() < 70); ++t) s->tick();
+    CHECK(s->battle() != nullptr && s->host->story() && s->host->story()->tactical_model());
+    if (!s->battle()) return;
+    SaveFile save;
+    std::string why;
+    CHECK(s->host->save(save, &why));
+    const SaveChunk* c = save.find("story.lua");
+    CHECK(c != nullptr);
+    if (!c) return;
+    ByteReader r(c->data);  // the story.lua layout: version, galactic set count, per set its script count (none here)
+    const uint32_t version = r.u32(), nsets = r.u32(), nscripts = r.u32();
+    CHECK(r.ok() && nsets == 1 && nscripts == 0 && r.boolean());  // the fixture's galactic plot has no script
+    for (const bool listed : {false, true}) {
+        ByteWriter w;
+        w.u32(version).u32(nsets).u32(nscripts).boolean(listed);
+        if (listed) w.u32(0);  // a tactical set with no scripts
+        SaveFile bad = save;
+        CHECK(bad.replace("story.lua", c->version, w));
+        SaveFile copy;
+        const bool decoded = through_bytes(bad, copy, std::string(f.name) + " without tactical scripts");
+        CHECK(decoded);
+        if (!decoded) continue;
+        auto fresh = std::make_unique<Session>(d, f, workers, false);
+        if (!fresh->gs) continue;
+        LoadReport rep;
+        const bool loaded = fresh->host->load(copy, &why, &rep);
+        const bool named = std::find(rep.failed.begin(), rep.failed.end(), "story.lua") != rep.failed.end();
+        std::printf("  tactical scripts %s: load %d, reason '%s'\n", listed ? "listed as none" : "missing", loaded ? 1 : 0, rep.text().c_str());
+        CHECK(!loaded);
+        CHECK(named);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1283,6 +1339,7 @@ int main(int argc, char** argv) {
                              f, workers);
     test_first_pass_failure(*d, workers);  // #920
     test_pad_record_types(*dp, workers);  // #916
+    test_tactical_scripts_missing(*d, workers);  // #954
     if (!out_path.empty()) {
         std::ofstream o(out_path, std::ios::binary | std::ios::trunc);
         o << text;

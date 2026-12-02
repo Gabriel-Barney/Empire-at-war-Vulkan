@@ -64,4 +64,5 @@
     SAVED(lua_messages_, unhashed) \
     SAVED(lines_, unhashed) \
     SAVED(frame_, unhashed) \
-    SAVED(seconds_, unhashed)
+    SAVED(seconds_, unhashed) \
+    DERIVED(script_runs_, "#954: a test probe counting this session's Lua runs; nothing reads it back")
