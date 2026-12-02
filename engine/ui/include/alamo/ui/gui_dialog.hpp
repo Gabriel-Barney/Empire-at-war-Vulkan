@@ -31,7 +31,8 @@
 //     the corners and the edges stretched between; buttons = left cap / stretched middle / right cap, caps scaled to
 //     the button height; check / radio icons at their atlas size (clamped to the control height) left of the caption;
 //     list / edit / combo inside the 9-piece small frame; slider = Dial_Left / Middle / Right track + Dial_Tab thumb;
-//     progress = Progress_Bar_Left / Middle_On (filled part) / Middle_Off / Right; Scanlines not drawn; textures
+//     progress = Progress_Bar_Left / Middle_On (filled part) / Middle_Off / Right; a custom image with scanlines on draws
+//     the style's Scanlines texture over itself while the cursor is on it (set_scanlines, below); textures
 //     missing from the atlas and from the image resolver draw [port] flat stand-ins only for the frame background,
 //     buttons, tracks and bars (GuiStyle::fallback_art).
 #pragma once
@@ -157,6 +158,10 @@ struct GuiControl {
     std::string image;                 // custom image texture ("" = none)
     std::vector<GuiMarker> markers;    // custom image: labels over the image (skirmish start numbers, legacy docs/re/UI.md 9.6.1)
     Rgba8 tint{255, 255, 255, 255};
+    // #319 t04 custom image scanlines (GUIGadgetCustomImageClass +0x2a9, set by 0x1c3b70 [H]): while the cursor is on the
+    // image, the dialog style's Scanlines texture scrolls over it (vf15 0x1ebb60) and entering plays
+    // GUI_Common_Dialog_Button_Hilight.
+    bool scanlines = false;
     int32_t radio_group = -1;          // radio buttons: group index (WS_GROUP rule)
     Vec2f offset{};                    // [port] canvas-unit shift of the control rectangle (backdrop hotspots, +Y up)
     Vec2f scale{1.0f, 1.0f};           // [port] factor on the rectangle's width / height (backdrop hotspots follow the stretch)
@@ -201,6 +206,7 @@ public:
     bool set_items(std::string_view id, std::vector<std::u32string> items, int32_t selected = -1);
     bool set_selected(std::string_view id, int32_t index);
     bool set_image(std::string_view id, std::string texture);
+    bool set_scanlines(std::string_view id, bool on);  // #319 t04: GuiControl::scanlines
     bool focus(std::string_view id);
     int32_t focus_index() const { return focus_; }
     void clear_focus() {  // no control has the keyboard focus (a key field leaves capture)
@@ -419,6 +425,7 @@ private:
 
     // Drawing helpers.
     bool quad(HudDrawList& dl, uint32_t layer, std::string_view tex, GuiRect r, Rgba8 color = {255, 255, 255, 255}) const;
+    void scanlines(HudDrawList& dl, uint32_t layer, const GuiDialog& d, size_t i, GuiRect r, double now) const;
     void fill(HudDrawList& dl, uint32_t layer, GuiRect r, Rgba8 color) const;
     void frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) const;
     void frame9(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, GuiRect r, bool background) const;
@@ -449,6 +456,8 @@ private:
     bool hover_scroll_ = false;  // the cursor is over the hovered list's (or open drop-down's) scroll bar
     bool hover_field_ = false;   // the cursor is over the hovered combo box's field rect
     double hover_since_ = 0.0;
+    GuiDialog* scan_dialog_ = nullptr;  // #319 t04: the scanlines image under the cursor (custom images take no hover)
+    int32_t scan_control_ = -1;
     GuiDialog* press_dialog_ = nullptr;
     int32_t press_control_ = -1;
     bool slider_drag_ = false;
