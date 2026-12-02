@@ -117,6 +117,10 @@ if(ALAMO_LINT_PYTHON)
   # reference resolves and no name is taken twice (tools/skills.py; docs/GROUND_UP_WORKFLOW_DESIGN.md).
   add_test(NAME alamo_skills_check COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/skills.py check)
   add_test(NAME alamo_skills_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/skills.py selftest)
+  # The Claude Code hooks in .claude/settings.json: the generated-skill guard and the regenerate step
+  # (tools/claude_hooks.py).
+  add_test(NAME alamo_claude_hooks_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/claude_hooks.py selftest)
   # Every engine file that registers a CrcRegistry system or installs a SimHost command hook is simulation code by
   # tests/simulation_paths.txt (tools/lint/check_simulation_paths.py, #796; docs/SIMULATION.md "Declared behaviour changes").
   add_test(NAME alamo_core_simulation_paths_lint
@@ -143,6 +147,7 @@ if(ALAMO_LINT_PYTHON)
   add_test(NAME alamo_package_smoke_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/package_smoke.py selftest)
   set_tests_properties(alamo_dev_selftest alamo_landing_gate_selftest alamo_skills_check alamo_skills_selftest
+                       alamo_claude_hooks_selftest
                        alamo_analyze_report_selftest alamo_nightly_record_selftest alamo_roadmap_import_selftest
                        alamo_roadmap_flow_selftest alamo_package_smoke_selftest PROPERTIES TIMEOUT 120)
   # Machine-wide test slots: a second job waits for the holder, names it, and gets the slot when the holder exits or

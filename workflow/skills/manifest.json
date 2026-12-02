@@ -110,6 +110,7 @@
          "replace": "the sections of `docs/DECISIONS.md` (this repository's ADRs) record decisions this command should not re-litigate."}
       ]
     },
-    "writing-for-agents": {"path": "skills/productivity/writing-for-agents", "invocation": "model"}
+    "writing-for-agents": {"path": "skills/productivity/writing-for-agents", "invocation": "model"},
+    "suite-record": {"source": "local", "invocation": "user"}
   }
 }
