@@ -250,7 +250,8 @@ public:
     float clear_color(int i) const;
     // P2 selection circles of this frame (TacticalHud::selection_blobs): blob instances in the main list, one model per
     // ShadowBlobMaterials entry (the blob's own material, legacy docs/re/UI.md 1.3; unknown / empty: the first Selection*
-    // material); land: on the terrain under the unit (ui::selection_blob_ground_instance). Set before prepare().
+    // material); land (#315): terrain shadow blobs draped over the grid with the material's effect (ui::selection_ground_blob,
+    // drawn with the object blob shadows). Set before prepare().
     void set_selection_blobs(std::span<const ui::SelectionBlob> blobs) { blobs_.assign(blobs.begin(), blobs.end()); }
     // the local player's selected object ids (ascending; empty in a cinematic / outside the battle screen): the
     // Force_Healing range blob is drawn under a selected owner (also while an ability target is picked). Set before prepare().
@@ -388,6 +389,8 @@ private:
     uint32_t blob_fallback_ = UINT32_MAX;  // the first Selection* material (UINT32_MAX: none)
     std::vector<std::unique_ptr<SelectionModel>> sel_models_;
     render::GpuModel* selection_model(GpuCore& gpu, const std::string& material);
+    uint32_t selection_material(const std::string& material) const;  // index into blob_mats_ (UINT32_MAX: none)
+    std::vector<terrain::ShadowBlob> scene_blobs_;  // land: shadow_blobs_ + the selection circles of the frame
     std::optional<render::JamBlob> bombing_blob_;  // the land bombing-run targeting blob (drawn through jam_models_)
     render::JamBlobModels jam_models_;  // R5 sensor jamming radius blobs (one model per material + colour)
     render::BeamStyleTable beam_styles_;  // R5 ability beams: per-special styles over the GameConstants fallbacks (ABILITY_VISUALS 4.2)

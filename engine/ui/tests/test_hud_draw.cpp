@@ -5,8 +5,10 @@
 // stand-in frame with blips, the selected-unit panel, credits text (GDI glyphs on Windows) and an ortho "shell"
 // model drawn through Renderer::draw from the ShellModels step - at 1024x768, 1920x1080 and 1280x1024, PNGs in
 // logs/ui_hud_<w>x<h>.png. Also checks hud_ortho_view against HudOrthoCamera and the selection blob model.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -86,14 +88,40 @@ void test_cpu() {
     const render::Instance in = ui::selection_blob_instance(dummy, b);
     CHECK(in.model == &dummy && near(in.transform.m[0][0], 25) && near(in.transform.m[1][3], 20) &&
           near(in.transform.m[2][3], 30 + ui::kSpaceBlobLift));
-    {  // land circles lie on the ground's local slope (z = 0.1 x + 0.2 y + 5): footprint kept, axes sheared
-        const std::function<float(float, float)> ground = [](float x, float y) { return 0.1f * x + 0.2f * y + 5.0f; };
-        const render::Instance g = ui::selection_blob_ground_instance(dummy, b, ground);
-        CHECK(near(g.transform.m[0][0], 25) && near(g.transform.m[1][1], 25) && near(g.transform.m[2][0], 0.1f * 25) &&
-              near(g.transform.m[2][1], 0.2f * 25) && near(g.transform.m[2][3], 1.0f + 4.0f + 5.0f + ui::kSpaceBlobLift) &&
-              near(g.transform.m[0][3], 10) && near(g.transform.m[1][3], 20));
-        const render::Instance flat = ui::selection_blob_ground_instance(dummy, b, nullptr);
-        CHECK(near(flat.transform.m[2][3], 30 + ui::kSpaceBlobLift) && near(flat.transform.m[2][0], 0));
+    {  // #315 land circles: a terrain shadow blob draped over the grid. On a ridge (a tent along x = 320 rising 2 units
+       // per grid step), every vertex of its mesh sits on Terrain::sample_height + kBlobLift, the edge included.
+        ui::SelectionBlob lb = b;
+        lb.center = {300, 300, 0};
+        lb.radius = 70;
+        lb.alpha = 0.75f;
+        const terrain::ShadowBlob sb = ui::selection_ground_blob(lb, 7);
+        CHECK(sb.position[0] == 300 && sb.position[1] == 300 && sb.width == 140 && sb.height == 140 && sb.rotation == 0 &&
+              sb.intensity == 0.75f && sb.material == 7);
+        terrain::Terrain t;
+        t.present = true;
+        t.width = t.height = t.header.width = t.header.height = 32;
+        t.material.assign(32 * 32, 0);
+        t.brightness.assign(32 * 32, 0xFF);
+        t.heights.resize(32 * 32);
+        const auto step = static_cast<int32_t>(std::lround(2.0f / terrain::kHeightScale));
+        for (uint32_t y = 0; y < 32; ++y)
+            for (uint32_t x = 0; x < 32; ++x)
+                t.heights[y * 32 + x] = static_cast<int16_t>(step * (16 - std::abs(static_cast<int32_t>(x) - 16)));
+        terrain::BlobGeometry g;
+        CHECK(terrain::build_blob_geometry(t, sb, terrain::RenderMode::Modulate, g));
+        float worst = 0.0f, lo = 1e9f, hi = -1e9f;
+        for (const terrain::PrelitVertex& v : g.vertices) {
+            worst = std::max(worst, std::fabs(v.position[2] - (t.sample_height(v.position[0], v.position[1]) + terrain::kBlobLift)));
+            lo = std::min(lo, v.position[2]);
+            hi = std::max(hi, v.position[2]);
+        }
+        std::printf("selection ground blob: %zu vertices, heights %.1f..%.1f, worst |z - (sample_height + lift)| = %g\n",
+                    g.vertices.size(), static_cast<double>(lo), static_cast<double>(hi), static_cast<double>(worst));
+        // 230..370 covers grid columns / rows 11..19 (spacing 20, terrain::kVertexSpacing): 9 x 9 vertices over the ridge.
+        CHECK(g.vertices.size() == 81 && worst < 1e-4f && hi - lo > 9.0f);
+        // Corners on the far slopes are lower than the ridge line through the centre: the edge follows the ground.
+        CHECK(g.vertices.size() == 81 && g.vertices[0].position[2] < g.vertices[5].position[2] &&
+              g.vertices[8].position[2] < g.vertices[5].position[2]);
     }
 
 #ifdef ALAMO_UI_HAVE_OBJECTS

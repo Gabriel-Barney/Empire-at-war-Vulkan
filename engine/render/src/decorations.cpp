@@ -193,6 +193,33 @@ bool WorldRenderer::init_decorations(const terrain::TerrainMesh& mesh, const Wor
     blob_materials_ = d.blob_materials.empty() ? terrain::builtin_blob_materials() : d.blob_materials;
     blob_texture_.clear();
     for (const terrain::ShadowBlobMaterial& m : blob_materials_) blob_texture_.push_back(slot_tex(m.texture, assets::TextureRole::Color));
+    // #315: materials with a Shader_Name (the selection circles' BlobStencilMasked.fx) draw every pass of that effect over
+    // the blob mesh, as the original's alTerrainShadowBlob does. [port] Fixed-function passes only (the shipped blob
+    // effects have nothing else); an effect with another pass keeps the Render_Mode prim draw.
+    blob_fx_.clear();
+    blob_fx_.resize(blob_materials_.size());
+    for (size_t i = 0; i < blob_materials_.size() && r.desc_.effects; ++i) {
+        const terrain::ShadowBlobMaterial& m = blob_materials_[i];
+        if (m.shader.empty()) continue;
+        BlobEffect& be = blob_fx_[i];
+        be.fx = r.desc_.effects->get(m.shader);
+        if (!be.fx) continue;
+        for (const materials::ResolvedPass& p : be.fx->passes) {
+            if (p.restore_only) continue;
+            BlobPass bp;
+            bp.pass = &p;
+            bp.tpl = p.fixed_function && p.ff ? make_template(be.fx.get(), &p) : nullptr;
+            if (!bp.tpl) {
+                log::warnf("render", "decorations: blob effect %s pass is not fixed function (Render_Mode draw)", m.shader.c_str());
+                be.passes.clear();
+                break;
+            }
+            const std::string& param = p.ff->stage_texture[0];
+            const std::string& tex = ascii_iequals(param, "Texture1") ? m.texture2 : m.texture;
+            bp.texture = slot_tex(tex, assets::TextureRole::Color);
+            be.passes.push_back(std::move(bp));
+        }
+    }
     for (const std::string& t : d.extra_textures) slot_tex(t, assets::TextureRole::Color);
 
     // ---- FOW index lists (TerrainFogOfWar redraws whole patches, legacy docs/re/DECORATIONS.md 2.5).
@@ -258,6 +285,7 @@ void WorldRenderer::shutdown_decorations() {
     fading_records_.clear();
     blob_materials_.clear();
     blob_texture_.clear();
+    blob_fx_.clear();
     dyn_tracks_.clear();
     blobs_.clear();
     runtime_decals_.clear();
@@ -443,6 +471,7 @@ bool WorldRenderer::build_dynamic(const rhi::Frame& frame, std::vector<DecoDraw>
         dd.texture = mi < blob_texture_.size() ? blob_texture_[mi] : -1;
         dd.clamp = true;  // blob textures: U and V CLAMP (legacy docs/re/DECORATIONS.md 3.4)
         dd.prelit = true;
+        dd.blob_material = mi;
         dd.bounds = bounds;
         add(verts, idx, dd);
     }
@@ -631,6 +660,32 @@ void RendererCore::world_draw_decorations(rhi::Frame& frame, VkCommandBuffer cmd
     };
     for (const DecoBatch& b : list) {
         const WorldRenderer::DecoDraw& d = *b.d;
+        // #315: a blob material with its own effect - every pass over the merged blob mesh, in pass order (BlobStencilMasked:
+        // the cutout into stencil bit 128, then the colour where the bit is not set; stencil, alpha test and colour mask from
+        // the pass).
+        if (d.type == terrain::DecorationType::ShadowBlob && d.blob_material < w.blob_fx_.size() &&
+            !w.blob_fx_[d.blob_material].passes.empty() && b.vb) {
+            const WorldRenderer::BlobEffect& be = w.blob_fx_[d.blob_material];
+            for (const WorldRenderer::BlobPass& bp : be.passes) {
+                FfGeoDraw g;
+                g.fx = be.fx;
+                g.pass = bp.pass;
+                g.tpl = bp.tpl.get();
+                g.layout = materials::VertexLayout::PrimVert;
+                g.vb = b.vb;
+                g.vb_offset = d.vb_offset;
+                g.ib = b.ib;
+                g.first_index = static_cast<uint32_t>(b.ib_base / 4) + d.first_index;
+                g.index_count = d.index_count;
+                g.tex[0] = tex_slot(bp.texture);
+                g.sampler[0] = materials::kSamplerClampLinear;
+                g.no_depth_write = true;
+                ff.push_back(g);
+                ds.triangles += d.index_count / 3;
+            }
+            ++ds.blob_effect_draws;
+            continue;
+        }
         const uint32_t m = static_cast<uint32_t>(d.mode);
         const materials::ResolvedPass* pass = m < terrain::kRenderModeCount ? w.prim_pass_[m] : nullptr;
         if (!pass || !b.vb) {

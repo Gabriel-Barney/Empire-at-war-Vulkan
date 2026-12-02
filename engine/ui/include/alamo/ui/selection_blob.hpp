@@ -6,12 +6,11 @@
 //     material through Renderer::upload_model; each selected unit is one render::Instance (transform = scale
 //     radius, translation = blob centre) appended to the frame's main instance list, so the renderer sorts it
 //     into the Transparent bucket like any other transparent mesh.
-//   * Land: the same blob instance, laid on the terrain under the unit (selection_blob_ground_instance): [port] the quad
-//     follows the ground's local slope (a plane through the centre height with the slopes sampled at +-radius) and keeps
-//     the circle's top-down footprint, instead of draping over every terrain vertex as the original's alTerrainShadowBlob
-//     does. The land selection materials use BlobStencilMasked.fx, a two-pass stencil mask (cutout, then the colour where
-//     the cutout passed) that the terrain decoration path (first pass only) cannot draw, so the instance path stays
-//     (cu13 t03 removed the earlier decoration-path attempt).
+//   * Land (#315): a terrain shadow blob (selection_ground_blob), as the original's alTerrainShadowBlob: the decoration
+//     path builds its mesh over every terrain grid vertex under the circle (terrain::build_blob_geometry, heights =
+//     terrain::Terrain::sample_height + kBlobLift) and draws the material's Shader_Name effect pass by pass (render
+//     decorations.cpp; BlobStencilMasked.fx: the cutout into stencil bit 128, then the colour where it is not set), so
+//     the circle drapes over ridges instead of clipping into them.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -34,10 +33,8 @@ inline constexpr float kSpaceBlobLift = 0.5f;  // [port] z offset above the unit
 std::shared_ptr<assets::ModelAsset> selection_blob_model(const terrain::ShadowBlobMaterial& material);
 // Instance of an uploaded blob model for one blob (space).
 render::Instance selection_blob_instance(const render::GpuModel& model, const SelectionBlob& blob);
-// land - the instance on the ground `height(x, y)`: centre z = the height at the centre + kSpaceBlobLift, the
-// quad's X / Y axes sheared by the slopes (h(x + r) - h(x - r)) / 2r and (h(y + r) - h(y - r)) / 2r, so the circle keeps
-// its radius seen from above and lies on the ground's local plane.
-render::Instance selection_blob_ground_instance(const render::GpuModel& model, const SelectionBlob& blob,
-                                                const std::function<float(float, float)>& height);
+// land - the terrain shadow blob of a selection circle: square 2 radius (the blob half-size) at the centre, not rotated,
+// white, intensity = the blob's alpha, `material` = its index in the scene's ShadowBlobMaterials table.
+terrain::ShadowBlob selection_ground_blob(const SelectionBlob& blob, uint32_t material);
 
 }  // namespace alamo::ui

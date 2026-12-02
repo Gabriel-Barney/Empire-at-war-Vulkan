@@ -3026,6 +3026,20 @@ int run_gpu(const std::string& src_dir) {
                             b.position[1] = hy;
                             b.width = b.height = 60.0f;
                             blobs.push_back(b);
+                            // #315: a selection circle (a material with its own Shader_Name effect, BlobStencilMasked.fx)
+                            // draped over the grid at the camera target, drawn pass by pass with that effect.
+                            const auto& mats = scene.blob_materials();
+                            for (size_t mi = 0; mi < mats.size(); ++mi)
+                                if (!mats[mi].shader.empty()) {
+                                    terrain::ShadowBlob sel;
+                                    sel.position[0] = cam.target.x;
+                                    sel.position[1] = cam.target.y;
+                                    sel.width = sel.height = 80.0f;
+                                    sel.material = static_cast<uint32_t>(mi);
+                                    blobs.push_back(sel);
+                                    std::printf("decorations: selection blob %s (%s)\n", mats[mi].name.c_str(), mats[mi].shader.c_str());
+                                    break;
+                                }
                             std::printf("decorations: dynamic track demo with %s (%s, %zu points)\n", pick->name.c_str(), pick->texture.c_str(),
                                         gens[0].points().size());
                         }
@@ -3087,6 +3101,10 @@ int run_gpu(const std::string& src_dir) {
                                     mst.background_placements, shot_st.draws, shot_st.shadow_volumes, build / kTimed, rec / kTimed, wall / kTimed, m0,
                                     s0);
                         std::printf("  wrote %s\n", png.c_str());
+                        if (ds.demo && blobs.size() > 1) {
+                            std::printf("  #315: %u blob batches drawn with their material's effect\n", dst.blob_effect_draws);
+                            CHECK(dst.blob_effect_draws > 0);
+                        }
                         if (scene.space()) {
                             // legacy docs/re/SPACE_AND_OPEN.md D.7 worked numbers (default Space_Mode camera, 16:9): each named backdrop
                             // alone in the background pass (same camera, near 10 / far 100000), lit pixels measured,
