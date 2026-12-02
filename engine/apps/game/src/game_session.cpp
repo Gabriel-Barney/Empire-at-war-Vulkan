@@ -1378,7 +1378,7 @@ std::string GameSession::check_save() {
     const uint64_t frame = host_->frame();
     if (save_checked_ && save_check_frame_ == frame && save_check_submits_ == submits_) return save_refusal_;
     save_cache_.reset();
-    host_->capture_crc_now();  // a save is a CRC capture point (checkpoint cadence; no-op when this tick has a record)
+    // No CRC record here: asking (the dialog, the menu, the autosave check) is not a save (save_written records it).
     SaveFile f;
     std::string err;
     if (!host_->save(f, &err)) {
@@ -1419,6 +1419,13 @@ bool GameSession::save(SaveFile& out, const SaveMeta& meta, std::string* err) {
     }
     out.description = encode_description(meta);
     return true;
+}
+
+void GameSession::save_written() {
+    // DECISIONS.md "A save records its CRC when it is written": the CRC record is taken once the save file has replaced its
+    // destination, at the save tick (checkpoint cadence; no-op when this tick already has a record, so saves sharing a tick
+    // add one). Opening or cancelling the dialog, a refused save and a failed write add none.
+    if (host_) host_->capture_crc_now();
 }
 
 SaveMeta GameSession::save_meta(std::string name, int64_t saved_at) const {
@@ -1601,6 +1608,7 @@ bool save_game(GameSession& session, const std::string& dir, std::string_view na
     meta.title = title;
     SaveFile f;
     if (!session.save(f, meta, err) || !write_save_file(f, path, err)) return false;
+    session.save_written();
     if (path_out) *path_out = path;
     return true;
 }

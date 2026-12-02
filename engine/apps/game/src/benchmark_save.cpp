@@ -172,6 +172,7 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
         fail(err, "cannot save: " + e);
         return false;
     }
+    session.save_written();
     if (summary)
         *summary = "saved tick " + std::to_string(session.host().frame()) + " (battle started at tick " + std::to_string(battle_tick) + ") of " + o.map +
                    " (" + (land ? "land" : "space") + "), " + o.human + " (idle) vs " + o.ai + ", forces x" + std::to_string(o.scale) + " to " + o.out;
