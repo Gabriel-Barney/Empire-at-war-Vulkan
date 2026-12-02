@@ -111,6 +111,7 @@ void abilities_from_s9(const tactical::abilities::AbilitySystem& sys, const Sele
             // ledger: consumes Unit_Ability.Alternate_Description_Text
             const std::string desc_key = alt_desc.empty() ? "TEXT_TOOLTIP_ABILITY_" + std::string(n) + "_DESCRIPTION" : alt_desc;
             a.tooltip_key = name_key + " " + desc_key;
+            a.name_key = name_key;
         }
         out.push_back(std::move(a));
     }

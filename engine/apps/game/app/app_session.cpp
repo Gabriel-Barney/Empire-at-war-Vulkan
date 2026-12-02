@@ -783,6 +783,7 @@ void App::begin_battle(bool from_save) {
     win_banner_.clear();
     picks_.end();  // no pick (drop point, ability, beacon, bombing run, bombardment, special weapon) from an earlier battle
     sell_object_ = 0;     // #477: no sell button open from an earlier battle (ids repeat across replays)
+    palette_unit_ = 0;    // #296: nor an ability palette
     fly_texts_.clear();   // #664: nor a bounty text (a load's frames can fall inside an old record's 60)
     tsw_pressed_ = false;        // #718 the Death Star switch's latch (the battle reset 0x2f8ff0 clears HUD +0x2040)
     autofire_seen_.clear();  // the default autofire is sent for this battle's objects

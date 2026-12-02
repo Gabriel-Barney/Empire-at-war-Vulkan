@@ -596,6 +596,8 @@ private:
     uint64_t video_applies_ = 0;
     bool menu_dialog_open() const override;  // the in-game menu or one of its option / save / load / quit dialogs is open
     uint32_t sell_object_ = 0;          // #477: the object whose tactical_sell button is open (0 = none)
+    uint32_t palette_unit_ = 0;         // #296: the unit whose ability palette is open (0 = none)
+    ui::Vec2f palette_px_{};            // #296: the pixel of the right click that opened it
     // #664 generic_flytext (0x2de390): the local player's kill-bounty texts, by battle frame; a record outside its 60
     // frames (or from an earlier battle, whose frames restart) is dropped when the HUD frame is built.
     struct FlyTextRecord {

@@ -1243,20 +1243,42 @@ void App::battle_input() {
             cmds.push_back(std::move(o.event));
         }
     }
-    // #477 tactical sell (TACTICAL_COMMANDBAR_COMPONENTS.md "Tactical sell" [M click path]): a world left click on an own
-    // object with a sell offer is hover action 10's click (0x41f70 case 9): it opens the tactical_sell button and is not an
-    // order or a selection. [port] any other world left click closes the button.
+    // #477 / #296 (TACTICAL_COMMANDBAR_COMPONENTS.md "The right click"): hover actions 10 (sell) and 11 (ability palette)
+    // act on the right button (0x30fc0 code 4 = WM_RBUTTONUP in the default scheme, 0x41f70 cases 9 / 10 [H]); a left
+    // click on them selects. A world right click on an own object with a sell offer opens the tactical_sell button; one on
+    // an own unit that is already selected and has an ability (0x2ad280 -> 0x398470) opens the ability palette there. Either
+    // is not an order. [port] any other world click closes the sell button; the palette closes itself (TacticalHud).
     bool order_input = !drop_click && !targeted && !world_blocked && !bombing_click && !sw_click && !picks_.holds_orders();
-    if (order_input && input_.button(ui::Button::Left).click) {
+    if (order_input && (input_.button(ui::Button::Left).click || input_.button(ui::Button::Right).click)) {
         sell_object_ = 0;
-        if (const sim::TacticalBattle* sb = battle(); sb && local_player() >= 0) {
+        const sim::TacticalBattle* sb = battle();
+        if (input_.button(ui::Button::Right).click && sb && local_player() >= 0) {
             tactical::QueryContext qc;
             const auto hit = ui::pick_world(tm->trees().all(), ctx.view, ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
                                             tactical::kSkipDead, qc, ctx.pick_tests);
-            if (hit && sb->sell_refund(tm->primary(), static_cast<uint8_t>(local_player()), static_cast<objects::ObjectId>(hit->id)))
+            const auto me = static_cast<uint8_t>(local_player());
+            if (hit && sb->sell_refund(tm->primary(), me, static_cast<objects::ObjectId>(hit->id))) {
                 sell_object_ = static_cast<uint32_t>(hit->id);
+                order_input = false;
+            }
+#ifdef ALAMO_UI_HAVE_ABILITIES
+            const std::vector<uint32_t> sel = orders_.selection();
+            const tactical::abilities::AbilitySystem* as = sim::LiveBattleReadView(*sb).ability_system();
+            if (hit && order_input && as && std::find(sel.begin(), sel.end(), static_cast<uint32_t>(hit->id)) != sel.end()) {
+                const objects::ObjectHandle ph = tm->primary().find(static_cast<objects::ObjectId>(hit->id));
+                ui::SelectedGroup g;
+                g.ids = {static_cast<uint32_t>(hit->id)};
+                std::vector<ui::HudAbility> abilities;
+                if (tm->primary().alive(ph) && tm->primary().owner(ph) == local_player())
+                    ui::abilities_from_s9(*as, g, static_cast<uint32_t>(sb->frame()), abilities);
+                if (!abilities.empty()) {
+                    palette_unit_ = static_cast<uint32_t>(hit->id);
+                    palette_px_ = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
+                    order_input = false;
+                }
+            }
+#endif
         }
-        order_input = sell_object_ == 0;
     }
     if (order_input) orders_.update(input_, ui_.bindings, ctx);
     // [port: Gabriel, #179] fleet groups: the slots the aimed ground move would give the selection's locked groups.
