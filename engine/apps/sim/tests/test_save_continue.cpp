@@ -35,11 +35,16 @@
 // #942: every load (each fixture's reloads, the first-pass and pad-record tests) reads a copy of the save that went through
 // its bytes (SaveFile::encode, then SaveFile::decode), so a chunk that only survives in memory fails; a decode failure
 // names the fixture and tick.
+// #943: after each of a fixture's reloads, the loaded session is saved again before any tick, and that save equals the
+// file it was loaded from chunk by chunk (save_compare.hpp: same chunks, order, versions and bytes). This catches what a
+// load leaves of the rebuild's setup and a read that does not match its write. A difference prints the fixture, the tick,
+// the chunk and its first differing byte; one listed in kKnownResave (filed under #909) is printed, not failed.
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
 //   [--golden F]                  and --golden compares them with that file (alamo_add_worker_count_check: 0 / 1 / 4)
 #include "battle_test_fixture.hpp"
+#include "save_compare.hpp"           // #943: saves compared chunk by chunk
 #include "alamo/lua/story_model.hpp"  // #420: the story fixture's plot readout
 
 #include <bit>
@@ -470,8 +475,46 @@ std::vector<std::string> share_groups(const TacticalBattle& b, const TacticalMod
     return out;
 }
 
+// #943: the known differences of a re-save before any tick (each filed as a sub-issue of #909): printed, not failed.
+const std::vector<save_compare::KnownDifference> kKnownResave = {};
+
+// The chunk differences of a fixture's save comparisons: per chunk, how many comparisons it differed in and the first.
+struct SaveDiffs {
+    uint32_t compared = 0;
+    struct Chunk {
+        uint32_t count = 0;
+        uint64_t first_tick = 0;
+        save_compare::ChunkDifference first;
+    };
+    std::map<std::string, Chunk> chunks;
+
+    void add(uint64_t tick, const SaveFile& want, const SaveFile& got) {
+        ++compared;
+        for (save_compare::ChunkDifference& c : save_compare::compare_saves(want, got)) note(tick, std::move(c));
+    }
+    void note(uint64_t tick, save_compare::ChunkDifference c) {
+        Chunk& k = chunks[c.chunk];
+        if (k.count++ == 0) {
+            k.first_tick = tick;
+            k.first = std::move(c);
+        }
+    }
+    // Prints every differing chunk (fixture, first tick, chunk, first differing byte); the unknown ones fail.
+    void report(const char* fixture, const char* what, std::span<const save_compare::KnownDifference> known) const {
+        std::printf("  %s: %s: %u compared, %zu chunk(s) differ\n", fixture, what, compared, chunks.size());
+        for (const auto& [name, k] : chunks) {
+            const int issue = save_compare::known_issue(known, fixture, name);
+            const std::string tag = issue ? " - known difference #" + std::to_string(issue) : std::string();
+            std::printf("    %s: tick %" PRIu64 ": %s (%u of %u)%s\n", fixture, k.first_tick, k.first.text().c_str(), k.count, compared,
+                        tag.c_str());
+            if (!issue) CHECK(false);
+        }
+    }
+};
+
 struct RunResult {
     std::vector<Checkpoint> checkpoints;
+    SaveDiffs resave;  // #943: each loaded session's save before any tick against the file it was loaded from
     std::map<uint64_t, std::vector<std::string>> answers;  // checkpoint tick -> lookup answers (the reloaded run: after the load)
     std::map<uint64_t, std::vector<std::string>> abilities;  // #146: checkpoint tick -> POWER_TO_WEAPONS states (likewise)
     std::map<uint64_t, float> bombard_delays;                 // #418: checkpoint tick -> the BOMBARD_DELAY override (likewise)
@@ -618,6 +661,15 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, bool reload) {
             break;
         }
         CHECK(fresh->host->frame() == tick);
+        {  // #943: the loaded session saved before any tick is the file it was loaded from
+            SaveFile again;
+            std::string refused;
+            if (fresh->host->save(again, &refused)) r.resave.add(tick, copy, again);
+            else {
+                ++r.resave.compared;
+                r.resave.note(tick, {"(save)", "refused: " + refused});
+            }
+        }
         ++r.reloads;
         s = std::move(fresh);
         r.record_story(tick, *s->host);  // #420: the loaded story state
@@ -703,6 +755,8 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
         std::printf("  %s: %u loads with the hero inside, %u after its release\n", f.name, b.loads_inside, b.loads_released);
         CHECK(b.loads_inside >= 1 && b.loads_released >= 1);
     }
+    b.resave.report(f.name, "re-saved before a tick", kKnownResave);  // #943
+    CHECK(b.resave.compared == b.reloads);
     const std::string diff = first_difference(a.checkpoints, b.checkpoints);
     if (!diff.empty()) std::printf("  %s: checkpoint CRCs differ after a load: %s\n", f.name, diff.c_str());
     CHECK(diff.empty());
