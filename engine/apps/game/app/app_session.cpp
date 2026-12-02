@@ -693,6 +693,9 @@ void App::session_started(const std::vector<std::string>& diag) {
     // every save carries the presenter (game chunk v2); a story session reads it back in story_reward_step, a
     // loaded game without a story here.
     session_->set_presentation_writer([this](ByteWriter& w) { story_present_.write(w, now_s_); });
+    // #1003 (GALACTIC_DIALOGS §5.1.1): the build tab is saved with the game; a loaded game re-applies it silently.
+    session_->set_build_tab_source([this] { return ui_.galactic_hud.build_space_tab(); });
+    if (session_->loaded()) ui_.galactic_hud.restore_build_tab(session_->loaded_build_tab_space());
     if (session_->loaded() && !session_->story_running()) {
         story_present_.reset();
         story_present_restore();

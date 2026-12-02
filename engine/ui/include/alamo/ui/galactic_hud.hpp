@@ -633,6 +633,10 @@ public:
     // it. set_build_tab is the same switch for the host (a loaded game, a story click).
     bool build_space_tab() const { return build_space_tab_; }
     void set_build_tab(bool space);
+    // #1003 (§5.1.1: HUD +0x21ac is saved with the game, and galactic map setup 0x3d3200 / 0x2fd330 re-applies it with a
+    // silent click): a loaded game's tab, without GUI_Dial_Switch_SFX. The next build() still forces the space tab on a
+    // planet without an accessible surface.
+    void restore_build_tab(bool space) { build_space_tab_ = space; }
     // the filter bits (kFilter*) of the b_filters0..3 toggles now on (the host feeds the hero bit back into the
     // fleet buttons' representative icon).
     uint32_t filter_bits() const;

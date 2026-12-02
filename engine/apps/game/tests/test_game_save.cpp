@@ -573,7 +573,7 @@ int main(int argc, char** argv) {
         CHECK(!ok && err.find("seed") != std::string::npos);
     }
     // the game chunk (v2) carries the host's presentation bytes (the App's StoryPresenter) through a save and a load;
-    // a session with no writer writes the loaded bytes back as they were; a v1 or v2 chunk is refused (#962).
+    // a session with no writer writes the loaded bytes back as they were; a v1, v2 or v3 chunk is refused (#962, #1003).
     if (!path.empty()) {
         SaveFile f;
         game::SessionSpec s;
@@ -602,7 +602,23 @@ int main(int argc, char** argv) {
         game::GameSession r4(data, js, s);
         CHECK(r4.start_from_save(f4, &err));
         CHECK(r4.take_loaded_presentation() == std::optional<std::vector<uint8_t>>(std::vector<uint8_t>{8, 9}));
-        for (const uint8_t old_version : {uint8_t{1}, uint8_t{2}}) {
+        // #1003 (GALACTIC_DIALOGS §5.1.1: HUD +0x21ac saved and restored): the galactic build tab rides in the game chunk
+        // (v4). A session without a source writes the loaded tab back as it was.
+        CHECK(!r.loaded_build_tab_space());  // saved without a source: the land tab
+        bool space = true;
+        r4.set_build_tab_source([&space] { return space; });
+        SaveFile f5, f6;
+        CHECK(r4.save(f5, r4.save_meta("tab", 0), &err));
+        game::GameSession r5(data, js, s);
+        CHECK(r5.start_from_save(f5, &err) && r5.loaded_build_tab_space());
+        CHECK(r5.save(f6, r5.save_meta("tab", 0), &err));
+        CHECK(f5.find("game") && f6.find("game") && f5.find("game")->data == f6.find("game")->data);
+        space = false;
+        SaveFile f7;
+        CHECK(r4.save(f7, r4.save_meta("tab", 0), &err));
+        game::GameSession r6(data, js, s);
+        CHECK(r6.start_from_save(f7, &err) && !r6.loaded_build_tab_space());
+        for (const uint8_t old_version : {uint8_t{1}, uint8_t{2}, uint8_t{3}}) {
             SaveFile old;  // the same save with the game chunk stamped with a version read before #962
             old.tick = f2.tick;
             old.description = f2.description;

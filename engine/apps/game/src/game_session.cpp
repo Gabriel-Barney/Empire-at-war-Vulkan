@@ -1136,10 +1136,11 @@ commands::SubmitResult GameSession::submit(commands::EventData ev) {
 // --- N1 / t09: save / load (game_session.hpp file comment) ---
 namespace {
 
-// 3 = #921: the linked banner's Begin in flight (banner_sent_) after the presentation section; 2 = ref4 t01: the host's
+// 4 = #1003: the galactic build tab (HUD +0x21ac, GALACTIC_DIALOGS §5.1.1) after banner_sent_; 3 = #921: the linked
+// banner's Begin in flight (banner_sent_) after the presentation section; 2 = ref4 t01: the host's
 // presentation state follows as a section (game_session.hpp, set_presentation_writer); 1 = none. Only the current version
 // is read (docs/DECISIONS.md "Save versions: only the current one until 1.0").
-constexpr uint32_t kGameChunkVersion = 3;
+constexpr uint32_t kGameChunkVersion = 4;
 
 std::string join_names(const std::vector<std::string>& v) {
     std::string s;
@@ -1327,6 +1328,7 @@ void GameSession::write_game_state(ByteWriter& w) const {
         else s.raw(loaded_presentation_);
     });
     w.boolean(banner_sent_);
+    w.boolean(build_tab_source_ ? build_tab_source_() : loaded_build_tab_space_);  // v4 (#1003)
 }
 
 bool GameSession::read_game_state(ByteReader& r) {
@@ -1342,8 +1344,10 @@ bool GameSession::read_game_state(ByteReader& r) {
         }))
         return false;
     const bool banner = r.boolean();
+    const bool space_tab = r.boolean();  // v4 (#1003)
     if (!r.ok()) return false;
     banner_sent_ = banner;
+    loaded_build_tab_space_ = space_tab;
     loaded_presentation_ = std::move(presentation);
     presentation_taken_ = false;
     paused_ = paused;
