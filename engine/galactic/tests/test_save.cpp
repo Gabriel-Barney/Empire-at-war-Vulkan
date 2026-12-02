@@ -28,6 +28,7 @@
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/file_provider.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/core/parallel.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/galactic/campaign.hpp"
@@ -971,9 +972,9 @@ void test_queue_phases() {
             for (uint32_t q = 0; q < 2; ++q) CHECK(c.build_queue_phase(p, q) == s.build_queue_phase(p, q));
         CHECK(sim_bytes(c) == bytes);
 
-        // Only the current version is read (cu6 rule): the same bytes stamped with v3 are rejected.
-        std::vector<uint8_t> older = bytes;
-        older[0] = 3;
+        // Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #958: v6 -
+        // v16 were read before): the same bytes stamped with any older version are refused, and each refusal names the
+        // chunk, the saved version and the version this build reads on the "save" log channel.
         objects::IdCounter ids3;
         objects::ObjectStore store3(objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids3);
         SimRng rng3(seed + 7u);
@@ -981,101 +982,55 @@ void test_queue_phases() {
         CHECK(o.start(setup));
         store3 = store;
         ids3.set_next(ids.next());
-        ByteReader orr(older);
-        CHECK(!o.read(orr));
+        CHECK(bytes.size() > 16 && bytes[0] == 17 && bytes[bytes.size() - 1] == 0);
+        {
+            std::vector<std::string> warnings;
+            log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
+                if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+            });
+            for (uint8_t v = 1; v < 17; ++v) {
+                std::vector<uint8_t> older = bytes;
+                older[0] = v;
+                ByteReader orr(older);
+                CHECK(!o.read(orr));
+            }
+            log::set_sink(nullptr);
+            CHECK(warnings.size() == 16);
+            CHECK(!warnings.empty() && warnings.back().find("galactic.state") != std::string::npos &&
+                  warnings.back().find("save version 16") != std::string::npos &&
+                  warnings.back().find("reads only version 17") != std::string::npos);
+        }
+        ByteReader rcur(bytes);
+        CHECK(o.read(rcur) && sim_bytes(o) == bytes);
 
-        // v5 adds the Prefer_Ground_Over_Space false ids at the end; a v4 image is refused (only the current
-        // version is read, cu6). The flag is saved and enters the hash only once a live unit has it false.
-        // v6 adds the deferred victory tests after them (u32 count 0 here); a v5 image is refused.
-        // [port] v7 adds the fleet / ship names after them (u32 count 0 here). v6 is still read (as no names), so saves
-        // from before the names load; v5 and older are refused.
-        // galab: v8 adds after them the home planets (u32 per player), per planet the siphon type / source and the bonus
-        // holder (12 bytes) and the neutralized counts (u32 count 0 here); a v7 image is read with the start() homes and
-        // no galab state, which is this session's state, so it writes back as the v8 bytes.
-        const size_t galab = 4 * s.players().size() + 12 * s.planets().size() + 4;
-        // v9 adds the structure marker memory after them (u32 count 0 here); a v8 image reads as none.
-        // v10 adds per planet the initial-placement list (u32 count + types), then the campaign's
-        // auto-resolve rules (2 bools, u32 count, 5 bytes per pair) last; a v9 image keeps the start() values, which are
-        // this session's, so it writes back as the v10 bytes.
-        size_t placement = 2 + 4 + 5 * s.autoresolve_exclusions().size();
-        for (const PlanetState& pl : s.planets()) placement += 4 + 4 * pl.initial_placement.size();
-        // v11 adds the locked fleets (u32 count 0 here); a v10 image derives them from the contents (none).
-        // v12 adds the company survivor records (u32 count 0 here); a v11 image has none.
-        // v13 (#68) adds, per player, the per-planet tactical upgrade list (u32 count 0 here); a v12 image rebuilds it
-        // from the corruption types (none here). v14 (#459) adds last the planets' persistent upgrade objects (u32 count 0
-        // here); a v13 image has none. v15 (#456) adds last the fleets cleared by an AI magic spawn (u32 count 0 here); a
-        // v14 image reads every fleet as set. v16 (#191) adds last the paid costs (u32 count 0 here); a v15 image has none. v17 (#515) adds last the
-        // fleet-lead units (u32 count 0 here); a v16 image has none.
-        const size_t tactical = 4 * s.players().size();
-        CHECK(bytes.size() >= galab + 36 + placement + tactical && bytes[0] == 17 && bytes[bytes.size() - 1] == 0);
-        std::vector<uint8_t> v16(bytes.begin(), bytes.end() - 4);
-        v16[0] = 16;
-        ByteReader r16(v16);
-        CHECK(o.read(r16) && o.pathfinders().empty() && sim_bytes(o) == bytes);
-        {  // a v17 image whose lead list is malformed is refused: an id of no live object, then two ids not ascending
-            const auto with_leads = [&bytes](std::initializer_list<uint32_t> words) {
-                std::vector<uint8_t> img(bytes.begin(), bytes.end() - 4);
-                for (const uint32_t v : words)
-                    for (int i = 0; i < 4; ++i) img.push_back(static_cast<uint8_t>(v >> (8 * i)));
-                return img;
-            };
-            const std::vector<uint8_t> dead = with_leads({1, 0x7FFFFFFFu}), repeated = with_leads({2, 1, 1});
+        // The last four sections are each one u32 count, 0 here: the upgrade objects (#459), the cleared fleets (#456),
+        // the paid costs (#191), the fleet leads (#515). A v17 image with `words` in place of the section `back` counts from
+        // the end (1 = the leads), the later sections still 0.
+        const auto with_section = [&bytes](size_t back, std::initializer_list<uint32_t> words) {
+            std::vector<uint8_t> img(bytes.begin(), bytes.end() - static_cast<std::ptrdiff_t>(4 * back));
+            for (const uint32_t v : words)
+                for (int i = 0; i < 4; ++i) img.push_back(static_cast<uint8_t>(v >> (8 * i)));
+            img.resize(img.size() + 4 * (back - 1), 0);
+            return img;
+        };
+        {  // a lead list that is malformed is refused: an id of no live object, then two ids not ascending
+            const std::vector<uint8_t> dead = with_section(1, {1, 0x7FFFFFFFu}), repeated = with_section(1, {2, 1, 1});
             ByteReader rd(dead), rn(repeated);
             CHECK(!o.read(rd) && !o.read(rn));
         }
-        std::vector<uint8_t> v15(v16.begin(), v16.end() - 4);
-        v15[0] = 15;
-        ByteReader r15(v15);
-        CHECK(o.read(r15) && sim_bytes(o) == bytes);
-        {  // a v16 image whose paid costs are malformed is refused: two records of one id, then a zero cost
-            const auto with_paid = [&v16](std::initializer_list<uint32_t> words) {
-                std::vector<uint8_t> img(v16.begin(), v16.end() - 4);
-                for (const uint32_t v : words)
-                    for (int i = 0; i < 4; ++i) img.push_back(static_cast<uint8_t>(v >> (8 * i)));
-                return img;
-            };
-            const std::vector<uint8_t> repeated = with_paid({2, 5, 0x3F800000u, 5, 0x3F800000u}), zero = with_paid({1, 5, 0});
+        {  // malformed paid costs are refused: two records of one id, then a zero cost
+            const std::vector<uint8_t> repeated = with_section(2, {2, 5, 0x3F800000u, 5, 0x3F800000u}), zero = with_section(2, {1, 5, 0});
             ByteReader rr(repeated), rz(zero);
             CHECK(!o.read(rr) && !o.read(rz));
         }
-        std::vector<uint8_t> v14(v15.begin(), v15.end() - 4);
-        v14[0] = 14;
-        ByteReader r14(v14);
-        CHECK(o.read(r14) && sim_bytes(o) == bytes);
-        {  // a v15 image whose cleared-fleet list is malformed is refused: an index past the fleets, then two not ascending
-            const auto with_list = [&v15](std::initializer_list<uint32_t> list) {
-                std::vector<uint8_t> img(v15.begin(), v15.end() - 4);
-                for (const uint32_t v : list)
-                    for (int i = 0; i < 4; ++i) img.push_back(static_cast<uint8_t>(v >> (8 * i)));
-                return img;
-            };
-            const std::vector<uint8_t> past = with_list({1, 0xFFFFu}), repeated = with_list({2, 0, 0});
+        {  // a malformed cleared-fleet list is refused: an index past the fleets, then two not ascending
+            const std::vector<uint8_t> past = with_section(3, {1, 0xFFFFu}), repeated = with_section(3, {2, 0, 0});
             ByteReader rp(past), rn(repeated);
             CHECK(!o.read(rp) && !o.read(rn));
         }
-        std::vector<uint8_t> v13(v14.begin(), v14.end() - 4);
-        v13[0] = 13;
-        ByteReader r13(v13);
-        CHECK(o.read(r13) && sim_bytes(o) == bytes);
-        std::vector<uint8_t> v12(v14.begin(), v14.end() - static_cast<std::ptrdiff_t>(tactical + 4));
-        v12[0] = 12;
-        ByteReader r12(v12);
-        CHECK(o.read(r12) && sim_bytes(o) == bytes);
-        {  // a v14 image whose upgrade records are malformed is refused: a bad type, then a duplicate owner + type
-            const size_t base = v14.size() - 4;
-            std::vector<uint8_t> bad(v14.begin(), v14.begin() + static_cast<std::ptrdiff_t>(base));
-            const auto u32 = [&bad](uint32_t v) {
-                for (int i = 0; i < 4; ++i) bad.push_back(static_cast<uint8_t>(v >> (8 * i)));
-            };
-            u32(1);
-            u32(0);
-            u32(2);
-            u32(0xFFFFu);  // a type past the table
-            u32(0);
-            u32(0);
-            u32(0);
-            u32(0);
-            u32(0);
+        {  // malformed upgrade records are refused: a bad type, then a duplicate owner + type
+            const size_t base = bytes.size() - 16;
+            std::vector<uint8_t> bad = with_section(4, {1, 0, 2, 0xFFFFu, 0, 0, 0, 0, 0});  // a type past the table
             ByteReader rb(bad);
             CHECK(!o.read(rb));
             bad[base + 12] = 0;  // the first record's type: 0, the same as the second one's
@@ -1086,43 +1041,7 @@ void test_queue_phases() {
             ByteReader ro(bad);
             CHECK(o.read(ro) && o.planets()[0].upgrade_objects.size() == 2);
         }
-        std::vector<uint8_t> v11(v12.begin(), v12.end() - 4);
-        v11[0] = 11;
-        ByteReader r11(v11);
-        CHECK(o.read(r11) && sim_bytes(o) == bytes);
-        std::vector<uint8_t> v10(v11.begin(), v11.end() - 4);
-        v10[0] = 10;
-        ByteReader r10(v10);
-        CHECK(o.read(r10) && sim_bytes(o) == bytes);
-        std::vector<uint8_t> v9(v10.begin(), v10.end() - static_cast<std::ptrdiff_t>(placement));
-        v9[0] = 9;
-        ByteReader r9(v9);
-        CHECK(o.read(r9) && sim_bytes(o) == bytes);
-        std::vector<uint8_t> v8(v9.begin(), v9.end() - 4);
-        v8[0] = 8;
-        ByteReader r8(v8);
-        CHECK(o.read(r8) && o.structure_slots().empty() && sim_bytes(o) == bytes);
-        std::vector<uint8_t> v7(v8.begin(), v8.end() - static_cast<std::ptrdiff_t>(galab));
-        v7[0] = 7;
-        ByteReader r7(v7);
-        CHECK(o.read(r7) && sim_bytes(o) == bytes);
-        CHECK(v7[v7.size() - 12] == 0 && v7[v7.size() - 1] == 0);
-        std::vector<uint8_t> v6(v7.begin(), v7.end() - 4);
-        v6[0] = 6;
-        ByteReader r6(v6);
-        CHECK(o.read(r6) && o.object_names().empty() && sim_bytes(o) == bytes);
-        std::vector<uint8_t> v6names = v7;  // a v6 image with the v7 tail is refused (trailing bytes)
-        v6names[0] = 6;
-        ByteReader r6n(v6names);
-        CHECK(!o.read(r6n));
-        std::vector<uint8_t> v5(v7.begin(), v7.end() - 8);
-        v5[0] = 5;
-        ByteReader r5(v5);
-        CHECK(!o.read(r5));
-        std::vector<uint8_t> v4(v7.begin(), v7.end() - 12);
-        v4[0] = 4;
-        ByteReader r4(v4);
-        CHECK(!o.read(r4));
+        // The Prefer_Ground_Over_Space flag (v5) is saved and enters the hash only once a live unit has it false.
         ObjectHandle unit{};
         for (const PlanetState& ps : s.planets())
             for (ObjectHandle u : ps.surface)

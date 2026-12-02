@@ -198,8 +198,7 @@ planet's surface). A double click on an own fleet-organiser pad (fleet header or
 32 characters (`kMaxObjectNameChars`), Enter saves, Esc cancels, an empty name restores the default. The rename is a
 port-only command in the stream (PortExtension subtype `RN`, `kRenameSubtype`) applied by `GalacticSim::rename`. A name
 belongs to its object: a ship keeps it across fleets, landings and battles; a merged-away fleet loses it. Names are
-presentation only: saved since `galactic.state` v7 but not hashed, so CRCs and goldens do not change. The reader still
-accepts older versions today; they go when "Save versions: only the current one until 1.0" is carried out. Names show as
+presentation only: saved since `galactic.state` v7 but not hashed, so CRCs and goldens do not change. Names show as
 organiser-pad tooltips; a named ship gets its own pad instead of joining its type's stack. Not yet:
 names on the galaxy map's fleet buttons and in tactical battles.
 

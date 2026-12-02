@@ -1982,7 +1982,7 @@ void test_oi_base_info() {
 
 // mcx4 t01 (legacy docs/re/MCX4_RE_ANSWERS_GALACTIC.md Q1): Special_Case_Production fills the planet's initial-placement list
 // (PD +0x110) at start, keeping only Build_Requires_Initial_Placement types, file order, no duplicates; can-build step 24
-// passes a flagged type only on a listed planet. The list is saved (v10); a v9 save keeps the session's start() list.
+// passes a flagged type only on a listed planet. The list is saved (galactic v10).
 // ledger: verifies Campaign.Special_Case_Production
 void test_special_case_production() {
     std::printf("  mcx4: Special_Case_Production initial placement\n");
@@ -2017,19 +2017,6 @@ void test_special_case_production() {
             ByteReader r(bytes);
             CHECK(s.read(r) && s.planets()[rA].initial_placement == std::vector<uint32_t>{tBarracks});
         }
-        // v9: no list section (the last one: per planet u32 count + types); the start() lists stay.
-        size_t tail = 4 + 4 + 2 + 4 + 5 * s.autoresolve_exclusions().size();  // then the auto-resolve rules (t07), the v11 lock list, the v12 survivors
-        tail += 4 * s.players().size();  // the v13 per-planet tactical upgrade lists (#68)
-        tail += 4;  // the v14 persistent upgrade objects (#459; none: one u32 count)
-        tail += 4;  // the v15 cleared-fleet list (#456; none: one u32 count)
-        tail += 4;  // the v16 paid costs (#191; none: one u32 count)
-        tail += 4;  // the v17 fleet leads (#515; none: one u32 count)
-        for (const PlanetState& pl : s.planets()) tail += 4 + 4 * pl.initial_placement.size();
-        std::vector<uint8_t> v9(bytes.begin(), bytes.end() - static_cast<std::ptrdiff_t>(tail));
-        v9[0] = 9;
-        v9[1] = v9[2] = v9[3] = 0;
-        ByteReader r9(v9);
-        CHECK(s.read(r9) && s.planets()[rA].initial_placement == std::vector<uint32_t>{tBarracks});
     }
 }
 
