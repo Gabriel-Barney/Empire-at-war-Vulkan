@@ -49,6 +49,7 @@
 #include "alamo/materials/translated.hpp"
 #include "alamo/render/camera.hpp"
 #include "alamo/render/beams.hpp"
+#include "alamo/render/waypoint_lines.hpp"
 #include "alamo/render/lasers.hpp"
 #include "alamo/render/lighting.hpp"
 #include "alamo/render/lod.hpp"
@@ -384,6 +385,8 @@ struct DrawStats {
     uint32_t laser_beams = 0, laser_kites = 0, laser_pending = 0;
     // Ability beams (set_beams, beams.hpp): ribbons / dots / lightning bolts drawn this frame, batches skipped (texture or pipeline not ready).
     uint32_t beam_ribbons = 0, beam_dots = 0, beam_bolts = 0, beam_pending = 0;
+    // #319 waypoint lines (set_waypoint_lines, waypoint_lines.hpp): lines / pieces (dashes) drawn this frame.
+    uint32_t waypoint_lines = 0, waypoint_pieces = 0;
     // [port] TAA (RecordOptions::taa): the resolve ran; this frame restarted the history (current frame only).
     bool taa = false, taa_reset = false;
     uint32_t taa_movers = 0;  // draws of the TAA velocity pass (keyed instances that moved since the last frame)
@@ -569,6 +572,9 @@ public:
     // lightning bolts) advances once per tick. Drawn by render() in the Transparent bucket with the lasers (main scene only).
     bool init_beams(const TextureSource& textures, const LightningLibrary* lightning = nullptr);
     void set_beams(std::span<const BeamInstance> beams, uint64_t tick);
+    // #319 the tactical waypoint lines of the frame (waypoint_lines.hpp: Engine\PrimAlpha, w_generic_white.tga), drawn with the
+    // beams (needs init_beams). Copied; an empty span draws none.
+    void set_waypoint_lines(std::span<const WaypointLine> lines);
     void release_beams();  // drops the beam pass, its textures and buffers (GPU idle); set_beams then does nothing until init_beams
 
     // ---- Bindless texture slots (slot 0 = white). destroy_model() releases a model's slots with the frame ring's

@@ -579,6 +579,7 @@ private:
         objects::ObjectHandle h;
     };
     std::vector<AutoUnit> auto_units_;  // the auto-resolve's forces when it started (losses = the ones gone after)
+    std::vector<ui::HudWaypointLine> hud_waypoints_, world_waypoints_;  // #319 the feed's lines split: HUD [port] / 3D scene
     game::TacticalHudFeed hud_feed_;  // #802 the tactical HUD's battle feed (queue markers, path lines, wings, buttons)
     std::vector<game::HudObject> hud_objects_;  // the drawn objects handed to the feed (ascending id)
     std::optional<sim::LiveBattleReadView> hud_battle_view_;  // #810 the feed's read view (its providers run in the frame build)

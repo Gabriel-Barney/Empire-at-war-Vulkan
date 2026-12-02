@@ -71,6 +71,7 @@ bool Renderer::init_beams(const TextureSource& textures, const LightningLibrary*
     return core_->init_beams(textures, lightning);
 }
 void Renderer::set_beams(std::span<const BeamInstance> beams, uint64_t tick) { core_->set_beams(beams, tick); }
+void Renderer::set_waypoint_lines(std::span<const WaypointLine> lines) { core_->set_waypoint_lines(lines); }
 void Renderer::release_beams() { core_->release_beams(); }
 
 void Renderer::set_frame_ring(const rhi::FrameRing* ring) { core_->set_frame_ring(ring); }

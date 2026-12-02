@@ -175,6 +175,8 @@ public:
     // lightning bolts) advances once per tick. Drawn by render() in the Transparent bucket with the lasers (main scene only).
     bool init_beams(const TextureSource& textures, const LightningLibrary* lightning = nullptr);
     void set_beams(std::span<const BeamInstance> beams, uint64_t tick);
+    void set_waypoint_lines(std::span<const WaypointLine> lines);  // #319 (waypoint_lines.hpp), drawn with the beams
+    const WaypointLineGeometry& last_waypoint_geometry() const;
     bool beams_ready() const;  // effect and pipeline inputs ready (textures load on demand)
     void release_beams();      // drops the beam pass, its textures and buffers (GPU idle); set_beams then does nothing until init_beams
     const BeamGeometry& last_beam_geometry() const;

@@ -42,6 +42,7 @@
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/hud_renderer.hpp"
 #include "alamo/ui/picking.hpp"
+#include "alamo/ui/hud_markers.hpp"  // #319 HudWaypointLine
 #include "alamo/ui/selection_blob.hpp"
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
 #include "alamo/render/anim/anim_pose_cache.hpp"
@@ -277,6 +278,12 @@ public:
     // drawn with the ability beams, lightning only) and its Enable_Fog / Enable_Distance_Fog switches (scene fog off when either
     // is false; the environment's own setting decides otherwise). Presentation only.
     void set_script_beams(std::vector<render::BeamInstance> beams) { script_beams_ = std::move(beams); }
+    // #319 (legacy docs/re/UI.md 1.5, render/waypoint_lines.hpp): the waypoint lines of this frame drawn in the 3D scene with the
+    // beams. draws_waypoint_lines(): the beam pass is up, so the host hands its waypoint lines here instead of the HUD.
+    // set_waypoint_lines takes the HUD feed's lines: on land each point at the terrain height + 1 (0x3e9e0), the dash and
+    // the scroll as given; the colour and texture are the original's. Set before prepare().
+    bool draws_waypoint_lines() const { return beams_on_ && scene_ != nullptr; }
+    void set_waypoint_lines(std::span<const ui::HudWaypointLine> lines);
     void set_fog_switches(bool master, bool distance) { fog_master_ = master; fog_distance_ = distance; }
     // #998 (legacy docs/re/STORY_PRESENTATION_LUA.md 2.1 / 2.7): the Lua cinematic camera clears the FOW render option: no
     // fog-of-war overlay while `hidden` (the fogged objects stay hidden). Re-applied at the next pre_frame.
@@ -319,6 +326,7 @@ private:
     // game::emitter_overrides); the builder's emitter source reads it.
     std::map<objects::ObjectId, game::EmitterGroups> emitter_groups_;
     std::vector<render::BeamInstance> script_beams_;  // ui2 t08
+    std::vector<render::WaypointLine> waypoint_lines_;  // #319
     bool fog_master_ = true, fog_distance_ = true;     // ui2 t08
     bool fow_render_hidden_ = false;                   // #998
     void apply_environment();

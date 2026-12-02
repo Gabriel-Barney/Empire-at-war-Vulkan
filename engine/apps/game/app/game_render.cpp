@@ -903,6 +903,7 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             std::vector<render::BeamInstance> beams = render::beams_from_frame(frame_, &beam_styles_, beam_bone_);
             beams.insert(beams.end(), script_beams_.begin(), script_beams_.end());  // the script's lightning
             gpu.renderer.set_beams(beams, p.curr->tick);
+            gpu.renderer.set_waypoint_lines(waypoint_lines_);  // #319
         }
         gpu.renderer.set_lasers(builder_->lasers(), laser_k_);  // the frame's laser projectiles (Transparent bucket, main scene)
         stats_.lasers_peak = std::max(stats_.lasers_peak, static_cast<uint32_t>(builder_->lasers().size()));
@@ -1007,6 +1008,20 @@ void BattleView::apply_environment() {
 
 // the uploaded model of a selection material by name (case-insensitive; unknown / empty: the fallback). Null when
 // there is no material or its upload failed.
+void BattleView::set_waypoint_lines(std::span<const ui::HudWaypointLine> lines) {
+    waypoint_lines_.clear();
+    const terrain::MapData* map = scene_ && !space_ ? &scene_->map() : nullptr;
+    for (const ui::HudWaypointLine& l : lines) {
+        render::WaypointLine w;
+        for (const ui::Vec3& p : l.points)
+            w.points.push_back({p.x, p.y, map ? map->terrain.sample_height(p.x, p.y) + render::kWaypointLineLift : p.z});
+        w.dash = l.dash_world;
+        w.gap = l.gap_world;
+        w.phase = l.phase_world;
+        if (w.points.size() > 1) waypoint_lines_.push_back(std::move(w));
+    }
+}
+
 uint32_t BattleView::selection_material(const std::string& material) const {
     if (!material.empty())
         for (size_t i = 0; i < blob_mats_.size(); ++i)
