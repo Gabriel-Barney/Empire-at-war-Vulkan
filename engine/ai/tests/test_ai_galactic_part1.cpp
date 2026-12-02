@@ -1969,6 +1969,20 @@ void test_leaf_cache() {
     GalacticSimTokenResolver copy(sim, ti, {});
     ByteReader rd(w.bytes());
     CHECK(copy.read(rd) && rd.ok() && copy.cache_size() == res.cache_size() && copy.visible_flags(7, 1) == 0x2B8u);
+    {  // #960: only the current version (4) is read; the image stamped with version 3 (read before) is refused, named
+        std::vector<std::string> warnings;
+        log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
+            if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
+        });
+        std::vector<uint8_t> v3 = w.bytes();
+        CHECK(v3[0] == 4);
+        v3[0] = 3;
+        GalacticSimTokenResolver old(sim, ti, {});
+        ByteReader r3(v3);
+        CHECK(!old.read(r3));
+        log::set_sink(nullptr);
+        CHECK(warnings.size() == 1 && warnings[0].find("ai (GalacticSimTokenResolver) is save version 3") != std::string::npos);
+    }
     ByteWriter w2;
     copy.write(w2);
     CHECK(w2.bytes() == w.bytes());

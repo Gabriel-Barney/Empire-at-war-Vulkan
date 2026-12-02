@@ -59,13 +59,13 @@ namespace {
 // +0x120) after its sync state, the MoveTo status's fleet after its mode.
 // 9: + each build task's claim frame; 10: + each pending desire bonus's blocking status.
 // 11: + the lost-member queue (lost_tfs, lost_members) after the task forces (#122).
+// Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #960).
 constexpr uint32_t kWorldVersion = 11;
 // 2: logic frame, player conflict stamps, conflict observer; 3: leaf cache keyed by (leaf, instance, system player,
 // parameter set) with each entry's parameters, the 0xE visible flags and the last seen surface units; 4 (ref4
 // t02): + each cached parameter's converted enum value (ParamValue::enum_value: the category mask a 0xE recompute reads).
-// Version 3 still loads, its parameters' enum values 0 as before.
+// Only the current version is read.
 constexpr uint32_t kResolverVersion = 4;
-constexpr uint32_t kResolverVersionNoEnumValue = 3;
 
 // ByteWriter's calls into a StateHasher, so a write list is also a CRC list (GalacticSimTokenResolver).
 class HashWriter {
@@ -126,7 +126,7 @@ void put_param(W& w, const Param& p) {
     for (const std::string& e : p.value.enum_values) w.str(e);
     w.u64(static_cast<uint64_t>(p.value.enum_value));  // version 4
 }
-bool get_param(ByteReader& r, Param& p, uint32_t version) {
+bool get_param(ByteReader& r, Param& p) {
     p.name = r.str();
     const uint8_t kind = r.u8();
     if (kind > static_cast<uint8_t>(ParamValue::Kind::Identifier)) r.fail();
@@ -135,7 +135,7 @@ bool get_param(ByteReader& r, Param& p, uint32_t version) {
     p.value.text = r.str();
     p.value.enum_values.resize(save::count(r, 4));
     for (std::string& e : p.value.enum_values) e = r.str();
-    if (version != kResolverVersionNoEnumValue) p.value.enum_value = static_cast<int64_t>(r.u64());
+    p.value.enum_value = static_cast<int64_t>(r.u64());
     return r.ok();
 }
 // limit: guard save decode: nested AI global value depth, refuses
@@ -424,7 +424,7 @@ void GalacticSimTokenResolver::visit_saved(W& w) const {
 
 bool GalacticSimTokenResolver::read(ByteReader& r) {
     const uint32_t version = r.u32();
-    if (!r.ok() || (version != kResolverVersion && version != kResolverVersionNoEnumValue)) return false;
+    if (!r.ok() || !save_version_current("ai (GalacticSimTokenResolver)", version, {kResolverVersion})) return false;
     const int32_t frame = r.i32();
     const uint32_t n = save::count(r, 22);
     if (!r.ok() || (n != 0 && n != sim_->planets().size())) return false;
@@ -453,7 +453,7 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
         e.stamp = r.i32();
         e.params.resize(save::count(r, 18));
         for (Param& p : e.params)
-            if (!get_param(r, p, version)) break;
+            if (!get_param(r, p)) break;
         if (!cache.empty() && !(cache.rbegin()->first < k)) r.fail();
         cache.emplace_hint(cache.end(), std::move(k), std::move(e));
     }
@@ -701,10 +701,8 @@ bool GalacticAiWorld::read(ByteReader& r) {
             if (!committed) rt.set_vms_created(before);
         }
     } guard{*m.runtime, m.runtime->vms_created()};
-    // 6 and 7 are still read: a version-6 task force has no sync gather state; before 8 there is no FleetObject (elected
-    // again on first use) and a MoveTo status takes its task force's FleetObject at its next step.
     const uint32_t version = r.u32();
-    if (version < 6 || version > kWorldVersion || !r.ok()) return false;
+    if (!r.ok() || !save_version_current("ai (GalacticAiWorld)", version, {kWorldVersion})) return false;
     // ---- shape: the loader rebuilt the same session ----
     if (r.u32() != m.ai.size() || !r.ok()) return false;
     std::vector<uint8_t> present(m.ai.size());
@@ -782,8 +780,8 @@ bool GalacticAiWorld::read(ByteReader& r) {
     }
     if (!r.ok()) return false;
     // ---- AI players ----
-    // #145: the records' field lists (galactic_ai_records.hpp); this image's version decides which fields it has.
-    gio::SaveReader rec(r, &st, gio::Features{version});
+    // #145: the records' field lists (galactic_ai_records.hpp).
+    gio::SaveReader rec(r, &st);
     std::vector<StagedPlayer> players(m.ai.size());
     for (size_t i = 0; i < m.ai.size(); ++i) {
         if (!staged_ai(i)) continue;
@@ -871,10 +869,10 @@ bool GalacticAiWorld::read(ByteReader& r) {
             tfs.emplace_hint(tfs.end(), id, std::move(t));
         }
     }
-    // ---- the lost-member queue (older saves: empty) ----
+    // ---- the lost-member queue ----
     std::vector<int32_t> lost_tfs;
     std::vector<std::pair<int32_t, ObjectHandle>> lost_members;
-    if (version >= 11) {
+    {
         if (!get_vec(r, lost_tfs)) return false;
         const uint32_t n = save::count(r, 16);
         for (uint32_t i = 0; i < n && r.ok(); ++i) {
@@ -917,7 +915,7 @@ bool GalacticAiWorld::read(ByteReader& r) {
     // ---- build tasks + market ----
     std::map<int32_t, BuildTask> builds;
     {
-        const uint32_t n = save::count(r, gio::Features{version}.has(gio::Feature::BuildClaimed) ? gio::kBuildBytes : gio::kBuildBytesV8);
+        const uint32_t n = save::count(r, gio::kBuildBytes);
         for (uint32_t i = 0; i < n && r.ok(); ++i) {
             BuildTask b;
             b.id = r.i32();

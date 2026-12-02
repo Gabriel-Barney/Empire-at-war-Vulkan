@@ -79,21 +79,12 @@ using ai::save::Of;
 using ai::save::pair_fields;
 using ai::save::visit_each;
 
-// Save-format features an older image lacks (SaveReader); the writer and the hasher always have them.
-enum class Feature : uint8_t { PadFact, Retest, Escrow };
-struct Features {
-    bool pad_fact = true;  // TacticalAiObject::pad_occupied (tactical AI save version 14 / 15)
-    bool retest = true;    // pick contrast entries, PP layer flags and re-test byte (version 16 / 17)
-    bool escrow = true;    // b0147: PP net cost, escrow and TacticalBuild picks; a pending solve's net (version 20 / 21)
-    bool has(Feature x) const { return x == Feature::PadFact ? pad_fact : x == Feature::Retest ? retest : escrow; }
-};
-
 // The shared archives, declared in this namespace so a visit(archive, record) call finds the records' field lists here.
 class SaveWriter : public ai::save::SaveWriterOf<SaveWriter> {
 public:
     using SaveWriterOf::SaveWriterOf;
 };
-class SaveReader : public ai::save::SaveReaderOf<SaveReader, Features> {
+class SaveReader : public ai::save::SaveReaderOf<SaveReader> {
 public:
     using SaveReaderOf::SaveReaderOf;
 };
@@ -140,10 +131,7 @@ void visit(Ar& ar, R& k) {
     ar.field(k.ref);
     ar.field(k.tf);
     ar.field(k.team);
-    if (ar.since(Feature::Retest))
-        ar.field(k.contrast_entry, In::Save);
-    else
-        ar.absent(k.contrast_entry, -1);
+    ar.field(k.contrast_entry, In::Save);
 }
 
 // Bit-exact float equality (geometry checks: a reader built from the same data has the same bits).

@@ -4944,18 +4944,11 @@ void TacticalAiWorld::register_crc(CrcRegistry& registry, const std::string& nam
 
 namespace {
 
-constexpr uint32_t kTacticalAiSaveVersionNoPad = 12, kTacticalAiLaneSaveVersionNoPad = 13;  // still loaded
-// 16 / 17 add the PP contrast entries, layer flags and re-test byte; 14 / 15 still load (re-test state empty).
-constexpr uint32_t kTacticalAiSaveVersionNoRetest = 14, kTacticalAiLaneSaveVersionNoRetest = 15;
-// 18 / 19 add the attack-positioning records and the PPs' Lua-released pool keys (the last block); 16 / 17 still
-// load (none of either).
-constexpr uint32_t kTacticalAiSaveVersionNoAttackPos = 16, kTacticalAiLaneSaveVersionNoAttackPos = 17;
-// 20 / 21 add the PPs' escrow block (b0147: net cost, escrow, TacticalBuild picks; the last block) and a pending solve's
-// net cost; 18 / 19 still load (nothing held).
-constexpr uint32_t kTacticalAiSaveVersionNoEscrow = 18, kTacticalAiLaneSaveVersionNoEscrow = 19;
-// 22 / 23 add the script block (#911: the Prevent_AI_Usage pending ids, each AI player's Set_Difficulty level; the last
-// block); 20 / 21 still load (nothing pending, the difficulties the battle started with).
-constexpr uint32_t kTacticalAiSaveVersionNoScript = 20, kTacticalAiLaneSaveVersionNoScript = 21;
+// Lane off / lane on pairs: 14 / 15 add the pad_occupied fact (b0416); 16 / 17 the PP contrast entries, layer flags and
+// re-test byte (skai t15); 18 / 19 the attack-positioning records and the PPs' Lua-released pool keys (mcx6 t06); 20 / 21
+// the PPs' escrow block (b0147: net cost, escrow, TacticalBuild picks) and a pending solve's net cost; 22 / 23 the script
+// block (#911: the Prevent_AI_Usage pending ids, each AI player's Set_Difficulty level). Only the current pair is read
+// (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #960); both are current writes.
 constexpr uint32_t kTacticalAiLaneSaveVersion = 23;  // kTacticalAiSaveVersion plus the AI-lane block (13 before b0416) (k_ai, the AI-owned GameRandom)
 constexpr uint32_t kTacticalAiSaveVersion = 22;  // 22: #911 script block; 20: b0147 PP escrow; 18: mcx6 t06 attack positioning; 16: skai t15 PP re-test state; 14: b0416 pad_occupied fact (12 before); 2: six space free-store facts; 3: re-projection stamp; 4: flood sets;
                                                  // 5: refixf t06 space reinforcement status fields; 6: a1g t01 PP+0x100,
@@ -5239,29 +5232,16 @@ bool TacticalAiWorld::read(ByteReader& r) {
     const size_t lib = m.library.plans.size();
     const size_t goal_types = m.defs.goals.size();
     const auto mi = static_cast<size_t>(ai_mode_of(m.cfg.mode));
-    // version 15 = an AI-lane world (its lane block follows) and loads only into one; version 14 (lane off) also
-    // loads into an AI-lane world, which then keeps its configured k_ai and its stream from the start seeds (the bench
-    // and harness saves).
+    // The lane-on version (its lane block follows) loads only into an AI-lane world; the lane-off version also loads into
+    // an AI-lane world, which then keeps its configured k_ai and its stream from the start seeds (the bench and harness
+    // saves).
     const uint32_t version = r.u32();
-    // versions 12 / 13 (the same layout without the pad_occupied fact) still load: stored benchmark scenarios hold them.
-    const bool lane_image = version == kTacticalAiLaneSaveVersion || version == kTacticalAiLaneSaveVersionNoPad ||
-                            version == kTacticalAiLaneSaveVersionNoRetest || version == kTacticalAiLaneSaveVersionNoAttackPos ||
-                            version == kTacticalAiLaneSaveVersionNoEscrow || version == kTacticalAiLaneSaveVersionNoScript;
-    const bool has_script = version == kTacticalAiSaveVersion || version == kTacticalAiLaneSaveVersion;  // #911
-    const bool has_escrow = has_script || version == kTacticalAiSaveVersionNoScript || version == kTacticalAiLaneSaveVersionNoScript;  // b0147
-    const bool has_attack_pos = has_escrow || version == kTacticalAiSaveVersionNoEscrow || version == kTacticalAiLaneSaveVersionNoEscrow;  // mcx6 t06
-    const bool has_retest = has_attack_pos || version == kTacticalAiSaveVersionNoAttackPos || version == kTacticalAiLaneSaveVersionNoAttackPos;
-    const bool has_pad_fact = has_retest || version == kTacticalAiSaveVersionNoRetest || version == kTacticalAiLaneSaveVersionNoRetest;
-    if (!r.ok() || !(version == kTacticalAiSaveVersion || version == kTacticalAiSaveVersionNoPad || version == kTacticalAiSaveVersionNoRetest ||
-                     version == kTacticalAiSaveVersionNoAttackPos || version == kTacticalAiSaveVersionNoEscrow ||
-                     version == kTacticalAiSaveVersionNoScript || (m.cfg.ai_lane && lane_image)))
-        return io::bad(r);
-    // The records' fields come from their field lists (tactical_ai_records.hpp); older images lack some.
-    io::Features features;
-    features.escrow = has_escrow;
-    features.pad_fact = has_pad_fact;
-    features.retest = has_retest;
-    io::SaveReader in(r, &m.store, features);
+    const bool current = m.cfg.ai_lane ? save_version_current("battle.ai (TacticalAiWorld)", version, {kTacticalAiSaveVersion, kTacticalAiLaneSaveVersion})
+                                       : save_version_current("battle.ai (TacticalAiWorld)", version, {kTacticalAiSaveVersion});
+    if (!r.ok() || !current) return io::bad(r);
+    const bool lane_image = version == kTacticalAiLaneSaveVersion;
+    // The records' fields come from their field lists (tactical_ai_records.hpp).
+    io::SaveReader in(r, &m.store);
     uint32_t saved_k_ai = m.cfg.k_ai;
     GameRandom saved_lane_rng = m.own_rng;
     if (lane_image) {
@@ -5552,9 +5532,9 @@ bool TacticalAiWorld::read(ByteReader& r) {
         }
     }
     if (!r.ok()) return false;
-    // ---- attack-positioning records, Lua-released pool keys (absent before version 18 / 19: none) ----
+    // ---- attack-positioning records, Lua-released pool keys ----
     std::map<int32_t, AttackPositioning> new_attack_pos;
-    if (has_attack_pos) {
+    {
         const uint32_t n = io::count(r, 4 + 1 + 4 + 1 + 12);
         for (uint32_t i = 0; i < n && r.ok(); ++i) {
             const int32_t id = r.i32();
@@ -5578,8 +5558,8 @@ bool TacticalAiWorld::read(ByteReader& r) {
         }
         if (!r.ok()) return false;
     }
-    // ---- b0147: the PPs' escrow block (absent before version 20 / 21: nothing held) ----
-    if (has_escrow) {
+    // ---- b0147: the PPs' escrow block ----
+    {
         const uint32_t ne = io::count(r, 4 + 4 + 4 + 4);
         int32_t last = -1;
         for (uint32_t i = 0; i < ne && r.ok(); ++i) {
@@ -5601,10 +5581,10 @@ bool TacticalAiWorld::read(ByteReader& r) {
         }
         if (!r.ok()) return false;
     }
-    // ---- #911: the script block (absent before version 22 / 23: nothing pending, the battle-start difficulties) ----
+    // ---- #911: the script block ----
     std::vector<int32_t> new_unadmit;
-    std::vector<int32_t> new_difficulty(m.ai.size(), -1);  // -1: keep the player's current difficulty
-    if (has_script) {
+    std::vector<int32_t> new_difficulty(m.ai.size(), -1);  // -1: a slot with no AI player
+    {
         if (!io::get_vec(r, new_unadmit)) return false;
         for (size_t i = 1; i < new_unadmit.size(); ++i)
             if (new_unadmit[i - 1] >= new_unadmit[i]) return io::bad(r);  // ascending ids (binary searched)

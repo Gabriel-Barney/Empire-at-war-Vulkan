@@ -283,7 +283,6 @@ namespace alamo::ai::tactical::save_io {
 class ChangeField {
 public:
     ChangeField(size_t k, objects::ObjectHandle other) : k_(k), other_(other) {}
-    static bool since(io::Feature) { return true; }
     bool hit() const { return hit_; }
     io::In role() const { return role_; }
 
@@ -334,8 +333,6 @@ public:
         outer_.pop_back();
     }
     void hash_tag(uint8_t) {}
-    template <class T, class U>
-    void absent(T&, const U&) {}
 
 private:
     bool take(io::In in) {
@@ -487,30 +484,6 @@ void test_round_trip(const Store& s) {
               round_trip<PendingBonus>("PendingBonus", sample_bonus, s) &&
               round_trip<TacticalPpResult>("TacticalPpResult", sample_pp_result, s) &&
               round_trip<TacticalAiObject>("TacticalAiObject", sample_fact, s);
-    // An image without the skai t15 / b0416 fields (save versions 12 / 13): absent fields take their old defaults.
-    {
-        const TacPpRec x = sample_pp(s);
-        ByteWriter w;
-        w.i32(x.player).u32(x.plan).boolean(x.reserved).u32(1);
-        w.i32(3).u8(static_cast<uint8_t>(PpSource::Build)).i32(900).i32(1).i32(2);  // a pick without its contrast entry
-        ByteReader r(w.bytes());
-        io::Features old;
-        old.retest = false;
-        old.pad_fact = false;
-        io::SaveReader in(r, &s.store, old);
-        TacPpRec y;
-        visit(in, y);
-        ok = ok && r.ok() && r.done() && y.picks.size() == 1 && y.picks[0].contrast_entry == -1 && y.picks[0].ref == 900;
-        // A fact without the pad byte (the last one).
-        std::vector<uint8_t> fact = save_bytes(sample_fact(s), s);
-        fact.pop_back();
-        ByteReader rf(fact);
-        io::SaveReader inf(rf, &s.store, old);
-        TacticalAiObject f;
-        f.pad_occupied = true;
-        visit(inf, f);
-        ok = ok && rf.ok() && rf.done() && !f.pad_occupied && f.hero_clash;
-    }
     CHECK(ok);
     std::printf("records: write -> read -> write round trip of 9 record kinds %s\n", ok ? "ok" : "FAILED");
 }

@@ -490,6 +490,22 @@ std::string save_check(const game::GameData& data, jobs::JobSystem& js, const ch
             std::printf("%s B: %s\n", name, err.c_str());
         }
     }
+    // #960: the battle's AI chunk stamped with an older BattleAi version (4 - 6, 8 and 9 were read before) is refused, and
+    // the load names the chunk.
+    SaveFile file;
+    const SaveChunk* ai = battle && SaveFile::read_file(path, file, &err) ? file.find("battle.ai") : nullptr;
+    if (ai && ai->data.size() >= 4) {
+        ByteWriter older;
+        older.u32(ai->data[0] == 7 ? 4u : 9u);  // lane off: 4; lane on: 9
+        older.raw(std::span<const uint8_t>(ai->data).subspan(4));
+        CHECK(file.replace("battle.ai", ai->version, older));
+        const std::string old_path = path_to_utf8(dir / (std::string(name) + ".old_ai.alsv"));
+        CHECK(file.write_file(old_path, &err));
+        std::string why;
+        const std::unique_ptr<game::GameSession> o = game::load_game(data, js, old_path, &why);
+        std::printf("%s with an older battle.ai version: %s\n", name, o ? "LOADED" : why.c_str());
+        CHECK(!o && why.find("battle.ai") != std::string::npos);
+    }
     return path;
 }
 

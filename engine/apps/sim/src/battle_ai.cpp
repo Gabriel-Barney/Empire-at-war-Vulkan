@@ -1430,16 +1430,14 @@ std::string BattleAi::summary() const {
 
 // ---- N1 stage 2 save / load (owner: n2-host): chunk "battle.ai" ---------------------------------------------------
 namespace {
-// 2: UnitAI re-projection stamps; 3: a1h t02 object-goal follow records; 4: s78n t25.4 ObjectFollow::guard
-// 7 (lane off) / 8 (lane on) = 4 / 6 + the UnitAI attack-positioning stamps (unit_ai_second_) after the follow
-// records; 4 / 5 / 6 still load (the second stamp then reads the first's value [port]).
-constexpr uint32_t kBattleAiSaveVersion4 = 4;
-constexpr uint32_t kBattleAiLaneSaveVersion5 = 5;  // version 4 + the AI lane's queued orders (lane on only)
-constexpr uint32_t kBattleAiLaneSaveVersion6 = 6;  // sp3 slice 4e: version 5 + the movement-lock facts (published, job)
+// 2: UnitAI re-projection stamps; 3: a1h t02 object-goal follow records; 4: s78n t25.4 ObjectFollow::guard; 5 (lane on):
+// + the AI lane's queued orders; 6 (lane on, sp3 slice 4e): + the movement-lock facts (published, job); 7 (lane off) /
+// 8 (lane on): + the UnitAI attack-positioning stamps (unit_ai_second_) after the follow records; 9 (lane on, #633): + the
+// queued pushes, the published danger copy and Prevent_AI_Usage answers; 10 (lane on, #634): + the published
+// attack-positioning copy. Only the current lane-off / lane-on pair is read (docs/DECISIONS.md "Save versions: only the
+// current one until 1.0"; #960); both are current writes.
 constexpr uint32_t kBattleAiSaveVersion = 7;
-constexpr uint32_t kBattleAiLaneSaveVersion8 = 8;
-constexpr uint32_t kBattleAiLaneSaveVersion9 = 9;  // #633: version 8 + the queued pushes, the published danger copy and Prevent_AI_Usage answers
-constexpr uint32_t kBattleAiLaneSaveVersion = 10;  // #634: version 9 + the published attack-positioning copy
+constexpr uint32_t kBattleAiLaneSaveVersion = 10;
 bool get_locks(ByteReader& r, std::vector<lua::ScriptLockFact>& v) {
     uint32_t n = 0;
     if (!r.count(n, 18)) return false;
@@ -1472,7 +1470,7 @@ void BattleAi::visit_saved(A& a) const {
     a.save_only(stale_, executed_);  // statistics (summary())
     a(opp_prev_, unit_ai_stamps_);
     a.seq(follows_, [](A& x, const ObjectFollow& f) { follow_fields(x, f); });
-    a(unit_ai_second_);  // version 7 / 8
+    a(unit_ai_second_);
     if (!world_->ai_lane()) return;
     // the host waited for the running job (lane_sync); a finished job not yet collected is saved as it is
     const auto command = [](A& x, const cmd::Command& c) { x.blob(cmd::encode_command(c)); };
@@ -1482,11 +1480,11 @@ void BattleAi::visit_saved(A& a) const {
     a.seq(lane_batch_, command);
     a.save_only(lane_job_.pending, lane_job_.frame, lane_job_.digest);
     a.save_only_seq(lane_job_.batch, command);
-    a.seq(lane_locks_, lock);  // version 6
+    a.seq(lane_locks_, lock);
     a.save_only_seq(lane_job_.locks, lock);
-    a.seq(lane_pushes_, [](A& x, const LanePush& p) { push_fields(x, p); });  // version 9 (#633)
+    a.seq(lane_pushes_, [](A& x, const LanePush& p) { push_fields(x, p); });  // #633
     a.save_only(lane_danger_, lane_prevent_answer_);  // copies of the world state its digest covers
-    a.save_only(lane_attack_pos_);  // version 10 (#634)
+    a.save_only(lane_attack_pos_);  // #634
 }
 
 void BattleAi::write(ByteWriter& w) const {
@@ -1506,20 +1504,13 @@ void BattleAi::hash(StateHasher& h) const {
 
 bool BattleAi::read(ByteReader& r) {
     lane_sync();  // #636: a running job finishes before the loaded state replaces it
-    // version 5 (lane block) only into an AI-lane world; version 4 into either (an AI-lane world then starts with
-    // an empty batch)
+    // the lane-on version (lane block) only into an AI-lane world; the lane-off version into either (an AI-lane world then
+    // starts with an empty batch)
     const uint32_t version = r.u32();
-    const bool lane_version = version == kBattleAiLaneSaveVersion5 || version == kBattleAiLaneSaveVersion6 ||
-                              version == kBattleAiLaneSaveVersion8 || version == kBattleAiLaneSaveVersion9 ||
-                              version == kBattleAiLaneSaveVersion;
-    const bool has_second = version == kBattleAiSaveVersion || version == kBattleAiLaneSaveVersion8 ||
-                            version == kBattleAiLaneSaveVersion9 || version == kBattleAiLaneSaveVersion;  // mcx6 t06
-    const bool has_locks = version == kBattleAiLaneSaveVersion6 || version == kBattleAiLaneSaveVersion8 ||
-                           version == kBattleAiLaneSaveVersion9 || version == kBattleAiLaneSaveVersion;
-    const bool has_pushes = version == kBattleAiLaneSaveVersion9 || version == kBattleAiLaneSaveVersion;  // #633
-    const bool has_attack_pos = version == kBattleAiLaneSaveVersion;  // #634
-    if (!r.ok() || !(version == kBattleAiSaveVersion || version == kBattleAiSaveVersion4 || (lane_version && world_->ai_lane())))
-        return false;
+    const bool current = world_->ai_lane() ? save_version_current("battle.ai (BattleAi)", version, {kBattleAiSaveVersion, kBattleAiLaneSaveVersion})
+                                           : save_version_current("battle.ai (BattleAi)", version, {kBattleAiSaveVersion});
+    if (!r.ok() || !current) return false;
+    const bool lane_version = version == kBattleAiLaneSaveVersion;
     const std::span<const uint8_t> world = r.raw(r.u32());
     std::vector<uint8_t> side;
     uint32_t stale = 0;
@@ -1531,7 +1522,7 @@ bool BattleAi::read(ByteReader& r) {
     std::vector<ObjectFollow> follows;
     in.seq(follows, [](save_io::In& a, ObjectFollow& f) { follow_fields(a, f); });
     std::map<objects::ObjectId, int32_t> seconds;
-    if (has_second) in(seconds);
+    in(seconds);
     uint32_t lane_seq = 0;
     uint64_t lane_digest = 0;
     std::vector<cmd::Command> lane_batch;
@@ -1561,13 +1552,11 @@ bool BattleAi::read(ByteReader& r) {
         job.frame = r.u64();
         job.digest = r.u64();
         if (!get_batch(job.batch)) return false;
-        if (has_locks && (!get_locks(r, lane_locks) || !get_locks(r, job.locks))) return false;
-        if (has_pushes) {
-            save_io::In pin(r);
-            pin.seq(pushes, [](save_io::In& x, LanePush& p) { push_fields(x, p); });
-            pin(danger, prevent_answer);
-            if (has_attack_pos) pin(attack_pos);
-        }
+        if (!get_locks(r, lane_locks) || !get_locks(r, job.locks)) return false;
+        save_io::In pin(r);
+        pin.seq(pushes, [](save_io::In& x, LanePush& p) { push_fields(x, p); });
+        pin(danger, prevent_answer);
+        pin(attack_pos);
     }
     if (!r.ok() || !r.done() || side != ai_side_) return false;  // the AI players are rebuilt by start()
     const std::map<objects::ObjectId, int32_t> stamps_before = unit_ai_stamps_, seconds_before = unit_ai_second_;
@@ -1598,20 +1587,17 @@ bool BattleAi::read(ByteReader& r) {
     lane_job_ = std::move(job);
     lane_job_.seq0 = lane_seq_;  // #632: lane_seq_ does not move while a job is pending
     lane_job_.open = lane_job_.pending;
-    // slice 4e: a version-5 save (no facts) takes the loaded bridge's (its world was saved after the job)
-    lane_locks_ = has_locks ? std::move(lane_locks) : world_->object_bridge().script_lock_facts();
+    // slice 4e: a lane-off save loaded into a lane-on world (no facts) takes the loaded bridge's
+    lane_locks_ = lane_version ? std::move(lane_locks) : world_->object_bridge().script_lock_facts();
     lane_pushes_ = std::move(pushes);
     lane_danger_ = std::move(danger);
     lane_prevent_answer_ = std::move(prevent_answer);
     lane_attack_pos_ = std::move(attack_pos);
-    // #633: any other save loaded into a lane-on world (lane 5..8, or a lane-off 4 / 7) takes the loaded world's copies
-    // (a 5..8 save with a pending job: its world is that job's, one ahead of the last collected one [port]); #634: a
-    // version-9 save its attack-positioning flags likewise
-    if (world_->ai_lane() && !has_pushes) lane_publish_copies();
-    else if (world_->ai_lane() && !has_attack_pos) world_->attack_positioning_ids(lane_attack_pos_);
+    // #633: a lane-off save loaded into a lane-on world takes the loaded world's copies
+    if (world_->ai_lane() && !lane_version) lane_publish_copies();
     if (world_->ai_lane()) {
         lane_rebuild_difficulty();  // #634
-        if (has_pushes) lane_hidden_ = world_->object_bridge().hidden_sub_object_map();  // presentation only, not saved
+        if (lane_version) lane_hidden_ = world_->object_bridge().hidden_sub_object_map();  // presentation only, not saved
     }
     view_.map_hints.clear();  // #634: captured again (the loaded battle's lists)
     view_.ship_names.clear();
