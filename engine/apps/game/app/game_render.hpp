@@ -277,6 +277,12 @@ public:
     // is false; the environment's own setting decides otherwise). Presentation only.
     void set_script_beams(std::vector<render::BeamInstance> beams) { script_beams_ = std::move(beams); }
     void set_fog_switches(bool master, bool distance) { fog_master_ = master; fog_distance_ = distance; }
+    // #998 (legacy docs/re/STORY_PRESENTATION_LUA.md 2.1 / 2.7): the Lua cinematic camera clears the FOW render option: no
+    // fog-of-war overlay while `hidden` (the fogged objects stay hidden). Re-applied at the next pre_frame.
+    void set_fow_render_hidden(bool hidden) {
+        if (hidden != fow_render_hidden_) fog_tick_ = ~uint64_t{0};
+        fow_render_hidden_ = hidden;
+    }
     const render::FogRenderer& fog() const { return fog_; }
     // --- R3/R5 render ---
     // Space reinforcement overlay (palette 3 + W_Space_Reinforce_FOW_Grid): on while the local player picks a space
@@ -313,6 +319,7 @@ private:
     std::map<objects::ObjectId, game::EmitterGroups> emitter_groups_;
     std::vector<render::BeamInstance> script_beams_;  // ui2 t08
     bool fog_master_ = true, fog_distance_ = true;     // ui2 t08
+    bool fow_render_hidden_ = false;                   // #998
     void apply_environment();
     // vis1 t01 (WEATHER_VISUALS §1): the scenario emitter in the particle world, its intensity as the Detail scalar.
     void sync_weather_emitter();

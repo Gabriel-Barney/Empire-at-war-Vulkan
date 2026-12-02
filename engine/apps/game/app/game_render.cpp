@@ -1056,7 +1056,7 @@ void BattleView::pre_frame() {
     const render::SnapshotBuffer::Pair p = buffer_.latest();
     if (!p.curr || p.curr->tick == fog_tick_) return;  // once per new snapshot
     fog_tick_ = p.curr->tick;
-    if (p.curr->fog) fog_.update(scene_->world(), *p.curr->fog, space_);
+    if (p.curr->fog && !fow_render_hidden_) fog_.update(scene_->world(), *p.curr->fog, space_);
     else if (fog_.active()) fog_.update(scene_->world(), render::FogFrameInput{}, space_);
     if (blocking_models_) scene_->world().finish_fow_upload();  // scripted runs: this snapshot's fog draws this frame
     stats_.fog_drawn = fog_.active();

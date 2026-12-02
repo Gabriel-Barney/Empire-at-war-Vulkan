@@ -150,11 +150,81 @@ void camera_test() {
     CHECK(near(c4.pose(10, none).eye, {0, -100, 0}) && near(c4.pose(40, none).eye, {0, -50, 0}) && near(c4.pose(40, none).target, {0, 0, 0}));
 }
 
+void leftovers_test() {
+    alamo::test::section("#998: the overlay clock stands still while a modal dialog has focus (0x44bc90)");
+    OverlayClock oc;
+    oc.advance(100.0, false);  // the first call only starts it
+    CHECK(near(static_cast<float>(oc.now()), 0.0f) && !oc.frozen());
+    oc.advance(101.0, false);
+    CHECK(near(static_cast<float>(oc.now()), 1.0f));
+    oc.advance(105.0, true);  // a modal: no progress
+    CHECK(near(static_cast<float>(oc.now()), 1.0f) && oc.frozen());
+    oc.advance(106.5, false);  // the modal closed: only the time since the last frame counts
+    CHECK(near(static_cast<float>(oc.now()), 2.5f) && !oc.frozen());
+    ScreenLetterbox l;
+    l.bar_in(2.0, oc.now());
+    oc.advance(107.5, false);
+    CHECK(near(l.level(oc.now()), 0.5f));
+    oc.advance(130.0, true);
+    CHECK(near(l.level(oc.now()), 0.5f));  // the bars freeze under the dialog
+
+    alamo::test::section("#998: Rotate_Camera_To's dir picks the short (true) or the long (false) way (0x44c020)");
+    CHECK(near(rotate_to_delta(90, 0, true), 90.0f) && near(rotate_to_delta(90, 0, false), -270.0f));
+    CHECK(near(rotate_to_delta(270, 0, true), -90.0f) && near(rotate_to_delta(270, 0, false), 270.0f));
+    CHECK(near(rotate_to_delta(180, 0, true), 180.0f) && near(rotate_to_delta(180, 0, false), 180.0f));
+    CHECK(near(rotate_to_delta(-90, 0, true), -90.0f));   // -90 -> 270, then the short way
+    CHECK(near(rotate_to_delta(400, 0, true), 0.0f));     // clamped to 360: a full turn taken the other way = none
+    CHECK(near(rotate_to_delta(10, 350, true), -340.0f + 360.0f) && near(rotate_to_delta(10, 350, false), -340.0f));
+
+    alamo::test::section("#998: Scroll_Camera_To in the Lua cinematic shifts both key tracks (0x4aaae0, 10 units a frame)");
+    const ScriptCamera::Resolver none;
+    ScriptCamera cam;
+    cam.scroll_to({1, 1, 1}, -1, 0);  // not started: ignored
+    CHECK(cam.key_count(true) == 0);
+    cam.start({{0, -100, 50}, {0, 0, 0}}, 0);
+    cam.scroll_to({100, 0, 0}, -1, 10);  // distance 100 from the last target key: 10 frames
+    CHECK(near(cam.pose(10, none).eye, {0, -100, 50}) && near(cam.pose(10, none).target, {0, 0, 0}));
+    CHECK(near(cam.pose(15, none).target, {50, 0, 0}) && near(cam.pose(15, none).eye, {50, -100, 50}));
+    CHECK(near(cam.pose(20, none).target, {100, 0, 0}) && near(cam.pose(20, none).eye, {100, -100, 50}));
+    CHECK(near(cam.pose(99, none).eye, {100, -100, 50}));
+    cam.scroll_to({103, 0, 0}, -1, 100);  // under 10 units: at least one frame
+    CHECK(near(cam.pose(100, none).target, {100, 0, 0}) && near(cam.pose(101, none).target, {103, 0, 0}));
+    Vec3 where{200, 0, 0};
+    const ScriptCamera::Resolver follow = [&](int32_t object, ObjectFrame& f) {
+        if (object != 4) return false;
+        f.valid = true;
+        f.position = where;
+        return true;
+    };
+    cam.scroll_to(where, 4, 200);  // attached: the end keys follow the object, the eye at the old eye-to-target offset
+    CHECK(near(cam.pose(300, follow).target, {200, 0, 0}) && near(cam.pose(300, follow).eye, {200, -100, 50}));
+    where = {250, 10, 0};
+    CHECK(near(cam.pose(301, follow).target, {250, 10, 0}) && near(cam.pose(301, follow).eye, {250, -90, 50}));
+
+    alamo::test::section("#998: SCROLL_CAMERA moves at 0.8 x the distance per game second, snaps within 5 (0x44a3f0)");
+    RewardScroll s;
+    Vec3 at;
+    CHECK(!s.step(0.0, at));
+    s.start({0, 0, 0}, {100, 0, 0}, 10.0);
+    CHECK(s.step(10.5, at) && near(at, {40, 0, 0}));
+    CHECK(s.step(10.5, at) && near(at, {40, 0, 0}));  // a pause: no game time, no move
+    CHECK(s.step(11.0, at) && near(at, {80, 0, 0}) && s.active());
+    CHECK(s.step(11.2, at) && near(at, {100, 0, 0}) && !s.active());  // 4 left: snapped
+    s.start({5, 5, 0}, {5, 5, 0}, 0.0);  // no distance: there at once
+    CHECK(s.step(0.0, at) && near(at, {5, 5, 0}) && !s.active());
+
+    alamo::test::section("#998: the Z adjust is for model objects only (0x49d640)");
+    const float v = 12.0f;
+    CHECK(near(attach_z_adjust(true, nullptr), 6.0f) && near(attach_z_adjust(true, &v), 12.0f));
+    CHECK(near(attach_z_adjust(false, nullptr), 0.0f) && near(attach_z_adjust(false, &v), 0.0f));
+}
+
 }  // namespace
 
 int main() {
     fade_test();
     letterbox_test();
     camera_test();
+    leftovers_test();
     return alamo::test::report("story_camera");
 }

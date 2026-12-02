@@ -5,8 +5,9 @@
 // the story rewards (POSITION_CAMERA, SCROLL_CAMERA, ZOOM_IN / _OUT, SELECT_PLANET, the pause rewards).
 //
 // Presentation only (rule 3): the Lua presentation log (lua_presentation) and the presenter's queue are the input; the fade,
-// bars and camera are drawn state, never sim state. Fades, bars and rotation run on the render clock (now_s_, §1.2 / §3),
-// the camera keys on the tactical frame count (§2.3, 30 per second, a pause stops them).
+// bars and camera are drawn state, never sim state. Fades run on the render clock (now_s_, §1.2), bars, scroll and rotation
+// on the overlay clock (story_clock_: the render clock standing still while a modal dialog has focus, 0x44bc90), the camera
+// keys on the tactical frame count (§2.3, 30 per second, a pause stops them), SCROLL_CAMERA on the mode's game seconds.
 #include "game_app.hpp"
 
 namespace alamo_game_app {
@@ -62,8 +63,15 @@ uint32_t App::story_frame() const {
     return b ? static_cast<uint32_t>(b->frame()) : 0u;
 }
 
+// The mode's game seconds (the SCROLL_CAMERA mover's clock, 0x44a3f0: mode frame / 30): the battle's frames in a battle,
+// else the host's.
+double App::story_game_seconds() const {
+    if (const sim::TacticalBattle* b = battle()) return static_cast<double>(b->frame()) / ScriptCamera::kFps;
+    return session_ ? static_cast<double>(session_->host().frame()) / ScriptCamera::kFps : 0.0;
+}
+
 // The attached object's drawn frame (§2.4): the snapshot's transform, z raised by the type's Ranged_Target_Z_Adjust (default
-// 6.0) for a model object.
+// 6.0) for a model object only (#998: a model-less object is its position + offset).
 bool App::story_object_frame(int32_t id, ObjectFrame& out) const {
     if (!bview_.active()) return false;
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;  // ascending id
@@ -76,7 +84,7 @@ bool App::story_object_frame(int32_t id, ObjectFrame& out) const {
     for (int j = 0; j < 3; ++j) out.axis[j] = {m.m[0][j], m.m[1][j], m.m[2][j]};
     static const uint32_t f = objects::find_type_field("Ranged_Target_Z_Adjust");
     const objects::FieldValue* v = f != 0xFFFFFFFFu ? data_.types.value(it->type, f) : nullptr;
-    out.position.z += v ? v->f : 6.0f;
+    out.position.z += attach_z_adjust((it->flags & render::kSnapDrawable) != 0, v ? &v->f : nullptr);
     return true;
 }
 
@@ -147,8 +155,8 @@ void App::story_script_event(const lua::PresentationEvent& e) {
         case Op::FadeScreenIn: story_fade_.fade_in(number_or(e, 0, 0.5), now_s_); break;
         case Op::FadeOn: story_fade_.on(); break;
         case Op::FadeOff: story_fade_.off(); break;
-        case Op::LetterBoxIn: story_box_.bar_in(number_or(e, 0, 0.5), now_s_); break;
-        case Op::LetterBoxOut: story_box_.bar_out(number_or(e, 0, 0.5), now_s_); break;
+        case Op::LetterBoxIn: story_box_.bar_in(number_or(e, 0, 0.5), story_clock_.now()); break;
+        case Op::LetterBoxOut: story_box_.bar_out(number_or(e, 0, 0.5), story_clock_.now()); break;
         case Op::LetterBoxOn: story_box_.on(); break;
         case Op::LetterBoxOff: story_box_.off(); break;
         case Op::StartCinematicMode: story_lua_mode_ = true; break;
@@ -189,7 +197,8 @@ void App::story_script_event(const lua::PresentationEvent& e) {
             }
             break;
         }
-        case Op::ScrollCameraTo: {  // 10 world units per rendered frame towards the target, then follows an object
+        case Op::ScrollCameraTo: {  // 10 world units per rendered frame towards the target, then follows an object; in the
+                                    // Lua cinematic a key move instead (story_script_frame)
             ui::Vec3 p;
             if (tactical && resolved_position(e, p)) {
                 story_moves_.scroll = true;
@@ -206,19 +215,16 @@ void App::story_script_event(const lua::PresentationEvent& e) {
         case Op::RotateCameraBy:
         case Op::RotateCameraTo: {
             if (!tactical) break;
-            const float yaw = bview_.camera().yaw_deg();
+            const float yaw = std::fmod(std::fmod(bview_.camera().yaw_deg(), 360.0f) + 360.0f, 360.0f);
             float delta = static_cast<float>(number_or(e, 0, 0.0));
-            if (e.op == Op::RotateCameraTo) {  // the way round: the shorter path unless dir picks the long one [M]
-                const float to = std::fmod(std::fmod(std::clamp(delta, -360.0f, 360.0f), 360.0f) + 360.0f, 360.0f);
-                float d = std::fmod(to - std::fmod(yaw + 360.0f, 360.0f), 360.0f);
-                if (d > 180.0f) d -= 360.0f;
-                if (d < -180.0f) d += 360.0f;
-                delta = d;
+            if (e.op == Op::RotateCameraTo) {  // 0x543790: dir = parameter 3 > 0, true when absent or not a number
+                const bool shortest = e.args.size() < 3 || e.args[2].kind != lua::PresentationArg::Kind::Number || e.args[2].number > 0.0;
+                delta = rotate_to_delta(delta, yaw, shortest);
             }
             story_moves_.rotate = true;
             story_moves_.yaw0 = yaw;
             story_moves_.dyaw = delta;
-            story_moves_.t0 = now_s_;
+            story_moves_.t0 = story_clock_.now();
             story_moves_.duration = std::max(0.0, number_or(e, 1, 0.0));
             break;
         }
@@ -240,6 +246,7 @@ void App::story_script_event(const lua::PresentationEvent& e) {
 // A fade or bars left on at the end of a mode do not carry into the next (galactic <-> battle, battle -> battle). Called before the
 // frame's sim step and Lua presentation, so what the new mode's first ticks set is not wiped.
 void App::story_script_mode_check() {
+    story_clock_.advance(now_s_, ui_.gui.has_focus());  // #998: the bars, scroll and rotation stand still under a modal
     if (screen() != story_fx_screen_ || battles_seen_ != story_fx_battle_) {
         if (story_fx_screen_ == Screen::Battle) story_present_.unlock_controls();  // the battle ended: its lock ends with it
         story_fx_screen_ = screen();
@@ -248,6 +255,7 @@ void App::story_script_mode_check() {
         story_box_.clear();
         story_cam_.end();
         story_moves_ = {};
+        story_reward_scroll_.clear();
         story_lua_mode_ = false;
         story_lightning_.clear();  // the effects and fog switches belong to the mode
         story_fog_master_ = story_fog_distance_ = true;
@@ -255,10 +263,18 @@ void App::story_script_mode_check() {
 }
 
 void App::story_script_frame() {
-    story_box_.update(now_s_);
+    story_box_.update(story_clock_.now());
+    const bool frozen = story_clock_.frozen();  // 0x44bc90: a modal dialog holds the bars, scroll and rotation
     if (screen() == Screen::Battle && bview_.active()) {
         ui::TacticalCameraController& cam = bview_.camera();
-        if (story_moves_.scroll) {
+        // #998 (STORY_PRESENTATION_LUA 2.7): the Lua cinematic camera clears the FOW render option (0x49b1a0): no fog
+        // overlay is drawn while it runs; the objects the fog hides stay hidden.
+        bview_.set_fow_render_hidden(story_cam_.active());
+        if (story_moves_.scroll && !frozen && story_cam_.active()) {  // 0x44c7a0 in state 4: a key move (0x4aaae0)
+            story_cam_.scroll_to(story_moves_.target, story_moves_.follow_on_arrival ? story_moves_.follow_object : -1, story_frame());
+            story_moves_.scroll = story_moves_.follow_on_arrival = false;
+        }
+        if (story_moves_.scroll && !frozen) {
             const ui::Vec3 look = cam.look_at();
             ui::Vec3 d = story_moves_.target - look;
             const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
@@ -275,8 +291,8 @@ void App::story_script_frame() {
             if (story_object_frame(story_moves_.follow_object, f)) cam.jump_to({f.position.x, f.position.y, cam.look_at().z});
             else story_moves_.following = false;
         }
-        if (story_moves_.rotate) {
-            const double t = story_moves_.duration > 0.0 ? std::clamp((now_s_ - story_moves_.t0) / story_moves_.duration, 0.0, 1.0) : 1.0;
+        if (story_moves_.rotate && !frozen) {
+            const double t = story_moves_.duration > 0.0 ? std::clamp((story_clock_.now() - story_moves_.t0) / story_moves_.duration, 0.0, 1.0) : 1.0;
             float yaw = story_moves_.yaw0 + story_moves_.dyaw * static_cast<float>(t);
             yaw = std::fmod(std::fmod(yaw, 360.0f) + 360.0f, 360.0f);
             cam.set_yaw_deg(yaw);
@@ -284,6 +300,10 @@ void App::story_script_frame() {
         }
     }
     story_camera_commands();
+    if (ui::Vec3 at; story_reward_scroll_.step(story_game_seconds(), at)) {  // SCROLL_CAMERA's mover (0x44a3f0)
+        if (screen() == Screen::Galactic) gview_.camera().set_look_at({at.x, at.y, 0.0f});
+        else if (screen() == Screen::Battle && bview_.active()) bview_.camera().jump_to({at.x, at.y, bview_.camera().look_at().z});
+    }
     if (screen() == Screen::Battle && bview_.active()) {  // the script's lightning bolts and fog switches go to the scene
         const uint32_t now = story_frame();
         std::erase_if(story_lightning_, [now](const StoryLightning& l) { return now >= l.to; });
@@ -322,11 +342,18 @@ void App::story_camera_commands() {
         if ((c.kind == K::ZoomIn || c.kind == K::ZoomOut) && !zoom_gate) continue;
         switch (c.kind) {
             case K::Position:
-            case K::Scroll:
                 if (!c.type.empty() && story_type_position(c.type, p)) {
                     const ui::Vec3 at{p.x + c.ox, p.y + c.oy, p.z + c.oz};
+                    story_reward_scroll_.clear();
                     if (gal) gview_.camera().set_look_at({at.x, at.y, 0.0f});
                     else if (screen() == Screen::Battle && bview_.active()) bview_.camera().jump_to({at.x, at.y, bview_.camera().look_at().z});
+                }
+                break;
+            case K::Scroll:  // #998 (5.15): a straight move at 0.8 x the distance per game second (story_script_frame)
+                if (!c.type.empty() && story_type_position(c.type, p)) {
+                    const ui::Vec3 at{p.x + c.ox, p.y + c.oy, p.z + c.oz};
+                    if (gal) story_reward_scroll_.start(gview_.camera().look_at(), at, story_game_seconds());
+                    else if (screen() == Screen::Battle && bview_.active()) story_reward_scroll_.start(bview_.camera().look_at(), at, story_game_seconds());
                 }
                 break;
             case K::ZoomIn:
