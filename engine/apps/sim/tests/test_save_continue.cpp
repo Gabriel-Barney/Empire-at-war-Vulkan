@@ -52,6 +52,11 @@
 // #954: no story Lua runs while a save loads (StorySession::script_runs, a probe, does not move across SimHost::load: the
 // rebuilt battle's tactical scripts are made by name and filled from the save); a battle save whose "story.lua" chunk
 // lacks the tactical scripts fails naming story.lua.
+// #947: a space battle in an object-script session (SimConfig::object_scripts) whose Empire star base type names a Lua
+// script: its main thread starts a second thread, and both count their services in globals main also stamps with the
+// object's id. Every live object script of the battle (threads, next thread id, counters, errors) after a load equals the
+// continuous run's; the "object_scripts" chunk is loaded at battle checkpoints, with both threads running. The #920 / #953
+// first-pass tests run on this fixture too (a trailing byte after "object_scripts" fails pass 2 naming it).
 // Modes:
 //   (none)                        every fixture at 0 workers
 //   --workers N [--crc-out F]     every fixture at N workers; --crc-out writes the continuous runs' checkpoint records
@@ -83,6 +88,7 @@ struct Fixture {
     bool story = false;              // #420: a story session (Story_Plots_SC.xml) runs from the start (story CRC on)
     uint64_t flagship_kill_frame = 0;  // #758: flagship data, an Underworld hero inside its lead; the frame the lead dies (0: none)
     bool tactical_plot = false;        // #946: the story's plot names a tactical plot set whose Lua script runs in the battle
+    bool object_script = false;        // #947: object scripts on; the star base type names a Lua script (S10_Os_Probe)
 };
 
 const Fixture kFixtures[] = {
@@ -99,6 +105,7 @@ const Fixture kFixtures[] = {
     {"space_story", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, true},
     {"space_flagship", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 160},
     {"space_tactical_plot", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, true, 0, true},
+    {"space_object_script", false, 0.0f, false, 2500, 0, 0, 0.0f, 0, 0, false, 0, false, 0, false, true},
 };
 
 // #420: the story fixture's file provider (made after its plots were written beside the default data)
@@ -185,6 +192,23 @@ std::string hangar_types(std::string t) {
     return t;
 }
 
+// #947: the object-script fixture's star base names S10_Os_Probe (its galactic copy attaches one too)
+std::string object_script_types(std::string t) {
+    const std::string at = "<StarBase Name=\"S10_Star_Base_1\">";
+    if (const size_t i = t.find(at); i != std::string::npos) t.insert(i + at.size(), "<Lua_Script>S10_Os_Probe</Lua_Script>");
+    return t;
+}
+
+// #947: the probe script, written before the data is indexed. main starts Ticker once, then both count their pumps; main
+// stamps the object's id each pump (the Object wrapper after a load).
+void object_script_files(const fs::path& root) {
+    write_file(root / "Data/Scripts/GameObject/S10_Os_Probe.lua",
+               "function Base_Definitions() ServiceRate = 0.1 pumps = 0 ticks = 0 last_id = -1 end\n"
+               "function Ticker() while true do ticks = ticks + 1 coroutine.yield(true) end end\n"
+               "function main() Create_Thread('Ticker')\n"
+               "  while true do pumps = pumps + 1 last_id = Object.Get_Object_ID() coroutine.yield(true) end end\n");
+}
+
 // One session of a fixture, built as run_campaign builds it. `launch`: the new-game start (the Underworld fleet moves
 // to B); a session that is going to load a save skips it (the save holds the galaxy).
 struct Session {
@@ -218,7 +242,9 @@ struct Session {
         cfg.seed = 2026;
         cfg.players = 4;
         cfg.story_crc = f.story;  // #420: the story session's state in the checkpoint records
+        cfg.object_scripts = f.object_script;  // #947
         host = std::make_unique<SimHost>(d.types, *js, cfg);
+        if (f.object_script) host->set_object_script_files(d.files.get());  // #947: before the galactic mode is pushed
         galactic::GalacticSetup setup = make_setup(d, f.land);
         if (f.records) setup.forces.push_back({0, 1, type_of(d, "S10_Barracks")});  // map3: battle base level 1
         if (f.skirmish_buy_frame > 0) {  // #420
@@ -529,6 +555,39 @@ struct SaveDiffs {
     }
 };
 
+// #947: every live object script of the battle's store ("os id threads [id function started killed]... next n pumps p ticks
+// t id i errors e"); `running`: some script has main and Ticker started, not killed, has pumped and stamped its id.
+std::vector<std::string> object_script_readout(const SimHost& host, const TacticalMode& tm, bool& running) {
+    std::vector<std::string> out;
+    const ObjectScriptHost* os = host.object_scripts();
+    if (!os) return out;
+    const objects::ObjectStore& st = tm.primary();
+    for (const objects::ObjectHandle h : st.all_objects()) {
+        if (!st.exists(h)) continue;
+        const lua::LuaVm* cvm = os->vm_of(st, h);
+        if (!cvm) continue;
+        lua::LuaVm* vm = const_cast<lua::LuaVm*>(cvm);  // get_number is a raw global lookup (no metamethods, no change)
+        std::string line = "os " + std::to_string(st.id(h)) + " threads";
+        bool main_up = false, ticker_up = false;
+        for (const lua::LuaVm::ThreadInfo& t : vm->thread_list()) {
+            line += " [" + std::to_string(t.id) + " " + t.function + (t.started ? " started" : "") + (t.killed ? " killed" : "") + "]";
+            main_up = main_up || (t.function == "main" && t.started && !t.killed);
+            ticker_up = ticker_up || (t.function == "Ticker" && t.started && !t.killed);
+        }
+        double pumps = -1.0, ticks = -1.0, id = -2.0;
+        (void)vm->get_number("pumps", pumps);
+        (void)vm->get_number("ticks", ticks);
+        (void)vm->get_number("last_id", id);
+        line += " next " + std::to_string(vm->next_thread_id()) + " pumps " + std::to_string(static_cast<int64_t>(pumps)) + " ticks " +
+                std::to_string(static_cast<int64_t>(ticks)) + " id " + std::to_string(static_cast<int64_t>(id)) + " errors " +
+                std::to_string(vm->errors().size());
+        running = running || (main_up && ticker_up && pumps > 0.0 && ticks > 0.0 && id == static_cast<double>(st.id(h)));
+        out.push_back(std::move(line));
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 // #952: every movement unit's pair gate ("gate id host hidden") and the combat's hero clash pairs ("clash a b"), in order;
 // `gated`: how many gates name a garrison host.
 std::vector<std::string> gates_and_clashes(const TacticalBattle& b, const TacticalMode& tm, uint32_t& gated) {
@@ -563,6 +622,9 @@ struct RunResult {
     std::map<uint64_t, std::vector<std::string>> story;       // #420: checkpoint tick -> the plot's event states (every checkpoint)
     bool story_clock_seen = false, story_battle_seen = false; // #420: the clock event fired / a battle counter counted
     bool tac_thread_seen = false, tac_clock_seen = false, tac_flag_seen = false;  // #946: main running / Tac_Clock / Tac_Flag fired
+    std::map<uint64_t, std::vector<std::string>> object_scripts;  // #947: checkpoint tick -> the battle's object scripts (likewise)
+    bool object_script_running_seen = false;                      // #947: both threads running, pumped, the id stamped
+    uint32_t object_script_loads = 0;  // #947: battle loads of a save with the "object_scripts" chunk, a script live after
     bool rain_seen = false, tech_seen = false;                // #420: rain at a checkpoint / the bought tech level
     bool ability_active_seen = false, ability_recharge_seen = false, bombard_delay_seen = false;
     bool hangar_live_seen = false, hangar_wait_seen = false;  // #419: a launched unit alive / a launch pending
@@ -625,8 +687,9 @@ struct RunResult {
     }
 
     // the lookup answers and ability readout of a battle at checkpoint `tick`
-    void record(uint64_t tick, TacticalBattle& b, const TacticalMode& tm) {
+    void record(uint64_t tick, TacticalBattle& b, const TacticalMode& tm, const SimHost& host) {
         answers[tick] = lookup_answers(b, tm);
+        object_scripts[tick] = object_script_readout(host, tm, object_script_running_seen);  // #947
         AbilityReadout a = ability_readout(b, tm);
         ability_active_seen = ability_active_seen || a.any_active;
         ability_recharge_seen = ability_recharge_seen || a.any_recharging;
@@ -709,7 +772,7 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
         if (b) {
             ++r.battle_checkpoints;
             check_ledger(*b, r, f.name);
-            if (continuous) r.record(tick, *b, *s->host->tactical());
+            if (continuous) r.record(tick, *b, *s->host->tactical(), *s->host);
         }
         std::string why;
         const bool allowed = s->host->save_allowed(&why);
@@ -798,7 +861,9 @@ RunResult run(const Data& d, const Fixture& f, uint32_t workers, Mode mode, cons
             // #952: the pair gates and hero clash pairs are the saving run's before a tick (the load's finalize step)
             if (gates_and_clashes(*lb, *s->host->tactical(), r.gated_seen) != gates_want && r.gate_mismatches++ == 0)
                 std::printf("  %s: pair gates / hero clash pairs differ after the load at tick %" PRIu64 "\n", f.name, tick);
-            r.record(tick, *lb, *s->host->tactical());
+            const ObjectScriptHost* os = s->host->object_scripts();  // #947
+            if (copy.find("object_scripts") && os && os->live(s->host->tactical()->primary()) > 0) ++r.object_script_loads;
+            r.record(tick, *lb, *s->host->tactical(), *s->host);
         }
     }
     return r;
@@ -987,6 +1052,21 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
                     a.tac_flag_seen ? 1 : 0, b.tac_flag_seen ? 1 : 0);
         CHECK(a.tac_thread_seen && b.tac_thread_seen && a.tac_clock_seen && b.tac_clock_seen && a.tac_flag_seen && b.tac_flag_seen);
     }
+    for (const auto& [tick, want] : a.object_scripts) {  // #947: the object scripts a load gives back
+        const auto it = b.object_scripts.find(tick);
+        if (it == b.object_scripts.end() || it->second == want) continue;
+        std::printf("  %s: object scripts differ after the load at tick %" PRIu64 ":\n", f.name, tick);
+        for (size_t i = 0; i < std::max(want.size(), it->second.size()) && i < 4; ++i)
+            std::printf("    want %-48s got %s\n", i < want.size() ? want[i].c_str() : "-", i < it->second.size() ? it->second[i].c_str() : "-");
+        CHECK(false);
+        break;
+    }
+    if (f.object_script) {  // #947: loaded at battle checkpoints with the script's threads running
+        std::printf("  %s: object script running seen %d / %d, battle loads with a live object script %u / %u\n", f.name,
+                    a.object_script_running_seen ? 1 : 0, b.object_script_running_seen ? 1 : 0, b.object_script_loads,
+                    c.object_script_loads);
+        CHECK(a.object_script_running_seen && b.object_script_running_seen && b.object_script_loads >= 4 && c.object_script_loads == 1);
+    }
     if (f.weather) {
         std::printf("  %s: rain seen %d / after a load %d\n", f.name, a.rain_seen ? 1 : 0, b.rain_seen ? 1 : 0);
         CHECK(a.rain_seen && b.rain_seen);
@@ -1025,9 +1105,9 @@ std::string test_fixture(const Data& d, const Fixture& f, uint32_t workers) {
 }
 
 // #920: a battle save whose first-pass chunk is damaged. The load fails naming that chunk, and the battle is not rebuilt
-// (the first pass's failure stops the load before the rebuild callbacks).
-void test_first_pass_failure(const Data& d, uint32_t workers) {
-    const Fixture& f = kFixtures[0];  // space
+// (the first pass's failure stops the load before the rebuild callbacks). Run on the space fixture and (#947) on the
+// object-script fixture, whose battle save carries an "object_scripts" chunk.
+void test_first_pass_failure(const Data& d, const Fixture& f, uint32_t workers) {
     auto s = std::make_unique<Session>(d, f, workers, true);
     if (!s->gs) return;
     for (uint64_t t = 0; t < f.ticks && !s->battle(); ++t) s->tick();
@@ -1036,6 +1116,7 @@ void test_first_pass_failure(const Data& d, uint32_t workers) {
     SaveFile save;
     std::string why;
     CHECK(s->host->save(save, &why));
+    if (f.object_script) CHECK(save.find("object_scripts") != nullptr);  // #947: its trailing byte is a case below
     for (const char* chunk : {"galactic.state", "battles"}) {
         SaveFile bad = save;
         const SaveChunk* c = bad.find(chunk);
@@ -1053,8 +1134,8 @@ void test_first_pass_failure(const Data& d, uint32_t workers) {
         const bool loaded = fresh->host->load(copy, &why, &rep);
         const bool named = std::find(rep.failed.begin(), rep.failed.end(), chunk) != rep.failed.end();
         const bool rebuilt = fresh->battles->battle() != nullptr || fresh->host->modes().depth() != 1;
-        std::printf("  first pass, %s damaged: load %d, reason '%s', rebuilt %d\n", chunk, loaded ? 1 : 0, rep.text().c_str(),
-                    rebuilt ? 1 : 0);
+        std::printf("  %s: first pass, %s damaged: load %d, reason '%s', rebuilt %d\n", f.name, chunk, loaded ? 1 : 0,
+                    rep.text().c_str(), rebuilt ? 1 : 0);
         CHECK(!loaded);
         CHECK(named);
         CHECK(!rebuilt);
@@ -1085,7 +1166,7 @@ void test_first_pass_failure(const Data& d, uint32_t workers) {
         const bool named = std::find(rep.failed.begin(), rep.failed.end(), chunk) != rep.failed.end();
         const bool rebuilt = fresh->battles->battle() != nullptr || fresh->host->modes().depth() != 1;
         if (loaded || !named || (!pass2_only && rebuilt))
-            std::printf("  first pass, %s + 1 byte: load %d, reason '%s', rebuilt %d\n", chunk.c_str(), loaded ? 1 : 0,
+            std::printf("  %s: first pass, %s + 1 byte: load %d, reason '%s', rebuilt %d\n", f.name, chunk.c_str(), loaded ? 1 : 0,
                         rep.text().c_str(), rebuilt ? 1 : 0);
         CHECK(!loaded);
         CHECK(named);
@@ -1094,7 +1175,7 @@ void test_first_pass_failure(const Data& d, uint32_t workers) {
             ++first_pass_cases;
         }
     }
-    std::printf("  first pass, a trailing byte refused before the rebuild in %zu chunks\n", first_pass_cases);
+    std::printf("  %s: first pass, a trailing byte refused before the rebuild in %zu chunks\n", f.name, first_pass_cases);
     CHECK(first_pass_cases >= 5);  // rng, commands, players, galactic.state, battles at least
 }
 
@@ -1268,6 +1349,15 @@ int main(int argc, char** argv) {
     g_types_patch = flagship_hero_types;
     auto df = make_data();
     g_types_patch = nullptr;
+    // #947: the object-script fixture's data (the star base names S10_Os_Probe, whose file is written before the index)
+    static std::string object_script_prefix;
+    object_script_prefix = prefix + "_object_script";
+    g_temp_prefix = object_script_prefix.c_str();
+    g_types_patch = object_script_types;
+    g_data_extra = object_script_files;
+    auto dos = make_data();
+    g_types_patch = nullptr;
+    g_data_extra = nullptr;
     g_temp_prefix = prefix.c_str();
     {  // #420: the weather tables beside the default data (only the weather fixture's battles get them)
         const fs::path x = d->root / "Data/XML";
@@ -1335,9 +1425,11 @@ int main(int argc, char** argv) {
                              : f.garrison_frame > 0     ? *dg
                              : f.skirmish_buy_frame > 0 ? *dk
                              : f.flagship_kill_frame > 0 ? *df
+                             : f.object_script          ? *dos
                                                         : *d,
                              f, workers);
-    test_first_pass_failure(*d, workers);  // #920
+    for (const Fixture& f : kFixtures)  // #920 / #953: the space fixture; #947: and the object-script fixture
+        if (std::string_view(f.name) == "space" || f.object_script) test_first_pass_failure(f.object_script ? *dos : *d, f, workers);
     test_pad_record_types(*dp, workers);  // #916
     test_tactical_scripts_missing(*d, workers);  // #954
     if (!out_path.empty()) {
@@ -1363,6 +1455,7 @@ int main(int argc, char** argv) {
     remove_all_long(dg->root, ec);
     remove_all_long(dk->root, ec);
     remove_all_long(df->root, ec);
+    remove_all_long(dos->root, ec);
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;
