@@ -519,7 +519,7 @@ private:
     bool read_scoring(ByteReader& r);
     bool has_tactical_mode() const;
     // N1 stage 2: load pass 1 (before the rebuild) reads "frame" / "objects" for the bottom `load_base_depth_` modes
-    // only (0 = every mode, the depth must match).
+    // only (0 = every mode, the depth must match); every other chunk it reads must be read to its end (#953).
     uint32_t load_base_depth_ = 0;
     void read_chunks(const SaveFile& in, LoadReport& rep);
 #ifdef ALAMO_SIM_HAVE_STORY

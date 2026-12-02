@@ -29,7 +29,8 @@
 // battle the save ledger self-check holds too
 // (TacticalBattle::check_save_ledger: state_io walks exactly the SAVED members of tactical_battle_ledger.hpp).
 // #920: a battle save with a damaged first-pass chunk (galactic.state, battles) fails to load naming that chunk, and
-// no battle is rebuilt.
+// no battle is rebuilt. #953: so does one with a trailing byte after any chunk the first pass reads to its end (every
+// expected chunk but the bottom modes' "frame" / "objects"); a trailing byte after any other chunk fails the second pass.
 // #916: a land battle on a planet with a persisted pad record of a type no pad lists (on the planet at the battle start,
 // made during it, or removed during it) loads with the saving battle's type list.
 // #942: every load (each fixture's reloads, the first-pass and pad-record tests) reads a copy of the save that went through
@@ -1004,6 +1005,43 @@ void test_first_pass_failure(const Data& d, uint32_t workers) {
         CHECK(named);
         CHECK(!rebuilt);
     }
+    // #953: one trailing byte after any chunk's data fails the load naming that chunk. A chunk the first pass reads must
+    // be read to its end there, so the battle is not rebuilt; the chunks pass 1 does not read to their end (the bottom
+    // modes' "frame" / "objects", sim_host_save.cpp kFirstPassPartialChunks) are left out, and the chunks pass 1 does not
+    // read at all (the upper modes' "spatial" and battle.* chunks, "object_scripts") are refused by pass 2 after the
+    // rebuild.
+    size_t first_pass_cases = 0;
+    for (const SaveChunk& original : save.chunks()) {
+        const std::string chunk = original.name;
+        if (chunk == "session" || chunk == "frame" || chunk == "objects") continue;
+        const bool pass2_only = chunk == "spatial" || chunk == "object_scripts" || chunk.starts_with("battle.");
+        SaveFile bad = save;
+        ByteWriter w;
+        w.raw(original.data).u8(0);
+        CHECK(bad.replace(chunk, original.version, w));
+        SaveFile copy;
+        const bool decoded = through_bytes(bad, copy, std::string(f.name) + " first pass, " + chunk + " + 1 byte, at tick " +
+                                                          std::to_string(s->host->frame()));
+        CHECK(decoded);
+        if (!decoded) continue;
+        auto fresh = std::make_unique<Session>(d, f, workers, false);
+        if (!fresh->gs) continue;
+        LoadReport rep;
+        const bool loaded = fresh->host->load(copy, &why, &rep);
+        const bool named = std::find(rep.failed.begin(), rep.failed.end(), chunk) != rep.failed.end();
+        const bool rebuilt = fresh->battles->battle() != nullptr || fresh->host->modes().depth() != 1;
+        if (loaded || !named || (!pass2_only && rebuilt))
+            std::printf("  first pass, %s + 1 byte: load %d, reason '%s', rebuilt %d\n", chunk.c_str(), loaded ? 1 : 0,
+                        rep.text().c_str(), rebuilt ? 1 : 0);
+        CHECK(!loaded);
+        CHECK(named);
+        if (!pass2_only) {
+            CHECK(!rebuilt);
+            ++first_pass_cases;
+        }
+    }
+    std::printf("  first pass, a trailing byte refused before the rebuild in %zu chunks\n", first_pass_cases);
+    CHECK(first_pass_cases >= 5);  // rng, commands, players, galactic.state, battles at least
 }
 
 // #916: the records fixture's data plus a pad record type (S10_Pad_Turret, which no pad lists and the battle does not

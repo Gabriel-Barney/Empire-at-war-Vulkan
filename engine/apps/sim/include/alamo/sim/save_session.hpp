@@ -44,8 +44,10 @@
 // LOADING A SAVE TAKEN DURING A BATTLE (stage 2). The application rebuilds the session exactly as for any save (step 1:
 // new game of the descriptor, galactic map only). SimHost::load sees more modes in the "frame" chunk than the session
 // has and runs two passes:
-//   pass 1  every expected chunk is read leniently (failures ignored, chunks of systems that do not exist yet skipped);
-//           "frame" / "objects" restore the bottom modes only. This puts the galaxy, the story, the RNG and the
+//   pass 1  every expected chunk is read (chunks of systems that do not exist yet are not expected: "spatial" and the
+//           battle chunks); "frame" / "objects" restore the bottom modes only and "object_scripts" is not read
+//           (sim_host_save.cpp kFirstPassPartialChunks, each with its reason). Every other chunk is read to its end: a
+//           chunk that fails, stops early or is missing fails the load, naming it, before any rebuild (#920, #953). This puts the galaxy, the story, the RNG and the
 //           participants' own state at the save point; CampaignBattles' "battles" read stages the running battle's
 //           request (SaveParticipant::rebuild data) and the story's read stages the tactical plot set identity.
 //   rebuild every participant's `rebuild` callback (registration order) pushes what it owns like a new battle:
