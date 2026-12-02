@@ -474,6 +474,24 @@ bool SimHost::save(SaveFile& out, std::string* err) const {
 }
 
 // -------------------------------------------------------------------------------------------- load
+namespace {
+// #953: the chunks pass 1 of a battle load (load_base_depth_ != 0) may leave unread to their end; every other chunk it
+// reads must be read to its end, or the load fails before the rebuild naming it. Pass 2 reads every chunk to its end.
+struct FirstPassPartial {
+    std::string_view chunk, reason;
+};
+constexpr FirstPassPartial kFirstPassPartialChunks[] = {
+    {"frame", "pass 1 restores the bottom modes only; the upper modes' sections are read in pass 2, after the rebuild"},
+    {"objects", "pass 1 restores the bottom modes' stores only; the upper modes' stores are read in pass 2"},
+    {"object_scripts", "not read in pass 1: the battle's object-script store is pushed by the rebuild, pass 2 reads it"},
+};
+
+bool first_pass_partial(std::string_view chunk) {
+    return std::any_of(std::begin(kFirstPassPartialChunks), std::end(kFirstPassPartialChunks),
+                       [chunk](const FirstPassPartial& p) { return p.chunk == chunk; });
+}
+}  // namespace
+
 // Reads every chunk this session expects (in dependency order: stores before the systems holding handles into them)
 // and lists the outcome in `rep` (loaded / failed / missing / unexpected).
 void SimHost::read_chunks(const SaveFile& in, LoadReport& rep) {
@@ -521,7 +539,7 @@ void SimHost::read_chunks(const SaveFile& in, LoadReport& rep) {
                 if (!ok) log::write(log::Level::Warn, "sim", "load: object_scripts: " + why);
             }
             else ok = false;
-            ok = ok && r.ok() && (r.done() || load_base_depth_ != 0);
+            ok = ok && r.ok() && (r.done() || (load_base_depth_ != 0 && first_pass_partial(name)));
         }
         (ok ? rep.loaded : rep.failed).push_back(name);
     }
@@ -582,8 +600,8 @@ bool SimHost::load(const SaveFile& in, std::string* err, LoadReport* report) {
         load_base_depth_ = have;
         read_chunks(in, pass1);
         load_base_depth_ = 0;
-        // #920: a first-pass chunk that failed (or is missing) stops the load before the rebuild, which would run on partly
-        // loaded state. Its chunks of the upper modes are "unexpected" here (their systems are made by the rebuild).
+        // #920: a first-pass chunk that failed, stopped before its end (#953, kFirstPassPartialChunks aside) or is missing
+        // stops the load before the rebuild, which would run on partly loaded state. Its chunks of the upper modes are "unexpected" here (their systems are made by the rebuild).
         if (!pass1.failed.empty() || !pass1.missing.empty()) {
             rep.failed = std::move(pass1.failed);
             rep.missing = std::move(pass1.missing);
