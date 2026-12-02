@@ -1026,6 +1026,7 @@ void test_world_status_icons() {
   <CommandBarComponent Name="st_garrison_icon"><Type>Button</Type><Icon_Texture_Name>i_garrison_flag.tga</Icon_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="garrison_slot_icon"><Type>Button</Type><Icon_Texture_Name>i_dialogue_radio_off.tga</Icon_Texture_Name>
     <Icon_Alternate_Texture_Name>i_dialogue_radio_on.tga</Icon_Alternate_Texture_Name></CommandBarComponent>
+  <CommandBarComponent Name="surface_mod_icon"><Type>TextButton</Type><Icon_Texture_Name>i_sa_tactical_bribe.tga</Icon_Texture_Name></CommandBarComponent>
 </CommandBarComponents>
 )";
     ComponentTable t;
@@ -1041,6 +1042,7 @@ void test_world_status_icons() {
     atlas.add({"i_garrison_flag.tga", 62, 0, 12, 12, true});
     atlas.add({"i_dialogue_radio_off.tga", 76, 0, 6, 6, true});
     atlas.add({"i_dialogue_radio_on.tga", 84, 0, 7, 7, true});
+    atlas.add({"i_surface_good.tga", 92, 0, 14, 14, true});
     auto box = make_box_rasterizer();
     FontCache fonts(*box);
     std::vector<HudTypeInfo> types(1);
@@ -1108,6 +1110,19 @@ void test_world_status_icons() {
         const Q* bomb2 = find(qs2, 8.0f);
         CHECK(bar2 && bomb2 && !find(qs2, 10.0f));
         if (bar2 && bomb2) CHECK(near(bomb2->x, bar2->x + 17.0f + 4.0f));
+    }
+    {  // #296 surface_mod_icon: HudUnit::surface_icon left of the bar, x - bar_w/2 - icon_w/2, any owner
+        HudUnit u = base;
+        u.owner = 1;
+        u.surface_icon = "i_surface_good.tga";
+        const std::vector<Q> qs = run(u);
+        const Q* bar = find(qs, 34.0f);
+        const Q* sf = find(qs, 14.0f);
+        CHECK(wh.stats().status_icons == 1 && bar && sf);
+        if (bar && sf) CHECK(near(sf->x, bar->x - 17.0f - 7.0f) && near(sf->y, bar->y));
+        u.surface_icon = "i_missing.tga";  // not in the atlas: nothing
+        (void)run(u);
+        CHECK(wh.stats().status_icons == 0);
     }
     {  // hostile: bribed and garrison flag are allied-only, the bomb still shows
         HudUnit u = base;

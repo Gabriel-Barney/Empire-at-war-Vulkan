@@ -79,12 +79,32 @@ std::vector<SurfaceFxDef> load_surface_fx(const data::XmlNode& root) {
             v.speed = number(ss.child_text("Speed_Mod"));
             v.terrain_damage = number(ss.child_text("Terrain_Damage"));
             v.terrain_damage_delay = number(ss.child_text("Terrain_Damage_Delay"));
+            v.status_icon = std::string(ascii_trim(ss.child_text("Status_Icon_Name")));
         }
         const int32_t at = find_surface_fx(out, d.name);
         if (at >= 0) out[static_cast<size_t>(at)] = std::move(d);
         else out.push_back(std::move(d));
     }
     return out;
+}
+
+std::string_view surface_status_icon(const SurfaceFxDef& def, uint32_t surface, bool converted, std::string_view previous) {
+    if (surface >= kSurfaceTypeCount) return {};
+    const SurfaceSettings& v = def.by_surface[surface];
+    bool set = false;
+    switch (surface) {
+        case kSurfaceGoodGround: set = !converted && (v.defense != 0.0f || v.damage != 0.0f); break;
+        case kSurfaceHighGround: set = !converted && (v.reveal_range != 0.0f || v.fire_range != 0.0f); break;
+        case kSurfaceSlowGround:
+        case kSurfaceWater: set = v.speed != 0.0f; break;
+        case kSurfaceDamageGround:
+        case kSurfaceLava: set = v.terrain_damage > 0.0f; break;
+        case kSurfaceInfantryGround: set = !v.status_icon.empty(); break;
+        default: break;
+    }
+    if (set) return v.status_icon;
+    constexpr uint32_t kIconKeepMask = 0xf150u;  // 4, 6, 8, 12, 13, 14, 15
+    return (kIconKeepMask >> surface) & 1u ? previous : std::string_view();
 }
 
 int32_t find_surface_fx(const std::vector<SurfaceFxDef>& defs, std::string_view name) {
@@ -109,6 +129,25 @@ uint32_t CombatSystem::surface_type(ObjectId id) const {
     const Unit* u = unit(id);
     if (!live(u) || cfg_.mode != GameMode::Land || !surface_.surface) return 0;
     return surface_.surface(u->pos.x, u->pos.y);
+}
+
+uint32_t CombatSystem::surface_icon_step(ObjectId id, bool& keep, std::string& icon) const {
+    keep = true;
+    icon.clear();
+    const Unit* u = unit(id);
+    if (!live(u) || desc_of(*u).surface_fx_icons.empty()) return 0;
+    const uint32_t s = surface_type(id);
+    if (s == 0) return 0;
+    const bool converted = (u->flags & kUnitConverted) != 0;
+    constexpr std::string_view kPrev = "";  // a value no Status_Icon_Name has: "the previous string stays"
+    for (const uint16_t k : desc_of(*u).surface_fx_icons) {
+        if (k >= data_->surface_fx.size()) continue;
+        const std::string_view r = surface_status_icon(data_->surface_fx[k], s, converted, kPrev);
+        if (r == kPrev) continue;
+        keep = false;
+        icon = std::string(r);
+    }
+    return s;
 }
 
 // ---- CombatSystem: Destroy_When_Stunned_Over_Water (t04) ----

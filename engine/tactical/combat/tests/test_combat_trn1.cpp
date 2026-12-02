@@ -262,4 +262,64 @@ void test_burning_speed_factor() {
     CHECK_F(w.sys->burn_speed_factor(99), 1.0f);
 }
 
+void test_surface_status_icon() {
+    // #296 surface_mod_icon (0x5ee820 [H]): the Status_Icon_Name a SurfaceFX instance writes on entering a surface.
+    constexpr const char* kXml = R"(<SurfaceEffects>
+  <SurfaceFX name="Infantry_Terrain_Modifier">
+    <Surface_Settings name="good_ground"><Defense_Mod>0.5</Defense_Mod><Status_Icon_Name> i_surface_good.tga </Status_Icon_Name></Surface_Settings>
+    <Surface_Settings name="high_ground"><Fire_Range_Mod>0.25</Fire_Range_Mod><Status_Icon_Name>i_surface_high.tga</Status_Icon_Name></Surface_Settings>
+    <Surface_Settings name="slow_ground"><Speed_Mod>-0.5</Speed_Mod><Status_Icon_Name>i_surface_slow.tga</Status_Icon_Name></Surface_Settings>
+    <Surface_Settings name="water"><Status_Icon_Name>i_surface_slow.tga</Status_Icon_Name></Surface_Settings>
+    <Surface_Settings name="mud"><Speed_Mod>-0.5</Speed_Mod><Status_Icon_Name>i_surface_slow.tga</Status_Icon_Name></Surface_Settings>
+    <Surface_Settings name="lava"><Terrain_Damage>10</Terrain_Damage><Status_Icon_Name>i_surface_damage.tga</Status_Icon_Name></Surface_Settings>
+  </SurfaceFX>
+  <SurfaceFX name="Infantry_Only_Ground">
+    <Surface_Settings name="infantry_ground"><Status_Icon_Name>i_surface_infantry.tga</Status_Icon_Name></Surface_Settings>
+  </SurfaceFX>
+</SurfaceEffects>)";
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(kXml), "SurfaceFX.xml");
+    CHECK(doc.ok());
+    const std::vector<SurfaceFxDef> defs = load_surface_fx(doc.root());
+    CHECK(defs.size() == 2u && !defs[1].affects_sim());
+    const SurfaceFxDef& inf = defs[0];
+    CHECK(inf.by_surface[kSurfaceGoodGround].status_icon == "i_surface_good.tga");  // trimmed
+    CHECK(surface_status_icon(inf, kSurfaceGoodGround, false, "x") == "i_surface_good.tga");
+    CHECK(surface_status_icon(inf, kSurfaceGoodGround, true, "x") == "x");  // converted: no set; 12 is in the keep mask
+    CHECK(surface_status_icon(inf, kSurfaceHighGround, false, "") == "i_surface_high.tga");
+    CHECK(surface_status_icon(inf, kSurfaceSlowGround, false, "") == "i_surface_slow.tga");
+    CHECK(surface_status_icon(inf, kSurfaceWater, false, "x") == "x");  // water without Speed_Mod: kept (mask)
+    CHECK(surface_status_icon(inf, 6, false, "i_surface_good.tga") == "i_surface_good.tga");  // mud never sets: kept
+    CHECK(surface_status_icon(inf, kSurfaceLava, false, "") == "i_surface_damage.tga");
+    CHECK(surface_status_icon(inf, 0, false, "x").empty());  // default ground clears
+    CHECK(surface_status_icon(inf, 2, false, "x").empty());  // dirt clears
+    CHECK(surface_status_icon(inf, kSurfaceInfantryGround, false, "x").empty());  // no icon there: cleared (16 not kept)
+    CHECK(surface_status_icon(defs[1], kSurfaceInfantryGround, false, "") == "i_surface_infantry.tga");
+    // CombatSystem::surface_icon_step folds the instances in order (here Infantry_Only_Ground after the modifier).
+    World w;
+    w.data.surface_fx = defs;
+    UnitDesc u;
+    u.tactical_health = 100.0f;
+    u.radius = 2.0f;
+    u.surface_fx = {0};
+    u.surface_fx_icons = {0, 1};
+    const uint32_t d = push_unit(w.data, u);
+    CombatConfig cfg;
+    cfg.mode = GameMode::Land;
+    w.make(cfg);
+    uint32_t surface = kSurfaceGoodGround;
+    SurfaceQueries q;
+    q.surface = [&surface](float, float) { return surface; };
+    w.sys->set_surface_queries(std::move(q));
+    w.add(1, d, 1, Vec3{0, 0, 0});
+    bool keep = false;
+    std::string icon;
+    CHECK(w.sys->surface_icon_step(1, keep, icon) == kSurfaceGoodGround && !keep && icon == "i_surface_good.tga");
+    surface = 6;
+    CHECK(w.sys->surface_icon_step(1, keep, icon) == 6 && keep);
+    surface = kSurfaceInfantryGround;
+    CHECK(w.sys->surface_icon_step(1, keep, icon) == kSurfaceInfantryGround && !keep && icon == "i_surface_infantry.tga");
+    surface = 1;
+    CHECK(w.sys->surface_icon_step(1, keep, icon) == 1 && !keep && icon.empty());
+}
+
 }  // namespace bo3split

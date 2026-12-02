@@ -166,6 +166,7 @@ TacticalBattle::UnitHudStatus TacticalBattle::unit_hud_status(objects::ObjectId 
     s.garrison_flag = (u->flags_3a2 & 2u) != 0;
     for (const SkGarrison& g : sk_garrisons_)
         if (std::binary_search(g.ids.begin(), g.ids.end(), id)) s.garrison_flag = true;
+    if (combat_) s.surface = combat_->surface_icon_step(id, s.surface_icon_keep, s.surface_icon);  // #296 surface_mod_icon
     s.garrison_slots = std::max(0, garrison_.capacity(id));
     s.garrison_used = std::clamp(garrison_.used_slots(id), 0, s.garrison_slots);
     // 0x3972c0: +0x328 summed over the team - one per Friendly_Damage_Amount > 0 object attached (0x38d320), i.e. a stuck

@@ -168,6 +168,7 @@ void TacticalHudFeed::clear() {
     build_opts_.clear();
     wings_.clear();
     fleet_groups_.clear();
+    surface_icons_.clear();
 }
 
 void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::GalacticSim* g, const objects::ObjectStore* store,
@@ -220,6 +221,20 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
             u.garrison_flag = s.garrison_flag;
             u.garrison_slots = static_cast<uint8_t>(std::clamp(s.garrison_slots, 0, 255));
             u.garrison_used = static_cast<uint8_t>(std::clamp(s.garrison_used, 0, 255));
+            // #296 surface_mod_icon (0x5ee820 writes the string on a surface change, 0x31de70 shows it [H]): the step applies
+            // when the surface under the unit differs from the one last seen; first seen, the previous string is "".
+            // [port] a unit is followed only while it has the status record (selected or hovered); a change in between is
+            // applied when it is next shown, from the string it had then.
+            if (s.surface == 0) {
+                surface_icons_.erase(u.id);
+            } else {
+                const auto [it, fresh] = surface_icons_.try_emplace(u.id);
+                if (fresh || it->second.surface != s.surface) {
+                    it->second.surface = s.surface;
+                    if (!s.surface_icon_keep) it->second.icon = s.surface_icon;
+                }
+                u.surface_icon = it->second.icon;
+            }
             if (v.consts)
                 u.weather_icon = ui::weather_status_icon(feed_weather_icon, s.weather_accuracy, s.weather_sight,
                                                          v.consts->min_accuracy_for_icon, v.consts->min_sight_range_for_icon);

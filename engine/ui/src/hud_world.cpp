@@ -138,6 +138,7 @@ void WorldHud::bind(const ComponentTable& table) {
     garrison_slot_ = table.find("garrison_slot_icon");
     ability_icon_ = table.find("st_ability_icon");
     weather_icon_ = table.find("lt_weather_icon");
+    surface_icon_ = table.find("surface_mod_icon");
 }
 
 WorldHud::BarBox WorldHud::bars(const WorldHudContext& ctx, const HudUnit& u, BracketSize sz, const UnitScreenBounds& b,
@@ -242,6 +243,18 @@ void WorldHud::status_icons(const HudUnit& u, bool allied, const BarBox& bar, co
     if (u.bomb) {
         const Icon ic = icon(bomb_, false);
         draw(ic, bomb_left + 0.5f * ic.w, bar.cy);
+    }
+    // #296 surface_mod_icon: the unit's HudUnit::surface_icon (the component's own Icon_Texture_Name is a placeholder) at
+    // its atlas size x the component's Scale, left of the health bar: x - bar_w/2 - icon_w/2 at the bar's y (0x31de70 slot
+    // [9] [H]).
+    if (!u.surface_icon.empty() && surface_icon_ >= 0 && table_) {
+        const CommandBarComponent& c = (*table_)[static_cast<size_t>(surface_icon_)];
+        if (const AtlasEntry* e = atlas.find(u.surface_icon)) {
+            const float w = static_cast<float>(e->width) * c.scale / cv.units_per_pixel_x;
+            add_atlas_quad(dl, static_cast<uint32_t>(c.base_layer), HudList::Alpha, atlas, u.surface_icon,
+                           cv.pixel_to_canvas(bar.cx - 0.5f * bar.w - 0.5f * w, bar.cy), {}, c.scale, Rgba8{});
+            ++stats_.status_icons;
+        }
     }
     // garrison_slot_icon: one per Num_Garrison_Slots, the first `garrison_used` lit (alternate texture 0, radio_on), the
     // rest the Icon (radio_off); a row centred on the bar, one icon width apart. [port] the row sits just under the health

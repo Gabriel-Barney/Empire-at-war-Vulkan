@@ -569,6 +569,9 @@ struct UnitDesc {
     // indices of its SurfaceFX_Name entries that have a sim term (list order; every entry, as retail builds one
     // instance per entry, TRN1_TERRAIN_GAMEPLAY §2).
     std::vector<uint16_t> surface_fx;
+    // #296 surface_mod_icon (presentation): every SurfaceFX_Name entry of such a type, also those without a sim term
+    // (Infantry_Only_Ground only carries a Status_Icon_Name). Read by surface_icon_step only.
+    std::vector<uint16_t> surface_fx_icons;
     // t05: On_Fire_Speed_Modifier (+0x2040): the speed factor while burning (obj +0x3a1 bit 2); 1 when unset.
     float on_fire_speed = 1.0f;
     // t04: Destroy_When_Stunned_Over_Water (+0xe6; FoC: MAL_Rocket_Vehicle): ABILITIES_HARDPOINTS §4.12 RE reading.
@@ -1472,6 +1475,11 @@ public:
     void set_surface_queries(SurfaceQueries q) { surface_ = std::move(q); }
     // the surface type under a live unit (the SurfaceFX reading: water types under water); 0 in space / unset.
     uint32_t surface_type(ObjectId id) const;
+    // #296 surface_mod_icon (presentation, surface_status_icon in surface_fx.hpp): what the unit's SurfaceFX instances do to
+    // the status icon string on entering its current surface, folded in instance order: `keep` true when every instance
+    // leaves the previous string, else `icon` is the new one ("" = cleared). Returns the surface type (0: none / space /
+    // no SURFACE_FX instance).
+    uint32_t surface_icon_step(ObjectId id, bool& keep, std::string& icon) const;
     // trn1 t05 (MOVEMENT §3.4 item 9, 0x376990): On_Fire_Speed_Modifier while the unit burns, else 1.
     float burn_speed_factor(ObjectId id) const;
     // the host's tree set for detonations it triggers between ticks (DETONATE_REMOTE_BOMB). Set at setup so a

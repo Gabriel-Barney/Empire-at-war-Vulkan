@@ -747,6 +747,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
                     const std::string_view name = ascii_trim(item.substr(at, comma == std::string_view::npos ? std::string_view::npos : comma - at));
                     const int32_t k = name.empty() ? -1 : tc::find_surface_fx(surface_fx_, name);
                     if (k >= 0 && surface_fx_[static_cast<size_t>(k)].affects_sim()) u.surface_fx.push_back(static_cast<uint16_t>(k));
+                    if (k >= 0) u.surface_fx_icons.push_back(static_cast<uint16_t>(k));  // #296 surface_mod_icon
                     if (comma == std::string_view::npos) break;
                     at = comma + 1;
                 }
