@@ -141,6 +141,9 @@ struct HudUnit {
     // #296 lt_weather_icon (0x2f9950 / 0x31de70 [H]): the weather texture while the unit's weather modifiers are below the
     // GameConstants thresholds ("" = none): "i_pa" + the current WeatherModifiers Icon_Name less its first 14 characters.
     std::string weather_icon;
+    // #296 surface_mod_icon (0x31de70 [H]): the Status_Icon_Name of the SurfaceFX surface the unit stands on ("" = none),
+    // drawn left of the health bar.
+    std::string surface_icon;
 };
 
 // #296 lt_weather_icon (0x2f9950 gate, texture 0x31de70 [H]): the texture for a unit whose weather accuracy or sight
@@ -258,6 +261,7 @@ private:
     int32_t bribed_ = -1, bomb_ = -1, garrison_flag_ = -1, garrison_slot_ = -1;  // #475
     int32_t ability_icon_ = -1;  // #476 st_ability_icon
     int32_t weather_icon_ = -1;  // #296 lt_weather_icon
+    int32_t surface_icon_ = -1;  // #296 surface_mod_icon
     WorldHudStats stats_;
 };
 

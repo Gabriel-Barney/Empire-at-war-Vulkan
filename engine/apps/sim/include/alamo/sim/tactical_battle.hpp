@@ -736,6 +736,13 @@ public:
         // them with GameConstants Min_Accuracy_For_Icon / Min_Sight_Range_For_Icon.
         float weather_accuracy = 1.0f;
         float weather_sight = 1.0f;
+        // #296 surface_mod_icon (CombatSystem::surface_icon_step): the surface under the unit (0: none / space / no
+        // SURFACE_FX instance) and what entering it does to the icon string - `surface_icon_keep`: the previous one stays,
+        // else `surface_icon` ("" = cleared). The host applies it when the surface changes (retail keeps the string per
+        // object; the port's sim does not, so the host holds it).
+        uint32_t surface = 0;
+        bool surface_icon_keep = true;
+        std::string surface_icon;
     };
     UnitHudStatus unit_hud_status(objects::ObjectId id) const;
     // #478 (presentation read; the skirmish_upgrade sidebar 0x317480 [H], docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md):

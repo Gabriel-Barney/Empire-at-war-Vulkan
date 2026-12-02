@@ -81,8 +81,29 @@ bars / brackets / control group of selected-or-hovered units) fed by HudUnit (hu
   Placement: centred above the health bar, y + bar_h/2 + icon_h/2 + 3. While the ability icon shows, the two move apart by (weather_w/2 + ability_w/2)/2: the weather icon right, the ability icon left.
 
   Port: `TacticalBattle::UnitHudStatus::weather_accuracy` / `weather_sight` (a Weatherproof owner reads 1.0 [M]) and `ui::weather_status_icon` give `HudUnit::weather_icon`. `WorldHud` draws it as above the port's bar stack, for any owner. [port] the team walk is the member's own check, because the HUD's units are the members.
-- **surface_mod_icon 0x37f [H code, L source]:** shown iff the string at (obj +0xf0) + 0x168 (or a team member's) is non-empty;
-  that string is the texture. The obj +0xf0 record class (save tag 0x29) is not identified. Left of the health bar.
+- **surface_mod_icon 0x37f [H]:** shown iff the string at (obj +0xf0) + 0x168 (or a team member's) is non-empty; that string
+  is the texture, drawn left of the health bar. The component's own Icon_Texture_Name (i_sa_tactical_bribe.tga) is a
+  placeholder.
+  - **The record.** obj +0xf0 is the TacticalCombatantDataPackClass (RTTI; ctor 0x380540, created on demand by 0x390fc0);
+    the std::string at +0x168 is its micro-chunk 0x29.
+  - **The writer.** SurfaceFXBehaviorClass's step 0x5ee820, when an instance enters a new surface. It sets the string to
+    that surface's SURFACEFX.XML `Status_Icon_Name` when the surface has an effect:
+    - good ground 12: Defense_Mod or Damage_Mod is not 0, and the object is not converted (obj +0x3a2 & 4);
+    - high ground 13: FOW_Reveal_Range_Mod or Fire_Range_Mod is not 0 (same conversion test);
+    - slow ground 14 / water 4: Speed_Mod is not 0;
+    - damage ground 15 / lava 8: Terrain_Damage > 0;
+    - infantry ground 16: the Status_Icon_Name is not empty.
+  - Otherwise the string is cleared, unless the new surface is in mask 0xf150 = {4, 6, 8, 12, 13, 14, 15}: then it stays.
+    So mud (6) keeps the previous icon (a quirk: mud's own icon is never set).
+  - **Port (#296).** `SurfaceSettings::status_icon` parses Status_Icon_Name and `surface_status_icon` is the rule.
+    `CombatSystem::surface_icon_step` folds a unit's SurfaceFX_Name entries (`UnitDesc::surface_fx_icons`: all of them,
+    also those without a sim term) for its current surface, and `TacticalBattle::unit_hud_status` passes it on.
+    [port] The sim keeps no string: `TacticalHudFeed` holds it per unit and applies the step when the surface under the
+    unit changes. A unit is followed only while it has the status record (selected or hovered), so a change in between
+    is applied when it is next shown. The first sight applies the step too (retail's first update makes the instances
+    and does not evaluate).
+  - **Position [H].** 0x31de70 slot [9]: x = bar.x - bar_w/2 - icon_w/2 at the bar's point (the bribed icon's
+    x + bar_w/2 + icon_w/2, mirrored), shown while the string is set.
 
 Port (#475): `TacticalBattle::unit_hud_status(id)` reads the four inputs: bribed from `AbilitySystem::bribed` (a saved per-object
 flag set at the Tactical_Bribe owner change, [port] also true for a member of a bribed team container), bombs from
@@ -367,9 +388,9 @@ of after the switch's animation and sends op 2 only (state 0 takes the refusal p
 4. **tactical_sell** [H]: done in #477 (see "Port (#477)" above). The plan was input hover/click on an own object with the
    sell behaviour -> HUD button text above -> tactical_sell command.
 5. cs ability palette: done in #296 (see "Ability palette"). skirmish_upgrade (#478) and lt_weather_icon (#769) are
-   done too, and so is the tactical bribe_display (#296, see its entry); surface_mod_icon: see its entry.
+   done too, and so are the tactical bribe_display and surface_mod_icon (#296, see their entries).
 
 ## 3. Open (needs-info)
-- lt_weather_icon thresholds (DAT_140b16bbc / bc0, runtime) and the texture name derivation; surface_mod_icon's obj +0xf0 class.
+- lt_weather_icon thresholds (DAT_140b16bbc / bc0, runtime) and the texture name derivation.
 - skirmish_upgrade's kind-3 interdictor slot meaning.
 - Pixel placement of 0x352650 positions (centre vs corner) for the respawn counter [M].

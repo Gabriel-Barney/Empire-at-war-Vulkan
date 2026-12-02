@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "alamo/core/galaxy.hpp"
@@ -102,6 +103,13 @@ private:
     std::vector<ui::HudFleetGroup> fleet_groups_;
     ui::SidebarInput sidebar_;
     uint64_t buy_bar_behind_camera_ = 0;
+    // #296 surface_mod_icon: per unit id the surface last seen under it and the icon string (retail keeps the string on the
+    // object, TacticalCombatantDataPackClass +0x168; the port's sim does not, so the feed holds it between frames).
+    struct SurfaceIcon {
+        uint32_t surface = 0;
+        std::string icon;
+    };
+    std::unordered_map<uint32_t, SurfaceIcon> surface_icons_;
 };
 
 }  // namespace alamo::game
