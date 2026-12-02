@@ -187,7 +187,14 @@ std::string make_data() {
     write_file(x / "FactionFiles.xml", "<FactionFiles><File>GSFactions.xml</File></FactionFiles>\n");
     write_file(x / "GSFactions.xml", kFactions);
     write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
-    write_file(x / "CampaignFiles.xml", "<CampaignFiles></CampaignFiles>\n");
+    // #950: a one-planet campaign for the Advanced Game Options save test (game_options_load_test).
+    write_file(x / "CampaignFiles.xml", "<CampaignFiles><File>GSCampaigns.xml</File></CampaignFiles>\n");
+    write_file(x / "GSCampaigns.xml",
+               "<Campaigns><Campaign Name=\"GS_GC\"><Locations>GS_Planet</Locations>"
+               "<Starting_Active_Player>Empire</Starting_Active_Player>"
+               "<Starting_Credits>Empire, 1000</Starting_Credits><Starting_Credits>Rebel, 1000</Starting_Credits>"
+               "<AI_Player_Control>Empire, None</AI_Player_Control><AI_Player_Control>Rebel, None</AI_Player_Control>"
+               "</Campaign></Campaigns>\n");
     write_file(x / "BlackMarketItems.xml", kBlackMarket);
     // P4 host: the hack's required type and cost; an auto-resolve shown for 2 s (the Withdraw drains while it runs).
     write_file(x / "GameConstants.xml",
@@ -3649,6 +3656,62 @@ void cohesion_load_test(const game::GameData& data, game::SessionSpec spec) {
     CHECK(tight && b.fleet_cohesion());
 }
 
+// #950: the synthetic form of game_options_load_real_test (#914). A campaign (GS_GC of make_data) started with the
+// Advanced Game Options is saved, loaded back with its options, and continues with the CRC of the run never saved.
+void game_options_load_test(const game::GameData& data) {
+    game::SessionSpec spec;
+    spec.kind = game::SessionKind::Campaign;
+    spec.campaign = "GS_GC";
+    spec.faction = "Empire";
+    spec.seed = 9;
+    spec.animation = false;
+    spec.game_options = true;
+    spec.start_credits = 12345;
+    spec.start_tech = 2;
+    spec.max_tech = 4;
+    spec.auto_resolve_option = ui::kAutoResolveNever;
+    spec.random_events = true;
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    SaveFile f;
+    std::string err;
+    uint64_t save_tick = 0;
+    constexpr uint64_t kAfter = 60;
+    CrcLog log_a;
+    {
+        game::GameSession a(data, js, spec);
+        std::vector<std::string> diag;
+        CHECK(a.start(&diag, nullptr, nullptr));
+        for (const std::string& m : diag) std::printf("  game options start: %s\n", m.c_str());
+        if (!a.started()) return;
+        const int32_t me = a.local_player();
+        CHECK(a.galaxy()->credits(me) == 12345.0f);  // the options replace the campaign's 1000
+        CHECK(a.galaxy()->players()[static_cast<size_t>(me)].tech_level == 2 && a.galaxy()->max_tech_level(me) == 4);
+        CHECK(!a.battles()->conflicts().config().overrun_check);  // "never" skips the overrun check
+        for (int i = 0; i < 30; ++i) a.tick();
+        CHECK(a.check_save().empty() && a.save(f, a.save_meta("options", 1), &err));
+        if (!err.empty()) std::printf("  game options save: %s\n", err.c_str());
+        save_tick = a.host().frame();
+        for (uint64_t i = 0; i < kAfter; ++i) a.tick();
+        log_a = records_from(a.host().crc_log(), save_tick);
+    }
+    game::SessionSpec back;
+    CHECK(game::GameSession::spec_from_save(f, back, &err));
+    CHECK(back.kind == game::SessionKind::Campaign && back.campaign == "GS_GC" && back.game_options &&
+          back.start_credits == 12345 && back.start_tech == 2 && back.max_tech == 4 &&
+          back.auto_resolve_option == ui::kAutoResolveNever && back.random_events && back.interventions_enabled());
+    game::GameSession b(data, js, back);
+    const bool ok = b.start_from_save(f, &err);
+    if (!ok) std::printf("  game options load: %s\n", err.c_str());
+    CHECK(ok && b.load_report().ok() && !b.load_report().different_data && b.host().frame() == save_tick);
+    if (!ok) return;
+    CHECK(!b.battles()->conflicts().config().overrun_check);
+    for (uint64_t i = 0; i < kAfter; ++i) b.tick();
+    const CrcDivergence dv = first_divergence(log_a, b.host().crc_log());
+    std::printf("game options load: saved at %" PRIu64 ", +%" PRIu64 " ticks: loaded vs original: %zu vs %zu records: %s\n",
+                save_tick, kAfter, b.host().crc_log().records.size(), log_a.records.size(), dv.message.c_str());
+    CHECK(!dv.diverged && b.host().crc_log().records.size() == log_a.records.size() && !log_a.records.empty());
+}
+
 // #914: a campaign started with the Advanced Game Options (other credits and tech, auto-resolve never, random events on)
 // is saved and loaded back: no data mismatch, the same options and the same overrun check as the saving session.
 void game_options_load_real_test() {
@@ -4255,6 +4318,7 @@ int main() {
         cohesion_load_test(data, spec);       // #912
         different_data_save_test(dir, spec);  // mcx3 t05
         linked_banner_save_real_test();       // #921
+        game_options_load_test(data);         // #950
         game_options_load_real_test();        // #914
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
         ai_type_difficulty_row_test(dir, spec);  // gai1 t06
