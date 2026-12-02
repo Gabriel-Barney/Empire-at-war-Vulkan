@@ -163,6 +163,72 @@ void ScriptCamera::zoom(double seconds, double scale, uint32_t frame, const Reso
     last_key_[1] = now.target;
 }
 
+void ScriptCamera::scroll_to(const Vec3& to, int32_t object, uint32_t frame) {
+    if (!active_) return;
+    const Vec3 eye0 = last_key_[0], look0 = last_key_[1];
+    const Vec3 offset = eye0 - look0;
+    const Vec3 d = to - look0;
+    const float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    const int32_t frames = std::max(1, static_cast<int32_t>(dist / 10.0f));
+    start_frame_ = frame;
+    eye_.clear();
+    look_.clear();
+    auto track = [&](std::vector<Key>& keys, const Vec3& from, const Vec3& off) {
+        Key a, b;
+        a.base = from;
+        a.blend = true;
+        b.clock = frames;
+        b.base = to;
+        b.offset = off;
+        b.attached = object >= 0;
+        b.object = object;
+        keys.push_back(a);
+        keys.push_back(b);
+    };
+    track(eye_, eye0, offset);
+    track(look_, look0, {});
+    last_key_[0] = to + offset;
+    last_key_[1] = to;
+}
+
+// ---- RTS camera moves -----------------------------------------------------------------------------------------------
+
+float rotate_to_delta(float target_deg, float yaw_deg, bool shortest) {
+    float to = std::clamp(target_deg, -360.0f, 360.0f);
+    if (to < 0.0f) to += 360.0f;
+    float delta = to - yaw_deg;
+    const float a = std::fabs(delta);
+    const bool keep = shortest ? a < 180.0f : a > 180.0f;
+    if (!keep && a != 180.0f) delta += delta >= 0.0f ? -360.0f : 360.0f;
+    return delta;
+}
+
+void RewardScroll::start(const Vec3& from, const Vec3& to, double t) {
+    pos_ = from;
+    to_ = to;
+    const Vec3 d = to - from;
+    remaining_ = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    dir_ = remaining_ > 0.0f ? d * (1.0f / remaining_) : Vec3{};
+    speed_ = remaining_ > 0.0f ? remaining_ * 0.8f : 170.0f;
+    last_ = t;
+    active_ = true;
+}
+
+bool RewardScroll::step(double t, Vec3& out) {
+    if (!active_) return false;
+    const float dt = static_cast<float>(std::max(0.0, t - last_));
+    last_ = t;
+    const float move = dt * speed_;
+    pos_ = pos_ + dir_ * move;
+    remaining_ -= move;
+    if (remaining_ <= 5.0f) {
+        pos_ = to_;
+        active_ = false;
+    }
+    out = pos_;
+    return true;
+}
+
 // ---- fade ---------------------------------------------------------------------------------------------------------
 
 void ScreenFade::begin(Mode m, double seconds, double now) {

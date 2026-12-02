@@ -837,6 +837,9 @@ private:
         float yaw0 = 0.0f, dyaw = 0.0f;
         double t0 = 0.0, duration = 0.0;
     } story_moves_;
+    OverlayClock story_clock_;          // #998: the bars / scroll / rotation clock (stands still under a modal dialog)
+    RewardScroll story_reward_scroll_;  // #998: SCROLL_CAMERA's move
+    double story_game_seconds() const;
     Screen story_fx_screen_ = Screen::Menu;
     uint64_t story_fx_battle_ = 0;
     void story_script_event(const lua::PresentationEvent& e);

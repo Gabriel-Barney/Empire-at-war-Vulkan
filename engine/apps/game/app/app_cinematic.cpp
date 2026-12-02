@@ -731,7 +731,7 @@ void App::camera_button() {
 // screen height, over the world and under the dialogs. The level is the higher of the TSW shot's bars and the
 // linked-battle / story-script bars (LinkedBattleOverlay).
 void App::draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const {
-    const float level = std::max({cine_.letterbox.level(), linked_ui_.letterbox_level(), story_box_.level(now_s_)});
+    const float level = std::max({cine_.letterbox.level(), linked_ui_.letterbox_level(), story_box_.level(story_clock_.now())});
     if (!(level > 0.0f)) return;
     const float fw = static_cast<float>(w), fh = static_cast<float>(h);
     const float bar = std::clamp(cine_.letterbox_height, 0.0f, 0.5f) * level * fh;
