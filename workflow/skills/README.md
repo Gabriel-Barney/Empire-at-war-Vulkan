@@ -5,6 +5,8 @@ source for Claude Code and Codex").
 
 - `upstream/` is a verbatim copy of the selected skills from [mattpocock/skills](https://github.com/mattpocock/skills)
   at the revision in `manifest.json`, with its MIT `LICENSE`. Do not edit it by hand.
+- `local/<name>/` holds a skill written for this repository (`SKILL.md` and Codex's `agents/openai.yaml`); its manifest
+  entry says `"source": "local"` instead of an upstream path. Edit these files directly.
 - `manifest.json` lists each skill: its upstream path, its invocation policy, and the local adaptations.
   - `"invocation": "user"`: only the user starts it (`/eaw-<name>` in Claude Code, `$eaw-<name>` in Codex). Setup,
     triage, specification and ticket creation, multi-session planning, implementation entry, handoff and
@@ -23,6 +25,13 @@ source for Claude Code and Codex").
 
 Edit `manifest.json` (an adaptation, or the invocation policy), run `python -I tools/skills.py generate`, and commit the
 source and both generated trees together.
+
+## Add a local skill
+
+Write `local/<name>/SKILL.md` (frontmatter `name: <name>` and a `description`) and `local/<name>/agents/openai.yaml`
+(`interface.display_name` and `short_description`), add `"<name>": {"source": "local", "invocation": "user"}` to
+`manifest.json`, and run `generate`. It becomes `eaw-<name>` in both clients, like the vendored skills. In Claude Code
+the hooks in `.claude/settings.json` refuse edits to the generated folders and run `generate` after each edit here.
 
 ## Update from upstream
 

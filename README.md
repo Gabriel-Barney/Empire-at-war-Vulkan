@@ -520,3 +520,14 @@ Each run also gets its own temporary folder, `build\tmp\<run>\`, and a copy of i
 ## Working with Claude Code or Codex
 
 Open this directory as the project root in either tool. Both use the development guide in `AGENTS.md`.
+
+Claude Code also loads these checked-in files:
+
+| File | What it adds |
+| --- | --- |
+| `.claude/settings.json` | Two hooks (`tools/claude_hooks.py`): an edit to a generated skill under `.claude/skills/eaw-*` or `.agents/skills/eaw-*`, or to `workflow/skills/upstream/`, is refused with the source to edit instead, and an edit under `workflow/skills/` reruns `tools/skills.py generate`. |
+| `.claude/agents/` | `dev-check-runner` runs a `dev.cmd` command and returns only the outcome and first diagnostic from `build\logs\dev-last.json`. `vulkan-sync-reviewer` reviews Vulkan-path diffs for barrier, semaphore and lifetime hazards against the `engine/rhi` contracts. |
+| `.mcp.json` | Documentation servers: Microsoft Learn (MSVC diagnostics, Windows APIs) and context7 (Vulkan, VMA and other library docs). Claude Code asks once before using them. |
+
+The clangd and rust-analyzer language-server plugins (Anthropic plugin directory) give Claude code navigation. clangd
+reads `build\compile_commands.json`, which `dev.cmd configure` writes, and needs `clangd` on `PATH`.

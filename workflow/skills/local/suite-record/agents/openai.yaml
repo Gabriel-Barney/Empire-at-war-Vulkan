@@ -1,0 +1,3 @@
+interface:
+  display_name: "Suite record"
+  short_description: "Run the retail or vulkan suite and record it on the PR"
