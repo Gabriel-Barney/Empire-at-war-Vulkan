@@ -1928,6 +1928,14 @@ void planet_map_pads_real_test() {
                 "%d reinforcement points\n",
                 mk.markers.size(), squares, specific, units, reinforce);
     CHECK(squares == 10 && specific == 13 && reinforce == 3);
+    // #1029: the close-up organiser's land picture. Coruscant's board is the city picture (land_art_ALT6, retail-425); the
+    // space-only Maw has none (8: the hidden picture, no Base Layout caption).
+    const objects::TypeIndex maw = data.types.resolve_name("The_Maw");
+    CHECK(maw != objects::kNone);
+    const int32_t coruscant_art = game::organiser_land_art(data.types.get(coruscant, objects::tags::Zoomed_Terrain_Index), false);
+    const int32_t maw_art = game::organiser_land_art(data.types.get(maw, objects::tags::Zoomed_Terrain_Index), false);
+    std::printf("planet map pads (real data): organiser land art Coruscant %d, The_Maw %d\n", coruscant_art, maw_art);
+    CHECK(coruscant_art == 6 && maw_art == game::kOrganiserNoGround);
 }
 
 // The same camera on the real demo session (ALAMO_FOC_DATA, Demo_Attract_Kamino as the game starts it): a virtual camera (30 Hz,
@@ -2937,6 +2945,9 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
             CHECK(cleared.close && !cleared.zoom_out && out.close && !out.zoom_out && hidden.close && !hidden.zoom_out);
             CHECK(!game::planet_map_close_step(false, 8, 7, true).zoom_out);  // already zooming out: once
         }
+        // #1029 (0x3e83a0): the organiser's land picture = Zoomed_Terrain_Index, 8 (no ground) on a destroyed planet.
+        CHECK(game::organiser_land_art(6, false) == 6 && game::organiser_land_art(0, false) == 0);
+        CHECK(game::organiser_land_art(6, true) == game::kOrganiserNoGround);
         CHECK(pad(G::Unit, 0)->marker == 4 && pad(G::Unit, 1)->marker == 11 && pad(G::Unit, 9)->marker == 107 && pad(G::Unit, 10) == nullptr);
         // Structures: type 70 places itself at every Specific marker listing 60; type 50 (dimmed, shield 400) on marker 2;
         // additional 50 again finds no free pad; in-base structure 20 remembers marker 10; 21 takes the first free In pad;

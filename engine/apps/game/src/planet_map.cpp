@@ -80,6 +80,10 @@ MapCloseStep planet_map_close_step(bool zoomed, uint32_t selected_planet, uint32
     return s;
 }
 
+int32_t organiser_land_art(int32_t zoomed_terrain_index, bool destroyed) {
+    return destroyed ? kOrganiserNoGround : zoomed_terrain_index;
+}
+
 PlanetMapMarkers load_planet_map_markers(const GameData& data, uint32_t planet_type) {
     PlanetMapMarkers out;
     const auto pt = static_cast<objects::TypeIndex>(planet_type);
