@@ -492,11 +492,60 @@ float GalacticSim::planet_income(PlanetIndex planet, bool gross) {
 }
 
 float GalacticSim::planet_income_preview(PlanetIndex planet) const {
-    // The summation order is part of the AI token values (and so of the AI / campaign CRCs): keep it.
-    if (planet >= planets_.size()) return 0.0f;
+    float sum = 0.0f;
+    if (!planet_income_preview_sum(planet, &sum)) return 0.0f;
     const PlanetState& p = planets_[planet];
-    if (!p.is_planet || p.type >= rules_->types.size()) return 0.0f;
-    if (frame_ <= p.halt_until) return 0.0f;
+    float siphoned = 0.0f;
+    return econ::income_finish(sum, p.min_income_set, p.min_income, p.max_income_set, p.max_income, false, 0.0f, &siphoned);
+}
+
+float GalacticSim::planet_income_net_preview(PlanetIndex planet, float* siphoned) const {
+    if (siphoned) *siphoned = 0.0f;
+    float sum = 0.0f;
+    if (!planet_income_preview_sum(planet, &sum)) return 0.0f;
+    const PlanetState& p = planets_[planet];
+    // planet_income's step 6: the siphon runs unless it has ended (0x3ff1f0's test) [H].
+    const bool siphon = p.siphon_player != kNoPlayer && !(p.corruption == kCorruptionNone && p.siphon_until < frame_);
+    float taken = 0.0f;
+    const float net = econ::income_finish(sum, p.min_income_set, p.min_income, p.max_income_set, p.max_income, siphon,
+                                          p.siphon_fraction, &taken);
+    if (siphoned) *siphoned = taken;
+    return net;
+}
+
+float GalacticSim::player_income_preview(int32_t player) const {
+    // player_income(player, consume = false) without planet_income's list refresh / siphon writes [H order].
+    if (!valid_player(player)) return 0.0f;
+    const FactionRules& fr = faction_of(player);
+    if (fr.is_neutral || !fr.can_control_planets || !fr.is_playable) return 0.0f;
+    float s = 0.0f;
+    for (PlanetIndex i = 0; i < planets_.size(); ++i) {
+        if (!planets_[i].is_planet) continue;
+        if (planets_[i].owner == player) {
+            s += planet_income_net_preview(i);
+        } else if (planets_[i].corruption != kCorruptionNone && fr.benefits_from_corruption) {
+            const float pct = econ::corruption_income_pct(rules_->constants, planets_[i].corruption);
+            if (pct > 0.0f) {
+                const float g = planet_income_preview(i) * pct;
+                if (g > 0.0f) s += g;
+            }
+        }
+        if (planets_[i].siphon_player == player) {
+            float taken = 0.0f;
+            planet_income_net_preview(i, &taken);
+            s += taken;
+        }
+        if (fr.benefits_from_corruption && planets_[i].piracy_pool > 0.0f) s += planets_[i].piracy_pool;
+    }
+    return s;
+}
+
+bool GalacticSim::planet_income_preview_sum(PlanetIndex planet, float* out) const {
+    // The summation order is part of the AI token values (and so of the AI / campaign CRCs): keep it.
+    if (planet >= planets_.size()) return false;
+    const PlanetState& p = planets_[planet];
+    if (!p.is_planet || p.type >= rules_->types.size()) return false;
+    if (frame_ <= p.halt_until) return false;
     const EconomyConstants& c = rules_->constants;
     const int32_t b = p.destroyed ? rules_->types[p.type].destroyed_credit_value : p.base_value;
     float sum = 0.0f;
@@ -520,8 +569,8 @@ float GalacticSim::planet_income_preview(PlanetIndex planet) const {
             gain += factor;
     }
     sum += econ::income_trade(b, gain);
-    float siphoned = 0.0f;
-    return econ::income_finish(sum, p.min_income_set, p.min_income, p.max_income_set, p.max_income, false, 0.0f, &siphoned);
+    *out = sum;
+    return true;
 }
 
 float GalacticSim::player_income(int32_t player, bool consume) {

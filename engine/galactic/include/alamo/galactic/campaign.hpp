@@ -560,6 +560,11 @@ public:
     // force-alignment term (when kept), the political term (owner not the neutral player), trade routes (neighbour a
     // planet held by the owner); then the min / max clamp, no siphon. 0 for a non-planet, an unknown type or a halt.
     float planet_income_preview(PlanetIndex planet) const;
+    // #1031 (0x3e8a80 [H]), display only: planet_income_net_preview = planet_income(P, false) read-only, the siphon
+    // included (*siphoned = the share it would take; 0 when it has ended or the planet is halted). player_income_preview =
+    // Player_Income(player, consume = 0) 0x4b16f0 read-only: what the next fiscal cycle would pay (Text_Day_Credits).
+    float planet_income_net_preview(PlanetIndex planet, float* siphoned = nullptr) const;
+    float player_income_preview(int32_t player) const;
     // mcx4 t09 (MCX4_T09_RE_ANSWERS Q1, getter 0x3716b0): the Corruption_N_Success_Credit_Bonus of the planet type's first
     // choice slot whose type is `type` (0 when none or `type` is none). first_corruption_player (0x2948d0): the first
     // player whose faction has Benefits_From_Corruption (kNoPlayer when none), who is paid on a normal completion.
@@ -1402,6 +1407,8 @@ private:
     bool valid_planet(PlanetIndex p) const { return p < planets_.size() && planets_[p].is_planet; }
     float credit_multiplier(int32_t player) const;
     int32_t planet_base(const PlanetState& p) const;
+    // planet_income_preview's sum before the clamp; false for a non-planet, an unknown type or a halt.
+    bool planet_income_preview_sum(PlanetIndex planet, float* sum) const;
     void set_income_entry(PlanetState& p, uint8_t kind, float value);
     void remove_income_entry(PlanetState& p, uint8_t kind);
 
