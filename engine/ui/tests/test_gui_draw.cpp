@@ -466,6 +466,24 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
         const double cov = coverage(px, W, H, gui.canvas().canvas_to_pixel(r.min.x, r.max.y), gui.canvas().canvas_to_pixel(r.max.x, r.min.y));
         std::printf("real gui port_controls: dialog coverage %.1f%%\n", 100.0 * cov);
         CHECK(cov > 0.3);
+        // #1033: the Keyboard page; each binding's text inside its field.
+        gui.close_all();
+        fe2.show_main_menu();
+        clicked("IDD_MAIN_MENU_DIALOG", "IDC_OPTIONS");
+        clicked("IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_KEYBOARD");
+        if (const ui::GuiDialog* kd = fe2.top() == "IDD_KEYBOARD_OPTIONS_DIALOG" ? gui.top() : nullptr) {
+            shoot("keyboard", [&](double) {});
+            const int32_t k = kd->find("IDC_EDIT_GROUP_1_SELECT");
+            CHECK(k >= 0);
+            if (k >= 0) {
+                const ui::GuiRect fr = kd->control_rect(static_cast<size_t>(k));
+                const ui::FontMetrics& fm = fonts.metrics(gui.control_font(*kd, static_cast<size_t>(k)));
+                std::printf("real gui keyboard: field %.1f units high; font %d px: ascent %d descent %d line %d; %.3f units / px\n", fr.height(),
+                            fm.pixel_height, fm.ascent, fm.descent, fm.line_height, gui.canvas().units_per_pixel_y);
+            }
+        } else {
+            CHECK(false);
+        }
         // QA D8 / U11: the Graphics page (the advanced video dialog) and the pause menu at full size.
         gui.close_all();
         fe2.show_main_menu();

@@ -397,7 +397,9 @@ private:
     ScrollPart scroll_part_at(const ScrollBar& sb, Vec2f p) const;
     void scroll_press(GuiDialog& d, size_t i, ScrollPart part, double now);
     void scroll_held(double now);
-    // Edit helpers.
+    // Edit helpers. edit_field: the field as drawn - the .rc rectangle, grown about its centre to the font's line plus the
+    // Small_Frame_Top / _Bottom borders when shorter (#1033 [port]); edit_text_rect: the text area inside it.
+    GuiRect edit_field(const GuiDialog& d, size_t i) const;
     GuiRect edit_text_rect(const GuiDialog& d, size_t i) const;
     float edit_measure(const GuiDialog& d, size_t i, std::u32string_view t) const;
     size_t edit_index_at(const GuiDialog& d, size_t i, float x) const;

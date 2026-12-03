@@ -87,13 +87,28 @@ BEGIN
     CONTROL         "Custom1",IDC_PLANET_ICON2,"PETROGLYPH_DIALOG_IMAGE",WS_TABSTOP,30,210,30,30
     LTEXT           "planet name2",IDC_PLANET_NAME2,64,215,100,10
 END
+
+IDD_KEYBOARD_OPTIONS_DIALOG DIALOGEX 0, 0, 880, 542
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "TEXT_GROUP_1_SELECT",IDC_STATIC,30,65,235,23
+    EDITTEXT        IDC_EDIT_GROUP_1_SELECT,303,60,108,15,ES_CENTER | ES_AUTOHSCROLL
+    EDITTEXT        IDC_EDIT_GROUP_2_SELECT,303,85,108,15,ES_CENTER | ES_AUTOHSCROLL
+    EDITTEXT        IDC_TEST_TALL_EDIT,303,200,108,40,ES_AUTOHSCROLL
+END
 )RC";
 
 // Per-control fonts as in GUIDialogs.xml: the colour combos use a big Arial Unicode MS glyph squashed by Stretch_Factor.
 const char* kSkinXml = R"(<GUIDialogs><Textures File="MT_CommandBar"><Default>
   <Frame_Background>i_dialogue_00.tga</Frame_Background>
   <Scanlines>i_scan_lines.tga</Scanlines>
-</Default></Textures><Fonts><Default><Global_Default><Name>Arial</Name><Size>8</Size></Global_Default></Default>
+</Default><IDD_KEYBOARD_OPTIONS_DIALOG>
+  <Small_Frame_Background>i_field_bg.tga</Small_Frame_Background>
+  <Small_Frame_Top>i_field_top.tga</Small_Frame_Top>
+  <Small_Frame_Bottom>i_field_bottom.tga</Small_Frame_Bottom>
+</IDD_KEYBOARD_OPTIONS_DIALOG></Textures><Fonts><Default><Global_Default><Name>Arial</Name><Size>8</Size></Global_Default>
+  <Edit_Box><Name>Arial Unicode MS</Name><Size>9</Size></Edit_Box></Default>
   <IDC_PLAYER_COLOR_0><Name>Arial Unicode MS</Name><Character_Padding>0</Character_Padding><Stretch_Factor>.25</Stretch_Factor>
     <Size>35</Size><Bottom_Color>33,37,47,255</Bottom_Color><Top_Color>33,37,47,255</Top_Color><Emboss>No</Emboss><Outline>No</Outline></IDC_PLAYER_COLOR_0>
   <IDC_LAN_COLOR_SELECT><Name>Arial Unicode MS</Name><Character_Padding>0</Character_Padding><Stretch_Factor>.20</Stretch_Factor>
@@ -120,6 +135,9 @@ struct Fix {
         atlas.texture_width = atlas.texture_height = 256;
         atlas.add({"i_dialogue_00.tga", 0, 0, 16, 16, true});
         atlas.add({"i_scan_lines.tga", 32, 0, 16, 16, true});
+        atlas.add({"i_field_bg.tga", 64, 0, 16, 16, true});
+        atlas.add({"i_field_top.tga", 96, 0, 16, 3, true});      // the edit field's top and bottom borders: 3 units each
+        atlas.add({"i_field_bottom.tga", 128, 0, 16, 3, true});
         gui.init(script, skin, atlas, fonts, &text);
         gui.resize(1024, 768);
     }
@@ -456,6 +474,51 @@ void test_summary_scanlines() {
     CHECK(scan_quads(f.draw()).empty());
 }
 
+// #1033: a key-binding field shorter than its font's line (retail's 15-unit EDITTEXT, Edit_Box Arial Unicode MS 9 pt) is drawn
+// tall enough for the line between its borders, about its .rc centre, so the binding's text sits inside the field; a field
+// already tall enough keeps its .rc size.
+void test_edit_field_text_inside() {
+    Fix f;
+    GuiDialog* d = f.gui.open("IDD_KEYBOARD_OPTIONS_DIALOG");
+    CHECK(d != nullptr);
+    if (!d) return;
+    const auto field_of_bg = [&](const HudDrawList& dl, float cy) {  // the Small_Frame_Background quad nearest cy
+        Bounds best;
+        float dist = 1e9f;
+        for (HudList l : {HudList::Opaque, HudList::Alpha, HudList::Additive, HudList::Modulate})
+            for (const HudQuad& q : list_quads(dl, l))
+                if (std::fabs(q.uv0.x - 64.0f / 256.0f) < 1e-4f && std::fabs(0.5f * (q.min.y + q.max.y) - cy) < dist) {
+                    dist = std::fabs(0.5f * (q.min.y + q.max.y) - cy);
+                    best = bounds({q});
+                }
+        return best;
+    };
+    for (const char* id : {"IDC_EDIT_GROUP_1_SELECT", "IDC_TEST_TALL_EDIT"}) {
+        for (const char* other : {"IDC_EDIT_GROUP_1_SELECT", "IDC_EDIT_GROUP_2_SELECT", "IDC_TEST_TALL_EDIT"})
+            d->set_text(other, std::string_view(other) == id ? U"Ctrl + Q" : U"");
+        d->get(id)->read_only = true;  // a key-capture field
+        const GuiRect rc = d->control_rect(static_cast<size_t>(d->find(id)));
+        const float cy = 0.5f * (rc.min.y + rc.max.y);
+        const HudDrawList dl = f.draw();
+        const Bounds field = field_of_bg(dl, cy);
+        std::vector<HudQuad> mine;  // the field's own glyphs (not the row label's)
+        for (const HudQuad& q : list_quads(dl, HudList::Text))
+            if (q.min.x >= rc.min.x - 0.01f && q.max.x <= rc.max.x + 0.01f) mine.push_back(q);
+        const Bounds text = bounds(mine);
+        std::printf("edit %s: rc %.1f..%.1f, field %.1f..%.1f, text %.1f..%.1f\n", id, rc.min.y, rc.max.y, field.y0, field.y1, text.y0, text.y1);
+        CHECK(field.n == 1 && text.n > 0);
+        CHECK(std::fabs(0.5f * (field.y0 + field.y1) - cy) < 0.01f);  // about the .rc centre
+        CHECK(text.y0 >= field.y0 + 3.0f - 0.01f && text.y1 <= field.y1 - 3.0f + 0.01f);  // between the borders
+        if (std::string_view(id) == "IDC_TEST_TALL_EDIT") CHECK(std::fabs((field.y1 - field.y0) - rc.height()) < 0.01f);
+    }
+    // the grown fields of the 25-unit keyboard rows stay apart
+    const GuiRect a = d->control_rect(static_cast<size_t>(d->find("IDC_EDIT_GROUP_1_SELECT")));
+    d->set_text("IDC_EDIT_GROUP_2_SELECT", U"2");
+    const HudDrawList dl = f.draw();
+    const Bounds f1 = field_of_bg(dl, 0.5f * (a.min.y + a.max.y)), f2 = field_of_bg(dl, 0.5f * (a.min.y + a.max.y) - 25.0f);
+    CHECK(f1.n == 1 && f2.n == 1 && f2.y1 < f1.y0);
+}
+
 }  // namespace
 
 int main() {
@@ -467,6 +530,7 @@ int main() {
     test_battle_end_arrows();
     test_fleet_dividers();
     test_summary_scanlines();
+    test_edit_field_text_inside();
     if (g_fail) {
         std::printf("alamo_ui_colour_arrows_tests: %d failure(s)\n", g_fail);
         return 1;
