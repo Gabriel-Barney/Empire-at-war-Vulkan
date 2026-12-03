@@ -518,6 +518,7 @@ private:
     ui::HeroPanel hero_panel_;
     std::vector<std::pair<uint32_t, objects::TypeIndex>> hero_types_;  // hero bar entries: object -> type (hover pop-up)
     bool story_controls_locked() const;  // the story's Lock_Controls state (FIXPASS_GALACTIC §2.2 gate)
+    bool story_keys_swallowed() const;   // #1056: the overlay eats every key but Esc (0x44b3a0, byte 0x140a28c91)
     ui::BlackMarketPanel market_;
     ui::SabotagePanel sabotage_;
     ui::CorruptionPanel corruption_;

@@ -150,10 +150,17 @@ public:
         fleet_on_ = on;
         fleet_locked_ = selection_locked;
     }
+    // #1056 (the story overlay's key-down 0x44b3a0 [H], called by the key handler 0x61fe0 before the hotkey dispatch 0x63f00):
+    // while the overlay's +0x81 byte (0x140a28c91: Lua Lock_Controls, or a linked battle's P11 at its start) is set and no
+    // GUI dialog is open, every key-down but Esc is eaten. While `on`, update() fires nothing: no control group, no
+    // QuickSave / QuickLoad, no ability; a key pressed meanwhile does not fire later. The host sets it every frame.
+    void set_keys_swallowed(bool on) { swallowed_ = on; }
+    bool keys_swallowed() const { return swallowed_; }
 
 private:
     bool paused_ = false;
     bool fleet_on_ = false, fleet_locked_ = false;
+    bool swallowed_ = false;
     int8_t last_group_ = -1;
     double last_recall_ = -1e30;
     std::vector<uint16_t> fired_;
