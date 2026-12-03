@@ -442,13 +442,19 @@ VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     float3 wp = local_space ? xform_point(e.cur, p.pos_age.xyz) : p.pos_age.xyz;
     float3 wv = local_space ? xform_dir(e.cur, p.vel_life.xyz) : p.vel_life.xyz;
     if ((d.flags.x & kFWeather) != 0u) {
-        // Camera-relative weather cube (B.4): wrap into the cube, fade with distance.
+        // Camera-relative weather cube (B.4): wrap into the cube around c, draw at c + w.
         const float cube = max(d.rot.z, 1.0);
         const float3 centre = FC.eye.xyz + FC.fwd.xyz * d.rot.w;
-        const float3 rel = wp - centre;
-        wp = centre + (frac(rel / cube + 0.5) - 0.5) * cube;
-        const float dist = length(wp - FC.eye.xyz);
-        if (d.weather.y > 0.0) col.a *= 1.0 - saturate((dist - d.weather.x) / d.weather.y);
+        const float3 w = (frac((wp - centre) / cube + 0.5) - 0.5) * cube;
+        wp = centre + w;
+        // #1098 fade (0x140168ac0 [H], particle_weather.hpp): distance |c - (w - c)| as retail codes it; 0 below the start,
+        // the ramp up to start + length (length != 0), else 1; blend 1 / 4 fade RGB, 2 / 5 / 7 alpha, the rest nothing.
+        const float dist = length(2.0 * centre - w);
+        float fade = 1.0;
+        if (dist < d.weather.x) fade = 0.0;
+        else if (dist < d.weather.x + d.weather.y && d.weather.y != 0.0) fade = (dist - d.weather.x) / d.weather.y;
+        if ((d.flags.x & kFAdditiveFade) != 0u) col.rgb *= fade;
+        else if (d.flags.y == 2u || d.flags.y == 5u || d.flags.y == 7u) col.a *= fade;
     }
     // Quad corner (two triangles: 0 1 2, 0 2 3).
     const uint corner_ids[6] = {0u, 1u, 2u, 0u, 2u, 3u};
