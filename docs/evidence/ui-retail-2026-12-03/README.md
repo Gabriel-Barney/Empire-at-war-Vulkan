@@ -36,3 +36,19 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-313-maw-start`, `port-313-maw-start-asteroids-zoom`, `port-313-maw-asteroids-zoom` | The Maw's asteroids in the port, to compare with `../ui-retail-2026-12-02/retail-space-maw-start.jpg` | #313 |
 | `port-315-1019-alderaan-selection`, `...-zoom` | Land selection outline draped on the ground and merged across units; rings too large and doubled | #315, #1019 |
 | `port-1040-space-load-screen-maw-empty` | The port's skirmish load screen: no title, text or fields | #1040 |
+
+## Endor Xpress land skirmish, retail then port (Empire vs Rebellion)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-52-endor-rain-start`, `port-52-endor-start` | Retail opens in rain with overcast light; the port opens in bright sun with no rain falling, though its units carry the rain icon | #52 |
+| `retail-52-endor-tree-shadows-zoom` | Retail tree canopies darken the ground under them | #52 |
+| `retail-1019-endor-squads-selected`, `retail-1019-squad-rings-merge-zoom` | Retail: one thick green ring per squad, overlapping rings merged into one outline, one health bar per squad with a white flag at its right end, a rain icon above | #1019, #422 |
+| `port-1019-endor-selection`, `port-1019-422-endor-selection-zoom` | Port: one large doubled outline around the whole group, a health bar, flag and rain icon over every soldier | #1019, #422 |
+| `retail-422-control-group-number-zoom` | Retail: after Ctrl+1 a white "1" at the centre of each squad's ring | #422 |
+| `port-422-endor-unselected-icons-zoom` | Port: framed unit-type icons float over unselected squads (retail draws none) | #422 |
+| `retail-319-move-ping`, `retail-319-move-ping-zoom`, `port-319-move-ping-zoom` | Move order: retail a full glowing green ring on the ground with a dot at its centre; port a green arc | #319 |
+| `retail-319-waypoints`, `retail-319-waypoints-zoom` | Retail waypoint mode (left-clicks): a blue-lit beacon post at each point, joined by a thin pale red line; a green ring at the last | #319 |
+| `port-319-waypoints`, `port-319-waypoints-zoom` | Port waypoint mode: left-clicks deselect; right-clicks place small numbered markers joined by green lines, with dotted lines from every unit | #319 |
+| `retail-319-tooltip-layout`, `port-319-tooltip-layout`, `port-319-tooltip-zoom` | Tooltip of the Set waypoint button: retail a titled box with the button icon, pointed at by the advisor droid, plus the text on the command bar's bottom line; port the body text only, over the command bar | #319 |
+| `retail-1040-land-load-screen-endor`, `port-1040-land-load-screen-endor` | Land load screen: retail title "Land Battle at Endor", full width; port title "Endor", 4:3 with black side bars, a different map picture | #1040 |
