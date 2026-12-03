@@ -1748,6 +1748,7 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
     add_atlas_quad(dl_, 0, HudList::Opaque, *atlas_, {}, rc_at, {}, 1.0f, kGalacticRadarBackdrop, size);
     stats_.radar_backdrop = true;
     radar_fit_ = {};
+    radar_blips_.clear();
     hit(radar, static_cast<uint32_t>(std::max(0, rc.base_layer)), rc_at, size);  // the radar takes clicks
     if (f.planets.empty()) return;
     const GalacticRadarFit fit = galactic_radar_fit(f.planets);  // #613
@@ -1767,6 +1768,10 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
         col.a = 255;
         if (!t || !add_atlas_quad(dl_, blip_layer, HudList::Alpha, *atlas_, *t, at, {}, bc->scale, col))
             add_atlas_quad(dl_, blip_layer, HudList::Alpha, *atlas_, {}, at, {}, 1.0f, col, {6, 6});
+        if (!dl_.items(blip_layer, HudList::Alpha).empty()) {
+            const HudQuad& q = dl_.items(blip_layer, HudList::Alpha).back();
+            radar_blips_.push_back({p.planet, q.min, q.max});
+        }
         ++stats_.radar_blips;
     }
     // Camera footprint (bounding box of the four ground corners), clipped to the radar.
@@ -2219,8 +2224,18 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             const Vec2f c = canvas_.pixel_to_canvas(static_cast<float>(k.x) + 0.5f, static_cast<float>(k.y) + 0.5f);
             HudAction a;
             if (galactic_radar_click(radar_fit_, radar_at_, radar_size_, c, k.component, (*table_)[static_cast<size_t>(k.component)].name,
-                                     k.button, a))
+                                     k.button, a)) {
+                // #1048 (GALACTIC_PLANET_MAP §8, g_radar_blip 0x346a10 [H]): a click on a planet blip names that planet (the
+                // host selects it when revealed); the top-most blip (last drawn) under the point wins.
+                for (size_t i = radar_blips_.size(); i-- > 0;) {
+                    const RadarBlip& b = radar_blips_[i];
+                    if (c.x >= b.min.x && c.x <= b.max.x && c.y >= b.min.y && c.y <= b.max.y) {
+                        std::get<hud_act::RadarCameraJump>(a.data).planet = b.planet;
+                        break;
+                    }
+                }
                 act(std::move(a));
+            }
             continue;
         }
         // ui4 t12 (GALACTIC_DIALOGS §5.1.1): the build tabs and the dial (which clicks the other tab's button).

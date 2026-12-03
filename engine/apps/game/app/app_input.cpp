@@ -828,6 +828,18 @@ void App::host_request(const game::host_req::BackOrZoomOut& r) {
     if (planet_map_open_) set_planet_map(false);
     else if (r.zoom && gview_.camera().zoomed()) gview_.camera().zoom_out();
 }
+void App::host_request(const game::host_req::RadarClickDone&) {  // #1048 (see host_req::RadarClickDone)
+    const bool map = planet_map_open_;
+    if (map) set_planet_map(false);  // 0x3ce970
+    if (gview_.camera().zoomed() && selected_planet_ != 0 && selected_planet_ != zoom_planet_)
+        for (const ui::PickSphere& s : gview_.pick_items())
+            if (s.kind == ui::PickKind::Planet && s.id == selected_planet_) {
+                gview_.camera().zoom_to_planet(s.center, s.radius);
+                gview_.camera().step(1.0e6f);  // instant: settled at once
+                zoom_planet_ = s.id;
+            }
+    if (map) set_planet_map(true);  // 0x3c5fc0, §1.1
+}
 void App::host_request(const game::host_req::OpenStorySummary&) { open_story_summary(); }
 void App::host_request(const game::host_req::ToggleFastForward&) {
     session_->set_fast_forward(!session_->fast_forward());

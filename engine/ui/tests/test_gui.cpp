@@ -2437,6 +2437,33 @@ void test_galactic_hud() {
             CHECK(h2.stats().radar_blips == 1);
             h2.build(g);
         }
+        {  // #1048 (g_radar_blip 0x346a10 [H]): a click on a blip names its planet in the jump; on empty radar, none
+            const ComponentPlacement& rp = h2.layout().placement(static_cast<uint32_t>(table.find("radar_galactic")));
+            const Vec2f rsize = rp.size.x > 0 ? rp.size : Vec2f{175.0f, 175.0f};
+            const Vec2f rat = rp.size.x > 0 ? rp.rect_center : rp.center;
+            const GalacticRadarFit fx = galactic_radar_fit(g.planets);
+            auto click_at = [&](Vec2f cv) {
+                const Vec2f px = h2.canvas().canvas_to_pixel(cv.x, cv.y);
+                const auto x = static_cast<int32_t>(px.x), y = static_cast<int32_t>(px.y);
+                RoutedInput ri;
+                ri.hover_component = h2.hit_test(x, y);
+                ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, ri.hover_component, x, y},
+                          {HudPointerEvent::Kind::Release, Button::Left, ri.hover_component, x, y},
+                          {HudPointerEvent::Kind::Click, Button::Left, ri.hover_component, x, y}};
+                std::vector<commands::EventData> cmds;
+                std::vector<HudAction> acts;
+                h2.update_input(ri, false, false, 5.0, cmds, &acts);
+                const hud_act::RadarCameraJump* j = acts.size() == 1 ? acts[0].as<hud_act::RadarCameraJump>() : nullptr;
+                return j ? std::optional<hud_act::RadarCameraJump>(*j) : std::nullopt;
+            };
+            const GalacticPlanetInfo& p0 = g.planets[0];
+            const auto on = click_at(fx.to_canvas(rat, rsize, p0.position.x, p0.position.y));
+            CHECK(on && on->planet == p0.planet);
+            // a corner of the radar, away from both blips
+            const auto off = click_at({rat.x - 0.45f * rsize.x, rat.y + 0.45f * rsize.y});
+            CHECK(off && off->planet == 0);
+            h2.build(g);
+        }
         // Playtest: an opaque radar rectangle on layer 0 (under the shells) so the world (trade routes) never shows
         // through the radar box; drawn even with no planets.
         {

@@ -2728,8 +2728,12 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         c.battle = false;
         c.galactic = true;
         CHECK(plans_nothing(plan(HudAction(BeginAbilityTargeting{.ability_type = 30, .users = {11}}))));
-        j = only_request<hr::CameraLook>(plan(HudAction(RadarCameraJump{10.0f, 20.0f})));
-        CHECK(j && j->galactic && j->x == 10.0f);
+        {  // #1048: the galactic jump, then the host's close-up / planet map follow-up; no galaxy: no selection
+            const game::HudActionPlan p = plan(HudAction(RadarCameraJump{10.0f, 20.0f, 77}));
+            const auto* look = p.requests.size() == 2 ? std::get_if<hr::CameraLook>(&p.requests[0]) : nullptr;
+            CHECK(p.commands.empty() && look && look->galactic && look->x == 10.0f &&
+                  std::holds_alternative<hr::RadarClickDone>(p.requests[1]));
+        }
         c.galactic_camera_locked = true;  // SCROLL_LOCK
         CHECK(plans_nothing(plan(HudAction(RadarCameraJump{10.0f, 20.0f}))));
         c.galactic_camera_locked = false;
@@ -2826,6 +2830,27 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         CHECK(look && look->galactic && look->x == g.planets()[0].position.x && look->y == g.planets()[0].position.y && sp && sp->planet == planet);
         CHECK(only_request<hr::ZoomPlanet>(game::plan_hud_action(HudAction(HeroZoomPlanet{4002, planet}), gc)));
         CHECK(plans_nothing(game::plan_hud_action(HudAction(HeroFocusPlanet{4002, 0xFFFFFF0u}), gc)));  // no such planet
+        {  // #1048 (g_radar_blip 0x346a10 [H]): a blip click selects its planet when revealed, then jumps and follows up
+            size_t shown = 0, hidden = 0;
+            for (size_t i = 0; i < g.planets().size(); ++i) {
+                if (!g.planets()[i].is_planet || !g.store().alive(g.planets()[i].object)) continue;
+                const auto id = static_cast<uint32_t>(g.store().id(g.planets()[i].object));
+                const bool revealed = g.planet_revealed_raw(static_cast<PlanetIndex>(i));
+                p = game::plan_hud_action(HudAction(RadarCameraJump{1.0f, 2.0f, id}), gc);
+                const size_t n = revealed ? 4u : 2u;
+                CHECK(p.commands.empty() && p.requests.size() == n);
+                if (p.requests.size() != n) continue;
+                if (revealed) {
+                    sp = std::get_if<hr::SelectPlanet>(&p.requests[0]);
+                    CHECK(sp && sp->planet == id && std::holds_alternative<hr::SetSelection>(p.requests[1]));
+                }
+                CHECK(std::holds_alternative<hr::CameraLook>(p.requests[n - 2]) && std::holds_alternative<hr::RadarClickDone>(p.requests[n - 1]));
+                ++(revealed ? shown : hidden);
+            }
+            std::printf("radar blip clicks: %zu revealed planets selected, %zu unrevealed not\n", shown, hidden);
+            CHECK(shown > 0);
+            CHECK(game::plan_hud_action(HudAction(RadarCameraJump{1.0f, 2.0f, 0xFFFFFF0u}), gc).requests.size() == 2);  // no such planet
+        }
         auto rn = only_request<hr::OpenRename>(game::plan_hud_action(HudAction(Rename{900, true}), gc));
         CHECK(rn && rn->object == 900 && rn->fleet);
         gc.controls_locked = true;  // story LOCK_CONTROLS

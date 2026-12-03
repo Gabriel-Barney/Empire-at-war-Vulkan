@@ -60,6 +60,7 @@ struct BeginReinforcement {  // reinforcement chosen: the drop point is picked i
 };
 struct RadarCameraJump {  // look at world (x, y)
     float x = 0.0f, y = 0.0f;
+    uint32_t planet = 0;  // #1048: the galactic planet whose g_radar_blip was clicked (object id; 0 = none)
 };
 struct GalacticSelect {  // fleet / land-force pad clicked: the objects to select
     std::vector<uint32_t> ids;

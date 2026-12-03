@@ -106,6 +106,11 @@ struct TogglePlanetMap {};
 struct BackOrZoomOut {  // back_button / b_zoom_adv_map: close the planet map, else (zoom) zoom out
     bool zoom = false;
 };
+// #1048 (HUD_GAPS §10.1 / GALACTIC_PLANET_MAP §8 [H]), after a galactic radar click's selection and camera jump: in the planet
+// close-up the close-up moves to the (newly) selected planet at once (0x448c20 is an instant jump [H]; [port] the zoomed camera
+// is anchored on its planet, so the host re-anchors it); an open planet map is left and entered again (0x3ce970, 0x3c5fc0) so
+// it shows that planet, subject to the §1.1 open rules (a refused open leaves the close-up); closed maps stay closed.
+struct RadarClickDone {};
 struct OpenStorySummary {};
 struct ToggleFastForward {};
 struct ActivateSpecialFleet {
@@ -131,7 +136,8 @@ using HostRequest =
                  host_req::ToggleReinforcementList, host_req::MovieModeButton, host_req::BeaconButton, host_req::OpenDroidLog,
                  host_req::BombingToggle, host_req::BombardToggle, host_req::TswPress, host_req::SpaceWeaponToggle,
                  host_req::TogglePlanetMap, host_req::BackOrZoomOut, host_req::OpenStorySummary, host_req::ToggleFastForward,
-                 host_req::ActivateSpecialFleet, host_req::BuyBlackMarket, host_req::Sabotage, host_req::Hack, host_req::Corrupt>;
+                 host_req::ActivateSpecialFleet, host_req::BuyBlackMarket, host_req::Sabotage, host_req::Hack, host_req::Corrupt,
+                 host_req::RadarClickDone>;
 
 struct PlannedCommand {
     commands::EventData event;
