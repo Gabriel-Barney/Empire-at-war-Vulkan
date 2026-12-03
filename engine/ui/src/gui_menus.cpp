@@ -933,8 +933,9 @@ int32_t FrontEnd::skirmish_map_row(std::string_view map) const {
 
 void FrontEnd::fill_skirmish_game_types(GuiDialog& d) {
     // legacy docs/re/UI.md 9.7: game types 2 Land, 3 Space and 4 Capture Control Points, each named by the text database's game
-    // type entry; the list is LBS_SORT, so the rows are ordered by their text (case-insensitively, ties by type). The row of
-    // the type selected last is selected.
+    // type entry. The rows stay in that order whatever their text (#1117: retail lists Land, Space, Land Control): the rc
+    // marks the list LBS_SORT, but the list gadget keeps rows in insertion order (UI.md 3.7.1 [M]; the LBS_SORT GC map list
+    // is unsorted in retail too). The row of the type selected last is selected.
     struct Row {
         int32_t type;
         std::u32string text;
@@ -942,10 +943,6 @@ void FrontEnd::fill_skirmish_game_types(GuiDialog& d) {
     std::vector<Row> rows{{kSkirmishGameLand, text_or("TEXT_GAME_TYPE_TEAM_LAND", gui_->port_text(U"Land"))},
                           {kSkirmishGameSpace, text_or("TEXT_GAME_TYPE_TEAM_SPACE", gui_->port_text(U"Space"))},
                           {kSkirmishGameControl, text_or("TEXT_GAME_TYPE_CAPTURE_CONTROL_POINTS", gui_->port_text(U"Capture Control Points"))}};
-    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
-        const bool ab = row_text_less(a.text, b.text), ba = row_text_less(b.text, a.text);
-        return ab != ba ? ab : a.type < b.type;
-    });
     game_type_rows_.clear();
     std::vector<std::u32string> items;
     for (Row& r : rows) {
