@@ -2451,6 +2451,28 @@ void test_galactic_hud() {
         GalacticHud::PadSubject ps;
         CHECK(!hud.pad_subject(-1, ps));
     }
+    // #1137: a build pad's pop-up shows the pad's price, the planet price (#1124: Space Station Level 2 at Coruscant 900
+    // against Build_Cost_Credits 1200); a queue hologram has no price of its own.
+    {
+        GalacticHudFrame pf = f;
+        pf.providers.build_options = [](uint32_t planet, std::vector<GalacticBuildOption>& out) {
+            GalacticBuildOption o;
+            o.type_index = static_cast<uint16_t>(planet);
+            o.icon = "i_button_units.tga";
+            o.cost = 900;
+            o.base_cost = 1200;
+            out.push_back(o);
+        };
+        hud.build(pf);
+        int32_t pad_price = -2, queue_price = -2;
+        for (int32_t c = 0; c < static_cast<int32_t>(table.size()); ++c) {
+            GalacticHud::PadSubject ps;
+            if (!hud.pad_subject(c, ps) || ps.object != 0) continue;
+            (ps.type == 7 ? queue_price : pad_price) = ps.price;
+        }
+        CHECK(pad_price == 900 && queue_price == -1);
+        hud.build(f);
+    }
     // t49: g_planet_ring round every visible planet, at its atlas size, selected or not, fogged too; g_planet_value only with
     // the b_filters0 toggle on.
     {

@@ -1125,6 +1125,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     const int32_t mx = input_.mouse_x(), my = input_.mouse_y();
     uint32_t object = 0;
     objects::TypeIndex type = objects::kNone;
+    int32_t price = -1;  // #1137: a hovered build pad's price
     const uint32_t w = targets_.width, h = targets_.height;
     uint32_t stack_fleet = 0;  // a fleet under the cursor (map fleet in transit or a planet's fleet button)
     bool stack_land = false;
@@ -1198,6 +1199,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 component = routed_.hover_component;
                 object = ps.object != 0 ? ps.object : (kEncyTypeKey | static_cast<uint32_t>(t));
                 type = t;
+                price = ps.price;
             }
         }
     }
@@ -1206,15 +1208,16 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     // shown and the hovered subjects.
     if (object != 0) {
         bool known = false;
-        for (auto& [id, t] : ency_types_)
-            if (id == object) {
-                t = type;
+        for (EncySubject& s : ency_types_)
+            if (s.id == object) {
+                s.type = type;
+                s.price = price;
                 known = true;
             }
-        if (!known) ency_types_.emplace_back(object, type);
+        if (!known) ency_types_.push_back({object, type, price});
     }
     const uint32_t shown = ency_.shown_object();
-    std::erase_if(ency_types_, [&](const auto& p) { return p.first != shown && p.first != object; });
+    std::erase_if(ency_types_, [&](const EncySubject& s) { return s.id != shown && s.id != object; });
     if (shown == 0 || ency_.stage() == ui::EncyclopediaPanel::Stage::Hidden) return;
     const ui::HudLayout& layout = screen() == Screen::Battle ? ui_.tactical_hud.layout() : ui_.galactic_hud.layout();
     const bool weather = screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyWeatherKey;
@@ -1223,12 +1226,18 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         return;
     }
     objects::TypeIndex shown_type = objects::kNone;
-    for (const auto& [id, t] : ency_types_)
-        if (id == shown) shown_type = t;
+    int32_t shown_price = -1;
+    for (const EncySubject& s : ency_types_)
+        if (s.id == shown) {
+            shown_type = s.type;
+            shown_price = s.price;
+        }
     if (shown_type == objects::kNone) return;
     const bool skirmish_battle = screen() == Screen::Battle && session_ && session_->spec().kind == SessionKind::Skirmish;  // mcx4 t14
     ui::EncyclopediaEntry e = weather ? weather_entry(data_, ui_.text, shown_type)
                                       : encyclopedia_entry(data_, ui_.text, ui_.hud_types, shown_type, skirmish_battle);
+    // #1137: a build pad's pop-up shows the pad's price (the planet price, #1124), not Build_Cost_Credits.
+    if (!weather && shown_price > 0) e.cost = ui::utf8_to_utf32(std::to_string(shown_price));
     // #1030 (0x2e2910 [H]): a planet's pop-up only once it is revealed (planet data +0x2c9), with its state.
     if (screen() == Screen::Galactic && !weather)
         if (const galactic::GalacticSim* g = galaxy())
