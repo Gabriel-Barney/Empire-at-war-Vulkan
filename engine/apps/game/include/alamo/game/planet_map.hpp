@@ -61,6 +61,12 @@ struct MapCloseStep {
 };
 MapCloseStep planet_map_close_step(bool zoomed, uint32_t selected_planet, uint32_t map_planet, bool allowed);
 
+// #1029 (0x3e83a0 [H]): the close-up organiser's land picture (i_galactic_organize's land_art_ALT0..12, picked by the
+// shell's alternate) = the planet type's Zoomed_Terrain_Index, or 8 (the hidden, no-ground picture) on a destroyed
+// planet. At 8 the "Base Layout" caption (Text_Land_Fleet) is hidden too; space-only planets carry 8 in their XML.
+inline constexpr int32_t kOrganiserNoGround = 8;
+int32_t organiser_land_art(int32_t zoomed_terrain_index, bool destroyed);
+
 struct GameData;
 // §3.2: the UI markers (top chunk 2, classified by §4.1; unclassified markers dropped) and the world width of a planet
 // type's Land_Tactical_Map. Empty without the type, the field, file access or a readable map. [port] read on demand

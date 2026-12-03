@@ -732,9 +732,20 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     f.simplified_colors = simplified_colors_now();  // #468
     f.paused = session_ && session_->pause_requested();
     for (ui::GalacticPlanetInfo& p : planets) p.selected = p.planet == selected_planet_;
+    // #1029 (0x3e83a0 [H]): the organiser's land picture is its shell alternate (land_art_ALT<n>), not the faction's.
+    int32_t land_art = -1;
+    if (g && selected_planet_ != 0)
+        if (const PlanetIndex spi = planet_index(*g, selected_planet_); spi != kInvalidPlanet) {
+            const galactic::PlanetState& ps = g->planets()[spi];
+            const auto pt = static_cast<objects::TypeIndex>(ps.type);
+            const int32_t zoomed = pt < data_.types.size() ? data_.types.get(pt, objects::tags::Zoomed_Terrain_Index) : 0;
+            land_art = game::organiser_land_art(zoomed, ps.destroyed);
+        }
     for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())
-        if (s.model_name.find("organize") != std::string::npos)
+        if (s.model_name.find("organize") != std::string::npos) {
             ui_.galactic_shells.set_visible(s.component, f.organize_open && !planet_map_open_);
+            if (land_art >= 0) ui_.galactic_shells.set_alt(s.component, land_art);
+        }
     // HUD_GAPS §4.2: the advanced planet map = the zoomed planet view [port]; map_shell is shown with it and its bones
     // (day_clock) re-applied to the layout.
     // GALACTIC_DIALOGS §4: the advanced planet map is the FoC planet map entered by the organiser's advanced_planetary
@@ -878,8 +889,9 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     if (g && selected_planet_ != 0)
         if (const PlanetIndex spi = planet_index(*g, selected_planet_); spi != kInvalidPlanet) {
             f.land_tab_allowed = g->surface_accessible(spi);
-            // ui4 t10 (§1.7): Text_Land_Fleet's gates - a destroyed planet, the ground forces' visibility (0x50ba40).
-            f.planet_destroyed = g->planets()[spi].destroyed;
+            // ui4 t10 (§1.7): Text_Land_Fleet's gates - no ground picture (a destroyed or space-only planet, #1029), the
+            // ground forces' visibility (0x50ba40).
+            f.planet_destroyed = land_art == game::kOrganiserNoGround;
             f.ground_forces_unknown = g->planets()[spi].owner != local_player() &&
                                       !g->can_see_planet_info(local_player(), spi, galactic::GalacticSim::PlanetInfo::GroundCompanyContents);
         }

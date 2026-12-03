@@ -184,6 +184,7 @@ struct SubObjectsTag {
     X(Bool, Planet_Starbase_Stealth, false)                                                                           \
     X(Bool, Planet_Groundbase_Stealth, false)                                                                         \
     X(Bool, Planet_Surface_Accessible, true)                                                                          \
+    X(Int, Zoomed_Terrain_Index, 0)                                                                                   \
     X(Text, The_Force, "")                                                                                            \
     X(Float, Force_Strength, 0.0f)                                                                                    \
     X(Int, Political_Control, 0)                                                                                      \
