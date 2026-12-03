@@ -111,7 +111,10 @@ void command_buttons() {
     s.view.retreat_countdown = 0.5f;  // a running retreat's countdown wins over the allowed dial
     hf = s.frame();
     CHECK(!hf.command_buttons.reinforce_enabled && !hf.command_buttons.retreat_enabled && hf.command_buttons.retreat_dial == 0.5f);
-    me.population_cap = -1.0f;  // land: no cap, no r_pop_text
+    me.population_cap = 0.0f;  // #1039: a land cap of 0 (a story battle without reinforcement points) still shows "0/0"
+    hf = s.frame();
+    CHECK(hf.command_buttons.pop_cap == 0 && hf.command_buttons.pop_used == 3);
+    me.population_cap = -1.0f;  // no cap (a battle before setup): no r_pop_text
     hf = s.frame();
     CHECK(hf.command_buttons.pop_cap == -1 && hf.command_buttons.pop_used == -1);
     CHECK(!s.frame(false).command_buttons.present);

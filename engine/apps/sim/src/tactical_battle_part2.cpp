@@ -401,8 +401,32 @@ std::vector<TacticalBattle::IconLink> TacticalBattle::icon_links() const {
 }
 
 float TacticalBattle::population_cap(int32_t player) const {
-    if (!space_ || !galaxy_ || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return -1.0f;
+    if (!galaxy_ || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return -1.0f;
+    if (!space_) return l1_mode_ ? land_population_cap(player, l1_mode_->primary(), l1_mode_->types()) : -1.0f;  // #1039
     return rules_->faction(galaxy_->players()[static_cast<size_t>(player)].faction).space_unit_cap;
+}
+
+// A2 tactical (AI_GALACTIC_3 §3.3 [H]); moved here from BattleAi::population_cap (#1039) so the HUD reads the same rule.
+float TacticalBattle::land_population_cap(int32_t player, const objects::ObjectStore& st, const objects::GameObjectTypes& types) const {
+    const auto& ps = galaxy_->players();
+    const uint32_t f = player >= 0 && static_cast<size_t>(player) < ps.size() ? ps[static_cast<size_t>(player)].faction : galactic::kNoIndex;
+    const auto& factions = galaxy_->rules().factions;
+    int32_t capacity = f < factions.size() ? factions[f].base_population_capacity : 0;
+    const auto add_owned = [&](int32_t q) {
+        for (const objects::ObjectHandle h : st.owned_by(q))
+            if (st.active(h) && st.type(h) < types.size()) capacity += types.get(st.type(h), objects::tags::Additional_Population_Capacity);
+    };
+    if (skirmish_land()) {
+        const float curve = skirmish_land_unit_cap(player);
+        for (int32_t q = 0; q < static_cast<int32_t>(ps.size()); ++q)
+            if (q == player || !combat_->is_enemy(player, q)) add_owned(q);
+        const float cap = static_cast<float>(capacity);
+        return curve < 0.0f ? cap : std::min(cap, curve);
+    }
+    const float planet_cap = static_cast<float>(galaxy_->rules().constants.max_ground_forces_on_planet);
+    if (player == req_.info.defender) return planet_cap;
+    add_owned(player);
+    return std::min(planet_cap, static_cast<float>(capacity));
 }
 
 std::vector<TacticalBattle::Reserve> TacticalBattle::reserves(int32_t player) const {

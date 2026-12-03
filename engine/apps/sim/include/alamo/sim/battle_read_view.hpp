@@ -34,7 +34,7 @@ public:
     // --- players and diplomacy ---
     virtual bool is_enemy(int32_t a, int32_t b) const = 0;          // CombatSystem::is_enemy (battle diplomacy)
     virtual float population_used(int32_t player) const = 0;
-    virtual float population_cap(int32_t player) const = 0;         // < 0: no tactical cap (land)
+    virtual float population_cap(int32_t player) const = 0;         // < 0: no cap (#1039: land has one, §3.3)
     virtual bool fleet_cohesion(uint8_t player) const = 0;
     virtual uint32_t frame() const = 0;
 

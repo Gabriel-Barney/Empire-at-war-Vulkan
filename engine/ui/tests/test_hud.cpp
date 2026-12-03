@@ -1780,6 +1780,8 @@ void test_tactical_panels() {
           hud_thousands(1234567) == U"1,234,567" && hud_thousands(0) == U"0");
     // #47 t08 (0x3e6dc0 [H]): the battle credits text is "$ " and the grouped whole credits, set each HUD frame (no tick).
     CHECK(hud_credits_text(13000) == U"$ 13,000" && hud_credits_text(0) == U"$ 0" && hud_credits_text(-1250) == U"$ -1,250");
+    // #1039: "used/cap" whenever there is a cap, a 0 cap too (retail Kessel story mission "0/0", land skirmish "0/9").
+    CHECK(hud_pop_text(0, 9) == U"0/9" && hud_pop_text(0, 0) == U"0/0" && hud_pop_text(4, 20) == U"4/20" && hud_pop_text(3, -1) == U"3");
     TacticalHudFrame fr;
     fr.credits = 13000;
     fr.planet_name = U"Nal Hutta";

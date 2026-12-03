@@ -505,6 +505,14 @@ void test_view_population_capacity() {
         }
         std::printf("  view population capacity (#96 t06): %d troopers read 4, %d objects wrong\n", troopers, wrong);
         CHECK(troopers > 0 && wrong == 0);
+        // #1039: the battle's own (presentation) land cap is the AI's §3.3 rule, so the land HUD reads "used/cap": the
+        // defender Max_Ground_Forces_On_Planet, the attacker min(that, its capacity) (the troopers' 4 each count).
+        for (int32_t p = 0; p < 2; ++p) {
+            const float live = b->population_cap(p), rule = ai.facts().population_cap(p);  // the facts' live rule
+            std::printf("  land population cap (#1039): player %d battle %.1f, AI rule %.1f\n", p, static_cast<double>(live),
+                        static_cast<double>(rule));
+            CHECK(live >= 0.0f && live == rule);
+        }
         checked = true;
     }
     CHECK(checked);
