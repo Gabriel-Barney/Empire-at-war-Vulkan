@@ -213,6 +213,8 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
         if (const int32_t i = find_fmt(table, "land_fleet_%02d", k); i >= 0) land_.push_back(i);
     structure_pad_.assign(9, -1);
     for (int k = 0; k < 9; ++k) structure_pad_[static_cast<size_t>(k)] = find_fmt(table, "Planet_structure_%02d", k);
+    garrison_pad_.assign(10, -1);  // #1083 the board's Pad_00..09 (component group count 10)
+    for (int k = 0; k < 10; ++k) garrison_pad_[static_cast<size_t>(k)] = find_fmt(table, "Pad_%02d", k);
     fleet_header_.clear();
     for (int k = 1; k <= 3; ++k) fleet_header_.push_back(find_fmt(table, "q%d_fleet", k));
     fleet_badge_.clear();
@@ -267,6 +269,7 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     for (const auto& v : fleet_)
         for (int32_t i : v) mark(i);
     for (int32_t i : pathfinder_) mark(i);
+    for (int32_t i : garrison_pad_) mark(i);
     // Every g_* label component and the tactical-only components are not command-bar buttons here.
     for (uint32_t i = 0; i < table.size(); ++i) {
         const std::string& n = table[i].name;
@@ -1151,6 +1154,26 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
             continue;
         }
         if (draw_slot(land_[k], land[k], {land[k].object}, -1, 0, land[k].object, false)) ++stats_.land_slots;
+    }
+    // #1083 (0x3e3a20 -> 0x3095c0 [H]): the garrison on the board, one unit per Pad_NN, "big_" art first (0x3095c0 with
+    // param_7 1), i_button_unknown.tga while the contents are unseen; the empty pads draw nothing.
+    const bool garrison = stats_.organize_shown && f.garrison_shown && !map_open_;
+    for (size_t k = 0; k < garrison_pad_.size(); ++k) {
+        const int32_t ci = garrison_pad_[k];
+        if (ci < 0) continue;
+        if (!garrison || k >= f.garrison.size()) {
+            buttons_.state(static_cast<uint32_t>(ci)).hidden = true;
+            continue;
+        }
+        GalacticFleetSlot s = f.garrison[k];
+        s.count = 1;
+        if (!f.garrison_known) {
+            s.icon = "i_button_unknown.tga";
+            s.name.clear();
+        } else if (!s.icon.empty() && atlas_ && atlas_->find("big_" + s.icon)) {
+            s.icon = "big_" + s.icon;
+        }
+        if (draw_slot(ci, s, {}, -1, 0, f.garrison_known ? s.object : 0u, true)) ++stats_.garrison_pads;
     }
 }
 
