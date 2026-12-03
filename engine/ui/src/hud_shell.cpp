@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "alamo/assets/model.hpp"
+#include "alamo/core/ascii.hpp"
 
 namespace alamo::ui {
 
@@ -107,11 +108,40 @@ void ShellSet::apply(HudLayout& layout) const {
     }
 }
 
+namespace {
+// The two instances' masks of a shell with a faded group (Shell::mask_main / mask_faded).
+void shell_fade_masks(ShellSet::Shell& s) {
+    s.mask_main.clear();
+    s.mask_faded.clear();
+    if (s.fade_alpha >= 1.0f || s.fade_prefix.empty()) return;
+    s.mask_main = s.mesh_hidden;
+    s.mask_faded.assign(s.mesh_hidden.size(), 1);
+    for (size_t m = 0; m < s.info.meshes.size() && m < s.mesh_hidden.size(); ++m) {
+        const std::string& n = s.info.meshes[m].name;
+        if (n.size() < s.fade_prefix.size() ||
+            !ascii_iequals(std::string_view(n).substr(0, s.fade_prefix.size()), s.fade_prefix))
+            continue;
+        s.mask_main[m] = 1;
+        s.mask_faded[m] = s.mesh_hidden[m];
+    }
+}
+}  // namespace
+
 void ShellSet::set_alt(uint32_t component, int32_t alt) {
     for (Shell& s : shells_)
         if (s.component == component && s.alt != alt) {
             s.alt = alt;
             s.mesh_hidden = shell_mesh_hidden(s.info, alt);
+            shell_fade_masks(s);
+        }
+}
+
+void ShellSet::set_mesh_alpha(uint32_t component, std::string_view prefix, float alpha) {
+    for (Shell& s : shells_)
+        if (s.component == component && (s.fade_alpha != alpha || s.fade_prefix != prefix)) {
+            s.fade_prefix = std::string(prefix);
+            s.fade_alpha = alpha;
+            shell_fade_masks(s);
         }
 }
 

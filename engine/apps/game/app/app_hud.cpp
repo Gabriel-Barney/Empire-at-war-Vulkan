@@ -726,6 +726,14 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     f.simplified_colors = simplified_colors_now();  // #468
     f.paused = session_ && session_->pause_requested();
     for (ui::GalacticPlanetInfo& p : planets) p.selected = p.planet == selected_planet_;
+    // #1070 (0x3e3a20 [H]): the land picture (land_art_ALT*) dims to alpha 0.25 while the planet's ground forces are unseen.
+    float land_alpha = 1.0f;
+    if (g && selected_planet_ != 0)
+        if (const PlanetIndex lpi = planet_index(*g, selected_planet_); lpi != kInvalidPlanet) {
+            using PI = galactic::GalacticSim::PlanetInfo;
+            land_alpha = game::organiser_land_alpha(g->can_see_planet_info(local_player(), lpi, PI::GroundCompanyContents),
+                                                    g->can_see_planet_info(local_player(), lpi, PI::NumGroundCompanies));
+        }
     // #1029 (0x3e83a0 [H]): the organiser's land picture is its shell alternate (land_art_ALT<n>), not the faction's.
     int32_t land_art = -1;
     if (g && selected_planet_ != 0)
@@ -754,6 +762,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
         if (s.model_name.find("organize") != std::string::npos) {
             ui_.galactic_shells.set_visible(s.component, f.organize_open && !planet_map_open_);
             if (land_art >= 0) ui_.galactic_shells.set_alt(s.component, land_art);
+            ui_.galactic_shells.set_mesh_alpha(s.component, "land_art_ALT", land_alpha);
         }
     // HUD_GAPS §4.2: the advanced planet map = the zoomed planet view [port]; map_shell is shown with it and its bones
     // (day_clock) re-applied to the layout.

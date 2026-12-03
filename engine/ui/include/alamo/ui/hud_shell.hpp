@@ -64,6 +64,12 @@ public:
         int32_t alt = 0;            // faction / variant index of the visible _ALT meshes
         bool visible = true;        // drawn (and its bones place components)
         std::vector<uint8_t> mesh_hidden;
+        // #1070 one faded mesh group (set_mesh_alpha): the meshes whose name starts with fade_prefix draw at fade_alpha
+        // (a second render::Instance, light_scale.w = fade_alpha). mask_main / mask_faded are the two instances' hidden
+        // masks (mesh_hidden plus the other group), kept here so the spans outlive the frame; empty while fade_alpha is 1.
+        std::string fade_prefix;
+        float fade_alpha = 1.0f;
+        std::vector<uint8_t> mask_main, mask_faded;
     };
     // Loads every Shell component whose name is in `names` (empty = every Shell component with a Model_Name).
     // Returns the number of shells loaded; missing models are listed in `missing`.
@@ -73,6 +79,9 @@ public:
     void apply(HudLayout& layout) const;
     void set_alt(uint32_t component, int32_t alt);
     void set_visible(uint32_t component, bool visible);
+    // #1070: the meshes of `component` whose name starts with `prefix` (case-insensitive) draw at `alpha` (1 = as the
+    // file has them, one instance).
+    void set_mesh_alpha(uint32_t component, std::string_view prefix, float alpha);
     const Shell* find(uint32_t component) const;
     std::span<const Shell> shells() const { return shells_; }
     bool empty() const { return shells_.empty(); }

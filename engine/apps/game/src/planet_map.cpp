@@ -84,6 +84,10 @@ int32_t organiser_land_art(int32_t zoomed_terrain_index, bool destroyed) {
     return destroyed ? kOrganiserNoGround : zoomed_terrain_index;
 }
 
+float organiser_land_alpha(bool ground_contents_seen, bool ground_count_seen) {
+    return ground_contents_seen || ground_count_seen ? 1.0f : kOrganiserLandArtDim;
+}
+
 PlanetMapMarkers load_planet_map_markers(const GameData& data, uint32_t planet_type) {
     PlanetMapMarkers out;
     const auto pt = static_cast<objects::TypeIndex>(planet_type);

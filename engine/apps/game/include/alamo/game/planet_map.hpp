@@ -66,6 +66,11 @@ MapCloseStep planet_map_close_step(bool zoomed, uint32_t selected_planet, uint32
 // planet. At 8 the "Base Layout" caption (Text_Land_Fleet) is hidden too; space-only planets carry 8 in their XML.
 inline constexpr int32_t kOrganiserNoGround = 8;
 int32_t organiser_land_art(int32_t zoomed_terrain_index, bool destroyed);
+// #1070 (0x3e3a20 [H]): the land picture's Diffuse alpha. 1 while the local player sees the planet's ground forces
+// (GroundCompanyContents 0x50b970 or NumGroundCompanies 0x50ba40), else 0.25 (the picture dimmed). [port] retail's
+// third condition, local player +0x368 == 1, is not identified.
+inline constexpr float kOrganiserLandArtDim = 0.25f;
+float organiser_land_alpha(bool ground_contents_seen, bool ground_count_seen);
 
 struct GameData;
 // §3.2: the UI markers (top chunk 2, classified by §4.1; unclassified markers dropped) and the world width of a planet
