@@ -1660,6 +1660,8 @@ const char* kGalacticXml = R"(<?xml version="1.0"?>
   <CommandBarComponent Name="build_pad00"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name>
     <Group>build_pad</Group><Build_Texture_Name>i_button_build.tga</Build_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>
   <CommandBarComponent Name="build_pad01"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name></CommandBarComponent>
+  <CommandBarComponent Name="build_pad02"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name>
+    <Icon_Alternate_Texture_Name>i_button_units00.tga i_button_units01.tga</Icon_Alternate_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="b_Create_00"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name>
     <Build_Texture_Name>i_button_build.tga</Build_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="b_Create_01"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name></CommandBarComponent>
@@ -2553,10 +2555,19 @@ void test_galactic_hud() {
         bp1.uv = {0.25f, 0.75f};
         bp1.tag = 1;
         bp1.marker = 9;
-        m.planet_map.pads = {up, up1, bp, bp1};
+        GalacticMapPad sp;  // an empty Specific pad (§4.6, #1024): no blank, no icon
+        sp.index = 2;
+        sp.uv = {0.4f, 0.6f};
+        sp.tag = 3;
+        sp.blank = false;
+        sp.marker = 12;
+        m.planet_map.pads = {up, up1, bp, bp1, sp};
         m.planet_map.orbit = {{777, 50, 2, "i_button_units.tga"}};
         hud.build(m);
-        CHECK(hud.stats().planet_map && hud.stats().map_pads == 4 && hud.stats().map_stacks == 1 && hud.stats().map_shields == 1);
+        CHECK(hud.stats().planet_map && hud.stats().map_pads == 5 && hud.stats().map_stacks == 1 && hud.stats().map_shields == 1);
+        // #1024: the Specific pad draws no blank; build_pad00..32 never fall back to their pulse frames as the icon.
+        CHECK(state("build_pad02")->no_blank && state("build_pad02")->no_data_icon && state("build_pad02")->disabled);
+        CHECK(!state("build_pad01")->no_blank && state("build_pad01")->no_data_icon && !state("unit_pad01")->no_data_icon);
         bool bar_off = false, map_on = false;
         for (const GalacticShellVisibility& v : hud.shell_visibility()) {
             bar_off = bar_off || (v.component == static_cast<uint32_t>(table.find("i_main_commandbar")) && !v.visible);

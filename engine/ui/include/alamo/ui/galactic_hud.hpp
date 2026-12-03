@@ -288,6 +288,9 @@ struct GalacticMapPad {
     int32_t alt = -1;           // Icon_Alternate_Texture_Name index (§4.2 build_pad40..79: 0 bunker, 1 build pad); -1 = faction
     uint32_t object = 0;        // the structure or landed unit on it (0: empty or a structure type): drag source
     uint8_t tag = 0;            // §4.2 pad data slot 3: 1 In / Out, 3 Specific
+    // §4.6: the pad draws its Blank_Texture_Name (game::map_pad_draws_blank; false: a Specific build pad shows its held
+    // type's icon or nothing, #1024).
+    bool blank = true;
     int32_t marker = -1;        // the pad's UI marker id (SetMarkerID target of the drops)
     bool dimmed = false;        // §4.4 step 2: tint (255, 255, 255, 192)
     float shield = 0.0f;        // §4.4: shield_range.tga diameter as a fraction of the map width (0 = none)

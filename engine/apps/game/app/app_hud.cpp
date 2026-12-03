@@ -2,8 +2,6 @@
 #include "game_app.hpp"
 
 #include "alamo/assets/texture.hpp"
-#include "alamo/sim/map_spawn.hpp"  // TypeCrcIndex for the land-map UI markers
-#include "alamo/terrain/ted.hpp"
 
 namespace alamo_game_app {
 
@@ -306,31 +304,9 @@ void App::set_planet_map(bool open) {
     map_marker_sent_.clear();
 }
 
-const App::PlanetMapMarkers& App::planet_map_markers(objects::TypeIndex planet_type) {
+const game::PlanetMapMarkers& App::planet_map_markers(objects::TypeIndex planet_type) {
     auto [it, fresh] = planet_map_markers_.try_emplace(planet_type);
-    if (!fresh || planet_type == objects::kNone || planet_type >= data_.types.size() || !data_.files) return it->second;
-    const std::string_view map = ascii_trim(data_.types.get_string(planet_type, "Land_Tactical_Map"));
-    if (map.empty()) return it->second;
-    terrain::MapData md;
-    terrain::ParseOptions po;
-    po.objects = false;
-    po.zones = false;
-    if (!terrain::load_map(*data_.files, map, md, nullptr, po)) return it->second;
-    it->second.world_width = md.info.world_width;
-    const sim::TypeCrcIndex index(data_.types);
-    const auto& names = data_.types.raw().types().name;
-    for (const terrain::PreviewObject& o : md.preview_objects) {
-        const objects::TypeIndex t = index.find(o.type_crc);
-        if (t == objects::kNone || t >= names.size()) continue;
-        game::PlanetMapMarker m;
-        m.id = static_cast<int32_t>(o.object_id);
-        m.x = o.position.x;
-        m.y = o.position.y;
-        for (const std::string_view tok : data_.types.get_list(t, "Marker_For_Specific_Object_Type"))
-            if (const objects::TypeIndex x = data_.types.resolve_name(ascii_trim(tok)); x != objects::kNone) m.specific.push_back(x);
-        m.cls = game::classify_map_marker(names[t], !m.specific.empty());
-        if (m.cls != game::MapMarkerClass::None) it->second.markers.push_back(std::move(m));
-    }
+    if (fresh) it->second = game::load_planet_map_markers(data_, planet_type);
     return it->second;
 }
 
@@ -353,7 +329,7 @@ void App::planet_map_feed(ui::GalacticPlanetMap& m) {
     }
     m.images = &hud_images_;
     // §4: pads from the markers, the structures (§4.4) and the owner's landed units (§4.5).
-    const PlanetMapMarkers& mk = planet_map_markers(pt);
+    const game::PlanetMapMarkers& mk = planet_map_markers(pt);
     std::vector<game::PlanetMapPad> pads = game::planet_map_pads(mk.markers);
     std::vector<game::PlanetMapStructure> structures;
     int32_t live_structures = 0;
@@ -416,6 +392,7 @@ void App::planet_map_feed(ui::GalacticPlanetMap& m) {
         q.icon = p.type != game::kNoMapType ? icon(p.type) : std::string();
         q.object = p.holds_type ? 0u : p.object;
         q.tag = p.tag;
+        q.blank = game::map_pad_draws_blank(p);
         q.marker = p.marker;
         q.alt = p.cls == game::MapMarkerClass::Bunker ? 0 : p.cls == game::MapMarkerClass::BuildPad ? 1 : -1;  // §4.2
         q.dimmed = p.dimmed;

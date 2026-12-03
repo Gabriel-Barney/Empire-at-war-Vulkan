@@ -744,12 +744,8 @@ private:
     void planet_map_feed(ui::GalacticPlanetMap& m);
     // §3.2 the UI markers and world width of a planet type's land map, read on the first open [port: retail reads every
     // planet's at boot] and kept for the session.
-    struct PlanetMapMarkers {
-        std::vector<game::PlanetMapMarker> markers;
-        float world_width = 0.0f;
-    };
-    const PlanetMapMarkers& planet_map_markers(objects::TypeIndex planet_type);
-    std::map<objects::TypeIndex, PlanetMapMarkers> planet_map_markers_;
+    const game::PlanetMapMarkers& planet_map_markers(objects::TypeIndex planet_type);
+    std::map<objects::TypeIndex, game::PlanetMapMarkers> planet_map_markers_;
     uint32_t planet_map_planet_ = 0;  // the planet the map was opened for (another selection closes it)
     struct MapMarkerSent {
         int32_t sent = -1, before = -1;  // the marker sent, the sim's marker when it was sent
