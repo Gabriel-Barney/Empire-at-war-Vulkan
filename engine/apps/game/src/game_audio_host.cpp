@@ -1376,8 +1376,11 @@ void GameAudioHost::cue_lines(const sim::TacticalBattle& battle, const objects::
     }
     // Tactical pop cap (P4_SIM_SYSTEMS §2.7.3, MCX4_T13_RE_ANSWERS "Faction.SFXEvent_Tactical_Unit_Cap_Reached family"):
     // once each time the local player's room for one more unit turns false; the local faction's line, 2D.
+    // #1039: population_cap has a land value now (the HUD's "used/cap"); [port] the line stays space-only, as before, since
+    // its land trigger is not traced (a 0/0 story battle would otherwise play it at the start).
     if (local_player >= 0) {
-        const bool room = unit_room(battle.population_used(local_player), battle.population_cap(local_player));
+        const float cap = battle.is_space() ? battle.population_cap(local_player) : -1.0f;
+        const bool room = unit_room(battle.population_used(local_player), cap);
         if (unit_room_ && !room) {
             faction_sfx("SFXEvent_Tactical_Pop_Cap_Reached");  // ledger: consumes Faction.SFXEvent_Tactical_Pop_Cap_Reached
             ++stats_.pop_cap_lines;

@@ -3132,31 +3132,10 @@ bool BattleAi::can_reinforce(int32_t player) {
 // count), the capacity counting the player's and its allies' objects (§3.3 / §3.3 "plus, in skirmish, those of allied players"). ---
 float BattleAi::population_cap(int32_t player) {
     lane_live_read("population_cap");
-    ensure_type_facts();
     const auto& ps = b_->galaxy()->players();
     const uint32_t f = player >= 0 && static_cast<size_t>(player) < ps.size() ? ps[static_cast<size_t>(player)].faction : galactic::kNoIndex;
     if (b_->is_space()) return b_->conflict_rules()->faction(f).space_unit_cap;
-    if (b_->skirmish_land()) {
-        const float curve = b_->skirmish_land_unit_cap(player);
-        const objects::ObjectStore& st = mode_->primary();
-        const objects::GameObjectTypes& types = mode_->types();
-        int32_t capacity = f < b_->galaxy()->rules().factions.size() ? b_->galaxy()->rules().factions[f].base_population_capacity : 0;
-        for (int32_t q = 0; q < static_cast<int32_t>(ps.size()); ++q) {
-            if (q != player && b_->combat_system()->is_enemy(player, q)) continue;
-            for (const objects::ObjectHandle h : st.owned_by(q))
-                if (st.active(h) && st.type(h) < types.size()) capacity += type_facts(st.type(h)).additional_population_capacity;
-        }
-        const float cap = static_cast<float>(capacity);
-        return curve < 0.0f ? cap : std::min(cap, curve);
-    }
-    const float planet_cap = static_cast<float>(b_->galaxy()->rules().constants.max_ground_forces_on_planet);
-    if (player == b_->request().info.defender) return planet_cap;
-    const objects::ObjectStore& st = mode_->primary();
-    const objects::GameObjectTypes& types = mode_->types();
-    int32_t capacity = f < b_->galaxy()->rules().factions.size() ? b_->galaxy()->rules().factions[f].base_population_capacity : 0;
-    for (const objects::ObjectHandle h : st.owned_by(player))
-        if (st.active(h) && st.type(h) < types.size()) capacity += type_facts(st.type(h)).additional_population_capacity;
-    return std::min(planet_cap, static_cast<float>(capacity));
+    return b_->land_population_cap(player, mode_->primary(), mode_->types());  // #1039: one rule with the HUD's read
 }
 
 // §3.2: Σ population shares of the player's live battle objects [port, space: per galactic participant, charged once], then

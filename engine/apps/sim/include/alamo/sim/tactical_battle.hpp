@@ -916,8 +916,8 @@ public:
     };
     std::vector<Reserve> reserves(int32_t player) const;
     // Tactical HUD population (ui ask 7, presentation reads): the population of `player`'s live, not retreated deployed
-    // participants (the reinforcement cap rule's count) and the space unit cap (Space_Tactical_Unit_Cap); land: -1 (no
-    // tactical cap in the S10 battle).
+    // participants (the reinforcement cap rule's count) and the cap: space Space_Tactical_Unit_Cap; land (#1039) the
+    // AI_GALACTIC_3 §3.3 rule below over the battle mode's objects (-1 before setup).
     // trl2 t02 (BKG1_RE_ANSWERS §7.1, used 0x2aba70 / registration 0x29bcd0 [H]): on land, used is the float32 sum, in
     // registration (object id) order, of the shares of `player`'s registered live objects: a company member holds
     // Population_Value / (its company's Company_Units count), a single object its whole Population_Value, a timed landing
@@ -926,6 +926,11 @@ public:
     // Allow_Reinforcement_Percentage_Normalized (FoC 0.0: any fraction rounds up).
     float population_used(int32_t player) const;
     float population_cap(int32_t player) const;
+    // The land tactical cap (AI_GALACTIC_3 §3.3 [H]; BattleAi::population_cap and the HUD both read it): campaign = the
+    // defender Max_Ground_Forces_On_Planet, any other player min(that, capacity), capacity = Base_Population_Capacity +
+    // Σ Additional_Population_Capacity of the player's active objects in `st`; skirmish = min(capacity with the allies'
+    // objects too, Land_Skirmish_Unit_Cap_By_Player_Count at the player count).
+    float land_population_cap(int32_t player, const objects::ObjectStore& st, const objects::GameObjectTypes& types) const;
     // World unit icons (ui ask 4, presentation read; QA U7): every live, not retreated, movable unit with the id standing
     // for its marker - the first such unit (ascending id) of its team container, else of its participant. A hangar-launched
     // squadron's members are one participant each, so the container decides. Ascending unit id.
