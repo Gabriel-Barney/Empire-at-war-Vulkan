@@ -19,6 +19,13 @@ const PickSphere* find_item(std::span<const PickSphere> items, uint32_t id) {
         if (s.id == id) return &s;
     return nullptr;
 }
+// #1081: id's whole squad (OrderContext::squad), else id alone.
+std::vector<uint32_t> squad_of(const OrderContext& ctx, uint32_t id) {
+    std::vector<uint32_t> members;
+    if (ctx.squad) ctx.squad(id, members);
+    if (members.empty()) members.push_back(id);
+    return members;
+}
 }  // namespace
 
 void OrderTranslator::set_selection(std::vector<uint32_t> ids) {
@@ -101,7 +108,8 @@ void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
         if (ctx.local_player >= 0 && static_cast<uint32_t>(ctx.local_player) < ctx.trees->player_count()) {
             const auto& tree = ctx.trees->player(static_cast<uint32_t>(ctx.local_player));
             for (uint32_t id : box_select(tree, ctx.view, lb.drag, ctx.pick_filter, qctx_))
-                if (!box_skipped(id) && is_selectable(ctx, id)) ids.push_back(id);
+                if (!box_skipped(id) && is_selectable(ctx, id))
+                    for (uint32_t m : squad_of(ctx, id)) ids.push_back(m);  // #1081: the member's whole squad
         }
         if (in.shift()) ids.insert(ids.end(), sel_.begin(), sel_.end());
         if (!ids.empty() || !sel_.empty()) emit_select(std::move(ids));
@@ -124,17 +132,17 @@ void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
                 emit_select(std::move(ids));
             } else if (in.shift()) {
                 std::vector<uint32_t> ids = sel_;
-                const auto it = std::find(ids.begin(), ids.end(), hit->id);
-                const bool add = it == ids.end();
+                const bool add = std::find(ids.begin(), ids.end(), hit->id) == ids.end();
+                const std::vector<uint32_t> squad = squad_of(ctx, hit->id);  // #1081: the whole squad in or out
                 if (add) {
-                    ids.push_back(hit->id);
+                    ids.insert(ids.end(), squad.begin(), squad.end());
                 } else {
-                    ids.erase(it);
+                    std::erase_if(ids, [&](uint32_t id) { return std::find(squad.begin(), squad.end(), id) != squad.end(); });
                 }
                 emit_select(std::move(ids));
                 if (add) click_added_ = hit->id;
             } else {
-                emit_select({hit->id});
+                emit_select(squad_of(ctx, hit->id));
                 click_added_ = hit->id;
             }
         } else if (alternate_ && !sel_.empty()) {

@@ -893,6 +893,39 @@ void test_world() {
         // space keeps 60 [port].
         CHECK(blobs.size() == 1 && blobs[0].radius == 30.0f);
         CHECK(selection_blob_radius(types[1], true) == 30.0f && selection_blob_radius(types[1], false) == 60.0f);
+        {  // #1081 (selection add 0x2bd360 [H]: a member is selected as its TEAM container): a selected squad whose members
+           // have no Select_Box_Scale emits one blob, its container's, at the container; not one per soldier, not none.
+            HudUnit squad[3];
+            for (uint32_t i = 0; i < 3; ++i) {
+                squad[i] = u;  // the soldiers (type 0: no Select_Box_Scale) of container 10 (type 1: Select_Box_Scale 30 x 2)
+                squad[i].id = 11 + i;
+                squad[i].team = 10;
+                squad[i].team_type = 1;
+                squad[i].team_position = {40, 60, 0};
+                squad[i].position = {45.0f + 5.0f * static_cast<float>(i), 60, 0};
+            }
+            blobs.clear();
+            wh.build(ctx, squad, types, atlas, fonts, dl4, &blobs);
+            CHECK(blobs.size() == 1 && wh.stats().blobs == 1);
+            CHECK(blobs.size() == 1 && blobs[0].id == 10 && blobs[0].radius == 30.0f && blobs[0].land && blobs[0].center.x == 40.0f);
+            squad[1].selected = false;  // one soldier selected: still the one squad blob
+            squad[2].selected = false;
+            blobs.clear();
+            wh.build(ctx, squad, types, atlas, fonts, dl4, &blobs);
+            CHECK(blobs.size() == 1 && blobs[0].id == 10);
+            // A member whose type has its own Select_Box_Scale under a container without one (a space squadron) keeps its own.
+            HudUnit fighter = squad[0];
+            fighter.type = 1;
+            fighter.team_type = 0;
+            blobs.clear();
+            wh.build(ctx, std::span<const HudUnit>(&fighter, 1), types, atlas, fonts, dl4, &blobs);
+            CHECK(blobs.size() == 1 && blobs[0].id == 11 && blobs[0].center.x == 45.0f);
+            // No team: the member's own rule (no Select_Box_Scale, no blob).
+            squad[0].team = 0;
+            blobs.clear();
+            wh.build(ctx, std::span<const HudUnit>(&squad[0], 1), types, atlas, fonts, dl4, &blobs);
+            CHECK(blobs.empty());
+        }
         ctx.targeting_active = true;
         blobs.clear();
         wh.build(ctx, std::span<const HudUnit>(&big, 1), types, atlas, fonts, dl4, &blobs);

@@ -1114,6 +1114,16 @@ void App::battle_input() {
         const objects::ObjectHandle hh = st->find(static_cast<objects::ObjectId>(id));
         return st->exists(hh) ? static_cast<uint32_t>(st->type(hh)) : 0xFFFFFFFFu;
     };
+    // #1081 (selection add 0x2bd360 [H]): a member is selected with its whole TEAM container's squad.
+    if (const sim::TacticalBattle* tb = session_->battle())
+        ctx.squad = [tb, st](uint32_t id, std::vector<uint32_t>& members) {
+            const sim::LiveBattleReadView rv(*tb);
+            const objects::ObjectId c = rv.container_of(static_cast<objects::ObjectId>(id));
+            if (c == objects::kNoObjectId) return;
+            for (const objects::ObjectId m : rv.members_of(c))
+                if (m > 0 && m != objects::kNoObjectId && st->exists(st->find(m))) members.push_back(static_cast<uint32_t>(m));
+            if (!members.empty() && std::find(members.begin(), members.end(), id) == members.end()) members.push_back(id);
+        };
     std::vector<commands::EventData> cmds;
     // story t13 (legacy docs/re/UI.md §4, flag 0x140a28c91): while a linked battle's P11 input block holds the world gets no mouse input -
     // no drop point, no targeted pick, no selection / orders. The HUD, the camera and the keys are not blocked.

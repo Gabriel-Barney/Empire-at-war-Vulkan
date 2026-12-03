@@ -1033,6 +1033,42 @@ void test_orders() {
     out = ot.take();
     CHECK(out.size() == 2 && (out[1].ids("ids") == std::vector<uint32_t>{3, 5}));
 
+    // #1081 (selection add 0x2bd360 [H]: a member is added as its TEAM container): with teams, a click on one member
+    // selects its whole squad, a Shift click on a selected member deselects the squad, and a box that takes a member
+    // takes its squad.
+    {
+        OrderContext ct = c;
+        ct.squad = [](uint32_t id, std::vector<uint32_t>& members) {
+            if (id == 5) members = {5, 7, 8};
+        };
+        w.screen({60, 0, 0}, x, y);
+        mark = s.frames.size();
+        for (int i = 0; i < 40; ++i) s.idle();
+        s.click(Button::Left, x, y);
+        feed(in, ot, keys, ct, s, mark);
+        out = ot.take();
+        CHECK(out.size() == 1 && (out[0].ids("ids") == std::vector<uint32_t>{5, 7, 8}));
+        CHECK(ot.take_click_added() == 5);
+        s.key(vk::kShift, true);
+        mark = s.frames.size();
+        for (int i = 0; i < 40; ++i) s.idle();
+        s.click(Button::Left, x, y);
+        feed(in, ot, keys, ct, s, mark - 1);
+        out = ot.take();
+        CHECK(out.size() == 1 && out[0].ids("ids").empty() && ot.selection().empty());
+        s.key(vk::kShift, false);
+        in.update(s.frames.back());
+        mark = s.frames.size();
+        for (int i = 0; i < 40; ++i) s.idle();
+        s.move(5, 5);
+        s.down(Button::Left);
+        s.move(795, 595);
+        s.up(Button::Left);
+        feed(in, ot, keys, ct, s, mark);
+        out = ot.take();
+        CHECK(out.size() == 1 && (out[0].ids("ids") == std::vector<uint32_t>{3, 5, 7, 8, 11}));
+    }
+
     // Select is capped at 127 ids (list7), lowest kept
     std::vector<uint32_t> many;
     for (uint32_t i = 0; i < 200; ++i) many.push_back(1000 - i);
