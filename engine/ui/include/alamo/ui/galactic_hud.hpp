@@ -632,6 +632,9 @@ public:
     HudLayout& layout() { return layout_; }
     const HudLayout& layout() const { return layout_; }
     HudButtons& buttons() { return buttons_; }
+    // #1030 (0x308890 [H]): the planet close-up pop-up's anchor, the planet_info component's position (canvas units) while
+    // that button shows (organiser open, a planet selected, on its shell bone); nullopt otherwise.
+    std::optional<Vec2f> planet_info_anchor() const;
     // ui2 t02 (FLASH_PRODUCTION_CHOICE, REWARDS 3.7): the b_Create_NN component of the build pad bound to a type, -1 when no
     // pad shows it this frame.
     int32_t build_component(uint16_t type_index) const {
