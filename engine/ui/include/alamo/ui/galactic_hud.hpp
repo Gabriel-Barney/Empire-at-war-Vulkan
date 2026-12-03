@@ -694,6 +694,9 @@ public:
     // the g_planet_fleet / g_planet_land_forces button under pixel (px, py) of the last build: its fleet id (0 =
     // none or an empty slot) and whether it is the land-forces button.
     uint32_t stack_under(float px, float py, bool& land) const;
+    // #1030 (0x2f0af0 [H]): the planet whose map weather icon (g_weather, b_filters2) is under pixel (px, py) in the last
+    // build, 0 = none. Its pop-up is the weather's: icon, Encyclopedia_Weather_Name, Encyclopedia_Weather_Info.
+    uint32_t weather_under(float px, float py) const;
     // ui4 t07 (HUD_GAPS §2.2): what the encyclopedia pop-up of a hovered pad of the last build shows - a build pad or a
     // queue hologram: its type (object 0); an organiser or land-forces unit pad: its unit (the stack's first, type left
     // kNoSlotType for the host to look up). False for a fleet header, an empty pad and any other component.
@@ -851,6 +854,11 @@ private:
         std::string icon;
     };
     std::vector<StackHit> stack_hits_;
+    struct WeatherHit {
+        Vec2f min{}, max{};  // canvas
+        uint32_t planet = 0;
+    };
+    std::vector<WeatherHit> weather_hits_;  // #1030 the map weather icons of the last build
     const StackHit* stack_at(int32_t component, float px, float py) const;  // pixel position
     StackHit pane_hit(const PadSlot& pad) const;
     StackHit press_stack_;

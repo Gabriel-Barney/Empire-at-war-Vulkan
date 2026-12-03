@@ -176,6 +176,48 @@ void test_encyclopedia_fade_anchor() {
         enc.update(-1, 9, 0.0);
         CHECK(enc.stage() == EncyclopediaPanel::Stage::Hidden);
     }
+    // #1030 (0x2eb890 / 0x2ec0b0 [H]): a planet's pop-up - the header number green (Additional_Population_Capacity), the
+    // pip rows under the description at scale 1.5 from the left, the first `filled` in the owner colour, the rest at half
+    // its RGB; no pip rows -> the panel is shorter by e_line2 and the rows.
+    {
+        env.atlas.add({"i_bar_icons_space.tga", 0, 0, 14, 14, true});
+        env.atlas.add({"i_bar_icons_land.tga", 0, 0, 14, 12, true});
+        EncyclopediaEntry e;
+        e.header = U"Coruscant";
+        e.icon = "i_button_vader.tga";
+        e.population = 5;
+        e.population_gain = true;
+        e.description = U"This planet has a higher than average credit production rate.";
+        const Rgba8 blue{40, 80, 200, 255};
+        e.pip_color = blue;
+        e.pip_rows = {{"i_bar_icons_space.tga", 2, 5}, {"i_bar_icons_land.tga", 0, 8}};
+        const HudCanvas cv = HudCanvas::make(1024, 768);
+        EncyclopediaPanel enc;
+        enc.init(env.table, env.atlas, env.fonts);
+        HudDrawList dl;
+        const Vec2f anchor{300.0f, -150.0f};
+        const Vec2f sz = enc.build_pinned(dl, cv, e, anchor);
+        std::vector<HudQuad> space, land;
+        for (const HudQuad& q : dl.items(4, HudList::Alpha)) {
+            if (near(q.max.x - q.min.x, 21.0f) && near(q.max.y - q.min.y, 21.0f)) space.push_back(q);
+            if (near(q.max.x - q.min.x, 21.0f) && near(q.max.y - q.min.y, 18.0f)) land.push_back(q);
+        }
+        CHECK(space.size() == 5 && land.size() == 8);
+        if (space.size() == 5 && land.size() == 8) {
+            const float left = anchor.x - 132.0f;
+            CHECK(near(space[0].min.x, left + 5.0f) && near(space[1].min.x, space[0].max.x));  // contiguous from the left pad
+            CHECK(space[0].color == blue && space[1].color == blue && space[2].color == (Rgba8{20, 40, 100, 255}));
+            CHECK(land[0].color == (Rgba8{20, 40, 100, 255}) && near(land[0].max.y, space[0].min.y));  // land under space
+        }
+        bool green = false;
+        for (const HudQuad& q : dl.items(4, HudList::Text)) green = green || q.color == (Rgba8{0, 255, 0, 255});
+        CHECK(green);
+        EncyclopediaEntry bare = e;
+        bare.pip_rows.clear();
+        HudDrawList dl2;
+        const Vec2f sz2 = enc.build_pinned(dl2, cv, bare, anchor);
+        CHECK(near(sz.y - sz2.y, 13.0f + 21.0f + 18.0f));  // e_line2 + the two rows
+    }
 }
 
 void test_panels() {

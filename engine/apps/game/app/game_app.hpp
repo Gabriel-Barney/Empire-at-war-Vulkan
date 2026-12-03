@@ -882,6 +882,11 @@ private:
     void show_campaign_end(bool victory) override;
     void build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas);
     void build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& canvas);  // #1030
+    // #1030 (0x2e2910 [H]): the planet pop-up's state on top of encyclopedia_entry - the owner emblem, the "$ %d" income,
+    // the destroyed text, the space / land pip rows in the owner colour.
+    void planet_popup_state(const galactic::GalacticSim& g, PlanetIndex pi, ui::EncyclopediaEntry& e) const;
+    // #1030 (0x2f0af0 [H]): a hovered map weather icon's pop-up key, kEncyWeatherKey | the planet's id.
+    static constexpr uint32_t kEncyWeatherKey = 0xC0000000u;
     // P4 host: the FoC galactic panels follow GameSession::special_dialog() (opened by a SpecialDialog event of the local
     // player); panel_preview_ = a presentation-only black-market preview of the smoke (no sim dialog, clicks ignored).
     uint32_t panel_kind() const;

@@ -73,6 +73,10 @@ constexpr size_t kEncCells = 3;
 constexpr size_t kEncGridColumns = 6;
 constexpr float kEncGridCell = 32.0f, kEncGridGap = 4.0f, kEncGridInset = 1.0f, kEncGridLabelUp = 8.0f;
 constexpr Rgba8 kEncStrong{0, 192, 0, 255}, kEncWeak{192, 0, 0, 255}, kEncPopulation{255, 215, 56, 255};
+// #1030 (0x2eb890 [H]): the header number is (255 215 56) when the value is < 1 (a unit's population, shown as its
+// magnitude) and (0 255 0) when > 0 (a planet's Additional_Population_Capacity). The pip scale is 0x2ec0b0's 1.5.
+constexpr Rgba8 kEncPopulationGain{0, 255, 0, 255};
+constexpr float kEncPipScale = 1.5f;
 
 }  // namespace
 
@@ -273,8 +277,19 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     const size_t grid_rows = (e.cells.size() + kEncGridColumns - 1) / kEncGridColumns;
     const float grid_h = (e.badges.empty() ? 0.0f : badge_b.height + kEncGridGap) +
                          (grid_rows > 0 ? static_cast<float>(grid_rows) * kEncGridCell + kEncGridGap : 0.0f);
-    const float height =
-        head_h + rows_h + grid_h + (longform ? kEncDescGap + db.height : 0.0f) + (against ? against_h : 2.0f * pad.y);
+    // #1030 the planet pip rows (0x2ec0b0 [H]: scale 1.5, contiguous from the left); the row height = the tallest pip [M].
+    std::vector<Vec2f> pip_size;
+    float pips_h = 0.0f;
+    for (const EncyclopediaEntry::PipRow& pr : e.pip_rows) {
+        Vec2f sz{};
+        if (const AtlasEntry* pe = pr.total > 0 ? atlas_->find(pr.icon) : nullptr)
+            sz = {static_cast<float>(pe->width) * kEncPipScale, static_cast<float>(pe->height) * kEncPipScale};
+        pips_h += sz.y;
+        pip_size.push_back(sz);
+    }
+    const bool pips = pips_h > 0.0f;
+    const float height = head_h + rows_h + grid_h + (longform ? kEncDescGap + db.height : 0.0f) +
+                         (pips ? kEncLine2H + pips_h : 0.0f) + (against ? against_h : 2.0f * pad.y);
     // Placement: top-left corner.
     Vec2f tl;
     if (bottom_left) {
@@ -307,7 +322,7 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
                        e.icon_tint);
     if (e.population > 0) {
         HudTextStyle ps = style_of(ico, fonts, cv, 6.0f, kEncPopulation, TextAlign::Center);
-        ps.color = kEncPopulation;  // [inferred] capture h1_full
+        ps.color = e.population_gain ? kEncPopulationGain : kEncPopulation;  // [inferred] capture h1_full; #1030 0x2eb890 [H]
         ps.align = TextAlign::Center;
         add_text(dl, layer, HudList::Text, fonts, cv, utf8_to_utf32(std::to_string(e.population)), {tl.x + cfg_.enc_population_x, y}, ps);
     }
@@ -354,6 +369,23 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         y -= kEncDescGap;
         add_text_block(dl, layer, HudList::Text, fonts, cv, e.description, {tl.x + pad.x, y}, wrap, ts);
         y -= db.height;
+    }
+    if (pips) {
+        add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, "e_line2.tga",
+                       {tl.x + kEncLineX + 0.5f * kEncLineW, y + kEncLine2Up - 0.5f * kEncLine2H}, {kEncLineW, kEncLine2H}, 1.0f, Rgba8{});
+        y -= kEncLine2H;
+        const Rgba8 dim{static_cast<uint8_t>(e.pip_color.r >> 1), static_cast<uint8_t>(e.pip_color.g >> 1),
+                        static_cast<uint8_t>(e.pip_color.b >> 1), 255};
+        for (size_t ri = 0; ri < e.pip_rows.size(); ++ri) {
+            const EncyclopediaEntry::PipRow& pr = e.pip_rows[ri];
+            const Vec2f sz = pip_size[ri];
+            if (sz.y <= 0.0f) continue;
+            for (int32_t k = 0; k < pr.total; ++k)
+                add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, pr.icon,
+                               {tl.x + pad.x + (static_cast<float>(k) + 0.5f) * sz.x, y - 0.5f * sz.y}, sz, 1.0f,
+                               k < pr.filled ? e.pip_color : dim);
+            y -= sz.y;
+        }
     }
     if (against) {
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, "e_line2.tga",

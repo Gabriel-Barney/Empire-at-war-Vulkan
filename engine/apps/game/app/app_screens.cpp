@@ -1039,9 +1039,49 @@ void App::build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& c
     const objects::TypeIndex t = g->store().type(h);
     if (t == objects::kNone || t >= data_.types.size()) return;
     ui::EncyclopediaEntry e = encyclopedia_entry(data_, ui_.text, ui_.hud_types, t);
-    if (!g->can_see_planet_info(local_player(), pi, galactic::GalacticSim::PlanetInfo::CreditIncome))
-        std::erase_if(e.rows, [](const ui::EncyclopediaRow& r) { return r.id == kPlanetIncomeRow; });
+    planet_popup_state(*g, pi, e);
     if (ency_.build_pinned(dl, canvas, e, *at, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+}
+
+// #1030 (0x2e2910 -> 0x2eb890 / 0x2ec0b0 [H]):
+//   emblem   g_planet_fleet's Icon_Alternate_Texture_Name at the owner's 0x3d18f0 index (galactic_faction_icon);
+//   income   "$ %d" of round(0x3f9610): Planet_Income now with the CreditIncome visibility (0x50b2a0), else the planet's base
+//            value; shown only when > 0;
+//   destroyed  TEXT_ENCYCLOPEDIA_PLANET_DESTROYED instead of the description, no weather icon;
+//   pips     space: the starbase level while StarbaseLevel (0x50c420) is visible, of Max_Space_Base (0x372780); land:
+//            0x3f8af0 (planet data +0x160 while the ground base level > 0 [M: read as the live special structures]) while
+//            GroundBaseLevel (0x50b840) is visible, of Special_Structures_Land (0x372740) [port: the per-planet overrides
+//            +0x230 / +0x238 are not kept]; in the faction <Color> of the owner the local player sees (0x50bf10), else
+//            the Neutral faction's.
+void App::planet_popup_state(const galactic::GalacticSim& g, PlanetIndex pi, ui::EncyclopediaEntry& e) const {
+    using PI = galactic::GalacticSim::PlanetInfo;
+    if (pi >= g.planets().size()) return;
+    const galactic::PlanetState& ps = g.planets()[pi];
+    const int32_t me = local_player();
+    e.icon.clear();
+    if (const int32_t fx = galactic_faction_icon(g, ps.owner); fx >= 0)
+        if (const ui::CommandBarComponent* c = ui_.components.get("g_planet_fleet"); c && static_cast<size_t>(fx) < c->icon_alternate_texture.size())
+            e.icon = c->icon_alternate_texture[static_cast<size_t>(fx)];
+    const galactic::TypeInfo* ti = ps.type < g.rules().types.size() ? &g.rules().types[ps.type] : nullptr;
+    int64_t income = 0;
+    if (g.can_see_planet_info(me, pi, PI::CreditIncome))
+        income = static_cast<int64_t>(std::lround(g.planet_income_net_preview(pi)));
+    else if (ti)
+        income = ps.destroyed ? ti->destroyed_credit_value : ps.base_value;
+    e.cost = income > 0 ? ui::utf8_to_utf32("$ " + std::to_string(income)) : std::u32string();
+    if (ps.destroyed) {
+        e.abilities.clear();
+        e.description = ui::text_or_port(&ui_.text, "TEXT_ENCYCLOPEDIA_PLANET_DESTROYED", U"Destroyed");
+    }
+    const objects::ObjectStore& st = g.store();
+    int32_t structures = 0;
+    for (const objects::ObjectHandle h : ps.structures) structures += st.alive(h) ? 1 : 0;
+    ui::EncyclopediaEntry::PipRow space{"i_bar_icons_space.tga", 0, ti ? ti->max_space_base : 0};
+    if (g.can_see_planet_info(me, pi, PI::StarbaseLevel)) space.filled = ps.starbase_level;
+    ui::EncyclopediaEntry::PipRow land{"i_bar_icons_land.tga", 0, ti ? ti->ground_structure_slots : 0};
+    if (g.can_see_planet_info(me, pi, PI::GroundBaseLevel) && g.ground_base_level(pi) > 0) land.filled = structures;
+    e.pip_rows = {space, land};
+    e.pip_color = faction_rgba(g, g.map_owner(me, pi), false, ui::Rgba8{192, 192, 192, 255});
 }
 
 void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
@@ -1070,6 +1110,14 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
             object = items[*hit].id;
             for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
                 if (static_cast<uint32_t>(p.id) == object) type = p.type;
+        }
+        // #1030 (0x2f0af0 [H]): a planet's map weather icon has the weather's own pop-up.
+        if (const uint32_t wp = routed_.hover_component < 0 ? ui_.galactic_hud.weather_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
+            wp != 0 && stack_fleet == 0) {
+            object = kEncyWeatherKey | wp;
+            type = objects::kNone;
+            for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
+                if (static_cast<uint32_t>(p.id) == wp) type = p.type;
         }
     } else if (screen() == Screen::Battle && bview_.active()) {
         // HUD_GAPS §2.2: the hover pick of build_tactical_hud (the world pick; reticle owner kept).
@@ -1138,7 +1186,8 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     std::erase_if(ency_types_, [&](const auto& p) { return p.first != shown && p.first != object; });
     if (shown == 0 || ency_.stage() == ui::EncyclopediaPanel::Stage::Hidden) return;
     const ui::HudLayout& layout = screen() == Screen::Battle ? ui_.tactical_hud.layout() : ui_.galactic_hud.layout();
-    if (std::optional<ui::EncyclopediaEntry> fleet = screen() == Screen::Galactic ? fleet_summary_entry(shown) : std::nullopt) {
+    const bool weather = screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyWeatherKey;
+    if (std::optional<ui::EncyclopediaEntry> fleet = screen() == Screen::Galactic && !weather ? fleet_summary_entry(shown) : std::nullopt) {
         if (ency_.build(dl, canvas, *fleet, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
         return;
     }
@@ -1147,13 +1196,15 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         if (id == shown) shown_type = t;
     if (shown_type == objects::kNone) return;
     const bool skirmish_battle = screen() == Screen::Battle && session_ && session_->spec().kind == SessionKind::Skirmish;  // mcx4 t14
-    ui::EncyclopediaEntry e = encyclopedia_entry(data_, ui_.text, ui_.hud_types, shown_type, skirmish_battle);
-    // GRC 2 / REMAINING_GAPS §6.3: a planet's income row only with the local player's CreditIncome visibility.
-    if (screen() == Screen::Galactic)
+    ui::EncyclopediaEntry e = weather ? weather_entry(data_, ui_.text, shown_type)
+                                      : encyclopedia_entry(data_, ui_.text, ui_.hud_types, shown_type, skirmish_battle);
+    // #1030 (0x2e2910 [H]): a planet's pop-up only once it is revealed (planet data +0x2c9), with its state.
+    if (screen() == Screen::Galactic && !weather)
         if (const galactic::GalacticSim* g = galaxy())
-            if (const PlanetIndex pi = planet_index(*g, shown); pi != kInvalidPlanet &&
-                !g->can_see_planet_info(local_player(), pi, galactic::GalacticSim::PlanetInfo::CreditIncome))
-                std::erase_if(e.rows, [](const ui::EncyclopediaRow& r) { return r.id == kPlanetIncomeRow; });
+            if (const PlanetIndex pi = planet_index(*g, shown); pi != kInvalidPlanet) {
+                if (!g->planet_revealed_raw(pi)) return;
+                planet_popup_state(*g, pi, e);
+            }
     // HUD_GAPS §2.2: anchored at the hint bone of the HUD on screen (not the cursor).
     if (ency_.build(dl, canvas, e, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
 }
