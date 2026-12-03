@@ -178,7 +178,8 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         galactic_shells_ok = !galactic_shells.empty() && galactic_drawer.upload(gpu.renderer, galactic_shells, tex, &e);
     }
     {
-        const std::string names[] = {"i_main_skirmish"};
+        // #1037: pause_shell (i_attack_mode.alo), shown by TacticalHud::pause_shell_shown() while the game is paused.
+        const std::string names[] = {"i_main_skirmish", "pause_shell"};
         std::vector<std::string> missing;
         tactical_shells.load(components, loader, names, &missing);
         for (const std::string& m : missing) std::fprintf(stderr, "tactical HUD: shell %s missing\n", m.c_str());
@@ -197,7 +198,9 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
                                                      components[s.component].name != "map_shell" &&
                                                      components[s.component].name != "pending_battle_shell" &&
                                                      components[s.component].name != "story_pending_battle_shell");
-    for (const ui::ShellSet::Shell& s : tactical_shells.shells()) tactical_shells.set_visible(s.component, true);
+    for (const ui::ShellSet::Shell& s : tactical_shells.shells())
+        tactical_shells.set_visible(s.component, static_cast<size_t>(s.component) < components.size() &&
+                                                     components[s.component].name != "pause_shell");
     galactic_hud.init(components, atlas, *fonts, &text);
     tactical_hud.init(components, atlas, *fonts, &text);
     galactic_shells.apply(galactic_hud.layout());

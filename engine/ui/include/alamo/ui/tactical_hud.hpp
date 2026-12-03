@@ -451,6 +451,7 @@ struct TacticalHudStats {
     bool advisor_movie = false;                  // Movie_tactical drew the advisor loop this frame
     bool tooltip = false;
     bool pause_banner = false;          // Game Paused banner drawn
+    bool pause_shell = false;           // #1037 ... on the pause_shell bones (the shell model draws the frame)
     bool sell_button = false;           // #477 tactical_sell button drawn
     uint32_t fly_texts = 0;             // #664 generic_flytext texts drawn
     uint32_t palette_rows = 0;          // #296 ability palette rows drawn
@@ -480,6 +481,11 @@ public:
     const ComponentTable& components() const { return *table_; }
     // #477: the tactical_sell component (-1 = none in the data): the host's sell cursor over it.
     int32_t sell_component() const { return sell_; }
+    // #1037: pause_shell (i_attack_mode.alo: the metal frame, yellow bar and piping of the Game Paused banner; its bones
+    // place text_attack and attack_button), -1 = none in the data, and whether the last build wants it shown (paused with
+    // the banner on). The host loads it into the tactical ShellSet and sets its visibility (ShellSet::set_visible + apply).
+    int32_t pause_shell() const { return pause_shell_; }
+    bool pause_shell_shown() const { return pause_shell_on_; }
     // #296: the last build found the palette's unit without an ability, or the cursor out of kPaletteReach (0x2ff5a0
     // closes it then): the host closes it.
     bool palette_closed() const { return palette_closed_; }
@@ -629,6 +635,8 @@ private:
     int32_t pause_ = -1, pause_g_ = -1;  // [port: Gabriel] b_play_pause_t / b_play_pause
     bool paused_ = false;
     int32_t pause_text_ = -1, resume_ = -1;  // pause_shell text_attack / attack_button
+    int32_t pause_shell_ = -1;               // #1037 pause_shell
+    bool pause_shell_on_ = false;
     int32_t obj_back_ = -1, obj_header_ = -1, obj_text_ = -1, obj_icon_ = -1;
     std::vector<std::vector<uint32_t>> wing_ids_;  // [port: Gabriel] members per wing button of the last build
     int32_t wing_hover_ = -1;                      // wing button under the cursor (index), -1 none
