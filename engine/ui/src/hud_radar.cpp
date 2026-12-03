@@ -349,19 +349,20 @@ void RadarImage::build(uint32_t size, std::span<const uint8_t> terrain, uint32_t
             bool fog_here = has_fog;
             if (has_fog && fields.fog_box && span_x > 0.0f && span_y > 0.0f && fields.fog_max_x > fields.fog_min_x &&
                 fields.fog_max_y > fields.fog_min_y) {
-                // #320: the fog grid covers the playable box only; sample it by the pixel's world point.
+                // #320: the fog grid covers the playable box only; sample it by the pixel's world point. #1143: fog row 0 is
+                // the box's max-y edge, so fy counts down from fog_max_y.
                 const float wx = fields.min_x + (static_cast<float>(x) + 0.5f) / static_cast<float>(size) * span_x;
                 const float wy = fields.min_y + (static_cast<float>(y) + 0.5f) / static_cast<float>(size) * span_y;
                 const float fx = (wx - fields.fog_min_x) / (fields.fog_max_x - fields.fog_min_x);
-                const float fy = (wy - fields.fog_min_y) / (fields.fog_max_y - fields.fog_min_y);
+                const float fy = (fields.fog_max_y - wy) / (fields.fog_max_y - fields.fog_min_y);
                 fog_here = fx >= 0.0f && fx < 1.0f && fy >= 0.0f && fy < 1.0f;
                 if (fog_here) {
                     sx = std::min(fw - 1, static_cast<uint32_t>(fx * static_cast<float>(fw)));
                     sy = std::min(fh - 1, static_cast<uint32_t>(fy * static_cast<float>(fh)));
                 }
-            } else if (has_fog) {
+            } else if (has_fog) {  // #1143: pixel row y (from min y) reads fog row size - 1 - y (fog row 0 = max y)
                 sx = std::min(fw - 1, static_cast<uint32_t>((static_cast<uint64_t>(x) * fw) / size));
-                sy = std::min(fh - 1, static_cast<uint32_t>((static_cast<uint64_t>(y) * fh) / size));
+                sy = std::min(fh - 1, static_cast<uint32_t>((static_cast<uint64_t>(size - 1 - y) * fh) / size));
             }
             if (fog_here) {
                 const float v = static_cast<float>(vis[static_cast<size_t>(sy) * fw + sx]) / 255.0f;

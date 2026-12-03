@@ -1380,6 +1380,27 @@ void test_radar() {
         // image rows run north (max y) to south: row 0 = y 125 (strip), rows 1 / 2 = y 75 / 25 (box), row 3 = y -25 (strip)
         CHECK2(alpha_at(0) == 0 && alpha_at(1) == 200 && alpha_at(2) == 200 && alpha_at(3) == 0);
     }
+    {  // #1143: the fog comes in the FowGrid's row order (row 0 = the max-y edge). A fog grid that sees only its north-west
+       // quarter (the player's corner at The Maw) clears the image's top-left and lays Space_FOW_Color over its bottom-left,
+       // on the space path (the grid spans the image) and on the land path (fog_box, sampled by world point).
+        std::vector<uint8_t> nw(8 * 8, 0);
+        for (uint32_t r = 0; r < 4; ++r)
+            for (uint32_t c = 0; c < 4; ++c) nw[r * 8 + c] = 255;
+        const auto alpha = [](const RadarImage& im, uint32_t x, uint32_t y) { return im.rgba()[(static_cast<size_t>(y) * im.width() + x) * 4 + 3]; };
+        RadarImage space_img;
+        space_img.build(16, {}, 0, 0, nw, 8, 8, s.space_fow);
+        std::printf("  fog rows: space top-left a=%u, bottom-left a=%u\n", alpha(space_img, 2, 2), alpha(space_img, 2, 13));
+        CHECK2(alpha(space_img, 2, 2) == 0 && alpha(space_img, 2, 13) == s.space_fow.a && alpha(space_img, 13, 2) == s.space_fow.a);
+        RadarFieldPaint box;
+        box.min_x = box.min_y = -1000;
+        box.max_x = box.max_y = 1000;
+        box.fog_box = true;
+        box.fog_min_x = box.fog_min_y = -1000;
+        box.fog_max_x = box.fog_max_y = 1000;
+        RadarImage land_img;
+        land_img.build(16, {}, 0, 0, nw, 8, 8, Rgba8{0, 0, 0, 200}, box);
+        CHECK2(alpha(land_img, 2, 2) == 0 && alpha(land_img, 2, 13) == 200);
+    }
     // Mapping.
     RadarView rv;
     rv.center = {-400, -290};

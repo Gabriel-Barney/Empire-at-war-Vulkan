@@ -215,3 +215,20 @@ of the box's full extent.
   drawn as the fog's last state. The port keeps the blip of a fog-hidden object the renderer draws as a fog ghost.
 - `N_Remote_Sensor_Pod` (neutral, REVEAL, HIDE_WHEN_FOGGED) has no blip in the capture either. It sits inside the left
   and right fields.
+
+## The dark disc at The Maw: the radar fog's rows (#1143)
+
+Read from the captures `docs/evidence/ui-retail-2026-12-03/retail-1069-maw-radar-1080p-zoom.jpg` and
+`port-1069-maw-radar-after-1138-zoom.jpg`, and from the port's code (2026-12-03). The retail fog layer's code is not read.
+
+- **What the disc is [M].** The local player's seen area. In space the radar's base is the opaque SPACE terrain colour
+  (0x2696f0, #1069), and the fog lays the lighter `Space_FOW_Color` (25, 66, 120, 100) over the fogged cells. The cells
+  the player sees keep the darker base, so at the battle start retail shows one dark disc around the player's fleet and
+  station. It is not a black hole: the port draws no black-hole object on the radar, and its disc comes from the fog
+  alone.
+- **Why the port showed it at the bottom-left [H].** `terrain::FowGrid` and `FogRenderer::processed` keep row 0 at the
+  box's max-y edge. `ui::RadarImage::build` read the fog with row 0 at min y, so the seen area was mirrored north to
+  south. Its centre in the port capture is the mirror of the player's base. Land radars had the same flip.
+- **Why the port showed none before #1138 [M].** The neutral REVEAL objects then revealed for every player and cleared
+  the fog over the whole map, so no cell got the fog colour.
+- The fix: `RadarImage::build` takes the fog in the FowGrid order, on the space path and the land path (`fog_box`).
