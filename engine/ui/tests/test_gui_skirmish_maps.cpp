@@ -5,7 +5,7 @@
 // game type, else Kuat on Space, else row 0), the map remembered on every selection change, that Start sends the selected
 // row's map id through the filtered / sorted view, the preview image with the numbered start markers, the hidden description
 // box and the colour combos (items, default = slot index, the slot-order clash rule, colours carried in StartSkirmish).
-// the third game type, Capture Control Points (rows sorted by text, land maps with the CONTROL tag only, the land
+// the third game type, Capture Control Points (game type rows Land, Space, Control as retail lists them, land maps with the CONTROL tag only, the land
 // map memory shared with Land, game type 4 in StartSkirmish). Data-free.
 #include "test_gui_screens_common.hpp"
 
@@ -152,7 +152,7 @@ struct Rig {
         fe.init(env.gui, {}, p);
     }
     void game_type(bool space) { set_type(space ? kSkirmishGameSpace : kSkirmishGameLand); }
-    void set_type(int32_t type) {  // selects the row of `type` (the rows are sorted by text)
+    void set_type(int32_t type) {  // selects the row of `type` (rows in game type order, #1117)
         const int32_t row = fe.skirmish_game_type_row(type);
         env.gui.find(kStaging)->set_selected("IDC_GAME_TYPE_LIST", row);
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kStaging, "IDC_GAME_TYPE_LIST", row)}, InputFrame{}, acts);
@@ -208,13 +208,14 @@ void test_skirmish_maps() {
     const GuiDialog* d = rig.env.gui.find(kStaging);
     CHECK(d && d->get("IDC_SELECT_OFFICIAL_MAPS")->visible && d->get("IDC_SELECT_CUSTOM_MAPS")->visible);
 
-    // The game type list (t01): Land, Space and Capture Control Points from the text database, sorted by text (LBS_SORT);
+    // The game type list (t01): Land, Space and Capture Control Points from the text database, in that order whatever the
+    // text (#1117: retail lists Land, Space, Land Control; the list gadget ignores LBS_SORT, as the GC map list shows);
     // a first opening is on Land (legacy docs/re/UI.md 9.7).
     CHECK(rig.control("IDC_GAME_TYPE_LIST")->items ==
-          (std::vector<std::u32string>{U"Capture Control Points", U"Ground Battle", U"Space Battle"}));
-    CHECK(rig.fe.skirmish_game_type_row(kSkirmishGameControl) == 0 && rig.fe.skirmish_game_type_row(kSkirmishGameLand) == 1 &&
-          rig.fe.skirmish_game_type_row(kSkirmishGameSpace) == 2 && rig.fe.skirmish_game_type_row(1) == -1);
-    CHECK(!rig.fe.skirmish_space_type() && rig.fe.skirmish_game_type() == kSkirmishGameLand && rig.control("IDC_GAME_TYPE_LIST")->selected == 1);
+          (std::vector<std::u32string>{U"Ground Battle", U"Space Battle", U"Capture Control Points"}));
+    CHECK(rig.fe.skirmish_game_type_row(kSkirmishGameLand) == 0 && rig.fe.skirmish_game_type_row(kSkirmishGameSpace) == 1 &&
+          rig.fe.skirmish_game_type_row(kSkirmishGameControl) == 2 && rig.fe.skirmish_game_type_row(1) == -1);
+    CHECK(!rig.fe.skirmish_space_type() && rig.fe.skirmish_game_type() == kSkirmishGameLand && rig.control("IDC_GAME_TYPE_LIST")->selected == 0);
 
     // Official tab on open, Land type: the land maps by row text; "(N) " + the localised name.
     const std::vector<std::u32string> official_space = {U"(2) TEXT_NO_SUCH_KEY", U"(4) Kuat"};
@@ -279,7 +280,7 @@ void test_skirmish_maps() {
     rig.click(kSingle, "IDC_SKIRMISH_GAMES_BUTTON");
     CHECK(rig.fe.top() == kStaging && !rig.fe.skirmish_custom_tab() && rig.fe.skirmish_space_type() && items_of(rig.env.gui) == official_space &&
           selected_of(rig.env.gui) == 0);
-    CHECK(rig.control("IDC_GAME_TYPE_LIST")->selected == 2);
+    CHECK(rig.control("IDC_GAME_TYPE_LIST")->selected == 1);
     rig.select(0);
     // The type is remembered when it is selected, not when a game is started: switch to Land and leave without Start.
     rig.game_type(false);
@@ -287,7 +288,7 @@ void test_skirmish_maps() {
     rig.select(6);
     rig.click(kStaging, "IDC_CANCEL_BUTTON");
     rig.click(kSingle, "IDC_SKIRMISH_GAMES_BUTTON");
-    CHECK(!rig.fe.skirmish_space_type() && selected_of(rig.env.gui) == 6 && rig.control("IDC_GAME_TYPE_LIST")->selected == 1);  // Land again
+    CHECK(!rig.fe.skirmish_space_type() && selected_of(rig.env.gui) == 6 && rig.control("IDC_GAME_TYPE_LIST")->selected == 0);  // Land again
     CHECK(rig.start() == "_MP_LAND_LABELED");
     rig.game_type(true);
     CHECK(selected_of(rig.env.gui) == 0);  // Space's remembered ABC
@@ -338,7 +339,7 @@ void test_skirmish_control_points() {
     rig.select(2);  // Land: Twin A (remembered for the land key)
     rig.set_type(kSkirmishGameControl);
     CHECK(rig.fe.skirmish_game_type() == kSkirmishGameControl && !rig.fe.skirmish_space_type());
-    CHECK(rig.control("IDC_GAME_TYPE_LIST")->selected == 0);
+    CHECK(rig.control("IDC_GAME_TYPE_LIST")->selected == 2);
     CHECK(items_of(rig.env.gui) == (std::vector<std::u32string>{U"(2) Alpha", U"Twin"}) && selected_of(rig.env.gui) == 1);
     CHECK(rig.start() == "_MP_LAND_TWIN_A" && start_type() == kSkirmishGameControl);
     rig.select(0);  // Alpha: the land key now holds Alpha, so Land selects it too
@@ -356,7 +357,7 @@ void test_skirmish_control_points() {
     // Reopening: on Capture Control Points, the Official tab.
     rig.click(kStaging, "IDC_CANCEL_BUTTON");
     rig.click(kSingle, "IDC_SKIRMISH_GAMES_BUTTON");
-    CHECK(rig.fe.skirmish_game_type() == kSkirmishGameControl && rig.control("IDC_GAME_TYPE_LIST")->selected == 0 &&
+    CHECK(rig.fe.skirmish_game_type() == kSkirmishGameControl && rig.control("IDC_GAME_TYPE_LIST")->selected == 2 &&
           items_of(rig.env.gui) == (std::vector<std::u32string>{U"(2) Alpha", U"Twin"}));
 }
 
