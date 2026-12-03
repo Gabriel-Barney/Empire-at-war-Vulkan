@@ -4396,6 +4396,13 @@ int main() {
         CHECK(game::skirmish_map_planet_type(data.rules, "_MP_SPACE_GS_FRIGATE").empty());  // not a planet
         CHECK(game::skirmish_map_planet_type(data.rules, "_MP_LAND_NOWHERE").empty());
         CHECK(game::skirmish_map_planet_type(data.rules, "GS_SPACE").empty());
+        // #1055 (0xc7ca0 [H]): the map's own planet name (mini 09) first, case ignored; a name that is not a PLANET type
+        // falls through to the stem rule.
+        CHECK(game::skirmish_map_planet_type(data.rules, "_MP_SPACE_THEMAW", "gs_planet") == "GS_Planet");
+        CHECK(game::skirmish_map_planet_type(data.rules, "_MP_LAND_GS_PLANET", "GS_Frigate") == "GS_Planet");
+        CHECK(game::skirmish_map_planet_type(data.rules, "_MP_SPACE_THEMAW", "Nowhere").empty());
+        CHECK(game::skirmish_galaxy_planet(data.rules, "_MP_SPACE_THEMAW", false, "GS_Planet") ==
+              game::skirmish_galaxy_planet(data.rules, "_MP_SPACE_GS_PLANET", false));
         // OI host.
         rate_lock_test(data, spec);
         attract_session_test(data, spec);

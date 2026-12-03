@@ -123,9 +123,13 @@ std::vector<uint32_t> skirmish_buy_list(const galactic::GalacticRules& rules, co
 bool skirmish_buy_allowed(const galactic::GalacticRules& rules, const objects::GameObjectTypes& types, uint32_t type, uint32_t bought,
                           int64_t budget);
 
-// [port] (no RE rule) the planet type a skirmish map stands for: the name after "_MP_SPACE_" / "_MP_LAND_" (path and
-// extension dropped, case ignored) when it names a PLANET type, e.g. _MP_LAND_TATOOINE -> "Tatooine"; "" otherwise.
-std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::string_view map);
+// The planet type a skirmish map stands for:
+//   1. #1055 (MPDialogClass::Start_Game 0xc7ca0 [H]): `map_planet`, the map's own planet name (map-info mini 09, e.g.
+//      _MP_SPACE_THEMAW.TED -> "The_Maw"; GameSession::skirmish_map_planet), when it names a PLANET type (case ignored);
+//   2. [port] a map without a usable mini 09 (synthetic data): the name after "_MP_SPACE_" / "_MP_LAND_" (path and extension
+//      dropped, case ignored) when it names a PLANET type, e.g. _MP_LAND_TATOOINE -> "Tatooine";
+//   3. "" otherwise. [port] Retail falls back to ALDERAAN (0x407e00) instead; the port's callers fall back as documented.
+std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::string_view map, std::string_view map_planet = {});
 // modc t19 [port] (retail has no skirmish galaxy: it loads the map directly; the port hosts a skirmish as a galactic hop
 // onto a planet of this type). The planet type of the skirmish galaxy, as a type index of `rules`, from the data only:
 //   1. the map's planet type (skirmish_map_planet_type) when it is usable,
@@ -133,7 +137,7 @@ std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::
 //   3. else the first PLANET type; kNoIndex when the data has none.
 // Usable: a Terrain (FoC's Galaxy_Core_Art_Model, the galaxy backdrop, is a planet type without one), no
 // Planet_Restricted_Unit_Categories / _Types (a planet that forbids units may refuse the starting forces) and, for a land
-// skirmish, Planet_Surface_Accessible. `map` may be "" (rule 2 then).
-uint32_t skirmish_galaxy_planet(const galactic::GalacticRules& rules, std::string_view map, bool land);
+// skirmish, Planet_Surface_Accessible. `map` may be "" (rule 2 then); `map_planet` = the map's mini 09 (rule 1's input).
+uint32_t skirmish_galaxy_planet(const galactic::GalacticRules& rules, std::string_view map, bool land, std::string_view map_planet = {});
 
 }  // namespace alamo::game

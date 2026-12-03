@@ -532,7 +532,7 @@ void App::planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const {
 std::u32string App::battle_place_name(PlanetIndex planet) const {
     if (!session_) return {};
     if (session_->spec().kind == SessionKind::Skirmish) {
-        const uint32_t t = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map));
+        const uint32_t t = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
         return t != galactic::kNoIndex && t < data_.types.size() ? type_label(data_, ui_.text, static_cast<objects::TypeIndex>(t)) : std::u32string();
     }
     const galactic::GalacticSim* g = session_->galaxy();
@@ -548,7 +548,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     const bool skirmish = session_->spec().kind == SessionKind::Skirmish;
     ui::PlanetInfoData d;
     if (skirmish) {
-        const uint32_t t = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map));
+        const uint32_t t = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
         if (t != galactic::kNoIndex) planet_type_info(d, static_cast<objects::TypeIndex>(t));
     } else if (const galactic::GalacticSim* g = session_->galaxy()) {
         d = planet_info_data(*g, planet);
@@ -563,7 +563,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
         d.map_icon.clear();
         objects::TypeIndex t = objects::kNone;
         if (skirmish) {
-            const uint32_t st = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map));
+            const uint32_t st = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
             if (st != galactic::kNoIndex) t = static_cast<objects::TypeIndex>(st);
         } else if (const galactic::GalacticSim* g = session_->galaxy(); g && planet < g->planets().size()) {
             t = static_cast<objects::TypeIndex>(g->planets()[planet].type);

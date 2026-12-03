@@ -10,7 +10,7 @@ namespace alamo_game_app {
 uint32_t App::display_planet_type(const galactic::GalacticSim& g, PlanetIndex p) const {
     const uint32_t own = p < g.planets().size() ? g.planets()[p].type : galactic::kNoIndex;
     if (!session_ || session_->spec().kind != SessionKind::Skirmish) return own;
-    const uint32_t t = g.rules().find_type(skirmish_map_planet_type(g.rules(), session_->spec().skirmish_map));
+    const uint32_t t = g.rules().find_type(skirmish_map_planet_type(g.rules(), session_->spec().skirmish_map, session_->skirmish_map_planet()));
     return t != galactic::kNoIndex ? t : own;
 }
 

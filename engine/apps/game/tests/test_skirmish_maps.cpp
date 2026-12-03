@@ -313,6 +313,18 @@ void test_real_data() {
     CHECK(alamo::game::skirmish_map_rows(cat, true).empty());
     const SkirmishMapEntry* kuat = alamo::game::find_skirmish_map(cat, "_MP_SPACE_KUAT");
     CHECK(kuat && kuat->kind == 2 && !kuat->name_key.empty());
+    // #1055 (MPDialogClass::Start_Game 0xc7ca0 [H]): a skirmish map stands for the planet its header names (mini 09); the
+    // file stem is not the planet (_MP_SPACE_THEMAW is The_Maw).
+    const std::pair<const char*, const char*> planets[] = {{"_MP_SPACE_THEMAW", "The_Maw"}, {"_MP_LAND_HOTH", "Hoth"},
+                                                           {"_MP_LAND_CORELLIA", "Corellia"}, {"_MP_SPACE_GEONOSIS", "Geonosis"}};
+    for (const auto& [map, planet] : planets) {
+        alamo::terrain::MapData md;
+        alamo::terrain::ParseOptions opt;
+        opt.environments_only = true;
+        const bool ok = alamo::terrain::load_map(*v, map, md, &err, opt);
+        std::printf("skirmish maps: %s mini 09 = \"%s\"\n", map, md.info.planet_name.c_str());
+        CHECK(ok && md.info.planet_name == planet);
+    }
 }
 
 }  // namespace

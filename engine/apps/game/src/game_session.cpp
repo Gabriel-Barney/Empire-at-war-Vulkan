@@ -156,6 +156,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         else if (!terrain::load_map(*d.files, spec_.skirmish_map, skirmish_map_, &err))
             return fail("skirmish map " + spec_.skirmish_map + ": " + err);
         spec_.skirmish.land = !skirmish_map_.is_space();  // the map decides: space battle or land invasion
+        map_planet_ = skirmish_map_.info.present ? skirmish_map_.info.planet_name : std::string();  // #1055: mini 09
         if (spec_.attract && spec_.skirmish.land) return fail("attract demo: " + spec_.skirmish_map + " is not a space map");
         SkirmishSetup sk = spec_.skirmish;
         // a slot faction the data does not have falls back to the first playable one (resolve_skirmish_factions).
@@ -174,7 +175,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         // modc t19 [port]: the galaxy's planet is the map's own planet type when the data has it and it forbids no unit,
         // else the first such PLANET type (skirmish_galaxy_planet); never a planet by name.
         if (sk.planet_type.empty())
-            if (const uint32_t pt = skirmish_galaxy_planet(d.rules, spec_.skirmish_map, sk.land); pt != galactic::kNoIndex)
+            if (const uint32_t pt = skirmish_galaxy_planet(d.rules, spec_.skirmish_map, sk.land, map_planet_); pt != galactic::kNoIndex)
                 sk.planet_type = d.rules.types[pt].name;
         sk.no_forces = spec_.attract;  // the demo's forces are cleared below; a mod faction without a fleet must not fail it
         sk.empty_slots_ok = skirmish_map_battle();  // a slot may start with nothing (no opening hop needs a fleet)
