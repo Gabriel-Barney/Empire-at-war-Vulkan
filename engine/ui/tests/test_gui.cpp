@@ -1795,7 +1795,8 @@ void test_galactic_dialogs() {
     planets[0].credits = 120;
     planets[0].income = -1250;
     planets[0].selected = true;
-    planets[0].owner_color = Rgba8{60, 120, 255, 255};
+    planets[0].owner_color = Rgba8{1, 2, 3, 255};  // #1025: the map colour; the readout takes readout_color
+    planets[0].readout_color = Rgba8{60, 120, 255, 255};
     planets[0].allegiance = 1;
     GalacticHudFrame f;
     GalacticCameraController cam;
