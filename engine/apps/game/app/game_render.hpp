@@ -177,6 +177,7 @@ private:
     ui::GalacticCameraController camera_;
     GpuCore* gpu_ = nullptr;
     int32_t local_ = -1;  // fog viewpoint (attach)
+    std::vector<int32_t> route_owners_;  // #1067 per planet row the owner last seen (planet data +0x9c stand-in), -1 none
     // Underworld corruption smoke (render agent host ask 3): the galactic map's own particle world; the effects of
     // galactic_corruption_effects are synced by key every frame (each Particle type's Galactic_Model_Name).
     render::GalacticCorruptionSettings corruption_;

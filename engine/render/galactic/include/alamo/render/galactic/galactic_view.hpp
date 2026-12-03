@@ -187,7 +187,8 @@ uint32_t route_settings_index(std::string_view name);
 // (IDC_SIMPLIFIED_FACTION_COLORS, profile byte 0x140a7c475 [H], #468), else by the owner's faction from `sides`: 1 Good_Side_Name
 // (REBEL) -> Good, 2 Evil_Side_Name (EMPIRE) -> Evil, 3 any other faction (UNDERWORLD) -> Corrupt. The Corrupt slot is the
 // Underworld FACTION, not the corruption state. Side 0 / no entry -> Ally / Enemy.
-// [port] either end kGalFogged -> Neutral (the original uses the last-seen owner PD +0x9C, not in the snapshot).
+// The owners are the ends' route_owner (#1067, 0x3ffc20 [H]: the owner the local player sees, else the remembered one;
+// apply_galactic_route_owners) when both are fed; else `owner`, with the [port] stand-in either end kGalFogged -> Neutral.
 enum : uint8_t { kRouteSideNone = 0, kRouteSideGood = 1, kRouteSideEvil = 2, kRouteSideOther = 3 };
 RouteClass classify_route(std::span<const GalacticPlanetSnap> planets, const GalacticRouteSnap& r, int32_t viewpoint,
                           std::span<const uint8_t> neutral_players, std::span<const uint8_t> sides = {}, bool simplified_colors = false,

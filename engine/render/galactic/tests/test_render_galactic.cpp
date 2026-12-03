@@ -684,6 +684,37 @@ static void test_scene_rules(const render::GalacticWorld& w) {
         q[0].owner = 1;
         CHECK(render::classify_route(q, {0, 1}, 0, neutral, sides) == render::RouteClass::Good);
     }
+    // #1067 (0x3ffc20 [H]): each end's owner is the one the local player sees (0x50bf10), else the owner remembered when it
+    // was last seen (planet data +0x9c, -1 at the start), else none. Rows 2 / 3 are Rebel; the Empire (0) sees neither at
+    // first: the lane is plain, not the hidden owner's colour.
+    {
+        render::GalacticSnapshot snap;
+        snap.planets = p;
+        for (render::GalacticPlanetSnap& s : snap.planets) s.flags |= render::kGalPlanet;
+        std::vector<int32_t> remembered;
+        std::vector<uint8_t> seen(7, 0);
+        seen[0] = seen[1] = 1;  // the Empire's own planets
+        render::apply_galactic_route_owners(snap, seen, remembered);
+        CHECK(snap.planets[2].route_owner == -1 && snap.planets[0].route_owner == 0 && remembered.size() == 7);
+        CHECK(render::classify_route(snap.planets, {2, 3}, 0, neutral, sides) == render::RouteClass::Neutral);
+        CHECK(render::classify_route(snap.planets, {0, 1}, 0, neutral, sides) == render::RouteClass::Evil);
+        // A fleet reveals both owners: the lane takes the Rebel colour...
+        seen[2] = seen[3] = 1;
+        render::apply_galactic_route_owners(snap, seen, remembered);
+        CHECK(render::classify_route(snap.planets, {2, 3}, 0, neutral, sides) == render::RouteClass::Good);
+        // ...and keeps it once the fleet leaves (the remembered owner), even when the real owner changes unseen.
+        seen[2] = seen[3] = 0;
+        snap.planets[3].owner = 2;
+        render::apply_galactic_route_owners(snap, seen, remembered);
+        CHECK(snap.planets[3].route_owner == 1 && render::classify_route(snap.planets, {2, 3}, 0, neutral, sides) == render::RouteClass::Good);
+        // Fed owners replace the fog stand-in: a fogged end with a seen owner still colours the lane.
+        snap.planets[0].flags |= render::kGalFogged;
+        CHECK(render::classify_route(snap.planets, {0, 1}, 0, neutral, sides) == render::RouteClass::Evil);
+        // A row without a planet object has no owner.
+        snap.planets[4].flags = 0;
+        render::apply_galactic_route_owners(snap, std::vector<uint8_t>(7, 1), remembered);
+        CHECK(snap.planets[4].route_owner == -1);
+    }
     {
         const render::RouteLineStyle st;
         CHECK(render::RouteLineStyle::index(render::RouteClass::Evil) == render::kRouteEvil &&

@@ -595,16 +595,20 @@ RouteClass classify_route(std::span<const GalacticPlanetSnap> planets, const Gal
     if (r.a >= planets.size() || r.b >= planets.size()) return RouteClass::Neutral;
     const GalacticPlanetSnap& a = planets[r.a];
     const GalacticPlanetSnap& b = planets[r.b];
-    if ((a.flags | b.flags) & kGalFogged) return RouteClass::Neutral;
-    if (a.owner != b.owner || a.owner < 0) return RouteClass::Neutral;
-    const auto o = static_cast<size_t>(a.owner);
+    // #1067 (0x3ffc20 [H]): the owners the local player sees or remembers, when the host fed them; else the snapshot's,
+    // with the fog stand-in.
+    const bool fed = a.route_owner != kRouteOwnerUnset && b.route_owner != kRouteOwnerUnset;
+    if (!fed && ((a.flags | b.flags) & kGalFogged)) return RouteClass::Neutral;
+    const int32_t ao = fed ? a.route_owner : a.owner, bo = fed ? b.route_owner : b.owner;
+    if (ao != bo || ao < 0) return RouteClass::Neutral;
+    const auto o = static_cast<size_t>(ao);
     if (o < neutral_players.size() && neutral_players[o]) return RouteClass::Neutral;
     if (!simplified_colors && o < sides.size()) {
         if (sides[o] == kRouteSideGood) return RouteClass::Good;
         if (sides[o] == kRouteSideEvil) return RouteClass::Evil;
         if (sides[o] == kRouteSideOther) return RouteClass::Corrupt;
     }
-    return a.owner == viewpoint || (o < friendly.size() && friendly[o]) ? RouteClass::Ally : RouteClass::Enemy;
+    return ao == viewpoint || (o < friendly.size() && friendly[o]) ? RouteClass::Ally : RouteClass::Enemy;
 }
 
 namespace {

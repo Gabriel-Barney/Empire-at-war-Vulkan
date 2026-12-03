@@ -216,6 +216,7 @@ uint64_t GalacticSnapshot::digest() const {
         h.i32(p.corruption_effective);
         h.f32(p.corruption_fraction);
         for (float f : p.corruption_pairs) h.f32(f);
+        h.i32(p.route_owner);
     }
     h.u32(static_cast<uint32_t>(routes.size()));
     for (const GalacticRouteSnap& r : routes) {
@@ -404,6 +405,28 @@ void apply_galactic_fog(const galactic::GalacticSim& sim, int32_t player, Galact
         }
     }
     apply_galactic_fog(snap, visible, raw);
+}
+
+void apply_galactic_route_owners(GalacticSnapshot& snap, std::span<const uint8_t> owner_seen, std::vector<int32_t>& remembered) {
+    if (remembered.size() < snap.planets.size()) remembered.resize(snap.planets.size(), -1);
+    for (size_t i = 0; i < snap.planets.size(); ++i) {
+        GalacticPlanetSnap& p = snap.planets[i];
+        if (!(p.flags & kGalPlanet)) {  // 0x3ffc20: no planet data -> no player
+            p.route_owner = -1;
+            continue;
+        }
+        if (i < owner_seen.size() && owner_seen[i] != 0) remembered[i] = p.owner;
+        p.route_owner = remembered[i];
+    }
+}
+
+void apply_galactic_route_owners(const galactic::GalacticSim& sim, int32_t player, GalacticSnapshot& snap,
+                                 std::vector<int32_t>& remembered) {
+    if (player < 0) return;
+    std::vector<uint8_t> seen(snap.planets.size(), 0);
+    for (size_t i = 0; i < snap.planets.size(); ++i)
+        if (snap.planets[i].flags & kGalPlanet) seen[i] = sim.can_see_planet_owner(player, static_cast<PlanetIndex>(i)) ? 1 : 0;
+    apply_galactic_route_owners(snap, seen, remembered);
 }
 
 const galactic::GalacticSim* find_galactic_sim(const sim::SimHost& host) {
