@@ -3198,6 +3198,17 @@ void test_real_data() {
                 menu.custom.size(), menu.tutorials.size());
     for (const CampaignSetInfo& s : menu.custom) std::printf("  custom %s (%zu factions)\n", s.set.c_str(), s.factions.size());
     CHECK(!menu.story.empty() && menu.custom.size() >= 6 && !menu.tutorials.empty());
+    // #1032: each listed conquest's planets on the GC setup map picture, inside it. The retail captures count 33 dots on
+    // Clusters and 12 on Heart of the Maw.
+    bool dots_inside = true, has33 = false, has12 = false;
+    for (const CampaignSetInfo& s : menu.custom) {
+        std::printf("  map picture %s: %zu dots\n", s.set.c_str(), s.map_dots.size());
+        dots_inside = dots_inside && !s.map_dots.empty();
+        for (const Vec2f& p : s.map_dots) dots_inside = dots_inside && p.x >= 0.0f && p.x <= 1.0f && p.y >= 0.0f && p.y <= 1.0f;
+        has33 = has33 || s.map_dots.size() == 33u;
+        has12 = has12 || s.map_dots.size() == 12u;
+    }
+    CHECK(dots_inside && has33 && has12);
     bool uw = false;
     for (const CampaignSetInfo& s : menu.story)
         for (const CampaignChoice& c : s.factions) uw = uw || c.faction == "Underworld";

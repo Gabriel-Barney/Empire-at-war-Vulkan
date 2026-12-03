@@ -70,7 +70,19 @@ struct CampaignSetInfo {
     int32_t sort_order = 0;
     bool custom = false;             // Supports_Custom_Settings
     std::vector<CampaignChoice> factions;  // data order
+    // #1032: the set's planets on the GC setup map picture (galactic_map_dot of each PLANET location of the first
+    // campaign's <Locations>); filled by build_campaign_menu(db) only.
+    std::vector<Vec2f> map_dots;
 };
+// #1032 (the map preview 0xfacb0 and its planet pass 0x102c50 [H]): the Galactic Conquest setup dialog's IDC_IMAGE is
+// Galactic_Back.tga for every campaign, with one dot per planet of the selected campaign: the g_radar_blip component's
+// art (0x203: Icon_Texture_Name i_radar_galactic_planet.tga) in the Neutral faction's <Color> (0x33e340(faction, 0) ->
+// +0xa8; FoC 100 100 100 255). The dot of Galactic_Position (x, y) is at ((x + 220) / 440, 1 - (y + 260) / 520) of the
+// image's area inset by 5 % (GuiMarker::pos, y down), each fraction clamped to 0..1: one scale for every map.
+inline constexpr std::string_view kGalacticMapImage = "Galactic_Back.tga";
+inline constexpr std::string_view kGalacticMapDot = "i_radar_galactic_planet.tga";
+inline constexpr Rgba8 kGalacticMapDotColor{100, 100, 100, 255};
+Vec2f galactic_map_dot(float x, float y);
 struct CampaignMenu {
     std::vector<CampaignSetInfo> story;      // Supports_Custom_Settings false (New Campaign) [port]
     std::vector<CampaignSetInfo> custom;     // every listed single-player set (Custom Campaign / galactic conquest staging)
