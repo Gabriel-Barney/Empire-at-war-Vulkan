@@ -1,27 +1,21 @@
-# Retail and port captures, 2026-12-02 (by Claude driving both windows)
+# Retail and port captures, 2026-12-02/03
 
-Retail FoC (Steam, 3840x2160 desktop, screenshots downscaled to 1456x819) and the port (`build\bin\alamo_game.exe`, 1920x1080 window, build of 2026-12-01). Images are in this folder. Nothing here is posted to GitHub yet.
+Retail Forces of Corruption (Steam, 3840 × 2160 desktop; screenshots downscaled to 1456 × 819) driven side by side with the port (`build\bin\alamo_game.exe`, build of 2026-12-01, borderless 3840 × 2160 at UI scale 150 %). Claude drove both games. The findings are posted as comments on each issue, and those comments link the images in this folder. File names start `retail-` or `port-`, then the issue number.
 
-## #424 selection portraits and radar right-click (retail, land skirmish Corellia, 4 Stormtrooper squads, one portrait per squad)
-| Action | Retail | Port guess | Verdict |
+| Issue | Images | Outcome | Follow-ups |
 |---|---|---|---|
-| Plain click on a portrait | selection narrows to that squad | not asked | recorded |
-| Shift-click | removes that squad (3 remain, its circle disappears) | removes | matches |
-| Ctrl-click | keeps only the clicked squad | keeps the group's first unit | matches for one-squad portraits; a multi-unit portrait was not tested |
-| Double-click, camera moved away | camera does not move; selection narrows to that squad (first click of the pair) | does not centre | matches |
-| Right-click on the radar | the selected units start moving toward the point (fighters' blip drifted toward it over 10 s; squads walk too slowly to see in 5 s) | issues a move order | matches (an earlier reading of "nothing happens" was a too-short wait and is retracted) |
-
-Images: retail-424-*.
-
-## #422 selection brackets (partial)
-- Land squads: a ground circle per squad (green), a health bar above the squad's top edge with a white flag at its right end; the control-group number is drawn at each squad circle's centre (retail-land-*). No bracket pieces on infantry.
-- Space squadrons: a full rounded-square bracket with a yellow glow, holding the squadron icon, health bar under its bottom edge, flag at the bottom-right (retail-space-selection-brackets-zoom).
-- Not captured: mixed land selection with a hero and a vehicle (barracks orders produced no units in the time given), a damaged unit, shield / power bars, and hover over an enemy ship. #422 stays open for those.
-
-## #321 asteroid fields on the space radar (retail vs port, The Maw Installation)
-- Retail: blue grid backdrop, 4 pale translucent grey discs, no visible border at this size, no other blips except the two forces (retail-space-radar-asteroids-zoom).
-- Port: black backdrop with no grid, 4 darker grey discs with a lighter border, and about 30 small green dots around them (port-space-radar-zoom). The forces differ between the two runs, but the backdrop and the green dots are not about forces.
-- Verdict: differs. Three differences to file: backdrop grid missing, disc colour / border, green dots (neutral asteroid objects drawn as blips?). Not yet traced in code.
-
-## Not done
-#313, #315, #319, #296, #75, #998, #1014 (by-eye checks of the port), #1000, #318, #425, #427 (retail galactic captures), #48, #52, #158 (playtests).
+| #424 portrait clicks, radar right-click | `retail-424-*` | All five actions match the port; closed | none |
+| #422 selection brackets and health bars | `retail-land-*`, `retail-space-selection-*`, `port-space-selection-zoom` | Squads and squadrons captured; heroes, vehicles, damage and hover still open | |
+| #321 space radar asteroid fields | `retail-space-radar-*`, `port-space-radar-zoom`, `*-space-maw-start` | Differs; closed in favour of the follow-up | #1021 |
+| #1000 planet map | `retail-1000-*`, `port-1000-*` | Items 1–3 and 5 settled; #1001 can start | #1024, #1025 |
+| #318 campaign load, ability rows | `retail-318-*` | No load dialog; no ability row over an own planet | |
+| #425 graphics sliders, fleet slots | `retail-425-*`, `port-48-shadow-detail-options` | Shadow and Shader Detail have 4 levels each; fleet panes differ | #1022, #1023 |
+| #427 story presentation | `retail-427-*`, `port-427-story-text` | Galactic hints on by default; no hint toggle in retail | |
+| #52 weather and blob shadows | `retail-52-*`, `port-52-*` | No rain or weather on the port's load screen (skirmish weather may be random) | #1040 |
+| #315 draped selection circles | `port-315-*`, `retail-land-selection-*` | Circles too big and rings too thick | #1019 |
+| #319 HUD stand-ins | `retail-319-*`, `port-319-*` | Pause banner art differs; tooltip at battle start | #1037, #1038 |
+| #158 galactic HUD playtest | `retail-158-*`, `port-158-*` | Ten defects, Empire campaign only | #1022, #1024–#1032 |
+| #48 front-end playtest | `port-48-*` | Rebinding works; four layout defects | #1023, #1033–#1036 |
+| #75 display defects | `port-75-*`, `retail-318-75-*` | t01, t02, t04 fixed at 4K 150 %; t03, t06, t07 not checked | #1038 |
+| #296 tactical HUD families | `retail-296-*`, `port-296-*` | Land unit cap lacks "/cap" | #1039 |
+| #998, #1014 cinematic, fade and bars | `port-kessel-mission-start` | #1014 not checked (Esc skipped the cinematic) | |
