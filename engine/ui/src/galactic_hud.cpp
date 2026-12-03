@@ -541,8 +541,13 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
                 const CommandBarComponent* c = comp(ci);
                 if (!c || tex->empty()) continue;
                 const Vec2f o = up(c->offset);
-                if (add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *tex, {at.x + o.x, at.y + o.y}, {}, c->scale, with_alpha(c->color, alpha), {16, 16}))
+                if (add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *tex, {at.x + o.x, at.y + o.y}, {}, c->scale, with_alpha(c->color, alpha), {16, 16})) {
                     ++*n;
+                    if (ci == weather_) {
+                        const HudQuad& q = dl_.items(0, HudList::Alpha).back();
+                        weather_hits_.push_back({q.min, q.max, p.planet});
+                    }
+                }
             }
         // §1.7: g_corruption_text (Offset 30 15) whenever a corruption transition runs.
         if (const CommandBarComponent* c = comp(corruption_text_); c && !p.corruption_text.empty()) {
@@ -1296,6 +1301,14 @@ uint32_t GalacticHud::stack_under(float px, float py, bool& land) const {
     return best->fleet;
 }
 
+uint32_t GalacticHud::weather_under(float px, float py) const {
+    const Vec2f c = canvas_.pixel_to_canvas(px + 0.5f, py + 0.5f);
+    uint32_t planet = 0;
+    for (const WeatherHit& h : weather_hits_)  // last drawn wins (drawn on top)
+        if (c.x >= h.min.x && c.x <= h.max.x && c.y >= h.min.y && c.y <= h.max.y) planet = h.planet;
+    return planet;
+}
+
 bool GalacticHud::takes_button(int32_t component, Button b) const {
     if (b == Button::Right && component >= 0 && (component == planet_fleet_ || component == planet_land_)) return false;
     return true;
@@ -1992,6 +2005,7 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     hits_.clear();
     pads_.clear();
     stack_hits_.clear();
+    weather_hits_.clear();
     ability_rows_.clear();
     stats_ = {};
     if (!table_) return;

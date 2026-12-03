@@ -29,10 +29,13 @@ std::u32string type_label(const GameData& d, const ui::TextDatabase& text, objec
 // population = Population_Value, unit_class = Encyclopedia_Unit_Class, abilities = the Unit_Abilities_Data button art,
 // strong / weak = the HUD icons of the Encyclopedia_Good_Against / _Vulnerable_To type lists, description = the
 // Encyclopedia_Text ids (MasterTextFile) joined (`skirmish_battle`: game::encyclopedia_text_tag picks the MP text). A
-// planet has one row instead, its income [port] (label TEXT_PLANET_INFO_INCOME, row id kPlanetIncomeRow).
-inline constexpr std::string_view kPlanetIncomeRow = "planet_income";  // #308: the CreditIncome filter removes it by id
+// planet (#1030, 0x2e2910 [H]): population = Additional_Population_Capacity (population_gain), abilities = its
+// Encyclopedia_Weather_Icon, no rows; the planet's state (emblem, income, pip rows) is the host's (App::planet_popup_state).
 ui::EncyclopediaEntry encyclopedia_entry(const GameData& d, const ui::TextDatabase& text, std::span<const ui::HudTypeInfo> hud_types,
                                          objects::TypeIndex t, bool skirmish_battle = false);
+// #1030 (0x2f0af0 [H]): the pop-up of a planet type's map weather icon - icon Encyclopedia_Weather_Icon, header
+// Encyclopedia_Weather_Name's text, description Encyclopedia_Weather_Info's text.
+ui::EncyclopediaEntry weather_entry(const GameData& d, const ui::TextDatabase& text, objects::TypeIndex t);
 
 // Holocron pages from the galactic sim. The data chart needs a history: sample() once per frame on the galactic map
 // (one sample per galactic day per charted player - holocron_chart_players: Rebel, Empire, Underworld - credits, combat

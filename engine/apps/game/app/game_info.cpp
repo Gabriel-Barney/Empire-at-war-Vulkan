@@ -106,22 +106,15 @@ ui::EncyclopediaEntry encyclopedia_entry(const GameData& d, const ui::TextDataba
     const galactic::TypeInfo* ti = t < d.rules.types.size() ? &d.rules.types[t] : nullptr;
     if (ti && ti->build_cost > 0) e.cost = number(ti->build_cost);
     if (ti && ti->kind == galactic::UnitKind::Planet) {
-        ui::EncyclopediaRow income;  // [port] no capture of a planet's pop-up
-        income.id = kPlanetIncomeRow;
-        income.left = ui::text_or_port(&text, "TEXT_PLANET_INFO_INCOME", U"Income: ");  // #308: retail's key [H] and English
-        income.right = number(ti->credit_value);
-        e.rows.push_back(std::move(income));
-        // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.Encyclopedia_Weather_Name family"): the weather name and info
-        // lines. [M] as centred rows after the income.
-        const WeatherLines wl = planet_weather_lines(d.types.get_string(t, "Encyclopedia_Weather_Name"),   // ledger: consumes GameObjectType.Encyclopedia_Weather_Name
-                                                     d.types.get_string(t, "Encyclopedia_Weather_Info"));  // ledger: consumes GameObjectType.Encyclopedia_Weather_Info
-        for (const std::string_view id : {wl.name, wl.info})
-            if (!id.empty())
-                if (const std::u16string* s = text.find(std::string(id))) {
-                    ui::EncyclopediaRow r;
-                    r.center = ui::utf16_to_utf32(*s);
-                    e.rows.push_back(std::move(r));
-                }
+        // #1030 (0x2e2910 -> header 0x2eb890 [H]): the header number is the planet's Additional_Population_Capacity (green
+        // when > 0), the weather icon sits at the right (Encyclopedia_Weather_Icon). No income row and no weather text: the
+        // income is the header's "$ %d" (planet state, App::planet_popup_state) and the weather text is the weather icon's
+        // own pop-up (weather_entry).
+        const int32_t capacity = static_cast<int32_t>(d.types.get_float(t, "Additional_Population_Capacity"));
+        e.population = std::max(capacity, 0);
+        e.population_gain = capacity > 0;
+        e.cost.clear();
+        for (const std::string& w : words(d.types.get_string(t, "Encyclopedia_Weather_Icon"))) e.abilities = {w};
     } else {
         // t40 (HUD_GAPS §2.2, captures C3_*tooltip*): class, ability icons and the Strong / Weak icon rows, no stat rows.
         e.population = static_cast<int32_t>(d.types.get_float(t, "Population_Value"));
@@ -145,6 +138,20 @@ ui::EncyclopediaEntry encyclopedia_entry(const GameData& d, const ui::TextDataba
         if (!e.description.empty()) e.description += U"\n";
         e.description += text_or(text, id);
     }
+    return e;
+}
+
+// #1030 (0x2f0af0 [H], hovering a planet's map weather icon): e_topbar2, the weather icon, the weather name (header) and,
+// under e_line, the weather info.
+ui::EncyclopediaEntry weather_entry(const GameData& d, const ui::TextDatabase& text, objects::TypeIndex t) {
+    ui::EncyclopediaEntry e;
+    if (t == objects::kNone || t >= d.types.size()) return e;
+    for (const std::string& w : words(d.types.get_string(t, "Encyclopedia_Weather_Icon"))) e.icon = w;
+    // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.Encyclopedia_Weather_Name family"): the first word of each field.
+    const WeatherLines wl = planet_weather_lines(d.types.get_string(t, "Encyclopedia_Weather_Name"),   // ledger: consumes GameObjectType.Encyclopedia_Weather_Name
+                                                 d.types.get_string(t, "Encyclopedia_Weather_Info"));  // ledger: consumes GameObjectType.Encyclopedia_Weather_Info
+    if (!wl.name.empty()) e.header = text_or(text, std::string(wl.name));
+    if (!wl.info.empty()) e.description = text_or(text, std::string(wl.info));
     return e;
 }
 

@@ -87,6 +87,17 @@ struct EncyclopediaEntry {
     Rgba8 icon_tint{};
     std::u32string badges;
     std::vector<Cell> cells;
+    // #1030 a planet (0x2e2910 -> header 0x2eb890, pip rows 0x2ec0b0 [H]): `population` is the planet's
+    // Additional_Population_Capacity, drawn green when `population_gain` (a unit's cost is yellow); the weather icon is in
+    // `abilities`; the income is `cost` ("$ %d", only when > 0). After the description: e_line2, then one row per pip
+    // row, `total` pips of `icon` at scale 1.5 from the left, the first `filled` in `pip_color`, the rest at half its RGB.
+    bool population_gain = false;
+    struct PipRow {
+        std::string icon;
+        int32_t filled = 0, total = 0;
+    };
+    std::vector<PipRow> pip_rows;
+    Rgba8 pip_color{};
 };
 
 class EncyclopediaPanel {
