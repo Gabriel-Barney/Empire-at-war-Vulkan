@@ -1042,6 +1042,7 @@ void App::galactic_input() {
     }
     drag_moves_.clear();
     std::vector<ui::HotkeyEvent> hk;
+    hotkeys_.set_keys_swallowed(story_keys_swallowed());  // #1056: Lock_Controls eats the keys (0x44b3a0)
     hotkeys_.update(input_, ui_.hotkeys, orders_.selection(), now_s_, cmds, hk);
     std::vector<ui::HudAction> acts;
     {
@@ -1415,6 +1416,7 @@ void App::battle_input() {
                 }
         hotkeys_.set_fleet_groups(on, any && all_locked);
     }
+    hotkeys_.set_keys_swallowed(story_keys_swallowed());  // #1056: Lock_Controls eats the keys (0x44b3a0)
     hotkeys_.update(input_, ui_.hotkeys, orders_.selection(), now_s_, cmds, hk);
     // Camera hotkeys (P1): group / selection focus points from the battle snapshot; Centre / Home are the camera's own
     // (#47 t11: the box centre or origin, the home look-at saved at battle setup).

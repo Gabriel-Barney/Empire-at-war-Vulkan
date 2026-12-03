@@ -414,6 +414,10 @@ void HotkeyTable::apply_to_bindings(Bindings& b) const {
 void HotkeyDispatcher::update(const InputState& in, const HotkeyTable& table, std::span<const uint32_t> selection,
                               double now, std::vector<commands::EventData>& cmds, std::vector<HotkeyEvent>& events) {
     table.pressed(in, fired_);
+    if (swallowed_) {  // #1056: the overlay ate the keys (0x44b3a0)
+        fired_.clear();
+        return;
+    }
     const auto slots = hotkey_slots();
     for (uint16_t s : fired_) {
         HotkeyEvent e;

@@ -660,6 +660,23 @@ void test_hotkeys() {
         CHECK2(fc.size() == 4 && fc[0] == fg(FO::Create, true) && fc[1] == fg(FO::Dissolve, true) && fc[2] == fg(FO::SetLock, true) &&
                fc[3] == fg(FO::SetLock, false) && fe.empty());
     }
+    // #1056 (overlay key-down 0x44b3a0 [H]): while the story's Lock_Controls byte holds, every key but Esc is eaten before
+    // the hotkey dispatch: no control group, no Stop, no Guard (and no QuickSave). A swallowed recall is not remembered.
+    {
+        HotkeyDispatcher ld;
+        std::vector<commands::EventData> lc;
+        std::vector<HotkeyEvent> le;
+        ld.set_keys_swallowed(true);
+        CHECK2(ld.keys_swallowed());
+        ld.update(keys_frame({'1'}), d, sel, 30.0, lc, le);
+        ld.update(keys_frame({'H'}), d, sel, 30.1, lc, le);
+        ld.update(keys_frame({'G'}), d, sel, 30.2, lc, le);
+        CHECK2(lc.empty() && le.empty());
+        ld.set_keys_swallowed(false);
+        ld.update(keys_frame({'1'}), d, sel, 30.3, lc, le);  // the first recall since the lock: no camera jump
+        ld.update(keys_frame({'G'}), d, sel, 30.4, lc, le);
+        CHECK2(lc.size() == 1 && lc[0] == commands::ev::control_group(1, false) && le.size() == 1 && le[0].slot == hk::kGuard);
+    }
     // P1 Bindings follow the table.
     Bindings b;
     t.apply_to_bindings(b);

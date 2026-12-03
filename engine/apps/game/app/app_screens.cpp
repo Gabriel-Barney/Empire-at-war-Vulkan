@@ -1021,6 +1021,20 @@ bool App::story_controls_locked() const {
     return false;
 }
 
+// #1056 (docs/re/STORY_OVERLAY_KEYS_AND_SAVE.md): the key-down handler 0x61fe0 asks the story overlay first (0x44b3a0), which
+// eats every key but Esc while its +0x81 byte (0x140a28c91) is set and no GUI dialog is open, so the hotkey dispatch 0x63f00
+// (QuickSave, QuickLoad, control groups, abilities) never sees them [H]. The byte is the Lua Lock_Controls (0x543060) or, at a
+// story-linked battle's start, its P11 (0x52d10). Not the LOCK_CONTROLS reward, which is another byte (0x140b30392).
+bool App::story_keys_swallowed() const {
+    if (ui_.gui.has_focus()) return false;
+    if (linked_ui_.input_held()) return true;
+#ifdef ALAMO_SIM_HAVE_STORY
+    if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)
+        if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
+#endif
+    return false;
+}
+
 // Encyclopedia pop-up for what the cursor is over (presentation only): galactic = a planet (its type), battle = the
 // nearest object whose screen position is within 24 px of the cursor [port]. Delays from the panel's TooltipConfig.
 // #1030 (0x2e2910 with force 1, 0x308890 zoomed, 0x2ff5a0 [H]): in the planet close-up (organiser shown, planet map
