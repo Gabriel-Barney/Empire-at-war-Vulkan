@@ -25,3 +25,63 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `retail-1040-land-load-screen-hoth`, `...-fields-zoom` | Land load screen: Weather "Clear, Snow, Blizzard" with an icon, Terrain, Population | #1040, #52 |
 | `retail-52-hoth-start-clear`, `retail-52-hoth-unit-shadows-zoom` | Hoth skirmish drawn clear (no snowfall in 60 s); units cast directional shadows; cloud shadows on the ground | #52 |
 | `retail-75-tooltip-stays-under-menu` | The Esc menu over a battle with the encyclopedia pop-up still drawn under it | #75 |
+
+## Port captures (build of main at 2026-12-03, after #1007, #1008, #1020)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-998-kessel-intro-letterbox` | Kessel opens with letterbox bars after the crawl and a fade-in | #998 |
+| `port-1014-load-midcinematic-bars-kept`, `port-1014-cinematic-end-bars-out`, `port-1014-load-clean-save` | A QuickSave taken mid-cinematic loads with the bars still in; they go out when the cinematic ends; a save without bars loads clean | #1014 |
+| `port-427-kessel-subtitle`, `port-427-kessel-subtitle-wrap-zoom` | Cutscene subtitles wrapped in a narrow column on a dark plate that runs below the top bar (retail: one wide line in the bar) | #427 follow-up |
+| `port-313-maw-start`, `port-313-maw-start-asteroids-zoom`, `port-313-maw-asteroids-zoom` | The Maw's asteroids in the port, to compare with `../ui-retail-2026-12-02/retail-space-maw-start.jpg` | #313 |
+| `port-315-1019-alderaan-selection`, `...-zoom` | Land selection outline draped on the ground and merged across units; rings too large and doubled | #315, #1019 |
+| `port-1040-space-load-screen-maw-empty` | The port's skirmish load screen: no title, text or fields | #1040 |
+
+## Endor Xpress land skirmish, retail then port (Empire vs Rebellion)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-52-endor-rain-start`, `port-52-endor-start` | Retail opens in rain with overcast light; the port opens in bright sun with no rain falling, though its units carry the rain icon | #52 |
+| `retail-52-endor-tree-shadows-zoom` | Retail tree canopies darken the ground under them | #52 |
+| `retail-1019-endor-squads-selected`, `retail-1019-squad-rings-merge-zoom` | Retail: one thick green ring per squad, overlapping rings merged into one outline, one health bar per squad with a white flag at its right end, a rain icon above | #1019, #422 |
+| `port-1019-endor-selection`, `port-1019-422-endor-selection-zoom` | Port: one large doubled outline around the whole group, a health bar, flag and rain icon over every soldier | #1019, #422 |
+| `retail-422-control-group-number-zoom` | Retail: after Ctrl+1 a white "1" at the centre of each squad's ring | #422 |
+| `port-422-endor-unselected-icons-zoom` | Port: framed unit-type icons float over unselected squads (retail draws none) | #422 |
+| `retail-319-move-ping`, `retail-319-move-ping-zoom`, `port-319-move-ping-zoom` | Move order: retail a full glowing green ring on the ground with a dot at its centre; port a green arc | #319 |
+| `retail-319-waypoints`, `retail-319-waypoints-zoom` | Retail waypoint mode (left-clicks): a blue-lit beacon post at each point, joined by a thin pale red line; a green ring at the last | #319 |
+| `port-319-waypoints`, `port-319-waypoints-zoom` | Port waypoint mode: left-clicks deselect; right-clicks place small numbered markers joined by green lines, with dotted lines from every unit | #319 |
+| `retail-319-tooltip-layout`, `port-319-tooltip-layout`, `port-319-tooltip-zoom` | Tooltip of the Set waypoint button: retail a titled box with the button icon, pointed at by the advisor droid, plus the text on the command bar's bottom line; port the body text only, over the command bar | #319 |
+| `retail-1040-land-load-screen-endor`, `port-1040-land-load-screen-endor` | Land load screen: retail title "Land Battle at Endor", full width; port title "Endor", 4:3 with black side bars, a different map picture | #1040 |
+
+## Galactic Conquest as the Empire (Clusters, Easy), retail
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-1022-1027-coruscant-closeup`, `retail-1022-fleet-panes-start-zoom` | Coruscant close-up on day 1: three fleet panes, Piett alone in Fleet 1 and Boba Fett alone in Fleet 2 (stealth icon on the label); Base Layout button; the ground board; 8 build pads; the planet info panel; the dark city planet with orange lights | #1022, #1027, #1028, #1029, #1030 |
+| `retail-425-drag-fleet-to-empty-pane`, `retail-425-drag-fleet-onto-fleet-zoom` | Dragging Piett into the empty Fleet 3 pane, then onto Fleet 2: the icon sits where it is dropped, Fleet 1 stays empty, Fleet 2 loses its stealth icon | #425 |
+| `retail-1000-coruscant-planet-map` | Coruscant planet map: Ground forces in orbit, Unit Cap 5/10, Building Cap 0/8, the ability icons on the right | #1000 |
+| `retail-1000-drop-onto-occupied-pad-swaps` | Dropping Boba Fett onto Veers's pad swaps them: Fett takes the pad, Veers goes back to orbit | #1000 |
+| `retail-1000-1048-radar-blip-switches-map`, `retail-1048-back-after-blip-manaan-closeup` | A radar-blip click with the map open switches it to that planet (Manaan); Back then shows Manaan's close-up | #1000, #1048 |
+| `retail-galaxy-unexplored-wireframe-planets` | Planets out of sight drawn as blue wireframe globes (Muunilinst, Bonadan) | #158 |
+| `retail-425-byss-battle-banner`, `retail-425-hero-fleet-autoresolve-lost`, `retail-425-after-autoresolve-retreat` | A heroes-only fleet auto-resolving against Byss: lost, Battle Time 00:00:00, no losses either side, credits unchanged, the fleet back at Coruscant | #425 |
+
+## Port by-eye checks of the lane merges (build of main at 2b950bb8)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1023-graphics-dialog`, `port-1023-shadow-detail-four-rows` | Graphics: Shadow Detail lists Off / Low / Medium / High | #1023 |
+| `port-1023-1039-endor-shadows-off-unit-cap` | Endor with Shadow Detail Off: no unit or tree shadows; the unit cap reads 0/9 | #1023, #1039 |
+| `port-1033-keyboard-fields-zoom` | Keyboard options: each binding's text inside its field | #1033 |
+| `port-1025-empire-gc-day1`, `port-1025-empire-radar-zoom` | Clusters as the Empire, day 1: own planets blue, the rest grey, one red blip, as in retail | #1025 |
+| `port-red-lanes-zoom` | Lanes from Byss and from Dantooine to Wayland drawn red / pink (retail: white) | follow-up |
+| `port-coruscant-closeup-before-lanes`, `port-closeup-nine-pads-zoom` | Coruscant close-up before #1022 / #1027-#1030 land; 9 build pads under the board (retail 8) | #1022, #1027-#1030, follow-up |
+| `port-1024-coruscant-planet-map` | Coruscant planet map: the same 10 build-pad squares as retail | #1024 |
+| `port-1000-drop-onto-occupied-pad-swaps` | A drop onto Veers's pad swaps Boba Fett and Veers, as in retail | #1000 |
+| `port-1021-maw-space-start`, `port-1021-maw-radar-zoom` | The Maw radar after #1021: grid and field discs, no asteroid blips; compare `../ui-retail-2026-12-02/retail-space-radar-asteroids-zoom.jpg` | #1021 |
+
+## Retail, Empire GC again: a hero over an enemy planet, lane colours
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-1067-empire-day1-lanes` | Day 1 as the Empire: the lane south from Byss is white while Byss's owner is unseen | #1067 |
+| `retail-1067-byss-lane-red-once-seen`, `retail-318-1067-boba-over-enemy-byss` | Boba Fett's stealth fleet in orbit over Rebel Byss: Byss's label, blip and lane turn red once its owner is seen; with the fleet selected the command bar shows no ability row | #318, #1067 |
