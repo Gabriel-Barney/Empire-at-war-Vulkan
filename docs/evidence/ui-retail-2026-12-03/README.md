@@ -111,3 +111,60 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `retail-1037-1083-coruscant-closeup-paused-shield-pad`, `retail-1037-pause-banner-zoom` | Galactic pause: the "Game Paused" banner with a red "Resume Game" button under it. The close-up shows the garrison on the board and the Shield Generator in the 4th of 8 pads | #1037, #1083, #1068 |
 | `retail-48-battle-esc-menu`, `retail-48-quit-current-game-confirm` | Tactical Esc menu (a gap between Options and Quit Game) and its "Quit Current Game?" confirmation, which replaces the menu | #48 |
 | `port-48-galactic-esc-menu`, `port-48-quit-game-confirm` | The port's galactic Esc menu and its "Quit Game" confirmation, drawn over the menu | #48 |
+
+## Port by-eye checks, build of main at dcf92227
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1035-game-dialog`, `port-1035-game-dialog-zoom` | Game options: step buttons at both slider ends (one click moves one step); the thumb is narrow and the checkbox labels white (retail: wide thumb, yellow labels) | #1035, follow-up |
+| `port-1032-gc-setup-custom-maps` | GC setup: Custom Maps shown greyed out; no map picture yet | #1032 |
+| `port-1067-empire-day1-lanes`, `port-1067-lanes-zoom` | Clusters as the Empire, day 1: the lane south from Byss and the Dantooine–Wayland lane are white | #1067 |
+| `port-1068-coruscant-closeup-eight-pads` | Coruscant close-up: 8 pads | #1068 |
+| `port-1048-blip-switches-map-manaan`, `port-1048-back-manaan-closeup` | A click on Manaan's blip with Coruscant's map open switches the map to Manaan (Unit Cap 2/10, Building Cap 0/2); Back shows Manaan's close-up, whose planet is drawn red (retail: blue ocean) | #1048, #1027 |
+| `port-1055-1040-maw-load-screen`, `port-1055-maw-start` | The Maw space skirmish: the load screen and the planet panel name The Maw | #1055, #1040 |
+| `port-maw-cohesion-over-planet-panel-zoom` | "Fleet cohesion: Loose (O)" drawn over the planet panel's top frame; a Tech row in the space panel (retail has none) | follow-up |
+| `port-1054-radar-click-moved-camera` | A single click on the radar moved the camera | #1054 |
+| `port-1037-tactical-paused`, `port-1037-pause-banner-zoom` | Tactical pause: the framed banner with a red Resume Game button | #1037 |
+| `port-48-battle-esc-menu`, `port-48-battle-quit-confirm` | The port's battle Esc menu (no gap) and its "Quit Game" confirmation over the menu | #48 |
+| `port-1019-1081-atst-double-ring-zoom` | A selected AT-ST: ring about the walker's size, drawn as two thin concentric lines | #1019, #1081 |
+| `port-1060-waypoints-selection-kept` | Waypoint mode: three left clicks; the AT-ST follows them and stays selected | #1060 |
+
+### Heart of the Maw as the Zann Consortium (Easy), same build, galactic time paused
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-75-rename-ship-prompt-zoom` | Double-click on an unnamed StarViper's pad: the Rename ship prompt, empty, its hint line inside the box | #75 |
+| `port-75-renamed-ship-tooltip-paused` | Still paused: the pad's tooltip reads the new name, "Viper One" | #75 |
+| `port-75-rename-prompt-current-name-zoom` | The prompt reopened on that pad starts with "Viper One" | #75 |
+| `port-75-rename-fleet-prompt` | Double-click on the faction icon by the "Fleet 1" label: the Rename fleet prompt | #75 |
+| `port-75-fleet-name-tooltip-zoom` | Still paused: the icon's tooltip reads the new fleet name, "Zann Fleet" | #75 |
+| `port-75-fleet-drag-applies-after-tick` | Fleet 1's header icon dragged onto the Fleet 3 pane while paused: nothing changed until time ran, then the ships stood in Fleet 3; a 1000-credit unit bought on the same tick is queued | #75, #158 |
+| `port-158-zann-build-tooltip`, `port-158-zann-build-bar-zoom` | Felucia's Underworld build bar: green prices on every pad, the Grenadier's encyclopedia tooltip, land and space rows | #158 |
+| `port-158-zann-credits-filter-zoom` | The credits filter: "+680" under Felucia, "+128" under The Maw | #158 |
+| `port-queue-four-second-row-gone-zoom` | Felucia after a soldier and three 2400-credit units are queued: the bar's second row is gone | follow-up |
+| `port-queue-full-build-bar-zoom`, `port-queue-full-tooltip` | Five items queued: every land pad shows a blank disc in place of its picture; the tooltip reads "Production queue full" | follow-up |
+
+### Retail, Empire GC (Clusters, Easy): a full production queue at Coruscant
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-queue-full-coruscant`, `retail-queue-full-build-bar-zoom` | Five structures queued over the orange lights: the remaining pads keep their pictures and green prices | follow-up |
+| `retail-queue-full-tooltip` | Hovering a pad: the Mining Facility card and the "Production queue full" tooltip | follow-up |
+
+### Assault on Hoth land skirmish, port (dcf92227) then retail
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1040-hoth-load-screen` | Port load screen: title "Hoth", weather Clear / Snow / Blizzard, terrain and population fields, map picture | #1040 |
+| `port-52-hoth-snow-phase`, `port-52-hoth-snow-phase-zoom` | About 40 s in, the snow weather icon is up: a few faint white flakes, no drifting snow layer | #52, follow-up |
+| `port-52-hoth-after-snow-phase` | A minute later: the weather icon is gone | #52 |
+| `retail-1040-hoth-load-screen` | Retail load screen: "Land Battle at Hoth", widescreen | #1040 |
+| `retail-52-hoth-snow`, `retail-52-hoth-snow-zoom`, `retail-52-hoth-snow-30s-later` | Retail with the snow icon up from the start: dense white flakes and a blue-white blowing-snow layer drifting over the ground | #52, follow-up |
+
+### Retail with Video > Widescreen unticked (3840 × 2160), Kessel; the setting was ticked again afterwards
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-1095-4x3-battle-esc-menu` | The battle Esc menu, with the empty slot between Options and Quit Game | #1095 |
+| `retail-1095-4x3-quit-current-game` | Quit Game: the menu goes away and "Quit Current Game?" shows. The box is the same size as with Widescreen ticked (`retail-48-quit-current-game-confirm`) | #1095, #1093 |
+| `retail-1095-4x3-no-returns-to-menu` | No: the Esc menu comes back | #1095 |
