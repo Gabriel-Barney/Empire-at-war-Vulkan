@@ -90,4 +90,21 @@ private:
     std::vector<Shell> shells_;  // ascending component index
 };
 
+// #1038 (the shell scene pick inside 0x2fbc70 [H]): the mesh of a shell under a MODEL-space point, -1 for none.
+// - The ray test 0x14c520 skips a mesh without the ALO collision flag, and one on a hidden bone. The ALO hidden flag
+//   does not skip it, so the hidden placeholder quads are hit.
+// - [port] The mesh of another faction (_ALT<n>, n != the shell's alternate) counts as being on a hidden bone.
+// - The triangle test 0x13e900 has no alpha test.
+// - The nearest hit wins. The shells are drawn with an ortho camera looking down -Z, so the nearest is the largest z.
+int32_t shell_mesh_at(const ShellSet::Shell& shell, Vec2f model_point);
+
+// #1038: whether the shells stop the world hover pick at canvas point `p` (+Y up). At 0x2f680 [H], a component out of
+// 0x2fbc70 skips the world pick 0x36600. The first visible, active shell (ShellSet order) with a mesh under `p` decides:
+// - a mesh named after no component blocks: 0x2fae90 falls back to generic_collision (id 0x27c), so the solid
+//   faceplate (Empire / Rebel / Underworld_Faceplate_ALT<n>) blocks;
+// - a component with No_Hidden_Collision (tqueueNN, queueNN, ...) lets the pick through. When it is hidden, 0x2fbc70
+//   gives no component; when it is shown, the HUD's own hit test has it;
+// - any other component blocks (s_select_NN, even while hidden).
+bool shells_block_world(const ShellSet& shells, const HudLayout& layout, const ComponentTable& table, Vec2f p);
+
 }  // namespace alamo::ui

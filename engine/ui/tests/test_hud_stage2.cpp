@@ -8,6 +8,7 @@
 #include <span>
 #include <utility>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -76,7 +77,7 @@ const char* kStage2Xml = R"(<?xml version="1.0"?>
     <Blank_Texture_Name>i_special_border_button.tga</Blank_Texture_Name><Build_Texture_Name>i_button_sa_recharge.tga</Build_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="special_border_00"><Type>TextButton</Type><Base_Layer>2</Base_Layer>
     <Icon_Alternate_Texture_Name>i_special_border_full.tga i_special_border_left.tga i_special_border_center.tga i_special_border_right.tga</Icon_Alternate_Texture_Name></CommandBarComponent>
-  <CommandBarComponent Name="tqueue00"><Type>TextButton</Type><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
+  <CommandBarComponent Name="tqueue00"><Type>TextButton</Type><No_Hidden_Collision>True</No_Hidden_Collision><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
     <Build_Texture_Name>i_button_build.tga</Build_Texture_Name><Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size></CommandBarComponent>
   <CommandBarComponent Name="Build_00"><Type>TextButton</Type><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
     <Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>7</Font_Point_Size><Text_Offset2>0 -20</Text_Offset2>
@@ -349,6 +350,98 @@ void test_shell_models() {
     CHECK2(!layout.placement(static_cast<uint32_t>(t.find("radar"))).placed);
 }
 
+// #1038 (0x2fbc70's shell pick, 0x2f680 [H]): which points of a shell stop the world hover pick. A synthetic bar:
+// - the faction faceplates (collision on, z -1), model x 0..1000, y 0..160;
+// - the hidden tqueue00 placeholder (collision on, z +1, No_Hidden_Collision) over the faceplate's top edge;
+// - the hidden s_select_00 placeholder (collision on, z +4) on the faceplate;
+// - a light strip above the faceplate whose mesh has no collision.
+void test_shell_pick() {
+    auto m = std::make_shared<assets::ModelAsset>();
+    m->name = "I_TACTICAL_CONTROLS.ALO";
+    assets::Skeleton& sk = m->skeleton;
+    auto bone = [&](const char* n, float x, float y, float z) {
+        sk.names.emplace_back(n);
+        sk.parents.push_back(sk.names.size() == 1 ? -1 : 0);
+        sk.visible.push_back(1);
+        sk.billboard_mode.push_back(0);
+        assets::Mat3x4 l;
+        l.m[0][3] = x;
+        l.m[1][3] = y;
+        l.m[2][3] = z;
+        sk.bind_local.push_back(l);
+    };
+    bone("Root", 0, 0, 0);
+    bone("Empire_Faceplate_ALT0", 500, 60, -1);
+    bone("Rebel_Faceplate_ALT1", 500, 60, -1);
+    bone("tqueue00", 300, 150, 1);
+    bone("s_select_00", 380, 50, 4);
+    bone("lights", 500, 190, 0);
+    sk.finalize();
+    // A quad (two triangles) from (x0, y0) to (x1, y1), in bone space.
+    auto quad = [&](const char* n, uint32_t b, bool hidden, bool collision, float x0, float y0, float x1, float y1) {
+        assets::MeshInfo mi;
+        mi.name = n;
+        mi.attach_bone = b;
+        mi.hidden = hidden;
+        mi.collision_enabled = collision;
+        mi.first_submesh = static_cast<uint32_t>(m->submeshes.size());
+        mi.submesh_count = 1;
+        m->meshes.push_back(mi);
+        assets::Submesh s;
+        s.mesh = static_cast<uint32_t>(m->meshes.size() - 1);
+        s.attach_bone = b;
+        s.vertex_count = 4;
+        s.vertices.assign(4u * assets::vertex_stride(assets::VertexLayout::Static), 0);
+        const float xy[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+        for (size_t v = 0; v < 4; ++v) {
+            const float pos[3] = {xy[v][0], xy[v][1], 0.0f};
+            std::memcpy(s.vertices.data() + v * assets::vertex_stride(assets::VertexLayout::Static), pos, sizeof pos);
+        }
+        s.index_count = 6;
+        const uint16_t idx[6] = {0, 1, 2, 0, 2, 3};
+        s.indices.assign(reinterpret_cast<const uint8_t*>(idx), reinterpret_cast<const uint8_t*>(idx) + sizeof idx);
+        m->submeshes.push_back(std::move(s));
+    };
+    quad("Empire_Faceplate_ALT0", 1, false, true, -500, -60, 500, 100);
+    quad("Rebel_Faceplate_ALT1", 2, false, true, -500, -60, 500, 100);
+    quad("tqueue00", 3, true, true, -27, -27, 27, 27);
+    quad("s_select_00", 4, true, true, -25, -25, 25, 25);
+    quad("lights", 5, false, false, -500, -20, 500, 20);
+    const ComponentTable t = stage2_table();
+    ShellSet set;
+    set.load(t, [&](std::string_view) -> std::shared_ptr<const assets::ModelAsset> { return m; }, {}, nullptr);
+    CHECK2(set.shells().size() == 1);
+    if (set.shells().size() != 1) return;
+    const uint32_t sc = set.shells()[0].component;
+    // Model-space picks: the nearest collision mesh, the ALO hidden flag ignored, another faction's faceplate skipped.
+    const ShellSet::Shell& sh = set.shells()[0];
+    CHECK2(shell_mesh_at(sh, {100, 140}) == 0 && shell_mesh_at(sh, {300, 140}) == 2 && shell_mesh_at(sh, {380, 50}) == 3);
+    CHECK2(shell_mesh_at(sh, {500, 190}) == -1 && shell_mesh_at(sh, {500, 400}) == -1 && shell_mesh_at(sh, {-5, 10}) == -1);
+    HudLayout layout;
+    set.apply(layout);
+    for (auto [w, h] : {std::pair{1024u, 768u}, std::pair{1920u, 1080u}}) {
+        const HudCanvas cv = HudCanvas::make(w, h);
+        layout.update(cv, t);
+        const Vec2f o = layout.shell_offset(sc);
+        auto blocks = [&](float x, float y) { return shells_block_world(set, layout, t, {o.x + x, o.y + y}); };
+        CHECK2(blocks(100, 140) && blocks(900, 10));  // the solid faceplate: generic_collision
+        CHECK2(blocks(380, 50));                        // the slot placeholder s_select_00, hidden
+        CHECK2(!blocks(300, 140));                      // tqueue00 (No_Hidden_Collision) in front of the faceplate
+        CHECK2(!blocks(500, 190) && !blocks(500, 400)); // the light strip (no collision) and the world above the bar
+    }
+    const HudCanvas cv = HudCanvas::make(1024, 768);
+    const Vec2f o = layout.shell_offset(sc);
+    set.set_alt(sc, 1);  // the Rebel faceplate
+    CHECK2(shells_block_world(set, layout, t, {o.x + 100, o.y + 140}));
+    set.set_alt(sc, 2);  // no faceplate of that faction
+    CHECK2(!shells_block_world(set, layout, t, {o.x + 100, o.y + 140}) && shells_block_world(set, layout, t, {o.x + 380, o.y + 50}));
+    set.set_alt(sc, 0);
+    set.set_visible(sc, false);  // a hidden shell picks nothing
+    set.apply(layout);
+    layout.update(cv, t);
+    CHECK2(!shells_block_world(set, layout, t, {o.x + 100, o.y + 140}));
+}
+
 #ifdef ALAMO_UI_HAVE_VFS
 void test_real_shell() {
     const char* root = std::getenv("ALAMO_FOC_DATA");
@@ -416,6 +509,23 @@ void test_real_shell() {
                 movie_bone = near2(b.x, 51, 1.0f) && near2(b.y, 288, 1.0f);
             }
         CHECK2(movie_bone);
+    }
+    // #1038: the shell pick on the shipped bar (Empire faceplate, alt 0): the hidden slot and queue placeholders, then the
+    // faceplate where they are not; above the bar, nothing.
+    {
+        auto mesh_name = [&](float x, float y) {
+            const int32_t m = shell_mesh_at(*tac, {x, y});
+            return m >= 0 ? tac->model->meshes[static_cast<size_t>(m)].name : std::string("-");
+        };
+        for (const ShellBone& b : tac->info.bones)
+            if (_stricmp(b.name.c_str(), "s_select_00") == 0 || _stricmp(b.name.c_str(), "tqueue00") == 0) {
+                const std::string n = mesh_name(b.x + b.rect_center.x, b.y + b.rect_center.y);
+                std::printf("real shell pick at %s: %s\n", b.name.c_str(), n.c_str());
+                CHECK2(_stricmp(n.c_str(), b.name.c_str()) == 0);
+            }
+        for (const auto [x, y] : {std::pair{512.0f, 10.0f}, std::pair{700.0f, 40.0f}, std::pair{512.0f, 400.0f}})
+            std::printf("real shell pick at (%.0f, %.0f): %s\n", static_cast<double>(x), static_cast<double>(y), mesh_name(x, y).c_str());
+        CHECK2(mesh_name(512.0f, 10.0f) == "Empire_Faceplate_ALT0" && mesh_name(512.0f, 400.0f) == "-");
     }
     for (const char* n : {"Text_Planet_tactical", "Text_Tactical_Tech", "Text_Planetary_Pop"})
         if (const int32_t ci = table.find(n); ci >= 0) {
@@ -2590,6 +2700,7 @@ void test_tactical_stage2() {
 int run_stage2_tests() {
 #ifdef ALAMO_UI_HAVE_ASSETS
     test_shell_models();
+    test_shell_pick();
 #ifdef ALAMO_UI_HAVE_VFS
     test_real_shell();
     test_real_shell_fleet_tabs();
