@@ -1581,6 +1581,138 @@ void test_double_click_move() {
     CHECK(o.empty() && acks.empty());
 }
 
+// #1060: the Waypoint toggle (c_button03 / key slot 23) arms the waypoint cursor 0x1f (0x39980 [H]). A left click is then a
+// ground move at the cursor (actions 10 / 1 -> 0x41f70 -> 0x3b360), never a select or a clear; a right click without Alt
+// turns the toggle off and gives no order (action 13 / 4); with Alt it is a ground move whatever is under the cursor.
+void test_waypoint_toggle_clicks() {
+    using T = commands::EventType;
+    World w;
+    OrderContext land = w.ctx();
+    land.mode = UiMode::Land;
+    Bindings keys;
+    InputState in;
+    OrderTranslator ot;
+    ot.set_selection({3, 5});
+    Script s;
+    std::vector<MoveAck> acks;
+    auto run = [&](const OrderContext& c, size_t mark) {
+        feed(in, ot, keys, c, s, mark);
+        acks = ot.take_move_acks();
+        return ot.take_orders();
+    };
+    auto pause = [&] {
+        for (int i = 0; i < 40; ++i) s.idle();
+    };
+    const std::vector<uint32_t> sel{3, 5};
+
+    // a right facing drag first: its anchor must not turn the later left clicks into facing moves
+    size_t mark = s.frames.size();
+    s.move(500, 400);
+    s.down(Button::Right);
+    s.move(560, 420);
+    s.up(Button::Right);
+    std::vector<UiOrder> o = run(land, mark);
+    CHECK(o.size() == 1 && o[0].event.type() == T::MoveToPositionFacing);
+
+    // three left clicks on the ground: three waypoints; the first starts the path (0x04), the next append (0x0C, queued).
+    // The selection and the toggle stay.
+    ot.toggle_move_toggle(MoveToggle::Waypoint);
+    pause();
+    mark = s.frames.size();
+    s.click(Button::Left, 500, 200);
+    pause();
+    s.click(Button::Left, 550, 250);
+    pause();
+    s.click(Button::Left, 600, 300);
+    o = run(land, mark);
+    const bool moves = o.size() == 3 && std::all_of(o.begin(), o.end(), [](const UiOrder& u) {
+                           return u.event.type() == T::MoveToPosition && u.voice && !u.double_click;
+                       });
+    CHECK(moves);
+    if (moves) {
+        CHECK(o[0].event.u("flags") == 0x04 && !o[0].queued);
+        CHECK(o[1].event.u("flags") == 0x0C && o[1].queued && o[2].event.u("flags") == 0x0C && o[2].queued);
+        Vec3 p;
+        CHECK(ray_plane_z(pixel_ray(land.view, 500, 200), 0.0f, p));
+        CHECK(o[0].event.u("x") == qcode(p.x) && o[0].event.u("y") == qcode(p.y));
+    }
+    CHECK(acks.size() == 3 && ot.selection() == sel && ot.move_toggle_armed(MoveToggle::Waypoint));
+
+    // a left click on the own unit 5 is a ground point too: a waypoint, not a select
+    int32_t ux = 0, uy = 0;
+    w.screen({60, 0, 0}, ux, uy);
+    pause();
+    mark = s.frames.size();
+    s.click(Button::Left, ux, uy);
+    o = run(land, mark);
+    CHECK(o.size() == 1 && o[0].event.type() == T::MoveToPosition && o[0].event.u("flags") == 0x0C && ot.selection() == sel);
+
+    // a left double click: the first click's waypoint only (action 11 does nothing for 0x1f; the last release is swallowed)
+    pause();
+    mark = s.frames.size();
+    s.click(Button::Left, 650, 150);
+    s.down(Button::Left);
+    s.up(Button::Left);
+    o = run(land, mark);
+    CHECK(o.size() == 1 && o[0].event.type() == T::MoveToPosition && ot.selection() == sel);
+
+    // a right click without Alt turns waypoint mode off and gives no order
+    pause();
+    mark = s.frames.size();
+    s.click(Button::Right, 500, 200);
+    o = run(land, mark);
+    CHECK(o.empty() && acks.empty() && !ot.move_toggle_armed(MoveToggle::Waypoint) && ot.selection() == sel);
+    // ...after which a left click on the ground clears the selection as usual
+    pause();
+    mark = s.frames.size();
+    s.click(Button::Left, 650, 150);
+    o = run(land, mark);
+    CHECK(o.size() == 1 && o[0].event.type() == T::Select && o[0].event.ids("ids").empty());
+
+    // Alt + right click with the toggle armed: a ground move even over the hostile 9; the toggle stays
+    ot.set_selection({3, 5});
+    ot.toggle_move_toggle(MoveToggle::Waypoint);
+    int32_t hx = 0, hy = 0;
+    w.screen({-300, 200, 0}, hx, hy);
+    pause();
+    s.key(vk::kAlt, true);
+    mark = s.frames.size();
+    s.click(Button::Right, hx, hy);
+    s.key(vk::kAlt, false);
+    o = run(land, mark);
+    CHECK(o.size() == 1 && o[0].event.type() == T::MoveToPosition && ot.move_toggle_armed(MoveToggle::Waypoint));
+
+    // nothing selected: a left click gives no order and no select
+    ot.set_selection({});
+    pause();
+    mark = s.frames.size();
+    s.click(Button::Left, 500, 200);
+    o = run(land, mark);
+    CHECK(o.empty() && acks.empty());
+
+    // the alternate scheme: a left click on the own unit 5 is a waypoint too, and an unmoved right click without Alt turns
+    // the toggle off before its usual clear
+    OrderTranslator alt;
+    InputState ain;
+    ain.set_exact_right_click(true);
+    alt.set_alternate_mouse(true);
+    alt.set_selection({3, 5});
+    alt.toggle_move_toggle(MoveToggle::Waypoint);
+    Script a;
+    mark = a.frames.size();
+    a.click(Button::Left, ux, uy);
+    feed(ain, alt, keys, land, a, mark);
+    std::vector<UiOrder> ao = alt.take_orders();
+    CHECK(ao.size() == 1 && ao[0].event.type() == T::MoveToPosition && alt.selection() == sel);
+    mark = a.frames.size();
+    for (int i = 0; i < 40; ++i) a.idle();
+    a.click(Button::Right, 650, 150);
+    feed(ain, alt, keys, land, a, mark);
+    ao = alt.take_orders();
+    CHECK(!alt.move_toggle_armed(MoveToggle::Waypoint));
+    CHECK(ao.size() == 1 && ao[0].event.type() == T::Select && ao[0].event.ids("ids").empty());
+}
+
 void test_session() {
     Script s;
     s.idle();
@@ -1886,6 +2018,7 @@ int main() {
     test_orders();
     test_orders_alternate();
     test_double_click_move();
+    test_waypoint_toggle_clicks();  // #1060
     test_orders_diplomacy();  // #549
     test_session();
     if (g_fail) {

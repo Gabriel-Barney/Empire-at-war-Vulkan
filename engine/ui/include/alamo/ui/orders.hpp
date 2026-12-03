@@ -80,6 +80,11 @@ inline constexpr uint8_t kAttackMove = 0x01, kGuardMove = 0x02, kPlayerOrder = 0
 // - A ground move (0x3b360) or an object move clears GuardMove, Attack and Move; AttackMove and Waypoint stay armed until
 //   flipped off. An attack order (0x3c220) clears nothing.
 // - A left click on nothing with Attack (else Move) armed clears that toggle instead of the selection.
+// - #1060 (0x39980 returns the waypoint cursor 0x1f when Waypoint is armed and Attack / Move are not, whatever is under the
+//   cursor; 0x30fc0 [H]): a left click is a ground move at the cursor (a waypoint: the first starts the path, later ones
+//   append with 0x08), never a select or a clear, and never a facing move; a left double click adds nothing. A right
+//   click without Alt turns Waypoint off and gives no order (the alternate scheme's unmoved right click then clears as
+//   usual); with Alt it is a ground move at the cursor. A right double click adds nothing.
 enum class MoveToggle : uint8_t { AttackMove, GuardMove, Waypoint, Attack, Move };
 
 // Move acknowledgement (spec §2.3, `0x418b0`), one per ground move order the translator emits; the host spawns it.
@@ -206,7 +211,9 @@ private:
     uint8_t move_flags(const InputState& in, bool dbl);
     void right_release(const InputState& in, const OrderContext& ctx);
     void right_double(const InputState& in, const OrderContext& ctx);
-    void ground_move(const InputState& in, const OrderContext& ctx, int32_t px, int32_t py, bool dbl);
+    void ground_move(const InputState& in, const OrderContext& ctx, int32_t px, int32_t py, bool dbl, bool facing_ok = true);
+    // #1060: the cursor action 0x1f of 0x39980 - Waypoint armed, Attack and Move not.
+    bool waypoint_cursor() const;
     void tactical(const InputState& in, const OrderContext& ctx);
     void galactic(const InputState& in, const OrderContext& ctx);
     bool ground_point(const OrderContext& ctx, int32_t px, int32_t py, Vec3& out) const;
