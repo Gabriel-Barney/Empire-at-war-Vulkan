@@ -128,8 +128,8 @@ std::string default_video_profile_path();  // "" when %LOCALAPPDATA% is unset
 bool load_video_profile(const std::string& path, VideoProfile& p);
 bool save_video_profile(const std::string& path, const VideoProfile& p);
 // The original's advanced detail options that map onto the renderer's frame options, applied on top of the view's own
-// options: Mesh detail -> RecordOptions::lod_detail (slider / 100, legacy docs/re/RENDER.md §5), Shadow detail 0 -> no shadow volumes
-// [inferred: the dialog has no separate Shadow volumes check], Bloom (off: strength 0), Heat distortions (off: distortion
+// options: Mesh detail -> RecordOptions::lod_detail (slider / 100, legacy docs/re/RENDER.md §5), Shadow detail level 0 (Off) -> no
+// shadow volumes [inferred: the dialog has no separate Shadow volumes check], Bloom (off: strength 0), Heat distortions (off: distortion
 // amount 0), Soft shadows -> RecordOptions::soft_shadows (the checkbox now turns them on as well as off; they need shadows;
 // playtest 3 fixed the darkened frame in Renderer::render), Shader detail -> RecordOptions::shader_detail (0..3, 0 = no
 // shadow volumes + hard darken, caps water), Water detail -> RecordOptions::water_detail (0..2 reflection / refraction
@@ -138,6 +138,8 @@ void apply_detail_options(render::RecordOptions& o, const ui::AdvancedVideoSetti
 // The other settings the renderer can bind to [M: the base game's slider-to-value tables are not recovered; these are
 // documented choices, all 100 / default = today's look]:
 //   shader_level(slider)  0..3  = round(slider * 3 / 100);   water_level(slider) 0..2 = round(slider * 2 / 100)
+//   shadow_level(slider)  0..3  = round(slider * 3 / 100): retail's ShadowDetail (its slider's four positions, #1023), for
+//                               the blob shadows (render/blob_shadows.hpp; 0 = no shadows, 3 = kPortShadowDetailOn, the default)
 //   texture_reduction(slider)   top mips skipped by Renderer::set_texture_reduction: 2 - round(slider * 2 / 100) (100: none, 0: two)
 //   particle_detail(slider)     ParticleWorld::set_detail: slider / 100 (ANIM_PARTICLES B.4: the option is 0..1)
 //   environment_fade_scale(slider)  Object_Fade_Begin / End scale for the battle camera: 0.6 + 0.4 * slider / 100
@@ -148,6 +150,7 @@ void apply_detail_options(render::RecordOptions& o, const ui::AdvancedVideoSetti
 //                               each at its one quality: taa_weight / taa_sharpen stay the renderer defaults; an MSAA count the
 //                               device lacks is lowered by the renderer (Renderer::msaa_samples)
 int shader_level(int32_t slider);
+int shadow_level(int32_t slider);
 int water_level(int32_t slider);
 uint32_t texture_reduction(int32_t slider);
 float particle_detail(int32_t slider);

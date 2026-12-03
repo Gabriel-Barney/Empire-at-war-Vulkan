@@ -198,13 +198,16 @@ inline constexpr const char32_t* kUpscaleRatioLabels[2][5] = {{U"1x", U"1.5x", U
                                                               {U"1x", U"1.7x", U"2x", U"2.3x", U"3x"}};
 // The seven detail options. Four levels where the renderer has four steps (Shader) or a continuous scale (Particle, Mesh,
 // Environment); three where it has three (Texture: top mips skipped 2 / 1 / 0, Water: reflection targets 0 / 1 / 2);
-// Shadow is on or off (any value above 0 draws shadows). Each list ends at the value the old slider's Max stood for.
+// Shadow has the four positions of retail's slider, its ShadowDetail 0..3 (#1023; game_display.hpp shadow_level): Off draws
+// no shadows, Low / Medium / High draw them, the blob-shadow types below their Blob_Shadow_Below_Detail_Level as blobs
+// (render/blob_shadows.hpp). Each list ends at the value the old slider's Max stood for.
 inline constexpr LevelChoice kLevels4[] = {
     {0, 0, U"Low", "TEXT_LOW"}, {40, 17, U"Medium"}, {75, 50, U"High", "TEXT_HIGH"}, {100, 84, U"Ultra"}};
 inline constexpr LevelChoice kLevels3[] = {{0, 0, U"Low", "TEXT_LOW"}, {40, 25, U"Medium"}, {100, 75, U"High", "TEXT_HIGH"}};
 inline constexpr LevelChoice kTextureChoices[] = {
     {0, 0, U"Low - quarter size"}, {40, 25, U"Medium - half size"}, {100, 75, U"High - full size"}};
-inline constexpr LevelChoice kShadowChoices[] = {{0, 0, U"Off", "TEXT_OFF"}, {100, 1, U"On"}};
+inline constexpr LevelChoice kShadowChoices[] = {
+    {0, 0, U"Off", "TEXT_OFF"}, {40, 17, U"Low", "TEXT_LOW"}, {75, 50, U"Medium"}, {100, 84, U"High", "TEXT_HIGH"}};
 // [port-text-end]
 // The index of the level a stored value falls in.
 constexpr size_t level_index(std::span<const LevelChoice> choices, int32_t value) {

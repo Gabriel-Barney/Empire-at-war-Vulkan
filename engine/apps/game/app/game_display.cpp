@@ -550,6 +550,7 @@ int32_t slider_clamp(int32_t v) { return std::clamp(v, 0, 100); }
 }  // namespace
 
 int shader_level(int32_t slider) { return (slider_clamp(slider) * 3 + 50) / 100; }
+int shadow_level(int32_t slider) { return (slider_clamp(slider) * 3 + 50) / 100; }
 int water_level(int32_t slider) { return (slider_clamp(slider) * 2 + 50) / 100; }
 uint32_t texture_reduction(int32_t slider) { return static_cast<uint32_t>(2 - (slider_clamp(slider) * 2 + 50) / 100); }
 float particle_detail(int32_t slider) { return static_cast<float>(slider_clamp(slider)) / 100.0f; }
@@ -640,7 +641,7 @@ float render_scale_value(int32_t percent) {
 
 void apply_detail_options(render::RecordOptions& o, const ui::AdvancedVideoSettings& s) {
     o.lod_detail = static_cast<float>(std::clamp(s.mesh, 0, 100)) / 100.0f;
-    if (s.shadow <= 0) o.shadows = false;
+    if (shadow_level(s.shadow) <= 0) o.shadows = false;
     o.soft_shadows = s.soft_shadows && o.shadows;  // the checkbox turns them on as well as off (playtest 3)
     o.shader_detail = shader_level(s.shader);
     o.water_detail = water_level(s.water);
