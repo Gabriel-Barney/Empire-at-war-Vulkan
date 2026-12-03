@@ -1859,6 +1859,38 @@ void test_tactical_hud() {
         CHECK(hud.stats().radar_blips == 3);
         types[0].visible_on_radar_when_fogged = false;
         units[3].contained = false;
+        {  // #1069 the space radar's look (0x2696f0 / 0x35b4d0 / 0x26b700 [H])
+            const auto count = [&](Rgba8 c, bool turned) {
+                size_t n = 0;
+                for (uint32_t l = 0; l < kHudLayers; ++l)
+                    for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha)) n += q.color == c && q.has_corners == turned;
+                return n;
+            };
+            hud.build(fr, units, types);
+            // the base fill: RADARMAP.XML's SPACE colour, opaque (no settings: FoC's 12, 30, 51, 255)
+            CHECK(count(Rgba8{12, 30, 51, 255}, false) == 1);
+            RadarSettings rs;
+            rs.space_fill = {1, 2, 3, 255};
+            fr.radar_settings = &rs;
+            hud.build(fr, units, types);
+            CHECK(count(Rgba8{1, 2, 3, 255}, false) == 1 && count(Rgba8{12, 30, 51, 255}, false) == 0);
+            fr.radar_settings = nullptr;
+            // a neutral owner's icon: the neutral faction's colour (unit 2 is the unselected one; selected ones keep the
+            // selection colour)
+            fr.radar_neutral = [](int32_t owner) { return owner == 0; };
+            fr.radar_neutral_color = {100, 100, 100, 255};
+            hud.build(fr, units, types);
+            CHECK(count(Rgba8{100, 100, 100, 255}, false) == 1);
+            units[2].background = true;  // In_Background: white, not the owner's colour
+            hud.build(fr, units, types);
+            CHECK(count(Rgba8{100, 100, 100, 255}, false) == 0);
+            units[2].background = false;
+            fr.radar_neutral = {};
+            // the camera frame: solid white lines (at most 4, clipped to the radar), no dotted stand-in
+            const uint32_t lines = hud.stats().radar_frame_lines;
+            CHECK(lines >= 1 && lines <= 4 && count(Rgba8{255, 255, 255, 255}, true) == lines);
+            CHECK(count(Rgba8{255, 255, 255, 200}, false) == 0);
+        }
     }
     CHECK(digest != 0);
 }

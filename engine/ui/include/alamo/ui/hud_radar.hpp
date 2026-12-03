@@ -49,6 +49,9 @@ struct RadarSettings {
     std::string space_backdrop = "i_radar_map_grid.tga", land_backdrop = "i_radar_map_grid.tga";
     Rgba8 space_fow{25, 66, 120, 100}, land_fow{10, 10, 10, 100};
     Rgba8 space_asteroid{103, 130, 139, 127}, space_asteroid_border{174, 171, 200, 127};
+    // #1069 (the radar base layer R+0xc8, 0x2696f0 [H]; its use in space [M]): with no terrain every texel is the terrain
+    // category colour <Color name="space"> (FoC 12, 30, 51, 255, opaque); the fog is laid over it.
+    Rgba8 space_fill{12, 30, 51, 255};
     std::map<std::string, PassabilityPalette> palettes;  // by upper-case biome name ("DEFAULT", "TEMPERATE", ...)
     // #727 Use_Event_System (docs/re/RADAR_BLIPS_AND_BOX.md "Use_Event_System"): false = RadarEvents::add places no
     // event. The constructor sets it (0x355650 [H]); FoC Yes.
@@ -64,8 +67,11 @@ struct RadarSettings {
 // Space asteroid fields on the radar (RadarMap.xml Space_Asteroid_Field_Color / _Border_Color, legacy docs/re/UI.md §1.7): discs in
 // world units; the host lists the map's fields. #1021 (0x268fb0 [H]): retail paints them into their own layer, drawn after
 // the fog (the fog never covers a field) - see radar_field_layer.
+// #1069 (0x268fb0 / FUN_1407d5cc0 [H math; the box source M]): retail's field is an axis-aligned ellipse at the object's
+// position with semi-axes 0.5 x the model box's extent (rx, ry). Without them (rx or ry <= 0) a disc of `radius`.
 struct RadarField {
     float x = 0, y = 0, radius = 0;
+    float rx = 0, ry = 0;
 };
 struct RadarFieldPaint {
     std::span<const RadarField> fields;

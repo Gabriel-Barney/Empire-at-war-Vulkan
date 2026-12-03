@@ -125,7 +125,9 @@ struct RadarWalk {
                         if (block >= 0) pass_color(c, i);  // no block selected: "Unprocessed entry"
                         has_event = false;
                     }
-                // a terrain category colour (DEFAULT, GRASS, ...): read by the original, not used by the port's radar
+                // #1069: the terrain category colour SPACE is the space radar's base fill (0x2696f0 [H]); the others
+                // (DEFAULT, GRASS, ...) are read by the original, not used by the port's radar
+                if (cn == "SPACE") out.space_fill = color(c.text_trimmed(), out.space_fill);
             } else if (ascii_iequals(tag, "Radar_Map_Event")) {
                 const std::string key = name_attr(c);
                 RadarEventType t;  // the record defaults: scale 0.0125, duration 2.0, both flags false
@@ -260,14 +262,21 @@ std::vector<uint8_t> radar_field_layer(const RadarFieldPaint& fields, uint32_t s
     std::vector<uint8_t> out(n * 4, 0);
     const float span_x = fields.max_x - fields.min_x, span_y = fields.max_y - fields.min_y;
     if (fields.fields.empty() || !(span_x > 0.0f) || !(span_y > 0.0f)) return out;
-    // Fill mask A: the texel centre inside a field's disc.
+    // Fill mask A: the texel centre inside a field's ellipse (#1069; a disc without semi-axes).
+    const auto inside = [](const RadarField& fl, float wx, float wy) {
+        if (fl.rx > 0.0f && fl.ry > 0.0f) {
+            const float dx = (wx - fl.x) / fl.rx, dy = (wy - fl.y) / fl.ry;
+            return dx * dx + dy * dy <= 1.0f;
+        }
+        return std::hypot(wx - fl.x, wy - fl.y) <= fl.radius;
+    };
     std::vector<uint8_t> a(n, 0);
     for (uint32_t y = 0; y < size; ++y)
         for (uint32_t x = 0; x < size; ++x) {
             const float wx = fields.min_x + (static_cast<float>(x) + 0.5f) / static_cast<float>(size) * span_x;
             const float wy = fields.min_y + (static_cast<float>(y) + 0.5f) / static_cast<float>(size) * span_y;
             for (const RadarField& fl : fields.fields)
-                if (std::hypot(wx - fl.x, wy - fl.y) <= fl.radius) {
+                if (inside(fl, wx, wy)) {
                     a[static_cast<size_t>(y) * size + x] = 255;
                     break;
                 }

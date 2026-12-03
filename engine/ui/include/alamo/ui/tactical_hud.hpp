@@ -370,6 +370,10 @@ struct TacticalHudFrame {
     float ground_z = 0.0f;
     bool radar_colorize_selected = true;          // GameConstants Radar_Colorize_Selected_Units
     Rgba8 radar_selected_color{209, 255, 209, 255};
+    // #1069 (the blip colour 0x35b4d0 [H]): an icon is tinted with its owner's colour; a neutral owner's is the neutral
+    // faction's Color (FoC 100, 100, 100: grey), not the model's team colour. Null: no owner is neutral.
+    std::function<bool(int32_t owner)> radar_neutral;
+    Rgba8 radar_neutral_color{100, 100, 100, 255};
     // Order feedback.
     std::span<const HudWaypointLine> waypoints;
     // Tactical buy buttons (Build_00..05): the selected builder (kNoObject = none: no buttons) and its options (first
@@ -448,6 +452,7 @@ struct TacticalHudStats {
     uint32_t waypoint_dots = 0, reticles = 0, ack_dots = 0, queue_dots = 0, queue_markers = 0;
     uint32_t radar_icons = 0, radar_models = 0;  // blips drawn with Radar_Icon_Name; pings handed out as models
     uint32_t radar_grid_lines = 0;               // #1021 the backdrop grid's line quads
+    uint32_t radar_frame_lines = 0;              // #1069 the camera frame's solid lines (inside the radar)
     bool advisor_movie = false;                  // Movie_tactical drew the advisor loop this frame
     bool tooltip = false;
     bool pause_banner = false;          // Game Paused banner drawn
