@@ -285,6 +285,6 @@ Clusters as the Empire on Easy in both: structures bought at Coruscant, then at 
 | `retail-422-damaged-bar-zoom` | A damaged ship's health bar turns yellow under the shield bar | #422 |
 | `port-422-accuser-markers-zoom` | Port, The Maw space skirmish, the Accuser selected: a flag at the end of the bars, Piett's portrait floating above the bars with its own bar, own squadrons in small gold frames | #422 |
 | `retail-425-byss-win` | Retail tactical win screen at Byss: Battle Time 00:04:25, enemy losses Space Station Level 1, no salvage line | #425 |
-| `retail-48-byss-load-screen`, `port-48-byss-load-screen` | GC space battle load screen at Byss: the same fields, text and map picture; retail's title is red, the port's white; the port keeps the dialog's 4:3 shape (docs/DECISIONS.md "Dialogs keep their shape") | #48 |
+| `retail-48-byss-load-screen`, `port-48-byss-load-screen` | GC space battle load screen at Byss: the same fields, text and map picture; retail's title is red, the port's white; the port keeps the dialog's 4:3 shape (docs/DECISIONS.md "Graphics and display", the "Dialogs keep their shape" entry) | #48 |
 | `retail-48-options-*` | Retail Options: Audio, Video, Advanced Video, Keyboard (Unit Control), Game | #48 |
 | `port-48-options-*` | Port Options: Audio, Display, Graphics, Camera and Controls, Keyboard (Unit Control), Game, and the Display Mode drop-down open | #48 |
