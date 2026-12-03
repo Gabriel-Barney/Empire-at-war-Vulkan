@@ -239,6 +239,10 @@ public:
     // World AABB of a system (B.5 culling): per emitter the positions of its trail (live particles' spawn points) padded
     // by the emitter's reach; empty emitters a unit box at the system position.
     Aabb bounds(const SystemState& s) const;
+    // #1061 (legacy docs/re/WEATHER_VISUALS.md §1): the system has a weather emitter with live particles. Those draw in the
+    // cube around the camera, wherever the system sits (the scenario's system sits at the world origin), so the draw
+    // never culls such a system by bounds() and sorts it as at the eye.
+    static bool camera_relative(const SystemState& s);
     WorldStats stats() const;
     uint32_t gpu_capacity() const { return ranges_.capacity(); }
 

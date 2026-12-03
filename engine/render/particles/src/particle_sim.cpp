@@ -202,6 +202,15 @@ void ParticleWorld::reset_detail(EmitterState& e, float scale2) {
     const EmitterDef& d = *e.def;
     // Spawn-source-3 emitters are exempt unless they are weather (B.4).
     e.active = d.spawn_source == 3 && !d.weather ? e.pool : detail_active_count(e.pool, detail_, scale2);
+    if (d.weather) {
+        // #1061 (0x163c40 [H]): a weather particle lives exactly while its slot is active; it never dies on its own.
+        for (uint32_t i = 0; i < e.pool; ++i) {
+            if (e.life[i] < 0.0f || detail_slot_active(i, e.pool, e.active)) continue;
+            e.life[i] = -1.0f;
+            --e.live;
+            if (record_ && e.base != UINT32_MAX) pending_clears_.push_back({e.base + i, 1});  // dead on the GPU too
+        }
+    }
     e.free.clear();
     std::vector<uint8_t> pending(e.pool, 0);
     for (uint32_t s : e.pending_free) pending[s] = 1;
@@ -437,7 +446,10 @@ void ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
             const double limit = stop_now ? static_cast<double>(ed.stop_time) : static_cast<double>(a1);
             const uint64_t max_events = ed.use_bursts && ed.burst_count > 0 ? ed.burst_count : UINT64_MAX;
             if (ed.weather) {
-                // Weather: the pool filled once with random ages (B.4, SPEC 0x3D), wrapping forever.
+                // Weather: every active slot holds a particle with a random age, wrapping forever (B.4, SPEC 0x3D).
+                // #1061 (0x163c40 [H]): the intensity (Detail) only switches slots on and off, so the schedule keeps
+                // running and fills the slots that turn on later (a scenario that opens CLEAR, then rains); reset_detail
+                // kills the particles of the slots that turn off.
                 const float l = std::max(ed.lifetime, 0.001f);
                 uint32_t slot;
                 while (take_slot(e, slot)) {
@@ -448,7 +460,6 @@ void ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
                     if (pkt && pe >= 0)
                         pkt->spawns.push_back({slot, static_cast<uint32_t>(pe), e.age[slot], l, 1.0f, rng_.next(), -1, 0});
                 }
-                sc.stopped = true;
                 sc.age = a1;
                 return;
             }
@@ -566,6 +577,12 @@ Aabb ParticleWorld::bounds(const SystemState& s) const {
             for (const EmitterState::Sample& sm : e.trail) add(sm.pos);
     }
     return box;
+}
+
+bool ParticleWorld::camera_relative(const SystemState& s) {
+    for (const EmitterState& e : s.emitters)
+        if (e.live > 0 && e.def && e.def->weather) return true;
+    return false;
 }
 
 WorldStats ParticleWorld::stats() const {
