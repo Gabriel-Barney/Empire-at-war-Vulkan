@@ -19,7 +19,8 @@
 // [port] axis convention: canvas +X right, +Y UP (the ortho camera's convention, like world space); pixel
 // coordinates are top-left origin, +Y down (InputFrame / picking). Component offsets from
 // CommandBarComponents.xml (Offset, Text_Offset, ...) are read as canvas units with +Y DOWN (screen
-// convention: st_control_group "0 -32" puts the number above the unit) - see hud_world.hpp.
+// convention: st_control_group "0 -32" puts the number above the unit) - see hud_world.hpp. The button art offsets
+// (Icon_Offset, Mouse_Over_Offset, ...) are +Y up instead (hud_buttons.hpp, #1136).
 #pragma once
 #include <array>
 #include <cstdint>

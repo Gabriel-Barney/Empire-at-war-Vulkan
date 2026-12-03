@@ -22,7 +22,9 @@
 //   * Flash_Texture_Name alternates on / off every 0.25 s while flashing;
 //   * blink: Blink_Rate = seconds per on / off half period, for Blink_Duration seconds (65536 = forever); with
 //     Blink_Fade the alpha follows a cosine instead of on / off;
-//   * component offsets (Icon_Offset, Build_Dial_Offset, ...) are canvas units, +Y down (the stage-1 convention).
+//   * a selected Swap_Texture button with no Selected_Texture_Name draws no icon (the build tabs, #1136);
+//   * component offsets are canvas units: the art offsets (Icon_Offset, Mouse_Over_Offset, Disabled_Offset,
+//     Build_Dial_Offset, Overlay_Offset, ...) +Y up, the bone frame (#1136); Text_Offset / Text_Offset2 +Y down.
 // Tooltips (TooltipState): after GameConstants Tooltip_Delay (330 ms) of hover on a component with Tooltip_Text,
 // the text of key Tooltip_Text[tooltip index] is shown on layer 10 (tooltip_back frame, tooltip_left_text font),
 // wrapped at Max_Text_Width (or 200 units), [port] above-right of the cursor and kept inside the canvas.

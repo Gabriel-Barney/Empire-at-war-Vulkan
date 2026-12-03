@@ -21,7 +21,10 @@ const std::string* pick(const std::vector<std::string>& v, int32_t i) {
     return &v[static_cast<size_t>(std::clamp(i, 0, n - 1))];
 }
 
-Vec2f offset_down(Vec2f c, Vec2f off) { return {c.x + off.x, c.y - off.y}; }  // component offsets are +Y down
+Vec2f offset_down(Vec2f c, Vec2f off) { return {c.x + off.x, c.y - off.y}; }  // Text_Offset / Text_Offset2: +Y down
+// #1136: the art offsets (Icon_ / Mouse_Over_ / Disabled_ / Lower_Effect_ / Upper_Effect_ / Overlay_ / Build_Dial_Offset)
+// are +Y up, the bone frame: b_space_tab (0 -26) and b_planet_tab (0 32) meet between their bones [H].
+Vec2f offset_up(Vec2f c, Vec2f off) { return {c.x + off.x, c.y + off.y}; }
 
 Vec2f atlas_size(const TextureAtlas& atlas, const std::string* tex) {
     const AtlasEntry* e = tex && !tex->empty() ? atlas.find(*tex) : nullptr;
@@ -177,12 +180,16 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     if (box.x <= 0 || box.y <= 0) box = atlas_size(atlas, icon_name.empty() ? nullptr : &icon_name);
     if (box.x <= 0 || box.y <= 0) box = kFallbackButton;
     box = {box.x * (size.x > 0 ? 1.0f : sc), box.y * (size.y > 0 ? 1.0f : sc)};
+    // #1136 Swap_Texture (b_space_tab / b_planet_tab): each tab's icon is a picture of both tabs, drawn in one place, so a
+    // selected Swap_Texture button with no Selected_Texture_Name draws no icon and the other tab's picture shows [M: the
+    // retail captures show the unselected tab's picture; the reader is not traced].
+    if (r.selected && c.selected_texture.empty() && raw_flag(c, "SWAP_TEXTURE")) icon_name.clear();
 
     // Lower effect.
     if (r.lower_effect)
         if (const std::string* le = pick(c.lower_effect_texture, 0))
             add_atlas_quad(dl, layer, c.lower_effect_additive ? HudList::Additive : HudList::Alpha, atlas, *le,
-                           offset_down(center, c.lower_effect_offset), {}, sc, base);
+                           offset_up(center, c.lower_effect_offset), {}, sc, base);
     // Background.
     if (blank) add_atlas_quad(dl, layer, HudList::Alpha, atlas, *blank, center, {}, sc, base);
     // State texture: replaces the icon when it is a full-art variant (same atlas size), else a frame on top.
@@ -214,7 +221,7 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
                           !(state_opaque && !r.icon_override.empty());
     Rgba8 icon_col = base;
     if (vis == ButtonVisual::Disabled && c.disabled_darken) icon_col = mul(icon_col, Rgba8{128, 128, 128, 255});
-    const Vec2f icon_at = offset_down(center, c.icon_offset);
+    const Vec2f icon_at = offset_up(center, c.icon_offset);
     // Can_Animate: the current frame replaces the icon, or goes over it (Animate_Upper_Effect).
     const int32_t af = c.can_animate && r.anim_start >= 0.0
                            ? anim_frame(c, r.anim_start, now, c.icon_alternate_texture.size(), r.anim_loop || c.loop_anim)
@@ -251,7 +258,7 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     if (frame_tex && upper_frame) add_atlas_quad(dl, layer, HudList::Alpha, atlas, *frame_tex, icon_at, {}, sc, base);
     if (state_tex)
         add_atlas_quad(dl, layer, state_opaque && !replaces ? HudList::Additive : HudList::Alpha, atlas, *state_tex,
-                       replaces ? icon_at : offset_down(center, state_off), {}, sc, base);
+                       replaces ? icon_at : offset_up(center, state_off), {}, sc, base);
     // Flash.
     if (r.flash)
         if (const std::string* fl = pick(c.flash_texture, alt))
@@ -262,21 +269,21 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     // nothing drawn).
     if (const std::string* bt = pick(c.build_texture, 0)) {
         if (r.build_fill >= 0.0f)
-            add_atlas_quad(dl, layer, HudList::Alpha, atlas, *bt, offset_down(center, c.build_dial_offset), {}, sc, base, {},
+            add_atlas_quad(dl, layer, HudList::Alpha, atlas, *bt, offset_up(center, c.build_dial_offset), {}, sc, base, {},
                            100.0f - std::clamp(r.build_fill, 0.0f, 100.0f));
         if (r.build_fill2 >= 0.0f)
-            add_atlas_quad(dl, layer, HudList::Additive, atlas, *bt, offset_down(center, c.build_dial2_offset), {}, sc, base, {},
+            add_atlas_quad(dl, layer, HudList::Additive, atlas, *bt, offset_up(center, c.build_dial2_offset), {}, sc, base, {},
                            100.0f - std::clamp(r.build_fill2, 0.0f, 100.0f));
     }
     if (r.overlay)
         if (const std::string* ov = pick(c.overlay_texture, 0))
-            add_atlas_quad(dl, layer, HudList::Alpha, atlas, *ov, offset_down(center, c.overlay_offset), {}, sc, base);
+            add_atlas_quad(dl, layer, HudList::Alpha, atlas, *ov, offset_up(center, c.overlay_offset), {}, sc, base);
     if (r.overlay2)
         if (const std::string* ov = pick(c.overlay2_texture, 0))
-            add_atlas_quad(dl, layer, HudList::Alpha, atlas, *ov, offset_down(center, c.overlay2_offset), {}, sc, base);
+            add_atlas_quad(dl, layer, HudList::Alpha, atlas, *ov, offset_up(center, c.overlay2_offset), {}, sc, base);
     if (r.upper_effect)
         if (const std::string* ue = pick(c.upper_effect_texture, 0))
-            add_atlas_quad(dl, layer, HudList::Alpha, atlas, *ue, offset_down(center, c.upper_effect_offset), {}, sc, base);
+            add_atlas_quad(dl, layer, HudList::Alpha, atlas, *ue, offset_up(center, c.upper_effect_offset), {}, sc, base);
     // Text.
     if (fonts && (!r.text.empty() || !r.text2.empty())) {
         HudTextStyle st = button_text_style(c, *fonts, canvas);

@@ -595,6 +595,7 @@ int main() {
     test_anim_hack_drag();
     test_drag_over_planet_index();
     test_controls();
+    test_build_tab_art();
     test_targeting();
     test_real_data();
     if (g_fail) {
