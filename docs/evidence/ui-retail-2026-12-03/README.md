@@ -269,3 +269,9 @@ Clusters as the Empire on Easy in both: structures bought at Coruscant, then at 
 |---|---|---|
 | `port-1136-coruscant-structures-tabs-zoom`, `port-1136-coruscant-space-production-tabs-zoom` | The build bar's left column reads, top to bottom, the BattleCam clapperboard, the Space Production globe and the structures tab, as in retail, in both tab views | #1136 |
 | `port-1137-station-level-2-tooltip-900` | The Space Station Level 2 tooltip reads 900, the pad's price, as in retail | #1137 |
+## Port by-eye check, build of main at ad42e1f3 (1920 × 1080)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1143-maw-radar-seen-disc-zoom` | The Maw radar: the dark seen disc sits around the player's base at the top-left, as in retail; none at the bottom-left | #1143 |
+| `port-1143-bothawui-land-radar-zoom` | Bothawui land radar: the seen area surrounds the player's walkers at the bottom-left | #1143 |
