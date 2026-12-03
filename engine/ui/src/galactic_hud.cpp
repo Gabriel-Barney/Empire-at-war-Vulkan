@@ -252,7 +252,7 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     mark(map_window_);
     mark(radar_adv_);
     for (const int32_t i : map_unit_pad_) mark(i);
-    for (int32_t i : {name_, value_, control_, ground_, space_, conflict_, hero_, smuggler_, bounty_, ring_, planet_text_, obj_back_, obj_header_,
+    for (int32_t i : {name_, value_, control_, ground_, space_, conflict_, hero_, smuggler_, bounty_, ring_, planet_text_, land_fleet_text_, obj_back_, obj_header_,
                       obj_text_, obj_icon_, balance_pip_, choice_text_, choice_left_, choice_right_, graph_left_, graph_right_,
                       single_text_, single_button_})
         mark(i);
@@ -717,6 +717,30 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
             st.width_scale = fit_width_scale(measure_text_block(*fonts_, canvas_, name, 0.0f, st).width, c.max_text_width);
             const TextBlock tb = measure_text_block(*fonts_, canvas_, name, 0.0f, st);
             add_text_block(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, name, {p.center.x, p.center.y + 0.5f * tb.height}, 0.0f, st);
+        }
+    }
+    // #1028 (retail-425): the organiser's "Base Layout" caption is one line centred on its bone, on the advanced_planetary bar
+    // (t47's rule: narrowed into Max_Text_Width), TEXT_UNKNOWN the same at Text_Offset2. Drawn here with no hit box: the
+    // generic loop hung it as a wrapped block below the bar and gave the text a fallback box on a layer above the bar's
+    // (Base_Layer 4 over 3), which took the bar's click.
+    if (land_fleet_text_ >= 0 && fonts_) {
+        const auto u = static_cast<uint32_t>(land_fleet_text_);
+        const ComponentPlacement& p = layout_.placement(u);
+        const CommandBarComponent& c = (*table_)[u];
+        const ButtonRuntime& r = buttons_.state(u);
+        HudTextStyle st = button_text_style(c, *fonts_, canvas_);
+        if (p.placed && !r.hidden && (!map_open_ || p.from_bone) && st.font >= 0) {
+            st.align = TextAlign::Center;
+            auto line = [&](const std::u32string& text, Vec2f at, Rgba8 color) {
+                if (text.empty()) return;
+                HudTextStyle s = st;
+                s.color = color;
+                s.width_scale = fit_width_scale(measure_text_block(*fonts_, canvas_, text, 0.0f, s).width, c.max_text_width);
+                const TextBlock tb = measure_text_block(*fonts_, canvas_, text, 0.0f, s);
+                add_text_block(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, text, {at.x, at.y + 0.5f * tb.height}, 0.0f, s);
+            };
+            line(r.text, p.center, st.color);
+            line(r.text2, {p.center.x + c.text_offset2.x, p.center.y - c.text_offset2.y}, c.has_text_color2 ? c.text_color2 : st.color);
         }
     }
     for (const int32_t ci : {planet_text_, income_}) {
