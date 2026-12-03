@@ -424,6 +424,31 @@ bool GalacticSim::can_see_groundbase_info(int32_t player, PlanetIndex planet) co
     return can_see_planet_info(player, planet, PlanetInfo::GroundBaseLevel);
 }
 
+bool GalacticSim::can_see_planet_owner(int32_t player, PlanetIndex planet) const {
+    if (!valid_player(player) || !valid_planet(planet)) return false;
+    const PlanetState& p = planets_[planet];
+    if (p.corruption != kCorruptionNone && benefits(player)) return true;
+    if (p.owner != kNoPlayer && p.owner == local_player()) return true;
+    const TypeInfo* pt = p.type < rules_->types.size() ? &rules_->types[p.type] : nullptr;
+    const bool sb_stealth = pt && pt->starbase_stealth, gb_stealth = pt && pt->groundbase_stealth;
+    if (!gb_stealth) {
+        if (!sb_stealth && (visibility_mask(planet, player) & kVisPlanetOwnership) != 0) return true;
+        for (uint32_t f : p.orbit)
+            if (f < fleets_.size() && fleets_[f].alive && fleets_[f].owner == player) return true;
+    }
+    if (p.starbase_level > 0 && can_see_starbase_info(player, planet)) return true;            // 0x3f8b30 = D +0x148
+    if (ground_base_level(planet) > 0 && can_see_groundbase_info(player, planet)) return true;  // 0x3f8aa0 = D +0x130
+    if (!can_see_planet_info(player, planet, PlanetInfo::GroundCompanyContents)) return false;
+    for (ObjectHandle u : p.surface)  // 0x3f9530: the D +0xe0 entries not marked removed
+        if (store_->alive(u)) return true;
+    return false;
+}
+
+int32_t GalacticSim::map_owner(int32_t player, PlanetIndex planet) const {
+    if (!valid_planet(planet) || !planet_revealed_raw(planet) || !can_see_planet_owner(player, planet)) return kNoPlayer;
+    return planets_[planet].owner;
+}
+
 // ---- SG 1.4: event-driven victories ------------------------------------------------------------------------------------
 
 // claim_victory / story_victory: victory.cpp (GalacticVictoryMonitor, #888).

@@ -95,7 +95,13 @@ struct GalacticPlanetInfo {
     // local player may see it, else the planet base value; < 0: no value text.
     int32_t credits = -1;
     int64_t income = kNoGalacticAmount;  // Text_Planetary_Income of the selected planet, may be negative
+    // #1025 (0x3ea1b0 [H]): the map colour of the planet name, value text, ring, level pips and radar blip. Host: the
+    // faction colour lookup (0x33e340: <Color>, or the #468 simplified colours) of galactic GalacticSim::map_owner - the
+    // owner when the local player sees the ownership and the planet is revealed, else the Neutral faction.
     Rgba8 owner_color{255, 255, 255, 255};
+    // The selected planet's Text_Planet / Text_Planetary_Income readout colour. Host: the owner faction's
+    // <Display_Font_Color> [M for the source, GALACTIC_DIALOGS §9.2].
+    Rgba8 readout_color{255, 255, 255, 255};
     float political_control = -1.0f;  // 0..1, < 0 none (g_political_control is never drawn on the map, §1.7)
     // §1.7 level pip rows (b_filters1): g_ground_level_pips i < ground_max, full owner colour for i < ground_level, half
     // intensity above; the same for space (g_space_level_pips, max 5). Levels count as 0 when the local player may not
