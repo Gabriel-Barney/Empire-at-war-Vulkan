@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <iterator>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -656,6 +657,27 @@ static void test_real_data() {
     // legacy docs/re/ANIM_PARTICLES.md B.3: 5,685 proxies, 2,206 resolve only after stripping (3,345 exact / 134 nothing there; this
     // scan finds 3,347 / 132: two names resolve as written here).
     CHECK(proxies == 5685 && stripped == 2206 && exact + none == 3479);
+    // #1061: the rain scenarios' emitter (WeatherScenarios.xml Rain_Random / Rain_Constant, emitter_name p_rain_med00.alo)
+    // is a weather system: it shows nothing at intensity 0 (a CLEAR phase), rains once the intensity rises, and draws
+    // around the camera.
+    const SystemPtr rain = lib.get("P_RAIN_MED00.ALO");
+    CHECK(rain && std::any_of(rain->emitters.begin(), rain->emitters.end(), [](const EmitterDef& e) { return e.weather; }));
+    if (rain) {
+        ParticleWorld w(1u << 20);
+        w.set_throttle(false);
+        const auto h = w.create(rain, {});
+        auto detail = [&](float x) { w.set_scalar(h, SystemScalar::Detail, std::span<const float>(&x, 1), 0.0f); };
+        detail(0.0f);
+        for (int t = 0; t < 5; ++t) w.update(ParticleWorld::tick_delta(1));
+        const bool clear_ok = w.valid(h) && !ParticleWorld::camera_relative(*w.system(h));
+        detail(1.0f);
+        w.update(ParticleWorld::tick_delta(1));
+        uint32_t n = 0;
+        if (const SystemState* s = w.system(h))
+            for (const EmitterState& e : s->emitters) n += e.live;
+        std::printf("rain emitter P_RAIN_MED00: %zu emitters, %u particles at intensity 1\n", rain->emitters.size(), n);
+        CHECK(clear_ok && n > 0 && ParticleWorld::camera_relative(*w.system(h)));
+    }
 }
 
 // ------------------------------------------------------------------------------------------ blend mode 11 (#313)
@@ -1380,6 +1402,51 @@ static void test_sim_lua_effects() {
 }
 #endif
 
+// #1061 (legacy docs/re/WEATHER_VISUALS.md §1, 0x163c40 [H]): the weather intensity (the system's Detail scalar) switches a
+// weather emitter's slots on and off at any time: a scenario that opens CLEAR (intensity 0) and rains later fills the slots
+// that turn on, a lower intensity kills the particles of the slots that turn off (cleared on the GPU), and the system stays
+// in the world while it has nothing to show. Its particles draw around the camera, so the draw never culls it by bounds.
+static void test_weather_emitter() {
+    const float d = ParticleWorld::tick_delta(1);
+    EmitterDef e = basic_emitter(100, 1.0f);
+    e.weather = true;
+    e.weather_cube_size = 200.0f;
+    ParticleWorld w(1u << 16);
+    w.set_throttle(false);
+    w.set_record_packets(true);
+    const auto h = w.create(one(e, "RAIN"), {});
+    auto detail = [&](float v) { w.set_scalar(h, SystemScalar::Detail, std::span<const float>(&v, 1), 0.0f); };
+    detail(0.0f);  // CLEAR
+    for (int t = 0; t < 10; ++t) w.update(d);
+    CHECK(w.valid(h) && live(w, h) == 0);
+    w.take_packets();
+    detail(0.5f);  // RAIN 0.5
+    w.update(d);
+    CHECK(live(w, h) == 50);
+    detail(1.0f);
+    w.update(d);
+    CHECK(live(w, h) == 100);
+    for (int t = 0; t < 100; ++t) w.update(d);  // weather particles wrap their age: none dies
+    CHECK(live(w, h) == 100 && w.system(h)->emitters[0].died == 0);
+    w.take_packets();
+    detail(0.25f);
+    CHECK(live(w, h) == 25);  // the slots that turned off lost their particles at once
+    w.update(d);
+    const std::vector<UpdatePacket> pk = w.take_packets();
+    uint32_t cleared = 0;
+    for (const UpdatePacket& p : pk)
+        for (const ClearRange& c : p.clears) cleared += c.count;
+    CHECK(live(w, h) == 25 && cleared == 75);
+    CHECK(ParticleWorld::camera_relative(*w.system(h)));
+    detail(0.0f);
+    w.update(d);
+    CHECK(w.valid(h) && live(w, h) == 0 && !ParticleWorld::camera_relative(*w.system(h)));
+    // an ordinary emitter is culled by its bounds as before
+    const auto o = w.create(one(basic_emitter(10, 1.0f)), {});
+    w.update(d);
+    CHECK(live(w, o) > 0 && !ParticleWorld::camera_relative(*w.system(o)));
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -1387,6 +1454,7 @@ int main() {
     test_names_pools();
     test_timing();
     test_throttle();
+    test_weather_emitter();  // #1061
     test_attach();
     test_spawn_sources();
     test_real_data();

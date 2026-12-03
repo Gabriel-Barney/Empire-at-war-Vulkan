@@ -514,7 +514,9 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             return;
         }
         const Aabb box = world_->bounds(s);  // empty emitters: a unit box at the system (B.5)
-        if (!aabb_visible(fr, box)) {
+        // #1061: weather particles draw around the camera, not around the system (at the origin): never culled.
+        const bool around_eye = ParticleWorld::camera_relative(s);
+        if (!around_eye && !aabb_visible(fr, box)) {
             ++stats_.systems_culled;
             return;
         }
@@ -525,7 +527,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
         if (!any) return;
         const float cx = 0.5f * (box.min.x + box.max.x) - view.eye.x, cy = 0.5f * (box.min.y + box.max.y) - view.eye.y,
                     cz = 0.5f * (box.min.z + box.max.z) - view.eye.z;
-        const float dist = cx * cx + cy * cy + cz * cz;
+        const float dist = around_eye ? 0.0f : cx * cx + cy * cy + cz * cz;
         Pending heat{2u, dist, {}, {}}, main{s.water ? 0u : 1u, dist, {}, {}};
         for (const EmitterState& e : s.emitters) {  // file order
             if (e.live == 0 || e.base == UINT32_MAX || !e.def->enabled) continue;
