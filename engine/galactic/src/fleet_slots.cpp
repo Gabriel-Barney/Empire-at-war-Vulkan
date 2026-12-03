@@ -2,9 +2,12 @@
 // legacy docs/re/GALAXY_MAP_PRESENTATION.md 1.3: a fleet's own slot, fleet +0xc0 -> +0x48). Playtest 3 t07: the slots were HUD-only.
 //
 // Rules ([M] unless noted; the binary gives the slot field and the display rule, not the assignment rules):
-//   - Every fleet in orbit has a slot 0..kOrbitSlots-1, unique among the fleets of its owner at that planet (owners
-//     have separate slot spaces; the HUD resolves collisions between owners, GALAXY_MAP_PRESENTATION 1.3).
-//   - A fleet entering an orbit (created there, or arriving) takes the owner's lowest free slot, in event order; a fleet
+//   - Every fleet in orbit has a slot 0..kOrbitSlots-1. Slots 1 and 2 are unique among the fleets of its owner at that
+//     planet; slot 0 may be shared (owners have separate slot spaces; the HUD resolves collisions between owners,
+//     GALAXY_MAP_PRESENTATION 1.3).
+//   - A created ship is a new fleet in slot 0, shared or not, and a created company fleet takes slot 0 or, when hidden, a
+//     free 1 / 2 (0x401660 / 0x400f30 [H], #1022; GalacticSim::create_unit / place_company). Any other fleet created in
+//     orbit takes the owner's lowest free slot, in event order; arrival uses 0x3f7d70 (GalacticSim::arrive); a fleet
 //     leaving frees its slot. An owner with more than kOrbitSlots fleets there leaves the extra ones unslotted (-1) until
 //     a slot frees up; settle_slots then hands slots to unslotted fleets in orbit order.
 //   - Commands choose slots (FleetManagement op 8 and the `b` slot of ops 0 / 2 / 4 / 6 / 7, campaign.hpp); arrival merging

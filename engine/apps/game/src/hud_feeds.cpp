@@ -481,6 +481,21 @@ std::vector<PlanetIndex> fleet_drag_route(const galactic::GalacticSim& g, int32_
     return path;
 }
 
+std::vector<commands::EventData> slot0_consolidation(const galactic::GalacticSim& g, int32_t me, PlanetIndex planet) {
+    std::vector<commands::EventData> out;
+    if (me < 0 || planet >= g.planets().size()) return out;
+    const objects::ObjectStore& st = g.store();
+    uint32_t first = commands::kNoObject;
+    for (const uint32_t f : g.planets()[planet].orbit) {
+        const galactic::FleetState& fl = g.fleets()[f];
+        if (!fl.alive || fl.moving || fl.slot != 0 || fl.owner != me || !st.exists(fl.object)) continue;
+        const auto id = static_cast<uint32_t>(st.id(fl.object));
+        if (first == commands::kNoObject) first = id;
+        else out.push_back(galactic::fleet_management_event(galactic::kFleetMerge, first, id, commands::kNoObject));
+    }
+    return out;
+}
+
 DragAbilitySlot drag_ability_slot(const galactic::GalacticSim& g, std::span<const objects::ObjectHandle> group, PlanetIndex target,
                                   const std::function<int32_t(uint32_t type)>& ranking, bool raid) {
     DragAbilitySlot out;

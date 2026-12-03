@@ -27,6 +27,7 @@
     SAVED(fleets_, hashed) \
     DERIVED(fleet_by_slot_, "from the restored fleet handles (read())") \
     SAVED(slot_choices_, unhashed) \
+    DERIVED(starting_join_, "#1022: true only inside start()'s starting-forces loop") \
     DERIVED(planet_by_slot_, "from the restored planet handles (read())") \
     SAVED(neutral_player_, unhashed) \
     SAVED(frame_, hashed) \

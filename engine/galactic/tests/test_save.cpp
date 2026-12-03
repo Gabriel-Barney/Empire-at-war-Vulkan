@@ -761,7 +761,8 @@ void test_synthetic() {
     // #758: conflict save v7 adds each pending request force's flagship contents (none here) to the save part.
     // #999: the invasions' LandInvade presentation events sit in the saved pending events (the scenario never drains);
     // only the save part moves.
-    sc.pin = 0xe69f4f89186f788aull;
+    // #1022: a produced ship is a fleet of its own in slot 0 (0x401660): the galactic digest moves.
+    sc.pin = 0x3f9b0de9bc2b184dull;
     run_scenario(sc);
 }
 
@@ -1226,7 +1227,8 @@ void test_foc() {
     // #191: galactic save v16 (the paid costs) and their hash.
     // #515: galactic save v17 (the fleet-lead count) in the save part.
     // #758: conflict save v7 (the pending request's flagship contents, none) in the save part.
-    sc.pin = 0x4a6e470d9195ae88ull;  // FoC data
+    // #1022: each starting and produced ship is a fleet of its own in slot 0 (0x401660): the galactic digest moves.
+    sc.pin = 0x8a94bbdffe5499b5ull;  // FoC data
     run_scenario(sc);
 }
 

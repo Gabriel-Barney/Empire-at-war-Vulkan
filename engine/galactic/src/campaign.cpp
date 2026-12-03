@@ -336,6 +336,7 @@ bool GalacticSim::start(const GalacticSetup& setup, std::vector<std::string>* di
     for (PlanetState& p : planets_)
         if (p.leaning == kNoPlayer) p.leaning = neutral_player_;
 
+    starting_join_ = setup.starting_ships_join;  // #1022: only while the starting forces are created
     for (const StartingForce& f : setup.forces) {
         if (!valid_player(f.player) || !valid_planet(f.planet) || f.type >= rules_->types.size()) {
             note(diagnostics, "galactic: starting force skipped (bad player/planet/type)");
@@ -344,6 +345,7 @@ bool GalacticSim::start(const GalacticSetup& setup, std::vector<std::string>* di
         if (!create_unit(f.player, f.planet, f.type))
             note(diagnostics, "galactic: starting force " + rules_->types[f.type].name + " has no galactic role");
     }
+    starting_join_ = false;
     // First ownership pass (D +0x1c9 = 0 -> owner and control set directly), then the per-player cap
     // (player setup 0x292050).
     for (PlanetIndex i = 0; i < n; ++i)
@@ -1340,8 +1342,14 @@ bool GalacticSim::create_unit(int32_t player, PlanetIndex planet, uint32_t type)
         return true;
     case UnitKind::SpaceUnit:
     case UnitKind::Squadron: {
-        const uint32_t f = orbit_fleet(player, planet);
+        // 0x401660 [H] (#1022): every created ship is a "fleet of 1" placed by 0x4338d0 in slot 0, a literal: no join, no
+        // free-slot search, and slot 0 may be shared with the owner's other fleets there. Story rewards, production and
+        // Starting_Forces all come here. Only the local player's zoom consolidates them (FleetManagement merges).
+        // [port] GalacticSetup::starting_ships_join: a hand-built setup's starting ships join one fleet (as before #1022).
+        const bool join = starting_join_;
+        const uint32_t joined = join ? orbit_fleet(player, planet) : kNoFleet;
         const ObjectHandle h = spawn(player, planet, type, {});
+        const uint32_t f = join ? joined : create_fleet(player, planet, 0);
         fleets_[f].contents.push_back(h);
         fleets_[f].carried.push_back(0);
         fleet_member_joined(f, h);
@@ -1352,7 +1360,7 @@ bool GalacticSim::create_unit(int32_t player, PlanetIndex planet, uint32_t type)
     }
 }
 
-uint32_t GalacticSim::create_fleet(int32_t player, PlanetIndex planet) {
+uint32_t GalacticSim::create_fleet(int32_t player, PlanetIndex planet, int32_t slot) {
     SpawnParams sp;
     sp.type = objects::kNone;
     sp.owner = player;
@@ -1370,7 +1378,8 @@ uint32_t GalacticSim::create_fleet(int32_t player, PlanetIndex planet) {
     fleet_by_slot_[f.object.slot()] = idx;
     fleets_.push_back(std::move(f));
     planets_[planet].orbit.push_back(idx);
-    settle_slots(planet);  // the owner's lowest free orbit slot
+    if (slot >= 0 && slot < kOrbitSlots) fleets_[idx].slot = static_cast<int8_t>(slot);
+    else settle_slots(planet);  // the owner's lowest free orbit slot
     return idx;
 }
 

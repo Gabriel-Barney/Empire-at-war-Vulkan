@@ -102,6 +102,10 @@ struct GalacticSetup {
     // REMAINING_GAPS 1.4 campaign start (0x292590): Set_Tech_Level(start, sweep) per player. False for skirmish
     // (0x294fa0: tech 1, no sweep) and hand-built setups.
     bool tech_sweep_at_start = false;
+    // #1022: Starting_Forces ships. A campaign (build_campaign_setup) sets false: each ship is a new fleet in slot 0, as
+    // every created ship is (0x3fae10 -> 0x400b40 -> 0x401660 [H]). True [port] for the skirmish galaxy and hand-built
+    // setups, which keep one starting fleet per owner and planet: a ship joins the owner's first idle orbit fleet there.
+    bool starting_ships_join = true;
     // GALACTIC_REVEAL_CORRUPTION (GRC) 0: campaign Planet_Auto_Reveal (CampaignDataClass +0xCB, ctor true) -> galactic
     // mode +0x340.
     bool planet_auto_reveal = true;
@@ -352,7 +356,8 @@ struct FleetState {
     bool moving = false;
     // Orbit slot (legacy docs/re/GALAXY_MAP_PRESENTATION.md 1.3: fleet +0xc0 -> +0x48), the authoritative HUD slot state. Plain
     // data, serialisable as it is (N1: save `slot`, `want_planet`, `want_slot` per fleet and GalacticSim::slot_choices_).
-    //   slot        0..kOrbitSlots-1 while orbiting a planet; unique among the fleets of one owner at that planet
+    //   slot        0..kOrbitSlots-1 while orbiting a planet. Slots 1 and 2 are unique among the fleets of one owner at
+    //               that planet; slot 0 may be shared (a created ship is a new fleet in slot 0, 0x401660 [H], #1022)
     //               (owners have separate slot spaces: the HUD resolves collisions between owners). -1 while in transit
     //               or when the owner already has kOrbitSlots fleets there (it takes the first slot that frees up).
     //   want_*      a requested slot at the next arrival at `want_planet` (FleetManagement op 8 with a destination
@@ -879,7 +884,7 @@ public:
     double terrain_effectiveness(PlanetIndex planet, uint32_t type) const;
     // MagicPlan HIJACK_UNIT (AI_GALACTIC_3 §4.3), galactic part:
     // spawn_unit = step 4, the planet production "create object" (0x400b40) as a finished queue item: no cost, no queue;
-    // space units join the player's stationary orbit fleet (found or made), ground units the surface,
+    // space units are a new fleet of their own in slot 0 (#1022, 0x401660), ground units go to the surface,
     // structures / starbases the planet. Returns the new object; null = refused (invalid player / planet / type, a
     // type with no galactic role) = the task's FAILED. Also the Lua Spawn_Unit at a planet in a galactic script
     // and the story's spawn rewards. A2k t12 (legacy docs/re/A2K_T07_STORY_LOAD_RE.md §4): a creation calls the spawn hook inside the
@@ -1451,7 +1456,11 @@ private:
     // objects
     ObjectHandle spawn(int32_t player, PlanetIndex planet, uint32_t type, ObjectHandle container);
     bool create_unit(int32_t player, PlanetIndex planet, uint32_t type);
-    uint32_t create_fleet(int32_t player, PlanetIndex planet);
+    // slot < 0: the owner's lowest free slot (settle_slots); else that slot as it is, shared or not (0x4338d0 with a literal).
+    uint32_t create_fleet(int32_t player, PlanetIndex planet, int32_t slot = -1);
+    // 0x400f30's orbit slot for a new company fleet [H]: the first of 1, 2 that no fleet of any owner holds there when the
+    // transport is hidden (galactic stealth, 0x3a9760), else (or when both are held) 0.
+    int32_t company_orbit_slot(PlanetIndex planet, ObjectHandle transport) const;
     void fleet_member_joined(uint32_t fleet, ObjectHandle unit);  // the sticky story auto-resolve lock
     uint32_t orbit_fleet(int32_t player, PlanetIndex planet);  // find or create
     void kill_fleet(uint32_t fleet);
@@ -1552,6 +1561,7 @@ private:
     std::vector<PlanetState> planets_;
     std::vector<FleetState> fleets_;
     std::vector<uint32_t> fleet_by_slot_;   // store slot -> fleet index (kNoFleet)
+    bool starting_join_ = false;  // #1022: GalacticSetup::starting_ships_join while start() creates the starting forces (not saved)
     bool slot_choices_ = false;  // a command chose a slot or a destination slot: hashed in the "FSL1" tail from then on
     std::vector<PlanetIndex> planet_by_slot_;  // store slot -> planet row
     int32_t neutral_player_ = kNoPlayer;

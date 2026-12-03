@@ -2485,6 +2485,23 @@ void hero_roster_real_test() {
     for (const ui::HeroEntry& h : heroes) std::printf(" %s", h.icon.c_str());
     std::printf("\n");
     CHECK(heroes.size() == 5 && at_corellia == 5);
+    // #1022 (0x401660 / 0x400f30 [H]): the Accuser (UNIQUE_UNIT) is a fleet of its own in slot 0 and Boba Fett's team
+    // (SPAWN_HERO, stealthed, in orbit) one in slot 1, whichever reward runs first: Fleet 1 and Fleet 2 of the close-up.
+    {
+        int32_t accuser_slot = -1, boba_slot = -1;
+        size_t accuser_n = 0, boba_n = 0;
+        for (const uint32_t fi : g->fleets_at(corellia, s.local_player())) {
+            const galactic::FleetState& fl = g->fleets()[fi];
+            for (const objects::ObjectHandle m : fl.contents) {
+                const std::string& name = g->rules().types[static_cast<uint32_t>(st.type(m))].name;
+                if (name == "Accuser_Star_Destroyer") accuser_slot = fl.slot, accuser_n = fl.contents.size();
+                if (name == "Boba_Fett_Team") boba_slot = fl.slot, boba_n = fl.contents.size();
+            }
+        }
+        std::printf("starting fleets (real data): Accuser slot %d (%zu units), Boba_Fett_Team slot %d (%zu units)\n", accuser_slot,
+                    accuser_n, boba_slot, boba_n);
+        CHECK(accuser_slot == 0 && accuser_n == 1 && boba_slot == 1 && boba_n == 1);
+    }
     // FIXPASS_GALACTIC §2.4, capture C3: the bar's order right to left, keyed by the bar type's ranking and upper-case CRC.
     std::vector<ui::HeroEntry> ranked = game::galactic_hero_entries(*g, s.local_player(), icon, {}, 11, [&data](uint32_t t) {
         return t < data.types.size() ? data.types.get_int(static_cast<objects::TypeIndex>(t), "Ranking_In_Category") : 0;
@@ -2534,6 +2551,47 @@ void hero_roster_real_test() {
 
 // #802: the tactical HUD feed on a running battle (the skirmish space battle of spec_for: Rebel cap 5 holds the second
 // frigate in the reinforcement pool, three human ships deployed). The frame fields follow the battle's state.
+// #1022: the skirmish galaxy's starting ships join one fleet per slot (GalacticSetup::starting_ships_join, [port]); two
+// ships spawned later are fleets of their own in slot 0, and the zoom consolidation (0x3d5050, game::slot0_consolidation)
+// merges them into the first.
+void slot0_consolidation_test(const game::GameData& data, const game::SessionSpec& spec) {
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    game::GameSession s(data, js, spec);
+    CHECK(s.start(nullptr, nullptr, nullptr));
+    sim::GalacticMode* gm = s.host().galactic_mode();
+    galactic::GalacticSim* g = gm ? gm->sim() : nullptr;
+    CHECK(g != nullptr);
+    if (!g) return;
+    const int32_t me = s.local_player();
+    const PlanetIndex home = game::kSkirmishHumanPlanet;
+    // Each slot's starting ships are one fleet; the opening hop takes the human's away from home.
+    CHECK(g->fleets_at(game::kSkirmishBattlePlanet, 1 - me).size() == 1 && g->fleets_at(home, me).size() == 1);
+    const auto idle_at_home = [&] {
+        size_t n = 0;
+        for (const uint32_t f : g->fleets_at(home, me)) n += g->fleets()[f].moving ? 0u : 1u;
+        return n;
+    };
+    for (int i = 0; i < 60 && idle_at_home() != 0; ++i) s.tick();
+    CHECK(idle_at_home() == 0 && game::slot0_consolidation(*g, me, home).empty());
+    const uint32_t frigate = g->rules().find_type("GS_Frigate");
+    const objects::ObjectHandle a = g->spawn_unit(me, home, frigate), b = g->spawn_unit(me, home, frigate);
+    const uint32_t fa = g->fleet_containing(a), fb = g->fleet_containing(b);
+    CHECK(fa != galactic::kNoFleet && fb != galactic::kNoFleet && fa != fb && g->fleets()[fa].slot == 0 && g->fleets()[fb].slot == 0);
+    const std::vector<commands::EventData> merges = game::slot0_consolidation(*g, me, home);
+    CHECK(merges.size() == 1);
+    if (merges.size() == 1) {
+        CHECK(merges[0].u("op") == static_cast<uint32_t>(galactic::kFleetMerge) &&
+              merges[0].u("target") == static_cast<uint32_t>(g->store().id(g->fleets()[fa].object)) &&
+              merges[0].u("fleet") == static_cast<uint32_t>(g->store().id(g->fleets()[fb].object)) &&
+              merges[0].u("unit") == commands::kNoObject);
+        CHECK(s.submit(commands::EventData(merges[0])).ok());
+    }
+    for (int i = 0; i < 3; ++i) s.tick();
+    CHECK(g->fleet_containing(b) == fa && g->fleets()[fa].contents.size() == 2 && !g->fleets()[fb].alive);
+    CHECK(game::slot0_consolidation(*g, me, home).empty() && game::slot0_consolidation(*g, -1, home).empty());
+    std::printf("slot-0 consolidation: two spawned frigates, one merge, one fleet of %zu\n", g->fleets()[fa].contents.size());
+}
+
 void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec& spec) {
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     game::GameSession s(data, js, spec);
@@ -4465,6 +4523,7 @@ int main() {
         controls_test();
         hud_feeds_test(data, spec);
         tactical_hud_feed_test(data, spec);  // #802
+        slot0_consolidation_test(data, spec);  // #1022
         hud_actions_test(data, spec);        // #803
         hero_roster_real_test();
         skirmish_map_real_test();  // skm1 t01 / t02

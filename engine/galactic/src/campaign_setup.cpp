@@ -149,6 +149,7 @@ GalacticSetup build_campaign_setup(const data::GameDatabase& db, const GalacticR
             s.players[static_cast<size_t>(player_of[f])].max_tech_level = data::xml_values::int_or(data::trim(fields[1]), 5);
     }
     s.tech_sweep_at_start = true;
+    s.starting_ships_join = false;  // #1022: each Starting_Forces ship is a fleet of its own (0x3fae10 -> 0x400b40)
     for (const auto& hl : c->home_locations) {  // GRC 1.4: Home_Location (faction, planet); the first entry wins
         const uint32_t f = rules.find_faction(data::trim(hl.first));
         const PlanetIndex p = s.map.planets.find(data::trim(hl.second));

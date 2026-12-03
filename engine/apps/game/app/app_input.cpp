@@ -1041,6 +1041,17 @@ void App::galactic_input() {
         cmds.push_back(commands::ev::move_object_to_object(fleet, planet));
     }
     drag_moves_.clear();
+    // #1022 (0x3d5050 from the zoom in, 0x3e4660 / 0x3e49f0 [H]): a zoom into a planet merges the local player's slot-0
+    // fleets there into the first one. [port] Retail also runs it on a close-up orbit-button drag or move (0x2f6c30,
+    // 0x3d1490 / 0x3d02e0); not here.
+    if (!gview_.camera().zoomed()) {
+        consolidated_zoom_ = 0;
+    } else if (zoom_planet_ != 0 && zoom_planet_ != consolidated_zoom_) {
+        consolidated_zoom_ = zoom_planet_;
+        if (const galactic::GalacticSim* g = galaxy())
+            for (commands::EventData& e : game::slot0_consolidation(*g, local_player(), planet_index(*g, zoom_planet_)))
+                cmds.push_back(std::move(e));
+    }
     std::vector<ui::HotkeyEvent> hk;
     hotkeys_.set_keys_swallowed(story_keys_swallowed());  // #1056: Lock_Controls eats the keys (0x44b3a0)
     hotkeys_.update(input_, ui_.hotkeys, orders_.selection(), now_s_, cmds, hk);
