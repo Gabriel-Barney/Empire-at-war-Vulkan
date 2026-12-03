@@ -109,6 +109,14 @@ const char* kTypes = R"(<T>
   <Terrain_Texture_Modifier_Join_Distance>500.0</Terrain_Texture_Modifier_Join_Distance></GroundStructure>
  <GroundStructure Name="T_Ttm_Other"><Variant_Of_Existing_Type>T_Ttm</Variant_Of_Existing_Type>
   <Terrain_Texture_Modifier_Material>61</Terrain_Texture_Modifier_Material></GroundStructure>
+ <GroundStructure Name="T_Team_Pad"><Variant_Of_Existing_Type>T_Ttm</Variant_Of_Existing_Type>
+  <Affiliation>Empire</Affiliation></GroundStructure>
+ <Marker Name="Team_00_Test_Marker"><Behavior>MARKER</Behavior><Is_Marker>Yes</Is_Marker>
+  <Marker_For_Specific_Object_Type>T_Team_Pad</Marker_For_Specific_Object_Type></Marker>
+ <GroundStructure Name="T_Load_Hut"><Variant_Of_Existing_Type>T_Hut</Variant_Of_Existing_Type>
+  <Behavior>SELECTABLE, UNIT_AI, IDLE</Behavior>
+  <LandBehavior>DAMAGE_TRACKING, SPAWN_INDIGENOUS_UNITS</LandBehavior>
+  <Spawn_Indigenous_Units_Chance>100.0</Spawn_Indigenous_Units_Chance></GroundStructure>
  <GroundStructure Name="T_Pack_Hut"><Variant_Of_Existing_Type>T_Hut</Variant_Of_Existing_Type>
   <Spawned_Indigenous_Units_Type>T_Ewok</Spawned_Indigenous_Units_Type><Spawn_Indigenous_Units_In_Packs>Yes</Spawn_Indigenous_Units_In_Packs>
   <Spawned_Indigenous_Pack_Type>T_Ewok_Pack</Spawned_Indigenous_Pack_Type><Spawn_Indigenous_Units_Chance>100.0</Spawn_Indigenous_Units_Chance></GroundStructure>
@@ -731,7 +739,102 @@ LandRun run_land(const Data& d, int32_t workers, int variant = 0) {
     return out;
 }
 
+void test_skirmish_load_stream(const Data& d) {
+    // #414: standalone land skirmish load stream parity with retail Endor trace (n=503..3362):
+    //   1. Standalone skirmish starts map load at LCG step 0 (no synthetic-galaxy queue_phase shift).
+    //   2. Swapped team-marker pads spawn outside map_init_ (vf9, no TTM own or join stamps).
+    //   3. Map-load objects draw UNIT_AI stamps and IDLE fidget at vf7 Attach, then vf10 initialises
+    //      serviced behaviours in reverse attach order (SPAWN_INDIGENOUS_UNITS before DAMAGE_TRACKING).
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 0x8C90DC97u;
+    cfg.players = 4;
+    SimHost host(d.types, js, cfg);
+    galactic::GalacticSetup s = make_setup(d);
+    galactic::GalacticSim* gs = host.start_galactic(d.rules, std::move(s));
+    CHECK(gs != nullptr);
+    if (!gs) return;
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 300;
+    opt.battle.order_interval = 0;
+    opt.battle.fog = false;
+    opt.battle.skirmish = true;
+    opt.battle.skirmish_map = true;
+    const Data* dp = &d;
+    CampaignBattles battles(
+        host, d.crules, *d.catalog,
+        [dp](const std::string&, terrain::MapData& m) {
+            m = land_map(*dp, 0, false, false);
+            m.objects.clear();
+            auto add = [&](const char* name, uint32_t owner, float x, float y) {
+                terrain::ObjectPlacement pl;
+                const uint32_t t = type_of(*dp, name);
+                pl.type_crc = dp->types.raw().types().name_crc[t];
+                pl.owner = owner;
+                pl.position[0] = x;
+                pl.position[1] = y;
+                m.objects.push_back(pl);
+            };
+            // Team marker swapped to T_Team_Pad (TTM, material 62) within join distance of neutral T_Ttm (material 62):
+            // must NOT stamp itself and must NOT trigger a join stamp on T_Ttm.
+            add("Team_00_Test_Marker", 2, 100.0f, 100.0f);
+            add("T_Ttm", 2, 160.0f, 100.0f);
+            add("T_Load_Hut", 3, 250.0f, 100.0f);
+            return true;
+        },
+        opt);
+    CHECK(battles.attach());
+    galactic::BattleRequest req;
+    req.info.kind = galactic::ConflictKind::Land;
+    req.info.planet = 1;
+    req.info.defender = 0;
+    req.info.attacker = 1;
+    req.info.map = req.map = "T_Skirmish_Load";
+    CHECK(battles.start_map_battle(std::move(req)));
+    host.tick_once();  // pushes the skirmish battle
+    const TacticalBattle* b = battles.battle();
+    CHECK(b != nullptr);
+    if (!b) return;
+    // Reference stream from seed 0x8C90DC97:
+    //   1. T_Ttm: 225 own TTM draws (no join with deferred T_Team_Pad!)
+    //   2. T_Load_Hut: UNIT_AI (0..300, 0..150), IDLE (210..450), SPAWN_INDIGENOUS_UNITS (0..29), DAMAGE_TRACKING (0..29)
+    SimRng ref(0x8C90DC97u);
+    for (int i = 0; i < 225; ++i) (void)ref.next15();
+    (void)ref.range_int(0, 300);
+    (void)ref.range_int(0, 150);
+    (void)ref.range_int(210, 450);
+    const uint32_t want_spawner = static_cast<uint32_t>(ref.range_int(0, 29));
+    const uint32_t want_dt = static_cast<uint32_t>(ref.range_int(0, 29));
+    CHECK(b->map_load_stats().ttm_draws == 225u);
+    const TacticalMode* tm = host.tactical();
+    CHECK(tm != nullptr);
+    if (!tm) return;
+    const objects::ObjectStore& st = tm->primary();
+    const uint32_t hut_type = type_of(d, "T_Load_Hut");
+    const uint32_t pad_type = type_of(d, "T_Team_Pad");
+    bool saw_hut = false, saw_pad = false;
+    uint32_t got_spawner = 999u, got_dt = 999u;
+    for (const objects::ObjectHandle h : st.all_objects()) {
+        if (!st.alive(h)) continue;
+        if (static_cast<uint32_t>(st.type(h)) == pad_type) saw_pad = true;
+        if (static_cast<uint32_t>(st.type(h)) == hut_type) {
+            saw_hut = true;
+            const uint32_t sp_i = st.behavior_index(h, objects::behavior_type_id("SPAWN_INDIGENOUS_UNITS"));
+            const uint32_t dt_i = st.behavior_index(h, objects::behavior_type_id("DAMAGE_TRACKING"));
+            got_spawner = st.behavior_next_service(h, sp_i);
+            got_dt = st.behavior_next_service(h, dt_i);
+            CHECK(got_spawner == want_spawner);
+            CHECK(got_dt == want_dt);
+        }
+    }
+    CHECK(saw_pad && saw_hut);
+    std::printf("  #414 skirmish load: ttm_draws=%u (want 225), hut spawner=%u (want %u) dt=%u (want %u)\n",
+                b->map_load_stats().ttm_draws, got_spawner, want_spawner, got_dt, want_dt);
+}
+
 void test_land(const Data& d) {
+    test_skirmish_load_stream(d);
     {
         // #498 (TerrainTextureModificationBehaviorClass vf +0x50 0x624310 -> stamp 0x1341e0 [H]): a map-placed object with the
         // behaviour makes one synced step per 10-unit cell of its stamp, (Obstacle_Width + 80) x (Obstacle_Height + 80):

@@ -377,6 +377,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
                 return false;
             }
             rebuild_spin_paths();  // #357: the load 0x58c030 rebuilds each wreck's spline from its points
+            map_unit_ai_stamps_.clear();  // #414: discard rebuild-time map-load stamps so post-load spawns cannot collide
             // cu8g t02 (CU8G_T02_ENV_PICK_RE §2): the environment is not saved; a loaded battle shows the map's start
             // environment (mini 25 through vf25's clamp), without a draw. [port] The saved weather state is kept and counts
             // as bound to it (no restart at the next land tick); retail's forced weather rebinds on load (2 + 2 synced

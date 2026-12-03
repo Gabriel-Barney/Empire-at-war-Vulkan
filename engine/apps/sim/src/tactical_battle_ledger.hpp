@@ -197,6 +197,7 @@
     REBUILT(focus_player_, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
     SAVED(bt_markers_, state, "unhashed: follow-up candidate (#797): owned MARKER objects") \
     REBUILT(bt_players_, "made by setup() from the battle inputs, the same on a rebuild") \
+    DERIVED(map_unit_ai_stamps_, "#414: scratch of the map load (UNIT_AI vf7 Attach stamps), consumed by BattleAi::fill and cleared by read_part(State)") \
     REBUILT(pad_records_, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
     REBUILT(pad_restore_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(pad_start_types_, "#916: setup() takes it from the planet's records; a rebuild gets the saved battle's list from the host (battles chunk v6)") \

@@ -969,6 +969,75 @@ static void test_behavior_scheduling() {
         for (uint32_t k = 0; k < intervals.size(); ++k) CHECK(t2.behavior_next_service(a2, k) == t3.behavior_next_service(a3, k));
         CHECK(r2 == r3);
     }
+    // #414: map-init order (0x39c3a0 -> 0x3a0930): model create, then vf7 attaches in attach order, then vf10
+    // initialises serviced behaviours in reverse attach order (Add_Behavior inserts serviced at index 0), then
+    // non-serviced behaviours' on_map_init (e.g. TERRAIN_TEXTURE_MODIFICATION).
+    {
+        const fs::path mroot = fs::temp_directory_path() / "alamo_objects_map_init_test";
+        remove_all_long(mroot, ec);
+        write_file(mroot / "Data/XML/GameObjectFiles.xml", "<L><File>M.xml</File></L>");
+        write_file(mroot / "Data/XML/M.xml",
+                   "<R><GroundStructure Name=\"Hut\">"
+                   "<Behavior>SELECTABLE, UNIT_AI, IDLE</Behavior>"
+                   "<LandBehavior>TERRAIN_TEXTURE_MODIFICATION, DAMAGE_TRACKING, SPAWN_INDIGENOUS_UNITS</LandBehavior>"
+                   "</GroundStructure></R>");
+        DirectoryProvider mfp(mroot.string());
+        ObjectTypeDatabase mraw;
+        CHECK(mraw.load(mfp));
+        GameObjectTypes mty;
+        CHECK(mty.build(mraw));
+        IdCounter mids;
+        ObjectStore ms(ModeKind::Land, StoreKind::Primary, mty, &mids);
+        SimRng mr(0x8C90DC97u), mref(0x8C90DC97u);
+        uint64_t mf = 0;
+        ms.bind_sync_rng(&mr);
+        ms.bind_mode_frame(&mf);
+        std::vector<std::string> log;
+        ms.on_model_create = [&](ObjectStore&, ObjectHandle) {
+            log.push_back("model");
+            (void)mr.range_int(0, 30);
+        };
+        ms.on_behavior_attach = [&](ObjectStore&, ObjectHandle, BehaviorTypeId id) {
+            if (id == behavior_type_id("UNIT_AI")) {
+                log.push_back("unit_ai");
+                (void)mr.range_int(0, 300);
+                (void)mr.range_int(0, 150);
+            } else if (id == beh::Idle) {
+                log.push_back("idle");
+                (void)mr.range_int(210, 450);
+            }
+        };
+        ms.on_map_init = [&](ObjectStore&, ObjectHandle, BehaviorTypeId id) {
+            if (id == behavior_type_id("TERRAIN_TEXTURE_MODIFICATION")) {
+                log.push_back("ttm");
+                (void)mr.next15();
+            } else if (id == behavior_type_id("SPAWN_INDIGENOUS_UNITS")) {
+                log.push_back("init_spawner");
+            } else if (id == behavior_type_id("DAMAGE_TRACKING")) {
+                log.push_back("init_dt");
+            }
+        };
+        ms.set_map_init(true);
+        SpawnParams msp;
+        msp.type = mty.resolve_name("Hut");
+        const ObjectHandle mh = ms.create(msp);
+        // Expected order: model -> unit_ai -> idle -> init_spawner (first draw!) -> init_dt (second draw!) -> ttm
+        const std::vector<std::string> want_log{"model", "unit_ai", "idle", "init_spawner", "init_dt", "ttm"};
+        CHECK(log == want_log);
+        (void)mref.range_int(0, 30);      // model
+        (void)mref.range_int(0, 300);     // unit_ai 1
+        (void)mref.range_int(0, 150);     // unit_ai 2
+        (void)mref.range_int(210, 450);   // idle
+        const uint32_t want_spawner = static_cast<uint32_t>(mref.range_int(0, 29));  // SPAWN_INDIGENOUS_UNITS first
+        const uint32_t want_dt = static_cast<uint32_t>(mref.range_int(0, 29));       // DAMAGE_TRACKING second
+        (void)mref.next15();                                                          // ttm last
+        const uint32_t idx_dt = ms.behavior_index(mh, behavior_type_id("DAMAGE_TRACKING"));
+        const uint32_t idx_sp = ms.behavior_index(mh, behavior_type_id("SPAWN_INDIGENOUS_UNITS"));
+        CHECK(ms.behavior_next_service(mh, idx_sp) == want_spawner);
+        CHECK(ms.behavior_next_service(mh, idx_dt) == want_dt);
+        CHECK(mr == mref);
+        remove_all_long(mroot, ec);
+    }
     remove_all_long(root, ec);
 }
 

@@ -345,6 +345,47 @@ anim::IdleParams SimAnimation::idle_params(const GameMode& mode, objects::TypeIn
     return i;
 }
 
+void SimAnimation::create_row(ModeWorld& mw, const GameMode& mode, ObjectId id, objects::TypeIndex type, const anim::AnimModel* m,
+                              SimRng& rng, uint64_t frame) {
+    const anim::IdleParams ip = idle_params(mode, type, m);
+    anim::AnimCreateParams cp;
+    cp.idle_type = ip.idle_type;  // default idle (Space Idle above; crouch: not at creation)
+    cp.loop_idle = ip.loop_idle;
+    cp.idle_rate = ip.idle_rate;
+    mw.world->create(id, m, cp, &rng, frame);
+    ++stats_.created;
+    if (model_has_events(m)) {
+        const auto it = std::lower_bound(mw.event_rows.begin(), mw.event_rows.end(), id);
+        if (it == mw.event_rows.end() || *it != id) mw.event_rows.insert(it, id);
+    }
+}
+
+void SimAnimation::create_on_load(const GameMode& mode, ObjectId id, objects::TypeIndex type, SimRng& rng, uint64_t frame) {
+    const anim::AnimModel* m = model_for(type, mode.kind());
+    if (!m) return;
+    ModeWorld& mw = mode_world(mode);
+    if (mw.world->contains(id)) return;
+    create_row(mw, mode, id, type, m, rng, frame);
+    stats_.rows = static_cast<uint32_t>(mw.world->size());
+}
+
+void SimAnimation::draw_start_frame_on_load(const GameMode& mode, objects::TypeIndex type, SimRng& rng) {
+    const anim::AnimModel* m = model_for(type, mode.kind());
+    if (!m) return;
+    const anim::IdleParams ip = idle_params(mode, type, m);
+    const anim::ClipRef* c = m->clip(ip.idle_type, 0);
+    if (c && c->clip && c->clip->frame_count > 0)
+        (void)rng.range_int(0, static_cast<int32_t>(c->clip->frame_count) - 1);
+}
+
+void SimAnimation::attach_idle_on_load(const GameMode& mode, ObjectId id, SimRng& rng, uint64_t frame) {
+    // s78l t03 (b) / #414: IDLE vf7 attach (0x62dd40) always draws Get_Int(210, 450), even on types without an
+    // animated model (e.g. Ewok_Spawn_House in the retail Endor trace).
+    const uint64_t timer = draw_idle_timer(rng, frame);
+    ModeWorld& mw = mode_world(mode);
+    if (mw.world->contains(id)) mw.world->set_idle_timer(id, timer);
+}
+
 // ---- R3 behaviours -------------------------------------------------------------------------------------
 
 bool SimAnimation::hit(const GameMode& mode, ObjectId victim, Vec3 facing, Vec3 travel, SimRng& rng, uint64_t frame, float weight) {
@@ -710,19 +751,17 @@ void SimAnimation::sync(const GameMode& mode, SimRng& rng, uint64_t frame) {
             // slot as it was then); a slot the clone's model lacks leaves the row without a clip.
             w.add(id, m, frame);
             if (pending->slot->type != anim::kNoAnimType) (void)w.play(id, *pending->slot, nullptr, frame);
+            ++stats_.created;
+            if (model_has_events(m)) {
+                const auto it = std::lower_bound(mw.event_rows.begin(), mw.event_rows.end(), id);
+                if (it == mw.event_rows.end() || *it != id) mw.event_rows.insert(it, id);
+            }
         } else {
-            const anim::IdleParams ip = idle_params(mode, t, m);
-            anim::AnimCreateParams cp;
-            cp.idle_type = ip.idle_type;  // default idle (Space Idle above; crouch: not at creation)
-            cp.loop_idle = ip.loop_idle;
-            cp.idle_rate = ip.idle_rate;
-            w.create(id, m, cp, &rng, frame);
+            create_row(mw, mode, id, t, m, rng, frame);
         }
         // s78l t03 (b): the IDLE attach (vf7 0x62dd40) draws the first fidget frame, now + Get_Int(210, 450) (synced).
         // [port] at the row creation (after the start-frame draw), as the model creation itself.
-        if (store.has_behavior(h, objects::beh::Idle)) w.set_idle_timer(id, frame + static_cast<uint64_t>(rng.range_int(210, 450)));
-        ++stats_.created;
-        if (model_has_events(m)) mw.event_rows.push_back(id);  // ascending: ids above every earlier one
+        if (store.has_behavior(h, objects::beh::Idle)) w.set_idle_timer(id, draw_idle_timer(rng, frame));
     }
     // Death clones spawned since the last sync die now (request order), after their model creation.
     // the clone's store object is the battle's to remove (also on RemoveNow); only the row is handled here.

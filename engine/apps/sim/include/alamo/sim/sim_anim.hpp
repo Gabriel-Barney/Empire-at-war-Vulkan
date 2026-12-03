@@ -122,6 +122,15 @@ public:
     // Test / tool hook: `model` (caller-owned, must outlive this object; null = no row) is used for `type` in
     // `mode` instead of loading the type's model. Call before the type's first use.
     void set_model(objects::TypeIndex type, objects::ModeKind mode, const anim::AnimModel* model);
+    // #414 (trace cu8k Endor [H]): per-object map-load creation hooks (0x3a4820 model start frame and 0x62dd40 IDLE
+    // attach fidget timer), called from ObjectStore::create during bt_map_load so the synced RNG draws happen in
+    // retail's object-parse order instead of deferred to the first sync(). create_on_load creates the AnimWorld row
+    // (sync() skips existing rows via w.contains(id)); draw_start_frame_on_load makes the identical start-frame draw
+    // when no SimAnimation service is attached (headless parity).
+    void create_on_load(const GameMode& mode, ObjectId id, objects::TypeIndex type, SimRng& rng, uint64_t frame);
+    void draw_start_frame_on_load(const GameMode& mode, objects::TypeIndex type, SimRng& rng);
+    void attach_idle_on_load(const GameMode& mode, ObjectId id, SimRng& rng, uint64_t frame);
+    static uint64_t draw_idle_timer(SimRng& rng, uint64_t frame) { return frame + static_cast<uint64_t>(rng.range_int(210, 450)); }
 
     // ---- R3 behaviours (battle hookups; sim thread, the caller's service order) ----
     anim::AnimBehaviors& behaviors(const GameMode& mode);
@@ -256,6 +265,8 @@ private:
         bool loop;
     };
     anim::IdleParams idle_params(const GameMode& mode, objects::TypeIndex t, const anim::AnimModel* m);
+    void create_row(ModeWorld& mw, const GameMode& mode, ObjectId id, objects::TypeIndex type, const anim::AnimModel* m, SimRng& rng,
+                    uint64_t frame);
     void sync_secondary(ModeWorld& mw, const GameMode& mode, SimRng& rng, uint64_t frame);
     void collect_events(ModeWorld& mw, const GameMode& mode);
     bool model_has_events(const anim::AnimModel* m);

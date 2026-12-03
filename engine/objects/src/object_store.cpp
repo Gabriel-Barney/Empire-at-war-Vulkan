@@ -61,16 +61,10 @@ bool ObjectStore::exists(ObjectHandle h) const {
 
 bool ObjectStore::alive(ObjectHandle h) const { return exists(h) && !(flags_[h.slot()] & kFlagDead); }
 
-void ObjectStore::attach(uint32_t slot, BehaviorTypeId id, const BehaviorService& svc) {
-    if (id == kNoBehavior || id >= kBehaviorTypeCount || behaviors_[slot].size() >= 0xFF) return;  // unknown
-    const bool first = behavior_index_[slot][id] == 0xFF;
-    behavior_index_[slot][id] = static_cast<uint8_t>(behaviors_[slot].size());  // later instance wins
-    behaviors_[slot].push_back(id);
-    // Interval cached at attach (0x4c3710); computed classes from the config (TACTICAL_GAPS §6.4).
-    BehaviorState st;
-    st.serviced = svc.serviced;
-    st.interval = svc.computed ? computed_behavior_interval(id, interval_cfg_) : svc.interval;
-    // Initialise (base vf9 0x4c2f90): first due frame, one synced draw for interval >= 2.
+void ObjectStore::init_behavior(uint32_t slot, uint32_t index, bool map_init) {
+    BehaviorState& st = beh_state_[slot][index];
+    const BehaviorTypeId id = behaviors_[slot][index];
+    // Initialise (vf9 0x4c2f90 / map-load vf10 0x4c3000): first due frame, one synced draw for interval >= 2.
     if (st.interval < 2) {
         st.next = 0;
     } else {
@@ -81,6 +75,20 @@ void ObjectStore::attach(uint32_t slot, BehaviorTypeId id, const BehaviorService
         }
         st.next = mode_frame() + offset;
     }
+    const ObjectHandle h = ObjectHandle::make(slot, gen_[slot]);
+    if (map_init && on_map_init) on_map_init(*this, h, id);  // #498: the vf10 override's work, after the initialise
+}
+
+void ObjectStore::attach(uint32_t slot, BehaviorTypeId id, const BehaviorService& svc, bool defer_init) {
+    if (id == kNoBehavior || id >= kBehaviorTypeCount || behaviors_[slot].size() >= 0xFF) return;  // unknown
+    const bool first = behavior_index_[slot][id] == 0xFF;
+    const auto idx = static_cast<uint32_t>(behaviors_[slot].size());
+    behavior_index_[slot][id] = static_cast<uint8_t>(idx);  // later instance wins
+    behaviors_[slot].push_back(id);
+    // Interval cached at attach (0x4c3710); computed classes from the config (TACTICAL_GAPS §6.4).
+    BehaviorState st;
+    st.serviced = svc.serviced;
+    st.interval = svc.computed ? computed_behavior_interval(id, interval_cfg_) : svc.interval;
     st.disabled = behavior_starts_disabled(id) ? 1u : 0u;
     beh_state_[slot].push_back(st);
     const ObjectHandle h = ObjectHandle::make(slot, gen_[slot]);
@@ -93,7 +101,8 @@ void ObjectStore::attach(uint32_t slot, BehaviorTypeId id, const BehaviorService
         registered_serviced_[slot] = 1;
         serviced_.push_back(h);
     }
-    if (map_init_ && on_map_init) on_map_init(*this, h, id);  // #498: the vf10 override's work, after the initialise
+    if (on_behavior_attach) on_behavior_attach(*this, h, id);  // #414: vf7 Attach (UNIT_AI, IDLE)
+    if (!defer_init) init_behavior(slot, idx, map_init_);
 }
 
 ObjectHandle ObjectStore::create(const SpawnParams& p) {
@@ -117,12 +126,22 @@ ObjectHandle ObjectStore::create(const SpawnParams& p) {
     behavior_index_[s].fill(0xFF);
     const bool typed = p.type != kNone && p.type < types_->size();
     health_[s] = typed ? types_->columns().tactical_health[p.type] : 0.0f;
+    if (on_model_create) on_model_create(*this, h);  // #414: 0x3a4820 model creation before behaviours attach
     if (typed) {
-        for (std::string_view n : types_->get_list(p.type, "Behavior")) attach(s, behavior_type_id(n), behavior_service(n));
+        for (std::string_view n : types_->get_list(p.type, "Behavior")) attach(s, behavior_type_id(n), behavior_service(n), map_init_);
         const char* mode_list = mode_ == ModeKind::Galactic ? "GalacticBehavior"
                                 : mode_ == ModeKind::Land   ? "LandBehavior"
                                                             : "SpaceBehavior";
-        for (std::string_view n : types_->get_list(p.type, mode_list)) attach(s, behavior_type_id(n), behavior_service(n));
+        for (std::string_view n : types_->get_list(p.type, mode_list)) attach(s, behavior_type_id(n), behavior_service(n), map_init_);
+        if (map_init_) {
+            // #414 (OBJECT_RUNTIME §4.2, Endor trace [H]): Add_Behavior (0x38c570) inserts serviced behaviours at index 0
+            // and appends non-serviced ones. Map-load finish (0x3a0930) walks 0..N-1 calling vf10, which visits serviced
+            // behaviours in reverse attach order, then non-serviced behaviours in attach order.
+            for (size_t k = behaviors_[s].size(); k-- > 0;)
+                if (beh_state_[s][k].serviced) init_behavior(s, static_cast<uint32_t>(k), true);
+            for (size_t k = 0; k < behaviors_[s].size(); ++k)
+                if (!beh_state_[s][k].serviced) init_behavior(s, static_cast<uint32_t>(k), true);
+        }
     }
     all_.push_back(h);
     by_id_[id_[s]] = s;
