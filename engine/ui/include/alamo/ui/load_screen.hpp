@@ -41,6 +41,10 @@ LoadScreenKind battle_load_screen(bool mission, bool skirmish, bool space);
 
 struct LoadScreenInfo {
     std::u32string planet_name;
+    // #1040 (the fill 0x8f6c0 [H]): IDC_STATIC_PLANET_NAME is "%s %s" of this prefix and planet_name. The host passes
+    // TEXT_PREPARE_FOR_LAND_BATTLE / TEXT_PREPARE_FOR_SPACE_BATTLE by the battle's mode, or "" for a mission load (the name
+    // alone then [port: retail's "%s %s" leaves a leading space]). No title without a displayable name.
+    std::u32string title_prefix;
     std::u32string terrain, weather, natives;       // texts (already localised)
     std::string planet_icon, planet_overlay, weather_icon, map_icon, native_icon;  // textures ("" = hidden; overlay "" = load_overlay.tga)
     std::vector<std::u32string> tactical, advantages, history;  // the planet text lists (paragraphs, wrapped to the list)
