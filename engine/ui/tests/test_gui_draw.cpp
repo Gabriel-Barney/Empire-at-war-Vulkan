@@ -374,6 +374,16 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
         const double cov = coverage(px, W, H, gui.canvas().canvas_to_pixel(r.min.x, r.max.y), gui.canvas().canvas_to_pixel(r.max.x, r.min.y));
         std::printf("real gui campaign_select: dialog coverage %.1f%%\n", 100.0 * cov);
         CHECK(cov > 0.3);
+        // #1117: skirmish staging, the game type list in retail's order (Land, Space, Land Control).
+        fe.show_main_menu();
+        clicked("IDD_MAIN_MENU_DIALOG", "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES");
+        clicked("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_SKIRMISH_GAMES_BUTTON");
+        CHECK(fe.top() == "IDD_SKIRMISH_STAGING_DIALOG");
+        if (fe.top() == "IDD_SKIRMISH_STAGING_DIALOG") {
+            CHECK(fe.skirmish_game_type_row(ui::kSkirmishGameLand) == 0 && fe.skirmish_game_type_row(ui::kSkirmishGameSpace) == 1 &&
+                  fe.skirmish_game_type_row(ui::kSkirmishGameControl) == 2);
+            shoot("skirmish_staging", [&](double) {});
+        }
     }
     // #1036: the tutorial question on the first New Campaign (a fresh profile): every glyph inside the box.
     {
