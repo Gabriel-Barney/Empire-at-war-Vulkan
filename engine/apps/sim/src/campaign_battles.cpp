@@ -938,8 +938,11 @@ void CampaignBattles::push_battle(SimHost& host) {
     }
 #endif
     if (!rebuilding_) battle_->apply_skirmish_start_credits();  // SKIRMISH_SETUP §2 step 3 (skirmish map battles)
+    // #414 (Endor retail trace n=502->503 [H]): a standalone skirmish has no galactic mode in retail, so START_GAME
+    // seeds the synced RNG immediately before map load; cancel the synthetic skirmish-galaxy scaffolding draws.
+    if (!rebuilding_ && direct_ && opt_.battle.skirmish_map) host.random().seed_session(host.session_seed());
     battle_->setup(static_cast<TacticalMode&>(m), std::move(pending_map_), host.random().synced(), host.players(),
-                   host.parallel_for());
+                   host.parallel_for(), host.frame());
     // #72 t01: a battle rebuilt by a save load is past its start, and its setup re-ran the station pick with the RNG at
     // its saved state (the marker can differ from the starbase's): the loaded view looks at the local units.
     if (rebuilding_) battle_->clear_start_camera_focus();

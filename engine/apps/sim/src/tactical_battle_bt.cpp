@@ -19,6 +19,12 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/map_spawn.hpp"
+#ifdef ALAMO_SIM_HAVE_ANIM
+#include "alamo/sim/sim_anim.hpp"
+#endif
+#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
+#include "alamo/ai/tactical/threat_grid.hpp"
+#endif
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
@@ -907,6 +913,15 @@ std::vector<std::pair<bool, Vec3>> TacticalBattle::bt_start_markers() const {
     return out;
 }
 
+std::optional<TacticalBattle::MapUnitAiStamps> TacticalBattle::take_unit_ai_stamps(objects::ObjectId id) {
+    const auto it = std::lower_bound(map_unit_ai_stamps_.begin(), map_unit_ai_stamps_.end(), id,
+                                     [](const MapUnitAiStamps& e, objects::ObjectId v) { return e.id < v; });
+    if (it == map_unit_ai_stamps_.end() || it->id != id) return std::nullopt;
+    const MapUnitAiStamps out = *it;
+    map_unit_ai_stamps_.erase(it);
+    return out;
+}
+
 void TacticalBattle::bt_ttm_stamp(const objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id, SimRng& rng) {
     // #498: TerrainTextureModificationBehaviorClass vf10 (0x624310 [H]) after the base initialise: the texture stamp 0x1341e0
     // walks its rectangle in 10-unit steps (x, then y, both from 0 to the extent inclusive, float accumulation) and makes
@@ -1259,6 +1274,19 @@ void TacticalBattle::bt_map_prepass() {
 }
 
 void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
+    map_preplaced_.clear();
+    map_hints_.clear();
+    map_marker_names_.clear();
+    map_unit_ai_stamps_.clear();
+    bt_spawn_map_placements(mode, rng, false);
+}
+
+void TacticalBattle::bt_spawn_team_swaps(TacticalMode& mode, SimRng& rng) {
+    if (!(skirmish_land() || skirmish_map())) return;
+    bt_spawn_map_placements(mode, rng, true);
+}
+
+void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bool team_swaps) {
     // §3.1 in map object order. Map_Load_Spawn_Table (skipped when 0x140b15490 is set [port: never]): one synced float(0, 1)
     // r1; a spawn only when r1 >= 1 - W (W = the last cumulative weight); then r2 = synced float(0, W) [M upper bound], the
     // first cumulative >= r2; owner = the first player whose faction is in the chosen type's Affiliation, else the
@@ -1280,6 +1308,7 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
     const objects::GameObjectTypes& types = catalog_->types();
     const TypeCrcIndex index(types);
     static const objects::BehaviorTypeId kMarker = objects::behavior_type_id("MARKER");
+    static const objects::BehaviorTypeId kUnitAi = objects::behavior_type_id("UNIT_AI");
     const auto& names = types.raw().types().name_crc;
     // a placement's LAND_OBSTACLE stamp / SPACE_OBSTACLE static entry (id mv::map_stamp_id) moves to the
     // object spawned for it, so combat's per-object cell query (PassabilityGrid::occupies, the slot-43 aim walk) finds it and
@@ -1304,7 +1333,6 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
         }
     };
     // AI_GALACTIC_TOKENS §9.4: a pad's base level byte +0x39C (mini 0x0B) for the persistence add (non-zero ones only).
-    map_preplaced_.clear();
     auto note_pad = [&](const terrain::ObjectPlacement& p, objects::ObjectHandle h) {
         if (!mode.primary().alive(h) || pad_behavior() == objects::kNoBehavior || !mode.primary().has_behavior(h, pad_behavior())) return;
         const objects::ObjectId id = mode.primary().id(h);
@@ -1324,8 +1352,6 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
     // q6 t28 (TERRAIN_WATER_POST 1.6): the placement's 0x482 hint name goes on the object created for it (the GOM loader
     // loads it into the object's hint holder). [port] A Map_Load_Spawn_Table pick does not inherit it (the placeholder that
     // held it is removed; whether the original copies it over is not read).
-    map_hints_.clear();
-    map_marker_names_.clear();
     auto note_hint = [&](const terrain::ObjectPlacement& p, objects::ObjectHandle h) {
         bt_note_record(mode, p, h);  // 0x4B7 behaviours, 0x46E marker name
         if (p.hint.empty() || !mode.primary().exists(h)) return;
@@ -1366,13 +1392,59 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
         bool record;  // false: a Map_Load_Spawn_Table pick (the placeholder's record data is not carried over)
     };
     std::vector<CompanyPlacement> companies;  // expanded after the record loop, map order
-    // #498: the record loop's objects are initialised through vf10 (the map-init window); TERRAIN_TEXTURE_MODIFICATION's
-    // override (0x624310) stamps the terrain texture then, one synced draw per stamp cell (bt_ttm_stamp).
+    // #498 / #414: during map load (!team_swaps), objects run retail's object-parse order (0x3a4820 model start frame,
+    // vf7 Attach for UNIT_AI 0x550ed0 and IDLE 0x62dd40) followed by map-load finish vf10 (0x3a0930: serviced behaviours
+    // in reverse attach order, then non-serviced overrides including TERRAIN_TEXTURE_MODIFICATION's stamp draws on land).
+    // Skirmish team-marker pads (team_swaps == true) run outside the map-init window through vf9, with no TTM stamps.
     objects::ObjectStore& map_store = mode.primary();
-    if (!space_) {
-        map_store.on_map_init = [this, &rng](objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id) {
-            bt_ttm_stamp(st, h, id, rng);
+    if (!team_swaps) {
+        map_store.on_model_create = [this, &mode, &rng](objects::ObjectStore& st, objects::ObjectHandle h) {
+#ifdef ALAMO_SIM_HAVE_ANIM
+            const objects::TypeIndex mt = st.type(h);
+            if (mt == objects::kNone || mt >= catalog_->types().size()) return;
+            if (anim_) {
+                anim_->create_on_load(mode, st.id(h), mt, rng, oi_global_frame_);
+            } else {
+                SimAnimation* src = clone_models_;
+                if (!src && catalog_->files()) {
+                    if (!own_clone_models_) own_clone_models_ = std::make_unique<SimAnimation>(catalog_->types(), *catalog_->files());
+                    src = own_clone_models_.get();
+                }
+                if (src) src->draw_start_frame_on_load(mode, mt, rng);
+            }
+#else
+            (void)st, (void)h;
+#endif
         };
+        map_store.on_behavior_attach = [this, &mode, &rng](objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id) {
+            if (id == kUnitAi && kUnitAi != objects::kNoBehavior) {
+#ifdef ALAMO_SIM_HAVE_AI_TACTICAL
+                const ai::tactical::UnitAiStamps s = ai::tactical::draw_unit_ai_stamps(rng, frame_);
+                const int32_t reproj = s.reprojection_check, second = s.second;
+#else
+                const auto f = static_cast<int32_t>(frame_);
+                const int32_t reproj = f + rng.range_int(0, 300) - 300;
+                const int32_t second = f + rng.range_int(0, 150) - 150;
+#endif
+                const objects::ObjectId oid = st.id(h);
+                const auto it = std::lower_bound(map_unit_ai_stamps_.begin(), map_unit_ai_stamps_.end(), oid,
+                                                 [](const MapUnitAiStamps& e, objects::ObjectId v) { return e.id < v; });
+                if (it == map_unit_ai_stamps_.end() || it->id != oid) map_unit_ai_stamps_.insert(it, {oid, reproj, second});
+            } else if (id == objects::beh::Idle) {
+#ifdef ALAMO_SIM_HAVE_ANIM
+                if (anim_) anim_->attach_idle_on_load(mode, st.id(h), rng, oi_global_frame_);
+                else (void)SimAnimation::draw_idle_timer(rng, oi_global_frame_);
+#else
+                (void)mode, (void)st, (void)h;
+                (void)rng.range_int(210, 450);
+#endif
+            }
+        };
+        if (!space_) {
+            map_store.on_map_init = [this, &rng](objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id) {
+                bt_ttm_stamp(st, h, id, rng);
+            };
+        }
         map_store.set_map_init(true);
     }
     for (const terrain::ObjectPlacement& pl : map_.objects) {
@@ -1380,8 +1452,10 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
         // map placement (campaign, story and skirmish maps alike), so a placement with byte 0 spawns nothing from its hangar
         // lists; a skirmish's team-marker structures get 0 from the swap. Absent mini: the creation value (on).
         const size_t pi_map = static_cast<size_t>(&pl - map_.objects.data());
+        const bool is_swap = skirmish && pi_map < bt_team_swap_.size() && bt_team_swap_[pi_map] != 0;
+        if (is_swap != team_swaps) continue;
         const bool byte_off = placement_garrison_spawn(pl) == 0;
-        hg_spawn_off_ = byte_off || (skirmish && pi_map < bt_team_swap_.size() && bt_team_swap_[pi_map] != 0);
+        hg_spawn_off_ = byte_off || is_swap;
         objects::TypeIndex t = index.find(pl.type_crc);
         static const objects::BehaviorTypeId kSpawnSquadron = objects::behavior_type_id("SPAWN_SQUADRON");
         if (byte_off && t != objects::kNone && t < types.size() && kSpawnSquadron != objects::kNoBehavior &&
@@ -1520,6 +1594,8 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
     hg_spawn_off_ = false;
     map_store.set_map_init(false);
     map_store.on_map_init = nullptr;
+    map_store.on_model_create = nullptr;
+    map_store.on_behavior_attach = nullptr;
     // company expansion (0x2ab060), after every record, in map order.
     for (const CompanyPlacement& c : companies) bt_expand_company(mode, *c.pl, c.type, c.owner, c.record);
 }

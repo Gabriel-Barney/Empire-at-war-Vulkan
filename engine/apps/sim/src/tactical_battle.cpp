@@ -398,7 +398,8 @@ void TacticalBattle::avoid_snapshot(const objects::ObjectStore& store) {
 
 // ---- setup ---------------------------------------------------------------------------------------------------------
 
-void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng, uint32_t players, const ParallelFor& pf) {
+void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng, uint32_t players, const ParallelFor& pf, uint64_t global_frame) {
+    oi_global_frame_ = global_frame;
     map_ = std::move(map);
     land_box_ = land_terrain_box(map_.terrain);  // #156: the terrain is fixed for the battle
 #ifdef ALAMO_SIM_HAVE_ASSETS
@@ -725,7 +726,8 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         const objects::ObjectStore& st = mode.primary();
         for (const objects::ObjectHandle h : st.all_objects()) (void)mv_adopt(mode, h, rng);
     }
-    bt_pad_restore(mode);        // §6.5: persistent pad children
+    bt_spawn_team_swaps(mode, rng);  // #414: skirmish team-marker pads outside map_init_ (vf9, no TTM stamps)
+    bt_pad_restore(mode);            // §6.5: persistent pad children
     bt_skirmish_base(mode);      // t50: the land skirmish's pre-built base
     l1_setup(mode);            // L1 systems: strikes, space fields (before the start-force deploys)
     bt_place_forces(mode, rng, pf);  // §3.2: starbase, structures, defender / attacker start forces

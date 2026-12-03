@@ -2172,6 +2172,10 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             s.reprojection_check = it->second;
             const auto sit = unit_ai_second_.find(id);
             s.second = sit != unit_ai_second_.end() ? sit->second : it->second;  // [port] a pre-mcx6 save kept only the first
+        } else if (const auto ms = b_->take_unit_ai_stamps(id)) {
+            // #414: already drawn at UNIT_AI vf7 Attach during bt_map_load
+            s.reprojection_check = ms->reprojection_check;
+            s.second = ms->second;
         } else {
             s = at::draw_unit_ai_stamps(host_->random().synced(), b_->frame());
         }

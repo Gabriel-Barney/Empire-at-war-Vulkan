@@ -547,7 +547,7 @@ public:
     // death clone objects still in the store (removal pending; forever ones until the battle ends).
     size_t death_clones_pending() const { return death_clones_.size(); }
     // Spawns the battle into `mode` (pushed, nothing in it yet). `players` = the host's player count.
-    void setup(TacticalMode& mode, terrain::MapData map, SimRng& rng, uint32_t players, const ParallelFor& pf);
+    void setup(TacticalMode& mode, terrain::MapData map, SimRng& rng, uint32_t players, const ParallelFor& pf, uint64_t global_frame = 0);
     // One battle tick (after the tactical mode tick). Sets finished() when a victory condition holds.
     // `global_frame` = the host frame (animation time base).
     void tick(TacticalMode& mode, SimRng& rng, const ParallelFor& pf, double sim_time, uint64_t global_frame = 0);
@@ -3229,10 +3229,21 @@ private:
     // (true = Defending Forces Position, false = Attacker Entry Position, position), map order.
 public:  // #817 BattleAi host interface
     std::vector<std::pair<bool, Vec3>> bt_start_markers() const;
+    // #414: consumes UnitAI data-pack stamps drawn at vf7 Attach during bt_map_load so BattleAi::fill reuses them
+    // without drawing a second time.
+    struct MapUnitAiStamps {
+        objects::ObjectId id = objects::kNoObjectId;
+        int32_t reprojection_check = 0;
+        int32_t second = 0;
+    };
+    std::optional<MapUnitAiStamps> take_unit_ai_stamps(objects::ObjectId id);
 private:
     uint32_t bt_players_ = 0;            // the host's player count (valid map owner ids)
+    std::vector<MapUnitAiStamps> map_unit_ai_stamps_;       // #414 transient: drawn in bt_map_load, consumed by BattleAi::fill
     void bt_map_prepass();                                  // setup: base-level filter + discard rule, map types -> tables
     void bt_map_load(TacticalMode& mode, SimRng& rng);      // setup: spawn the kept placements (spawn-table draws)
+    void bt_spawn_team_swaps(TacticalMode& mode, SimRng& rng);  // #414: skirmish team-marker pads after pick_environment / mv_adopt (vf9, no TTM stamps)
+    void bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bool team_swaps);
     void bt_place_forces(TacticalMode& mode, SimRng& rng, const ParallelFor& pf);  // setup: §3.2 steps 1-7 + the start-force deploys
     bool bt_owner_valid(int32_t owner) const;
     bool bt_owner_neutral(int32_t owner) const;  // owner's faction Is_Neutral

@@ -834,19 +834,30 @@ bool ground_pixel_free(AppProbe& a, int32_t x, int32_t y) {
     tactical::QueryContext qc;
     return !ui::pick_world(tm->trees().all(), v, ui::pixel_ray(v, x, y), tactical::kSkipDead, qc, a.world_pick_tests()).has_value();
 }
+// click_at spans three frames (move, press, release), so a pixel barely beside a walking unit at phase 0 can sit under
+// that unit by release (turning a ground move into a unit click / ability palette). Require a small clear cross first.
+bool ground_pixel_clear(AppProbe& a, int32_t x, int32_t y) {
+    static constexpr int32_t kPad = 16;
+    return ground_pixel_free(a, x, y) && ground_pixel_free(a, x - kPad, y) && ground_pixel_free(a, x + kPad, y) &&
+           ground_pixel_free(a, x, y - kPad) && ground_pixel_free(a, x, y + kPad);
+}
 std::pair<int32_t, int32_t> free_ground_pixel(AppProbe& a) {
     const int32_t w = static_cast<int32_t>(a.width()), h = static_cast<int32_t>(a.height());
     const std::pair<int32_t, int32_t> base{w / 2, h / 3};
-    const auto free_at = [&](int32_t x, int32_t y) { return ground_pixel_free(a, x, y); };
-    if (free_at(base.first, base.second)) return base;
     static constexpr int32_t kDir[8][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}, {1, -1}, {1, 1}, {-1, 1}, {-1, -1}};
     const int32_t step = std::max(h / 24, 1);
-    for (int32_t r = 1; r <= 12; ++r)
-        for (const auto& d : kDir) {
-            const int32_t x = base.first + d[0] * r * step, y = base.second + d[1] * r * step;
-            if (x < w / 5 || x > w - w / 5 || y < h / 8 || y > (h * 3) / 5) continue;  // no edge scroll, no HUD
-            if (free_at(x, y)) return {x, y};
-        }
+    auto search = [&](auto pred) -> std::optional<std::pair<int32_t, int32_t>> {
+        if (pred(base.first, base.second)) return base;
+        for (int32_t r = 1; r <= 12; ++r)
+            for (const auto& d : kDir) {
+                const int32_t x = base.first + d[0] * r * step, y = base.second + d[1] * r * step;
+                if (x < w / 5 || x > w - w / 5 || y < h / 8 || y > (h * 3) / 5) continue;  // no edge scroll, no HUD
+                if (pred(x, y)) return std::make_pair(x, y);
+            }
+        return std::nullopt;
+    };
+    if (const auto clear = search([&](int32_t x, int32_t y) { return ground_pixel_clear(a, x, y); })) return *clear;
+    if (const auto free = search([&](int32_t x, int32_t y) { return ground_pixel_free(a, x, y); })) return *free;
     return base;
 }
 ScriptStep step_move_ground(bool shift = false) {

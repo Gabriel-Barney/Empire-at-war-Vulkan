@@ -129,7 +129,8 @@ bool HangarSystem::defend_on(const Carrier& c) const {
 
 // ---- objects ----
 
-bool HangarSystem::add_carrier(ObjectId id, uint32_t hangar_desc, uint32_t frame, SimRng* rng) {
+bool HangarSystem::add_carrier(ObjectId id, uint32_t hangar_desc, uint32_t frame, SimRng* rng,
+                               std::optional<uint32_t> due) {
     if (hangar_desc >= descs_.size() || !combat_->has_unit(id) || find(id) >= 0) return false;
     Carrier c;
     c.id = id;
@@ -137,9 +138,13 @@ bool HangarSystem::add_carrier(ObjectId id, uint32_t hangar_desc, uint32_t frame
     c.owner = combat_->owner(id);
     c.spawn_player = c.owner;
     // First due = attach frame + synced Get_Int(0, interval - 1) (TACTICAL_GAPS §6.4).
-    c.due = frame;
-    if (rng && cfg_.service_interval >= 2)
-        c.due = frame + static_cast<uint32_t>(rng->range_int(0, static_cast<int32_t>(cfg_.service_interval) - 1));
+    if (due) {
+        c.due = *due;
+    } else {
+        c.due = frame;
+        if (rng && cfg_.service_interval >= 2)
+            c.due = frame + static_cast<uint32_t>(rng->range_int(0, static_cast<int32_t>(cfg_.service_interval) - 1));
+    }
     c.next = frame;
     const auto it = std::lower_bound(carriers_.begin(), carriers_.end(), id, [](const Carrier& a, ObjectId v) { return a.id < v; });
     carriers_.insert(it, std::move(c));

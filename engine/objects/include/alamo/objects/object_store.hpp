@@ -237,11 +237,19 @@ public:
     // lists and the store lists, so a host can attach the type's Lua_Script. Host wiring: not saved, not hashed. Unset:
     // nothing. [port] The original attaches before the object enters the store lists.
     std::function<void(ObjectStore&, ObjectHandle created)> on_created;
-    // #498 (trace cu8k Endor [H]): the map load initialises its objects' behaviours through vf10 (0x4c3000 and the
-    // overrides; caller chain 0x2b164d <- 0x3603a0), every other creation through vf9 (0x4c2f90). While the host holds the
-    // map-init window open (set_map_init), on_map_init runs right after each attached behaviour's initialise (its
-    // interval draw), so a host can add a vf10 override's work (TERRAIN_TEXTURE_MODIFICATION's stamp draws). The handle
-    // is not in the store lists yet. Host wiring: not saved, not hashed.
+    // #414 (trace cu8k Endor [H]): per-object creation hooks matching retail's order inside object construction
+    // (0x39c3a0 / 0x388b60): on_model_create runs once before behaviours attach (0x3a4820 model start frame);
+    // on_behavior_attach runs during each behaviour's vf7 Attach (UNIT_AI 0x550ed0, IDLE 0x62dd40), in attach order,
+    // before any vf10 map-init initialise. Host wiring: not saved, not hashed.
+    std::function<void(ObjectStore&, ObjectHandle object)> on_model_create;
+    std::function<void(ObjectStore&, ObjectHandle object, BehaviorTypeId id)> on_behavior_attach;
+    // #498 / #414 (trace cu8k Endor [H]): the map load initialises its objects' behaviours through vf10 (0x4c3000 and
+    // overrides; caller chain 0x2b164d -> 0x3a0930), every other creation through vf9 (0x4c2f90). While the host holds
+    // the map-init window open (set_map_init), create() defers each behaviour's initialise until after all behaviours
+    // have attached, then walks serviced behaviours in reverse attach order (Add_Behavior 0x38c570 inserts serviced
+    // behaviours at index 0) followed by non-serviced behaviours in attach order, calling on_map_init after each
+    // behaviour's initialise (TERRAIN_TEXTURE_MODIFICATION stamp draws). The handle is not in the store lists yet.
+    // Host wiring: not saved, not hashed.
     std::function<void(ObjectStore&, ObjectHandle object, BehaviorTypeId id)> on_map_init;
     void set_map_init(bool on) { map_init_ = on; }
 
@@ -334,7 +342,8 @@ private:
     const BehaviorState* beh_state(ObjectHandle h, uint32_t index) const;
     uint32_t alloc_slot();
     uint64_t types_digest() const;
-    void attach(uint32_t slot, BehaviorTypeId id, const BehaviorService& svc);
+    void attach(uint32_t slot, BehaviorTypeId id, const BehaviorService& svc, bool defer_init = false);
+    void init_behavior(uint32_t slot, uint32_t index, bool map_init);
     void remove_object(uint32_t slot);
 
     ModeKind mode_;

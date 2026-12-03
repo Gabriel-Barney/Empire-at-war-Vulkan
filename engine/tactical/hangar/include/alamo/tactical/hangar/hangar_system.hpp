@@ -45,6 +45,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -185,10 +186,12 @@ public:
     const HangarConfig& config() const { return cfg_; }
     const HangarDesc& desc(uint32_t i) const { return descs_[i]; }
 
-    // A spawner object was created. `rng` (synced) makes the first-due draw Get_Int(0, interval - 1); nullptr: due at
-    // `frame`. The entry list and bay list are built on the first service. +0x3CB (spawn enabled) starts at 1.
+    // A spawner object was created. `due` (when set, e.g. from ObjectStore's SPAWN_SQUADRON attach draw, #414) sets the
+    // first-due frame directly without drawing; otherwise `rng` (synced) makes the first-due draw Get_Int(0, interval - 1)
+    // and nullptr sets due = `frame`. The entry list and bay list are built on the first service. +0x3CB starts at 1.
     // False for an unknown unit / descriptor or a duplicate.
-    bool add_carrier(ObjectId id, uint32_t hangar_desc, uint32_t frame, SimRng* rng);
+    bool add_carrier(ObjectId id, uint32_t hangar_desc, uint32_t frame, SimRng* rng,
+                     std::optional<uint32_t> due = std::nullopt);
     // Silent removal (death, station upgrade, retreat end): spawned units stay, uncounted. No event.
     void remove_carrier(ObjectId id);
     // Binds a request to the created squadron container / single ship. False for an unknown serial.

@@ -434,7 +434,13 @@ void BattleHangarWorks::adopt(const objects::ObjectStore* st, objects::ObjectHan
     th::HangarSystem* const hangars = sys_.hangars;
     const std::vector<int32_t>* const desc = sys_.hangar_desc;
     if (!hangars || !desc || type >= desc->size() || (*desc)[type] < 0) return;
-    if (hangars->add_carrier(id, static_cast<uint32_t>((*desc)[type]), frame, &rng)) {
+    // #414: ObjectStore::attach already made SPAWN_SQUADRON's interval-30 first-due draw; reuse it rather than drawing twice.
+    static const objects::BehaviorTypeId kSpawnSquadron = objects::behavior_type_id("SPAWN_SQUADRON");
+    std::optional<uint32_t> due;
+    if (st && st->alive(h) && kSpawnSquadron != objects::kNoBehavior)
+        if (const uint32_t bi = st->behavior_index(h, kSpawnSquadron); bi != objects::kNone)
+            due = st->behavior_next_service(h, bi);
+    if (hangars->add_carrier(id, static_cast<uint32_t>((*desc)[type]), frame, &rng, due)) {
         s_->used = true;
         if (host_->spawn_off()) hangars->set_spawn_enabled(id, false);  // bkg3 b0028: +0x3CB = 0 (tactical_battle.hpp)
     }
