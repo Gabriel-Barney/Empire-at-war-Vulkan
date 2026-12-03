@@ -25,3 +25,14 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `retail-1040-land-load-screen-hoth`, `...-fields-zoom` | Land load screen: Weather "Clear, Snow, Blizzard" with an icon, Terrain, Population | #1040, #52 |
 | `retail-52-hoth-start-clear`, `retail-52-hoth-unit-shadows-zoom` | Hoth skirmish drawn clear (no snowfall in 60 s); units cast directional shadows; cloud shadows on the ground | #52 |
 | `retail-75-tooltip-stays-under-menu` | The Esc menu over a battle with the encyclopedia pop-up still drawn under it | #75 |
+
+## Port captures (build of main at 2026-12-03, after #1007, #1008, #1020)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-998-kessel-intro-letterbox` | Kessel opens with letterbox bars after the crawl and a fade-in | #998 |
+| `port-1014-load-midcinematic-bars-kept`, `port-1014-cinematic-end-bars-out`, `port-1014-load-clean-save` | A QuickSave taken mid-cinematic loads with the bars still in; they go out when the cinematic ends; a save without bars loads clean | #1014 |
+| `port-427-kessel-subtitle`, `port-427-kessel-subtitle-wrap-zoom` | Cutscene subtitles wrapped in a narrow column on a dark plate that runs below the top bar (retail: one wide line in the bar) | #427 follow-up |
+| `port-313-maw-start`, `port-313-maw-start-asteroids-zoom`, `port-313-maw-asteroids-zoom` | The Maw's asteroids in the port, to compare with `../ui-retail-2026-12-02/retail-space-maw-start.jpg` | #313 |
+| `port-315-1019-alderaan-selection`, `...-zoom` | Land selection outline draped on the ground and merged across units; rings too large and doubled | #315, #1019 |
+| `port-1040-space-load-screen-maw-empty` | The port's skirmish load screen: no title, text or fields | #1040 |
