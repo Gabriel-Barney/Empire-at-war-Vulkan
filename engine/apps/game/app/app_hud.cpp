@@ -1129,6 +1129,14 @@ void App::build_tactical_hud() {
     hf.radar_settings = &radar_settings_;
     hf.radar_colorize_selected = hud_consts_.radar_colorize_selected;  // Radar_Colorize_Selected_Units
     hf.radar_selected_color = hud_consts_.radar_selected_color;        // Radar_Selected_Units_Color
+    // #1069 (0x35b4d0 [H]): a neutral owner's radar icons take the Neutral faction's <Color> (FoC 100, 100, 100).
+    if (const galactic::GalacticSim* g = galaxy()) {
+        hf.radar_neutral = [g](int32_t owner) {
+            if (owner < 0 || static_cast<size_t>(owner) >= g->players().size()) return true;
+            return g->players()[static_cast<size_t>(owner)].faction == g->rules().neutral_faction();
+        };
+        hf.radar_neutral_color = faction_rgba(*g, -1, false, hf.radar_neutral_color);
+    }
     hf.radar_event_models = ui_.radar_models_ok;  // the event .alo models go through ui_.radar_drawer (Models2 step)
     radar_events_.update(dt_);
     auto obj_of = [&objs](objects::ObjectId id) -> const render::SnapshotObject* {

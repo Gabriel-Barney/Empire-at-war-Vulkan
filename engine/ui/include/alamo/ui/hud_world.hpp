@@ -135,6 +135,8 @@ struct HudUnit {
     bool fog_hidden = false;
     // map1 t01 (same filter, obj +0x3A7): inside a garrison / transport (render::kSnapContained). No blip, whoever owns it.
     bool contained = false;
+    // #1069 (0x35b4d0 [H]): an In_Background object (render::kSnapBackground): its radar icon stays white.
+    bool background = false;
     // #1081 (the selection add 0x2bd360 [H] selects a member as its TEAM container): the team container this unit is a
     // member of (id, 0 for none; type; position). The container has no model, so it is no HudUnit of its own; a selected
     // member's selection blob is the container's when the container's type has Select_Box_Scale (one blob per squad).

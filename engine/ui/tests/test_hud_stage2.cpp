@@ -1172,6 +1172,14 @@ void test_radar() {
         CHECK2(ev.add(off, "Default_Click", 1.0f, 2.0f) == 0 && ev.items().empty());
         CHECK2(ev.add(s, "Default_Click", 1.0f, 2.0f) != 0 && ev.items().size() == 1);
     }
+    {  // #1069 (0x2696f0 [H]): the terrain category colour SPACE is the space radar's base fill, wherever it stands.
+        const data::XmlDocument sd = data::XmlDocument::parse(std::string_view(
+            "<RadarMap><RadarMapSettings><Passability_Color_Settings name=\"Snow\"></Passability_Color_Settings>"
+            "<Color name=\"default\">9,9,9,255</Color><Color name=\"space\">12, 30, 51, 255</Color></RadarMapSettings></RadarMap>"));
+        RadarSettings sp;
+        sp.space_fill = {};
+        CHECK2(sp.parse(sd.root()) && sp.space_fill == (Rgba8{12, 30, 51, 255}) && RadarSettings{}.space_fill == (Rgba8{12, 30, 51, 255}));
+    }
     {  // whole-file walk: no path check, known tags at any depth; a fresh record keeps 0.0125 / 2.0 until an Event_* field
         const char* walk = R"(<Mod_Radar><Radar_Map_Event name="A"><Event_Model_Name>a.alo</Event_Model_Name></Radar_Map_Event>
           <Wrapper><Radar_Map_Event name="B"><Event_Persistent>Yes</Event_Persistent></Radar_Map_Event>
@@ -2454,7 +2462,7 @@ void test_tactical_stage2() {
                 float wdt = -1.0f;
                 for (uint32_t l = 0; l < kHudLayers; ++l)
                     for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha))
-                        if (q.color == Rgba8{255, 255, 255, alpha}) wdt = q.max.x - q.min.x;
+                        if (q.color == Rgba8{255, 255, 255, alpha} && !q.has_corners) wdt = q.max.x - q.min.x;  // #1069: not a camera-frame line
                 return wdt;
             };
             hud.build(f3, ru, rt);

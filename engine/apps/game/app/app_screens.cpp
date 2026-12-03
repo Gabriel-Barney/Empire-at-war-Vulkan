@@ -769,7 +769,24 @@ void App::update_radar() {
     if (!radar_fields_built_) {
         if (const sim::TacticalBattle* b = battle()) {
             radar_fields_built_ = true;
-            if (bview_.space()) radar_fields_ = radar_asteroid_fields(sim::LiveBattleReadView(*b).space_fields());
+            if (bview_.space()) {
+                // #1069: each field object's ellipse from its drawn model box (x Scale_Factor) at its position.
+                const sim::TacticalMode* tm = session_->host().modes().top_tactical();
+                const objects::ObjectStore* st = tm ? &tm->primary() : nullptr;
+                const RadarFieldBoxFn box = [this, st](int32_t id, float& x, float& y, float& rx, float& ry) {
+                    if (!st) return false;
+                    const objects::ObjectHandle h = st->find(static_cast<objects::ObjectId>(id));
+                    if (!st->exists(h)) return false;
+                    const ui::Vec3 e = bview_.type_half_extents(st->type(h));
+                    const auto p = st->position(h);
+                    x = p.x;
+                    y = p.y;
+                    rx = e.x;
+                    ry = e.y;
+                    return rx > 0.0f && ry > 0.0f;
+                };
+                radar_fields_ = radar_asteroid_fields(sim::LiveBattleReadView(*b).space_fields(), box);
+            }
             radar_fields_dirty_ = !radar_fields_.empty();
         }
     }

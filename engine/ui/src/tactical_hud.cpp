@@ -919,8 +919,11 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
     const Vec2f center = p.size.x > 0 ? p.rect_center : p.center;
     const uint32_t layer = std::max(3u, layer_of(rc, p));
     if (!f.shells_loaded) frame_rect(dl_, 2, center, {size.x + 10.0f, size.y + 10.0f}, kPanelBack, kPanelEdge);
-    // [port] the radar's base: a dark fill (retail's first layer R+0xc8 is not traced).
-    add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, {}, center, {}, 1.0f, Rgba8{4, 10, 18, 200}, size);
+    // The radar's base. #1069 (the base layer R+0xc8, 0x2696f0 [H]): in space, with no terrain, the opaque SPACE terrain
+    // colour (RadarSettings::space_fill); the fog in the radar picture lays Space_FOW_Color over it. Land: [port] a dark
+    // fill under the terrain picture.
+    const Rgba8 base = f.world.land ? Rgba8{4, 10, 18, 200} : f.radar_settings ? f.radar_settings->space_fill : RadarSettings{}.space_fill;
+    add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, {}, center, {}, 1.0f, base, size);
     // Terrain + fog of war + the field layer: the dynamic radar page.
     if (f.radar_image && !f.radar_image->empty()) {
         HudQuad q;
@@ -956,7 +959,12 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
         if (!radar_blip_shown(u, t, hostile)) continue;
         const Vec2f c = radar_view_.to_canvas(u.position.x, u.position.y);
         if (!radar_view_.inside(c)) continue;
-        Rgba8 col = u.selected && f.radar_colorize_selected ? f.radar_selected_color : u.team_color;
+        // #1069 (0x35b4d0 [H]): the owner's colour (a neutral owner: the neutral faction's Color), the selection colour for
+        // selected units, white for In_Background objects.
+        Rgba8 col = u.selected && f.radar_colorize_selected ? f.radar_selected_color
+                    : u.background                           ? Rgba8{255, 255, 255, 255}
+                    : f.radar_neutral && f.radar_neutral(u.owner) ? f.radar_neutral_color
+                                                                  : u.team_color;
         col.a = 255;
         bool drawn = false;
         // a Radar_Register_As_Foreground_Object blip one layer above the others
@@ -1020,18 +1028,36 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
             ++stats_.radar_events;
         }
     }
-    // Camera footprint (the view's ground quad) as dotted lines.
+    // Camera footprint (the view's ground quad). #1069 (0x26b700 [H]): a line list of the 4 lines through the footprint
+    // corners, colour 0xffffffff, no texture: solid white. [port] one pixel wide, clipped to the radar rectangle.
     if (f.radar_footprint) {
         const std::array<Vec2f, 4> fp = camera_footprint(f.world.view, f.ground_z);
+        const float x0 = center.x - 0.5f * size.x, x1 = center.x + 0.5f * size.x, y0 = center.y - 0.5f * size.y, y1 = center.y + 0.5f * size.y;
+        const float thick = std::max(canvas_.units_per_pixel_y, 1e-3f);
         for (size_t i = 0; i < 4; ++i) {
-            const Vec2f a = radar_view_.to_canvas(fp[i].x, fp[i].y), b = radar_view_.to_canvas(fp[(i + 1) % 4].x, fp[(i + 1) % 4].y);
-            const float len = std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
-            const int n = std::min(400, static_cast<int>(len / 3.0f) + 1);
-            for (int k = 0; k <= n; ++k) {
-                const float t = static_cast<float>(k) / static_cast<float>(n);
-                const Vec2f q{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
-                if (radar_view_.inside(q)) dot(dl_, blayer, q, 0.75f, Rgba8{255, 255, 255, 200});
+            Vec2f a = radar_view_.to_canvas(fp[i].x, fp[i].y), b = radar_view_.to_canvas(fp[(i + 1) % 4].x, fp[(i + 1) % 4].y);
+            // Liang-Barsky clip of a -> b to the radar rectangle.
+            float t0 = 0.0f, t1 = 1.0f;
+            const float dx = b.x - a.x, dy = b.y - a.y;
+            const float pk[4] = {-dx, dx, -dy, dy}, qk[4] = {a.x - x0, x1 - a.x, a.y - y0, y1 - a.y};
+            bool visible = true;
+            for (int k = 0; k < 4 && visible; ++k) {
+                if (pk[k] == 0.0f) {
+                    visible = qk[k] >= 0.0f;
+                    continue;
+                }
+                const float r = qk[k] / pk[k];
+                if (pk[k] < 0.0f) t0 = std::max(t0, r);
+                else t1 = std::min(t1, r);
+                visible = t0 <= t1;
             }
+            if (!visible) continue;
+            const Vec2f c0{a.x + dx * t0, a.y + dy * t0}, c1{a.x + dx * t1, a.y + dy * t1};
+            const float len = std::hypot(c1.x - c0.x, c1.y - c0.y);
+            if (!(len > 0.0f)) continue;
+            add_atlas_quad_turned(dl_, blayer, HudList::Alpha, *atlas_, {}, {0.5f * (c0.x + c1.x), 0.5f * (c0.y + c1.y)}, {}, 1.0f,
+                                  Rgba8{255, 255, 255, 255}, std::atan2(c1.y - c0.y, c1.x - c0.x), false, Vec2f{len, thick});
+            ++stats_.radar_frame_lines;
         }
     }
 }

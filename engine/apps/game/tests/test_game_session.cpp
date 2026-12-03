@@ -4145,6 +4145,32 @@ void radar_feed_test() {
     size_t painted = 0;
     for (size_t i = 3; i < img.rgba().size(); i += 4) painted += img.rgba()[i] != 0;
     CHECK(painted > 0 && painted < 32 * 32 / 2);
+    {  // #1069 (0x268fb0 / FUN_1407d5cc0 [H]): a field whose model box the host knows is an axis-aligned ellipse at the
+       // object's position, semi-axes 0.5 x the box extent; one it does not know keeps the Space_Obstacle_Radius disc. A
+       // field with no radius but a box is kept.
+        f[0].id = 7;
+        f[4].id = 9;
+        const game::RadarFieldBoxFn box = [](int32_t id, float& x, float& y, float& rx, float& ry) {
+            if (id != 7 && id != 9) return false;
+            x = id == 7 ? 100.0f : -200.0f;
+            y = 0.0f;
+            rx = 400.0f;
+            ry = 100.0f;
+            return true;
+        };
+        const std::vector<ui::RadarField> re = game::radar_asteroid_fields(f, box);
+        CHECK(re.size() == 4 && re[0].x == 100.0f && re[0].rx == 400.0f && re[0].ry == 100.0f && re[1].rx == 0.0f &&
+              re[1].radius == 500.0f && re[3].x == -200.0f);
+        // the ellipse: a texel 300 units out along x is painted, one 300 units out along y is not
+        const ui::RadarField one = re[0];
+        const ui::RadarFieldPaint ep{std::span<const ui::RadarField>(&one, 1), -1000, -1000, 1000, 1000};
+        const std::vector<uint8_t> layer = ui::radar_field_layer(ep, 20);  // 100 units per texel, row 0 = min y
+        const auto alpha = [&](float wx, float wy) {
+            const auto tx = static_cast<size_t>((wx + 1000.0f) / 100.0f), ty = static_cast<size_t>((wy + 1000.0f) / 100.0f);
+            return layer[(ty * 20 + tx) * 4 + 3];
+        };
+        CHECK(alpha(350.0f, 50.0f) > 0 && alpha(150.0f, 350.0f) == 0);
+    }
 
     const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(
         R"(<RadarMap><RadarMapEvents>

@@ -31,6 +31,7 @@
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <span>
 #include <string>
@@ -53,8 +54,12 @@ class StoryModel;
 
 namespace alamo::game {
 
-// Asteroid fields of a space battle for ui::RadarFieldPaint (insertion order).
-std::vector<ui::RadarField> radar_asteroid_fields(std::span<const tactical::abilities::SpaceField> fields);
+// #1069 (0x268fb0 / FUN_1407d5cc0 [H math; the box source M]): a field object's radar ellipse: its position and 0.5 x its
+// model box's X / Y extent (the host's drawn model, x Scale_Factor). False when the object or its model is unknown.
+using RadarFieldBoxFn = std::function<bool(int32_t id, float& x, float& y, float& rx, float& ry)>;
+// Asteroid fields of a space battle for ui::RadarFieldPaint (insertion order). With `box`, a field it knows is that
+// ellipse; otherwise the disc of Space_Obstacle_Radius at the field centre [port].
+std::vector<ui::RadarField> radar_asteroid_fields(std::span<const tactical::abilities::SpaceField> fields, const RadarFieldBoxFn& box = {});
 // The land picture (ui::radar_terrain_rgba, `size` x `size` over the world box) of a map and its battle's movement grid;
 // empty when the map has no passability chunk (neither 0x10A nor 0x104).
 // #320: `camera_box` (min x, min y, max x, max y; null = none) blacks out the texels outside it (ui::RadarTerrainSource).

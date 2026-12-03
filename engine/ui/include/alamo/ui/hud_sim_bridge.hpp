@@ -51,6 +51,7 @@ inline void hud_units_from_frame(const render::InterpolatedFrame& frame, std::sp
         u.script_hidden = o.script_hidden;  // ... and Lua-hidden ones
         u.fog_hidden = (o.flags & render::kSnapFogHidden) != 0;  // ... and fog-hidden ones
         u.contained = (o.flags & render::kSnapContained) != 0;   // ... and garrisoned / transported ones
+        u.background = (o.flags & render::kSnapBackground) != 0;  // #1069: a white radar icon
         out.push_back(u);
     }
 }
