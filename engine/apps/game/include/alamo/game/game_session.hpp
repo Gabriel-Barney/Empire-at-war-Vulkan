@@ -156,6 +156,9 @@ public:
     uint64_t pause_events() const { return pause_events_; }
 
     const SessionSpec& spec() const { return spec_; }
+    // #1055: a skirmish map's own planet name (map-info mini 09, e.g. _MP_SPACE_THEMAW -> "The_Maw"), taken from the map
+    // when the session starts; "" for other sessions or a map without one. The input of skirmish_map_planet_type.
+    const std::string& skirmish_map_planet() const { return map_planet_; }
     sim::SimHost& host() { return *host_; }
     const sim::SimHost& host() const { return *host_; }
     const galactic::GalacticSim* galaxy() const;
@@ -424,7 +427,8 @@ private:
     // a skirmish started on its map (not the attract demo, not the tests' skirmish_hop)
     bool skirmish_map_battle() const { return spec_.kind == SessionKind::Skirmish && !spec_.attract && !spec_.skirmish_hop; }
     bool loaded_ = false;
-    std::string playthrough_;           // [port: Gabriel] presentation only, never read by the sim
+    std::string map_planet_;            // skirmish_map_planet()
+    std::string playthrough_;          // [port: Gabriel] presentation only, never read by the sim
     int64_t playthrough_started_ = 0;
     commands::SavePoint load_point_;
     sim::LoadReport load_report_;

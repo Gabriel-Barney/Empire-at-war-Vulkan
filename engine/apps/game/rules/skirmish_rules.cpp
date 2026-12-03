@@ -202,7 +202,10 @@ bool skirmish_buy_allowed(const galactic::GalacticRules& rules, const objects::G
     return !(bought > 0 && types.get(type, objects::tags::Can_Be_Only_One));
 }
 
-std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::string_view map) {
+std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::string_view map, std::string_view map_planet) {
+    if (!map_planet.empty())  // #1055: the map's own planet name (map-info mini 09), as MPDialogClass::Start_Game 0xc7ca0 [H]
+        if (const uint32_t t = rules.find_type(map_planet); t != galactic::kNoIndex && rules.types[t].kind == galactic::UnitKind::Planet)
+            return rules.types[t].name;
     std::string stem(map);
     if (const size_t s = stem.find_last_of("\\/"); s != std::string::npos) stem = stem.substr(s + 1);
     if (const size_t dot = stem.find_last_of('.'); dot != std::string::npos) stem = stem.substr(0, dot);
@@ -215,14 +218,15 @@ std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::
     return {};
 }
 
-uint32_t skirmish_galaxy_planet(const galactic::GalacticRules& rules, std::string_view map, bool land) {
+uint32_t skirmish_galaxy_planet(const galactic::GalacticRules& rules, std::string_view map, bool land, std::string_view map_planet) {
     const auto usable = [&](uint32_t t) {
         const galactic::TypeInfo& p = rules.types[t];
         return p.kind == galactic::UnitKind::Planet && p.terrain >= 0 && p.restricted_categories == 0 && p.restricted_types.empty() &&
                (!land || p.surface_accessible);
     };
     if (!map.empty())
-        if (const uint32_t t = rules.find_type(skirmish_map_planet_type(rules, map)); t != galactic::kNoIndex && usable(t)) return t;
+        if (const uint32_t t = rules.find_type(skirmish_map_planet_type(rules, map, map_planet)); t != galactic::kNoIndex && usable(t))
+            return t;
     uint32_t first = galactic::kNoIndex;
     for (uint32_t t = 0; t < rules.types.size(); ++t) {
         if (rules.types[t].kind != galactic::UnitKind::Planet) continue;
