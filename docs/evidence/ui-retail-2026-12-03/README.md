@@ -258,3 +258,8 @@ Clusters as the Empire on Easy in both: structures bought at Coruscant, then at 
 | `retail-1100-coruscant-space-production-zoom`, `port-coruscant-space-production-tabs-zoom` | Coruscant (level 1 station), Space Production: retail and the port both list only the Probe Droid (23) and Space Station Level 2 (900); no ship that needs a higher station level is listed greyed | #1100 |
 | `retail-1100-coruscant-station-level-2-tooltip`, `port-coruscant-station-level-2-tooltip` | The Space Station Level 2 tooltip: retail's price reads 900, the pad's price; the port's reads 1200 | |
 | `retail-coruscant-structures-tabs`, `port-coruscant-structures-tabs` | The build bar's left column: retail draws the BattleCam clapperboard, then the Space Production globe, then the structures tab; the port draws a globe, the structures icon, then a globe | |
+## Port by-eye check, build of main at f120a731 (1920 × 1080)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1069-maw-radar-after-1138-zoom` | The Maw radar after #1138: field discs close to retail's size, no small square dots, no icons in the left and right fields; a dark disc at the bottom-left corner, where retail draws one around the player's base at the top-left | #1069 |
