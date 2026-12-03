@@ -78,3 +78,10 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-1024-coruscant-planet-map` | Coruscant planet map: the same 10 build-pad squares as retail | #1024 |
 | `port-1000-drop-onto-occupied-pad-swaps` | A drop onto Veers's pad swaps Boba Fett and Veers, as in retail | #1000 |
 | `port-1021-maw-space-start`, `port-1021-maw-radar-zoom` | The Maw radar after #1021: grid and field discs, no asteroid blips; compare `../ui-retail-2026-12-02/retail-space-radar-asteroids-zoom.jpg` | #1021 |
+
+## Retail, Empire GC again: a hero over an enemy planet, lane colours
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-1067-empire-day1-lanes` | Day 1 as the Empire: the lane south from Byss is white while Byss's owner is unseen | #1067 |
+| `retail-1067-byss-lane-red-once-seen`, `retail-318-1067-boba-over-enemy-byss` | Boba Fett's stealth fleet in orbit over Rebel Byss: Byss's label, blip and lane turn red once its owner is seen; with the fleet selected the command bar shows no ability row | #318, #1067 |
