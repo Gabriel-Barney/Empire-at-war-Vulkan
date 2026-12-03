@@ -40,6 +40,9 @@ using namespace alamo::ui;
 
 namespace {
 
+// #1094: the top edge of i_main_skirmish's planet panel frame, in canvas units over the bottom edge.
+constexpr float kPanelFrameTop = 267.0f;
+
 int g_fail2 = 0;
 #define CHECK2(c)                                                    \
     do {                                                             \
@@ -604,6 +607,10 @@ void test_real_shell() {
                 const ComponentPlacement& help = hud.layout().placement(static_cast<uint32_t>(table.find("b_droid_help_tactical")));
                 const ComponentPlacement& movie = hud.layout().placement(static_cast<uint32_t>(table.find("Movie_tactical")));
                 CHECK2(help.placed && movie.placed);
+                // #1094: over the planet panel's top frame. i_main_skirmish draws the frame's top edge about 267 canvas
+                // units over the bottom edge (measured on the 1280 x 720 skirmish smoke: native y 470). The shell's
+                // collision mesh reaches higher (about 285), so it is no guide to the visible edge.
+                CHECK2(p.cohesion.y0 + hh >= kPanelFrameTop);
                 CHECK2(p.cohesion.x0 > help.rect_center.x + 0.5f * help.size.x || p.cohesion.y1 < help.rect_center.y - 0.5f * help.size.y);
                 CHECK2(p.cohesion.y1 < movie.center.y);
             }

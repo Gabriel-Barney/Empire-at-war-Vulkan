@@ -1069,6 +1069,7 @@ void App::build_tactical_hud() {
         game::TacticalHudView v;
         v.local_player = local_player();
         v.space = bview_.space();
+        v.standalone = session_ && session_->spec().kind == SessionKind::Skirmish;  // #1094
         v.view_active = bview_.active();
         v.objects = hud_objects_;
         v.selection = sel;

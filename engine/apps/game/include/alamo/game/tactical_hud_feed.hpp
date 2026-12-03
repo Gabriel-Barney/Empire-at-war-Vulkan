@@ -52,6 +52,7 @@ struct HudObject {
 struct TacticalHudView {
     int32_t local_player = -1;
     bool space = true;                 // a space battle (else land)
+    bool standalone = false;           // #1094: a battle with no galactic campaign behind it (skirmish)
     bool view_active = false;          // the battle view shows a battle (the wings read the drawn objects)
     std::span<const HudObject> objects;  // ascending id
     std::span<const uint32_t> selection;  // the synced selection (ascending)
@@ -79,6 +80,10 @@ struct TacticalHudView {
 
 // #645: "No group", "New group", the group's name or "Group N"; "Auto: " before it unless the player picked it.
 std::u32string reserve_group_label(const sim::BattleReadView& b, int32_t local_player, objects::ObjectId reserve);
+// #1094 (0x31d360 from 0x30c3b0 [H]): the planet panel's tech level, -1 (no Tech row) in a standalone space battle
+// (0x28afb0: the current mode has no galactic parent [M]; mode type 2, space). A campaign battle's string test is not
+// traced [L]: it keeps the row.
+inline int32_t tactical_tech_shown(int32_t tech_level, bool space, bool standalone) { return space && standalone ? -1 : tech_level; }
 
 class TacticalHudFeed {
 public:
