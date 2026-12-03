@@ -2471,17 +2471,36 @@ void test_tactical_stage2() {
         hud.update_input(ri, false, false, 3.0, cmds, &acts);
         CHECK2(acts.size() == 1 && acts[0].kind() == HudAction::Kind::RadarCameraJump &&
                near2(acts[0].as<hud_act::RadarCameraJump>()->x, 250, 15) && near2(acts[0].as<hud_act::RadarCameraJump>()->y, -500, 15));
-        // Drag: still held, cursor moved -> another jump; release ends it.
+        // #1054 (0x2f6c30 [H]): held, the cursor 10 px from the press -> nothing yet (12 px threshold); 20 px -> a drag,
+        // the camera follows; the release over the radar jumps to the release point (0x346880).
         ri.hud.clear();
         ri.world.mouse_x = x + 10;
         acts.clear();
         hud.update_input(ri, false, false, 3.1, cmds, &acts);
+        CHECK2(acts.empty());
+        ri.world.mouse_x = x + 20;
+        hud.update_input(ri, false, false, 3.15, cmds, &acts);
         CHECK2(acts.size() == 1 && acts[0].as<hud_act::RadarCameraJump>() && acts[0].as<hud_act::RadarCameraJump>()->x > 250);
+        ri.world.mouse_x = x + 11;  // a drag keeps following, also back inside the threshold
+        acts.clear();
+        hud.update_input(ri, false, false, 3.17, cmds, &acts);
+        CHECK2(acts.size() == 1);
         ri.hud = {{HudPointerEvent::Kind::Release, Button::Left, ri.hover_component, x, y}};
         ri.owner[static_cast<size_t>(Button::Left)] = PointerTarget::None;
         acts.clear();
         hud.update_input(ri, false, false, 3.2, cmds, &acts);
-        CHECK2(acts.empty() && cmds.empty());
+        CHECK2(acts.size() == 1 && cmds.empty() && near2(acts[0].as<hud_act::RadarCameraJump>()->x, 250, 15));
+        // A click within one frame (press + release + click): the camera jumps (press and release at the point).
+        ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, ri.hover_component, x, y},
+                  {HudPointerEvent::Kind::Release, Button::Left, ri.hover_component, x, y},
+                  {HudPointerEvent::Kind::Click, Button::Left, ri.hover_component, x, y}};
+        acts.clear();
+        hud.update_input(ri, false, false, 3.25, cmds, &acts);
+        CHECK2(!acts.empty() && cmds.empty());
+        for (const HudAction& a : acts)
+            CHECK2(a.as<hud_act::RadarCameraJump>() && near2(a.as<hud_act::RadarCameraJump>()->x, 250, 15) &&
+                   near2(a.as<hud_act::RadarCameraJump>()->y, -500, 15));
+        acts.clear();
         ri.hud = {{HudPointerEvent::Kind::Press, Button::Right, ri.hover_component, x, y},
                   {HudPointerEvent::Kind::Release, Button::Right, ri.hover_component, x, y},
                   {HudPointerEvent::Kind::Click, Button::Right, ri.hover_component, x, y}};

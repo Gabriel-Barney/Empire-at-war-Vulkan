@@ -652,7 +652,9 @@ private:
     std::vector<SlotRect> slot_rects_;
     RadarView radar_view_;
     std::vector<HudModelDraw> radar_models_;
-    bool radar_drag_ = false;
+    // #1054: a left press on the radar (held), its pixel, and whether it became a drag (past kRadarDragPixels).
+    bool radar_press_ = false, radar_drag_ = false;
+    int32_t radar_press_x_ = 0, radar_press_y_ = 0;
     float radar_ground_z_ = 0.0f;
     bool space_ = false;
     std::vector<MoveAck> move_acks_;
