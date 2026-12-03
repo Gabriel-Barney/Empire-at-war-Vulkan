@@ -52,3 +52,15 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-319-waypoints`, `port-319-waypoints-zoom` | Port waypoint mode: left-clicks deselect; right-clicks place small numbered markers joined by green lines, with dotted lines from every unit | #319 |
 | `retail-319-tooltip-layout`, `port-319-tooltip-layout`, `port-319-tooltip-zoom` | Tooltip of the Set waypoint button: retail a titled box with the button icon, pointed at by the advisor droid, plus the text on the command bar's bottom line; port the body text only, over the command bar | #319 |
 | `retail-1040-land-load-screen-endor`, `port-1040-land-load-screen-endor` | Land load screen: retail title "Land Battle at Endor", full width; port title "Endor", 4:3 with black side bars, a different map picture | #1040 |
+
+## Galactic Conquest as the Empire (Clusters, Easy), retail
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-1022-1027-coruscant-closeup`, `retail-1022-fleet-panes-start-zoom` | Coruscant close-up on day 1: three fleet panes, Piett alone in Fleet 1 and Boba Fett alone in Fleet 2 (stealth icon on the label); Base Layout button; the ground board; 8 build pads; the planet info panel; the dark city planet with orange lights | #1022, #1027, #1028, #1029, #1030 |
+| `retail-425-drag-fleet-to-empty-pane`, `retail-425-drag-fleet-onto-fleet-zoom` | Dragging Piett into the empty Fleet 3 pane, then onto Fleet 2: the icon sits where it is dropped, Fleet 1 stays empty, Fleet 2 loses its stealth icon | #425 |
+| `retail-1000-coruscant-planet-map` | Coruscant planet map: Ground forces in orbit, Unit Cap 5/10, Building Cap 0/8, the ability icons on the right | #1000 |
+| `retail-1000-drop-onto-occupied-pad-swaps` | Dropping Boba Fett onto Veers's pad swaps them: Fett takes the pad, Veers goes back to orbit | #1000 |
+| `retail-1000-1048-radar-blip-switches-map`, `retail-1048-back-after-blip-manaan-closeup` | A radar-blip click with the map open switches it to that planet (Manaan); Back then shows Manaan's close-up | #1000, #1048 |
+| `retail-galaxy-unexplored-wireframe-planets` | Planets out of sight drawn as blue wireframe globes (Muunilinst, Bonadan) | #158 |
+| `retail-425-byss-battle-banner`, `retail-425-hero-fleet-autoresolve-lost`, `retail-425-after-autoresolve-retreat` | A heroes-only fleet auto-resolving against Byss: lost, Battle Time 00:00:00, no losses either side, credits unchanged, the fleet back at Coruscant | #425 |
