@@ -190,6 +190,7 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     Vec2f state_off{};
     switch (vis) {
         case ButtonVisual::Disabled:
+            if (r.disabled_keeps_icon) break;  // #1097: the icon stays, under the runtime tint
             state_list = &c.disabled_texture;
             state_off = c.disabled_offset;
             break;

@@ -869,6 +869,21 @@ void test_buttons() {
     b.state(opt).disabled = true;
     b.update(static_cast<int32_t>(opt), std::span<const HudPointerEvent>(&rel[1], 1), false, false, 1.4, clicks);
     CHECK2(clicks.size() == 1 && b.visual(opt) == ButtonVisual::Disabled);
+    {  // #1097 (0x309af0 [H]): a pad whose picture is set by code keeps it while disabled. Without the flag the
+       // Disabled_Texture (the icon's size) is drawn in its place; with it no disabled art, the icon under the tint.
+        HudDrawList dd;
+        b.draw(dd, atlas, &fonts, cv, opt, {0, 0}, {}, 1, 1.4);
+        CHECK2(dd.items(0, HudList::Alpha).size() == 1 && near2(dd.items(0, HudList::Alpha)[0].uv0.x, 190.0f / 256.0f));
+        b.state(opt).disabled_keeps_icon = true;
+        b.state(opt).tint = Rgba8{128, 128, 128, 255};
+        HudDrawList dk;
+        b.draw(dk, atlas, &fonts, cv, opt, {0, 0}, {}, 1, 1.4);
+        const auto items = dk.items(0, HudList::Alpha);
+        // Disabled_Darken on this component greys the icon once more (128 x 128 / 255).
+        CHECK2(items.size() == 1 && near2(items[0].uv0.x, 100.0f / 256.0f) && items[0].color.r < 128 && items[0].color.a == 255);
+        b.state(opt).disabled_keeps_icon = false;
+        b.state(opt).tint = Rgba8{};
+    }
     // Frame-style mouse-over (different size than the icon): drawn on top.
     const auto ret = static_cast<uint32_t>(t.find("b_retreat"));
     b.update(static_cast<int32_t>(ret), {}, false, false, 2.0, clicks);
