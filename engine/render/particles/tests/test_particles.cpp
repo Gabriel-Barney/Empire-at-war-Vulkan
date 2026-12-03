@@ -8,7 +8,9 @@
 //     EaW 409 / 1019) and the proxies of every shipped model resolve as in B.3
 //   * GPU (skipped without a Vulkan 1.3 device): the synthetic systems simulated + drawn through Renderer::render's scene
 //     hook (buckets 7 / 8), 0 validation messages, PNG logs/particles_synthetic.png; blend mode 11 (#313): the bump draw
-//     against the CPU reference, PNG logs/particles_bump.png
+//     against the CPU reference, PNG logs/particles_bump.png; weather fade (#1098): a weather cube away from the world
+//     origin draws its particles unfaded
+//   * weather fade (#1098, particle_weather.hpp): distance, ramp and the faded channel per blend mode
 //   * blend mode 11 (PrimParticleBumpAlpha, particle_bump.hpp): draw modes, light constants, tangent frame, pixel maths
 //   * sim (alamo_render_sim present): the synthetic sim map with particle proxies on every object, particles on vs off
 //     -> identical per-tick CRC logs
@@ -36,6 +38,7 @@
 #include "alamo/render/particles/particle_gpu.hpp"
 #include "alamo/render/particles/particle_sim.hpp"
 #include "alamo/render/particles/particle_synthetic.hpp"
+#include "alamo/render/particles/particle_weather.hpp"
 #include "alamo/render/png.hpp"
 #include "alamo/render/renderer.hpp"
 #include "alamo/rhi/rhi.hpp"
@@ -660,6 +663,34 @@ static void test_real_data() {
     // #1061: the rain scenarios' emitter (WeatherScenarios.xml Rain_Random / Rain_Constant, emitter_name p_rain_med00.alo)
     // is a weather system: it shows nothing at intensity 0 (a CLEAR phase), rains once the intensity rises, and draws
     // around the camera.
+    // #1098: the snow scenarios' emitter (Snow_Random / Snow_Constant, emitter_name P_SnowSleet.alo; Assault on Hoth's
+    // three environments all name Snow_Random) is one additive weather emitter of 2,000 flakes in a 400 cube 400 ahead of the
+    // eye, with fade 0 / 300. Retail's fade (0x168ac0) leaves every flake of a cube away from the world origin unfaded; the
+    // old port rule (1 - distance from the eye / 300) hid every flake further than 300 from the eye.
+    const SystemPtr snow = lib.get("P_SNOWSLEET.ALO");
+    CHECK(snow && snow->emitters.size() == 1);
+    if (snow && !snow->emitters.empty()) {
+        const EmitterDef& e = snow->emitters[0];
+        std::printf("snow emitter P_SNOWSLEET: blend %u, pool %u, cube %g, camera distance %g, fade %g / %g\n", e.blend_mode, e.pool,
+                    e.weather_cube_size, e.weather_camera_distance, e.weather_fade_start, e.weather_fade_length);
+        CHECK(e.weather && e.blend_mode == 1 && e.pool == 2000 && e.weather_cube_size == 400.0f && e.weather_camera_distance == 400.0f &&
+              e.weather_fade_start == 0.0f && e.weather_fade_length == 300.0f);
+        // A Hoth view: the cube centre at the ground near a base, the flakes over the whole cube.
+        const assets::Float3 centre{-1200.0f, 900.0f, 40.0f};
+        uint32_t lit = 0, n = 0;
+        for (float x = -200.0f; x <= 200.0f; x += 50.0f)
+            for (float y = -200.0f; y <= 200.0f; y += 50.0f)
+                for (float z = -200.0f; z <= 200.0f; z += 50.0f, ++n)
+                    lit += weather_fade(e, weather_fade_distance(centre, {x, y, z})) == 1.0f ? 1u : 0u;
+        CHECK(n > 0 && lit == n);
+        ParticleWorld w(1u << 20);
+        w.set_throttle(false);
+        const auto h = w.create(snow, {});
+        const float one_i = 1.0f;
+        w.set_scalar(h, SystemScalar::Detail, std::span<const float>(&one_i, 1), 0.0f);
+        w.update(ParticleWorld::tick_delta(1));
+        CHECK(w.valid(h) && w.system(h)->emitters[0].live == 2000);
+    }
     const SystemPtr rain = lib.get("P_RAIN_MED00.ALO");
     CHECK(rain && std::any_of(rain->emitters.begin(), rain->emitters.end(), [](const EmitterDef& e) { return e.weather; }));
     if (rain) {
@@ -1062,6 +1093,48 @@ static void test_gpu(const std::string& src_dir) {
                 world.release(h);
             }
         }
+        // #1098 weather fade: P_SnowSleet's cube (400, 400 ahead of the eye, fade 0 / 300) over a view far from the world
+        // origin. Retail's distance |2c - w| is far past the ramp there, so every flake draws unfaded; the old port rule
+        // (1 - distance from the eye / 300) kept only a faint sliver of the cube's near face. PNG logs/particles_weather.png.
+        {
+            EmitterDef e = basic_emitter(1500, 1.0f, 6.0f);
+            e.color_texture = "SYN_WHITE";
+            for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+            e.weather = true;
+            e.weather_cube_size = 400.0f;
+            e.weather_camera_distance = 400.0f;
+            e.weather_fade_start = 0.0f;
+            e.weather_fade_length = 300.0f;
+            e.position.kind = 2;
+            e.position.cube_half = 200.0f;
+            const ParticleWorld::Handle wh = world.create(one(e, "SYN_SNOW"), {});
+            const float full = 1.0f;
+            world.set_scalar(wh, SystemScalar::Detail, std::span<const float>(&full, 1), 0.0f);
+            render::OrbitCamera c;
+            c.target = {1500, 1500, 0};
+            c.yaw = 0.4f;
+            c.pitch = 0.9f;
+            c.distance = 600.0f;
+            const render::ViewMatrices wv = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
+            bool wok = true;
+            for (int f = 0; f < 4; ++f) {
+                world.update(ParticleWorld::tick_delta(1));
+                wok = frame(g, o, wv, {}, ro) && wok;
+            }
+            const auto* wp = static_cast<const uint8_t*>(o.readback.mapped());
+            uint32_t bright = 0;
+            for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i)
+                if (wp[i * 4] > 200 && wp[i * 4 + 1] > 200 && wp[i * 4 + 2] > 200) ++bright;
+            std::printf("gpu: weather fade - %u live flakes, %u bright pixels\n", world.system(wh)->emitters[0].live, bright);
+            CHECK(wok && world.system(wh)->emitters[0].live == 1500 && bright > 3000);
+            std::vector<uint8_t> weather_rgba(wp, wp + static_cast<size_t>(o.w) * o.h * 4);
+            for (size_t i = 3; i < weather_rgba.size(); i += 4) weather_rgba[i] = 255;
+            const std::string weather_png = ::alamo::test::artifact_dir() + "/particles_weather.png";
+            CHECK(render::write_png_rgba(weather_png, o.w, o.h, weather_rgba));
+            std::printf("wrote %s\n", weather_png.c_str());
+            world.set_visible(wh, false);
+            world.release(wh);
+        }
         g.renderer.set_scene_hook(nullptr);
     }
     g.ring.wait_idle();
@@ -1447,6 +1520,32 @@ static void test_weather_emitter() {
     CHECK(live(w, o) > 0 && !ParticleWorld::camera_relative(*w.system(o)));
 }
 
+// #1098 (StarWarsG.exe 0x140168ac0, read in the disassembly [H]): the fade of a weather particle. The distance is
+// |c - (w - c)| = |2c - w| (c the cube centre, w the particle's wrapped offset from it); the factor is 0 below the start,
+// (d - start) / length over the ramp, else 1 (also with length 0); blend 1 / 4 scale RGB, 2 / 5 / 7 alpha, the rest nothing.
+static void test_weather_fade() {
+    auto near1 = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    CHECK(weather_fade_factor(0.0f, 0.0f, 300.0f) == 0.0f);
+    CHECK(near1(weather_fade_factor(150.0f, 0.0f, 300.0f), 0.5f));
+    CHECK(weather_fade_factor(300.0f, 0.0f, 300.0f) == 1.0f && weather_fade_factor(5000.0f, 0.0f, 300.0f) == 1.0f);
+    CHECK(weather_fade_factor(50.0f, 100.0f, 300.0f) == 0.0f && weather_fade_factor(50.0f, 100.0f, 0.0f) == 0.0f);
+    CHECK(near1(weather_fade_factor(250.0f, 100.0f, 300.0f), 0.5f));
+    CHECK(weather_fade_factor(100.0f, 100.0f, 0.0f) == 1.0f);
+    CHECK(weather_fade_factor(0.0f, 0.0f, 0.0f) == 1.0f);  // rain and ash (0 / 0) never fade
+    CHECK(near1(weather_fade_distance({0, 0, 0}, {100, 0, 0}), 100.0f));
+    CHECK(near1(weather_fade_distance({1000, 0, 0}, {100, 0, 0}), 1900.0f));
+    CHECK(near1(weather_fade_distance({0, 150, 200}, {0, 0, 0}), 500.0f));
+    EmitterDef e = basic_emitter(10, 1.0f);
+    e.weather_fade_start = 0.0f;
+    e.weather_fade_length = 300.0f;
+    CHECK(near1(weather_fade(e, 75.0f), 0.25f));
+    const WeatherFadeChannel want[12] = {WeatherFadeChannel::None, WeatherFadeChannel::Rgb, WeatherFadeChannel::Alpha,
+                                         WeatherFadeChannel::None, WeatherFadeChannel::Rgb, WeatherFadeChannel::Alpha,
+                                         WeatherFadeChannel::None, WeatherFadeChannel::Alpha, WeatherFadeChannel::None,
+                                         WeatherFadeChannel::None, WeatherFadeChannel::None, WeatherFadeChannel::None};
+    for (uint32_t m = 0; m < 12; ++m) CHECK(weather_fade_channel(m) == want[m]);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -1455,6 +1554,7 @@ int main() {
     test_timing();
     test_throttle();
     test_weather_emitter();  // #1061
+    test_weather_fade();     // #1098
     test_attach();
     test_spawn_sources();
     test_real_data();
