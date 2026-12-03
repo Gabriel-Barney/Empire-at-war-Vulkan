@@ -730,8 +730,12 @@ void App::camera_button() {
 // The letterbox bar overlay (0x140a28c10 [M]): two black bars, each Camera_FX_Manager_Letterbox_Height x level of the
 // screen height, over the world and under the dialogs. The level is the higher of the TSW shot's bars and the story
 // overlay's (the scripts' Letter_Box_* and a story-linked battle's start, story_ui.hpp battle_start_overlay).
-void App::draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const {
-    const float level = std::max(cine_.letterbox.level(), story_box_.level(story_clock_.now()));
+float App::letterbox_level() const { return std::max(cine_.letterbox.level(), story_box_.level(story_clock_.now())); }
+
+bool App::story_text_on_bars() const { return game::story_text_over_letterbox(letterbox_level(), ui_.gui.has_focus()); }
+
+void App::draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) {
+    const float level = letterbox_level();
     if (!(level > 0.0f)) return;
     const float fw = static_cast<float>(w), fh = static_cast<float>(h);
     const float bar = std::clamp(cine_.letterbox_height, 0.0f, 0.5f) * level * fh;
@@ -744,6 +748,9 @@ void App::draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint3
     top.color = bottom.color = {0, 0, 0, 255};
     dl.add(0, ui::HudList::Alpha, top);
     dl.add(0, ui::HudList::Alpha, bottom);
+    // #1105: the speaker's line across the top bar, as retail's Kessel intro (the HUD list, where the story overlay
+    // draws, is under the bars).
+    if (story_text_on_bars()) build_story_text(dl, canvas);
 }
 
 }  // namespace alamo_game_app

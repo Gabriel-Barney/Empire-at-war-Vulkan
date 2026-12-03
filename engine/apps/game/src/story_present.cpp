@@ -105,6 +105,8 @@ StoryTextLayout story_text_layout(float corner_x, float corner_y, float canvas_w
     return l;
 }
 
+bool story_text_over_letterbox(float letterbox_level, bool gui_dialog_open) { return letterbox_level > 0.0f && !gui_dialog_open; }
+
 void StoryPresenter::reset() {
     const Hooks h = hooks_;
     const Colors c = colors_;

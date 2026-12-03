@@ -578,7 +578,7 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
 void App::build_story_overlay(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     build_win_banner(dl, canvas);
     build_countdown_column(dl, canvas);
-    build_story_text(dl, canvas);
+    if (!story_text_on_bars()) build_story_text(dl, canvas);  // #1105: else drawn over the letterbox bars (draw_letterbox)
     build_story_pointers(dl, canvas);
     build_story_hint(dl, canvas);
 }

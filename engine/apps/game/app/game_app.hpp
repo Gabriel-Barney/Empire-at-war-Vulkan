@@ -269,7 +269,10 @@ private:
     bool cinematic_hides_hud() const { return cine_.shot.active() || cine_.cam.active() || story_hides_hud(); }
     // The cursor is hidden unless the attract demo runs; [port] a GUI dialog with the focus (pause menu) shows it again.
     bool cinematic_hides_cursor() const { return (cine_.shot.active() || cine_.cam.active() || story_cam_.active() || story_lua_mode_ || story_present_.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
-    void draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const;
+    // #1105: the bars, then the story text column over them while they are up (game::story_text_over_letterbox).
+    void draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h);
+    float letterbox_level() const;  // the bars' level now: the TSW shot's or the story overlay's, the higher
+    bool story_text_on_bars() const;  // the text column goes with the bars (draw_letterbox), not the story overlay
     // #462 the battle cam (app_cinematic.cpp).
     BattleCamGates battle_cam_gates() const;
     BattleCamPicks battle_cam_picks();

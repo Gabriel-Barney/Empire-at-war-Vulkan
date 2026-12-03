@@ -692,6 +692,27 @@ void text_layout_test() {
     CHECK(l.plate_h == 0.0f);
 }
 
+// #1105: the Kessel intro (STORY_UNDERWORLD_M01_LAND.XML Prolog_Intro_Dialog_New_00): a MULTIMEDIA speech with its text on
+// the ALIEN_SPEECH channel, shown until its STORY_SPEECH_DONE removes it, during the Lua cinematic camera with the
+// letterbox up. The line is there (subtitles option or not), laid out across the canvas, and drawn over the bars.
+void cinematic_text_test() {
+    alamo::test::section("speech text during a letterboxed cinematic (#1105)");
+    game::StoryPresenter s = make();
+    s.config().subtitles = false;
+    CHECK(s.on_reward("MULTIMEDIA", P{"TEXT_SPEECH_UW_ACT01_M01_47", "-1", "", "", "", "", "ALIEN_SPEECH", "UW_ACT01_M01_47", "",
+                                      "1"},
+                      0.0, 0));
+    CHECK(s.lines(5.0).size() == 1 && s.lines(5.0)[0].channel == game::StoryTextChannel::AlienSpeech &&
+          s.lines(5.0)[0].persistent);
+    const float w = 1024.0f * 16.0f / 9.0f;  // 16:9, the cinematic camera on
+    const game::StoryTextLayout l = game::story_text_layout(-0.5f * w, 384.0f, w, 1.0f, 1.0f, 1, true);
+    CHECK(l.plate_w == w && l.wrap_width == w - 9.0f);
+    CHECK(game::story_text_over_letterbox(1.0f, false) && game::story_text_over_letterbox(0.25f, false));
+    CHECK(!game::story_text_over_letterbox(0.0f, false) && !game::story_text_over_letterbox(1.0f, true));
+    s.on_reward("SCREEN_TEXT", P{"TEXT_SPEECH_UW_ACT01_M01_47", "", "", "Remove"}, 6.0, 0);  // its _Speech_Done
+    CHECK(s.lines(6.0).empty());
+}
+
 }  // namespace
 
 int main() {
@@ -705,5 +726,6 @@ int main() {
     save_test();  // ref4 t01
     handler_test();  // ref5 t02
     text_layout_test();  // #1053
+    cinematic_text_test();  // #1105
     return alamo::test::report("alamo_game_story_present_tests");
 }

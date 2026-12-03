@@ -84,6 +84,10 @@ struct StoryTextLayout {
 };
 StoryTextLayout story_text_layout(float corner_x, float corner_y, float canvas_width, float units_per_px_x, float units_per_px_y,
                                   size_t lines, bool cinematic, float back_width = 512.0f, float line_height = 11.0f);
+// #1105: the text column draws over the cinematic letterbox bars (retail capture retail-1056-kessel-intro-f6-no-save: the
+// speaker's line across the top bar) whenever the bars are up (`letterbox_level` > 0), so the opaque top bar never hides
+// it. [port] With a GUI dialog open (a menu over the cinematic) the column stays under the bars and the dialogs.
+bool story_text_over_letterbox(float letterbox_level, bool gui_dialog_open);
 
 // One of the ten tutorial arrow slots (§3.2).
 struct StoryArrow {
