@@ -128,3 +128,16 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-48-battle-esc-menu`, `port-48-battle-quit-confirm` | The port's battle Esc menu (no gap) and its "Quit Game" confirmation over the menu | #48 |
 | `port-1019-1081-atst-double-ring-zoom` | A selected AT-ST: ring about the walker's size, drawn as two thin concentric lines | #1019, #1081 |
 | `port-1060-waypoints-selection-kept` | Waypoint mode: three left clicks; the AT-ST follows them and stays selected | #1060 |
+
+### Heart of the Maw as the Zann Consortium (Easy), same build, galactic time paused
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-75-rename-ship-prompt-zoom` | Double-click on an unnamed StarViper's pad: the Rename ship prompt, empty, its hint line inside the box | #75 |
+| `port-75-renamed-ship-tooltip-paused` | Still paused: the pad's tooltip reads the new name, "Viper One" | #75 |
+| `port-75-rename-prompt-current-name-zoom` | The prompt reopened on that pad starts with "Viper One" | #75 |
+| `port-75-rename-fleet-prompt` | Double-click on the faction icon by the "Fleet 1" label: the Rename fleet prompt | #75 |
+| `port-75-fleet-name-tooltip-zoom` | Still paused: the icon's tooltip reads the new fleet name, "Zann Fleet" | #75 |
+| `port-75-fleet-drag-applies-after-tick` | Fleet 1's header icon dragged onto the Fleet 3 pane while paused: nothing changed until time ran, then the ships stood in Fleet 3; a 1000-credit unit bought on the same tick is queued | #75, #158 |
+| `port-158-zann-build-tooltip`, `port-158-zann-build-bar-zoom` | Felucia's Underworld build bar: green prices on every pad, the Grenadier's encyclopedia tooltip, land and space rows | #158 |
+| `port-158-zann-credits-filter-zoom` | The credits filter: "+680" under Felucia, "+128" under The Maw | #158 |
