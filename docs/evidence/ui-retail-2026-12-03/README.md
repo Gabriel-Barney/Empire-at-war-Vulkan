@@ -85,3 +85,14 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 |---|---|---|
 | `retail-1067-empire-day1-lanes` | Day 1 as the Empire: the lane south from Byss is white while Byss's owner is unseen | #1067 |
 | `retail-1067-byss-lane-red-once-seen`, `retail-318-1067-boba-over-enemy-byss` | Boba Fett's stealth fleet in orbit over Rebel Byss: Byss's label, blip and lane turn red once its owner is seen; with the fleet selected the command bar shows no ability row | #318, #1067 |
+
+## Port by-eye checks, build of main at fe5541bf
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1028-1029-1030-coruscant-closeup` | Coruscant close-up: "Base Layout" on one line, the city board picture, the planet pop-up above Planet Info; no garrison on the board | #1028, #1029, #1030, #1083 |
+| `port-1028-base-layout-opens-map` | A click on the Base Layout bar opens Coruscant's planet map | #1028 |
+| `port-1030-planet-popup-zoom` | The pop-up's contents: name, Income, weather text, description (retail: badge, emblem, weather icon, pips) | #1030 |
+| `port-1031-day1-income-zoom` | Day 1 as the Empire: income 1,400, credits 12,000 | #1031 |
+| `port-1019-endor-squads-no-ring-zoom` | Three selected Stormtrooper squads on Endor: no selection ring | #1019, #1081 |
+| `port-1019-endor-one-soldier-selected-zoom` | A click on one soldier selects that soldier alone, with no ring | #1081 |
