@@ -1,8 +1,10 @@
 #include "alamo/ui/hud_shell.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 #include "alamo/assets/model.hpp"
+#include "alamo/assets/vertex_layout.hpp"
 #include "alamo/core/ascii.hpp"
 
 namespace alamo::ui {
@@ -154,6 +156,86 @@ const ShellSet::Shell* ShellSet::find(uint32_t component) const {
     for (const Shell& s : shells_)
         if (s.component == component) return &s;
     return nullptr;
+}
+
+namespace {
+struct P3 {
+    float x, y, z;
+};
+P3 vertex_at(const assets::Submesh& sm, uint32_t i, const assets::Mat3x4* to_model) {
+    float v[3];
+    std::memcpy(v, sm.vertices.data() + static_cast<size_t>(i) * assets::vertex_stride(sm.layout), sizeof v);  // position first
+    if (!to_model) return {v[0], v[1], v[2]};
+    const auto& m = to_model->m;
+    return {m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2] + m[0][3], m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2] + m[1][3],
+            m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2] + m[2][3]};
+}
+uint32_t index_at(const assets::Submesh& sm, uint32_t k) {
+    if (sm.index_type == assets::IndexType::U16) {
+        uint16_t i = 0;
+        std::memcpy(&i, sm.indices.data() + static_cast<size_t>(k) * 2u, 2u);
+        return i;
+    }
+    uint32_t i = 0;
+    std::memcpy(&i, sm.indices.data() + static_cast<size_t>(k) * 4u, 4u);
+    return i;
+}
+// The z of triangle (a, b, c) at (x, y) when the point is inside its x / y projection (edges included).
+bool triangle_z(P3 a, P3 b, P3 c, float x, float y, float& z) {
+    const float d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+    if (d == 0.0f) return false;
+    const float l0 = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / d;
+    const float l1 = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / d;
+    const float l2 = 1.0f - l0 - l1;
+    if (l0 < 0.0f || l1 < 0.0f || l2 < 0.0f) return false;
+    z = l0 * a.z + l1 * b.z + l2 * c.z;
+    return true;
+}
+}  // namespace
+
+int32_t shell_mesh_at(const ShellSet::Shell& shell, Vec2f p) {
+    if (!shell.model) return -1;
+    const assets::ModelAsset& md = *shell.model;
+    int32_t best = -1;
+    float best_z = 0.0f;
+    for (size_t m = 0; m < md.meshes.size(); ++m) {
+        const assets::MeshInfo& mi = md.meshes[m];
+        if (!mi.collision_enabled) continue;
+        const int32_t alt = shell_alt_index(mi.name);
+        if (alt >= 0 && alt != shell.alt) continue;
+        for (uint32_t s = mi.first_submesh; s < mi.first_submesh + mi.submesh_count && s < md.submeshes.size(); ++s) {
+            const assets::Submesh& sm = md.submeshes[s];
+            const assets::Mat3x4* to_model =
+                !sm.skinned() && sm.attach_bone < md.skeleton.bind_world.size() ? &md.skeleton.bind_world[sm.attach_bone] : nullptr;
+            const uint32_t stride = assets::vertex_stride(sm.layout);
+            const uint32_t isz = assets::index_size(sm.index_type);
+            if (sm.vertices.size() < static_cast<size_t>(sm.vertex_count) * stride || sm.indices.size() < static_cast<size_t>(sm.index_count) * isz)
+                continue;
+            for (uint32_t k = 0; k + 2 < sm.index_count; k += 3) {
+                const uint32_t i0 = index_at(sm, k), i1 = index_at(sm, k + 1), i2 = index_at(sm, k + 2);
+                if (i0 >= sm.vertex_count || i1 >= sm.vertex_count || i2 >= sm.vertex_count) continue;
+                float z = 0.0f;
+                if (!triangle_z(vertex_at(sm, i0, to_model), vertex_at(sm, i1, to_model), vertex_at(sm, i2, to_model), p.x, p.y, z)) continue;
+                if (best < 0 || z > best_z) {
+                    best = static_cast<int32_t>(m);
+                    best_z = z;
+                }
+            }
+        }
+    }
+    return best;
+}
+
+bool shells_block_world(const ShellSet& shells, const HudLayout& layout, const ComponentTable& table, Vec2f p) {
+    for (const ShellSet::Shell& s : shells.shells()) {
+        if (!s.visible || !layout.shell_active(s.component) || !s.model) continue;
+        const Vec2f off = layout.shell_offset(s.component);
+        const int32_t m = shell_mesh_at(s, {p.x - off.x, p.y - off.y});
+        if (m < 0) continue;
+        const int32_t c = table.find(s.model->meshes[static_cast<size_t>(m)].name);
+        return c < 0 || !table[static_cast<size_t>(c)].no_hidden_collision;
+    }
+    return false;
 }
 
 }  // namespace alamo::ui

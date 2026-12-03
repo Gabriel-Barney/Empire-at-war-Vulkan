@@ -1213,7 +1213,14 @@ void App::build_tactical_hud() {
 // flash start (§1.3).
 void App::tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& units) {
     const int32_t mx = input_.mouse_x(), my = input_.mouse_y();
-    const bool over_ui = routed_.hover_component >= 0 || ui_.gui.hit(mx, my);
+    // #1038 (0x2fbc70 -> 0x2f680 [H]): the command bar's pickable shell geometry (the solid faceplate, the slot
+    // placeholders) stops the world hover pick too, not only a component's hit box; the top light strip's see-through
+    // rows do not.
+    const bool over_shell = ui_.tactical_shells_ok && !interface_hidden_ &&
+                            ui::shells_block_world(ui_.tactical_shells, ui_.tactical_hud.layout(), ui_.components,
+                                                   ui_.tactical_hud.canvas().pixel_to_canvas(static_cast<float>(mx) + 0.5f,
+                                                                                             static_cast<float>(my) + 0.5f));
+    const bool over_ui = routed_.hover_component >= 0 || ui_.gui.hit(mx, my) || over_shell;
     uint32_t hover = 0;
     int32_t reticle = -1;
     if (!over_ui && !bench_active()) {  // BM2a: nothing hovered in a benchmark run
