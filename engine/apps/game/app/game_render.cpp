@@ -1110,6 +1110,21 @@ ui::Vec3 BattleView::type_half_extents(objects::TypeIndex t) {
     return {(b.max.x - b.min.x) * s, (b.max.y - b.min.y) * s, (b.max.z - b.min.z) * s};
 }
 
+bool BattleView::world_box(const render::SnapshotObject& o, ui::Vec3& center, ui::Vec3 (&axes)[3]) {
+    if (!models_ || o.type >= table_.size()) return false;
+    const render::GpuModel* m = models_->type_model(o.type);
+    if (!m) return false;
+    const assets::Aabb b = m->drawn_bounds();
+    if (!b.valid()) return false;
+    const assets::Mat3x4 xf = render::object_transform(o, table_[o.type].scale);
+    const assets::Float3 c = xf.transform_point({0.5f * (b.min.x + b.max.x), 0.5f * (b.min.y + b.max.y), 0.5f * (b.min.z + b.max.z)});
+    center = {c.x, c.y, c.z};
+    const assets::Float3 h{0.5f * (b.max.x - b.min.x), 0.5f * (b.max.y - b.min.y), 0.5f * (b.max.z - b.min.z)};
+    const assets::Float3 ax[3] = {xf.transform_dir({h.x, 0, 0}), xf.transform_dir({0, h.y, 0}), xf.transform_dir({0, 0, h.z})};
+    for (int i = 0; i < 3; ++i) axes[i] = {ax[i].x, ax[i].y, ax[i].z};
+    return true;
+}
+
 bool BattleView::bone_world(const render::SnapshotObject& o, std::string_view name, assets::Mat3x4& out) {
     if (!models_ || o.type >= table_.size() || name.empty()) return false;
     const render::GpuModel* m = models_->type_model(o.type);

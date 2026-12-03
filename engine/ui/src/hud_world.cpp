@@ -69,6 +69,26 @@ UnitScreenBounds unit_screen_bounds(const View& v, const HudUnit& u, const HudTy
     return b;
 }
 
+bool record_anchor(const View& v, const HudUnit& u, const HudTypeInfo& t, UnitScreenBounds& out) {
+    out = {};
+    if (!u.has_box) return false;
+    const float gbs = t.bounds_scale > 0.0f ? t.bounds_scale : 1.0f;
+    float lift = 0.0f;
+    if (std::fabs(gbs - 1.0f) < 1e-3f) {  // the largest corner extent along camera-up (a centred box: the sum below)
+        for (const Vec3& a : u.box_axes) lift += std::fabs(dot(a, v.up));
+    } else {  // the half-diagonal
+        float d2 = 0.0f;
+        for (const Vec3& a : u.box_axes) d2 += dot(a, a);
+        lift = std::sqrt(d2);
+    }
+    float sx = 0, sy = 0;
+    if (!project(v, u.box_center + v.up * (lift * gbs), sx, sy)) return true;
+    out.cx = sx;
+    out.cy = sy;
+    out.visible = sx >= 0.0f && sy >= 0.0f && sx <= static_cast<float>(v.width) && sy <= static_cast<float>(v.height);
+    return true;
+}
+
 bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, Vec2f& centre) {
     HudUnit marker = u;
     if (u.icon_anchored) marker.position = u.icon_anchor;
@@ -156,25 +176,54 @@ WorldHud::BarBox WorldHud::bars(const WorldHudContext& ctx, const HudUnit& u, Br
     const BarSpec specs[3] = {{health_[si], u.health, kFallbackHealth},
                               {shield_[si], u.shield, kFallbackShield},
                               {power_, u.power, kFallbackPower}};
+    // One bar's look: #1121 (setter 0x351a90 [H]) the frame and overlay of level ceil(Max_Bar_Level x fraction), also with
+    // Smooth_Bar (which only crops the overlay to the fraction): the overlay's colour shows the health (FoC: red .. green).
+    struct BarLook {
+        const CommandBarComponent* c = nullptr;
+        float frac = 0.0f;
+        const std::string* frame = nullptr;
+        const std::string* fill = nullptr;
+        const AtlasEntry* fe = nullptr;
+        const AtlasEntry* le = nullptr;
+        float h_px = 0.0f;
+    };
+    const auto look = [&](const BarSpec& s) {
+        BarLook l;
+        l.frac = std::clamp(s.value, 0.0f, 1.0f);
+        l.c = s.comp >= 0 && table_ ? &(*table_)[static_cast<size_t>(s.comp)] : nullptr;
+        const int32_t max_level = l.c ? std::max(l.c->max_bar_level, 1) : 10;
+        const auto level = static_cast<size_t>(std::clamp(static_cast<int32_t>(std::ceil(l.frac * static_cast<float>(max_level))), 0, max_level));
+        l.frame = l.c ? pick(l.c->bar_texture, level) : nullptr;
+        l.fill = l.c ? pick(l.c->bar_overlay, level) : nullptr;
+        // Bar height in canvas units: the frame's atlas height, else the fill's, else the fallback.
+        l.fe = l.frame ? atlas.find(*l.frame) : nullptr;
+        l.le = l.fill ? atlas.find(*l.fill) : nullptr;
+        const Vec2f fb = kFallbackBar[si];
+        const float scale = l.c ? l.c->scale : 1.0f;
+        l.h_px = (l.fe ? static_cast<float>(l.fe->height) : l.le ? static_cast<float>(l.le->height) : fb.y) * scale / cv.units_per_pixel_y;
+        return l;
+    };
     // Stack upwards from the top of the screen bounds (pixel y decreases going up).
     float y_px = b.cy - b.radius_px - ctx.health_bar_spacing_px;
     for (const BarSpec& s : specs) {
         if (s.value < 0.0f) continue;
-        const float frac = std::clamp(s.value, 0.0f, 1.0f);
-        const CommandBarComponent* c = s.comp >= 0 && table_ ? &(*table_)[static_cast<size_t>(s.comp)] : nullptr;
-        const int32_t max_level = c ? std::max(c->max_bar_level, 1) : 10;
-        const auto level = static_cast<size_t>(std::lround(frac * static_cast<float>(max_level)));
+        const BarLook l = look(s);
+        const float frac = l.frac;
+        const CommandBarComponent* c = l.c;
         const uint32_t layer = c ? static_cast<uint32_t>(c->base_layer) : 0u;
         const float scale = c ? c->scale : 1.0f;
-        const std::string* frame = c ? pick(c->bar_texture, level) : nullptr;
-        const std::string* fill = c ? pick(c->bar_overlay, c->smooth_bar ? c->bar_overlay.size() - 1 : level) : nullptr;
-        // Bar height in canvas units: the frame's atlas height, else the fill's, else the fallback.
-        const AtlasEntry* fe = frame ? atlas.find(*frame) : nullptr;
-        const AtlasEntry* le = fill ? atlas.find(*fill) : nullptr;
+        const std::string* frame = l.frame;
+        const std::string* fill = l.fill;
+        const AtlasEntry* fe = l.fe;
+        const AtlasEntry* le = l.le;
         const Vec2f fb = kFallbackBar[si];
-        const float h_units = (fe ? static_cast<float>(fe->height) : le ? static_cast<float>(le->height) : fb.y) * scale;
-        const float h_px = h_units / cv.units_per_pixel_y;
-        if (centred && &s == &specs[0]) y_px = b.cy + 0.5f * h_px;  // #1057: the health bar centred on the anchor
+        const float h_px = l.h_px;
+        if (centred && &s == &specs[0]) {
+            // #1057 / #1121 (0x31de70 [H]): centred on the anchor; with a shield bar, the shield is centred there and the
+            // health bar moves down by the shield's height x Health_Bar_Spacing (retail's capture: shield above health [M]).
+            y_px = b.cy + 0.5f * h_px;
+            if (specs[1].value >= 0.0f) y_px += look(specs[1]).h_px * ctx.health_bar_spacing_px;
+        }
         const Vec2f center = cv.pixel_to_canvas(b.cx, y_px - 0.5f * h_px);
         const Vec2f frame_size = fe ? Vec2f{} : Vec2f{fb.x + 2.0f, fb.y + 2.0f};
         if (&s == &specs[0]) {
@@ -199,6 +248,7 @@ WorldHud::BarBox WorldHud::bars(const WorldHudContext& ctx, const HudUnit& u, Br
         ++stats_.bars;
         health_box.top = y_px - h_px;
         y_px -= h_px + ctx.health_bar_spacing_px;
+        if (centred && &s == &specs[0] && specs[1].value >= 0.0f) y_px = b.cy + 0.5f * look(specs[1]).h_px;  // #1121: the shield on the anchor
     }
     return health_box;
 }
@@ -353,8 +403,10 @@ void WorldHud::status_record(const WorldHudContext& ctx, const HudUnit& u, const
 }
 
 float selection_blob_radius(const HudTypeInfo& t, bool land) {
-    const float s = t.select_box_scale * t.scale;
-    return land ? 0.5f * s : s;
+    // #1019 / #1121 (0x3c2710 sizes both blobs: land 0x12f570, space 0x13a460 [H]): s = Select_Box_Scale x Scale_Factor
+    // is the quad's full width, so the half-size is s / 2 in both modes.
+    (void)land;
+    return 0.5f * t.select_box_scale * t.scale;
 }
 
 void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
@@ -457,8 +509,17 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
         // #1057: a squad member has no record of its own (0x31de70 skips an object whose parent is a team [H]); the squad's
         // one record is drawn below.
         if (squad_member(u)) continue;
+        // 0x31de70 [H]: the records are the selection's and the hovered object's.
         if (!u.selected && !u.hovered) continue;
         const UnitScreenBounds b = unit_screen_bounds(ctx.view, u, t);
+        // #1121 (0x2e7fd0 [H]): with a model box the record sits on the box anchor, bars centred, and is hidden when that
+        // point is off screen; the brackets keep the bounding sphere.
+        UnitScreenBounds anchor;
+        const bool boxed = record_anchor(ctx.view, u, t, anchor);
+        if (boxed && anchor.visible) {
+            status_record(ctx, u, t, anchor, true, hostile(u.owner), stealth_hidden, atlas, fonts, dl);
+            ++stats_.box_records;
+        }
         if (!b.visible) {
             ++stats_.offscreen;
             continue;
@@ -483,7 +544,7 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
             if (!bc) add_atlas_quad(dl, layer, HudList::Alpha, atlas, {}, c, {}, 1.0f, color, kFallbackBracket[si]);
         }
         ++stats_.brackets;
-        status_record(ctx, u, t, b, false, hostile(u.owner), stealth_hidden, atlas, fonts, dl);
+        if (!boxed) status_record(ctx, u, t, b, false, hostile(u.owner), stealth_hidden, atlas, fonts, dl);
     }
     // #1057 (0x31de70 [H]): one record per squad, at its TEAM container.
     for (TeamRecord& r : teams) {

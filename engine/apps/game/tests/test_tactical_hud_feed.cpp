@@ -306,6 +306,23 @@ void team_containers() {
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
     CHECK(s.units[0].control_group == -1 && s.units[1].control_group == 2 && s.units[2].control_group == -1);
     s.v.control_group = {};
+    {  // #1121 (0x2ddac0 / 0x3976f0 [H]): a selected or hovered unit with shields gets its shield fraction; one without
+       // shields, or not shown, keeps no shield bar.
+        s.view.combat_tables.units.resize(2);
+        s.view.combat_tables.units[1].shield_points = 300.0f;
+        s.view.unit(10).combat = true;
+        s.view.unit(10).desc_index = 1;
+        s.view.unit(10).shield = 0.4f;
+        s.view.unit(20).combat = true;  // desc 0: no shields
+        s.view.unit(11).combat = true;
+        s.view.unit(11).desc_index = 1;  // shielded but not selected or hovered
+        for (ui::HudUnit& u : s.units) u.shield = -1.0f;
+        s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+        CHECK(s.units[0].shield == 0.4f && s.units[1].shield < 0.0f && s.units[2].shield < 0.0f);
+        s.view.unit(10).combat = false;
+        s.view.unit(20).combat = false;
+        s.view.unit(11).combat = false;
+    }
     s.units[0].team = 0;
     s.view.unit(10).container = team + 100;  // not in the store
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);

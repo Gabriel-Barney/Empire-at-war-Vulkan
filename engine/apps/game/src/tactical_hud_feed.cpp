@@ -230,6 +230,18 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
                 if (pg >= 0) u.control_group = pg;
             }
         }
+        // #1121 (the record's shield slot, 0x2ddac0 / 0x3976f0 [H]): an object with shields shows its shield fraction (shield /
+        // max shield) over the health bar; one without keeps no shield bar. [port] Shielded_Only_When_Deployed not read.
+        {
+            const tactical::combat::CombatData& cd = b->combat_data();
+            for (ui::HudUnit& u : units) {
+                if (!u.selected && !u.hovered) continue;
+                const auto id = static_cast<objects::ObjectId>(u.id);
+                if (!b->has_combat_unit(id)) continue;
+                const uint32_t di = b->combat_desc_index(id);
+                if (di < cd.units.size() && cd.units[di].shield_points > 0.0f) u.shield = b->shield_fraction(id);
+            }
+        }
         // #478 skirmish_upgrade: the local player's and its allies' upgrades (the view's sidebar_feed); its weather
         // icon name is #296's lt_weather_icon source too.
         sim::BattleReadView::SidebarFeed feed;

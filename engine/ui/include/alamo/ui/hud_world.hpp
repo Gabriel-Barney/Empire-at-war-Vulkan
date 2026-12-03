@@ -158,6 +158,12 @@ struct HudUnit {
     // #296 surface_mod_icon (0x31de70 [H]): the Status_Icon_Name of the SurfaceFX surface the unit stands on ("" = none),
     // drawn left of the health bar.
     std::string surface_icon;
+    // #1121 (the record anchor 0x2e7fd0 [H]): the drawn model's box in the world: its centre and its three half axes (the
+    // box's local X / Y / Z half extents through the object's transform x Scale_Factor). has_box false: no model loaded (the
+    // record then stacks above the bounding sphere [port]).
+    bool has_box = false;
+    Vec3 box_center{};
+    Vec3 box_axes[3]{};
 };
 
 // #296 lt_weather_icon (0x2f9950 gate, texture 0x31de70 [H]): the texture for a unit whose weather accuracy or sight
@@ -188,7 +194,8 @@ struct SelectionBlob {
 };
 // Half-size of a type's selection circle. s = Select_Box_Scale x Scale_Factor (0x3c2710 [H]: nothing else multiplies it).
 // Land: the terrain shadow blob is s wide (0x12f570 [H]: the quad's axes are scaled by s and centred, pos +- s/2), so the
-// half-size is s / 2 (#1019). Space: s [port] (the flat blob's size rule is not traced).
+// half-size is s / 2 (#1019). Space: the same (#1121: 0x3c2710 sizes the Space_Selection_Blob through 0x13a460, which
+// scales and centres the unit quad as 0x12f570 does [H]).
 float selection_blob_radius(const HudTypeInfo& t, bool land);
 
 struct WorldHudContext {
@@ -238,6 +245,11 @@ struct UnitScreenBounds {
     float cx = 0, cy = 0, radius_px = 0;
 };
 UnitScreenBounds unit_screen_bounds(const View& v, const HudUnit& u, const HudTypeInfo& t);
+// #1121 (0x2e7fd0 [H]): the overhead record's anchor for a unit with a model box (HudUnit::has_box): the box's world centre
+// + camera-up x lift x GUI_Bounds_Scale, lift = the box's largest extent along camera-up when GUI_Bounds_Scale is 1, else
+// its half-diagonal. The bars are centred there (cx, cy, radius_px 0); visible only when the point is on screen, as
+// retail hides the whole record otherwise. False without a box.
+bool record_anchor(const View& v, const HudUnit& u, const HudTypeInfo& t, UnitScreenBounds& out);
 // Where a unit's world icon sits (canvas units, its centre): centred above the unit's (or, icon_anchored, the squadron's)
 // screen bounds, clear of the health bars. False when off screen; a unit without an icon gets the place an icon would have.
 bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, Vec2f& centre);
@@ -252,6 +264,7 @@ std::optional<size_t> pick_hud_unit(std::span<const HudUnit> units, const View& 
 struct WorldHudStats {
     uint32_t unit_icons = 0, brackets = 0, bars = 0, group_numbers = 0, flytexts = 0, offscreen = 0, blobs = 0;
     uint32_t team_records = 0;  // #1057: land squads' records (one per TEAM container)
+    uint32_t box_records = 0;   // #1121: records on a model box's anchor (record_anchor)
     uint32_t status_icons = 0;  // #475: bribed / remote bomb / garrison flag / garrison slot quads
     uint32_t ability_icons = 0;  // #476: st_ability_icon quads
     uint32_t weather_icons = 0;  // #296: lt_weather_icon quads
