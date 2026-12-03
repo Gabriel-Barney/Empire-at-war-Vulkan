@@ -820,6 +820,9 @@ public:
     // Ground base level (planet data +0x130) [M]: the live ground-family (0x5F) structures on the surface; orbital
     // structures do not count.
     int32_t ground_base_level(PlanetIndex planet) const;
+    // STRATEGIC_GAPS §1.3 step 18: the planet's ground (orbital) family structures on the surface - none without a ground
+    // base level (a starbase) - plus the queued items of that family in both queues, every player's.
+    int32_t structure_family_count(PlanetIndex planet, bool orbital) const;
     int32_t planets_owned(int32_t player) const;
     int32_t derive_owner(PlanetIndex planet) const;  // GE 4.1 precedence (pure)
     int32_t physical_owner(PlanetIndex planet) const;  // GE 4.1 steps 1-5 only; kNoPlayer when none (bkg2 b0125)

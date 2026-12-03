@@ -44,6 +44,7 @@ public:
     explicit CommandPipeline(SchedulerConfig cfg = {}) : sched_(cfg) {}
 
     CommandScheduler& scheduler() noexcept { return sched_; }
+    const CommandScheduler& scheduler() const noexcept { return sched_; }
     EventBus& events() noexcept { return bus_; }
 
     void set_handler(CommandHandler h) { handler_ = std::move(h); }

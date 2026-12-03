@@ -142,6 +142,22 @@ std::vector<uint32_t> GalacticSim::fleets_at(PlanetIndex planet, int32_t player)
     return out;
 }
 
+int32_t GalacticSim::structure_family_count(PlanetIndex planet, bool orbital) const {
+    if (!valid_planet(planet)) return 0;
+    const PlanetState& p = planets_[planet];
+    int32_t n = 0;
+    if (orbital ? p.starbase_level > 0 : ground_base_level(planet) > 0)
+        for (ObjectHandle s : p.structures)
+            if (store_->alive(s)) {
+                const TypeInfo& st = rules_->types[static_cast<size_t>(store_->type(s))];
+                n += (orbital ? is_orbital_structure_type(st) : is_ground_structure_type(st)) ? 1 : 0;
+            }
+    for (const auto& q : p.queue)
+        for (const BuildEntry& e : q)
+            n += (orbital ? is_orbital_structure_type(rules_->types[e.type]) : is_ground_structure_type(rules_->types[e.type])) ? 1 : 0;
+    return n;
+}
+
 int32_t GalacticSim::ground_base_level(PlanetIndex planet) const {
     // Ground base level (planet data +0x130) is not kept as its own counter: it is the recount 0x4bdaa0 (A2M_R2_RE_A §1.1-1.2
     // [H], a2m r2), the number of live, finished ground structures (DUMMY_GROUND_STRUCTURE 0x5F, is_ground_structure_type)

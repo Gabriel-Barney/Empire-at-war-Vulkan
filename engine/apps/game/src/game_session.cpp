@@ -570,6 +570,14 @@ bool GameSession::set_paused(bool pause) {
 #endif
 }
 
+std::vector<commands::EventData> GameSession::pending_orders(int32_t player) const {
+    std::vector<commands::EventData> out;
+    if (!host_ || player < 0) return out;
+    for (commands::Command& c : host_->pipeline().scheduler().queued())
+        if (c.header.player == static_cast<uint16_t>(player)) out.push_back(std::move(c.payload));
+    return out;
+}
+
 bool GameSession::tick() {
     if (paused_ && !replay_) return false;
     if (!host_ || !host_->tick_once()) return false;

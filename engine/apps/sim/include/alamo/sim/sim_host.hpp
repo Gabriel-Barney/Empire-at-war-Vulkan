@@ -262,6 +262,7 @@ public:
 
     // ---- commands ----
     commands::CommandPipeline& pipeline() { return *pipeline_; }
+    const commands::CommandPipeline& pipeline() const { return *pipeline_; }
     // Local player orders (scheduled; SP delay 1).
     commands::SubmitResult submit(uint8_t player, commands::EventData ev);
     // AI / Lua direct path: runs now, inside the caller's tick slot.

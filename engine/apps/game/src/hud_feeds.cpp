@@ -378,6 +378,133 @@ std::vector<ui::GalacticBuildOption> galactic_build_options(const galactic::Gala
     return out;
 }
 
+const std::array<std::vector<PausedQueueEntry>, 2>* PausedProduction::at(PlanetIndex planet) const {
+    for (size_t i = 0; i < planets.size(); ++i)
+        if (planets[i] == planet) return &queues[i];
+    return nullptr;
+}
+
+namespace {
+// The family count of step 18 (structure_family_count) with the previewed queues in place of the sim's.
+int32_t paused_family_count(const galactic::GalacticSim& g, PlanetIndex planet, bool orbital,
+                            const std::array<std::vector<PausedQueueEntry>, 2>& queues) {
+    int32_t n = g.structure_family_count(planet, orbital);
+    const auto family = [&g, orbital](uint32_t type) {
+        const galactic::TypeInfo& t = g.rules().types[type];
+        return orbital ? galactic::is_orbital_structure_type(t) : galactic::is_ground_structure_type(t);
+    };
+    for (uint32_t q = 0; q < 2; ++q)
+        for (const galactic::BuildEntry& e : g.queue_of(planet, q)) n -= family(e.type) ? 1 : 0;
+    for (const auto& qv : queues)
+        for (const PausedQueueEntry& e : qv) n += family(e.type) ? 1 : 0;
+    return n;
+}
+
+// Step 18 with the previewed queues: the type's structure family has no free slot left.
+bool paused_slots_full(const galactic::GalacticSim& g, PlanetIndex planet, uint32_t type,
+                       const std::array<std::vector<PausedQueueEntry>, 2>& queues) {
+    const galactic::TypeInfo& t = g.rules().types[type];
+    if (planet >= g.planets().size()) return false;
+    const size_t pt = static_cast<size_t>(g.planets()[planet].type);
+    if (pt >= g.rules().types.size()) return false;
+    const galactic::TypeInfo& ptype = g.rules().types[pt];
+    if (galactic::is_ground_structure_type(t) && ptype.ground_structure_slots >= 0)
+        return paused_family_count(g, planet, false, queues) >= ptype.ground_structure_slots;
+    if (galactic::is_orbital_structure_type(t) && ptype.orbital_structure_slots >= 0)
+        return paused_family_count(g, planet, true, queues) >= ptype.orbital_structure_slots;
+    return false;
+}
+}  // namespace
+
+PausedProduction paused_production(const galactic::GalacticSim& g, int32_t player, std::span<const commands::EventData> orders) {
+    PausedProduction pp;
+    if (player < 0 || static_cast<size_t>(player) >= g.players().size()) return pp;
+    pp.credits = g.credits(player);
+    const bool payg = g.pays_as_you_go(player);
+    const bool human = g.players()[static_cast<size_t>(player)].human;
+    const int32_t max_queue = g.rules().constants.max_build_queue;
+    int32_t room = g.population_capped(player) ? g.population_room(player) : -1;
+    const auto queues_of = [&pp, &g](PlanetIndex p) -> std::array<std::vector<PausedQueueEntry>, 2>& {
+        for (size_t i = 0; i < pp.planets.size(); ++i)
+            if (pp.planets[i] == p) return pp.queues[i];
+        pp.planets.push_back(p);
+        std::array<std::vector<PausedQueueEntry>, 2>& qs = pp.queues.emplace_back();
+        for (uint32_t q = 0; q < 2; ++q) {
+            const std::span<const galactic::BuildEntry> real = g.queue_of(p, q);
+            for (size_t i = 0; i < real.size(); ++i)
+                qs[q].push_back({real[i].type, real[i].player, false, static_cast<int32_t>(i), 0.0f});
+        }
+        return qs;
+    };
+    for (const commands::EventData& ev : orders) {
+        if (ev.type() != commands::EventType::Production) continue;
+        const objects::ObjectHandle at = g.store().find(static_cast<objects::ObjectId>(ev.u("location")));
+        const PlanetIndex p = g.store().exists(at) ? g.planet_of(at) : kInvalidPlanet;
+        if (p == kInvalidPlanet || p >= g.planets().size()) continue;
+        if (ev.u("cancel") != 0) {  // cancel(): the issuer's entry at (queue, index), refunded
+            const uint32_t q = ev.u("queue"), i = ev.u("index");
+            if (q > 1) continue;
+            std::array<std::vector<PausedQueueEntry>, 2>& qs = queues_of(p);
+            if (i >= qs[q].size() || qs[q][i].player != player) continue;
+            const PausedQueueEntry e = qs[q][i];
+            if (e.pending) {
+                if (!payg) pp.credits += e.cost;  // never started: the whole price back
+                if (room >= 0) room += g.rules().types[e.type].population;
+                pp.population -= g.rules().types[e.type].population;
+            } else {
+                const galactic::BuildEntry& b = g.queue_of(p, q)[static_cast<size_t>(e.real_index)];
+                pp.credits += galactic::econ::refund_amount(payg, b.remaining, b.build_time, b.cost);
+                pp.population -= g.rules().types[e.type].population;
+                if (room >= 0) room += g.rules().types[e.type].population;
+            }
+            qs[q].erase(qs[q].begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        // enqueue(): can_enqueue on the sim, then its queue, slot, population and credit steps with the earlier orders.
+        const uint32_t t = ev.u("type_index");
+        if (g.can_enqueue(player, p, t) != commands::RejectReason::None) continue;
+        const int32_t qk = g.queue_kind(t);
+        if (qk < 0) continue;
+        std::array<std::vector<PausedQueueEntry>, 2>& qs = queues_of(p);
+        if (human && static_cast<int32_t>(qs[static_cast<size_t>(qk)].size()) >= max_queue) continue;
+        if (paused_slots_full(g, p, t, qs)) continue;
+        const int32_t pop = g.rules().types[t].population;
+        if (room >= 0 && pop > room) continue;
+        const int32_t cost = g.build_cost_for(player, p, t);
+        if (!payg && pp.credits < static_cast<float>(cost)) continue;
+        if (!payg) pp.credits -= static_cast<float>(cost);
+        if (room >= 0) room -= pop;
+        pp.population += pop;
+        qs[static_cast<size_t>(qk)].push_back({t, player, true, -1, static_cast<float>(cost)});
+    }
+    return pp;
+}
+
+void apply_paused_production(const PausedProduction& pp, const galactic::GalacticSim& g, int32_t player, PlanetIndex planet,
+                             std::vector<ui::GalacticBuildOption>& options) {
+    const std::array<std::vector<PausedQueueEntry>, 2>* qs = pp.at(planet);
+    const bool payg = player >= 0 && g.pays_as_you_go(player);
+    const bool human = player >= 0 && static_cast<size_t>(player) < g.players().size() && g.players()[static_cast<size_t>(player)].human;
+    using B = ui::HudBuildOption::Block;
+    if (qs) std::erase_if(options, [&](const ui::GalacticBuildOption& o) { return paused_slots_full(g, planet, o.type_index, *qs); });
+    for (ui::GalacticBuildOption& o : options) {
+        if (qs) {
+            o.queued = 0;
+            for (const auto& qv : *qs)
+                for (const PausedQueueEntry& e : qv) o.queued += e.player == player && e.type == o.type_index ? 1u : 0u;
+        }
+        // the blocks the orders add (queue length, credits); can_enqueue's own reasons stay.
+        if (o.block == B::None || o.block == B::Funds) {
+            const int32_t qk = g.queue_kind(o.type_index);
+            const bool full = qs && human && qk >= 0 &&
+                              static_cast<int32_t>((*qs)[static_cast<size_t>(qk)].size()) >= g.rules().constants.max_build_queue;
+            const bool short_of = !payg && pp.credits < static_cast<float>(o.cost);
+            o.block = full ? B::QueueFull : short_of ? B::Funds : B::None;
+            o.enabled = o.block == B::None;
+        }
+    }
+}
+
 std::vector<std::u32string> droid_log_rows(std::u32string_view day_text, int32_t cycle, std::u32string_view text, std::u32string_view separator) {
     std::u32string day(day_text);
     std::u32string num;
