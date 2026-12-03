@@ -525,9 +525,12 @@ size_t DialogScript::control_count() const {
 // ---- GuiSkin ------------------------------------------------------------------------------------------------
 std::string_view gadget_font_key(GuiGadgetType type, TextAlign align) {
     switch (type) {
-        case GuiGadgetType::PushButton:
-        case GuiGadgetType::CheckBox:
-        case GuiGadgetType::RadioButton: return "PUSH_BUTTON";  // [port] check / radio captions use the button font
+        case GuiGadgetType::PushButton: return "PUSH_BUTTON";
+        // #1092: the exe's gadget font keys (string table L_Text / R_Text / C_Text / Push_Button / Radio_Button /
+        // Check_Box ... [H]); GUIDialogs.xml defines neither of these two, so the captions take Global_Default (retail's
+        // dim yellow check-box labels [M]).
+        case GuiGadgetType::CheckBox: return "CHECK_BOX";
+        case GuiGadgetType::RadioButton: return "RADIO_BUTTON";
         case GuiGadgetType::ListBox: return "LIST_BOX";
         case GuiGadgetType::ComboBox: return "COMBO_BOX";
         case GuiGadgetType::EditBox: return "EDIT_BOX";

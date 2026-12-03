@@ -1307,7 +1307,15 @@ GuiRect GuiManager::slider_thumb(const GuiDialog& d, size_t i) const {
                         ? static_cast<float>(c.value - c.range_min) / static_cast<float>(c.range_max - c.range_min)
                         : 0.0f;
     const GuiImage tab = skin_ ? image(skin_->texture(d.name(), c.id(), "Dial_Tab")) : GuiImage{};
-    const Vec2f ts = tab.valid ? Vec2f{std::min(tab.size.x, r.height()), std::min(tab.size.y, r.height())} : Vec2f{6.0f, r.height()};
+    // #1092 (retail captures [M]: the thumb keeps its art's shape, about twice as wide as the track is high): Dial_Tab
+    // scaled as the track is (Dial_Middle drawn at the control's height when taller), else to fit the control's height.
+    Vec2f ts{6.0f, r.height()};
+    if (tab.valid && tab.size.y > 0.0f) {
+        const GuiImage mid = image(skin_->texture(d.name(), c.id(), "Dial_Middle"));
+        const float ref = mid.valid && mid.size.y > 0.0f ? mid.size.y : tab.size.y;
+        const float s = std::min({1.0f, r.height() / ref, r.height() / tab.size.y});
+        ts = {tab.size.x * s, tab.size.y * s};
+    }
     const float x = r.min.x + 0.5f * ts.x + (r.width() - ts.x) * t;
     const float cy = 0.5f * (r.min.y + r.max.y);
     return {{x - 0.5f * ts.x, cy - 0.5f * ts.y}, {x + 0.5f * ts.x, cy + 0.5f * ts.y}};
