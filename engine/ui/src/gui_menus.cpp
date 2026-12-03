@@ -835,7 +835,11 @@ void FrontEnd::fill_custom_staging(GuiDialog& d) {
     const int32_t fsel = fc && fc->selected >= 0 && static_cast<size_t>(fc->selected) < factions.size() ? fc->selected : 0;
     d.set_items("IDC_FACTION_COMBO", std::move(factions), fsel);
     d.set_text("IDC_CAMPAIGN_DESCRIPTION", s ? text(s->description_text) : std::u32string());
-    d.show("IDC_SELECT_CUSTOM_MAPS", false);  // [port] no custom maps
+    // #1032 (retail capture retail-1032-gc-setup-dialog.jpg [M]): Custom Maps shows under Official Maps, greyed out when
+    // there are no custom maps. [port] The port lists no user-made galactic maps, so it is always greyed out.
+    d.show("IDC_SELECT_OFFICIAL_MAPS", true);
+    d.show("IDC_SELECT_CUSTOM_MAPS", true);
+    d.enable("IDC_SELECT_CUSTOM_MAPS", false);
 }
 
 std::u32string FrontEnd::skirmish_row_text(const SkirmishMapInfo& m) const {

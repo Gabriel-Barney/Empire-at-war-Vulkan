@@ -650,6 +650,8 @@ BEGIN
     PUSHBUTTON      "x",IDC_CANCEL_BUTTON,19,398,190,24
     PUSHBUTTON      "x",IDC_PLAY_BUTTON,405,398,190,24
     PUSHBUTTON      "x",IDC_SELECT_OPTIONS,240,398,150,24
+    PUSHBUTTON      "x",IDC_SELECT_OFFICIAL_MAPS,32,10,285,24
+    PUSHBUTTON      "x",IDC_SELECT_CUSTOM_MAPS,32,39,285,24
     LISTBOX         IDC_STAGING_MAP_LIST,18,68,380,327,LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
     COMBOBOX        IDC_FACTION_COMBO,410,68,150,128,CBS_DROPDOWNLIST | WS_TABSTOP
 END
@@ -700,6 +702,11 @@ END
     if (!staging) return;
     staging->set_items("IDC_STAGING_MAP_LIST", {U"Set_Custom"}, 0);
     staging->set_items("IDC_FACTION_COMBO", {U"Empire", U"Rebel"}, 0);
+    // #1032 (retail capture retail-1032-gc-setup-dialog.jpg [M]): Official Maps shows, Custom Maps shows greyed out when
+    // there are no custom maps (the port has none).
+    fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 0)}, InputFrame{}, acts);
+    CHECK(staging->get("IDC_SELECT_OFFICIAL_MAPS")->visible && staging->get("IDC_SELECT_OFFICIAL_MAPS")->enabled);
+    CHECK(staging->get("IDC_SELECT_CUSTOM_MAPS")->visible && !staging->get("IDC_SELECT_CUSTOM_MAPS")->enabled);
     const auto slider = [&](const char* id) { return env.gui.find(kOptions) ? env.gui.find(kOptions)->get(id) : nullptr; };
     // Empire (adjustment 0): 1..5, the defaults as they are.
     click(kCustom, "IDC_SELECT_OPTIONS");
