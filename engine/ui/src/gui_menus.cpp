@@ -691,9 +691,34 @@ CampaignMenu build_campaign_menu(std::span<const data::CampaignDef* const> sorte
     return m;
 }
 
+Vec2f galactic_map_dot(float x, float y) {
+    const float fx = std::clamp((x + 220.0f) / 440.0f, 0.0f, 1.0f), fy = std::clamp((y + 260.0f) / 520.0f, 0.0f, 1.0f);
+    return {fx, 1.0f - fy};
+}
+
 CampaignMenu build_campaign_menu(const data::GameDatabase& db) {
     const std::vector<const data::CampaignDef*> sorted = db.campaigns_by_sort_order();
-    return build_campaign_menu(std::span<const data::CampaignDef* const>(sorted));
+    CampaignMenu m = build_campaign_menu(std::span<const data::CampaignDef* const>(sorted));
+    // #1032 (0x102c50 [H]): the campaign the row names, its <Locations> whose type has the PLANET behaviour (0x370320(type,
+    // 3)), each at its Galactic_Position. [M] the row's campaign is the set's first in the list order (factions[0]).
+    const data::PlanetTypes& planets = db.planets();
+    const auto fill = [&](std::vector<CampaignSetInfo>& list) {
+        for (CampaignSetInfo& s : list) {
+            if (s.factions.empty()) continue;
+            const auto c = std::find_if(sorted.begin(), sorted.end(),
+                                        [&](const data::CampaignDef* d) { return d && d->name == s.factions[0].campaign; });
+            if (c == sorted.end()) continue;
+            for (const std::string& loc : (*c)->locations) {
+                const uint32_t p = planets.find(trimmed(loc));
+                if (p == kInvalidPlanet || !(planets.flags[p] & kPlanetHasPlanetBehavior)) continue;
+                s.map_dots.push_back(galactic_map_dot(planets.position[p].x, planets.position[p].y));
+            }
+        }
+    };
+    fill(m.custom);
+    fill(m.story);
+    fill(m.tutorials);
+    return m;
 }
 
 // ---- FrontEnd ------------------------------------------------------------------------------------------------
@@ -840,6 +865,13 @@ void FrontEnd::fill_custom_staging(GuiDialog& d) {
     d.show("IDC_SELECT_OFFICIAL_MAPS", true);
     d.show("IDC_SELECT_CUSTOM_MAPS", true);
     d.enable("IDC_SELECT_CUSTOM_MAPS", false);
+    // #1032 (0xfacb0 / 0x102c50 [H]): the map picture, the galaxy with the selected campaign's planets as grey dots.
+    d.set_image("IDC_IMAGE", std::string(kGalacticMapImage));
+    if (GuiControl* img = d.get("IDC_IMAGE")) {
+        img->markers.clear();
+        if (s)
+            for (const Vec2f& p : s->map_dots) img->markers.push_back({p, {}, kGalacticMapDotColor, std::string(kGalacticMapDot)});
+    }
 }
 
 std::u32string FrontEnd::skirmish_row_text(const SkirmishMapInfo& m) const {

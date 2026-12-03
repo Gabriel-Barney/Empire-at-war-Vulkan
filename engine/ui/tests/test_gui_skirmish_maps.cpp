@@ -764,4 +764,71 @@ END
     CHECK(acts.size() == 1u && acts[0].game_options.set && !acts[0].game_options.random_events);
 }
 
+// #1032 (the map preview 0xfacb0 and its planet pass 0x102c50 [H]): the GC setup dialog's IDC_IMAGE is Galactic_Back.tga
+// for every campaign, with the selected campaign's planets as grey i_radar_galactic_planet.tga dots at one fixed scale
+// (x + 220) / 440, (y + 260) / 520 of the 5 %-inset area, y up in the galaxy and down in GuiMarker::pos.
+void test_custom_map_picture() {
+    const auto near = [](Vec2f a, Vec2f b) { return std::abs(a.x - b.x) < 1e-5f && std::abs(a.y - b.y) < 1e-5f; };
+    CHECK(near(galactic_map_dot(0.0f, 0.0f), {0.5f, 0.5f}));
+    CHECK(near(galactic_map_dot(-220.0f, -260.0f), {0.0f, 1.0f}) && near(galactic_map_dot(220.0f, 260.0f), {1.0f, 0.0f}));
+    CHECK(near(galactic_map_dot(110.0f, -130.0f), {0.75f, 0.75f}));
+    CHECK(near(galactic_map_dot(500.0f, -900.0f), {1.0f, 1.0f}));  // clamped to the picture
+
+    constexpr const char* kPictureRc = R"RC(
+IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG DIALOGEX 0, 0, 620, 441
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP
+CAPTION "Dialog"
+FONT 8, "Arial", 400, 0, 0x0
+BEGIN
+    PUSHBUTTON      "x",IDC_CANCEL_BUTTON,19,398,190,24
+    LISTBOX         IDC_STAGING_MAP_LIST,18,68,380,327,LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        IDC_FACTION_COMBO,410,68,150,128,CBS_DROPDOWNLIST | WS_TABSTOP
+    CONTROL         "Custom2",IDC_IMAGE,"PETROGLYPH_DIALOG_IMAGE",WS_TABSTOP,410,200,200,150
+END
+)RC";
+    constexpr const char* kCustom = "IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG";
+    Env env;
+    env.script.merge(kPictureRc);
+    CampaignMenu menu;
+    CampaignSetInfo a, b;
+    a.set = "Set_Clusters";
+    a.factions = {{"GC_A", "Empire", 1, 5}};
+    a.map_dots = {galactic_map_dot(-100.0f, 50.0f), galactic_map_dot(0.0f, 0.0f), galactic_map_dot(150.0f, -200.0f)};
+    b.set = "Set_Maw";
+    b.factions = {{"GC_B", "Rebel", 1, 5}};
+    b.map_dots = {galactic_map_dot(150.0f, -200.0f)};  // the same planet: the same spot on every map
+    menu.custom = {a, b};
+    FrontEnd fe;
+    fe.init(env.gui, menu, MenuProviders{});
+    std::vector<MenuAction> acts;
+    env.gui.open(kCustom);
+    GuiDialog* d = env.gui.find(kCustom);
+    CHECK(d != nullptr);
+    if (!d) return;
+    fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 0)}, InputFrame{}, acts);
+    const GuiControl* img = d->get("IDC_IMAGE");
+    CHECK(img && img->image == "Galactic_Back.tga" && img->markers.size() == 3u);
+    if (img && img->markers.size() == 3u) {
+        for (const GuiMarker& m : img->markers)
+            CHECK(m.icon == "i_radar_galactic_planet.tga" && m.label.empty() && m.color == (Rgba8{100, 100, 100, 255}));
+        CHECK(near(img->markers[2].pos, galactic_map_dot(150.0f, -200.0f)));
+    }
+    // Another row: the same picture, that campaign's dots.
+    d->set_selected("IDC_STAGING_MAP_LIST", 1);
+    fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 1)}, InputFrame{}, acts);
+    img = d->get("IDC_IMAGE");
+    CHECK(img && img->image == "Galactic_Back.tga" && img->markers.size() == 1u &&
+          near(img->markers[0].pos, galactic_map_dot(150.0f, -200.0f)));
+    // Drawn: the dot art centred on its point at its own pixel size (1024 x 768: one canvas unit a pixel), tinted grey.
+    env.atlas.add({"i_radar_galactic_planet.tga", 128, 0, 8, 6, true});
+    HudDrawList dl;
+    env.gui.build(dl, 0.0);
+    size_t dots = 0;
+    for (uint32_t layer = 0; layer < kHudLayers; ++layer)
+        for (const HudQuad& q : dl.items(layer, HudList::Alpha))
+            if (q.color == kGalacticMapDotColor && std::abs((q.max.x - q.min.x) - 8.0f) < 1e-3f && std::abs((q.max.y - q.min.y) - 6.0f) < 1e-3f)
+                ++dots;
+    CHECK(dots == 1u);
+}
+
 }  // namespace test_gui_screens_t

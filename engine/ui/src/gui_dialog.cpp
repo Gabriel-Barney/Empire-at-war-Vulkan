@@ -1868,6 +1868,12 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 const float aw = 0.9f * r.width(), ah = 0.9f * r.height();
                 for (const GuiMarker& m : c.markers) {
                     const float mx = ax + m.pos.x * aw, my = ay - m.pos.y * ah;  // pos.y runs down, the canvas runs up
+                    if (!m.icon.empty()) {  // #1032: texture pixels = screen pixels (0x102c50 [H])
+                        const GuiImage img = image(m.icon);
+                        const float hw = 0.5f * img.size.x * canvas_.units_per_pixel_x, hh = 0.5f * img.size.y * canvas_.units_per_pixel_y;
+                        quad(dl, layer, m.icon, {{mx - hw, my - hh}, {mx + hw, my + hh}}, m.color);
+                    }
+                    if (m.label.empty()) continue;
                     draw_text(dl, layer, d, i, m.label, {{mx, my}, {mx, my}}, TextAlign::Center, false, true, false, &m.color);
                 }
             }

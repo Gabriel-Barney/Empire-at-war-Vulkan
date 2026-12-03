@@ -110,11 +110,13 @@ struct GuiStyle {
 
 // A text label drawn over a custom image (the skirmish start numbers, legacy docs/re/UI.md 9.6.1): `pos` is a 0..1 fraction of the
 // drawing area (x right, y down), the label is centred on that point in the control's font in `color`. The drawing area
-// is the control rectangle inset by 5 % of its size on each side.
+// is the control rectangle inset by 5 % of its size on each side. #1032 (the GC setup map's planet dots, 0x102c50 [H]): with
+// an `icon`, that texture is drawn centred on the point at its own pixel size, tinted `color`, under the label.
 struct GuiMarker {
     Vec2f pos{};
     std::u32string label;
     Rgba8 color{255, 255, 255, 255};
+    std::string icon;
 };
 
 struct GuiControl {
