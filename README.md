@@ -46,7 +46,7 @@ against the retail game.
 | Rendering | Vulkan renderer with the game's own effects translated to SPIR-V; FSR and XeSS upscaling work, with follow-ups open |
 | Mods | The mod system loads real mods; Thrawn's Revenge is the first full compatibility case |
 | Front end | The retail HUD and menus, skirmish setup, the mod picker, and the Command Center launcher |
-| Still in progress | Animation states, maps and map loading, audio hookups, story campaigns end to end, UI art and fonts, the milestone parity check and a full QA pass |
+| Still in progress | Animation states, maps and map loading, audio hookups, story campaigns end to end, UI art and fonts (retail captures and by-eye checks), the milestone parity check and a full QA pass |
 
 Some numbers, from 2026-11-29: about 555,000 lines of C++ in `engine/` (tests included), about 27,500 lines of Rust in
 the launcher, 241 required synthetic test entries that run on every change, and 357 closed and 112 open issues.
@@ -279,11 +279,11 @@ time, with every step declared `Behaviour: none` and checked against the stored 
 | Phase | What | State |
 | --- | --- | --- |
 | A0 Provable refactors | The behaviour check in CI, complete simulation path lists, hash coverage, one table of port subtypes | Done |
-| A1 Tactical HUD out of `App` | HUD feed, typed HUD actions, world picks and the tick gate moved into the tested game library | Done |
+| A1 Tactical HUD out of `App` | HUD feed, typed HUD actions, world picks and the tick gate moved into the tested game library | Done, except the galactic fleet picking rule (#926) |
 | A2 Battle read view | One read-only interface between the battle and presentation (HUD, audio, radar) | Done |
-| A3 Script and session adapters | Battle script hooks wired once, a declared AI interface, one session assembly for game and headless | In progress |
-| A4 Inside `TacticalBattle` | One unit-removal function, building a battle in a test without a whole campaign, hangar glue behind an interface | In progress |
-| A5 Later | Splitting `GalacticSim` inside, galactic AI scenario tests, upscaler-neutral names, launcher page state | Each needs a decision |
+| A3 Script and session adapters | Battle script hooks wired once, a declared AI interface, one session assembly for game and headless | Done |
+| A4 Inside `TacticalBattle` | One unit-removal function, building a battle in a test without a whole campaign, hangar glue behind an interface | Done |
+| A5 Later | Splitting `GalacticSim` inside, galactic AI scenario tests, upscaler-neutral names, launcher page state | Done |
 
 The tier-3 parts of this run under a narrow exception to the current focus
 (`docs/DECISIONS.md "Testable seams in apps/sim: exception to the current focus"`).
@@ -382,12 +382,12 @@ playable as a flowchart, with live progress read from the GitHub issues. In shor
 | Stage | Done | Open |
 | --- | --- | --- |
 | Foundations | Land battle flow, game host UI wiring, save / load and replay, in-game capture, retail reference traces | Production audit and safety net |
-| Finish the core systems | Animation states, save / load and capture follow-ups, the finished reverse-engineering specs | Movement and combat (an air-led land approach and its retail probe), abilities (one Endor spawner timing), galactic and tactical AI readings, trace parity gaps, maps and map loading, save system hardening (the 2026-11-30 audit's load-path bugs) |
-| Campaigns and menus | Fleet groups phases 1 to 3 | UI art and fonts, audio, story campaigns end to end, fleet groups' last issue |
+| Finish the core systems | Animation states, save / load and capture follow-ups, the finished reverse-engineering specs, galactic and tactical AI readings, save system hardening | Movement and combat (an air-led land approach and its retail probe), abilities (one Endor spawner timing), trace parity gaps, maps and map loading |
+| Campaigns and menus | Fleet groups phases 1 to 3, UI art and fonts' code work (2026-12-02) | UI art and fonts' retail captures, playtests and by-eye checks, audio, story campaigns end to end, fleet groups' last issue |
 | Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, asset salvage, registry, stacks and saves | Data values and limits, the mod corpus and grades |
 | Graphics and performance | FSR and XeSS upscaling, built | Their in-game checks, multithreading and smooth ticks, the parallel simulation redesign |
 | Benchmark (side goal) | Benchmark core, rendered runs, stress scenes and reports | In-game benchmark screen |
-| Architecture (side goal) | A0, A1, A2, A3, A5 | A4's galaxy read interface for TacticalBattle; the audit's roadmap issue closes with it |
+| Architecture (side goal) | A0, A2, A3, A4, A5 | A1's galactic fleet picking rule (#926); the audit's roadmap issue closes with it |
 | Parity and QA | | Milestone 1 parity check, full QA pass |
 
 How the roadmap page is kept is under [Roadmap](#roadmap) in the developer guide.
