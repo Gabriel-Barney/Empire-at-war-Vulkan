@@ -4017,7 +4017,8 @@ static void story_ui_test() {
 // Radar feeds (radar_feed.hpp): asteroid fields, Default_Unit_Die, capture-point transitions, story blips (data-free).
 void radar_feed_test() {
     namespace ta = tactical::abilities;
-    // Asteroid fields: Is_Asteroid_Field and Is_Impassable_Asteroid discs; nebulae / ion storms / zero radius are left out.
+    // #1021 (0x362580 [H]): Is_Asteroid_Field, Is_Nebula and Is_Ion_Storm discs; Is_Impassable_Asteroid props and zero radius
+    // are left out.
     ta::SpaceField f[5];
     f[0].kinds = ta::kFieldAsteroid;
     f[0].x = 10;
@@ -4028,11 +4029,11 @@ void radar_feed_test() {
     f[2].kinds = ta::kFieldImpassable;
     f[2].x = -5;
     f[2].radius = 120;
-    f[3].kinds = ta::kFieldIonStorm | ta::kFieldAsteroid;  // an asteroid that is also a storm: still drawn
+    f[3].kinds = ta::kFieldIonStorm;
     f[3].radius = 50;
     f[4].kinds = ta::kFieldAsteroid;  // radius 0
     const std::vector<ui::RadarField> rf = game::radar_asteroid_fields(f);
-    CHECK(rf.size() == 3 && rf[0].x == 10.0f && rf[0].y == 20.0f && rf[0].radius == 300.0f && rf[1].x == -5.0f && rf[2].radius == 50.0f);
+    CHECK(rf.size() == 3 && rf[0].x == 10.0f && rf[0].y == 20.0f && rf[0].radius == 300.0f && rf[1].radius == 500.0f && rf[2].radius == 50.0f);
     const ui::RadarFieldPaint paint{rf, -1000, -1000, 1000, 1000};
     ui::RadarImage img;
     img.build(32, {}, 0, 0, {}, 0, 0, ui::Rgba8{25, 66, 120, 100}, paint);

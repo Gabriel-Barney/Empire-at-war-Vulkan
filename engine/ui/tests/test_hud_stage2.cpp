@@ -1054,11 +1054,12 @@ void test_radar() {
     const uint8_t fog2[2] = {255, 255};
     img.build(4, {}, 0, 0, fog2, 2, 1, s.space_fow);
     CHECK2(img.generation() == 2 && img.rgba()[3] == 0);  // space: visible = transparent
-    // Asteroid fields (Space_Asteroid_Field_Color / _Border_Color): a disc of radius 900 at the map centre on an 8 x 8
-    // space radar over a 2000 x 2000 box (250 world units per texel): centre texels = fill, the outer texel ring
-    // (650 < d <= 900) = border, the corners untouched.
+    // #1021 asteroid fields (Space_Asteroid_Field_Color / _Border_Color; the field layer 0x268fb0 [H]): a disc of radius 500
+    // at the map centre on a 16 x 16 space radar over a 2000 x 2000 box (125 world units per texel). The inside is the fill
+    // colour at its alpha; the edge is a soft fringe lighter than the fill (the blurred border mask), never above the
+    // colours' alpha; far texels stay transparent. The fog does not cover the field (the layer is drawn after it).
     {
-        const RadarField field{0.0f, 0.0f, 900.0f};
+        const RadarField field{0.0f, 0.0f, 500.0f};
         RadarFieldPaint paint;
         paint.fields = std::span<const RadarField>(&field, 1);
         paint.min_x = paint.min_y = -1000;
@@ -1066,12 +1067,27 @@ void test_radar() {
         paint.fill = s.space_asteroid;
         paint.border = s.space_asteroid_border;
         RadarImage af;
-        af.build(8, {}, 0, 0, {}, 0, 0, s.space_fow, paint);
-        const auto texel = [&](uint32_t x, uint32_t y) { return &af.rgba()[(static_cast<size_t>(y) * 8 + x) * 4]; };
-        // output texel (3, 3) = world (-125, 125): d 177 -> fill; (0, 0) = (-875, 875): d 1237 -> empty; (0, 3) =
-        // (-875, 125): d 884 -> border
-        CHECK2(texel(3, 3)[0] == s.space_asteroid.r && texel(3, 3)[3] == s.space_asteroid.a && texel(0, 0)[3] == 0);
-        CHECK2(texel(0, 3)[0] == s.space_asteroid_border.r && texel(0, 3)[3] == s.space_asteroid_border.a);
+        af.build(16, {}, 0, 0, {}, 0, 0, s.space_fow, paint);
+        const auto texel = [&](const RadarImage& im, uint32_t x, uint32_t y) { return &im.rgba()[(static_cast<size_t>(y) * 16 + x) * 4]; };
+        CHECK2(texel(af, 8, 8)[0] == s.space_asteroid.r && texel(af, 8, 8)[3] == s.space_asteroid.a && texel(af, 0, 0)[3] == 0);
+        bool fringe = false;
+        uint8_t max_alpha = 0;
+        for (uint32_t y = 0; y < 16; ++y)
+            for (uint32_t x = 0; x < 16; ++x) {
+                const uint8_t* t = texel(af, x, y);
+                max_alpha = std::max(max_alpha, t[3]);
+                fringe = fringe || (t[3] > 0 && t[0] > s.space_asteroid.r);  // towards the lighter border colour
+            }
+        CHECK2(fringe && max_alpha <= std::max(s.space_asteroid.a, s.space_asteroid_border.a));
+        CHECK2(texel(af, 8, 0)[3] == 0 && texel(af, 15, 8)[3] == 0);  // 875 / 937 units out: nothing
+        // Fully fogged: the field stays visible over the fog (lighter than the FOW colour, more opaque than the fog alone).
+        const std::vector<uint8_t> fogged(16 * 16, 0);
+        RadarImage ff;
+        ff.build(16, {}, 0, 0, fogged, 16, 16, s.space_fow, paint);
+        CHECK2(texel(ff, 8, 8)[0] > 70 && texel(ff, 8, 8)[3] > s.space_fow.a && texel(ff, 0, 0)[0] == s.space_fow.r &&
+               texel(ff, 0, 0)[3] == s.space_fow.a);
+        // radar_field_layer alone: transparent without fields.
+        CHECK2(radar_field_layer(RadarFieldPaint{}, 4) == std::vector<uint8_t>(64, 0));
     }
     // map1 t02 (MAP1_RADAR_TERRAIN_RE): biome blocks by map environment index, the per-cell class order, and the land picture
     // over a 3 x 2 cell grid (20-unit cells, index (coord + 10) / 20) on a 4 x 4 radar over the box [-10, 70] x [-30, 50].

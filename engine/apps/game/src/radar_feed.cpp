@@ -16,7 +16,9 @@ namespace alamo::game {
 std::vector<ui::RadarField> radar_asteroid_fields(std::span<const tactical::abilities::SpaceField> fields) {
     std::vector<ui::RadarField> out;
     for (const tactical::abilities::SpaceField& f : fields) {
-        if (!(f.kinds & (tactical::abilities::kFieldAsteroid | tactical::abilities::kFieldImpassable)) || !(f.radius > 0.0f)) continue;
+        // #1021 (0x362580 [H]): Is_Asteroid_Field, Is_Nebula or Is_Ion_Storm; an Is_Impassable_Asteroid prop is not a field.
+        constexpr uint32_t kKinds = tactical::abilities::kFieldAsteroid | tactical::abilities::kFieldNebula | tactical::abilities::kFieldIonStorm;
+        if (!(f.kinds & kKinds) || !(f.radius > 0.0f)) continue;
         out.push_back({f.x, f.y, f.radius});
     }
     return out;

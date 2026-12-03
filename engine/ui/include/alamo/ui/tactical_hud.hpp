@@ -447,6 +447,7 @@ struct TacticalHudStats {
     uint32_t build_options = 0;                  // Build_NN buttons drawn
     uint32_t waypoint_dots = 0, reticles = 0, ack_dots = 0, queue_dots = 0, queue_markers = 0;
     uint32_t radar_icons = 0, radar_models = 0;  // blips drawn with Radar_Icon_Name; pings handed out as models
+    uint32_t radar_grid_lines = 0;               // #1021 the backdrop grid's line quads
     bool advisor_movie = false;                  // Movie_tactical drew the advisor loop this frame
     bool tooltip = false;
     bool pause_banner = false;          // Game Paused banner drawn
@@ -698,6 +699,12 @@ HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string&
 // drag at world (x, y) -> RadarCameraJump there; a right click with a selection -> the move there and its MoveAck
 // (radar_move_click).
 bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile);
+// #1021 the radar backdrop grid (render 0x26a7d0 [H]): retail tiles i_radar_map_grid.dds (32 x 32 white, alpha 55 on its
+// top row and left column only) 25 times across the radar with a wrap sampler, over the terrain, fog and field layers and
+// under the blips, in land and space. [port] the HUD sampler clamps, so the grid is drawn as its lines: 25 vertical lines
+// from the radar's left edge and 25 horizontal lines from its top edge, one tile (size / 25) apart, each one screen pixel
+// wide (`upp_x` / `upp_y` canvas units per pixel), white at alpha 55, on the white page.
+std::vector<HudQuad> radar_grid_quads(Vec2f center, Vec2f size, float upp_x, float upp_y);
 // Whether `owner` is hostile to the local player: the host's rule (WorldHudContext::hostile), else any other owner.
 inline bool hud_hostile(const WorldHudContext& w, int32_t owner) {
     return w.hostile ? w.hostile(owner) : (owner >= 0 && owner != w.local_player);

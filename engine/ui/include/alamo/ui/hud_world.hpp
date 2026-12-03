@@ -61,7 +61,7 @@ struct HudTypeInfo {
     std::string icon_name;                // Icon_Name (selection panel portrait)
     // Radar (legacy docs/re/UI.md §1.7 per-type tags): Radar_Icon_Name (atlas texture, "" = the radar_blip dot), Radar_Icon_Size (x y in
     // the radar's logical space, -1..1 across the radar: canvas size = size x radar size / 2 [port]), Is_Visible_On_Radar /
-    // Is_Visible_On_Enemy_Radar (absent = Yes [port]). mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q12): Radar_Show_Facing (default
+    // Is_Visible_On_Enemy_Radar (below). mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q12): Radar_Show_Facing (default
     // Yes) turns an icon blip with the unit's yaw (radar_show_facing), Radar_Rotate_Icon turns its texture a quarter turn
     // clockwise inside the quad (radar_rotate).
     std::string radar_icon;
@@ -74,7 +74,12 @@ struct HudTypeInfo {
     // goes on the radar's foreground layer, drawn above the other blips.
     bool radar_foreground = false;
     bool radar_show_facing = true, radar_rotate = false;  // Radar_Show_Facing / Radar_Rotate_Icon
+    // #1021 (GameObjectType ctor 0x367250 -> 0x367100 [H]): build_hud_type_table reads an absent Is_Visible_On_Radar as No and
+    // an absent Is_Visible_On_Enemy_Radar as Yes (the struct default stays true for hand-built test types).
     bool visible_on_radar = true, visible_on_enemy_radar = true;
+    // #1021 (blip filter 0x35b4d0 [H]): an Is_Asteroid_Field / Is_Ion_Storm / Is_Nebula type has no blip (the radar paints
+    // those fields as discs instead).
+    bool radar_field = false;
     // q6 t19 (OBJECT_SCRIPTS §10.3, radar filter 0x35b4d0): Visible_On_Radar_When_Fogged - a Lua-hidden unit keeps its blip.
     bool visible_on_radar_when_fogged = false;
 };

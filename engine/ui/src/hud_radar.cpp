@@ -254,6 +254,69 @@ RadarFieldPaint radar_square_box(float min_x, float min_y, float max_x, float ma
     return b;
 }
 
+std::vector<uint8_t> radar_field_layer(const RadarFieldPaint& fields, uint32_t size) {
+    size = std::max<uint32_t>(size, 1);
+    const size_t n = static_cast<size_t>(size) * size;
+    std::vector<uint8_t> out(n * 4, 0);
+    const float span_x = fields.max_x - fields.min_x, span_y = fields.max_y - fields.min_y;
+    if (fields.fields.empty() || !(span_x > 0.0f) || !(span_y > 0.0f)) return out;
+    // Fill mask A: the texel centre inside a field's disc.
+    std::vector<uint8_t> a(n, 0);
+    for (uint32_t y = 0; y < size; ++y)
+        for (uint32_t x = 0; x < size; ++x) {
+            const float wx = fields.min_x + (static_cast<float>(x) + 0.5f) / static_cast<float>(size) * span_x;
+            const float wy = fields.min_y + (static_cast<float>(y) + 0.5f) / static_cast<float>(size) * span_y;
+            for (const RadarField& fl : fields.fields)
+                if (std::hypot(wx - fl.x, wy - fl.y) <= fl.radius) {
+                    a[static_cast<size_t>(y) * size + x] = 255;
+                    break;
+                }
+        }
+    // Border mask B: the edge filter (0x7d4880: a change of more than 85 from the left or the up neighbour) on A, OR'd with
+    // the same filter on A flipped vertically (the down neighbour). [M] a texel on the image edge compares with itself.
+    const auto at = [&](const std::vector<uint8_t>& m, int64_t x, int64_t y) {
+        x = std::clamp<int64_t>(x, 0, size - 1);
+        y = std::clamp<int64_t>(y, 0, size - 1);
+        return static_cast<int>(m[static_cast<size_t>(y) * size + static_cast<size_t>(x)]);
+    };
+    std::vector<uint8_t> b(n, 0);
+    for (int64_t y = 0; y < size; ++y)
+        for (int64_t x = 0; x < size; ++x) {
+            const int c = at(a, x, y);
+            if (std::abs(c - at(a, x - 1, y)) > 85 || std::abs(c - at(a, x, y - 1)) > 85 || std::abs(c - at(a, x, y + 1)) > 85)
+                b[static_cast<size_t>(y) * size + static_cast<size_t>(x)] = 255;
+        }
+    // Both masks blurred with the 3 x 3 [1 2 1] kernel (0x7d4d20), edges clamped.
+    const auto blur = [&](const std::vector<uint8_t>& m) {
+        static constexpr int k[3] = {1, 2, 1};
+        std::vector<uint8_t> r(n, 0);
+        for (int64_t y = 0; y < size; ++y)
+            for (int64_t x = 0; x < size; ++x) {
+                int sum = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) sum += k[dy + 1] * k[dx + 1] * at(m, x + dx, y + dy);
+                r[static_cast<size_t>(y) * size + static_cast<size_t>(x)] = static_cast<uint8_t>((sum + 8) / 16);
+            }
+        return r;
+    };
+    const std::vector<uint8_t> fa = blur(a), fb = blur(b);
+    for (size_t i = 0; i < n; ++i) {
+        const int f = fa[i], e = fb[i];
+        if (f == 0 && e == 0) continue;
+        const Rgba8 fc = fields.fill, bc = fields.border;
+        uint8_t* o = &out[i * 4];
+        if (e == 0) {
+            o[0] = fc.r, o[1] = fc.g, o[2] = fc.b, o[3] = static_cast<uint8_t>(fc.a * f / 255);
+        } else if (f == 0) {
+            o[0] = bc.r, o[1] = bc.g, o[2] = bc.b, o[3] = static_cast<uint8_t>(bc.a * e / 255);
+        } else {  // lerp(border, fill, f / 255) on every channel
+            const auto lerp = [f](int from, int to) { return static_cast<uint8_t>(from + (to - from) * f / 255); };
+            o[0] = lerp(bc.r, fc.r), o[1] = lerp(bc.g, fc.g), o[2] = lerp(bc.b, fc.b), o[3] = lerp(bc.a, fc.a);
+        }
+    }
+    return out;
+}
+
 void RadarImage::build(uint32_t size, std::span<const uint8_t> terrain, uint32_t tw, uint32_t th,
                        std::span<const uint8_t> vis, uint32_t fw, uint32_t fh, Rgba8 fow, const RadarFieldPaint& fields) {
     size = std::max<uint32_t>(size, 1);
@@ -261,8 +324,8 @@ void RadarImage::build(uint32_t size, std::span<const uint8_t> terrain, uint32_t
     const bool has_terrain = tw && th && terrain.size() >= static_cast<size_t>(tw) * th * 4;
     const bool has_fog = fw && fh && vis.size() >= static_cast<size_t>(fw) * fh;
     const float span_x = fields.max_x - fields.min_x, span_y = fields.max_y - fields.min_y;
-    const bool has_fields = !fields.fields.empty() && span_x > 0.0f && span_y > 0.0f;
-    const float px_world = has_fields ? std::max(span_x, span_y) / static_cast<float>(size) : 0.0f;  // one radar pixel
+    // #1021: the field layer (0x268fb0 [H]), composited over the fog.
+    const std::vector<uint8_t> field_layer = fields.fields.empty() ? std::vector<uint8_t>() : radar_field_layer(fields, size);
     for (uint32_t y = 0; y < size; ++y)
         for (uint32_t x = 0; x < size; ++x) {
             uint8_t* o = &px[(static_cast<size_t>(y) * size + x) * 4];
@@ -272,24 +335,6 @@ void RadarImage::build(uint32_t size, std::span<const uint8_t> terrain, uint32_t
                 const uint32_t sy = std::min(th - 1, static_cast<uint32_t>((static_cast<uint64_t>(y) * th) / size));
                 const uint8_t* s = &terrain[(static_cast<size_t>(sy) * tw + sx) * 4];
                 for (int k = 0; k < 4; ++k) c[k] = static_cast<float>(s[k]);
-            }
-            if (has_fields) {  // asteroid fields: border ring (one pixel) over the fill, alpha over the background
-                const float wx = fields.min_x + (static_cast<float>(x) + 0.5f) / static_cast<float>(size) * span_x;
-                const float wy = fields.min_y + (static_cast<float>(y) + 0.5f) / static_cast<float>(size) * span_y;
-                int hit = 0;  // 0 none, 1 fill, 2 border
-                for (const RadarField& fl : fields.fields) {
-                    const float d = std::hypot(wx - fl.x, wy - fl.y);
-                    if (d > fl.radius) continue;
-                    hit = d > fl.radius - px_world ? 2 : std::max(hit, 1);
-                    if (hit == 2) break;
-                }
-                if (hit) {
-                    const Rgba8 fc = hit == 2 ? fields.border : fields.fill;
-                    const float a = static_cast<float>(fc.a) / 255.0f;
-                    const float col[3] = {static_cast<float>(fc.r), static_cast<float>(fc.g), static_cast<float>(fc.b)};
-                    for (int k = 0; k < 3; ++k) c[k] = c[3] > 0.0f ? c[k] + (col[k] - c[k]) * a : col[k];
-                    c[3] = std::max(c[3], static_cast<float>(fc.a));
-                }
             }
             uint32_t sx = 0, sy = 0;
             bool fog_here = has_fog;
@@ -315,12 +360,18 @@ void RadarImage::build(uint32_t size, std::span<const uint8_t> terrain, uint32_t
                 const float fc[3] = {static_cast<float>(fow.r), static_cast<float>(fow.g), static_cast<float>(fow.b)};
                 if (has_terrain) {
                     for (int k = 0; k < 3; ++k) c[k] = c[k] + (fc[k] - c[k]) * a;
-                } else if (c[3] > 0.0f) {  // space, over an asteroid field: fog over the field
-                    for (int k = 0; k < 3; ++k) c[k] = c[k] + (fc[k] - c[k]) * a;
-                    c[3] = std::max(c[3], 255.0f * a);
-                } else {  // space: the fog itself is the picture (over the atlas backdrop)
+                } else {  // space: the fog itself is the picture (over the radar's base fill)
                     for (int k = 0; k < 3; ++k) c[k] = fc[k];
                     c[3] = 255.0f * a;
+                }
+            }
+            if (!field_layer.empty()) {  // #1021: the field layer over the fog (straight alpha "over")
+                const uint8_t* s = &field_layer[(static_cast<size_t>(y) * size + x) * 4];
+                const float sa = static_cast<float>(s[3]) / 255.0f, da = c[3] / 255.0f;
+                const float oa = sa + da * (1.0f - sa);
+                if (oa > 0.0f && sa > 0.0f) {
+                    for (int k = 0; k < 3; ++k) c[k] = (static_cast<float>(s[k]) * sa + c[k] * da * (1.0f - sa)) / oa;
+                    c[3] = 255.0f * oa;
                 }
             }
             for (int k = 0; k < 4; ++k) o[k] = static_cast<uint8_t>(std::lround(std::clamp(c[k], 0.0f, 255.0f)));

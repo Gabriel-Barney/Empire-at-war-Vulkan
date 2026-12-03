@@ -2,8 +2,9 @@
 // RadarMap.xml). Presentation only: reads the battle's const state, writes engine/ui's RadarEvents / field list; nothing
 // here feeds the sim or its CRC.
 //   radar_asteroid_fields  Space_Asteroid_Field_Color / _Border_Color discs: the battle's SpaceFieldIndex fields that are
-//                          asteroid fields (Is_Asteroid_Field, or Is_Impassable_Asteroid [port]) at their centre and
-//                          Space_Obstacle_Radius. Nebulae and ion storms have no radar colour in RadarMap.xml: not drawn.
+//                          Is_Asteroid_Field, Is_Nebula or Is_Ion_Storm (#1021, the radar field list 0x362580 [H]; all
+//                          three in the asteroid colours) at their centre and Space_Obstacle_Radius ([port]: retail sizes
+//                          the disc from the object's box [L]). Is_Impassable_Asteroid props are not fields.
 //   RadarFeed::deaths      DEFAULT_UNIT_DIE (TACTICAL_GAPS §1.9: "a local-visibility presentation event"): one
 //                          Default_Unit_Die ping at the dying unit's position when the local player sees it. [port] only
 //                          types that show on the radar (Is_Visible_On_Radar).

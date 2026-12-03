@@ -62,8 +62,8 @@ struct RadarSettings {
 };
 
 // Space asteroid fields on the radar (RadarMap.xml Space_Asteroid_Field_Color / _Border_Color, legacy docs/re/UI.md §1.7): discs in
-// world units; the host lists the map's fields. [port] shape = disc of `radius` (the field's extent), border = the
-// outermost radar pixel ring, both alpha-blended over the background before the fog.
+// world units; the host lists the map's fields. #1021 (0x268fb0 [H]): retail paints them into their own layer, drawn after
+// the fog (the fog never covers a field) - see radar_field_layer.
 struct RadarField {
     float x = 0, y = 0, radius = 0;
 };
@@ -77,12 +77,20 @@ struct RadarFieldPaint {
     float fog_min_x = 0, fog_min_y = 0, fog_max_x = 0, fog_max_y = 0;
 };
 
+// #1021 (0x268fb0 [H]): the field layer, `size` x `size` straight-alpha RGBA in RadarImage's world convention before its
+// flip (row 0 = min y). Fill mask A = texel centres inside a disc; border mask B = A's edges (0x7d4880: a change of more
+// than 85 from the left or up neighbour, OR'd with the same on A flipped vertically); both blurred with the 3 x 3
+// [1 2 1] kernel (0x7d4d20) into f and b; per texel: neither = transparent, f only = fill colour with alpha fill.a f / 255,
+// b only = border colour with alpha border.a b / 255, both = lerp(border, fill, f / 255) on every channel. So a field is a
+// translucent disc with a soft, lighter 1 - 2 texel fringe. ([port] the resolution is the radar image's, not the screen's.)
+std::vector<uint8_t> radar_field_layer(const RadarFieldPaint& fields, uint32_t size);
+
 class RadarImage {
 public:
     // Background: `terrain_rgba` (w x h x 4, any size: sampled nearest) or empty (transparent - space). Fog:
     // `visibility` fw x fh bytes (0 = fogged .. 255 = visible), empty = no fog. Both grids are world-aligned: row 0
     // = the map's min y (south) edge, column 0 = min x. Output `size` x `size`, row 0 = north (texture top).
-    // `fields`: asteroid fields painted over the background, under the fog.
+    // `fields`: the field layer (radar_field_layer), composited over the background and the fog.
     void build(uint32_t size, std::span<const uint8_t> terrain_rgba, uint32_t tw, uint32_t th,
                std::span<const uint8_t> visibility, uint32_t fw, uint32_t fh, Rgba8 fow_color,
                const RadarFieldPaint& fields = {});

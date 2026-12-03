@@ -3,6 +3,7 @@
 // a hit on a collision mesh, a miss inside the model's bound box but outside its meshes (the box-only pick hits there),
 // the Mouse_Collide_Override_Sphere_Radius sphere when the precise test misses, the nearest hit over the candidates
 // (not the nearest box), equal t -> lower id, the tree box for a type without model data, and mouse_sphere_radii.
+// Also #1021: the radar blip filter on types built from XML (ui::build_hud_type_table + ui::radar_blip_shown).
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -17,6 +18,8 @@
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/ui/hud_world.hpp"
+#include "alamo/ui/tactical_hud.hpp"
 
 using namespace alamo;
 namespace mv = alamo::tactical::movement;
@@ -270,12 +273,52 @@ void test_nearest_hit_order() {
     }
 }
 
+// #1021 (the radar blip filter 0x35b4d0 and the GameObjectType ctor 0x367100 [H]): a type without Is_Visible_On_Radar has
+// no blip (the FoC "Asteroid Small" props), Is_Visible_On_Enemy_Radar defaults to Yes, and an Is_Asteroid_Field /
+// Is_Nebula / Is_Ion_Storm type never has one, even when it is Is_Visible_On_Radar.
+const char* kRadarTypes = R"(<?xml version="1.0"?>
+<Radar>
+ <SpaceProp Name="Radar_Rock"><Is_Impassable_Asteroid>Yes</Is_Impassable_Asteroid></SpaceProp>
+ <SpaceUnit Name="Radar_Ship"><Is_Visible_On_Radar>Yes</Is_Visible_On_Radar></SpaceUnit>
+ <SpaceUnit Name="Radar_Hidden_From_Enemy"><Is_Visible_On_Radar>Yes</Is_Visible_On_Radar><Is_Visible_On_Enemy_Radar>No</Is_Visible_On_Enemy_Radar></SpaceUnit>
+ <SpaceProp Name="Radar_Field"><Is_Visible_On_Radar>Yes</Is_Visible_On_Radar><Is_Asteroid_Field>Yes</Is_Asteroid_Field></SpaceProp>
+ <SpaceProp Name="Radar_Nebula"><Is_Visible_On_Radar>Yes</Is_Visible_On_Radar><Is_Nebula>Yes</Is_Nebula></SpaceProp>
+ <SpaceProp Name="Radar_Storm"><Is_Visible_On_Radar>Yes</Is_Visible_On_Radar><Is_Ion_Storm>Yes</Is_Ion_Storm></SpaceProp>
+</Radar>
+)";
+
+void test_radar_blip_types() {
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<GameObjectFiles><File>RadarTypes.xml</File></GameObjectFiles>");
+    files.add("Data\\XML\\RadarTypes.xml", kRadarTypes);
+    files.add("Data\\XML\\FactionFiles.xml", "<Faction_Files></Faction_Files>");
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    CHECK(raw.load(files) && types.build(raw, &files));
+    const std::vector<ui::HudTypeInfo> hud = ui::build_hud_type_table(types);
+    const auto info = [&](const char* name) -> const ui::HudTypeInfo* {
+        const objects::TypeIndex t = types.resolve_name(name);
+        return t < hud.size() ? &hud[t] : nullptr;
+    };
+    const ui::HudTypeInfo *rock = info("Radar_Rock"), *ship = info("Radar_Ship"), *shy = info("Radar_Hidden_From_Enemy");
+    const ui::HudTypeInfo *field = info("Radar_Field"), *nebula = info("Radar_Nebula"), *storm = info("Radar_Storm");
+    CHECK(rock && ship && shy && field && nebula && storm);
+    if (!rock || !ship || !shy || !field || !nebula || !storm) return;
+    CHECK(!rock->visible_on_radar && ship->visible_on_radar && ship->visible_on_enemy_radar && !shy->visible_on_enemy_radar);
+    CHECK(!ship->radar_field && field->radar_field && nebula->radar_field && storm->radar_field);
+    ui::HudUnit u;
+    CHECK(!ui::radar_blip_shown(u, rock, false) && ui::radar_blip_shown(u, ship, false) && ui::radar_blip_shown(u, ship, true));
+    CHECK(ui::radar_blip_shown(u, shy, false) && !ui::radar_blip_shown(u, shy, true));
+    CHECK(!ui::radar_blip_shown(u, field, false) && !ui::radar_blip_shown(u, nebula, false) && !ui::radar_blip_shown(u, storm, false));
+}
+
 }  // namespace
 
 int main() {
     test_mesh_hit_and_box_miss();
     test_sphere_override();
     test_nearest_hit_order();
+    test_radar_blip_types();
     std::printf(g_fail == 0 ? "game world pick tests passed\n" : "%d game world pick check(s) FAILED\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

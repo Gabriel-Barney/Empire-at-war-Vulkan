@@ -429,7 +429,7 @@ std::vector<uint32_t> fleet_tab_select_ids(std::span<const uint32_t> members, st
 }
 
 bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
-    if (t && !t->visible_on_radar) return false;
+    if (t && (!t->visible_on_radar || t->radar_field)) return false;  // #1021: fields are discs, not blips (0x35b4d0 [H])
     if (t && hostile && !t->visible_on_enemy_radar) return false;
     if (hostile && u.jammed) return false;  // R5 sensor jamming: the jammer's side drops these units from the enemy radar (0x35b4d0)
     if (hostile && u.stealthed) return false;  // R5 stealth: the same filter drops hostile Is_Stealthed units (ABILITY_VISUALS 1.4)
@@ -439,6 +439,35 @@ bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
     // player (its HIDE_WHEN_FOGGED state not visible) has none unless its type is Visible_On_Radar_When_Fogged.
     if (u.contained) return false;
     return !(u.fog_hidden && !(t && t->visible_on_radar_when_fogged));
+}
+
+std::vector<HudQuad> radar_grid_quads(Vec2f center, Vec2f size, float upp_x, float upp_y) {
+    constexpr int kTiles = 25;                     // 0x26b5d0(R, 25): the UV repeat
+    constexpr Rgba8 kLine{255, 255, 255, 55};      // the texture's line texels (white, alpha 55), vertex colour white
+    std::vector<HudQuad> out;
+    if (!(size.x > 0.0f) || !(size.y > 0.0f)) return out;
+    const float left = center.x - 0.5f * size.x, top = center.y + 0.5f * size.y;  // +Y up: the top edge is max y
+    const float lw = std::min(std::max(upp_x, 0.0f), size.x / kTiles), lh = std::min(std::max(upp_y, 0.0f), size.y / kTiles);
+    out.reserve(2 * kTiles);
+    for (int i = 0; i < kTiles; ++i) {  // the left column of each tile
+        HudQuad q;
+        const float x = left + size.x * static_cast<float>(i) / kTiles;
+        q.min = {x, center.y - 0.5f * size.y};
+        q.max = {x + lw, top};
+        q.color = kLine;
+        q.page = kHudPageWhite;
+        out.push_back(q);
+    }
+    for (int i = 0; i < kTiles; ++i) {  // the top row of each tile
+        HudQuad q;
+        const float y = top - size.y * static_cast<float>(i) / kTiles;
+        q.min = {left, y - lh};
+        q.max = {left + size.x, y};
+        q.color = kLine;
+        q.page = kHudPageWhite;
+        out.push_back(q);
+    }
+    return out;
 }
 
 HudAction radar_jump_action(int32_t component, Vec2f world) { return HudAction(hud_act::RadarCameraJump{world.x, world.y}, component); }
@@ -866,11 +895,9 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
     const Vec2f center = p.size.x > 0 ? p.rect_center : p.center;
     const uint32_t layer = std::max(3u, layer_of(rc, p));
     if (!f.shells_loaded) frame_rect(dl_, 2, center, {size.x + 10.0f, size.y + 10.0f}, kPanelBack, kPanelEdge);
-    const std::string backdrop = f.radar_settings ? (f.world.land ? f.radar_settings->land_backdrop : f.radar_settings->space_backdrop)
-                                                  : std::string("i_radar_map_grid.tga");
-    if (!add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, backdrop, center, size, 1.0f, Rgba8{255, 255, 255, 160}))
-        add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, {}, center, {}, 1.0f, Rgba8{4, 10, 18, 200}, size);
-    // Terrain + fog of war: the dynamic radar page.
+    // [port] the radar's base: a dark fill (retail's first layer R+0xc8 is not traced).
+    add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, {}, center, {}, 1.0f, Rgba8{4, 10, 18, 200}, size);
+    // Terrain + fog of war + the field layer: the dynamic radar page.
     if (f.radar_image && !f.radar_image->empty()) {
         HudQuad q;
         q.min = {center.x - 0.5f * size.x, center.y - 0.5f * size.y};
@@ -878,6 +905,14 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
         q.page = kHudPageRadar;
         dl_.add(layer, HudList::Alpha, q);
     }
+    // #1021: the backdrop grid over them, under the blips (Space_ / Land_Backdrop_Texture_Name; "" = none).
+    const std::string backdrop = f.radar_settings ? (f.world.land ? f.radar_settings->land_backdrop : f.radar_settings->space_backdrop)
+                                                  : RadarSettings{}.space_backdrop;
+    if (!backdrop.empty())
+        for (const HudQuad& q : radar_grid_quads(center, size, canvas_.units_per_pixel_x, canvas_.units_per_pixel_y)) {
+            dl_.add(layer, HudList::Alpha, q);
+            ++stats_.radar_grid_lines;
+        }
     hit(radar_, layer, center, size);
     radar_view_.center = center;
     radar_view_.size = size;
