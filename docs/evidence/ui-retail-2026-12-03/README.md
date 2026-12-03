@@ -141,3 +141,12 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-75-fleet-drag-applies-after-tick` | Fleet 1's header icon dragged onto the Fleet 3 pane while paused: nothing changed until time ran, then the ships stood in Fleet 3; a 1000-credit unit bought on the same tick is queued | #75, #158 |
 | `port-158-zann-build-tooltip`, `port-158-zann-build-bar-zoom` | Felucia's Underworld build bar: green prices on every pad, the Grenadier's encyclopedia tooltip, land and space rows | #158 |
 | `port-158-zann-credits-filter-zoom` | The credits filter: "+680" under Felucia, "+128" under The Maw | #158 |
+| `port-queue-four-second-row-gone-zoom` | Felucia after a soldier and three 2400-credit units are queued: the bar's second row is gone | follow-up |
+| `port-queue-full-build-bar-zoom`, `port-queue-full-tooltip` | Five items queued: every land pad shows a blank disc in place of its picture; the tooltip reads "Production queue full" | follow-up |
+
+### Retail, Empire GC (Clusters, Easy): a full production queue at Coruscant
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-queue-full-coruscant`, `retail-queue-full-build-bar-zoom` | Five structures queued over the orange lights: the remaining pads keep their pictures and green prices | follow-up |
+| `retail-queue-full-tooltip` | Hovering a pad: the Mining Facility card and the "Production queue full" tooltip | follow-up |
