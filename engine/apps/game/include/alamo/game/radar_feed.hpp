@@ -3,8 +3,8 @@
 // here feeds the sim or its CRC.
 //   radar_asteroid_fields  Space_Asteroid_Field_Color / _Border_Color discs: the battle's SpaceFieldIndex fields that are
 //                          Is_Asteroid_Field, Is_Nebula or Is_Ion_Storm (#1021, the radar field list 0x362580 [H]; all
-//                          three in the asteroid colours) at their centre and Space_Obstacle_Radius ([port]: retail sizes
-//                          the disc from the object's box [L]). Is_Impassable_Asteroid props are not fields.
+//                          three in the asteroid colours): #1069 ellipses from the object's model box (RadarFieldBoxFn),
+//                          else [port] a disc of Space_Obstacle_Radius. Is_Impassable_Asteroid props are not fields.
 //   RadarFeed::deaths      DEFAULT_UNIT_DIE (TACTICAL_GAPS §1.9: "a local-visibility presentation event"): one
 //                          Default_Unit_Die ping at the dying unit's position when the local player sees it. [port] only
 //                          types that show on the radar (Is_Visible_On_Radar).
@@ -54,11 +54,13 @@ class StoryModel;
 
 namespace alamo::game {
 
-// #1069 (0x268fb0 / FUN_1407d5cc0 [H math; the box source M]): a field object's radar ellipse: its position and 0.5 x its
-// model box's X / Y extent (the host's drawn model, x Scale_Factor). False when the object or its model is unknown.
-using RadarFieldBoxFn = std::function<bool(int32_t id, float& x, float& y, float& rx, float& ry)>;
-// Asteroid fields of a space battle for ui::RadarFieldPaint (insertion order). With `box`, a field it knows is that
-// ellipse; otherwise the disc of Space_Obstacle_Radius at the field centre [port].
+// #1069 (docs/re/RADAR_BLIPS_AND_BOX.md "Space radar field size"): a field object's position and its model box's X / Y
+// HALF extents, unscaled (retail: the ModelClass box, alHModel +0x114 / +0x118 [H]; the port: the drawn model's bind-pose
+// bounds [M]). False when the object or its model is unknown.
+using RadarFieldBoxFn = std::function<bool(int32_t id, float& x, float& y, float& hx, float& hy)>;
+// Asteroid fields of a space battle for ui::RadarFieldPaint (insertion order). With `box`, a field it knows is the ellipse
+// at its position with semi-axes 0.5 x those half extents (0x268fb0 [H], no Scale_Factor); otherwise the disc of
+// Space_Obstacle_Radius at the field centre [port].
 std::vector<ui::RadarField> radar_asteroid_fields(std::span<const tactical::abilities::SpaceField> fields, const RadarFieldBoxFn& box = {});
 // The land picture (ui::radar_terrain_rgba, `size` x `size` over the world box) of a map and its battle's movement grid;
 // empty when the map has no passability chunk (neither 0x10A nor 0x104).

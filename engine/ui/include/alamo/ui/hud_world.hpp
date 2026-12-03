@@ -133,6 +133,10 @@ struct HudUnit {
     // map1 t01 (radar filter 0x35b4d0): hidden from the local player by the fog (render::kSnapFogHidden: HIDE_WHEN_FOGGED
     // not visible, or a hostile Is_Stealthed object). The radar drops its blip unless Visible_On_Radar_When_Fogged.
     bool fog_hidden = false;
+    // #1069 (same filter: retail tests the render object's hidden flag, 0x264cb0 [H]): the renderer keeps this fog-hidden
+    // object drawn as a fog ghost (Initial_State_ / Last_State_Visible_Under_FOW; render::SimInstanceBuilder::has_ghost).
+    // Its blip stays [M].
+    bool fog_ghost = false;
     // map1 t01 (same filter, obj +0x3A7): inside a garrison / transport (render::kSnapContained). No blip, whoever owns it.
     bool contained = false;
     // #1069 (0x35b4d0 [H]): an In_Background object (render::kSnapBackground): its radar icon stays white.

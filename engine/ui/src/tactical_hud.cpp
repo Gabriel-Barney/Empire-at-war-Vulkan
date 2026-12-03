@@ -438,9 +438,10 @@ bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
     // q6 t19 (OBJECT_SCRIPTS §10.3): a Lua-hidden unit (model hidden) has no blip unless Visible_On_Radar_When_Fogged.
     if (u.script_hidden && !(t && t->visible_on_radar_when_fogged)) return false;
     // map1 t01 (0x35b4d0): an object in a container (obj +0x3A7) never has a blip; one the fog hides from the local
-    // player (its HIDE_WHEN_FOGGED state not visible) has none unless its type is Visible_On_Radar_When_Fogged.
+    // player (its HIDE_WHEN_FOGGED state not visible) has none unless its type is Visible_On_Radar_When_Fogged. #1069 [M]:
+    // retail tests the render object's hidden flag (0x264cb0), so one the renderer keeps drawn as a fog ghost keeps it.
     if (u.contained) return false;
-    return !(u.fog_hidden && !(t && t->visible_on_radar_when_fogged));
+    return !(u.fog_hidden && !u.fog_ghost && !(t && t->visible_on_radar_when_fogged));
 }
 
 std::vector<HudQuad> radar_grid_quads(Vec2f center, Vec2f size, float upp_x, float upp_y) {

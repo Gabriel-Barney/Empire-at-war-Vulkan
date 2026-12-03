@@ -70,11 +70,14 @@ void TacticalBattle::fog_begin(TacticalMode& mode, uint32_t players) {
     fog_.start(s);
     fog_global_active_ = fog_.fow_active();  // land forces both flags on at every battle start
     fog_global_render_ = fog_.render_option();
+    // #1069 (FOW_Object_Hidden 0x35f470 and RevealObject 0x35d1b0 -> 0x39a230 -> 0x2823e0 [H]): the fog's "allied" is
+    // relation 0 (player +0x370[other] == 0). A relation-2 (Is_Neutral) player is nobody's ally, so its REVEAL objects hide
+    // in the fog and reveal nothing for the others.
     for (uint32_t a = 0; a < players; ++a)
         for (uint32_t o = 0; o < players; ++o)
             if (a != o)
                 fog_.set_relation(static_cast<int32_t>(a), static_cast<int32_t>(o),
-                                  combat_->is_enemy(static_cast<int32_t>(a), static_cast<int32_t>(o)) ? 1 : 0);
+                                  bt_relation(static_cast<int32_t>(a), static_cast<int32_t>(o)) == 0 ? 0 : 1);
     fog_on_ = true;
     // the setup reveal's "powered" = the target player's base power (TACTICAL_GAPS §7.3, Base_Power_Ability).
     fog_.set_base_power([this](int32_t player) { return combat_ && combat_->has_base_power(player); });

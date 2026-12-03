@@ -1116,6 +1116,8 @@ void App::build_tactical_hud() {
         for (ui::HudUnit& u : units) {
             while (k < fo.size() && static_cast<uint32_t>(fo[k].id) < u.id) ++k;
             if (k < fo.size() && static_cast<uint32_t>(fo[k].id) == u.id) u.has_box = bview_.world_box(fo[k], u.box_center, u.box_axes);
+            // #1069: a fog-hidden object the renderer draws as a fog ghost keeps its radar blip (ui::radar_blip_shown).
+            u.fog_ghost = u.fog_hidden && bview_.has_fog_ghost(static_cast<objects::ObjectId>(u.id));
         }
     }
     tactical_hover(hf, units);

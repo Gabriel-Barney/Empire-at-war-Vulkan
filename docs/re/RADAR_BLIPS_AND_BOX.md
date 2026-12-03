@@ -157,7 +157,8 @@ does not use a RADARMAP.XML event.
 - The default RGB tint of `radar_blip`: the XML has no Color, white assumed [M].
 - The exact canvas size of a Size-less Button (30x30 from the atlas) [M].
 - The defaults of land mode +0x418/+0x424 when a map lacks 0x103 corners [L]. The vanilla maps have them.
-- The meaning of diplomacy relation 0 in 0x2823e0 [M].
+- The meaning of diplomacy relation 0 in 0x2823e0: settled by #1069 below. The test is player +0x370[other] == 0, where
+  0 is friendly, 1 enemy and 2 neutral (TACTICAL_COMBAT §2.10) [H].
 
 ## Use_Event_System and the guide rectangle (#727)
 
@@ -172,3 +173,45 @@ does not use a RADARMAP.XML event.
   - with the flag set, the draw zeroes one component of two of the box's four corner points before it hands them to the
     radar box (`0x26a310`). What that does to the shape is not traced [M];
   - the port draws the camera footprint (`camera_footprint`), which is FoC's `No` case. The rows stay open.
+
+## Space radar field size and the neutral pads (#1069)
+
+Read with capstone on retail FoC x64 `StarWarsG.exe` (2026-12-03). Checked against The Maw skirmish map
+(`_MP_SPACE_THEMAW.TED`) and the retail capture `docs/evidence/ui-retail-2026-12-02/retail-space-radar-asteroids-zoom.jpg`.
+
+**Field disc size [H].** The semi-axes are 0.5 x the model box's HALF extents, without Scale_Factor. That is a quarter
+of the box's full extent.
+- The field list 0x362580 handles each Is_Asteroid_Field / Is_Ion_Storm / Is_Nebula object (type +0x54 / +0x57 /
+  +0x56):
+  - it calls ModelClass (obj +0x2a0) vtable +0x60 (0x264a10), which reads the alHModel box (0x12c660, +0x108..+0x11c);
+  - it copies the 6 floats to record +0x10..+0x24 of a kind-3 record of 0x54 bytes (0x356410 copies it as is).
+- The box is (centre xyz, half extents xyz). 0x12e313 writes +0x108 = (min + max) x 0.5 and +0x114 = |max - min| x 0.5.
+  The min / max run over the model's sub-objects in its current bone pose.
+- The draw 0x268fb0 takes semi-axis x = |record +0x1c| x 0.5 and semi-axis y = |record +0x20| x 0.5 (the constant at
+  0x8007c0 = 0.5), in world units through the radar's world rect, then rasterises with FUN_1407d5cc0.
+- Scale_Factor (type +0x658) is not applied to a field. The other branch of 0x362580 (kind 0, type +0x3e) does multiply
+  by it, so the box itself is unscaled.
+- The port before this fix: semi-axis = the half extent x Scale_Factor, twice retail's on The Maw.
+- [M] The port's box is the bind-pose bounds of the default-drawn meshes (`GpuModel::drawn_bounds`); retail's is the
+  current-pose box over every sub-object.
+
+**The four extra dots [H].** On The Maw they are the four neutral `Defense_Satellite_Laser_Pad` build pads at about
+(+-1500, +-1500).
+- The pads have `Is_Visible_On_Radar` and no `Radar_Icon_Name` (type +0x16f8, length +0x1708 = 0).
+- In the blip draw 0x35b4d0 such a blip is the `Radar_Blip_Size` dot (type +0x1d5c, default 2.0 from 0x368b74):
+  0x359a90 -> 0x26add0 writes 1 or 2 x 2 texels into the radar's locked texture (R +0x470).
+- Retail drops them because they are fogged. 0x35b4d0 skips an object whose render object is hidden (0x264cb0: render
+  +0x30 bit 0) unless the type has `Visible_On_Radar_When_Fogged` (+0xdf).
+- HIDE_WHEN_FOGGED hides the pads' render object in the fog. FOW_Object_Hidden 0x35f470:
+  - needs HIDE_WHEN_FOGGED (obj +0x34b) or TEAM (+0x348);
+  - exempts an object with REVEAL (+0x34a) only when it is allied with the viewer: 0x39a230 -> 0x2823e0, player
+    +0x370[other] == 0;
+  - the Is_Neutral player is relation 2 (TACTICAL_COMBAT §2.10), so neutral REVEAL objects hide in the fog.
+- RevealObject 0x35d1b0 uses the same 0x39a230 test, so a neutral REVEAL object reveals nothing for anyone.
+- The port's fog relation table was `is_enemy ? 1 : 0`, which made relation 2 allied. The neutral pads and sensor pods
+  therefore never hid and kept their blips. The table is now `relation == 0 ? 0 : 1`.
+- The skirmish mining pads (`Mineral_Extractor_Pad`) keep their icons in the retail capture although they are fogged too.
+  [M] Their type has `Initial_State_Visible_Under_FOW` / `Last_State_Visible_Under_FOW`, so their render object stays
+  drawn as the fog's last state. The port keeps the blip of a fog-hidden object the renderer draws as a fog ghost.
+- `N_Remote_Sensor_Pod` (neutral, REVEAL, HIDE_WHEN_FOGGED) has no blip in the capture either. It sits inside the left
+  and right fields.

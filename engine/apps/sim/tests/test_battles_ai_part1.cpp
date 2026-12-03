@@ -370,6 +370,13 @@ void test_neutral_attack_move() {
                     static_cast<int>(human_neutral), goals_neutral ? 1 : 0, static_cast<int>(own_neutral), moved ? 1 : 0,
                     goals_own ? 1 : 0, static_cast<int>(tf_enemy), goals_enemy ? 1 : 0);
         CHECK(rel);
+        {  // #1069 (FOW_Object_Hidden 0x35f470 and RevealObject 0x35d1b0 -> 0x39a230 -> 0x2823e0 [H]): the fog's "allied" is
+           // relation 0, so the relation-2 Is_Neutral player is nobody's ally - its REVEAL objects (build pads, sensor pods)
+           // hide in the fog and reveal nothing - while the players stay their own allies and enemies stay enemies.
+            const tactical::fog::FogOfWar* fw = alamo::sim::TacticalBattleTestAccess::fog(*b);
+            CHECK(fw && fw->allied(0, 0) && fw->allied(1, 1) && !fw->allied(1, 0) && !fw->allied(0, 1));
+            CHECK(fw && !fw->allied(0, 2) && !fw->allied(1, 2) && !fw->allied(2, 0) && !fw->allied(2, 1));
+        }
         CHECK(tf_neutral == R::None && tf_moved && atk_neutral == R::InvalidTarget && human_neutral == R::InvalidTarget && goals_neutral);
         CHECK(own_neutral == R::None && moved && goals_own);
         CHECK(tf_enemy == R::None && goals_enemy);

@@ -68,7 +68,8 @@ struct RadarSettings {
 // world units; the host lists the map's fields. #1021 (0x268fb0 [H]): retail paints them into their own layer, drawn after
 // the fog (the fog never covers a field) - see radar_field_layer.
 // #1069 (0x268fb0 / FUN_1407d5cc0 [H math; the box source M]): retail's field is an axis-aligned ellipse at the object's
-// position with semi-axes 0.5 x the model box's extent (rx, ry). Without them (rx or ry <= 0) a disc of `radius`.
+// position with semi-axes (rx, ry) = 0.5 x the model box's half extents (game::radar_asteroid_fields). Without them (rx
+// or ry <= 0) a disc of `radius`.
 struct RadarField {
     float x = 0, y = 0, radius = 0;
     float rx = 0, ry = 0;
