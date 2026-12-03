@@ -3038,6 +3038,9 @@ void test_galactic_hud() {
         for (int k = 0; k < 3; ++k) {
             const ButtonRuntime& r = hud.buttons().state(static_cast<uint32_t>(table.find(pads[k])));
             CHECK(r.disabled == (k < 2) && r.tooltip_index == tips[k] && r.text2 == (k == 2 ? U"2" : U""));
+            // #1097 (0x309af0 [H]): a blocked pad keeps its picture under the grey colour (128, 128, 128); no dark pad.
+            CHECK(r.disabled_keeps_icon && r.icon_override == "i_button_units.tga" &&
+                  r.tint == (k < 2 ? Rgba8{128, 128, 128, 255} : Rgba8{255, 255, 255, 255}));
         }
         cmds.clear();
         acts.clear();

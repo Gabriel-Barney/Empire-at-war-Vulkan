@@ -871,6 +871,10 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
         r.icon_override = o.icon;
         r.disabled = !o.enabled || o.production_disabled || o.block != HudBuildOption::Block::None;
+        // #1097 (0x309af0 [H]): a blocked pad (not buildable, queue full, population cap, funds) keeps the type's picture;
+        // the whole pad is greyed (128, 128, 128).
+        r.disabled_keeps_icon = true;
+        r.tint = r.disabled ? Rgba8{128, 128, 128, 255} : Rgba8{255, 255, 255, 255};
         // the Tooltip_Text entry by block reason (as the tactical Build_NN pads); an enabled pad has none.
         switch (o.block) {
             case HudBuildOption::Block::QueueFull: r.tooltip_index = 0; break;

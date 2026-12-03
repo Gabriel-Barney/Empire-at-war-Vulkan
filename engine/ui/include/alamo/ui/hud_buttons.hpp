@@ -18,6 +18,7 @@
 //     icon (full-art variants such as i_button_command_bar_options_over); otherwise it is drawn over it as a frame
 //     (i_button_heros_over on b_retreat); a frame with no atlas alpha (i_button_unit_frame_select*) goes to the additive
 //     list and never replaces an icon override; Disabled_Darken / Disable_Darken greys the icon (128) when disabled;
+//     a button with ButtonRuntime::disabled_keeps_icon draws no Disabled_Texture at all (the galactic build pads, #1097);
 //   * Flash_Texture_Name alternates on / off every 0.25 s while flashing;
 //   * blink: Blink_Rate = seconds per on / off half period, for Blink_Duration seconds (65536 = forever); with
 //     Blink_Fade the alpha follows a cosine instead of on / off;
@@ -67,6 +68,11 @@ struct ButtonRuntime {
     // The icon is icon_override only, never the data's Icon / Icon_Alternate_Texture_Name (the planet-map pads: their
     // alternates are the drag-pulse frames, set only while animating; retail sets their icon explicitly, vf +0xa0).
     bool no_data_icon = false;
+    // #1097: while disabled, no Disabled_Texture_Name is drawn and the icon stays, coloured by `tint`. The galactic build
+    // pads: 0x309af0 [H] sets the type's picture (vf +0xa0) and, on a blocked pad, only greys the button (vf +0x10,
+    // 128 128 128); b_Create_NN's dark pad is the icon's size, so the rule above would draw it in the picture's place
+    // (retail's capture shows the picture, [M] on the dark pad).
+    bool disabled_keeps_icon = false;
     float icon_scale = 1.0f;
     // [port] multiplies the component's Scale for every texture of the button (blank, icon, states); the galactic fleet
     // header uses it to fit its big fleet icon on the organiser tab (#75 t06).
