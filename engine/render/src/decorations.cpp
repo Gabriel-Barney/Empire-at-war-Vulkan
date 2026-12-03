@@ -222,8 +222,8 @@ bool WorldRenderer::init_decorations(const terrain::TerrainMesh& mesh, const Wor
     }
     for (const std::string& t : d.extra_textures) slot_tex(t, assets::TextureRole::Color);
 
-    // ---- FOW index lists (TerrainFogOfWar redraws whole patches, legacy docs/re/DECORATIONS.md 2.5).
-    if (!options_.space && !mesh.patches.empty()) {
+    // ---- Full patch coverage for TerrainFogOfWar and TerrainRenderBaked, with separate lists for patches with holes.
+    if (!options_.space && options_.terrain && !mesh.patches.empty()) {
         std::vector<uint16_t> ix;
         for (uint32_t row = 0; row < terrain::kPatchQuads; ++row)
             for (uint32_t col = 0; col < terrain::kPatchQuads; ++col) {
@@ -233,18 +233,19 @@ bool WorldRenderer::init_decorations(const terrain::TerrainMesh& mesh, const Wor
                 ix.insert(ix.end(), q, q + 6);
             }
         const uint32_t full = static_cast<uint32_t>(ix.size());
-        fow_patch_.clear();
+        patch_coverage_.clear();
         for (const terrain::TerrainPatch& p : mesh.patches) {
             if (!p.has_holes) {
-                fow_patch_.push_back({0u, full});
+                patch_coverage_.push_back({0u, full});
                 continue;
             }
-            fow_patch_.push_back({static_cast<uint32_t>(ix.size()), static_cast<uint32_t>(p.rendered_indices.size())});
+            patch_coverage_.push_back({static_cast<uint32_t>(ix.size()), static_cast<uint32_t>(p.rendered_indices.size())});
             ix.insert(ix.end(), p.rendered_indices.begin(), p.rendered_indices.end());
         }
         std::vector<uint8_t> b;
         append_bytes(b, ix);
-        if (!upload_buffer(fow_ib_, b, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, "world.fow_ib")) return fail("FOW index buffer upload failed");
+        if (!upload_buffer(patch_coverage_ib_, b, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, "world.patch_coverage_ib"))
+            return fail("terrain patch coverage index upload failed");
     }
     if (options_.space) {
         space_grid_ = slot_tex("W_Space_FOW_Grid.tga", assets::TextureRole::Color);
@@ -263,7 +264,7 @@ void WorldRenderer::shutdown_decorations() {
     };
     kill(deco_vb_);
     kill(deco_ib_);
-    kill(fow_ib_);
+    kill(patch_coverage_ib_);
     for (uint32_t s = 0; s < kMaxSlots; ++s) {
         kill(space_plane_vb_[s]);
         space_plane_gen_[s] = 0;
@@ -289,7 +290,7 @@ void WorldRenderer::shutdown_decorations() {
     dyn_tracks_.clear();
     blobs_.clear();
     runtime_decals_.clear();
-    fow_patch_.clear();
+    patch_coverage_.clear();
     master_decal_ = space_grid_ = space_reinforce_grid_ = -1;
     space_reinforce_ = false;
     for (uint32_t m = 0; m < terrain::kRenderModeCount; ++m) {
@@ -762,7 +763,7 @@ void RendererCore::world_draw_decorations(rhi::Frame& frame, VkCommandBuffer cmd
 
     // ---- Type 4: fog of war, every visible patch again with TerrainFogOfWar (DESTCOLOR / ZERO), batched like water.
     ds.fow = w.fow_enabled() && fow_view_ != VK_NULL_HANDLE;
-    if (!ds.fow || !w.fow_pass_ || !w.fow_ib_ || !w.terrain_vb_ || !w.fow_cache_) return;
+    if (!ds.fow || !w.fow_pass_ || !w.patch_coverage_ib_ || !w.terrain_vb_ || !w.fow_cache_) return;
     PostSpec ps;
     ps.fx = w.fow_fx_;
     ps.pass = w.fow_pass_;
@@ -772,15 +773,15 @@ void RendererCore::world_draw_decorations(rhi::Frame& frame, VkCommandBuffer cmd
     ps.view = &dv;
     ps.layout = materials::VertexLayout::PrimVertLit;
     ps.vb = w.terrain_vb_.handle;
-    ps.ib = w.fow_ib_.handle;
+    ps.ib = w.patch_coverage_ib_.handle;
     ps.fog = true;
     ps.no_depth_write = true;
     const PostTexture fow_tex[2] = {{"m_FOWTexture", fow_view_}, {"FOW_TEXTURE", fow_view_}};
     ps.textures = fow_tex;
     std::vector<uint32_t>& vis = w.fow_vis_scratch_;  // Q3: kept across frames
     vis.clear();
-    for (uint32_t pi = 0; pi < w.patches_.size() && pi < w.fow_patch_.size(); ++pi)
-        if (!box_outside(dv.view_proj, w.patches_[pi].bounds) && w.fow_patch_[pi].second > 0) vis.push_back(pi);
+    for (uint32_t pi = 0; pi < w.patch_coverage_.size(); ++pi)
+        if (!box_outside(dv.view_proj, w.patches_[pi].bounds) && w.patch_coverage_[pi].second > 0) vis.push_back(pi);
     if (vis.empty()) return;
     GeoState g;
     XConstCache& cc = *w.fow_cache_;
@@ -796,13 +797,13 @@ void RendererCore::world_draw_decorations(rhi::Frame& frame, VkCommandBuffer cmd
     rhi::TextureBinding tb[rhi::kTextureSlots];
     const uint32_t ntb = translated_textures(ps, g, tb);
     if (ntb) rhi::write_textures(*ctx_, tex, std::span<const rhi::TextureBinding>(tb, ntb));
-    bind_geometry_state(cmd, ps, g, w.terrain_vb_.handle, w.fow_ib_.handle);
+    bind_geometry_state(cmd, ps, g, w.terrain_vb_.handle, w.patch_coverage_ib_.handle);
     ++ds.pipeline_binds;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkDescriptorSet xs[2] = {reg.set, tex};
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 2, xs, 0, nullptr);
     for (uint32_t pi : vis) {
-        const auto [first, count] = w.fow_patch_[pi];
+        const auto [first, count] = w.patch_coverage_[pi];
         fn.vkCmdDrawIndexed(cmd, count, 1, first, w.patches_[pi].vertex_offset, 0);
         ++ds.fow_draws;
         ++ds.draws;

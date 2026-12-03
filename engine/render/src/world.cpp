@@ -15,6 +15,76 @@ using detail::begin_target;
 
 namespace {
 
+constexpr uint32_t kTerrainBakeSize = 128;
+
+const Lighting& terrain_bake_lighting() {
+    static const Lighting light = [] {
+        Lighting result;
+        result.ambient = {0.6f, 0.6f, 0.6f};
+        result.sun.intensity = result.fill[0].intensity = result.fill[1].intensity = 0.0f;
+        return result;
+    }();
+    return light;
+}
+
+ViewMatrices terrain_bake_view(const assets::Aabb& bounds) {
+    constexpr float near_z = 10.0f, far_z = 2000.0f;
+    ViewMatrices view;
+    view.eye = {(bounds.min.x + bounds.max.x) * 0.5f, (bounds.min.y + bounds.max.y) * 0.5f, bounds.max.z + near_z + 1.0f};
+    view.view.m[0][3] = -view.eye.x;
+    view.view.m[1][3] = -view.eye.y;
+    view.view.m[2][3] = -view.eye.z;
+    view.view_inv = view.view.inverse_affine();
+    view.proj.m[0][0] = 2.0f / (bounds.max.x - bounds.min.x);
+    view.proj.m[1][1] = 2.0f / (bounds.max.y - bounds.min.y);
+    view.proj.m[2][2] = 1.0f / (near_z - far_z);
+    view.proj.m[2][3] = near_z / (near_z - far_z);
+    // Cancel the translated D3D9 half-pixel shift so the bake's bounds match its sampling UVs.
+    view.proj.m[0][3] = -1.0f / static_cast<float>(kTerrainBakeSize);
+    view.proj.m[1][3] = 1.0f / static_cast<float>(kTerrainBakeSize);
+    view.view_proj = view.proj * view.view;
+    view.width = view.height = kTerrainBakeSize;
+    return view;
+}
+
+void copy_terrain_bake(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& source, const rhi::Image& baked) {
+    using rhi::ImageState;
+    rhi::CopyImage src{source.color().handle, source.extent(), source.color().vk_format(), VK_IMAGE_ASPECT_COLOR_BIT,
+                       source.color_state(), ImageState::TransferSrc};
+    rhi::CopyImage dst{baked.handle, source.extent(), baked.vk_format(), VK_IMAGE_ASPECT_COLOR_BIT,
+                       ImageState::Undefined, ImageState::TransferDst};
+    rhi::cmd_stretch_rect(fn, cmd, src, dst);
+    source.set_color_state(src.after);
+
+    int32_t size = static_cast<int32_t>(baked.width);
+    for (uint32_t level = 1; level < baked.mips; ++level) {
+        const VkImageSubresourceRange prev{VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 1, 0, 1};
+        const VkImageSubresourceRange next{VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, 1};
+        const VkImageMemoryBarrier2 barriers[] = {
+            rhi::transition(baked.handle, ImageState::TransferDst, ImageState::TransferSrc, prev),
+            rhi::transition(baked.handle, ImageState::Undefined, ImageState::TransferDst, next),
+        };
+        rhi::cmd_barrier(fn, cmd, barriers);
+        auto region = rhi::vk_struct<VkImageBlit2>(VK_STRUCTURE_TYPE_IMAGE_BLIT_2);
+        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+        region.srcOffsets[1] = {size, size, 1};
+        size /= 2;
+        region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+        region.dstOffsets[1] = {size, size, 1};
+        auto blit = rhi::vk_struct<VkBlitImageInfo2>(VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2);
+        blit.srcImage = blit.dstImage = baked.handle;
+        blit.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        blit.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        blit.regionCount = 1;
+        blit.pRegions = &region;
+        blit.filter = VK_FILTER_LINEAR;
+        fn.vkCmdBlitImage2(cmd, &blit);
+        rhi::cmd_barrier(fn, cmd, rhi::transition(baked.handle, ImageState::TransferSrc, ImageState::ShaderRead, prev));
+    }
+    const VkImageSubresourceRange last{VK_IMAGE_ASPECT_COLOR_BIT, baked.mips - 1, 1, 0, 1};
+    rhi::cmd_barrier(fn, cmd, rhi::transition(baked.handle, ImageState::TransferDst, ImageState::ShaderRead, last));
+}
+
 bool patch_outside(const Mat4& vp, const assets::Aabb& b) {
     int out[6] = {0, 0, 0, 0, 0, 0};
     for (int i = 0; i < 8; ++i) {
@@ -149,6 +219,11 @@ bool WorldRenderer::init(Renderer& renderer, const terrain::TerrainMesh& mesh, c
         terrain_fx_ = r.desc_.effects->get("TerrainRenderBump");
         terrain_pass_ = first_draw_pass(terrain_fx_.get());
         if (!terrain_pass_) log::warnf("render", "world: TerrainRenderBump has no translated draw pass; terrain not drawn");
+        if (terrain_pass_ && options_.terrain && !options_.space && !mesh.patches.empty()) {
+            // legacy docs/re/TERRAIN_WATER_POST.md §2.8 (0x194ca0): the engine's one-pass effect for baked patches.
+            baked_fx_ = r.desc_.effects->get("TerrainRenderBaked");
+            baked_pass_ = first_draw_pass(baked_fx_.get());
+        }
     }
 
     // ---- Terrain: materials, patch vertex buffers, pass index buffers + blend textures.
@@ -461,8 +536,10 @@ void WorldRenderer::shutdown() {
         up.forget(i.handle);
         a.destroy(i);
     };
-    for (PatchGpu& p : patches_)
+    for (PatchGpu& p : patches_) {
         for (PassGpu& q : p.passes) kill_image(q.blend);
+        a.destroy(p.baked);
+    }
     patches_.clear();
     water_patches_.clear();
     kill_buffer(terrain_vb_);
@@ -502,6 +579,13 @@ void WorldRenderer::shutdown() {
     water_textures_.clear();
     for (MaterialGpu& m : materials_) m = MaterialGpu{};
     terrain_fx_.reset();
+    baked_fx_.reset();
+    baked_pass_ = nullptr;
+    bake_target_.shutdown();
+    bake_render_pass_ = 0;
+    next_bake_patch_ = 0;
+    bake_unavailable_ = false;
+    std::memset(baked_samplers_, 0, sizeof baked_samplers_);
     water_fx_.reset();
     terrain_pass_ = water_pass_ = nullptr;
     water_on_ = resident_ = sky_cube_valid_ = false;
@@ -525,33 +609,60 @@ void WorldRenderer::copy_region(uint8_t* dst, const XConstCache& cc, bool int_bo
 }
 
 void RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width,
-                                  uint32_t height, bool mirrored, bool count) {
+                                      uint32_t height, TerrainView terrain_view) {
+    const bool mirrored = terrain_view == TerrainView::Reflection;
+    const bool main_scene = terrain_view == TerrainView::Main || terrain_view == TerrainView::Overview;
+    std::optional<TerrainDraws> result;
+    if (terrain_view != TerrainView::Main) result = world_draw_baked(frame, cmd, view, width, height, mirrored);
+    if (!result) result = world_draw_splats(frame, cmd, view, width, height, mirrored);
+    WorldStats& stats = world_->stats_;
+    if (main_scene) {
+        stats.visible_patches = result->visible;
+        stats.terrain_draws = result->draws;
+        stats.terrain_pending = result->pending;
+        stats.terrain_triangles = result->triangles;
+        stats.overview_baked_draws = result->baked;
+    } else if (mirrored) {
+        stats.reflection_draws += result->draws;
+        stats.reflection_baked_draws = result->baked;
+    } else {
+        stats.refraction_draws += result->draws;
+        stats.refraction_baked_draws = result->baked;
+    }
+}
+
+RendererCore::TerrainDraws RendererCore::world_draw_splats(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view,
+                                                           uint32_t width, uint32_t height, bool mirrored,
+                                                           std::optional<uint32_t> only_patch, bool baking) {
     WorldRenderer& w = *world_;
-    if (!w.resident_ || !w.terrain_pass_ || !w.options_.terrain || !w.caches_ || !w.terrain_vb_ || !w.terrain_ib_) return;
+    if (!w.resident_ || !w.terrain_pass_ || !w.options_.terrain || !w.caches_ || !w.terrain_vb_ || !w.terrain_ib_) return {};
     const uint64_t gen = ++w.draw_generation_;
     auto view_of = [&](int t) { return t >= 0 && w.textures_[static_cast<size_t>(t)].image ? w.textures_[static_cast<size_t>(t)].image.view : white_.view; };
-    const VkImageView cloud = view_of(w.cloud_texture_);
+    const VkImageView cloud = baking ? white_.view : view_of(w.cloud_texture_);
     uint32_t visible = 0, draws = 0, pending = 0;
     uint64_t tris = 0;
     PostSpec ps;
     ps.fx = w.terrain_fx_;
     ps.pass = w.terrain_pass_;
-    ps.render_pass = rp_world_;  // [port] MSAA: the pass being recorded (prepass or main scene)
+    ps.render_pass = baking ? w.bake_render_pass_ : rp_world_;
     ps.width = width;
     ps.height = height;
     ps.view = &view;
+    ps.lighting = baking ? &terrain_bake_lighting() : nullptr;
     ps.layout = materials::VertexLayout::PrimVertLit;
     ps.alpha_blend = true;
     ps.mirrored = mirrored;
-    ps.fog = true;
+    ps.fog = !baking;
     ps.vb = w.terrain_vb_.handle;
     ps.ib = w.terrain_ib_.handle;
     const bool preshader = w.terrain_pass_->vs_plan->preshader.has_value() || w.terrain_pass_->ps_plan->preshader.has_value();
     // Visible draws: patches in row-major order, each patch's passes in list order (the blend order).
     w.visible_.clear();
-    for (uint32_t pi = 0; pi < w.patches_.size(); ++pi) {
+    const uint32_t first = only_patch.value_or(0);
+    const uint32_t end = only_patch ? first + 1 : static_cast<uint32_t>(w.patches_.size());
+    for (uint32_t pi = first; pi < end; ++pi) {
         const WorldRenderer::PatchGpu& p = w.patches_[pi];
-        if (patch_outside(view.view_proj, p.bounds)) continue;
+        if (!only_patch && patch_outside(view.view_proj, p.bounds)) continue;
         ++visible;
         for (uint32_t qi = 0; qi < p.passes.size(); ++qi) w.visible_.push_back({pi, qi});
     }
@@ -586,9 +697,9 @@ void RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, co
         ps.textures = tex_list;
     };
     WorldBindStats& bs = w.stats_.binds;
-    if (!w.options_.batch_draws) {
+    if (baking || !w.options_.batch_draws) {
         // Reference path: every draw through post_translated (own uniforms, sets and binds).
-        bind_stats_ = &bs;
+        bind_stats_ = baking ? nullptr : &bs;
         for (const auto& [pi, qi] : w.visible_) {
             const WorldRenderer::PatchGpu& p = w.patches_[pi];
             const WorldRenderer::PassGpu& q = p.passes[qi];
@@ -658,15 +769,171 @@ void RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, co
             }
         }
     }
-    if (count) {
-        w.stats_.visible_patches = visible;
-        w.stats_.terrain_draws = draws;
-        w.stats_.terrain_pending = pending;
-        w.stats_.terrain_triangles = tris;
-    } else {
-        if (mirrored) w.stats_.reflection_draws += draws;
-        else w.stats_.refraction_draws += draws;
+    return {visible, draws, pending, 0, tris};
+}
+
+void RendererCore::world_bake_terrain(rhi::Frame& frame, VkCommandBuffer cmd) {
+    WorldRenderer& w = *world_;
+    if (!w.resident_ || !w.baked_pass_ || !w.patch_coverage_ib_ || w.bake_unavailable_ || w.next_bake_patch_ == w.patches_.size())
+        return;
+
+    constexpr rhi::Format format = rhi::Format::BGRA8;
+    constexpr uint32_t n = kTerrainBakeSize;
+    if (!w.bake_target_.has_color()) {
+        rhi::RenderTargetDesc desc;
+        desc.color = format;
+        desc.depth = rhi::from_vk(ds_format_);
+        desc.width = desc.height = n;
+        desc.extra_color_usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        desc.name = "world.terrain_bake";
+        w.bake_render_pass_ = render_pass_id(rhi::to_vk(format), ds_format_);
+        constexpr VkFormatFeatureFlags mip_features = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        if (!w.bake_render_pass_ || !ctx_->format_supported(rhi::to_vk(format), mip_features) ||
+            !w.bake_target_.init(*alloc_, desc, {n, n})) {
+            w.bake_unavailable_ = true;
+            log::warnf("render", "world: could not allocate terrain bake target");
+            return;
+        }
     }
+
+    const rhi::DeviceFns& fn = ctx_->vkd();
+    for (; w.next_bake_patch_ < w.patches_.size(); ++w.next_bake_patch_) {
+        const uint32_t index = static_cast<uint32_t>(w.next_bake_patch_);
+        if (w.patch_coverage_[index].second == 0) continue;
+        WorldRenderer::PatchGpu& patch = w.patches_[index];
+        const ViewMatrices view = terrain_bake_view(patch.bounds);
+        constexpr float clear[4] = {0, 0, 0, 1};
+        const rhi::Image& depth = w.bake_target_.depth();
+        if (w.bake_target_.depth_state() == rhi::ImageState::DepthAttachment)
+            rhi::cmd_barrier(fn, cmd, rhi::transition(depth.handle, rhi::ImageState::DepthAttachment,
+                                                     rhi::ImageState::DepthAttachment, depth.range()));
+        begin_target(fn, cmd, w.bake_target_, static_cast<bool>(depth), clear, true, false);
+        const TerrainDraws splats = world_draw_splats(frame, cmd, view, n, n, false, index, true);
+        fn.vkCmdEndRendering(cmd);
+        // Shader/pipeline compilation and the frame allocator can delay a bake. Resume at this patch next frame.
+        if (splats.pending || splats.draws != patch.passes.size()) {
+            w.bake_target_.transition_color(fn, cmd, rhi::ImageState::TransferSrc);
+            return;
+        }
+        rhi::ImageDesc desc;
+        desc.format = format;
+        desc.width = desc.height = n;
+        desc.mips = 0;  // full chain
+        desc.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        desc.name = "world.baked_patch";
+        if (!alloc_->create_image(desc, patch.baked)) {
+            w.bake_unavailable_ = true;
+            log::warnf("render", "world: could not allocate baked terrain texture");
+            return;
+        }
+        copy_terrain_bake(fn, cmd, w.bake_target_, patch.baked);
+        ++w.stats_.baked_patches;
+    }
+}
+
+std::optional<RendererCore::TerrainDraws> RendererCore::world_draw_baked(rhi::Frame& frame, VkCommandBuffer cmd,
+                                                                        const ViewMatrices& view, uint32_t width,
+                                                                        uint32_t height, bool mirrored) {
+    WorldRenderer& w = *world_;
+    if (!w.resident_ || !w.baked_pass_ || !w.patch_coverage_ib_ || !w.terrain_vb_ || w.bake_unavailable_) return std::nullopt;
+    if (w.next_bake_patch_ != w.patches_.size()) {
+        w.stats_.baked_pending = true;
+        return std::nullopt;
+    }
+
+    PostSpec ps;
+    ps.fx = w.baked_fx_;
+    ps.pass = w.baked_pass_;
+    ps.render_pass = rp_world_;
+    ps.width = width;
+    ps.height = height;
+    ps.view = &view;
+    ps.layout = materials::VertexLayout::PrimVertLit;
+    ps.mirrored = mirrored;
+    ps.fog = true;
+    ps.vb = w.terrain_vb_.handle;
+    ps.ib = w.patch_coverage_ib_.handle;
+    GeoState geo;
+    XConstCache cache;
+    if (!translated_state(ps, nullptr, geo)) {
+        w.stats_.baked_pending = true;
+        return std::nullopt;
+    }
+    if (std::memcmp(w.baked_samplers_, geo.samplers, sizeof w.baked_samplers_) != 0) {
+        for (auto& p : w.patches_) p.baked_set = VK_NULL_HANDLE;
+        std::memcpy(w.baked_samplers_, geo.samplers, sizeof w.baked_samplers_);
+    }
+    const rhi::DeviceFns& fn = ctx_->vkd();
+    WorldBindStats& binds = w.stats_.binds;
+    TerrainDraws result;
+    bool bound = false;
+    for (uint32_t index = 0; index < w.patches_.size(); ++index) {
+        auto& patch = w.patches_[index];
+        if (patch_outside(view.view_proj, patch.bounds)) continue;
+        ++result.visible;
+        if (!patch.baked) continue;
+        const auto [first, count] = w.patch_coverage_[index];
+        // The target's flipped viewport maps the top (+Y) edge of the patch to v = 0.
+        const float sx = 1.0f / (patch.bounds.max.x - patch.bounds.min.x);
+        const float sy = 1.0f / (patch.bounds.max.y - patch.bounds.min.y);
+        const float u[] = {sx, 0, 0, -patch.bounds.min.x * sx};
+        const float v[] = {0, -sy, 0, patch.bounds.max.y * sy};
+        const PostValue values[] = {{"diffuseTexU", u}, {"diffuseTexV", v}};
+        const PostTexture texture[] = {{"diffuseTexture", patch.baked.view}};
+        ps.patch_values = values;
+        ps.textures = texture;
+        bool drawn = false;
+        if (!w.options_.batch_draws) {
+            ps.vb_offset = static_cast<VkDeviceSize>(patch.vertex_offset) * sizeof(terrain::TerrainVertex);
+            ps.ib_offset = static_cast<VkDeviceSize>(first) * sizeof(uint16_t);
+            ps.index_count = count;
+            bind_stats_ = &binds;
+            drawn = post_translated(frame, cmd, ps, &cache);
+            bind_stats_ = nullptr;
+        } else {
+            const WorldRenderer::ConstRegion region = w.const_region(frame, geo.int_bool);
+            if (!patch.baked_set && region.ptr) {
+                patch.baked_set = w.sets_.allocate(std_layouts_.textures());
+                if (patch.baked_set) {
+                    rhi::TextureBinding bindings[rhi::kTextureSlots];
+                    const uint32_t size = translated_textures(ps, geo, bindings);
+                    rhi::write_textures(*ctx_, patch.baked_set, std::span<const rhi::TextureBinding>(bindings, size));
+                    ++binds.set_allocs;
+                    ++binds.set_writes;
+                }
+            }
+            if (region.ptr && patch.baked_set) {
+                if (!bound) {
+                    bind_stats_ = &binds;
+                    bind_geometry_state(cmd, ps, geo, ps.vb, ps.ib);
+                    bind_stats_ = nullptr;
+                    bound = true;
+                }
+                translated_fill(ps, cache, true, geo.int_bool);
+                WorldRenderer::copy_region(region.ptr, cache, geo.int_bool);
+                const VkDescriptorSet sets[] = {region.set, patch.baked_set};
+                fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, geo.layout, 0, 2, sets, 0, nullptr);
+                fn.vkCmdDrawIndexed(cmd, count, 1, first, patch.vertex_offset, 0);
+                ++binds.set_binds;
+                ++binds.draws;
+                drawn = true;
+            }
+        }
+        if (drawn) {
+            ++result.draws;
+            ++result.baked;
+            result.triangles += count / 3;
+        } else {
+            const TerrainDraws splats = world_draw_splats(frame, cmd, view, width, height, mirrored, index);
+            result.draws += splats.draws;
+            result.pending += splats.pending;
+            result.triangles += splats.triangles;
+            w.stats_.baked_pending = true;
+            bound = false;
+        }
+    }
+    return result;
 }
 
 void RendererCore::world_draw_water(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width, uint32_t height) {
@@ -813,7 +1080,15 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
     ws.terrain_triangles = ws.water_triangles = 0;
     ws.water_draws = ws.water_pending = ws.reflection_draws = ws.refraction_draws = 0;
     ws.reflection = ws.refraction = ws.sky_cube_rendered = false;
+    ws.baked_patches = ws.overview_baked_draws = ws.reflection_baked_draws = ws.refraction_baked_draws = 0;
+    ws.baked_pending = false;
     ws.binds = {};
+    // Water detail (RecordOptions::water_detail) capped by shader detail (legacy docs/re/RENDER.md 1.5):
+    // 2 both targets, 1 reflection only, 0 none.
+    int water_detail = std::clamp(opts.water_detail, 0, 2);
+    if (opts.shader_detail < 3) water_detail = std::min(water_detail, 1);
+    if (opts.shader_detail < 1) water_detail = 0;
+    world_bake_terrain(frame, cmd);
     if (!w.resident_ || !w.water_on_) return true;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const float env_clear[4] = {lighting_.clear_color.x, lighting_.clear_color.y, lighting_.clear_color.z, 1.0f};
@@ -901,10 +1176,6 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
         }
         return drawn;
     };
-    // Water detail (RecordOptions::water_detail) capped by shader detail (legacy docs/re/RENDER.md 1.5): 2 both targets, 1 reflection only, 0 none.
-    int water_detail = std::clamp(opts.water_detail, 0, 2);
-    if (opts.shader_detail < 3) water_detail = std::min(water_detail, 1);
-    if (opts.shader_detail < 1) water_detail = 0;
     // ---- Reflection: mirrored camera, keep z >= height - offset; white clear + the skydome objects first.
     if (w.reflection_ && water_detail >= 1) {
         rhi::RenderTarget& rt = w.reflection_->rt;
@@ -924,7 +1195,7 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
         if (!skb.items.empty()) record_range(cmd, skb, 0, skb.items.size(), n, n, true);
         fn.vkCmdEndRendering(cmd);
         begin_target(fn, cmd, rt, true, nullptr, true, false);
-        world_draw_terrain(frame, cmd, mv, n, n, true, false);
+        world_draw_terrain(frame, cmd, mv, n, n, TerrainView::Reflection);
         ws.reflection_draws += record_masked(rb, n);
         fn.vkCmdEndRendering(cmd);
         rt.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
@@ -940,7 +1211,7 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
         DrawStats rs;
         if (!build(frame, rv, instances, mode, xo, rb, rs, false)) return false;
         begin_target(fn, cmd, rt, true, env_clear, true, false);
-        world_draw_terrain(frame, cmd, rv, n, n, false, false);
+        world_draw_terrain(frame, cmd, rv, n, n, TerrainView::Refraction);
         ws.refraction_draws += record_masked(rb, n);
         fn.vkCmdEndRendering(cmd);
         rt.transition_color(fn, cmd, rhi::ImageState::ShaderRead);

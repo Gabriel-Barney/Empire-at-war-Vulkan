@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -284,7 +285,8 @@ private:
     std::vector<uint64_t> rank_scratch_;
     struct BuildCache;  // per-model memo + build scratch (render_internal.hpp)
     // Per-frame engine parameters of translated draws (camera, lights, SH, fog, fade, cloud / FOW matrices).
-    void engine_frame(const ViewMatrices& v, const SceneLightConstants& slc, EngineFrame& out) const;
+    void engine_frame(const ViewMatrices& v, const SceneLightConstants& slc, EngineFrame& out,
+                      const Lighting* override_lighting = nullptr) const;
     // Translated templates of a build: frame image slot, shared ring ranges / sets (false: ring or pool full).
     bool xt_prepare(XTemplate& t, rhi::Frame& frame, uint32_t thread, const EngineFrame& f, const float (&pixel_offset)[4],
                     bool fog);
@@ -403,6 +405,7 @@ private:
     const materials::MaterialEffect* post_effect(int which);
     struct PostSpec;
     struct GeoState;
+    ViewMatrices post_engine_frame(const PostSpec& s, EngineFrame& out);
     // One translated draw outside the mesh path (full-screen post passes, prim passes, terrain / water
     // patches): register files from the effect + engine semantics + PostSpec values, combined samplers
     // bound by texture parameter name / semantic, the half-pixel push offset. False while compiling.
@@ -435,8 +438,18 @@ private:
     void reset_world_constants();  // no world: white CLOUD_TEXTURE / FOW_TEXTURE, zero matrices
     bool world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, std::span<const Instance> instances,
                        std::span<const Instance> sky, DrawMode mode, const RecordOptions& opts);
+    enum class TerrainView { Main, Overview, Reflection, Refraction };
+    struct TerrainDraws {
+        uint32_t visible = 0, draws = 0, pending = 0, baked = 0;
+        uint64_t triangles = 0;
+    };
     void world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width, uint32_t height,
-                            bool mirrored, bool count);
+                            TerrainView terrain_view);
+    TerrainDraws world_draw_splats(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width, uint32_t height,
+                                  bool mirrored, std::optional<uint32_t> only_patch = std::nullopt, bool baking = false);
+    std::optional<TerrainDraws> world_draw_baked(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view,
+                                                uint32_t width, uint32_t height, bool mirrored);
+    void world_bake_terrain(rhi::Frame& frame, VkCommandBuffer cmd);
     void world_draw_water(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width, uint32_t height);
     // Decorations (decorations.cpp): bucket-0 types 3, 2, 1, 0, 4 after the terrain patches; type 5 after the
     // water; the space FOW plane in the background pass (`view` = the background camera).

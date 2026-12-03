@@ -271,6 +271,7 @@ struct RecordOptions {
     // lighting's fill lights zeroed and its Shadow / Bloom / Heat items skipped (bucket mask 0xbbf, no heat there) - then a depth-only clear, then the main
     // scene with the full lighting (fills on) and stencil shadows (when `shadows`).
     bool space = false;
+    bool tactical_overview = false;  // use the baked terrain pass in the main land scene
     // render(): GPU timestamp scopes "world" (sky cube + reflection + refraction), "scene" (sky .. Bloom
     // buckets incl. terrain, shadows, water), "post" (SceneTexture copy, heat, bloom). Null: none.
     rhi::GpuTimer* gpu_timer = nullptr;

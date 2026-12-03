@@ -43,6 +43,7 @@ struct RendererCore::PostSpec {
     bool prim = false;
     // Geometry draw (terrain / water patches): own camera, vertex + index buffer, identity world.
     const ViewMatrices* view = nullptr;
+    const Lighting* lighting = nullptr;  // terrain bake lighting
     materials::VertexLayout layout = materials::VertexLayout::Unknown;
     VkBuffer vb = VK_NULL_HANDLE, ib = VK_NULL_HANDLE;
     VkDeviceSize vb_offset = 0, ib_offset = 0;  // into the world's merged vertex / index buffers
