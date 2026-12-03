@@ -96,3 +96,13 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-1031-day1-income-zoom` | Day 1 as the Empire: income 1,400, credits 12,000 | #1031 |
 | `port-1019-endor-squads-no-ring-zoom` | Three selected Stormtrooper squads on Endor: no selection ring | #1019, #1081 |
 | `port-1019-endor-one-soldier-selected-zoom` | A click on one soldier selects that soldier alone, with no ring | #1081 |
+
+## Retail answers for the needs-info tickets
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-1034-video-dialog`, `retail-1034-1035-advanced-video-dialog`, `retail-1034-game-dialog` | Main menu Options > Video, Advanced and Game: each dialog centred on the screen. Video and Advanced cover the bottom of EMPIRE AT WAR; Game covers all of it. Advanced also shows the slider step buttons | #1034, #1035 |
+| `retail-1056-kessel-intro-before-f6`, `retail-1056-kessel-intro-f6-no-save` | Kessel intro (Underworld M01): F6 (QuickSave) during the cinematic writes no save and shows no dialog; the cinematic plays on | #1056 |
+| `retail-1056-quicksave-after-intro-game-saved` | The same F6 once the cinematic is skipped (Esc): "Game Saved" dialog | #1056 |
+| `retail-1038-popup-through-bar-top-strip`, `retail-1038-popup-tyber-behind-light-row` | Cursor resting on the command bar's top light strip over a unit standing behind it: the unit's encyclopedia pop-up shows | #1038 |
+| `retail-1038-no-popup-units-behind-faceplate` | Units scrolled fully behind the solid faceplate; the cursor resting there shows no pop-up | #1038 |
