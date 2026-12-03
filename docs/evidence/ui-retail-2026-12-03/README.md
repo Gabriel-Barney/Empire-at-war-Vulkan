@@ -168,3 +168,13 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `retail-1095-4x3-battle-esc-menu` | The battle Esc menu, with the empty slot between Options and Quit Game | #1095 |
 | `retail-1095-4x3-quit-current-game` | Quit Game: the menu goes away and "Quit Current Game?" shows. The box is the same size as with Widescreen ticked (`retail-48-quit-current-game-confirm`) | #1095, #1093 |
 | `retail-1095-4x3-no-returns-to-menu` | No: the Esc menu comes back | #1095 |
+## Port by-eye checks, build of main at 04bd98d0
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1032-gc-setup-clusters`, `port-1032-clusters-dots-zoom`, `port-1032-heart-of-the-maw-dots-zoom` | GC setup map picture: the galaxy picture with grey planet dots: spread over the whole picture for Clusters, 12 in the lower right for Heart of the Maw | #1032 |
+| `port-1026-coruscant-label-zoom` | Clusters as the Empire, day 1: "CORUSCANT" drawn in blue, "BYSS" in grey | #1026 |
+| `port-1030-1083-coruscant-closeup`, `port-1030-coruscant-popup-zoom`, `port-1083-coruscant-board-garrison-zoom` | Coruscant's close-up: the pop-up has the badge, emblem, credits, weather icon, text and pips, with no Income row; the board shows two walkers, Veers, Tarkin and the Emperor | #1030, #1083 |
+| `port-kessel-cinematic-jabba-no-text` | Underworld M01 intro cinematic, Jabba's hologram talking: no story text (retail: `retail-1056-kessel-intro-f6-no-save`) | follow-up |
+| `port-1053-kessel-story-text-in-game` | After the cinematic: Han Solo's line at the top left, wrapped where retail wraps it | #1053 |
+| `port-kessel-load-screen-loading`, `port-kessel-esc-on-load-screen-frozen`, `port-kessel-still-frozen-20s` | New Campaign: Esc while the Kessel load screen reads "Loading..." leaves a frozen battle view with no HUD, no crawl and no cinematic; Esc and clicks do nothing | follow-up |
