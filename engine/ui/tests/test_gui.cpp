@@ -1635,6 +1635,36 @@ void test_load_screen() {
     d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
     CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->text.empty());
     ls.close();
+    // #1104: Esc while the load screen reads "Loading..." used to reach FrontEnd::on_cancel, whose generic pop() closed the
+    // load dialog: LoadScreen then lost it and never posted Begin, so the story never started (a frozen battle view). The
+    // load dialogs have no cancel: Esc is ignored, and the screen carries on to Ready and Begin.
+    {
+        FrontEnd fe;
+        fe.init(env.gui, CampaignMenu{}, {});
+        LoadScreen esc;
+        float p = 0.3f;
+        esc.set_progress_source([&] { return p; });
+        info.begin_button = true;  // single player: wait for Begin
+        CHECK(esc.open(env.gui, LoadScreenKind::Skirmish, info));
+        std::vector<MenuAction> acts;
+        std::vector<LoadScreenEvent> evs;
+        const auto esc_frame = env.frame({0, 0}, false, {vk::kEscape});  // the GUI turns Esc into the dialog's Cancel
+        fe.update(esc_frame, InputFrame{}, acts);
+        esc.update(esc_frame, evs);
+        CHECK(esc.is_open() && env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG") != nullptr && evs.empty() && acts.empty());
+        // Even if something else closes the dialog while loading, the screen reopens it and still ends with Begin.
+        env.gui.close("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
+        esc.update({}, evs);
+        CHECK(esc.is_open() && env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG") != nullptr && evs.empty());
+        p = 1.0f;
+        esc.update({}, evs);
+        CHECK(evs.size() == 1 && evs[0].kind == LoadScreenEvent::Kind::Ready);
+        const GuiDialog* ld = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
+        CHECK(ld && ld->get("IDC_BEGIN_BUTTON")->visible);
+        evs.clear();
+        esc.update(env.frame({0, 0}, false, {vk::kReturn}), evs);
+        CHECK(evs.size() == 1 && evs[0].kind == LoadScreenEvent::Kind::Begin && !esc.is_open());
+    }
 }
 
 const char* kGalacticXml = R"(<?xml version="1.0"?>

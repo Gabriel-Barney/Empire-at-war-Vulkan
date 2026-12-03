@@ -29,6 +29,8 @@ inline constexpr const char* kLoadScreenReadySfx = "GUI_Text_Hint_SFX";
 
 enum class LoadScreenKind : uint8_t { LandBattle, SpaceBattle, Skirmish, LandMission, SpaceMission };
 const char* load_screen_dialog(LoadScreenKind k);
+// True for any of the five load dialogs (case-insensitive). They have no cancel: Esc on one is ignored (#1104).
+bool is_load_screen_dialog(std::string_view dialog);
 // legacy docs/re/UI.md §5.1 "Which dialog": a battle opens the Mission pair when it runs on a SET_TACTICAL_MAP override
 // (`story_map`) or was loaded from a save taken during it and its map name is set (`from_save`, as 0x8dc40 checks);
 // LINK_TACTICAL story battles take the Battle pair like any other.
@@ -66,6 +68,9 @@ public:
     const std::string& dialog() const { return dialog_; }
 
 private:
+    static GuiDialog* open_dialog(GuiManager& gui, std::string_view name);
+    void fill(GuiDialog& d);  // the texts, icons, lists and bars from info_ / ready_
+
     GuiManager* gui_ = nullptr;
     std::string dialog_;
     std::function<float()> progress_;
