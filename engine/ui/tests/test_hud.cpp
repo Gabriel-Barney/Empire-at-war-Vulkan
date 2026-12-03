@@ -889,6 +889,10 @@ void test_world() {
         blobs.clear();
         wh.build(ctx, std::span<const HudUnit>(&big, 1), types, atlas, fonts, dl4, &blobs);
         CHECK(blobs.size() == 1 && blobs[0].land && blobs[0].material == "Selection_Rebel_Land");
+        // #1019 (0x3c2710 / 0x12f570 [H]): the land blob is Select_Box_Scale x Scale_Factor wide (30 x 2 = 60), half-size 30;
+        // space keeps 60 [port].
+        CHECK(blobs.size() == 1 && blobs[0].radius == 30.0f);
+        CHECK(selection_blob_radius(types[1], true) == 30.0f && selection_blob_radius(types[1], false) == 60.0f);
         ctx.targeting_active = true;
         blobs.clear();
         wh.build(ctx, std::span<const HudUnit>(&big, 1), types, atlas, fonts, dl4, &blobs);

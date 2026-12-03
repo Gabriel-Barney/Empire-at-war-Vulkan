@@ -1126,6 +1126,15 @@ void test_blob_geometry() {
     CHECK(blob_vertex_color(RenderMode::Additive, grey, 0.5f)[3] == 64);    // alpha^2
     const auto mats = builtin_blob_materials();
     CHECK(mats.size() == 2 && mats[1].mode == RenderMode::Additive && find_blob_material(mats, "nothing") == 0);
+    // #1019 (0x192690 / 0x17fdb0 [H]): per material bucket (ascending), pass 0 over every blob of it, then pass 1. Blob 3's
+    // material has no effect passes (0) and blob 4's is out of range: neither is drawn here.
+    const uint32_t blob_mats[5] = {2, 1, 2, 0, 7};
+    const uint32_t passes[3] = {0, 2, 2};
+    const std::vector<BlobPassDraw> order = blob_pass_order(blob_mats, passes);
+    const BlobPassDraw want[6] = {{1, 0}, {1, 1}, {0, 0}, {2, 0}, {0, 1}, {2, 1}};
+    CHECK(order.size() == 6);
+    for (size_t i = 0; i < 6 && i < order.size(); ++i) CHECK(order[i].blob == want[i].blob && order[i].pass == want[i].pass);
+    CHECK(blob_pass_order({}, passes).empty());
 }
 
 void test_track_geometry() {

@@ -481,6 +481,15 @@ std::array<uint8_t, 4> blob_vertex_color(RenderMode mode, const float (&c)[4], f
     return {unorm8(rgb[2]), unorm8(rgb[1]), unorm8(rgb[0]), unorm8(out_a)};
 }
 
+std::vector<BlobPassDraw> blob_pass_order(std::span<const uint32_t> materials, std::span<const uint32_t> pass_counts) {
+    std::vector<BlobPassDraw> out;
+    for (uint32_t m = 0; m < pass_counts.size(); ++m)
+        for (uint32_t p = 0; p < pass_counts[m]; ++p)
+            for (uint32_t i = 0; i < materials.size(); ++i)
+                if (materials[i] == m) out.push_back({i, p});
+    return out;
+}
+
 bool build_blob_geometry(const Terrain& t, const ShadowBlob& b, RenderMode mode, BlobGeometry& out) {
     out = BlobGeometry{};
     if (!terrain_ok(t)) return false;

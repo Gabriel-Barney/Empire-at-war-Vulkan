@@ -658,32 +658,15 @@ void RendererCore::world_draw_decorations(rhi::Frame& frame, VkCommandBuffer cmd
         ds.pending += static_cast<uint32_t>(ff.size()) - n;
         ff.clear();
     };
+    // #315 / #1019: blobs whose material has its own effect, drawn after the loop (the blobs are the list's tail).
+    std::vector<const DecoBatch*> fx_blobs;
+    std::vector<uint32_t> fx_blob_materials;
     for (const DecoBatch& b : list) {
         const WorldRenderer::DecoDraw& d = *b.d;
-        // #315: a blob material with its own effect - every pass over the merged blob mesh, in pass order (BlobStencilMasked:
-        // the cutout into stencil bit 128, then the colour where the bit is not set; stencil, alpha test and colour mask from
-        // the pass).
         if (d.type == terrain::DecorationType::ShadowBlob && d.blob_material < w.blob_fx_.size() &&
             !w.blob_fx_[d.blob_material].passes.empty() && b.vb) {
-            const WorldRenderer::BlobEffect& be = w.blob_fx_[d.blob_material];
-            for (const WorldRenderer::BlobPass& bp : be.passes) {
-                FfGeoDraw g;
-                g.fx = be.fx;
-                g.pass = bp.pass;
-                g.tpl = bp.tpl.get();
-                g.layout = materials::VertexLayout::PrimVert;
-                g.vb = b.vb;
-                g.vb_offset = d.vb_offset;
-                g.ib = b.ib;
-                g.first_index = static_cast<uint32_t>(b.ib_base / 4) + d.first_index;
-                g.index_count = d.index_count;
-                g.tex[0] = tex_slot(bp.texture);
-                g.sampler[0] = materials::kSamplerClampLinear;
-                g.no_depth_write = true;
-                ff.push_back(g);
-                ds.triangles += d.index_count / 3;
-            }
-            ++ds.blob_effect_draws;
+            fx_blobs.push_back(&b);
+            fx_blob_materials.push_back(d.blob_material);
             continue;
         }
         const uint32_t m = static_cast<uint32_t>(d.mode);
@@ -743,6 +726,36 @@ void RendererCore::world_draw_decorations(rhi::Frame& frame, VkCommandBuffer cmd
             ds.triangles += d.index_count / 3;
         } else {
             ++ds.pending;
+        }
+    }
+    // #315: a blob material with its own effect - every pass over the blob meshes (BlobStencilMasked: the cutout into
+    // stencil bit 128, then the colour where the bit is not set; stencil, alpha test and colour mask from the pass).
+    // #1019 (0x192690 / 0x17fdb0 [H]): per material, pass 0 over every blob of that material before pass 1, so the
+    // cutouts mask every ring of the material and overlapping circles merge into one outline.
+    if (!fx_blobs.empty()) {
+        std::vector<uint32_t> pass_counts(w.blob_fx_.size());
+        for (size_t m = 0; m < w.blob_fx_.size(); ++m) pass_counts[m] = static_cast<uint32_t>(w.blob_fx_[m].passes.size());
+        for (const terrain::BlobPassDraw& o : terrain::blob_pass_order(fx_blob_materials, pass_counts)) {
+            const DecoBatch& b = *fx_blobs[o.blob];
+            const WorldRenderer::DecoDraw& d = *b.d;
+            const WorldRenderer::BlobEffect& be = w.blob_fx_[d.blob_material];
+            const WorldRenderer::BlobPass& bp = be.passes[o.pass];
+            FfGeoDraw g;
+            g.fx = be.fx;
+            g.pass = bp.pass;
+            g.tpl = bp.tpl.get();
+            g.layout = materials::VertexLayout::PrimVert;
+            g.vb = b.vb;
+            g.vb_offset = d.vb_offset;
+            g.ib = b.ib;
+            g.first_index = static_cast<uint32_t>(b.ib_base / 4) + d.first_index;
+            g.index_count = d.index_count;
+            g.tex[0] = tex_slot(bp.texture);
+            g.sampler[0] = materials::kSamplerClampLinear;
+            g.no_depth_write = true;
+            ff.push_back(g);
+            ds.triangles += d.index_count / 3;
+            if (o.pass == 0) ++ds.blob_effect_draws;
         }
     }
     flush();

@@ -312,6 +312,11 @@ void WorldHud::ability_icons(const HudUnit& u, bool allied, const BarBox& bar, c
     }
 }
 
+float selection_blob_radius(const HudTypeInfo& t, bool land) {
+    const float s = t.select_box_scale * t.scale;
+    return land ? 0.5f * s : s;
+}
+
 void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
                      const TextureAtlas& atlas, FontCache& fonts, HudDrawList& dl, std::vector<SelectionBlob>* blobs,
                      const FlyTextList* flytext) {
@@ -332,7 +337,7 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
             sb.id = u.id;
             sb.center = u.position;
             sb.center.z += t.select_box_z_adjust;
-            sb.radius = t.select_box_scale * t.scale;
+            sb.radius = selection_blob_radius(t, ctx.land);
             sb.land = ctx.land;
             if (!t.selection_blob_material.empty()) sb.material = t.selection_blob_material;
             else if (ctx.selection_material) sb.material = ctx.selection_material(u.owner, ctx.land, t.is_hero);

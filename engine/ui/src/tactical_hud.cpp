@@ -725,7 +725,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
             SelectionBlob sb;
             sb.id = g.id;
             sb.center = {g.x, g.y, it->position.z + t.select_box_z_adjust};
-            sb.radius = t.select_box_scale > 0.0f ? t.select_box_scale * t.scale : 10.0f;
+            sb.radius = t.select_box_scale > 0.0f ? selection_blob_radius(t, frame.world.land) : 10.0f;
             sb.land = frame.world.land;
             if (!t.selection_blob_material.empty()) sb.material = t.selection_blob_material;
             else if (frame.world.selection_material)
