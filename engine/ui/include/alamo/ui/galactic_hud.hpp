@@ -596,6 +596,7 @@ struct GalacticHudStats {
     bool organize_shown = false;                       // §4 organiser shell active this build
     bool planet_map = false, map_picture = false;      // the planet map drawn / its land-map picture resolved
     uint32_t map_pads = 0, map_stacks = 0, map_shields = 0;
+    uint32_t map_pulses = 0;  // #1001 planet-map pads drawn pulsing (the valid drop targets of the running drag)
     uint32_t ghosts = 0;  // #723 dragged pads drawn as their ghost (Should_Ghost)
     uint32_t drag_texts = 0;  // #763 the dragged pad's text drawn at the drag position (Should_Render_At_Drag_Pos)
     bool fleet_slots_shown = false;                    // slot ovals shown this build
@@ -771,6 +772,7 @@ private:
     int32_t balance_pip_ = -1, map_shell_ = -1;
     // the planet map (map_shell components) and its state of the last build.
     bool map_open_ = false, map_foreign_ = false, map_surface_full_ = false;
+    double map_pulse_start_ = -1.0;  // §4.6: when the valid drop pads started pulsing (the drag's first build), -1 none
     uint32_t map_planet_ = 0;
     int32_t map_window_ = -1, radar_adv_ = -1, map_name_ = -1, map_allegiance_ = -1, map_day_ = -1, map_income_ = -1,
             map_weather_ = -1, map_bonus_ = -1, map_back_ = -1, unit_cap_ = -1, building_cap_ = -1;

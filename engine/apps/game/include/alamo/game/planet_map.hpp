@@ -52,6 +52,15 @@ inline constexpr int32_t kMapBuildPads = 80, kMapUnitPads = 10, kMapOrbitStacks 
 // icons and are not touched there; they keep their blank.
 bool map_pad_draws_blank(const PlanetMapPad& p);
 
+// §1.3 / §4.6: the open map's per-frame close test. It closes when the close-up ends, the selection clears, another planet
+// is selected, or the planet may no longer be opened (§1.1: a foreign planet's ground out of sight). Selecting another
+// planet also zooms the camera out of the close-up (#1001, 0x3ca480 [H]: two zoom-outs, the first only closes the map).
+struct MapCloseStep {
+    bool close = false;
+    bool zoom_out = false;
+};
+MapCloseStep planet_map_close_step(bool zoomed, uint32_t selected_planet, uint32_t map_planet, bool allowed);
+
 struct GameData;
 // §3.2: the UI markers (top chunk 2, classified by §4.1; unclassified markers dropped) and the world width of a planet
 // type's Land_Tactical_Map. Empty without the type, the field, file access or a readable map. [port] read on demand

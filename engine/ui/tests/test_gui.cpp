@@ -1659,9 +1659,10 @@ const char* kGalacticXml = R"(<?xml version="1.0"?>
     <No_Shell>True</No_Shell><Hidden>True</Hidden></CommandBarComponent>
   <CommandBarComponent Name="build_pad00"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name>
     <Group>build_pad</Group><Build_Texture_Name>i_button_build.tga</Build_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>
-  <CommandBarComponent Name="build_pad01"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name></CommandBarComponent>
+  <CommandBarComponent Name="build_pad01"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name>
+    <Icon_Alternate_Texture_Name>i_button_units00.tga i_button_units01.tga</Icon_Alternate_Texture_Name><Can_Animate>True</Can_Animate></CommandBarComponent>
   <CommandBarComponent Name="build_pad02"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name>
-    <Icon_Alternate_Texture_Name>i_button_units00.tga i_button_units01.tga</Icon_Alternate_Texture_Name></CommandBarComponent>
+    <Icon_Alternate_Texture_Name>i_button_units00.tga i_button_units01.tga</Icon_Alternate_Texture_Name><Can_Animate>True</Can_Animate></CommandBarComponent>
   <CommandBarComponent Name="b_Create_00"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name>
     <Build_Texture_Name>i_button_build.tga</Build_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="b_Create_01"><Type>TextButton</Type><Blank_Texture_Name>i_button_units.tga</Blank_Texture_Name></CommandBarComponent>
@@ -1679,8 +1680,10 @@ const char* kGalacticXml = R"(<?xml version="1.0"?>
   <CommandBarComponent Name="land_fleet_00"><Type>TextButton</Type><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>
   <CommandBarComponent Name="map_window"><Type>Icon</Type><Size>512 512</Size><Scale>1.25</Scale><Color>200 200 200 255</Color></CommandBarComponent>
   <CommandBarComponent Name="unit_pad00"><Type>TextButton</Type><Blank_Texture_Name>i_button_buildings.tga</Blank_Texture_Name>
+    <Icon_Alternate_Texture_Name>i_button_buildings00.tga i_button_buildings01.tga</Icon_Alternate_Texture_Name><Can_Animate>True</Can_Animate>
     <Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>
   <CommandBarComponent Name="unit_pad01"><Type>TextButton</Type><Blank_Texture_Name>i_button_buildings.tga</Blank_Texture_Name>
+    <Icon_Alternate_Texture_Name>i_button_buildings00.tga i_button_buildings01.tga</Icon_Alternate_Texture_Name><Can_Animate>True</Can_Animate>
     <Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>
   <CommandBarComponent Name="unit_cap_number"><Type>TextButton</Type></CommandBarComponent>
   <CommandBarComponent Name="back_button"><Type>TextButton</Type><Icon_Texture_Name>back_button.tga</Icon_Texture_Name></CommandBarComponent>
@@ -2611,6 +2614,51 @@ void test_galactic_hud() {
             hud.build(m);
             return out;
         };
+        // #1001 (§4.6): mid-drag, the valid drop pads pulse (their Icon_Alternate frames in the blank's place) and are
+        // enabled; the other group is disabled. The drag then ends on its own pad (no drop) and the pulse stops.
+        auto mid_drag = [&](const char* from, const char* over) {
+            const int32_t fc = table.find(from), tc = table.find(over);
+            Vec2f a{}, b{};
+            for (const HudHitBox& h : hud.hit_boxes()) {
+                if (h.component == fc) a = hud.canvas().canvas_to_pixel(0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y));
+                if (h.component == tc) b = hud.canvas().canvas_to_pixel(0.5f * (h.min.x + h.max.x), 0.5f * (h.min.y + h.max.y));
+            }
+            std::vector<commands::EventData> out;
+            RoutedInput r;
+            r.world.mouse_x = static_cast<int32_t>(a.x);
+            r.world.mouse_y = static_cast<int32_t>(a.y);
+            r.hover_component = fc;
+            r.owner[static_cast<size_t>(Button::Left)] = PointerTarget::Hud;
+            r.hud = {{HudPointerEvent::Kind::Press, Button::Left, fc, r.world.mouse_x, r.world.mouse_y}};
+            hud.update_input(r, false, false, 1.0, out);
+            r.hud.clear();
+            r.world.mouse_x = static_cast<int32_t>(b.x);
+            r.world.mouse_y = static_cast<int32_t>(b.y);
+            r.hover_component = tc;
+            hud.update_input(r, false, false, 1.1, out);
+            hud.build(m);
+            const uint32_t pulses = hud.stats().map_pulses;
+            const bool unit_on = !state("unit_pad00")->disabled || !state("unit_pad01")->disabled;
+            const bool build_on = !state("build_pad01")->disabled;
+            r.world.mouse_x = static_cast<int32_t>(a.x);
+            r.world.mouse_y = static_cast<int32_t>(a.y);
+            r.hover_component = fc;
+            r.owner = {};
+            r.hud = {{HudPointerEvent::Kind::Release, Button::Left, fc, r.world.mouse_x, r.world.mouse_y}};
+            hud.update_input(r, false, false, 1.2, out);
+            hud.build(m);
+            CHECK(out.empty() && hud.stats().map_pulses == 0);
+            return std::tuple{pulses, unit_on, build_on};
+        };
+        {
+            // An orbit stack: both unit pads pulse (empty unit_pad01 enabled), build_pad01 (a free In pad) disabled.
+            const auto [pulses, unit_on, build_on] = mid_drag("land_fleet_00", "map_window");
+            CHECK(pulses == 2 && unit_on && !build_on);
+            // The In-base structure on build_pad00 (held over a unit pad): the other tag-1 pad (build_pad01) pulses, not
+            // the Specific build_pad02; the unit pads are disabled.
+            const auto [bpulses, bunit_on, bbuild_on] = mid_drag("build_pad00", "unit_pad01");
+            CHECK(bpulses == 1 && !bunit_on && bbuild_on);
+        }
         std::vector<commands::EventData> o = map_drag("land_fleet_00", "map_window");
         CHECK(o.size() == 1 && o[0] == commands::fleet_management_event(commands::kFleetLand, 101, 50, 777));
         // §6.2 rule 2: the unit is given the pad's marker and lands; the pad's occupant goes to orbit as a new fleet

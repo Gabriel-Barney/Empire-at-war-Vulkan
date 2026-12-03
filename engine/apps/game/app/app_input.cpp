@@ -996,7 +996,15 @@ void App::galactic_input() {
         if (hit && items[*hit].kind == ui::PickKind::Planet) selected_planet_ = items[*hit].id;
     }
     // A left click on nothing (legacy docs/re/P1_CAMERA_INPUT.md §5): besides Select{}, the planet selection clears while not zoomed in.
-    if (orders_.take_planet_deselect() && gview_.camera().zoom_state() == 0) selected_planet_ = 0;
+    const bool clicked_nothing = orders_.take_planet_deselect();
+    if (clicked_nothing && gview_.camera().zoom_state() == 0) selected_planet_ = 0;
+    // #1001 (§1.3, 0x3e49f0; retail capture on #1000 item 3): with the planet map open, a left double click that reaches the
+    // world (the black strip beside the shell; the map picture is a HUD component and takes it) closes the map and zooms out
+    // to the galaxy.
+    if (clicked_nothing && planet_map_open_ && input_.button(ui::Button::Left).double_click && !story_controls_locked()) {
+        set_planet_map(false);
+        if (gview_.camera().zoomed()) gview_.camera().zoom_out();
+    }
     orders_.take_move_acks();  // no ground moves in galactic
     // A fleet selection selects the planet it orbits (the organiser's planet).
     {

@@ -72,6 +72,14 @@ bool map_pad_draws_blank(const PlanetMapPad& p) {
     return p.tag == 1 || p.tag == 2;
 }
 
+MapCloseStep planet_map_close_step(bool zoomed, uint32_t selected_planet, uint32_t map_planet, bool allowed) {
+    const bool other = selected_planet != 0 && selected_planet != map_planet;
+    MapCloseStep s;
+    s.close = !zoomed || selected_planet == 0 || other || !allowed;
+    s.zoom_out = other && zoomed;
+    return s;
+}
+
 PlanetMapMarkers load_planet_map_markers(const GameData& data, uint32_t planet_type) {
     PlanetMapMarkers out;
     const auto pt = static_cast<objects::TypeIndex>(planet_type);
