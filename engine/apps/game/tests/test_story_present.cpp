@@ -713,6 +713,14 @@ void cinematic_text_test() {
     CHECK(s.lines(6.0).empty());
 }
 
+// #1044 (0x455db0 -> 0x456970 [H], docs/re/STORY_REWARDS_ANY_PLAYER.md): the reward dispatch has no local-player test, so
+// the rewards of every loaded plot set reach the local HUD: the local player's, an AI faction's, another human's.
+void any_plot_test() {
+    CHECK(game::story_plot_presented(0));   // the local player's plot set
+    CHECK(game::story_plot_presented(3));   // an AI faction's (Story_Plots_Empire_AI_Heroes_EXP in a Zann conquest)
+    CHECK(!game::story_plot_presented(-1));  // no player: no plot set was loaded for it
+}
+
 }  // namespace
 
 int main() {
@@ -727,5 +735,6 @@ int main() {
     handler_test();  // ref5 t02
     text_layout_test();  // #1053
     cinematic_text_test();  // #1105
+    any_plot_test();        // #1044
     return alamo::test::report("alamo_game_story_present_tests");
 }

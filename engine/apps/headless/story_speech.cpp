@@ -94,7 +94,7 @@ void StorySpeechClock::step(alamo::sim::StorySession& story, int32_t player) {
     };
     m.cursor.resize(story.plot_set_count(), 0);
     for (size_t set = 0; set < story.plot_set_count(); ++set) {
-        if (story.plot_set_player(set) == player) scan(story.model(set), m.cursor[set]);
+        if (story.plot_set_player(set) >= 0) scan(story.model(set), m.cursor[set]);  // #1044: every loaded plot set (game::story_plot_presented)
         else m.cursor[set] = story.model(set).fired().size();
     }
     const alamo::lua::StoryModel* tac = story.tactical_model();
@@ -102,7 +102,7 @@ void StorySpeechClock::step(alamo::sim::StorySession& story, int32_t player) {
         m.tac_model = tac;
         m.tac_cursor = 0;
     }
-    if (tac && story.tactical_player() == player) scan(*tac, m.tac_cursor);
+    if (tac && story.tactical_player() >= 0) scan(*tac, m.tac_cursor);
     m.system->update(kTickSeconds);
     for (const std::string& e : m.done) {
         alamo::sim::StoryUiNotification n;

@@ -89,6 +89,13 @@ StoryTextLayout story_text_layout(float corner_x, float corner_y, float canvas_w
 // it. [port] With a GUI dialog open (a menu over the cinematic) the column stays under the bars and the dialogs.
 bool story_text_over_letterbox(float letterbox_level, bool gui_dialog_open);
 
+// #1044 (docs/re/STORY_REWARDS_ANY_PLAYER.md [H]): whether the fired rewards of a plot set owned by `plot_player` are
+// presented on this machine (text, pointers, locks, camera, advisor, speech and movies). Retail's trigger 0x455db0 and
+// reward dispatch 0x456970 never compare the plot's player with the local one, and Load_Plots (0x28dbe0) loads a plot set
+// for every active player whose faction has a story: so any loaded plot set's rewards show, an AI faction's included.
+// (FoC's AI plot sets, Story_Plots_*_AI_Heroes*, fire only SPAWN_HERO / UNIQUE_UNIT / BUILDABLE_UNIT.)
+bool story_plot_presented(int32_t plot_player);
+
 // One of the ten tutorial arrow slots (§3.2).
 struct StoryArrow {
     enum class Kind : uint8_t { Component, Planet, Fleet, Production, Ability, MapObject, Unit };  // Unit: FLASH_UNIT

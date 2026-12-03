@@ -381,7 +381,7 @@ void App::script_cinematic_event(const lua::PresentationEvent& e) {
 // notifications, which the sim routes to the tactical plot set; speech ends raised then are `tactical` too (the sim also
 // routes them to the galactic sets). Movie ends, the battle-end screen's close and a lost mission are raised in any mode
 // (to the galactic plot sets). Nothing is sent without a story session.
-// L1/S4 wave 1: the media of story rewards fired since the last frame by the local player's plot sets (galactic sets in set
+// L1/S4 wave 1: the media of story rewards fired since the last frame by every loaded plot set (#1044: story_plot_presented; galactic sets in set
 // order, then the tactical set; firing order within a set): START_MOVIE (Reward_Param1) -> the full-screen movie slot,
 // whose end raises STORY_MOVIE_DONE with the movie name (a movie that cannot be opened ends at once [port]: MOVIE_DONE has
 // no timeout); MULTIMEDIA (Reward_Param8) -> GameAudioHost::speech, whose end (AudioSystem::on_speech_done) raises
@@ -422,7 +422,7 @@ void App::story_reward_step() {
         for (size_t set = 0; set < story->plot_set_count(); ++set) {
             const std::vector<lua::StoryFired>& fired = story->model(set).fired();
             reward_cursor_[set] = fired.size();
-            if (restored || story->plot_set_player(set) != local_player()) continue;
+            if (restored || !story_plot_presented(story->plot_set_player(set))) continue;
             for (const lua::StoryFired& f : fired)
                 if (StoryPresenter::is_lasting_reward(f.reward_type)) replay.push_back(&f);
         }
@@ -451,7 +451,7 @@ void App::story_reward_step() {
     };
     reward_cursor_.resize(story->plot_set_count(), 0);
     for (size_t set = 0; set < story->plot_set_count(); ++set) {
-        if (story->plot_set_player(set) == local_player()) scan(story->model(set), reward_cursor_[set], 0);
+        if (story_plot_presented(story->plot_set_player(set))) scan(story->model(set), reward_cursor_[set], 0);
         else reward_cursor_[set] = story->model(set).fired().size();
     }
     const lua::StoryModel* tac = story->tactical_model();
@@ -465,7 +465,7 @@ void App::story_reward_step() {
         reward_tac_battle_ = battles_seen_;
         reward_tac_cursor_ = 0;
     }
-    if (tac && story->tactical_player() == local_player()) scan(*tac, reward_tac_cursor_, bview_.space() ? 1 : 2);
+    if (tac && story_plot_presented(story->tactical_player())) scan(*tac, reward_tac_cursor_, bview_.space() ? 1 : 2);
     story_present_frame();
     for (const StoryMediaCue& c : cues) {
         if (c.kind == StoryMediaCue::Kind::Speech) {
