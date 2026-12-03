@@ -319,6 +319,19 @@ void test_shell_models() {
     CHECK2(n == 1 && missing.empty() && set.shells()[0].component == static_cast<uint32_t>(t.find("i_main_skirmish")));
     set.set_alt(set.shells()[0].component, 1);
     CHECK2(set.shells()[0].mesh_hidden == m1);
+    // #1070 a faded mesh group (retail 0x3e3a20, land_art_ALT* at alpha 0.25): the main instance hides the group, the
+    // faded one shows only the group's meshes that mesh_hidden shows; masks follow set_alt; alpha 1 = one instance.
+    const uint32_t sc = set.shells()[0].component;
+    set.set_mesh_alpha(sc, "rebel_faceplate", 0.25f);
+    CHECK2(set.shells()[0].fade_alpha == 0.25f && set.shells()[0].mesh_hidden == m1);
+    CHECK2((set.shells()[0].mask_main == std::vector<uint8_t>{1, 1, 1, 1, 1}) &&
+           (set.shells()[0].mask_faded == std::vector<uint8_t>{1, 1, 1, 1, 0}));
+    set.set_alt(sc, 0);
+    CHECK2((set.shells()[0].mask_main == std::vector<uint8_t>{1, 1, 1, 0, 1}) &&
+           (set.shells()[0].mask_faded == std::vector<uint8_t>{1, 1, 1, 1, 1}));
+    set.set_mesh_alpha(sc, "rebel_faceplate", 1.0f);
+    CHECK2(set.shells()[0].mask_main.empty() && set.shells()[0].mask_faded.empty());
+    set.set_alt(sc, 1);
     HudLayout layout;
     set.apply(layout);
     for (auto [w, h] : {std::pair{1024u, 768u}, std::pair{1920u, 1080u}, std::pair{1280u, 1024u}}) {

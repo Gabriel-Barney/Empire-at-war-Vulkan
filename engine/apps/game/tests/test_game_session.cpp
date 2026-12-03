@@ -2973,6 +2973,9 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
         // #1029 (0x3e83a0): the organiser's land picture = Zoomed_Terrain_Index, 8 (no ground) on a destroyed planet.
         CHECK(game::organiser_land_art(6, false) == 6 && game::organiser_land_art(0, false) == 0);
         CHECK(game::organiser_land_art(6, true) == game::kOrganiserNoGround);
+        // #1070: the land picture dims (alpha 0.25) unless the ground forces are seen.
+        CHECK(game::organiser_land_alpha(true, false) == 1.0f && game::organiser_land_alpha(false, true) == 1.0f);
+        CHECK(game::organiser_land_alpha(false, false) == 0.25f);
         CHECK(pad(G::Unit, 0)->marker == 4 && pad(G::Unit, 1)->marker == 11 && pad(G::Unit, 9)->marker == 107 && pad(G::Unit, 10) == nullptr);
         // Structures: type 70 places itself at every Specific marker listing 60; type 50 (dimmed, shield 400) on marker 2;
         // additional 50 again finds no free pad; in-base structure 20 remembers marker 10; 21 takes the first free In pad;

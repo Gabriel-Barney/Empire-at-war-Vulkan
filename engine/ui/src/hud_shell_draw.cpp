@@ -71,6 +71,16 @@ void ShellDrawer::instances(const ShellSet& set, const HudLayout& layout, std::v
         // reinforcement_window_ALT<n>) was dropped even though the faction mask showed it (playtest: no galactic
         // faceplate, trade routes through the radar box). The shell's faction alternate is the instance's.
         in.alt = static_cast<int>(s->alt);
+        if (s->mask_main.empty()) {
+            out.push_back(in);
+            continue;
+        }
+        // #1070 the faded group (retail 0x3e3a20 sets those meshes' Diffuse alpha): a second instance of the same
+        // model with only those meshes, at the group's alpha.
+        in.mesh_hidden = s->mask_main;
+        out.push_back(in);
+        in.mesh_hidden = s->mask_faded;
+        in.light_scale.w = s->fade_alpha;
         out.push_back(in);
     }
 }
