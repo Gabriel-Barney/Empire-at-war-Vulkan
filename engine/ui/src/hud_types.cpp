@@ -36,14 +36,18 @@ std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& ty
         // ledger: consumes GameObjectType.Radar_Icon_Scale_Space
         h.radar_scale_space = data::parse_float_or(data::trim(types.get_string(t, "Radar_Icon_Scale_Space")), 1.0f);
         h.radar_foreground = types.get_bool(t, "Radar_Register_As_Foreground_Object");  // ledger: consumes GameObjectType.Radar_Register_As_Foreground_Object
-        auto flag = [&](std::string_view tag) {  // absent = Yes [port]
+        auto flag = [&](std::string_view tag, bool absent = true) {  // absent = `absent`; an unreadable value = Yes [port]
             const std::string_view v = data::trim(types.get_string(t, tag));
-            if (v.empty()) return true;
+            if (v.empty()) return absent;
             const auto b = data::parse_bool(v);
             return b ? *b : true;
         };
-        h.visible_on_radar = flag("Is_Visible_On_Radar");
+        // #1021 (the GameObjectType ctor 0x367100 writes 0x1000000 at type +0x50 [H]): Is_Visible_On_Radar defaults to No,
+        // Is_Visible_On_Enemy_Radar to Yes - props such as FoC's "Asteroid Small" have no blip.
+        h.visible_on_radar = flag("Is_Visible_On_Radar", false);
         h.visible_on_enemy_radar = flag("Is_Visible_On_Enemy_Radar");
+        // #1021 (0x35b4d0 [H]): fields never have a blip.
+        h.radar_field = types.get_bool(t, "Is_Asteroid_Field") || types.get_bool(t, "Is_Nebula") || types.get_bool(t, "Is_Ion_Storm");
         h.radar_show_facing = flag("Radar_Show_Facing");  // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q12, default Yes)
         h.radar_rotate = types.get_bool(t, "Radar_Rotate_Icon");  // ledger: consumes GameObjectType.Radar_Rotate_Icon
         h.visible_on_radar_when_fogged = types.get_bool(t, "Visible_On_Radar_When_Fogged");  // q6 t19 (absent = No)

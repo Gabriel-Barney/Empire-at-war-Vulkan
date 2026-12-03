@@ -1681,6 +1681,7 @@ void test_tactical_hud() {
         CHECK(g.size() == 2 && g[0].type == 1 && g[0].ids == (std::vector<uint32_t>{10, 11}) && g[1].ids == (std::vector<uint32_t>{13}));
         CHECK(g.size() == 2 && near(g[0].health, 0.375f));
         CHECK(hud.stats().panel_slots == 2 && hud.stats().world.brackets == 3 && hud.stats().radar_blips == 4);
+        CHECK(hud.stats().radar_grid_lines == 50);  // #1021: the backdrop grid, 25 + 25 lines
         // Hit test at the first portrait -> s_select_00; a click there selects that group.
         const ComponentPlacement& p = hud.layout().placement(static_cast<uint32_t>(t.find("s_select_00")));
         CHECK(p.placed);
@@ -1779,6 +1780,18 @@ void test_tactical_panels() {
     CHECK(hud_thousands(13000) == U"13,000" && hud_thousands(668) == U"668" && hud_thousands(-1250) == U"-1,250" &&
           hud_thousands(1234567) == U"1,234,567" && hud_thousands(0) == U"0");
     // #47 t08 (0x3e6dc0 [H]): the battle credits text is "$ " and the grouped whole credits, set each HUD frame (no tick).
+    {  // #1021 radar_grid_quads: a 175 x 175 radar at (100, 50), 2 canvas units per pixel: 25 columns 7 units apart from the
+       // left edge and 25 rows from the top edge, each one pixel (2 units) wide, white at alpha 55 on the white page.
+        const std::vector<HudQuad> g = radar_grid_quads({100.0f, 50.0f}, {175.0f, 175.0f}, 2.0f, 2.0f);
+        CHECK(g.size() == 50);
+        if (g.size() == 50) {
+            CHECK(near(g[0].min.x, 12.5f) && near(g[0].max.x, 14.5f) && near(g[0].min.y, -37.5f) && near(g[0].max.y, 137.5f));
+            CHECK(near(g[1].min.x, 19.5f) && near(g[24].min.x, 12.5f + 24.0f * 7.0f));
+            CHECK(near(g[25].max.y, 137.5f) && near(g[25].min.y, 135.5f) && near(g[26].max.y, 130.5f) && near(g[49].min.x, 12.5f));
+            CHECK(g[0].color == (Rgba8{255, 255, 255, 55}) && g[0].page == kHudPageWhite && g[49].color == g[0].color);
+        }
+        CHECK(radar_grid_quads({0.0f, 0.0f}, {0.0f, 10.0f}, 1.0f, 1.0f).empty());
+    }
     CHECK(hud_credits_text(13000) == U"$ 13,000" && hud_credits_text(0) == U"$ 0" && hud_credits_text(-1250) == U"$ -1,250");
     // #1039: "used/cap" whenever there is a cap, a 0 cap too (retail Kessel story mission "0/0", land skirmish "0/9").
     CHECK(hud_pop_text(0, 9) == U"0/9" && hud_pop_text(0, 0) == U"0/0" && hud_pop_text(4, 20) == U"4/20" && hud_pop_text(3, -1) == U"3");
