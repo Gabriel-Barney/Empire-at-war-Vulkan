@@ -1023,7 +1023,29 @@ bool App::story_controls_locked() const {
 
 // Encyclopedia pop-up for what the cursor is over (presentation only): galactic = a planet (its type), battle = the
 // nearest object whose screen position is within 24 px of the cursor [port]. Delays from the panel's TooltipConfig.
+// #1030 (0x2e2910 with force 1, 0x308890 zoomed, 0x2ff5a0 [H]): in the planet close-up (organiser shown, planet map
+// closed) the selected planet's pop-up is drawn every frame at the planet_info button, with no hover or delay, when the
+// planet is revealed (raw byte D +0x2c9). Same content as the planet's hover pop-up.
+void App::build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
+    if (screen() != Screen::Galactic || !gview_.attached() || !gview_.camera().zoomed() || selected_planet_ == 0 || planet_map_open_)
+        return;
+    const galactic::GalacticSim* g = galaxy();
+    if (!g) return;
+    const PlanetIndex pi = planet_index(*g, selected_planet_);
+    if (pi == kInvalidPlanet || !g->planet_revealed_raw(pi)) return;
+    const std::optional<ui::Vec2f> at = ui_.galactic_hud.planet_info_anchor();
+    const objects::ObjectHandle h = g->planets()[pi].object;
+    if (!at || !g->store().alive(h)) return;
+    const objects::TypeIndex t = g->store().type(h);
+    if (t == objects::kNone || t >= data_.types.size()) return;
+    ui::EncyclopediaEntry e = encyclopedia_entry(data_, ui_.text, ui_.hud_types, t);
+    if (!g->can_see_planet_info(local_player(), pi, galactic::GalacticSim::PlanetInfo::CreditIncome))
+        std::erase_if(e.rows, [](const ui::EncyclopediaRow& r) { return r.id == kPlanetIncomeRow; });
+    if (ency_.build_pinned(dl, canvas, e, *at, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+}
+
 void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
+    build_closeup_planet_popup(dl, canvas);
     if (ui_.gui.has_focus()) {
         tooltip_trigger_fleet_ = 0;
         ency_.update(-1, 0, now_s_);
@@ -1043,7 +1065,8 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         // #471 (0x2f1130 [H]): a fleet object on the map has a tooltip (and fleet_tooltip) only when it is the local player's.
         if (stack_fleet == 0 && routed_.hover_component < 0 && fhit && items[*fhit].kind == ui::PickKind::Fleet && own_fleet(items[*fhit].id))
             stack_fleet = items[*fhit].id;
-        if (const auto hit = fhit; hit && items[*hit].kind == ui::PickKind::Planet) {
+        // #1030 (0x2e2910 [H]): no planet hover pop-up in the planet close-up (the pinned one shows instead).
+        if (const auto hit = fhit; hit && items[*hit].kind == ui::PickKind::Planet && !gview_.camera().zoomed()) {
             object = items[*hit].id;
             for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
                 if (static_cast<uint32_t>(p.id) == object) type = p.type;

@@ -125,6 +125,11 @@ public:
     // (i_tactical_controls.alo) found on an ACTIVE shell of `layout`, + Default_Offset (+Y up). [port] without one:
     // the galactic bone's place on the base canvas (65, 309 from the bottom-left corner).
     Vec2f hint_anchor(const HudLayout& layout, const HudCanvas& canvas, bool zoomed = false) const;
+    // #1030 (0x308890 with zoomed = 1, drawn by 0x2ff5a0 [H]): the planet close-up's own zoomed_* copy of the pop-up, for the
+    // selected planet. No hover, countdown or fade (full alpha, whatever this panel's hover state); its bottom-left corner
+    // at `anchor` (the planet_info component, canvas units) + zoomed_back Default_Offset (-132 30: centred over it).
+    Vec2f build_pinned(HudDrawList& dl, const HudCanvas& canvas, const EncyclopediaEntry& e, Vec2f anchor,
+                       int32_t faction_alt = 1) const;
     static constexpr const char* kHintBones[3] = {"Text_adv_help", "Text_galactic_help", "Text_tactical_help"};
 
 private:

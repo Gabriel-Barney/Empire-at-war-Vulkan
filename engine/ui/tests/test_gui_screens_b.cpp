@@ -153,6 +153,29 @@ void test_encyclopedia_fade_anchor() {
         const Vec2f at3 = enc.hint_anchor(HudLayout{}, cv);
         CHECK(near(at3.x, -512.0f + 65.0f) && near(at3.y, -384.0f + 309.0f));
     }
+    // #1030 (0x308890 zoomed [H]): the close-up's pinned copy draws with no hover (the panel stays Hidden), at full alpha, in
+    // the zoomed_back layer, its bottom-left at the planet_info anchor + zoomed_back Default_Offset (-132, 30).
+    {
+        EncyclopediaEntry e;
+        e.header = U"Coruscant";
+        e.description = U"This planet has a higher than average credit production rate.";
+        const HudCanvas cv = HudCanvas::make(1024, 768);
+        EncyclopediaPanel enc;
+        enc.init(env.table, env.atlas, env.fonts);
+        HudDrawList dl;
+        const Vec2f anchor{300.0f, -150.0f};
+        const Vec2f sz = enc.build_pinned(dl, cv, e, anchor);
+        CHECK(enc.stage() == EncyclopediaPanel::Stage::Hidden && sz.x > 0.0f);
+        CHECK(dl.items(9, HudList::Alpha).empty() && !dl.items(4, HudList::Alpha).empty());
+        bool placed = false;
+        for (const HudQuad& q : dl.items(4, HudList::Alpha))  // the 262-wide back (the frame art is not in this atlas)
+            if (near(q.max.x - q.min.x, 262.0f))
+                placed = near(q.min.x, anchor.x - 132.0f) && near(q.min.y, anchor.y + 30.0f) && q.color.a == 255;
+        CHECK(placed);
+        // The hover pop-up's state is not touched: a hover still counts down from scratch.
+        enc.update(-1, 9, 0.0);
+        CHECK(enc.stage() == EncyclopediaPanel::Stage::Hidden);
+    }
 }
 
 void test_panels() {

@@ -162,6 +162,18 @@ Vec2f EncyclopediaPanel::build(HudDrawList& dl, const HudCanvas& cv, const Encyc
     return build_at(dl, cv, e, {}, std::nullopt, hint_anchor(layout, cv, zoomed), faction_alt, zoomed);
 }
 
+Vec2f EncyclopediaPanel::build_pinned(HudDrawList& dl, const HudCanvas& cv, const EncyclopediaEntry& e, Vec2f anchor,
+                                      int32_t faction_alt) const {
+    if (!table_) return {};
+    EncyclopediaPanel pinned = *this;  // the hover pop-up's state stays as it is
+    pinned.stage_ = Stage::Shown;
+    pinned.alpha_ = 1.0f;
+    const CommandBarComponent* back = table_->get("zoomed_back");
+    if (!back) back = table_->get("encyclopedia_back");
+    const Vec2f at = back ? Vec2f{anchor.x + back->default_offset.x, anchor.y + back->default_offset.y} : anchor;
+    return pinned.build_at(dl, cv, e, {}, std::nullopt, at, faction_alt, true);
+}
+
 Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const EncyclopediaEntry& e, Vec2f cursor_px,
                                   std::optional<Vec2f> anchor, std::optional<Vec2f> bottom_left, int32_t faction_alt,
                                   bool zoomed) const {

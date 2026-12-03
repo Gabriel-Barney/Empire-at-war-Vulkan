@@ -2086,6 +2086,16 @@ GalacticResourceRowFit galactic_resource_row_fit(float tech_left, float tech_w, 
     return out;
 }
 
+std::optional<Vec2f> GalacticHud::planet_info_anchor() const {
+    if (planet_info_ < 0) return std::nullopt;
+    const uint32_t id = static_cast<uint32_t>(planet_info_);
+    const ButtonRuntime* st = buttons_.find_state(id);
+    if (!st || st->hidden) return std::nullopt;
+    const ComponentPlacement& pl = layout_.placement(id);
+    if (!pl.placed || !pl.from_bone) return std::nullopt;
+    return pl.center;
+}
+
 GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets) {
     GalacticRadarFit fit;
     if (planets.empty()) return fit;
