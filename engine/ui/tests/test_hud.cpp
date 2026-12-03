@@ -1001,6 +1001,33 @@ void test_world() {
         bool blue = false;
         for (const HudQuad& q : dl3.items(0, HudList::Alpha)) blue = blue || q.color == ctx.unit_icon_hostile;
         CHECK(blue);
+        // #1059: in land an ordinary squad gets no unit icon, selected or not; a hero only inside a container.
+        {
+            WorldHudContext land = ctx;
+            land.land = true;
+            HudUnit ls = sq;
+            ls.owner = ctx.local_player;
+            for (bool sel : {false, true}) {
+                ls.selected = sel;
+                HudDrawList dl5;
+                wh.build(land, std::span<const HudUnit>(&ls, 1), icon_types, empty_atlas, fonts, dl5, nullptr);
+                CHECK(wh.stats().unit_icons == 0);
+            }
+            std::vector<HudTypeInfo> hero_types = icon_types;
+            hero_types[0].is_hero = true;
+            ls.selected = false;
+            HudDrawList dl6;
+            wh.build(land, std::span<const HudUnit>(&ls, 1), hero_types, empty_atlas, fonts, dl6, nullptr);
+            CHECK(wh.stats().unit_icons == 0);  // a hero in the open
+            ls.contained = true;
+            wh.build(land, std::span<const HudUnit>(&ls, 1), hero_types, empty_atlas, fonts, dl6, nullptr);
+            CHECK(wh.stats().unit_icons == 1);  // a hero inside a transport / garrison
+            hero_types[0].is_hero = false;
+            hero_types[0].generic_hero = true;
+            wh.build(land, std::span<const HudUnit>(&ls, 1), hero_types, empty_atlas, fonts, dl6, nullptr);
+            CHECK(wh.stats().unit_icons == 1);
+            CHECK(!land_unit_icon(sq, icon_types[0]) && land_unit_icon(ls, hero_types[0]));
+        }
         // QA U7: a squadron of four (a hangar launch: one participant per fighter) + a lone ship = two markers, the
         // squadron's at the centre of its members with their mean health; a unit without a link has none.
         std::vector<HudUnit> fleet(6, plain);

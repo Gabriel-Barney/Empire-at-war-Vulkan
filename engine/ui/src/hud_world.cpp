@@ -79,6 +79,8 @@ bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const Hud
     return true;
 }
 
+bool land_unit_icon(const HudUnit& u, const HudTypeInfo& t) { return (t.is_hero || t.generic_hero) && u.contained; }
+
 std::string weather_status_icon(std::string_view icon_name, float accuracy, float sight, float min_accuracy, float min_sight) {
     if (icon_name.empty() || !(accuracy < min_accuracy || sight < min_sight)) return {};
     return "i_pa" + std::string(icon_name.substr(std::min<size_t>(14, icon_name.size())));
@@ -355,8 +357,10 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
         }
         // R5 stealth (ABILITY_VISUALS 1.4): health bars (and the icon that carries one) are hidden for hostile stealthed objects.
         const bool stealth_hidden = u.stealthed && hostile(u.owner);
-        // [port] world unit icon (HudUnit::unit_icon): frame + Icon_Name + health bar, centred above the bounds.
-        if (u.unit_icon && !t.icon_name.empty() && !stealth_hidden) {
+        // [port] world unit icon (HudUnit::unit_icon): frame + Icon_Name + health bar, centred above the bounds. #1059: in land
+        // retail's only typed world icon is the grab bar of a hero inside a container (0x312b90 [H]), so a land unit gets
+        // one only when land_unit_icon allows it.
+        if (u.unit_icon && !t.icon_name.empty() && !stealth_hidden && (!ctx.land || land_unit_icon(u, t))) {
             const float icon_health = u.icon_anchored ? u.icon_health : u.health;  // a squadron's icon: the squadron's
             Vec2f c;
             if (unit_icon_centre(ctx, cv, u, t, c)) {
