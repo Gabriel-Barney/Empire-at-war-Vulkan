@@ -299,7 +299,16 @@ void team_containers() {
 
 }  // namespace
 
+// #1094: the planet panel's Tech row is gone in a standalone (skirmish) space battle only; land and campaign keep it.
+void tech_row() {
+    CHECK(game::tactical_tech_shown(2, true, true) == -1);
+    CHECK(game::tactical_tech_shown(2, false, true) == 2);
+    CHECK(game::tactical_tech_shown(2, true, false) == 2);
+    CHECK(game::tactical_tech_shown(4, false, false) == 4);
+}
+
 int main() {
+    tech_row();
     diplomacy();
     order_buttons();
     command_buttons();

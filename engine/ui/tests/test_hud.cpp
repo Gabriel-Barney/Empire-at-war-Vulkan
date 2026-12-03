@@ -2082,7 +2082,8 @@ void test_tactical_cohesion_line() {
                             !p.cohesion.intersects(p.name) && !p.cohesion.intersects(p.tech) && !p.cohesion.intersects(p.pop) &&
                             p.cohesion.quads == natural.quads && p.cohesion.height() < 1.5f * natural.height() &&
                             p.cohesion.width() >= kCohesionMinWidthScale * natural.width() - 0.5f && p.cohesion.x0 > -hw &&
-                            p.cohesion.y1 < hh && p.empty_digest_kept;
+                            p.cohesion.y1 < hh && p.empty_digest_kept &&
+                            p.cohesion.y0 >= p.name.y1 + 0.5f * p.name.height();  // #1094: clear of the panel's top frame
             if (!ok)
                 std::printf("cohesion %ux%u: cohesion %.1f..%.1f x %.1f..%.1f (natural w %.1f), name %.1f..%.1f x %.1f..%.1f, tech %.1f..%.1f "
                             "x %.1f..%.1f, pop %.1f..%.1f x %.1f..%.1f\n",

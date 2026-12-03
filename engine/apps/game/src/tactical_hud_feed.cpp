@@ -193,7 +193,7 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
     if (g) {
         hf.credits = static_cast<int64_t>(g->credits(me));
         // ui ask 7: tech level and population (used / space unit cap); the host adds the planet name.
-        hf.tech = g->players()[static_cast<size_t>(me)].tech_level;
+        hf.tech = tactical_tech_shown(g->players()[static_cast<size_t>(me)].tech_level, v.space, v.standalone);
         if (b) {
             hf.pop = static_cast<int32_t>(std::lround(b->population_used(me)));
             // [port: Gabriel 2026-11-13] fleet cohesion: the battle's setting (space only; O toggles it)
