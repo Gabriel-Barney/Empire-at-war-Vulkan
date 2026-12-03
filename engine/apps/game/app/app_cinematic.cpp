@@ -122,7 +122,7 @@ void App::cinematic_step() {
 }
 
 // after the frame's Lua ops (lua_presentation) - the hand-over timer on the battle frame, the scripts' lock
-// (Lock_Controls on, cinematic camera or mode on) for the P11 block, the bars' slide. No battle: nothing held.
+// (Lock_Controls on, cinematic camera or mode on) for the P11 block. No battle: nothing held.
 void App::linked_ui_step() {
     const sim::TacticalBattle* b = battle();
     if (!b) {
@@ -137,7 +137,7 @@ void App::linked_ui_step() {
             locked = ps.controls_locked || ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
         }
 #endif
-    linked_ui_.update(b->frame(), locked, dt_);
+    linked_ui_.update(b->frame(), locked);
 }
 
 // 0x2cc3e0 (no GUI dialog has the focus): the controller is offered the mouse events before the HUD and the world and
@@ -728,10 +728,10 @@ void App::camera_button() {
 }
 
 // The letterbox bar overlay (0x140a28c10 [M]): two black bars, each Camera_FX_Manager_Letterbox_Height x level of the
-// screen height, over the world and under the dialogs. The level is the higher of the TSW shot's bars and the
-// linked-battle / story-script bars (LinkedBattleOverlay).
+// screen height, over the world and under the dialogs. The level is the higher of the TSW shot's bars and the story
+// overlay's (the scripts' Letter_Box_* and a story-linked battle's start, story_ui.hpp battle_start_overlay).
 void App::draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const {
-    const float level = std::max({cine_.letterbox.level(), linked_ui_.letterbox_level(), story_box_.level(story_clock_.now())});
+    const float level = std::max(cine_.letterbox.level(), story_box_.level(story_clock_.now()));
     if (!(level > 0.0f)) return;
     const float fw = static_cast<float>(w), fh = static_cast<float>(h);
     const float bar = std::clamp(cine_.letterbox_height, 0.0f, 0.5f) * level * fh;

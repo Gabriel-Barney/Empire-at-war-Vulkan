@@ -287,12 +287,10 @@ void App::lua_presentation() {
             if (screens_.show_retry()) ++retry_boxes_;
         }
         story_script_event(e);  // fades, bars, the script cinematic camera, the RTS camera moves
-        if (session_->battle()) {  // the battle's letterbox overlay and the P11 hand-over (story_ui.hpp)
+        if (session_->battle()) {  // the P11 input block's hand-over (story_ui.hpp)
             using Op = lua::PresentationOp;
-            if (e.op == Op::LetterBoxIn || e.op == Op::LetterBoxOn) linked_ui_.script_letterbox(true);
-            else if (e.op == Op::LetterBoxOut || e.op == Op::LetterBoxOff) linked_ui_.script_letterbox(false);
-            else if (e.op == Op::LockControls || e.op == Op::StartCinematicMode || e.op == Op::EndCinematicMode ||
-                     e.op == Op::StartCinematicCamera || e.op == Op::EndCinematicCamera)
+            if (e.op == Op::LockControls || e.op == Op::StartCinematicMode || e.op == Op::EndCinematicMode ||
+                e.op == Op::StartCinematicCamera || e.op == Op::EndCinematicCamera)
                 linked_ui_.script_controls();
         }
     }
@@ -780,6 +778,7 @@ void App::end_session() {
     }
     light_loop_ = false;
     story_overlay_pending_.reset();  // #1014: a loaded game's fade / bars not yet restored go with it
+    story_start_pending_.reset();    // #998: and a story link's start fade / bars not yet applied
     session_.reset();
     ui_.front.set_in_game(false);
 }
@@ -821,17 +820,23 @@ void App::begin_battle(bool from_save) {
     // ui5 t10: the Mission load dialogs only for a SET_TACTICAL_MAP override or a save taken during the battle
     // (ui::mission_load_screen).
     const bool story_mission = b && ui::mission_load_screen(b->request().story_map, from_save, b->request().map);
-    // story t13 (BT §2.9.1 P10 / P11): a story-linked battle opens with the record's presentation (applied by the start,
-    // CampaignBattles::linked_presentation); any other battle with nothing held.
+    // story t13 / #998 (BT §2.9.1 P10 / P11, story_ui.hpp battle_start_overlay): a story-linked battle opens with the
+    // record's presentation (CampaignBattles::linked_presentation) - a new start and a reload of the [AutoSave] (written
+    // when the battle began, below); any other battle, or another save's load, with nothing from it.
     {
         const sim::CampaignBattles* cb = session_->battles();
         const bool linked = b && cb && b->request().linked;
         const sim::CampaignBattles::LinkedPresentation none;
         const sim::CampaignBattles::LinkedPresentation& lp = linked ? cb->linked_presentation() : none;
-        linked_ui_.begin(lp.letterbox, lp.presentation_b, b ? b->frame() : 0);
+        const bool autosave = from_save && !saves_dir_.empty() && loaded_save_ == save_path(saves_dir_, kAutoSaveName);
+        const BattleStartKind kind = !from_save ? BattleStartKind::New : autosave ? BattleStartKind::AutoSaveLoad : BattleStartKind::SaveLoad;
+        const BattleStartOverlay start = battle_start_overlay(linked, lp.presentation_a, lp.presentation_b, kind);
+        linked_ui_.begin(start.input_block, b ? b->frame() : 0);
+        story_start_pending_ = start;
+        story_start_battle_ = battles_seen_;
         if (linked)
-            std::printf("battle %" PRIu64 ": story link, letterbox %s, input block %s\n", battles_seen_, lp.letterbox ? "on" : "off",
-                        lp.presentation_b ? "on" : "off");
+            std::printf("battle %" PRIu64 ": story link, fade %s, letterbox %s, input block %s\n", battles_seen_, start.fade ? "on" : "off",
+                        start.letterbox ? "on" : "off", start.input_block ? "on" : "off");
     }
     // retail writes [AutoSave] at the start of every new load that is not a save load, before the mode starts
     // (campaign and skirmish; not multiplayer): here the battle that was just begun, so Retry restarts the mission. A
@@ -914,6 +919,7 @@ void App::end_battle() {
 #endif
     cinematic_reset();  // a shot still running when the battle ends (the hold is released before frame 765)
     linked_ui_.reset();  // story t13
+    story_start_pending_.reset();  // #998: a battle that ended before its screen came up
     bview_.stop(gpu_);
     if (ui_.load.is_open()) ui_.load.close();
     orders_.set_selection({});

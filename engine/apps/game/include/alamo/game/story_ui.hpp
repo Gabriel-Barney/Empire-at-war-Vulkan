@@ -26,19 +26,23 @@
 //                    the selected planet).
 //   ZoomOutPlanet    the camera stopped being zoomed: object = the planet it was zoomed onto.
 //   OpenCorruption   the corruption panel opened (or switched planet): object = its planet.
-// story t13 (LINK_TACTICAL presentation, BT §2.9.1 P10 / P11; sim state CampaignBattles::linked_presentation):
-//   LinkedBattleOverlay  what a story-linked battle opens with, until the battle's story script takes over:
-//                    P10 with P9 != 1 (LinkedPresentation::letterbox) -> the letterbox bars of the overlay 0x140a28c10 are
-//                    fully in from the first battle frame; P11 (presentation_b, the cinematic input-block flag 0x140a28c91,
-//                    legacy docs/re/UI.md §1.3 / §4) -> the world gets no mouse input and the selection circles are hidden. The same
-//                    overlay draws the scripts' Letter_Box_In / _On (in) and _Out / _Off (out) in every battle (TSW §11.2
-//                    [M]: one bar overlay, the same height constant). [port][L] the hand-over: a script letterbox op ends the
-//                    letterbox hold; Lock_Controls / Start_ or End_Cinematic_Mode / _Camera ends the input hold, after which
-//                    the P11 block follows the scripts' own lock (Lock_Controls on, cinematic camera or mode on). Either
-//                    hold also ends kHandOverFrames battle frames after the start, so a battle whose script never takes
-//                    over is not left letterboxed or without input. The script's own letterbox times are not modelled
-//                    (the 0.5 s slide). The other P10 globals (0x140a28c93, 0x140b27ee0 / ee4, 0x140a28c20) have no
-//                    known effect (BT §2.9.9 item 1): not shown.
+// story t13 / #998 (LINK_TACTICAL presentation, BT §2.9.1 P10 / P11; sim state CampaignBattles::linked_presentation;
+// docs/re/LINKED_BATTLE_START_OVERLAY.md):
+//   battle_start_overlay  what a story-linked battle opens with on the story overlay 0x140a28c10 (the fade and bars the
+//                    scripts drive, App::story_fade_ / story_box_). 0x28f590 hands P10 to overlay +0xf and P11 to +0xe;
+//                    the overlay update 0x44bc90 turns +0xf into Fade_On (0x44cad0: full black, until the script fades in)
+//                    and +0xe into Letter_Box_On (0x44cc20: the bars fully in, the HUD hidden) once the mode's pre-start
+//                    hold ends [H] (the port: when the battle screen comes up). P11 is also the cinematic input-block byte
+//                    0x140a28c91 (Lock_Controls, legacy docs/re/UI.md §1.3 / §4). Loading the [AutoSave] (0x52d10)
+//                    re-applies the saved GMM+0x34 (= P10) to all three; any other load re-applies none (the saved overlay
+//                    comes back with the game, #1014). [M] P10 with P9 != 1 also sets 0x140b27ee0 = 0 / ee4 = 6 and
+//                    overlay +0x10 (a camera request), and P10 off sets overlay +0x83 (a 1 s fade-in from black): not
+//                    ported.
+//   LinkedBattleOverlay  the P11 input block: the world gets no mouse input and the selection circles are hidden. [port][L]
+//                    the hand-over: Lock_Controls / Start_ or End_Cinematic_Mode / _Camera ends the input hold, after which
+//                    the block follows the scripts' own lock (Lock_Controls on, cinematic camera or mode on). The hold
+//                    also ends kHandOverFrames battle frames after the start, so a battle whose script never takes over
+//                    is not left without input.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -47,7 +51,6 @@
 
 #include "alamo/commands/command.hpp"
 #include "alamo/commands/port_subtypes.hpp"
-#include "alamo/game/battle_fx.hpp"
 #include "alamo/sim/story_session.hpp"
 
 namespace alamo::game {
@@ -124,31 +127,38 @@ private:
     uint64_t counts_[static_cast<size_t>(sim::StoryUiEvent::Count)] = {};
 };
 
-// see the header comment. Presentation only (wall-time slide, no sim reads beyond the frame number).
+// see the header comment (battle_start_overlay).
+struct BattleStartOverlay {
+    bool fade = false;         // Fade_On: full black until the script fades in
+    bool letterbox = false;    // Letter_Box_On: the bars fully in, the HUD hidden
+    bool input_block = false;  // the cinematic input block (LinkedBattleOverlay)
+};
+enum class BattleStartKind : uint8_t {
+    New,           // the battle was just begun
+    AutoSaveLoad,  // the [AutoSave] was loaded into the battle
+    SaveLoad,      // any other save was loaded into the battle
+};
+// `linked` = a story-linked battle (else nothing); `p10` / `p11` = LinkedPresentation::presentation_a / _b.
+BattleStartOverlay battle_start_overlay(bool linked, bool p10, bool p11, BattleStartKind kind);
+
+// see the header comment. Presentation only (no sim reads beyond the frame number).
 class LinkedBattleOverlay {
 public:
     static constexpr uint32_t kHandOverFrames = 150;  // [port] 5 s of battle frames at 30 Hz
-    // Battle start: `letterbox` = LinkedPresentation::letterbox, `input_block` = presentation_b of a linked battle (both
-    // false for any other battle); `battle_frame` = TacticalBattle::frame() now.
-    void begin(bool letterbox, bool input_block, uint32_t battle_frame);
-    void reset();  // no battle: bars off, nothing held
-    // This frame's story-script ops, in order: a letterbox op (in = Letter_Box_In / _On) and a control op (Lock_Controls,
-    // Start_ / End_Cinematic_Mode, Start_ / End_Cinematic_Camera).
-    void script_letterbox(bool in);
+    // Battle start: `input_block` = BattleStartOverlay::input_block; `battle_frame` = TacticalBattle::frame() now.
+    void begin(bool input_block, uint32_t battle_frame);
+    void reset();  // no battle: nothing held
+    // This frame's story-script control op (Lock_Controls, Start_ / End_Cinematic_Mode, Start_ / End_Cinematic_Camera).
     void script_controls();
-    // Once per frame after the sim: the battle frame, the scripts' lock (Lock_Controls on, cinematic camera or mode on) and
-    // the wall time for the slide.
-    void update(uint32_t battle_frame, bool script_locked, float dt_seconds);
-    float letterbox_level() const { return bars_.level(); }
+    // Once per frame after the sim: the battle frame and the scripts' lock (Lock_Controls on, cinematic camera or mode on).
+    void update(uint32_t battle_frame, bool script_locked);
     bool input_blocked() const { return blocked_; }
-    bool letterbox_held() const { return letterbox_hold_; }
     bool input_held() const { return input_hold_; }
 
 private:
-    Letterbox bars_;
     uint32_t start_ = 0;
     bool block_ = false;  // P11 for this battle
-    bool letterbox_hold_ = false, input_hold_ = false, blocked_ = false;
+    bool input_hold_ = false, blocked_ = false;
 };
 
 }  // namespace alamo::game

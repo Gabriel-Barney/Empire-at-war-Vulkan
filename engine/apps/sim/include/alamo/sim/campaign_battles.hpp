@@ -277,9 +277,11 @@ public:
         int32_t arrival = 0;              // GMM+0x30 = P9
         bool arrival_cinematic = false;   // 0x140b27d5e (P9 != 0) [M: arrival cinematic on]
         bool hyperspace_hold = false;     // 0x140b27d5f (P9 == 2): reinforcements wait in hyperspace until Resume_Hyperspace_In
-        bool presentation_a = false;      // GMM+0x34 = P10 (overlay +0xf, 0x140a28c93 = !P10) [L]
-        bool letterbox = false;           // P10 and P9 != 1: 0x140b27ee0 = 0, 0x140b27ee4 = 6, 0x140a28c20 = 1 [L]
-        bool presentation_b = false;      // P11: overlay +0xe, cinematic input block 0x140a28c91 [M]
+        bool presentation_a = false;      // GMM+0x34 = P10: overlay +0xf = Fade_On at the start, 0x140a28c93 = !P10 [H, #998]
+        // P10 and P9 != 1: 0x140b27ee0 = 0, 0x140b27ee4 = 6, 0x140a28c20 = 1 - a camera request, not the letterbox (#998:
+        // the start's bars come from P11); the name is kept for the save layout.
+        bool letterbox = false;
+        bool presentation_b = false;      // P11: overlay +0xe = Letter_Box_On at the start, input block 0x140a28c91 [H, #998]
         bool skip_battle_dialog = false;  // 0x140b305ed: set by a record write, taken by the next battle end (0x87770)
         bool last_battle_skipped_dialog = false;  // the last battle end saw the flag: no battle-summary dialog
     };
