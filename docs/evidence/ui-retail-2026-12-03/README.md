@@ -237,3 +237,15 @@ Clusters as the Empire on Easy in both: structures bought at Coruscant, then at 
 | `port-1057-squad-one-bar-flag-weather-zoom` | Dagobah Rush: a selected stormtrooper squad has one health bar, one flag and one rain icon for the whole squad | #1057 |
 | `port-1061-dagobah-rain`, `port-1061-dagobah-rain-streaks-zoom`, `port-1061-dagobah-trees-rain-icon-zoom` | Rain phase (the rain icon is up): faint rain streaks over the buildings; the light stays bright, with crisp shadows | #1061, #52 |
 | `port-1105-kessel-cinematic-jabba-text`, `port-1105-kessel-cinematic-text-zoom` | Kessel intro cinematic: Jabba's and Tyber Zann's lines are drawn across the top letterbox bar, wrapping to a second row when long | #1105 |
+
+## Port by-eye checks, builds of main at f9437ce8 and de3e3ae4 (1920 × 1080)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1040-maw-load-screen-map-picture-zoom`, `port-1040-bothawui-load-screen` | Skirmish load screens show the map's own picture: The Maw Installation (space), Bothawui (land) | #1040 |
+| `port-1121-isd-selected-ring-bars-zoom` | The Maw: a selected Star Destroyer's ring, with broken outer arcs, is about the ship's length; its framed icon with a blue shield bar over a green health bar and a flag sits above the hull | #1121 |
+| `port-1069-maw-radar-zoom` | The Maw radar: filled base, field ellipses, grey neutral icons, the four small markers between the fields, a solid camera frame | #1069 |
+| `port-1058-space-group-digit-zoom`, `port-1058-land-group-digit-zoom` | After Ctrl+1 (space) and Ctrl+2 (land), the group number sits under the health bar | #1058 |
+| `port-1059-bothawui-no-unit-icons` | Bothawui at the start: no framed unit icons over the squads or walkers | #1059 |
+| `port-1124-coruscant-prices-green-zoom`, `port-1124-ilum-prices-white-zoom` | Build pad prices: green at Coruscant (below base price), white at Ilum (base price) | #1124 |
+| `port-1125-paused-buy-credits-zoom`, `port-1125-paused-buy-queue-zoom` | While paused: two buys at Coruscant drop the credits from 12,000 to 7,500 at once, mark the pads, and show both items above the lights | #1125 |
