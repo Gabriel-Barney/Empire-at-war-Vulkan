@@ -144,7 +144,7 @@ void WorldHud::bind(const ComponentTable& table) {
 }
 
 WorldHud::BarBox WorldHud::bars(const WorldHudContext& ctx, const HudUnit& u, BracketSize sz, const UnitScreenBounds& b,
-                                const TextureAtlas& atlas, HudDrawList& dl) {
+                                const TextureAtlas& atlas, HudDrawList& dl, bool centred) {
     BarBox health_box;
     const HudCanvas& cv = *ctx.canvas;
     const auto si = static_cast<size_t>(sz);
@@ -174,6 +174,7 @@ WorldHud::BarBox WorldHud::bars(const WorldHudContext& ctx, const HudUnit& u, Br
         const Vec2f fb = kFallbackBar[si];
         const float h_units = (fe ? static_cast<float>(fe->height) : le ? static_cast<float>(le->height) : fb.y) * scale;
         const float h_px = h_units / cv.units_per_pixel_y;
+        if (centred && &s == &specs[0]) y_px = b.cy + 0.5f * h_px;  // #1057: the health bar centred on the anchor
         const Vec2f center = cv.pixel_to_canvas(b.cx, y_px - 0.5f * h_px);
         const Vec2f frame_size = fe ? Vec2f{} : Vec2f{fb.x + 2.0f, fb.y + 2.0f};
         if (&s == &specs[0]) {
@@ -314,6 +315,38 @@ void WorldHud::ability_icons(const HudUnit& u, bool allied, const BarBox& bar, c
     }
 }
 
+void WorldHud::status_record(const WorldHudContext& ctx, const HudUnit& u, const HudTypeInfo& t, const UnitScreenBounds& b,
+                             bool centred, bool hostile, bool stealth_hidden, const TextureAtlas& atlas, FontCache& fonts,
+                             HudDrawList& dl) {
+    const HudCanvas& cv = *ctx.canvas;
+    if (!t.hide_health_bar && !stealth_hidden) {
+        // #475: the status icons hang off the health bar; [port] none without one.
+        const BarBox hb = bars(ctx, u, bracket_size(t, ctx.land), b, atlas, dl, centred);
+        if (hb.valid) {
+            const bool allied = u.owner >= 0 && !hostile;
+            status_icons(u, allied, hb, cv, atlas, dl);
+            ability_icons(u, allied, hb, cv, atlas, dl);
+        }
+    }
+    // Control-group number.
+    if (u.control_group >= 0 && u.control_group <= 9) {
+        const CommandBarComponent* gc = group_ >= 0 && table_ ? &(*table_)[static_cast<size_t>(group_)] : nullptr;
+        HudTextStyle st;
+        st.font = fonts.component_font(gc ? std::string_view(gc->font_name) : std::string_view(), gc ? gc->font_point_size : 9.0f,
+                                       FontUse::World, cv.font_height());
+        st.color = gc && gc->has_text_color ? gc->text_color : Rgba8{};
+        st.outline = gc ? gc->text_outline : true;
+        st.emboss = gc ? gc->text_emboss : false;
+        st.align = TextAlign::Center;
+        const Vec2f off = gc ? gc->text_offset : Vec2f{0, -32};
+        const Vec2f anchor = cv.pixel_to_canvas(b.cx + off.x / cv.units_per_pixel_x, b.cy + off.y / cv.units_per_pixel_y);
+        const char32_t digit[2] = {static_cast<char32_t>(U'0' + static_cast<char32_t>(u.control_group)), 0};
+        add_text(dl, gc ? static_cast<uint32_t>(gc->base_layer) : 0u, HudList::Text, fonts, cv, std::u32string_view(digit, 1),
+                 anchor, st);
+        ++stats_.group_numbers;
+    }
+}
+
 float selection_blob_radius(const HudTypeInfo& t, bool land) {
     const float s = t.select_box_scale * t.scale;
     return land ? 0.5f * s : s;
@@ -330,6 +363,43 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
         return ctx.hostile ? ctx.hostile(owner) : (owner >= 0 && owner != ctx.local_player);
     };
     std::vector<uint32_t> team_blobs;  // #1081: the ids that already gave a blob (a squad's container gives one)
+    // #1057: land squads. The selection add puts a member's TEAM container in the selection (0x2bd360 [H]) and the record
+    // update skips a member whose parent is a team (0x31de70 [H]), so a squad has one status record: the container's, with
+    // its members' mean health, built here from the members (the container has no HudUnit of its own).
+    const auto squad_member = [&](const HudUnit& u) { return ctx.land && u.team != 0 && u.team_type < types.size() && !u.contained; };
+    struct TeamRecord {
+        HudUnit u;
+        float health = 0.0f;
+        uint32_t members = 0;
+    };
+    std::vector<TeamRecord> teams;
+    for (const HudUnit& u : units) {
+        if (!squad_member(u)) continue;
+        auto it = std::find_if(teams.begin(), teams.end(), [&](const TeamRecord& r) { return r.u.id == u.team; });
+        if (it == teams.end()) {
+            TeamRecord r;
+            r.u.id = u.team;
+            r.u.type = u.team_type;
+            r.u.owner = u.owner;
+            r.u.position = u.team_position;
+            teams.push_back(std::move(r));
+            it = teams.end() - 1;
+        }
+        HudUnit& t = it->u;
+        it->health += u.health;
+        ++it->members;
+        t.selected = t.selected || u.selected;
+        t.hovered = t.hovered || u.hovered;
+        t.stealthed = t.stealthed || u.stealthed;
+        t.bribed = t.bribed || u.bribed;
+        t.bomb = t.bomb || u.bomb;
+        t.garrison_flag = t.garrison_flag || u.garrison_flag;  // the start-force flag (obj +0x3a2 & 2) of the squad
+        if (t.control_group < 0) t.control_group = u.control_group;
+        if (t.weather_icon.empty()) t.weather_icon = u.weather_icon;  // 0x2f9950 on the object or any member [H]
+        if (t.surface_icon.empty()) t.surface_icon = u.surface_icon;
+        for (size_t k = 0; k < 2; ++k)
+            if (t.ability_icon[k].empty()) t.ability_icon[k] = u.ability_icon[k];
+    }
     for (const HudUnit& u : units) {
         const HudTypeInfo& t = u.type < types.size() ? types[u.type] : kNoType;
         // Selection circle (3D): selected, owned by the local player [port: allies not shown], not while targeting
@@ -379,6 +449,9 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
                 ++stats_.unit_icons;
             }
         }
+        // #1057: a squad member has no record of its own (0x31de70 skips an object whose parent is a team [H]); the squad's
+        // one record is drawn below.
+        if (squad_member(u)) continue;
         if (!u.selected && !u.hovered) continue;
         const UnitScreenBounds b = unit_screen_bounds(ctx.view, u, t);
         if (!b.visible) {
@@ -405,32 +478,24 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
             if (!bc) add_atlas_quad(dl, layer, HudList::Alpha, atlas, {}, c, {}, 1.0f, color, kFallbackBracket[si]);
         }
         ++stats_.brackets;
-        if (!t.hide_health_bar && !stealth_hidden) {
-            // #475: the status icons hang off the health bar; [port] none without one.
-            const BarBox hb = bars(ctx, u, sz, b, atlas, dl);
-            if (hb.valid) {
-                const bool allied = u.owner >= 0 && !hostile(u.owner);
-                status_icons(u, allied, hb, cv, atlas, dl);
-                ability_icons(u, allied, hb, cv, atlas, dl);
-            }
+        status_record(ctx, u, t, b, false, hostile(u.owner), stealth_hidden, atlas, fonts, dl);
+    }
+    // #1057 (0x31de70 [H]): one record per squad, at its TEAM container.
+    for (TeamRecord& r : teams) {
+        if (!r.u.selected && !r.u.hovered) continue;
+        const HudTypeInfo& tt = types[r.u.type];
+        r.u.health = r.health / static_cast<float>(r.members);  // 0x396df0 -> 0x405230: the members' mean
+        // 0x2e7fd0: the container's position + camera-up x (Team_Healthbar_Offset x GUI_Bounds_Scale), the bar centred there.
+        const float lift = ctx.team_healthbar_offset * (tt.bounds_scale > 0.0f ? tt.bounds_scale : 1.0f);
+        UnitScreenBounds b;
+        b.visible = project(ctx.view, r.u.position + ctx.view.up * lift, b.cx, b.cy) && b.cx >= 0.0f && b.cy >= 0.0f &&
+                    b.cx <= static_cast<float>(ctx.view.width) && b.cy <= static_cast<float>(ctx.view.height);
+        if (!b.visible) {
+            ++stats_.offscreen;
+            continue;
         }
-        // Control-group number.
-        if (u.control_group >= 0 && u.control_group <= 9) {
-            const CommandBarComponent* gc = group_ >= 0 && table_ ? &(*table_)[static_cast<size_t>(group_)] : nullptr;
-            HudTextStyle st;
-            st.font = fonts.component_font(gc ? std::string_view(gc->font_name) : std::string_view(), gc ? gc->font_point_size : 9.0f,
-                                           FontUse::World, cv.font_height());
-            st.color = gc && gc->has_text_color ? gc->text_color : Rgba8{};
-            st.outline = gc ? gc->text_outline : true;
-            st.emboss = gc ? gc->text_emboss : false;
-            st.align = TextAlign::Center;
-            const Vec2f off = gc ? gc->text_offset : Vec2f{0, -32};
-            const Vec2f anchor = cv.pixel_to_canvas(b.cx + off.x / cv.units_per_pixel_x, b.cy + off.y / cv.units_per_pixel_y);
-            const char32_t digit[2] = {static_cast<char32_t>(U'0' + static_cast<char32_t>(u.control_group)), 0};
-            add_text(dl, gc ? static_cast<uint32_t>(gc->base_layer) : 0u, HudList::Text, fonts, cv,
-                     std::u32string_view(digit, 1), anchor, st);
-            ++stats_.group_numbers;
-        }
+        status_record(ctx, r.u, tt, b, true, hostile(r.u.owner), r.u.stealthed && hostile(r.u.owner), atlas, fonts, dl);
+        ++stats_.team_records;
     }
     // Fly-text: re-projected every frame (+0x2af8 list), rising [port].
     if (flytext) {

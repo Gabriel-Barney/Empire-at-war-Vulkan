@@ -199,6 +199,7 @@ inline bool space_reinforce_overlay_shown(bool only_while_dragging, bool reinfor
 // HUD values the host copies into the frames (GameConstants; defaults = FoC's values).
 struct HudConstants {
     float health_bar_spacing = 2.0f;               // Health_Bar_Spacing (pixels between stacked bars, legacy docs/re/UI.md §1.2)
+    float team_healthbar_offset = 20.0f;           // Team_Healthbar_Offset (#1057, 0x2e7fd0 [H]; FoC 20)
     bool radar_colorize_selected = true;           // Radar_Colorize_Selected_Units (legacy docs/re/UI.md §1.7)
     Rgba8 radar_selected_color{209, 255, 209, 255};  // Radar_Selected_Units_Color
     Rgba8 battle_pending_color{255, 32, 32, 240};  // Battle_Pending_Message_Color (GALACTIC_DIALOGS §1.3)

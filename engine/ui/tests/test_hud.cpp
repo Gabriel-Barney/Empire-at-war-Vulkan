@@ -908,6 +908,40 @@ void test_world() {
             wh.build(ctx, squad, types, atlas, fonts, dl4, &blobs);
             CHECK(blobs.size() == 1 && wh.stats().blobs == 1);
             CHECK(blobs.size() == 1 && blobs[0].id == 10 && blobs[0].radius == 30.0f && blobs[0].land && blobs[0].center.x == 40.0f);
+            {  // #1057 (0x31de70 / 0x2e7fd0 [H]): one status record for the squad, its container's: no bracket or bar per
+               // soldier, one health bar at the members' mean health (1, 0.5, 0 -> 0.5), centred on the container's position
+               // + camera-up x Team_Healthbar_Offset (20) x GUI_Bounds_Scale, and one control-group digit.
+                const float hs[3] = {1.0f, 0.5f, 0.0f};
+                for (uint32_t i = 0; i < 3; ++i) squad[i].health = hs[i];
+                HudDrawList dr;
+                wh.build(ctx, squad, types, atlas, fonts, dr, nullptr);
+                CHECK(wh.stats().team_records == 1 && wh.stats().brackets == 0 && wh.stats().bars == 1 && wh.stats().group_numbers == 1);
+                const auto rq = dr.items(0, HudList::Alpha);
+                CHECK(rq.size() == 2);  // the bar's frame and fill
+                if (rq.size() == 2) {
+                    const float lift = 20.0f * types[1].bounds_scale;
+                    float ax = 0, ay = 0;
+                    CHECK(project(ctx.view, squad[0].team_position + ctx.view.up * lift, ax, ay));
+                    const Vec2f a = cv.pixel_to_canvas(ax, ay);
+                    CHECK(near(0.5f * (rq[0].min.x + rq[0].max.x), a.x, 1e-2f) && near(0.5f * (rq[0].min.y + rq[0].max.y), a.y, 1e-2f));
+                    CHECK(near(rq[1].max.x - rq[1].min.x, 0.5f * (rq[0].max.x - rq[0].min.x - 2.0f), 1e-2f));
+                }
+                ctx.team_healthbar_offset = 40.0f;  // GameConstants Team_Healthbar_Offset moves it
+                HudDrawList dr2;
+                wh.build(ctx, squad, types, atlas, fonts, dr2, nullptr);
+                CHECK(dr2.items(0, HudList::Alpha).size() == 2 && rq.size() == 2 &&
+                      std::fabs(dr2.items(0, HudList::Alpha)[0].min.y - rq[0].min.y) > 1.0f);
+                ctx.team_healthbar_offset = 20.0f;
+                for (HudUnit& m : squad) m.selected = false;  // nothing selected or hovered: no record
+                wh.build(ctx, squad, types, atlas, fonts, dr2, nullptr);
+                CHECK(wh.stats().team_records == 0 && wh.stats().bars == 0);
+                squad[2].hovered = true;  // a hovered member shows the squad's record
+                wh.build(ctx, squad, types, atlas, fonts, dr2, nullptr);
+                CHECK(wh.stats().team_records == 1 && wh.stats().bars == 1);
+                squad[2].hovered = false;
+                for (HudUnit& m : squad) m.selected = true;
+                for (HudUnit& m : squad) m.health = 0.5f;
+            }
             squad[1].selected = false;  // one soldier selected: still the one squad blob
             squad[2].selected = false;
             blobs.clear();

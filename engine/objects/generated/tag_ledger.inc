@@ -1519,7 +1519,7 @@
 {"GameConstants", "Energy_Beam_Texture", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Energy_Beam_Frames", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Energy_Beam_Color", 0x16, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
-{"GameConstants", "Team_Healthbar_Offset", 0x8, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "Team_Healthbar_Offset", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Object_Visual_Status_Particle_Attach_Bone_Names", 0x2a, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Message_Of_The_Day_URL", 0x17, LedgerState::OutOfScope, "docs/xml-scope.md \"Out-of-scope tag-ledger rows\": multiplayer", 1, 1},
 {"GameConstants", "Control_Point_Domination_Victory_Time_In_Secs", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},

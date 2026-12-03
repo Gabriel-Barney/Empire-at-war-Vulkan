@@ -203,6 +203,9 @@ struct WorldHudContext {
     bool targeting_active = false;  // modal targeting controller: selection circles hidden
     bool cinematic = false;         // cinematic flag: selection circles hidden
     float health_bar_spacing_px = 2.0f;  // GameConstants Health_Bar_Spacing
+    // #1057 GameConstants Team_Healthbar_Offset (0x2e7fd0 [H]): a team container's status record sits this far x the
+    // container type's GUI_Bounds_Scale up the camera from the container (world units).
+    float team_healthbar_offset = 20.0f;
     // [port] unit icons (HudUnit::unit_icon): frame side in canvas units, frame colours.
     float unit_icon_size = 20.0f;
     Rgba8 unit_icon_own{255, 212, 33, 255}, unit_icon_hostile{60, 140, 255, 255};
@@ -246,6 +249,7 @@ std::optional<size_t> pick_hud_unit(std::span<const HudUnit> units, const View& 
 
 struct WorldHudStats {
     uint32_t unit_icons = 0, brackets = 0, bars = 0, group_numbers = 0, flytexts = 0, offscreen = 0, blobs = 0;
+    uint32_t team_records = 0;  // #1057: land squads' records (one per TEAM container)
     uint32_t status_icons = 0;  // #475: bribed / remote bomb / garrison flag / garrison slot quads
     uint32_t ability_icons = 0;  // #476: st_ability_icon quads
     uint32_t weather_icons = 0;  // #296: lt_weather_icon quads
@@ -269,8 +273,12 @@ private:
         float cx = 0, cy = 0, w = 0, h = 0;
         float top = 0;
     };
+    // `centred` (#1057, a team record): the health bar is centred on (b.cx, b.cy) instead of stacking up from the bounds.
     BarBox bars(const WorldHudContext& ctx, const HudUnit& u, BracketSize sz, const UnitScreenBounds& b,
-                const TextureAtlas& atlas, HudDrawList& dl);
+                const TextureAtlas& atlas, HudDrawList& dl, bool centred = false);
+    // #1057: the overhead status record (bars, status / ability / weather icons, control-group number) of `u` at `b`.
+    void status_record(const WorldHudContext& ctx, const HudUnit& u, const HudTypeInfo& t, const UnitScreenBounds& b, bool centred,
+                       bool hostile, bool stealth_hidden, const TextureAtlas& atlas, FontCache& fonts, HudDrawList& dl);
     void status_icons(const HudUnit& u, bool allied, const BarBox& bar, const HudCanvas& cv, const TextureAtlas& atlas,
                       HudDrawList& dl);
     void ability_icons(const HudUnit& u, bool allied, const BarBox& bar, const HudCanvas& cv, const TextureAtlas& atlas,
