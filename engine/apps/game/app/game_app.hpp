@@ -291,9 +291,8 @@ private:
     const render::SnapshotObject* drawn_object(objects::ObjectId id, ObjectFrame* frame) const;
     ui::Vec3 shot_half_extents(objects::TypeIndex type);  // the shots' E: model box, else the drawn radius, else 200
     float shot_z_adjust(objects::TypeIndex type) const;         // Ranged_Target_Z_Adjust (type +0x4dc), default 6.0
-    // story t13 (story_ui.hpp LinkedBattleOverlay): a story-linked battle's P10 letterbox / P11 input block and the story
-    // scripts' letterbox, drawn by draw_letterbox with the cinematic's bars; begun by begin_battle, stepped by
-    // cinematic_step, cleared by cinematic_reset.
+    // story t13 (story_ui.hpp LinkedBattleOverlay): a story-linked battle's P11 input block; begun by begin_battle, stepped
+    // by linked_ui_step, cleared by end_battle.
     LinkedBattleOverlay linked_ui_;
     void linked_ui_step();
     std::unique_ptr<GameSession> session_;
@@ -860,6 +859,10 @@ private:
     void story_overlay_restore(const std::vector<uint8_t>& bytes);
     std::optional<std::vector<uint8_t>> story_overlay_pending_;
     Screen story_overlay_screen_ = Screen::Galactic;
+    // #998 (story_ui.hpp battle_start_overlay): a story-linked battle's start fade / bars, set by begin_battle and applied
+    // by the mode check once that battle's screen is up (after the #1014 restore of a loaded game).
+    std::optional<BattleStartOverlay> story_start_pending_;
+    uint64_t story_start_battle_ = 0;  // battles_seen_ of the battle it belongs to
     // Play_Lightning_Effect bolts (battle frames, 30 per second) and the Enable_Fog / Enable_Distance_Fog switches.
     struct StoryLightning {
         std::string name;

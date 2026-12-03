@@ -1204,47 +1204,60 @@ void custom_tech_offset_test() {
 
 void linked_overlay_test() {
     using O = game::LinkedBattleOverlay;
-    constexpr float kDt = 1.0f / 30.0f;
-    {  // Kessel UM01: P9 0, P10 1, P11 1 -> letterbox + input block
+    {  // Kessel UM01: P11 1 -> input block
         O o;
-        o.begin(true, true, 0);
-        CHECK(o.letterbox_level() == 1.0f && o.letterbox_held() && o.input_blocked() && o.input_held());
-        for (uint32_t f = 1; f < 40; ++f) o.update(f, false, kDt);
-        CHECK(o.letterbox_level() == 1.0f && o.input_blocked());  // nothing from the script yet
-        o.script_letterbox(true);  // Letter_Box_In(0): the script owns the bars, still in
+        o.begin(true, 0);
+        CHECK(o.input_blocked() && o.input_held());
+        for (uint32_t f = 1; f < 40; ++f) o.update(f, false);
+        CHECK(o.input_blocked());  // nothing from the script yet
         o.script_controls();       // Lock_Controls(1)
-        o.update(40, true, kDt);
-        CHECK(!o.letterbox_held() && o.letterbox_level() == 1.0f && !o.input_held() && o.input_blocked());
-        o.update(41, false, kDt);  // Lock_Controls(0): the block follows the script
+        o.update(40, true);
+        CHECK(!o.input_held() && o.input_blocked());
+        o.update(41, false);  // Lock_Controls(0): the block follows the script
         CHECK(!o.input_blocked());
-        o.update(42, true, kDt);   // a midtro locks again: P11 battles block again
+        o.update(42, true);  // a midtro locks again: P11 battles block again
         CHECK(o.input_blocked());
-        o.script_letterbox(false);  // Letter_Box_Out: the script's bars slide out (story box); this overlay's go at once
-        o.update(43, false, 0.25f);
-        CHECK(o.letterbox_level() == 0.0f && !o.input_blocked());
         o.reset();
-        CHECK(o.letterbox_level() == 0.0f && !o.input_blocked() && !o.letterbox_held());
+        CHECK(!o.input_blocked() && !o.input_held());
     }
-    {  // no script ever takes over: both holds end kHandOverFrames after the start (battle started at frame 10)
+    {  // no script ever takes over: the hold ends kHandOverFrames after the start (battle started at frame 10)
         O o;
-        o.begin(true, true, 10);
-        o.update(10 + O::kHandOverFrames - 1, false, kDt);
-        CHECK(o.letterbox_held() && o.input_blocked() && o.letterbox_level() == 1.0f);
-        o.update(10 + O::kHandOverFrames, false, kDt);
-        CHECK(!o.letterbox_held() && !o.input_held() && !o.input_blocked() && o.letterbox_level() < 1.0f);
-        o.update(11 + O::kHandOverFrames, false, 1.0f);
-        CHECK(o.letterbox_level() == 0.0f);
+        o.begin(true, 10);
+        o.update(10 + O::kHandOverFrames - 1, false);
+        CHECK(o.input_held() && o.input_blocked());
+        o.update(10 + O::kHandOverFrames, false);
+        CHECK(!o.input_held() && !o.input_blocked());
     }
-    {  // P10 with P9 = 1 (no letterbox), P11 0: nothing held; a script lock does not block a battle without P11
+    {  // P11 0: nothing held; a script lock does not block a battle without P11
         O o;
-        o.begin(false, false, 0);
-        o.update(1, true, kDt);
-        CHECK(o.letterbox_level() == 0.0f && !o.input_blocked() && !o.letterbox_held() && !o.input_held());
-        o.script_letterbox(true);  // the scripts' letterbox is the story box's, in any battle: nothing drawn here
-        o.update(2, true, 0.5f);
-        CHECK(o.letterbox_level() == 0.0f && !o.input_blocked());
+        o.begin(false, 0);
+        o.update(1, true);
+        CHECK(!o.input_blocked() && !o.input_held());
     }
-    std::printf("linked overlay: P10 letterbox / P11 block / hand-over checked\n");
+    std::printf("linked overlay: P11 block / hand-over checked\n");
+}
+
+// #998 (0x28f590 / 0x52d10 -> overlay update 0x44bc90 [H]): what a story-linked battle opens with.
+void battle_start_overlay_test() {
+    using game::BattleStartKind;
+    using game::battle_start_overlay;
+    auto same = [](const game::BattleStartOverlay& o, bool fade, bool box, bool block) {
+        return o.fade == fade && o.letterbox == box && o.input_block == block;
+    };
+    // a new start: P10 -> Fade_On (black until the script fades in), P11 -> Letter_Box_On + the input block
+    CHECK(same(battle_start_overlay(true, true, true, BattleStartKind::New), true, true, true));     // UM01 Kessel
+    CHECK(same(battle_start_overlay(true, true, false, BattleStartKind::New), true, false, false));  // most story links
+    CHECK(same(battle_start_overlay(true, false, true, BattleStartKind::New), false, true, true));
+    CHECK(same(battle_start_overlay(true, false, false, BattleStartKind::New), false, false, false));
+    // the [AutoSave] load re-applies GMM+0x34 (P10) to the fade, the bars and the block; P11 is not saved there
+    CHECK(same(battle_start_overlay(true, true, false, BattleStartKind::AutoSaveLoad), true, true, true));
+    CHECK(same(battle_start_overlay(true, false, true, BattleStartKind::AutoSaveLoad), false, false, false));
+    // any other save: the overlay comes back with the game (#1014), nothing from the start flags
+    CHECK(same(battle_start_overlay(true, true, true, BattleStartKind::SaveLoad), false, false, false));
+    // not a story link: nothing
+    for (const BattleStartKind k : {BattleStartKind::New, BattleStartKind::AutoSaveLoad, BattleStartKind::SaveLoad})
+        CHECK(same(battle_start_overlay(false, true, true, k), false, false, false));
+    std::printf("battle start overlay: P10 fade / P11 bars and block / [AutoSave] reload checked\n");
 }
 
 // Story dialog script parse (story_script.hpp): colours, waits, cues, movie, EXTRA_TEXT, chapters.
@@ -4264,6 +4277,7 @@ int main() {
     movie_frame_cue_test();         // mcx4 t13
     story_ui_test();
     linked_overlay_test();
+    battle_start_overlay_test();
     story_script_test();
     holocron_summary_test();  // q6 t14
     completed_tab_shown_test();  // mcx4 t14

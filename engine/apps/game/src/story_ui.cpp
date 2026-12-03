@@ -206,42 +206,41 @@ uint64_t StoryUiFeed::raised_total() const {
     return t;
 }
 
+// --- battle_start_overlay (story_ui.hpp) ---
+BattleStartOverlay battle_start_overlay(bool linked, bool p10, bool p11, BattleStartKind kind) {
+    BattleStartOverlay o;
+    if (!linked) return o;
+    switch (kind) {
+        case BattleStartKind::New:  // 0x28f590: P10 -> overlay +0xf, P11 -> +0xe and 0x140a28c91
+            o.fade = p10;
+            o.letterbox = o.input_block = p11;
+            break;
+        case BattleStartKind::AutoSaveLoad:  // 0x52d10: GMM+0x34 (P10) -> +0xf, +0xe and 0x140a28c91
+            o.fade = o.letterbox = o.input_block = p10;
+            break;
+        case BattleStartKind::SaveLoad: break;
+    }
+    return o;
+}
+
 // --- LinkedBattleOverlay (story_ui.hpp) ---
-void LinkedBattleOverlay::begin(bool letterbox, bool input_block, uint32_t battle_frame) {
+void LinkedBattleOverlay::begin(bool input_block, uint32_t battle_frame) {
     reset();
     start_ = battle_frame;
-    block_ = input_block;
-    letterbox_hold_ = letterbox;
-    input_hold_ = input_block;
-    blocked_ = input_block;
-    if (letterbox) bars_.show();
+    block_ = input_hold_ = blocked_ = input_block;
 }
 
 void LinkedBattleOverlay::reset() {
-    bars_.remove();
     start_ = 0;
-    block_ = letterbox_hold_ = input_hold_ = blocked_ = false;
-}
-
-// the script's own bars (Letter_Box_In / Out with their times) are the story box's (App::story_box_); this overlay
-// only ends its battle-start hold. A held bar stays up until the script's bars take over; Out drops it at once so the
-// two slides are not drawn on top of each other.
-void LinkedBattleOverlay::script_letterbox(bool in) {
-    letterbox_hold_ = false;
-    if (!in) bars_.remove();
+    block_ = input_hold_ = blocked_ = false;
 }
 
 void LinkedBattleOverlay::script_controls() { input_hold_ = false; }
 
-void LinkedBattleOverlay::update(uint32_t battle_frame, bool script_locked, float dt_seconds) {
+void LinkedBattleOverlay::update(uint32_t battle_frame, bool script_locked) {
     const bool late = battle_frame >= start_ && battle_frame - start_ >= kHandOverFrames;
-    if (letterbox_hold_ && late) {
-        letterbox_hold_ = false;
-        bars_.slide_out();
-    }
     if (input_hold_ && late) input_hold_ = false;
     blocked_ = block_ && (input_hold_ || script_locked);
-    bars_.update(dt_seconds);
 }
 
 }  // namespace alamo::game

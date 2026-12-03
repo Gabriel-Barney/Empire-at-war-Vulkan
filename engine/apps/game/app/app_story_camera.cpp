@@ -268,11 +268,20 @@ void App::story_script_mode_check() {
         story_overlay_restore(*story_overlay_pending_);
         story_overlay_pending_.reset();
     }
+    // #998 (story_ui.hpp battle_start_overlay; retail 0x44bc90 once the mode's pre-start hold ends): a story-linked
+    // battle's P10 Fade_On and P11 Letter_Box_On, before the battle's first tick (the load screen holds the sim), on top of
+    // a loaded game's restored overlay as retail's [AutoSave] load does. Black stays until the script fades in.
+    if (story_start_pending_ && battles_seen_ != story_start_battle_) story_start_pending_.reset();
+    if (story_start_pending_ && screen() == Screen::Battle) {
+        if (story_start_pending_->fade) story_fade_.on();
+        if (story_start_pending_->letterbox) story_box_.on();
+        story_start_pending_.reset();
+    }
 }
 
 // #1014 (retail's cinematic overlay is saved with the game, 0x44c120 / 0x44b770 [H]): the fade on the render clock, the
-// bars on the overlay clock, each relative to its clock. [port] Retail's +0x83 "fade in from black on load" byte is
-// unsettled and not ported.
+// bars on the overlay clock, each relative to its clock. [port] Retail's +0x83 byte (a 1 s fade-in from
+// black; 0x28f590 sets it to !P10, docs/re/LINKED_BATTLE_START_OVERLAY.md) is not ported.
 void App::story_overlay_write(ByteWriter& w) const {
     story_fade_.write(w, now_s_);
     story_box_.write(w, story_clock_.now());
@@ -432,7 +441,10 @@ void App::story_camera_commands() {
     }
 }
 
-// The fade quad over everything but the cursor (§1.3), on the top layer of the dialogs list.
+// The fade quad (§1.3) over the world, the HUD and the bars, under the GUI dialogs (#998): retail adds it, as the bars,
+// to layer list 2 of the GUI scene 0x140a619f0 (0x25c2b0, called only by the overlay); the GUI components add theirs
+// to list 4 (0x25c190 / 0x25c100) and the scene draws its six lists in order (0x25c8c0) [H]. Here: dialogs layer 0,
+// added with the bars before GuiManager::build, whose dialog k draws on layer k.
 void App::build_story_fade(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const {
     const float a = story_fade_.alpha(now_s_);
     if (!(a > 0.0f)) return;
@@ -440,7 +452,7 @@ void App::build_story_fade(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uin
     q.min = canvas.pixel_to_canvas(0.0f, static_cast<float>(h));
     q.max = canvas.pixel_to_canvas(static_cast<float>(w), 0.0f);
     q.color = {0, 0, 0, static_cast<uint8_t>(std::clamp(a, 0.0f, 1.0f) * 255.0f + 0.5f)};
-    dl.add(ui::kHudLayers - 1, ui::HudList::Alpha, q);
+    dl.add(0, ui::HudList::Alpha, q);
 }
 
 }  // namespace alamo_game_app

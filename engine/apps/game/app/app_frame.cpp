@@ -243,6 +243,7 @@ bool App::render_frame() {
     if ((galactic || battle_hud) && !bench_active()) build_encyclopedia(hud_list, *canvas);  // BM2a: no tooltips
     if (!bench_active()) build_story_overlay(hud_list, *canvas);  // story text lines, advisor hint (and the pointers)
     if (battle_view || galactic) draw_letterbox(dialogs, *canvas, w, h);  // cinematic letterbox, over the world, under the dialogs
+    build_story_fade(dialogs, *canvas, w, h);  // Fade_Screen_In / _Out, Fade_On / _Off (render clock), under the dialogs too
     // OI host: the attract demo world under the menu. GuiManager's backdrop paints an opaque black fill under the
     // MenuBack_overlay quad, which would hide the world: left out while the demo is drawn [port: until engine/ui draws the
     // overlay alone - stretched to the window, straight alpha - over a world, legacy docs/re/MAIN_MENU_BACKGROUND.md §6.4].
@@ -284,7 +285,6 @@ bool App::render_frame() {
             dialogs.add(ui::kHudLayers - 1, ui::HudList::Alpha, q);
         }
     }
-    build_story_fade(dialogs, *canvas, w, h);  // Fade_Screen_In / _Out, Fade_On / _Off (render clock)
     // Playtest QA D1: the end-of-battle hold ends in a fade to black over its last 2 s [port]
     if (const sim::TacticalBattle* hb = battle(); hb && hb->end_hold_active()) {
         const float fade = 1.0f - std::min(static_cast<float>(hb->end_hold_frames_left()) / 60.0f, 1.0f);
