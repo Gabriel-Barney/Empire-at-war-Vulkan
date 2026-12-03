@@ -460,6 +460,65 @@ void test_planet_info() {
           !s.can_see_planet_info(pEmp, rC, static_cast<PI>(200)));
 }
 
+// #1025: who owns a planet, as the local player sees it (0x50bf10 [H]), and the galaxy map's colour owner (0x3ea1b0).
+void test_planet_owner() {
+    std::printf("  planet owner visibility\n");
+    {
+        World w;  // Empire local (Evil_Default 0): C (Rebel, infantry on the surface) and D (Underworld) unseen
+        GalacticSim& s = w.sim;
+        CHECK(s.can_see_planet_owner(pEmp, rA));  // own planet
+        CHECK(!s.can_see_planet_owner(pEmp, rC) && !s.can_see_planet_owner(pEmp, rD));
+        // The map colour also needs the raw revealed byte: A is the home reveal, C is not revealed.
+        s.set_planet_revealed(rA, true);
+        CHECK(s.map_owner(pEmp, rA) == pEmp && s.map_owner(pEmp, rC) == kNoPlayer);
+        VisibilityKey k;
+        k.object = 77;
+        // Planet_Ownership (0x1).
+        CHECK(s.add_visibility_modifier(rC, pEmp, k, kVisPlanetOwnership, -1.0f) && s.can_see_planet_owner(pEmp, rC));
+        CHECK(s.map_owner(pEmp, rC) == kNoPlayer);  // still unrevealed
+        s.set_planet_revealed(rC, true);
+        CHECK(s.map_owner(pEmp, rC) == pReb);
+        // Planet_Starbase_Stealth skips the 0x1 test; Planet_Groundbase_Stealth too.
+        w.rules.types[tPC].starbase_stealth = true;
+        CHECK(!s.can_see_planet_owner(pEmp, rC) && s.map_owner(pEmp, rC) == kNoPlayer);
+        w.rules.types[tPC].starbase_stealth = false;
+        w.rules.types[tPC].groundbase_stealth = true;
+        CHECK(!s.can_see_planet_owner(pEmp, rC));
+        w.rules.types[tPC].groundbase_stealth = false;
+        CHECK(s.remove_visibility_modifier(rC, pEmp, k) && !s.can_see_planet_owner(pEmp, rC));
+        // Ground company contents (0x100) with a live Rebel surface unit.
+        CHECK(s.add_visibility_modifier(rC, pEmp, k, kVisGroundCompanyContents, -1.0f) && s.can_see_planet_owner(pEmp, rC));
+        CHECK(s.remove_visibility_modifier(rC, pEmp, k));
+        // Starbase level (0x2) only counts with a starbase (level > 0).
+        CHECK(s.add_visibility_modifier(rC, pEmp, k, kVisStarbaseLevel, -1.0f) && !s.can_see_planet_owner(pEmp, rC));
+        CHECK(static_cast<bool>(s.spawn_unit(pReb, rC, tSB)) && s.planets()[rC].starbase_level == 1);
+        CHECK(s.can_see_planet_owner(pEmp, rC));
+        CHECK(s.remove_visibility_modifier(rC, pEmp, k) && !s.can_see_planet_owner(pEmp, rC));
+        // Ground base level (0x4) with a structure there.
+        CHECK(s.add_visibility_modifier(rC, pEmp, k, kVisGroundBaseLevel, -1.0f) && !s.can_see_planet_owner(pEmp, rC));
+        CHECK(static_cast<bool>(s.spawn_unit(pReb, rC, tOLRS)) && s.can_see_planet_owner(pEmp, rC));
+        CHECK(s.remove_visibility_modifier(rC, pEmp, k));
+        // Corruption bypass for a Benefits_From_Corruption faction (the Underworld), not for the Empire.
+        s.set_corruption(rD, 1, pUnd);
+        CHECK(!s.can_see_planet_owner(pEmp, rD));
+        s.set_corruption(rC, 1, pUnd);
+        CHECK(s.can_see_planet_owner(pUnd, rC));
+        // Invalid inputs.
+        CHECK(!s.can_see_planet_owner(-1, rA) && !s.can_see_planet_owner(pEmp, 99) && s.map_owner(pEmp, 99) == kNoPlayer);
+    }
+    {
+        World w;  // an own fleet in orbit shows the owner (not under Planet_Groundbase_Stealth)
+        GalacticSim& s = w.sim;
+        CHECK(static_cast<bool>(s.spawn_unit(pEmp, rC, tFrigate)) && s.can_see_planet_owner(pEmp, rC));
+        w.rules.types[tPC].groundbase_stealth = true;
+        CHECK(!s.can_see_planet_owner(pEmp, rC));
+    }
+    {
+        World r(pReb);  // Rebel local (Good_Default 0x11 has Planet_Ownership): every owner is seen
+        CHECK(r.sim.can_see_planet_owner(pReb, rA) && r.sim.can_see_planet_owner(pReb, rD));
+    }
+}
+
 // PlayerView::ownership_visible / local_orbit_visible = the LOCAL mask bits 0x1 / 0x10 (whatever the mover).
 void test_player_view() {
     std::printf("  player view\n");
@@ -631,6 +690,7 @@ int main() {
     test_story();
     test_api();
     test_planet_info();
+    test_planet_owner();
     test_player_view();
     test_player_view_ai_perceived();
     test_determinism();

@@ -1245,6 +1245,17 @@ public:
     bool can_see_planet_info(int32_t player, PlanetIndex planet, PlanetInfo what) const;
     bool can_see_starbase_info(int32_t player, PlanetIndex planet) const;    // PlanetInfo::StarbaseLevel (0x50c420)
     bool can_see_groundbase_info(int32_t player, PlanetIndex planet) const;  // PlanetInfo::GroundBaseLevel (0x50b840)
+    // #1025 (0x50bf10 [H], decompile): whether `player` sees who owns `planet`. Yes when the planet is corrupted and the
+    // player's faction Benefits_From_Corruption, or its owner is the LOCAL player (retail compares with the local player,
+    // not `player`). Without Planet_Groundbase_Stealth: yes on visibility bit 0x1 (Planet_Ownership) when the type has no
+    // Planet_Starbase_Stealth, or with one of the player's fleets in orbit (D +0xc0 list). Then yes when the starbase
+    // level is visible (0x50c420) and > 0, the ground base level is visible (0x50b840) and > 0, or the ground company
+    // contents are visible (0x50b970) and a surface unit (D +0xe0) is alive; else no. Display only: nothing written.
+    bool can_see_planet_owner(int32_t player, PlanetIndex planet) const;
+    // #1025 (the galaxy-map pass 0x3ea1b0 [H]): the owner whose faction colour the map shows for `planet` to `player` -
+    // the planet name, value text, radar blip, ring and level pips. The owner when the raw revealed byte (D +0x2c9) is set
+    // and can_see_planet_owner(player, planet); else kNoPlayer (the Neutral faction's colour).
+    int32_t map_owner(int32_t player, PlanetIndex planet) const;
     static constexpr uint32_t kPlanetVisStarbase = kVisStarbaseLevel, kPlanetVisGroundbase = kVisGroundBaseLevel;
     // Victory events (SG 1.4). The super weapon of a battle at `planet` = the first live object in its orbit (fleet
     // order, member order) whose type has a Planet_Destruction_Ability [port: the conflict record's +0x28 id].
