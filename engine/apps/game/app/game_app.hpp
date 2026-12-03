@@ -778,6 +778,8 @@ private:
     // plots file (the STORY_MISSION_LOST name); story_ui_sent_ = notifications submitted.
     StoryUiFeed story_ui_;
     uint32_t zoom_planet_ = 0;
+    // #1022 (0x3d5050): the zoomed planet whose slot-0 fleets were last consolidated (0 = none, reset by a zoom out).
+    uint32_t consolidated_zoom_ = 0;
     std::string battle_plots_;
     uint64_t story_ui_sent_ = 0;
     void story_ui_step();

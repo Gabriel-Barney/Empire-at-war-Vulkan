@@ -1382,10 +1382,14 @@ void test_spawn_assemble() {
                   "comp[1].Get_Planet_Location() == PA "
                   "gp = ground[1].Get_Parent_Object() == PA") == "");
     CHECK(gnum(vm, "n") == 3.0 && gtrue(vm, "loc") && gtrue(vm, "gp"));
-    // Registered with the sim: the frigate joined the Empire's orbit fleet at A, the trooper and the company (one object,
-    // no member objects) landed on A's surface.
-    CHECK(live_objects() == before + 3);
-    CHECK(sim.fleets()[home].contents.size() == 2 && g.store->type(sim.fleets()[home].contents[1]) == frigate);
+    // Registered with the sim: the frigate is a new fleet of its own at A in slot 0 (#1022, 0x401660: its fleet object is
+    // the fourth new object), the trooper and the company (one object, no member objects) landed on A's surface.
+    CHECK(live_objects() == before + 4);
+    const std::vector<uint32_t> fa2 = sim.fleets_at(0, 0);
+    CHECK(fa2.size() == 2 && fa2[0] == home && sim.fleets()[home].contents.size() == 1);
+    if (fa2.size() == 2)
+        CHECK(sim.fleets()[fa2[1]].contents.size() == 1 && g.store->type(sim.fleets()[fa2[1]].contents[0]) == frigate &&
+              sim.fleets()[fa2[1]].slot == 0);
     const std::vector<objects::ObjectHandle> surface = sim.planets()[0].surface;
     CHECK(surface.size() == 3 && g.store->type(surface[1]) == trooper && g.store->type(surface[2]) == team);
     if (surface.size() != 3) return;

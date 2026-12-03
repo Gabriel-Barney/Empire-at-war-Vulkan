@@ -1612,8 +1612,11 @@ struct OiWorld {
     objects::ObjectStore store{objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids};
     SimRng rng{0x5151u};
     GalacticSim sim;
-    explicit OiWorld(std::vector<StartingForce> forces, float m = 1.0f) : rules(make_oi_rules(m)), sim(rules, store, rng) {
-        CHECK(sim.start(make_setup(std::move(forces))));
+    // join = GalacticSetup::starting_ships_join (#1022: false = a campaign's rule, each starting ship its own fleet)
+    explicit OiWorld(std::vector<StartingForce> forces, float m = 1.0f, bool join = true) : rules(make_oi_rules(m)), sim(rules, store, rng) {
+        GalacticSetup setup = make_setup(std::move(forces));
+        setup.starting_ships_join = join;
+        CHECK(sim.start(setup));
         sim.reveal_all_planets();  // GRC: not a fog test
     }
     void run(int n) {
@@ -1890,6 +1893,41 @@ void test_oi_company_transports() {
     (void)before;
     OiWorld h({{pEmpire, rA, tSB1}, {pEmpire, rA, tBarracks}, {pUnder, rA, tCorvette}});
     CHECK(h.sim.spawn_unit(pEmpire, rA, tOrbitCompany) && h.planet(rA).surface.size() == 1);
+}
+
+// #1022 (0x400b40 -> 0x401660 / 0x400f30 [H]): a created ship is a new fleet in slot 0, shared, never a join; a company
+// fleet in orbit takes slot 0, or the first of 1, 2 that no fleet of any owner holds when it is hidden.
+void test_created_fleets() {
+    std::printf("  #1022: created fleets\n");
+    OiWorld w({{pEmpire, rA, tSB1}, {pEmpire, rA, tBarracks}, {pEmpire, rA, tFrigate}, {pEmpire, rA, tFrigate}, {pUnder, rB, tCorvette}},
+              1.0f, false);
+    GalacticSim& s = w.sim;
+    // Starting_Forces: two ships, two fleets of one, both in slot 0.
+    std::vector<uint32_t> fl = s.fleets_at(rA, pEmpire);
+    CHECK(fl.size() == 2 && w.fl(fl[0]).contents.size() == 1 && w.fl(fl[1]).contents.size() == 1);
+    CHECK(w.fl(fl[0]).slot == 0 && w.fl(fl[1]).slot == 0 && s.fleet_in_slot(rA, pEmpire, 1) == kNoFleet);
+    // A spawned ship (story reward, production): a third fleet, slot 0 again.
+    const ObjectHandle ship = s.spawn_unit(pEmpire, rA, tFrigate);
+    const uint32_t sf = s.fleet_containing(ship);
+    CHECK(sf != kNoFleet && sf != fl[0] && sf != fl[1] && w.fl(sf).contents.size() == 1 && w.fl(sf).slot == 0);
+    CHECK(s.fleets_at(rA, pEmpire).size() == 3);
+    // Companies placed in orbit: hidden ones take 1, then 2, then (both held) 0; a visible one takes 0.
+    w.rules.types[tSmuggler].always_spawn_in_orbit = true;
+    const int8_t hidden_slots[] = {1, 2, 0};
+    for (const int8_t want : hidden_slots) {
+        const ObjectHandle c = s.spawn_unit(pEmpire, rA, tSmuggler);
+        const uint32_t cf = s.fleet_containing(c);
+        CHECK(cf != kNoFleet && s.hidden(c) && w.fl(cf).contents.size() == 1 && w.fl(cf).slot == want);
+    }
+    const ObjectHandle oc = s.spawn_unit(pEmpire, rA, tOrbitCompany);
+    CHECK(s.fleet_containing(oc) != kNoFleet && w.fl(s.fleet_containing(oc)).slot == 0);
+    // "No fleet of any owner": an Underworld fleet in slot 1 at B sends the Empire's hidden company to slot 2.
+    const uint32_t uf = w.sim.fleets_at(rB, pUnder)[0];
+    CHECK(s.execute(static_cast<uint8_t>(pUnder), fleet_management_event(kFleetSlot, commands::kNoObject, w.id(w.fl(uf).object),
+                                                                          commands::kNoObject, commands::kNoObject, 1)) == RejectReason::None);
+    CHECK(w.fl(uf).slot == 1);
+    const ObjectHandle cb = s.spawn_unit(pEmpire, rB, tSmuggler);
+    CHECK(s.fleet_containing(cb) != kNoFleet && w.fl(s.fleet_containing(cb)).slot == 2);
 }
 
 // SG 2.2: galactic stealth.
@@ -2382,9 +2420,12 @@ void test_magic_spawn_fleet_flag() {
     CHECK(f1 != kNoFleet && fl(f1).counts_for_starbase && refused());
     s.clear_starbase_count(m1);
     CHECK(!fl(f1).counts_for_starbase && !refused());
-    // 2. A normal spawn joins the first idle orbit fleet, the clear f1, which stays clear (a unit moved into a clear fleet
-    // does not count [H]).
+    // 2. A normal spawn is a new fleet of its own (#1022, 0x401660), which blocks; merged into the clear f1, f1 stays clear
+    // (a unit moved into a clear fleet does not count [H]).
     const ObjectHandle u = s.spawn_unit(pUnder, rA, tFrigate);
+    const uint32_t fu = s.fleet_containing(u);
+    CHECK(fu != kNoFleet && fu != f1 && fl(fu).counts_for_starbase && refused());
+    CHECK(op(kFleetMerge, oid(fl(f1).object), oid(fl(fu).object), none) == RejectReason::None && !fl(fu).alive);
     CHECK(s.fleet_containing(u) == f1 && !fl(f1).counts_for_starbase && !refused());
     // 3. Detached into a new fleet (set), the normal unit blocks; the clear f1 merged into it gives a set fleet.
     CHECK(op(kFleetDetach, pa, none, oid(u)) == RejectReason::None);
@@ -2392,9 +2433,10 @@ void test_magic_spawn_fleet_flag() {
     CHECK(f2 != kNoFleet && f2 != f1 && fl(f2).counts_for_starbase && refused());
     CHECK(op(kFleetMerge, oid(fl(f2).object), oid(fl(f1).object), none) == RejectReason::None && !fl(f1).alive);
     CHECK(fl(f2).contents.size() == 2 && fl(f2).counts_for_starbase && refused());
-    // 4. A magic spawn joins f2; sharing it, the clear does nothing; formed alone (op 0 with no target) and cleared, its
-    // own fleet is clear, and f2 still blocks.
+    // 4. A magic spawn (its own fleet, #1022) merged into f2; sharing it, the clear does nothing; formed alone (op 0 with no
+    // target) and cleared, its own fleet is clear, and f2 still blocks.
     const ObjectHandle m2 = s.magic_spawn(pUnder, rA, tFrigate, false, false);
+    CHECK(op(kFleetMerge, oid(fl(f2).object), oid(fl(s.fleet_containing(m2)).object), none) == RejectReason::None);
     CHECK(s.fleet_containing(m2) == f2);
     s.clear_starbase_count(m2);
     CHECK(fl(f2).counts_for_starbase && refused());
@@ -3824,6 +3866,7 @@ int main(int argc, char** argv) {
         test_grc_reveal();
         test_grc_corruption_transition();
         test_oi_company_transports();
+        test_created_fleets();
         test_oi_stealth();
         test_oi_base_info();
         test_oi_buildability();

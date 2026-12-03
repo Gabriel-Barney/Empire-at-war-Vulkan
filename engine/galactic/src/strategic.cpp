@@ -88,12 +88,22 @@ bool GalacticSim::place_company(int32_t player, PlanetIndex planet, uint32_t typ
         return true;
     }
     const ObjectHandle h = spawn(player, planet, type, {});  // the transport first, then its fleet
-    const uint32_t f = create_fleet(player, planet);
+    const uint32_t f = create_fleet(player, planet, company_orbit_slot(planet, h));
     fleets_[f].contents.push_back(h);
     fleets_[f].carried.push_back(0);
     fleet_member_joined(f, h);
     last_spawn_ = h;
     return true;
+}
+
+int32_t GalacticSim::company_orbit_slot(PlanetIndex planet, ObjectHandle transport) const {
+    if (!valid_planet(planet) || !hidden(transport)) return 0;
+    for (const int32_t s : {1, 2}) {  // 0x431c20 / 0x3f6d90: held by no fleet of any owner
+        bool held = false;
+        for (uint32_t g : planets_[planet].orbit) held = held || (fleets_[g].alive && !fleets_[g].moving && fleets_[g].slot == s);
+        if (!held) return s;
+    }
+    return 0;
 }
 
 // ---- SG 1.3: buildability --------------------------------------------------------------------------------------------------

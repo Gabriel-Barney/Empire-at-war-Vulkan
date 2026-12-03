@@ -918,7 +918,11 @@ void test_autoresolve_bypass_rules() {
         w.rules.types[tCorvette].prevents_story_autoresolve = true;
         const uint32_t fb = w.fleet(rB, pEmpire);
         CHECK(fb != kNoFleet && !w.sim.fleets()[fb].story_autoresolve_lock);
-        const ObjectHandle joined = w.sim.spawn_unit(pEmpire, rB, tCorvette);
+        const ObjectHandle joined = w.sim.spawn_unit(pEmpire, rB, tCorvette);  // its own fleet (#1022), merged into fb
+        const auto oid = [&w](ObjectHandle h) { return static_cast<uint32_t>(w.store.id(h)); };
+        CHECK(w.sim.execute(pEmpire, fleet_management_event(kFleetMerge, oid(w.sim.fleets()[fb].object),
+                                                            oid(w.sim.fleets()[w.sim.fleet_containing(joined)].object), commands::kNoObject)) ==
+              commands::RejectReason::None);
         CHECK(w.sim.fleet_containing(joined) == fb && w.sim.fleets()[fb].story_autoresolve_lock);
         CHECK(w.sim.destroy_object(joined) && w.sim.fleets()[fb].alive);
         w.rules.types[tCorvette].prevents_story_autoresolve = false;

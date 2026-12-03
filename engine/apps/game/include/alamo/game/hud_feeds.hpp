@@ -147,6 +147,10 @@ ui::HudBuildOption::Block galactic_build_block(commands::RejectReason why);
 const char* galactic_announcement(const galactic::GalacticSim& g, const galactic::GalacticEvent& e, int32_t local_player);
 std::vector<std::u32string> droid_log_rows(std::u32string_view day_text, int32_t cycle, std::u32string_view text, std::u32string_view separator);
 std::vector<PlanetIndex> fleet_drag_route(const galactic::GalacticSim& g, int32_t local_player, uint32_t fleet_id, PlanetIndex target);
+// #1022 (0x3d5050 [H]): the local player's slot-0 consolidation at a planet. Every fleet of `local_player` in orbit slot 0
+// there (orbit order, 0x3f9370) after the first merges into the first: one FleetManagement merge (op 3, all units) each.
+// Retail queues these on a zoom into the planet (0x3e4660 / 0x3e49f0) and on a close-up orbit-button drag or move.
+std::vector<commands::EventData> slot0_consolidation(const galactic::GalacticSim& g, int32_t local_player, PlanetIndex planet);
 // #459 (docs/re/HOLOCRON_SUMMARY_SORT.md "Key 8 and the Upgrades icons", 0x10b0f0 / 0x11c020 [H]): a planet's Holocron
 // Upgrades values. `count` = sort key 8 (every record, no owner filter); `types` = the first 8 records' types, for the
 // IDC_HERO<row>_ICON0..7 icons.

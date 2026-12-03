@@ -335,8 +335,8 @@ static RunResult run(const render::GalacticWorld& w, const RunSpec& spec) {
             ++out.slot_checked;
             out.slot_mismatch += f.slot != want ? 1u : 0u;
             out.slotted += f.slot >= 0 ? 1u : 0u;
-            if (f.slot >= 0 && f.slot < 3) {
-                // unique among the owner's fleets at that planet
+            if (f.slot >= 1 && f.slot < 3) {
+                // 1 and 2 are unique among the owner's fleets at that planet; slot 0 may be shared (#1022, 0x401660)
                 for (const render::GalacticFleetSnap& o : snap->fleets)
                     if (&o != &f && o.owner == f.owner && o.planet == f.planet && o.planet != kInvalidPlanet && o.slot == f.slot)
                         ++out.slot_mismatch;
