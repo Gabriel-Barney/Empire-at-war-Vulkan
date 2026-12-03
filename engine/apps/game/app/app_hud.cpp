@@ -721,13 +721,19 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     f.planets = planets;
     hud_planet_ids_.clear();
     for (const ui::GalacticPlanetInfo& i : planets) hud_planet_ids_.push_back(i.planet);
+    // #1125: the production orders given while paused apply at the first tick after unpause (no tick runs while paused);
+    // the HUD shows their outcome at once, as retail runs them at once (game::paused_production).
+    std::shared_ptr<const PausedProduction> paused;
+    if (g && session_ && session_->paused())
+        if (PausedProduction pp = paused_production(*g, local_player(), session_->pending_orders(local_player())); !pp.planets.empty())
+            paused = std::make_shared<const PausedProduction>(std::move(pp));
     if (g) {
-        f.credits = static_cast<int64_t>(g->credits(local_player()));
+        f.credits = static_cast<int64_t>(paused ? paused->credits : g->credits(local_player()));
         f.day = g->galactic_day();
         f.tech = g->players()[static_cast<size_t>(local_player())].tech_level;
         // ui ask 7: population used / capacity. #1031 (0x3e8a80 [H]): Text_Day_Credits = "$ %d" of round(Player_Income(local,
         // consume 0)), the next cycle's income (already non-zero on day 1), not the last payment.
-        f.pop = g->population_used(local_player());
+        f.pop = g->population_used(local_player()) + (paused ? paused->population : 0);
         f.pop_cap = g->population_capacity(local_player());
         f.income = static_cast<int64_t>(std::lround(g->player_income_preview(local_player())));
         // HUD_GAPS §4: the day pips = the fiscal-cycle timer (mode frame - cycle start) / round(30 x Fiscal_Cycle_Time).
@@ -927,13 +933,14 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     // the type in the planet's queues; structure = ground / orbital structure or starbase (b_Create_NN);
     // production_disabled = the player's production-disabled list (REMAINING_GAPS §1.5).
     // ui4 t12 (GALACTIC_DIALOGS §5.1.1): row = GUI_Row 0 -> 0 (lower pads), else 1 (upper pads).
-    f.providers.build_options = [s, types, otypes = &data_.types](uint32_t planet, std::vector<ui::GalacticBuildOption>& out) {
+    f.providers.build_options = [s, types, otypes = &data_.types, paused](uint32_t planet, std::vector<ui::GalacticBuildOption>& out) {
         const galactic::GalacticSim* gs = s ? s->galaxy() : nullptr;
         if (!gs) return;
         const PlanetIndex pi = planet_index(*gs, planet);
         if (pi == kInvalidPlanet) return;
         out = galactic_build_options(*gs, s->local_player(), pi,
                                      [types](uint32_t t) { return t < types->size() ? (*types)[t].icon_name : std::string(); });
+        if (paused) apply_paused_production(*paused, *gs, s->local_player(), pi, out);  // #1125
         // mcx4 t14 (§5.1.1 step 1): a type with no Build_Tab_* flag is never listed.
         std::erase_if(out, [otypes](const ui::GalacticBuildOption& o) {
             const auto t = static_cast<objects::TypeIndex>(o.type_index);
@@ -956,13 +963,36 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     // GALACTIC_DIALOGS §5.2: the selected planet's build queues (the local player's entries, head first): space queue on
     // queue00..04, ground queue on queue05..09 (HudQueueEntry::land); the head's timer gives the dial. A click cancels
     // through Production {cancel, queue, index} at the planet.
-    f.providers.build_queue = [s, types, sel = selected_planet_](std::vector<ui::HudQueueEntry>& out) {
+    f.providers.build_queue = [s, types, sel = selected_planet_, paused](std::vector<ui::HudQueueEntry>& out) {
         const galactic::GalacticSim* gs = s ? s->galaxy() : nullptr;
         if (!gs || sel == 0) return;
         const PlanetIndex pi = planet_index(*gs, sel);
         if (pi == kInvalidPlanet) return;
         const int32_t me = s->local_player();
         const int32_t now = gs->frame();
+        // #1125: while paused, the queues as the orders will leave them; an ordered item waits at 0 %, and a click on it
+        // cancels it by its index after the buys (the cancel drains after them).
+        if (const auto* pq = paused ? paused->at(pi) : nullptr) {
+            for (const uint32_t q : {static_cast<uint32_t>(galactic::kSpaceQueue), static_cast<uint32_t>(galactic::kGroundQueue)})
+                for (size_t i = 0; i < (*pq)[q].size() && i <= 0xFFu; ++i) {
+                    const PausedQueueEntry& pe = (*pq)[q][i];
+                    if (pe.player != me || pe.type > 0xFFFFu) continue;
+                    ui::HudQueueEntry e;
+                    e.type_index = static_cast<uint16_t>(pe.type);
+                    e.icon = pe.type < types->size() ? (*types)[pe.type].icon_name : std::string();
+                    if (i == 0 && !pe.pending && pe.real_index == 0) {
+                        const galactic::BuildEntry& b = gs->queue_of(pi, q)[0];
+                        e.progress = b.duration > 0 ? std::clamp(static_cast<float>(now - b.start) / static_cast<float>(b.duration), 0.0f, 1.0f)
+                                                    : 0.0f;
+                    }
+                    e.location = sel;
+                    e.queue = static_cast<uint8_t>(q);
+                    e.index = static_cast<uint8_t>(i);
+                    e.land = q == galactic::kGroundQueue;
+                    out.push_back(std::move(e));
+                }
+            return;
+        }
         for (const uint32_t q : {static_cast<uint32_t>(galactic::kSpaceQueue), static_cast<uint32_t>(galactic::kGroundQueue)}) {
             const std::span<const galactic::BuildEntry> queue = gs->queue_of(pi, q);
             for (size_t i = 0; i < queue.size() && i <= 0xFFu; ++i) {

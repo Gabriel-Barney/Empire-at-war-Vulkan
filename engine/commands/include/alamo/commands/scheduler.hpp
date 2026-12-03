@@ -88,6 +88,9 @@ public:
     uint64_t now() const;        // tick local submissions are stamped with
     uint64_t next_tick() const;  // next tick drain() expects
     size_t pending() const;      // queued, not yet drained
+    // #1125: a copy of the queued commands in drain order (scheduled tick, player, sequence), nothing drained - what a
+    // UI previews while paused (STAMPING above).
+    std::vector<Command> queued() const;
     // An identical command (header and payload) is queued for its scheduled tick (replay from a save:
     // the save's queue already holds commands the stream recorded when they were drained).
     bool is_queued(const Command& c) const;

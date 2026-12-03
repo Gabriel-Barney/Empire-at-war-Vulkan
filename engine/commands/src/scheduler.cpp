@@ -150,6 +150,18 @@ uint64_t CommandScheduler::next_tick() const {
     std::lock_guard lock(mu_);
     return next_tick_;
 }
+std::vector<Command> CommandScheduler::queued() const {
+    std::lock_guard lock(mu_);
+    std::vector<Command> out;
+    for (const auto& [t, v] : queued_) {  // tick ascending
+        const size_t first = out.size();
+        out.insert(out.end(), v.begin(), v.end());
+        std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(),
+                  [](const Command& a, const Command& c) { return drain_order_less(a.header, c.header); });
+    }
+    return out;
+}
+
 size_t CommandScheduler::pending() const {
     std::lock_guard lock(mu_);
     size_t n = 0;

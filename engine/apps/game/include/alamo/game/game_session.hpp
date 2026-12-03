@@ -152,6 +152,9 @@ public:
     // Pause / resume (a command-stream entry; see game_session.cpp). True when the request was submitted.
     bool set_paused(bool pause);
     bool paused() const { return paused_; }
+    // #1125: `player`'s orders in the command scheduler, not applied yet (drain order). While paused they wait for the
+    // first tick after unpause (no tick runs while paused); the HUD previews them (game::paused_production).
+    std::vector<commands::EventData> pending_orders(int32_t player) const;
     bool pause_requested() const { return paused_ || pause_pending_; }
     uint64_t pause_events() const { return pause_events_; }
 
