@@ -16,7 +16,8 @@
 //                                   key-capture edits bound to the P2 HotkeyTable, Accept syncs P1 Bindings), Gameplay
 //                                   (IDD_GAMEPLAY_OPTIONS_DIALOG)
 //   IDD_GAME_OPTIONS_DIALOG (pause) Save -> IDD_SAVE_GAME_DIALOG, Load -> IDD_LOAD_GAME_DIALOG, Options ->
-//                                   IDD_IN_GAME_OPTIONS_DIALOG, Quit -> confirm -> QuitToMainMenu, Resume / Esc
+//                                   IDD_IN_GAME_OPTIONS_DIALOG, Quit -> "Quit Current Game?" in place of the menu
+//                                   (#1095; No / Esc bring the menu back) -> QuitToMainMenu, Resume / Esc
 //   IDD_SAVE_GAME_DIALOG /          N1 / t09: the list shows SaveGameInfo::label (provider order); selecting a row puts
 //   IDD_LOAD_GAME_DIALOG            its name in the save edit; Save on an existing name (save_exists) and Delete ask on
 //                                   IDD_DIALOG_BOX_QUIT_CONFIRM (TEXT_SAVE_CONFIRM / TEXT_DELETE_CONFIRM, the save name
@@ -583,6 +584,7 @@ private:
     void close_multiplayer_gap(GuiDialog& d);
     void fill_campaign_select(GuiDialog& d);
     void new_campaign(std::vector<MenuAction>& out);
+    void back_to_pause_menu();  // #1095: No / Esc on the in-game quit question reopen the Esc menu
     void fill_custom_staging(GuiDialog& d);
     void fill_skirmish(GuiDialog& d);
     void fill_skirmish_slots(GuiDialog& d);  // the player rows for the selected map's player count
