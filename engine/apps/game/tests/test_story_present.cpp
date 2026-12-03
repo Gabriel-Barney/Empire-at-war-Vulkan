@@ -670,6 +670,28 @@ void handler_test() {
     CHECK(cues.size() == 1 && cues[0].kind == game::StoryMediaCue::Kind::Sfx && cues[0].name == "Unit_Select_SFX");
 }
 
+// #1053 (0x31d750 per frame, 0x2dff30 at add [H]): the text column hangs from the screen's top-left corner (HUD +0x10dc /
+// +0x10e0), 5 right and 10 down; the plate is the back width + 5 wide, or the whole canvas while the cinematic camera runs.
+void text_layout_test() {
+    const auto near = [](float a, float b) { return a > b - 0.001f && a < b + 0.001f; };
+    // 4:3 at 1024 x 768: the corner is (-512, 384), one canvas unit a pixel.
+    game::StoryTextLayout l = game::story_text_layout(-512.0f, 384.0f, 1024.0f, 1.0f, 1.0f, 2, false);
+    CHECK(near(l.left, -507.0f) && near(l.first_y, 374.0f) && near(l.line_step, 11.0f));
+    CHECK(near(l.plate_w, 517.0f) && near(l.plate_h, 26.0f));          // 2 lines of 11 + 4 pixels
+    CHECK(near(l.plate_cx, -512.0f + 258.5f + 3.0f));                    // corner + W/2, then 3 pixels right
+    CHECK(near(l.plate_cy, 374.0f + 5.5f - 11.0f));                      // midway between line 0's top and line 1's bottom
+    CHECK(near(l.wrap_width, 503.0f));                                   // (int)512 - 9
+    // Hor+ 16:9 (canvas 1365.33 wide) at 2x pixels: the pixel terms halve; the cinematic camera widens plate and wrap.
+    const float w = 1024.0f * 16.0f / 12.0f;
+    l = game::story_text_layout(-0.5f * w, 384.0f, w, 0.5f, 0.5f, 3, true);
+    CHECK(near(l.left, -0.5f * w + 5.0f) && near(l.first_y, 374.0f));
+    CHECK(near(l.plate_w, w) && near(l.plate_h, 33.0f + 2.0f) && near(l.plate_cx, 1.5f));
+    CHECK(near(l.plate_cy, 374.0f + 5.5f - 16.5f) && near(l.wrap_width, w - 9.0f));
+    // No line: no plate.
+    l = game::story_text_layout(-512.0f, 384.0f, 1024.0f, 1.0f, 1.0f, 0, false);
+    CHECK(l.plate_h == 0.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -682,5 +704,6 @@ int main() {
     hint_queue_test();
     save_test();  // ref4 t01
     handler_test();  // ref5 t02
+    text_layout_test();  // #1053
     return alamo::test::report("alamo_game_story_present_tests");
 }

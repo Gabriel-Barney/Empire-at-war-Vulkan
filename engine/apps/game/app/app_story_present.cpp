@@ -16,10 +16,8 @@ namespace alamo_game_app {
 namespace {
 // tutorial_text_back (COMMANDBARCOMPONENTS.XML): i_tooltip_back.tga, colour 255 255 255 220, base layer 8; tutorial_text:
 // EmpireAtWar-Medium 6 pt, outline, left justified, 11 units a line. The block's width is the back component's.
-constexpr float kBackWidth = 512.0f, kLineStep = 11.0f, kTextInset = 9.0f;
+constexpr float kBackWidth = 512.0f, kLineStep = 11.0f;
 constexpr uint32_t kTextLayer = 9, kBackLayer = 8;
-// [port] the column's origin (HUD +0x10dc / +0x10e0 depends on the HUD layout, not traced): top-left, under the top bar.
-constexpr float kColumnLeft = 12.0f, kColumnTop = 72.0f;
 }  // namespace
 
 // The presenter's hooks (text ids, type display names) and the per-session reset.
@@ -174,13 +172,20 @@ void App::light_loop_step(bool popup) {
     }
 }
 
-// The text column (§1.1): lines from the top-left, the typewriter reveal, one back plate around the block.
+// The text column (§1.1): lines from the top-left, the typewriter reveal, one back plate around the block. #1053: the
+// geometry is game::story_text_layout (0x31d750 [H]) from the screen's top-left corner; the cinematic camera (CinematicClass
+// +0x34a: the Lua cinematic camera, the battle cam, the TSW shot) widens the plate and the wrap to the canvas.
 void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     const auto& lines = story_present_.lines(now_s_);
     if (lines.empty() || !ui_.fonts) return;
     const int32_t font = ui_.fonts->font("EmpireAtWar-Medium", 6.0f, canvas.font_height());
     if (font < 0) return;
-    const float wrap_px = ui::wrap_width_px(canvas, kBackWidth - kTextInset);
+    const bool cinematic = story_cam_.active() || cine_.shot.active() || cine_.cam.active();
+    const auto layout = [&](size_t n) {
+        return story_text_layout(canvas.corners[0].x, canvas.corners[0].y, canvas.width, canvas.units_per_pixel_x,
+                                 canvas.units_per_pixel_y, n, cinematic, kBackWidth, kLineStep);
+    };
+    const float wrap_px = ui::wrap_width_px(canvas, layout(0).wrap_width);
     struct Row {
         std::u32string text;
         ui::Rgba8 color;
@@ -198,20 +203,19 @@ void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         }
     }
     if (rows.empty()) return;
-    const float left = -0.5f * canvas.width + kColumnLeft, top = 0.5f * canvas.height - kColumnTop;
-    const float height = kLineStep * static_cast<float>(rows.size()) + 4.0f;
-    ui::add_atlas_quad(dl, kBackLayer, ui::HudList::Alpha, ui_.atlas, "i_tooltip_back.tga", {left + 0.5f * kBackWidth, top - 0.5f * height},
-                       {kBackWidth, height}, 1.0f, ui::Rgba8{255, 255, 255, 220}, {kBackWidth, height});
+    const StoryTextLayout l = layout(rows.size());
+    ui::add_atlas_quad(dl, kBackLayer, ui::HudList::Alpha, ui_.atlas, "i_tooltip_back.tga", {l.plate_cx, l.plate_cy},
+                       {l.plate_w, l.plate_h}, 1.0f, ui::Rgba8{255, 255, 255, 220}, {l.plate_w, l.plate_h});
     ui::HudTextStyle st;
     st.font = font;
     st.outline = true;
-    float y = top - 0.5f * kLineStep - 2.0f;
+    float y = l.first_y;  // ui::add_text's anchor is the line's vertical centre, as retail's line position
     for (const Row& r : rows) {
         if (!r.text.empty()) {
             st.color = r.color;
-            ui::add_text(dl, kTextLayer, ui::HudList::Text, *ui_.fonts, canvas, r.text, {left + 4.0f, y}, st);
+            ui::add_text(dl, kTextLayer, ui::HudList::Text, *ui_.fonts, canvas, r.text, {l.left, y}, st);
         }
-        y -= kLineStep;
+        y -= l.line_step;
     }
 }
 
