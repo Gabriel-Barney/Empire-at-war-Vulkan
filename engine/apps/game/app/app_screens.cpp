@@ -801,7 +801,7 @@ void App::update_radar() {
         w = fog.grid().width();
         h = fog.grid().height();
         if (static_cast<size_t>(w) * h != fog.processed().size()) return;
-        vis = fog.processed();
+        vis = fog.processed();  // the FowGrid order (row 0 = max y), which RadarImage::build takes as is (#1143)
     }
     ui::RadarFieldPaint paint = radar_world_box();  // the radar's world box (build_tactical_hud's map_min / max)
     paint.fields = radar_fields_;

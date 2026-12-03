@@ -15,6 +15,7 @@
 //   * story t13: LinkedBattleOverlay (story_ui.hpp) - a linked battle's P10 letterbox / P11 input block, the script
 //     hand-over and the kHandOverFrames fallback.
 #include <algorithm>
+#include <array>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -49,6 +50,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_export.hpp"
 #include "alamo/terrain/ted.hpp"
+#include "alamo/terrain/fow.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/game/story_script.hpp"
 #include "alamo/game/story_ui.hpp"
@@ -4261,6 +4263,29 @@ void radar_feed_test() {
             return layer[(ty * 20 + tx) * 4 + 3];
         };
         CHECK(alpha(350.0f, 50.0f) > 0 && alpha(750.0f, 50.0f) == 0 && alpha(150.0f, 350.0f) == 0);
+    }
+    {  // #1143 (The Maw space skirmish): the radar fog is the FowGrid's processed cells as App::update_radar hands them over.
+       // The local player sees a disc around its base in the north-west corner (-1500, 1500); the radar must clear its
+       // top-left (the base colour shows: retail's dark disc) and fog its bottom-left (Space_FOW_Color laid over).
+        terrain::FowGrid grid(terrain::make_fow_grid(-2000.0f, -2000.0f, 2000.0f, 2000.0f, terrain::kSpaceFowCellSize));
+        for (uint32_t cy = 0; cy < grid.height(); ++cy)
+            for (uint32_t cx = 0; cx < grid.width(); ++cx) {
+                const std::array<float, 2> c = grid.desc().cell_center(cx, cy);
+                grid.intensity()[static_cast<size_t>(cy) * grid.width() + cx] = std::hypot(c[0] + 1500.0f, c[1] - 1500.0f) < 450.0f ? 255 : 0;
+            }
+        std::vector<uint8_t> processed;
+        grid.build_texels(terrain::fow_palette(terrain::kSpaceFowVisible, terrain::kSpaceFowColor), true, &processed);
+        const ui::Rgba8 fow{25, 66, 120, 100};
+        const ui::RadarFieldPaint world{{}, -2000, -2000, 2000, 2000};
+        ui::RadarImage radar;
+        radar.build(40, {}, 0, 0, processed, grid.width(), grid.height(), fow, world);  // 100 units per texel, row 0 = north
+        const auto fog_alpha = [&](float wx, float wy) {
+            const auto tx = static_cast<size_t>((wx + 2000.0f) / 100.0f), ty = static_cast<size_t>((2000.0f - wy) / 100.0f);
+            return radar.rgba()[(ty * 40 + tx) * 4 + 3];
+        };
+        std::printf("radar fog #1143: player corner (-1500, 1500) a=%u, mirrored corner (-1500, -1500) a=%u\n", fog_alpha(-1500.0f, 1500.0f),
+                    fog_alpha(-1500.0f, -1500.0f));
+        CHECK(fog_alpha(-1500.0f, 1500.0f) == 0 && fog_alpha(-1500.0f, -1500.0f) == fow.a && fog_alpha(1500.0f, 1500.0f) == fow.a);
     }
 
     const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(

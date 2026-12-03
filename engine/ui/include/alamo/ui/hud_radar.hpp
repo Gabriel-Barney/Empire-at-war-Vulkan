@@ -94,9 +94,10 @@ std::vector<uint8_t> radar_field_layer(const RadarFieldPaint& fields, uint32_t s
 
 class RadarImage {
 public:
-    // Background: `terrain_rgba` (w x h x 4, any size: sampled nearest) or empty (transparent - space). Fog:
-    // `visibility` fw x fh bytes (0 = fogged .. 255 = visible), empty = no fog. Both grids are world-aligned: row 0
-    // = the map's min y (south) edge, column 0 = min x. Output `size` x `size`, row 0 = north (texture top).
+    // Background: `terrain_rgba` (w x h x 4, any size: sampled nearest; row 0 = the map's min y (south) edge) or empty
+    // (transparent - space). Fog: `visibility` fw x fh bytes (0 = fogged .. 255 = visible), empty = no fog, in the
+    // terrain::FowGrid order (FogRenderer::processed): row 0 = the max y (north) edge (#1143). Column 0 = min x in both.
+    // Output `size` x `size`, row 0 = north (texture top).
     // `fields`: the field layer (radar_field_layer), composited over the background and the fog.
     void build(uint32_t size, std::span<const uint8_t> terrain_rgba, uint32_t tw, uint32_t th,
                std::span<const uint8_t> visibility, uint32_t fw, uint32_t fh, Rgba8 fow_color,
