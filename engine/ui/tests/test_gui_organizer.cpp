@@ -36,6 +36,8 @@ std::string organizer_xml(bool shell = false) {
         add("q" + std::to_string(n) + "_fleet");
         for (int c = 0; c <= kPad; ++c) add("q" + std::to_string(n) + "_000" + std::to_string(c));
     }
+    for (int k = 0; k < 3; ++k)  // #1083 the board's garrison pads (retail: Pad_00..09, Drag_And_Drop)
+        add("Pad_0" + std::to_string(k));
     x += "<CommandBarComponent Name=\"g_planet_fleet\"><Type>Icon</Type>"
          "<Icon_Alternate_Texture_Name>i_emblem.tga</Icon_Alternate_Texture_Name></CommandBarComponent>";
     return x + "</CommandBarComponents>";
@@ -92,6 +94,7 @@ struct Env {
             bones.push_back(bone("Slot_00", -230.0f, 35.0f));
             bones.push_back(bone("space_Pad_1", -481.0f, 40.0f));
             bones.push_back(bone("space_Pad_02", -481.0f, -13.0f));
+            for (int k = 0; k < 3; ++k) bones.push_back(bone("Pad_0" + std::to_string(k), -100.0f + 60.0f * static_cast<float>(k), -150.0f));
             hud.layout().set_shell_bones(static_cast<uint32_t>(table.find("i_main_organize")), std::move(bones));
         }
         hud.resize(1024, 768);
@@ -181,6 +184,34 @@ struct Env {
         return acts;
     }
 };
+
+// #1083 (0x3e3a20 -> 0x3095c0 [H]): the garrison stands on the board, one unit per Pad_NN in feed order, "big_" art when
+// the atlas has it; unseen contents show i_button_unknown and give no unit pop-up; nothing without garrison_shown or with
+// the organiser closed. [port] the pads are not drag sources.
+void test_garrison() {
+    Env e(true);
+    e.atlas.add({"big_i_atst.tga", 0, 0, 30, 30, true});
+    const std::vector<GalacticFleetSlot> garrison = {{501, "i_atst.tga"}, {502, "i_veers.tga"}};
+    e.frame.garrison = garrison;
+    e.frame.garrison_shown = true;
+    e.frame.garrison_known = true;
+    auto icon = [&](const char* n) { return e.hidden(n) ? std::string() : e.hud.buttons().find_state(static_cast<uint32_t>(e.id(n)))->icon_override; };
+    e.build({}, true);
+    CHECK(icon("Pad_00") == "big_i_atst.tga" && icon("Pad_01") == "i_veers.tga" && e.hidden("Pad_02"));
+    CHECK(e.hud.stats().garrison_pads == 2 && !e.hud.draggable(e.id("Pad_00")));
+    GalacticHud::PadSubject ps;
+    CHECK(e.hud.pad_subject(e.id("Pad_01"), ps) && ps.object == 502);
+    e.frame.garrison_known = false;  // only the count is seen
+    e.build({}, true);
+    CHECK(icon("Pad_00") == "i_button_unknown.tga" && icon("Pad_01") == "i_button_unknown.tga" && !e.hud.pad_subject(e.id("Pad_00"), ps));
+    e.frame.garrison_shown = false;
+    e.build({}, true);
+    CHECK(e.hidden("Pad_00") && e.hidden("Pad_01") && e.hud.stats().garrison_pads == 0);
+    e.frame.garrison_shown = true;
+    e.frame.organize_open = false;
+    e.build({}, true);
+    CHECK(e.hidden("Pad_00") && e.hidden("Pad_01"));
+}
 
 // legacy docs/re/UI.md §7.1: three panes whatever the fleet count; one fleet in slot 1 fills pane 1 only.
 void test_one_fleet() {
@@ -591,6 +622,7 @@ void test_rename_prompt() {
 
 int main() {
     test_one_fleet();
+    test_garrison();
     test_names();
     test_rename_prompt();
     test_slots_to_panes();

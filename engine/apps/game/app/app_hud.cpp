@@ -757,6 +757,25 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
                 }
             }
             f.structure_icons = hud_structure_icons_;
+            // #1083 (0x3e3a20 [H]): the garrison on the board. Pads only on an accessible surface (0x375220) and while the
+            // ground company contents (0x50b970) or count (0x50ba40) are seen; the units of the surface list that 0x39a2c0
+            // accepts for the planet's owner ([M] read as allied with it), not flagged +0x3a0 & 2 ([port] not modelled).
+            using PI = galactic::GalacticSim::PlanetInfo;
+            f.garrison_known = g->can_see_planet_info(local_player(), spi, PI::GroundCompanyContents);
+            f.garrison_shown = g->surface_accessible(spi) && (f.garrison_known || g->can_see_planet_info(local_player(), spi, PI::NumGroundCompanies));
+            hud_garrison_.clear();
+            if (f.garrison_shown) {
+                const objects::ObjectStore& st = g->store();
+                for (const objects::ObjectHandle uh : ps.surface) {
+                    if (!st.alive(uh) || !g->allied(st.owner(uh), ps.owner) || hud_garrison_.size() >= 10) continue;
+                    ui::GalacticFleetSlot gs;
+                    gs.object = static_cast<uint32_t>(st.id(uh));
+                    const objects::TypeIndex t = st.type(uh);
+                    gs.icon = t < ui_.hud_types.size() ? ui_.hud_types[t].icon_name : std::string();
+                    hud_garrison_.push_back(std::move(gs));
+                }
+            }
+            f.garrison = hud_garrison_;
         }
     for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())
         if (s.model_name.find("organize") != std::string::npos) {

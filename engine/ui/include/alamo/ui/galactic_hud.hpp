@@ -359,7 +359,15 @@ struct GalacticHudFrame {
     int32_t structure_slots = -1;
     std::span<const std::string> structure_icons;
     bool structures_seen = true;
-    bool paused = false;         // [port: Gabriel] b_play_pause look; a click emits pause_event(!paused) (orders.hpp)
+    // #1083 (0x3e3a20 -> 0x3095c0 [H]): the land garrison standing on the close-up board, Pad_00..09. Shown while the
+    // organiser is, only when `garrison_shown` (host: the surface is accessible, 0x375220, and the local player sees the
+    // ground company contents or count, 0x50b970 / 0x50ba40). One unit per pad (`garrison[k]` -> Pad_k, no stacking): its
+    // "big_" + Icon_Name art when the atlas has it, else the icon; "i_button_unknown.tga" unless `garrison_known`
+    // (GroundCompanyContents). Host: the planet's surface units allied with its owner, [port] in surface order (retail
+    // keeps a per-unit pad index). [port] the pads are not drag sources.
+    std::span<const GalacticFleetSlot> garrison;
+    bool garrison_shown = false, garrison_known = false;
+    bool paused = false;        // [port: Gabriel] b_play_pause look; a click emits pause_event(!paused) (orders.hpp)
     // IDC_SIMPLIFIED_FACTION_COLORS or a tutorial player (#468, 0x3ec380 [H]): the you / enemy hero medals instead of the
     // faction medals.
     bool simplified_colors = false;
@@ -587,7 +595,7 @@ bool galactic_radar_click(const GalacticRadarFit& fit, Vec2f at, Vec2f size, Vec
 
 struct GalacticHudStats {
     uint32_t labels = 0, label_icons = 0, buttons = 0, build_buttons = 0, queue_entries = 0, fleet_slots = 0,
-             land_slots = 0, objectives = 0, hit_boxes = 0, ability_rows = 0, radar_blips = 0;
+             land_slots = 0, garrison_pads = 0, objectives = 0, hit_boxes = 0, ability_rows = 0, radar_blips = 0;
     uint32_t battle_info = 0;  // #691 objectives drawn in the battle-info section
     uint32_t garrison_icons = 0, stack_icons = 0;  // planet icons (OI 2026-10-28)
     uint32_t planet_rings = 0, planet_values = 0;  // g_planet_ring, g_planet_value
@@ -813,6 +821,7 @@ private:
     std::vector<AbilityRow> ability_rows_;
     std::vector<int32_t> build_pad_, create_, queue_, land_;
     std::vector<int32_t> structure_pad_;  // #1068 Planet_structure_00..08 (-1 = absent)
+    std::vector<int32_t> garrison_pad_;   // #1083 Pad_00..09 (-1 = absent)
     std::vector<std::vector<int32_t>> fleet_;  // [fleet][slot] unit pads q{n}_0001 .. q{n}_0406 (legacy docs/re/UI.md §7.2)
     std::vector<int32_t> pathfinder_;          // [fleet] the header pad q{n}_0000 (legacy docs/re/UI.md §7.4), -1 if absent
     std::vector<uint32_t> pane_leads_[3];      // #515: every lead unit of the pane's own fleets (cleared by a header-pad drop)
