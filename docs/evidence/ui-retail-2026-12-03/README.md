@@ -85,3 +85,29 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 |---|---|---|
 | `retail-1067-empire-day1-lanes` | Day 1 as the Empire: the lane south from Byss is white while Byss's owner is unseen | #1067 |
 | `retail-1067-byss-lane-red-once-seen`, `retail-318-1067-boba-over-enemy-byss` | Boba Fett's stealth fleet in orbit over Rebel Byss: Byss's label, blip and lane turn red once its owner is seen; with the fleet selected the command bar shows no ability row | #318, #1067 |
+
+## Port by-eye checks, build of main at fe5541bf
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1028-1029-1030-coruscant-closeup` | Coruscant close-up: "Base Layout" on one line, the city board picture, the planet pop-up above Planet Info; no garrison on the board | #1028, #1029, #1030, #1083 |
+| `port-1028-base-layout-opens-map` | A click on the Base Layout bar opens Coruscant's planet map | #1028 |
+| `port-1030-planet-popup-zoom` | The pop-up's contents: name, Income, weather text, description (retail: badge, emblem, weather icon, pips) | #1030 |
+| `port-1031-day1-income-zoom` | Day 1 as the Empire: income 1,400, credits 12,000 | #1031 |
+| `port-1019-endor-squads-no-ring-zoom` | Three selected Stormtrooper squads on Endor: no selection ring | #1019, #1081 |
+| `port-1019-endor-one-soldier-selected-zoom` | A click on one soldier selects that soldier alone, with no ring | #1081 |
+
+## Retail answers for the needs-info tickets
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-1034-video-dialog`, `retail-1034-1035-advanced-video-dialog`, `retail-1034-game-dialog` | Main menu Options > Video, Advanced and Game: each dialog centred on the screen. Video and Advanced cover the bottom of EMPIRE AT WAR; Game covers all of it. Advanced also shows the slider step buttons | #1034, #1035 |
+| `retail-1056-kessel-intro-before-f6`, `retail-1056-kessel-intro-f6-no-save` | Kessel intro (Underworld M01): F6 (QuickSave) during the cinematic writes no save and shows no dialog; the cinematic plays on | #1056 |
+| `retail-1056-quicksave-after-intro-game-saved` | The same F6 once the cinematic is skipped (Esc): "Game Saved" dialog | #1056 |
+| `retail-1038-popup-through-bar-top-strip`, `retail-1038-popup-tyber-behind-light-row` | Cursor resting on the command bar's top light strip over a unit standing behind it: the unit's encyclopedia pop-up shows | #1038 |
+| `retail-1038-no-popup-units-behind-faceplate` | Units scrolled fully behind the solid faceplate; the cursor resting there shows no pop-up | #1038 |
+| `retail-1032-clusters-map-picture-dots-zoom`, `retail-1032-heart-of-the-maw-map-picture-dots-zoom`, `retail-1032-heart-of-the-maw-conditions-zoom` | GC setup map picture: one grey dot per planet of the selected map (Clusters 33, Heart of the Maw 12) over the same galaxy picture, each map's planets at the same place in it | #1032 |
+| `retail-1000-coruscant-planet-map-shield`, `retail-1000-shield-circle-zoom` | Coruscant's planet map with a Shield Generator built: a translucent cyan disc with a brighter rim, centred on the generator's pad; Building Cap 1/8 | #1000 |
+| `retail-1037-1083-coruscant-closeup-paused-shield-pad`, `retail-1037-pause-banner-zoom` | Galactic pause: the "Game Paused" banner with a red "Resume Game" button under it. The close-up shows the garrison on the board and the Shield Generator in the 4th of 8 pads | #1037, #1083, #1068 |
+| `retail-48-battle-esc-menu`, `retail-48-quit-current-game-confirm` | Tactical Esc menu (a gap between Options and Quit Game) and its "Quit Current Game?" confirmation, which replaces the menu | #48 |
+| `port-48-galactic-esc-menu`, `port-48-quit-game-confirm` | The port's galactic Esc menu and its "Quit Game" confirmation, drawn over the menu | #48 |
