@@ -362,6 +362,7 @@ void GuiManager::close(std::string_view name) {
             press_control_ = -1;
             slider_drag_ = false;
             slider_thumb_ = false;
+            slider_step_ = 0;
         }
         stack_.erase(stack_.begin() + static_cast<std::ptrdiff_t>(i));
         return;
@@ -374,6 +375,7 @@ void GuiManager::close_all() {
     hover_control_ = press_control_ = scan_control_ = -1;
     slider_drag_ = false;
     slider_thumb_ = false;
+    slider_step_ = 0;
 }
 
 GuiDialog* GuiManager::find(std::string_view name) {
@@ -1107,7 +1109,7 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
 
     auto slider_from_cursor = [&](GuiDialog& d, size_t i) {
         const GuiControl& c = d[i];
-        const GuiRect r = d.control_rect(i);
+        const GuiRect r = slider_parts(d, i).track;  // #1035: between the step buttons
         const float t = r.width() > 0 ? std::clamp((cursor_.x - r.min.x) / r.width(), 0.0f, 1.0f) : 0.0f;
         const int32_t v = c.range_min + static_cast<int32_t>(std::lround(t * static_cast<float>(c.range_max - c.range_min)));
         slider_set(d, i, v, events);
@@ -1151,12 +1153,17 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
                 switch (c.type) {
                     // UI5 t06 (legacy docs/re/UI.md §3.6): GUI_Common_Dialog_Button_Press on the mouse-down of a slider, a combo box's
                     // field (it opens / closes the drop-down), an edit box and a list's scroll bar.
-                    case GuiGadgetType::TrackbarSlider:
+                    case GuiGadgetType::TrackbarSlider: {
                         sfx("GUI_Common_Dialog_Button_Press", hc);
                         slider_drag_ = true;
                         slider_thumb_ = slider_thumb(*target, i).contains(cursor_);  // #576: before the value moves
-                        slider_from_cursor(*target, i);
+                        // #1035: a step button moves the value by one; no drag, no release event
+                        const SliderParts sp = slider_parts(*target, i);
+                        slider_step_ = static_cast<int8_t>(!sp.buttons ? 0 : sp.minus.contains(cursor_) ? -1 : sp.plus.contains(cursor_) ? 1 : 0);
+                        if (slider_step_ != 0) slider_set(*target, i, c.value + slider_step_, events);
+                        else slider_from_cursor(*target, i);
                         break;
+                    }
                     case GuiGadgetType::ComboBox:
                         sfx("GUI_Common_Dialog_Button_Press", hc);
                         c.open = !c.open && !c.items.empty();
@@ -1236,6 +1243,7 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
         press_control_ = -1;
         slider_drag_ = false;
         slider_thumb_ = false;
+        slider_step_ = 0;
     }
     if (released || (raw.buttons_down & lb) == 0) {
         scroll_part_ = ScrollPart::None;
@@ -1267,9 +1275,34 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
 }
 
 // ---- Drawing ------------------------------------------------------------------------------------------------
-GuiRect GuiManager::slider_thumb(const GuiDialog& d, size_t i) const {
+GuiManager::SliderParts GuiManager::slider_parts(const GuiDialog& d, size_t i) const {
     const GuiControl& c = d[i];
     const GuiRect r = d.control_rect(i);
+    SliderParts p;
+    p.track = r;
+    if (!skin_ || r.width() <= r.height()) return p;  // vertical sliders: no step buttons
+    const GuiImage minus = image(skin_->texture(d.name(), c.id(), "Dial_Minus"));
+    const GuiImage plus = image(skin_->texture(d.name(), c.id(), "Dial_Plus"));
+    if (!minus.valid || !plus.valid || minus.size.y <= 0.0f || plus.size.y <= 0.0f) return p;
+    // the art is scaled as the track is drawn: to the control's height when the art is taller
+    const auto scaled_width = [&](const GuiImage& img) {
+        return img.valid && img.size.y > 0.0f ? img.size.x * std::min(1.0f, r.height() / img.size.y) : 0.0f;
+    };
+    const float cap_l = scaled_width(image(skin_->texture(d.name(), c.id(), "Dial_Left")));
+    const float cap_r = scaled_width(image(skin_->texture(d.name(), c.id(), "Dial_Right")));
+    const float cy = 0.5f * (r.min.y + r.max.y);
+    const float mh = std::min(minus.size.y, r.height()), ph = std::min(plus.size.y, r.height());
+    p.minus = {{r.min.x + cap_l, cy - 0.5f * mh}, {r.min.x + cap_l + scaled_width(minus), cy + 0.5f * mh}};
+    p.plus = {{r.max.x - cap_r - scaled_width(plus), cy - 0.5f * ph}, {r.max.x - cap_r, cy + 0.5f * ph}};
+    if (p.plus.min.x <= p.minus.max.x) return SliderParts{r, {}, {}, false};  // too narrow for both
+    p.track = {{p.minus.max.x, r.min.y}, {p.plus.min.x, r.max.y}};
+    p.buttons = true;
+    return p;
+}
+
+GuiRect GuiManager::slider_thumb(const GuiDialog& d, size_t i) const {
+    const GuiControl& c = d[i];
+    const GuiRect r = slider_parts(d, i).track;  // #1035: between the step buttons
     const float t = c.range_max > c.range_min
                         ? static_cast<float>(c.value - c.range_min) / static_cast<float>(c.range_max - c.range_min)
                         : 0.0f;
@@ -1796,6 +1829,17 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             const GuiRect track{{r.min.x, cy - 0.5f * th}, {r.max.x, cy + 0.5f * th}};
             if (mid.valid) three_piece(dl, layer, d, id, "Dial_Left", "Dial_Middle", "Dial_Right", track);
             else if (style_.fallback_art) fill(dl, layer, track, {60, 66, 80, 255});
+            // #1035: the step buttons, _Pressed while their press is held on them, _Mouse_Over under the cursor
+            if (const SliderParts sp = slider_parts(d, i); sp.buttons) {
+                const bool held = press_dialog_ == &d && press_control_ == static_cast<int32_t>(i);
+                for (const int8_t step : {int8_t{-1}, int8_t{1}}) {
+                    const GuiRect& b = step < 0 ? sp.minus : sp.plus;
+                    const std::string base = step < 0 ? "Dial_Minus" : "Dial_Plus";
+                    const bool over = hot && b.contains(cursor_);
+                    const std::string key = over && held && slider_step_ == step ? base + "_Pressed" : over ? base + "_Mouse_Over" : base;
+                    if (key == base || !quad(dl, layer, skin_->texture(dn, id, key), b)) quad(dl, layer, skin_->texture(dn, id, base), b);
+                }
+            }
             const GuiRect tr = slider_thumb(d, i);
             if (!quad(dl, layer, skin_->texture(dn, id, "Dial_Tab"), tr) && style_.fallback_art)
                 fill(dl, layer, tr, hot ? style_.fallback_button_hot : Rgba8{200, 190, 120, 255});
