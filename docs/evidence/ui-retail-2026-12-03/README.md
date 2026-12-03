@@ -184,3 +184,15 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 |---|---|---|
 | `retail-422-space-squad-icons-bars-zoom` | Unselected TIE squadrons: a blue-framed unit icon over each squadron, a green health bar under it with a white flag at its right end | #422 |
 | `retail-422-space-maw-fighters-selected`, `retail-422-space-fighters-selected-zoom` | The two squadrons selected: the icon frames turn yellow, and every fighter gets two thin concentric green rings | #422, #1081 |
+
+## Port by-eye checks, build of main at fc2bef47 (1920 × 1080)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1081-squad-one-ring-zoom` | Endor Xpress land skirmish, Empire: a clicked stormtrooper squad gets one green ring around the whole squad. Each soldier still has its own bar and flag | #1081, #1057 |
+| `port-1081-atst-ring-zoom` | A selected AT-ST: one ring, drawn with a bright inner and outer edge | #1081 |
+| `port-1038-world-hover-popup`, `port-1038-faceplate-hover-no-popup` | Cursor over an AT-ST parked at the command bar's top edge shows its encyclopedia pop-up; the same walker with the cursor on the bar's solid faceplate shows none | #1038 |
+| `port-1092-audio-slider-thumb-check-label-zoom` | Options > Audio: the slider thumbs keep their wide ridged shape; "Display Subtitles" is in dim yellow | #1092 |
+| `port-skirmish-game-type-list-stays-open-zoom` | Skirmish setup: the game-type list (Land, Land Control, Space) is open on arrival and stays open over the combo after a pick | follow-up |
+| `port-1098-hoth-snow`, `port-1098-hoth-snow-flakes-zoom` | Assault on Hoth after the snow phase starts: white flakes across the whole view, over the snow and the smoke; no drifting blue-white layer (#1102) | #1098, #1102 |
+| `port-1022-coruscant-starting-fleet-panes` | Clusters as the Empire, day 1, Coruscant close-up: the officer's ship alone in Fleet 1, Boba Fett alone in Fleet 2, Fleet 3 empty | #1022 |
