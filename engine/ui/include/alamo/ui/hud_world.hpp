@@ -13,7 +13,7 @@
 // centred above the bounds, health then shield then power, Health_Bar_Spacing (2) pixels apart; Smooth_Bar fills
 // clip the full-level overlay to the fraction, otherwise overlay level round(fraction * Max_Bar_Level); bars and
 // brackets shown for selected or hovered units; hostile units' brackets tinted red; control-group number at the
-// bracket centre + st_control_group Text_Offset (pixels, +Y down); GUI_Bracket_Size -1 from CategoryMask (see
+// health bar's centre + st_control_group Text_Offset (canvas units, +Y up: (0, -32) is below the bar, #1058); GUI_Bracket_Size -1 from CategoryMask (see
 // derive_bracket_classes); fly-text rises 20 px/s for 2 s.
 // Bars keep a fixed size: GameConstants Health_Bar_Scale / Land_Health_Bar_Scale / Min_Health_Bar_Scale (defaults 20, 20,
 // 0) are only written by the GameConstants constructor and never read (legacy docs/re/STRATEGIC_GAPS.md §7.2 [H]), so the

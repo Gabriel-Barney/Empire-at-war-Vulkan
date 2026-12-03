@@ -319,16 +319,19 @@ void WorldHud::status_record(const WorldHudContext& ctx, const HudUnit& u, const
                              bool centred, bool hostile, bool stealth_hidden, const TextureAtlas& atlas, FontCache& fonts,
                              HudDrawList& dl) {
     const HudCanvas& cv = *ctx.canvas;
+    BarBox hb;
     if (!t.hide_health_bar && !stealth_hidden) {
         // #475: the status icons hang off the health bar; [port] none without one.
-        const BarBox hb = bars(ctx, u, bracket_size(t, ctx.land), b, atlas, dl, centred);
+        hb = bars(ctx, u, bracket_size(t, ctx.land), b, atlas, dl, centred);
         if (hb.valid) {
             const bool allied = u.owner >= 0 && !hostile;
             status_icons(u, allied, hb, cv, atlas, dl);
             ability_icons(u, allied, hb, cv, atlas, dl);
         }
     }
-    // Control-group number.
+    // #1058 control-group number: "%d" of the Ctrl+N group (obj +0x331; a squad's from its container) at the health
+    // bar's anchor (0x2e7fd0) + st_control_group Text_Offset (0, -32) [H], canvas +Y up, so it sits below the bar,
+    // near the ring centre [M]. Without a bar, where the health bar would be [port].
     if (u.control_group >= 0 && u.control_group <= 9) {
         const CommandBarComponent* gc = group_ >= 0 && table_ ? &(*table_)[static_cast<size_t>(group_)] : nullptr;
         HudTextStyle st;
@@ -339,7 +342,9 @@ void WorldHud::status_record(const WorldHudContext& ctx, const HudUnit& u, const
         st.emboss = gc ? gc->text_emboss : false;
         st.align = TextAlign::Center;
         const Vec2f off = gc ? gc->text_offset : Vec2f{0, -32};
-        const Vec2f anchor = cv.pixel_to_canvas(b.cx + off.x / cv.units_per_pixel_x, b.cy + off.y / cv.units_per_pixel_y);
+        const float bx = hb.valid ? hb.cx : b.cx;
+        const float by = hb.valid ? hb.cy : centred ? b.cy : b.cy - b.radius_px - ctx.health_bar_spacing_px;
+        const Vec2f anchor = cv.pixel_to_canvas(bx + off.x / cv.units_per_pixel_x, by - off.y / cv.units_per_pixel_y);
         const char32_t digit[2] = {static_cast<char32_t>(U'0' + static_cast<char32_t>(u.control_group)), 0};
         add_text(dl, gc ? static_cast<uint32_t>(gc->base_layer) : 0u, HudList::Text, fonts, cv, std::u32string_view(digit, 1),
                  anchor, st);

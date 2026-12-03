@@ -17,6 +17,7 @@
 #pragma once
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -64,6 +65,8 @@ struct TacticalHudView {
     const objects::GameObjectTypes* types = nullptr;
     std::span<const ui::HudTypeInfo> hud_types;
     const ui::HudConstants* consts = nullptr;
+    // #1058: the Ctrl+N group (0..9) an object id is in, -1 none (the host's SimHost::control_group); empty: no digits.
+    std::function<int8_t(uint32_t)> control_group;
     // command buttons
     bool interface_hidden = false;
     bool objectives_hidden = false;

@@ -292,6 +292,20 @@ void team_containers() {
           s.units[0].team_position.x == 40.0f && s.units[0].team_position.y == 60.0f && s.units[0].team_position.z == 2.0f);
     // #1057: an unselected member has its team too; a unit with no container has none.
     CHECK(s.units[1].team == static_cast<uint32_t>(team) && s.units[2].team == 0);
+    // #1058: each record's Ctrl+N group from the host; a member reads its container's (obj +0x331 [H]), its own when the
+    // container is in no group [port].
+    CHECK(s.units[0].control_group == -1 && s.units[2].control_group == -1);  // no group source: no digits
+    s.v.control_group = [team](uint32_t id) -> int8_t {
+        if (id == static_cast<uint32_t>(team)) return 4;
+        if (id == 11 || id == 20) return 7;
+        return -1;
+    };
+    s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+    CHECK(s.units[0].control_group == 4 && s.units[1].control_group == 4 && s.units[2].control_group == 7);
+    s.v.control_group = [](uint32_t id) -> int8_t { return id == 11 ? int8_t{2} : int8_t{-1}; };
+    s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+    CHECK(s.units[0].control_group == -1 && s.units[1].control_group == 2 && s.units[2].control_group == -1);
+    s.v.control_group = {};
     s.units[0].team = 0;
     s.view.unit(10).container = team + 100;  // not in the store
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
