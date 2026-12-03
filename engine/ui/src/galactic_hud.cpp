@@ -48,9 +48,6 @@ constexpr Rgba8 kGalacticRadarBackdrop{6, 10, 22, 255};  // [port] radar ground 
 constexpr float kQueueDomeX[10] = {343.0f, 410.0f, 475.0f, 539.9f, 607.9f, 699.0f, 765.0f, 832.0f, 898.0f, 960.0f};
 // §1.2 top-anchored attack-mode shells: model y 92 sits on the screen's top edge [port: 28.jpg].
 constexpr float kAttackShellTop = 92.0f;
-// §5.1 build pad cost text [port: green sampled by eye from 25.jpg; unaffordable red is L].
-constexpr Rgba8 kCostAffordable{96, 236, 96, 255};
-constexpr Rgba8 kCostUnaffordable{236, 72, 64, 255};
 // GALAXY_MAP_PRESENTATION §1.4: planet fleet badges and the Ships_Per_Stack divisor (GameConstants, 5 in FoC [M]).
 constexpr const char* kStealthBadge = "i_icon_stealth.tga";
 constexpr const char* kRaidBadge = "i_icon_raid.tga";
@@ -900,10 +897,10 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
             HudTextStyle st;
             st.font = font_of(ci);
             if (st.font < 0) continue;
-            // the colour says affordable or not (Funds, or a host without a block reason that disabled it).
-            const bool unaffordable = o.production_disabled || o.block == HudBuildOption::Block::Funds ||
-                                      (!o.enabled && o.block == HudBuildOption::Block::None);
-            st.color = unaffordable ? kCostUnaffordable : kCostAffordable;
+            // #1124 (0x309af0 -> 0x30a6d0 [H]): the planet price against Build_Cost_Credits; a full queue or the population
+            // cap dims it, the funds do not.
+            st.color = galactic_price_color(o.cost, o.base_cost,
+                                            o.block == HudBuildOption::Block::QueueFull || o.block == HudBuildOption::Block::PopCap);
             st.outline = c.text_outline;
             st.align = TextAlign::Center;
             add_text(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, num32(o.cost), {mid.x, mid.y - 0.5f * box.y + 7.0f}, st);
@@ -2203,6 +2200,13 @@ bool galactic_radar_click(const GalacticRadarFit& fit, Vec2f at, Vec2f size, Vec
     const Vec2f w = fit.to_world(at, size, c);
     out = HudAction(hud_act::RadarCameraJump{w.x, w.y}, component, name);
     return true;
+}
+
+Rgba8 galactic_price_color(int32_t cost, int32_t base_cost, bool dimmed) {
+    // 0x30a6d0 [H]: vf +0x128 (r, g, b, a) by the planet price (0x3711c0(type, planet)) against 0x3711c0(type, null).
+    const uint8_t v = dimmed ? 128 : 255;
+    if (base_cost < 0 || cost == base_cost) return Rgba8{v, v, v, 200};
+    return cost < base_cost ? Rgba8{0, v, 0, 255} : Rgba8{v, 0, 0, 255};
 }
 
 HudAction galactic_refused_action(int32_t component, const std::string& name, const GalacticBuildOption& o) {

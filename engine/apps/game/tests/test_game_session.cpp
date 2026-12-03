@@ -2521,6 +2521,7 @@ void hero_roster_real_test() {
             CHECK(o.cost == g->build_cost_for(s.local_player(), corellia, o.type_index));
             CHECK(o.block == game::galactic_build_block(g->can_enqueue(s.local_player(), corellia, o.type_index)));
             CHECK(o.enabled == (o.block == ui::HudBuildOption::Block::None));
+            CHECK(o.base_cost == ti.build_cost);  // #1124: the price colour's reference
             if (ti.build_cost > 0 && o.cost < ti.build_cost) ++discounted;
         }
         std::printf("build pads at Corellia (real data): %zu options, %zu below Build_Cost_Credits\n", opts.size(), discounted);
