@@ -292,6 +292,8 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     pause_g_ = table.find("b_play_pause");
     pause_text_ = table.find("text_attack");
     resume_ = table.find("attack_button");
+    pause_shell_ = table.find("pause_shell");
+    pause_shell_on_ = false;
     obj_back_ = table.find("objective_back");
     obj_header_ = table.find("objective_header_text");
     obj_text_ = table.find("objective_text");
@@ -707,6 +709,9 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     paused_ = frame.paused;
     for (int32_t pc : {pause_, pause_g_})
         if (pc >= 0) buttons_.state(static_cast<uint32_t>(pc)).selected = frame.paused;
+    // #1037: pause_shell (Hidden True in the data) is shown while the Game Paused banner is up.
+    pause_shell_on_ = frame.paused && frame.pause_banner;
+    if (pause_shell_ >= 0) layout_.set_shell_active(static_cast<uint32_t>(pause_shell_), pause_shell_on_);
     layout_.update(canvas_, *table_);
     WorldHudContext wc = frame.world;
     wc.canvas = &canvas_;
@@ -1716,18 +1721,37 @@ std::u32string upper32(std::u32string s) {
 // [port: Gabriel, original screenshot] pause_shell stand-in: the i_attack_mode.alo shell is drawn as flat frames -
 // a yellow bar at the top centre with TEXT_GAME_PAUSED and the red TEXT_BUTTON_RESUME_GAME button under it. Sizes
 // and colours measured from the original at a 1365 x 768 canvas.
+// #1037: with the pause_shell model loaded and shown (pause_shell_shown, the host's ShellSet), the shell draws the metal
+// frame, the yellow bar, the red button and the piping; the texts sit on its text_attack / attack_button bones, the
+// button's hit box is the bone's placeholder (else the stand-in size), and a hovered button gets attack_button's
+// Mouse_Over_Texture_Name (i_attack_mode_rollover.tga) when the atlas has it. Without the shell, the stand-in below.
 void TacticalHud::build_pause_banner(const TacticalHudFrame& f) {
     if (!f.paused || !f.pause_banner) return;
     constexpr uint32_t kLayer = 11;
     const float hh = 0.5f * canvas_.height;
-    const Vec2f bar_c{0.0f, hh - 17.0f}, bar_sz{424.0f, 34.0f};
-    const Vec2f btn_c{6.0f, hh - 55.0f}, btn_sz{168.0f, 26.0f};
-    const Rgba8 metal{36, 40, 46, 235}, metal_edge{96, 102, 110, 255};
-    frame_rect(dl_, kLayer, {bar_c.x, bar_c.y + 2.0f}, {bar_sz.x + 14.0f, bar_sz.y + 10.0f}, metal, metal_edge);
-    frame_rect(dl_, kLayer, bar_c, bar_sz, Rgba8{196, 176, 8, 245}, Rgba8{250, 228, 40, 255});
+    Vec2f bar_c{0.0f, hh - 17.0f};
+    const Vec2f bar_sz{424.0f, 34.0f};
+    Vec2f btn_c{6.0f, hh - 55.0f}, btn_sz{168.0f, 26.0f};
     const bool over = resume_ >= 0 && buttons_.hover() == resume_;
-    frame_rect(dl_, kLayer, btn_c, {btn_sz.x + 10.0f, btn_sz.y + 8.0f}, metal, metal_edge);
-    frame_rect(dl_, kLayer, btn_c, btn_sz, over ? Rgba8{170, 24, 24, 245} : Rgba8{120, 10, 12, 245}, Rgba8{230, 60, 50, 255});
+    const ComponentPlacement* pt = pause_text_ >= 0 ? &layout_.placement(static_cast<uint32_t>(pause_text_)) : nullptr;
+    const ComponentPlacement* pb = resume_ >= 0 ? &layout_.placement(static_cast<uint32_t>(resume_)) : nullptr;
+    const bool shell = f.shells_loaded && pause_shell_ >= 0 && layout_.shell_active(static_cast<uint32_t>(pause_shell_)) && pt &&
+                       pt->placed && pb && pb->placed;
+    if (shell) {
+        bar_c = pt->size.x > 0 ? pt->rect_center : pt->center;
+        btn_c = pb->size.x > 0 ? pb->rect_center : pb->center;
+        if (pb->size.x > 0 && pb->size.y > 0) btn_sz = pb->size;
+        const CommandBarComponent& bc = (*table_)[static_cast<size_t>(resume_)];
+        if (over && !bc.mouse_over_texture.empty())
+            add_atlas_quad(dl_, kLayer, HudList::Alpha, *atlas_, bc.mouse_over_texture[0], btn_c, btn_sz, 1.0f, Rgba8{});
+        stats_.pause_shell = true;
+    } else {
+        const Rgba8 metal{36, 40, 46, 235}, metal_edge{96, 102, 110, 255};
+        frame_rect(dl_, kLayer, {bar_c.x, bar_c.y + 2.0f}, {bar_sz.x + 14.0f, bar_sz.y + 10.0f}, metal, metal_edge);
+        frame_rect(dl_, kLayer, bar_c, bar_sz, Rgba8{196, 176, 8, 245}, Rgba8{250, 228, 40, 255});
+        frame_rect(dl_, kLayer, btn_c, {btn_sz.x + 10.0f, btn_sz.y + 8.0f}, metal, metal_edge);
+        frame_rect(dl_, kLayer, btn_c, btn_sz, over ? Rgba8{170, 24, 24, 245} : Rgba8{120, 10, 12, 245}, Rgba8{230, 60, 50, 255});
+    }
     HudTextStyle st;
     st.font = font_of(pause_text_, 9.0f);
     st.align = TextAlign::Center;

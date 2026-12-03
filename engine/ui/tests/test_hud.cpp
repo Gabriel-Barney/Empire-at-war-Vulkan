@@ -1755,6 +1755,9 @@ const char* kTacticalPanelsXml = R"(<CommandBarComponents>
   <CommandBarComponent Name="text_attack"><Type>TextButton</Type><Font_Name>Arial</Font_Name><Font_Point_Size>7</Font_Point_Size></CommandBarComponent>
   <CommandBarComponent Name="attack_button"><Type>TextButton</Type><Font_Name>Arial</Font_Name><Font_Point_Size>7</Font_Point_Size>
     <Text_Color>255 64 64 255</Text_Color></CommandBarComponent>
+  <CommandBarComponent Name="pause_shell"><Model_Name>i_attack_mode.alo</Model_Name><Hidden>True</Hidden><Type>Shell</Type>
+    <Model_Offset_X>False</Model_Offset_X><Model_Offset_Y>True</Model_Offset_Y><Manual_Offset>True</Manual_Offset>
+    <Tutorial_Scene>True</Tutorial_Scene></CommandBarComponent>
   <CommandBarComponent Name="objective_back"><Type>TextButton</Type><Blank_Texture_Name>i_tooltip_back.tga</Blank_Texture_Name>
     <Base_Layer>3</Base_Layer><Size>266 14</Size><Offset>5 2</Offset></CommandBarComponent>
   <CommandBarComponent Name="objective_header_text"><Type>TextButton</Type><Font_Name>Arial</Font_Name><Font_Point_Size>8</Font_Point_Size>
@@ -1917,6 +1920,33 @@ void test_tactical_panels() {
     acts.clear();
     click(resume, cmds, acts);  // stale click after the unpause: nothing
     CHECK(acts.empty() && cmds.empty());
+    CHECK(!hud.stats().pause_shell && !hud.pause_shell_shown() && hud.pause_shell() == t.find("pause_shell"));
+    // #1037: with the pause_shell model's bones (i_attack_mode.alo: text_attack, attack_button) the shell draws the frame;
+    // the texts and the Resume hit box sit on the bones (Tutorial_Scene: model y 92 on the top edge), no stand-in frames.
+    {
+        const auto ps = static_cast<uint32_t>(t.find("pause_shell"));
+        hud.layout().set_shell_bones(ps, {{"text_attack", 0, 80, 0}, {"attack_button", 0, 46, 0, {84, 13}, {0, 0}}});
+        const bool loaded = fr.shells_loaded;
+        fr.shells_loaded = true;
+        fr.paused = true;
+        hud.build(fr, {}, {});
+        CHECK(hud.pause_shell_shown() && hud.stats().pause_banner && hud.stats().pause_shell);
+        const float top = 0.5f * hud.canvas().height;
+        bool on_bone = false;
+        for (const HudHitBox& h : hud.hit_boxes())
+            if (h.component == resume)
+                on_bone = std::fabs(0.5f * (h.min.y + h.max.y) - (top - 46.0f)) < 0.5f && std::fabs(h.max.x - h.min.x - 168.0f) < 0.5f &&
+                          std::fabs(0.5f * (h.min.x + h.max.x)) < 0.5f;
+        CHECK(on_bone);
+        size_t frames = 0;
+        for (const HudQuad& q : hud.draw_list().items(11, HudList::Alpha)) frames += q.max.x - q.min.x > 100.0f ? 1 : 0;
+        CHECK(frames == 0);  // the stand-in's metal / yellow / red frames are gone
+        fr.paused = false;
+        hud.build(fr, {}, {});
+        CHECK(!hud.pause_shell_shown() && !hud.stats().pause_shell &&
+              !hud.layout().placement(static_cast<uint32_t>(resume)).placed);
+        fr.shells_loaded = loaded;
+    }
 
     // Mission Objectives: bottom right, wrapped, numbered.
     std::vector<HudObjective> objs(2);
