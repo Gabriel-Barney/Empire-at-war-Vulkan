@@ -393,6 +393,9 @@ HudConstants hud_constants_from(const data::XmlNode& root) {
         c.min_accuracy_for_icon = data::parse_float_or(t, c.min_accuracy_for_icon);
     if (const std::string_view t = last("Min_Sight_Range_For_Icon"); !t.empty())
         c.min_sight_range_for_icon = data::parse_float_or(t, c.min_sight_range_for_icon);
+    // ledger: consumes GameConstants.Team_Healthbar_Offset
+    if (const std::string_view t = last("Team_Healthbar_Offset"); !t.empty())
+        c.team_healthbar_offset = data::parse_float_or(t, c.team_healthbar_offset);
     // ledger: consumes GameConstants.WaypointLineLandDashLength
     if (const std::string_view t = last("WaypointLineLandDashLength"); !t.empty())
         c.waypoint_dash_length = data::parse_float_or(t, c.waypoint_dash_length);

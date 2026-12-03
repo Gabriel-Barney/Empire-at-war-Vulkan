@@ -118,6 +118,7 @@ bool reinforce_available(const sim::BattleReadView* b, const TacticalHudView& v,
 void fill_command_buttons(const sim::BattleReadView* b, const TacticalHudView& v, ui::TacticalHudFrame& hf) {
     hf.world.interface_hidden = v.interface_hidden;
     if (v.consts) hf.world.health_bar_spacing_px = v.consts->health_bar_spacing;  // Health_Bar_Spacing
+    if (v.consts) hf.world.team_healthbar_offset = v.consts->team_healthbar_offset;  // #1057 Team_Healthbar_Offset
     hf.objectives_hidden = v.objectives_hidden;  // ENABLE_OBJECTIVE_DISPLAY writes it too (story_present_frame)
     if (!b) return;
     ui::HudCommandButtons& c = hf.command_buttons;
@@ -207,10 +208,11 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
         for (const sim::BattleReadView::IconLink& l : b->icon_links())
             icons.push_back({static_cast<uint32_t>(l.unit), static_cast<uint32_t>(l.squad)});
         ui::assign_unit_icons(units, icons);
-        // #1081: a selected member's TEAM container, from the store (it has no model, so no snapshot record): WorldHud
-        // draws the squad's one selection blob from it.
+        // #1081: a member's TEAM container, from the store (it has no model, so no snapshot record): WorldHud draws the
+        // squad's one selection blob from it. #1057: every member, selected or not, so the squad's one status record has
+        // all its members' health.
         for (ui::HudUnit& u : units) {
-            if (!u.selected || !store) continue;
+            if (!store || u.contained) continue;
             const objects::ObjectId c = b->container_of(static_cast<objects::ObjectId>(u.id));
             if (c == objects::kNoObjectId || c <= 0) continue;
             const objects::ObjectHandle h = store->find(c);

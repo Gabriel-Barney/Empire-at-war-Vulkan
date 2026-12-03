@@ -290,7 +290,8 @@ void team_containers() {
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
     CHECK(s.units[0].team == static_cast<uint32_t>(team) && s.units[0].team_type == static_cast<uint32_t>(sp.type) &&
           s.units[0].team_position.x == 40.0f && s.units[0].team_position.y == 60.0f && s.units[0].team_position.z == 2.0f);
-    CHECK(s.units[1].team == 0 && s.units[2].team == 0);
+    // #1057: an unselected member has its team too; a unit with no container has none.
+    CHECK(s.units[1].team == static_cast<uint32_t>(team) && s.units[2].team == 0);
     s.units[0].team = 0;
     s.view.unit(10).container = team + 100;  // not in the store
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
