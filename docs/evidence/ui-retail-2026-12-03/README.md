@@ -150,3 +150,13 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 |---|---|---|
 | `retail-queue-full-coruscant`, `retail-queue-full-build-bar-zoom` | Five structures queued over the orange lights: the remaining pads keep their pictures and green prices | follow-up |
 | `retail-queue-full-tooltip` | Hovering a pad: the Mining Facility card and the "Production queue full" tooltip | follow-up |
+
+### Assault on Hoth land skirmish, port (dcf92227) then retail
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1040-hoth-load-screen` | Port load screen: title "Hoth", weather Clear / Snow / Blizzard, terrain and population fields, map picture | #1040 |
+| `port-52-hoth-snow-phase`, `port-52-hoth-snow-phase-zoom` | About 40 s in, the snow weather icon is up: a few faint white flakes, no drifting snow layer | #52, follow-up |
+| `port-52-hoth-after-snow-phase` | A minute later: the weather icon is gone | #52 |
+| `retail-1040-hoth-load-screen` | Retail load screen: "Land Battle at Hoth", widescreen | #1040 |
+| `retail-52-hoth-snow`, `retail-52-hoth-snow-zoom`, `retail-52-hoth-snow-30s-later` | Retail with the snow icon up from the start: dense white flakes and a blue-white blowing-snow layer drifting over the ground | #52, follow-up |
