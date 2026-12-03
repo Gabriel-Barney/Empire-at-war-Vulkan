@@ -538,18 +538,35 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
     auto act = [&](HudAction a) {
         if (actions) actions->push_back(std::move(a));
     };
-    // Radar: left press / drag = camera jump to the cursor (legacy docs/re/UI.md §1.7 click-to-move-camera).
+    // Radar camera (legacy docs/re/UI.md §1.7; #1054 the radar's handlers 0xa1b8a8 -> 0x2fdce0 [H]): the left press jumps
+    // the camera to the pressed point (0x346850), the left release over the radar to the release point (0x346880), even
+    // within one frame; while held, nothing follows the cursor until it is more than kRadarDragPixels from the press
+    // (dispatcher 0x2f6c30), then the camera follows it every frame.
+    constexpr int32_t kRadarDragPixels = 12;
+    auto radar_jump_at = [&](int32_t x, int32_t y) {
+        if (!radar_view_.valid()) return;
+        const Vec2f cp = canvas_.pixel_to_canvas(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+        act(radar_jump_action(radar_, radar_view_.to_world(cp)));
+    };
     for (const HudPointerEvent& e : routed.hud) {
         if (e.button != Button::Left) continue;
-        if (e.kind == HudPointerEvent::Kind::Press) radar_drag_ = radar_ >= 0 && e.component == radar_;
-        if (e.kind == HudPointerEvent::Kind::Release) radar_drag_ = false;
+        if (e.kind == HudPointerEvent::Kind::Press) {
+            radar_press_ = radar_ >= 0 && e.component == radar_;
+            radar_drag_ = false;
+            radar_press_x_ = e.x;
+            radar_press_y_ = e.y;
+            if (radar_press_) radar_jump_at(e.x, e.y);
+        } else if (e.kind == HudPointerEvent::Kind::Release) {
+            if (radar_press_ && e.component == radar_) radar_jump_at(e.x, e.y);
+            radar_press_ = radar_drag_ = false;
+        }
     }
-    if (radar_drag_ && routed.owner[static_cast<size_t>(Button::Left)] == PointerTarget::Hud && radar_view_.valid()) {
-        const Vec2f cp = canvas_.pixel_to_canvas(static_cast<float>(routed.world.mouse_x) + 0.5f,
-                                                 static_cast<float>(routed.world.mouse_y) + 0.5f);
-        act(radar_jump_action(radar_, radar_view_.to_world(cp)));
+    if (radar_press_ && routed.owner[static_cast<size_t>(Button::Left)] == PointerTarget::Hud) {
+        const int32_t dx = routed.world.mouse_x - radar_press_x_, dy = routed.world.mouse_y - radar_press_y_;
+        if (!radar_drag_ && dx * dx + dy * dy > kRadarDragPixels * kRadarDragPixels) radar_drag_ = true;
+        if (radar_drag_) radar_jump_at(routed.world.mouse_x, routed.world.mouse_y);
     } else if (routed.owner[static_cast<size_t>(Button::Left)] != PointerTarget::Hud) {
-        radar_drag_ = false;
+        radar_press_ = radar_drag_ = false;
     }
 
     // [port: Gabriel] squadron wing buttons (build_wings): hover look, left click -> WingSelect.
