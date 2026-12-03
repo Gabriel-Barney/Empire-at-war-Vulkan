@@ -578,6 +578,20 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
                         break;
                     }
     }
+    // #1040 (the fill 0x8f6c0 [H]): a battle with a map name (a skirmish) shows the map's own picture, its file name with
+    // the extension .dds, hidden when that texture does not exist (no planet-field fallback), and no IDC_LIST_TACTICAL /
+    // IDC_LIST_ADVANTAGE: those lists are filled only without a map name (a galactic battle).
+    if (skirmish) {
+        d.tactical.clear();
+        d.advantages.clear();
+        d.map_icon.clear();
+        if (const std::string map = game::battle_load_map_icon(session_->spec().skirmish_map); !map.empty())
+            for (const std::string& c : assets::texture_candidates(map))
+                if (data_.files->exists(c)) {
+                    d.map_icon = map;
+                    break;
+                }
+    }
     ui::LoadScreenInfo info;
     info.planet_name = battle_place_name(planet);
     // #1040 (0x8f6c0 [H]): outside a mission the title is "%s %s" of TEXT_PREPARE_FOR_LAND_BATTLE / _SPACE_BATTLE ("Land

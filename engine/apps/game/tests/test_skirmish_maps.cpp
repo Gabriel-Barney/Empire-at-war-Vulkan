@@ -11,6 +11,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/game/skirmish_rules.hpp"
 #include "alamo/meg/meg.h"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
@@ -251,6 +252,15 @@ void test_fake_install() {
     fs::remove_all(T, ec);
 }
 
+// #1040 (the load-screen fill 0x8f6c0 [H]): IDC_MAP_ICON is the battle's map file name, directory stripped, extension .dds.
+void test_load_map_icon() {
+    using alamo::game::battle_load_map_icon;
+    CHECK(battle_load_map_icon("_MP_LAND_ENDOR_XPRESS") == "_MP_LAND_ENDOR_XPRESS.dds");
+    CHECK(battle_load_map_icon("Data\\Art\\Maps\\_mp_space_themaw.ted") == "_mp_space_themaw.dds");
+    CHECK(battle_load_map_icon("DATA/CUSTOMMAPS/My.Map.TED") == "My.Map.dds");
+    CHECK(battle_load_map_icon("").empty() && battle_load_map_icon("Data\\Art\\Maps\\").empty());
+}
+
 // skirmish_space_maps / skirmish_land_maps leave out maps whose file is empty through the normal lookup (Thrawn's
 // Revenge ships a 0-byte _MP_SPACE_KUAT.ted over the FoC one). Sorted by name, no map moved to the front.
 void test_map_lists_skip_empty() {
@@ -333,6 +343,7 @@ int main() {
     test_preview();
     test_fake_install();
     test_map_lists_skip_empty();
+    test_load_map_icon();
     test_real_data();
     std::printf(g_fail ? "alamo_game_skirmish_maps_tests: %d failure(s)\n" : "alamo_game_skirmish_maps_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;

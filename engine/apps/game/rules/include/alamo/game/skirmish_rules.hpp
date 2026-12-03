@@ -130,6 +130,10 @@ bool skirmish_buy_allowed(const galactic::GalacticRules& rules, const objects::G
 //      dropped, case ignored) when it names a PLANET type, e.g. _MP_LAND_TATOOINE -> "Tatooine";
 //   3. "" otherwise. [port] Retail falls back to ALDERAAN (0x407e00) instead; the port's callers fall back as documented.
 std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::string_view map, std::string_view map_planet = {});
+// #1040 (the battle load-screen fill 0x8f6c0 [H]): IDC_MAP_ICON's texture for a battle map: the file name with the directory
+// dropped and the extension (if any) replaced by .dds ("Data\Art\Maps\_MP_SPACE_THEMAW.TED" -> "_MP_SPACE_THEMAW.dds").
+// "" for an empty name. The caller hides the picture when the texture does not exist, as retail does.
+std::string battle_load_map_icon(std::string_view map);
 // modc t19 [port] (retail has no skirmish galaxy: it loads the map directly; the port hosts a skirmish as a galactic hop
 // onto a planet of this type). The planet type of the skirmish galaxy, as a type index of `rules`, from the data only:
 //   1. the map's planet type (skirmish_map_planet_type) when it is usable,

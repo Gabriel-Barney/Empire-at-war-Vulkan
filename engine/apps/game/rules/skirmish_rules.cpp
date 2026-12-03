@@ -218,6 +218,14 @@ std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::
     return {};
 }
 
+std::string battle_load_map_icon(std::string_view map) {
+    std::string name(map);
+    if (const size_t s = name.find_last_of("\\/"); s != std::string::npos) name = name.substr(s + 1);
+    if (name.empty()) return {};
+    if (const size_t dot = name.find_last_of('.'); dot != std::string::npos) name.resize(dot);
+    return name + ".dds";
+}
+
 uint32_t skirmish_galaxy_planet(const galactic::GalacticRules& rules, std::string_view map, bool land, std::string_view map_planet) {
     const auto usable = [&](uint32_t t) {
         const galactic::TypeInfo& p = rules.types[t];
