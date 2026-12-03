@@ -734,6 +734,21 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             const auto pt = static_cast<objects::TypeIndex>(ps.type);
             const int32_t zoomed = pt < data_.types.size() ? data_.types.get(pt, objects::tags::Zoomed_Terrain_Index) : 0;
             land_art = game::organiser_land_art(zoomed, ps.destroyed);
+            // #1068 (0x3e8a80 -> 0x3e1280 [H]): the structure row. Special_Structures_Land (0x372740); the special structures
+            // (0x3f8b60, none without a ground base: 0x3f8af0) with their icons, only while the local player sees them
+            // (0x50c300).
+            f.structure_slots = ps.type < g->rules().types.size() ? g->rules().types[ps.type].ground_structure_slots : -1;
+            f.structures_seen = g->can_see_planet_info(local_player(), spi, galactic::GalacticSim::PlanetInfo::SpecialStructures);
+            hud_structure_icons_.clear();
+            if (f.structures_seen && g->ground_base_level(spi) > 0) {
+                const objects::ObjectStore& st = g->store();
+                for (const objects::ObjectHandle sh : ps.structures) {
+                    if (!st.alive(sh)) continue;
+                    const objects::TypeIndex t = st.type(sh);
+                    hud_structure_icons_.push_back(t < ui_.hud_types.size() ? ui_.hud_types[t].icon_name : std::string());
+                }
+            }
+            f.structure_icons = hud_structure_icons_;
         }
     for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())
         if (s.model_name.find("organize") != std::string::npos) {

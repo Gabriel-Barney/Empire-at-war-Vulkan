@@ -529,6 +529,7 @@ private:
     // GRC 1.1: the galactic HUD's planet list (object ids, the HUD drag's over_planet index) and the move orders to
     // unrevealed planets the host dropped; SFXEvent_Planet_Revealed plays.
     std::vector<uint32_t> hud_planet_ids_;
+    std::vector<std::string> hud_structure_icons_;  // #1068 the organiser structure row's icons (GalacticHudFrame span)
     uint64_t hidden_moves_dropped_ = 0, reveal_sfx_ = 0;
     // HUD_GAPS feeds (presentation only): the tactical HUD units of the last build, the hovered ship (reticle owner kept
     // while the cursor is on its reticle, §1.1), its hard-point reticles (+ ship / index / kind of each), the reticle

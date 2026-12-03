@@ -211,6 +211,8 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
         if (const int32_t i = find_fmt(table, "queue%02d", k); i >= 0) queue_.push_back(i);
     for (int k = 0; k < 20; ++k)
         if (const int32_t i = find_fmt(table, "land_fleet_%02d", k); i >= 0) land_.push_back(i);
+    structure_pad_.assign(9, -1);
+    for (int k = 0; k < 9; ++k) structure_pad_[static_cast<size_t>(k)] = find_fmt(table, "Planet_structure_%02d", k);
     fleet_header_.clear();
     for (int k = 1; k <= 3; ++k) fleet_header_.push_back(find_fmt(table, "q%d_fleet", k));
     fleet_badge_.clear();
@@ -664,6 +666,23 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         r.hidden = f.planet_destroyed;
         r.text = text_or("TEXT_BASE_LAYOUT", U"Base Layout");
         r.text2 = f.ground_forces_unknown ? text_or("TEXT_UNKNOWN", U"Unknown") : std::u32string();
+    }
+    // #1068 (0x3e8a80 -> 0x3e1280 [H]): the structure row under the board. The visible special structures take the pads
+    // from Planet_structure_00 with their icons, white; the empty pads under Special_Structures_Land show their data art,
+    // at alpha 0x80 when the structures cannot be seen; the rest are hidden.
+    {
+        const std::span<const std::string> icons = f.structures_seen ? f.structure_icons : std::span<const std::string>{};
+        const int32_t n = static_cast<int32_t>(structure_pad_.size());
+        const int32_t shown = galactic_structure_pads_shown(static_cast<int32_t>(icons.size()), f.structure_slots, n);
+        for (int32_t k = 0; k < n; ++k) {
+            const int32_t ci = structure_pad_[static_cast<size_t>(k)];
+            if (ci < 0) continue;
+            ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
+            const bool filled = k < static_cast<int32_t>(icons.size());
+            r.hidden = k >= shown;
+            r.icon_override = filled ? icons[static_cast<size_t>(k)] : std::string();
+            r.tint = Rgba8{255, 255, 255, static_cast<uint8_t>(filled || f.structures_seen ? 255 : 0x80)};
+        }
     }
     auto set_text = [&](int32_t ci, std::u32string t) {
         if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).text = std::move(t);
@@ -2094,6 +2113,10 @@ std::optional<Vec2f> GalacticHud::planet_info_anchor() const {
     const ComponentPlacement& pl = layout_.placement(id);
     if (!pl.placed || !pl.from_bone) return std::nullopt;
     return pl.center;
+}
+
+int32_t galactic_structure_pads_shown(int32_t structures, int32_t slots, int32_t pads) {
+    return std::clamp(std::max(structures, slots), 0, std::max(pads, 0));
 }
 
 GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets) {
