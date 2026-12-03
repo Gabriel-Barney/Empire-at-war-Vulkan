@@ -249,3 +249,12 @@ Clusters as the Empire on Easy in both: structures bought at Coruscant, then at 
 | `port-1059-bothawui-no-unit-icons` | Bothawui at the start: no framed unit icons over the squads or walkers | #1059 |
 | `port-1124-coruscant-prices-green-zoom`, `port-1124-ilum-prices-white-zoom` | Build pad prices: green at Coruscant (below base price), white at Ilum (base price) | #1124 |
 | `port-1125-paused-buy-credits-zoom`, `port-1125-paused-buy-queue-zoom` | While paused: two buys at Coruscant drop the credits from 12,000 to 7,500 at once, mark the pads, and show both items above the lights | #1125 |
+## Retail and port, Clusters as the Empire, Coruscant and The Maw (1920 × 1080; port at de3e3ae4)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-1069-maw-radar-1080p-zoom` | Retail Maw space radar at 1080p: five small grey field discs well apart, no small dots between them | #1069 |
+| `retail-1040-maw-load-screen` | Retail's Maw skirmish load screen with the map's own picture, as in the port | #1040 |
+| `retail-1100-coruscant-space-production-zoom`, `port-coruscant-space-production-tabs-zoom` | Coruscant (level 1 station), Space Production: retail and the port both list only the Probe Droid (23) and Space Station Level 2 (900); no ship that needs a higher station level is listed greyed | #1100 |
+| `retail-1100-coruscant-station-level-2-tooltip`, `port-coruscant-station-level-2-tooltip` | The Space Station Level 2 tooltip: retail's price reads 900, the pad's price; the port's reads 1200 | |
+| `retail-coruscant-structures-tabs`, `port-coruscant-structures-tabs` | The build bar's left column: retail draws the BattleCam clapperboard, then the Space Production globe, then the structures tab; the port draws a globe, the structures icon, then a globe | |
