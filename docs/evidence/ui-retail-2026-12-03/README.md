@@ -64,3 +64,17 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `retail-1000-1048-radar-blip-switches-map`, `retail-1048-back-after-blip-manaan-closeup` | A radar-blip click with the map open switches it to that planet (Manaan); Back then shows Manaan's close-up | #1000, #1048 |
 | `retail-galaxy-unexplored-wireframe-planets` | Planets out of sight drawn as blue wireframe globes (Muunilinst, Bonadan) | #158 |
 | `retail-425-byss-battle-banner`, `retail-425-hero-fleet-autoresolve-lost`, `retail-425-after-autoresolve-retreat` | A heroes-only fleet auto-resolving against Byss: lost, Battle Time 00:00:00, no losses either side, credits unchanged, the fleet back at Coruscant | #425 |
+
+## Port by-eye checks of the lane merges (build of main at 2b950bb8)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1023-graphics-dialog`, `port-1023-shadow-detail-four-rows` | Graphics: Shadow Detail lists Off / Low / Medium / High | #1023 |
+| `port-1023-1039-endor-shadows-off-unit-cap` | Endor with Shadow Detail Off: no unit or tree shadows; the unit cap reads 0/9 | #1023, #1039 |
+| `port-1033-keyboard-fields-zoom` | Keyboard options: each binding's text inside its field | #1033 |
+| `port-1025-empire-gc-day1`, `port-1025-empire-radar-zoom` | Clusters as the Empire, day 1: own planets blue, the rest grey, one red blip, as in retail | #1025 |
+| `port-red-lanes-zoom` | Lanes from Byss and from Dantooine to Wayland drawn red / pink (retail: white) | follow-up |
+| `port-coruscant-closeup-before-lanes`, `port-closeup-nine-pads-zoom` | Coruscant close-up before #1022 / #1027-#1030 land; 9 build pads under the board (retail 8) | #1022, #1027-#1030, follow-up |
+| `port-1024-coruscant-planet-map` | Coruscant planet map: the same 10 build-pad squares as retail | #1024 |
+| `port-1000-drop-onto-occupied-pad-swaps` | A drop onto Veers's pad swaps Boba Fett and Veers, as in retail | #1000 |
+| `port-1021-maw-space-start`, `port-1021-maw-radar-zoom` | The Maw radar after #1021: grid and field discs, no asteroid blips; compare `../ui-retail-2026-12-02/retail-space-radar-asteroids-zoom.jpg` | #1021 |
