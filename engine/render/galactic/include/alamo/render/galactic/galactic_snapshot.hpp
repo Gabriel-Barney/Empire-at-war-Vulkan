@@ -158,6 +158,9 @@ enum GalacticPlanetFlag : uint16_t {
     kGalCorruptionFading = 0x400,
 };
 
+// GalacticPlanetSnap::route_owner before apply_galactic_route_owners: the routes use `owner`.
+inline constexpr int32_t kRouteOwnerUnset = INT32_MIN;
+
 struct GalacticPlanetSnap {
     PlanetIndex row = kInvalidPlanet;
     objects::ObjectId id = objects::kNoObjectId;  // planet object (kNoObjectId for scenery rows)
@@ -182,6 +185,9 @@ struct GalacticPlanetSnap {
     float corruption_fraction = 1.0f;  // 0x4b7e20 at the snapshot's mode frame (the planet service's frame argument)
     // Particle pairs D +0x308..+0x31c: brightness start/end, scale start/end, energy start/end (kGalCorruptionParticles).
     float corruption_pairs[6] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    // #1067 (0x3ffc20 [H]): the owner the trade routes show for this end (apply_galactic_route_owners), -1 none;
+    // kRouteOwnerUnset = not fed (classify_route reads `owner`).
+    int32_t route_owner = kRouteOwnerUnset;
 };
 
 enum GalacticRouteFlag : uint8_t {
@@ -267,6 +273,16 @@ void apply_galactic_fog(const galactic::GalacticSim& sim, int32_t player, Galact
 // transition comes from a fading source (wrapper), 0 = the ownership change (no fade); rows past the span's end keep
 // the inferred flag. The flag is only kept on rows with kGalCorruptionTransition.
 void apply_galactic_corruption_fading(GalacticSnapshot& snap, std::span<const uint8_t> fading);
+// #1067 trade-route owners for the local player (0x3ffc20 [H], set after build / capture; the sim is not changed). Per
+// planet row with a planet object: the owner while `owner_seen` (one byte per row, 0x50bf10 =
+// GalacticSim::can_see_planet_owner; rows past its end unseen), else the owner remembered in `remembered` (per row, -1
+// none: planet data +0x9c, which 0x3fa490 sets when the local player's ownership bit clears and 0x3fd930 resets to -1),
+// else -1. Rows without a planet object get -1. `remembered` is the host's, kept across snapshots of one galaxy.
+// [port] it is not saved: after a load a planet not seen again shows no owner (retail keeps +0x9c in the planet data).
+void apply_galactic_route_owners(GalacticSnapshot& snap, std::span<const uint8_t> owner_seen, std::vector<int32_t>& remembered);
+// Same from the sim for `player` (the local player); nothing is fed (routes read `owner`) when `player` < 0.
+void apply_galactic_route_owners(const galactic::GalacticSim& sim, int32_t player, GalacticSnapshot& snap,
+                                 std::vector<int32_t>& remembered);
 // The host's GalacticSim (const), null when the stack has no galactic mode with a sim.
 const galactic::GalacticSim* find_galactic_sim(const sim::SimHost& host);
 

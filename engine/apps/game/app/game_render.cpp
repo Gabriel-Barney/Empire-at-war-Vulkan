@@ -236,13 +236,17 @@ void GalacticView::attach(const galactic::GalacticSim& sim, int32_t local_player
     camera_.set_look_at({look.x, look.y, 0});
     buffer_.clear();
     pulses_.clear();  // #331 another galaxy: no light effect carries over
+    route_owners_.clear();  // #1067 nothing remembered in another galaxy (0x3fd930 resets +0x9c to -1)
 }
 
 void GalacticView::capture(const sim::SimHost& host) {
     auto snap = std::make_shared<render::GalacticSnapshot>();
     if (!render::capture_galactic_snapshot(host, types_, palette_, *snap, jobs::make_parallel_for(*gpu_->js))) return;
     // Fog globes: planets the local player has not revealed (PlayerView) draw fogged.
-    if (const galactic::GalacticSim* g = render::find_galactic_sim(host)) render::apply_galactic_fog(*g, local_, *snap);
+    if (const galactic::GalacticSim* g = render::find_galactic_sim(host)) {
+        render::apply_galactic_fog(*g, local_, *snap);
+        render::apply_galactic_route_owners(*g, local_, *snap, route_owners_);  // #1067 lanes show only seen owners
+    }
     buffer_.publish(std::move(snap));
 }
 
