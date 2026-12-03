@@ -53,7 +53,8 @@ struct HudTypeInfo {
     float scale = 1.0f;                   // Scale_Factor
     std::string selection_blob_material;  // Selection_Blob_Material_Name ("" = faction default)
     bool has_shields = false;             // Shield_Points > 0
-    bool is_hero = false;
+    bool is_hero = false;                 // Is_Named_Hero
+    bool generic_hero = false;            // Is_Generic_Hero (#1059: the land grab bar's hero test)
     // [port] class for GUI_Bracket_Size -1 (legacy docs/re/UI.md §1.4 [M]; derive_bracket_classes: land Infantry -> small,
     // Structure -> large, else medium; space Fighter / Bomber (the two lowest category bits) -> small, Capital / Super / Structure -> large,
     // else medium).
@@ -170,6 +171,10 @@ struct UnitIconLink {
 // QA U7: one marker per squadron. Clears every unit_icon, then flags the first listed member of each `squad` present in
 // `units`, anchored at the centre of its members present in `units` with their mean health. Units without a link get none.
 void assign_unit_icons(std::span<HudUnit> units, std::span<const UnitIconLink> links);
+// #1059 (0x3120c0 / 0x312b90 [H]): in land, retail's only world icon with a type picture is the grab bar of a hero
+// (Is_Named_Hero / Is_Generic_Hero: HudTypeInfo::is_hero / generic_hero) inside a transport or garrison. An ordinary unit or squad, or
+// a hero standing in the open, gets no unit icon, selected or not. Space keeps the host's squadron markers.
+bool land_unit_icon(const HudUnit& u, const HudTypeInfo& t);
 
 struct SelectionBlob {
     uint32_t id = 0;
