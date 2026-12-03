@@ -1100,13 +1100,13 @@ float BattleView::type_radius(objects::TypeIndex t) {
     return m->drawn_sphere().radius * table_[t].scale;
 }
 
-ui::Vec3 BattleView::type_half_extents(objects::TypeIndex t) {
+ui::Vec3 BattleView::type_half_extents(objects::TypeIndex t, bool scaled) {
     if (!models_ || t >= table_.size()) return {};
     const render::GpuModel* m = models_->type_model(t);
     if (!m) return {};
     const assets::Aabb b = m->drawn_bounds();
     if (!b.valid()) return {};
-    const float s = 0.5f * table_[t].scale;
+    const float s = 0.5f * (scaled ? table_[t].scale : 1.0f);
     return {(b.max.x - b.min.x) * s, (b.max.y - b.min.y) * s, (b.max.z - b.min.z) * s};
 }
 

@@ -20,9 +20,9 @@ std::vector<ui::RadarField> radar_asteroid_fields(std::span<const tactical::abil
         constexpr uint32_t kKinds = tactical::abilities::kFieldAsteroid | tactical::abilities::kFieldNebula | tactical::abilities::kFieldIonStorm;
         if (!(f.kinds & kKinds)) continue;
         ui::RadarField r{f.x, f.y, f.radius};
-        float x = 0, y = 0, rx = 0, ry = 0;
-        if (box && box(static_cast<int32_t>(f.id), x, y, rx, ry) && rx > 0.0f && ry > 0.0f) {
-            r = {x, y, f.radius, rx, ry};  // #1069: the model box's ellipse at the object's position
+        float x = 0, y = 0, hx = 0, hy = 0;
+        if (box && box(static_cast<int32_t>(f.id), x, y, hx, hy) && hx > 0.0f && hy > 0.0f) {
+            r = {x, y, f.radius, 0.5f * hx, 0.5f * hy};  // #1069 (0x268fb0 [H]): semi-axes 0.5 x the box's half extents
         } else if (!(f.radius > 0.0f)) {
             continue;
         }

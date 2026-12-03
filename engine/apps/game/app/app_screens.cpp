@@ -770,20 +770,21 @@ void App::update_radar() {
         if (const sim::TacticalBattle* b = battle()) {
             radar_fields_built_ = true;
             if (bview_.space()) {
-                // #1069: each field object's ellipse from its drawn model box (x Scale_Factor) at its position.
+                // #1069: each field object's ellipse from its drawn model box (half extents, without Scale_Factor: 0x362580
+                // copies the ModelClass box as is [H]) at its position.
                 const sim::TacticalMode* tm = session_->host().modes().top_tactical();
                 const objects::ObjectStore* st = tm ? &tm->primary() : nullptr;
-                const RadarFieldBoxFn box = [this, st](int32_t id, float& x, float& y, float& rx, float& ry) {
+                const RadarFieldBoxFn box = [this, st](int32_t id, float& x, float& y, float& hx, float& hy) {
                     if (!st) return false;
                     const objects::ObjectHandle h = st->find(static_cast<objects::ObjectId>(id));
                     if (!st->exists(h)) return false;
-                    const ui::Vec3 e = bview_.type_half_extents(st->type(h));
+                    const ui::Vec3 e = bview_.type_half_extents(st->type(h), false);
                     const auto p = st->position(h);
                     x = p.x;
                     y = p.y;
-                    rx = e.x;
-                    ry = e.y;
-                    return rx > 0.0f && ry > 0.0f;
+                    hx = e.x;
+                    hy = e.y;
+                    return hx > 0.0f && hy > 0.0f;
                 };
                 radar_fields_ = radar_asteroid_fields(sim::LiveBattleReadView(*b).space_fields(), box);
             }

@@ -231,8 +231,10 @@ public:
     // World bounding radius of a type (drawn bounding sphere of its model x Scale_Factor); 0 until the model is loaded.
     float type_radius(objects::TypeIndex t);
     // half-extents of the type's drawn model box x Scale_Factor (TSW firing shot E, legacy docs/re/TSW_PLANET_DESTROY.md §11.2
-    // [M: the model box]); zero until the model is loaded.
-    ui::Vec3 type_half_extents(objects::TypeIndex t);
+    // [M: the model box]); zero until the model is loaded. `scaled` false: without Scale_Factor (#1069, the radar field box).
+    ui::Vec3 type_half_extents(objects::TypeIndex t, bool scaled = true);
+    // #1069: the renderer draws a fog ghost for object `id` (render::SimInstanceBuilder::has_ghost).
+    bool has_fog_ghost(objects::ObjectId id) const { return builder_ && builder_->has_ghost(id); }
     // #1121 (the record anchor 0x2e7fd0 [H]): drawn object `o`'s model box in the world - its centre and its three half
     // axes through the object's transform x Scale_Factor; false until the model is loaded.
     bool world_box(const render::SnapshotObject& o, ui::Vec3& center, ui::Vec3 (&axes)[3]);

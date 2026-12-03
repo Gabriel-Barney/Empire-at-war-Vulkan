@@ -1959,6 +1959,12 @@ void test_tactical_hud() {
         units[3].fog_hidden = true;
         hud.build(fr, units, types);
         CHECK(hud.stats().radar_blips == 3);
+        // #1069 (0x35b4d0 tests the render object's hidden flag, 0x264cb0 [H]): a fogged object the renderer keeps drawn as
+        // a fog ghost (Initial_State_ / Last_State_Visible_Under_FOW, e.g. the skirmish mining pads) keeps its blip [M].
+        units[3].fog_ghost = true;
+        hud.build(fr, units, types);
+        CHECK(hud.stats().radar_blips == 4);
+        units[3].fog_ghost = false;
         types[0].visible_on_radar_when_fogged = true;
         hud.build(fr, units, types);
         CHECK(hud.stats().radar_blips == 4);
