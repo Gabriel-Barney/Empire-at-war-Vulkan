@@ -323,6 +323,13 @@ galactic Hor+ always applies above 4:3.
 - **Removed options** (2026-11-13): Auto Detect (thresholds were a guess), Hardware Mouse (the game always draws its own
   cursor) and Widescreen (the resolution list shows every mode and the HUD follows the window's shape). Old
   `hardware_mouse=` / `widescreen=` lines are ignored.
+- **Dialogs keep their shape** (2026-12-03, recommended option taken in the unattended UI art run; the maintainer may
+  reverse it): on a screen wider than 4:3, retail stretches every GUI dialog sideways to the screen's aspect, whether
+  or not its Widescreen box is ticked. At 3840 × 2160 its "Quit Current Game?" box is the same size either way, about
+  1.35 × the port's width at the same height (`docs/evidence/ui-retail-2026-12-03/`). Its glyphs are not stretched. The port draws dialogs in their
+  resource shape at the UI scale and does not stretch them, so its art is not distorted. As a result, a dialog's text
+  can wrap onto more lines than in retail, and a box can look narrower. Those differences are not defects. Text that
+  overflows its box still is.
 
 ## FSR upscaling
 
