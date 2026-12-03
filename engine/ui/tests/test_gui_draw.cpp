@@ -484,6 +484,26 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
         } else {
             CHECK(false);
         }
+        // #1035: the Game options page; each speed slider has its step buttons inside the end caps.
+        gui.close_all();
+        fe2.show_main_menu();
+        clicked("IDD_MAIN_MENU_DIALOG", "IDC_OPTIONS");
+        clicked("IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_GAMEPLAY");
+        if (const ui::GuiDialog* gd2 = fe2.top() == "IDD_GAMEPLAY_OPTIONS_DIALOG" ? gui.top() : nullptr) {
+            shoot("gameplay_options", [&](double) {});
+            for (const char* id : {"IDC_GAME_SPEED_SLIDER", "IDC_STRATEGIC_GAME_SPEED_SLIDER", "IDC_SCROLL_SPEED_SLIDER"}) {
+                const int32_t k = gd2->find(id);
+                CHECK(k >= 0);
+                if (k < 0) continue;
+                const ui::GuiManager::SliderParts sp = gui.slider_parts(*gd2, static_cast<size_t>(k));
+                const ui::GuiRect sr = gd2->control_rect(static_cast<size_t>(k));
+                std::printf("real gui gameplay %s: rc %.1f..%.1f, minus %.1f..%.1f, plus %.1f..%.1f\n", id, sr.min.x, sr.max.x, sp.minus.min.x,
+                            sp.minus.max.x, sp.plus.min.x, sp.plus.max.x);
+                CHECK(sp.buttons && sp.minus.min.x > sr.min.x && sp.plus.max.x < sr.max.x && sp.track.width() > 0.5f * sr.width());
+            }
+        } else {
+            CHECK(false);
+        }
         // QA D8 / U11: the Graphics page (the advanced video dialog) and the pause menu at full size.
         gui.close_all();
         fe2.show_main_menu();

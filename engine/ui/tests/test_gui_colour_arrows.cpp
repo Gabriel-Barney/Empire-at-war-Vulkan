@@ -1,7 +1,7 @@
 // alamo_ui_colour_arrows_tests (CPU): colour combos draw the item text in the item colour (legacy docs/re/UI.md
 // §3.7.1: no filled box, glyph through the control font, centred / left-justified field text, trailing characters
 // dropped when too wide), the tech-tree arrow art, icon tints, the battle-end arrows and the fleet summary dividers
-// (§3.7.2).
+// (§3.7.2), the key-binding fields (#1033) and the slider step buttons (#1035).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -15,6 +15,7 @@
 #include "alamo/ui/gui_resource.hpp"
 #include "alamo/ui/gui_screens.hpp"
 #include "alamo/ui/hud_font.hpp"
+#include "alamo/ui/hud_input.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -97,12 +98,26 @@ BEGIN
     EDITTEXT        IDC_EDIT_GROUP_2_SELECT,303,85,108,15,ES_CENTER | ES_AUTOHSCROLL
     EDITTEXT        IDC_TEST_TALL_EDIT,303,200,108,40,ES_AUTOHSCROLL
 END
+
+IDD_GAMEPLAY_OPTIONS_DIALOG DIALOGEX 0, 0, 540, 542
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    CONTROL         "",IDC_GAME_SPEED_SLIDER,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,282,94,200,14
+    CONTROL         "",IDC_TEST_VERT_SLIDER,"msctls_trackbar32",TBS_VERT | TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,20,97,26,361
+END
 )RC";
 
 // Per-control fonts as in GUIDialogs.xml: the colour combos use a big Arial Unicode MS glyph squashed by Stretch_Factor.
 const char* kSkinXml = R"(<GUIDialogs><Textures File="MT_CommandBar"><Default>
   <Frame_Background>i_dialogue_00.tga</Frame_Background>
   <Scanlines>i_scan_lines.tga</Scanlines>
+  <Dial_Left>i_dial_left.tga</Dial_Left><Dial_Middle>i_dial_middle.tga</Dial_Middle><Dial_Right>i_dial_right.tga</Dial_Right>
+  <Dial_Tab>i_dial_tab.tga</Dial_Tab>
+  <Dial_Minus>i_dial_minus.tga</Dial_Minus><Dial_Minus_Mouse_Over>i_dial_minus_over.tga</Dial_Minus_Mouse_Over>
+  <Dial_Minus_Pressed>i_dial_minus_pressed.tga</Dial_Minus_Pressed>
+  <Dial_Plus>i_dial_plus.tga</Dial_Plus><Dial_Plus_Mouse_Over>i_dial_plus_over.tga</Dial_Plus_Mouse_Over>
+  <Dial_Plus_Pressed>i_dial_plus_pressed.tga</Dial_Plus_Pressed>
 </Default><IDD_KEYBOARD_OPTIONS_DIALOG>
   <Small_Frame_Background>i_field_bg.tga</Small_Frame_Background>
   <Small_Frame_Top>i_field_top.tga</Small_Frame_Top>
@@ -138,6 +153,17 @@ struct Fix {
         atlas.add({"i_field_bg.tga", 64, 0, 16, 16, true});
         atlas.add({"i_field_top.tga", 96, 0, 16, 3, true});      // the edit field's top and bottom borders: 3 units each
         atlas.add({"i_field_bottom.tga", 128, 0, 16, 3, true});
+        // the slider art at MT_CommandBar's sizes: caps 5x24 / 6x24, middle 30x24, tab 45x21, step buttons 22x24
+        atlas.add({"i_dial_left.tga", 0, 32, 5, 24, true});
+        atlas.add({"i_dial_middle.tga", 8, 32, 30, 24, true});
+        atlas.add({"i_dial_right.tga", 40, 32, 6, 24, true});
+        atlas.add({"i_dial_tab.tga", 48, 32, 45, 21, true});
+        atlas.add({"i_dial_minus.tga", 0, 64, 22, 24, true});
+        atlas.add({"i_dial_minus_over.tga", 24, 64, 22, 24, true});
+        atlas.add({"i_dial_minus_pressed.tga", 48, 64, 22, 24, true});
+        atlas.add({"i_dial_plus.tga", 72, 64, 22, 24, true});
+        atlas.add({"i_dial_plus_over.tga", 96, 64, 22, 24, true});
+        atlas.add({"i_dial_plus_pressed.tga", 120, 64, 22, 24, true});
         gui.init(script, skin, atlas, fonts, &text);
         gui.resize(1024, 768);
     }
@@ -519,6 +545,100 @@ void test_edit_field_text_inside() {
     CHECK(f1.n == 1 && f2.n == 1 && f2.y1 < f1.y0);
 }
 
+// #1035: a horizontal slider has retail's Dial_Minus / Dial_Plus step buttons just inside its end caps (scaled to the drawn
+// track), the thumb travels between them, and a press on one steps the value by one without a thumb drag or a release; the
+// art follows the cursor (_Mouse_Over) and the press (_Pressed). A vertical slider gets none.
+void test_slider_step_buttons() {
+    Fix f;
+    GuiDialog* d = f.gui.open("IDD_GAMEPLAY_OPTIONS_DIALOG");
+    CHECK(d != nullptr);
+    if (!d) return;
+    const size_t si = static_cast<size_t>(d->find("IDC_GAME_SPEED_SLIDER"));
+    d->set_range("IDC_GAME_SPEED_SLIDER", 0, 10);
+    d->set_value("IDC_GAME_SPEED_SLIDER", 5);
+    const GuiRect r = d->control_rect(si);
+    const GuiManager::SliderParts p = f.gui.slider_parts(*d, si);
+    const float s = r.height() / 24.0f;  // the 24-unit art scaled to the 14-unit control
+    std::printf("slider: rc %.1f..%.1f x %.1f..%.1f, minus %.1f..%.1f, plus %.1f..%.1f, track %.1f..%.1f\n", r.min.x, r.max.x,
+                r.min.y, r.max.y, p.minus.min.x, p.minus.max.x, p.plus.min.x, p.plus.max.x, p.track.min.x, p.track.max.x);
+    CHECK(p.buttons);
+    CHECK(std::fabs(p.minus.min.x - (r.min.x + 5.0f * s)) < 0.01f && std::fabs(p.minus.width() - 22.0f * s) < 0.01f);
+    CHECK(std::fabs(p.plus.max.x - (r.max.x - 6.0f * s)) < 0.01f && std::fabs(p.plus.width() - 22.0f * s) < 0.01f);
+    CHECK(std::fabs(p.minus.height() - r.height()) < 0.01f && std::fabs(p.plus.min.y - r.min.y) < 0.01f);
+    CHECK(std::fabs(p.track.min.x - p.minus.max.x) < 0.01f && std::fabs(p.track.max.x - p.plus.min.x) < 0.01f);
+    // the thumb stays on the track at both ends
+    for (int32_t v : {0, 10}) {
+        d->set_value("IDC_GAME_SPEED_SLIDER", v);
+        const GuiRect th = f.gui.slider_thumb(*d, si);
+        CHECK(th.min.x >= p.track.min.x - 0.01f && th.max.x <= p.track.max.x + 0.01f);
+        CHECK(std::fabs(v == 0 ? th.min.x - p.track.min.x : th.max.x - p.track.max.x) < 0.01f);
+    }
+    d->set_value("IDC_GAME_SPEED_SLIDER", 5);
+    // the drawn art: one quad per button, its state following the cursor and the press
+    const auto uses = [&](const HudDrawList& dl, const char* tex, const GuiRect& at) {
+        const GuiImage img = f.gui.image(tex);
+        for (HudList l : {HudList::Opaque, HudList::Alpha, HudList::Additive, HudList::Modulate})
+            for (const HudQuad& q : list_quads(dl, l))
+                if (std::fabs(q.uv0.x - img.uv0.x) < 1e-5f && std::fabs(q.uv0.y - img.uv0.y) < 1e-5f &&
+                    std::fabs(q.min.x - at.min.x) < 0.01f && std::fabs(q.max.x - at.max.x) < 0.01f)
+                    return true;
+        return false;
+    };
+    std::vector<GuiEvent> ev;
+    InputRouter router;
+    bool was = false;
+    auto frame = [&](Vec2f at, bool down) {
+        const Vec2f px = f.gui.canvas().canvas_to_pixel(at.x, at.y);
+        InputFrame in;
+        in.time = f.now;
+        in.width = 1024;
+        in.height = 768;
+        in.mouse_x = static_cast<int32_t>(px.x);
+        in.mouse_y = static_cast<int32_t>(px.y);
+        const uint8_t lb = button_bit(Button::Left);
+        in.buttons_down = down ? lb : 0;
+        in.buttons_pressed = (down && !was) ? lb : 0;
+        in.buttons_released = (!down && was) ? lb : 0;
+        was = down;
+        RouteHooks hooks;
+        f.gui.install(hooks);
+        RoutedInput ri;
+        router.route(in, hooks, ri);
+        ev.clear();
+        f.gui.update(in, ri, f.now, ev);
+        f.now += 0.05;
+    };
+    const auto centre = [](const GuiRect& g) { return Vec2f{0.5f * (g.min.x + g.max.x), 0.5f * (g.min.y + g.max.y)}; };
+    frame({r.min.x - 40.0f, r.max.y + 40.0f}, false);
+    HudDrawList dl = f.draw();
+    CHECK(uses(dl, "i_dial_minus.tga", p.minus) && uses(dl, "i_dial_plus.tga", p.plus));
+    frame(centre(p.plus), false);
+    dl = f.draw();
+    CHECK(uses(dl, "i_dial_plus_over.tga", p.plus) && uses(dl, "i_dial_minus.tga", p.minus));
+    frame(centre(p.plus), true);  // press on plus: one step up, no drag
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 6);
+    dl = f.draw();
+    CHECK(uses(dl, "i_dial_plus_pressed.tga", p.plus));
+    frame(centre(p.track), true);  // held and moved onto the track: no drag follows
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 6);
+    frame(centre(p.track), false);
+    bool released = false;
+    for (const GuiEvent& e : ev) released = released || e.kind == GuiEvent::Kind::SliderReleased;
+    CHECK(!released && d->get("IDC_GAME_SPEED_SLIDER")->value == 6);
+    frame(centre(p.minus), false);
+    frame(centre(p.minus), true);  // press on minus: one step down
+    frame(centre(p.minus), false);
+    frame(centre(p.minus), true);
+    frame(centre(p.minus), false);
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 4);
+    d->set_value("IDC_GAME_SPEED_SLIDER", 0);  // clamped at the ends
+    frame(centre(p.minus), true);
+    frame(centre(p.minus), false);
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 0);
+    // a vertical slider: no buttons
+    CHECK(!f.gui.slider_parts(*d, static_cast<size_t>(d->find("IDC_TEST_VERT_SLIDER"))).buttons);
+}
+
 }  // namespace
 
 int main() {
@@ -531,6 +651,7 @@ int main() {
     test_fleet_dividers();
     test_summary_scanlines();
     test_edit_field_text_inside();
+    test_slider_step_buttons();
     if (g_fail) {
         std::printf("alamo_ui_colour_arrows_tests: %d failure(s)\n", g_fail);
         return 1;

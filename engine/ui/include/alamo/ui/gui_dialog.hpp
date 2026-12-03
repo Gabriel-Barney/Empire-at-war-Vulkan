@@ -30,7 +30,8 @@
 //   * drawing: frame background stretched over the whole dialog, 16-piece frame with the transition pieces next to
 //     the corners and the edges stretched between; buttons = left cap / stretched middle / right cap, caps scaled to
 //     the button height; check / radio icons at their atlas size (clamped to the control height) left of the caption;
-//     list / edit / combo inside the 9-piece small frame; slider = Dial_Left / Middle / Right track + Dial_Tab thumb;
+//     list / edit / combo inside the 9-piece small frame; slider = Dial_Left / Middle / Right track + Dial_Tab thumb +
+//     Dial_Minus / Dial_Plus step buttons (#1035);
 //     progress = Progress_Bar_Left / Middle_On (filled part) / Middle_Off / Right; a custom image with scanlines on draws
 //     the style's Scanlines texture over itself while the cursor is on it (set_scanlines, below); textures
 //     missing from the atlas and from the image resolver draw [port] flat stand-ins only for the frame background,
@@ -391,6 +392,15 @@ public:
     // size, since a skin without Dial_Tab has no retail size; tier 3). A press on it is a thumb drag, which follows the
     // cursor and whose mouse-up sends SliderReleased; a press on the track sets the value once, without either.
     GuiRect slider_thumb(const GuiDialog& d, size_t i) const;
+    // #1035: slider i's parts. A horizontal slider whose skin has Dial_Minus and Dial_Plus has those step buttons just
+    // inside its Dial_Left / Dial_Right caps, scaled with the drawn track (retail capture [M]). `track` is the thumb's
+    // travel between them, or the whole control without them. A press on a button steps the value by one ([inferred]:
+    // the trackbar's line size, the arrow keys' step).
+    struct SliderParts {
+        GuiRect track, minus, plus;
+        bool buttons = false;
+    };
+    SliderParts slider_parts(const GuiDialog& d, size_t i) const;
 
 private:
     enum class ScrollPart : uint8_t { None, Up, Down, PageUp, PageDown, Thumb };
@@ -464,6 +474,7 @@ private:
     int32_t press_control_ = -1;
     bool slider_drag_ = false;
     bool slider_thumb_ = false;  // #576: the slider press was on its thumb (retail's drag flag +0x90)
+    int8_t slider_step_ = 0;     // #1035: the slider press was on its minus (-1) or plus (+1) button
     ScrollPart scroll_part_ = ScrollPart::None;  // scroll bar part held (press_dialog_ / press_control_)
     double scroll_repeat_at_ = 0.0;
     float scroll_grab_ = 0.0f;                   // thumb drag: cursor distance below the thumb's top edge
