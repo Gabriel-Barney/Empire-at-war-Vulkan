@@ -46,7 +46,7 @@ against the retail game.
 | Rendering | Vulkan renderer with the game's own effects translated to SPIR-V; FSR and XeSS upscaling work, with follow-ups open |
 | Mods | The mod system loads real mods; Thrawn's Revenge is the first full compatibility case |
 | Front end | The retail HUD and menus, skirmish setup, the mod picker, and the Command Center launcher |
-| Still in progress | Animation states, maps and map loading, audio hookups, story campaigns end to end, UI art and fonts (retail captures and by-eye checks), the milestone parity check and a full QA pass |
+| Still in progress | Maps and map loading, audio hookups, story campaigns end to end, UI art and fonts (retail captures, playtests and by-eye follow-ups), the milestone parity check and a full QA pass |
 
 Some numbers, from 2026-11-29: about 555,000 lines of C++ in `engine/` (tests included), about 27,500 lines of Rust in
 the launcher, 241 required synthetic test entries that run on every change, and 357 closed and 112 open issues.
@@ -382,7 +382,7 @@ playable as a flowchart, with live progress read from the GitHub issues. In shor
 | Stage | Done | Open |
 | --- | --- | --- |
 | Foundations | Land battle flow, game host UI wiring, save / load and replay, in-game capture, retail reference traces | Production audit and safety net |
-| Finish the core systems | Animation states, save / load and capture follow-ups, the finished reverse-engineering specs, galactic and tactical AI readings, save system hardening | Movement and combat (an air-led land approach and its retail probe), abilities (one Endor spawner timing), trace parity gaps, maps and map loading |
+| Finish the core systems | Animation states, abilities, save / load and capture follow-ups, the finished reverse-engineering specs, galactic and tactical AI readings, save system hardening | Movement and combat (land flyer strafing attack run, #905), trace parity gaps, maps and map loading |
 | Campaigns and menus | Fleet groups phases 1 to 3, UI art and fonts' code work (2026-12-02) | UI art and fonts' retail captures, playtests and by-eye checks, audio, story campaigns end to end, fleet groups' last issue |
 | Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, asset salvage, registry, stacks and saves | Data values and limits, the mod corpus and grades |
 | Graphics and performance | FSR and XeSS upscaling, built | Their in-game checks, multithreading and smooth ticks, the parallel simulation redesign |

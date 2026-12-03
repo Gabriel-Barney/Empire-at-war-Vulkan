@@ -98,7 +98,7 @@
         {
           "id": "MOVE",
           "label": "Movement and combat",
-          "note": "per-id cell query · collision layer",
+          "note": "per-id cell query · collision layer · land flyers (#905)",
           "to": {
             "OPT": "solid",
             "QAFULL": "dashed"
@@ -107,7 +107,7 @@
         {
           "id": "ABIL",
           "label": "Abilities",
-          "note": "OI abilities · Endor load-time spawner draw",
+          "note": "OI abilities · Endor load-time spawner draw done (#414)",
           "to": {
             "Q4": "solid",
             "QAFULL": "dashed"
