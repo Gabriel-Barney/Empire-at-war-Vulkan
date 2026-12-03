@@ -3088,6 +3088,15 @@ void test_galactic_hud() {
     };
     hud.build(f5);
     CHECK(hud.stats().build_buttons == 3);
+    // #1124 (0x30a6d0 [H]): the price colour follows the planet price against Build_Cost_Credits, dimmed by a full queue or
+    // the population cap; the funds never change it.
+    CHECK(galactic_price_color(750, 1000, false) == (Rgba8{0, 255, 0, 255}));
+    CHECK(galactic_price_color(750, 1000, true) == (Rgba8{0, 128, 0, 255}));
+    CHECK(galactic_price_color(1250, 1000, false) == (Rgba8{255, 0, 0, 255}));
+    CHECK(galactic_price_color(1250, 1000, true) == (Rgba8{128, 0, 0, 255}));
+    CHECK(galactic_price_color(1000, 1000, false) == (Rgba8{255, 255, 255, 200}));
+    CHECK(galactic_price_color(1000, 1000, true) == (Rgba8{128, 128, 128, 200}));
+    CHECK(galactic_price_color(1000, -1, false) == (Rgba8{255, 255, 255, 200}));
     {
         const char* pads[3] = {"b_Create_00", "b_Create_02", "b_Create_04"};
         const int32_t tips[3] = {0, 1, -1};

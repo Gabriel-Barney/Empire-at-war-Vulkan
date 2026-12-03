@@ -363,6 +363,7 @@ std::vector<ui::GalacticBuildOption> galactic_build_options(const galactic::Gala
         o.type_index = static_cast<uint16_t>(t);
         o.icon = icon ? icon(t) : std::string();
         o.cost = g.build_cost_for(player, planet, t);
+        o.base_cost = ti.build_cost;  // #1124: the price colour's reference (0x3711c0 with no planet)
         o.block = galactic_build_block(g.can_enqueue(player, planet, t));
         o.enabled = o.block == ui::HudBuildOption::Block::None;
         for (uint32_t q = 0; q < 2; ++q)

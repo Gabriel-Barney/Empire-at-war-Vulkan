@@ -207,6 +207,9 @@ struct GalacticBuildOption {
     // a Production command the sim would refuse. Host: also set enabled = (block == None).
     HudBuildOption::Block block = HudBuildOption::Block::None;
     uint32_t queued = 0;  // the local player's entries of this type in the planet's queues (Text_Offset2 line, > 0 shown)
+    // #1124: the type's Build_Cost_Credits (0x3711c0 with no planet: type +0x86c); the price colour compares `cost` with
+    // it (galactic_price_color). < 0: unknown, the base colour.
+    int32_t base_cost = -1;
 };
 // HudObjective: tactical_hud.hpp.
 // One g_special_ability row (CommandBarComponents: TextButton beside the planet): the dragged fleet's ability kind at
@@ -630,6 +633,10 @@ inline bool galactic_option_buyable(const GalacticBuildOption& o) {
     return o.enabled && !o.production_disabled && o.block == HudBuildOption::Block::None;
 }
 HudAction galactic_refused_action(int32_t component, const std::string& name, const GalacticBuildOption& o);
+// #1124 (0x30a6d0 [H], galactic mode): a build pad's price colour. Below base_cost (a planet discount) green
+// (0, 255, 0, 255), above (a markup) red (255, 0, 0, 255), else white (255, 255, 255, 200). `dimmed` (0x309af0: the queue is
+// full or the population cap reached; never the funds) puts 128 in place of 255 in r, g, b.
+Rgba8 galactic_price_color(int32_t cost, int32_t base_cost, bool dimmed);
 // Appends the click's Production to `out` (planet 0 or a greyed option: nothing).
 void galactic_option_click(const GalacticBuildOption& o, Button button, uint32_t planet, std::vector<commands::EventData>& out);
 commands::EventData galactic_queue_cancel(const HudQueueEntry& q);
