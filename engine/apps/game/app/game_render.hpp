@@ -233,6 +233,9 @@ public:
     // half-extents of the type's drawn model box x Scale_Factor (TSW firing shot E, legacy docs/re/TSW_PLANET_DESTROY.md §11.2
     // [M: the model box]); zero until the model is loaded.
     ui::Vec3 type_half_extents(objects::TypeIndex t);
+    // #1121 (the record anchor 0x2e7fd0 [H]): drawn object `o`'s model box in the world - its centre and its three half
+    // axes through the object's transform x Scale_Factor; false until the model is loaded.
+    bool world_box(const render::SnapshotObject& o, ui::Vec3& center, ui::Vec3 (&axes)[3]);
     // #571 (the battle cam's hardpoint shot): the world transform of bone `name` of drawn object `o` on its type's model,
     // in its current pose (the bind pose without one), x Scale_Factor; false until the model is loaded or without that
     // bone.

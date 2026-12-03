@@ -1066,6 +1066,14 @@ void App::build_tactical_hud() {
     const std::vector<uint32_t> sel = orders_.selection();
     // ui asks 3 / 4: the bracket radius from the model's bounding sphere x scale; one unit icon per squadron / unit.
     ui::hud_units_from_frame(bview_.frame(), sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
+    {  // #1121 (0x2e7fd0 [H]): each record's anchor from the drawn model's box (both lists ascending id)
+        const std::vector<render::SnapshotObject>& fo = bview_.frame().objects;
+        size_t k = 0;
+        for (ui::HudUnit& u : units) {
+            while (k < fo.size() && static_cast<uint32_t>(fo[k].id) < u.id) ++k;
+            if (k < fo.size() && static_cast<uint32_t>(fo[k].id) == u.id) u.has_box = bview_.world_box(fo[k], u.box_center, u.box_axes);
+        }
+    }
     tactical_hover(hf, units);
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;  // ascending id
     // #802: the battle feed (game::TacticalHudFeed) over the drawn objects.

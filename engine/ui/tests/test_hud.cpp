@@ -898,16 +898,17 @@ void test_world() {
         wh.build(ctx, std::span<const HudUnit>(&big, 1), types, atlas, fonts, dl4, &blobs);
         CHECK(dl4.items(0, HudList::Alpha).size() >= 2 && near(dl4.items(0, HudList::Alpha)[0].max.y - dl4.items(0, HudList::Alpha)[0].min.y, 32.0f));
         CHECK(wh.stats().bars == 2);
-        CHECK(blobs.size() == 1 && blobs[0].radius == 60.0f && blobs[0].material.empty() && !blobs[0].land);
+        // #1121 (0x3c2710 -> 0x13a460 [H]): the space blob is s = 30 x 2 = 60 wide too, half-size 30.
+        CHECK(blobs.size() == 1 && blobs[0].radius == 30.0f && blobs[0].material.empty() && !blobs[0].land);
         ctx.land = true;
         ctx.selection_material = [](int32_t, bool land, bool) { return std::string(land ? "Selection_Rebel_Land" : "x"); };
         blobs.clear();
         wh.build(ctx, std::span<const HudUnit>(&big, 1), types, atlas, fonts, dl4, &blobs);
         CHECK(blobs.size() == 1 && blobs[0].land && blobs[0].material == "Selection_Rebel_Land");
         // #1019 (0x3c2710 / 0x12f570 [H]): the land blob is Select_Box_Scale x Scale_Factor wide (30 x 2 = 60), half-size 30;
-        // space keeps 60 [port].
+        // space the same (#1121).
         CHECK(blobs.size() == 1 && blobs[0].radius == 30.0f);
-        CHECK(selection_blob_radius(types[1], true) == 30.0f && selection_blob_radius(types[1], false) == 60.0f);
+        CHECK(selection_blob_radius(types[1], true) == 30.0f && selection_blob_radius(types[1], false) == 30.0f);
         {  // #1081 (selection add 0x2bd360 [H]: a member is selected as its TEAM container): a selected squad whose members
            // have no Select_Box_Scale emits one blob, its container's, at the container; not one per soldier, not none.
             HudUnit squad[3];
@@ -1135,6 +1136,114 @@ void test_world() {
     CHECK(!dl7.items(1, HudList::Text).empty() && dl7.items(1, HudList::Text)[0].max.y > y0 + 15.0f);
     ft.update(1.5f);
     CHECK(ft.items().empty());
+}
+
+// #1121 (0x2ddac0 / 0x31de70 / 0x351a90 / 0x2e7fd0 [H]): the overhead record's bars.
+//   - the overlay is the one of level ceil(10 x fraction), also with Smooth_Bar (cropped to the fraction): 0.55 -> 6;
+//   - a unit with a model box: the record on the box anchor (box centre + camera-up x the box's extent along camera-up x
+//     GUI_Bounds_Scale; the half-diagonal when GUI_Bounds_Scale is not 1), the shield bar centred there and the health bar
+//     the shield's height x Health_Bar_Spacing below it; the record is hidden when the anchor is off screen.
+void test_record_bars_1121() {
+    std::string xml = R"(<?xml version="1.0"?>
+<CommandBarComponents>
+  <CommandBarComponent Name="st_health"><Type>Bar</Type><Max_Bar_Level>10</Max_Bar_Level><Smooth_Bar>True</Smooth_Bar>
+    <Bar_Texture_Name>i_bar_control_wide.tga</Bar_Texture_Name><Bar_Overlay_Name>)";
+    for (int i = 0; i <= 10; ++i) xml += "i_bar_health_small" + std::to_string(i) + ".tga ";
+    xml += R"(</Bar_Overlay_Name></CommandBarComponent>
+  <CommandBarComponent Name="st_shields"><Type>Bar</Type><Max_Bar_Level>10</Max_Bar_Level><Smooth_Bar>True</Smooth_Bar>
+    <Bar_Texture_Name>i_bar_control_wide.tga</Bar_Texture_Name><Bar_Overlay_Name>i_bar_shield_small10.tga</Bar_Overlay_Name></CommandBarComponent>
+</CommandBarComponents>
+)";
+    ComponentTable t;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "bars1121.xml");
+    CHECK(doc.ok());
+    t.parse(doc.root());
+    TextureAtlas atlas;
+    atlas.texture_width = atlas.texture_height = 256;
+    atlas.add({"i_bar_control_wide.tga", 0, 0, 34, 6, true});
+    for (uint32_t i = 0; i <= 10; ++i) atlas.add({"i_bar_health_small" + std::to_string(i) + ".tga", 40, 8 * i, 34, 6, true});
+    atlas.add({"i_bar_shield_small10.tga", 80, 0, 34, 6, true});
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    std::vector<HudTypeInfo> types(1);
+    types[0].gui_bracket_size = 0;
+    WorldHud wh;
+    wh.bind(t);
+    const HudCanvas cv = HudCanvas::make(1024, 768);
+    WorldHudContext ctx;
+    ctx.canvas = &cv;
+    ctx.view = top_view(1024, 768);
+    HudUnit u;
+    u.id = 7;
+    u.owner = 0;
+    u.position = {100, 50, 0};
+    u.radius = 20.0f;
+    u.selected = true;
+    const auto quads = [&](const HudUnit& x) {
+        HudDrawList dl;
+        wh.build(ctx, std::span<const HudUnit>(&x, 1), types, atlas, fonts, dl, nullptr);
+        const auto items = dl.items(0, HudList::Alpha);
+        return std::vector<HudQuad>(items.begin(), items.end());
+    };
+    // the health fill: the quad on the overlay column (atlas x 40); its row gives the level
+    const auto health_fill = [](const std::vector<HudQuad>& qs) -> const HudQuad* {
+        for (const HudQuad& q : qs)
+            if (std::fabs(q.uv0.x - 40.0f / 256.0f) < 1e-4f) return &q;
+        return nullptr;
+    };
+    for (const auto& [hp, level] : {std::pair{1.0f, 10u}, std::pair{0.55f, 6u}, std::pair{0.25f, 3u}, std::pair{0.05f, 1u}}) {
+        u.health = hp;
+        const std::vector<HudQuad> qs = quads(u);
+        const HudQuad* f = health_fill(qs);
+        CHECK(f && std::fabs(f->uv0.y - 8.0f * static_cast<float>(level) / 256.0f) < 1e-4f);
+        CHECK(f && near(f->max.x - f->min.x, 34.0f * hp, 1e-2f));  // Smooth_Bar crops it
+    }
+    // The box anchor.
+    u.health = 0.5f;
+    u.shield = 1.0f;
+    u.has_box = true;
+    u.box_center = {110, 40, 5};
+    u.box_axes[0] = {30, 0, 0};
+    u.box_axes[1] = {0, 10, 0};
+    u.box_axes[2] = {0, 0, 5};
+    const auto expect_anchor = [&](float lift) {
+        float ax = 0, ay = 0;
+        CHECK(project(ctx.view, u.box_center + ctx.view.up * lift, ax, ay));
+        return Vec2f{ax, ay};
+    };
+    const float up_extent = std::fabs(ctx.view.up.x) * 30.0f + std::fabs(ctx.view.up.y) * 10.0f + std::fabs(ctx.view.up.z) * 5.0f;
+    for (const float gbs : {1.0f, 2.0f}) {
+        types[0].bounds_scale = gbs;
+        const float lift = (gbs == 1.0f ? up_extent : std::sqrt(30.0f * 30.0f + 10.0f * 10.0f + 5.0f * 5.0f)) * gbs;
+        const Vec2f a_px = expect_anchor(lift);
+        UnitScreenBounds ab;
+        CHECK(record_anchor(ctx.view, u, types[0], ab) && ab.visible && near(ab.cx, a_px.x, 1e-3f) && near(ab.cy, a_px.y, 1e-3f));
+        const std::vector<HudQuad> qs = quads(u);
+        CHECK(wh.stats().box_records == 1 && wh.stats().bars == 2 && wh.stats().brackets == 1);
+        const HudQuad* shield = nullptr;
+        for (const HudQuad& q : qs)
+            if (std::fabs(q.uv0.x - 80.0f / 256.0f) < 1e-4f) shield = &q;
+        const HudQuad* health = health_fill(qs);
+        const Vec2f a = cv.pixel_to_canvas(a_px.x, a_px.y);
+        CHECK(shield && near(0.5f * (shield->min.y + shield->max.y), a.y, 1e-2f));
+        // the health bar's centre: the shield's height (6 units) x Health_Bar_Spacing (2) below, canvas +Y up
+        const Vec2f below = cv.pixel_to_canvas(a_px.x, a_px.y + 2.0f * 6.0f / cv.units_per_pixel_y);
+        CHECK(health && near(0.5f * (health->min.y + health->max.y), below.y, 1e-2f));
+    }
+    types[0].bounds_scale = 1.0f;
+    u.shield = -1.0f;  // no shield: the health bar centred on the anchor
+    {
+        const std::vector<HudQuad> qs = quads(u);
+        const HudQuad* health = health_fill(qs);
+        const Vec2f a_px = expect_anchor(up_extent);
+        CHECK(health && near(0.5f * (health->min.y + health->max.y), cv.pixel_to_canvas(a_px.x, a_px.y).y, 1e-2f));
+    }
+    u.box_center = {100, 50 + 100000.0f, 0};  // the anchor off screen: no record, the bracket stays
+    quads(u);
+    CHECK(wh.stats().box_records == 0 && wh.stats().bars == 0 && wh.stats().brackets == 1);
+    u.has_box = false;  // no box: the bars stack above the bounding sphere as before
+    quads(u);
+    CHECK(wh.stats().box_records == 0 && wh.stats().bars == 1);
 }
 
 // #475 (TACTICAL_COMMANDBAR_COMPONENTS.md "Overhead status record" [H]): bribed_icon and st_garrison_icon right of the
@@ -1633,7 +1742,7 @@ void test_tactical_hud_fleet_outline() {
         if (b.alpha < 1.0f) faint.push_back(b);
     CHECK(faint.size() == 3 && hud.stats().fleet_preview == 3);
     if (faint.size() == 3)
-        CHECK(faint[1].center.x == 600.0f && faint[1].center.y == 600.0f && faint[1].center.z == 5.0f && faint[1].radius == 10.0f &&
+        CHECK(faint[1].center.x == 600.0f && faint[1].center.y == 600.0f && faint[1].center.z == 5.0f && faint[1].radius == 5.0f &&  // #1121: s / 2
               faint[1].material == "space_0" && faint[1].alpha > 0.0f);
     fr.fleet_groups_on = false;
     hud.build(fr, units, types);
@@ -2207,6 +2316,7 @@ int main() {
     test_game_fonts();
     test_world();
     test_world_status_icons();  // #475
+    test_record_bars_1121();
     test_world_ability_icons();  // #476
     test_routing();
     test_tactical_hud();
