@@ -2110,6 +2110,91 @@ void test_galactic_dialogs() {
     std::printf("galactic dialogs: prompt / queue / pads / organiser / resource panel / planet stacks ok\n");
 }
 
+// #1028: the organiser's Base Layout bar (advanced_planetary, Base_Layer 3) and its caption (Text_Land_Fleet, Base_Layer 4,
+// the retail XML's fields and bones). The caption sits on the bar as one line inside Max_Text_Width, and a click on it
+// reaches the bar (the planet map), not the text.
+void test_base_layout_caption() {
+    const char* xml = R"(<?xml version="1.0"?>
+<CommandBarComponents>
+  <CommandBarComponent Name="i_main_organize"><Model_Name>i_galactic_organize.alo</Model_Name><Type>Shell</Type>
+    <Model_Offset_X>False</Model_Offset_X><Model_Offset_Y>True</Model_Offset_Y><Hidden>True</Hidden></CommandBarComponent>
+  <CommandBarComponent Name="advanced_planetary"><Type>Button</Type><Blank_Texture_Name>advance_build_button.tga</Blank_Texture_Name>
+    <Base_Layer>3</Base_Layer></CommandBarComponent>
+  <CommandBarComponent Name="Text_Land_Fleet"><Type>TextButton</Type><Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>10</Font_Point_Size>
+    <Max_Text_Width>110</Max_Text_Width><Text_Offset2>0 -20</Text_Offset2><Base_Layer>4</Base_Layer></CommandBarComponent>
+</CommandBarComponents>
+)";
+    ComponentTable table;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "bl.xml");
+    table.parse(doc.root());
+    TextureAtlas atlas;
+    atlas.texture_width = atlas.texture_height = 256;
+    atlas.add({"advance_build_button.tga", 0, 0, 220, 24, true});
+    auto raster = make_box_rasterizer();
+    FontCache fonts(*raster);
+    TextDatabase td;
+    td.add("TEXT_BASE_LAYOUT", u"Base Layout Base");  // about 1.5 x Max_Text_Width: wrapped onto two lines before
+    GalacticHud hud;
+    hud.init(table, atlas, fonts, &td);
+    const auto org = static_cast<uint32_t>(table.find("i_main_organize"));
+    auto bone = [](const char* n, float x, float y) {
+        ShellBone b;
+        b.name = n;
+        b.x = x;
+        b.y = y;
+        return b;
+    };
+    hud.layout().set_shell_bones(org, {bone("advanced_planetary", -18.0f, 36.0f), bone("Text_Land_Fleet", 0.0f, 36.0f)});
+    hud.layout().set_shell_active(org, true);
+    hud.resize(1024, 768);
+    GalacticHudFrame f;
+    GalacticCameraController cam;
+    f.view = make_view(cam.params(4.0f / 3.0f), 1024, 768);
+    f.organize_open = true;
+    hud.build(f);
+    const ComponentPlacement& cap = hud.layout().placement(static_cast<uint32_t>(table.find("Text_Land_Fleet")));
+    CHECK(cap.placed && cap.from_bone);
+    // The click on the caption's centre is the bar's.
+    const Vec2f px = hud.canvas().canvas_to_pixel(cap.center.x, cap.center.y);
+    const int32_t hit = hud.hit_test(static_cast<int32_t>(px.x), static_cast<int32_t>(px.y));
+    CHECK(hit == table.find("advanced_planetary"));
+    {
+        RoutedInput ri;
+        ri.hover_component = hit;
+        ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, hit, 0, 0}, {HudPointerEvent::Kind::Release, Button::Left, hit, 0, 0},
+                  {HudPointerEvent::Kind::Click, Button::Left, hit, 0, 0}};
+        std::vector<commands::EventData> cmds;
+        std::vector<HudAction> acts;
+        hud.update_input(ri, false, false, 1.0, cmds, &acts);
+        CHECK(acts.size() == 1 && acts[0].as<hud_act::ButtonPress>() &&
+              acts[0].as<hud_act::ButtonPress>()->id == CommandButton::AdvancedPlanetary);
+    }
+    // One line centred on the bone (the bar), inside Max_Text_Width.
+    const float max_w = table[static_cast<size_t>(table.find("Text_Land_Fleet"))].max_text_width;
+    float left = 1e9f, right = -1e9f, low = 1e9f, high = -1e9f;
+    int32_t glyphs = 0;
+    for (uint32_t l = 0; l < kHudLayers; ++l)
+        for (const HudQuad& q : hud.draw_list().items(l, HudList::Text)) {
+            left = std::min(left, q.min.x);
+            right = std::max(right, q.max.x);
+            low = std::min(low, q.min.y);
+            high = std::max(high, q.max.y);
+            ++glyphs;
+        }
+    std::printf("base layout caption: %d glyphs, x %.1f..%.1f, y %.1f..%.1f (bone %.1f, %.1f)\n", glyphs, static_cast<double>(left),
+                static_cast<double>(right), static_cast<double>(low), static_cast<double>(high), static_cast<double>(cap.center.x),
+                static_cast<double>(cap.center.y));
+    CHECK(glyphs > 0 && left >= cap.center.x - 0.5f * max_w - 2.0f && right <= cap.center.x + 0.5f * max_w + 2.0f);
+    CHECK(low < cap.center.y && high > cap.center.y && high - low < 20.0f);  // one line through the bone
+    // Hidden with no ground picture (#1029: a destroyed or space-only planet): no text.
+    f.planet_destroyed = true;
+    hud.build(f);
+    int32_t hidden_glyphs = 0;
+    for (uint32_t l = 0; l < kHudLayers; ++l) hidden_glyphs += static_cast<int32_t>(hud.draw_list().items(l, HudList::Text).size());
+    CHECK(hidden_glyphs == 0);
+    std::printf("base layout caption: on the bar, one line, click opens the map ok\n");
+}
+
 void test_galactic_hud() {
     CHECK(planet_label_alpha(0, 0.5f) == 255.0f && planet_label_alpha(1, 0.0f) == 255.0f &&
           std::fabs(planet_label_alpha(1, 0.05f) - 127.5f) < 1e-3f && planet_label_alpha(1, 0.2f) == 0.0f &&
@@ -3061,6 +3146,7 @@ int main() {
     test_load_screen();
     test_galactic_hud();
     test_galactic_dialogs();
+    test_base_layout_caption();
     test_lua_gui();
     test_image_pages();
     test_real_data();
