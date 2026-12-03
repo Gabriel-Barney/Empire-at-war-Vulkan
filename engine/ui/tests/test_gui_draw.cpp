@@ -513,7 +513,8 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
         }
         for (const auto& [id, shot] : {std::pair{"IDC_PORT_TEXTURE_DETAIL", "advanced_video_texture_open"},  // the longest level names
                                        std::pair{"IDC_PORT_ANTI_ALIASING", "advanced_video_aa_open"}, std::pair{"IDC_PORT_DETAIL_LEVEL", "advanced_video_quality_open"},
-                                       std::pair{"IDC_PORT_UPSCALE_QUALITY", "advanced_video_upscale_quality_open"}})
+                                       std::pair{"IDC_PORT_UPSCALE_QUALITY", "advanced_video_upscale_quality_open"},
+                                       std::pair{"IDC_PORT_SHADOW_DETAIL", "advanced_video_shadow_open"}})  // #1023: four levels
             if (ui::GuiControl* list = gui.top() ? gui.top()->get(id) : nullptr) {
                 list->open = true;
                 shoot(shot, [&](double) {});

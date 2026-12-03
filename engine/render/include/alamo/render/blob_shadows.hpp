@@ -3,9 +3,10 @@
 // MapScene::set_shadow_blobs) instead of its stencil shadow when the shadow detail is below the type's
 // Blob_Shadow_Below_Detail_Level:
 //   blob_shadow_mode(detail, level) = None (detail 0: no shadow at all), Blob (detail < level) or Stencil.
-// Retail's shadow detail is 0..3 (Player options ShadowDetail; 3 = the shipped default). [port] The port's Shadow detail
-// option has Off / On: Off = 0, On = 3 (kPortShadowDetailOn), so at On only the types with level > 3 (the trees, rocks and
-// props at 99) draw a blob and every other type keeps its shadow volume, as retail at ShadowDetail 3.
+// Retail's shadow detail is 0..3 (Player options ShadowDetail; 3 = the shipped default). The port's Shadow detail list has
+// retail slider's four positions (#1023): Off / Low / Medium / High = 0 / 1 / 2 / 3 (game_display.hpp shadow_level). At High
+// (kPortShadowDetailOn, the default) only the types with level > 3 (the trees, rocks and props at 99) draw a blob and every
+// other type keeps its shadow volume, as retail at ShadowDetail 3.
 // Per frame and object: centre = the object position, or the world position of Blob_Shadow_Bone_Name when the model has
 // that bone; size = Blob_Shadow_Scale (world units, not scaled by the object); rotation = the object's heading
 // [M: the object field the original reads is in degrees and taken as the heading]; intensity = Blob_Shadow_Intensity;

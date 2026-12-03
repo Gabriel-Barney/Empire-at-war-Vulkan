@@ -353,20 +353,27 @@ void detail_mappings() {
         effect(ui::kLevels4, [](int32_t v) { return game::shader_level(v); });
         effect(ui::kLevels3, [](int32_t v) { return game::water_level(v); });
         effect(ui::kTextureChoices, [](int32_t v) { return static_cast<int32_t>(game::texture_reduction(v)); });
+        // #1023: Shadow detail has retail's four slider positions, its ShadowDetail 0..3 (blob_shadows.hpp): 0 draws no shadows,
+        // 1..3 draw them with the blob types below their Blob_Shadow_Below_Detail_Level as blobs.
+        CHECK(std::size(ui::kShadowChoices) == 4);
         effect(ui::kShadowChoices, [](int32_t v) {
             ui::AdvancedVideoSettings s;
             s.shadow = v;
             render::RecordOptions r;
             game::apply_detail_options(r, s);
-            return r.shadows ? 1 : 0;
+            CHECK(r.shadows == (game::shadow_level(v) > 0));
+            return game::shadow_level(v);
         });
+        CHECK(game::shadow_level(0) == 0 && game::shadow_level(100) == 3 /* render::kPortShadowDetailOn */ &&game::shadow_level(250) == 3);
         // The four quality levels are four different looks.
-        std::array<int, 4> shader{}, tex{};
+        std::array<int, 4> shader{}, tex{}, shadow{};
         for (size_t i = 0; i < 4; ++i) {
             shader[i] = game::shader_level(ui::kQualityPresets[i]);
             tex[i] = static_cast<int>(game::texture_reduction(ui::kQualityPresets[i]));
+            shadow[i] = game::shadow_level(ui::kQualityPresets[i]);
         }
         CHECK(shader == (std::array<int, 4>{0, 1, 2, 3}) && tex == (std::array<int, 4>{2, 1, 0, 0}));
+        CHECK(shadow == (std::array<int, 4>{0, 1, 2, 3}));
     }
     // The overall quality level as a preset: the seven options follow, the checks / anisotropy stay.
     ui::AdvancedVideoSettings custom;

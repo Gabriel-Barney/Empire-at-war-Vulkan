@@ -627,11 +627,12 @@ END
         size_t items;
         int32_t selected;
     } expect[] = {{"IDC_PORT_PARTICLE_DETAIL", 4, 3}, {"IDC_PORT_MESH_DETAIL", 4, 2},   {"IDC_PORT_TEXTURE_DETAIL", 3, 2},
-                  {"IDC_PORT_WATER_DETAIL", 3, 2},    {"IDC_PORT_SHADER_DETAIL", 4, 3}, {"IDC_PORT_SHADOW_DETAIL", 2, 1},
+                  {"IDC_PORT_WATER_DETAIL", 3, 2},    {"IDC_PORT_SHADER_DETAIL", 4, 3}, {"IDC_PORT_SHADOW_DETAIL", 4, 3},
                   {"IDC_PORT_ENVIRONMENT_DETAIL", 4, 3}};
     for (const auto& e : expect) CHECK(d->get(e.id)->items.size() == e.items && d->get(e.id)->selected == e.selected);
     CHECK(d->get("IDC_PORT_TEXTURE_DETAIL")->items[0] == U"Low - quarter size" && d->get("IDC_PORT_SHADOW_DETAIL")->items[0] == U"Aus" &&
-          d->get("IDC_PORT_SHADOW_DETAIL")->items[1] == U"On" && d->get("IDC_PORT_MESH_DETAIL")->items[0] == U"Niedrig" &&
+          d->get("IDC_PORT_SHADOW_DETAIL")->items[1] == U"Niedrig" && d->get("IDC_PORT_SHADOW_DETAIL")->items[2] == U"Medium" &&
+          d->get("IDC_PORT_SHADOW_DETAIL")->items[3] == U"Hoch" &&d->get("IDC_PORT_MESH_DETAIL")->items[0] == U"Niedrig" &&
           d->get("IDC_PORT_WATER_DETAIL")->items[2] == U"Hoch");
     CHECK(d->get("IDC_PORT_ANISOTROPY")->selected == 3 && d->get("IDC_PORT_ANISOTROPY")->items.size() == std::size(kAnisotropyChoices) &&
           d->get("IDC_PORT_ANISOTROPY")->items[4] == U"16x" && !d->get("IDC_PORT_AMBIENT_OCCLUSION")->checked);
@@ -654,7 +655,7 @@ END
     for (const char* id : {"IDC_PORT_PARTICLE_DETAIL", "IDC_PORT_MESH_DETAIL", "IDC_PORT_TEXTURE_DETAIL", "IDC_PORT_WATER_DETAIL", "IDC_PORT_SHADER_DETAIL",
                            "IDC_PORT_SHADOW_DETAIL", "IDC_PORT_ENVIRONMENT_DETAIL"})
         d->set_selected(id, 0);
-    d->set_selected("IDC_PORT_SHADOW_DETAIL", 1);  // Low keeps shadows on: the preset's 0 is "Off" only for the shadow list's own row 0
+    d->set_selected("IDC_PORT_SHADOW_DETAIL", 1);  // shadows on at Low amid the Low preset's rows: Custom
     click("IDD_ADVANCED_VIDEO_OPTIONS_DIALOG", "IDC_APPLY");
     CHECK(quality->selected == static_cast<int32_t>(kQualityCustom) && acts.back().advanced.shader == kLevels4[0].value &&
           acts.back().advanced.texture == kTextureChoices[0].value && acts.back().advanced.shadow == kShadowChoices[1].value);

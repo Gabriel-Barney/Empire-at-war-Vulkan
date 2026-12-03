@@ -305,7 +305,8 @@ galactic Hor+ always applies above 4:3.
   Upscaler is Off, Upscaler Quality is greyed out; while an upscaler is on, Anti-aliasing and Render Scale are.
 - **Detail lists** (Gabriel, 2026-12-01, recording the code): the original's seven 0 to 100 detail sliders are lists
   of named levels on the Graphics page. Particle, Mesh, Shader and Environment have Low, Medium, High and Ultra; Water
-  and Texture have Low, Medium and High; Shadow has Off and On. A Detail Level list (Low, Medium, High, Ultra, Custom)
+  and Texture have Low, Medium and High; Shadow has Off, Low, Medium and High, retail's ShadowDetail 0 to 3 (2026-12-03,
+  #1023: retail's slider has four positions). A Detail Level list (Low, Medium, High, Ultra, Custom)
   sets all seven, and a mix that matches no level shows as Custom. The profile keeps the 0 to 100 values.
 - **Display Mode list** (2026-11-13): replaces "Run in window". **Fullscreen** switches the monitor to the picked mode
   and takes exclusive Vulkan full screen (`VK_EXT_full_screen_exclusive`; alt-tab minimizes and restores the desktop
