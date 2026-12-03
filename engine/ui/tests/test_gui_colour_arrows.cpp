@@ -566,6 +566,13 @@ void test_slider_step_buttons() {
     CHECK(std::fabs(p.plus.max.x - (r.max.x - 6.0f * s)) < 0.01f && std::fabs(p.plus.width() - 22.0f * s) < 0.01f);
     CHECK(std::fabs(p.minus.height() - r.height()) < 0.01f && std::fabs(p.plus.min.y - r.min.y) < 0.01f);
     CHECK(std::fabs(p.track.min.x - p.minus.max.x) < 0.01f && std::fabs(p.track.max.x - p.plus.min.x) < 0.01f);
+    // #1092: the thumb keeps Dial_Tab's 45 x 21 shape, scaled with the track (the 24-unit art drawn 14 units high)
+    {
+        const GuiRect th = f.gui.slider_thumb(*d, si);
+        std::printf("slider thumb: %.2f x %.2f\n", th.width(), th.height());
+        CHECK(std::fabs(th.width() - 45.0f * s) < 0.01f && std::fabs(th.height() - 21.0f * s) < 0.01f);
+        CHECK(std::fabs(0.5f * (th.min.y + th.max.y) - 0.5f * (r.min.y + r.max.y)) < 0.01f);
+    }
     // the thumb stays on the track at both ends
     for (int32_t v : {0, 10}) {
         d->set_value("IDC_GAME_SPEED_SLIDER", v);
@@ -639,6 +646,36 @@ void test_slider_step_buttons() {
     CHECK(!f.gui.slider_parts(*d, static_cast<size_t>(d->find("IDC_TEST_VERT_SLIDER"))).buttons);
 }
 
+// #1092: StarWarsG.exe's gadget font keys name Check_Box and Radio_Button apart from Push_Button (the string table
+// L_Text / R_Text / C_Text / Push_Button / Radio_Button / Check_Box ... [H]); GUIDialogs.xml defines neither, so check and
+// radio captions take Global_Default (EmpireAtWar-Medium 7, 195,171,2: retail's dim yellow labels) unless the data adds one.
+void test_check_radio_caption_font() {
+    const char* xml = R"(<GUIDialogs><Fonts><Default>
+  <Global_Default><Name>EmpireAtWar-Medium</Name><Size>7</Size><Top_Color>195,171,2,255</Top_Color><Bottom_Color>195,171,2,255</Bottom_Color></Global_Default>
+  <Push_Button><Name>EmpireAtWar-Bold</Name><Size>8</Size><Top_Color>253,248,212,255</Top_Color><Bottom_Color>253,248,212,255</Bottom_Color></Push_Button>
+</Default></Fonts></GUIDialogs>)";
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "GUIDialogs.xml");
+    GuiSkin skin;
+    CHECK(skin.parse(doc.root()));
+    const Rgba8 yellow{195, 171, 2, 255}, cream{253, 248, 212, 255};
+    for (GuiGadgetType t : {GuiGadgetType::CheckBox, GuiGadgetType::RadioButton}) {
+        const GuiFontSpec& f = skin.font("IDD_GAMEPLAY_OPTIONS_DIALOG", "IDC_AUTO_RESOLVE", t, TextAlign::Left);
+        CHECK(f.top == yellow && f.face == "EmpireAtWar-Medium" && f.size == 7.0f);
+    }
+    CHECK(skin.font("IDD_GAMEPLAY_OPTIONS_DIALOG", "IDC_OK", GuiGadgetType::PushButton, TextAlign::Center).top == cream);
+    CHECK(gadget_font_key(GuiGadgetType::CheckBox, TextAlign::Left) == "CHECK_BOX" &&
+          gadget_font_key(GuiGadgetType::RadioButton, TextAlign::Left) == "RADIO_BUTTON");
+    // a Check_Box entry in the data is used
+    const char* xml2 = R"(<GUIDialogs><Fonts><Default>
+  <Global_Default><Name>EmpireAtWar-Medium</Name><Size>7</Size></Global_Default>
+  <Check_Box><Name>Arial</Name><Size>9</Size><Top_Color>1,2,3,255</Top_Color></Check_Box>
+</Default></Fonts></GUIDialogs>)";
+    const data::XmlDocument doc2 = data::XmlDocument::parse(std::string_view(xml2), "GUIDialogs.xml");
+    GuiSkin skin2;
+    CHECK(skin2.parse(doc2.root()));
+    CHECK(skin2.font("D", "C", GuiGadgetType::CheckBox, TextAlign::Left).top == (Rgba8{1, 2, 3, 255}));
+}
+
 }  // namespace
 
 int main() {
@@ -652,6 +689,7 @@ int main() {
     test_summary_scanlines();
     test_edit_field_text_inside();
     test_slider_step_buttons();
+    test_check_radio_caption_font();
     if (g_fail) {
         std::printf("alamo_ui_colour_arrows_tests: %d failure(s)\n", g_fail);
         return 1;
