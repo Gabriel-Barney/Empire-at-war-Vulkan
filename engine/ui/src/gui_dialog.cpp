@@ -709,10 +709,33 @@ namespace {
 bool autohscroll(const GuiControl& c) { return c.def && c.def->has_style("ES_AUTOHSCROLL"); }
 }  // namespace
 
-GuiRect GuiManager::edit_text_rect(const GuiDialog& d, size_t i) const {
+// #1033 [port]: retail's key-binding fields are 15 units high, while their Edit_Box font (Arial Unicode MS 9 pt) has a line
+// of about 18 units, so the text ran over the field's borders. A field shorter than its line plus the frame's top and bottom
+// borders is drawn that tall, about its .rc centre (the keyboard rows are 25 units apart, so the fields stay apart; how retail
+// fits the text is not recovered). Taller fields keep their .rc size.
+GuiRect GuiManager::edit_field(const GuiDialog& d, size_t i) const {
     GuiRect r = d.control_rect(i);
+    float borders = 0.0f;
+    if (skin_)
+        for (const char* k : {"Small_Frame_Top", "Small_Frame_Bottom"})
+            if (const GuiImage im = image(skin_->texture(d.name(), d[i].id(), k)); im.valid) borders += im.size.y;
+    const float need = row_height(d, i) + borders;
+    if (r.height() < need) {
+        const float grow = 0.5f * (need - r.height());
+        r.min.y -= grow;
+        r.max.y += grow;
+    }
+    return r;
+}
+
+GuiRect GuiManager::edit_text_rect(const GuiDialog& d, size_t i) const {
+    GuiRect r = edit_field(d, i);
     r.min.x += kFieldInset;
     r.max.x -= 2.0f;  // [port] right inset
+    if (skin_) {  // between the top and bottom borders, so centred text centres on the field's inside
+        if (const GuiImage t = image(skin_->texture(d.name(), d[i].id(), "Small_Frame_Top")); t.valid) r.max.y -= t.size.y;
+        if (const GuiImage b = image(skin_->texture(d.name(), d[i].id(), "Small_Frame_Bottom")); b.valid) r.min.y += b.size.y;
+    }
     return r;
 }
 
@@ -1641,10 +1664,11 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             break;
         case GuiGadgetType::EditBox:
         case GuiGadgetType::IMEEditBox: {
-            frame9(dl, layer, d, id, r, true);
+            const GuiRect fr = edit_field(d, i);  // #1033: tall enough for the line
+            frame9(dl, layer, d, id, fr, true);
             const GuiRect tr = edit_text_rect(d, i);
             const bool has_focus = d.focus_ == static_cast<int32_t>(i);
-            const float cy = 0.5f * (r.min.y + r.max.y), h = std::min(r.height() - 4.0f, row_height(d, i));
+            const float cy = 0.5f * (fr.min.y + fr.max.y), h = std::min(fr.height() - 4.0f, row_height(d, i));
             if (c.read_only) {  // key-capture field: the whole key name, narrowed to the field (draw_text)
                 draw_text(dl, layer, d, i, c.text, tr, TextAlign::Left, false, true, !c.enabled);
                 break;
