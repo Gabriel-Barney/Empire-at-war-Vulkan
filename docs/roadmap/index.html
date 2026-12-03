@@ -386,10 +386,17 @@ function parseIssue(i) {
 // "repos/<repo>/issues?state=all&per_page=100" --jq ".[]" | jq -s . > issues.json), for viewing without network.
 const ISSUES_FILE = new URLSearchParams(location.search).get("issues");
 
+// Pages are followed through the Link header's rel="next" cursor: past 1,000 issues and pull requests
+// GitHub refuses page=11 and later to unsigned reads (422, "use cursor based pagination").
+function nextLink(r) {
+  const m = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") || "");
+  return m ? m[1] : null;
+}
+
 async function fetchIssues(repo) {
   const out = [];
-  for (let page = 1; page < 50; page++) {
-    const url = ISSUES_FILE || `https://api.github.com/repos/${repo}/issues?state=all&per_page=100&page=${page}`;
+  let url = ISSUES_FILE || `https://api.github.com/repos/${repo}/issues?state=all&per_page=100`;
+  for (let page = 1; url && page < 50; page++) {
     const r = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
     if (!r.ok) {
       const reset = r.headers.get("x-ratelimit-reset");
@@ -401,7 +408,8 @@ async function fetchIssues(repo) {
       number: i.number, title: i.title, html_url: i.html_url, state: i.state, state_reason: i.state_reason, body: i.body || "",
       labels: i.labels.map((l) => l.name), updated_at: i.updated_at,
     })));
-    if (ISSUES_FILE || batch.length < 100) break;
+    if (ISSUES_FILE) break;
+    url = nextLink(r);
   }
   return out;
 }
