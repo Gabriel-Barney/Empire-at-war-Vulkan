@@ -168,7 +168,7 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
 
     const std::string* blank = r.no_blank ? nullptr : pick(c.blank_texture, alt);
     std::string icon_name = r.icon_override;
-    if (icon_name.empty()) {
+    if (icon_name.empty() && !r.no_data_icon) {
         if (const std::string* i = pick(c.icon_texture, 0)) icon_name = *i;
         else if (const std::string* ia = pick(c.icon_alternate_texture, alt)) icon_name = *ia;
     }

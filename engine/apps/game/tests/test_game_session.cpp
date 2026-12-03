@@ -1897,6 +1897,39 @@ void ship_names_real_test() {
     }
 }
 
+// #1024 on real data (ALAMO_FOC_DATA, else skipped): Coruscant's planet map. Retail (capture of 2026-12-02, #1000) draws 10
+// build-pad squares on an empty base, at the 7 In and 3 Out markers' positions; the 13 Specific pads (turbolaser towers,
+// power generator, base shield) draw nothing (§4.6). The port drew 23.
+void planet_map_pads_real_test() {
+    const char* foc = std::getenv("ALAMO_FOC_DATA");
+    if (!foc || !*foc) {
+        std::printf("planet map pads (real data): ALAMO_FOC_DATA not set: skipped\n");
+        return;
+    }
+    game::GameData data;
+    std::string err;
+    if (!game::load_game_data(foc, {}, data, &err)) {
+        std::printf("planet map pads (real data): load failed: %s\n", err.c_str());
+        CHECK(false);
+        return;
+    }
+    const objects::TypeIndex coruscant = data.types.resolve_name("Coruscant");
+    CHECK(coruscant != objects::kNone);
+    const game::PlanetMapMarkers mk = game::load_planet_map_markers(data, coruscant);
+    const std::vector<game::PlanetMapPad> pads = game::planet_map_pads(mk.markers);
+    int32_t squares = 0, specific = 0, units = 0, reinforce = 0;
+    for (const game::PlanetMapPad& p : pads) {
+        if (p.group == game::MapPadGroup::Unit) ++units;
+        else if (p.index <= 32 && game::map_pad_draws_blank(p)) ++squares;
+        else if (p.index <= 32) ++specific;
+        else if (p.cls == game::MapMarkerClass::Reinforcement) ++reinforce;
+    }
+    std::printf("planet map pads (real data): Coruscant %zu markers: %d In / Out squares, %d Specific (no blank), %d unit pads, "
+                "%d reinforcement points\n",
+                mk.markers.size(), squares, specific, units, reinforce);
+    CHECK(squares == 10 && specific == 13 && reinforce == 3);
+}
+
 // The same camera on the real demo session (ALAMO_FOC_DATA, Demo_Attract_Kamino as the game starts it): a virtual camera (30 Hz,
 // shots of 8 s on the next combat unit in ascending id order) reads each tick's facings; the followed hull is not seen
 // nose-on for long, and reading the session for the camera leaves its per-tick CRC log untouched (presentation never
@@ -2886,6 +2919,12 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
         CHECK(pad(G::Build, 4)->marker == 9 && pad(G::Build, 5)->marker == 1 && pad(G::Build, 5)->tag == 1);
         CHECK(pad(G::Build, 6) == nullptr && pad(G::Build, 33)->marker == 7 && pad(G::Build, 33)->tag == 0);
         CHECK(pad(G::Build, 40)->marker == 6 && pad(G::Build, 41)->marker == 5);
+        // §4.6 (#1024): only In / Out build pads (tag 1) and unit pads draw their blank among 00..32; a Specific pad (tag 3)
+        // does not; the reinforce / bunker / build-pad pads keep theirs.
+        CHECK(game::map_pad_draws_blank(*pad(G::Build, 0)) && game::map_pad_draws_blank(*pad(G::Build, 5)));
+        CHECK(!game::map_pad_draws_blank(*pad(G::Build, 2)) && !game::map_pad_draws_blank(*pad(G::Build, 4)));
+        CHECK(game::map_pad_draws_blank(*pad(G::Build, 33)) && game::map_pad_draws_blank(*pad(G::Build, 40)) &&
+              game::map_pad_draws_blank(*pad(G::Unit, 0)));
         CHECK(pad(G::Unit, 0)->marker == 4 && pad(G::Unit, 1)->marker == 11 && pad(G::Unit, 9)->marker == 107 && pad(G::Unit, 10) == nullptr);
         // Structures: type 70 places itself at every Specific marker listing 60; type 50 (dimmed, shield 400) on marker 2;
         // additional 50 again finds no free pad; in-base structure 20 remembers marker 10; 21 takes the first free In pad;
@@ -4342,6 +4381,7 @@ int main() {
         attract_rec_test();
         attract_camera_session_test();
         ship_names_real_test();  // ref5 t04
+        planet_map_pads_real_test();  // #1024
         attract_demo_real_test();
         // N1 / t09: saved games and GameSession save / load.
         save_files_test();

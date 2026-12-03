@@ -5,6 +5,11 @@
 #include <cctype>
 #include <string>
 
+#include "alamo/core/ascii.hpp"
+#include "alamo/game/game_data.hpp"
+#include "alamo/sim/map_spawn.hpp"  // TypeCrcIndex for the land-map UI markers
+#include "alamo/terrain/ted.hpp"
+
 namespace alamo::game {
 
 namespace {
@@ -59,6 +64,40 @@ std::vector<PlanetMapPad> planet_map_pads(std::span<const PlanetMapMarker> marke
     fill(MapPadGroup::Build, 33, 7, {MapMarkerClass::Reinforcement});
     fill(MapPadGroup::Build, 40, 40, {MapMarkerClass::Bunker, MapMarkerClass::BuildPad});
     fill(MapPadGroup::Unit, 0, kMapUnitPads, {MapMarkerClass::Defender});
+    return out;
+}
+
+bool map_pad_draws_blank(const PlanetMapPad& p) {
+    if (p.group == MapPadGroup::Unit || p.index > 32) return true;
+    return p.tag == 1 || p.tag == 2;
+}
+
+PlanetMapMarkers load_planet_map_markers(const GameData& data, uint32_t planet_type) {
+    PlanetMapMarkers out;
+    const auto pt = static_cast<objects::TypeIndex>(planet_type);
+    if (pt == objects::kNone || pt >= data.types.size() || !data.files) return out;
+    const std::string_view map = ascii_trim(data.types.get_string(pt, "Land_Tactical_Map"));
+    if (map.empty()) return out;
+    terrain::MapData md;
+    terrain::ParseOptions po;
+    po.objects = false;
+    po.zones = false;
+    if (!terrain::load_map(*data.files, map, md, nullptr, po)) return out;
+    out.world_width = md.info.world_width;
+    const sim::TypeCrcIndex index(data.types);
+    const auto& names = data.types.raw().types().name;
+    for (const terrain::PreviewObject& o : md.preview_objects) {
+        const objects::TypeIndex t = index.find(o.type_crc);
+        if (t == objects::kNone || t >= names.size()) continue;
+        PlanetMapMarker m;
+        m.id = static_cast<int32_t>(o.object_id);
+        m.x = o.position.x;
+        m.y = o.position.y;
+        for (const std::string_view tok : data.types.get_list(t, "Marker_For_Specific_Object_Type"))
+            if (const objects::TypeIndex x = data.types.resolve_name(ascii_trim(tok)); x != objects::kNone) m.specific.push_back(x);
+        m.cls = classify_map_marker(names[t], !m.specific.empty());
+        if (m.cls != MapMarkerClass::None) out.markers.push_back(std::move(m));
+    }
     return out;
 }
 

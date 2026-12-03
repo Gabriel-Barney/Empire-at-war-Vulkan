@@ -123,6 +123,10 @@ void GalacticHud::build_planet_map(const GalacticHudFrame& f) {
         r.hidden = false;
         r.icon_override = gp.icon;
         r.alt = gp.alt;
+        // §4.6 (#1024): a Specific build pad draws no blank, so an empty one shows nothing. build_pad00..32 show only the
+        // icon retail sets (the occupant's): their Icon_Alternate_Texture_Name frames are the drag pulse.
+        r.no_blank = !gp.blank;
+        r.no_data_icon = !gp.unit_pad && gp.index <= 32;
         ghost_dragged_pad(ci, gp.object != 0 ? 1 : 0, r);  // #723 a pad holds one object
         // §4.6: disabled when empty (or holding a structure type) or in foreign view.
         r.disabled = m.foreign || gp.object == 0;

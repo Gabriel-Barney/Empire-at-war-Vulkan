@@ -46,6 +46,21 @@ struct PlanetMapPad {
 };
 std::vector<PlanetMapPad> planet_map_pads(std::span<const PlanetMapMarker> markers);
 inline constexpr int32_t kMapBuildPads = 80, kMapUnitPads = 10, kMapOrbitStacks = 20;
+// §4.6 (0x3e4cb0, no drag in progress) [H]: whether a pad draws its Blank_Texture_Name under its occupant's icon. Unit pads
+// always do. build_pad00..32 do only on tag 1 / 2 (In / Out); retail sets no blank on the others, so a Specific pad (tag 3)
+// shows its held type's icon or nothing at all (#1024). build_pad33..79 draw their fixed reinforce / bunker / build-pad
+// icons and are not touched there; they keep their blank.
+bool map_pad_draws_blank(const PlanetMapPad& p);
+
+struct GameData;
+// §3.2: the UI markers (top chunk 2, classified by §4.1; unclassified markers dropped) and the world width of a planet
+// type's Land_Tactical_Map. Empty without the type, the field, file access or a readable map. [port] read on demand
+// (retail reads every planet's at boot, 0x3d4490).
+struct PlanetMapMarkers {
+    std::vector<PlanetMapMarker> markers;
+    float world_width = 0.0f;
+};
+PlanetMapMarkers load_planet_map_markers(const GameData& data, uint32_t planet_type);
 
 // §4.4: one ground special structure of the planet (PD +0x150), in list order.
 struct PlanetMapStructure {

@@ -64,6 +64,9 @@ struct ButtonRuntime {
     // #478 skirmish_upgrade: a Show_In_Sidebar_Tray = False slot draws no Blank_Texture_Name frame; the icon is drawn at
     // Scale x icon_scale (the component's Size.y, 0.8: vf +0x40 [M]).
     bool no_blank = false;
+    // The icon is icon_override only, never the data's Icon / Icon_Alternate_Texture_Name (the planet-map pads: their
+    // alternates are the drag-pulse frames, set only while animating; retail sets their icon explicitly, vf +0xa0).
+    bool no_data_icon = false;
     float icon_scale = 1.0f;
     // [port] multiplies the component's Scale for every texture of the button (blank, icon, states); the galactic fleet
     // header uses it to fit its big fleet icon on the organiser tab (#75 t06).
