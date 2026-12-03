@@ -1189,7 +1189,7 @@ void TacticalHud::build_abilities(const TacticalHudFrame& f) {
         // drops the icon. It is only the button's dark back: the disabled ability keeps its icon, dimmed, on top.
         if (r.disabled && !c.disabled_texture.empty() && !s.ability.icon.empty())
             add_atlas_quad(dl_, layer_of(c, p), HudList::Alpha, *atlas_, s.ability.icon,
-                           {p.center.x + c.icon_offset.x, p.center.y - c.icon_offset.y}, {}, c.scale, Rgba8{128, 128, 128, 255});
+                           {p.center.x + c.icon_offset.x, p.center.y + c.icon_offset.y}, {}, c.scale, Rgba8{128, 128, 128, 255});  // +Y up (#1136)
         hit(s.component, layer_of(c, p), p.size.x > 0 ? p.rect_center : p.center, size);
         if (i / 2 < column_used.size()) column_used[i / 2] = 1;
         ++stats_.ability_buttons;

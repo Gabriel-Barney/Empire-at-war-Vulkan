@@ -1124,6 +1124,90 @@ void test_anim_hack_drag() {
 // #623 GalacticDrag::over_planet is an index into the frame's planets (the host looks the planet up in its own list of the
 // frame's planets), not into the planets on screen: a hidden planet and one behind the camera before the hovered one do not
 // shift it, over the world and over a fleet slot alike. The drops send what they did.
+// #1136: the galactic build bar's left column. Retail's b_space_tab / b_planet_tab (CommandBarComponents.xml) each draw
+// a 60 x 116 picture of both tabs (i_tab_space: the land tab active, i_tab_land: the space tab active) at its bone plus
+// Icon_Offset; the offsets (0 -26) and (0 32) are +Y up and meet between the bones (i_galactic_controls.alo b_space_tab
+// y 92.6, b_planet_tab y 34.7: both at 66.6). Swap_Texture: the selected tab draws no picture of its own, so the
+// unselected tab's picture shows. b_camera_g (bone y 151) keeps its clapperboard, clear of the tab art.
+// ledger: verifies CommandBarComponent.Icon_Offset
+// ledger: verifies CommandBarComponent.Swap_Texture
+void test_build_tab_art() {
+    const char* kXml = R"(<CommandBarComponents>
+  <CommandBarComponent Name="b_camera_g"><Type>TextButton</Type><Icon_Texture_Name>i_button_command_bar_camera.tga</Icon_Texture_Name>
+    <Mouse_Over_Texture_Name>i_button_command_bar_filter_over.tga</Mouse_Over_Texture_Name>
+    <Selected_Texture_Name>i_button_command_bar_filter_over.tga</Selected_Texture_Name><Selected_Alpha>True</Selected_Alpha></CommandBarComponent>
+  <CommandBarComponent Name="b_space_tab"><Type>Button</Type><Icon_Texture_Name>i_tab_space.tga</Icon_Texture_Name>
+    <Mouse_Over_Texture_Name>i_tab_space_over.tga</Mouse_Over_Texture_Name><Group>Build_Tab</Group><Tab>True</Tab>
+    <Selected_Alpha>True</Selected_Alpha><Icon_Offset>0 -26</Icon_Offset><Mouse_Over_Offset>0 -26</Mouse_Over_Offset>
+    <Swap_Texture>True</Swap_Texture></CommandBarComponent>
+  <CommandBarComponent Name="b_planet_tab"><Type>Button</Type><Icon_Texture_Name>i_tab_land.tga</Icon_Texture_Name>
+    <Mouse_Over_Texture_Name>i_tab_planet_over.tga</Mouse_Over_Texture_Name><Disabled_Texture_Name>i_tab_land_disabled.tga</Disabled_Texture_Name>
+    <Group>Build_Tab</Group><Tab>True</Tab><Selected_Alpha>True</Selected_Alpha><Icon_Offset>0 32</Icon_Offset>
+    <Mouse_Over_Offset>0 32</Mouse_Over_Offset><Disabled_Offset>0 32</Disabled_Offset><Swap_Texture>True</Swap_Texture></CommandBarComponent>
+</CommandBarComponents>)";
+    ComponentTable t;
+    const data::XmlDocument d = data::XmlDocument::parse(std::string_view(kXml), "tabs.xml");
+    t.parse(d.root());
+    // MT_CommandBar.mtd sizes; the camera is told apart by size, the two tab pictures by their atlas column (uv).
+    TextureAtlas fa;
+    fa.texture_width = fa.texture_height = 2048;
+    fa.add({"i_button_command_bar_camera.tga", 278, 744, 36, 35, false});
+    fa.add({"i_button_command_bar_filter_over.tga", 0, 0, 36, 36, true});
+    fa.add({"i_tab_space.tga", 841, 1931, 60, 116, true});
+    fa.add({"i_tab_land.tga", 903, 1931, 60, 116, true});
+    fa.add({"i_tab_space_over.tga", 965, 1931, 60, 116, true});
+    fa.add({"i_tab_planet_over.tga", 1089, 1931, 60, 116, true});
+    fa.add({"i_tab_land_disabled.tga", 1027, 1931, 60, 116, true});
+    HudButtons b;
+    b.bind(t);
+    const HudCanvas cv = HudCanvas::make(1024, 768);
+    const auto camera = static_cast<uint32_t>(t.find("b_camera_g"));
+    const auto space = static_cast<uint32_t>(t.find("b_space_tab"));
+    const auto planet = static_cast<uint32_t>(t.find("b_planet_tab"));
+    const Vec2f camera_at{275.0f, 151.0f}, space_at{281.9f, 92.6f}, planet_at{283.3f, 34.7f};  // the bones
+    struct Drawn {
+        float x0, cx, cy;  // uv0.x * page width (the atlas column), centre
+        Vec2f size;
+    };
+    const auto draw_bar = [&] {
+        HudDrawList dl;
+        b.draw(dl, fa, nullptr, cv, camera, camera_at, {36.0f, 36.0f}, 0, 0.0);
+        b.draw(dl, fa, nullptr, cv, space, space_at, {43.0f, 42.0f}, 0, 0.0);
+        b.draw(dl, fa, nullptr, cv, planet, planet_at, {43.0f, 42.0f}, 0, 0.0);
+        std::vector<Drawn> out;
+        for (const HudQuad& q : dl.items(0, HudList::Alpha))
+            out.push_back({std::floor(q.uv0.x * 2048.0f + 0.5f), 0.5f * (q.min.x + q.max.x), 0.5f * (q.min.y + q.max.y),
+                           {q.max.x - q.min.x, q.max.y - q.min.y}});
+        return out;
+    };
+    const auto tabs_of = [](const std::vector<Drawn>& v) {
+        std::vector<Drawn> out;
+        for (const Drawn& q : v)
+            if (std::fabs(q.size.y - 116.0f) < 0.5f) out.push_back(q);
+        return out;
+    };
+    // The land tab selected (the start): the space tab's picture, between the bones.
+    b.state(planet).selected = true;
+    std::vector<Drawn> all = draw_bar();
+    std::vector<Drawn> tabs = tabs_of(all);
+    CHECK(tabs.size() == 1 && tabs[0].x0 == 841.0f && std::fabs(tabs[0].cy - 66.6f) < 0.1f);
+    // The clapperboard at its own bone, above the tab art.
+    bool clapper = false;
+    for (const Drawn& q : all)
+        if (std::fabs(q.size.x - 36.0f) < 0.5f && std::fabs(q.size.y - 35.0f) < 0.5f && std::fabs(q.cy - 151.0f) < 0.1f) clapper = true;
+    CHECK(clapper);
+    for (const Drawn& q : tabs) CHECK(q.cy + 0.5f * q.size.y < camera_at.y - 17.5f);
+    // The space tab selected: the land tab's picture, in the same place.
+    b.state(planet).selected = false;
+    b.state(space).selected = true;
+    tabs = tabs_of(draw_bar());
+    CHECK(tabs.size() == 1 && tabs[0].x0 == 903.0f && std::fabs(tabs[0].cy - 66.7f) < 0.1f);
+    // The land tab disabled (an inaccessible surface forces space): its disabled picture, in the same place.
+    b.state(planet).disabled = true;
+    tabs = tabs_of(draw_bar());
+    CHECK(tabs.size() == 1 && tabs[0].x0 == 1027.0f && std::fabs(tabs[0].cy - 66.7f) < 0.1f);
+}
+
 void test_drag_over_planet_index() {
     PanelEnv env;
     ComponentTable ft;
