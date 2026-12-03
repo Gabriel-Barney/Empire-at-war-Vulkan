@@ -999,6 +999,22 @@ BEGIN
 END
 )RC";
 
+// #1036: retail's two-button message box (GUIDialogs.rc), which asks TEXT_SUGGEST_TUTORIAL in retail's capture.
+const char* kSuggestBoxRc = R"RC(
+IDD_DIALOG_BOX2 DIALOGEX 0, 0, 620, 151
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Dialog"
+FONT 8, "Arial", 400, 0, 0x0
+BEGIN
+    LTEXT           "TEXT_CAPTION",IDC_CAPTION,12,12,594,15
+    PUSHBUTTON      "TEXT_BUTTON",IDC_DIALOG_BOX_BUTTON_LEFT,7,112,128,24
+    PUSHBUTTON      "TEXT_BUTTON",IDC_DIALOG_BOX_BUTTON_RIGHT,478,112,128,24
+    LTEXT           "USER STRING 1 HERE",IDC_USER_TEXT_STRING_1,12,44,594,8
+    LTEXT           "USER STRING 2 HERE",IDC_USER_TEXT_STRING_2,12,62,594,8
+    LTEXT           "USER STRING 3 HERE",IDC_USER_TEXT_STRING_3,12,80,594,8
+END
+)RC";
+
 void test_main_campaign() {
     Env env;
     CHECK(env.script.merge(kMainCampaignRc) && env.gui.has_dialog("IDD_MAIN_CAMPAIGN_DIALOG"));
@@ -1023,6 +1039,16 @@ void test_main_campaign() {
         fe.update(env.click(*env.gui.top(), "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES"), env.last, acts);
         CHECK(fe.top() == "IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG");
     };
+    {  // #1036: data without retail's two-button box asks in the quit box, as before; Esc closes it
+        FrontEnd fe;
+        fe.init(env.gui, menu, p);
+        single_player(fe);
+        fe.update(env.click(*env.gui.top(), "IDC_NEW_CAMPAIGN_BUTTON"), env.last, acts);
+        CHECK(fe.top() == "IDD_DIALOG_BOX_QUIT_CONFIRM");
+        fe.update(env.frame({0, 0}, false, {vk::kEscape}), env.last, acts);
+        CHECK(fe.top() == "IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG");
+    }
+    CHECK(env.script.merge(kSuggestBoxRc) && env.gui.has_dialog("IDD_DIALOG_BOX2"));
     {  // the first click (TutorialsPlayed empty) asks; No opens the dialog. Later clicks open it directly.
         FrontEnd fe;
         fe.init(env.gui, menu, p);
@@ -1030,9 +1056,21 @@ void test_main_campaign() {
         single_player(fe);
         acts.clear();
         step(env.click(*env.gui.top(), "IDC_NEW_CAMPAIGN_BUTTON"));
-        CHECK(fe.top() == "IDD_DIALOG_BOX_QUIT_CONFIRM");
-        if (fe.top() != "IDD_DIALOG_BOX_QUIT_CONFIRM") return;
-        CHECK(env.gui.top()->get("IDC_CAPTION")->text == U"Play the tutorial first?");
+        // #1036: retail asks in its wide two-button box (Yes left, No right); the caption reaches down over the empty user
+        // lines to just above the buttons, so the sentence word-wraps inside the box.
+        CHECK(fe.top() == "IDD_DIALOG_BOX2");
+        if (fe.top() != "IDD_DIALOG_BOX2") return;
+        {
+            const GuiDialog& q = *env.gui.top();
+            CHECK(q.get("IDC_CAPTION")->text == U"Play the tutorial first?");
+            const GuiRect cap = q.control_rect(static_cast<size_t>(q.find("IDC_CAPTION")));
+            const GuiRect yes = q.control_rect(static_cast<size_t>(q.find("IDC_DIALOG_BOX_BUTTON_LEFT")));
+            const GuiRect box = q.rect();
+            CHECK(cap.min.x >= box.min.x && cap.max.x <= box.max.x && cap.max.y <= box.max.y);  // inside the box
+            CHECK(cap.min.y > yes.max.y && cap.min.y - yes.max.y < 10.0f);                     // down to above the buttons
+            CHECK(cap.height() > 60.0f);                                                         // room for several lines
+            for (const char* u : {"IDC_USER_TEXT_STRING_1", "IDC_USER_TEXT_STRING_2", "IDC_USER_TEXT_STRING_3"}) CHECK(!q.get(u)->visible);
+        }
         CHECK(acts.size() == 1 && acts[0].kind == MenuAction::Kind::TutorialSuggested);  // the host writes "-1" and saves
         played = "-1";
         step(env.click(*env.gui.top(), "IDC_DIALOG_BOX_BUTTON_RIGHT"));  // No
@@ -1093,7 +1131,7 @@ void test_main_campaign() {
         fe.init(env.gui, menu, p);
         single_player(fe);
         fe.update(env.click(*env.gui.top(), "IDC_NEW_CAMPAIGN_BUTTON"), env.last, acts);
-        CHECK(fe.top() == "IDD_DIALOG_BOX_QUIT_CONFIRM");
+        CHECK(fe.top() == "IDD_DIALOG_BOX2");
         acts.clear();
         fe.update(env.click(*env.gui.top(), "IDC_DIALOG_BOX_BUTTON_LEFT"), env.last, acts);  // Yes
         CHECK(fe.top() == "IDD_SELECT_TUTORIAL_DIALOG" && env.gui.open_count() == 1 && acts.empty());

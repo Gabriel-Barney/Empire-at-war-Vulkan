@@ -107,6 +107,9 @@ constexpr const char* kSave = "IDD_SAVE_GAME_DIALOG";
 constexpr const char* kLoad = "IDD_LOAD_GAME_DIALOG";
 constexpr const char* kQuit = "IDD_DIALOG_BOX_QUIT_CONFIRM";
 constexpr const char* kResConfirm = "IDD_DIALOG_BOX2_CENTERED";  // t12: wide two-button box with three centred text lines
+// #1036: TEXT_SUGGEST_TUTORIAL is asked in retail's wide two-button box (retail capture: 620 units, Yes left, No right, the
+// caption wrapped across it); data without it asks in kQuit.
+constexpr const char* kSuggestBox = "IDD_DIALOG_BOX2";
 constexpr const char* kKeyboardPages[5] = {"IDD_KEYBOARD_OPTIONS_DIALOG", "IDD_KEYBOARD_OPTIONS_DIALOG_2",
                                            "IDD_KEYBOARD_OPTIONS_DIALOG_3", "IDD_KEYBOARD_OPTIONS_DIALOG_4",
                                            "IDD_KEYBOARD_OPTIONS_DIALOG_5"};
@@ -780,7 +783,7 @@ void FrontEnd::new_campaign(std::vector<MenuAction>& out) {
     tutorial_asked_ = true;  // asked once, also before the host's profile says so
     out.push_back(act(MenuAction::Kind::TutorialSuggested));
     quit_action_ = "suggest_tutorial";
-    push(kQuit);
+    push(gui_->has_dialog(kSuggestBox) ? kSuggestBox : kQuit);
 }
 
 int32_t FrontEnd::difficulty_of(const GuiDialog& d) const {
@@ -1684,7 +1687,7 @@ void FrontEnd::setup(GuiDialog& d) {
             d.enable("IDC_SAVE_GAME_NAME_EDIT", !save_blocked_);
             d.set_text("IDC_SAVE_GAME_NAME_EDIT", why);
         }
-    } else if (ascii_iequals(n, kQuit)) {
+    } else if (ascii_iequals(n, kQuit) || (ascii_iequals(n, kSuggestBox) && quit_action_ == "suggest_tutorial")) {
         const bool overwrite = quit_action_ == "overwrite", del = quit_action_ == "delete";
         const bool rebind = quit_action_ == "rebind", suggest = quit_action_ == "suggest_tutorial";
         d.set_text("IDC_CAPTION", overwrite ? text_or("TEXT_SAVE_CONFIRM", U"Overwrite Save Game?")
@@ -1695,6 +1698,14 @@ void FrontEnd::setup(GuiDialog& d) {
         d.set_text("IDC_DIALOG_BOX_BUTTON_LEFT", rebind ? text_or("TEXT_BUTTON_OK", U"OK") : text("TEXT_BUTTON_YES"));
         d.set_text("IDC_DIALOG_BOX_BUTTON_RIGHT", rebind ? text_or("TEXT_BUTTON_CANCEL", U"Cancel") : text("TEXT_BUTTON_NO"));
         for (const char* u : {"IDC_USER_TEXT_STRING_1", "IDC_USER_TEXT_STRING_2", "IDC_USER_TEXT_STRING_3"}) d.show(u, false);
+        // #1036 [port]: in the wide box the one-line caption reaches down over the (hidden) user lines to just above the
+        // buttons, so a long question word-wraps inside the box (a static at least two lines tall wraps), as retail's
+        // capture shows it.
+        GuiControl* cap = d.get("IDC_CAPTION");
+        const GuiControl* yes = d.get("IDC_DIALOG_BOX_BUTTON_LEFT");
+        if (suggest && ascii_iequals(n, kSuggestBox) && cap && cap->def && yes && yes->def && cap->def->h > 0 &&
+            yes->def->y - 4 > cap->def->y + cap->def->h)
+            cap->scale.y = static_cast<float>(yes->def->y - 4 - cap->def->y) / static_cast<float>(cap->def->h);
         if (overwrite || del) {  // N1 / t09: the save the question is about
             d.set_text("IDC_USER_TEXT_STRING_1", utf8_to_utf32(confirm_save_));
             d.show("IDC_USER_TEXT_STRING_1", true);
@@ -1822,7 +1833,7 @@ void FrontEnd::on_cancel(const GuiEvent& e, std::vector<MenuAction>& out) {
     }
     // #452 [port] (docs/DECISIONS.md "Front-end and skirmish choices", New Campaign) Esc on the tutorial question closes it
     // (back to the single player menu); it was asked, so it is not asked again.
-    if (ascii_iequals(n, kQuit) && quit_action_ == "suggest_tutorial") quit_action_.clear();
+    if ((ascii_iequals(n, kQuit) || ascii_iequals(n, kSuggestBox)) && quit_action_ == "suggest_tutorial") quit_action_.clear();
     if (ascii_iequals(n, kAudio)) {
         out.push_back(act(MenuAction::Kind::PreviewAudio));
         out.back().audio = audio_before_;
@@ -2307,7 +2318,7 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
     } else if (ascii_iequals(n, kResConfirm) && res_confirm_) {
         if (is("IDC_DIALOG_BOX_BUTTON_LEFT")) end_resolution_confirm(true, out);
         else if (is("IDC_DIALOG_BOX_BUTTON_RIGHT")) end_resolution_confirm(false, out);
-    } else if (ascii_iequals(n, kQuit)) {
+    } else if (ascii_iequals(n, kQuit) || (ascii_iequals(n, kSuggestBox) && quit_action_ == "suggest_tutorial")) {
         if (is("IDC_DIALOG_BOX_BUTTON_LEFT") && quit_action_ == "rebind") {  // OK: the key moves here
             pop();
             if (rebind_slot_ >= 0) {

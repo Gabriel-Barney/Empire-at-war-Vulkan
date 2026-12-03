@@ -100,8 +100,10 @@ The opener `0xbf9b0` has two outside callers:
 - **MAIN_CAMPAIGN matches (#452):** `ui::FrontEnd::new_campaign` and the dialog's fill and handler in
   engine/ui/src/gui_menus.cpp.
   - The host keeps `TutorialsPlayed` as the options file's `tutorials_played` key. The question box is
-    `IDD_DIALOG_BOX_QUIT_CONFIRM`. Esc on it closes it, and the tutorial list's Cancel goes to the main menu [port]
-    (docs/DECISIONS.md "Front-end and skirmish choices").
+    `IDD_DIALOG_BOX2` (#1036: retail's capture shows the 620-unit two-button box, Yes left and No right, the question
+    wrapped across it; the port stretches the caption over the empty user lines so it wraps), or
+    `IDD_DIALOG_BOX_QUIT_CONFIRM` in data without it. Esc on it closes it, and the tutorial list's Cancel goes to the
+    main menu [port] (docs/DECISIONS.md "Front-end and skirmish choices").
   - Data without `Full_Story_Campaign_Underworld` (EaW, mods) keeps `IDD_CAMPAIGN_SELECTION_DIALOG` (docs/DECISIONS.md
     "Front-end and skirmish choices").
   - The port does not write the played tutorials to `TutorialsPlayed`: it never needs more than "not empty".

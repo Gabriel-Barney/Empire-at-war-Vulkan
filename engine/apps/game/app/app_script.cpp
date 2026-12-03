@@ -1988,14 +1988,17 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             s.push_back(unless_direct(step_click_control("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_NEW_CAMPAIGN_BUTTON")));
             // #452: FoC data asks TEXT_SUGGEST_TUTORIAL on the first click (a scripted run's profile is fresh: answered No),
             // then opens IDD_MAIN_CAMPAIGN_DIALOG; other data opens the story-set list.
-            auto asked = std::make_shared<bool>(false), main_dialog = std::make_shared<bool>(false);
+            // #1036: the question is IDD_DIALOG_BOX2 (retail's wide box), or the quit box in data without it.
+            auto asked = std::make_shared<bool>(false), asked_wide = std::make_shared<bool>(false),
+                 main_dialog = std::make_shared<bool>(false);
             const auto top_is = [](AppProbe& a, const char* dialog) {
                 const ui::GuiDialog* t = a.ui().gui.top();
                 return t && t->name() == dialog;
             };
-            s.push_back(unless_direct({"the tutorial question or a campaign dialog", [asked, top_is](AppProbe& a, ui::InputFrame&) {
+            s.push_back(unless_direct({"the tutorial question or a campaign dialog", [asked, asked_wide, top_is](AppProbe& a, ui::InputFrame&) {
                                            *asked = top_is(a, "IDD_DIALOG_BOX_QUIT_CONFIRM");
-                                           return *asked || top_is(a, "IDD_MAIN_CAMPAIGN_DIALOG") ||
+                                           *asked_wide = top_is(a, "IDD_DIALOG_BOX2");
+                                           return *asked || *asked_wide || top_is(a, "IDD_MAIN_CAMPAIGN_DIALOG") ||
                                                   top_is(a, "IDD_CAMPAIGN_SELECTION_DIALOG");
                                        },
                                        120}));
@@ -2006,6 +2009,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                                   st.timeout_frames};
             };
             s.push_back(when(asked, true, step_click_control("IDD_DIALOG_BOX_QUIT_CONFIRM", "IDC_DIALOG_BOX_BUTTON_RIGHT")));
+            s.push_back(when(asked_wide, true, step_click_control("IDD_DIALOG_BOX2", "IDC_DIALOG_BOX_BUTTON_RIGHT")));
             s.push_back(unless_direct({"campaign dialog", [main_dialog, top_is](AppProbe& a, ui::InputFrame&) {
                                            *main_dialog = top_is(a, "IDD_MAIN_CAMPAIGN_DIALOG");
                                            return *main_dialog || top_is(a, "IDD_CAMPAIGN_SELECTION_DIALOG");
