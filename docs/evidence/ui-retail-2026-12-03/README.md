@@ -274,4 +274,17 @@ Clusters as the Empire on Easy in both: structures bought at Coruscant, then at 
 | Image | Shows | Issues |
 |---|---|---|
 | `port-1143-maw-radar-seen-disc-zoom` | The Maw radar: the dark seen disc sits around the player's base at the top-left, as in retail; none at the bottom-left | #1143 |
-| `port-1143-bothawui-land-radar-zoom` | Bothawui land radar: the seen area surrounds the player's walkers at the bottom-left | #1143 |
+| `port-1143-bothawui-land-radar-zoom` | Bothawui land radar: the seen area surrounds the player's walkers at the bottom-left | #1143 |## Playtests #48, #52, #422, #425: retail FoC and the port (build of main at ad42e1f3, 1920 × 1080)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-52-shola-ash`, `port-52-shola-ash` | Fires of Shola land skirmish, Ash_Random: both draw ash and embers. Retail's ground and haze are deep orange-brown and its stormtroopers white; the port's ground is pale grey-beige and its stormtroopers are tinted orange | #52 |
+| `retail-52-endor-shadows`, `port-52-endor-shadows` | Endor Xpress: tree shadows match in shape and direction; retail has more flower and grass clumps and darker lighting | #52, #1061 |
+| `retail-422-byss-selected-isd` | Retail GC space battle at Byss: Piett's selected Accuser, the ring about the ship's length with broken outer arcs, shield over health bars well above the hull with no flag, Piett's gold-framed portrait on the hull, own squadrons in blue frames | #422 |
+| `retail-422-byss-enemy-hover-zoom` | Hovering the enemy Space Station Level 1: green hardpoint reticles, a red centre reticle, the tooltip; enemy squadrons in red frames | #422 |
+| `retail-422-damaged-bar-zoom` | A damaged ship's health bar turns yellow under the shield bar | #422 |
+| `port-422-accuser-markers-zoom` | Port, The Maw space skirmish, the Accuser selected: a flag at the end of the bars, Piett's portrait floating above the bars with its own bar, own squadrons in small gold frames | #422 |
+| `retail-425-byss-win` | Retail tactical win screen at Byss: Battle Time 00:04:25, enemy losses Space Station Level 1, no salvage line | #425 |
+| `retail-48-byss-load-screen`, `port-48-byss-load-screen` | GC space battle load screen at Byss: the same fields, text and map picture; retail's title is red, the port's white; the port keeps the dialog's 4:3 shape (docs/DECISIONS.md "Dialogs keep their shape") | #48 |
+| `retail-48-options-*` | Retail Options: Audio, Video, Advanced Video, Keyboard (Unit Control), Game | #48 |
+| `port-48-options-*` | Port Options: Audio, Display, Graphics, Camera and Controls, Keyboard (Unit Control), Game, and the Display Mode drop-down open | #48 |
