@@ -196,3 +196,14 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-skirmish-game-type-list-stays-open-zoom` | Skirmish setup: the game-type list (Land, Land Control, Space) is open on arrival and stays open over the combo after a pick | follow-up |
 | `port-1098-hoth-snow`, `port-1098-hoth-snow-flakes-zoom` | Assault on Hoth after the snow phase starts: white flakes across the whole view, over the snow and the smoke; no drifting blue-white layer (#1102) | #1098, #1102 |
 | `port-1022-coruscant-starting-fleet-panes` | Clusters as the Empire, day 1, Coruscant close-up: the officer's ship alone in Fleet 1, Boba Fett alone in Fleet 2, Fleet 3 empty | #1022 |
+
+## Port at 734338db and retail (both 1920 × 1080 for the port, 3840 × 2160 for retail)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1104-esc-on-load-screen-ignored`, `port-1104-begin-then-crawl` | New Campaign: Esc on the Kessel load screen is ignored and the screen stays; Begin then plays the opening crawl | #1104 |
+| `port-1094-space-planet-panel-zoom` | Space skirmish, Geonosis: the planet panel has no Tech row, and "Fleet cohesion: Loose (0)" sits above the frame | #1094 |
+| `retail-1117-skirmish-game-type-list` | Retail skirmish setup: the game type is an always-open list of three rows, in the order Land, Space, Land Control | #1117 |
+| `port-422-space-isd-selected`, `port-422-space-isd-selected-hover` | Port, a selected Imperial Star Destroyer: the selection ring is about three times the ship's length, and no shield or health bar is drawn over the ship (the hover adds the hardpoint reticles and the encyclopedia pop-up) | #422, follow-up |
+| `retail-422-space-station-selected`, `retail-422-space-station-selected-zoom` | Retail, Kuat, the selected level-1 space station: a ring with broken outer arcs about 1.4 times the station's width; a blue shield bar over a green health bar and a thin third bar at the station's top | #422 |
+| `retail-422-space-damaged-bar`, `retail-422-space-damaged-bar-zoom` | Retail, a ship under attack by Han Solo's hero group: the unselected ship still shows its blue shield bar, and its damaged health bar is yellow | #422 |
