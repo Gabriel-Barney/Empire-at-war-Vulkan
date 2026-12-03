@@ -199,6 +199,17 @@ struct BlobGeometry {
 bool build_blob_geometry(const Terrain& terrain, const ShadowBlob& blob, RenderMode mode, BlobGeometry& out);
 // Colour rules of 3.3 (0x12ff60), returned as B, G, R, A.
 std::array<uint8_t, 4> blob_vertex_color(RenderMode mode, const float (&rgba)[4], float alpha);
+// #1019: draw order of the blobs drawn through their material's effect (0x192690 / 0x17fdb0 [H]). The original buckets
+// the visible blobs by material (ascending index), batches each bucket into one mesh and runs the effect's passes over
+// the whole batch: pass 0 for every blob of the bucket, then pass 1 for every blob, ... So BlobStencilMasked's cutout
+// (pass 0, stencil bit 128) masks the rings (pass 1) of every blob in that material, and overlapping circles merge into
+// one outline. `materials[i]` = blob i's material, `pass_counts[m]` = material m's effect passes (0 or out of range:
+// not drawn here, the Render_Mode prim draw). Returns (blob, pass) pairs in draw order; blobs keep their order inside
+// a bucket.
+struct BlobPassDraw {
+    uint32_t blob = 0, pass = 0;
+};
+std::vector<BlobPassDraw> blob_pass_order(std::span<const uint32_t> materials, std::span<const uint32_t> pass_counts);
 
 // ---------------------------------------------------------------- map tracks (types 3 / 5)
 struct SplineSample {

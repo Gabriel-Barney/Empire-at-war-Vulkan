@@ -168,11 +168,15 @@ void assign_unit_icons(std::span<HudUnit> units, std::span<const UnitIconLink> l
 struct SelectionBlob {
     uint32_t id = 0;
     Vec3 center{};
-    float radius = 0.0f;   // Select_Box_Scale x Scale_Factor (blob half-size)
+    float radius = 0.0f;   // blob half-size (selection_blob_radius)
     bool land = false;     // land: terrain shadow blob; space: flat blob
     std::string material;  // ShadowBlobMaterials.xml name
     float alpha = 1.0f;    // [port] fade (Instance LIGHT_SCALE.w); < 1 for the fleet group move preview (#179)
 };
+// Half-size of a type's selection circle. s = Select_Box_Scale x Scale_Factor (0x3c2710 [H]: nothing else multiplies it).
+// Land: the terrain shadow blob is s wide (0x12f570 [H]: the quad's axes are scaled by s and centred, pos +- s/2), so the
+// half-size is s / 2 (#1019). Space: s [port] (the flat blob's size rule is not traced).
+float selection_blob_radius(const HudTypeInfo& t, bool land);
 
 struct WorldHudContext {
     const HudCanvas* canvas = nullptr;
