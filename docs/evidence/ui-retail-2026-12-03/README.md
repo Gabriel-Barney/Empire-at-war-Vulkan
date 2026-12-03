@@ -207,3 +207,23 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-422-space-isd-selected`, `port-422-space-isd-selected-hover` | Port, a selected Imperial Star Destroyer: the selection ring is about three times the ship's length, and no shield or health bar is drawn over the ship (the hover adds the hardpoint reticles and the encyclopedia pop-up) | #422, follow-up |
 | `retail-422-space-station-selected`, `retail-422-space-station-selected-zoom` | Retail, Kuat, the selected level-1 space station: a ring with broken outer arcs about 1.4 times the station's width; a blue shield bar over a green health bar and a thin third bar at the station's top | #422 |
 | `retail-422-space-damaged-bar`, `retail-422-space-damaged-bar-zoom` | Retail, a ship under attack by Han Solo's hero group: the unselected ship still shows its blue shield bar, and its damaged health bar is yellow | #422 |
+
+## Build pads with low credits, and buying while paused (retail 3840 × 2160, port at 734338db 1920 × 1080)
+
+Clusters as the Empire on Easy in both: structures bought at Coruscant, then at Ilum.
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-158-coruscant-prices-green-zoom` | Retail, Coruscant, 7,500 credits: every pad price is green | #158, #1124 |
+| `retail-158-ilum-prices-white-zoom`, `retail-158-ilum-low-credits-zoom` | Retail, Ilum, 4,275 and then 2,275 credits: every price is white. Below 4,000, the 4000 pad keeps its picture under a darker grey | #158, #1124 |
+| `retail-158-insufficient-funds-tooltip` | Retail: the greyed pad's tooltip reads "Insufficient funds" | #158 |
+| `port-158-coruscant-prices-zoom`, `port-158-ilum-prices-zoom`, `port-158-ilum-low-credits-zoom` | Port: prices are green when affordable; the unaffordable 4000 pad is greyed with a red price | #158, #1124 |
+| `retail-paused-purchase-queue-and-credits` | Retail, paused: two structures bought; the credits drop to 7,500 and both items show above the lights at once | #1125 |
+| `port-paused-purchase-no-change-zoom` | Port, paused: four structures clicked; the credits still read 12,000 and nothing shows until unpause | #1125 |
+
+## Port, Fires of Shola land skirmish at 734338db (1920 × 1080)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-52-shola-load-screen-weather-zoom` | The load screen lists the weather as "Ash storms, dust storms" | #52 |
+| `port-52-shola-1080p`, `port-52-shola-rocks-zoom` | Five minutes in, no ash phase had rolled; the rocks show no clear blob shadow at this zoom | #52 |
