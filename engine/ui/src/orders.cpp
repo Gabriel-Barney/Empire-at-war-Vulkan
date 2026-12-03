@@ -94,6 +94,7 @@ void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
     // q6 t19 (OBJECT_SCRIPTS §10.3): the box pick 0x267680 skips hidden models as the point pick does, so the pick
     // tests' skip (garrisoned / Lua-hidden objects) applies to box and double-click selection too.
     const auto box_skipped = [&ctx](uint32_t id) { return ctx.pick_tests && ctx.pick_tests->skip && ctx.pick_tests->skip(id); };
+    const bool wp_cursor = waypoint_cursor();
 
     if (lb.drag_ended) {
         std::vector<uint32_t> ids;
@@ -104,6 +105,11 @@ void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
         }
         if (in.shift()) ids.insert(ids.end(), sel_.begin(), sel_.end());
         if (!ids.empty() || !sel_.empty()) emit_select(std::move(ids));
+    } else if (lb.click && wp_cursor) {
+        // #1060 (actions 10 / 1 -> 0x41f70(0x1f) -> 0x3b360 [H]): a waypoint at the cursor, whatever is under it; the
+        // selection clear 0x3af30 is skipped. The release of a double press is swallowed (action 11 / 2 does nothing for
+        // 0x1f). No facing: the left button sets no move anchor in the default scheme, and a left drag is the box.
+        if (!lb.in_double_press && !sel_.empty()) ground_move(in, ctx, in.mouse_x(), in.mouse_y(), false, false);
     } else if (lb.click) {
         const auto hit = pick_world(all, ctx.view, pixel_ray(ctx.view, in.mouse_x(), in.mouse_y()), ctx.pick_filter, qctx_, ctx.pick_tests);
         if (hit && is_selectable(ctx, hit->id)) {
@@ -144,13 +150,17 @@ void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
     }
     if (alternate_) {
         if (!((in.alt() && !in.ctrl()) || toggle_waypoint_)) waypoint_mode_ = false;
+        const bool right_click = rb.click && !rb.in_double_press;
+        // #1060 (action 4, 0x30fc0 [H]): with the waypoint cursor and no Alt the right click turns the toggle off first.
+        if (right_click && wp_cursor && !in.alt()) toggle_waypoint_ = waypoint_mode_ = false;
         if (sel_.empty()) return;
         if (lb.double_press) {
             // The double click of the order button acts at the press (action 2 in the alternate table), unless the press
-            // is on an own selectable object (that double click selects every one of its type on the release).
+            // is on an own selectable object (that double click selects every one of its type on the release). Nothing
+            // with the waypoint cursor (#1060: action 2 has no case for 0x1f).
             const auto hit = pick_world(all, ctx.view, pixel_ray(ctx.view, in.mouse_x(), in.mouse_y()), ctx.pick_filter, qctx_, ctx.pick_tests);
-            if (!(hit && is_selectable(ctx, hit->id))) right_double(in, ctx);
-        } else if (rb.click && !rb.in_double_press) {
+            if (!wp_cursor && !(hit && is_selectable(ctx, hit->id))) right_double(in, ctx);
+        } else if (right_click) {
             // #469 (0x3296c [H]): an unmoved right click (InputConfig::exact_right_click; a moved press is the camera's
             // drag) cancels an armed toggle, else clears [M: the cancelled bytes 0x140b29fc1 / fc2 are not named; the
             // default scheme's left click on nothing, #430 0x32236].
@@ -161,12 +171,28 @@ void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
 
     // Waypoint mode lasts while Alt (without Ctrl) or the waypoint toggle is held (spec §2.1 step 3).
     if (!((in.alt() && !in.ctrl()) || toggle_waypoint_)) waypoint_mode_ = false;
+    const bool right_up = rb.released && !rb.in_double_press;  // the release after a double click is swallowed (spec §1.1)
+    if (right_up && wp_cursor && !in.alt()) {
+        // #1060 (action 13 with cursor 0x1f, 0x30fc0 [H]): without Alt the right click turns the Waypoint toggle off and
+        // gives no order.
+        toggle_waypoint_ = waypoint_mode_ = false;
+        return;
+    }
     if (sel_.empty()) return;
     if (rb.double_press) {
-        right_double(in, ctx);
-    } else if (rb.released && !rb.in_double_press) {  // the release after a double click is swallowed (spec §1.1)
-        right_release(in, ctx);
+        if (!wp_cursor) right_double(in, ctx);  // #1060: action 14 has no case for 0x1f
+    } else if (right_up) {
+        // #1060: with Alt the waypoint cursor is a ground move at the cursor whatever is under it (0x41f70(0x1f)).
+        if (wp_cursor) {
+            ground_move(in, ctx, in.mouse_x(), in.mouse_y(), false);
+        } else {
+            right_release(in, ctx);
+        }
     }
+}
+
+bool OrderTranslator::waypoint_cursor() const {
+    return toggle_waypoint_ && !toggle_force_attack_ && !toggle_force_move_;
 }
 
 void OrderTranslator::toggle_move_toggle(MoveToggle t, bool exclusive) {
@@ -266,9 +292,11 @@ std::optional<MoveAim> OrderTranslator::move_aim(const InputState& in, const Ord
     if (ctx.mode == UiMode::Galactic || sel_.empty()) return std::nullopt;
     const ButtonState& rb = in.button(alternate_ ? Button::Left : Button::Right);  // the order button
     if (!rb.down) return std::nullopt;
+    // #1060: with the waypoint cursor a right release without Alt only turns the toggle off
+    if (!alternate_ && waypoint_cursor() && !in.alt()) return std::nullopt;
     MoveAim aim;
     if (!ground_point(ctx, rb.drag.x0, rb.drag.y0, aim.anchor)) return std::nullopt;
-    if (ctx.trees && !toggle_force_move_) {  // a press on an object is an object order, not a ground move
+    if (ctx.trees && !toggle_force_move_ && !waypoint_cursor()) {  // a press on an object is an object order, not a ground move
         tactical::QueryContext q = qctx_;
         if (pick_world(ctx.trees->all(), ctx.view, pixel_ray(ctx.view, rb.drag.x0, rb.drag.y0), ctx.pick_filter, q, ctx.pick_tests))
             return std::nullopt;
@@ -284,12 +312,12 @@ std::optional<MoveAim> OrderTranslator::move_aim(const InputState& in, const Ord
 }
 
 // `0x3b360`: one move order at pixel (px, py), its flags and its acknowledgement (spec §2).
-void OrderTranslator::ground_move(const InputState& in, const OrderContext& ctx, int32_t px, int32_t py, bool dbl) {
+void OrderTranslator::ground_move(const InputState& in, const OrderContext& ctx, int32_t px, int32_t py, bool dbl, bool facing_ok) {
     const ButtonState& rb = in.button(alternate_ ? Button::Left : Button::Right);  // the order button
     // Facing variant: a press anchor and a Chebyshev drag > MinimumDragDistance. A double click never has an anchor.
     const int32_t ddx = rb.drag.x1 - rb.drag.x0, ddy = rb.drag.y1 - rb.drag.y0;
     const int32_t cheb = std::max(ddx < 0 ? -ddx : ddx, ddy < 0 ? -ddy : ddy);
-    const bool facing = !dbl && static_cast<float>(cheb) > in.config().drag_threshold_px;
+    const bool facing = facing_ok && !dbl && static_cast<float>(cheb) > in.config().drag_threshold_px;
     auto angle_deg = [](const Vec3& from, const Vec3& to) {
         return dmath::atan2(to.y - from.y, to.x - from.x) * (180.0f / 3.14159265358979323846f);
     };
