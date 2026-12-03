@@ -68,7 +68,21 @@ struct Planner {
         // ui4 t07 (HUD_GAPS §10.1): the galactic radar jumps the galaxy camera (instant, no planet selection); ignored
         // under the story's SCROLL_LOCK.
         if (c.galactic) {
-            if (!c.galactic_camera_locked) ask(hr::CameraLook{true, j.x, j.y});
+            if (c.galactic_camera_locked) return;
+            // #1048 (g_radar_blip 0x346a10 [H]): a blip click first selects its planet when revealed (0x3de970); the story's
+            // LOCK_PLANET_SELECTION is applied by the host after the input (it restores the selection).
+            if (j.planet != 0 && c.galaxy)
+                for (size_t i = 0; i < c.galaxy->planets().size(); ++i) {
+                    const galactic::PlanetState& ps = c.galaxy->planets()[i];
+                    if (!c.galaxy->store().alive(ps.object) || static_cast<uint32_t>(c.galaxy->store().id(ps.object)) != j.planet) continue;
+                    if (c.galaxy->planet_revealed_raw(static_cast<PlanetIndex>(i))) {
+                        ask(hr::SelectPlanet{j.planet});
+                        ask(hr::SetSelection{});
+                    }
+                    break;
+                }
+            ask(hr::CameraLook{true, j.x, j.y});
+            ask(hr::RadarClickDone{});  // GALACTIC_PLANET_MAP §8: with the map open, left and entered again
         } else {
             ask(hr::CameraLook{false, j.x, j.y});
         }

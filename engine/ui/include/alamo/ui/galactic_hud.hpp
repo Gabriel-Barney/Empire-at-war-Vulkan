@@ -761,6 +761,12 @@ private:
     // the radar mapping of the last build (canvas centre / size, the fit; half 0 = none).
     Vec2f radar_at_{}, radar_size_{};
     GalacticRadarFit radar_fit_;
+    // #1048: the blips of the last build (planet id, drawn rectangle), in draw order.
+    struct RadarBlip {
+        uint32_t planet = 0;
+        Vec2f min{}, max{};
+    };
+    std::vector<RadarBlip> radar_blips_;
     // build tabs.
     int32_t space_tab_ = -1, planet_tab_ = -1, dial_ = -1, scroll_left_ = -1, scroll_right_ = -1;
     bool build_space_tab_ = false;

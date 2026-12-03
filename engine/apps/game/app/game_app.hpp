@@ -980,6 +980,7 @@ private:
     void host_request(const game::host_req::SpaceWeaponToggle& r);
     void host_request(const game::host_req::TogglePlanetMap& r);
     void host_request(const game::host_req::BackOrZoomOut& r);
+    void host_request(const game::host_req::RadarClickDone&);  // #1048
     void host_request(const game::host_req::OpenStorySummary& r);
     void host_request(const game::host_req::ToggleFastForward& r);
     void host_request(const game::host_req::ActivateSpecialFleet& r);
