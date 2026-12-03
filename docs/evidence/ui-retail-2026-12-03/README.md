@@ -178,3 +178,9 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-kessel-cinematic-jabba-no-text` | Underworld M01 intro cinematic, Jabba's hologram talking: no story text (retail: `retail-1056-kessel-intro-f6-no-save`) | follow-up |
 | `port-1053-kessel-story-text-in-game` | After the cinematic: Han Solo's line at the top left, wrapped where retail wraps it | #1053 |
 | `port-kessel-load-screen-loading`, `port-kessel-esc-on-load-screen-frozen`, `port-kessel-still-frozen-20s` | New Campaign: Esc while the Kessel load screen reads "Loading..." leaves a frozen battle view with no HUD, no crawl and no cinematic; Esc and clicks do nothing | follow-up |
+### Retail space skirmish, The Maw Installation (Empire, Easy AI)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-422-space-squad-icons-bars-zoom` | Unselected TIE squadrons: a blue-framed unit icon over each squadron, a green health bar under it with a white flag at its right end | #422 |
+| `retail-422-space-maw-fighters-selected`, `retail-422-space-fighters-selected-zoom` | The two squadrons selected: the icon frames turn yellow, and every fighter gets two thin concentric green rings | #422, #1081 |
