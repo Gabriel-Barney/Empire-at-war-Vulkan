@@ -681,23 +681,16 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             if (!i.groundbase_info) i.ground_level = -1;
             if (!g->can_see_planet_info(local_player(), p.row, galactic::GalacticSim::PlanetInfo::PoliticalControl))
                 i.political_control = -1.0f;
-            // Text_Planetary_Income (GALACTIC_DIALOGS §5.3), behind the same gate as the planet tooltips. GalacticSim::planet_income
-            // refreshes the sim's lists, so the host only reads: the last fiscal cycle's entries, else Planet_Credit_Value [port].
+            // Text_Planetary_Income (GALACTIC_DIALOGS §5.3), behind the same gate as the planet tooltips: #1031 (0x3e8a80 /
+            // 0x3f9610 [H]) "$ %d" of Planet_Income(P, gross 0) now, read-only (planet_income_net_preview), else the base value.
             {
                 const galactic::PlanetState& ps0 = g->planets()[p.row];
                 // §1.7 g_planet_value without the income visibility: the planet base value.
                 if (ps0.type < g->rules().types.size()) i.credits = ps0.destroyed ? g->rules().types[ps0.type].destroyed_credit_value : ps0.base_value;
             }
             if (!i.fogged && g->can_see_planet_info(local_player(), p.row, galactic::GalacticSim::PlanetInfo::CreditIncome)) {
-                const galactic::PlanetState& ps = g->planets()[p.row];
-                float sum = ps.income.empty() && ps.type < g->rules().types.size() ? static_cast<float>(g->rules().types[ps.type].credit_value) : 0.0f;
-                for (const galactic::IncomeEntry& e : ps.income) sum += e.value;
-                float siphoned = 0.0f;
-                const float net = g->frame() <= ps.halt_until ? 0.0f
-                                  : galactic::econ::income_finish(sum, ps.min_income_set, ps.min_income, ps.max_income_set, ps.max_income, false, 0.0f, &siphoned);
-                i.income = static_cast<int64_t>(std::lround(net));
-                // §1.7 g_planet_value with the income visibility (0x50b2a0): the planet's income (Planet_Income, gross 0) [port: the
-                // last fiscal cycle's net, as Text_Planetary_Income].
+                i.income = static_cast<int64_t>(std::lround(g->planet_income_net_preview(p.row)));
+                // §1.7 g_planet_value with the income visibility (0x50b2a0): the same Planet_Income.
                 i.credits = static_cast<int32_t>(std::max<int64_t>(0, i.income));
             }
         }
@@ -711,10 +704,11 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
         f.credits = static_cast<int64_t>(g->credits(local_player()));
         f.day = g->galactic_day();
         f.tech = g->players()[static_cast<size_t>(local_player())].tech_level;
-        // ui ask 7: population used / capacity and the income per fiscal cycle (the last cycle's gain) [port: per day].
+        // ui ask 7: population used / capacity. #1031 (0x3e8a80 [H]): Text_Day_Credits = "$ %d" of round(Player_Income(local,
+        // consume 0)), the next cycle's income (already non-zero on day 1), not the last payment.
         f.pop = g->population_used(local_player());
         f.pop_cap = g->population_capacity(local_player());
-        f.income = static_cast<int64_t>(std::lround(g->last_income(local_player())));
+        f.income = static_cast<int64_t>(std::lround(g->player_income_preview(local_player())));
         // HUD_GAPS §4: the day pips = the fiscal-cycle timer (mode frame - cycle start) / round(30 x Fiscal_Cycle_Time).
         f.cycle_fraction = galactic_cycle_fraction(*g);
         f.day_pip_flash = true;

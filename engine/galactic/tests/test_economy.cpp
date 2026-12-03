@@ -16,7 +16,9 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -330,6 +332,13 @@ void test_income() {
     CHECK(!w.planet(rCore).is_planet);
     CHECK(w.planet(rE).corruption == kCorruptionRacketeering && w.planet(rA).corruption == kCorruptionNone);
     CHECK(w.planet(rA).control == 1.0f);
+    // #1031: the read-only previews (the HUD's Text_Day_Credits / Text_Planetary_Income) before any cycle has paid
+    // (day 1: last_income 0) give the next payment, and write nothing.
+    const size_t entries_a = w.planet(rA).income.size();
+    CHECK(s.last_income(pEmpire) == 0.0f && s.player_income_preview(pEmpire) == 45.0f);
+    CHECK(s.player_income_preview(pUnder) == 8.0f && s.player_income_preview(pNeutral) == 0.0f && s.player_income_preview(99) == 0.0f);
+    CHECK(s.planet_income_net_preview(rA) == 15.0f && s.planet_income_net_preview(rB) == 30.0f && s.planet_income_net_preview(rCore) == 0.0f);
+    CHECK(w.planet(rA).income.size() == entries_a);
     // A: base 10 + force -0 (Dark owner, Neutral planet, k 0) + trade 10 * 0.5 (A_B, B held) = 15.
     CHECK(s.planet_income(rA, false) == 15.0f);
     CHECK(w.planet(rA).income.size() == 3 && w.planet(rA).income[0].kind == kIncomeBase &&
@@ -362,15 +371,20 @@ void test_income() {
     s.set_corruption(rC, kCorruptionRacketeering, pUnder);
     CHECK(s.player_income(pUnder, false) == 8.0f + 5.0f * 4.5f);
     CHECK(s.player_income(pEmpire, false) == 45.0f);  // the owner is not charged
+    CHECK(s.player_income_preview(pUnder) == 8.0f + 5.0f * 4.5f && s.player_income_preview(pEmpire) == 45.0f);
     // Siphon: Underworld takes 25 % of B.
     s.set_siphon(rB, pUnder, 0.25f, 1 << 30);
     CHECK(s.player_income(pEmpire, false) == 15.0f + 22.5f);
     CHECK(s.player_income(pUnder, false) == 8.0f + 22.5f + 7.5f);
+    float taken = 0.0f;
+    CHECK(s.planet_income_net_preview(rB, &taken) == 22.5f && taken == 7.5f);
+    CHECK(s.player_income_preview(pEmpire) == 15.0f + 22.5f && s.player_income_preview(pUnder) == 8.0f + 22.5f + 7.5f);
     s.set_siphon(rB, kNoPlayer, 0.0f, 0);
     // Piracy pool is taken once (consume) by the first benefiting player.
     s.set_corruption(rB, kCorruptionPiracy, pUnder);
     // Credit halt, destroyed planet, ability entry with expiry, clamps.
     s.set_credit_halt(rA, s.frame() + 10);
+    CHECK(s.planet_income_net_preview(rA) == 0.0f);
     CHECK(s.planet_income(rA, false) == 0.0f);
     w.run(11);
     CHECK(s.planet_income(rA, false) == 15.0f);
@@ -3579,6 +3593,31 @@ void test_foc_hotm_rebel_income(const FocData& d) {
                 static_cast<double>(s.planet_income(tat, false)));
 }
 
+// #1031: the HUD's day-1 income (Text_Day_Credits = round(Player_Income(local, consume 0)), 0x3e8a80 [H]) on Clusters,
+// read before any payment, against the retail captures (Empire 1400, Zann 545; Coruscant's Text_Planetary_Income 240).
+void test_foc_clusters_day1_income(const FocData& d) {
+    for (const auto& [campaign, faction, expect] : {std::tuple{"Sandbox_Clusters_Empire", "Empire", 1400L},
+                                                    std::tuple{"Sandbox_Clusters_Underworld", "Underworld", 545L}}) {
+        objects::IdCounter ids;
+        objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, d.types, &ids);
+        SimRng rng(1u);
+        GalacticSim s(d.rules, store, rng);
+        CHECK(s.start(build_campaign_setup(d.db, d.rules, campaign)));
+        const int32_t p = s.player_of_faction(faction);
+        CHECK(p >= 0);
+        if (p < 0) continue;
+        const long got = std::lround(s.player_income_preview(p));
+        std::printf("  FoC %s day 1: HUD income %ld (retail %ld), last_income %.1f\n", campaign, got, expect,
+                    static_cast<double>(s.last_income(p)));
+        CHECK(got == expect && s.last_income(p) == 0.0f);
+        const PlanetIndex cor = s.map().planets.find("Coruscant");
+        if (std::string_view(faction) == "Empire" && cor != kInvalidPlanet) {
+            std::printf("  FoC %s day 1: Coruscant %.1f (retail 240)\n", campaign, static_cast<double>(s.planet_income_net_preview(cor)));
+            CHECK(std::lround(s.planet_income_net_preview(cor)) == 240);
+        }
+    }
+}
+
 // Thrawn's Revenge (workshop 1125571106) through the VFS (mod folder over the FoC install), when present: M = 11.34 and
 // the `|` OR groups of Required_Special_Structures (SG 1.3 step 14, NR_Government.xml / Research_Dummies.xml).
 void test_oi_thrawns_revenge() {
@@ -3719,6 +3758,7 @@ void test_foc_campaign() {
     test_foc_player_fleet_moves(d);
     test_foc_corellia_kuat_hop(d);  // G1
     test_foc_hotm_rebel_income(d);  // a2j t03
+    test_foc_clusters_day1_income(d);  // #1031
     test_foc_hotm_political_target(d);  // bkg2 b0125
     test_foc_campaign_fields(d);         // mcx4 t01 / t07
     test_foc_hotm_hop_route(d);         // bkg3 b0115
