@@ -160,3 +160,11 @@ them), driven by Claude for the UI art and fonts run. This is the second batch, 
 | `port-52-hoth-after-snow-phase` | A minute later: the weather icon is gone | #52 |
 | `retail-1040-hoth-load-screen` | Retail load screen: "Land Battle at Hoth", widescreen | #1040 |
 | `retail-52-hoth-snow`, `retail-52-hoth-snow-zoom`, `retail-52-hoth-snow-30s-later` | Retail with the snow icon up from the start: dense white flakes and a blue-white blowing-snow layer drifting over the ground | #52, follow-up |
+
+### Retail with Video > Widescreen unticked (3840 × 2160), Kessel; the setting was ticked again afterwards
+
+| Image | Shows | Issues |
+|---|---|---|
+| `retail-1095-4x3-battle-esc-menu` | The battle Esc menu, with the empty slot between Options and Quit Game | #1095 |
+| `retail-1095-4x3-quit-current-game` | Quit Game: the menu goes away and "Quit Current Game?" shows. The box is the same size as with Widescreen ticked (`retail-48-quit-current-game-confirm`) | #1095, #1093 |
+| `retail-1095-4x3-no-returns-to-menu` | No: the Esc menu comes back | #1095 |
