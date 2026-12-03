@@ -42,6 +42,7 @@
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/hud_actions.hpp"
 #include "alamo/commands/fleet_group.hpp"
+#include "alamo/ui/galactic_hud.hpp"  // galactic_structure_pads_shown
 #include "alamo/ui/gui_menus.hpp"  // kAutoResolve*
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
@@ -1936,6 +1937,12 @@ void planet_map_pads_real_test() {
     const int32_t maw_art = game::organiser_land_art(data.types.get(maw, objects::tags::Zoomed_Terrain_Index), false);
     std::printf("planet map pads (real data): organiser land art Coruscant %d, The_Maw %d\n", coruscant_art, maw_art);
     CHECK(coruscant_art == 6 && maw_art == game::kOrganiserNoGround);
+    // #1068: the structure row under the board. Coruscant's Special_Structures_Land is 8 (Building Cap 0/8), so an empty base
+    // shows Planet_structure_00..07 of the 9 (retail-1022-1027-coruscant-closeup).
+    const int32_t slots = data.types.get(coruscant, objects::tags::Special_Structures_Land);
+    std::printf("planet map pads (real data): Coruscant Special_Structures_Land %d -> %d structure pads\n", slots,
+                ui::galactic_structure_pads_shown(0, slots, 9));
+    CHECK(slots == 8 && ui::galactic_structure_pads_shown(0, slots, 9) == 8);
 }
 
 // The same camera on the real demo session (ALAMO_FOC_DATA, Demo_Attract_Kamino as the game starts it): a virtual camera (30 Hz,

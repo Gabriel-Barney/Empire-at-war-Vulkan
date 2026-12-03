@@ -353,7 +353,13 @@ struct GalacticHudFrame {
     // (Text_Offset2) TEXT_UNKNOWN while the local player may not see the selected planet's ground forces; hidden on a
     // destroyed planet.
     bool planet_destroyed = false, ground_forces_unknown = false;
-    bool paused = false;          // [port: Gabriel] b_play_pause look; a click emits pause_event(!paused) (orders.hpp)
+    // #1068 (0x3e8a80 -> 0x3e1280 [H]): the organiser's structure row Planet_structure_00..08 under the board. Host: the
+    // selected planet's Special_Structures_Land (0x372740; -1 = absent), the icons of its special structures in list order
+    // (empty unless the local player sees them, PlanetInfo::SpecialStructures 0x50c300) and that visibility.
+    int32_t structure_slots = -1;
+    std::span<const std::string> structure_icons;
+    bool structures_seen = true;
+    bool paused = false;         // [port: Gabriel] b_play_pause look; a click emits pause_event(!paused) (orders.hpp)
     // IDC_SIMPLIFIED_FACTION_COLORS or a tutorial player (#468, 0x3ec380 [H]): the you / enemy hero medals instead of the
     // faction medals.
     bool simplified_colors = false;
@@ -568,6 +574,9 @@ struct GalacticResourceRowFit {
 };
 GalacticResourceRowFit galactic_resource_row_fit(float tech_left, float tech_w, float pop_right, float pop_w, float icon_right,
                                                  float credits_right, float credits_w, float gap);
+// #1068 (0x3e1280 [H]): how many of the `pads` structure pads (Planet_structure_00..) the organiser shows: one per
+// visible structure, then the empty pads with an index under `slots` (Special_Structures_Land; < 0 counts as none).
+int32_t galactic_structure_pads_shown(int32_t structures, int32_t slots, int32_t pads);
 // The camera's footprint on that radar: the bounding box (a = min, b = max corner, canvas) of `view`'s four ground corners
 // at the fit's height, clipped to the rectangle; false when less than a unit wide or high (not drawn).
 bool galactic_radar_view(const GalacticRadarFit& fit, const View& view, Vec2f at, Vec2f size, Vec2f& a, Vec2f& b);
@@ -800,6 +809,7 @@ private:
     };
     std::vector<AbilityRow> ability_rows_;
     std::vector<int32_t> build_pad_, create_, queue_, land_;
+    std::vector<int32_t> structure_pad_;  // #1068 Planet_structure_00..08 (-1 = absent)
     std::vector<std::vector<int32_t>> fleet_;  // [fleet][slot] unit pads q{n}_0001 .. q{n}_0406 (legacy docs/re/UI.md §7.2)
     std::vector<int32_t> pathfinder_;          // [fleet] the header pad q{n}_0000 (legacy docs/re/UI.md §7.4), -1 if absent
     std::vector<uint32_t> pane_leads_[3];      // #515: every lead unit of the pane's own fleets (cleared by a header-pad drop)

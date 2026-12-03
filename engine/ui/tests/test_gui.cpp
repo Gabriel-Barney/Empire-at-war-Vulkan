@@ -2195,6 +2195,84 @@ void test_base_layout_caption() {
     std::printf("base layout caption: on the bar, one line, click opens the map ok\n");
 }
 
+// #1068: the close-up's structure row (Planet_structure_00..08, 0x3e8a80 -> 0x3e1280 [H]). The planet's visible special
+// structures fill the pads from 00 with their icons; then the empty pads show while their index is under the planet type's
+// Special_Structures_Land, alpha 0x80 when the local player cannot see the structures; the rest are hidden.
+void test_organiser_structure_row() {
+    CHECK(galactic_structure_pads_shown(0, 8, 9) == 8 && galactic_structure_pads_shown(0, 12, 9) == 9);
+    CHECK(galactic_structure_pads_shown(3, 2, 9) == 3 && galactic_structure_pads_shown(11, 0, 9) == 9);
+    CHECK(galactic_structure_pads_shown(0, -1, 9) == 0 && galactic_structure_pads_shown(2, -1, 9) == 2);
+    std::string xml = R"(<?xml version="1.0"?>
+<CommandBarComponents>
+  <CommandBarComponent Name="i_main_organize"><Model_Name>i_galactic_organize.alo</Model_Name><Type>Shell</Type>
+    <Model_Offset_X>False</Model_Offset_X><Model_Offset_Y>True</Model_Offset_Y><Hidden>True</Hidden></CommandBarComponent>
+)";
+    for (int k = 0; k < 9; ++k) {
+        char n[320];
+        std::snprintf(n, sizeof n,
+                      "  <CommandBarComponent Name=\"Planet_structure_%02d\"><Type>Button</Type><Blank_Texture_Name>i_button_units00.tga"
+                      "</Blank_Texture_Name><Icon_Texture_Name>i_planet_slot_unavailable.tga</Icon_Texture_Name></CommandBarComponent>\n",
+                      k);
+        xml += n;
+    }
+    xml += "</CommandBarComponents>\n";
+    ComponentTable table;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "sr.xml");
+    table.parse(doc.root());
+    TextureAtlas atlas;
+    atlas.texture_width = atlas.texture_height = 256;
+    for (const char* n : {"i_button_units00.tga", "i_planet_slot_unavailable.tga", "i_button_barracks.tga"}) atlas.add({n, 0, 0, 40, 40, true});
+    auto raster = make_box_rasterizer();
+    FontCache fonts(*raster);
+    GalacticHud hud;
+    hud.init(table, atlas, fonts, nullptr);
+    const auto org = static_cast<uint32_t>(table.find("i_main_organize"));
+    std::vector<ShellBone> bones;
+    for (int k = 0; k < 9; ++k) {  // the retail bones: centre-out, 48 apart (00 at -1, 01 right, 02 left, ...)
+        ShellBone b;
+        char n[32];
+        std::snprintf(n, sizeof n, "Planet_structure_%02d", k);
+        b.name = n;
+        b.x = -1.0f + 48.0f * static_cast<float>((k + 1) / 2) * (k % 2 == 1 ? 1.0f : -1.0f);
+        b.y = -135.0f;
+        bones.push_back(b);
+    }
+    hud.layout().set_shell_bones(org, bones);
+    hud.layout().set_shell_active(org, true);
+    hud.resize(1024, 768);
+    GalacticHudFrame f;
+    GalacticCameraController cam;
+    f.view = make_view(cam.params(4.0f / 3.0f), 1024, 768);
+    f.organize_open = true;
+    auto pad = [&](int k) -> const ButtonRuntime* {
+        char n[32];
+        std::snprintf(n, sizeof n, "Planet_structure_%02d", k);
+        return hud.buttons().find_state(static_cast<uint32_t>(table.find(n)));
+    };
+    auto shown = [&] {
+        int32_t n = 0;
+        for (int k = 0; k < 9; ++k) n += pad(k) && !pad(k)->hidden ? 1 : 0;
+        return n;
+    };
+    // Coruscant on day 1 (retail-1022-1027-coruscant-closeup): Special_Structures_Land 8, no structure -> pads 00..07.
+    f.structure_slots = 8;
+    hud.build(f);
+    CHECK(shown() == 8 && pad(8) && pad(8)->hidden && pad(7) && !pad(7)->hidden);
+    CHECK(pad(0)->icon_override.empty() && pad(0)->tint.a == 255);
+    // A built structure takes pad 00 with its icon; the empty pads are untouched.
+    const std::vector<std::string> icons{"i_button_barracks.tga"};
+    f.structure_icons = icons;
+    f.structure_slots = 3;
+    hud.build(f);
+    CHECK(shown() == 3 && pad(0)->icon_override == "i_button_barracks.tga" && pad(1)->icon_override.empty());
+    // A foreign planet whose structures the player cannot see: no icons, the empty pads at alpha 0x80.
+    f.structure_icons = {};
+    f.structures_seen = false;
+    hud.build(f);
+    CHECK(shown() == 3 && pad(0)->icon_override.empty() && pad(0)->tint.a == 0x80 && pad(2)->tint.a == 0x80);
+    std::printf("organiser structure row: Special_Structures_Land pads, structure icons, unseen alpha ok\n");
+}
+
 void test_galactic_hud() {
     CHECK(planet_label_alpha(0, 0.5f) == 255.0f && planet_label_alpha(1, 0.0f) == 255.0f &&
           std::fabs(planet_label_alpha(1, 0.05f) - 127.5f) < 1e-3f && planet_label_alpha(1, 0.2f) == 0.0f &&
@@ -3174,6 +3252,7 @@ int main() {
     test_galactic_hud();
     test_galactic_dialogs();
     test_base_layout_caption();
+    test_organiser_structure_row();
     test_lua_gui();
     test_image_pages();
     test_real_data();
