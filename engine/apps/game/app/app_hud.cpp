@@ -662,16 +662,14 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
         i.name = txt ? ui::utf16_to_utf32(*txt) : ui::utf8_to_utf32(row);
         auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
         i.owner_color = {to8(p.team_color.x), to8(p.team_color.y), to8(p.team_color.z), 255};
-        i.readout_color = i.owner_color;
-        // #1025 (0x3ea1b0 [H]): the map colour (name, value, ring, pips, radar blip) = the faction colour lookup 0x33e340
-        // (<Color>, or the #468 simplified colours) of the owner the local player sees (GalacticSim::map_owner), else the
-        // Neutral faction's. The selected planet's readout keeps the owner's <Display_Font_Color> (GALACTIC_DIALOGS §9.2).
-        // The palette colour stays the fallback when the table has no such faction.
+        // #1025 (0x3ea1b0 / 0x3e8a80 [H]): the map colour (name, value, ring, pips, radar blip) and the selected planet's
+        // readout = the faction colour lookup 0x33e340 (<Color>, or the #468 simplified colours) of the owner the local
+        // player sees (GalacticSim::map_owner), else the Neutral faction's. The palette colour stays the fallback when
+        // the table has no such faction.
         if (g && p.row < g->planets().size()) {
             const int32_t own = g->planets()[p.row].owner;
             const int32_t fx = own >= 0 ? galactic_faction_icon(*g, own) : -1;
             i.owner_color = faction_rgba(*g, g->map_owner(local_player(), p.row), false, i.owner_color);
-            i.readout_color = faction_rgba(*g, own, true, i.readout_color);
             // GALACTIC_DIALOGS §5.3: the allegiance emblem index (0 rebel, 1 empire, 2 underworld, 3 pirate, 4 hutt; the
             // faction-icon order above swaps pirate / underworld); neutral or unowned -> none.
             static constexpr int32_t kAllegiance[] = {0, 1, 3, 2, 4};

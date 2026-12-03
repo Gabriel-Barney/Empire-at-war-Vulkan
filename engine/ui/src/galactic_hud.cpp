@@ -710,7 +710,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         HudTextStyle st;
         st.font = font_of(planet_text_);
         if (p.placed && st.font >= 0) {
-            st.color = Rgba8{sel->readout_color.r, sel->readout_color.g, sel->readout_color.b, 255};
+            st.color = Rgba8{sel->owner_color.r, sel->owner_color.g, sel->owner_color.b, 255};
             st.outline = c.text_outline;
             st.align = TextAlign::Center;
             // t47 [port]: one line, narrowed into Max_Text_Width; a wrapped name covered the Day row below.
@@ -723,7 +723,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         if (ci < 0) continue;
         ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
         r.text_color_set = sel != nullptr;
-        if (sel) r.text_color = Rgba8{sel->readout_color.r, sel->readout_color.g, sel->readout_color.b, 255};
+        if (sel) r.text_color = Rgba8{sel->owner_color.r, sel->owner_color.g, sel->owner_color.b, 255};
     }
     if (allegiance_ >= 0) {
         ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(allegiance_));
