@@ -1,6 +1,8 @@
 // alamo_game App: galactic / tactical HUD frame building (split from game_main.cpp).
 #include "game_app.hpp"
 
+#include <array>
+
 #include "alamo/assets/texture.hpp"
 
 namespace alamo_game_app {
@@ -1086,6 +1088,16 @@ void App::build_tactical_hud() {
         v.types = &data_.types;
         v.hud_types = ui_.hud_types;
         v.consts = &hud_consts_;
+        // #1058: the local player's Ctrl+N groups (SimHost::control_group, sorted ids). An object in several groups shows
+        // the first in key order 1..9, 0 [port: retail keeps one byte, the last assigned].
+        if (session_ && local_player() >= 0)
+            v.control_group = [&host = session_->host(), me = static_cast<uint8_t>(local_player())](uint32_t id) -> int8_t {
+                for (const uint8_t g : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0}) {
+                    const std::vector<objects::ObjectId>& ids = host.control_group(me, g);
+                    if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return static_cast<int8_t>(g);
+                }
+                return -1;
+            };
         v.interface_hidden = interface_hidden_;
         v.objectives_hidden = objectives_hidden_;
         v.reinforce_selected = picks_.is(game::WorldPick::Reinforcement);

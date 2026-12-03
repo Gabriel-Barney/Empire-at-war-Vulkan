@@ -851,8 +851,23 @@ void test_world() {
             CHECK(frame.min.y > quads[0].min.y);
             CHECK(near(fill.uv1.x - fill.uv0.x, 0.5f * 34.0f / 256.0f, 1e-5f));
         }
-        // Control-group digit: centred, 32 canvas units above (+Y up) the bracket centre.
-        CHECK(!dl.items(0, HudList::Text).empty());
+        // #1058 control-group digit: at the health bar's anchor (0x2e7fd0) + st_control_group Text_Offset (0, -32) [H],
+        // canvas +Y up, so 32 units below the bar's centre, not above the unit [M].
+        const auto txt = dl.items(0, HudList::Text);
+        CHECK(!txt.empty());
+        if (!txt.empty() && quads.size() == 4) {
+            float x0 = txt[0].min.x, x1 = txt[0].max.x, y0 = txt[0].min.y, y1 = txt[0].max.y;
+            for (const HudQuad& q : txt) {
+                x0 = std::min(x0, q.min.x);
+                x1 = std::max(x1, q.max.x);
+                y0 = std::min(y0, q.min.y);
+                y1 = std::max(y1, q.max.y);
+            }
+            const Vec2f bar{0.5f * (quads[2].min.x + quads[2].max.x), 0.5f * (quads[2].min.y + quads[2].max.y)};
+            CHECK(near(0.5f * (x0 + x1), bar.x, 2.0f));
+            CHECK(near(0.5f * (y0 + y1), bar.y - 32.0f, 6.0f));
+            CHECK(y1 < quads[2].min.y);  // below the bar
+        }
         // Constant size: farther away the pieces keep their size, the separation shrinks.
         HudUnit far_u = u;
         far_u.position = {100, 50, -3000};
@@ -925,6 +940,17 @@ void test_world() {
                     const Vec2f a = cv.pixel_to_canvas(ax, ay);
                     CHECK(near(0.5f * (rq[0].min.x + rq[0].max.x), a.x, 1e-2f) && near(0.5f * (rq[0].min.y + rq[0].max.y), a.y, 1e-2f));
                     CHECK(near(rq[1].max.x - rq[1].min.x, 0.5f * (rq[0].max.x - rq[0].min.x - 2.0f), 1e-2f));
+                    // #1058: the squad's one digit sits 32 canvas units below the record's anchor.
+                    const auto st = dr.items(0, HudList::Text);
+                    CHECK(!st.empty());
+                    if (!st.empty()) {
+                        float y0 = st[0].min.y, y1 = st[0].max.y;
+                        for (const HudQuad& q : st) {
+                            y0 = std::min(y0, q.min.y);
+                            y1 = std::max(y1, q.max.y);
+                        }
+                        CHECK(near(0.5f * (y0 + y1), a.y - 32.0f, 6.0f));
+                    }
                 }
                 ctx.team_healthbar_offset = 40.0f;  // GameConstants Team_Healthbar_Offset moves it
                 HudDrawList dr2;

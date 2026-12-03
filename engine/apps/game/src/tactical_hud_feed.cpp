@@ -178,6 +178,8 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
     const std::span<const HudObject> objs = v.objects;
     hf.world.land = !v.space;
     hf.world.local_player = me;
+    if (v.control_group)  // #1058: the overhead number's group (a squad member's is replaced by its container's below)
+        for (ui::HudUnit& u : units) u.control_group = v.control_group(u.id);
     // #536: hostile by the battle's diplomacy (CombatSystem::is_enemy), as retail's allied test for the overhead record
     // (0x39a2c0 -> 0x2823e0, relation 0): an ally's units are not hostile, nor is a neutral owner (< 0). Without a battle
     // or a local player, WorldHud's default (any other owner) stays.
@@ -221,6 +223,12 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
             u.team_type = static_cast<uint32_t>(store->type(h));
             const auto p = store->position(h);
             u.team_position = {p.x, p.y, p.z};
+            // #1058: a team member reads its parent's group (obj +0x331 [H]); [port] its own when only the soldiers
+            // were grouped (the port's selection holds the members).
+            if (v.control_group) {
+                const int8_t pg = v.control_group(u.team);
+                if (pg >= 0) u.control_group = pg;
+            }
         }
         // #478 skirmish_upgrade: the local player's and its allies' upgrades (the view's sidebar_feed); its weather
         // icon name is #296's lt_weather_icon source too.
