@@ -227,3 +227,13 @@ Clusters as the Empire on Easy in both: structures bought at Coruscant, then at 
 |---|---|---|
 | `port-52-shola-load-screen-weather-zoom` | The load screen lists the weather as "Ash storms, dust storms" | #52 |
 | `port-52-shola-1080p`, `port-52-shola-rocks-zoom` | Five minutes in, no ash phase had rolled; the rocks show no clear blob shadow at this zoom | #52 |
+
+## Port by-eye checks, build of main at 40fc24da (1920 × 1080)
+
+| Image | Shows | Issues |
+|---|---|---|
+| `port-1117-game-type-order-zoom` | Skirmish setup: the game types listed Land, Space, Land Control, as in retail | #1117 |
+| `port-1040-land-battle-at-dagobah` | The land battle load screen's title reads "Land Battle at Dagobah" | #1040 |
+| `port-1057-squad-one-bar-flag-weather-zoom` | Dagobah Rush: a selected stormtrooper squad has one health bar, one flag and one rain icon for the whole squad | #1057 |
+| `port-1061-dagobah-rain`, `port-1061-dagobah-rain-streaks-zoom`, `port-1061-dagobah-trees-rain-icon-zoom` | Rain phase (the rain icon is up): faint rain streaks over the buildings; the light stays bright, with crisp shadows | #1061, #52 |
+| `port-1105-kessel-cinematic-jabba-text`, `port-1105-kessel-cinematic-text-zoom` | Kessel intro cinematic: Jabba's and Tyber Zann's lines are drawn across the top letterbox bar, wrapping to a second row when long | #1105 |
