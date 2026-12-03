@@ -66,6 +66,25 @@ struct StoryTextLine {
     size_t revealed(double now, double chars_per_second = kTypewriterCharsPerSecond) const;
 };
 
+// #1053 (the column's frame update 0x31d750 and line add 0x2dff30 [H]): the text column's geometry in canvas units (centre
+// origin, +Y up). `corner_x` / `corner_y` = the canvas point of the screen's top-left pixel (HUD +0x10dc / +0x10e0, set by
+// 0x304770 through 0x261a70(cam, 0, 0)); `units_per_px_*` = canvas units a pixel; `cinematic` = the cinematic camera runs
+// (CinematicClass +0x34a: Lua Start_Cinematic_Camera, the battle cam; not the letterbox or Start_Cinematic_Mode).
+// `back_width` / `line_height` = the tutorial_text_back / tutorial_text components' (512 / 11).
+//   line i      x = corner + 5, centre y = corner - 10 - i * line height
+//   plate       W = back width + 5, or the canvas width when `cinematic`; centre x = corner + W/2 + 3 px; centre y midway
+//               between line 0's top and the last line's bottom; height = lines * line height + 4 px (no line: height 0)
+//   wrap width  (int)back width - 9, or the canvas width - 9 when `cinematic`
+// [port] retail snaps each line to the pixel grid (floor + 0.5) and wraps a line once when it is added; the port leaves the
+// snapping to the text drawer and wraps every frame, so the wrap follows the camera state now.
+struct StoryTextLayout {
+    float left = 0.0f, first_y = 0.0f, line_step = 0.0f;
+    float plate_cx = 0.0f, plate_cy = 0.0f, plate_w = 0.0f, plate_h = 0.0f;
+    float wrap_width = 0.0f;
+};
+StoryTextLayout story_text_layout(float corner_x, float corner_y, float canvas_width, float units_per_px_x, float units_per_px_y,
+                                  size_t lines, bool cinematic, float back_width = 512.0f, float line_height = 11.0f);
+
 // One of the ten tutorial arrow slots (§3.2).
 struct StoryArrow {
     enum class Kind : uint8_t { Component, Planet, Fleet, Production, Ability, MapObject, Unit };  // Unit: FLASH_UNIT

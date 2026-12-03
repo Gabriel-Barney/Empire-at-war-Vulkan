@@ -88,6 +88,23 @@ size_t StoryTextLine::revealed(double now, double chars_per_second) const {
     return n >= static_cast<double>(text.size()) ? text.size() : static_cast<size_t>(n);
 }
 
+StoryTextLayout story_text_layout(float corner_x, float corner_y, float canvas_width, float units_per_px_x, float units_per_px_y,
+                                  size_t lines, bool cinematic, float back_width, float line_height) {
+    StoryTextLayout l;
+    l.left = corner_x + 5.0f;
+    l.first_y = corner_y - 10.0f;
+    l.line_step = line_height;
+    l.wrap_width = (cinematic ? canvas_width : static_cast<float>(static_cast<int32_t>(back_width))) - 9.0f;
+    l.plate_w = cinematic ? canvas_width : back_width + 5.0f;
+    l.plate_cx = corner_x + 0.5f * l.plate_w + 3.0f * units_per_px_x;
+    if (lines == 0) return l;
+    const float n = static_cast<float>(lines);
+    const float top = l.first_y + 0.5f * line_height, bottom = l.first_y - n * line_height + 0.5f * line_height;
+    l.plate_cy = 0.5f * (top + bottom);
+    l.plate_h = top - bottom + 4.0f * units_per_px_y;
+    return l;
+}
+
 void StoryPresenter::reset() {
     const Hooks h = hooks_;
     const Colors c = colors_;
