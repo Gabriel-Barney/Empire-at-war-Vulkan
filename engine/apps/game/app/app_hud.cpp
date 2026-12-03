@@ -578,6 +578,11 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     }
     ui::LoadScreenInfo info;
     info.planet_name = battle_place_name(planet);
+    // #1040 (0x8f6c0 [H]): outside a mission the title is "%s %s" of TEXT_PREPARE_FOR_LAND_BATTLE / _SPACE_BATTLE ("Land
+    // Battle at") and the planet's name, by the battle's mode (skirmishes included).
+    if (!mission)
+        if (const std::u16string* s = ui_.text.find(space ? "TEXT_PREPARE_FOR_SPACE_BATTLE" : "TEXT_PREPARE_FOR_LAND_BATTLE"))
+            info.title_prefix = ui::utf16_to_utf32(*s);
     info.tactical = std::move(d.tactical);
     info.advantages = std::move(d.advantages);
     info.history = std::move(d.history);

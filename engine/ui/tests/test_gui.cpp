@@ -1649,6 +1649,17 @@ void test_load_screen() {
     CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, raw));
     d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
     CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->text.empty());
+    // #1040 (0x8f6c0 [H]): a battle's title is "%s %s" of TEXT_PREPARE_FOR_LAND_BATTLE / _SPACE_BATTLE and the planet.
+    LoadScreenInfo titled;
+    titled.planet_name = U"Hoth";
+    titled.title_prefix = U"Land Battle at";
+    CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, titled));
+    d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
+    CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->text == U"Land Battle at Hoth");
+    titled.planet_name = U"_Land_Planet_Hoth_01.ted";  // no displayable name: no title, not the prefix alone
+    CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, titled));
+    d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
+    CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->text.empty());
     ls.close();
     // #1104: Esc while the load screen reads "Loading..." used to reach FrontEnd::on_cancel, whose generic pop() closed the
     // load dialog: LoadScreen then lost it and never posted Begin, so the story never started (a frozen battle view). The
