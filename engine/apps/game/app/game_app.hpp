@@ -499,7 +499,13 @@ private:
     uint32_t pulse_activation_seen_ = 0;  // the last AbilityActivation serial turned into light effects
     std::u32string win_banner_;
     ui::Rgba8 win_banner_color_{};
-    std::vector<std::pair<uint32_t, objects::TypeIndex>> ency_types_;
+    // The pop-up subjects kept while shown or hovered: the type, and a build pad's price (#1137, -1 otherwise).
+    struct EncySubject {
+        uint32_t id = 0;
+        objects::TypeIndex type = objects::kNone;
+        int32_t price = -1;
+    };
+    std::vector<EncySubject> ency_types_;
     // Gameplay options (IDD gameplay dialog). Kept between runs with the audio volumes, camera settings and key
     // bindings in game_options.txt (game_display.hpp OptionsProfile; live play only, app_options.cpp).
     ui::GameplaySettings gameplay_;

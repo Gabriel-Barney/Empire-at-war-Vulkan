@@ -1296,6 +1296,7 @@ bool GalacticHud::pad_subject(int32_t component, PadSubject& out) const {
     }
     if (std::find(create_.begin(), create_.end(), p->component) != create_.end()) {
         out.type = p->option.type_index;
+        out.price = p->option.cost;  // #1137: the planet price, as on the pad
         return true;
     }
     if (p->unit == 0) return false;  // a fleet header: the map fleet summary, not a unit pop-up

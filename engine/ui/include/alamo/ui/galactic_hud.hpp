@@ -718,6 +718,9 @@ public:
     struct PadSubject {
         uint32_t object = 0;
         uint32_t type = kNoSlotType;
+        // #1137: a build pad's price, the planet price the pad shows (GalacticBuildOption::cost, #1124), for its pop-up in
+        // place of Build_Cost_Credits; -1 for the other pads.
+        int32_t price = -1;
     };
     bool pad_subject(int32_t component, PadSubject& out) const;
     // RouteHooks::hud_takes: false for a right press on g_planet_fleet / g_planet_land_forces (they ignore the right
