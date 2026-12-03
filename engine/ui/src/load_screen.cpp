@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <utility>
 
+#include "alamo/core/ascii.hpp"
+
 namespace alamo::ui {
 
 const char* load_screen_dialog(LoadScreenKind k) {
@@ -16,6 +18,13 @@ const char* load_screen_dialog(LoadScreenKind k) {
         case LoadScreenKind::SpaceMission: return "IDD_SPACE_MISSION_LOAD_DIALOG";
     }
     return "";
+}
+
+bool is_load_screen_dialog(std::string_view dialog) {
+    for (LoadScreenKind k : {LoadScreenKind::LandBattle, LoadScreenKind::SpaceBattle, LoadScreenKind::Skirmish,
+                             LoadScreenKind::LandMission, LoadScreenKind::SpaceMission})
+        if (ascii_iequals(dialog, load_screen_dialog(k))) return true;
+    return false;
 }
 
 bool mission_load_screen(bool story_map, bool from_save, std::string_view map) { return story_map || (from_save && !map.empty()); }
@@ -32,17 +41,30 @@ int32_t pct(float f) { return static_cast<int32_t>(std::lround(std::clamp(f, 0.0
 
 bool LoadScreen::open(GuiManager& gui, LoadScreenKind kind, const LoadScreenInfo& info) {
     close();
-    GuiOpenOptions opt;
-    opt.opaque_backdrop = true;
-    GuiDialog* d = gui.open(load_screen_dialog(kind), opt);
+    GuiDialog* d = open_dialog(gui, load_screen_dialog(kind));
     if (!d) return false;
     gui_ = &gui;
-    gui.set_backdrop({});  // the load dialog covers the screen; no front-end backdrop under it [port]
     dialog_ = std::string(d->name());
     info_ = info;
     local_ = 0.0f;
     ready_ = false;
-    d->show("IDC_BEGIN_BUTTON", false);  // hidden while loading (§5.1 step 1)
+    fill(*d);
+    return true;
+}
+
+GuiDialog* LoadScreen::open_dialog(GuiManager& gui, std::string_view name) {
+    GuiOpenOptions opt;
+    opt.opaque_backdrop = true;
+    GuiDialog* d = gui.open(name, opt);
+    if (d) gui.set_backdrop({});  // the load dialog covers the screen; no front-end backdrop under it [port]
+    return d;
+}
+
+void LoadScreen::fill(GuiDialog& dlg) {
+    GuiDialog* d = &dlg;
+    const LoadScreenInfo& info = info_;
+    GuiManager& gui = *gui_;
+    d->show("IDC_BEGIN_BUTTON", ready_);  // hidden while loading (§5.1 step 1)
     d->set_text("IDC_STATIC_PLANET_NAME", gui_no_asset_name(info.planet_name));
     // Caption + its label (IDC_STATIC_MED*, GUIDialogs.rc): an empty text hides both.
     const std::pair<const char*, const char*> captions[] = {{"IDC_STATIC_TERRAIN", "IDC_STATIC_MED3"},
@@ -77,7 +99,10 @@ bool LoadScreen::open(GuiManager& gui, LoadScreenKind kind, const LoadScreenInfo
         std::snprintf(id, sizeof id, "IDC_PLAYER_NAME_%zu", p);
         d->show(id, false);
     }
-    return true;
+    if (ready_) {
+        d->set_value("IDC_PROGRESS_SOLO", 100);
+        d->focus("IDC_BEGIN_BUTTON");
+    }
 }
 
 void LoadScreen::close() {
@@ -89,8 +114,14 @@ void LoadScreen::update(std::span<const GuiEvent> events, std::vector<LoadScreen
     if (!gui_) return;
     GuiDialog* d = gui_->find(dialog_);
     if (!d) {
-        gui_ = nullptr;
-        return;
+        // #1104: something else closed the dialog before Begin (an Esc the front end took as Back). The load still owns
+        // the screen until Begin, so the dialog comes back as it was; without it nothing would ever post Begin.
+        d = open_dialog(*gui_, dialog_);
+        if (!d) {
+            gui_ = nullptr;
+            return;
+        }
+        fill(*d);
     }
     if (progress_) local_ = std::clamp(progress_(), 0.0f, 1.0f);
     d->set_value("IDC_PROGRESS_SOLO", pct(local_));

@@ -13,6 +13,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/ui/hud_components.hpp"  // utf8_to_utf32
+#include "alamo/ui/load_screen.hpp"
 #include "ui_strings.hpp"
 
 namespace alamo::ui {
@@ -1829,6 +1830,9 @@ void FrontEnd::on_cancel(const GuiEvent& e, std::vector<MenuAction>& out) {
     }
     if (ascii_iequals(n, kResConfirm)) return;  // a late Esc after the dialog already answered
     if (ascii_iequals(n, kMain)) return;  // Esc on the main menu does nothing [port]
+    // #1104: a load dialog has no cancel; LoadScreen owns it until Begin. Closing it here left the battle loaded with the
+    // story never started (no Begin, so no crawl, cinematic or HUD).
+    if (is_load_screen_dialog(n)) return;
     if (ascii_iequals(n, kPause)) {
         close_pause_menu();
         out.push_back(act(MenuAction::Kind::ResumeGame));
