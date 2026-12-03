@@ -139,6 +139,10 @@ struct OrderContext {
     std::function<bool(uint32_t)> selectable;
     std::function<bool(int32_t owner)> hostile;
     std::function<uint32_t(uint32_t)> type_of;
+    // #1081 (the selection add 0x2bd360 [H] adds a member as its TEAM container): the members of id's team, id included,
+    // into `members` (left empty: no team). A click, Shift click or box that takes a member then takes its whole squad,
+    // and a Shift click on a selected member drops the squad. Null: no teams.
+    std::function<void(uint32_t id, std::vector<uint32_t>& members)> squad;
 };
 
 // [port: Gabriel, 2026-11-22, #179] The ground move being aimed (OrderTranslator::move_aim): the press point on the move

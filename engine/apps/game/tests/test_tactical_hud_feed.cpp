@@ -11,9 +11,15 @@
 // tactical_hud_feed_test.
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <string>
 #include <vector>
 
+#include "alamo/core/file_provider.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
+#include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/object_store.hpp"
+#include "alamo/objects/object_types.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
 
@@ -233,6 +239,64 @@ void fleet_groups_and_queue() {
               q[2].type_index == 5 && q[2].progress == 0.0f);
 }
 
+class MemoryProvider final : public alamo::FileProvider {
+public:
+    void add(const std::string& path, const std::string& text) {
+        files_[alamo::normalize_path(path)] = std::vector<uint8_t>(text.begin(), text.end());
+    }
+    bool read(std::string_view path, std::vector<uint8_t>& out) const override {
+        auto it = files_.find(alamo::normalize_path(path));
+        if (it == files_.end()) return false;
+        out = it->second;
+        return true;
+    }
+    bool exists(std::string_view path) const override { return files_.count(alamo::normalize_path(path)) != 0; }
+    std::string origin(std::string_view path) const override { return exists(path) ? "mem:" + std::string(path) : ""; }
+
+private:
+    std::map<std::string, std::vector<uint8_t>> files_;
+};
+
+// #1081: a selected member carries its TEAM container's id, type and position from the store (the container has no model,
+// so no snapshot record; WorldHud draws the squad's blob from it). An unselected member, a unit without a container and a
+// container gone from the store carry none.
+void team_containers() {
+    namespace objects = alamo::objects;
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T.xml</File></L>");
+    files.add("Data\\XML\\T.xml", R"(<?xml version="1.0"?>
+<C><Container Name="Squad_Team"/><GroundInfantry Name="Trooper"/></C>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::ObjectStore store(objects::ModeKind::Land, objects::StoreKind::Primary, types);
+    objects::SpawnParams sp;
+    sp.type = types.resolve_name("Squad_Team");
+    sp.position = {40.0f, 60.0f, 2.0f};
+    const objects::ObjectId team = store.id(store.create(sp));
+    CHECK(sp.type != objects::kNone);
+    Scene s;
+    s.view.unit(10).container = team;
+    s.view.unit(11).container = team;
+    s.units.resize(3);
+    s.units[0].id = 10;
+    s.units[0].selected = true;
+    s.units[1].id = 11;
+    s.units[2].id = 20;
+    s.units[2].selected = true;
+    ui::TacticalHudFrame hf;
+    s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+    CHECK(s.units[0].team == static_cast<uint32_t>(team) && s.units[0].team_type == static_cast<uint32_t>(sp.type) &&
+          s.units[0].team_position.x == 40.0f && s.units[0].team_position.y == 60.0f && s.units[0].team_position.z == 2.0f);
+    CHECK(s.units[1].team == 0 && s.units[2].team == 0);
+    s.units[0].team = 0;
+    s.view.unit(10).container = team + 100;  // not in the store
+    s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
+    CHECK(s.units[0].team == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -242,5 +306,6 @@ int main() {
     queues_and_path_lines();
     special_weapons();
     fleet_groups_and_queue();
+    team_containers();
     return ::alamo::test::report("alamo_game_tactical_hud_feed_tests");
 }

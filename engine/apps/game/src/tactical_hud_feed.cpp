@@ -207,6 +207,19 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
         for (const sim::BattleReadView::IconLink& l : b->icon_links())
             icons.push_back({static_cast<uint32_t>(l.unit), static_cast<uint32_t>(l.squad)});
         ui::assign_unit_icons(units, icons);
+        // #1081: a selected member's TEAM container, from the store (it has no model, so no snapshot record): WorldHud
+        // draws the squad's one selection blob from it.
+        for (ui::HudUnit& u : units) {
+            if (!u.selected || !store) continue;
+            const objects::ObjectId c = b->container_of(static_cast<objects::ObjectId>(u.id));
+            if (c == objects::kNoObjectId || c <= 0) continue;
+            const objects::ObjectHandle h = store->find(c);
+            if (!store->exists(h)) continue;
+            u.team = static_cast<uint32_t>(c);
+            u.team_type = static_cast<uint32_t>(store->type(h));
+            const auto p = store->position(h);
+            u.team_position = {p.x, p.y, p.z};
+        }
         // #478 skirmish_upgrade: the local player's and its allies' upgrades (the view's sidebar_feed); its weather
         // icon name is #296's lt_weather_icon source too.
         sim::BattleReadView::SidebarFeed feed;

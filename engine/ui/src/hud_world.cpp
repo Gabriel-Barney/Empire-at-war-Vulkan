@@ -327,22 +327,31 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
     auto hostile = [&](int32_t owner) {
         return ctx.hostile ? ctx.hostile(owner) : (owner >= 0 && owner != ctx.local_player);
     };
+    std::vector<uint32_t> team_blobs;  // #1081: the ids that already gave a blob (a squad's container gives one)
     for (const HudUnit& u : units) {
         const HudTypeInfo& t = u.type < types.size() ? types[u.type] : kNoType;
         // Selection circle (3D): selected, owned by the local player [port: allies not shown], not while targeting
-        // or in a cinematic, type with Select_Box_Scale > 0.
-        if (blobs && u.selected && u.owner == ctx.local_player && t.select_box_scale > 0.0f && !ctx.targeting_active &&
-            !ctx.cinematic) {
-            SelectionBlob sb;
-            sb.id = u.id;
-            sb.center = u.position;
-            sb.center.z += t.select_box_z_adjust;
-            sb.radius = selection_blob_radius(t, ctx.land);
-            sb.land = ctx.land;
-            if (!t.selection_blob_material.empty()) sb.material = t.selection_blob_material;
-            else if (ctx.selection_material) sb.material = ctx.selection_material(u.owner, ctx.land, t.is_hero);
-            blobs->push_back(std::move(sb));
-            ++stats_.blobs;
+        // or in a cinematic, type with Select_Box_Scale > 0. #1081: a member of a TEAM container is selected as the
+        // container (0x2bd360 [H]), so the blob is the container's - once per squad, at the container - when the container's
+        // type has Select_Box_Scale; else the member's own (a space squadron's container has none).
+        if (blobs && u.selected && u.owner == ctx.local_player && !ctx.targeting_active && !ctx.cinematic) {
+            const bool by_team = u.team != 0 && u.team_type < types.size() && types[u.team_type].select_box_scale > 0.0f;
+            const uint32_t blob_id = by_team ? u.team : u.id;
+            const HudTypeInfo& st = by_team ? types[u.team_type] : t;
+            const bool done = std::find(team_blobs.begin(), team_blobs.end(), blob_id) != team_blobs.end();
+            if (st.select_box_scale > 0.0f && !done) {
+                team_blobs.push_back(blob_id);
+                SelectionBlob sb;
+                sb.id = blob_id;
+                sb.center = by_team ? u.team_position : u.position;
+                sb.center.z += st.select_box_z_adjust;
+                sb.radius = selection_blob_radius(st, ctx.land);
+                sb.land = ctx.land;
+                if (!st.selection_blob_material.empty()) sb.material = st.selection_blob_material;
+                else if (ctx.selection_material) sb.material = ctx.selection_material(u.owner, ctx.land, st.is_hero);
+                blobs->push_back(std::move(sb));
+                ++stats_.blobs;
+            }
         }
         // R5 stealth (ABILITY_VISUALS 1.4): health bars (and the icon that carries one) are hidden for hostile stealthed objects.
         const bool stealth_hidden = u.stealthed && hostile(u.owner);

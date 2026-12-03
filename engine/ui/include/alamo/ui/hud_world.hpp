@@ -134,6 +134,12 @@ struct HudUnit {
     bool fog_hidden = false;
     // map1 t01 (same filter, obj +0x3A7): inside a garrison / transport (render::kSnapContained). No blip, whoever owns it.
     bool contained = false;
+    // #1081 (the selection add 0x2bd360 [H] selects a member as its TEAM container): the team container this unit is a
+    // member of (id, 0 for none; type; position). The container has no model, so it is no HudUnit of its own; a selected
+    // member's selection blob is the container's when the container's type has Select_Box_Scale (one blob per squad).
+    uint32_t team = 0;
+    uint32_t team_type = 0;
+    Vec3 team_position{};
     // #475 (TACTICAL_COMMANDBAR_COMPONENTS.md "Overhead status record", 0x31de70 [H]; sim TacticalBattle::unit_hud_status):
     // the status icons of a selected / hovered unit. `bribed`: converted by a Tactical_Bribe (obj +0x3cc); `bomb`: a remote
     // bomb is stuck to it (obj +0x328 > 0); `garrison_flag`: a spawned / skirmish start-force unit (obj +0x3a2 & 2);
