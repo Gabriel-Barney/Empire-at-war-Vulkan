@@ -438,15 +438,6 @@ std::vector<std::u32string> percent_items(const GuiManager& gui, std::span<const
     for (const int32_t pct : choices) items.push_back(gui.port_text(ascii32(std::to_string(pct) + " %")));
     return items;
 }
-// QA U11: the shipped IDD_GAME_OPTIONS_DIALOG leaves one button row empty between Options and Quit Game, with no control
-// for it in GUIDialogs.rc. Quit and Resume move up by that row and the dialog ends that much sooner [port].
-float pause_menu_gap(const GuiDialog& d) {
-    const GuiControl* load = d.get("IDC_LOAD_GAME");
-    const GuiControl* options = d.get("IDC_INGAME_OPTIONS");
-    const GuiControl* quit = d.get("IDC_GAME_OPTIONS_QUIT");
-    if (!load || !options || !quit) return 0.0f;
-    return static_cast<float>(std::max(0, quit->def->y - options->def->y - (options->def->y - load->def->y)));
-}
 }  // namespace
 
 void FrontEnd::fill_port_controls(GuiDialog& d, const CameraSettings& s) {
@@ -778,11 +769,18 @@ void FrontEnd::show_pause_menu() {
 }
 
 void FrontEnd::close_pause_menu() {
-    // Everything opened from the pause menu sits above it.
+    // Everything opened from the pause menu sits above it; #1095: its quit question replaces it.
+    if (quit_action_ == "main" && gui_->find(kQuit)) {
+        gui_->close(kQuit);
+        quit_action_.clear();
+    }
     while (gui_->find(kPause)) pop();
 }
 
-bool FrontEnd::pause_menu_open() const { return gui_ && gui_->find(kPause) != nullptr; }
+// #1095: the quit question asked from the menu stands in for it (the menu is hidden, the game stays paused).
+bool FrontEnd::pause_menu_open() const {
+    return gui_ && (gui_->find(kPause) != nullptr || (quit_action_ == "main" && gui_->find(kQuit) != nullptr));
+}
 
 // #452: FoC's campaign, when the data has both its dialog and the campaign. [port] (docs/DECISIONS.md "Front-end and skirmish
 // choices", New Campaign) data without them (EaW, whose GUIDialogs.rc also has an IDD_MAIN_CAMPAIGN_DIALOG, and mods)
@@ -1731,7 +1729,9 @@ void FrontEnd::setup(GuiDialog& d) {
                                   : del     ? text_or("TEXT_DELETE_CONFIRM", U"Delete saved game?")
                                   : rebind  ? text_or("TEXT_KEYBOARD_OPTIONS", U"Keyboard")
                                   : suggest ? text_or("TEXT_SUGGEST_TUTORIAL", U"Would you like to play the tutorial first?")
-                                            : text("TEXT_BUTTON_QUIT_GAME"));
+                                  : quit_action_ == "main"
+                                      ? text_or("TEXT_QUIT_SURE", U"Quit Current Game?")  // #1095 (exe key [H], capture [M])
+                                      : text("TEXT_BUTTON_QUIT_GAME"));
         d.set_text("IDC_DIALOG_BOX_BUTTON_LEFT", rebind ? text_or("TEXT_BUTTON_OK", U"OK") : text("TEXT_BUTTON_YES"));
         d.set_text("IDC_DIALOG_BOX_BUTTON_RIGHT", rebind ? text_or("TEXT_BUTTON_CANCEL", U"Cancel") : text("TEXT_BUTTON_NO"));
         for (const char* u : {"IDC_USER_TEXT_STRING_1", "IDC_USER_TEXT_STRING_2", "IDC_USER_TEXT_STRING_3"}) d.show(u, false);
@@ -1762,12 +1762,9 @@ void FrontEnd::setup(GuiDialog& d) {
             d.show("IDC_USER_TEXT_STRING_2", true);
         }
     } else if (ascii_iequals(n, kPause)) {
+        // #1095: the shipped layout's empty row between Options and Quit Game stays, as retail draws it (GUIDialogs.rc has
+        // no control there [H]; retail capture [M]).
         d.enable("IDC_SAVE_GAME", in_game_);
-        if (const float gap = pause_menu_gap(d); gap > 0.0f) {
-            for (const char* id : {"IDC_GAME_OPTIONS_QUIT", "IDC_GAME_OPTIONS_RESUME"})
-                if (GuiControl* c = d.get(id)) c->offset.y = gap;
-            gui_->trim_dialog_height(d, gap);
-        }
     }
 }
 
@@ -1880,6 +1877,7 @@ void FrontEnd::on_cancel(const GuiEvent& e, std::vector<MenuAction>& out) {
         out.push_back(act(MenuAction::Kind::StopAudioTest));  // #62 t01: dialog event 0 -> 0x81bd0
     }
     pop();  // sub-dialogs return to what opened them
+    if (ascii_iequals(n, kQuit)) back_to_pause_menu();  // #1095: Esc = No
 }
 
 void FrontEnd::on_change(const GuiEvent& e, std::vector<MenuAction>& out) {
@@ -2306,8 +2304,9 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
         else if (is("IDC_LOAD_GAME")) push(kLoad);
         else if (is("IDC_INGAME_OPTIONS")) push(kInGameOptions);
         else if (is("IDC_GAME_OPTIONS_QUIT")) {
+            // #1095 (retail capture [M]): the Esc menu goes away while "Quit Current Game?" is up; No / Esc bring it back.
             quit_action_ = "main";
-            push(kQuit);
+            go(kQuit);
         } else if (is("IDC_GAME_OPTIONS_RESUME")) {
             close_pause_menu();
             out.push_back(act(MenuAction::Kind::ResumeGame));
@@ -2387,11 +2386,21 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
                 quit_action_.clear();
             } else {
                 out.push_back(act(quit_action_ == "exit" ? MenuAction::Kind::ExitGame : MenuAction::Kind::QuitToMainMenu));
+                if (quit_action_ == "main") quit_action_.clear();
             }
         } else if (is("IDC_DIALOG_BOX_BUTTON_RIGHT")) {
             pop();
+            back_to_pause_menu();
         }
     }
+}
+
+// #1095 [inferred] (retail capture: the menu is gone while the question is up): No / Esc on "Quit Current Game?" reopen
+// the Esc menu it was asked from.
+void FrontEnd::back_to_pause_menu() {
+    if (quit_action_ != "main") return;
+    quit_action_.clear();
+    if (in_game_ && !gui_->find(kPause)) push(kPause);
 }
 
 void FrontEnd::apply_keys(std::vector<MenuAction>& out) {

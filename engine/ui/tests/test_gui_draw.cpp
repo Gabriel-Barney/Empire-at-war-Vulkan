@@ -616,6 +616,14 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
         gui.close_all();
         fe2.show_pause_menu();
         shoot("pause_menu", [&](double) {});
+        // #1095: Quit Game asks "Quit Current Game?" with the menu hidden; No brings the menu back.
+        clicked("IDD_GAME_OPTIONS_DIALOG", "IDC_GAME_OPTIONS_QUIT");
+        CHECK(fe2.top() == "IDD_DIALOG_BOX_QUIT_CONFIRM" && !gui.find("IDD_GAME_OPTIONS_DIALOG"));
+        if (const ui::GuiDialog* q = gui.top())
+            CHECK(q->get("IDC_CAPTION") && q->get("IDC_CAPTION")->text == U"Quit Current Game?");
+        shoot("pause_quit_question", [&](double) {});
+        clicked("IDD_DIALOG_BOX_QUIT_CONFIRM", "IDC_DIALOG_BOX_BUTTON_RIGHT");
+        CHECK(fe2.top() == "IDD_GAME_OPTIONS_DIALOG");
         // [port: Gabriel] Display / Graphics split: the in-game options' seven buttons, 36 units apart, inside the dialog.
         clicked("IDD_GAME_OPTIONS_DIALOG", "IDC_INGAME_OPTIONS");
         if (const ui::GuiDialog* o = fe2.top() == "IDD_IN_GAME_OPTIONS_DIALOG" ? gui.top() : nullptr) {

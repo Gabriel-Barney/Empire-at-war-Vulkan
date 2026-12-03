@@ -1226,14 +1226,14 @@ void test_menus() {
     env.gui.close_all();
     fe.show_pause_menu();
     CHECK(fe.pause_menu_open() && env.gui.has_focus());
-    {  // QA U11: the shipped layout's empty row is gone: even button spacing, the dialog shorter by that row and still centred.
+    {  // #1095: retail keeps the shipped layout's empty row between Options and Quit Game (GUIDialogs.rc [H], capture [M]).
         const GuiDialog& pm = *env.gui.top();
         const auto top_of = [&](const char* id) { return pm.control_rect(static_cast<size_t>(pm.find(id))).max.y; };
         const float step_y = top_of("IDC_LOAD_GAME") - top_of("IDC_INGAME_OPTIONS");
-        CHECK(step_y == 43.0f && top_of("IDC_INGAME_OPTIONS") - top_of("IDC_GAME_OPTIONS_QUIT") == step_y &&
+        CHECK(step_y == 43.0f && top_of("IDC_INGAME_OPTIONS") - top_of("IDC_GAME_OPTIONS_QUIT") == 2.0f * step_y &&
               top_of("IDC_GAME_OPTIONS_QUIT") - top_of("IDC_GAME_OPTIONS_RESUME") == step_y);
         const GuiRect pr = pm.rect();
-        CHECK(pr.height() == 285.0f && std::fabs(pr.max.y + pr.min.y) <= 1.0f);
+        CHECK(pr.height() == 328.0f && std::fabs(pr.max.y + pr.min.y) <= 1.0f);
         CHECK(pr.contains(pm.control_rect(static_cast<size_t>(pm.find("IDC_GAME_OPTIONS_RESUME"))).min));
         // The moved button still takes its click.
         const GuiRect quit = pm.control_rect(static_cast<size_t>(pm.find("IDC_GAME_OPTIONS_QUIT")));
@@ -1360,11 +1360,26 @@ void test_menus() {
         step(env.click(*sv, "IDC_SAVE_CANCEL_BUTTON"));
         CHECK(fe.top() == "IDD_GAME_OPTIONS_DIALOG");
     }
-    step(env.click(*env.gui.top(), "IDC_GAME_OPTIONS_QUIT"));
-    CHECK(fe.top() == "IDD_DIALOG_BOX_QUIT_CONFIRM" && env.gui.top()->get("IDC_DIALOG_BOX_BUTTON_LEFT")->text == U"Yes");
+    // #1095 (retail capture [M], TEXT_QUIT_SURE [H]): Quit Game asks "Quit Current Game?" with the Esc menu hidden; No and
+    // Esc bring the menu back; the menu still counts as open (the game stays paused).
+    const auto quit_box = [&] {
+        step(env.click(*env.gui.top(), "IDC_GAME_OPTIONS_QUIT"));
+        CHECK(fe.top() == "IDD_DIALOG_BOX_QUIT_CONFIRM" && env.gui.top()->get("IDC_DIALOG_BOX_BUTTON_LEFT")->text == U"Yes");
+        CHECK(env.gui.top()->get("IDC_CAPTION")->text == U"Quit Current Game?");
+        CHECK(!env.gui.find("IDD_GAME_OPTIONS_DIALOG") && fe.pause_menu_open());
+    };
+    quit_box();
+    step(env.click(*env.gui.top(), "IDC_DIALOG_BOX_BUTTON_RIGHT"));
+    CHECK(fe.top() == "IDD_GAME_OPTIONS_DIALOG" && acts.empty() && fe.pause_menu_open());
+    quit_box();
+    step(env.frame({0, 0}, false, {vk::kEscape}));
+    CHECK(fe.top() == "IDD_GAME_OPTIONS_DIALOG" && acts.empty());
+    quit_box();
     acts.clear();
     step(env.click(*env.gui.top(), "IDC_DIALOG_BOX_BUTTON_LEFT"));
     CHECK(acts.size() == 1 && acts[0].kind == MenuAction::Kind::QuitToMainMenu);
+    CHECK(!fe.pause_menu_open());
+    fe.show_pause_menu();
     // Resume with Esc.
     acts.clear();
     step(env.frame({0, 0}, false, {vk::kEscape}));
