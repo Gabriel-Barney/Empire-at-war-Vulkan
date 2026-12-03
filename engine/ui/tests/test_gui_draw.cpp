@@ -375,6 +375,44 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
         std::printf("real gui campaign_select: dialog coverage %.1f%%\n", 100.0 * cov);
         CHECK(cov > 0.3);
     }
+    // #1036: the tutorial question on the first New Campaign (a fresh profile): every glyph inside the box.
+    {
+        gui.close_all();
+        ui::MenuProviders mq;
+        mq.tutorials_played = [] { return std::string(); };
+        ui::FrontEnd fq;
+        fq.init(gui, menu, mq);
+        fq.show_main_menu();
+        std::vector<ui::MenuAction> acts;
+        auto clicked = [&](std::string_view dialog, std::string_view control) {
+            std::vector<ui::GuiEvent> e(1);
+            e[0].kind = ui::GuiEvent::Kind::Clicked;
+            e[0].dialog = std::string(dialog);
+            e[0].control = std::string(control);
+            fq.update(e, ui::InputFrame{}, acts);
+        };
+        clicked("IDD_MAIN_MENU_DIALOG", "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES");
+        clicked("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_NEW_CAMPAIGN_BUTTON");
+        CHECK(fq.top() == "IDD_DIALOG_BOX2");
+        if (fq.top() == "IDD_DIALOG_BOX2") {
+            shoot("tutorial_question", [&](double) {});
+            ui::HudDrawList dl;
+            gui.build(dl, 1.0);
+            const ui::GuiRect box = gui.top()->rect();
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+            for (uint32_t l = 0; l < ui::kHudLayers; ++l)
+                for (const ui::HudQuad& q : dl.items(l, ui::HudList::Text)) {
+                    // the glyphs around the box (the menus behind it lie further out: the column at the right edge)
+                    const float cx = 0.5f * (q.min.x + q.max.x), cy = 0.5f * (q.min.y + q.max.y);
+                    if (cx < box.min.x - 100.0f || cx > box.max.x + 100.0f || cy < box.min.y - 30.0f || cy > box.max.y + 30.0f) continue;
+                    x0 = std::min(x0, q.min.x), x1 = std::max(x1, q.max.x), y0 = std::min(y0, q.min.y), y1 = std::max(y1, q.max.y);
+                }
+            std::printf("real gui tutorial_question: box %.0f..%.0f x %.0f..%.0f, text %.0f..%.0f x %.0f..%.0f\n", box.min.x, box.max.x,
+                        box.min.y, box.max.y, x0, x1, y0, y1);
+            CHECK(x0 >= box.min.x && x1 <= box.max.x && y0 >= box.min.y && y1 <= box.max.y);
+        }
+        gui.close_all();
+    }
     // Load screen at 60 %.
     {
         gui.close_all();
