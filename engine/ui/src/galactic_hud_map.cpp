@@ -110,6 +110,13 @@ void GalacticHud::build_planet_map(const GalacticHudFrame& f) {
         ps.component = map_window_;
         pads_.push_back(std::move(ps));
     }
+    // §4.6 during a drag (0x3e4cb0) [H]: dragging an orbit stack or a unit pad, every other unit pad pulses and is enabled
+    // while build_pad00..32 are disabled; dragging a build pad 00..32, the other tag 1 / 2 build pads pulse and are enabled
+    // while the unit pads are disabled. The pulse marks the valid drop targets.
+    const bool unit_drag = drag_.active && (drag_.fleet_index == kMapOrbitIndex || drag_.fleet_index == kMapUnitPadIndex);
+    const bool build_drag = drag_.active && drag_.fleet_index == kMapBuildPadIndex;
+    if (!unit_drag && !build_drag) map_pulse_start_ = -1.0;
+    else if (map_pulse_start_ < 0.0) map_pulse_start_ = f.time;
     // §4.3: pad = map_window centre + (half.x u, half.y v), u = 2 (x - 0.5), v = 2 (y - 0.5) [port: .ted y up].
     for (const GalacticMapPad& gp : m.pads) {
         const std::vector<int32_t>& group = gp.unit_pad ? map_unit_pad_ : map_build_pad_;
@@ -130,6 +137,11 @@ void GalacticHud::build_planet_map(const GalacticHudFrame& f) {
         ghost_dragged_pad(ci, gp.object != 0 ? 1 : 0, r);  // #723 a pad holds one object
         // §4.6: disabled when empty (or holding a structure type) or in foreign view.
         r.disabled = m.foreign || gp.object == 0;
+        const bool drag_group = gp.unit_pad || gp.index <= 32;
+        const bool pulse = drag_group && ci != drag_.component && !m.foreign &&
+                           (gp.unit_pad ? unit_drag : build_drag && (gp.tag == 1 || gp.tag == 2));
+        if (pulse) r.disabled = false;
+        else if (drag_group && (gp.unit_pad ? build_drag : unit_drag)) r.disabled = true;
         r.tint = gp.dimmed ? Rgba8{255, 255, 255, 192} : Rgba8{255, 255, 255, 255};
         const uint32_t layer = std::max(layer_of(c, layout_.placement(u)), wlayer + 1);
         if (gp.shield > 0.0f) {  // §4.4: the shield's reach drawn on the map
@@ -137,9 +149,25 @@ void GalacticHud::build_planet_map(const GalacticHudFrame& f) {
             add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, "shield_range.tga", at, {d, d}, 1.0f, Rgba8{255, 255, 255, 255});
             ++stats_.map_shields;
         }
+        // The pulse plays the pad's Icon_Alternate_Texture_Name frames (Can_Animate, Anim_FPS 10, looping) in its blank's
+        // place, under the occupant's icon [M: retail starts the animation (vf +0x2e8); that the frames stand in for the
+        // blank, not the icon, is read from the art - they are the blank with scan lines].
+        Vec2f pulse_size{};
+        if (pulse && c.can_animate && !c.icon_alternate_texture.empty()) {
+            const int32_t fr = anim_frame(c, map_pulse_start_, f.time, c.icon_alternate_texture.size(), true);
+            if (fr >= 0) {
+                const std::string& tex = c.icon_alternate_texture[static_cast<size_t>(fr)];
+                add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, tex, at, {}, c.scale, Rgba8{255, 255, 255, 255});
+                if (const AtlasEntry* e = atlas_->find(tex))
+                    pulse_size = {static_cast<float>(e->width) * c.scale, static_cast<float>(e->height) * c.scale};
+                r.no_blank = true;
+                ++stats_.map_pulses;
+            }
+        }
         const Vec2f sz = buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, at, {}, f.faction_alt, f.time,
                                        static_cast<int32_t>(layer) - c.base_layer);
-        hit(ci, layer, at, sz.x > 0.0f ? sz : component_size(u, layout_.placement(u)));
+        const Vec2f box = pulse_size.x > 0.0f && pulse_size.x >= sz.x ? pulse_size : sz;
+        hit(ci, layer, at, box.x > 0.0f ? box : component_size(u, layout_.placement(u)));
         PadSlot ps;
         ps.component = ci;
         ps.fleet_index = gp.unit_pad ? kMapUnitPadIndex : kMapBuildPadIndex;

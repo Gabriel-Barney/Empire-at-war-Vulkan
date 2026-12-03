@@ -743,8 +743,11 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     // foreign planet's ground can no longer be seen (the per-frame check of 0x3e4cb0).
     if (planet_map_open_) {
         bool foreign = false;
-        if (!gview_.camera().zoomed() || selected_planet_ == 0 || selected_planet_ != planet_map_planet_ || !planet_map_allowed(foreign))
-            set_planet_map(false);
+        const bool zoomed = gview_.camera().zoomed();
+        const game::MapCloseStep step =
+            game::planet_map_close_step(zoomed, selected_planet_, planet_map_planet_, planet_map_allowed(foreign));
+        if (step.close) set_planet_map(false);
+        if (step.zoom_out) gview_.camera().zoom_out();
     }
     f.advanced_map_open = planet_map_open_;
     if (planet_map_open_) planet_map_feed(f.planet_map);

@@ -2925,6 +2925,18 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
         CHECK(!game::map_pad_draws_blank(*pad(G::Build, 2)) && !game::map_pad_draws_blank(*pad(G::Build, 4)));
         CHECK(game::map_pad_draws_blank(*pad(G::Build, 33)) && game::map_pad_draws_blank(*pad(G::Build, 40)) &&
               game::map_pad_draws_blank(*pad(G::Unit, 0)));
+        // #1001 (§1.3): the open map's per-frame close test. Another planet selected: close and zoom out of the close-up;
+        // the close-up ending, the selection clearing or the planet no longer allowed: close only.
+        {
+            const game::MapCloseStep keep = game::planet_map_close_step(true, 7, 7, true);
+            const game::MapCloseStep other = game::planet_map_close_step(true, 8, 7, true);
+            const game::MapCloseStep cleared = game::planet_map_close_step(true, 0, 7, true);
+            const game::MapCloseStep out = game::planet_map_close_step(false, 7, 7, true);
+            const game::MapCloseStep hidden = game::planet_map_close_step(true, 7, 7, false);
+            CHECK(!keep.close && !keep.zoom_out && other.close && other.zoom_out);
+            CHECK(cleared.close && !cleared.zoom_out && out.close && !out.zoom_out && hidden.close && !hidden.zoom_out);
+            CHECK(!game::planet_map_close_step(false, 8, 7, true).zoom_out);  // already zooming out: once
+        }
         CHECK(pad(G::Unit, 0)->marker == 4 && pad(G::Unit, 1)->marker == 11 && pad(G::Unit, 9)->marker == 107 && pad(G::Unit, 10) == nullptr);
         // Structures: type 70 places itself at every Specific marker listing 60; type 50 (dimmed, shield 400) on marker 2;
         // additional 50 again finds no free pad; in-base structure 20 remembers marker 10; 21 takes the first free In pad;
