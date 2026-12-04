@@ -1,6 +1,6 @@
 # Camera system audit (2026-12-04)
 
-Audit of the camera code against `docs/camera-rework-proposal-v2.md` and `docs/DECISIONS.md "Camera and controls"`, made
+Audit of the camera code against the Tactical 360 proposal (revised v2 of 2026-12-04, not yet in the repository) and `docs/DECISIONS.md "Camera and controls"`, made
 to fill the roadmap box **CAM Camera system** (`roadmap:CAM`). Source state: branch `feat/tactical-camera-rework` at
 `3abda4a8` ("Add opt-in Tactical 360 camera mode ...").
 
