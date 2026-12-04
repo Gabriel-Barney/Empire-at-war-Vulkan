@@ -50,6 +50,11 @@ struct AvoidModel {
         };
         std::vector<Node> nodes;     // nodes[0] is the root
         std::vector<uint32_t> order;  // triangle numbers (index into tris / 3) in leaf order
+        // #109: `tris` four triangles at a time for avoid_ray_any (avoid_build_index): per block of four, the corners a
+        // (x, y, z) and the edges b - a and c - a, each as four floats; a short last block is padded with zero triangles
+        // (never a hit). Empty: the plain loop. Performance only: the 4-wide test is the same float operations in the
+        // same order, so the same answer.
+        std::vector<float> ray_blocks;
     };
     std::vector<Mesh> meshes;
 };

@@ -433,6 +433,65 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     bt_rng_ = &rng;            // battle host: pad objects join the battle with their add_unit draws
     bt_players_ = players;
     bt_map_prepass();          // REMAINING_GAPS §3.1: base-level filter + branched-map discard; map types -> tables
+    // #109: a land map's passability grid, obstacle stamps and region map read only the map (final after the prepass), the
+    // const type data, the catalog's model cache and the movement classes, so they build on a job while the type tables
+    // below build here; the movement world adopts them where it built them before. Same grid and regions: the same
+    // footprints applied in order, and RegionMap::build of that grid with the world's masks.
+    const auto movement_config = [this] {
+        mv::MovementConfig mc;
+        mc.mode = space_ ? mv::MoveMode::Space : mv::MoveMode::Land;
+        mc.constants = catalog_->movement_constants();  // the movement GameConstants (mods)
+        return mc;
+    };
+    struct LandGrid {
+        mv::PassabilityGrid grid;
+        mv::RegionMap regions;
+        std::vector<uint32_t> masks;  // the world's classes().distinct_masks()
+    };
+    std::optional<LandGrid> land_grid;
+    std::function<void()> land_grid_wait;
+    struct WaitOnExit {
+        std::function<void()>& wait;
+        ~WaitOnExit() {
+            if (!wait) return;
+            try {
+                wait();  // an early exit (exception) still waits: the job reads this frame's map and grid
+            } catch (...) {
+            }
+        }
+    } land_grid_guard{land_grid_wait};
+    const auto build_land_grid = [this, &pf](mv::PassabilityGrid& grid) {
+        grid = mv::grid_from_map(map_);
+        // battle host: model bounds for the LAND_OBSTACLE footprints without Obstacle_Width / _Height and the
+        // Fine_Tune_Occupied_Passability ray (MOVEMENT 1.3; the same hooks as land_obstacle_attach).
+        const mv::MapStampHooks stamp_hooks = land_stamp_hooks(catalog_);
+        mv::stamp_map_obstacles(grid, map_, catalog_->types(), &stamp_hooks, pf);  // footprints sampled in parallel
+    };
+    if (!space_ && background_) {
+        land_grid.emplace();
+        land_grid->masks = movement_config().classes.distinct_masks();
+        land_grid_wait = background_([build_land_grid, &pf, g = &*land_grid] {  // a copy: the guard outlives the local
+            build_land_grid(g->grid);
+            g->regions.build(g->grid, g->masks, pf);
+        });
+    }
+#ifdef ALAMO_SIM_HAVE_ANIM
+    // #109: the animation models of the map load's start-frame draws (SimAnimation::preload_*) load on a job as well;
+    // the map load adopts them, so its draws find them cached.
+    SimAnimation* const map_models = bt_map_models();
+    std::optional<SimAnimation::Preload> map_models_ahead;
+    std::function<void()> map_models_wait;
+    WaitOnExit map_models_guard{map_models_wait};
+    if (map_models) {
+        map_models_ahead.emplace(map_models->preload_list(bt_map_model_types(), mode.kind()));
+        if (!map_models_ahead->models.empty()) {
+            if (background_)
+                map_models_wait = background_([map_models, a = &*map_models_ahead, &pf] { map_models->preload_load(*a, pf); });
+            else
+                map_models->preload_load(*map_models_ahead, pf);
+        }
+    }
+#endif
     bt_add_pad_types(map_);    // battle host: the map's pad UC / constructed types join the tables (before combat exists)
     oi_add_ability_types();    // OI abilities: ability-spawned / survivor types join the tables (before combat exists)
     hg_add_types();            // hangars: launched squadrons / ships and the station chain join the tables
@@ -489,10 +548,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         }
     }
     // Movement world.
-    mv::MovementConfig mc;
-    mc.mode = space_ ? mv::MoveMode::Space : mv::MoveMode::Land;
-    mc.constants = catalog_->movement_constants();  // the movement GameConstants (mods)
-    movement_ =std::make_unique<mv::MovementSystem>(mc);
+    movement_ = std::make_unique<mv::MovementSystem>(movement_config());
     // cu8j t01 (MOVEMENT §4.6.2): the movement coordinator update runs at the end of the tick (TacticalBattle::tick), after
     // the object services, as retail's common tick step 10; the movement tick does not run it.
     movement_->set_deferred_composition(true);
@@ -564,12 +620,18 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         });
         fighter_formation_hooks();  // s78f t02
     } else {
-        mv::PassabilityGrid grid = mv::grid_from_map(map_);
-        // battle host: model bounds for the LAND_OBSTACLE footprints without Obstacle_Width / _Height and the
-        // Fine_Tune_Occupied_Passability ray (MOVEMENT 1.3; the same hooks as land_obstacle_attach).
-        const mv::MapStampHooks stamp_hooks = land_stamp_hooks(catalog_);
-        mv::stamp_map_obstacles(grid, map_, types, &stamp_hooks, pf);  // footprints sampled in parallel
-        movement_->set_grid(std::move(grid), pf);
+        if (land_grid) {
+            if (land_grid_wait) {  // empty: it ran inline (a serial pool)
+                const std::function<void()> wait = std::move(land_grid_wait);
+                land_grid_wait = nullptr;
+                wait();
+            }
+            movement_->set_grid(std::move(land_grid->grid), std::move(land_grid->regions), land_grid->masks, pf);
+        } else {
+            mv::PassabilityGrid grid;
+            build_land_grid(grid);
+            movement_->set_grid(std::move(grid), pf);
+        }
         movement_->air().set_box({mn[0], mn[1]}, {mx[0], mx[1]});  // REMAINING_GAPS §4.3-4.6: air units plan in the playable box
         const terrain::MapData* m = &map_;
         movement_->set_height_fn([m](float x, float y) { return m->terrain.sample_height(x, y); });
@@ -712,6 +774,16 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         fn();
     }
     l1_create();                // #57 t05: the special-weapon system the map objects register into
+#ifdef ALAMO_SIM_HAVE_ANIM
+    if (map_models_ahead) {
+        if (map_models_wait) {  // empty: loaded inline (no job, or a serial pool)
+            const std::function<void()> wait = std::move(map_models_wait);
+            map_models_wait = nullptr;
+            wait();
+        }
+        map_models->preload_adopt(std::move(*map_models_ahead));
+    }
+#endif
     bt_map_load(mode, rng);     // REMAINING_GAPS §3.1: map objects in map order (Map_Load_Spawn_Table draws)
     // cu8g t02 (CU8G_T02_ENV_PICK_RE §1 / §3 step 7): the environment pick, the map loader's last synced draw - after the
     // chunk-0x102 objects and their spawn-table draws, before every post-load step (skirmish base / start forces, the

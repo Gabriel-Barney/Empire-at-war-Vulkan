@@ -431,6 +431,36 @@ static void test_grid() {
 }
 
 // ---------------------------------------------------------------- 4. regions
+// #109: MovementSystem::set_grid with a region map built elsewhere (the battle setup's job) gives the world set_grid's own
+// build; a map built for other masks is not adopted (the world builds its own).
+static void test_set_grid_prebuilt_regions() {
+    MovementConfig mc;
+    mc.mode = MoveMode::Land;
+    const std::vector<uint32_t> masks = mc.classes.distinct_masks();
+    const std::vector<uint32_t> fewer(masks.begin(), masks.end() - 1);
+    const PassabilityGrid g = random_maze(61, 47, 4, 30);
+    MovementSystem own(mc), adopted(mc), other(mc);
+    own.set_grid(g);
+    RegionMap rm, rf;
+    rm.build(g, masks);
+    rf.build(g, fewer);
+    adopted.set_grid(g, std::move(rm), masks);
+    other.set_grid(g, std::move(rf), fewer);
+    for (const MovementSystem* w : {&adopted, &other}) {
+        const RegionMap& a = own.regions();
+        const RegionMap& b = w->regions();
+        bool same = a.region_count() == b.region_count() && a.grid_version() == b.grid_version();
+        for (int32_t y = 0; y < 47 && same; ++y)
+            for (int32_t x = 0; x < 61 && same; ++x) {
+                same = a.region_at(x, y) == b.region_at(x, y);
+                for (const uint32_t m : masks)
+                    same = same && a.mask_slot(m) == b.mask_slot(m) && a.component_at(a.mask_slot(m), x, y) == b.component_at(b.mask_slot(m), x, y) &&
+                           a.clearance(a.mask_slot(m), x, y) == b.clearance(b.mask_slot(m), x, y);
+            }
+        CHECK(same);
+    }
+}
+
 static void test_regions() {
     const MovementClassTable cls;
     const auto masks = cls.distinct_masks();
@@ -4316,6 +4346,7 @@ int main() {
     test_legacy_passability_grid();
 #endif
     test_regions();
+    test_set_grid_prebuilt_regions();
     test_land_paths();
     test_locomotion();
     test_formations();

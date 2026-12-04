@@ -417,6 +417,9 @@ public:
 
     // ---- land world
     void set_grid(PassabilityGrid grid, const ParallelFor& pf = serial_for);  // pf: the region build
+    // #109: the grid with its region map built elsewhere (RegionMap::build(grid, masks)). Adopted when `masks` are this
+    // world's classes().distinct_masks() and the map is of this grid version; otherwise built here as set_grid does.
+    void set_grid(PassabilityGrid grid, RegionMap regions, std::span<const uint32_t> masks, const ParallelFor& pf = serial_for);
     PassabilityGrid& grid() { return grid_; }  // stamping / unstamping; regions rebuild next tick
     const PassabilityGrid& grid() const { return grid_; }
     const RegionMap& regions() const { return regions_; }

@@ -4,6 +4,11 @@
 #include <algorithm>
 #include <cmath>
 
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#define ALAMO_AVOID_RAY_SSE2 1
+#endif
+
 namespace alamo::tactical::movement {
 
 namespace {
@@ -217,6 +222,14 @@ void avoid_build_index(AvoidModel& model) {
         m.nodes.clear();
         m.order.clear();
         const auto count = static_cast<uint32_t>(m.tris.size() / 3);
+        // #109: avoid_ray_any's 4-wide blocks (Mesh::ray_blocks): a and the edges as segment_triangle_t computes them.
+        m.ray_blocks.assign(static_cast<size_t>((count + 3) / 4) * 36, 0.0f);
+        for (uint32_t i = 0; i < count; ++i) {
+            const F3 a = m.tris[3 * i], e1 = f3_sub(m.tris[3 * i + 1], a), e2 = f3_sub(m.tris[3 * i + 2], a);
+            float* blk = m.ray_blocks.data() + static_cast<size_t>(i / 4) * 36 + (i % 4);
+            const float v[9] = {a.x, a.y, a.z, e1.x, e1.y, e1.z, e2.x, e2.y, e2.z};
+            for (int k = 0; k < 9; ++k) blk[4 * k] = v[k];
+        }
         if (count <= kLeafTris) continue;
         std::vector<IndexTri> t(count);
         for (uint32_t i = 0; i < count; ++i) {
@@ -315,6 +328,52 @@ bool avoid_precise_segment(const AvoidObstacle& o, F3 a, F3 b, uint32_t mask, ui
     return any;
 }
 
+#ifdef ALAMO_AVOID_RAY_SSE2
+namespace {
+// #109: segment_triangle_t(o, d, ..., t_best 1) for four triangles of Mesh::ray_blocks at once, true when any lane hits.
+// Each lane is the scalar test's IEEE operations in its order (x64 scalar float code is SSE too; /fp:precise, no FMA), and
+// the lane masks take the scalar comparisons as written, NaN included (a NaN u or v passes, a NaN det or t fails).
+bool ray_any_blocks(const std::vector<float>& blocks, F3 o, F3 d) {
+    const __m128 dx = _mm_set1_ps(d.x), dy = _mm_set1_ps(d.y), dz = _mm_set1_ps(d.z);
+    const __m128 ox = _mm_set1_ps(o.x), oy = _mm_set1_ps(o.y), oz = _mm_set1_ps(o.z);
+    const __m128 zero = _mm_setzero_ps(), one = _mm_set1_ps(1.0f), eps = _mm_set1_ps(1e-4f);
+    const __m128 abs_mask = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
+    for (size_t b = 0; b + 36 <= blocks.size(); b += 36) {
+        const float* p = blocks.data() + b;
+        const __m128 ax = _mm_loadu_ps(p), ay = _mm_loadu_ps(p + 4), az = _mm_loadu_ps(p + 8);
+        const __m128 e1x = _mm_loadu_ps(p + 12), e1y = _mm_loadu_ps(p + 16), e1z = _mm_loadu_ps(p + 20);
+        const __m128 e2x = _mm_loadu_ps(p + 24), e2y = _mm_loadu_ps(p + 28), e2z = _mm_loadu_ps(p + 32);
+        // pv = avoid_cross(d, e2)
+        const __m128 pvx = _mm_sub_ps(_mm_mul_ps(dy, e2z), _mm_mul_ps(dz, e2y));
+        const __m128 pvy = _mm_sub_ps(_mm_mul_ps(dz, e2x), _mm_mul_ps(dx, e2z));
+        const __m128 pvz = _mm_sub_ps(_mm_mul_ps(dx, e2y), _mm_mul_ps(dy, e2x));
+        // det = avoid_dot(e1, pv); !(fabs(det) >= 1e-4) fails
+        const __m128 det = _mm_add_ps(_mm_add_ps(_mm_mul_ps(e1x, pvx), _mm_mul_ps(e1y, pvy)), _mm_mul_ps(e1z, pvz));
+        __m128 ok = _mm_cmpge_ps(_mm_and_ps(det, abs_mask), eps);
+        if (_mm_movemask_ps(ok) == 0) continue;
+        const __m128 inv = _mm_div_ps(one, det);
+        // tv = o - a; u = avoid_dot(tv, pv) * inv; u < 0 || u > 1 fails
+        const __m128 tvx = _mm_sub_ps(ox, ax), tvy = _mm_sub_ps(oy, ay), tvz = _mm_sub_ps(oz, az);
+        const __m128 u = _mm_mul_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(tvx, pvx), _mm_mul_ps(tvy, pvy)), _mm_mul_ps(tvz, pvz)), inv);
+        ok = _mm_andnot_ps(_mm_or_ps(_mm_cmplt_ps(u, zero), _mm_cmpgt_ps(u, one)), ok);
+        if (_mm_movemask_ps(ok) == 0) continue;
+        // qv = avoid_cross(tv, e1); v = avoid_dot(d, qv) * inv; v < 0 || u + v > 1 fails
+        const __m128 qvx = _mm_sub_ps(_mm_mul_ps(tvy, e1z), _mm_mul_ps(tvz, e1y));
+        const __m128 qvy = _mm_sub_ps(_mm_mul_ps(tvz, e1x), _mm_mul_ps(tvx, e1z));
+        const __m128 qvz = _mm_sub_ps(_mm_mul_ps(tvx, e1y), _mm_mul_ps(tvy, e1x));
+        const __m128 v = _mm_mul_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(dx, qvx), _mm_mul_ps(dy, qvy)), _mm_mul_ps(dz, qvz)), inv);
+        ok = _mm_andnot_ps(_mm_or_ps(_mm_cmplt_ps(v, zero), _mm_cmpgt_ps(_mm_add_ps(u, v), one)), ok);
+        if (_mm_movemask_ps(ok) == 0) continue;
+        // t = avoid_dot(e2, qv) * inv; !(t > 0 && t < 1) fails
+        const __m128 t = _mm_mul_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(e2x, qvx), _mm_mul_ps(e2y, qvy)), _mm_mul_ps(e2z, qvz)), inv);
+        ok = _mm_and_ps(ok, _mm_and_ps(_mm_cmpgt_ps(t, zero), _mm_cmplt_ps(t, one)));
+        if (_mm_movemask_ps(ok) != 0) return true;
+    }
+    return false;
+}
+}  // namespace
+#endif
+
 bool avoid_ray_any(const AvoidObstacle& o, F3 a, F3 b) {
     if (!o.model) return false;
     const F3 ma = avoid_to_model(o, a), mb = avoid_to_model(o, b);
@@ -326,6 +385,12 @@ bool avoid_ray_any(const AvoidObstacle& o, F3 a, F3 b) {
         if (!segment_box_t(ma, d, mesh.lo, mesh.hi, 1.0f, inside, tb)) continue;  // AABB pretest
         // not through the index: the stamper's vertical rays meet slanted vertical faces edge-on, where the exact test is
         // rounding noise (visit_triangles); this runs at map setup, not per tick
+#ifdef ALAMO_AVOID_RAY_SSE2
+        if (!mesh.ray_blocks.empty() && mesh.ray_blocks.size() == (mesh.tris.size() / 3 + 3) / 4 * 36) {
+            if (ray_any_blocks(mesh.ray_blocks, ma, d)) return true;
+            continue;
+        }
+#endif
         for (size_t i = 0; i + 2 < mesh.tris.size(); i += 3) {
             float t = 0.0f;
             if (segment_triangle_t(ma, d, mesh.tris[i], mesh.tris[i + 1], mesh.tris[i + 2], 1.0f, t)) return true;

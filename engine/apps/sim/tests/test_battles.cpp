@@ -873,6 +873,46 @@ void test_foc() {
     std::printf("foc battle: contrast rows %zu, hardpoint records %zu, priority sets %zu, damage types %u\n", crules.contrast.size(),
                 catalog.hardpoint_records(), catalog.priority_sets().size(), catalog.damage().damage_count());
     CHECK(crules.contrast.size() == 11 && catalog.hardpoint_records() > 100 && !catalog.priority_sets().empty());
+#ifdef ALAMO_SIM_HAVE_ANIM
+    {  // #109: SimAnimation::preload (the battle setup's map models, loaded through a ParallelFor) gives model_for the
+       // models it would load itself, and the same stats: a preloaded model counts at its first use.
+        std::vector<objects::TypeIndex> land;
+        for (objects::TypeIndex t = 0; t < types.size() && land.size() < 80; ++t)
+            if (!ascii_trim(types.get(t, objects::tags::Land_Model_Name)).empty()) land.push_back(t);
+        land.push_back(land.front());  // a type listed twice
+        const ParallelFor backwards = [](uint32_t n, uint32_t, const RangeFn& fn) {
+            for (uint32_t i = n; i-- > 0;) fn(i, i + 1);
+        };
+        SimAnimation pre(types, *files), own(types, *files);
+        (void)own.model_for(land[1], objects::ModeKind::Land);  // one model the preload finds already loaded
+        (void)pre.model_for(land[1], objects::ModeKind::Land);
+        pre.preload(land, objects::ModeKind::Land, backwards);
+        const SimAnimStats before = pre.stats();
+        bool same = before.models == own.stats().models;
+        uint32_t with_model = 0;
+        for (const objects::TypeIndex t : land) {
+            const anim::AnimModel* a = pre.model_for(t, objects::ModeKind::Land);
+            const anim::AnimModel* b = own.model_for(t, objects::ModeKind::Land);
+            same = same && (a == nullptr) == (b == nullptr);
+            if (!a || !b) continue;
+            ++with_model;
+            same = same && a->model == b->model && a->has_skeleton == b->has_skeleton && a->skeleton.names == b->skeleton.names;
+            for (int32_t k = 0; k < static_cast<int32_t>(anim::kAnimTypeCount); ++k) {
+                same = same && a->variant_count(k) == b->variant_count(k);
+                for (uint32_t v = 0; same && v < a->variant_count(k); ++v) {
+                    const anim::ClipRef* ca = a->clip(k, v);
+                    const anim::ClipRef* cb = b->clip(k, v);
+                    same = (ca->clip == nullptr) == (cb->clip == nullptr) && ca->bound == cb->bound &&
+                           (!ca->clip || (ca->clip->name == cb->clip->name && ca->clip->frame_count == cb->clip->frame_count));
+                }
+            }
+        }
+        const SimAnimStats sa = pre.stats(), sb = own.stats();
+        std::printf("foc battle: anim preload of %zu land types, %u with a model, %u models (%u with clips)\n", land.size(), with_model,
+                    sa.models, sa.models_with_clips);
+        CHECK(same && with_model > 10 && sa.models == sb.models && sa.models_with_clips == sb.models_with_clips);
+    }
+#endif
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     {  // the hosts' loader on the shipped data - the tags are found (not the defaults' fallback) and read
         TacticalAiSetup ts;

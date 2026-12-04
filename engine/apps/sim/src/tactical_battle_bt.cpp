@@ -1281,6 +1281,32 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
     bt_spawn_map_placements(mode, rng, false);
 }
 
+SimAnimation* TacticalBattle::bt_map_models() {
+#ifdef ALAMO_SIM_HAVE_ANIM
+    if (anim_) return anim_;
+    if (clone_models_) return clone_models_;
+    if (!catalog_->files()) return nullptr;
+    if (!own_clone_models_) own_clone_models_ = std::make_unique<SimAnimation>(catalog_->types(), *catalog_->files());
+    return own_clone_models_.get();
+#else
+    return nullptr;
+#endif
+}
+
+std::vector<objects::TypeIndex> TacticalBattle::bt_map_model_types() const {
+    const objects::GameObjectTypes& types = catalog_->types();
+    const TypeCrcIndex index(types);
+    std::vector<objects::TypeIndex> out;
+    out.reserve(map_.objects.size());
+    for (const terrain::ObjectPlacement& pl : map_.objects) {
+        const objects::TypeIndex t = index.find(pl.type_crc);
+        if (t == objects::kNone || t >= types.size()) continue;
+        out.push_back(t);
+        for (const auto& [x, w] : spawn_table(types, t)) out.push_back(x);
+    }
+    return out;
+}
+
 void TacticalBattle::bt_spawn_team_swaps(TacticalMode& mode, SimRng& rng) {
     if (!(skirmish_land() || skirmish_map())) return;
     bt_spawn_map_placements(mode, rng, true);
@@ -1404,13 +1430,8 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             if (mt == objects::kNone || mt >= catalog_->types().size()) return;
             if (anim_) {
                 anim_->create_on_load(mode, st.id(h), mt, rng, oi_global_frame_);
-            } else {
-                SimAnimation* src = clone_models_;
-                if (!src && catalog_->files()) {
-                    if (!own_clone_models_) own_clone_models_ = std::make_unique<SimAnimation>(catalog_->types(), *catalog_->files());
-                    src = own_clone_models_.get();
-                }
-                if (src) src->draw_start_frame_on_load(mode, mt, rng);
+            } else if (SimAnimation* src = bt_map_models()) {
+                src->draw_start_frame_on_load(mode, mt, rng);
             }
 #else
             (void)st, (void)h;
