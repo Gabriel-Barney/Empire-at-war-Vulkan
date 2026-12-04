@@ -11,6 +11,7 @@
 #include <bit>
 #include <climits>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
@@ -4344,6 +4345,13 @@ TacticalAiWorld::TacticalAiWorld(objects::ObjectStore& store, const objects::Gam
         // (OI lua: EvaluatePerception / Find_Nearest / position arguments accept AI targets and task forces through
         // the attached hosts; the perception shim is no longer installed.)
     };
+    // #109: a prebuilt plan VM (prebuild_plans: the same four attachments, stand-in pointers) pointed at this world.
+    setup.rebind = [&w](lua::LuaVm& vm) {
+        lua::attach_player_world(vm, &w.world);
+        lua::attach_object_bridge(vm, &w.bridge);
+        lua::rebind_ai_host(vm, &w);
+        lua::attach_ai_tactical_host(vm, &w);
+    };
     w.runtime = std::make_unique<PlanScriptRuntime>(std::move(setup));
     w.perc.set_script_evaluator([&w](const EvalContext& c, std::string_view name, std::span<const Param> params, double& out) {
         return w.script_evaluate(c, name, params, out);
@@ -4427,10 +4435,34 @@ std::vector<TacticalAiWorld::GlobalWrite> TacticalAiWorld::take_lane_global_writ
 lua::LuaPlayerWorld& TacticalAiWorld::player_world() { return impl_->world; }
 void TacticalAiWorld::attach_story_world(lua::LuaPlayerWorld* world) { impl_->story_world = impl_->cfg.ai_lane ? nullptr : world; }
 
-bool TacticalAiWorld::load_plans(std::vector<std::string>* diagnostics) {
+bool TacticalAiWorld::load_plans(std::vector<std::string>* diagnostics, PlanPrebuild* ahead) {
     Impl& w = *impl_;
     if (!w.files) return false;
+    if (ahead) return w.runtime->load(*ahead, *w.files, w.cfg.plan_files, w.defs, w.library, diagnostics, w.cfg.lua_gc_pf) > 0;
     return w.runtime->load(*w.files, w.cfg.plan_files, w.defs, w.library, diagnostics, w.cfg.lua_gc_pf) > 0;
+}
+
+std::unique_ptr<PlanPrebuild> TacticalAiWorld::prebuild_plans(objects::ObjectStore& store, const objects::GameObjectTypes* types,
+                                                              const FileProvider& files, GameRandom& rng, bool campaign,
+                                                              const AiDefinitions& defs, std::vector<std::string> plan_files,
+                                                              const BackgroundStart& background) {
+    // the constructor's VmSetup::host values, and prepare's four attachments with stand-in pointers: never followed (the
+    // prebuild blocks the VMs' bindings) and replaced by rebind before the world uses a VM. Non-null, so each
+    // attachment is the same registry entry the world's own prepare makes (attach_ai_host installs GlobalValue too).
+    lua::LuaHost h;
+    h.store = &store;
+    h.types = types;
+    h.rng = &rng;
+    h.campaign = campaign;
+    h.files = &files;
+    static std::byte stand_in;
+    auto prepare = [](lua::LuaVm& vm) {
+        lua::attach_player_world(vm, reinterpret_cast<lua::LuaPlayerWorld*>(&stand_in));
+        lua::attach_object_bridge(vm, reinterpret_cast<lua::ObjectBridge*>(&stand_in));
+        lua::attach_ai_host(vm, reinterpret_cast<lua::AiScriptHost*>(&stand_in), -1);
+        lua::attach_ai_tactical_host(vm, reinterpret_cast<lua::AiTacticalScriptHost*>(&stand_in));
+    };
+    return std::make_unique<PlanPrebuild>(h, prepare, files, std::move(plan_files), defs, background);
 }
 
 bool TacticalAiWorld::start(std::vector<std::string>* diagnostics) {

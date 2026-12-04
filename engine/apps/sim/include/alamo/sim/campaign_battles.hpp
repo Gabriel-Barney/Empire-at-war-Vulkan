@@ -49,6 +49,7 @@
 #include "alamo/ai/tactical/tactical_credits.hpp"
 #endif
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+#include "alamo/ai/ai_lua_runtime.hpp"  // #109: PlanPrebuild
 #include "alamo/sim/battle_ai.hpp"  // A1 stage 2 tactical AI hookup
 #endif
 
@@ -519,6 +520,10 @@ private:
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     // --- A1 stage 2 tactical AI hookup (campaign_battles_ai.cpp) ---
     std::unique_ptr<BattleAi> ai_;
+    // #109: the pushed battle's plan VMs, built on background jobs while its setup runs (TacticalAiWorld::prebuild_plans);
+    // taken over (or dropped) by ai_begin.
+    std::unique_ptr<ai::PlanPrebuild> plan_prebuild_;
+    void ai_prebuild(SimHost& host, GameMode& mode);
     std::vector<std::string> ai_log_;
     std::function<void()> lua_close_wait_;  // the last battle's VM-freeing job (TacticalAiWorld::release_scripts)
     void ai_begin(SimHost& host, GameMode& mode);

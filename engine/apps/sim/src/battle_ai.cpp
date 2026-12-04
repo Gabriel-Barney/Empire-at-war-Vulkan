@@ -943,8 +943,8 @@ void combat_hard_points(const tc::CombatSystem& cs, int32_t id, float unit_power
 }
 }  // namespace
 
-bool BattleAi::start(std::vector<std::string>* diag) {
-    if (!world_->load_plans(diag) && diag) diag->push_back("tactical AI: no plan loaded");
+bool BattleAi::start(std::vector<std::string>* diag, ai::PlanPrebuild* ahead) {
+    if (!world_->load_plans(diag, ahead) && diag) diag->push_back("tactical AI: no plan loaded");
     if (!world_->ai_lane()) {
         const bool ok = world_->start(diag);
         set_build_time_multipliers();

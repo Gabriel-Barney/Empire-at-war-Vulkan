@@ -180,6 +180,13 @@ public:
     // A new LuaHost for a pooled instance handed to another object. When the store changes, the game-object wrapper
     // caches are emptied (their handles belong to the old store).
     void rebind_host(const LuaHost& host);
+    // #109: a VM built ahead of the objects its attachments point to (a plan VM built before its battle's AI world
+    // exists) runs with its engine bindings blocked: a binding call (global or method) is a script error instead of
+    // reaching the store, the RNG or a host. Only the bindings that touch nothing but the VM's own state or the read-only
+    // type table (bindings.cpp load_safe_binding) still run. blocked_calls() counts the refused calls, so the builder can tell whether the script
+    // needed its hosts. Neither is part of the saved state.
+    void set_bindings_blocked(bool blocked);
+    uint64_t blocked_calls() const;
 
     // ---- diagnostics ----
     const std::vector<std::string>& messages() const;  // _ScriptMessage / _OuputDebug / print lines

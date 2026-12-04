@@ -210,6 +210,9 @@ private:
 // installs the GlobalValue table. Owner thread only.
 void attach_ai_host(LuaVm& vm, AiScriptHost* host, int32_t script_id);
 AiScriptHost* ai_host(LuaVm& vm);
+// #109: points an attached VM at another host without the rest of attach_ai_host (the script id and the GlobalValue
+// table stay as they are; the VM's heap is unchanged). For a VM built ahead with a stand-in host. Owner thread only.
+void rebind_ai_host(LuaVm& vm, AiScriptHost* host);
 // Re-installs the GlobalValue object (a script may have replaced it; the name is kept for the AI runtime).
 void install_global_value_table(LuaVm& vm);
 

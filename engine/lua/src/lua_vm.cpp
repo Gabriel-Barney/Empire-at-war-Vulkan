@@ -664,6 +664,16 @@ uint64_t LuaVm::unbound_total() const {
     return impl_->unbound_total;
 }
 
+void LuaVm::set_bindings_blocked(bool blocked) {
+    check_owner();
+    impl_->bindings_blocked = blocked;
+}
+
+uint64_t LuaVm::blocked_calls() const {
+    check_owner();
+    return impl_->blocked_calls;
+}
+
 // ---------------------------------------------------------------- N1 save / load
 //
 // Layout (little-endian): u32 version, u8 saved (0: str reason - read() refuses it), u64 FNV-1a 64 of the rest of the

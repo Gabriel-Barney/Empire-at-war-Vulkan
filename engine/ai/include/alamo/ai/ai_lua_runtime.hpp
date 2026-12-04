@@ -11,6 +11,7 @@
 // script state either way]. Release: kill the threads, Flush_G(), Base_Definitions(), back to the pool
 // (pool-safe userdata globals survive Flush_G, as in the original).
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -37,11 +38,17 @@ namespace alamo::ai {
 // False when the plan has no known goal type or no task force.
 bool read_plan_definition(lua::LuaVm& vm, const AiDefinitions& defs, PlanDefinition& out, std::vector<std::string>* diag);
 
+class PlanPrebuild;
+
 class PlanScriptRuntime {
 public:
     struct VmSetup {
         std::function<lua::LuaHost()> host;            // store / types / rng / files for new VMs
         std::function<void(lua::LuaVm&)> prepare;      // attach families (players world, AI host, ...)
+        // #109: points a VM that prepare() of a PlanPrebuild's stand-in setup attached at this setup's hosts instead,
+        // without changing its heap (the same registry keys, new pointers: lua::rebind_ai_host and the attach_* calls
+        // of the other families). Without it, load(PlanPrebuild&, ...) always loads in place.
+        std::function<void(lua::LuaVm&)> rebind;
     };
     explicit PlanScriptRuntime(VmSetup setup);
 
@@ -49,6 +56,14 @@ public:
     // `pf` (one job per path, committed in path order: the result does not depend on it); `files` must allow
     // concurrent reads (the VFS and DirectoryProvider do).
     size_t load(const FileProvider& files, const std::vector<std::string>& paths, const AiDefinitions& defs,
+                PlanLibrary& library, std::vector<std::string>* diag, const ParallelFor& pf = serial_for);
+    // #109: the same load, taking over the VMs `ahead` built for it (PlanPrebuild): waits for its jobs, then commits
+    // them as load() commits its own, after rebind() points each at this setup's hosts. The result (library, pools,
+    // pristine digests, vms_created(), diagnostics) is the one load(files, paths, ...) gives. `ahead` is used only when
+    // it was started for these files, paths and definitions with this setup's host values, this runtime has loaded
+    // nothing yet, and none of its scripts made an engine call while it was built (they ran without hosts); otherwise
+    // its VMs are dropped and this loads in place. Either way `ahead` is spent.
+    size_t load(PlanPrebuild& ahead, const FileProvider& files, const std::vector<std::string>& paths, const AiDefinitions& defs,
                 PlanLibrary& library, std::vector<std::string>* diag, const ParallelFor& pf = serial_for);
     // A VM of `plan` (pooled or fresh, Base_Definitions already run). nullptr on a script error.
     std::unique_ptr<lua::LuaVm> acquire(uint32_t plan, std::string* err = nullptr);
@@ -100,6 +115,22 @@ public:
     std::unique_ptr<lua::LuaVm> legacy_pristine(uint32_t plan, const AiDefinitions& defs, uint64_t digest) const;
 
 private:
+    friend class PlanPrebuild;
+    // one path's load result (load()'s jobs, PlanPrebuild's jobs)
+    struct Built {
+        bool read = false;
+        std::string name, source;
+        std::unique_ptr<lua::LuaVm> vm;  // null when the chunk or Base_Definitions failed
+        PlanDefinition def;
+        bool def_ok = false;
+        std::vector<std::string> diag;   // this path's messages after the duplicate test
+        uint64_t blocked_calls = 0;      // engine calls refused while it was built (PlanPrebuild's test)
+    };
+    void build_path(const FileProvider& files, const std::string& path, const AiDefinitions& defs, Built& b,
+                    std::vector<uint8_t>& bytes) const;
+    // the results committed in path order on this thread (load()'s serial part)
+    size_t commit(const std::vector<std::string>& paths, std::vector<Built>& built, PlanLibrary& library,
+                  std::vector<std::string>* diag);
     struct Entry {
         std::string name, file, source;
         int32_t pool_count = 1;
@@ -110,11 +141,12 @@ private:
     };
     // make_vm without the count: safe on any thread while setup_ is (load's jobs).
     std::unique_ptr<lua::LuaVm> build_vm(const std::string& name, const std::string& chunk, const std::string& chunk_name,
-                                         std::string* err, bool legacy_require = false) const;
+                                         std::string* err, bool legacy_require = false, uint64_t* blocked_calls = nullptr) const;
     // load()'s VM of one plan file: the chunk, PlanDefinitionLoad, Base_Definitions, the definition read (`def`, which
     // carries name and file; `*def_ok`), the logs cleared on success. Null when the chunk or Base_Definitions failed.
     std::unique_ptr<lua::LuaVm> build_load_vm(const std::string& source, const AiDefinitions& defs, PlanDefinition& def,
-                                              bool* def_ok, std::vector<std::string>* diag, bool legacy_require) const;
+                                              bool* def_ok, std::vector<std::string>* diag, bool legacy_require,
+                                              uint64_t* blocked_calls = nullptr) const;
     VmSetup setup_;
     // the files the VMs' require / dofile / loadfile read (host.files), cached for every VM of this runtime:
     // one plan load requires the same libraries in every plan VM, each through up to 22 script-root lookups. Bytes
@@ -123,6 +155,49 @@ private:
     std::shared_ptr<ReadCache> read_cache_;
     std::vector<Entry> entries_;  // by plan index
     size_t created_ = 0;
+};
+
+// #109 (opt3f t01): a plan load started before the runtime that will own its VMs exists, so the Lua parse of the plan
+// libraries (the first battle tick's largest AI cost) runs on background jobs while the battle is set up. Each path's
+// load VM is built as load() builds it (one Background job per path), from a stand-in setup: `host` is the owner's host
+// values (they must already exist; the owner's load compares them), `prepare` attaches the owner's families with
+// stand-in pointers. The VMs run with their engine bindings blocked (lua::LuaVm::set_bindings_blocked): nothing reaches
+// a stand-in, and a script that needs an engine call at load sends the owner's load back to building in place. The
+// shipped plans' chunks and Base_Definitions only set their own globals.
+//
+// A VM's saved image is its whole heap (vm_persist.cpp), and a registry attachment is saved by key with its pointer
+// re-taken on read: built with the same host values and the same attachment keys, a prebuilt VM is the heap the owner's
+// load would have built, byte for byte (pristine digests, saves and CRCs unchanged).
+class PlanPrebuild {
+public:
+    // fn runs as one background job; the returned function waits for it (jobs::make_background_start). Empty: inline.
+    using BackgroundStart = std::function<std::function<void()>(std::function<void()>)>;
+    // Starts the jobs. `files` and `defs` must outlive this object; `files` must allow concurrent reads.
+    PlanPrebuild(lua::LuaHost host, std::function<void(lua::LuaVm&)> prepare, const FileProvider& files,
+                 std::vector<std::string> paths, const AiDefinitions& defs, const BackgroundStart& background);
+    ~PlanPrebuild();  // the queued jobs skip their path; waits for the running ones
+    PlanPrebuild(const PlanPrebuild&) = delete;
+    PlanPrebuild& operator=(const PlanPrebuild&) = delete;
+    bool taken() const { return taken_; }  // a load(PlanPrebuild&, ...) committed these VMs (false: it loaded in place)
+
+private:
+    // a path is built once, by whichever claims it first: its background job, or finish() when the owner needs the
+    // VMs before the background jobs (capped at half the workers) got to it.
+    void build(size_t i);
+    void finish(const ParallelFor& pf);  // the unclaimed paths through `pf`, then waits for the jobs
+    void wait();
+
+    friend class PlanScriptRuntime;
+    lua::LuaHost host_;
+    const FileProvider* files_;
+    std::vector<std::string> paths_;
+    const AiDefinitions* defs_;
+    std::unique_ptr<PlanScriptRuntime> runtime_;  // the stand-in setup and the read cache the VMs' host.files point at
+    std::vector<PlanScriptRuntime::Built> built_;
+    std::unique_ptr<std::atomic<bool>[]> claimed_;
+    std::vector<std::function<void()>> waits_;
+    bool spent_ = false;
+    bool taken_ = false;
 };
 
 // Script_<File>.Evaluate perception evaluators (AI_GALACTIC_2 §4.4, AI_GALACTIC_TOKENS §(b)) [H], shared by the galactic

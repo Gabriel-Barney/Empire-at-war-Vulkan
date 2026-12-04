@@ -137,8 +137,9 @@ public:
     BattleAi(const BattleAi&) = delete;
     BattleAi& operator=(const BattleAi&) = delete;
 
-    // Loads the mode's plans and creates the AI players. False when no player got a tactical AI.
-    bool start(std::vector<std::string>* diagnostics = nullptr);
+    // Loads the mode's plans (taking over `ahead`'s VMs when they qualify: TacticalAiWorld::load_plans) and creates
+    // the AI players. False when no player got a tactical AI.
+    bool start(std::vector<std::string>* diagnostics = nullptr, ai::PlanPrebuild* ahead = nullptr);
     // One AI frame, after the battle tick (T7 order, see tactical_ai.hpp).
     void update();
     void end();  // battle end: every plan released

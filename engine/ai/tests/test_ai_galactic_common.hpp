@@ -34,6 +34,7 @@
 #include "alamo/ai/ai_plans.hpp"
 #include "alamo/ai/galactic_ai.hpp"
 #include "alamo/ai/perception_equations.hpp"
+#include "alamo/lua/object_bridge.hpp"  // #109: test_plan_prebuild
 #include "alamo/lua/story_model.hpp"  // storyb t10
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/bytes.hpp"
@@ -342,6 +343,7 @@ struct CampaignResult {
 CampaignResult run_synthetic(unsigned threads, int32_t frames, bool script_target = false);
 std::string golden_text(const CampaignResult& r);
 void test_plan_load_parallel();
+void test_plan_prebuild();  // #109
 void test_free_store_lc();
 void test_synthetic_campaign();
 void test_script_evaluator_ai_target();
