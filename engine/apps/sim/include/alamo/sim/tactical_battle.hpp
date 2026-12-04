@@ -992,6 +992,18 @@ public:
     // Unknown entry -> false. Space battles -> true.
     bool land_drop_valid(const TacticalMode& mode, int32_t player, objects::ObjectId key, float x, float y, bool human,
                          bool use_reinforcement_points) const;
+    // #1169 - space drop validity (TACTICAL_GAPS §4.2, SpaceMode vf80 0x4d6fd0 [H]), one test for the human command, the
+    // HUD preview and the tactical AI: the reserve entry `key` of `player` (not deployed) at (x, y) is refused outside the
+    // mode's playable box; inside the Reinforcement_Prevention_Radius of a live object whose owner is not allied (no owner,
+    // or an enemy in the combat relation table; fog on or off); fogged for `player` (force 1, fog builds); or when the space
+    // occupancy sweep (SpaceOccupancy::query_segment, statics included [M]) of the type's movement radius from
+    // (x, y) - sweep x (cos, sin)(facing_deg) to (x, y) over frames [now, now + 115] on its Space_Layer (0 -> 4) | 8 hits a
+    // reservation. Unknown entry or no movement -> false.
+    bool space_drop_valid(const TacticalMode& mode, int32_t player, objects::ObjectId key, float x, float y, float facing_deg,
+                          float sweep) const;
+    // The yaw in degrees of `player`'s side entry facing (side_facing of its first participant's side; side 0 without one):
+    // the facing a space drop is swept along.
+    float space_drop_facing_deg(int32_t player) const;
     // The reinforcement-radius inputs land_drop_valid checks for `player` (TACTICAL_GAPS §4.2.1 test 4, GOM list +0x2f0):
     // every active object of `st` with a Reinforcement_Enabling_Radius or _Prevention_Radius, in GOM order. Read-only.
     std::vector<LandDropRadiusObject> land_drop_radius_objects(const objects::ObjectStore& st, int32_t player) const;
