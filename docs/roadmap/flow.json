@@ -148,6 +148,15 @@
           "to": {
             "QAFULL": "dashed"
           }
+        },
+        {
+          "id": "REINF",
+          "label": "Reinforcement system",
+          "note": "reserve · drop zones · arrival · AI calls",
+          "to": {
+            "Q4": "solid",
+            "QAFULL": "dashed"
+          }
         }
       ]
     },
