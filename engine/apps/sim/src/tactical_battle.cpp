@@ -1296,7 +1296,10 @@ void TacticalBattle::reinforce(TacticalMode& mode, SimRng& rng, bool force_empty
         for (uint32_t i = 0; i < parts_.size(); ++i) {
             Participant& p = parts_[i];
             if (p.side != side || !p.reserve || p.deployed) continue;
-            if (!empty && commanded_by_player(p.owner)) continue;  // P host: a human player's reserves deploy by Reinforce commands
+            // P host: a human player's reserves deploy by Reinforce commands only. #1170 (docs/DECISIONS.md "The empty-side
+            // auto-deploy is the stand-in's"): an empty human side gets nothing either; retail reserves never count for
+            // victory 0xb (BATTLE_TRANSITIONS §3.1a item 1 [H]), so that side loses unless it calls them in.
+            if (commanded_by_player(p.owner)) continue;
             // #1168: the one gate (reinforce_gate: switch, retreat, hold, room 0x2b03e0) of every issuer
             const commands::RejectReason gate = reinforce_gate(p.owner, i, &mode);
             if (gate == commands::RejectReason::QueueFull ? !(empty && first) : gate != commands::RejectReason::None)

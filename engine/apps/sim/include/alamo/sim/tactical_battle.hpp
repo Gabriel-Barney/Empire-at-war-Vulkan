@@ -23,7 +23,7 @@
 //   1. reinforcements [port stand-in for the reinforcement UI / AI]: every reinforce_interval frames, or at
 //      once when a side has no unit on the map, reserve units (pool order) deploy while their population
 //      fits under the faction's Space_Tactical_Unit_Cap (space; land: all at once); P host: with skip_human_units a
-//      human player's reserves wait for Reinforce commands (order_reinforce) unless the side has no unit left;
+//      human player's reserves wait for Reinforce commands (order_reinforce), even when the side has no unit left (#1170);
 //   2. stand-in orders [port, until the tactical AI (A1)]: every order_interval frames each movable unit
 //      (ascending id) moves to 70% of its attack range from the nearest enemy unit (squared XY distance,
 //      ties by id); CombatSystem targets and fires on its own;

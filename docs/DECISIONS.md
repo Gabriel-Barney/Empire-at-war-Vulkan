@@ -805,3 +805,19 @@ incomplete or stale scene shows which one and the command that makes it. Reports
 Why: the benchmark is a whole-process mode. Its preset sets the window size, present mode and audio backend before the
 window exists, and the CRC cadence is set for the process; an in-process run would have to undo all of that. A child
 writes no options file (`live_input()` is false in benchmark mode), so the player's settings and saves stay untouched.
+
+## The empty-side auto-deploy is the stand-in's
+
+Recommended option of #1170, taken in an unattended run (2026-12-04).
+
+When a side has no unit on the map, the battle's stand-in deploy (`TacticalBattle::reinforce`) gives it its next reserve
+at once, with no drop pick, landing transport, drop test or cap. That stays only for sides the stand-in drives. A human
+player's reserves (`BattleConfig::skip_human_units`, the game's battles) never deploy on their own, even when the side is
+empty: the player calls them in with Reinforce, or the side loses once its last unit dies.
+
+Why: retail reserves are galactic objects and never count for victory 0xb (`BATTLE_TRANSITIONS` §3.1a item 1 [H]), and a
+land attacker with an empty start list calls its orbiting transports in itself (§2.3 [H]). The port's deploy dropped a
+unit where the player had not chosen and kept a wiped-out side alive through the victory countdown. Headless and
+stand-in battles keep the deploy, so a stand-in battle with an empty start side still starts.
+
+Revisit if the tactical AI's sides should lose it too: with the tactical AI on, an AI side still gets the deploy.
