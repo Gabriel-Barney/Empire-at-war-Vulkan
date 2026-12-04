@@ -5,6 +5,7 @@
 #include "alamo/galactic/economy.hpp"  // build countdown speech
 #include "alamo/galactic/leader_planet.hpp"
 #include "alamo/game/galactic_ability_fx.hpp"  // #331
+#include "alamo/game/galactic_pick.hpp"  // #926
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"  // aud1 t03
 #endif
@@ -966,41 +967,26 @@ void App::galactic_input() {
                     zoom_planet_ = s.id;  // L1/S4 wave 1: ZOOM_INTO_PLANET's planet
                 }
     }
-    // OI host (playtest "fleets can't move between planets") [port]: the translator picks the nearest sphere, so a fleet
-    // orbiting inside / in front of its planet's sphere lost the left click to the planet, and a right click on the fleet
-    // icons around the destination hit a fleet (no order). The host hands it a per-click list instead: left click - the
-    // fleets alone when the ray hits one; right click - the planets plus every orbiting fleet re-labelled as its planet.
-    // Left drag from an own fleet onto a planet (the original drag-to-move) is a select + move as well.
+    // OI host (playtest "fleets can't move between planets") [port]: the click and drag routing is game::galactic_pick
+    // (#926): the translator's per-click list, and the drag-to-move from an own fleet onto a revealed planet.
     const ui::ButtonState& lb = input_.button(ui::Button::Left);
-    const ui::ButtonState& rb = input_.button(ui::Button::Right);
-    std::vector<ui::PickSphere> fleets_only, as_planets;
-    for (const ui::PickSphere& s : items) {
-        if (s.kind == ui::PickKind::Fleet) fleets_only.push_back(s);
-        // GRC 1.1: only planets with the raw revealed byte are move targets (right click, drag-to-move).
-        if (s.kind == ui::PickKind::Planet && !session_->move_target_revealed(s.id)) continue;
-        if (s.kind == ui::PickKind::Planet) {
-            as_planets.push_back(s);
-        } else if (const uint32_t at = gview_.fleet_planet_id(s.id); at != 0 && session_->move_target_revealed(at)) {
-            ui::PickSphere p = s;
-            p.id = at;
-            p.kind = ui::PickKind::Planet;
-            for (const ui::PickSphere& q : items)
-                if (q.kind == ui::PickKind::Planet && q.id == at) p.owner = q.owner;
-            as_planets.push_back(p);
-        }
-    }
-    const auto mouse_ray = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
-    if (rb.click) ctx.galactic_items = as_planets;
-    else if (lb.click && ui::pick_spheres(fleets_only, mouse_ray)) ctx.galactic_items = fleets_only;
-    else ctx.galactic_items = items;
+    game::GalacticPickInput gp;
+    gp.items = items;
+    gp.mouse = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
+    gp.drag_from = ui::pixel_ray(ctx.view, lb.drag.x0, lb.drag.y0);
+    gp.drag_to = ui::pixel_ray(ctx.view, lb.drag.x1, lb.drag.y1);
+    gp.left = lb;
+    gp.right = input_.button(ui::Button::Right);
+    gp.local_player = ctx.local_player;
+    gp.fleet_planet = [this](uint32_t fleet) { return gview_.fleet_planet_id(fleet); };
+    gp.move_target = [this](uint32_t planet) { return session_->move_target_revealed(planet); };
+    const game::GalacticPick pick = game::galactic_pick(gp);
+    const std::vector<ui::PickSphere>& fleets_only = pick.fleets;
+    ctx.galactic_items = pick.click_items;  // a span: `pick` outlives every use of ctx below
     orders_.update(input_, ui_.bindings, ctx);
-    if (lb.drag_ended) {
-        const auto from = ui::pick_spheres(fleets_only, ui::pixel_ray(ctx.view, lb.drag.x0, lb.drag.y0));
-        const auto to = ui::pick_spheres(as_planets, ui::pixel_ray(ctx.view, lb.drag.x1, lb.drag.y1));
-        if (from && to && fleets_only[*from].owner == ctx.local_player && as_planets[*to].id != gview_.fleet_planet_id(fleets_only[*from].id)) {
-            orders_.set_selection({fleets_only[*from].id});
-            drag_moves_.push_back({fleets_only[*from].id, as_planets[*to].id});
-        }
+    if (pick.drag_move) {
+        orders_.set_selection({pick.drag_move->fleet});
+        drag_moves_.push_back({pick.drag_move->fleet, pick.drag_move->planet});
     }
     // Planet selection (a left click on a planet; the fleet organiser opens for it) [port].
     if (input_.button(ui::Button::Left).click) {
