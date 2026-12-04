@@ -957,8 +957,8 @@ public:
         objects::ObjectId unit = objects::kNoObjectId, squad = objects::kNoObjectId;
     };
     std::vector<IconLink> icon_links() const;
-    // Reinforce (legacy docs/re/COMMANDS.md id 12) from a human player: the rules of BattleAi's Reinforce (owner, undeployed reserve,
-    // the side not retreating, space unit cap -> QueueFull). Space: the members by the free-placement ring search
+    // Reinforce (legacy docs/re/COMMANDS.md id 12) from a human player or the tactical AI: reinforce_gate (owner, undeployed
+    // reserve, the side not retreating, #1168 the room rule 0x2b03e0 on land and in space -> QueueFull). Space: the members by the free-placement ring search
     // (space_member_spots), else in rows of 6 around (x, y) clamped to the mode bounds [port]. Land (TACTICAL_GAPS §4.2.2 item 5: ReinforceEventClass Execute 0x403cb0): the drop
     // validity is re-run (land_drop_valid, movers block only for a human issuer); a refused drop is refused whole
     // (InvalidPosition: nothing moved or clamped, the unit stays in the pool); else the members spawn at the layout's
@@ -1003,9 +1003,18 @@ public:
     // ui3 t04 (presentation reads between ticks: the checks of order_reinforce, nothing changed). reinforce_block: None when
     // `player`'s reserve `galactic_id` could be called now - else InvalidUnit (not an undeployed reserve of the player),
     // NotAllowed (finished, its side retreating, the hyperspace hold, a campaign type that stays in its transport / the
-    // planet restricts), QueueFull (space unit cap). reinforce_point_ok: the drop point test of a human Reinforce at (x, y)
+    // planet restricts), QueueFull (#1168: no room, land or space - reinforce_gate). reinforce_point_ok: the drop point test of a human Reinforce at (x, y)
     // (land: land_drop_valid with movers counted and Use_Reinforcement_Points; space: fog_reinforce_point_ok).
     commands::RejectReason reinforce_block(int32_t player, objects::ObjectId galactic_id) const;
+    // #1168 (AI_GALACTIC_3 §3.3 [H], room test 0x2b03e0): room for a type of population `pop` = no cap (< 0) or
+    // (int)(pop + 0.5) <= cap - max(used, 0), `used` the rounded count (population_used). The one room rule of the HUD
+    // read, the Reinforce command, the stand-in deploy and BattleAi's Reinforce validation.
+    static bool reinforce_room(float pop, float used, float cap);
+    // #1168 (TACTICAL_GAPS §4.2.2 item 5, ReinforceEvent Execute 0x403cb0): may participant `part` (an undeployed reserve of
+    // `player`) come in now? InvalidUnit (not one), NotAllowed (DISABLE_REINFORCEMENTS, finished, no movement, its side
+    // retreating, the hyperspace hold), QueueFull (no room: reinforce_room against population_used and the cap - on land
+    // land_population_cap over `mode`'s objects, population_cap when `mode` is null), else None. Land and space, every issuer.
+    commands::RejectReason reinforce_gate(int32_t player, uint32_t part, const TacticalMode* mode) const;
     bool reinforce_point_ok(const TacticalMode& mode, int32_t player, objects::ObjectId galactic_id, float x, float y) const;
     // s78i t02 (TACTICAL_COMBAT §3.1.1 "other spawns"): the facing the reinforcement creators give `player`'s new objects:
     // its side's entry-facing record (mode +0x288), +X when the record is zero or the player has no side.
@@ -2013,6 +2022,9 @@ public:
         bool escort = false;  // a Space_Escort_Unit_Types object of a start unit (built, deployed with its side) [not saved: setup only]
         std::vector<std::pair<Vec3, Vec3>> spots;  // marker positions / facings (starbase, structures, step 3 types)
     };
+    // #1168 / a1i t05 (A1_READINGS §35.4 item 3): a campaign land battle refuses (silently) a reserve whose type stays in its
+    // transport during ground battles or one the battle planet restricts; false in space and skirmish.
+    bool reinforce_type_refused(const Participant& p) const;
     struct Unit {
         objects::ObjectId id = objects::kNoObjectId;
         objects::ObjectHandle h;

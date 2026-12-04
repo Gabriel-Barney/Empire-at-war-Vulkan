@@ -373,16 +373,9 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
             return R::None;
         }
         case T::Reinforce: {
-            // --- A2 tactical: the human reinforcement path (TacticalBattle::order_reinforce) + the tactical
-            // population cap (population_cap: the cap the battle itself does not test on land). ---
+            // --- A2 tactical: the human reinforcement path (TacticalBattle::order_reinforce); #1168: its gate tests the
+            // room (0x2b03e0) on land and in space for every issuer. ---
             const auto key = static_cast<objects::ObjectId>(ev.u("unit"));
-            if (!space_) {
-                const float cap = ai.population_cap(player);
-                for (const TacticalBattle::Participant& p : parts_)
-                    if (p.galactic_id == key && p.owner == static_cast<int32_t>(player) && p.reserve && !p.deployed && cap >= 0.0f &&
-                        ai.population_used(player) + p.pop > cap)
-                        return R::QueueFull;
-            }
             return order_reinforce(mode, player, key, ev.f("x"), ev.f("y"), rng);
             // --- end A2 tactical ---
         }

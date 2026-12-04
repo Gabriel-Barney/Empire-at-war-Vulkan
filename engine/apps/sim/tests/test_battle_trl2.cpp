@@ -734,6 +734,95 @@ void test_land_population_exclusions() {
     CHECK(c.dropped && c.landed == c.before + 2.0f);
 }
 
+// ---- #1168: one room rule (0x2b03e0) and gate for every Reinforce issuer ----
+// AI_GALACTIC_3 §3.3 [H]: room = (int)(pop + 0.5) <= cap - max(used, 0), `used` already rounded.
+void test_reinforce_room() {
+    CHECK(TacticalBattle::reinforce_room(2.4f, 8.0f, 10.0f));    // 2 <= 2 (the old raw sum 10.4 > 10 refused it)
+    CHECK(!TacticalBattle::reinforce_room(2.5f, 8.0f, 10.0f));   // 3 > 2
+    CHECK(TacticalBattle::reinforce_room(0.4f, 10.0f, 10.0f));   // rounds to 0: room at a full cap
+    CHECK(!TacticalBattle::reinforce_room(1.0f, 10.0f, 10.0f));
+    CHECK(TacticalBattle::reinforce_room(5.0f, -3.0f, 5.0f));    // a negative count is 0
+    CHECK(TacticalBattle::reinforce_room(100.0f, 50.0f, -1.0f));  // no cap
+}
+
+// S10_Squad at Population_Value 6: player 1's start squad (6) and the fixture's Base_Population_Capacity (10) leave no room
+// for its reserve squad (6).
+std::string pop6_patch(std::string t) {
+    const std::string at = "<GroundCompany Name=\"S10_Squad\">";
+    if (const size_t p = t.find(at); p != std::string::npos) {
+        const std::string pv = "<Population_Value>1</Population_Value>";
+        if (const size_t q = t.find(pv, p); q != std::string::npos) t.replace(q, pv.size(), "<Population_Value>6</Population_Value>");
+    }
+    return t;
+}
+
+// F1 (TACTICAL_GAPS §4.2.2 item 5, ReinforceEvent Execute 0x403cb0 [H]): a land Reinforce through the command path is
+// refused with the cap full (QueueFull: the HUD read too, so the pad is disabled and the cap line plays), nothing changes;
+// once two of the start squad's four troopers are dead (used 3) there is room and the same drop goes through. The side keeps
+// units, so the stand-in's empty-side deploy does not take the reserve.
+void test_land_reinforce_cap() {
+    g_temp_prefix = "alamo_sim_trl2_tests_cap";
+    g_types_patch = pop6_patch;
+    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    g_types_patch = nullptr;
+    float cap = -2.0f, used_full = -1.0f, used_empty = -1.0f;
+    commands::RejectReason block_full = commands::RejectReason::None, order_full = commands::RejectReason::None;
+    commands::RejectReason block_empty = commands::RejectReason::InvalidUnit;
+    size_t units_before = 0, units_after_refusal = 0, pool_after_refusal = 0;
+    bool dropped = false;
+    int phase = 0;
+    uint32_t mark = 0;
+    land_battle(*d, 1500, [&](TacticalBattle& b, TacticalMode& tm, SimHost& host) {
+        auto& cs = const_cast<tactical::combat::CombatSystem&>(b.combat());
+        if (phase == 0) {
+            if (b.frame() != 1) return true;
+            const auto pool = b.reserves(1);
+            if (pool.empty()) return false;
+            const objects::ObjectId key = pool[0].galactic_id;
+            cap = b.population_cap(1);
+            used_full = b.population_used(1);
+            block_full = b.reinforce_block(1, key);
+            units_before = b.units().size();
+            if (b.fog()) alamo::sim::TacticalBattleTestAccess::fog(b)->reveal_all(1);
+            // a valid drop point, so only the room can refuse it
+            namespace mv = alamo::tactical::movement;
+            for (int32_t cy = 6; cy < 58 && order_full == commands::RejectReason::None; cy += 2)
+                for (int32_t cx = 6; cx < 58; cx += 2) {
+                    const mv::V2 c = mv::cell_center(cx, cy);
+                    if (!b.land_drop_valid(tm, 1, key, c.x, c.y, false, false)) continue;
+                    order_full = b.order_reinforce(tm, 1, key, c.x, c.y, host.random().synced());
+                    break;
+                }
+            units_after_refusal = b.units().size();
+            pool_after_refusal = b.reserves(1).size();
+            int killed = 0;
+            for (const TacticalBattle::Unit& u : b.units())  // two of the start squad's troopers die
+                if (killed < 2 && u.alive && b.participants()[u.participant].owner == 1) {
+                    cs.kill_unit(u.id, objects::kNoObjectId, 0, b.frame());
+                    ++killed;
+                }
+            phase = 1;
+            mark = b.frame();
+            return true;
+        }
+        if (b.frame() < mark + 3) return true;
+        const auto pool = b.reserves(1);
+        if (!pool.empty()) block_empty = b.reinforce_block(1, pool[0].galactic_id);
+        used_empty = b.population_used(1);
+        dropped = drop_reserve(b, tm, host);
+        return false;
+    });
+    std::printf("  #1168 land cap: cap %.1f, used %.1f -> block %d order %d (units %zu -> %zu, pool %zu); two troopers dead: used "
+                "%.1f, block %d, dropped %d\n",
+                static_cast<double>(cap), static_cast<double>(used_full), static_cast<int>(block_full), static_cast<int>(order_full),
+                units_before, units_after_refusal, pool_after_refusal, static_cast<double>(used_empty), static_cast<int>(block_empty),
+                dropped ? 1 : 0);
+    CHECK(cap == 10.0f && used_full == 6.0f);
+    CHECK(block_full == commands::RejectReason::QueueFull && order_full == commands::RejectReason::QueueFull);
+    CHECK(units_after_refusal == units_before && pool_after_refusal == 1);
+    CHECK(used_empty == 3.0f && block_empty == commands::RejectReason::None && dropped);
+}
+
 }  // namespace
 
 int main() {
@@ -741,6 +830,9 @@ int main() {
     std::printf("trl2 t02: land population shares\n");
     test_land_population();
     test_land_population_exclusions();  // #86
+    std::printf("#1168: the Reinforce room rule and gate\n");
+    test_reinforce_room();
+    test_land_reinforce_cap();
     std::printf("trl2 t01: ground special weapon in space\n");
     test_ground_special_weapon();
     test_ground_special_weapon_retreat();  // #87

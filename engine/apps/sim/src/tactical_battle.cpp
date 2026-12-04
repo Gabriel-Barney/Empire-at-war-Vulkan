@@ -1281,15 +1281,10 @@ void TacticalBattle::reinforce(TacticalMode& mode, SimRng& rng, bool force_empty
     if (arrival_held()) return;  // reinforcements wait in hyperspace
     for (uint8_t side = 0; side < side_count(); ++side) {  // a skirmish map's slots 2.. too
         bool empty = true;
-        float live_pop = 0.0f;
-        std::vector<uint8_t> counted(parts_.size(), 0);
         for (const Unit& u : units_)
             if (u.side == side && u.alive && !u.retreated && !parts_[u.participant].third) {
                 empty = false;
-                if (!counted[u.participant]) {
-                    counted[u.participant] = 1;
-                    live_pop += parts_[u.participant].pop;
-                }
+                break;
             }
         const bool due = cfg_.reinforce_interval > 0 && frame_ % cfg_.reinforce_interval == 0;
         if (!due && !(force_empty_sides && empty)) continue;
@@ -1297,23 +1292,18 @@ void TacticalBattle::reinforce(TacticalMode& mode, SimRng& rng, bool force_empty
         // (countdown or completed), its reserves do not deploy. The retreat list is taken at the request, so a unit
         // deployed during the countdown would only die at the completion.
         if (!space_ && retreat_side_ == static_cast<int32_t>(side)) continue;
-        const int32_t player = side_player(side);
-        const uint32_t f = player >= 0 && static_cast<size_t>(player) < galaxy_->players().size()
-                               ? galaxy_->players()[static_cast<size_t>(player)].faction
-                               : galactic::kNoIndex;
-        const float cap = rules_->faction(f).space_unit_cap;
         bool first = true;
         for (uint32_t i = 0; i < parts_.size(); ++i) {
             Participant& p = parts_[i];
             if (p.side != side || !p.reserve || p.deployed) continue;
-            if (reinforcements_off(p.owner)) continue;  // DISABLE_REINFORCEMENTS
             if (!empty && commanded_by_player(p.owner)) continue;  // P host: a human player's reserves deploy by Reinforce commands
-            const bool fits = !space_ || live_pop + p.pop <= cap;
-            if (!fits && !(empty && first)) continue;  // [port] an empty side always gets its next pool unit
+            // #1168: the one gate (reinforce_gate: switch, retreat, hold, room 0x2b03e0) of every issuer
+            const commands::RejectReason gate = reinforce_gate(p.owner, i, &mode);
+            if (gate == commands::RejectReason::QueueFull ? !(empty && first) : gate != commands::RejectReason::None)
+                continue;  // [port] an empty side always gets its next pool unit, room or not
             // #128: with the Reinforce stream on, each participant's deploy draws from its own stream.
             SimRng own;
             deploy(mode, i, svc_rng(static_cast<uint32_t>(tactical::services::StreamId::Reinforce), i, rng, own));
-            live_pop += p.pop;
             ++stats_.reinforcements;
             first = false;
         }
