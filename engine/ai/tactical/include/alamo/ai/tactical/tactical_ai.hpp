@@ -119,6 +119,7 @@ enum class PreventAiResult : uint8_t;  // object_bridge.hpp
 namespace alamo::ai {
 class EquationSet;
 class AiContext;
+class PlanPrebuild;  // ai_lua_runtime.hpp
 }  // namespace alamo::ai
 
 namespace alamo::ai::tactical {
@@ -366,8 +367,18 @@ public:
     void set_lane_global_overlay(std::vector<GlobalWrite> overlay);
     std::vector<GlobalWrite> take_lane_global_writes();
 
-    // Loads the plan scripts (cfg.plan_files). False when none loaded.
-    bool load_plans(std::vector<std::string>* diagnostics = nullptr);
+    // Loads the plan scripts (cfg.plan_files). False when none loaded. With `ahead` (prebuild_plans, started for this
+    // world's store, types, files, rng, campaign flag, definitions and plan files), its VMs are taken over instead of
+    // built here when it qualifies (PlanScriptRuntime::load(PlanPrebuild&, ...)); the result is the same either way.
+    bool load_plans(std::vector<std::string>* diagnostics = nullptr, PlanPrebuild* ahead = nullptr);
+    // #109 (opt3f t01): starts building the plan VMs of a world that does not exist yet, on `background` jobs (one per
+    // plan file), for load_plans(diag, ahead). The arguments are the ones the world will be constructed with (store,
+    // types, files, rng; TacticalAiConfig::campaign and plan_files); `files` and `defs` must outlive the result. The
+    // host battle starts it when the battle is pushed, so the Lua parse runs while the battle is set up.
+    static std::unique_ptr<PlanPrebuild> prebuild_plans(objects::ObjectStore& store, const objects::GameObjectTypes* types,
+                                                        const FileProvider& files, GameRandom& rng, bool campaign,
+                                                        const AiDefinitions& defs, std::vector<std::string> plan_files,
+                                                        const BackgroundStart& background);
     // Creates the AI players' contexts and free-store VMs. False when no AI player could be created.
     bool start(std::vector<std::string>* diagnostics = nullptr);
     // One AI frame (see the header comment). `now` = global frame (service clocks), `mode_frame` = F.

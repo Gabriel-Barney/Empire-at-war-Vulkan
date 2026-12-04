@@ -56,5 +56,6 @@
     SAVED(story_fog_, unhashed) \
     SAVED(credits_, hashed) \
     SAVED(ai_, hashed) \
+    DERIVED(plan_prebuild_, "#109: the pushed battle's plan VMs built during its setup; taken or dropped by ai_begin in the same tick") \
     SAVED(ai_log_, unhashed) \
     DERIVED(lua_close_wait_, "OPT3 t11: the last battle's VM-freeing job")

@@ -230,6 +230,9 @@ struct LuaVm::Impl {
     uint32_t runaways = 0;          // runs stopped by options.script_budget
     std::vector<uint32_t> unbound;  // per binding row (binding_table())
     uint64_t unbound_total = 0;
+    // #109: LuaVm::set_bindings_blocked, and the binding calls it refused.
+    bool bindings_blocked = false;
+    uint64_t blocked_calls = 0;
     std::map<int32_t, ThreadRec> threads;  // id order = service order
     int32_t next_thread = 0;
     int32_t current_thread = -1;

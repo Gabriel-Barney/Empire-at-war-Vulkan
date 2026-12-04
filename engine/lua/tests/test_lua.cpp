@@ -379,6 +379,23 @@ static void test_get_current_time_frame() {
     CHECK(run(vm, "f = GetCurrentTime.Frame()") == "" && gnum(vm, "f") == static_cast<double>(150.0f / 30.0f));
 }
 
+// #109 (LuaVm::set_bindings_blocked): a blocked VM refuses the engine bindings that reach a host (GameRandom: the RNG)
+// with a script error and counts them; the load-safe ones (time, ThreadValue, the type lookup) still run; unblocked, the
+// refused binding works again.
+static void test_bindings_blocked() {
+    LuaHost host;
+    LuaVm vm(host);
+    vm.set_bindings_blocked(true);
+    CHECK(run(vm, "t = GetCurrentTime() ThreadValue.Reset() ThreadValue.Set('k', 2) k = ThreadValue('k') ty = Find_Object_Type('X')") == "");
+    CHECK(gnum(vm, "t") == 0.0 && gnum(vm, "k") == 2.0 && vm.blocked_calls() == 0);
+    const std::string e = run(vm, "r = GameRandom(1, 10)");
+    CHECK(e.find("GameRandom: no engine calls while the script is built ahead") != std::string::npos);
+    CHECK(vm.blocked_calls() == 1);
+    CHECK(run(vm, "ok = pcall(GameRandom, 1, 10)") == "" && vm.blocked_calls() == 2);  // a caught refusal is counted too
+    vm.set_bindings_blocked(false);
+    CHECK(run(vm, "r = GameRandom.Free_Random(1, 10)") == "" && vm.blocked_calls() == 2);
+}
+
 static void test_threads() {
     LuaHost host;
     LuaVm vm(host);
@@ -807,6 +824,7 @@ int main() {
     test_gc_determinism();
     test_threads();
     test_get_current_time_frame();
+    test_bindings_blocked();
     test_objects();
     test_owner_thread();
     test_static_scan();

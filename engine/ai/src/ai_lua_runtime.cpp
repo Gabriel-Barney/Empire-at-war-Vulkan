@@ -164,7 +164,7 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::make_vm_from_file(const FileProvi
 
 std::unique_ptr<lua::LuaVm> PlanScriptRuntime::build_vm(const std::string& name, const std::string& chunk,
                                                          const std::string& chunk_name, std::string* err,
-                                                         bool legacy_require) const {
+                                                         bool legacy_require, uint64_t* blocked_calls) const {
     lua::LuaVmOptions opt;
     opt.script_name = name;
     opt.legacy_require = legacy_require;
@@ -173,7 +173,9 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::build_vm(const std::string& name,
     auto vm = std::make_unique<lua::LuaVm>(host, opt);
     if (setup_.prepare) setup_.prepare(*vm);
     std::string e;
-    if (!vm->run(chunk, chunk_name, &e)) {
+    const bool ok = vm->run(chunk, chunk_name, &e);
+    if (blocked_calls) *blocked_calls = vm->blocked_calls();
+    if (!ok) {
         if (err) *err = name + ": " + e;
         return nullptr;
     }
@@ -182,16 +184,18 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::build_vm(const std::string& name,
 
 std::unique_ptr<lua::LuaVm> PlanScriptRuntime::build_load_vm(const std::string& source, const AiDefinitions& defs,
                                                               PlanDefinition& def, bool* def_ok, std::vector<std::string>* diag,
-                                                              bool legacy_require) const {
+                                                              bool legacy_require, uint64_t* blocked_calls) const {
     const std::string& path = def.file;
     std::string err;
-    std::unique_ptr<lua::LuaVm> vm = build_vm(def.name, source, path, &err, legacy_require);
+    std::unique_ptr<lua::LuaVm> vm = build_vm(def.name, source, path, &err, legacy_require, blocked_calls);
     if (!vm) {
         if (diag) diag->push_back(err);
         return nullptr;
     }
     lua::set_bool_global(*vm, "PlanDefinitionLoad", true);
-    if (!vm->call("Base_Definitions", &err)) {
+    const bool defined = vm->call("Base_Definitions", &err);
+    if (blocked_calls) *blocked_calls = vm->blocked_calls();
+    if (!defined) {
         if (diag) diag->push_back(path + ": Base_Definitions: " + err);
         return nullptr;
     }
@@ -206,35 +210,67 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::build_load_vm(const std::string& 
     return vm;
 }
 
+void PlanScriptRuntime::build_path(const FileProvider& files, const std::string& path, const AiDefinitions& defs, Built& b,
+                                   std::vector<uint8_t>& bytes) const {
+    if (!files.read(path, bytes)) return;
+    b.read = true;
+    b.name = file_base_name(path);
+    b.source.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    b.def.name = b.name;
+    b.def.file = path;
+    b.vm = build_load_vm(b.source, defs, b.def, &b.def_ok, &b.diag, false, &b.blocked_calls);
+}
+
 size_t PlanScriptRuntime::load(const FileProvider& files, const std::vector<std::string>& paths, const AiDefinitions& defs,
                                PlanLibrary& library, std::vector<std::string>* diag, const ParallelFor& pf) {
     // each path's load VM (read, chunk, Base_Definitions, definition globals) is built on its own job: per-path
     // outputs, nothing outside the new VM is written (the bindings attach the host by pointer; the shipped plans'
     // chunks and Definitions() only set their own globals). The results are committed below in path order on this
     // thread, which takes the VMs over, so the library, the pools, vms_created() and the diagnostics are the serial ones.
-    struct Built {
-        bool read = false;
-        std::string name, source;
-        std::unique_ptr<lua::LuaVm> vm;  // null when the chunk or Base_Definitions failed
-        PlanDefinition def;
-        bool def_ok = false;
-        std::vector<std::string> diag;  // this path's messages after the duplicate test
-    };
     std::vector<Built> built(paths.size());
     pf(static_cast<uint32_t>(paths.size()), 1, [&](uint32_t begin, uint32_t end) {
         std::vector<uint8_t> bytes;
-        for (uint32_t i = begin; i < end; ++i) {
-            const std::string& path = paths[i];
-            Built& b = built[i];
-            if (!files.read(path, bytes)) continue;
-            b.read = true;
-            b.name = file_base_name(path);
-            b.source.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            b.def.name = b.name;
-            b.def.file = path;
-            b.vm = build_load_vm(b.source, defs, b.def, &b.def_ok, &b.diag, false);
-        }
+        for (uint32_t i = begin; i < end; ++i) build_path(files, paths[i], defs, built[i], bytes);
     });
+    return commit(paths, built, library, diag);
+}
+
+namespace {
+bool same_host(const lua::LuaHost& a, const lua::LuaHost& b) {
+    return a.store == b.store && a.types == b.types && a.rng == b.rng && a.multiplayer == b.multiplayer &&
+           a.campaign == b.campaign && a.files == b.files && a.presentation == b.presentation;
+}
+}  // namespace
+
+size_t PlanScriptRuntime::load(PlanPrebuild& ahead, const FileProvider& files, const std::vector<std::string>& paths,
+                               const AiDefinitions& defs, PlanLibrary& library, std::vector<std::string>* diag,
+                               const ParallelFor& pf) {
+    ahead.finish(pf);
+    std::vector<Built> built = std::move(ahead.built_);
+    ahead.built_.clear();
+    bool usable = !ahead.spent_ && setup_.rebind && entries_.empty() && created_ == 0 && ahead.files_ == &files &&
+                  ahead.defs_ == &defs && ahead.paths_ == paths && built.size() == paths.size() &&
+                  same_host(setup_.host ? setup_.host() : lua::LuaHost{}, ahead.host_);
+    ahead.spent_ = true;
+    for (const Built& b : built) usable = usable && b.blocked_calls == 0;
+    if (!usable) {
+        built.clear();  // the stand-in VMs go (they never ran on this thread's hosts)
+        return load(files, paths, defs, library, diag, pf);
+    }
+    // the VMs' host.files is the prebuild's read cache: this runtime's from now on (it has built no VM yet)
+    read_cache_ = ahead.runtime_->read_cache_;
+    ahead.taken_ = true;
+    for (Built& b : built)
+        if (b.vm) {
+            b.vm->claim_ownership();  // a background job made it; that job has finished
+            b.vm->set_bindings_blocked(false);
+            setup_.rebind(*b.vm);
+        }
+    return commit(paths, built, library, diag);
+}
+
+size_t PlanScriptRuntime::commit(const std::vector<std::string>& paths, std::vector<Built>& built, PlanLibrary& library,
+                                 std::vector<std::string>* diag) {
     size_t loaded = 0;
     for (size_t i = 0; i < paths.size(); ++i) {
         const std::string& path = paths[i];
@@ -265,6 +301,51 @@ size_t PlanScriptRuntime::load(const FileProvider& files, const std::vector<std:
         ++loaded;
     }
     return loaded;
+}
+
+PlanPrebuild::PlanPrebuild(lua::LuaHost host, std::function<void(lua::LuaVm&)> prepare, const FileProvider& files,
+                           std::vector<std::string> paths, const AiDefinitions& defs, const BackgroundStart& background)
+    : host_(host), files_(&files), paths_(std::move(paths)), defs_(&defs) {
+    PlanScriptRuntime::VmSetup s;
+    s.host = [host] { return host; };
+    s.prepare = [prepare = std::move(prepare)](lua::LuaVm& vm) {
+        vm.set_bindings_blocked(true);  // before anything runs in it
+        if (prepare) prepare(vm);
+    };
+    runtime_ = std::make_unique<PlanScriptRuntime>(std::move(s));
+    built_.resize(paths_.size());
+    claimed_ = std::make_unique<std::atomic<bool>[]>(paths_.size());
+    waits_.reserve(paths_.size());
+    for (size_t i = 0; i < paths_.size(); ++i) {
+        if (!background) {
+            build(i);
+            continue;
+        }
+        if (std::function<void()> w = background([this, i] { build(i); })) waits_.push_back(std::move(w));
+    }
+}
+
+PlanPrebuild::~PlanPrebuild() {
+    for (size_t i = 0; i < paths_.size(); ++i) claimed_[i].store(true, std::memory_order_relaxed);  // queued jobs skip
+    wait();
+}
+
+void PlanPrebuild::build(size_t i) {
+    if (claimed_[i].exchange(true, std::memory_order_acq_rel)) return;
+    std::vector<uint8_t> bytes;
+    runtime_->build_path(*files_, paths_[i], *defs_, built_[i], bytes);  // per-path outputs; the read cache is thread-safe
+}
+
+void PlanPrebuild::finish(const ParallelFor& pf) {
+    pf(static_cast<uint32_t>(paths_.size()), 1, [this](uint32_t begin, uint32_t end) {
+        for (uint32_t i = begin; i < end; ++i) build(i);
+    });
+    wait();
+}
+
+void PlanPrebuild::wait() {
+    for (std::function<void()>& w : waits_) w();
+    waits_.clear();
 }
 
 std::unique_ptr<lua::LuaVm> PlanScriptRuntime::acquire(uint32_t plan, std::string* err) {

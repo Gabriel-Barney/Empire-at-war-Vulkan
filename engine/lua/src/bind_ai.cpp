@@ -739,6 +739,8 @@ void attach_ai_host(LuaVm& vm, AiScriptHost* host, int32_t script_id) {
 
 AiScriptHost* ai_host(LuaVm& vm) { return host_of(vm.state()); }
 
+void rebind_ai_host(LuaVm& vm, AiScriptHost* host) { detail::set_registry_ptr(vm.state(), kHostKey, host); }
+
 // L1 final: GlobalValue is the engine userdata of its binding row (class GlobalValueClass, methods Get / Set), as
 // install_globals creates it; this re-installs it (after a script or Flush_G replaced the global).
 void install_global_value_table(LuaVm& vm) {

@@ -33,6 +33,7 @@ int main(int argc, char** argv) {
     test_budget_membership();  // q6 contrast/budget (§9.5)
     test_contrast_rules();     // q6 contrast/budget (§9.8)
     test_plan_load_parallel();
+    test_plan_prebuild();
     test_free_store_lc();
     test_synthetic_campaign();
     test_script_evaluator_ai_target();

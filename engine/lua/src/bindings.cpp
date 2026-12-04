@@ -450,10 +450,31 @@ struct StoreSwap {
     StoreSwap& operator=(const StoreSwap&) = delete;
 };
 
+// #109: the bindings a VM with its bindings blocked (LuaVm::set_bindings_blocked) may still call. Each reads or writes
+// only the VM's own state (its registry tables, time, messages; _ScriptMessage also writes the process log) or reads
+// the type table, which is complete once built (GameObjectTypes::build) and read-only after: no store, RNG, player
+// world, bridge or AI host. They are the calls the shipped plans make while they load (PGBaseDefinitions'
+// Base_Definitions resets ThreadValue and GetEvent; the plans' Definitions read the time, print, and build their
+// weighted type lists).
+bool load_safe_binding(std::string_view label) {
+    static constexpr std::string_view kSafe[] = {
+        "ThreadValue",    "ThreadValue.Set", "ThreadValue.Reset",           "GetEvent.Reset",
+        "GetCurrentTime", "_ScriptMessage",  "Find_Object_Type",            "WeightedTypeListClass.Create",
+        "WeightedTypeListClass.Parse"};
+    for (const std::string_view s : kSafe)
+        if (label == s) return true;
+    return false;
+}
+
 // q6 t11 (legacy docs/re/LUA_API.md "Binding error model across all bindings"): the mode gate (a script error), then a dead
 // GameObjectWrapper's rule, then the implementation. Only the port's own failures return -1 (raised by the caller): an
 // unbound binding or a C++ exception; `err` then holds the message.
 int invoke(lua_State* L, const Invocation& inv, char* err, size_t cap) noexcept {
+    if (inv.vm->bindings_blocked && !load_safe_binding(inv.label)) {  // #109 (LuaVm::set_bindings_blocked)
+        ++inv.vm->blocked_calls;
+        std::snprintf(err, cap, "%s: no engine calls while the script is built ahead", inv.label);
+        return -1;
+    }
     const StoreSwap swap(inv.vm, inv.self);
     Call c{L, inv.vm, inv.self, inv.first, inv.nargs};
     if (gate_fails(*inv.vm, inv.gate)) {

@@ -1436,6 +1436,107 @@ void test_plan_load_parallel() {
     }
 }
 
+// #109: a PlanPrebuild started before its runtime exists, with stand-in attachments, gives the runtime's own load
+// byte for byte (library, pools, pristine digests, VM count, diagnostics) and is taken over when it qualifies; a plan
+// that needs an engine call while it loads (GameRandom here), a different host value, or a different path list sends
+// the runtime back to loading in place, with the same result.
+void test_plan_prebuild() {
+    MemoryFiles files;
+    AiDefinitions defs;
+    EquationSet eqs;
+    std::vector<std::string> plan_files;
+    syn_data(files, defs, eqs, plan_files);
+    files.add("Data\\Scripts\\AI\\Broken.lua", "require(\"SynAICommands\")\nfunction Definitions(\n");
+    plan_files.insert(plan_files.begin() + 1, "Data\\Scripts\\AI\\Broken.lua");
+    plan_files.push_back("Data\\Scripts\\AI\\Missing.lua");
+    files.add("Data\\Scripts\\AI\\Rolls.lua", std::string(kPlanConquer) + "\nlocal roll = GameRandom(1, 10)\n");
+    std::vector<std::string> rolling = plan_files;
+    rolling.push_back("Data\\Scripts\\AI\\Rolls.lua");
+    objects::GameObjectTypes types;
+    objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, types);
+    GameRandom rng(1u, 2u), other_rng(1u, 2u);
+    lua::LuaPlayerWorld world;
+    lua::ObjectBridge bridge;
+    static std::byte stand_in;
+    auto host_of = [&](GameRandom* r) {
+        lua::LuaHost h;
+        h.store = &store;
+        h.types = &types;
+        h.rng = r;
+        h.files = &files;
+        return h;
+    };
+    struct Result {
+        size_t loaded = 0, created = 0;
+        std::vector<std::string> names, diag;
+        std::vector<size_t> pooled;
+        std::vector<uint64_t> digests;
+        bool attached = true;  // every pooled VM points at the runtime's own player world and bridge
+        bool operator==(const Result&) const = default;
+    };
+    // the runtime's load: in place (ahead null) or from `ahead`
+    auto run = [&](const std::vector<std::string>& paths, PlanPrebuild* ahead) {
+        PlanScriptRuntime::VmSetup setup;
+        setup.host = [&] { return host_of(&rng); };
+        setup.prepare = [&](lua::LuaVm& vm) {
+            lua::attach_player_world(vm, &world);
+            lua::attach_object_bridge(vm, &bridge);
+        };
+        setup.rebind = setup.prepare;
+        PlanScriptRuntime rt(std::move(setup));
+        PlanLibrary lib;
+        Result r;
+        r.loaded = ahead ? rt.load(*ahead, files, paths, defs, lib, &r.diag, thread_pf(4))
+                         : rt.load(files, paths, defs, lib, &r.diag, serial_for);
+        r.created = rt.vms_created();
+        for (const PlanDefinition& d : lib.plans)
+            r.names.push_back(d.name + "|" + d.file + "|" + std::to_string(d.folder) + "|" + std::to_string(d.task_forces.size()));
+        for (uint32_t i = 0; i < rt.plan_count(); ++i) {
+            r.pooled.push_back(rt.pooled(i));
+            r.digests.push_back(rt.pristine_digest(i));
+            for (const std::unique_ptr<lua::LuaVm>& vm : rt.pool(i))
+                r.attached = r.attached && lua::player_world(*vm) == &world && lua::attached_object_bridge(*vm) == &bridge;
+        }
+        return r;
+    };
+    auto stand_in_prepare = [](lua::LuaVm& vm) {
+        lua::attach_player_world(vm, reinterpret_cast<lua::LuaPlayerWorld*>(&stand_in));
+        lua::attach_object_bridge(vm, reinterpret_cast<lua::ObjectBridge*>(&stand_in));
+    };
+    // background jobs on their own threads (the job system's Ai start, without the job system)
+    const PlanPrebuild::BackgroundStart threads = [](std::function<void()> work) -> std::function<void()> {
+        auto t = std::make_shared<std::thread>(std::move(work));
+        return [t] { t->join(); };
+    };
+    const Result base = run(plan_files, nullptr);
+    CHECK(base.loaded >= 3 && base.diag.size() >= 2);  // the script error and the missing file
+    for (const bool use_threads : {false, true}) {
+        PlanPrebuild ahead(host_of(&rng), stand_in_prepare, files, plan_files, defs, use_threads ? threads : PlanPrebuild::BackgroundStart{});
+        CHECK(run(plan_files, &ahead) == base);
+        CHECK(ahead.taken());
+    }
+    {  // a plan that calls GameRandom while it loads: built in place
+        const Result rolled = run(rolling, nullptr);
+        CHECK(rolled.loaded == base.loaded + 1);
+        PlanPrebuild ahead(host_of(&rng), stand_in_prepare, files, rolling, defs, threads);
+        CHECK(run(rolling, &ahead) == rolled);
+        CHECK(!ahead.taken());
+    }
+    {  // another RNG than the runtime's
+        PlanPrebuild ahead(host_of(&other_rng), stand_in_prepare, files, plan_files, defs, threads);
+        CHECK(run(plan_files, &ahead) == base);
+        CHECK(!ahead.taken());
+    }
+    {  // other paths
+        PlanPrebuild ahead(host_of(&rng), stand_in_prepare, files, rolling, defs, threads);
+        CHECK(run(plan_files, &ahead) == base);
+        CHECK(!ahead.taken());
+    }
+    {  // dropped unused: the queued jobs skip their paths
+        PlanPrebuild ahead(host_of(&rng), stand_in_prepare, files, plan_files, defs, threads);
+    }
+}
+
 // mcx6 t07 (legacy docs/re/LUA_API.md "Script lookup and require"): a free store named by XML loads whichever LUA_PATH entry exists
 // first, .lc included: a .lc-only free store is found; an earlier root's file of the same name shadows it; none: one
 // "not found" diagnostic.

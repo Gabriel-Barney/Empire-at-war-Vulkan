@@ -348,14 +348,16 @@ inline alamo::ParallelFor make_parallel_for(JobSystem& js) {
 // other work meanwhile. The returned function must be called once before the job's data goes away (LatencyJob always
 // does). A serial system runs `work` inline and returns an empty function. The returned function may outlive `js` (an AI
 // world that outlives its host): `js`'s destructor runs every queued job, so a finished counter never touches `js`.
-inline std::function<std::function<void()>(std::function<void()>)> make_background_start(JobSystem& js) {
-    return [&js](std::function<void()> work) -> std::function<void()> {
+// `priority` Ai (#109: the battle's plan VMs built during its setup) is not held to the background cap.
+inline std::function<std::function<void()>(std::function<void()>)> make_background_start(JobSystem& js,
+                                                                                      Priority priority = Priority::Background) {
+    return [&js, priority](std::function<void()> work) -> std::function<void()> {
         if (js.serial()) {
             work();
             return {};
         }
         auto counter = std::make_shared<JobCounter>();
-        js.spawn(*counter, std::move(work), Priority::Background);
+        js.spawn(*counter, std::move(work), priority);
         return [&js, counter] {
             if (!counter->done()) js.wait(*counter);
         };
