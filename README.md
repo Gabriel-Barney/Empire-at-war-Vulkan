@@ -332,9 +332,21 @@ policy), [docs/SIMULATION.md](docs/SIMULATION.md) (determinism, parity tiers, ch
 
 ## Performance examples
 
-The simulation runs at 30 ticks per second, so one tick has 33.3 ms. The budget is a tick p99 below 16.7 ms (half a
-tick) and no tick above 33.3 ms. The p99 is far inside it in every test scenario (the worst is 2.2 ms). The one miss
-is the first tick of a battle, which does the one-off setup: 42 to 139 ms, down from 57 to 193 ms.
+The simulation runs at 30 ticks per second. The budget is a tick p99 below 16.7 ms (half a tick) and no tick above
+33.3 ms. The first battle tick includes one-off setup. Its median came in under 33.3 ms in all five scenes in the
+results reported on 2026-12-04.
+
+| First battle tick | Before | After |
+| --- | --- | --- |
+| Space skirmish (Geonosis) | 43.3 ms | 16.78 ms |
+| Campaign space | 51.5 ms | 18.27 ms |
+| Campaign space with a station | 63.0 ms | 18.74 ms |
+| Land skirmish (Utapau) | 105.7 ms | 28.83 ms |
+| Campaign land | 105.1 ms | 27.84 ms |
+
+The first-tick figures are medians of four headless profiler runs. In each 1,500-tick run, zero ticks exceeded 33.33 ms
+and the before-and-after simulation checksums matched.
+[#1158](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/1158)
 
 | Example | Before | After |
 | --- | --- | --- |
@@ -350,6 +362,8 @@ is the first tick of a battle, which does the one-off setup: 42 to 139 ms, down 
 | Draw-list build / sort with 2,000 ships on screen | 0.88 / 0.19 ms | 0.67 / 0.09 ms |
 | Space skirmish with a battlefield-sized asteroid (EAW-Remake mod), mean tick ² | 60.9 ms | 1.5 ms (40x faster) |
 | Galactic AI state check per frame, FoC galaxy (cached per entry) ³ | 50.3 µs | 25.4 µs |
+| Land battle, tick p50 with six workers ⁴ | 2.87–2.92 ms | 1.81–1.86 ms (36% lower) |
+| Land battle, tick p50 with the optional dedicated tactical AI thread ⁵ | 11.37 ms | 2.70 ms |
 
 ¹ One AI perception check scanned every unit type name for every open build pad, 66,749 times at about 0.38 ms each.
 It now looks the type up once per call, with no change in output. The skirmish's ticks above 33.3 ms went from 7 to 1
@@ -365,6 +379,14 @@ obstacle and barely change.
 changes, with a bit-identical checksum (120 s of galactic time, 2026-11-23,
 [#403](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/403)).
 
+⁴ The ranges cover two benchmark rounds with six workers, before and after the tactical AI checksum was parallelised
+(reported 2026-11-27).
+[#667](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/667)
+
+⁵ The AI gathers production data in one pass per player. Both builds used default workers and had the dedicated
+tactical AI thread enabled for all three timed runs. The final rebased build measured 2.73 ms (reported 2026-11-27).
+[#747](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/747)
+
 The job system also scales: a large pathfinding search runs 7.9x faster on 8 workers and 12x faster on 15, with
 identical results at every worker count.
 
@@ -372,7 +394,7 @@ How these were measured: the engine's own tick profiler (`alamo_headless --profi
 Ryzen 7 7800X3D (8 cores, 16 threads) with a Radeon RX 9070 XT, Windows 11, an MSVC release build, the median of 3 runs
 on a quiet machine unless noted. The numbers come from the project's earlier checkout (2026-10-30 to 2026-11-14)
 unless a note gives a later date, and compare the port with its own earlier builds. **There is no side-by-side benchmark against the original game yet.**
-The full measurement log, with every table and the fixes that were tried and not shipped, is
+The measurement log for the earlier checkout, with every table and the fixes that were tried and not shipped, is
 [legacy docs/PERFORMANCE.md](https://github.com/Gabriel-Barney/Empire-at-war-vulkan-old/blob/7f911b51f0d12d0d10e8218e726af3d7ace5d9c5/docs/PERFORMANCE.md).
 
 ## Roadmap and progress
