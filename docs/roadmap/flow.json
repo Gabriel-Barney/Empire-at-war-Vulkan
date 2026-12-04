@@ -148,6 +148,15 @@
           "to": {
             "QAFULL": "dashed"
           }
+        },
+        {
+          "id": "REINF",
+          "label": "Reinforcement system",
+          "note": "reserve · drop zones · arrival · AI calls",
+          "to": {
+            "Q4": "solid",
+            "QAFULL": "dashed"
+          }
         }
       ]
     },
@@ -184,7 +193,7 @@
         {
           "id": "FLEETG",
           "label": "Fleet groups",
-          "note": "phases 1-3 done · cohesion and names parked"
+          "note": "phases 1-3 done · cohesion and names done (#157)"
         }
       ]
     },
@@ -225,7 +234,8 @@
         {
           "id": "BMU",
           "label": "BM4 In-game benchmark screen",
-          "note": "menu entry · results",
+          "note": "menu entry · results · Escape cancels (#160)",
+          "done": true,
           "size": "wide"
         }
       ]

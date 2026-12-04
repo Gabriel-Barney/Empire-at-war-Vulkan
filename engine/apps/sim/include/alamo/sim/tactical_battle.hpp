@@ -186,9 +186,6 @@ struct BattleConfig {
     // ccpgt t02 (SKIRMISH_SETUP §4.2): the Capture Control Points game type (4), land only: each player's win condition is 0x15
     // CONTROL_POINT_DOMINATION instead of the map kind's default. Off: unchanged rules.
     bool control_point_domination = false;
-    // #482 / #651: MovementConfig::air_formation_approach for the battle's movement world (0x417520's type-2 approach of an
-    // air-led land attack formation at its formation updates). Off by default; alamo_headless --air-formation-approach.
-    bool air_formation_approach = false;
     // mcx8 t09 (AI_GALACTIC_TOKENS §4): the tactical AI's Game.InterventionsEnabled (the session's game-settings flags).
     bool interventions_enabled = true;
     // skm2 t02 (SKIRMISH_SETUP §1, §2.2, TACTICAL_COMBAT §2.10 "Skirmish with ... +0xb5"): the skirmish slots of a skirmish
@@ -280,6 +277,23 @@ struct MapLoadStats {
     uint32_t remembered_markers = 0;  // structures placed on their remembered marker (pass 1)
     uint32_t escorts = 0;           // Space_Escort_Unit_Types participants added
     bool starbase_picked = false;   // the starbase type came from the DUMMY_STAR_BASE pick (0x407b60)
+};
+
+// #335 (map4 t04 / t05): the drawing state a map placement gives its object, read by render::apply_battle_state.
+//   * tilt: the placement rotation's x / y (radians) on top of the store facing's yaw. Retail's object matrix 0x3ac530 is
+//     Rz(+0x98) Ry(+0x94) Rx(+0x90) Rz(90 deg) [H]; the trailing Rz(90) is the model-side frame the port's yaw already
+//     takes (object_transform of the yaw facing = Rz(yaw)), so the port draws Rz(yaw) Ry(tilt_y) Rx(tilt_x). +0x90 is
+//     mini 05 (0x39ce40 copies +0x84 there), overwritten by mini 0x12 when the placement stores it. Only objects without
+//     a LOCOMOTOR: retail hands the locomotor body yaw alone, so a mover's next matrix drops the tilt [M: when].
+//   * alt: mini 0x2B, the value retail stores at obj +0x300 at load (0x39ce40 case 0x2b, a 4-byte int) [H]; -1 = no
+//     mini. It is not drawn: +0x300 is the previous damage stage of 0x3ac290, which the map-load finish 0x3a0930 runs
+//     on every object, and the drawn ALT (model +0xc4) comes from health [H] (docs/re/MAP_PLACEMENT_ROTATION_AND_ALT.md).
+//     Kept as data, with spawn_health (the store health after the spawn), for the load-time Land_Damage_SFX follow-up.
+struct MapPlacementPose {
+    float tilt_x = 0.0f;  // radians
+    float tilt_y = 0.0f;  // radians
+    int32_t alt = -1;
+    float spawn_health = 0.0f;
 };
 
 // A render-side attachment reported by the sim (Damaged_Smoke_Asset_Name at 75 % / 50 %).
@@ -1810,6 +1824,9 @@ public:
     // (positive = nose down), applied pitch then roll to the level yaw frame of the store facing. Space fighters, land
     // flyers (and the bike lean); other movers 0 / 0. False (both 0) when `id` is not a mover. Const read only.
     bool unit_attitude(objects::ObjectId id, float& roll_rad, float& pitch_rad) const;
+    // #335: the map placement's tilt and 0x2B ALT of `id` (MapPlacementPose); false when `id` has neither (not a map
+    // placement, or one with no tilt and no mini 0x2B). Const read only.
+    bool map_placement_pose(objects::ObjectId id, MapPlacementPose& out) const;
     const tactical::combat::CombatSystem& combat() const { return *combat_; }
     // a TEAM container's record owner (Container::owner: loss records, replenish spawns); -1 when `id` is no
     // container of this battle.
@@ -3217,6 +3234,14 @@ private:
     // than the original run; the saved tables replace the rebuild's.
     std::vector<std::pair<objects::ObjectId, std::string>> map_hints_;
     std::vector<std::pair<objects::ObjectId, std::string>> map_marker_names_;  // 0x46E names (non-empty), id order
+    // #335: map placements with a tilt or a mini 0x2B (ascending id; MapPlacementPose). Saved like the hints (state 31).
+    struct MapPose {
+        objects::ObjectId id = objects::kNoObjectId;
+        float tilt_x = 0.0f, tilt_y = 0.0f;  // radians (0 for a mover)
+        int32_t alt = -1;                    // mini 0x2B, -1 none
+        float spawn_health = 0.0f;           // the store health after the spawn
+    };
+    std::vector<MapPose> map_poses_;
     MapLoadStats map_stats_;
     galactic::GalacticSim* slot_memory_ = nullptr;  // map1 t06
     bool slot_memory_write_ = false;

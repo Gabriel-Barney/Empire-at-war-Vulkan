@@ -162,10 +162,12 @@ struct MovementConfig {
     MoveMode mode = MoveMode::Land;
     MovementConstants constants;
     MovementClassTable classes;
-    // #648 (#482 slice 1; docs/SIMULATION.md tier 2, off until the retail probe agrees): an air-led land attack formation
-    // (formation type 2) takes 0x417520's type-2 goal at the re-plans that follow the order (attack_plan, reason >= 2).
-    // Off: an air lead keeps the plain move the slot loop gave (the behaviour before #648).
-    bool air_formation_approach = false;
+    // #648 (#482 slice 1): an air-led land attack formation (formation type 2) takes 0x417520's type-2 goal at the re-plans
+    // that follow the order (attack_plan, reason >= 2). #905: on by default - 0x4192b0's re-path calls 0x417520(..., 2)
+    // whatever the formation type (legacy docs/re/FIGHTER_FLYING.md §4.11 E [H]), and with the strafing run (a flyer's stop
+    // keeps its speed) flying formations re-path at their updates, so retail reaches it. Off: an air lead keeps the plain
+    // move the slot loop gave (the behaviour before #648; unit tests compare the two).
+    bool air_formation_approach = true;
 };
 
 // #649 (#482 slice 2): 0x417520's speed fit for the type-2 plan request (read 2026-11-26 [H] structure). The lead at `pos`
@@ -303,6 +305,7 @@ struct UnitView {
     V2 jiggle;                    // OI tactical: formation jiggle offset
     float formation_speed = 3.0e38f;     // land: slowest member's max speed of its formation (3e38 = alone)
     float cohesion_speed = 3.0e38f;      // [port] space fleet cohesion cap of the current move (3e38 = none; MoveOrder::cohesion_tight)
+    uint32_t cohesion_group = 0;         // [port] #157: the tight order's ships that keep pace together (0 = none)
     float air_fit = 3.0e38f;             // #649: the type-2 re-plan's speed fit, the next air plan's cap (3e38 = none)
     // land team locomotor cap of the last tick (set_team; 3e38 = none): the team's minimum raw Max_Speed x the
     // mode multiplier x the container's speed factor
@@ -1210,6 +1213,9 @@ private:
         uint32_t start_frame = 0;
         float formation_speed = 3.0e38f;
         float cohesion_speed = 3.0e38f;  // [port] fleet cohesion: the space plan speed cap of this move (saved, version 32)
+        // [port: Gabriel 2026-12-04] #157 fleet cohesion: the tight order this ship keeps pace with (0 = none; saved,
+        // version 41; hashed only when set). Path playback waits for the group's slowest member (cohesion_pace).
+        uint32_t cohesion_group = 0;
         // #649: the next air plan's speed cap from the type-2 speed fit (3e38 = none; saved, version 39; [port] not hashed -
         // it acts through the plan)
         float air_fit = 3.0e38f;
@@ -2039,6 +2045,9 @@ private:
     bool deferred_compose_ = false;           // the host runs coordinator_update (not saved: host setup)
     uint32_t form_serial_ = 0;                // the last Unit::form_id given (saved, version 18)
     uint32_t coord_serial_ = 0;               // the last Unit::coord_id given (saved, version 34)
+    uint32_t cohesion_serial_ = 0;            // [port] #157: the last Unit::cohesion_group given (saved, version 41)
+    // [port] #157: this tick's playback advance (frames) of every space unit, before the pose pass (tick_space)
+    void cohesion_pace(std::vector<float>& advance) const;
     FighterFormationHooks fhooks_;          // s78f t02 (not saved: the loader re-sets them)
     FlyingHooks fly_hooks_;  // FIGHTER_FLYING §6
     // S8 t11

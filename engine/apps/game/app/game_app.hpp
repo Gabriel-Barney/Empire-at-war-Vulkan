@@ -28,6 +28,7 @@
 #include "alamo/game/battle_cam.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/battle_summary.hpp"
+#include "alamo/game/bench_menu.hpp"  // #160 the benchmark screen
 #include "alamo/game/benchmark.hpp"
 #include "alamo/game/benchmark_save.hpp"
 #include "alamo/game/host_text.hpp"  // #137: UTF-8 host paths
@@ -178,6 +179,7 @@ struct Options {
     // BM2a: --benchmark realtime|fixed and the --bench-* flags (benchmark.hpp; app_benchmark.cpp). size_set: --width /
     // --height given (they win over the preset's window size).
     BenchmarkOptions bench;
+    std::string bench_scenes;  // #160 --bench-scenes DIR: the benchmark screen's scenes folder ("" = <exe>/../bench_scenarios)
     BenchNewSave bench_new;  // --bench-new-save / --bench-maps (a render-free mode that never opens a window)
     bool size_set = false;
 };
@@ -186,7 +188,7 @@ inline int usage() {
     std::fprintf(stderr,
                  "usage: alamo_game [--game DIR] [--width W] [--height H] [--hidden] [--audio device|null|off] [--seed S]\n"
                  "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--mailbox|--immediate]\n"
-                 "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR]\n"
+                 "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
                  "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
                  "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
                  "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
@@ -990,6 +992,10 @@ private:
     void host_request(const game::host_req::BuildRefused& r);
     void host_request(const game::host_req::OpenFleetGroupRename& r);
     void host_request(const game::host_req::SelectWing& r);
+    void host_request(const game::host_req::ToggleFleetCohesion& r);  // [port] #157
+    // [port: Gabriel 2026-12-04] #157: the O hotkey and the cohesion line's click - toggle the local player's fleet
+    // cohesion and keep it in the options profile (CameraSettings::fleet_cohesion) for later sessions.
+    void toggle_fleet_cohesion();
     void host_request(const game::host_req::ZoomPlanet& r);
     void host_request(const game::host_req::ClosePanel& r);
     void host_request(const game::host_req::OpenPauseMenu& r);
@@ -1093,6 +1099,7 @@ private:
         double wall = 0.0;
         double load_ms = 0.0;   // the load start to the first measured tick
         bool failed = false;
+        bool cancelled = false;  // #160: Escape stopped the run (result "cancelled", exit game::kBenchExitCancelled)
         std::string error;
         std::vector<std::string> autopilot;
     } bench_;
@@ -1110,6 +1117,7 @@ private:
     void bench_autopilot();     // after the sim: answers what would wait for the player
     void bench_frame_end();     // after render: settle / count / finish
     void bench_fail(std::string why);
+    void bench_cancel();        // #160: Escape in a windowed run (app_frame.cpp)
     void bench_trace();         // BM3 --bench-trace: the live objects per owner (count, centroid, extent) of the tick just run
     float bench_alpha() const;
     double bench_now() const;
@@ -1151,6 +1159,23 @@ private:
     void poll_mod_check();
     void launch_mod(const std::string& id);
     const vfs::ModDescriptor* find_mod_row(const std::string& key) const;  // the picker row with that catalog key
+    // #160 the benchmark screen (app_bench_menu.cpp, game/bench_menu.hpp). init_bench_menu sets MenuProviders::bench_scenes;
+    // run_bench_menu starts a run (one scene, or each runnable scene for "full") as child processes and hides the window;
+    // run() calls poll_bench_menu instead of frame() while a child runs: it reads each report, starts the next scene and,
+    // after the last, shows the results and the window again.
+    void init_bench_menu(ui::MenuProviders& mp);
+    void run_bench_menu(const std::string& id);
+    bool start_bench_scene();  // the queue's front; false (a line says why, the queue is emptied) when it cannot start
+    void poll_bench_menu();
+    void bench_menu_done();
+    bool bench_child_running() const { return bench_menu_.process != nullptr; }
+    struct BenchMenuState {
+        std::string dir;                          // the scenes folder
+        std::vector<game::BenchMenuScene> queue;  // the scenes of the run still to finish (front = running)
+        void* process = nullptr;                  // the running child (HANDLE)
+        std::string report;                       // its report file
+        std::vector<std::string> lines;           // the run's results so far
+    } bench_menu_;
     std::string game_root_;                          // the FoC folder the data was loaded from
     std::vector<std::string> workshop_libraries_;    // Steam library folders (vfs::InstallLocations)
     vfs::ModCatalog mod_catalog_;                    // the picker's rows

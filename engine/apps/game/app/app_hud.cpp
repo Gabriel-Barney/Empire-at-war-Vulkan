@@ -186,7 +186,7 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
     struct Merged { std::vector<objects::ObjectHandle> live; bool all_stealth = true; uint32_t fleet = 0; };
     std::map<int32_t, Merged> merged;
     auto push_stack = [&](int32_t owner, bool own, const std::vector<objects::ObjectHandle>& live, bool all_stealth, uint32_t fleet,
-                          int32_t orbit_slot) {
+                          int32_t orbit_slot, std::string_view name = {}) {
         const bool contents = own || fleet_contents;
         ui::GalacticPlanetStack s;
         s.faction = std::max(0, galactic_faction_icon(g, owner));
@@ -215,6 +215,7 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
         // The button's fleet: a click selects it (GalacticSelect), an own fleet's button (enemy = false) drags it.
         s.fleet = fleet;
         s.slot = orbit_slot;
+        s.name = ui::utf8_to_utf32(name);  // [port] #157 the player's own fleet name ("" none)
         // Orbiting heroes show only in their fleet's slot, as in the original (Gabriel, playtest 3, 2026-10-29).
         out.stacks.push_back(std::move(s));
     };
@@ -238,7 +239,8 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
             if (m.fleet == 0) m.fleet = fleet;
             continue;
         }
-        push_stack(fl.owner, own, live, all_stealth, fleet, fl.slot);
+        // [port] #157: an own fleet's name (names are the player's own; other players' fleets show none)
+        push_stack(fl.owner, own, live, all_stealth, fleet, fl.slot, fl.owner == me ? displayed_object_name(g, fl.object) : std::string_view{});
     }
     for (const auto& [owner, m] : merged) push_stack(owner, false, m.live, m.all_stealth, m.fleet, -1);
     for (const auto& [owner, n] : land) {
@@ -1151,6 +1153,21 @@ void App::build_tactical_hud() {
                     if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return static_cast<int8_t>(g);
                 }
                 return -1;
+            };
+        // [port: Gabriel 2026-12-04] #157: an object's galactic unit (its battle participant's) name, the player's own
+        // (pending renames included). A company's members share its name.
+        if (const sim::TacticalBattle* nb = battle(); nb && galaxy())
+            v.unit_name = [this, nb, g = galaxy()](uint32_t id) -> std::u32string {
+                const std::span<const sim::TacticalBattle::Unit> us = nb->units();
+                const auto it = std::lower_bound(us.begin(), us.end(), static_cast<objects::ObjectId>(id),
+                                                 [](const sim::TacticalBattle::Unit& u, objects::ObjectId k) { return u.id < k; });
+                if (it == us.end() || it->id != static_cast<objects::ObjectId>(id) || it->participant >= nb->participants().size())
+                    return {};
+                const sim::TacticalBattle::Participant& part = nb->participants()[it->participant];
+                if (part.built || part.map || part.galactic_id == objects::kNoObjectId) return {};  // no galactic unit
+                const objects::ObjectId gid = part.galactic_id;
+                const objects::ObjectHandle h = g->store().find(gid);
+                return g->store().alive(h) ? ui::utf8_to_utf32(displayed_object_name(*g, h)) : std::u32string();
             };
         v.interface_hidden = interface_hidden_;
         v.objectives_hidden = objectives_hidden_;

@@ -176,6 +176,10 @@ struct Planner {
     // #455: a fleet dropped on its own planet's g_special_ability row -> SpecialAbility kind 1 there; the sim's
     // SpecialDialog then opens the panel.
     void operator()(const FleetAbilityDrop& d) { ask(hr::ActivateSpecialFleet{d.fleet, d.planet}); }
+    // [port: Gabriel] #157: the fleet cohesion line, as the O hotkey (space battles only)
+    void operator()(const FleetCohesionToggle&) {
+        if (c.battle && c.space) ask(hr::ToggleFleetCohesion{});
+    }
 };
 
 }  // namespace

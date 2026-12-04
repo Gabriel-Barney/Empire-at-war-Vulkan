@@ -67,16 +67,17 @@ std::u32string text_or(const TextDatabase* text, const char* key) {
 
 std::vector<SelectedGroup> group_selection(std::span<const HudUnit> units, size_t max_groups) {
     std::vector<SelectedGroup> groups;
-    std::map<uint32_t, size_t> by_type;  // lookup only
+    std::map<std::pair<uint32_t, std::u32string>, size_t> by_type;  // lookup only: (type, name)
     std::vector<double> hsum, ssum;
     std::vector<uint32_t> scount;
     for (const HudUnit& u : units) {  // ascending id: first occurrence = lowest id
         if (!u.selected) continue;
-        auto it = by_type.find(u.type);
+        auto it = by_type.find({u.type, u.name});
         if (it == by_type.end()) {
             if (groups.size() >= max_groups) continue;
-            it = by_type.emplace(u.type, groups.size()).first;
+            it = by_type.emplace(std::pair{u.type, u.name}, groups.size()).first;
             groups.push_back(SelectedGroup{u.type, {}, 1.0f, -1.0f});
+            groups.back().name = u.name;
             hsum.push_back(0.0);
             ssum.push_back(0.0);
             scount.push_back(0);
@@ -584,6 +585,12 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         act(wing_select_action(static_cast<int32_t>(w), wing_ids_[w], shift, ctrl));
     }
 
+    // [port: Gabriel 2026-12-04] #157 the fleet cohesion line: hover look, left click -> FleetCohesionToggle.
+    cohesion_hover_ = routed.hover_component == kCohesionHitId;
+    for (const HudPointerEvent& e : routed.hud)
+        if (e.kind == HudPointerEvent::Kind::Click && e.button == Button::Left && e.component == kCohesionHitId)
+            act(HudAction(hud_act::FleetCohesionToggle{}, kCohesionHitId));
+
     // #296 the ability palette (build_palette): the row under the cursor, and a click on a row's button or bar. The click is
     // the command bar's ability button click for that ability (0x346ea0 serves the special buttons and the palette's
     // clones alike [M]): left activates or starts targeting, right toggles autofire. Its users are the selection's users of
@@ -814,13 +821,16 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
                 // Max_Text_Width), overhanging that width centred. #1094: kCohesionLift name lines over the name's top, so
                 // the line clears the panel's top frame (it was a quarter line up, on the frame) and stays under the
                 // advisor movie's bone.
+                // #157: the line is a button - a left click toggles Loose / Tight as O does; it turns light blue under the cursor.
                 if (!frame.cohesion_text.empty()) {
                     st.width_scale = 1.0f;
                     const float natural = measure_text_block(*fonts_, canvas_, frame.cohesion_text, 0.0f, st).width;
                     st.width_scale = std::max(kCohesionMinWidthScale, fit_width_scale(natural, c.max_text_width));
-                    const float h = measure_text_block(*fonts_, canvas_, frame.cohesion_text, 0.0f, st).height;
-                    add_text_block(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, frame.cohesion_text,
-                                   {p.center.x, p.center.y + 0.5f * tb.height + kCohesionLift * tb.height + h}, 0.0f, st);
+                    const TextBlock cb = measure_text_block(*fonts_, canvas_, frame.cohesion_text, 0.0f, st);
+                    const Vec2f top{p.center.x, p.center.y + 0.5f * tb.height + kCohesionLift * tb.height + cb.height};
+                    if (cohesion_hover_) st.color = Rgba8{120, 190, 255, 255};  // the wing buttons' selected edge
+                    add_text_block(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, frame.cohesion_text, top, 0.0f, st);
+                    hit(kCohesionHitId, layer_of(c, p), {top.x, top.y - 0.5f * cb.height}, {cb.width, cb.height});
                 }
             }
         }
@@ -1083,6 +1093,8 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
 
 void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudTypeInfo> types) {
     static const HudTypeInfo kNoType{};
+    for (const int32_t ci : slot_component_)  // [port] #157: no name left on a slot from an earlier selection
+        if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).tooltip_text.clear();
     for (size_t s = 0; s < groups_.size() && s < slot_component_.size(); ++s) {
         const int32_t ci = slot_component_[s];
         if (ci < 0) continue;
@@ -1106,6 +1118,7 @@ void TacticalHud::build_panel(const TacticalHudFrame& f, std::span<const HudType
             frame_rect(dl_, layer, p.center, size, kPanelBack, kPanelEdge);
         if (slot_rects_.size() <= s) slot_rects_.resize(s + 1);
         slot_rects_[s] = SlotRect{p.center, size, layer};
+        buttons_.state(static_cast<uint32_t>(ci)).tooltip_text = g.name;  // [port] #157 a named ship's portrait: its name
         if (g.overflow) {  // [port: Gabriel] fleet groups (#174): "+N", the units past the last slot
             HudTextStyle st;
             st.font = fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());

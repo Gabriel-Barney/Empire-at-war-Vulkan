@@ -1277,6 +1277,7 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
     map_preplaced_.clear();
     map_hints_.clear();
     map_marker_names_.clear();
+    map_poses_.clear();
     map_unit_ai_stamps_.clear();
     bt_spawn_map_placements(mode, rng, false);
 }
@@ -1418,6 +1419,27 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             mode.primary().set_flag(h, objects::kFlagMapDecoration);
             ++map_stats_.decorations;
         }
+    };
+    // #335 (MapPlacementPose): the placement's tilt (non-movers) and mini 0x2B, kept by object id with the spawn health.
+    auto note_pose = [&](const terrain::ObjectPlacement& p, objects::TypeIndex t, objects::ObjectHandle h) {
+        if (!mode.primary().alive(h)) return;
+        MapPose r;
+        r.id = mode.primary().id(h);
+        uint32_t alt = 0;
+        if (terrain::raw_u32(p.placement_raw, 0x2B, alt)) r.alt = static_cast<int32_t>(alt);
+        float rot[3] = {p.rotation_deg[0], p.rotation_deg[1], p.rotation_deg[2]};
+        (void)terrain::raw_f32x3(p.placement_raw, 0x12, rot);  // 0x39ce40: mini 0x12 overwrites +0x90 after mini 05
+        const bool mover = t < types.size() && types.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Locomotor);
+        constexpr float kDegToRad = 0.017453292f;
+        if (!mover && std::isfinite(rot[0]) && std::isfinite(rot[1])) {
+            r.tilt_x = rot[0] * kDegToRad;
+            r.tilt_y = rot[1] * kDegToRad;
+        }
+        if (r.alt < 0 && r.tilt_x == 0.0f && r.tilt_y == 0.0f) return;
+        r.spawn_health = mode.primary().health(h);
+        const auto it = std::lower_bound(map_poses_.begin(), map_poses_.end(), r.id,
+                                         [](const MapPose& e, objects::ObjectId v) { return e.id < v; });
+        if (it == map_poses_.end() || it->id != r.id) map_poses_.insert(it, r);
     };
     struct CompanyPlacement {
         const terrain::ObjectPlacement* pl;
@@ -1577,6 +1599,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
                 const uint32_t pi = bt_adopt_built(mode, placed, owner, pl.health_fraction, &rng, true);
                 if (pi < parts_.size()) parts_[pi].third = true;
             }
+            note_pose(pl, t, placed);
             continue;
         }
         if (mobile || selectable) {
@@ -1587,6 +1610,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             note_stale(pl, h);
             note_decoration(t, h);
             bt_adopt_built(mode, h, owner, pl.health_fraction, &rng, true);  // #334 t01: any owner
+            note_pose(pl, t, h);
             continue;
         }
         const objects::ObjectHandle h = mode.spawn(sp, pl.health_fraction);
@@ -1595,6 +1619,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
         if (!picked) note_hint(pl, h);
         note_stale(pl, h);
         note_decoration(t, h);
+        note_pose(pl, t, h);
         if (kMarker != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, kMarker) && owner >= 0) {
             MapMarker m;
             m.id = mode.primary().exists(h) ? mode.primary().id(h) : objects::kNoObjectId;

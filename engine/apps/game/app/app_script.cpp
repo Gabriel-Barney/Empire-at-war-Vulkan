@@ -1591,6 +1591,29 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         }, 120));
     }
     if (opt.smoke == "skirmish") {
+        // #160: the benchmark screen from the main menu's Benchmark button: Full run and the three scenes listed (each
+        // runnable or with why not), PNG, Back. Never runs anything.
+        s.push_back(step_click_control("IDD_MAIN_MENU_DIALOG", "IDC_PORT_MAIN_MENU_BENCHMARK"));
+        s.push_back(step_wait("benchmark screen: scenes listed", [](AppProbe& a) {
+            const ui::GuiDialog* d = a.ui().gui.find(ui::kPortBenchDialog);
+            const ui::GuiControl* list = d ? d->get("IDC_PORT_BENCH_LIST") : nullptr;
+            const ui::GuiControl* res = d ? d->get("IDC_PORT_BENCH_RESULTS") : nullptr;
+            if (!list || !res || list->items.empty() || res->items.empty()) return false;
+            std::printf("script: benchmark screen - %zu rows, first: %s\n", list->items.size(), utf8_of(list->items[0]).c_str());
+            if (list->items.size() != 1 + game::bench_menu_scene_names().size()) {
+                a.control().notes.push_back("benchmark screen: " + std::to_string(list->items.size()) + " rows");
+                a.control().smoke_ok = false;
+            }
+            return true;
+        }, 120));
+        s.push_back(step_shot("game_bench_menu.png"));
+        s.push_back(step_click_control(ui::kPortBenchDialog, "IDC_CANCEL_BUTTON"));
+        s.push_back(step_wait("main menu after the benchmark screen", [](AppProbe& a) {
+            const ui::GuiDialog* d = a.ui().gui.top();
+            return d && ascii_iequals(d->name(), "IDD_MAIN_MENU_DIALOG");
+        }, 120));
+    }
+    if (opt.smoke == "skirmish") {
         // OI host: the attract demo behind the main menu (legacy docs/re/MAIN_MENU_BACKGROUND.md; started here as the menu-open path would,
         // scripted runs never start it on their own): its battle world is drawn under the menu (world draws > 0, no
         // tactical HUD) and keeps ticking under the menu and its sub-dialogs (input never stops it); the skirmish's start

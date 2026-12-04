@@ -199,8 +199,11 @@ planet's surface). A double click on an own fleet-organiser pad (fleet header or
 port-only command in the stream (PortExtension subtype `RN`, `kRenameSubtype`) applied by `GalacticSim::rename`. A name
 belongs to its object: a ship keeps it across fleets, landings and battles; a merged-away fleet loses it. Names are
 presentation only: saved since `galactic.state` v7 but not hashed, so CRCs and goldens do not change. Names show as
-organiser-pad tooltips; a named ship gets its own pad instead of joining its type's stack. Not yet:
-names on the galaxy map's fleet buttons and in tactical battles.
+organiser-pad tooltips; a named ship gets its own pad instead of joining its type's stack. On the galaxy map an own
+named fleet's name is drawn under its fleet button, in the planet name's font and the owner's colour (#157). In a battle
+a selected own unit whose galactic unit has a name gets its own selection portrait, with the name as its tooltip (a
+company's soldiers share the company's name); the HUD reads the battle participant's galactic unit, so the battle
+itself carries no names (#157). Other players' names are not shown.
 
 ## Fleet cohesion
 
@@ -211,9 +214,17 @@ own speed), and every AI, Lua and script move is Loose. Tight: the player's own 
 non-fighter ship at the order's slowest such ship's max speed (`MoveOrder::cohesion_tight`); fighters and a lone ship are
 not capped; a stop or a later loose order clears it. Toggled by **O** (hotkey slot 162 `FleetCohesion`) through the port
 command subtype `kPortFleetCohesionSubtype` ("FC"), so replays carry it; the battle HUD shows "Fleet cohesion: Loose /
-Tight (O)". The preference lasts across the battles of a session, not across sessions. Loose runs hash as before. Land
-ignores it (land group moves already share the slowest member's speed). Not done: speed-factor effects on the rest of the
-fleet, slot-keeping waits for slow-turning ships.
+Tight (O)", and a left click on that line toggles it as O does (#157). The preference lasts across the battles of a
+session and is kept in the options profile (`fleet_cohesion`, #157): a new game starts with the last choice, a loaded save
+keeps its battle's. Loose runs hash as before. Land ignores it (land group moves already share the slowest member's
+speed).
+
+Pace (#157, 2026-12-04): the capped ships of one tight order form a pace group (`MovementSystem` `Unit::cohesion_group`,
+saved and hashed only when set). Each frame a member's progress is how much nearer its goal it is than at its path's
+start; a member more than 15 frames of cruise ahead of the group's least progress plays its path slower, down to a hold
+at twice that lead. So a speed factor on one ship (an ability, disabled engines) slows the rest, and quick turners wait
+while a slow-turning ship comes about. An immobilised ship (speed factor 0) does not hold the group, and an arrived or
+stopped ship leaves it.
 
 ## Fleet groups: exception to the current focus
 
@@ -256,6 +267,14 @@ retail behaviour. Design: the claude.ai doc "Fleet groups design" (2026-11-13). 
   arrival falls back to the galactic-fleet rule. A landing that unloads in steps follows the pick at every step. The
   pad's label shows the pick, or with "Auto:" what the galactic-fleet rule would give.
 
+## Fleet cohesion and names: exception to the current focus
+
+Gabriel, 2026-12-04 (#157). A named exception to "Current focus: parity tiers 1 and 2 only".
+
+The last port-feature follow-ups of "Fleet cohesion" and "Fleet and ship names" are built: cohesion's speed-factor
+pace, slot-keeping waits, the clickable HUD line and the saved preference; names on the galaxy map and in battles. Both
+stay port features: Loose cohesion and unnamed objects are retail behaviour, and every golden CRC is unchanged.
+
 ## Modern HUD removed
 
 Gabriel, 2026-11-28. Replaces "Modern HUD: exception to the current focus" (2026-11-24, issue #520).
@@ -273,7 +292,7 @@ Gabriel, 2026-11-10, until he lifts it.
 
 Work goes to tier-1 and tier-2 parity (tiers defined in `docs/SIMULATION.md`). Tier-3 work (internals, performance,
 port-only features) is not started unless a section here names it as an exception, as "Fleet groups: exception to the
-current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
+current focus", "Fleet cohesion and names: exception to the current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
 current focus", "Save system hardening: exception to the current focus", "FSR upscaling", "XeSS upscaling" and the parallel
 simulation redesign in "Performance goal" (steps P0-P7 only) do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
 tier (tools, harness, UI) is done when it serves tier-1 or tier-2 work. Lifting the focus is
@@ -771,3 +790,18 @@ names the chunk. A skeleton would move the map load's derived state (cash points
 statistics and team swap, the type tables' order) from "made again by setup" to "saved or recomputed". That changes every battle
 load and likely the battle save version, for roughly 600 to 1,000 lines in about 12 files, and each moved item is a new
 place for the next escape.
+
+## The benchmark screen runs each scene as a child process
+
+Gabriel, 2026-12-03 (#160 preplanning decisions).
+
+The main menu's Benchmark screen (`app_bench_menu.cpp`, `game/bench_menu.hpp`) runs a scene as a child
+`alamo_game --game <root> --bench-scenario <scene> --bench-report <file>`, the base game without mod arguments. The menu
+window hides and stops drawing until the child ends, then reads the report back. Escape in the child cancels the run:
+result `cancelled`, exit 4. The scenes come from `<exe>/../bench_scenarios` (`--bench-scenes DIR` overrides); a missing,
+incomplete or stale scene shows which one and the command that makes it. Reports go to
+`%LOCALAPPDATA%\alamo\Benchmarks\<scene>-<time>.json`.
+
+Why: the benchmark is a whole-process mode. Its preset sets the window size, present mode and audio backend before the
+window exists, and the CRC cadence is set for the process; an in-process run would have to undo all of that. A child
+writes no options file (`live_input()` is false in benchmark mode), so the player's settings and saves stay untouched.

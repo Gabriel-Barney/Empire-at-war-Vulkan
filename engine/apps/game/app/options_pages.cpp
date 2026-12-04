@@ -122,6 +122,7 @@ void CameraPage::load(const OptionsKeys& k, Settings& s) {
         else if (*v == "current" || *v == "0") s.camera.tactical_camera_mode = ui::TacticalCameraMode::CurrentControls;
     }
     if (const auto v = k.flag("chord_orbit")) s.camera.chord_orbit = *v;
+    if (const auto v = k.flag("fleet_cohesion")) s.camera.fleet_cohesion = *v;  // #157
 }
 void CameraPage::save(std::ostream& out, const Settings& s) {
     out << "galactic_fov=" << options_real(s.camera.galactic_fov_deg) << "\n";
@@ -133,6 +134,7 @@ void CameraPage::save(std::ostream& out, const Settings& s) {
     out << "tactical_camera_mode="
         << (s.camera.tactical_camera_mode == ui::TacticalCameraMode::Tactical360 ? "tactical360" : "current") << "\n";
     out << "chord_orbit=" << (s.camera.chord_orbit ? 1 : 0) << "\n";
+    out << "fleet_cohesion=" << (s.camera.fleet_cohesion ? 1 : 0) << "\n";  // #157
 }
 
 // ---- Keyboard ----

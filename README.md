@@ -52,7 +52,7 @@ Some numbers, from 2026-11-29: about 555,000 lines of C++ in `engine/` (tests in
 the launcher, 241 required synthetic test entries that run on every change, and 357 closed and 112 open issues.
 
 The work currently goes to tier-1 and tier-2 parity with the retail game (see [How correctness is
-checked](#how-correctness-is-checked)), with named exceptions for mod support, fleet groups, the upscalers and the
+checked](#how-correctness-is-checked)), with named exceptions for mod support, fleet groups, fleet cohesion and names, the upscalers and the
 architecture work (`docs/DECISIONS.md "Current focus: parity tiers 1 and 2 only"`).
 
 ## Goals
@@ -112,8 +112,8 @@ than MSVC, and loading the original game's save files. The port has its own save
 | Free camera | Adjustable field of view, full 360° tactical camera rotation, and W A S D camera movement |
 | Queued orders | Shift+click queues orders; the HUD draws each unit's queue as a numbered dotted path |
 | Squadron wings | Select all your fighters or all your bombers at once (F2 / F3) |
-| Fleet and ship names | Name and rename your own fleets and ships; names are kept in saves |
-| Fleet cohesion | Toggle (O) between ships flying at their own speeds and the whole fleet keeping pace with its slowest ship |
+| Fleet and ship names | Name and rename your own fleets and ships; names are kept in saves and shown on the galaxy map and in battles |
+| Fleet cohesion | Toggle (O, or click the HUD line) between ships flying at their own speeds and the whole fleet keeping pace and shape with its slowest ship |
 | Fleet groups (optional) | Persistent, nameable unit groups in battle that can be locked into formation, merged and split |
 | Mission holocron | Opens by itself at the start of a new campaign instead of only flashing its button |
 
@@ -136,7 +136,8 @@ diagnostics. It reads Workshop state from Steam's own files and contains no Valv
 
 - A multi-threaded, deterministic simulation: identical results with 0, 1, 4 or 16 worker threads.
 - Save and load across galactic conquest, battles, AI and Lua scripts, plus replays of recorded orders.
-- A repeatable benchmark with fixed saves, recorded orders and a scripted camera.
+- A repeatable benchmark with fixed saves, recorded orders and a scripted camera, run from the command line or from the
+  main menu's Benchmark screen (median, p99 and worst frame time per scene; Escape cancels).
 - Lua 5.0.2, the same version the original uses, so scripts keep their behaviour.
 
 ## Architecture
@@ -331,9 +332,21 @@ policy), [docs/SIMULATION.md](docs/SIMULATION.md) (determinism, parity tiers, ch
 
 ## Performance examples
 
-The simulation runs at 30 ticks per second, so one tick has 33.3 ms. The budget is a tick p99 below 16.7 ms (half a
-tick) and no tick above 33.3 ms. The p99 is far inside it in every test scenario (the worst is 2.2 ms). The one miss
-is the first tick of a battle, which does the one-off setup: 42 to 139 ms, down from 57 to 193 ms.
+The simulation runs at 30 ticks per second. The budget is a tick p99 below 16.7 ms (half a tick) and no tick above
+33.3 ms. The first battle tick includes one-off setup. Its median came in under 33.3 ms in all five scenes in the
+results reported on 2026-12-04.
+
+| First battle tick | Before | After |
+| --- | --- | --- |
+| Space skirmish (Geonosis) | 43.3 ms | 16.78 ms |
+| Campaign space | 51.5 ms | 18.27 ms |
+| Campaign space with a station | 63.0 ms | 18.74 ms |
+| Land skirmish (Utapau) | 105.7 ms | 28.83 ms |
+| Campaign land | 105.1 ms | 27.84 ms |
+
+The first-tick figures are medians of four headless profiler runs. In each 1,500-tick run, zero ticks exceeded 33.33 ms
+and the before-and-after simulation checksums matched.
+[#1158](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/1158)
 
 | Example | Before | After |
 | --- | --- | --- |
@@ -349,6 +362,8 @@ is the first tick of a battle, which does the one-off setup: 42 to 139 ms, down 
 | Draw-list build / sort with 2,000 ships on screen | 0.88 / 0.19 ms | 0.67 / 0.09 ms |
 | Space skirmish with a battlefield-sized asteroid (EAW-Remake mod), mean tick ² | 60.9 ms | 1.5 ms (40x faster) |
 | Galactic AI state check per frame, FoC galaxy (cached per entry) ³ | 50.3 µs | 25.4 µs |
+| Land battle, tick p50 with six workers ⁴ | 2.87–2.92 ms | 1.81–1.86 ms (36% lower) |
+| Land battle, tick p50 with the optional dedicated tactical AI thread ⁵ | 11.37 ms | 2.70 ms |
 
 ¹ One AI perception check scanned every unit type name for every open build pad, 66,749 times at about 0.38 ms each.
 It now looks the type up once per call, with no change in output. The skirmish's ticks above 33.3 ms went from 7 to 1
@@ -364,6 +379,14 @@ obstacle and barely change.
 changes, with a bit-identical checksum (120 s of galactic time, 2026-11-23,
 [#403](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/403)).
 
+⁴ The ranges cover two benchmark rounds with six workers, before and after the tactical AI checksum was parallelised
+(reported 2026-11-27).
+[#667](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/667)
+
+⁵ The AI gathers production data in one pass per player. Both builds used default workers and had the dedicated
+tactical AI thread enabled for all three timed runs. The final rebased build measured 2.73 ms (reported 2026-11-27).
+[#747](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/747)
+
 The job system also scales: a large pathfinding search runs 7.9x faster on 8 workers and 12x faster on 15, with
 identical results at every worker count.
 
@@ -371,7 +394,7 @@ How these were measured: the engine's own tick profiler (`alamo_headless --profi
 Ryzen 7 7800X3D (8 cores, 16 threads) with a Radeon RX 9070 XT, Windows 11, an MSVC release build, the median of 3 runs
 on a quiet machine unless noted. The numbers come from the project's earlier checkout (2026-10-30 to 2026-11-14)
 unless a note gives a later date, and compare the port with its own earlier builds. **There is no side-by-side benchmark against the original game yet.**
-The full measurement log, with every table and the fixes that were tried and not shipped, is
+The measurement log for the earlier checkout, with every table and the fixes that were tried and not shipped, is
 [legacy docs/PERFORMANCE.md](https://github.com/Gabriel-Barney/Empire-at-war-vulkan-old/blob/7f911b51f0d12d0d10e8218e726af3d7ace5d9c5/docs/PERFORMANCE.md).
 
 ## Roadmap and progress
@@ -386,7 +409,7 @@ playable as a flowchart, with live progress read from the GitHub issues. In shor
 | Campaigns and menus | Fleet groups phases 1 to 3, UI art and fonts' code work (2026-12-02) | UI art and fonts' retail captures, playtests and by-eye checks, audio, story campaigns end to end, fleet groups' last issue |
 | Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, asset salvage, registry, stacks and saves | Data values and limits, the mod corpus and grades |
 | Graphics and performance | FSR and XeSS upscaling, built | Their in-game checks, multithreading and smooth ticks, the parallel simulation redesign |
-| Benchmark (side goal) | Benchmark core, rendered runs, stress scenes and reports | In-game benchmark screen |
+| Benchmark (side goal) | Benchmark core, rendered runs, stress scenes and reports, in-game benchmark screen (#160) | |
 | Architecture (side goal) | A0, A2, A3, A4, A5 | A1's galactic fleet picking rule (#926); the audit's roadmap issue closes with it |
 | Parity and QA | | Milestone 1 parity check, full QA pass |
 

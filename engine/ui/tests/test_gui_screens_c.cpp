@@ -1524,6 +1524,58 @@ void test_controls() {
         CHECK(fe.top() == "IDD_MAIN_MENU_DIALOG");
         CHECK(std::string(menu_action_name(MenuAction::Kind::LaunchMod)) == "LaunchMod");
     }
+    // #160: the benchmark screen. The port's main-menu Benchmark button (shown only with a bench_scenes provider) opens
+    // IDD_PORT_BENCH_DIALOG; a runnable row shows the results (a hint before the first run) and enables Run, a row that
+    // cannot run shows its note and leaves Run off; Run reports the row; results arriving show; Back / Esc return to the
+    // main menu and the selection is kept.
+    {
+        Env env;
+        CHECK(env.script.merge(kPortDialogsRc) && env.script.extend(kPortDialogExtensionsRc) && env.gui.has_dialog(kPortBenchDialog));
+        {  // no provider: no button
+            FrontEnd fe0;
+            fe0.init(env.gui, {}, MenuProviders{});
+            fe0.show_main_menu();
+            const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
+            CHECK(m && m->get("IDC_PORT_MAIN_MENU_BENCHMARK") && !m->get("IDC_PORT_MAIN_MENU_BENCHMARK")->visible);
+        }
+        FrontEnd fe;
+        MenuProviders p;
+        p.bench_scenes = [] {
+            return std::vector<BenchMenuEntry>{{"full", U"Full run", true, {}},
+                                               {"space_battle_game", U"Space battle game  (30 s)", true, {}},
+                                               {"water_battle", U"Water battle  (not made)", false, {U"Water battle: cannot run", U"make it"}}};
+        };
+        fe.init(env.gui, {}, p);
+        fe.show_main_menu();
+        const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
+        CHECK(m && m->get("IDC_PORT_MAIN_MENU_BENCHMARK") && m->get("IDC_PORT_MAIN_MENU_BENCHMARK")->visible);
+        std::vector<MenuAction> acts;
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_MENU_DIALOG", "IDC_PORT_MAIN_MENU_BENCHMARK")}, InputFrame{}, acts);
+        CHECK(fe.top() == kPortBenchDialog && acts.empty());
+        GuiDialog* d = env.gui.find(kPortBenchDialog);
+        CHECK(d && d->get("IDC_PORT_BENCH_LIST")->items.size() == 3 && d->get("IDC_PORT_BENCH_LIST")->selected == 0 &&
+              d->get("IDC_PORT_BENCH_RUN")->enabled && d->get("IDC_PORT_BENCH_RESULTS")->items.size() == 1);
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortBenchDialog, "IDC_PORT_BENCH_LIST", 2)}, InputFrame{}, acts);
+        CHECK(d && !d->get("IDC_PORT_BENCH_RUN")->enabled &&
+              d->get("IDC_PORT_BENCH_RESULTS")->items == (std::vector<std::u32string>{U"Water battle: cannot run", U"make it"}));
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortBenchDialog, "IDC_PORT_BENCH_RUN")}, InputFrame{}, acts);
+        CHECK(acts.empty());  // Run is off for it
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortBenchDialog, "IDC_PORT_BENCH_LIST", 1)}, InputFrame{}, acts);
+        CHECK(d && d->get("IDC_PORT_BENCH_RUN")->enabled);
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortBenchDialog, "IDC_PORT_BENCH_RUN")}, InputFrame{}, acts);
+        CHECK(acts.size() == 1 && acts[0].kind == MenuAction::Kind::RunBenchmark && acts[0].bench == "space_battle_game");
+        fe.set_bench_results({U"Space battle game: ok", U"  Frame time (ms): median 8.00, p99 12.00, worst 20.00"});
+        CHECK(d && d->get("IDC_PORT_BENCH_RESULTS")->items.size() == 2 && d->get("IDC_PORT_BENCH_RESULTS")->items[0] == U"Space battle game: ok");
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Cancel, kPortBenchDialog, "")}, InputFrame{}, acts);
+        CHECK(fe.top() == "IDD_MAIN_MENU_DIALOG");
+        acts.clear();
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_MENU_DIALOG", "IDC_PORT_MAIN_MENU_BENCHMARK")}, InputFrame{}, acts);
+        d = env.gui.find(kPortBenchDialog);
+        CHECK(d && d->get("IDC_PORT_BENCH_LIST")->selected == 1 && d->get("IDC_PORT_BENCH_RESULTS")->items.size() == 2);
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortBenchDialog, "IDC_CANCEL_BUTTON")}, InputFrame{}, acts);
+        CHECK(fe.top() == "IDD_MAIN_MENU_DIALOG");
+        CHECK(std::string(menu_action_name(MenuAction::Kind::RunBenchmark)) == "RunBenchmark");
+    }
     // t36 (QA V6): every way out of Camera and Controls lands on the Options page that opened it, not the pause menu. Real
     // mouse clicks and Esc through the GUI; the pause menu stays underneath.
     {

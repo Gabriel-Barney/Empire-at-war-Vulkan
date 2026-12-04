@@ -232,6 +232,7 @@ const char* menu_action_name(MenuAction::Kind k) {
         case MenuAction::Kind::TestAudioSpeech: return "TestAudioSpeech";
         case MenuAction::Kind::StopAudioTest: return "StopAudioTest";
         case MenuAction::Kind::TutorialSuggested: return "TutorialSuggested";
+        case MenuAction::Kind::RunBenchmark: return "RunBenchmark";
     }
     return "?";
 }
@@ -296,12 +297,26 @@ BEGIN
     PUSHBUTTON      "TEXT_BUTTON_BACK",IDC_CANCEL_BUTTON,14,398,160,24
     PUSHBUTTON      "Launch",IDC_PORT_MODS_LAUNCH,586,398,160,24
 END
+IDD_PORT_BENCH_DIALOG DIALOGEX 0, 0, 760, 440
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP
+CAPTION "Dialog"
+FONT 8, "MS Sans Serif", 0, 0, 0x0
+BEGIN
+    LTEXT           "Benchmark",IDC_STATIC_MEDIUM,17,10,483,17
+    LTEXT           "Scenes",IDC_PORT_BENCH_LIST_TEXT,16,40,320,16
+    LISTBOX         IDC_PORT_BENCH_LIST,16,58,320,326,LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Results",IDC_PORT_BENCH_RESULTS_TEXT,350,40,394,16
+    LISTBOX         IDC_PORT_BENCH_RESULTS,350,58,394,326,LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "TEXT_BUTTON_BACK",IDC_CANCEL_BUTTON,14,398,160,24
+    PUSHBUTTON      "Run",IDC_PORT_BENCH_RUN,586,398,160,24
+END
 )RC";
 
 const char* const kPortDialogExtensionsRc = R"RC(
 IDD_MAIN_MENU_DIALOG DIALOGEX 0, 0, 512, 1024
 BEGIN
     PUSHBUTTON      "Mods",IDC_PORT_MAIN_MENU_MODS,265,742,236,22
+    PUSHBUTTON      "Benchmark",IDC_PORT_MAIN_MENU_BENCHMARK,265,766,236,22
 END
 IDD_MAIN_OPTIONS_DIALOG DIALOGEX 0, 0, 512, 1024
 BEGIN
@@ -1291,6 +1306,38 @@ void FrontEnd::set_mod_report(std::string_view id, std::vector<std::u32string> l
         if (GuiDialog* d = gui_->find(kPortModsDialog)) show_mod_report(*d);
 }
 
+// #160: the benchmark screen. The rows come from the host when the dialog opens; the selection is kept between openings.
+// A runnable row shows the last run's results (set_bench_results), one that cannot run shows its note.
+void FrontEnd::fill_bench(GuiDialog& d) {
+    bench_rows_ = p_.bench_scenes ? p_.bench_scenes() : std::vector<BenchMenuEntry>{};
+    d.set_text("IDC_STATIC_MEDIUM", gui_->port_text(U"Benchmark"));
+    d.set_text("IDC_PORT_BENCH_LIST_TEXT", gui_->port_text(U"Scenes"));
+    d.set_text("IDC_PORT_BENCH_RESULTS_TEXT", gui_->port_text(U"Results"));
+    d.set_text("IDC_PORT_BENCH_RUN", gui_->port_text(U"Run"));
+    std::vector<std::u32string> rows;
+    for (const BenchMenuEntry& r : bench_rows_) rows.push_back(r.label);
+    if (bench_selected_ < 0 || static_cast<size_t>(bench_selected_) >= bench_rows_.size()) bench_selected_ = bench_rows_.empty() ? -1 : 0;
+    d.set_items("IDC_PORT_BENCH_LIST", std::move(rows), bench_selected_);
+    show_bench_results(d);
+}
+
+void FrontEnd::show_bench_results(GuiDialog& d) {
+    const BenchMenuEntry* row =
+        bench_selected_ >= 0 && static_cast<size_t>(bench_selected_) < bench_rows_.size() ? &bench_rows_[static_cast<size_t>(bench_selected_)] : nullptr;
+    std::vector<std::u32string> items;
+    if (row && !row->runnable) items = row->note;
+    else if (!bench_results_.empty()) items = bench_results_;
+    else items.push_back(gui_->port_text(U"Choose a scene and press Run. Escape stops a run."));
+    d.set_items("IDC_PORT_BENCH_RESULTS", std::move(items), -1);
+    d.enable("IDC_PORT_BENCH_RUN", row && row->runnable);
+}
+
+void FrontEnd::set_bench_results(std::vector<std::u32string> lines) {
+    bench_results_ = std::move(lines);
+    if (gui_)
+        if (GuiDialog* d = gui_->find(kPortBenchDialog)) show_bench_results(*d);
+}
+
 namespace {
 constexpr char kSaveKeySep = '\x1f';  // before each level of a group key path
 }  // namespace
@@ -1654,6 +1701,9 @@ void FrontEnd::setup(GuiDialog& d) {
         const bool mods = p_.mods && gui_->has_dialog(kPortModsDialog);
         d.show("IDC_PORT_MAIN_MENU_MODS", mods);
         if (mods) d.set_text("IDC_PORT_MAIN_MENU_MODS", gui_->port_text(U"Mods"));
+        const bool bench = p_.bench_scenes && gui_->has_dialog(kPortBenchDialog);  // #160
+        d.show("IDC_PORT_MAIN_MENU_BENCHMARK", bench);
+        if (bench) d.set_text("IDC_PORT_MAIN_MENU_BENCHMARK", gui_->port_text(U"Benchmark"));
         close_multiplayer_gap(d);
     } else if (ascii_iequals(n, kSingle)) {
         d.set_items("IDC_HINT_LIST", {});  // hidden until a button is hovered (legacy docs/re/UI.md §4.5 "Hint list")
@@ -1709,6 +1759,8 @@ void FrontEnd::setup(GuiDialog& d) {
         fill_port_controls(d, p_.camera_settings ? p_.camera_settings() : CameraSettings{});
     } else if (ascii_iequals(n, kPortModsDialog)) {
         fill_mods(d);
+    } else if (ascii_iequals(n, kPortBenchDialog)) {
+        fill_bench(d);
     } else if (ascii_iequals(n, kAudio)) {
         audio_before_ = p_.audio ? p_.audio() : AudioVolumes{};
         fill_audio(d, audio_before_);
@@ -1842,7 +1894,7 @@ void FrontEnd::on_cancel(const GuiEvent& e, std::vector<MenuAction>& out) {
         out.push_back(act(MenuAction::Kind::ResumeGame));
         return;
     }
-    if (ascii_iequals(n, kSingle) || ascii_iequals(n, kOptions) || ascii_iequals(n, kPortModsDialog)) {
+    if (ascii_iequals(n, kSingle) || ascii_iequals(n, kOptions) || ascii_iequals(n, kPortModsDialog) || ascii_iequals(n, kPortBenchDialog)) {
         go(kMain);
         return;
     }
@@ -1899,6 +1951,14 @@ void FrontEnd::on_change(const GuiEvent& e, std::vector<MenuAction>& out) {
             MenuAction a = act(MenuAction::Kind::CheckMod);
             a.mod = mod_selected_;
             out.push_back(std::move(a));
+        }
+        return;
+    }
+    if (ascii_iequals(n, kPortBenchDialog)) {  // #160: a row selected -> its results or note, Run on / off
+        if (e.control == "IDC_PORT_BENCH_LIST" && e.kind == GuiEvent::Kind::SelectionChanged && e.value >= 0 &&
+            static_cast<size_t>(e.value) < bench_rows_.size()) {
+            bench_selected_ = e.value;
+            show_bench_results(*d);
         }
         return;
     }
@@ -2004,6 +2064,8 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
                 a.mod = mod_selected_;
                 out.push_back(std::move(a));
             }
+        } else if (is("IDC_PORT_MAIN_MENU_BENCHMARK")) {  // #160
+            go(kPortBenchDialog);
         } else if (is("IDC_MENU_CREDITS")) out.push_back(act(MenuAction::Kind::ShowCredits));
         else if (is("IDC_MAIN_MENU_EXIT2")) {
             quit_action_ = "exit";
@@ -2281,6 +2343,16 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
         } else if (is("IDC_PORT_MODS_LAUNCH") && launch && launch->enabled) {
             MenuAction a = act(MenuAction::Kind::LaunchMod);
             a.mod = mod_selected_;
+            out.push_back(std::move(a));
+        }
+    } else if (ascii_iequals(n, kPortBenchDialog) && d) {  // #160
+        const GuiControl* run = d->get("IDC_PORT_BENCH_RUN");
+        if (is("IDC_CANCEL_BUTTON")) {
+            go(kMain);
+        } else if (is("IDC_PORT_BENCH_RUN") && run && run->enabled && bench_selected_ >= 0 &&
+                   static_cast<size_t>(bench_selected_) < bench_rows_.size()) {
+            MenuAction a = act(MenuAction::Kind::RunBenchmark);
+            a.bench = bench_rows_[static_cast<size_t>(bench_selected_)].id;
             out.push_back(std::move(a));
         }
     } else if (is_port_controls(n) && d) {  // [port: Gabriel]

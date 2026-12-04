@@ -16,6 +16,8 @@
 //       after the battle setup.
 //     * #334 t03 (0x42df80 [H]): a campaign pad whose map data (0x476/1 mini 2) names a pre-placed under-construction type
 //       builds its finished type for the pad's owner at setup, the pad's child; a pad without one stays empty.
+//     * #335: a placement's x / y rotation (mini 0x12 over 05) and mini 0x2B ALT are kept as its MapPlacementPose; a mover
+//       keeps the ALT but no tilt.
 //   --every-map (slow, ALAMO_FOC_DATA / ALAMO_EAW_DATA; skipped when unset): every retail .ted map (land and space) goes
 //     through the TacticalBattle map load (start_map_battle, first battle tick): no crash, no unknown type, every company
 //     placement expanded; per-map counts of companies, hangar-off placements, extra behaviours and marker names (t08).
@@ -268,6 +270,56 @@ void test_land_preplaced_pad(const Data& d) {
             std::printf("  pre-placed pad: %u turret(s), %u on pad A for its owner, pad A's child %u, pad B empty %u, pre-placed %u\n",
                         turrets, on_a, child_a, empty_b, b.stats().pad_preplaced);
             CHECK(turrets == 1 && on_a == 1 && child_a == 1 && empty_b == 1 && b.stats().pad_preplaced == 1);
+        });
+}
+
+// #335 (MapPlacementPose): a structure placement keeps its x / y rotation as the tilt and its mini 0x2B ALT with the spawn
+// health; mini 0x12 replaces the rotation when stored (0x39ce40 writes +0x90 from it); a mover keeps the ALT but no tilt
+// (the locomotor body takes yaw alone); a placement with neither has no pose. Saved with the battle (state 31).
+void test_land_placement_pose(const Data& d) {
+    const uint32_t turret = type_of(d, "M1_Turret"), trooper = type_of(d, "S10_Trooper");
+    terrain::MapData m = land_map();
+    m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
+    m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
+    const float rot[3] = {10.0f, -20.0f, 45.0f}, copy[3] = {3.0f, 4.0f, 45.0f};
+    terrain::ObjectPlacement a = place("M1_Turret", 1000.0f, 600.0f, 0);  // tilt + ALT 2
+    std::copy(rot, rot + 3, a.rotation_deg);
+    a.placement_raw = {terrain::mk_f32x3(0x05, rot), terrain::mk_u32(0x2B, 2)};
+    m.objects.push_back(a);
+    terrain::ObjectPlacement b2 = place("M1_Turret", 1200.0f, 600.0f, 0);  // mini 0x12 wins, no 0x2B
+    std::copy(rot, rot + 3, b2.rotation_deg);
+    std::copy(copy, copy + 3, b2.rotation_copy);
+    b2.placement_raw = {terrain::mk_f32x3(0x05, rot), terrain::mk_f32x3(0x12, copy)};
+    m.objects.push_back(b2);
+    m.objects.push_back(place("M1_Turret", 1400.0f, 600.0f, 0));  // neither: no pose
+    terrain::ObjectPlacement u = place("S10_Trooper", 1000.0f, 1000.0f, 0);  // a mover: ALT 1, no tilt
+    std::copy(rot, rot + 3, u.rotation_deg);
+    u.placement_raw = {terrain::mk_f32x3(0x05, rot), terrain::mk_u32(0x2B, 1)};
+    m.objects.push_back(u);
+    run_map_battle(
+        d, true, m, make_setup(d, true), [](galactic::GalacticSim&, galactic::BattleRequest&) {},
+        [&](galactic::GalacticSim&, TacticalBattle& b, TacticalMode& tm) {
+            const objects::ObjectStore& st = tm.primary();
+            constexpr float k = 0.017453292f;
+            auto near = [](float x, float y) { return std::fabs(x - y) < 1e-5f; };
+            uint32_t ok_a = 0, ok_b = 0, none_c = 0, ok_u = 0;
+            for (const objects::ObjectHandle h : st.all_objects()) {
+                if (!st.alive(h)) continue;
+                const Vec3 p = st.position(h);
+                MapPlacementPose pose;
+                const bool has = b.map_placement_pose(st.id(h), pose);
+                if (static_cast<uint32_t>(st.type(h)) == turret) {
+                    if (p.x == 1000.0f)
+                        ok_a += has && near(pose.tilt_x, 10.0f * k) && near(pose.tilt_y, -20.0f * k) && pose.alt == 2 &&
+                                pose.spawn_health == st.health(h) ? 1u : 0u;
+                    if (p.x == 1200.0f) ok_b += has && near(pose.tilt_x, 3.0f * k) && near(pose.tilt_y, 4.0f * k) && pose.alt == -1 ? 1u : 0u;
+                    if (p.x == 1400.0f) none_c += has ? 0u : 1u;
+                }
+                if (static_cast<uint32_t>(st.type(h)) == trooper && std::fabs(p.x - 1000.0f) < 50.0f && std::fabs(p.y - 1000.0f) < 50.0f)
+                    ok_u += has && pose.tilt_x == 0.0f && pose.tilt_y == 0.0f && pose.alt == 1 ? 1u : 0u;
+            }
+            std::printf("  placement pose: tilt + ALT %u, mini 0x12 %u, none %u, mover %u\n", ok_a, ok_b, none_c, ok_u);
+            CHECK(ok_a == 1 && ok_b == 1 && none_c == 1 && ok_u == 1);
         });
 }
 
@@ -824,6 +876,7 @@ int main(int argc, char** argv) {
     test_land_shared_memory(*d);  // #70 t07
     test_land_unmatched_memory(*d);  // #70 follow-up
     test_land_preplaced_pad(*d);     // #334 t03
+    test_land_placement_pose(*d);    // #335
     std::printf("map1: space start (starbase pick, escorts, camera focus)\n");
     test_space(*d);
     std::printf("map1: a map special weapon stays registered (#57 t05)\n");

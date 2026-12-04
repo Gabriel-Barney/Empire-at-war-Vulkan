@@ -53,6 +53,7 @@
     REBUILT(deferred_compose_, "host setup (the host runs coordinator_update)") \
     SAVED(form_serial_, unhashed) \
     SAVED(coord_serial_, unhashed) \
+    SAVED(cohesion_serial_, unhashed) \
     REBUILT(fhooks_, "host callbacks, set again by the loader") \
     REBUILT(fly_hooks_, "host callbacks") \
     REBUILT(deploy_clip_, "host callback") \

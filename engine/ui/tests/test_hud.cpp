@@ -2337,6 +2337,83 @@ void test_tactical_cohesion_line() {
     hud.build(fr, {}, {});
     CHECK(hud.draw_list().digest() == retail);
     std::printf("cohesion: retail planet panel digest %016llx\n", static_cast<unsigned long long>(retail));
+    // #157: the line is a button. Its hit box covers the drawn text; a left click there is FleetCohesionToggle, and
+    // the hovered line is drawn light blue. Without a line there is no hit box.
+    bool no_box = true;
+    for (const HudHitBox& b : hud.hit_boxes()) no_box = no_box && b.component != kCohesionHitId;
+    CHECK(no_box);
+    fr.cohesion_text = U"Fleet cohesion: Tight (O)";
+    const hud_test::TextRect line = hud_test::planet_panel_texts(hud, fr).cohesion;
+    hud.build(fr, {}, {});
+    HudHitBox cbox{};
+    bool found = false;
+    for (const HudHitBox& b : hud.hit_boxes())
+        if (b.component == kCohesionHitId) {
+            cbox = b;
+            found = true;
+        }
+    CHECK(found);
+    CHECK(cbox.min.x <= line.x0 + 0.5f && cbox.max.x >= line.x1 - 0.5f && cbox.min.y <= line.y0 + 2.0f && cbox.max.y >= line.y1 - 2.0f);
+    const Vec2f c{0.5f * (cbox.min.x + cbox.max.x), 0.5f * (cbox.min.y + cbox.max.y)};
+    const Vec2f px = hud.canvas().canvas_to_pixel(c.x, c.y);
+    RoutedInput ri;
+    ri.hover_component = hud.hit_test(static_cast<int32_t>(px.x), static_cast<int32_t>(px.y));
+    CHECK(ri.hover_component == kCohesionHitId);
+    ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, kCohesionHitId, 0, 0},
+              {HudPointerEvent::Kind::Release, Button::Left, kCohesionHitId, 0, 0},
+              {HudPointerEvent::Kind::Click, Button::Left, kCohesionHitId, 0, 0}};
+    std::vector<commands::EventData> cmds;
+    std::vector<HudAction> acts;
+    const uint64_t plain = hud.draw_list().digest();
+    hud.update_input(ri, false, false, 1.0, cmds, &acts);
+    CHECK(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::FleetCohesionToggle &&
+          acts[0].component == kCohesionHitId);
+    hud.build(fr, {}, {});  // hovered: light blue
+    CHECK(hud.draw_list().digest() != plain);
+    ri.hover_component = -1;
+    ri.hud.clear();
+    acts.clear();
+    hud.update_input(ri, false, false, 1.1, cmds, &acts);
+    hud.build(fr, {}, {});
+    CHECK(acts.empty() && hud.draw_list().digest() == plain);
+}
+
+// #157 (docs/DECISIONS.md "Fleet and ship names"): a named ship has its own selection portrait, and that portrait's
+// tooltip is its name; unnamed ships of its type share one portrait without a tooltip. Without names the panel is as before.
+void test_tactical_named_portraits() {
+    std::vector<HudUnit> units(3);
+    for (size_t i = 0; i < units.size(); ++i) {
+        units[i].id = static_cast<uint32_t>(10 + i);
+        units[i].type = 1;
+        units[i].owner = 0;
+        units[i].selected = true;
+    }
+    std::vector<SelectedGroup> g = group_selection(units);
+    CHECK(g.size() == 1 && g[0].ids.size() == 3 && g[0].name.empty());
+    units[1].name = U"Home One";
+    g = group_selection(units);
+    CHECK(g.size() == 2 && g[0].ids == (std::vector<uint32_t>{10, 12}) && g[0].name.empty() && g[1].ids == (std::vector<uint32_t>{11}) &&
+          g[1].name == U"Home One");
+    const ComponentTable t = hud_test::load_table();
+    const TextureAtlas atlas = hud_test::make_atlas();
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    TacticalHud hud;
+    hud.init(t, atlas, fonts);
+    hud.resize(1024, 768);
+    std::vector<HudTypeInfo> types(2);
+    TacticalHudFrame fr;
+    fr.world.view = top_view(1024, 768);
+    hud.build(fr, units, types);
+    const int32_t s0 = t.find("s_select_00"), s1 = t.find("s_select_01");
+    CHECK(s0 >= 0 && s1 >= 0);
+    if (s0 < 0 || s1 < 0) return;
+    CHECK(hud.panel_groups().size() == 2);
+    CHECK(hud.buttons().state(static_cast<uint32_t>(s0)).tooltip_text.empty());
+    CHECK(hud.buttons().state(static_cast<uint32_t>(s1)).tooltip_text == U"Home One");
+    units[1].name.clear();  // the name is gone (or another selection): no tooltip left on the slot
+    hud.build(fr, units, types);
+    CHECK(hud.panel_groups().size() == 1 && hud.buttons().state(static_cast<uint32_t>(s1)).tooltip_text.empty());
 }
 
 }  // namespace
@@ -2362,6 +2439,7 @@ int main() {
     test_tactical_hud_fleet_outline();  // #178
     test_tactical_panels();
     test_tactical_cohesion_line();  // #597
+    test_tactical_named_portraits();  // #157
     g_fail += run_stage2_tests();
     if (g_fail) {
         std::printf("alamo_ui_hud_tests: %d failure(s)\n", g_fail);

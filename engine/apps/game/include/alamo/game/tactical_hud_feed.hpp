@@ -67,6 +67,9 @@ struct TacticalHudView {
     const ui::HudConstants* consts = nullptr;
     // #1058: the Ctrl+N group (0..9) an object id is in, -1 none (the host's SimHost::control_group); empty: no digits.
     std::function<int8_t(uint32_t)> control_group;
+    // [port: Gabriel 2026-12-04] #157: the local player's own name for the galactic unit a battle object came from (""
+    // none); read for the selected own units (HudUnit::name). Empty: no names (a skirmish has no galactic units).
+    std::function<std::u32string(uint32_t)> unit_name;
     // command buttons
     bool interface_hidden = false;
     bool objectives_hidden = false;

@@ -419,6 +419,7 @@ void options_round_trip() {
     p.camera.fleet_groups = true;  // #175
     p.camera.tactical_camera_mode = ui::TacticalCameraMode::Tactical360;
     p.camera.chord_orbit = true;
+    p.camera.fleet_cohesion = true;  // #157
     p.tactical_fov_set = true;
     ui::HotkeyTable t;
     ui::HotkeyBinding b = t.binding(20);
@@ -445,10 +446,11 @@ void options_round_trip() {
         CHECK(!g3.auto_resolve && g3.abilities_autofire);
     }
     CHECK(std::fabs(q.camera.tactical_fov_deg - 70.0f) < 1e-3f && q.camera.queue_mods == 2 && q.tactical_fov_set &&
-          q.camera.show_path_lines && q.camera.fleet_groups &&
+          q.camera.show_path_lines && q.camera.fleet_groups && q.camera.fleet_cohesion &&
           q.camera.tactical_camera_mode == ui::TacticalCameraMode::Tactical360 && q.camera.chord_orbit);
-    CHECK(!game::OptionsProfile{}.camera.fleet_groups &&
-          game::OptionsProfile{}.camera.tactical_camera_mode == ui::TacticalCameraMode::CurrentControls &&
+    CHECK(!game::OptionsProfile{}.camera.fleet_groups);  // off by default
+    CHECK(!game::OptionsProfile{}.camera.fleet_cohesion);  // #157: Loose by default
+    CHECK(game::OptionsProfile{}.camera.tactical_camera_mode == ui::TacticalCameraMode::CurrentControls &&
           !game::OptionsProfile{}.camera.chord_orbit);  // rollout defaults: Current Controls, chord_orbit off
     // #175: a new game has fleet groups when the option or --fleet-groups says so.
     ui::CameraSettings off, on;

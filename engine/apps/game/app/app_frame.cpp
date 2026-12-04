@@ -488,7 +488,8 @@ void App::frame() {
         (void)ui::capture_input(win_, now_s_, dt_);  // consume the window's edges
     } else if (bench_active()) {  // BM2a: no player input - the idle frame (cursor parked, not inside: no edge scroll)
         raw = idle_frame();
-        (void)ui::capture_input(win_, now_s_, dt_);
+        // #160: Escape cancels a run the player can see (the menu's benchmark child); the key goes no further.
+        if (ui::capture_input(win_, now_s_, dt_).keys_pressed.test(ui::vk::kEscape) && !opt_.hidden) bench_cancel();
     } else {
         raw = ui::capture_input(win_, now_s_, dt_);
     }

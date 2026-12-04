@@ -51,8 +51,10 @@ struct SelectedGroup {
     float shield = -1.0f;       // mean shield fraction (< 0: none)
     uint16_t fleet = 0;         // [port] fleet group id of the units (0: none)
     bool overflow = false;      // [port] the "+N" entry: every unit past the bar's last slot (type unused)
+    std::u32string name;        // [port] #157 the units' own name (HudUnit::name; "" = the type's unnamed units)
 };
-// Selected units grouped by type, groups ordered by their lowest id [port], at most `max_groups`.
+// Selected units grouped by type, groups ordered by their lowest id [port], at most `max_groups`. [port] #157: units
+// with a name (HudUnit::name) group by type and name, so a named ship has its own portrait.
 std::vector<SelectedGroup> group_selection(std::span<const HudUnit> units, size_t max_groups = 48);
 
 // [port: Gabriel] Fleet groups (docs/DECISIONS.md "Fleet groups: exception to the current focus"): one of the local
@@ -304,6 +306,8 @@ struct HudAbilityPalette {
     uint32_t unit = 0;
     Vec2f click_px{};  // pixels, +Y down
 };
+// [port: Gabriel 2026-12-04] #157: the hit-box id of the fleet cohesion line (a left click: HudAction FleetCohesionToggle)
+inline constexpr int32_t kCohesionHitId = 0x45000000;
 inline constexpr int32_t kPaletteHitBase = 0x44000000;  // hit ids: + row x 2 (+ 1 for the row's text bar)
 inline constexpr float kPaletteReach = 150.0f;           // 0x2ff5a0: closed once the cursor is farther (GUI units)
 
@@ -648,6 +652,7 @@ private:
     int32_t obj_back_ = -1, obj_header_ = -1, obj_text_ = -1, obj_icon_ = -1;
     std::vector<std::vector<uint32_t>> wing_ids_;  // [port: Gabriel] members per wing button of the last build
     int32_t wing_hover_ = -1;                      // wing button under the cursor (index), -1 none
+    bool cohesion_hover_ = false;                  // [port] #157 the fleet cohesion line is under the cursor
     // [port: Gabriel] fleet groups (#174): every member per header tab of the last build, and each drawn panel slot's
     // rectangle (centre, size, layer; size 0 = not drawn).
     std::vector<std::vector<uint32_t>> fleet_tab_ids_;
