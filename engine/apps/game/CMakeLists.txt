@@ -76,6 +76,7 @@ if(TARGET alamo_ui)  # pause_event (orders.hpp)
   target_link_libraries(alamo_game_core PUBLIC alamo_ui)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_UI=1)
   target_sources(alamo_game_core PRIVATE src/world_pick.cpp)  # tactical world pick tests (world_pick.hpp)
+  target_sources(alamo_game_core PRIVATE src/galactic_pick.cpp)  # #926 the galactic click / drag routing (galactic_pick.hpp)
 endif()
 if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
   target_link_libraries(alamo_game_core PUBLIC alamo_ui_hud)
@@ -207,6 +208,15 @@ if(TARGET alamo_ui)
   target_link_libraries(alamo_game_world_pick_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
   add_test(NAME alamo_game_world_pick_tests COMMAND alamo_game_world_pick_tests)
   set_tests_properties(alamo_game_world_pick_tests PROPERTIES TIMEOUT 120)
+endif()
+
+# Data-free (#926): the galactic click / drag routing (galactic_pick.hpp): a left click on a fleet inside its planet's
+# sphere, right-click move targets (revealed planets, orbiting fleets as their planet), drag-to-move.
+if(TARGET alamo_ui)
+  add_executable(alamo_game_galactic_pick_tests tests/test_galactic_pick.cpp)
+  target_link_libraries(alamo_game_galactic_pick_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+  add_test(NAME alamo_game_galactic_pick_tests COMMAND alamo_game_galactic_pick_tests)
+  set_tests_properties(alamo_game_galactic_pick_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # Data-free (#806): the sim-tick gate (one check per hold reason, the schedules) and the retreat routing (sim_gate.hpp).
