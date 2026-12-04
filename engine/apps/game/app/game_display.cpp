@@ -651,14 +651,51 @@ void apply_detail_options(render::RecordOptions& o, const ui::AdvancedVideoSetti
 
 // CreateProcessW on GetModuleFileNameW; `args` is already quoted (mod_picker.hpp windows_command_line). #137: the
 // arguments are UTF-8 (main's arguments come from the wide command line, host_text.hpp), the exe path stays wide.
-bool relaunch_self(const std::string& args, std::string* err) {
+namespace {
+std::wstring self_exe_wide() {
     std::wstring exe(32768, L'\0');
     const DWORD n = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
-    if (n == 0 || n >= exe.size()) {
-        if (err) *err = "GetModuleFileNameW failed";
-        return false;
-    }
+    if (n == 0 || n >= exe.size()) return {};
     exe.resize(n);
+    return exe;
+}
+}  // namespace
+
+std::string self_exe_path() {
+    const std::wstring exe = self_exe_wide();
+    return exe.empty() ? std::string() : host_utf8(std::filesystem::path(exe));
+}
+
+bool relaunch_self(const std::string& args, std::string* err) {
+    void* process = start_self(args, err);
+    if (!process) return false;
+    CloseHandle(static_cast<HANDLE>(process));
+    return true;
+}
+
+bool child_finished(void*& process, int& exit_code) {
+    if (!process) return true;
+    if (WaitForSingleObject(static_cast<HANDLE>(process), 0) != WAIT_OBJECT_0) return false;
+    DWORD code = 0;
+    exit_code = GetExitCodeProcess(static_cast<HANDLE>(process), &code) ? static_cast<int>(code) : -1;
+    CloseHandle(static_cast<HANDLE>(process));
+    process = nullptr;
+    return true;
+}
+
+void show_app_window(void* hwnd, bool show) {
+    const HWND w = static_cast<HWND>(hwnd);
+    if (!w) return;
+    ShowWindow(w, show ? SW_SHOW : SW_HIDE);
+    if (show) SetForegroundWindow(w);
+}
+
+void* start_self(const std::string& args, std::string* err) {
+    const std::wstring exe = self_exe_wide();
+    if (exe.empty()) {
+        if (err) *err = "GetModuleFileNameW failed";
+        return nullptr;
+    }
     std::wstring wargs;
     if (!args.empty()) {
         const int an = MultiByteToWideChar(CP_UTF8, 0, args.c_str(), static_cast<int>(args.size()), nullptr, 0);
@@ -689,11 +726,10 @@ bool relaunch_self(const std::string& args, std::string* err) {
     }
     if (!CreateProcessW(exe.c_str(), wline.data(), nullptr, nullptr, inherit, flags, nullptr, nullptr, &si, &pi)) {
         if (err) *err = "CreateProcessW failed (error " + std::to_string(GetLastError()) + ")";
-        return false;
+        return nullptr;
     }
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
+    return pi.hProcess;
 }
 
 }  // namespace alamo::game

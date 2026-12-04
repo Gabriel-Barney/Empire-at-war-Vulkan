@@ -771,3 +771,18 @@ names the chunk. A skeleton would move the map load's derived state (cash points
 statistics and team swap, the type tables' order) from "made again by setup" to "saved or recomputed". That changes every battle
 load and likely the battle save version, for roughly 600 to 1,000 lines in about 12 files, and each moved item is a new
 place for the next escape.
+
+## The benchmark screen runs each scene as a child process
+
+Gabriel, 2026-12-03 (#160 preplanning decisions).
+
+The main menu's Benchmark screen (`app_bench_menu.cpp`, `game/bench_menu.hpp`) runs a scene as a child
+`alamo_game --game <root> --bench-scenario <scene> --bench-report <file>`, the base game without mod arguments. The menu
+window hides and stops drawing until the child ends, then reads the report back. Escape in the child cancels the run:
+result `cancelled`, exit 4. The scenes come from `<exe>/../bench_scenarios` (`--bench-scenes DIR` overrides); a missing,
+incomplete or stale scene shows which one and the command that makes it. Reports go to
+`%LOCALAPPDATA%\alamo\Benchmarks\<scene>-<time>.json`.
+
+Why: the benchmark is a whole-process mode. Its preset sets the window size, present mode and audio backend before the
+window exists, and the CRC cadence is set for the process; an in-process run would have to undo all of that. A child
+writes no options file (`live_input()` is false in benchmark mode), so the player's settings and saves stay untouched.

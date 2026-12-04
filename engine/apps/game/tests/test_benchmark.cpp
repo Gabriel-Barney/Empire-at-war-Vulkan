@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "alamo/game/benchmark.hpp"
+#include "alamo/game/bench_menu.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/benchmark_save.hpp"
 #include "alamo/game/benchmark_scenario.hpp"
@@ -529,6 +530,98 @@ void test_stale_scene_exe(const std::string& exe) {
     fs::remove_all(dir, ec);
 }
 
+// #160: the benchmark screen's render-free half (bench_menu.hpp): the scenes folder, the scene list on a temporary
+// folder (a good scene, a missing one, a headless one, one whose save changed), the child's arguments, the report path,
+// the outcome of each exit code and the results lines read back from a report.
+void test_bench_menu() {
+    namespace fs = std::filesystem;
+    namespace bench = sim::bench;
+    CHECK(bench_menu_scene_names().size() == 3 && bench_menu_scene_names()[0] == "space_battle_game");
+    CHECK(bench_scenes_dir("C:\\b\\bin\\alamo_game.exe", "") == "C:\\b\\bench_scenarios");
+    CHECK(bench_scenes_dir("C:\\b\\bin\\alamo_game.exe", "D:\\scenes") == "D:\\scenes");
+
+    const fs::path dir = fs::temp_directory_path() / "alamo_game_benchmark_tests_menu";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const auto make = [&](const std::string& name, bench::Host host, uint64_t ticks) {
+        write_file(dir / (name + ".alsv"), "save " + name);
+        write_file(dir / (name + ".crc"), "crc " + name);
+        bench::Scenario s;
+        s.name = name;
+        s.host = host;
+        s.ticks = ticks;
+        s.save.path = name + ".alsv";
+        s.fingerprint.path = name + ".crc";
+        CHECK(bench::pin_file((dir / s.save.path).string(), s.save) && bench::pin_file((dir / s.fingerprint.path).string(), s.fingerprint));
+        std::string err;
+        CHECK(s.save_manifest((dir / (name + ".abench")).string(), &err));
+    };
+    make("space_battle_game", bench::Host::Game, 900);
+    make("nebula_battle", bench::Host::Headless, 600);
+    make("water_battle", bench::Host::Game, 450);
+    write_file(dir / "water_battle.alsv", "a save that changed");  // the pin no longer matches
+    const std::vector<BenchMenuScene> scenes = list_bench_menu_scenes(dir.string());
+    CHECK(scenes.size() == 3);
+    if (scenes.size() == 3) {
+        CHECK(scenes[0].name == "space_battle_game" && scenes[0].runnable() && scenes[0].ticks == 900);
+        CHECK(bench_scene_label(scenes[0]) == "Space battle game  (30 s)");
+        CHECK(!scenes[1].runnable() && scenes[1].problem.find("host headless") != std::string::npos);
+        CHECK(bench_scene_label(scenes[1]) == "Nebula battle  (not usable)");
+        CHECK(!scenes[2].runnable() && scenes[2].problem.rfind("incomplete:", 0) == 0);
+        const std::vector<std::string> lines = bench_scene_problem_lines(scenes[2], "D:\\scenes");
+        CHECK(lines.size() == 7 && lines[0] == "Water battle: cannot run" && lines[1].rfind("  incomplete:", 0) == 0 &&
+              lines[3] == "  D:\\scenes" && lines[5] == "  " + std::string(kBenchSceneMakeCommand));
+    }
+    fs::remove(dir / "space_battle_game.abench", ec);  // missing
+    const std::vector<BenchMenuScene> missing = list_bench_menu_scenes(dir.string());
+    CHECK(missing.size() == 3 && !missing[0].runnable() && missing[0].problem.rfind("not made yet", 0) == 0 &&
+          bench_scene_label(missing[0]) == "Space battle game  (not made)");
+    fs::remove_all(dir, ec);
+    const std::vector<BenchMenuScene> none = list_bench_menu_scenes((dir / "nowhere").string());  // no folder at all
+    CHECK(none.size() == 3 && !none[0].runnable() && !none[1].runnable() && !none[2].runnable());
+
+    std::tm t{};
+    t.tm_year = 126, t.tm_mon = 11, t.tm_mday = 4, t.tm_hour = 9, t.tm_min = 5, t.tm_sec = 7;
+    CHECK(bench_report_path("C:\\r", "water_battle", t) == "C:\\r\\water_battle-20261204-090507.json");
+    CHECK(bench_child_args("D:\\FoC", "s.abench", "r.json") ==
+          (std::vector<std::string>{"--game", "D:\\FoC", "--bench-scenario", "s.abench", "--bench-report", "r.json"}));
+    CHECK(bench_child_args("", "s.abench", "r.json") == (std::vector<std::string>{"--bench-scenario", "s.abench", "--bench-report", "r.json"}));
+
+    CHECK(bench_outcome(0) == BenchOutcome::Ok && bench_outcome(1) == BenchOutcome::Failed && bench_outcome(3) == BenchOutcome::Changed &&
+          bench_outcome(kBenchExitCancelled) == BenchOutcome::Cancelled && bench_outcome(-1073741819) == BenchOutcome::Crashed &&
+          bench_outcome(2) == BenchOutcome::Crashed);
+
+    // a report as bench_finish writes it
+    BenchReport r;
+    r.mode = "fixed";
+    r.preset = "bm-high";
+    r.device = "Test GPU";
+    r.width = 1280, r.height = 720;
+    r.frames = 1800;
+    r.frame_ms.median = 8.123, r.frame_ms.p99 = 12.5, r.frame_ms.worst = 20.0;
+    const std::string json = bench_report_json(r);
+    const std::vector<std::string> ok = bench_result_lines("space_battle_game", BenchOutcome::Ok, json, "C:\\r\\a.json");
+    CHECK(ok == (std::vector<std::string>{"Space battle game: ok", "  Frame time (ms): median 8.12, p99 12.50, worst 20.00",
+                                          "  1800 frames measured", "  Device: Test GPU", "  Resolution: 1280 x 720, preset bm-high",
+                                          "  Report: a.json"}));  // the file name: the folder is named once
+    r.result = "failed";
+    r.error = "the mission was lost";
+    r.frames = 0;
+    const std::vector<std::string> failed = bench_result_lines("water_battle", BenchOutcome::Failed, bench_report_json(r), "x.json");
+    CHECK(!failed.empty() && failed[0] == "Water battle: failed - the mission was lost" && failed.back() == "  Report: x.json");
+    CHECK(failed.size() == 4);  // no frame lines without measured frames
+    r.result = "cancelled";
+    r.error = "cancelled (Escape)";
+    const std::vector<std::string> cancelled = bench_result_lines("water_battle", BenchOutcome::Cancelled, bench_report_json(r), "x.json");
+    CHECK(!cancelled.empty() && cancelled[0] == "Water battle: cancelled");
+    const std::vector<std::string> changed = bench_result_lines("nebula_battle", BenchOutcome::Changed, "", "x.json");
+    CHECK(changed.size() == 4 && changed[0] == "Nebula battle: scenario changed" &&
+          changed[2].find(kBenchSceneMakeCommand) != std::string::npos && changed[3] == "No readable report.");
+    const std::vector<std::string> crashed = bench_result_lines("nebula_battle", BenchOutcome::Crashed, "not json", "x.json");
+    CHECK(crashed == (std::vector<std::string>{"Nebula battle: did not finish", "The run stopped without a report."}));
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--stale-exe") {  // the exe test: its own ctest entry (alamo_game_bench_stale_scene)
         test_stale_scene_exe(argv[2]);
@@ -544,6 +637,7 @@ int main(int argc, char** argv) {
     test_scenario();
     test_report_bm2();
     test_bm3();
+    test_bench_menu();  // #160
     if (g_fail) {
         std::printf("alamo_game_benchmark_tests: %d FAILED\n", g_fail);
         return 1;

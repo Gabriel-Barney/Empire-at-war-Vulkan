@@ -1758,6 +1758,7 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
             case K::ExitGame: flow_.on(ScreenEvent::Quit); break;
             case K::CheckMod: check_mod(a.mod); break;    // modc t08
             case K::LaunchMod: launch_mod(a.mod); break;
+            case K::RunBenchmark: run_bench_menu(a.bench); break;  // #160
             case K::PreviewAudio: audio_.set_volumes(a.audio.master, a.audio.sfx, a.audio.speech, a.audio.music); break;
             case K::TestAudioSfx: audio_.options_sfx_test(); break;  // #62 t01: a released SFX volume slider
             case K::TestAudioSpeech: audio_.options_speech_test(); break;  // #62 t01: a released dialog volume slider
