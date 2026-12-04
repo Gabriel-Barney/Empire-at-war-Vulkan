@@ -523,7 +523,7 @@ private:
     // #109: the pushed battle's plan VMs, built on background jobs while its setup runs (TacticalAiWorld::prebuild_plans);
     // taken over (or dropped) by ai_begin.
     std::unique_ptr<ai::PlanPrebuild> plan_prebuild_;
-    void ai_prebuild(SimHost& host, GameMode& mode);
+    void ai_prebuild(SimHost& host, GameMode& mode, bool space);
     std::vector<std::string> ai_log_;
     std::function<void()> lua_close_wait_;  // the last battle's VM-freeing job (TacticalAiWorld::release_scripts)
     void ai_begin(SimHost& host, GameMode& mode);

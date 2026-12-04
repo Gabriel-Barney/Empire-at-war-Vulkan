@@ -7,6 +7,19 @@
 
 namespace alamo::tactical::movement {
 
+float unit_radius_from_type(const objects::GameObjectTypes& t, uint32_t ti) {
+    const float soft = t.get(ti, objects::tags::Custom_Soft_Footprint_Radius);
+    if (soft > 0.0f) return soft * t.scale_factor(ti);
+    switch (t.get(ti, objects::tags::UnitCollisionClass)) {
+        case 5: return 6.0f;
+        case 6: return 10.0f;
+        case 7: return 20.0f;
+        case 8: return 40.0f;
+        case 9: return 80.0f;
+        default: return 15.0f;
+    }
+}
+
 UnitDesc unit_desc_from_type(const objects::GameObjectTypes& t, uint32_t ti) {
     UnitDesc d;
     d.max_speed = t.get(ti, objects::tags::Max_Speed);
@@ -127,19 +140,7 @@ UnitDesc unit_desc_from_type(const objects::GameObjectTypes& t, uint32_t ti) {
     d.hard_x_deployed = t.get(ti, objects::tags::Custom_Hard_XExtent_Deployed) * scale;  // s78n t23
     d.hard_y_deployed = t.get(ti, objects::tags::Custom_Hard_YExtent_Deployed) * scale;
     d.box_expansion = t.get(ti, objects::tags::MovementBoxExpansionFactor);  // s78n t20
-    const float soft = t.get(ti, objects::tags::Custom_Soft_Footprint_Radius);
-    if (soft > 0.0f) {
-        d.radius = soft * scale;
-    } else {
-        switch (d.collision_class) {
-            case 5: d.radius = 6.0f; break;
-            case 6: d.radius = 10.0f; break;
-            case 7: d.radius = 20.0f; break;
-            case 8: d.radius = 40.0f; break;
-            case 9: d.radius = 80.0f; break;
-            default: d.radius = 15.0f; break;
-        }
-    }
+    d.radius = unit_radius_from_type(t, ti);
     return d;
 }
 

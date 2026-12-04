@@ -158,7 +158,8 @@ public:
     // Battle start: builds the threat grid over `map` (players = player list size) and the zones'
     // threat-cell lists. Clears targets and the cache.
     void init(TacticalMode mode, const TacticalAiConstants& c, const Rect2& map, uint32_t players,
-              std::span<const HintZone> zones = {}, const TacticalPerceptionConfig& cfg = {});
+              std::span<const HintZone> zones = {}, const TacticalPerceptionConfig& cfg = {},
+              const ParallelFor& pf = serial_for);
     TacticalMode mode() const { return mode_; }
     TacticalPerceptionGrid& grid() { return grid_; }
     const TacticalPerceptionGrid& grid() const { return grid_; }

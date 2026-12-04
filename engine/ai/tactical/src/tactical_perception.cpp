@@ -1235,7 +1235,8 @@ std::vector<uint32_t> StdextHashOrder::order() const {
 TacticalPerception::TacticalPerception() { cfg_.category_mask = default_category_mask; }
 
 void TacticalPerception::init(TacticalMode mode, const TacticalAiConstants& c, const Rect2& map, uint32_t players,
-                              std::span<const HintZone> zones, const TacticalPerceptionConfig& cfg) {
+                              std::span<const HintZone> zones, const TacticalPerceptionConfig& cfg,
+                              const ParallelFor& pf) {
     mode_ = mode;
     c_ = c;
     cfg_ = cfg;
@@ -1247,24 +1248,29 @@ void TacticalPerception::init(TacticalMode mode, const TacticalAiConstants& c, c
     // A1_READINGS §12 / §30.1 [H]: zone +0x50 = the zone's .ted cells (x | y << 16) inserted in file order into a stdext
     // hash set; the location evaluator walks it in its list order, maps each cell to world (x * 20, y * 20) -> threat cell
     // (truncate, clamp) and inserts col | row << 16 into its own set (+0xb0); zone +0x90 := +0xb0 by copy-assign.
-    if (grid_.valid())
-        for (size_t i = 0; i < zones_.size(); ++i) {
-            StdextHashOrder ted_set, eval_set, zone_set;
-            for (const uint32_t packed : zones_[i].cells) ted_set.insert(packed);
-            const auto nx = static_cast<uint32_t>(grid_.nx());
-            for (const uint32_t packed : ted_set.order()) {
-                const float x = static_cast<float>(packed & 0xFFFFu) * 20.0f, y = static_cast<float>(packed >> 16) * 20.0f;
-                const auto cell = static_cast<uint32_t>(grid_.cell_clamped(x, y));
-                eval_set.insert((cell % nx) | ((cell / nx) << 16));
+    if (grid_.valid() && !zones_.empty()) {
+        const auto nx = static_cast<uint32_t>(grid_.nx());
+        const RangeFn body = [&](uint32_t b, uint32_t e) {
+            for (uint32_t i = b; i < e; ++i) {
+                StdextHashOrder ted_set, eval_set, zone_set;
+                for (const uint32_t packed : zones_[i].cells) ted_set.insert(packed);
+                for (const uint32_t packed : ted_set.order()) {
+                    const float x = static_cast<float>(packed & 0xFFFFu) * 20.0f, y = static_cast<float>(packed >> 16) * 20.0f;
+                    const auto cell = static_cast<uint32_t>(grid_.cell_clamped(x, y));
+                    eval_set.insert((cell % nx) | ((cell / nx) << 16));
+                }
+                zone_set.assign_from(eval_set);
+                const auto to_cells = [nx](const std::vector<uint32_t>& keys, std::vector<uint32_t>& out) {
+                    out.reserve(keys.size());
+                    for (const uint32_t k : keys) out.push_back((k >> 16) * nx + (k & 0xFFFFu));
+                };
+                to_cells(eval_set.order(), zone_eval_cells_[i]);
+                to_cells(zone_set.order(), zone_cells_[i]);
             }
-            zone_set.assign_from(eval_set);
-            const auto to_cells = [nx](const std::vector<uint32_t>& keys, std::vector<uint32_t>& out) {
-                out.reserve(keys.size());
-                for (const uint32_t k : keys) out.push_back((k >> 16) * nx + (k & 0xFFFFu));
-            };
-            to_cells(eval_set.order(), zone_eval_cells_[i]);
-            to_cells(zone_set.order(), zone_cells_[i]);
-        }
+        };
+        if (pf) pf(static_cast<uint32_t>(zones_.size()), 1, body);
+        else serial_for(static_cast<uint32_t>(zones_.size()), 1, body);
+    }
     // TACTICAL_GAPS 6.8: the name id a zone's evaluator is registered under (a repeated name shares the first zone's).
     zone_name_first_.assign(zones_.size(), -1);
     for (size_t i = 0; i < zones_.size(); ++i) {

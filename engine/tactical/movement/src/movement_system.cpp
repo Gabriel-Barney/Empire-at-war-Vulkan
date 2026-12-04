@@ -43,6 +43,19 @@ void MovementSystem::set_grid(PassabilityGrid grid, const ParallelFor& pf) {
     rebuild_regions_if_dirty(pf);
 }
 
+void MovementSystem::set_grid(PassabilityGrid grid, RegionMap regions, std::span<const uint32_t> masks, const ParallelFor& pf) {
+    grid_ = std::move(grid);
+    const std::vector<uint32_t> own = cfg_.classes.distinct_masks();
+    if (regions.grid_version() == grid_.version() && std::equal(masks.begin(), masks.end(), own.begin(), own.end())) {
+        regions_ = std::move(regions);
+        regions_built_ = true;
+        for (Unit& u : units_) u.slot = regions_.mask_slot(u.lp.mask);
+        return;
+    }
+    regions_built_ = false;
+    rebuild_regions_if_dirty(pf);
+}
+
 void MovementSystem::rebuild_regions_if_dirty(const ParallelFor& pf) {
     if (regions_built_ && regions_.grid_version() == grid_.version()) return;
     const std::vector<uint32_t> masks = cfg_.classes.distinct_masks();

@@ -544,6 +544,11 @@ public:
     // SimAnimation, e.g. a session cache or a test's injected models; must outlive the battle). Null = the battle makes its
     // own from the catalog's files. With set_animation the service's own models are used (same files, same answer).
     void set_clone_models(SimAnimation* models) { clone_models_ = models; }
+    // #109: starts one job off the sim thread and returns its wait (jobs::make_background_start; an empty wait: it ran
+    // inline). Call before setup, which then builds a land map's passability grid, stamps and regions and loads the map's
+    // animation models on jobs while its type tables build. Not set: the setup does that work in place.
+    using BackgroundStart = std::function<std::function<void()>(std::function<void()>)>;
+    void set_background(BackgroundStart start) { background_ = std::move(start); }
     // death clone objects still in the store (removal pending; forever ones until the battle ends).
     size_t death_clones_pending() const { return death_clones_.size(); }
     // Spawns the battle into `mode` (pushed, nothing in it yet). `players` = the host's player count.
@@ -2867,6 +2872,7 @@ private:
     std::vector<TimedObject> death_clones_;
     static constexpr uint32_t kForeverFrame = 0xFFFFFFFFu;
     SimAnimation* clone_models_ = nullptr;
+    BackgroundStart background_;  // #109 (set_background)
 #ifdef ALAMO_SIM_HAVE_ANIM
     mutable std::unique_ptr<SimAnimation> own_clone_models_;  // made on first use when neither anim_ nor clone_models_ is set
 #endif
@@ -3244,6 +3250,10 @@ private:
     void bt_map_load(TacticalMode& mode, SimRng& rng);      // setup: spawn the kept placements (spawn-table draws)
     void bt_spawn_team_swaps(TacticalMode& mode, SimRng& rng);  // #414: skirmish team-marker pads after pick_environment / mv_adopt (vf9, no TTM stamps)
     void bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bool team_swaps);
+    // #109: the animation models the map load's start-frame draws read (the service, the clone source, else the battle's
+    // own, made here) and the types they are drawn for (the placements' and their spawn tables' picks); null without files.
+    SimAnimation* bt_map_models();
+    std::vector<objects::TypeIndex> bt_map_model_types() const;
     void bt_place_forces(TacticalMode& mode, SimRng& rng, const ParallelFor& pf);  // setup: §3.2 steps 1-7 + the start-force deploys
     bool bt_owner_valid(int32_t owner) const;
     bool bt_owner_neutral(int32_t owner) const;  // owner's faction Is_Neutral

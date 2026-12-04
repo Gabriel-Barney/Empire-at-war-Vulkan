@@ -67,21 +67,58 @@ int32_t Skeleton::find(std::string_view name) const {
 
 bool skeleton_from_alo(std::span<const uint8_t> bytes, Skeleton& out, std::string* error) {
     try {
-        const alo::AloFile f = alo::parse(bytes);
-        if (f.kind != alo::AloFile::Kind::Model) throw std::runtime_error("particle system, not a model");
-        const alo::Skeleton& s = f.model.skeleton;
-        Skeleton k;
-        k.names = s.names;
-        k.parents = s.parents;
-        k.billboard_mode = s.billboard_mode;
-        k.billboard_mode.resize(s.size(), 0);
-        k.bind_local.reserve(s.size());
-        for (size_t b = 0; b < s.size(); ++b) {
-            if (s.parents[b] >= static_cast<int32_t>(b)) throw std::runtime_error("bone parent is not an earlier bone");
-            k.bind_local.push_back(b < s.local.size() ? to_mat(s.local[b]) : Mat34{});
+        // #109: read only chunk 0x200 (the skeleton, first chunk in every model ALO) and reject 0x900 particle systems,
+        // skipping all mesh/vertex/material/collision-tree chunks.
+        auto top = top_level_chunks(bytes);
+        auto first = top.next();
+        if (!first) throw std::runtime_error("empty file");
+        if (first->id == 0x900) throw std::runtime_error("particle system, not a model");
+        for (std::optional<Chunk> c = first; c; c = top.next()) {
+            if (c->id != 0x200) continue;
+            Skeleton k;
+            uint32_t declared = 0;
+            auto cur = c->children();
+            while (auto ch = cur.next()) {
+                if (ch->id == 0x201) {
+                    auto r = ch->reader();
+                    declared = r.u32();
+                    const size_t cap = std::min<size_t>(declared, c->data.size() / 64u + 1u);
+                    k.names.reserve(cap);
+                    k.parents.reserve(cap);
+                    k.billboard_mode.reserve(cap);
+                    k.bind_local.reserve(cap);
+                } else if (ch->id == 0x202) {
+                    std::string name;
+                    bool got = false;
+                    auto bc = ch->children();
+                    while (auto b = bc.next()) {
+                        if (b->id == 0x203) {
+                            name = b->as_string();
+                        } else if (b->id == 0x205 || b->id == 0x206) {
+                            auto r = b->reader();
+                            k.parents.push_back(r.i32());
+                            (void)r.u32();  // visible
+                            k.billboard_mode.push_back(b->id == 0x206 ? r.u32() : 0u);
+                            Mat34 m;
+                            for (int row = 0; row < 3; ++row)
+                                for (int col = 0; col < 4; ++col) m.m[row][col] = r.f32();
+                            k.bind_local.push_back(m);
+                            got = true;
+                        }
+                    }
+                    if (!got) throw std::runtime_error("bone without transform chunk");
+                    k.names.push_back(std::move(name));
+                }
+            }
+            if (declared != k.names.size()) throw std::runtime_error("skeleton bone count mismatch");
+            for (size_t b = 0; b < k.parents.size(); ++b) {
+                const int32_t p = k.parents[b];
+                if (p < -1 || p >= static_cast<int32_t>(b)) throw std::runtime_error("bone parent is not an earlier bone");
+            }
+            out = std::move(k);
+            return true;
         }
-        out = std::move(k);
-        return true;
+        throw std::runtime_error("model has no skeleton chunk 0x200");
     } catch (const std::exception& e) {
         if (error) *error = e.what();
         return false;

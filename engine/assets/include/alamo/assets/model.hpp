@@ -193,6 +193,26 @@ bool load_model(const FileProvider& files, std::string_view path, ModelAsset& ou
 bool load_model(const FileProvider& files, std::string_view path, ModelAsset& out,
                 const ModelLoadOptions& options, std::string* error = nullptr);
 
+// #109: Lightweight simulation-only model view (skeleton, render-geometry bounds, mesh headers, and collision-mesh
+// triangles only — skips material parameters, collision trees, lights/proxies data, non-position vertex attributes,
+// and GPU vertex packing). Produces the exact same skeleton, bounds, file_bounds, and collision triangles as load_model.
+struct SimModel {
+    Skeleton skeleton;
+    Aabb bounds;
+    struct Mesh {
+        std::string name;
+        Aabb file_bounds;
+        bool collision_enabled = false;
+        std::uint32_t attach_bone = 0;
+        std::vector<Float3> collision_tris;  // model space (static via bind_world[attach_bone], skinned as stored), 3 per tri
+    };
+    std::vector<Mesh> meshes;
+};
+bool build_sim_model(std::span<const std::uint8_t> bytes, std::string_view name, SimModel& out,
+                     std::string* error = nullptr);
+bool load_sim_model(const FileProvider& files, std::string_view path, SimModel& out,
+                    std::string* error = nullptr);
+
 // Generate a tangent frame (used only with ModelLoadOptions::generate_tangent_frames). With UVs (uv.size() >= vertex count): per-triangle dP/du and dP/dv
 // accumulated per vertex, then orthonormalised against the normal (binormal = +-normal x tangent,
 // sign from the accumulated dP/dv). Vertices without a usable UV gradient (or uv empty) get an

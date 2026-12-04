@@ -4375,8 +4375,8 @@ TacticalAiWorld::TacticalAiWorld(objects::ObjectStore& store, const objects::Gam
     TacticalPerceptionConfig pcfg;
     pcfg.category_mask = tactical_category_resolver(w.types);  // the loaded category enum (mods renumber it)
     w.perc.init(w.cfg.mode, w.cfg.constants, w.cfg.map, static_cast<uint32_t>(std::max<size_t>(w.cfg.lua_players.size(), 1)), w.cfg.zones,
-                pcfg);
-    if (w.cfg.mode == TacticalMode::Land && !w.cfg.zones.empty()) w.zones.build(w.cfg.zones);
+                pcfg, w.cfg.pf);
+    if (w.cfg.mode == TacticalMode::Land && !w.cfg.zones.empty()) w.zones.build(w.cfg.zones, w.cfg.pf);
 }
 
 TacticalAiWorld::~TacticalAiWorld() {

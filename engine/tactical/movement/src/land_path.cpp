@@ -136,32 +136,50 @@ void RegionMap::build(const PassabilityGrid& grid, std::span<const uint32_t> mas
                 ++next;
             }
 
-            // Chamfer 3-4 distance to the nearest blocked cell; outside the grid counts as blocked.
+            // Chamfer 3-4 distance to the nearest blocked cell; outside the grid counts as blocked (1-cell zero border).
             constexpr int32_t kBig = 1 << 28;
-            d.assign(n, kBig);
-            for (uint32_t y = 0; y < h_; ++y)
-                for (uint32_t x = 0; x < w_; ++x)
-                    if (!grid.passable_cell(static_cast<int32_t>(x), static_cast<int32_t>(y), mask)) d[static_cast<size_t>(y) * w_ + x] = 0;
-            auto get = [&](int32_t x, int32_t y) -> int32_t {
-                if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= w_ || static_cast<uint32_t>(y) >= h_) return 0;
-                return d[static_cast<size_t>(y) * w_ + static_cast<size_t>(x)];
-            };
-            for (int32_t y = 0; y < static_cast<int32_t>(h_); ++y) {
-                for (int32_t x = 0; x < static_cast<int32_t>(w_); ++x) {
-                    int32_t& c = d[static_cast<size_t>(y) * w_ + static_cast<size_t>(x)];
-                    c = std::min({c, get(x - 1, y) + 3, get(x, y - 1) + 3, get(x - 1, y - 1) + 4, get(x + 1, y - 1) + 4});
+            const size_t pw = static_cast<size_t>(w_) + 2u;
+            const size_t ph = static_cast<size_t>(h_) + 2u;
+            d.assign(pw * ph, 0);
+            const std::span<const uint32_t> eff = grid.effective_values();
+            for (uint32_t y = 0; y < h_; ++y) {
+                const uint32_t* erow = eff.data() + static_cast<size_t>(y) * w_;
+                int32_t* drow = d.data() + static_cast<size_t>(y + 1u) * pw + 1u;
+                for (uint32_t x = 0; x < w_; ++x) drow[x] = passable(erow[x], mask) ? kBig : 0;
+            }
+            for (uint32_t y = 1; y <= h_; ++y) {
+                int32_t* cur = d.data() + static_cast<size_t>(y) * pw;
+                const int32_t* prv = cur - pw;
+                for (uint32_t x = 1; x <= w_; ++x) {
+                    int32_t c = cur[x];
+                    const int32_t a = std::min(cur[x - 1], prv[x]) + 3;
+                    const int32_t b = std::min(prv[x - 1], prv[x + 1]) + 4;
+                    if (a < c) c = a;
+                    if (b < c) c = b;
+                    cur[x] = c;
                 }
             }
-            for (int32_t y = static_cast<int32_t>(h_) - 1; y >= 0; --y) {
-                for (int32_t x = static_cast<int32_t>(w_) - 1; x >= 0; --x) {
-                    int32_t& c = d[static_cast<size_t>(y) * w_ + static_cast<size_t>(x)];
-                    c = std::min({c, get(x + 1, y) + 3, get(x, y + 1) + 3, get(x + 1, y + 1) + 4, get(x - 1, y + 1) + 4});
+            for (uint32_t y = h_; y >= 1; --y) {
+                int32_t* cur = d.data() + static_cast<size_t>(y) * pw;
+                const int32_t* nxt = cur + pw;
+                for (uint32_t x = w_; x >= 1; --x) {
+                    int32_t c = cur[x];
+                    const int32_t a = std::min(cur[x + 1], nxt[x]) + 3;
+                    const int32_t b = std::min(nxt[x + 1], nxt[x - 1]) + 4;
+                    if (a < c) c = a;
+                    if (b < c) c = b;
+                    cur[x] = c;
                 }
             }
             std::vector<float>& cl = clear_[mi];
-            cl.assign(n, 0.0f);
-            for (size_t i = 0; i < n; ++i)
-                cl[i] = d[i] <= 0 ? 0.0f : static_cast<float>(d[i]) * (kCellSize / 3.0f) - kHalfCell;
+            cl.resize(n);
+            constexpr float kScale = kCellSize / 3.0f;
+            for (uint32_t y = 0; y < h_; ++y) {
+                const int32_t* drow = d.data() + static_cast<size_t>(y + 1u) * pw + 1u;
+                float* crow = cl.data() + static_cast<size_t>(y) * w_;
+                for (uint32_t x = 0; x < w_; ++x)
+                    crow[x] = drow[x] <= 0 ? 0.0f : static_cast<float>(drow[x]) * kScale - kHalfCell;
+            }
         }
     });
 }

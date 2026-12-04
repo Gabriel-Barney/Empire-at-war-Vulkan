@@ -183,6 +183,10 @@ private:
     std::map<ObjectId, Stamp> stamps_;  // id-keyed, ordered
     std::map<ObjectId, Stamp> secondary_;  // OI tactical: secondary occupants, id-keyed, ordered
     void sample_cells(const ObstacleFootprint& fp, std::vector<uint32_t>& out, const ParallelFor* pf = nullptr) const;
+    // the footprint's sample grid: (nx + 1) x (ny + 1) samples, row = nx + 1; 0 for a zero width or height.
+    static uint64_t sample_total(const ObstacleFootprint& fp, uint32_t& row);
+    // sample k (= j * row + i): its cell, or -1 when it is off the grid, the water rule drops it or its Fine_Tune ray misses.
+    int64_t sample_cell(const ObstacleFootprint& fp, V2 dir, V2 left, uint32_t row, uint32_t k) const;
     void apply(const Stamp& s, int delta);
     float water_height_ = 0.0f;
     bool has_water_ = false;

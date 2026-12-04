@@ -1453,6 +1453,57 @@ static void test_category_mask_from_enums() {
     CHECK(p.config().category_mask("Mod_Walker") == 0x8000000000ull);
 }
 
+void test_zone_locator_and_parallel_init() {
+    auto pack = [](uint32_t x, uint32_t y) -> uint32_t { return x | (y << 16); };
+    // Dense ZoneLocator grid: first zone wins on overlap, outside returns -1.
+    std::vector<HintZone> zones;
+    HintZone z0;
+    z0.id = 1;
+    z0.name = "Z0";
+    z0.cells = {pack(0, 0), pack(1, 0), pack(0, 1), pack(1, 1)};
+    z0.center[0] = 20.0f;
+    z0.center[1] = 20.0f;
+    HintZone z1;
+    z1.id = 2;
+    z1.name = "Z1";
+    z1.cells = {pack(1, 1), pack(2, 1), pack(2, 2)};  // overlaps (1,1) with z0 -> z0 must win
+    z1.center[0] = 40.0f;
+    z1.center[1] = 40.0f;
+    zones.push_back(z0);
+    zones.push_back(z1);
+    ZoneLocator dense;
+    dense.build(zones);
+    CHECK(dense.zone_at(0.0f, 0.0f) == 0 && dense.zone_at(20.0f, 20.0f) == 0 && dense.zone_at(40.0f, 40.0f) == 1);
+    CHECK(dense.zone_at(-35.0f, 0.0f) == -1 && dense.zone_at(60.0f, 60.0f) == -1);
+
+    // Sparse fallback (cell span > 4M cells): identical first-zone-wins semantics.
+    std::vector<HintZone> wide = zones;
+    HintZone z2;
+    z2.id = 3;
+    z2.name = "Far";
+    z2.cells = {pack(5000, 5000)};
+    wide.push_back(z2);
+    ZoneLocator sparse;
+    sparse.build(wide);
+    CHECK(sparse.zone_at(0.0f, 0.0f) == 0 && sparse.zone_at(20.0f, 20.0f) == 0 && sparse.zone_at(40.0f, 40.0f) == 1);
+    CHECK(sparse.zone_at(5000.0f * 20.0f, 5000.0f * 20.0f) == 2 && sparse.zone_at(2500.0f * 20.0f, 2500.0f * 20.0f) == -1);
+
+    // Parallel TacticalPerception::init (reversed chunks) matches serial init identically.
+    const ParallelFor reverse_pf = [](uint32_t n, uint32_t /*grain*/, const RangeFn& fn) {
+        for (uint32_t i = n; i > 0; --i) fn(i - 1, i);
+    };
+    TacticalPerception ps, pp;
+    ps.init(TacticalMode::Land, TacticalAiConstants{}, Rect2{0.0f, 0.0f, 1000.0f, 1000.0f}, 2, zones);
+    pp.init(TacticalMode::Land, TacticalAiConstants{}, Rect2{0.0f, 0.0f, 1000.0f, 1000.0f}, 2, zones, {}, reverse_pf);
+    for (int32_t zi = 0; zi < static_cast<int32_t>(zones.size()); ++zi) {
+        const auto ta = ps.zone_threat_cells(zi), tb = pp.zone_threat_cells(zi);
+        const auto ea = ps.zone_eval_cells(zi), eb = pp.zone_eval_cells(zi);
+        const bool same_t = std::equal(ta.begin(), ta.end(), tb.begin(), tb.end());
+        const bool same_e = std::equal(ea.begin(), ea.end(), eb.begin(), eb.end());
+        CHECK(same_t && same_e);
+    }
+}
+
 int main(int argc, char** argv) {
     const char* golden = nullptr;
     const char* write_golden = nullptr;
@@ -1471,6 +1522,7 @@ int main(int argc, char** argv) {
     test_lua_functions();
     test_a1g_readings();
     test_category_mask_from_enums();  // A2k t06
+    test_zone_locator_and_parallel_init();
     test_scenario(golden, write_golden);
     test_scenario_save();
 #if defined(ALAMO_AI_TACTICAL_HAVE_VFS)

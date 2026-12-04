@@ -61,6 +61,7 @@ class SimAnimation;
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -71,6 +72,7 @@ class SimAnimation;
 #include "alamo/anim/clip.hpp"
 #include "alamo/anim/type_params.hpp"
 #include "alamo/core/file_provider.hpp"
+#include "alamo/core/parallel.hpp"
 #include "alamo/sim/game_modes.hpp"
 
 namespace alamo::sim {
@@ -119,6 +121,23 @@ public:
     // Model (shared, cached) and parameters of a type in a mode; null model = no animated model.
     const anim::AnimModel* model_for(objects::TypeIndex type, objects::ModeKind mode);
     const anim::TypeAnimParams& params_for(objects::TypeIndex type, objects::ModeKind mode);
+    // #109: loads the models model_for will load for `types` in `mode`, through `pf` (one job per model file), so a map
+    // load's start-frame draws find them cached. The same models and stats: model_for counts a preloaded model at its
+    // first use, as if it loaded it there.
+    void preload(std::span<const objects::TypeIndex> types, objects::ModeKind mode, const ParallelFor& pf);
+    // preload in three parts, so the loads can run on another thread: preload_list and preload_adopt on the owning thread,
+    // preload_load anywhere meanwhile (it touches only `p`, the files and the locked clip cache). preload_adopt keeps a
+    // model model_for loaded in between.
+    struct Preload {
+        struct Model {
+            std::string key, model, anim_override;
+            std::unique_ptr<anim::AnimModel> loaded;
+        };
+        std::vector<Model> models;
+    };
+    Preload preload_list(std::span<const objects::TypeIndex> types, objects::ModeKind mode) const;
+    void preload_load(Preload& p, const ParallelFor& pf);
+    void preload_adopt(Preload&& p);
     // Test / tool hook: `model` (caller-owned, must outlive this object; null = no row) is used for `type` in
     // `mode` instead of loading the type's model. Call before the type's first use.
     void set_model(objects::TypeIndex type, objects::ModeKind mode, const anim::AnimModel* model);
@@ -289,6 +308,7 @@ private:
     std::vector<ModeWorld> worlds_;                                   // lookup by mode identity only
     std::map<std::string, std::unique_ptr<anim::AnimModel>> models_;  // by normalised model|override (lookup)
     std::map<uint64_t, TypeEntry> types_cache_;                       // (mode << 32 | type) (lookup)
+    std::set<std::string> preloaded_;  // #109: models_ keys loaded by preload and not yet used by model_for (stats)
     std::vector<ObjectId> scratch_ids_, scratch_remove_, scratch_destroy_;
     SimAnimStats stats_;
     anim::AnimEventMap events_map_;

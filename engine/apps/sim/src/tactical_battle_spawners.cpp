@@ -50,7 +50,7 @@ Vec3 facing_of_angles(float pitch_deg, float yaw_deg) {
 void TacticalBattle::sp_add_types() {
     // The units a map spawner can make (and a pack's team types) join the battle tables before combat exists.
     const objects::GameObjectTypes& types = catalog_->types();
-    const TypeCrcIndex index(types);
+    const TypeCrcIndex& index = catalog_->type_crc_index();
     const size_t before = types_used_.size();
     auto use = [this](uint32_t t) {
         if (std::find(types_used_.begin(), types_used_.end(), t) == types_used_.end()) types_used_.push_back(t);

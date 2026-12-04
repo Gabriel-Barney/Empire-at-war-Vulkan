@@ -145,28 +145,38 @@ void walk(XmlNode e, EntryRule rule, F&& visit) {
         visit(c, v);
     }
 }
+// walk's occurrences of one field: the name test first (the same occurrences: walk's value tests and this name test are
+// independent), so the other fields' values are not trimmed (#109: the battle tables look up ~100 fields per ability).
+template <typename F>
+void walk_tag(XmlNode e, std::string_view tag, EntryRule rule, F&& visit) {
+    for (XmlNode c = e.first_child(); c; c = c.next_sibling()) {
+        if (c.first_child()) {
+            if (rule.descend && !(rule.sub_object_lists && c.attribute("SubObjectList") == "Yes")) walk_tag(c, tag, rule, visit);
+            continue;
+        }
+        if (!iequals(c.name(), tag)) continue;
+        const std::string_view v = c.text_trimmed();
+        if (v.empty() || (rule.skip_tbd && v == "TBD")) continue;
+        visit(c, v);
+    }
+}
 }  // namespace
 
 std::string_view text(XmlNode e, std::string_view tag, EntryRule rule) {
     std::string_view out;
-    walk(e, rule, [&](XmlNode c, std::string_view v) {
-        if (iequals(c.name(), tag)) out = v;
-    });
+    walk_tag(e, tag, rule, [&](XmlNode, std::string_view v) { out = v; });
     return out;
 }
 
 std::vector<std::string_view> texts(XmlNode e, std::string_view tag, EntryRule rule) {
     std::vector<std::string_view> out;
-    walk(e, rule, [&](XmlNode c, std::string_view v) {
-        if (iequals(c.name(), tag)) out.push_back(v);
-    });
+    walk_tag(e, tag, rule, [&](XmlNode, std::string_view v) { out.push_back(v); });
     return out;
 }
 
 std::vector<std::string_view> list(XmlNode e, std::string_view tag, EntryRule rule) {
     std::vector<std::string_view> out;
-    walk(e, rule, [&](XmlNode c, std::string_view v) {
-        if (!iequals(c.name(), tag)) return;
+    walk_tag(e, tag, rule, [&](XmlNode, std::string_view v) {
         for (std::string_view t : to_list(v)) out.push_back(t);
     });
     return out;

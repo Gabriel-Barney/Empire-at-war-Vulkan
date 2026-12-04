@@ -311,6 +311,9 @@ const anim::AnimModel* SimAnimation::model_for(objects::TypeIndex type, objects:
             anim::load_anim_model(*files_, e.params.model, e.params.anim_override, *slot, &clips_);
             ++stats_.models;
             if (slot->has_any_clip()) ++stats_.models_with_clips;
+        } else if (preloaded_.erase(mk) != 0) {  // #109: its first use counts it
+            ++stats_.models;
+            if (slot->has_any_clip()) ++stats_.models_with_clips;
         }
         // Particle ALOs and models without bones or clips get no row (nothing sim-visible to animate).
         if (slot->has_skeleton || slot->has_any_clip()) e.model = slot.get();
@@ -318,6 +321,47 @@ const anim::AnimModel* SimAnimation::model_for(objects::TypeIndex type, objects:
     const anim::AnimModel* m = e.model;
     types_cache_.emplace(key, std::move(e));
     return m;
+}
+
+SimAnimation::Preload SimAnimation::preload_list(std::span<const objects::TypeIndex> types, objects::ModeKind mode) const {
+    Preload out;
+    if (!files_) return out;
+    std::set<std::string> listed;
+    for (const objects::TypeIndex t : types) {
+        if (t >= types_->size() || types_cache_.count((static_cast<uint64_t>(mode) << 32) | t) != 0) continue;
+        const anim::TypeAnimParams p = anim::type_anim_params(*types_, t, mode);
+        if (p.model.empty()) continue;
+        std::string mk = ascii_upper(p.model) + "|" + ascii_upper(p.anim_override);  // model_for's key
+        if (models_.count(mk) != 0 || !listed.insert(mk).second) continue;
+        out.models.push_back({std::move(mk), p.model, p.anim_override, nullptr});
+    }
+    return out;
+}
+
+void SimAnimation::preload_load(Preload& p, const ParallelFor& pf) {
+    // the clip cache is shared and locked (ClipCache::get: the first finisher wins, equal content)
+    pf(static_cast<uint32_t>(p.models.size()), 1, [&](uint32_t b, uint32_t e) {
+        for (uint32_t i = b; i < e; ++i) {
+            Preload::Model& m = p.models[i];
+            m.loaded = std::make_unique<anim::AnimModel>();
+            anim::load_anim_model(*files_, m.model, m.anim_override, *m.loaded, &clips_);
+        }
+    });
+}
+
+void SimAnimation::preload_adopt(Preload&& p) {
+    for (Preload::Model& m : p.models) {
+        if (!m.loaded) continue;  // not loaded (preload_load not run)
+        const auto [it, added] = models_.try_emplace(m.key, std::move(m.loaded));  // a model model_for loaded since stays
+        if (added) preloaded_.insert(it->first);
+    }
+    p.models.clear();
+}
+
+void SimAnimation::preload(std::span<const objects::TypeIndex> types, objects::ModeKind mode, const ParallelFor& pf) {
+    Preload p = preload_list(types, mode);
+    preload_load(p, pf);
+    preload_adopt(std::move(p));
 }
 
 void SimAnimation::prune(const SimHost& host) {

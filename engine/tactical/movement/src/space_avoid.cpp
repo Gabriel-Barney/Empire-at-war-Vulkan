@@ -3,6 +3,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#define ALAMO_AVOID_RAY_SSE2 1
+#endif
 
 namespace alamo::tactical::movement {
 
@@ -107,6 +113,14 @@ bool segment_triangle_t(F3 o, F3 d, F3 a, F3 b, F3 c, float t_best, float& t_out
 }
 }  // namespace
 
+struct AvoidModel::Mesh::LazyIndex {
+    std::once_flag bvh_once;
+    std::once_flag ray_once;
+    std::vector<AvoidModel::Mesh::Node> nodes;
+    std::vector<uint32_t> order;
+    std::vector<float> ray_blocks;
+};
+
 namespace {
 // #111 triangle index (AvoidModel::Mesh::nodes). Leaves hold at most kLeafTris triangles; a mesh of no more is not indexed.
 constexpr uint32_t kLeafTris = 8;
@@ -121,7 +135,8 @@ constexpr uint32_t kMaxTraversalStack = 128;
 
 // Node `node` over tris[b, e): its box; a leaf when few enough (or every centre equal), else split at the median centre
 // along the longest centre extent (ties by triangle number, so the build is deterministic).
-void build_node(AvoidModel::Mesh& m, std::vector<IndexTri>& t, uint32_t node, uint32_t b, uint32_t e) {
+void build_node(std::vector<AvoidModel::Mesh::Node>& nodes, std::vector<uint32_t>& order, std::vector<IndexTri>& t,
+                uint32_t node, uint32_t b, uint32_t e) {
     F3 lo = t[b].lo, hi = t[b].hi, clo = t[b].c, chi = t[b].c;
     for (uint32_t i = b + 1; i < e; ++i) {
         lo = {std::min(lo.x, t[i].lo.x), std::min(lo.y, t[i].lo.y), std::min(lo.z, t[i].lo.z)};
@@ -129,14 +144,14 @@ void build_node(AvoidModel::Mesh& m, std::vector<IndexTri>& t, uint32_t node, ui
         clo = {std::min(clo.x, t[i].c.x), std::min(clo.y, t[i].c.y), std::min(clo.z, t[i].c.z)};
         chi = {std::max(chi.x, t[i].c.x), std::max(chi.y, t[i].c.y), std::max(chi.z, t[i].c.z)};
     }
-    m.nodes[node].lo = lo;
-    m.nodes[node].hi = hi;
+    nodes[node].lo = lo;
+    nodes[node].hi = hi;
     const F3 ext{chi.x - clo.x, chi.y - clo.y, chi.z - clo.z};
     const int32_t axis = ext.x >= ext.y && ext.x >= ext.z ? 0 : (ext.y >= ext.z ? 1 : 2);
     if (e - b <= kLeafTris || !(avoid_axis(ext, axis) > 0.0f)) {
-        m.nodes[node].first = static_cast<uint32_t>(m.order.size());
-        m.nodes[node].count = e - b;
-        for (uint32_t i = b; i < e; ++i) m.order.push_back(t[i].tri);
+        nodes[node].first = static_cast<uint32_t>(order.size());
+        nodes[node].count = e - b;
+        for (uint32_t i = b; i < e; ++i) order.push_back(t[i].tri);
         return;
     }
     const uint32_t mid = b + (e - b) / 2;
@@ -144,12 +159,41 @@ void build_node(AvoidModel::Mesh& m, std::vector<IndexTri>& t, uint32_t node, ui
         const float cx = avoid_axis(x.c, axis), cy = avoid_axis(y.c, axis);
         return cx < cy || (cx == cy && x.tri < y.tri);
     });
-    const auto child = static_cast<uint32_t>(m.nodes.size());
-    m.nodes.resize(m.nodes.size() + 2);  // indices only from here: the resize moves the nodes
-    m.nodes[node].first = child;
-    m.nodes[node].count = 0;
-    build_node(m, t, child, b, mid);
-    build_node(m, t, child + 1, mid, e);
+    const auto child = static_cast<uint32_t>(nodes.size());
+    nodes.resize(nodes.size() + 2);  // indices only from here: the resize moves the nodes
+    nodes[node].first = child;
+    nodes[node].count = 0;
+    build_node(nodes, order, t, child, b, mid);
+    build_node(nodes, order, t, child + 1, mid, e);
+}
+
+void build_mesh_bvh(const std::vector<F3>& tris, std::vector<AvoidModel::Mesh::Node>& nodes, std::vector<uint32_t>& order) {
+    nodes.clear();
+    order.clear();
+    const auto count = static_cast<uint32_t>(tris.size() / 3);
+    if (count <= kLeafTris) return;
+    std::vector<IndexTri> t(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const F3 a = tris[3 * i], b = tris[3 * i + 1], c = tris[3 * i + 2];
+        t[i].lo = {std::min({a.x, b.x, c.x}), std::min({a.y, b.y, c.y}), std::min({a.z, b.z, c.z})};
+        t[i].hi = {std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}), std::max({a.z, b.z, c.z})};
+        t[i].c = {(t[i].lo.x + t[i].hi.x) * 0.5f, (t[i].lo.y + t[i].hi.y) * 0.5f, (t[i].lo.z + t[i].hi.z) * 0.5f};
+        t[i].tri = i;
+    }
+    order.reserve(count);
+    nodes.resize(1);
+    build_node(nodes, order, t, 0, 0, count);
+}
+
+void build_mesh_ray_blocks(const std::vector<F3>& tris, std::vector<float>& ray_blocks) {
+    const auto count = static_cast<uint32_t>(tris.size() / 3);
+    ray_blocks.assign(static_cast<size_t>((count + 3) / 4) * 36, 0.0f);
+    for (uint32_t i = 0; i < count; ++i) {
+        const F3 a = tris[3 * i], e1 = f3_sub(tris[3 * i + 1], a), e2 = f3_sub(tris[3 * i + 2], a);
+        float* blk = ray_blocks.data() + static_cast<size_t>(i / 4) * 36 + (i % 4);
+        const float v[9] = {a.x, a.y, a.z, e1.x, e1.y, e1.z, e2.x, e2.y, e2.z};
+        for (int k = 0; k < 9; ++k) blk[4 * k] = v[k];
+    }
 }
 
 // Whether the segment o + t d, t in [0, 1], can meet [lo, hi] grown by `margin` on every side (slab test in double). A
@@ -180,24 +224,34 @@ bool segment_may_touch(F3 o, F3 d, F3 lo, F3 hi, double margin) {
 // stopping when visit returns true (then true). No index: every triangle in order.
 template <class Visit>
 bool visit_triangles(const AvoidModel::Mesh& mesh, F3 o, F3 d, Visit&& visit) {
-    if (mesh.nodes.empty()) {
+    const std::vector<AvoidModel::Mesh::Node>* nodes_ptr = &mesh.nodes;
+    const std::vector<uint32_t>* order_ptr = &mesh.order;
+    if (mesh.nodes.empty() && mesh.lazy) {
+        AvoidModel::Mesh::LazyIndex& lz = *mesh.lazy;
+        std::call_once(lz.bvh_once, [&] { build_mesh_bvh(mesh.tris, lz.nodes, lz.order); });
+        nodes_ptr = &lz.nodes;
+        order_ptr = &lz.order;
+    }
+    const auto& nodes = *nodes_ptr;
+    const auto& order = *order_ptr;
+    if (nodes.empty()) {
         for (size_t i = 0; i + 2 < mesh.tris.size(); i += 3)
             if (visit(static_cast<uint32_t>(i / 3))) return true;
         return false;
     }
     const auto mag = [](F3 v) { return std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z))); };
-    const F3 root_ext{mesh.nodes[0].hi.x - mesh.nodes[0].lo.x, mesh.nodes[0].hi.y - mesh.nodes[0].lo.y,
-                      mesh.nodes[0].hi.z - mesh.nodes[0].lo.z};
-    const double margin = 1e-4 * (static_cast<double>(mag(o)) + mag(d) + mag(root_ext) + mag(mesh.nodes[0].lo)) + 1e-3;
+    const F3 root_ext{nodes[0].hi.x - nodes[0].lo.x, nodes[0].hi.y - nodes[0].lo.y,
+                      nodes[0].hi.z - nodes[0].lo.z};
+    const double margin = 1e-4 * (static_cast<double>(mag(o)) + mag(d) + mag(root_ext) + mag(nodes[0].lo)) + 1e-3;
     uint32_t stack[kMaxTraversalStack];
     uint32_t top = 0;
     stack[top++] = 0;
     while (top > 0) {
-        const AvoidModel::Mesh::Node& n = mesh.nodes[stack[--top]];
+        const AvoidModel::Mesh::Node& n = nodes[stack[--top]];
         if (!segment_may_touch(o, d, n.lo, n.hi, margin)) continue;
         if (n.count > 0) {
             for (uint32_t k = n.first; k < n.first + n.count; ++k)
-                if (visit(mesh.order[k])) return true;
+                if (visit(order[k])) return true;
             continue;
         }
         if (top > kMaxTraversalStack - 2) {  // never for a median split: every triangle of the mesh (a superset)
@@ -214,21 +268,18 @@ bool visit_triangles(const AvoidModel::Mesh& mesh, F3 o, F3 d, Visit&& visit) {
 
 void avoid_build_index(AvoidModel& model) {
     for (AvoidModel::Mesh& m : model.meshes) {
+        m.lazy.reset();
+        build_mesh_ray_blocks(m.tris, m.ray_blocks);
+        build_mesh_bvh(m.tris, m.nodes, m.order);
+    }
+}
+
+void avoid_enable_lazy_index(AvoidModel& model) {
+    for (AvoidModel::Mesh& m : model.meshes) {
         m.nodes.clear();
         m.order.clear();
-        const auto count = static_cast<uint32_t>(m.tris.size() / 3);
-        if (count <= kLeafTris) continue;
-        std::vector<IndexTri> t(count);
-        for (uint32_t i = 0; i < count; ++i) {
-            const F3 a = m.tris[3 * i], b = m.tris[3 * i + 1], c = m.tris[3 * i + 2];
-            t[i].lo = {std::min({a.x, b.x, c.x}), std::min({a.y, b.y, c.y}), std::min({a.z, b.z, c.z})};
-            t[i].hi = {std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}), std::max({a.z, b.z, c.z})};
-            t[i].c = {(t[i].lo.x + t[i].hi.x) * 0.5f, (t[i].lo.y + t[i].hi.y) * 0.5f, (t[i].lo.z + t[i].hi.z) * 0.5f};
-            t[i].tri = i;
-        }
-        m.order.reserve(count);
-        m.nodes.resize(1);
-        build_node(m, t, 0, 0, count);
+        m.ray_blocks.clear();
+        m.lazy = std::make_shared<AvoidModel::Mesh::LazyIndex>();
     }
 }
 
@@ -315,6 +366,52 @@ bool avoid_precise_segment(const AvoidObstacle& o, F3 a, F3 b, uint32_t mask, ui
     return any;
 }
 
+#ifdef ALAMO_AVOID_RAY_SSE2
+namespace {
+// #109: segment_triangle_t(o, d, ..., t_best 1) for four triangles of Mesh::ray_blocks at once, true when any lane hits.
+// Each lane is the scalar test's IEEE operations in its order (x64 scalar float code is SSE too; /fp:precise, no FMA), and
+// the lane masks take the scalar comparisons as written, NaN included (a NaN u or v passes, a NaN det or t fails).
+bool ray_any_blocks(const std::vector<float>& blocks, F3 o, F3 d) {
+    const __m128 dx = _mm_set1_ps(d.x), dy = _mm_set1_ps(d.y), dz = _mm_set1_ps(d.z);
+    const __m128 ox = _mm_set1_ps(o.x), oy = _mm_set1_ps(o.y), oz = _mm_set1_ps(o.z);
+    const __m128 zero = _mm_setzero_ps(), one = _mm_set1_ps(1.0f), eps = _mm_set1_ps(1e-4f);
+    const __m128 abs_mask = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
+    for (size_t b = 0; b + 36 <= blocks.size(); b += 36) {
+        const float* p = blocks.data() + b;
+        const __m128 ax = _mm_loadu_ps(p), ay = _mm_loadu_ps(p + 4), az = _mm_loadu_ps(p + 8);
+        const __m128 e1x = _mm_loadu_ps(p + 12), e1y = _mm_loadu_ps(p + 16), e1z = _mm_loadu_ps(p + 20);
+        const __m128 e2x = _mm_loadu_ps(p + 24), e2y = _mm_loadu_ps(p + 28), e2z = _mm_loadu_ps(p + 32);
+        // pv = avoid_cross(d, e2)
+        const __m128 pvx = _mm_sub_ps(_mm_mul_ps(dy, e2z), _mm_mul_ps(dz, e2y));
+        const __m128 pvy = _mm_sub_ps(_mm_mul_ps(dz, e2x), _mm_mul_ps(dx, e2z));
+        const __m128 pvz = _mm_sub_ps(_mm_mul_ps(dx, e2y), _mm_mul_ps(dy, e2x));
+        // det = avoid_dot(e1, pv); !(fabs(det) >= 1e-4) fails
+        const __m128 det = _mm_add_ps(_mm_add_ps(_mm_mul_ps(e1x, pvx), _mm_mul_ps(e1y, pvy)), _mm_mul_ps(e1z, pvz));
+        __m128 ok = _mm_cmpge_ps(_mm_and_ps(det, abs_mask), eps);
+        if (_mm_movemask_ps(ok) == 0) continue;
+        const __m128 inv = _mm_div_ps(one, det);
+        // tv = o - a; u = avoid_dot(tv, pv) * inv; u < 0 || u > 1 fails
+        const __m128 tvx = _mm_sub_ps(ox, ax), tvy = _mm_sub_ps(oy, ay), tvz = _mm_sub_ps(oz, az);
+        const __m128 u = _mm_mul_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(tvx, pvx), _mm_mul_ps(tvy, pvy)), _mm_mul_ps(tvz, pvz)), inv);
+        ok = _mm_andnot_ps(_mm_or_ps(_mm_cmplt_ps(u, zero), _mm_cmpgt_ps(u, one)), ok);
+        if (_mm_movemask_ps(ok) == 0) continue;
+        // qv = avoid_cross(tv, e1); v = avoid_dot(d, qv) * inv; v < 0 || u + v > 1 fails
+        const __m128 qvx = _mm_sub_ps(_mm_mul_ps(tvy, e1z), _mm_mul_ps(tvz, e1y));
+        const __m128 qvy = _mm_sub_ps(_mm_mul_ps(tvz, e1x), _mm_mul_ps(tvx, e1z));
+        const __m128 qvz = _mm_sub_ps(_mm_mul_ps(tvx, e1y), _mm_mul_ps(tvy, e1x));
+        const __m128 v = _mm_mul_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(dx, qvx), _mm_mul_ps(dy, qvy)), _mm_mul_ps(dz, qvz)), inv);
+        ok = _mm_andnot_ps(_mm_or_ps(_mm_cmplt_ps(v, zero), _mm_cmpgt_ps(_mm_add_ps(u, v), one)), ok);
+        if (_mm_movemask_ps(ok) == 0) continue;
+        // t = avoid_dot(e2, qv) * inv; !(t > 0 && t < 1) fails
+        const __m128 t = _mm_mul_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(e2x, qvx), _mm_mul_ps(e2y, qvy)), _mm_mul_ps(e2z, qvz)), inv);
+        ok = _mm_and_ps(ok, _mm_and_ps(_mm_cmpgt_ps(t, zero), _mm_cmplt_ps(t, one)));
+        if (_mm_movemask_ps(ok) != 0) return true;
+    }
+    return false;
+}
+}  // namespace
+#endif
+
 bool avoid_ray_any(const AvoidObstacle& o, F3 a, F3 b) {
     if (!o.model) return false;
     const F3 ma = avoid_to_model(o, a), mb = avoid_to_model(o, b);
@@ -326,6 +423,18 @@ bool avoid_ray_any(const AvoidObstacle& o, F3 a, F3 b) {
         if (!segment_box_t(ma, d, mesh.lo, mesh.hi, 1.0f, inside, tb)) continue;  // AABB pretest
         // not through the index: the stamper's vertical rays meet slanted vertical faces edge-on, where the exact test is
         // rounding noise (visit_triangles); this runs at map setup, not per tick
+#ifdef ALAMO_AVOID_RAY_SSE2
+        const std::vector<float>* rb = &mesh.ray_blocks;
+        if (rb->empty() && mesh.lazy) {
+            AvoidModel::Mesh::LazyIndex& lz = *mesh.lazy;
+            std::call_once(lz.ray_once, [&] { build_mesh_ray_blocks(mesh.tris, lz.ray_blocks); });
+            rb = &lz.ray_blocks;
+        }
+        if (!rb->empty() && rb->size() == (mesh.tris.size() / 3 + 3) / 4 * 36) {
+            if (ray_any_blocks(*rb, ma, d)) return true;
+            continue;
+        }
+#endif
         for (size_t i = 0; i + 2 < mesh.tris.size(); i += 3) {
             float t = 0.0f;
             if (segment_triangle_t(ma, d, mesh.tris[i], mesh.tris[i + 1], mesh.tris[i + 2], 1.0f, t)) return true;

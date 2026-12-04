@@ -6,6 +6,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/jobs/job_system.hpp"  // #109: the battle setup's background job
 #include "alamo/objects/game_object_types.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/sim/sim_anim.hpp"  // L1/S4 wave 2a story hookup (SimAnimation::world)
@@ -811,13 +812,16 @@ void CampaignBattles::push_battle(SimHost& host) {
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (opt_.tactical_ai) bc.order_interval = bc.reinforce_interval = 0;  // A1: the tactical AI orders and reinforces
 #endif
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    ai_prebuild(host, m, kind == ModeKind::Space);  // #109: start plan VMs immediately, before TacticalBattle ctor and setup
+#endif
     battle_ = std::make_unique<TacticalBattle>(*catalog_, *g->sim(), *rules_, pending_req_, bc, host.parallel_for());
     upgrades_seen_ = 0;
     battle_->set_animation(opt_.animation);  // S10-int (null: no sim-owned animation)
     battle_->set_clone_models(opt_.clone_models);  // refixf t04 (null: the battle's own, from the catalog files)
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-    ai_prebuild(host, m);  // #109: the AI's plan VMs build on background jobs while the setup below runs
-#endif
+    // #109: the setup's jobs (a land map's grid and stamps, the map's animation models). Critical: they are waited for
+    // within the setup, ahead of the plan prebuild's Ai jobs, which ai_begin waits for later.
+    battle_->set_background(jobs::make_background_start(host.jobs(), jobs::Priority::Critical));
     battle_->set_retreat_increments(opt_.retreat_increment_frames);  // L1 systems
     battle_->set_retreat_flight_increments(opt_.retreat_flight_increments);  // L1 systems
     battle_->set_l1_constants(opt_.l1_constants);  // L1 systems

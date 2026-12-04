@@ -194,51 +194,50 @@ void PassabilityGrid::recompute_all() {
     ++version_;
 }
 
-void PassabilityGrid::sample_cells(const ObstacleFootprint& fp, std::vector<uint32_t>& out, const ParallelFor* pf) const {
-    out.clear();
+uint64_t PassabilityGrid::sample_total(const ObstacleFootprint& fp, uint32_t& row) {
+    row = 0;
     // S8 t13 (MOVEMENT §1.3): a zero width or height (no XML size, no model) samples nothing.
-    if (!(fp.width > 0.0f) || !(fp.height > 0.0f)) return;
-    const V2 dir = dir_from_deg(fp.yaw_deg);
-    const V2 left = perp_left(dir);
+    if (!(fp.width > 0.0f) || !(fp.height > 0.0f)) return 0;
     // Samples every 10 world units on both axes, both edges included (§1.3).
     const uint32_t nx = static_cast<uint32_t>(std::ceil(std::max(0.0f, fp.width) / 10.0f));
     const uint32_t ny = static_cast<uint32_t>(std::ceil(std::max(0.0f, fp.height) / 10.0f));
-    // Sample (i, j): its cell, or -1 when it is off the grid or the water rule drops it (Fine_Tune not yet applied).
-    auto sample = [&](uint32_t i, uint32_t j, V2& p) -> int64_t {
-        const float ly = fp.y_offset + std::min(static_cast<float>(j) * 10.0f, fp.height);
-        const float lx = fp.x_offset + std::min(static_cast<float>(i) * 10.0f, fp.width);
-        p = fp.position + dir * lx + left * ly;
-        const int32_t cx = world_to_cell(p.x), cy = world_to_cell(p.y);
-        if (!in_range(cx, cy)) return -1;
-        const size_t ci = idx(cx, cy);
-        // Water rule: a submerged low object does not block.
-        if (has_water_ && (base_[ci] & kPassWater) != 0 && !(water_height_ + 5.0f <= fp.terrain_z + fp.obstacle_height)) return -1;
-        return static_cast<int64_t>(ci);
-    };
-    const uint64_t total = (static_cast<uint64_t>(nx) + 1) * (static_cast<uint64_t>(ny) + 1);
+    row = nx + 1;
+    return static_cast<uint64_t>(row) * (static_cast<uint64_t>(ny) + 1);
+}
+
+int64_t PassabilityGrid::sample_cell(const ObstacleFootprint& fp, V2 dir, V2 left, uint32_t row, uint32_t k) const {
+    const uint32_t i = k % row, j = k / row;
+    const float ly = fp.y_offset + std::min(static_cast<float>(j) * 10.0f, fp.height);
+    const float lx = fp.x_offset + std::min(static_cast<float>(i) * 10.0f, fp.width);
+    const V2 p = fp.position + dir * lx + left * ly;
+    const int32_t cx = world_to_cell(p.x), cy = world_to_cell(p.y);
+    if (!in_range(cx, cy)) return -1;
+    const size_t ci = idx(cx, cy);
+    // Water rule: a submerged low object does not block.
+    if (has_water_ && (base_[ci] & kPassWater) != 0 && !(water_height_ + 5.0f <= fp.terrain_z + fp.obstacle_height)) return -1;
+    // OI tactical: Fine_Tune_Occupied_Passability - the sample's vertical ray must hit the collision mesh.
+    if (fp.fine_tune && !fp.fine_tune(p)) return -1;
+    return static_cast<int64_t>(ci);
+}
+
+void PassabilityGrid::sample_cells(const ObstacleFootprint& fp, std::vector<uint32_t>& out, const ParallelFor* pf) const {
+    out.clear();
+    uint32_t row = 0;
+    const uint64_t total = sample_total(fp, row);
+    if (total == 0) return;
+    const V2 dir = dir_from_deg(fp.yaw_deg);
+    const V2 left = perp_left(dir);
     if (pf && fp.fine_tune && total <= (uint64_t{1} << 24)) {
         // the Fine_Tune rays through pf, one result per sample, collected in the serial loop's sample order.
-        const uint32_t row = nx + 1;
         std::vector<int64_t> cell(static_cast<size_t>(total), -1);
         (*pf)(static_cast<uint32_t>(total), 8, [&](uint32_t begin, uint32_t end) {
-            for (uint32_t k = begin; k < end; ++k) {
-                V2 p;
-                const int64_t c = sample(k % row, k / row, p);
-                if (c >= 0 && fp.fine_tune(p)) cell[k] = c;
-            }
+            for (uint32_t k = begin; k < end; ++k) cell[k] = sample_cell(fp, dir, left, row, k);
         });
         for (const int64_t c : cell)
             if (c >= 0) out.push_back(static_cast<uint32_t>(c));
     } else {
-        for (uint32_t j = 0; j <= ny; ++j)
-            for (uint32_t i = 0; i <= nx; ++i) {
-                V2 p;
-                const int64_t c = sample(i, j, p);
-                if (c < 0) continue;
-                // OI tactical: Fine_Tune_Occupied_Passability - the sample's vertical ray must hit the collision mesh.
-                if (fp.fine_tune && !fp.fine_tune(p)) continue;
-                out.push_back(static_cast<uint32_t>(c));
-            }
+        for (uint32_t k = 0; k < total; ++k)
+            if (const int64_t c = sample_cell(fp, dir, left, row, k); c >= 0) out.push_back(static_cast<uint32_t>(c));
     }
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
@@ -272,10 +271,41 @@ uint32_t PassabilityGrid::stamp(ObjectId id, const ObstacleFootprint& fp, const 
 std::vector<uint32_t> PassabilityGrid::stamp_all(std::span<const std::pair<ObjectId, ObstacleFootprint>> list, const ParallelFor& pf) {
     std::vector<Stamp> sampled(list.size());
     const bool cells = w_ != 0 && h_ != 0;
-    if (cells)
-        pf(static_cast<uint32_t>(list.size()), 1, [&](uint32_t begin, uint32_t end) {
-            for (uint32_t i = begin; i < end; ++i) sample_cells(list[i].second, sampled[i].cells);
-        });
+    if (cells) {
+        // #109: every entry's samples in one parallel loop (an entry's Fine_Tune rays are a whole-mesh test each, so
+        // one large structure sampled serially was the step's critical path); each entry's cells as sample_cells.
+        std::vector<uint32_t> rows(list.size());
+        std::vector<uint64_t> first(list.size() + 1, 0);
+        for (size_t i = 0; i < list.size(); ++i) first[i + 1] = first[i] + sample_total(list[i].second, rows[i]);
+        const uint64_t total = first.back();
+        if (total <= (uint64_t{1} << 26)) {
+            std::vector<V2> dirs(list.size()), lefts(list.size());
+            for (size_t i = 0; i < list.size(); ++i) {
+                dirs[i] = dir_from_deg(list[i].second.yaw_deg);
+                lefts[i] = perp_left(dirs[i]);
+            }
+            std::vector<int64_t> cell(static_cast<size_t>(total), -1);
+            pf(static_cast<uint32_t>(total), 16, [&](uint32_t begin, uint32_t end) {
+                // the entry holding sample `begin`, then walk forward
+                size_t e = static_cast<size_t>(std::upper_bound(first.begin(), first.end(), uint64_t{begin}) - first.begin()) - 1;
+                for (uint32_t k = begin; k < end; ++k) {
+                    while (k >= first[e + 1]) ++e;
+                    cell[k] = sample_cell(list[e].second, dirs[e], lefts[e], rows[e], static_cast<uint32_t>(k - first[e]));
+                }
+            });
+            for (size_t i = 0; i < list.size(); ++i) {
+                std::vector<uint32_t>& out = sampled[i].cells;
+                for (uint64_t k = first[i]; k < first[i + 1]; ++k)
+                    if (cell[k] >= 0) out.push_back(static_cast<uint32_t>(cell[k]));
+                std::sort(out.begin(), out.end());
+                out.erase(std::unique(out.begin(), out.end()), out.end());
+            }
+        } else {
+            pf(static_cast<uint32_t>(list.size()), 1, [&](uint32_t begin, uint32_t end) {
+                for (uint32_t i = begin; i < end; ++i) sample_cells(list[i].second, sampled[i].cells);
+            });
+        }
+    }
     std::vector<uint32_t> out(list.size());
     for (size_t i = 0; i < list.size(); ++i) {
         const auto& [id, fp] = list[i];

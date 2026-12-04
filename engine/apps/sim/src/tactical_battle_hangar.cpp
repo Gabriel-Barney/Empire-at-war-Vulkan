@@ -299,12 +299,12 @@ void TacticalBattle::hg_add_types() {
     // the station chain (Next_Level_Base) join the battle tables before combat exists. Transitive, at most three rebuilds.
     if (!tables_) return;
     const objects::GameObjectTypes& types = catalog_->types();
-    for (int pass = 0; pass < 3; ++pass) {
-        const size_t before = types_used_.size();
+    // One pass over `used` (snapshot at its start), appending what it reaches. Reads only the const type data.
+    const auto grow = [&](std::vector<uint32_t>& used) {
         auto use = [&](objects::TypeIndex t) {
             if (t == objects::kNone || t >= types.size()) return;
             const auto ut = static_cast<uint32_t>(t);
-            if (std::find(types_used_.begin(), types_used_.end(), ut) == types_used_.end()) types_used_.push_back(ut);
+            if (std::find(used.begin(), used.end(), ut) == used.end()) used.push_back(ut);
         };
         // A launchable / buildable type with its Squadron_Units / Company_Units members and team types.
         auto use_members = [&](int32_t x, const std::vector<int32_t>& members) {
@@ -323,7 +323,7 @@ void TacticalBattle::hg_add_types() {
             // #327 t05: a space hangar launches a type with Squadron_Units as that squadron, Company_Units or not.
             if (space_ && BattleHangarWorks::squadron_members(types, x, squadron) && squadron != members) use_members(x, squadron);
         };
-        const std::vector<uint32_t> now = types_used_;
+        const std::vector<uint32_t> now = used;
         for (const uint32_t t : now) {
             const auto ti = static_cast<objects::TypeIndex>(t);
             // The tactical production lists (every faction row; _Multiplayer in a skirmish, _Campaign otherwise, #660)
@@ -344,6 +344,23 @@ void TacticalBattle::hg_add_types() {
             const std::string_view next = hg_trim(types.get(ti, objects::tags::Next_Level_Base));
             if (!next.empty()) use(types.resolve_name(next));
         }
+    };
+    // #109: the passes below find a station chain one level per pass (Next_Level_Base), and each extend would load only
+    // that level's models. The same passes on a copy give every type they will add, whose models load in one parallel
+    // batch first (cache only: the extends find them loaded; same tables).
+    if (tables_build_) {
+        std::vector<uint32_t> ahead = types_used_;
+        const size_t first = ahead.size();
+        for (int pass = 0; pass < 3; ++pass) {
+            const size_t before = ahead.size();
+            grow(ahead);
+            if (ahead.size() == before) break;
+        }
+        if (ahead.size() > first) catalog_->preload_extend(*tables_build_, std::span<const uint32_t>(ahead).subspan(first));
+    }
+    for (int pass = 0; pass < 3; ++pass) {
+        const size_t before = types_used_.size();
+        grow(types_used_);
         if (types_used_.size() == before) break;
         tables_extend();
     }

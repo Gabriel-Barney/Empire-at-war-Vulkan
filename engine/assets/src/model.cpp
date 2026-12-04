@@ -407,6 +407,381 @@ bool load_model(const FileProvider& files, std::string_view path, ModelAsset& ou
     return build_model(bytes, p, out, options, error);
 }
 
+namespace {
+
+Mat3x4 read_sim_mat34(ByteReader& r) {
+    Mat3x4 m;
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 4; ++col) m.m[row][col] = r.f32();
+    return m;
+}
+
+bool sim_is_render_shader(std::string_view shader) {
+    const std::string sh = ascii_lower(shader);
+    if (sh.find("collision") != std::string::npos) return false;
+    if (sh.find("shadowvolume") != std::string::npos) return false;
+    if (sh == "aldefault.fx" || sh == "default.fx") return false;
+    return true;
+}
+
+struct SimSubmeshRaw {
+    bool is_render = false;
+    bool skinned = false;
+    Aabb bounds{{1, 1, 1}, {-1, -1, -1}};
+    std::vector<Float3> positions;
+    std::vector<std::uint16_t> indices;
+};
+
+struct SimMeshRaw {
+    std::string name;
+    Aabb file_bounds;
+    bool collision_enabled = false;
+    std::uint32_t object_index = 0;
+    std::vector<SimSubmeshRaw> submeshes;
+};
+
+}  // namespace
+
+bool build_sim_model(std::span<const std::uint8_t> bytes, std::string_view name, SimModel& out, std::string* error) {
+    (void)name;
+    try {
+        if (is_particle_alo(bytes)) {
+            if (error) *error = "particle system ALO, not a model";
+            return false;
+        }
+        auto top = top_level_chunks(bytes);
+        auto first = top.next();
+        if (!first) {
+            if (error) *error = "empty file";
+            return false;
+        }
+        SimModel m;
+        std::vector<SimMeshRaw> raw_meshes;
+        std::uint32_t object_count = 0;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> connections;  // (object, bone)
+        std::uint32_t declared_connections = 0, declared_proxies = 0, found_proxies = 0;
+        std::uint32_t max_bone_ref = 0;
+        bool has_bone_ref = false;
+        bool skeleton_seen = false, connections_seen = false;
+        std::uint32_t declared_bones = 0;
+
+        auto next_top = [&]() -> std::optional<Chunk> {
+            if (!(skeleton_seen && connections_seen)) return top.next();
+            try {
+                return top.next();
+            } catch (const FormatError&) {
+                return std::nullopt;  // salvage: alo_trailing_junk
+            }
+        };
+
+        for (std::optional<Chunk> c = first; c; c = next_top()) {
+            switch (c->id) {
+                case 0x200: {
+                    if (skeleton_seen) throw FormatError("duplicate skeleton", c->offset);
+                    auto cur = c->children();
+                    while (auto ch = cur.next()) {
+                        if (ch->id == 0x201) {
+                            auto r = ch->reader();
+                            declared_bones = r.u32();
+                            const std::size_t cap = std::min<std::size_t>(declared_bones, c->data.size() / 64u + 1u);
+                            m.skeleton.names.reserve(cap);
+                            m.skeleton.parents.reserve(cap);
+                            m.skeleton.visible.reserve(cap);
+                            m.skeleton.billboard_mode.reserve(cap);
+                            m.skeleton.bind_local.reserve(cap);
+                        } else if (ch->id == 0x202) {
+                            std::string bname;
+                            bool got = false;
+                            auto bc = ch->children();
+                            while (auto b = bc.next()) {
+                                if (b->id == 0x203) {
+                                    bname = b->as_string();
+                                } else if (b->id == 0x205 || b->id == 0x206) {
+                                    auto r = b->reader();
+                                    m.skeleton.parents.push_back(r.i32());
+                                    m.skeleton.visible.push_back(static_cast<std::uint8_t>(r.u32() != 0));
+                                    m.skeleton.billboard_mode.push_back(b->id == 0x206 ? r.u32() : 0);
+                                    m.skeleton.bind_local.push_back(read_sim_mat34(r));
+                                    got = true;
+                                }
+                            }
+                            if (!got) throw FormatError("bone without transform chunk", ch->offset);
+                            m.skeleton.names.push_back(std::move(bname));
+                        }
+                    }
+                    if (declared_bones != m.skeleton.names.size())
+                        throw FormatError("skeleton bone count mismatch", c->offset);
+                    for (std::size_t i = 0; i < m.skeleton.parents.size(); ++i) {
+                        const auto p = m.skeleton.parents[i];
+                        if (p < -1 || (p >= 0 && static_cast<std::size_t>(p) >= i))
+                            throw FormatError("bone invalid parent", c->offset);
+                    }
+                    skeleton_seen = true;
+                    break;
+                }
+                case 0x400: {
+                    SimMeshRaw mesh;
+                    bool info = false;
+                    std::uint32_t declared_submeshes = 0;
+                    bool has_pending_mat = false;
+                    bool pending_render = true;
+                    auto cur = c->children();
+                    while (auto ch = cur.next()) {
+                        switch (ch->id) {
+                            case 0x401: mesh.name = ch->as_string(); break;
+                            case 0x402: {
+                                auto r = ch->reader();
+                                declared_submeshes = r.u32();
+                                const Vec3 mn = r.vec3(), mx = r.vec3();
+                                mesh.file_bounds = {to_f3(mn), to_f3(mx)};
+                                (void)r.u32();  // unknown
+                                (void)r.u32();  // hidden
+                                mesh.collision_enabled = r.u32() != 0;
+                                info = true;
+                                break;
+                            }
+                            case 0x10100: {
+                                if (has_pending_mat) throw FormatError("two materials without submesh data", ch->offset);
+                                has_pending_mat = true;
+                                pending_render = true;
+                                auto mc = ch->children();
+                                while (auto mch = mc.next()) {
+                                    if (mch->id == 0x10101) pending_render = sim_is_render_shader(mch->as_string());
+                                }
+                                break;
+                            }
+                            case 0x10000: {
+                                if (!has_pending_mat) throw FormatError("submesh data without preceding material", ch->offset);
+                                has_pending_mat = false;
+                                SimSubmeshRaw sm;
+                                sm.is_render = pending_render;
+                                bool sm_info = false;
+                                std::uint32_t declared_verts = 0, declared_prims = 0;
+                                alo::VertexFormatInfo vfmt;
+                                std::optional<Chunk> vchunk, ichunk;
+                                bool has_bone_map = false;
+                                auto sc = ch->children();
+                                while (auto sch = sc.next()) {
+                                    switch (sch->id) {
+                                        case 0x10001: {
+                                            auto r = sch->reader();
+                                            declared_verts = r.u32();
+                                            declared_prims = r.u32();
+                                            sm_info = true;
+                                            break;
+                                        }
+                                        case 0x10002:
+                                            vfmt = alo::vertex_format_info(sch->as_string());
+                                            break;
+                                        case 0x10005:
+                                        case 0x10007:
+                                            vchunk = *sch;
+                                            break;
+                                        case 0x10004:
+                                            ichunk = *sch;
+                                            break;
+                                        case 0x10006: {
+                                            const std::size_t cnt = sch->data.size() / 4;
+                                            has_bone_map = cnt > 0;
+                                            const std::uint8_t* p = sch->data.data();
+                                            for (std::size_t k = 0; k < cnt; ++k, p += 4) {
+                                                std::uint32_t b = 0;
+                                                std::memcpy(&b, p, 4);
+                                                max_bone_ref = has_bone_ref ? std::max(max_bone_ref, b) : b;
+                                                has_bone_ref = true;
+                                            }
+                                            break;
+                                        }
+                                        default:
+                                            break;  // skip 0x1200 collision tree and unknown chunks
+                                    }
+                                }
+                                if (!sm_info) throw FormatError("submesh without info chunk 0x10001", ch->offset);
+                                sm.skinned = vfmt.skinned && has_bone_map;
+                                const bool want_col = !info || mesh.collision_enabled;
+                                if (vchunk) {
+                                    if (declared_verts > 0) {
+                                        if (vchunk->data.size() % declared_verts != 0)
+                                            throw FormatError("vertex buffer size mismatch", vchunk->offset);
+                                        const std::size_t stride = vchunk->data.size() / declared_verts;
+                                        const bool legacy = stride == 128 && vchunk->id == 0x10005;
+                                        if (stride != 144 && !legacy)
+                                            throw FormatError("unsupported vertex stride", vchunk->offset);
+                                        if (want_col || sm.is_render) {
+                                            const std::uint8_t* rec = vchunk->data.data();
+                                            if (want_col) sm.positions.resize(declared_verts);
+                                            Float3 mn, mx;
+                                            std::memcpy(&mn, rec, sizeof(Float3));
+                                            mx = mn;
+                                            if (want_col) sm.positions[0] = mn;
+                                            rec += stride;
+                                            for (std::uint32_t vi = 1; vi < declared_verts; ++vi, rec += stride) {
+                                                Float3 p;
+                                                std::memcpy(&p, rec, sizeof(Float3));
+                                                if (want_col) sm.positions[vi] = p;
+                                                if (p.x < mn.x) mn.x = p.x;
+                                                if (p.y < mn.y) mn.y = p.y;
+                                                if (p.z < mn.z) mn.z = p.z;
+                                                if (p.x > mx.x) mx.x = p.x;
+                                                if (p.y > mx.y) mx.y = p.y;
+                                                if (p.z > mx.z) mx.z = p.z;
+                                            }
+                                            sm.bounds = {mn, mx};
+                                        }
+                                    }
+                                } else if (declared_verts) {
+                                    throw FormatError("submesh without vertex buffer", ch->offset);
+                                }
+                                const std::size_t idx_count = ichunk ? ichunk->data.size() / 2 : 0;
+                                if (idx_count != std::size_t(declared_prims) * 3)
+                                    throw FormatError("index count mismatch", ch->offset);
+                                if (idx_count > 0) {
+                                    if (want_col) {
+                                        sm.indices.resize(idx_count);
+                                        std::memcpy(sm.indices.data(), ichunk->data.data(), idx_count * 2);
+                                        for (std::uint16_t ix : sm.indices)
+                                            if (ix >= declared_verts) throw FormatError("index out of range", ch->offset);
+                                    } else {
+                                        const std::uint8_t* ip = ichunk->data.data();
+                                        for (std::size_t k = 0; k < idx_count; ++k, ip += 2) {
+                                            std::uint16_t ix = 0;
+                                            std::memcpy(&ix, ip, 2);
+                                            if (ix >= declared_verts) throw FormatError("index out of range", ch->offset);
+                                        }
+                                    }
+                                }
+                                mesh.submeshes.push_back(std::move(sm));
+                                break;
+                            }
+                            default:
+                                break;
+                        }
+                    }
+                    if (!info) throw FormatError("mesh without info chunk 0x402", c->offset);
+                    if (has_pending_mat) throw FormatError("trailing material without submesh data", c->offset);
+                    if (declared_submeshes != mesh.submeshes.size())
+                        throw FormatError("mesh submesh count mismatch", c->offset);
+                    mesh.object_index = object_count++;
+                    raw_meshes.push_back(std::move(mesh));
+                    break;
+                }
+                case 0x1300: {
+                    bool info = false;
+                    auto cur = c->children();
+                    while (auto ch = cur.next())
+                        if (ch->id == 0x1302) info = true;
+                    if (!info) throw FormatError("light without info chunk", c->offset);
+                    ++object_count;
+                    break;
+                }
+                case 0x600: {
+                    auto cur = c->children();
+                    while (auto ch = cur.next()) {
+                        if (ch->id == 0x601) {
+                            auto mc = ch->minis();
+                            while (auto mini = mc.next()) {
+                                if (mini->id == 1) declared_connections = mini->as_u32();
+                                else if (mini->id == 4) declared_proxies = mini->as_u32();
+                            }
+                        } else if (ch->id == 0x602) {
+                            std::uint32_t obj = 0, bone = 0;
+                            auto mc = ch->minis();
+                            while (auto mini = mc.next()) {
+                                if (mini->id == 2) obj = mini->as_u32();
+                                else if (mini->id == 3) bone = mini->as_u32();
+                            }
+                            connections.emplace_back(obj, bone);
+                        } else if (ch->id == 0x603) {
+                            std::uint32_t bone = 0;
+                            auto mc = ch->minis();
+                            while (auto mini = mc.next())
+                                if (mini->id == 6) bone = mini->as_u32();
+                            max_bone_ref = has_bone_ref ? std::max(max_bone_ref, bone) : bone;
+                            has_bone_ref = true;
+                            ++found_proxies;
+                        }
+                    }
+                    connections_seen = true;
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+        if (!skeleton_seen) throw FormatError("model has no skeleton chunk 0x200", 0);
+        if (!connections_seen) throw FormatError("model has no connections chunk 0x600", 0);
+        const std::size_t raw_nb = m.skeleton.size();
+        if (connections.size() != declared_connections) throw FormatError("connection count mismatch", 0);
+        if (found_proxies != declared_proxies) throw FormatError("proxy count mismatch", 0);
+        for (const auto& [obj, bone] : connections) {
+            if (obj >= object_count) throw FormatError("connection object index out of range", 0);
+            if (bone >= raw_nb) throw FormatError("connection bone index out of range", 0);
+        }
+        if (has_bone_ref && max_bone_ref >= raw_nb) throw FormatError("bone ref out of range", 0);
+
+        if (m.skeleton.names.empty()) {
+            m.skeleton.names.push_back("Root");
+            m.skeleton.parents.push_back(-1);
+            m.skeleton.bind_local.push_back(Mat3x4::identity());
+        }
+        m.skeleton.finalize();
+
+        std::vector<std::uint32_t> obj_bone(object_count, 0);
+        for (auto it = connections.rbegin(); it != connections.rend(); ++it) obj_bone[it->first] = it->second;  // first match wins
+
+        Aabb total{{1, 1, 1}, {-1, -1, -1}};
+        m.meshes.reserve(raw_meshes.size());
+        const auto& bw = m.skeleton.bind_world;
+        for (SimMeshRaw& rm : raw_meshes) {
+            SimModel::Mesh dm;
+            dm.name = std::move(rm.name);
+            dm.file_bounds = rm.file_bounds;
+            dm.collision_enabled = rm.collision_enabled;
+            dm.attach_bone = rm.object_index < obj_bone.size() ? obj_bone[rm.object_index] : 0;
+            if (dm.attach_bone >= m.skeleton.size()) dm.attach_bone = 0;
+
+            std::size_t total_tri_verts = 0;
+            if (dm.collision_enabled)
+                for (const SimSubmeshRaw& sm : rm.submeshes) total_tri_verts += (sm.indices.size() / 3) * 3;
+            dm.collision_tris.reserve(total_tri_verts);
+
+            const Mat3x4 mesh_xf = dm.attach_bone < bw.size() ? bw[dm.attach_bone] : Mat3x4::identity();
+            for (SimSubmeshRaw& sm : rm.submeshes) {
+                if (sm.is_render && sm.bounds.valid()) {
+                    const Aabb mb = sm.skinned ? sm.bounds : transform_aabb(mesh_xf, sm.bounds);
+                    total = merge(total, mb);
+                }
+                if (dm.collision_enabled && !sm.indices.empty()) {
+                    if (!sm.skinned)
+                        for (Float3& p : sm.positions) p = mesh_xf.transform_point(p);
+                    const std::size_t tris3 = (sm.indices.size() / 3) * 3;
+                    for (std::size_t k = 0; k < tris3; ++k) {
+                        const std::uint16_t ix = sm.indices[k];
+                        dm.collision_tris.push_back(ix < sm.positions.size() ? sm.positions[ix] : Float3{0.0f, 0.0f, 0.0f});
+                    }
+                }
+            }
+            m.meshes.push_back(std::move(dm));
+        }
+        m.bounds = total;
+        out = std::move(m);
+        return true;
+    } catch (const std::exception& e) {
+        if (error) *error = e.what();
+        return false;
+    }
+}
+
+bool load_sim_model(const FileProvider& files, std::string_view path, SimModel& out, std::string* error) {
+    const std::string p = model_path(path);
+    std::vector<std::uint8_t> bytes;
+    if (!files.read(p, bytes)) {
+        if (error) *error = "not found: " + p;
+        return false;
+    }
+    return build_sim_model(bytes, p, out, error);
+}
+
 std::string model_path(std::string_view name) { return with_default_dir_ext(name, "Data\\Art\\Models\\", ".alo"); }
 std::string animation_path(std::string_view name) { return with_default_dir_ext(name, "Data\\Art\\Models\\", ".ala"); }
 

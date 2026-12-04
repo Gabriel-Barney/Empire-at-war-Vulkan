@@ -45,6 +45,42 @@ int64_t ZoneLocator::cell_of(float x, float y) {
 
 void ZoneLocator::build(const std::vector<HintZone>& zones) {
     first_.clear();
+    grid_.clear();
+    grid_x0_ = grid_y0_ = grid_w_ = grid_h_ = 0;
+    uint32_t min_x = 0xFFFFu, min_y = 0xFFFFu, max_x = 0, max_y = 0;
+    size_t total = 0;
+    for (const HintZone& z : zones) {
+        total += z.cells.size();
+        for (const uint32_t c : z.cells) {
+            const uint32_t x = c & 0xFFFFu, y = c >> 16;
+            if (x < min_x) min_x = x;
+            if (x > max_x) max_x = x;
+            if (y < min_y) min_y = y;
+            if (y > max_y) max_y = y;
+        }
+    }
+    if (total == 0) return;
+    const uint64_t w = static_cast<uint64_t>(max_x - min_x) + 1u;
+    const uint64_t h = static_cast<uint64_t>(max_y - min_y) + 1u;
+    // limit: dynamic dense lookup grid cap (~16 MB; larger spans fall back to the sorted sparse table)
+    constexpr uint64_t kMaxDenseCells = 4u * 1024u * 1024u;
+    if (w * h <= kMaxDenseCells) {
+        grid_x0_ = min_x;
+        grid_y0_ = min_y;
+        grid_w_ = static_cast<uint32_t>(w);
+        grid_h_ = static_cast<uint32_t>(h);
+        grid_.assign(static_cast<size_t>(w * h), -1);
+        for (size_t i = 0; i < zones.size(); ++i) {
+            const auto zi = static_cast<int32_t>(i);
+            for (const uint32_t c : zones[i].cells) {
+                const uint32_t x = (c & 0xFFFFu) - min_x, y = (c >> 16) - min_y;
+                int32_t& slot = grid_[static_cast<size_t>(y) * grid_w_ + x];
+                if (slot < 0) slot = zi;  // first zone in list order wins
+            }
+        }
+        return;
+    }
+    first_.reserve(total);
     for (size_t i = 0; i < zones.size(); ++i)
         for (const uint32_t c : zones[i].cells) first_.emplace_back(c, static_cast<int32_t>(i));
     // stable: equal cells keep zone list order, so unique() keeps the first zone holding the cell
@@ -57,6 +93,13 @@ int32_t ZoneLocator::zone_at(float x, float y) const {
     const int64_t c = cell_of(x, y);
     if (c < 0) return -1;
     const auto key = static_cast<uint32_t>(c);
+    if (!grid_.empty()) {
+        const uint32_t cx = key & 0xFFFFu, cy = key >> 16;
+        if (cx < grid_x0_ || cy < grid_y0_) return -1;
+        const uint32_t dx = cx - grid_x0_, dy = cy - grid_y0_;
+        if (dx >= grid_w_ || dy >= grid_h_) return -1;
+        return grid_[static_cast<size_t>(dy) * grid_w_ + dx];
+    }
     const auto it = std::lower_bound(first_.begin(), first_.end(), key, [](const auto& e, uint32_t k) { return e.first < k; });
     return it != first_.end() && it->first == key ? it->second : -1;
 }

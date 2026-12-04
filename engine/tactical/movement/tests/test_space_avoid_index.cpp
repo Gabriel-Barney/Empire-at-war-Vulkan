@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "alamo/tactical/movement/space_avoid.hpp"
@@ -97,8 +98,12 @@ int main() {
     avoid_place(po);
     AvoidObstacle io = po;
     io.model = &indexed;
-    AvoidObstacle po_shield = po, io_shield = io;
-    po_shield.skip_shield = io_shield.skip_shield = true;
+    AvoidModel lazy = plain;
+    avoid_enable_lazy_index(lazy);
+    AvoidObstacle lo = po;
+    lo.model = &lazy;
+    AvoidObstacle po_shield = po, io_shield = io, lo_shield = lo;
+    po_shield.skip_shield = io_shield.skip_shield = lo_shield.skip_shield = true;
 
     // Segments: random through and around the rock, through its vertices (hit exactly at a vertex), along its edges,
     // axis-parallel, zero-length, and far away.
@@ -139,20 +144,44 @@ int main() {
         for (int32_t pass = 0; pass < 2; ++pass) {
             const AvoidObstacle& P = pass == 0 ? po : po_shield;
             const AvoidObstacle& I = pass == 0 ? io : io_shield;
-            bool pin = false, iin = false;
-            const bool ph = avoid_precise(P, a, b, pin), ih = avoid_precise(I, a, b, iin);
+            const AvoidObstacle& L = pass == 0 ? lo : lo_shield;
+            bool pin = false, iin = false, lin = false;
+            const bool ph = avoid_precise(P, a, b, pin), ih = avoid_precise(I, a, b, iin), lh = avoid_precise(L, a, b, lin);
             hits += ph ? 1u : 0u;
-            if (ph != ih || pin != iin) ++mismatches;
+            if (ph != ih || pin != iin || ph != lh || pin != lin) ++mismatches;
             for (const uint32_t mask : {1u, 5u, 7u}) {
-                AvoidSegmentHit hp, hi;
-                const bool sp = avoid_precise_segment(P, a, b, mask, 2u, hp), si = avoid_precise_segment(I, a, b, mask, 2u, hi);
+                AvoidSegmentHit hp, hi, hl;
+                const bool sp = avoid_precise_segment(P, a, b, mask, 2u, hp), si = avoid_precise_segment(I, a, b, mask, 2u, hi),
+                           sl = avoid_precise_segment(L, a, b, mask, 2u, hl);
                 seg_hits += sp ? 1u : 0u;
                 if (sp != si || hp.mesh != hi.mesh || !same_bits(hp.t, hi.t)) ++mismatches;
+                if (sp != sl || hp.mesh != hl.mesh || !same_bits(hp.t, hl.t)) ++mismatches;
             }
-            const bool rp = avoid_ray_any(P, a, b), ri = avoid_ray_any(I, a, b);
+            const bool rp = avoid_ray_any(P, a, b), ri = avoid_ray_any(I, a, b), rl = avoid_ray_any(L, a, b);
             ray_hits += rp ? 1u : 0u;
-            if (rp != ri) ++mismatches;
+            if (rp != ri || rp != rl) ++mismatches;
         }
+    }
+    // Concurrent lazy-index initialization from multiple threads must match serial plain queries.
+    {
+        AvoidModel lazy_mt = plain;
+        avoid_enable_lazy_index(lazy_mt);
+        AvoidObstacle lmt = po;
+        lmt.model = &lazy_mt;
+        uint32_t mt_err[4] = {0, 0, 0, 0};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t) {
+            threads.emplace_back([&, t] {
+                for (size_t k = static_cast<size_t>(t); k < segs.size(); k += 4) {
+                    const F3 a = avoid_to_world(po, segs[k].first), b = avoid_to_world(po, segs[k].second);
+                    bool pin = false, lin = false;
+                    if (avoid_precise(po, a, b, pin) != avoid_precise(lmt, a, b, lin) || pin != lin) ++mt_err[t];
+                    if (avoid_ray_any(po, a, b) != avoid_ray_any(lmt, a, b)) ++mt_err[t];
+                }
+            });
+        }
+        for (std::thread& th : threads) th.join();
+        for (uint32_t e : mt_err) mismatches += e;
     }
     CHECK(mismatches == 0);
     CHECK(hits > 500 && seg_hits > 1500 && ray_hits > 500);  // the sample does hit the model
