@@ -783,7 +783,28 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     set_snapshot_hardpoint_events(snap, hp);
     // fighter / flyer roll and pitch (bike lean) from the movement system.
     apply_snapshot_attitude(snap, [&battle](ObjectId id, float& r, float& p) { return battle.unit_attitude(id, r, p); });
+    apply_battle_placements(battle, snap, table);  // #335 map placement tilt and 0x2B ALT
     apply_battle_beams(battle, snap, beam_styles);  // R5 ability beams
+}
+
+void apply_battle_placements(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable* table) {
+    for (SnapshotObject& o : snap.objects) {
+        sim::MapPlacementPose p;
+        if (!battle.map_placement_pose(o.id, p)) continue;
+        if ((o.flags & kSnapCorpse) == 0) {
+            o.tilt_x = finite(p.tilt_x) ? p.tilt_x : 0.0f;
+            o.tilt_y = finite(p.tilt_y) ? p.tilt_y : 0.0f;
+        }
+        if (p.alt < 0 || p.alt > 127) continue;
+        // 0x3ac290 returns at once for a type without damage thresholds; otherwise it replaces the map ALT once the health
+        // has changed (sim::MapPlacementPose).
+        bool thresholds = true;
+        if (table && table->valid(o.type)) {
+            const SnapshotTypeInfo& ti = (*table)[o.type];
+            thresholds = std::min(ti.damage_thresholds.size(), ti.damage_alternates.size()) > 0;
+        }
+        if (!thresholds || o.health == p.spawn_health) o.alt = static_cast<int8_t>(p.alt);
+    }
 }
 
 void apply_battle_beams(const sim::BattleReadView& battle, SimSnapshot& snap, const BeamStyleTable* styles) {
@@ -1110,8 +1131,10 @@ namespace {
 // Object frame of a facing: f = forward (normalised; zero -> kIdentityFacing), u = world up made orthogonal to f
 // (facing (anti)parallel to up uses +Y as the reference instead), l = u x f (left); then a pitch of `pitch` radians
 // about l (positive = nose down) and a roll of `roll` radians about the pitched f. The model's columns are X = l,
-// Y = -f (Alamo models face -Y), Z = u.
-assets::Mat3x4 facing_frame(const Vec3& position, const Vec3& facing, float scale, float roll, float pitch) {
+// Y = -f (Alamo models face -Y), Z = u. #335: then the map placement tilt in model space, M = F Ry(tilt_y) Rx(tilt_x)
+// (retail 0x3ac530's order after the yaw; sim::MapPlacementPose).
+assets::Mat3x4 facing_frame(const Vec3& position, const Vec3& facing, float scale, float roll, float pitch, float tilt_x = 0.0f,
+                            float tilt_y = 0.0f) {
     Vec3 f = facing;
     float len = length3(f);
     if (!(len > 1e-6f) || !finite(len)) f = kIdentityFacing;
@@ -1138,9 +1161,22 @@ assets::Mat3x4 facing_frame(const Vec3& position, const Vec3& facing, float scal
         l = {l0.x * c + u0.x * s, l0.y * c + u0.y * s, l0.z * c + u0.z * s};
         u = {u0.x * c - l0.x * s, u0.y * c - l0.y * s, u0.z * c - l0.z * s};
     }
+    Vec3 c0 = l, c1{-f.x, -f.y, -f.z}, c2 = u;
+    if (tilt_y != 0.0f && finite(tilt_y)) {  // x Ry: c0' = c0 cos - c2 sin, c2' = c2 cos + c0 sin
+        const float c = std::cos(tilt_y), s = std::sin(tilt_y);
+        const Vec3 a = c0, b = c2;
+        c0 = {a.x * c - b.x * s, a.y * c - b.y * s, a.z * c - b.z * s};
+        c2 = {b.x * c + a.x * s, b.y * c + a.y * s, b.z * c + a.z * s};
+    }
+    if (tilt_x != 0.0f && finite(tilt_x)) {  // x Rx: c1' = c1 cos + c2 sin, c2' = c2 cos - c1 sin
+        const float c = std::cos(tilt_x), s = std::sin(tilt_x);
+        const Vec3 a = c1, b = c2;
+        c1 = {a.x * c + b.x * s, a.y * c + b.y * s, a.z * c + b.z * s};
+        c2 = {b.x * c - a.x * s, b.y * c - a.y * s, b.z * c - a.z * s};
+    }
     const float s = finite(scale) && scale > 0.0f ? scale : 1.0f;
     assets::Mat3x4 m;
-    const float cols[3][3] = {{l.x, l.y, l.z}, {-f.x, -f.y, -f.z}, {u.x, u.y, u.z}};
+    const float cols[3][3] = {{c0.x, c0.y, c0.z}, {c1.x, c1.y, c1.z}, {c2.x, c2.y, c2.z}};
     for (int c = 0; c < 3; ++c)
         for (int r = 0; r < 3; ++r) m.m[r][c] = cols[c][r] * s;
     m.m[0][3] = position.x;
@@ -1163,7 +1199,7 @@ assets::Mat3x4 object_transform(const Vec3& position, const Vec3& facing, float 
 }
 
 assets::Mat3x4 object_transform(const SnapshotObject& o, float scale) {
-    return facing_frame(o.position, o.facing, scale, o.roll, o.pitch);
+    return facing_frame(o.position, o.facing, scale, o.roll, o.pitch, o.tilt_x, o.tilt_y);
 }
 
 }  // namespace alamo::render
