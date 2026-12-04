@@ -691,6 +691,39 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
     return R::InvalidUnit;
 }
 
+std::vector<objects::ObjectHandle> TacticalBattle::script_spawn_from_pool(TacticalMode& mode, objects::TypeIndex type, int32_t player,
+                                                                          Vec3 position, SimRng& rng) {
+    std::vector<objects::ObjectHandle> out;
+    for (uint32_t i = 0; i < parts_.size(); ++i) {
+        Participant& p = parts_[i];
+        if (p.owner != player || !p.reserve || p.deployed || p.type != static_cast<uint32_t>(type)) continue;
+        const tactical::Aabb& b = mode.bounds();
+        const Vec3 save_anchor = anchor_[p.side];
+        const uint32_t save_placed = placed_[p.side];
+        anchor_[p.side] = {std::clamp(position.x, b.min.x, b.max.x), std::clamp(position.y, b.min.y, b.max.y), 0.0f};
+        placed_[p.side] = 0;
+        drop_face_.assign(spawn_types(p).size(), script_spawn_facing(position));  // as Spawn_Unit: toward the map origin
+        const size_t first = units_.size();
+        deploy(mode, i, rng);
+        drop_face_.clear();
+        anchor_[p.side] = save_anchor;
+        placed_[p.side] = save_placed;
+        std::vector<uint32_t> seen;
+        for (size_t k = first; k < units_.size(); ++k) {
+            const Unit& u = units_[k];
+            if (u.container != kNoContainer && u.container < containers_.size()) {
+                if (std::find(seen.begin(), seen.end(), u.container) != seen.end()) continue;
+                seen.push_back(u.container);
+                out.push_back(containers_[u.container].h);
+            } else {
+                out.push_back(u.h);
+            }
+        }
+        return out;
+    }
+    return out;
+}
+
 namespace bo3split {
 
 // 0x20acd0: yaw of the vector 0 -> (x, y) in degrees, [0, 360); 0 for the zero vector.

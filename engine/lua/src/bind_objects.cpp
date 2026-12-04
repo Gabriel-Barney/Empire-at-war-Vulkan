@@ -3150,7 +3150,7 @@ int g_reinforce_unit(Call& c) {
 }
 
 // Spawn_From_Reinforcement_Pool(type, position, player) -> table of the spawned units.
-// binding-effect: Spawn_From_Reinforcement_Pool partial no host takes the unit out of the reinforcement pool (ObjectBridge::spawn_from_pool unset): the [inferred] stand-in spawns it like Spawn_Unit
+// binding-effect: Spawn_From_Reinforcement_Pool full #1175: the battle host (ObjectBridge::spawn_from_pool, TacticalBattle::script_spawn_from_pool) takes the reserve out of the pool and spawns it; without a host it spawns like Spawn_Unit
 int g_spawn_from_reinforcement_pool(Call& c) {
     if (c.nargs != 3)
         return c.script_error_stop("Spawn_From_Reinforcement_Pool -- Invalid number of parameters. Expected 3, got %d", c.nargs);

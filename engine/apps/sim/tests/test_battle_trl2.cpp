@@ -875,6 +875,41 @@ void test_empty_side_human() {
     CHECK(s.pool_before > 0 && s.pool_after < s.pool_before);
 }
 
+// #1175 (SpawnFromReinforcePoolClass::Lua_Call 0x6aa200; ObjectBridge::spawn_from_pool): Spawn_From_Reinforcement_Pool takes
+// player 1's S10_Squad reserve out of the pool. Before, the story bridge left the hook unset and the binding spawned the
+// type like Spawn_Unit, so the reserve stayed in the pool and the HUD pad / Reinforce could bring the same squad in again.
+void test_spawn_from_pool() {
+    g_temp_prefix = "alamo_sim_trl2_tests_spawn_pool";
+    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    size_t pool_before = 0, pool_after = 0, spawned = 0, again = 0, wrong = 0, units_before = 0, units_after = 0;
+    bool type_match = false;
+    commands::RejectReason block = commands::RejectReason::None, order = commands::RejectReason::None;
+    land_battle(*d, 200, [&](TacticalBattle& b, TacticalMode& tm, SimHost& host) {
+        if (b.frame() != 1) return true;
+        const auto pool = b.reserves(1);
+        pool_before = pool.size();
+        if (pool.empty()) return false;
+        const objects::ObjectId key = pool[0].galactic_id;
+        const auto type = static_cast<objects::TypeIndex>(pool[0].type);
+        type_match = tm.types().resolve_name("S10_Squad") == type;
+        units_before = b.units().size();
+        spawned = b.script_spawn_from_pool(tm, type, 1, Vec3{0.0f, 0.0f, 0.0f}, host.random().synced()).size();
+        units_after = b.units().size();
+        pool_after = b.reserves(1).size();
+        block = b.reinforce_block(1, key);
+        order = b.order_reinforce(tm, 1, key, 0.0f, 0.0f, host.random().synced());
+        again = b.script_spawn_from_pool(tm, type, 1, Vec3{0.0f, 0.0f, 0.0f}, host.random().synced()).size();
+        wrong = b.script_spawn_from_pool(tm, tm.types().resolve_name("S10_Frigate"), 1, Vec3{}, host.random().synced()).size();
+        return false;
+    });
+    std::printf("  #1175 spawn from pool: pool %zu -> %zu, %zu object(s) (units %zu -> %zu); then block %d, order %d, again %zu, "
+                "other type %zu\n",
+                pool_before, pool_after, spawned, units_before, units_after, static_cast<int>(block), static_cast<int>(order), again, wrong);
+    CHECK(type_match && pool_before == 1 && pool_after == 0 && spawned > 0 && units_after > units_before);
+    CHECK(block == commands::RejectReason::InvalidUnit && order == commands::RejectReason::InvalidUnit);
+    CHECK(again == 0 && wrong == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -887,6 +922,8 @@ int main() {
     test_land_reinforce_cap();
     std::printf("#1170: the empty-side auto-deploy is the stand-in's\n");
     test_empty_side_human();
+    std::printf("#1175: Spawn_From_Reinforcement_Pool takes the reserve out of the pool\n");
+    test_spawn_from_pool();
     std::printf("trl2 t01: ground special weapon in space\n");
     test_ground_special_weapon();
     test_ground_special_weapon_retreat();  // #87

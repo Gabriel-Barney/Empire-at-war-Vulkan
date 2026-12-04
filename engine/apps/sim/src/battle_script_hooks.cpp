@@ -42,6 +42,7 @@ constexpr BattleScriptHookRow kTable[] = {
     {"ObjectBridge.prevent_ai_usage",                   N, H, N, kR},
     {"ObjectBridge.has_model",                          N, B, N, kR},
     {"ObjectBridge.spawn_facing",                       N, B, N, kR},
+    {"ObjectBridge.spawn_from_pool",                    B, N, N, kR},  // #1175: story scripts only (Felucia, Underworld M07 / M12)
     {"ScriptWeaponHooks.weapon_readiness",              B, N, B},
     {"ScriptWeaponHooks.begin_targeting",               B, N, B},
     {"ScriptWeaponHooks.fire_at_object",                B, N, B},
@@ -231,6 +232,14 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
             TacticalBattle* bt = src->battle();
             TacticalMode* tm = src->mode();
             return !bt || !tm || bt->script_has_model(*tm, u);
+        };
+    // #1175: Spawn_From_Reinforcement_Pool takes the unit out of the player's reinforcement pool.
+    if (wired("ObjectBridge.spawn_from_pool"))
+        b.spawn_from_pool = [src](objects::TypeIndex type, int32_t player, Vec3 pos) {
+            TacticalBattle* bt = src->battle();
+            TacticalMode* tm = src->mode();
+            return bt && tm ? bt->script_spawn_from_pool(*tm, type, player, pos, src->host->random().synced())
+                            : std::vector<objects::ObjectHandle>{};
         };
     if (wired("ObjectBridge.spawn_facing"))
         b.spawn_facing = [src](Vec3 pos) {

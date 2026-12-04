@@ -1244,6 +1244,15 @@ public:
     bool select_all_entry(objects::ObjectId id, int32_t owner, std::vector<objects::ObjectId>& members) const;
     // q6 (OBJECT_SCRIPTS §10.4 step 2): Spawn_Unit's facing at `p`: toward the map origin (ObjectBridge::spawn_facing).
     Vec3 script_spawn_facing(Vec3 p) const;
+    // #1175 - Lua Spawn_From_Reinforcement_Pool(type, position, player) (SpawnFromReinforcePoolClass::Lua_Call 0x6aa200;
+    // ObjectBridge::spawn_from_pool): `player`'s first undeployed reserve of `type` (pool order) leaves the pool - it is
+    // marked deployed, so the HUD pad, the Reinforce command and the AI can no longer bring it in - and its members spawn
+    // around `position` (the row-of-6 slots of the stand-in deploy, clamped to the mode bounds) facing the map origin, as
+    // Spawn_Unit. [M] the host side was not read: no drop test, cap, landing transport or space arrival; the call is a
+    // script spawn. Returns the new top-level objects (a member's TEAM container once, else the unit); empty when the pool
+    // holds no such type (no undeployed reserve of `player` with that type).
+    std::vector<objects::ObjectHandle> script_spawn_from_pool(TacticalMode& mode, objects::TypeIndex type, int32_t player, Vec3 position,
+                                                              SimRng& rng);
     const tactical::abilities::SpecialWeaponSystem& special_weapons() const { return l1_sw_; }
     const tactical::movement::HyperspaceDepartures& hyperspace() const { return l1_jumps_; }
     const tactical::movement::EngineControl& engines() const { return l1_engines_; }
