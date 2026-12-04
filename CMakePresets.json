@@ -18,6 +18,13 @@
       "binaryDir": "${sourceDir}/build"
     },
     {
+      "name": "debug",
+      "displayName": "Debug, incremental with assertions enabled",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
       "name": "full",
       "displayName": "Release, fresh configure and clean build",
       "inherits": "base",

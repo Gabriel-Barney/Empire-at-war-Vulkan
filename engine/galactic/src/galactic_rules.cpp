@@ -58,10 +58,10 @@ void extract_oi_fields(const objects::GameObjectTypes& types, objects::TypeIndex
     i.data_rules = true;
     i.dummy = galactic_dummy(types, static_cast<uint32_t>(t));  // generic Behavior, retail order (Q7.2)
     i.transport_behavior = types.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Transport);
-    for (objects::TypeIndex r : types.get_type_refs(t, objects::tags::Company_Transport_Unit)) {
-        if (r != objects::kNone) i.company_transport = r;
-        break;  // the first entry is used (0x400f30)
-    }
+    // The first entry is used (0x400f30).
+    const auto transports = types.get_type_refs(t, objects::tags::Company_Transport_Unit);
+    if (!transports.empty() && transports.front() != objects::kNone)
+        i.company_transport = transports.front();
     for (objects::TypeIndex m : types.get_type_refs(t, objects::tags::Company_Units))
         if (m != objects::kNone) i.company_units.push_back(m);
     i.cinematic_only = types.get(t, objects::tags::Cinematic_Object_Only);
@@ -433,10 +433,10 @@ std::vector<TypeInfo> extract_type_info(const objects::GameObjectTypes& types, c
         if (const auto sup = types.enums().get(objects::EnumId::GameObjectCategory).lookup("Super"))
             i.super = (i.categories & static_cast<uint64_t>(*sup)) != 0;  // mcx4 t09 (Q3, 0x375270)
         i.movement_class = types.get(t, objects::tags::MovementClass);
-        for (std::string_view m : types.get(t, objects::tags::Company_Units)) {  // a company: its first member's class
-            const objects::TypeIndex mt = types.resolve_name(ascii_trim(m));
+        const auto members = types.get(t, objects::tags::Company_Units);
+        if (!members.empty()) {  // a company: its first member's class
+            const objects::TypeIndex mt = types.resolve_name(ascii_trim(members.front()));
             if (mt != objects::kNone) i.movement_class = types.get(mt, objects::tags::MovementClass);
-            break;
         }
         {
             const std::string terrain(types.get(t, objects::tags::Terrain));

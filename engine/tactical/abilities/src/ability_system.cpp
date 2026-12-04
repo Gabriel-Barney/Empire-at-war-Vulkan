@@ -1224,7 +1224,6 @@ bool AbilitySystem::apply(Obj& o, SpecialState& sp, ObjectId target, int32_t hp,
         }
         case SpecialClass::Unsupported: return false;
     }
-    return false;
 }
 
 void AbilitySystem::remove_special(Obj& o, SpecialState& sp, uint32_t frame) {

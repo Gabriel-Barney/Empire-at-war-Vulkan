@@ -9,6 +9,7 @@
                                           build, then run the preset's tests:
                                             fast  build\\       suite synthetic (--quick: without slow tests;
                                                                --target T: only T and the tests named T*)
+                                            debug  build\\debug\\  Debug build, suite synthetic
                                             full  build-full\\  fresh configure, clean build, suite all
                                             analyze  build-analyze\\  build with MSVC /analyze, then fail on a
                                                      finding not in tests\\analyze_baseline.txt (no suite)
@@ -436,8 +437,8 @@ def check_plan(preset: str, target: str | None, quick: bool) -> dict:
         if target or quick:
             raise SystemExit("dev.cmd check: --target and --quick do not apply to --preset analyze")
         return {"fresh": False, "clean": False, "suite": None, "analyze": True}
-    if preset not in ("fast", "full", "asan"):
-        raise SystemExit(f"dev.cmd check: preset '{preset}' has no check yet (fast, full, analyze, asan)")
+    if preset not in ("fast", "debug", "full", "asan"):
+        raise SystemExit(f"dev.cmd check: preset '{preset}' has no check yet (fast, debug, full, analyze, asan)")
     full = preset == "full"
     suite = ["all"] if full else ["synthetic"]
     if quick:
@@ -841,6 +842,8 @@ class _Tests(unittest.TestCase):
                          {"fresh": False, "clean": False, "suite": ["synthetic"], "analyze": False})
         self.assertEqual(check_plan("fast", "alamo_x_tests", True)["suite"],
                          ["synthetic", "--fast", "--", "-R", "^alamo_x_tests"])
+        self.assertEqual(check_plan("debug", None, False),
+                         {"fresh": False, "clean": False, "suite": ["synthetic"], "analyze": False})
         self.assertEqual(check_plan("full", None, False),
                          {"fresh": True, "clean": True, "suite": ["all"], "analyze": False})
         # analyze: an incremental /analyze build compared with the baseline; no suite (the binaries are fast's).
@@ -889,6 +892,7 @@ class _Tests(unittest.TestCase):
     def test_presets_file(self):
         presets = load_presets()
         self.assertEqual(presets["fast"], os.path.join(ROOT, "build"))
+        self.assertEqual(presets["debug"], os.path.join(ROOT, "build", "debug"))
         self.assertIn("full", presets)
         self.assertNotIn("base", presets)
 

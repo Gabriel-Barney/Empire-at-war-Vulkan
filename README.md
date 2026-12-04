@@ -442,6 +442,7 @@ Open PowerShell in the project root. This checkout has a local toolchain. On a f
 | `.\dev.cmd check` | Build with warnings as errors and run the synthetic suite: the check every change needs, and what CI runs |
 | `.\dev.cmd check --quick` | The same without tests labelled `slow` (the inner loop) |
 | `.\dev.cmd check --target alamo_core_tests` | Build one target and run only the tests whose names start with it |
+| `.\dev.cmd check --preset debug` | Build with Debug assertions enabled in `build\debug\` and run the synthetic suite |
 | `.\dev.cmd check --preset full` | Fresh configure and clean build in `build-full\`, then every suite |
 | `.\toolchain\2_setup.cmd --check` | Verify installed dependencies offline |
 | `.\dev.cmd configure` | Generate the Release build in `build\` |
