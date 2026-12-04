@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Architecture review for Empire at War Vulkan</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+    </script>
+    <style>
+      .seam-box { border: 2px dashed #64748b; }
+      .seam-v { border-left: 2px dashed #64748b; }
+      .seam-h { border-top: 2px dashed #64748b; }
+      .leak-border { border: 1.5px solid #dc2626; background: #fef2f2; }
+      .deep { background: linear-gradient(135deg, #0f172a, #1e293b); color: #f8fafc; }
+      .diagram-pane { min-height: 300px; }
+    </style>
+  </head>
+  <body class="bg-stone-50 text-slate-900 font-sans antialiased">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <!-- Header -->
+      <header class="border-b border-stone-200 pb-6 space-y-4">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h1 class="font-serif text-3xl font-semibold tracking-tight text-slate-900">
+            Architecture review — Empire at War Vulkan
+          </h1>
+          <span class="font-mono text-xs text-slate-500">2026-11-29 · 370k prod LOC · full-project scan</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-6 text-xs text-slate-600 pt-1">
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-5 h-3.5 rounded-sm border border-slate-400 bg-white"></span>
+            module
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-6 border-t-2 border-dashed border-slate-500"></span>
+            seam
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-6 border-t-2 border-red-600"></span>
+            leakage
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-5 h-3.5 rounded-sm deep border-2 border-slate-900"></span>
+            deep module
+          </span>
+        </div>
+      </header>
+
+      <!-- Candidates -->
+      <section id="candidates" class="space-y-10">
+
+        <!-- Candidate 1: TacticalController & TickGate out of App (Call-graph collapse) -->
+        <article id="c1" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              1. Extract TacticalController and TickGate from App
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">in-process</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-mono">ARCH1</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>engine/apps/game/app/game_app.hpp · app_hud.cpp · app_input.cpp · app_tactical_keys.cpp</div>
+            <div>engine/ui/include/alamo/ui/tactical_hud.hpp · engine/apps/game/app/app_probe.hpp</div>
+          </div>
+
+          <!-- Before / After: Call-graph collapse -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-3">Before · Scattered inside App (325 fields)</div>
+              <div class="space-y-2.5 flex-1 flex flex-col justify-center">
+                <div class="rounded border border-slate-300 bg-white p-2.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-700">App (26 .cpp files · 91 AppProbe virtuals)</div>
+                  <div class="grid grid-cols-2 gap-2 mt-2 text-xs">
+                    <div class="leak-border rounded px-2 py-1.5 text-red-900">
+                      <div class="font-semibold">app_hud.cpp</div>
+                      <div class="text-[11px] text-red-700">52-field HudFrame</div>
+                    </div>
+                    <div class="leak-border rounded px-2 py-1.5 text-red-900">
+                      <div class="font-semibold">app_input.cpp</div>
+                      <div class="text-[11px] text-red-700">10-flag tick gate</div>
+                    </div>
+                    <div class="leak-border rounded px-2 py-1.5 text-red-900">
+                      <div class="font-semibold">app_tactical_keys.cpp</div>
+                      <div class="text-[11px] text-red-700">6 manual pick cancels</div>
+                    </div>
+                    <div class="leak-border rounded px-2 py-1.5 text-red-900">
+                      <div class="font-semibold">HudAction (26 kinds)</div>
+                      <div class="text-[11px] text-red-700">string button dispatch</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="text-center text-xs text-red-600 font-mono">requires Vulkan + GPU smoke to test</div>
+              </div>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-3">After · Deep TacticalController + TickGate</div>
+              <div class="space-y-3 flex-1 flex flex-col justify-center">
+                <div class="rounded border border-slate-300 bg-white px-3 py-2 text-xs flex justify-between items-center">
+                  <span class="uppercase tracking-wider font-semibold text-slate-700">App shell</span>
+                  <span class="text-slate-500 font-mono">window · Vulkan · audio</span>
+                </div>
+                <div class="seam-h relative my-1">
+                  <span class="absolute -top-2.5 left-3 bg-stone-50 px-1.5 text-[10px] uppercase tracking-wider text-slate-500 font-mono">seam · typed actions + intents</span>
+                </div>
+                <div class="deep rounded-lg border-2 border-slate-900 p-3.5 space-y-2">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">TacticalController · deep module</div>
+                  <div class="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
+                    <div class="rounded bg-slate-800/80 px-2 py-1 border border-slate-700">Single modal-pick FSM</div>
+                    <div class="rounded bg-slate-800/80 px-2 py-1 border border-slate-700">TickGate value type</div>
+                    <div class="rounded bg-slate-800/80 px-2 py-1 border border-slate-700">HUD feed &amp; reticles</div>
+                    <div class="rounded bg-slate-800/80 px-2 py-1 border border-slate-700">Hotkey &amp; order routing</div>
+                  </div>
+                </div>
+                <div class="text-center text-xs text-emerald-700 font-mono">2 adapters: live App + synthetic CI tests</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> Tactical HUD state, 10-flag tick gating, 6-site modal cancellation, and string-dispatched actions are tangled inside a 325-field App class that cannot be tested without Vulkan.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Extract one deep TacticalController module and a TickGate value type behind a typed intent interface, leaving App as a thin host shell.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Locality: one modal-pick state machine</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Interface is the synthetic test surface</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Retires AppProbe hooks on tactical path</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 2: BattleReadView (Mermaid flowchart) -->
+        <article id="c2" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              2. Place BattleReadView at the sim-to-presentation seam
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">in-process</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-mono">ARCH2</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>engine/apps/sim/include/alamo/sim/tactical_battle.hpp</div>
+            <div>engine/apps/game/src/game_audio_host.cpp · radar_feed.cpp · app/app_hud.cpp · app/game_render.cpp</div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-white p-3">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-2">Before · 107 methods + 103 inner leaks</div>
+              <pre class="mermaid">
+flowchart LR
+  HUD["App HUD &amp; Input"] --> TB["TacticalBattle (380 methods)"]
+  AUD["GameAudioHost (45 calls)"] --> TB
+  RAD["RadarFeed &amp; Render"] --> TB
+  HUD -. "38x combat()" .-> CS["CombatSystem"]
+  AUD -. "22x movement()" .-> MS["MovementSystem"]
+  RAD -. "12x abilities() + 9 more" .-> AS["10 other inner modules"]
+  classDef leak stroke:#dc2626,stroke-width:2px,fill:#fef2f2,color:#991b1b;
+  class CS,MS,AS leak
+  linkStyle 3,4,5 stroke:#dc2626,stroke-width:2px;
+              </pre>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-white p-3">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-2">After · One narrow read seam</div>
+              <pre class="mermaid">
+flowchart LR
+  HUD["TacticalController"] --> RV["BattleReadView (read-only)"]
+  AUD["GameAudioHost"] --> RV
+  RAD["RadarFeed &amp; Render"] --> RV
+  TST["UI / Audio Tests"] --> RV
+  RV --> TB["TacticalBattle + internals"]
+  classDef deep fill:#0f172a,stroke:#0f172a,color:#f8fafc,stroke-width:2px;
+  class RV deep
+              </pre>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> Presentation and audio call 107 methods on TacticalBattle and leak past its seam into 12 inner modules across 103 call sites.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Put a read-only BattleReadView module at the presentation seam exposing derived HUD, audio, radar, and render queries while hiding inner sim headers.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Leverage: 4 consumers share one read interface</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Locality: sim internals stop leaking into game/</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Behaviour: none (zero CRC change)</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 3: engine/lua 94-callback host seam (Cross-section) -->
+        <article id="c3" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              3. Collapse engine/lua's 94-callback chronological host seam
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">in-process</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 font-mono">new · outside ARCH0–4</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>engine/lua/include/alamo/lua/object_bridge.hpp · script_gaps.hpp · script_remaining.hpp · fog_bridge.hpp</div>
+            <div>engine/lua/src/bind_objects.cpp (3,914 LOC) · bind_script_remaining.cpp · bind_script_gaps.cpp</div>
+          </div>
+
+          <!-- Before / After: Cross-section -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-3">Before · 4 milestone callback bags (94 std::functions)</div>
+              <div class="space-y-2 flex-1 flex flex-col justify-center">
+                <div class="h-11 border-l-4 border-red-500 bg-white rounded-r px-3 flex items-center justify-between text-xs shadow-sm">
+                  <span class="font-mono font-semibold">ObjectBridge</span>
+                  <span class="text-slate-500">34 lambdas + ScriptObjectState</span>
+                </div>
+                <div class="h-11 border-l-4 border-red-500 bg-white rounded-r px-3 flex items-center justify-between text-xs shadow-sm">
+                  <span class="font-mono font-semibold">TacticalScriptHooks</span>
+                  <span class="text-slate-500">21 lambdas (dup spawn)</span>
+                </div>
+                <div class="h-11 border-l-4 border-red-500 bg-white rounded-r px-3 flex items-center justify-between text-xs shadow-sm">
+                  <span class="font-mono font-semibold">RemainingScriptHooks</span>
+                  <span class="text-slate-500">35 lambdas + RemainingObjectState</span>
+                </div>
+                <div class="h-11 border-l-4 border-red-500 bg-white rounded-r px-3 flex items-center justify-between text-xs shadow-sm">
+                  <span class="font-mono font-semibold">FogScriptHooks</span>
+                  <span class="text-slate-500">4 lambdas</span>
+                </div>
+                <div class="text-[11px] text-red-700 font-mono pt-1">+ 87-row bridge_hooks.inc audit just to detect unwired slots</div>
+              </div>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-3">After · One domain-grouped LuaHost seam</div>
+              <div class="space-y-3 flex-1 flex flex-col justify-center">
+                <div class="deep rounded-lg border-2 border-slate-900 p-4 space-y-2.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">LuaBattleHost · deep seam</div>
+                  <div class="space-y-1.5 text-xs text-slate-200">
+                    <div class="rounded bg-slate-800/80 px-2.5 py-1.5 border border-slate-700 flex justify-between">
+                      <span>Lifecycle &amp; World Queries</span><span class="text-slate-400 font-mono">1 spawn path</span>
+                    </div>
+                    <div class="rounded bg-slate-800/80 px-2.5 py-1.5 border border-slate-700 flex justify-between">
+                      <span>Combat, Abilities &amp; Fog</span><span class="text-slate-400 font-mono">typed methods</span>
+                    </div>
+                    <div class="rounded bg-slate-800/80 px-2.5 py-1.5 border border-slate-700 flex justify-between">
+                      <span>Unified ScriptObjectState</span><span class="text-slate-400 font-mono">1 map, not 2</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="text-center text-xs text-emerald-700 font-mono">adapters: Story · AI Lane · ObjectScripts · TestFake</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> The Lua-to-sim seam is a shallow bag of 94 nullable std::function fields split across 4 chronological milestone structs and 2 state maps, needing an 87-row audit table to catch forgotten hooks.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Replace the 4 milestone structs with one cohesive, domain-grouped host interface and a single per-object script state map.</p>
+          </div>
+
+          <div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+            <strong>Contract note:</strong> Keep <span class="font-mono">gen_bindings.py</span> binding-effect ledger (<span class="font-mono">docs/MODS.md</span>) and AI-lane <span class="font-mono">LaneWrite</span> separation (<span class="font-mono">docs/SIMULATION.md</span>) aligned.
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Locality: one seam for sim-to-Lua hooks</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Leverage: compiler checks adapter coverage</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Deletes duplicate spawn and state maps</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 4: BattleScriptAdapter & BattleAiAccess (Mermaid flowchart) -->
+        <article id="c4" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              4. Unify battle script-hook wiring and narrow BattleAi access
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">in-process</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-mono">ARCH3</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>engine/apps/sim/src/battle_object_bridge.cpp · campaign_battles.cpp · battle_ai.cpp (3,596 LOC)</div>
+            <div>engine/apps/sim/include/alamo/sim/tactical_battle.hpp (friend class BattleAi)</div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-white p-3">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-2">Before · 3x hand-wired hooks + friend leak</div>
+              <pre class="mermaid">
+flowchart TD
+  CB["CampaignBattles (378 LOC wiring)"] --> TB["TacticalBattle"]
+  BAI["BattleAi ctor (255 LOC wiring)"] --> TB
+  WLH["wrap_lane_hooks (3rd copy)"] --> BAI
+  BAI -. "friend: 31 private fields" .-> PRIV["abilities_ / combat_ / pads_ / units_ ..."]
+  classDef leak stroke:#dc2626,stroke-width:2px,fill:#fef2f2,color:#991b1b;
+  class PRIV leak
+  linkStyle 3 stroke:#dc2626,stroke-width:2px;
+              </pre>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-white p-3">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-2">After · One adapter + explicit BattleAiAccess</div>
+              <pre class="mermaid">
+flowchart TD
+  CB["Story / Object VMs"] --> BSA["BattleScriptAdapter (1 wiring)"]
+  BAI["BattleAi (critical + AI lane)"] --> BSA
+  BAI --> ACC["BattleAiAccess (explicit seam)"]
+  BSA --> TB["TacticalBattle"]
+  ACC --> TB
+  classDef deep fill:#0f172a,stroke:#0f172a,color:#f8fafc,stroke-width:2px;
+  class BSA,ACC deep
+              </pre>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> CampaignBattles and BattleAi wire the same Lua hooks separately (causing repeated back-ports), while friend class BattleAi reads 31 private fields of TacticalBattle.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Expand battle_object_bridge into one BattleScriptAdapter with an internal AI-lane adapter, and replace the friend declaration with an explicit BattleAiAccess interface.</p>
+          </div>
+
+          <div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+            <strong>ADR respected:</strong> Keeps <span class="font-mono">TacticalBattle::ai_order</span> separate from player orders (<span class="font-mono">docs/DECISIONS.md</span> "AI and player orders stay separate") and keeps <span class="font-mono">lane_live_read == 0</span>.
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Locality: new battle hook wired once</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Removes 31 private-field friend leaks</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Two real adapters: critical vs AI lane</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 5: TacticalBattle teardown & test construction (Mass diagram) -->
+        <article id="c5" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              5. Unify unit teardown and standalone test construction in TacticalBattle
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">local-substitutable</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-mono">ARCH4</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>engine/apps/sim/include/alamo/sim/tactical_battle.hpp (3,729 LOC) · tactical_battle_part2.cpp · part3.cpp · bt.cpp · hangar.cpp</div>
+            <div>engine/apps/sim/tests/tactical_battle_test_access.hpp · battle_test_fixture.hpp (1,404 LOC)</div>
+          </div>
+
+          <!-- Before / After: Mass diagram -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-3">Before · Wide interface + friend bypass + 4 teardowns</div>
+              <div class="flex-1 flex flex-col justify-center gap-2">
+                <div class="rounded border-2 border-red-400 bg-red-50 p-3 space-y-1">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-red-900">Interface (massive · 380 pub + 27 friend helpers)</div>
+                  <div class="text-[11px] text-red-700 font-mono">TacticalBattleTestAccess · 3 test_* methods · 1,404-LOC campaign boot fixture</div>
+                </div>
+                <div class="rounded border border-slate-300 bg-white p-3 space-y-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-700">Implementation (divergent cleanup)</div>
+                  <div class="grid grid-cols-2 gap-1.5 text-[11px] font-mono text-slate-600">
+                    <div class="bg-stone-100 px-2 py-1 rounded">process_death</div>
+                    <div class="bg-stone-100 px-2 py-1 rounded">bt_kill_silently</div>
+                    <div class="bg-stone-100 px-2 py-1 rounded">complete_retreat</div>
+                    <div class="bg-stone-100 px-2 py-1 rounded">unit_gone</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-3">After · Narrow interface, deep internal ownership</div>
+              <div class="flex-1 flex flex-col justify-center gap-2">
+                <div class="rounded border-2 border-emerald-600 bg-emerald-50 px-3 py-2">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-900">Interface (small)</div>
+                  <div class="text-[11px] text-emerald-800 font-mono">direct in-memory battle ctor · tick · apply_order · read view</div>
+                </div>
+                <div class="deep rounded-lg border-2 border-slate-900 p-4 space-y-2">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">Deep implementation</div>
+                  <div class="rounded bg-slate-800/80 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 border border-slate-700">
+                    1 detach_unit(mode, unit, DetachReason)
+                  </div>
+                  <div class="rounded bg-slate-800/80 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 border border-slate-700">
+                    Owned internal HangarProduction module (35 hg_* methods)
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> Unit removal is duplicated across 4 divergent paths (omitting different inner-system cleanups), and unit tests must boot a 3-planet campaign plus 27 friend-bypass helpers to poke TacticalBattle.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Collapse all departures into one internal detach_unit operation, isolate the 35-method hangar glue as an owned internal module, and add direct campaign-free test construction.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Locality: one unit-teardown truth</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Interface is the battle test surface</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Retires TacticalBattleTestAccess bypasses</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 6: Shared AI Plan Runtime (Hand-built boxes-and-arrows) -->
+        <article id="c6" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              6. Consolidate shared AI Plan Runtime and retire GalacticAiWorld test backdoors
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">in-process</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 font-mono">new · outside ARCH0–4</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>engine/ai/tactical/src/tactical_ai.cpp (5,436 LOC) · tactical_save.cpp</div>
+            <div>engine/ai/src/galactic_ai.cpp (3,225 LOC) · galactic_ai_impl.hpp · include/alamo/ai/galactic_ai.hpp</div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-3">Before · Duplicated plan engine + 15 test backdoors</div>
+              <div class="grid grid-cols-2 gap-3 flex-1 items-center">
+                <div class="rounded border border-slate-300 bg-white p-3 space-y-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">TacticalAiWorld</div>
+                  <div class="text-[11px] text-slate-500 font-mono">96 overrides · 5.4k LOC</div>
+                  <div class="leak-border rounded p-1.5 text-[11px] text-red-900 font-mono">PlanInstance · StatusRec · TaskForce · VM pool</div>
+                </div>
+                <div class="rounded border border-slate-300 bg-white p-3 space-y-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">GalacticAiWorld</div>
+                  <div class="text-[11px] text-slate-500 font-mono">74 overrides · 3.2k LOC</div>
+                  <div class="leak-border rounded p-1.5 text-[11px] text-red-900 font-mono">PlanInstance · StatusRec · TfRec · VM pool</div>
+                  <div class="rounded bg-amber-100 px-1.5 py-1 text-[10px] text-amber-900 font-mono">+ 15 public test backdoors</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-3">After · Shared internal AiPlanRuntime</div>
+              <div class="space-y-3 flex-1 flex flex-col justify-center">
+                <div class="grid grid-cols-2 gap-3">
+                  <div class="rounded border border-slate-300 bg-white p-2.5 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold">TacticalAiWorld</div>
+                    <div class="text-[11px] text-slate-500 font-mono">tactical rules &amp; lane</div>
+                  </div>
+                  <div class="rounded border border-slate-300 bg-white p-2.5 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold">GalacticAiWorld</div>
+                    <div class="text-[11px] text-emerald-700 font-mono">test via update_player</div>
+                  </div>
+                </div>
+                <div class="seam-h"></div>
+                <div class="deep rounded-lg border-2 border-slate-900 p-3.5 text-center space-y-1">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">AiPlanRuntime · internal deep module</div>
+                  <div class="text-[11px] text-slate-300 font-mono">PlanInstance · TaskForce registry · StatusRec · VM pool · save relink</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> TacticalAiWorld and GalacticAiWorld each re-implement plan lifecycles, task-force slots, blocking status, and VM pools (~1.5–2k duplicated LOC), while GalacticAiWorld exposes 15+ test-only mutation backdoors.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Extract an internal AiPlanRuntime deep module shared by both AI worlds and replace GalacticAiWorld's test backdoors with scenario tests across update_player.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Locality: plan/VM bugs fixed once</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Leverage: cuts ~1.5–2k parallel LOC</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Tests stop reaching past the interface</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 7: GalacticSim 317-method decomposition (Mass diagram) -->
+        <article id="c7" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              7. Decompose GalacticSim's 317-method monolithic interface
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">in-process</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 font-mono">new · outside ARCH0–4</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>engine/galactic/include/alamo/galactic/campaign.hpp (1,744 LOC · 934 public lines)</div>
+            <div>engine/galactic/src/campaign.cpp · special_systems.cpp · strategic.cpp · reveal.cpp · visibility.cpp (+9 more)</div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-3">Before · 14 .cpp files behind one 317-method header</div>
+              <div class="flex-1 flex flex-col justify-center gap-2">
+                <div class="rounded border-2 border-red-400 bg-red-50 p-4">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-red-900">GalacticSim public interface (~317 methods)</div>
+                  <div class="text-[11px] text-red-700 mt-1">Reveal · Visibility · Corruption · SpecialSystems · Diplomacy · Economy · Fleets · Story · Victory · AI hooks · Names</div>
+                </div>
+                <div class="rounded border border-slate-300 bg-white px-3 py-2 text-[11px] font-mono text-slate-600 text-center">
+                  14 .cpp files sharing one private member bag
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-3">After · Cohesive domain sub-modules</div>
+              <div class="grid grid-cols-2 gap-2 flex-1 content-center">
+                <div class="deep rounded p-2.5">
+                  <div class="text-[11px] uppercase tracking-wider font-semibold text-emerald-300">Visibility &amp; Reveal</div>
+                  <div class="text-[10px] text-slate-300 font-mono mt-0.5">owns masks &amp; stealth</div>
+                </div>
+                <div class="deep rounded p-2.5">
+                  <div class="text-[11px] uppercase tracking-wider font-semibold text-emerald-300">Corruption &amp; Specials</div>
+                  <div class="text-[10px] text-slate-300 font-mono mt-0.5">owns FoC black-market</div>
+                </div>
+                <div class="deep rounded p-2.5">
+                  <div class="text-[11px] uppercase tracking-wider font-semibold text-emerald-300">Economy &amp; Production</div>
+                  <div class="text-[10px] text-slate-300 font-mono mt-0.5">owns queues &amp; income</div>
+                </div>
+                <div class="deep rounded p-2.5">
+                  <div class="text-[11px] uppercase tracking-wider font-semibold text-emerald-300">Fleet Graph</div>
+                  <div class="text-[10px] text-slate-300 font-mono mt-0.5">owns routes &amp; orbits</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> Every galactic feature was bolted onto GalacticSim as public methods, forcing HUD, AI, story, and tests to learn a 317-method header over one shared member bag.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Split GalacticSim into cohesive internal domain modules with focused read/command interfaces while preserving galactic.state v7 save and CRC layouts.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Locality: each galactic rule owns its state</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Tests isolate corruption/reveal cleanly</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Shrinks campaign.hpp surface area</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 8: Unified UpscalerPass seam (Seam & adapters) -->
+        <article id="c8" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              8. Introduce one UpscalerPass seam for FSR and XeSS
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900">Worth exploring</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">mock</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 font-mono">new · outside ARCH0–4</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>engine/render/src/fsr.hpp · fsr.cpp · xess.hpp · xess.cpp · taa.hpp · renderer_graph.cpp</div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-3">Before · Two adapters, no seam</div>
+              <div class="space-y-2.5 flex-1 flex flex-col justify-center">
+                <div class="leak-border rounded p-2.5 text-xs">
+                  <div class="font-semibold text-red-900">renderer_graph.cpp (4 dual branches)</div>
+                  <div class="font-mono text-[11px] text-red-700">if (xess_on) ... else if (fsr_on) ...</div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                  <div class="rounded border border-slate-300 bg-white p-2 font-mono">FsrPass (DLL + RT)</div>
+                  <div class="rounded border border-slate-300 bg-white p-2 font-mono">XessPass (DLL + RT)</div>
+                </div>
+                <div class="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-mono text-amber-900">
+                  TaaPass::fsr_inputs() / fsr_motion() used by XeSS
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-3">After · One UpscalerPass seam, 3 adapters</div>
+              <div class="space-y-2.5 flex-1 flex flex-col justify-center">
+                <div class="deep rounded-lg border-2 border-slate-900 p-3 text-center">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">RendererGraph + TaaPass::temporal_inputs()</div>
+                  <div class="text-[11px] text-slate-300 font-mono">1 resize / dispatch / TAA-fallback path</div>
+                </div>
+                <div class="seam-h relative">
+                  <span class="absolute -top-2.5 left-3 bg-stone-50 px-1.5 text-[10px] uppercase tracking-wider text-slate-500 font-mono">seam · UpscalerPass</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2 text-[11px] font-mono text-center">
+                  <div class="rounded border border-slate-300 bg-white py-2">FsrAdapter</div>
+                  <div class="rounded border border-slate-300 bg-white py-2">XessAdapter</div>
+                  <div class="rounded border border-emerald-400 bg-emerald-50 py-2 text-emerald-900">StubAdapter</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> FsrPass and XessPass are two real adapters with identical inputs, storage targets, and TAA fallback, yet renderer_graph.cpp branches on both in 4 places and TaaPass leaks FSR names to XeSS.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Define one internal UpscalerPass interface behind a single seam with FsrAdapter, XessAdapter, and a test stub adapter.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Two real adapters justify the seam</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Locality: one fallback &amp; resize path</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Low-risk refactor (~600 LOC)</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 9: SimSessionAssembly & PortExtension registry (Mermaid) -->
+        <article id="c9" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              9. Unify SimSessionAssembly and centralize PortExtension subtypes
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900">Worth exploring</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">local-substitutable</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-mono">ARCH0 · ARCH3</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>engine/apps/game/src/game_session.cpp · engine/apps/headless/{ai,battle,save,skirmish}_run.cpp</div>
+            <div>9 headers/cpps defining 13 PortExtension two-byte tags</div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-white p-3">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-2">Before · 5 hand-rolled 8-step boot sequences</div>
+              <pre class="mermaid">
+flowchart LR
+  GS["GameSession::start"] -. "8-step wiring" .-> SIM["SimHost + Rules + AI + Story"]
+  HR1["headless ai_run"] -. "8-step wiring" .-> SIM
+  HR2["headless battle_run"] -. "8-step wiring" .-> SIM
+  HR3["headless save_run"] -. "8-step wiring" .-> SIM
+  HR4["headless skirmish_run"] -. "8-step wiring" .-> SIM
+  linkStyle 0,1,2,3,4 stroke:#dc2626,stroke-width:1.5px;
+              </pre>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-white p-3">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-2">After · One parameterized assembly module</div>
+              <pre class="mermaid">
+flowchart LR
+  GS["alamo_game"] --> SA["SimSessionAssembly (policy flags)"]
+  HL["alamo_headless (4 modes)"] --> SA
+  TST["Synthetic tests"] --> SA
+  SA --> SIM["SimHost + Rules + AI + Story"]
+  classDef deep fill:#0f172a,stroke:#0f172a,color:#f8fafc,stroke-width:2px;
+  class SA deep
+              </pre>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> Five call sites repeat the same 8-step simulation boot sequence (creating game-vs-headless drift), while 13 two-byte PortExtension tags sit scattered across 9 files without collision checks.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Extract one SimSessionAssembly module parameterized by explicit policy flags and move all PortExtension subtypes into one checked registry in engine/commands.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Leverage: 1 boot path for 5 hosts</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Compile-time PortExtension tag safety</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Keeps headless scoring opt-in explicit</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 10: Launcher AppContext & shared Rust VFS (Hand-built) -->
+        <article id="c10" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="font-serif text-xl font-semibold text-slate-900">
+              10. Narrow Command Center page context and extract shared Rust VFS
+            </h2>
+            <div class="flex flex-wrap gap-2 text-xs font-medium">
+              <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900">Worth exploring</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-stone-100 text-slate-700 font-mono">local-substitutable</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 font-mono">new · outside ARCH0–4</span>
+            </div>
+          </div>
+
+          <div class="font-mono text-xs text-slate-500 space-y-0.5">
+            <div>launcher/src/app.rs (1,803 LOC) · pages/{mods,units,profiles,campaign_map,graphics}.rs · unitdb.rs (1,305 LOC)</div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-3">Before · Every page mutates &amp;mut App (35 fields)</div>
+              <div class="space-y-2.5 flex-1 flex flex-col justify-center">
+                <div class="leak-border rounded p-2.5 text-center">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-red-900">pub struct App (all 6 page states + runner + cfg)</div>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 text-[11px] font-mono text-center">
+                  <div class="rounded border border-red-300 bg-white py-1.5">mods.rs (&amp;mut App)</div>
+                  <div class="rounded border border-red-300 bg-white py-1.5">units.rs (&amp;mut App)</div>
+                  <div class="rounded border border-red-300 bg-white py-1.5">profiles.rs (&amp;mut App)</div>
+                </div>
+                <div class="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-mono text-amber-900">
+                  private struct Vfs buried inside unitdb.rs
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-pane rounded-lg border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between">
+              <div class="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-3">After · Scoped page state + Action + launcher/src/vfs.rs</div>
+              <div class="space-y-2.5 flex-1 flex flex-col justify-center">
+                <div class="grid grid-cols-3 gap-1.5 text-[11px] font-mono text-center">
+                  <div class="rounded border border-slate-300 bg-white py-1.5">ModsPage</div>
+                  <div class="rounded border border-slate-300 bg-white py-1.5">UnitsPage</div>
+                  <div class="rounded border border-slate-300 bg-white py-1.5">ProfilesPage</div>
+                </div>
+                <div class="seam-h relative">
+                  <span class="absolute -top-2.5 left-3 bg-stone-50 px-1.5 text-[10px] uppercase tracking-wider text-slate-500 font-mono">seam · &amp;AppContext → Vec&lt;AppAction&gt;</span>
+                </div>
+                <div class="deep rounded-lg border-2 border-slate-900 p-3 text-center">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">launcher/src/vfs.rs · shared deep module</div>
+                  <div class="text-[11px] text-slate-300 font-mono">used by unitdb · conflicts · galaxy</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-sm">
+            <p><strong class="text-slate-800">Problem:</strong> All 7 launcher pages accept &amp;mut App with unrestricted cross-page mutation, and unitdb.rs embeds a private Rust VFS that cannot be shared or tested in isolation.</p>
+            <p><strong class="text-slate-800">Solution:</strong> Pass each page its own state plus a read-only AppContext returning typed AppActions, and promote the Rust MEG/XML resolver into launcher/src/vfs.rs.</p>
+          </div>
+
+          <div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+            <strong>ADR respected:</strong> Keeps <span class="font-mono">launcher/</span> completely decoupled from C++ <span class="font-mono">engine/</span> (<span class="font-mono">docs/DECISIONS.md</span> "Command Center launcher").
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs">
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Locality: pages cannot mutate peer state</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">Testable without eframe App shell</li>
+            <li class="px-2.5 py-1 rounded bg-stone-100 text-slate-700">One Rust VFS matching docs/MODS.md</li>
+          </ul>
+        </article>
+      </section>
+
+      <!-- Top Recommendation -->
+      <section id="top-recommendation" class="rounded-xl deep border-2 border-slate-900 p-8 shadow-md space-y-4">
+        <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">Top recommendation</div>
+        <h2 class="font-serif text-2xl font-semibold text-white">
+          Start with TacticalController (#1) + BattleReadView (#2), then tackle engine/lua's 94-callback seam (#3)
+        </h2>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          Candidates #1 and #2 attack the repo's #1 and #2 churn hotspots (tactical_battle.hpp at 45 commits and game_app.hpp at 36 commits in the last 200), unlock hosted synthetic testing for tactical UI/input, and insulate engine/apps/game/ before any internal TacticalBattle work lands; Candidate #3 is the single highest-leverage deepening opportunity outside the existing ARCH0–ARCH4 roadmap because it eliminates 94 nullable lambdas and the 87-row manual audit table across story, AI, and object scripts.
+        </p>
+        <div class="flex flex-wrap gap-3 pt-1 text-xs font-mono">
+          <a href="#c1" class="px-3 py-1.5 rounded bg-emerald-500 text-slate-950 font-semibold hover:bg-emerald-400">Jump to #1 TacticalController</a>
+          <a href="#c2" class="px-3 py-1.5 rounded bg-slate-800 text-emerald-300 border border-slate-700 hover:bg-slate-700">Jump to #2 BattleReadView</a>
+          <a href="#c3" class="px-3 py-1.5 rounded bg-slate-800 text-amber-300 border border-slate-700 hover:bg-slate-700">Jump to #3 engine/lua seam</a>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
