@@ -129,19 +129,19 @@ fixes this. The AI's validation should then read the same rule.
 - By-eye checks for QAFULL: the land landing transport's descent and leave, the drop shadow blob colours, and the
   space fog overlay during a pick, against retail captures.
 
-## Proposed issues for `roadmap:REINF`
+## Issues filed under `roadmap:REINF`
 
 | # | Title | Tier | State | Depends on |
 |---|---|---|---|---|
-| 1 | Reinforce: one room rule (0x2b03e0) and gate for the human, HUD and AI paths; land cap for humans (F1, F2, F9) | T1 | ready-for-agent | – |
-| 2 | Space Reinforce: one drop test with box, prevention and occupancy sweep for every issuer (F3) | T1 | ready-for-agent | – |
-| 3 | Empty-side auto-deploy: keep, limit to stand-in mode, or remove for humans (F4) | T1 | ready-for-human | – |
-| 4 | Lua `Reinforce_Unit` host: transports, hyperspace, reinforcement points, `obey_zones` / `ignore_rules` (F5) | T1 | ready-for-agent | 1, 2 |
-| 5 | Lua `Spawn_From_Reinforcement_Pool` host: take the unit out of the pool (F5) | T1 | ready-for-agent | 1 |
-| 6 | Space hyperspace-in: move, hide and suspend arriving ships; render the arrival (F6) | T2 | ready-for-agent | – |
-| 7 | Hyperspace hold: accept the Reinforce and hold the ship in state 4 (F7) | T2 | ready-for-agent | 6 |
-| 8 | RE: the "battle decided" gate of ReinforceEvent Execute (F8) | T3 | needs-info | – |
-| 9 | Multi-slot skirmish: AI reinforcement for slots past attacker / defender (F10) | T3 | needs-triage | – |
+| #1168 | Reinforce: one room rule (0x2b03e0) and gate for the human, HUD and AI paths; land cap for humans (F1, F2, F9) | T1 | ready-for-agent | – |
+| #1169 | Space Reinforce: one drop test with box, prevention and occupancy sweep for every issuer (F3) | T1 | ready-for-agent | – |
+| #1170 | Empty-side auto-deploy: keep, limit to stand-in mode, or remove for humans (F4) | T1 | ready-for-human | – |
+| #1174 | Lua `Reinforce_Unit` host: transports, hyperspace, reinforcement points, `obey_zones` / `ignore_rules` (F5) | T1 | ready-for-agent | #1168, #1169 |
+| #1175 | Lua `Spawn_From_Reinforcement_Pool` host: take the unit out of the pool (F5) | T1 | ready-for-agent | #1168 |
+| #1171 | Space hyperspace-in: move, hide and suspend arriving ships; render the arrival (F6) | T2 | ready-for-agent | – |
+| #1176 | Hyperspace hold: accept the Reinforce and hold the ship in state 4 (F7) | T2 | ready-for-agent | #1171 |
+| #1172 | RE: the "battle decided" gate of ReinforceEvent Execute (F8) | T3 | needs-info | – |
+| #1173 | Multi-slot skirmish: AI reinforcement for slots past attacker / defender (F10) | T3 | needs-triage | – |
 
-Order: 1 and 2 first (bugs, small, they shrink the code), then 5 and 4 (story parity, connects to STORY), then 6 and 7
-(space look). Issue 3 needs a decision before anything else touches `reinforce()`.
+Order: #1168 and #1169 first (bugs, small, they shrink the code), then #1175 and #1174 (story parity, connects to STORY),
+then #1171 and #1176 (space look). #1170 needs a decision before anything else touches `reinforce()`.
