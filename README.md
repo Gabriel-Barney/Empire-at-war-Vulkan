@@ -52,7 +52,7 @@ Some numbers, from 2026-11-29: about 555,000 lines of C++ in `engine/` (tests in
 the launcher, 241 required synthetic test entries that run on every change, and 357 closed and 112 open issues.
 
 The work currently goes to tier-1 and tier-2 parity with the retail game (see [How correctness is
-checked](#how-correctness-is-checked)), with named exceptions for mod support, fleet groups, the upscalers and the
+checked](#how-correctness-is-checked)), with named exceptions for mod support, fleet groups, fleet cohesion and names, the upscalers and the
 architecture work (`docs/DECISIONS.md "Current focus: parity tiers 1 and 2 only"`).
 
 ## Goals
@@ -112,8 +112,8 @@ than MSVC, and loading the original game's save files. The port has its own save
 | Free camera | Adjustable field of view, full 360° tactical camera rotation, and W A S D camera movement |
 | Queued orders | Shift+click queues orders; the HUD draws each unit's queue as a numbered dotted path |
 | Squadron wings | Select all your fighters or all your bombers at once (F2 / F3) |
-| Fleet and ship names | Name and rename your own fleets and ships; names are kept in saves |
-| Fleet cohesion | Toggle (O) between ships flying at their own speeds and the whole fleet keeping pace with its slowest ship |
+| Fleet and ship names | Name and rename your own fleets and ships; names are kept in saves and shown on the galaxy map and in battles |
+| Fleet cohesion | Toggle (O, or click the HUD line) between ships flying at their own speeds and the whole fleet keeping pace and shape with its slowest ship |
 | Fleet groups (optional) | Persistent, nameable unit groups in battle that can be locked into formation, merged and split |
 | Mission holocron | Opens by itself at the start of a new campaign instead of only flashing its button |
 

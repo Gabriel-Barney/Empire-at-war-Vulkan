@@ -397,6 +397,12 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
             if (const std::string* mo = pick(cc.mouse_over_texture, 0)) add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *mo, c, {}, scale, white);
         if (hover) ++stats_.slot_highlights;
         ++stats_.stack_icons;
+        // [port: Gabriel 2026-12-04] #157: a named fleet's name under its button (g_planet_name's font, owner colour).
+        if (!st.name.empty() && alpha > 0)
+            if (const int32_t lf = font_of(name_); lf >= 0) {
+                text_at(name_, st.name, {c.x, bottom - 8.0f}, 0, alpha, &st.owner_color, false, lf);
+                ++stats_.fleet_names;
+            }
         // Clickable when the host named the fleet (several instances of one component: the click position picks one).
         if (st.fleet != 0 && st.fleet != commands::kNoObject && alpha > 0) {
             hit(ci, 0, c, hit_size);

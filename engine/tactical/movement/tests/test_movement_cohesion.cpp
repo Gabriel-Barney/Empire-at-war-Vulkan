@@ -257,6 +257,148 @@ void test_idle_drift() {
           slow.others_still && slow.saved_same);
 }
 
+// #157: three frigates of equal speed 2 at (0, -300 / 0 / 300), turn rates `turns`, ordered to `dest` (loose or tight);
+// `before(sys, frame)` runs before each tick. The result is the largest along-course spread over the flight (how far
+// the lead ship is ahead of the last, measured on the course from the start to `dest`) and the frame all arrived.
+struct PaceRun {
+    float max_spread = 0.0f;
+    uint32_t arrived = 0;
+    bool all_arrived = false;
+};
+template <class Before>
+PaceRun pace_run(bool tight, const float (&turns)[3], V2 dest, Before before) {
+    MovementSystem sys{space_cfg()};
+    sys.space().set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
+    for (uint32_t i = 0; i < 3; ++i) {
+        UnitDesc d;
+        d.id = static_cast<ObjectId>(10 + i);
+        d.pos = {0.0f, -300.0f + 300.0f * static_cast<float>(i)};
+        d.max_speed = 2.0f;
+        d.turn_rate = turns[i];
+        d.radius = 40.0f;
+        d.space_layer = kLayerFrigate;
+        d.space_layer_type = 2;
+        d.type_name = "Frigate";
+        CHECK(sys.add_unit(d));
+    }
+    SimRng rng(7);
+    MoveOrder o;
+    o.units = {10, 11, 12};
+    o.destination = dest;
+    o.flags = kMoveFlagPlayerOrder;
+    o.cohesion_tight = tight;
+    sys.move(o, rng, 0);
+    const V2 axis = normalize_retail(dest);
+    PaceRun out;
+    uint32_t f = 0;
+    for (; f < 8000; ++f) {
+        before(sys, f);
+        sys.tick(f, rng);
+        float lo = 3.0e38f, hi = -3.0e38f;
+        bool moving = false;
+        for (ObjectId id : {10, 11, 12}) {
+            const auto v = sys.view(id);
+            const float s = v.pos.x * axis.x + v.pos.y * axis.y;
+            lo = std::min(lo, s);
+            hi = std::max(hi, s);
+            moving = moving || v.has_goal;
+        }
+        if (!moving) break;
+        // until the first ship arrives (the slot offsets decide the spread at the end)
+        bool any_arrived = false;
+        for (ObjectId id : {10, 11, 12}) any_arrived = any_arrived || sys.view(id).arrived;
+        if (!any_arrived) out.max_spread = std::max(out.max_spread, hi - lo);
+    }
+    out.arrived = f;
+    out.all_arrived = true;
+    for (ObjectId id : {10, 11, 12}) out.all_arrived = out.all_arrived && sys.view(id).arrived;
+    return out;
+}
+
+void test_speed_factor_pace() {
+    // #157 (backlog b0254): ship 12 flies at speed factor 0.5 from frame 20 (an ability, damaged engines). Loose, it
+    // falls far behind; tight, the rest keep pace with it and the fleet still arrives.
+    const float turns[3] = {4.0f, 4.0f, 4.0f};
+    auto slow12 = [](MovementSystem& sys, uint32_t f) {
+        if (f == 20) CHECK(sys.set_speed_factor(12, 0.5f));
+    };
+    const PaceRun loose = pace_run(false, turns, {3000.0f, 0.0f}, slow12);
+    const PaceRun tight = pace_run(true, turns, {3000.0f, 0.0f}, slow12);
+    std::printf("cohesion speed factor: loose spread %.1f, tight spread %.1f (arrived %u, %d)\n",
+                static_cast<double>(loose.max_spread), static_cast<double>(tight.max_spread), tight.arrived,
+                tight.all_arrived ? 1 : 0);
+    CHECK(loose.max_spread > 400.0f);
+    CHECK(tight.max_spread < 120.0f);
+    CHECK(tight.all_arrived);
+    // Immobilised (factor 0): the rest of the fleet goes on without it.
+    auto stop12 = [](MovementSystem& sys, uint32_t f) {
+        if (f == 20) CHECK(sys.set_speed_factor(12, 0.0f));
+    };
+    const PaceRun stuck = pace_run(true, turns, {3000.0f, 0.0f}, [&](MovementSystem& sys, uint32_t f) {
+        stop12(sys, f);
+        if (f == 1500) {  // by now the two others have arrived
+            CHECK(sys.view(10).arrived && sys.view(11).arrived);
+            CHECK(!sys.view(12).arrived);
+            CHECK(sys.set_speed_factor(12, 1.0f));
+        }
+    });
+    std::printf("cohesion immobilised: others arrived, the stopped ship arrived at %u (%d)\n", stuck.arrived,
+                stuck.all_arrived ? 1 : 0);
+    CHECK(stuck.all_arrived);
+}
+
+void test_slot_waits() {
+    // #157 (backlog b0255): the fleet turns about (the goal is behind it) and ship 12 turns 8x slower. Loose (same
+    // speeds) the quick turners pull ahead; tight they hold near the start until it has come about, so what spread is
+    // left is its own turning arc (radius about 275 at speed 2.4 and 0.5 degrees a frame), and the fleet arrives
+    // hardly later.
+    const float turns[3] = {4.0f, 4.0f, 0.5f};
+    auto none = [](MovementSystem&, uint32_t) {};
+    const PaceRun loose = pace_run(false, turns, {-3000.0f, 0.0f}, none);
+    const PaceRun tight = pace_run(true, turns, {-3000.0f, 0.0f}, none);
+    std::printf("cohesion slot waits: loose spread %.1f, tight spread %.1f (arrived loose %u, tight %u)\n",
+                static_cast<double>(loose.max_spread), static_cast<double>(tight.max_spread), loose.arrived, tight.arrived);
+    CHECK(loose.max_spread > 2.5f * tight.max_spread);
+    CHECK(tight.max_spread < 300.0f);
+    CHECK(tight.arrived < loose.arrived + 60);
+    CHECK(loose.all_arrived && tight.all_arrived);
+}
+
+void test_pace_hash_and_save() {
+    // #157: the pace group is hashed and saved: a tight run with a slowed ship saved mid-flight continues bit for bit.
+    MovementSystem b{space_cfg()};
+    fleet(b);
+    SimRng rb(7);
+    order(b, {10, 11, 12}, true, rb);
+    CHECK(b.view(10).cohesion_group != 0 && b.view(10).cohesion_group == b.view(12).cohesion_group);
+    CHECK(b.set_speed_factor(11, 0.5f));
+    for (uint32_t f = 0; f < 80; ++f) b.tick(f, rb);
+    ByteWriter w;
+    b.write(w);
+    MovementSystem c{space_cfg()};
+    fleet(c);
+    ByteReader r(w.bytes());
+    CHECK(c.read(r) && r.ok() && r.done());
+    CHECK(c.view(12).cohesion_group == b.view(12).cohesion_group);
+    CHECK(speed_hash(c) == speed_hash(b));
+    SimRng rc = rb;
+    for (uint32_t f = 80; f < 300; ++f) {
+        b.tick(f, rb);
+        c.tick(f, rc);
+    }
+    bool same = true;
+    for (ObjectId id : {10, 11, 12}) same = same && b.view(id).pos.x == c.view(id).pos.x && b.view(id).pos.y == c.view(id).pos.y;
+    CHECK(same);
+    // A new tight order is a new group; a loose order or a stop leaves it.
+    order(b, {10, 11}, true, rb, 300);
+    CHECK(b.view(10).cohesion_group > b.view(12).cohesion_group);
+    order(b, {10}, false, rb, 301);
+    CHECK(b.view(10).cohesion_group == 0);
+    const ObjectId stop_ids[] = {12};
+    b.stop(stop_ids);
+    CHECK(b.view(12).cohesion_group == 0);
+}
+
 void test_threads() {
     // Rule 3: the tight run is the same with 1 and 4 workers.
     auto run = [](const ParallelFor& pf) {
@@ -282,6 +424,9 @@ int main() {
     test_arrival();
     test_hash_and_save();
     test_idle_drift();  // #714
+    test_speed_factor_pace();  // #157
+    test_slot_waits();         // #157
+    test_pace_hash_and_save();  // #157
     test_threads();
     if (g_fail) {
         std::printf("FAILED: %d\n", g_fail);

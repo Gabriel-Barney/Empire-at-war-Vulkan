@@ -83,6 +83,9 @@ struct GalacticPlanetStack {
     // [M] drawn as a tint of the pancake stack texture (the rim is grey / white art; the unit icon and the badges stay
     // white). Host: the owner's Factions.xml <Color> (which faction field the original reads is not traced).
     Rgba8 owner_color{255, 255, 255, 255};
+    // [port: Gabriel 2026-12-04] #157 (docs/DECISIONS.md "Fleet and ship names"): the local player's own name for this
+    // fleet ("" = none, the default). Drawn under the button in the planet name's font and the owner's colour.
+    std::u32string name;
 };
 // Credit amounts can be negative: this one means "no value, blank text".
 inline constexpr int64_t kNoGalacticAmount = INT64_MIN;
@@ -601,6 +604,7 @@ struct GalacticHudStats {
              land_slots = 0, garrison_pads = 0, objectives = 0, hit_boxes = 0, ability_rows = 0, radar_blips = 0;
     uint32_t battle_info = 0;  // #691 objectives drawn in the battle-info section
     uint32_t garrison_icons = 0, stack_icons = 0;  // planet icons (OI 2026-10-28)
+    uint32_t fleet_names = 0;                      // [port] #157 named fleets' labels under their map buttons
     uint32_t planet_rings = 0, planet_values = 0;  // g_planet_ring, g_planet_value
     uint32_t level_pips = 0, weather_icons = 0, ability_icons = 0, credit_bars = 0, corruption_texts = 0;  // ui4 t03
     bool tooltip = false;

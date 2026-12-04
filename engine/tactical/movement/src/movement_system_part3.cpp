@@ -66,13 +66,16 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         ALAMO_PROFILE_STEP(steps, "mov.space.plan");
     }
     std::vector<SpacePose> pose(units_.size());
+    std::vector<float> advance;  // [port] #157: empty without a tight group (every unit plays at its speed factor)
+    cohesion_pace(advance);
     pf(static_cast<uint32_t>(units_.size()), 64, [&](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) {
             Unit& u = units_[i];
             if (is_fighter(u)) continue;  // FIGHTER_FLYING: serial pass below
             if (u.following) {
                 // S10-int: playback time runs at the speed factor (lag += factor - 1 per frame; 0 at factor 1).
-                u.path_lag += u.speed_factor - 1.0f;
+                // [port] #157: a ship of a tight group plays no further than its group's pace allows.
+                u.path_lag += (advance.empty() ? u.speed_factor : advance[i]) - 1.0f;
                 pose[i] = eval_space_path(u.wps, static_cast<float>(frame - u.path_start + 1) + u.path_lag);
                 u.m.pos = pose[i].pos;
                 u.m.yaw = wrap_deg(pose[i].heading);
@@ -400,6 +403,47 @@ void MovementSystem::register_crc(CrcRegistry& registry, const std::string& name
         space_.hash(h);
         if (fgrids_.built) fgrids_.hash(h);  // FIGHTER_FLYING §5: cell membership (only once the grids exist)
     });
+}
+
+// ---------------------------------------------------------------- [port] #157 fleet cohesion pace
+// [port: Gabriel 2026-12-04] A tight order's capped ships (Unit::cohesion_group) share one cruise speed, but each plays
+// its own path: a ship slowed by a speed factor (an ability, disabled engines) or swinging a wide turn with a slow turn
+// rate falls behind its slot. Every frame each member's progress is how much nearer its goal it is than at its path's
+// start (1 - distance left / straight distance; 0 while waiting to start, and below 0 while a turn carries it away),
+// and its group's progress is the least of them. A member more than kCohesionLeadFrames of cruise ahead of that
+// progress plays slower, down to a hold at twice that lead; it never plays faster than its speed factor. A member with
+// speed factor 0 (immobilised) does not hold the group, and an arrived or stopped member leaves it. `advance` stays
+// empty when no unit is in a group, so loose play is unchanged.
+void MovementSystem::cohesion_pace(std::vector<float>& advance) const {
+    constexpr float kCohesionLeadFrames = 15.0f;
+    auto span = [](const Unit& u) { return u.wps.empty() ? 0.0f : distance(u.wps.front().pos, u.wps.back().pos); };
+    auto progress = [&](const Unit& u) {
+        if (!u.following) return 0.0f;  // waiting for its plan or its start frame
+        const float d = span(u);
+        return d > 1.0f ? 1.0f - distance(u.m.pos, u.wps.back().pos) / d : 1.0f;
+    };
+    std::vector<std::pair<uint32_t, float>> least;  // (group, least progress), first-seen order
+    for (const Unit& u : units_) {
+        if (u.cohesion_group == 0 || is_fighter(u) || !u.has_goal || u.arrived || u.turning) continue;
+        if (!(u.speed_factor > 0.0f)) continue;  // immobilised: the group goes on without it
+        const float p = progress(u);
+        auto it = std::find_if(least.begin(), least.end(), [&](const auto& g) { return g.first == u.cohesion_group; });
+        if (it == least.end()) least.emplace_back(u.cohesion_group, p);
+        else it->second = std::min(it->second, p);
+    }
+    if (least.empty()) return;
+    advance.resize(units_.size());
+    for (size_t i = 0; i < units_.size(); ++i) {
+        const Unit& u = units_[i];
+        advance[i] = u.speed_factor;
+        if (u.cohesion_group == 0 || !u.following || is_fighter(u)) continue;
+        auto it = std::find_if(least.begin(), least.end(), [&](const auto& g) { return g.first == u.cohesion_group; });
+        if (it == least.end()) continue;
+        const float lead = kCohesionLeadFrames * std::min(u.lp.max_speed, u.cohesion_speed);
+        if (!(lead > 0.0f)) continue;
+        const float ahead = (progress(u) - it->second) * span(u);  // world units ahead of the group's progress
+        advance[i] = u.speed_factor * std::clamp(2.0f - ahead / lead, 0.0f, 1.0f);
+    }
 }
 
 // ---------------------------------------------------------------- S10-int: speed factor
@@ -790,6 +834,10 @@ void MovementSystem::hash_speed(StateHasher& h) const {
         if (u.cohesion_speed < kInf) {  // [port] fleet cohesion: only while capped (loose moves hash as before)
             h.u8(0x43);
             h.f32(u.cohesion_speed);
+        }
+        if (u.cohesion_group != 0) {  // [port] #157: only in a tight group (loose moves hash as before)
+            h.u8(0x47);
+            h.u32(u.cohesion_group);
         }
     }
 }

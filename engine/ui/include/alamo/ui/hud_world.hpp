@@ -147,6 +147,10 @@ struct HudUnit {
     uint32_t team = 0;
     uint32_t team_type = 0;
     Vec3 team_position{};
+    // [port: Gabriel 2026-12-04] #157 (docs/DECISIONS.md "Fleet and ship names"): the local player's own name for the
+    // galactic unit this object came from ("" = none; host feed for selected own units). A named unit gets its own
+    // selection portrait, whose tooltip is the name.
+    std::u32string name;
     // #475 (TACTICAL_COMMANDBAR_COMPONENTS.md "Overhead status record", 0x31de70 [H]; sim TacticalBattle::unit_hud_status):
     // the status icons of a selected / hovered unit. `bribed`: converted by a Tactical_Bribe (obj +0x3cc); `bomb`: a remote
     // bomb is stuck to it (obj +0x328 > 0); `garrison_flag`: a spawned / skirmish start-force unit (obj +0x3a2 & 2);

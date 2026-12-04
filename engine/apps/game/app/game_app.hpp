@@ -987,6 +987,10 @@ private:
     void host_request(const game::host_req::BuildRefused& r);
     void host_request(const game::host_req::OpenFleetGroupRename& r);
     void host_request(const game::host_req::SelectWing& r);
+    void host_request(const game::host_req::ToggleFleetCohesion& r);  // [port] #157
+    // [port: Gabriel 2026-12-04] #157: the O hotkey and the cohesion line's click - toggle the local player's fleet
+    // cohesion and keep it in the options profile (CameraSettings::fleet_cohesion) for later sessions.
+    void toggle_fleet_cohesion();
     void host_request(const game::host_req::ZoomPlanet& r);
     void host_request(const game::host_req::ClosePanel& r);
     void host_request(const game::host_req::OpenPauseMenu& r);

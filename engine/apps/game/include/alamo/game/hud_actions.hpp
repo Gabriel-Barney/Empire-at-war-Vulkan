@@ -85,6 +85,7 @@ struct SelectWing {
     size_t wing = 0;
     bool add = false, centre_only = false;
 };
+struct ToggleFleetCohesion {};  // [port: Gabriel] #157 the fleet cohesion line clicked: as the O hotkey
 struct ZoomPlanet {};  // the hero bar's galactic double click: zoom into the selected planet, or out
 struct ClosePanel {
     std::string shell;
@@ -137,7 +138,7 @@ using HostRequest =
                  host_req::BombingToggle, host_req::BombardToggle, host_req::TswPress, host_req::SpaceWeaponToggle,
                  host_req::TogglePlanetMap, host_req::BackOrZoomOut, host_req::OpenStorySummary, host_req::ToggleFastForward,
                  host_req::ActivateSpecialFleet, host_req::BuyBlackMarket, host_req::Sabotage, host_req::Hack, host_req::Corrupt,
-                 host_req::RadarClickDone>;
+                 host_req::RadarClickDone, host_req::ToggleFleetCohesion>;
 
 struct PlannedCommand {
     commands::EventData event;
