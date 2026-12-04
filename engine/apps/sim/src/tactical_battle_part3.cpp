@@ -1826,6 +1826,16 @@ bool TacticalBattle::unit_attitude(objects::ObjectId id, float& roll_rad, float&
     return ok;
 }
 
+bool TacticalBattle::map_placement_pose(objects::ObjectId id, MapPlacementPose& out) const {
+    const auto it = std::lower_bound(map_poses_.begin(), map_poses_.end(), id, [](const MapPose& e, objects::ObjectId v) { return e.id < v; });
+    if (it == map_poses_.end() || it->id != id) return false;
+    out.tilt_x = it->tilt_x;
+    out.tilt_y = it->tilt_y;
+    out.alt = it->alt;
+    out.spawn_health = it->spawn_health;
+    return true;
+}
+
 std::string TacticalBattle::summary() const {
     auto faction = [this](int32_t p) -> std::string {
         if (p < 0 || static_cast<size_t>(p) >= galaxy_->players().size()) return "-";

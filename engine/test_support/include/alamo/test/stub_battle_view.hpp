@@ -142,6 +142,7 @@ public:
     // #812 snapshot fill (combat_system() is null: the combat readers fill nothing; is_space: `space` above)
     std::vector<sim::AttachedEffect> effects;          // attached_effects, report order
     std::map<uint32_t, std::string> locomotors;        // type -> locomotor token
+    std::map<ObjectId, sim::MapPlacementPose> poses;   // #335 map placement tilt / 0x2B ALT
     bool fog_on = false;
     tactical::fog::FogRenderView fog_view;             // every player's (its spans point at the test's storage)
     std::vector<std::pair<int32_t, int32_t>> fog_allies;  // (player, owner) pairs, either order; a player is its own ally
@@ -227,6 +228,12 @@ public:
         if (!u(id) || !u(id)->has_attitude) return false;
         roll_rad = u(id)->roll;
         pitch_rad = u(id)->pitch;
+        return true;
+    }
+    bool map_placement_pose(ObjectId id, sim::MapPlacementPose& out) const override {
+        const auto it = poses.find(id);
+        if (it == poses.end()) return false;
+        out = it->second;
         return true;
     }
     bool has_fog() const override { return fog_on; }

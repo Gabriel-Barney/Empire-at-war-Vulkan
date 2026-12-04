@@ -250,6 +250,10 @@ struct SnapshotObject {
     // the level heading); R3 spin-away corpses: the spin roll. 0 otherwise.
     float roll = 0.0f;
     float pitch = 0.0f;
+    // #335: a map placement's tilt (radians, sim::MapPlacementPose; apply_battle_placements): the model is drawn
+    // F Ry(tilt_y) Rx(tilt_x), F the facing frame above (roll / pitch included). 0 for everything else. Not in digest().
+    float tilt_x = 0.0f;
+    float tilt_y = 0.0f;
     // R5: active unit-ability types (bit t of ability_bits[t / 64], AbilitySystem::is_active; apply_battle_state) and the
     // stealth mesh state (kSnapStealthMeshes). Snapshot-to-snapshot changes are this tick's ability events.
     uint64_t ability_bits[2] = {0, 0};
@@ -562,6 +566,10 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
 // AbilityEvent::Zap is still pending (the host's tick clears it: use apply_battle_zaps). The beam fields come from `styles`
 // (the ability XML over the GameConstants fallbacks; null = the GC-only defaults). Const reads only. apply_battle_state calls it.
 void apply_battle_beams(const sim::BattleReadView& battle, SimSnapshot& snap, const BeamStyleTable* styles = nullptr);
+// #335 (sim::MapPlacementPose): every map-placed object's tilt (SnapshotObject::tilt_x / tilt_y; corpses keep 0) and its
+// mini 0x2B _ALT index, which replaces SnapshotObject::alt while the object's health is still its spawn health, or always
+// when its type has no damage thresholds (`table`; null = treated as having them). apply_battle_state calls it.
+void apply_battle_placements(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable* table = nullptr);
 // R5 laser-defense zaps (kind 56, fixed end) of this tick from `prev` (the previously captured snapshot, null = none) and
 // snap.projectiles: call AFTER apply_battle_projectiles. See apply_beam_zaps (sim_beams.hpp).
 void apply_battle_zaps(const sim::BattleReadView& battle, SimSnapshot& snap, const SimSnapshot* prev, const BeamStyleTable* styles = nullptr);
@@ -751,7 +759,9 @@ assets::Mat3x4 object_transform(const Vec3& position, const Vec3& facing, float 
 // the nose points along FIGHTER_FLYING §1.1 forward (cos Y cos P, sin Y cos P, -sin P). pitch = 0 gives exactly the
 // roll-only overload.
 assets::Mat3x4 object_transform(const Vec3& position, const Vec3& facing, float scale, float roll, float pitch);
-// Model -> world of a snapshot object: position, facing, roll and pitch with `scale` (the type's Scale_Factor).
+// Model -> world of a snapshot object: position, facing, roll, pitch and the map placement tilt with `scale` (the type's
+// Scale_Factor). For facing (sin z, -cos z, 0), tilt (x, y) and no roll / pitch this equals terrain::placement_transform
+// with rotation (x, y, z) in degrees.
 assets::Mat3x4 object_transform(const SnapshotObject& o, float scale);
 
 }  // namespace alamo::render
