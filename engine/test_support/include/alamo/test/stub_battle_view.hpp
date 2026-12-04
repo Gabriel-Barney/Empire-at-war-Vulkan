@@ -85,6 +85,8 @@ public:
         uint32_t engine_reenable = 0;
         bool has_attitude = false;
         float roll = 0.0f, pitch = 0.0f;
+        bool has_tilt = false;                       // #335 placement_tilt
+        float tilt_roll_deg = 0.0f, tilt_pitch_deg = 0.0f;
         bool fog_hidden = false;      // fog_object_hidden for every player
     };
     struct CapturePoint {
@@ -227,6 +229,12 @@ public:
         if (!u(id) || !u(id)->has_attitude) return false;
         roll_rad = u(id)->roll;
         pitch_rad = u(id)->pitch;
+        return true;
+    }
+    bool placement_tilt(ObjectId id, float& roll_deg, float& pitch_deg) const override {
+        if (!u(id) || !u(id)->has_tilt) return false;
+        roll_deg = u(id)->tilt_roll_deg;
+        pitch_deg = u(id)->tilt_pitch_deg;
         return true;
     }
     bool has_fog() const override { return fog_on; }

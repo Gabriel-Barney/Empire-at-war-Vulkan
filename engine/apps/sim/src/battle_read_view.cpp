@@ -173,6 +173,9 @@ std::string_view LiveBattleReadView::locomotor_token(uint32_t type) const { retu
 bool LiveBattleReadView::unit_attitude(ObjectId id, float& roll_rad, float& pitch_rad) const {
     return b_->unit_attitude(id, roll_rad, pitch_rad);
 }
+bool LiveBattleReadView::placement_tilt(ObjectId id, float& roll_deg, float& pitch_deg) const {
+    return b_->placement_tilt(id, roll_deg, pitch_deg);
+}
 bool LiveBattleReadView::has_fog() const { return b_->fog() != nullptr; }
 tactical::fog::FogRenderView LiveBattleReadView::fog_render_view(int32_t player) const { return b_->fog()->render_view(player); }
 bool LiveBattleReadView::fog_allied(int32_t player, int32_t owner) const { return b_->fog()->allied(player, owner); }

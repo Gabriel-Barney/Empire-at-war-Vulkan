@@ -16,6 +16,8 @@
 //       after the battle setup.
 //     * #334 t03 (0x42df80 [H]): a campaign pad whose map data (0x476/1 mini 2) names a pre-placed under-construction type
 //       builds its finished type for the pad's owner at setup, the pad's child; a pad without one stays empty.
+//     * #335 (#70 t04, 0x3ac530 [H]): a placement's roll / pitch is kept for drawing (placement_tilt) while the object stands
+//       where the map put it; the sim facing is the yaw alone.
 //   --every-map (slow, ALAMO_FOC_DATA / ALAMO_EAW_DATA; skipped when unset): every retail .ted map (land and space) goes
 //     through the TacticalBattle map load (start_map_battle, first battle tick): no crash, no unknown type, every company
 //     placement expanded; per-map counts of companies, hangar-off placements, extra behaviours and marker names (t08).
@@ -27,6 +29,7 @@
 #include <fstream>
 #include <functional>
 
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/vfs/vfs.hpp"
 
 namespace {
@@ -235,6 +238,47 @@ void test_land(const Data& d) {
                 }
             });
     }
+}
+
+// #335 (#70 t04, 0x3ac530 [H]): a placement with a roll / pitch (.ted mini 05 x / y) keeps the yaw facing in the sim and
+// reports its tilt for drawing (placement_tilt, degrees) while it stands at its spawn x / y and facing; a placement with
+// yaw alone reports none; a move ends it.
+void test_land_tilt(const Data& d) {
+    const uint32_t turret = type_of(d, "M1_Turret");
+    terrain::MapData m = land_map();
+    m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
+    m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
+    terrain::ObjectPlacement tilted = place("M1_Turret", 1000.0f, 600.0f, 0);
+    tilted.rotation_deg[0] = 12.0f;
+    tilted.rotation_deg[1] = -20.0f;
+    tilted.rotation_deg[2] = 90.0f;
+    m.objects.push_back(tilted);
+    terrain::ObjectPlacement level = place("M1_Turret", 1300.0f, 600.0f, 0);
+    level.rotation_deg[2] = 90.0f;
+    m.objects.push_back(level);
+    run_map_battle(
+        d, true, m, make_setup(d, true), [](galactic::GalacticSim&, galactic::BattleRequest&) {},
+        [&](galactic::GalacticSim&, TacticalBattle& b, TacticalMode& tm) {
+            objects::ObjectStore& st = tm.primary();
+            objects::ObjectHandle th{}, lh{};
+            for (const objects::ObjectHandle h : st.all_objects()) {
+                if (!st.alive(h) || static_cast<uint32_t>(st.type(h)) != turret) continue;
+                (st.position(h).x == 1000.0f ? th : lh) = h;
+            }
+            CHECK(st.alive(th) && st.alive(lh));
+            if (!st.alive(th) || !st.alive(lh)) return;
+            CHECK(b.map_load_stats().tilted == 1);
+            const Vec3 f = st.facing(th);  // the sim keeps the yaw alone: 90 faces +x, level
+            CHECK(std::fabs(f.x - 1.0f) < 1e-5f && std::fabs(f.y) < 1e-5f && f.z == 0.0f);
+            float r = 0.0f, p = 0.0f;
+            CHECK(b.placement_tilt(st.id(th), r, p) && r == 12.0f && p == -20.0f);
+            CHECK(!b.placement_tilt(st.id(lh), r, p));
+            const LiveBattleReadView view(b);
+            r = p = 0.0f;
+            CHECK(view.placement_tilt(st.id(th), r, p) && r == 12.0f && p == -20.0f);
+            st.set_position(th, Vec3{1010.0f, 600.0f, st.position(th).z});  // moved: the locomotor body has the yaw alone
+            CHECK(!b.placement_tilt(st.id(th), r, p));
+        });
 }
 
 // #334 t03 (0x42df80 [H]): pad A's map data names M1_UC_Turret, pad B's nothing. At setup pad A holds an M1_Turret of the
@@ -824,6 +868,7 @@ int main(int argc, char** argv) {
     test_land_shared_memory(*d);  // #70 t07
     test_land_unmatched_memory(*d);  // #70 follow-up
     test_land_preplaced_pad(*d);     // #334 t03
+    test_land_tilt(*d);              // #335 (#70 t04)
     std::printf("map1: space start (starbase pick, escorts, camera focus)\n");
     test_space(*d);
     std::printf("map1: a map special weapon stays registered (#57 t05)\n");

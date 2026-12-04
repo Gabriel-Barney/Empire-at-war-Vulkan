@@ -679,6 +679,18 @@ void apply_snapshot_attitude(SimSnapshot& snap, const std::function<bool(ObjectI
     }
 }
 
+void apply_snapshot_tilt(SimSnapshot& snap, const std::function<bool(ObjectId, float& roll_deg, float& pitch_deg)>& source) {
+    if (!source) return;
+    constexpr float kDegToRad = 0.017453292519943295f;
+    for (SnapshotObject& o : snap.objects) {
+        if ((o.flags & kSnapCorpse) != 0) continue;
+        float r = 0.0f, p = 0.0f;
+        if (!source(o.id, r, p)) continue;
+        o.tilt_roll = std::isfinite(r) ? r * kDegToRad : 0.0f;
+        o.tilt_pitch = std::isfinite(p) ? p * kDegToRad : 0.0f;
+    }
+}
+
 #ifdef ALAMO_SIM_HAVE_BATTLES
 void apply_battle_projectiles(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable& table) {
     const tactical::combat::CombatSystem* cs = battle.combat_system();
@@ -783,6 +795,8 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     set_snapshot_hardpoint_events(snap, hp);
     // fighter / flyer roll and pitch (bike lean) from the movement system.
     apply_snapshot_attitude(snap, [&battle](ObjectId id, float& r, float& p) { return battle.unit_attitude(id, r, p); });
+    // #335: the map placement pitch / roll of objects still where the map placed them.
+    apply_snapshot_tilt(snap, [&battle](ObjectId id, float& r, float& p) { return battle.placement_tilt(id, r, p); });
     apply_battle_beams(battle, snap, beam_styles);  // R5 ability beams
 }
 
@@ -1163,7 +1177,21 @@ assets::Mat3x4 object_transform(const Vec3& position, const Vec3& facing, float 
 }
 
 assets::Mat3x4 object_transform(const SnapshotObject& o, float scale) {
-    return facing_frame(o.position, o.facing, scale, o.roll, o.pitch);
+    assets::Mat3x4 m = facing_frame(o.position, o.facing, scale, o.roll, o.pitch);
+    const float tr = finite(o.tilt_roll) ? o.tilt_roll : 0.0f, tp = finite(o.tilt_pitch) ? o.tilt_pitch : 0.0f;
+    if (tr == 0.0f && tp == 0.0f) return m;
+    // #335 (0x3ac530 [H]): M = frame x Ry(tilt_pitch) x Rx(tilt_roll), the rotations on the model side (column
+    // vectors), as terrain::placement_transform's R = Rz Ry Rx.
+    const float cy = std::cos(tp), sy = std::sin(tp), cx = std::cos(tr), sx = std::sin(tr);
+    const float t[3][3] = {
+        {cy, sy * sx, sy * cx},
+        {0.0f, cx, -sx},
+        {-sy, cy * sx, cy * cx},
+    };
+    assets::Mat3x4 out = m;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) out.m[r][c] = m.m[r][0] * t[0][c] + m.m[r][1] * t[1][c] + m.m[r][2] * t[2][c];
+    return out;
 }
 
 }  // namespace alamo::render

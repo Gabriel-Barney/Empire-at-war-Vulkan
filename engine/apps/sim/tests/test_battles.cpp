@@ -4525,7 +4525,7 @@ struct FlagshipRun {
     bool retreat_done = false;  // the battle's post-retreat ran (retreat_completed)
     uint32_t fleet_killed = 0;  // kill_fleet: the Underworld battle units killed at frame 20 (5: one ship is a reserve)
     // #758 (kill_lead, frame 30: one record released, one inside): the battle state written and read back in place
-    // gives the same hash; the same bytes with the previous state version (29) are refused and leave the battle as it was
+    // gives the same hash; the same bytes with the previous state version (30) are refused and leave the battle as it was
     bool state_same = false, stale_refused = false;
     bool parts_old_refused = false;  // #961: every module part stamped with versions 1 and 2 is refused, the warnings name it
 };
@@ -4625,7 +4625,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             ByteWriter w;
             b->write_part(TacticalBattle::SavePart::State, w);
             std::vector<uint8_t> stale = w.bytes();
-            if (stale.size() >= 4) stale[0] = 29, stale[1] = stale[2] = stale[3] = 0;  // u32 version, little-endian
+            if (stale.size() >= 4) stale[0] = 30, stale[1] = stale[2] = stale[3] = 0;  // u32 version, little-endian
             std::vector<std::string> warnings;
             alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
                 if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
@@ -4633,8 +4633,8 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             ByteReader rs(stale);
             out.stale_refused = !b->read_part(TacticalBattle::SavePart::State, rs);
             out.stale_refused = out.stale_refused && warnings.size() == 1 && warnings[0].find("battle.state") != std::string::npos &&
-                                warnings[0].find("save version 29;") != std::string::npos &&
-                                warnings[0].find("reads only version 30") != std::string::npos;
+                                warnings[0].find("save version 30;") != std::string::npos &&
+                                warnings[0].find("reads only version 31") != std::string::npos;
             // #961: the module parts read only version 3 (1 and 2 were read before): each part stamped with them is refused
             // before anything is read, and the warning names the part's chunk and the version.
             out.parts_old_refused = true;

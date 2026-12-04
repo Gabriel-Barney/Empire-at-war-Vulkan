@@ -1,5 +1,6 @@
 // alamo_render_sim_tests - R1 sim -> render snapshot (no framework; non-zero exit on failure).
-//   * math: lerp / facing nlerp / tick alpha / object_transform (= terrain::placement_transform for yaw)
+//   * math: lerp / facing nlerp / tick alpha / object_transform (= terrain::placement_transform for yaw; with the
+//     #335 map tilt, for all three angles) and apply_snapshot_tilt
 //   * SnapshotBuffer double buffering, interpolate() original vs smooth
 //   * S7 t05 attitude: object_transform pitch + roll (FIGHTER_FLYING §1.1), apply_snapshot_attitude, angle interpolation
 //   * read-only: the synthetic map for 600 ticks with and without a snapshot + interpolation + instance build
@@ -12,6 +13,7 @@
 //   * real data (ALAMO_FOC_DATA): FoC _SPACE_PLANET_CORELLIA_PIRACY and _LAND_PLANET_BYSS_KIDNAPPING, 600 ticks
 //     with / without snapshots (GameTypeResolver type table) -> identical CRC logs
 #include <algorithm>
+#include <array>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -74,6 +76,35 @@ static void test_math() {
         const float pos[3] = {10, -20, 5}, rot[3] = {0, 0, yaw};
         const assets::Mat3x4 p = terrain::placement_transform(pos, rot, 2.5f);
         const assets::Mat3x4 o = render::object_transform({10, -20, 5}, {std::sin(r), -std::cos(r), 0}, 2.5f);
+        bool same = true;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 4; ++j) same = same && near(p.m[i][j], o.m[i][j], 1e-4f);
+        CHECK(same);
+    }
+    // #335 (#70 t04, 0x3ac530 [H]: Rz(z) Ry(y) Rx(x)): a snapshot object with the map tilt (x = roll, y = pitch) draws as
+    // placement_transform of all three angles; apply_snapshot_tilt takes degrees and skips corpses.
+    for (const auto& ang : {std::array<float, 3>{12.0f, 0.0f, 37.0f}, std::array<float, 3>{0.0f, -25.0f, 90.0f},
+                          std::array<float, 3>{170.0f, 45.0f, 300.0f}}) {
+        const float k = 0.017453292519943295f;
+        const float pos[3] = {10, -20, 5}, rot[3] = {ang[0], ang[1], ang[2]};
+        const assets::Mat3x4 p = terrain::placement_transform(pos, rot, 1.5f);
+        render::SimSnapshot snap;
+        render::SnapshotObject so;
+        so.id = 7;
+        so.position = {10, -20, 5};
+        so.facing = {std::sin(ang[2] * k), -std::cos(ang[2] * k), 0};
+        snap.objects.push_back(so);
+        so.id = 8;
+        so.flags = render::kSnapCorpse;
+        snap.objects.push_back(so);
+        render::apply_snapshot_tilt(snap, [&ang](objects::ObjectId, float& r, float& q) {
+            r = ang[0];
+            q = ang[1];
+            return true;
+        });
+        CHECK(near(snap.objects[0].tilt_roll, ang[0] * k) && near(snap.objects[0].tilt_pitch, ang[1] * k));
+        CHECK(snap.objects[1].tilt_roll == 0.0f && snap.objects[1].tilt_pitch == 0.0f);
+        const assets::Mat3x4 o = render::object_transform(snap.objects[0], 1.5f);
         bool same = true;
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 4; ++j) same = same && near(p.m[i][j], o.m[i][j], 1e-4f);

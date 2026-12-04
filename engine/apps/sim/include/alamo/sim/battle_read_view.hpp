@@ -195,6 +195,8 @@ public:
     virtual uint32_t engine_reenable_frame(ObjectId id) const = 0;  // the timed engine disable's end (0: not timed)
     virtual std::string_view locomotor_token(uint32_t type) const = 0;  // the mode's *_LOCOMOTOR token ("" = none)
     virtual bool unit_attitude(ObjectId id, float& roll_rad, float& pitch_rad) const = 0;  // false: no attitude
+    // #335: the map placement's roll / pitch in degrees (TacticalBattle::placement_tilt); false: none
+    virtual bool placement_tilt(ObjectId id, float& roll_deg, float& pitch_deg) const = 0;
     virtual bool has_fog() const = 0;                               // the battle runs fog of war
     virtual tactical::fog::FogRenderView fog_render_view(int32_t player) const = 0;  // has_fog() first
     virtual bool fog_allied(int32_t player, int32_t owner) const = 0;                // has_fog() first
@@ -331,6 +333,7 @@ public:
     uint32_t engine_reenable_frame(ObjectId id) const override;
     std::string_view locomotor_token(uint32_t type) const override;
     bool unit_attitude(ObjectId id, float& roll_rad, float& pitch_rad) const override;
+    bool placement_tilt(ObjectId id, float& roll_deg, float& pitch_deg) const override;
     bool has_fog() const override;
     tactical::fog::FogRenderView fog_render_view(int32_t player) const override;
     bool fog_allied(int32_t player, int32_t owner) const override;

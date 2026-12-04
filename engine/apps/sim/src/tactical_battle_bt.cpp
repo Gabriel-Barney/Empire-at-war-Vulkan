@@ -1277,6 +1277,7 @@ void TacticalBattle::bt_map_load(TacticalMode& mode, SimRng& rng) {
     map_preplaced_.clear();
     map_hints_.clear();
     map_marker_names_.clear();
+    map_tilts_.clear();
     map_unit_ai_stamps_.clear();
     bt_spawn_map_placements(mode, rng, false);
 }
@@ -1418,6 +1419,21 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             mode.primary().set_flag(h, objects::kFlagMapDecoration);
             ++map_stats_.decorations;
         }
+    };
+    // #335 (#70 t04): retail's object matrix 0x3ac530 [H] is built from all three .ted angles (+0x90 x, +0x94 y, +0x98
+    // z: Rz(z) Ry(y) Rx(x), then a fixed model-frame Rz(90)); the locomotor body (0x266340) gets the yaw alone. The sim
+    // keeps the yaw facing; the roll / pitch are kept for drawing (placement_tilt). [port] A Map_Load_Spawn_Table pick
+    // does not inherit it (as the hint).
+    auto note_tilt = [&](const terrain::ObjectPlacement& p, objects::ObjectHandle h) {
+        const float r = p.rotation_deg[0], q = p.rotation_deg[1];
+        if ((r == 0.0f && q == 0.0f) || !std::isfinite(r) || !std::isfinite(q) || !mode.primary().alive(h)) return;
+        const objects::ObjectStore& st = mode.primary();
+        const objects::ObjectId id = st.id(h);
+        const auto it = std::lower_bound(map_tilts_.begin(), map_tilts_.end(), id,
+                                         [](const MapTilt& e, objects::ObjectId v) { return e.id < v; });
+        if (it != map_tilts_.end() && it->id == id) return;
+        map_tilts_.insert(it, MapTilt{id, r, q, st.position(h), st.facing(h)});
+        ++map_stats_.tilted;
     };
     struct CompanyPlacement {
         const terrain::ObjectPlacement* pl;
@@ -1569,6 +1585,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             if (!picked) note_hint(pl, placed);
             note_stale(pl, placed);
             note_decoration(t, placed);
+            if (!picked) note_tilt(pl, placed);
             // a SELECTABLE one (Secondary_Abandoned_Sensor: Tactical_Health 700, Structure, Neutral at start) is a
             // combat object too, so Destroy_Structure / attack orders can kill it; whatever its map owner (the Is_Neutral
             // player's objects are skipped by the target scan, TACTICAL_COMBAT §2.2). [port] a third party: never decides
@@ -1586,6 +1603,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             if (!picked) note_hint(pl, h);
             note_stale(pl, h);
             note_decoration(t, h);
+            if (!picked) note_tilt(pl, h);
             bt_adopt_built(mode, h, owner, pl.health_fraction, &rng, true);  // #334 t01: any owner
             continue;
         }
@@ -1595,6 +1613,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
         if (!picked) note_hint(pl, h);
         note_stale(pl, h);
         note_decoration(t, h);
+        if (!picked) note_tilt(pl, h);
         if (kMarker != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, kMarker) && owner >= 0) {
             MapMarker m;
             m.id = mode.primary().exists(h) ? mode.primary().id(h) : objects::kNoObjectId;

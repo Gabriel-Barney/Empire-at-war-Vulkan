@@ -279,6 +279,7 @@ struct MapLoadStats {
     uint32_t sky_domes = 0;  // environment sky dome objects (STORYB_T16_SKY_DOME)  // TEAM containers of inert (Is_Neutral) map companies  // Is_Decoration map objects (objects::kFlagMapDecoration)     // 0x482 hints on objects without HINT (retail reads none)
     uint32_t remembered_markers = 0;  // structures placed on their remembered marker (pass 1)
     uint32_t escorts = 0;           // Space_Escort_Unit_Types participants added
+    uint32_t tilted = 0;            // #335: placed objects with a non-zero roll or pitch (placement_tilt)
     bool starbase_picked = false;   // the starbase type came from the DUMMY_STAR_BASE pick (0x407b60)
 };
 
@@ -1810,6 +1811,9 @@ public:
     // (positive = nose down), applied pitch then roll to the level yaw frame of the store facing. Space fighters, land
     // flyers (and the bike lean); other movers 0 / 0. False (both 0) when `id` is not a mover. Const read only.
     bool unit_attitude(objects::ObjectId id, float& roll_rad, float& pitch_rad) const;
+    // #335 (#70 t04): a map placement's roll / pitch in degrees (.ted mini 05 x / y) while the object is alive at its
+    // spawn x / y and facing; false otherwise (no tilt, moved, turned or gone). Presentation only.
+    bool placement_tilt(objects::ObjectId id, float& roll_deg, float& pitch_deg) const;
     const tactical::combat::CombatSystem& combat() const { return *combat_; }
     // a TEAM container's record owner (Container::owner: loss records, replenish spawns); -1 when `id` is no
     // container of this battle.
@@ -3217,6 +3221,17 @@ private:
     // than the original run; the saved tables replace the rebuild's.
     std::vector<std::pair<objects::ObjectId, std::string>> map_hints_;
     std::vector<std::pair<objects::ObjectId, std::string>> map_marker_names_;  // 0x46E names (non-empty), id order
+    // #335 (#70 t04, docs/re/MAP_PLACEMENT_ROTATION_AND_ALT.md): the map placements with a non-zero roll or pitch (.ted
+    // mini 05 x / y, degrees), id order, with the
+    // object's spawn x / y and facing. Retail's object matrix (0x3ac530 [H]) takes all three angles; the locomotor body
+    // gets the yaw alone, so [port] the tilt is drawn while the object still stands at its spawn x / y and facing.
+    // Saved with the hints (state version 31): a rebuild's map load hands out other ids.
+    struct MapTilt {
+        objects::ObjectId id = objects::kNoObjectId;
+        float roll_deg = 0.0f, pitch_deg = 0.0f;
+        Vec3 pos{}, facing{};
+    };
+    std::vector<MapTilt> map_tilts_;
     MapLoadStats map_stats_;
     galactic::GalacticSim* slot_memory_ = nullptr;  // map1 t06
     bool slot_memory_write_ = false;
