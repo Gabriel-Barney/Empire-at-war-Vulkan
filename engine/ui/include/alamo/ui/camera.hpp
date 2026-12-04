@@ -184,8 +184,17 @@ struct CameraBox {
     float min_x = -5000, min_y = -5000, max_x = 5000, max_y = 5000;
 };
 
+// Tactical camera control mode (docs/camera-rework-proposal-v2.md).
+enum class TacticalCameraMode : uint8_t {
+    CurrentControls = 0,  // Rollout default: existing controls and pose behavior
+    Tactical360 = 1,      // Opt-in quaternion 360-degree camera, grab-pan, continuous zoom, selection focus
+};
+
 // Options and rates. Options (legacy docs/re/P1_CAMERA_INPUT.md §3.1; the host copies them from the profile / options menu):
 struct CameraTuning {
+    TacticalCameraMode mode = TacticalCameraMode::CurrentControls;  // [port] Tactical camera mode
+    bool chord_orbit = false;             // [port] Tactical 360: LMB + RMB chord orbit enabled
+    float orbit_pan_smooth_time = 0.0f;   // [port] Tactical 360: optional mouse orbit/pan smoothing (0 = direct)
     float scroll_speed_option = 1.0f;  // IDC_SCROLL_SPEED_SLIDER (0..3; at least 0.1 is used; Defaults = 1.0)
     bool windowed = false;             // windowed: edge speed by distance past the edge, keys = Max; fullscreen: midpoint
     bool absolute_scrolling = true;    // IDC_ABSOLUTE_SCROLLING: off -> a middle drag push-scrolls instead of panning
@@ -216,6 +225,25 @@ CameraBox galactic_scroll_box(std::span<const Vec3> centres, std::span<const flo
 
 // Mean of `points` (summed in index order), nullopt when empty: the camera-jump target of a control group.
 std::optional<Vec3> focus_point(std::span<const Vec3> points);
+
+// [port] Unit quaternion for Tactical 360 orientation (rotates canonical camera basis R=+X, F=+Y, U=+Z to world).
+struct CameraQuat {
+    float w = 1.0f, x = 0.0f, y = 0.0f, z = 0.0f;
+};
+
+// [port] Selection 3D bounding sphere framing (Ctrl + Space in Tactical 360).
+struct BoundingSphere {
+    Vec3 center{};
+    float radius = 0.0f;
+    bool valid() const { return radius > 0.0f; }
+};
+struct FocusUnit {
+    Vec3 position{};
+    float radius = 0.0f;
+};
+BoundingSphere selection_bounding_sphere(std::span<const FocusUnit> units);
+// Framing distance using the narrower of horizontal and vertical FOVs, clamped to [min_dist, max_dist].
+float frame_sphere_distance(float radius, float fov_x_rad, float aspect, float min_dist, float max_dist, float padding = 1.25f);
 
 class TacticalCameraController {
 public:
@@ -254,6 +282,19 @@ public:
     void set_yaw_deg(float y);
     void set_pitch_deg(float p);  // clamped; ignored while the land zoom spline drives pitch
     void set_distance(float d);   // clamped, immediate (no smoothing); also the matching spline fraction
+    // [port] Explicit non-snapped scripted distance target (Lua Zoom_Camera) unaffected by multiplicative wheel zoom.
+    void set_distance_target(float d);
+
+    // [port] Tactical 360 easing, horizon leveling, selection follow, and transient-state cleanup (SavedCamera::restore).
+    void level_horizon();
+    void ease_reset();
+    void ease_home();
+    void start_follow(Vec3 target, std::optional<float> frame_distance = std::nullopt);
+    void update_follow_target(Vec3 target);
+    void stop_follow();
+    bool following() const { return follow_active_; }
+    void cancel_drag();
+    void clear_transient_state();
 
     // One frame of user control: keys, edge scroll, mouse drags, wheel, then smoothing. dt = real seconds (capped at 1).
     void update(const InputState& in, const Bindings& keys, float dt);
@@ -263,9 +304,11 @@ public:
     void roll(float droll_deg);                 // [port: Gabriel] free rotation only
     void zoom(float notches);                   // + = in; moves the distance / FOV / spline-fraction targets
     void step(float dt);                        // smoothing towards the targets
-    // Mouse drag mode of this frame (middle / right-scroll / both-buttons drag).
-    enum class Drag : uint8_t { None, Pan, Rotate };
+    // Mouse drag mode of this frame (middle / right-scroll / both-buttons / chord drag).
+    enum class Drag : uint8_t { None, Pan, Rotate, Roll };
     Drag drag() const { return drag_; }
+    bool wants_cursor_lock() const { return tactical360() && (drag_ == Drag::Rotate || drag_ == Drag::Roll); }
+    bool tactical360() const { return t_.mode == TacticalCameraMode::Tactical360; }
     // ui2 t06 (story SCROLL_LOCK, legacy docs/re/STORY_PRESENTATION_REWARDS.md 5.11): no key, edge or drag scrolling while set; rotation and zoom stay.
     void set_scroll_locked(bool locked) { scroll_locked_ = locked; }
     bool scroll_locked() const { return scroll_locked_; }
@@ -286,17 +329,19 @@ public:
     // [port: Gabriel] field of view setting (degrees, defined for 4:3 like the data; <= 0 = TacticalCameras.xml FOV).
     // Presentation only. Replaces the normal-zoom FOV; the overview levels keep their own.
     void set_fov_override(float degrees) { fov_override_ = degrees; }
-    float roll_deg() const { return roll_; }
+    float roll_deg() const;
     const CameraTuning& tuning() const { return t_; }
-    void set_tuning(const CameraTuning& t) { t_ = t; }
+    void set_tuning(const CameraTuning& t);
 
     Vec3 look_at() const { return look_; }
-    float yaw_deg() const { return yaw_; }
+    float yaw_deg() const;
     float pitch_deg() const;     // effective (spline when engaged, overview blend)
     float distance() const;      // effective
     float target_distance() const { return dist_.target; }
     float fov_deg() const;       // effective (overview blend)
     float zoom_fraction() const;  // 0 = fully in, 1 = fully out (the smoothed spline fraction with splines)
+    float strategic_distance_min() const;
+    float strategic_distance_max() const;
     float spline_fraction_target() const { return spl_.target; }
     bool splines_engaged() const { return c_.use_splines && ov_level_ == 0; }
     float scroll_speed() const;   // world units / s of a held scroll key at the current distance
@@ -337,6 +382,25 @@ private:
     void overview_click(float notches);
     void mouse(const InputState& in);
 
+    // Tactical 360 helpers
+    CameraQuat default_quat() const;
+    void sync_quat_from_euler();
+    void sync_euler_from_quat();
+    void update_stable_heading();
+    void pan_basis(float& rx, float& ry, float& fx, float& fy) const;
+    void pan_360(float right, float forward);
+    float auto_pitch_360(float dist) const;
+    float fov_360(float dist) const;
+    float normal_fraction_from_distance(float dist) const;
+    void update_overview_hysteresis();
+    bool raycast_surface(float aspect, uint32_t w, uint32_t h, int32_t px, int32_t py, Vec3& hit) const;
+    bool raycast_plane(float aspect, uint32_t w, uint32_t h, int32_t px, int32_t py, float plane_z, Vec3& hit) const;
+    void mouse_360(const InputState& in, float aspect, float dt);
+    void update_360(const InputState& in, const Bindings& keys, float dt);
+    void step_360(float dt);
+    CameraParams params_360(float aspect) const;
+    void start_orient_ease(CameraQuat target, float smooth_time = 0.16f);
+
     TacticalCameraConstants c_;
     ScrollConstants s_;
     CameraTuning t_;
@@ -364,6 +428,39 @@ private:
     float pitch_free_ = 0.0f, roll_ = 0.0f, fov_override_ = 0.0f;
     float scroll_vx_ = 0.0f, scroll_vy_ = 0.0f;  // scroll smoothing (STRATEGIC_GAPS §7.1)
     bool scroll_locked_ = false;                  // ui2 t06
+
+    // [port] Tactical 360 state (value-copyable for SavedCamera)
+    CameraQuat q_{};
+    CameraQuat q_target_{};        // for optional orbit smoothing
+    bool q_smoothing_ = false;
+    float stable_rx_ = 1.0f, stable_ry_ = 0.0f;  // last well-conditioned horizontal screen-right
+    float drag_up_sign_ = 1.0f;    // latched at orbit drag start for pole continuity
+    float key_up_sign_ = 1.0f;     // latched while yaw key held
+    bool key_yaw_held_ = false;
+    bool manual_pitch_ = false;    // land: player manually pitched off zoom pitch spline
+    // Grab-pan state
+    bool grab_anchored_ = false;
+    Vec3 grab_anchor_{};
+    // Wheel pointer-anchored zoom-in state
+    bool zoom_anchor_active_ = false;
+    Vec3 zoom_anchor_world_{};
+    int32_t zoom_anchor_px_x_ = 0, zoom_anchor_px_y_ = 0;
+    uint32_t zoom_anchor_w_ = 1, zoom_anchor_h_ = 1;
+    // Easing states (Level Horizon, End, Home)
+    bool orient_easing_ = false;
+    CameraQuat orient_from_{};
+    CameraQuat orient_to_{};
+    Smoothed orient_t_{};
+    float orient_smooth_time_ = 0.16f;
+    bool pivot_easing_ = false;
+    Smoothed pivot_x_{}, pivot_y_{}, pivot_z_{};
+    // Selection follow state (Ctrl + Space / ScrollLock)
+    bool follow_active_ = false;
+    Vec3 follow_target_{};
+    Vec3 follow_vel_{};
+    // Land spring-arm clearance state
+    float spring_arm_dist_ = 0.0f;
+    bool spring_arm_active_ = false;
 };
 
 // Galactic map camera (legacy docs/re/RENDER.md §3.5 [M], SPACE_AND_OPEN B.8): looks north (+Y) pitched down by

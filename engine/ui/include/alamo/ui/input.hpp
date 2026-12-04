@@ -25,7 +25,7 @@ inline constexpr uint16_t kBack = 0x08, kTab = 0x09, kReturn = 0x0D, kShift = 0x
                           kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kInsert = 0x2D, kDelete = 0x2E,
                           k0 = 0x30, kA = 0x41, kNumpadAdd = 0x6B, kNumpadSub = 0x6D, kPause = 0x13, kNumpad5 = 0x65,
                           kNumpad4 = 0x64, kNumpad6 = 0x66, kNumpad8 = 0x68, kOemPlus = 0xBB /* = */,
-                          kOemMinus = 0xBD;
+                          kOemMinus = 0xBD, kOem4 = 0xDB /* [ */, kOem5 = 0xDC /* \ */, kOem6 = 0xDD /* ] */;
 inline constexpr uint16_t key(char c) { return static_cast<uint16_t>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c); }
 }  // namespace vk
 
@@ -56,6 +56,11 @@ struct InputFrame {
     uint8_t buttons_down = 0;   // button_bit() set
     uint8_t buttons_pressed = 0;
     uint8_t buttons_released = 0;
+    uint8_t buttons_cancelled = 0;  // [port] buttons cancelled mid-gesture (chord promotion): never emit click/drag/release
+    int32_t raw_dx = 0, raw_dy = 0; // [port] relative Win32 mouse deltas (WM_INPUT when cursor locked)
+    bool has_raw_delta = false;
+    bool chord_orbit_active = false;  // [port] LMB+RMB chord claimed for Tactical 360 camera orbit/roll
+    int32_t chord_dx = 0, chord_dy = 0;
     float wheel = 0.0f;         // notches, + = away from the user
     KeySet keys_down;
     KeySet keys_pressed;

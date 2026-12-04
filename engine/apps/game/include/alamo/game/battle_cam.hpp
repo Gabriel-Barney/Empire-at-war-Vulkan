@@ -441,4 +441,24 @@ BattleCamShot glory_shot(const InterestingObject& o, const GloryCinematic& c);
 bool interesting_shot(const InterestingObject& o, bool space, const InterestingCategories& c, UnsyncedRandom& rng,
                       BattleCamShot& out, const GloryLoader& load_glory = {});
 
+// [port] Tactical 360: Ctrl + Space frames & follows the selection. Latch Space on press so releasing Ctrl slightly
+// before Space swallows the matching Space key-up from BattleCam::movie_key_up (while leaving subsequent unmodified Space
+// taps intact regardless of Ctrl vs Space release order).
+struct SpaceFocusLatch {
+    bool consumed = false;
+    bool on_press(bool tactical360, bool cam_active, bool ctrl, bool shift, bool alt, bool space_pressed) {
+        if (tactical360 && !cam_active && ctrl && !shift && !alt && space_pressed) {
+            consumed = true;
+            return true;
+        }
+        return false;
+    }
+    bool swallow_key_up() {
+        if (!consumed) return false;
+        consumed = false;
+        return true;
+    }
+    void reset() { consumed = false; }
+};
+
 }  // namespace alamo::game

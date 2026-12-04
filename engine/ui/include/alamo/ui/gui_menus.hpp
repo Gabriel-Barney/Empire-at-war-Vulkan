@@ -46,6 +46,7 @@
 #include <utility>
 #include <vector>
 
+#include "alamo/ui/camera.hpp"
 #include "alamo/ui/gui_dialog.hpp"
 #include "alamo/ui/hotkeys.hpp"
 #include "alamo/ui/input.hpp"
@@ -277,6 +278,10 @@ struct CameraSettings {
     // [port: Gabriel, 2026-11-22, #175] IDC_PORT_FLEET_GROUPS: fleet groups in the tactical battles of games started
     // afterwards (docs/DECISIONS.md "Fleet groups: exception to the current focus"). Off by default.
     bool fleet_groups = false;
+    // [port] Tactical camera rework (docs/camera-rework-proposal-v2.md): Current Controls is the rollout default;
+    // Tactical 360 is opt-in, with its own LMB + RMB chord-orbit toggle (never conflicting with retail Gameplay Options).
+    TacticalCameraMode tactical_camera_mode = TacticalCameraMode::CurrentControls;
+    bool chord_orbit = false;
     // [port: Gabriel 2026-12-04, #157] the last fleet cohesion the player chose in a space battle (O or the HUD line;
     // true = Tight): a new game starts with it (docs/DECISIONS.md "Fleet cohesion"). No dialog control; Loose by default.
     bool fleet_cohesion = false;

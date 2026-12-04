@@ -738,10 +738,18 @@ void App::host_request(const game::host_req::OpenRename& r) {
 void App::host_request(const game::host_req::AnswerBattle& r) { answer_battle_prompt(r.auto_resolve); }
 void App::host_request(const game::host_req::TogglePause&) { toggle_pause(); }
 void App::host_request(const game::host_req::CameraLook& r) {
-    if (r.galactic) gview_.camera().set_look_at({r.x, r.y, 0.0f});
-    else bview_.camera().set_look_at({r.x, r.y, 0.0f});
+    if (r.galactic) {
+        gview_.camera().set_look_at({r.x, r.y, 0.0f});
+    } else {
+        bview_.camera().stop_follow();
+        follow_ids_.clear();
+        bview_.camera().set_look_at({r.x, r.y, 0.0f});
+    }
 }
-void App::host_request(const game::host_req::CameraJump& r) { bview_.camera().jump_to({r.at.x, r.at.y, r.at.z}); }
+void App::host_request(const game::host_req::CameraJump& r) {
+    follow_ids_.clear();
+    bview_.camera().jump_to({r.at.x, r.at.y, r.at.z});
+}
 void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_DIALOGS §9: the organiser's planet_info -> IDD_PLANET_INFO
     // Single instance: a click while it is open does nothing (the first planet is kept). No pause, no §6.3 gates.
     if (screens_.planet_info_open()) return;
@@ -1093,12 +1101,66 @@ const ui::WorldPickTests* App::world_pick_tests() {
     return &pick_tests_;
 }
 
+void App::focus_selection(bool frame_distance) {
+    if (!bview_.active()) return;
+    const std::vector<uint32_t> sel = orders_.selection();
+    if (sel.empty()) return;
+    std::vector<ui::FocusUnit> units;
+    units.reserve(sel.size());
+    for (const render::SnapshotObject& o : bview_.frame().objects) {
+        if (!std::binary_search(sel.begin(), sel.end(), static_cast<uint32_t>(o.id))) continue;
+        const float r = bview_.type_radius(o.type);
+        units.push_back({{o.position.x, o.position.y, o.position.z}, r > 1.0f ? r : 20.0f});
+    }
+    const ui::BoundingSphere sphere = ui::selection_bounding_sphere(units);
+    if (!sphere.valid()) return;
+    std::optional<float> dist;
+    if (frame_distance) {
+        const uint32_t w = targets_.width ? targets_.width : 1280u;
+        const uint32_t h = targets_.height ? targets_.height : 720u;
+        const float aspect = static_cast<float>(w) / static_cast<float>(h);
+        const ui::CameraParams cp = bview_.camera_params(w, h);
+        const ui::TacticalCameraController& cam = bview_.camera();
+        dist = ui::frame_sphere_distance(sphere.radius, cp.fov_x, aspect, cam.strategic_distance_min(), cam.strategic_distance_max());
+    }
+    follow_ids_ = sel;
+    bview_.camera().start_follow(sphere.center, dist);
+}
+
 void App::battle_input() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!tm || !bview_.active()) return;
     const uint32_t w = targets_.width, h = targets_.height;
+    if (focus_selection_requested_) {
+        focus_selection_requested_ = false;
+        if (!story_controls_locked()) focus_selection(true);
+    }
+    // Tactical 360 smooth follow: recompute surviving unit center each frame; release automatically when none remain.
+    if (bview_.camera().tactical360() && bview_.camera().following()) {
+        if (follow_ids_.empty()) {
+            bview_.camera().stop_follow();
+        } else {
+            std::vector<ui::FocusUnit> alive_units;
+            alive_units.reserve(follow_ids_.size());
+            for (const render::SnapshotObject& o : bview_.frame().objects) {
+                if (!std::binary_search(follow_ids_.begin(), follow_ids_.end(), static_cast<uint32_t>(o.id))) continue;
+                const float r = bview_.type_radius(o.type);
+                alive_units.push_back({{o.position.x, o.position.y, o.position.z}, r > 1.0f ? r : 20.0f});
+            }
+            const ui::BoundingSphere sphere = ui::selection_bounding_sphere(alive_units);
+            if (!sphere.valid()) {
+                bview_.camera().stop_follow();
+                follow_ids_.clear();
+            } else {
+                bview_.camera().update_follow_target(sphere.center);
+            }
+        }
+    } else if (!follow_ids_.empty()) {
+        follow_ids_.clear();
+    }
     bview_.camera().set_scroll_locked(story_present_.scroll_locked() || story_present_.controls_locked());  // the story's SCROLL_LOCK reward
     if (!opt_.hidden || !opt_.smoke.empty()) bview_.camera().update(input_, ui_.bindings, dt_);
+    if (!bview_.camera().following() && !follow_ids_.empty()) follow_ids_.clear();
     bview_.camera().bound_look_at(static_cast<float>(w) / static_cast<float>(std::max(1u, h)));  // #297 (0x2d0df0)
     const ui::CameraParams cp = bview_.camera_params(w, h);
     ui::OrderContext ctx;
@@ -1645,11 +1707,15 @@ void App::move_ack(const ui::MoveAck& a) {
 
 ui::CameraTuning App::option_tuning(ui::CameraTuning t) const {
     if (!live_input()) return t;  // smoke / replay runs: the defaults (machine and profile independent)
+    t.mode = camera_.tactical_camera_mode;
+    t.chord_orbit = camera_.chord_orbit;
     t.scroll_speed_option = ui::scroll_speed_option_from_slider(gameplay_.scroll_speed);  // IDC_SCROLL_SPEED_SLIDER
     t.windowed = windowed();  // Options > Video > Windowed (edge scrolling, P1_CAMERA_INPUT)
     t.absolute_scrolling = gameplay_.absolute_scroll;
     t.right_button_scroll = gameplay_.right_button_scroll;
-    t.both_buttons_rotate = gameplay_.both_buttons_rotate;
+    // Under Current Controls retail Gameplay Options owns Both Mouse Buttons Rotate; under Tactical 360 Camera and Controls
+    // owns LMB + RMB chord orbit cleanly so the two dialogs never conflict.
+    t.both_buttons_rotate = t.mode == ui::TacticalCameraMode::Tactical360 ? false : gameplay_.both_buttons_rotate;
     t.alternate_mouse = gameplay_.alternate_mouse;  // #469: the camera half of IDC_ALTERNATE_MOUSE_CONTROLS
     return t;
 }
@@ -1720,6 +1786,7 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 // The tactical FOV replaces TacticalCameras.xml's only once the player moved it off the default.
                 if (a.camera.tactical_fov_deg != camera_.tactical_fov_deg) tactical_fov_set_ = true;
                 camera_ = a.camera;
+                router_.reset();
                 apply_camera_page();
                 save_game_options();  // ui1 t02
                 break;

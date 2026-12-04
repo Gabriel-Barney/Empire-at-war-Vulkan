@@ -167,7 +167,11 @@ void App::story_script_event(const lua::PresentationEvent& e) {
             story_box_.off();
             break;
         case Op::StartCinematicCamera:
-            if (tactical) story_cam_.start(story_rts_pose(), frame);
+            if (tactical) {
+                bview_.camera().stop_follow();
+                follow_ids_.clear();
+                story_cam_.start(story_rts_pose(), frame);
+            }
             break;
         case Op::EndCinematicCamera: story_cam_.end(); break;
         case Op::SetCinematicCameraKey:
@@ -213,6 +217,10 @@ void App::story_script_event(const lua::PresentationEvent& e) {
         case Op::CameraToFollow:
             story_moves_.follow_object = !e.args.empty() && e.args[0].kind == lua::PresentationArg::Kind::Object ? e.args[0].id : -1;
             story_moves_.following = story_moves_.follow_object >= 0;  // 0x44aef0: the id alone makes the camera follow
+            if (story_moves_.following && tactical) {
+                bview_.camera().stop_follow();
+                follow_ids_.clear();
+            }
             break;
         case Op::RotateCameraBy:
         case Op::RotateCameraTo: {
@@ -236,7 +244,7 @@ void App::story_script_event(const lua::PresentationEvent& e) {
             const ui::TacticalCameraConstants& c = bview_.camera().constants();
             const float d = c.distance_min + (c.distance_max - c.distance_min) * f;
             if (e.args.size() > 1 && truthy(e.args[1])) bview_.camera().set_distance(d);
-            else if (c.distance_per_mouse_unit > 0.0f) bview_.camera().zoom((bview_.camera().target_distance() - d) / c.distance_per_mouse_unit);
+            else bview_.camera().set_distance_target(d);
             break;
         }
         default: break;

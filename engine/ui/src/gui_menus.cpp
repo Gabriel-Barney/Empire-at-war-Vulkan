@@ -241,45 +241,48 @@ const char* menu_action_name(MenuAction::Kind k) {
 // GuiManager::caption_text, which shows it as a port string]
 // [port: Gabriel] the port's camera / controls dialog, in the GUIDialogs.rc syntax (skinned by the Default skin).
 const char* const kPortDialogsRc = R"RC(
-IDD_PORT_CAMERA_CONTROLS_DIALOG DIALOGEX 0, 0, 560, 440
+IDD_PORT_CAMERA_CONTROLS_DIALOG DIALOGEX 0, 0, 560, 496
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP
 CAPTION "Dialog"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
 BEGIN
     LTEXT           "Camera and Controls",IDC_STATIC_MEDIUM,17,10,483,17
-    RTEXT           "Galactic Field of View",IDC_PORT_GALACTIC_FOV_TEXT,16,58,200,18
-    CONTROL         "",IDC_PORT_GALACTIC_FOV_SLIDER,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,226,58,240,18
-    LTEXT           "27",IDC_PORT_GALACTIC_FOV_VALUE,476,58,60,18
-    RTEXT           "Tactical Field of View",IDC_PORT_TACTICAL_FOV_TEXT,16,86,200,18
-    CONTROL         "",IDC_PORT_TACTICAL_FOV_SLIDER,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,226,86,240,18
-    LTEXT           "55",IDC_PORT_TACTICAL_FOV_VALUE,476,86,60,18
-    RTEXT           "Pause",IDC_STATIC,16,122,200,18
-    EDITTEXT        IDC_EDIT_PORT_PAUSE,226,122,150,18,ES_AUTOHSCROLL
-    RTEXT           "Scroll Up / Down",IDC_STATIC,16,146,200,18
-    EDITTEXT        IDC_EDIT_PORT_SCROLL_UP,226,146,150,18,ES_AUTOHSCROLL
-    EDITTEXT        IDC_EDIT_PORT_SCROLL_DOWN,386,146,150,18,ES_AUTOHSCROLL
-    RTEXT           "Scroll Left / Right",IDC_STATIC,16,170,200,18
-    EDITTEXT        IDC_EDIT_PORT_SCROLL_LEFT,226,170,150,18,ES_AUTOHSCROLL
-    EDITTEXT        IDC_EDIT_PORT_SCROLL_RIGHT,386,170,150,18,ES_AUTOHSCROLL
-    RTEXT           "Rotate Left / Right",IDC_STATIC,16,194,200,18
-    EDITTEXT        IDC_EDIT_PORT_YAW_LEFT,226,194,150,18,ES_AUTOHSCROLL
-    EDITTEXT        IDC_EDIT_PORT_YAW_RIGHT,386,194,150,18,ES_AUTOHSCROLL
-    RTEXT           "Pitch Up / Down",IDC_STATIC,16,218,200,18
-    EDITTEXT        IDC_EDIT_PORT_PITCH_UP,226,218,150,18,ES_AUTOHSCROLL
-    EDITTEXT        IDC_EDIT_PORT_PITCH_DOWN,386,218,150,18,ES_AUTOHSCROLL
-    RTEXT           "Roll Left / Right",IDC_STATIC,16,242,200,18
-    EDITTEXT        IDC_EDIT_PORT_ROLL_LEFT,226,242,150,18,ES_AUTOHSCROLL
-    EDITTEXT        IDC_EDIT_PORT_ROLL_RIGHT,386,242,150,18,ES_AUTOHSCROLL
-    RTEXT           "Zoom In / Out",IDC_STATIC,16,266,200,18
-    EDITTEXT        IDC_EDIT_PORT_ZOOM_IN,226,266,150,18,ES_AUTOHSCROLL
-    EDITTEXT        IDC_EDIT_PORT_ZOOM_OUT,386,266,150,18,ES_AUTOHSCROLL
-    RTEXT           "Queue Orders With",IDC_STATIC,16,302,200,18
-    COMBOBOX        IDC_PORT_QUEUE_MODIFIER,226,302,150,80,CBS_DROPDOWNLIST | WS_TABSTOP
-    CONTROL         "Show Unit Path Lines",IDC_PORT_SHOW_PATH_LINES,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,332,310,23
-    CONTROL         "Fleet Groups (new games)",IDC_PORT_FLEET_GROUPS,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,358,310,23
-    PUSHBUTTON     "TEXT_BUTTON_CANCEL",IDC_CANCEL_BUTTON,14,398,160,24
-    PUSHBUTTON      "TEXT_BUTTON_DEFAULTS",IDC_DEFAULTS_BUTTON,200,398,160,24
-    PUSHBUTTON      "TEXT_BUTTON_ACCEPT",IDC_BUTTON_ACCEPT,386,398,160,24
+    RTEXT           "Tactical Camera Mode",IDC_STATIC,16,38,200,18
+    COMBOBOX        IDC_PORT_CAMERA_MODE,226,38,200,80,CBS_DROPDOWNLIST | WS_TABSTOP
+    CONTROL         "LMB + RMB Chord Orbit (Tactical 360)",IDC_PORT_CHORD_ORBIT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,62,310,20
+    RTEXT           "Galactic Field of View",IDC_PORT_GALACTIC_FOV_TEXT,16,90,200,18
+    CONTROL         "",IDC_PORT_GALACTIC_FOV_SLIDER,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,226,90,240,18
+    LTEXT           "27",IDC_PORT_GALACTIC_FOV_VALUE,476,90,60,18
+    RTEXT           "Tactical Field of View",IDC_PORT_TACTICAL_FOV_TEXT,16,118,200,18
+    CONTROL         "",IDC_PORT_TACTICAL_FOV_SLIDER,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,226,118,240,18
+    LTEXT           "55",IDC_PORT_TACTICAL_FOV_VALUE,476,118,60,18
+    RTEXT           "Pause",IDC_STATIC,16,154,200,18
+    EDITTEXT        IDC_EDIT_PORT_PAUSE,226,154,150,18,ES_AUTOHSCROLL
+    RTEXT           "Scroll Up / Down",IDC_STATIC,16,178,200,18
+    EDITTEXT        IDC_EDIT_PORT_SCROLL_UP,226,178,150,18,ES_AUTOHSCROLL
+    EDITTEXT        IDC_EDIT_PORT_SCROLL_DOWN,386,178,150,18,ES_AUTOHSCROLL
+    RTEXT           "Scroll Left / Right",IDC_STATIC,16,202,200,18
+    EDITTEXT        IDC_EDIT_PORT_SCROLL_LEFT,226,202,150,18,ES_AUTOHSCROLL
+    EDITTEXT        IDC_EDIT_PORT_SCROLL_RIGHT,386,202,150,18,ES_AUTOHSCROLL
+    RTEXT           "Rotate Left / Right",IDC_STATIC,16,226,200,18
+    EDITTEXT        IDC_EDIT_PORT_YAW_LEFT,226,226,150,18,ES_AUTOHSCROLL
+    EDITTEXT        IDC_EDIT_PORT_YAW_RIGHT,386,226,150,18,ES_AUTOHSCROLL
+    RTEXT           "Pitch Up / Down",IDC_STATIC,16,250,200,18
+    EDITTEXT        IDC_EDIT_PORT_PITCH_UP,226,250,150,18,ES_AUTOHSCROLL
+    EDITTEXT        IDC_EDIT_PORT_PITCH_DOWN,386,250,150,18,ES_AUTOHSCROLL
+    RTEXT           "Roll Left / Right",IDC_STATIC,16,274,200,18
+    EDITTEXT        IDC_EDIT_PORT_ROLL_LEFT,226,274,150,18,ES_AUTOHSCROLL
+    EDITTEXT        IDC_EDIT_PORT_ROLL_RIGHT,386,274,150,18,ES_AUTOHSCROLL
+    RTEXT           "Zoom In / Out",IDC_STATIC,16,298,200,18
+    EDITTEXT        IDC_EDIT_PORT_ZOOM_IN,226,298,150,18,ES_AUTOHSCROLL
+    EDITTEXT        IDC_EDIT_PORT_ZOOM_OUT,386,298,150,18,ES_AUTOHSCROLL
+    RTEXT           "Queue Orders With",IDC_STATIC,16,334,200,18
+    COMBOBOX        IDC_PORT_QUEUE_MODIFIER,226,334,150,80,CBS_DROPDOWNLIST | WS_TABSTOP
+    CONTROL         "Show Unit Path Lines",IDC_PORT_SHOW_PATH_LINES,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,364,310,23
+    CONTROL         "Fleet Groups (new games)",IDC_PORT_FLEET_GROUPS,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,390,310,23
+    PUSHBUTTON     "TEXT_BUTTON_CANCEL",IDC_CANCEL_BUTTON,14,454,160,24
+    PUSHBUTTON      "TEXT_BUTTON_DEFAULTS",IDC_DEFAULTS_BUTTON,200,454,160,24
+    PUSHBUTTON      "TEXT_BUTTON_ACCEPT",IDC_BUTTON_ACCEPT,386,454,160,24
 END
 IDD_PORT_MODS_DIALOG DIALOGEX 0, 0, 760, 440
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP
@@ -456,6 +459,10 @@ std::vector<std::u32string> percent_items(const GuiManager& gui, std::span<const
 }  // namespace
 
 void FrontEnd::fill_port_controls(GuiDialog& d, const CameraSettings& s) {
+    d.set_items("IDC_PORT_CAMERA_MODE", {gui_->port_text(U"Current Controls"), gui_->port_text(U"Tactical 360")},
+                s.tactical_camera_mode == TacticalCameraMode::Tactical360 ? 1 : 0);
+    d.set_checked("IDC_PORT_CHORD_ORBIT", s.chord_orbit);
+    d.enable("IDC_PORT_CHORD_ORBIT", s.tactical_camera_mode == TacticalCameraMode::Tactical360);
     d.set_range("IDC_PORT_GALACTIC_FOV_SLIDER", static_cast<int32_t>(kGalacticFovMinDeg), static_cast<int32_t>(kGalacticFovMaxDeg));
     d.set_range("IDC_PORT_TACTICAL_FOV_SLIDER", static_cast<int32_t>(kTacticalFovMinDeg), static_cast<int32_t>(kTacticalFovMaxDeg));
     d.set_value("IDC_PORT_GALACTIC_FOV_SLIDER", static_cast<int32_t>(std::lround(s.galactic_fov_deg)));
@@ -469,7 +476,7 @@ void FrontEnd::fill_port_controls(GuiDialog& d, const CameraSettings& s) {
         mods.push_back(text_or_port(gui_->text_db(), q.key, q.english));
     }
     d.set_items("IDC_PORT_QUEUE_MODIFIER", std::move(mods), sel);
-    use_ui_font(d, {"IDC_PORT_QUEUE_MODIFIER"});
+    use_ui_font(d, {"IDC_PORT_CAMERA_MODE", "IDC_PORT_QUEUE_MODIFIER"});
     d.set_checked("IDC_PORT_SHOW_PATH_LINES", s.show_path_lines);
     d.set_checked("IDC_PORT_FLEET_GROUPS", s.fleet_groups);
     fill_keyboard(d);
@@ -477,6 +484,9 @@ void FrontEnd::fill_port_controls(GuiDialog& d, const CameraSettings& s) {
 
 CameraSettings FrontEnd::read_port_controls(const GuiDialog& d) const {
     CameraSettings s = p_.camera_settings ? p_.camera_settings() : CameraSettings{};
+    if (const GuiControl* c = d.get("IDC_PORT_CAMERA_MODE"))
+        s.tactical_camera_mode = c->selected == 1 ? TacticalCameraMode::Tactical360 : TacticalCameraMode::CurrentControls;
+    if (const GuiControl* c = d.get("IDC_PORT_CHORD_ORBIT")) s.chord_orbit = c->checked;
     if (const GuiControl* c = d.get("IDC_PORT_GALACTIC_FOV_SLIDER")) s.galactic_fov_deg = static_cast<float>(c->value);
     if (const GuiControl* c = d.get("IDC_PORT_TACTICAL_FOV_SLIDER")) s.tactical_fov_deg = static_cast<float>(c->value);
     if (const GuiControl* c = d.get("IDC_PORT_QUEUE_MODIFIER"); c && c->selected >= 0 && static_cast<size_t>(c->selected) < std::size(kQueueModChoices))
@@ -2010,6 +2020,8 @@ void FrontEnd::on_change(const GuiEvent& e, std::vector<MenuAction>& out) {
     } else if (is_port_controls(n) && e.kind == GuiEvent::Kind::ValueChanged) {  // [port: Gabriel] FOV value labels
         if (e.control == "IDC_PORT_GALACTIC_FOV_SLIDER") d->set_text("IDC_PORT_GALACTIC_FOV_VALUE", fov_text(static_cast<float>(e.value)));
         if (e.control == "IDC_PORT_TACTICAL_FOV_SLIDER") d->set_text("IDC_PORT_TACTICAL_FOV_VALUE", fov_text(static_cast<float>(e.value)));
+    } else if (is_port_controls(n) && e.kind == GuiEvent::Kind::SelectionChanged && e.control == "IDC_PORT_CAMERA_MODE") {
+        d->enable("IDC_PORT_CHORD_ORBIT", e.value == 1);
     } else if (ascii_iequals(n, kVideo) && e.kind == GuiEvent::Kind::ValueChanged) {  // [port] the value beside the Gamma slider (U8)
         if (e.control == "IDC_GAMMA_SLIDER") d->set_text("IDC_PORT_GAMMA_VALUE", value_text(e.value));
         if (e.control == "IDC_PORT_FRAME_CAP_SLIDER") {  // [port: Gabriel] the custom cap: moving the slider picks Custom

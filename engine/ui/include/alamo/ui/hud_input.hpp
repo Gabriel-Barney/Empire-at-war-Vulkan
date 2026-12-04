@@ -25,6 +25,13 @@ namespace alamo::ui {
 
 enum class PointerTarget : uint8_t { None = 0, Overlay, Targeting, Dialog, Chat, Hud, World };
 
+// [port] Tactical 360 LMB + RMB chord orbit latch beside the pointer router (docs/camera-rework-proposal-v2.md).
+enum class ChordPhase : uint8_t {
+    Idle = 0,
+    OrbitActive,    // Both LMB + RMB owned by World promoted to camera orbit / Alt+roll
+    ChordDraining,  // One button released; consuming both buttons until BOTH have been released
+};
+
 struct RouteHooks {
     std::function<bool()> overlay_active;                  // cinematic / movie overlay (consumes the mouse)
     std::function<bool()> targeting_active;                // modal targeting controller (consumes presses)
@@ -36,6 +43,11 @@ struct RouteHooks {
     // routes the press to the world as if no component were there (e.g. GalacticHud::takes_button: right clicks on the
     // g_planet_fleet / g_planet_land_forces map buttons reach the planet picking).
     std::function<bool(int32_t component, Button b)> hud_takes;
+    // [port] Tactical 360 chord orbit: when enabled, LMB + RMB both owned by PointerTarget::World promote to camera orbit
+    // and drain cleanly through ChordDraining until both buttons are up. `chord_first_eligible` (optional) rejects promotion
+    // when the already-held first button has already committed an action (e.g. a double-press move order).
+    bool chord_orbit_enabled = false;
+    std::function<bool(Button first_held)> chord_first_eligible;
 };
 
 struct HudPointerEvent {
@@ -53,18 +65,32 @@ struct RoutedInput {
     std::array<PointerTarget, kButtonCount> owner{};  // press owner of every held button after this frame
     PointerTarget wheel_target = PointerTarget::None;
     bool keys_to_world = true;
+    ChordPhase chord_phase = ChordPhase::Idle;
+    bool chord_just_promoted = false;
+    bool chord_cancelled_world = false;
+    int32_t chord_dx = 0, chord_dy = 0;
 };
 
 class InputRouter {
 public:
     void route(const InputFrame& raw, const RouteHooks& hooks, RoutedInput& out);
     PointerTarget owner(Button b) const { return owner_[static_cast<size_t>(b)]; }
-    void reset() { owner_ = {}; press_component_ = {}; prev_down_ = 0; }
+    ChordPhase chord_phase() const { return chord_phase_; }
+    void reset() {
+        owner_ = {};
+        press_component_ = {};
+        prev_down_ = 0;
+        chord_phase_ = ChordPhase::Idle;
+        have_prev_mouse_ = false;
+    }
 
 private:
     std::array<PointerTarget, kButtonCount> owner_{};
     std::array<int32_t, kButtonCount> press_component_{};
     uint8_t prev_down_ = 0;
+    ChordPhase chord_phase_ = ChordPhase::Idle;
+    bool have_prev_mouse_ = false;
+    int32_t prev_mouse_x_ = 0, prev_mouse_y_ = 0;
 };
 
 }  // namespace alamo::ui

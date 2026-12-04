@@ -79,7 +79,10 @@ void App::tsw_shot_end() {
     std::printf("cinematic: TSW firing shot ended at shot frame %d\n", static_cast<int>(cine_.clock));
     cine_.shot.end();
     cine_.shake.reset();
-    if (bview_.active()) cine_.saved_camera.restore(bview_.camera());
+    if (bview_.active()) {
+        cine_.saved_camera.restore(bview_.camera());
+        apply_camera_tuning();  // keep current Tactical 360 / chord_orbit options if changed while saved
+    }
     cine_.saved_camera.drop();
     if (session_) session_->set_presentation_rate_lock(false);
     // [port][L] mode +0x98 (slide out over 0.5 s scaled by how far it is in, else removed at once) is unknown: slide out.
@@ -100,6 +103,8 @@ void App::cinematic_reset() {
     cine_.letterbox.remove();
     cine_.tsw = objects::kNoObjectId;
     cine_.clock = 0;
+    space_focus_latch_.reset();
+    focus_selection_requested_ = false;
     if (session_) session_->set_presentation_rate_lock(false);
 }
 
@@ -494,7 +499,10 @@ void App::battle_cam_sync() {
         cine_.letterbox.slide_in();
         std::printf("cinematic: battle cam on (state %d)\n", static_cast<int>(cine_.cam.state()));
     } else if (!on && cine_.cam_on) {
-        if (bview_.active()) cine_.saved_camera.restore(bview_.camera());
+        if (bview_.active()) {
+        cine_.saved_camera.restore(bview_.camera());
+        apply_camera_tuning();  // keep current Tactical 360 / chord_orbit options if changed while saved
+    }
         cine_.saved_camera.drop();
         cine_.shake.reset();  // End_Cinematic_Mode frees the trackers (the handheld noise)
         engine_loop_to(objects::kNoObjectId);
@@ -563,6 +571,13 @@ void App::battle_cam_input(ui::InputFrame& raw) {
     const BattleCamGates g = battle_cam_gates();
     const BattleCamPicks p = battle_cam_picks();
     const bool shift = down.test(ui::vk::kShift), ctrl = down.test(ui::vk::kControl), alt = down.test(ui::vk::kAlt);
+    // [port] Tactical 360: Ctrl + Space frames & follows the selection. Record Space consumed on press so releasing Ctrl
+    // slightly before Space never launches MovieMode on Space key-up.
+    if (space_focus_latch_.on_press(bview_.camera().tactical360(), cine_.cam.active(), ctrl, shift, alt,
+                                    raw.keys_pressed.test(ui::vk::kSpace))) {
+        focus_selection_requested_ = true;
+        raw.keys_pressed.set(ui::vk::kSpace, false);
+    }
     const auto slot = [&](uint32_t k) { return ui_.hotkeys.slot_for(k, shift, ctrl, alt); };
     for (uint32_t k = 0; k < 256; ++k) {
         if (!raw.keys_pressed.test(k)) continue;
@@ -583,9 +598,14 @@ void App::battle_cam_input(ui::InputFrame& raw) {
         battle_cam_sync();
     }
     for (uint32_t k = 0; k < 256; ++k)
-        if (prev.test(k) && !down.test(k) && slot(k) == ui::hk::kMovieMode) {
-            (void)cine_.cam.movie_key_up(g, p);
-            battle_cam_sync();
+        if (prev.test(k) && !down.test(k)) {
+            if (k == ui::vk::kSpace && space_focus_latch_.swallow_key_up()) {
+                continue;  // swallowed from MovieMode after Ctrl + Space
+            }
+            if (slot(k) == ui::hk::kMovieMode) {
+                (void)cine_.cam.movie_key_up(g, p);
+                battle_cam_sync();
+            }
         }
     if (!cine_.cam.active()) return;
     // The mouse belongs to the controller while it runs: buttons and the wheel never reach the HUD or the world.

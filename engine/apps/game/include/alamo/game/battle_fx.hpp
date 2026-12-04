@@ -161,6 +161,7 @@ public:
     bool restore(Camera& c) {  // false when nothing was saved
         if (!saved_) return false;
         c = *saved_;
+        if constexpr (requires { c.clear_transient_state(); }) c.clear_transient_state();
         saved_.reset();
         return true;
     }

@@ -117,6 +117,11 @@ void CameraPage::load(const OptionsKeys& k, Settings& s) {
     if (const std::string* v = k.find("queue_mods")) s.camera.queue_mods = static_cast<uint8_t>(std::strtoul(v->c_str(), nullptr, 10) & 0xFFu);
     if (const auto v = k.flag("show_path_lines")) s.camera.show_path_lines = *v;
     if (const auto v = k.flag("fleet_groups")) s.camera.fleet_groups = *v;
+    if (const std::string* v = k.find("tactical_camera_mode")) {
+        if (*v == "tactical360" || *v == "1") s.camera.tactical_camera_mode = ui::TacticalCameraMode::Tactical360;
+        else if (*v == "current" || *v == "0") s.camera.tactical_camera_mode = ui::TacticalCameraMode::CurrentControls;
+    }
+    if (const auto v = k.flag("chord_orbit")) s.camera.chord_orbit = *v;
     if (const auto v = k.flag("fleet_cohesion")) s.camera.fleet_cohesion = *v;  // #157
 }
 void CameraPage::save(std::ostream& out, const Settings& s) {
@@ -126,6 +131,9 @@ void CameraPage::save(std::ostream& out, const Settings& s) {
     out << "queue_mods=" << static_cast<unsigned>(s.camera.queue_mods) << "\n";
     out << "show_path_lines=" << (s.camera.show_path_lines ? 1 : 0) << "\n";
     out << "fleet_groups=" << (s.camera.fleet_groups ? 1 : 0) << "\n";
+    out << "tactical_camera_mode="
+        << (s.camera.tactical_camera_mode == ui::TacticalCameraMode::Tactical360 ? "tactical360" : "current") << "\n";
+    out << "chord_orbit=" << (s.camera.chord_orbit ? 1 : 0) << "\n";
     out << "fleet_cohesion=" << (s.camera.fleet_cohesion ? 1 : 0) << "\n";  // #157
 }
 

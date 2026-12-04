@@ -399,6 +399,17 @@ void HotkeyTable::apply_to_bindings(Bindings& b) const {
         b.clear(a);
         b.bind(a, 0, kb(slots_[s], false));
     }
+    // [port] TKL-friendly unmodified [ / ] roll defaults (exact-modifier None, avoiding Shift+[ and Alt+[/] ability slots),
+    // applied as secondary roll slots when the player kept the default roll binding and no hotkey owns unmodified [ / ].
+    auto key_free_unmodified = [&](int32_t vk_code) {
+        for (uint16_t i = 0; i < kHotkeySlots; ++i)
+            if (slots_[i].key == vk_code && slots_[i].mod == HotkeyMod::None) return false;
+        return true;
+    };
+    if (slots_[hk::kRollLeft] == kSlots[hk::kRollLeft].def && key_free_unmodified(kVkOem4))
+        b.bind(Action::RollLeft, 1, {vk::kOem4, kModNone});
+    if (slots_[hk::kRollRight] == kSlots[hk::kRollRight].def && key_free_unmodified(kVkOem6))
+        b.bind(Action::RollRight, 1, {vk::kOem6, kModNone});
     b.clear(Action::SelectAll);
     b.bind(Action::SelectAll, 0, kb(slots_[hk::kSelectAll], false));
     b.clear(Action::Stop);
@@ -486,11 +497,11 @@ std::vector<uint16_t> apply_camera_hotkeys(std::span<const HotkeyEvent> events, 
         } else if (e.slot == hk::kTacticalOverview) {
             cam.toggle_overview();
         } else if (e.slot == hk::kCameraReset) {
-            cam.reset();
+            cam.ease_reset();
         } else if (e.slot == hk::kCameraCentre) {
             cam.centre(focus.space);
         } else if (e.slot == hk::kCameraHome) {
-            cam.home();
+            cam.ease_home();
         } else {
             done = false;
         }

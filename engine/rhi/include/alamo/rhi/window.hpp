@@ -74,6 +74,18 @@ public:
         wheel_ = 0;
         return w;
     }
+    // [port] Cursor lock & Win32 raw relative mouse deltas (WM_INPUT) for Tactical 360 orbit / roll dragging.
+    // Locking clips and pins the OS cursor; unlocking (or WM_ACTIVATEAPP / WM_KILLFOCUS / destroy) restores it cleanly.
+    void set_cursor_locked(bool locked);
+    bool cursor_locked() const { return cursor_locked_; }
+    void take_raw_mouse_delta(int32_t& dx, int32_t& dy, bool& is_raw) {
+        dx = raw_mouse_dx_;
+        dy = raw_mouse_dy_;
+        is_raw = has_raw_mouse_delta_;
+        raw_mouse_dx_ = 0;
+        raw_mouse_dy_ = 0;
+        has_raw_mouse_delta_ = false;
+    }
     // Text input (integration fixes, alamo_game): the characters typed since the last call, in order, from
     // WM_CHAR / WM_UNICHAR (layout, dead keys, IME and Alt codes applied by Windows; UTF-16 surrogate pairs joined;
     // lone surrogates dropped). Control characters are included (0x08 backspace, 0x09 tab, 0x0D enter, 0x1B
@@ -107,6 +119,13 @@ private:
     bool pressed_buttons_[static_cast<size_t>(MouseButton::Count)] = {};
     bool released_buttons_[static_cast<size_t>(MouseButton::Count)] = {};
     uint32_t capture_count_ = 0;
+    bool cursor_locked_ = false;
+    int32_t lock_screen_x_ = 0, lock_screen_y_ = 0;
+    int32_t lock_client_x_ = 0, lock_client_y_ = 0;
+    int32_t raw_mouse_dx_ = 0, raw_mouse_dy_ = 0;
+    bool has_raw_mouse_delta_ = false;
+    bool saw_raw_input_ = false;
+    void release_cursor_lock(bool restore_pos);
     std::u32string text_;           // text input since the last take_text()
     uint16_t high_surrogate_ = 0;   // pending UTF-16 high surrogate of a WM_CHAR pair
     void push_char(uint32_t cp);

@@ -1523,6 +1523,39 @@ void test_look_filter() {
     CHECK(!cam.look_filter() && near(cam.filter_look({5.0f, 5.0f, 5.0f}, 3), V3{5.0f, 5.0f, 5.0f}));  // the raw look
 }
 
+void test_space_focus_latch() {
+    // Tactical 360: Ctrl + Space must never launch MovieMode on Space key-up even if Ctrl is released before Space;
+    // releasing Space before Ctrl must also clear the latch so the next unmodified Space tap still launches MovieMode.
+    World w;
+    BattleCamGates gates;
+    BattleCam cam;
+    w.interesting = {timed(1, 30), timed(2, 30)};
+    SpaceFocusLatch latch;
+
+    // 1. Ctrl + Space pressed, Ctrl released first, then Space released -> swallowed, MovieMode stays inactive
+    CHECK(latch.on_press(true, cam.active(), true, false, false, true));
+    if (!latch.swallow_key_up()) (void)cam.movie_key_up(gates, w.picks());
+    CHECK(!cam.active());
+
+    // 2. Subsequent unmodified Space tap launches MovieMode cleanly
+    CHECK(!latch.on_press(true, cam.active(), false, false, false, true));
+    if (!latch.swallow_key_up()) (void)cam.movie_key_up(gates, w.picks());
+    CHECK(cam.active());
+    cam.stop();
+
+    // 3. Ctrl + Space pressed, Space released while Ctrl still held -> latch clears cleanly, next plain Space works
+    CHECK(latch.on_press(true, cam.active(), true, false, false, true));
+    CHECK(latch.swallow_key_up());
+    CHECK(!latch.swallow_key_up());
+    if (!latch.swallow_key_up()) (void)cam.movie_key_up(gates, w.picks());
+    CHECK(cam.active());
+    cam.stop();
+
+    // 4. Current Controls (tactical360 = false): latch never intercepts Ctrl + Space
+    CHECK(!latch.on_press(false, cam.active(), true, false, false, true));
+    CHECK(!latch.swallow_key_up());
+}
+
 }  // namespace
 
 int main() {
@@ -1554,6 +1587,7 @@ int main() {
     test_glory_shot();
     test_glory_dispatch();
     test_glory_controller();
+    test_space_focus_latch();
     CHECK((glory_file_names(std::vector<std::string_view>{"a.tec, b.tec ,c.tec", "", " d.tec"}) ==
            std::vector<std::string>{"a.tec", "b.tec", "c.tec", "d.tec"}));
     if (const char* foc = std::getenv("ALAMO_FOC_DATA"); foc && *foc) test_glory_shipped(foc);

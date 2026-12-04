@@ -32,6 +32,25 @@ void InputState::update(const InputFrame& f) {
     for (size_t i = 0; i < kButtonCount; ++i) {
         ButtonState& b = buttons_[i];
         const auto bit = static_cast<uint8_t>(1u << i);
+        if ((f.buttons_cancelled & bit) != 0) {
+            b.down = false;
+            b.pressed = false;
+            b.released = false;
+            b.click = false;
+            b.double_click = false;
+            b.dragging = false;
+            b.drag_ended = false;
+            b.double_press = false;
+            b.in_double_press = false;
+            b.dx = 0;
+            b.dy = 0;
+            b.last_click_time = -1e30;
+            b.last_click_was_double = false;
+            b.last_press_time = -1e30;
+            b.last_press_was_double = false;
+            if (last_press_button_ == static_cast<int32_t>(i)) last_press_button_ = -1;
+            continue;
+        }
         const bool was_down = !first && (prev.buttons_down & bit) != 0;
         const bool now_down = (f.buttons_down & bit) != 0;
         b.pressed = (f.buttons_pressed & bit) != 0 || (now_down && !was_down);
@@ -84,6 +103,7 @@ void InputState::update(const InputFrame& f) {
             }
             b.dragging = false;
         }
+        if (!now_down && !b.released) b.in_double_press = false;
         b.down = now_down;
     }
 }
@@ -132,7 +152,9 @@ Bindings::Bindings() {
     bind(Action::PitchUp, 0, {vk::kUp, kModNone});
     bind(Action::PitchDown, 0, {vk::kDown, kModNone});
     bind(Action::RollLeft, 0, {vk::kNumpad4, kModNone});
+    bind(Action::RollLeft, 1, {vk::kOem4, kModNone});   // [port] TKL-friendly unmodified [
     bind(Action::RollRight, 0, {vk::kNumpad6, kModNone});
+    bind(Action::RollRight, 1, {vk::kOem6, kModNone});  // [port] TKL-friendly unmodified ]
     bind(Action::ZoomIn, 0, {vk::kOemPlus, kModNone});
     bind(Action::ZoomOut, 0, {vk::kOemMinus, kModNone});
     bind(Action::Pause, 0, {vk::kPause, kModNone});

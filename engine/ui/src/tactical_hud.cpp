@@ -1039,15 +1039,12 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
             ++stats_.radar_events;
         }
     }
-    // Camera footprint (the view's ground quad). #1069 (0x26b700 [H]): a line list of the 4 lines through the footprint
-    // corners, colour 0xffffffff, no texture: solid white. [port] one pixel wide, clipped to the radar rectangle.
+    // Camera footprint (the view's clipped ground polygon, or a small heading indicator at the pivot when looking away).
+    // #1069 (0x26b700 [H]): solid white 1 px lines clipped to the radar rectangle.
     if (f.radar_footprint) {
-        const std::array<Vec2f, 4> fp = camera_footprint(f.world.view, f.ground_z);
         const float x0 = center.x - 0.5f * size.x, x1 = center.x + 0.5f * size.x, y0 = center.y - 0.5f * size.y, y1 = center.y + 0.5f * size.y;
         const float thick = std::max(canvas_.units_per_pixel_y, 1e-3f);
-        for (size_t i = 0; i < 4; ++i) {
-            Vec2f a = radar_view_.to_canvas(fp[i].x, fp[i].y), b = radar_view_.to_canvas(fp[(i + 1) % 4].x, fp[(i + 1) % 4].y);
-            // Liang-Barsky clip of a -> b to the radar rectangle.
+        auto draw_clipped = [&](Vec2f a, Vec2f b) {
             float t0 = 0.0f, t1 = 1.0f;
             const float dx = b.x - a.x, dy = b.y - a.y;
             const float pk[4] = {-dx, dx, -dy, dy}, qk[4] = {a.x - x0, x1 - a.x, a.y - y0, y1 - a.y};
@@ -1062,13 +1059,34 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
                 else t1 = std::min(t1, r);
                 visible = t0 <= t1;
             }
-            if (!visible) continue;
+            if (!visible) return;
             const Vec2f c0{a.x + dx * t0, a.y + dy * t0}, c1{a.x + dx * t1, a.y + dy * t1};
             const float len = std::hypot(c1.x - c0.x, c1.y - c0.y);
-            if (!(len > 0.0f)) continue;
+            if (!(len > 0.0f)) return;
             add_atlas_quad_turned(dl_, blayer, HudList::Alpha, *atlas_, {}, {0.5f * (c0.x + c1.x), 0.5f * (c0.y + c1.y)}, {}, 1.0f,
                                   Rgba8{255, 255, 255, 255}, std::atan2(c1.y - c0.y, c1.x - c0.x), false, Vec2f{len, thick});
             ++stats_.radar_frame_lines;
+        };
+        const Vec3 pivot = f.has_radar_pivot ? f.radar_pivot : (f.world.view.eye + f.world.view.forward * 1000.0f);
+        const float map_span = std::max(radar_view_.max_x - radar_view_.min_x, radar_view_.max_y - radar_view_.min_y);
+        const RadarFootprint fp = tactical_radar_footprint(f.world.view, f.ground_z, pivot, map_span * 2.5f);
+        if (fp.has_polygon) {
+            for (uint32_t i = 0; i < fp.count; ++i) {
+                const Vec2f a = radar_view_.to_canvas(fp.verts[i].x, fp.verts[i].y);
+                const Vec2f b = radar_view_.to_canvas(fp.verts[(i + 1) % fp.count].x, fp.verts[(i + 1) % fp.count].y);
+                draw_clipped(a, b);
+            }
+        } else {
+            // Small heading chevron at pivot when no usable ground quad exists (e.g. looking upward in space)
+            const Vec2f c = radar_view_.to_canvas(fp.pivot.x, fp.pivot.y);
+            const float r = std::max(thick * 6.0f, std::min(size.x, size.y) * 0.045f);
+            const Vec2f fwd{fp.heading.x, fp.heading.y};
+            const Vec2f right{fwd.y, -fwd.x};
+            const Vec2f tip{c.x + fwd.x * r, c.y + fwd.y * r};
+            const Vec2f left_wing{c.x - fwd.x * r * 0.6f - right.x * r * 0.65f, c.y - fwd.y * r * 0.6f - right.y * r * 0.65f};
+            const Vec2f right_wing{c.x - fwd.x * r * 0.6f + right.x * r * 0.65f, c.y - fwd.y * r * 0.6f + right.y * r * 0.65f};
+            draw_clipped(left_wing, tip);
+            draw_clipped(tip, right_wing);
         }
     }
 }

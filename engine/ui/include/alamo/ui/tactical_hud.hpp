@@ -368,6 +368,9 @@ struct TacticalHudFrame {
     const RadarEvents* radar_events = nullptr;
     const RadarSettings* radar_settings = nullptr;
     bool radar_footprint = true;
+    // [port] Optional camera pivot for the radar fallback heading indicator when looking away from the ground plane.
+    bool has_radar_pivot = false;
+    Vec3 radar_pivot{};
     // true: the host draws radar_models() (HudModelDrawer) - pings whose event type has an Event_Model_Name then get no
     // [port] dot-ring stand-in; false: every ping draws the ring.
     bool radar_event_models = false;

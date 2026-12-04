@@ -802,6 +802,10 @@ void App::begin_battle(bool from_save) {
     bombing_blob_.reset();
     reinforce_blob_.reset();  // nor a drop preview; tether and interface keys reset per battle [port]
     tether_id_ = 0;
+    follow_ids_.clear();
+    space_focus_latch_.reset();
+    focus_selection_requested_ = false;
+    win_.set_cursor_locked(false);
     ui_.tactical_hud.close_reinforce_list();  // #463: each battle starts with the reinforcement list closed
     // L1/S4 wave 1: the battle's tactical plots (loaded by CampaignBattles at the tactical push) for STORY_MISSION_LOST;
     // battle-screen story notifications go to that plot set (story_ui_step / battle_input).
