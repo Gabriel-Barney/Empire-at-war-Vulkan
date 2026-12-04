@@ -136,7 +136,8 @@ diagnostics. It reads Workshop state from Steam's own files and contains no Valv
 
 - A multi-threaded, deterministic simulation: identical results with 0, 1, 4 or 16 worker threads.
 - Save and load across galactic conquest, battles, AI and Lua scripts, plus replays of recorded orders.
-- A repeatable benchmark with fixed saves, recorded orders and a scripted camera.
+- A repeatable benchmark with fixed saves, recorded orders and a scripted camera, run from the command line or from the
+  main menu's Benchmark screen (median, p99 and worst frame time per scene; Escape cancels).
 - Lua 5.0.2, the same version the original uses, so scripts keep their behaviour.
 
 ## Architecture

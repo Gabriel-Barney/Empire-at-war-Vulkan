@@ -382,6 +382,7 @@ bool App::init() {
     mp.tutorials_played = [this] { return tutorials_played_; };  // #452 (scripted runs start with "": they are asked)
     mp.skirmish_maps = [map_rows] { return map_rows; };
     if (!opt_.bench.active()) init_mod_picker(mp);  // the Mods button (scripted runs open it, never Launch)
+    if (!opt_.bench.active()) init_bench_menu(mp);  // #160 the Benchmark button (scripted runs open it, never Run)
     // the staging faction list from the data (Is_Playable, non-neutral, FactionFiles.xml order), not built-in names.
     for (const galactic::FactionRules& f : data_.rules.factions)
         if (f.is_playable && !f.is_neutral) mp.skirmish_factions.push_back({f.name, f.text_id});
@@ -515,6 +516,11 @@ bool App::init() {
 int App::run() {
     if (!init()) return 1;
     while (screen() != Screen::Quit && win_.pump()) {
+        if (bench_child_running()) {  // #160: a benchmark run from the menu has the screen; this window is hidden
+            poll_bench_menu();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            continue;
+        }
         frame();
         update_display_rate(false);
         limiter_.wait();  // [port: Gabriel] frame rate cap (live play only)
@@ -760,6 +766,7 @@ static const GameFlag kGameFlags[] = {
     {"--bench-scenario", true, "", false, [](FT&, const GF&, FV) { return true; }},
     {"--bench-make", true, "", false, [](FT&, const GF&, FV) { return true; }},
     {"--bench-regen", true, "", false, [](FT&, const GF&, FV) { return true; }},
+    {"--bench-scenes", true, "", false, [](FT& t, const GF&, FV v) { t.opt.bench_scenes = v; return true; }},  // #160 the menu's scenes folder
     {"--export-save", true, "", false, [](FT& t, const GF&, FV v) { t.export_in = v; return true; }},  // launcher support (save_export.hpp)
     {"--out", true, "", false, [](FT& t, const GF&, FV v) { t.export_out = v; return true; }},
 };

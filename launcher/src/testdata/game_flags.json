@@ -31,6 +31,7 @@
     {"flag": "--bench-scenario", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-make", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-regen", "value": true, "one_of": [], "positive": false},
+    {"flag": "--bench-scenes", "value": true, "one_of": [], "positive": false},
     {"flag": "--export-save", "value": true, "one_of": [], "positive": false},
     {"flag": "--out", "value": true, "one_of": [], "positive": false},
     {"flag": "--benchmark", "value": true, "one_of": ["realtime", "fixed"], "positive": false},

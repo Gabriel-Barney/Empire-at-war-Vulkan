@@ -230,5 +230,14 @@ void set_os_cursor_hidden(bool hidden);
 // picker's relaunch with other MODPATH= / STEAMMOD= arguments), in the current working folder. False + err when the
 // process could not be created; the caller then keeps running.
 bool relaunch_self(const std::string& args, std::string* err = nullptr);
+// #160: the same start, kept as a child: its process handle (close it through child_finished), null + err when it could
+// not start.
+void* start_self(const std::string& args, std::string* err = nullptr);
+// true once the child has ended: exit_code is its exit code and the handle is closed and cleared. Never waits.
+bool child_finished(void*& process, int& exit_code);
+// This executable's path, UTF-8 ("" when it cannot be read).
+std::string self_exe_path();
+// #160: hides / shows (and brings forward) a top-level window (HWND).
+void show_app_window(void* hwnd, bool show);
 
 }  // namespace alamo::game
