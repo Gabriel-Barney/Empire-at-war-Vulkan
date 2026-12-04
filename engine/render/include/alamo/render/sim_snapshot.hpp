@@ -566,10 +566,10 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
 // AbilityEvent::Zap is still pending (the host's tick clears it: use apply_battle_zaps). The beam fields come from `styles`
 // (the ability XML over the GameConstants fallbacks; null = the GC-only defaults). Const reads only. apply_battle_state calls it.
 void apply_battle_beams(const sim::BattleReadView& battle, SimSnapshot& snap, const BeamStyleTable* styles = nullptr);
-// #335 (sim::MapPlacementPose): every map-placed object's tilt (SnapshotObject::tilt_x / tilt_y; corpses keep 0) and its
-// mini 0x2B _ALT index, which replaces SnapshotObject::alt while the object's health is still its spawn health, or always
-// when its type has no damage thresholds (`table`; null = treated as having them). apply_battle_state calls it.
-void apply_battle_placements(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable* table = nullptr);
+// #335 (sim::MapPlacementPose): every map-placed object's tilt (SnapshotObject::tilt_x / tilt_y; corpses keep 0). The
+// mini 0x2B _ALT index is not drawn: SnapshotObject::alt stays the health ALT (docs/re/MAP_PLACEMENT_ROTATION_AND_ALT.md).
+// apply_battle_state calls it.
+void apply_battle_placements(const sim::BattleReadView& battle, SimSnapshot& snap);
 // R5 laser-defense zaps (kind 56, fixed end) of this tick from `prev` (the previously captured snapshot, null = none) and
 // snap.projectiles: call AFTER apply_battle_projectiles. See apply_beam_zaps (sim_beams.hpp).
 void apply_battle_zaps(const sim::BattleReadView& battle, SimSnapshot& snap, const SimSnapshot* prev, const BeamStyleTable* styles = nullptr);

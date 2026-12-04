@@ -783,27 +783,18 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     set_snapshot_hardpoint_events(snap, hp);
     // fighter / flyer roll and pitch (bike lean) from the movement system.
     apply_snapshot_attitude(snap, [&battle](ObjectId id, float& r, float& p) { return battle.unit_attitude(id, r, p); });
-    apply_battle_placements(battle, snap, table);  // #335 map placement tilt and 0x2B ALT
+    apply_battle_placements(battle, snap);  // #335 map placement tilt
     apply_battle_beams(battle, snap, beam_styles);  // R5 ability beams
 }
 
-void apply_battle_placements(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable* table) {
+void apply_battle_placements(const sim::BattleReadView& battle, SimSnapshot& snap) {
+    // The mini 0x2B ALT is not drawn (sim::MapPlacementPose): retail's map-load finish recomputes the drawn ALT from
+    // health, which SnapshotObject::alt already is.
     for (SnapshotObject& o : snap.objects) {
         sim::MapPlacementPose p;
-        if (!battle.map_placement_pose(o.id, p)) continue;
-        if ((o.flags & kSnapCorpse) == 0) {
-            o.tilt_x = finite(p.tilt_x) ? p.tilt_x : 0.0f;
-            o.tilt_y = finite(p.tilt_y) ? p.tilt_y : 0.0f;
-        }
-        if (p.alt < 0 || p.alt > 127) continue;
-        // 0x3ac290 returns at once for a type without damage thresholds; otherwise it replaces the map ALT once the health
-        // has changed (sim::MapPlacementPose).
-        bool thresholds = true;
-        if (table && table->valid(o.type)) {
-            const SnapshotTypeInfo& ti = (*table)[o.type];
-            thresholds = std::min(ti.damage_thresholds.size(), ti.damage_alternates.size()) > 0;
-        }
-        if (!thresholds || o.health == p.spawn_health) o.alt = static_cast<int8_t>(p.alt);
+        if ((o.flags & kSnapCorpse) != 0 || !battle.map_placement_pose(o.id, p)) continue;
+        o.tilt_x = finite(p.tilt_x) ? p.tilt_x : 0.0f;
+        o.tilt_y = finite(p.tilt_y) ? p.tilt_y : 0.0f;
     }
 }
 

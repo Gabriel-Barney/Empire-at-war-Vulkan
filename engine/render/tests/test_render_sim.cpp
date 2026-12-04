@@ -1031,8 +1031,7 @@ static void test_placement_tilt() {
 }
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
-// #335: apply_battle_placements - the tilt on live objects only, the mini 0x2B ALT while the health is the spawn health
-// or always for a type without damage thresholds.
+// #335: apply_battle_placements - the tilt on live objects only; the mini 0x2B ALT is never drawn (the health ALT stays).
 static void test_placement_poses() {
     render::SimSnapshot s;
     for (int32_t id : {1, 2, 3, 4}) {
@@ -1049,11 +1048,11 @@ static void test_placement_poses() {
     v.poses[1] = {0.25f, -0.5f, 2, 100.0f};
     v.poses[3] = {0.1f, 0.2f, 1, 100.0f};
     v.poses[4] = {0.0f, 0.0f, 3, 100.0f};
-    render::apply_battle_placements(v, s, nullptr);
-    CHECK(s.objects[0].tilt_x == 0.25f && s.objects[0].tilt_y == -0.5f && s.objects[0].alt == 2);
-    CHECK(s.objects[1].tilt_x == 0.0f && s.objects[1].alt == 0);  // no pose
-    CHECK(s.objects[2].tilt_x == 0.0f && s.objects[2].alt == 1);  // corpse: no tilt, the ALT still held
-    CHECK(s.objects[3].alt == 0);                                  // health changed: the recompute's ALT
+    render::apply_battle_placements(v, s);
+    CHECK(s.objects[0].tilt_x == 0.25f && s.objects[0].tilt_y == -0.5f && s.objects[0].alt == 0);  // map ALT 2 not drawn
+    CHECK(s.objects[1].tilt_x == 0.0f && s.objects[1].alt == 0);                                   // no pose
+    CHECK(s.objects[2].tilt_x == 0.0f && s.objects[2].alt == 0);                                   // corpse: no tilt
+    CHECK(s.objects[3].tilt_x == 0.0f && s.objects[3].alt == 0);  // pose {0, 0, 3}: the health ALT stays
 }
 #endif
 

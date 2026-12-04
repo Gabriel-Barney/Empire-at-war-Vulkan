@@ -189,7 +189,7 @@
     REBUILT(pads_mode_, "the battle mode pointer, set again by setup / the first tick") \
     DERIVED(vr_cache_, "per-type cache (filled from type data on first use)") \
     SAVED(map_hints_, state, "unhashed: follow-up candidate (#797): map AI hints (the battle AI reads them)") \
-    SAVED(map_marker_names_, state, "unhashed: follow-up candidate (#797): map marker names")     SAVED(map_poses_, state, "unhashed: presentation only (#335): map placement tilts and 0x2B ALTs, drawn by render") \
+    SAVED(map_marker_names_, state, "unhashed: follow-up candidate (#797): map marker names")     SAVED(map_poses_, state, "unhashed: presentation only (#335): map placement tilts (drawn by render) and 0x2B values") \
     REBUILT(map_stats_, "made by the map load in setup(), the same on a rebuild") \
     REBUILT(slot_memory_, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
     REBUILT(slot_memory_write_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
