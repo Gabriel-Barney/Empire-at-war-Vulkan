@@ -568,7 +568,9 @@ void xt_images(const RendererCore::XTemplate& t, const RendererCore::XTemplate::
 
 }  // namespace detail
 
-void RendererCore::engine_frame(const ViewMatrices& v, const SceneLightConstants& slc, EngineFrame& f) const {
+void RendererCore::engine_frame(const ViewMatrices& v, const SceneLightConstants& slc, EngineFrame& f,
+                                const Lighting* override_lighting) const {
+    const Lighting& light = override_lighting ? *override_lighting : lighting_;
     f = EngineFrame{};
     to_d3dx(v.view, f.view);
     to_d3dx(v.proj, f.proj);
@@ -581,12 +583,12 @@ void RendererCore::engine_frame(const ViewMatrices& v, const SceneLightConstants
     const float w = static_cast<float>(v.width), h = static_cast<float>(v.height);
     const float res[4] = {w, h, 0.5f / w, 0.5f / h};  // size of the bound render target (legacy docs/re/TERRAIN_WATER_POST.md 4)
     std::copy(res, res + 4, f.resolution);
-    (void)scene_fog_vals(lighting_, f.fog[0], f.fog[1]);  // the hot set's FOG_VALS (default pair when fog is off)
+    (void)scene_fog_vals(light, f.fog[0], f.fog[1]);  // the hot set's FOG_VALS (default pair when fog is off)
     f.fade[0] = -2e-5f;
     f.fade[1] = 3.0f;
     distance_fade_vals(fade_begin_, fade_end_, f.fade[0], f.fade[1]);
     materials::FrameCB cb{};
-    fill_frame_lights(lighting_, cb);
+    fill_frame_lights(light, cb);
     const float amb[4] = {cb.light_ambient.x, cb.light_ambient.y, cb.light_ambient.z, 1.0f};
     std::copy(amb, amb + 4, f.ambient);
     const float l0v[4] = {cb.light0_vector.x, cb.light0_vector.y, cb.light0_vector.z, 0.0f};

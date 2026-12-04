@@ -178,20 +178,25 @@ bool RendererCore::translated_state(const PostSpec& s, XConstCache* cache, GeoSt
     return true;
 }
 
+ViewMatrices RendererCore::post_engine_frame(const PostSpec& s, EngineFrame& out) {
+    // The full-screen VS passes positions through under identity matrices. Geometry provides its own camera.
+    const bool has_camera = s.vb != VK_NULL_HANDLE && s.view;
+    ViewMatrices v = has_camera ? *s.view : (s.prim ? prim_camera(s.width, s.height) : ViewMatrices{});
+    v.width = s.width;
+    v.height = s.height;
+    if (!has_camera) v.eye = {0, 0, 0};
+    if (s.lighting) engine_frame(v, scene_light_constants(*s.lighting), out, s.lighting);
+    else engine_frame(v, scene_lights(), out);
+    return v;
+}
+
 void RendererCore::translated_fill(const PostSpec& s, XConstCache& cc, bool cached, bool ib) {
-    const bool geometry = s.vb != VK_NULL_HANDLE;
     const fx::Effect& fxe = *s.fx->effect;
     const bool preshader = s.pass->vs_plan->preshader || s.pass->ps_plan->preshader;
     const bool reuse = cached && !preshader && cc.pass == s.pass && cc.filled_generation == cc.generation;
     if (!reuse) {
-        // Constants: identity world/view/projection (the full-screen VS passes positions through), the 2D prim
-        // camera, or the geometry camera.
-        ViewMatrices v = geometry && s.view ? *s.view : (s.prim ? prim_camera(s.width, s.height) : ViewMatrices{});
-        v.width = s.width;
-        v.height = s.height;
-        if (!(geometry && s.view)) v.eye = {0, 0, 0};
         EngineFrame f;
-        engine_frame(v, scene_lights(), f);
+        const ViewMatrices v = post_engine_frame(s, f);
         EngineParams e;
         const Instance none;
         make_engine_draw(Mat3x4{}, none, v, f, e);
@@ -285,13 +290,8 @@ void RendererCore::bind_geometry_state(VkCommandBuffer cmd, const PostSpec& s, c
 // spec's pass, flags, target size, values, the engine frame of its camera and the scene fog; equal digests give equal
 // images, so a hit skips the fill. 32 entries, least recently used replaced (allocates only up to the high water).
 XConstCache& RendererCore::post_cache_entry(const PostSpec& s, bool& hit) {
-    const bool geometry = s.vb != VK_NULL_HANDLE;
-    ViewMatrices v = geometry && s.view ? *s.view : (s.prim ? prim_camera(s.width, s.height) : ViewMatrices{});
-    v.width = s.width;
-    v.height = s.height;
-    if (!(geometry && s.view)) v.eye = {0, 0, 0};
     EngineFrame f;
-    engine_frame(v, scene_lights(), f);
+    post_engine_frame(s, f);
     uint64_t h = alamo::fnv1a64(&f, sizeof f);
     const uintptr_t ptrs[2] = {reinterpret_cast<uintptr_t>(s.pass), reinterpret_cast<uintptr_t>(s.fx.get())};
     h = alamo::fnv1a64(ptrs, sizeof ptrs, h);
@@ -869,7 +869,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     bool depth_cleared = false;
     if (world_on) {
         begin_target(fn, primary, scene, depth, cleared ? nullptr : clear, true, false);
-        world_draw_terrain(frame, primary, view, W, H, false, true);
+        world_draw_terrain(frame, primary, view, W, H, opts.tactical_overview ? TerrainView::Overview : TerrainView::Main);
         world_draw_decorations(frame, primary, view, W, H);
         fn.vkCmdEndRendering(primary);
         cleared = depth_cleared = true;

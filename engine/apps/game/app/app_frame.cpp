@@ -139,6 +139,7 @@ bool App::render_frame() {
         ft_.prepare += static_cast<float>(ms_since(prep0));
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);
+        bro.tactical_overview = !bro.space && bview_.camera().overview_level() > 0;
         cinematic_camera(cp);  // the TSW firing shot + its shake replace the drawn view (the controller is untouched)
         bench_camera(cp, 2, w, h);  // a scenario's scripted camera replaces the drawn view in a benchmark run
         const float env_scale = detail_options_ ? environment_fade_scale(adv_video_.environment) : 1.0f;  // Environment detail [M]

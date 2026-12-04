@@ -27,8 +27,9 @@
 // oblique near plane in the projection (clip_projection()), which works for every program type.
 // Targets use the scene's colour format (B8G8R8A8_UNORM here) and depth-stencil format (D32FS8 here)
 // so the scene pipelines are reused; each water target owns its depth image (the original shares one).
-// The original draws TerrainRenderBaked (pre-baked patch textures) in the reflection / refraction
-// passes; this port draws the normal splatting passes there.
+// Water targets and the tactical overview use TerrainRenderBaked. Once the world is resident, each
+// patch's splats are baked from above into a mipmapped texture under fixed ambient lighting. The baked
+// pass draws the original terrain geometry, including holes.
 //
 // Decorations (legacy docs/re/DECORATIONS.md, engine/terrain decorations.hpp / fow.hpp), main pass only:
 //   bucket 0 right after the terrain patches, in the order 3 (map tracks on land), 2 (dynamic tracks),
@@ -123,6 +124,9 @@ struct WorldStats {
     uint64_t water_triangles = 0;
     bool reflection = false, refraction = false, sky_cube_rendered = false;
     uint32_t reflection_draws = 0, refraction_draws = 0;  // mesh items + terrain draws of the extra passes
+    uint32_t baked_patches = 0;  // patch textures generated in this frame
+    uint32_t overview_baked_draws = 0, reflection_baked_draws = 0, refraction_baked_draws = 0;
+    bool baked_pending = false;  // a requested bake or its draw pipeline is still in progress
     uint32_t textures = 0, uploads_pending = 0;
     WorldBindStats binds;
     DecorationStats decorations;
@@ -237,6 +241,8 @@ private:
         assets::Aabb bounds;
         float blend_scale[2] = {0, 0}, blend_offset[2] = {0, 0};
         std::vector<PassGpu> passes;
+        rhi::Image baked;
+        VkDescriptorSet baked_set = VK_NULL_HANDLE;
     };
     struct MaterialGpu {
         int diffuse = -1, normal = -1;  // textures_
@@ -290,6 +296,13 @@ private:
     int pending_cloud_ = -1;  // set_clouds' texture while its upload is in flight
     void swap_pending_cloud();
     std::shared_ptr<const materials::MaterialEffect> terrain_fx_;
+    std::shared_ptr<const materials::MaterialEffect> baked_fx_;
+    const materials::ResolvedPass* baked_pass_ = nullptr;
+    rhi::RenderTarget bake_target_;
+    uint8_t bake_render_pass_ = 0;
+    size_t next_bake_patch_ = 0;
+    bool bake_unavailable_ = false;
+    VkSampler baked_samplers_[16] = {};
     const materials::ResolvedPass* terrain_pass_ = nullptr;
     // Water.
     bool water_on_ = false;
@@ -369,8 +382,8 @@ private:
     std::unique_ptr<materials::FfDrawTemplate> prim_tpl_[terrain::kRenderModeCount];
     std::unique_ptr<XConstCache> deco_cache_;
     // Fog of war.
-    rhi::Buffer fow_ib_;                              // full 31x31-quad list, then per holed patch its rendered quads
-    std::vector<std::pair<uint32_t, uint32_t>> fow_patch_;  // per patch (first index, count)
+    rhi::Buffer patch_coverage_ib_;  // shared by the fog-of-war and baked terrain passes
+    std::vector<std::pair<uint32_t, uint32_t>> patch_coverage_;  // per patch (first index, count), excluding holes
     rhi::Image fow_image_, fow_next_;
     rhi::UploadTicket fow_ticket_;
     uint32_t fow_slot_ = 0;

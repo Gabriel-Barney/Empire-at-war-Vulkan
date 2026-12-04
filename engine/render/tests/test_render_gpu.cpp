@@ -2267,13 +2267,47 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(render_frame(g, rr, oo, v, inst, resident, &st, render::DrawMode::Lit, ro, nullptr, sky));
                         w.make_resident();
                         const render::WorldStats& ws = w.stats();
-                        if (k > 2 && w.resident() && ws.terrain_pending == 0 && ws.water_pending == 0 && st.pending_pipeline == 0 &&
-                            st.translation_pending == 0 && st.post_pending == 0)
+                        if (k > 2 && w.resident() && !ws.baked_pending && ws.terrain_pending == 0 && ws.water_pending == 0 &&
+                            st.pending_pipeline == 0 && st.translation_pending == 0 && st.post_pending == 0)
                             return true;
                         rr.wait_translations();
                         rr.wait_pipelines();
                     }
                     return false;
+                };
+                // Read the water targets of this frame back through the 512x512 offscreen image.
+                auto read_rt = [&](const rhi::RenderTarget& rt, std::vector<uint8_t>& out) {
+                    rhi::Frame* f = g.ring.begin_frame();
+                    if (!f) return false;
+                    VkCommandBuffer cmd = f->cmd();
+                    const rhi::DeviceFns& fn = g.ctx.vkd();
+                    rhi::CopyImage src;
+                    src.image = rt.color().handle;
+                    src.extent = rt.extent();
+                    src.format = rt.color().vk_format();
+                    src.before = rhi::ImageState::ShaderRead;
+                    src.after = rhi::ImageState::ShaderRead;
+                    rhi::CopyImage dst;
+                    dst.image = o.color.handle;
+                    dst.extent = {o.w, o.h};
+                    dst.format = VK_FORMAT_R8G8B8A8_UNORM;
+                    dst.before = rhi::ImageState::Undefined;
+                    dst.after = rhi::ImageState::TransferSrc;
+                    rhi::cmd_stretch_rect(fn, cmd, src, dst, VK_FILTER_NEAREST);
+                    VkBufferImageCopy copy{};
+                    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                    copy.imageExtent = {o.w, o.h, 1};
+                    fn.vkCmdCopyImageToBuffer(cmd, o.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1, &copy);
+                    const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(o.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT,
+                                                                          VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                                                                          VK_ACCESS_2_HOST_READ_BIT);
+                    rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
+                    if (!g.ring.end_frame(*f, {})) return false;
+                    g.ring.wait_idle();
+                    g.alloc.invalidate(o.readback.alloc);
+                    const uint8_t* p0 = static_cast<const uint8_t*>(o.readback.mapped());
+                    out.assign(p0, p0 + static_cast<size_t>(o.w) * o.h * 4);
+                    return true;
                 };
                 const render::Lighting saved_light = rr.lighting();
                 render::Lighting wl = render::Lighting::land_default();
@@ -2331,6 +2365,18 @@ int run_gpu(const std::string& src_dir) {
                         prev = c3[1];
                     }
                     CHECK(mono);
+
+                    render::RecordOptions overview = nopost;
+                    overview.tactical_overview = true;
+                    CHECK(settle_world(w, o, v, {}, nullptr, st, overview));
+                    CHECK(w.stats().terrain_draws == 1 && w.stats().visible_patches == 1);
+                    CHECK(w.stats().overview_baked_draws == 1 && w.stats().baked_patches == 0);
+                    const auto baked_red = at(290.0f), baked_middle = at(310.0f), baked_green = at(330.0f);
+                    CHECK(baked_red[0] > 40 && baked_red[1] * 4 < baked_red[0]);
+                    CHECK(baked_green[1] > 40 && baked_green[0] * 4 < baked_green[1]);
+                    CHECK(baked_middle[0] > 40 && baked_middle[1] > 40);
+                    CHECK(settle_world(w, o, v, {}, nullptr, st, nopost));
+                    CHECK(w.stats().terrain_draws == 2);
                     g.ring.wait_idle();
                     rr.set_world(nullptr);
                     w.shutdown();
@@ -2387,40 +2433,6 @@ int run_gpu(const std::string& src_dir) {
                         with = {q[0], q[1], q[2]};
                     }
                     const render::WorldStats wst = w.stats();
-                    // Read the water targets of this frame back through the 512x512 offscreen image.
-                    auto read_rt = [&](const rhi::RenderTarget& rt, std::vector<uint8_t>& out) {
-                        rhi::Frame* f = g.ring.begin_frame();
-                        if (!f) return false;
-                        VkCommandBuffer cmd = f->cmd();
-                        const rhi::DeviceFns& fn = g.ctx.vkd();
-                        rhi::CopyImage src;
-                        src.image = rt.color().handle;
-                        src.extent = rt.extent();
-                        src.format = rt.color().vk_format();
-                        src.before = rhi::ImageState::ShaderRead;
-                        src.after = rhi::ImageState::ShaderRead;
-                        rhi::CopyImage dst;
-                        dst.image = o.color.handle;
-                        dst.extent = {o.w, o.h};
-                        dst.format = VK_FORMAT_R8G8B8A8_UNORM;
-                        dst.before = rhi::ImageState::Undefined;
-                        dst.after = rhi::ImageState::TransferSrc;
-                        rhi::cmd_stretch_rect(fn, cmd, src, dst, VK_FILTER_NEAREST);
-                        VkBufferImageCopy copy{};
-                        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                        copy.imageExtent = {o.w, o.h, 1};
-                        fn.vkCmdCopyImageToBuffer(cmd, o.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1, &copy);
-                        const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(o.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT,
-                                                                              VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                                                                              VK_ACCESS_2_HOST_READ_BIT);
-                        rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
-                        if (!g.ring.end_frame(*f, {})) return false;
-                        g.ring.wait_idle();
-                        g.alloc.invalidate(o.readback.alloc);
-                        const uint8_t* p0 = static_cast<const uint8_t*>(o.readback.mapped());
-                        out.assign(p0, p0 + static_cast<size_t>(o.w) * o.h * 4);
-                        return true;
-                    };
                     std::vector<uint8_t> refl, refr;
                     CHECK(w.reflection_target() && w.refraction_target());
                     if (w.reflection_target() && w.refraction_target()) {
@@ -2449,6 +2461,8 @@ int run_gpu(const std::string& src_dir) {
                                 with[1], with[2], without[0], without[1], without[2], ra[0], ra[1], ra[2], rb[0], rb[1], rb[2], fa[0], fa[1],
                                 fa[2], fb[0], fb[1], fb[2]);
                     CHECK(wst.water_draws > 0 && wst.reflection && wst.refraction);
+                    CHECK(wst.reflection_baked_draws == 0 && wst.refraction_baked_draws == 1);  // underwater patch
+                    CHECK(wst.baked_patches == 0);
                     CHECK(without[1] - with[1] > 40 && std::abs(without[0] - with[0]) < 30);  // magenta replaces white in the reflection
                     CHECK(ra[0] > 200 && ra[1] < 60 && ra[2] > 200);                          // A mirrored
                     CHECK(!(rb[1] > 200 && rb[0] < 60));                                      // B clipped (below the plane)
@@ -2702,7 +2716,7 @@ int run_gpu(const std::string& src_dir) {
                         scene.update(rr, map_streamer);
                         CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
                         const render::WorldStats& ws = scene.world().stats();
-                        done = k > 2 && st.pending_pipeline == 0 && st.translation_pending == 0 && st.post_pending == 0 &&
+                        done = k > 2 && !ws.baked_pending && st.pending_pipeline == 0 && st.translation_pending == 0 && st.post_pending == 0 &&
                                ws.terrain_pending == 0 && ws.water_pending == 0;
                         if (!done) {
                             rr.wait_translations();
@@ -2880,7 +2894,10 @@ int run_gpu(const std::string& src_dir) {
                     }
                     CHECK(ws.terrain_draws > 0 && ws.visible_patches > 0 && mst.instances > 0);
                     CHECK(scene.water().enabled == (ms.water == 1));
-                    if (ms.water == 1) CHECK(ws.water_draws > 0 && ws.reflection && ws.refraction);
+                    if (ms.water == 1) {
+                        CHECK(ws.water_draws > 0 && ws.reflection && ws.refraction);
+                        CHECK(ws.reflection_baked_draws > 0 && ws.refraction_baked_draws > 0);
+                    }
                     // Thread-count identity on Endor: 1 vs N recording threads, pixel-identical.
                     if (std::string(ms.name) == "_MP_LAND_ENDOR") {
                         render::RecordOptions r1 = ro;
@@ -2937,6 +2954,34 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(b2.pipeline_binds <= 4 && b2.buffer_binds <= 8 && b2.uniform_allocs == 0 && b2.set_allocs <= 1);
                         CHECK(ub.pipeline_binds == ub.draws && ub.uniform_allocs >= 2 * ub.draws);
                         CHECK(scene.world().cloud_texture_slot() != 0);
+                    }
+                    if (std::string_view(ms.name) == "_MP_LAND_DAGOBAH") {
+                        // Frame the shoreline and multiple patch boundaries for the visual review.
+                        render::OrbitCamera wide = cam;
+                        wide.distance *= 2.0f;
+                        wide.pitch = 1.15f;
+                        const auto wide_view = render::make_view(wide, 1280, 720, render::MapScene::kNear, render::MapScene::kFar);
+                        render::RecordOptions overview = ro;
+                        overview.tactical_overview = true;
+                        CHECK(settle_world(scene.world(), o2, wide_view, scene.instances(), nullptr, st, overview, scene.sky()));
+                        CHECK(ws.overview_baked_draws == ws.visible_patches && ws.terrain_draws == ws.visible_patches);
+                        const auto* pixels = static_cast<const uint8_t*>(o2.readback.mapped());
+                        std::vector<uint8_t> wide_shot(pixels, pixels + static_cast<size_t>(1280) * 720 * 4);
+                        for (size_t i = 3; i < wide_shot.size(); i += 4) wide_shot[i] = 255;
+                        CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/render_map_dagobah_overview.png",
+                                                     1280, 720, wide_shot));
+                        const std::pair<const rhi::RenderTarget*, const char*> targets[] = {
+                            {scene.world().reflection_target(), "render_map_dagobah_reflection.png"},
+                            {scene.world().refraction_target(), "render_map_dagobah_refraction.png"},
+                        };
+                        for (const auto& [target, name] : targets) {
+                            std::vector<uint8_t> target_shot;
+                            const bool read = target && read_rt(*target, target_shot);
+                            CHECK(read);
+                            if (!read) continue;
+                            for (size_t i = 3; i < target_shot.size(); i += 4) target_shot[i] = 255;
+                            CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/" + name, o.w, o.h, target_shot));
+                        }
                     }
                     g.ring.wait_idle();
                     scene.stop(rr);
