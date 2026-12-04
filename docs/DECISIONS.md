@@ -60,7 +60,7 @@ which kept clang 20 as a nightly second compiler.
 - **What covers clang's checks.** Per change: `engine/CMakeLists.txt` turns on off-by-default MSVC warnings for the
   conversion family (C4365, C4388, C5219, C4242, C4254, C4826, C4800, C4287, C4296, C4265, C4062) in C++ engine code.
   Nightly: MSVC `/analyze` and an MSVC AddressSanitizer build, both Release. Before a high-risk change lands: those
-  two, Debug (no `debug` preset yet: #965) and optimized Release runs, and the determinism checks in
+  two, Debug (`dev.cmd check --preset debug`) and optimized Release runs, and the determinism checks in
   `docs/SIMULATION.md`.
   `.github/workflows/nightly.yml` runs
   `dev.cmd check --preset analyze`, which fails on an `/analyze` finding not in `tests/analyze_baseline.txt`; the issue
