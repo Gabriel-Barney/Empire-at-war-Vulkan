@@ -208,6 +208,10 @@ ImplFn global_impl(uint32_t row);
 // Row of a global by name (kNoBinding if not in the table).
 uint32_t global_row(std::string_view name);
 
+// #109 (chunk_cache.cpp): lua_load of a source chunk through the process-wide compiled-chunk cache. The heap after it
+// is the parse's, object for object (serials, byte count, collector order, the parser's garbage), hit or miss.
+int load_chunk(lua_State* L, std::string_view source, const char* chunk_name);
+
 }  // namespace detail
 
 struct ThreadRec {

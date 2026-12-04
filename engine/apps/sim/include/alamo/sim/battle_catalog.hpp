@@ -236,6 +236,9 @@ public:
     struct BattleBuild;
     std::unique_ptr<BattleBuild> begin_battle(BattleTables& out, bool space) const;
     void extend_battle(BattleBuild& b, const std::vector<uint32_t>& unit_types, std::vector<uint32_t>& out_unit_index) const;
+    // #109: the model data extend_battle preloads for `types` (nothing without models), ahead of the extend: a caller that
+    // knows several later extends' types loads them in one parallel batch. Cache only: same tables either way.
+    void preload_extend(const BattleBuild& b, std::span<const uint32_t> types) const;
     // projectile type `t` in the build's tables (the battle's land strikes: Bombardment_Projectile types are not
     // unit weapons): its CombatData index, appending projectile_desc(t) and its visuals the first time (a type a unit
     // already fires keeps its entry). -1 for an out-of-range type.

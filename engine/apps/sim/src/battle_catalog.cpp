@@ -1495,15 +1495,17 @@ std::unique_ptr<BattleCatalog::BattleBuild> BattleCatalog::begin_battle(BattleTa
     return b;
 }
 
+void BattleCatalog::preload_extend(const BattleBuild& b, std::span<const uint32_t> types) const {
+    if (b.state.model_mode < 0) return;
+    const bool space = b.state.model_mode == 1;
+    preload(types, space, kPreloadBones | kPreloadAvoid | (space ? 0u : kPreloadExtents), b.pf);
+}
+
 void BattleCatalog::extend_battle(BattleBuild& b, const std::vector<uint32_t>& unit_types, std::vector<uint32_t>& out_unit_index) const {
     if (unit_types.size() <= b.built) return;
-    if (b.state.model_mode >= 0) {
-        // The new types' bone data, loaded in parallel before the serial build below finds it cached; their avoid models
-        // and (land) stamp extents come from the same parse, for the setup steps that follow.
-        const bool space = b.state.model_mode == 1;
-        preload(std::span<const uint32_t>(unit_types).subspan(b.built), space,
-                kPreloadBones | kPreloadAvoid | (space ? 0u : kPreloadExtents), b.pf);
-    }
+    // The new types' bone data, loaded in parallel before the serial build below finds it cached; their avoid models and
+    // (land) stamp extents come from the same parse, for the setup steps that follow.
+    preload_extend(b, std::span<const uint32_t>(unit_types).subspan(b.built));
     build_units(unit_types, b.built, out_unit_index, b.state);
     b.built = unit_types.size();
 }

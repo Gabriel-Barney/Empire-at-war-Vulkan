@@ -216,6 +216,10 @@ public:
     // whole Lua state (no script source is run); requires r.done() at the end. False (VM unchanged) on bad data.
     bool read(ByteReader& r);
     const std::string& save_error() const;
+    // #109: chunk loads (run, require, dofile) reuse a process-wide cache of compiled chunks, keyed by chunk name and
+    // source; the heap after a load is the parse's either way (src/chunk_cache.cpp). On by default; returns the
+    // previous setting (the cache test compares both ways).
+    static bool set_chunk_cache_enabled(bool on);
 
     // N1 diagnostics: the Lua heap's accounting (a restored VM matches the original exactly).
     struct HeapInfo {

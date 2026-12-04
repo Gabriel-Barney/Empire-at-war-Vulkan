@@ -280,7 +280,7 @@ endif()
 # --- N1 save / load (owner: n1-lua): LuaVm::write / read persist the whole Lua heap (src/vm_persist.cpp). That file
 #     reads Lua's internal structures, so it includes the PATCHED internal headers of lua_src (SYSTEM: their macros
 #     and declarations are third-party code). Test exe alamo_lua_save_tests (family loop below). ---
-target_sources(alamo_lua PRIVATE src/vm_persist.cpp)
+target_sources(alamo_lua PRIVATE src/vm_persist.cpp src/chunk_cache.cpp)  # chunk_cache: #109, Lua internals too
 target_include_directories(alamo_lua SYSTEM PRIVATE "${_lua_out}")
 # q6 t19 (legacy docs/re/LUA_SAVE.md): the per-owner script block (include/alamo/lua/script_save.hpp) on top of LuaVm::write /
 # read, shared by the story, GameScoring and object-script saves. Test exe alamo_lua_script_save_tests (family loop).

@@ -58,7 +58,8 @@ bool load_script(lua_State* L, const LuaVm::Impl& vm, std::string_view name, boo
             return false;
         }
         const std::string chunk_name = "@" + path;
-        const int st = luaL_loadbuffer(L, reinterpret_cast<const char*>(bytes.data()), bytes.size(), chunk_name.c_str());
+        const int st = detail::load_chunk(L, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
+                                          chunk_name.c_str());
         if (st != 0) {
             const char* m = lua_tostring(L, -1);
             std::snprintf(err, cap, "%s", m ? m : "load error");
@@ -384,9 +385,8 @@ bool LuaVm::run(std::string_view chunk, std::string_view chunk_name, std::string
     const detail::ExecZone zone;
     impl_->touched = true;
     lua_State* L = impl_->L;
-    std::string_view data = chunk;
     const std::string name = "@" + std::string(chunk_name);
-    int st = lua_load(L, reader_chunk, &data, name.c_str());
+    int st = detail::load_chunk(L, chunk, name.c_str());
     if (st == 0) st = protected_call(L, 0, 0);
     if (st != 0) {
         const char* m = lua_tostring(L, -1);

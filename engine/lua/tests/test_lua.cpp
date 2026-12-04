@@ -710,6 +710,52 @@ static void list_loose(const fs::path& dir, const std::string& rel, std::vector<
     }
 }
 
+// #109 (src/chunk_cache.cpp): a chunk loaded from the compiled-chunk cache leaves the heap exactly as its parse does.
+// The save image holds every object (husks of the parser's garbage too) with its serial, the collector list order, the
+// byte count and the string table, so equal images are the proof. The cached load runs in a VM whose earlier state
+// differs from the priming VM's (the serials and the list it splices into are its own).
+static std::vector<uint8_t> image_of(const LuaVm& vm) {
+    ByteWriter w;
+    vm.write(w);
+    return w.bytes();
+}
+
+static std::vector<uint8_t> chunk_image(bool cache, const std::string& prefix, const std::string& chunk, FileProvider* files,
+                                        std::string* err, bool collect) {
+    const bool was = LuaVm::set_chunk_cache_enabled(cache);
+    LuaHost host;
+    host.files = files;
+    LuaVm vm(host);
+    std::string e;
+    if (!prefix.empty() && !vm.run(prefix, "prefix", &e)) *err += "prefix: " + e + "\n";
+    if (!vm.run(chunk, "Data\\Scripts\\Library\\cached.lua", &e)) *err += "chunk: " + e + "\n";
+    if (collect && !vm.run("collectgarbage()", "gc", &e)) *err += "gc: " + e + "\n";
+    LuaVm::set_chunk_cache_enabled(was);
+    return image_of(vm);
+}
+
+static void test_chunk_cache() {
+    MapFiles f;
+    // nested functions (pre-order), upvalues, a nil constant (keyed by the parser's table itself), number and string
+    // constants past several rehashes, a required file (load_script) and a table keyed by functions (hashed by serial)
+    f.files["Data\\Scripts\\Library\\CacheLib.lua"] = "lib_k = {} for i = 1, 40 do lib_k[i] = 'lib' .. i end return 'lib'";
+    std::string chunk = "require('CacheLib') local up = 3 function outer(a) local function inner(b) if b == nil then "
+                        "return up end return b + up + 0.25 end return inner(a) end keyed = {} keyed[outer] = 1 "
+                        "keyed[function() return 'x' end] = 2 consts = {";
+    for (int i = 0; i < 70; ++i) chunk += "'k" + std::to_string(i) + "', " + std::to_string(i * 1.5) + ", ";
+    chunk += "} order = '' for k, v in pairs(keyed) do order = order .. v end";
+    std::string err;
+    (void)chunk_image(true, "", chunk, &f, &err, false);  // primes the cache (a miss parses and stores)
+    const std::string prefix = "pre = {} for i = 1, 25 do pre[i] = {i} end pre_f = function() end";
+    for (const bool collect : {false, true}) {
+        const std::vector<uint8_t> parsed = chunk_image(false, prefix, chunk, &f, &err, collect);
+        const std::vector<uint8_t> cached = chunk_image(true, prefix, chunk, &f, &err, collect);
+        CHECK(err.empty());
+        CHECK(!parsed.empty() && parsed == cached);
+    }
+    if (!err.empty()) std::printf("  chunk cache: %s", err.c_str());
+}
+
 static void test_shipped_scripts(const char* var, const char* game) {
     const std::string root = env_or_empty(var);
     if (root.empty()) {
@@ -797,6 +843,25 @@ static void test_shipped_scripts(const char* var, const char* game) {
                 static_cast<unsigned long long>(sum.implemented_call_sites));
     CHECK(compile_errors == 0);
 
+    // #109: every source script's top level, required files included, leaves the same heap from the chunk cache as
+    // from its parse (test_chunk_cache). The runs above primed the cache.
+    uint32_t cache_same = 0, cache_diff = 0;
+    for (const std::string& path : paths) {
+        std::vector<uint8_t> bytes;
+        if (!files->read(path, bytes) || is_bytecode(bytes)) continue;
+        const std::string src(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        std::string e1, e2;
+        const std::vector<uint8_t> parsed = chunk_image(false, "", src, files.get(), &e1, false);
+        const std::vector<uint8_t> cached = chunk_image(true, "", src, files.get(), &e2, false);
+        if (parsed == cached && e1 == e2) ++cache_same;
+        else {
+            ++cache_diff;
+            std::printf("  chunk cache differs: %s\n", path.c_str());
+        }
+    }
+    std::printf("  %s: chunk cache images equal for %u scripts, different for %u\n", game, cache_same, cache_diff);
+    CHECK(cache_diff == 0 && cache_same > 0);
+
     // The real PGBase Sleep / PumpEvents on top of the bindings.
     LuaHost host;
     host.files = files.get();
@@ -829,6 +894,7 @@ int main() {
     test_owner_thread();
     test_static_scan();
     test_script_lookup_and_require();
+    test_chunk_cache();
     test_shipped_scripts("ALAMO_FOC_DATA", "foc");
     test_shipped_scripts("ALAMO_EAW_DATA", "eaw");
     if (g_fail) {
