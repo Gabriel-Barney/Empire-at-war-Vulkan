@@ -150,6 +150,14 @@
           }
         },
         {
+          "id": "CAM",
+          "label": "Camera system",
+          "note": "Tactical 360 landing · playtests · retail preset · audit 2026-12-04 (#1177-#1186)",
+          "to": {
+            "QAFULL": "dashed"
+          }
+        },
+        {
           "id": "REINF",
           "label": "Reinforcement system",
           "note": "reserve · drop zones · arrival · AI calls",
