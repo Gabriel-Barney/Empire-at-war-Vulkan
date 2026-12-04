@@ -49,6 +49,8 @@ struct AvoidModel;
 
 namespace alamo::sim {
 
+class TypeCrcIndex;
+
 // Per-battle tables (S10-int). Index spaces: units / abilities.objects = the build order of the unit types,
 // projectiles / hardpoints = CombatData's.
 struct BattleTables {
@@ -82,6 +84,9 @@ public:
                   std::vector<std::string>* diagnostics = nullptr);
 
     const objects::GameObjectTypes& types() const { return *types_; }
+    // #109: cached TypeCrcIndex over `types()` (built once on first use, thread-safe), avoiding repeated 3,000-type
+    // hash-table builds across battle setup helpers.
+    const TypeCrcIndex& type_crc_index() const;
     const FileProvider* files() const { return files_; }  // model / clip reads (null: none)
     const tactical::combat::DamageArmorTable& damage() const { return damage_; }
     const std::vector<tactical::combat::PrioritySet>& priority_sets() const { return priority_sets_; }
@@ -257,6 +262,8 @@ private:
         std::map<std::string, int32_t> hp_index;
         std::map<uint32_t, int32_t> proj_index;
         std::map<uint32_t, uint32_t> unit_index;  // type -> UnitDesc index (a repeated type shares it)
+        std::vector<std::string> hp_keys;         // creation-order keys matching d->hardpoints (parallel build merge)
+        std::vector<uint32_t> proj_types;         // creation-order types matching d->projectiles (parallel build merge)
         int32_t model_mode = -1;  // battle host: -1 no model data, 0 land, 1 space
     };
 
@@ -275,8 +282,10 @@ private:
     tactical::combat::UnitDesc unit_desc(uint32_t t, BuildState& s) const;
     int32_t projectile(uint32_t t, BuildState& s) const;
     int32_t hardpoint(std::string_view name, BuildState& s) const;
-    // Builds unit_types[first..] onto `s`, appending to out_unit_index.
-    void build_units(const std::vector<uint32_t>& unit_types, size_t first, std::vector<uint32_t>& out_unit_index, BuildState& s) const;
+    // Builds unit_types[first..] onto `s`, appending to out_unit_index. When `pf` is set and multiple new full types
+    // are built, their descriptors are built in parallel and merged in canonical `unit_types` order.
+    void build_units(const std::vector<uint32_t>& unit_types, size_t first, std::vector<uint32_t>& out_unit_index,
+                     BuildState& s, const ParallelFor& pf = serial_for) const;
     void s9_unit_fields(uint32_t t, tactical::combat::UnitDesc& u, BuildState& s) const;
     tactical::abilities::AbilityObjectDesc ability_desc(uint32_t t, BuildState& s) const;
     // The XML element of raw-store field `f` (through the source document), null node if not found.

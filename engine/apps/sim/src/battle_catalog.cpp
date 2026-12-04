@@ -1,4 +1,5 @@
 #include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/map_spawn.hpp"
 #include "alamo/core/x86_int.hpp"
 
 #include <algorithm>
@@ -268,6 +269,7 @@ int32_t BattleCatalog::projectile(uint32_t t, BuildState& s) const {
     if (s.full) s.full->projectiles.push_back(projectile_visuals(t));
     const int32_t idx = static_cast<int32_t>(s.d->projectiles.size());
     s.d->projectiles.push_back(std::move(p));
+    s.proj_types.push_back(t);
     s.proj_index[t] = idx;
     return idx;
 }
@@ -549,6 +551,7 @@ int32_t BattleCatalog::hardpoint(std::string_view name, BuildState& s) const {
     }
     const int32_t idx = static_cast<int32_t>(s.d->hardpoints.size());
     s.d->hardpoints.push_back(std::move(h));
+    s.hp_keys.push_back(key);
     s.hp_index[key] = idx;
     return idx;
 }
@@ -563,7 +566,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
     u.shield_refresh_rate = ty.get(t, objects::tags::Shield_Refresh_Rate);
     u.armor_type = damage_.armor_index(ascii_trim(ty.get(t, objects::tags::Armor_Type)));
     u.shield_armor_type = damage_.armor_index(ascii_trim(ty.get(t, objects::tags::Shield_Armor_Type)));
-    u.radius = tactical::movement::unit_desc_from_type(ty, t).radius;
+    u.radius = tactical::movement::unit_radius_from_type(ty, t);
     u.max_attack_distance = ty.columns().targeting_max_attack_distance[t];
     // mcx4 t10 (MCX4_T10_RE_ANSWERS §8 [H]): Deployed_Max_Attack_Distance_Multiplier (ctor 1.0 when the tag is absent).
     if (!ty.get_string(t, objects::tags::Deployed_Max_Attack_Distance_Multiplier).empty())
@@ -784,7 +787,8 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
     u.ranged_target_z_adjust = ty.get(t, objects::tags::Ranged_Target_Z_Adjust);
     u.converted_die_time = ty.get(t, objects::tags::Converted_To_Enemy_Die_Time_Seconds);
     // s78n t05 (TACTICAL_COMBAT §3.5, 0x395c10 steps 3-5): the convert victim test's type half.
-    u.proximity_mine = ty.has_behavior(t, objects::BehaviorSet::Union, objects::behavior_type_id("PROXIMITY_MINE"));
+    static const objects::BehaviorTypeId kProximityMine = objects::behavior_type_id("PROXIMITY_MINE");
+    u.proximity_mine = kProximityMine != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kProximityMine);
     u.friendly_damage_amount = ty.get(t, objects::tags::Friendly_Damage_Amount);
     u.named_hero = ty.get(t, objects::tags::Is_Named_Hero);
     u.has_locomotor = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Locomotor);
@@ -842,7 +846,8 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
             u.max_survivors = ty.get(t, objects::tags::Maximum_Destruction_Survivor_Count);
     }
     u.tactical_respawn_secs = ty.get(t, objects::tags::Tactical_Respawn_Time_In_Secs);
-    u.stunnable = ty.has_behavior(t, objects::BehaviorSet::Union, objects::behavior_type_id("STUNNABLE"));
+    static const objects::BehaviorTypeId kStunnable = objects::behavior_type_id("STUNNABLE");
+    u.stunnable = kStunnable != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kStunnable);
     {  // #92: the object's ION_STUN_EFFECT (0x45) behaviour - the object holds the type's generic and mode behaviours
         static const objects::BehaviorTypeId kIonStunEffect = objects::behavior_type_id("ION_STUN_EFFECT");
         const objects::BehaviorSet mode_set = s.model_mode < 0    ? objects::BehaviorSet::Union
@@ -852,8 +857,10 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
                             (ty.has_behavior(t, mode_set, kIonStunEffect) || ty.has_behavior(t, objects::BehaviorSet::Generic, kIonStunEffect));
     }
     // trl2 t03 (TACTICAL_GAPS §2.3.4): Earthquake_Attack / Force_Telekinesis targets need these behaviours
-    u.earthquake_target = ty.has_behavior(t, objects::BehaviorSet::Union, objects::behavior_type_id("EARTHQUAKE_TARGET"));
-    u.telekinesis_target = ty.has_behavior(t, objects::BehaviorSet::Union, objects::behavior_type_id("TELEKINESIS_TARGET"));
+    static const objects::BehaviorTypeId kEarthquakeTarget = objects::behavior_type_id("EARTHQUAKE_TARGET");
+    static const objects::BehaviorTypeId kTelekinesisTarget = objects::behavior_type_id("TELEKINESIS_TARGET");
+    u.earthquake_target = kEarthquakeTarget != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kEarthquakeTarget);
+    u.telekinesis_target = kTelekinesisTarget != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kTelekinesisTarget);
     {  // tru1 t02 (legacy docs/re/TRU1_A_RE_ANSWERS.md A1 / A2): base shields; Shield_Requires_Base_Power defaults to true here
         static const objects::BehaviorTypeId kBaseShield = objects::behavior_type_id("BASE_SHIELD");
         static const objects::BehaviorTypeId kAffected = objects::behavior_type_id("AFFECTED_BY_SHIELD");
@@ -865,7 +872,8 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
         u.affected_by_shield = ty.has_behavior(t, objects::BehaviorSet::Union, kAffected);
     }
     // HUD_GAPS §1.4: behaviour DUMMY_STAR_BASE = can repair hard points (the HUD repair cursor; can_repair_hardpoints).
-    u.repairs_hardpoints = ty.has_behavior(t, objects::BehaviorSet::Union, objects::behavior_type_id("DUMMY_STAR_BASE"));
+    static const objects::BehaviorTypeId kDummyStarBase = objects::behavior_type_id("DUMMY_STAR_BASE");
+    u.repairs_hardpoints = kDummyStarBase != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kDummyStarBase);
     // --- end OI abilities ---
     s.full->units.push_back(std::move(vis));
 }
@@ -886,8 +894,20 @@ bool BattleCatalog::field_node(uint32_t f, data::XmlNode& out) const {
     data::XmlNode type_el = db.files()[file].doc->root().first_child();
     for (uint32_t i = 0; i < k && type_el; ++i) type_el = type_el.next_sibling();
     if (!type_el || type_el.line() != tc_.line[tt]) return false;
-    // Preorder walk of the subtree (explicit stack, element children only).
+    // Preorder walk of the subtree: XmlDocument stores nodes in strict document preorder, so the
+    // want-th descendant is directly at index type_el.index() + 1 + want in O(1); fall back to the
+    // explicit stack walk if anything deviates.
     uint32_t want = f - tc_.field_begin[tt];
+    const data::XmlDocument* doc = db.files()[file].doc.get();
+    const uint32_t fast_idx = type_el.index() + 1u + want;
+    const data::XmlNode next_sib = type_el.next_sibling();
+    if (fast_idx <= doc->node_count() && (!next_sib || fast_idx < next_sib.index())) {
+        const data::XmlNode n(doc, fast_idx);
+        if (n.line() == fc.line[f] && ascii_iequals(n.name(), db.tag_name(f))) {
+            out = n;
+            return true;
+        }
+    }
     std::vector<data::XmlNode> stack;
     for (data::XmlNode c = type_el.first_child(); c; c = c.next_sibling()) stack.push_back(c);
     std::reverse(stack.begin(), stack.end());
@@ -913,8 +933,13 @@ ta::AbilityObjectDesc BattleCatalog::ability_desc(uint32_t t, BuildState& s) con
     d.name = std::string(ty.name(t));
     d.name_crc = name_crc(d.name);
     d.object_type = static_cast<int32_t>(t);
+    static const objects::BehaviorTypeId kAbilityCountdown = objects::behavior_type_id("ABILITY_COUNTDOWN");
+    static const objects::BehaviorTypeId kProximityMine = objects::behavior_type_id("PROXIMITY_MINE");
+    static const objects::BehaviorTypeId kTacticalSuperWeapon = objects::behavior_type_id("TACTICAL_SUPER_WEAPON");
+    static const objects::BehaviorTypeId kGravityField = objects::behavior_type_id("GRAVITY_CONTROL_FIELD");
+    static const objects::BehaviorTypeId kProjectileBeh = objects::behavior_type_id("PROJECTILE");
     d.category_mask = ty.get(t, objects::tags::CategoryMask);
-    d.countdown = ty.has_behavior(t, objects::BehaviorSet::Union, objects::behavior_type_id("ABILITY_COUNTDOWN"));
+    d.countdown = kAbilityCountdown != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kAbilityCountdown);
     d.team_container = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Team);
     d.hero = ty.get(t, objects::tags::Is_Named_Hero) || ty.get(t, objects::tags::Is_Generic_Hero);
     d.passive_missile_shield_radius = ty.get(t, objects::tags::Passive_Missile_Shield_Radius);
@@ -927,16 +952,16 @@ ta::AbilityObjectDesc BattleCatalog::ability_desc(uint32_t t, BuildState& s) con
     d.bribe_modifier_corrupted = float_or(objects::tags::Bribe_Modifier_On_Corrupted_Planets, 1.0f);
     d.bribe_modifier_uncorrupted = float_or(objects::tags::Bribe_Modifier_On_Uncorrupted_Planets, 1.0f);
     d.friendly_damage_amount = ty.get(t, objects::tags::Friendly_Damage_Amount);
-    d.proximity_mine = ty.has_behavior(t, objects::BehaviorSet::Union, objects::behavior_type_id("PROXIMITY_MINE"));
+    d.proximity_mine = kProximityMine != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kProximityMine);
     // cu8f t06 (CU8F_T04_T06_RE §3.4): the Face_Target Super_Laser turns through TACTICAL_SUPER_WEAPON
-    d.tactical_super_weapon = ty.has_behavior(t, objects::BehaviorSet::Union, objects::behavior_type_id("TACTICAL_SUPER_WEAPON"));
+    d.tactical_super_weapon = kTacticalSuperWeapon != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kTacticalSuperWeapon);
     // s78m t05 (TACTICAL_COMBAT §5.4.3 item 4): the Combat_Bonus accept refuses the source type's unique units
     d.unique_ground_type = type_or_none(ty.get(t, objects::tags::Unique_Ground_Unit));
     d.unique_space_type = type_or_none(ty.get(t, objects::tags::Unique_Space_Unit));
     // s78n t04 (TACTICAL_COMBAT §5.4.4 item 3b): a Combat_Bonus source buffs itself only with this type flag
     d.apply_self_on_creation = ty.get(t, objects::tags::Apply_Special_Ability_To_Self_On_Creation);
     // TRU1 t03 (legacy docs/re/TRU1_GRAVITY_FIELD.md): GRAVITY_CONTROL_FIELD generator values (missing tags read 0) and the flag
-    d.gravity_field = ty.has_behavior(t, objects::BehaviorSet::Union, objects::behavior_type_id("GRAVITY_CONTROL_FIELD"));
+    d.gravity_field = kGravityField != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kGravityField);
     d.gravity_field_range = ty.get(t, objects::tags::Gravity_Control_Field_Range);
     d.gravity_field_slow_fraction = ty.get(t, objects::tags::Gravity_Control_Field_Slow_Fraction);
     d.gravity_field_effect = std::string(ascii_trim(ty.get(t, objects::tags::Gravity_Control_Field_Effect)));
@@ -974,7 +999,8 @@ ta::AbilityObjectDesc BattleCatalog::ability_desc(uint32_t t, BuildState& s) con
     r.damage = [this](std::string_view name) -> uint16_t { return damage_.damage_index(ascii_trim(name)); };
     r.is_projectile = [types](std::string_view name) {
         const objects::TypeIndex x = types->resolve_name(ascii_trim(name));
-        return x != objects::kNone && types->has_behavior(x, objects::BehaviorSet::Union, objects::behavior_type_id("PROJECTILE"));
+        return x != objects::kNone && kProjectileBeh != objects::kNoBehavior &&
+               types->has_behavior(x, objects::BehaviorSet::Union, kProjectileBeh);
     };
     // #21 (C6011): the ability lists index the full build's tables. The only caller (build_units) calls this under
     // `if (s.full)`, so the return below is never taken; it states that precondition for the analyzer.
@@ -1000,8 +1026,119 @@ ta::AbilityObjectDesc BattleCatalog::ability_desc(uint32_t t, BuildState& s) con
 }
 
 void BattleCatalog::build_units(const std::vector<uint32_t>& unit_types, size_t first, std::vector<uint32_t>& out_unit_index,
-                                BuildState& s) const {
+                                BuildState& s, const ParallelFor& pf) const {
     std::map<uint32_t, uint32_t>& unit_index = s.unit_index;
+    // Collect unique new types in canonical order.
+    std::vector<uint32_t> new_types;
+    if (s.full && pf && unit_types.size() > first + 3) {
+        std::map<uint32_t, size_t> seen;
+        for (size_t i = first; i < unit_types.size(); ++i) {
+            const uint32_t t = unit_types[i];
+            if (unit_index.count(t) == 0 && seen.emplace(t, new_types.size()).second) new_types.push_back(t);
+        }
+    }
+    if (new_types.size() >= 4 && s.full && pf) {
+        // #109: build each new type's descriptors in parallel into a local BattleTables/BuildState, then merge in
+        // canonical `new_types` order so every projectile, hardpoint, special, unit, visual and diagnostic index and
+        // order is identical to the serial left fold.
+        struct LocalBuilt {
+            BattleTables tables;
+            BuildState state;
+            tc::UnitDesc unit;
+            ta::AbilityObjectDesc ab;
+        };
+        std::vector<LocalBuilt> built(new_types.size());
+        pf(static_cast<uint32_t>(new_types.size()), 1, [&](uint32_t b, uint32_t e) {
+            for (uint32_t k = b; k < e; ++k) {
+                LocalBuilt& lb = built[k];
+                lb.state.d = &lb.tables.combat;
+                lb.state.full = &lb.tables;
+                lb.state.model_mode = s.model_mode;
+                const uint32_t t = new_types[k];
+                if (t < types_->size()) {
+                    lb.unit = unit_desc(t, lb.state);
+                    lb.ab = ability_desc(t, lb.state);
+                } else {
+                    lb.tables.units.emplace_back();
+                }
+            }
+        });
+        std::vector<int32_t> pmap, hmap;
+        std::vector<uint32_t> smap;
+        for (size_t k = 0; k < new_types.size(); ++k) {
+            LocalBuilt& lb = built[k];
+            const uint32_t t = new_types[k];
+            pmap.resize(lb.tables.combat.projectiles.size());
+            for (size_t lp = 0; lp < lb.tables.combat.projectiles.size(); ++lp) {
+                const uint32_t pt = lb.state.proj_types[lp];
+                const auto it = s.proj_index.find(pt);
+                if (it != s.proj_index.end()) {
+                    pmap[lp] = it->second;
+                } else {
+                    const auto ci = static_cast<int32_t>(s.d->projectiles.size());
+                    s.d->projectiles.push_back(std::move(lb.tables.combat.projectiles[lp]));
+                    s.full->projectiles.push_back(std::move(lb.tables.projectiles[lp]));
+                    s.proj_types.push_back(pt);
+                    s.proj_index[pt] = ci;
+                    pmap[lp] = ci;
+                }
+            }
+            auto remap_p = [&pmap](int32_t v) -> int32_t {
+                return (v >= 0 && static_cast<size_t>(v) < pmap.size()) ? pmap[static_cast<size_t>(v)] : v;
+            };
+            hmap.resize(lb.tables.combat.hardpoints.size());
+            for (size_t lh = 0; lh < lb.tables.combat.hardpoints.size(); ++lh) {
+                const std::string& hkey = lb.state.hp_keys[lh];
+                const auto it = s.hp_index.find(hkey);
+                if (it != s.hp_index.end()) {
+                    hmap[lh] = it->second;
+                } else {
+                    tc::HardpointDesc& hd = lb.tables.combat.hardpoints[lh];
+                    hd.projectile = remap_p(hd.projectile);
+                    hd.blast_projectile = remap_p(hd.blast_projectile);
+                    const auto ci = static_cast<int32_t>(s.d->hardpoints.size());
+                    s.d->hardpoints.push_back(std::move(hd));
+                    s.full->fire_bones.push_back(std::move(lb.tables.fire_bones[lh]));
+                    s.hp_keys.push_back(hkey);
+                    s.hp_index[hkey] = ci;
+                    hmap[lh] = ci;
+                }
+            }
+            smap.resize(lb.tables.abilities.specials.size());
+            for (size_t ls = 0; ls < lb.tables.abilities.specials.size(); ++ls) {
+                ta::SpecialAbilityDesc& sp = lb.tables.abilities.specials[ls];
+                sp.projectile = remap_p(sp.projectile);
+                sp.saber_projectile = remap_p(sp.saber_projectile);
+                const auto ci = static_cast<uint32_t>(s.full->abilities.specials.size());
+                s.full->abilities.specials.push_back(std::move(sp));
+                s.full->special_disable_reinforcement_vulnerability.push_back(lb.tables.special_disable_reinforcement_vulnerability[ls]);
+                smap[ls] = ci;
+            }
+            for (std::string& diag : lb.tables.diagnostics) s.full->diagnostics.push_back(std::move(diag));
+            tc::UnitDesc& u = lb.unit;
+            for (uint32_t& hid : u.hardpoints)
+                if (hid < hmap.size()) hid = static_cast<uint32_t>(hmap[hid]);
+            u.listed_projectile = remap_p(u.listed_projectile);
+            u.weapon_projectile = remap_p(u.weapon_projectile);
+            for (int32_t& pid : u.weapon_projectiles) pid = remap_p(pid);
+            for (int32_t& pid : u.death_projectiles) pid = remap_p(pid);
+            ta::AbilityObjectDesc& ab = lb.ab;
+            for (ta::UnitAbilityRecord& rec : ab.unit_abilities) {
+                for (int32_t& pid : rec.projectile_override) pid = remap_p(pid);
+                rec.spawned_projectile = remap_p(rec.spawned_projectile);
+            }
+            for (uint32_t& sid : ab.specials)
+                if (sid < smap.size()) sid = smap[sid];
+            const uint32_t idx = static_cast<uint32_t>(s.d->units.size());
+            ta::link_infection(ab, s.full->abilities.specials, u);
+            s.d->units.push_back(std::move(u));
+            s.full->units.push_back(std::move(lb.tables.units.front()));
+            s.full->abilities.objects.push_back(std::move(ab));
+            unit_index[t] = idx;
+        }
+        for (size_t i = first; i < unit_types.size(); ++i) out_unit_index.push_back(unit_index[unit_types[i]]);
+        return;
+    }
     for (size_t i = first; i < unit_types.size(); ++i) {
         const uint32_t t = unit_types[i];
         const auto it = unit_index.find(t);
@@ -1055,9 +1192,16 @@ BattleTables BattleCatalog::build_battle(const std::vector<uint32_t>& unit_types
 
 struct BattleCatalog::ModelCache {
     std::mutex mutex;
-    std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<ModelInfo>> entries;  // (type, mode code) -> info / null
-    std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<tactical::movement::AvoidModel>> avoid;  // (type, space)
+    std::map<std::pair<uint32_t, uint32_t>, std::shared_ptr<ModelInfo>> entries;  // (type, mode code) -> info / null
+    std::map<std::pair<uint32_t, uint32_t>, std::shared_ptr<tactical::movement::AvoidModel>> avoid;  // (type, space)
+    std::once_flag crc_once;
+    std::unique_ptr<TypeCrcIndex> crc_index;
 };
+
+const TypeCrcIndex& BattleCatalog::type_crc_index() const {
+    std::call_once(model_cache_->crc_once, [&] { model_cache_->crc_index = std::make_unique<TypeCrcIndex>(*types_); });
+    return *model_cache_->crc_index;
+}
 
 #ifdef ALAMO_SIM_HAVE_ASSETS
 namespace {
@@ -1066,7 +1210,7 @@ namespace {
 // through their bones' bind-pose transforms (centre 0, half 1 without one); COLLISIONBOX = the mesh of that name
 // (case-insensitive), its box the same way; collision meshes = their submesh triangles in model space (static vertices
 // through bind_world[attach bone], skinned vertices are model space already), ALO order, `SHIELD` flagged.
-std::unique_ptr<tactical::movement::AvoidModel> avoid_from_asset(const assets::ModelAsset& m) {
+std::unique_ptr<tactical::movement::AvoidModel> avoid_from_sim_model(const assets::SimModel& m) {
     namespace mv = tactical::movement;
     auto out = std::make_unique<mv::AvoidModel>();
     const auto& bw = m.skeleton.bind_world;
@@ -1074,9 +1218,10 @@ std::unique_ptr<tactical::movement::AvoidModel> avoid_from_asset(const assets::M
     auto f3 = [](const assets::Float3& v) { return mv::F3{v.x, v.y, v.z}; };
     bool any = false;
     assets::Aabb bound;
-    for (const assets::MeshInfo& mi : m.meshes) {
+    for (const assets::SimModel::Mesh& mi : m.meshes) {
         const assets::Aabb box = assets::transform_aabb(bone(mi.attach_bone), mi.file_bounds);
-        if (ascii_upper(mi.name) == "COLLISIONBOX" && box.valid()) {
+        const std::string uname = ascii_upper(mi.name);
+        if (uname == "COLLISIONBOX" && box.valid()) {
             out->has_collision_box = true;
             out->cbox_c = {(box.min.x + box.max.x) * 0.5f, (box.min.y + box.max.y) * 0.5f, (box.min.z + box.max.z) * 0.5f};
             out->cbox_h = {(box.max.x - box.min.x) * 0.5f, (box.max.y - box.min.y) * 0.5f, (box.max.z - box.min.z) * 0.5f};
@@ -1086,62 +1231,46 @@ std::unique_ptr<tactical::movement::AvoidModel> avoid_from_asset(const assets::M
             bound = any ? assets::merge(bound, box) : box;
             any = true;
         }
+        if (mi.collision_tris.empty()) continue;
         mv::AvoidModel::Mesh mesh;
-        mesh.name = ascii_upper(mi.name);
+        mesh.name = uname;
         mesh.shield = mesh.name == "SHIELD";
         mesh.bone_visible = mi.attach_bone >= m.skeleton.visible.size() || m.skeleton.visible[mi.attach_bone] != 0;  // S8 t13 ray set
-        bool first = true;
-        for (uint32_t si = mi.first_submesh; si < mi.first_submesh + mi.submesh_count && si < m.submeshes.size(); ++si) {
-            const assets::Submesh& sm = m.submeshes[si];
-            const size_t stride = assets::vertex_stride(sm.layout);
-            const assets::Mat3x4 xf = sm.skinned() ? assets::Mat3x4::identity() : bone(sm.attach_bone);
-            auto vert = [&](uint32_t i) {
-                float p[3] = {0.0f, 0.0f, 0.0f};
-                if (static_cast<size_t>(i) * stride + sizeof(p) <= sm.vertices.size())
-                    std::memcpy(p, sm.vertices.data() + static_cast<size_t>(i) * stride, sizeof(p));
-                return xf.transform_point({p[0], p[1], p[2]});
-            };
-            const size_t isz = assets::index_size(sm.index_type);
-            for (uint32_t k = 0; k + 2 < sm.index_count && (static_cast<size_t>(k) + 3) * isz <= sm.indices.size(); k += 3) {
-                for (uint32_t c = 0; c < 3; ++c) {
-                    uint32_t ix = 0;
-                    if (isz == 2) {
-                        uint16_t v16 = 0;
-                        std::memcpy(&v16, sm.indices.data() + static_cast<size_t>(k + c) * 2, 2);
-                        ix = v16;
-                    } else {
-                        std::memcpy(&ix, sm.indices.data() + static_cast<size_t>(k + c) * 4, 4);
-                    }
-                    const assets::Float3 q = vert(ix);
-                    mesh.tris.push_back(f3(q));
-                    if (first) {
-                        mesh.lo = mesh.hi = f3(q);
-                        first = false;
-                    } else {
-                        mesh.lo = {std::min(mesh.lo.x, q.x), std::min(mesh.lo.y, q.y), std::min(mesh.lo.z, q.z)};
-                        mesh.hi = {std::max(mesh.hi.x, q.x), std::max(mesh.hi.y, q.y), std::max(mesh.hi.z, q.z)};
-                    }
-                }
-            }
+        mesh.tris.reserve(mi.collision_tris.size());
+        mv::F3 lo = f3(mi.collision_tris[0]), hi = lo;
+        for (const assets::Float3& q : mi.collision_tris) {
+            const mv::F3 p = f3(q);
+            mesh.tris.push_back(p);
+            if (p.x < lo.x) lo.x = p.x;
+            if (p.y < lo.y) lo.y = p.y;
+            if (p.z < lo.z) lo.z = p.z;
+            if (p.x > hi.x) hi.x = p.x;
+            if (p.y > hi.y) hi.y = p.y;
+            if (p.z > hi.z) hi.z = p.z;
         }
-        if (!mesh.tris.empty()) out->meshes.push_back(std::move(mesh));
+        mesh.lo = lo;
+        mesh.hi = hi;
+        out->meshes.push_back(std::move(mesh));
     }
     if (any) {
         out->bound_c = {(bound.min.x + bound.max.x) * 0.5f, (bound.min.y + bound.max.y) * 0.5f, (bound.min.z + bound.max.z) * 0.5f};
         out->bound_h = {(bound.max.x - bound.min.x) * 0.5f, (bound.max.y - bound.min.y) * 0.5f, (bound.max.z - bound.min.z) * 0.5f};
     }
-    mv::avoid_build_index(*out);  // #111: the meshes' triangle index (performance only; same results)
+    mv::avoid_enable_lazy_index(*out);  // #109: build BVH / SSE2 ray blocks per mesh on first query
     return out;
 }
 
 // model_info's entry: bind-pose bounds, bones, _ALT index.
-std::unique_ptr<BattleCatalog::ModelInfo> info_from_asset(const assets::ModelAsset& m) {
+std::unique_ptr<BattleCatalog::ModelInfo> info_from_sim_model(const assets::SimModel& m) {
     auto info = std::make_unique<BattleCatalog::ModelInfo>();
     if (m.bounds.min.x <= m.bounds.max.x && m.bounds.min.y <= m.bounds.max.y && m.bounds.min.z <= m.bounds.max.z) {
         info->has_bounds = true;
         info->min[0] = m.bounds.min.x, info->min[1] = m.bounds.min.y, info->min[2] = m.bounds.min.z;
         info->max[0] = m.bounds.max.x, info->max[1] = m.bounds.max.y, info->max[2] = m.bounds.max.z;
     }
+    info->bones.reserve(m.skeleton.size());
+    info->bone_pos.reserve(m.skeleton.size());
+    info->bone_rot.reserve(m.skeleton.size());
     for (size_t b = 0; b < m.skeleton.size(); ++b) {
         info->bones.push_back(ascii_upper(m.skeleton.names[b]));
         const assets::Mat3x4& w = m.skeleton.bind_world[b];
@@ -1149,7 +1278,7 @@ std::unique_ptr<BattleCatalog::ModelInfo> info_from_asset(const assets::ModelAss
         info->bone_rot.push_back({w.m[0][0], w.m[0][1], w.m[0][2], w.m[1][0], w.m[1][1], w.m[1][2], w.m[2][0], w.m[2][1], w.m[2][2]});
     }
     // S8 t10 (0x12dca0 / 0x13f8c0): the highest digit after "_ALT" in the mesh names.
-    for (const assets::MeshInfo& mi : m.meshes) {
+    for (const assets::SimModel::Mesh& mi : m.meshes) {
         const std::string n = ascii_upper(mi.name);
         for (size_t i = 0; i + 5 <= n.size(); ++i)
             if (n.compare(i, 4, "_ALT") == 0 && n[i + 4] >= '0' && n[i + 4] <= '9') {
@@ -1194,10 +1323,10 @@ const tactical::movement::AvoidModel* BattleCatalog::avoid_model(uint32_t type, 
     }
     // Built outside the lock (preload loads files in parallel); two threads building the same key make the
     // same entry and the first one stored is kept.
-    std::unique_ptr<tactical::movement::AvoidModel> out;
+    std::shared_ptr<tactical::movement::AvoidModel> out;
     const std::string path = avoid_path(type, space);
-    assets::ModelAsset m;
-    if (!path.empty() && assets::load_model(*files_, path, m)) out = avoid_from_asset(m);
+    assets::SimModel m;
+    if (!path.empty() && assets::load_sim_model(*files_, path, m)) out = avoid_from_sim_model(m);
     std::lock_guard<std::mutex> lock(model_cache_->mutex);
     return model_cache_->avoid.emplace(key, std::move(out)).first->second.get();
 #else
@@ -1215,9 +1344,9 @@ bool BattleCatalog::space_model_half_extents(uint32_t type, float& half_x, float
 }
 
 int32_t BattleCatalog::ModelInfo::find(std::string_view bone) const {
-    const std::string key = ascii_upper(ascii_trim(bone));
+    const std::string_view key = ascii_trim(bone);
     for (size_t i = 0; i < bones.size(); ++i)
-        if (bones[i] == key) return static_cast<int32_t>(i);
+        if (ascii_iequals(bones[i], key)) return static_cast<int32_t>(i);
     return -1;
 }
 
@@ -1230,10 +1359,10 @@ const BattleCatalog::ModelInfo* BattleCatalog::model_info(uint32_t type, bool sp
         auto it = model_cache_->entries.find({type, code});
         if (it != model_cache_->entries.end()) return it->second.get();
     }  // built outside the lock, as avoid_model
-    std::unique_ptr<ModelInfo> info;
+    std::shared_ptr<ModelInfo> info;
     const std::string path = info_path(type, space, fallback);
-    assets::ModelAsset m;
-    if (!path.empty() && assets::load_model(*files_, path, m)) info = info_from_asset(m);
+    assets::SimModel m;
+    if (!path.empty() && assets::load_sim_model(*files_, path, m)) info = info_from_sim_model(m);
     std::lock_guard<std::mutex> lock(model_cache_->mutex);
     return model_cache_->entries.emplace(std::make_pair(type, code), std::move(info)).first->second.get();
 #else
@@ -1290,18 +1419,22 @@ void BattleCatalog::preload(std::span<const uint32_t> types, bool space, uint32_
     const RangeFn body = [&](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) {
             const auto& [path, wants] = *jobs[i];
-            assets::ModelAsset m;
-            const bool ok = !path.empty() && assets::load_model(*files_, path, m);
+            assets::SimModel m;
+            const bool ok = !path.empty() && assets::load_sim_model(*files_, path, m);
+            bool need_avoid = false, need_info = false;
+            for (const Want& w : wants) {
+                if (w.kind == kPreloadAvoid) need_avoid = true;
+                else need_info = true;
+            }
+            std::shared_ptr<tactical::movement::AvoidModel> built_avoid = ok && need_avoid ? avoid_from_sim_model(m) : nullptr;
+            std::shared_ptr<ModelInfo> built_info = ok && need_info ? info_from_sim_model(m) : nullptr;
+            std::lock_guard<std::mutex> lock(model_cache_->mutex);
             for (const Want& w : wants) {
                 if (w.kind == kPreloadAvoid) {
-                    std::unique_ptr<tactical::movement::AvoidModel> out = ok ? avoid_from_asset(m) : nullptr;
-                    std::lock_guard<std::mutex> lock(model_cache_->mutex);
-                    model_cache_->avoid.emplace(std::make_pair(w.type, sc), std::move(out));
+                    model_cache_->avoid.emplace(std::make_pair(w.type, sc), built_avoid);
                 } else {
-                    std::unique_ptr<ModelInfo> out = ok ? info_from_asset(m) : nullptr;
                     const uint32_t code = w.kind == kPreloadExtents ? (sc | 2u) : sc;
-                    std::lock_guard<std::mutex> lock(model_cache_->mutex);
-                    model_cache_->entries.emplace(std::make_pair(w.type, code), std::move(out));
+                    model_cache_->entries.emplace(std::make_pair(w.type, code), built_info);
                 }
             }
         }
@@ -1471,6 +1604,7 @@ int32_t BattleCatalog::hardpoint_on_model(int32_t base, uint32_t unit_type, Buil
     const int32_t idx = static_cast<int32_t>(s.d->hardpoints.size());
     s.d->hardpoints.push_back(std::move(h));
     s.full->fire_bones.push_back(s.full->fire_bones[static_cast<size_t>(base)]);
+    s.hp_keys.push_back(cache_key);
     s.hp_index[cache_key] = idx;
     return idx;
 }
@@ -1506,7 +1640,7 @@ void BattleCatalog::extend_battle(BattleBuild& b, const std::vector<uint32_t>& u
     // The new types' bone data, loaded in parallel before the serial build below finds it cached; their avoid models and
     // (land) stamp extents come from the same parse, for the setup steps that follow.
     preload_extend(b, std::span<const uint32_t>(unit_types).subspan(b.built));
-    build_units(unit_types, b.built, out_unit_index, b.state);
+    build_units(unit_types, b.built, out_unit_index, b.state, b.pf);
     b.built = unit_types.size();
 }
 

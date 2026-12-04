@@ -461,6 +461,23 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         }
     } land_grid_guard{land_grid_wait};
     const auto build_land_grid = [this, &pf](mv::PassabilityGrid& grid) {
+#ifdef ALAMO_SIM_HAVE_ASSETS
+        // #109: preload the map's LAND_OBSTACLE models (including Obstacle_Proxy_Type) in parallel once per file
+        // before stamp_map_obstacles queries their avoid models and extents, instead of loading each model serially
+        // (and twice, once for avoid_model and once for model_info) inside the map-object loop.
+        if (catalog_->files()) {
+            const objects::GameObjectTypes& ty = catalog_->types();
+            const TypeCrcIndex& index = catalog_->type_crc_index();
+            std::vector<uint32_t> obs_types;
+            for (const terrain::ObjectPlacement& o : map_.objects) {
+                const objects::TypeIndex t = index.find(o.type_crc);
+                if (t == objects::kNone || t >= ty.size()) continue;
+                if (!ty.has_behavior(t, objects::BehaviorSet::Union, 0x14)) continue;  // LAND_OBSTACLE
+                obs_types.push_back(mv::land_obstacle_footprint_type(ty, t));
+            }
+            if (!obs_types.empty()) catalog_->preload_models(obs_types, false, pf);
+        }
+#endif
         grid = mv::grid_from_map(map_);
         // battle host: model bounds for the LAND_OBSTACLE footprints without Obstacle_Width / _Height and the
         // Fine_Tune_Occupied_Passability ray (MOVEMENT 1.3; the same hooks as land_obstacle_attach).
@@ -505,7 +522,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // now) and the participants load in parallel here instead of one type at a time inside the spawns and stamps below
     // (the first battle tick's largest cost); results unchanged.
     if (catalog_->files()) {
-        const TypeCrcIndex index(catalog_->types());
+        const TypeCrcIndex& index = catalog_->type_crc_index();
         std::vector<uint32_t> types;
         types.reserve(map_.objects.size() + parts_.size());
         for (const terrain::ObjectPlacement& pl : map_.objects)
@@ -1189,36 +1206,60 @@ bool TacticalBattle::space_obstacle_attach(const TacticalMode& mode, objects::Ob
 // the behaviour through TacticalMode::spawn_death_clone's strip (Death_Clone_Is_Obstacle, MOVEMENT §1.3 [H]). Placement
 // stamps never stay under a placement id here: bt_map_load hands each to its object or unstamps it (skipped company,
 // no-spawn placeholder).
+namespace {
+bool land_obstacle_footprint_for(const objects::ObjectStore& st, objects::ObjectHandle h, const objects::GameObjectTypes& types,
+                                 const mv::MapStampHooks& hooks, std::vector<uint8_t>& none_cache, mv::ObstacleFootprint& out) {
+    const auto t = static_cast<uint32_t>(st.type(h));
+    if (t >= types.size() || none_cache[t]) return false;
+    const Vec3 p = st.position(h), f = st.facing(h);
+    // yaw of the facing Rz(yaw) (0, -1) = (sin yaw, -cos yaw): the map placements' convention (bt_map_load yaw_facing)
+    const float yaw = (f.x == 0.0f && f.y == 0.0f) ? 0.0f : dmath::atan2(f.x, -f.y) * (180.0f / dmath::kPiF);
+    if (!mv::land_obstacle_footprint(types, t, {p.x, p.y}, yaw, p.z, &hooks, out)) {
+        none_cache[t] = 1;  // const type data (sizes, proxy, ray model): never retried
+        return false;
+    }
+    // S8 t13 (MOVEMENT §1.3 "proxy bits"): the bits come from the object's own live behaviours (0x397350), never the proxy.
+    out.bits = mv::land_obstacle_bits(static_cast<uint32_t>(types.get(t, objects::tags::OverridePassability)), true,
+                                      st.has_behavior(h, kWallBehavior));
+    return true;
+}
+}  // namespace
+
 void TacticalBattle::land_obstacles_sync(const TacticalMode& mode, const ParallelFor& pf) {
     if (space_ || !movement_) return;
     const objects::ObjectStore& st = mode.primary();
     mv::PassabilityGrid& grid = movement_->grid();
     for (const mv::ObjectId id : grid.stamped_ids())
         if (id > 0 && !st.alive(st.find(id))) grid.unstamp(id);
+    // #109: batch multiple new LAND_OBSTACLE attaches (e.g., the 20 prebuilt skirmish base structures) into one
+    // PassabilityGrid::stamp_all call so all Fine_Tune ray samples run in one parallel loop instead of one per building.
+    std::vector<objects::ObjectHandle> pending;
     for (const objects::ObjectHandle h : st.behavior_table(objects::beh::LandObstacle).insertion)
-        if (st.alive(h) && !grid.stamped(st.id(h))) land_obstacle_attach(mode, h, pf);
+        if (st.alive(h) && !grid.stamped(st.id(h))) pending.push_back(h);
+    if (pending.size() <= 1) {
+        for (const objects::ObjectHandle h : pending) land_obstacle_attach(mode, h, pf);
+        return;
+    }
+    const objects::GameObjectTypes& types = catalog_->types();
+    if (land_obstacle_none_.size() != types.size()) land_obstacle_none_.assign(types.size(), 0);
+    const mv::MapStampHooks hooks = land_stamp_hooks(catalog_);
+    std::vector<std::pair<mv::ObjectId, mv::ObstacleFootprint>> batch;
+    batch.reserve(pending.size());
+    for (const objects::ObjectHandle h : pending) {
+        mv::ObstacleFootprint fp;
+        if (land_obstacle_footprint_for(st, h, types, hooks, land_obstacle_none_, fp)) batch.emplace_back(st.id(h), std::move(fp));
+    }
+    if (!batch.empty()) (void)grid.stamp_all(batch, pf);
 }
 
 bool TacticalBattle::land_obstacle_attach(const TacticalMode& mode, objects::ObjectHandle h, const ParallelFor& pf) {
     const objects::ObjectStore& st = mode.primary();
     if (space_ || !movement_ || !st.alive(h)) return false;
     const objects::GameObjectTypes& types = catalog_->types();
-    const auto t = static_cast<uint32_t>(st.type(h));
-    if (t >= types.size()) return false;
     if (land_obstacle_none_.size() != types.size()) land_obstacle_none_.assign(types.size(), 0);
-    if (land_obstacle_none_[t]) return false;
     const mv::MapStampHooks hooks = land_stamp_hooks(catalog_);
-    const Vec3 p = st.position(h), f = st.facing(h);
-    // yaw of the facing Rz(yaw) (0, -1) = (sin yaw, -cos yaw): the map placements' convention (bt_map_load yaw_facing)
-    const float yaw = (f.x == 0.0f && f.y == 0.0f) ? 0.0f : dmath::atan2(f.x, -f.y) * (180.0f / dmath::kPiF);
     mv::ObstacleFootprint fp;
-    if (!mv::land_obstacle_footprint(types, t, {p.x, p.y}, yaw, p.z, &hooks, fp)) {
-        land_obstacle_none_[t] = 1;  // const type data (sizes, proxy, ray model): never retried
-        return false;
-    }
-    // S8 t13 (MOVEMENT §1.3 "proxy bits"): the bits come from the object's own live behaviours (0x397350), never the proxy.
-    fp.bits = mv::land_obstacle_bits(static_cast<uint32_t>(types.get(t, objects::tags::OverridePassability)), true,
-                                     st.has_behavior(h, kWallBehavior));
+    if (!land_obstacle_footprint_for(st, h, types, hooks, land_obstacle_none_, fp)) return false;
     // the Fine_Tune rays (a whole-mesh test per 10-unit sample; a skirmish base structure has ~400 samples on
     // ~14k triangles) run through pf. The hook is const catalog data (as stamp_map_obstacles).
     movement_->grid().stamp(st.id(h), fp, pf);

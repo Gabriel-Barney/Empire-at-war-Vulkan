@@ -107,6 +107,7 @@ struct SynMesh {
     bool hidden = false;
     std::uint32_t bone = 0;
     std::vector<SynSub> subs;
+    bool collision = false;
 };
 struct SynBone {
     std::string name;
@@ -138,7 +139,7 @@ Bytes make_alo(const std::vector<SynBone>& bones, const std::vector<SynMesh>& me
         W mi;
         mi.put(static_cast<std::uint32_t>(m.subs.size()));
         for (int i = 0; i < 6; ++i) mi.put(float(i < 3 ? -1 : 1));
-        mi.put(0u).put(m.hidden ? 1u : 0u).put(0u).pad_to(128);
+        mi.put(0u).put(m.hidden ? 1u : 0u).put(m.collision ? 1u : 0u).pad_to(128);
         W nm;
         nm.str(m.name.c_str());
         Bytes payload = cat({chunk(0x401, nm.b, false), chunk(0x402, mi.b, false)});
@@ -1941,10 +1942,72 @@ void test_real_data() {
 }
 #endif
 
+void test_sim_model() {
+    SynSub sub{"MeshGloss.fx", "alD3dVertNU2", {}, {0, 1, 2}, {}, "tex_a.tga"};
+    sub.verts = {{{0, 0, 0}, {0, 0, 1}, {0, 0}, 0}, {{1, 0, 0}, {0, 0, 1}, {1, 0}, 0}, {{0, 2, 0}, {0, 0, 1}, {0, 1}, 0}};
+    SynMesh hull{"Hull_ALT2", false, 1, {sub}, true};
+    SynSub shadow{"MeshShadowVolume.fx", "alD3dVertN", {}, {0, 1, 2}, {}, ""};
+    shadow.verts = sub.verts;
+    SynMesh shmesh{"Shadow_LOD1", true, 0, {shadow}, false};
+    const Bytes file = make_alo({{"Root", -1, 0, 0, 0}, {"B", 0, 5, 0, 0}}, {hull, shmesh});
+
+    ModelAsset full;
+    SimModel sim;
+    std::string err;
+    CHECK(build_model(file, "syn", full, &err));
+    CHECK(build_sim_model(file, "syn", sim, &err));
+    CHECK(sim.skeleton.size() == full.skeleton.size());
+    for (size_t b = 0; b < full.skeleton.size(); ++b) {
+        CHECK(sim.skeleton.names[b] == full.skeleton.names[b]);
+        CHECK(sim.skeleton.parents[b] == full.skeleton.parents[b]);
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) CHECK(approx(sim.skeleton.bind_world[b].m[r][c], full.skeleton.bind_world[b].m[r][c]));
+    }
+    CHECK(approx(sim.bounds.min.x, full.bounds.min.x) && approx(sim.bounds.min.y, full.bounds.min.y) &&
+          approx(sim.bounds.min.z, full.bounds.min.z));
+    CHECK(approx(sim.bounds.max.x, full.bounds.max.x) && approx(sim.bounds.max.y, full.bounds.max.y) &&
+          approx(sim.bounds.max.z, full.bounds.max.z));
+    CHECK(sim.meshes.size() == full.meshes.size());
+    if (sim.meshes.size() == full.meshes.size()) {
+        for (size_t i = 0; i < full.meshes.size(); ++i) {
+            CHECK(sim.meshes[i].name == full.meshes[i].name);
+            CHECK(sim.meshes[i].collision_enabled == full.meshes[i].collision_enabled);
+            CHECK(sim.meshes[i].attach_bone == full.meshes[i].attach_bone);
+            CHECK(approx(sim.meshes[i].file_bounds.min.x, full.meshes[i].file_bounds.min.x));
+            CHECK(approx(sim.meshes[i].file_bounds.max.y, full.meshes[i].file_bounds.max.y));
+        }
+        CHECK(sim.meshes[0].collision_tris.size() == 3);
+        if (sim.meshes[0].collision_tris.size() == 3) {
+            CHECK(approx(sim.meshes[0].collision_tris[0].x, 5.f) && approx(sim.meshes[0].collision_tris[1].x, 6.f) &&
+                  approx(sim.meshes[0].collision_tris[2].y, 2.f));
+        }
+        CHECK(sim.meshes[1].collision_tris.empty());
+    }
+
+    // Legacy 128-byte vertex chunk + particle rejection + truncated error.
+    SynSub leg{"RSkinBumpColorize.fx", "alD3dVertB4I4NU2U3U3", {}, {0, 1, 2}, {2, 1}, ""};
+    leg.verts = sub.verts;
+    const Bytes leg_file =
+        make_alo({{"Root", -1, 0, 0, 0}, {"Hip", 0, 0, 0, 1}, {"Arm", 1, 2, 0, 0}}, {SynMesh{"Body", false, 0, {leg}, true}}, true);
+    ModelAsset leg_full;
+    SimModel leg_sim;
+    CHECK(build_model(leg_file, "leg", leg_full, &err));
+    CHECK(build_sim_model(leg_file, "leg", leg_sim, &err));
+    CHECK(leg_sim.meshes.size() == 1 && leg_sim.meshes[0].collision_tris.size() == 3);
+    CHECK(approx(leg_sim.bounds.max.y, leg_full.bounds.max.y));
+
+    const Bytes particle = chunk(0x900, chunk(0x1, {0, 0, 0, 0}, false), true);
+    CHECK(!build_sim_model(particle, "p", sim, &err));
+    Bytes broken = file;
+    broken.resize(broken.size() / 2);
+    CHECK(!build_sim_model(broken, "b", sim, &err) && !err.empty());
+}
+
 }  // namespace
 
 int main() {
     test_static_model();
+    test_sim_model();
     test_skinned_model();
     test_legacy_model();
     test_vertex_type_override();

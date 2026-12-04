@@ -10,14 +10,14 @@ namespace alamo::sim {
 // #109 (opt3f t01): the plan VMs that ai_begin's world loads, started as soon as the battle and its mode exist, with the
 // values BattleAi's constructor gives the world (its store, types, files, the host RNG, the campaign flag, the mode's
 // plan files). ai_begin hands them to BattleAi::start; the world builds them itself when they do not qualify.
-void CampaignBattles::ai_prebuild(SimHost& host, GameMode& mode) {
+void CampaignBattles::ai_prebuild(SimHost& host, GameMode& mode, bool space) {
     plan_prebuild_.reset();
     const TacticalAiSetup* s = opt_.tactical_ai.get();
-    if (!s || !battle_ || !s->defs || !s->equations || !s->files) return;
+    if (!s || !s->defs || !s->equations || !s->files) return;
     TacticalMode& tm = static_cast<TacticalMode&>(mode);
     plan_prebuild_ = ai::tactical::TacticalAiWorld::prebuild_plans(
-        tm.primary(), &tm.types(), *s->files, host.random(), !battle_->config().skirmish, *s->defs,
-        battle_->is_space() ? s->space_plans : s->land_plans,
+        tm.primary(), &tm.types(), *s->files, host.random(), !opt_.battle.skirmish, *s->defs,
+        space ? s->space_plans : s->land_plans,
         // Ai priority: every worker the setup leaves idle (critical work still comes first), not the background cap's half
         jobs::make_background_start(host.jobs(), jobs::Priority::Ai));
 }

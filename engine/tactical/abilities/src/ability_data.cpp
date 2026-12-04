@@ -67,29 +67,78 @@ uint8_t light_effect_type_from_name(std::string_view name) {
 }
 
 namespace {
-std::string_view last_text(const data::XmlNode& e, std::string_view tag) {
-    return data::xml_values::text(e, tag, data::xml_values::kAbility);
+// #109: Single-pass direct-child index for kAbility XML elements (descend=false, skip_tbd=false).
+// parse_unit_ability / parse_special_ability / parse_class_fields query ~30-145 tags against ~10 children;
+// indexing once with a 64-bit bloom filter turns absent-tag probes into a single bit test with identical semantics.
+constexpr uint32_t ci_tag_hash(std::string_view s) {
+    uint32_t h = 2166136261u;
+    for (const char c : s) {
+        const unsigned char lc = (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c - 'A' + 'a') : static_cast<unsigned char>(c);
+        h = (h ^ lc) * 16777619u;
+    }
+    return h;
 }
-float f_or(const data::XmlNode& e, std::string_view tag, float fallback) {
-    return data::xml_values::float_or(e, tag, fallback, data::xml_values::kAbility);
+
+struct AbilityFields {
+    struct Entry {
+        uint32_t hash = 0;
+        std::string_view name;
+        std::string_view value;
+    };
+    uint64_t bloom = 0;
+    std::vector<Entry> entries;
+
+    explicit AbilityFields(const data::XmlNode& e) {
+        entries.reserve(24);
+        for (data::XmlNode c = e.first_child(); c; c = c.next_sibling()) {
+            if (c.first_child()) continue;  // kAbility: direct leaf elements only
+            const std::string_view v = c.text_trimmed();
+            if (v.empty()) continue;        // kAbility: empty ignored, TBD kept
+            const std::string_view n = c.name();
+            const uint32_t h = ci_tag_hash(n);
+            bloom |= uint64_t{1} << (h & 63u);
+            entries.push_back({h, n, v});
+        }
+    }
+
+    std::string_view last(std::string_view tag) const {
+        const uint32_t h = ci_tag_hash(tag);
+        if ((bloom & (uint64_t{1} << (h & 63u))) == 0) return {};
+        for (size_t i = entries.size(); i-- > 0;)
+            if (entries[i].hash == h && ascii_iequals(entries[i].name, tag)) return entries[i].value;
+        return {};
+    }
+
+    std::string list(std::string_view tag) const {
+        const uint32_t h = ci_tag_hash(tag);
+        if ((bloom & (uint64_t{1} << (h & 63u))) == 0) return {};
+        std::string out;
+        for (const Entry& x : entries) {
+            if (x.hash != h || !ascii_iequals(x.name, tag)) continue;
+            if (!out.empty()) out += ',';
+            out += x.value;
+        }
+        return out;
+    }
+};
+
+std::string_view last_text(const AbilityFields& e, std::string_view tag) { return e.last(tag); }
+float f_or(const AbilityFields& e, std::string_view tag, float fallback) {
+    const std::string_view v = e.last(tag);
+    return v.empty() ? fallback : data::xml_values::to_float(v);
 }
-int32_t i_or(const data::XmlNode& e, std::string_view tag, int32_t fallback) {
-    return data::xml_values::int_or(e, tag, fallback, data::xml_values::kAbility);
+int32_t i_or(const AbilityFields& e, std::string_view tag, int32_t fallback) {
+    const std::string_view v = e.last(tag);
+    return v.empty() ? fallback : data::xml_values::to_int(v);
 }
-bool b_or(const data::XmlNode& e, std::string_view tag, bool fallback) {
-    return data::xml_values::bool_or(e, tag, fallback, data::xml_values::kAbility);
+bool b_or(const AbilityFields& e, std::string_view tag, bool fallback) {
+    const std::string_view v = e.last(tag);
+    return v.empty() ? fallback : data::xml_values::to_bool(v);
 }
-std::string s_or(const data::XmlNode& e, std::string_view tag) { return std::string(last_text(e, tag)); }
+std::string s_or(const AbilityFields& e, std::string_view tag) { return std::string(e.last(tag)); }
 // A list field (type or bone-name lists): every occurrence appends (MCX1_RE_ANSWERS Q1: repeated list = append), joined
 // with a comma for data::split_list.
-std::string list_text(const data::XmlNode& e, std::string_view tag) {
-    std::string out;
-    for (std::string_view v : data::xml_values::texts(e, tag, data::xml_values::kAbility)) {
-        if (!out.empty()) out += ',';
-        out += v;
-    }
-    return out;
-}
+std::string list_text(const AbilityFields& e, std::string_view tag) { return e.list(tag); }
 
 std::vector<int32_t> type_list(std::string_view text, const AbilityResolvers& r) {
     std::vector<int32_t> out;
@@ -104,24 +153,24 @@ bool is_projectile_name(std::string_view n, const AbilityResolvers& r) {
     if (r.is_projectile) return r.is_projectile(n);
     return n.size() >= 4 && iequals(n.substr(0, 4), "Proj");  // [port] naming convention fallback
 }
-int32_t projectile_of(const data::XmlNode& e, std::string_view tag, const AbilityResolvers& r) {
+int32_t projectile_of(const AbilityFields& e, std::string_view tag, const AbilityResolvers& r) {
     const std::string_view n = data::trim(last_text(e, tag));
     if (n.empty() || !r.projectile) return -1;
     return r.projectile(n);
 }
-int32_t object_of(const data::XmlNode& e, std::string_view tag, const AbilityResolvers& r) {
+int32_t object_of(const AbilityFields& e, std::string_view tag, const AbilityResolvers& r) {
     const std::string_view n = data::trim(last_text(e, tag));
     if (n.empty() || !r.object_type) return -1;
     return r.object_type(n);
 }
 // First present tag of a list (classes spell the same field differently).
-float f_any(const data::XmlNode& e, std::initializer_list<std::string_view> tags, float fallback) {
+float f_any(const AbilityFields& e, std::initializer_list<std::string_view> tags, float fallback) {
     for (std::string_view t : tags)
         if (const std::string_view v = last_text(e, t); !v.empty()) return data::xml_values::to_float(v);
     return fallback;
 }
 
-void parse_class_fields(const data::XmlNode& e, SpecialAbilityDesc& s, const AbilityResolvers& r) {
+void parse_class_fields(const AbilityFields& e, SpecialAbilityDesc& s, const AbilityResolvers& r) {
     // Activation_Chance: one value, or a flat (x, y) list read as a CubicInterpolator (§2.3.7, §3.3).
     {
         std::vector<float> v;
@@ -358,13 +407,14 @@ uint32_t parse_projectile_categories(std::string_view text) {
     return m;
 }
 
-bool parse_unit_ability(const data::XmlNode& e, UnitAbilityRecord& out, const AbilityResolvers& r,
+bool parse_unit_ability(const data::XmlNode& node, UnitAbilityRecord& out, const AbilityResolvers& r,
                         std::vector<std::string>* diag) {
     out = UnitAbilityRecord{};
+    const AbilityFields e(node);
     const std::string_view type_name = last_text(e, "Type");
     out.type = ability_type_from_name(type_name);
     if (out.type == 0) {
-        note(diag, e, "unknown Unit_Ability Type '" + std::string(type_name) + "'");
+        note(diag, node, "unknown Unit_Ability Type '" + std::string(type_name) + "'");
         return false;
     }
     out.combat.ability_type = out.type;
@@ -384,7 +434,7 @@ bool parse_unit_ability(const data::XmlNode& e, UnitAbilityRecord& out, const Ab
     out.max_spawned_objects = i_or(e, "Max_Num_Spawned_Objects", -1);  // [port] absent: no cap
     out.bomb_countdown_seconds = f_or(e, "Bomb_Countdown_Seconds", 0.0f);
     out.area_effect_decal_distance = f_or(e, "Area_Effect_Decal_Distance", 0.0f);
-    for (data::XmlNode c : e.children("Projectile_Types_Override"))
+    for (data::XmlNode c : node.children("Projectile_Types_Override"))
         for (std::string_view n : data::split_list(c.text_trimmed())) {
             out.projectile_override_names.emplace_back(n);
             out.projectile_override.push_back(r.projectile ? r.projectile(n) : -1);
@@ -403,14 +453,14 @@ bool parse_unit_ability(const data::XmlNode& e, UnitAbilityRecord& out, const Ab
         if (is_projectile_name(out.spawned_object_type, r) && r.projectile) out.spawned_projectile = r.projectile(out.spawned_object_type);
     }
     out.target_types = type_list(list_text(e, "Target_Types"), r);
-    for (data::XmlNode c : e.children("Owner_Attachment_Bone"))  // REMAINING_GAPS §5.2
+    for (data::XmlNode c : node.children("Owner_Attachment_Bone"))  // REMAINING_GAPS §5.2
         for (std::string_view n : data::split_list(c.text_trimmed())) out.owner_attachment_bones.emplace_back(n);
     out.combat.range_override = f_or(e, "Targeting_Max_Attack_Distance", 0.0f);
     out.combat.inaccuracy_override = f_or(e, "Targeting_Fire_Inaccuracy_Fixed_Radius_Override", 0.0f);
     out.armor_type_name = s_or(e, "Armor_Type");
     if (!out.armor_type_name.empty() && r.armor) out.combat.armor_override = r.armor(out.armor_type_name);
     // <Mod_Multiplier>KIND_MULTIPLIER, value</Mod_Multiplier>, value with an optional trailing 'f'.
-    for (data::XmlNode c : e.children("Mod_Multiplier")) {
+    for (data::XmlNode c : node.children("Mod_Multiplier")) {
         const auto pr = data::parse_pair(c.text_trimmed());
         const uint8_t k = pr ? mod_kind_from_name(pr->first) : uint8_t{0};
         const auto v = pr ? data::parse_float(pr->second) : std::nullopt;
@@ -420,7 +470,7 @@ bool parse_unit_ability(const data::XmlNode& e, UnitAbilityRecord& out, const Ab
         }
         out.combat.mult[static_cast<size_t>(k) - 1] = *v;
     }
-    for (data::XmlNode c : e.children("Mod_Flag")) {
+    for (data::XmlNode c : node.children("Mod_Flag")) {
         const auto pr = data::parse_pair(c.text_trimmed());
         const uint8_t k = pr ? mod_flag_from_name(pr->first) : uint8_t{0};
         const std::optional<bool> v = pr ? std::optional<bool>(data::xml_values::to_bool(pr->second)) : std::nullopt;
@@ -444,21 +494,22 @@ std::vector<UnitAbilityRecord> parse_unit_abilities(const data::XmlNode& type_el
     return out;
 }
 
-SpecialAbilityDesc parse_special_ability(const data::XmlNode& e, const AbilityResolvers& r, std::vector<std::string>* diag) {
+SpecialAbilityDesc parse_special_ability(const data::XmlNode& node, const AbilityResolvers& r, std::vector<std::string>* diag) {
     SpecialAbilityDesc s;
-    s.class_tag = std::string(e.name());
-    s.cls = special_class_from_tag(e.name());
-    s.name = std::string(e.attribute("Name"));
+    s.class_tag = std::string(node.name());
+    s.cls = special_class_from_tag(node.name());
+    s.name = std::string(node.attribute("Name"));
     s.name_crc = s.name.empty() ? 0u : name_crc(s.name);
     // mcx1 t10 (MCX1_RE_ANSWERS Q1, 0x48d340): without a Name attribute the original logs an error and parses no field
     // of the ability (the object is still created); every shipped ability has one.
     if (s.name.empty()) {
-        note(diag, e, "special ability <" + s.class_tag + "> has no Name attribute: none of its fields is read");
+        note(diag, node, "special ability <" + s.class_tag + "> has no Name attribute: none of its fields is read");
         return s;
     }
+    const AbilityFields e(node);
     const std::string_view style = last_text(e, "Activation_Style");
     s.style = activation_style_from_name(style);
-    if (!style.empty() && s.style == ActivationStyle::None) note(diag, e, "unknown Activation_Style '" + std::string(style) + "'");
+    if (!style.empty() && s.style == ActivationStyle::None) note(diag, node, "unknown Activation_Style '" + std::string(style) + "'");
     s.initially_enabled = b_or(e, "Initially_Enabled", true);
     s.applicable_categories = parse_category_mask(last_text(e, "Applicable_Unit_Categories"), r, diag);
     s.applicable_types = type_list(list_text(e, "Applicable_Unit_Types"), r);
@@ -516,7 +567,7 @@ SpecialAbilityDesc parse_special_ability(const data::XmlNode& e, const AbilityRe
     parse_class_fields(e, s, r);  // OI abilities (service_interval stays -1: per class)
     // mcx4 (MCX4_T10_RE_ANSWERS §15, post-parse 0x71c670): Damage_Radius >= Chase_Radius is reported and the two swapped.
     if (s.cls == SpecialClass::BuzzDroids && s.damage_range >= s.chase_radius) {
-        note(diag, e, "Buzz_Droids_Ability '" + s.name + "': Damage_Radius must be less than Chase_Radius (swapped)");
+        note(diag, node, "Buzz_Droids_Ability '" + s.name + "': Damage_Radius must be less than Chase_Radius (swapped)");
         std::swap(s.damage_range, s.chase_radius);
     }
     // R5 jamming visual (presentation only): Blob_* / Owner_Particle_* of Sensor_Jamming_Ability.

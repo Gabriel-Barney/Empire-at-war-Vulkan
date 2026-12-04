@@ -53,7 +53,11 @@ public:
     static int64_t cell_of(float x, float y);
 
 private:
-    std::vector<std::pair<uint32_t, int32_t>> first_;  // sorted (packed cell, first zone index)
+    // #109: dense 2D cell grid when the zones' cell bounding box is compact (O(N) build, O(1) lookup); falls back to
+    // the sorted sparse vector otherwise. Same answers (first zone in list order holding the cell, else -1).
+    uint32_t grid_x0_ = 0, grid_y0_ = 0, grid_w_ = 0, grid_h_ = 0;
+    std::vector<int32_t> grid_;
+    std::vector<std::pair<uint32_t, int32_t>> first_;  // fallback: sorted (packed cell, first zone index)
 };
 
 #if defined(ALAMO_AI_TACTICAL_HAVE_TERRAIN)

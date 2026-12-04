@@ -183,6 +183,8 @@ struct UnitDesc {
 // with locomotor_kind_from_type(types, type_index, mode) (special_locomotors.hpp), so existing hosts keep their
 // behaviour (and synced draws) until they route the kind. The Uses_Multiple_Locomotors fields are filled too; they act
 // only when the host asks for the swap (use_secondary_locomotor / MoveOrder::switch_locomotor).
+// Radius only (Custom_Soft_Footprint_Radius * Scale_Factor, else UnitCollisionClass default), matching unit_desc_from_type.
+float unit_radius_from_type(const objects::GameObjectTypes& types, uint32_t type_index);
 UnitDesc unit_desc_from_type(const objects::GameObjectTypes& types, uint32_t type_index);
 
 }  // namespace alamo::tactical::movement

@@ -159,7 +159,7 @@ void TacticalBattle::prepare_models(const BattleCatalog& catalog, const galactic
                 use(t);
                 for (const auto& [mt, n] : ti.members) use(mt);
             }
-    const TypeCrcIndex index(types);
+    const TypeCrcIndex& index = catalog.type_crc_index();
     const auto placed = [&](objects::TypeIndex t) {
         use(static_cast<uint32_t>(t));
         if (pad_behavior() == objects::kNoBehavior || !types.has_behavior(t, objects::BehaviorSet::Union, pad_behavior())) return;
@@ -221,7 +221,7 @@ void TacticalBattle::prepare_models(const BattleCatalog& catalog, const galactic
 void TacticalBattle::bt_add_pad_types(const terrain::MapData& map) {
     if (pad_behavior() == objects::kNoBehavior) return;
     const objects::GameObjectTypes& types = catalog_->types();
-    const TypeCrcIndex index(types);
+    const TypeCrcIndex& index = catalog_->type_crc_index();
     std::vector<uint32_t> pads;
     for (const terrain::ObjectPlacement& pl : map.objects) {
         const objects::TypeIndex t = index.find(pl.type_crc);
@@ -1140,7 +1140,7 @@ void TacticalBattle::bt_map_prepass() {
     // UMP_TYBER_ZANN). The dropped placements leave map_ (no grid stamp, no spawn). The kept placements' selectable / mobile
     // types and every Map_Load_Spawn_Table entry join the battle tables.
     const objects::GameObjectTypes& types = catalog_->types();
-    const TypeCrcIndex index(types);
+    const TypeCrcIndex& index = catalog_->type_crc_index();
     const int32_t base = req_.base_level, def = req_.info.defender, att = req_.info.attacker;
     auto can_control = [this](int32_t o) {
         const uint32_t f = galaxy_->players()[static_cast<size_t>(o)].faction;
@@ -1295,14 +1295,22 @@ SimAnimation* TacticalBattle::bt_map_models() {
 
 std::vector<objects::TypeIndex> TacticalBattle::bt_map_model_types() const {
     const objects::GameObjectTypes& types = catalog_->types();
-    const TypeCrcIndex index(types);
+    const TypeCrcIndex& index = catalog_->type_crc_index();
     std::vector<objects::TypeIndex> out;
-    out.reserve(map_.objects.size());
+    // bit 1: pushed to `out`; bit 2: spawn_table(types, t) expanded (a type seen first as a spawn target may also
+    // appear as a direct placement later).
+    std::vector<uint8_t> seen(types.size(), 0);
     for (const terrain::ObjectPlacement& pl : map_.objects) {
         const objects::TypeIndex t = index.find(pl.type_crc);
-        if (t == objects::kNone || t >= types.size()) continue;
-        out.push_back(t);
-        for (const auto& [x, w] : spawn_table(types, t)) out.push_back(x);
+        if (t == objects::kNone || t >= types.size() || (seen[t] & 2u)) continue;
+        if (!(seen[t] & 1u)) out.push_back(t);
+        seen[t] |= 3u;
+        for (const auto& [x, w] : spawn_table(types, t)) {
+            if (x < types.size() && !(seen[x] & 1u)) {
+                seen[x] |= 1u;
+                out.push_back(x);
+            }
+        }
     }
     return out;
 }
@@ -1332,7 +1340,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
     // MARKER objects with an owner are remembered for §3.2 (bt_markers_); the start markers are also recognised by name
     // when the type is missing from the data [port: synthetic maps].
     const objects::GameObjectTypes& types = catalog_->types();
-    const TypeCrcIndex index(types);
+    const TypeCrcIndex& index = catalog_->type_crc_index();
     static const objects::BehaviorTypeId kMarker = objects::behavior_type_id("MARKER");
     static const objects::BehaviorTypeId kUnitAi = objects::behavior_type_id("UNIT_AI");
     const auto& names = types.raw().types().name_crc;

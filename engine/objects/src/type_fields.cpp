@@ -1,7 +1,6 @@
 #include "alamo/objects/type_fields.hpp"
 
 #include <string>
-#include <unordered_map>
 
 #include "alamo/core/hash.hpp"
 #include "alamo/data/values.hpp"
@@ -16,18 +15,64 @@ bool is_type_segment(const FieldSchema& r) {
     return r.table == 0 && (r.owner == "GameObjectType" || r.owner == "SpaceProp" || r.owner == "HeroUnit");
 }
 
+// Normalized (ASCII upper-case, '/' -> '\\') FNV-1a hash matching normalize_name / iequals without allocating.
+inline uint32_t hash_norm_tag(std::string_view s) noexcept {
+    uint64_t h = kFnv1a64Offset;
+    for (const char ch : s) {
+        unsigned char c = static_cast<unsigned char>(ch);
+        if (c >= 'a' && c <= 'z') c = static_cast<unsigned char>(c - ('a' - 'A'));
+        else if (c == '/') c = '\\';
+        h ^= c;
+        h *= kFnv1a64Prime;
+    }
+    return static_cast<uint32_t>(h ^ (h >> 32));
+}
+
 struct FieldIndexTable {
+    static constexpr uint32_t kEmpty = 0xFFFFFFFFu;
+    struct Slot {
+        uint32_t hash = 0;
+        uint32_t index = kEmpty;
+    };
     std::vector<TypeField> fields;
-    std::unordered_map<std::string, uint32_t> by_tag;  // lookup only
+    std::vector<Slot> slots;
+    uint32_t mask = 0;
+
     FieldIndexTable() {
         const auto rows = field_schema();
+        fields.reserve(rows.size());
+        uint32_t cap = 64;
+        while (cap < rows.size() * 2u) cap <<= 1u;
+        slots.assign(cap, Slot{});
+        mask = cap - 1u;
         for (uint32_t i = 0; i < static_cast<uint32_t>(rows.size()); ++i) {
             if (!is_type_segment(rows[i])) continue;
-            const auto [it, inserted] = by_tag.emplace(normalize_name(rows[i].tag), static_cast<uint32_t>(fields.size()));
-            (void)it;
-            if (!inserted) continue;  // a tag listed twice keeps its first row
-            fields.push_back({rows[i].tag, rows[i].code, i, conv_of_code(rows[i].code), merge_of_code(rows[i].code)});
+            const std::string_view tag = rows[i].tag;
+            const uint32_t h = hash_norm_tag(tag);
+            uint32_t pos = h & mask;
+            bool duplicate = false;
+            while (slots[pos].index != kEmpty) {
+                if (slots[pos].hash == h && iequals(fields[slots[pos].index].tag, tag)) {
+                    duplicate = true;
+                    break;
+                }
+                pos = (pos + 1u) & mask;
+            }
+            if (duplicate) continue;  // a tag listed twice keeps its first row
+            const uint32_t idx = static_cast<uint32_t>(fields.size());
+            fields.push_back({tag, rows[i].code, i, conv_of_code(rows[i].code), merge_of_code(rows[i].code)});
+            slots[pos] = {h, idx};
         }
+    }
+
+    uint32_t find(std::string_view tag) const noexcept {
+        const uint32_t h = hash_norm_tag(tag);
+        uint32_t pos = h & mask;
+        while (slots[pos].index != kEmpty) {
+            if (slots[pos].hash == h && iequals(fields[slots[pos].index].tag, tag)) return slots[pos].index;
+            pos = (pos + 1u) & mask;
+        }
+        return kEmpty;
     }
 };
 
@@ -79,11 +124,7 @@ Merge merge_of_code(uint8_t code) {
 
 std::span<const TypeField> type_fields() { return table().fields; }
 
-uint32_t find_type_field(std::string_view tag) {
-    const auto& m = table().by_tag;
-    const auto it = m.find(normalize_name(tag));
-    return it == m.end() ? 0xFFFFFFFFu : it->second;
-}
+uint32_t find_type_field(std::string_view tag) { return table().find(tag); }
 
 int32_t c_atoi(std::string_view s) { return data::xml_values::c_atoi(s); }
 

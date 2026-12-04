@@ -10,6 +10,7 @@
 // Scale_Factor. No pitch / roll.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -55,12 +56,19 @@ struct AvoidModel {
         // (never a hit). Empty: the plain loop. Performance only: the 4-wide test is the same float operations in the
         // same order, so the same answer.
         std::vector<float> ray_blocks;
+        // #109: when set by avoid_enable_lazy_index, visit_triangles builds nodes/order on first call and avoid_ray_any
+        // builds ray_blocks on first call, thread-safely via call_once (same acceleration data, skipped for models that
+        // are never ray-tested).
+        struct LazyIndex;
+        std::shared_ptr<LazyIndex> lazy;
     };
     std::vector<Mesh> meshes;
 };
 // #111: builds Mesh::nodes / order for every mesh of more than a few triangles (the host calls it once per model, after
 // the meshes are filled). Deterministic; results of the tests below are unchanged.
 void avoid_build_index(AvoidModel& m);
+// #109: defers avoid_build_index's BVH and ray-block work per mesh until the first query that uses each.
+void avoid_enable_lazy_index(AvoidModel& m);
 
 // One member of the avoidance tree at query time.
 struct AvoidObstacle {

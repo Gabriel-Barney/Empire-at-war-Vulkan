@@ -205,10 +205,8 @@ uint64_t PassabilityGrid::sample_total(const ObstacleFootprint& fp, uint32_t& ro
     return static_cast<uint64_t>(row) * (static_cast<uint64_t>(ny) + 1);
 }
 
-int64_t PassabilityGrid::sample_cell(const ObstacleFootprint& fp, uint32_t row, uint32_t k) const {
+int64_t PassabilityGrid::sample_cell(const ObstacleFootprint& fp, V2 dir, V2 left, uint32_t row, uint32_t k) const {
     const uint32_t i = k % row, j = k / row;
-    const V2 dir = dir_from_deg(fp.yaw_deg);
-    const V2 left = perp_left(dir);
     const float ly = fp.y_offset + std::min(static_cast<float>(j) * 10.0f, fp.height);
     const float lx = fp.x_offset + std::min(static_cast<float>(i) * 10.0f, fp.width);
     const V2 p = fp.position + dir * lx + left * ly;
@@ -227,17 +225,19 @@ void PassabilityGrid::sample_cells(const ObstacleFootprint& fp, std::vector<uint
     uint32_t row = 0;
     const uint64_t total = sample_total(fp, row);
     if (total == 0) return;
+    const V2 dir = dir_from_deg(fp.yaw_deg);
+    const V2 left = perp_left(dir);
     if (pf && fp.fine_tune && total <= (uint64_t{1} << 24)) {
         // the Fine_Tune rays through pf, one result per sample, collected in the serial loop's sample order.
         std::vector<int64_t> cell(static_cast<size_t>(total), -1);
         (*pf)(static_cast<uint32_t>(total), 8, [&](uint32_t begin, uint32_t end) {
-            for (uint32_t k = begin; k < end; ++k) cell[k] = sample_cell(fp, row, k);
+            for (uint32_t k = begin; k < end; ++k) cell[k] = sample_cell(fp, dir, left, row, k);
         });
         for (const int64_t c : cell)
             if (c >= 0) out.push_back(static_cast<uint32_t>(c));
     } else {
         for (uint32_t k = 0; k < total; ++k)
-            if (const int64_t c = sample_cell(fp, row, k); c >= 0) out.push_back(static_cast<uint32_t>(c));
+            if (const int64_t c = sample_cell(fp, dir, left, row, k); c >= 0) out.push_back(static_cast<uint32_t>(c));
     }
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
@@ -279,13 +279,18 @@ std::vector<uint32_t> PassabilityGrid::stamp_all(std::span<const std::pair<Objec
         for (size_t i = 0; i < list.size(); ++i) first[i + 1] = first[i] + sample_total(list[i].second, rows[i]);
         const uint64_t total = first.back();
         if (total <= (uint64_t{1} << 26)) {
+            std::vector<V2> dirs(list.size()), lefts(list.size());
+            for (size_t i = 0; i < list.size(); ++i) {
+                dirs[i] = dir_from_deg(list[i].second.yaw_deg);
+                lefts[i] = perp_left(dirs[i]);
+            }
             std::vector<int64_t> cell(static_cast<size_t>(total), -1);
             pf(static_cast<uint32_t>(total), 16, [&](uint32_t begin, uint32_t end) {
                 // the entry holding sample `begin`, then walk forward
                 size_t e = static_cast<size_t>(std::upper_bound(first.begin(), first.end(), uint64_t{begin}) - first.begin()) - 1;
                 for (uint32_t k = begin; k < end; ++k) {
                     while (k >= first[e + 1]) ++e;
-                    cell[k] = sample_cell(list[e].second, rows[e], static_cast<uint32_t>(k - first[e]));
+                    cell[k] = sample_cell(list[e].second, dirs[e], lefts[e], rows[e], static_cast<uint32_t>(k - first[e]));
                 }
             });
             for (size_t i = 0; i < list.size(); ++i) {
