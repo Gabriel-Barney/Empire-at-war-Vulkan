@@ -506,13 +506,15 @@ void MovementSystem::step_flying(Unit& u, uint32_t frame, SimRng& rng) {
                     // [port] the issued move (0x41fd30 kind 4) does not replace the formation destination sm.dest
                     // (the destination kinds of 0x583680 are open), so the loiter stays around the ordered point.
                     point = flying_loiter_reissue(u.m.pos, s.dest, u.m.yaw, L, rng, s.turn_back);
+                    u.formation_speed = u.sp.min_speed;  // 0x4205a0 (the air planner caps its plan speed with it)
                 }
+                // #905 (0x63e2b0 [H]): the attack-target branch issues its move (0x41fd30) without 0x4205a0, so the
+                // formation speed stays as it was: the strafing passes fly at the formation's speed, not Min_Speed
                 u.goal = point;
                 u.has_goal = true;
                 u.need_path = true;
                 u.arrived = false;
                 u.start_frame = frame + 1;
-                u.formation_speed = u.sp.min_speed;  // 0x4205a0 (the air planner caps its plan speed with it)
                 s.idle_frames = 0;
             }
             break;

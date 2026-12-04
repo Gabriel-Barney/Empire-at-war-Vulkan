@@ -162,10 +162,12 @@ struct MovementConfig {
     MoveMode mode = MoveMode::Land;
     MovementConstants constants;
     MovementClassTable classes;
-    // #648 (#482 slice 1; docs/SIMULATION.md tier 2, off until the retail probe agrees): an air-led land attack formation
-    // (formation type 2) takes 0x417520's type-2 goal at the re-plans that follow the order (attack_plan, reason >= 2).
-    // Off: an air lead keeps the plain move the slot loop gave (the behaviour before #648).
-    bool air_formation_approach = false;
+    // #648 (#482 slice 1): an air-led land attack formation (formation type 2) takes 0x417520's type-2 goal at the re-plans
+    // that follow the order (attack_plan, reason >= 2). #905: on by default - 0x4192b0's re-path calls 0x417520(..., 2)
+    // whatever the formation type (legacy docs/re/FIGHTER_FLYING.md §4.11 E [H]), and with the strafing run (a flyer's stop
+    // keeps its speed) flying formations re-path at their updates, so retail reaches it. Off: an air lead keeps the plain
+    // move the slot loop gave (the behaviour before #648; unit tests compare the two).
+    bool air_formation_approach = true;
 };
 
 // #649 (#482 slice 2): 0x417520's speed fit for the type-2 plan request (read 2026-11-26 [H] structure). The lead at `pos`
