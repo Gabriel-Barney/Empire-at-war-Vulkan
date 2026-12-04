@@ -17,6 +17,9 @@
 
 namespace {
 
+// #1170: BattleConfig::skip_human_units of space_battle (player 0, the defender, is the human player).
+bool g_skip_human = false;
+
 // A land battle on S10_B (invaded by player 1's S10_Squad company from planet 2). `per_tick(b, tm, host)` runs after every
 // host tick once the battle exists; it returns false to stop.
 template <class F>
@@ -107,6 +110,7 @@ void space_battle(Data& d, uint32_t max_frames, F per_tick, float retreat_countd
     opt.battle.max_frames = max_frames;
     opt.battle.order_interval = 0;
     opt.battle.fog = false;
+    opt.battle.skip_human_units = g_skip_human;
     CampaignBattles battles(host, crules, *d.catalog,
                             [backdrop](const std::string& name, terrain::MapData& m) {
                                 if (name != "S10_Space_B") return false;
@@ -823,6 +827,89 @@ void test_land_reinforce_cap() {
     CHECK(used_empty == 3.0f && block_empty == commands::RejectReason::None && dropped);
 }
 
+// #1170 (docs/DECISIONS.md "The empty-side auto-deploy is the stand-in's"): a space battle where the human defender
+// (player 0) holds 8 more corvettes than its unit cap places; every unit of its side dies at frame 1. With
+// skip_human_units its reserves stay in the pool (retail: reserves never count for victory 0xb, BATTLE_TRANSITIONS §3.1a
+// item 1 [H]) and the battle ends; without it (the stand-in drives that side) the side still gets its next pool unit.
+struct EmptySideRun {
+    size_t pool_before = 0, pool_after = 0;
+    bool finished = false;  // a victory declared (or the battle over)
+};
+
+EmptySideRun run_empty_side(Data& d, bool human) {
+    EmptySideRun out;
+    bool wiped = false;
+    uint32_t mark = 0;
+    g_skip_human = human;
+    std::vector<galactic::StartingForce> extra;
+    for (int i = 0; i < 8; ++i) extra.push_back({0, 1, type_of(d, "S10_Corvette")});
+    space_battle(
+        d, 1500,
+        [&](TacticalBattle& b, TacticalMode& tm, SimHost&) {
+            if (!wiped) {
+                if (b.frame() != 1) return true;
+                out.pool_before = b.reserves(0).size();
+                for (const TacticalBattle::Unit& u : b.units())
+                    if (u.alive && b.participants()[u.participant].side == 0) (void)b.script_damage(tm, u.id, 1.0e9f, false);
+                wiped = true;
+                mark = b.frame();
+                return true;
+            }
+            out.pool_after = b.reserves(0).size();
+            out.finished = out.finished || b.victory_declared() || b.finished();
+            return !out.finished && b.frame() < mark + 600;
+        },
+        0.0f, extra);
+    g_skip_human = false;
+    return out;
+}
+
+void test_empty_side_human() {
+    g_temp_prefix = "alamo_sim_trl2_tests_empty_side";
+    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    const EmptySideRun h = run_empty_side(*d, true);
+    const EmptySideRun s = run_empty_side(*d, false);
+    std::printf("  #1170 empty side: human pool %zu -> %zu, finished %d\n  #1170 empty side: stand-in pool %zu -> %zu\n",
+                h.pool_before, h.pool_after, h.finished ? 1 : 0, s.pool_before, s.pool_after);
+    CHECK(h.pool_before > 0 && h.pool_after == h.pool_before && h.finished);
+    CHECK(s.pool_before > 0 && s.pool_after < s.pool_before);
+}
+
+// #1175 (SpawnFromReinforcePoolClass::Lua_Call 0x6aa200; ObjectBridge::spawn_from_pool): Spawn_From_Reinforcement_Pool takes
+// player 1's S10_Squad reserve out of the pool. Before, the story bridge left the hook unset and the binding spawned the
+// type like Spawn_Unit, so the reserve stayed in the pool and the HUD pad / Reinforce could bring the same squad in again.
+void test_spawn_from_pool() {
+    g_temp_prefix = "alamo_sim_trl2_tests_spawn_pool";
+    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    size_t pool_before = 0, pool_after = 0, spawned = 0, again = 0, wrong = 0, units_before = 0, units_after = 0;
+    bool type_match = false;
+    commands::RejectReason block = commands::RejectReason::None, order = commands::RejectReason::None;
+    land_battle(*d, 200, [&](TacticalBattle& b, TacticalMode& tm, SimHost& host) {
+        if (b.frame() != 1) return true;
+        const auto pool = b.reserves(1);
+        pool_before = pool.size();
+        if (pool.empty()) return false;
+        const objects::ObjectId key = pool[0].galactic_id;
+        const auto type = static_cast<objects::TypeIndex>(pool[0].type);
+        type_match = tm.types().resolve_name("S10_Squad") == type;
+        units_before = b.units().size();
+        spawned = b.script_spawn_from_pool(tm, type, 1, Vec3{0.0f, 0.0f, 0.0f}, host.random().synced()).size();
+        units_after = b.units().size();
+        pool_after = b.reserves(1).size();
+        block = b.reinforce_block(1, key);
+        order = b.order_reinforce(tm, 1, key, 0.0f, 0.0f, host.random().synced());
+        again = b.script_spawn_from_pool(tm, type, 1, Vec3{0.0f, 0.0f, 0.0f}, host.random().synced()).size();
+        wrong = b.script_spawn_from_pool(tm, tm.types().resolve_name("S10_Frigate"), 1, Vec3{}, host.random().synced()).size();
+        return false;
+    });
+    std::printf("  #1175 spawn from pool: pool %zu -> %zu, %zu object(s) (units %zu -> %zu); then block %d, order %d, again %zu, "
+                "other type %zu\n",
+                pool_before, pool_after, spawned, units_before, units_after, static_cast<int>(block), static_cast<int>(order), again, wrong);
+    CHECK(type_match && pool_before == 1 && pool_after == 0 && spawned > 0 && units_after > units_before);
+    CHECK(block == commands::RejectReason::InvalidUnit && order == commands::RejectReason::InvalidUnit);
+    CHECK(again == 0 && wrong == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -833,6 +920,10 @@ int main() {
     std::printf("#1168: the Reinforce room rule and gate\n");
     test_reinforce_room();
     test_land_reinforce_cap();
+    std::printf("#1170: the empty-side auto-deploy is the stand-in's\n");
+    test_empty_side_human();
+    std::printf("#1175: Spawn_From_Reinforcement_Pool takes the reserve out of the pool\n");
+    test_spawn_from_pool();
     std::printf("trl2 t01: ground special weapon in space\n");
     test_ground_special_weapon();
     test_ground_special_weapon_retreat();  // #87

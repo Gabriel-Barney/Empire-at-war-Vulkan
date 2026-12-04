@@ -485,10 +485,61 @@ cmd::RejectReason TacticalBattle::reinforce_block(int32_t player, objects::Objec
     return R::InvalidUnit;
 }
 
+float TacticalBattle::space_drop_facing_deg(int32_t player) const {
+    uint8_t side = 0;
+    for (const Participant& p : parts_)
+        if (p.owner == player) {
+            side = p.side;
+            break;
+        }
+    const Vec3 f = side_facing(side);
+    return static_cast<float>(dmath::atan2(static_cast<double>(f.y), static_cast<double>(f.x)) * (180.0 / dmath::kPi));
+}
+
+bool TacticalBattle::space_drop_valid(const TacticalMode& mode, int32_t player, objects::ObjectId key, float x, float y,
+                                      float facing_deg, float sweep) const {
+    const tactical::Aabb& bb = mode.bounds();
+    if (!(x >= bb.min.x && x <= bb.max.x && y >= bb.min.y && y <= bb.max.y)) return false;
+    const objects::ObjectStore& st = mode.primary();
+    const objects::GameObjectTypes& types = mode.types();
+    for (const objects::ObjectHandle h : st.all_objects()) {  // GOM list +0x2f0 stand-in: GOM order
+        if (!st.active(h)) continue;
+        const objects::TypeIndex t = st.type(h);
+        if (t >= types.size()) continue;
+        const float r = types.get(t, objects::tags::Reinforcement_Prevention_Radius);
+        if (!(r > 0.0f)) continue;
+        const int32_t o = st.owner(h);
+        if (o >= 0 && (o == player || !combat_->is_enemy(player, o))) continue;  // allied (0x39a230)
+        const Vec3 q = st.position(h);
+        const float dx = x - q.x, dy = y - q.y;
+        if (dx * dx + dy * dy < r * r) return false;
+    }
+    if (!fog_reinforce_point_ok(player, x, y)) return false;  // fogged for the player (force 1)
+    const Participant* part = nullptr;
+    for (const Participant& q : parts_)
+        if (q.galactic_id == key && q.owner == player && q.reserve && !q.deployed) {
+            part = &q;
+            break;
+        }
+    if (!part || !movement_) return false;
+    const auto ti = static_cast<objects::TypeIndex>(part->type);
+    if (ti >= types.size()) return false;
+    const mv::UnitDesc ud = mv::unit_desc_from_type(types, ti);
+    auto layer = static_cast<uint32_t>(types.get(ti, objects::tags::Space_Layer));
+    if (layer == 0) layer = 4u;
+    double sn = 0.0, cs = 1.0;
+    dmath::sincos(static_cast<double>(facing_deg) * (dmath::kPi / 180.0), sn, cs);
+    const mv::V2 to{x, y};
+    const mv::V2 from{x - sweep * static_cast<float>(cs), y - sweep * static_cast<float>(sn)};
+    const float now = static_cast<float>(frame_);
+    return movement_->space().query_segment(from, to, now, now + 115.0f, ud.radius, layer | 8u, tc::kNoObject, true, frame_) == 0;
+}
+
 bool TacticalBattle::reinforce_point_ok(const TacticalMode& mode, int32_t player, objects::ObjectId galactic_id, float x,
                                         float y) const {
     if (!std::isfinite(x) || !std::isfinite(y)) return false;
-    if (space_) return fog_reinforce_point_ok(player, x, y);
+    if (space_)  // #1169: the human drop test is the AI's (box, prevention, fog, occupancy sweep)
+        return space_drop_valid(mode, player, galactic_id, x, y, space_drop_facing_deg(player), catalog_->space_reinforcement_sweep());
     return land_drop_valid(mode, player, galactic_id, x, y, true, catalog_->use_reinforcement_points());
 }
 
@@ -502,9 +553,11 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
         if (p.galactic_id != galactic_id || p.owner != static_cast<int32_t>(player) || !p.reserve || p.deployed) continue;
         // #1168: the one gate (owner, undeployed, switch, retreat, hold, room 0x2b03e0), every issuer and the HUD's read
         if (const R r = reinforce_gate(static_cast<int32_t>(player), i, &mode); r != R::None) return r;
-        // battle host (fog agent ask): space drop validity 0x4d6fd0 - fogged (force 1) / inside a non-allied prevention
-        // radius -> refused (TACTICAL_GAPS §4.2).
-        if (space_ && !fog_reinforce_point_ok(static_cast<int32_t>(player), x, y)) return R::InvalidPosition;
+        // #1169: space drop validity 0x4d6fd0 (TACTICAL_GAPS §4.2) - outside the box, inside a non-allied prevention radius,
+        // fogged (force 1) or swept by an arrival -> refused.
+        if (space_ && !space_drop_valid(mode, static_cast<int32_t>(player), galactic_id, x, y, space_drop_facing_deg(player),
+                                        catalog_->space_reinforcement_sweep()))
+            return R::InvalidPosition;
         if (!space_) {
             // a1h t06 (TACTICAL_GAPS §4.2.2 item 5): Execute re-runs the drop validity (force 0, landing rule on, movers
             // ignored only for an AI issuer); a refused drop is refused whole. Then the company layout around (x, y),
@@ -636,6 +689,39 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
         return R::None;
     }
     return R::InvalidUnit;
+}
+
+std::vector<objects::ObjectHandle> TacticalBattle::script_spawn_from_pool(TacticalMode& mode, objects::TypeIndex type, int32_t player,
+                                                                          Vec3 position, SimRng& rng) {
+    std::vector<objects::ObjectHandle> out;
+    for (uint32_t i = 0; i < parts_.size(); ++i) {
+        Participant& p = parts_[i];
+        if (p.owner != player || !p.reserve || p.deployed || p.type != static_cast<uint32_t>(type)) continue;
+        const tactical::Aabb& b = mode.bounds();
+        const Vec3 save_anchor = anchor_[p.side];
+        const uint32_t save_placed = placed_[p.side];
+        anchor_[p.side] = {std::clamp(position.x, b.min.x, b.max.x), std::clamp(position.y, b.min.y, b.max.y), 0.0f};
+        placed_[p.side] = 0;
+        drop_face_.assign(spawn_types(p).size(), script_spawn_facing(position));  // as Spawn_Unit: toward the map origin
+        const size_t first = units_.size();
+        deploy(mode, i, rng);
+        drop_face_.clear();
+        anchor_[p.side] = save_anchor;
+        placed_[p.side] = save_placed;
+        std::vector<uint32_t> seen;
+        for (size_t k = first; k < units_.size(); ++k) {
+            const Unit& u = units_[k];
+            if (u.container != kNoContainer && u.container < containers_.size()) {
+                if (std::find(seen.begin(), seen.end(), u.container) != seen.end()) continue;
+                seen.push_back(u.container);
+                out.push_back(containers_[u.container].h);
+            } else {
+                out.push_back(u.h);
+            }
+        }
+        return out;
+    }
+    return out;
 }
 
 namespace bo3split {

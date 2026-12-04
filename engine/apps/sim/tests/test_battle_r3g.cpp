@@ -1,12 +1,12 @@
 // alamo_sim_r3g_tests: r3g "Animation-timed gameplay" on synthetic land battles (battle_test_fixture.hpp, no game data).
-//   * t01 (A1_READINGS §35.2): a timed land Reinforce whose landing object has Land / Takeoff clips (151 frames at 30 fps,
+//   * t01 (A1_READINGS Â§35.2): a timed land Reinforce whose landing object has Land / Takeoff clips (151 frames at 30 fps,
 //     played at 1.15) unloads only once Land has passed 98 % (129 frames after the clearance), and is removed only once
 //     Takeoff has passed 98 % after the finish. Without the clips (the other landing tests) both pass at once.
-//   * t05 (MOVEMENT §5.5, S9_DEATH_CLONE_SHIELDS §1.4): a crush with no Squash_Damage_Type kills with kind 14
+//   * t05 (MOVEMENT Â§5.5, S9_DEATH_CLONE_SHIELDS Â§1.4): a crush with no Squash_Damage_Type kills with kind 14
 //     (Damage_Crush, the type default 0x367250 writes) through the victim's Damage_Crush clone, whose death clip is Crushed;
 //     a crusher whose Squash_Damage_Type names another tDamageType kills with that kind.
-//   * t06 (TACTICAL_GAPS §6.2): a trooper under SPREAD_OUT idles on Idle Crouch (71); off again, on Idle.
-//   * #44 t01 (R3G_ANIM_TIMED_RE §2 / §4): DEPLOY_TROOPERS through the battle host (troopers hang on the walker's bones,
+//   * t06 (TACTICAL_GAPS Â§6.2): a trooper under SPREAD_OUT idles on Idle Crouch (71); off again, on Idle.
+//   * #44 t01 (R3G_ANIM_TIMED_RE Â§2 / Â§4): DEPLOY_TROOPERS through the battle host (troopers hang on the walker's bones,
 //     TrooperReleased frees them, the clip timing of the ability system); a cable trip kills a walking walker through its
 //     Damage_Cable_Attack (CA_DIE) clone; #44 t03: a speeder stopped during the pull lets the walker go.
 #include "battle_test_fixture.hpp"
@@ -518,7 +518,7 @@ std::string disable_vulnerability_patch(std::string t) {
     return t;
 }
 
-// MCX4_T10_RE_ANSWERS §16 / §16a / §15 [H] (Apply_Elevated_Vulnerability 0x3a8550, transport unload step 0x644330):
+// MCX4_T10_RE_ANSWERS Â§16 / Â§16a / Â§15 [H] (Apply_Elevated_Vulnerability 0x3a8550, transport unload step 0x644330):
 // each member of a landing's team step gets one Defense entry "Elevated_Vulnerability" with the factor for the duration:
 // with FoC's Elevated_Vulnerability_Duration 3 s / Elevated_Vulnerability_Factor -2.0 (3x damage taken) the entry expires
 // int(30 x 3 + 0.5) = 90 frames after the step and 100 frames later the Defense list is back to 0. With a
@@ -550,7 +550,7 @@ void test_elevated_vulnerability() {
     CHECK(n.dropped && n.members > 0 && n.with_entry == 0);
 }
 
-// MCX4_T10_RE_ANSWERS §19, A1_READINGS §35.2 state 4 (clearance 0x642ef0) [H]: in a skirmish a timed landing waits at least
+// MCX4_T10_RE_ANSWERS Â§19, A1_READINGS Â§35.2 state 4 (clearance 0x642ef0) [H]: in a skirmish a timed landing waits at least
 // Skirmish_Reinforcement_Delay_Frames (ctor and FoC 90; the fixture sets none) after its attach before the footprint test,
 // so its first team step comes 89 frames later than in a campaign battle (clearance at +90 instead of +1).
 // ledger: verifies GameConstants.Skirmish_Reinforcement_Delay_Frames
@@ -563,7 +563,7 @@ void test_skirmish_landing_delay() {
     CHECK(c.dropped && s.dropped && c.team0 > 0 && s.team0 == c.team0 + 89);
 }
 
-// MCX4_T10_RE_ANSWERS §16 / §18 (0x29f270) [H]: the death clone of a dying Infantry type persists for
+// MCX4_T10_RE_ANSWERS Â§16 / Â§18 (0x29f270) [H]: the death clone of a dying Infantry type persists for
 // Override_Death_Persistence_Duration, not its own Death_Persistence_Duration. The crushed trooper's S10_Trooper_Crush_Clone
 // (5 s of its own, primary clone object) goes after the override (1 s here) plus the default Death_Fade_Time 0.25 s:
 // int(30 x 1) + int(30 x 0.25) = 37 frames, not 157.
@@ -743,7 +743,147 @@ void test_death_explosions_end() {
 #endif
 }
 
-// MCX4_T10_RE_ANSWERS §16a addendum [H]: the space reinforcement drop 0x2bf2d0 ends with Apply_Elevated_Vulnerability on
+// #1169 (TACTICAL_GAPS Â§4.2, SpaceMode vf80 0x4d6fd0 [H]): a human space Reinforce runs the AI's drop test, fog off: refused
+// outside the playable box, inside the enemy star base's Reinforcement_Prevention_Radius, and on a point a moving ship's
+// occupancy track crosses within the sweep window; accepted on a clear point. [port] an arrival reserves no track until
+// hyperspace-in is modelled (#1171), so the sweep is shown with a moving ship.
+std::string prevention_patch(std::string t) {
+    const std::string at = "<StarBase Name=\"S10_Star_Base_1\">";
+    if (const size_t p = t.find(at); p != std::string::npos)
+        t.insert(p + at.size(), "<Reinforcement_Prevention_Radius>1200</Reinforcement_Prevention_Radius>");
+    // an explicit Space_Layer: unset, the movement track defaults to the frigate layer (2) and the drop test to 4
+    const std::string fr = "<SpaceUnit Name=\"S10_Frigate\">";
+    if (const size_t p = t.find(fr); p != std::string::npos) t.insert(p + fr.size(), "<Space_Layer>Corvette</Space_Layer>");
+    return t;
+}
+
+void test_space_drop_validity() {
+    g_temp_prefix = "alamo_sim_r3g_tests_space_drop";
+    g_types_patch = prevention_patch;
+    auto d = make_data();
+    g_types_patch = nullptr;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 2026;
+    cfg.players = 4;
+    SimHost host(d->types, js, cfg);
+    galactic::GalacticSetup setup = make_setup(*d, false);
+    for (int i = 0; i < 3; ++i) setup.forces.push_back({1, 2, type_of(*d, "S10_Corvette")});
+    galactic::GalacticSim* gs = host.start_galactic(d->rules, std::move(setup));
+    CHECK(gs != nullptr);
+    if (!gs) return;
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 600;
+    opt.battle.order_interval = 0;
+    opt.battle.fog = false;  // the prevention radius holds with fog off too
+    CampaignBattles battles(host, d->crules, *d->catalog,
+                            [](const std::string& name, terrain::MapData& m) {
+                                if (name != "S10_Space_B") return false;
+                                m = space_map();
+                                return true;
+                            },
+                            opt);
+    CHECK(battles.attach(nullptr));
+    const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
+    if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
+    using R = commands::RejectReason;
+    bool killed = false, done = false, have_base = false, have_clear = false, moving = false;
+    Vec3 sweep_at{};
+    objects::ObjectId mover = objects::kNoObjectId;
+    int waited = 0;
+    R outside = R::None, prevented = R::None, clear = R::QueueFull, swept = R::None;
+    bool outside_ok = true, prevented_ok = true, clear_ok = false, swept_ok = true;
+    for (uint64_t t = 0; t < 3000 && !done; ++t) {
+        host.tick_once();
+        TacticalBattle* b = battles.battle();
+        TacticalMode* tm = host.tactical();
+        if (!b || !tm || b->frame() < 1 || b->finished()) continue;
+        objects::ObjectStore& st = tm->primary();
+        auto& cs = const_cast<tactical::combat::CombatSystem&>(b->combat());
+        if (!killed) {  // room for the reserves under the unit cap
+            int n = 0;
+            for (const objects::ObjectHandle h : st.owned_by(1))
+                if (n < 2 && st.alive(h) && cs.has_unit(st.id(h)) && cs.alive(st.id(h)) && b->script_damage(*tm, st.id(h), 1.0e9f, false))
+                    ++n;
+            killed = n > 0;
+            continue;
+        }
+        const auto r = b->reserves(1);
+        if (moving) {  // once the mover's planned track covers the point ahead of it (the plan lands within a few ticks)
+            if (r.empty() || ++waited > 60) {
+                done = true;
+                continue;
+            }
+            const auto mp = b->movement().view(mover).pos;  // the point the mover occupies now
+            sweep_at = {mp.x, mp.y, 0.0f};
+            swept_ok = b->reinforce_point_ok(*tm, 1, r[0].galactic_id, sweep_at.x, sweep_at.y);
+            if (swept_ok) continue;
+            swept = b->order_reinforce(*tm, 1, r[0].galactic_id, sweep_at.x, sweep_at.y, host.random().synced());
+            std::printf("  #1169 swept after %d frame(s)\n", waited);
+            done = true;
+            continue;
+        }
+        if (r.size() < 2) break;
+        const tactical::Aabb& bb = tm->bounds();
+        Vec3 base{};
+        const objects::TypeIndex sbt = tm->types().resolve_name("S10_Star_Base_1");
+        for (const objects::ObjectHandle h : st.all_objects())
+            if (st.active(h) && st.type(h) == sbt && st.owner(h) == 0) {
+                base = st.position(h);
+                have_base = true;
+            }
+        if (!have_base) break;
+        // a clear point: inside the box, outside the prevention radius
+        Vec3 c{};
+        have_clear = false;
+        for (float y = bb.min.y + 200.0f; y < bb.max.y && !have_clear; y += 250.0f)
+            for (float x = bb.min.x + 200.0f; x < bb.max.x; x += 250.0f) {
+                const float dx = x - base.x, dy = y - base.y;
+                if (dx * dx + dy * dy < 2000.0f * 2000.0f) continue;
+                if (!b->reinforce_point_ok(*tm, 1, r[0].galactic_id, x, y)) continue;
+                c = {x, y, 0.0f};
+                have_clear = true;
+                break;
+            }
+        if (!have_clear) break;
+        const float ox = bb.max.x + 500.0f, oy = (bb.min.y + bb.max.y) * 0.5f;
+        outside_ok = b->reinforce_point_ok(*tm, 1, r[0].galactic_id, ox, oy);
+        outside = b->order_reinforce(*tm, 1, r[0].galactic_id, ox, oy, host.random().synced());
+        prevented_ok = b->reinforce_point_ok(*tm, 1, r[0].galactic_id, base.x + 300.0f, base.y);
+        prevented = b->order_reinforce(*tm, 1, r[0].galactic_id, base.x + 300.0f, base.y, host.random().synced());
+        clear_ok = true;
+        clear = b->order_reinforce(*tm, 1, r[0].galactic_id, c.x, c.y, host.random().synced());
+        if (clear == R::QueueFull) continue;
+        // a player 1 ship far from the star base moves 1500 along +x / -x (toward the box centre); the point 300 ahead
+        for (const objects::ObjectHandle h : st.owned_by(1))
+            if (st.alive(h) && cs.has_unit(st.id(h)) && cs.alive(st.id(h))) {
+                const Vec3 p = st.position(h);
+                const float dir = p.x > (bb.min.x + bb.max.x) * 0.5f ? -1.0f : 1.0f;
+                const float bdx = p.x + dir * 300.0f - base.x, bdy = p.y - base.y;
+                if (bdx * bdx + bdy * bdy < 2000.0f * 2000.0f) continue;
+                mover = st.id(h);
+                sweep_at = {p.x + dir * 300.0f, p.y, 0.0f};
+                tactical::movement::MoveOrder o;
+                o.units = {mover};
+                o.destination = {p.x + dir * 1500.0f, p.y};
+                b->movement_system()->move(o, host.random().synced(), b->frame());
+                break;
+            }
+        if (mover == objects::kNoObjectId) break;
+        moving = true;
+    }
+    std::printf("  #1169 space drop: outside %d (ok %d), prevention %d (ok %d), clear %d (ok %d), swept %d (ok %d)\n",
+                static_cast<int>(outside), outside_ok ? 1 : 0, static_cast<int>(prevented), prevented_ok ? 1 : 0, static_cast<int>(clear),
+                clear_ok ? 1 : 0, static_cast<int>(swept), swept_ok ? 1 : 0);
+    CHECK(done && have_base && have_clear && mover != objects::kNoObjectId);
+    CHECK(outside == R::InvalidPosition && !outside_ok);
+    CHECK(prevented == R::InvalidPosition && !prevented_ok);
+    CHECK(clear == R::None && clear_ok);
+    CHECK(swept == R::InvalidPosition && !swept_ok);
+}
+
+// MCX4_T10_RE_ANSWERS Â§16a addendum [H]: the space reinforcement drop 0x2bf2d0 ends with Apply_Elevated_Vulnerability on
 // every arriving unit (no gate), with the space pair: FoC Space_Elevated_Vulnerability_Duration 5 s /
 // Space_Elevated_Vulnerability_Factor -3.0 (4x damage taken), so the entry expires 150 frames after the drop. Player 1's
 // extra corvettes wait in the pool (unit cap); one of its fleet units is removed first to make room.
@@ -1174,7 +1314,7 @@ void r3j_troopers_models(const fs::path& root) {
     f.write(reinterpret_cast<const char*>(alo.data()), static_cast<std::streamsize>(alo.size()));
 }
 
-// #44 t01 (REMAINING_GAPS §5.2, R3G_ANIM_TIMED_RE §2): DEPLOY_TROOPERS through the battle host. The walker stands, so it
+// #44 t01 (REMAINING_GAPS Â§5.2, R3G_ANIM_TIMED_RE Â§2): DEPLOY_TROOPERS through the battle host. The walker stands, so it
 // deploys at once; with the synthetic clips (Drop Rope 31, Deploy Troopers 16, Lift Rope 31 frames on the walker, Rope
 // Land 13 on the troopers, 30 fps) the two troopers spawn at their bones hanging from the walker (attached_to = the walker,
 // attach_bone = their bone index), locked by the rope (Immobilised once, which the host turns into mv_first_lock: adopted,
@@ -1297,7 +1437,7 @@ void test_deploy_troopers_battle() {
         CHECK(seen[0].hung && seen[1].hung && seen[0].bone + seen[1].bone == 1);
         for (const Seen& x : seen) CHECK(x.released - x.spawn == 14);
         // the rope lock (Immobilised, once) reaches mv_first_lock: the trooper, born without a coordinator hold, is adopted
-        // (CoordinatorHold::NoFormation) while it hangs (cu8l t02, CU8K_T02_T06_RE §3 rule 6)
+        // (CoordinatorHold::NoFormation) while it hangs (cu8l t02, CU8K_T02_T06_RE Â§3 rule 6)
         for (const Seen& x : seen) CHECK(x.immobile == 1 && x.hold_spawn == 0 && x.hold_hung == 1);
         CHECK(done - seen[0].released == 29);
     }
@@ -1306,7 +1446,7 @@ void test_deploy_troopers_battle() {
 #endif
 }
 
-// #44 t01 (R3G_ANIM_TIMED_RE §4, CableAttackAbility 0x6f2d50): a cable trip through the battle host. The defender's
+// #44 t01 (R3G_ANIM_TIMED_RE Â§4, CableAttackAbility 0x6f2d50): a cable trip through the battle host. The defender's
 // R3J_Speeder (FLYING_LOCOMOTOR, CABLE_ATTACK: drop 110, pull 140, paralyze 300) cables an R3J_Walker that is handed to
 // the attacker and ordered across the map (the S10 stand-in orderer is off, so nothing else orders either unit); it is
 // still walking when the wrapping passes 30 services (about 282 frames
@@ -1552,6 +1692,8 @@ int main() {
     test_elevated_vulnerability();
     std::printf("mcx4 tac2: Elevated_Vulnerability on the space reinforcement drop\n");
     test_space_reinforcement_vulnerability();
+    std::printf("#1169: one space drop test for every issuer\n");
+    test_space_drop_validity();
     std::printf("mcx4 tac2: skirmish landing clearance delay\n");
     test_skirmish_landing_delay();
     std::printf("mcx4 tac2: Override_Death_Persistence_Duration\n");

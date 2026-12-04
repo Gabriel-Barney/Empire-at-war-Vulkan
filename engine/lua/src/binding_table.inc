@@ -112,7 +112,7 @@
 {BindingKind::Global, "LuaSetCinematicEnvironment", "Set_Cinematic_Environment", 8, BindingEffect::Recorded, "engine/apps/game/app/game_render.cpp", "ScriptEnvironmentHooks.set_cinematic_environment"},
 {BindingKind::Global, "LuaSetCinematicTargetKey", "Set_Cinematic_Target_Key", 255, BindingEffect::Recorded, "engine/apps/game/app/app_story_camera.cpp", ""},
 {BindingKind::Global, "LuaSetNewEnvironment", "Set_New_Environment", 0, BindingEffect::Recorded, "engine/apps/game/app/game_render.cpp", "ScriptEnvironmentHooks.set_new_environment"},
-{BindingKind::Global, "SpawnFromReinforcePoolClass", "Spawn_From_Reinforcement_Pool", 10, BindingEffect::Partial, "no host takes the unit out of the reinforcement pool (ObjectBridge::spawn_from_pool unset): the [inferred] stand-in spawns it like Spawn_Unit", "ObjectBridge.spawn ObjectBridge.spawn_facing ObjectBridge.spawn_from_pool"},
+{BindingKind::Global, "SpawnFromReinforcePoolClass", "Spawn_From_Reinforcement_Pool", 10, BindingEffect::Full, "#1175: the battle host (ObjectBridge::spawn_from_pool, TacticalBattle::script_spawn_from_pool) takes the reserve out of the pool and spawns it; without a host it spawns like Spawn_Unit", "ObjectBridge.spawn ObjectBridge.spawn_facing ObjectBridge.spawn_from_pool"},
 {BindingKind::Global, "SpawnSpecialWeaponClass", "Spawn_Special_Weapon", 1, BindingEffect::Full, "", "ObjectBridge.spawn"},
 {BindingKind::Global, "LuaSpawnUnitCommandClass", "Spawn_Unit", 368, BindingEffect::Full, "", "ObjectBridge.spawn ObjectBridge.spawn_facing"},
 {BindingKind::Global, "LuaStartCinematicCamera", "Start_Cinematic_Camera", 158, BindingEffect::Recorded, "engine/apps/game/app/app_session.cpp", ""},

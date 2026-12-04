@@ -23,7 +23,7 @@
 //   1. reinforcements [port stand-in for the reinforcement UI / AI]: every reinforce_interval frames, or at
 //      once when a side has no unit on the map, reserve units (pool order) deploy while their population
 //      fits under the faction's Space_Tactical_Unit_Cap (space; land: all at once); P host: with skip_human_units a
-//      human player's reserves wait for Reinforce commands (order_reinforce) unless the side has no unit left;
+//      human player's reserves wait for Reinforce commands (order_reinforce), even when the side has no unit left (#1170);
 //   2. stand-in orders [port, until the tactical AI (A1)]: every order_interval frames each movable unit
 //      (ascending id) moves to 70% of its attack range from the nearest enemy unit (squared XY distance,
 //      ties by id); CombatSystem targets and fires on its own;
@@ -992,6 +992,18 @@ public:
     // Unknown entry -> false. Space battles -> true.
     bool land_drop_valid(const TacticalMode& mode, int32_t player, objects::ObjectId key, float x, float y, bool human,
                          bool use_reinforcement_points) const;
+    // #1169 - space drop validity (TACTICAL_GAPS §4.2, SpaceMode vf80 0x4d6fd0 [H]), one test for the human command, the
+    // HUD preview and the tactical AI: the reserve entry `key` of `player` (not deployed) at (x, y) is refused outside the
+    // mode's playable box; inside the Reinforcement_Prevention_Radius of a live object whose owner is not allied (no owner,
+    // or an enemy in the combat relation table; fog on or off); fogged for `player` (force 1, fog builds); or when the space
+    // occupancy sweep (SpaceOccupancy::query_segment, statics included [M]) of the type's movement radius from
+    // (x, y) - sweep x (cos, sin)(facing_deg) to (x, y) over frames [now, now + 115] on its Space_Layer (0 -> 4) | 8 hits a
+    // reservation. Unknown entry or no movement -> false.
+    bool space_drop_valid(const TacticalMode& mode, int32_t player, objects::ObjectId key, float x, float y, float facing_deg,
+                          float sweep) const;
+    // The yaw in degrees of `player`'s side entry facing (side_facing of its first participant's side; side 0 without one):
+    // the facing a space drop is swept along.
+    float space_drop_facing_deg(int32_t player) const;
     // The reinforcement-radius inputs land_drop_valid checks for `player` (TACTICAL_GAPS §4.2.1 test 4, GOM list +0x2f0):
     // every active object of `st` with a Reinforcement_Enabling_Radius or _Prevention_Radius, in GOM order. Read-only.
     std::vector<LandDropRadiusObject> land_drop_radius_objects(const objects::ObjectStore& st, int32_t player) const;
@@ -1232,6 +1244,15 @@ public:
     bool select_all_entry(objects::ObjectId id, int32_t owner, std::vector<objects::ObjectId>& members) const;
     // q6 (OBJECT_SCRIPTS §10.4 step 2): Spawn_Unit's facing at `p`: toward the map origin (ObjectBridge::spawn_facing).
     Vec3 script_spawn_facing(Vec3 p) const;
+    // #1175 - Lua Spawn_From_Reinforcement_Pool(type, position, player) (SpawnFromReinforcePoolClass::Lua_Call 0x6aa200;
+    // ObjectBridge::spawn_from_pool): `player`'s first undeployed reserve of `type` (pool order) leaves the pool - it is
+    // marked deployed, so the HUD pad, the Reinforce command and the AI can no longer bring it in - and its members spawn
+    // around `position` (the row-of-6 slots of the stand-in deploy, clamped to the mode bounds) facing the map origin, as
+    // Spawn_Unit. [M] the host side was not read: no drop test, cap, landing transport or space arrival; the call is a
+    // script spawn. Returns the new top-level objects (a member's TEAM container once, else the unit); empty when the pool
+    // holds no such type (no undeployed reserve of `player` with that type).
+    std::vector<objects::ObjectHandle> script_spawn_from_pool(TacticalMode& mode, objects::TypeIndex type, int32_t player, Vec3 position,
+                                                              SimRng& rng);
     const tactical::abilities::SpecialWeaponSystem& special_weapons() const { return l1_sw_; }
     const tactical::movement::HyperspaceDepartures& hyperspace() const { return l1_jumps_; }
     const tactical::movement::EngineControl& engines() const { return l1_engines_; }

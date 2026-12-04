@@ -3311,14 +3311,7 @@ at::PadCheck BattleAi::pad_check(const FactEnv& env, int32_t player, int32_t pad
 // ---- space TF.Reinforce ring search (header) ----
 bool BattleAi::space_drop_frame(int32_t player, at::SpaceDropFrame& out) {
     lane_live_read("space_drop_frame");
-    uint8_t side = 0;
-    for (const TacticalBattle::Participant& p : b_->participants())
-        if (p.owner == player) {
-            side = p.side;
-            break;
-        }
-    const Vec3 f = b_->side_facing(side);
-    out.entry_facing_deg = static_cast<float>(dmath::atan2(static_cast<double>(f.y), static_cast<double>(f.x)) * (180.0 / dmath::kPi));
+    out.entry_facing_deg = b_->space_drop_facing_deg(player);  // #1169: the facing the battle's drop test sweeps along
     const tactical::Aabb& bb = mode_->bounds();
     out.has_box = true;
     out.min_x = bb.min.x;
@@ -3364,30 +3357,8 @@ bool BattleAi::base_alive_in(const FactEnv& env, int32_t player) const {
 
 bool BattleAi::space_drop_ok(int32_t player, int32_t key, const at::Vec3f& p, float facing_deg, float sweep) {
     lane_live_read("space_drop_ok");
-    ensure_type_facts();  // the prevention test reads the type facts (a lane apply may come before any fill after a load)
-    const tactical::Aabb& bb = mode_->bounds();
-    if (!(p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y)) return false;
-    if (prevention_hit_in(live_env(), player, p)) return false;
-    if (!b_->fog_reinforce_point_ok(player, p.x, p.y)) return false;  // fogged for the player (force 1)
-    const TacticalBattle::Participant* part = nullptr;
-    for (const TacticalBattle::Participant& q : b_->participants())
-        if (q.galactic_id == static_cast<objects::ObjectId>(key) && q.owner == player && q.reserve && !q.deployed) {
-            part = &q;
-            break;
-        }
-    if (!part || !b_->movement_system()) return false;
-    const objects::GameObjectTypes& types = mode_->types();
-    const auto ti = static_cast<objects::TypeIndex>(part->type);
-    if (ti >= types.size()) return false;
-    const mv::UnitDesc ud = mv::unit_desc_from_type(types, ti);
-    auto layer = static_cast<uint32_t>(types.get(ti, objects::tags::Space_Layer));
-    if (layer == 0) layer = 4u;
-    double sn = 0.0, cs = 1.0;
-    dmath::sincos(static_cast<double>(facing_deg) * (dmath::kPi / 180.0), sn, cs);
-    const mv::V2 to{p.x, p.y};
-    const mv::V2 from{p.x - sweep * static_cast<float>(cs), p.y - sweep * static_cast<float>(sn)};
-    const float now = static_cast<float>(b_->frame());
-    return b_->movement_system()->space().query_segment(from, to, now, now + 115.0f, ud.radius, layer | 8u, tc::kNoObject, true, b_->frame()) == 0;
+    // #1169: the battle's one space drop test (the human command and the HUD preview run it too)
+    return b_->space_drop_valid(*mode_, player, static_cast<objects::ObjectId>(key), p.x, p.y, facing_deg, sweep);
 }
 
 // ---- a1g t04 follow-up: land TF.Reinforce drop validity (header; TACTICAL_GAPS §4.2.1) ----

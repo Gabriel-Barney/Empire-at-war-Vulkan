@@ -934,7 +934,7 @@ void test_battle_script_hook_table() {
             if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
             CHECK(listed);
         }
-        const size_t want_count = vm == BattleVm::Story ? 63 + kFog : vm == BattleVm::ObjectScripts ? 68 + kFog : 62 + (kFog ? 2 : 0);
+        const size_t want_count = vm == BattleVm::Story ? 64 + kFog : vm == BattleVm::ObjectScripts ? 69 + kFog : 62 + (kFog ? 2 : 0);
         std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
         CHECK(wired == want_count);
     }
@@ -947,7 +947,8 @@ void test_battle_script_hook_table() {
     // ... and the rest left unwired with #808's reason
     const std::string_view no_ai_caller[] = {"ObjectBridge.invulnerable_changed", "ScriptCombatHooks.can_garrison_fire",
                                              "ObjectBridge.anim_frame", "ObjectBridge.has_model", "ObjectBridge.prevent_ai_usage",
-                                             "ObjectBridge.spawn_facing", "ScriptMovementHooks.resume_hyperspace_in"};
+                                             "ObjectBridge.spawn_facing", "ScriptMovementHooks.resume_hyperspace_in",
+                                             "ObjectBridge.spawn_from_pool"};  // #1175
     for (const std::string_view h : no_ai_caller) {
         CHECK(battle_script_hook_wire(BattleVm::Ai, h) == HookWire::none);
         CHECK(battle_script_hook_wire(BattleVm::ObjectScripts, h) != HookWire::none);
@@ -963,7 +964,7 @@ void test_battle_script_hook_table() {
         if (gap != !row.ai_unwired_reason.empty()) std::printf("  %.*s: reason %s\n", static_cast<int>(row.name.size()), row.name.data(), gap ? "missing" : "on a wired row");
         CHECK(gap == !row.ai_unwired_reason.empty());
     }
-    CHECK(story_not_ai == 8);  // the seven above and the fog globals (Disable_Rendering without a fog)
+    CHECK(story_not_ai == 9);  // the eight above and the fog globals (Disable_Rendering without a fog)
     CHECK(battle_script_hook_wire(BattleVm::Ai, "ScriptMovementHooks.move_to") == HookWire::host);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ScriptMovementHooks.move_to") == HookWire::battle);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ObjectBridge.no_such_hook") == HookWire::none);
