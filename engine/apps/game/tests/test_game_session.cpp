@@ -2856,7 +2856,9 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         c.space = true;
         CHECK(only_request<hr::SpaceWeaponToggle>(button(CB::SpecialWeapon)) && only_request<hr::TswPress>(button(CB::DeathStar)));
         CHECK(plans_nothing(button(CB::Bombard)));
+        CHECK(only_request<hr::ToggleFleetCohesion>(plan(HudAction(FleetCohesionToggle{}))));  // #157 the cohesion line
         c.space = false;
+        CHECK(plans_nothing(plan(HudAction(FleetCohesionToggle{}))));  // land: no cohesion
         CHECK(only_request<hr::TogglePlanetMap>(button(CB::AdvancedPlanetary)) && only_request<hr::OpenStorySummary>(button(CB::StoryArc)));
         auto back = only_request<hr::BackOrZoomOut>(button(CB::BackButton));
         auto zoom = only_request<hr::BackOrZoomOut>(button(CB::ZoomAdvMap));

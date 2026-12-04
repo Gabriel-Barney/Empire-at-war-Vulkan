@@ -2162,6 +2162,23 @@ void test_galactic_dialogs() {
             CHECK(std::fabs(stacks[2].x - stacks[0].x - 72.0f) < 0.01f && std::fabs(stacks[0].y - stacks[2].y) < 0.01f &&
                   std::fabs(stacks[0].y - stacks[1].y - 37.0f) < 0.01f);
         }
+        // #157: an own fleet's name shows under its button in the owner's colour; without a name, nothing.
+        CHECK(hud.stats().fleet_names == 0);
+        ps[0].stacks[0].name = U"Home Fleet";  // g.planets views ps
+        hud.build(g);
+        CHECK(hud.stats().fleet_names == 1);
+        float lo = 1e9f, hi = -1e9f, top = -1e9f;
+        bool blue = false;
+        for (const HudQuad& q : hud.draw_list().items(0, HudList::Text))
+            if (q.color.r == 40 && q.color.g == 90 && q.color.b == 220) {
+                blue = true;
+                lo = std::min(lo, q.min.x);
+                hi = std::max(hi, q.max.x);
+                top = std::max(top, q.max.y);
+            }
+        CHECK(blue && stacks.size() == 3);
+        if (blue && stacks.size() == 3)  // centred under the own stack (slot 2, the right one), below its art
+            CHECK(std::fabs(0.5f * (lo + hi) - stacks[2].x) < 1.0f && top < stacks[2].y - 22.0f);
     }
     std::printf("galactic dialogs: prompt / queue / pads / organiser / resource panel / planet stacks ok\n");
 }

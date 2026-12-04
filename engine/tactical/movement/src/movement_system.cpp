@@ -501,6 +501,7 @@ UnitView MovementSystem::view(ObjectId id) const {
     v.start_frame = u->start_frame;  // OI tactical
     v.formation_speed = u->formation_speed;
     v.cohesion_speed = u->cohesion_speed;  // [port] fleet cohesion
+    v.cohesion_group = u->cohesion_group;  // [port] #157
     v.air_fit = u->air_fit;  // #649
     v.team_speed = u->team_cap;  // s78k t03
     v.team_coast = u->d.team_container && u->coast;  // s78n t18 review
@@ -1539,9 +1540,14 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         }
         if (ships < 2) cohesion = kInf;
     }
+    // [port: Gabriel 2026-12-04] #157: the capped ships of a tight order also keep pace together (cohesion_pace), so a
+    // speed factor on one of them or a slower turn holds the rest back.
+    const uint32_t group = cohesion < kInf ? ++cohesion_serial_ : 0u;
     for (uint32_t i : idx) {
         Unit& u = units_[i];
-        u.cohesion_speed = u.d.locomotor == LocomotorKind::Fighter ? kInf : cohesion;
+        const bool fighter = u.d.locomotor == LocomotorKind::Fighter;
+        u.cohesion_speed = fighter ? kInf : cohesion;
+        u.cohesion_group = fighter ? 0u : group;
     }
     std::vector<ReservedSpot> reserved;
     V2 dest = order.destination;
@@ -1608,6 +1614,7 @@ void MovementSystem::stop(std::span<const ObjectId> ids) {
         u->form_first = -1;
         u->coord_id = 0;
         u->cohesion_speed = kInf;  // [port] fleet cohesion: a stop ends the move's cap
+        u->cohesion_group = 0;     // and its pace group (#157)
         u->self_arrive = false;
         u->atk_theta = u->atk_rho = 0.0f;  // a stop drops the attack block (halt() keeps it)
         u->atk_form = 0;

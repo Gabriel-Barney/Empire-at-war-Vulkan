@@ -614,6 +614,8 @@ bool App::start_session(const SessionSpec& spec) {
         return false;
     }
     loaded_save_.clear();
+    // [port] #157: a new game starts with the fleet cohesion the player last chose (a loaded save keeps its battle's)
+    if (!spec.attract && camera_.fleet_cohesion) session_->set_fleet_cohesion(true);
     if (!spec.attract) std::printf("session: seed %u (replay with --seed %u)\n", spec.seed, spec.seed);  // gal1 t05
     session_started(diag);
     prev_pop_used_ = 0;

@@ -277,6 +277,9 @@ struct CameraSettings {
     // [port: Gabriel, 2026-11-22, #175] IDC_PORT_FLEET_GROUPS: fleet groups in the tactical battles of games started
     // afterwards (docs/DECISIONS.md "Fleet groups: exception to the current focus"). Off by default.
     bool fleet_groups = false;
+    // [port: Gabriel 2026-12-04, #157] the last fleet cohesion the player chose in a space battle (O or the HUD line;
+    // true = Tight): a new game starts with it (docs/DECISIONS.md "Fleet cohesion"). No dialog control; Loose by default.
+    bool fleet_cohesion = false;
     friend bool operator==(const CameraSettings&, const CameraSettings&) = default;
 };
 inline constexpr float kGalacticFovMinDeg = 15.0f, kGalacticFovMaxDeg = 60.0f, kTacticalFovMinDeg = 30.0f,

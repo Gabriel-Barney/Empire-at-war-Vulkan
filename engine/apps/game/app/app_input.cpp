@@ -780,6 +780,14 @@ void App::host_request(const game::host_req::BuildRefused&) {  // a greyed galac
 }
 void App::host_request(const game::host_req::OpenFleetGroupRename& r) { rename_.open_fleet_group(r.group, r.name); }
 void App::host_request(const game::host_req::SelectWing& r) { select_wing(r.wing, r.add, r.centre_only); }
+void App::host_request(const game::host_req::ToggleFleetCohesion&) { toggle_fleet_cohesion(); }
+void App::toggle_fleet_cohesion() {
+    if (!session_ || !bview_.space()) return;
+    session_->toggle_fleet_cohesion();
+    if (camera_.fleet_cohesion == session_->fleet_cohesion()) return;
+    camera_.fleet_cohesion = session_->fleet_cohesion();
+    save_game_options();
+}
 void App::host_request(const game::host_req::ZoomPlanet&) {
     if (selected_planet_ == 0) return;
     if (!gview_.camera().zoomed()) {
@@ -1484,7 +1492,7 @@ void App::battle_input() {
         else if (e.slot == ui::hk::kSuperWeapon && !bview_.space() && bombing_run_ready()) bombing_toggle();  // 0x63f00 case 0x16 (land)
         else if (e.slot == ui::hk::kSuperWeapon && bview_.space()) space_weapon_toggle(true);  // 0x63f00 case 0x16 (space)
         else if (e.slot == ui::hk::kDroidAdvisor) open_holocron(ui::InfoPage::DroidLog);  // capture C2 (no galaxy in a skirmish: nothing)
-        else if (e.slot == ui::hk::kFleetCohesion && bview_.space()) session_->toggle_fleet_cohesion();  // [port] fleet cohesion
+        else if (e.slot == ui::hk::kFleetCohesion) toggle_fleet_cohesion();  // [port] fleet cohesion (space battles)
     }
     story_forced_clicks();  // FORCE_CLICK_GUI
     const size_t cmds_before = cmds.size(), acts_before = acts.size();

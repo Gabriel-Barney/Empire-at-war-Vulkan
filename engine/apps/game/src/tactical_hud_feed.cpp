@@ -180,6 +180,9 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
     hf.world.local_player = me;
     if (v.control_group)  // #1058: the overhead number's group (a squad member's is replaced by its container's below)
         for (ui::HudUnit& u : units) u.control_group = v.control_group(u.id);
+    if (v.unit_name)  // [port] #157: a selected own unit's name (its own selection portrait, the name as the tooltip)
+        for (ui::HudUnit& u : units)
+            if (u.selected && u.owner == me && me >= 0) u.name = v.unit_name(u.id);
     // #536: hostile by the battle's diplomacy (CombatSystem::is_enemy), as retail's allied test for the overhead record
     // (0x39a2c0 -> 0x2823e0, relation 0): an ally's units are not hostile, nor is a neutral owner (< 0). Without a battle
     // or a local player, WorldHud's default (any other owner) stays.

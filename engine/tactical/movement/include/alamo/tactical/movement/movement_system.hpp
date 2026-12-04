@@ -305,6 +305,7 @@ struct UnitView {
     V2 jiggle;                    // OI tactical: formation jiggle offset
     float formation_speed = 3.0e38f;     // land: slowest member's max speed of its formation (3e38 = alone)
     float cohesion_speed = 3.0e38f;      // [port] space fleet cohesion cap of the current move (3e38 = none; MoveOrder::cohesion_tight)
+    uint32_t cohesion_group = 0;         // [port] #157: the tight order's ships that keep pace together (0 = none)
     float air_fit = 3.0e38f;             // #649: the type-2 re-plan's speed fit, the next air plan's cap (3e38 = none)
     // land team locomotor cap of the last tick (set_team; 3e38 = none): the team's minimum raw Max_Speed x the
     // mode multiplier x the container's speed factor
@@ -1212,6 +1213,9 @@ private:
         uint32_t start_frame = 0;
         float formation_speed = 3.0e38f;
         float cohesion_speed = 3.0e38f;  // [port] fleet cohesion: the space plan speed cap of this move (saved, version 32)
+        // [port: Gabriel 2026-12-04] #157 fleet cohesion: the tight order this ship keeps pace with (0 = none; saved,
+        // version 41; hashed only when set). Path playback waits for the group's slowest member (cohesion_pace).
+        uint32_t cohesion_group = 0;
         // #649: the next air plan's speed cap from the type-2 speed fit (3e38 = none; saved, version 39; [port] not hashed -
         // it acts through the plan)
         float air_fit = 3.0e38f;
@@ -2041,6 +2045,9 @@ private:
     bool deferred_compose_ = false;           // the host runs coordinator_update (not saved: host setup)
     uint32_t form_serial_ = 0;                // the last Unit::form_id given (saved, version 18)
     uint32_t coord_serial_ = 0;               // the last Unit::coord_id given (saved, version 34)
+    uint32_t cohesion_serial_ = 0;            // [port] #157: the last Unit::cohesion_group given (saved, version 41)
+    // [port] #157: this tick's playback advance (frames) of every space unit, before the pose pass (tick_space)
+    void cohesion_pace(std::vector<float>& advance) const;
     FighterFormationHooks fhooks_;          // s78f t02 (not saved: the loader re-sets them)
     FlyingHooks fly_hooks_;  // FIGHTER_FLYING §6
     // S8 t11
