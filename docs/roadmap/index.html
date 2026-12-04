@@ -49,6 +49,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .dot.live { background: var(--ok); }
 .dot.err { background: var(--bad); }
 .error { color: var(--bad); }
+.stale { flex-basis: 100%; margin: 0; padding: 6px 10px; border: 1px solid var(--bad); border-radius: 6px; color: var(--bad); font-size: 13px; }
+.stale[hidden] { display: none; }
 .bar { height: 6px; background: var(--chip-bg); border-radius: 3px; overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--ok); }
 
@@ -265,6 +267,7 @@ select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; ba
       </span>
     </div>
     <section class="miles" id="miles" aria-label="Counts"></section>
+    <p class="stale" id="stale" role="status" hidden></p>
   </header>
 
   <div class="main">
@@ -325,7 +328,14 @@ select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; ba
 </div>
 <script>
 "use strict";
-const CACHE_KEY = "roadmap-issues-v2";  // v2: issues carry state_reason
+// The saved issue list. v2: issues carry state_reason. v3: the copy records when it was last read whole (`full`) and the
+// newest change it holds (`since`), so a reload reads only the issues changed since.
+const CACHE_KEY = "roadmap-issues-v3";
+store(false, "roadmap-issues-v2", null, true);
+// Unsigned GitHub reads are limited to 60 an hour per address, and a whole read takes one request per 100 issues and
+// pull requests (12 at 1,200), each waiting on the one before for its cursor. So a copy is reused for five minutes, then brought up to date with the issues changed
+// since (usually one request), and read whole once a day: a "since" read can't see an issue deleted or moved away.
+const REUSE_MS = 5 * 60 * 1000, WHOLE_MS = 24 * 60 * 60 * 1000;
 // Where flow.json is read from when the copy next to this page cannot be: a page opened from disk (file://, for
 // example a downloaded copy) may not read files beside it, so it reads main's copy from GitHub instead.
 const FLOW_FALLBACK = "https://raw.githubusercontent.com/Gabriel-Barney/Empire-at-war-Vulkan/main/docs/roadmap/flow.json";
@@ -348,8 +358,8 @@ const state = { flow: null, issues: [], boxes: new Map(), stages: [], selected: 
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-function store(get, key, value) {
-  try { return get ? localStorage.getItem(key) : localStorage.setItem(key, value); } catch (e) { return null; }
+function store(get, key, value, remove) {
+  try { return remove ? localStorage.removeItem(key) : get ? localStorage.getItem(key) : localStorage.setItem(key, value); } catch (e) { return null; }
 }
 
 function tierOf(title) {
@@ -386,10 +396,14 @@ function parseIssue(i) {
 // "repos/<repo>/issues?state=all&per_page=100" --jq ".[]" | jq -s . > issues.json), for viewing without network.
 const ISSUES_FILE = new URLSearchParams(location.search).get("issues");
 
-async function fetchIssues(repo) {
+// Reads the issues, or with `since` (an ISO time) only those changed since then. Returns them with `newest`, the
+// latest updated_at GitHub reported (pull requests included), which is where the next read can start.
+async function fetchIssues(repo, since) {
   const out = [];
-  for (let page = 1; page < 50; page++) {
-    const url = ISSUES_FILE || `https://api.github.com/repos/${repo}/issues?state=all&per_page=100&page=${page}`;
+  let newest = null;
+  // Pages follow the Link header's "next" cursor: GitHub refuses ?page= past 1,000 items (422).
+  let url = ISSUES_FILE || `https://api.github.com/repos/${repo}/issues?state=all&per_page=100${since ? `&since=${encodeURIComponent(since)}` : ""}`;
+  for (let reads = 0; url && reads < 100; reads++) {
     const r = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
     if (!r.ok) {
       const reset = r.headers.get("x-ratelimit-reset");
@@ -397,13 +411,22 @@ async function fetchIssues(repo) {
       throw new Error(r.status === 403 || r.status === 429 ? `GitHub's hourly limit for unsigned reads is used up${when}` : `GitHub answered ${r.status}`);
     }
     const batch = await r.json();
+    for (const i of batch) if (!newest || i.updated_at > newest) newest = i.updated_at;
     out.push(...batch.filter((i) => !i.pull_request).map((i) => ({
       number: i.number, title: i.title, html_url: i.html_url, state: i.state, state_reason: i.state_reason, body: i.body || "",
       labels: i.labels.map((l) => l.name), updated_at: i.updated_at,
     })));
-    if (ISSUES_FILE || batch.length < 100) break;
+    const next = ISSUES_FILE ? null : /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") || "");
+    url = next ? next[1] : null;
   }
-  return out;
+  return { issues: out, newest };
+}
+
+// The saved copy with the changed issues put in, newest number first (GitHub's own order).
+function mergeIssues(old, changed) {
+  const byNumber = new Map(old.map((i) => [i.number, i]));
+  for (const i of changed) byNumber.set(i.number, i);
+  return [...byNumber.values()].sort((a, b) => b.number - a.number);
 }
 
 /* ---------- the model: boxes with their issues, stages with their boxes ---------- */
@@ -900,17 +923,25 @@ async function load(force) {
     }
     const cached = JSON.parse(store(true, CACHE_KEY) || "null");
     let raw, note = "";
-    if (!ISSUES_FILE && !force && cached && Date.now() - cached.at < 5 * 60 * 1000) {
+    if (!ISSUES_FILE && !force && cached && Date.now() - cached.at < REUSE_MS) {
       raw = cached.issues; state.fetchedAt = cached.at;
     } else {
       try {
-        raw = await fetchIssues(state.flow.repo);
+        const base = !ISSUES_FILE && cached && cached.since && Date.now() - cached.full < WHOLE_MS ? cached : null;
+        // A minute's overlap, so a change in the same second as the newest one held is not missed.
+        const since = base ? new Date(Date.parse(base.since) - 60 * 1000).toISOString() : null;
+        const got = await fetchIssues(state.flow.repo, since);
+        raw = base ? mergeIssues(base.issues, got.issues) : got.issues;
         state.fetchedAt = Date.now();
-        store(false, CACHE_KEY, JSON.stringify({ at: state.fetchedAt, issues: raw }));
+        if (!ISSUES_FILE) {
+          store(false, CACHE_KEY, JSON.stringify({
+            at: state.fetchedAt, full: base ? base.full : state.fetchedAt, since: got.newest || (base && base.since), issues: raw,
+          }));
+        }
       } catch (e) {
         if (!cached) throw e;
         raw = cached.issues; state.fetchedAt = cached.at;
-        note = ` (${e.message}; showing the copy from then)`;
+        note = e.message;
       }
     }
     const first = !state.issues.length;
@@ -924,7 +955,9 @@ async function load(force) {
     }
     const when = new Date(state.fetchedAt).toLocaleString();
     $("loaded").title = `Issues read ${when}`;
-    $("loaded").innerHTML = `<i class="dot ${note ? "err" : "live"}"></i><span class="lt">Issues read ${esc(when)}</span><span class="error">${esc(note)}</span>`;
+    $("loaded").innerHTML = `<i class="dot ${note ? "err" : "live"}"></i><span class="lt">Issues read ${esc(when)}</span>`;
+    $("stale").hidden = !note;
+    $("stale").textContent = note ? `Showing an older copy of the issues, read ${when}: ${note}. Changes since then are not shown.` : "";
   } catch (e) {
     $("loaded").innerHTML = `<i class="dot err"></i><span class="error">Could not load the roadmap: ${esc(e.message)}</span>`;
     if (!L) $("chartView").innerHTML = `<div class="empty">Could not load the roadmap: ${esc(e.message)}</div>`;
