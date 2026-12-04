@@ -288,11 +288,10 @@ struct MapLoadStats {
 //     takes (object_transform of the yaw facing = Rz(yaw)), so the port draws Rz(yaw) Ry(tilt_y) Rx(tilt_x). +0x90 is
 //     mini 05 (0x39ce40 copies +0x84 there), overwritten by mini 0x12 when the placement stores it. Only objects without
 //     a LOCOMOTOR: retail hands the locomotor body yaw alone, so a mover's next matrix drops the tilt [M: when].
-//   * alt: mini 0x2B, the model _ALT index retail stores at obj +0x300 at load (0x39ce40 case 0x2b, a 4-byte int)
-//     [H]; -1 = no mini. It holds until the damage-state recompute 0x3ac290, which returns at once for a type without
-//     damage thresholds (type +0xeb8 == 0) and otherwise runs after health changes [H]. [port] the ALT holds while the
-//     store health still equals spawn_health, the health the placement spawned with (a damage then a repair back to
-//     exactly that value shows the map ALT again, where retail keeps the recomputed one).
+//   * alt: mini 0x2B, the value retail stores at obj +0x300 at load (0x39ce40 case 0x2b, a 4-byte int) [H]; -1 = no
+//     mini. It is not drawn: +0x300 is the previous damage stage of 0x3ac290, which the map-load finish 0x3a0930 runs
+//     on every object, and the drawn ALT (model +0xc4) comes from health [H] (docs/re/MAP_PLACEMENT_ROTATION_AND_ALT.md).
+//     Kept as data, with spawn_health (the store health after the spawn), for the load-time Land_Damage_SFX follow-up.
 struct MapPlacementPose {
     float tilt_x = 0.0f;  // radians
     float tilt_y = 0.0f;  // radians
