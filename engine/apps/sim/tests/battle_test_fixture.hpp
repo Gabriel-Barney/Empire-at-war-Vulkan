@@ -134,9 +134,10 @@ inline const char* const kHardpoints = R"(<HardPoints>
 inline const char* const kFactions = R"(<Factions>
  <Faction Name="Empire"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicEmpire</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
   <Space_Tactical_Unit_Cap>6</Space_Tactical_Unit_Cap><Space_Retreat_Countdown_Seconds>5</Space_Retreat_Countdown_Seconds>
+  <Base_Population_Capacity>10</Base_Population_Capacity>
   <Corruption_Tactical_Production_Time_Multipliers>1.0, 2.0</Corruption_Tactical_Production_Time_Multipliers></Faction>
  <Faction Name="Underworld"><Is_Playable>Yes</Is_Playable><Basic_AI>AI_Player_Underworld</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
-  <Space_Tactical_Unit_Cap>6</Space_Tactical_Unit_Cap></Faction>
+  <Space_Tactical_Unit_Cap>6</Space_Tactical_Unit_Cap><Base_Population_Capacity>10</Base_Population_Capacity></Faction>
  <Faction Name="Neutral"><Is_Neutral>Yes</Is_Neutral></Faction>
 </Factions>
 )";

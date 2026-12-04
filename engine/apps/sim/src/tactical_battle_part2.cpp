@@ -382,7 +382,9 @@ float TacticalBattle::population_used(int32_t player) const {
             counted[u.participant] = 1;
             used += parts_[u.participant].pop;
         }
-    return used;
+    // #1168 (AI_GALACTIC_3 §3.2 [H]): rounded as on land, (int)sum + 1 past Allow_Reinforcement_Percentage_Normalized
+    const float whole = std::floor(used);
+    return used - whole > catalog_->allow_reinforcement_fraction() ? whole + 1.0f : whole;
 }
 
 std::vector<TacticalBattle::IconLink> TacticalBattle::icon_links() const {
@@ -443,28 +445,42 @@ std::vector<TacticalBattle::Reserve> TacticalBattle::reserves(int32_t player) co
     return out;
 }
 
+// #1168 (AI_GALACTIC_3 §3.3 [H], 0x2b03e0): room for a type of population `pop` = no cap, or (int)(pop + 0.5) <= cap -
+// max(used, 0), `used` already rounded (population_used).
+bool TacticalBattle::reinforce_room(float pop, float used, float cap) {
+    if (cap < 0.0f) return true;
+    return static_cast<float>(static_cast<int32_t>(pop + 0.5f)) <= cap - std::max(used, 0.0f);
+}
+
+cmd::RejectReason TacticalBattle::reinforce_gate(int32_t player, uint32_t part, const TacticalMode* mode) const {
+    using R = cmd::RejectReason;
+    if (part >= parts_.size()) return R::InvalidUnit;
+    const Participant& p = parts_[part];
+    if (p.owner != player || !p.reserve || p.deployed) return R::InvalidUnit;
+    if (reinforcements_off(player)) return R::NotAllowed;  // DISABLE_REINFORCEMENTS
+    if (finished_ || !movement_ || retreat_side_ == static_cast<int32_t>(p.side) || arrival_held()) return R::NotAllowed;
+    if (!galaxy_ || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return R::NotAllowed;
+    const float cap = !space_ && mode ? land_population_cap(player, mode->primary(), mode->types()) : population_cap(player);
+    if (!reinforce_room(p.pop, population_used(player), cap)) return R::QueueFull;
+    return R::None;
+}
+
+// a1i t05 (A1_READINGS §35.4 item 3): the campaign land refusals (silent): a type that stays in its transport during ground
+// battles, or one the battle planet restricts (0x373490).
+bool TacticalBattle::reinforce_type_refused(const Participant& p) const {
+    if (space_ || cfg_.skirmish) return false;
+    const objects::GameObjectTypes& types = catalog_->types();
+    if (p.type < types.size() && types.get(p.type, objects::tags::Stay_In_Transport_During_Ground_Battle)) return true;
+    return galaxy_->planet_restricts(req_.info.planet, p.type);
+}
+
 cmd::RejectReason TacticalBattle::reinforce_block(int32_t player, objects::ObjectId galactic_id) const {
     using R = cmd::RejectReason;
-    for (const Participant& p : parts_) {
+    for (uint32_t i = 0; i < parts_.size(); ++i) {
+        const Participant& p = parts_[i];
         if (p.galactic_id != galactic_id || p.owner != player || !p.reserve || p.deployed) continue;
-        if (reinforcements_off(player)) return R::NotAllowed;  // DISABLE_REINFORCEMENTS
-        if (finished_ || !movement_ || retreat_side_ == static_cast<int32_t>(p.side) || arrival_held()) return R::NotAllowed;
-        if (space_) {
-            const uint32_t f = galaxy_->players()[static_cast<size_t>(player)].faction;
-            float used = 0.0f;
-            std::vector<uint8_t> counted(parts_.size(), 0);
-            for (const Unit& u : units_)
-                if (u.alive && !u.retreated && parts_[u.participant].owner == player && !counted[u.participant]) {
-                    counted[u.participant] = 1;
-                    used += parts_[u.participant].pop;
-                }
-            if (used + p.pop > rules_->faction(f).space_unit_cap) return R::QueueFull;
-        } else if (!cfg_.skirmish) {
-            const objects::GameObjectTypes& types = catalog_->types();
-            if (p.type < types.size() && types.get(p.type, objects::tags::Stay_In_Transport_During_Ground_Battle)) return R::NotAllowed;
-            if (galaxy_->planet_restricts(req_.info.planet, p.type)) return R::NotAllowed;
-        }
-        return R::None;
+        if (const R r = reinforce_gate(player, i, l1_mode_); r != R::None) return r;
+        return reinforce_type_refused(p) ? R::NotAllowed : R::None;
     }
     return R::InvalidUnit;
 }
@@ -484,23 +500,11 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
     for (uint32_t i = 0; i < parts_.size(); ++i) {
         Participant& p = parts_[i];
         if (p.galactic_id != galactic_id || p.owner != static_cast<int32_t>(player) || !p.reserve || p.deployed) continue;
-        if (reinforcements_off(static_cast<int32_t>(player))) return R::NotAllowed;  // DISABLE_REINFORCEMENTS
-        if (retreat_side_ == static_cast<int32_t>(p.side)) return R::NotAllowed;
-        if (arrival_held()) return R::NotAllowed;  // the hyperspace hold (space only)
-        if (space_) {  // the unit cap rule (BattleAi::execute_order Reinforce); land: no tactical cap in the S10 battle
-            const uint32_t f = galaxy_->players()[static_cast<size_t>(player)].faction;
-            float used = 0.0f;
-            std::vector<uint8_t> counted(parts_.size(), 0);
-            for (const Unit& u : units_)
-                if (u.alive && !u.retreated && parts_[u.participant].owner == static_cast<int32_t>(player) && !counted[u.participant]) {
-                    counted[u.participant] = 1;
-                    used += parts_[u.participant].pop;
-                }
-            if (used + p.pop > rules_->faction(f).space_unit_cap) return R::QueueFull;
-            // battle host (fog agent ask): space drop validity 0x4d6fd0 - fogged (force 1) / inside a non-allied prevention
-            // radius -> refused (TACTICAL_GAPS §4.2).
-            if (!fog_reinforce_point_ok(static_cast<int32_t>(player), x, y)) return R::InvalidPosition;
-        }
+        // #1168: the one gate (owner, undeployed, switch, retreat, hold, room 0x2b03e0), every issuer and the HUD's read
+        if (const R r = reinforce_gate(static_cast<int32_t>(player), i, &mode); r != R::None) return r;
+        // battle host (fog agent ask): space drop validity 0x4d6fd0 - fogged (force 1) / inside a non-allied prevention
+        // radius -> refused (TACTICAL_GAPS §4.2).
+        if (space_ && !fog_reinforce_point_ok(static_cast<int32_t>(player), x, y)) return R::InvalidPosition;
         if (!space_) {
             // a1h t06 (TACTICAL_GAPS §4.2.2 item 5): Execute re-runs the drop validity (force 0, landing rule on, movers
             // ignored only for an AI issuer); a refused drop is refused whole. Then the company layout around (x, y),
@@ -511,11 +515,7 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
             // a1i t05 (A1_READINGS §35.4 item 3): campaign refusals after the validity (silent): a type that stays in its
             // transport during ground battles, or one the battle planet restricts (0x373490). [port] A transport whose
             // contents hold such a type cannot be in the port's pool (it holds companies); the "battle decided" gate is [M].
-            if (!cfg_.skirmish) {
-                const objects::GameObjectTypes& types = catalog_->types();
-                if (p.type < types.size() && types.get(p.type, objects::tags::Stay_In_Transport_During_Ground_Battle)) return R::NotAllowed;
-                if (galaxy_->planet_restricts(req_.info.planet, p.type)) return R::NotAllowed;
-            }
+            if (reinforce_type_refused(p)) return R::NotAllowed;
             const float yaw = drop_yaw(p.side);
             const LandDropShape shape = land_drop_shape(p.type);
             LandDropLayout lay = land_drop_layout(shape, x, y, yaw);

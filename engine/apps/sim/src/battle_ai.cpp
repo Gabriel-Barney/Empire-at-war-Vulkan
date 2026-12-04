@@ -2950,7 +2950,7 @@ cmd::RejectReason BattleAi::predict_order(uint8_t player, const cmd::EventData& 
                                                                                                                        : R::InvalidPosition;
         }
         // sp3 slice 4c: the rest of the batched types, from the view (the apply reports a differing answer)
-        case T::Reinforce: {  // slice 4d: in the pool, room (can_reinforce, land population), a finite point
+        case T::Reinforce: {  // slice 4d: in the pool, room (can_reinforce, #1168 the battle's room rule), a finite point
             const auto key = static_cast<int32_t>(ev.u("unit"));
             const int32_t pi = player;  // the facts' capture (a player it did not list: no reinforcing)
             if (!facts_.can_reinforce(pi)) return R::NotAllowed;
@@ -2958,7 +2958,7 @@ cmd::RejectReason BattleAi::predict_order(uint8_t player, const cmd::EventData& 
             const auto it = std::find_if(pool.begin(), pool.end(), [key](const at::TacticalReinforcement& e) { return e.key == key; });
             if (it == pool.end()) return R::NotAllowed;
             const float cap = facts_.population_cap(pi);
-            if (!b_->is_space() && cap >= 0.0f && facts_.population_used(pi) + it->population > cap) return R::QueueFull;
+            if (!TacticalBattle::reinforce_room(it->population, facts_.population_used(pi), cap)) return R::QueueFull;
             return std::isfinite(ev.f("x")) && std::isfinite(ev.f("y")) ? R::None : R::InvalidPosition;
         }
         case T::Retreat:
@@ -3146,16 +3146,7 @@ float BattleAi::population_cap(int32_t player) {
 // (int)sum + 1 when the fraction exceeds Allow_Reinforcement_Percentage_Normalized (shipped 0.0: any fraction rounds up).
 float BattleAi::population_used(int32_t player) {
     lane_live_read("population_used");
-    if (!b_->is_space()) return b_->population_used(player);  // the land list sum (BKG1_RE_ANSWERS §7.1), rounded
-    float pop = 0.0f;
-    std::vector<uint8_t> counted(b_->participants().size(), 0);
-    for (const TacticalBattle::Unit& u : b_->units())
-        if (u.alive && !u.retreated && b_->participants()[u.participant].owner == player && !counted[u.participant]) {
-            counted[u.participant] = 1;
-            pop += b_->participants()[u.participant].pop;
-        }
-    const float whole = std::floor(pop);
-    return pop - whole > allow_reinforcement_fraction_ ? whole + 1.0f : whole;
+    return b_->population_used(player);  // #1168: the battle's count (land list sum BKG1_RE_ANSWERS §7.1, space per participant), rounded
 }
 
 float BattleAi::type_population(int32_t type) const {  // pop(T, mode) 0x373500
