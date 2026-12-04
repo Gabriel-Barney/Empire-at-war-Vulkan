@@ -198,4 +198,16 @@ struct RadarView {
 // whose ray misses the plane are pushed to the far clip). Order: top-left, top-right, bottom-right, bottom-left.
 std::array<Vec2f, 4> camera_footprint(const View& view, float ground_z);
 
+// [port] Horizon-clipped radar footprint with consistent CCW winding across shallow, rolled, and inverted views.
+// When no usable ground quad exists (e.g. looking upward in space), has_polygon is false and pivot + heading
+// provide a small heading indicator at the camera pivot.
+struct RadarFootprint {
+    bool has_polygon = false;
+    std::array<Vec2f, 5> verts{};
+    uint32_t count = 0;
+    Vec2f pivot{};
+    Vec2f heading{0.0f, 1.0f};
+};
+RadarFootprint tactical_radar_footprint(const View& view, float ground_z, Vec3 pivot_world, float max_extent = 0.0f);
+
 }  // namespace alamo::ui

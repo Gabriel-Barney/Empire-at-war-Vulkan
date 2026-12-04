@@ -25,6 +25,7 @@ InputFrame capture_input(rhi::Window& w, double time_seconds, float dt) {
         if (w.mouse_released(b)) f.buttons_released |= bit;
     }
     f.wheel = w.take_wheel();
+    w.take_raw_mouse_delta(f.raw_dx, f.raw_dy, f.has_raw_delta);
     const bool inside = f.mouse_x >= 0 && f.mouse_y >= 0 && f.mouse_x < static_cast<int32_t>(f.width) &&
                         f.mouse_y < static_cast<int32_t>(f.height);
     f.mouse_inside = inside || f.buttons_down != 0;  // the window captures the mouse while a button is held

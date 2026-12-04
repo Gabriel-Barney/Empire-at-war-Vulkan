@@ -1432,6 +1432,15 @@ void test_controls() {
         // #175: the fleet groups checkbox shows the setting; unticked here, so Accept reports it off.
         CHECK(d && d->get("IDC_PORT_FLEET_GROUPS") && d->get("IDC_PORT_FLEET_GROUPS")->checked);
         if (d && d->get("IDC_PORT_FLEET_GROUPS")) d->set_checked("IDC_PORT_FLEET_GROUPS", false);
+        // Tactical camera mode defaults to Current Controls (chord orbit disabled); selecting Tactical 360 enables chord orbit.
+        CHECK((d && d->get("IDC_PORT_CAMERA_MODE") && d->get("IDC_PORT_CAMERA_MODE")->selected == 0 &&
+               d->get("IDC_PORT_CAMERA_MODE")->items == std::vector<std::u32string>{U"Current Controls", U"Tactical 360"}));
+        CHECK(d && d->get("IDC_PORT_CHORD_ORBIT") && !d->get("IDC_PORT_CHORD_ORBIT")->checked && !d->get("IDC_PORT_CHORD_ORBIT")->enabled);
+        d->set_selected("IDC_PORT_CAMERA_MODE", 1);
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortControlsDialog, "IDC_PORT_CAMERA_MODE", 1)},
+                  InputFrame{}, acts);
+        CHECK(d->get("IDC_PORT_CHORD_ORBIT")->enabled);
+        d->set_checked("IDC_PORT_CHORD_ORBIT", true);
         // Slider moves update the value label; key capture rebinds Pause to F8; the queue modifier becomes Ctrl.
         d->set_value("IDC_PORT_GALACTIC_FOV_SLIDER", 35);
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::ValueChanged, kPortControlsDialog, "IDC_PORT_GALACTIC_FOV_SLIDER", 35)},
@@ -1448,6 +1457,7 @@ void test_controls() {
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortControlsDialog, "IDC_BUTTON_ACCEPT")}, InputFrame{}, acts);
         CHECK(acts.size() == 2 && acts[0].kind == MenuAction::Kind::ApplyCamera && acts[0].camera.galactic_fov_deg == 35.0f &&
               acts[0].camera.tactical_fov_deg == 70.0f && acts[0].camera.queue_mods == kModCtrl && !acts[0].camera.fleet_groups &&
+              acts[0].camera.tactical_camera_mode == TacticalCameraMode::Tactical360 && acts[0].camera.chord_orbit &&
               acts[1].kind == MenuAction::Kind::KeybindingsChanged);
         CHECK(keys.binding(hk::kPause).key == 0x77 && binds.binding(Action::Pause, 0).key == 0x77 && binds.queue_mods() == kModCtrl);
         CHECK(env.gui.find(kPortControlsDialog) == nullptr);

@@ -478,19 +478,22 @@ void test_shot_input_and_restore() {
     CHECK(shot.input_cancels(400, 330, 800, 600, false));   // beyond 1/20 of the height
     shot.begin(in, 0, 400, 300);
     CHECK(shot.input_cancels(400, 300, 800, 600, true));    // any button / wheel event
-    // Restore: the camera saved once at cinematic mode on comes back at the end, whatever moved it meanwhile.
+    // Restore: the camera saved once at cinematic mode on comes back at the end, whatever moved it meanwhile,
+    // and clears transient state (drag, follow, easing) if the controller exposes clear_transient_state().
     struct Cam {
         float x = 0.0f, znear = 10.0f;
+        bool transient_active = false;
+        void clear_transient_state() { transient_active = false; }
     };
     SavedCamera<Cam> saved;
-    Cam cam{5.0f, 10.0f};
-    CHECK(!saved.restore(cam) && cam.x == 5.0f);
+    Cam cam{5.0f, 10.0f, true};
+    CHECK(!saved.restore(cam) && cam.x == 5.0f && cam.transient_active);
     saved.save_once(cam);
     cam.x = 99.0f;
     saved.save_once(cam);  // once: a second Fire keeps the first copy
     cam.znear = 100.0f;
     CHECK(saved.saved());
-    CHECK(saved.restore(cam) && cam.x == 5.0f && cam.znear == 10.0f);
+    CHECK(saved.restore(cam) && cam.x == 5.0f && cam.znear == 10.0f && !cam.transient_active);
     CHECK(!saved.saved());
     // Letterbox: 0.5 s in, out at the same rate from where it is, removal at once.
     Letterbox lb;

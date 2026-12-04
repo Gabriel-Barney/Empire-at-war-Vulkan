@@ -173,7 +173,18 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
                 handle_hud_actions({ui::HudAction(ui::hud_act::ButtonPress{ui::CommandButton::Beacon})});
                 break;
             }
-            case hk_::kCameraTether: tether_id_ = ui::tether_toggle(tether_id_, orders_.selection()); break;
+            case hk_::kCameraTether:
+                if (bview_.active() && bview_.camera().tactical360()) {
+                    if (bview_.camera().following()) {
+                        bview_.camera().stop_follow();
+                        follow_ids_.clear();
+                    } else {
+                        focus_selection(false);  // smooth pan-to-release follow without distance re-frame
+                    }
+                } else {
+                    tether_id_ = ui::tether_toggle(tether_id_, orders_.selection());
+                }
+                break;
             // MovieMode (on key up) and CinematicView: the battle cam (battle_cam_input, #462).
             case hk_::kToggleInterface: interface_hidden_ = !interface_hidden_; break;
             case hk_::kHolocron: objectives_hidden_ = !objectives_hidden_; break;  // [port] the battle's holocron = the objectives box

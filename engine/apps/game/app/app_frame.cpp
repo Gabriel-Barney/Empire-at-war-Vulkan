@@ -550,11 +550,19 @@ void App::frame() {
             if (panel_hit(input_.mouse_x(), input_.mouse_y()) >= 0) return true;  // an open panel's component
             return ui_.galactic_hud.takes_button(c, b);
         };
-    else if (screen() == Screen::Battle)
+    else if (screen() == Screen::Battle) {
         hooks.hud_hit = [this, panel_hit](int32_t x, int32_t y) {
             const int32_t c = panel_hit(x, y);
             return c >= 0 ? c : ui_.tactical_hud.hit_test(x, y);
         };
+        // Note: WorldPick::Ability is already guarded by hooks.targeting_active in InputRouter; allow LMB + RMB chord orbit
+        // during click-to-place picks (reinforcements, beacons, strikes) so players can orbit while choosing a drop point
+        // without accidentally dropping or cancelling (chord promotion suppresses both buttons' clicks).
+        hooks.chord_orbit_enabled = bview_.active() && bview_.camera().tactical360() && bview_.camera().tuning().chord_orbit &&
+                                    !paused_ && !ui_.gui.has_focus() && !cinematic_hides_hud() && !linked_ui_.input_blocked() &&
+                                    !story_present_.controls_locked();
+        hooks.chord_first_eligible = [this](ui::Button b) { return !input_.button(b).in_double_press; };
+    }
     router_.route(raw, hooks, routed_);
     target_input_.update(raw);
     gui_events_.clear();
@@ -591,6 +599,8 @@ void App::frame() {
         routed_.hud.clear();
         routed_.hover_component = -1;
         routed_.world.buttons_down = routed_.world.buttons_pressed = routed_.world.buttons_released = 0;
+        routed_.world.chord_orbit_active = false;
+        routed_.world.chord_dx = routed_.world.chord_dy = 0;
         routed_.world.wheel = 0.0f;
         routed_.world.keys_down = {};
         routed_.world.keys_pressed = {};
@@ -621,11 +631,19 @@ void App::frame() {
     // confirm) set the tactical pause in single player - no ticks while any of them is open, whatever opened it.
     if (session_ && !demo_session() && (screen() == Screen::Galactic || screen() == Screen::Battle) && menu_dialog_open()) paused_ = true;
     if (paused_ && !menu_dialog_open()) paused_ = false;
-    if (paused_ || ui_.gui.has_focus()) picks_.pause();  // an ability pick does not outlive the pause menu / a dialog
+    if (paused_ || ui_.gui.has_focus()) {
+        picks_.pause();  // an ability pick does not outlive the pause menu / a dialog
+        if (bview_.active()) bview_.camera().cancel_drag();  // release orbit/roll drag & cursor lock immediately
+    }
     if (session_ && !paused_) {
         if (screen() == Screen::Galactic) galactic_input();
         else if (screen() == Screen::Battle) battle_input();
     }
+    // Sync Win32 cursor lock for Tactical 360 orbit / roll dragging; always release on pause, dialogs, focus loss, or screen change.
+    const bool want_cursor_lock = live_input() && win_.app_active() && screen() == Screen::Battle && session_ && !paused_ &&
+                                  !ui_.gui.has_focus() && !cinematic_hides_cursor() && bview_.active() &&
+                                  bview_.camera().wants_cursor_lock();
+    win_.set_cursor_locked(want_cursor_lock);
     // #727 the space reinforcement grid (ui::space_reinforce_overlay_shown: FoC while the reinforcement list is open; with
     // SpaceReinforceFeedbackOnlyWhileDragging while a drop point is being picked). battle_input does not run while paused
     // or outside the battle screen, so the flag is kept here too.

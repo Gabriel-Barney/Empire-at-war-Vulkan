@@ -224,6 +224,11 @@ target_link_libraries(alamo_ui_tests PRIVATE alamo_ui alamo_data alamo_test_supp
 add_test(NAME alamo_ui_tests COMMAND alamo_ui_tests)
 set_tests_properties(alamo_ui_tests PROPERTIES TIMEOUT 60)
 
+add_executable(alamo_ui_camera_rework_tests tests/test_camera_rework.cpp)
+target_link_libraries(alamo_ui_camera_rework_tests PRIVATE alamo_ui_hud alamo_data alamo_test_support)
+add_test(NAME alamo_ui_camera_rework_tests COMMAND alamo_ui_camera_rework_tests)
+set_tests_properties(alamo_ui_camera_rework_tests PROPERTIES TIMEOUT 60)
+
 # CameraParams must give the renderer's exact view (render_bridge.hpp); checked when render is configured.
 if(TARGET alamo_render)
   add_executable(alamo_ui_render_bridge_tests tests/test_render_bridge.cpp)

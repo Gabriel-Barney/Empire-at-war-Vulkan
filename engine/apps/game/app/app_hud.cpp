@@ -1181,6 +1181,8 @@ void App::build_tactical_hud() {
     if (!radar_.empty()) hf.radar_image = &radar_;
     hf.radar_events = &radar_events_;
     hf.radar_settings = &radar_settings_;
+    hf.has_radar_pivot = true;
+    hf.radar_pivot = bview_.camera().look_at();
     hf.radar_colorize_selected = hud_consts_.radar_colorize_selected;  // Radar_Colorize_Selected_Units
     hf.radar_selected_color = hud_consts_.radar_selected_color;        // Radar_Selected_Units_Color
     // #1069 (0x35b4d0 [H]): a neutral owner's radar icons take the Neutral faction's <Color> (FoC 100, 100, 100).

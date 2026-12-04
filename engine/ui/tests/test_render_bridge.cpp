@@ -2,6 +2,8 @@
 // UI's picking view (ui::make_view) must agree, so a screen pick hits what is drawn under the cursor.
 #include <cmath>
 #include <cstdio>
+#include <tuple>
+#include <vector>
 
 #include "alamo/render/camera.hpp"
 #include "alamo/ui/camera.hpp"
@@ -60,6 +62,24 @@ int main() {
     compare(fp, 1920, 1080);
     free_cam.roll(35.0f);  // no roll, pitch 120: still the explicit path
     compare(free_cam.params(4.0f / 3.0f), 1024, 768);
+    // [port] Tactical 360 quaternion poses across zenith, nadir, inverted, and rolled views must agree bit-for-bit with picking
+    {
+        ui::CameraTuning t360;
+        t360.mode = ui::TacticalCameraMode::Tactical360;
+        ui::TacticalCameraController c360(ui::space_mode_defaults(), ui::UiConstants{}.tactical, t360);
+        c360.set_look_at({120, -60, 40});
+        for (const auto& [y, p, r] : std::vector<std::tuple<float, float, float>>{
+                 {0.0f, 50.0f, 0.0f},     {35.0f, 90.0f, 0.0f},  {-40.0f, 125.0f, 0.0f}, {15.0f, -90.0f, 0.0f},
+                 {0.0f, 0.0f, 90.0f},     {60.0f, 45.0f, -35.0f}, {-120.0f, 140.0f, 180.0f}}) {
+            c360.reset();
+            c360.set_look_at({120, -60, 40});
+            c360.set_yaw_deg(y);
+            c360.set_pitch_deg(p);
+            c360.roll(r);
+            compare(c360.params(16.0f / 9.0f), 1920, 1080);
+            compare(c360.params(4.0f / 3.0f), 1024, 768);
+        }
+    }
     // render::tactical_fov_x and ui::tactical_fov_x agree
     for (float a : {1.25f, 4.0f / 3.0f, 16.0f / 10.0f, 16.0f / 9.0f, 2.4f})
         CHECK(std::fabs(render::tactical_fov_x(55.0f, a) - ui::tactical_fov_x(55.0f, a)) < 1e-6f);

@@ -57,6 +57,13 @@ void App::sync_exclusive_fullscreen() {
 }
 
 void App::on_activation_changed() {
+    if (!win_.app_active()) {
+        win_.set_cursor_locked(false);
+        router_.reset();
+        space_focus_latch_.reset();
+        focus_selection_requested_ = false;
+        if (bview_.active()) bview_.camera().clear_transient_state();
+    }
     if (window_mode_ != ui::WindowMode::Fullscreen || !live_input()) return;
     if (!win_.app_active()) {
         fullscreen_restore_device_ = display_device_name(win_.native_handle());
@@ -1417,7 +1424,10 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
 
 void App::update_cursor(ui::HudDrawList& dl) {
     // ui ask 1: one cursor - the OS arrow is hidden over the window while the game draws its own.
-    if (cinematic_hides_cursor()) {  // cinematic mode on hides the cursor (0x262490(..., 0))
+    const bool locked_orbit = win_.cursor_locked() ||
+                              (!paused_ && !ui_.gui.has_focus() && screen() == Screen::Battle && bview_.active() &&
+                               bview_.camera().wants_cursor_lock());
+    if (cinematic_hides_cursor() || locked_orbit) {  // cinematic mode or Tactical 360 orbit/roll lock hides both cursors
         set_os_cursor_hidden(true);
         return;
     }
@@ -1443,8 +1453,9 @@ void App::update_cursor(ui::HudDrawList& dl) {
             !session_->move_target_revealed(hud_planet_ids_[static_cast<size_t>(d.over_planet)]))
             c.drop_valid = false;  // GRC 1.1: an unrevealed planet is no drop target
     } else if (screen() == Screen::Battle) {
-        c.rotating = bview_.camera().drag() == ui::TacticalCameraController::Drag::Rotate;
-        c.scrolling = bview_.camera().drag() == ui::TacticalCameraController::Drag::Pan;
+        const auto drag = bview_.camera().drag();
+        c.rotating = drag == ui::TacticalCameraController::Drag::Rotate || drag == ui::TacticalCameraController::Drag::Roll;
+        c.scrolling = drag == ui::TacticalCameraController::Drag::Pan;
         // the hovered object decides the plain cursor (ATTACK / out of range / CANT_ATTACK, SELECT, GARRISON_IN,
         // MOVE / CANT_MOVE). [port] rules (legacy docs/PHASE4.md "UI1 cursor"): see fill_cursor_hover.
         bview_.set_hover(0);  // fill_cursor_hover sets the object under the cursor

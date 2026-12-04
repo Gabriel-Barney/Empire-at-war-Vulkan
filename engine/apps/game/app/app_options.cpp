@@ -33,6 +33,7 @@ void App::apply_camera_page() {
     // The tactical FOV replaces TacticalCameras.xml's only once the player moved it off the default (tactical_fov_set_).
     gview_.camera().set_fov_deg(camera_.galactic_fov_deg);
     bview_.camera().set_fov_override(tactical_fov_set_ ? camera_.tactical_fov_deg : 0.0f);
+    apply_camera_tuning();  // TacticalCameraMode + chord_orbit take effect immediately
     sync_control_bindings(ui_.hotkeys, camera_, ui_.bindings);  // OI host: hotkeys + queue modifier
 }
 

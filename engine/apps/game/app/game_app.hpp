@@ -666,6 +666,11 @@ private:
     bool interface_hidden_ = false;    // ToggleInterface key (byte 0x140b3069b)
     bool objectives_hidden_ = false;   // MissionHolocron key in a battle [port]
     uint32_t tether_id_ = 0;           // CameraTether key (#430): the object the camera follows, 0 = none
+    // [port] Tactical 360 selection focus (Ctrl+Space) / smooth follow (ScrollLock) & Ctrl+Space vs MovieMode key-up guard.
+    std::vector<uint32_t> follow_ids_;
+    game::SpaceFocusLatch space_focus_latch_;
+    bool focus_selection_requested_ = false;
+    void focus_selection(bool frame_distance);
     double beacon_last_s_ = -1.0e30;   // wall time of the last beacon (BeaconPlaceDelay)
     float beacon_delay_s_ = 5.0f;      // GameConstants BeaconPlaceDelay (ms) / 1000
     std::optional<render::JamBlob> reinforce_blob_;  // the drop-point preview blob (green valid / red invalid)

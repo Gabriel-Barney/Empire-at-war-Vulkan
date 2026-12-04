@@ -46,6 +46,7 @@
 #include <utility>
 #include <vector>
 
+#include "alamo/ui/camera.hpp"
 #include "alamo/ui/gui_dialog.hpp"
 #include "alamo/ui/hotkeys.hpp"
 #include "alamo/ui/input.hpp"
@@ -277,6 +278,10 @@ struct CameraSettings {
     // [port: Gabriel, 2026-11-22, #175] IDC_PORT_FLEET_GROUPS: fleet groups in the tactical battles of games started
     // afterwards (docs/DECISIONS.md "Fleet groups: exception to the current focus"). Off by default.
     bool fleet_groups = false;
+    // [port] Tactical camera rework (docs/camera-rework-proposal-v2.md): Current Controls is the rollout default;
+    // Tactical 360 is opt-in, with its own LMB + RMB chord-orbit toggle (never conflicting with retail Gameplay Options).
+    TacticalCameraMode tactical_camera_mode = TacticalCameraMode::CurrentControls;
+    bool chord_orbit = false;
     friend bool operator==(const CameraSettings&, const CameraSettings&) = default;
 };
 inline constexpr float kGalacticFovMinDeg = 15.0f, kGalacticFovMaxDeg = 60.0f, kTacticalFovMinDeg = 30.0f,

@@ -521,4 +521,102 @@ std::array<Vec2f, 4> camera_footprint(const View& v, float ground_z) {
     return out;
 }
 
+RadarFootprint tactical_radar_footprint(const View& v, float ground_z, Vec3 pivot_world, float max_extent) {
+    RadarFootprint out;
+    out.pivot = {pivot_world.x, pivot_world.y};
+    // Stable horizontal heading for fallback indicator: prefer true look heading (matches inverted & rolled views),
+    // falling back to screen-right perpendicular only near straight up/down.
+    const float flen = std::hypot(v.forward.x, v.forward.y);
+    if (flen > 0.1f) {
+        out.heading = {v.forward.x / flen, v.forward.y / flen};
+    } else {
+        const float rlen = std::hypot(v.right.x, v.right.y);
+        if (rlen > 0.1f) {
+            const float rx = v.right.x / rlen, ry = v.right.y / rlen;
+            out.heading = {-ry, rx};
+        } else {
+            out.heading = {0.0f, 1.0f};
+        }
+    }
+
+    const float dz = ground_z - v.eye.z;
+    if (std::fabs(dz) < 1e-3f) return out;  // eye on plane: no usable ground quad
+
+    const float max_ray = max_extent > 0.0f ? std::min(v.zfar, max_extent) : v.zfar;
+    if (!(max_ray > 1.0f)) return out;
+
+    const float w = static_cast<float>(v.width), h = static_cast<float>(v.height);
+    const float thresh = dz / max_ray;
+    const bool above = dz < 0.0f;
+
+    // Linear half-plane value in screen space: >= 0 means ray hits z = ground_z in front of eye within max_ray.
+    auto eval_s = [&](float sx, float sy) -> float {
+        const Vec3 d = view_dir(v, sx, sy);
+        return above ? (thresh - d.z) : (d.z - thresh);
+    };
+
+    struct ScreenPt {
+        float x, y, s;
+    };
+    std::array<ScreenPt, 4> in_poly{{
+        {0.0f, 0.0f, eval_s(0.0f, 0.0f)},
+        {w, 0.0f, eval_s(w, 0.0f)},
+        {w, h, eval_s(w, h)},
+        {0.0f, h, eval_s(0.0f, h)},
+    }};
+
+    // Sutherland-Hodgman clip of screen rectangle against s >= 0 (yields 0, 3, 4, or 5 vertices)
+    std::array<ScreenPt, 8> clipped{};
+    size_t n = 0;
+    for (size_t i = 0; i < 4; ++i) {
+        const ScreenPt& a = in_poly[i];
+        const ScreenPt& b = in_poly[(i + 1) % 4];
+        const bool a_in = a.s >= 0.0f;
+        const bool b_in = b.s >= 0.0f;
+        if (a_in && b_in) {
+            clipped[n++] = b;
+        } else if (a_in && !b_in) {
+            const float denom = a.s - b.s;
+            const float u = std::fabs(denom) > 1e-12f ? std::clamp(a.s / denom, 0.0f, 1.0f) : 0.0f;
+            clipped[n++] = {a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, 0.0f};
+        } else if (!a_in && b_in) {
+            const float denom = a.s - b.s;
+            const float u = std::fabs(denom) > 1e-12f ? std::clamp(a.s / denom, 0.0f, 1.0f) : 0.0f;
+            clipped[n++] = {a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, 0.0f};
+            clipped[n++] = b;
+        }
+    }
+    if (n < 3) return out;
+
+    // Project clipped screen vertices onto z = ground_z and deduplicate near-coincident points
+    std::array<Vec2f, 5> world{};
+    uint32_t wn = 0;
+    for (size_t i = 0; i < n && wn < 5; ++i) {
+        const Vec3 d = view_dir(v, clipped[i].x, clipped[i].y);
+        if (std::fabs(d.z) < 1e-7f) continue;
+        const float t = std::clamp(dz / d.z, 0.0f, max_ray);
+        const Vec2f p{v.eye.x + d.x * t, v.eye.y + d.y * t};
+        if (wn > 0 && std::hypot(p.x - world[wn - 1].x, p.y - world[wn - 1].y) < 1e-2f) continue;
+        world[wn++] = p;
+    }
+    if (wn > 1 && std::hypot(world[wn - 1].x - world[0].x, world[wn - 1].y - world[0].y) < 1e-2f) --wn;
+    if (wn < 3) return out;
+
+    // Enforce consistent CCW winding and reject degenerate slivers
+    double area2 = 0.0;
+    for (uint32_t i = 0; i < wn; ++i) {
+        const Vec2f& a = world[i];
+        const Vec2f& b = world[(i + 1) % wn];
+        area2 += static_cast<double>(a.x) * static_cast<double>(b.y) - static_cast<double>(b.x) * static_cast<double>(a.y);
+    }
+    if (std::fabs(area2) < 1e-2) return out;
+    if (area2 < 0.0) {
+        for (uint32_t i = 0; i < wn / 2; ++i) std::swap(world[i], world[wn - 1 - i]);
+    }
+    out.has_polygon = true;
+    out.count = wn;
+    out.verts = world;
+    return out;
+}
+
 }  // namespace alamo::ui

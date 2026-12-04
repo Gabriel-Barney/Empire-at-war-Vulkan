@@ -131,10 +131,18 @@ bool Window::create(const WindowDesc& desc) {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
     }
+    // Register Win32 Raw Input for mouse so cursor-locked camera orbit/roll gets unclipped relative hardware deltas.
+    RAWINPUTDEVICE rid{};
+    rid.usUsagePage = 0x01;  // HID_USAGE_PAGE_GENERIC
+    rid.usUsage = 0x02;      // HID_USAGE_GENERIC_MOUSE
+    rid.dwFlags = 0;
+    rid.hwndTarget = hwnd;
+    (void)RegisterRawInputDevices(&rid, 1, sizeof(rid));
     return true;
 }
 
 void Window::destroy() {
+    release_cursor_lock(false);
     if (hwnd_) {
         HWND h = static_cast<HWND>(hwnd_);
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
@@ -142,6 +150,51 @@ void Window::destroy() {
     }
     hwnd_ = nullptr;
     hinstance_ = nullptr;
+}
+
+void Window::release_cursor_lock(bool restore_pos) {
+    if (!cursor_locked_) return;
+    cursor_locked_ = false;
+    ClipCursor(nullptr);
+    if (restore_pos) {
+        SetCursorPos(lock_screen_x_, lock_screen_y_);
+        mouse_x_ = lock_client_x_;
+        mouse_y_ = lock_client_y_;
+    }
+}
+
+void Window::set_cursor_locked(bool locked) {
+    if (locked == cursor_locked_) return;
+    if (!locked) {
+        release_cursor_lock(true);
+        return;
+    }
+    if (!hwnd_ || !app_active_) return;
+    HWND h = static_cast<HWND>(hwnd_);
+    POINT pt{};
+    if (!GetCursorPos(&pt)) return;
+    lock_screen_x_ = pt.x;
+    lock_screen_y_ = pt.y;
+    POINT cl = pt;
+    if (ScreenToClient(h, &cl)) {
+        lock_client_x_ = cl.x;
+        lock_client_y_ = cl.y;
+    } else {
+        lock_client_x_ = mouse_x_;
+        lock_client_y_ = mouse_y_;
+    }
+    RECT cr{};
+    if (GetClientRect(h, &cr) && cr.right > cr.left && cr.bottom > cr.top) {
+        POINT tl{cr.left, cr.top}, br{cr.right, cr.bottom};
+        ClientToScreen(h, &tl);
+        ClientToScreen(h, &br);
+        RECT clip{tl.x, tl.y, br.x, br.y};
+        ClipCursor(&clip);
+    }
+    cursor_locked_ = true;
+    raw_mouse_dx_ = 0;
+    raw_mouse_dy_ = 0;
+    has_raw_mouse_delta_ = false;
 }
 
 bool Window::pump() {
@@ -196,14 +249,47 @@ intptr_t Window::handle_message(uint32_t msg, uintptr_t wparam, intptr_t lparam)
             const bool active = wparam != 0;
             if (active != app_active_) activation_changed_ = true;
             app_active_ = active;
+            if (!active) release_cursor_lock(false);
             break;
         }
         case WM_KILLFOCUS:
+            release_cursor_lock(false);
             for (bool& k : keys_) k = false;
             for (size_t i = 0; i < static_cast<size_t>(MouseButton::Count); ++i)
                 if (buttons_[i]) set_button(static_cast<MouseButton>(i), false);
             break;
+        case WM_INPUT: {
+            UINT size = 0;
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER)) == 0 &&
+                size > 0 && size <= 128) {
+                alignas(RAWINPUT) uint8_t buf[128];
+                if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, buf, &size, sizeof(RAWINPUTHEADER)) == size) {
+                    const auto* ri = reinterpret_cast<const RAWINPUT*>(buf);
+                    if (ri->header.dwType == RIM_TYPEMOUSE && (ri->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
+                        raw_mouse_dx_ += ri->data.mouse.lLastX;
+                        raw_mouse_dy_ += ri->data.mouse.lLastY;
+                        has_raw_mouse_delta_ = true;
+                        saw_raw_input_ = true;
+                    }
+                }
+            }
+            break;
+        }
         case WM_MOUSEMOVE:
+            if (cursor_locked_) {
+                mouse_x_ = lock_client_x_;
+                mouse_y_ = lock_client_y_;
+                POINT cur{};
+                if (GetCursorPos(&cur) && (cur.x != lock_screen_x_ || cur.y != lock_screen_y_)) {
+                    if (!saw_raw_input_) {
+                        raw_mouse_dx_ += cur.x - lock_screen_x_;
+                        raw_mouse_dy_ += cur.y - lock_screen_y_;
+                        has_raw_mouse_delta_ = true;
+                    }
+                    SetCursorPos(lock_screen_x_, lock_screen_y_);
+                }
+                return 0;
+            }
             mouse_x_ = static_cast<int16_t>(LOWORD(static_cast<LPARAM>(lparam)));  // GET_X_LPARAM (signed)
             mouse_y_ = static_cast<int16_t>(HIWORD(static_cast<LPARAM>(lparam)));
             return 0;
@@ -220,7 +306,10 @@ intptr_t Window::handle_message(uint32_t msg, uintptr_t wparam, intptr_t lparam)
             return 1;  // TRUE for X buttons
         case WM_MOUSEWHEEL: wheel_ += static_cast<int16_t>(HIWORD(static_cast<WPARAM>(wparam))); return 0;
         case WM_CAPTURECHANGED:
-            if (reinterpret_cast<HWND>(lparam) != static_cast<HWND>(hwnd_)) capture_count_ = 0;
+            if (reinterpret_cast<HWND>(lparam) != static_cast<HWND>(hwnd_)) {
+                capture_count_ = 0;
+                release_cursor_lock(false);
+            }
             break;
         // Text input (integration fixes): UTF-16 units (TranslateMessage in pump()); WM_UNICHAR: whole codepoints.
         // (WM_SYSCHAR = Alt+key menu accelerators: not text, left to DefWindowProc.)

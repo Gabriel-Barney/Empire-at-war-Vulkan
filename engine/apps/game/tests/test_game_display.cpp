@@ -417,6 +417,8 @@ void options_round_trip() {
     p.camera.queue_mods = 2;
     p.camera.show_path_lines = true;
     p.camera.fleet_groups = true;  // #175
+    p.camera.tactical_camera_mode = ui::TacticalCameraMode::Tactical360;
+    p.camera.chord_orbit = true;
     p.tactical_fov_set = true;
     ui::HotkeyTable t;
     ui::HotkeyBinding b = t.binding(20);
@@ -443,8 +445,11 @@ void options_round_trip() {
         CHECK(!g3.auto_resolve && g3.abilities_autofire);
     }
     CHECK(std::fabs(q.camera.tactical_fov_deg - 70.0f) < 1e-3f && q.camera.queue_mods == 2 && q.tactical_fov_set &&
-          q.camera.show_path_lines && q.camera.fleet_groups);
-    CHECK(!game::OptionsProfile{}.camera.fleet_groups);  // off by default
+          q.camera.show_path_lines && q.camera.fleet_groups &&
+          q.camera.tactical_camera_mode == ui::TacticalCameraMode::Tactical360 && q.camera.chord_orbit);
+    CHECK(!game::OptionsProfile{}.camera.fleet_groups &&
+          game::OptionsProfile{}.camera.tactical_camera_mode == ui::TacticalCameraMode::CurrentControls &&
+          !game::OptionsProfile{}.camera.chord_orbit);  // rollout defaults: Current Controls, chord_orbit off
     // #175: a new game has fleet groups when the option or --fleet-groups says so.
     ui::CameraSettings off, on;
     on.fleet_groups = true;
@@ -471,7 +476,8 @@ void options_pages() {
           "absolute_scroll=1\nalternate_mouse=1\nright_button_scroll=0\nboth_buttons_rotate=0\nsimplified_colors=0\n"
           "abilities_default_to_autofire=1\n");
     std::istringstream in("# comment\n difficulty = 9 \nalternate_mouse=on\ngame_speed=\nvolume_sfx=2.5\nsubtitles=0\n"
-                          "galactic_fov=200\ntactical_fov=\nqueue_mods=258\nkey.Pause=80\nkey.Empty=\nskirmish_colour=12\n");
+                          "galactic_fov=200\ntactical_fov=\nqueue_mods=258\ntactical_camera_mode=tactical360\nchord_orbit=1\n"
+                          "key.Pause=80\nkey.Empty=\nskirmish_colour=12\n");
     const game::OptionsKeys k = game::OptionsKeys::parse(in);
     ui::GameplaySettings g2;
     game::GameplayPage::load(k, g2);
@@ -482,7 +488,14 @@ void options_pages() {
     game::CameraPage::Settings cam;
     game::CameraPage::load(k, cam);
     CHECK(cam.camera.galactic_fov_deg == ui::kGalacticFovMaxDeg && cam.camera.tactical_fov_deg == 55.0f &&
-          cam.camera.queue_mods == 2 && !cam.tactical_fov_set);
+          cam.camera.queue_mods == 2 && !cam.tactical_fov_set &&
+          cam.camera.tactical_camera_mode == ui::TacticalCameraMode::Tactical360 && cam.camera.chord_orbit);
+    {
+        std::istringstream bad("tactical_camera_mode=unknown_mode\nchord_orbit=0\n");
+        game::CameraPage::Settings def_cam;
+        game::CameraPage::load(game::OptionsKeys::parse(bad), def_cam);
+        CHECK(def_cam.camera.tactical_camera_mode == ui::TacticalCameraMode::CurrentControls && !def_cam.camera.chord_orbit);
+    }
     ui::HotkeyProfile keys;
     game::KeysPage::load(k, keys);
     CHECK(keys.size() == 1 && keys["Pause"] == 80);
