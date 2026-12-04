@@ -78,9 +78,51 @@ Where the port differs from retail:
 
 ## What follows
 
+(Superseded by #905: see "The strafing run" below.)
+
 - The flag stays off (the default since #648); goldens are unchanged.
 - Making port land flyers match retail means porting the flying locomotor's attack run: the strafing pass, the run-on
   past the target, the turn and the next pass (states around FlyCircling 0x26; legacy docs/re/FIGHTER_FLYING.md). The
   formation's approach goal is not the gap.
 - The type-2 branch (`air_formation_goal`, `air_speed_fit`) and its flag can stay until that work shows whether retail's
   formation updates ever reach it for land flyers.
+
+## The strafing run (#905, 2026-12-04)
+
+The attack run is not a separate state. It comes from two retail rules the port had wrong. Both were read in the Ghidra
+export and the FoC 1.121 vtable of FLYING_LOCOMOTOR (vtable RVA 0x8b2738) [H].
+
+1. **A flyer's stop keeps its speed.** The attack update's land stop (0x4192b0, legacy docs/re/FIGHTER_FLYING.md §4.11 E)
+   stops each member through locomotor vf +0x138. For Flying that is 0x63d040. It clears the path stack
+   (0x42cfc0 → 0x554480) and, with no path left, enters the loiter 0x27. It never writes the speed (pack +0xec). The loiter
+   then flies straight on at that speed, over the target and past it: this is the pass and the run-on. [port] The port's
+   stop zeroed the speed of every unit, so its speeders hung in the air short of the target.
+2. **The loiter's attack re-issue keeps the formation speed.** In 0x63e2b0 only the no-target branch calls 0x4205a0
+   (formation speed := Min_Speed). The attack-target branch issues its move (0x41fd30) and nothing else, so the next pass
+   flies at the formation's speed. [port] The port set Min_Speed in both branches (the 3.12 hops).
+
+The loiter's re-issue gate in retail is the formation's state alone: +0x1dc is written only by the FormationClass
+constructor (0x40d0d0: now − 500), so `+0x1dc + 2·FPS + 1 < now` always holds. The formation is not busy once the state-1
+handler 0x423760 sets state 3. The port keeps its 61-frame idle counter [port]: its air planner ends a path at speed 0,
+so re-issuing at once leaves the flyer hanging over the target.
+
+**The type-2 hook is reached.** 0x4192b0's re-path calls 0x417520(…, 2) for any formation type, and with the strafing run the
+port's flying formations re-plan at their updates (`TacticalBattle` passes `replan`). `MovementConfig::air_formation_approach`
+is now on by default. The battle option of the same name was never passed to the movement world, so it is gone.
+
+**Measured** (`alamo_sim_r3g_tests`, `test_flyer_strafe_battle`: two Snowspeeder-valued flyers ordered with one attack onto a
+standing walker 900 away, airborne at the order):
+
+| | retail (far900 trials) | port |
+|---|---|---|
+| first pass | +165, after a ~60-frame take-off | +103 (no take-off: they start airborne) |
+| run-on past the target | 270–346 | 330–490 |
+| repeat passes | about every 90 frames | about every 110 frames |
+| at rest | never (speed > 5) | never (7.79 or more) |
+
+Still open:
+
+- **Run-on and pass period.** Retail turns at 5.3–7.0 per frame; the port's air plan turns at full speed (7.80), so its
+  turns are wider. The port's 61-frame counter also differs from retail's state gate.
+- **Take-off and idle drift.** Retail speeders hover at their spawn points before an order and loop out on take-off. The
+  port's drift at 3.12 per frame before any order (item 3 above).

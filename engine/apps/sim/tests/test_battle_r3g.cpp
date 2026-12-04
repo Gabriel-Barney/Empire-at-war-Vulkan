@@ -1404,6 +1404,136 @@ void test_cable_trip_battle(int stop) {
     CHECK(straight);
 }
 
+// ---- #905: land flyers' strafing attack run ----
+// R905_Speeder: FoC Snowspeeder's movement values (Max_Speed 5, Min_Speed 2, turn 5, Max_Lift 2.5, bank 20, Hover_Offset
+// 50, Prepare_Strafe_Height 150, no Strafe_Distance); R905_Walker: a standing target that never fires.
+std::string r905_patch(std::string t) {
+    const size_t end = t.find("</S10>");
+    if (end == std::string::npos) return t;
+    t.insert(end,
+             " <GroundVehicle Name=\"R905_Walker\"><Tactical_Health>1000000</Tactical_Health><Max_Speed>1.0</Max_Speed>"
+             "<AI_Combat_Power>100</AI_Combat_Power><CategoryMask>Vehicle</CategoryMask><MovementClass>Tracked</MovementClass>"
+             "<Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>"
+             "<LandBehavior>WALK_LOCOMOTOR</LandBehavior><Custom_Soft_Footprint_Radius>10</Custom_Soft_Footprint_Radius>"
+             "<Custom_Hard_XExtent>10</Custom_Hard_XExtent><Custom_Hard_YExtent>10</Custom_Hard_YExtent></GroundVehicle>\n"
+             " <GroundVehicle Name=\"R905_Speeder\"><Tactical_Health>5000</Tactical_Health><Max_Speed>5.0</Max_Speed>"
+             "<Min_Speed>2.0</Min_Speed><OverrideAcceleration>.2</OverrideAcceleration><Max_Rate_Of_Turn>5.0</Max_Rate_Of_Turn>"
+             "<Max_Lift>2.5</Max_Lift><Bank_Turn_Angle>20</Bank_Turn_Angle><Space_Layer>Frigate</Space_Layer>"
+             "<Stationary_Space_Layer>Land</Stationary_Space_Layer><Hover_Offset>50.0</Hover_Offset>"
+             "<Prepare_Strafe_Height>150.0</Prepare_Strafe_Height>"
+             "<AI_Combat_Power>50</AI_Combat_Power><CategoryMask>Air</CategoryMask><MovementClass>Speeder</MovementClass>"
+             "<Behavior>SELECTABLE</Behavior><LandBehavior>FLYING_LOCOMOTOR, TARGETING, WEAPON</LandBehavior>"
+             "<Targeting_Max_Attack_Distance>300</Targeting_Max_Attack_Distance>"
+             "<Projectile_Types>S10_Blaster_Proj</Projectile_Types><Projectile_Fire_Recharge_Seconds>1.0</Projectile_Fire_Recharge_Seconds>"
+             "<Custom_Soft_Footprint_Radius>6</Custom_Soft_Footprint_Radius>"
+             "<Custom_Hard_XExtent>6</Custom_Hard_XExtent><Custom_Hard_YExtent>6</Custom_Hard_YExtent></GroundVehicle>\n"
+             " <GroundCompany Name=\"R905_Speeder_Co\"><Company_Units>R905_Speeder, R905_Speeder</Company_Units>"
+             "<Population_Value>1</Population_Value></GroundCompany>\n"
+             " <GroundCompany Name=\"R905_Walker_Co\"><Company_Units>R905_Walker</Company_Units>"
+             "<Population_Value>1</Population_Value></GroundCompany>\n");
+    return t;
+}
+
+// #905 (docs/re/AIR_LED_ATTACK_RETAIL_RUN.md, retail run 20261130-151702): two flyers ordered with one attack order onto a
+// standing unit 900 away pass over it, run on past it, turn and come back for repeat passes, and never come to rest.
+void test_flyer_strafe_battle() {
+    g_temp_prefix = "alamo_sim_r3g_tests_r905";
+    g_types_patch = r905_patch;
+    auto d = make_data();
+    g_types_patch = nullptr;
+    const objects::TypeIndex walker_t = d->types.resolve_name("R905_Walker"), speeder_t = d->types.resolve_name("R905_Speeder");
+    CHECK(walker_t != objects::kNone && speeder_t != objects::kNone);
+    const uint32_t walker_co = type_of(*d, "R905_Walker_Co"), speeder_co = type_of(*d, "R905_Speeder_Co");
+    objects::ObjectId walker = objects::kNoObjectId;
+    std::vector<objects::ObjectId> speeders;
+    uint32_t order = 0;
+    Vec3 wp{};
+    std::vector<std::vector<float>> dist(2);  // per speeder, the 2-D distance to the walker each frame after the order
+    std::vector<std::vector<float>> step(2);  // per speeder, the 2-D distance moved each frame after the order
+    std::vector<tactical::movement::V2> last(2);
+    uint32_t type2 = 0;
+    land_battle(
+        *d, nullptr, 1500,
+        [&](TacticalBattle& b, TacticalMode& tm, SimHost& host) {
+            objects::ObjectStore& st = tm.primary();
+            if (walker == objects::kNoObjectId) {
+                if (b.frame() < 2) return true;
+                objects::ObjectHandle wh{};
+                for (const objects::ObjectHandle h : st.all_objects()) {
+                    if (!st.alive(h) || st.owner(h) != 0) continue;
+                    if (st.type(h) == walker_t) {
+                        walker = st.id(h);
+                        wh = h;
+                    }
+                    if (st.type(h) == speeder_t) speeders.push_back(st.id(h));
+                }
+                CHECK(walker != objects::kNoObjectId && speeders.size() == 2);
+                if (walker == objects::kNoObjectId || speeders.size() != 2) return false;
+                CHECK(b.change_owner(tm, wh, 1));
+                wp = Vec3{900.0f, 600.0f, 0.0f};
+                CHECK(b.teleport(tm, walker, wp, Vec3{1.0f, 0.0f, 0.0f}));
+                CHECK(b.teleport(tm, speeders[0], Vec3{0.0f, 575.0f, 0.0f}, Vec3{1.0f, 0.0f, 0.0f}));
+                CHECK(b.teleport(tm, speeders[1], Vec3{0.0f, 625.0f, 0.0f}, Vec3{1.0f, 0.0f, 0.0f}));
+                order = b.frame() + 90;
+                return true;
+            }
+            if (b.frame() < order) return true;
+            if (b.frame() == order) {
+                CHECK(b.order_attack(tm, 0, speeders, walker, host.random().synced()) == commands::RejectReason::None);
+                for (size_t k = 0; k < 2; ++k) last[k] = b.movement().view(speeders[k]).pos;
+                return true;
+            }
+            for (size_t k = 0; k < 2; ++k) {
+                const tactical::movement::V2 p = b.movement().view(speeders[k]).pos;
+                dist[k].push_back(std::hypot(p.x - wp.x, p.y - wp.y));
+                step[k].push_back(std::hypot(p.x - last[k].x, p.y - last[k].y));
+                last[k] = p;
+            }
+            type2 = b.movement().stats().air_formation_goals;
+            return b.frame() - order < 600;
+        },
+        false,
+        [walker_co, speeder_co](galactic::GalacticSetup& s) {
+            s.forces.push_back({0, 1, walker_co});
+            s.forces.push_back({0, 1, speeder_co});
+        },
+        [](CampaignBattleOptions& o) { o.battle.order_interval = 0; });
+    CHECK(dist[0].size() == 600 && dist[1].size() == 600);
+    for (size_t k = 0; k < 2 && dist[k].size() == 600; ++k) {
+        // a pass: the closest approach of a stretch inside 60 of the target; the run-on: the farthest point before the next pass
+        std::vector<int> passes;
+        std::vector<float> runs;
+        bool in = false;
+        float far = 0.0f;
+        for (size_t i = 0; i < dist[k].size(); ++i) {
+            if (dist[k][i] < 60.0f) {
+                if (!in && !passes.empty()) runs.push_back(far);
+                if (!in) passes.push_back(static_cast<int>(i + 1));
+                in = true;
+                far = 0.0f;
+            } else {
+                in = false;
+                far = std::max(far, dist[k][i]);
+            }
+        }
+        float slowest = 1.0e9f;  // after the first second (the approach's speed-up), the slowest frame
+        for (size_t i = 30; i < step[k].size(); ++i) slowest = std::min(slowest, step[k][i]);
+        std::printf("  #905 speeder %zu: passes at", k);
+        for (const int p : passes) std::printf(" +%d", p);
+        std::printf("; run-on");
+        for (const float r : runs) std::printf(" %.0f", static_cast<double>(r));
+        std::printf("; slowest frame %.2f\n", static_cast<double>(slowest));
+        // retail: the first pass at +165 after a ~60-frame take-off (these start airborne); passes recur; never at rest
+        CHECK(!passes.empty() && passes.front() < 130);
+        CHECK(passes.size() >= 4);
+        for (const float r : runs) CHECK(r > 250.0f && r < 520.0f);  // retail 270 - 346 (the port's turns run wider)
+        CHECK(slowest > 5.0f);
+    }
+    // the passes re-plan the formation (0x4192b0 re-path -> 0x417520 reason 2): the type-2 goal is reached
+    std::printf("  #905 type-2 formation goals: %u\n", type2);
+    CHECK(type2 >= 1);
+}
+
 }  // namespace
 
 int main() {
@@ -1440,6 +1570,8 @@ int main() {
     test_cable_trip_battle(-1);
     std::printf("#44 t03: a speeder stopped during the pull lets the walker go\n");
     test_cable_trip_battle(100);
+    std::printf("#905: land flyers' strafing attack run\n");
+    test_flyer_strafe_battle();
     if (g_fail) {
         std::printf("alamo_sim_r3g_tests: %d failure(s)\n", g_fail);
         return 1;
