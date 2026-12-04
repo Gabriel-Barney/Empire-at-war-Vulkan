@@ -225,7 +225,8 @@
         {
           "id": "BMU",
           "label": "BM4 In-game benchmark screen",
-          "note": "menu entry · results",
+          "note": "menu entry · results · Escape cancels (#160)",
+          "done": true,
           "size": "wide"
         }
       ]

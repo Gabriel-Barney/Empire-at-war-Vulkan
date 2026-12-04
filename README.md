@@ -387,7 +387,7 @@ playable as a flowchart, with live progress read from the GitHub issues. In shor
 | Campaigns and menus | Fleet groups phases 1 to 3, UI art and fonts' code work (2026-12-02) | UI art and fonts' retail captures, playtests and by-eye checks, audio, story campaigns end to end, fleet groups' last issue |
 | Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, asset salvage, registry, stacks and saves | Data values and limits, the mod corpus and grades |
 | Graphics and performance | FSR and XeSS upscaling, built | Their in-game checks, multithreading and smooth ticks, the parallel simulation redesign |
-| Benchmark (side goal) | Benchmark core, rendered runs, stress scenes and reports | In-game benchmark screen |
+| Benchmark (side goal) | Benchmark core, rendered runs, stress scenes and reports, in-game benchmark screen (#160) | |
 | Architecture (side goal) | A0, A2, A3, A4, A5 | A1's galactic fleet picking rule (#926); the audit's roadmap issue closes with it |
 | Parity and QA | | Milestone 1 parity check, full QA pass |
 
