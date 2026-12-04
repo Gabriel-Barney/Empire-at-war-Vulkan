@@ -107,6 +107,12 @@ void App::bench_fail(std::string why) {
     bench_.phase = BenchState::Phase::Done;
 }
 
+void App::bench_cancel() {
+    if (bench_done()) return;
+    bench_fail("cancelled (Escape)");
+    bench_.cancelled = true;
+}
+
 void App::bench_sample(const FrameTimes& closed) {
     if (bench_.counted) {
         bench_.frame_ms.push_back(closed.frame);
@@ -340,7 +346,7 @@ int App::bench_finish() {
             if (!session_->host().crc_log().save(opt_.bench.crc_out, &e)) std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
         }
     }
-    if (!b.failed && opt_.bench.verify && session_) {
+    if (!b.failed && opt_.bench.verify && session_) {  // (a cancelled run is failed: no replay)
         r.presentation_check = crc_check() ? "match" : "diverged";
         if (r.presentation_check != "match") {
             b.failed = true;
@@ -348,7 +354,7 @@ int App::bench_finish() {
         }
     }
     bench_scenario_end(r);  // GPU timer scopes, the scenario's fingerprint check, --bench-make's scenario
-    r.result = b.failed ? "failed" : "ok";
+    r.result = b.cancelled ? "cancelled" : b.failed ? "failed" : "ok";
     r.error = b.error;
     const std::string json = bench_report_json(r);
     std::printf("%s", json.c_str());
@@ -358,6 +364,7 @@ int App::bench_finish() {
         std::fprintf(stderr, "benchmark: cannot write %s\n", opt_.bench.report.c_str());
         return 1;
     }
+    if (b.cancelled) return game::kBenchExitCancelled;  // #160: 4, the menu shows "cancelled"
     return b.failed ? (bscen_.not_comparable ? 3 : 1) : 0;  // 3: scenario changed, not comparable (as alamo_headless --bench)
 }
 

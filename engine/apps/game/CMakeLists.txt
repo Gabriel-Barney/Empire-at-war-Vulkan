@@ -56,6 +56,7 @@ add_library(alamo_game_core STATIC
   src/mod_picker.cpp
   src/mod_conflicts.cpp
   src/benchmark.cpp
+  src/bench_menu.cpp  # #160 the benchmark screen (bench_menu.hpp)
   src/benchmark_scenario.cpp
   src/benchmark_save.cpp
   src/save_export.cpp
@@ -75,6 +76,7 @@ if(TARGET alamo_ui)  # pause_event (orders.hpp)
   target_link_libraries(alamo_game_core PUBLIC alamo_ui)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_UI=1)
   target_sources(alamo_game_core PRIVATE src/world_pick.cpp)  # tactical world pick tests (world_pick.hpp)
+  target_sources(alamo_game_core PRIVATE src/galactic_pick.cpp)  # #926 the galactic click / drag routing (galactic_pick.hpp)
 endif()
 if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
   target_link_libraries(alamo_game_core PUBLIC alamo_ui_hud)
@@ -206,6 +208,15 @@ if(TARGET alamo_ui)
   target_link_libraries(alamo_game_world_pick_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
   add_test(NAME alamo_game_world_pick_tests COMMAND alamo_game_world_pick_tests)
   set_tests_properties(alamo_game_world_pick_tests PROPERTIES TIMEOUT 120)
+endif()
+
+# Data-free (#926): the galactic click / drag routing (galactic_pick.hpp): a left click on a fleet inside its planet's
+# sphere, right-click move targets (revealed planets, orbiting fleets as their planet), drag-to-move.
+if(TARGET alamo_ui)
+  add_executable(alamo_game_galactic_pick_tests tests/test_galactic_pick.cpp)
+  target_link_libraries(alamo_game_galactic_pick_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+  add_test(NAME alamo_game_galactic_pick_tests COMMAND alamo_game_galactic_pick_tests)
+  set_tests_properties(alamo_game_galactic_pick_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # Data-free (#806): the sim-tick gate (one check per hold reason, the schedules) and the retreat routing (sim_gate.hpp).
@@ -378,7 +389,7 @@ function(alamo_game_add_exe)
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   add_executable(alamo_game ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
                            ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_script.cpp ${_dir}/app/app_script_saveload.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
-                           ${_dir}/app/game_info.cpp ${_dir}/app/game_display.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_options.cpp
+                           ${_dir}/app/game_info.cpp ${_dir}/app/game_display.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
                            ${_dir}/app/options_pages.cpp ${_dir}/app/screen_flow.cpp ${_dir}/app/app_probe.cpp)
   # alamo_core first: tools/formats' inline ByteReader vs core's (LNK2005, see alamo_render_app).
   target_link_libraries(alamo_game PRIVATE alamo_core alamo_game_core alamo_render_galactic alamo_render_sim alamo_ui_draw alamo_ui_hud

@@ -1826,19 +1826,13 @@ bool TacticalBattle::unit_attitude(objects::ObjectId id, float& roll_rad, float&
     return ok;
 }
 
-bool TacticalBattle::placement_tilt(objects::ObjectId id, float& roll_deg, float& pitch_deg) const {
-    const auto it = std::lower_bound(map_tilts_.begin(), map_tilts_.end(), id,
-                                     [](const MapTilt& e, objects::ObjectId v) { return e.id < v; });
-    if (it == map_tilts_.end() || it->id != id || !hg_mode_) return false;
-    const objects::ObjectStore& st = hg_mode_->primary();
-    const objects::ObjectHandle h = st.find(id);
-    if (!st.alive(h)) return false;
-    // [port] the locomotor body carries the yaw alone (0x3ac530 -> 0x266340): a move or a turn ends the tilt. z is not
-    // compared (a terrain re-snap is no move).
-    const Vec3 p = st.position(h), f = st.facing(h);
-    if (p.x != it->pos.x || p.y != it->pos.y || f.x != it->facing.x || f.y != it->facing.y || f.z != it->facing.z) return false;
-    roll_deg = it->roll_deg;
-    pitch_deg = it->pitch_deg;
+bool TacticalBattle::map_placement_pose(objects::ObjectId id, MapPlacementPose& out) const {
+    const auto it = std::lower_bound(map_poses_.begin(), map_poses_.end(), id, [](const MapPose& e, objects::ObjectId v) { return e.id < v; });
+    if (it == map_poses_.end() || it->id != id) return false;
+    out.tilt_x = it->tilt_x;
+    out.tilt_y = it->tilt_y;
+    out.alt = it->alt;
+    out.spawn_health = it->spawn_health;
     return true;
 }
 

@@ -250,12 +250,10 @@ struct SnapshotObject {
     // the level heading); R3 spin-away corpses: the spin roll. 0 otherwise.
     float roll = 0.0f;
     float pitch = 0.0f;
-    // #335 (#70 t04): a map placement's own roll / pitch (radians; the .ted mini 05 angles x and y). Retail's object
-    // matrix (0x3ac530 [H]) is Rz(yaw) Ry(y) Rx(x) times a fixed model-frame term, so the tilt goes on the model side of
-    // the facing frame: object_transform = frame(facing, roll, pitch) Ry(tilt_pitch) Rx(tilt_roll). Set by
-    // apply_snapshot_tilt while the object stands where the map placed it; 0 otherwise. Presentation only, not in digest().
-    float tilt_roll = 0.0f;
-    float tilt_pitch = 0.0f;
+    // #335: a map placement's tilt (radians, sim::MapPlacementPose; apply_battle_placements): the model is drawn
+    // F Ry(tilt_y) Rx(tilt_x), F the facing frame above (roll / pitch included). 0 for everything else. Not in digest().
+    float tilt_x = 0.0f;
+    float tilt_y = 0.0f;
     // R5: active unit-ability types (bit t of ability_bits[t / 64], AbilitySystem::is_active; apply_battle_state) and the
     // stealth mesh state (kSnapStealthMeshes). Snapshot-to-snapshot changes are this tick's ability events.
     uint64_t ability_bits[2] = {0, 0};
@@ -496,10 +494,6 @@ void apply_hardpoint_source(SimSnapshot& snap, const std::function<uint32_t(obje
 // conventions). Every object that is not a corpse (kSnapCorpse) and for which `source` returns true gets roll / pitch
 // (non-finite values -> 0); the others keep theirs. Null source: no-op.
 void apply_snapshot_attitude(SimSnapshot& snap, const std::function<bool(objects::ObjectId, float& roll, float& pitch)>& source);
-// #335 (#70 t04): the map placement tilt (SnapshotObject::tilt_roll / tilt_pitch) from a source in DEGREES (the .ted
-// angles; TacticalBattle::placement_tilt). Every object that is not a corpse and for which `source` returns true gets
-// the tilt in radians (non-finite -> 0); the others keep 0. Null source: no-op.
-void apply_snapshot_tilt(SimSnapshot& snap, const std::function<bool(objects::ObjectId, float& roll_deg, float& pitch_deg)>& source);
 // R5: this tick's hardpoint destructions (event order); entries whose object is not in `snap.objects` or whose index is
 // out of its type's hardpoint range are dropped. Also ORs them into snap.hardpoint_destroyed.
 void set_snapshot_hardpoint_events(SimSnapshot& snap, std::span<const SnapshotHardpointEvent> events);
@@ -572,6 +566,10 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
 // AbilityEvent::Zap is still pending (the host's tick clears it: use apply_battle_zaps). The beam fields come from `styles`
 // (the ability XML over the GameConstants fallbacks; null = the GC-only defaults). Const reads only. apply_battle_state calls it.
 void apply_battle_beams(const sim::BattleReadView& battle, SimSnapshot& snap, const BeamStyleTable* styles = nullptr);
+// #335 (sim::MapPlacementPose): every map-placed object's tilt (SnapshotObject::tilt_x / tilt_y; corpses keep 0) and its
+// mini 0x2B _ALT index, which replaces SnapshotObject::alt while the object's health is still its spawn health, or always
+// when its type has no damage thresholds (`table`; null = treated as having them). apply_battle_state calls it.
+void apply_battle_placements(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable* table = nullptr);
 // R5 laser-defense zaps (kind 56, fixed end) of this tick from `prev` (the previously captured snapshot, null = none) and
 // snap.projectiles: call AFTER apply_battle_projectiles. See apply_beam_zaps (sim_beams.hpp).
 void apply_battle_zaps(const sim::BattleReadView& battle, SimSnapshot& snap, const SimSnapshot* prev, const BeamStyleTable* styles = nullptr);
@@ -761,9 +759,9 @@ assets::Mat3x4 object_transform(const Vec3& position, const Vec3& facing, float 
 // the nose points along FIGHTER_FLYING §1.1 forward (cos Y cos P, sin Y cos P, -sin P). pitch = 0 gives exactly the
 // roll-only overload.
 assets::Mat3x4 object_transform(const Vec3& position, const Vec3& facing, float scale, float roll, float pitch);
-// Model -> world of a snapshot object: position, facing, roll and pitch with `scale` (the type's Scale_Factor), then
-// the map placement tilt (tilt_pitch about model Y, tilt_roll about model X, model side). A level facing (sin Y, -cos Y,
-// 0) with no attitude gives terrain::placement_transform(position, {tilt_roll, tilt_pitch, Y} in degrees, scale).
+// Model -> world of a snapshot object: position, facing, roll, pitch and the map placement tilt with `scale` (the type's
+// Scale_Factor). For facing (sin z, -cos z, 0), tilt (x, y) and no roll / pitch this equals terrain::placement_transform
+// with rotation (x, y, z) in degrees.
 assets::Mat3x4 object_transform(const SnapshotObject& o, float scale);
 
 }  // namespace alamo::render

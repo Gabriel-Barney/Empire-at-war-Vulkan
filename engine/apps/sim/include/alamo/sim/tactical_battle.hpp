@@ -279,8 +279,25 @@ struct MapLoadStats {
     uint32_t sky_domes = 0;  // environment sky dome objects (STORYB_T16_SKY_DOME)  // TEAM containers of inert (Is_Neutral) map companies  // Is_Decoration map objects (objects::kFlagMapDecoration)     // 0x482 hints on objects without HINT (retail reads none)
     uint32_t remembered_markers = 0;  // structures placed on their remembered marker (pass 1)
     uint32_t escorts = 0;           // Space_Escort_Unit_Types participants added
-    uint32_t tilted = 0;            // #335: placed objects with a non-zero roll or pitch (placement_tilt)
     bool starbase_picked = false;   // the starbase type came from the DUMMY_STAR_BASE pick (0x407b60)
+};
+
+// #335 (map4 t04 / t05): the drawing state a map placement gives its object, read by render::apply_battle_state.
+//   * tilt: the placement rotation's x / y (radians) on top of the store facing's yaw. Retail's object matrix 0x3ac530 is
+//     Rz(+0x98) Ry(+0x94) Rx(+0x90) Rz(90 deg) [H]; the trailing Rz(90) is the model-side frame the port's yaw already
+//     takes (object_transform of the yaw facing = Rz(yaw)), so the port draws Rz(yaw) Ry(tilt_y) Rx(tilt_x). +0x90 is
+//     mini 05 (0x39ce40 copies +0x84 there), overwritten by mini 0x12 when the placement stores it. Only objects without
+//     a LOCOMOTOR: retail hands the locomotor body yaw alone, so a mover's next matrix drops the tilt [M: when].
+//   * alt: mini 0x2B, the model _ALT index retail stores at obj +0x300 at load (0x39ce40 case 0x2b, a 4-byte int)
+//     [H]; -1 = no mini. It holds until the damage-state recompute 0x3ac290, which returns at once for a type without
+//     damage thresholds (type +0xeb8 == 0) and otherwise runs after health changes [H]. [port] the ALT holds while the
+//     store health still equals spawn_health, the health the placement spawned with (a damage then a repair back to
+//     exactly that value shows the map ALT again, where retail keeps the recomputed one).
+struct MapPlacementPose {
+    float tilt_x = 0.0f;  // radians
+    float tilt_y = 0.0f;  // radians
+    int32_t alt = -1;
+    float spawn_health = 0.0f;
 };
 
 // A render-side attachment reported by the sim (Damaged_Smoke_Asset_Name at 75 % / 50 %).
@@ -1811,9 +1828,9 @@ public:
     // (positive = nose down), applied pitch then roll to the level yaw frame of the store facing. Space fighters, land
     // flyers (and the bike lean); other movers 0 / 0. False (both 0) when `id` is not a mover. Const read only.
     bool unit_attitude(objects::ObjectId id, float& roll_rad, float& pitch_rad) const;
-    // #335 (#70 t04): a map placement's roll / pitch in degrees (.ted mini 05 x / y) while the object is alive at its
-    // spawn x / y and facing; false otherwise (no tilt, moved, turned or gone). Presentation only.
-    bool placement_tilt(objects::ObjectId id, float& roll_deg, float& pitch_deg) const;
+    // #335: the map placement's tilt and 0x2B ALT of `id` (MapPlacementPose); false when `id` has neither (not a map
+    // placement, or one with no tilt and no mini 0x2B). Const read only.
+    bool map_placement_pose(objects::ObjectId id, MapPlacementPose& out) const;
     const tactical::combat::CombatSystem& combat() const { return *combat_; }
     // a TEAM container's record owner (Container::owner: loss records, replenish spawns); -1 when `id` is no
     // container of this battle.
@@ -3221,17 +3238,14 @@ private:
     // than the original run; the saved tables replace the rebuild's.
     std::vector<std::pair<objects::ObjectId, std::string>> map_hints_;
     std::vector<std::pair<objects::ObjectId, std::string>> map_marker_names_;  // 0x46E names (non-empty), id order
-    // #335 (#70 t04, docs/re/MAP_PLACEMENT_ROTATION_AND_ALT.md): the map placements with a non-zero roll or pitch (.ted
-    // mini 05 x / y, degrees), id order, with the
-    // object's spawn x / y and facing. Retail's object matrix (0x3ac530 [H]) takes all three angles; the locomotor body
-    // gets the yaw alone, so [port] the tilt is drawn while the object still stands at its spawn x / y and facing.
-    // Saved with the hints (state version 31): a rebuild's map load hands out other ids.
-    struct MapTilt {
+    // #335: map placements with a tilt or a mini 0x2B (ascending id; MapPlacementPose). Saved like the hints (state 31).
+    struct MapPose {
         objects::ObjectId id = objects::kNoObjectId;
-        float roll_deg = 0.0f, pitch_deg = 0.0f;
-        Vec3 pos{}, facing{};
+        float tilt_x = 0.0f, tilt_y = 0.0f;  // radians (0 for a mover)
+        int32_t alt = -1;                    // mini 0x2B, -1 none
+        float spawn_health = 0.0f;           // the store health after the spawn
     };
-    std::vector<MapTilt> map_tilts_;
+    std::vector<MapPose> map_poses_;
     MapLoadStats map_stats_;
     galactic::GalacticSim* slot_memory_ = nullptr;  // map1 t06
     bool slot_memory_write_ = false;

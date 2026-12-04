@@ -4525,7 +4525,7 @@ struct FlagshipRun {
     bool retreat_done = false;  // the battle's post-retreat ran (retreat_completed)
     uint32_t fleet_killed = 0;  // kill_fleet: the Underworld battle units killed at frame 20 (5: one ship is a reserve)
     // #758 (kill_lead, frame 30: one record released, one inside): the battle state written and read back in place
-    // gives the same hash; the same bytes with the previous state version (30) are refused and leave the battle as it was
+    // gives the same hash; the same bytes with the previous state version (29) are refused and leave the battle as it was
     bool state_same = false, stale_refused = false;
     bool parts_old_refused = false;  // #961: every module part stamped with versions 1 and 2 is refused, the warnings name it
 };
@@ -4750,7 +4750,7 @@ void test_flagship_contents() {
                     "killed %d, record state %u\n",
                     rel.pending ? 1 : 0, rel.released_frame, static_cast<double>(rel.release_offset), rel.facing_ok ? 1 : 0,
                     rel.targetable ? 1 : 0, rel.killed ? 1 : 0, rel.record_state);
-        std::printf("  #758 battle state at frame 30: read back same %d, version 29 refused %d; #961 module parts v1 / v2 refused %d\n",
+        std::printf("  #758 battle state at frame 30: read back same %d, version 30 refused %d; #961 module parts v1 / v2 refused %d\n",
                     rel.state_same ? 1 : 0, rel.stale_refused ? 1 : 0, rel.parts_old_refused ? 1 : 0);
         CHECK(rel.state_same && rel.stale_refused && rel.parts_old_refused);
         CHECK(rel.pending && rel.released_frame == 21 && rel.release_offset >= 0.0f && rel.release_offset < 1.0f && rel.facing_ok &&

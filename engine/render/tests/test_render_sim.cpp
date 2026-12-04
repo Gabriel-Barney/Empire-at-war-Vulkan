@@ -1,6 +1,5 @@
 // alamo_render_sim_tests - R1 sim -> render snapshot (no framework; non-zero exit on failure).
-//   * math: lerp / facing nlerp / tick alpha / object_transform (= terrain::placement_transform for yaw; with the
-//     #335 map tilt, for all three angles) and apply_snapshot_tilt
+//   * math: lerp / facing nlerp / tick alpha / object_transform (= terrain::placement_transform for yaw)
 //   * SnapshotBuffer double buffering, interpolate() original vs smooth
 //   * S7 t05 attitude: object_transform pitch + roll (FIGHTER_FLYING §1.1), apply_snapshot_attitude, angle interpolation
 //   * read-only: the synthetic map for 600 ticks with and without a snapshot + interpolation + instance build
@@ -13,7 +12,6 @@
 //   * real data (ALAMO_FOC_DATA): FoC _SPACE_PLANET_CORELLIA_PIRACY and _LAND_PLANET_BYSS_KIDNAPPING, 600 ticks
 //     with / without snapshots (GameTypeResolver type table) -> identical CRC logs
 #include <algorithm>
-#include <array>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -76,35 +74,6 @@ static void test_math() {
         const float pos[3] = {10, -20, 5}, rot[3] = {0, 0, yaw};
         const assets::Mat3x4 p = terrain::placement_transform(pos, rot, 2.5f);
         const assets::Mat3x4 o = render::object_transform({10, -20, 5}, {std::sin(r), -std::cos(r), 0}, 2.5f);
-        bool same = true;
-        for (int i = 0; i < 3; ++i)
-            for (int j = 0; j < 4; ++j) same = same && near(p.m[i][j], o.m[i][j], 1e-4f);
-        CHECK(same);
-    }
-    // #335 (#70 t04, 0x3ac530 [H]: Rz(z) Ry(y) Rx(x)): a snapshot object with the map tilt (x = roll, y = pitch) draws as
-    // placement_transform of all three angles; apply_snapshot_tilt takes degrees and skips corpses.
-    for (const auto& ang : {std::array<float, 3>{12.0f, 0.0f, 37.0f}, std::array<float, 3>{0.0f, -25.0f, 90.0f},
-                          std::array<float, 3>{170.0f, 45.0f, 300.0f}}) {
-        const float k = 0.017453292519943295f;
-        const float pos[3] = {10, -20, 5}, rot[3] = {ang[0], ang[1], ang[2]};
-        const assets::Mat3x4 p = terrain::placement_transform(pos, rot, 1.5f);
-        render::SimSnapshot snap;
-        render::SnapshotObject so;
-        so.id = 7;
-        so.position = {10, -20, 5};
-        so.facing = {std::sin(ang[2] * k), -std::cos(ang[2] * k), 0};
-        snap.objects.push_back(so);
-        so.id = 8;
-        so.flags = render::kSnapCorpse;
-        snap.objects.push_back(so);
-        render::apply_snapshot_tilt(snap, [&ang](objects::ObjectId, float& r, float& q) {
-            r = ang[0];
-            q = ang[1];
-            return true;
-        });
-        CHECK(near(snap.objects[0].tilt_roll, ang[0] * k) && near(snap.objects[0].tilt_pitch, ang[1] * k));
-        CHECK(snap.objects[1].tilt_roll == 0.0f && snap.objects[1].tilt_pitch == 0.0f);
-        const assets::Mat3x4 o = render::object_transform(snap.objects[0], 1.5f);
         bool same = true;
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 4; ++j) same = same && near(p.m[i][j], o.m[i][j], 1e-4f);
@@ -1033,6 +1002,61 @@ static void test_damage_alt() {
     CHECK(render::damage_alt_index(t, 0.0f) == 1);
 }
 
+// #335: the map placement tilt. object_transform of a snapshot object with yaw facing z and tilt (x, y) = retail's
+// order Rz(z) Ry(y) Rx(x) = terrain::placement_transform of (x, y, z) degrees.
+static void test_placement_tilt() {
+    constexpr float k = 0.017453292519943295f;
+    const float rots[][3] = {{0, 0, 0}, {12, 0, 0}, {0, -25, 90}, {30, 45, 210}, {-80, 170, 33.5f}, {5, 3, -120}};
+    for (const auto& r : rots) {
+        const float pos[3] = {4, -7, 2};
+        const assets::Mat3x4 p = terrain::placement_transform(pos, r, 1.5f);
+        render::SnapshotObject o;
+        o.position = {4, -7, 2};
+        o.facing = {std::sin(r[2] * k), -std::cos(r[2] * k), 0};
+        o.tilt_x = r[0] * k;
+        o.tilt_y = r[1] * k;
+        const assets::Mat3x4 m = render::object_transform(o, 1.5f);
+        bool same = true;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 4; ++j) same = same && near(p.m[i][j], m.m[i][j], 1e-4f);
+        CHECK(same);
+    }
+    // the tilt is model-side: x alone turns the model about its own X (left) axis, whatever the yaw.
+    render::SnapshotObject o;
+    o.facing = {1, 0, 0};  // yaw 90: model X -> world +Y
+    o.tilt_x = 90.0f * k;
+    const assets::Mat3x4 m = render::object_transform(o, 1.0f);
+    CHECK(near3v(column(m, 0), {0, 1, 0}, 1e-5f));  // X (left) stays
+    CHECK(near3v(column(m, 2), {1, 0, 0}, 1e-5f));  // Z (up) leans onto the nose (Rx(90): Z' = -Y = forward)
+}
+
+#ifdef ALAMO_SIM_HAVE_BATTLES
+// #335: apply_battle_placements - the tilt on live objects only, the mini 0x2B ALT while the health is the spawn health
+// or always for a type without damage thresholds.
+static void test_placement_poses() {
+    render::SimSnapshot s;
+    for (int32_t id : {1, 2, 3, 4}) {
+        render::SnapshotObject o;
+        o.id = id;
+        o.type = objects::kNone;  // no table entry: thresholds assumed
+        o.health = 100.0f;
+        o.alt = 0;
+        s.objects.push_back(o);
+    }
+    s.objects[2].flags = render::kSnapCorpse;
+    s.objects[3].health = 60.0f;  // damaged since the spawn
+    test::StubBattleView v;
+    v.poses[1] = {0.25f, -0.5f, 2, 100.0f};
+    v.poses[3] = {0.1f, 0.2f, 1, 100.0f};
+    v.poses[4] = {0.0f, 0.0f, 3, 100.0f};
+    render::apply_battle_placements(v, s, nullptr);
+    CHECK(s.objects[0].tilt_x == 0.25f && s.objects[0].tilt_y == -0.5f && s.objects[0].alt == 2);
+    CHECK(s.objects[1].tilt_x == 0.0f && s.objects[1].alt == 0);  // no pose
+    CHECK(s.objects[2].tilt_x == 0.0f && s.objects[2].alt == 1);  // corpse: no tilt, the ALT still held
+    CHECK(s.objects[3].alt == 0);                                  // health changed: the recompute's ALT
+}
+#endif
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -1042,6 +1066,10 @@ int main() {
     test_attitude();
     test_effects_hardpoints();
     test_damage_alt();
+    test_placement_tilt();
+#ifdef ALAMO_SIM_HAVE_BATTLES
+    test_placement_poses();
+#endif
     test_billboards();
     std::string err;
     const fs::path dir = fs::temp_directory_path() / "alamo_render_sim_tests";
