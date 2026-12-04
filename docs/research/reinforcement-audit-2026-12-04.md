@@ -2,8 +2,11 @@
 
 The audit behind roadmap box `REINF`. It covers the reserve pool, the human Reinforce command, the tactical AI's
 Reinforce, the land landing and space arrival, the Lua reinforcement calls, the HUD pad, saves and tests. It compares
-the port with the retail rules in the legacy RE notes (`TACTICAL_GAPS.md` §4.2, `A1_READINGS.md` §35,
-`AI_GALACTIC_3.md` §3, `BATTLE_TRANSITIONS.md` §2.3 / §3.1a in the old repository at `7f911b51`). Tags: [H] the
+the port with the retail rules in the legacy RE notes, in the old repository at `7f911b51`:
+legacy docs/re/TACTICAL_GAPS.md §4.2,
+legacy docs/re/A1_READINGS.md §35,
+legacy docs/re/AI_GALACTIC_3.md §3,
+legacy docs/re/BATTLE_TRANSITIONS.md §2.3 / §3.1a. Later sections name them without the path. Tags: [H] the
 retail rule is read from the binary, [M] it is inferred, [port] it is a port-only choice.
 
 ## Summary
