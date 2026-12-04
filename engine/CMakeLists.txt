@@ -198,7 +198,7 @@ function(alamo_add_worker_count_check name)
   set(${name}_CRC ${_crc} PARENT_SCOPE)
 endfunction()
 
-# Header-only test support (CU4). Not in ALAMO_ENGINE_MODULES (a cached list), so existing build trees get it too.
+# Test support (CU4). Not in ALAMO_ENGINE_MODULES (a cached list), so existing build trees get it too.
 add_subdirectory(test_support)
 
 function(_alamo_collect_targets dir out)
