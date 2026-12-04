@@ -291,6 +291,9 @@ inline constexpr float kGalacticFovMinDeg = 15.0f, kGalacticFovMaxDeg = 60.0f, k
 extern const char* const kPortDialogsRc;
 inline constexpr const char* kPortControlsDialog = "IDD_PORT_CAMERA_CONTROLS_DIALOG";
 inline constexpr const char* kPortModsDialog = "IDD_PORT_MODS_DIALOG";
+// #160: IDD_PORT_BENCH_DIALOG, the benchmark screen (scenes left: Full run, then each scene; the results right; Back / Run),
+// opened by the port's IDC_PORT_MAIN_MENU_BENCHMARK button under Mods (shown when MenuProviders::bench_scenes is set).
+inline constexpr const char* kPortBenchDialog = "IDD_PORT_BENCH_DIALOG";
 // [port: Gabriel] controls the port adds to shipped dialogs: IDD_VIDEO_OPTIONS_DIALOG gets the V-sync mode combo
 // (IDC_PORT_VSYNC_MODE), the frame rate cap list and slider (IDC_PORT_FRAME_CAP, IDC_PORT_FRAME_CAP_SLIDER), a live 0..100 value beside the Gamma slider
 // (IDC_PORT_GAMMA_VALUE; the shipped Low / Max captions only name the slider's ends) and a display line
@@ -433,10 +436,13 @@ struct MenuAction {
         // #452 (docs/re/SINGLE_PLAYER_DIALOGS.md "IDD_MAIN_CAMPAIGN_DIALOG", 0xe9920 [H]), appended: the first New Campaign
         // click asked TEXT_SUGGEST_TUTORIAL; the host writes "-1" to the profile's TutorialsPlayed and saves the profile.
         TutorialSuggested,
+        // #160 (IDD_PORT_BENCH_DIALOG), appended: Run pressed on a runnable row (BenchMenuEntry::id in `bench`).
+        RunBenchmark,
     };
     Kind kind = Kind::ResumeGame;
     std::string campaign, faction, map, save;
     std::string mod;  // CheckMod / LaunchMod
+    std::string bench;  // RunBenchmark: the row's id
     std::vector<std::string> factions;
     // StartSkirmish: the colour index (0..8, a GameConstants MP_Color_* entry) of each player, in player order.
     std::vector<int32_t> colors;
@@ -466,6 +472,14 @@ struct ModPickerEntry {
     std::string id;         // what CheckMod / LaunchMod report ("" = the base game, no mod)
     std::u32string label;   // the row text
     bool active = false;    // the data loaded now (the row is marked; Launch is off for it)
+};
+// #160: one row of the benchmark screen (IDD_PORT_BENCH_DIALOG), in the host's order (alamo_game: Full run, then each
+// scene). A row that cannot run shows `note` in the results list instead of the results, and Run stays off for it.
+struct BenchMenuEntry {
+    std::string id;                   // what RunBenchmark reports
+    std::u32string label;             // the row text
+    bool runnable = true;
+    std::vector<std::u32string> note;  // why it cannot run and how to fix that
 };
 struct SkirmishFaction {
     std::string name;     // Factions.xml Name (what StartSkirmish reports)
@@ -507,6 +521,8 @@ struct MenuProviders {
     std::function<int32_t(std::string_view faction)> tech_adjustment;
     // the mod picker's rows; null = no Mods button on the main menu.
     std::function<std::vector<ModPickerEntry>()> mods;
+    // #160: the benchmark screen's rows (asked each time it opens); null = no Benchmark button on the main menu.
+    std::function<std::vector<BenchMenuEntry>()> bench_scenes;
     // #452: the profile's TutorialsPlayed (retail's options key); "" = never asked, so FoC's New Campaign asks
     // TEXT_SUGGEST_TUTORIAL first. Null = not empty (no question).
     std::function<std::string()> tutorials_played;
@@ -572,6 +588,9 @@ public:
     void set_mod_report(std::string_view id, std::vector<std::u32string> lines);
     // The picker row selected now ("" = the base game or no picker open).
     const std::string& selected_mod() const { return mod_selected_; }
+    // #160: the benchmark screen's results list (the host's lines of the last run, every scene of a full run); kept until
+    // the next call and shown whenever a runnable row is selected.
+    void set_bench_results(std::vector<std::u32string> lines);
 
 private:
     void go(std::string_view dialog);    // replace the top dialog
@@ -611,6 +630,8 @@ private:
     void fill_keyboard(GuiDialog& d);
     void fill_mods(GuiDialog& d);         // rows from MenuProviders::mods, the selected row's report
     void show_mod_report(GuiDialog& d);   // the report list and Launch state of mod_selected_
+    void fill_bench(GuiDialog& d);        // #160: rows from MenuProviders::bench_scenes
+    void show_bench_results(GuiDialog& d);  // the results list and Run state of bench_selected_
     AudioVolumes read_audio(const GuiDialog& d) const;
     GameplaySettings read_gameplay(const GuiDialog& d) const;
     int32_t difficulty_of(const GuiDialog& d) const;
@@ -679,6 +700,9 @@ private:
     std::string mod_selected_;
     bool mod_chosen_ = false;  // mod_selected_ names a row (set by the first fill; the base row's id is "")
     std::vector<std::pair<std::string, std::vector<std::u32string>>> mod_reports_;  // per id, in arrival order
+    std::vector<BenchMenuEntry> bench_rows_;     // #160: the benchmark screen's rows as opened
+    int32_t bench_selected_ = 0;                 // the selected row (kept between openings)
+    std::vector<std::u32string> bench_results_;  // set_bench_results
 };
 
 }  // namespace alamo::ui
