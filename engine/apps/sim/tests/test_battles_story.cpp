@@ -695,7 +695,9 @@ void test_arrival_hold(const Data& d) {
     bool held = true, checked = false;
     uint32_t deployed_held = 0, frames_held = 0;
     commands::RejectReason in_hold = commands::RejectReason::None, after = commands::RejectReason::NotAllowed;
-    size_t pool = 0;
+    commands::RejectReason decided = commands::RejectReason::None;
+    size_t pool = 0, pool_after = 0;
+    bool declared = false;
     for (uint64_t t = 0; t < 3000 && !checked; ++t) {
         host.tick_once();
         TacticalBattle* b = battles.battle();
@@ -716,12 +718,21 @@ void test_arrival_hold(const Data& d) {
             held = false;
             const auto r = b->reserves(1);
             if (!r.empty()) after = b->order_reinforce(*tm, 1, r[0].galactic_id, 0.0f, 0.0f, host.random().synced());
+            // #1172 (0x403cb0 [H]): once the victory monitor has declared (+0x20), ReinforceEvent Execute does nothing,
+            // so a Reinforce during the victory countdown is refused.
+            declared = b->reward_victory(1, true);
+            const auto r2 = b->reserves(1);
+            pool_after = r2.size();
+            if (!r2.empty()) decided = b->order_reinforce(*tm, 1, r2[0].galactic_id, 0.0f, 0.0f, host.random().synced());
             checked = true;
         }
     }
-    std::printf("  arrival hold: pool %zu, Reinforce held %d / released %d, %u frames held with %u deployments\n", pool,
-                static_cast<int>(in_hold), static_cast<int>(after), frames_held, deployed_held);
+    std::printf("  arrival hold: pool %zu, Reinforce held %d / released %d, %u frames held with %u deployments; "
+                "declared %d, pool %zu, Reinforce decided %d\n",
+                pool, static_cast<int>(in_hold), static_cast<int>(after), frames_held, deployed_held, declared ? 1 : 0,
+                pool_after, static_cast<int>(decided));
     CHECK(pool > 0 && in_hold == commands::RejectReason::NotAllowed && after != commands::RejectReason::NotAllowed);
+    CHECK(declared && pool_after > 0 && decided == commands::RejectReason::NotAllowed);
 }
 
 void test_story_victory_rewards(const Data& d) {

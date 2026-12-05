@@ -547,6 +547,11 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
                                                   SimRng& rng, bool script) {
     using R = cmd::RejectReason;
     if (finished_ || !movement_) return R::NotAllowed;
+    // #1172 (docs/re/REINFORCE_UNIT.md "Battle decided", 0x403cb0 [H]): ReinforceEvent Execute does nothing once the
+    // victory monitor (mode +0x28, VictoryMonitorClass) has declared a winner (+0x20, set with the countdown by 0x343b90),
+    // so a human or AI Reinforce during the victory countdown is refused. A script drop (Reinforce_Unit 0x6a0400) is not
+    // an event and has no such gate.
+    if (vm_declared_ && !script) return R::NotAllowed;
     if (!std::isfinite(x) || !std::isfinite(y)) return R::InvalidPosition;
     for (uint32_t i = 0; i < parts_.size(); ++i) {
         Participant& p = parts_[i];
@@ -571,7 +576,7 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
                 return R::InvalidPosition;
             // a1i t05 (A1_READINGS §35.4 item 3): campaign refusals after the validity (silent): a type that stays in its
             // transport during ground battles, or one the battle planet restricts (0x373490). [port] A transport whose
-            // contents hold such a type cannot be in the port's pool (it holds companies); the "battle decided" gate is [M].
+            // contents hold such a type cannot be in the port's pool (it holds companies). The "battle decided" gate is above (#1172).
             if (!script && reinforce_type_refused(p)) return R::NotAllowed;
             const float yaw = drop_yaw(p.side);
             const LandDropShape shape = land_drop_shape(p.type);

@@ -72,3 +72,28 @@ having done nothing [H].
 - [M] The validity the spot search calls is the AI issuer's (`land_drop_valid(..., human = false, ...)`): vf 0x280's last
   argument is 0.
 - The space drop finishes at once in the port (the units exist at the order); retail finishes when its command does.
+
+## Battle decided: ReinforceEvent Execute 0x403cb0 [H]
+
+Asked in #1172 (audit F8, `TACTICAL_GAPS` §4.2.2 item 5 had it [M]). Execute's first test is
+
+```text
+mode = DAT_140b15418
+if mode == null || mode[+0x28] == null || mode[+0x28]+0x20 == 0:  run the event (drop validity, room, landing / space drop)
+else:                                                             do nothing
+```
+
+- mode +0x28 is the tactical `VictoryMonitorClass`. Its constructor 0x341850 sets the vtable
+  `DynamicVectorClass<VictoryMonitorClass::AwaitingVictoryTestType>` at +0x60 and clears +0x20, +0x24 and the hold +0x5c.
+  The mode's other calls on that object are the monitor's: 0x343f80 / 0x3440a0 (hold release with replay of the
+  awaiting tests), 0x341fe0 (hold + 1) and 0x342dc0 ("finished": +0x20 set, countdown +0x24 < 1, hold < 1).
+- +0x20 is set in one place, 0x343b90, the declaration. It copies the record to +0x28, stores the record's countdown at
+  +0x24 and logs `VICTORY - Victory type %d, player ID %d (%d), player faction %s, countdown frames = %d`. Nothing clears it
+  again during the battle; 0x344670 only counts +0x24 down.
+
+So once a victory is declared, for the whole victory countdown (210 frames, story VICTORY 7 s / 1 s), a human or AI
+Reinforce event is dropped silently. Both the land (mode type 1) and the space (type 2) branches sit behind the test.
+Lua `Reinforce_Unit` (0x6a0400) does not go through this event, so it has no such gate.
+
+Port: `TacticalBattle::order_reinforce` returns NotAllowed while `victory_declared()`, except for a script drop
+(`test_arrival_hold` in `test_battles_story.cpp`).
