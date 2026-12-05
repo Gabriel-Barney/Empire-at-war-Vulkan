@@ -22,19 +22,23 @@ directly, **[M]** inferred with good support, **[L]** guess. Addresses are image
   The multiplayer test is `0x28af60(0xb153e0)`, as read in GAMEPLAY_OPTIONS_AND_MOUSE.md [M].
 - **The Y scale quirk.** The third player's samples count towards the axis maximum only when the second player exists.
 
-## The three names [M]
+## The three names [H]
 
-- `0xb16ae0` / `0xb16b20` / `0xb16b60` are "Rebel", "Empire" and "Underworld".
+- `0xb16ae0` / `0xb16b20` / `0xb16b60` are the GameConstants fields `Good_Side_Name`, `Evil_Side_Name` and
+  `Corrupt_Side_Name`, not literals. GameConstants is the static object at `0x140b15800` (constructor `0x2c4370`
+  called from `0x1400173e0`), and the field table puts those three strings at +0x12e0 / +0x1320 / +0x1360.
+  FoC's GAMECONSTANTS.XML sets them to REBEL, EMPIRE and UNDERWORLD.
   - The HUD copies them to +0x2708 / +0x2728 / +0x2748 (`0x2fd352`, `0x30c1cb`). Its faction-icon pick and Death Star
     switch read them as Rebel, Empire, Underworld (SPACE_SPECIAL_WEAPON_UI.md, TACTICAL_COMMANDBAR_COMPONENTS.md).
   - The story loader `0x28dbe0` uses them in the same order to pick the player for the campaign's three story-name
     fields (+0x48 / +0x68 / +0x88, Rebel / Empire / Underworld story name).
-  - The string constructor itself was not found in the export, so the text is not read directly.
+  - The port loads all three (`galactic::EconomyConstants`); `sim::campaign_plot_sets` picks the story-name players by
+    them (#724). `holocron_chart_players` and `space_weapon_faction_icon` still use FoC's three names.
 
 ## The rule
 
-The chart lists, in this order, the first player of the Rebel faction, of the Empire faction and of the Underworld
-faction, where each exists. No other faction is ever charted, so Neutral, Hutts and Pirates players never appear.
+The chart lists, in this order, the first player of the Good, Evil and Corrupt side factions (FoC: Rebel, Empire,
+Underworld), where each exists. No other faction is ever charted, so Neutral, Hutts and Pirates players never appear.
 
 ## Port
 

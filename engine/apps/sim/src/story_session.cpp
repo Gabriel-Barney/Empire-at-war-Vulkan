@@ -245,12 +245,26 @@ std::vector<StoryPlotSet> campaign_plot_sets(const data::CampaignDef& campaign, 
         return -1;
     };
     std::vector<StoryPlotSet> out;
-    // [name-ok: retail campaign fields Rebel_ / Empire_ / Underworld_Story_Name (+0x48 / +0x68 / ...) read by
-    // TheStoryMode::Load_Plots for those factions' players, legacy docs/re/STORY.md §2 "One plot table"]
-    for (const char* faction : {"Rebel", "Empire", "Underworld"}) {
-        const int32_t player = player_of(faction);
+    // #724: Load_Plots 0x28dbe0 gives the campaign's Rebel_ / Empire_ / Underworld_Story_Name (+0x48 / +0x68 / +0x88) to
+    // the player of the faction named by GameConstants Good_ / Evil_ / Corrupt_Side_Name (singleton 0x140b15800
+    // +0x12e0 / +0x1320 / +0x1360, docs/re/HOLOCRON_CHART_PLAYERS.md "The three names" [H]). [port] A constant the data
+    // leaves out keeps FoC's name (REBEL / EMPIRE / UNDERWORLD).
+    const galactic::EconomyConstants& k = sim.rules().constants;
+    struct Side {
+        const char* field;
+        const std::string* name;
+        const char* fallback;
+    };
+    // [name-ok: retail campaign fields Rebel_ / Empire_ / Underworld_Story_Name and FoC's GameConstants side names,
+    // legacy docs/re/STORY.md §2 "One plot table"]
+    // ledger: consumes GameConstants.Corrupt_Side_Name
+    const Side sides[] = {{"Rebel_Story_Name", &k.good_side_name, "Rebel"},
+                          {"Empire_Story_Name", &k.evil_side_name, "Empire"},
+                          {"Underworld_Story_Name", &k.corrupt_side_name, "Underworld"}};
+    for (const Side& side : sides) {
+        const int32_t player = player_of(side.name->empty() ? std::string_view(side.fallback) : std::string_view(*side.name));
         if (player < 0) continue;
-        const std::string tag = std::string(faction) + "_Story_Name";
+        const std::string_view tag = side.field;
         for (const auto& [t, v] : campaign.raw)
             if (ascii_iequals(t, tag) && !ascii_trim(v).empty()) {
                 out.push_back({player, std::string(ascii_trim(v))});

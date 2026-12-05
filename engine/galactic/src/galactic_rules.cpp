@@ -239,6 +239,7 @@ EconomyConstants load_economy_constants(const data::GameDatabase& db) {
     float_list("Particle_Energy_Per_Corruption_Level", c.particle_energy_per_level);
     if (auto t = g.get("Good_Side_Name")) c.good_side_name = std::string(ascii_trim(*t));  // REMAINING_GAPS 1.5
     if (auto t = g.get("Evil_Side_Name")) c.evil_side_name = std::string(ascii_trim(*t));  // modc t20 (presentation)
+    if (auto t = g.get("Corrupt_Side_Name")) c.corrupt_side_name = std::string(ascii_trim(*t));  // #724 (Load_Plots)
     {  // mcx6 RANDOM_STORY (STORY_REWARDS_GALACTIC §1.15)
         const auto names = [&g](const std::string& tag, std::vector<std::string>& out) {
             if (auto t = g.get(tag))
