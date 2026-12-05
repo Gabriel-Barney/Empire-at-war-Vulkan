@@ -833,7 +833,7 @@
 {"GameObjectType", "Is_Indigenous_Unit_Corruptible", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 22, 1},
 {"GameObjectType", "Destroy_When_Used_As_Corruption_Prereq", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 5, 1},
 {"GameObjectType", "Destroy_When_Stunned_Over_Water", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
-{"GameObjectType", "Not_Really_Selectable", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 2, 1},
+{"GameObjectType", "Not_Really_Selectable", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 2, 1},
 {"GameObjectType", "Respects_Skirmish_Pre_Build_Bases_Option", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"GameObjectType", "Corruption_1_Type", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 60, 1},
 {"GameObjectType", "Corruption_1_Credit_Cost", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 60, 1},

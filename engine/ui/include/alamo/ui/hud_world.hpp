@@ -77,6 +77,9 @@ struct HudTypeInfo {
     // mcx4 t14 (same answer, registration GameModeClass vf87 0x362580): Radar_Register_As_Foreground_Object - the blip
     // goes on the radar's foreground layer, drawn above the other blips.
     bool radar_foreground = false;
+    // #726 (0x29c040 / 0x2ad280 [H]): Not_Really_Selectable - the player cannot select it and it has no cursor action
+    // (vanilla: Proximity_Mine, Eclipse_Super_Star_Destroyer).
+    bool not_really_selectable = false;
     // #726 (blip builder 0x35b4d0 [H]): Radar_Clip_To_Visible_Region - the blip is clamped into the radar region shrunk by
     // 400 world units instead of dropped when the object sits outside it (the off-map Death_Star_Planet_Destruction).
     bool radar_clip = false;

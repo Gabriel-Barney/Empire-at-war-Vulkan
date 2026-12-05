@@ -139,6 +139,9 @@ struct OrderContext {
     std::function<bool(uint32_t)> selectable;
     std::function<bool(int32_t owner)> hostile;
     std::function<uint32_t(uint32_t)> type_of;
+    // #726 (the select check 0x29c040 [H]: Selectable && !Not_Really_Selectable && own): true for an object whose type is
+    // Not_Really_Selectable; click, box and double-click selection skip it. Null: none.
+    std::function<bool(uint32_t id)> not_really_selectable;
     // #1081 (the selection add 0x2bd360 [H] adds a member as its TEAM container): the members of id's team, id included,
     // into `members` (left empty: no team). A click, Shift click or box that takes a member then takes its whole squad,
     // and a Shift click on a selected member drops the squad. Null: no teams.

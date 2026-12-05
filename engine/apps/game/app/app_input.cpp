@@ -1184,6 +1184,11 @@ void App::battle_input() {
         const objects::ObjectHandle hh = st->find(static_cast<objects::ObjectId>(id));
         return st->exists(hh) ? static_cast<uint32_t>(st->type(hh)) : 0xFFFFFFFFu;
     };
+    // #726 (0x29c040 [H]): a Not_Really_Selectable type is never selected by click, box or double click.
+    ctx.not_really_selectable = [this, type_of = ctx.type_of](uint32_t id) {
+        const uint32_t t = type_of(id);
+        return t < ui_.hud_types.size() && ui_.hud_types[t].not_really_selectable;
+    };
     // #1081 (selection add 0x2bd360 [H]): a member is selected with its whole TEAM container's squad.
     if (const sim::TacticalBattle* tb = session_->battle())
         ctx.squad = [tb, st](uint32_t id, std::vector<uint32_t>& members) {

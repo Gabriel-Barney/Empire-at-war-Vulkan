@@ -1047,6 +1047,28 @@ void test_orders() {
         CHECK(std::fabs(out[0].f("angle") - want) <= 0.1f);
     }
     ot.take_move_acks();
+    // #726 Not_Really_Selectable (0x29c040 [H]): an own object of such a type is skipped by the box and by a click.
+    // ledger: verifies GameObjectType.Not_Really_Selectable
+    {
+        OrderContext cn = c;
+        cn.not_really_selectable = [](uint32_t id) { return id == 11; };
+        w.screen({150, -150, 0}, x, y);
+        mark = s.frames.size();
+        for (int i = 0; i < 40; ++i) s.idle();
+        s.click(Button::Left, x, y);
+        feed(in, ot, keys, cn, s, mark);
+        ot.take();
+        CHECK(std::find(ot.selection().begin(), ot.selection().end(), 11u) == ot.selection().end());
+        cn.not_really_selectable = [](uint32_t id) { return id == 5; };
+        mark = s.frames.size();
+        s.move(5, 5);
+        s.down(Button::Left);
+        s.move(795, 595);
+        s.up(Button::Left);
+        feed(in, ot, keys, cn, s, mark);
+        out = ot.take();
+        CHECK(out.size() == 1 && (out[0].ids("ids") == std::vector<uint32_t>{3, 11}));
+    }
     // box select over everything of player 0 (enemy 9 excluded), ascending ids
     mark = s.frames.size();
     s.move(5, 5);
