@@ -990,6 +990,65 @@ void test_script_reinforce() {
     CHECK(s_accepted && s_done && s_result.size() == 1 && s_units == 1);
 }
 
+// A land company no side fields: S10_Guard_Squad (two S10_Guard, a variant of S10_Trooper).
+std::string guard_squad_patch(std::string t) {
+    const size_t end = t.find("</S10>");
+    if (end != std::string::npos)
+        t.insert(end, " <GroundInfantry Name=\"S10_Guard\"><Variant_Of_Existing_Type>S10_Trooper</Variant_Of_Existing_Type></GroundInfantry>\n"
+                      " <GroundCompany Name=\"S10_Guard_Squad\"><Company_Units>S10_Guard, S10_Guard</Company_Units>"
+                      "<Population_Value>1</Population_Value></GroundCompany>\n");
+    return t;
+}
+
+// #1174 by-eye follow-up: a story script reinforces a type the battle did not field (STORY_UNDERWORLD_ACTI_M01_LAND's
+// ReinforceList of IMPERIAL_STORMTROOPER_SQUAD on Kessel). The type joins the battle tables first (script_add_types,
+// as Spawn_Unit of a company does), then the pool, and drops; before, the pool refused it and every call returned nil.
+void test_script_reinforce_new_type() {
+    g_temp_prefix = "alamo_sim_trl2_tests_script_reinforce_new_type";
+    g_types_patch = guard_squad_patch;
+    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    g_types_patch = nullptr;
+    namespace mv = alamo::tactical::movement;
+    bool accepted = false, done = false, all_guards = true;
+    size_t pool_before = 0, pool_after = 0, guards = 0;
+    std::vector<objects::ObjectId> result;
+    objects::TypeIndex guard = objects::kNone;
+    land_battle(*d, 900, [&](TacticalBattle& b, TacticalMode& tm, SimHost& host) {
+        if (b.frame() == 1) {
+            const auto pool = b.reserves(1);
+            pool_before = pool.size();
+            if (pool.empty()) return false;
+            const objects::ObjectId key = pool[0].galactic_id;
+            if (b.fog()) alamo::sim::TacticalBattleTestAccess::fog(b)->reveal_all(1);
+            Vec3 at{};
+            bool found = false;
+            for (int32_t cy = 6; cy < 58 && !found; cy += 2)
+                for (int32_t cx = 6; cx < 58; cx += 2) {
+                    const mv::V2 c = mv::cell_center(cx, cy);
+                    if (!b.land_drop_valid(tm, 1, key, c.x, c.y, false, false)) continue;
+                    at = Vec3{c.x, c.y, 0.0f};
+                    found = true;
+                    break;
+                }
+            if (!found) return false;
+            guard = tm.types().resolve_name("S10_Guard");
+            accepted = b.script_reinforce(tm, tm.types().resolve_name("S10_Guard_Squad"), 1, true, at, false, 9, host.random().synced());
+            pool_after = b.reserves(1).size();
+            return accepted;
+        }
+        if (!done && b.script_reinforce_done(9, result)) {
+            done = true;
+            for (const auto& u : b.units())
+                if (u.type == static_cast<uint32_t>(guard)) ++guards;
+        }
+        return !done;
+    });
+    all_guards = guard != objects::kNone && guards == 2;
+    std::printf("  #1174 Reinforce_Unit of an unfielded type: drop %d (pool %zu -> %zu), done %d with %zu object(s), %zu S10_Guard unit(s)\n",
+                accepted ? 1 : 0, pool_before, pool_after, done ? 1 : 0, result.size(), guards);
+    CHECK(accepted && pool_after == pool_before && done && !result.empty() && all_guards);
+}
+
 }  // namespace
 
 int main() {
@@ -1006,6 +1065,7 @@ int main() {
     test_spawn_from_pool();
     std::printf("#1174: Lua Reinforce_Unit host\n");
     test_script_reinforce();
+    test_script_reinforce_new_type();
     std::printf("trl2 t01: ground special weapon in space\n");
     test_ground_special_weapon();
     test_ground_special_weapon_retreat();  // #87

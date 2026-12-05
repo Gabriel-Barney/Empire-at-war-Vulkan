@@ -3474,6 +3474,9 @@ private:
     // appended to types_used_ and built onto the live tables (tables_extend on the kept setup build), then the ability /
     // survivor types they name (oi_add_ability_types). [port] Their hangar descriptors (hg_add_types) are not added.
     void script_add_types(std::span<const uint32_t> types);
+    // script_add_types for a galactic type a script brings in whole (Spawn_Unit of a company, Reinforce_Unit): its spawn
+    // members, the type itself and, for a company, its TEAM object / behaviour types (as the constructor adds them).
+    void script_add_company_types(uint32_t type);
     void oi_hash(StateHasher& h) const;
     bool oi_company_members(int32_t type, std::vector<int32_t>& members) const;  // §5.2 Company_Units / Squadron_Units
     // r3h t01 (ABILITIES_HARDPOINTS §4.15): the clips the ability system started this tick, played on the battle's animation

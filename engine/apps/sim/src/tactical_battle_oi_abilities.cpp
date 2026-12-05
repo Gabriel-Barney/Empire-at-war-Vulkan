@@ -408,6 +408,20 @@ objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const obj
     return id != objects::kNoObjectId ? mode.primary().find(id) : objects::ObjectHandle{};
 }
 
+void TacticalBattle::script_add_company_types(uint32_t type) {
+    // Tables: the members, the type and its TEAM object / behaviour types (as the constructor does for companies).
+    Participant P;
+    P.type = type;
+    std::vector<uint32_t> add = spawn_types(P);
+    add.push_back(type);
+    uint32_t ot = 0xFFFFFFFFu, bt = 0xFFFFFFFFu, squad = 0;
+    if (!add.empty() && bt_team(type, add.front(), ot, bt, squad)) {
+        add.push_back(ot);
+        add.push_back(bt);
+    }
+    script_add_types(add);
+}
+
 objects::ObjectHandle TacticalBattle::script_spawn_company(TacticalMode& mode, const objects::SpawnParams& p) {
     const objects::GameObjectTypes& types = catalog_->types();
     const auto ct = static_cast<uint32_t>(p.type);
@@ -423,15 +437,7 @@ objects::ObjectHandle TacticalBattle::script_spawn_company(TacticalMode& mode, c
     P.pop = 0.0f;
     const auto& gt = galaxy_->rules().types;
     P.power = ct < gt.size() ? gt[ct].ai_combat_power : 0.0f;
-    // Tables: the members, the company type and its TEAM object / behaviour types (as the constructor does for companies).
-    std::vector<uint32_t> add = spawn_types(P);
-    add.push_back(ct);
-    uint32_t ot = 0xFFFFFFFFu, bt = 0xFFFFFFFFu, squad = 0;
-    if (!add.empty() && bt_team(ct, add.front(), ot, bt, squad)) {
-        add.push_back(ot);
-        add.push_back(bt);
-    }
-    script_add_types(add);
+    script_add_company_types(ct);
     // Â§10.4 steps 2 / 5: every member faces the map origin; its spot is the free placement ring search around the point
     // (members in Company_Units order, each later one avoiding the earlier ones). deploy() takes the spots in member
     // order (Participant::spots: position, facing).
