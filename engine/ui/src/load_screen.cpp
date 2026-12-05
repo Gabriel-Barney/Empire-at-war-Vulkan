@@ -73,6 +73,7 @@ void LoadScreen::fill(GuiDialog& dlg) {
                                                             {"IDC_STATIC_WEATHER", "IDC_STATIC_MED2"},
                                                             {"IDC_STATIC_NATIVE", "IDC_STATIC_MED1"}};
     const std::u32string* caption_text[] = {&info.terrain, &info.weather, &info.natives};
+    d->set_text("IDC_STATIC_WILDLIFE", info.wildlife);  // #726 (0x8f6c0): no-op without the control (shipped dialogs)
     for (size_t k = 0; k < 3; ++k) {
         d->set_text(captions[k].first, *caption_text[k]);
         d->show(captions[k].first, !caption_text[k]->empty());

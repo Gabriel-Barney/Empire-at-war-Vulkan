@@ -805,6 +805,7 @@ void test_info_screens() {
         pi.tactical = {longline + U"\nSecond paragraph."};
         pi.advantages = {U"+25% space unit production"};
         pi.natives = U"Human";
+        pi.wildlife = U"Banthas";
         pi.terrain = U"Urban";
         pi.weather = U"Clear";
         pi.weather_icon = planet_info_weather_icon("i_pa_weather_clear.tga");
@@ -826,6 +827,9 @@ void test_info_screens() {
                   pd2->get("IDC_PLANET_OVERLAY")->visible);
             CHECK(pd2->get("IDC_WEATHER_ICON")->image == "load_weather_clear.tga" && pd2->get("IDC_NATIVE_ICON")->image == "load_urban.tga" &&
                   !pd2->get("IDC_MAP_ICON")->visible);
+            // #726 Describe_Wildlife: IDC_STATIC_WILDLIFE is a mod-added control in this template (the shipped GUIDIALOGS.RC has none).
+            // ledger: verifies GameObjectType.Describe_Wildlife
+            CHECK(pd2->get("IDC_STATIC_WILDLIFE") && pd2->get("IDC_STATIC_WILDLIFE")->text == U"Banthas");
             CHECK(pd2->get("IDC_STATIC_NATIVE")->text == U"Human" && pd2->get("IDC_STATIC_TERRAIN")->text == U"Urban" &&
                   pd2->get("IDC_STATIC_WEATHER")->text == U"Clear");
         }

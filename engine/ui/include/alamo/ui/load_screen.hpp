@@ -50,6 +50,7 @@ struct LoadScreenInfo {
     // owner's (+0x58) player. The host passes that colour; white otherwise.
     Rgba8 title_color{255, 255, 255, 255};
     std::u32string terrain, weather, natives;       // texts (already localised)
+    std::u32string wildlife;                        // Describe_Wildlife (#726), on IDC_STATIC_WILDLIFE when the dialog has it
     std::string planet_icon, planet_overlay, weather_icon, map_icon, native_icon;  // textures ("" = hidden; overlay "" = load_overlay.tga)
     std::vector<std::u32string> tactical, advantages, history;  // the planet text lists (paragraphs, wrapped to the list)
     bool begin_button = true;  // single player / game type 3: wait for Begin; false: close as soon as loaded
