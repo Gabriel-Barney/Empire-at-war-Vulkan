@@ -11,7 +11,8 @@ chart edit.
 
   roadmap_flow.py pull FILE    write the live chart to FILE
   roadmap_flow.py push FILE    check FILE, write it to the chart issue (creating and pinning the issue if there is
-                               none) and create the roadmap:<box id> label of every box that lacks one
+                               none), create the roadmap:<box id> label of every box that lacks one and bring
+                               each label's description in line with its box's name
   roadmap_flow.py check [FILE] FILE is well formed (ids, edges, fields); without FILE, the live chart
   roadmap_flow.py selftest     run by CTest (no network)
 
@@ -150,18 +151,28 @@ def report(where: str, flow: dict) -> int:
     return 1 if found else 0
 
 
-def make_labels(flow: dict) -> None:
-    existing = set(json.loads(gh("label", "list", "--repo", REPO, "--limit", "1000", "--json", "name",
-                                 "-q", "[.[].name]")))
-    if CHART_LABEL not in existing:
-        gh("label", "create", CHART_LABEL, "--repo", REPO, "--color", "5319e7",
-           "--description", "The roadmap page's chart (tools/roadmap_flow.py)")
+def label_changes(flow: dict, existing: dict[str, str]) -> list[tuple[str, str, str]]:
+    """What make_labels does to the labels (name -> description): ("create" | "edit", name, description) for the chart
+    label and each box's label that is missing or whose description no longer names the box. Other labels are left be,
+    including those of boxes no longer on the chart, which may still be on closed issues."""
+    want = {CHART_LABEL: "The roadmap page's chart (tools/roadmap_flow.py)"}
     for s in flow["stages"]:
         for b in s["boxes"]:
-            if LABEL_PREFIX + b["id"] not in existing:
-                gh("label", "create", LABEL_PREFIX + b["id"], "--repo", REPO, "--color", "5319e7",
-                   "--description", f"Roadmap box: {b['label']}"[:100])
-                print(f"created {LABEL_PREFIX}{b['id']}")
+            want[LABEL_PREFIX + b["id"]] = f"Roadmap box: {b['label']}"[:100]
+    return [("create" if name not in existing else "edit", name, text)
+            for name, text in want.items() if existing.get(name) != text]
+
+
+def make_labels(flow: dict) -> None:
+    existing = {l["name"]: l.get("description") or "" for l in json.loads(
+        gh("label", "list", "--repo", REPO, "--limit", "1000", "--json", "name,description"))}
+    for action, name, text in label_changes(flow, existing):
+        if action == "create":
+            gh("label", "create", name, "--repo", REPO, "--color", "5319e7", "--description", text)
+            print(f"created {name}")
+        else:
+            gh("label", "edit", name, "--repo", REPO, "--description", text)
+            print(f"{name}: description now \"{text}\"")
 
 
 def push(path: str) -> int:
@@ -230,6 +241,20 @@ class _Tests(unittest.TestCase):
     def test_a_hand_edited_body_with_crlf_still_reads(self):
         body = body_of(self.flow()).replace("\n", "\r\n")
         self.assertEqual(flow_of(body), self.flow())
+
+    def test_labels_are_created_when_missing_and_renamed_when_the_box_is(self):
+        existing = {CHART_LABEL: "The roadmap page's chart (tools/roadmap_flow.py)", "roadmap:A1": "Roadmap box: old name",
+                    "roadmap:B": "Roadmap box: b", "roadmap:GONE": "Roadmap box: gone", "bug": "x"}
+        self.assertEqual(label_changes(self.flow(), existing), [("edit", "roadmap:A1", "Roadmap box: A")])
+        del existing["roadmap:B"], existing[CHART_LABEL]
+        self.assertEqual([(a, n) for a, n, _ in label_changes(self.flow(), existing)],
+                         [("create", CHART_LABEL), ("edit", "roadmap:A1"), ("create", "roadmap:B")])
+
+    def test_a_long_box_name_is_cut_to_githubs_100_characters(self):
+        flow = self.flow(label="x" * 120)
+        (_, _, text), = [c for c in label_changes(flow, {}) if c[1] == "roadmap:A1"]
+        self.assertEqual(len(text), 100)
+        self.assertNotIn(("edit", "roadmap:A1", text), label_changes(flow, {"roadmap:A1": text}))
 
     def test_a_body_without_a_chart_or_with_broken_json_is_refused(self):
         with self.assertRaisesRegex(ValueError, "no ```json block"):
