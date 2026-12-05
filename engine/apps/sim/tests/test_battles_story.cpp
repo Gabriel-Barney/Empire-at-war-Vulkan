@@ -666,9 +666,25 @@ StoryRewardRun run_story_rewards(const Data& d) {
 }
 
 // the P9 = 2 hold in a normal space battle (the arrival source installed by hand): three extra Underworld
-// corvettes stay in the pool (unit cap 6); while held the Reinforce order is refused NotAllowed and the stand-in deploy
-// waits even for an empty side; released, the order goes through the usual rules (cap: QueueFull, or deployed).
-void test_arrival_hold(const Data& d) {
+// corvettes stay in the pool (unit cap 6); the stand-in deploy waits even for an empty side. #1176: while held, a
+// Reinforce order is accepted (fog off and two Underworld ships destroyed for room, as test_space_drop_validity) and its
+// ship waits hidden in hyperspace-in state 4 (the timer frozen at 0, D behind its spot); released, it arrives on its spot,
+// shown, about 150 frames later, and a second order goes through the usual rules.
+void test_arrival_hold() {
+    // the ships fly SIMPLE_SPACE_LOCOMOTOR, the locomotor whose vf82 runs the hyperspace arrival (the fixture's are
+    // STARSHIP_LOCOMOTOR, which has none)
+    g_types_patch = [](std::string t) {
+        const std::string from = "<SpaceBehavior>STARSHIP_LOCOMOTOR</SpaceBehavior>";
+        for (size_t p = t.find(from); p != std::string::npos; p = t.find(from, p))
+            t.replace(p, from.size(), "<SpaceBehavior>SIMPLE_SPACE_LOCOMOTOR</SpaceBehavior>");
+        return t;
+    };
+    const char* const prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_story_tests_hold";  // the edited data in its own folder
+    const auto dp = make_data();
+    g_types_patch = nullptr;
+    g_temp_prefix = prefix;
+    const Data& d = *dp;
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -681,7 +697,8 @@ void test_arrival_hold(const Data& d) {
     if (!gs) return;
     CampaignBattleOptions opt;
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
-    opt.battle.max_frames = 600;
+    opt.battle.max_frames = 900;  // the held ship arrives about 150 frames after the release at 500
+    opt.battle.fog = false;       // the space drop's fog test passes anywhere
     CampaignBattles battles(host, d.crules, *d.catalog,
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name != "S10_Space_B") return false;
@@ -692,47 +709,98 @@ void test_arrival_hold(const Data& d) {
     CHECK(battles.attach(nullptr));
     const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
     if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
-    bool held = true, checked = false;
-    uint32_t deployed_held = 0, frames_held = 0;
-    commands::RejectReason in_hold = commands::RejectReason::None, after = commands::RejectReason::NotAllowed;
-    commands::RejectReason decided = commands::RejectReason::None;
+    using R = commands::RejectReason;
+    bool held = true, checked = false, killed = false;
+    uint32_t deployed_held = 0, frames_held = 0, frames_waiting = 0, frozen_bad = 0, released_frames = 0, accepted_frame = 0;
+    objects::ObjectId waiting = objects::kNoObjectId;  // the held order's ship
+    Vec3 waiting_spot{};
+    float start_off = 0.0f, end_off = -1.0f;
+    R in_hold = R::InvalidUnit, after = R::NotAllowed;
     size_t pool = 0, pool_after = 0;
+    R decided = R::None;
     bool declared = false;
-    for (uint64_t t = 0; t < 3000 && !checked; ++t) {
+    for (uint64_t t = 0; t < 3000 && !(checked && end_off >= 0.0f); ++t) {
         host.tick_once();
         TacticalBattle* b = battles.battle();
         TacticalMode* tm = host.tactical();
         if (!b || !tm) continue;
+        objects::ObjectStore& st = tm->primary();
         if (b->frame() == 1) {
             b->set_arrival_hold([&held] { return held; });
             deployed_held = b->stats().reinforcements;
+            pool = b->reserves(1).size();
+        }
+        if (b->frame() >= 1 && held && !killed) {  // room under the unit cap
+            auto& cs = const_cast<tactical::combat::CombatSystem&>(b->combat());
+            int n = 0;
+            for (const objects::ObjectHandle h : st.owned_by(1))
+                if (n < 2 && st.alive(h) && cs.has_unit(st.id(h)) && cs.alive(st.id(h)) && b->script_damage(*tm, st.id(h), 1.0e9f, false))
+                    ++n;
+            killed = n > 0;
+        } else if (held && waiting == objects::kNoObjectId && b->frame() >= 2 && b->frame() < 400) {
+            // the first point of a grid over the map that the space drop test takes (a refused order changes nothing)
             const auto r = b->reserves(1);
-            pool = r.size();
-            if (!r.empty()) in_hold = b->order_reinforce(*tm, 1, r[0].galactic_id, 0.0f, 0.0f, host.random().synced());
+            in_hold = R::InvalidPosition;
+            const tactical::Aabb bb = tm->bounds();
+            for (float y = bb.min.y + 200.0f; y < bb.max.y && in_hold == R::InvalidPosition && !r.empty(); y += 250.0f)
+                for (float x = bb.min.x + 200.0f; x < bb.max.x && in_hold == R::InvalidPosition; x += 250.0f)
+                    in_hold = b->order_reinforce(*tm, 1, r[0].galactic_id, x, y, host.random().synced());
+            for (const TacticalBattle::ArrivalRec& a : b->arrivals())
+                if (a.container == 0xFFFFFFFFu && a.reinforce >= 0) {
+                    waiting = a.id;
+                    waiting_spot = a.target;
+                    accepted_frame = b->frame();
+                    const Vec3 p = st.position(st.find(a.id));
+                    start_off = std::sqrt((p.x - a.target.x) * (p.x - a.target.x) + (p.y - a.target.y) * (p.y - a.target.y));
+                }
         }
         if (b->frame() >= 1 && held) {
             ++frames_held;
-            CHECK(b->stats().reinforcements == deployed_held);
+            CHECK(b->stats().reinforcements == deployed_held + (waiting != objects::kNoObjectId ? 1u : 0u));
+            if (waiting != objects::kNoObjectId) {
+                ++frames_waiting;
+                bool frozen = false;
+                for (const TacticalBattle::ArrivalRec& a : b->arrivals())
+                    if (a.container == 0xFFFFFFFFu && a.id == waiting) frozen = a.timer == 0 && b->arrival_hidden(a.id);
+                if (!frozen) ++frozen_bad;
+            }
         }
-        if (b->frame() == 500 || (b->finished() && held)) {
+        if (!held && waiting != objects::kNoObjectId && end_off < 0.0f) {
+            ++released_frames;
+            bool pending = false;
+            for (const TacticalBattle::ArrivalRec& a : b->arrivals()) pending = pending || (a.container == 0xFFFFFFFFu && a.id == waiting);
+            const objects::ObjectHandle h = st.find(waiting);
+            if (!pending && st.alive(h)) {
+                const Vec3 p = st.position(h);
+                end_off = std::sqrt((p.x - waiting_spot.x) * (p.x - waiting_spot.x) + (p.y - waiting_spot.y) * (p.y - waiting_spot.y));
+                CHECK(!b->arrival_hidden(waiting));
+            }
+        }
+        if (held && (b->frame() == 500 || b->finished())) {
             held = false;
             const auto r = b->reserves(1);
             if (!r.empty()) after = b->order_reinforce(*tm, 1, r[0].galactic_id, 0.0f, 0.0f, host.random().synced());
             // #1172 (0x403cb0 [H]): once the victory monitor has declared (+0x20), ReinforceEvent Execute does nothing,
-            // so a Reinforce during the victory countdown is refused.
-            declared = b->reward_victory(1, true);
+            // so a Reinforce during the victory countdown is refused. The 7 s VICTORY countdown outlasts the held ship's
+            // 150-frame arrival.
+            declared = b->reward_victory(1, false);
             const auto r2 = b->reserves(1);
             pool_after = r2.size();
             if (!r2.empty()) decided = b->order_reinforce(*tm, 1, r2[0].galactic_id, 0.0f, 0.0f, host.random().synced());
             checked = true;
         }
     }
-    std::printf("  arrival hold: pool %zu, Reinforce held %d / released %d, %u frames held with %u deployments; "
-                "declared %d, pool %zu, Reinforce decided %d\n",
-                pool, static_cast<int>(in_hold), static_cast<int>(after), frames_held, deployed_held, declared ? 1 : 0,
+    std::printf("  arrival hold: pool %zu, Reinforce held %d (frame %u) / released %d, %u frames held; ship %u waited %u"
+                " frames %.2f from its spot (%u not frozen / hidden), arrived %u frames after the release, %.3f from its spot\n",
+                pool, static_cast<int>(in_hold), accepted_frame, static_cast<int>(after), frames_held, static_cast<unsigned>(waiting),
+                frames_waiting, static_cast<double>(start_off), frozen_bad, released_frames, static_cast<double>(end_off));
+    CHECK(pool > 0 && in_hold == R::None && after != R::NotAllowed);
+    CHECK(waiting != objects::kNoObjectId && frozen_bad == 0 && frames_waiting >= 100 && frames_held >= 400);
+    CHECK(std::fabs(start_off - TacticalBattle::hyperspace_in_distance()) < 0.5f);
+    CHECK(end_off >= 0.0f && end_off < 0.01f && released_frames >= 148 && released_frames <= 152);
+    std::printf("  arrival hold, then a declared victory: declared %d, pool %zu, Reinforce decided %d\n", declared ? 1 : 0,
                 pool_after, static_cast<int>(decided));
-    CHECK(pool > 0 && in_hold == commands::RejectReason::NotAllowed && after != commands::RejectReason::NotAllowed);
-    CHECK(declared && pool_after > 0 && decided == commands::RejectReason::NotAllowed);
+    CHECK(declared && pool_after > 0 && decided == R::NotAllowed);
 }
 
 void test_story_victory_rewards(const Data& d) {
@@ -747,7 +815,7 @@ void test_story_victory_rewards(const Data& d) {
     CHECK(r.win_frame > 300 && r.ended && r.end_frame == r.win_frame + 30);
     CHECK(r.summary.find("winner Underworld, victory 16, retreated Empire") != std::string::npos);
     CHECK(r.log.find("Unable to find faction Nobody to force victory") != std::string::npos);
-    test_arrival_hold(d);
+    test_arrival_hold();
 }
 
 // the galactic plot set's ENABLE_VICTORY / VICTORY act on the galactic monitor (GalacticSim::victory_hold,

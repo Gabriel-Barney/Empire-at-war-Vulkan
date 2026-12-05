@@ -458,7 +458,8 @@ cmd::RejectReason TacticalBattle::reinforce_gate(int32_t player, uint32_t part, 
     const Participant& p = parts_[part];
     if (p.owner != player || !p.reserve || p.deployed) return R::InvalidUnit;
     if (reinforcements_off(player)) return R::NotAllowed;  // DISABLE_REINFORCEMENTS
-    if (finished_ || !movement_ || retreat_side_ == static_cast<int32_t>(p.side) || arrival_held()) return R::NotAllowed;
+    // #1176: the hyperspace hold does not refuse; the arriving ship waits hidden in state 4 (arrival_service).
+    if (finished_ || !movement_ || retreat_side_ == static_cast<int32_t>(p.side)) return R::NotAllowed;
     if (!galaxy_ || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return R::NotAllowed;
     const float cap = !space_ && mode ? land_population_cap(player, mode->primary(), mode->types()) : population_cap(player);
     if (!reinforce_room(p.pop, population_used(player), cap)) return R::QueueFull;
