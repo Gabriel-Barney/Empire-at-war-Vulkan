@@ -527,6 +527,12 @@ bool galactic_slot_drop(const GalacticOrganiserDrag& drag, const GalacticDropTar
 inline constexpr size_t kOrganiserPanes = 3;
 using GalacticOrganiserPanes = std::array<std::vector<const GalacticFleet*>, kOrganiserPanes>;
 void galactic_organiser_panes(std::span<const GalacticFleet> fleets, bool orbit_local, GalacticOrganiserPanes& panes);
+// #1151 (layout dispatch 0x3e85e5..0x3e86e8 [H], docs/re/PLAYTEST3_UI_ANSWERS.md §2.2): the planet's orbit is the local
+// player's (own-orbit builder 0x3e2cf0) only when no visible non-empty fleet in orbit belongs to another player (allies
+// included) and the orbit controller (0x3f9270: the starbase owner, else the first unhidden orbiting fleet's owner, else
+// the first hidden one's, else none) is the local player; otherwise the foreign-orbit builder 0x3e1b70 runs.
+// `foreign_fleet_visible`: some fleet in orbit with live units, not every one of them hidden, has an owner other than `me`.
+bool galactic_orbit_local(int32_t me, int32_t orbit_controller, bool foreign_fleet_visible);
 // legacy docs/re/UI.md §7.2: one fleet's units as organiser stacks in feed order. Units of one type (GalacticFleetSlot::type)
 // share a stack; a kNoSlotType unit and a named unit take one of their own.
 struct GalacticUnitStack {
