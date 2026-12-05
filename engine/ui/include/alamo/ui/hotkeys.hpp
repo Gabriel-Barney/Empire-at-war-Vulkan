@@ -117,8 +117,9 @@ public:
     // (10), Stop (16), ControlGroup0..9 (slots 9, 0..8), the free camera axes, Pause and zoom (160 / 161) with their
     // exact modifier. Only the camera, pause and zoom actions have a reader; SelectAll / Stop / ControlGroupN stay in the
     // Bindings table (key-config UI, clash checks) but this dispatcher is what issues those orders. Every camera action then has exactly one key, and no key drives two of them (End = reset only,
-    // Home = CameraHome only).
-    void apply_to_bindings(Bindings& b) const;
+    // Home = CameraHome only). Under Tactical 360 (#1179) unmodified [ / ] also roll, as a second slot, while the roll
+    // slots keep their defaults and no hotkey owns the key; Current Controls keeps the retail binding set.
+    void apply_to_bindings(Bindings& b, TacticalCameraMode mode = TacticalCameraMode::CurrentControls) const;
 
 private:
     std::array<HotkeyBinding, kHotkeySlots> slots_{};

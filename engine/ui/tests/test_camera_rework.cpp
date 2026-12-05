@@ -5,6 +5,7 @@
 //   Step 4: LMB + RMB chord orbit, zero-leak cancellation & ChordDraining, command emission & preview cancellation.
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "alamo/commands/command.hpp"
@@ -761,11 +762,18 @@ void test_tactical360_zoom_focus_and_scripts() {
         CHECK(!sp.following() && sp.drag() == TacticalCameraController::Drag::None);
     }
 
-    // 5. TKL roll defaults ([ / ] with exact-modifier None, avoiding Shift+[ and Alt+[/], yielding to player bindings)
+    // 5. TKL roll defaults ([ / ] with exact-modifier None, avoiding Shift+[ and Alt+[/], yielding to player bindings);
+    // Tactical 360 only (#1179): Current Controls keeps the retail binding set.
     {
         HotkeyTable ht;
+        Bindings cur;
+        ht.apply_to_bindings(cur);  // Current Controls (the default)
+        CHECK(cur.binding(Action::RollLeft, 0) == (KeyBinding{vk::kNumpad4, kModNone}) && cur.binding(Action::RollLeft, 1).key == 0);
+        CHECK(cur.binding(Action::RollRight, 0) == (KeyBinding{vk::kNumpad6, kModNone}) && cur.binding(Action::RollRight, 1).key == 0);
+        CHECK(Bindings{}.binding(Action::RollLeft, 1).key == 0 && Bindings{}.binding(Action::RollRight, 1).key == 0);
+
         Bindings b;
-        ht.apply_to_bindings(b);
+        ht.apply_to_bindings(b, TacticalCameraMode::Tactical360);
         CHECK(b.binding(Action::RollLeft, 0) == (KeyBinding{vk::kNumpad4, kModNone}));
         CHECK(b.binding(Action::RollLeft, 1) == (KeyBinding{vk::kOem4, kModNone}));
         CHECK(b.binding(Action::RollRight, 0) == (KeyBinding{vk::kNumpad6, kModNone}));
@@ -794,8 +802,55 @@ void test_tactical360_zoom_focus_and_scripts() {
         HotkeyTable custom;
         custom.bind(hk::kRollLeft, {'J', HotkeyMod::None});
         Bindings cb;
-        custom.apply_to_bindings(cb);
+        custom.apply_to_bindings(cb, TacticalCameraMode::Tactical360);
         CHECK(cb.binding(Action::RollLeft, 0) == (KeyBinding{'J', kModNone}) && cb.binding(Action::RollLeft, 1).key == 0);
+    }
+
+    // 5b. Saved-profile migration (#1179): an older profile without the port's camera slots, and one where the player
+    // put unmodified [ on another hotkey. The player's binding wins, switching modes leaves the table alone, and a save
+    // after either mode writes the same profile (the [ / ] roll keys never enter it).
+    {
+        auto profile_of = [](const HotkeyTable& t) {
+            HotkeyProfile p;
+            t.save(p);
+            return p;
+        };
+        // an original-format profile: only the retail slots
+        HotkeyProfile old_prof = profile_of(HotkeyTable{});
+        old_prof["KeySettingsCount"] = static_cast<int32_t>(kOriginalHotkeySlots);
+        for (uint16_t i = kOriginalHotkeySlots; i < kHotkeySlots; ++i) {
+            old_prof.erase("KeySettingKeycode" + std::to_string(i));
+            old_prof.erase("KeySettingModifier" + std::to_string(i));
+        }
+        HotkeyTable old_t;
+        CHECK(old_t.load(old_prof));
+        Bindings ob;
+        old_t.apply_to_bindings(ob);
+        CHECK(ob.binding(Action::RollLeft, 1).key == 0 && ob.binding(Action::RollRight, 1).key == 0);
+        old_t.apply_to_bindings(ob, TacticalCameraMode::Tactical360);
+        CHECK(ob.binding(Action::RollLeft, 1) == (KeyBinding{vk::kOem4, kModNone}));
+        CHECK(ob.binding(Action::RollRight, 1) == (KeyBinding{vk::kOem6, kModNone}));
+        CHECK(profile_of(old_t) == profile_of(HotkeyTable{}));  // nothing lost or added on save
+
+        // the player bound unmodified [ to another hotkey (slot 20) in an older profile
+        HotkeyProfile mine = old_prof;
+        mine["KeySettingKeycode20"] = vk::kOem4;
+        mine["KeySettingModifier20"] = 0;
+        HotkeyTable mine_t;
+        CHECK(mine_t.load(mine));
+        const HotkeyProfile before = profile_of(mine_t);
+        Bindings mb;
+        mine_t.apply_to_bindings(mb, TacticalCameraMode::Tactical360);
+        CHECK(mb.binding(Action::RollLeft, 1).key == 0);                            // [ stays the player's
+        CHECK(mb.binding(Action::RollRight, 1) == (KeyBinding{vk::kOem6, kModNone}));  // ] is still free
+        CHECK(mine_t.binding(20) == (HotkeyBinding{vk::kOem4, HotkeyMod::None}));
+        mine_t.apply_to_bindings(mb);  // switch back to Current Controls
+        CHECK(mb.binding(Action::RollLeft, 1).key == 0 && mb.binding(Action::RollRight, 1).key == 0);
+        mine_t.apply_to_bindings(mb, TacticalCameraMode::Tactical360);  // and to Tactical 360 again
+        CHECK(profile_of(mine_t) == before);
+        HotkeyTable reloaded;
+        CHECK(reloaded.load(profile_of(mine_t)));
+        CHECK(reloaded.binding(20) == (HotkeyBinding{vk::kOem4, HotkeyMod::None}));
     }
 }
 

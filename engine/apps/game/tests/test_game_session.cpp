@@ -2082,6 +2082,13 @@ void controls_test() {
     CHECK(b.binding(ui::Action::ScrollUp, 0).key == 'W' && b.binding(ui::Action::ScrollUp, 1).key == 0);
     CHECK(b.binding(ui::Action::RotateLeft, 0).key == ui::vk::kLeft && b.binding(ui::Action::PitchUp, 0).key == ui::vk::kUp);
     CHECK(b.binding(ui::Action::Pause, 0).key == ui::vk::kPause && b.queue_mods() == ui::kModShift);
+    // #1179: unmodified [ / ] roll only under Tactical 360, and the host passes the camera mode through.
+    CHECK(b.binding(ui::Action::RollLeft, 1).key == 0 && b.binding(ui::Action::RollRight, 1).key == 0);
+    cam.tactical_camera_mode = ui::TacticalCameraMode::Tactical360;
+    game::sync_control_bindings(hk, cam, b);
+    CHECK(b.binding(ui::Action::RollLeft, 1).key == ui::vk::kOem4 && b.binding(ui::Action::RollRight, 1).key == ui::vk::kOem6);
+    CHECK(game::check_control_decisions(hk, b).empty());
+    cam.tactical_camera_mode = ui::TacticalCameraMode::CurrentControls;
     hk.bind(ui::hk::kStop, {'S', ui::HotkeyMod::Ctrl});
     cam.queue_mods = 0;
     game::sync_control_bindings(hk, cam, b);

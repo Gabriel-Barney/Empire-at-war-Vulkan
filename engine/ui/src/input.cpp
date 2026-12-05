@@ -152,9 +152,7 @@ Bindings::Bindings() {
     bind(Action::PitchUp, 0, {vk::kUp, kModNone});
     bind(Action::PitchDown, 0, {vk::kDown, kModNone});
     bind(Action::RollLeft, 0, {vk::kNumpad4, kModNone});
-    bind(Action::RollLeft, 1, {vk::kOem4, kModNone});   // [port] TKL-friendly unmodified [
     bind(Action::RollRight, 0, {vk::kNumpad6, kModNone});
-    bind(Action::RollRight, 1, {vk::kOem6, kModNone});  // [port] TKL-friendly unmodified ]
     bind(Action::ZoomIn, 0, {vk::kOemPlus, kModNone});
     bind(Action::ZoomOut, 0, {vk::kOemMinus, kModNone});
     bind(Action::Pause, 0, {vk::kPause, kModNone});

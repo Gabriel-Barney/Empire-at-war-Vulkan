@@ -2360,7 +2360,7 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
             MenuAction a = act(MenuAction::Kind::ApplyCamera);
             a.camera = read_port_controls(*d);
             if (p_.hotkeys) *p_.hotkeys = keys_work_;
-            if (p_.hotkeys && p_.bindings) p_.hotkeys->apply_to_bindings(*p_.bindings);
+            if (p_.hotkeys && p_.bindings) p_.hotkeys->apply_to_bindings(*p_.bindings, a.camera.tactical_camera_mode);
             if (p_.bindings) p_.bindings->set_queue_mods(a.camera.queue_mods);
             keys_dirty_ = false;
             out.push_back(std::move(a));
@@ -2486,7 +2486,9 @@ void FrontEnd::back_to_pause_menu() {
 
 void FrontEnd::apply_keys(std::vector<MenuAction>& out) {
     if (p_.hotkeys) *p_.hotkeys = keys_work_;
-    if (p_.hotkeys && p_.bindings) p_.hotkeys->apply_to_bindings(*p_.bindings);
+    if (p_.hotkeys && p_.bindings)
+        p_.hotkeys->apply_to_bindings(*p_.bindings, p_.camera_settings ? p_.camera_settings().tactical_camera_mode
+                                                                       : TacticalCameraMode::CurrentControls);
     keys_dirty_ = false;
     out.push_back(act(MenuAction::Kind::KeybindingsChanged));
 }
