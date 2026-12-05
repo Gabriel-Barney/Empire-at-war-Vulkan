@@ -259,13 +259,24 @@ Src semantic_src(const std::string& s) {
     if (ascii_iequals(s, "FOW_TEX_U")) return Src::FowU;
     if (ascii_iequals(s, "FOW_TEX_V")) return Src::FowV;
     if (ascii_iequals(s, "WIND_BEND_VECTOR") || ascii_iequals(s, "WIND_GRASS_PARAMS")) return Src::Zero;
+    // #1147: the light and skin-palette strings are semantics in every base-game effect (m_light0Diffuse :
+    // DIR_LIGHT_DIFFUSE_0, m_skinMatrixArray : SKINMATRIXARRAY ...); retail's effect setup 0x1af110 matches them on the
+    // Semantic and 0x1af410 sets them on every draw [H]. Matched by name only, translated terrain / mesh / skin passes
+    // drew with the .fx defaults (a white sun from a fixed direction, ambient 0.2, a zero palette).
+    if (ascii_iequals(s, "SKINMATRIXARRAY")) return Src::Skin;
+    if (ascii_iequals(s, "GLOBAL_AMBIENT")) return Src::Ambient;
+    if (ascii_iequals(s, "DIR_LIGHT_VEC_0")) return Src::L0Vec;
+    if (ascii_iequals(s, "DIR_LIGHT_DIFFUSE_0")) return Src::L0Dif;
+    if (ascii_iequals(s, "DIR_LIGHT_SPECULAR_0")) return Src::L0Spec;
+    if (ascii_iequals(s, "DIR_LIGHT_VIEW_VEC_0")) return Src::L0View;
+    if (ascii_iequals(s, "DIR_LIGHT_OBJ_VEC_0")) return Src::L0Obj;
     return Src::Store;
 }
 
 Src param_src(const fx::Parameter& p) {
     const Src s = semantic_src(p.type.semantic);
     if (s != Src::Store) return s;
-    const std::string& n = p.type.name;
+    const std::string& n = p.type.name;  // a mod effect that names the parameter after the semantic
     if (ascii_iequals(n, "SKINMATRIXARRAY")) return Src::Skin;
     if (ascii_iequals(n, "GLOBAL_AMBIENT")) return Src::Ambient;
     if (ascii_iequals(n, "DIR_LIGHT_VEC_0")) return Src::L0Vec;

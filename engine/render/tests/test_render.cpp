@@ -1,6 +1,7 @@
 // test_render: main and the tests that stayed (see test_render_common.hpp; the others are in test_render_*.cpp).
 #include "test_render_common.hpp"
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
+#include "renderer_shared.hpp"  // #1147 param_src
 #include "alamo/core/host_fs.hpp"
 #include "alamo/render/bombard_flash.hpp"
 #include "alamo/render/frame_fade.hpp"
@@ -9,6 +10,27 @@
 namespace test_render_t {
 
 // ------------------------------------------------------------------------------------------- CPU
+
+// #1147: base-game effects carry the light and skin-palette strings as semantics (m_light0Diffuse : DIR_LIGHT_DIFFUSE_0);
+// a translated pass reads the scene light through them, as retail's 0x1af110 matches them on the semantic.
+void test_light_semantics() {
+    using render::detail::Src;
+    auto src = [](const char* name, const char* semantic) {
+        fx::Parameter p;
+        p.type.name = name;
+        p.type.semantic = semantic;
+        return render::detail::param_src(p);
+    };
+    CHECK(src("m_light0Diffuse", "DIR_LIGHT_DIFFUSE_0") == Src::L0Dif);
+    CHECK(src("m_light0Vector", "DIR_LIGHT_VEC_0") == Src::L0Vec);
+    CHECK(src("m_light0ObjVector", "DIR_LIGHT_OBJ_VEC_0") == Src::L0Obj);
+    CHECK(src("m_light0Specular", "DIR_LIGHT_SPECULAR_0") == Src::L0Spec);
+    CHECK(src("m_lightAmbient", "GLOBAL_AMBIENT") == Src::Ambient);
+    CHECK(src("m_skinMatrixArray", "SKINMATRIXARRAY") == Src::Skin);
+    CHECK(src("x", "dir_light_view_vec_0") == Src::L0View);          // case-insensitive
+    CHECK(src("DIR_LIGHT_DIFFUSE_0", "") == Src::L0Dif);              // a mod effect naming it after the semantic
+    CHECK(src("m_light0Diffuse", "") == Src::Store);                  // no semantic: the material value
+}
 
 void test_formats() {
     using TF = assets::TextureFormat;
@@ -1354,6 +1376,7 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 int main() {
     test_formats();
+    test_light_semantics();
     test_hardpoints();
     test_engine_glow();
     test_layouts();
