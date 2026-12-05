@@ -45,7 +45,14 @@
       "space_map": "_MP_SPACE_GEONOSIS",
       "land_map": "_MP_LAND_UTAPAU",
       "campaign": "Sandbox_Balance_New_Republic",
-      "blockers": ["2026-11-27 (#701): G2; land 0 Lua errors, space 5 (all the Try_Weapon_Switch nil call, accepted); 4-worker runs equal", "smoke_skirmish runs 86 of 86 but fails the attract-demo orientation check: 24 moving hulls, 0 nose-first, 18 sideways (mean cos 0.109); UI/render smoke flow, routed to the UI lane", "the mod's Data/Scripts/AI/SpaceMode/BuildStructureSpace.lua starts with a UTF-8 BOM and does not compile, a tactical AI script error outside the Lua error count (docs/MODS.md: retail's Lua does not skip a BOM either): a mod-data fault, not a port blocker", "smoke_campaign stops at step 23 of 102 ('encyclopedia over a planet' timed out): UI smoke flow, routed to the UI lane", "the static honour gaps (#77 tag-ledger tickets)"],
+      "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Sandbox_Balance", "ALAMO_SMOKE_SKIRMISH_FACTION": "1"},
+      "blockers": [
+        "2026-12-05 (#701, 1463042552): runs pass (space / land / galactic 0 Lua errors, 4-worker equal); grade G1 on the smokes with smoke_env picking a real faction (row 1, New_Republic) and the Sandbox_Balance set: row 0 of the mod's faction list is the Faction_Header_Major_Powers heading (playable, no units), and the default campaign row starts Sandbox_Historical_Rebel as Hostile",
+        "smoke_skirmish 65 of 91: 'right-click an enemy' times out at battle start on _MP_SPACE_GEONOSIS (no enemy hull in view / known to the local player yet); attract hulls: 8 of 24 nose-first, 11 sideways (#696)",
+        "smoke_campaign 45 of 104: the first attacked battle (1 X-wing vs 2 Viragos at Transitory Mists) ends before 'attack routed into the battle' sees it (IDD_BATTLE_END_DIALOG already open); smoke flow timing on this mod's tiny opening fleets",
+        "the mod's Data/Scripts/AI/SpaceMode/BuildStructureSpace.lua starts with a UTF-8 BOM and does not compile, a tactical AI script error outside the Lua error count (docs/MODS.md: retail's Lua does not skip a BOM either): a mod-data fault, not a port blocker",
+        "the static honour gaps (#77 tag-ledger tickets)"
+      ],
       "accept": [
         {"blocker": "^land: 9 Lua error\\(s\\)$",
          "why": "the mod's own Data/Scripts/Library/PGCommands.lua shadows FoC's and defines only Try_Weapon_Switch_Ground, while its BusyTacticalFreeStore.lua and PGEvents.lua still call Try_Weapon_Switch: retail resolves require('pgcommands') to the same mod file and raises the same nil-call error",
