@@ -1037,9 +1037,10 @@ void test_world() {
         ten.radius = 10.0f;
         CHECK(near(unit_screen_bounds(ctx.view, plain, types[0]).radius_px, unit_screen_bounds(ctx.view, ten, types[0]).radius_px,
                    1e-3f));
-        // Unit icon (host-flagged, e.g. one per squadron): drawn unselected, above the unit, gold own / blue hostile frame.
+        // Unit icon (host-flagged, one per squadron): drawn unselected, above the unit, own / hostile frame colours (#1148).
         std::vector<HudTypeInfo> icon_types = types;
         icon_types[0].icon_name = "i_button_ni_starviper.tga";
+        icon_types[0].squadron_member = true;
         HudUnit sq = plain;
         sq.selected = false;
         sq.unit_icon = true;
@@ -1050,18 +1051,18 @@ void test_world() {
         float isx = 0, isy = 0;
         CHECK(project(ctx.view, sq.position, isx, isy));
         const Vec2f icon_at = cv.pixel_to_canvas(isx, isy);
-        bool gold = false;
+        bool own = false;
         for (const HudQuad& q : dl2.items(0, HudList::Alpha)) {
             CHECK(q.min.y > icon_at.y);  // everything above the unit (+Y up)
-            gold = gold || q.color == ctx.unit_icon_own;
+            own = own || q.color == ctx.unit_icon_own;
         }
-        CHECK(gold);
+        CHECK(own);
         sq.owner = 5;
         HudDrawList dl3;
         wh.build(ctx, std::span<const HudUnit>(&sq, 1), icon_types, empty_atlas, fonts, dl3, nullptr);
-        bool blue = false;
-        for (const HudQuad& q : dl3.items(0, HudList::Alpha)) blue = blue || q.color == ctx.unit_icon_hostile;
-        CHECK(blue);
+        bool hostile_frame = false;
+        for (const HudQuad& q : dl3.items(0, HudList::Alpha)) hostile_frame = hostile_frame || q.color == ctx.unit_icon_hostile;
+        CHECK(hostile_frame);
         // #1059: in land an ordinary squad gets no unit icon, selected or not; a hero only inside a container.
         {
             WorldHudContext land = ctx;
@@ -2420,6 +2421,100 @@ void test_tactical_named_portraits() {
 
 int run_stage2_tests();  // test_hud_stage2.cpp
 
+// #1148 (retail-422-space-squad-icons-bars-zoom, -space-fighters-selected-zoom, -byss-selected-isd, -byss-enemy-hover-zoom
+// [M]): a squadron's icon sits above it with the squadron's bar and, own or allied, the start-force flag (st_garrison_icon)
+// at the bar's right end; its frame is blue own, red hostile, gold selected. A ship's own icon (a hero's portrait) sits
+// on its hull, with no bar and no flag.
+void test_world_unit_icon_markers() {
+    const char* xml = R"(<?xml version="1.0"?>
+<CommandBarComponents>
+  <CommandBarComponent Name="st_garrison_icon"><Type>Button</Type><Icon_Texture_Name>i_garrison_flag.tga</Icon_Texture_Name></CommandBarComponent>
+</CommandBarComponents>
+)";
+    ComponentTable t;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(xml), "markers.xml");
+    CHECK(doc.ok());
+    t.parse(doc.root());
+    TextureAtlas atlas;
+    atlas.texture_width = atlas.texture_height = 256;
+    atlas.add({"i_garrison_flag.tga", 62, 0, 12, 12, true});
+    atlas.add({"i_tie.tga", 0, 0, 16, 16, true});
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    std::vector<HudTypeInfo> types(2);
+    types[0].icon_name = "i_tie.tga";
+    types[0].squadron_member = true;
+    types[0].hide_health_bar = true;
+    types[1].icon_name = "i_tie.tga";  // a hero ship: Piett's Accuser
+    types[1].is_hero = true;
+    types[1].hide_health_bar = true;
+    WorldHud wh;
+    wh.bind(t);
+    const HudCanvas cv = HudCanvas::make(1024, 768);
+    WorldHudContext ctx;
+    ctx.canvas = &cv;
+    ctx.view = top_view(1024, 768);
+    HudUnit u;
+    u.id = 7;
+    u.owner = 0;
+    u.position = {100, 50, 0};
+    u.radius = 20.0f;
+    u.unit_icon = true;
+    u.garrison_flag = true;
+    const float s = ctx.unit_icon_size;
+    struct Seen {
+        bool frame_own = false, frame_hostile = false, frame_selected = false, bar = false, flag = false;
+        Vec2f centre{};  // the icon's dark backing quad
+    };
+    auto run = [&](const HudUnit& x) {
+        HudDrawList dl;
+        wh.build(ctx, std::span<const HudUnit>(&x, 1), types, atlas, fonts, dl, nullptr);
+        Seen r;
+        for (const HudQuad& q : dl.items(0, HudList::Alpha)) {
+            const float w = q.max.x - q.min.x, h = q.max.y - q.min.y;
+            r.frame_own = r.frame_own || q.color == ctx.unit_icon_own;
+            r.frame_hostile = r.frame_hostile || q.color == ctx.unit_icon_hostile;
+            r.frame_selected = r.frame_selected || q.color == ctx.unit_icon_selected;
+            if (std::fabs(w - s) < 1e-3f && std::fabs(h - 2.0f) < 1e-3f) r.bar = true;
+            if (std::fabs(w - 12.0f) < 1e-3f && std::fabs(h - 12.0f) < 1e-3f) r.flag = true;
+            if (std::fabs(w - s) < 1e-3f && std::fabs(h - s) < 1e-3f) r.centre = {0.5f * (q.min.x + q.max.x), 0.5f * (q.min.y + q.max.y)};
+        }
+        return r;
+    };
+    float px = 0, py = 0;
+    CHECK(project(ctx.view, u.position, px, py));
+    const Vec2f at = cv.pixel_to_canvas(px, py);
+    {  // own squadron, unselected: blue frame above the squadron, bar with the start-force flag
+        const Seen r = run(u);
+        CHECK(r.frame_own && !r.frame_selected && r.bar && r.flag && r.centre.y > at.y);
+    }
+    {  // selected: gold frame
+        HudUnit x = u;
+        x.selected = true;
+        const Seen r = run(x);
+        CHECK(r.frame_selected && !r.frame_own && r.bar);
+    }
+    {  // hostile: red frame, no flag
+        HudUnit x = u;
+        x.owner = 5;
+        const Seen r = run(x);
+        CHECK(r.frame_hostile && !r.frame_own && r.bar && !r.flag);
+    }
+    {  // own squadron without the start-force flag (a Galactic Conquest battle): no flag
+        HudUnit x = u;
+        x.garrison_flag = false;
+        CHECK(!run(x).flag);
+    }
+    {  // a hero ship (unselected, so no status record): its portrait on the hull, no bar, no flag
+        HudUnit x = u;
+        x.type = 1;
+        const Seen r = run(x);
+        CHECK(r.frame_own && !r.bar && !r.flag);
+        CHECK(std::fabs(r.centre.x - at.x) < 1e-3f && std::fabs(r.centre.y - at.y) < 1e-3f);
+        CHECK(wh.stats().unit_icons == 1);
+    }
+}
+
 int main() {
     test_canvas();
     test_components();
@@ -2431,6 +2526,7 @@ int main() {
     test_game_fonts();
     test_world();
     test_world_status_icons();  // #475
+    test_world_unit_icon_markers();  // #1148
     test_record_bars_1121();
     test_world_ability_icons();  // #476
     test_routing();

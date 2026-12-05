@@ -28,6 +28,7 @@ std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& ty
         h.has_shields = types.get_float(t, "Shield_Points") > 0.0f;
         h.is_hero = types.get_bool(t, "Is_Named_Hero");
         h.generic_hero = types.get_bool(t, "Is_Generic_Hero");
+        h.squadron_member = types.squadron_member(t);
         h.icon_name = std::string(data::trim(types.get_string(t, "Icon_Name")));
         h.radar_icon = std::string(data::trim(types.get_string(t, "Radar_Icon_Name")));
         float rs[2] = {0.0f, 0.0f};
