@@ -220,6 +220,7 @@ RETAIL_UNUSED = {
     ("GameObjectType", "SFXEvent_Stop"): "docs/re/xml_reference_index.md GameObjectType.SFXEvent_Stop",
     ("GameObjectType", "SFXEvent_Undeploy"): "docs/re/xml_reference_index.md GameObjectType.SFXEvent_Undeploy",
     ("GameObjectType", "SFXEvent_Unit_Under_Attack"): "docs/re/xml_reference_index.md GameObjectType.SFXEvent_Unit_Under_Attack",
+    ("GameObjectType", "Show_Name"): "docs/re/unused_fields.md GameObjectType.Show_Name",
     ("GameObjectType", "Size_Value"): "docs/re/xml_reference_index.md GameObjectType.Size_Value",
     ("GameObjectType", "Space_Full_Stop_Command"): "docs/re/xml_reference_index.md GameObjectType.Space_Full_Stop_Command",
     ("GameObjectType", "SpaceAutoResolveHitRate"): "docs/re/xml_reference_index.md GameObjectType.SpaceAutoResolveHitRate",
@@ -254,6 +255,9 @@ OUT_OF_SCOPE = {
     ("Faction", "Multiplayer_Beacon_Type"): _MP,
     # MCX4_T13_RE_ANSWERS "SFXEvent_Beacon_Placed": only the R_ / E_Multiplayer_Beacon types (Faction.Multiplayer_Beacon_Type) carry it
     ("GameObjectType", "SFXEvent_Beacon_Placed"): _MP,
+    # docs/re/stored_gameobject_rows.md (#726): only R_Multiplayer_Beacon carries them; read by place-beacon 0x436540
+    ("GameObjectType", "Beacon_Lifetime_In_Secs"): _MP,
+    ("GameObjectType", "Beacon_Radar_Map_Event_Name"): _MP,
     ("Faction", "SFXEvent_HUD_Tactical_Victory_Near"): _MP,  # MCX4_T13_RE_ANSWERS: overrun reveal, game types 1 / 2 / 4 only
     ("Faction", "Multiplayer_Campaign_Heroes"): _MP,
     ("Faction", "Multiplayer_Map_Preview_Icon"): _MP,
