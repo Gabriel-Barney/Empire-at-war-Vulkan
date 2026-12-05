@@ -400,6 +400,21 @@ private:
     void step_360(float dt);
     CameraParams params_360(float aspect) const;
     void start_orient_ease(CameraQuat target, float smooth_time = 0.16f);
+    // the Tactical 360 halves of the public members (camera_360.cpp, #1184)
+    bool pitch_yaw_at_defaults_360() const;
+    void set_overview_360(int32_t level);
+    void set_yaw_deg_360(float y);
+    void set_pitch_deg_360(float p);
+    void set_distance_360(float d);
+    void rotate_360(float dyaw, float dpitch);
+    void roll_360(float droll);
+    void zoom_360(float notches);
+    void bound_delta_360(Vec3 look, float aspect, float& dx, float& dy) const;
+    float pitch_deg_360() const;
+    float yaw_deg_360() const;
+    float roll_deg_360() const;
+    void enter_tactical360(const CameraTuning& t);
+    void leave_tactical360(const CameraTuning& t);
 
     TacticalCameraConstants c_;
     ScrollConstants s_;
