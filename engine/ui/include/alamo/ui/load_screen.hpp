@@ -45,6 +45,10 @@ struct LoadScreenInfo {
     // TEXT_PREPARE_FOR_LAND_BATTLE / TEXT_PREPARE_FOR_SPACE_BATTLE by the battle's mode, or "" for a mission load (the name
     // alone then [port: retail's "%s %s" leaves a leading space]). No title without a displayable name.
     std::u32string title_prefix;
+    // #1149 (the fill 0x8f6c0 [H]): the title's colour. Retail starts from white and, with a battle planet (0x8d930's
+    // conflict planet; none for a skirmish), takes the faction colour +0xb8..+0xc4 (<Display_Font_Color>) of the planet
+    // owner's (+0x58) player. The host passes that colour; white otherwise.
+    Rgba8 title_color{255, 255, 255, 255};
     std::u32string terrain, weather, natives;       // texts (already localised)
     std::string planet_icon, planet_overlay, weather_icon, map_icon, native_icon;  // textures ("" = hidden; overlay "" = load_overlay.tga)
     std::vector<std::u32string> tactical, advantages, history;  // the planet text lists (paragraphs, wrapped to the list)

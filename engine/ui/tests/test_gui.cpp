@@ -1656,6 +1656,12 @@ void test_load_screen() {
     CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, titled));
     d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
     CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->text == U"Land Battle at Hoth");
+    // #1149 (0x8f6c0 [H]): the title is white unless the host passes the planet owner's colour.
+    CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->tint == (Rgba8{255, 255, 255, 255}));
+    titled.title_color = Rgba8{230, 30, 20, 255};
+    CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, titled));
+    d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
+    CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->tint == (Rgba8{230, 30, 20, 255}));
     titled.planet_name = U"_Land_Planet_Hoth_01.ted";  // no displayable name: no title, not the prefix alone
     CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, titled));
     d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");

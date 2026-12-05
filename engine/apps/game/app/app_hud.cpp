@@ -612,6 +612,12 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     if (!mission)
         if (const std::u16string* s = ui_.text.find(space ? "TEXT_PREPARE_FOR_SPACE_BATTLE" : "TEXT_PREPARE_FOR_LAND_BATTLE"))
             info.title_prefix = ui::utf16_to_utf32(*s);
+    // #1149 (0x8f6c0 [H]): a galactic battle's title takes the planet owner's faction <Display_Font_Color> (the Neutral
+    // faction's too, unlike Planet Info); a skirmish has no battle planet there and stays white.
+    if (!skirmish)
+        if (const galactic::GalacticSim* g = session_->galaxy(); g && planet < g->planets().size())
+            if (const int32_t own = g->planets()[planet].owner; own >= 0 && static_cast<size_t>(own) < g->players().size())
+                info.title_color = faction_rgba(*g, own, true, info.title_color);
     info.tactical = std::move(d.tactical);
     info.advantages = std::move(d.advantages);
     info.history = std::move(d.history);
