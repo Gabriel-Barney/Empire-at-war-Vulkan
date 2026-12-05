@@ -305,6 +305,7 @@ std::vector<FactionRules> load_factions(const FileProvider& provider, std::vecto
             if (r.icon.empty()) r.icon = std::string(text("Alternate_Icon_Name"));
             r.land_selection_blob = std::string(text("Land_Mode_Selection_Blob_Material_Name"));
             r.space_selection_blob = std::string(text("Space_Mode_Selection_Blob_Material_Name"));
+            r.land_garrison_selection_blob = std::string(text("Land_Mode_Garrison_Selection_Blob_Material_Name"));
             r.hyperspace_speed_factor = xv::float_or(n, "Hyperspace_Speed_Factor", r.hyperspace_speed_factor);
             r.maintenance_cost = xv::float_or(n, "Maintenance_Cost", r.maintenance_cost);
             r.force_alignment = parse_force_side(text("Force_Alignment"));

@@ -177,6 +177,9 @@ struct FactionRules {
     std::string icon;
     // Land_ / Space_Mode_Selection_Blob_Material_Name (+0x2818 / +0x2840; legacy docs/re/UI.md selection circle's faction default).
     std::string land_selection_blob, space_selection_blob;
+    // #1081 Land_Mode_Garrison_Selection_Blob_Material_Name (+0x2868): the land selection blob of a flagged (spawned /
+    // start-force) object, 0x33e4d0 [H]. Space_Mode_Garrison_ (+0x2890) is retail-unused: 0x33e6f0 returns the normal one.
+    std::string land_garrison_selection_blob;
     // every field of this faction definition, (tag, trimmed text) in document order. The loaders of the other
     // faction tags (Basic_AI map, campaign seed options, skirmish default forces, retreat and bombardment data, conflict
     // unit caps) read them here instead of parsing FactionFiles.xml again. Not saved, not in the CRC. retail's
