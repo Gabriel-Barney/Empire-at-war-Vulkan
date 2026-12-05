@@ -108,9 +108,13 @@ struct EconomyConstants {
     // faction's tech when no sliceable candidate remains. No built-in faction name; data without the field
     // names no faction.
     std::string good_side_name;
-    // Evil_Side_Name ("EMPIRE" in FoC), read for presentation only (route sides FIXPASS_GALACTIC 3.1, the HUD
-    // shell alternate); no sim code reads it. "" = none.
+    // Evil_Side_Name ("EMPIRE" in FoC), read for presentation (route sides FIXPASS_GALACTIC 3.1, the HUD shell
+    // alternate) and by sim::campaign_plot_sets (Empire_Story_Name's player, #724). "" = none.
     std::string evil_side_name;
+    // Corrupt_Side_Name (+0x1360; "UNDERWORLD" in FoC; GameConstants singleton 0x140b15800, docs/re/HOLOCRON_CHART_PLAYERS.md
+    // "The three names"): TheStoryMode::Load_Plots 0x28dbe0 gives Underworld_Story_Name to this faction's player
+    // (sim::campaign_plot_sets). "" = none (readers keep retail's faction name then).
+    std::string corrupt_side_name;
     // mcx6 RANDOM_STORY (STORY_REWARDS_GALACTIC §1.15): GameConstants Random_Story_Triggers (+0x600), Random_Story_Max_Triggers
     // (+0x618), Random_Story_Rewards, and per side ([0] Rebel = the Good_Side_Name side, [1] Empire) the
     // Random_Story_<side>_Construction / _Destroy and Random_Story_Reward_<side>_Buildable / _Unit lists, as written

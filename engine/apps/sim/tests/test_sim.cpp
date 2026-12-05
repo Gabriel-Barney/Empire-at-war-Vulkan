@@ -1244,6 +1244,30 @@ static void test_many_players(const World& w) {
         CHECK(sets[4].player == 3 + 3 && sets[4].plots_file == "Later.xml");
         CHECK(sets[5].player == 3 + 5 && sets[5].plots_file == "M5.xml");
     }
+    {
+        // #724 (Load_Plots 0x28dbe0 [H]): the faction tags go to the factions GameConstants names. Data that names
+        // Mod_3 the Evil side and Mod_5 the Corrupt side gives Empire_Story_Name to Mod_3's player and
+        // Underworld_Story_Name to Mod_5's, not to the Underworld faction's.
+        // ledger: verifies GameConstants.Corrupt_Side_Name
+        GalacticRules rk = r;
+        rk.constants.evil_side_name = "Mod_3";
+        rk.constants.corrupt_side_name = "MOD_5";  // the faction match is case-insensitive
+        SimHost hk(w.types, js, cfg);
+        GalacticSim* gk = hk.start_galactic(rk, s);
+        CHECK(gk != nullptr);
+        if (gk) {
+            data::CampaignDef ck;
+            ck.raw = {{"Underworld_Story_Name", "U.xml"}, {"Empire_Story_Name", "E.xml"}};
+            const std::vector<StoryPlotSet> ks = campaign_plot_sets(ck, *gk);
+            CHECK(ks.size() == 2);
+            if (ks.size() == 2) {
+                CHECK(ks[0].player == 3 + 3 && ks[0].plots_file == "E.xml");
+                CHECK(ks[1].player == 3 + 5 && ks[1].plots_file == "U.xml");
+            }
+            const std::vector<StoryPlotSet> foc = campaign_plot_sets(ck, *gs);  // no constants: FoC's names
+            CHECK(foc.size() == 2 && foc[0].player == pEmpire && foc[1].player == pUnder);
+        }
+    }
 }
 
 // q6 t06 (legacy docs/re/GAME_SCORING.md §1.2 / §1.3): the GameScoring script is re-created at every new session, after the GlobalValue
