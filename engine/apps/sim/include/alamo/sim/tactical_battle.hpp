@@ -3580,6 +3580,11 @@ public:  // #817 BattleAi host interface
     // #1171 (0x626c80 / 0x6269f0 [H]): `id` is hidden by its hyperspace arrival (the model hide switch 0x264c80, as Lua
     // Hide): before frame 25, held, a reinforcing ship before 35, any other while 7000 or more from its spot.
     bool arrival_hidden(objects::ObjectId id) const;
+    // #1171 (0x626c80 / 0x6269f0, vf 0x10(0x18) vf 0xc0 / 0xb8; the object service loop 0x3a6b80 [H]): state 4 suspends the
+    // ship's REVEAL behaviour on its first frame below 25 and resumes it at 120; a suspended behaviour is not serviced, so
+    // the ship's fog source stays as it was. [port] with f = 0.5 the first state-4 timer is 11 to 14, so this is
+    // 1 <= timer < 120 (a held reinforcement at 0 has not suspended yet).
+    bool arrival_reveal_suspended(objects::ObjectId id) const;
 private:
     static constexpr int32_t kArrivalState5 = -2, kArrivalState4 = -1;
     std::vector<ArrivalRec> arrivals_;  // saved (battle state version 11)
