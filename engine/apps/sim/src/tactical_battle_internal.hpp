@@ -221,9 +221,10 @@ public:
         if (b_->movement_ && b_->movement_->has_unit(id)) b_->movement_->snap_yaw(id, dmath::atan2(f.y, f.x) * (180.0f / dmath::kPiF));
     }
     // the TURRET aim of a land turret unit (MovementSystem S8 t24 model, one frame behind the combat
-    // target; -2 beyond the rotate extent); units without the model (no movement unit, space) answer -1 (treated as aimed).
+    // target; -2 beyond the rotate extent); #1205: a unit without a movement unit (a turret structure, a space defense
+    // satellite) answers from the battle's structure turrets; no turret model answers -1 (treated as aimed).
     int8_t turret_aim_state(tc::ObjectId id) const override {
-        if (!b_->movement_ || !b_->movement_->has_unit(id)) return -1;
+        if (!b_->movement_ || !b_->movement_->has_unit(id)) return b_->structure_turret_aim(id);
         return b_->movement_->view(id).turret_aim;
     }
     // the pending targeted ability (TD +0x148: AbilitySystem's pending order) and the deploy request 0x391260

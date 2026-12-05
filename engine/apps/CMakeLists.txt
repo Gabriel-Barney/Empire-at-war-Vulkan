@@ -82,6 +82,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle_engagement.cpp  # the battle's EngagementQueries (movement and combat)
       sim/src/tactical_battle_spawners.cpp   # indigenous spawners, debris (TRU1_C_RE §1 / §3)
       sim/src/tactical_battle_spin.cpp       # #357 spin-away death wrecks (docs/re/SPIN_AWAY_DEATH.md)
+      sim/src/tactical_battle_turrets.cpp    # #1205 TURRET structures (no movement unit)
       sim/src/fleet_groups.cpp               # [port] fleet groups, phase 1 (docs/DECISIONS.md "Fleet groups: exception to the current focus")
       sim/src/battle_object_bridge.cpp       # the battle lifecycle hooks of every battle VM's ObjectBridge
       sim/src/battle_read_view.cpp           # #810 the battle read view's live adapter (presentation reads)

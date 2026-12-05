@@ -106,6 +106,16 @@ std::string bkt1_types(std::string t) {
     const size_t end = t.find("</S10>");
     if (end == std::string::npos) return t;
     std::string add;
+    // #1205 gap 2: a TURRET tower with no locomotor (no movement unit; range 250, min 100), slewing 5 degrees a frame over
+    // the full circle, and an unarmed bollard for it to shoot at
+    add += land_unit("S10_Tower", 100.0f, 250.0f, "TURRET",
+                     "<Turret_Rotate_Speed>5.0</Turret_Rotate_Speed><Turret_Rotate_Extent_Degrees>360</Turret_Rotate_Extent_Degrees>");
+    add += " <GroundVehicle Name=\"S10_Bollard\"><Tactical_Health>100000</Tactical_Health><Max_Speed>1.0</Max_Speed>"
+           "<AI_Combat_Power>100</AI_Combat_Power><CategoryMask>Vehicle</CategoryMask><MovementClass>Tracked</MovementClass>"
+           "<Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>"
+           "<LandBehavior>WALK_LOCOMOTOR</LandBehavior><Custom_Soft_Footprint_Radius>3</Custom_Soft_Footprint_Radius>"
+           "<Custom_Hard_XExtent>3</Custom_Hard_XExtent><Custom_Hard_YExtent>3</Custom_Hard_YExtent></GroundVehicle>\n"
+           " <GroundCompany Name=\"S10_Bollard_Co\"><Company_Units>S10_Bollard</Company_Units><Population_Value>1</Population_Value></GroundCompany>\n";
     add += land_unit("S10_Ranger", 100.0f, 250.0f, "WALK_LOCOMOTOR", "<Is_Squashable>Yes</Is_Squashable>");
     add += land_unit("S10_Far", 100.0f, 2000.0f, "WALK_LOCOMOTOR", "");
     // a target the fog's object test can hide (HIDE_WHEN_FOGGED; a plain vehicle is never hidden)
@@ -199,6 +209,74 @@ Vec3 spec_stand_off(const TacticalBattle& b, objects::ObjectId m, Vec3 mp, Vec3 
 // #90 (MCX4_T10_RE_ANSWERS §12a; Walk vf +0x218 0x61e4b0, the stub 0x13b7d0 [H]): Redirect_Blaster's facing order turns
 // an idle WALK_LOCOMOTOR unit at its turn rate over several frames; a LAND_TEAM_INFANTRY_LOCOMOTOR unit (the port's
 // movement gives it the Walk kind) is left as it is.
+// #1205 gap 2: a TURRET structure (no locomotor, so no movement unit) slews its turret before it fires. The tower is
+// script-spawned for player 0 at the map centre facing +x (turret at rest, yaw 0); an unarmed enemy bollard stands 150 behind
+// it (-x). The TURRET behaviour 0x632270 is the object's: the turret turns 5 degrees a frame, so the targeting service
+// reports state 3 while it slews and the first shot comes only once it is aimed (180 / 5 = 36 frames), with state 4.
+void test_structure_turret_slew(const Data& d) {
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 3000;
+    opt.battle.skip_human_units = true;
+    opt.battle.order_interval = 0;
+    opt.battle.fog = false;
+    ClashSession s(d, 0, opt, {"S10_Bollard_Co"}, {"S10_Bollard_Co"}, true);
+    CHECK(s.gs != nullptr);
+    if (!s.gs) return;
+    objects::ObjectId tower = objects::kNoObjectId, e = objects::kNoObjectId;
+    uint32_t placed = 0;
+    uint64_t shots0 = 0;
+    int first_shot = -1, slewing = 0, state_at_shot = -1;
+    for (uint64_t tk = 0; tk < 3000; ++tk) {
+        TacticalBattle* b = s.tick();
+        TacticalMode* tm = s.host->tactical();
+        if (!b || !tm || b->frame() < 3) {
+            if (placed) break;
+            continue;
+        }
+        objects::ObjectStore& st = tm->primary();
+        const tc::CombatSystem& cs = b->combat();
+        if (!placed) {
+            const objects::ObjectId mine = unit_of(*b, st, d, "S10_Bollard", 0);
+            e = unit_of(*b, st, d, "S10_Bollard", 1);
+            if ((mine == objects::kNoObjectId || e == objects::kNoObjectId) && b->frame() < 600) continue;
+            CHECK(mine != objects::kNoObjectId && e != objects::kNoObjectId);
+            if (mine == objects::kNoObjectId || e == objects::kNoObjectId) break;
+            const tactical::Aabb& bb = tm->bounds();
+            const float cx = (bb.min.x + bb.max.x) * 0.5f, cy = (bb.min.y + bb.max.y) * 0.5f;
+            CHECK(b->teleport(*tm, mine, Vec3{bb.min.x + 20.0f, bb.min.y + 20.0f, 0.0f}, Vec3{1.0f, 0.0f, 0.0f}));
+            CHECK(b->teleport(*tm, e, Vec3{cx - 150.0f, cy, 0.0f}, Vec3{1.0f, 0.0f, 0.0f}));
+            objects::SpawnParams p;
+            p.type = d.types.resolve_name("S10_Tower");
+            p.owner = 0;
+            p.position = Vec3{cx, cy, 0.0f};
+            p.facing = Vec3{1.0f, 0.0f, 0.0f};
+            const objects::ObjectHandle th = b->script_spawn(*tm, p);
+            tower = th ? st.id(th) : objects::kNoObjectId;
+            CHECK(tower != objects::kNoObjectId && cs.has_unit(tower) && !b->movement().has_unit(tower));
+            if (tower == objects::kNoObjectId || !cs.has_unit(tower)) break;
+            invulnerable_all(*b);
+            shots0 = cs.stats().shots;
+            placed = b->frame();
+            continue;
+        }
+        const int f = static_cast<int>(b->frame() - placed);
+        const int state = cs.targeting_state(tower);
+        const uint64_t shots = cs.stats().shots - shots0;
+        if (state == 3 && shots == 0) ++slewing;
+        if (shots > 0 && first_shot < 0) {
+            first_shot = f;
+            state_at_shot = state;
+        }
+        if (first_shot >= 0 || f > 600) break;
+    }
+    std::printf("  #1205 structure turret: first shot f+%d (state %d), %d slewing frames before it\n", first_shot, state_at_shot,
+                slewing);
+    CHECK(first_shot >= 30);  // the slew takes 36 frames; aimed at once (the old -1) fired within a few frames
+    CHECK(slewing >= 30);
+    CHECK(state_at_shot == 4);
+}
+
 void test_redirect_face_land(const Data& d) {
     CampaignBattleOptions opt;
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
@@ -1844,6 +1922,8 @@ int main() {
     test_guard_follow_save();  // #116: a battle save / load mid land guard follow
     test_guard_waypoint_pop();  // #490: a guard with a shift-queued waypoint below it
 #endif
+    std::printf("#1205 gap 2: a TURRET structure slews before it fires\n");
+    test_structure_turret_slew(*d);
     std::printf("bkt1 t07: a third-party unit idles on land\n");
     {
         g_types_patch = bkt1_types;  // the s4 data (Hostile faction) with the bkt1 units

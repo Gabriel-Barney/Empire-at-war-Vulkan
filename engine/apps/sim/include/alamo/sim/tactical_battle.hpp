@@ -88,6 +88,7 @@
 #include "alamo/tactical/movement/fleet_placement.hpp"  // cu8l t03
 #include "alamo/tactical/movement/formation_stack.hpp"  // #488: LandFormationRecord blocks
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/tactical/movement/turret.hpp"  // #1205: TURRET structures
 #include "alamo/tactical/movement/space_avoid.hpp"  // SPACE_AVOIDANCE (fighter avoidance members)
 #include "alamo/tactical/abilities/space_fields.hpp"     // L1 systems
 #include "alamo/tactical/combat/weather.hpp"            // L1 systems
@@ -2959,6 +2960,21 @@ private:
     // #357 (tactical_battle_spin.cpp): spin-away wrecks in spawn order, each also in death_clones_ (kForeverFrame until its
     // service ends it); the movable units' position snapshots; the motion a dying unit's clone inherits.
     std::vector<SpinWreck> spin_wrecks_;
+    // #1205 (tactical_battle_turrets.cpp): the TURRET of a unit without a movement unit (land turret structures, space
+    // defense satellites). The TURRET behaviour 0x632270 is the object's, not its locomotor's, so it slews these as
+    // MovementSystem::tick_turrets slews the movers (turret.hpp). One record per non-movable unit seen, ascending id;
+    // `on` false: the type has no turret model (no TURRET, or Turret_Rotate_Speed <= 0: aimed at once).
+    struct StructureTurret {
+        objects::ObjectId id = objects::kNoObjectId;
+        bool on = false;
+        tactical::movement::TurretState s;
+        float speed = 0.0f, extent = 180.0f, rest_delay = 2.0f;
+        float rest[3] = {0.0f, 0.0f, 0.0f};
+    };
+    std::vector<StructureTurret> structure_turrets_;
+    void structure_turret_service(const objects::ObjectStore& store);
+    int8_t structure_turret_aim(objects::ObjectId id) const;  // -1: no record / no model / not aiming
+    void structure_turret_hash(StateHasher& h) const;
     void snapshot_unit_motion(const objects::ObjectStore& store);
     DeathMotion death_motion(const Unit& u) const;
     const SpinWreck* spin_wreck(objects::ObjectId id) const;

@@ -2103,6 +2103,7 @@ void TacticalBattle::hash_abilities(StateHasher& h) const {
         }
     }
     if (!spin_wrecks_.empty()) spin_hash(h);  // #357 (absent while none)
+    if (!structure_turrets_.empty()) structure_turret_hash(h);  // #1205 (absent while none)
     if (l1_used_) l1_hash(h);  // L1 systems (absent until a pack / jump / engine entry existed)
     if (pads_used_) pads_hash(h);  // Int-final: build pads (absent until a pad was used)
     if (!oi_respawns_.empty()) oi_hash(h);  // OI abilities: pending Tactical_Respawn creations (absent while none)
