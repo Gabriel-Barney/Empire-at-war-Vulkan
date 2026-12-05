@@ -698,6 +698,7 @@ void TacticalCameraController::stop_follow() {
 }
 
 // ---- Tactical 360 helpers ----
+// [port: Gabriel] docs/DECISIONS.md "Tactical camera: exception to the current focus" (opt-in mode, v1 scope).
 float TacticalCameraController::strategic_distance_min() const {
     return std::max(c_.distance_min, c_.near_clip * 2.0f);
 }
@@ -1345,6 +1346,8 @@ void TacticalCameraController::step_360(float dt) {
         const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
         const Vec3 arm = q_forward(q_) * -1.0f;
         bool needs_lift = false;
+        // [port: Gabriel] land keeps full yaw and roll; only the arm shortens to stay clear of the terrain
+        // (docs/DECISIONS.md "Tactical camera: exception to the current focus", "Land roll").
         const float target_arm = spring_arm_clear_dist(height_, look_, arm, d_req, d_min, c_.min_height_above_terrain, needs_lift);
         if (!spring_arm_active_) {
             spring_arm_dist_ = std::min(d_req, target_arm);
