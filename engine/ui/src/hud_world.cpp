@@ -94,6 +94,12 @@ bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const Hud
     if (u.icon_anchored) marker.position = u.icon_anchor;
     const UnitScreenBounds ib = unit_screen_bounds(ctx.view, marker, t);
     if (!ib.visible) return false;
+    if (!t.squadron_member) {  // #1148: a ship's own icon (a hero's portrait) sits on its hull, at the model's centre
+        float sx = 0.0f, sy = 0.0f;
+        if (!project(ctx.view, u.has_box ? u.box_center : u.position, sx, sy)) return false;
+        centre = cv.pixel_to_canvas(sx, sy);
+        return true;
+    }
     const float lift_px = ib.radius_px + ctx.health_bar_spacing_px + 0.5f * ctx.unit_icon_size / cv.units_per_pixel_y + 4.0f;
     centre = cv.pixel_to_canvas(ib.cx, ib.cy - lift_px);
     return true;
@@ -492,7 +498,7 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
             Vec2f c;
             if (unit_icon_centre(ctx, cv, u, t, c)) {
                 const float s = ctx.unit_icon_size;
-                const Rgba8 fc = hostile(u.owner) ? ctx.unit_icon_hostile : ctx.unit_icon_own;
+                const Rgba8 fc = u.selected ? ctx.unit_icon_selected : hostile(u.owner) ? ctx.unit_icon_hostile : ctx.unit_icon_own;
                 add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, c, {}, 1.0f, Rgba8{0, 0, 0, 160}, {s, s});
                 add_atlas_quad(dl, 0, HudList::Alpha, atlas, t.icon_name, c, {s - 4.0f, s - 4.0f}, 1.0f, Rgba8{});
                 const float e = 1.0f;  // border width (canvas units)
@@ -500,9 +506,22 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
                 add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x, c.y - 0.5f * s + 0.5f * e}, {}, 1.0f, fc, {s, e});
                 add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x - 0.5f * s + 0.5f * e, c.y}, {}, 1.0f, fc, {e, s});
                 add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x + 0.5f * s - 0.5f * e, c.y}, {}, 1.0f, fc, {e, s});
-                const Vec2f bar_at{c.x, c.y - 0.5f * s - 3.0f};
-                add_atlas_quad_clipped(dl, 0, HudList::Alpha, atlas, {}, bar_at, {}, 1.0f, std::clamp(icon_health, 0.0f, 1.0f),
-                                       kFallbackHealth, {s, 2.0f});
+                // #1148: only a squadron's icon carries a bar (the squadron's), with the start-force flag (st_garrison_icon,
+                // own and allied) at its right end; a ship's icon on its hull has none (retail-422-byss-enemy-hover-zoom [M]).
+                if (t.squadron_member) {
+                    const Vec2f bar_at{c.x, c.y - 0.5f * s - 3.0f};
+                    add_atlas_quad_clipped(dl, 0, HudList::Alpha, atlas, {}, bar_at, {}, 1.0f, std::clamp(icon_health, 0.0f, 1.0f),
+                                           kFallbackHealth, {s, 2.0f});
+                    if (u.garrison_flag && !hostile(u.owner) && garrison_flag_ >= 0 && table_) {
+                        const CommandBarComponent& fc_c = (*table_)[static_cast<size_t>(garrison_flag_)];
+                        const std::string* tex = pick(fc_c.icon_texture, 0);
+                        if (const AtlasEntry* fe = tex ? atlas.find(*tex) : nullptr) {
+                            const float w = static_cast<float>(fe->width) * fc_c.scale;
+                            add_atlas_quad(dl, 0, HudList::Alpha, atlas, *tex, {c.x + 0.5f * s + 0.5f * w, bar_at.y}, {}, fc_c.scale, Rgba8{});
+                            ++stats_.status_icons;
+                        }
+                    }
+                }
                 ++stats_.unit_icons;
             }
         }

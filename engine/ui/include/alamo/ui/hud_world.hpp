@@ -55,6 +55,9 @@ struct HudTypeInfo {
     bool has_shields = false;             // Shield_Points > 0
     bool is_hero = false;                 // Is_Named_Hero
     bool generic_hero = false;            // Is_Generic_Hero (#1059: the land grab bar's hero test)
+    // #1148: a member of a space squadron (GameObjectTypes::squadron_member: a fighter / bomber in a Squadron's Squadron_Units).
+    // Its world unit icon stands for the squadron, above it with the squadron's bar; any other ship's icon sits on its hull.
+    bool squadron_member = false;
     // [port] class for GUI_Bracket_Size -1 (legacy docs/re/UI.md §1.4 [M]; derive_bracket_classes: land Infantry -> small,
     // Structure -> large, else medium; space Fighter / Bomber (the two lowest category bits) -> small, Capital / Super / Structure -> large,
     // else medium).
@@ -223,9 +226,11 @@ struct WorldHudContext {
     // #1057 GameConstants Team_Healthbar_Offset (0x2e7fd0 [H]): a team container's status record sits this far x the
     // container type's GUI_Bounds_Scale up the camera from the container (world units).
     float team_healthbar_offset = 20.0f;
-    // [port] unit icons (HudUnit::unit_icon): frame side in canvas units, frame colours.
+    // [port] unit icons (HudUnit::unit_icon): frame side in canvas units, frame colours. #1148 (retail captures
+    // retail-422-space-squad-icons-bars-zoom / -fighters-selected-zoom / -byss-enemy-hover-zoom [M]): an own or allied unit's
+    // frame is blue, a hostile one's red, and a selected unit's gold.
     float unit_icon_size = 20.0f;
-    Rgba8 unit_icon_own{255, 212, 33, 255}, unit_icon_hostile{60, 140, 255, 255};
+    Rgba8 unit_icon_own{60, 140, 255, 255}, unit_icon_hostile{230, 40, 30, 255}, unit_icon_selected{255, 212, 33, 255};
 };
 
 struct FlyText {
@@ -258,8 +263,9 @@ UnitScreenBounds unit_screen_bounds(const View& v, const HudUnit& u, const HudTy
 // its half-diagonal. The bars are centred there (cx, cy, radius_px 0); visible only when the point is on screen, as
 // retail hides the whole record otherwise. False without a box.
 bool record_anchor(const View& v, const HudUnit& u, const HudTypeInfo& t, UnitScreenBounds& out);
-// Where a unit's world icon sits (canvas units, its centre): centred above the unit's (or, icon_anchored, the squadron's)
-// screen bounds, clear of the health bars. False when off screen; a unit without an icon gets the place an icon would have.
+// Where a unit's world icon sits (canvas units, its centre): a squadron member's centred above the unit's (or, icon_anchored,
+// the squadron's) screen bounds, clear of the health bars; #1148: any other unit's on its hull (the model box's centre,
+// else its position). False when off screen; a unit without an icon gets the place an icon would have.
 bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, Vec2f& centre);
 
 // Hover pick for world tooltips / the encyclopedia pop-up and the hard-point reticles (playtest: "tooltip picking by
