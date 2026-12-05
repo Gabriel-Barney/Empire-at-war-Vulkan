@@ -13,6 +13,7 @@ endforeach()
 add_library(alamo_ui STATIC
   src/input.cpp
   src/camera.cpp
+  src/camera_360.cpp
   src/picking.cpp
   src/orders.cpp
 )
