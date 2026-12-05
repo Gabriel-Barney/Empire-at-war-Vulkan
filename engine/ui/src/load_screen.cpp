@@ -67,6 +67,7 @@ void LoadScreen::fill(GuiDialog& dlg) {
     d->show("IDC_BEGIN_BUTTON", ready_);  // hidden while loading (§5.1 step 1)
     const std::u32string name = gui_no_asset_name(info.planet_name);
     d->set_text("IDC_STATIC_PLANET_NAME", name.empty() || info.title_prefix.empty() ? name : info.title_prefix + U" " + name);
+    if (GuiControl* c = d->get("IDC_STATIC_PLANET_NAME")) c->tint = info.title_color;  // #1149: the owner's colour (0x8f6c0)
     // Caption + its label (IDC_STATIC_MED*, GUIDialogs.rc): an empty text hides both.
     const std::pair<const char*, const char*> captions[] = {{"IDC_STATIC_TERRAIN", "IDC_STATIC_MED3"},
                                                             {"IDC_STATIC_WEATHER", "IDC_STATIC_MED2"},
