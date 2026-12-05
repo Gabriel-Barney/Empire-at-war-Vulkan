@@ -963,7 +963,8 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
     // (galactic_organiser_panes, #613). The same rule as the map's build_planet_stacks (§1.3).
     constexpr size_t kPanes = kOrganiserPanes;
     GalacticOrganiserPanes panes;
-    galactic_organiser_panes(fleets, sel && sel->orbit_local, panes);
+    const bool orbit_local = sel && sel->orbit_local;
+    galactic_organiser_panes(fleets, orbit_local, panes);
     // `place` (canvas centre, size) replaces the component's own placement: the fleet header on its pane's tab.
     struct Place {
         Vec2f center, size;
@@ -1150,8 +1151,11 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
             ++next;
         }
         // legacy docs/re/UI.md §7.3: the pads without a stack show (empty, as drop targets) only while something is dragged.
+        // #1151 (0x3e1ca0, 0x3e29e3 [H]): in the foreign-orbit layout pane 0 (q1, the other players' fleets) hides its empty
+        // pads even then; the own-orbit layout (0x3e2dd1..0x3e2e7d) shows them on all three panes.
+        const bool empty_targets = drag_.active && (orbit_local || fl != 0);
         for (; next < slots.size(); ++next) {
-            if (drag_.active) draw_slot(slots[next], GalacticFleetSlot{}, {}, fi, pane_fleet, 0, pane_foreign, true);
+            if (empty_targets) draw_slot(slots[next], GalacticFleetSlot{}, {}, fi, pane_fleet, 0, pane_foreign, true);
             else buttons_.state(static_cast<uint32_t>(slots[next])).hidden = true;
         }
     }
@@ -1247,6 +1251,10 @@ bool GalacticHud::slot_drop(const StackHit& sh, std::vector<commands::EventData>
     t.planet = sh.planet;
     t.slot = sh.slot;
     return galactic_slot_drop({drag_.fleet_index >= 0, drag_.fleet, drag_.unit, drag_.planet}, t, selected_id_, out);
+}
+
+bool galactic_orbit_local(int32_t me, int32_t orbit_controller, bool foreign_fleet_visible) {
+    return me >= 0 && !foreign_fleet_visible && orbit_controller == me;
 }
 
 void galactic_organiser_panes(std::span<const GalacticFleet> fleets, bool orbit_local, GalacticOrganiserPanes& panes) {

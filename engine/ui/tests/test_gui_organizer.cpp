@@ -420,10 +420,52 @@ void test_empty_pads() {
     // The whole fleet (its header) dropped on an empty pane changes its slot (op 8).
     o = e.drag("q2_fleet", "q3_0002", &valid);
     CHECK(valid && o.size() == 1 && o[0] == fleet_management_event(commands::kFleetSlot, 100, 901, commands::kNoObject, commands::kNoObject, 2));
-    // A foreign pane is no target, empty pads included.
+    // A foreign pane is no target (its empty pads stay hidden during a drag, #1151: test_empty_pads_foreign_orbit).
     e.build({make_fleet(906, 0, true, 1), make_fleet(901, 1, false, 1)}, false);
-    o = e.drag("q2_0001", "q1_0002", &valid);
+    o = e.drag("q2_0001", "q1_0001", &valid);
     CHECK(!valid && o.empty());
+}
+
+// #1151 (0x3e1ca0, 0x3e29e3 [H]): during a drag in the foreign-orbit layout pane 0 (q1, the other players' fleets) keeps its
+// empty pads hidden; panes 1 and 2 show theirs as drop targets. The own-orbit layout shows them on all three panes.
+void test_empty_pads_foreign_orbit() {
+    for (const bool local : {false, true}) {
+        Env e;
+        const std::vector<GalacticFleet> fleets = local ? std::vector<GalacticFleet>{make_fleet(900, 0, false, 1), make_fleet(901, 1, false, 1)}
+                                                        : std::vector<GalacticFleet>{make_fleet(906, 0, true, 1), make_fleet(901, 1, false, 1)};
+        e.build(fleets, local);
+        CHECK(!e.hidden("q1_0001") && e.hidden("q1_0002") && e.hidden("q2_0002") && e.hidden("q3_0001"));
+        // Hold a drag of fleet 901's unit (pane 1).
+        const int32_t fc = e.id("q2_0001");
+        const Vec2f p = e.center_px("q2_0001");
+        CHECK(p.x >= 0);
+        std::vector<commands::EventData> out;
+        RoutedInput r;
+        r.world.mouse_x = static_cast<int32_t>(p.x);
+        r.world.mouse_y = static_cast<int32_t>(p.y);
+        r.hover_component = fc;
+        r.owner[static_cast<size_t>(Button::Left)] = PointerTarget::Hud;
+        r.hud = {{HudPointerEvent::Kind::Press, Button::Left, fc, r.world.mouse_x, r.world.mouse_y}};
+        e.hud.update_input(r, false, false, 1.0, out);
+        r.hud.clear();
+        r.world.mouse_x += 10;
+        e.hud.update_input(r, false, false, 1.05, out);
+        CHECK(e.hud.drag().active);
+        e.build(fleets, local);
+        CHECK(!e.hidden("q1_0001"));                      // the filled pad stays
+        CHECK(e.hidden("q1_0002") == !local);             // pane 0's empty pads: only in the own-orbit layout
+        CHECK(e.hidden("q1_0003") == !local);
+        CHECK(!e.hidden("q2_0002") && !e.hidden("q3_0001") && !e.hidden("q3_0003"));  // panes 1 and 2: always while dragging
+    }
+}
+
+// #1151 (0x3e85e5..0x3e86e8 [H]): the own-orbit layout needs no visible foreign fleet and the local player as orbit controller.
+void test_orbit_local_rule() {
+    CHECK(galactic_orbit_local(0, 0, false));
+    CHECK(!galactic_orbit_local(0, 0, true));   // a visible foreign (or allied, or non-blockading) fleet in orbit
+    CHECK(!galactic_orbit_local(0, 1, false));  // another player's starbase, or another player's fleet first in orbit
+    CHECK(!galactic_orbit_local(0, -1, false)); // nothing controls the orbit (0x3f9270 returns no player)
+    CHECK(!galactic_orbit_local(-1, -1, false));
 }
 
 // The organiser feeds nothing while it is closed.
@@ -633,6 +675,8 @@ int main() {
     test_header_pad();
     test_stacks();
     test_empty_pads();
+    test_empty_pads_foreign_orbit();
+    test_orbit_local_rule();
     test_closed();
     test_closed_while_dragging();
     test_tab_header();

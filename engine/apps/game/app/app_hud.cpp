@@ -180,7 +180,18 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
     // stealth (every unit galactic-stealthed) / raid (ConflictManager::raid_force) badges, enemy flag; the fleet's own
     // orbit slot comes from the sim (FleetState::slot, playtest 3 t07; -1 = first free; the ui moves enemy fleets to
     // slot 0 when the orbit is not the local player's). A stealthed enemy fleet is not shown.
-    out.orbit_local = me >= 0 && !g.blockaded(row, me);
+    // #1151 (0x3e85e5..0x3e86e8 [H]): the own-orbit layout only when no visible non-empty fleet in orbit is another player's
+    // (allies too) and the orbit controller (0x3f9270) is the local player.
+    bool foreign_visible = false;
+    for (const galactic::FleetState& fl : g.fleets()) {
+        if (!fl.alive || fl.planet != row || fl.owner == me || foreign_visible) continue;
+        for (const objects::ObjectHandle m : fl.contents)
+            if (st.alive(m) && !g.hidden(m)) {
+                foreign_visible = true;
+                break;
+            }
+    }
+    out.orbit_local = ui::galactic_orbit_local(me, g.orbit_controller(row), foreign_visible);
     const galactic::ConflictManager* cm = session_ && session_->battles() ? &session_->battles()->conflicts() : nullptr;
     // Other players' fleets without NumFleets: one merged stack per owner (owner order) so the fleet count stays hidden.
     struct Merged { std::vector<objects::ObjectHandle> live; bool all_stealth = true; uint32_t fleet = 0; };
