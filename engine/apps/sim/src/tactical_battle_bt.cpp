@@ -2405,10 +2405,10 @@ bool TacticalBattle::arrival_locked(objects::ObjectId key) const {
     return false;
 }
 
-// the arrival timers (L1_S4_REMAINING §3.4 "Hyperspace in", CU8K_T03_T08_T09_RE §1.9 "What follows"). [port] f
-// (the arrival distance's place between the min / max of all arrivals) is 0.5, the value for equal distances: the
-// arrival start points (vf +0x2a0) are not modelled. The hyperspace hold (P9 = 2) freezes the timers after the first
-// frame's draw [M]. A ship outside a team finishes with a new coordinator holding where it is (hold_from_birth: one space
+// the arrival timers (L1_S4_REMAINING §3.4 "Hyperspace in", CU8K_T03_T08_T09_RE §1.9 "What follows") and, #1171, the
+// motion (docs/re/HYPERSPACE_IN.md [H]). [port] f (the camera's distance to the arrival line between the min / max of all
+// arrivals, a presentation input) is 0.5, the value for equal distances. The hyperspace hold (P9 = 2) freezes the timers
+// after the first frame's draw (0x626c80: it returns before the + 1). A ship outside a team finishes with a new coordinator holding where it is (hold_from_birth: one space
 // composition at this tick's step 10; [port] an order the unit took meanwhile keeps running); a squadron container once
 // none of its members' records is left (finished or gone): the same for its live members (one composition).
 void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
@@ -2431,11 +2431,22 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
             if (r.reinforce >= 0) finished.push_back(static_cast<uint32_t>(r.reinforce));
             continue;
         }
-        if (r.timer == kArrivalState5) {
+        if (r.timer == kArrivalState5) {  // 0x627590: the start point, then state 4
+            arrival_start(mode, r);
             r.timer = kArrivalState4;
-        } else if (r.timer == kArrivalState4) {
-            r.timer = std::clamp(rng.range_int(1, 4) + steps, 0, 24);
-        } else if (!held && ++r.timer > 149) {
+            keep.push_back(r);
+            continue;
+        }
+        // 0x626c80: state 4's first frame draws the timer, then the frame goes on as any other (hold, + 1, motion).
+        if (r.timer == kArrivalState4) r.timer = std::clamp(rng.range_int(1, 4) + steps, 0, 24);
+        if (!r.started) arrival_start(mode, r);  // a record from an older state: start where it is
+        if (held) {
+            keep.push_back(r);
+            continue;
+        }
+        if (++r.timer > 149) {
+            // 0x624dc0: on the target, shown, then the new coordinator.
+            (void)teleport(mode, r.id, r.target, st.facing(u->h));
             if (r.composes && movement_ && u->movable) {
                 one.assign(1, r.id);
                 if (movement_->hold_from_birth(one)) ++stats_.fleet_arrival_ends;
@@ -2444,8 +2455,13 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
             continue;
         }
         // aud1 t05 (legacy docs/re/AUDIO.md §9.6): the arrival sound at state 4's timer 35 (presentation log, no sim reader).
-        if (r.timer == 35 && !held)
+        if (r.timer == 35)
             records_.hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Arrive, u->id, u->type, st.owner(u->h), st.position(u->h)});
+        // #1171: position += dir x speed[timer] (0x14049d400; 0 below 25).
+        if (const float v = hyperspace_in_speed(r.timer); v > 0.0f) {
+            const Vec3 p = st.position(u->h);
+            (void)teleport(mode, r.id, Vec3{p.x + r.dir.x * v, p.y + r.dir.y * v, p.z + r.dir.z * v}, st.facing(u->h));
+        }
         keep.push_back(r);
     }
     arrivals_.swap(keep);
@@ -2480,7 +2496,7 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
 // finish raises signal 0x19 for the AI's reinforce block (a squadron: from its container after the last fighter).
 // [port] The arrival's hidden / INVULNERABLE window (to timer 35) is not modelled; the 0x19 record names every unit of
 // the participant once none of its arrivals is left (LandingUnload with no landing object).
-void TacticalBattle::space_reinforce_arrivals(size_t first, uint32_t participant) {
+void TacticalBattle::space_reinforce_arrivals(TacticalMode& mode, size_t first, uint32_t participant) {
     bool any = false;
     for (size_t k = first; k < units_.size(); ++k) {
         const Unit& u = units_[k];
@@ -2493,10 +2509,76 @@ void TacticalBattle::space_reinforce_arrivals(size_t first, uint32_t participant
         r.timer = 0;
         r.composes = ship && u.container == 0xFFFFFFFFu;
         r.reinforce = static_cast<int32_t>(participant);
+        r.hide35 = ship;  // vf82(1) +0x2b2 (SimpleSpace); a fighter's 0x6269f0 has no such branch
+        arrival_start(mode, r);  // vf82(1): at once
         arrivals_.push_back(r);
         any = true;
     }
     if (!any) space_reinforce_arrived(participant);  // nothing arrives through the state machine: the record at once
+}
+
+// #1171 (0x49b680 [H]): 0 to frame 24, 750 to 34, 750 - 741.875 ease(i / 10) to 44, 8.125 to 119, then
+// 8.125 - 8.125 ease(i / 30) to 149; ease(x) = 4/3 x to 0.5, else 2/3 + (x - x^2 / 2 - 0.375) 8/3. float as retail.
+namespace {
+struct HyperspaceInTable {
+    float speed[150] = {};
+    float distance = 0.0f;
+    HyperspaceInTable() {
+        auto ease = [](float x) {
+            if (x > 0.5f) return 0.6666667f + ((((x - (x * x) / 2.0f) - 0.5f) + 0.125f) * 1.3333334f) / 0.5f;
+            return x * 1.3333334f;
+        };
+        for (int i = 25; i < 35; ++i) speed[i] = 750.0f;
+        float s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+        for (int i = 1; i <= 10; ++i) s1 += speed[34 + i] = 750.0f - ease(static_cast<float>(i) / 10.0f) * 741.875f;
+        for (int i = 45; i < 120; ++i) s2 += speed[i] = 8.125f;
+        for (int i = 1; i <= 30; ++i) s3 += speed[119 + i] = 8.125f - ease(static_cast<float>(i) / 30.0f) * 8.125f;
+        distance = s1 + 7500.0f + s2 + s3;
+    }
+};
+const HyperspaceInTable& hyperspace_in_table() {
+    static const HyperspaceInTable t;
+    return t;
+}
+}  // namespace
+
+float TacticalBattle::hyperspace_in_speed(int32_t timer) {
+    return timer >= 0 && timer < 150 ? hyperspace_in_table().speed[timer] : 0.0f;
+}
+
+float TacticalBattle::hyperspace_in_distance() { return hyperspace_in_table().distance; }
+
+// #1171 (vf82(1) 0x6251d0 / state 5 0x627590, vf 0x2a0 0x42c1c0 [H]): target = where the ship is, dir = (1, 0, 0) turned
+// by its yaw, the ship moved to target - D dir.
+void TacticalBattle::arrival_start(TacticalMode& mode, ArrivalRec& r) {
+    r.started = true;
+    const objects::ObjectStore& st = mode.primary();
+    const Unit* u = unit_by_id(r.id);
+    if (!u || !st.alive(u->h)) return;
+    const Vec3 f = st.facing(u->h);
+    const Vec3 p = st.position(u->h);
+    const float len = dmath::sqrt(f.x * f.x + f.y * f.y);
+    r.target = p;
+    r.dir = len > 0.0f ? Vec3{f.x / len, f.y / len, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+    const float d = hyperspace_in_distance();
+    (void)teleport(mode, r.id, Vec3{p.x - d * r.dir.x, p.y - d * r.dir.y, p.z - d * r.dir.z}, f);
+}
+
+bool TacticalBattle::arrival_hidden(objects::ObjectId id) const {
+    if (!space_) return false;
+    for (const ArrivalRec& r : arrivals_) {
+        if (r.container != 0xFFFFFFFFu || r.id != id) continue;
+        if (!r.started || r.timer < 25 || arrival_held()) return true;
+        if (r.hide35) return r.timer < 35;
+        if (!l1_mode_) return false;
+        const objects::ObjectStore& st = l1_mode_->primary();
+        const objects::ObjectHandle h = st.find(id);
+        if (!st.alive(h)) return false;
+        const Vec3 p = st.position(h);
+        const float dx = p.x - r.target.x, dy = p.y - r.target.y, dz = p.z - r.target.z;
+        return dx * dx + dy * dy + dz * dz >= 7000.0f * 7000.0f;
+    }
+    return false;
 }
 
 void TacticalBattle::space_reinforce_arrived(uint32_t participant) {

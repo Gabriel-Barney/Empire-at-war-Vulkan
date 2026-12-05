@@ -3548,11 +3548,12 @@ private:
     void bt_fleet_arrival(TacticalMode& mode, SimRng& rng, const std::vector<FleetEntry>& reg);
     tactical::movement::fleet::HalfBox fleet_box(uint32_t type) const;            // cull-box half extents [M: model bounds]
     std::vector<tactical::movement::V2> fleet_offsets(uint32_t type) const;       // Squadron_Offsets (x, y)
-    // The start fleet's hyperspace arrival (§1.9, L1_S4_REMAINING §3.4 "Hyperspace in") [port stand-in: the units are not
-    // moved, hidden or suspended; only the timer, its synced draw, the movement lock and the end's new coordinator are
-    // modelled]. Unit record (container = none): timer kArrivalState5 (the vf82 call: the first service turns it to
-    // state 4), kArrivalState4 (state 4's first frame: timer := clamp(int(1, 4) + 5 trunc(4 f), 0, 24), one synced draw),
-    // then += 1 per frame unless the hyperspace hold is on; > 149: the finish. `composes`: a ship outside a team (its finish
+    // The start fleet's hyperspace arrival (§1.9, L1_S4_REMAINING §3.4 "Hyperspace in"; #1171 docs/re/HYPERSPACE_IN.md
+    // [H]). Unit record (container = none): timer kArrivalState5 (the vf82 call; the first service 0x627590 sets the start
+    // and turns it to state 4), kArrivalState4 (state 4's first frame: timer := clamp(int(1, 4) + 5 trunc(4 f), 0, 24), one
+    // synced draw, then the frame's + 1), then += 1 per frame unless the hyperspace hold is on; > 149: the finish. The start
+    // puts the ship at target - D dir (D = hyperspace_in_distance(), dir its facing in xy); each frame from 25 adds
+    // dir x hyperspace_in_speed(timer); the finish puts it on the target. arrival_hidden: the model hide switch. `composes`: a ship outside a team (its finish
     // 0x624dc0: lock released, a new coordinator holding its position - one space composition at the next step 10).
     // Container record: the TEAM container's lock (taken by the placement's vf82 0x62f800), released once none of its
     // members' records is left (0x630390: a new coordinator - one composition). Ascending id per kind.
@@ -3566,12 +3567,26 @@ public:  // #817 BattleAi host interface
         // draw); at its end the participant's units are reported as one LandingUnload (the AI's signal 0x19). -1: the start
         // fleet's arrival.
         int32_t reinforce = -1;  // participants_ index
+        // #1171 (0x6251d0 / 0x627590): the spot the ship arrives at (+0x2c) and its unit direction (+0x14); `started`
+        // once the ship was moved to its start point. Saved (battle state version 33).
+        Vec3 target{};
+        Vec3 dir{};
+        bool started = false;
+        bool hide35 = false;  // a reinforcing ship (vf82(1), +0x2b2): hidden to frame 35, not by the 7000 test
     };
+    // #1171 (docs/re/HYPERSPACE_IN.md, 0x49b680 [H]): the state-4 speed per frame (0 below 25 and past 149) and its sum D,
+    // the distance a ship starts behind its spot (10803.76).
+    static float hyperspace_in_speed(int32_t timer);
+    static float hyperspace_in_distance();
+    // #1171 (0x626c80 / 0x6269f0 [H]): `id` is hidden by its hyperspace arrival (the model hide switch 0x264c80, as Lua
+    // Hide): before frame 25, held, a reinforcing ship before 35, any other while 7000 or more from its spot.
+    bool arrival_hidden(objects::ObjectId id) const;
 private:
     static constexpr int32_t kArrivalState5 = -2, kArrivalState4 = -1;
     std::vector<ArrivalRec> arrivals_;  // saved (battle state version 11)
     void arrival_service(TacticalMode& mode, SimRng& rng);  // tick: after the L1 motion services, before step 10
-    void space_reinforce_arrivals(size_t first, uint32_t participant);  // units_[first..] start the arrival
+    void space_reinforce_arrivals(TacticalMode& mode, size_t first, uint32_t participant);  // units_[first..] start the arrival
+    void arrival_start(TacticalMode& mode, ArrivalRec& r);  // #1171: target, dir, the ship moved to its start point
     void space_reinforce_arrived(uint32_t participant);                 // the 0x19 record when none is left
     bool arrival_locked(objects::ObjectId key) const;        // EngagementQueries::movement_locked
     uint32_t state_io_version_ = 0;  // the battle state version state_io reads (0: the current one)

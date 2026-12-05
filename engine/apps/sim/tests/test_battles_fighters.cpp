@@ -1090,6 +1090,13 @@ void test_fleet_placement_campaign() {
     for (const uint32_t f : uf) CHECK(gs->move_fleet(1, f, 1) == commands::RejectReason::None);
     bool checked = false;
     uint32_t start_frame = 0, ends_frame = 0;
+    // #1171 (docs/re/HYPERSPACE_IN.md): one attacker ship's arrival, frame by frame - its distance left to its spot must
+    // be D - the speeds of frames 25 .. timer, along its facing; hidden before frame 30 (7000 from its spot), shown after;
+    // on its spot at the finish.
+    objects::ObjectId watch = objects::kNoObjectId;
+    Vec3 watch_target{};
+    uint32_t motion_frames = 0, motion_bad = 0, hidden_bad = 0, first_shown = 0;
+    float start_left = 0.0f, end_off = -1.0f;
     for (uint64_t k = 0; k < 4000; ++k) {
         host.tick_once();
         TacticalBattle* b = battles.battle();
@@ -1111,7 +1118,10 @@ void test_fleet_placement_campaign() {
                 if (ty != fr && ty != co && ty != tie) continue;
                 const bool def = st.owner(h) == 0;
                 const mv::V2 at = def ? def_at : att_at;
-                const Vec3 p = st.position(h), f = st.facing(h);
+                Vec3 p = st.position(h);
+                const Vec3 f = st.facing(h);
+                for (const TacticalBattle::ArrivalRec& r : b->arrivals())  // #1171: an arriving ship's spot
+                    if (r.container == 0xFFFFFFFFu && r.started && r.id == st.id(h)) p = r.target;
                 const float dx = p.x - at.x, dy = p.y - at.y;
                 if (dx * dx + dy * dy < 1200.0f * 1200.0f) ++near_own;
                 if (std::fabs(f.x - (def ? -1.0f : 1.0f)) < 1.0e-3f && std::fabs(f.y) < 1.0e-3f) ++faced;
@@ -1133,6 +1143,33 @@ void test_fleet_placement_campaign() {
             CHECK(ships == 5 && fighters == 6 && near_own == ships + fighters && faced == ships + fighters);
             CHECK(def_grid);
             CHECK(b->arrivals_pending() > 0);
+            for (const TacticalBattle::ArrivalRec& r : b->arrivals())
+                if (watch == objects::kNoObjectId && r.container == 0xFFFFFFFFu && r.composes) watch = r.id;
+        }
+        if (watch != objects::kNoObjectId) {
+            const TacticalBattle::ArrivalRec* rec = nullptr;
+            for (const TacticalBattle::ArrivalRec& r : b->arrivals())
+                if (r.container == 0xFFFFFFFFu && r.id == watch) rec = &r;
+            const objects::ObjectStore& st = tm->primary();
+            const objects::ObjectHandle h = st.find(watch);
+            if (rec && rec->started && st.alive(h)) {
+                watch_target = rec->target;
+                float left = TacticalBattle::hyperspace_in_distance();
+                for (int32_t f = 25; f <= rec->timer; ++f) left -= TacticalBattle::hyperspace_in_speed(f);
+                const Vec3 p = st.position(h);
+                const Vec3 want{rec->target.x - rec->dir.x * left, rec->target.y - rec->dir.y * left, rec->target.z};
+                const float ex = p.x - want.x, ey = p.y - want.y;
+                if (motion_frames == 0) start_left = left;
+                ++motion_frames;
+                if (ex * ex + ey * ey > 1.0f) ++motion_bad;
+                const bool hidden = b->arrival_hidden(watch);
+                if (hidden != (rec->timer < 30)) ++hidden_bad;
+                if (!hidden && first_shown == 0) first_shown = static_cast<uint32_t>(rec->timer);
+            } else if (!rec && st.alive(h) && end_off < 0.0f) {
+                const Vec3 p = st.position(h);
+                end_off = std::sqrt((p.x - watch_target.x) * (p.x - watch_target.x) + (p.y - watch_target.y) * (p.y - watch_target.y));
+                CHECK(!b->arrival_hidden(watch));
+            }
         }
         if (b->arrivals_pending() == 0) {
             ends_frame = b->frame();
@@ -1143,6 +1180,13 @@ void test_fleet_placement_campaign() {
         }
     }
     CHECK(checked);
+    std::printf("  hyperspace in: D %.2f, ship %u started %.2f from its spot, %u frames followed (%u off the table, %u hide"
+                " mismatches), shown at timer %u, %.3f from its spot at the end\n",
+                static_cast<double>(TacticalBattle::hyperspace_in_distance()), static_cast<unsigned>(watch),
+                static_cast<double>(start_left), motion_frames, motion_bad, hidden_bad, first_shown, static_cast<double>(end_off));
+    CHECK(std::fabs(TacticalBattle::hyperspace_in_distance() - 10803.76f) < 0.05f);
+    CHECK(watch != objects::kNoObjectId && motion_frames >= 125 && motion_bad == 0 && hidden_bad == 0 && first_shown == 30);
+    CHECK(std::fabs(start_left - TacticalBattle::hyperspace_in_distance()) < 0.01f && end_off >= 0.0f && end_off < 0.01f);
     // [port] f = 0.5: the timer is int(1, 4) + 10 after the second frame and the arrival ends once it passes 149.
     CHECK(ends_frame >= start_frame + 130 && ends_frame <= start_frame + 145);
 }

@@ -112,6 +112,8 @@ CampaignBattles::~CampaignBattles() {
 }
 
 bool CampaignBattles::script_hidden(objects::ObjectId id) const {
+    // #1171 (docs/re/HYPERSPACE_IN.md): the hyperspace arrival hides a ship through the same model switch as Lua Hide.
+    if (battle_ && battle_->arrival_hidden(id)) return true;
 #ifdef ALAMO_SIM_HAVE_STORY
     if (!battle_ || !story_bridge_) return false;
     const lua::ScriptObjectState* s = story_bridge_->find_state(id);
