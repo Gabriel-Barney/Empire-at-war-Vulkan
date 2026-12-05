@@ -4640,7 +4640,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             ByteWriter w;
             b->write_part(TacticalBattle::SavePart::State, w);
             std::vector<uint8_t> stale = w.bytes();
-            if (stale.size() >= 4) stale[0] = 31, stale[1] = stale[2] = stale[3] = 0;  // u32 version, little-endian
+            if (stale.size() >= 4) stale[0] = 32, stale[1] = stale[2] = stale[3] = 0;  // u32 version, little-endian
             std::vector<std::string> warnings;
             alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
                 if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
@@ -4648,8 +4648,8 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             ByteReader rs(stale);
             out.stale_refused = !b->read_part(TacticalBattle::SavePart::State, rs);
             out.stale_refused = out.stale_refused && warnings.size() == 1 && warnings[0].find("battle.state") != std::string::npos &&
-                                warnings[0].find("save version 31;") != std::string::npos &&
-                                warnings[0].find("reads only version 32") != std::string::npos;
+                                warnings[0].find("save version 32;") != std::string::npos &&
+                                warnings[0].find("reads only version 33") != std::string::npos;
             // #961: the module parts read only version 3 (1 and 2 were read before): each part stamped with them is refused
             // before anything is read, and the warning names the part's chunk and the version.
             out.parts_old_refused = true;
