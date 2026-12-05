@@ -385,6 +385,8 @@ struct CorruptionOption {
     std::vector<std::u32string> lines;      // up to 5 (corrupt_text00x..04x)
     std::vector<std::string> requirements;  // up to 8 icons (corrupt_icon_00x..07x)
     bool enabled = true;
+    // #724 (0x2e0c20 [H]): the button's pop-up (icon, header = choice name, description = briefing); empty header = none.
+    EncyclopediaEntry tooltip;
 };
 struct CorruptionFrame : PanelFrame {
     uint32_t planet = commands::kNoObject;
@@ -398,6 +400,10 @@ public:
     void build(const CorruptionFrame& f);
     void update_input(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<HudAction>* actions = nullptr,
                       float wheel = 0.0f) override;
+    // #724: the hovered corrupt_button_icon_a/b/c - its component (-1 = none) and option index (frame order, -1 = none),
+    // for the host's EncyclopediaPanel::update with CorruptionOption::tooltip.
+    int32_t hover_component() const;
+    int32_t hover_option() const;
 
 private:
     void fallback_layout() override;

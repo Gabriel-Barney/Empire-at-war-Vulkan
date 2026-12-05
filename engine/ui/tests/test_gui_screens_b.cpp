@@ -575,6 +575,16 @@ void test_panels() {
     env.click(cor, "corrupt_button_icon_b", acts);
     CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::CorruptionChoice &&
           acts[0].as<hud_act::CorruptionChoice>()->planet == 557 && acts[0].as<hud_act::CorruptionChoice>()->type == 1);
+    {  // #724 (0x2e0c20 [H]): a hovered choice button names its option (disabled ones too) for the host's pop-up.
+        acts.clear();
+        RoutedInput ri;
+        ri.hover_component = env.table.find("corrupt_button_icon_b");
+        cor.update_input(ri, false, false, 30.0, &acts);
+        CHECK(cor.hover_component() == ri.hover_component && cor.hover_option() == 1 && acts.empty());
+        ri.hover_component = env.table.find("corrupt_icon_00a");  // a requirement icon: no pop-up
+        cor.update_input(ri, false, false, 30.1, &acts);
+        CHECK(cor.hover_component() == -1 && cor.hover_option() == -1);
+    }
     // A component of another panel is not owned.
     CHECK(!cor.owns(env.table.find("market_00")));
 }

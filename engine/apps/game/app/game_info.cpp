@@ -656,11 +656,12 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
                 const auto v = gc.get(tag);
                 return v ? *v : std::string_view();
             };
-            const CorruptionChoiceArt art = CorruptionChoiceArt::from(
+            CorruptionChoiceArt art = CorruptionChoiceArt::from(
                 gcv("Corruption_Choice_Icon_Name"),                // ledger: consumes GameConstants.Corruption_Choice_Icon_Name
                 gcv("Corruption_Choice_Name"),                     // ledger: consumes GameConstants.Corruption_Choice_Name
                 gcv("Corruption_Choice_Benefit"),                  // ledger: consumes GameConstants.Corruption_Choice_Benefit
                 gcv("Corruption_Mission_Requirement_Icon_Name"));  // ledger: consumes GameConstants.Corruption_Mission_Requirement_Icon_Name
+            art.encyclopedia = CorruptionChoiceArt::from(gcv("Corruption_Choice_Encyclopedia"), {}, {}, {}).icon;  // ledger: consumes GameConstants.Corruption_Choice_Encyclopedia
             for (const galactic::CorruptionChoiceDef& c : g.corruption_choices(planet)) {
                 if (out.corruption.size() >= 3) break;
                 const galactic::CorruptionRequirements r = g.corruption_requirements(player, planet, c);
@@ -674,6 +675,11 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
                 if (const std::string_view ic = CorruptionChoiceArt::at(art.requirement_icon, c.type); !ic.empty())
                     o.requirements.emplace_back(ic);
                 o.cost = static_cast<int32_t>(std::lround(c.credit_cost));
+                // #724 (0x2e0c20 [H]): the button's pop-up, the briefing or the type's encyclopedia text as its body.
+                const CorruptionChoiceTip tip = corruption_choice_tip(art, c.type, c.mission_briefing);
+                o.tooltip.icon = std::string(tip.icon);
+                o.tooltip.header = tip.title_id.empty() ? o.title : text_or(text, tip.title_id);
+                if (!tip.body_id.empty()) o.tooltip.description = text_or(text, tip.body_id);
                 if (r.mission_need > 0) o.lines.push_back(fraction("Missions ", r.mission_have, r.mission_need));
                 if (r.units_need > 0) o.lines.push_back(fraction("Units ", r.units_have, r.units_need));
                 if (r.planets_need > 0) o.lines.push_back(fraction("Planets ", r.planets_have, r.planets_need));

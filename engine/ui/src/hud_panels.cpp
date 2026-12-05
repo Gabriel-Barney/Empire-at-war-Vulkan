@@ -885,6 +885,19 @@ void CorruptionPanel::build(const CorruptionFrame& f) {
     end(f);
 }
 
+int32_t CorruptionPanel::hover_component() const {
+    if (!open_ || !table_) return -1;
+    const int32_t h = buttons_.hover();
+    const PanelSlot* s = h >= 0 ? slot_of(h) : nullptr;
+    return s && s->value >= 0 && s->id < 3 ? h : -1;  // a choice button (requirement icons are kRoleDeco, close negative)
+}
+
+int32_t CorruptionPanel::hover_option() const {
+    const int32_t h = hover_component();
+    const PanelSlot* s = h >= 0 ? slot_of(h) : nullptr;
+    return s ? static_cast<int32_t>(s->id) : -1;
+}
+
 void CorruptionPanel::update_input(const RoutedInput& routed, bool shift, bool ctrl, double now, std::vector<HudAction>* actions,
                                    float) {
     shell_clicks(

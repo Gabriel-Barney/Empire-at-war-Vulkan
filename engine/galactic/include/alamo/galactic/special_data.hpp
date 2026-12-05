@@ -187,6 +187,9 @@ struct CorruptionChoiceDef {
     bool tactical_space = false;  // mode Space (else Land)
     std::string tactical_map;
     std::string tactical_plots;
+    // #724: Corruption_N_Mission_Briefing (planet type +0x2598 / +0x2738 / +0x28d8, getter 0x371410 [H]), trimmed text id;
+    // the corruption choice button's tooltip body (0x52c570 -> choice +0x48 -> 0x2e0c20 [H]). "" = none.
+    std::string mission_briefing;
 };
 
 // a2m r2: Bounty_On_Faction_Ability. In tactical (A2M_R2_RE_B §2.4; #574: apps/sim tactical_battle_bounty.cpp) the

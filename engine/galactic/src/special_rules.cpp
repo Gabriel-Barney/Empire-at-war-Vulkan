@@ -681,6 +681,9 @@ void load_special_rules(const FileProvider& provider, const data::GameDatabase& 
                     if (const objects::TypeIndex r = types.resolve_name(u); r != objects::kNone) c.success_tactical_upgrade = r;
                 c.tactical_map = std::string(ascii_trim(types.get_string(t, p + "Tactical_Map_Name")));
                 c.tactical_plots = std::string(ascii_trim(types.get_string(t, p + "Tactical_Script_Name")));
+                // ledger: consumes GameObjectType.Corruption_1_Mission_Briefing
+                // ledger: consumes GameObjectType.Corruption_2_Mission_Briefing
+                c.mission_briefing = std::string(ascii_trim(types.get_string(t, p + "Mission_Briefing")));  // ledger: consumes GameObjectType.Corruption_3_Mission_Briefing
                 const bool has_mode = !ascii_trim(types.get_string(t, p + "Tactical_Game_Mode")).empty();
                 const int32_t mode = types.get_enum(t, p + "Tactical_Game_Mode");  // Galactic 0, Land 1, Space 2
                 c.tactical_space = mode == 2;
