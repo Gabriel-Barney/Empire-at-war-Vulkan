@@ -1323,9 +1323,12 @@ void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
                     l.owner = o.owner;
                     l.projectile = static_cast<uint32_t>(s.projectile);
                     // S8 t04 (TACTICAL_GAPS §2.3.5, LOB_SOLVER §5): thrown from the unit through the spawner (the
-                    // grenade branch: solve, arc, nothing without an arc) with its BOMB armed with the timer. [port] No
-                    // Spawn_Bone: the launch point is the unit's position + its Ranged_Target_Z_Adjust.
+                    // grenade branch: solve, arc, nothing without an arc) with its BOMB armed with the timer. #728: from
+                    // Grenade_Spawn_Bone on the unit's model (0x700a70 -> 0x12d2a0, as Remote_Bomb's Spawn_Bone); no such
+                    // bone -> the unit's position + its Ranged_Target_Z_Adjust (0x398440).
                     l.from = o.combat_unit ? combat_->target_point(o.id) : position(o);
+                    if (Vec3 bp; !s.spawn_bone.empty() && host_.bone_position && host_.bone_position(o.id, s.spawn_bone, bp) > 0)
+                        l.from = bp;
                     l.target = sp.target;
                     l.point = combat_->position(sp.target);
                     l.fuse_seconds = s.fuse_time > 0.0f ? s.fuse_time : -1.0f;  // [port] no timer: impact only

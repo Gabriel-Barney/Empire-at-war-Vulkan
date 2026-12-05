@@ -254,6 +254,8 @@ void parse_class_fields(const AbilityFields& e, SpecialAbilityDesc& s, const Abi
     if (s.toss_anim.empty()) s.toss_anim = s_or(e, "Toss_Anim");
     s.spawn_bone = s_or(e, "Spawn_Bone");  // Remote_Bomb toss bone (LOB_SOLVER §3.5)
     if (s.spawn_bone.empty()) s.spawn_bone = s_or(e, "Spawn_Bone_Name");  // Spawn_Ability +0x198 (§14)
+    // #728: Grenade_Attack +0x1c8, resolved on the model by 0x700a70 (0x12d2a0) into the spawn request's bone [H].
+    if (s.spawn_bone.empty()) s.spawn_bone = s_or(e, "Grenade_Spawn_Bone");
     s.recharge_time_in_seconds = f_or(e, "Recharge_Time_In_Seconds", 1.0f);  // Spawn_Ability +0x194 (§14)
     if (s.recharge_time_in_seconds < 0.0f) s.recharge_time_in_seconds = 0.0f;
     s.fuse_time = f_any(e, {"Grenade_Explode_Timer_In_Secs", "Detonation_Time_In_Secs"}, 0.0f);
