@@ -1122,6 +1122,22 @@ void planet_weather_lines_test() {
     CHECK(game::planet_weather_lines("", "  ").name.empty() && game::planet_weather_lines("", "  ").info.empty());
 }
 
+// #724 (droid log fill 0x9db60 [H]): min(#icons, #texts) legend rows, row i tinted by RGBs[3i..3i+2]; a component past the
+// RGB list reads 255. The arguments are the values of Planet_Ability_Icon_Names, Planet_Ability_Text_IDs and
+// Planet_Ability_RGBs as GAMECONSTANTS.XML writes them (comma and newline separated).
+// ledger: verifies GameConstants.Planet_Ability_Icon_Names
+// ledger: verifies GameConstants.Planet_Ability_Text_IDs
+// ledger: verifies GameConstants.Planet_Ability_RGBs
+void planet_ability_legend_test() {
+    const std::vector<game::PlanetAbilityRow> r = game::planet_ability_legend(
+        "\r\n  i_pa_a.tga,\n i_pa_b.tga,\n i_pa_c.tga", "TEXT_PA_A,\nTEXT_PA_B", "0, 255, 100,\n 10, 20");
+    CHECK(r.size() == 2);
+    CHECK(r[0].icon == "i_pa_a.tga" && r[0].text_id == "TEXT_PA_A" && (r[0].color == ui::Rgba8{0, 255, 100, 255}));
+    CHECK(r[1].icon == "i_pa_b.tga" && r[1].text_id == "TEXT_PA_B" && (r[1].color == ui::Rgba8{10, 20, 255, 255}));
+    CHECK(game::planet_ability_legend("", "TEXT_PA_A", "1 2 3").empty());
+    CHECK(game::planet_ability_legend("a.tga", "T", "300 -4 x")[0].color == (ui::Rgba8{255, 0, 0, 255}));
+}
+
 // mcx4 t14 (legacy docs/re/MCX4_T14_RE_ANSWERS.md "Faction.Infantry_Icon_Name family"): the battle pending side icon without a
 // hero is the faction's Infantry_Icon_Name (land) or Fighter_Icon_Name (space).
 // ledger: verifies Faction.Infantry_Icon_Name
@@ -4695,6 +4711,7 @@ int main() {
     shows_hero_head_test();         // mcx4 t14
     game_over_art_test();           // mcx4 t14
     planet_weather_lines_test();    // mcx4 t14
+    planet_ability_legend_test();   // #724
     commander_icon_test();          // mcx4 t14
     corruption_choice_art_test();   // mcx4 t14
     control_transition_ping_test(); // mcx4 t14

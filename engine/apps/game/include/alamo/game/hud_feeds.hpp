@@ -238,6 +238,15 @@ struct CorruptionChoiceArt {
                                     std::string_view requirement_icon);
     static std::string_view at(const std::vector<std::string>& list, int32_t type);  // "" past the list (as the getters)
 };
+// #724 (droid log fill 0x9db60 [H], docs/re/DROID_LOG.md): the legend rows of the Droid Log from the GameConstants lists
+// Planet_Ability_Icon_Names / _Text_IDs (whitespace / comma separated) and Planet_Ability_RGBs (three ints per row). There
+// are min(#icons, #texts) rows; row i is tinted (RGBs[3i], RGBs[3i+1], RGBs[3i+2], 255). [port] retail indexes RGBs
+// without a bounds check; a component past the list reads 255 here (white).
+struct PlanetAbilityRow {
+    std::string icon, text_id;
+    ui::Rgba8 color{255, 255, 255, 255};
+};
+std::vector<PlanetAbilityRow> planet_ability_legend(std::string_view icons, std::string_view text_ids, std::string_view rgbs);
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.End_Control_Transition_Radar_Event", capture complete 0x500e30): a
 // capture point whose owner changed raises the type's radar event for a local listener friendly to the old or the new
 // owner.

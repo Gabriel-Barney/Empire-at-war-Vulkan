@@ -217,6 +217,18 @@ ui::DroidLogInfo Holocron::droid_log(const GameSession& s, const GameData& d, co
     if (const int32_t me = s.local_player(); me >= 0 && static_cast<size_t>(me) < g->players().size())
         if (const uint32_t f = g->players()[static_cast<size_t>(me)].faction; f < d.rules.factions.size())
             out.picture = std::string(d.rules.factions[f].xml_text("Helper_Icon_Name"));  // ledger: consumes Faction.Helper_Icon_Name
+    // #724 (0x9db60 [H]): the planet-ability legend rows IDC_PA_ICONn / IDC_PA_TEXTn, text localised with the id fallback.
+    const data::GameConstants& gc = d.db.constants();
+    const auto gcv = [&gc](std::string_view tag) {
+        const auto v = gc.get(tag);
+        return v ? *v : std::string_view();
+    };
+    for (const PlanetAbilityRow& r : planet_ability_legend(gcv("Planet_Ability_Icon_Names"),  // ledger: consumes GameConstants.Planet_Ability_Icon_Names
+                                                           gcv("Planet_Ability_Text_IDs"),    // ledger: consumes GameConstants.Planet_Ability_Text_IDs
+                                                           gcv("Planet_Ability_RGBs"))) {     // ledger: consumes GameConstants.Planet_Ability_RGBs
+        out.legend.emplace_back(r.icon, text_or(text, r.text_id));
+        out.legend_colors.push_back(r.color);
+    }
     return out;
 }
 
