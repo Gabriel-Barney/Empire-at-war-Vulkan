@@ -1433,7 +1433,7 @@
 {"GameConstants", "MP_Default_Free_Starting_Units", 0x0, LedgerState::Consumed, "", 1, 1},
 {"GameConstants", "MP_Default_Land_Tactical_Win_Condition", 0xe, LedgerState::Verified, "", 1, 1},
 {"GameConstants", "MP_Default_Space_Tactical_Win_Condition", 0xe, LedgerState::Verified, "", 1, 1},
-{"GameConstants", "Multiplayer_Losing_Team_Bonus_Credit_Percentage", 0x8, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "Multiplayer_Losing_Team_Bonus_Credit_Percentage", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Max_Build_Queue", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 0, 1},
 {"GameConstants", "Space_Tactical_Unit_Cap", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},
 {"GameConstants", "Terrain_Resurface_Rand", 0x6, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},

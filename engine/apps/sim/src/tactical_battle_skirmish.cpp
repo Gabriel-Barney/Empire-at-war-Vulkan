@@ -369,6 +369,7 @@ void TacticalBattle::sk_income(const TacticalMode& mode) {
     // 300 / 600 / 900; the 0.3 shortfall per 1800 frames is the float rounding of a 1/6 credit add near 6000).
     if (!skirmish_map() || !credits_add_) return;
     const objects::ObjectStore& st = mode.primary();
+    sk_frame_income_.assign(galaxy_ ? galaxy_->players().size() : 0, 0.0f);  // #725 (0x3639d0 zeroes +0x7c each frame)
     // mcx4 tac2 (MCX4_T09_RE_ANSWERS Q10 "Interval_Multiplier" / "Affects_All_Allied_Sources" [H], apply 0x703fe0): the live
     // mod sources this frame (unit order), each mod with its owner. [port] Every mod of a live object counts (the supply-dock
     // mods, Initially_Enabled No, are up from frame 0 as in the trace; the hard point's loss is not modelled);
@@ -420,8 +421,62 @@ void TacticalBattle::sk_income(const TacticalMode& mode) {
         for (const int32_t q : recipients) {
             const float amount = income_share(in.mode, in.owner_share, owner, q, recipients.size(), pay);
             if (amount > 0.0f || in.mode != 1) credits_add_(q, amount);
+            if (q >= 0 && static_cast<size_t>(q) < sk_frame_income_.size()) sk_frame_income_[static_cast<size_t>(q)] += amount;
         }
     }
+    sk_losing_team_bonus(mode);
+}
+
+std::vector<std::pair<int32_t, float>> losing_team_bonus(std::span<const LosingTeamPlayer> players,
+                                                         const std::function<bool(int32_t, int32_t)>& allied, float pct,
+                                                         const std::function<bool(int32_t)>& group_paid) {
+    std::vector<std::pair<int32_t, float>> out;
+    std::vector<const LosingTeamPlayer*> g[3];
+    for (const LosingTeamPlayer& p : players) {
+        if (g[0].empty() || allied(p.player, g[0][0]->player)) g[0].push_back(&p);
+        else if (g[1].empty() || allied(p.player, g[1][0]->player)) g[1].push_back(&p);
+        else g[2].push_back(&p);
+    }
+    for (const auto& grp : g)
+        if (grp.empty()) return out;
+    for (const LosingTeamPlayer* p : g[2])
+        if (!allied(p->player, g[2][0]->player)) return out;  // a fourth alliance: no bonus (599564 [H])
+    float s[3] = {0.0f, 0.0f, 0.0f};
+    for (int i = 0; i < 3; ++i)
+        for (const LosingTeamPlayer* p : g[i]) s[i] += p->income;
+    if (s[0] == 0.0f && s[1] == 0.0f && s[2] == 0.0f) return out;
+    // the top group: a group tied with it is paid (S_top - S_G) = 0, so which of the tied ones is "top" changes nothing
+    const int top = s[1] > s[0] ? (s[2] > s[1] ? 2 : 1) : (s[2] > s[0] ? 2 : 0);
+    for (int i = 0; i < 3; ++i) {
+        if (i == top || !group_paid(g[i][0]->player)) continue;
+        const float x = (s[top] - s[i]) * pct;
+        const size_t n = g[i].size();
+        for (const LosingTeamPlayer* p : g[i]) {
+            const float w = n < 2 ? 1.0f : s[i] > 0.0f ? 1.0f - p->income / s[i] : 1.0f / static_cast<float>(n);
+            if (w * x > 0.0f) out.emplace_back(p->player, w * x);
+        }
+    }
+    return out;
+}
+
+void TacticalBattle::sk_losing_team_bonus(const TacticalMode& mode) {
+    const float pct = catalog_->losing_team_bonus_pct();
+    if (pct == 0.0f || !galaxy_) return;
+    std::vector<LosingTeamPlayer> players;
+    for (int32_t q = 0; q < static_cast<int32_t>(sk_frame_income_.size()); ++q)
+        if (vm_player_playable(q)) players.push_back({q, sk_frame_income_[static_cast<size_t>(q)]});
+    const objects::ObjectStore& st = mode.primary();
+    static const objects::BehaviorTypeId kStarBase = objects::behavior_type_id("DUMMY_STAR_BASE");
+    const auto paid = [&](int32_t first) {
+        if (!space_) return true;  // the station test is space-only (mode type 2, 599658 [H])
+        if (kStarBase == objects::kNoBehavior) return false;
+        for (const objects::ObjectHandle h : st.all_objects())
+            if (st.alive(h) && st.has_behavior(h, kStarBase) && st.owner(h) >= 0 && bt_allied(first, st.owner(h))) return true;
+        return false;
+    };
+    // [port] retail skips a player of a defeated alliance (player +0x488, 0x38eb10 [M]); not modelled.
+    for (const auto& [q, amount] : losing_team_bonus(players, [&](int32_t a, int32_t b) { return a == b || bt_allied(a, b); }, pct, paid))
+        credits_add_(q, amount);
 }
 
 }  // namespace alamo::sim
