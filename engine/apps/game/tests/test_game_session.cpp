@@ -1252,6 +1252,15 @@ void encyclopedia_text_tag_test() {
     CHECK(game::encyclopedia_text_tag(false, true) == "Encyclopedia_Text");
 }
 
+// #726 (0x2ec250 [H]): the Hero_Ability id is a description line after the Encyclopedia_Text ones; empty adds none.
+// ledger: verifies GameObjectType.Hero_Ability
+void encyclopedia_text_ids_test() {
+    const std::vector<std::string> with = game::encyclopedia_text_ids("TEXT_A TEXT_B", " TEXT_HERO_ABILITY ");
+    CHECK(with == std::vector<std::string>({"TEXT_A", "TEXT_B", "TEXT_HERO_ABILITY"}));  // Hero_Ability last
+    CHECK(game::encyclopedia_text_ids("TEXT_A", "") == std::vector<std::string>({"TEXT_A"}));
+    CHECK(game::encyclopedia_text_ids("", "TEXT_H") == std::vector<std::string>({"TEXT_H"}));
+}
+
 void galactic_build_listed_test() {
     for (const char* tag : {"Build_Tab_Land_Units", "Build_Tab_Space_Units", "Build_Tab_Special_Structures", "Build_Tab_Heroes",
                             "Build_Tab_Outpost", "Build_Tab_Space_Station"})
@@ -4753,6 +4762,7 @@ int main() {
     galactic_build_listed_test();   // mcx4 t14
     encyclopedia_text_tag_test();   // mcx4 t14
     start_movie_plays_test();       // #725
+    encyclopedia_text_ids_test();   // #726
     win_lose_banner_text_test();    // mcx4 t14
     shows_hero_head_test();         // mcx4 t14
     game_over_art_test();           // mcx4 t14

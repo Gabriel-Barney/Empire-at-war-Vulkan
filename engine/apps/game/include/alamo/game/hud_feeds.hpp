@@ -211,6 +211,10 @@ bool galactic_build_listed(const std::function<bool(std::string_view)>& flag);
 // the encyclopedia description. In a tactical game without a galactic parent (skirmish) a type with a non-empty
 // MP_Encyclopedia_Text uses it in place of Encyclopedia_Text; campaign battles and the galactic map keep the latter.
 std::string_view encyclopedia_text_tag(bool skirmish_battle, bool has_mp_text);
+// #726 (pop-up builder 0x2f15d0: description 0x2de200, then 0x2ec250 [H]): the text ids of the encyclopedia description
+// lines in order: each word of the description tag's value (`text_ids`), then the type's Hero_Ability id when it is not
+// empty (vanilla has only an empty <Hero_Ability />, so the line shows for mod values).
+std::vector<std::string> encyclopedia_text_ids(std::string_view text_ids, std::string_view hero_ability);
 // mcx4 t14 (victory declare 0x343b90 -> banner 0x365150; MCX4_T14_RE_ANSWERS "GameConstants.Win_Lose_Message_Font"):
 // the banner's text id when a tactical victory of type 0x0b..0x16 is declared (not silent): `local_side_won` = the
 // local player is the winner or not hostile to it -> TEXT_WIN_TACTICAL, else TEXT_LOSE_TACTICAL; in a corruption

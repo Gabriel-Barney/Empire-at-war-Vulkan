@@ -134,7 +134,7 @@ ui::EncyclopediaEntry encyclopedia_entry(const GameData& d, const ui::TextDataba
         e.weak_label = text_or(text, "TEXT_VULNERABLE_TO");
     }
     const std::string_view text_tag = encyclopedia_text_tag(skirmish_battle, !words(d.types.get_string(t, "MP_Encyclopedia_Text")).empty());
-    for (const std::string& id : words(d.types.get_string(t, text_tag))) {
+    for (const std::string& id : encyclopedia_text_ids(d.types.get_string(t, text_tag), d.types.get_string(t, "Hero_Ability"))) {
         if (!e.description.empty()) e.description += U"\n";
         e.description += text_or(text, id);
     }
