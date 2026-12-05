@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""The roadmap flowchart's file, docs/roadmap/flow.json (README.md "Roadmap").
+"""The roadmap flowchart (README.md "Roadmap").
 
-flow.json holds the stages, top to bottom, and in each stage its boxes; a box's "to" names the boxes it leads to
+The chart lives in one open GitHub issue labelled roadmap-chart, as a ```json block in its body, so changing it is an
+issue edit, not a pull request. The page (docs/roadmap/index.html) reads that issue with all the others on every visit.
+
+The chart holds the stages, top to bottom, and in each stage its boxes; a box's "to" names the boxes it leads to
 ("solid": needed first, "dashed": feeds into). The work itself is the GitHub issues: an issue belongs to a box
-through the label roadmap:<box id>, and the page (docs/roadmap/index.html) reads both live.
+through the label roadmap:<box id>, and a box's progress and "Done" come from its issues, so finishing work needs no
+chart edit.
 
-  roadmap_flow.py check     the file is well formed (ids, edges, fields); run by CTest
-  roadmap_flow.py labels    create the roadmap:<box id> label of every box that lacks one (gh)
-  roadmap_flow.py selftest
+  roadmap_flow.py pull FILE    write the live chart to FILE
+  roadmap_flow.py push FILE    check FILE, write it to the chart issue (creating and pinning the issue if there is
+                               none) and create the roadmap:<box id> label of every box that lacks one
+  roadmap_flow.py check [FILE] FILE is well formed (ids, edges, fields); without FILE, the live chart
+  roadmap_flow.py selftest     run by CTest (no network)
 
-Standard library only.
+Standard library only; pull, push and a FILE-less check use gh.
 """
 
 from __future__ import annotations
@@ -19,25 +25,34 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FLOW = os.path.join(ROOT, "docs", "roadmap", "flow.json")
+REPO = "Gabriel-Barney/Empire-at-war-Vulkan"
+CHART_LABEL = "roadmap-chart"
 LABEL_PREFIX = "roadmap:"
 BOX_ID = re.compile(r"^[A-Z][A-Z0-9]*$")
 STAGE_KEYS = {"id", "title", "goal", "exit", "boxes"}
 BOX_KEYS = {"id", "label", "note", "size", "done", "to"}
 EDGE_KINDS = {"solid", "dashed"}
+# The page finds the chart with the same pattern (index.html, chartOf).
+JSON_BLOCK = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n```", re.S)
+INTRO = """The roadmap page's chart (README.md "Roadmap"): its stages, boxes and arrows. The page reads this issue live, \
+so an edit here shows on the next visit with no pull request.
+
+Edit it with `python -I tools/roadmap_flow.py pull chart.json`, then `push chart.json`, which checks the chart before \
+writing it. A hand edit that breaks the JSON leaves the page on the last chart it read. Progress needs no edit: a box \
+is done when its `roadmap:<box>` issues are closed. Keep this issue open."""
 
 
 def problems(flow: dict) -> list[str]:
-    """Everything wrong with a flow.json document; empty when it is well formed."""
+    """Everything wrong with a chart; empty when it is well formed."""
     out = []
     if not isinstance(flow.get("title"), str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", str(flow.get("repo", ""))):
-        out.append("the file needs a title and a repo (owner/name)")
+        out.append("the chart needs a title and a repo (owner/name)")
     stages = flow.get("stages")
     if not isinstance(stages, list) or not stages:
-        return out + ["the file needs a list of stages"]
+        return out + ["the chart needs a list of stages"]
     boxes, stage_ids = {}, set()
     for s in stages:
         sid = s.get("id")
@@ -77,37 +92,115 @@ def box_ids(flow: dict) -> list[str]:
     return [b["id"] for s in flow["stages"] for b in s.get("boxes", [])]
 
 
-def load(path: str = FLOW) -> dict:
+def body_of(flow: dict) -> str:
+    """The chart issue's body for a chart."""
+    return f"{INTRO}\n\n```json\n{json.dumps(flow, indent=2, ensure_ascii=False)}\n```\n"
+
+
+def flow_of(body: str) -> dict:
+    """The chart in a chart issue's body (the first ```json block); ValueError when there is none or it is not JSON."""
+    m = JSON_BLOCK.search(body or "")
+    if not m:
+        raise ValueError("the chart issue has no ```json block")
+    try:
+        return json.loads(m.group(1))
+    except json.JSONDecodeError as e:
+        raise ValueError(f"the chart issue's JSON is broken: {e}") from e
+
+
+def gh(*args: str) -> str:
+    p = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
+    if p.returncode:
+        raise SystemExit(f"roadmap_flow.py: gh {' '.join(args[:3])} failed: {p.stderr.strip()}")
+    return p.stdout
+
+
+def chart_issue() -> dict | None:
+    """The open chart issue ({number, body}), or None; more than one is an error."""
+    # The REST list, not `gh issue list`: that one searches, and search lags a just-created issue.
+    found = [i for i in json.loads(gh("api", f"repos/{REPO}/issues?labels={CHART_LABEL}&state=open&per_page=5"))
+             if "pull_request" not in i]
+    if len(found) > 1:
+        raise SystemExit(f"roadmap_flow.py: {len(found)} open issues carry {CHART_LABEL}; keep one: "
+                         + ", ".join(f"#{i['number']}" for i in found))
+    return found[0] if found else None
+
+
+def live_flow() -> dict:
+    issue = chart_issue()
+    if not issue:
+        raise SystemExit(f"roadmap_flow.py: no open issue carries {CHART_LABEL}; push a chart to make one")
+    try:
+        return flow_of(issue["body"])
+    except ValueError as e:
+        raise SystemExit(f"roadmap_flow.py: #{issue['number']}: {e}")
+
+
+def load(path: str) -> dict:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
+def report(where: str, flow: dict) -> int:
+    found = problems(flow)
+    for p in found:
+        print(f"{where}: {p}")
+    if not found:
+        print(f"{where}: {len(box_ids(flow))} boxes, well formed")
+    return 1 if found else 0
+
+
+def make_labels(flow: dict) -> None:
+    existing = set(json.loads(gh("label", "list", "--repo", REPO, "--limit", "1000", "--json", "name",
+                                 "-q", "[.[].name]")))
+    if CHART_LABEL not in existing:
+        gh("label", "create", CHART_LABEL, "--repo", REPO, "--color", "5319e7",
+           "--description", "The roadmap page's chart (tools/roadmap_flow.py)")
+    for s in flow["stages"]:
+        for b in s["boxes"]:
+            if LABEL_PREFIX + b["id"] not in existing:
+                gh("label", "create", LABEL_PREFIX + b["id"], "--repo", REPO, "--color", "5319e7",
+                   "--description", f"Roadmap box: {b['label']}"[:100])
+                print(f"created {LABEL_PREFIX}{b['id']}")
+
+
+def push(path: str) -> int:
+    flow = load(path)
+    if report(path, flow):
+        return 1
+    make_labels(flow)
+    issue = chart_issue()
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as f:
+        f.write(body_of(flow))
+    try:
+        if issue:
+            gh("issue", "edit", str(issue["number"]), "--repo", REPO, "--body-file", f.name)
+            print(f"chart written to #{issue['number']}")
+        else:
+            url = gh("issue", "create", "--repo", REPO, "--title", "Roadmap chart", "--label", CHART_LABEL,
+                     "--label", "chart-exclude", "--body-file", f.name).strip()
+            subprocess.run(["gh", "issue", "pin", url, "--repo", REPO], capture_output=True)
+            print(f"chart issue created: {url}")
+    finally:
+        os.unlink(f.name)
+    return 0
+
+
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["selftest"]:
+    cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    if cmd == "selftest":
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(_Tests)
         return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
-    if argv[:1] == ["check"]:
-        found = problems(load())
-        for p in found:
-            print(f"docs/roadmap/flow.json: {p}")
-        if not found:
-            print(f"docs/roadmap/flow.json: {len(box_ids(load()))} boxes, well formed")
-        return 1 if found else 0
-    if argv[:1] == ["labels"]:
-        flow = load()
-        if problems(flow):
-            print("roadmap_flow.py: fix flow.json first (roadmap_flow.py check)")
-            return 1
-        existing = set(json.loads(subprocess.run(
-            ["gh", "label", "list", "--repo", flow["repo"], "--limit", "1000", "--json", "name", "-q", "[.[].name]"],
-            capture_output=True, text=True, check=True).stdout))
-        labels = {b["id"]: b["label"] for s in flow["stages"] for b in s["boxes"]}
-        for bid, text in labels.items():
-            if LABEL_PREFIX + bid not in existing:
-                subprocess.run(["gh", "label", "create", LABEL_PREFIX + bid, "--repo", flow["repo"], "--color", "5319e7",
-                                "--description", f"Roadmap box: {text}"[:100]], check=True)
-                print(f"created {LABEL_PREFIX}{bid}")
+    if cmd == "check":
+        return report(rest[0], load(rest[0])) if rest else report(f"the {CHART_LABEL} issue", live_flow())
+    if cmd == "pull" and len(rest) == 1:
+        text = json.dumps(live_flow(), indent=2, ensure_ascii=False) + "\n"
+        with open(rest[0], "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        print(f"live chart written to {rest[0]}")
         return 0
+    if cmd == "push" and len(rest) == 1:
+        return push(rest[0])
     print(__doc__)
     return 2
 
@@ -130,10 +223,19 @@ class _Tests(unittest.TestCase):
         self.assertIn("box A1: unknown field 'colour'", problems(self.flow(colour="red")))
         self.assertIn("box B: repeated (also in stage s0)", problems(self.flow(id="B", to={})))
 
-    def test_the_checked_in_flow_is_well_formed(self):
-        flow = load()
-        self.assertEqual(problems(flow), [])
-        self.assertGreater(len(box_ids(flow)), 0)
+    def test_a_chart_round_trips_through_the_issue_body(self):
+        flow = self.flow(note="café · done")
+        self.assertEqual(flow_of(body_of(flow)), flow)
+
+    def test_a_hand_edited_body_with_crlf_still_reads(self):
+        body = body_of(self.flow()).replace("\n", "\r\n")
+        self.assertEqual(flow_of(body), self.flow())
+
+    def test_a_body_without_a_chart_or_with_broken_json_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "no ```json block"):
+            flow_of("just words")
+        with self.assertRaisesRegex(ValueError, "broken"):
+            flow_of("```json\n{\"title\": \n```")
 
 
 if __name__ == "__main__":
