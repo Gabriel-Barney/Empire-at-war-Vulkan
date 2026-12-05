@@ -493,6 +493,11 @@ static void test_drain_beams() {
     d2.target = 30;
     f.beams = {d, d2};
     CHECK(render::beam_key(d) != render::beam_key(d2));
+    {  // #728: Force_Lightning bolts are keyed per victim too, apart from a drain on the same victim
+        render::SnapshotBeam l = d, l2 = d2;
+        l.kind = l2.kind = render::kBeamForceLightning;
+        CHECK(render::beam_key(l) != render::beam_key(l2) && render::beam_key(l) != render::beam_key(d));
+    }
     const std::vector<render::BeamInstance> out = render::beams_from_frame(f, nullptr, bone);
     CHECK(out.size() == 2);
     if (out.size() == 2) {

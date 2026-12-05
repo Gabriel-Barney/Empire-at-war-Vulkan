@@ -259,6 +259,11 @@ struct SpecialAbilityDesc {
     // Drain_Source_Bone_Name on the owner and Drain_Target_Bone_Name on each victim ("" = the object's target point).
     // Force_Healing_Ability (§8) fills blob_material from Heal_Range_Blob_Material and blob_color from Blob_Color.
     std::string drain_effect, drain_source_bone, drain_target_bone;
+    // #728 (presentation only): Force_Lightning's LightningEffect and bones. Retail ForceLightning 0x6fdc40 runs one
+    // Lightning_Effect_Name from the caster's Lightning_Source_Bone_Name to each victim's Lightning_Target_Bone_Name
+    // (legacy docs/re/MCX4_T15_RE_ANSWERS.md "Hack_Ability.Lightning_Source_Bone_Name family" [M]: the rows the field
+    // tables file under Hack_Ability are Force_Lightning_Ability's table 0xa3ea70).
+    std::string lightning_effect, lightning_source_bone, lightning_target_bone;
 };
 
 // Ability description of one object type. Index = the host's ability-type index (for combat units

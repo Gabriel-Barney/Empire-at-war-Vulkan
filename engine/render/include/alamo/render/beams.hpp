@@ -37,6 +37,8 @@ inline constexpr uint8_t kBeamTractor = 30, kBeamEnergyWeapon = 31, kBeamSuperLa
 // vis1 t08 (ABILITY_PARTICLES §5): Drain_Life (unit-ability type 69) draws one Drain_Effect_Name LightningEffect per victim and
 // no ribbon (a style without a texture draws its lightning only).
 inline constexpr uint8_t kBeamDrain = 69;
+// #728: Force_Lightning (unit-ability type 15) draws one Lightning_Effect_Name per victim the same way, while the cast runs.
+inline constexpr uint8_t kBeamForceLightning = 15;
 inline constexpr float kBeamDotSize = 3.5f, kBeamDotColorScale = 0.7f;  // 0x37e650 / 0x1f9860
 inline constexpr uint32_t kBeamDotPeriod = 50;                           // counter period: 1/50 of the beam per tick
 inline constexpr float kBeamDefaultWidth = 10.0f;                        // [M] width <= 0 (0x271cd0 default untraced)

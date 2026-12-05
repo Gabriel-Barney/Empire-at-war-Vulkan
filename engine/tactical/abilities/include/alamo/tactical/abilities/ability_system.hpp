@@ -537,7 +537,8 @@ public:
     // its update jams with (unit ability 63 Effective_Radius, else the type's Passive_Missile_Shield_Radius).
     const SpecialAbilityDesc* jamming_special(ObjectId id, float& radius) const;
     // vis1 t06 (ABILITY_PARTICLES §10, presentation only): the specials of `id` that are applied now (list order) with
-    // their targets; the description of a specials index; the target visuals of the last kVisualKeepFrames frames
+    // their targets (and a Force_Lightning special holding its last cast's victims: the caller gates it on FL_Attack,
+    // #728); the description of a specials index; the target visuals of the last kVisualKeepFrames frames
     // (record order; a host takes the entries whose serial is above the last one it saw).
     void applied_specials(ObjectId id, std::vector<AppliedSpecialView>& out) const;
     const SpecialAbilityDesc* special_desc(uint32_t index) const {
