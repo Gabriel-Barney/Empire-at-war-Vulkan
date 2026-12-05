@@ -123,6 +123,7 @@ struct DroidLogInfo {
     std::vector<Rgba8> colors;  // per-entry text colour (alpha 0 or missing: the skin's font colours)
     std::string picture;
     std::vector<std::pair<std::string, std::u32string>> legend;  // (icon, text) for IDC_PA_ICONn / IDC_PA_TEXTn, n = 0..24
+    std::vector<Rgba8> legend_colors;  // #724: IDC_PA_ICONn's tint (0x1c39f0 mode 2 in 0x9db60 [H]); missing: white
     bool hints = true;
 };
 struct ChartSeries {

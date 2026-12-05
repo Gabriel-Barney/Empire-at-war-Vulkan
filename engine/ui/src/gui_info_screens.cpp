@@ -308,6 +308,9 @@ void InfoScreens::fill_droid(GuiDialog& d) {
     for (int32_t k = 0; k < 25; ++k) {
         const bool has = static_cast<size_t>(k) < droid_.legend.size();
         image(d, id_n("IDC_PA_ICON%d", k), has ? droid_.legend[static_cast<size_t>(k)].first : std::string());
+        if (GuiControl* c = d.get(id_n("IDC_PA_ICON%d", k)))
+            c->tint = has && static_cast<size_t>(k) < droid_.legend_colors.size() ? droid_.legend_colors[static_cast<size_t>(k)]
+                                                                                  : Rgba8{255, 255, 255, 255};
         d.show(id_n("IDC_PA_TEXT%d", k), has);
         if (has) d.set_text(id_n("IDC_PA_TEXT%d", k), droid_.legend[static_cast<size_t>(k)].second);
     }

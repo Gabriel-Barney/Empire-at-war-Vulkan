@@ -794,6 +794,17 @@ void test_info_screens() {
         sm.production.back().sort[6] = static_cast<double>(i % 5);  // pop cap key: P4 / P3 ties broken by list order
     }
     is.set_summary(sm);
+    {  // #724 (0x9db60 [H]): one legend row -> IDC_PA_ICON0 tinted, IDC_PA_TEXT0 set; row 1 hidden.
+        DroidLogInfo dli;
+        dli.legend = {{"i_pa_a.tga", U"Stealth"}};
+        dli.legend_colors = {Rgba8{0, 255, 100, 255}};
+        is.set_droid_log(dli);
+        CHECK(is.show_info(InfoPage::DroidLog) && is.info_dialog() == dlg::kDroidLog);
+        const GuiDialog* dd = env.gui.find(dlg::kDroidLog);
+        CHECK(dd && dd->get("IDC_PA_ICON0")->visible && dd->get("IDC_PA_ICON0")->image == "i_pa_a.tga" &&
+              dd->get("IDC_PA_ICON0")->tint == (Rgba8{0, 255, 100, 255}) && dd->get("IDC_PA_TEXT0")->text == U"Stealth" &&
+              !dd->get("IDC_PA_ICON1")->visible && !dd->get("IDC_PA_TEXT1")->visible);
+    }
     CHECK(is.show_info(InfoPage::DataChart) && is.info_dialog() == dlg::kDataChart);
     d = env.gui.find(dlg::kDataChart);
     CHECK(d->get("IDC_Y_MAX")->text == U"1200" && d->get("IDC_STATIC_END")->text == U"6" && d->get("IDC_DATA_CHART_RADIO")->checked);

@@ -1,6 +1,7 @@
 #include "alamo/game/hud_feeds.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 
@@ -308,6 +309,23 @@ CorruptionChoiceArt CorruptionChoiceArt::from(std::string_view icon, std::string
 
 std::string_view CorruptionChoiceArt::at(const std::vector<std::string>& list, int32_t type) {
     return type >= 0 && static_cast<size_t>(type) < list.size() ? std::string_view(list[static_cast<size_t>(type)]) : std::string_view();
+}
+
+std::vector<PlanetAbilityRow> planet_ability_legend(std::string_view icons, std::string_view text_ids, std::string_view rgbs) {
+    const std::vector<std::string> ic = list_words(icons), tx = list_words(text_ids), c = list_words(rgbs);
+    const auto comp = [&c](size_t k) -> uint8_t {
+        if (k >= c.size()) return 255;
+        int v = 0;
+        std::from_chars(c[k].data(), c[k].data() + c[k].size(), v);
+        return static_cast<uint8_t>(std::clamp(v, 0, 255));
+    };
+    std::vector<PlanetAbilityRow> out(std::min(ic.size(), tx.size()));
+    for (size_t i = 0; i < out.size(); ++i) {
+        out[i].icon = ic[i];
+        out[i].text_id = tx[i];
+        out[i].color = ui::Rgba8{comp(3 * i), comp(3 * i + 1), comp(3 * i + 2), 255};
+    }
+    return out;
 }
 
 WeatherLines planet_weather_lines(std::string_view name_field, std::string_view info_field) {
