@@ -38,6 +38,8 @@
 #include "alamo/render/ability_fx.hpp"     // #812
 #include "alamo/render/hardpoints.hpp"     // kEngineGlow*
 #include "alamo/render/snapshot_fill.hpp"  // #812 the one snapshot fill
+#include "alamo/core/sim_rng.hpp"                   // #1203
+#include "alamo/tactical/combat/combat_system.hpp"  // #1203 live hull
 #include "alamo/test/stub_battle_view.hpp"
 #endif
 #include "alamo/rhi/rhi.hpp"
@@ -1031,6 +1033,54 @@ static void test_placement_tilt() {
 }
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
+// #1203: during a battle a combat unit's health, fraction and damage ALT come from CombatSystem (damage and repair write
+// it, never the store); a unit combat does not know, a corpse and a unit combat has removed keep the store's values.
+static void test_battle_health() {
+    namespace cb = tactical::combat;
+    cb::CombatData cd;
+    cb::UnitDesc ship;
+    ship.name = "Ship";
+    ship.tactical_health = 1000.0f;
+    ship.radius = 50.0f;
+    cd.units.push_back(ship);
+    cb::CombatSystem combat(cd, cb::CombatConfig{}, std::vector<cb::PlayerInfo>{cb::PlayerInfo{}, cb::PlayerInfo{}});
+    SimRng rng{7u};
+    combat.bind_rng(&rng);
+    for (objects::ObjectId id : {1, 2, 4}) {
+        cb::UnitSpawn sp;
+        sp.id = id;
+        sp.desc = 0;
+        sp.owner = 0;
+        CHECK(combat.add_unit(sp, 1, rng));
+    }
+    const float mx = combat.max_health(1);
+    CHECK(mx > 0.0f);
+    combat.set_health(1, mx * 0.4f);  // hit down to 40%
+    combat.set_health(2, mx * 0.4f);
+    combat.set_health(2, mx);         // ... and repaired back to full
+    combat.set_health(4, mx * 0.5f);
+    render::SimSnapshot s;
+    for (int32_t id : {1, 2, 3, 4}) {
+        render::SnapshotObject o;
+        o.id = id;
+        o.type = objects::kNone;
+        o.health = 1000.0f;  // the store's spawn value
+        o.health_fraction = 1.0f;
+        s.objects.push_back(o);
+    }
+    s.objects[3].flags = render::kSnapCorpse;
+    test::StubBattleView v;
+    render::apply_battle_state(v, s, nullptr, nullptr);  // no combat system: the store's values stay
+    CHECK(s.objects[0].health_fraction == 1.0f);
+    v.combat = &combat;
+    render::apply_battle_state(v, s, nullptr, nullptr);
+    CHECK(near(s.objects[0].health_fraction, 0.4f, 1e-6f) && near(s.objects[0].health, mx * 0.4f, 1e-3f));
+    CHECK(s.objects[1].health_fraction == 1.0f);                                            // repaired
+    CHECK(s.objects[2].health_fraction == 1.0f && s.objects[2].health == 1000.0f);          // not a combat unit
+    CHECK(s.objects[3].health_fraction == 1.0f);                                            // corpse
+    std::printf("  battle health: fraction %.3f after a 60%% hit\n", s.objects[0].health_fraction);
+}
+
 // #335: apply_battle_placements - the tilt on live objects only; the mini 0x2B ALT is never drawn (the health ALT stays).
 static void test_placement_poses() {
     render::SimSnapshot s;
@@ -1068,6 +1118,7 @@ int main() {
     test_placement_tilt();
 #ifdef ALAMO_SIM_HAVE_BATTLES
     test_placement_poses();
+    test_battle_health();
 #endif
     test_billboards();
     std::string err;

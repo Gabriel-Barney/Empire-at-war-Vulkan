@@ -712,6 +712,14 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     // R5: per object the active unit-ability bits, the stealth mesh state and the shield fraction (const queries).
     for (SnapshotObject& o : snap.objects) {
         if (cs && cs->has_unit(o.id) && cs->max_shield_of(o.id) > 0.0f) o.shield_fraction = cs->shield_fraction(o.id);
+        // #1203: combat owns a unit's live hull during a battle (damage, repair and regen write CombatSystem, never the
+        // store), so a combat unit's health, fraction and damage ALT come from it; the store's value is the spawn one.
+        // A unit combat has already removed (dying, pending the flush) keeps the store's (Die set it to 0).
+        if (cs && (o.flags & kSnapCorpse) == 0 && cs->has_unit(o.id) && cs->alive(o.id) && cs->max_health(o.id) > 0.0f) {
+            o.health = cs->health(o.id);
+            o.health_fraction = std::clamp(o.health / cs->max_health(o.id), 0.0f, 1.0f);
+            if (table && table->valid(o.type)) o.alt = damage_alt_index((*table)[o.type], o.health_fraction);
+        }
         if (!abp || !abp->has_object(o.id)) continue;
         const tactical::abilities::AbilitySystem& ab = *abp;
         for (uint32_t t = 0; t <= tactical::abilities::kMaxAbilityType && t < 128; ++t) {
