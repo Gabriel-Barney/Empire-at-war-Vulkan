@@ -1100,6 +1100,34 @@ void movie_frame_cue_test() {
 // ledger: verifies Faction.Space_Win_Image
 // ledger: verifies Faction.Land_Lose_Image
 // ledger: verifies Faction.Space_Lose_Image
+// #725 (0x92bb0 [H]): the winner faction's campaign-end movies, and the order they play in.
+// ledger: verifies Faction.Superweapon_Win_Movie
+// ledger: verifies Faction.Generic_Win_Movie
+// ledger: verifies Faction.Finale_Movie
+// ledger: verifies Faction.Finale_Movie_2
+// ledger: verifies Faction.Post_Credits_Movie
+void campaign_end_movies_test() {
+    // FoC Empire: Superweapon_Win_Movie Empire_Win_Deathstar, Generic_Win_Movie Empire_Win_Space, Finale_Movie Empire_Win_Land
+    const auto m = [](bool gate, uint8_t kind) {
+        return game::campaign_end_movies(gate, kind, "Empire_Win_Deathstar", "Empire_Win_Space", "Empire_Win_Land", "", "");
+    };
+    for (const uint8_t k : {3, 6, 7}) CHECK(m(true, k).win == "Empire_Win_Deathstar");
+    for (const uint8_t k : {0, 1, 5, 8, 0x10}) CHECK(m(true, k).win == "Empire_Win_Space");
+    CHECK(m(true, 0).finale == "Empire_Win_Land");
+    const game::CampaignEndMovies off = m(false, 3);
+    CHECK(off.win.empty() && off.finale.empty() && off.finale2.empty() && off.post_credits.empty());
+    const auto chain = game::campaign_end_movie_chain(m(true, 0));
+    CHECK(chain.size() == 3 && chain[0].name == "Empire_Win_Space" && !chain[0].loop && chain[1].name == "Empire_Win_Land" &&
+          chain[2].name == "Credits" && chain[2].loop);
+    // FoC Underworld: no win movies, Finale_Movie and Finale_Movie_2; a Post_Credits_Movie after the Credits loop.
+    const auto uw = game::campaign_end_movie_chain(game::campaign_end_movies(
+        true, 0, "", "", "Underworld_Win_Story_Campaign", "Underworld_Win_Story_Campaign_Part2", " Post "));
+    CHECK(uw.size() == 4 && uw[0].name == "Underworld_Win_Story_Campaign" && uw[1].name == "Underworld_Win_Story_Campaign_Part2" &&
+          uw[2].name == "Credits" && uw[3].name == "Post" && !uw[3].loop);
+    const auto none = game::campaign_end_movie_chain(off);  // gate off: Credits only
+    CHECK(none.size() == 1 && none[0].name == "Credits");
+}
+
 void game_over_art_test() {
     const auto art = [](bool won, bool land) {
         return game::game_over_art(won, land, "TEXT_REBEL_VICTORY", "TEXT_REBEL_DEFEAT", "i_rl_win.tga", "i_rs_win.tga",
@@ -4809,6 +4837,7 @@ int main() {
     encyclopedia_text_tag_test();   // mcx4 t14
     start_movie_plays_test();       // #725
     encyclopedia_text_ids_test();   // #726
+    campaign_end_movies_test();     // #725
     win_lose_banner_text_test();    // mcx4 t14
     shows_hero_head_test();         // mcx4 t14
     game_over_art_test();           // mcx4 t14

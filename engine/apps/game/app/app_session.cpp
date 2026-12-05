@@ -714,6 +714,7 @@ void App::session_started(const std::vector<std::string>& diag) {
     battle_plots_.clear();
     tally_ = {};
     campaign_over_ = choice_open_ = auto_pending_ = battle_end_auto_ = false;
+    end_movies_.clear();
     battle_view_pending_ = false;
     load_intro_frames_ = 0;
     battle_place_.clear();
@@ -782,6 +783,11 @@ void App::end_session() {
         gpu_.hud.clear_image_page(kAdvisorPage);
     }
     light_loop_ = false;
+    if (campaign_over_) {  // #725: the campaign-end movie chain (the looping Credits) ends with the session
+        end_movies_.clear();
+        full_movie_.stop(audio_);
+        gpu_.hud.clear_image_page(kMoviePage);
+    }
     story_overlay_pending_.reset();  // #1014: a loaded game's fade / bars not yet restored go with it
     story_start_pending_.reset();    // #998: and a story link's start fade / bars not yet applied
     session_.reset();

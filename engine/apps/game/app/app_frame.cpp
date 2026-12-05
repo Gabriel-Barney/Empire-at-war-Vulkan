@@ -617,6 +617,7 @@ void App::frame() {
     if (movie_key && !full_movie_.cannot_skip()) {
         story_ui_.movie_done(full_movie_.name());  // as a movie that ends by itself (STORY_MOVIE_DONE)
         full_movie_.stop(audio_);
+        next_end_movie();  // #725 the campaign-end chain goes on
     }
     if (!movie_key && session_ && !paused_ && (screen() == Screen::Galactic || screen() == Screen::Battle) && routed_.keys_to_world &&
         input_.key_pressed(ui::vk::kEscape) && script_.empty() &&
@@ -679,6 +680,7 @@ void App::frame() {
                 story_ui_.movie_done(full_movie_.name());  // L1/S4 wave 1: STORY_MOVIE_DONE (an in-game full-screen movie ended)
             }
             full_movie_.stop(audio_);
+            next_end_movie();  // #725 the campaign-end chain goes on
         }
         if (advisor_movie_.playing()) {
             const uint16_t page = story_movie_ && story_page_ >= 0 ? static_cast<uint16_t>(story_page_) : kAdvisorPage;

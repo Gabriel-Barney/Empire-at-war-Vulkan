@@ -303,6 +303,24 @@ constexpr bool control_transition_ping(int32_t old_owner, int32_t new_owner, boo
 // " %02d:%02d" of (r + 1) / 60 and (r + 1) mod 60, r = (int)remaining seconds.
 std::string retreat_countdown_number(float seconds);
 std::string build_countdown_clock(float remaining);
+// #725 (campaign score dialog 0x92bb0, play chain 0x94340 / 0x942f0 / 0x942b0 [H]): the campaign-end movies, from the
+// WINNER's faction. With the story's ENABLE_CAMPAIGN_VICTORY_MOVIE gate off every name is empty. Otherwise the win movie
+// is Superweapon_Win_Movie for victory kinds 3 / 6 / 7 (the superweapon victories) and Generic_Win_Movie for the rest.
+struct CampaignEndMovies {
+    std::string_view win, finale, finale2, post_credits;
+};
+CampaignEndMovies campaign_end_movies(bool gate, uint8_t victory_kind, std::string_view superweapon_win,
+                                      std::string_view generic_win, std::string_view finale, std::string_view finale2,
+                                      std::string_view post_credits);
+// The order they play in, each when its predecessor ends: win, Finale_Movie, Finale_Movie_2 (empty names skipped, as an
+// unknown name calls its callback at once), then "Credits" looping (`loop`), then Post_Credits_Movie once the movie player
+// is done [M: retail plays it when the player finishes; the port when the Credits loop is skipped]. The chain ends in
+// Credits even with the gate off (0x942b0 by the code path [M]).
+struct CampaignEndMovie {
+    std::string name;
+    bool loop = false;
+};
+std::vector<CampaignEndMovie> campaign_end_movie_chain(const CampaignEndMovies& m);
 struct GameOverArt {
     std::string_view text_key, image;
 };
