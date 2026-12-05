@@ -216,6 +216,9 @@ std::string_view encyclopedia_text_tag(bool skirmish_battle, bool has_mp_text);
 // local player is the winner or not hostile to it -> TEXT_WIN_TACTICAL, else TEXT_LOSE_TACTICAL; in a corruption
 // mission the _CORRUPTION_MISSION texts.
 std::string_view win_lose_banner_text(bool local_side_won, bool corruption_mission);
+// #725 (story reward START_MOVIE 0x456970 -> 0x28bc10 [H]): the full-screen movie plays only when DISABLE_MOVIES is off
+// and GameConstants PlayModeSwitchMovies is set (retail default Yes); otherwise nothing plays [port: MOVIE_DONE at once].
+bool start_movie_plays(bool movies_disabled, bool play_mode_switch_movies);
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.Show_Hero_Head family", tactical HUD 0x318720): an object qualifies for
 // the battle hero roster (hero head) when its type is a named hero or has Show_Hero_Head.
 constexpr bool shows_hero_head(bool named_hero, bool show_hero_head) { return named_hero || show_hero_head; }

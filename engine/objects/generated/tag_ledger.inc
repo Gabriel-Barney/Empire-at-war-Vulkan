@@ -1088,7 +1088,7 @@
 {"GameConstants", "AutomaticAutoResolve", 0x0, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameConstants.AutomaticAutoResolve", 3, 1},
 {"GameConstants", "AutoResolveVoteDefaultToTactical", 0x0, LedgerState::Consumed, "docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md", 1, 1},
 {"GameConstants", "AutoResolveVoteDefaultTimeOut", 0x6, LedgerState::Consumed, "docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md", 1, 1},
-{"GameConstants", "PlayModeSwitchMovies", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "PlayModeSwitchMovies", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "ShieldRechargeIntervalInSecs", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 2, 1},
 {"GameConstants", "EnergyRechargeIntervalInSecs", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 2, 1},
 {"GameConstants", "EnergyToShieldExchangeRate", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 2, 1},

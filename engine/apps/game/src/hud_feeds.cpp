@@ -381,6 +381,10 @@ std::string_view win_lose_banner_text(bool local_side_won, bool corruption_missi
     return corruption_mission ? "TEXT_LOSE_CORRUPTION_MISSION" : "TEXT_LOSE_TACTICAL";
 }
 
+bool start_movie_plays(bool movies_disabled, bool play_mode_switch_movies) {
+    return !movies_disabled && play_mode_switch_movies;
+}
+
 std::string_view encyclopedia_text_tag(bool skirmish_battle, bool has_mp_text) {
     // ledger: consumes GameObjectType.MP_Encyclopedia_Text
     return skirmish_battle && has_mp_text ? "MP_Encyclopedia_Text" : "Encyclopedia_Text";

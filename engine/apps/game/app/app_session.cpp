@@ -488,7 +488,10 @@ void App::story_reward_step() {
             if (!advisor_movie_.playing()) gpu_.hud.clear_image_page(kAdvisorPage);
             continue;
         }
-        if (story_present_.movies_disabled()) {  // DISABLE_MOVIES skips START_MOVIE (5.17); MOVIE_DONE is raised at once [port]
+        // DISABLE_MOVIES skips START_MOVIE (5.17), and so does PlayModeSwitchMovies No (#725, 0x28bc10 [H]); MOVIE_DONE is
+        // raised at once [port].
+        // ledger: consumes GameConstants.PlayModeSwitchMovies
+        if (!start_movie_plays(story_present_.movies_disabled(), data_.db.constants().get_bool("PlayModeSwitchMovies", true))) {
             story_ui_.movie_done(c.name);
             continue;
         }
