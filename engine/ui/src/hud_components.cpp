@@ -1,7 +1,6 @@
 #include "alamo/ui/hud_components.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -283,10 +282,7 @@ void TextureAtlas::add(AtlasEntry e) {
 }
 
 void TextureAtlas::set_alternate_prefix(std::string_view prefix) {
-    prefix_key_.clear();
-    for (const char c : prefix)
-        if (c != ' ' && c != '	' && c != '' && c != '
-') prefix_key_.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    prefix_key_ = ascii_upper(data::trim(prefix));
 }
 
 const AtlasEntry* TextureAtlas::find(std::string_view texture_name) const {
