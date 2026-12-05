@@ -286,13 +286,29 @@ and wing health, hero slots). The retail HUD is the only HUD. Click and draw rul
 while Modern was built stay, because the retail HUD calls them. A video profile that still has `hud_style` or `hud_*`
 Modern keys loads; the keys are ignored and dropped on the next save.
 
+## Tactical camera: exception to the current focus
+
+Gabriel, 2026-12-05 (#1178). A named exception to "Current focus: parity tiers 1 and 2 only", for the v1 scope of
+`docs/camera-rework-proposal-v2.md` (tactical land and space battles). Marked `[port: Gabriel]` in code.
+
+- **Scope:** the Tactical 360 mode (quaternion orbit, MMB grab-pan, continuous strategic zoom, selection focus, terrain
+  clearance, radar footprint, `LMB + RMB` chord orbit) and its tests, fixes and refactors are in focus. The galactic
+  camera, manual space altitude, trackball orbit styles, HUD compass / pivot overlays and auto-level on zoom-out stay
+  deferred until the playtests (#1181, #1182) are in; each needs its own decision.
+- **Rollout:** Current Controls stays the default (`tactical_camera_mode=current`); Tactical 360 is opt-in in Camera and
+  Controls. Orbit is `Ctrl + MMB` and chord orbit is off (`chord_orbit=0`) until the Windows chord playtest (#1181)
+  decides whether `LMB + RMB` becomes Tactical 360's default orbit. Whether new profiles start in Tactical 360 is decided
+  after both playtests (#1183).
+- **Land roll:** land keeps full 360-degree yaw and roll, as "Camera and controls" says; free pitch is limited only
+  where the eye would enter the terrain (the spring arm keeps it `Min_Height_Above_Terrain` clear).
+
 ## Current focus: parity tiers 1 and 2 only
 
 Gabriel, 2026-11-10, until he lifts it.
 
 Work goes to tier-1 and tier-2 parity (tiers defined in `docs/SIMULATION.md`). Tier-3 work (internals, performance,
 port-only features) is not started unless a section here names it as an exception, as "Fleet groups: exception to the
-current focus", "Fleet cohesion and names: exception to the current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
+current focus", "Fleet cohesion and names: exception to the current focus", "Tactical camera: exception to the current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
 current focus", "Save system hardening: exception to the current focus", "FSR upscaling", "XeSS upscaling" and the parallel
 simulation redesign in "Performance goal" (steps P0-P7 only) do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
 tier (tools, harness, UI) is done when it serves tier-1 or tier-2 work. Lifting the focus is
