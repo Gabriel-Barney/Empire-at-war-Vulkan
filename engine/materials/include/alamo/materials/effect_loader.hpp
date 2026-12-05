@@ -45,7 +45,9 @@ const char* phase_effect_file(RenderPhase p);             // "Data\\Art\\Shaders
 
 enum class TechniqueLod : uint8_t { DX9 = 0, DX8ATI, DX8, FixedFunction, FF, Unknown, MaxViewport };
 TechniqueLod technique_lod_from_string(std::string_view lod, std::string_view technique_name);
-// Index of the best technique (lowest TechniqueLod; first wins on ties), -1 if none.
+// Index of the best technique (lowest TechniqueLod; first wins on ties), -1 if none. [port] Shader Detail and Water
+// Detail do not pick a lower technique as retail's SelectTechnique 0x1aead0 does:
+// docs/DECISIONS.md "Effects always draw their best technique".
 int pick_best_technique(const fx::Effect& e);
 
 struct SamplerBinding {

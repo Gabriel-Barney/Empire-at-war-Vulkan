@@ -88,6 +88,7 @@ TechniqueLod technique_lod_from_string(std::string_view lod, std::string_view na
     if (ascii_iequals(name, "MAX_VIEWPORT")) return TechniqueLod::MaxViewport;
     return TechniqueLod::Unknown;
 }
+// [port] docs/DECISIONS.md "Effects always draw their best technique": no ShaderDetail / WaterDetail filter (#1152).
 int pick_best_technique(const fx::Effect& e) {
     int best = -1;
     TechniqueLod best_lod = TechniqueLod::MaxViewport;

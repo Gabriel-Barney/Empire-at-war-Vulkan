@@ -842,3 +842,20 @@ unit where the player had not chosen and kept a wiped-out side alive through the
 stand-in battles keep the deploy, so a stand-in battle with an empty start side still starts.
 
 Revisit if the tactical AI's sides should lose it too: with the tactical AI on, an AI side still gets the deploy.
+
+## Effects always draw their best technique
+
+Recommended option of #1152, taken in an unattended run (2026-12-05).
+
+Every `.fx` effect draws its highest-LOD technique (`DX9`, or no `LOD` annotation), whatever Shader Detail and Water
+Detail are set to: `materials::pick_best_technique` is `[port]`. Retail's `EffectClass::SelectTechnique` (0x1aead0,
+`docs/re/PLAYTEST3_UI_ANSWERS.md` §3 [H]) skips techniques whose `LOD` (FIXEDFUNCTION 0, DX8 1, DX8ATI 2, DX9 3) is
+above Shader Detail or whose `WaterDetail` annotation is above Water Detail, so at lower settings it draws the DX8 or
+fixed-function techniques. Shader Detail and Water Detail keep their other retail effects in the port: the water clamp
+and the shadow and soft-shadow gates.
+
+Why: the lower techniques are there for DX8-era and fixed-function hardware. Every GPU the port runs on runs the DX9
+technique, and the lower techniques would go through translation and fixed-function paths that no test covers, for a
+speed-up the port does not need. Switching would also mean reloading every material when the option changes.
+
+Revisit if a low-end preset needs the cheaper techniques for speed.
