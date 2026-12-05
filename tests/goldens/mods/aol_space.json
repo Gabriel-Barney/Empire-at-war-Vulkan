@@ -1,8 +1,8 @@
 {
   "name": "Star Wars: Age of Legends",
-  "mod": "2858787558",
+  "mod": "1463042552",
   "stack": [
-    "STEAMMOD=2858787558"
+    "STEAMMOD=1463042552"
   ],
   "args": [
     "--skirmish-ai",
@@ -13,5 +13,5 @@
     "600",
     "--quiet"
   ],
-  "fingerprint": "903d4f395b78184a"
+  "fingerprint": "21e2a41f0ad1ae4b"
 }
