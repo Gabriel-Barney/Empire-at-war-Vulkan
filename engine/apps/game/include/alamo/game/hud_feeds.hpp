@@ -235,6 +235,8 @@ WeatherLines planet_weather_lines(std::string_view name_field, std::string_view 
 struct CorruptionChoiceArt {
     std::vector<std::string> icon, name, benefit, requirement_icon;
     std::vector<std::string> encyclopedia;  // #724: Corruption_Choice_Encyclopedia (getter 0x2c7c10), set by the host
+    // #724: Corruption_Planet_Icon_Encyclopedia_Name / _Desc (getters 0x2c7d60 / 0x2c7d40), set by the host
+    std::vector<std::string> planet_name, planet_desc;
     static CorruptionChoiceArt from(std::string_view icon, std::string_view name, std::string_view benefit,
                                     std::string_view requirement_icon);
     static std::string_view at(const std::vector<std::string>& list, int32_t type);  // "" past the list (as the getters)
@@ -255,6 +257,15 @@ struct CorruptionChoiceTip {
     std::string_view icon, title_id, body_id;
 };
 CorruptionChoiceTip corruption_choice_tip(const CorruptionChoiceArt& art, int32_t type, std::string_view mission_briefing);
+// #724 (0x2e0c20 for g_corruption_icon, HUD id 0x20c [H]): a corrupted planet's corruption icon pop-up (type >= 0) - icon =
+// Corruption_Mission_Requirement_Icon_Name[type], title = Corruption_Planet_Icon_Encyclopedia_Name[type], body =
+// Corruption_Planet_Icon_Encyclopedia_Desc[type]. type < 0 (an uncorrupted planet seen by a Benefits_From_Corruption
+// faction): icon = Corruption_Mission_Requirement_Icon_Name[9], title TEXT_CORRUPTION_ENCYCLOPEDIA_TITLE, no body (the
+// requirements list 0x2ed780 follows).
+CorruptionChoiceTip corruption_icon_tip(const CorruptionChoiceArt& art, int32_t type);
+// #724 (planet pop-up 0x2e2910 [H]): the subtitle of a corrupted planet seen by a faction without
+// Benefits_From_Corruption - Corruption_Planet_Icon_Encyclopedia_Name[type], else TEXT_ENCYCLOPEDIA_PLANET_CORRUPTED.
+std::string_view corrupted_planet_subtitle(const CorruptionChoiceArt& art, int32_t type);
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.End_Control_Transition_Radar_Event", capture complete 0x500e30): a
 // capture point whose owner changed raises the type's radar event for a local listener friendly to the old or the new
 // owner.

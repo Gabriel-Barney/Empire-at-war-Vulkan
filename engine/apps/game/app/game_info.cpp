@@ -604,6 +604,26 @@ std::vector<ui::SliceDialogRow> slice_dialog_rows(const galactic::GalacticSim& g
     return out;
 }
 
+CorruptionChoiceArt corruption_art(const GameData& d) {
+    // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Corruption_Choice_Name family"): per choice the icon, name,
+    // benefit text and mission requirement icon from the GameConstants lists.
+    const data::GameConstants& gc = d.db.constants();
+    const auto gcv = [&gc](std::string_view tag) {
+        const auto v = gc.get(tag);
+        return v ? *v : std::string_view();
+    };
+    CorruptionChoiceArt art = CorruptionChoiceArt::from(
+        gcv("Corruption_Choice_Icon_Name"),                // ledger: consumes GameConstants.Corruption_Choice_Icon_Name
+        gcv("Corruption_Choice_Name"),                     // ledger: consumes GameConstants.Corruption_Choice_Name
+        gcv("Corruption_Choice_Benefit"),                  // ledger: consumes GameConstants.Corruption_Choice_Benefit
+        gcv("Corruption_Mission_Requirement_Icon_Name"));  // ledger: consumes GameConstants.Corruption_Mission_Requirement_Icon_Name
+    const auto words = [&gcv](std::string_view tag) { return CorruptionChoiceArt::from(gcv(tag), {}, {}, {}).icon; };
+    art.encyclopedia = words("Corruption_Choice_Encyclopedia");             // ledger: consumes GameConstants.Corruption_Choice_Encyclopedia
+    art.planet_name = words("Corruption_Planet_Icon_Encyclopedia_Name");    // ledger: consumes GameConstants.Corruption_Planet_Icon_Encyclopedia_Name
+    art.planet_desc = words("Corruption_Planet_Icon_Encyclopedia_Desc");    // ledger: consumes GameConstants.Corruption_Planet_Icon_Encyclopedia_Desc
+    return art;
+}
+
 SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text,
                                std::span<const ui::HudTypeInfo> hud_types, int32_t player, uint32_t kind, PlanetIndex planet,
                                uint32_t hero_id) {
@@ -651,17 +671,7 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
             out.title = U"Corruption";
             // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Corruption_Choice_Name family"): per choice the icon, name,
             // benefit text and mission requirement icon from the GameConstants lists.
-            const data::GameConstants& gc = d.db.constants();
-            const auto gcv = [&gc](std::string_view tag) {
-                const auto v = gc.get(tag);
-                return v ? *v : std::string_view();
-            };
-            CorruptionChoiceArt art = CorruptionChoiceArt::from(
-                gcv("Corruption_Choice_Icon_Name"),                // ledger: consumes GameConstants.Corruption_Choice_Icon_Name
-                gcv("Corruption_Choice_Name"),                     // ledger: consumes GameConstants.Corruption_Choice_Name
-                gcv("Corruption_Choice_Benefit"),                  // ledger: consumes GameConstants.Corruption_Choice_Benefit
-                gcv("Corruption_Mission_Requirement_Icon_Name"));  // ledger: consumes GameConstants.Corruption_Mission_Requirement_Icon_Name
-            art.encyclopedia = CorruptionChoiceArt::from(gcv("Corruption_Choice_Encyclopedia"), {}, {}, {}).icon;  // ledger: consumes GameConstants.Corruption_Choice_Encyclopedia
+            const CorruptionChoiceArt art = corruption_art(d);
             for (const galactic::CorruptionChoiceDef& c : g.corruption_choices(planet)) {
                 if (out.corruption.size() >= 3) break;
                 const galactic::CorruptionRequirements r = g.corruption_requirements(player, planet, c);

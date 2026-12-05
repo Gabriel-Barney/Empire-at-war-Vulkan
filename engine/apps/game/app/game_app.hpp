@@ -910,6 +910,11 @@ private:
     // #724 (0x2e0c20 [H]): a hovered corruption choice button's pop-up key, kEncyCorruptKey | the option index; the
     // entries are the open corruption panel's CorruptionOption::tooltip (build_panels).
     static constexpr uint32_t kEncyCorruptKey = 0xB0000000u;
+    // #724 (0x2e0c20 [H]): a hovered status-row g_corruption_icon's pop-up key, kEncyCorruptIconKey | the planet's id.
+    static constexpr uint32_t kEncyCorruptIconKey = 0xA0000000u;
+    std::optional<ui::EncyclopediaEntry> corruption_icon_entry(uint32_t planet_id) const;
+    ui::Rgba8 corrupt_side_rgba(const galactic::GalacticSim& g) const;
+    static std::u32string ency_text(const ui::TextDatabase& text, std::string_view id);
     std::vector<ui::EncyclopediaEntry> corrupt_tips_;
     // P4 host: the FoC galactic panels follow GameSession::special_dialog() (opened by a SpecialDialog event of the local
     // player); panel_preview_ = a presentation-only black-market preview of the smoke (no sim dialog, clicks ignored).

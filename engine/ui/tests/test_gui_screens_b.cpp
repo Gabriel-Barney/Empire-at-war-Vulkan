@@ -217,6 +217,17 @@ void test_encyclopedia_fade_anchor() {
         HudDrawList dl2;
         const Vec2f sz2 = enc.build_pinned(dl2, cv, bare, anchor);
         CHECK(near(sz.y - sz2.y, 13.0f + 21.0f + 18.0f));  // e_line2 + the two rows
+        // #724 (0x2e2910 [H]): a row with its own colour (the corrupted planet's subtitle) draws its text in it.
+        EncyclopediaEntry sub = bare;
+        EncyclopediaRow r;
+        r.center = U"Piracy";
+        r.color = Rgba8{200, 40, 220, 255};
+        sub.rows.insert(sub.rows.begin(), r);
+        HudDrawList dl3;
+        enc.build_pinned(dl3, cv, sub, anchor);
+        bool tinted = false;
+        for (const HudQuad& q : dl3.items(4, HudList::Text)) tinted = tinted || q.color == (Rgba8{200, 40, 220, 255});
+        CHECK(tinted);
     }
 }
 

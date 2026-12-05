@@ -341,12 +341,16 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         const EncyclopediaRow& r = e.rows[ri];
         const RowLayout& rl = row_layout[ri];
         const float top = y - rl.inset;
+        const auto tinted = [&r](HudTextStyle s) {
+            if (r.color.a != 0) s.color = r.color;
+            return s;
+        };
         if (!r.center.empty()) {
-            add_text_block(dl, layer, HudList::Text, fonts, cv, r.center, {center.x, top}, wrap, cs);
+            add_text_block(dl, layer, HudList::Text, fonts, cv, r.center, {center.x, top}, wrap, tinted(cs));
         } else {
-            if (!r.left.empty()) add_text_block(dl, layer, HudList::Text, fonts, cv, r.left, {tl.x + pad.x, top}, rl.left_wrap, ts);
+            if (!r.left.empty()) add_text_block(dl, layer, HudList::Text, fonts, cv, r.left, {tl.x + pad.x, top}, rl.left_wrap, tinted(ts));
             if (!r.right.empty())
-                add_text_block(dl, layer, HudList::Text, fonts, cv, r.right, {tl.x + width - pad.x, top}, rl.right_wrap, rs);
+                add_text_block(dl, layer, HudList::Text, fonts, cv, r.right, {tl.x + width - pad.x, top}, rl.right_wrap, tinted(rs));
         }
         y -= rl.height;
     }

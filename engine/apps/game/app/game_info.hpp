@@ -13,6 +13,7 @@
 
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/story_script.hpp"
 #include "alamo/ui/gui_info_screens.hpp"
 #include "alamo/ui/gui_screens.hpp"
@@ -135,6 +136,8 @@ struct SpecialPanelData {
     std::vector<std::u32string> hack_lines;
     bool hack_enabled = false;
 };
+// #724: the GameConstants corruption lists (CorruptionChoiceArt, every list filled).
+CorruptionChoiceArt corruption_art(const GameData& d);
 SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text,
                                std::span<const ui::HudTypeInfo> hud_types, int32_t player, uint32_t kind, PlanetIndex planet,
                                uint32_t hero_id);

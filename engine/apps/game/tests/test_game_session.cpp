@@ -1182,6 +1182,23 @@ void corruption_choice_art_test() {
 // ledger: verifies GameObjectType.Corruption_2_Mission_Briefing
 // ledger: verifies GameObjectType.Corruption_3_Mission_Briefing
 // ledger: verifies GameConstants.Corruption_Choice_Encyclopedia
+// #724 (0x2e0c20 g_corruption_icon / 0x2e2910 planet subtitle [H]): Corruption_Planet_Icon_Encyclopedia_Name and
+// Corruption_Planet_Icon_Encyclopedia_Desc by corruption type.
+// ledger: verifies GameConstants.Corruption_Planet_Icon_Encyclopedia_Name
+// ledger: verifies GameConstants.Corruption_Planet_Icon_Encyclopedia_Desc
+void corruption_icon_tip_test() {
+    game::CorruptionChoiceArt a = game::CorruptionChoiceArt::from(
+        "", "", "", "i_r0.tga i_r1.tga i_r2.tga i_r3.tga i_r4.tga i_r5.tga i_r6.tga i_r7.tga i_r8.tga i_button_saboteur.tga");
+    a.planet_name = {"TEXT_CORRUPTION_ASSASSINATION", "TEXT_CORRUPTION_PIRACY"};
+    a.planet_desc = {"TEXT_CORRUPTION_ASSASSINATION_DESC", "TEXT_CORRUPTION_PIRACY_DESC"};
+    const game::CorruptionChoiceTip p = game::corruption_icon_tip(a, 1);
+    CHECK(p.icon == "i_r1.tga" && p.title_id == "TEXT_CORRUPTION_PIRACY" && p.body_id == "TEXT_CORRUPTION_PIRACY_DESC");
+    const game::CorruptionChoiceTip u = game::corruption_icon_tip(a, -1);
+    CHECK(u.icon == "i_button_saboteur.tga" && u.title_id == "TEXT_CORRUPTION_ENCYCLOPEDIA_TITLE" && u.body_id.empty());
+    CHECK(game::corrupted_planet_subtitle(a, 1) == "TEXT_CORRUPTION_PIRACY");
+    CHECK(game::corrupted_planet_subtitle(a, 6) == "TEXT_ENCYCLOPEDIA_PLANET_CORRUPTED");
+}
+
 void corruption_choice_tip_test() {
     game::CorruptionChoiceArt a = game::CorruptionChoiceArt::from("", "TEXT_CORRUPTION_ASSASSINATION TEXT_CORRUPTION_PIRACY", "",
                                                                   "i_req_a.tga, i_req_p.tga");
@@ -4734,6 +4751,7 @@ int main() {
     planet_weather_lines_test();    // mcx4 t14
     planet_ability_legend_test();   // #724
     corruption_choice_tip_test();   // #724
+    corruption_icon_tip_test();     // #724
     commander_icon_test();          // mcx4 t14
     corruption_choice_art_test();   // mcx4 t14
     control_transition_ping_test(); // mcx4 t14

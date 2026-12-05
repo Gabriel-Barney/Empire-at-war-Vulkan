@@ -336,6 +336,24 @@ CorruptionChoiceTip corruption_choice_tip(const CorruptionChoiceArt& art, int32_
     return t;
 }
 
+CorruptionChoiceTip corruption_icon_tip(const CorruptionChoiceArt& art, int32_t type) {
+    CorruptionChoiceTip t;
+    if (type < 0) {
+        t.icon = CorruptionChoiceArt::at(art.requirement_icon, 9);
+        t.title_id = "TEXT_CORRUPTION_ENCYCLOPEDIA_TITLE";
+        return t;
+    }
+    t.icon = CorruptionChoiceArt::at(art.requirement_icon, type);
+    t.title_id = CorruptionChoiceArt::at(art.planet_name, type);
+    t.body_id = CorruptionChoiceArt::at(art.planet_desc, type);
+    return t;
+}
+
+std::string_view corrupted_planet_subtitle(const CorruptionChoiceArt& art, int32_t type) {
+    const std::string_view n = CorruptionChoiceArt::at(art.planet_name, type);
+    return n.empty() ? std::string_view("TEXT_ENCYCLOPEDIA_PLANET_CORRUPTED") : n;
+}
+
 WeatherLines planet_weather_lines(std::string_view name_field, std::string_view info_field) {
     return {first_word(name_field), first_word(info_field)};
 }

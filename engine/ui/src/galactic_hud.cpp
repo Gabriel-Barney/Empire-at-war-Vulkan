@@ -597,7 +597,11 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
             if (!t) return;
             const AtlasEntry* e = atlas_->find(*t);
             const float w = e ? static_cast<float>(e->width) : 12.0f;
-            add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *t, {pen.x + 0.5f * w, pen.y}, {}, c->scale, with_alpha(c->color, alpha), {12, 12});
+            if (add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *t, {pen.x + 0.5f * w, pen.y}, {}, c->scale, with_alpha(c->color, alpha), {12, 12}) &&
+                ci == corruption_icon_) {
+                const HudQuad& q = dl_.items(0, HudList::Alpha).back();
+                corruption_hits_.push_back({q.min, q.max, p.planet});
+            }
             pen.x += w;
             ++stats_.label_icons;
         };
@@ -1348,6 +1352,14 @@ uint32_t GalacticHud::weather_under(float px, float py) const {
     return planet;
 }
 
+uint32_t GalacticHud::corruption_under(float px, float py) const {
+    const Vec2f c = canvas_.pixel_to_canvas(px + 0.5f, py + 0.5f);
+    uint32_t planet = 0;
+    for (const WeatherHit& h : corruption_hits_)  // last drawn wins (drawn on top)
+        if (c.x >= h.min.x && c.x <= h.max.x && c.y >= h.min.y && c.y <= h.max.y) planet = h.planet;
+    return planet;
+}
+
 bool GalacticHud::takes_button(int32_t component, Button b) const {
     if (b == Button::Right && component >= 0 && (component == planet_fleet_ || component == planet_land_)) return false;
     return true;
@@ -2045,6 +2057,7 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     pads_.clear();
     stack_hits_.clear();
     weather_hits_.clear();
+    corruption_hits_.clear();
     ability_rows_.clear();
     stats_ = {};
     if (!table_) return;

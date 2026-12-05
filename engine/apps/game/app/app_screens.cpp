@@ -1118,6 +1118,51 @@ void App::planet_popup_state(const galactic::GalacticSim& g, PlanetIndex pi, ui:
     if (g.can_see_planet_info(me, pi, PI::GroundBaseLevel) && g.ground_base_level(pi) > 0) land.filled = structures;
     e.pip_rows = {space, land};
     e.pip_color = faction_rgba(g, g.map_owner(me, pi), false, ui::Rgba8{192, 192, 192, 255});
+    // #724 (0x2e2910 [H]): a corrupted planet seen by a faction without Benefits_From_Corruption gets a subtitle under the
+    // head in the Corrupt_Side_Name faction's colour (0x33e340(faction, 1)). [port] drawn as the first, centred row.
+    if (ps.corruption != galactic::kCorruptionNone && !local_benefits_from_corruption(g)) {
+        ui::EncyclopediaRow r;
+        r.center = ency_text(ui_.text, corrupted_planet_subtitle(corruption_art(data_), ps.corruption));
+        r.color = corrupt_side_rgba(g);
+        e.rows.insert(e.rows.begin(), std::move(r));
+    }
+}
+
+// #724: a text id through the MasterTextFile, else the id itself.
+std::u32string App::ency_text(const ui::TextDatabase& text, std::string_view id) {
+    if (const std::u16string* s = text.find(id)) return ui::utf16_to_utf32(*s);
+    return ui::utf8_to_utf32(std::string(id));
+}
+
+// #724: the colour of the faction GameConstants Corrupt_Side_Name names (its first player's, else the faction table's
+// <Color>); white when there is none.
+ui::Rgba8 App::corrupt_side_rgba(const galactic::GalacticSim& g) const {
+    const std::string_view side = g.rules().constants.corrupt_side_name;
+    for (size_t p = 0; p < g.players().size(); ++p)
+        if (const uint32_t f = g.players()[p].faction; f < g.rules().factions.size() && ascii_iequals(g.rules().factions[f].name, side))
+            return faction_rgba(g, static_cast<int32_t>(p), false, ui::Rgba8{255, 255, 255, 255});
+    materials::float4 c;
+    if (!render::faction_map_color(faction_colors_, side, c)) return ui::Rgba8{255, 255, 255, 255};
+    auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+    return {to8(c.x), to8(c.y), to8(c.z), 255};
+}
+
+// #724 (0x2e0c20, g_corruption_icon [H]): the pop-up of a planet's corruption icon - for a corrupted planet the type's
+// requirement icon, Corruption_Planet_Icon_Encyclopedia_Name and _Desc; for an uncorrupted one (shown to a
+// Benefits_From_Corruption faction) the saboteur icon and TEXT_CORRUPTION_ENCYCLOPEDIA_TITLE.
+std::optional<ui::EncyclopediaEntry> App::corruption_icon_entry(uint32_t planet_id) const {
+    const galactic::GalacticSim* g = galaxy();
+    if (!g) return std::nullopt;
+    const PlanetIndex pi = planet_index(*g, planet_id);
+    if (pi == kInvalidPlanet) return std::nullopt;
+    const int32_t type = g->planets()[pi].corruption;
+    if (type == galactic::kCorruptionNone && !local_benefits_from_corruption(*g)) return std::nullopt;
+    const CorruptionChoiceTip tip = corruption_icon_tip(corruption_art(data_), type);
+    ui::EncyclopediaEntry e;
+    e.icon = std::string(tip.icon);
+    e.header = ency_text(ui_.text, tip.title_id);
+    if (!tip.body_id.empty()) e.description = ency_text(ui_.text, tip.body_id);
+    return e;
 }
 
 void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
@@ -1155,6 +1200,14 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
             type = objects::kNone;
             for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
                 if (static_cast<uint32_t>(p.id) == wp) type = p.type;
+        }
+        // #724 (0x2e0c20 [H]): a planet's status-row corruption icon has its own pop-up.
+        if (const uint32_t cp = routed_.hover_component < 0 ? ui_.galactic_hud.corruption_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
+            cp != 0 && stack_fleet == 0) {
+            object = kEncyCorruptIconKey | cp;
+            type = objects::kNone;
+            for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
+                if (static_cast<uint32_t>(p.id) == cp) type = p.type;
         }
     } else if (screen() == Screen::Battle && bview_.active()) {
         // HUD_GAPS §2.2: the hover pick of build_tactical_hud (the world pick; reticle owner kept).
@@ -1232,6 +1285,11 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (shown == 0 || ency_.stage() == ui::EncyclopediaPanel::Stage::Hidden) return;
     const ui::HudLayout& layout = screen() == Screen::Battle ? ui_.tactical_hud.layout() : ui_.galactic_hud.layout();
     const bool weather = screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyWeatherKey;
+    if (screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyCorruptIconKey) {
+        if (const std::optional<ui::EncyclopediaEntry> ce = corruption_icon_entry(shown & 0x0FFFFFFFu))
+            if (ency_.build(dl, canvas, *ce, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+        return;
+    }
     if ((shown & 0xF0000000u) == kEncyCorruptKey) {
         const size_t i = shown & 0x0FFFFFFFu;
         if (i < corrupt_tips_.size() && !corrupt_tips_[i].header.empty() &&
