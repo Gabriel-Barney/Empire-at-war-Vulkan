@@ -217,8 +217,11 @@ struct WorldHudContext {
     std::function<bool(int32_t owner)> hostile;          // default: owner >= 0 && owner != local_player
     // Faction default selection material (Faction XML Land_ / Space_Mode_Selection_Blob_Material_Name; heroes
     // Selection_<faction>_Hero) for an owner. Null [port]: no material name (no built-in faction name; the
-    // land blob then takes the material table's first entry, the space blob model does not read it).
-    std::function<std::string(int32_t owner, bool land, bool hero)> selection_material;
+    // land blob then takes the material table's first entry, the space blob model does not read it). `garrison`: the
+    // selected object (a squad: its member) has the spawned / start-force flag (obj +0x3a2 & 0x12, 0x3c1f90 [H]); on land
+    // retail then takes the faction's Land_Mode_Garrison_Selection_Blob_Material_Name (0x33e4d0 [H], #1081); space
+    // ignores it (0x33e6f0).
+    std::function<std::string(int32_t owner, bool land, bool hero, bool garrison)> selection_material;
     bool interface_hidden = false;  // byte 0x140b3069b: nothing world-anchored is drawn
     bool targeting_active = false;  // modal targeting controller: selection circles hidden
     bool cinematic = false;         // cinematic flag: selection circles hidden

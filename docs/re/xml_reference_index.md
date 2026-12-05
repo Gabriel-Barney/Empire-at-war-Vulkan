@@ -65,7 +65,7 @@ The classifier covers the owner and field together. H and M preserve high and me
 | `Cable_Ability.Cable_Fadeout_Time` | legacy docs/re/MCX4_T15_RE_ANSWERS.md Cable_Ability.Cable_Width family [H] |
 | `Campaign.Camera_Distance`, `Campaign.Camera_Shift_X`, `Campaign.Camera_Shift_Y` | legacy docs/re/MCX4_T15_RE_ANSWERS.md Campaign.Camera_Distance family [M] |
 | `Eat_Attack_Ability.Rotation_Base_Bone_Name` | legacy docs/re/MCX4_T15_RE_ANSWERS.md Eat_Attack_Ability.Rotation_Base_Bone_Name [M] |
-| `Faction.Land_Mode_Garrison_Selection_Blob_Material_Name`, `Faction.Space_Mode_Garrison_Selection_Blob_Material_Name` | legacy docs/re/MCX4_T15_RE_ANSWERS.md Faction.Land_Mode_Garrison_Selection_Blob_Material_Name family [M] |
+| `Faction.Space_Mode_Garrison_Selection_Blob_Material_Name` | docs/re/SELECTION_BLOB_GARRISON.md "Which material a selected unit's blob uses" [H] (corrects the legacy MCX4_T15 [M] answer, which also listed the Land row) |
 | `Force_Confuse_Ability.Confuse_Effect` | legacy docs/re/MCX4_T15_RE_ANSWERS.md Force_Confuse_Ability.Confuse_Effect [M] |
 | `GameConstants.Droid_Text_Color` | legacy docs/re/MCX4_T15_RE_ANSWERS.md GameConstants.Droid_Text_Color [H] |
 | `GameConstants.LoopWaypointLineTextureName` | legacy docs/re/MCX4_T15_RE_ANSWERS.md GameConstants.WaypointLineTextureName family [H] |

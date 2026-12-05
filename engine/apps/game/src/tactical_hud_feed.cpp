@@ -189,11 +189,14 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
     if (b && me >= 0) hf.world.hostile = [b, me](int32_t owner) { return owner >= 0 && owner != me && b->is_enemy(me, owner); };
     // legacy docs/re/UI.md selection circle: the owner faction's Land_ / Space_Mode_Selection_Blob_Material_Name (by data).
     if (g)
-        hf.world.selection_material = [g](int32_t owner, bool land, bool) {
+        hf.world.selection_material = [g](int32_t owner, bool land, bool, bool garrison) {
             if (owner < 0 || static_cast<size_t>(owner) >= g->players().size()) return std::string();
             const uint32_t f = g->players()[static_cast<size_t>(owner)].faction;
             if (f >= g->rules().factions.size()) return std::string();
             const galactic::FactionRules& fr = g->rules().factions[f];
+            // #1081 0x33e4d0 [H]: a flagged land object takes the garrison material (FoC Selection_Garrison_Land: the band
+            // without the outer arcs); space ignores the flag (0x33e6f0).
+            if (land && garrison) return fr.land_garrison_selection_blob;
             return land ? fr.land_selection_blob : fr.space_selection_blob;
         };
     if (g) {

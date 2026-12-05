@@ -151,7 +151,11 @@ const char* kFactions = R"(<Factions>
  <Faction Name="Empire"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicEmpire</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
   <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap><Space_Retreat_Countdown_Seconds>5</Space_Retreat_Countdown_Seconds></Faction>
  <Faction Name="Rebel"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicRebel</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
-  <Space_Tactical_Unit_Cap>5</Space_Tactical_Unit_Cap><Space_Retreat_Countdown_Seconds>5</Space_Retreat_Countdown_Seconds></Faction>
+  <Space_Tactical_Unit_Cap>5</Space_Tactical_Unit_Cap><Space_Retreat_Countdown_Seconds>5</Space_Retreat_Countdown_Seconds>
+  <Land_Mode_Selection_Blob_Material_Name>Selection_Rebel_Land</Land_Mode_Selection_Blob_Material_Name>
+  <Space_Mode_Selection_Blob_Material_Name>Selection_Rebel_Space</Space_Mode_Selection_Blob_Material_Name>
+  <Land_Mode_Garrison_Selection_Blob_Material_Name>Selection_Garrison_Land</Land_Mode_Garrison_Selection_Blob_Material_Name>
+  <Space_Mode_Garrison_Selection_Blob_Material_Name>Selection_Garrison_Space</Space_Mode_Garrison_Selection_Blob_Material_Name></Faction>
  <Faction Name="Neutral"><Is_Neutral>Yes</Is_Neutral></Faction>
  <Faction Name="Underworld"><Can_Control_Planets>Yes</Can_Control_Planets></Faction>
 </Factions>
@@ -2988,6 +2992,11 @@ void tactical_hud_feed_test(const game::GameData& data, const game::SessionSpec&
         CHECK(hf.bombing_run.present && hf.bombing_run.icon == 0 && hf.bombing_run.disabled && hf.bombing_run.dial == 1.0f);
         CHECK(hf.bombard.present && !hf.bombard.shown && hf.tsw.present && !hf.tsw.shown);
         CHECK(hf.world.hostile && hf.world.hostile(enemy_owner) && !hf.world.hostile(me) && !hf.world.hostile(-1));
+        // #1081 (0x33e4d0 / 0x33e6f0 [H]): a flagged land object takes Land_Mode_Garrison_Selection_Blob_Material_Name;
+        // space ignores the flag (Space_Mode_Garrison_ is retail-unused).
+        CHECK(hf.world.selection_material && hf.world.selection_material(me, true, false, false) == "Selection_Rebel_Land" &&
+              hf.world.selection_material(me, true, false, true) == "Selection_Garrison_Land" &&
+              hf.world.selection_material(me, false, false, true) == "Selection_Rebel_Space");
         CHECK(!hf.fleet_groups_on && hf.wings.size() == 2 && hf.wings[0].squadrons == 0);  // no squadrons in this battle
         CHECK(hf.waypoints.empty() && hf.order_queues.empty());  // nobody moving
         std::vector<ui::HudReinforcement> pad;

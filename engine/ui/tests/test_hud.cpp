@@ -901,10 +901,19 @@ void test_world() {
         // #1121 (0x3c2710 -> 0x13a460 [H]): the space blob is s = 30 x 2 = 60 wide too, half-size 30.
         CHECK(blobs.size() == 1 && blobs[0].radius == 30.0f && blobs[0].material.empty() && !blobs[0].land);
         ctx.land = true;
-        ctx.selection_material = [](int32_t, bool land, bool) { return std::string(land ? "Selection_Rebel_Land" : "x"); };
+        ctx.selection_material = [](int32_t, bool land, bool, bool garrison) {
+            return std::string(land ? (garrison ? "Selection_Garrison_Land" : "Selection_Rebel_Land") : "x");
+        };
         blobs.clear();
         wh.build(ctx, std::span<const HudUnit>(&big, 1), types, atlas, fonts, dl4, &blobs);
         CHECK(blobs.size() == 1 && blobs[0].land && blobs[0].material == "Selection_Rebel_Land");
+        {  // #1081 (0x3c1f90 / 0x33e4d0 [H]): a flagged (spawned / start-force) unit's blob asks for the garrison material
+            HudUnit flagged = big;
+            flagged.garrison_flag = true;
+            blobs.clear();
+            wh.build(ctx, std::span<const HudUnit>(&flagged, 1), types, atlas, fonts, dl4, &blobs);
+            CHECK(blobs.size() == 1 && blobs[0].material == "Selection_Garrison_Land");
+        }
         // #1019 (0x3c2710 / 0x12f570 [H]): the land blob is Select_Box_Scale x Scale_Factor wide (30 x 2 = 60), half-size 30;
         // space the same (#1121).
         CHECK(blobs.size() == 1 && blobs[0].radius == 30.0f);
@@ -1705,7 +1714,7 @@ void test_tactical_hud_fleet_outline() {
     feed[0].members = {20, 21, 22};
     TacticalHudFrame fr;
     fr.world.view = top_view(1024, 768);
-    fr.world.selection_material = [](int32_t owner, bool land, bool hero) {
+    fr.world.selection_material = [](int32_t owner, bool land, bool hero, bool) {
         return std::string(land ? "land_" : "space_") + std::to_string(owner) + (hero ? "_hero" : "");
     };
     fr.fleet_groups = feed;

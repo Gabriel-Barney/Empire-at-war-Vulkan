@@ -759,7 +759,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
             sb.land = frame.world.land;
             if (!t.selection_blob_material.empty()) sb.material = t.selection_blob_material;
             else if (frame.world.selection_material)
-                sb.material = frame.world.selection_material(frame.world.local_player, frame.world.land, t.is_hero);
+                sb.material = frame.world.selection_material(frame.world.local_player, frame.world.land, t.is_hero, false);
             sb.alpha = 0.4f;
             blobs_.push_back(std::move(sb));
             ++stats_.fleet_preview;
@@ -1995,7 +1995,7 @@ void TacticalHud::build_fleet_outlines(const TacticalHudFrame& f, std::span<cons
         sb.center = o->centre;
         sb.radius = o->radius;
         sb.land = f.world.land;
-        if (f.world.selection_material) sb.material = f.world.selection_material(f.world.local_player, f.world.land, false);
+        if (f.world.selection_material) sb.material = f.world.selection_material(f.world.local_player, f.world.land, false, false);
         blobs_.push_back(std::move(sb));
         ++stats_.fleet_outlines;
     }

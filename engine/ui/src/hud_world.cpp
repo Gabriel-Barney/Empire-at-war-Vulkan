@@ -483,7 +483,7 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
                 sb.radius = selection_blob_radius(st, ctx.land);
                 sb.land = ctx.land;
                 if (!st.selection_blob_material.empty()) sb.material = st.selection_blob_material;
-                else if (ctx.selection_material) sb.material = ctx.selection_material(u.owner, ctx.land, st.is_hero);
+                else if (ctx.selection_material) sb.material = ctx.selection_material(u.owner, ctx.land, st.is_hero, u.garrison_flag);
                 blobs->push_back(std::move(sb));
                 ++stats_.blobs;
             }

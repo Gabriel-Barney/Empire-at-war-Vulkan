@@ -105,7 +105,6 @@ RETAIL_UNUSED = {
     ("Faction", "Frigate_Icon_Name"): "docs/re/xml_reference_index.md Faction.Frigate_Icon_Name",
     ("Faction", "Ground_Base_Icon_Name"): "docs/re/xml_reference_index.md Faction.Ground_Base_Icon_Name",
     ("Faction", "Ground_Transport_Icon_Name"): "docs/re/xml_reference_index.md Faction.Ground_Transport_Icon_Name",
-    ("Faction", "Land_Mode_Garrison_Selection_Blob_Material_Name"): "docs/re/xml_reference_index.md Faction.Land_Mode_Garrison_Selection_Blob_Material_Name",
     ("Faction", "Land_Skirmish_Unit_Buy_Credits"): "docs/re/xml_reference_index.md Faction.Land_Skirmish_Unit_Buy_Credits",
     ("Faction", "Land_Surrender_SFXEvent"): "docs/re/xml_reference_index.md Faction.Land_Surrender_SFXEvent",
     ("Faction", "Music_Event_Strategic_Lose"): "docs/re/xml_reference_index.md Faction.Music_Event_Strategic_Lose",
