@@ -168,7 +168,7 @@ void test_captions() {
 #if defined(ALAMO_VIDEO_HAVE_MOVIE_DB)
     const char* xml = R"(<Movies><Movie Name="Win"><Movie_File>w.bik</Movie_File>
         <Caption_Frame> TEXT_Z, 60 </Caption_Frame><Caption_Duration> TEXT_Z, 150 </Caption_Duration>
-        <Caption_Frame>TEXT_A,99</Caption_Frame><Caption_Frame> broken </Caption_Frame></Movie>
+        <Caption_Frame>TEXT_A,99</Caption_Frame><Caption_Frame> broken </Caption_Frame><Overlay>Yes</Overlay></Movie>
         <Movie Name="Plain"><Movie_File>p.bik</Movie_File></Movie></Movies>)";
     const std::vector<uint8_t> bytes(xml, xml + std::strlen(xml));
     const alamo::data::XmlDocument doc = alamo::data::XmlDocument::parse(bytes, "Movies.xml");
@@ -180,6 +180,9 @@ void test_captions() {
         check(a.text_id == "TEXT_A" && a.frame == 99 && a.duration == -1 && z.text_id == "TEXT_Z" && z.frame == 60 && z.duration == 150,
               "captions in text-id order with their durations");
     }
+    // #725 Movies.xml Overlay: Yes on the first entry, absent (false) on the second.
+    // ledger: verifies Movie.Overlay
+    check(db.size() == 2 && db[0].overlay && !db[1].overlay, "Movies.xml Overlay parsed");
     check(db.size() == 2 && db[1].text_crawl_name.empty() && db[1].text_crawl_start_frame == 0 && db[1].text_crawl_end_frame == -1,
           "no text crawl by default");
     // the movie's crawl fields and StarWars3DTextCrawl.xml (English first, then the language's own fields).

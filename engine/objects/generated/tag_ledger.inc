@@ -2499,7 +2499,7 @@
 {"Movie", "Text_Crawl_Start_Frame", 0x6, LedgerState::Consumed, "", 5, 1},
 {"Movie", "Text_Crawl_End_Frame", 0x6, LedgerState::Consumed, "", 0, 1},
 {"Movie", "Has_Credits", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 7, 1},
-{"Movie", "Overlay", 0x0, LedgerState::Unread, "docs/re/xml_reference_index.md", 9, 1},
+{"Movie", "Overlay", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 9, 1},
 {"Movie", "Alpha", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 48, 1},
 {"Movie", "Commandbar_Offset", 0xf, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"Movie", "Pause_Game_While_Playing", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 5, 1},
