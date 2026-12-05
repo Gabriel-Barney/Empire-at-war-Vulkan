@@ -240,6 +240,10 @@ struct CorruptionChoiceArt {
     std::vector<std::string> encyclopedia;  // #724: Corruption_Choice_Encyclopedia (getter 0x2c7c10), set by the host
     // #724: Corruption_Planet_Icon_Encyclopedia_Name / _Desc (getters 0x2c7d60 / 0x2c7d40), set by the host
     std::vector<std::string> planet_name, planet_desc;
+    // #724: Corruption_Encyclopedia_Header / _Backdrop / _Money_Icon / _Complete / _Incomplete / _Left_Edge / _Spacing
+    // (0x2ed780 [H]), set by the host. [port] 101 / 50 when the XML has no value (FoC's values).
+    std::string enc_header, enc_backdrop, enc_money, enc_complete, enc_incomplete;
+    float enc_left_edge = 101.0f, enc_spacing = 50.0f;
     static CorruptionChoiceArt from(std::string_view icon, std::string_view name, std::string_view benefit,
                                     std::string_view requirement_icon);
     static std::string_view at(const std::vector<std::string>& list, int32_t type);  // "" past the list (as the getters)
@@ -269,6 +273,21 @@ CorruptionChoiceTip corruption_icon_tip(const CorruptionChoiceArt& art, int32_t 
 // #724 (planet pop-up 0x2e2910 [H]): the subtitle of a corrupted planet seen by a faction without
 // Benefits_From_Corruption - Corruption_Planet_Icon_Encyclopedia_Name[type], else TEXT_ENCYCLOPEDIA_PLANET_CORRUPTED.
 std::string_view corrupted_planet_subtitle(const CorruptionChoiceArt& art, int32_t type);
+// #724 (corruption requirements pop-up 0x2ed780 [H]): one choice's row - the choice icon
+// (Corruption_Mission_Requirement_Icon_Name[type]); the money icon with the cost ("%d", unmet = red text when the cost is
+// above the credits); with a required mission type, its requirement icon and "have/need"; with a required unit, its
+// icon and "min(have, need)/need"; with required planets, requirement icon [8] and "n/1" (n = 1 once met); complete =
+// every item met.
+struct CorruptionReqInput {
+    int32_t type = -1;
+    int32_t cost = 0;
+    float credits = 0.0f;
+    int32_t mission_type = -1, mission_have = 0, mission_need = 0;
+    std::string unit_icon;
+    int32_t units_have = 0, units_need = 0;
+    int32_t planets_have = 0, planets_need = 0;
+};
+ui::EncyclopediaEntry::ReqRow corruption_req_row(const CorruptionChoiceArt& art, const CorruptionReqInput& in);
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.End_Control_Transition_Radar_Event", capture complete 0x500e30): a
 // capture point whose owner changed raises the type's radar event for a local listener friendly to the old or the new
 // owner.

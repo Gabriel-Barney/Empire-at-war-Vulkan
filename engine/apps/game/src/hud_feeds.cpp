@@ -354,6 +354,26 @@ std::string_view corrupted_planet_subtitle(const CorruptionChoiceArt& art, int32
     return n.empty() ? std::string_view("TEXT_ENCYCLOPEDIA_PLANET_CORRUPTED") : n;
 }
 
+ui::EncyclopediaEntry::ReqRow corruption_req_row(const CorruptionChoiceArt& art, const CorruptionReqInput& in) {
+    ui::EncyclopediaEntry::ReqRow r;
+    r.icon = std::string(CorruptionChoiceArt::at(art.requirement_icon, in.type));
+    const auto num = [](int32_t v) { return ui::utf8_to_utf32(std::to_string(v)); };
+    const auto frac = [&num](int32_t a, int32_t b) { return num(a) + U"/" + num(b); };
+    r.items.push_back({art.enc_money, num(in.cost), static_cast<float>(in.cost) <= in.credits, false});
+    if (in.mission_type >= 0)
+        r.items.push_back({std::string(CorruptionChoiceArt::at(art.requirement_icon, in.mission_type)),
+                           frac(in.mission_have, in.mission_need), in.mission_have >= in.mission_need, true});
+    if (!in.unit_icon.empty() && in.units_need > 0)
+        r.items.push_back({in.unit_icon, frac(std::min(in.units_have, in.units_need), in.units_need), in.units_have >= in.units_need, true});
+    if (in.planets_need > 0) {
+        const bool met = in.planets_have >= in.planets_need;
+        r.items.push_back({std::string(CorruptionChoiceArt::at(art.requirement_icon, 8)), frac(met ? 1 : 0, 1), met, true});
+    }
+    r.complete = true;
+    for (const ui::EncyclopediaEntry::ReqItem& it : r.items) r.complete = r.complete && it.met;
+    return r;
+}
+
 WeatherLines planet_weather_lines(std::string_view name_field, std::string_view info_field) {
     return {first_word(name_field), first_word(info_field)};
 }

@@ -1162,6 +1162,37 @@ std::optional<ui::EncyclopediaEntry> App::corruption_icon_entry(uint32_t planet_
     e.icon = std::string(tip.icon);
     e.header = ency_text(ui_.text, tip.title_id);
     if (!tip.body_id.empty()) e.description = ency_text(ui_.text, tip.body_id);
+    if (type == galactic::kCorruptionNone) {  // #724 (0x2ed780 [H]): the planet's corruption requirements
+        const CorruptionChoiceArt art = corruption_art(data_);
+        e.req_header = art.enc_header;
+        e.req_backdrop = art.enc_backdrop;
+        e.req_complete = art.enc_complete;
+        e.req_incomplete = art.enc_incomplete;
+        e.req_left_edge = art.enc_left_edge;
+        e.req_spacing = art.enc_spacing;
+        e.req_title = ency_text(ui_.text, "TEXT_CORRUPTION_REQUIREMENT");
+        e.req_title_color = corrupt_side_rgba(*g);
+        e.req_footer = ency_text(ui_.text, "TEXT_TOOLTIP_CLICK_FOR_MORE_INFO");
+        const int32_t me = local_player();
+        for (const galactic::CorruptionChoiceDef& c : g->corruption_choices(pi)) {
+            if (c.type < 0) continue;
+            const galactic::CorruptionRequirements r = g->corruption_requirements(me, pi, c);
+            CorruptionReqInput in;
+            in.type = c.type;
+            in.cost = static_cast<int32_t>(std::lround(c.credit_cost));
+            in.credits = me >= 0 ? g->credits(me) : 0.0f;
+            in.mission_type = c.required_mission;
+            in.mission_have = r.mission_have;
+            in.mission_need = r.mission_need;
+            if (!c.required_unit_types.empty() && c.required_unit_types.front() < ui_.hud_types.size())
+                in.unit_icon = ui_.hud_types[c.required_unit_types.front()].icon_name;
+            in.units_have = r.units_have;
+            in.units_need = r.units_need;
+            in.planets_have = r.planets_have;
+            in.planets_need = r.planets_need;
+            e.req_rows.push_back(corruption_req_row(art, in));
+        }
+    }
     return e;
 }
 

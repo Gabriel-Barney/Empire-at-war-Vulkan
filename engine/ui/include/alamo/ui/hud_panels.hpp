@@ -99,6 +99,27 @@ struct EncyclopediaEntry {
     };
     std::vector<PipRow> pip_rows;
     Rgba8 pip_color{};
+    // #724 (0x2ed780 [H content, M layout]): the corruption requirements list of an uncorrupted planet's g_corruption_icon
+    // pop-up, drawn under the head: the `req_header` texture, `req_title` in `req_title_color`, then one row per choice on
+    // `req_backdrop`: the choice icon at the left edge, one item per `req_spacing` from x = `req_left_edge` (its icon
+    // centred there, its text right of it; an unmet item's text red, its icon grey 148 when `tint_icon`), the status
+    // arrow `req_complete` / `req_incomplete` at x 64 (the choice icon grey when incomplete); then e_line2 and `req_footer`.
+    struct ReqItem {
+        std::string icon;
+        std::u32string text;
+        bool met = true;
+        bool tint_icon = true;  // false: the money icon (only its text turns red)
+    };
+    struct ReqRow {
+        std::string icon;
+        bool complete = false;
+        std::vector<ReqItem> items;
+    };
+    std::vector<ReqRow> req_rows;
+    std::string req_header, req_backdrop, req_complete, req_incomplete;
+    float req_left_edge = 101.0f, req_spacing = 50.0f;
+    std::u32string req_title, req_footer;
+    Rgba8 req_title_color{};
 };
 
 class EncyclopediaPanel {

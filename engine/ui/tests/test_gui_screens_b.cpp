@@ -228,6 +228,61 @@ void test_encyclopedia_fade_anchor() {
         bool tinted = false;
         for (const HudQuad& q : dl3.items(4, HudList::Text)) tinted = tinted || q.color == (Rgba8{200, 40, 220, 255});
         CHECK(tinted);
+        // #724 (0x2ed780 [H content, M layout]): the corruption requirements block - the header and backdrop textures,
+        // the money icon at Left_Edge, the next item one Spacing further, the Complete arrow on a met row and the
+        // Incomplete one (choice icon grey) on the other, the unmet text red. The fields hold Corruption_Encyclopedia_Header,
+        // Corruption_Encyclopedia_Backdrop, Corruption_Encyclopedia_Complete, Corruption_Encyclopedia_Incomplete,
+        // Corruption_Encyclopedia_Left_Edge and Corruption_Encyclopedia_Spacing (FoC's values).
+        // ledger: verifies GameConstants.Corruption_Encyclopedia_Header
+        // ledger: verifies GameConstants.Corruption_Encyclopedia_Backdrop
+        // ledger: verifies GameConstants.Corruption_Encyclopedia_Complete
+        // ledger: verifies GameConstants.Corruption_Encyclopedia_Incomplete
+        // ledger: verifies GameConstants.Corruption_Encyclopedia_Left_Edge
+        // ledger: verifies GameConstants.Corruption_Encyclopedia_Spacing
+        env.atlas.add({"i_corruption_encyclopedia_header.tga", 0, 0, 200, 10, true});
+        env.atlas.add({"i_corruption_encyclopedia_backdrop.tga", 0, 0, 250, 30, true});
+        env.atlas.add({"i_encyclopedia_money.tga", 0, 0, 11, 11, true});
+        env.atlas.add({"i_encyclopedia_arrow.tga", 0, 0, 9, 9, true});
+        env.atlas.add({"i_encyclopedia_arrow_red.tga", 0, 0, 7, 7, true});
+        env.atlas.add({"i_req_piracy.tga", 0, 0, 13, 13, true});
+        EncyclopediaEntry q;
+        q.header = U"Corruption";
+        q.req_header = "i_corruption_encyclopedia_header.tga";
+        q.req_backdrop = "i_corruption_encyclopedia_backdrop.tga";
+        q.req_complete = "i_encyclopedia_arrow.tga";
+        q.req_incomplete = "i_encyclopedia_arrow_red.tga";
+        q.req_title = U"Requirements";
+        q.req_footer = U"Click for more info";
+        EncyclopediaEntry::ReqRow met_row;
+        met_row.icon = "i_button_vader.tga";
+        met_row.complete = true;
+        met_row.items = {{"i_encyclopedia_money.tga", U"100", true, false}, {"i_req_piracy.tga", U"1/1", true, true}};
+        EncyclopediaEntry::ReqRow open_row = met_row;
+        open_row.complete = false;
+        open_row.items[1] = {"i_req_piracy.tga", U"0/1", false, true};
+        q.req_rows = {met_row, open_row};
+        HudDrawList dl4;
+        const Vec2f qs = enc.build_pinned(dl4, cv, q, anchor);
+        const float left = anchor.x - 132.0f;  // the panel's left edge (as the pip rows above)
+        int headers = 0, backdrops = 0, complete = 0, incomplete = 0, grey_req = 0;
+        float money_x = 0.0f, req_x = 0.0f;
+        for (const HudQuad& h : dl4.items(4, HudList::Alpha)) {
+            const float w = h.max.x - h.min.x, hgt = h.max.y - h.min.y, cx = 0.5f * (h.min.x + h.max.x);
+            headers += near(w, 200.0f) && near(hgt, 10.0f) ? 1 : 0;
+            backdrops += near(w, 250.0f) && near(hgt, 30.0f) ? 1 : 0;
+            complete += near(w, 9.0f) && near(cx, left + 64.0f) ? 1 : 0;
+            incomplete += near(w, 7.0f) && near(cx, left + 64.0f) ? 1 : 0;
+            if (near(w, 11.0f)) money_x = cx;
+            if (near(w, 13.0f)) {
+                req_x = cx;
+                grey_req += h.color == (Rgba8{148, 148, 148, 255}) ? 1 : 0;
+            }
+        }
+        CHECK(headers == 1 && backdrops == 2 && complete == 1 && incomplete == 1 && grey_req == 1);
+        CHECK(near(money_x, left + 101.0f) && near(req_x, left + 151.0f));
+        bool red = false;
+        for (const HudQuad& h : dl4.items(4, HudList::Text)) red = red || h.color == (Rgba8{255, 0, 0, 255});
+        CHECK(red && qs.y > 2.0f * 30.0f + 10.0f);
     }
 }
 
