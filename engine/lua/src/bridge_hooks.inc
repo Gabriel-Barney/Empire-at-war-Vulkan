@@ -9,6 +9,7 @@
 {"ObjectBridge", "order_finished", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->order_finished); }},
 {"ObjectBridge", "objects_in_range", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->objects_in_range); }},
 {"ObjectBridge", "reinforce", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->reinforce); }},
+{"ObjectBridge", "reinforcement_done", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->reinforcement_done); }},
 {"ObjectBridge", "reinforce_facing", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->reinforce_facing); }},
 {"ObjectBridge", "spawn_from_pool", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->spawn_from_pool); }},
 {"ObjectBridge", "spawn", [](const void* p) { return static_cast<bool>(static_cast<const ObjectBridge*>(p)->spawn); }},

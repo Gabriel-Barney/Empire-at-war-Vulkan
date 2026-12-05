@@ -43,6 +43,8 @@ constexpr BattleScriptHookRow kTable[] = {
     {"ObjectBridge.has_model",                          N, B, N, kR},
     {"ObjectBridge.spawn_facing",                       N, B, N, kR},
     {"ObjectBridge.spawn_from_pool",                    B, N, N, kR},  // #1175: story scripts only (Felucia, Underworld M07 / M12)
+    {"ObjectBridge.reinforce",                          B, N, N, kR},  // #1174: story ReinforceList, SandCrawler / MarkerTrigger objects
+    {"ObjectBridge.reinforcement_done",                 B, N, N, kR},  // #1174: the Reinforce_Unit block's completion
     {"ScriptWeaponHooks.weapon_readiness",              B, N, B},
     {"ScriptWeaponHooks.begin_targeting",               B, N, B},
     {"ScriptWeaponHooks.fire_at_object",                B, N, B},
@@ -240,6 +242,19 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
             TacticalMode* tm = src->mode();
             return bt && tm ? bt->script_spawn_from_pool(*tm, type, player, pos, src->host->random().synced())
                             : std::vector<objects::ObjectHandle>{};
+        };
+    // #1174: Reinforce_Unit drops the type from the pool (landing transport / space arrival); nil on a refusal.
+    if (wired("ObjectBridge.reinforce"))
+        b.reinforce = [src](const lua::ReinforceRequest& r) {
+            TacticalBattle* bt = src->battle();
+            TacticalMode* tm = src->mode();
+            return bt && tm && bt->script_reinforce(*tm, r.type, r.player, r.has_location, r.position, r.obey_zones, r.id,
+                                                     src->host->random().synced());
+        };
+    if (wired("ObjectBridge.reinforcement_done"))
+        b.reinforcement_done = [src](uint32_t id, std::vector<objects::ObjectId>& units) {
+            const TacticalBattle* bt = src->battle();
+            return bt && bt->script_reinforce_done(id, units);
         };
     if (wired("ObjectBridge.spawn_facing"))
         b.spawn_facing = [src](Vec3 pos) {

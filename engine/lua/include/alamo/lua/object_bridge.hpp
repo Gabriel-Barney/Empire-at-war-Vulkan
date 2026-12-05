@@ -235,8 +235,8 @@ struct ReinforceRequest {
     bool has_location = false;                        // false: `false` given, the host picks the entry
     Vec3 position{};
     objects::ObjectId marker = objects::kNoObjectId;  // the location object (entry marker), if any
-    bool ignore_rules = false;                        // 4th argument (PGSpawnUnits: ignore_reinforcement_rules)
-    bool obey_zones = false;                          // 5th argument (reinforcement zones)
+    bool ignore_rules = false;                        // 4th argument: retail sets a flag on the campaign galactic object ([L], unused)
+    bool obey_zones = false;                          // 5th argument: land room rule + reinforcement points (docs/re/REINFORCE_UNIT.md)
 };
 struct ReinforceState {
     bool finished = false;
@@ -292,12 +292,16 @@ public:
     // object of the store is tested.
     // hook-optional: a speed-up only; without it the binding tests every live object and answers the same.
     std::function<void(Vec3 center, float radius, std::vector<objects::ObjectId>& out)> objects_in_range;
-    // Reinforce_Unit: true = the host accepted request `r` and calls finish_reinforcement(r.id, units)
-    // when the units have arrived; false = refused (the block finishes with no units). Without a hook
-    // [inferred stand-in, no transports / reinforcement points yet]: with a location the units are
-    // created there at once (a company: container + Company_Units, like Spawn_Unit), without one
-    // nothing is created; either way the block is finished immediately.
+    // Reinforce_Unit: true = the host accepted request `r`; the block finishes when the host calls
+    // finish_reinforcement(r.id, units) or reinforcement_done answers. false = refused: Reinforce_Unit returns nil, as
+    // retail does on every refusal (no room, no drop spot, Add_Reinforcement's `false` location; #1174,
+    // docs/re/REINFORCE_UNIT.md). A tactical battle wires TacticalBattle::script_reinforce. Without a hook
+    // [inferred stand-in]: with a location the units are created there at once (a company: container +
+    // Company_Units, like Spawn_Unit), without one nothing is created; either way the block is finished immediately.
     std::function<bool(const ReinforceRequest& r)> reinforce;
+    // #1174: asked by an unfinished reinforcement block's IsFinished / Result: true = the drop of request `id` has finished,
+    // with its new units in `units` (the block is then finished with them). Unset: only finish_reinforcement finishes.
+    std::function<bool(uint32_t id, std::vector<objects::ObjectId>& units)> reinforcement_done;
     // s78i t02 (TACTICAL_COMBAT §3.1.1 "other spawns"): the facing of the stand-in's Reinforce_Unit units = `player`'s
     // entry-facing record (the tactical mode's +0x288 table: start / spawn marker facing, +X when unset). Unset: +X.
     // A host with `reinforce` applies the record itself.

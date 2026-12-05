@@ -1183,6 +1183,22 @@ int m_true(Call& c) { return push_bool(c, true); }
 using detail::kBlockForever;
 using detail::kBlockReinforcement;
 
+// #1174: a reinforcement block's state, first asking the host (ObjectBridge::reinforcement_done) when it is unfinished.
+const ReinforceState* poll_reinforcement(Call& c) {
+    ObjectBridge* b = bridge(c);
+    if (!b) return nullptr;
+    const auto id = static_cast<uint32_t>(c.self->value);
+    const ReinforceState* r = b->reinforcement(id);
+    if (r && !r->finished && b->reinforcement_done) {
+        std::vector<ObjectId> units;
+        if (b->reinforcement_done(id, units)) {
+            b->finish_reinforcement(id, std::move(units));
+            r = b->reinforcement(id);
+        }
+    }
+    return r;
+}
+
 int m_block_is_finished(Call& c) {
     const ObjectBridge* b = bridge(c);
     if (c.self->reserved == kBlockForever) return push_bool(c, false);
@@ -1199,7 +1215,7 @@ int m_block_is_finished(Call& c) {
     }
     if (c.self->reserved > kBlockForever) return push_bool(c, detail::galactic_block_finished(c));
     if (c.self->reserved == kBlockReinforcement) {
-        const ReinforceState* r = b ? b->reinforcement(static_cast<uint32_t>(c.self->value)) : nullptr;
+        const ReinforceState* r = poll_reinforcement(c);
         return push_bool(c, !r || r->finished);
     }
     const auto serial = static_cast<uint32_t>(c.self->value);
@@ -1216,7 +1232,7 @@ int m_block_result(Call& c) {
         return push_num(c, (hk && hk->bombing_run_result) ? static_cast<double>(hk->bombing_run_result(c.self->id)) : 1.0);
     }
     if (c.self->reserved != kBlockReinforcement) return push_nil(c);
-    const ReinforceState* r = b ? b->reinforcement(static_cast<uint32_t>(c.self->value)) : nullptr;
+    const ReinforceState* r = poll_reinforcement(c);
     if (!r || !r->finished) return push_nil(c);
     lua_newtable(c.L);
     const objects::ObjectStore* st = store(c);
@@ -3104,7 +3120,7 @@ int reinforce_location(Call& c, int i, Vec3& pos, ObjectHandle& loc) {
 
 // Reinforce_Unit(type, location | false, player [, ignore_rules [, obey_zones]]) -> BlockingStatus whose
 // Result() is the table of new units (PGSpawnUnits' Process_Reinforcements, SandCrawler.lua).
-// binding-effect: Reinforce_Unit partial no host sets ObjectBridge::reinforce (transports, reinforcement points): the [inferred] stand-in creates the units at the location at once
+// binding-effect: Reinforce_Unit full #1174: the battle host (ObjectBridge::reinforce, TacticalBattle::script_reinforce) drops the type from the pool in a landing transport / space arrival; refusals return nil; without a host the [inferred] stand-in creates the units at the location at once
 int g_reinforce_unit(Call& c) {
     if (c.nargs < 3 || c.nargs > 5) return c.script_error_stop("LuaReinforceCommandClass::Reinforce -- Invalid number of parameters.");
     const TypeArg t = type_arg(c, 1);
@@ -3135,7 +3151,10 @@ int g_reinforce_unit(Call& c) {
     r.obey_zones = c.nargs >= 5 && to_bool(c, 5);
     u.value = r.id;
     if (b->reinforce) {
-        if (!b->reinforce(r)) b->finish_reinforcement(r.id, {});
+        if (!b->reinforce(r)) {  // #1174: refused -> nil (retail); the id is closed so the request record stays consistent
+            b->finish_reinforcement(r.id, {});
+            return push_nil(c);
+        }
     } else {
         // s78i t02 (TACTICAL_COMBAT §3.1.1 "other spawns"): the reinforcement creators face the owner's entry-facing
         // record (mode +0x288), +X without a host hook.
