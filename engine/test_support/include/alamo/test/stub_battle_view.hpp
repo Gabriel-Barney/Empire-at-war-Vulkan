@@ -139,7 +139,9 @@ public:
     uint32_t field_kinds = 0;  // the field kinds at every point
     bool captures_on = false;
     std::vector<CapturePoint> capture_points;
-    // #812 snapshot fill (combat_system() is null: the combat readers fill nothing; is_space: `space` above)
+    // #812 snapshot fill (combat_system() is `combat`, null by default: the combat readers fill nothing; is_space: `space`
+    // above)
+    const tactical::combat::CombatSystem* combat = nullptr;  // #1203 live hull
     std::vector<sim::AttachedEffect> effects;          // attached_effects, report order
     std::map<uint32_t, std::string> locomotors;        // type -> locomotor token
     std::map<ObjectId, sim::MapPlacementPose> poses;   // #335 map placement tilt / 0x2B ALT
@@ -216,7 +218,7 @@ public:
     float retreat_allowed_progress() const override { return retreat_allowed; }
     float retreat_countdown_progress() const override { return retreat_countdown; }
     // #812 snapshot fill (is_space / contained_by: #811 below)
-    const tactical::combat::CombatSystem* combat_system() const override { return nullptr; }
+    const tactical::combat::CombatSystem* combat_system() const override { return combat; }
     std::span<const sim::AttachedEffect> attached_effects() const override { return effects; }
     int32_t engines_online(ObjectId id) const override { return u(id) ? u(id)->engines_online : -1; }
     uint32_t engine_reenable_frame(ObjectId id) const override { return u(id) ? u(id)->engine_reenable : 0u; }
