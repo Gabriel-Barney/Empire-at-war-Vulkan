@@ -65,6 +65,10 @@ having done nothing [H].
 
 ## Port notes
 
+- [port] The port builds its battle tables from the types fielded at setup, and its pool only takes a type in them.
+  Retail makes any type. A script may name one no side fielded (`STORY_UNDERWORLD_ACTI_M01_LAND` reinforces
+  `IMPERIAL_STORMTROOPER_SQUAD` on Kessel), so its types join the tables first (`script_add_company_types`, as Spawn_Unit
+  of a company does). Before that the pool refused such a type and every call returned nil.
 - [port] A campaign-battle script reinforcement is a built reserve (`add_built_reserve`), not a galactic object, so it is
   not in the battle result. Retail's object would survive the battle.
 - [L] a4's flag (+0x3a1 bit 5 on the galactic object) is not modelled. PGSpawnUnits notes that `Reinforce_Unit` units

@@ -738,6 +738,10 @@ std::vector<objects::ObjectHandle> TacticalBattle::script_spawn_from_pool(Tactic
 bool TacticalBattle::script_reinforce(TacticalMode& mode, objects::TypeIndex type, int32_t player, bool has_location, Vec3 position,
                                       bool obey_zones, uint32_t block, SimRng& rng) {
     if (finished_ || !galaxy_ || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return false;
+    // The script may name a type no side fielded (STORY_UNDERWORLD_ACTI_M01_LAND: IMPERIAL_STORMTROOPER_SQUAD on Kessel):
+    // retail makes any type. Its types join the battle tables first, as Spawn_Unit of a company does, so the pool takes it.
+    if (static_cast<uint32_t>(type) < catalog_->types().size() && static_cast<uint32_t>(type) < rules_->types.size())
+        script_add_company_types(static_cast<uint32_t>(type));
     objects::ObjectId key = objects::kNoObjectId;
     if (!has_location) {
         // Add_Reinforcement: only a campaign battle has a pool to add to (0x28aa00 null in skirmish); the call returns nil.
