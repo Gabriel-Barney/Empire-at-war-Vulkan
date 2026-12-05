@@ -744,6 +744,12 @@ void App::session_started(const std::vector<std::string>& diag) {
     hud_hardpoints_.clear();
     hud_hp_refs_.clear();
     ui_.set_faction(local_faction(), data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
+    {  // #727 (HUD update 0x30c3b0 [H]): the local faction's Alternate_Icon_Prefix picks the faction's icon variants.
+        std::string_view prefix;
+        if (const uint32_t fi = data_.rules.find_faction(local_faction()); fi < data_.rules.factions.size())
+            prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");  // ledger: consumes Faction.Alternate_Icon_Prefix
+        ui_.atlas.set_alternate_prefix(prefix);
+    }
     ui_.gui.close_all();
     ui_.gui.set_backdrop({});  // the front end's backdrop (FrontEnd::show_main_menu) is not drawn in game
     ui_.front.set_in_game(true);

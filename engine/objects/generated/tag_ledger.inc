@@ -2148,7 +2148,7 @@
 {"Faction", "Automatic_Planetary_Corruption_Upgrade_Type", 0x1e, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"Faction", "Bribed_Color", 0x16, LedgerState::Unread, "docs/re/xml_reference_index.md", 1, 1},
 {"Faction", "Multiplayer_Map_Preview_Icon", 0x17, LedgerState::OutOfScope, "docs/xml-scope.md \"Out-of-scope tag-ledger rows\": multiplayer", 3, 1},
-{"Faction", "Alternate_Icon_Prefix", 0x17, LedgerState::Unread, "docs/re/xml_reference_index.md", 3, 1},
+{"Faction", "Alternate_Icon_Prefix", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 3, 1},
 {"Ability_Base", "Initially_Enabled", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 162, 1},
 {"Ability_Base", "Activation_Style", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 530, 1},
 {"Ability_Base", "Causes_Despawn", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 68, 1},
