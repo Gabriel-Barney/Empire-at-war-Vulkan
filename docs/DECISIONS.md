@@ -643,6 +643,11 @@ page (README.md "Roadmap") draws the flowchart from `docs/roadmap/flow.json` and
 boxes through `roadmap:<box>` labels; it is published with GitHub Pages. Importing an item does not put it in focus:
 "Current focus: parity tiers 1 and 2 only" still decides what is worked on.
 
+Amended 2026-12-05 (Gabriel: the roadmap should update itself when work completes, without a landing for each change):
+the chart moved from `docs/roadmap/flow.json` into the open issue labelled `roadmap-chart`, which the page reads with
+the other issues, and the README keeps no copy of the progress. A box is done when its issues are closed; a chart change
+is an issue edit (`tools/roadmap_flow.py pull` / `push`). Only a change to the page itself needs a pull request.
+
 ## Each new game draws its own seed
 
 Gabriel, 2026-11-22 (#192, relayed by the #58 planning session).

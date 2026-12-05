@@ -400,20 +400,8 @@ The measurement log for the earlier checkout, with every table and the fixes tha
 ## Roadmap and progress
 
 The [roadmap page](https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/) shows every stage of the road to
-playable as a flowchart, with live progress read from the GitHub issues. In short:
-
-| Stage | Done | Open |
-| --- | --- | --- |
-| Foundations | Land battle flow, game host UI wiring, save / load and replay, in-game capture, retail reference traces | Production audit and safety net |
-| Finish the core systems | Animation states, abilities, save / load and capture follow-ups, the finished reverse-engineering specs, galactic and tactical AI readings, save system hardening | Movement and combat (land flyer strafing attack run, #905), trace parity gaps, maps and map loading |
-| Campaigns and menus | Fleet groups phases 1 to 3, UI art and fonts' code work (2026-12-02) | UI art and fonts' retail captures, playtests and by-eye checks, audio, story campaigns end to end, fleet groups' last issue |
-| Mod system | Mod diagnostics, Thrawn's Revenge compatibility, ledgers and load report, scripts and story, asset salvage, registry, stacks and saves | Data values and limits, the mod corpus and grades |
-| Graphics and performance | FSR and XeSS upscaling, built | Their in-game checks, multithreading and smooth ticks, the parallel simulation redesign |
-| Benchmark (side goal) | Benchmark core, rendered runs, stress scenes and reports, in-game benchmark screen (#160) | |
-| Architecture (side goal) | A0, A2, A3, A4, A5 | A1's galactic fleet picking rule (#926); the audit's roadmap issue closes with it |
-| Parity and QA | | Milestone 1 parity check, full QA pass |
-
-How the roadmap page is kept is under [Roadmap](#roadmap) in the developer guide.
+playable as a flowchart, with live progress read from the GitHub issues. What is done and what is open is kept there
+only, so it is current on every visit. How the roadmap page is kept is under [Roadmap](#roadmap) in the developer guide.
 
 ## Forks and contributions
 
@@ -491,9 +479,10 @@ A tester double-clicks `Play.exe`. It finds Forces of Corruption (`game_path.txt
 The roadmap page is https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/. It shows the stages and boxes of the road to playable as a flowchart, with each box's GitHub issues, its progress and the open issues that matter most. The page reads the issues live from GitHub, so it is current on every visit.
 
 - **The work** is the GitHub issues. An issue belongs to a box through its `roadmap:<box id>` label (`docs\agents\triage-labels.md`). A box's progress counts its closed issues and the `- [ ]` / `- [x]` checklist items in their bodies. The tier comes from the title's `[T1]`, `[T2]`, `[T3]` or `[no tier]`. An issue labelled `chart-exclude` (a status log or an index of other issues) is listed in its box but not counted.
-- **The chart** is `docs\roadmap\flow.json`, which lists the stages, the boxes in each stage and the arrows between boxes. A solid arrow means the earlier box is needed first, and a dashed one means it feeds into the later box. Edit the file by hand, then run `python -I tools\roadmap_flow.py check` (CTest runs it too). After adding a box, run `python -I tools\roadmap_flow.py labels` to create its label.
-- **Publishing:** GitHub Pages publishes `main` as it is, so a merge that changes `docs\roadmap\` is live a minute or two later.
-- **A downloaded copy:** `index.html` opened from disk works too. A page opened from disk can't read the `flow.json` beside it, so the copy reads `main`'s `flow.json` from GitHub instead.
+- **Done** comes from the issues: a box is done when every issue with its label is closed (closed as not planned doesn't count), so finishing work needs no edit to the chart or to this README. A box with no issues is done only when the chart says `"done": true`.
+- **The chart** lists the stages, the boxes in each stage and the arrows between boxes. A solid arrow means the earlier box is needed first, and a dashed one means it feeds into the later box. It lives in the one open issue labelled `roadmap-chart`, as a `json` block in its body, and the page reads it live with the other issues. So adding a box or changing a note is an issue edit, not a pull request. Run `python -I tools\roadmap_flow.py pull chart.json`, edit the file, then `python -I tools\roadmap_flow.py push chart.json`. `push` checks the chart, writes it to the issue and creates the `roadmap:<box id>` label of any new box. If a hand edit on GitHub breaks the JSON, the page keeps showing the last chart it read, with a notice.
+- **Publishing:** GitHub Pages publishes `main` as it is, so only a change to the page itself (`docs\roadmap\index.html`) needs a pull request.
+- **A downloaded copy:** `index.html` opened from disk works too, since it reads everything from the GitHub API.
 - **Without network:** to view the page locally, serve the folder with `python -m http.server` and add `?issues=<file>` to read a saved copy of the issue list (the page source says how to make one). Unsigned GitHub reads are limited to 60 an hour per address, and reading every issue takes one request per 100 issues and pull requests. So the page reuses its last read for five minutes, then reads only the issues changed since (usually one request), and reads everything again once a day. When GitHub refuses a read, the page shows its last copy under a red notice that says when it was read.
 
 The old roadmap store (`Empire-Vulkan-Brenach`) is no longer updated. Its open items became issues #44–#163 (`tools\roadmap_import.py`).

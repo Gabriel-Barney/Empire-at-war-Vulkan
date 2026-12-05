@@ -139,7 +139,7 @@ if(ALAMO_LINT_PYTHON)
   # The old roadmap import's selection and idempotence (tools/roadmap_import.py, #32).
   add_test(NAME alamo_roadmap_import_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/roadmap_import.py selftest)
-  # The roadmap flowchart file is well formed (tools/roadmap_flow.py; README.md "Roadmap").
+  # The roadmap chart checks and its issue-body format (tools/roadmap_flow.py; README.md "Roadmap").
   add_test(NAME alamo_roadmap_flow_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/roadmap_flow.py selftest)
   # The exact-package smoke test's checksum and manifest verification (tools/package_smoke.py; README.md "Internal

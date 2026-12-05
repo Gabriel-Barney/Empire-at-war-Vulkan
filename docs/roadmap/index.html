@@ -8,9 +8,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <!--
-  The project roadmap (README.md "Roadmap"). The stages and boxes come from flow.json next to this file; the work is
-  the repository's GitHub issues, read live from the public API, and joins a box through the label roadmap:<box id>.
-  Edit flow.json to change the chart (python -I tools/roadmap_flow.py check), and labels to move work between boxes.
+  The project roadmap (README.md "Roadmap"). The stages and boxes come from the open issue labelled roadmap-chart (a
+  ```json block in its body); the work is the repository's other GitHub issues, and joins a box through the label
+  roadmap:<box id>. Both are read live from the public API, so neither a chart edit nor finished work needs a pull
+  request. Change the chart with tools/roadmap_flow.py pull / push, and labels to move work between boxes.
   The look follows the old roadmap store's page (Empire-Vulkan-Brenach page_shell.html): a nav console whose
   flowchart never leaves the screen, with the panel beside it (below it on a phone) showing what the chart selects.
 -->
@@ -306,7 +307,7 @@ select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; ba
       </div>
       <div class="scroll" id="scroll">
         <section class="view" id="v-now">
-          <p class="small">The stages and boxes come from <code>flow.json</code>; the work is the repository's GitHub issues, read live. An issue joins a box through its <code>roadmap:&lt;box&gt;</code> label, and a box's progress counts its closed issues and checklist items. An issue labelled <code>chart-exclude</code> (a status log, or an index of other issues) is listed in its box but not counted.</p>
+          <p class="small">The stages and boxes come from the <code>roadmap-chart</code> issue; the work is the repository's other GitHub issues. Both are read live, so a box turns done when its last issue closes. An issue joins a box through its <code>roadmap:&lt;box&gt;</code> label, and a box's progress counts its closed issues and checklist items. An issue labelled <code>chart-exclude</code> (a status log, or an index of other issues) is listed in its box but not counted.</p>
           <div class="stages" id="stages"></div>
         </section>
         <section class="view" id="v-box" hidden></section>
@@ -336,23 +337,33 @@ store(false, "roadmap-issues-v2", null, true);
 // pull requests (12 at 1,200), each waiting on the one before for its cursor. So a copy is reused for five minutes, then brought up to date with the issues changed
 // since (usually one request), and read whole once a day: a "since" read can't see an issue deleted or moved away.
 const REUSE_MS = 5 * 60 * 1000, WHOLE_MS = 24 * 60 * 60 * 1000;
-// Where flow.json is read from when the copy next to this page cannot be: a page opened from disk (file://, for
-// example a downloaded copy) may not read files beside it, so it reads main's copy from GitHub instead.
-const FLOW_FALLBACK = "https://raw.githubusercontent.com/Gabriel-Barney/Empire-at-war-Vulkan/main/docs/roadmap/flow.json";
+const REPO = "Gabriel-Barney/Empire-at-war-Vulkan";
+// The chart is the open issue with this label: the first ```json block of its body (tools/roadmap_flow.py writes it,
+// with the same pattern). It is read with the other issues, so a chart edit shows on the next read, with no landing.
+const CHART_LABEL = "roadmap-chart";
+const CHART_KEY = "roadmap-chart-v1"; // the last chart that read cleanly, for when a hand edit breaks the JSON
+const isChart = (i) => i.state === "open" && i.labels.some((l) => (typeof l === "string" ? l : l.name) === CHART_LABEL);
 
-async function fetchFlow() {
-  const sources = location.protocol === "file:" ? [FLOW_FALLBACK] : ["flow.json", FLOW_FALLBACK];
-  let last;
-  for (const url of sources) {
+// The chart from the issues, or the last good one with the reason it was used instead.
+function chartOf(raw) {
+  const issue = raw.find(isChart);
+  let why;
+  if (!issue) why = `no open issue is labelled ${CHART_LABEL}`;
+  else {
+    const m = /```json[ \t]*\r?\n([\s\S]*?)\r?\n```/.exec(issue.body || "");
     try {
-      const r = await fetch(url, { cache: "no-cache" });
-      if (r.ok) return await r.json();
-      last = new Error(`${url}: ${r.status}`);
+      if (!m) throw new Error("it has no ```json block");
+      const flow = JSON.parse(m[1]);
+      if (!Array.isArray(flow.stages) || !flow.stages.length) throw new Error("it has no stages");
+      store(false, CHART_KEY, JSON.stringify(flow));
+      return { flow, issue, note: "" };
     } catch (e) {
-      last = new Error(`${url}: ${e.message}`);
+      why = `the chart issue #${issue.number} could not be read (${e.message})`;
     }
   }
-  throw last;
+  const last = JSON.parse(store(true, CHART_KEY) || "null");
+  if (!last) throw new Error(why);
+  return { flow: last, issue, note: `Showing the last chart read, because ${why}.` };
 }
 const state = { flow: null, issues: [], boxes: new Map(), stages: [], selected: null, hot: null, view: "now", prev: "now", fetchedAt: null, openStages: new Map() };
 
@@ -916,13 +927,8 @@ function render() {
 async function load(force) {
   $("loaded").innerHTML = '<i class="dot"></i>Loading…';
   try {
-    if (!state.flow) {
-      state.flow = await fetchFlow();
-      $("title").textContent = state.flow.title;
-      $("repo-link").href = `https://github.com/${state.flow.repo}/issues`;
-    }
     const cached = JSON.parse(store(true, CACHE_KEY) || "null");
-    let raw, note = "";
+    let raw, note = "", chart;
     if (!ISSUES_FILE && !force && cached && Date.now() - cached.at < REUSE_MS) {
       raw = cached.issues; state.fetchedAt = cached.at;
     } else {
@@ -930,7 +936,7 @@ async function load(force) {
         const base = !ISSUES_FILE && cached && cached.since && Date.now() - cached.full < WHOLE_MS ? cached : null;
         // A minute's overlap, so a change in the same second as the newest one held is not missed.
         const since = base ? new Date(Date.parse(base.since) - 60 * 1000).toISOString() : null;
-        const got = await fetchIssues(state.flow.repo, since);
+        const got = await fetchIssues(REPO, since);
         raw = base ? mergeIssues(base.issues, got.issues) : got.issues;
         state.fetchedAt = Date.now();
         if (!ISSUES_FILE) {
@@ -945,7 +951,12 @@ async function load(force) {
       }
     }
     const first = !state.issues.length;
-    state.issues = raw.map(parseIssue);
+    chart = chartOf(raw);
+    state.flow = chart.flow;
+    state.chartIssue = chart.issue;
+    $("title").textContent = state.flow.title;
+    $("repo-link").href = `https://github.com/${state.flow.repo}/issues`;
+    state.issues = raw.filter((i) => !isChart(i)).map(parseIssue);
     if (state.selected && !state.flow.stages.some((s) => s.boxes.some((b) => b.id === state.selected))) state.selected = null;
     render();
     if (first) {
@@ -956,8 +967,9 @@ async function load(force) {
     const when = new Date(state.fetchedAt).toLocaleString();
     $("loaded").title = `Issues read ${when}`;
     $("loaded").innerHTML = `<i class="dot ${note ? "err" : "live"}"></i><span class="lt">Issues read ${esc(when)}</span>`;
-    $("stale").hidden = !note;
-    $("stale").textContent = note ? `Showing an older copy of the issues, read ${when}: ${note}. Changes since then are not shown.` : "";
+    const issuesNote = note ? `Showing an older copy of the issues, read ${when}: ${note}. Changes since then are not shown.` : "";
+    $("stale").hidden = !note && !chart.note;
+    $("stale").textContent = [issuesNote, chart.note].filter(Boolean).join(" ");
   } catch (e) {
     $("loaded").innerHTML = `<i class="dot err"></i><span class="error">Could not load the roadmap: ${esc(e.message)}</span>`;
     if (!L) $("chartView").innerHTML = `<div class="empty">Could not load the roadmap: ${esc(e.message)}</div>`;
