@@ -6,7 +6,7 @@
 namespace alamo::game {
 
 void sync_control_bindings(const ui::HotkeyTable& hotkeys, const ui::CameraSettings& camera, ui::Bindings& bindings) {
-    hotkeys.apply_to_bindings(bindings);
+    hotkeys.apply_to_bindings(bindings, camera.tactical_camera_mode);
     bindings.set_queue_mods(camera.queue_mods);
 }
 

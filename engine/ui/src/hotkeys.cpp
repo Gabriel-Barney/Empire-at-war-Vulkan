@@ -368,7 +368,7 @@ void HotkeyTable::pressed(const InputState& in, std::vector<uint16_t>& out) cons
     }
 }
 
-void HotkeyTable::apply_to_bindings(Bindings& b) const {
+void HotkeyTable::apply_to_bindings(Bindings& b, TacticalCameraMode mode) const {
     auto kb = [](const HotkeyBinding& h, bool any) {
         KeyBinding k;
         if (h.key < 0) return k;
@@ -401,14 +401,17 @@ void HotkeyTable::apply_to_bindings(Bindings& b) const {
     }
     // [port] TKL-friendly unmodified [ / ] roll defaults (exact-modifier None, avoiding Shift+[ and Alt+[/] ability slots),
     // applied as secondary roll slots when the player kept the default roll binding and no hotkey owns unmodified [ / ].
+    // Tactical 360 only (#1179, docs/camera-rework-proposal-v2.md): Current Controls keeps the retail binding set. The
+    // keys never enter the hotkey table, so a saved profile is the same in both modes.
     auto key_free_unmodified = [&](int32_t vk_code) {
         for (uint16_t i = 0; i < kHotkeySlots; ++i)
             if (slots_[i].key == vk_code && slots_[i].mod == HotkeyMod::None) return false;
         return true;
     };
-    if (slots_[hk::kRollLeft] == kSlots[hk::kRollLeft].def && key_free_unmodified(kVkOem4))
+    const bool tkl_roll = mode == TacticalCameraMode::Tactical360;
+    if (tkl_roll && slots_[hk::kRollLeft] == kSlots[hk::kRollLeft].def && key_free_unmodified(kVkOem4))
         b.bind(Action::RollLeft, 1, {vk::kOem4, kModNone});
-    if (slots_[hk::kRollRight] == kSlots[hk::kRollRight].def && key_free_unmodified(kVkOem6))
+    if (tkl_roll && slots_[hk::kRollRight] == kSlots[hk::kRollRight].def && key_free_unmodified(kVkOem6))
         b.bind(Action::RollRight, 1, {vk::kOem6, kModNone});
     b.clear(Action::SelectAll);
     b.bind(Action::SelectAll, 0, kb(slots_[hk::kSelectAll], false));
