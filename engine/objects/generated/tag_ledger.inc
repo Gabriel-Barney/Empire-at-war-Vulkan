@@ -1883,7 +1883,7 @@
 {"Faction", "Can_Control_Planets", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 5, 1},
 {"Faction", "Is_Debug_Switchable_To", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},
 {"Faction", "Force_Alignment", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},
-{"Faction", "Minimum_Visible_Base_Level", 0x6, LedgerState::Unread, "docs/re/xml_reference_index.md", 3, 1},
+{"Faction", "Minimum_Visible_Base_Level", 0x6, LedgerState::Verified, "docs/re/xml_reference_index.md", 3, 1},
 {"Faction", "Basic_AI", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"Faction", "Can_Win_By_Destroying_Super_Weapon", 0x0, LedgerState::RetailUnused, "docs/re/xml_reference_index.md Faction.Can_Win_By_Destroying_Super_Weapon", 2, 1},
 {"Faction", "Allies", 0x2a, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},

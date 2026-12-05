@@ -3580,6 +3580,15 @@ void test_foc_campaign_fields(const FocData& d) {
     for (const DifficultyRules& dr : d.rules.difficulties) CHECK(dr.bribe_cost_multiplier == 0.25f);
     const uint32_t reb_f = d.rules.find_faction("Rebel"), emp_f = d.rules.find_faction("Empire");
     CHECK(emp_f != kNoIndex && d.rules.factions[emp_f].easily_bribed && reb_f != kNoIndex && !d.rules.factions[reb_f].easily_bribed);
+    // #727 Minimum_Visible_Base_Level (0x50b840 [H]): FoC Rebel 1, Empire 3, Underworld 1; a faction without it never
+    // takes the base-level fallback.
+    // ledger: verifies Faction.Minimum_Visible_Base_Level
+    {
+        const uint32_t und_f = d.rules.find_faction("Underworld"), neu_f = d.rules.find_faction("Neutral");
+        CHECK(d.rules.factions[emp_f].info_base_level_threshold == 3 && d.rules.factions[reb_f].info_base_level_threshold == 1);
+        CHECK(und_f != kNoIndex && d.rules.factions[und_f].info_base_level_threshold == 1);
+        CHECK(neu_f == kNoIndex || d.rules.factions[neu_f].info_base_level_threshold == INT32_MAX);
+    }
     const uint32_t krayt = d.rules.find_type("Krayt_Class_Destroyer"), sb_e = d.rules.find_type("Empire_Star_Base_1");
     CHECK(krayt != kNoIndex && d.rules.types[krayt].cheap_bribe_cost == 700 && d.rules.types[krayt].expensive_bribe_cost == 1000);
     CHECK(sb_e != kNoIndex && d.rules.types[sb_e].cheap_bribe_cost == 1 && d.rules.types[sb_e].expensive_bribe_cost == 1);  // ctor 1

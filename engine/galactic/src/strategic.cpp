@@ -403,7 +403,7 @@ bool GalacticSim::can_see_planet_info(int32_t player, PlanetIndex planet, Planet
         if (go != kNoPlayer && !allied(player, go)) return false;
     }
     if ((visibility_mask(planet, player) & q.bits) != 0) return true;  // 3. (0x50c550)
-    // Base-level fallback (0x50c420 / 0x50b840): allied with the base owner, or faction +0x20ac <= the base level [M].
+    // Base-level fallback (0x50c420 / 0x50b840): allied with the base owner, or Minimum_Visible_Base_Level (+0x20ac, #727 [H]) <= the base level.
     if (what == PlanetInfo::StarbaseLevel || what == PlanetInfo::GroundBaseLevel) {
         const bool sb = what == PlanetInfo::StarbaseLevel;
         const int32_t owner = sb ? p.starbase_owner : groundbase_owner(planet);
