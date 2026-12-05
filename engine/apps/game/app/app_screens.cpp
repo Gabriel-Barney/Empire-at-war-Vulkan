@@ -319,13 +319,10 @@ void App::show_battle_end(bool dialog) {
     const game::BattleKillCount kills = game::count_battle_kills(dead, local_player());  // t41: campaign score, final tick included
     tally_.kills += kills.kills;
     tally_.losses += kills.losses;
-    // the battle time (TEXT_BATTLE_TIME, the battle's frames / 30), salvage (the bounty of the units the local
-    // player's enemies lost: TEXT_SUMMARY_BOUNTY_COLLECTED), each side's lost credit value, the efficiency and the lost
-    // named heroes' portraits (5 per side), by the auto-resolve screen's rules (battle_summary.hpp); types costing 0 are
-    // not listed (§3.1).
-    // mcx4 t09 (A2M_R2_RE_B §2.2): a skirmish battle values its losses by the _MP bounty fields.
-    const bool skirmish = session_ && !session_->spec().skirmish_map.empty();
-    const game::BountyTable bounty_table = game::load_bounty_table(data_.db.constants(), data_.types, skirmish);
+    // the battle time (TEXT_BATTLE_TIME, the battle's frames / 30), salvage (#1150: the bounty credits the battle paid the
+    // local player, TEXT_SUMMARY_BOUNTY_COLLECTED), each side's lost credit value, the efficiency and the lost named
+    // heroes' portraits (5 per side), by the auto-resolve screen's rules (battle_summary.hpp); types costing 0 are not
+    // listed (§3.1).
     std::vector<game::ArUnitRecord> records;
     game::BattleLosses lost;
     for (const game::BattleLossRecord& d : dead) {
@@ -334,7 +331,7 @@ void App::show_battle_end(bool dialog) {
         r.owner = d.owner;
         r.destroyed = true;
         r.cost = d.type < data_.rules.types.size() ? static_cast<int64_t>(data_.rules.types[d.type].build_cost) : 0;
-        r.bounty = game::type_bounty(bounty_table, data_.types, static_cast<objects::TypeIndex>(d.type), skirmish);
+        r.power = d.type < data_.rules.types.size() ? data_.rules.types[d.type].ai_combat_power : 0.0f;
         records.push_back(r);
         if (g && is_named_hero(*g, d.type)) {
             std::vector<std::string>& heroes = d.owner == me ? info.your_heroes : info.enemy_heroes;
@@ -344,9 +341,9 @@ void App::show_battle_end(bool dialog) {
         if (r.cost > 0) ++lost[d.owner][d.type];
     }
     add_loss_rows(info, lost, me);
-    const game::ArSummary sum = game::summarize_auto_resolve(records, me, info.victory);
+    const game::ArSummary sum = game::summarize_auto_resolve(records, me);
     info.battle_seconds = end.valid ? static_cast<int64_t>(end.frames / 30u) : -1;
-    info.bounty = sum.bounty;
+    info.bounty = game::battle_end_bounty_shown(end.bounty_of(me), g && local_benefits_from_corruption(*g));
     info.your_loss_value = sum.loss_value[0];
     info.enemy_loss_value = sum.loss_value[1];
     info.your_efficiency = sum.efficiency[0];
@@ -361,8 +358,8 @@ void App::show_battle_end(bool dialog) {
 // GALACTIC_DIALOGS §3.1 step 2: IDD_BATTLE_END_DIALOG after the local player's auto-resolve (pauses: ticks wait for
 // Continue). Title TEXT_WIN_BATTLE / TEXT_LOST_BATTLE, the planet, the battle time, salvage (TEXT_SUMMARY_BOUNTY_COLLECTED),
 // both sides' lost units by type (the forces recorded at the choice that are gone now; types costing 0 skipped) with their
-// credit values, the lost named heroes' icons (5 per side) and the combat efficiency. Playtest 2 t13: time, bounty and
-// efficiency come from game::summarize_auto_resolve (battle_summary.hpp; display-only [M] rules, no sim state touched).
+// credit values, the lost named heroes' icons (5 per side) and the combat efficiency. #1150: the time is 00:00:00,
+// the salvage the conflict log's bounty for you, the efficiency from game::summarize_auto_resolve (battle_summary.hpp).
 void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     const galactic::GalacticSim* g = galaxy();
     if (!g) return;
@@ -371,7 +368,6 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     info.victory = e.winner == me;
     info.title = info.victory ? txt("TEXT_WIN_BATTLE", U"You have won the battle!") : txt("TEXT_LOST_BATTLE", U"You have lost the battle!");
     info.planet = planet_label(data_, ui_.text, *g, e.planet);
-    const game::BountyTable bounty_table = game::load_bounty_table(data_.db.constants(), data_.types);
     std::vector<game::ArUnitRecord> records;
     records.reserve(auto_units_.size());
     game::BattleLosses lost;
@@ -382,7 +378,7 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
         r.owner = u.owner;
         r.destroyed = gone;
         r.cost = t < data_.rules.types.size() ? static_cast<int64_t>(data_.rules.types[t].build_cost) : 0;
-        r.bounty = game::type_bounty(bounty_table, data_.types, u.type);
+        r.power = t < data_.rules.types.size() ? data_.rules.types[t].ai_combat_power : 0.0f;
         records.push_back(r);
         if (!gone) continue;
         if (is_named_hero(*g, t)) {
@@ -395,9 +391,11 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     }
     auto_units_.clear();
     add_loss_rows(info, lost, me);
-    const game::ArSummary sum = game::summarize_auto_resolve(records, me, info.victory);
-    info.battle_seconds = sum.battle_seconds;
-    info.bounty = sum.bounty;
+    const game::ArSummary sum = game::summarize_auto_resolve(records, me);
+    // #1150 (0x89cca..0x89d18 [H]): every auto-resolve shows 00:00:00; the salvage is what this auto-resolve paid you.
+    info.battle_seconds = 0;
+    const int64_t collected = me == e.attacker ? e.attacker_bounty : me == e.defender ? e.defender_bounty : 0;
+    info.bounty = game::battle_end_bounty_shown(collected, g && local_benefits_from_corruption(*g));
     info.your_loss_value = sum.loss_value[0];
     info.enemy_loss_value = sum.loss_value[1];
     info.your_efficiency = sum.efficiency[0];
@@ -416,11 +414,10 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     battle_end_auto_ = battle_end_open_;
     if (battle_end_open_) ++auto_results_;
     const bool attacker = e.attacker == me;
-    std::printf("auto-resolve end: %s at %s, time %02lld:%02lld:%02lld, salvage %lld, units lost yours %u ($%lld) / enemy %u ($%lld), "
+    std::printf("auto-resolve end: %s at %s, time 00:00:00, salvage %lld, units lost yours %u ($%lld) / enemy %u ($%lld), "
                 "efficiency %d%% / %d%%, heroes lost %zu / %zu (sim combatants yours %u / enemy %u)\n",
                 info.victory ? "victory" : "defeat", g->map().planets.name[e.planet].c_str(),
-                static_cast<long long>(sum.battle_seconds / 3600), static_cast<long long>((sum.battle_seconds / 60) % 60),
-                static_cast<long long>(sum.battle_seconds % 60), static_cast<long long>(sum.bounty), sum.units_lost[0],
+                static_cast<long long>(collected), sum.units_lost[0],
                 static_cast<long long>(sum.loss_value[0]), sum.units_lost[1], static_cast<long long>(sum.loss_value[1]),
                 sum.efficiency[0], sum.efficiency[1], info.your_heroes.size(), info.enemy_heroes.size(),
                 attacker ? e.attacker_losses : e.defender_losses, attacker ? e.defender_losses : e.attacker_losses);

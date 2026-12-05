@@ -1,22 +1,20 @@
-// Playtest 2 t13: the figures of the auto-resolve results screen (IDD_BATTLE_END_DIALOG after the local player's galactic
-// auto-resolve): battle time, bounty ("Salvage collected") and the combat efficiency. Display-only: pure functions of the
-// forces recorded when the auto-resolve started and the ones gone afterwards; nothing here touches the sim state, the
-// RNG or the credits, so the per-tick CRC and the goldens are unchanged. Render-free (alamo_game_core).
+// Playtest 2 t13 / #1150: the figures of IDD_BATTLE_END_DIALOG (a played battle's end and the local player's galactic
+// auto-resolve): each side's losses and the combat efficiency, and the salvage line's visibility. Display-only: pure
+// functions of the destroyed units; nothing here touches the sim state, the RNG or the credits, so the per-tick CRC and
+// the goldens are unchanged. Render-free (alamo_game_core).
 //
-// What is recovered (legacy docs/re/GALACTIC_DIALOGS.md 3.1, BATTLE_TRANSITIONS 4.4): the screen shows a battle time
-// (TEXT_BATTLE_TIME), TEXT_SUMMARY_BOUNTY_COLLECTED "Salvage collected: $ %d", the credit value of each side's losses
-// (types costing 0 skipped) and a combat efficiency per side. The data side of bounty is recovered: GameConstants
-// Default_Bounty_By_Category_SP (category -> credits) and the per-type Override_Bounty_SP. NOT recovered (all [M]):
-//   * battle time   the original resolves in one tick, so no tactical timer exists; the port shows a simulated duration
-//                   from the result: kBaseSeconds + kSecondsPerCombatant x units that fought + kSecondsPerLoss x units
-//                   destroyed (both sides). Deterministic, integer, no wall clock.
-//   * bounty        the sum of the bounty of every destroyed unit that is not the local player's: Override_Bounty_SP when
-//                   the type sets it (0 allowed), else the amount of the FIRST Default_Bounty_By_Category_SP entry
-//                   (document order) whose category intersects the type's CategoryMask, else 0. Shown only here; since
-//                   a2m r2 the galactic sim pays the bounty of a player's Bounty_On_Faction abilities for auto-resolve
-//                   kills (conflicts.cpp, legacy docs/re/A2M_R2_UW_BOUNTY_TRACE.md §1).
-//   * efficiency    per side: the other side's lost credit value / both sides' lost credit value, rounded to a percent
-//                   (nothing lost on either side: 100 for the winner, 0 for the loser).
+// Retail (docs/re/PLAYTEST3_UI_ANSWERS.md §1 [H], #1150):
+//   * battle time   a played battle shows its elapsed time; every auto-resolve shows 00:00:00 (0x89cca..0x89d18 zero it).
+//                   The host sets it (BattleEndInfo::battle_seconds).
+//   * salvage       IDC_STATIC_BOUNTY shows the bounty credits actually paid to the local player in that battle (player
+//                   +0x454, added to by the death handler 0x392600's payouts only; the host reads them from the sim). It
+//                   is shown iff that amount > 0 or the local faction has Benefits_From_Corruption (0x895c5..0x895dd):
+//                   battle_end_bounty_shown.
+//   * efficiency    0x8a0e6 / 0x8b345..0x8b424: each side's destroyed units with a build cost > 0, valued by combat power
+//                   (0x370e60: AI_Combat_Power, +0xdf0). Yours = 100 x enemy lost / both lost, clamped 0..100 and rounded
+//                   floor(x + 0.5); nothing lost on either side: 0, win or loss. The enemy's = 100 - yours. The
+//                   conflict-wide factor 0x28aaf0 multiplies both sides and cancels. [port] A tactical holder's power is
+//                   scaled by its live member fraction there; the port values each destroyed record at its type's full power.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -42,23 +40,20 @@ struct ArUnitRecord {
     int32_t owner = -1;
     bool destroyed = false;
     int64_t cost = 0;    // build cost in credits (0: not listed / valued, as the original skips such types)
-    int64_t bounty = 0;  // type_bounty()
+    float power = 0.0f;  // #1150: the type's AI_Combat_Power
 };
 
 struct ArSummary {
     uint32_t units_total = 0, units_lost[2] = {0, 0};  // [0] = local player, [1] = the other side
-    int64_t battle_seconds = 0;
-    int64_t bounty = 0;
     int64_t loss_value[2] = {0, 0};   // credit value of the destroyed units with cost > 0: [0] yours, [1] the enemy's
+    double power_lost[2] = {0.0, 0.0};  // #1150: combat power of the destroyed units with cost > 0
     int32_t efficiency[2] = {0, 0};   // percent: [0] yours, [1] the enemy's
 };
 
-inline constexpr int64_t kArBaseSeconds = 20;
-inline constexpr int64_t kArSecondsPerCombatant = 4;
-inline constexpr int64_t kArSecondsPerLoss = 12;
-
-int64_t auto_resolve_battle_seconds(uint32_t combatants, uint32_t losses);
-ArSummary summarize_auto_resolve(std::span<const ArUnitRecord> units, int32_t local_player, bool victory);
+ArSummary summarize_auto_resolve(std::span<const ArUnitRecord> units, int32_t local_player);
+// #1150 (0x895c5..0x895dd [H]): the salvage line's value, or -1 (hidden): shown iff collected > 0 or the local faction
+// has Benefits_From_Corruption.
+int64_t battle_end_bounty_shown(int64_t collected, bool benefits_from_corruption);
 
 // Playtest QA D1 / V1: the tactical battle-end loss lists, owner -> type -> count, from one battle's dead units
 // (sim::TacticalBattle::unit_losses; owner / type pairs here so this stays sim-free). Built per battle: nothing carries over from

@@ -247,6 +247,9 @@ struct BattleStats {
     // #574 (0x392600's tactical branch [H]; not saved): Bounty_On_Faction payments on kills and the credits they paid
     uint32_t bounties = 0;
     int64_t bounty_credits = 0;
+    // #1150 (player +0x454 [H]: zeroed at the land / space battle start, added to by 0x392600's tactical payout): the
+    // credits paid to each player (index = player id) in this battle, the battle-end dialog's "Salvage collected"
+    std::vector<int64_t> bounty_by_player;
     uint32_t land_pop_signals = 0;  // #491: signal 0x2a raised by a Pop of a block with 0x40 (per member; not saved)
     uint32_t land_pop_facings = 0;  // #491: members whose orientation a Pop set from locomotor vf +0x1e8 (not saved)
     uint32_t land_step10_pushes = 0;  // MovingVsStopped step 10 attack blocks issued (not saved)

@@ -746,6 +746,7 @@ void test_auto_resolve_bounty() {
         int64_t expected_under = 0, expected_empire = 0;  // bounty of the dead objects (records taken before the battle)
         uint32_t dead = 0;
         uint64_t log_digest = 0;
+        int64_t log_under = -1, log_empire = -1;  // #1150: the log entry's bounty per side (the battle-end salvage)
     };
     auto run = [&forces](int mode) {
         World w(forces, false);
@@ -783,6 +784,11 @@ void test_auto_resolve_bounty() {
         w.arrive_at_b();
         Run r;
         CHECK(w.cm->log().size() == 1);
+        if (!w.cm->log().empty()) {
+            const ConflictLogEntry& le = w.cm->log().back();
+            r.log_under = le.attacker == pUnder ? le.attacker_bounty : le.defender_bounty;
+            r.log_empire = le.attacker == pEmpire ? le.attacker_bounty : le.defender_bounty;
+        }
         for (size_t i = 0; i < all.size(); ++i)
             if (!w.store.alive(all[i])) {
                 (owner[i] == pEmpire ? r.expected_under : r.expected_empire) += value[i];
@@ -804,6 +810,10 @@ void test_auto_resolve_bounty() {
     CHECK(elsewhere.under == plain.under && elsewhere.empire == plain.empire);
     CHECK(hutta.under - plain.under == static_cast<float>(hutta.expected_under));  // case B
     CHECK(hutta.empire == plain.empire);  // B is not Racketeering: the Empire's case A pays nothing
+    // #1150: the log entry carries what each side was paid (unhashed: the digests above match), as the credits moved.
+    CHECK(plain.log_under == 0 && plain.log_empire == 0);
+    CHECK(paid.log_under == paid.expected_under && paid.log_empire == 0);
+    CHECK(elsewhere.log_under == 0 && hutta.log_under == hutta.expected_under && hutta.log_empire == 0);
     std::printf("auto-resolve bounty: %u objects dead, Underworld +%.1f, NalHutta owner +%.1f\n", paid.dead,
                 static_cast<double>(paid.under - plain.under), static_cast<double>(hutta.under - plain.under));
 }
