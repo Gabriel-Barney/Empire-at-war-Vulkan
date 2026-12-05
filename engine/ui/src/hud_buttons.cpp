@@ -355,6 +355,9 @@ TooltipConfig tooltip_config_from(const data::XmlNode& root) {
     num("Encyclopedia_Icon_X_Offset", cfg.enc_icon_x);
     num("Encyclopedia_Icon_Y_Offset", cfg.enc_icon_y);
     num("Encyclopedia_Class_Y_Offset", cfg.enc_class_y);
+    // ledger: consumes GameConstants.Droid_Encyclopedia_Offset
+    if (float d[2] = {0.0f, 0.0f}; data::parse_floats(root.child_text("Droid_Encyclopedia_Offset"), d, 2) == 2)
+        cfg.droid_encyclopedia_offset = {d[0], d[1]};
     return cfg;
 }
 

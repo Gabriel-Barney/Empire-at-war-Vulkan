@@ -1342,6 +1342,10 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     std::erase_if(ency_types_, [&](const EncySubject& s) { return s.id != shown && s.id != object; });
     if (shown == 0 || ency_.stage() == ui::EncyclopediaPanel::Stage::Hidden) return;
     const ui::HudLayout& layout = screen() == Screen::Battle ? ui_.tactical_hud.layout() : ui_.galactic_hud.layout();
+    {  // #727 (0x9db00 [H]): the Droid Log and tech tree dialogs move the pop-up by Droid_Encyclopedia_Offset.
+        const std::string page = info_.info_dialog();
+        ency_.set_holocron_open(page == ui::dlg::kDroidLog || page.starts_with("IDD_TECH_TREE"));
+    }
     const bool weather = screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyWeatherKey;
     if (screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyCorruptIconKey) {
         if (const std::optional<ui::EncyclopediaEntry> ce = corruption_icon_entry(shown & 0x0FFFFFFFu))
