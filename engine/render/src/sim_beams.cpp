@@ -164,7 +164,7 @@ void BeamStyleTable::build(const objects::GameObjectTypes& types, const BeamCons
 uint64_t beam_key(const SnapshotBeam& b) {
     uint64_t k = (static_cast<uint64_t>(static_cast<uint32_t>(b.owner)) << 8) | b.kind;
     if (b.kind == kBeamLaserZap) k |= static_cast<uint64_t>(b.frame & 0xFFFFFFu) << 40;
-    if (b.kind == kBeamDrain) k |= static_cast<uint64_t>(static_cast<uint32_t>(b.target) & 0xFFFFFFu) << 40;  // one per victim
+    if (b.kind == kBeamDrain || b.kind == kBeamForceLightning) k |= static_cast<uint64_t>(static_cast<uint32_t>(b.target) & 0xFFFFFFu) << 40;  // one per victim
     return k;
 }
 

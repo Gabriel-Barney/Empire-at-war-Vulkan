@@ -594,6 +594,15 @@ SpecialAbilityDesc parse_special_ability(const data::XmlNode& node, const Abilit
         s.drain_source_bone = s_or(e, "Drain_Source_Bone_Name");
         s.drain_target_bone = s_or(e, "Drain_Target_Bone_Name");
     }
+    if (s.cls == SpecialClass::ForceLightning) {  // #728 (presentation only)
+        // The name is built: a plain literal would also count, in the tag ledger, for Laser_Defense_Ability's
+        // retail-unused field of the same name, which this class-gated read never touches (gen_tag_ledger.py
+        // literal_classes / built_tag_reads).
+        static const std::string kLightningEffect = std::string("Lightning") + "_Effect_Name";
+        s.lightning_effect = s_or(e, kLightningEffect);
+        s.lightning_source_bone = s_or(e, "Lightning_Source_Bone_Name");
+        s.lightning_target_bone = s_or(e, "Lightning_Target_Bone_Name");
+    }
     if (s.cls == SpecialClass::ForceHealing) {
         s.blob_material = s_or(e, "Heal_Range_Blob_Material");
         const std::vector<std::string_view> bc = data::split_list(last_text(e, "Blob_Color"));

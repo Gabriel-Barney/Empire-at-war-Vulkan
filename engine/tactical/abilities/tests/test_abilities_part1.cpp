@@ -1108,6 +1108,9 @@ void test_jamming_visual_fields() {
         "<Force_Healing_Ability Name=\"H\"><Heal_Range>5.0</Heal_Range>"
         "<Heal_Range_Blob_Material>Reinforcement_Point_Radius_Overlay</Heal_Range_Blob_Material>"
         "<Blob_Color>0, 255, 0, 64</Blob_Color></Force_Healing_Ability>"
+        "<Force_Lightning_Ability Name=\"L\"><Lightning_Effect_Name> Force_Lightning_Effect </Lightning_Effect_Name>"
+        "<Lightning_Source_Bone_Name>B_Hand_L</Lightning_Source_Bone_Name><Lightning_Target_Bone_Name>B_Chest</Lightning_Target_Bone_Name>"
+        "</Force_Lightning_Ability>"
         "</Abilities>";
     const data::XmlDocument doc = data::XmlDocument::parse(xml, "j.xml");
     AbilityResolvers r;
@@ -1137,6 +1140,11 @@ void test_jamming_visual_fields() {
     CHECK(heal.cls == SpecialClass::ForceHealing && heal.blob_material == "Reinforcement_Point_Radius_Overlay" && heal.heal_range == 5.0f);
     CHECK(heal.blob_color[0] == 0.0f && heal.blob_color[1] == 1.0f && heal.blob_color[3] == 64.0f / 255.0f && heal.drain_effect.empty());
     CHECK(other.drain_effect.empty());
+    // #728: Force_Lightning's LightningEffect and bones (the rows the field tables file under Hack_Ability)
+    const SpecialAbilityDesc fl = parse_special_ability(dn.next_sibling().next_sibling(), r, nullptr);
+    CHECK(fl.cls == SpecialClass::ForceLightning && fl.lightning_effect == "Force_Lightning_Effect" &&
+          fl.lightning_source_bone == "B_Hand_L" && fl.lightning_target_bone == "B_Chest" && fl.drain_effect.empty());
+    CHECK(drain.lightning_effect.empty() && other.lightning_source_bone.empty());
 }
 }  // namespace bo3split
 
@@ -2165,6 +2173,10 @@ void test_oi_class_bodies() {
         // vis1 t06 (ABILITY_PARTICLES §2.3): one target visual, on the first victim (the primary).
         CHECK(w.ab->visual_events().size() == 1 && w.ab->visual_events()[0].target == 3 && w.ab->visual_events()[0].special == ls);
         CHECK(w.ab->countdown_counter(1, kForceLightning) == 900);
+        // #728: the renderer's inputs - the applied special lists the victims (one bolt each) while FL_Attack (0x28) plays.
+        std::vector<AppliedSpecialView> applied;
+        w.ab->applied_specials(1, applied);
+        CHECK(applied.size() == 1 && applied[0].special == ls && applied[0].victims.size() == 2 && applied[0].victims[0] == 3);
     }
     // vis1 t08 (ABILITY_PARTICLES §5): Drain_Life's victims are visible through applied_specials while the drain runs (the
     // renderer draws one Drain_Effect_Name bolt per victim); the presentation fields leave the ability hash unchanged.

@@ -22,6 +22,7 @@ namespace {
 
 // SnapshotEffect::percent of a one-shot (the key is fx_seq; the percent only labels it) [port].
 constexpr uint8_t kEffectAbilityShot = 236;
+constexpr int32_t kForceLightningAnim = 0x28;  // #728 FL_Attack (ModelAnimType; ability_classes.cpp kAnimFlAttack)
 
 // A particle object type's model, else the name itself as a particle file (as the jammer / lob particles do).
 std::string particle_asset(const std::string& name, const SnapshotTypeTable* table) {
@@ -176,22 +177,29 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                     for (size_t k = 0; k < 4; ++k) h.blob_color[k] = d->blob_color[k];
                     snap.jamming.heal_blobs.push_back(std::move(h));
                 }
-                // vis1 t08 Drain_Life (§5): one lightning per victim while the drain runs.
-                if (d->cls == ab_ns::SpecialClass::DrainLife && !d->drain_effect.empty()) {
+                // vis1 t08 Drain_Life (§5): one lightning per victim while the drain runs. #728 Force_Lightning (0x6fdc40 [M]):
+                // one per victim from the caster's source bone while the FL_Attack cast plays (0x6fd880 ends it with the
+                // clip). [port] Start_Lightning_Frame_Number (the clip frame the bolt starts on) is not read: it shows from
+                // the cast's first frame.
+                const bool drain = d->cls == ab_ns::SpecialClass::DrainLife && !d->drain_effect.empty();
+                const bool lightning = d->cls == ab_ns::SpecialClass::ForceLightning && !d->lightning_effect.empty() &&
+                                       ab.anim_type_at(o.id, battle.frame()) == kForceLightningAnim;
+                if (drain || lightning) {
                     for (const ab_ns::ObjectId v : a.victims) {
                         const SnapshotObject* vo = snap.find(static_cast<objects::ObjectId>(v));
-                        if (!vo || (vo->flags & kSnapCorpse) != 0) continue;
+                        // The lightning kills its victims on the cast: its bolts reach the corpses while the clip plays.
+                        if (!vo || (drain && (vo->flags & kSnapCorpse) != 0)) continue;
                         SnapshotBeam b;
-                        b.kind = kBeamDrain;
+                        b.kind = drain ? kBeamDrain : kBeamForceLightning;
                         b.owner = o.id;
                         b.target = vo->id;
                         b.frame = battle.frame();
                         const float z = types && vo->type < types->size() ? types->get_float(vo->type, "Ranged_Target_Z_Adjust") : 0.0f;
                         b.end_z_adjust = std::isfinite(z) ? z : 0.0f;
                         b.style.texture.clear();  // lightning only
-                        b.style.lightning = d->drain_effect;
-                        b.style.start_bone = d->drain_source_bone;
-                        b.style.end_bone = d->drain_target_bone;
+                        b.style.lightning = drain ? d->drain_effect : d->lightning_effect;
+                        b.style.start_bone = drain ? d->drain_source_bone : d->lightning_source_bone;
+                        b.style.end_bone = drain ? d->drain_target_bone : d->lightning_target_bone;
                         snap.beams.push_back(std::move(b));
                     }
                 }
