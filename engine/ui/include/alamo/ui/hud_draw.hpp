@@ -180,6 +180,13 @@ bool add_atlas_quad_turned(HudDrawList& dl, uint32_t layer, HudList list, const 
 // A movie frame on a HUD / 2D-scene list (STRATEGIC_GAPS §7.3 [H]): colour (1,1,1,1), PrimAlpha (straight alpha) for an
 // alpha movie (Movies.xml Alpha), PrimOpaque otherwise. `min` / `max` canvas corners (+Y up), `page` the texture page.
 void add_movie_quad(HudDrawList& dl, uint32_t layer, Vec2f min, Vec2f max, uint16_t page, bool alpha);
+// #725 (command-bar movie open 0x2fc7a0 [H]): the advisor / story *_Loop movie's offset from its Movie_galactic /
+// Movie_tactical bone: GameConstants CB_Movie_Offset (`cb_movie_offset`, "x y"; FoC "0 200"; unparsable = 0 200 [port])
+// plus the movie's Movies.xml Commandbar_Offset.
+Vec2f advisor_movie_offset(std::string_view cb_movie_offset, int commandbar_x, int commandbar_y);
+// The movie quad: its top-left corner at bone + offset, `size` to the right and down (+Y up). With FoC's 0 200 and a
+// 200 x 200 movie the bone is the bottom-left corner (FIXPASS_GALACTIC §4.2) [M: offset in HUD canvas units].
+void advisor_movie_rect(Vec2f bone, Vec2f offset, Vec2f size, Vec2f& min, Vec2f& max);
 // Same, but clipped on the right to `fraction` of its width (smooth bars): the quad and its UVs shrink.
 bool add_atlas_quad_clipped(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtlas& atlas,
                             std::string_view texture, Vec2f center, Vec2f size, float scale, float fraction, Rgba8 color,

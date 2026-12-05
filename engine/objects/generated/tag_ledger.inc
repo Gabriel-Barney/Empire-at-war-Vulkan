@@ -1235,7 +1235,7 @@
 {"GameConstants", "Droid_Text_Color", 0x16, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameConstants.Droid_Text_Color", 1, 1},
 {"GameConstants", "Droid_Date_Color", 0x16, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Droid_Seperator_Color", 0x16, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
-{"GameConstants", "CB_Movie_Offset", 0xf, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "CB_Movie_Offset", 0xf, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "CB_Movie_Color", 0x16, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Good_Side_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Evil_Side_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},

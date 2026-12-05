@@ -507,6 +507,18 @@ void test_draw_list() {
           std::string_view(hud_effect_name(static_cast<HudEffect>(kHudEffectCount))).empty());
     // Movie quads: alpha movies on PrimAlpha (straight alpha), others PrimOpaque (STRATEGIC_GAPS §7.3).
     HudDrawList mv;
+    {  // #725 CB_Movie_Offset: the advisor movie's top-left at bone + CB_Movie_Offset + Commandbar_Offset
+        // ledger: verifies GameConstants.CB_Movie_Offset
+        const Vec2f off = advisor_movie_offset("0 200", 0, -235);
+        CHECK(off.x == 0.0f && off.y == -35.0f);
+        const Vec2f dflt = advisor_movie_offset("", 0, 0);
+        CHECK(dflt.x == 0.0f && dflt.y == 200.0f);
+        Vec2f mn, mx;
+        advisor_movie_rect({10, 20}, {0, 200}, {200, 200}, mn, mx);  // FoC: the bone is the bottom-left corner
+        CHECK(mn.x == 10.0f && mn.y == 20.0f && mx.x == 210.0f && mx.y == 220.0f);
+        advisor_movie_rect({10, 20}, {5, 100}, {200, 50}, mn, mx);
+        CHECK(mn.x == 15.0f && mn.y == 70.0f && mx.x == 215.0f && mx.y == 120.0f);
+    }
     add_movie_quad(mv, 0, {0, 0}, {200, 200}, 20, true);
     add_movie_quad(mv, 0, {0, 0}, {800, 600}, 21, false);
     CHECK(mv.items(0, HudList::Alpha).size() == 1 && mv.items(0, HudList::Opaque).size() == 1 &&

@@ -403,6 +403,7 @@ struct GalacticHudFrame {
     // the image page holding the loop's current frame, only while a loop plays; -1 = nothing drawn.
     int32_t advisor_page = -1;
     bool advisor_alpha = true;
+    Vec2f advisor_offset{0.0f, 200.0f};  // #725 advisor_movie_offset (CB_Movie_Offset + Commandbar_Offset)
     // §5.1 build tab shown (the pads' colour follows each option's `space`); informational.
 };
 

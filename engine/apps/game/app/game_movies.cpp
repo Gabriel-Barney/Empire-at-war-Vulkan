@@ -134,6 +134,8 @@ bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_vie
     has_frame_ = false;
     alpha_ = entry.alpha;
     overlay_ = entry.overlay;
+    commandbar_offset_[0] = entry.commandbar_offset[0];
+    commandbar_offset_[1] = entry.commandbar_offset[1];
     cannot_skip_ = entry.cannot_skip;
     pause_game_ = pause_flag;  // mcx4 t14
     crawl_name_ = entry.text_crawl_name;  // storyb t13
