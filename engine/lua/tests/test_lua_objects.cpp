@@ -457,6 +457,30 @@ static void test_stage3(const Db& db) {
     s.bridge.finish_reinforcement(seen.id, {s.store.id(s.trooper1)});
     CHECK(run(vm, "f4 = b3.IsFinished() and 1 or 0 r4 = b3.Result()[1].Get_Object_ID()") == "" && gnum(vm, "f4") == 1.0 &&
           gnum(vm, "r4") == 1.0);
+    // #1174: a refusal returns nil (retail: no room, no drop spot, Add_Reinforcement); a pending block asks
+    // reinforcement_done until the host's drop has finished.
+    s.bridge.reinforce = [](const ReinforceRequest&) { return false; };
+    CHECK(run(vm, "b5 = tostring(Reinforce_Unit('Tank', tank, p1, true, true)) b6 = tostring(Reinforce_Unit('Tank', false, p1, true, false))") ==
+          "");
+    CHECK(gstr(vm, "b5") == "nil" && gstr(vm, "b6") == "nil");
+    s.bridge.reinforce = [&seen](const ReinforceRequest& r) {
+        seen = r;
+        return true;
+    };
+    bool landed = false;
+    uint32_t asked = 0;
+    s.bridge.reinforcement_done = [&](uint32_t id, std::vector<objects::ObjectId>& units) {
+        asked = id;
+        if (landed) units.push_back(s.store.id(s.trooper1));
+        return landed;
+    };
+    CHECK(run(vm, "b7 = Reinforce_Unit('Tank', tank, p1, true, true) f7 = b7.IsFinished() and 1 or 0 r7 = tostring(b7.Result())") ==
+          "");
+    CHECK(gnum(vm, "f7") == 0.0 && gstr(vm, "r7") == "nil" && asked == seen.id);
+    landed = true;
+    CHECK(run(vm, "f8 = b7.IsFinished() and 1 or 0 r8 = b7.Result()[1].Get_Object_ID()") == "" && gnum(vm, "f8") == 1.0 &&
+          gnum(vm, "r8") == 1.0);
+    s.bridge.reinforcement_done = nullptr;
     s.bridge.reinforce = nullptr;
     CHECK(contains(run_stop(vm, "Reinforce_Unit('Tank')"), "LuaReinforceCommandClass::Reinforce -- Invalid number of parameters."));
     CHECK(contains(run_stop(vm, "Reinforce_Unit('Nope', false, p1)"), "Reinforce -- Invalid parameter for type."));

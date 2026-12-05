@@ -910,6 +910,86 @@ void test_spawn_from_pool() {
     CHECK(again == 0 && wrong == 0);
 }
 
+// #1174 (LuaReinforceCommandClass::Reinforce 0x6a0400, docs/re/REINFORCE_UNIT.md; ObjectBridge::reinforce): Lua Reinforce_Unit
+// adds the type to player 1's pool and drops it at once. Land: the drop spot search (forced rings around the point) and
+// the Reinforce land drop; the block finishes once the reserve is deployed and any timed landing has unloaded. Obeying the
+// zones with no reinforcement point in range is refused (nil) and takes the reserve back out. A `false` location
+// (Add_Reinforcement) only joins the pool. Space: the space drop at the point, finished with its units.
+void test_script_reinforce() {
+    g_temp_prefix = "alamo_sim_trl2_tests_script_reinforce";
+    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    namespace mv = alamo::tactical::movement;
+    size_t pool_before = 0, pool_after_drop = 0, pool_after_refusal = 0, pool_after_add = 0, units_before = 0, units_after = 0;
+    bool accepted = false, refused = true, added = true, done = false, early_unknown = true;
+    uint32_t done_frame = 0, start = 0;
+    std::vector<objects::ObjectId> result;
+    land_battle(*d, 900, [&](TacticalBattle& b, TacticalMode& tm, SimHost& host) {
+        if (b.frame() == 1) {
+            const auto pool = b.reserves(1);
+            pool_before = pool.size();
+            if (pool.empty()) return false;
+            const objects::ObjectId key = pool[0].galactic_id;
+            const auto type = static_cast<objects::TypeIndex>(pool[0].type);
+            if (b.fog()) alamo::sim::TacticalBattleTestAccess::fog(b)->reveal_all(1);
+            Vec3 at{};
+            bool found = false;
+            for (int32_t cy = 6; cy < 58 && !found; cy += 2)
+                for (int32_t cx = 6; cx < 58; cx += 2) {
+                    const mv::V2 c = mv::cell_center(cx, cy);
+                    if (!b.land_drop_valid(tm, 1, key, c.x, c.y, false, false)) continue;
+                    at = Vec3{c.x, c.y, 0.0f};
+                    found = true;
+                    break;
+                }
+            if (!found) return false;
+            std::vector<objects::ObjectId> none;
+            early_unknown = !b.script_reinforce_done(7, none);
+            // obeying the zones: no reinforcement point within 1000 -> nil, the reserve leaves the pool again
+            refused = !b.script_reinforce(tm, type, 1, true, at, true, 6, host.random().synced());
+            pool_after_refusal = b.reserves(1).size();
+            units_before = b.units().size();
+            accepted = b.script_reinforce(tm, type, 1, true, at, false, 7, host.random().synced());
+            pool_after_drop = b.reserves(1).size();
+            added = !b.script_reinforce(tm, type, 1, false, Vec3{}, false, 8, host.random().synced());
+            pool_after_add = b.reserves(1).size();
+            start = b.frame();
+            return accepted;
+        }
+        if (!done && b.script_reinforce_done(7, result)) {
+            done = true;
+            done_frame = b.frame();
+            units_after = b.units().size();
+        }
+        return !done;
+    });
+    std::printf("  #1174 Reinforce_Unit land: pool %zu, obey refused %d (pool %zu), drop %d (pool %zu), done %d after %u frame(s) "
+                "with %zu object(s) (units %zu -> %zu); Add_Reinforcement nil %d, pool %zu\n",
+                pool_before, refused ? 1 : 0, pool_after_refusal, accepted ? 1 : 0, pool_after_drop, done ? 1 : 0,
+                done_frame - start, result.size(), units_before, units_after, added ? 1 : 0, pool_after_add);
+    CHECK(early_unknown && refused && pool_after_refusal == pool_before);
+    CHECK(accepted && pool_after_drop == pool_before && done && !result.empty() && units_after > units_before);
+    CHECK(added && pool_after_add == pool_before + 1);
+
+    bool s_accepted = false, s_done = false;
+    size_t s_units = 0;
+    std::vector<objects::ObjectId> s_result;
+    space_battle(
+        *d, 50,
+        [&](TacticalBattle& b, TacticalMode& tm, SimHost& host) {
+            if (b.frame() != 1) return true;
+            const size_t before = b.units().size();
+            s_accepted = b.script_reinforce(tm, tm.types().resolve_name("S10_Corvette"), 1, true, Vec3{0.0f, 0.0f, 0.0f}, true, 3,
+                                            host.random().synced());
+            s_done = b.script_reinforce_done(3, s_result);
+            s_units = b.units().size() - before;
+            return false;
+        },
+        0.0f);
+    std::printf("  #1174 Reinforce_Unit space: drop %d, done %d with %zu object(s), %zu new unit(s)\n", s_accepted ? 1 : 0,
+                s_done ? 1 : 0, s_result.size(), s_units);
+    CHECK(s_accepted && s_done && s_result.size() == 1 && s_units == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -924,6 +1004,8 @@ int main() {
     test_empty_side_human();
     std::printf("#1175: Spawn_From_Reinforcement_Pool takes the reserve out of the pool\n");
     test_spawn_from_pool();
+    std::printf("#1174: Lua Reinforce_Unit host\n");
+    test_script_reinforce();
     std::printf("trl2 t01: ground special weapon in space\n");
     test_ground_special_weapon();
     test_ground_special_weapon_retreat();  // #87

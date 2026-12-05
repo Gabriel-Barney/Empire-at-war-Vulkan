@@ -969,8 +969,10 @@ public:
     // (§35.4 item 3): a campaign battle refuses (NotAllowed) a type with Stay_In_Transport_During_Ground_Battle or one the
     // battle planet restricts; the "battle decided" gate stays [M]. Command phase, synced RNG. InvalidUnit when
     // `galactic_id` is not one of the player's reserves.
+    // `script` (#1174, Lua Reinforce_Unit through script_reinforce): the drop spot was already chosen, so the gate, the drop
+    // validity re-run and the campaign type refusals are skipped.
     commands::RejectReason order_reinforce(TacticalMode& mode, uint8_t player, objects::ObjectId galactic_id, float x, float y,
-                                           SimRng& rng);
+                                           SimRng& rng, bool script = false);
     // a1g t04 follow-up: land_drop_shape / drop_half_extents with this battle's data. The layout yaw of a side =
     // its entry-facing record (mode +0x288, TACTICAL_GAPS §4.2.2 item 1): the yaw of the defender's first Defending Forces
     // marker, of the chosen Attacker Entry marker (only with attacker start units), else 0.
@@ -1253,6 +1255,28 @@ public:
     // holds no such type (no undeployed reserve of `player` with that type).
     std::vector<objects::ObjectHandle> script_spawn_from_pool(TacticalMode& mode, objects::TypeIndex type, int32_t player, Vec3 position,
                                                               SimRng& rng);
+    // #1174 - Lua Reinforce_Unit(type, location | false, player [, ignore_rules [, obey_zones]]) (LuaReinforceCommandClass::
+    // Reinforce 0x6a0400, docs/re/REINFORCE_UNIT.md; ObjectBridge::reinforce). True = a drop was ordered and `block` (the
+    // BlockingStatus id) is recorded on the new reserve; false = Lua nil (retail returns nil on every refusal, and
+    // PGSpawnUnits' Process_Reinforcements retries). `false` location (Add_Reinforcement): in a campaign battle the type
+    // joins `player`'s pool, in skirmish nothing; nil either way. With a location the type joins the pool (0x27fad0, a
+    // built reserve [port: retail makes a galactic object in a campaign battle]) and is dropped from it at once:
+    // land - with obey_zones the room rule 0x2b03e0 first, then the drop spot search script_land_drop_spot, then the
+    // Reinforce drop (landing transport); space - no room rule, no spot search, the Reinforce space drop (hyperspace
+    // arrival) at the position. A refused drop takes the reserve back out of the pool.
+    bool script_reinforce(TacticalMode& mode, objects::TypeIndex type, int32_t player, bool has_location, Vec3 position,
+                          bool obey_zones, uint32_t block, SimRng& rng);
+    // #1174 - the block's units once its drop has finished: the reserve deployed and its timed landing (if any) past its
+    // unload (state 3, signal 0x19). `units` = the new top-level objects (a member's TEAM container once, else the unit),
+    // spawn order. False while waiting or for an unknown block.
+    bool script_reinforce_done(uint32_t block, std::vector<objects::ObjectId>& units) const;
+    // #1174 - 0x69fc40, the land drop spot of a script reinforcement of reserve `key` near `at` (within 1000). obey_zones:
+    // the reinforcement points (Reinforcement_Enabling_Radius > 0, owner allied to `player`, 0x39a2c0) within 1000, nearest
+    // first, each tried at 8 points (every 45 degrees from +X) on the circle of half its enabling radius, drop validity
+    // with the radius rule on. Otherwise rings of 0, 50, 100 .. < 1000 around `at`, 16 points each (22.5 degrees from +X;
+    // the centre once), validity forced (no radius rule). AI issuer validity [M]. False: no spot.
+    bool script_land_drop_spot(const TacticalMode& mode, int32_t player, objects::ObjectId key, Vec3 at, bool obey_zones,
+                               Vec3& out) const;
     const tactical::abilities::SpecialWeaponSystem& special_weapons() const { return l1_sw_; }
     const tactical::movement::HyperspaceDepartures& hyperspace() const { return l1_jumps_; }
     const tactical::movement::EngineControl& engines() const { return l1_engines_; }
@@ -2033,6 +2057,7 @@ public:
         uint8_t side = 0;  // 0 defender, 1 attacker
         bool reserve = false, starbase = false, structure = false, deployed = false;
         bool built = false;  // battle host: a pad UC / constructed object (no galactic counterpart)
+        uint32_t script_block = 0;  // #1174: the Reinforce_Unit block (ObjectBridge reinforcement id) that brought it in; 0 none
         float pop = 0.0f, power = 0.0f;
         uint32_t spawned = 0, alive = 0;
         // --- map placement (REMAINING_GAPS §3; tactical_battle_bt.cpp "map load" / "post-load placement") ---

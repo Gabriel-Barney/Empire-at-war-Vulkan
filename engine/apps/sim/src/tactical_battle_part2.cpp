@@ -544,7 +544,7 @@ bool TacticalBattle::reinforce_point_ok(const TacticalMode& mode, int32_t player
 }
 
 cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t player, objects::ObjectId galactic_id, float x, float y,
-                                                  SimRng& rng) {
+                                                  SimRng& rng, bool script) {
     using R = cmd::RejectReason;
     if (finished_ || !movement_) return R::NotAllowed;
     if (!std::isfinite(x) || !std::isfinite(y)) return R::InvalidPosition;
@@ -552,23 +552,27 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
         Participant& p = parts_[i];
         if (p.galactic_id != galactic_id || p.owner != static_cast<int32_t>(player) || !p.reserve || p.deployed) continue;
         // #1168: the one gate (owner, undeployed, switch, retreat, hold, room 0x2b03e0), every issuer and the HUD's read
-        if (const R r = reinforce_gate(static_cast<int32_t>(player), i, &mode); r != R::None) return r;
+        // #1174: a script drop (script_reinforce) has no gate: its room rule and spot were settled by the caller.
+        if (!script)
+            if (const R r = reinforce_gate(static_cast<int32_t>(player), i, &mode); r != R::None) return r;
         // #1169: space drop validity 0x4d6fd0 (TACTICAL_GAPS §4.2) - outside the box, inside a non-allied prevention radius,
         // fogged (force 1) or swept by an arrival -> refused.
-        if (space_ && !space_drop_valid(mode, static_cast<int32_t>(player), galactic_id, x, y, space_drop_facing_deg(player),
-                                        catalog_->space_reinforcement_sweep()))
+        if (space_ && !script &&
+            !space_drop_valid(mode, static_cast<int32_t>(player), galactic_id, x, y, space_drop_facing_deg(player),
+                              catalog_->space_reinforcement_sweep()))
             return R::InvalidPosition;
         if (!space_) {
             // a1h t06 (TACTICAL_GAPS §4.2.2 item 5): Execute re-runs the drop validity (force 0, landing rule on, movers
             // ignored only for an AI issuer); a refused drop is refused whole. Then the company layout around (x, y),
             // turned by the side's yaw - the slots just tested.
             const bool human = player < galaxy_->players().size() && galaxy_->players()[player].human;
-            if (!land_drop_valid(mode, static_cast<int32_t>(player), galactic_id, x, y, human, catalog_->use_reinforcement_points()))
+            if (!script && !land_drop_valid(mode, static_cast<int32_t>(player), galactic_id, x, y, human,
+                                            catalog_->use_reinforcement_points()))
                 return R::InvalidPosition;
             // a1i t05 (A1_READINGS §35.4 item 3): campaign refusals after the validity (silent): a type that stays in its
             // transport during ground battles, or one the battle planet restricts (0x373490). [port] A transport whose
             // contents hold such a type cannot be in the port's pool (it holds companies); the "battle decided" gate is [M].
-            if (reinforce_type_refused(p)) return R::NotAllowed;
+            if (!script && reinforce_type_refused(p)) return R::NotAllowed;
             const float yaw = drop_yaw(p.side);
             const LandDropShape shape = land_drop_shape(p.type);
             LandDropLayout lay = land_drop_layout(shape, x, y, yaw);
@@ -722,6 +726,115 @@ std::vector<objects::ObjectHandle> TacticalBattle::script_spawn_from_pool(Tactic
         return out;
     }
     return out;
+}
+
+// #1174 - Lua Reinforce_Unit host (docs/re/REINFORCE_UNIT.md).
+bool TacticalBattle::script_reinforce(TacticalMode& mode, objects::TypeIndex type, int32_t player, bool has_location, Vec3 position,
+                                      bool obey_zones, uint32_t block, SimRng& rng) {
+    if (finished_ || !galaxy_ || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return false;
+    objects::ObjectId key = objects::kNoObjectId;
+    if (!has_location) {
+        // Add_Reinforcement: only a campaign battle has a pool to add to (0x28aa00 null in skirmish); the call returns nil.
+        if (!cfg_.skirmish) add_built_reserve(player, static_cast<uint32_t>(type), key);
+        return false;
+    }
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || player > 0xFF) return false;
+    if (!add_built_reserve(player, static_cast<uint32_t>(type), key)) return false;
+    const auto part = static_cast<uint32_t>(parts_.size() - 1);
+    float x = position.x, y = position.y;
+    bool ok = true;
+    if (!space_) {
+        if (obey_zones) {  // the room rule 0x2b03e0, land only, only when obeying the rules
+            const float cap = land_population_cap(player, mode.primary(), mode.types());
+            ok = reinforce_room(parts_[part].pop, population_used(player), cap);
+        }
+        Vec3 spot{};
+        if (ok) ok = script_land_drop_spot(mode, player, key, position, obey_zones, spot);
+        x = spot.x;
+        y = spot.y;
+    }
+    if (ok) {
+        parts_[part].script_block = block;
+        ok = order_reinforce(mode, static_cast<uint8_t>(player), key, x, y, rng, true) == cmd::RejectReason::None;
+    }
+    if (!ok) parts_.pop_back();  // refused before anything spawned: the reserve leaves the pool again
+    return ok;
+}
+
+bool TacticalBattle::script_reinforce_done(uint32_t block, std::vector<objects::ObjectId>& units) const {
+    units.clear();
+    if (block == 0) return false;
+    for (uint32_t i = 0; i < parts_.size(); ++i) {
+        const Participant& p = parts_[i];
+        if (p.script_block != block) continue;
+        if (!p.deployed) return false;
+        for (const Landing& l : landings_)
+            if (l.participant == i && l.timed && l.state != 3) return false;  // the unload's signal 0x19 comes later
+        std::vector<uint32_t> seen;
+        for (const Unit& u : units_) {
+            if (u.participant != i) continue;
+            if (u.container != kNoContainer && u.container < containers_.size()) {
+                if (std::find(seen.begin(), seen.end(), u.container) != seen.end()) continue;
+                seen.push_back(u.container);
+                units.push_back(containers_[u.container].id);
+            } else {
+                units.push_back(u.id);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+bool TacticalBattle::script_land_drop_spot(const TacticalMode& mode, int32_t player, objects::ObjectId key, Vec3 at, bool obey_zones,
+                                           Vec3& out) const {
+    constexpr float kRange = 1000.0f;  // 0x447a0000, the Reinforce caller's radius
+    constexpr float kTwoPi = 6.2831855f;
+    const bool rp = catalog_->use_reinforcement_points();
+    auto ring_point = [](Vec3 c, float r, float a) {
+        float sn = 0.0f, cs = 1.0f;
+        dmath::sincos(a, sn, cs);
+        return Vec3{cs * r + c.x, sn * r + c.y, c.z};
+    };
+    if (obey_zones) {
+        // The reinforcement points in range, nearest first (a multiset on the squared distance: ties keep GOM order).
+        const objects::ObjectStore& st = mode.primary();
+        const objects::GameObjectTypes& types = mode.types();
+        std::vector<std::pair<float, objects::ObjectHandle>> near;
+        for (const objects::ObjectHandle h : st.all_objects()) {  // GOM list +0x2f0
+            if (!st.alive(h)) continue;
+            const objects::TypeIndex t = st.type(h);
+            if (t >= types.size() || !(types.get(t, objects::tags::Reinforcement_Enabling_Radius) > 0.0f)) continue;
+            const int32_t o = st.owner(h);
+            if (o < 0 || (o != player && combat_->is_enemy(player, o))) continue;  // 0x39a2c0: the owner is allied
+            const Vec3 q = st.position(h);
+            const float dx = at.x - q.x, dy = at.y - q.y, d2 = dx * dx + dy * dy;
+            if (d2 <= kRange * kRange) near.emplace_back(d2, h);
+        }
+        std::stable_sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& [d2, h] : near) {
+            const float r = types.get(st.type(h), objects::tags::Reinforcement_Enabling_Radius) / 2.0f;
+            for (float a = 0.0f; a < kTwoPi; a += 0.7853982f) {
+                const Vec3 p = ring_point(st.position(h), r, a);
+                if (land_drop_valid(mode, player, key, p.x, p.y, false, rp)) {
+                    out = p;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    for (float r = 0.0f; r < kRange; r += 50.0f) {
+        float a = 0.0f;
+        do {
+            const Vec3 p = ring_point(at, r, a);
+            if (land_drop_valid(mode, player, key, p.x, p.y, false, false)) {  // forced: no radius rule
+                out = p;
+                return true;
+            }
+        } while (r != 0.0f && (a += 0.3926991f) < kTwoPi);
+    }
+    return false;
 }
 
 namespace bo3split {
