@@ -203,6 +203,8 @@ void TacticalBattle::build_service_graph() {
     // ---- movement --------------------------------------------------------------------------------------------------
     g.add("motion_snap", kAll, kAll, [this] { snapshot_unit_motion(tick_.mode->primary()); });  // #357: the death clones' V
     g.add("move_tick", kAll, kAll, [this] { movement_->tick(frame_, *tick_.rng, *tick_.pf); });
+    // #1205: the TURRET of the units without a movement unit (tick_turrets' step for structures and satellites)
+    g.add("structure_turrets", kAll, kAll, [this] { structure_turret_service(tick_.mode->primary()); });
     g.add("move_commit", kAll, kAll, [this] { movement_->commit(tick_.mode->primary()); });
     g.add("pushed_clones", kAll, kAll, [this] { kill_pushed_clones(*tick_.mode, *tick_.rng); });  // s78n t20 batch 1
     // the arrival turn's clip plays (synced variant draws), ascending id

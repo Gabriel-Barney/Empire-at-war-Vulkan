@@ -7,6 +7,7 @@
 #include "alamo/core/sim_crc.hpp"
 
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/tactical/movement/turret.hpp"
 
 namespace alamo::tactical::movement {
 
@@ -14,14 +15,56 @@ namespace {
 constexpr int32_t kAnimDeploy = 0x19;    // ModelAnimType 25 (Deploy)
 constexpr int32_t kAnimUndeploy = 0x1A;  // 26 (Undeploy)
 
-// 0x386170: every component equal within 0.0001, negative values wrapped by +360 first.
+}  // namespace
+
 bool turret_angles_equal(const float* a, const float* b) {
     const auto w = [](float v) { return v < 0.0f ? v + 360.0f : v; };
     for (size_t k = 0; k < 3; ++k)
         if (std::fabs(w(a[k]) - w(b[k])) > 0.0001f) return false;
     return true;
 }
-}  // namespace
+
+void turret_step(float* cur, float* tgt, float& idle, bool& hold, bool& aim, const TurretParams& p, bool has_aim, float ax, float ay,
+                 float az, float px, float py, float pz, float body_yaw, float now) {
+    // Aim (0x632050): the host's aim point.
+    if (has_aim) {
+        // [inferred] target angles relative to the body: yaw toward the point (atan2 convention of the unit yaw),
+        // elevation the geometric one with up negative (LOB_SOLVER §3.6 sign).
+        const float dx = ax - px, dy = ay - py, dz = az - pz;
+        if (dx != 0.0f || dy != 0.0f) tgt[2] = wrap_deg(dmath::atan2(dy, dx) * (180.0f / dmath::kPiF) - body_yaw);
+        tgt[1] = -dmath::atan2(dz, std::sqrt(dx * dx + dy * dy)) * (180.0f / dmath::kPiF);
+        aim = true;
+    } else {
+        aim = false;
+    }
+    if (!aim) {  // idle return
+        if (!turret_angles_equal(cur, p.rest)) {
+            if (!hold) {  // first idle frame: hold where it is
+                hold = true;
+                for (size_t k = 0; k < 3; ++k) tgt[k] = cur[k];
+                idle = now;
+            } else if (now - idle > p.rest_delay) {
+                for (size_t k = 0; k < 3; ++k) tgt[k] = p.rest[k];
+                idle = 0.0f;
+            }
+        } else {
+            hold = false;
+        }
+    }
+    // Motion: at most Turret_Rotate_Speed degrees per frame (no frame-time scaling); x never moves.
+    const float s = p.speed;
+    const float de = tgt[1] - cur[1];
+    cur[1] = std::fabs(de) <= s ? tgt[1] : cur[1] + (de > 0.0f ? s : -s);
+    const float dyaw = wrap_deg(tgt[2] - cur[2]);
+    const float yaw = wrap_deg(std::fabs(dyaw) <= s ? tgt[2] : cur[2] + (dyaw > 0.0f ? s : -s));
+    cur[2] = std::clamp(yaw, -p.extent, p.extent);
+}
+
+int8_t turret_aim_state(const float* cur, const float* tgt, bool aim, float extent) {
+    if (!aim) return -1;
+    // the aim state (0x386170 equality: negatives wrapped by +360, within 0.0001)
+    return std::fabs(tgt[2]) > extent ? int8_t{-2} : turret_angles_equal(cur, tgt) ? int8_t{1} : int8_t{0};  // -2 cannot aim
+}
 
 bool MovementSystem::turret_at_rest(const Unit& u) const {
     if (turret_rest_) return turret_rest_(u.d.id);
@@ -51,48 +94,18 @@ void MovementSystem::tick_turrets(uint32_t frame) {
     if (cfg_.mode != MoveMode::Land) return;  // [port] the space TURRET aim stays unmodelled (aimed at once)
     for (Unit& u : units_) {
         if (!u.d.turret) continue;
-        const float* rest = turret_rest_angle(u);
-        // Aim (0x632050): the host's aim point. [inferred] Nothing aims during a deploy transition (0x18 / 0x1A: the
-        // weapon holds fire, kUnitDeployTransition), so the forced recentre of the deploy pass is not undone here.
+        // [inferred] Nothing aims during a deploy transition (0x18 / 0x1A: the weapon holds fire, kUnitDeployTransition),
+        // so the forced recentre of the deploy pass is not undone here.
         const bool transition = u.deploy == LocoState::WalkDeploying || u.deploy == LocoState::WalkUndeploying;
-        float ax = 0.0f, ay = 0.0f, az = 0.0f;
-        tactical::Vec3 aim{};
-        if (!transition && eng_->turret_aim(u.d.id, aim)) {
-            ax = aim.x;
-            ay = aim.y;
-            az = aim.z;
-            // [inferred] target angles relative to the body: yaw toward the point (atan2 convention of the unit yaw),
-            // elevation the geometric one with up negative (LOB_SOLVER §3.6 sign).
-            const float dx = ax - u.m.pos.x, dy = ay - u.m.pos.y, dz = az - u.z;
-            if (dx != 0.0f || dy != 0.0f) u.ttgt[2] = wrap_deg(dmath::atan2(dy, dx) * (180.0f / dmath::kPiF) - u.m.yaw);
-            u.ttgt[1] = -dmath::atan2(dz, std::sqrt(dx * dx + dy * dy)) * (180.0f / dmath::kPiF);
-            u.taim = true;
-        } else {
-            u.taim = false;
-        }
-        if (!u.taim) {  // idle return
-            if (!turret_angles_equal(u.tcur, rest)) {
-                if (!u.thold) {  // first idle frame: hold where it is
-                    u.thold = true;
-                    for (size_t k = 0; k < 3; ++k) u.ttgt[k] = u.tcur[k];
-                    u.tidle = now;
-                } else if (now - u.tidle > u.d.turret_rest_delay) {
-                    for (size_t k = 0; k < 3; ++k) u.ttgt[k] = rest[k];
-                    u.tidle = 0.0f;
-                }
-            } else {
-                u.thold = false;
-            }
-        }
-        // Motion: at most Turret_Rotate_Speed degrees per frame (no frame-time scaling); x never moves.
-        const float s = u.d.turret_speed;
-        const float de = u.ttgt[1] - u.tcur[1];
-        u.tcur[1] = std::fabs(de) <= s ? u.ttgt[1] : u.tcur[1] + (de > 0.0f ? s : -s);
-        const float dyaw = wrap_deg(u.ttgt[2] - u.tcur[2]);
-        const float yaw = wrap_deg(std::fabs(dyaw) <= s ? u.ttgt[2] : u.tcur[2] + (dyaw > 0.0f ? s : -s));
+        tactical::Vec3 at{};
+        const bool has_aim = !transition && eng_->turret_aim(u.d.id, at);
         const bool deployed = u.deploy == LocoState::WalkDeploying || u.deploy == LocoState::WalkDeployed;
-        const float ext = deployed ? u.d.turret_deployed_extent : u.d.turret_extent;
-        u.tcur[2] = std::clamp(yaw, -ext, ext);
+        TurretParams p;
+        p.speed = u.d.turret_speed;
+        p.extent = deployed ? u.d.turret_deployed_extent : u.d.turret_extent;
+        p.rest_delay = u.d.turret_rest_delay;
+        p.rest = turret_rest_angle(u);
+        turret_step(u.tcur, u.ttgt, u.tidle, u.thold, u.taim, p, has_aim, at.x, at.y, at.z, u.m.pos.x, u.m.pos.y, u.z, u.m.yaw, now);
     }
 }
 

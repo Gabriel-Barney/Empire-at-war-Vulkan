@@ -98,6 +98,7 @@
     SAVED(dummies_, state, hashed) \
     SAVED(death_clones_, state, hashed) \
     SAVED(spin_wrecks_, state, hashed) \
+    SAVED(structure_turrets_, state, hashed) \
     REBUILT(clone_models_, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(background_, "#109: set by the host that starts the battle, the same on a rebuild") \
     SAVED(effects_, state, "unhashed: attached damage effects for the renderer (attached_effects -> sim_snapshot)") \

@@ -1,6 +1,7 @@
 // movement_system: part 1 (bo3 t03 split; shared code in movement_system_internal.hpp).
 #include "movement_system_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/tactical/movement/turret.hpp"
 
 namespace alamo::tactical::movement {
 
@@ -530,13 +531,9 @@ UnitView MovementSystem::view(ObjectId id) const {
     v.wt_rate = u->m.wt_rate;
     v.turret_elevation = u->tcur[1];  // S8 t24
     v.turret_yaw = u->tcur[2];
-    if (u->d.turret && u->taim) {  // the aim state (0x386170 equality: negatives wrapped by +360, within 0.0001)
+    if (u->d.turret) {  // turret.hpp (-1 while not aiming)
         const bool dep = u->deploy == LocoState::WalkDeploying || u->deploy == LocoState::WalkDeployed;
-        const float ext = dep ? u->d.turret_deployed_extent : u->d.turret_extent;
-        const auto w = [](float a) { return a < 0.0f ? a + 360.0f : a; };
-        bool eq = true;
-        for (size_t k = 0; k < 3; ++k) eq = eq && std::fabs(w(u->tcur[k]) - w(u->ttgt[k])) <= 0.0001f;
-        v.turret_aim = std::fabs(u->ttgt[2]) > ext ? int8_t{-2} : eq ? int8_t{1} : int8_t{0};  // -2 cannot aim
+        v.turret_aim = turret_aim_state(u->tcur, u->ttgt, u->taim, dep ? u->d.turret_deployed_extent : u->d.turret_extent);
     }
     return v;
 }
