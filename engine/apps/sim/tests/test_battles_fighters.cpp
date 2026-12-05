@@ -912,6 +912,8 @@ void test_fighter_station_dies() {
             // before the squadron's auto attack starts (with them ordered at frame 3 it died at frame 27, stream-dependent).
             if (pushed && !attackers.empty()) {
                 CHECK(b->order_attack(*tm, 0, attackers, station, fb.host->random().synced()) == R::None);
+                // #1205: a player's space attack order names the station as each ship's formation attack goal, as the AI's
+                for (const objects::ObjectId a : attackers) CHECK(b->combat().attack_goal(a) == station);
                 attackers.clear();
             }
             if (b->frame() > 8000) break;

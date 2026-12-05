@@ -1084,10 +1084,14 @@ void test_battle_attack_team() {
                 CHECK(b->combat().ordered_target(a) == nearest(a, ms));
                 CHECK(b->combat().attack_goal(a) == b->combat().ordered_target(a));
             }
-            // the human order (replaces the AI's): accepted the same way
+            // the human order (replaces the AI's): accepted the same way. #1205: it names the pick as the formation attack goal
+            // too (cleared first, so the AI's goal can't stand in for it)
+            for (const objects::ObjectId a : attackers)
+                const_cast<alamo::tactical::combat::CombatSystem&>(b->combat()).set_attack_goal(a, alamo::tactical::combat::kNoObject, -1);
             CHECK(b->order_attack(*tm, 1, attackers, target, host.random().synced()) == R::None);
             for (const objects::ObjectId a : attackers) {
                 CHECK(b->combat().ordered_target(a) == nearest(a, ms));
+                CHECK(b->combat().attack_goal(a) == b->combat().ordered_target(a));
                 first_picks.push_back(b->combat().ordered_target(a));
             }
             CHECK(b->order_attack(*tm, 1, attackers, attackers.front(), host.random().synced()) == R::InvalidTarget);  // own unit

@@ -1592,10 +1592,15 @@ uint32_t TacticalBattle::exec_attack(TacticalMode& mode, std::span<const objects
             // kept unlocked), the others the set path (locked); the object is the formation's attack goal, so path B locks
             // it in weapon range. [port] a TEAM container target keeps the ordered slot (TeamAttack re-picks through it).
             (void)combat_->order_attack_issue(u->id, tu->id, hp);
-            combat_->set_attack_goal(u->id, tu->id, hp);
         } else {
             combat_->order_attack(u->id, tu->id, ct ? -1 : hp);
         }
+        // #1205: the order's object block makes the target the unit's formation attack goal on every path, as the AI's
+        // (tactical_battle_ai_orders.cpp). Service_Land 0x634810 reads it through the locomotor's formation (obj +0xa8
+        // -> +0x1f0, 0x41a2e0) [M]; the space hardpoint step is the port's (TACTICAL_COMBAT §2.9). Without it a player's
+        // space order never ran the formation hardpoint step, and a limited TURRET dropped a player-ordered team pick
+        // instead of turning.
+        combat_->set_attack_goal(u->id, tu->id, ct ? -1 : hp);
         if (ct) team_attack_set(u->id, ct->id, tu->id, false);
         const objects::ObjectId block = ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id;
         if (!movement_locked(u->id))  // an object block (flags 0); a locked unit keeps its formation (as Move_To)
