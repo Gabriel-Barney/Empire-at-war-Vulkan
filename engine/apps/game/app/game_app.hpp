@@ -907,6 +907,10 @@ private:
     void planet_popup_state(const galactic::GalacticSim& g, PlanetIndex pi, ui::EncyclopediaEntry& e) const;
     // #1030 (0x2f0af0 [H]): a hovered map weather icon's pop-up key, kEncyWeatherKey | the planet's id.
     static constexpr uint32_t kEncyWeatherKey = 0xC0000000u;
+    // #724 (0x2e0c20 [H]): a hovered corruption choice button's pop-up key, kEncyCorruptKey | the option index; the
+    // entries are the open corruption panel's CorruptionOption::tooltip (build_panels).
+    static constexpr uint32_t kEncyCorruptKey = 0xB0000000u;
+    std::vector<ui::EncyclopediaEntry> corrupt_tips_;
     // P4 host: the FoC galactic panels follow GameSession::special_dialog() (opened by a SpecialDialog event of the local
     // player); panel_preview_ = a presentation-only black-market preview of the smoke (no sim dialog, clicks ignored).
     uint32_t panel_kind() const;

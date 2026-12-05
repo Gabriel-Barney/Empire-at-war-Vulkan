@@ -234,6 +234,7 @@ WeatherLines planet_weather_lines(std::string_view name_field, std::string_view 
 // separated): the choice button icon, the name and benefit text ids and the mission requirement icon.
 struct CorruptionChoiceArt {
     std::vector<std::string> icon, name, benefit, requirement_icon;
+    std::vector<std::string> encyclopedia;  // #724: Corruption_Choice_Encyclopedia (getter 0x2c7c10), set by the host
     static CorruptionChoiceArt from(std::string_view icon, std::string_view name, std::string_view benefit,
                                     std::string_view requirement_icon);
     static std::string_view at(const std::vector<std::string>& list, int32_t type);  // "" past the list (as the getters)
@@ -247,6 +248,13 @@ struct PlanetAbilityRow {
     ui::Rgba8 color{255, 255, 255, 255};
 };
 std::vector<PlanetAbilityRow> planet_ability_legend(std::string_view icons, std::string_view text_ids, std::string_view rgbs);
+// #724 (galactic tooltip 0x2e0c20 for corrupt_button_icon_a/b/c [H]): the corruption choice button's pop-up - icon =
+// Corruption_Mission_Requirement_Icon_Name[type], title = Corruption_Choice_Name[type], body = the planet type's
+// Corruption_N_Mission_Briefing text id, else Corruption_Choice_Encyclopedia[type]. Ids, not localised.
+struct CorruptionChoiceTip {
+    std::string_view icon, title_id, body_id;
+};
+CorruptionChoiceTip corruption_choice_tip(const CorruptionChoiceArt& art, int32_t type, std::string_view mission_briefing);
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.End_Control_Transition_Radar_Event", capture complete 0x500e30): a
 // capture point whose owner changed raises the type's radar event for a local listener friendly to the old or the new
 // owner.

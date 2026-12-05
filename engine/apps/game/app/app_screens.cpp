@@ -1185,6 +1185,12 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 object = id;
                 type = t;
             }
+    // #724 (0x2e0c20 [H]): a hovered corruption choice button (corrupt_button_icon_a/b/c) shows its choice's pop-up.
+    if (component < 0 && corruption_.open() && corruption_.hover_component() >= 0) {
+        component = corruption_.hover_component();
+        object = kEncyCorruptKey | static_cast<uint32_t>(corruption_.hover_option());
+        type = objects::kNone;
+    }
     // ui4 t07 (HUD_GAPS §2.2): a hovered build pad or queue hologram shows its type's pop-up (keyed kEncyTypeKey | type: it
     // has no object), an organiser / land-forces unit pad its unit's.
     if (component < 0 && screen() == Screen::Galactic && routed_.hover_component >= 0) {
@@ -1226,6 +1232,13 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (shown == 0 || ency_.stage() == ui::EncyclopediaPanel::Stage::Hidden) return;
     const ui::HudLayout& layout = screen() == Screen::Battle ? ui_.tactical_hud.layout() : ui_.galactic_hud.layout();
     const bool weather = screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyWeatherKey;
+    if ((shown & 0xF0000000u) == kEncyCorruptKey) {
+        const size_t i = shown & 0x0FFFFFFFu;
+        if (i < corrupt_tips_.size() && !corrupt_tips_[i].header.empty() &&
+            ency_.build(dl, canvas, corrupt_tips_[i], layout, ui_.faction_alt()).x > 0.0f)
+            ++ency_shown_;
+        return;
+    }
     if (std::optional<ui::EncyclopediaEntry> fleet = screen() == Screen::Galactic && !weather ? fleet_summary_entry(shown) : std::nullopt) {
         if (ency_.build(dl, canvas, *fleet, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
         return;
@@ -1625,6 +1638,8 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     cf.planet_subtitle = pd.title;
     cf.defiler_text = pd.hero;
     cf.options = pd.corruption;  // P4 host: requirement n/m rows, enabled by corruption_requirements (all four checks)
+    corrupt_tips_.clear();
+    for (const ui::CorruptionOption& o : pd.corruption) corrupt_tips_.push_back(o.tooltip);
     corruption_.build(cf);
     ui::HackFrame kf;
     frame_of(kf, show && kind == galactic::kSpecialHack);

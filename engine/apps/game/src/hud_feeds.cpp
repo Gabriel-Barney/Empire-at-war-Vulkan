@@ -328,6 +328,14 @@ std::vector<PlanetAbilityRow> planet_ability_legend(std::string_view icons, std:
     return out;
 }
 
+CorruptionChoiceTip corruption_choice_tip(const CorruptionChoiceArt& art, int32_t type, std::string_view mission_briefing) {
+    CorruptionChoiceTip t;
+    t.icon = CorruptionChoiceArt::at(art.requirement_icon, type);
+    t.title_id = CorruptionChoiceArt::at(art.name, type);
+    t.body_id = !mission_briefing.empty() ? mission_briefing : CorruptionChoiceArt::at(art.encyclopedia, type);
+    return t;
+}
+
 WeatherLines planet_weather_lines(std::string_view name_field, std::string_view info_field) {
     return {first_word(name_field), first_word(info_field)};
 }

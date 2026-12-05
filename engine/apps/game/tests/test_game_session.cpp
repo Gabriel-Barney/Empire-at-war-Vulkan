@@ -1174,6 +1174,27 @@ void corruption_choice_art_test() {
     CHECK(A::at(a.requirement_icon, 0).empty() && A::at(a.icon, -1).empty() && A::at(a.icon, 2).empty());
 }
 
+// #724 (galactic tooltip 0x2e0c20 for corrupt_button_icon_a/b/c [H]): the choice button's pop-up takes the requirement
+// icon and the choice name of its type, and as its body the planet type's Corruption_1_Mission_Briefing /
+// Corruption_2_Mission_Briefing / Corruption_3_Mission_Briefing text id (CorruptionChoiceDef::mission_briefing), else
+// Corruption_Choice_Encyclopedia[type].
+// ledger: verifies GameObjectType.Corruption_1_Mission_Briefing
+// ledger: verifies GameObjectType.Corruption_2_Mission_Briefing
+// ledger: verifies GameObjectType.Corruption_3_Mission_Briefing
+// ledger: verifies GameConstants.Corruption_Choice_Encyclopedia
+void corruption_choice_tip_test() {
+    game::CorruptionChoiceArt a = game::CorruptionChoiceArt::from("", "TEXT_CORRUPTION_ASSASSINATION TEXT_CORRUPTION_PIRACY", "",
+                                                                  "i_req_a.tga, i_req_p.tga");
+    a.encyclopedia = game::CorruptionChoiceArt::from("TEXT_CORRUPTION_ASSASSINATION_ENCYCLOPEDIA\n TEXT_CORRUPTION_PIRACY_ENCYCLOPEDIA", "",
+                                                     "", "").icon;
+    const game::CorruptionChoiceTip b = game::corruption_choice_tip(a, 1, "TEXT_CORRUPTION_AETENII_STORY_PIRACY");
+    CHECK(b.icon == "i_req_p.tga" && b.title_id == "TEXT_CORRUPTION_PIRACY" && b.body_id == "TEXT_CORRUPTION_AETENII_STORY_PIRACY");
+    const game::CorruptionChoiceTip e = game::corruption_choice_tip(a, 1, "");
+    CHECK(e.body_id == "TEXT_CORRUPTION_PIRACY_ENCYCLOPEDIA" && e.title_id == "TEXT_CORRUPTION_PIRACY");
+    const game::CorruptionChoiceTip n = game::corruption_choice_tip(a, 5, "");
+    CHECK(n.icon.empty() && n.title_id.empty() && n.body_id.empty());
+}
+
 // mcx4 t14 (legacy docs/re/MCX4_T14_RE_ANSWERS.md): End_Control_Transition_Radar_Event on an owner change seen by a listener
 // friendly to either side.
 // ledger: verifies GameObjectType.End_Control_Transition_Radar_Event
@@ -4712,6 +4733,7 @@ int main() {
     game_over_art_test();           // mcx4 t14
     planet_weather_lines_test();    // mcx4 t14
     planet_ability_legend_test();   // #724
+    corruption_choice_tip_test();   // #724
     commander_icon_test();          // mcx4 t14
     corruption_choice_art_test();   // mcx4 t14
     control_transition_ping_test(); // mcx4 t14
