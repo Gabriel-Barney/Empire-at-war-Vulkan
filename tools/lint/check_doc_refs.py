@@ -16,6 +16,12 @@ document (docs/LEGACY_DOCS.md, "Reference convention"):
   docs/MODS.md "H"    for the authoritative documents (AUTHORITATIVE), a quoted heading right after the path must be
                       one of the document's headings, and a numbered section (`§5.1`, `section 3`, `5.1`) is reported:
                       their headings are not numbered, so a number is an old-document citation.
+                      Two more shapes are checked the same way (headings only, not numbers):
+                        wrapped   the path ends its line (after it only a closing backtick, a comma or spaces) and the
+                                  next line, after its indentation and one comment prefix (`#`, `//`, `*`, `--`, `;`,
+                                  `>`), starts with the quoted heading(s);
+                        before    `"Heading" in docs/MODS.md` (also with the path in backticks): one quoted heading,
+                                  the word `in`, then the path, on one line.
 
 A line that carries the marker `doc-ref-ok` is not checked (for literal fixtures that look like citations).
 Exit 1 on any finding, 0 otherwise.
@@ -50,6 +56,9 @@ BARE_CAPS = re.compile(r'[A-Z0-9][A-Z0-9_]*\.md')
 LEGACY_ROW = re.compile(r'\]\(https://github\.com/[^/\s]+/[^/\s]+/blob/[0-9a-f]{40}/([^)\s]+\.md)\)')
 QT = r'(?:' + BS + BS + r'"([^"' + BS + BS + r']{1,100})' + BS + BS + r'"|"([^"\n]{1,100})"|\'([^\'\n]{1,100})\')'
 HEADINGS_AFTER = re.compile(r'`?,?[ \t]+' + QT + r'((?:,[ \t]+' + QT + r')*)')
+HEADING_BEFORE = re.compile(QT + r'[ \t]+in[ \t]+`?$')
+WRAP_TAIL = re.compile(r'`?,?[ \t]*$')
+CONTINUATION = re.compile(r'[ \t]*(?:#+|//+|\*|--|;+|>)?[ \t]*')
 NUMBERED_AFTER = re.compile(r'`?,?[ \t]+(?:§[ \t]?\d|sections?[ \t]+\d|\d+\.\d|\d+(?:[ \t]|,|\)|$))')
 
 
@@ -119,7 +128,8 @@ def check(root, excludes=(), quiet=False):
         except (UnicodeDecodeError, OSError):
             continue
         scanned += 1
-        for n, line in enumerate(text.split('\n'), 1):
+        lines = text.split('\n')
+        for n, line in enumerate(lines, 1):
             if '.md' not in line or MARKER in line:
                 continue
             for m in REF.finditer(line):
@@ -141,7 +151,7 @@ def check(root, excludes=(), quiet=False):
                         continue  # a path outside this tree (third-party, build output, relative)
                     if path in present:
                         if path in heads:
-                            findings += check_headings(where, path, line[e:], heads[path])
+                            findings += cited_headings(where, path, line, s, e, lines, n, heads[path])
                         continue
                     if path in legacy:
                         findings.append(f'{where}: {path} is a legacy document: cite it as `legacy {path}`')
@@ -153,7 +163,7 @@ def check(root, excludes=(), quiet=False):
                 if path in md_names:
                     full = 'docs/' + path
                     if full in heads:
-                        findings += check_headings(where, full, line[e:], heads[full])
+                        findings += cited_headings(where, full, line, s, e, lines, n, heads[full])
                     continue
                 if path in legacy_by_name:
                     findings.append(f'{where}: bare {path}: cite `legacy {" or ".join(sorted(legacy_by_name[path]))}`')
@@ -164,14 +174,33 @@ def check(root, excludes=(), quiet=False):
     return findings
 
 
-def check_headings(where, doc, after, heads):
+def cited_headings(where, doc, line, s, e, lines, n, heads):
+    """The heading checks for one citation of an authoritative document at line[s:e] (line n of lines, 1-based):
+    headings after the path on the same line, else on the next line when the path ends its line (wrapped), plus a
+    heading written before the path (`"H" in doc`)."""
+    out = check_headings(where, doc, line[e:], heads)
+    if WRAP_TAIL.fullmatch(line[e:]) and n < len(lines) and MARKER not in lines[n]:
+        nxt = ' ' + lines[n][CONTINUATION.match(lines[n]).end():]
+        w = HEADINGS_AFTER.match(nxt)
+        # A quoted heading followed by `in` starts a heading-before citation of its own, not the wrapped tail.
+        if w and not re.match(r'[ \t]+in[ \t]', nxt[w.end():]):
+            out = check_headings(f'{where}-{n + 1}', doc, nxt, heads, numbers=False)
+    b = HEADING_BEFORE.search(line[:s])
+    if b:
+        h = next(g for g in b.groups()[0:3] if g is not None)
+        if h not in heads:
+            out.append(f'{where}: {doc} has no heading "{h}"')
+    return out
+
+
+def check_headings(where, doc, after, heads, numbers=True):
     m = HEADINGS_AFTER.match(after)
     if m:
         cited = [next(g for g in m.groups()[0:3] if g is not None)]
         for q in re.finditer(QT, m.group(4) or ''):
             cited.append(next(g for g in q.groups() if g is not None))
         return [f'{where}: {doc} has no heading "{h}"' for h in cited if h not in heads]
-    if NUMBERED_AFTER.match(after):
+    if numbers and NUMBERED_AFTER.match(after):
         return [f'{where}: {doc} is cited with a section number; its headings are not numbered (cite "Heading")']
     return []
 
@@ -183,18 +212,26 @@ def selftest():
         'docs/re/HERE.md': '# Here\n',
         'engine/ok.cpp': ('// legacy docs/re/OLD.md §3, docs/re/HERE.md, HERE.md, docs/MODS.md "File resolution order"\n'
                           '// `docs/MODS.md` "File resolution order", vendor/docs/license.md, build/x.md, <CATALOG.md>\n'
-                          '// legacy `docs/re/OLD.md` 2.1; README.md; docs/MODS.md, then docs/re/OLD.md doc-ref-ok\n'),
+                          '// legacy `docs/re/OLD.md` 2.1; README.md; docs/MODS.md, then docs/re/OLD.md doc-ref-ok\n'
+                          '// see (docs/MODS.md\n'
+                          '//   "File resolution order") and `docs/MODS.md`,\n'
+                          '// 3 more lines; "File resolution order" in `docs/MODS.md` then "x" and MODS.md\n'),
+        'tools/ok.py': '# wrapped (docs/MODS.md\n# "File resolution order"), "File resolution order" in MODS.md\n',
         'engine/bad.cpp': ('// docs/re/OLD.md\n'                               # 1: legacy without prefix
                            '// OLD.md\n'                                       # 2: bare legacy name
                            '// legacy docs/re/GONE.md\n'                       # 3: legacy not listed
                            '// docs/NOPE.md\n'                                 # 4: missing
                            '// docs/MODS.md §3.2\n'                            # 5: numbered section
                            '// docs/MODS.md "No such heading"\n'               # 6: unknown heading
-                           '// docs/MODS.md "File resolution order", "Nope"\n'),  # 7: second heading unknown
+                           '// docs/MODS.md "File resolution order", "Nope"\n'  # 7: second heading unknown
+                           '// wrapped (docs/MODS.md\n'                       # 8-9: wrapped, heading unknown
+                           '//   "Not here")\n'
+                           '// "Not here" in docs/MODS.md\n'                  # 10: heading before the path unknown
+                           '// "Not here" in `MODS.md`\n'),                   # 11: same, bare name
         'README.md': 'x\n',
     }
     want = {'engine/bad.cpp:1', 'engine/bad.cpp:2', 'engine/bad.cpp:3', 'engine/bad.cpp:4', 'engine/bad.cpp:5',
-            'engine/bad.cpp:6', 'engine/bad.cpp:7'}
+            'engine/bad.cpp:6', 'engine/bad.cpp:7', 'engine/bad.cpp:8-9', 'engine/bad.cpp:10', 'engine/bad.cpp:11'}
     with tempfile.TemporaryDirectory() as d:
         for rel, text in cases.items():
             p = os.path.join(d, *rel.split('/'))
