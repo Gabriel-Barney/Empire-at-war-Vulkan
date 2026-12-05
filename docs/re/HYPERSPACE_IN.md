@@ -3,7 +3,7 @@
 Asked in #1171 (audit F6). Read from the retail FoC Ghidra export. The addresses are RVAs of that binary.
 
 The port already had the arrival's timer (the state-4 timer, its synced draw, the hold, the finish at frame 150). This
-page adds what the timer drives: the start point, the motion, the hiding and the effect.
+page adds what the timer drives: the start point, the motion, the hiding and the REVEAL suspension.
 
 ## Start: vf82 0x6251d0 (SimpleSpace) [H]
 
@@ -40,12 +40,12 @@ timer == -1:  timer = clamp(int(1, 4) + 5 * trunc(4 f), 0, 24)          (one syn
 hold (0x140b27d5f, LINK_TACTICAL P9 == 2):  model hidden; nothing else (timer frozen)
 timer += 1
 timer > 149:  finish 0x624dc0
-timer < 25:   model hidden; the effect 0x18 is started (vf 0xc0) once
+timer < 25:   model hidden; the REVEAL behaviour (0x18) is suspended (vf 0xc0) unless it already is
 else:
   invulnerable and timer < 35: model hidden
   timer == 35: the arrival sound (0x2d5320); the model is shown unless fogged for the local player;
                if invulnerable: flag 6 cleared, an engine kick (115 / (4 FPS)) and effect 0x4b
-  timer == 120: the effect 0x18 is stopped (vf 0xb8)
+  timer == 120: the REVEAL behaviour is resumed (vf 0xb8)
   position += dir * speed[timer]                                           (0x14049d400; 0 past 149)
   not invulnerable and the model hidden and |position - target| < 7000: the model is shown
 ```
@@ -76,7 +76,29 @@ signal 0x19 (the AI's reinforce block). This is the port's `arrival_service` fin
 ## Fighters
 
 FIGHTER_LOCOMOTOR's state 4 (0x6269f0) is the same motion without the draw, the hold test or the invulnerable branch: hidden
-below 25, the sound at 45, the effect stopped at 120, the move by the same table, shown within 7000.
+below 25, the sound at 45, REVEAL resumed at 120, the move by the same table, shown within 7000.
+
+## The REVEAL suspension [H]
+
+The "effect" at vf 0x10(0x18) is not a particle. `vf 0x10(id)` on a game object returns its behaviour of that type
+(the same call fetches INVULNERABLE, 0x4b, at frame 35), and 0x18 is REVEAL: `RevealBehaviorClass` (vtable 0x891538)
+answers 0x18 in its slot 3 (0x5370d0). Slots 0xc0 and 0xb8 are BehaviorClass's own, shared by every behaviour:
+
+```text
+vf 0xc0 0x4c30b0   +0x3c = max(+0x3c + 1, 0)        suspend
+vf 0xb8 0x4c30a0   +0x3c = max(+0x3c - 1, 0)        resume
+0x4c36f0           +0x3c > 0                        suspended
+0x4c3700           +0x3c == 0                       enabled
+```
+
+The object service 0x3a6b80 walks the object's behaviours (+0x278, count +0x290, last first) and calls a behaviour's
+service (vf 0x30) only when it is due (+0x30) and 0x4c3700 says enabled. So from state 4's first frame below 25 to frame
+120 the ship's fog source is not serviced: it neither follows the ship nor goes away, and reveals what it revealed
+before. Nothing on this path (vf82 0x6251d0, state 5 0x627590, state 4, the finish 0x624dc0) creates a particle. The
+finish also touches HIDE_WHEN_FOGGED (0x19).
+
+With the port's f = 0.5 the first state-4 timer is 11 to 14, so every arrival suspends. Retail's drawn 24 (first timer
+25) would skip the suspension, and the resume at 120 would then clamp at 0.
 
 ## Port
 
@@ -84,7 +106,9 @@ below 25, the sound at 45, the effect stopped at 120, the move by the same table
   each state-4 frame from 25 adds `dir * speed[timer]`. The finish puts it on the target.
 - `TacticalBattle::arrival_hidden(id)` is the hide switch. The snapshot fill adds it to the script-hide switch, so the
   renderer does not draw the ship, its particles, its blip or its pick. [port] the fog test at 35 is the fog pass's.
-- The effect 0x18 is the locomotor's hyperspace effect object (vf 0x10(0x18)). [L] which particle it plays was not traced.
-  The port does not draw it.
+- `TacticalBattle::arrival_reveal_suspended(id)`: 1 <= timer < 120. The fog pass skips a suspended unit's REVEAL
+  service, so its source stays where it last revealed. [port] the timer test relies on f = 0.5 (above); a real f would
+  need a saved flag. [M] the order of the locomotor and REVEAL inside one object's service: the port's fog pass runs
+  after the arrivals, so the suspension starts and ends on the frame its timer changes.
 - [port] f stays 0.5. Retail's f comes from the camera's distance to each arrival line (`CLD` / `IHyperD` debug
   text), which a headless sim does not have.

@@ -254,6 +254,10 @@ void TacticalBattle::fog_service_sources(const objects::ObjectStore& store) {
     std::vector<Op> ops(n);
     std::vector<uint8_t> use(n, 0);
     const bool reveal = fog_reveal_beh_ != objects::kNoBehavior;
+    std::vector<objects::ObjectId> suspended;  // #1171: arriving ships whose REVEAL is suspended (sorted)
+    for (const ArrivalRec& r : arrivals_)
+        if (r.container == 0xFFFFFFFFu && r.timer >= 1 && r.timer < 120) suspended.push_back(r.id);  // arrival_reveal_suspended
+    std::sort(suspended.begin(), suspended.end());
     if (fog_mode_ && reveal)  // exactly the units fog_object_of runs for (live, REVEAL): the same entries it would fill
         for (const Unit& u : units_)
             if (u.alive && !u.retreated && store.alive(u.h) && store.has_behavior(u.h, fog_reveal_beh_))
@@ -269,6 +273,8 @@ void TacticalBattle::fog_service_sources(const objects::ObjectStore& store) {
                 continue;
             }
             if (!reveal || !store.has_behavior(u.h, fog_reveal_beh_)) continue;
+            // #1171: a hyperspace arrival suspends the REVEAL behaviour (frames 1 to 119): not serviced, the source as it was.
+            if (std::binary_search(suspended.begin(), suspended.end(), u.id)) continue;
             const objects::TypeIndex t = store.type(u.h);
             use[i] = 1;
             x.setup_only = t < catalog_->types().size() && catalog_->types().get(t, objects::tags::Reveal_During_Setup_Phase_Only);

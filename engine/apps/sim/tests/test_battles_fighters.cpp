@@ -1023,7 +1023,15 @@ void test_fleet_placement_campaign() {
         CHECK(p != std::string::npos);
         if (p != std::string::npos) t.insert(p + at.size(), what);
     };
-    insert_after("<SpaceUnit Name=\"S10_Frigate\">", "<Ship_Class>frigate</Ship_Class><Squadron_Capacity>1</Squadron_Capacity>");
+    insert_after("<SpaceUnit Name=\"S10_Frigate\">", "<Ship_Class>frigate</Ship_Class><Squadron_Capacity>1</Squadron_Capacity>"
+                                                    "<Space_FOW_Reveal_Range>1500</Space_FOW_Reveal_Range>");
+    {
+        // #1171: the frigate (and its corvette variant) reveal, so the arrival's REVEAL suspension shows in the fog.
+        const std::string from = "<Behavior>SELECTABLE, ABILITY_COUNTDOWN</Behavior>";  // the frigate's (the first one)
+        const size_t p = t.find(from);
+        CHECK(p != std::string::npos);
+        if (p != std::string::npos) t.replace(p, from.size(), "<Behavior>SELECTABLE, ABILITY_COUNTDOWN, REVEAL</Behavior>");
+    }
     insert_after("<SpaceUnit Name=\"S10_Corvette\">", "<Ship_Class>corvette</Ship_Class>");
     insert_after("<SpaceUnit Name=\"S10_TIE\">", "<Ship_Class>fighter</Ship_Class>");
     insert_after("<Squadron Name=\"S10_TIE_Squadron\">", "<Squadron_Offsets>0, 0, 0, 40, -30, 0, -40, -30, 0</Squadron_Offsets>");
@@ -1096,6 +1104,10 @@ void test_fleet_placement_campaign() {
     objects::ObjectId watch = objects::kNoObjectId;
     Vec3 watch_target{};
     uint32_t motion_frames = 0, motion_bad = 0, hidden_bad = 0, first_shown = 0;
+    // #1171: the REVEAL suspension (frames 1 to 119): frames 30 to 34 (shown, in flight) whose fog source is still far
+    // behind the ship / frames looked at (only when the battle has fog), and the source on the ship again at frame 125.
+    uint32_t suspend_bad = 0, suspend_frames = 0, flight_looked = 0, flight_left = 0;
+    bool revealed_after = false;
     float start_left = 0.0f, end_off = -1.0f;
     for (uint64_t k = 0; k < 4000; ++k) {
         host.tick_once();
@@ -1165,10 +1177,26 @@ void test_fleet_placement_campaign() {
                 const bool hidden = b->arrival_hidden(watch);
                 if (hidden != (rec->timer < 30)) ++hidden_bad;
                 if (!hidden && first_shown == 0) first_shown = static_cast<uint32_t>(rec->timer);
+                const bool suspended = b->arrival_reveal_suspended(watch);
+                if (suspended != (rec->timer >= 1 && rec->timer < 120)) ++suspend_bad;
+                if (suspended) ++suspend_frames;
+                if (const tactical::fog::FogOfWar* fog = b->fog(); fog && fog->started() && rec->timer >= 30 && rec->timer < 35) {
+                    ++flight_looked;
+                    // Not serviced: the source stays where it last revealed (the AI owner's grid takes no reveal, so the
+                    // source is what shows it), far behind the ship.
+                    float sx = 0.0f, sy = 0.0f;
+                    if (fog->source_origin(watch, sx, sy) && (sx - p.x) * (sx - p.x) + (sy - p.y) * (sy - p.y) > 1000.0f * 1000.0f)
+                        ++flight_left;
+                }
+                // From 120 the REVEAL is serviced again: the ship's source reveals its spot.
+                if (const tactical::fog::FogOfWar* fog = b->fog(); fog && fog->started() && rec->timer == 125)
+                    if (float sx = 0.0f, sy = 0.0f; fog->source_origin(watch, sx, sy))  // within the re-reveal move threshold
+                        revealed_after = (sx - p.x) * (sx - p.x) + (sy - p.y) * (sy - p.y) <= fog->move_threshold_sq() + 1.0f;
             } else if (!rec && st.alive(h) && end_off < 0.0f) {
                 const Vec3 p = st.position(h);
                 end_off = std::sqrt((p.x - watch_target.x) * (p.x - watch_target.x) + (p.y - watch_target.y) * (p.y - watch_target.y));
                 CHECK(!b->arrival_hidden(watch));
+                CHECK(!b->arrival_reveal_suspended(watch));
             }
         }
         if (b->arrivals_pending() == 0) {
@@ -1187,6 +1215,10 @@ void test_fleet_placement_campaign() {
     CHECK(std::fabs(TacticalBattle::hyperspace_in_distance() - 10803.76f) < 0.05f);
     CHECK(watch != objects::kNoObjectId && motion_frames >= 125 && motion_bad == 0 && hidden_bad == 0 && first_shown == 30);
     CHECK(std::fabs(start_left - TacticalBattle::hyperspace_in_distance()) < 0.01f && end_off >= 0.0f && end_off < 0.01f);
+    std::printf("  hyperspace in: REVEAL suspended %u frames (%u mismatches); fog source left behind in flight %u of %u frames, on the ship at 125 %d\n",
+                suspend_frames, suspend_bad, flight_left, flight_looked, revealed_after ? 1 : 0);
+    CHECK(suspend_bad == 0 && suspend_frames >= 105);
+    CHECK(flight_looked == 5 && flight_left == flight_looked && revealed_after);
     // [port] f = 0.5: the timer is int(1, 4) + 10 after the second frame and the arrival ends once it passes 149.
     CHECK(ends_frame >= start_frame + 130 && ends_frame <= start_frame + 145);
 }

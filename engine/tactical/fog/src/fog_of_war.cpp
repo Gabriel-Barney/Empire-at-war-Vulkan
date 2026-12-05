@@ -228,6 +228,14 @@ void FogOfWar::undo_for_allies(const Source& s, int32_t owner) {
         if (FogGrid* g = grid(p.id); g && allied(p.id, owner)) g->undo(s.cells);
 }
 
+bool FogOfWar::source_origin(int32_t id, float& x, float& y) const {
+    const Source* s = find_source(id);
+    if (!s) return false;
+    x = s->x0;
+    y = s->y0;
+    return true;
+}
+
 void FogOfWar::reveal_for_allies(Source& s, const FogObject& o) {
     // Per allied player (list order): undo the stored list, reveal into a fresh list; the LAST player's list
     // is stored (quirk kept: allies with different radii undo the wrong cells, clamped at 0).

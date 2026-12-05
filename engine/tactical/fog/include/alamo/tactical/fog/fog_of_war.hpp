@@ -223,6 +223,8 @@ public:
     void source_fired(const FogObject& shooter, int32_t target_owner);
     void mark_sources_dirty();
     bool has_source(int32_t id) const;
+    // Where source `id` last revealed from (its x0, y0); false without a source.
+    bool source_origin(int32_t id, float& x, float& y) const;
     size_t source_count() const { return sources_.size(); }
     float move_threshold_sq() const { return threshold_; }
 

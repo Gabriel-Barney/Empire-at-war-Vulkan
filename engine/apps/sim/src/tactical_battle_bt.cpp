@@ -2581,6 +2581,12 @@ bool TacticalBattle::arrival_hidden(objects::ObjectId id) const {
     return false;
 }
 
+bool TacticalBattle::arrival_reveal_suspended(objects::ObjectId id) const {
+    for (const ArrivalRec& r : arrivals_)
+        if (r.container == 0xFFFFFFFFu && r.id == id) return r.timer >= 1 && r.timer < 120;
+    return false;
+}
+
 void TacticalBattle::space_reinforce_arrived(uint32_t participant) {
     for (const ArrivalRec& r : arrivals_)
         if (r.reinforce == static_cast<int32_t>(participant)) return;
