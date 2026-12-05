@@ -929,7 +929,8 @@ async function load(force) {
   try {
     const cached = JSON.parse(store(true, CACHE_KEY) || "null");
     let raw, note = "", chart;
-    if (!ISSUES_FILE && !force && cached && Date.now() - cached.at < REUSE_MS) {
+    // A copy saved before the chart moved into an issue has no chart in it, so it is read again rather than reused.
+    if (!ISSUES_FILE && !force && cached && Date.now() - cached.at < REUSE_MS && cached.issues.some(isChart)) {
       raw = cached.issues; state.fetchedAt = cached.at;
     } else {
       try {
