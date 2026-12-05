@@ -13,8 +13,13 @@ A file counts when, outside comments and string literals, it
 Files under tests/, testdata/, bench/ and tools/ folders are never scanned (the list excludes them too). A file that
 counts and is not matched by the list fails, named with its folder: list the folder (or the file) in
 tests/simulation_paths.txt. The functions a hook calls (battle order routing, the session's apply functions) cannot be
-found this way; the list names them by hand. Exit 1 on a finding, 0 otherwise. --list prints every file that counts.
-Standard library only.
+found this way; the list names them by hand.
+
+The camera never reaches the simulation (#1180): a file the list matches may not include alamo/ui/camera.hpp or name a
+camera controller, tuning or mode type outside comments and string literals (TacticalCameraController,
+GalacticCameraController, CameraTuning, TacticalCameraMode, TacticalCameraConstants), so a camera-only change (Tactical
+360 or Current Controls) can never enter the per-tick CRC. Exit 1 on a finding, 0 otherwise. --list prints every file
+that counts. Standard library only.
 """
 from __future__ import annotations
 
@@ -38,6 +43,9 @@ _ADD_HASHER = re.compile(r'\.add\s*\((?:[^;{}]|\{[^{}]*\})*?\bStateHasher\s*&', 
 _ADD_PARITY = re.compile(r'\.add_parity\s*\(')
 _REGISTER = re.compile(r'(?:::|\.|->)\s*register_\w*crcs?\s*\(')
 _HOOK = re.compile(r'(?:\.|->)\s*set_(?:order|port_event|tactical_command|galactic_command)_hook\s*\(')
+_CAMERA_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]alamo/ui/camera\.hpp[>"]', re.M)
+_CAMERA_TYPE = re.compile(r'\b(?:TacticalCameraController|GalacticCameraController|CameraTuning|TacticalCameraMode|'
+                          r'TacticalCameraConstants)\b')
 
 
 def strip_comments_and_strings(text: str) -> str:
@@ -61,6 +69,33 @@ def reasons(text: str) -> list[str]:
     if _HOOK.search(code):
         out.append('installs a SimHost command hook')
     return out
+
+
+def camera_reads(text: str) -> bool:
+    """Whether a source file includes the camera header or names a camera type (comments and strings aside)."""
+    def drop_comment(m: re.Match) -> str:
+        s = m.group(0)
+        return s if s.startswith(('"', "'")) else '\n' * s.count('\n')
+    no_comments = _COMMENT_OR_STRING.sub(drop_comment, text)
+    return bool(_CAMERA_INCLUDE.search(no_comments) or _CAMERA_TYPE.search(strip_comments_and_strings(text)))
+
+
+def engine_sources(root: Path) -> list[str]:
+    """Every repository-relative engine source file the scans read (SKIP_DIRS folders left out)."""
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root / 'engine'):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for name in sorted(filenames):
+            p = Path(dirpath) / name
+            if p.suffix in EXTS:
+                out.append(p.relative_to(root).as_posix())
+    return out
+
+
+def camera_readers(root: Path, patterns: list[str]) -> list[str]:
+    """Simulation files (by the list) that include the camera header or name a camera type."""
+    sim = landing_gate.simulation_paths(engine_sources(root), patterns)
+    return [f for f in sim if camera_reads((root / f).read_text(encoding='utf-8-sig', errors='replace'))]
 
 
 def scan(root: Path) -> dict[str, list[str]]:
@@ -91,6 +126,10 @@ def run(root: Path, list_paths: bool = False, out=sys.stdout) -> int:
         for f, why in found.items():
             print(f'{f}: {", ".join(why)}', file=out)
     missing = uncovered(found, patterns)
+    cams = camera_readers(root, patterns)
+    for f in cams:
+        print(f'{f}: simulation code reads the camera (alamo/ui/camera.hpp or a camera type): camera state must never '
+              'enter the per-tick CRC (#1180)', file=out)
     for f in missing:
         print(f'{f}: {", ".join(found[f])}, but tests/simulation_paths.txt does not list it or its folder '
               f'{f.rsplit("/", 1)[0]}/', file=out)
@@ -98,7 +137,10 @@ def run(root: Path, list_paths: bool = False, out=sys.stdout) -> int:
         print(f'{len(missing)} file(s) feed the per-tick CRC or apply commands outside the simulation paths: add each '
               'folder (or file) to tests/simulation_paths.txt', file=out)
         return 1
-    print(f'simulation paths: {len(found)} CRC / command files, all listed', file=out)
+    if cams:
+        return 1
+    print(f'simulation paths: {len(found)} CRC / command files, all listed; no simulation file reads the camera',
+          file=out)
     return 0
 
 
@@ -127,6 +169,30 @@ class _Tests(unittest.TestCase):
                      'void register_crc(CrcRegistry& registry, const std::string& name = "anim") const;',
                      'StateHasher h; h.u32(seed); sum.add(parity_object_crc(p));'):
             self.assertEqual(reasons(text), [], text)
+
+    def test_camera_reads(self):
+        self.assertTrue(camera_reads('#include "alamo/ui/camera.hpp"\n'))
+        self.assertTrue(camera_reads('  # include <alamo/ui/camera.hpp>\n'))
+        self.assertTrue(camera_reads('float f(const ui::TacticalCameraController& c);'))
+        self.assertTrue(camera_reads('if (mode == ui::TacticalCameraMode::Tactical360) x = 1;'))
+        for text in ('// TacticalCameraController is presentation only\n',
+                     '/* #include "alamo/ui/camera.hpp" */\n',
+                     'const char* s = "CameraTuning";\n',
+                     '#include "alamo/ui/orders.hpp"\n',
+                     'struct BattleCameraTuningX {};\n'):
+            self.assertFalse(camera_reads(text), text)
+
+    def test_camera_in_simulation_code_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self._tree(d, 'engine/galactic/\nengine/anim/\nengine/apps/game/src/game_session.cpp\n!*/tests/*\n')
+            (d / 'engine/galactic/src/camera_peek.cpp').write_text('#include "alamo/ui/camera.hpp"\n', encoding='utf-8')
+            (d / 'engine/ui/src').mkdir(parents=True)
+            (d / 'engine/ui/src/camera.cpp').write_text('#include "alamo/ui/camera.hpp"\n', encoding='utf-8')
+            out = io.StringIO()
+            self.assertEqual(run(d, out=out), 1)
+            self.assertIn('engine/galactic/src/camera_peek.cpp: simulation code reads the camera', out.getvalue())
+            self.assertNotIn('engine/ui/src/camera.cpp', out.getvalue())
 
     def _tree(self, d: Path, listed: str) -> None:
         files = {

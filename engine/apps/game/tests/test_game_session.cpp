@@ -44,7 +44,9 @@
 #include "alamo/game/hud_actions.hpp"
 #include "alamo/commands/fleet_group.hpp"
 #include "alamo/ui/galactic_hud.hpp"  // galactic_structure_pads_shown
+#include "alamo/ui/camera.hpp"     // camera_mode_crc_test (#1180)
 #include "alamo/ui/gui_menus.hpp"  // kAutoResolve*
+#include "alamo/ui/hud_input.hpp"  // camera_mode_crc_test (#1180)
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/game_session.hpp"
@@ -1435,6 +1437,121 @@ void replay_run(const game::GameData& data, const game::SessionSpec& spec, const
     out.crc = s.host().crc_log();
     out.ticks = ticks;
 }
+
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+// #1180 (docs/camera-rework-proposal-v2.md "Rollout and acceptance"): the live run's command stream replayed with a
+// tactical camera driven beside the session, once under Current Controls and once under Tactical 360 with LMB + RMB chord
+// orbit on. Each battle tick routes a scripted gesture cycle (chord orbit drag, MMB grab-pan, wheel zoom in and out,
+// follow of a human unit read from the session) through the InputRouter into the camera. Identical commands give
+// per-tick CRCs equal to the live run's in both modes: the camera reads the session and nothing of it reaches the sim
+// (tools/lint/check_simulation_paths.py keeps camera types out of the simulation code).
+struct CameraModeRun {
+    CrcLog crc;
+    uint64_t battle_frames = 0;
+    bool orbited = false;  // the chord drag yawed the camera
+    bool panned = false;   // the grab-pan moved the look-at
+};
+
+void camera_mode_replay_run(const game::GameData& data, const game::SessionSpec& spec, const commands::CommandRecording& rec,
+                            uint64_t ticks, ui::TacticalCameraMode mode, CameraModeRun& out) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(data, js, spec);
+    std::vector<std::string> diag;
+    CHECK(s.start(&diag, &rec, nullptr));
+    home_base_setup(s);
+    ui::CameraTuning tune;
+    tune.mode = mode;
+    tune.chord_orbit = true;
+    ui::TacticalCameraController cam(ui::space_mode_defaults(), ui::UiConstants{}.tactical, tune);
+    cam.set_bounds({-5000, -5000, 5000, 5000});
+    const ui::Bindings keys;
+    ui::InputRouter router;
+    ui::InputState in;
+    ui::RoutedInput routed;
+    ui::RouteHooks hooks;
+    hooks.chord_orbit_enabled = mode == ui::TacticalCameraMode::Tactical360;
+    hooks.hud_hit = [](int32_t, int32_t) { return -1; };
+    ui::InputFrame f;
+    f.width = 1280;
+    f.height = 720;
+    f.mouse_x = 640;
+    f.mouse_y = 360;
+    f.mouse_inside = true;
+    const auto bit = [](ui::Button b) { return ui::button_bit(b); };
+    for (uint64_t i = 0; i < ticks; ++i) {
+        s.tick();
+        const sim::TacticalBattle* b = s.battle();
+        const sim::TacticalMode* tm = s.host().modes().top_tactical();
+        if (!b || !tm) continue;
+        const uint64_t k = out.battle_frames++ % 120;
+        f.time += 1.0 / 30.0;
+        f.dt = 1.0f / 30.0f;
+        f.buttons_pressed = f.buttons_released = f.buttons_cancelled = 0;
+        f.wheel = 0.0f;
+        f.raw_dx = f.raw_dy = 0;
+        f.has_raw_delta = false;
+        const float yaw0 = cam.yaw_deg();
+        const auto look0 = cam.look_at();
+        if (k == 0) {  // LMB + RMB: the chord (Tactical 360) or nothing on open ground (Current Controls)
+            f.buttons_down |= bit(ui::Button::Left) | bit(ui::Button::Right);
+            f.buttons_pressed |= bit(ui::Button::Left) | bit(ui::Button::Right);
+        } else if (k < 30) {
+            f.raw_dx = 6;
+            f.raw_dy = -2;
+            f.has_raw_delta = true;
+        } else if (k == 30) {
+            f.buttons_down = 0;
+            f.buttons_released |= bit(ui::Button::Left) | bit(ui::Button::Right);
+        } else if (k == 40) {  // MMB grab-pan (Tactical 360) / MMB drag (Current Controls)
+            f.mouse_x = 600;
+            f.mouse_y = 300;
+            f.buttons_down |= bit(ui::Button::Middle);
+            f.buttons_pressed |= bit(ui::Button::Middle);
+        } else if (k < 70 && k > 40) {
+            f.mouse_x += 4;
+            f.mouse_y += 2;
+        } else if (k == 70) {
+            f.buttons_down = 0;
+            f.buttons_released |= bit(ui::Button::Middle);
+            f.mouse_x = 640;
+            f.mouse_y = 360;
+        } else if (k == 80 || k == 90) {
+            f.wheel = k == 80 ? 1.0f : -1.0f;
+        } else if (k == 100) {  // follow a human unit, read from the session
+            const objects::ObjectStore& st = tm->primary();
+            for (const objects::ObjectId id : b->movement().unit_ids()) {
+                const objects::ObjectHandle h = st.find(id);
+                if (!st.alive(h) || st.owner(h) != s.local_player()) continue;
+                const auto p = st.position(h);
+                cam.start_follow({p.x, p.y, p.z});
+                break;
+            }
+        }
+        router.route(f, hooks, routed);
+        in.update(routed.world);
+        cam.update(in, keys, f.dt);
+        if (k > 0 && k < 30 && std::fabs(cam.yaw_deg() - yaw0) > 1e-3f) out.orbited = true;
+        if (k > 40 && k < 70 && (cam.look_at().x != look0.x || cam.look_at().y != look0.y)) out.panned = true;
+    }
+    out.crc = s.host().crc_log();
+}
+
+void camera_mode_crc_test(const game::GameData& data, const game::SessionSpec& spec, const commands::CommandRecording& rec,
+                          const RunResult& live) {
+    CameraModeRun current, t360;
+    camera_mode_replay_run(data, spec, rec, live.ticks, ui::TacticalCameraMode::CurrentControls, current);
+    camera_mode_replay_run(data, spec, rec, live.ticks, ui::TacticalCameraMode::Tactical360, t360);
+    const CrcDivergence dc = first_divergence(live.crc, current.crc);
+    const CrcDivergence dt = first_divergence(current.crc, t360.crc);
+    std::printf("camera modes (#1180): %" PRIu64 " battle frames; Current Controls vs live: %s; Tactical 360 + chord vs Current "
+                "Controls: %s (orbited %d, panned %d)\n",
+                t360.battle_frames, dc.message.c_str(), dt.message.c_str(), t360.orbited ? 1 : 0, t360.panned ? 1 : 0);
+    CHECK(current.battle_frames > 120 && t360.battle_frames == current.battle_frames);
+    CHECK(t360.orbited && t360.panned);  // the gestures moved the Tactical 360 camera
+    CHECK(!dc.diverged && current.crc.records.size() == live.crc.records.size());
+    CHECK(!dt.diverged && t360.crc.records.size() == current.crc.records.size());
+}
+#endif
 
 // --- OI host ---
 // Cinematic rate lock: the same session run twice, the second with the lock forced on for host frames [50, 80) (the
@@ -4610,6 +4727,9 @@ int main() {
                             d.message.c_str());
                 CHECK(!d.diverged && rp.crc.records.size() == live.crc.records.size());
             }
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+            camera_mode_crc_test(data, spec, rec, live);  // #1180
+#endif
         }
         // P4 host: auto-resolve choice + Withdraw, the battle's Autoresolve, the special systems; each replayed with 0 and
         // 4 workers.
