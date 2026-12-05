@@ -506,7 +506,7 @@
 {"GameObjectType", "Galactic_Influence_Range", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},
 {"GameObjectType", "Icon_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1013, 1},
 {"GameObjectType", "Tooltip_Good_Against", 0x17, LedgerState::Stored, "", 0, 1},
-{"GameObjectType", "Hero_Ability", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameObjectType", "Hero_Ability", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameObjectType", "Encyclopedia_Text", 0x2a, LedgerState::Consumed, "docs/re/xml_reference_index.md", 992, 1},
 {"GameObjectType", "MP_Encyclopedia_Text", 0x2a, LedgerState::Verified, "docs/re/xml_reference_index.md", 99, 1},
 {"GameObjectType", "Encyclopedia_Unit_Class", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 942, 1},

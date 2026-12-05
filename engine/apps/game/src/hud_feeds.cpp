@@ -410,6 +410,13 @@ std::string_view encyclopedia_text_tag(bool skirmish_battle, bool has_mp_text) {
     return skirmish_battle && has_mp_text ? "MP_Encyclopedia_Text" : "Encyclopedia_Text";
 }
 
+std::vector<std::string> encyclopedia_text_ids(std::string_view text_ids, std::string_view hero_ability) {
+    std::vector<std::string> out = list_words(text_ids);
+    // ledger: consumes GameObjectType.Hero_Ability
+    for (std::string& w : list_words(hero_ability)) out.push_back(std::move(w));
+    return out;
+}
+
 bool galactic_build_listed(const std::function<bool(std::string_view)>& flag) {
     // ledger: consumes GameObjectType.Build_Tab_Special_Structures
     // ledger: consumes GameObjectType.Build_Tab_Heroes
