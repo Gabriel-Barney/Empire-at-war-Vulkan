@@ -1222,6 +1222,13 @@ void win_lose_banner_text_test() {  // legacy docs/re/MCX4_T14_RE_ANSWERS.md "Ga
     CHECK(game::win_lose_banner_text(false, true) == "TEXT_LOSE_CORRUPTION_MISSION");
 }
 
+// #725 (0x28bc10 [H]): START_MOVIE plays only with DISABLE_MOVIES off and GameConstants PlayModeSwitchMovies on.
+// ledger: verifies GameConstants.PlayModeSwitchMovies
+void start_movie_plays_test() {
+    CHECK(game::start_movie_plays(false, true));
+    CHECK(!game::start_movie_plays(true, true) && !game::start_movie_plays(false, false) && !game::start_movie_plays(true, false));
+}
+
 void encyclopedia_text_tag_test() {
     CHECK(game::encyclopedia_text_tag(true, true) == "MP_Encyclopedia_Text");
     CHECK(game::encyclopedia_text_tag(true, false) == "Encyclopedia_Text");
@@ -4728,6 +4735,7 @@ int main() {
     skirmish_win_condition_test();  // mcx4 t14
     galactic_build_listed_test();   // mcx4 t14
     encyclopedia_text_tag_test();   // mcx4 t14
+    start_movie_plays_test();       // #725
     win_lose_banner_text_test();    // mcx4 t14
     shows_hero_head_test();         // mcx4 t14
     game_over_art_test();           // mcx4 t14
