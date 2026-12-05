@@ -3125,8 +3125,11 @@ std::vector<at::TacticalReinforcement> BattleAi::reinforcement_pool(int32_t play
 bool BattleAi::can_reinforce(int32_t player) {
     lane_live_read("can_reinforce");
     if (b_->finished()) return false;
-    const int32_t side = player == b_->request().info.defender ? 0 : player == b_->request().info.attacker ? 1 : -1;
-    return side >= 0 && b_->retreat_side() != side;
+    // #1173: the player's own side - the defender 0, the attacker 1, or a skirmish map's slot side 2.. (as
+    // player_drop_yaw). Any other player (a third party) has none and cannot reinforce.
+    for (uint8_t s = 0; s < b_->side_count(); ++s)
+        if (b_->side_player(s) == player) return b_->retreat_side() != static_cast<int32_t>(s);
+    return false;
 }
 
 // --- A2 tactical: tactical population caps (AI_GALACTIC_3 §3.3) [H]: space = the faction's Space_Tactical_Unit_Cap;
