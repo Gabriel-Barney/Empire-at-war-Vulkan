@@ -108,7 +108,7 @@ While LINK_TACTICAL P9 == 2 (`set_arrival_hold`), retail accepts the Reinforce a
 hyperspace-in state 4 until `Resume_Hyperspace_In`. The port refuses with NotAllowed, so the unit stays in the pool
 (`tactical_battle.hpp:1579`). This affects the P9 = 2 missions (Bespin UM07, Rebel M07 Atzerri). It needs F6 first.
 
-### F8. The "battle decided" gate is not modelled [M]
+### F8. The "battle decided" gate is not modelled [M] (settled [H] in #1172: `docs/re/REINFORCE_UNIT.md`)
 
 Retail's Execute is skipped when the mode's victory record is set (`TACTICAL_GAPS` §4.2.2 item 5, [M] on the flag's
 meaning). The port checks only `finished_`, so a Reinforce during the victory countdown (210 frames) goes through.
