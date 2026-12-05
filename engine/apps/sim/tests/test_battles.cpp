@@ -2734,15 +2734,30 @@ void test_standin_slots() {
         r.info.map = r.map = space ? "S10_Space_B" : "S10_Land_B";
         CHECK(battles.start_map_battle(std::move(r)));
         bool checked = false;
+        bool reinforce_ok[4] = {};
         for (uint64_t t = 0; t < 60 && !checked; ++t) {
             host.tick_once();
             const TacticalBattle* b = battles.battle();
             if (!b || !host.tactical() || b->frame() < 1) continue;
             CHECK(b->skirmish_map() && b->skirmish_slot_of(2) == 2);
             CHECK(b->standin_owner(0) && b->standin_owner(1) && b->standin_owner(2) && !b->standin_owner(3));
+            // #1173: the AI of slot 2 (neither the attacker nor the defender) may call reinforcements like the two
+            // request sides; player 3 has no slot and may not.
+            ai::AiDefinitions defs;
+            ai::EquationSet eqs;
+            TacticalAiSetup ts;
+            ts.defs = &defs;
+            ts.equations = &eqs;
+            ts.files = d->files.get();
+            ts.ai_type = [](int32_t, const galactic::GalacticSim&) { return std::string(); };
+            BattleAi ai(*battles.battle(), *host.tactical(), host, ts);
+            for (int32_t p = 0; p < 4; ++p) reinforce_ok[p] = ai.facts().can_reinforce(p);
+            CHECK(reinforce_ok[0] && reinforce_ok[1] && reinforce_ok[2] && !reinforce_ok[3]);
             checked = true;
         }
-        std::printf("  stand-in sides (%s skirmish, 3 slots): %s\n", space ? "space" : "land", checked ? "checked" : "no battle");
+        std::printf("  stand-in sides (%s skirmish, 3 slots): %s; AI may reinforce %d %d %d / no slot %d\n", space ? "space" : "land",
+                    checked ? "checked" : "no battle", reinforce_ok[0] ? 1 : 0, reinforce_ok[1] ? 1 : 0, reinforce_ok[2] ? 1 : 0,
+                    reinforce_ok[3] ? 1 : 0);
         CHECK(checked);
     }
 }

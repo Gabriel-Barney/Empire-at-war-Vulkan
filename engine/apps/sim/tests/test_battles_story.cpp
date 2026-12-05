@@ -716,7 +716,9 @@ void test_arrival_hold() {
     Vec3 waiting_spot{};
     float start_off = 0.0f, end_off = -1.0f;
     R in_hold = R::InvalidUnit, after = R::NotAllowed;
-    size_t pool = 0;
+    size_t pool = 0, pool_after = 0;
+    R decided = R::None;
+    bool declared = false;
     for (uint64_t t = 0; t < 3000 && !(checked && end_off >= 0.0f); ++t) {
         host.tick_once();
         TacticalBattle* b = battles.battle();
@@ -778,6 +780,13 @@ void test_arrival_hold() {
             held = false;
             const auto r = b->reserves(1);
             if (!r.empty()) after = b->order_reinforce(*tm, 1, r[0].galactic_id, 0.0f, 0.0f, host.random().synced());
+            // #1172 (0x403cb0 [H]): once the victory monitor has declared (+0x20), ReinforceEvent Execute does nothing,
+            // so a Reinforce during the victory countdown is refused. The 7 s VICTORY countdown outlasts the held ship's
+            // 150-frame arrival.
+            declared = b->reward_victory(1, false);
+            const auto r2 = b->reserves(1);
+            pool_after = r2.size();
+            if (!r2.empty()) decided = b->order_reinforce(*tm, 1, r2[0].galactic_id, 0.0f, 0.0f, host.random().synced());
             checked = true;
         }
     }
@@ -789,6 +798,9 @@ void test_arrival_hold() {
     CHECK(waiting != objects::kNoObjectId && frozen_bad == 0 && frames_waiting >= 100 && frames_held >= 400);
     CHECK(std::fabs(start_off - TacticalBattle::hyperspace_in_distance()) < 0.5f);
     CHECK(end_off >= 0.0f && end_off < 0.01f && released_frames >= 148 && released_frames <= 152);
+    std::printf("  arrival hold, then a declared victory: declared %d, pool %zu, Reinforce decided %d\n", declared ? 1 : 0,
+                pool_after, static_cast<int>(decided));
+    CHECK(declared && pool_after > 0 && decided == R::NotAllowed);
 }
 
 void test_story_victory_rewards(const Data& d) {
