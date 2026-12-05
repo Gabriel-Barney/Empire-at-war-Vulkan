@@ -445,7 +445,7 @@ under `accepted` and do not lower the grade.
 
 The mods that must reach G4: Thrawn's Revenge (1125571106: largest, heavy Lua framework), Fall of the Republic
 (1976399102: same framework, other content), EAW-Remake (1770851727: total conversion replacing base MEGs, own
-effects), and Star Wars: Age of Legends (2858787558: mostly loose XML, own root tags, planet variants). A submod is
+effects), and Star Wars: Age of Legends (1463042552: mostly loose XML, own root tags, planet variants). A submod is
 checked with its parent; a second copy of a mod is not a separate entry. The fixture mod keeps the agnostic route
 covered in ctest without game data; it does not replace the set.
 
