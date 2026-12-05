@@ -149,6 +149,8 @@ void TacticalBattle::pay_kill_bounty(const TacticalMode& mode, const Unit& victi
         records_.bounties_paid_.push_back({p, n, st.position(victim.h), static_cast<int32_t>(victim.type)});  // #664
         ++stats_.bounties;
         stats_.bounty_credits += n;
+        if (stats_.bounty_by_player.size() <= static_cast<size_t>(p)) stats_.bounty_by_player.resize(static_cast<size_t>(p) + 1, 0);
+        stats_.bounty_by_player[static_cast<size_t>(p)] += n;  // #1150
     }
 }
 

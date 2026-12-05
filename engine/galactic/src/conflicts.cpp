@@ -1005,7 +1005,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head) {
         for (size_t i = 0; i < ar_objects_.size() && i < r.survives.size(); ++i)
             if (sim_->store().exists(ar_objects_[i]))
                 on_survival_roll(ar_in_.combatants[i].owner, static_cast<uint32_t>(sim_->store().type(ar_objects_[i])), r.survives[i] != 0);
-    pay_auto_resolve_bounty(head);  // a2m r2, before the objects are removed
+    pay_auto_resolve_bounty(head, e);  // a2m r2, before the objects are removed
     // Destroyed combatants, starbase level.
     for (size_t i = 0; i < ar_objects_.size(); ++i) {
         const ObjectHandle h = ar_objects_[i];
@@ -1084,7 +1084,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head) {
 // Company_Transport_Unit (orbit cargo, or a land attacker coming down from orbit). The galactic starbase (a planet level,
 // not an object) and the planet's ground structures (cleared through 0x4bb4a0 -> 0x391310, not the death handler) pay
 // nothing. Order: combatant order, then cargo order [port: draw-free, tier 3].
-void ConflictManager::pay_auto_resolve_bounty(const ConflictInfo& head) {
+void ConflictManager::pay_auto_resolve_bounty(const ConflictInfo& head, ConflictLogEntry& e) {
     const GalacticRules& gr = sim_->rules();
     const auto& players = sim_->players();
     if (head.attacker == head.defender) return;
@@ -1113,6 +1113,7 @@ void ConflictManager::pay_auto_resolve_bounty(const ConflictInfo& head) {
             return;
         }
         sim_->add_credits(killer, static_cast<float>(n), false);
+        (killer == head.attacker ? e.attacker_bounty : e.defender_bounty) += n;  // #1150: the dialog's salvage
     };
     const auto object_dies = [&](ObjectHandle h, int32_t owner, bool carried) {
         if (!sim_->store().exists(h)) return;

@@ -241,6 +241,10 @@ struct ConflictLogEntry {
     uint8_t how = 0;            // 0 dropped, 1 auto-resolved, 2 tactical battle
     int32_t winner = kNoPlayer, loser = kNoPlayer, retreating = kNoPlayer;
     uint32_t attacker_losses = 0, defender_losses = 0;
+    // #1150 (player +0x454 [H]: zeroed at the auto-resolve start 0x60cc13, added to by the death handler 0x392600's
+    // payouts): the bounty credits pay_auto_resolve_bounty paid the attacker / defender in this auto-resolve, before
+    // Credit_Multiplier. The battle-end dialog's "Salvage collected". Presentation; not saved, not hashed.
+    int64_t attacker_bounty = 0, defender_bounty = 0;
     uint32_t rng_draws = 0;
     std::string map;            // tactical battles
     std::string text(const GalacticSim& sim) const;
@@ -475,7 +479,8 @@ private:
     // auto-resolve: destroy_object_auto_resolve, which raises none (Q4). The starbase is the callers' (a planet level).
     void battle_loss(ObjectHandle h, PlanetIndex planet, bool tactical_mode);
     // a2m r2: the Bounty_On_Faction credits for the auto-resolve's destroyed objects (before they are removed).
-    void pay_auto_resolve_bounty(const ConflictInfo& head);
+    // #1150: what it pays is added to `e`'s attacker_bounty / defender_bounty.
+    void pay_auto_resolve_bounty(const ConflictInfo& head, ConflictLogEntry& e);
     ArCombatant combatant_of(ObjectHandle h, bool space) const;
     // battle
     enum class Linked : uint8_t { No, Plain, Sandbox };  // start_linked's force rule (BT §2.9.5)

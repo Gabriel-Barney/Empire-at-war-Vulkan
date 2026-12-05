@@ -191,6 +191,11 @@ public:
         uint32_t frames = 0;
         bool space = true;
         uint32_t planet = 0xFFFFFFFFu;
+        // #1150: the Bounty_On_Faction credits each player (index = player id) collected in the battle (BattleStats)
+        std::vector<int64_t> bounty;
+        int64_t bounty_of(int32_t p) const {
+            return p >= 0 && static_cast<size_t>(p) < bounty.size() ? bounty[static_cast<size_t>(p)] : 0;
+        }
     };
     const LastBattleEnd& last_battle_end() const { return last_end_; }
     uint32_t battles_fought() const { return fought_; }

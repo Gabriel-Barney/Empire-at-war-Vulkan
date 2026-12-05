@@ -1096,6 +1096,7 @@ void CampaignBattles::hook(SimHost& host) {
     last_end_.frames = battle_->frame();
     last_end_.space = battle_->request().info.kind == galactic::ConflictKind::Space;
     last_end_.planet = battle_->request().info.planet;
+    last_end_.bounty = battle_->stats().bounty_by_player;  // #1150
     // --- end P4 sim ---
 #ifdef ALAMO_SIM_HAVE_STORY
     if (StorySession* s = host.story()) s->end_battle(result.winner, host.frame());  // L1/S4 wave 2a: VICTORY

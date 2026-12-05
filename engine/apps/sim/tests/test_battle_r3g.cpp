@@ -1114,6 +1114,7 @@ void test_tactical_bounty() {
     std::vector<std::pair<int32_t, float>> paid;  // (player, credits) per Add_Credits
     std::vector<std::pair<int32_t, float>> first, second;
     uint32_t bounties = 0;
+    std::vector<int64_t> by_player;  // #1150: the battle's bounty per player (the battle-end salvage)
     std::vector<alamo::sim::TacticalBattle::BountyPaid> feed;  // #664 the presentation feed after the first kill
     int stage = 0;  // 0 pick and kill 1; 1 kill 2; 2 read; 3 done
     objects::ObjectId trooper_of[2] = {objects::kNoObjectId, objects::kNoObjectId};
@@ -1151,6 +1152,7 @@ void test_tactical_bounty() {
         }
         second = paid;
         bounties = b.stats().bounties;
+        by_player = b.stats().bounty_by_player;
         stage = 3;
         return false;
     });
@@ -1161,6 +1163,7 @@ void test_tactical_bounty() {
     CHECK(stage == 3);
     CHECK(first.size() == 1 && first[0].first == 1 && first[0].second == 18.0f);
     CHECK(second.empty() && bounties == 1);
+    CHECK(by_player.size() == 2 && by_player[0] == 0 && by_player[1] == 18);  // #1150
     // #664: the paid kill is in the feed once, for the paid player, with the amount and the victim's type.
     CHECK(feed.size() == 1 && feed[0].player == 1 && feed[0].amount == 18 && feed[0].type == static_cast<int32_t>(trooper));
 }
