@@ -42,6 +42,9 @@ int32_t alternate_with_prefix(const CommandBarComponent& c, std::string_view pre
 
 // Slot roles (PanelSlot::value) shared by the panels.
 constexpr int32_t kRoleText = -1, kRoleClose = -2, kRoleBar = -3, kRoleDeco = -4;
+// #724 (0x2ed780): the status arrow's x (0x40 [H]); a requirements row without a backdrop texture [port].
+constexpr float kReqArrowX = 64.0f, kReqRowH = 24.0f;
+const Rgba8 kReqRed{255, 0, 0, 255}, kReqGrey{148, 148, 148, 255};
 
 HudTextStyle style_of(const CommandBarComponent* c, FontCache& fonts, const HudCanvas& cv, float default_pt,
                       Rgba8 default_color, TextAlign default_align) {
@@ -288,7 +291,17 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         pip_size.push_back(sz);
     }
     const bool pips = pips_h > 0.0f;
-    const float height = head_h + rows_h + grid_h + (longform ? kEncDescGap + db.height : 0.0f) +
+    // #724 the corruption requirements block (0x2ed780).
+    const bool req = !e.req_rows.empty() || !e.req_title.empty();
+    const AtlasEntry* rh = req && !e.req_header.empty() ? atlas_->find(e.req_header) : nullptr;
+    const AtlasEntry* rb = req && !e.req_backdrop.empty() ? atlas_->find(e.req_backdrop) : nullptr;
+    const float req_row_h = rb ? static_cast<float>(rb->height) : kReqRowH;
+    const TextBlock rt = req ? measure_text_block(fonts, cv, e.req_title, wrap, cs) : TextBlock{};
+    const TextBlock rf = req ? measure_text_block(fonts, cv, e.req_footer, wrap, cs) : TextBlock{};
+    const float req_h = req ? (rh ? static_cast<float>(rh->height) : 0.0f) + rt.height + static_cast<float>(e.req_rows.size()) * req_row_h +
+                                  kEncLine2H + rf.height
+                            : 0.0f;
+    const float height = head_h + rows_h + req_h + grid_h + (longform ? kEncDescGap + db.height : 0.0f) +
                          (pips ? kEncLine2H + pips_h : 0.0f) + (against ? against_h : 2.0f * pad.y);
     // Placement: top-left corner.
     Vec2f tl;
@@ -353,6 +366,46 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
                 add_text_block(dl, layer, HudList::Text, fonts, cv, r.right, {tl.x + width - pad.x, top}, rl.right_wrap, tinted(rs));
         }
         y -= rl.height;
+    }
+    if (req) {
+        if (rh) {
+            add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, e.req_header, {center.x, y - 0.5f * static_cast<float>(rh->height)}, {}, 1.0f, Rgba8{});
+            y -= static_cast<float>(rh->height);
+        }
+        HudTextStyle tts = cs;
+        if (e.req_title_color.a != 0) tts.color = e.req_title_color;
+        add_text_block(dl, layer, HudList::Text, fonts, cv, e.req_title, {center.x, y}, wrap, tts);
+        y -= rt.height;
+        for (const EncyclopediaEntry::ReqRow& r : e.req_rows) {
+            const float cy = y - 0.5f * req_row_h;
+            if (rb) add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, e.req_backdrop, {center.x, cy}, {}, 1.0f, Rgba8{});
+            if (const AtlasEntry* ci = r.icon.empty() ? nullptr : atlas_->find(r.icon)) {
+                const float half_w = 0.5f * static_cast<float>(ci->width);
+                const float x = std::clamp(0.0f, half_w, std::max(half_w, width - half_w));  // centre clamp at x 0 [H]
+                add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, r.icon, {tl.x + x, cy}, {}, 1.0f, r.complete ? Rgba8{} : kReqGrey);
+            }
+            float x = e.req_left_edge;
+            for (const EncyclopediaEntry::ReqItem& it : r.items) {
+                float iw = 0.0f;
+                if (const AtlasEntry* ii = it.icon.empty() ? nullptr : atlas_->find(it.icon)) {
+                    iw = static_cast<float>(ii->width);
+                    add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, it.icon, {tl.x + x, cy}, {}, 1.0f,
+                                   !it.met && it.tint_icon ? kReqGrey : Rgba8{});
+                }
+                HudTextStyle is = ts;
+                if (!it.met) is.color = kReqRed;
+                add_text(dl, layer, HudList::Text, fonts, cv, it.text, {tl.x + x + 0.5f * iw + 1.0f, cy}, is);
+                x += e.req_spacing;
+            }
+            const std::string& arrow = r.complete ? e.req_complete : e.req_incomplete;
+            if (!arrow.empty()) add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, arrow, {tl.x + kReqArrowX, cy}, {}, 1.0f, Rgba8{});
+            y -= req_row_h;
+        }
+        add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, "e_line2.tga",
+                       {tl.x + kEncLineX + 0.5f * kEncLineW, y + kEncLine2Up - 0.5f * kEncLine2H}, {kEncLineW, kEncLine2H}, 1.0f, Rgba8{});
+        y -= kEncLine2H;
+        add_text_block(dl, layer, HudList::Text, fonts, cv, e.req_footer, {center.x, y}, wrap, cs);
+        y -= rf.height;
     }
     if (!e.badges.empty()) {
         add_text_block(dl, layer, HudList::Text, fonts, cv, e.badges, {center.x, y}, wrap, cs);

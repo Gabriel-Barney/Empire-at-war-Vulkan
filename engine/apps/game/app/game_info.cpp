@@ -621,6 +621,21 @@ CorruptionChoiceArt corruption_art(const GameData& d) {
     art.encyclopedia = words("Corruption_Choice_Encyclopedia");             // ledger: consumes GameConstants.Corruption_Choice_Encyclopedia
     art.planet_name = words("Corruption_Planet_Icon_Encyclopedia_Name");    // ledger: consumes GameConstants.Corruption_Planet_Icon_Encyclopedia_Name
     art.planet_desc = words("Corruption_Planet_Icon_Encyclopedia_Desc");    // ledger: consumes GameConstants.Corruption_Planet_Icon_Encyclopedia_Desc
+    // #724 (0x2ed780 [H]): the requirements pop-up's art and layout.
+    const auto word = [&gcv](std::string_view tag) { return std::string(ascii_trim(gcv(tag))); };
+    art.enc_header = word("Corruption_Encyclopedia_Header");          // ledger: consumes GameConstants.Corruption_Encyclopedia_Header
+    art.enc_backdrop = word("Corruption_Encyclopedia_Backdrop");      // ledger: consumes GameConstants.Corruption_Encyclopedia_Backdrop
+    art.enc_money = word("Corruption_Encyclopedia_Money_Icon");       // ledger: consumes GameConstants.Corruption_Encyclopedia_Money_Icon
+    art.enc_complete = word("Corruption_Encyclopedia_Complete");      // ledger: consumes GameConstants.Corruption_Encyclopedia_Complete
+    art.enc_incomplete = word("Corruption_Encyclopedia_Incomplete");  // ledger: consumes GameConstants.Corruption_Encyclopedia_Incomplete
+    const auto num = [&gcv](std::string_view tag, float fallback) {
+        const std::string s(ascii_trim(gcv(tag)));
+        char* end = nullptr;
+        const float v = s.empty() ? fallback : std::strtof(s.c_str(), &end);
+        return end == s.c_str() ? fallback : v;
+    };
+    art.enc_left_edge = num("Corruption_Encyclopedia_Left_Edge", 101.0f);  // ledger: consumes GameConstants.Corruption_Encyclopedia_Left_Edge
+    art.enc_spacing = num("Corruption_Encyclopedia_Spacing", 50.0f);       // ledger: consumes GameConstants.Corruption_Encyclopedia_Spacing
     return art;
 }
 

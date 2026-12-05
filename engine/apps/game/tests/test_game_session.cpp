@@ -1199,6 +1199,43 @@ void corruption_icon_tip_test() {
     CHECK(game::corrupted_planet_subtitle(a, 6) == "TEXT_ENCYCLOPEDIA_PLANET_CORRUPTED");
 }
 
+// #724 (0x2ed780 [H]): a requirements row - the Corruption_Encyclopedia_Money_Icon item with the cost (red above the
+// credits), the mission and unit "have/need" items, the generic-planet item; complete only when all are met.
+// ledger: verifies GameConstants.Corruption_Encyclopedia_Money_Icon
+void corruption_req_row_test() {
+    game::CorruptionChoiceArt a = game::CorruptionChoiceArt::from(
+        "", "", "", "i_r0.tga i_r1.tga i_r2.tga i_r3.tga i_r4.tga i_r5.tga i_r6.tga i_r7.tga i_planet.tga i_sab.tga");
+    a.enc_money = "i_encyclopedia_money.tga";
+    game::CorruptionReqInput in;
+    in.type = 3;
+    in.cost = 1000;
+    in.credits = 1500.0f;
+    in.mission_type = 2;
+    in.mission_have = 0;
+    in.mission_need = 1;
+    in.unit_icon = "i_bossk.tga";
+    in.units_have = 3;
+    in.units_need = 2;
+    in.planets_need = 1;
+    in.planets_have = 1;
+    const ui::EncyclopediaEntry::ReqRow r = game::corruption_req_row(a, in);
+    CHECK(r.icon == "i_r3.tga" && r.items.size() == 4 && !r.complete);
+    if (r.items.size() == 4) {
+        CHECK(r.items[0].icon == "i_encyclopedia_money.tga" && r.items[0].text == U"1000" && r.items[0].met && !r.items[0].tint_icon);
+        CHECK(r.items[1].icon == "i_r2.tga" && r.items[1].text == U"0/1" && !r.items[1].met);
+        CHECK(r.items[2].icon == "i_bossk.tga" && r.items[2].text == U"2/2" && r.items[2].met);
+        CHECK(r.items[3].icon == "i_planet.tga" && r.items[3].text == U"1/1" && r.items[3].met);
+    }
+    in.mission_type = -1;
+    in.unit_icon.clear();
+    in.planets_need = 0;
+    in.credits = 999.0f;
+    const ui::EncyclopediaEntry::ReqRow m = game::corruption_req_row(a, in);
+    CHECK(m.items.size() == 1 && !m.items[0].met && !m.complete);
+    in.credits = 1000.0f;
+    CHECK(game::corruption_req_row(a, in).complete);
+}
+
 void corruption_choice_tip_test() {
     game::CorruptionChoiceArt a = game::CorruptionChoiceArt::from("", "TEXT_CORRUPTION_ASSASSINATION TEXT_CORRUPTION_PIRACY", "",
                                                                   "i_req_a.tga, i_req_p.tga");
@@ -4760,6 +4797,7 @@ int main() {
     planet_ability_legend_test();   // #724
     corruption_choice_tip_test();   // #724
     corruption_icon_tip_test();     // #724
+    corruption_req_row_test();      // #724
     commander_icon_test();          // mcx4 t14
     corruption_choice_art_test();   // mcx4 t14
     control_transition_ping_test(); // mcx4 t14
