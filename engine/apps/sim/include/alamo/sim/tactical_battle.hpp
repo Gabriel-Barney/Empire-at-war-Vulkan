@@ -1016,7 +1016,7 @@ public:
     }
     // ui3 t04 (presentation reads between ticks: the checks of order_reinforce, nothing changed). reinforce_block: None when
     // `player`'s reserve `galactic_id` could be called now - else InvalidUnit (not an undeployed reserve of the player),
-    // NotAllowed (finished, its side retreating, the hyperspace hold, a campaign type that stays in its transport / the
+    // NotAllowed (finished, its side retreating, a campaign type that stays in its transport / the
     // planet restricts), QueueFull (#1168: no room, land or space - reinforce_gate). reinforce_point_ok: the drop point test of a human Reinforce at (x, y)
     // (land: land_drop_valid with movers counted and Use_Reinforcement_Points; space: fog_reinforce_point_ok).
     commands::RejectReason reinforce_block(int32_t player, objects::ObjectId galactic_id) const;
@@ -1026,7 +1026,7 @@ public:
     static bool reinforce_room(float pop, float used, float cap);
     // #1168 (TACTICAL_GAPS §4.2.2 item 5, ReinforceEvent Execute 0x403cb0): may participant `part` (an undeployed reserve of
     // `player`) come in now? InvalidUnit (not one), NotAllowed (DISABLE_REINFORCEMENTS, finished, no movement, its side
-    // retreating, the hyperspace hold), QueueFull (no room: reinforce_room against population_used and the cap - on land
+    // retreating; #1176 not the hyperspace hold), QueueFull (no room: reinforce_room against population_used and the cap - on land
     // land_population_cap over `mode`'s objects, population_cap when `mode` is null), else None. Land and space, every issuer.
     commands::RejectReason reinforce_gate(int32_t player, uint32_t part, const TacticalMode* mode) const;
     bool reinforce_point_ok(const TacticalMode& mode, int32_t player, objects::ObjectId galactic_id, float x, float y) const;
@@ -1632,11 +1632,10 @@ public:
     // --- end battle host pads ---
     // --- the reinforcement hyperspace hold (L1_S4_REMAINING §3.4, flag 0x140b27d5f = LINK_TACTICAL P9 == 2,
     // cleared by Lua Resume_Hyperspace_In). The source is the host's (CampaignBattles::linked_presentation, saved and
-    // hashed there). While it answers true in a SPACE battle, reinforcements do not arrive: the stand-in deploy (tick
-    // step 1) waits and a Reinforce order (human or tactical AI) is refused NotAllowed, the unit staying in the pool.
-    // [port] the original accepts the order and freezes the arriving unit hidden in its hyperspace-in state 4 until the
-    // release; the port has no hyperspace-in phase (reserves appear at once), so the deployment itself waits. Start units
-    // and land battles are not affected. Unset: never held. ---
+    // hashed there). While it answers true in a SPACE battle, reinforcements do not arrive: #1176 a Reinforce order (human
+    // or tactical AI) is accepted as retail does, and its ships wait hidden at their start point in hyperspace-in state 4
+    // (the timer frozen, arrival_hidden) until the release. [port] the stand-in deploy (tick step 1) has no arrival, so it
+    // waits instead. The start fleet's timers freeze after their draw. Land battles are not affected. Unset: never held. ---
     void set_arrival_hold(std::function<bool()> held) { arrival_hold_ = std::move(held); }
     bool arrival_held() const { return space_ && arrival_hold_ && arrival_hold_(); }
     // modc t32 (OBJECT_SCRIPTS §1.2): called once by setup after the battle's systems exist (combat, abilities, fog) and
