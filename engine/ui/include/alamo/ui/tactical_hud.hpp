@@ -726,6 +726,9 @@ HudAction fleet_rename_action(int32_t component, uint16_t id, const std::string&
 // drag at world (x, y) -> RadarCameraJump there; a right click with a selection -> the move there and its MoveAck
 // (radar_move_click).
 bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile);
+// #726 (0x35b4d0 [H]): a Radar_Clip_To_Visible_Region blip's world position, each axis clamped to [min + 400, max - 400]
+// of the radar region (a region narrower than 800 clamps to its centre [port]).
+Vec2f radar_clip_position(Vec2f p, float min_x, float min_y, float max_x, float max_y);
 // #1021 the radar backdrop grid (render 0x26a7d0 [H]): retail tiles i_radar_map_grid.dds (32 x 32 white, alpha 55 on its
 // top row and left column only) 25 times across the radar with a wrap sampler, over the terrain, fog and field layers and
 // under the blips, in land and space. [port] the HUD sampler clamps, so the grid is drawn as its lines: 25 vertical lines

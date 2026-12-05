@@ -576,7 +576,7 @@
 {"GameObjectType", "Radar_Icon_Size", 0xf, LedgerState::Consumed, "docs/re/xml_reference_index.md", 278, 1},
 {"GameObjectType", "Radar_Rotate_Icon", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 5, 1},
 {"GameObjectType", "Radar_Register_As_Foreground_Object", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 2, 1},
-{"GameObjectType", "Radar_Clip_To_Visible_Region", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameObjectType", "Radar_Clip_To_Visible_Region", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameObjectType", "Visible_On_Radar_When_Fogged", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 45, 1},
 {"GameObjectType", "Base_Position", 0x1c, LedgerState::Consumed, "docs/re/xml_reference_index.md", 72, 1},
 {"GameObjectType", "Fine_Tune_Occupied_Passability", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 14, 1},

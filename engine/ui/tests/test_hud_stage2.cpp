@@ -2453,6 +2453,22 @@ void test_tactical_stage2() {
             CHECK2(moved_up);
             hud.build(f2, ru, rt);
         }
+        {  // #726 Radar_Clip_To_Visible_Region: an off-map blip is clamped 400 units inside the region instead of dropped
+            // ledger: verifies GameObjectType.Radar_Clip_To_Visible_Region
+            const Vec2f in = radar_clip_position({5000.0f, -9000.0f}, -1000.0f, -2000.0f, 1000.0f, 2000.0f);
+            CHECK2(near2(in.x, 600.0f) && near2(in.y, -1600.0f));
+            const Vec2f mid = radar_clip_position({10.0f, 20.0f}, -1000.0f, -2000.0f, 1000.0f, 2000.0f);
+            CHECK2(near2(mid.x, 10.0f) && near2(mid.y, 20.0f));
+            std::vector<HudUnit> cu = units;
+            cu[0].position.x = fr.map_max_x + 5000.0f;  // off the map
+            hud.build(fr, cu, types);
+            const uint32_t dropped = hud.stats().radar_blips;
+            std::vector<HudTypeInfo> ct = types;
+            for (HudTypeInfo& ti : ct) ti.radar_clip = true;
+            hud.build(fr, cu, ct);
+            CHECK2(hud.stats().radar_blips == dropped + 1);
+            hud.build(fr, units, types);
+        }
         {  // R5 sensor jamming (ABILITY_VISUALS 3): hostile jammed units drop off the radar; own / allied jammed ones stay
             std::vector<HudUnit> ju = units;
             ju[0].owner = 1;
