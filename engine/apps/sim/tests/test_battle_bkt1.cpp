@@ -129,6 +129,13 @@ std::string bkt1_types(std::string t) {
                      "<Abilities SubObjectList=\"Yes\"><Tactical_Bribe_Ability Name=\"S10_Bkt1_Bribe\"><Activation_Style>User_Input</Activation_Style>"
                      "<Activation_Min_Range>150</Activation_Min_Range><Activation_Max_Range>200</Activation_Max_Range>"
                      "</Tactical_Bribe_Ability></Abilities>");
+    // #1205: an unarmed target (no WEAPON, no projectile), so every shot in its scene is the attacker's
+    add += " <GroundVehicle Name=\"S10_Post\"><Tactical_Health>100000</Tactical_Health><Max_Speed>1.0</Max_Speed>"
+           "<AI_Combat_Power>100</AI_Combat_Power><CategoryMask>Vehicle</CategoryMask><MovementClass>Tracked</MovementClass>"
+           "<Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>"
+           "<LandBehavior>WALK_LOCOMOTOR</LandBehavior><Custom_Soft_Footprint_Radius>3</Custom_Soft_Footprint_Radius>"
+           "<Custom_Hard_XExtent>3</Custom_Hard_XExtent><Custom_Hard_YExtent>3</Custom_Hard_YExtent></GroundVehicle>\n"
+           " <GroundCompany Name=\"S10_Post_Co\"><Company_Units>S10_Post</Company_Units><Population_Value>1</Population_Value></GroundCompany>\n";
     t.insert(end, add);
     return t;
 }
@@ -253,6 +260,109 @@ void test_redirect_face_land(const Data& d) {
                 static_cast<double>(want_ti));
     CHECK(done && rate_ok && steps >= 2 && std::fabs(wrap(prev - want_w)) < 0.5f);
     CHECK(ti_still);
+}
+
+// #1205: a player attack order on a target behind the attacker. One S10_Ranger (WEAPON, no TURRET, no model so no Attack
+// clip; range 250, min 100, Max_Rate_Of_Turn default) faces +x at the map centre; an unarmed S10_Post stands `dist` behind it
+// (-x), so every shot is the ranger's. `move_first`: the ranger is walking along +y when the order comes. Expected (TACTICAL_COMBAT
+// slots 47 / 48, Service_Land 0x634810): targeting state 3 while the facing turns, no shot before state 4, and at the first
+// shot the store facing is on the target.
+struct AttackTurnResult {
+    bool ordered = false;
+    int first_shot = -1;       // frames after the order
+    float err_at_shot = 999;   // store facing vs the direction to the target at the first shot (degrees)
+    bool shot_before_4 = false;
+};
+AttackTurnResult attack_turn_case(const Data& d, const char* name, float dist, bool move_first) {
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 3000;
+    opt.battle.skip_human_units = true;
+    opt.battle.order_interval = 0;  // no stand-in orders
+    opt.battle.fog = false;
+    AttackTurnResult res;
+    ClashSession s(d, 0, opt, {"S10_Ranger_Co"}, {"S10_Post_Co"}, true);
+    if (!s.gs) return res;
+    objects::ObjectId r = objects::kNoObjectId, e = objects::kNoObjectId;
+    uint32_t placed = 0, given = 0;
+    uint64_t shots0 = 0;
+    int last_state = -1;
+    const auto yaw_of = [](auto v) { return std::atan2(v.y, v.x) * 57.29578f; };
+    const auto wrap = [](float a) {
+        while (a > 180.0f) a -= 360.0f;
+        while (a <= -180.0f) a += 360.0f;
+        return a;
+    };
+    std::printf("  #1205 case %s\n", name);
+    for (uint64_t tk = 0; tk < 3000; ++tk) {
+        TacticalBattle* b = s.tick();
+        TacticalMode* tm = s.host->tactical();
+        if (!b || !tm || b->frame() < 3) {
+            if (placed) break;
+            continue;
+        }
+        objects::ObjectStore& st = tm->primary();
+        const mv::MovementSystem& ms = b->movement();
+        const tc::CombatSystem& cs = b->combat();
+        if (!placed) {
+            r = unit_of(*b, st, d, "S10_Ranger", 0);
+            e = unit_of(*b, st, d, "S10_Post", 1);
+            if ((r == objects::kNoObjectId || e == objects::kNoObjectId) && b->frame() < 600) continue;
+            CHECK(r != objects::kNoObjectId && e != objects::kNoObjectId);
+            if (r == objects::kNoObjectId || e == objects::kNoObjectId) break;
+            if (ms.view(r).has_goal) continue;
+            invulnerable_all(*b);
+            const tactical::Aabb& bb = tm->bounds();
+            const float cx = (bb.min.x + bb.max.x) * 0.5f, cy = (bb.min.y + bb.max.y) * 0.5f;
+            CHECK(b->teleport(*tm, r, Vec3{cx, cy, 0.0f}, Vec3{1.0f, 0.0f, 0.0f}));
+            CHECK(b->teleport(*tm, e, Vec3{cx - dist, cy, 0.0f}, Vec3{1.0f, 0.0f, 0.0f}));
+            const objects::ObjectId ids[] = {r};
+            if (move_first) CHECK(b->order_move(*tm, 0, ids, cx + 400.0f, cy, s.host->random().synced()) == commands::RejectReason::None);
+            placed = b->frame();
+            continue;
+        }
+        if (!given) {
+            if (move_first && b->frame() < placed + 15) continue;
+            const objects::ObjectId ids[] = {r};
+            res.ordered = b->order_attack(*tm, 0, ids, e, s.host->random().synced()) == commands::RejectReason::None;
+            shots0 = cs.stats().shots;
+            given = b->frame();
+            continue;
+        }
+        const auto mvv = ms.view(r);
+        const objects::ObjectHandle hr = st.find(r), he = st.find(e);
+        const Vec3 rp = st.position(hr), ep = st.position(he);
+        const float want = std::atan2(ep.y - rp.y, ep.x - rp.x) * 57.29578f;
+        const float sy = yaw_of(st.facing(hr));
+        const uint64_t shots = cs.stats().shots - shots0;
+        const int f = static_cast<int>(b->frame() - given);
+        const int state = cs.targeting_state(r);
+        if (state != last_state || (shots > 0 && res.first_shot < 0) || f % 30 == 0)
+            std::printf("    f+%3d tstate %d target %d | combat %7.1f move %7.1f store %7.1f want %7.1f | goal %d speed %.2f dist %.0f | shots %llu\n",
+                        f, state, static_cast<int>(cs.current_target(r)), static_cast<double>(yaw_of(cs.facing(r))),
+                        static_cast<double>(mvv.yaw), static_cast<double>(sy), static_cast<double>(want), mvv.has_goal ? 1 : 0,
+                        static_cast<double>(mvv.speed), static_cast<double>(dist2(rp, ep)), static_cast<unsigned long long>(shots));
+        if (shots > 0 && res.first_shot < 0) {
+            res.first_shot = f;
+            res.err_at_shot = std::fabs(wrap(sy - want));
+            res.shot_before_4 = state != 4 && last_state != 4;
+        }
+        last_state = state;
+        if (res.first_shot >= 0 && f > res.first_shot + 5) break;
+        if (f > 1500) break;
+    }
+    std::printf("  #1205 %s: ordered %d, first shot f+%d, store facing %.1f deg off the target\n", name, res.ordered ? 1 : 0,
+                res.first_shot, static_cast<double>(res.err_at_shot));
+    return res;
+}
+
+void test_attack_turn_land(const Data& d) {
+    for (const auto& c : {std::tuple{"in range, standing", 180.0f, false}, std::tuple{"out of range, standing", 450.0f, false},
+                          std::tuple{"in range, walking", 180.0f, true}}) {
+        const AttackTurnResult r = attack_turn_case(d, std::get<0>(c), std::get<1>(c), std::get<2>(c));
+        CHECK(r.ordered && r.first_shot > 0 && !r.shot_before_4);
+        CHECK(r.err_at_shot < 5.0f);
+    }
 }
 
 // ---- staging and the engage clause -------------------------------------------------------------------------------
@@ -1725,6 +1835,8 @@ int main() {
     test_locked_lead(*d);
     std::printf("#90: Redirect_Blaster's facing order on land - the Walk turn, not the stub\n");
     test_redirect_face_land(*d);
+    std::printf("#1205: an ordered attack on a target behind the attacker turns it before it fires\n");
+    test_attack_turn_land(*d);
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     std::printf("bkt1 t02: land guard follow - Land_Guard_Range caps R; a hidden guarded object (C 3)\n");
     test_guard_r_cap();
