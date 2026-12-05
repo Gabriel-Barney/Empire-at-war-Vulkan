@@ -131,7 +131,7 @@ Carried over from the original as reported. Spot-check each before editing.
 
 #### 12. Broken references in open issues (not re-verified)
 
-- Paths that do not exist in this repository: `#313` (`docs/shaders/shaders_decompiled.zip`), `#414` (a `tools/probe_mod/` trace log), `#709`, `#711`, `#712`, `#716` (`docs/re/MCX4_T11_T12_RE_ANSWERS.md`), `#905` (`docs/re/FIGHTER_FLYING.md`, `tools/probe_mod/air651_speeders/`).
+- Paths that do not exist in this repository: `#313` (`docs/shaders/shaders_decompiled.zip`), `#414` (a `tools/probe_mod/` trace log), `#709`, `#711`, `#712`, `#716` (`legacy docs/re/MCX4_T11_T12_RE_ANSWERS.md`), `#905` (`legacy docs/re/FIGHTER_FLYING.md`, `tools/probe_mod/air651_speeders/`).
 - Retired concepts: "Modern HUD" in `#794`; multiplayer rows in `#725`.
 - `SAVE`: `#958` to `#962` do not state `Blocked by: #956`; `#925` still says "once #910 is fixed".
 
