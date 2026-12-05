@@ -1265,9 +1265,16 @@ void TacticalBattle::combat_sync(const objects::ObjectStore& store) {
             // s78n t20 batch 2 (MOVEMENT §5.3 "Hover in full"): a Hover_Height unit raised (state 1) - melee attackers refuse it
             combat_->set_flag(u.id, tc::kUnitHoverRaised, movement_->hover_state(u.id) == 1);
             combat_->set_flag(u.id, tc::kUnitRocketAttack, abilities_ && abilities_->is_active(u.id, 11));
-            // s78f t03 (TACTICAL_COMBAT §3.1.1 "Targeting states"): the locomotor is moving (an order in progress or speed), and
-            // the model has an Attack clip (0x397ae0(obj, 5)): a moving land unit without TURRET fires only without one.
-            combat_->set_flag(u.id, tc::kUnitMoving, mvv.has_goal || mvv.speed > 0.0f);
+            // s78f t03 (TACTICAL_COMBAT §3.1.1 "Targeting states"): the locomotor is moving, and the model has an Attack clip
+            // (0x397ae0(obj, 5)): a moving land unit without TURRET fires only without one. #1205: "moving" is 0x39ade0 =
+            // locomotor vf +0x1c0(0). For the base, Walk, Bike, Team, team container, Starship, SimpleSpace and Fighter
+            // vtables that is 0x42cbd0 -> 0x5569f0(obj +0xa8, 0): the path stack (+0x138..+0x140, 0x70-byte entries) is not
+            // empty [M], an order in progress (has_goal), not speed. A unit an attack order just stopped still coasts for a
+            // frame, and counting that as moving fired it once at a target behind it. Team infantry asks its container
+            // (0x62c980), whose view has_goal already reports. Flying (0x63c290), JetPack (0x640ff0) and LandBomber
+            // (0x645ba0) override it with formation / hover-state tests the port does not model: [port] they keep "an
+            // order in progress or speed" (`air` is exactly those three).
+            combat_->set_flag(u.id, tc::kUnitMoving, mvv.has_goal || (air && mvv.speed > 0.0f));
             bool attack_clip = false;
 #ifdef ALAMO_SIM_HAVE_ANIM
             if (const anim::AnimWorld* w = hooks_ ? hooks_->world() : nullptr)
