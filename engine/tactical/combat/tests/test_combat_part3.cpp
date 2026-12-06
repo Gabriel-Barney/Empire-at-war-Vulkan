@@ -2047,4 +2047,59 @@ void test_space_auto_rotate() {
         CHECK(s.h.turns.empty());
     }
 }
+
+// #1205 (UNIT_AI 0x4f5800 / 0x4f4c60 [H], the side signs [M]): a UNIT_AI unit turns its strongest battery to the
+// target. The unit faces +x; the target is 90 degrees to its left (+y). Its weapon hard points (power 10 each) fire:
+//  A two to the right (fire yaw -90, cone 90) vs one forward: RIGHT wins -> +90: the unit turns to 180 (target on its right);
+//  B two to the left: LEFT wins -> -90: the bearing already puts the target there (error 0): no turn;
+//  C forward only: 0 -> it turns its bow to 90;
+//  D A's battery without UNIT_AI: the bow (90);
+//  E one right, one left (a tie, d = 90): |wrap(90 - 90)| < |90| -> -90: no turn.
+void test_space_broadside_offset() {
+    const auto first_turn = [](std::vector<float> fire_yaws, bool unit_ai) {
+        World w;
+        TurnHooks h;
+        ProjectileDesc p;
+        p.max_speed = 20.0f;
+        w.data.projectiles.push_back(p);
+        UnitDesc s;
+        s.tactical_health = 100.0f;
+        s.max_attack_distance = 300.0f;
+        s.weapon_projectile = 0;
+        s.weapon_recharge = 0.2f;
+        s.unit_ai = unit_ai;
+        for (const float y : fire_yaws) {
+            HardpointDesc hd;
+            hd.kind = HardpointKind::WeaponLaser;
+            hd.health = 100.0f;
+            hd.projectile = 0;
+            hd.weapon_power = 10.0f;
+            hd.fire_yaw_deg = y;
+            hd.fire_cone_width = 90.0f;
+            hd.fire_cone_height = 90.0f;
+            hd.fire_range = 300.0f;
+            s.hardpoints.push_back(static_cast<uint32_t>(w.data.hardpoints.size()));
+            w.data.hardpoints.push_back(hd);
+        }
+        const uint32_t sd = push_unit(w.data, s);
+        UnitDesc t;
+        t.tactical_health = 1.0e7f;
+        t.radius = 5.0f;
+        const uint32_t td = push_unit(w.data, t);
+        CombatConfig cfg;
+        cfg.mode = GameMode::Space;
+        cfg.inaccuracy_enabled = false;
+        cfg.auto_rotate_space_targeting = true;
+        w.make(cfg);
+        w.sys->set_hooks(&h);
+        w.add(1, sd, 0, Vec3{0, 0, 0});
+        w.add(2, td, 1, Vec3{0, 100, 0});
+        for (int i = 0; i < 10 && h.turns.empty(); ++i) w.tick();
+        return h.turns.empty() ? 999.0f : h.turns[0].second;
+    };
+    const float a = first_turn({-90.0f, -90.0f, 0.0f}, true), b = first_turn({90.0f, 90.0f, 0.0f}, true),
+                c = first_turn({0.0f}, true), dd = first_turn({-90.0f, -90.0f, 0.0f}, false), e = first_turn({-90.0f, 90.0f}, true);
+    std::printf("#1205 broadside: right %.1f, left %.1f, forward %.1f, no UNIT_AI %.1f, tie %.1f\n", a, b, c, dd, e);
+    CHECK(std::fabs(a - 180.0f) < 1e-3f && b == 999.0f && std::fabs(c - 90.0f) < 1e-3f && std::fabs(dd - 90.0f) < 1e-3f && e == 999.0f);
+}
 }  // namespace bo3split

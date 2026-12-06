@@ -463,7 +463,10 @@ int32_t BattleCatalog::hardpoint(std::string_view name, BuildState& s) const {
     const std::string_view proj = tag("FIRE_PROJECTILE_TYPE");
     if (!proj.empty()) {
         const objects::TypeIndex pt = types_->resolve_name(proj);
-        if (pt != objects::kNone) h.projectile = projectile(static_cast<uint32_t>(pt), s);
+        if (pt != objects::kNone) {
+            h.projectile = projectile(static_cast<uint32_t>(pt), s);
+            h.weapon_power = types_->get(pt, objects::tags::AI_Combat_Power);  // #1205: 0x384740's 0x370e60 [M: of the projectile]
+        }
     }
     // REMAINING_GAPS §5.5: the projectile this hard point fires while the owner's Blast is charged (default -1).
     const std::string_view blast = tag("BLAST_ABILITY_FIRE_PROJECTILE_TYPE");
@@ -681,6 +684,8 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
     // the battle host's obstacle-cell query walks the target's passability stamp (map placements' stamps move to their
     // objects); targets without a stamp (objects spawned during the battle) keep the half-extent rule.
     u.land_obstacle = ty.has_behavior(t, objects::BehaviorSet::Union, objects::beh::LandObstacle);
+    static const objects::BehaviorTypeId kUnitAiBeh = objects::behavior_type_id("UNIT_AI");
+    u.unit_ai = kUnitAiBeh != objects::kNoBehavior && ty.has_behavior(t, objects::BehaviorSet::Union, kUnitAiBeh);  // #1205
     // S8 t10 / t11 (TACTICAL_COMBAT §3.1.1 "Gate details" steps 6-7, §3.4): Can_Fighter_Fire_When_Idle (type +0x8a, default
     // false), LOBBING_SUPERWEAPON (own weapon only by a fire-at-position order), TRANSPORT_LANDING (no own-player sweep hit).
     u.can_fighter_fire_when_idle = ty.get(t, objects::tags::Can_Fighter_Fire_When_Idle);
