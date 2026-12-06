@@ -57,6 +57,9 @@ const Def kDefaults[] = {
     // #83: the constructor 0x367250 writes -1 over +0x1b3c..+0x1b43 (GUI_Bracket_Size, GUI_Row) [H]; the build pads 0x3145c0
     // warn "does not have GUI_Row set" on -1 and place it with every row but 0 (the upper pads).
     {"GUI_Row", "-1"},
+    // #725: the constructor writes 0xffffffffffffffff over +0x1de4 (Special_Weapon_Index) [H, decompiled.c 603945]; the
+    // skirmish space weapons 0x293d60 create a faction's Standalone_Space_Maps_Special_Weapon_A / _B only when it is >= 0.
+    {"Special_Weapon_Index", "-1"},
 };
 
 const FieldId kNoField = 0xFFFFFFFFu;
