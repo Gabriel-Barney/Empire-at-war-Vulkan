@@ -27,6 +27,7 @@
 #include "alamo/assets/texture.hpp"
 #include "alamo/core/bytes.hpp"  // write_text_file
 #include "alamo/crash/crash_handler.hpp"
+#include "alamo/data/values.hpp"  // parse_floats
 #include "alamo/vfs/steam_workshop.hpp"
 #include "alamo/jobs/topology.hpp"  // sp1: OS hints
 
@@ -418,6 +419,20 @@ bool App::init() {
         if (const auto v = gc.get("Unit_Command_Rankings_By_Category"))  // ledger: consumes GameConstants.Unit_Command_Rankings_By_Category
             audio_.set_command_rankings(*v);
         if (const auto v = gc.get("Object_Visual_Status_Particle_Attach_Bone_Names")) bview_.set_status_particle_bones(std::string(*v));  // vis1 t06
+        {  // #734: the Earthquake / Telekinesis target poses (presentation only)
+            render::TargetPoseConstants tp;
+            tp.earthquake_shake_speed = gc.get_float("Earthquake_Shake_Speed", tp.earthquake_shake_speed);
+            if (const auto v = gc.get("Earthquake_Shake_Magnitude")) {
+                float m[3] = {};
+                if (data::parse_floats(*v, m, 3) == 3) std::copy(m, m + 3, tp.earthquake_shake_magnitude);
+            }
+            tp.telekinesis_hover_height = gc.get_float("Telekinesis_Hover_Height", tp.telekinesis_hover_height);
+            tp.telekinesis_max_bob_height = gc.get_float("Telekinesis_Max_Bob_Height", tp.telekinesis_max_bob_height);
+            tp.telekinesis_max_wobble_angle = gc.get_float("Telekinesis_Max_Wobble_Angle", tp.telekinesis_max_wobble_angle);
+            tp.telekinesis_wobble_cycle_time = gc.get_float("Telekinesis_Wobble_Cycle_Time", tp.telekinesis_wobble_cycle_time);
+            tp.telekinesis_wobble_fade_time = gc.get_float("Telekinesis_Wobble_Fade_Time", tp.telekinesis_wobble_fade_time);
+            bview_.set_target_pose_constants(tp);
+        }
     }
     // The unsynced presentation generator (0x140a2ab18, seeded from the performance counter at boot); smoke runs fixed.
     cine_.rng.reseed(opt_.smoke.empty() && !bench_active() ? static_cast<uint64_t>(Clock::now().time_since_epoch().count()) : 0xf0f0f0f0u);

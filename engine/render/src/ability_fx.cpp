@@ -33,7 +33,97 @@ std::string particle_asset(const std::string& name, const SnapshotTypeTable* tab
     return name;
 }
 
+// A stand-in for one synced draw in [-1, 1] (splitmix64 of the target and hop; render only).
+float hop_unit(objects::ObjectId target, uint32_t hop, uint32_t axis) {
+    uint64_t z = (static_cast<uint64_t>(static_cast<uint32_t>(target)) << 32) ^ (static_cast<uint64_t>(hop) << 2) ^ axis;
+    z += 0x9E3779B97F4A7C15ull;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    z ^= z >> 31;
+    return static_cast<float>(z >> 40) / static_cast<float>(1u << 23) - 1.0f;
+}
+
+float ramp(float transition, uint32_t start, uint32_t frame, uint32_t fps) {
+    if (frame <= start) return 0.0f;
+    const float t = static_cast<float>(frame - start) / static_cast<float>(fps);
+    if (!(transition > 0.0f)) return 1.0f;
+    return std::clamp(t / transition, 0.0f, 1.0f);
+}
+
 }  // namespace
+
+TargetPose earthquake_pose(const TargetPoseConstants& c, float transition, objects::ObjectId target, uint32_t start,
+                           uint32_t frame, uint32_t fps) {
+    TargetPose p;
+    if (fps == 0 || frame <= start) return p;
+    // ledger: consumes GameConstants.Earthquake_Shake_Speed
+    const auto hop_len = [&](float s) {
+        const float v = std::round(c.earthquake_shake_speed / std::max(s, 0.2f));
+        return v >= 1.0f && v < 1.0e6f ? static_cast<uint32_t>(v) : 1u;
+    };
+    const auto hop_target = [&](uint32_t hop, float s) {
+        Vec3 v;
+        // ledger: consumes GameConstants.Earthquake_Shake_Magnitude
+        v.x = c.earthquake_shake_magnitude[0] * s * hop_unit(target, hop, 0);
+        v.y = c.earthquake_shake_magnitude[1] * s * hop_unit(target, hop, 1);
+        v.z = c.earthquake_shake_magnitude[2] * s * hop_unit(target, hop, 2);
+        return v;
+    };
+    // Walk the hops while the intensity ramps (at most transition x fps frames), then jump: at s = 1 every hop has the
+    // same length.
+    Vec3 prev{};
+    uint32_t hop = 0, hop_start = start;
+    float s = 0.0f;
+    uint32_t hop_end = start + hop_len(s);
+    Vec3 next = hop_target(hop, s);
+    while (hop_end <= frame) {
+        s = ramp(transition, start, hop_end, fps);
+        if (s >= 1.0f) {
+            const uint32_t len = hop_len(1.0f);
+            const uint32_t skip = (frame - hop_end) / len;
+            prev = skip == 0 ? next : hop_target(hop + skip, 1.0f);
+            hop += skip + 1;
+            hop_start = hop_end + skip * len;
+            hop_end = hop_start + len;
+            next = hop_target(hop, 1.0f);
+            break;
+        }
+        prev = next;
+        ++hop;
+        hop_start = hop_end;
+        hop_end = hop_start + hop_len(s);
+        next = hop_target(hop, s);
+    }
+    const float t = static_cast<float>(frame - hop_start) / static_cast<float>(hop_end - hop_start);
+    p.offset = {prev.x + (next.x - prev.x) * t, prev.y + (next.y - prev.y) * t, prev.z + (next.z - prev.z) * t};
+    return p;
+}
+
+TargetPose telekinesis_pose(const TargetPoseConstants& c, float transition, uint8_t phase, uint32_t start, uint32_t frame,
+                            uint32_t fps) {
+    TargetPose p;
+    if (fps == 0) return p;
+    const uint32_t lift_frames = transition > 0.0f ? static_cast<uint32_t>(std::ceil(transition * static_cast<float>(fps))) : 0u;
+    const uint32_t hold = start + lift_frames;
+    if (phase < 2 || frame < hold) {
+        // ledger: consumes GameConstants.Telekinesis_Hover_Height
+        p.offset.z = ramp(transition, start, frame, fps) * c.telekinesis_hover_height;
+        return p;
+    }
+    const float t = static_cast<float>(frame - hold) / static_cast<float>(fps);
+    // ledger: consumes GameConstants.Telekinesis_Wobble_Cycle_Time
+    const float cyc = c.telekinesis_wobble_cycle_time > 0.0f ? std::max(0.0f, t / c.telekinesis_wobble_cycle_time) : 0.0f;
+    // ledger: consumes GameConstants.Telekinesis_Wobble_Fade_Time
+    const float fade = t < c.telekinesis_wobble_fade_time ? t / c.telekinesis_wobble_fade_time : 1.0f;
+    const float a = cyc * 6.2831855f;
+    // ledger: consumes GameConstants.Telekinesis_Max_Wobble_Angle
+    const float wobble = c.telekinesis_max_wobble_angle * fade * (3.14159265f / 180.0f);
+    p.roll = std::cos(a) * wobble;
+    p.pitch = std::sin(a) * wobble;
+    // ledger: consumes GameConstants.Telekinesis_Max_Bob_Height
+    p.offset.z = c.telekinesis_hover_height + std::sin(a) * c.telekinesis_max_bob_height;
+    return p;
+}
 
 void AbilityFxTracker::reset() {
     live_.clear();
@@ -181,6 +271,40 @@ void visual_particle(uint8_t kind, const tactical::abilities::SpecialAbilityDesc
     }
     particle = d.target_particle_effect;
     bones = join_bones(d.target_particle_bones);
+}
+
+void apply_battle_target_poses(const sim::BattleReadView& battle, const TargetPoseConstants& c, SimSnapshot& snap) {
+    namespace ab_ns = tactical::abilities;
+    if (!battle.ability_system()) return;
+    const ab_ns::AbilitySystem& ab = *battle.ability_system();
+    const uint32_t fps = ab.config().fps;
+    std::vector<ab_ns::AppliedSpecialView> applied;
+    std::vector<std::pair<objects::ObjectId, TargetPose>> poses;
+    for (const SnapshotObject& o : snap.objects) {
+        if ((o.flags & kSnapCorpse) != 0 || !ab.has_object(o.id)) continue;
+        ab.applied_specials(o.id, applied);
+        for (const ab_ns::AppliedSpecialView& a : applied) {
+            const ab_ns::SpecialAbilityDesc* d = ab.special_desc(a.special);
+            if (!d || a.target == ab_ns::kNoObject) continue;
+            const auto target = static_cast<objects::ObjectId>(a.target);
+            if (d->cls == ab_ns::SpecialClass::Earthquake)
+                poses.emplace_back(target, earthquake_pose(c, ab.config().earthquake_transition_time, target, a.start_frame,
+                                                           battle.frame(), fps));
+            else if (d->cls == ab_ns::SpecialClass::Telekinesis)
+                poses.emplace_back(target, telekinesis_pose(c, ab.config().telekinesis_transition_time, a.phase, a.start_frame,
+                                                            battle.frame(), fps));
+        }
+    }
+    for (const auto& [id, pose] : poses)
+        for (SnapshotObject& o : snap.objects)
+            if (o.id == id && (o.flags & kSnapCorpse) == 0) {
+                o.position.x += pose.offset.x;
+                o.position.y += pose.offset.y;
+                o.position.z += pose.offset.z;
+                o.roll += pose.roll;
+                o.pitch += pose.pitch;
+                break;
+            }
 }
 
 void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker& tracker, std::string_view status_bones,

@@ -230,6 +230,8 @@ public:
     void set_shadow_detail(int32_t detail) { shadow_detail_ = detail; }
     // GameConstants Object_Visual_Status_Particle_Attach_Bone_Names (stun / infection particle bones).
     void set_status_particle_bones(std::string bones) { status_bones_ = std::move(bones); }
+    // #734 GameConstants Earthquake_Shake_* / Telekinesis_* (the drawn target poses, apply_battle_target_poses).
+    void set_target_pose_constants(const render::TargetPoseConstants& c) { target_poses_ = c; }
     // the weather the last capture read (land battles; inactive otherwise).
     const render::WeatherView& weather() const { return weather_; }
     // Scripted runs: every model the frame requests is loaded and resident before it is built (ModelStreamer::
@@ -356,6 +358,7 @@ private:
     const objects::GameObjectTypes* types_ = nullptr;  // the lobbing XML tags
     std::vector<TswCue> lob_chargeups_;               // track_lob_chargeups (battle_fx.hpp)
     render::AbilityFxTracker ability_fx_;             // vis1 t06 (ability_fx.hpp)
+    render::TargetPoseConstants target_poses_;        // #734
     std::string status_bones_ = "B_HEAD, Turret_00, B_Turret_00, B_Turret, B_Turret_Base, ROOT";  // vis1 t06 (vanilla value)
     // the battle's active environment at the last capture (TacticalBattle::environment_index); prepare()
     // re-applies it on the scene (MapScene::set_environment) and the particle wind when it changed.
