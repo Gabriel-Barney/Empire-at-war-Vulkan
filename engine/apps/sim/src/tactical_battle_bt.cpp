@@ -2155,7 +2155,8 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
     // 6 / 7. Facing slots and anchors: the first Defending Forces marker (position, facing); the attacker's entry marker =
     //    the farthest from the first non-attacker DUMMY_GROUND_STRUCTURE with a non-zero Reinforcement_Prevention_Radius
     //    [M: the 0x2a9ff0 filter], else the nearest to the first Defending Forces marker. Space: the attacker looks at the
-    //    last Defending Forces marker. [port] Formation placement 0x2a00b0 = rows of 6 behind the anchor along the facing;
+    //    last Defending Forces marker. Formation placement 0x2a00b0: a land campaign defender walks the Defending Forces
+    //    markers with the door layout (#709, bt_door_layout); [port] other sides = rows of 6 behind the anchor along the facing;
     //    Space_Escort_Unit_Types and the planet-specific upgrades (step 5) are not spawned.
     const bool skirmish_records = skirmish_land() || skirmish_map();
     // s78n t20 (SKIRMISH_SETUP §2.2 [H]): a land skirmish places its start forces at the spawn-point markers only. Before, a map
@@ -2229,6 +2230,10 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
         const std::vector<size_t>& marks = side == 0 ? dm : side == 1 ? am : no_marks;
         std::vector<FleetEntry> reg;
         uint32_t group = 0;
+        // #709: a land campaign's defender walks the Defending Forces markers (bt_door_layout). [port] Only with at least
+        // one marker: a map without one keeps the rows of 6 behind its fallback anchor. The attacker's list is not read.
+        const bool door_layout = !space_ && !skirmish_records && side == 0 && !dm.empty();
+        size_t door_next = 0;
         bt_space_escorts(side);  // the start units' escorts join the side's start list (appended)
         for (uint32_t i = 0; i < parts_.size(); ++i)
             if (!parts_[i].reserve && !parts_[i].starbase && !parts_[i].structure && (!parts_[i].built || parts_[i].escort) &&
@@ -2252,6 +2257,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
                     script_member_spots(mode, spawn_types(parts_[i]), at, dmath::atan2(facing_[side].y, facing_[side].x) * (180.0f / dmath::kPiF), spots);
                     for (const Vec3& sp : spots) parts_[i].spots.emplace_back(sp, facing_[side]);
                 }
+                if (door_layout && parts_[i].spots.empty()) bt_door_layout(mode, i, dm, door_next);  // #709
                 deploy(mode, i, rng);
                 if (!placement || units_.size() <= u0) continue;
                 const uint32_t g = group;
@@ -2286,6 +2292,45 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
         // _EXEC_DEMO campaign) cannot be told from that start value by the port's LinkedPresentation.
         if (side == 1 && l1_k_.in_game_cinematics) bt_fleet_arrival(mode, rng, reg);
     }
+}
+
+// #709 (0x2a1eb0 / 0x2a00b0 [H], decompile 462824-464033, 465855-465962): the land start placement of one start-list entry.
+// The entry takes the next marker of the Defending Forces list (its position and yaw), and the anchor once the list
+// runs out. The carrier (the entry's own object) takes the free-placement ring search 0x2a9670 at that point (radius
+// 2500, marker yaw - 45). Its contents then each search from the door: the carrier's position + Exit_Door_Distance
+// along marker yaw + Exit_Door_Angle_Degrees, at the door angle - 45, every member placed before the next one searches.
+// [port] a TEAM company is the carrier: the container has no object of its own, so it stands on the marker point and
+// only its members search (from the door). Everything faces the marker's way.
+void TacticalBattle::bt_door_layout(const TacticalMode& mode, uint32_t pi, std::span<const size_t> markers, size_t& next) {
+    Participant& P = parts_[pi];
+    const objects::GameObjectTypes& types = catalog_->types();
+    Vec3 at = anchor_[P.side], face = facing_[P.side];
+    if (next < markers.size()) {
+        at = bt_markers_[markers[next]].pos;
+        face = bt_markers_[markers[next]].facing;
+        ++next;
+    }
+    at.z = map_.terrain.present ? map_.terrain.sample_height(at.x, at.y) : 0.0f;
+    const float yaw = dmath::atan2(face.y, face.x) * (180.0f / dmath::kPiF);
+    const std::vector<uint32_t> members = spawn_types(P);
+    std::vector<Vec3> spots;
+    if (rules_->type(P.type).members.empty()) {
+        script_member_spots(mode, members, at, yaw, spots);  // the carrier itself (no contents at a battle start)
+    } else {
+        float door_deg = yaw, dist = 0.0f;
+        if (P.type < types.size()) {
+            door_deg += types.get(P.type, objects::tags::Exit_Door_Angle_Degrees);  // ledger: consumes GameObjectType.Exit_Door_Angle_Degrees
+            dist = types.get(P.type, objects::tags::Exit_Door_Distance);  // ledger: consumes GameObjectType.Exit_Door_Distance
+        }
+        // [M] the angle turns the marker's facing (the port's facing frame, as the ring-search yaw above).
+        float sn = 0.0f, cs = 1.0f;
+        dmath::sincos((door_deg - yaw) * (dmath::kPiF / 180.0f), sn, cs);
+        const Vec3 dir{face.x * cs - face.y * sn, face.x * sn + face.y * cs, 0.0f};
+        Vec3 door{at.x + dir.x * dist, at.y + dir.y * dist, at.z};
+        if (map_.terrain.present) door.z = map_.terrain.sample_height(door.x, door.y);
+        script_member_spots(mode, members, door, door_deg, spots);
+    }
+    for (const Vec3& sp : spots) P.spots.emplace_back(sp, face);
 }
 
 // cu8l t03 (CU8K_T03_T08_T09_RE §1.3): the cull-box half extents. [M] The type's model bounds (Space_Model_Name, else the

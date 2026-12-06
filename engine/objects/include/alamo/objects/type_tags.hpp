@@ -53,6 +53,8 @@ struct SubObjectsTag {
     X(Float, Custom_Hard_YExtent, 0.0f)                                                                               \
     X(Float, Custom_Hard_XExtent_Deployed, 0.0f)                                                                      \
     X(Float, Custom_Hard_YExtent_Deployed, 0.0f)                                                                      \
+    X(Float, Exit_Door_Angle_Degrees, 0.0f)                                                                           \
+    X(Float, Exit_Door_Distance, 0.0f)                                                                                \
     X(Float, Scale_Factor, 1.0f)                                                                                      \
     /* LOB_SOLVER §1.1: type +0x4dc, constructor default 6.0 */                                                       \
     X(Float, Ranged_Target_Z_Adjust, 6.0f)                                                                            \
