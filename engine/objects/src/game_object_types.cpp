@@ -42,6 +42,8 @@ const Def kDefaults[] = {
     {"Build_Limit_Current_For_All_Allies", "-1"}, {"Build_Limit_Lifetime_For_All_Allies", "-1"},
     {"Build_Max_Instances_Per_Planet", "-1"}, {"Tactical_Build_Cost_Campaign", "-1"},
     {"Space_Override_Population_Value", "-1"}, {"Land_Override_Population_Value", "-1"},
+    // #1243: 0x3d18f0 skips a type whose index is -1 [H] (FoC sets it only on Death_Star = 4); the default is [M].
+    {"Galactic_Fleet_Override_Icon_Index", "-1"},
     {"Select_Box_Z_Adjust", "-1.0"}, {"Tactical_Sell_Percentage", "0.5"}, {"Spawned_Squadron_Delay_Seconds", "5.0"},
     {"Ranged_Target_Z_Adjust", "6.0"},  // type +0x4dc, constructor default 6.0 (LOB_SOLVER §1.1)
     {"Projectile_Fire_Pulse_Count", "1"}, {"Projectile_Fire_Pulse_Delay_Seconds", "1.0"},
