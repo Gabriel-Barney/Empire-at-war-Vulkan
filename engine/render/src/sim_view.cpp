@@ -297,6 +297,15 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
         }
         in.team_color_override = true;
         in.team_color = o.team_color;
+        // #733 the occlusion silhouette (0x3a9630 [H]): the type's Occlusion_Silhouette_Enabled, never on a death clone
+        // (object +0x3a0 bits 0x80 / 0x40: kSnapDeathClone, a corpse) [M: the port's corpse is the death clone kept after
+        // the store object went]. The colour is the owner's (0x33e340, or the MP player colour 0x281940; the snapshot's
+        // team colour) with alpha 0x80 (0x1f9590). The GameConstants switch is RendererDesc::occlusion_silhouettes.
+        in.silhouette = tinfo && tinfo->occlusion_silhouette && (o.flags & (kSnapDeathClone | kSnapCorpse)) == 0;
+        if (in.silhouette) {
+            in.silhouette_color = {o.team_color.x, o.team_color.y, o.team_color.z, 128.0f / 255.0f};
+            ++st.silhouettes;
+        }
         in.lod_bias = o.lod_bias;
         in.mesh_hidden = s.vis.mask();
         // R1/R4: damage-state model alternate (_ALTn meshes), applied only while the model has that alternate (0x12dca0).

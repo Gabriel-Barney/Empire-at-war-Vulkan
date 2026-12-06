@@ -685,6 +685,7 @@ bool instance_overridable_param(std::string_view param) {
 }
 
 const materials::float4* instance_param_override(const Instance& inst, const GpuSubmesh& g, std::string_view param) {
+    if (g.silhouette && ascii_iequals(param, "Color")) return &inst.silhouette_color;  // #733 the occluded effect's COLOR
     const materials::float4* hit = nullptr;
     for (const MaterialParamOverride& o : inst.param_overrides) {
         if (o.mesh >= 0 && static_cast<uint32_t>(o.mesh) != g.mesh) continue;

@@ -155,6 +155,10 @@ struct GpuSubmesh {
     uint32_t unlit_alpha_func = static_cast<uint32_t>(materials::CompareOp::Always);
     uint32_t unlit_alpha_ref = 0;
     bool unlit_fog_off = false;
+    // #733 occlusion silhouette variant (RendererDesc::occlusion_silhouettes), appended after the model's own submeshes:
+    // the vertices / indices of the submesh it copies (not owned: destroy_model releases them through that one) drawn
+    // with MeshOccludedUnit / RSkinOccludedUnit (bucket Occluded), only for an Instance::silhouette instance.
+    bool silhouette = false;
 };
 
 struct GpuModel {
@@ -252,6 +256,10 @@ struct Instance {
     // look up where it stood last frame and give its pixels a motion vector. 0 = no key: drawn as static (camera motion
     // only). Two live instances never share a key.
     uint64_t motion_id = 0;
+    // #733 Occlusion_Silhouette_Enabled (0x3a9630 [H]): the model's silhouette variants (GpuSubmesh::silhouette) draw,
+    // with silhouette_color as their effect's Color (the owner's colour, alpha 0x80).
+    bool silhouette = false;
+    materials::float4 silhouette_color{1, 1, 1, 0.5f};
 };
 
 // Key of a moving thing for Instance::motion_id: `kind` (1 = sim object, 2 = projectile, 3 = test / other) keeps id spaces
@@ -383,6 +391,10 @@ struct RendererDesc {
     // Track B: runtime DXC (dxcompiler.dll next to the exe / $ALAMO_DXC_DIR) + disk shader cache.
     bool translated = true;                     // false: translated passes draw unlit
     std::filesystem::path shader_cache_dir;     // empty: shaderxlat::ShaderCache::default_directory()
+    // #733 GameConstants.Occlusion_Silhouettes_Enabled (0x140b169e0, read by 0x3a9630 / 0x3be4b0 [H]): upload_model adds an
+    // occlusion silhouette variant (GpuSubmesh::silhouette) of every drawn render submesh. false: none (Instance::silhouette
+    // has no effect).
+    bool occlusion_silhouettes = false;
 };
 
 enum class DrawMode : uint8_t { Lit, Unlit };

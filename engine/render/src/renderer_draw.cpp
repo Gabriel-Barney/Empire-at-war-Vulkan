@@ -509,13 +509,15 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         if (g.mesh < hidden.size() && hidden[g.mesh]) return false;
         if (g.alt >= 0 && g.alt != in.alt) return false;  // R4: other damage alternates
         if (in.no_shadow && g.effect && g.bucket == PhaseBucket::Shadow) return false;  // R5 stealth: shadow bit cleared
+        if (g.silhouette && !in.silhouette) return false;  // #733 only with the object's OcclusionRenderPass pair
         return g.vertices && g.indices && (g.lod < 0 || g.lod == lod);
     };
     // Shadow-volume and Heat passes have no unlit stand-in, in any draw mode: while their pipelines compile
     // (Lit) or always (Unlit) they are skipped. An unlit draw would put them into Opaque / Transparent (a
     // shadow volume drawn white through the hull); Heat is never remapped, legacy docs/re/SPACE_AND_OPEN.md B.6.
+    // #733 a silhouette variant has none either (it would cover the unit in white).
     auto no_fallback = [&](const GpuSubmesh& g) {
-        return g.effect && (g.bucket == PhaseBucket::Heat || g.bucket == PhaseBucket::Shadow);
+        return g.silhouette || (g.effect && (g.bucket == PhaseBucket::Heat || g.bucket == PhaseBucket::Shadow));
     };
     const std::vector<uint32_t>& inst_model = bc.inst_model;
     const Frustum view_frustum = frustum_of(view.view_proj);
@@ -841,6 +843,8 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                         if (p.ff_tpl) p.ff_tpl->update(ein, f);
                         if (gr.inst->ff_hook && *gr.inst->ff_hook) (*gr.inst->ff_hook)(g, static_cast<size_t>(it.pass), ein, f);
                     }
+                    // #733 the FIXEDFUNCTION technique's TEXTUREFACTOR is the effect's Color (expr0.xyzw = Color.xyzw).
+                    if (g.silhouette) f.texture_factor = gr.inst->silhouette_color;
                     f.tex.x = packed[0];
                     f.tex.y = packed[1];
                     f.tex.z = packed[2];
@@ -853,6 +857,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                         if ((po.mesh < 0 || static_cast<uint32_t>(po.mesh) == g.mesh) &&
                             (po.effect.empty() || ascii_iequals(po.effect, g.effect_name)))
                             materials::set_mesh_material_param(m, po.param, po.value);
+                    if (g.silhouette) materials::set_mesh_material_param(m, "Color", gr.inst->silhouette_color);  // #733
                     m.tex = {packed[0], packed[1], packed[2], packed[3]};
                     mats[i] = m;
                 }

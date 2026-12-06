@@ -1673,6 +1673,105 @@ static void test_gpu_real_stage2(Gpu& g, const std::string& out_dir) {
     rr.shutdown();
 }
 
+// #733 the occlusion silhouette on the GPU with the FoC shaders: RendererDesc::occlusion_silhouettes gives every drawn render
+// submesh of RV_T2BTANK a MeshOccludedUnit / RSkinOccludedUnit copy (bucket Occluded, sharing its buffers), and a tank behind
+// a nearer one shows through it in the silhouette colour only while Instance::silhouette is set.
+static void test_gpu_silhouette(Gpu& g) {
+    const std::string root = env_or_empty("ALAMO_FOC_DATA");
+    if (root.empty()) {
+        std::printf("gpu silhouette: ALAMO_FOC_DATA not set, skipped\n");
+        return;
+    }
+    vfs::VfsConfig cfg;
+    cfg.foc_root = root;
+    if (const std::string eaw = env_or_empty("ALAMO_EAW_DATA"); !eaw.empty()) cfg.eaw_root = eaw;
+    std::string err;
+    auto files = vfs::Vfs::create(cfg, &err);
+    CHECK(files != nullptr);
+    if (!files) return;
+    render::EffectCache effects(files.get());
+    assets::AssetCache cache(*files, effects.model_load_options());
+    jobs::JobSystem js;
+    render::Renderer rr;
+    render::RendererDesc rd;
+    rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+    rd.effects = &effects;
+    rd.js = &js;
+    rd.occlusion_silhouettes = true;
+    CHECK(rr.init(g.ctx, g.alloc, g.up, rd));
+    rr.set_frame_ring(&g.ring);
+    render::GpuModel tank;
+    const bool up = rr.upload_model(cache.model("RV_T2BTANK.ALO"),
+                                    [&cache](std::string_view n, assets::TextureRole role) { return cache.texture(n, role); }, tank, &js, &err);
+    CHECK(up);
+    size_t own = 0, sil = 0;
+    bool variants_ok = true;
+    for (const render::GpuSubmesh& s : tank.submeshes) {
+        if (!s.silhouette) {
+            CHECK(sil == 0);  // the variants follow the model's own submeshes
+            ++own;
+            continue;
+        }
+        ++sil;
+        bool shared = false;
+        for (size_t k = 0; k < own; ++k)
+            shared = shared || (tank.submeshes[k].vertices.handle == s.vertices.handle && tank.submeshes[k].submesh == s.submesh &&
+                                tank.submeshes[k].skinned == s.skinned);
+        variants_ok = variants_ok && shared && s.bucket == render::PhaseBucket::Occluded && s.lit == render::LitStatus::Lit &&
+                      (s.effect_name == (s.skinned ? "RSKINOCCLUDEDUNIT" : "MESHOCCLUDEDUNIT"));
+    }
+    std::printf("gpu silhouette: RV_T2BTANK %zu submeshes + %zu silhouette variants\n", own, sil);
+    CHECK(up && sil > 0 && variants_ok);
+    Offscreen o;
+    CHECK(o.create(g, 256, 256));
+    const assets::Sphere bs = tank.drawn_sphere();
+    const float r = std::max(bs.radius, 1.0f);
+    render::OrbitCamera cam;
+    cam.target = {bs.center.x, bs.center.y, bs.center.z};
+    cam.yaw = -1.5707963f;  // looking along +Y
+    cam.pitch = 0.0f;
+    cam.distance = 8.0f * r;
+    cam.fov_x = 0.6f;
+    cam.radius = 4.0f * r;
+    const render::ViewMatrices vm = render::make_view(cam, o.w, o.h);
+    render::Instance in[2];
+    in[0].model = in[1].model = &tank;
+    in[1].transform.m[1][3] = -3.0f * r;  // the occluder, between the camera and in[0]
+    in[0].silhouette_color = {1, 0, 0, 128.0f / 255.0f};
+    render::RecordOptions ro;
+    ro.post = false;
+    ro.shadows = false;
+    const auto frame = [&](bool on, size_t count) {
+        in[0].silhouette = on;
+        render::DrawStats st;
+        for (int k = 0; k < 400; ++k) {
+            CHECK(render_frame(g, rr, o, vm, std::span<const render::Instance>(in, count), up ? &tank : nullptr, st, render::DrawMode::Lit, ro));
+            if (tank.resident() && st.draws > 0 && st.pending_pipeline == 0 && st.translation_pending == 0 && k > 1) break;
+            rr.wait_translations();
+            rr.wait_pipelines();
+        }
+        CHECK(st.pending_pipeline == 0 && st.translation_pending == 0);
+        return o.pixels();
+    };
+    const std::vector<uint8_t> off = frame(false, 2), on = frame(true, 2);
+    size_t changed = 0;
+    long long dr = 0, dg = 0;
+    for (size_t i = 0; i + 3 < off.size() && i + 3 < on.size(); i += 4) {
+        const int a = std::abs(int(on[i]) - int(off[i])) + std::abs(int(on[i + 1]) - int(off[i + 1])) + std::abs(int(on[i + 2]) - int(off[i + 2]));
+        if (a <= 12) continue;
+        ++changed;
+        dr += int(on[i]) - int(off[i]);
+        dg += int(on[i + 1]) - int(off[i + 1]);
+    }
+    std::printf("gpu silhouette: %zu pixels tinted behind the occluder (red %+lld, green %+lld)\n", changed, dr, dg);
+    // The hidden tank shows through the nearer one, blended halfway to red.
+    CHECK(changed > 200 && dr > 0 && dg < 0);
+    g.ring.wait_idle();
+    if (up) rr.destroy_model(tank);
+    o.destroy(g);
+    rr.shutdown();
+}
+
 static void test_gpu(const std::string& src_dir, const std::string& out_dir) {
     const bool strict = render::setup_validation_env(src_dir);
     {
@@ -1711,6 +1810,7 @@ static void test_gpu(const std::string& src_dir, const std::string& out_dir) {
     }
     test_gpu_real(g, out_dir);
     test_gpu_real_stage2(g, out_dir);
+    test_gpu_silhouette(g);
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();
@@ -2237,6 +2337,13 @@ static void test_blob_shadows() {
                   d[1] == 0.0f && d[2] == 1.0f);
         }
     }
+    {  // #733 Occlusion_Silhouette_Enabled from the FoC XML: Scout_Trooper 1, Land_Speeder 0, E_Ground_Base_Shield unset (false).
+        // ledger: verifies GameObjectType.Occlusion_Silhouette_Enabled
+        const objects::TypeIndex speeder = real.find("Land_Speeder"), gen = real.find("E_Ground_Base_Shield");
+        CHECK(speeder != objects::kNone && gen != objects::kNone);
+        if (speeder != objects::kNone && gen != objects::kNone)
+            CHECK(real[scout].occlusion_silhouette && !real[speeder].occlusion_silhouette && !real[gen].occlusion_silhouette);
+    }
     {  // mcx4 t15 (legacy docs/re/MCX4_T15_RE_ANSWERS.md): Exclude_From_Distance_Fade (Prop_Rock_Cluster_02 true) -> no fade cull
         // ledger: verifies GameObjectType.Exclude_From_Distance_Fade
         const objects::TypeIndex rock = real.find("Prop_Rock_Cluster_02");
@@ -2385,6 +2492,54 @@ static void test_shield_look() {
     CHECK(!hidden(3));
 }
 
+// #733 the occlusion silhouette (0x3a9630 [H]): the builder's gate and colour, and the variant's per-draw Color.
+static void test_occlusion_silhouette() {
+    {  // a silhouette variant's Color is the instance's silhouette colour; other submeshes keep their overrides
+        render::GpuSubmesh g, v;
+        g.effect_name = v.effect_name = "MESHOCCLUDEDUNIT";
+        v.silhouette = true;
+        const render::MaterialParamOverride ov[] = {{-1, "", "Color", {0, 1, 0, 1}}};
+        render::Instance in;
+        in.param_overrides = ov;
+        in.silhouette_color = {1, 0, 0, 0.5f};
+        const materials::float4* c = render::instance_param_override(in, v, "COLOR");
+        const materials::float4* o = render::instance_param_override(in, g, "Color");
+        CHECK(c == &in.silhouette_color && o && o->y == 1.0f && !render::instance_param_override(in, v, "UVOffset"));
+    }
+    const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
+    std::string err;
+    const auto w = render::make_synthetic_sim_world(dir, &err);
+    CHECK(w != nullptr);
+    if (!w) return;
+    render::SnapshotTypeTable table;
+    table.build(w->types, objects::ModeKind::Land);
+    CHECK(table.size() > 0 && !table[0].occlusion_silhouette);  // the synthetic types do not set it
+    auto ma = std::make_shared<assets::ModelAsset>(*three_bone_model());
+    render::GpuModel gm;
+    gm.asset = ma;
+    gm.mesh_hidden.assign(ma->meshes.size(), 0);
+    FakeModels models;
+    models.model = &gm;
+    render::SimInstanceBuilder b(table);
+    render::InterpolatedFrame f;
+    f.tick = 1;
+    f.objects = {sobj(9, 0)};
+    f.objects[0].team_color = {0.25f, 0.5f, 0.75f, 1.0f};
+    std::vector<render::Instance> main, bg;
+    render::SimInstanceStats st;
+    b.build(f, models, main, bg, &st);  // the type flag is off
+    CHECK(main.size() == 1 && !main[0].silhouette && st.silhouettes == 0);
+    table.set_occlusion_silhouette(0, true);
+    b.build(f, models, main, bg, &st);  // on: the owner's colour with alpha 0x80
+    CHECK(main.size() == 1 && main[0].silhouette && main[0].silhouette_color.x == 0.25f && main[0].silhouette_color.y == 0.5f &&
+          main[0].silhouette_color.z == 0.75f && main[0].silhouette_color.w == 128.0f / 255.0f && st.silhouettes == 1);
+    for (const uint8_t flag : {uint8_t{render::kSnapDeathClone}, uint8_t{render::kSnapCorpse}}) {  // object +0x3a0 & 0xc0
+        f.objects[0].flags = flag;
+        b.build(f, models, main, bg, &st);
+        CHECK(main.size() == 1 && !main[0].silhouette && st.silhouettes == 0);
+    }
+}
+
 static void test_script_emitters() {
     const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
     std::string err;
@@ -2481,6 +2636,7 @@ int main() {
     test_builder();
     test_script_emitters();
     test_shield_look();
+    test_occlusion_silhouette();
     test_oi_builder();
     test_stage2_builder();
     test_stealth_spring();
