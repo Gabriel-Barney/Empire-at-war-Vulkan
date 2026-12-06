@@ -431,6 +431,15 @@ std::vector<uint32_t> fleet_tab_select_ids(std::span<const uint32_t> members, st
     return capped(std::move(ids));
 }
 
+Vec2f radar_clip_position(Vec2f p, float min_x, float min_y, float max_x, float max_y) {
+    constexpr float kInset = 400.0f;
+    auto clamp_axis = [](float v, float lo, float hi) {
+        if (lo > hi) return 0.5f * (lo + hi);
+        return std::clamp(v, lo, hi);
+    };
+    return {clamp_axis(p.x, min_x + kInset, max_x - kInset), clamp_axis(p.y, min_y + kInset, max_y - kInset)};
+}
+
 bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
     if (t && (!t->visible_on_radar || t->radar_field)) return false;  // #1021: fields are discs, not blips (0x35b4d0 [H])
     if (t && hostile && !t->visible_on_enemy_radar) return false;
@@ -968,7 +977,12 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
         const HudTypeInfo* t = u.type < types.size() ? &types[u.type] : nullptr;
         const bool hostile = hud_hostile(f.world, u.owner);
         if (!radar_blip_shown(u, t, hostile)) continue;
-        const Vec2f c = radar_view_.to_canvas(u.position.x, u.position.y);
+        // #726: a Radar_Clip_To_Visible_Region type is clamped inside the region instead of dropped. [port] retail clamps in
+        // its model / region branch (SPACE_OBSTACLE, or In_Background with the foreground flag); the port clamps every
+        // flagged type (vanilla: only Death_Star_Planet_Destruction).
+        const Vec2f wp = t && t->radar_clip ? radar_clip_position({u.position.x, u.position.y}, f.map_min_x, f.map_min_y, f.map_max_x, f.map_max_y)
+                                            : Vec2f{u.position.x, u.position.y};
+        const Vec2f c = radar_view_.to_canvas(wp.x, wp.y);
         if (!radar_view_.inside(c)) continue;
         // #1069 (0x35b4d0 [H]): the owner's colour (a neutral owner: the neutral faction's Color), the selection colour for
         // selected units, white for In_Background objects.

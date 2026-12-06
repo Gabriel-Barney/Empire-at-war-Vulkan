@@ -77,6 +77,9 @@ struct HudTypeInfo {
     // mcx4 t14 (same answer, registration GameModeClass vf87 0x362580): Radar_Register_As_Foreground_Object - the blip
     // goes on the radar's foreground layer, drawn above the other blips.
     bool radar_foreground = false;
+    // #726 (blip builder 0x35b4d0 [H]): Radar_Clip_To_Visible_Region - the blip is clamped into the radar region shrunk by
+    // 400 world units instead of dropped when the object sits outside it (the off-map Death_Star_Planet_Destruction).
+    bool radar_clip = false;
     bool radar_show_facing = true, radar_rotate = false;  // Radar_Show_Facing / Radar_Rotate_Icon
     // #1021 (GameObjectType ctor 0x367250 -> 0x367100 [H]): build_hud_type_table reads an absent Is_Visible_On_Radar as No and
     // an absent Is_Visible_On_Enemy_Radar as Yes (the struct default stays true for hand-built test types).
