@@ -1596,6 +1596,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
                 }
             t = pick;
             picked = true;
+            bt_secondary_type_ = t;  // #1239: retail keeps the last deferred pick (DAT_140b30570, 0x2b0a20 [H])
             hg_spawn_off_ = false;  // map1 (Q6_T30 1): the pick is a new object from the generic create, +0x3CB its creation value
             ++map_stats_.spawn_table_picks;
             bt_used_ = true;

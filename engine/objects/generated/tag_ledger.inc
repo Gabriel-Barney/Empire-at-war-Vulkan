@@ -519,7 +519,7 @@
 {"GameObjectType", "Encyclopedia_Planet_Ability_Icon", 0x17, LedgerState::Stored, "", 0, 1},
 {"GameObjectType", "Zoomed_Terrain_Index", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 64, 1},
 {"GameObjectType", "Native_Icon_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 53, 1},
-{"GameObjectType", "Secondary_Objective", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 9, 1},
+{"GameObjectType", "Secondary_Objective", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 9, 1},
 {"GameObjectType", "Friendly_Spawn_Text", 0x2a, LedgerState::Stored, "docs/re/xml_reference_index.md", 21, 1},
 {"GameObjectType", "Enemy_Spawn_Text", 0x2a, LedgerState::Consumed, "docs/re/xml_reference_index.md", 29, 1},
 {"GameObjectType", "GUI_Model_Name", 0x17, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameObjectType.GUI_Model_Name", 125, 1},

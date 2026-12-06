@@ -1599,6 +1599,7 @@ void CampaignBattles::story_begin(SimHost& host, GameMode& mode) {
     st.request = &pending_req_;
     st.store = &mode.primary();
     st.bridge = story_bridge_.get();
+    st.map_secondary_type = battle_->map_secondary_type();  // #1239
     story_fog_start(st);
     if (corruption_active_.player >= 0 && !corruption_active_.plots.empty()) st.plots_file = corruption_active_.plots;  // S4 mission plots
     std::vector<std::string> diag;

@@ -211,6 +211,11 @@ static fs::path make_root(const char* name, std::unique_ptr<DirectoryProvider>& 
                // side leaders for the sandbox leader objectives (test_sandbox_leader_objectives_1214)
                "<GroundInfantry Name=\"Sim_Mothma\"></GroundInfantry><GroundInfantry Name=\"Sim_Palpatine\"></GroundInfantry>\n"
                "<GroundInfantry Name=\"Sim_Tyber\"></GroundInfantry>\n"
+               // map secondary structures for the sandbox objective 2 (test_sandbox_objective_2_1239)
+               "<GroundStructure Name=\"Sim_Outfitter\"><LandBehavior>CAPTURE_POINT</LandBehavior>"
+               "<Secondary_Objective> TEXT_SIM_SECONDARY_CAPTURE </Secondary_Objective></GroundStructure>\n"
+               "<GroundStructure Name=\"Sim_Prison\"><Secondary_Objective>TEXT_SIM_SECONDARY_DESTROY</Secondary_Objective>"
+               "</GroundStructure>\n"
                "</S>\n");
     write_file(root / "Data/XML/Story_Plots_Sty1.xml", kPlotsFile);
     write_file(root / "Data/XML/Story_Sty1.xml", sty1_plot());
@@ -1229,6 +1234,124 @@ static void test_sandbox_leader_objectives_1214() {
     remove_all_long(root, ec);
 }
 
+// #1239 (0x329530 / 0x32bd10 [H]): the map's secondary structure (the last Map_Load_Spawn_Table pick) picks the land
+// sandbox plot when the local player is not the planet owner (the defender), and fills its objective 2: the type's
+// Secondary_Objective text, completed by capturing a CAPTURE_POINT structure (sandbox_land_capture.xml) or destroying
+// any other (sandbox_land_destroy.xml). The local player is the Empire. Cases:
+//  A land attack, Sim_Outfitter (CAPTURE_POINT): sandbox_land_capture.xml, objective 2 active, _2_Complete's params are
+//    the type name and the local faction.
+//  B land attack, Sim_Prison: sandbox_land_destroy.xml, objective 2 active and completed by the structure's death.
+//  C space, Sim_Outfitter: sandbox_standard.xml, objective 1 only.
+//  D land defence (the Empire owns the planet), Sim_Prison: sandbox_standard.xml, objective 1 only.
+// ledger: verifies GameObjectType.Secondary_Objective
+static void test_sandbox_objective_2_1239() {
+    std::unique_ptr<DirectoryProvider> files;
+    TypesWorld w;
+    const fs::path root = make_root("alamo_sim_story_rewards_sandbox_1239", files, w);
+    const std::string standard = kSandboxStandard;
+    const auto with_objective_2 = [&standard](const char* complete_type, const char* complete_params) {
+        const std::string objective_2 = std::string(
+            " <Event Name=\"Sandbox_Objective_2\"><Event_Type>STORY_TRIGGER</Event_Type><Reward_Type>ADD_OBJECTIVE</Reward_Type>"
+            "<Reward_Param1></Reward_Param1><Prereq>Sandbox_Objective_1</Prereq></Event>\n"
+            " <Event Name=\"Sandbox_Objective_2_Complete\"><Event_Type>") + complete_type + "</Event_Type>" + complete_params +
+            "<Reward_Type>OBJECTIVE_COMPLETE</Reward_Type><Reward_Param1></Reward_Param1><Prereq>Sandbox_Objective_2</Prereq></Event>\n";
+        const size_t at = standard.find(" <Event Name=\"Sandbox_Objective_3_Enable\">");
+        return standard.substr(0, at) + objective_2 + standard.substr(at);
+    };
+    write_file(root / "Data/XML/SANDBOX_STANDARD.XML", standard);
+    write_file(root / "Data/XML/SANDBOX_LAND_CAPTURE.XML",
+               with_objective_2("STORY_CAPTURE_STRUCTURE", "<Event_Param1></Event_Param1><Event_Param2></Event_Param2>"));
+    write_file(root / "Data/XML/SANDBOX_LAND_DESTROY.XML",
+               with_objective_2("STORY_TACTICAL_DESTROY", "<Event_Param1></Event_Param1><Event_Param3></Event_Param3>"));
+    files = std::make_unique<DirectoryProvider>(path_to_utf8(root));
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 7;
+    const GalacticRules r = rules();
+    StoryStart st;
+    st.files = files.get();
+    st.plot_sets = {{pEmpire, "Story_Plots_Sty1.xml"}};
+    const objects::TypeIndex outfitter = w.types.resolve_name("Sim_Outfitter"), prison = w.types.resolve_name("Sim_Prison");
+    CHECK(outfitter != objects::kNone && prison != objects::kNone);
+    const auto state_of = [](const lua::StoryModel* m, const char* text) {
+        if (!m) return -1;
+        for (const lua::StoryObjective& o : m->objectives())
+            if (o.text == text) return static_cast<int>(o.state);
+        return -1;  // absent
+    };
+    const auto event_param = [](const lua::StoryModel* m, std::string_view plot, const char* event, size_t i) {
+        if (!m) return std::string("<no model>");
+        for (uint32_t p = 0; p < m->plot_count(); ++p) {
+            if (m->plot(p).name != plot) continue;
+            const uint32_t e = m->find_event(p, event);
+            if (e == UINT32_MAX) return std::string("<no event>");
+            const std::vector<lua::StoryParam>& v = m->plot(p).events[e].event_params;
+            return i < v.size() ? v[i].text : std::string();
+        }
+        return std::string("<no plot>");
+    };
+    constexpr int kActive = 0, kComplete = 1;
+    for (int c = 0; c < 4; ++c) {
+        const bool space = c == 2;
+        SimHost host(w.types, js, cfg);
+        GalacticSim* gs = host.start_galactic(r, setup());
+        CHECK(gs != nullptr);
+        if (!gs) return;
+        host.tick_once();
+        CHECK(host.start_story(st, nullptr) && host.story());
+        StorySession* ss = host.story();
+        if (!ss) return;
+        BattleRequest req;
+        req.info.kind = space ? ConflictKind::Space : ConflictKind::Land;
+        req.info.planet = rD;
+        req.info.attacker = c == 3 ? pUnder : pEmpire;
+        req.info.defender = c == 3 ? pEmpire : pUnder;
+        GameMode& mode = host.start_game(space ? ModeKind::Space : ModeKind::Land);
+        objects::ObjectStore& ts = mode.primary();
+        const objects::TypeIndex sec = (c == 0 || c == 2) ? outfitter : prison;
+        const objects::ObjectHandle hs = spawn_at(ts, sec, pUnder, {0, 0, 0});
+        StoryBattleStart bs;
+        bs.request = &req;
+        bs.store = &ts;
+        bs.local_player = pEmpire;
+        bs.map_secondary_type = sec;
+        std::vector<std::string> diag;
+        CHECK(ss->begin_battle(bs, host.frame(), &diag) && ss->tactical_model());
+        const auto run = [&host](int n) {
+            for (int i = 0; i < n; ++i) host.tick_once();
+        };
+        run(70);  // past story time 2 s
+        const lua::StoryModel* m = ss->tactical_model();
+        std::string list;
+        if (m)
+            for (const lua::StoryObjective& o : m->objectives()) list += (list.empty() ? "" : ", ") + o.text;
+        std::printf("  #1239 sandbox objective 2 case %c: %s\n", 'A' + c, list.c_str());
+        if (c == 0) {
+            CHECK(m && m->objectives().size() == 2 && state_of(m, "TEXT_TACTICAL_PRIMARY_LAND_ATTACK") == kActive &&
+                  state_of(m, "TEXT_SIM_SECONDARY_CAPTURE") == kActive);
+            CHECK(event_param(m, "sandbox_land_capture.xml", "Sandbox_Objective_2_Complete", 0) == "Sim_Outfitter");
+            CHECK(!event_param(m, "sandbox_land_capture.xml", "Sandbox_Objective_2_Complete", 1).empty() &&
+                  event_param(m, "sandbox_land_capture.xml", "Sandbox_Objective_2_Complete", 2).empty());
+        } else if (c == 1) {
+            CHECK(m && m->objectives().size() == 2 && state_of(m, "TEXT_SIM_SECONDARY_DESTROY") == kActive);
+            CHECK(event_param(m, "sandbox_land_destroy.xml", "Sandbox_Objective_2_Complete", 0) == "Sim_Prison" &&
+                  event_param(m, "sandbox_land_destroy.xml", "Sandbox_Objective_2_Complete", 2) == "1");
+            ss->notify_tactical({TacticalStoryEvent::Destroyed, ts.id(hs), 0, -1, "", -1.0});
+            ts.destroy(hs);
+            run(3);
+            CHECK(state_of(m, "TEXT_SIM_SECONDARY_DESTROY") == kComplete);
+        } else {
+            const char* win = space ? "TEXT_TACTICAL_PRIMARY_SPACE_ATTACK" : "TEXT_TACTICAL_PRIMARY_LAND_DEFEND";
+            CHECK(m && m->objectives().size() == 1 && state_of(m, win) == kActive);
+            CHECK(event_param(m, "sandbox_standard.xml", "Sandbox_Objective_2_Complete", 0) == "<no event>");
+        }
+        ss->end_battle(pEmpire, host.frame());
+        CHECK(host.end_game_mode());
+    }
+    std::error_code ec;
+    remove_all_long(root, ec);
+}
+
 }  // namespace story_test
 
 int main() {
@@ -1243,6 +1366,7 @@ int main() {
     story_test::test_mcx6_tactical_edits();
     story_test::test_sandbox_spawner_reward();
     story_test::test_sandbox_leader_objectives_1214();
+    story_test::test_sandbox_objective_2_1239();
     story_test::test_coverage();
     story_test::test_story_ledger();
     story_test::test_story_records_151();

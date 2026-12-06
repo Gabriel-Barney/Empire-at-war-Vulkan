@@ -225,6 +225,7 @@
     SAVED(bt_sw_killed_, state, hashed) \
     SAVED(bt_used_, state, hashed) \
     SAVED(bt_have_ds_, state, "unhashed: follow-up candidate (#797): DEATH_STAR_POSITION marker found") \
+    REBUILT(bt_secondary_type_, "#1239: made by the map load in setup(); read only by the story at a fresh battle start") \
     DERIVED(hg_spawn_off_, "scratch inside one call or tick") \
     REBUILT(bt_team_swap_, "made by the map load in setup(), the same on a rebuild") \
     SAVED(bt_ds_pos_, state, "unhashed: follow-up candidate (#797): the DEATH_STAR_POSITION point") \
