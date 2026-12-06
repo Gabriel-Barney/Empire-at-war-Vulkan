@@ -289,7 +289,10 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
     // Corruption smoke: kept alive by key; the particles advance on wall time (presentation only, the galactic map
     // animates while paused too [port]).
     corruption_fx_.clear();
-    render::galactic_corruption_effects(frame_, corruption_, corruption_fx_);
+    {  // #1215 the lines grow on the same wall-time step as the particles below
+        const double line_dt = now_s >= 0.0 && last_frame_s_ >= 0.0 ? std::clamp(now_s - last_frame_s_, 0.0, 0.1) : 1.0 / 30.0;
+        render::galactic_corruption_effects(frame_, corruption_, corruption_fx_, &corruption_lines_, static_cast<float>(line_dt));
+    }
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     if (pattach_) {
         pattach_->begin();
@@ -301,6 +304,7 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
             if (!def) continue;
             pattach_->sync_effect(e.key, std::move(def), e.transform, 1.0f);
             if (e.scalars) pattach_->set_effect_scalars(e.key, e.brightness, e.scale, e.energy);  // GRC 4.5 transition ramp
+            if (e.line) pattach_->set_effect_line_shape(e.key, e.line_radius, e.line_length, e.line_fraction);  // 0x172df0
         }
         pattach_->end();
         // #331 an ability particle object's lifetime ran out: its system stops spawning, its particles finish.

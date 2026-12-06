@@ -106,6 +106,8 @@ static void test_r2_records() {
         "<Galactic_Zoom_In_Light_Angle>0, 180, 10</Galactic_Zoom_In_Light_Angle><Galactic_Zoom_Light_Level>0.8</Galactic_Zoom_Light_Level>"
         "<Corruption_Particle_Name> Light_Galactic_Corruption_Particles </Corruption_Particle_Name>"
         "<Particle_Brightness_Per_Corruption_Level> 0.25, 0.75 </Particle_Brightness_Per_Corruption_Level>"
+        "<Corruption_Line_Radius> 11.5 </Corruption_Line_Radius><Corruption_Line_Start_End_Offset> 20 </Corruption_Line_Start_End_Offset>"
+        "<Corruption_Line_Grow_Seconds> 6 </Corruption_Line_Grow_Seconds>"
         "</GameConstants>";
     const render::RouteLineStyle s = render::load_route_line_style(mf);
     const render::RouteLineSettings& ally = s.of(render::RouteClass::Ally);
@@ -176,6 +178,14 @@ static void test_r2_records() {
     const render::GalacticCorruptionSettings cs = render::load_galactic_corruption_settings(gc_doc.root());
     CHECK(cs.planet_particle == "Light_Galactic_Corruption_Particles" && cs.line_particle == "Galactic_Corruption_Line_Particles" &&
           near(cs.brightness[0], 0.25f) && near(cs.brightness[1], 0.75f));
+    // ledger: verifies GameConstants.Corruption_Line_Radius
+    // ledger: verifies GameConstants.Corruption_Line_Start_End_Offset
+    // ledger: verifies GameConstants.Corruption_Line_Grow_Seconds
+    CHECK(near(cs.line_radius, 11.5f) && near(cs.line_offset, 20.0f) && near(cs.line_grow_seconds, 6.0f));
+    {  // #1215 a null root: the FoC values
+        const render::GalacticCorruptionSettings dflt = render::load_galactic_corruption_settings(data::XmlNode{});
+        CHECK(near(dflt.line_radius, 12.5f) && near(dflt.line_offset, 18.0f) && near(dflt.line_grow_seconds, 7.0f) && near(dflt.neighbour_distance, 100.0f));
+    }
     const render::Lighting def = render::galactic_lighting();
     CHECK(near(def.sun.intensity, 0.5f) && near(def.sun.color.x, 1.0f) && near(def.ambient.y, 0.05f));
 }
@@ -441,7 +451,9 @@ static void test_corruption_fraction(const render::GalacticWorld& w) {
     // Routes 1-3 (both corrupted: Corrupt) shown, then hidden.
     fr.routes = {{1, 3, 0}};
     std::vector<render::GalacticCorruptionEffect> fx;
-    render::galactic_corruption_effects(fr, render::GalacticCorruptionSettings{}, fx);
+    render::GalacticCorruptionSettings route_only;
+    route_only.neighbour_distance = 0.0f;  // the trade route only
+    render::galactic_corruption_effects(fr, route_only, fx);
     CHECK(fx.size() == 4);
     if (fx.size() == 4) {
         CHECK(fx[0].key == render::galactic_corruption_planet_key(0) && fx[0].scalars && fx[0].corruption_type == 3);
@@ -449,10 +461,10 @@ static void test_corruption_fraction(const render::GalacticWorld& w) {
         CHECK(fx[1].key == render::galactic_corruption_planet_key(1) && !fx[1].scalars && fx[1].brightness == 1.0f);
         CHECK(fx[2].key == render::galactic_corruption_planet_key(3) && fx[2].scalars && near(fx[2].brightness, 0.825f) &&
               fx[2].scale == 1.0f && fx[2].corruption_type == -1);
-        CHECK(fx[3].line && fx[3].key == render::galactic_corruption_route_key(0));
+        CHECK(fx[3].line && fx[3].key == render::galactic_corruption_line_key(1, 3));
     }
-    fr.routes[0].flags = render::kGalRouteHidden;
-    render::galactic_corruption_effects(fr, render::GalacticCorruptionSettings{}, fx);
+    fr.routes[0].flags = render::kGalRouteHidden;  // [port] a fogged span hides its line
+    render::galactic_corruption_effects(fr, route_only, fx);
     CHECK(fx.size() == 3 && !fx.back().line);
     // Span fog: route ends' raw bytes hide routes independently of the planet fog.
     render::GalacticSnapshot hs;
@@ -796,24 +808,51 @@ static void test_scene_rules(const render::GalacticWorld& w) {
         CHECK(!(sn.planets[0].flags & render::kGalCorruptionFading) && !(sn.planets[1].flags & render::kGalCorruptionFading) &&
               !(sn.planets[3].flags & render::kGalCorruptionFading) && (sn.planets[4].flags & render::kGalCorruptionFading));
     }
-    // Corruption effects: planets 5, 6 (corrupted planets) and the corrupt route 5-6 at its midpoint, along the route.
+    // Corruption effects (#1215): planets 5, 6 (corrupted planets) and the line 5-6: local Z along the route, origin
+    // 5 + dir x offset (18), length 60 - 2 x 18, the grow fraction 0 on the first frame, then + dt / 7 per frame.
     {
         render::GalacticFrame fr;
         fr.planets = p;
         for (auto& q : fr.planets) q.flags |= render::kGalPlanet;
         fr.planets[5].position = {0, 0, 0};
-        fr.planets[6].position = {0, 20, 0};
+        fr.planets[6].position = {0, 60, 0};
         fr.routes = {{0, 1}, {5, 6}};
-        const render::GalacticCorruptionSettings cs;
+        render::GalacticCorruptionSettings cs;
+        cs.neighbour_distance = 0.0f;
         std::vector<render::GalacticCorruptionEffect> fx;
-        render::galactic_corruption_effects(fr, cs, fx);
+        render::GalacticCorruptionLineGrowth grow;
+        render::galactic_corruption_effects(fr, cs, fx, &grow, 0.7f);
         CHECK(fx.size() == 3);
         if (fx.size() == 3) {
             CHECK(fx[0].key == render::galactic_corruption_planet_key(5) && !fx[0].line && *fx[0].type == cs.planet_particle);
             CHECK(fx[1].key == render::galactic_corruption_planet_key(6));
-            CHECK(fx[2].key == render::galactic_corruption_route_key(1) && fx[2].line && *fx[2].type == cs.line_particle);
-            CHECK(near(fx[2].transform.m[1][3], 10.0f) && near(fx[2].transform.m[1][0], 1.0f));  // +X along +Y
+            const auto& l = fx[2];
+            CHECK(l.key == render::galactic_corruption_line_key(5, 6) && l.line && *l.type == cs.line_particle);
+            CHECK(near(l.transform.m[1][2], 1.0f) && near(l.transform.m[0][2], 0.0f) && near(l.transform.m[2][2], 0.0f));  // Z = +Y
+            CHECK(near(l.transform.m[0][3], 0.0f) && near(l.transform.m[1][3], 18.0f) && near(l.transform.m[2][3], 0.0f));
+            const float xz = l.transform.m[0][0] * l.transform.m[0][2] + l.transform.m[1][0] * l.transform.m[1][2] +
+                             l.transform.m[2][0] * l.transform.m[2][2];
+            CHECK(near(xz, 0.0f));  // an orthonormal basis around Z
+            CHECK(near(l.line_radius, 12.5f) && near(l.line_length, 24.0f) && l.line_fraction == 0.0f);
         }
+        render::galactic_corruption_effects(fr, cs, fx, &grow, 0.7f);
+        CHECK(fx.size() == 3 && near(fx.back().line_fraction, 0.1f));
+        for (int i = 0; i < 20; ++i) render::galactic_corruption_effects(fr, cs, fx, &grow, 0.7f);
+        CHECK(fx.size() == 3 && fx.back().line_fraction == 1.0f);  // capped
+        // No growth state: complete.
+        render::galactic_corruption_effects(fr, cs, fx);
+        CHECK(fx.size() == 3 && fx.back().line_fraction == 1.0f);
+        // A* neighbours by distance alone (no route): within MaximumFleetMovementDistance only.
+        fr.routes = {{0, 1}};
+        render::galactic_corruption_effects(fr, cs, fx, &grow, 0.7f);
+        CHECK(fx.size() == 2 && grow.fraction.empty());  // the line is gone and forgotten
+        cs.neighbour_distance = 60.0f;
+        render::galactic_corruption_effects(fr, cs, fx, &grow, 0.7f);
+        CHECK(fx.size() == 3 && fx.back().line && fx.back().line_fraction == 0.0f);  // regrows from 0
+        // Either end not corrupted: no line.
+        fr.planets[6].flags &= ~render::kGalCorrupted;
+        render::galactic_corruption_effects(fr, cs, fx, &grow, 0.7f);
+        for (const auto& e : fx) CHECK(!e.line);
     }
     // Fleet / planet models of the synthetic types.
     render::GalacticTypeTable types;

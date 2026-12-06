@@ -40,7 +40,7 @@ struct EmitterGpu {
     float4 prev[3];    // system transform rows at the start of the update
     float4 cur[3];     // rows at the end (draw: current)
     float4 vel_d;      // xyz system velocity, w d (update) / fade (draw)
-    float4 color;      // draw: system colour multiplier (scalar setter index 4); update: unused
+    float4 color;      // draw: system colour multiplier (scalar setter index 4); update: line radius, length, fraction when info.w & kELineShape (#1215), else unused
 };
 
 struct SpawnRec {
@@ -88,6 +88,7 @@ static const uint kFGroundBounce = 2048u;  // ground behaviour 2 (bounces)
 
 static const uint kEParent = 1u;
 static const uint kESorted = 2u;
+static const uint kELineShape = 8u;   // #1215: the update record's colour = line radius, length, fraction
 static const uint kEDeathParent = 4u;
 
 #ifdef CS
@@ -157,6 +158,14 @@ float3 sample_shape(ShapeGpu sh, inout uint s) {
         const float ph = rnd01(s) * 6.2831853;
         const float rad = sh.kind.z != 0u ? sh.c.w : sh.c.w * sqrt(rnd01(s));
         return float3(rad * cos(ph), rad * sin(ph), rnd01(s) * sh.d.x);
+    }
+    if (kind == 5u) {  // #1215 the corruption line (0x1a5260 case 5; particle_data.hpp shape_kind5_sample)
+        const float ang = rnd01(s) * 6.2831853;
+        float t = rnd01(s) * sh.c.x * 0.5;
+        if (rnd01(s) < 0.5) t = 1.0 - t;
+        const float rmax = (2.0 * t - 1.0) * (2.0 * t - 1.0) * sh.c.w;
+        const float rad = sh.kind.z != 0u ? rmax : rnd01(s) * rmax;
+        return float3(-rad * sin(ang), rad * cos(ang), t * sh.d.x);
     }
     return sh.c.xyz;
 }
@@ -303,7 +312,14 @@ void CSSpawn(uint3 tid : SV_DispatchThreadID) {
         m[1].w = pp.y;
         m[2].w = pp.z;
     }
-    float3 pos = sample_shape(d.pos, s);
+    ShapeGpu pshape = d.pos;
+    if ((e.info.w & kELineShape) != 0u) {  // #1215 (0x172df0): this system's private kind-5 copy
+        pshape.kind.x = 5u;
+        pshape.c.w = e.color.x;
+        pshape.d.x = e.color.y;
+        pshape.c.x = e.color.z;
+    }
+    float3 pos = sample_shape(pshape, s);
     float3 vel = sample_shape(d.vel, s);
     const float pl = length(pos);
     if (pl > 1e-6) vel += pos / pl * d.motion.x;  // outward speed

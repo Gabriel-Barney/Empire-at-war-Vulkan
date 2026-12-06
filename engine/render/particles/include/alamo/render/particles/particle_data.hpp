@@ -36,7 +36,7 @@ enum Track : uint32_t { kRed = 0, kGreen, kBlue, kAlpha, kScale, kTexture, kRota
 
 // Spawn shape (SPEC 3.2), flattened.
 struct Shape {
-    uint32_t kind = 0;  // 0 point, 1 box, 2 cube, 3 sphere, 4 cylinder, 5 (accepted; sampled as a point)
+    uint32_t kind = 0;  // 0 point, 1 box, 2 cube, 3 sphere, 4 cylinder, 5 line (#1215: shape_kind5_sample)
     float box_min[3] = {0, 0, 0}, box_max[3] = {0, 0, 0};
     float cube_half = 0;
     float sphere_radius = 0;
@@ -48,6 +48,13 @@ struct Shape {
     // Largest distance from the origin a sample can have (culling reach).
     float extent() const;
 };
+
+// #1215 spawn shape kind 5, the corruption line (retail sampler 0x1a5260 case 5 [H], docs/re/CORRUPTION_LINE.md): along
+// local +Z over [0, length], grown from both ends by `fraction` (s in [0, f/2] or [1 - f/2, 1], a coin flip each), its
+// radius (2s - 1)^2 x radius (full at the ends, 0 in the middle), linear in a uniform draw unless `surface`. It uses
+// the cylinder radius, surface flag and height; the fraction is the runtime copy's +0x34, 1 unless the corruption line
+// overrides it (0x172df0). `u` = four uniform draws in [0, 1): angle, s, end, radius.
+std::array<float, 3> shape_kind5_sample(float radius, float length, float fraction, bool surface, const float (&u)[4]);
 
 struct TrackTable {
     uint32_t interpolation = 0;  // header mini 0x04 (0/1/2; meaning [L], B.2 / C.2)

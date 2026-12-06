@@ -199,6 +199,13 @@ void ProxyAttachments::set_effect_scalars(uint64_t key, float brightness, float 
     }
 }
 
+void ProxyAttachments::set_effect_line_shape(uint64_t key, float radius, float length, float fraction) {
+    const auto it = owners_.find(key);
+    if (it == owners_.end()) return;
+    for (const ProxySys& s : it->second.systems)
+        if (!s.finished && world_->valid(s.h)) world_->set_line_shape(s.h, radius, length, fraction);
+}
+
 void ProxyAttachments::sync_static(std::span<const Instance> instances, uint64_t salt) {
     for (const Instance& in : instances) sync(static_key(in, salt), in);
 }

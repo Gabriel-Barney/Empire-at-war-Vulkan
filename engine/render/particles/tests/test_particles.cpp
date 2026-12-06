@@ -551,11 +551,54 @@ static void test_attach() {
         det = s.detail_scale;
     });
     CHECK(col[0] == 0.65f && col[3] == 0.65f && emis == 0.5f && det == 0.75f);
+    // #1215 the corruption line override (0x172df0): kind-5 radius / length / fraction on the system; unknown keys ignored.
+    w.for_each([&](uint32_t, const SystemState& s) { CHECK(!s.line_shape); });
+    at.set_effect_line_shape(1234, 12.5f, 24.0f, 0.3f);
+    at.set_effect_line_shape(999, 1.0f, 1.0f, 1.0f);
+    w.for_each([&](uint32_t, const SystemState& s) {
+        CHECK(s.line_shape && s.line[0] == 12.5f && s.line[1] == 24.0f && s.line[2] == 0.3f);
+    });
     at.begin();
     at.end();
     systems = 0;
     w.for_each([&](uint32_t, const SystemState&) { ++systems; });
     CHECK(systems == 0);
+}
+
+// #1215 spawn shape kind 5 (retail sampler 0x1a5260 case 5): a tube along local +Z over [0, L], radius (2s - 1)^2 R,
+// grown from both ends: s in [0, f/2] or [1 - f/2, 1]; the surface flag puts the points on the profile.
+static void test_shape_kind5() {
+    const float R = 12.5f, L = 24.0f;
+    uint32_t seed = 7;
+    auto u01 = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.0f;
+    };
+    for (const float f : {0.0f, 0.3f, 1.0f})
+        for (const bool surface : {false, true})
+            for (int i = 0; i < 2000; ++i) {
+                const float u[4] = {u01(), u01(), u01(), u01()};
+                const std::array<float, 3> p = shape_kind5_sample(R, L, f, surface, u);
+                const float s = p[2] / L;
+                CHECK(s >= -1e-5f && s <= 1.0f + 1e-5f);
+                CHECK(s <= f * 0.5f + 1e-5f || s >= 1.0f - f * 0.5f - 1e-5f);
+                const float r = std::sqrt(p[0] * p[0] + p[1] * p[1]);
+                const float rmax = (2.0f * s - 1.0f) * (2.0f * s - 1.0f) * R;
+                CHECK(r <= rmax + 1e-3f);
+                if (surface) CHECK(std::abs(r - rmax) < 1e-3f);
+            }
+    // Exact draws: angle 0 -> +Y; u1 = 1, f = 1 -> s = 0.5 (the pinched middle) or 1 - 0.5; u2 < 0.5 flips to 1 - s.
+    const float a[4] = {0.0f, 0.5f, 0.75f, 0.5f};  // s = 0.25, no flip, half the radius
+    const std::array<float, 3> p = shape_kind5_sample(R, L, 1.0f, false, a);
+    CHECK(std::abs(p[0]) < 1e-5f && std::abs(p[1] - 0.5f * 0.25f * R) < 1e-4f && std::abs(p[2] - 0.25f * L) < 1e-4f);
+    const float b[4] = {0.0f, 0.5f, 0.25f, 0.5f};  // flipped: s = 0.75
+    CHECK(std::abs(shape_kind5_sample(R, L, 1.0f, false, b)[2] - 0.75f * L) < 1e-4f);
+    // Culling reach as kind 4: sqrt(R^2 + L^2).
+    Shape sh;
+    sh.kind = 5;
+    sh.cylinder_radius = 3.0f;
+    sh.cylinder_height = 4.0f;
+    CHECK(std::abs(sh.extent() - 5.0f) < 1e-5f);
 }
 
 // ------------------------------------------------------------------------------------------ real data
@@ -1556,6 +1599,7 @@ int main() {
     test_weather_emitter();  // #1061
     test_weather_fade();     // #1098
     test_attach();
+    test_shape_kind5();  // #1215
     test_spawn_sources();
     test_real_data();
     test_bump();

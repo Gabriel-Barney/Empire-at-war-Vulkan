@@ -77,6 +77,8 @@ struct PacketEmitter {
     Mat3x4 prev, cur;           // system transform at the start / end of the update
     Float3 velocity;            // (cur - prev) / d of the system position
     float d = 0;                // this system's step (UpdatePacket::d, or the throttle's accumulated d)
+    bool line_shape = false;    // #1215 SystemState::line_shape
+    float line[3] = {0, 0, 0};
 };
 
 struct ClearRange {
@@ -162,6 +164,10 @@ struct SystemState {
     Spring color_spring[4];
     float color[4] = {1, 1, 1, 1};  // setter index 4: RGBA multiplier of every emitter's particles
     float scalar2[2] = {0, 0};      // setter index 2 (+0x2BC / +0x2C0, set immediately; no reader traced)
+    // #1215 the corruption line override (0x172df0 [H]): every emitter's spawn position shape becomes kind 5 with this
+    // radius, length and grow fraction (each emitter's private copy, emitter +0x298; the definition is untouched).
+    bool line_shape = false;
+    float line[3] = {0, 0, 0};  // radius, length, fraction
     // Invisible-system throttle (B.4 / STRATEGIC_GAPS §6.2): updated before (+0x31E), drawn since the last update
     // (+0xC9, ParticleWorld::mark_drawn), the gathered d (+0xCC).
     bool updated = false;
@@ -205,6 +211,9 @@ public:
     // emitters' active slots whenever their count changes. Callers (STRATEGIC_GAPS §6.2): planet corruption, weather
     // intensity, SurfaceFX (colour fade + intensity, s = 0.1), Lure (colour fade), TransportLanding, a model API.
     void set_scalar(Handle h, SystemScalar index, std::span<const float> value, float smoothing_seconds = 0.0f);
+    // #1215 (0x172df0): override every emitter's spawn position shape with kind 5 (shape_kind5_sample) of this radius,
+    // length and fraction, for the spawns from now on.
+    void set_line_shape(Handle h, float radius, float length, float fraction);
     // Invisible-system throttle (global 0x140a12648, statically 1 in the exe: on). On: a system updated before that was
     // not drawn since its last update gathers d and steps only once >= kThrottleSeconds has gathered, with that d.
     void set_throttle(bool on) { throttle_ = on; }

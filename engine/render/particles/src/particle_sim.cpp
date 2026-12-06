@@ -132,6 +132,15 @@ void spring_step(float& x, SystemState::Spring& s, float dt) {
 }
 }  // namespace
 
+void ParticleWorld::set_line_shape(Handle h, float radius, float length, float fraction) {
+    auto* s = const_cast<SystemState*>(system(h));
+    if (!s) return;
+    s->line_shape = true;
+    s->line[0] = radius;
+    s->line[1] = length;
+    s->line[2] = fraction;
+}
+
 void ParticleWorld::set_scalar(Handle h, SystemScalar index, std::span<const float> value, float smoothing_seconds) {
     auto* s = const_cast<SystemState*>(system(h));
     if (!s || value.empty()) return;
@@ -389,6 +398,8 @@ void ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
             pe.cur = s.cur;
             pe.velocity = s.velocity;
             pe.d = d;
+            pe.line_shape = s.line_shape;
+            for (int k = 0; k < 3; ++k) pe.line[k] = s.line[k];
             if (e.def->parent >= 0) pe.parent_base = static_cast<int32_t>(s.emitters[static_cast<size_t>(e.def->parent)].base);
             pidx[i] = static_cast<int32_t>(pkt->emitters.size());
             pkt->emitters.push_back(pe);
@@ -567,7 +578,8 @@ Aabb ParticleWorld::bounds(const SystemState& s) const {
     Aabb box{{c.x - 0.5f, c.y - 0.5f, c.z - 0.5f}, {c.x + 0.5f, c.y + 0.5f, c.z + 0.5f}};  // empty: unit box
     for (const EmitterState& e : s.emitters) {
         if (e.live == 0) continue;
-        const float r = e.def->reach;
+        // #1215: a line-shaped system reaches its length and radius (0x1a59e0 kind 5) beyond the definition's own shape
+        const float r = s.line_shape ? e.def->reach + std::sqrt(s.line[0] * s.line[0] + s.line[1] * s.line[1]) : e.def->reach;
         auto add = [&](const Float3& p) {
             box.min = {std::min(box.min.x, p.x - r), std::min(box.min.y, p.y - r), std::min(box.min.z, p.z - r)};
             box.max = {std::max(box.max.x, p.x + r), std::max(box.max.y, p.y + r), std::max(box.max.z, p.z + r)};
