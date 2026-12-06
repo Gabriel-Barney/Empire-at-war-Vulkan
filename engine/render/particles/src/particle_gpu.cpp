@@ -48,7 +48,7 @@ struct EmitterGpu {
     float prev[12];
     float cur[12];
     float vel_d[4];
-    float color[4];  // draw: system colour multiplier (ParticleWorld scalar index 4); update: 1
+    float color[4];  // draw: system colour multiplier (ParticleWorld scalar index 4); update: 1, or line radius, length, fraction under kELineShape (#1215)
 };
 static_assert(sizeof(EmitterGpu) == 160);
 struct FrameConsts {

@@ -40,7 +40,7 @@ struct EmitterGpu {
     float4 prev[3];    // system transform rows at the start of the update
     float4 cur[3];     // rows at the end (draw: current)
     float4 vel_d;      // xyz system velocity, w d (update) / fade (draw)
-    float4 color;      // draw: system colour multiplier (scalar setter index 4); update: unused
+    float4 color;      // draw: system colour multiplier (scalar setter index 4); update: line radius, length, fraction when info.w & kELineShape (#1215), else unused
 };
 
 struct SpawnRec {
