@@ -105,6 +105,30 @@ BombingRunStyle bombing_run_style(const galactic::FactionRules& faction);
 // #717 0x2e7bc0 / 0x30c3b0 [H]: the orbital-bombardment pick's blob, Bombardment_Shadow_Blob_Material_Name with a full side
 // of 2 x Bombardment_Blob_Size (the bombing run's side is its blob size itself); no Bombardment_Blob_Size: 100.
 BombingRunStyle bombardment_style(const galactic::FactionRules& faction);
+// #1280 the land ability rings (docs/re/ABILITY_RANGE_RINGS.md): the local faction's two ground blobs while an ability is
+// aimed - the range ring round the user (Land_Ability_Targeting_Range_Overlay_*) and the area ring under the cursor
+// (Land_Area_Effect_Range_Overlay_*). [port] a missing tag: no material (no ring), white, scale 1.
+struct AbilityRingStyle {
+    std::string range_material, area_material;  // *_Material_Name (ShadowBlobMaterials)
+    ui::Rgba8 range_color{}, area_color{};      // *_RGBA (FoC 255,255,64,128 / 128,255,128,128), intensity 1
+    float range_scale = 1.0f, area_scale = 1.0f;  // *_Scale_Factor (FoC 1.2)
+};
+AbilityRingStyle ability_ring_style(const galactic::FactionRules& faction);
+// The ability types whose land ground pick starts the rings (0x346ea0 / 0x307190 / 0x2e0570 -> 0x2e0920 -> the
+// controller's +0x2868 start 0x37ae0 [H]): BARRAGE, JET_PACK, DISTRACT, FOW_REVEAL_PING, WEAKEN_ENEMY,
+// FIRE_LOBBING_SUPERWEAPON, RADIOACTIVE_CONTAMINATE, PROXIMITY_MINES, BUZZ_DROIDS, SUMMON, CORRUPT_SYSTEMS.
+bool ability_shows_rings(uint8_t ability_type);
+struct AbilityRing {
+    ui::Vec3 center{};
+    float half_size = 0.0f;  // the square's side is 2 x half_size
+    std::string material;
+    ui::Rgba8 color{};
+};
+// 0x35280 / 0x2ee40 [H]: the range ring at `user`, side 2 x Effective_Radius x range_scale; the area ring at `cursor`
+// (have_cursor: the ground point exists), side 2 x Area_Effect_Decal_Distance x area_scale. A ring with a radius <= 0
+// or no material is left out. Range ring first.
+std::vector<AbilityRing> ability_rings(const AbilityRingStyle& style, float effective_radius, float area_distance,
+                                       ui::Vec3 user, bool have_cursor, ui::Vec3 cursor);
 const char* hardpoint_type_name(uint8_t kind);
 ui::Vec3 hardpoint_world(ui::Vec3 position, ui::Vec3 facing, ui::Vec3 offset);
 

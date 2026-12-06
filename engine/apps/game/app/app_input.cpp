@@ -1419,6 +1419,54 @@ void App::battle_input() {
     // Targeted-ability pick (TargetingController, before the order translator: a frame whose click it used is not an
     // order). The click becomes the ability command through the command stream (legacy docs/re/UI.md §4.1; cmds -> route_commands).
     bool targeted = false;
+    ability_rings_.clear();
+#ifdef ALAMO_UI_HAVE_ABILITIES
+    // #1280 (docs/re/ABILITY_RANGE_RINGS.md): while a land ring ability is aimed, the local faction's range ring round the
+    // first user [port: retail passes the selection; the record is its first unit's] and the area ring at the ground
+    // point under the cursor, from that user's Unit_Ability record (0x397d90: Effective_Radius, Area_Effect_Decal_Distance).
+    if (const sim::TacticalBattle* rb = battle(); rb && tm && !bview_.space() && picks_.is(game::WorldPick::Ability) &&
+                                                  game::ability_shows_rings(picks_.ability().ability_type()) &&
+                                                  !picks_.ability().users().empty()) {
+        const galactic::GalacticSim* g = galaxy();
+        const int32_t me = local_player();
+        const tactical::abilities::AbilitySystem* as = sim::LiveBattleReadView(*rb).ability_system();
+        const uint32_t user = picks_.ability().users().front();
+        const objects::ObjectHandle uh = tm->primary().find(static_cast<objects::ObjectId>(user));
+        const tactical::abilities::UnitAbilityRecord* rec =
+            as ? as->record(static_cast<tactical::abilities::ObjectId>(user), picks_.ability().ability_type()) : nullptr;
+        if (g && me >= 0 && static_cast<size_t>(me) < g->players().size() && rec && tm->primary().alive(uh)) {
+            const uint32_t fi = g->players()[static_cast<size_t>(me)].faction;
+            if (fi < g->rules().factions.size()) {
+                ui::Vec3 gp{};
+                bool have = false;
+                if (ctx.ground_height) {
+                    const tactical::Ray ray = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
+                    float gh = 0.0f;
+                    for (int i = 0; i < 4; ++i) {  // the terrain is not flat: re-intersect at the height found
+                        have = ui::ray_plane_z(ray, gh, gp);
+                        if (!have) break;
+                        gh = ctx.ground_height(gp.x, gp.y);
+                    }
+                    if (have) gp.z = gh;
+                }
+                const auto up = tm->primary().position(uh);
+                for (const game::AbilityRing& r : game::ability_rings(game::ability_ring_style(g->rules().factions[fi]),
+                                                                      rec->effective_radius, rec->area_effect_decal_distance,
+                                                                      {up.x, up.y, up.z}, have, gp)) {
+                    render::JamBlob b;
+                    b.center = {r.center.x, r.center.y, r.center.z};
+                    b.half_size = r.half_size;
+                    b.material = r.material;
+                    b.color[0] = static_cast<float>(r.color.r) / 255.0f;
+                    b.color[1] = static_cast<float>(r.color.g) / 255.0f;
+                    b.color[2] = static_cast<float>(r.color.b) / 255.0f;
+                    b.color[3] = static_cast<float>(r.color.a) / 255.0f;
+                    ability_rings_.push_back(std::move(b));
+                }
+            }
+        }
+    }
+#endif
     if (!drop_click && !world_blocked && picks_.is(game::WorldPick::Ability)) {
         std::vector<ui::UiOrder> picks;
         targeted = picks_.update_ability(target_input_, ui_.bindings, ctx, picks);

@@ -1027,6 +1027,13 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
         const std::function<float(float, float)> ground = [map](float x, float y) { return map->terrain.sample_height(x, y); };
         jam_models_.build_blobs(gpu.renderer, blob_tex, std::span<const render::JamBlob>(&*bombing_blob_, 1), ground, main);
     }
+    // #1280 (0x35280 / 0x2ee40 [H]): the ability rings, flat on the terrain (land only).
+    if (scene_ && !ability_rings_.empty() && !space_) {
+        const render::TextureSource blob_tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
+        const terrain::MapData* map = &scene_->map();
+        const std::function<float(float, float)> ground = [map](float x, float y) { return map->terrain.sample_height(x, y); };
+        jam_models_.build_blobs(gpu.renderer, blob_tex, ability_rings_, ground, main);
+    }
     // vis1 t08 (ABILITY_PARTICLES §8): the Heal_Range_Blob_Material square under a selected Force_Healing owner of the local
     // player (set_heal_selection; none while a cinematic hides the HUD).
     if (scene_ && p.curr && !frame_.jamming.heal_blobs.empty() && !heal_sel_.empty()) {
