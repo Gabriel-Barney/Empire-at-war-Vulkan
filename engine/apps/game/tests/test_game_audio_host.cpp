@@ -2237,7 +2237,9 @@ void test_response_resolver_327() {
     <SFXEvent_Attack_Override> Target_A, Sp_Over_A </SFXEvent_Attack_Override>
     <SFXEvent_Attack_Override> Target_B, No_Such_Event </SFXEvent_Attack_Override>
     <SFXEvent_Attack_Override> Target_B, Sp_Over_B </SFXEvent_Attack_Override>
-    <SFXEvent_Attack_Hardpoint> HARD_POINT_WEAPON_LASER, Sp_HP_Laser </SFXEvent_Attack_Hardpoint></GroundInfantry>
+    <SFXEvent_Attack_Hardpoint> HARD_POINT_WEAPON_LASER, Sp_HP_Laser </SFXEvent_Attack_Hardpoint>
+    <Conversion_Ability_Changes_To_Enemy> Speaker_Converted </Conversion_Ability_Changes_To_Enemy></GroundInfantry>
+  <GroundInfantry Name="Speaker_Converted"><SFXEvent_Attack> Cv_Attack </SFXEvent_Attack></GroundInfantry>
   <GroundInfantry Name="Member"><SFXEvent_Attack> Mb_Attack </SFXEvent_Attack>
     <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>STEALTH</Type></Unit_Ability></Unit_Abilities_Data></GroundInfantry>
   <GroundInfantry Name="Target_A"/>
@@ -2268,12 +2270,12 @@ void test_response_resolver_327() {
                             in_walker = make("Speaker"), in_empty = make("Speaker"), member = make("Member"), company = make("Company"),
                             empty_company = make("Company"), dummy = make("Dummy"), pad = make("Pad"), walker = make("Walker"),
                             stolen_walker = make("Walker"), target_a = make("Target_A"), target_b = make("Target_B"),
-                            target_c = make("Target_C");
+                            target_c = make("Target_C"), bribed = make("Speaker");
     const auto u = [](objects::ObjectId id) { return static_cast<uint32_t>(id); };
 #ifdef ALAMO_GAME_HAVE_AUDIO
     GameData data;
     data.files = response_tree({"Sp_Select", "Sp_Move", "Sp_Attack", "Sp_Group", "Sp_Variant", "Sp_Over_A", "Sp_Over_B", "Sp_HP_Laser",
-                                "Mb_Attack", "Dm_Attack", "Wk_Attack"});
+                                "Mb_Attack", "Dm_Attack", "Wk_Attack", "Cv_Attack"});
     GameAudioHost h;
     CHECK(h.init(data, AudioBackendKind::Null, 3));
     if (!h.active()) return;
@@ -2300,6 +2302,10 @@ void test_response_resolver_327() {
     };
     attack({u(lone)});  // alone: the speaker's own line
     CHECK(starts(h, "Sp_Attack") == 1);
+    // #685 row 2 (0x5b07c0 [H]): a bribed speaker answers with its Conversion_Ability_Changes_To_Enemy type's line
+    battle.unit(bribed).hud.bribed = true;
+    attack({u(bribed)});
+    CHECK(starts(h, "Cv_Attack") == 1 && starts(h, "Sp_Attack") == 1);  // ledger: verifies GameObjectType.Conversion_Ability_Changes_To_Enemy
     attack({u(in_team)});  // the member's plain line first
     CHECK(starts(h, "Mb_Attack") == 1);
     respond(commands::ev::select({u(in_team)}));  // the member's type sets no Select: the speaker's
