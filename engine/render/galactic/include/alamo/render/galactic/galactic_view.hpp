@@ -314,6 +314,16 @@ public:
         pulses_ = pulses;
         pulse_now_ = now;
     }
+    // #1244 (galactic planet reveal 0x4b2600 -> 0x3a0c20 -> 0x392ba0 mode 7 [H]): a planet whose fog lifts while the map
+    // is up (kGalFogged on, then off) fades its model in, LIGHT_SCALE.w 0 -> 1 linearly over `seconds` (GameConstants
+    // GUI_Planet_Fade_Duration, FoC 0.5) of wall time `now`. Planets revealed when the builder first sees them do not
+    // fade. Kept until changed; seconds <= 0 = no fade.
+    void set_planet_fade(float seconds, double now) {
+        fade_seconds_ = seconds;
+        fade_now_ = now;
+    }
+    // The fade alpha of a planet revealed at `revealed_at` (< 0 = not fading) at `now`.
+    static float planet_fade_alpha(double revealed_at, double now, float seconds);
     // #331 (0x48e6b0 -> 0x38d230 / 0x38d320 [M]): the world transform of a particle object attached to planet `p` at the
     // first of `bones` its model has (else ROOT: the model's root, the planet's transform), in the planet's current pose
     // when the last build() posed it, else the bind pose. The attach keeps the child's own scale (local scale = child
@@ -368,6 +378,10 @@ private:
     std::vector<GalacticDragLine> drag_lines_;
     const std::map<uint64_t, LightPulse>* pulses_ = nullptr;
     double pulse_now_ = 0.0;
+    float fade_seconds_ = 0.0f;
+    double fade_now_ = 0.0;
+    std::vector<int8_t> row_fogged_;     // per planet row: last build's kGalFogged (-1 = not seen yet)
+    std::vector<double> row_revealed_;   // per planet row: wall time the fog lifted (-1 = none)
 };
 
 // Underworld corruption smoke (STRATEGIC_GAPS §6.1 scenes [H data]): GameConstants Corruption_Particle_Name (FoC

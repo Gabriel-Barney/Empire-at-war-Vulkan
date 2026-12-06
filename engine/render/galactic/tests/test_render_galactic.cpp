@@ -901,6 +901,25 @@ static void test_ability_pulse_and_attach(const render::GalacticWorld& w) {
         b.set_selection({});
     }
     b.set_light_pulses(nullptr, 0.0);
+    {  // #1244 (0x4b2600 -> 0x392ba0 mode 7 [H]): the fog lifting fades the planet in over GUI_Planet_Fade_Duration
+        // ledger: verifies GameConstants.GUI_Planet_Fade_Duration
+        CHECK(base.w == 1.0f);  // seen revealed from the start: no fade
+        b.set_planet_fade(0.5f, 20.0);
+        frame.planets[0].flags |= render::kGalFogged;
+        b.build(frame, models, fg, bg);
+        frame.planets[0].flags &= static_cast<uint16_t>(~render::kGalFogged);
+        b.build(frame, models, fg, bg);
+        CHECK(fg.size() == 1 && near(fg[0].light_scale.w, 0.0f));
+        b.set_planet_fade(0.5f, 20.25);
+        b.build(frame, models, fg, bg);
+        CHECK(fg.size() == 1 && near(fg[0].light_scale.w, 0.5f));
+        b.set_planet_fade(0.5f, 21.0);
+        b.build(frame, models, fg, bg);
+        CHECK(fg.size() == 1 && fg[0].light_scale.w == 1.0f);
+        CHECK(render::GalacticSceneBuilder::planet_fade_alpha(-1.0, 5.0, 0.5f) == 1.0f &&
+              render::GalacticSceneBuilder::planet_fade_alpha(5.0, 5.1, 0.0f) == 1.0f);
+        b.set_planet_fade(0.0f, 0.0);
+    }
     // ROOT: no model skeleton -> the planet's position, scale = the particle's own.
     const std::string bones_none[] = {"B_Core"};
     assets::Mat3x4 at = b.planet_attach_transform(p, models, bones_none, 2.0f);
