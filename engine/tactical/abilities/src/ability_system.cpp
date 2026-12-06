@@ -1788,6 +1788,11 @@ void AbilitySystem::applied_specials(ObjectId id, std::vector<AppliedSpecialView
         if (sp.applied || (data_->specials[sp.desc].cls == SpecialClass::ForceLightning && !sp.victims.empty()))
             out.push_back({sp.desc, sp.target, sp.victims, sp.phase, static_cast<uint32_t>(sp.counter)});
 }
+ObjectId AbilitySystem::special_actor(ObjectId id, uint32_t special) const {
+    const Obj* o = obj(id);
+    if (!o || special >= data_->specials.size()) return kNoObject;
+    return acting_member(*o, data_->specials[special]);
+}
 void AbilitySystem::visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special) {
     if (!visuals_.empty() && visuals_.front().frame + kVisualKeepFrames < frame)
         std::erase_if(visuals_, [frame](const AbilityVisualEvent& v) { return v.frame + kVisualKeepFrames < frame; });

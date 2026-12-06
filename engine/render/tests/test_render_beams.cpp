@@ -534,6 +534,12 @@ static void test_drain_beams() {
         l.kind = l2.kind = render::kBeamForceLightning;
         CHECK(render::beam_key(l) != render::beam_key(l2) && render::beam_key(l) != render::beam_key(d));
     }
+    {  // #1241: Hack / Repair bolts are keyed per target, apart from each other
+        render::SnapshotBeam h = d, h2 = d2, rp = d;
+        h.kind = h2.kind = render::kBeamHack;
+        rp.kind = render::kBeamRepair;
+        CHECK(render::beam_key(h) != render::beam_key(h2) && render::beam_key(h) != render::beam_key(rp));
+    }
     const std::vector<render::BeamInstance> out = render::beams_from_frame(f, nullptr, bone);
     CHECK(out.size() == 2);
     if (out.size() == 2) {

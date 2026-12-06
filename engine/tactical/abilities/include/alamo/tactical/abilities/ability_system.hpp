@@ -553,6 +553,9 @@ public:
     // #728); the description of a specials index; the target visuals of the last kVisualKeepFrames frames
     // (record order; a host takes the entries whose serial is above the last one it saw).
     void applied_specials(ObjectId id, std::vector<AppliedSpecialView>& out) const;
+    // #1241 (presentation only): the object that acts for special `special` of `id` - Hack / Repair's Team_Member_With_Ability
+    // member, else `id` (kNoObject for an unknown id or special).
+    ObjectId special_actor(ObjectId id, uint32_t special) const;
     const SpecialAbilityDesc* special_desc(uint32_t index) const {
         return index < data_->specials.size() ? &data_->specials[index] : nullptr;
     }
