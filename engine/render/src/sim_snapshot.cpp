@@ -213,6 +213,10 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
                 if (k < su.size() && parse_float(su[k], v)) ti.shield_upgraded_color[k] = v;
             }
             ti.shield_sub_mesh = type_text(types, t, "Shield_Sub_Mesh");  // ledger: consumes GameObjectType.Shield_Sub_Mesh
+            // #733 the occlusion silhouette (0x3a9630 / 0x3be4b0 [H]: type +0xd9 gates the OcclusionRenderPass pair).
+            // ledger: consumes GameObjectType.Occlusion_Silhouette_Enabled
+            ti.occlusion_silhouette =
+                types.get_bool(t, "Occlusion_Silhouette_Enabled") || yes_text(type_text(types, t, "Occlusion_Silhouette_Enabled"));
         }
         {  // projectile laser bolts (Projectile_Custom_Render / _Width / _Length)
             float v = 0.0f;

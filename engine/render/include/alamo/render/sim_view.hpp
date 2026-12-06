@@ -84,6 +84,7 @@ struct SimInstanceStats {
     uint32_t shield_meshes = 0;        // #733 meshes a shield look showed or hid (base-shield dome, Shield_Sub_Mesh)
     uint32_t shield_colored = 0;       // #733 base-shield generators drawn with a Shield_*_Color
     uint32_t treads_scrolled = 0;      // #733 TREAD_SCROLL objects drawn with their treads' UVOffset
+    uint32_t silhouettes = 0;          // #733 instances with the occlusion silhouette on (Instance::silhouette)
     uint32_t attachment_posed = 0;  // R3 T6: Model_To_Attach instances posed by the scene-model source
     uint32_t holsters_posed = 0;    // #728: objects with a moved HOLSTER_WEAPON bone
     uint32_t turrets_posed = 0;     // #728: Model_To_Attach instances with a turned turret / barrel bone
