@@ -1699,11 +1699,11 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         }, 3000));
         s.push_back(step_shot("game_attract_demo.png"));
         // Playtest 3 t14: the demo's hulls must point along their travel direction (models face -Y, facing = the nose; the
-        // same convention as the tactical battle): positions at two ticks 120 apart, the later facing against the displacement.
+        // same convention as the tactical battle): a hull that moved over 120 ticks counts, its final facing against its last 6 ticks of travel.
         {
             struct Orient {
                 uint64_t t0 = 0;
-                std::map<objects::ObjectId, std::array<float, 2>> pos;
+                std::map<objects::ObjectId, std::array<float, 2>> pos, late;  // late: 6 ticks before the end (#696)
             };
             auto st = std::make_shared<Orient>();
             s.push_back(step_wait("attract hull heading vs travel", [st](AppProbe& a) {
@@ -1716,6 +1716,11 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                         if (o.owner >= 0 && sim::LiveBattleReadView(*b).has_combat_unit(o.id)) st->pos[o.id] = {o.position.x, o.position.y};
                     return false;
                 }
+                if (b->frame() < st->t0 + 114) return false;
+                if (st->late.empty()) {
+                    for (const render::SnapshotObject& o : objs) st->late[o.id] = {o.position.x, o.position.y};
+                    return false;
+                }
                 if (b->frame() < st->t0 + 120) return false;
                 uint32_t moving = 0, forward = 0, sideways = 0, backward = 0;
                 double sum_cos = 0.0;
@@ -1725,12 +1730,24 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                     const float dx = o.position.x - it->second[0], dy = o.position.y - it->second[1];
                     const float dl = std::sqrt(dx * dx + dy * dy), fl = std::sqrt(o.facing.x * o.facing.x + o.facing.y * o.facing.y);
                     if (dl < 5.0f || fl < 0.1f) continue;
-                    const float c = (dx * o.facing.x + dy * o.facing.y) / (dl * fl);
+                    // #696: the facing is checked against the travel over the last 6 ticks. The 120-tick chord only says the hull
+                    // moved: a fighter on a turn (Age of Legends' A-/B-Wings) points along its curve, off the chord, while
+                    // nose-first (chord cos 0.25 / -0.19 against a last-6-ticks cos 1.00). A hull stopped at the end falls back to the chord.
+                    const float chord = (dx * o.facing.x + dy * o.facing.y) / (dl * fl);
+                    float c = chord;
+                    if (const auto lt = st->late.find(o.id); lt != st->late.end()) {
+                        const float lx = o.position.x - lt->second[0], ly = o.position.y - lt->second[1], ll = std::sqrt(lx * lx + ly * ly);
+                        if (ll > 0.5f) c = (lx * o.facing.x + ly * o.facing.y) / (ll * fl);
+                    }
                     ++moving;
                     sum_cos += static_cast<double>(c);
                     if (c > 0.7f) ++forward;
                     else if (c < -0.7f) ++backward;
                     else if (std::fabs(c) < 0.5f) ++sideways;
+                    if (c <= 0.7f)  // which hulls fly off their nose
+                        std::printf("script: attract hull off-nose - %s (id %u, owner %d): cos %.2f over the last 6 ticks, chord cos %.2f, moved %.0f in 120 ticks\n",
+                                    o.type < a.data().types.size() ? std::string(a.data().types.name(o.type)).c_str() : "?",
+                                    static_cast<unsigned>(o.id), o.owner, static_cast<double>(c), static_cast<double>(chord), static_cast<double>(dl));
                 }
                 std::printf("script: attract orientation - %u moving hulls over 120 ticks: %u nose-first (cos > 0.7), %u backwards, %u sideways, mean cos %.3f\n",
                             moving, forward, backward, sideways, moving ? sum_cos / static_cast<double>(moving) : 0.0);
