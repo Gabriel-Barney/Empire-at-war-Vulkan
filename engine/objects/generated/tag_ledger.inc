@@ -1008,7 +1008,7 @@
 {"GameConstants", "Fleet_Hyperspace_Band_Texture_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"GameConstants", "LoopWaypointLineTextureName", 0x17, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameConstants.LoopWaypointLineTextureName", 1, 1},
 {"GameConstants", "WaypointLineTextureName", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
-{"GameConstants", "WaypointFlagModelName", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "WaypointFlagModelName", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Fleet_Maintenance_Update_Delay_Seconds", 0x8, LedgerState::RetailUnused, "docs/re/unused_fields.md GameConstants.Fleet_Maintenance_Update_Delay_Seconds", 3, 1},
 {"GameConstants", "Pay_As_You_Go", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 2, 1},
 {"GameConstants", "Use_Neutral_UI_Color", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
