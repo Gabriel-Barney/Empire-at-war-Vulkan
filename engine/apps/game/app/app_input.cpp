@@ -9,6 +9,7 @@
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"  // aud1 t03
 #endif
+#include "alamo/ui/ground_tint.hpp"  // #731
 
 namespace alamo_game_app {
 
@@ -422,6 +423,7 @@ void App::post_tick() {
                     }
             }
             bview_.bombard_tick(b->records().bombard_flashes());  // #314 the bombardment lights, once per tick
+            step_ground_tints(*b);                                 // #731 the SurfaceFX ground tints, once per tick
             for (const sim::TacticalBattle::BountyPaid& e : b->records().bounties_paid()) {  // #664 0x392600: the local player's only
                 if (e.player != local_player()) continue;
                 char n[16];
@@ -1930,6 +1932,48 @@ void App::galactic_home() {
     const Vec3 c = g->planets()[pi].position;
     gview_.camera().set_look_at({c.x, c.y, 0.0f});
     selected_planet_ = home_planet_;  // 0x3de570(hud, planet, 0)
+}
+
+// #731 the ground colour tints (ui::ground_tint_step; SurfaceFXBehavior step 0x5ee820 -> 0x5f0330 [H]): every unit whose
+// type names SurfaceFX, each tick. Land only (the surface lookup is 0 in space).
+void App::step_ground_tints(const sim::TacticalBattle& b) {
+    if (bview_.space()) return;
+    if (surface_fx_types_.size() != data_.types.size()) {
+        surface_fx_types_.assign(data_.types.size(), 0);
+        for (size_t t = 0; t < data_.types.size(); ++t)
+            surface_fx_types_[t] = ascii_trim(data_.types.get_string(static_cast<objects::TypeIndex>(t), "SurfaceFX_Name")).empty() ? 0 : 1;
+    }
+    const auto tint_of = [this](ui::GroundTint t) -> const ui::Rgba8* {
+        switch (t) {
+            case ui::GroundTint::Good: return &hud_consts_.good_ground_tint;
+            case ui::GroundTint::High: return &hud_consts_.high_ground_tint;
+            case ui::GroundTint::Slow: return &hud_consts_.slow_ground_tint;
+            case ui::GroundTint::Lava: return &hud_consts_.lava_ground_tint;
+            case ui::GroundTint::Infantry: return &hud_consts_.infantry_ground_tint;
+            default: return nullptr;
+        }
+    };
+    const sim::LiveBattleReadView rv(b);
+    for (const render::SnapshotObject& o : bview_.frame().objects) {
+        if (o.type >= surface_fx_types_.size() || !surface_fx_types_[o.type] || (o.flags & render::kSnapDying)) continue;
+        const auto id = static_cast<uint32_t>(o.id);
+        const sim::BattleReadView::UnitHudStatus s = rv.unit_hud_status(static_cast<objects::ObjectId>(o.id));
+        // the status icon's branch test (surface_status_icon): it changed the string, and on infantry ground it set one
+        const bool set = !s.surface_icon_keep && (s.surface == 16 ? !s.surface_icon.empty() : ui::ground_tint_of(s.surface) != ui::GroundTint::None);
+        const auto it = tint_surface_.try_emplace(id, 0u).first;
+        const ui::GroundTintAction a = ui::ground_tint_step(it->second, s.surface, set, bview_.light_pulse_type(id, now_s_));
+        it->second = s.surface;
+        if (a.clear) bview_.clear_light_pulse(id);
+        if (const ui::Rgba8* c = tint_of(a.start)) {
+            render::LightPulse p;
+            p.type = 5;  // Continuous_Smooth_Pulse, 1.0 s (0x5f0330)
+            p.c1[0] = c->r / 255.0f;
+            p.c1[1] = c->g / 255.0f;
+            p.c1[2] = c->b / 255.0f;
+            p.duration = 1.0f;
+            bview_.set_light_pulse(id, p, now_s_);
+        }
+    }
 }
 
 }  // namespace alamo_game_app

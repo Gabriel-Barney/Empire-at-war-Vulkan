@@ -810,6 +810,7 @@ void App::begin_battle(bool from_save) {
     capture_owner_seen_.clear();  // mcx4 t14
     reinforce_regions_.clear();   // #731 no region ring from an earlier battle
     region_blobs_.clear();
+    tint_surface_.clear();  // #731
     pulse_activation_seen_ = 0;   // mcx4 t15
     win_banner_.clear();
     picks_.end();  // no pick (drop point, ability, beacon, bombing run, bombardment, special weapon) from an earlier battle

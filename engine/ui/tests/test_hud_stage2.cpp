@@ -18,6 +18,7 @@
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/hotkeys.hpp"
 #include "alamo/ui/galactic_hud.hpp"
+#include "alamo/ui/ground_tint.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 #include "alamo/ui/hud_font.hpp"
 #include "alamo/ui/hud_markers.hpp"
@@ -1054,6 +1055,51 @@ void test_buttons() {
             "5, 6, 7</ReinforcementOverlayBadColor></GameConstants>"));
         const HudConstants hro = hud_constants_from(gro.root());
         CHECK2((hro.reinforcement_overlay_good == Rgba8{1, 2, 3, 4}) && (hro.reinforcement_overlay_bad == Rgba8{5, 6, 7, 255}));
+        // #731 the ground colour tints (0x5ee820 [H], FoC 0,255,0 / 0,0,255 / 255,255,0 / 255,0,0 / 0,255,255).
+        // ledger: verifies GameConstants.Good_Ground_Color_Tint
+        // ledger: verifies GameConstants.High_Ground_Color_Tint
+        // ledger: verifies GameConstants.Slow_Ground_Color_Tint
+        // ledger: verifies GameConstants.Lava_Ground_Color_Tint
+        // ledger: verifies GameConstants.Infantry_Ground_Color_Tint
+        CHECK2((h0.good_ground_tint == Rgba8{0, 255, 0, 255}) && (h0.high_ground_tint == Rgba8{0, 0, 255, 255}) &&
+               (h0.slow_ground_tint == Rgba8{255, 255, 0, 255}) && (h0.lava_ground_tint == Rgba8{255, 0, 0, 255}) &&
+               (h0.infantry_ground_tint == Rgba8{0, 255, 255, 255}));
+        const data::XmlDocument ggt = data::XmlDocument::parse(std::string_view(
+            "<GameConstants><Good_Ground_Color_Tint>1, 2, 3</Good_Ground_Color_Tint><High_Ground_Color_Tint>4 5 6"
+            "</High_Ground_Color_Tint><Slow_Ground_Color_Tint>7 8 9</Slow_Ground_Color_Tint><Lava_Ground_Color_Tint>10 11 12"
+            "</Lava_Ground_Color_Tint><Infantry_Ground_Color_Tint>13 14 15</Infantry_Ground_Color_Tint></GameConstants>"));
+        const HudConstants hgt = hud_constants_from(ggt.root());
+        CHECK2((hgt.good_ground_tint == Rgba8{1, 2, 3, 255}) && (hgt.high_ground_tint == Rgba8{4, 5, 6, 255}) &&
+               (hgt.slow_ground_tint == Rgba8{7, 8, 9, 255}) && (hgt.lava_ground_tint == Rgba8{10, 11, 12, 255}) &&
+               (hgt.infantry_ground_tint == Rgba8{13, 14, 15, 255}));
+        {  // the per-unit step (ground_tint_step): (prev, surface, set, running effect type)
+            using GT = GroundTint;
+            CHECK2(ground_tint_of(12) == GT::Good && ground_tint_of(13) == GT::High && ground_tint_of(14) == GT::Slow &&
+                   ground_tint_of(4) == GT::Slow && ground_tint_of(15) == GT::Lava && ground_tint_of(8) == GT::Lava &&
+                   ground_tint_of(16) == GT::Infantry && ground_tint_of(0) == GT::None && ground_tint_of(6) == GT::None);
+            GroundTintAction a = ground_tint_step(0, 12, true, 0);  // entering good ground: the good tint
+            CHECK2(!a.clear && a.start == GT::Good);
+            a = ground_tint_step(0, 12, false, 0);  // its branch does not apply (no mods / converted): nothing
+            CHECK2(!a.clear && a.start == GT::None);
+            a = ground_tint_step(12, 12, true, 5);  // staying while the effect runs: nothing
+            CHECK2(!a.clear && a.start == GT::None);
+            a = ground_tint_step(12, 12, true, 0);  // staying with no effect running: again
+            CHECK2(a.start == GT::Good);
+            a = ground_tint_step(12, 13, true, 5);  // good -> high (13 in the keep set): no clear, the high tint replaces
+            CHECK2(!a.clear && a.start == GT::High);
+            a = ground_tint_step(13, 0, false, 5);  // high -> plain ground (outside the keep set): cleared
+            CHECK2(a.clear && a.start == GT::None);
+            a = ground_tint_step(13, 0, false, 1);  // a running Color_Flash is not ours: kept
+            CHECK2(!a.clear);
+            a = ground_tint_step(13, 6, false, 5);  // -> 6 (in the keep set): kept
+            CHECK2(!a.clear);
+            a = ground_tint_step(16, 0, false, 5);  // leaving infantry ground: cleared
+            CHECK2(a.clear);
+            a = ground_tint_step(12, 16, true, 5);  // good -> infantry ground: cleared, then the infantry tint
+            CHECK2(a.clear && a.start == GT::Infantry);
+            a = ground_tint_step(0, 3, false, 5);  // between plain surfaces: nothing
+            CHECK2(!a.clear && a.start == GT::None);
+        }
         // ledger: verifies GameConstants.CB_Flash_Count
         const data::XmlDocument g5 = data::XmlDocument::parse(std::string_view("<GameConstants><CB_Flash_Count>7</CB_Flash_Count></GameConstants>"));
         CHECK2(h0.cb_flash_count == 4 && hud_constants_from(g5.root()).cb_flash_count == 7);  // CB_Flash_Count (FoC 4)

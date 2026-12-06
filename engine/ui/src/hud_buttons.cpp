@@ -397,6 +397,11 @@ HudConstants hud_constants_from(const data::XmlNode& root) {
     parse_rgba8(last("Right_Queue_Tint"), c.right_queue_tint);
     parse_rgba8(last("ReinforcementOverlayGoodColor"), c.reinforcement_overlay_good);
     parse_rgba8(last("ReinforcementOverlayBadColor"), c.reinforcement_overlay_bad);
+    parse_rgba8(last("Good_Ground_Color_Tint"), c.good_ground_tint);
+    parse_rgba8(last("High_Ground_Color_Tint"), c.high_ground_tint);
+    parse_rgba8(last("Slow_Ground_Color_Tint"), c.slow_ground_tint);
+    parse_rgba8(last("Lava_Ground_Color_Tint"), c.lava_ground_tint);
+    parse_rgba8(last("Infantry_Ground_Color_Tint"), c.infantry_ground_tint);
     if (const std::string_view t = last("CB_Flash_Count"); !t.empty())
         c.cb_flash_count = static_cast<int32_t>(data::parse_float_or(t, static_cast<float>(c.cb_flash_count)));
     // ledger: consumes GameConstants.Min_Accuracy_For_Icon
