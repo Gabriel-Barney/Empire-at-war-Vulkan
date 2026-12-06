@@ -2719,7 +2719,7 @@
 {"Leech_Shields_Ability", "Beam_Bone_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"Leech_Shields_Ability", "Beam_Texture_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"Leech_Shields_Ability", "Beam_Effect_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
-{"Leech_Shields_Ability", "Leech_Effect", 0x1d, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"Leech_Shields_Ability", "Leech_Effect", 0x1d, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"Tactical_Bribe_Ability", "Bribed_Effect", 0x1d, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
 {"Tactical_Bribe_Ability", "Bribed_Effect_Small", 0x1d, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
 {"Tactical_Bribe_Ability", "Effect_Z_Offset", 0x8, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},

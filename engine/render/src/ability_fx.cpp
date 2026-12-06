@@ -138,6 +138,17 @@ std::string join_bones(const std::vector<std::string>& bones) {
 
 }  // namespace
 
+void special_target_states(const tactical::abilities::SpecialAbilityDesc& d, objects::ObjectId target,
+                           std::vector<AbilityFxInput::State>& out) {
+    namespace ab_ns = tactical::abilities;
+    if (target == objects::kNoObjectId) return;
+    if ((d.cls == ab_ns::SpecialClass::Earthquake || d.cls == ab_ns::SpecialClass::Telekinesis) && !d.target_particle_effect.empty())
+        out.push_back({target, kEffectTargetState, d.target_particle_effect, join_bones(d.target_particle_bones)});
+    // ledger: consumes Leech_Shields_Ability.Leech_Effect
+    if (d.cls == ab_ns::SpecialClass::LeechShields && !d.leech_effect.empty())
+        out.push_back({target, kEffectLeech, d.leech_effect, std::string()});
+}
+
 void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker& tracker, std::string_view status_bones,
                              const objects::GameObjectTypes* types, SimSnapshot& snap, const SnapshotTypeTable* table) {
     namespace ab_ns = tactical::abilities;
@@ -163,10 +174,8 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
             for (const ab_ns::AppliedSpecialView& a : applied) {
                 const ab_ns::SpecialAbilityDesc* d = ab.special_desc(a.special);
                 if (!d) continue;
-                // Earthquake / Telekinesis (§2.2): the target particle while the effect holds on its target.
-                if ((d->cls == ab_ns::SpecialClass::Earthquake || d->cls == ab_ns::SpecialClass::Telekinesis) &&
-                    !d->target_particle_effect.empty() && a.target != objects::kNoObjectId)
-                    in.states.push_back({a.target, kEffectTargetState, d->target_particle_effect, join_bones(d->target_particle_bones)});
+                // Earthquake / Telekinesis (§2.2), Leech_Shields (#1294): the target particle while the effect holds.
+                special_target_states(*d, a.target, in.states);
                 // vis1 t08 Force_Healing range blob (§8): listed while the special runs; drawn when selected (heal_range_blobs).
                 if (d->cls == ab_ns::SpecialClass::ForceHealing && !d->blob_material.empty() && d->heal_range > 0.0f) {
                     SnapshotJammer h;
