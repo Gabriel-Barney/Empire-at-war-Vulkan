@@ -545,7 +545,7 @@
 {"GameObjectType", "Unique_Ground_Unit", 0x1d, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameObjectType", "Abilities", 0x38, LedgerState::Consumed, "docs/re/xml_reference_index.md", 415, 1},
 {"GameObjectType", "Unit_Abilities_Data", 0x39, LedgerState::Consumed, "docs/re/xml_reference_index.md", 269, 1},
-{"GameObjectType", "Conversion_Ability_Changes_To_Enemy", 0x1d, LedgerState::Stored, "docs/re/xml_reference_index.md", 12, 1},
+{"GameObjectType", "Conversion_Ability_Changes_To_Enemy", 0x1d, LedgerState::Verified, "docs/re/xml_reference_index.md", 12, 1},
 {"GameObjectType", "Lua_Script", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 213, 1},
 {"GameObjectType", "Execute_Script_On_Type", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},
 {"GameObjectType", "AI_Combat_Power", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 388, 1},
