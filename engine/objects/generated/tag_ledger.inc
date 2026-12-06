@@ -726,7 +726,7 @@
 {"GameObjectType", "Reinforcement_Enabling_Radius", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 4, 1},
 {"GameObjectType", "Begin_Control_Transition_Radar_Event", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 6, 1},
 {"GameObjectType", "End_Control_Transition_Radar_Event", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 6, 1},
-{"GameObjectType", "Reinforcement_Region_Blob_Name", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 4, 1},
+{"GameObjectType", "Reinforcement_Region_Blob_Name", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 4, 1},
 {"GameObjectType", "Faction_Anim_Subindex", 0x3c, LedgerState::Consumed, "docs/re/xml_reference_index.md", 25, 1},
 {"GameObjectType", "Map_Load_Spawn_Table", 0x47, LedgerState::Consumed, "docs/re/xml_reference_index.md", 4, 1},
 {"GameObjectType", "Potential_Indigenous_Power", 0x46, LedgerState::Consumed, "docs/re/xml_reference_index.md", 37, 1},

@@ -232,6 +232,35 @@ struct SelectionBlob {
 // scales and centres the unit quad as 0x12f570 does [H]).
 float selection_blob_radius(const HudTypeInfo& t, bool land);
 
+// #731 the land reinforcement-point region rings (ReinforcementPointBehavior vf6 0x53d860 [H], docs/re/REINFORCE_REGION.md):
+// a point whose type has Reinforcement_Region_Blob_Name is shown while it is allied to the local player (0x39a230) and
+// either the reinforcement list i_main_reinforce is open (0x2f9c30) or the local player is placing a reinforcement (the
+// held object 0x3400b0, [M]). On show: a ground blob of that material at the object, 2 x Reinforcement_Enabling_Radius
+// wide, white (0x38cd10), and a Continuous_Smooth_Pulse light effect (0x3a8bd0 mode 5) of colour 2, 2, 2 lasting 3 s
+// (0x140a436b8 / 0x40400000). On hide: the effect is cleared (mode 0) and the blob freed (0x3a5630). Land only.
+struct ReinforceRegionPoint {
+    uint32_t id = 0;
+    Vec3 position{};
+    std::string material;  // Reinforcement_Region_Blob_Name ("" = none: never shown)
+    float radius = 0.0f;   // Reinforcement_Enabling_Radius
+    bool allied = false;   // allied to (or owned by) the local player
+};
+struct ReinforceRegionStep {
+    std::vector<SelectionBlob> blobs;       // the shown points' rings (land ground blobs)
+    std::vector<uint32_t> start, stop;      // points whose light effect starts / is cleared this frame
+};
+inline constexpr float kReinforceRegionPulseColor = 2.0f;     // DAT_140a436b8 (2, 2, 2, 0) [H]
+inline constexpr float kReinforceRegionPulseSeconds = 3.0f;   // 0x40400000 [H]
+class ReinforceRegions {
+public:
+    // One frame: `points` this frame's live points (any order). Not land: nothing shown, every shown point stops.
+    ReinforceRegionStep update(std::span<const ReinforceRegionPoint> points, bool land, bool list_open, bool placing);
+    void clear() { shown_.clear(); }
+
+private:
+    std::vector<uint32_t> shown_;  // ascending
+};
+
 struct WorldHudContext {
     const HudCanvas* canvas = nullptr;
     View view;              // gameplay camera of the current mode (picking.hpp make_view)
