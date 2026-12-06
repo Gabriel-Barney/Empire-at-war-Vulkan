@@ -467,8 +467,7 @@ void test_standalone_space_weapons() {
             registered = registered && b->special_weapons().has(st.id(h));
         }
     }
-    std::printf("  #725 standalone space weapons: %d (want %d; Empire owners %d, at the source %d, registered %d), %d B (no index)
-",
+    std::printf("  #725 standalone space weapons: %d (want %d; Empire owners %d, at the source %d, registered %d), %d B (no index)\n",
                 ions, want, owner_ok, at_backdrop, registered, others);
     CHECK(seen && want >= 1 && ions == want && owner_ok && at_backdrop && registered && others == 0);
 }
