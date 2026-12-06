@@ -536,6 +536,9 @@ MISFILED = {
     ("MousePointer", "Affects_All_Allies"): ("Enable_Radar_Ability / Enable_Ability", "engine/tactical/abilities/src/ability_data.cpp"),
     ("MousePointer", "Apply_To_All_Allies"): ("ability fields", "engine/galactic/src/special_rules.cpp"),
     ("MousePointer", "Icon_Name"): ("GameObjectType / Faction / special-ability Icon_Name", "engine/galactic/src/galactic_rules.cpp"),
+    ("TacticalCamera", "Diffuse"): ("LightSource Diffuse", "engine/render/src/light_sources.cpp"),
+    ("TacticalCamera", "Intensity"): ("LightSource Intensity", "engine/render/src/light_sources.cpp"),
+    ("TacticalCamera", "Radius"): ("LightSource Radius", "engine/render/src/light_sources.cpp"),
 }
 
 

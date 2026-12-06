@@ -19,6 +19,9 @@
 #include "alamo/core/log.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/render/hardpoints.hpp"
+#include "alamo/render/lens_flares.hpp"
+#include "alamo/render/light_sources.hpp"
 #include "alamo/render/lod.hpp"
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/pipelines.hpp"
@@ -420,6 +423,270 @@ static void test_laser_geometry() {
     CHECK(geo.beams == 1 && geo.kites == 1 && geo.skipped == 1 && geo.beam_indices.size() == 12 && geo.kite_indices.size() == 6);
 }
 
+// Lens flares (LensFlares.xml <LensFlare> / <Flare>, docs/re/LENS_FLARES_AND_LIGHT_SOURCES.md 1): the parse with each
+// Flare's own defaults, the 60 degree visibility cone, the fade, and the quad placement between the light and the screen
+// centre one unit past the near plane.
+static void test_lens_flare_geometry() {
+    const std::string xml =
+        "<LensFlares><LensFlare Name=\"Lensflare0\">"
+        "<Flare><Diffuse>0.5, 0.25, 1.0</Diffuse><Radius>2</Radius><Fraction>0</Fraction><Slot_X>1</Slot_X><Slot_Y>1</Slot_Y>"
+        "<Num_Slots>2</Num_Slots></Flare>"
+        "<Flare><Fraction>1</Fraction></Flare>"
+        "</LensFlare></LensFlares>";
+    render::LensFlareLibrary lib;
+    CHECK(lib.load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(xml.data()), xml.size())));
+    const render::LensFlareType* t = lib.find("LENSFLARE0");  // the proxy name, any case
+    CHECK(t != nullptr && t->flares.size() == 2);
+    if (!t || t->flares.size() != 2) return;
+    const render::Flare& a = t->flares[0];
+    const render::Flare& b = t->flares[1];
+    CHECK(a.diffuse.x == 0.5f && a.diffuse.y == 0.25f && a.diffuse.z == 1.0f && a.radius == 2.0f && a.fraction == 0.0f &&
+          a.slot_x == 1 && a.slot_y == 1 && a.num_slots == 2);
+    // The second Flare starts from the defaults (0x4831a0), not from the first one's values.
+    CHECK(b.diffuse.x == 1.0f && b.radius == 10.0f && b.fraction == 1.0f && b.slot_x == 0 && b.num_slots == 4);
+    // Camera at the origin looking along +X (an orbit camera whose eye is the origin).
+    render::OrbitCamera cam;
+    cam.target = {1000, 0, 0};
+    cam.yaw = 3.14159265f;
+    cam.pitch = 0.0f;
+    cam.distance = 1000.0f;
+    const render::ViewMatrices v = render::background_view(render::make_view(cam, 1280, 720, 10.0f, 7000.0f));
+    const render::Float3 ahead{5000, 0, 0}, off{5000, 5000 * 0.5f, 0};  // off: 26.6 degrees from the view direction
+    CHECK(std::fabs(render::lens_flare_visibility(v, ahead) - 1.0f) < 1e-4f);
+    const float c = 1.0f / std::sqrt(1.25f), x = (c - 0.5f) / 0.5f;
+    const float vis_off = render::lens_flare_visibility(v, off);
+    CHECK(std::fabs(vis_off - x * x * (3.0f - 2.0f * x)) < 1e-4f);
+    CHECK(render::lens_flare_visibility(v, {5000, 9000, 0}) == 0.0f);  // 61 degrees: outside the cone
+    CHECK(render::lens_flare_visibility(v, {-5000, 0, 0}) == 0.0f);    // behind
+    // Fade: up at once, down at 2 per second.
+    CHECK(render::lens_flare_fade(0.2f, 0.9f, 0.1f) == 0.9f);
+    CHECK(std::fabs(render::lens_flare_fade(0.9f, 0.0f, 0.1f) - 0.7f) < 1e-6f && render::lens_flare_fade(0.9f, 0.8f, 0.5f) == 0.8f);
+    // Placement: Fraction 0 sits at near / (near + 1) of the light's screen offset (the near-plane point pushed one unit
+    // along the view direction), Fraction 1 on the screen centre; both at view depth near + 1;
+    // the quad is 2 x Radius wide in world units there; cell (1, 1) of a 2 x 2 atlas; colour Diffuse x intensity.
+    auto ndc = [&](const render::PrimVertex (&q)[4], float& nx, float& ny, float& depth) {
+        float p[3] = {0, 0, 0};
+        for (const render::PrimVertex& w : q)
+            for (int k = 0; k < 3; ++k) p[k] += 0.25f * w.pos[k];
+        const render::Float4 h = v.view_proj * render::Float4{p[0], p[1], p[2], 1.0f};
+        const render::Float4 e = v.view * render::Float4{p[0], p[1], p[2], 1.0f};
+        nx = h.x / h.w;
+        ny = h.y / h.w;
+        depth = -e.z;
+    };
+    render::PrimVertex qa[4], qb[4];
+    CHECK(render::lens_flare_vertices(a, off, v, render::kBackgroundNear, 1.0f, qa));
+    CHECK(render::lens_flare_vertices(b, off, v, render::kBackgroundNear, 0.5f, qb));
+    const render::Float4 lh = v.view_proj * render::Float4{off.x, off.y, off.z, 1.0f};
+    float ax, ay, ad, bx, by, bd;
+    ndc(qa, ax, ay, ad);
+    ndc(qb, bx, by, bd);
+    std::printf("lens flares: Fraction 0 at ndc (%.3f, %.3f) (light %.3f, %.3f), Fraction 1 at (%.3f, %.3f), depth %.2f / %.2f%s",
+                static_cast<double>(ax), static_cast<double>(ay), static_cast<double>(lh.x / lh.w), static_cast<double>(lh.y / lh.w),
+                static_cast<double>(bx), static_cast<double>(by), static_cast<double>(ad), static_cast<double>(bd), "\n");
+    CHECK(std::fabs(ax - lh.x / lh.w * 10.0f / 11.0f) < 1e-3f && std::fabs(ay - lh.y / lh.w * 10.0f / 11.0f) < 1e-3f);
+    CHECK(std::fabs(bx) < 1e-4f && std::fabs(by) < 1e-4f);
+    CHECK(std::fabs(ad - 11.0f) < 1e-3f && std::fabs(bd - 11.0f) < 1e-3f);
+    CHECK(std::fabs(dist3(qa[0].pos, qa[1].pos) - 4.0f) < 1e-3f && std::fabs(dist3(qa[1].pos, qa[2].pos) - 4.0f) < 1e-3f);
+    CHECK(qa[0].uv[0] == 0.5f && qa[0].uv[1] == 0.5f && qa[2].uv[0] == 1.0f && qa[2].uv[1] == 1.0f);
+    CHECK(qa[0].color == 0xFF8040FFu && qb[0].color == 0xFF808080u);  // D3DCOLOR A R G B
+    CHECK(!render::lens_flare_vertices(a, {-5000, 0, 0}, v, render::kBackgroundNear, 1.0f, qa));
+    // Batch: two quads per visible source; a dimmer one fades down at 2 per second; one outside the cone is cut at once.
+    render::LensFlareGeometry geo;
+    render::LensFlareSource src;
+    src.type = t;
+    src.position = ahead;
+    src.key = 7;
+    geo.build(std::span<const render::LensFlareSource>(&src, 1), v, render::kBackgroundNear, 0.0f);
+    CHECK(geo.sources == 1 && geo.quads == 2 && geo.vertices.size() == 8 && geo.indices.size() == 12 && geo.intensity(7) == 1.0f);
+    src.position = off;
+    geo.build(std::span<const render::LensFlareSource>(&src, 1), v, render::kBackgroundNear, 0.1f);
+    CHECK(std::fabs(geo.intensity(7) - std::max(vis_off, 0.8f)) < 1e-6f && geo.quads == 2);
+    src.position = {-5000, 0, 0};
+    geo.build(std::span<const render::LensFlareSource>(&src, 1), v, render::kBackgroundNear, 0.0f);
+    CHECK(geo.intensity(7) == 0.0f && geo.hidden == 1 && geo.quads == 0);
+    geo.build({}, v, render::kBackgroundNear, 0.1f);
+    CHECK(geo.sources == 0 && geo.vertices.empty());
+}
+
+// LightSources.xml (docs/re/LENS_FLARES_AND_LIGHT_SOURCES.md 2): the nine-field table's defaults, the linear falloff and
+// the auto-destruct fade. Ledger: LightSource.Falloff_Start / Auto_Destruct_Time / Auto_Destruct_Fade_Time / Blob_Radius,
+// and the Intensity / Diffuse / Radius rows the field-table export misfiled.
+static void test_light_sources() {
+    const std::string xml =
+        "<LightSources><LightSource Name=\"LightSourceSmallGreen\"><Diffuse>0, 1, 0</Diffuse><Intensity>0.4</Intensity>"
+        "<Radius>40</Radius><Falloff_Start>20</Falloff_Start><Auto_Destruct_Time>0.4</Auto_Destruct_Time>"
+        "<Auto_Destruct_Fade_Time>0.4</Auto_Destruct_Fade_Time><Blob_Radius>30</Blob_Radius><Blob_Color>0,1,0</Blob_Color>"
+        "<Blob_Intensity>0.15</Blob_Intensity></LightSource><LightSource Name=\"Bare\"/></LightSources>";
+    render::LightSourceLibrary lib;
+    CHECK(lib.load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(xml.data()), xml.size())) && lib.size() == 2);
+    const render::LightSourceDef* g = lib.find("lightsourcesmallgreen");
+    const render::LightSourceDef* b = lib.find("Bare");
+    CHECK(g != nullptr && b != nullptr);
+    if (!g || !b) return;
+    CHECK(g->intensity == 0.4f && g->diffuse.x == 0.0f && g->diffuse.y == 1.0f && g->radius == 40.0f && g->falloff_start == 20.0f &&
+          g->auto_destruct_time == 0.4f && g->auto_destruct_fade_time == 0.4f && g->blob_radius == 30.0f);
+    CHECK(b->intensity == 1.0f && b->diffuse.z == 1.0f && b->radius == 40.0f && b->falloff_start == 20.0f && b->auto_destruct_time == 1.0f &&
+          b->auto_destruct_fade_time == 1.0f && b->blob_radius == 0.0f);
+    CHECK(render::light_source_falloff(*g, 10.0f) == 1.0f && render::light_source_falloff(*g, 30.0f) == 0.5f &&
+          render::light_source_falloff(*g, 40.0f) == 0.0f);
+    CHECK(render::light_source_fade(*g, 0.0f) == 1.0f && std::fabs(render::light_source_fade(*g, 0.3f) - 0.25f) < 1e-6f &&
+          render::light_source_fade(*g, 0.4f) == 0.0f);
+    render::LightSourceDef forever = *g;
+    forever.auto_destruct_time = 0.0f;
+    CHECK(render::light_source_fade(forever, 100.0f) == 1.0f);
+}
+
+// GPU (real data): the FoC star dome W_STARS_HIGH carries the LENSFLARE0 proxy (Lensflare0). Looking at it from the
+// dome's centre draws its flares at the end of the background scene; looking away draws none. PNG:
+// logs\render_lens_flare.png.
+static void test_lens_flares_gpu(Gpu& g) {
+    const std::string root = env_or_empty("ALAMO_FOC_DATA");
+    if (root.empty()) {
+        std::printf("lens flares gpu: ALAMO_FOC_DATA not set, skipped\n");
+        return;
+    }
+    vfs::VfsConfig cfg;
+    cfg.foc_root = root;
+    if (const std::string eaw = env_or_empty("ALAMO_EAW_DATA"); !eaw.empty()) cfg.eaw_root = eaw;
+    std::string err;
+    auto files = vfs::Vfs::create(cfg, &err);
+    CHECK(files != nullptr);
+    if (!files) return;
+    render::EffectCache effects(files.get());
+    assets::AssetCache cache(*files, effects.model_load_options());
+    jobs::JobSystem js;
+    render::Renderer rr;
+    render::RendererDesc rd;
+    rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+    rd.effects = &effects;
+    rd.js = &js;
+    CHECK(rr.init(g.ctx, g.alloc, g.up, rd));
+    rr.set_frame_ring(&g.ring);
+    rr.set_lighting(render::Lighting::space_default());
+    render::LensFlareLibrary lib;
+    {
+        std::vector<uint8_t> xml;
+        CHECK(files->read("Data\\XML\\LensFlares.xml", xml) && lib.load(xml));
+    }
+    const render::LensFlareType* lf = lib.find("Lensflare0");
+    CHECK(lf != nullptr && lf->flares.size() == 12);
+    const render::TextureSource tex = [&](std::string_view n, assets::TextureRole r) { return cache.texture(n, r); };
+    CHECK(rr.init_lens_flares(tex, lib));
+    std::shared_ptr<const assets::ModelAsset> a = cache.model("DATA\\ART\\MODELS\\W_STARS_HIGH.ALO");
+    CHECK(a != nullptr);
+    if (!a || !lf) {
+        rr.shutdown();
+        return;
+    }
+    int proxy = -1;
+    for (size_t p = 0; p < a->proxies.size(); ++p)
+        if (alamo::ascii_iequals(a->proxies[p].name, "LENSFLARE0")) proxy = static_cast<int>(p);
+    std::printf("lens flares gpu: W_STARS_HIGH has %zu proxies, LENSFLARE0 at %d\n", a->proxies.size(), proxy);
+    CHECK(proxy >= 0);
+    render::GpuModel gm;
+    CHECK(rr.upload_model(a, tex, gm));
+    rr.prepare_pipelines(gm);
+    render::Instance dome;
+    dome.model = &gm;
+    const render::Mat3x4 pw = render::attachment_transform(*a, dome.transform, {}, proxy >= 0 ? static_cast<int32_t>(a->proxies[static_cast<size_t>(proxy)].bone) : -1);
+    const render::Float3 light{pw.m[0][3], pw.m[1][3], pw.m[2][3]};
+    const float len = std::sqrt(light.x * light.x + light.y * light.y + light.z * light.z);
+    std::printf("lens flares gpu: light at (%.0f %.0f %.0f)\n", static_cast<double>(light.x), static_cast<double>(light.y),
+                static_cast<double>(light.z));
+    CHECK(len > 1.0f);
+    Offscreen o;
+    CHECK(o.create(g, 960, 540));
+    // The camera at the dome's centre looking straight at the light (the eye of an orbit camera around the light).
+    render::OrbitCamera cam;
+    cam.target = light;
+    cam.distance = len;
+    cam.pitch = std::asin(std::clamp(-light.z / len, -1.0f, 1.0f));
+    cam.yaw = std::atan2(-light.y, -light.x);
+    const render::ViewMatrices v = render::make_view(cam, o.w, o.h, 10.0f, 7000.0f);
+    const float clear[4] = {0, 0, 0, 1};
+    render::RecordOptions ro;
+    ro.post = false;
+    ro.space = true;
+    render::DrawStats st;
+    float now = 0.0f;
+    for (int k = 0; k < 200; ++k) {
+        rr.make_resident(gm);
+        rr.set_time(now += 1.0f / 30.0f);
+        CHECK(render_frame(g, rr, o, v, {}, st, ro, std::span<const render::Instance>(&dome, 1), clear));
+        if (k > 1 && st.pending_pipeline == 0 && st.translation_pending == 0 && st.lens_flare_pending == 0 && st.lens_flare_quads > 0) break;
+        rr.wait_translations();
+        rr.wait_pipelines();
+    }
+    std::printf("lens flares gpu: looking at the light: %u source(s), %u quads, %u pending\n", st.lens_flare_sources,
+                st.lens_flare_quads, st.lens_flare_pending);
+    CHECK(st.lens_flare_sources == 1 && st.lens_flare_quads == 12 && st.lens_flare_pending == 0);
+    const std::vector<uint8_t> with = o.pixels();
+    write_png(::alamo::test::artifact_dir() + "/render_lens_flare.png", o.w, o.h, with);
+    // The same frame without the flares (a library with no types): the flares add light around the screen centre.
+    size_t brighter = 0;
+    {
+        render::Renderer r2;
+        CHECK(r2.init(g.ctx, g.alloc, g.up, rd));
+        r2.set_frame_ring(&g.ring);
+        r2.set_lighting(render::Lighting::space_default());
+        render::GpuModel gm2;
+        CHECK(r2.upload_model(a, tex, gm2));
+        r2.prepare_pipelines(gm2);
+        render::Instance dome2 = dome;
+        dome2.model = &gm2;
+        for (int k = 0; k < 200; ++k) {
+            r2.make_resident(gm2);
+            CHECK(render_frame(g, r2, o, v, {}, st, ro, std::span<const render::Instance>(&dome2, 1), clear));
+            if (k > 1 && st.pending_pipeline == 0 && st.translation_pending == 0) break;
+            r2.wait_translations();
+            r2.wait_pipelines();
+        }
+        const std::vector<uint8_t> without = o.pixels();
+        for (size_t i = 0; i + 3 < with.size(); i += 4)
+            if (with[i] + with[i + 1] + with[i + 2] > without[i] + without[i + 1] + without[i + 2] + 24) ++brighter;
+        g.ring.wait_idle();
+        r2.destroy_model(gm2);
+        r2.shutdown();
+    }
+    std::printf("lens flares gpu: %zu pixels brighter with the flares\n", brighter);
+    CHECK(brighter > 500);
+    // The light 20 degrees off the view axis: the rings spread along the line through the screen centre (PNG
+    // logs\render_lens_flare_offset.png).
+    {
+        render::OrbitCamera off = cam;
+        off.yaw += 0.35f;
+        off.pitch = 0.0f;
+        off.target = {-std::cos(off.yaw) * len, -std::sin(off.yaw) * len, 0.0f};
+        const render::ViewMatrices vo = render::make_view(off, o.w, o.h, 10.0f, 7000.0f);
+        for (int k = 0; k < 3; ++k) {
+            rr.make_resident(gm);
+            rr.set_time(now += 1.0f / 30.0f);
+            CHECK(render_frame(g, rr, o, vo, {}, st, ro, std::span<const render::Instance>(&dome, 1), clear));
+        }
+        std::printf("lens flares gpu: 20 degrees off: %u quads\n", st.lens_flare_quads);
+        CHECK(st.lens_flare_quads == 12);
+        write_png(::alamo::test::artifact_dir() + "/render_lens_flare_offset.png", o.w, o.h, o.pixels());
+    }
+    // Looking away (the light 90 degrees off, outside the cone): the flare is cut at once.
+    render::OrbitCamera away = cam;
+    away.yaw += 1.5707963f;
+    away.pitch = 0.0f;
+    away.target = {-std::cos(away.yaw) * len, -std::sin(away.yaw) * len, 0.0f};  // the eye stays at the origin
+    const render::ViewMatrices va = render::make_view(away, o.w, o.h, 10.0f, 7000.0f);
+    for (int k = 0; k < 30; ++k) {
+        rr.make_resident(gm);
+        rr.set_time(now += 1.0f / 30.0f);
+        CHECK(render_frame(g, rr, o, va, {}, st, ro, std::span<const render::Instance>(&dome, 1), clear));
+    }
+    std::printf("lens flares gpu: looking away: %u source(s), %u quads\n", st.lens_flare_sources, st.lens_flare_quads);
+    CHECK(st.lens_flare_sources == 1 && st.lens_flare_quads == 0);
+    g.ring.wait_idle();
+    rr.destroy_model(gm);
+    o.destroy(g);
+    rr.shutdown();
+}
+
 // GPU: the same lasers drawn by Renderer::set_lasers with the shipped textures (W_Laser_Pill.tga / p_particle_master.tga)
 // next to the port's previous look (W_LASER_*.ALO stretched to W x L x W, head at the position). PNGs:
 // logs\render_lasers_before.png / logs\render_lasers_after.png.
@@ -627,6 +894,8 @@ int main() {
     log::set_min_level(log::Level::Error);
     const std::string src_dir = ALAMO_RENDER_SOURCE_DIR;
     test_laser_geometry();
+    test_lens_flare_geometry();
+    test_light_sources();
     const bool strict = render::setup_validation_env(src_dir);
     {
         rhi::Loader probe;
@@ -650,6 +919,7 @@ int main() {
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
     test_space_background_order(g, src_dir);
     test_lasers_gpu(g, src_dir);
+    test_lens_flares_gpu(g);
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();

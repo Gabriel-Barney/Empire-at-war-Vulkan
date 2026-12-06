@@ -846,6 +846,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     //    (no stencil shadows, no heat in the background scene) and the space FOW plane closes it (A.4).
     bool cleared = false;
     const bool space_fow = world_on && opts.space && world_->space() && world_->fow_enabled();
+    // Lens flares (lens_flares.hpp): the background objects' flare proxies, drawn last in the background scene (bucket 8,
+    // Transparent) with its camera.
+    const bool flares = mode == DrawMode::Lit && flares_init_;
+    if (flares) collect_lens_flares(sky, view, opts.space);
     if (!skyb.items.empty() || space_fow) {
         begin_target(fn, primary, scene, depth, clear, true, false);
         if (opts.space) {
@@ -858,6 +862,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         } else {
             record_range(primary, skyb, 0, skyb.items.size(), W, H, true);
         }
+        if (flares) draw_lens_flares(frame, primary, background_view(view), st);  // the background scene's Transparent bucket
         if (space_fow) {
             world_draw_space_fow(frame, primary, background_view(view), W, H);  // the background camera
         }

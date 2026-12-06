@@ -168,6 +168,9 @@ public:
         laser_k_ = constants;
     }
     bool lasers_ready() const;  // effect, pipeline inputs and both textures resident
+    // Lens flares (lens_flares.hpp; init / collect / draw in lens_flares.cpp).
+    bool init_lens_flares(const TextureSource& textures, const LensFlareLibrary& library);
+    const LensFlareGeometry& last_lens_flare_geometry() const { return flare_geo_; }
     const LaserGeometry& last_laser_geometry() const { return laser_geo_; }
     // Ability beams (beams.hpp, legacy docs/re/ABILITY_VISUALS.md 2 / 4): init_beams loads Engine\PrimAdditive and the textures on demand
     // (w_galaxy_dot.tga, lightning_default.tga, each beam's ribbon texture) through `textures`; `lightning` (optional,
@@ -328,6 +331,22 @@ private:
     bool lasers_init_ = false;
     void draw_lasers(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, DrawStats& st);
     void shutdown_lasers();
+    // Lens flares: the library, the frame's sources (collect_lens_flares from the background objects), one per-slot
+    // dynamic buffer like the lasers', the clock of the last build (fade dt).
+    LensFlareLibrary flare_lib_;
+    std::vector<LensFlareSource> flare_src_;
+    LensFlareGeometry flare_geo_;
+    GpuTexture flare_tex_;
+    std::shared_ptr<const materials::MaterialEffect> flare_fx_;
+    const materials::ResolvedPass* flare_pass_ = nullptr;
+    std::shared_ptr<const materials::FfDrawTemplate> flare_tpl_;
+    rhi::Buffer flare_vb_[4];
+    VkDeviceSize flare_vb_size_[4] = {};
+    float flare_time_ = -1.0f;
+    bool flares_init_ = false;
+    void collect_lens_flares(std::span<const Instance> sky, const ViewMatrices& view, bool space);
+    void draw_lens_flares(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& background, DrawStats& st);
+    void shutdown_lens_flares();
     // Ability beams (beams.hpp; init_beams / set_beams / draw_beams in beams_draw.cpp).
     struct BeamRenderState;
     std::shared_ptr<BeamRenderState> beams_;

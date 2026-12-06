@@ -51,6 +51,7 @@
 #include "alamo/render/beams.hpp"
 #include "alamo/render/waypoint_lines.hpp"
 #include "alamo/render/lasers.hpp"
+#include "alamo/render/lens_flares.hpp"
 #include "alamo/render/lighting.hpp"
 #include "alamo/render/lod.hpp"
 #include "alamo/render/pipelines.hpp"
@@ -384,6 +385,9 @@ struct DrawStats {
     uint32_t translated_instanced_calls = 0;
     // Laser projectiles (set_lasers): beams / kites drawn this frame, batches skipped (pipeline / texture not ready).
     uint32_t laser_beams = 0, laser_kites = 0, laser_pending = 0;
+    // Lens flares (init_lens_flares, lens_flares.hpp): flare proxies of the background objects, quads drawn this frame,
+    // batches skipped (pipeline / texture not ready).
+    uint32_t lens_flare_sources = 0, lens_flare_quads = 0, lens_flare_pending = 0;
     // Ability beams (set_beams, beams.hpp): ribbons / dots / lightning bolts drawn this frame, batches skipped (texture or pipeline not ready).
     uint32_t beam_ribbons = 0, beam_dots = 0, beam_bolts = 0, beam_pending = 0;
     // #319 waypoint lines (set_waypoint_lines, waypoint_lines.hpp): lines / pieces (dashes) drawn this frame.
@@ -566,6 +570,11 @@ public:
     // camera. Main scene only; no effect without init_lasers.
     bool init_lasers(const TextureSource& textures);
     void set_lasers(std::span<const Laser> lasers, const LaserConstants& constants = {});
+    // Lens flares (lens_flares.hpp, docs/re/LENS_FLARES_AND_LIGHT_SOURCES.md 1): init_lens_flares loads lensflare.tga
+    // through `textures` and Engine\PrimAdditive and keeps `library` (copied: the LensFlares.xml types). render() then
+    // draws every background-object proxy whose name is a flare type (the star domes' LENSFLARE0) at the end of the
+    // background scene, faded by set_time's clock. No effect without init_lens_flares.
+    bool init_lens_flares(const TextureSource& textures, const LensFlareLibrary& library);
     // Ability beams (beams.hpp, legacy docs/re/ABILITY_VISUALS.md 2 / 4): init_beams loads Engine\PrimAdditive and the textures on demand
     // (w_galaxy_dot.tga, lightning_default.tga, each beam's ribbon texture) through `textures`; `lightning` (optional,
     // copied) = the LightningEffectTypes.xml effects (default: the shipped Tractor_Beam / Piet_Energy_Weapon). set_beams
