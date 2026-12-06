@@ -419,6 +419,8 @@ HudConstants hud_constants_from(const data::XmlNode& root) {
     // ledger: consumes GameConstants.WaypointLineLandGapLength
     if (const std::string_view t = last("WaypointLineLandGapLength"); !t.empty())
         c.waypoint_gap_length = data::parse_float_or(t, c.waypoint_gap_length);
+    // ledger: consumes GameConstants.WaypointLineTextureName
+    if (const std::string_view t = last("WaypointLineTextureName"); !t.empty()) c.waypoint_texture = std::string(t);
     // ledger: consumes GameConstants.WaypointLineLandDashVelocity
     if (const std::string_view t = last("WaypointLineLandDashVelocity"); !t.empty())
         c.waypoint_dash_velocity = data::parse_float_or(t, c.waypoint_dash_velocity);

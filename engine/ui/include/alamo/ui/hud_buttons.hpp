@@ -244,6 +244,8 @@ struct HudConstants {
     // #727 the land waypoint line (MCX4_T14_RE_ANSWERS "GameConstants.WaypointFlagModelName", draw 0x3e240 / 0x3e9e0 [H];
     // GC +0x13e4 / +0x13e8 / +0x13ec, FoC 5 / 5 / 1): dash and gap in world units, the scroll per frame.
     float waypoint_dash_length = 5.0f;                // WaypointLineLandDashLength
+    // #734 WaypointLineTextureName (the segment draw 0x3e9e0 [H]): the waypoint line's texture (FoC w_generic_white.tga).
+    std::string waypoint_texture = "w_generic_white.tga";
     float waypoint_gap_length = 5.0f;                 // WaypointLineLandGapLength
     float waypoint_dash_velocity = 1.0f;              // WaypointLineLandDashVelocity
     DefaultFonts fonts;                               // the GameConstants default fonts (FontCache::set_defaults)

@@ -170,7 +170,7 @@ void RendererCore::draw_beams(rhi::Frame& frame, VkCommandBuffer cmd, const View
     // the waypoint lines follow the beam data in the buffer (vertex and index offsets shifted by the beams')
     const auto wv0 = static_cast<uint32_t>(bs.geo.vertices.size()), wi0 = static_cast<uint32_t>(bs.geo.indices.size());
     if (!bs.wgeo.indices.empty()) {
-        if (const GpuTexture* t = resident(kWaypointLineTexture))
+        if (const GpuTexture* t = resident(waypoint_texture_))  // #734 WaypointLineTextureName
             ready.push_back({wi0, static_cast<uint32_t>(bs.wgeo.indices.size()), t, true});
         else
             ++st.beam_pending;

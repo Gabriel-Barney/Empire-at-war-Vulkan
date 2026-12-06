@@ -1254,6 +1254,7 @@ void App::build_tactical_hud() {
             for (const ui::HudWaypointLine& l : hf.waypoints) (l.width_px > 0.0f ? hud_waypoints_ : world_waypoints_).push_back(l);
             hf.waypoints = hud_waypoints_;
         }
+        bview_.set_waypoint_texture(hud_consts_.waypoint_texture);  // #734
         bview_.set_waypoint_lines(world_waypoints_);
     }
     // Pause look, radar picture (fog of war).

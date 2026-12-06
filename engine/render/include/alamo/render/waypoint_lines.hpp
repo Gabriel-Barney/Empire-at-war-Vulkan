@@ -25,7 +25,7 @@
 namespace alamo::render {
 
 inline constexpr uint8_t kWaypointLineColor[4] = {255, 128, 128, 128};  // 0x3e9e0 (R, G, B, A)
-inline constexpr const char* kWaypointLineTexture = "w_generic_white.tga";  // GameConstants WaypointLineTextureName (FoC)
+inline constexpr const char* kWaypointLineTexture = "w_generic_white.tga";  // FoC WaypointLineTextureName (Renderer::set_waypoint_texture)
 inline constexpr float kWaypointLineLift = 1.0f;                            // land: terrain height + 1 (0x3e9e0)
 inline constexpr float kWaypointLinePixels = 1.0f;                          // the D3D line's width [port: as a quad]
 inline constexpr size_t kMaxWaypointLineDashes = 4096;                      // per segment (a mod's tiny period on a long line)

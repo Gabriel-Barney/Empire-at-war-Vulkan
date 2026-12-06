@@ -589,6 +589,9 @@ public:
     // #319 the tactical waypoint lines of the frame (waypoint_lines.hpp: Engine\PrimAlpha, w_generic_white.tga), drawn with the
     // beams (needs init_beams). Copied; an empty span draws none.
     void set_waypoint_lines(std::span<const WaypointLine> lines);
+    // #734 GameConstants WaypointLineTextureName (0x3e9e0 [H]): the waypoint lines' texture ("": kWaypointLineTexture).
+    void set_waypoint_texture(std::string name);
+    const std::string& waypoint_texture() const;
     void release_beams();  // drops the beam pass, its textures and buffers (GPU idle); set_beams then does nothing until init_beams
 
     // ---- Bindless texture slots (slot 0 = white). destroy_model() releases a model's slots with the frame ring's

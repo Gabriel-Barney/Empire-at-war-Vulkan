@@ -351,6 +351,7 @@ private:
     struct BeamRenderState;
     std::shared_ptr<BeamRenderState> beams_;
     bool beams_active_ = false;  // set_beams listed something this frame (or lines are still animating)
+    std::string waypoint_texture_ = kWaypointLineTexture;  // #734 WaypointLineTextureName (Renderer::set_waypoint_texture)
     void draw_beams(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, DrawStats& st);
     void shutdown_beams();
     rhi::HotSetLayouts hot_;

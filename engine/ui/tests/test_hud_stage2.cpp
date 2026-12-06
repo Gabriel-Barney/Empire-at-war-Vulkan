@@ -1121,6 +1121,12 @@ void test_buttons() {
         const HudConstants hwp = hud_constants_from(gwp.root());
         CHECK2(near2(h0.waypoint_dash_length, 5.0f) && near2(h0.waypoint_gap_length, 5.0f) && near2(h0.waypoint_dash_velocity, 1.0f) &&
                near2(hwp.waypoint_dash_length, 8.0f) && near2(hwp.waypoint_gap_length, 2.0f) && near2(hwp.waypoint_dash_velocity, 0.5f));
+        {  // #734 WaypointLineTextureName (0x3e9e0): FoC w_generic_white.tga
+            // ledger: verifies GameConstants.WaypointLineTextureName
+            const data::XmlDocument gwt = data::XmlDocument::parse(std::string_view(
+                "<GameConstants><WaypointLineTextureName>w_dashed.tga</WaypointLineTextureName></GameConstants>"));
+            CHECK2(h0.waypoint_texture == "w_generic_white.tga" && hud_constants_from(gwt.root()).waypoint_texture == "w_dashed.tga");
+        }
         // mcx4 t14 (legacy docs/re/MCX4_PRES_RE_ANSWERS_2.md Q1): the countdown column - Game_Play_UI_Countdown_Font_Name (default
         // empty), Game_Play_UI_Countdown_Font_Size (12), GUI_Tactical_Countdown_Timers_Screen_X / GUI_Tactical_Countdown_Timers_Screen_Y,
         // GUI_Strategic_Countdown_Timers_Screen_X / GUI_Strategic_Countdown_Timers_Screen_Y and
