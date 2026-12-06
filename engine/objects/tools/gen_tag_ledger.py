@@ -94,6 +94,8 @@ RETAIL_UNUSED = {
     ("Campaign", "Camera_Shift_X"): "docs/re/xml_reference_index.md Campaign.Camera_Shift_X",
     ("Campaign", "Camera_Shift_Y"): "docs/re/xml_reference_index.md Campaign.Camera_Shift_Y",
     ("Decal", "Category"): "docs/re/xml_reference_index.md Decal.Category",
+    ("Decal", "Texture_Name"): "docs/re/xml_reference_index.md Decal.Texture_Name",
+    ("Decal", "Z_Angle"): "docs/re/xml_reference_index.md Decal.Z_Angle",
     ("Eat_Attack_Ability", "Needs_To_Rotate"): "docs/re/xml_reference_index.md Eat_Attack_Ability.Needs_To_Rotate",
     ("Eat_Attack_Ability", "Rotation_Base_Bone_Name"): "docs/re/xml_reference_index.md Eat_Attack_Ability.Rotation_Base_Bone_Name",
     ("Faction", "Can_Win_By_Destroying_Super_Weapon"): "docs/re/xml_reference_index.md Faction.Can_Win_By_Destroying_Super_Weapon",
