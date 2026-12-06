@@ -543,6 +543,7 @@ int App::run() {
         const bool finished = script_step_ >= script_.size() && !ctl_.failed;
         std::printf("smoke %s: %zu / %zu steps, %" PRIu64 " frames, %" PRIu64 " battles, galactic AI orders %" PRIu64 "\n", opt_.smoke.c_str(),
                     script_step_, script_.size(), frames_, battles_seen_, session_ ? session_->galactic_ai_orders() : 0);
+        print_upscaler_line();  // #107 / #108: the upscaler the run drew with
         if (session_)
             std::printf("session: %" PRIu64 " ticks, orders routed %" PRIu64 " (moves %" PRIu64 ", attacks %" PRIu64 ", rejected %" PRIu64
                         "), commands applied %" PRIu64 " rejected %" PRIu64 "; audio: %" PRIu64 " ui, %" PRIu64 " responses, %" PRIu64
