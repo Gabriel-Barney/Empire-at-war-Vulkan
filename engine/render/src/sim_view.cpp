@@ -496,7 +496,7 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                 at.bone_world = attach_pose_(*am, frame.tick);
                 st.attachment_posed += at.bone_world.empty() ? 0u : 1u;
             }
-            // #728 HP turret (legacy TACTICAL_COMBAT.md, slew 0x381ff0 [H]): the turret bone turns about Z by the yaw, the
+            // #728 HP turret (legacy docs/re/TACTICAL_COMBAT.md, slew 0x381ff0 [H]): the turret bone turns about Z by the yaw, the
             // barrel bone about Y by the pitch, on top of the attached model's own pose.
             if (const size_t ti = (static_cast<size_t>(o.hardpoint_first) + h) * 2;
                 am->asset && h < lay->turret_bone.size() && ti + 1 < frame.hardpoint_turret.size() &&

@@ -109,7 +109,7 @@ struct SnapshotTypeInfo {
     float blob_intensity = 1.0f;
     int32_t blob_below_detail = 0;
     std::string blob_bone;
-    // #728 TurretBehavior attach (0x631ea0 / 0x632120, legacy MCX4_T15_RE_ANSWERS.md "GameObjectType.Barrel_Bone_Name"
+    // #728 TurretBehavior attach (0x631ea0 / 0x632120, legacy docs/re/MCX4_T15_RE_ANSWERS.md "GameObjectType.Barrel_Bone_Name"
     // [H]): Turret_Bone_Name (+0x540, yawed) and Barrel_Bone_Name (+0x560, pitched) on the type's model; "" = none.
     std::string turret_bone, barrel_bone;
     // mcx4 t15 (MCX4_T15_RE_ANSWERS "GameObjectType.Exclude_From_Distance_Fade", render set-up 0x3a4820 [M]): the type is

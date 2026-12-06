@@ -100,7 +100,7 @@ struct HardpointLayout {
     std::vector<int32_t> attach_bone;      // per hardpoint: owner bone of Attachment_Bone (-1: none / not found)
     std::vector<std::string> attach_model; // per hardpoint: Model_To_Attach ("" none)
     // #728 per hardpoint: <Turret_Bone_Name> / <Barrel_Bone_Name>, bones of the Model_To_Attach model ("" none;
-    // legacy TACTICAL_COMBAT.md "HP turret": resolved in the attached model, hp +0x94 / +0x98 [H]).
+    // legacy docs/re/TACTICAL_COMBAT.md "HP turret": resolved in the attached model, hp +0x94 / +0x98 [H]).
     std::vector<std::string> turret_bone, barrel_bone;
     // Per hardpoint: the sub-objects its destruction may erase, in lookup order (the first not yet erased goes);
     // empty when it has no Model_To_Attach or never changes visuals.
@@ -205,7 +205,7 @@ float engine_glow_flicker(uint32_t timer_frames);  // the timed-disable tint, in
 bool engine_glow_locomotor(std::string_view locomotor_token);
 
 
-// #728 hardpoint turret pose (legacy TACTICAL_COMBAT.md "HP turret", slew 0x381ff0 [H]): `base` (model space per bone;
+// #728 hardpoint turret pose (legacy docs/re/TACTICAL_COMBAT.md "HP turret", slew 0x381ff0 [H]): `base` (model space per bone;
 // empty = the bind pose) with the turret bone turned about its Z axis by `yaw_deg` and then the barrel bone about its
 // Y axis by `pitch_deg`, each with its subtree. A bone index of -1 (or out of the skeleton) is left alone. False (out
 // untouched) when neither bone is valid.
