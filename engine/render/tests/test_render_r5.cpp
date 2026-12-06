@@ -1810,6 +1810,18 @@ static void test_stealth_hardpoint_mask() {
 }
 
 // Builder: tint / shadow / spring timing / break override / fog spring.
+static void test_land_terrain_model() {
+    // #733 Land_Terrain_Model_Mapping (0x375380): the first pair whose environment matches, else none
+    // ledger: verifies GameObjectType.Land_Terrain_Model_Mapping
+    const std::vector<std::string> m = {"Temperate", "EI_TROOPER.ALO", "Arctic", "EI_TROOPER_Snow.ALO", "Desert",
+                                        "EI_TROOPER_Sand.ALO", "arctic", "second.alo", "Swamp"};
+    CHECK(render::land_terrain_model(m, "Arctic") == "EI_TROOPER_Snow.ALO");
+    CHECK(render::land_terrain_model(m, "DESERT") == "EI_TROOPER_Sand.ALO");
+    CHECK(render::land_terrain_model(m, "Urban").empty() && render::land_terrain_model(m, "").empty());
+    CHECK(render::land_terrain_model(m, "Swamp").empty());  // a dangling environment has no model
+    std::printf("land terrain model mapping: OK\n");
+}
+
 static void test_stealth_builder() {
     const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
     std::string err;
@@ -2329,6 +2341,7 @@ int main() {
     test_stage2_builder();
     test_stealth_spring();
     test_stealth_hardpoint_mask();
+    test_land_terrain_model();
     test_stealth_builder();
     test_stealth_type_table();
     test_blob_shadows();

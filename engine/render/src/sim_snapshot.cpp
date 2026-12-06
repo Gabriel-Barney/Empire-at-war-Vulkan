@@ -108,7 +108,21 @@ float length3(const Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.
 }  // namespace
 
 // ------------------------------------------------------------------------------------------- types
-void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mode, const GameTypeResolver* resolver) {
+std::string land_terrain_model(std::span<const std::string> mapping, std::string_view environment) {
+    if (environment.empty()) return {};
+    const auto same = [](std::string_view a, std::string_view b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
+        return true;
+    };
+    for (size_t i = 0; i + 1 < mapping.size(); i += 2)
+        if (same(mapping[i], environment)) return mapping[i + 1];
+    return {};
+}
+
+void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mode, const GameTypeResolver* resolver,
+                              std::string_view land_environment) {
     mode_ = mode;
     info_.assign(types.size(), {});
     const bool space = mode == objects::ModeKind::Space;
@@ -256,6 +270,10 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             ti.in_background = ri.in_background;
             if (marker) ti.model.clear();
             if (sky_dome) ti.model.clear();
+            if (!space && !ti.model.empty()) {  // #733 (0x375380 [H]): the map environment's model
+                const std::string mapped = land_terrain_model(type_tokens(types, t, "Land_Terrain_Model_Mapping"), land_environment);
+                if (!mapped.empty()) ti.model = mapped;
+            }
             ti.has_no_colorization = ri.has_no_colorization;
             ti.no_colorization = ri.no_colorization;
             for (const std::string& h : ri.hardpoints) ti.hardpoint_crcs.push_back(alamo::name_crc(h));
@@ -268,6 +286,11 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             if (laser) break;
             ti.model = type_text(types, t, tag);
             if (!ti.model.empty()) break;
+        }
+        // ledger: consumes GameObjectType.Land_Terrain_Model_Mapping
+        if (!space && !type_text(types, t, "Land_Model_Name").empty()) {  // #733 (0x375380 [H]): only over a Land_Model_Name
+            const std::string mapped = land_terrain_model(type_tokens(types, t, "Land_Terrain_Model_Mapping"), land_environment);
+            if (!mapped.empty()) ti.model = mapped;
         }
         const float sf = types.get_float(t, "Scale_Factor");
         ti.scale = finite(sf) && sf > 0.0f ? sf : 1.0f;

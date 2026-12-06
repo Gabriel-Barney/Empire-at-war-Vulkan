@@ -135,6 +135,10 @@ int8_t damage_alt_index(const SnapshotTypeInfo& t, float health_fraction);
 // Text of a tag on a type: the merged typed view when the tag is a GameObjectType field, else the raw store along the
 // variant chain (own value first). Shared with the galactic snapshot (R2).
 std::string type_text(const objects::GameObjectTypes& types, objects::TypeIndex t, std::string_view tag);
+// #733 Land_Terrain_Model_Mapping (the type's land model resolver 0x375380 [H], docs/re/LAND_TERRAIN_MODEL.md): the list
+// is (environment, model) pairs; the model of the first pair whose environment is `environment` (case-insensitive), or
+// "" when none matches (the caller keeps Land_Model_Name).
+std::string land_terrain_model(std::span<const std::string> mapping, std::string_view environment);
 
 class SnapshotTypeTable {
 public:
@@ -142,7 +146,9 @@ public:
     // LOD_Bias, In_Background, No_Colorization_Color, hardpoint list, MP palette and neutral factions come from it,
     // so sim objects look exactly like the map's placements; without it they come from the typed object view
     // (variants merged by GameObjectTypes), the default MP palette and "owner < 0 = neutral".
-    void build(const objects::GameObjectTypes& types, objects::ModeKind mode, const GameTypeResolver* resolver = nullptr);
+    // `land_environment` (land only): the map's environment name (Temperate, Arctic, ...) for Land_Terrain_Model_Mapping.
+    void build(const objects::GameObjectTypes& types, objects::ModeKind mode, const GameTypeResolver* resolver = nullptr,
+               std::string_view land_environment = {});
     size_t size() const { return info_.size(); }
     const SnapshotTypeInfo& operator[](objects::TypeIndex t) const { return info_[t]; }
     bool valid(objects::TypeIndex t) const { return t < info_.size(); }
