@@ -234,6 +234,14 @@ if(TARGET alamo_ui_hud)
   set_tests_properties(alamo_game_tactical_hud_feed_tests PROPERTIES TIMEOUT 60)
 endif()
 
+# Data-free (#1243): the galactic fleet / planet pop-up emblem index (0x3d18f0) in hud_feeds.
+if(TARGET alamo_ui_hud)
+  add_executable(alamo_game_galactic_emblem_tests tests/test_galactic_emblem.cpp)
+  target_link_libraries(alamo_game_galactic_emblem_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+  add_test(NAME alamo_game_galactic_emblem_tests COMMAND alamo_game_galactic_emblem_tests)
+  set_tests_properties(alamo_game_galactic_emblem_tests PROPERTIES TIMEOUT 60)
+endif()
+
 # #811: the game host reads a battle's subsystems only through the battle read view (tools/lint/check_game_host_reads.py).
 find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
 find_program(ALAMO_LINT_PYTHON NAMES python python3)

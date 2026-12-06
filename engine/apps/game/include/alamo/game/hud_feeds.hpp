@@ -55,10 +55,13 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/economy.hpp"
+#include "alamo/objects/game_object_types.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/hud_markers.hpp"
 #include "alamo/ui/hud_panels.hpp"
@@ -390,6 +393,18 @@ PausedProduction paused_production(const galactic::GalacticSim& g, int32_t playe
 // slots the ordered structures fill leave the bar (as buildable() drops them).
 void apply_paused_production(const PausedProduction& pp, const galactic::GalacticSim& g, int32_t player, PlanetIndex planet,
                              std::vector<ui::GalacticBuildOption>& options);
+
+// #1243, 0x3d18f0 [H] (docs/re/stored_gameobject_rows.md): the g_planet_fleet Icon_Alternate index of an object.
+//   galactic_faction_emblem  by the owner faction's name against GameConstants: Good_Side_Name 0, Evil_Side_Name 1,
+//                            "Pirate" 2, Corrupt_Side_Name 3, any other faction 4 (FoC: Rebel, Empire, Pirates,
+//                            Underworld). [M] whether "Pirate" or "Pirates" is compared: both are taken. [port] the
+//                            0x432e20 behaviour-4 test that can give 5 is not ported.
+//   galactic_fleet_emblem    the first direct member (0x3965f0 with nested = 0: not the units inside a transport) whose
+//                            type's Galactic_Fleet_Override_Icon_Index is not -1 gives the index (FoC: Death_Star 4);
+//                            otherwise `faction_emblem`.
+int32_t galactic_faction_emblem(std::string_view faction, const galactic::EconomyConstants& constants);
+int32_t galactic_fleet_emblem(const objects::GameObjectTypes& types, std::span<const objects::TypeIndex> members,
+                              int32_t faction_emblem);
 
 }  // namespace alamo::game
 #endif
