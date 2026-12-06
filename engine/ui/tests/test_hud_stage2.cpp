@@ -1177,13 +1177,13 @@ void test_buttons() {
                 CHECK2(object_tooltip_lines(oi, ow)[0].text == U"AT-AT Walker - 100% - Flagship");
                 oi.hardpoint = true;
                 CHECK2(object_tooltip_lines(oi, ow).size() == 1);  // a hard point: no contents
-                const float w[2] = {100.0f, 60.0f}, hgt[2] = {14.0f, 10.0f};
-                const ObjectTooltipLayout ly = layout_object_tooltip(w, hgt, true, 10.0f, 1000.0f, 800.0f, 50.0f, 60.0f);
+                const float w[2] = {100.0f, 60.0f}, oth[2] = {14.0f, 10.0f};
+                const ObjectTooltipLayout ly = layout_object_tooltip(w, oth, true, 10.0f, 1000.0f, 800.0f, 50.0f, 60.0f);
                 CHECK2(near2(ly.pad_x, 3.5f) && near2(ly.pad_y, 2.8f) && near2(ly.x, 50.0f) && near2(ly.y, 92.0f));
                 CHECK2(near2(ly.bar_width, 100.0f) && near2(ly.bar_height, 4.0f) && near2(ly.width, 107.0f) &&
                        near2(ly.height, 34.0f + 5.6f) && near2(ly.line_top[1], 92.0f + 2.8f + 14.0f));
                 CHECK2(near2(ly.bar_y, 92.0f + 2.8f + 24.0f + 3.0f));
-                const ObjectTooltipLayout edge = layout_object_tooltip(w, hgt, false, 10.0f, 1000.0f, 800.0f, 990.0f, 790.0f);
+                const ObjectTooltipLayout edge = layout_object_tooltip(w, oth, false, 10.0f, 1000.0f, 800.0f, 990.0f, 790.0f);
                 CHECK2(near2(edge.x + edge.width, 980.0f) && near2(edge.y + edge.height, 784.0f));  // kept inside 0.98
             }
             // ledger: verifies GameConstants.Text_Reveal_Rate
