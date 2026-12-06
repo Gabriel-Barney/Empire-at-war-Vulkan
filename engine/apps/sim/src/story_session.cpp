@@ -157,6 +157,7 @@ struct StorySession::Set {
     int32_t player = -1;
     uint32_t number = 0;  // plot set number in the log (galactic: index; tactical: after the galactic ones)
     std::string file;
+    std::string sandbox_plot;  // #1214: the sandbox plot this tactical set holds after `file`'s plots ("" = none)
     lua::StoryModel model;
     std::vector<Script> scripts;
     size_t fired_seen = 0;
@@ -2207,7 +2208,8 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
             note("story: the resumed battle's tactical plots " + res.file + " cannot load (no store / file provider)");
             return false;
         }
-        return load_tactical(res.file, res.player, diagnostics, res.number, true);  // #954: no script runs
+        if (!load_tactical(res.file, res.player, diagnostics, res.number, true)) return false;  // #954: no script runs
+        return res.sandbox_plot.empty() || add_sandbox_plot(res.player, diagnostics, res.number, true);  // #1214
     }
     battle_.reset();
     // Battle snapshot (request order: defender forces, attacker forces, then the starbase / structures).
@@ -2311,14 +2313,41 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
     // mcx4 t09 (Q5, battle start 0x28fda0) [H]: the sandbox plot loads in a single-player campaign battle unless the
     // conflict is the story's linked battle; its spawner objectives act in land battles only. [port] the local player's
     // tutorial flag (+0x3C0) is not modelled.
-    tactical_->sandbox = s.request != nullptr && !space && !linked && !s.multiplayer;
+    const bool sandbox = s.request != nullptr && !linked && !s.multiplayer;
+    tactical_->sandbox = sandbox && !space;
     tactical_->sandbox_player = sim_->local_player();
-    if (plots.empty() || !s.store) return false;
-    if (!files_) {
-        note("story: no file provider for the tactical plots " + plots);
+    bool loaded = false;
+    if (!plots.empty() && s.store) {
+        if (!files_) note("story: no file provider for the tactical plots " + plots);
+        else loaded = load_tactical(plots, owner, diagnostics);
+    }
+    // #1214: the sandbox plot itself, in space and on land (its objectives 1 / 3 / 4; SET_SANDBOX_OBJECTIVES fills them).
+    if (sandbox && s.store && files_) loaded = add_sandbox_plot(owner, diagnostics) || loaded;
+    return loaded;
+}
+
+// #1214 (0x329530, called from the battle start 0x28fda0 [H]): the sandbox plot joins the tactical story table. Retail
+// loads sandbox_standard.xml when the plot's player (the battle-start player, the planet owner [M]) is the local
+// player or the battle is in space; else, on land, sandbox_land_destroy.xml / sandbox_land_capture.xml when the map has a
+// secondary structure (DAT_140b30570, with / without behaviour 0x3d), else sandbox_standard.xml. [port] always
+// sandbox_standard.xml: the three files carry the same objective 1 / 3 / 4 events, and the secondary structure of a map
+// is not decoded ([L], #1239). [port] the plot joins the battle's one tactical plot set (a set of its own, owned by
+// `player`, when the battle has no tactical plots); retail's plot is a plot of the planet owner in the mode's table.
+// Data without the file loads nothing.
+bool StorySession::add_sandbox_plot(int32_t player, std::vector<std::string>* diagnostics, uint32_t number_override, bool from_save) {
+    static constexpr std::string_view kPlot = "sandbox_standard.xml";
+    std::vector<uint8_t> bytes;
+    if (!files_ || !files_->read("Data\\XML\\" + std::string(kPlot), bytes)) return false;
+    if (!tactical_->set && !load_tactical({}, player, diagnostics, number_override, from_save)) return false;
+    Set& s = *tactical_->set;
+    std::string err;
+    if (s.model.add_plot(kPlot, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), true, {}, &err) ==
+        UINT32_MAX) {
+        if (diagnostics) diagnostics->push_back("story: " + err);
         return false;
     }
-    return load_tactical(plots, owner, diagnostics);
+    s.sandbox_plot = std::string(kPlot);
+    return true;
 }
 
 void StorySession::attach_tactical(const StoryBattleStart& s, uint64_t frame) {
@@ -2347,7 +2376,7 @@ bool StorySession::load_tactical(const std::string& plots, int32_t player, std::
     set->number = number_override != UINT32_MAX ? number_override : static_cast<uint32_t>(sets_.size() + tactical_headers_.size());
     set->file = plots;
     std::string err;
-    if (!set->model.load_plots(*files_, plots, &err)) {
+    if (!plots.empty() && !set->model.load_plots(*files_, plots, &err)) {  // "" = a set without plots (#1214 sandbox)
         if (diagnostics) diagnostics->push_back("story: " + err);
         return false;
     }
@@ -2675,6 +2704,135 @@ void StorySession::service_sandbox(uint64_t frame) {
     }
 }
 
+namespace {
+// #1214: an event of the plot `plot_name` gets parameter `index` (0 = Param1) set to `text`, as the original's event
+// parameter setter (vf +0x10) and Reward_Param1 (+0x50) writes do. Recorded as a script edit (lua_edits), so the save keeps
+// the definition. False when the plot has no such event (retail skips a null lookup).
+bool set_plot_param(lua::StoryModel& m, std::string_view plot_name, std::string_view event, bool reward, size_t index,
+                    const std::string& text) {
+    for (uint32_t p = 0; p < m.plot_count(); ++p) {
+        lua::StoryPlot& plot = m.plot(p);
+        if (plot.name != plot_name) continue;
+        const uint32_t e = m.find_event(p, event);
+        if (e == UINT32_MAX) return false;
+        std::vector<lua::StoryParam>& v = reward ? plot.events[e].reward_params : plot.events[e].event_params;
+        if (v.size() <= index) v.resize(index + 1);
+        v[index] = lua::StoryParam::of_text(text);
+        if (!reward) plot.state[e].countdowns.clear();
+        ++plot.state[e].lua_edits;
+        return true;
+    }
+    return false;
+}
+}  // namespace
+
+// #1214: SET_SANDBOX_OBJECTIVES 0x32bd10 (decompiled.c 559917-561520) [H unless marked], the parts after the spawners:
+//  * Objective 1: text TEXT_TACTICAL_PRIMARY_<LAND|SPACE>_<ATTACK|DEFEND> (0x327e00: _DEFEND when the plot's player, set
+//    by 0x329530 from the battle start, is the local player; that player is the planet owner [M]) into the Reward_Param1
+//    of Sandbox_Objective_1 and _1_Complete, and the local player's faction name into _1_Complete's Event_Param1
+//    (STORY_VICTORY). Objective 2 (the map's secondary structure, Secondary_Objective) is #1239 and not here.
+//  * Leaders: GameConstants Good_ / Evil_Side_Leader_Name and every Corrupt_Side_Leader_Name entry. Present: in space,
+//    some object of the battle of that type (retail walks the fleets' contents, [port] every live object); on land
+//    only the evil and corrupt leaders are looked for (a live object of the type), the good leader never.
+//    Nothing more unless a leader is present.
+//  * Protect gate: the opponent's SUB_TACTICAL_ENEMY_LEADER record (0x342d10 type 0x11), copied at the battle start from
+//    its galactic Galactic_Kill_Enemy_Leader record and leader list. None: no protect objective. An empty list
+//    protects every own leader present; [port] the port has no Victory_Leader_Names list (no shipped campaign sets one),
+//    so a record always means the empty list.
+//  * Local side by faction name (Good / Evil_Side_Name, else corrupt). Objective 3 (protect, own leader present and
+//    gated): PROTECT_GOOD_LEADER / PROTECT_EVIL_LEADER / PROTECT_CORUPT_LEADER (sic). Objective 4 (kill, every enemy
+//    leader present, ungated; the last text wins, the names add up): good side - evil KILL_EVIL_LEADER, corrupt
+//    KILL_CORRUPT_LEADER; evil side - good KILL_EVIL_LEADER (sic), corrupt KILL_CORRUPT_LEADER; corrupt side - good and
+//    evil KILL_EVIL_LEADER. Only Corrupt_Side_Leader_Name[0] is ever written as a corrupt name.
+//  * Writes: objective 3 - Sandbox_Objective_3 / _3_Complete / _3_Failed Reward_Param1 = text, _3_Failed Event_Param1 =
+//    the names, Event_Param3 = "1", then Sandbox_Objective_3_Enable fires; objective 4 - Sandbox_Objective_4 /
+//    _4_Complete Reward_Param1 = text, _4_Complete Event_Param1 = the names, Event_Param3 = "1", then
+//    Sandbox_Objective_4_Enable fires.
+void StorySession::build_sandbox_objectives(Set& s) {
+    if (!tactical_ || !tactical_->store || !battle_ || s.sandbox_plot.empty()) return;
+    const std::string& plot = s.sandbox_plot;
+    lua::StoryModel& m = s.model;
+    const galactic::EconomyConstants& c = sim_->rules().constants;
+    const objects::ObjectStore& st = *tactical_->store;
+    const int32_t local = sim_->local_player();
+    const bool space = battle_->kind == 2;
+    const std::string local_faction = faction_name(local);
+    // Objective 1
+    const std::string win = std::string("TEXT_TACTICAL_PRIMARY_") + (space ? "SPACE" : "LAND") +
+                            (battle_->defender == local ? "_DEFEND" : "_ATTACK");
+    set_plot_param(m, plot, "Sandbox_Objective_1", true, 0, win);
+    if (set_plot_param(m, plot, "Sandbox_Objective_1_Complete", true, 0, win))
+        set_plot_param(m, plot, "Sandbox_Objective_1_Complete", false, 0, local_faction);
+    // Leader presence
+    const auto present = [&](std::string_view leader) {
+        if (leader.empty()) return false;
+        for (const objects::ObjectHandle h : st.all_objects())
+            if (st.alive(h) && ascii_iequals(type_name_of(*types_, st.type(h)), leader)) return true;
+        return false;
+    };
+    const bool good = space && present(c.good_side_leader_name);
+    const bool evil = present(c.evil_side_leader_name);
+    bool corrupt = false;
+    for (const std::string& n : c.corrupt_side_leader_names) corrupt = corrupt || present(n);
+    if (!good && !evil && !corrupt) return;
+    // Protect gate: the opponent (conflict +4 / +8: the other one of the local player's) has the 0x11 record.
+    const int32_t opponent = local == battle_->attacker ? battle_->defender : battle_->attacker;
+    bool gate = false;
+    for (const galactic::VictoryRecord& r : sim_->victory_records())
+        gate = gate || (r.player == opponent && r.type == galactic::VictoryCondition::KillEnemyLeader);
+    const std::string corrupt0 = c.corrupt_side_leader_names.empty() ? std::string() : c.corrupt_side_leader_names.front();
+    std::string protect, kill;
+    std::vector<std::string> own, enemy;
+    const auto kill_add = [&](const char* text, const std::string& name) {
+        kill = text;
+        enemy.push_back(name);
+    };
+    if (ascii_iequals(local_faction, c.good_side_name)) {
+        if (good && gate) {
+            protect = "TEXT_TACTICAL_PRIMARY_PROTECT_GOOD_LEADER";
+            own.push_back(c.good_side_leader_name);
+        }
+        if (evil) kill_add("TEXT_TACTICAL_PRIMARY_KILL_EVIL_LEADER", c.evil_side_leader_name);
+        if (corrupt) kill_add("TEXT_TACTICAL_PRIMARY_KILL_CORRUPT_LEADER", corrupt0);
+    } else if (ascii_iequals(local_faction, c.evil_side_name)) {
+        if (evil && gate) {
+            protect = "TEXT_TACTICAL_PRIMARY_PROTECT_EVIL_LEADER";
+            own.push_back(c.evil_side_leader_name);
+        }
+        if (good) kill_add("TEXT_TACTICAL_PRIMARY_KILL_EVIL_LEADER", c.good_side_leader_name);
+        if (corrupt) kill_add("TEXT_TACTICAL_PRIMARY_KILL_CORRUPT_LEADER", corrupt0);
+    } else {
+        if (corrupt && gate) {
+            protect = "TEXT_TACTICAL_PRIMARY_PROTECT_CORUPT_LEADER";
+            own.push_back(corrupt0);
+        }
+        if (good) kill_add("TEXT_TACTICAL_PRIMARY_KILL_EVIL_LEADER", c.good_side_leader_name);
+        if (evil) kill_add("TEXT_TACTICAL_PRIMARY_KILL_EVIL_LEADER", c.evil_side_leader_name);
+    }
+    const auto joined = [](const std::vector<std::string>& v) {
+        std::string out;
+        for (const std::string& n : v) out += (out.empty() ? "" : " ") + n;
+        return out;
+    };
+    if (!protect.empty()) {
+        set_plot_param(m, plot, "Sandbox_Objective_3", true, 0, protect);
+        set_plot_param(m, plot, "Sandbox_Objective_3_Complete", true, 0, protect);
+        if (set_plot_param(m, plot, "Sandbox_Objective_3_Failed", true, 0, protect)) {
+            set_plot_param(m, plot, "Sandbox_Objective_3_Failed", false, 0, joined(own));
+            set_plot_param(m, plot, "Sandbox_Objective_3_Failed", false, 2, "1");
+        }
+        m.trigger_event_by_name("Sandbox_Objective_3_Enable");
+    }
+    if (!kill.empty()) {
+        set_plot_param(m, plot, "Sandbox_Objective_4", true, 0, kill);
+        if (set_plot_param(m, plot, "Sandbox_Objective_4_Complete", true, 0, kill)) {
+            set_plot_param(m, plot, "Sandbox_Objective_4_Complete", false, 0, joined(enemy));
+            set_plot_param(m, plot, "Sandbox_Objective_4_Complete", false, 2, "1");
+        }
+        m.trigger_event_by_name("Sandbox_Objective_4_Enable");
+    }
+}
+
 // UNIT_PROXIMITY (legacy docs/re/STORY.md 4.1 step 4) and CHECK_DESTROYED (step 5) polls - wave 2b: the original rules
 // (legacy docs/re/SCRIPT_GAPS.md §4.8), see the comments inside.
 void StorySession::poll_tactical() {
@@ -2800,7 +2958,8 @@ namespace {
 
 // 2 (stage 2): + the attached tactical story; 3: + the holocron list (GALACTIC_DIALOGS §2.8). Only the current version
 // loads (docs/DECISIONS.md "Save versions: only the current one until 1.0").
-constexpr uint32_t kStorySaveVersion = 10;  // 10 (#330): a trigger with no galactic event writes kNoEventKind, not
+constexpr uint32_t kStorySaveVersion = 11;  // 11 (#1214): the tactical set's sandbox plot name after the sandbox spawner
+// objectives; 10 (#330): a trigger with no galactic event writes kNoEventKind, not
 // GalacticEventKind::Count (a version 9 save holds the Count of its day, the value of SpecialPresented now); 9: the tactical story's sandbox spawner objectives after its bridge; 8 (mcx6 review): each definition edit's tactical flag, the RANDOM_STORY stream after the edits; 7: the battle snapshot without its CategoryMask list / base flag, + the orbit record's Ship_Class lists after the STY1 block; 6 (mcx6): + the definition edits after the clock, the mcx6 story gates at the end of the STY1 block; 5: + the DISABLE_RETREAT switches at the end of the STY1 block; 4 (STY1 lane B): + the story rule gates / tutorial state / reinforcement switches
 // "story.lua" (write_scripts): 1 galactic sets, 2 + the tactical set, 3 = 2 (it followed kStorySaveVersion), 4:
 // each script's Lua state is a script block (alamo/lua/script_save.hpp, legacy docs/re/LUA_SAVE.md §2) instead of a bare
@@ -2985,6 +3144,7 @@ void StorySession::write(ByteWriter& w) const {
     w.boolean(t.sandbox).boolean(t.sandbox_built).i32(t.sandbox_player).u32(static_cast<uint32_t>(t.sandbox_types.size()));
     for (size_t i = 0; i < t.sandbox_types.size(); ++i)
         w.u32(static_cast<uint32_t>(t.sandbox_types[i])).u8(i < t.sandbox_paid.size() ? t.sandbox_paid[i] : uint8_t{0});
+    w.str(t.set ? t.set->sandbox_plot : std::string());  // v11 (#1214): the tactical set's sandbox plot
 }
 
 bool StorySession::read(ByteReader& r) {
@@ -3168,10 +3328,12 @@ bool StorySession::read(ByteReader& r) {
             tac_id.sandbox_types.push_back(r.u32());
             tac_id.sandbox_paid.push_back(r.u8());
         }
+        tac_id.sandbox_plot = r.str();  // v11 (#1214)
     }
     if (!r.ok() || !r.done()) return false;
     if (tactical_ && (!has_tac || has_set != (tactical_->set != nullptr) || has_own != (tactical_->own_bridge != nullptr)))
         return false;  // a battle the save does not have, or another tactical story
+    if (tactical_ && tactical_->set && tactical_->set->sandbox_plot != tac_id.sandbox_plot) return false;  // pass 2 (#1214)
     // every check passed - the session's definition edits become the save's (the differing ones undone newest first,
     // then the save's applied in order), before the models read their state.
     {

@@ -245,6 +245,13 @@ EconomyConstants load_economy_constants(const data::GameDatabase& db) {
             if (auto t = g.get(tag))
                 for (std::string_view tok : objects::split_type_list(*t)) out.emplace_back(ascii_trim(tok));
         };
+        // #1214 (SET_SANDBOX_OBJECTIVES 0x32bd10, the leader objectives)
+        // ledger: consumes GameConstants.Good_Side_Leader_Name
+        if (auto t = g.get("Good_Side_Leader_Name")) c.good_side_leader_name = std::string(ascii_trim(*t));
+        // ledger: consumes GameConstants.Evil_Side_Leader_Name
+        if (auto t = g.get("Evil_Side_Leader_Name")) c.evil_side_leader_name = std::string(ascii_trim(*t));
+        // ledger: consumes GameConstants.Corrupt_Side_Leader_Name
+        names("Corrupt_Side_Leader_Name", c.corrupt_side_leader_names);
         names("Random_Story_Triggers", c.random_story_triggers);
         names("Random_Story_Rewards", c.random_story_rewards);
         c.random_story_max_triggers = g.get_int("Random_Story_Max_Triggers", c.random_story_max_triggers);
