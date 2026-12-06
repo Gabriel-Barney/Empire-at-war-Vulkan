@@ -108,6 +108,7 @@ static void test_r2_records() {
         "<Particle_Brightness_Per_Corruption_Level> 0.25, 0.75 </Particle_Brightness_Per_Corruption_Level>"
         "<Corruption_Line_Radius> 11.5 </Corruption_Line_Radius><Corruption_Line_Start_End_Offset> 20 </Corruption_Line_Start_End_Offset>"
         "<Corruption_Line_Grow_Seconds> 6 </Corruption_Line_Grow_Seconds>"
+        "<Galactic_Zoom_In_Station_Rotation> 0.5 </Galactic_Zoom_In_Station_Rotation>"
         "</GameConstants>";
     const render::RouteLineStyle s = render::load_route_line_style(mf);
     const render::RouteLineSettings& ally = s.of(render::RouteClass::Ally);
@@ -182,6 +183,15 @@ static void test_r2_records() {
     // ledger: verifies GameConstants.Corruption_Line_Start_End_Offset
     // ledger: verifies GameConstants.Corruption_Line_Grow_Seconds
     CHECK(near(cs.line_radius, 11.5f) && near(cs.line_offset, 20.0f) && near(cs.line_grow_seconds, 6.0f));
+    {  // #1245 the close-up station spin: radians per second while zoomed in, kept after
+        // ledger: verifies GameConstants.Galactic_Zoom_In_Station_Rotation
+        render::GalacticStationSpin spin = render::load_galactic_station_spin(gc_doc.root());
+        CHECK(near(spin.rate, 0.5f));
+        CHECK(near(render::load_galactic_station_spin(data::XmlNode{}).rate, 0.04f));  // FoC
+        CHECK(spin.advance(0.1f, false) == 0.0f);
+        CHECK(near(spin.advance(0.1f, true), 0.05f) && near(spin.advance(0.1f, true), 0.1f));
+        CHECK(near(spin.advance(0.1f, false), 0.1f) && near(spin.advance(-1.0f, true), 0.1f));  // out: kept; no clock
+    }
     {  // #1215 a null root: the FoC values
         const render::GalacticCorruptionSettings dflt = render::load_galactic_corruption_settings(data::XmlNode{});
         CHECK(near(dflt.line_radius, 12.5f) && near(dflt.line_offset, 18.0f) && near(dflt.line_grow_seconds, 7.0f) && near(dflt.neighbour_distance, 100.0f));
