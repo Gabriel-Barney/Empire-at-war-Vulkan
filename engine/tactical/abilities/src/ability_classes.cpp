@@ -860,6 +860,7 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
                     return true;
                 }
                 event(AbilityEventKind::BribeApplied, sp.trigger, o.id, target, frame);  // SFXEvent_Success
+                visual(AbilityVisualKind::Bribed, frame, o.id, target, sp.desc);  // #1294 the bribe effects (presentation)
                 // 0x3a9880 on U and X [port: break_stealth only when stealthed, so no StealthBroken event otherwise]
                 if (o.stealthed) break_stealth(o, frame);
                 if (Obj* x = obj(target))

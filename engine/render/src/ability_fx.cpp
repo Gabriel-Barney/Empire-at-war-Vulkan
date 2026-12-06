@@ -149,6 +149,26 @@ void special_target_states(const tactical::abilities::SpecialAbilityDesc& d, obj
         out.push_back({target, kEffectLeech, d.leech_effect, std::string()});
 }
 
+void visual_particle(uint8_t kind, const tactical::abilities::SpecialAbilityDesc& d, std::string_view status_bones,
+                     std::string& particle, std::string& bones) {
+    namespace ab_ns = tactical::abilities;
+    switch (static_cast<ab_ns::AbilityVisualKind>(kind)) {
+        case ab_ns::AbilityVisualKind::StunnedEffect:  // §4: the status bone list
+            particle = d.stunned_effect;
+            bones = std::string(status_bones);
+            return;
+        case ab_ns::AbilityVisualKind::Bribed:  // #1294 0x5b07c0: attached to the bribed unit
+            // ledger: consumes Tactical_Bribe_Ability.Bribed_Effect_Small
+            particle = d.bribed_effect_small;
+            bones.clear();
+            return;
+        case ab_ns::AbilityVisualKind::TargetParticle:  // §2: the first Target_Particle_Bone_Name the model has
+            break;
+    }
+    particle = d.target_particle_effect;
+    bones = join_bones(d.target_particle_bones);
+}
+
 void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker& tracker, std::string_view status_bones,
                              const objects::GameObjectTypes* types, SimSnapshot& snap, const SnapshotTypeTable* table) {
     namespace ab_ns = tactical::abilities;
@@ -249,13 +269,7 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
         AbilityFxInput::OneShot s;
         s.frame = v.frame;
         s.target = v.target;
-        if (v.kind == ab_ns::AbilityVisualKind::StunnedEffect) {
-            s.particle = d->stunned_effect;  // §4: the status bone list
-            s.bones = std::string(status_bones);
-        } else {
-            s.particle = d->target_particle_effect;  // §2: the first Target_Particle_Bone_Name the model has
-            s.bones = join_bones(d->target_particle_bones);
-        }
+        visual_particle(static_cast<uint8_t>(v.kind), *d, status_bones, s.particle, s.bones);
         // §1.2: a null or unknown particle type does nothing (vanilla HUGE_DUD).
         if (!particle_lifetime(types, s.particle, s.lifetime)) continue;
         in.shots.push_back(std::move(s));

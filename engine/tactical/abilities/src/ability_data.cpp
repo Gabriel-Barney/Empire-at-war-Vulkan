@@ -607,6 +607,11 @@ SpecialAbilityDesc parse_special_ability(const data::XmlNode& node, const Abilit
         s.lightning_target_bone = s_or(e, "Lightning_Target_Bone_Name");
     }
     if (s.cls == SpecialClass::LeechShields) s.leech_effect = s_or(e, "Leech_Effect");  // #1294 (presentation only)
+    if (s.cls == SpecialClass::TacticalBribe) {  // #1294 (presentation only)
+        s.bribed_effect = s_or(e, "Bribed_Effect");
+        s.bribed_effect_small = s_or(e, "Bribed_Effect_Small");
+        s.effect_z_offset = f_or(e, "Effect_Z_Offset", 0.0f);
+    }
     if (s.cls == SpecialClass::ForceHealing) {
         s.blob_material = s_or(e, "Heal_Range_Blob_Material");
         const std::vector<std::string_view> bc = data::split_list(last_text(e, "Blob_Color"));

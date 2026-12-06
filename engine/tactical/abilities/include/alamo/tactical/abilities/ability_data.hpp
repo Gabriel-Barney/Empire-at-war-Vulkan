@@ -268,6 +268,11 @@ struct SpecialAbilityDesc {
     // #1294 (presentation only): Leech_Shields_Ability Leech_Effect, the particle 0x7177a0 attaches to the victim while the
     // leech runs (0x38d580; destroyed by the end 0x717c70) [H].
     std::string leech_effect;
+    // #1294 (presentation only): Tactical_Bribe_Ability's bribe-success effects (0x5b07c0 [H]). Bribed_Effect_Small is
+    // attached to the bribed unit (0x38d580); Bribed_Effect is a standalone object at the target's first attach bone (else
+    // its model top) raised by Effect_Z_Offset.
+    std::string bribed_effect, bribed_effect_small;
+    float effect_z_offset = 0.0f;
 };
 
 // Ability description of one object type. Index = the host's ability-type index (for combat units
