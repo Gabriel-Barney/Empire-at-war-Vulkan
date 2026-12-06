@@ -68,6 +68,11 @@ struct UnitDesc {
     // 0x5c6d40) for such a type.
     float movement_prediction_interval = 0.0f;
     bool avoidance_disabled = false;
+    // #1242 (ObjectTrackingSystemClass submit 0x53a900 / 0x53acf0 [H]; save version 42): Use_Special_Submit_Rules (+0xd5;
+    // FoC: the seven space transports). In space the object keeps no tracking record (0x539470 drops it instead of a
+    // path or stop submit), so the other units' path planning does not see it [M: 0x5d7c00 / 0x59caa0 / 0x538330 read
+    // only the records]. Its own planning is unchanged. Land: no effect (0x53a400's land refresh never reaches the flag).
+    bool special_submit = false;
     // s78n t18 (MOVEMENT §5.3 "Hover state"; save version 17): Hover_Height (+0x23bc; 0 = unset). A Walk unit with it
     // rises before its first move and counts as "raised" in the land contact tests from then on (FoC:
     // Lancet_Air_Artillery, Gallofree_HTT_Transport). [port] the rise only takes its time: the unit's z is not raised.

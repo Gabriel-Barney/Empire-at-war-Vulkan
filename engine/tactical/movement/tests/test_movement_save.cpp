@@ -2092,7 +2092,9 @@ void test_rejections() {
     CHECK(rejects(u.sys, bad));
     put_u32(bad, 0, 40);  // 40: before #157's cohesion group (Unit::cohesion_group, the last group given) (41)
     CHECK(rejects(u.sys, bad));
-    put_u32(bad, 0, 42);
+    put_u32(bad, 0, 41);  // 41: before #1242's UnitDesc::special_submit (42)
+    CHECK(rejects(u.sys, bad));
+    put_u32(bad, 0, 43);
     CHECK(rejects(u.sys, bad));
     bad = good;
     bad[4] = static_cast<uint8_t>(bad[4] ^ 3);  // mode
