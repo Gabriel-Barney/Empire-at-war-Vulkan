@@ -140,6 +140,12 @@ Mat3x4 billboard_world(const Mat3x4& world, uint32_t mode, const Mat3x4& parent_
 namespace detail {
 
 // World matrix of a static submesh: instance x attach bone, with the bone's billboard mode applied.
+// It runs on every draw of every object, against that frame's camera. Retail rebuilds a model's transform (and so
+// its billboard bones) only when the object moves, unless the type sets Camera_Aligned: model create 0x3989a0 puts
+// such objects on the GameObjectManager +0x130 list and 0x2be640 refreshes them (0x3ac530) every frame [H]. The
+// port's per-draw evaluation is that per-frame refresh for every object, so the flag needs no reader of its own
+// [port] (docs/re/stored_gameobject_rows.md "Camera_Aligned").
+// ledger: consumes GameObjectType.Camera_Aligned
 Mat3x4 static_mesh_world(const Instance& inst, const assets::ModelAsset& ma, std::span<const Mat3x4> bw, uint32_t bone,
                          const ViewMatrices& view, const Float3& sun) {
     Mat3x4 w = inst.transform * bone_or_identity(bw, bone);

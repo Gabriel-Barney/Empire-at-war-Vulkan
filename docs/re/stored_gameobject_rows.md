@@ -29,3 +29,21 @@ Side finding: 0x3d18f0 picks the planet emblem by comparing against GameConstant
 (`engine/apps/game/src/app_hud.cpp`).
 
 The slice plan for the rest is on #726.
+
+## Camera_Aligned (#733)
+
+`Camera_Aligned` (+0x2f) is set by every galactic planet type (PLANETS.XML, 64 types): models with Glow / atmosphere
+billboard bones.
+
+- Registration [H]: model create 0x3989a0 tests type +0x2f; if set, 0x29bfa0 adds the object to the
+  GameObjectManager list at +0x130.
+- Per frame [H]: 0x2be640 walks that list and calls the ordinary transform update 0x3ac530(obj, 0) on each entry.
+  0x3ac530 builds the matrix from roll / pitch / yaw, sets the render model's transform, scale and children. It reads
+  no camera.
+- No other reader of +0x2f is in the decompile [H].
+- Meaning [M]: an object's transform is otherwise refreshed only when it moves; the flag refreshes it every frame, so
+  its billboard bones are rebuilt against the current camera.
+
+Port [port]: `static_mesh_world` (engine/render/src/renderer.cpp) evaluates the bone billboard modes on every draw of
+every object against that frame's camera, which is the per-frame refresh the flag asks for. The flag has no reader
+of its own; the ledger row is consumed by that function (decision on #733, MCX2 run).
