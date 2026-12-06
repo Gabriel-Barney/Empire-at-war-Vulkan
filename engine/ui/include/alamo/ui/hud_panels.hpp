@@ -29,8 +29,10 @@
 // ShellSet::set_visible(shell, panel.open()) so ShellDrawer draws the open ones; route with hit_test() before the
 // galactic / tactical HUD's (RouteHooks::hud_hit) and hand the RoutedInput to the panel that owns() the hovered or
 // pressed component. Without shell bones the components sit at [port] fallback positions.
-// [port] layout / content choices: market_title00 = title, 01 = credits / subtitle, 02 = hovered item description, 03 =
-// hovered item cost, item k's name / price on market_title(4 + 2k) / (5 + 2k); sabotage name k on bm_title_40(k + 2);
+// Black market texts (#318, open 0x1403c6680 / item fill 0x1403e5aa0 [H]): market_title00 = TEXT_BLACK_MARKET_TITLE, 01 =
+// the planet's name [M], 02 = TEXT_TECH, 03 = TEXT_BLACK_MARKET_SLOTS; item k's name / price on market_title(4 + 2k) /
+// (5 + 2k), the price as "$ %d", or TEXT_BLACK_MARKET_PURCHASED in red (ff,10,10) once bought; an unaffordable item's
+// name and price are c0c0c0. [port] sabotage name k on bm_title_40(k + 2);
 // hero frame good = the local player's bar, evil = the enemy bar (FIXPASS_GALACTIC §2.1); the encyclopedia
 // (HUD_GAPS §2.2) appears Encyclopedia_Delay (Long_Encyclopedia_Delay with IDC_DELAY_TOOLTIPS) after the hovered subject
 // last changed, fades in / out at Encyclopedia_Fade_Rate, stays at least Encyclopedia_Min_Display_Time, and sits on the
@@ -195,6 +197,8 @@ struct PanelSlot {
     bool disabled = false, selected = false, flash = false;
     float dial = -1.0f;        // Build_Texture dial 0..1 (< 0 none)
     float bar = -1.0f;         // Bar components: fill 0..1 (< 0 hidden)
+    bool text_color_set = false;  // the text's colour (ButtonRuntime::text_color); false = the component's
+    Rgba8 text_color{255, 255, 255, 255};
     int32_t alt = -1;          // alternate texture index (-1: the frame's faction)
     uint32_t id = 0;           // object / type the slot stands for
     int32_t value = -1;        // panel-specific
@@ -248,6 +252,7 @@ protected:
     std::vector<ButtonClick> clicks(const RoutedInput& routed, bool shift, bool ctrl, double now);
     // Shared by build() and update_input() of the shell panels.
     void add_text_slot(std::string_view name, std::u32string text);  // a text-only slot (text role)
+    void add_text_slot(std::string_view name, std::u32string text, Rgba8 color);  // ... in that colour
     void add_close(std::string_view name);                           // the shell's close button slot
     HudAction click_action(const ButtonClick& k, HudAction::Data data) const;  // data + component + component name
     template <class Accept, class Make>
@@ -358,10 +363,12 @@ struct BlackMarketItem {
     // the item faction's Tech_Level_Icon_Name (FoC i_button_r_tech_upgrade_ / _e_): market_tech_levelNN shows the
     // first of its Icon_Alternate_Texture_Name entries that starts with it (any case); "" or no match: hidden.
     std::string tech_icon;
+    bool purchased = false;    // bought: the price slot shows BlackMarketFrame::purchased_label in red
 };
 struct BlackMarketFrame : PanelFrame {
     uint32_t planet = commands::kNoObject;  // the market's planet (reported by the click)
-    std::u32string title, subtitle;
+    std::u32string title, subtitle;  // TEXT_BLACK_MARKET_TITLE, the planet's name
+    std::u32string tech_label, slots_label, purchased_label;  // TEXT_TECH, TEXT_BLACK_MARKET_SLOTS, TEXT_BLACK_MARKET_PURCHASED
     std::span<const BlackMarketItem> items;  // up to 5
 };
 class BlackMarketPanel : public HudPanel {

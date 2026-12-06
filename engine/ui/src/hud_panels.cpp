@@ -548,6 +548,8 @@ void HudPanel::draw_slots(const PanelFrame& f) {
         r.icon_override = s.icon;
         r.text = s.text;
         r.text2 = s.text2;
+        r.text_color_set = s.text_color_set;
+        r.text_color = s.text_color;
         r.alt = s.alt;
         r.build_fill = s.dial >= 0.0f ? std::clamp(s.dial, 0.0f, 1.0f) * 100.0f : -1.0f;
         if (!p.placed) continue;
@@ -615,6 +617,12 @@ void HudPanel::add_text_slot(std::string_view name, std::u32string t) {
     s.text = std::move(t);
     s.value = kRoleText;
     slots_.push_back(std::move(s));
+}
+
+void HudPanel::add_text_slot(std::string_view name, std::u32string t, Rgba8 color) {
+    add_text_slot(name, std::move(t));
+    slots_.back().text_color_set = true;
+    slots_.back().text_color = color;
 }
 
 void HudPanel::add_close(std::string_view name) {
@@ -799,9 +807,9 @@ void BlackMarketPanel::build(const BlackMarketFrame& f) {
     if (open_) {
         add_text_slot("market_title00", f.title);
         add_text_slot("market_title01", f.subtitle);
-        int32_t hovered = -1;
-        for (size_t k = 0; k < f.items.size() && k < 5; ++k)
-            if (buttons_.hover() >= 0 && buttons_.hover() == find(id_n("market_%02d", static_cast<int>(k)))) hovered = static_cast<int32_t>(k);
+        add_text_slot("market_title02", f.tech_label);
+        add_text_slot("market_title03", f.slots_label);
+        constexpr Rgba8 kWhite{255, 255, 255, 255}, kGrey{0xc0, 0xc0, 0xc0, 255}, kBought{0xff, 0x10, 0x10, 255};  // 0x1403e5aa0
         for (size_t k = 0; k < f.items.size() && k < 5; ++k) {
             const BlackMarketItem& it = f.items[k];
             const int ki = static_cast<int>(k);
@@ -812,8 +820,12 @@ void BlackMarketPanel::build(const BlackMarketFrame& f) {
             b.id = it.item;
             b.value = ki;
             slots_.push_back(b);
-            add_text_slot(id_n("market_title%02d", 4 + 2 * ki).c_str(), it.name);
-            add_text_slot(id_n("market_title%02d", 5 + 2 * ki).c_str(), it.cost >= 0 ? num32(it.cost) : std::u32string());
+            const Rgba8 ink = it.enabled || it.purchased ? kWhite : kGrey;
+            add_text_slot(id_n("market_title%02d", 4 + 2 * ki), it.name, ink);
+            if (it.purchased)
+                add_text_slot(id_n("market_title%02d", 5 + 2 * ki), f.purchased_label, kBought);
+            else
+                add_text_slot(id_n("market_title%02d", 5 + 2 * ki), it.cost >= 0 ? U"$ " + num32(it.cost) : std::u32string(), ink);
             const int32_t tc = it.tech_icon.empty() ? -1 : find(id_n("market_tech_level%02d", ki));
             const int32_t alt = tc >= 0 ? alternate_with_prefix((*table_)[static_cast<size_t>(tc)], it.tech_icon) : -1;
             if (alt >= 0) {
@@ -824,9 +836,6 @@ void BlackMarketPanel::build(const BlackMarketFrame& f) {
                 slots_.push_back(t);
             }
         }
-        const BlackMarketItem* h = hovered >= 0 ? &f.items[static_cast<size_t>(hovered)] : nullptr;
-        add_text_slot("market_title02", h ? h->description : std::u32string());
-        add_text_slot("market_title03", h && h->cost >= 0 ? num32(h->cost) : std::u32string());
         add_close("market_close");
         draw_slots(f);
     }

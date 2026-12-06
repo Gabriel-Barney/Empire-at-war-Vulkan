@@ -1741,6 +1741,9 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     mf.planet = planet_id;
     mf.title = pd.title;
     mf.subtitle = pd.subtitle;
+    mf.tech_label = pd.market_tech;
+    mf.slots_label = pd.market_slots;
+    mf.purchased_label = pd.market_purchased;
     mf.items = pd.market;
     market_.build(mf);
     ui::SabotageFrame sf;
