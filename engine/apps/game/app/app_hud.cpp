@@ -1168,7 +1168,7 @@ void App::build_tactical_hud() {
     hf.time = now_s_;
     hf.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
     // Drag-select box: the world-owned left drag that OrderTranslator box-selects on release (same rect and threshold).
-    hf.drag_select = input_.button(ui::Button::Left).dragging;
+    hf.drag_select = input_.button(ui::Button::Left).dragging && !setup_drag_;  // #1291 a setup drag is no box
     hf.drag_rect = input_.button(ui::Button::Left).drag;
     if (hf.drag_select) {  // #734 0x02ee40: the box colour; the fill's alpha flickers by 0..0.12 per update [port: per frame]
         ui::Rgba8 box = hud_consts_.neutral_ui_color;

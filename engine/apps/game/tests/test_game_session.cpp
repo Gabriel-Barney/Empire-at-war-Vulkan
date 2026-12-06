@@ -40,6 +40,8 @@
 #include "alamo/game/attract_mode.hpp"
 #include "alamo/game/game_controls.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/game/setup_drag.hpp"
+#include "alamo/tactical/fog/fog_grid.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/hud_actions.hpp"
 #include "alamo/commands/fleet_group.hpp"
@@ -3535,6 +3537,30 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
         CHECK(game::ability_rings(rs, 0.0f, 125.0f, {}, true, {}).size() == 1);
         CHECK(game::ability_rings(rs, 0.0f, 125.0f, {}, false, {}).empty());
         CHECK(game::ability_rings(none, 300.0f, 50.0f, {}, true, {}).empty());
+    }
+    {  // #1291 slice 1 the land setup-phase drag (0x3c1400 grab anchor, 0x3bd840 -> 0x4c0e00 [H])
+        game::SetupDrag d;
+        d.unit = 7;
+        d.grab_x = 10.0f;
+        d.grab_y = 20.0f;
+        d.start_x = 100.0f;
+        d.start_y = 200.0f;
+        d.start_z = 3.0f;
+        const game::SetupDragPoint p = game::setup_drag_point(d, 15.0f, 12.0f);  // the cursor moved (+5, -8)
+        CHECK(p.x == 105.0f && p.y == 192.0f && p.z == 3.0f);
+        tactical::fog::FogGrid grid;
+        grid.init({0.0f, 0.0f, 100.0f, 100.0f}, 10.0f, 10.0f, 1);
+        grid.flash(50.0f, 50.0f, 15.0f);  // the setup reveal uncovered the middle
+        CHECK(game::setup_drag_valid(&grid, 50.0f, 50.0f));
+        CHECK(!game::setup_drag_valid(&grid, 5.0f, 5.0f));     // fogged for the owner
+        CHECK(!game::setup_drag_valid(&grid, 150.0f, 50.0f));  // outside the map box
+        CHECK(!game::setup_drag_valid(nullptr, 50.0f, 50.0f));  // no grid for the owner
+        const commands::EventData ev = game::setup_move_event(7, p, 90.0f);
+        CHECK(ev.type() == commands::EventType::SetupPhaseMove && ev.u("object") == 7u);  // the floats are quantized
+        CHECK(std::fabs(ev.f("x") - 105.0f) < 0.5f && std::fabs(ev.f("y") - 192.0f) < 0.5f && std::fabs(ev.f("z") - 3.0f) < 0.5f &&
+              std::fabs(ev.f("angle") - 90.0f) < 0.5f);
+        CHECK(std::fabs(game::facing_degrees(0.0f, 1.0f) - 90.0f) < 1e-4f && game::facing_degrees(1.0f, 0.0f) == 0.0f &&
+              game::facing_degrees(0.0f, 0.0f) == 0.0f);
     }
     // §1: HardPointType names (reticle table keys) and the yaw-rotated attachment point.
     CHECK(std::string(game::hardpoint_type_name(0)) == "HARD_POINT_ENGINE" && std::string(game::hardpoint_type_name(5)) == "HARD_POINT_WEAPON_LASER");
