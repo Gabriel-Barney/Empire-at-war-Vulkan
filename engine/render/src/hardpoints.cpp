@@ -1,6 +1,7 @@
 #include "alamo/render/hardpoints.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/xml.hpp"
@@ -144,6 +145,8 @@ HardpointLayout build_hardpoint_layout(const assets::ModelAsset& model, std::spa
     for (const HardpointDef& d : hardpoints) {
         l.attach_model.push_back(d.model_to_attach);
         l.attach_bone.push_back(find_bone(model.skeleton, d.attachment_bone));
+        l.turret_bone.emplace_back(d.tag("Turret_Bone_Name"));
+        l.barrel_bone.emplace_back(d.tag("Barrel_Bone_Name"));
     }
     const MeshBoneMap bm(model);
     const std::vector<int32_t> bones = sub_object_bones(model, l);
@@ -198,6 +201,8 @@ HardpointLayout fallback_hardpoint_layout(const assets::ModelAsset& model, std::
     l.effects.resize(hardpoints);
     l.attach_bone.assign(hardpoints, -1);
     l.attach_model.assign(hardpoints, std::string());
+    l.turret_bone.assign(hardpoints, std::string());
+    l.barrel_bone.assign(hardpoints, std::string());
     l.removes.resize(hardpoints);
     return l;
 }
@@ -348,6 +353,41 @@ EngineGlow engine_glow(uint8_t flags, uint32_t timer_frames, float speed_ratio, 
     if ((flags & kEngineGlowIonStun) != 0) e.show |= kGlowPi;
     else e.hide |= kGlowPi;
     return e;
+}
+
+bool turret_pose(const assets::Skeleton& skeleton, std::span<const assets::Mat3x4> base, int32_t turret_bone,
+                 int32_t barrel_bone, float pitch_deg, float yaw_deg, std::vector<assets::Mat3x4>& out) {
+    const size_t n = skeleton.size();
+    const auto valid = [n](int32_t b) { return b >= 0 && static_cast<size_t>(b) < n; };
+    if (!valid(turret_bone) && !valid(barrel_bone)) return false;
+    const std::span<const assets::Mat3x4> from = base.size() == n ? base : std::span<const assets::Mat3x4>(skeleton.bind_world);
+    out.assign(from.begin(), from.end());
+    out.resize(n);
+    std::vector<uint8_t> sub(n);
+    const auto turn = [&](int32_t root, const assets::Mat3x4& local) {
+        if (!valid(root)) return;
+        const auto r = static_cast<size_t>(root);
+        const assets::Mat3x4 d = out[r] * local * out[r].inverse();  // the bone's own axis, in model space
+        for (size_t b = 0; b < n; ++b) {
+            const int32_t p = b < skeleton.parents.size() ? skeleton.parents[b] : -1;
+            sub[b] = b == r || (p >= 0 && static_cast<size_t>(p) < b && sub[static_cast<size_t>(p)]) ? 1 : 0;
+            if (sub[b]) out[b] = d * out[b];
+        }
+    };
+    constexpr float kDeg = 3.14159265358979f / 180.0f;
+    const float cy = std::cos(yaw_deg * kDeg), sy = std::sin(yaw_deg * kDeg);
+    const float cp = std::cos(pitch_deg * kDeg), sp = std::sin(pitch_deg * kDeg);
+    assets::Mat3x4 rz;  // about Z, counter-clockwise (the sim's yaw turns the barrel from -y toward +x)
+    rz.m[0][0] = cy; rz.m[0][1] = -sy;
+    rz.m[1][0] = sy; rz.m[1][1] = cy;
+    // About Y, raising the bone's X axis toward +Z as the pitch grows: the sign the sim's fire axis uses (combat
+    // Fire_At step 2: barrel = ... * cos(pitch) + z * sin(pitch)) [M: retail's matrix sign not read].
+    assets::Mat3x4 ry;
+    ry.m[0][0] = cp; ry.m[0][2] = -sp;
+    ry.m[2][0] = sp; ry.m[2][2] = cp;
+    turn(turret_bone, rz);
+    turn(barrel_bone, ry);
+    return true;
 }
 
 bool engine_glow_locomotor(std::string_view t) { return ascii_iequals(ascii_trim(t), "SIMPLE_SPACE_LOCOMOTOR"); }

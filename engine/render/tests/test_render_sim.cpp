@@ -39,7 +39,8 @@
 #include "alamo/render/hardpoints.hpp"     // kEngineGlow*
 #include "alamo/render/snapshot_fill.hpp"  // #812 the one snapshot fill
 #include "alamo/core/sim_rng.hpp"                   // #1203
-#include "alamo/tactical/combat/combat_system.hpp"  // #1203 live hull
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/tree_set.hpp"  // #1203 live hull
 #include "alamo/test/stub_battle_view.hpp"
 #endif
 #include "alamo/rhi/rhi.hpp"
@@ -1081,6 +1082,72 @@ static void test_battle_health() {
     std::printf("  battle health: fraction %.3f after a 60%% hit\n", s.objects[0].health_fraction);
 }
 
+// #728: apply_battle_state copies each hardpoint's turret pose (pitch, yaw) when the combat list matches the type's.
+static void test_battle_turret() {
+    namespace cb = tactical::combat;
+    cb::CombatData cd;
+    cb::HardpointDesc gun;
+    gun.kind = cb::HardpointKind::WeaponLaser;
+    gun.health = 100.0f;
+    gun.turret = true;
+    gun.turret_model = true;
+    gun.turret_rotate_speed = 5.0f;
+    gun.turret_rest_yaw = 30.0f;  // no target: the turret slews to its rest pose, 2 x 5 degrees per update
+    cd.hardpoints.push_back(gun);
+    cb::UnitDesc ship;
+    ship.name = "Ship";
+    ship.tactical_health = 1000.0f;
+    ship.radius = 50.0f;
+    ship.hardpoints = {0};
+    cd.units.push_back(ship);
+    cb::CombatConfig cfg;
+    cfg.hardpoint_health_multiplier = 1.0f;
+    cb::CombatSystem combat(cd, cfg, std::vector<cb::PlayerInfo>{cb::PlayerInfo{}, cb::PlayerInfo{}});
+    SimRng rng{7u};
+    combat.bind_rng(&rng);
+    cb::UnitSpawn sp;
+    sp.id = 1;
+    sp.desc = 0;
+    sp.owner = 0;
+    CHECK(combat.add_unit(sp, 1, rng));
+    const tactical::TreeSet trees(2);
+    combat.tick(1, trees, rng);
+    float pitch = 0.0f, yaw = 0.0f;
+    CHECK(combat.hardpoint_turret_pose(1, 0, pitch, yaw) && yaw > 0.0f);
+    render::SimSnapshot s;
+    for (int32_t id : {1, 2}) {
+        render::SnapshotObject o;
+        o.id = id;
+        o.type = objects::kNone;
+        o.hardpoint_first = static_cast<uint32_t>(s.hardpoint_destroyed.size());
+        o.hardpoint_count = id == 1 ? 1u : 2u;  // 2: no combat unit (its list does not match)
+        s.hardpoint_destroyed.resize(s.hardpoint_destroyed.size() + o.hardpoint_count, 0);
+        s.objects.push_back(o);
+    }
+    test::StubBattleView v;
+    render::apply_battle_state(v, s, nullptr, nullptr);
+    CHECK(s.hardpoint_turret.empty());  // no combat system
+    v.combat = &combat;
+    render::apply_battle_state(v, s, nullptr, nullptr);
+    CHECK(s.hardpoint_turret.size() == 6 && s.hardpoint_turret[0] == pitch && s.hardpoint_turret[1] == yaw);
+    CHECK(s.hardpoint_turret.size() == 6 && s.hardpoint_turret[2] == 0.0f && s.hardpoint_turret[5] == 0.0f);
+    render::InterpolatedFrame f;
+    render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, f);
+    CHECK(f.hardpoint_turret == s.hardpoint_turret);
+    // a TURRET unit: its movement turret elevation / yaw (unit 2 here); a corpse and a unit without movement stay 0
+    v.unit(2).movable = true;
+    v.unit(2).movement.turret_elevation = 12.0f;
+    v.unit(2).movement.turret_yaw = -40.0f;
+    render::apply_battle_state(v, s, nullptr, nullptr);
+    CHECK(s.objects[1].turret_pitch == 12.0f && s.objects[1].turret_yaw == -40.0f);
+    CHECK(s.objects[0].turret_pitch == 0.0f && s.objects[0].turret_yaw == 0.0f);
+    render::SimSnapshot prev = s;
+    prev.objects[1].turret_yaw = -20.0f;
+    render::interpolate(&prev, s, 0.5f, render::InterpMode::Smooth, f);
+    CHECK(f.objects.size() == 2 && near(f.objects[1].turret_yaw, -30.0f, 1e-3f) && f.objects[1].turret_pitch == 12.0f);
+    std::printf("  battle turret: yaw %.1f after one update toward the 30 degree rest\n", yaw);
+}
+
 // #335: apply_battle_placements - the tilt on live objects only; the mini 0x2B ALT is never drawn (the health ALT stays).
 static void test_placement_poses() {
     render::SimSnapshot s;
@@ -1119,6 +1186,7 @@ int main() {
 #ifdef ALAMO_SIM_HAVE_BATTLES
     test_placement_poses();
     test_battle_health();
+    test_battle_turret();
 #endif
     test_billboards();
     std::string err;
