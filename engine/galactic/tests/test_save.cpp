@@ -762,7 +762,9 @@ void test_synthetic() {
     // #999: the invasions' LandInvade presentation events sit in the saved pending events (the scenario never drains);
     // only the save part moves.
     // #1022: a produced ship is a fleet of its own in slot 0 (0x401660): the galactic digest moves.
-    sc.pin = 0x3f9b0de9bc2b184dull;
+    // #1239: galactic save v18 adds each player's paid capture-bonus planet types, and a planet type's capture bonus is
+    // paid once per player.
+    sc.pin = 0x353b92ed420a7f83ull;
     run_scenario(sc);
 }
 
@@ -1009,13 +1011,26 @@ void test_queue_phases() {
         // The last four sections are each one u32 count, 0 here: the upgrade objects (#459), the cleared fleets (#456),
         // the paid costs (#191), the fleet leads (#515). A v17 image with `words` in place of the section `back` counts from
         // the end (1 = the leads), the later sections still 0.
-        const auto with_section = [&bytes](size_t back, std::initializer_list<uint32_t> words) {
-            std::vector<uint8_t> img(bytes.begin(), bytes.end() - static_cast<std::ptrdiff_t>(4 * back));
+        // #1239: v18 ends with each player's paid capture-bonus types ({u32 count, u32 type...}), kept as they are.
+        size_t tail_words = 0;
+        for (const PlayerState& p : s.players()) tail_words += 1 + p.capture_bonus_types.size();
+        const std::ptrdiff_t tail = static_cast<std::ptrdiff_t>(4 * tail_words);
+        const auto with_section = [&bytes, tail](size_t back, std::initializer_list<uint32_t> words) {
+            std::vector<uint8_t> img(bytes.begin(), bytes.end() - tail - static_cast<std::ptrdiff_t>(4 * back));
             for (const uint32_t v : words)
                 for (int i = 0; i < 4; ++i) img.push_back(static_cast<uint8_t>(v >> (8 * i)));
             img.resize(img.size() + 4 * (back - 1), 0);
+            img.insert(img.end(), bytes.end() - tail, bytes.end());
             return img;
         };
+        {  // #1239: a capture-bonus list naming no planet type is refused
+            std::vector<uint8_t> bad(bytes.begin(), bytes.end() - tail);
+            for (const uint32_t v : {1u, 0xFFFFFFF0u})
+                for (int i = 0; i < 4; ++i) bad.push_back(static_cast<uint8_t>(v >> (8 * i)));
+            for (size_t k = 1; k < s.players().size(); ++k) bad.insert(bad.end(), 4, 0);
+            ByteReader rb(bad);
+            CHECK(!o.read(rb));
+        }
         {  // a lead list that is malformed is refused: an id of no live object, then two ids not ascending
             const std::vector<uint8_t> dead = with_section(1, {1, 0x7FFFFFFFu}), repeated = with_section(1, {2, 1, 1});
             ByteReader rd(dead), rn(repeated);
@@ -1032,7 +1047,7 @@ void test_queue_phases() {
             CHECK(!o.read(rp) && !o.read(rn));
         }
         {  // malformed upgrade records are refused: a bad type, then a duplicate owner + type
-            const size_t base = bytes.size() - 16;
+            const size_t base = bytes.size() - static_cast<size_t>(tail) - 16;
             std::vector<uint8_t> bad = with_section(4, {1, 0, 2, 0xFFFFu, 0, 0, 0, 0, 0});  // a type past the table
             ByteReader rb(bad);
             CHECK(!o.read(rb));
@@ -1228,7 +1243,8 @@ void test_foc() {
     // #515: galactic save v17 (the fleet-lead count) in the save part.
     // #758: conflict save v7 (the pending request's flagship contents, none) in the save part.
     // #1022: each starting and produced ship is a fleet of its own in slot 0 (0x401660): the galactic digest moves.
-    sc.pin = 0x8a94bbdffe5499b5ull;  // FoC data
+    // #1239: galactic save v18 (each player's paid capture-bonus planet types); the capture bonus is paid once per type.
+    sc.pin = 0xb6a3d80fde5acb5full;  // FoC data
     run_scenario(sc);
 }
 

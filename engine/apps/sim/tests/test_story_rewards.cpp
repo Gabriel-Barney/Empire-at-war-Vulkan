@@ -1109,6 +1109,8 @@ static const char* kSandboxStandard = R"(<Story>
 //    Palpatine's fails objective 3.
 //  B space, no Kill_Enemy_Leader, Mothma present: SPACE_ATTACK, no protect objective, KILL_EVIL_LEADER (sic).
 //  C land, Mothma only (the good leader is never looked for on land): objective 1 only.
+// The land cases also list TEXT_TACTICAL_PLANETARY_CREDIT_BONUS (battle info, test_sandbox_objective_lines_1239): D is not
+// the Empire's.
 // ledger: verifies GameConstants.Good_Side_Leader_Name
 // ledger: verifies GameConstants.Evil_Side_Leader_Name
 // ledger: verifies GameConstants.Corrupt_Side_Leader_Name
@@ -1189,9 +1191,9 @@ static void test_sandbox_leader_objectives_1214() {
         if (c == 1) {
             CHECK(m && m->objectives().size() == 2 && state_of(m, "TEXT_TACTICAL_PRIMARY_KILL_EVIL_LEADER") == kActive);
         } else if (c == 2) {
-            CHECK(m && m->objectives().size() == 1);
+            CHECK(m && m->objectives().size() == 2 && state_of(m, "TEXT_TACTICAL_PLANETARY_CREDIT_BONUS") == kActive);
         } else {
-            CHECK(m && m->objectives().size() == 3 && state_of(m, "TEXT_TACTICAL_PRIMARY_PROTECT_EVIL_LEADER") == kActive &&
+            CHECK(m && m->objectives().size() == 4 && state_of(m, "TEXT_TACTICAL_PRIMARY_PROTECT_EVIL_LEADER") == kActive &&
                   state_of(m, "TEXT_TACTICAL_PRIMARY_KILL_CORRUPT_LEADER") == kActive);
             ByteWriter saved;  // mid-battle save: the filled-in parameters travel with the plot (story save v11)
             ss->write(saved);
@@ -1220,7 +1222,7 @@ static void test_sandbox_leader_objectives_1214() {
             };
             run2(3);
             const lua::StoryModel* m2 = s2->tactical_model();
-            CHECK(m2 && m2->objectives().size() == 3);
+            CHECK(m2 && m2->objectives().size() == 4);
             s2->notify_tactical({TacticalStoryEvent::Destroyed, ts2.id(ht2), 0, -1, "", -1.0});
             ts2.destroy(ht2);
             run2(3);
@@ -1250,6 +1252,8 @@ static void test_sandbox_leader_objectives_1214() {
 //  B land attack, Sim_Prison: sandbox_land_destroy.xml, objective 2 active and completed by the structure's death.
 //  C space, Sim_Outfitter: sandbox_standard.xml, objective 1 only.
 //  D land defence (the Empire owns the planet), Sim_Prison: sandbox_standard.xml, objective 1 only.
+// The land cases also list TEXT_TACTICAL_PLANETARY_CREDIT_BONUS (battle info, test_sandbox_objective_lines_1239): D's
+// owner in the galaxy is the Underworld.
 // ledger: verifies GameObjectType.Secondary_Objective
 static void test_sandbox_objective_2_1239() {
     std::unique_ptr<DirectoryProvider> files;
@@ -1334,13 +1338,13 @@ static void test_sandbox_objective_2_1239() {
             for (const lua::StoryObjective& o : m->objectives()) list += (list.empty() ? "" : ", ") + o.text;
         std::printf("  #1239 sandbox objective 2 case %c: %s\n", 'A' + c, list.c_str());
         if (c == 0) {
-            CHECK(m && m->objectives().size() == 2 && state_of(m, "TEXT_TACTICAL_PRIMARY_LAND_ATTACK") == kActive &&
+            CHECK(m && m->objectives().size() == 3 && state_of(m, "TEXT_TACTICAL_PRIMARY_LAND_ATTACK") == kActive &&
                   state_of(m, "TEXT_SIM_SECONDARY_CAPTURE") == kActive);
             CHECK(event_param(m, "sandbox_land_capture.xml", "Sandbox_Objective_2_Complete", 0) == "Sim_Outfitter");
             CHECK(!event_param(m, "sandbox_land_capture.xml", "Sandbox_Objective_2_Complete", 1).empty() &&
                   event_param(m, "sandbox_land_capture.xml", "Sandbox_Objective_2_Complete", 2).empty());
         } else if (c == 1) {
-            CHECK(m && m->objectives().size() == 2 && state_of(m, "TEXT_SIM_SECONDARY_DESTROY") == kActive);
+            CHECK(m && m->objectives().size() == 3 && state_of(m, "TEXT_SIM_SECONDARY_DESTROY") == kActive);
             CHECK(event_param(m, "sandbox_land_destroy.xml", "Sandbox_Objective_2_Complete", 0) == "Sim_Prison" &&
                   event_param(m, "sandbox_land_destroy.xml", "Sandbox_Objective_2_Complete", 2) == "1");
             ss->notify_tactical({TacticalStoryEvent::Destroyed, ts.id(hs), 0, -1, "", -1.0});
@@ -1349,7 +1353,7 @@ static void test_sandbox_objective_2_1239() {
             CHECK(state_of(m, "TEXT_SIM_SECONDARY_DESTROY") == kComplete);
         } else {
             const char* win = space ? "TEXT_TACTICAL_PRIMARY_SPACE_ATTACK" : "TEXT_TACTICAL_PRIMARY_LAND_DEFEND";
-            CHECK(m && m->objectives().size() == 1 && state_of(m, win) == kActive);
+            CHECK(m && m->objectives().size() == (space ? 1u : 2u) && state_of(m, win) == kActive);
             CHECK(event_param(m, "sandbox_standard.xml", "Sandbox_Objective_2_Complete", 0) == "<no event>");
         }
         ss->end_battle(pEmpire, host.frame());
