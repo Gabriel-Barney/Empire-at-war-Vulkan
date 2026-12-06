@@ -582,6 +582,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         render::FogColors fc;
         render::parse_fog_colors(game_constants(data), fc);
         fog_.set_colors(fc);
+        scene_->world().set_space_fow_height(fc.space_fow_height);  // #734 SpaceFOWHeight
     }
     // --- R3/R5 render: decorations on every map (space: no terrain - only spin-away explosions) ---
     surface_fx_.load(*data.files);
@@ -627,9 +628,15 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         std::vector<ui::TacticalCameraConstants> cams;
         const data::XmlDocument doc = read_xml(*data.files, "Data\\XML\\TacticalCameras.xml");
         if (doc.ok()) ui::parse_tactical_cameras(doc.root(), cams);
-        const ui::TacticalCameraConstants* c = ui::find_camera(cams, space_ ? "Space_Mode" : "Land_Mode");
         const ui::UiConstants uc = ui_constants(data);
-        camera_ = ui::TacticalCameraController(c ? *c : (space_ ? ui::space_mode_defaults() : ui::land_mode_defaults()), uc.tactical);
+        // #734 *_Tactical_Camera_Locked false: the Unlocked record (0x2cee30)
+        const std::string_view cam_name = ui::tactical_camera_name(space_, uc);
+        const ui::TacticalCameraConstants* c = ui::find_camera(cams, cam_name);
+        camera_ = ui::TacticalCameraController(c                        ? *c
+                                               : cam_name == "Unlocked" ? ui::unlocked_defaults()
+                                               : space_                 ? ui::space_mode_defaults()
+                                                                        : ui::land_mode_defaults(),
+                                               uc.tactical);
         camera_.set_land_mode(!space_);  // #297: the view-dependent look-at bound and the terrain clearance
         const tactical::Aabb& bb = tm->bounds();
         if (bb.max.x - bb.min.x < 1.0e5f) camera_.set_bounds({bb.min.x, bb.min.y, bb.max.x, bb.max.y});

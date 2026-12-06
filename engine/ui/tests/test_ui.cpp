@@ -635,6 +635,18 @@ void test_parse() {
     // Scroll smoothing factors reach both scroll sets (STRATEGIC_GAPS §7.1); Camera_Stop_* is dead code, not read.
     CHECK(u.tactical.acceleration == 0.2f && u.strategic.acceleration == 0.2f && u.tactical.deceleration == 2.0f &&
           u.strategic.deceleration == 2.0f);
+    {  // #734 Land_ / Space_Tactical_Camera_Locked (0x2cee30): locked = the mode's record, else Unlocked
+        // ledger: verifies GameConstants.Land_Tactical_Camera_Locked
+        // ledger: verifies GameConstants.Space_Tactical_Camera_Locked
+        CHECK(u.land_camera_locked && u.space_camera_locked);  // FoC True (and the default)
+        CHECK(tactical_camera_name(false, u) == "Land_Mode" && tactical_camera_name(true, u) == "Space_Mode");
+        const data::XmlDocument ld = data::XmlDocument::parse(std::string_view(
+            "<GameConstants><Land_Tactical_Camera_Locked>False</Land_Tactical_Camera_Locked>"
+            "<Space_Tactical_Camera_Locked> True </Space_Tactical_Camera_Locked></GameConstants>"), "gc.xml");
+        const UiConstants lu = parse_ui_constants(ld.root());
+        CHECK(!lu.land_camera_locked && lu.space_camera_locked);
+        CHECK(tactical_camera_name(false, lu) == "Unlocked" && tactical_camera_name(true, lu) == "Space_Mode");
+    }
 }
 
 // #1250 (galactic camera update 0x44a3f0 / 0x44a1a0 [H]): the dolly into a fought battle - GMC_Battle_Zoom_Time 1.0,

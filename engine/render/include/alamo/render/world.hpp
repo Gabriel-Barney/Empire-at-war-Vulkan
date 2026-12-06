@@ -158,6 +158,10 @@ public:
     void set_runtime_decals(std::vector<terrain::DecalGeometry> decals) { runtime_decals_ = std::move(decals); }
     // FOW_TEX_U / V of the playable box (fed even with the fog of war off).
     void set_fow_box(float x0, float y0, float x1, float y1);
+    // #734 SpaceFOWHeight: z of the space fog plane (default terrain::kSpaceFowHeight). A change rewrites the plane
+    // buffers lazily, each in its own frame slot (as a new box).
+    void set_space_fow_height(float z);
+    float space_fow_height() const { return space_fow_height_; }
     // Uploads the grid's texels (FowGrid::build_texels ran) as the FOW texture and enables the fog of war
     // (the new texture is used once its upload finished). False on allocation failure.
     bool set_fog_of_war(const terrain::FowGrid& grid);
@@ -390,12 +394,13 @@ private:
     bool fow_image_ok_ = false, fow_enabled_ = false, fow_next_pending_ = false;
     materials::float4 fow_u_{}, fow_v_{};
     float fow_box_[4] = {0, 0, 0, 0};
+    float space_fow_height_ = terrain::kSpaceFowHeight;  // set_space_fow_height
     std::shared_ptr<const materials::MaterialEffect> fow_fx_, space_fow_fx_;
     const materials::ResolvedPass* fow_pass_ = nullptr;
     const materials::ResolvedPass* space_fow_pass_ = nullptr;
     std::unique_ptr<materials::FfDrawTemplate> space_fow_tpl_;
     std::unique_ptr<XConstCache> fow_cache_;
-    // 6 PrimVert vertices over the box at kSpaceFowHeight, one buffer per frame slot (rewritten only in its own
+    // 6 PrimVert vertices over the box at space_fow_height_, one buffer per frame slot (rewritten only in its own
     // slot, when the box generation changed, so no frame in flight reads a buffer being written).
     rhi::Buffer space_plane_vb_[kMaxSlots];
     uint64_t space_plane_gen_[kMaxSlots] = {};

@@ -140,6 +140,15 @@ static void test_fog_rules() {
     const char* gc = "<GameConstants><LandFOWColor>10,20,30,40</LandFOWColor><SpaceFOWColor>1, 2, 3</SpaceFOWColor></GameConstants>";
     CHECK(render::parse_fog_colors(bytes_of(gc), cols));
     CHECK(cols.land_fog == terrain::pack_fow_color(10, 20, 30, 40) && cols.space_fog == terrain::kSpaceFowColor);
+    {  // #734 SpaceFOWHeight (0x4d7d10 / 0x4d8de0): the space fog plane's z (FoC -80)
+        // ledger: verifies GameConstants.SpaceFOWHeight
+        CHECK(cols.space_fow_height == terrain::kSpaceFowHeight && terrain::kSpaceFowHeight == -80.0f);
+        render::FogColors hc;
+        CHECK(render::parse_fog_colors(bytes_of("<GameConstants><SpaceFOWHeight> -120.5 </SpaceFOWHeight></GameConstants>"), hc));
+        CHECK(hc.space_fow_height == -120.5f);
+        CHECK(render::parse_fog_colors(bytes_of("<GameConstants><SpaceFOWHeight>low</SpaceFOWHeight></GameConstants>"), hc));
+        CHECK(hc.space_fow_height == -120.5f);  // malformed: kept
+    }
     CHECK(!render::parse_fog_colors(bytes_of("not xml"), cols));
     std::printf("fog rules: OK (fogged texel %u, clear %u)\n", g.texels()[0], g.texels()[c]);
 }
