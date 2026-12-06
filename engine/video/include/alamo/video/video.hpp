@@ -89,6 +89,12 @@ struct OpenOptions {
     // the plane, straight - not premultiplied; Yuv420p gets the A plane); false: the plane is ignored (A = 255, no A
     // plane, VideoInfo::has_alpha false). Default true = whatever the file has.
     bool alpha = true;
+    // #725 Movies.xml Movie_Start_Frame (movie open 0x44d920 [H]): retail opens the movie, then BinkGoto(start + 1) when
+    // 1 < start + 1 < the file's frame count. The decoder decodes and drops the first `start_frame` frames at open, with
+    // their audio [M: BinkGoto's sound resync], and numbers the next frame 0. A loop goes back to the file's first frame
+    // [M]. 0 = from the first frame. Only FoC's Credits sets it (1), and its credits_loop.bik has 2 frames, so the gate
+    // fails and shipped data never skips; the field matters for mods.
+    int start_frame = 0;
 };
 
 // Movies.xml <Movie> fields the players need (STRATEGIC_GAPS §7.3): parse_movies (movie_db.hpp, built with engine/data).
@@ -106,6 +112,7 @@ struct MovieEntry {
     // #725 (movie open 0x44d920 [H]): Overlay - a full-screen movie with Overlay or Alpha goes into the movie scene's later,
     // blended list (with the credits text and crawl) instead of the opaque base list [M on the visible effect].
     bool overlay = false;
+    int32_t start_frame = 0;     // #725 Movie_Start_Frame (+0x20): OpenOptions::start_frame
     bool cannot_skip = false;    // Cannot_Skip
     bool loop = false;           // Loop
     int commandbar_offset[2] = {0, 0};  // Commandbar_Offset
@@ -168,12 +175,13 @@ private:
     int64_t start_ = 0, duration_ = 0;
     uint64_t serial_ = 0;
 };
-// OpenOptions for a Movies.xml entry (alpha = entry.alpha).
+// OpenOptions for a Movies.xml entry (alpha, start_frame from the entry).
 inline OpenOptions open_options_for(const MovieEntry& m, PixelFormat format = PixelFormat::Rgba8, int audio_track = 0) {
     OpenOptions o;
     o.format = format;
     o.audio_track = audio_track;
     o.alpha = m.alpha;
+    o.start_frame = m.start_frame;
     return o;
 }
 

@@ -2489,7 +2489,7 @@
 {"Flare", "Slot_Y", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 12, 1},
 {"Flare", "Num_Slots", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 12, 1},
 {"Movie", "Movie_File", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 61, 1},
-{"Movie", "Movie_Start_Frame", 0x6, LedgerState::Unread, "docs/re/xml_reference_index.md", 1, 1},
+{"Movie", "Movie_Start_Frame", 0x6, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"Movie", "Caption_Frame", 0x4f, LedgerState::Consumed, "docs/re/xml_reference_index.md", 26, 1},
 {"Movie", "Caption_Duration", 0x4f, LedgerState::Consumed, "docs/re/xml_reference_index.md", 26, 1},
 {"Movie", "SFXEvent_Frame", 0x4f, LedgerState::Verified, "docs/re/xml_reference_index.md", 14, 1},

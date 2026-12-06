@@ -168,7 +168,8 @@ void test_captions() {
 #if defined(ALAMO_VIDEO_HAVE_MOVIE_DB)
     const char* xml = R"(<Movies><Movie Name="Win"><Movie_File>w.bik</Movie_File>
         <Caption_Frame> TEXT_Z, 60 </Caption_Frame><Caption_Duration> TEXT_Z, 150 </Caption_Duration>
-        <Caption_Frame>TEXT_A,99</Caption_Frame><Caption_Frame> broken </Caption_Frame><Overlay>Yes</Overlay></Movie>
+        <Caption_Frame>TEXT_A,99</Caption_Frame><Caption_Frame> broken </Caption_Frame><Overlay>Yes</Overlay>
+        <Movie_Start_Frame> 1 </Movie_Start_Frame></Movie>
         <Movie Name="Plain"><Movie_File>p.bik</Movie_File></Movie></Movies>)";
     const std::vector<uint8_t> bytes(xml, xml + std::strlen(xml));
     const alamo::data::XmlDocument doc = alamo::data::XmlDocument::parse(bytes, "Movies.xml");
@@ -183,6 +184,11 @@ void test_captions() {
     // #725 Movies.xml Overlay: Yes on the first entry, absent (false) on the second.
     // ledger: verifies Movie.Overlay
     check(db.size() == 2 && db[0].overlay && !db[1].overlay, "Movies.xml Overlay parsed");
+    // #725 Movie_Start_Frame: 1 on the first entry, absent (0) on the second; the open options carry it.
+    // ledger: verifies Movie.Movie_Start_Frame
+    check(db.size() == 2 && db[0].start_frame == 1 && db[1].start_frame == 0 &&
+              alamo::video::open_options_for(db[0]).start_frame == 1 && alamo::video::open_options_for(db[1]).start_frame == 0,
+          "Movies.xml Movie_Start_Frame parsed into the open options");
     check(db.size() == 2 && db[1].text_crawl_name.empty() && db[1].text_crawl_start_frame == 0 && db[1].text_crawl_end_frame == -1,
           "no text crawl by default");
     // the movie's crawl fields and StarWars3DTextCrawl.xml (English first, then the language's own fields).
@@ -620,6 +626,39 @@ void test_real_data() {
             check(same_rgb && any_transparent && b_opaque, "alpha movie: straight alpha in A, ignored plane = opaque");
             std::printf("alpha sample %s (%s): transparent texels %d\n", sample_alpha->name.c_str(), sample_alpha->file.c_str(),
                         any_transparent ? 1 : 0);
+        }
+        // #725 Movie_Start_Frame: FoC's Credits sets 1, but credits_loop.bik has 2 frames, so retail's BinkGoto gate
+        // (1 < start + 1 < frames) never passes and it plays from its first frame: the decoder does not skip either.
+        // The skip itself on a longer movie (Logo1, start 1 forced): the first frame out is the file's second, numbered
+        // 0, and a rewind starts from the file's first frame again.
+        const MovieEntry* credits = find_movie(db, "Credits");
+        check(credits && credits->start_frame == 1, "Credits: Movie_Start_Frame 1");
+        if (credits) {
+            OpenOptions skip = open_options_for(*credits, PixelFormat::Yuv420p, -1), plain = skip;
+            plain.start_frame = 0;
+            auto ds = BinkDecoder::open(*vfs, credits->file, skip, &err);
+            auto dp = BinkDecoder::open(*vfs, credits->file, plain, &err);
+            VideoFrame s0, p0;
+            check(ds && dp && ds->info().frame_count == 2 && ds->next_frame(s0) && dp->next_frame(p0) && s0.index == 0 &&
+                      s0.data == p0.data,
+                  "Credits (2 frames): Movie_Start_Frame 1 fails retail's gate, the movie starts at its first frame");
+        }
+        if (logo) {
+            OpenOptions skip = open_options_for(*logo, PixelFormat::Yuv420p, -1), plain = skip;
+            skip.start_frame = 1;
+            auto ds = BinkDecoder::open(*vfs, logo->file, skip, &err);
+            auto dp = BinkDecoder::open(*vfs, logo->file, plain, &err);
+            VideoFrame s0, s1, p0, p1, p2, r0;
+            const bool got = ds && dp && ds->info().frame_count > 3 && ds->next_frame(s0) && ds->next_frame(s1) &&
+                             dp->next_frame(p0) && dp->next_frame(p1) && dp->next_frame(p2);
+            check(got && s0.index == 0 && s1.index == 1 && s0.data == p1.data && s1.data == p2.data,
+                  "Movie_Start_Frame 1: the first frame out is the file's second, numbered 0");
+            check(got && ds->rewind() && ds->next_frame(r0) && r0.index == 0 && r0.data == p0.data,
+                  "Movie_Start_Frame: a rewind starts from the file's first frame");
+            skip.start_frame = 1 << 20;  // past the end: the gate fails, the movie plays from the start
+            auto dl = BinkDecoder::open(*vfs, logo->file, skip, &err);
+            VideoFrame l0;
+            check(dl && dl->next_frame(l0) && l0.index == 0 && l0.data == p0.data, "Movie_Start_Frame past the frame count: no skip");
         }
     }
 #endif
