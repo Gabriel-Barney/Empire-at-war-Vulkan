@@ -1262,8 +1262,9 @@ void App::battle_input() {
                 ++reinforce_invalid_clicks_;
             }
         }
-        // [port] land preview: the faction's Reinforcements_Shadow_Blob_Material_Name blob over the drop formation box, green
-        // valid / red invalid (space shows the reinforcement fog overlay instead).
+        // [port] land preview: the faction's Reinforcements_Shadow_Blob_Material_Name blob over the drop formation box, #731
+        // coloured ReinforcementOverlayGoodColor when valid, else ReinforcementOverlayBadColor (0x345c0 [H], scale / 255 [M];
+        // space shows the reinforcement fog overlay instead).
         const galactic::GalacticSim* g = galaxy();
         if (picks_.is(game::WorldPick::Reinforcement) && have && rb && !bview_.space() && g && me_p >= 0 && static_cast<size_t>(me_p) < g->players().size()) {
             const uint32_t fi = g->players()[static_cast<size_t>(me_p)].faction;
@@ -1279,10 +1280,11 @@ void App::battle_input() {
                 blob.center = {p.x, p.y, p.z};
                 blob.half_size = std::max(lay.half_x, lay.half_y);
                 blob.material = mat;
-                blob.color[0] = valid ? 0.0f : 1.0f;
-                blob.color[1] = valid ? 1.0f : 0.0f;
-                blob.color[2] = 0.0f;
-                blob.color[3] = 1.0f;
+                const ui::Rgba8 c = valid ? hud_consts_.reinforcement_overlay_good : hud_consts_.reinforcement_overlay_bad;
+                blob.color[0] = c.r / 255.0f;
+                blob.color[1] = c.g / 255.0f;
+                blob.color[2] = c.b / 255.0f;
+                blob.color[3] = c.a / 255.0f;
                 reinforce_blob_ = std::move(blob);
             }
         }
