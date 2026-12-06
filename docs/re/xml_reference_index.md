@@ -11,6 +11,8 @@ The classifier covers the owner and field together. H and M preserve high and me
 | `GameConstants.GUI_Tactical_Countdown_Timers_Screen_Spacing` | legacy docs/re/MCX4_PRES_RE_ANSWERS_2.md Q1.4 (read on a branch that cannot run) [H] |
 | `GameObjectType.Include_In_UI_Map_Header`, `GameObjectType.Name_Adjust`, `GameObjectType.Planet_Ability_Name`, `GameObjectType.TSW_Post_Music_Wait_Frames`, `HardPoint.Tooltip_Text` | legacy docs/re/MCX4_PRES_RE_ANSWERS_2.md Q5 [M] |
 | `Decal.Category` | legacy docs/re/MCX4_PRES_RE_ANSWERS_2.md Q6 Decal Category [H] |
+| `Decal.Z_Angle` | legacy docs/re/DECORATIONS.md §4.2; the decal spawn 0x5f0d40 overwrites +0x6c on both paths (the spawning heading, or a random angle with `Random_Rotate`) before its one read [H] |
+| `Decal.Texture_Name` | legacy docs/re/DECORATIONS.md §4.2; 0x5f0d40 never reads +0x50 and the decal draws (0x191c00 / 0x192a00 / 0x1946f0) always bind `D_master_decal.tga` [H]; no other reader of +0x50 found [M] |
 | `LightSource.Blob_Color`, `LightSource.Blob_Intensity` | legacy docs/re/MCX4_PRES_RE_ANSWERS_2.md Q6 LightSource rows [H] |
 | `GameObjectType.Apply_Y_Turret_Rotate_To_Axis`, `GameObjectType.Apply_Z_Turret_Rotate_To_Axis` | legacy docs/re/MCX4_PRES_RE_ANSWERS_2.md Q6 [H] |
 | `GameObjectType.Pre_Lit` | legacy docs/re/MCX4_PRES_RE_ANSWERS_2.md Q6 [M] |
