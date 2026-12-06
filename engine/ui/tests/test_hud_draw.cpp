@@ -97,6 +97,14 @@ void test_cpu() {
         const terrain::ShadowBlob sb = ui::selection_ground_blob(lb, 7);
         CHECK(sb.position[0] == 300 && sb.position[1] == 300 && sb.width == 140 && sb.height == 140 && sb.rotation == 0 &&
               sb.intensity == 0.75f && sb.material == 7);
+        // #731: white by default; the faction's Selection_Blob_RGBA becomes the ground blob's colour (0x12f3e0 +0xb8 [H]).
+        CHECK(sb.color[0] == 1.0f && sb.color[1] == 1.0f && sb.color[2] == 1.0f && sb.color[3] == 1.0f);
+        {
+            ui::SelectionBlob cb = lb;
+            cb.color = {255, 128, 0, 255};
+            const terrain::ShadowBlob cs = ui::selection_ground_blob(cb, 7);
+            CHECK(cs.color[0] == 1.0f && near(cs.color[1], 128.0f / 255.0f) && cs.color[2] == 0.0f && cs.color[3] == 1.0f);
+        }
         terrain::Terrain t;
         t.present = true;
         t.width = t.height = t.header.width = t.header.height = 32;

@@ -484,9 +484,28 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
                 sb.land = ctx.land;
                 if (!st.selection_blob_material.empty()) sb.material = st.selection_blob_material;
                 else if (ctx.selection_material) sb.material = ctx.selection_material(u.owner, ctx.land, st.is_hero, u.garrison_flag);
+                if (ctx.selection_color) sb.color = ctx.selection_color(u.owner);
                 blobs->push_back(std::move(sb));
                 ++stats_.blobs;
             }
+        }
+        // #731 highlight blob (0x3c19c0 / 0x3c2710 [H]): a type with Highlight_Blob_Material_Name gets a second ring, made
+        // once and shown while the object is the local player's, not hidden in a container (+0x3a7) and no cinematic runs;
+        // selection and hover play no part. Per object (not per team), side Select_Box_Scale x Scale_Factor as the
+        // selection circle, colour Selection_Blob_RGBA. [port] retail also hides it while the controls are locked.
+        if (blobs && !t.highlight_blob_material.empty() && u.owner == ctx.local_player && !u.contained && !ctx.cinematic &&
+            t.select_box_scale > 0.0f) {
+            SelectionBlob hb;
+            hb.id = u.id;
+            hb.center = u.position;
+            hb.center.z += t.select_box_z_adjust;
+            hb.radius = selection_blob_radius(t, ctx.land);
+            hb.land = ctx.land;
+            hb.material = t.highlight_blob_material;
+            hb.highlight = true;
+            if (ctx.selection_color) hb.color = ctx.selection_color(u.owner);
+            blobs->push_back(std::move(hb));
+            ++stats_.highlight_blobs;
         }
         // R5 stealth (ABILITY_VISUALS 1.4): health bars (and the icon that carries one) are hidden for hostile stealthed objects.
         const bool stealth_hidden = u.stealthed && hostile(u.owner);

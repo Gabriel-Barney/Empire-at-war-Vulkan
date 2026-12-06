@@ -7,6 +7,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/terrain/ted.hpp"
+#include "alamo/ui/hud_buttons.hpp"
 #include "alamo/ui/orders.hpp"
 #ifdef ALAMO_UI_HAVE_ABILITIES
 #include "alamo/ui/hud_abilities.hpp"
@@ -198,6 +199,16 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
             // without the outer arcs); space ignores the flag (0x33e6f0).
             if (land && garrison) return fr.land_garrison_selection_blob;
             return land ? fr.land_selection_blob : fr.space_selection_blob;
+        };
+    // #731 0x3c1f90 / 0x3c19c0 [H]: the selection and highlight blobs take the owner faction's Selection_Blob_RGBA (FoC
+    // 0,255,0,255; Hutts 255,128,0,255). Retail's network-game player colour branch (0x28af60) does not apply here.
+    if (g)
+        hf.world.selection_color = [g](int32_t owner) {
+            ui::Rgba8 c{255, 255, 255, 255};
+            if (owner < 0 || static_cast<size_t>(owner) >= g->players().size()) return c;
+            const uint32_t f = g->players()[static_cast<size_t>(owner)].faction;
+            if (f < g->rules().factions.size()) ui::parse_rgba8(g->rules().factions[f].xml_text("Selection_Blob_RGBA"), c);
+            return c;
         };
     if (g) {
         hf.credits = static_cast<int64_t>(g->credits(me));
