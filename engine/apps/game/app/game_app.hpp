@@ -42,6 +42,7 @@
 #include "alamo/game/mod_check.hpp"
 #include "alamo/game/mod_picker.hpp"
 #include "alamo/game/pick_mode.hpp"
+#include "alamo/game/setup_drag.hpp"
 #include "alamo/vfs/mod_registry.hpp"  // vfs::ModCatalog: the mod picker's rows
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
@@ -682,6 +683,8 @@ private:
     double beacon_last_s_ = -1.0e30;   // wall time of the last beacon (BeaconPlaceDelay)
     float beacon_delay_s_ = 5.0f;      // GameConstants BeaconPlaceDelay (ms) / 1000
     std::optional<render::JamBlob> reinforce_blob_;  // the drop-point preview blob (green valid / red invalid)
+    std::optional<game::SetupDrag> setup_drag_;      // #1291 the held land setup-phase drag (app_input)
+    bool setup_drag_valid_ = false;                  // #1291 its drop point is not fogged for the owner (0x3bd840)
     // #731 the reinforcement-point region rings (ui::ReinforceRegions, docs/re/REINFORCE_REGION.md): this frame's rings,
     // drawn with the selection circles.
     ui::ReinforceRegions reinforce_regions_;

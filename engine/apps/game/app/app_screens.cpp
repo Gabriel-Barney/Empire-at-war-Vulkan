@@ -1570,7 +1570,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
     // #477 (0x2f5fee): POINTER_TACTICAL_SELL over the tactical_sell button.
     c.over_sell = screen() == Screen::Battle && routed_.hover_component >= 0 &&
                   routed_.hover_component == ui_.tactical_hud.sell_component();
-    c.drag_selecting = input_.button(ui::Button::Left).dragging && screen() == Screen::Battle;
+    c.drag_selecting = input_.button(ui::Button::Left).dragging && screen() == Screen::Battle && !setup_drag_;  // #1291
     c.selection = !orders_.selection().empty();
     if (screen() == Screen::Galactic) {
         c.scrolling = gview_.camera().dragging();  // POINTER_MAP_SCROLLING_MODE while the map is dragged

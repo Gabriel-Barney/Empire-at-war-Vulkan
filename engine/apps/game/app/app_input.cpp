@@ -1480,7 +1480,80 @@ void App::battle_input() {
     // click on them selects. A world right click on an own object with a sell offer opens the tactical_sell button; one on
     // an own unit that is already selected and has an ability (0x2ad280 -> 0x398470) opens the ability palette there. Either
     // is not an order. [port] any other world click closes the sell button; the palette closes itself (TacticalHud).
-    bool order_input = !drop_click && !targeted && !world_blocked && !bombing_click && !sw_click && !picks_.holds_orders();
+    // #1291 slice 1 (the #1291 RE comment): the land setup-phase drag. While the fog setup phase runs, the input router 0x30fc0
+    // reroutes the left button [H]: a press on an own unit with a locomotor picks it up (0x3bd630: owner == local, LOCOMOTOR);
+    // the mouse moves it by the ground offset since the pick-up (0x3c1400 grab anchor); the release drops it (0x3bec30) with
+    // command 31 when the point is not fogged on the owner's grid (0x3bd840 -> 0x4c0e00). [port] the group is the one unit
+    // (the signal 0x1d setup groups are not modelled), no overlap test, the unit keeps its facing.
+    bool setup_drag_held = false;
+    {
+        const sim::TacticalBattle* sb = battle();
+        const bool setup = sb && tm && !bview_.space() && sb->fog_setup_phase() && sb->fog() && !world_blocked &&
+                           !picks_.holds_orders() && !drop_click && !targeted;
+        if (!setup) setup_drag_.reset();
+        auto ground = [&](float& gx, float& gy) {
+            const tactical::Ray ray = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
+            ui::Vec3 p{};
+            bool have = ui::ray_plane_z(ray, 0.0f, p);
+            if (have && ctx.ground_height) {
+                float gh = ctx.ground_height(p.x, p.y);
+                for (int i = 0; i < 4 && have; ++i) {  // the terrain is not flat: re-intersect at the height found
+                    have = ui::ray_plane_z(ray, gh, p);
+                    if (have) gh = ctx.ground_height(p.x, p.y);
+                }
+            }
+            gx = p.x;
+            gy = p.y;
+            return have;
+        };
+        const ui::ButtonState& lb = input_.button(ui::Button::Left);
+        const int32_t me = local_player();
+        if (setup && lb.pressed && !setup_drag_ && me >= 0 &&
+            routed_.owner[static_cast<size_t>(ui::Button::Left)] != ui::PointerTarget::Hud) {
+            tactical::QueryContext qc;
+            const auto hit = ui::pick_world(tm->trees().all(), ctx.view, ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
+                                            tactical::kSkipDead, qc, ctx.pick_tests);
+            const objects::ObjectStore& st = tm->primary();
+            const objects::ObjectHandle h = hit ? st.find(static_cast<objects::ObjectId>(hit->id)) : objects::ObjectHandle{};
+            float gx = 0, gy = 0;
+            if (hit && st.alive(h) && st.owner(h) == me && sim::LiveBattleReadView(*sb).has_movement(static_cast<objects::ObjectId>(hit->id)) &&
+                ground(gx, gy)) {
+                game::SetupDrag d;
+                d.unit = static_cast<uint32_t>(hit->id);
+                d.grab_x = gx;
+                d.grab_y = gy;
+                const auto up = st.position(h);
+                d.start_x = up.x;
+                d.start_y = up.y;
+                d.start_z = up.z;
+                const auto f = st.facing(h);
+                d.facing_deg = game::facing_degrees(f.x, f.y);
+                setup_drag_ = d;
+            }
+        }
+        if (setup_drag_) {
+            setup_drag_held = true;
+            const objects::ObjectHandle h = tm->primary().find(static_cast<objects::ObjectId>(setup_drag_->unit));
+            float gx = 0, gy = 0;
+            if (!tm->primary().alive(h)) {
+                setup_drag_.reset();  // signal 0x10: the dragged object is gone, the drag ends
+            } else if (ground(gx, gy)) {
+                const game::SetupDragPoint p = game::setup_drag_point(*setup_drag_, gx, gy);
+                setup_drag_valid_ = game::setup_drag_valid(sb->fog()->grid(me), p.x, p.y);
+                if (lb.released) {
+                    if (setup_drag_valid_) {
+                        cmds.push_back(game::setup_move_event(setup_drag_->unit, p, setup_drag_->facing_deg));
+                    }
+                    setup_drag_.reset();
+                }
+            } else if (lb.released) {
+                setup_drag_.reset();
+            }
+            if (setup_drag_ && !lb.down) setup_drag_.reset();
+        }
+    }
+    bool order_input = !drop_click && !targeted && !world_blocked && !bombing_click && !sw_click && !picks_.holds_orders() &&
+                       !setup_drag_held;
     if (order_input && (input_.button(ui::Button::Left).click || input_.button(ui::Button::Right).click)) {
         sell_object_ = 0;
         const sim::TacticalBattle* sb = battle();

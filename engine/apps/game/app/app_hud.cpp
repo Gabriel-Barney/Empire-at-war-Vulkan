@@ -1168,7 +1168,7 @@ void App::build_tactical_hud() {
     hf.time = now_s_;
     hf.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
     // Drag-select box: the world-owned left drag that OrderTranslator box-selects on release (same rect and threshold).
-    hf.drag_select = input_.button(ui::Button::Left).dragging;
+    hf.drag_select = input_.button(ui::Button::Left).dragging && !setup_drag_;  // #1291 a setup drag is no box
     hf.drag_rect = input_.button(ui::Button::Left).drag;
     std::vector<ui::HudUnit> units;
     const std::vector<uint32_t> sel = orders_.selection();
