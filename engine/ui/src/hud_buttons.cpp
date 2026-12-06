@@ -22,6 +22,27 @@ const std::string* pick(const std::vector<std::string>& v, int32_t i) {
 }
 
 Vec2f offset_down(Vec2f c, Vec2f off) { return {c.x + off.x, c.y - off.y}; }  // Text_Offset / Text_Offset2: +Y down
+
+// A text with line breaks on a component without Max_Text_Width. Retail draws such a text as clones of the component,
+// one per line (0x34b350), each at render offset (0, k x line height) (0x2e4260, the sabotage description 0x3c82f0 [H]).
+// The draw position update adds that offset only when the component sets Offset_Render (0x34e280 / 0x34f1b0 [H]), so
+// without it every line lands on the first. Line k's centre is k line heights below `at` (the first line's centre).
+void add_text_lines(HudDrawList& dl, uint32_t layer, FontCache& fonts, const HudCanvas& canvas, const CommandBarComponent& c,
+                    std::u32string_view text, Vec2f at, const HudTextStyle& st) {
+    if (st.font < 0) return;
+    const float s = st.scale > 0.0f ? st.scale : 1.0f;
+    const float lh = static_cast<float>(fonts.metrics(st.font).line_height) * canvas.units_per_pixel_y * s;
+    size_t k = 0, from = 0;
+    while (from <= text.size()) {
+        size_t end = text.find(U'\n', from);
+        if (end == std::u32string_view::npos) end = text.size();
+        const std::u32string_view line = text.substr(from, end - from);
+        const float dy = c.offset_render ? static_cast<float>(k) * lh : 0.0f;
+        if (!line.empty()) add_text(dl, layer, HudList::Text, fonts, canvas, line, {at.x, at.y - dy}, st);
+        ++k;
+        from = end + 1;
+    }
+}
 // #1136: the art offsets (Icon_ / Mouse_Over_ / Disabled_ / Lower_Effect_ / Upper_Effect_ / Overlay_ / Build_Dial_Offset)
 // are +Y up, the bone frame: b_space_tab (0 -26) and b_planet_tab (0 32) meet between their bones [H].
 Vec2f offset_up(Vec2f c, Vec2f off) { return {c.x + off.x, c.y + off.y}; }
@@ -293,6 +314,8 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
             const Vec2f at = offset_down(center, c.text_offset);
             if (c.max_text_width > 0.0f)
                 add_text_block(dl, layer, HudList::Text, *fonts, canvas, r.text, at, c.max_text_width, st);
+            else if (r.text.find(U'\n') != std::u32string::npos)
+                add_text_lines(dl, layer, *fonts, canvas, c, r.text, at, st);
             else
                 add_text(dl, layer, HudList::Text, *fonts, canvas, r.text, at, st);
         }
