@@ -440,6 +440,9 @@ HudConstants hud_constants_from(const data::XmlNode& root) {
     pts("Game_Object_Name_Font_Size", c.fonts.world_size);   // ledger: consumes GameConstants.Game_Object_Name_Font_Size
     face("Tool_Tip_Font_Name", c.fonts.tooltip_face);  // ledger: consumes GameConstants.Tool_Tip_Font_Name
     pts("Tool_Tip_Font_Size", c.fonts.tooltip_size);   // ledger: consumes GameConstants.Tool_Tip_Font_Size
+    // #1249 the simple object tooltip's small font (0x3b1a60 [H]; FoC Arial 5)
+    face("Tool_Tip_Small_Font_Name", c.fonts.tooltip_small_face);  // ledger: consumes GameConstants.Tool_Tip_Small_Font_Name
+    pts("Tool_Tip_Small_Font_Size", c.fonts.tooltip_small_size);   // ledger: consumes GameConstants.Tool_Tip_Small_Font_Size
     pts("Text_Reveal_Rate", c.text_reveal_rate);  // ledger: consumes GameConstants.Text_Reveal_Rate
     const auto count = [&last](std::string_view tag, int32_t& v) {
         if (const std::string_view t = last(tag); !t.empty()) v = data::parse_int_or(t, v);

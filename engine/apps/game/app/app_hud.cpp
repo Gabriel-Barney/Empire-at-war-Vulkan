@@ -1424,6 +1424,37 @@ void App::build_tactical_hud() {
         }
     }
 #endif
+    {  // #1249 the simple object tooltip (0x2ee40 / 0x39d8f0 [H]): the hovered object, any owner, not fogged or stealthed;
+        // its garrison / transport contents by type. [port] the last frame's hover pick (hover_ship_); no flagship flag
+        // and no hard-point line (a hovered reticle shows its ship's).
+        hf.object_tooltip.clear();
+        const auto type_name = [this](uint32_t t) -> std::u32string {
+            if (t >= data_.types.size()) return {};
+            const auto ti = static_cast<objects::TypeIndex>(t);
+            if (const std::string_view id = data_.types.get_string(ti, "Text_ID"); !id.empty())
+                if (const std::u16string* s = ui_.text.find(id)) return ui::utf16_to_utf32(*s);
+            return ui::utf8_to_utf32(t < ui_.hud_types.size() ? ui_.hud_types[t].name : std::string());
+        };
+        const sim::TacticalBattle* tb = battle();
+        for (const ui::HudUnit& u : units) {
+            if (hover_ship_ == 0 || u.id != hover_ship_ || u.fog_hidden || u.stealthed || !tb) continue;
+            ui::ObjectTooltipInfo info;
+            info.name = type_name(u.type);
+            info.health = u.health;
+            const sim::LiveBattleReadView rv(*tb);
+            std::vector<std::u32string> inside;
+            for (const ui::HudUnit& k : units)
+                if (k.contained && rv.contained_by(static_cast<objects::ObjectId>(k.id)) == static_cast<objects::ObjectId>(u.id))
+                    inside.push_back(type_name(k.type));
+            info.contents = ui::group_tooltip_contents(inside);
+            ui::ObjectTooltipWords words;
+            if (const std::u16string* s = ui_.text.find("TEXT_CONTAINS")) words.contains = ui::utf16_to_utf32(*s);
+            if (const std::u16string* s = ui_.text.find("TEXT_FLAGSHIP")) words.flagship = ui::utf16_to_utf32(*s);
+            hf.object_tooltip = ui::object_tooltip_lines(info, words);
+            hf.object_tooltip_bar = info.hardpoint;
+            hf.object_tooltip_health = info.health;
+        }
+    }
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
     if (ui_.tactical_hud.palette_closed()) palette_unit_ = 0;
     if (ui_.tactical_hud.stats().reticles > 0) ++reticle_frames_;

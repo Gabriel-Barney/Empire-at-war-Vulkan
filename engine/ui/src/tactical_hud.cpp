@@ -878,6 +878,11 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         if (tooltip_modal_) {
             tooltip_.clear();
         } else {
+            if (!frame.object_tooltip.empty()) {  // #1249 under a component tooltip (drawn after it)
+                draw_object_tooltip(dl_, kObjectTooltipLayer, *fonts_, canvas_, frame.object_tooltip, frame.object_tooltip_bar,
+                                    frame.object_tooltip_health, frame.cursor_px);
+                stats_.object_tooltip = true;
+            }
             tooltip_.update(buttons_, *table_, tooltip_cfg_, frame.time);
             stats_.tooltip = tooltip_.draw(dl_, *atlas_, *fonts_, canvas_, *table_, buttons_, text_, frame.cursor_px,
                                            frame.faction_alt, tooltip_cfg_);
