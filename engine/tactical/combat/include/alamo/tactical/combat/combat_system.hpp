@@ -297,6 +297,13 @@ struct HardpointDesc {
     float turret_elevate_extent = 180.0f;
     float turret_rest_pitch = 0.0f, turret_rest_yaw = 0.0f;
     bool manual_target = false;
+    // #685 row 4: Manual_Hardpoint_Firing_Cooldown_Secs (+0x54, int). Retail's manual shot 0x285d70 [H] stamps the
+    // player (+0x47c = the frame, +0x480 = int(FPS x this)); its one reader 0x2814e0 feeds the tactical HUD 0x317d00,
+    // which greys the manual-fire control and fills it until the cooldown runs out; the sim blocks nothing [M].
+    // [port] The port has no manual target assignment (turret_slew uses the weapon's target), so there is no manual
+    // shot to stamp: the value is read for the frame count below and nothing waits on it (no behaviour change).
+    int32_t manual_fire_cooldown_secs = 0;
+    int32_t manual_fire_cooldown_frames(int32_t fps) const { return fps * manual_fire_cooldown_secs; }
     bool turret_model = false;
     int32_t projectile = -1;           // Fire_Projectile_Type
     // #1205 (0x384740 [H], the arg [M]): the fire projectile type's AI_Combat_Power (0x370e60), the hard point's share of

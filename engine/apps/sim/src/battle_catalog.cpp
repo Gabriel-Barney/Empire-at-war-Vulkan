@@ -450,6 +450,8 @@ int32_t BattleCatalog::hardpoint(std::string_view name, BuildState& s) const {
     h.turret_rotate_speed = num("TURRET_ROTATE_SPEED", 0.0f);
     h.turret_elevate_extent = num("TURRET_ELEVATE_EXTENT_DEGREES", h.turret_elevate_extent);
     h.manual_target = flag("REQUIRES_MANUAL_TARGET_ASSIGNMENT", false);
+    // ledger: consumes HardPoint.Manual_Hardpoint_Firing_Cooldown_Secs (#685 row 4; [port] no manual shot to stamp, HardpointDesc)
+    h.manual_fire_cooldown_secs = objects::c_atoi(tag("MANUAL_HARDPOINT_FIRING_COOLDOWN_SECS"));
     h.turret_model = !ascii_trim(tag("MODEL_TO_ATTACH")).empty();
     {
         float rest[3] = {0.0f, 0.0f, 0.0f};
