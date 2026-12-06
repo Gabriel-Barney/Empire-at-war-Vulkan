@@ -182,7 +182,7 @@ static void test_r2_records() {
     // ledger: verifies GameConstants.Corruption_Line_Start_End_Offset
     // ledger: verifies GameConstants.Corruption_Line_Grow_Seconds
     CHECK(near(cs.line_radius, 11.5f) && near(cs.line_offset, 20.0f) && near(cs.line_grow_seconds, 6.0f));
-    {  // #1215 FoC values without the tags; MaximumFleetMovementDistance missing = the GameConstants default 1.0
+    {  // #1215 a null root: the FoC values
         const render::GalacticCorruptionSettings dflt = render::load_galactic_corruption_settings(data::XmlNode{});
         CHECK(near(dflt.line_radius, 12.5f) && near(dflt.line_offset, 18.0f) && near(dflt.line_grow_seconds, 7.0f) && near(dflt.neighbour_distance, 100.0f));
     }
