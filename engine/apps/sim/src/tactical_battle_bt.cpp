@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "alamo/data/values.hpp"
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/ascii.hpp"
@@ -1033,6 +1034,50 @@ uint32_t TacticalBattle::bt_ground_special_weapons(TacticalMode& mode) {
         if (h) {
             ++n;
             bt_used_ = true;
+        }
+    }
+    return n;
+}
+
+uint32_t TacticalBattle::bt_standalone_space_weapons(TacticalMode& mode) {
+    if (!space_ || !skirmish_map() || !galaxy_ || !catalog_) return 0;
+    const objects::GameObjectTypes& types = catalog_->types();
+    static const objects::BehaviorTypeId kSource = objects::behavior_type_id("DUMMY_SPECIAL_WEAPON_SOURCE");
+    Vec3 pos{0.0f, 0.0f, 0.0f}, face{1.0f, 0.0f, 0.0f};  // "Map Origin" without a source object
+    {
+        const objects::ObjectStore& st = mode.primary();
+        for (const objects::ObjectHandle h : st.all_objects())
+            if (st.alive(h) && kSource != objects::kNoBehavior && st.has_behavior(h, kSource)) {
+                pos = st.position(h);
+                face = st.facing(h);
+                break;
+            }
+    }
+    const auto& ps = galaxy_->players();
+    const auto& fs = galaxy_->rules().factions;
+    uint32_t n = 0;
+    // [port] the slot players; retail walks every player whose faction Is_Playable (a skirmish has no others [M]).
+    for (int32_t s = 0; s < skirmish_slot_count(); ++s) {
+        const int32_t p = skirmish_slot_player(s);
+        if (p < 0 || static_cast<size_t>(p) >= ps.size() || !vm_player_playable(p)) continue;
+        const uint32_t f = ps[static_cast<size_t>(p)].faction;
+        if (f >= fs.size()) continue;
+        // ledger: consumes Faction.Standalone_Space_Maps_Special_Weapon_A
+        // ledger: consumes Faction.Standalone_Space_Maps_Special_Weapon_B
+        for (const char* tag : {"Standalone_Space_Maps_Special_Weapon_A", "Standalone_Space_Maps_Special_Weapon_B"}) {
+            const std::string_view name = data::trim(fs[f].xml_text(tag));
+            if (name.empty()) continue;
+            const objects::TypeIndex t = types.resolve_name(name);
+            if (t >= types.size() || types.get(t, objects::tags::Special_Weapon_Index) < 0) continue;
+            objects::SpawnParams sp;
+            sp.type = t;
+            sp.owner = p;
+            sp.position = pos;
+            sp.facing = face;
+            if (script_spawn_effect(mode, sp)) {
+                ++n;
+                bt_used_ = true;
+            }
         }
     }
     return n;
@@ -2104,6 +2149,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
             else deploy(mode, i, rng);
         }
     bt_ground_special_weapons(mode);  // step 4 pass 0's space special-weapon branch
+    bt_standalone_space_weapons(mode);  // #725: the skirmish space map's faction weapons
     land_obstacles_sync(mode, pf);  // the starbase / structures stamp on attach, before the start forces are placed
     // 6 / 7. Facing slots and anchors: the first Defending Forces marker (position, facing); the attacker's entry marker =
     //    the farthest from the first non-attacker DUMMY_GROUND_STRUCTURE with a non-zero Reinforcement_Prevention_Radius

@@ -498,7 +498,7 @@ struct SubObjectsTag {
     X(Bool, Show_In_Sidebar_Tray, true)                                                                               \
     X(Bool, Locomotor_Has_Animation_Priority, false)                                                                  \
     X(Bool, Is_Special_Weapon_In_Space, false)                                                                        \
-    X(Int, Special_Weapon_Index, 0)                                                                                   \
+    X(Int, Special_Weapon_Index, -1)                                                                                  \
     X(Ref, Land_Bomber_Type, 0)                                                                                       \
     X(Ref, Retreat_Self_Destruct_Explosion, 0)                                                                        \
     X(List, Asteroid_Damage_Hit_Particles, 0)                                                                         \

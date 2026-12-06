@@ -384,6 +384,94 @@ void test_ground_special_weapon() {
     CHECK(count == 2 && readiness == 1.0f);  // #487
 }
 
+// #725 (0x293d60 from the skirmish start [H]): a skirmish space map gives each slot player of a faction with
+// Standalone_Space_Maps_Special_Weapon_A / _B that type at the DUMMY_SPECIAL_WEAPON_SOURCE object, registered as a special
+// weapon, when its Special_Weapon_Index >= 0 (Empire: A = T_Ion; B = T_Other, no index: nothing). Other factions get none.
+// ledger: verifies Faction.Standalone_Space_Maps_Special_Weapon_A
+// ledger: verifies Faction.Standalone_Space_Maps_Special_Weapon_B
+std::string standalone_weapon_factions(std::string f) {
+    const std::string at = "<Faction Name=\"Empire\">";
+    const size_t i = f.find(at);
+    if (i != std::string::npos)
+        f.insert(i + at.size(), "<Standalone_Space_Maps_Special_Weapon_A> T_Ion </Standalone_Space_Maps_Special_Weapon_A>"
+                                "<Standalone_Space_Maps_Special_Weapon_B>T_Other</Standalone_Space_Maps_Special_Weapon_B>");
+    return f;
+}
+
+void test_standalone_space_weapons() {
+    g_temp_prefix = "alamo_sim_trl2_tests_standalone";
+    g_types_patch = ion_patch;
+    g_factions_patch = standalone_weapon_factions;
+    auto d = make_data();
+    g_types_patch = nullptr;
+    g_factions_patch = nullptr;
+    const uint32_t ion = type_of(*d, "T_Ion"), other = type_of(*d, "T_Other"), bd = type_of(*d, "T_Backdrop");
+    const uint32_t empire = d->rules.find_faction("Empire");
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 2026;
+    cfg.players = 4;
+    SimHost host(d->types, js, cfg);
+    galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
+    CHECK(gs != nullptr);
+    if (!gs) return;
+    CampaignBattleOptions opt;
+    opt.battle.max_frames = 0;
+    opt.battle.skirmish = true;
+    opt.battle.skirmish_map = true;
+    opt.battle.skirmish_slots = {{0, 0}, {1, 1}};
+    CampaignBattles battles(host, d->crules, *d->catalog,
+                            [](const std::string& name, terrain::MapData& m) {
+                                if (name != "S10_Space_B") return false;
+                                m = space_map();
+                                terrain::ObjectPlacement bp;
+                                bp.type_crc = name_crc("T_Backdrop");
+                                bp.owner = 2;
+                                bp.position[0] = -1500.0f;
+                                bp.position[1] = 2500.0f;
+                                m.objects.push_back(bp);
+                                return true;
+                            },
+                            opt);
+    CHECK(battles.attach(nullptr));
+    galactic::BattleRequest r;
+    r.info.kind = galactic::ConflictKind::Space;
+    r.info.planet = 1;
+    r.info.defender = 0;
+    r.info.attacker = 1;
+    r.info.map = r.map = "S10_Space_B";
+    CHECK(battles.start_map_battle(std::move(r)));
+    int want = 0, ions = 0, others = 0;
+    bool owner_ok = true, at_backdrop = true, registered = true, seen = false;
+    for (int32_t p : {0, 1})
+        if (gs->players()[static_cast<size_t>(p)].faction == empire) ++want;
+    for (uint64_t t = 0; t < 60 && !seen; ++t) {
+        host.tick_once();
+        const TacticalBattle* b = battles.battle();
+        TacticalMode* tm = host.tactical();
+        if (!b || !tm || b->frame() < 1) continue;
+        seen = true;
+        const objects::ObjectStore& st = tm->primary();
+        Vec3 src{};
+        for (const objects::ObjectHandle h : st.all_objects())
+            if (st.alive(h) && static_cast<uint32_t>(st.type(h)) == bd) src = st.position(h);
+        for (const objects::ObjectHandle h : st.all_objects()) {
+            if (!st.alive(h)) continue;
+            const uint32_t ty = static_cast<uint32_t>(st.type(h));
+            if (ty == other) ++others;
+            if (ty != ion) continue;
+            ++ions;
+            const int32_t o = st.owner(h);
+            owner_ok = owner_ok && o >= 0 && gs->players()[static_cast<size_t>(o)].faction == empire;
+            at_backdrop = at_backdrop && st.position(h).x == src.x && st.position(h).y == src.y;
+            registered = registered && b->special_weapons().has(st.id(h));
+        }
+    }
+    std::printf("  #725 standalone space weapons: %d (want %d; Empire owners %d, at the source %d, registered %d), %d B (no index)\n",
+                ions, want, owner_ok, at_backdrop, registered, others);
+    CHECK(seen && want >= 1 && ions == want && owner_ok && at_backdrop && registered && others == 0);
+}
+
 // #87 (SpaceRetreatCoordinatorClass post-retreat, vf11 0x5335f0 [H]): when the planet owner's space retreat ends, every
 // remaining object of that player dies except the retreated ones, those inside a retreated flagship and fleet objects, so
 // its ground special weapon (no fleet, never retreats) dies then. Before the end it lives.
@@ -1069,6 +1157,7 @@ int main() {
     std::printf("trl2 t01: ground special weapon in space\n");
     test_ground_special_weapon();
     test_ground_special_weapon_retreat();  // #87
+    test_standalone_space_weapons();       // #725
     std::printf("tru2 t02: space retreat heading\n");
     test_retreat_heading();
     test_retreat_heading_fighters();  // #88
