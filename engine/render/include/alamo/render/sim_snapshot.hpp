@@ -129,6 +129,9 @@ struct SnapshotTypeInfo {
     float shield_upgraded_color[4] = {1.0f, 0.0f, 1.0f, 1.0f};
     // #733 Shield_Sub_Mesh (+0x23c0): the sub-mesh a shielded unit hides while its shield is down (0x549810 [H]); "" = none.
     std::string shield_sub_mesh;
+    // #733 Tread_Scroll_Rate (+0x1b6c, constructor default 0.167) of a type with the TREAD_SCROLL behaviour (0x629760 [H]);
+    // 0 for every other type.
+    float tread_scroll_rate = 0.0f;
     // #733 Occlusion_Silhouette_Enabled (type +0xd9): with GameConstants.Occlusion_Silhouettes_Enabled on, the object's
     // model gets the two OcclusionRenderPass entries (0x3a9630 -> 0x3939f0 [H]): its parts hidden behind other geometry
     // draw in the owner's colour (Instance::silhouette).
@@ -236,6 +239,7 @@ public:
         }
         info_[t].shield_sub_mesh = std::move(sub_mesh);
     }
+    void set_tread_scroll_rate(objects::TypeIndex t, float rate) { info_[t].tread_scroll_rate = rate; }  // tests / tools
     // Tests / tools: a type's #733 Occlusion_Silhouette_Enabled.
     void set_occlusion_silhouette(objects::TypeIndex t, bool on) { info_[t].occlusion_silhouette = on; }
     const std::array<materials::float4, 9>& palette() const { return palette_; }

@@ -269,7 +269,7 @@
 {"GameObjectType", "Control_Point_Domination_Condition_Relevant", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameObjectType", "Hover_Offset", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 46, 1},
 {"GameObjectType", "Use_Transported_Object_Bounds_For_Landing_Z", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
-{"GameObjectType", "Tread_Scroll_Rate", 0x8, LedgerState::Stored, "docs/re/xml_reference_index.md", 4, 1},
+{"GameObjectType", "Tread_Scroll_Rate", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 4, 1},
 {"GameObjectType", "Occlusion_Silhouette_Enabled", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 95, 1},
 {"GameObjectType", "Projectile_Types", 0x1e, LedgerState::Consumed, "docs/re/xml_reference_index.md", 190, 1},
 {"GameObjectType", "Projectile_Fire_Recharge_Seconds", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 206, 1},

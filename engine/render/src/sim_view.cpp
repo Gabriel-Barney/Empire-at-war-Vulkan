@@ -1,6 +1,7 @@
 #include "alamo/render/sim_view.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iterator>
 #include <string_view>
@@ -521,6 +522,38 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                 ++st.shield_colored;
             }
         }
+        // #733 TREAD_SCROLL (0x629760 [H]): the Tread_L / Tread_R UVOffset.x from the move since the last drawn frame.
+        // [port] stepped per drawn frame on the interpolated transform (retail: per sim frame); the sum over a tick is the
+        // same for a straight move.
+        if (m->asset && tinfo && tinfo->tread_scroll_rate != 0.0f) {
+            const assets::ModelAsset& ma = *m->asset;
+            int32_t tl = -1, tr = -1;
+            for (size_t i = 0; i < ma.meshes.size(); ++i) {
+                if (tl < 0 && ascii_iequals(ma.meshes[i].name, "Tread_L")) tl = static_cast<int32_t>(i);
+                if (tr < 0 && ascii_iequals(ma.meshes[i].name, "Tread_R")) tr = static_cast<int32_t>(i);
+            }
+            if (tl >= 0) {
+                // 0x629cc0: |Tread_L's position - the model's| in world units [M: the sub-object's bone in the bind pose].
+                const assets::Skeleton& sk = ma.skeleton;
+                const uint32_t b = ma.meshes[static_cast<size_t>(tl)].attach_bone;
+                float d = 0.0f;
+                if (b < sk.bind_world.size() && !sk.bind_world.empty()) {
+                    const assets::Float3 a = sk.bind_world[b].translation(), r = sk.bind_world[0].translation();
+                    const float dx = a.x - r.x, dy = a.y - r.y, dz = a.z - r.z;
+                    d = std::sqrt(dx * dx + dy * dy + dz * dz) * scale;
+                }
+                if (s.tread_init) {
+                    s.tread_offset[0] = tread_scroll_step(s.tread_prev, in.transform, d, 1.0f, tinfo->tread_scroll_rate, s.tread_offset[0]);
+                    s.tread_offset[1] = tread_scroll_step(s.tread_prev, in.transform, d, -1.0f, tinfo->tread_scroll_rate, s.tread_offset[1]);
+                }
+                s.tread_prev = in.transform;
+                s.tread_init = true;
+                s.overrides.push_back({tl, "", "UVOffset", {s.tread_offset[0], 0.0f, 0.0f, 0.0f}});
+                if (tr >= 0) s.overrides.push_back({tr, "", "UVOffset", {s.tread_offset[1], 0.0f, 0.0f, 0.0f}});
+                in.param_overrides = s.overrides;
+                ++st.treads_scrolled;
+            }
+        }
         // bkx1 t05 (BKX1_RENDER_RE §1): the SimpleSpace engine glow - the engine particle proxies by name
         // prefix (pe / pte / pi) hidden or shown on top of the mask above (engine_glow: TURBO picks pte over pe, engines
         // off hide G, ion stun shows pi). Only pi is ever un-hidden here: pe / pte keep the mask above, so a destroyed engine
@@ -812,6 +845,17 @@ std::shared_ptr<assets::ModelAsset> debug_box_model(const std::string& name, flo
     m->bounds = {{-e, -e, -e}, {e, e, e}};
     m->sphere = {{0, 0, 0}, e * 1.7320508f};
     return m;
+}
+
+float tread_scroll_step(const assets::Mat3x4& prev, const assets::Mat3x4& cur, float d, float side, float rate, float offset) {
+    const float x = side * d;
+    float move = 0.0f;
+    for (int r = 0; r < 3; ++r)  // (cur (x, 0, 0) - prev (x, 0, 0)) . -Y(cur)
+        move += ((cur.m[r][0] * x + cur.m[r][3]) - (prev.m[r][0] * x + prev.m[r][3])) * -cur.m[r][1];
+    float v = move * rate + offset;
+    if (v > 1.0f) v = std::fmod(v - 1.0f, 1.0f);
+    else if (v < 0.0f) v = 1.0f - std::fmod(-v, 1.0f);
+    return v;
 }
 
 }  // namespace alamo::render
