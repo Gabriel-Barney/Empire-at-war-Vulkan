@@ -68,6 +68,8 @@ inline std::string (*g_types_patch)(std::string) = nullptr;
 inline std::string (*g_bay_patch)(std::string) = nullptr;
 // #816: the same for S10HardPoints.xml; a patch adds one hard point record (null: none).
 inline std::string (*g_hardpoints_patch)(std::string) = nullptr;
+// #725: the same for S10Factions.xml (null: none).
+inline std::string (*g_factions_patch)(std::string) = nullptr;
 // mcx4 tac2: extra GameConstants children make_data inserts before </GameConstants> (null: none).
 inline const char* g_constants_extra = nullptr;
 // #44 t02: extra files make_data writes under the data root before it indexes the tree (binary models; null: none).
@@ -848,6 +850,7 @@ inline std::unique_ptr<Data> make_data(bool fog = false, bool anim = false, bool
     if (s4)
         factions.insert(factions.find("</Factions>"), " <Faction Name=\"Hostile\"></Faction>\n <Faction Name=\"S10_Natives\"></Faction>\n"
                                                       " <Faction Name=\"S10_Absent\"><Is_Playable>Yes</Is_Playable></Faction>\n");
+    if (g_factions_patch) factions = g_factions_patch(std::move(factions));
     write_file(x / "S10Factions.xml", factions);
     if (!s4) {
         write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
