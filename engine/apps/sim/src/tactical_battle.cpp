@@ -817,7 +817,6 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // -1 without a parent galactic mode's conflict record (0x28a7a0 [M]): a skirmish or a battle built without sides
     // keeps the map owners.
     if (!cfg_.skirmish && (req_.info.defender >= 0 || req_.info.attacker >= 0)) {
-        const objects::GameObjectTypes& types = catalog_->types();
         std::vector<std::pair<objects::ObjectId, int32_t>> sides;
         const objects::ObjectStore& st = mode.primary();
         for (const objects::ObjectHandle h : st.all_objects()) {
