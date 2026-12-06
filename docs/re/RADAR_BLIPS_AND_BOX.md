@@ -168,11 +168,16 @@ does not use a RADARMAP.XML event.
     is set. What `DAT_140b155c4` is (set to 1 by `0x22f10`, cleared by `0x16fa0` / `0x22bf0` / `0x22d80`) is not traced [M];
   - the story blips and the under-attack ping use the `radar_blip` component (sections 1 and 3), not this add.
   - Port: `RadarSettings::use_event_system`; `RadarEvents::add` places nothing when it is off.
-- **`Space_Is_Guide_Rectangle` / `Land_Is_Guide_Rectangle`** (+0xc0 / +0x130, FoC `No` for both) [H read, M use]:
+- **`Space_Is_Guide_Rectangle` / `Land_Is_Guide_Rectangle`** (+0xc0 / +0x130, FoC `No` for both) [H] (#1252):
   - read by the camera-box draw `0x358ea0`: land mode uses +0x130, space mode +0xc0;
-  - with the flag set, the draw zeroes one component of two of the box's four corner points before it hands them to the
-    radar box (`0x26a310`). What that does to the shape is not traced [M];
-  - the port draws the camera footprint (`camera_footprint`), which is FoC's `No` case. The rows stay open.
+  - the Ghidra decompile drops a block here. The disassembly (0x35925c-0x3592f9) shows what happens with the flag set:
+    the draw takes the min and max over the four ground-projected corners and rewrites them as the axis-aligned
+    bounding rectangle: (min x, max y), (max x, max y), (min x, min y), (max x, min y). The zeroed z of corners 0 and 3
+    is part of that rewrite;
+  - in `0x26a310` the third float is the corner's height. It feeds only the centroid z (+0x4b0, no reader found [M]),
+    and the box draw `0x26b700` uses only x and y [H];
+  - Port: `RadarSettings::land_guide_rectangle` / `space_guide_rectangle`. With the flag set, `radar_guide_rectangle`
+    boxes the `tactical_radar_footprint` polygon. With it clear, which is FoC's case, the footprint is drawn as before.
 
 ## Space radar field size and the neutral pads (#1069)
 

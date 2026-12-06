@@ -1227,6 +1227,26 @@ void test_radar() {
         CHECK2(ev.add(off, "Default_Click", 1.0f, 2.0f) == 0 && ev.items().empty());
         CHECK2(ev.add(s, "Default_Click", 1.0f, 2.0f) != 0 && ev.items().size() == 1);
     }
+    {  // #1252 the guide rectangle (0x358ea0 [H]): off by default (FoC No); Yes boxes the footprint
+        // ledger: verifies RadarMapSettings.Land_Is_Guide_Rectangle
+        // ledger: verifies RadarMapSettings.Space_Is_Guide_Rectangle
+        const data::XmlDocument gd = data::XmlDocument::parse(std::string_view(
+            "<RadarMap><RadarMapSettings><Land_Is_Guide_Rectangle>Yes</Land_Is_Guide_Rectangle>"
+            "<Space_Is_Guide_Rectangle>No</Space_Is_Guide_Rectangle></RadarMapSettings></RadarMap>"));
+        RadarSettings g;
+        CHECK2(!s.land_guide_rectangle && !s.space_guide_rectangle && g.parse(gd.root()) && g.land_guide_rectangle &&
+               !g.space_guide_rectangle);
+        RadarFootprint fp;
+        fp.has_polygon = true;
+        fp.count = 4;
+        fp.verts = {Vec2f{-10, 0}, Vec2f{10, 0}, Vec2f{30, 40}, Vec2f{-30, 40}, Vec2f{}};  // the trapezoid
+        radar_guide_rectangle(fp);
+        CHECK2(fp.count == 4 && fp.verts[0].x == -30.0f && fp.verts[0].y == 0.0f && fp.verts[1].x == 30.0f &&
+               fp.verts[2].y == 40.0f && fp.verts[3].x == -30.0f && fp.verts[3].y == 40.0f);
+        RadarFootprint none;
+        radar_guide_rectangle(none);
+        CHECK2(!none.has_polygon && none.count == 0);
+    }
     {  // #1069 (0x2696f0 [H]): the terrain category colour SPACE is the space radar's base fill, wherever it stands.
         const data::XmlDocument sd = data::XmlDocument::parse(std::string_view(
             "<RadarMap><RadarMapSettings><Passability_Color_Settings name=\"Snow\"></Passability_Color_Settings>"
