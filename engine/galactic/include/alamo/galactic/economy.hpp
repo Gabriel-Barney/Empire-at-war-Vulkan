@@ -154,8 +154,10 @@ struct FactionRules {
     std::vector<uint32_t> automatic_corruption_upgrades;
     int32_t base_population_capacity = 0;  // Base_Population_Capacity (+0x2EE8), not in shipped XML; default 0 [H] (A2GAL 2.2)
     int32_t displayed_tech_level_adjustment = 0;  // P4 sim: Displayed_Tech_Level_Adjustment (+0x2FB0; FoC Rebel +1)
-    // REMAINING_GAPS 6.3 base-level info fallback: faction +0x20ac <= the base level -> the level is shown [M: field meaning
-    // and XML tag unknown, not loaded]. Default INT32_MAX = the fallback never fires.
+    // REMAINING_GAPS 6.3 base-level info fallback: Minimum_Visible_Base_Level (faction +0x20ac; #727, readers 0x50b840 /
+    // 0x50c420 / 0x50bf10 [H]) <= the planet's ground / starbase level -> the level is shown (FoC Rebel 1, Empire 3,
+    // Underworld 1). No tag: INT32_MAX, the fallback never fires [port: retail's ctor default 0 is only [M], and 0 would show
+    // level-0 info to every other faction; decision on #727].
     int32_t info_base_level_threshold = INT32_MAX;
     // OI galactic: victory monitor inputs (STRATEGIC_GAPS 1.4). Names as written; indices resolved by
     // load_galactic_rules (kNoIndex = none). Offsets: Home_Planet +0x2AB8, Faction_Leader +0x2AC8,

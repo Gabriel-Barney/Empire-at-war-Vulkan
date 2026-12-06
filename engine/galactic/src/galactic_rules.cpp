@@ -287,6 +287,8 @@ std::vector<FactionRules> load_factions(const FileProvider& provider, std::vecto
             r.is_playable = xv::bool_or(n, "Is_Playable", false);
             r.benefits_from_corruption = xv::bool_or(n, "Benefits_From_Corruption", false);
             r.easily_bribed = xv::bool_or(n, "Easily_Bribed", false);  // mcx4 t05 (MCX4_RE_ANSWERS_GALACTIC Q5.1)
+            // ledger: consumes Faction.Minimum_Visible_Base_Level
+            r.info_base_level_threshold = xv::int_or(n, "Minimum_Visible_Base_Level", INT32_MAX);  // #727
             // mcx4 t07 (Q7.2): code 0x13 float lists (every element appends, MCX1 Q1).
             const auto floats = [&n](std::string_view tag) {
                 std::vector<float> out;
