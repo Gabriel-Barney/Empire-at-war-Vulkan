@@ -272,14 +272,32 @@ bool make_skirmish_galaxy(const GameData& data, const SkirmishSetup& setup, gala
     g.planet_type.assign(planets, planet);
     g.players = {human, ai};
     g.players.insert(g.players.end(), extras.begin(), extras.end());
-    if (neutral.faction != galactic::kNoIndex) g.players.push_back(neutral);
-    // S10 map owners [probe 2026-10-29]: retail skirmish has Neutral and Hostile players besides the slots; map objects
-    // resolve their owner by faction (TacticalBattle::bt_map_owner), natives without a player go to Hostile.
-    galactic::PlayerSetup hostile;
-    hostile.faction = rules.native_owner_faction();  // by data (FoC: Hostile)
-    bool hostile_slot = hostile.faction == human.faction || hostile.faction == ai.faction;
-    for (const galactic::PlayerSetup& x : extras) hostile_slot = hostile_slot || hostile.faction == x.faction;
-    if (hostile.faction != galactic::kNoIndex && !hostile_slot) g.players.push_back(hostile);
+    // #699 (0x2926c0 [H]): after the slots, one player per faction with Create_Player_In_Multiplayer_Games that is not
+    // Is_Playable, in faction-table order (FoC: Pirates, Neutral, Hostile, Sarlacc, Hutts). Map objects resolve their owner by
+    // faction (TacticalBattle::bt_map_owner); in a skirmish a native faction's objects go to Hostile.
+    // [port] retail numbers these players from the lobby array's entry count (0x2926c0 reads *(DAT_140b155e8 + 0x10)), so a
+    // map with open slots has a player per open entry before them (#685: the S10 probe's Neutral 3 / Hostile 6 fit 4 entries
+    // [M]). The port has no players for open slots: its extras start right after the filled slots, in the same order.
+    auto is_slot = [&](uint32_t f) {
+        bool slot = f == human.faction || f == ai.faction;
+        for (const galactic::PlayerSetup& x : extras) slot = slot || f == x.faction;
+        return slot;
+    };
+    if (const std::vector<uint32_t> mp = rules.multiplayer_extra_factions(); !mp.empty()) {
+        for (const uint32_t f : mp)
+            if (!is_slot(f)) {
+                galactic::PlayerSetup p;
+                p.faction = f;
+                g.players.push_back(p);
+            }
+    } else {
+        // [port] data that sets the tag on no faction: the earlier Neutral + Hostile pair (S10 map owners
+        // [probe 2026-10-29]), so a map's neutral and native objects still have owners.
+        if (neutral.faction != galactic::kNoIndex) g.players.push_back(neutral);
+        galactic::PlayerSetup hostile;
+        hostile.faction = rules.native_owner_faction();  // by data (FoC: Hostile)
+        if (hostile.faction != galactic::kNoIndex && !is_slot(hostile.faction)) g.players.push_back(hostile);
+    }
     auto add = [&](int32_t player, PlanetIndex at, const std::vector<std::string>& names, const std::string& faction, bool ground = false) {
         const std::vector<std::string> list =
             !names.empty() ? names : ground ? default_skirmish_ground(data, faction) : default_skirmish_fleet(data, faction);

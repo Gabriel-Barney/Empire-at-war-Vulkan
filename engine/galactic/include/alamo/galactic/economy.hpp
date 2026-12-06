@@ -136,6 +136,7 @@ struct FactionRules {
     bool is_neutral = false;                // Is_Neutral (+0x108)
     bool can_control_planets = false;       // Can_Control_Planets (+0x109)
     bool is_playable = false;               // Is_Playable (+0x20a8)
+    bool create_player_mp = false;          // Create_Player_In_Multiplayer_Games (+0x2ee0, ctor 0x33b9cd: No)
     bool benefits_from_corruption = false;  // Benefits_From_Corruption (+0x10b)
     bool easily_bribed = false;             // Easily_Bribed (+0x10c): its planets charge Cheap_Bribe_Cost (Q5.1)
     bool debug_switchable = false;          // Is_Debug_Switchable_To (+0x10a): story SWITCH_SIDES steps to it (mcx6)

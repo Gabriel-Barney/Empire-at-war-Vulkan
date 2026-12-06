@@ -1163,12 +1163,20 @@ int32_t TacticalBattle::bt_map_owner(uint32_t raw) const {
     // -> Hostile in skirmish). [inferred] "native" = a faction neither Is_Playable nor Is_Neutral; the Hostile player =
     // the first player of GalacticRules::native_owner_faction (by data; FoC: Hostile). Anything else without a
     // player: -1 (dropped as an unknown id).
+    // #685 row 3: the skirmish list now holds a player per Create_Player_In_Multiplayer_Games faction (Pirates, Sarlacc,
+    // Hutts too), but the same probe shows the raw-7 (Hutts) PYNGANI_SPAWN_HOUSE owned by the Hostile player (id 6, Find_Player
+    // ("Hostile")) with a Hutts player present (id 8 on its 4-entry lobby) [M]. [port] So a native faction's object goes to
+    // the Hostile player first in a skirmish (cfg_.skirmish), its own player only when there is no Hostile player: the
+    // owners are those before #685. A campaign keeps the faction's own player first.
     const auto& ps = galaxy_->players();
     const auto& fs = galaxy_->rules().factions;
+    const bool native_raw = cfg_.skirmish && raw < fs.size() && !fs[raw].is_playable && !fs[raw].is_neutral;
+    const uint32_t native = galaxy_->rules().native_owner_faction();
+    for (size_t p = 0; native_raw && native != galactic::kNoIndex && p < ps.size(); ++p)
+        if (ps[p].faction == native) return static_cast<int32_t>(p);
     for (size_t p = 0; p < ps.size(); ++p)
         if (ps[p].faction == raw) return static_cast<int32_t>(p);
     if (raw >= fs.size() || fs[raw].is_playable || fs[raw].is_neutral) return -1;
-    const uint32_t native = galaxy_->rules().native_owner_faction();
     for (size_t p = 0; native != galactic::kNoIndex && p < ps.size(); ++p)
         if (ps[p].faction == native) return static_cast<int32_t>(p);
     return -1;
