@@ -173,6 +173,13 @@ uint32_t GalacticRules::neutral_faction() const {
     return kNoIndex;
 }
 
+std::vector<uint32_t> GalacticRules::multiplayer_extra_factions() const {
+    std::vector<uint32_t> out;
+    for (size_t i = 0; i < factions.size(); ++i)
+        if (factions[i].create_player_mp && !factions[i].is_playable) out.push_back(static_cast<uint32_t>(i));
+    return out;
+}
+
 uint32_t GalacticRules::native_owner_faction() const {
     for (size_t i = 0; i < factions.size(); ++i)
         if (!factions[i].is_playable && !factions[i].is_neutral && !factions[i].can_control_planets) return static_cast<uint32_t>(i);
@@ -292,6 +299,7 @@ std::vector<FactionRules> load_factions(const FileProvider& provider, std::vecto
             r.is_neutral = xv::bool_or(n, "Is_Neutral", false);
             r.can_control_planets = xv::bool_or(n, "Can_Control_Planets", false);
             r.is_playable = xv::bool_or(n, "Is_Playable", false);
+            r.create_player_mp = xv::bool_or(n, "Create_Player_In_Multiplayer_Games", false);  // ledger: consumes Faction.Create_Player_In_Multiplayer_Games
             r.benefits_from_corruption = xv::bool_or(n, "Benefits_From_Corruption", false);
             r.easily_bribed = xv::bool_or(n, "Easily_Bribed", false);  // mcx4 t05 (MCX4_RE_ANSWERS_GALACTIC Q5.1)
             // ledger: consumes Faction.Minimum_Visible_Base_Level
