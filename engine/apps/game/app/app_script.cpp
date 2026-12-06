@@ -130,7 +130,66 @@ ScriptStep step_select_game_type(int32_t type) {
 // [port: Gabriel, 2026-11-13] a new campaign opens the mission holocron by itself once its first chapter is added, and
 // the open summary holds the ticks: wait until that has happened (or the campaign added no chapter early on), then close
 // the summary with its Close button like a player. Nothing to do when it never opened.
+// #699: a step that runs `step` only when `dialog` is open at its first frame (else it is skipped).
+ScriptStep step_if_open(std::string dialog, ScriptStep step) {
+    auto skip = std::make_shared<bool>(false);
+    auto checked = std::make_shared<bool>(false);
+    return {step.name + " (if open)", [dialog, skip, checked, run = std::move(step.run)](AppProbe& a, ui::InputFrame& f) {
+                if (!*checked) {
+                    *checked = true;
+                    *skip = a.ui().gui.find(dialog) == nullptr;
+                }
+                return *skip || run(a, f);
+            },
+            step.timeout_frames};
+}
+
+// As step_if_open, and skipped too when the open dialog has no `control` (a mod's own GUIDIALOGS.RC may drop it).
+ScriptStep step_if_control(std::string dialog, std::string control, ScriptStep step) {
+    auto skip = std::make_shared<bool>(false);
+    auto checked = std::make_shared<bool>(false);
+    return {step.name + " (if present)", [dialog, control, skip, checked, run = std::move(step.run)](AppProbe& a, ui::InputFrame& f) {
+                if (!*checked) {
+                    *checked = true;
+                    const ui::GuiDialog* d = a.ui().gui.find(dialog);
+                    *skip = d == nullptr || d->get(control) == nullptr;
+                }
+                return *skip || run(a, f);
+            },
+            step.timeout_frames};
+}
+
+// #699: some mods open a pick of their own at campaign start through the Neutralize_Hero dialog (Fall of the Republic:
+// a dummy structure's Neutralize_Hero_Ability is its era / GC choice popup, and the GC script waits for the answer).
+// Answer it like a player: the first row, then Neutralize; the dialog's Cancel if that left it open.
+void answer_campaign_start_pick(std::vector<ScriptStep>& s) {
+    const char* d = ui::dlg::kNeutralizeHero;
+    s.push_back(step_if_control(d, "IDC_NEUTRALIZE_HERO_LISTBOX", step_select_row(d, "IDC_NEUTRALIZE_HERO_LISTBOX", [](AppProbe&) { return size_t{0}; })));
+    s.push_back(step_if_control(d, "IDC_NEUTRALIZE_HERO_BUTTON", step_click_control(d, "IDC_NEUTRALIZE_HERO_BUTTON")));
+    s.push_back(step_wait("campaign-start pick answered", [d, n = std::make_shared<uint32_t>(0)](AppProbe& a) {
+                              return a.ui().gui.find(d) == nullptr || ++*n > 30;
+                          }, 60));
+    s.push_back(step_if_control(d, "IDC_NEUTRALIZE_HERO_CANCEL_BUTTON", step_click_control(d, "IDC_NEUTRALIZE_HERO_CANCEL_BUTTON")));
+    // A mod's own GUIDIALOGS.RC may give the dialog no buttons (FotR: the list only). Retail's handler 0xd2250 picks only
+    // on IDC_NEUTRALIZE_HERO_BUTTON and closes on its other event kind [M: Esc]; the port's Esc is the dialog's Cancel.
+    s.push_back(step_if_open(d, step_key("close the campaign-start pick (Esc)", ui::vk::kEscape)));
+    // FotR's story pauses the galaxy around its start pick (PAUSE_GALACTIC_GAME); a player resumes with the Pause key.
+    ScriptStep key = step_key("resume a story-paused galaxy (Pause)", ui::vk::kPause);
+    auto checked = std::make_shared<int>(0);  // 0 unchecked, 1 paused (press), 2 not paused (skip)
+    s.push_back({key.name, [checked, run = std::move(key.run)](AppProbe& a, ui::InputFrame& f) {
+                     if (*checked == 0) *checked = a.session() && a.session()->pause_requested() ? 1 : 2;
+                     return *checked == 2 || run(a, f);
+                 },
+                 key.timeout_frames});
+    s.push_back(step_wait("galaxy running", [](AppProbe& a) { return a.session() && !a.session()->pause_requested(); }, 120));
+}
+
 void close_auto_holocron(std::vector<ScriptStep>& s) {
+    // #699: a mod's campaign-start pick (IDD_NEUTRALIZE_HERO_DIALOG) holds the holocron; answer it first.
+    s.push_back(step_wait("campaign-start holocron or pick", [](AppProbe& a) {
+                              return !a.summary_auto_open() || a.ui().gui.find(ui::dlg::kNeutralizeHero) != nullptr;
+                          }, 600));
+    answer_campaign_start_pick(s);
     s.push_back(step_wait("campaign-start holocron settled", [](AppProbe& a) { return !a.summary_auto_open(); }, 600));
     ScriptStep click = step_click_control(ui::dlg::kStorySummary, "IDC_SUMMARY_DIALOG_CLOSE_BUTTON");
     auto skip = std::make_shared<bool>(false);

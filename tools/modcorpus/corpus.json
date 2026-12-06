@@ -24,7 +24,7 @@
       "campaign": "Sandbox_Rimward_Republic",
       "skirmish_args": ["--human", "Rebel"],
       "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Sandbox_Rimward_Republic"},
-      "blockers": ["2026-11-27 (#699): G2; the runs pass (0 Lua errors, 4-worker equal) and smoke_skirmish 86 of 86", "smoke_campaign stops at step 27 of 110 ('paused' after the pause key): the campaign-start IDD_NEUTRALIZE_HERO_DIALOG stays open (the holoscript's own 'paused' step timed out on it too) and the session does not pause under it; UI smoke flow, routed to the UI lane", "the static honour gaps (#77 tag-ledger tickets)"],
+      "blockers": ["2026-12-05 (#699): G2; space, land and galactic runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91 and smoke_campaign 119 of 119 (the smoke closes the mod's button-less campaign-start IDD_NEUTRALIZE_HERO_DIALOG with Esc and resumes the galaxy its story paused)", "G3 is held only by the static part of the load report: 133 honour gaps (first GameObjectType.Camera_Aligned; #77 tag-ledger tickets) and binding_unconsumed EvaluateTypeList"],
       "accept": [
         {"blocker": "^galactic: no AI orders$",
          "why": "the sandbox starts every player at AI_Player_Control None; the GC master script switches the AI on only after the human answers its HISTORICAL_GC_CHOICE popup, which a headless AI-only run never does",
