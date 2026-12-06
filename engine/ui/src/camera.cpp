@@ -266,7 +266,16 @@ UiConstants parse_ui_constants(const data::XmlNode& g) {
     read_v3(g, "Starting_Galactic_Camera_Position", c.start_position);
     read_f(g, "MinimumDragDistance", u.minimum_drag_distance);
     read_f(g, "MinimumDragSelectDistance", u.minimum_drag_select_distance);
+    // ledger: consumes GameConstants.Land_Tactical_Camera_Locked
+    read_b(g, "Land_Tactical_Camera_Locked", u.land_camera_locked);
+    // ledger: consumes GameConstants.Space_Tactical_Camera_Locked
+    read_b(g, "Space_Tactical_Camera_Locked", u.space_camera_locked);
     return u;
+}
+
+std::string_view tactical_camera_name(bool space, const UiConstants& u) {
+    if (!(space ? u.space_camera_locked : u.land_camera_locked)) return "Unlocked";
+    return space ? "Space_Mode" : "Land_Mode";
 }
 
 // ---- shared helpers: camera_detail.hpp ---------------------------------------------------------------

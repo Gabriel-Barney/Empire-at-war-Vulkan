@@ -75,6 +75,11 @@ bool parse_fog_colors(const data::XmlNode& root, FogColors& out) {
     color("SetupPhaseFOWColor", out.setup_fog);
     color("SpaceFOWColor", out.space_fog);
     color("SpaceReinforceFOWColor", out.space_reinforce_fog);
+    // ledger: consumes GameConstants.SpaceFOWHeight
+    if (const data::XmlNode h = root.child("SpaceFOWHeight")) {
+        float z = 0.0f;
+        if (data::parse_floats(h.text_trimmed(), &z, 1) == 1 && std::isfinite(z)) out.space_fow_height = z;
+    }
     return true;
 }
 

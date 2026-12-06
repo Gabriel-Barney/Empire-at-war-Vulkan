@@ -318,6 +318,13 @@ void WorldRenderer::set_fow_box(float x0, float y0, float x1, float y1) {
     ++fow_box_gen_;  // the space plane buffers are rewritten lazily, each in its own frame slot
 }
 
+void WorldRenderer::set_space_fow_height(float z) {
+    if (!std::isfinite(z) || z == space_fow_height_) return;
+    space_fow_height_ = z;
+    // as a new box: each slot rewrites its plane buffer when it next records (no box yet: the first write reads it)
+    if (fow_box_gen_ != 0) ++fow_box_gen_;
+}
+
 // Space FOW plane (legacy docs/re/DECORATIONS.md 2.7): the box at SpaceFOWHeight, PrimVert, white. Grid UV = 200 repeats across the
 // box: SpaceFogOfWar.fxo's stage-1 texture transform is FOW_TEX_U / FOW_TEX_V x 200 without their translation over
 // camera-space texgen, i.e. u = 200 x / (x1 - x0), v = -200 y / (y1 - y0) [M: FXO expression; the port feeds the grid
@@ -341,7 +348,7 @@ bool WorldRenderer::write_space_plane(uint32_t slot) {
     for (int i = 0; i < 6; ++i) {
         pv[i].position[0] = c[i][0];
         pv[i].position[1] = c[i][1];
-        pv[i].position[2] = terrain::kSpaceFowHeight;
+        pv[i].position[2] = space_fow_height_;  // #734 SpaceFOWHeight
         pv[i].color[0] = pv[i].color[1] = pv[i].color[2] = pv[i].color[3] = 0xFF;
         pv[i].texcoord[0] = c[i][0] * gu;
         pv[i].texcoord[1] = c[i][1] * gv;

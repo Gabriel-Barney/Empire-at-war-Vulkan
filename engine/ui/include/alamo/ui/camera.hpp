@@ -179,9 +179,15 @@ struct UiConstants {
     ScrollConstants strategic{2, 400, 80, 50, 2.0f};
     GalacticCameraConstants galactic;
     float minimum_drag_distance = 4.0f, minimum_drag_select_distance = 100.0f;
+    // #734 Land_ / Space_Tactical_Camera_Locked (0x3b81b0 / 0x3b8cd0, 0x4d7820 / 0x4d7da0 / 0x4d80b0 -> 0x2cee30 [H]):
+    // locked = the mode's TacticalCameras.xml record, else the Unlocked one (tactical_camera_name). FoC: both True.
+    bool land_camera_locked = true, space_camera_locked = true;
 };
 // Reads the fields above from the <GameConstants> root (missing ones keep their defaults).
 UiConstants parse_ui_constants(const data::XmlNode& game_constants_root);
+// #734 the TacticalCameras.xml record a tactical battle uses: "Space_Mode" / "Land_Mode", or "Unlocked" when that
+// mode's *_Tactical_Camera_Locked is false.
+std::string_view tactical_camera_name(bool space, const UiConstants& u);
 
 // Camera look-at limits. Land: the map's playable box; space: the 0x103 camera box (SPACE_AND_OPEN A.1); galactic: the
 // union of the planets' boxes (galactic_scroll_box).

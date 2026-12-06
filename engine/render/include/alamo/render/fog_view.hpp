@@ -80,8 +80,11 @@ struct FogColors {
     uint32_t setup_fog = terrain::kSetupPhaseFowColor;       // SetupPhaseFOWColor
     uint32_t space_fog = terrain::kSpaceFowColor;            // SpaceFOWColor
     uint32_t space_reinforce_fog = terrain::kSpaceReinforceFowColor;  // SpaceReinforceFOWColor (palette 3: reinforcement overlay)
+    // #734 SpaceFOWHeight (0x4d7d10 / 0x4d8de0 -> 0x7dae70 [H]): z of the space fog plane, normal (0, 0, 1) (FoC -80).
+    float space_fow_height = terrain::kSpaceFowHeight;
 };
-// Reads the four colours from GameConstants.xml text (missing / malformed tags keep `out`'s values). False without a root.
+// Reads the four colours and SpaceFOWHeight from GameConstants.xml text (missing / malformed tags keep `out`'s values).
+// False without a root.
 bool parse_fog_colors(std::span<const uint8_t> game_constants_xml, FogColors& out);
 // the same from the parsed <GameConstants> root (GameDatabase::constants().element); false for a null root.
 bool parse_fog_colors(const data::XmlNode& game_constants_root, FogColors& out);
