@@ -1004,7 +1004,7 @@
 {"GameConstants", "Camera_Stop_Left", 0x8, LedgerState::RetailUnused, "docs/re/unused_fields.md GameConstants.Camera_Stop_Left", 3, 1},
 {"GameConstants", "Camera_Stop_Right", 0x8, LedgerState::RetailUnused, "docs/re/unused_fields.md GameConstants.Camera_Stop_Right", 3, 1},
 {"GameConstants", "Camera_Z_Position", 0x8, LedgerState::RetailUnused, "docs/re/unused_fields.md GameConstants.Camera_Z_Position", 3, 1},
-{"GameConstants", "Fleet_Movement_Line_Texture_Name", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 3, 1},
+{"GameConstants", "Fleet_Movement_Line_Texture_Name", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 3, 1},
 {"GameConstants", "Fleet_Hyperspace_Band_Texture_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"GameConstants", "LoopWaypointLineTextureName", 0x17, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameConstants.LoopWaypointLineTextureName", 1, 1},
 {"GameConstants", "WaypointLineTextureName", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},

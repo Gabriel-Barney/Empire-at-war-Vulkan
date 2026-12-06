@@ -62,6 +62,11 @@ struct FakeModels final : render::GalacticModelSource {
     std::map<std::string, render::GpuModel> by_name;
     std::map<uint64_t, render::GpuModel> prims;
     std::vector<std::string> asked;
+    std::vector<std::string> line_textures;  // line() calls, in order
+    const render::GpuModel* line(const std::string& texture, uint32_t rgba) override {
+        line_textures.push_back(texture);
+        return primitive(render::GalacticPrimitive::Line, rgba);
+    }
     const render::GpuModel* model(const std::string& name) override {
         if (name.empty()) return nullptr;
         render::GalacticPrimitive k{};
@@ -1109,8 +1114,29 @@ static void test_fleets_and_selection(const render::GalacticWorld& w) {
         o.set_selection(sel);
         std::vector<render::Instance> ofg, obg;
         render::GalacticViewStats os;
+        {  // #734 Fleet_Movement_Line_Texture_Name (0x435c30): the fleet line's texture, width 2.0 x corruption_width_scale
+            // ledger: verifies GameConstants.Fleet_Movement_Line_Texture_Name
+            const data::XmlDocument fl = data::XmlDocument::parse(std::string_view(
+                "<GameConstants><Fleet_Movement_Line_Texture_Name> fleetmoveline.tga </Fleet_Movement_Line_Texture_Name>"
+                "</GameConstants>"));
+            CHECK(render::CorruptionPathSettings{}.fleet_line_texture == "w_galaxy_line.tga");
+            o.options().corruption_path = render::load_corruption_path_settings(fl.root());
+            CHECK(o.options().corruption_path.fleet_line_texture == "fleetmoveline.tga");
+            models.line_textures.clear();
+        }
         o.build(fr, models, ofg, obg, &os);
         CHECK(os.routes == 1 && os.rings == 1 && os.fleet_lines == 1 && os.selection == 1);
+        {
+            CHECK(std::count(models.line_textures.begin(), models.line_textures.end(), std::string("fleetmoveline.tga")) == 1);
+            bool seen = false;
+            for (const render::Instance& in : ofg) {
+                const float sx = in.transform.m[0][1], sy = in.transform.m[1][1], sz = in.transform.m[2][1];
+                if (in.model == models.line("fleetmoveline.tga", render::rgba8_of(fr.fleets[1].team_color)) &&
+                    near(std::sqrt(sx * sx + sy * sy + sz * sz), 2.0f * o.options().corruption_width_scale))
+                    seen = true;
+            }
+            CHECK(seen);
+        }
         o.set_route_zoom(0.125f);
         o.build(fr, models, ofg, obg, &os);
         CHECK(os.routes == 1 && os.rings == 1 && os.fleet_lines == 1 && os.selection == 1);

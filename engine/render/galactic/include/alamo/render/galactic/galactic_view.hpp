@@ -20,9 +20,9 @@
 //               owner colour, only while in transit (GALAXY_MAP_PRESENTATION §2.1: no fleet model at orbiting planets,
 //               the HUD buttons stand for those): at the sim position, model +Y along the hop (the three Fleet_ALT0
 //               darts taper to +Y [inferred]). One _ALT only (Instance::alt): ALT1 (gold scrolling dot + glow) when
-//               kGalFleetStealthed, else ALT0 (dotted, Colorization = owner colour). [port] a thin line in the owner
-//               colour from a moving fleet to its hop target (Fleet_Movement_Line_Texture_Name exists, its geometry is
-//               not documented).
+//               kGalFleetStealthed, else ALT0 (dotted, Colorization = owner colour). #734 the movement line (0x435c30
+//               [H]): a Fleet_Movement_Line_Texture_Name line in the owner colour, width 2.0 to the line builder, from
+//               the fleet to the hop target's bounding sphere [port: planet radius x 1.15 stands in for the sphere].
 //   selection   GALAXY_MAP_PRESENTATION §3: the planet-selection model w_planet_select_neutral.alo (notched ring r 26.4,
 //               dotted ring r 77.42, darken disc r 146; bones tilted, so the rings read as ellipses) at the selected
 //               planet (GalacticSelection, set by the host every frame), axes X = screen right, Z = toward the
@@ -198,6 +198,7 @@ RouteClass classify_route(std::span<const GalacticPlanetSnap> planets, const Gal
 // FIXPASS_GALACTIC §3.2 corruption path lines (0x3f4b50; GameConstants, FoC values as defaults).
 struct CorruptionPathSettings {
     std::string texture = "w_galaxy_line.tga";       // Fleet_Hyperspace_Band_Texture_Name
+    std::string fleet_line_texture = "w_galaxy_line.tga";  // #734 Fleet_Movement_Line_Texture_Name (0x435c30 [H])
     float width = 16.0f;                              // Corruption_Path_Width
     uint8_t color[4] = {36, 36, 0, 255};              // Corruption_Path_Color
     Vec3 offset{0, 0, 0};                             // Corruption_Path_Offset
@@ -240,7 +241,6 @@ struct GalacticViewOptions {
     // ui_005_gc_running.png (1 world unit is about 4.2 px there) [inferred].
     float route_width_scale = 1.0f;
     float corruption_width_scale = 0.25f;  // [port] world width = Corruption_Path_Width x this
-    float fleet_line_width = 0.4f;      // [port]
     // [port] Route sparks (the block's spark texture, motion untraced): one bright dash per route moving a -> b at
     // spark_speed world units per galactic frame, spark_length long, <Width> x spark_width_scale wide.
     float spark_speed = 0.6f, spark_length = 2.0f, spark_width_scale = 0.5f;
