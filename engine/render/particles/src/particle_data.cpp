@@ -106,9 +106,19 @@ float Shape::extent() const {
         }
         case 2: return std::fabs(cube_half) * 1.7320508f;
         case 3: return std::fabs(sphere_radius);
-        case 4: return std::sqrt(cylinder_radius * cylinder_radius + cylinder_height * cylinder_height);
+        case 4:
+        case 5: return std::sqrt(cylinder_radius * cylinder_radius + cylinder_height * cylinder_height);  // 0x1a59e0 [H]
         default: return std::sqrt(point[0] * point[0] + point[1] * point[1] + point[2] * point[2]);
     }
+}
+
+std::array<float, 3> shape_kind5_sample(float radius, float length, float fraction, bool surface, const float (&u)[4]) {
+    const float angle = u[0] * 6.2831853f;
+    float s = u[1] * fraction * 0.5f;
+    if (u[2] < 0.5f) s = 1.0f - s;
+    const float rmax = (2.0f * s - 1.0f) * (2.0f * s - 1.0f) * radius;
+    const float r = surface ? rmax : u[3] * rmax;
+    return {-r * std::sin(angle), r * std::cos(angle), s * length};
 }
 
 bool EmitterDef::sorted() const {

@@ -183,6 +183,7 @@ private:
     // Underworld corruption smoke (render agent host ask 3): the galactic map's own particle world; the effects of
     // galactic_corruption_effects are synced by key every frame (each Particle type's Galactic_Model_Name).
     render::GalacticCorruptionSettings corruption_;
+    render::GalacticCorruptionLineGrowth corruption_lines_;  // #1215 per-line grow fractions
     std::vector<render::GalacticCorruptionEffect> corruption_fx_;
     double last_frame_s_ = -1.0;
 #ifdef ALAMO_PARTICLES_HAVE_SIM

@@ -1168,11 +1168,24 @@ GalacticCorruptionSettings load_galactic_corruption_settings(const data::XmlNode
         s.brightness[0] = b[0];
         s.brightness[1] = b[1];
     }
+    // #1215: a missing or unparsable tag keeps the FoC value.
+    auto one = [&](const char* tag, float& v) {
+        float x = 0.0f;
+        if (parse_float_list(root.child_text(tag), &x, 1) == 1 && std::isfinite(x)) v = x;
+    };
+    one("Corruption_Line_Radius", s.line_radius);
+    one("Corruption_Line_Start_End_Offset", s.line_offset);
+    one("Corruption_Line_Grow_Seconds", s.line_grow_seconds);
+    // As load_corruption_path_settings: a GameConstants without the tag has the default 1.0 (0x2c91c0).
+    float d = 0.0f;
+    if (root.child_text("MaximumFleetMovementDistance").empty()) s.neighbour_distance = 1.0f;
+    else if (parse_float_list(root.child_text("MaximumFleetMovementDistance"), &d, 1) == 1 && std::isfinite(d) && d >= 0.0f)
+        s.neighbour_distance = d;
     return s;
 }
 
 void galactic_corruption_effects(const GalacticFrame& frame, const GalacticCorruptionSettings& s,
-                                 std::vector<GalacticCorruptionEffect>& out) {
+                                 std::vector<GalacticCorruptionEffect>& out, GalacticCorruptionLineGrowth* growth, float dt) {
     out.clear();
     const std::span<const GalacticPlanetSnap> planets(frame.planets);
     for (size_t i = 0; i < planets.size(); ++i) {
@@ -1193,25 +1206,65 @@ void galactic_corruption_effects(const GalacticFrame& frame, const GalacticCorru
         }
         out.push_back(e);
     }
-    for (size_t i = 0; i < frame.routes.size(); ++i) {
-        const GalacticRouteSnap& r = frame.routes[i];
-        // Midpoint line particles between two corrupted planets (§3.2; untinted). [port] trade routes only, both ends
-        // visible, corrupted (kGalCorrupted).
-        if ((r.flags & kGalRouteHidden) || r.a >= planets.size() || r.b >= planets.size()) continue;
-        const GalacticPlanetSnap& ea = planets[r.a];
-        const GalacticPlanetSnap& eb = planets[r.b];
-        if (((ea.flags | eb.flags) & kGalFogged) || !(ea.flags & kGalCorrupted) || !(eb.flags & kGalCorrupted)) continue;
-        const Vec3 pa = planets[r.a].position, pb = planets[r.b].position;
-        const Vec3 d = sub(pb, pa);
-        const float len = len3(d);
-        GalacticCorruptionEffect e;
-        e.key = galactic_corruption_route_key(static_cast<uint32_t>(i));
-        e.type = &s.line_particle;
-        e.line = true;
-        // Local +X along the route: the facing is the route turned -90 degrees about up (object_transform: X = up x facing).
-        e.transform = object_transform(mul(add(pa, pb), 0.5f), len > 0.0f ? Vec3{d.y / len, -d.x / len, 0.0f} : kIdentityFacing, 1.0f);
-        out.push_back(e);
+    // #1215 lines between corrupted A* neighbours (0x3ff230 / 0x3fbfe0).
+    const size_t n = planets.size();
+    auto line_end = [&](size_t r) {
+        const uint32_t f = planets[r].flags;
+        return (f & kGalCorrupted) && !(f & kGalFogged);
+    };
+    std::vector<uint8_t> routed(n * n, 0);  // 1 route, 2 hidden route
+    for (const GalacticRouteSnap& r : frame.routes) {
+        if (r.a >= n || r.b >= n) continue;
+        const uint8_t v = (r.flags & kGalRouteHidden) ? 2 : 1;
+        uint8_t& ab = routed[size_t{r.a} * n + r.b];
+        uint8_t& ba = routed[size_t{r.b} * n + r.a];
+        ab = ba = (ab == 1 || v == 1) ? 1 : 2;  // a visible route wins
     }
+    const float d2max = s.neighbour_distance * s.neighbour_distance;
+    const float step = s.line_grow_seconds > 0.0f ? std::max(dt, 0.0f) / s.line_grow_seconds : 1.0f;
+    std::map<uint64_t, float> next;
+    for (size_t a = 0; a < n; ++a) {
+        if (!line_end(a)) continue;
+        for (size_t b = a + 1; b < n; ++b) {
+            if (!line_end(b)) continue;
+            const Vec3 pa = planets[a].position;
+            const Vec3 d = sub(planets[b].position, pa);
+            const float d2 = dot(d, d);
+            const uint8_t link = routed[a * n + b];
+            if (link == 2 || (link == 0 && !(d2 <= d2max))) continue;  // [port] a fogged span hides its line
+            const float len = std::sqrt(d2);
+            if (!(len > 0.0f)) continue;
+            const Vec3 z = mul(d, 1.0f / len);
+            // Any basis around Z (the kind-5 sampler's angle is uniform, so the roll does not show).
+            const Vec3 ref = std::abs(z.z) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+            Vec3 x = cross(ref, z);
+            x = mul(x, 1.0f / len3(x));
+            const Vec3 y = cross(z, x);
+            const Vec3 o = add(pa, mul(z, s.line_offset));
+            GalacticCorruptionEffect e;
+            e.key = galactic_corruption_line_key(static_cast<uint32_t>(a), static_cast<uint32_t>(b));
+            e.type = &s.line_particle;
+            e.line = true;
+            const Vec3 cols[3] = {x, y, z};
+            for (int c = 0; c < 3; ++c) {
+                e.transform.m[0][c] = cols[c].x;
+                e.transform.m[1][c] = cols[c].y;
+                e.transform.m[2][c] = cols[c].z;
+            }
+            e.transform.m[0][3] = o.x;
+            e.transform.m[1][3] = o.y;
+            e.transform.m[2][3] = o.z;
+            e.line_radius = s.line_radius;
+            e.line_length = len - 2.0f * s.line_offset;  // no clamp, as retail
+            if (growth) {
+                const auto it = growth->fraction.find(e.key);
+                e.line_fraction = it == growth->fraction.end() ? 0.0f : it->second;
+                next[e.key] = std::min(1.0f, e.line_fraction + step);
+            }
+            out.push_back(e);
+        }
+    }
+    if (growth) growth->fraction = std::move(next);
 }
 
 Lighting galactic_lighting(const GalacticLightSettings& s, float zoom) {

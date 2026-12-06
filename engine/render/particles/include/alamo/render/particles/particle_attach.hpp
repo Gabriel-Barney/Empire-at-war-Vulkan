@@ -49,6 +49,9 @@ public:
     // every live system of owner `key` (after its sync_effect): colour RGBA = brightness (index 4), emission = scale
     // (index 1), detail = energy (index 0). Unknown keys are ignored.
     void set_effect_scalars(uint64_t key, float brightness, float scale, float energy);
+    // #1215 the corruption line (0x3fbfe0 -> 0x172df0, every frame): ParticleWorld::set_line_shape on every live system
+    // of owner `key`. Unknown keys are ignored.
+    void set_effect_line_shape(uint64_t key, float radius, float length, float fraction);
     ParticleLibrary& library() { return *lib_; }
     void end();
     void clear();  // releases every owner

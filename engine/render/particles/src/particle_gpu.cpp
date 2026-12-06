@@ -71,7 +71,7 @@ enum : uint32_t {
     kFColorUniform = 32u, kFWeather = 64u, kFTail = 128u, kFAdditiveFade = 256u, kFTriangle = 512u,
     kFGroundKill = 1024u, kFGroundBounce = 2048u,  // ground behaviour 1 / 2
 };
-enum : uint32_t { kEParent = 1u, kESorted = 2u };
+enum : uint32_t { kEParent = 1u, kESorted = 2u, kELineShape = 8u };
 
 ShapeGpu shape_gpu(const Shape& s) {
     ShapeGpu g{};
@@ -87,6 +87,7 @@ ShapeGpu shape_gpu(const Shape& s) {
     g.b[3] = s.sphere_radius;
     g.c[3] = s.cylinder_radius;
     g.d[0] = s.cylinder_height;
+    if (s.kind == 5u) g.c[0] = 1.0f;  // #1215: the runtime shape's fraction (+0x34) is 1 unless overridden (0x1619b0 [H])
     return g;
 }
 
@@ -649,6 +650,12 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             g.vel_d[2] = pe.velocity.z;
             g.vel_d[3] = pe.d;  // the system's own step (throttled systems step with their gathered d)
             for (float& c : g.color) c = 1.0f;
+            if (pe.line_shape) {  // #1215 (0x172df0): update only: the colour slot carries radius, length, fraction
+                g.info[3] |= kELineShape;
+                g.color[0] = pe.line[0];
+                g.color[1] = pe.line[1];
+                g.color[2] = pe.line[2];
+            }
             ems.push_back(g);
             for (uint32_t o = 0; o < pe.pool; o += 64) {
                 groups.push_back(static_cast<uint32_t>(i));

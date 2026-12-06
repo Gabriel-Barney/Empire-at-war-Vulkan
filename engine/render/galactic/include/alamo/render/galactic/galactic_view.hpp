@@ -393,6 +393,12 @@ struct GalacticCorruptionSettings {
     std::string planet_particle = "Heavy_Galactic_Corruption_Particles";
     std::string line_particle = "Galactic_Corruption_Line_Particles";
     float brightness[2] = {0.3f, 1.0f};
+    // #1215 the line particle (reader 0x3fbfe0 [H], docs/re/CORRUPTION_LINE.md); FoC values as defaults (the retail
+    // GameConstants ctor has 10 / 25 / 5).
+    float line_radius = 12.5f;        // Corruption_Line_Radius: the kind-5 spawn tube's end radius
+    float line_offset = 18.0f;        // Corruption_Line_Start_End_Offset: kept clear at each planet
+    float line_grow_seconds = 7.0f;   // Corruption_Line_Grow_Seconds: the line's growth from both ends to the middle
+    float neighbour_distance = 100.0f;  // MaximumFleetMovementDistance (0x3ef2d0 A* neighbour), as CorruptionPathSettings
 };
 GalacticCorruptionSettings load_galactic_corruption_settings(const data::XmlNode& game_constants_root);  // cu5 t04
 // #727 Animate_During_Galactic_Mode_Pause (the object animation loop 0x2be640 [H], FoC no; docs/re/GALACTIC_PAUSE.md):
@@ -417,7 +423,7 @@ GalacticPauseClock load_galactic_pause_clock(const data::XmlNode& game_constants
 // One corruption effect to keep alive this frame (the host syncs it as a particle effect by `key`, from the Particle
 // type `type`'s Galactic_Model_Name).
 struct GalacticCorruptionEffect {
-    uint64_t key = 0;        // planet: bit 58 | row; route: bit 57 | route index
+    uint64_t key = 0;        // planet: bit 58 | row; line: bit 57 | (row a << 24) | row b
     const std::string* type = nullptr;
     bool line = false;       // route effect (midforeground scene) vs planet (midground)
     assets::Mat3x4 transform{};
@@ -427,18 +433,33 @@ struct GalacticCorruptionEffect {
     bool scalars = false;
     float brightness = 1.0f, scale = 1.0f, energy = 1.0f;
     int8_t corruption_type = -1;  // planet: effective type (0x4b7e90; the pending type during a transition)
+    // Line effects (#1215, 0x172df0): every emitter spawns from shape kind 5 with this radius, length and grow fraction
+    // (ProxyAttachments::set_effect_line_shape).
+    float line_radius = 0.0f, line_length = 0.0f, line_fraction = 1.0f;
 };
 inline uint64_t galactic_corruption_planet_key(uint32_t row) { return (1ull << 58) | row; }
-inline uint64_t galactic_corruption_route_key(uint32_t route) { return (1ull << 57) | route; }
+inline uint64_t galactic_corruption_line_key(uint32_t a, uint32_t b) {
+    return (1ull << 57) | (uint64_t{a & 0xffffffu} << 24) | (b & 0xffffffu);
+}
+// #1215 the lines' grow fractions by key (retail keeps it per line entry, +0x10; render data, not saved). A line seen for
+// the first time starts at 0; each frame it draws with its fraction, then adds dt / Corruption_Line_Grow_Seconds, capped at
+// 1 (0x3fbfe0: 1 / (fps x Grow_Seconds) per frame [H]); a line not seen in a frame is forgotten (it regrows from 0).
+struct GalacticCorruptionLineGrowth {
+    std::map<uint64_t, float> fraction;
+};
 // GRC 4.2 helpers 0x4b7ed0 / 0x4b7f50 / 0x4b7f10: a + (b - a) x fraction.
 inline float galactic_corruption_lerp(float start, float end, float fraction) { return start + (end - start) * fraction; }
 // Planet effects (row order, planets that are not kGalFogged and have the particle object kGalCorruptionParticles, or
-// without one are kGalCorrupted - the snapshot of a sim that builds no pairs), then route effects (route order, routes
-// not kGalRouteHidden and classed Corrupt): planets at the centre, unrotated; [port] routes at the midpoint with local
-// +X along the route, scale 1. GRC 4.6: a particle object exists while corrupted or gaining through a wrapper and keeps
+// without one are kGalCorrupted - the snapshot of a sim that builds no pairs), then line effects (#1215, rows a < b in
+// order): one per pair of A* neighbours (a trade route, or distance <= neighbour_distance; 0x3ff230 [H]) that are both
+// kGalCorrupted; [port] neither end kGalFogged and a linking route not kGalRouteHidden. A line has local +Z along a -> b,
+// origin a + dir x line_offset, length |b - a| - 2 x line_offset (0x3fbfe0 [H]; retail's origin is the planet that
+// corrupted later [port: the lower row - the kind-5 tube is symmetric]). `growth` null: fraction 1; else the fraction
+// from it, advanced by `dt` seconds. Planets at the centre, unrotated, scale 1. GRC 4.6: a particle object exists while corrupted or gaining through a wrapper and keeps
 // ramping down during a wrapper removal; an ownership-change gain has none until it completes (no smoke, no ramp).
 void galactic_corruption_effects(const GalacticFrame& frame, const GalacticCorruptionSettings& s,
-                                 std::vector<GalacticCorruptionEffect>& out);
+                                 std::vector<GalacticCorruptionEffect>& out, GalacticCorruptionLineGrowth* growth = nullptr,
+                                 float dt = 0.0f);
 
 // Galactic light record (STRATEGIC_GAPS §6.1, main scene +0x320, set by 0x4b1d60 at mode init) [H]: ambient (0.05, 0.05,
 // 0.05); sun = light 0, colour (1, 1, 1), intensity 0.5, direction from Galactic_Zoom_Out_Light_Angle elements [1] = yaw,
