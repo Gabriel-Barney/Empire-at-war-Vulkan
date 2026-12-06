@@ -7,6 +7,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/x86_int.hpp"
+#include "alamo/data/values.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/objects/type_fields.hpp"
@@ -379,6 +380,23 @@ WeatherLines planet_weather_lines(std::string_view name_field, std::string_view 
 }
 
 int32_t score_efficiency_percent(double stat) { return std::clamp(alamo::trunc_i32(stat * 100.0), 0, 100); }
+
+CampaignEndMovies campaign_end_movies(bool gate, uint8_t victory_kind, std::string_view superweapon_win,
+                                      std::string_view generic_win, std::string_view finale, std::string_view finale2,
+                                      std::string_view post_credits) {
+    if (!gate) return {};
+    const bool superweapon = victory_kind == 3 || victory_kind == 6 || victory_kind == 7;
+    return {superweapon ? superweapon_win : generic_win, finale, finale2, post_credits};
+}
+
+std::vector<CampaignEndMovie> campaign_end_movie_chain(const CampaignEndMovies& m) {
+    std::vector<CampaignEndMovie> out;
+    for (const std::string_view n : {m.win, m.finale, m.finale2})
+        if (!data::trim(n).empty()) out.push_back({std::string(data::trim(n)), false});
+    out.push_back({"Credits", true});
+    if (!data::trim(m.post_credits).empty()) out.push_back({std::string(data::trim(m.post_credits)), false});
+    return out;
+}
 
 GameOverArt game_over_art(bool victory, bool pick_land, std::string_view victory_text, std::string_view defeat_text,
                           std::string_view land_win, std::string_view space_win, std::string_view land_lose,

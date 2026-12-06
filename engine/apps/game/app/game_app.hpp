@@ -900,6 +900,9 @@ private:
     void open_holocron(ui::InfoPage page) override;
     void open_story_summary() override;
     void show_campaign_end(bool victory) override;
+    // #725: the campaign-end movie chain (game::campaign_end_movie_chain), the next one opened as the full-screen movie ends.
+    std::vector<game::CampaignEndMovie> end_movies_;
+    void next_end_movie();
     void build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas);
     void build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& canvas);  // #1030
     // #1030 (0x2e2910 [H]): the planet pop-up's state on top of encyclopedia_entry - the owner emblem, the "$ %d" income,

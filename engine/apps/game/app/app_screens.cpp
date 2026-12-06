@@ -989,8 +989,33 @@ void App::show_campaign_end(bool victory) {
             if (f < g->rules().factions.size()) winner = g->rules().factions[f].name;
         }
         audio_.campaign_end(victory, winner);
+        // #725 (0x92bb0 [H]): the winner faction's win / finale movies, then the Credits loop, behind the score dialog.
+        game::CampaignEndMovies m;
+        if (vr.winner >= 0 && static_cast<size_t>(vr.winner) < g->players().size()) {
+            const uint32_t f = g->players()[static_cast<size_t>(vr.winner)].faction;
+            if (f < g->rules().factions.size()) {
+                const galactic::FactionRules& fr = g->rules().factions[f];
+                m = game::campaign_end_movies(g->story_gates().campaign_victory_movie, static_cast<uint8_t>(vr.how),
+                                              fr.xml_text("Superweapon_Win_Movie"),  // ledger: consumes Faction.Superweapon_Win_Movie
+                                              fr.xml_text("Generic_Win_Movie"),      // ledger: consumes Faction.Generic_Win_Movie
+                                              fr.xml_text("Finale_Movie"),           // ledger: consumes Faction.Finale_Movie
+                                              fr.xml_text("Finale_Movie_2"),         // ledger: consumes Faction.Finale_Movie_2
+                                              fr.xml_text("Post_Credits_Movie"));    // ledger: consumes Faction.Post_Credits_Movie
+            }
+        }
+        end_movies_ = game::campaign_end_movie_chain(m);
+        next_end_movie();
     }
     std::printf("campaign end: %s\n", victory ? "victory" : "defeat");
+}
+
+void App::next_end_movie() {
+    while (!end_movies_.empty() && !full_movie_.playing()) {
+        const game::CampaignEndMovie m = std::move(end_movies_.front());
+        end_movies_.erase(end_movies_.begin());
+        std::string err;
+        if (!full_movie_.open(data_, audio_, m.name, m.loop, &err)) ctl_.notes.push_back("campaign end movie " + m.name + ": " + err);
+    }
 }
 
 // The holocron (IDD_DROID_LOG / DATA_CHART / TECH_TREE_* / SUMMARY_SCREEN_*): every page's data from the galaxy, then
