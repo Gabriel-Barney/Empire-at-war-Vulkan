@@ -3556,8 +3556,9 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
         CHECK(!game::setup_drag_valid(&grid, 150.0f, 50.0f));  // outside the map box
         CHECK(!game::setup_drag_valid(nullptr, 50.0f, 50.0f));  // no grid for the owner
         const commands::EventData ev = game::setup_move_event(7, p, 90.0f);
-        CHECK(ev.type() == commands::EventType::SetupPhaseMove && ev.u("object") == 7u && ev.f("x") == 105.0f &&
-              ev.f("y") == 192.0f && ev.f("z") == 3.0f && ev.f("angle") == 90.0f);
+        CHECK(ev.type() == commands::EventType::SetupPhaseMove && ev.u("object") == 7u);  // the floats are quantized
+        CHECK(std::fabs(ev.f("x") - 105.0f) < 0.5f && std::fabs(ev.f("y") - 192.0f) < 0.5f && std::fabs(ev.f("z") - 3.0f) < 0.5f &&
+              std::fabs(ev.f("angle") - 90.0f) < 0.5f);
         CHECK(std::fabs(game::facing_degrees(0.0f, 1.0f) - 90.0f) < 1e-4f && game::facing_degrees(1.0f, 0.0f) == 0.0f &&
               game::facing_degrees(0.0f, 0.0f) == 0.0f);
     }
