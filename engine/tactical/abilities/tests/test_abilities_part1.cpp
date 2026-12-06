@@ -1112,6 +1112,9 @@ void test_jamming_visual_fields() {
         "<Lightning_Source_Bone_Name>B_Hand_L</Lightning_Source_Bone_Name><Lightning_Target_Bone_Name>B_Chest</Lightning_Target_Bone_Name>"
         "</Force_Lightning_Ability>"
         "<Leech_Shields_Ability Name=\"K\"><Leech_Effect> Leech_Effect </Leech_Effect></Leech_Shields_Ability>"
+        "<Tactical_Bribe_Ability Name=\"B\"><Bribed_Effect> Bribed_Particle_Effect </Bribed_Effect>"
+        "<Bribed_Effect_Small> Bribed_Particle_Effect_Small </Bribed_Effect_Small><Effect_Z_Offset>35.0</Effect_Z_Offset>"
+        "</Tactical_Bribe_Ability>"
         "</Abilities>";
     const data::XmlDocument doc = data::XmlDocument::parse(xml, "j.xml");
     AbilityResolvers r;
@@ -1149,6 +1152,11 @@ void test_jamming_visual_fields() {
     // #1294 Leech_Shields' Leech_Effect (0x7177a0); another class does not read it
     const SpecialAbilityDesc lk = parse_special_ability(dn.next_sibling().next_sibling().next_sibling(), r, nullptr);
     CHECK(lk.cls == SpecialClass::LeechShields && lk.leech_effect == "Leech_Effect" && fl.leech_effect.empty());
+    // #1294 Tactical_Bribe's effects (0x5b07c0); another class does not read them
+    const SpecialAbilityDesc bb = parse_special_ability(dn.next_sibling().next_sibling().next_sibling().next_sibling(), r, nullptr);
+    CHECK(bb.cls == SpecialClass::TacticalBribe && bb.bribed_effect == "Bribed_Particle_Effect" &&
+          bb.bribed_effect_small == "Bribed_Particle_Effect_Small" && bb.effect_z_offset == 35.0f);
+    CHECK(lk.bribed_effect.empty() && lk.bribed_effect_small.empty() && lk.effect_z_offset == 0.0f);
 }
 }  // namespace bo3split
 

@@ -43,6 +43,7 @@
 #include "alamo/tactical/tree_set.hpp"  // #1203 live hull
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/tactical/abilities/ability_data.hpp"  // #1294
+#include "alamo/tactical/abilities/ability_system.hpp"  // #1294 AbilityVisualKind
 #endif
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/terrain/placement.hpp"
@@ -1201,6 +1202,22 @@ static void test_special_target_states() {
     CHECK(st.size() == 1 && st[0].percent == render::kEffectTargetState && st[0].particle == "Earthquake_Dust_Particles" &&
           st[0].bones == "B_Root,ROOT");
     st.clear();
+    {  // #1294 the visual events' particles (visual_particle)
+        ab::SpecialAbilityDesc bribe;
+        bribe.cls = ab::SpecialClass::TacticalBribe;
+        bribe.bribed_effect_small = "Bribed_Particle_Effect_Small";
+        bribe.target_particle_effect = "T";
+        bribe.target_particle_bones = {"B_A", "B_B"};
+        bribe.stunned_effect = "S";
+        std::string p, b = "stale";
+        // ledger: verifies Tactical_Bribe_Ability.Bribed_Effect_Small
+        render::visual_particle(static_cast<uint8_t>(ab::AbilityVisualKind::Bribed), bribe, "B_HEAD", p, b);
+        CHECK(p == "Bribed_Particle_Effect_Small" && b.empty());
+        render::visual_particle(static_cast<uint8_t>(ab::AbilityVisualKind::TargetParticle), bribe, "B_HEAD", p, b);
+        CHECK(p == "T" && b == "B_A,B_B");
+        render::visual_particle(static_cast<uint8_t>(ab::AbilityVisualKind::StunnedEffect), bribe, "B_HEAD", p, b);
+        CHECK(p == "S" && b == "B_HEAD");
+    }
     leech.leech_effect.clear();  // FoC data without the row: nothing
     render::special_target_states(leech, 7, st);
     CHECK(st.empty());

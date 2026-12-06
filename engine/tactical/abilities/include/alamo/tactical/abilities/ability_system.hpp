@@ -162,6 +162,7 @@ inline constexpr int32_t kStopLeave = 3;
 enum class AbilityVisualKind : uint8_t {
     TargetParticle,  // the special's Target_Particle_Effect on `target` (Force_Healing heal / harm, Force_Lightning, Hack, Repair)
     StunnedEffect,   // Stun_Ability's Stunned_Effect on `target` (each victim the wave stunned)
+    Bribed,          // #1294 a Tactical_Bribe success on `target` (0x5b07c0): Bribed_Effect / Bribed_Effect_Small
 };
 struct AbilityVisualEvent {
     AbilityVisualKind kind = AbilityVisualKind::TargetParticle;

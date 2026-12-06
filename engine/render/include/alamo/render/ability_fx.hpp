@@ -106,6 +106,12 @@ void shield_penetration_pose(Vec3 normal, float (&rotation_deg)[3]);
 // list DAT_140b271e0 is not traced).
 void special_target_states(const tactical::abilities::SpecialAbilityDesc& d, objects::ObjectId target,
                            std::vector<AbilityFxInput::State>& out);
+// The particle and bone candidates of one ability visual event of kind `kind` (AbilityVisualKind): TargetParticle
+// the special's Target_Particle_Effect at its bones (§2), StunnedEffect Stunned_Effect at `status_bones` (§4), #1294
+// Bribed the Tactical_Bribe Bribed_Effect_Small at the root (0x5b07c0 attaches it with 0x38d580 [H]; [port] that call's
+// attach-bone list is not traced, and Bribed_Effect, the standalone credit model, is not drawn yet).
+void visual_particle(uint8_t kind, const tactical::abilities::SpecialAbilityDesc& d, std::string_view status_bones,
+                     std::string& particle, std::string& bones);
 // Fills the input from the battle (const reads between ticks): applied Earthquake / Telekinesis specials, active
 // infections (Infection_Particle of the first special that names one [port]: the victim keeps no infector type),
 // the abilities' visual events after tracker.visual_serial (a particle name that is no object type: none, as retail's

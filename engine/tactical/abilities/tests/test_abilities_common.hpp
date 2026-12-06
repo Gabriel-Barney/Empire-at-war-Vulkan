@@ -1934,7 +1934,12 @@ inline int bribe_range_tick(const BribeRangeCase& c) {
     for (size_t i = 0; i < c.path.size(); ++i) {
         w.move(1, c.path[i]);
         w.tick();
-        if (w.sys->owner(2) == 0) return static_cast<int>(i);
+        if (w.sys->owner(2) == 0) {
+            // #1294 the bribe success records the Bribed visual on the target (0x5b07c0, presentation)
+            const std::span<const AbilityVisualEvent> vis = w.ab->visual_events();
+            CHECK(!vis.empty() && vis.back().kind == AbilityVisualKind::Bribed && vis.back().target == 2 && vis.back().owner == 1);
+            return static_cast<int>(i);
+        }
     }
     return -1;
 }
