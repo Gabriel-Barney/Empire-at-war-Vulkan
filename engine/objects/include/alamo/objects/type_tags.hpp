@@ -578,6 +578,7 @@ struct SubObjectsTag {
     X(Float, AI_Combat_Power, 0.0f)                                                                                   \
     X(List, Potential_Indigenous_Power, 0)                                                                            \
     X(Text, Enemy_Spawn_Text, "")                                                                                     \
+    X(Text, Friendly_Spawn_Text, "")                                                                                  \
     X(Text, Secondary_Objective, "")                                                                                  \
     X(Bool, Execute_Script_On_Type, false)                                                                            \
     X(Text, Lua_Script, "")                                                                                           \

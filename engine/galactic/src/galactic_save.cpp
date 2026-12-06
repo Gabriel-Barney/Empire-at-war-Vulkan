@@ -61,9 +61,10 @@ namespace {
 // persistent upgrade objects {u32 planets with records, {u32 planet, u32 n, {u32 type, i32 owner, i32 frame}...}...}
 // planet-ascending; v15 (#456): + the fleets whose counts_for_starbase (fleet data +0x94) is clear {u32 count, u32 fleet
 // index...} ascending; v16 (#191): + the objects' paid costs {u32 count, {i32 ObjectId, f32 credits}...} id-ascending;
-// v17 (#515): + last, the fleet-lead units {u32 count, i32 ObjectId...} ascending, live objects only.
+// v17 (#515): + last, the fleet-lead units {u32 count, i32 ObjectId...} ascending, live objects only; v18 (#1239): + last,
+// per player (player order) the capture-bonus planet types {u32 count, u32 type...} in list order.
 // Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0").
-constexpr uint32_t kGalacticSaveVersion = 17;
+constexpr uint32_t kGalacticSaveVersion = 18;
 // ConflictManager versions: v2: BattleRequest::linked; v3: BattleRequest::sandbox (q6); v4: ArCombatant::strength_bonus;
 // v5: ArCombatant::spawned / shot (#193); v6: ArCombatant::planet (#558); v7: BattleForces::flagship_contents (#758: per
 // force, the units then their flagships). Only the current version is read.
@@ -204,6 +205,10 @@ void GalacticSim::write(ByteWriter& w) const {
     w.u32(live_leads);
     for (const int32_t id : records_.pathfinders)
         if (st.alive(st.find(static_cast<objects::ObjectId>(id)))) w.i32(id);
+    for (const PlayerState& p : players_) {  // #1239 (v18), list order
+        w.u32(static_cast<uint32_t>(p.capture_bonus_types.size()));
+        for (const uint32_t t : p.capture_bonus_types) w.u32(t);
+    }
 }
 
 bool GalacticSim::read(ByteReader& r) {
@@ -505,6 +510,15 @@ bool GalacticSim::read(ByteReader& r) {
         for (uint32_t k = 0; k < n_leads; ++k) {
             leads[k] = r.i32();
             if (!r.ok() || (k > 0 && leads[k] <= leads[k - 1]) || !st.alive(st.find(static_cast<objects::ObjectId>(leads[k])))) return false;
+        }
+    }
+    for (PlayerState& p : players) {  // #1239: per player the capture-bonus planet types
+        uint32_t n_cb = 0;
+        if (!r.count(n_cb, 4)) return false;
+        p.capture_bonus_types.resize(n_cb);
+        for (uint32_t& t : p.capture_bonus_types) {
+            t = r.u32();
+            if (!r.ok() || t >= types) return false;
         }
     }
     if (!r.ok() || !r.done()) return false;

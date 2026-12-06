@@ -196,6 +196,11 @@ struct PlayerState {
     // in append order, no repeated pair (0x27f9a0); a removal takes the pair out (0x2861f0). Written by the corruption
     // change effects (corruption_upgrades). Saved (v13); hashed in its own section once any player has an entry.
     std::vector<std::pair<PlanetIndex, uint32_t>> planet_upgrades;
+    // #1239 (player +0x290 vector, +0x298 / +0x2a0; 0x27f900 appends without repeats [H]): the planet types whose
+    // Planet_Capture_Bonus_Reward this player was paid, in capture order. The capture path (0x3fb5xx) pays a playable new
+    // owner only when the type is not listed yet; SET_SANDBOX_OBJECTIVES (0x32bd10) reads it for the credit-bonus line.
+    // Saved (v18). [port] Not hashed: it only gates the credit add, whose result is hashed.
+    std::vector<uint32_t> capture_bonus_types;
 };
 
 // OI galactic: buildability 0x2804d0 (STRATEGIC_GAPS 1.3). `reason` = the out-argument code the GUI / Lua read (0 = the
