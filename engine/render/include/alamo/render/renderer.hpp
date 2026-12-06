@@ -394,6 +394,7 @@ struct DrawStats {
     uint32_t lens_flare_sources = 0, lens_flare_quads = 0, lens_flare_pending = 0;
     // Ability beams (set_beams, beams.hpp): ribbons / dots / lightning bolts drawn this frame, batches skipped (texture or pipeline not ready).
     uint32_t beam_ribbons = 0, beam_dots = 0, beam_bolts = 0, beam_pending = 0;
+    uint32_t beam_cables = 0;  // #1294 Cable_Ability ropes drawn
     // #319 waypoint lines (set_waypoint_lines, waypoint_lines.hpp): lines / pieces (dashes) drawn this frame.
     uint32_t waypoint_lines = 0, waypoint_pieces = 0;
     // [port] TAA (RecordOptions::taa): the resolve ran; this frame restarted the history (current frame only).

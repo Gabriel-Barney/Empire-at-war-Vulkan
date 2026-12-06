@@ -208,7 +208,8 @@ struct AppliedSpecialView {
     uint32_t special = 0;  // AbilityData::specials index
     ObjectId target = kNoObject;
     std::span<const ObjectId> victims;  // the cast's victim list (Drain_Life...); valid until the next tick
-    uint8_t phase = 0;                  // #1294 the class phase (Blast: 0 charging, 1 charged)
+    uint8_t phase = 0;                  // #1294 the class phase (Blast: 0 charging, 1 charged; Cable: its state 3 / 4 / 5)
+    int32_t counter = 0;                // #1294 the class counter (Cable: its services in the state)
 };
 
 struct AbilityEvent {

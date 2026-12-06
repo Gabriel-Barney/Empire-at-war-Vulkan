@@ -185,6 +185,13 @@ BeamStyle default_beam_style(uint8_t kind, const BeamConstants& gc) {
             s.dots = 0;
             s.lightning = "Leech_Shields";
             break;
+        case kBeamCable:  // #1294 CableAttackAbilityClass constructor 0x6f22f0 [H]
+            s.texture = "W_Cable.tga";
+            s.width = 5.0f;
+            s.blend = 2;  // ALPHA
+            s.mode = 0;
+            s.dots = 0;
+            break;
         default: from(gc.energy); break;
     }
     return s;
@@ -405,7 +412,7 @@ float lightning_scroll_offset(float scroll, float age) {
 }
 
 void lightning_strip(const std::vector<Float3>& pts, const Float3& eye, float w, const uint8_t (&rgba)[4], std::vector<PrimVertex>& v,
-                     std::vector<uint32_t>& idx, float repeat, float v_offset) {
+                     std::vector<uint32_t>& idx, float repeat, float v_offset, bool u_along) {
     if (pts.size() < 2) return;
     float tiling = 1.0f;  // #732 0x7b3bf0 [H]: length / Texture_Repeat, 1 when the repeat is 0
     if (repeat > 0.0f) {
@@ -422,8 +429,8 @@ void lightning_strip(const std::vector<Float3>& pts, const Float3& eye, float w,
         Float3 perp = cross(t, sub(eye, pts[i]));
         if (!normalise(perp)) perp = {0.0f, 0.0f, 1.0f};
         const float vv = static_cast<float>(i) / static_cast<float>(n - 1) * tiling + v_offset;
-        v.push_back(pv(add(pts[i], mul(perp, h)), col, 1.0f, vv));
-        v.push_back(pv(sub(pts[i], mul(perp, h)), col, 0.0f, vv));
+        v.push_back(pv(add(pts[i], mul(perp, h)), col, u_along ? vv : 1.0f, u_along ? 1.0f : vv));
+        v.push_back(pv(sub(pts[i], mul(perp, h)), col, u_along ? vv : 0.0f, u_along ? 0.0f : vv));
     }
     for (uint32_t i = 0; i + 1 < n; ++i) {
         const uint32_t k = base + 2 * i;
@@ -431,20 +438,21 @@ void lightning_strip(const std::vector<Float3>& pts, const Float3& eye, float w,
     }
 }
 
-void BeamGeometry::build(std::span<const BeamDraw> draws, const ViewMatrices& view) {
+void BeamGeometry::build(std::span<const BeamDraw> draws, const ViewMatrices& view, std::span<const CableDraw> cable_draws) {
     vertices.clear();
     indices.clear();
     batches.clear();
-    ribbons = dots = bolts = skipped = 0;
+    ribbons = dots = bolts = cables = skipped = 0;
     struct Group {
         std::string texture;
+        bool alpha = false;
         std::vector<uint32_t> idx;
     };
     std::vector<Group> groups;
-    auto group = [&](std::string_view tex) -> std::vector<uint32_t>& {
+    auto group = [&](std::string_view tex, bool alpha = false) -> std::vector<uint32_t>& {
         for (Group& g : groups)
-            if (ascii_iequals(g.texture, tex)) return g.idx;
-        groups.push_back({std::string(tex), {}});
+            if (g.alpha == alpha && ascii_iequals(g.texture, tex)) return g.idx;
+        groups.push_back({std::string(tex), alpha, {}});
         return groups.back().idx;
     };
     for (const BeamDraw& d : draws) {
@@ -479,9 +487,21 @@ void BeamGeometry::build(std::span<const BeamDraw> draws, const ViewMatrices& vi
             ++bolts;
         }
     }
+    // #1294 the cable ropes: the bolts' camera-facing strip over the particles, drawn once there are more than two
+    // (0x7b3b90 [H]); the texture is stretched once along (repeat 0). Cable_Render_Mode picks the blend: ADDITIVE (1)
+    // additive, every other mode [port] alpha (FoC's ALPHA, 2).
+    for (const CableDraw& c : cable_draws) {
+        if (c.points.size() < 3 || c.texture.empty()) {
+            ++skipped;
+            continue;
+        }
+        lightning_strip(c.points, view.eye, c.width, c.color, vertices, group(c.texture, c.blend != 1), 0.0f, 0.0f, true);
+        ++cables;
+    }
     for (Group& g : groups) {
         if (g.idx.empty()) continue;
         Batch bt;
+        bt.alpha = g.alpha;
         bt.texture = std::move(g.texture);
         bt.first_index = static_cast<uint32_t>(indices.size());
         bt.index_count = static_cast<uint32_t>(g.idx.size());

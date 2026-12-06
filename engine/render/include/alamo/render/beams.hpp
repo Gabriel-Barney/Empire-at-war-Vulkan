@@ -39,6 +39,8 @@ inline constexpr uint8_t kBeamTractor = 30, kBeamEnergyWeapon = 31, kBeamSuperLa
 inline constexpr uint8_t kBeamDrain = 69;
 // #728: Force_Lightning (unit-ability type 15) draws one Lightning_Effect_Name per victim the same way, while the cast runs.
 inline constexpr uint8_t kBeamForceLightning = 15;
+// #1294: Cable_Ability (unit-ability type 27, CABLE_ATTACK) draws its rope (CableRope below), not a ribbon.
+inline constexpr uint8_t kBeamCable = 27;
 inline constexpr float kBeamDotSize = 3.5f, kBeamDotColorScale = 0.7f;  // 0x37e650 / 0x1f9860
 inline constexpr uint32_t kBeamDotPeriod = 50;                           // counter period: 1/50 of the beam per tick
 inline constexpr float kBeamDefaultWidth = 10.0f;                        // [M] width <= 0 (0x271cd0 default untraced)
@@ -80,6 +82,13 @@ struct BeamStyle {
     int32_t lifetime = 0;             // zap: ticks the beam lasts (Laser_Beam_Frames); 0 = while the ability lists it
     int32_t continuation = 0;         // super laser: ticks kept after the target is lost (Fire_Continuation x FPS)
     float radius = 0.0f;              // zap: Protection_Radius (snapshot matching only, 0 = unknown)
+    // Prim render mode of the strip (terrain::RenderMode: 1 Engine\PrimAdditive, 2 Engine\PrimAlpha; 0x182ac0 [H]). The
+    // ribbons, dots and bolts are additive; #1294 the cable takes Cable_Render_Mode.
+    uint8_t blend = 1;
+    // #1294 Cable_Ability (CableAttackAbilityClass 0x6f22f0 defaults [H]): Cable_Length_Fraction (+0x190),
+    // Cable_End_Speed_Fraction (+0x194), Drop_Phase_Duration / Pull_Phase_Duration (+0x184 / +0x188, services).
+    float cable_length_fraction = 0.5f, cable_end_speed_fraction = 0.5f;
+    float cable_drop = 180.0f, cable_pull = 180.0f;
 };
 // The GC-only style of a beam kind: tractor = Tractor_Beam_* (4 dots, Tractor_Beam helix); energy weapon = Energy_Beam_* (10
 // dots, Piet_Energy_Weapon arc); super laser = mode 1, width 35, green (0,237,119), tractor_beam01.tga, 5 frames, no dots;
@@ -128,6 +137,12 @@ struct BeamInstance {
     Float3 start{}, end{};
     BeamStyle style;
     bool continuous = true;  // false: a one-shot (zap) - kept for style.lifetime ticks after it first appears
+    // #1294 cable (kBeamCable): the special's state (3 dropping / pulling, 4 wrapping, 5 holding) and its service counter,
+    // the user's effective max speed (world units per service) and its heading. Unused by the other kinds.
+    uint8_t phase = 0;
+    int32_t counter = 0;
+    float speed = 0.0f;
+    Float3 heading{1.0f, 0.0f, 0.0f};
 };
 
 // Render generator (retail 0x140a13e20 is an LCG; the constants are not traced [port: Numerical Recipes LCG]).
@@ -219,19 +234,110 @@ std::vector<Float3> lightning_points(const LightningStyle& st, const Float3& a, 
 // #732: V along the bolt = s x tiling + v_offset, s 0..1 over the points, tiling = arc length / repeat (repeat <= 0: 1)
 // (strip vertex build 0x7b3bf0 [H]); v_offset = lightning_scroll_offset.
 float lightning_scroll_offset(float scroll, float age);
+// `u_along` (#1294 the cable): the along coordinate goes in U and V runs 1 -> 0 across, as 0x7b3bf0 writes it (tu = tiling x s
+// [H]; W_Cable.tga is a band across V).
 void lightning_strip(const std::vector<Float3>& pts, const Float3& eye, float w, const uint8_t (&rgba)[4], std::vector<PrimVertex>& v,
-                     std::vector<uint32_t>& idx, float repeat = 0.0f, float v_offset = 0.0f);
+                     std::vector<uint32_t>& idx, float repeat = 0.0f, float v_offset = 0.0f, bool u_along = false);
+
+// ---- #1294 Cable_Ability rope (docs/re/CABLE_ROPE.md)
+// al3DCable: a Verlet particle chain. Particles are laid at the user's position as it circles; each new one is linked to the
+// previous by a distance constraint of rest length = the laid distance x Cable_Length_Fraction; particle 0 is the cable end,
+// moved towards the target every service. The rope is drawn as the lightning bolts' camera-facing strip (0x7b3bf0), Cable_Width
+// wide, with Cable_Texture_Name in Cable_Render_Mode.
+inline constexpr float kCableGravity = -10.0f;      // 0x6f3b80: the rope's acceleration z, DAT_140a44a90 (al3DCable default -15)
+inline constexpr float kCableDamping = 0.99f;       // 0x7b2200 Verlet
+inline constexpr float kCableMinLink = 5.0f;        // 0x7b0180: a point closer than this to the last one is not added
+inline constexpr int32_t kCableIterations = 4;      // 0x7b1800: constraint + collision passes per update
+inline constexpr float kCablePlaneLift = 20.0f;     // 0x6f3b80: the ground plane, 20 above the target at the start
+inline constexpr float kCableFadeLost = 35.0f;      // 0x6f3180: the target is gone while dropping / pulling (seconds)
+inline constexpr float kCableFadeWrapped = 70.0f;   // 0x6f3800: past 30 wrapping services (seconds)
+inline constexpr uint8_t kCableDropping = 3, kCableWrapping = 4, kCableHolding = 5;  // CableAttack states (+0x138)
+
+class CableRope {
+public:
+    struct Particle {
+        Float3 pos{}, prev{};
+        bool pinned = false;
+    };
+    struct Link {
+        uint32_t a = 0, b = 0;  // b = the newer particle
+        float rest = 0.0f;
+    };
+    // 0x7b0180: appends a particle at `p` (pinned or not) linked to the last one with rest = distance x `length_fraction`,
+    // unless `p` is closer than kCableMinLink to the last one. Returns the last index.
+    int32_t add_point(const Float3& p, float length_fraction, bool pinned);
+    void set_pinned(int32_t i, bool pinned);  // 0x7b0450
+    void set_point(int32_t i, const Float3& p);  // 0x7b04c0 (the previous position is kept)
+    Float3 point(int32_t i) const;           // 0x7b0540 (origin when out of range)
+    int32_t last() const { return static_cast<int32_t>(particles.size()) - 1; }
+    // 0x7b1800: age += dt; Verlet with gravity (unpinned particles); kCableIterations x (links, then the ground plane).
+    void step(float dt);
+    // 0x7b3740: white -> transparent by age / fade while fade > 0 (white while 0).
+    void color(uint8_t (&out)[4]) const;
+    // Fading (the cable was let go) and faded out: removed.
+    bool finished() const { return fading && fade > 0.0f && age >= fade; }
+
+    std::vector<Particle> particles;
+    std::vector<Link> links;
+    float gravity = -15.0f;
+    bool plane = false;  // PlaneCollisionBody (0, 0, 1): a particle below plane_z goes to plane_z - 0.5 (0x7afbc0)
+    float plane_z = 0.0f;
+    float age = 0.0f, fade = 0.0f;  // seconds
+    bool fading = false;
+};
+// 0x6f2490: moves particle `index` of the rope towards `target` in the XY plane by at most speed x 0.2 x end_speed_fraction.
+// `wrap` (the far particle while wrapping): half that step, sideways round the target (0.9 across, 0.1 towards it), on the
+// side `side` names (cable_side).
+void cable_chase(CableRope& rope, int32_t index, const Float3& target, float speed, float end_speed_fraction, bool wrap, int8_t side);
+// 0x6f3180 (+0x154): 1 when the target lies right of the user's heading (the line user -> user + 100 heading), else 0.
+int8_t cable_side(const Float3& user, const Float3& heading, const Float3& target);
+
+struct CableDraw {
+    std::vector<Float3> points;
+    float width = 5.0f;
+    std::string texture;
+    uint8_t blend = 2;
+    uint8_t color[4] = {255, 255, 255, 255};
+};
+
+// Per-cable state across frames, stepped once per sim tick like BeamAnimator: a cable listed for the first time is made
+// (0x6f34d0), each listed tick runs the service of its state (0x6f3180 / 0x6f3800 / 0x6f2d50 state 5) then the rope update
+// (dt 1/30 s [port]); a cable no longer listed is let go (both ends unpinned, the plane removed, fading) and dropped once
+// faded.
+class CableAnimator {
+public:
+    void step(uint64_t tick, std::span<const BeamInstance> cables);
+    std::span<const CableDraw> draws() const { return draws_; }
+    const CableRope* rope(uint64_t key) const;
+    size_t size() const { return states_.size(); }
+    void clear();
+
+private:
+    struct State {
+        CableRope rope;
+        BeamInstance last;
+        int8_t side = -1;
+        bool live = true;
+    };
+    void service(State& s, const BeamInstance& b, int32_t counter);
+    uint64_t last_tick_ = 0;
+    bool started_ = false;
+    std::map<uint64_t, State> states_;
+    std::vector<CableDraw> draws_;
+};
 
 struct BeamGeometry {
     struct Batch {
         std::string texture;
         uint32_t first_index = 0, index_count = 0;
+        bool alpha = false;  // Engine\PrimAlpha (a cable in ALPHA); else Engine\PrimAdditive
     };
     std::vector<PrimVertex> vertices;
     std::vector<uint32_t> indices;
-    std::vector<Batch> batches;  // per texture (ribbons of that texture, dots, bolts)
-    uint32_t ribbons = 0, dots = 0, bolts = 0, skipped = 0;
-    void build(std::span<const BeamDraw> draws, const ViewMatrices& view);
+    std::vector<Batch> batches;  // per texture and blend (ribbons of that texture, dots, bolts, cables)
+    uint32_t ribbons = 0, dots = 0, bolts = 0, cables = 0, skipped = 0;
+    // `cables`: #1294 the ropes, drawn when they have more than two points (0x7b3b90).
+    void build(std::span<const BeamDraw> draws, const ViewMatrices& view, std::span<const CableDraw> cables = {});
 };
 
 }  // namespace alamo::render

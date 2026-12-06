@@ -470,6 +470,11 @@ uint64_t SimSnapshot::digest() const {
         h.bytes(b.style.color, 4);
         h.i32(b.style.frames);
         h.u8(b.style.mode);
+        if (b.kind == kBeamCable) {  // #1294
+            h.u8(b.phase);
+            h.i32(b.counter);
+            h.f32(b.speed);
+        }
     }
     if (!world_effects.empty()) {  // vis1 t08 (hashed only when present)
         h.u32(static_cast<uint32_t>(world_effects.size()));
@@ -900,6 +905,9 @@ void apply_battle_beams(const sim::BattleReadView& battle, SimSnapshot& snap, co
         return;
     }
     apply_beams(*battle.ability_system(), *battle.combat_system(), battle.frame(), snap, styles);
+    // #1294 cable: the user's effective max speed (0x6f2490 reads it through 0x370f00 [H]; MovementSystem's UnitView)
+    for (SnapshotBeam& b : snap.beams)
+        if (b.kind == kBeamCable && battle.has_movement(b.owner)) b.speed = battle.movement_view(b.owner).max_speed;
 }
 
 void apply_beams(const tactical::abilities::AbilitySystem& ab, const tactical::combat::CombatSystem& combat, uint32_t frame,
@@ -908,7 +916,7 @@ void apply_beams(const tactical::abilities::AbilitySystem& ab, const tactical::c
     const BeamConstants gc = styles ? styles->constants() : BeamConstants{};
     for (const SnapshotObject& o : snap.objects) {  // ascending id
         if (!ab.has_object(o.id)) continue;
-        for (const uint8_t kind : {kBeamTractor, kBeamEnergyWeapon, kBeamSuperLaser, kBeamLaserZap, kBeamLeech}) {
+        for (const uint8_t kind : {kBeamCable, kBeamTractor, kBeamEnergyWeapon, kBeamSuperLaser, kBeamLaserZap, kBeamLeech}) {
             if (!ab.has_ability(o.id, kind)) continue;
             const tactical::abilities::UnitAbilityRecord* rec = ab.record(o.id, kind);
             if (!rec || rec->gui_name_crc == 0) continue;
@@ -953,7 +961,18 @@ void apply_beams(const tactical::abilities::AbilitySystem& ab, const tactical::c
                 if (mx > 0 && !(ab.countdown_phase(o.id, kind) == 1 && ab.countdown_counter(o.id, kind) < mx)) continue;
             }
             b.target = target;
-            b.end_z_adjust = styles ? styles->z_adjust(to->type) : 0.0f;
+            b.end_z_adjust = styles && kind != kBeamCable ? styles->z_adjust(to->type) : 0.0f;  // the cable: the target position
+            if (kind == kBeamCable) {  // #1294: the special's state and counter (CableAttack +0x138 / +0x13c)
+                std::vector<tactical::abilities::AppliedSpecialView> views;
+                ab.applied_specials(o.id, views);
+                for (const tactical::abilities::AppliedSpecialView& v : views) {
+                    const tactical::abilities::SpecialAbilityDesc* d = ab.special_desc(v.special);
+                    if (d && d->cls == tactical::abilities::SpecialClass::Cable) {
+                        b.phase = v.phase;
+                        b.counter = v.counter;
+                    }
+                }
+            }
             if (kind == kBeamEnergyWeapon) {  // the targeted hardpoint: the ordered one, else the best (0x394610)
                 int32_t hp = combat.current_target(o.id) == target ? combat.ordered_hardpoint(o.id) : -1;
                 if (hp < 0) hp = combat.choose_target_hardpoint(o.id, target);

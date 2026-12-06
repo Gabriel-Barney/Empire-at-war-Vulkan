@@ -8,6 +8,7 @@
 #include "alamo/data/values.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/terrain/decorations.hpp"  // RenderMode names (Cable_Render_Mode)
 
 namespace alamo::render {
 
@@ -19,6 +20,7 @@ uint8_t kind_of_tag(std::string_view tag) {
     if (ascii_iequals(tag, "Super_Laser_Ability")) return kBeamSuperLaser;
     if (ascii_iequals(tag, "Laser_Defense_Ability")) return kBeamLaserZap;
     if (ascii_iequals(tag, "Leech_Shields_Ability")) return kBeamLeech;
+    if (ascii_iequals(tag, "Cable_Ability")) return kBeamCable;
     return 0;
 }
 
@@ -154,6 +156,18 @@ void BeamStyleTable::build(const objects::GameObjectTypes& types, const BeamCons
                     s.radius = float_of(fields.get("Protection_Radius"), 0.0f);
                     break;
                 }
+                case kBeamCable: {  // #1294 (docs/re/CABLE_ROPE.md): 0x6f34d0 copies these into the rope [H]
+                    s.width = float_of(fields.get("Cable_Width"), s.width);
+                    if (const auto tx = fields.get("Cable_Texture_Name"); !tx.empty()) s.texture = std::string(tx);
+                    // the converter's names are the Engine prim modes (0x182ac0: 1 PrimAdditive, 2 PrimAlpha) [M]
+                    if (const auto m = fields.get("Cable_Render_Mode"); !m.empty())
+                        s.blend = static_cast<uint8_t>(terrain::render_mode_from_string(m));
+                    s.cable_length_fraction = float_of(fields.get("Cable_Length_Fraction"), s.cable_length_fraction);
+                    s.cable_end_speed_fraction = float_of(fields.get("Cable_End_Speed_Fraction"), s.cable_end_speed_fraction);
+                    s.cable_drop = float_of(fields.get("Drop_Phase_Duration"), s.cable_drop);
+                    s.cable_pull = float_of(fields.get("Pull_Phase_Duration"), s.cable_pull);
+                    break;
+                }
                 default: break;  // tractor: the GC values only (2)
             }
             styles_[name_crc(name)] = std::move(s);
@@ -193,6 +207,12 @@ std::vector<BeamInstance> beams_from_frame(const InterpolatedFrame& frame, const
         b.kind = r.kind;
         b.style = r.style;
         b.continuous = r.kind != kBeamLaserZap;
+        if (r.kind == kBeamCable) {  // #1294: the rope's service inputs
+            b.phase = r.phase;
+            b.counter = r.counter;
+            b.speed = r.speed;
+            b.heading = f3(owner->facing);
+        }
         // far end
         Vec3 end = r.end;
         if (target) {
