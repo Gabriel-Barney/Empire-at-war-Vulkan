@@ -155,6 +155,9 @@ void answer_campaign_start_pick(std::vector<ScriptStep>& s) {
                               return a.ui().gui.find(d) == nullptr || ++*n > 30;
                           }, 60));
     s.push_back(step_if_open(d, step_click_control(d, "IDC_NEUTRALIZE_HERO_CANCEL_BUTTON")));
+    // A mod's own GUIDIALOGS.RC may give the dialog no buttons (FotR: the list only). Retail's handler 0xd2250 picks only
+    // on IDC_NEUTRALIZE_HERO_BUTTON and closes on its other event kind [M: Esc]; the port's Esc is the dialog's Cancel.
+    s.push_back(step_if_open(d, step_key("close the campaign-start pick (Esc)", ui::vk::kEscape)));
 }
 
 void close_auto_holocron(std::vector<ScriptStep>& s) {
