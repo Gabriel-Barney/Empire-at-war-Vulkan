@@ -70,6 +70,9 @@ public:
     void rebuild_all(const ParallelFor& pf = serial_for);
     // Map load / GOM reinit (Rebuild_With_Threshold on every tree).
     void rebuild_all_with_threshold(float large_threshold, const ParallelFor& pf = serial_for);
+    // #734 (0x2af4f0 [H]): the same with space_avoidance() taking its own threshold (retail's GOM+0x558 tree gets the
+    // space mode's Space_Large_Ship_Grid_Cull_Size; every other tree the mode's *_Collidable_Grid_Cull_Size).
+    void rebuild_all_with_thresholds(float collidable, float space_avoidance, const ParallelFor& pf = serial_for);
 
     // Q1 hook: per tree in registry order, u32 tree index then that tree's hash_state stream.
     void hash_state(const std::function<void(const void* data, size_t len)>& sink) const;

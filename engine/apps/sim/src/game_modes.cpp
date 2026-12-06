@@ -329,7 +329,7 @@ bool TacticalMode::destroy(ObjectHandle h) {
 
 void TacticalMode::finish_load(const ParallelFor& pf) {
     models_dirty_ = true;  // the loaded objects' types resolve at the next resolve_models()
-    trees_.rebuild_all_with_threshold(tactical::SpatialTreeConfig{}.large_threshold, pf);
+    trees_.rebuild_all_with_thresholds(collidable_threshold_, avoidance_threshold_, pf);
 }
 
 void TacticalMode::set_order(ObjectId id, const UnitOrder& o) {

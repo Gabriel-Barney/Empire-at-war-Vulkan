@@ -1734,6 +1734,58 @@ void test_flyer_strafe_battle() {
 
 }  // namespace
 
+// #734 (GOM tree set-up 0x2af4f0 [H]): the mode's spatial trees take their large threshold from GameConstants: a land
+// battle Land_Collidable_Grid_Cull_Size on every tree ("64.0f" as FoC writes it), the space avoidance tree keeping the
+// default 500; a space battle Space_Collidable_Grid_Cull_Size, with Space_Large_Ship_Grid_Cull_Size on the avoidance tree.
+// Without the constants every tree keeps 500.
+// ledger: verifies GameConstants.Land_Collidable_Grid_Cull_Size
+// ledger: verifies GameConstants.Space_Collidable_Grid_Cull_Size
+// ledger: verifies GameConstants.Space_Large_Ship_Grid_Cull_Size
+void test_tree_thresholds() {
+    const auto thresholds = [](const TacticalMode& tm, float out[4]) {
+        const tactical::TreeSet& t = tm.trees();
+        out[0] = t.all().config().large_threshold;
+        out[1] = t.player_count() > 0 ? t.player(0).config().large_threshold : -1.0f;
+        out[2] = t.obstacle().config().large_threshold;
+        out[3] = t.space_avoidance().config().large_threshold;
+    };
+    {
+        g_temp_prefix = "alamo_sim_r3g_tests_734_default";
+        auto d = make_data();
+        float th[4] = {};
+        land_battle(*d, nullptr, 10, [&](TacticalBattle&, TacticalMode& tm, SimHost&) {
+            thresholds(tm, th);
+            return false;
+        });
+        std::printf("  #734 default trees: all %.1f player0 %.1f obstacle %.1f avoidance %.1f\n", static_cast<double>(th[0]),
+                    static_cast<double>(th[1]), static_cast<double>(th[2]), static_cast<double>(th[3]));
+        CHECK(th[0] == 500.0f && th[1] == 500.0f && th[2] == 500.0f && th[3] == 500.0f);
+    }
+    g_temp_prefix = "alamo_sim_r3g_tests_734_cull";
+    g_constants_extra = " <Land_Collidable_Grid_Cull_Size>64.0f</Land_Collidable_Grid_Cull_Size>\n"
+                        " <Space_Collidable_Grid_Cull_Size>450.0</Space_Collidable_Grid_Cull_Size>\n"
+                        " <Space_Large_Ship_Grid_Cull_Size>700.0</Space_Large_Ship_Grid_Cull_Size>\n";
+    auto d = make_data();
+    g_constants_extra = nullptr;
+    CHECK(d->catalog->tree_collidable_threshold(false) == 64.0f && d->catalog->tree_avoidance_threshold(false) == 500.0f);
+    CHECK(d->catalog->tree_collidable_threshold(true) == 450.0f && d->catalog->tree_avoidance_threshold(true) == 700.0f);
+    float th[4] = {};
+    land_battle(*d, nullptr, 10, [&](TacticalBattle&, TacticalMode& tm, SimHost&) {
+        thresholds(tm, th);
+        return false;
+    });
+    std::printf("  #734 land trees: all %.1f player0 %.1f obstacle %.1f avoidance %.1f\n", static_cast<double>(th[0]),
+                static_cast<double>(th[1]), static_cast<double>(th[2]), static_cast<double>(th[3]));
+    CHECK(th[0] == 64.0f && th[1] == 64.0f && th[2] == 64.0f && th[3] == 500.0f);
+    // The space side through the mode itself (a space battle builds its mode the same way, tactical_battle.cpp).
+    objects::IdCounter ids;
+    SpaceMode sm(d->types, ids, 2);
+    sm.set_large_thresholds(d->catalog->tree_collidable_threshold(true), d->catalog->tree_avoidance_threshold(true));
+    sm.finish_load();
+    thresholds(sm, th);
+    CHECK(th[0] == 450.0f && th[1] == 450.0f && th[2] == 450.0f && th[3] == 700.0f);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("r3g t01: landing Land / Takeoff clip timing\n");
@@ -1774,6 +1826,8 @@ int main() {
     test_cable_trip_battle(100);
     std::printf("#905: land flyers' strafing attack run\n");
     test_flyer_strafe_battle();
+    std::printf("#734: the spatial trees' large thresholds from *_Grid_Cull_Size\n");
+    test_tree_thresholds();
     if (g_fail) {
         std::printf("alamo_sim_r3g_tests: %d failure(s)\n", g_fail);
         return 1;
