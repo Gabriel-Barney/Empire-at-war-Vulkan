@@ -101,6 +101,9 @@ public:
     void set_simplified_colors(const galactic::GalacticSim& sim, const render::SimplifiedColors& c);
     // #727 the galactic game's pause for the next prepare() (Animate_During_Galactic_Mode_Pause, render::GalacticPauseClock).
     void set_paused(bool paused) { paused_ = paused; }
+    // #1027 the pending-battle planet (object id, 0 = none) for the next prepare(): it runs the red colour cycle
+    // (render::GalacticSelection::cycle_planet).
+    void set_battle_planet(uint32_t planet) { battle_planet_ = planet; }
     void capture(const sim::SimHost& host);                               // after every tick (const reads)
     // frame thread (now_s: wall clock, particles). GALAXY_MAP_PRESENTATION §3: `selected_planet` (planet object id, 0 =
     // none) and the camera (`cam`, null = the builder's default) drive the selection model (GalacticSceneBuilder::set_selection).
@@ -174,7 +177,8 @@ private:
     render::CorruptionPathSettings corruption_path_;  // FIXPASS_GALACTIC §3.2 (GameConstants)
     float cycle_speed_ = 5.0f, cycle_darken_ = 0.5f;   // GUI_Cycle_Speed / GUI_Darken_Level
     float planet_fade_ = 0.5f;                         // GUI_Planet_Fade_Duration (#1244; FoC 0.5)
-    uint32_t cycle_planet_ = 0;                        // the selection the cycle started for
+    uint32_t battle_planet_ = 0;                       // #1027 set_battle_planet
+    uint32_t cycle_planet_ = 0;                        // the pending-battle planet the cycle started for
     double cycle_t0_ = 0.0;
     render::GalacticPauseClock pause_clock_;  // #727
     bool paused_ = false;

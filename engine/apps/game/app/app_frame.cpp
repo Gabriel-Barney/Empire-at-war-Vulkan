@@ -118,6 +118,14 @@ bool App::render_frame() {
         // or the port's session pause, which stops the ticks.
         gview_.set_paused((session_ && session_->pause_requested()) || (galaxy() && galaxy()->paused()));
         gview_.set_zoom_planet(zoom_planet_);  // #1245
+        {  // #1027 the battle banner's planet runs the red colour cycle (0x3ca480 flag 1 while the banner is up)
+            uint32_t bp = 0;
+            if (const galactic::GalacticSim* g = galaxy(); g && choice_open_ && prompt_.planet != kInvalidPlanet &&
+                                                         prompt_.planet < g->planets().size() &&
+                                                         g->store().exists(g->planets()[prompt_.planet].object))
+                bp = static_cast<uint32_t>(g->store().id(g->planets()[prompt_.planet].object));
+            gview_.set_battle_planet(bp);
+        }
         gview_.prepare(render_alpha(), now_s_, selected_planet_, &cp);
         ft_.prepare += static_cast<float>(ms_since(prep0));
         gview_.use_scene(gpu_);
