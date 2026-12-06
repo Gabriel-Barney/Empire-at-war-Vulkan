@@ -2325,7 +2325,7 @@
 {"Grenade_Attack_Ability", "Grenade_Type", 0x1d, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"Grenade_Attack_Ability", "Grenade_Toss_Anim", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"Grenade_Attack_Ability", "Grenade_Spawn_Frame", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
-{"Grenade_Attack_Ability", "Grenade_Spawn_Bone", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 3, 1},
+{"Grenade_Attack_Ability", "Grenade_Spawn_Bone", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"Grenade_Attack_Ability", "Grenade_Explode_Timer_In_Secs", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"Grenade_Attack_Ability", "Destroy_Starbase", 0x0, LedgerState::Stored, "", 0, 1},
 {"Grenade_Attack_Ability", "Destroy_Land_Base", 0x0, LedgerState::Stored, "", 0, 1},

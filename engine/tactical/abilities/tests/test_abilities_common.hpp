@@ -957,13 +957,22 @@ inline ProjectileDesc lob_sticky_bomb() {
 }
 
 inline void test_lob_abilities() {
-    for (const bool reachable : {true, false}) {  // Grenade_Attack
+    {  // #728: Grenade_Spawn_Bone (Grenade_Attack +0x1c8) is the toss bone
+        const data::XmlDocument doc = data::XmlDocument::parse(
+            "<Grenade_Attack_Ability Name=\"G\"><Grenade_Spawn_Bone>B_Hand_R</Grenade_Spawn_Bone></Grenade_Attack_Ability>", "g.xml");
+        AbilityResolvers r;
+        const SpecialAbilityDesc g = parse_special_ability(doc.root(), r, nullptr);
+        CHECK(g.cls == SpecialClass::GrenadeAttack && g.spawn_bone == "B_Hand_R");
+    }
+    for (const int variant : {0, 1, 2}) {  // Grenade_Attack; 2: thrown from Grenade_Spawn_Bone (#728)
+        const bool reachable = variant != 1;
         OiWorld w;
         w.cd.projectiles = {lob_sticky_bomb()};
         SpecialAbilityDesc g = oi_special("Grenade", SpecialClass::GrenadeAttack, ActivationStyle::UserInput);
         g.max_range = 200.0f;
         g.projectile = 0;
         g.fuse_time = 2.0f;
+        if (variant == 2) g.spawn_bone = "B_Grenade";
         const uint32_t gs = add_special(w.ad, g);
         AbilityObjectDesc a;
         a.unit_abilities = {oi_gui(kStickyBomb, 0.0f, 30.0f, "Grenade")};
@@ -971,6 +980,15 @@ inline void test_lob_abilities() {
         const uint32_t ud = push(w.cd, w.ad, oi_unit("Trooper", 100.0f), a);
         const uint32_t td = push(w.cd, w.ad, oi_unit("Tank", 100.0f), AbilityObjectDesc{});
         w.make(GameMode::Land);
+        if (variant == 2) {
+            AbilityHost h;
+            h.bone_position = [](ObjectId id, std::string_view bone, Vec3& p) {
+                if (id != 1 || bone != "B_Grenade") return 0;
+                p = Vec3{1, 2, 8};
+                return 1;
+            };
+            w.ab->set_host(std::move(h));
+        }
         w.add(1, ud, 0, {0, 0, 0});
         // In range either way (80 / 100 XY); the second sits 300 up: v^2 < G h, no arc -> the apply refuses.
         w.add(2, td, 1, reachable ? Vec3{80, 0, 0} : Vec3{100, 0, 300});
@@ -985,7 +1003,8 @@ inline void test_lob_abilities() {
         CHECK(w.sys->projectile_count() == 1u);
         if (w.sys->projectile_count() != 1u) continue;
         const ProjectileView pv = w.sys->projectile(0);
-        CHECK(pv.lob && pv.target == 2 && pv.pos.x == 0.0f && pv.pos.z == 0.0f);  // tossed from the unit
+        if (variant == 2) CHECK(pv.lob && pv.target == 2 && pv.pos.x == 1.0f && pv.pos.y == 2.0f && pv.pos.z == 8.0f);  // the bone
+        else CHECK(pv.lob && pv.target == 2 && pv.pos.x == 0.0f && pv.pos.z == 0.0f);  // tossed from the unit
         int guard = 0;
         while (w.sys->projectile_count() > 0 && !w.sys->projectile(0).stuck && guard++ < 100) w.tick();
         CHECK(w.sys->projectile_count() == 1u && w.sys->projectile(0).stuck_to == 2);
