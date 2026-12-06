@@ -310,6 +310,7 @@ private:
     uint32_t lua_seq_ = 0, lua_audio_seq_ = 0;  // presentation-log cursors (movie ops / audio ops)
     bool next_movie();
     void stop_movies();
+    ui::Vec2f advisor_offset() const;  // #725 CB_Movie_Offset + the advisor movie's Commandbar_Offset (app_hud.cpp)
     bool advisor_loop_shown() const {  // the advisor slot shows on the HUD, not in a story dialog's portrait
         return advisor_movie_.has_frame() && advisor_movie_.playing() && !(story_movie_ && story_page_ >= 0);
     }

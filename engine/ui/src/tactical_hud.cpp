@@ -861,8 +861,9 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
             if (p.placed) {
                 const CommandBarComponent& c = (*table_)[mu];
                 const Vec2f sz = c.size.x > 0 && c.size.y > 0 ? c.size : Vec2f{200.0f, 200.0f};
-                add_movie_quad(dl_, layer_of(c, p), p.center, {p.center.x + sz.x, p.center.y + sz.y},
-                               static_cast<uint16_t>(frame.advisor_page), frame.advisor_alpha);
+                Vec2f mn, mx;
+                advisor_movie_rect(p.center, frame.advisor_offset, sz, mn, mx);  // #725 CB_Movie_Offset
+                add_movie_quad(dl_, layer_of(c, p), mn, mx, static_cast<uint16_t>(frame.advisor_page), frame.advisor_alpha);
                 stats_.advisor_movie = true;
             }
         }

@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "alamo/core/hash.hpp"
+#include "alamo/data/values.hpp"
 #include "alamo/ui/hud_font.hpp"
 
 namespace alamo::ui {
@@ -249,6 +250,18 @@ bool add_atlas_quad_clipped(HudDrawList& dl, uint32_t layer, HudList list, const
                             std::string_view texture, Vec2f center, Vec2f size, float scale, float fraction, Rgba8 color,
                             Vec2f fallback_size) {
     return atlas_quad(dl, layer, list, atlas, texture, center, size, scale, fraction, color, fallback_size, 100.0f);
+}
+
+Vec2f advisor_movie_offset(std::string_view cb_movie_offset, int commandbar_x, int commandbar_y) {
+    float v[2] = {0.0f, 200.0f};
+    if (data::parse_floats(cb_movie_offset, v, 2) != 2) v[0] = 0.0f, v[1] = 200.0f;
+    return {v[0] + static_cast<float>(commandbar_x), v[1] + static_cast<float>(commandbar_y)};
+}
+
+void advisor_movie_rect(Vec2f bone, Vec2f offset, Vec2f size, Vec2f& min, Vec2f& max) {
+    const Vec2f top_left{bone.x + offset.x, bone.y + offset.y};
+    min = {top_left.x, top_left.y - size.y};
+    max = {top_left.x + size.x, top_left.y};
 }
 
 void add_movie_quad(HudDrawList& dl, uint32_t layer, Vec2f min, Vec2f max, uint16_t page, bool alpha) {

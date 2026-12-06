@@ -45,6 +45,7 @@ public:
     // (ui::add_movie_quad alpha = true); false = opaque (no entry, or Alpha No).
     bool alpha() const { return alpha_; }
     bool overlay() const { return overlay_; }  // #725 Movies.xml Overlay
+    const int* commandbar_offset() const { return commandbar_offset_; }  // Movies.xml Commandbar_Offset (x, y)
     // Movies.xml Cannot_Skip of the open movie.
     bool cannot_skip() const { return cannot_skip_; }
     // Movies.xml music flags of the open movie (STRATEGIC_GAPS §7.3 / §7.4): Has_Credits (+0xD0, the movie-music flag ->
@@ -74,6 +75,7 @@ private:
     bool has_frame_ = false;
     bool alpha_ = false;
     bool overlay_ = false;
+    int commandbar_offset_[2] = {0, 0};
     bool cannot_skip_ = false;
     bool has_credits_ = false, halt_music_ = false;
     bool pause_game_ = false;  // Pause_Game_While_Playing

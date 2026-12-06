@@ -358,6 +358,7 @@ struct TacticalHudFrame {
     // plays (-1 = none: the movie component stays hidden [M]), and Movies.xml Alpha (true: straight alpha, PrimAlpha).
     int32_t advisor_page = -1;
     bool advisor_alpha = true;
+    Vec2f advisor_offset{0.0f, 200.0f};  // #725 advisor_movie_offset (CB_Movie_Offset + Commandbar_Offset)
     uint8_t faction_alt = 1;        // index into per-faction component lists (Blank_Texture_Name: 0 rebel, 1 empire) [port]
     bool shells_loaded = false;     // shell models drawn by alamo_ui_draw: no [port] 2D placeholder frames
     double time = 0.0;              // wall seconds (tooltip delay, blink, flash)
