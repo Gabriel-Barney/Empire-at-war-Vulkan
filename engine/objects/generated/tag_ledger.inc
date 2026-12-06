@@ -223,7 +223,7 @@
 {"GameObjectType", "In_Midground", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 2, 1},
 {"GameObjectType", "In_Midforeground", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
 {"GameObjectType", "Particle_Lifetime_Frames", 0x5, LedgerState::Consumed, "docs/re/xml_reference_index.md", 139, 1},
-{"GameObjectType", "Particle_Attach_To_Collision", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 3, 1},
+{"GameObjectType", "Particle_Attach_To_Collision", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 3, 1},
 {"GameObjectType", "Always_Instantiate_Galactic", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 65, 1},
 {"GameObjectType", "Fires_Forward", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 26, 1},
 {"GameObjectType", "Barrel_Bone_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 33, 1},

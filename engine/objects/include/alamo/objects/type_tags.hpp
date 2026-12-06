@@ -537,6 +537,7 @@ struct SubObjectsTag {
     X(Float, Presence_Range, 0.0f)                                                                                    \
     X(List, Presence_Induced_Animations, 0)                                                                           \
     X(Int, Particle_Lifetime_Frames, 0)                                                                               \
+    X(Bool, Particle_Attach_To_Collision, false)                                                                      \
     X(Bool, IsDeathCloneObstacle, false)                                                                              \
     X(Int, Squash_Damage_Type, 0)                                                                                     \
     X(Int, Tactical_Health, 100)                                                                                      \
