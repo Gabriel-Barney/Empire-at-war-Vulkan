@@ -180,6 +180,7 @@ bool LiveBattleReadView::unit_attitude(ObjectId id, float& roll_rad, float& pitc
 bool LiveBattleReadView::map_placement_pose(ObjectId id, MapPlacementPose& out) const {
     return b_->map_placement_pose(id, out);
 }
+float LiveBattleReadView::holster_draw(ObjectId id) const { return b_->holster_draw(id); }
 bool LiveBattleReadView::has_fog() const { return b_->fog() != nullptr; }
 tactical::fog::FogRenderView LiveBattleReadView::fog_render_view(int32_t player) const { return b_->fog()->render_view(player); }
 bool LiveBattleReadView::fog_allied(int32_t player, int32_t owner) const { return b_->fog()->allied(player, owner); }

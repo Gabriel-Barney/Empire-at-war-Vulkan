@@ -209,6 +209,10 @@ bool engine_glow_locomotor(std::string_view locomotor_token);
 // empty = the bind pose) with the turret bone turned about its Z axis by `yaw_deg` and then the barrel bone about its
 // Y axis by `pitch_deg`, each with its subtree. A bone index of -1 (or out of the skeleton) is left alone. False (out
 // untouched) when neither bone is valid.
+// #728: `base` (model space per bone; empty or mis-sized = the bind pose) with bone `bone` and its subtree moved by
+// `local` in the bone's own frame (bone' = bone * local). False (out untouched) for a bone outside the skeleton.
+bool bone_offset_pose(const assets::Skeleton& skeleton, std::span<const assets::Mat3x4> base, int32_t bone,
+                      const assets::Mat3x4& local, std::vector<assets::Mat3x4>& out);
 bool turret_pose(const assets::Skeleton& skeleton, std::span<const assets::Mat3x4> base, int32_t turret_bone,
                  int32_t barrel_bone, float pitch_deg, float yaw_deg, std::vector<assets::Mat3x4>& out);
 

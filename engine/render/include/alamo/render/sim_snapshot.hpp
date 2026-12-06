@@ -112,6 +112,10 @@ struct SnapshotTypeInfo {
     // #728 TurretBehavior attach (0x631ea0 / 0x632120, legacy docs/re/MCX4_T15_RE_ANSWERS.md "GameObjectType.Barrel_Bone_Name"
     // [H]): Turret_Bone_Name (+0x540, yawed) and Barrel_Bone_Name (+0x560, pitched) on the type's model; "" = none.
     std::string turret_bone, barrel_bone;
+    // #728 HOLSTER_WEAPON (HeroUnit +0x2298 / +0x22b8 / +0x22c4, legacy docs/re/CU8F_T01_T02_T07_RE.md §2.3 [H]): the
+    // bone moved between Holster_Holstered_Bone_Translation and Holster_Drawn_Bone_Translation; "" = none.
+    std::string holster_bone;
+    float holster_drawn_at[3] = {0, 0, 0}, holster_holstered_at[3] = {0, 0, 0};
     // mcx4 t15 (MCX4_T15_RE_ANSWERS "GameObjectType.Exclude_From_Distance_Fade", render set-up 0x3a4820 [M]): the type is
     // not faded out with camera distance (props, skydomes): no Object_Fade_End cull for its instances.
     bool no_distance_fade = false;
@@ -256,6 +260,9 @@ struct SnapshotObject {
     // #728: a TURRET unit's turret elevation / yaw (degrees, relative to the body; MovementSystem UnitView), drawn on the
     // type's turret / barrel bones. 0 for everything else. Not in digest().
     float turret_pitch = 0.0f, turret_yaw = 0.0f;
+    // #728: how far a HOLSTER_WEAPON hero's holster bone is drawn (BattleReadView::holster_draw): 1 drawn, 0
+    // holstered, -1 no holster. Not in digest().
+    float holster = -1.0f;
     // #335: a map placement's tilt (radians, sim::MapPlacementPose; apply_battle_placements): the model is drawn
     // F Ry(tilt_y) Rx(tilt_x), F the facing frame above (roll / pitch included). 0 for everything else. Not in digest().
     float tilt_x = 0.0f;

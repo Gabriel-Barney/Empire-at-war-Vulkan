@@ -163,6 +163,19 @@ public:
         o.t_start = o.t_end = 0;
         suppress(o, frame, 0.0f);  // not gated by Holster_Disable_Engine_Loops
     }
+    // #728 presentation (the interpolation step 0x635950's lerp): how far the holster bone is toward the drawn
+    // translation at `frame` - 1 drawn, 0 holstered, between them during a transition [t_start, t_end]; -1 without a
+    // holster. Const read: no state, CRC or save involved. [port] A transition held while a thrown saber flies is drawn
+    // at its clamped end.
+    float holster_draw(combat::ObjectId id, uint32_t frame) const {
+        const Obj* o = find(id);
+        if (!o || !o->holster) return -1.0f;
+        const float to = o->drawn ? 1.0f : 0.0f;
+        if ((o->t_start == 0 && o->t_end == 0) || o->t_end <= o->t_start) return to;
+        float t = (static_cast<float>(frame) - static_cast<float>(o->t_start)) / static_cast<float>(o->t_end - o->t_start);
+        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        return o->drawn ? t : 1.0f - t;
+    }
     void holster_service(combat::ObjectId id, const HolsterDesc& d, bool engaged, bool saber_in_flight, uint32_t frame) {
         Obj* o = find_mut(id);
         if (!o || !o->holster) return;

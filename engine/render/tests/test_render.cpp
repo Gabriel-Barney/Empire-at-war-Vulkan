@@ -1296,6 +1296,12 @@ void test_hardpoints() {
         // pitch 90 (no yaw): the muzzle rises above the barrel (X toward +Z, the sim's fire axis)
         CHECK(render::turret_pose(sk, {}, 1, 2, 90.0f, 0.0f, out));
         CHECK(near(out[3].m[0][3], 1.0f) && near(out[3].m[2][3], 3.0f) && near(out[2].m[0][3], 1.0f));
+        // #728 bone_offset_pose: the barrel (and its muzzle) moved by (0, 0, -0.5) in the barrel's frame
+        assets::Mat3x4 down;
+        down.m[2][3] = -0.5f;
+        CHECK(!render::bone_offset_pose(sk, {}, 4, down, out));
+        CHECK(render::bone_offset_pose(sk, {}, 2, down, out) && out.size() == 4);
+        CHECK(near(out[2].m[2][3], 0.5f) && near(out[3].m[2][3], 0.5f) && near(out[3].m[0][3], 3.0f) && near(out[1].m[2][3], 1.0f));
         // both: yaw first, then the pitch about the turned barrel
         CHECK(render::turret_pose(sk, {}, 1, 2, 90.0f, 90.0f, out));
         CHECK(near(out[3].m[0][3], 0.0f) && near(out[3].m[1][3], 1.0f) && near(out[3].m[2][3], 3.0f));

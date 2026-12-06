@@ -1141,6 +1141,10 @@ static void test_battle_turret() {
     render::apply_battle_state(v, s, nullptr, nullptr);
     CHECK(s.objects[1].turret_pitch == 12.0f && s.objects[1].turret_yaw == -40.0f);
     CHECK(s.objects[0].turret_pitch == 0.0f && s.objects[0].turret_yaw == 0.0f);
+    // #728: a HOLSTER_WEAPON hero's draw amount; -1 for objects without one
+    v.unit(2).holster = 0.25f;
+    render::apply_battle_state(v, s, nullptr, nullptr);
+    CHECK(s.objects[1].holster == 0.25f && s.objects[0].holster == -1.0f);
     render::SimSnapshot prev = s;
     prev.objects[1].turret_yaw = -20.0f;
     render::interpolate(&prev, s, 0.5f, render::InterpMode::Smooth, f);
