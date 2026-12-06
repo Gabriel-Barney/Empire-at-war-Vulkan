@@ -807,5 +807,25 @@ std::string build_countdown_clock(float remaining) {
     return buf;
 }
 
+int32_t galactic_faction_emblem(std::string_view faction, const galactic::EconomyConstants& constants) {
+    if (!constants.good_side_name.empty() && ascii_iequals(faction, constants.good_side_name)) return 0;
+    if (!constants.evil_side_name.empty() && ascii_iequals(faction, constants.evil_side_name)) return 1;
+    // [name-ok-begin: retail hard-code, docs/re/stored_gameobject_rows.md 0x3d18f0 (the pirate emblem by name)]
+    if (ascii_iequals(faction, "Pirate") || ascii_iequals(faction, "Pirates")) return 2;
+    // [name-ok-end]
+    if (!constants.corrupt_side_name.empty() && ascii_iequals(faction, constants.corrupt_side_name)) return 3;
+    return 4;
+}
+
+int32_t galactic_fleet_emblem(const objects::GameObjectTypes& types, std::span<const objects::TypeIndex> members,
+                              int32_t faction_emblem) {
+    for (const objects::TypeIndex t : members) {
+        if (t == objects::kNone || t >= types.size()) continue;
+        // ledger: consumes GameObjectType.Galactic_Fleet_Override_Icon_Index
+        if (const int32_t i = types.get(t, objects::tags::Galactic_Fleet_Override_Icon_Index); i != -1) return i;
+    }
+    return faction_emblem;
+}
+
 }  // namespace alamo::game
 #endif

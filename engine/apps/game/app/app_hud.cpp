@@ -22,22 +22,13 @@ std::string_view App::displayed_object_name(const galactic::GalacticSim& g, obje
     return g.object_name(object);
 }
 
-// g_planet_fleet faction-emblem index of `player`: GALAXY_MAP_PRESENTATION §1.4, 0x3d18f0 maps the faction NAME to the
-// Icon_Alternate list - Rebel 0, Empire 1, Pirate 2, Underworld 3, any other faction 4 (a retail hard-code, so a mod's
-// factions get emblem 4 as in the original; exact names, any case, instead of the port's old substring match;
-// [M] which of the strings "Pirate" / "Pirates" 0x3d18f0 compares - both are in the string table). -1 = no player.
+// g_planet_fleet faction-emblem index of `player` (game::galactic_faction_emblem, #1243: 0x3d18f0 by the GameConstants
+// side names); -1 = no player.
 int32_t App::galactic_faction_icon(const galactic::GalacticSim& g, int32_t player) const {
     if (player < 0 || static_cast<size_t>(player) >= g.players().size()) return -1;
     const uint32_t fi = g.players()[static_cast<size_t>(player)].faction;
     if (fi >= g.rules().factions.size()) return -1;
-    const std::string_view n = g.rules().factions[fi].name;
-    // [name-ok-begin: retail hard-code, legacy docs/re/GALAXY_MAP_PRESENTATION.md §1.4 0x3d18f0 (emblem index by faction name)]
-    if (ascii_iequals(n, "Rebel")) return 0;
-    if (ascii_iequals(n, "Empire")) return 1;
-    if (ascii_iequals(n, "Pirate") || ascii_iequals(n, "Pirates")) return 2;
-    if (ascii_iequals(n, "Underworld")) return 3;
-    // [name-ok-end]
-    return 4;
+    return galactic_faction_emblem(g.rules().factions[fi].name, g.rules().constants);
 }
 
 // the owner faction's colour from the Factions.xml table (render::load_faction_colors), not a guess: text = true
@@ -964,7 +955,12 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             gf.slot = fl.slot;
             gf.enemy = fl.owner != me;
             gf.name = ui::utf8_to_utf32(displayed_object_name(*gs, fl.object));
-            gf.emblem = galactic_faction_icon(*gs, fl.owner);
+            {  // #1243: a member type's Galactic_Fleet_Override_Icon_Index (FoC: the Death Star) wins over the faction's
+                std::vector<objects::TypeIndex> member_types;
+                for (const objects::ObjectHandle m : fl.contents)
+                    if (st.alive(m)) member_types.push_back(st.type(m));
+                gf.emblem = galactic_fleet_emblem(*otypes, member_types, galactic_faction_icon(*gs, fl.owner));
+            }
             bool all_stealth = true;
             for (const objects::ObjectHandle m : fl.contents) {
                 if (!st.alive(m)) continue;

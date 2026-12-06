@@ -226,6 +226,7 @@ struct SubObjectsTag {
     X(Text, Prev_Level_Base, "")                                                                                      \
     X(List, Text_ID, 0)                                                                                               \
     X(List, Planet_Slice_Affinity_Types, 0)                                                                           \
+    X(Int, Galactic_Fleet_Override_Icon_Index, -1)                                                                    \
     X(Int, Space_Override_Population_Value, -1)                                                                       \
     X(Int, Land_Override_Population_Value, -1)                                                                        \
     X(Bool, Respawn_Whole_Team_When_Killed, false)                                                                    \

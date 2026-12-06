@@ -515,7 +515,7 @@
 {"GameObjectType", "Encyclopedia_Weather_Info", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 64, 1},
 {"GameObjectType", "Encyclopedia_Good_Against", 0x2a, LedgerState::Consumed, "docs/re/xml_reference_index.md", 227, 1},
 {"GameObjectType", "Encyclopedia_Vulnerable_To", 0x2a, LedgerState::Consumed, "docs/re/xml_reference_index.md", 227, 1},
-{"GameObjectType", "Galactic_Fleet_Override_Icon_Index", 0x5, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameObjectType", "Galactic_Fleet_Override_Icon_Index", 0x5, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameObjectType", "Encyclopedia_Planet_Ability_Icon", 0x17, LedgerState::Stored, "", 0, 1},
 {"GameObjectType", "Zoomed_Terrain_Index", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 64, 1},
 {"GameObjectType", "Native_Icon_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 53, 1},
