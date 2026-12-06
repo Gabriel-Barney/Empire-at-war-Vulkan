@@ -52,6 +52,9 @@ struct HudTypeInfo {
     float select_box_z_adjust = 0.0f;     // Select_Box_Z_Adjust
     float scale = 1.0f;                   // Scale_Factor
     std::string selection_blob_material;  // Selection_Blob_Material_Name ("" = faction default)
+    // #731 Highlight_Blob_Material_Name (+0x348, resolved by the type fix-up 0x377500 [H]): the always-on ring of an own
+    // hero (FoC Highlight_Rebel_ / _Empire_ / _Underworld_Hero). "" = none.
+    std::string highlight_blob_material;
     bool has_shields = false;             // Shield_Points > 0
     bool is_hero = false;                 // Is_Named_Hero
     bool generic_hero = false;            // Is_Generic_Hero (#1059: the land grab bar's hero test)
@@ -214,6 +217,11 @@ struct SelectionBlob {
     bool land = false;     // land: terrain shadow blob; space: flat blob
     std::string material;  // ShadowBlobMaterials.xml name
     float alpha = 1.0f;    // [port] fade (Instance LIGHT_SCALE.w); < 1 for the fleet group move preview (#179)
+    // #731 the owner faction's Selection_Blob_RGBA (0x3c1f90 / 0x3c19c0 [H]: copied to the land ground blob's colour,
+    // +0xb8, and the space blob's, +0x11c). Land: terrain::ShadowBlob::color (the 0x12ff60 vertex rules). Space: carried,
+    // not drawn [L: how the space blob uses +0x11c is not read].
+    Rgba8 color{255, 255, 255, 255};
+    bool highlight = false;  // #731: an own hero's Highlight_Blob_Material_Name ring, not a selection circle
 };
 // Half-size of a type's selection circle. s = Select_Box_Scale x Scale_Factor (0x3c2710 [H]: nothing else multiplies it).
 // Land: the terrain shadow blob is s wide (0x12f570 [H]: the quad's axes are scaled by s and centred, pos +- s/2), so the
@@ -234,6 +242,9 @@ struct WorldHudContext {
     // retail then takes the faction's Land_Mode_Garrison_Selection_Blob_Material_Name (0x33e4d0 [H], #1081); space
     // ignores it (0x33e6f0).
     std::function<std::string(int32_t owner, bool land, bool hero, bool garrison)> selection_material;
+    // #731 the owner faction's Selection_Blob_RGBA (0x3c1f90 / 0x3c19c0 [H]; retail takes the player colour instead in a
+    // network game only). Null or an unknown owner: white [port].
+    std::function<Rgba8(int32_t owner)> selection_color;
     bool interface_hidden = false;  // byte 0x140b3069b: nothing world-anchored is drawn
     bool targeting_active = false;  // modal targeting controller: selection circles hidden
     bool cinematic = false;         // cinematic flag: selection circles hidden
@@ -297,6 +308,7 @@ struct WorldHudStats {
     uint32_t status_icons = 0;  // #475: bribed / remote bomb / garrison flag / garrison slot quads
     uint32_t ability_icons = 0;  // #476: st_ability_icon quads
     uint32_t weather_icons = 0;  // #296: lt_weather_icon quads
+    uint32_t highlight_blobs = 0;  // #731: own heroes' Highlight_Blob_Material_Name rings
 };
 
 class WorldHud {

@@ -26,6 +26,7 @@ std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& ty
         const std::string_view sc = data::trim(types.get_string(t, "Scale_Factor"));
         h.scale = sc.empty() ? 1.0f : data::parse_float_or(sc, 1.0f);
         h.selection_blob_material = std::string(data::trim(types.get_string(t, "Selection_Blob_Material_Name")));
+        h.highlight_blob_material = std::string(data::trim(types.get_string(t, "Highlight_Blob_Material_Name")));
         h.has_shields = types.get_float(t, "Shield_Points") > 0.0f;
         h.is_hero = types.get_bool(t, "Is_Named_Hero");
         h.generic_hero = types.get_bool(t, "Is_Generic_Hero");

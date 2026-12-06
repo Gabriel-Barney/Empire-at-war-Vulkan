@@ -93,6 +93,11 @@ terrain::ShadowBlob selection_ground_blob(const SelectionBlob& blob, uint32_t ma
     b.rotation = 0.0f;
     b.width = b.height = 2.0f * r;
     b.intensity = blob.alpha;
+    // #731 Selection_Blob_RGBA -> the ground blob's colour (0x12f3e0 +0xb8..+0xc4 [H]); the material's mode applies it.
+    b.color[0] = blob.color.r / 255.0f;
+    b.color[1] = blob.color.g / 255.0f;
+    b.color[2] = blob.color.b / 255.0f;
+    b.color[3] = blob.color.a / 255.0f;
     b.material = material;
     return b;
 }

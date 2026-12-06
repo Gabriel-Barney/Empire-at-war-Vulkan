@@ -914,6 +914,43 @@ void test_world() {
             wh.build(ctx, std::span<const HudUnit>(&flagged, 1), types, atlas, fonts, dl4, &blobs);
             CHECK(blobs.size() == 1 && blobs[0].material == "Selection_Garrison_Land");
         }
+        {  // #731 (0x3c1f90 / 0x3c19c0 / 0x3c2710 [H]): the blobs take the owner faction's Selection_Blob_RGBA; a type with
+           // Highlight_Blob_Material_Name gets a second ring while it is the local player's, selected or not, and not
+           // inside a container. An enemy's hero gets none.
+            // ledger: verifies Faction.Selection_Blob_RGBA
+            // ledger: verifies GameObjectType.Highlight_Blob_Material_Name
+            std::vector<HudTypeInfo> ht = types;
+            ht[1].highlight_blob_material = "Highlight_Rebel_Hero";
+            WorldHudContext hc = ctx;
+            hc.selection_color = [](int32_t owner) { return owner == 0 ? Rgba8{0, 255, 0, 255} : Rgba8{255, 128, 0, 255}; };
+            HudUnit hero = big;
+            std::vector<SelectionBlob> hbl;
+            hbl.clear();
+            wh.build(hc, std::span<const HudUnit>(&hero, 1), ht, atlas, fonts, dl4, &hbl);
+            CHECK(hbl.size() == 2 && wh.stats().blobs == 1 && wh.stats().highlight_blobs == 1);
+            CHECK(hbl.size() == 2 && !hbl[0].highlight && hbl[0].material == "Selection_Rebel_Land" &&
+                  hbl[0].color == (Rgba8{0, 255, 0, 255}));
+            CHECK(hbl.size() == 2 && hbl[1].highlight && hbl[1].material == "Highlight_Rebel_Hero" && hbl[1].id == hero.id &&
+                  hbl[1].radius == 30.0f && hbl[1].land && hbl[1].color == (Rgba8{0, 255, 0, 255}));
+            hero.selected = false;  // not selected: the highlight ring alone
+            hbl.clear();
+            wh.build(hc, std::span<const HudUnit>(&hero, 1), ht, atlas, fonts, dl4, &hbl);
+            CHECK(hbl.size() == 1 && hbl[0].highlight);
+            hero.contained = true;  // in a transport / garrison (+0x3a7): none
+            hbl.clear();
+            wh.build(hc, std::span<const HudUnit>(&hero, 1), ht, atlas, fonts, dl4, &hbl);
+            CHECK(hbl.empty());
+            hero.contained = false;
+            hero.owner = 1;  // an enemy's hero: none
+            hbl.clear();
+            wh.build(hc, std::span<const HudUnit>(&hero, 1), ht, atlas, fonts, dl4, &hbl);
+            CHECK(hbl.empty() && wh.stats().highlight_blobs == 0);
+            hero.owner = 0;
+            hc.cinematic = true;  // a cinematic hides it
+            hbl.clear();
+            wh.build(hc, std::span<const HudUnit>(&hero, 1), ht, atlas, fonts, dl4, &hbl);
+            CHECK(hbl.empty());
+        }
         // #1019 (0x3c2710 / 0x12f570 [H]): the land blob is Select_Box_Scale x Scale_Factor wide (30 x 2 = 60), half-size 30;
         // space the same (#1121).
         CHECK(blobs.size() == 1 && blobs[0].radius == 30.0f);

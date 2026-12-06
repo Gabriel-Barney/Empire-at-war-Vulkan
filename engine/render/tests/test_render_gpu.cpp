@@ -3081,6 +3081,9 @@ int run_gpu(const std::string& src_dir) {
                                     sel.position[1] = cam.target.y;
                                     sel.width = sel.height = 80.0f;
                                     sel.material = static_cast<uint32_t>(mi);
+                                    // #731: FoC's Faction Selection_Blob_RGBA (0,255,0,255), as ui::selection_ground_blob sets it. BlobStencilMasked
+                                    // ignores the vertex colour: the image matches the white ring's.
+                                    sel.color[0] = sel.color[2] = 0.0f;
                                     blobs.push_back(sel);
                                     std::printf("decorations: selection blob %s (%s)\n", mats[mi].name.c_str(), mats[mi].shader.c_str());
                                     break;
