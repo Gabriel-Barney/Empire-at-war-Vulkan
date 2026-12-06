@@ -20,6 +20,16 @@ commands::EventData setup_move_event(uint32_t unit, const SetupDragPoint& p, flo
     return ev;
 }
 
+SetupTintStep setup_drag_tint(uint32_t tinted, uint32_t unit, bool valid) {
+    SetupTintStep s;
+    const uint32_t want = unit != 0 && !valid ? unit : 0;
+    s.tinted = want;
+    if (want == tinted) return s;
+    s.clear = tinted;
+    s.start = want;
+    return s;
+}
+
 float facing_degrees(float fx, float fy) {
     if (fx == 0.0f && fy == 0.0f) return 0.0f;
     return std::atan2(fy, fx) * (180.0f / 3.14159265358979f);

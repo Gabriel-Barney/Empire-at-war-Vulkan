@@ -3561,6 +3561,18 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
               std::fabs(ev.f("angle") - 90.0f) < 0.5f);
         CHECK(std::fabs(game::facing_degrees(0.0f, 1.0f) - 90.0f) < 1e-4f && game::facing_degrees(1.0f, 0.0f) == 0.0f &&
               game::facing_degrees(0.0f, 0.0f) == 0.0f);
+        // #1281 the invalid-drag tint: invalid starts it, valid clears it, the drag's end clears it, a new unit moves it
+        game::SetupTintStep s = game::setup_drag_tint(0, 7, false);
+        CHECK(s.start == 7 && s.clear == 0 && s.tinted == 7);
+        s = game::setup_drag_tint(7, 7, false);
+        CHECK(s.start == 0 && s.clear == 0 && s.tinted == 7);
+        s = game::setup_drag_tint(7, 7, true);
+        CHECK(s.start == 0 && s.clear == 7 && s.tinted == 0);
+        s = game::setup_drag_tint(7, 0, false);
+        CHECK(s.start == 0 && s.clear == 7 && s.tinted == 0);
+        s = game::setup_drag_tint(7, 9, false);
+        CHECK(s.start == 9 && s.clear == 7 && s.tinted == 9);
+        CHECK(game::setup_drag_tint(0, 0, false).start == 0 && game::setup_drag_tint(0, 9, true).start == 0);
     }
     // §1: HardPointType names (reticle table keys) and the yaw-rotated attachment point.
     CHECK(std::string(game::hardpoint_type_name(0)) == "HARD_POINT_ENGINE" && std::string(game::hardpoint_type_name(5)) == "HARD_POINT_WEAPON_LASER");

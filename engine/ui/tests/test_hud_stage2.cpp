@@ -1055,6 +1055,12 @@ void test_buttons() {
             "5, 6, 7</ReinforcementOverlayBadColor></GameConstants>"));
         const HudConstants hro = hud_constants_from(gro.root());
         CHECK2((hro.reinforcement_overlay_good == Rgba8{1, 2, 3, 4}) && (hro.reinforcement_overlay_bad == Rgba8{5, 6, 7, 255}));
+        // #1281 the setup-phase invalid drag colour (0x3bd840 [H], FoC 200,0,0,0).
+        // ledger: verifies GameConstants.SetupPhaseInvalidDragColor
+        CHECK2((h0.setup_invalid_drag_color == Rgba8{200, 0, 0, 0}));
+        const data::XmlDocument gsd = data::XmlDocument::parse(std::string_view(
+            "<GameConstants><SetupPhaseInvalidDragColor>10,20,30,40</SetupPhaseInvalidDragColor></GameConstants>"));
+        CHECK2((hud_constants_from(gsd.root()).setup_invalid_drag_color == Rgba8{10, 20, 30, 40}));
         // #731 the ground colour tints (0x5ee820 [H], FoC 0,255,0 / 0,0,255 / 255,255,0 / 255,0,0 / 0,255,255).
         // ledger: verifies GameConstants.Good_Ground_Color_Tint
         // ledger: verifies GameConstants.High_Ground_Color_Tint
