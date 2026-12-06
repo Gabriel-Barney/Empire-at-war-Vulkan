@@ -1513,29 +1513,29 @@ void App::battle_input() {
             tactical::QueryContext qc;
             const auto hit = ui::pick_world(tm->trees().all(), ctx.view, ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
                                             tactical::kSkipDead, qc, ctx.pick_tests);
-            const objects::ObjectStore& st = tm->primary();
-            const objects::ObjectHandle h = hit ? st.find(static_cast<objects::ObjectId>(hit->id)) : objects::ObjectHandle{};
+            const objects::ObjectStore& ps = tm->primary();
+            const objects::ObjectHandle ph = hit ? ps.find(static_cast<objects::ObjectId>(hit->id)) : objects::ObjectHandle{};
             float gx = 0, gy = 0;
-            if (hit && st.alive(h) && st.owner(h) == me && sim::LiveBattleReadView(*sb).has_movement(static_cast<objects::ObjectId>(hit->id)) &&
+            if (hit && ps.alive(ph) && ps.owner(ph) == me && sim::LiveBattleReadView(*sb).has_movement(static_cast<objects::ObjectId>(hit->id)) &&
                 ground(gx, gy)) {
                 game::SetupDrag d;
                 d.unit = static_cast<uint32_t>(hit->id);
                 d.grab_x = gx;
                 d.grab_y = gy;
-                const auto up = st.position(h);
+                const auto up = ps.position(ph);
                 d.start_x = up.x;
                 d.start_y = up.y;
                 d.start_z = up.z;
-                const auto f = st.facing(h);
+                const auto f = ps.facing(ph);
                 d.facing_deg = game::facing_degrees(f.x, f.y);
                 setup_drag_ = d;
             }
         }
         if (setup_drag_) {
             setup_drag_held = true;
-            const objects::ObjectHandle h = tm->primary().find(static_cast<objects::ObjectId>(setup_drag_->unit));
+            const objects::ObjectHandle dh = tm->primary().find(static_cast<objects::ObjectId>(setup_drag_->unit));
             float gx = 0, gy = 0;
-            if (!tm->primary().alive(h)) {
+            if (!tm->primary().alive(dh)) {
                 setup_drag_.reset();  // signal 0x10: the dragged object is gone, the drag ends
             } else if (ground(gx, gy)) {
                 const game::SetupDragPoint p = game::setup_drag_point(*setup_drag_, gx, gy);
