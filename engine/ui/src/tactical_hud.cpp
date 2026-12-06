@@ -1028,11 +1028,11 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
             const float wx = f.map_max_x - f.map_min_x, wy = f.map_max_y - f.map_min_y;
             if (r > 0.0f && wx > 0.0f && wy > 0.0f) {
                 const Vec2f sz{2.0f * r * radar_view_.size.x / wx, 2.0f * r * radar_view_.size.y / wy};
-                const Rgba8 rc{col.r, col.g, col.b, 100};
+                const Rgba8 range_col{col.r, col.g, col.b, 100};
                 const float a = t->radar_show_facing ? u.yaw_deg : 0.0f;
                 const bool ok = a != 0.0f ? add_atlas_quad_turned(dl_, ulayer, HudList::Alpha, *atlas_, t->radar_range_icon, c, sz, 1.0f,
-                                                                  rc, a * 0.017453292519943295f - 1.5707963267948966f, false)
-                                          : add_atlas_quad(dl_, ulayer, HudList::Alpha, *atlas_, t->radar_range_icon, c, sz, 1.0f, rc);
+                                                                  range_col, a * 0.017453292519943295f - 1.5707963267948966f, false)
+                                          : add_atlas_quad(dl_, ulayer, HudList::Alpha, *atlas_, t->radar_range_icon, c, sz, 1.0f, range_col);
                 if (ok) ++stats_.radar_ranges;
             }
         }
