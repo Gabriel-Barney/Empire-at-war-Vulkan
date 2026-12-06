@@ -95,6 +95,7 @@
     SAVED(units_, state, hashed) \
     SAVED(containers_, state, hashed) \
     SAVED(particles_, state, hashed) \
+    SAVED(hit_particles_, state, hashed) \
     SAVED(dummies_, state, hashed) \
     SAVED(death_clones_, state, hashed) \
     SAVED(spin_wrecks_, state, hashed) \

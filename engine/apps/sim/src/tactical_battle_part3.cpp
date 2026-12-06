@@ -1,6 +1,7 @@
 // tactical_battle: part 3 (bo3 t03 split; shared code in tactical_battle_internal.hpp).
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/sim/hit_particle_pose.hpp"
 
 namespace alamo::sim {
 void TacticalBattle::feed_fighter_target(const Unit& u, const objects::ObjectStore& store) {
@@ -490,9 +491,9 @@ void TacticalBattle::drive_animation(objects::ObjectStore& store, SimRng& rng, u
 #endif
 }
 
-void TacticalBattle::spawn_particle(TacticalMode& mode, int32_t type, Vec3 pos, int32_t owner) {
+objects::ObjectHandle TacticalBattle::spawn_particle(TacticalMode& mode, int32_t type, Vec3 pos, int32_t owner) {
     // R4 B.1 layer 1: a PARTICLE GameObject (consumes an id), removed at frame + Particle_Lifetime_Frames.
-    if (type < 0 || static_cast<size_t>(type) >= catalog_->types().size()) return;
+    if (type < 0 || static_cast<size_t>(type) >= catalog_->types().size()) return {};
     objects::SpawnParams sp;
     sp.type = static_cast<objects::TypeIndex>(type);
     sp.owner = owner;
@@ -504,6 +505,75 @@ void TacticalBattle::spawn_particle(TacticalMode& mode, int32_t type, Vec3 pos, 
     particles_.push_back({mode.primary().id(h), h, frame_ + static_cast<uint32_t>(life)});
     ++stats_.particles;
     explosion_flinch(mode, h);
+    return h;
+}
+
+void TacticalBattle::place_hit_particle(objects::ObjectStore& store, objects::ObjectHandle ph, objects::ObjectHandle victim, Vec3 at,
+                                        const Vec3* normal) {
+    // #733 (Apply_Direct_Damage 0x4c73d0 [H], hit_particle_pose.hpp): an absorbed hit's particles are spawned turned to the
+    // hit normal (0x29f810 with the 0x20acd0 angles, pitch + 90); a type with Particle_Attach_To_Collision (+0xb7) is then
+    // attached to the victim (0x38d320 with inverse(bone) x the spawn transform), turned or not.
+    if (!store.alive(ph)) return;
+    HitParticle r;
+    r.id = store.id(ph);
+    r.h = ph;
+    Vec3 facing{};
+    float pitch = 0.0f;
+    if (normal && normal_pose(*normal, facing, pitch)) {
+        store.set_facing(ph, facing);
+        r.normal = *normal;
+    }
+    // ledger: consumes GameObjectType.Particle_Attach_To_Collision
+    if (store.alive(victim) && catalog_->types().get(store.type(ph), objects::tags::Particle_Attach_To_Collision)) {
+        const ObjectFrame fr = object_frame(store.facing(victim));
+        const Vec3 vp = store.position(victim);
+        r.host = store.id(victim);
+        r.offset = to_frame(fr, Vec3{at.x - vp.x, at.y - vp.y, at.z - vp.z});
+        r.facing = to_frame(fr, store.facing(ph));
+        r.normal_local = to_frame(fr, r.normal);
+    }
+    if (r.host == objects::kNoObjectId && r.normal.x == 0.0f && r.normal.y == 0.0f && r.normal.z == 0.0f) return;
+    hit_particles_.push_back(r);
+}
+
+void TacticalBattle::follow_hit_particles(objects::ObjectStore& store) {
+    // #733: drop the records whose particle left; move and turn the attached ones with their victim's frame. A victim that
+    // left frees its particles where they are [port: retail's detach on the parent's removal was not read].
+    size_t w = 0;
+    for (size_t i = 0; i < hit_particles_.size(); ++i) {
+        HitParticle r = hit_particles_[i];
+        if (!store.alive(r.h)) continue;
+        if (r.host != objects::kNoObjectId) {
+            const objects::ObjectHandle vh = store.find(r.host);
+            if (!store.alive(vh)) {
+                r.host = objects::kNoObjectId;
+            } else {
+                const ObjectFrame fr = object_frame(store.facing(vh));
+                const Vec3 vp = store.position(vh);
+                const Vec3 d = from_frame(fr, r.offset);
+                store.set_position(r.h, Vec3{vp.x + d.x, vp.y + d.y, vp.z + d.z});
+                Vec3 facing = from_frame(fr, r.facing);
+                float pitch = 0.0f;
+                if (r.normal.x != 0.0f || r.normal.y != 0.0f || r.normal.z != 0.0f) {
+                    r.normal = from_frame(fr, r.normal_local);
+                    normal_pose(r.normal, facing, pitch);
+                }
+                store.set_facing(r.h, facing);
+            }
+        }
+        if (r.host == objects::kNoObjectId && r.normal.x == 0.0f && r.normal.y == 0.0f && r.normal.z == 0.0f) continue;
+        hit_particles_[w++] = r;
+    }
+    hit_particles_.resize(w);
+}
+
+bool TacticalBattle::hit_particle_pitch(objects::ObjectId id, float& pitch_rad) const {
+    // #733: a turned hit particle's render pitch (normal_pose); the records are in ascending id
+    const auto it = std::lower_bound(hit_particles_.begin(), hit_particles_.end(), id,
+                                     [](const HitParticle& r, objects::ObjectId v) { return r.id < v; });
+    if (it == hit_particles_.end() || it->id != id) return false;
+    Vec3 facing{};
+    return normal_pose(it->normal, facing, pitch_rad);
 }
 
 void TacticalBattle::explosion_flinch(TacticalMode& mode, objects::ObjectHandle h) {
@@ -713,15 +783,20 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
             continue;
         }
         const int32_t det = e.absorbed ? pv.absorbed : (e.armor_reduced && pv.armor_reduced >= 0 ? pv.armor_reduced : pv.detonation);
-        spawn_particle(mode, det, at, e.owner);
+        // #733 (0x4c73d0 [H]): an absorbed hit's particles face the hit normal, minus the projectile's LastKnownVelocity
+        // [port: no struck-mesh normal]; Particle_Attach_To_Collision types stick to the victim (place_hit_particle).
+        const objects::ObjectHandle vh = store.find(e.victim);
+        const Vec3 normal{-e.travel.x, -e.travel.y, -e.travel.z};
+        const Vec3* turn = e.absorbed ? &normal : nullptr;
+        place_hit_particle(store, spawn_particle(mode, det, at, e.owner), vh, at, turn);
 #ifdef ALAMO_SIM_HAVE_ANIM
         hooks_->anim_hit(e, pv.flinch_intensity);  // R3 anim: flinch
 #endif
-        const objects::ObjectHandle vh = store.find(e.victim);
         if (e.pick < 0 || !store.exists(vh)) continue;
         if (const BattleTables::UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(vh)))) {
             const std::vector<int32_t>& list = e.absorbed ? vis->shield_hit : vis->hit;
-            if (static_cast<size_t>(e.pick) < list.size()) spawn_particle(mode, list[static_cast<size_t>(e.pick)], at, store.owner(vh));
+            if (static_cast<size_t>(e.pick) < list.size())
+                place_hit_particle(store, spawn_particle(mode, list[static_cast<size_t>(e.pick)], at, store.owner(vh)), vh, at, turn);
         }
     }
     // c. hardpoint destructions: Death_Explosion_Particles, then Death_Breakoff_Prop (each an id).
@@ -1213,6 +1288,7 @@ void TacticalBattle::expire_objects(TacticalMode& mode, SimRng& rng) {
         particles_[w++] = particles_[i];
     }
     particles_.resize(w);
+    follow_hit_particles(store);  // #733
     // Dummy targets: removed once no unit holds a pending ability on them (or after dummy_lifetime) [port].
     w = 0;
     for (size_t i = 0; i < dummies_.size(); ++i) {
@@ -1840,6 +1916,10 @@ bool TacticalBattle::unit_attitude(objects::ObjectId id, float& roll_rad, float&
     constexpr float kDegToRad = 0.017453292f;  // FIGHTER_FLYING §1.1 k
     roll_rad = r * kDegToRad;
     pitch_rad = p * kDegToRad;
+    if (!ok && hit_particle_pitch(id, pitch_rad)) {  // #733: a hit particle turned to its hit normal
+        roll_rad = 0.0f;
+        return true;
+    }
     return ok;
 }
 
@@ -2099,6 +2179,13 @@ void TacticalBattle::hash_abilities(StateHasher& h) const {
     for (const TimedObject& p : particles_) {
         h.i32(p.id);
         h.u32(p.frame);
+    }
+    if (!hit_particles_.empty()) {  // #733 (absent while none)
+        h.u32(static_cast<uint32_t>(hit_particles_.size()));
+        for (const HitParticle& r : hit_particles_) {
+            h.i32(r.id);
+            h.i32(r.host);
+        }
     }
     h.u32(static_cast<uint32_t>(dummies_.size()));
     for (const TimedObject& d : dummies_) {

@@ -40,6 +40,16 @@ struct TacticalBattleTestAccess {
         bone = u->attach_bone;
         return true;
     }
+    // #733: the hit particles turned to a hit normal or attached to their victim (TacticalBattle::hit_particles_).
+    struct HitParticleView {
+        objects::ObjectId id, host;
+        Vec3 normal;
+    };
+    static std::vector<HitParticleView> hit_particles(const TacticalBattle& b) {
+        std::vector<HitParticleView> out;
+        for (const TacticalBattle::HitParticle& r : b.hit_particles_) out.push_back({r.id, r.host, r.normal});
+        return out;
+    }
     // The battle's fog, mutable (null when fog is off or the battle is not set up).
     static tactical::fog::FogOfWar* fog(TacticalBattle& b) { return b.fog_rw(); }
     // #90: the Redirect_Blaster facing order the battle installs as AbilityHost::face_direction.
