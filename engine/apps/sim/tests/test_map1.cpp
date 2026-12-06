@@ -60,6 +60,12 @@ std::string map1_types(std::string t) {
         "<Behavior>SELECTABLE</Behavior></SpecialStructure>\n"
         " <GroundCompany Name=\"M1_Door_Squad\"><Variant_Of_Existing_Type>S10_Squad</Variant_Of_Existing_Type>"
         "<Exit_Door_Distance>400.0</Exit_Door_Distance><Exit_Door_Angle_Degrees>90.0</Exit_Door_Angle_Degrees></GroundCompany>\n"
+        " <SpecialStructure Name=\"M1_Side_D\"><Tactical_Health>500</Tactical_Health><Always_Side_With_Defender>true</Always_Side_With_Defender>"
+        "</SpecialStructure>\n"
+        " <SpecialStructure Name=\"M1_Side_A\"><Tactical_Health>500</Tactical_Health><Always_Side_With_Invader>Yes</Always_Side_With_Invader>"
+        "</SpecialStructure>\n"
+        " <SpecialStructure Name=\"M1_Side_Both\"><Tactical_Health>500</Tactical_Health><Always_Side_With_Defender>true</Always_Side_With_Defender>"
+        "<Always_Side_With_Invader>true</Always_Side_With_Invader></SpecialStructure>\n"
         " <SpaceUnit Name=\"M1_Escorted\"><Variant_Of_Existing_Type>S10_Frigate</Variant_Of_Existing_Type>"
         "<Space_Escort_Unit_Types>S10_Corvette, S10_Corvette</Space_Escort_Unit_Types></SpaceUnit>\n";
     t.insert(t.rfind("</S10>"), add);
@@ -906,6 +912,32 @@ void test_land_spawner_cycle(const Data& d) {
 
 }  // namespace
 
+// #699 (0x3952e0 [H]): in a campaign battle the post-load pass gives a map object with Always_Side_With_Defender to the
+// conflict's defender (player 0) and one with Always_Side_With_Invader to the invader (player 1); with both, the invader
+// check runs second and wins. A plain map object keeps its map owner (the neutral player 2).
+// ledger: verifies GameObjectType.Always_Side_With_Defender
+// ledger: verifies GameObjectType.Always_Side_With_Invader
+void test_land_always_side(const Data& d) {
+    const uint32_t side_d = type_of(d, "M1_Side_D"), side_a = type_of(d, "M1_Side_A"), both = type_of(d, "M1_Side_Both"),
+                   plain = type_of(d, "M1_Turret");
+    terrain::MapData m = land_map();
+    m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
+    m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
+    m.objects.push_back(place("M1_Side_D", 900.0f, 600.0f, 2));
+    m.objects.push_back(place("M1_Side_A", 1000.0f, 600.0f, 2));
+    m.objects.push_back(place("M1_Side_Both", 1100.0f, 600.0f, 2));
+    m.objects.push_back(place("M1_Side_D", 1000.0f, 900.0f, 0));  // already the defender's
+    m.objects.push_back(place("M1_Turret", 1200.0f, 600.0f, 2));
+    run_map_battle(
+        d, true, m, make_setup(d, true), [](galactic::GalacticSim&, galactic::BattleRequest&) {},
+        [&](galactic::GalacticSim&, TacticalBattle&, TacticalMode& tm) {
+            const objects::ObjectStore& st = tm.primary();
+            std::printf("  always side: defender-flagged %u/2, invader-flagged %u, both %u, plain neutral %u\n", count_of(st, side_d, 0),
+                        count_of(st, side_a, 1), count_of(st, both, 1), count_of(st, plain, 2));
+            CHECK(count_of(st, side_d, 0) == 2 && count_of(st, side_a, 1) == 1 && count_of(st, both, 1) == 1 && count_of(st, plain, 2) == 1);
+        });
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     for (int i = 1; i < argc; ++i)
@@ -924,6 +956,7 @@ int main(int argc, char** argv) {
     test_land_placement_pose(*d);    // #335
     test_land_exit_door(*d, false);  // #709
     test_land_exit_door(*d, true);
+    test_land_always_side(*d);       // #699
     std::printf("map1: space start (starbase pick, escorts, camera focus)\n");
     test_space(*d);
     std::printf("map1: a map special weapon stays registered (#57 t05)\n");

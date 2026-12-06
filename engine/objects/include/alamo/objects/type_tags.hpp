@@ -94,6 +94,8 @@ struct SubObjectsTag {
     X(Float, Prepare_Strafe_Height, 0.0f)                                                                             \
     X(Bool, Has_Pre_Turn_Anim, false)                                                                                 \
     X(Bool, Uses_Multiple_Locomotors, false)                                                                          \
+    X(Bool, Always_Side_With_Defender, false)                                                                         \
+    X(Bool, Always_Side_With_Invader, false)                                                                          \
     X(Text, Secondary_Locomotor_Name, "")                                                                             \
     X(Text, Primary_Locomotor_Name, "")                                                                               \
     X(Float, Alternate_Max_Speed, 1.0f)                                                                               \

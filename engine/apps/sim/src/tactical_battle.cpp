@@ -811,6 +811,27 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // creates a formation: one FormationClass ctor draw int(1, FPS) per object, in object order, whatever the owner: the
     // Is_Neutral map units count too (_MP_LAND_ENDOR: its one Land_Speeder, retail 1 draw; battle units since #334 t01). cu8j t02
     // (MOVEMENT §4.7.3): land and space alike, through the full adopt predicate (mv_adopt: the mode's locomotor kind).
+    // #699 (0x3952e0, decompiled.c 633964-633985 [H]): the same per-object pass first hands an object whose type has
+    // Always_Side_With_Defender (+0x90) to the conflict's defender (0x28a910), then one with Always_Side_With_Invader
+    // (+0x91) to its invader (0x28a780), each through Change_Owner (0x38e5a0) when it is not already theirs. Both ids are
+    // -1 without a parent galactic mode's conflict record (0x28a7a0 [M]): a skirmish or a battle built without sides
+    // keeps the map owners.
+    if (!cfg_.skirmish && (req_.info.defender >= 0 || req_.info.attacker >= 0)) {
+        std::vector<std::pair<objects::ObjectId, int32_t>> sides;
+        const objects::ObjectStore& st = mode.primary();
+        for (const objects::ObjectHandle h : st.all_objects()) {
+            if (!st.alive(h)) continue;
+            const objects::TypeIndex t = st.type(h);
+            if (t >= types.size()) continue;
+            int32_t owner = st.owner(h);
+            if (types.get(t, objects::tags::Always_Side_With_Defender) && req_.info.defender >= 0)  // ledger: consumes GameObjectType.Always_Side_With_Defender
+                owner = req_.info.defender;
+            if (types.get(t, objects::tags::Always_Side_With_Invader) && req_.info.attacker >= 0)  // ledger: consumes GameObjectType.Always_Side_With_Invader
+                owner = req_.info.attacker;
+            if (owner != st.owner(h)) sides.emplace_back(st.id(h), owner);
+        }
+        for (const auto& [id, owner] : sides) s4_set_owner(mode, id, owner);
+    }
     {
         const objects::ObjectStore& st = mode.primary();
         for (const objects::ObjectHandle h : st.all_objects()) (void)mv_adopt(mode, h, rng);
