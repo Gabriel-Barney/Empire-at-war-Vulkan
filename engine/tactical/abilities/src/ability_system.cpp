@@ -1727,6 +1727,20 @@ float AbilitySystem::anim_clip_frame(ObjectId id, uint32_t frame) const {
     if (!o || o->anim_type < 0) return -1.0f;
     return frame > o->anim_start ? static_cast<float>(frame - o->anim_start) * o->anim_rate : 0.0f;
 }
+const SpecialAbilityDesc* AbilitySystem::spent_flame(ObjectId id) const {
+    const Obj* o = obj(id);
+    if (!o || o->dead) return nullptr;
+    for (const SpecialState& sp : o->specials) {
+        const SpecialAbilityDesc& d = data_->specials[sp.desc];
+        if (d.cls != SpecialClass::FlameThrower) continue;
+        if (sp.applied) return nullptr;  // still flaming
+        // never flamed: the activate sets the fire frame (`next`), which the end keeps [port: a flame started on frame 0
+        // with no Fire_Delay is not told apart]
+        if (sp.next == 0) continue;
+        if (!d.flame_emitter_model_name.empty()) return &d;
+    }
+    return nullptr;
+}
 bool AbilitySystem::lock_movement(ObjectId id, bool lock, uint32_t frame) {
     Obj* o = obj(id);
     if (!o) return false;

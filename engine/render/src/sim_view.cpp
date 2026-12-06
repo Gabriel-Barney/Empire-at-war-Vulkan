@@ -455,6 +455,27 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                 st.script_emitters += changed ? 1u : 0u;
             }
         }
+        // #1294 the named proxy the proxy source hides (a Personal_Flame_Thrower whose flaming stopped, 0x7061b0).
+        if (hidden_proxy_ && m->asset && s.vis.layout()) {
+            const std::string_view name = hidden_proxy_(o.id);
+            if (!name.empty()) {
+                const assets::ModelAsset& ma = *m->asset;
+                const HardpointLayout& lay = *s.vis.layout();
+                if (!s.use_combined) {
+                    const std::span<const uint8_t> base = s.vis.mask();
+                    s.combined.assign(base.begin(), base.end());
+                }
+                for (size_t p = 0; p < ma.proxies.size() && p < lay.proxies; ++p) {
+                    const size_t sub = lay.proxy_index(static_cast<uint32_t>(p));
+                    if (sub < s.combined.size() && s.combined[sub] == 0 && ascii_iequals(ma.proxies[p].name, name)) {
+                        s.combined[sub] = 1;
+                        ++st.hidden_proxies;
+                    }
+                }
+                s.use_combined = true;
+                in.mesh_hidden = s.combined;
+            }
+        }
         // bkx1 t05 (BKX1_RENDER_RE §1): the SimpleSpace engine glow - the engine particle proxies by name
         // prefix (pe / pte / pi) hidden or shown on top of the mask above (engine_glow: TURBO picks pte over pe, engines
         // off hide G, ion stun shows pi). Only pi is ever un-hidden here: pe / pte keep the mask above, so a destroyed engine

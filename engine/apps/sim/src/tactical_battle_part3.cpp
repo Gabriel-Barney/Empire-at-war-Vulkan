@@ -309,6 +309,16 @@ anim::AnimWorld* TacticalBattle::anim_world_now() const {
 #endif
 }
 
+int32_t TacticalBattle::world_clip_type(objects::ObjectId id) const {
+#ifdef ALAMO_SIM_HAVE_ANIM
+    const anim::AnimWorld* w = anim_world_now();
+    if (w && w->contains(static_cast<anim::ObjectId>(id))) return w->current_type(static_cast<anim::ObjectId>(id));
+#else
+    (void)id;
+#endif
+    return -1;
+}
+
 const GameMode* TacticalBattle::anim_mode_now() const {
 #ifdef ALAMO_SIM_HAVE_ANIM
     return hooks_ ? hooks_->anim_mode() : nullptr;

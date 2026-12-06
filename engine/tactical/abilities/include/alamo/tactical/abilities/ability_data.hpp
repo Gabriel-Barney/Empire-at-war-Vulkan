@@ -130,6 +130,10 @@ struct SpecialAbilityDesc {
     // hit only after that much of Fire_Time_In_Secs. Buzz_Droids Chase_Radius / Own_ / Enemy_Damage_Per_Second.
     int32_t team_member_type = -1;
     float flame_damage_delay = 0.2f;
+    // #1294 (presentation only): Personal_Flame_Thrower_Ability Flame_Emitter_Model_Name (+0x198): when the flaming stops
+    // (0x7060e0 -> 0x7061b0 with no target [H]) the model's particle proxy of this name stops emitting and is hidden; the
+    // FLAME_ATTACK clip turns it on [M]. FoC p_flamethrower00.
+    std::string flame_emitter_model_name;
     float chase_radius = 0.0f, own_damage_per_second = 0.0f, enemy_damage_per_second = 0.0f;
     float inaccuracy_radius = 0.0f;  // Corrupt_Systems Inaccuracy_Radius (+0x188)
     // mcx4 t06 (Absorb_Blaster_Ability +0x17c / +0x180, MCX4_RE_ANSWERS_TACTICAL §7): the heal of an absorbed shot =

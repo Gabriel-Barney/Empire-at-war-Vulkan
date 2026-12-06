@@ -2307,7 +2307,7 @@
 {"Personal_Flame_Thrower_Ability", "Fire_Time_In_Secs", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 2, 1},
 {"Personal_Flame_Thrower_Ability", "Recharge_Time_In_Secs", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 2, 1},
 {"Personal_Flame_Thrower_Ability", "Damage_Delay_In_Secs", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 2, 1},
-{"Personal_Flame_Thrower_Ability", "Flame_Emitter_Model_Name", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 2, 1},
+{"Personal_Flame_Thrower_Ability", "Flame_Emitter_Model_Name", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 2, 1},
 {"Personal_Flame_Thrower_Ability", "Damage_Type", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 292, 1},
 {"Cable_Ability", "Cable_Width", 0x8, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
 {"Cable_Ability", "Cable_Fadeout_Time", 0x8, LedgerState::RetailUnused, "docs/re/xml_reference_index.md Cable_Ability.Cable_Fadeout_Time", 1, 1},

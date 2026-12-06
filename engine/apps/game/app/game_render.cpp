@@ -15,6 +15,7 @@
 #include "alamo/render/snapshot_fill.hpp"  // #812 the one snapshot fill
 #include "alamo/sim/battle_read_view.hpp"  // #812 the fill reads the battle through the view
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"  // #1294 spent_flame
 #include "alamo/ui/render_bridge.hpp"
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
@@ -555,6 +556,17 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
 #endif
     // mcx6 t04 (binding-consumer: Hide_Sub_Object): the sub-meshes Lua hid on an object (the app's session outlives the view).
     builder_->set_hidden_mesh_source([s = &session](objects::ObjectId id) { return s->hidden_sub_objects(id); });
+    // #1294 (0x7061b0 [H]): a Personal_Flame_Thrower whose flaming stopped hides its Flame_Emitter_Model_Name proxy.
+    builder_->set_hidden_proxy_source([s = &session](objects::ObjectId id) -> std::string_view {
+        const sim::TacticalBattle* b = s->battle();
+        if (!b) return {};
+        const sim::LiveBattleReadView rv(*b);
+        const tactical::abilities::AbilitySystem* ab = rv.ability_system();
+        // the world's clip: FLAME_ATTACK (0x2d) still playing after the flaming stopped
+        const tactical::abilities::SpecialAbilityDesc* d = ab && b->world_clip_type(id) == 0x2d ? ab->spent_flame(id) : nullptr;
+        // ledger: consumes Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
+        return d ? std::string_view(d->flame_emitter_model_name) : std::string_view{};
+    });
     // mcx6 t05 (binding-consumer: GameObjectWrapper.Show_Emitter): the particle groups the story script showed / hid.
     emitter_groups_.clear();
     builder_->set_emitter_source([this](objects::ObjectId id) {

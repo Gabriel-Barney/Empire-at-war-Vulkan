@@ -440,6 +440,37 @@ static void test_mcx4_flame_damage_delay() {
     CHECK_EQ(SpecialAbilityDesc{}.flame_damage_delay, 0.2f);
 }
 
+// ledger: verifies Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
+static void test_mcx4_flame_emitter_spent() {
+    // #1294 (0x7060e0 -> 0x7061b0 [H]): once the flaming stops, Flame_Emitter_Model_Name (FoC p_flamethrower00) names the
+    // proxy to hide (while the world still plays the FLAME_ATTACK loop, 0x2d); while flaming, none.
+    OiWorld w;
+    SpecialAbilityDesc f = oi_special("Flame", SpecialClass::FlameThrower, ActivationStyle::UserInput);
+    f.max_range = 100.0f;
+    f.duration_secs = 1.0f;
+    f.damage_amount = 30.0f;
+    f.damage_arc = 90.0f;
+    f.flame_emitter_model_name = "p_flamethrower00";
+    const uint32_t fs = add_special(w.ad, f);
+    AbilityObjectDesc a;
+    a.unit_abilities = {oi_gui(kFlameThrower, 0.0f, 10.0f, "Flame")};
+    a.specials = {fs};
+    const uint32_t ud = push(w.cd, w.ad, oi_unit("Bossk", 100.0f), a);
+    const uint32_t vd = push(w.cd, w.ad, oi_unit("Victim", 1000.0f), AbilityObjectDesc{});
+    w.make(GameMode::Land);
+    w.add(1, ud, 0, {0, 0, 0});
+    w.add(2, vd, 1, {50, 0, 0});
+    const ObjectId one[] = {1};
+    CHECK(w.ab->spent_flame(1) == nullptr);
+    CHECK(w.ab->targeted_ability(one, kFlameThrower, 2, -1, w.frame) == 1);
+    for (int i = 0; i < 5; ++i) w.tick();
+    CHECK(w.ab->spent_flame(1) == nullptr);  // flaming
+    for (int i = 0; i < 60; ++i) w.tick();
+    const SpecialAbilityDesc* d = w.ab->spent_flame(1);
+    CHECK(d && d->flame_emitter_model_name == "p_flamethrower00");  // stopped: the host hides it while FLAME_ATTACK plays
+    CHECK(w.ab->spent_flame(2) == nullptr);
+}
+
 // ledger: verifies Hack_Ability.Team_Member_With_Ability
 static void test_mcx4_hack_team_member() {
     // MCX4_T10_RE_ANSWERS §15 (Hack slots 10 / 11 0x701ab0 / 0x701ad0): for a user inside a team, Team_Member_With_Ability
@@ -666,6 +697,7 @@ void test_mcx4_tac2() {
     test_mcx4_redirect_blaster_shots();
     test_mcx4_terminate_on_move();
     test_mcx4_flame_damage_delay();
+    test_mcx4_flame_emitter_spent();
     test_mcx4_hack_team_member();
     test_mcx4_hunt_force_sensitive();
     test_mcx4_remote_bomb_cap();
