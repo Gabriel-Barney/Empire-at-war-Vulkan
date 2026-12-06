@@ -341,6 +341,16 @@ struct HudFlyText {
 // 0x2dd250's caption, L" %s %s ($ %d) ": the localized TEXT_BUTTON_SELL, the type's name and the refund.
 std::u32string tactical_sell_text(std::u32string_view sell, std::u32string_view name, int32_t refund);
 
+// #734 the drag box colours (add_drag_box below).
+inline constexpr Rgba8 kDragBoxFill{150, 150, 150, 51};
+inline constexpr Rgba8 kDragBoxOutline{150, 150, 150, 255};
+inline constexpr float kDragBoxFlickerMax = 0.12f;  // 0x02ee40: the fill alpha's random addition
+struct DragBoxColors {
+    Rgba8 fill = kDragBoxFill, outline = kDragBoxOutline;
+};
+// outline = `color`; fill = its rgb at alpha (0.2 + flicker) x 255 (flicker clamped to 0..kDragBoxFlickerMax).
+DragBoxColors drag_box_colors(Rgba8 color, float flicker);
+
 struct TacticalHudFrame {
     WorldHudContext world;          // canvas is filled by TacticalHud
     // Radar mapping: world rectangle shown by the radar (the map's playable box).
@@ -689,14 +699,6 @@ private:
 // Neutral_UI_Color 150,150,150,255), the fill its rgb at alpha 0.2 plus a random 0..0.12 flicker per mouse update; the
 // defaults below are the FoC colour without flicker. The 1-pixel outline width is [inferred] (Playtest 3, 41.jpg), both
 // inside drag_select_bounds(rect) (the outline covers the press / cursor pixel rows and columns).
-inline constexpr Rgba8 kDragBoxFill{150, 150, 150, 51};
-inline constexpr Rgba8 kDragBoxOutline{150, 150, 150, 255};
-inline constexpr float kDragBoxFlickerMax = 0.12f;  // 0x02ee40: the fill alpha's random addition
-struct DragBoxColors {
-    Rgba8 fill = kDragBoxFill, outline = kDragBoxOutline;
-};
-// outline = `color`; fill = its rgb at alpha (0.2 + flicker) x 255 (flicker clamped to 0..kDragBoxFlickerMax).
-DragBoxColors drag_box_colors(Rgba8 color, float flicker);
 inline constexpr uint32_t kDragBoxLayer = 9;                  // [inferred] over the shells / panels, under tooltips (10)
 // Appends the fill and the four outline quads (Alpha list, white page) to `dl` on `layer`; returns the quads added
 // (0 for an empty canvas). Fill first, then top, bottom, left, right edges; edges collapse into the fill when the box
