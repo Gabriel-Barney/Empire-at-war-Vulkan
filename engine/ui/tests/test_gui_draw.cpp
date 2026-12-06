@@ -663,6 +663,7 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
             ui::VideoSettings v;
             v.resolutions = {U"1280 x 720", U"1920 x 1080"};
             v.resolution = 1;
+            v.display_info = U"165 Hz, No V-sync, Exclusive, 165 fps cap";  // #75 t02: the longest line game_main writes
             return v;
         };
         fe3.init(gui, menu, vp);
@@ -699,7 +700,21 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
                 }
             // One static at a time (the others hidden): its glyphs stay inside its rect horizontally.
             uint32_t overflow = 0;
-            const char* ids[] = {"IDC_GAMMA_LABEL_STATIC", "IDC_GAMMA_LOW_STATIC", "IDC_GAMMA_HIGH_STATIC"};
+            // #75 t02 (1080p): the display line, the Display Mode / V-sync / frame-cap fields with their longest rows picked
+            // ("Borderless fullscreen", "Standard (FIFO)", "Display refresh rate") and their labels fit too, and the Display
+            // Mode list shows every row (not one row with spin arrows).
+            for (const auto& [id, row] : {std::pair{"IDC_PORT_WINDOW_MODE", 1}, std::pair{"IDC_PORT_VSYNC_MODE", 1}, std::pair{"IDC_PORT_FRAME_CAP", 1}}) {
+                const int32_t k = vd->find(id);
+                CHECK(k >= 0);
+                if (k < 0) continue;
+                vd->set_selected(id, row);
+                CHECK(gui.combo_rows(*vd, static_cast<size_t>(k)) == static_cast<int32_t>(vd->get(id)->items.size()));
+            }
+            shoot("video_options_long_rows", [&](double) {});  // #75 t02 evidence: 1920 x 1080
+            CHECK(vd->get("IDC_PORT_DISPLAY_INFO") && vd->get("IDC_PORT_DISPLAY_INFO")->text == U"165 Hz, No V-sync, Exclusive, 165 fps cap");
+            const char* ids[] = {"IDC_GAMMA_LABEL_STATIC", "IDC_GAMMA_LOW_STATIC", "IDC_GAMMA_HIGH_STATIC", "IDC_PORT_DISPLAY_INFO",
+                                 "IDC_PORT_WINDOW_MODE_TEXT", "IDC_PORT_WINDOW_MODE", "IDC_PORT_UI_SCALE_TEXT", "IDC_PORT_UI_SCALE",
+                                 "IDC_PORT_VSYNC_MODE_TEXT", "IDC_PORT_VSYNC_MODE", "IDC_PORT_FRAME_CAP_TEXT", "IDC_PORT_FRAME_CAP"};
             std::vector<uint8_t> was(vd->size());
             for (size_t k = 0; k < vd->size(); ++k) was[k] = (*vd)[k].visible ? 1 : 0;
             for (const char* id : ids) {
@@ -709,8 +724,11 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
                 const ui::GuiRect r = vd->control_rect(static_cast<size_t>(k));
                 ui::HudDrawList one;
                 gui.build(one, 1.0);
+                uint32_t out = 0;
                 for (const ui::HudQuad& q : one.items(top_layer, ui::HudList::Text))
-                    if (q.min.x < r.min.x - 1.0f || q.max.x > r.max.x + 1.0f) ++overflow;
+                    if (q.min.x < r.min.x - 1.0f || q.max.x > r.max.x + 1.0f) ++out;
+                if (out) std::printf("real gui video_options: %s draws %u glyphs outside its control\n", id, out);
+                overflow += out;
             }
             for (size_t k = 0; k < vd->size(); ++k) (*vd)[k].visible = was[k] != 0;
             std::printf("real gui video_options: %u glyph quads, %u outside the dialog, %u outside their control\n", glyphs,
