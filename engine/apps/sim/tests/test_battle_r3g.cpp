@@ -1135,6 +1135,18 @@ void test_losing_team_bonus() {
     }
 }
 
+// #1240 (0x42e610 [H]): a build pad as the local player sees it.
+// ledger: verifies GameObjectType.Hides_When_Built_On
+// ledger: verifies GameObjectType.Visible_To_Enemies_When_Empty
+void test_pad_hidden_from_local() {
+    // occupied: Hides_When_Built_On alone decides, enemy or not
+    CHECK(pad_hidden_from_local(true, true, true, false) && pad_hidden_from_local(true, true, false, true));
+    CHECK(!pad_hidden_from_local(true, false, false, true));
+    // empty: hidden only from an enemy, and only with Visible_To_Enemies_When_Empty No
+    CHECK(pad_hidden_from_local(false, true, false, true));
+    CHECK(!pad_hidden_from_local(false, true, false, false) && !pad_hidden_from_local(false, false, true, true));
+}
+
 void test_tactical_bounty() {
     const BountyEntry none[] = {{1, 0.0f}};
     const BountyEntry mixed[] = {{2, 0.25f}, {1, 1.5f}, {1, 0.5f}, {3, -0.5f}};
@@ -1749,6 +1761,7 @@ int main() {
     std::printf("mcx4 tac2: income streams\n");
     test_income_streams();
     test_losing_team_bonus();
+    test_pad_hidden_from_local();
     std::printf("#574: the tactical kill bounty (Bounty_On_Faction_Ability)\n");
     test_tactical_bounty();
     std::printf("#542: a non-fighting player's corruption upgrade pays its kill bounty\n");
