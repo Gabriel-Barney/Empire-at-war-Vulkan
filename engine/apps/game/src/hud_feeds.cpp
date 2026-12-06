@@ -7,6 +7,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/x86_int.hpp"
+#include "alamo/data/values.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/objects/type_fields.hpp"
