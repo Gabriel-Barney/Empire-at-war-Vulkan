@@ -58,6 +58,8 @@ std::string map1_types(std::string t) {
         "<Tactical_Buildable_Constructed>M1_Turret</Tactical_Buildable_Constructed></SpecialStructure>\n"
         " <SpecialStructure Name=\"M1_Turret\"><Tactical_Health>500</Tactical_Health><CategoryMask>Structure</CategoryMask>"
         "<Behavior>SELECTABLE</Behavior></SpecialStructure>\n"
+        " <GroundCompany Name=\"M1_Door_Squad\"><Variant_Of_Existing_Type>S10_Squad</Variant_Of_Existing_Type>"
+        "<Exit_Door_Distance>400.0</Exit_Door_Distance><Exit_Door_Angle_Degrees>90.0</Exit_Door_Angle_Degrees></GroundCompany>\n"
         " <SpaceUnit Name=\"M1_Escorted\"><Variant_Of_Existing_Type>S10_Frigate</Variant_Of_Existing_Type>"
         "<Space_Escort_Unit_Types>S10_Corvette, S10_Corvette</Space_Escort_Unit_Types></SpaceUnit>\n";
     t.insert(t.rfind("</S10>"), add);
@@ -321,6 +323,49 @@ void test_land_placement_pose(const Data& d) {
             std::printf("  placement pose: tilt + ALT %u, mini 0x12 %u, none %u, mover %u\n", ok_a, ok_b, none_c, ok_u);
             CHECK(ok_a == 1 && ok_b == 1 && none_c == 1 && ok_u == 1);
         });
+}
+
+// #709 (0x2a00b0 [H]): a land campaign defender's start company stands at the Defending Forces marker and its members
+// search from the carrier's door: the marker (yaw 0, facing -Y) + Exit_Door_Distance 400 along the facing turned by
+// Exit_Door_Angle_Degrees 90, i.e. (900, 600). The plain S10_Squad (no door) stands at the marker itself.
+void test_land_exit_door(const Data& d, bool door) {
+    const uint32_t trooper = type_of(d, "S10_Trooper");
+    terrain::MapData m = land_map();
+    m.objects.push_back(place("Defending Forces Position", 500.0f, 600.0f, 0));
+    m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
+    galactic::GalacticSetup setup = make_setup(d, true);
+    const uint32_t company = type_of(d, door ? "M1_Door_Squad" : "S10_Squad");
+    setup.forces.front().type = company;
+    const float ex = door ? 900.0f : 500.0f, ey = 600.0f;
+    run_map_battle(
+        d, true, m, setup,
+        [&](galactic::GalacticSim& gs, galactic::BattleRequest& r) {  // the defender's start list: its company at the planet
+            galactic::BattleForces f;
+            f.player = 0;
+            for (const objects::ObjectHandle h : galactic_of(gs, company))
+                if (gs.store().owner(h) == 0) f.start.push_back(h);
+            CHECK(f.start.size() == 1);
+            r.forces.push_back(f);
+            galactic::BattleForces a;
+            a.player = 1;
+            r.forces.push_back(a);
+        },
+        [&](galactic::GalacticSim&, TacticalBattle&, TacticalMode& tm) {
+            const objects::ObjectStore& st = tm.primary();
+            uint32_t n = 0, near = 0;
+            float far = 0.0f;
+            for (const objects::ObjectHandle h : st.all_objects()) {
+                if (!st.alive(h) || static_cast<uint32_t>(st.type(h)) != trooper || st.owner(h) != 0) continue;
+                const Vec3 p = st.position(h);
+                const float dd = std::sqrt((p.x - ex) * (p.x - ex) + (p.y - ey) * (p.y - ey));
+                ++n;
+                near += dd < 150.0f ? 1u : 0u;
+                far = std::max(far, dd);
+            }
+            std::printf("  exit door (%s): %u defender troopers, %u within 150 of (%.0f, %.0f), farthest %.0f\n",
+                        door ? "M1_Door_Squad" : "S10_Squad", n, near, static_cast<double>(ex), static_cast<double>(ey), static_cast<double>(far));
+            CHECK(n == 4 && near == n);  // ledger: verifies GameObjectType.Exit_Door_Distance
+        });  // ledger: verifies GameObjectType.Exit_Door_Angle_Degrees
 }
 
 // #70 t07 (0x2a1eb0 [H]): pass 1 reads no used flag, so two structures that remember the same in-base marker both stand
@@ -877,6 +922,8 @@ int main(int argc, char** argv) {
     test_land_unmatched_memory(*d);  // #70 follow-up
     test_land_preplaced_pad(*d);     // #334 t03
     test_land_placement_pose(*d);    // #335
+    test_land_exit_door(*d, false);  // #709
+    test_land_exit_door(*d, true);
     std::printf("map1: space start (starbase pick, escorts, camera focus)\n");
     test_space(*d);
     std::printf("map1: a map special weapon stays registered (#57 t05)\n");
