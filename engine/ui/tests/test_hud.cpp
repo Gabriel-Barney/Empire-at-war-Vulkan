@@ -286,6 +286,20 @@ void test_atlas_text() {
     CHECK(e && e->x == 1 && e->height == 4 && e->alpha);
     e = a.find("Data\\Art\\Textures\\i_radar_map_grid.dds");
     CHECK(e && e->width == 30 && !e->alpha);
+    // #727 Alternate_Icon_Prefix (0x352d80 [H]): the prefixed texture when the atlas has it, else the plain one.
+    // ledger: verifies Faction.Alternate_Icon_Prefix
+    {
+        TextureAtlas p;
+        p.add({"i_foo.tga", 1, 0, 8, 8, true});
+        p.add({"R_I_FOO.tga", 2, 0, 8, 8, true});
+        p.add({"i_bar.tga", 3, 0, 8, 8, true});
+        p.set_alternate_prefix(" r_ ");
+        CHECK(p.find("i_foo.tga") && p.find("i_foo.tga")->x == 2 && p.find("I_BAR")->x == 3);
+        p.set_alternate_prefix("e_");
+        CHECK(p.find("i_foo")->x == 1);
+        p.set_alternate_prefix("");
+        CHECK(p.find("i_foo")->x == 1);
+    }
     std::vector<uint8_t> trunc = make_mtd(es);
     trunc.resize(trunc.size() - 1);
     TextureAtlas b;

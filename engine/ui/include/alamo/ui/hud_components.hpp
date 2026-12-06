@@ -118,7 +118,10 @@ public:
     void add(AtlasEntry e);  // tests / synthetic atlases
     // Lookup by texture name, case-insensitive, extension ignored ("i_icon_select_small_l.tga" ==
     // "I_ICON_SELECT_SMALL_L"). Null if absent.
+    // #727 (0x30c3b0 / 0x352d80 [H]): with an alternate prefix set (the local faction's Alternate_Icon_Prefix, FoC r_ /
+    // e_ / u_) the prefixed name is tried first ("r_" + "i_foo" -> "R_I_FOO"), then the name itself.
     const AtlasEntry* find(std::string_view texture_name) const;
+    void set_alternate_prefix(std::string_view prefix);
     size_t size() const { return entries_.size(); }
     std::span<const AtlasEntry> entries() const { return entries_; }
     // Size of the atlas texture (for UVs); set by the owner of the texture.
@@ -127,6 +130,7 @@ public:
 private:
     std::vector<AtlasEntry> entries_;
     std::map<std::string, uint32_t> index_;
+    std::string prefix_key_;  // upper-cased Alternate_Icon_Prefix, "" = none
 };
 std::string atlas_key(std::string_view texture_name);  // upper-case, no directory, no extension
 
