@@ -794,7 +794,17 @@ void SimAnimation::sync(const GameMode& mode, SimRng& rng, uint64_t frame) {
             // no idle clip, no start-frame draw ([port]: the row is made at this sync, one frame after the death, from the
             // slot as it was then); a slot the clone's model lacks leaves the row without a clip.
             w.add(id, m, frame);
-            if (pending->slot->type != anim::kNoAnimType) (void)w.play(id, *pending->slot, nullptr, frame);
+            if (pending->slot->type != anim::kNoAnimType) {
+                (void)w.play(id, *pending->slot, nullptr, frame);
+            } else if (params_for(t, mode.kind()).death_clone_play_idle) {
+                // #729 Should_Death_Clone_Play_Idle (+0x93, legacy docs/re/MCX4_PRES_RE_ANSWERS_3.md Q7 [H read, M
+                // animation fields]): the dying object ran no animation -> the clone plays Idle, any variant (0xffff,
+                // synced draw [M]).
+                anim::PlayRequest idle;
+                idle.type = anim::kAnimIdle;
+                idle.index = anim::kRandomVariant;
+                (void)w.play(id, idle, &rng, frame);
+            }
             ++stats_.created;
             if (model_has_events(m)) {
                 const auto it = std::lower_bound(mw.event_rows.begin(), mw.event_rows.end(), id);
