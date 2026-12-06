@@ -2071,8 +2071,43 @@ void CombatSystem::space_auto_rotate(Unit& u, const Unit& t, ObjectId tid, uint3
     const float dx = p.x - u.pos.x, dy = p.y - u.pos.y;
     const float to = (dx == 0.0f && dy == 0.0f) ? 0.0f : dmath::atan2(dy, dx) * kRadToDeg;
     const float yaw = dmath::atan2(u.facing.y, u.facing.x) * kRadToDeg;
-    if (!(abs_f(wrap_deg(to - yaw)) > 10.0f)) return;
-    hooks_->turn_in_place(u.id, to, frame);
+    // #1205 (0x633ae0 -> 0x4f5800 [H]): a unit with UNIT_AI adds its broadside offset to the bearing before the 10-degree test.
+    const float want = desc_of(u).unit_ai ? to + broadside_offset(u, wrap_deg(to - yaw)) : to;
+    if (!(abs_f(wrap_deg(want - yaw)) > 10.0f)) return;
+    hooks_->turn_in_place(u.id, want, frame);
+}
+
+float CombatSystem::broadside_offset(const Unit& u, float d) const {
+    // #1205, UNIT_AI 0x4f5800 (decompiled.c 882400 [H]): no hard points -> 0. Else the side sums of 0x4f4c60 (AIDataPack
+    // obj +0x108: FORWARD +0x3c, LEFT +0x40, RIGHT +0x44): +90 when RIGHT beats FORWARD; -90 when LEFT beats the best so
+    // far, or ties it after +90 was picked and |wrap(90 - d)| < |wrap(d)| (d = bearing - yaw). Forward wins its ties.
+    // 0x4f4c60 (882033 [H]): each weapon hard point (kinds 5..9; [port] not out, with a fire projectile: retail tests a
+    // live hard point, +0x6e clear and the weapon's +0x47 flag [L]) adds its value hp +0x88 to every side whose axis lies
+    // in its Fire_Cone_Width / 2 around the fire bone's yaw a (relative to the unit): FORWARD cos a >= c, RIGHT
+    // -sin a >= c, LEFT sin a >= c, c = cos(clamp(width, 0, 180) / 2) [the side signs M]. hp +0x88 (0x384740 [H]) is
+    // the unit's AI_Combat_Power x this hard point's / the sum over its weapon hard points: the unit factor and the sum
+    // scale every side alike, so the port sums the hard points' own powers (HardpointDesc::weapon_power).
+    // [port] retail keeps the sums and refreshes them on a hard point's state change (0x384d00 [M]); the port sums now.
+    if (u.hp_count == 0) return 0.0f;
+    float fwd = 0.0f, left = 0.0f, right = 0.0f;
+    for (uint32_t i = 0; i < u.hp_count; ++i) {
+        const Hardpoint& h = hps_[u.hp_begin + i];
+        const HardpointDesc& hd = data_->hardpoints[h.desc];
+        if (hp_out(h) || !is_weapon(hd.kind) || hd.kind == HardpointKind::WeaponSpecial || hd.projectile < 0) continue;
+        const float a = (hd.has_fire_frame ? dmath::atan2(hd.fire_x.y, hd.fire_x.x) * kRadToDeg : hd.fire_yaw_deg) / kRadToDeg;
+        const float half = std::clamp(hd.fire_cone_width, 0.0f, 180.0f) * 0.5f / kRadToDeg;
+        const float c = dmath::cos(half), ca = dmath::cos(a), sa = dmath::sin(a);
+        if (ca >= c) fwd += hd.weapon_power;
+        if (-sa >= c) right += hd.weapon_power;
+        if (sa >= c) left += hd.weapon_power;
+    }
+    float off = 0.0f, best = fwd;
+    if (fwd < right) {
+        off = 90.0f;
+        best = right;
+    }
+    if (best < left || (left == best && off != 0.0f && abs_f(wrap_deg(90.0f - d)) < abs_f(wrap_deg(d)))) off = -90.0f;
+    return off;
 }
 
 void CombatSystem::face_toward(Unit& u, Vec3 p, float max_step) {

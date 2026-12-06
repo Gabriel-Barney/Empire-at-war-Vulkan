@@ -299,6 +299,9 @@ struct HardpointDesc {
     bool manual_target = false;
     bool turret_model = false;
     int32_t projectile = -1;           // Fire_Projectile_Type
+    // #1205 (0x384740 [H], the arg [M]): the fire projectile type's AI_Combat_Power (0x370e60), the hard point's share of
+    // the broadside sums (UNIT_AI 0x4f4c60). 0 without a projectile.
+    float weapon_power = 0.0f;
     // OI abilities (REMAINING_GAPS §5.5): Blast_Ability_Fire_Projectile_Type (+0x220), fired instead of `projectile` while
     // the owner's Blast is charged (CombatHooks::fire_gate); -1 none.
     int32_t blast_projectile = -1;
@@ -478,6 +481,7 @@ struct UnitDesc {
     float friendly_damage_amount = 0.0f;
     bool named_hero = false;
     bool has_locomotor = true;                    // jamming victims need a locomotor
+    bool unit_ai = false;                         // UNIT_AI behaviour (0x12): the space turn adds the broadside offset (#1205)
     // the object has a model (obj +0x2a0, the ModelClass made from the mode's model at creation; never made when
     // the type names none, MOVEMENT §2 / SPACE_AVOIDANCE). Battle host: the type names a model for the battle's mode
     // (Land_Model_Name / Space_Model_Name) [port: named, the file is not checked]; true without model data. Read by the
@@ -2178,6 +2182,7 @@ private:
     float score(const Unit& a, const Unit& t) const;
     bool aimable(const Unit& a, const Unit& t) const;
     bool in_cone(const Unit& a, const Hardpoint& h, Vec3 aim) const;
+    float broadside_offset(const Unit& u, float d) const;  // #1205: UNIT_AI 0x4f5800 / 0x4f4c60
     void gather(uint32_t unit_index, QueryContext& ctx);
     void decide(Unit& u, std::vector<Candidate>& cands, uint32_t frame, SimRng& rng);  // decide_target + space hp step
     void decide_target(Unit& u, std::vector<Candidate>& cands, uint32_t frame, SimRng& rng);
