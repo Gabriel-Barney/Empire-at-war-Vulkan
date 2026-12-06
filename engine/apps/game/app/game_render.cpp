@@ -965,6 +965,8 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             std::vector<render::BeamInstance> beams = render::beams_from_frame(frame_, &beam_styles_, beam_bone_);
             beams.insert(beams.end(), script_beams_.begin(), script_beams_.end());  // the script's lightning
             gpu.renderer.set_beams(beams, p.curr->tick);
+            if (gpu.renderer.waypoint_texture() != waypoint_texture_ && !waypoint_texture_.empty())
+                gpu.renderer.set_waypoint_texture(waypoint_texture_);  // #734
             gpu.renderer.set_waypoint_lines(waypoint_lines_);  // #319
         }
         gpu.renderer.set_lasers(builder_->lasers(), laser_k_);  // the frame's laser projectiles (Transparent bucket, main scene)

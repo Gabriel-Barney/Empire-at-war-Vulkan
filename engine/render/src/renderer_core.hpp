@@ -180,6 +180,9 @@ public:
     bool init_beams(const TextureSource& textures, const LightningLibrary* lightning = nullptr);
     void set_beams(std::span<const BeamInstance> beams, uint64_t tick);
     void set_waypoint_lines(std::span<const WaypointLine> lines);  // #319 (waypoint_lines.hpp), drawn with the beams
+    // #734 WaypointLineTextureName ("": kWaypointLineTexture)
+    void set_waypoint_texture(std::string name) { waypoint_texture_ = name.empty() ? std::string(kWaypointLineTexture) : std::move(name); }
+    const std::string& waypoint_texture() const { return waypoint_texture_; }
     const WaypointLineGeometry& last_waypoint_geometry() const;
     bool beams_ready() const;  // effect and pipeline inputs ready (textures load on demand)
     void release_beams();      // drops the beam pass, its textures and buffers (GPU idle); set_beams then does nothing until init_beams
@@ -351,6 +354,7 @@ private:
     struct BeamRenderState;
     std::shared_ptr<BeamRenderState> beams_;
     bool beams_active_ = false;  // set_beams listed something this frame (or lines are still animating)
+    std::string waypoint_texture_ = kWaypointLineTexture;  // #734 WaypointLineTextureName (Renderer::set_waypoint_texture)
     void draw_beams(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, DrawStats& st);
     void shutdown_beams();
     rhi::HotSetLayouts hot_;

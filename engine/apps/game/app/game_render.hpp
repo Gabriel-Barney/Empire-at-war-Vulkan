@@ -314,6 +314,8 @@ public:
     // point after the unit's (on the ground under the line). Set before prepare().
     bool draws_waypoint_lines() const { return beams_on_ && scene_ != nullptr; }
     void set_waypoint_lines(std::span<const ui::HudWaypointLine> lines);
+    // #734 WaypointLineTextureName (HudConstants::waypoint_texture): handed to the renderer at the next prepare().
+    void set_waypoint_texture(std::string name) { waypoint_texture_ = std::move(name); }
     void set_fog_switches(bool master, bool distance) { fog_master_ = master; fog_distance_ = distance; }
     // #998 (legacy docs/re/STORY_PRESENTATION_LUA.md 2.1 / 2.7): the Lua cinematic camera clears the FOW render option: no
     // fog-of-war overlay while `hidden` (the fogged objects stay hidden). Re-applied at the next pre_frame.
@@ -357,6 +359,7 @@ private:
     std::map<objects::ObjectId, game::EmitterGroups> emitter_groups_;
     std::vector<render::BeamInstance> script_beams_;  // ui2 t08
     std::vector<render::WaypointLine> waypoint_lines_;  // #319
+    std::string waypoint_texture_;                      // #734 ("": the renderer's default)
     std::string waypoint_flag_model_;                   // #1247 GameConstants WaypointFlagModelName
     std::vector<render::Mat3x4> waypoint_flags_;        // #1247 this frame's flag transforms (set_waypoint_lines)
     bool fog_master_ = true, fog_distance_ = true;     // ui2 t08
