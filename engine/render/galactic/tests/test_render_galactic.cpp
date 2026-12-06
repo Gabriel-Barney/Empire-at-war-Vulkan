@@ -183,8 +183,8 @@ static void test_r2_records() {
     // ledger: verifies GameConstants.Corruption_Line_Grow_Seconds
     CHECK(near(cs.line_radius, 11.5f) && near(cs.line_offset, 20.0f) && near(cs.line_grow_seconds, 6.0f));
     {  // #1215 FoC values without the tags; MaximumFleetMovementDistance missing = the GameConstants default 1.0
-        const render::GalacticCorruptionSettings d = render::load_galactic_corruption_settings(data::XmlNode{});
-        CHECK(near(d.line_radius, 12.5f) && near(d.line_offset, 18.0f) && near(d.line_grow_seconds, 7.0f) && near(d.neighbour_distance, 100.0f));
+        const render::GalacticCorruptionSettings dflt = render::load_galactic_corruption_settings(data::XmlNode{});
+        CHECK(near(dflt.line_radius, 12.5f) && near(dflt.line_offset, 18.0f) && near(dflt.line_grow_seconds, 7.0f) && near(dflt.neighbour_distance, 100.0f));
     }
     const render::Lighting def = render::galactic_lighting();
     CHECK(near(def.sun.intensity, 0.5f) && near(def.sun.color.x, 1.0f) && near(def.ambient.y, 0.05f));
