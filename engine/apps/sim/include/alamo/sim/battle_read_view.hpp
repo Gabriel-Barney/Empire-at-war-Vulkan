@@ -203,6 +203,7 @@ public:
     virtual tactical::fog::FogRenderView fog_render_view(int32_t player) const = 0;  // has_fog() first
     virtual bool fog_allied(int32_t player, int32_t owner) const = 0;                // has_fog() first
     virtual bool fog_object_hidden(int32_t player, ObjectId id, bool force) const = 0;
+    virtual bool pad_hidden(int32_t player, ObjectId id) const = 0;  // #1240 TacticalBattle::pad_hidden
     virtual bool fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const = 0;
 };
 
@@ -342,6 +343,7 @@ public:
     tactical::fog::FogRenderView fog_render_view(int32_t player) const override;
     bool fog_allied(int32_t player, int32_t owner) const override;
     bool fog_object_hidden(int32_t player, ObjectId id, bool force) const override;
+    bool pad_hidden(int32_t player, ObjectId id) const override;
     bool fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const override;
 
 private:

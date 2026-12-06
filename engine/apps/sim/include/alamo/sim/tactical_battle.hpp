@@ -1933,6 +1933,9 @@ public:
     // FOW_Point_Test / FOW_Object_Hidden (FOG_OF_WAR §5) on the battle's mode; false while fog is off.
     bool fog_point_fogged(int32_t player, float x, float y, bool force) const;
     bool fog_object_hidden(int32_t player, objects::ObjectId id, bool force) const;
+    // #1240 (TacticalBuildObjectsBehaviorClass slot 20, 0x42e610 [H]): build pad `id` is hidden from `player` (the local
+    // player) - see pad_hidden_from_local. False for an object that is not a pad.
+    bool pad_hidden(int32_t player, objects::ObjectId id) const;
     // #327 t02: FOW_Object_Hidden for an object that is not in the store (the port's projectiles): the query from `type`'s
     // behaviours in the battle's mode (TEAM / HIDE_WHEN_FOGGED, REVEAL), `owner` and `position`. [port] no footprint
     // samples: Multisample_FOW_Check needs an object's bounds, so such a type is tested at its point.
@@ -3803,6 +3806,10 @@ struct LosingTeamPlayer {
 std::vector<std::pair<int32_t, float>> losing_team_bonus(std::span<const LosingTeamPlayer> players,
                                                          const std::function<bool(int32_t, int32_t)>& allied, float pct,
                                                          const std::function<bool(int32_t)>& group_paid);
+// #1240 (0x42e610 [H]): a build pad as the local player sees it. With something built or under construction on it
+// (`occupied`) it is hidden when its type has Hides_When_Built_On; empty, it is hidden from an enemy of its owner
+// (relation 1, 0x39a450) when its type has Visible_To_Enemies_When_Empty No.
+bool pad_hidden_from_local(bool occupied, bool hides_when_built_on, bool visible_to_enemies_when_empty, bool enemy);
 // Apply 0x703fe0 / remove 0x7046e0: a mod of `mod_owner` modifies a stream of `stream_type` owned by `stream_owner` with
 // recipients `recipients` when it targets that source type, the mod owner is one of the recipients, and either
 // Affects_All_Allied_Sources is set or the two owners are the same.

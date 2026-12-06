@@ -411,6 +411,27 @@ bool TacticalBattle::fog_object_hidden(int32_t player, objects::ObjectId id, boo
     return fog_.object_hidden(player, q, force);
 }
 
+bool pad_hidden_from_local(bool occupied, bool hides_when_built_on, bool visible_to_enemies_when_empty, bool enemy) {
+    if (occupied) return hides_when_built_on;
+    return !visible_to_enemies_when_empty && enemy;
+}
+
+bool TacticalBattle::pad_hidden(int32_t player, objects::ObjectId id) const {
+    const auto it = std::lower_bound(pads_.begin(), pads_.end(), id, [](const PadState& p, objects::ObjectId v) { return p.pad < v; });
+    if (it == pads_.end() || it->pad != id || !fog_mode_ || !combat_) return false;
+    const objects::ObjectStore& store = fog_mode_->primary();
+    const objects::ObjectHandle h = store.find(id);
+    if (!store.alive(h)) return false;
+    const objects::TypeIndex t = store.type(h);
+    if (t >= catalog_->types().size()) return false;
+    const objects::GameObjectTypes& types = catalog_->types();
+    const bool occupied = it->built != objects::kNoObjectId || it->uc != objects::kNoObjectId;
+    return pad_hidden_from_local(occupied,
+                                 types.get(t, objects::tags::Hides_When_Built_On),            // ledger: consumes GameObjectType.Hides_When_Built_On
+                                 types.get(t, objects::tags::Visible_To_Enemies_When_Empty),  // ledger: consumes GameObjectType.Visible_To_Enemies_When_Empty
+                                 combat_->is_enemy(player, store.owner(h)));
+}
+
 bool TacticalBattle::fog_type_hidden(int32_t player, objects::TypeIndex type, int32_t owner, const Vec3& position, bool force) const {
     if (!fog_on_ || !fog_mode_) return false;
     const objects::GameObjectTypes& types = fog_mode_->primary().object_types();

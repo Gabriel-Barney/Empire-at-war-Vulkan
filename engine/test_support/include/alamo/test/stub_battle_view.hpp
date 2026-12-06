@@ -250,6 +250,7 @@ public:
         return false;
     }
     bool fog_object_hidden(int32_t, ObjectId id, bool) const override { return u(id) && u(id)->fog_hidden; }
+    bool pad_hidden(int32_t, ObjectId) const override { return false; }
     bool fog_reinforce_overlay(int32_t, std::vector<uint8_t>& out) const override {
         if (!reinforce_on) return false;
         out = reinforce_cells;

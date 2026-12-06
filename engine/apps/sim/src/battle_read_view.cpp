@@ -184,6 +184,7 @@ float LiveBattleReadView::holster_draw(ObjectId id) const { return b_->holster_d
 bool LiveBattleReadView::has_fog() const { return b_->fog() != nullptr; }
 tactical::fog::FogRenderView LiveBattleReadView::fog_render_view(int32_t player) const { return b_->fog()->render_view(player); }
 bool LiveBattleReadView::fog_allied(int32_t player, int32_t owner) const { return b_->fog()->allied(player, owner); }
+bool LiveBattleReadView::pad_hidden(int32_t player, ObjectId id) const { return b_->pad_hidden(player, id); }
 bool LiveBattleReadView::fog_object_hidden(int32_t player, ObjectId id, bool force) const {
     return b_->fog_object_hidden(player, id, force);
 }

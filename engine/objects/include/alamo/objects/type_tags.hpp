@@ -464,7 +464,7 @@ struct SubObjectsTag {
     X(Float, Custom_Hard_XExtent_Offset, 0.0f)                                                                        \
     X(Float, Custom_Hard_YExtent_Offset, 0.0f)                                                                        \
     X(Bool, Reveal_During_Setup_Phase_Only, false)                                                                    \
-    X(Bool, Multisample_FOW_Check, false)                                                                             \
+    X(Bool, Multisample_FOW_Check, false)                                                                                 X(Bool, Hides_When_Built_On, false)                                                                                   X(Bool, Visible_To_Enemies_When_Empty, true)                                                                      \
     X(Bool, Reveal_During_Setup_Phase, false)                                                                         \
     X(Bool, Reveal_For_Attacker, false)                                                                               \
     X(Bool, Reveal_For_Defender, false)                                                                               \
