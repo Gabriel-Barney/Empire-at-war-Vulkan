@@ -80,6 +80,7 @@ struct SimInstanceStats {
     uint32_t muzzle_meshes = 0;     // R3: sub-objects shown by muzzle state
     uint32_t engine_glow_changed = 0;  // instances whose engine glow proxies changed visibility
     uint32_t script_emitters = 0;      // instances whose particle proxies a Show_Emitter override changed
+    uint32_t hidden_proxies = 0;       // #1294 particle proxies hidden by the proxy source (a spent flame thrower)
     uint32_t attachment_posed = 0;  // R3 T6: Model_To_Attach instances posed by the scene-model source
     uint32_t holsters_posed = 0;    // #728: objects with a moved HOLSTER_WEAPON bone
     uint32_t turrets_posed = 0;     // #728: Model_To_Attach instances with a turned turret / barrel bone
@@ -124,6 +125,10 @@ public:
     // passes, which share the instance's mesh mask, leave it out. Empty span = none. Same call rules as the pose source.
     using HiddenMeshSource = std::function<std::span<const std::string>(objects::ObjectId id)>;
     void set_hidden_mesh_source(HiddenMeshSource fn) { hidden_meshes_ = std::move(fn); }
+    // #1294 (Personal_Flame_Thrower 0x7061b0 [H]): the particle proxy (by name, any case) hidden on one object, on top of
+    // the masks above, so its particle system stops. Empty = none. Same call rules as the pose source.
+    using HiddenProxySource = std::function<std::string_view(objects::ObjectId id)>;
+    void set_hidden_proxy_source(HiddenProxySource fn) { hidden_proxy_ = std::move(fn); }
     // Lua Show_Emitter (0x581120 -> 0x265ae0, BKX1_RENDER_RE §1.1): per object, the particle prefix groups
     // (particle_emitter_groups bits) a script showed / hid. Every particle proxy of the drawn model in a hidden group is
     // hidden, else in a shown group shown, on top of the hardpoint / bone mask (a hide wins when a proxy is in both). On a
@@ -248,6 +253,7 @@ private:
     PoseSource pose_;  // R3
     VisibilitySource visibility_;  // R3
     HiddenMeshSource hidden_meshes_;  // mcx6 t04
+    HiddenProxySource hidden_proxy_;  // #1294
     EmitterSource emitters_;          // mcx6 t05
     float fog_smooth_time_ = kFogSpringTime;  // R5
     int32_t blob_detail_ = -1;                 // vis1 t02

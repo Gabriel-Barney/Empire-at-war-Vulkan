@@ -300,6 +300,7 @@ void parse_class_fields(const AbilityFields& e, SpecialAbilityDesc& s, const Abi
     // (negative ones read as 0, post-parse 0x71c670), Corrupt_Systems scatter radius.
     s.team_member_type = object_of(e, "Team_Member_With_Ability", r);
     s.flame_damage_delay = f_or(e, "Damage_Delay_In_Secs", 0.2f);
+    if (s.cls == SpecialClass::FlameThrower) s.flame_emitter_model_name = s_or(e, "Flame_Emitter_Model_Name");  // #1294
     s.chase_radius = std::max(0.0f, f_or(e, "Chase_Radius", 0.0f));
     s.own_damage_per_second = std::max(0.0f, f_or(e, "Own_Damage_Per_Second", 0.0f));
     s.enemy_damage_per_second = std::max(0.0f, f_or(e, "Enemy_Damage_Per_Second", 0.0f));

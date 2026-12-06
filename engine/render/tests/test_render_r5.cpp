@@ -2336,6 +2336,15 @@ static void test_script_emitters() {
     eo.hide = 0x40;  // a hide wins for a proxy in a shown and a hidden group (PEM_X: 0 and 6)
     b.build(f, models, main, bg, &st);
     CHECK(!hidden(0, 3) && hidden(0, 5));
+    {  // #1294 the proxy source (a spent flame thrower, 0x7061b0) hides one named proxy, any case, on one object
+        render::SimInstanceBuilder b2(table);
+        b2.set_hidden_proxy_source([](objects::ObjectId id) { return id == 9 ? std::string_view("pem_x") : std::string_view{}; });
+        std::vector<render::Instance> m2, bg2;
+        render::SimInstanceStats s2;
+        b2.build(f, models, m2, bg2, &s2);
+        CHECK(m2.size() == 2 && m2[0].mesh_hidden.size() > 5 && m2[0].mesh_hidden[5] != 0 && m2[0].mesh_hidden[3] == 0 &&
+              s2.hidden_proxies == 1 && (m2[1].mesh_hidden.size() <= 5 || m2[1].mesh_hidden[5] == 0));
+    }
     // A SimpleSpace engine-glow unit: pe / pte are the glow rule's, the script's Engines hide does not apply.
     eo.show = 0;
     eo.hide = 0x01;
