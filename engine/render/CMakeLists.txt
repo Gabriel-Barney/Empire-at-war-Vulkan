@@ -94,6 +94,8 @@ add_library(alamo_render STATIC
   src/renderer_draw.cpp
   src/renderer_graph.cpp
   src/lasers.cpp
+  src/lens_flares.cpp
+  src/light_sources.cpp
   src/beams.cpp
   src/beams_draw.cpp
   src/waypoint_lines.cpp

@@ -67,6 +67,9 @@ std::string Renderer::upscaler_status(Upscaler u) const { return core_->upscaler
 
 bool Renderer::init_lasers(const TextureSource& textures) { return core_->init_lasers(textures); }
 void Renderer::set_lasers(std::span<const Laser> lasers, const LaserConstants& constants) { core_->set_lasers(lasers, constants); }
+bool Renderer::init_lens_flares(const TextureSource& textures, const LensFlareLibrary& library) {
+    return core_->init_lens_flares(textures, library);
+}
 bool Renderer::init_beams(const TextureSource& textures, const LightningLibrary* lightning) {
     return core_->init_beams(textures, lightning);
 }

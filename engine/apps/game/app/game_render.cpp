@@ -567,6 +567,15 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         if (!gpu.renderer.init_lasers([&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); }))
             std::fprintf(stderr, "battle: laser projectiles not drawn (PrimAdditive / textures unavailable)\n");
     }
+    // Lens flares (LensFlares.xml; the star domes' LENSFLARE0 proxies, docs/re/LENS_FLARES_AND_LIGHT_SOURCES.md 1).
+    {
+        render::LensFlareLibrary flares;
+        std::vector<uint8_t> xml;
+        if (data.files->read("Data\\XML\\LensFlares.xml", xml)) flares.load(xml);
+        if (flares.size() > 0 &&
+            !gpu.renderer.init_lens_flares([&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); }, flares))
+            std::fprintf(stderr, "battle: lens flares not drawn (PrimAdditive / texture unavailable)\n");
+    }
     // --- R3/R5 render: T6 scene models (hardpoint Model_To_Attach idle clips) ---
     scene_anim_ = std::make_unique<render::SceneModelAnimator>(data.files.get());
     builder_->set_attachment_pose_source(

@@ -491,6 +491,7 @@ void RendererCore::shutdown() {
     if (layout_) ctx_->vkd().vkDestroyPipelineLayout(ctx_->device(), layout_, nullptr);
     layout_ = VK_NULL_HANDLE;
     shutdown_lasers();
+    shutdown_lens_flares();
     shutdown_beams();
     {  // GPU idle: every deferred image can go
         std::lock_guard<std::mutex> lock(deferred_mutex_);
