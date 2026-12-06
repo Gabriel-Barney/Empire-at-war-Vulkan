@@ -457,6 +457,7 @@ struct TacticalHudStats {
     uint32_t ability_buttons = 0, queue_entries = 0, reinforcements = 0, buttons = 0, radar_events = 0;
     uint32_t build_options = 0;                  // Build_NN buttons drawn
     uint32_t waypoint_dots = 0, reticles = 0, ack_dots = 0, queue_dots = 0, queue_markers = 0;
+    uint32_t radar_ranges = 0;  // #1238: Radar_Range_Icon_Name discs drawn
     uint32_t radar_icons = 0, radar_models = 0;  // blips drawn with Radar_Icon_Name; pings handed out as models
     uint32_t radar_grid_lines = 0;               // #1021 the backdrop grid's line quads
     uint32_t radar_frame_lines = 0;              // #1069 the camera frame's solid lines (inside the radar)
@@ -729,6 +730,12 @@ bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile);
 // #726 (0x35b4d0 [H]): a Radar_Clip_To_Visible_Region blip's world position, each axis clamped to [min + 400, max - 400]
 // of the radar region (a region narrower than 800 clamps to its centre [port]).
 Vec2f radar_clip_position(Vec2f p, float min_x, float min_y, float max_x, float max_y);
+// #1238 (0x35b4d0 [H]): the world radius of `u`'s radar range disc (Radar_Range_Icon_Name), 0 = none. Only an icon or
+// model-box blip gets one (a dot-only blip does not). A BASE_SHIELD whose shield is on: Base_Shield_Radius, and only with a
+// range icon (no fallback). Else an active REINFORCEMENT_POINT: Reinforcement_Enabling_Radius. Retail's "active" (0x53d860)
+// is a point allied with the local player while the reinforcement list shows, or while a game-mode team record of the
+// local player holds [L]; [port] the first part only. |radius| <= 1e-4 draws nothing.
+float radar_range_radius(const HudUnit& u, const HudTypeInfo& t, bool allied_local, bool reinforce_list_open);
 // #1021 the radar backdrop grid (render 0x26a7d0 [H]): retail tiles i_radar_map_grid.dds (32 x 32 white, alpha 55 on its
 // top row and left column only) 25 times across the radar with a wrap sampler, over the terrain, fog and field layers and
 // under the blips, in land and space. [port] the HUD sampler clamps, so the grid is drawn as its lines: 25 vertical lines

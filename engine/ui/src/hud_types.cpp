@@ -4,6 +4,7 @@
 
 #include "alamo/core/hash.hpp"
 #include "alamo/data/values.hpp"
+#include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/ui/hud_world.hpp"
 
@@ -53,6 +54,15 @@ std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& ty
         // #1021 (0x35b4d0 [H]): fields never have a blip.
         h.radar_field = types.get_bool(t, "Is_Asteroid_Field") || types.get_bool(t, "Is_Nebula") || types.get_bool(t, "Is_Ion_Storm");
         h.radar_show_facing = flag("Radar_Show_Facing");  // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q12, default Yes)
+        // #1238 (0x35b4d0 [H]): the range disc and the radii it uses.
+        h.radar_range_icon = std::string(data::trim(types.get_string(t, "Radar_Range_Icon_Name")));  // ledger: consumes GameObjectType.Radar_Range_Icon_Name
+        static const objects::BehaviorTypeId kShield = objects::behavior_type_id("BASE_SHIELD");
+        static const objects::BehaviorTypeId kPoint = objects::behavior_type_id("REINFORCEMENT_POINT");
+        static const objects::BehaviorTypeId kObstacle = objects::behavior_type_id("SPACE_OBSTACLE");
+        if (types.has_behavior(t, objects::BehaviorSet::Union, kShield)) h.base_shield_range = types.get_float(t, "Base_Shield_Radius");
+        if (types.has_behavior(t, objects::BehaviorSet::Union, kPoint))
+            h.reinforce_range = types.get_float(t, "Reinforcement_Enabling_Radius");
+        h.radar_model_blip = types.has_behavior(t, objects::BehaviorSet::Union, kObstacle);
         h.radar_rotate = types.get_bool(t, "Radar_Rotate_Icon");  // ledger: consumes GameObjectType.Radar_Rotate_Icon
         h.visible_on_radar_when_fogged = types.get_bool(t, "Visible_On_Radar_When_Fogged");  // q6 t19 (absent = No)
         const std::span<const std::string_view> cats = types.get_list(t, "CategoryMask");

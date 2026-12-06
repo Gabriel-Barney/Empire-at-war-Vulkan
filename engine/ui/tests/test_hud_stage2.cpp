@@ -2402,6 +2402,36 @@ void test_tactical_stage2() {
         const auto& models = hud.radar_models();
         CHECK2(models.size() == 1 && models[0].model == "I_minimap_default_click.alo" &&
                near2(models[0].scale, 0.002f * 0.5f * hud.canvas().width) && near2(models[0].center.x, hud.radar_view().center.x));
+        {  // #1238 (0x35b4d0 [H]): Radar_Range_Icon_Name, the range disc over an icon blip
+            // ledger: verifies GameObjectType.Radar_Range_Icon_Name
+            std::vector<HudTypeInfo> gt = rt;
+            gt[1].radar_range_icon = "i_icon_unit.tga";
+            gt[1].reinforce_range = 250.0f;  // an own REINFORCEMENT_POINT while the reinforcement list shows
+            hud.build(f2, ru, gt);
+            CHECK2(hud.stats().radar_ranges == 1);
+            const float want = 500.0f * hud.radar_view().size.x / (f2.map_max_x - f2.map_min_x);
+            bool ranged = false;  // 2 x radius world units across, alpha 100
+            for (uint32_t l = 0; l < kHudLayers; ++l)
+                for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha))
+                    ranged = ranged || (near2(q.max.x - q.min.x, want, 0.01f) && q.color.a == 100);
+            CHECK2(ranged);
+            HudTypeInfo sht;
+            sht.radar_model_blip = true;  // SPACE_OBSTACLE: the model-box blip gets a range too
+            sht.base_shield_range = 740.0f;
+            HudUnit su;
+            su.shield_on = true;
+            CHECK2(radar_range_radius(su, sht, true, true) == 0.0f);  // a shield without a range icon: nothing, no fallback
+            sht.radar_range_icon = "i_radar_shield.tga";
+            CHECK2(radar_range_radius(su, sht, false, false) == 740.0f);  // enemies see a shield's range too
+            su.shield_on = false;
+            CHECK2(radar_range_radius(su, sht, true, true) == 0.0f);
+            sht.reinforce_range = 250.0f;
+            CHECK2(radar_range_radius(su, sht, true, true) == 250.0f);
+            CHECK2(radar_range_radius(su, sht, false, true) == 0.0f && radar_range_radius(su, sht, true, false) == 0.0f);
+            sht.radar_model_blip = false;  // a dot-only blip: no range
+            CHECK2(radar_range_radius(su, sht, true, true) == 0.0f);
+            hud.build(f2, ru, rt);
+        }
         bool icon_sized = false;  // the icon quad: 0.1 x radar size / 2
         for (uint32_t l = 0; l < kHudLayers; ++l)
             for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha))

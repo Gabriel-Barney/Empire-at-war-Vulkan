@@ -81,6 +81,13 @@ struct HudTypeInfo {
     // 400 world units instead of dropped when the object sits outside it (the off-map Death_Star_Planet_Destruction).
     bool radar_clip = false;
     bool radar_show_facing = true, radar_rotate = false;  // Radar_Show_Facing / Radar_Rotate_Icon
+    // #1238 (blip builder 0x35b4d0 [H]): Radar_Range_Icon_Name, a translucent disc of a range over the blip. A BASE_SHIELD
+    // type's range is Base_Shield_Radius while its shield is on (HudUnit::shield_on), drawn only with a range icon; else a
+    // REINFORCEMENT_POINT type's is Reinforcement_Enabling_Radius while active (radar_range_radius). radar_model_blip: the type
+    // has SPACE_OBSTACLE, retail's model-box blip [M], which also gets the range when the type has no Radar_Icon_Name.
+    std::string radar_range_icon;
+    float base_shield_range = 0.0f, reinforce_range = 0.0f;
+    bool radar_model_blip = false;
     // #1021 (GameObjectType ctor 0x367250 -> 0x367100 [H]): build_hud_type_table reads an absent Is_Visible_On_Radar as No and
     // an absent Is_Visible_On_Enemy_Radar as Yes (the struct default stays true for hand-built test types).
     bool visible_on_radar = true, visible_on_enemy_radar = true;
@@ -147,6 +154,8 @@ struct HudUnit {
     bool contained = false;
     // #1069 (0x35b4d0 [H]): an In_Background object (render::kSnapBackground): its radar icon stays white.
     bool background = false;
+    // #1238: a BASE_SHIELD object whose shield is on (sim::BattleReadView::base_shield_on); its radar range disc shows.
+    bool shield_on = false;
     // #1081 (the selection add 0x2bd360 [H] selects a member as its TEAM container): the team container this unit is a
     // member of (id, 0 for none; type; position). The container has no model, so it is no HudUnit of its own; a selected
     // member's selection blob is the container's when the container's type has Select_Box_Scale (one blob per squad).

@@ -279,6 +279,7 @@ public:
     float health(ObjectId id) const override { return c(id) ? c(id)->health : 0.0f; }
     float max_health(ObjectId id) const override { return c(id) ? c(id)->max_health : 0.0f; }
     float shield_fraction(ObjectId id) const override { return c(id) ? c(id)->shield : 0.0f; }
+    bool base_shield_on(ObjectId) const override { return false; }
     float target_radius(ObjectId id) const override { return c(id) ? c(id)->radius : 0.0f; }
     ObjectId current_target(ObjectId id) const override { return c(id) ? c(id)->target : objects::kNoObjectId; }
     tactical::combat::CanHit can_hit(ObjectId attacker, ObjectId) const override {
