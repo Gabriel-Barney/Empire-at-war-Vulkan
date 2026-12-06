@@ -878,12 +878,20 @@ private:
     // from_save (#954): a resumed battle's set - its scripts are made by name and run nothing (read_scripts fills them).
     bool load_tactical(const std::string& plots, int32_t player, std::vector<std::string>* diagnostics,
                        uint32_t number_override = UINT32_MAX, bool from_save = false);
+    // #1214: sandbox_standard.xml joins the tactical plot set (made, owned by `player`, when there is none). False when
+    // the data has no such file or it does not load.
+    bool add_sandbox_plot(int32_t player, std::vector<std::string>* diagnostics, uint32_t number_override = UINT32_MAX,
+                          bool from_save = false);
+    // #1214 (SET_SANDBOX_OBJECTIVES 0x32bd10): the sandbox plot's objective 1 (win the battle) and the protect / kill
+    // leader objectives 3 / 4, written into its events and enabled.
+    void build_sandbox_objectives(Set& s);
     // ---- N1 stage 2 (n2-host): mid-battle load (read() pass 1 stages, begin_battle resumes) ----
     struct TacticalResume {
         bool has_set = false;
         int32_t player = -1;
         uint32_t number = 0;
         std::string file;
+        std::string sandbox_plot;  // #1214
         // the sandbox spawner objectives (Tactical::sandbox*)
         bool sandbox = false, sandbox_built = false;
         int32_t sandbox_player = -1;

@@ -208,6 +208,9 @@ static fs::path make_root(const char* name, std::unique_ptr<DirectoryProvider>& 
                "<GroundStructure Name=\"Sim_Den\"><LandBehavior>SPAWN_INDIGENOUS_UNITS</LandBehavior>"
                "<Enemy_Spawn_Text>TEXT_SIM_DEN</Enemy_Spawn_Text></GroundStructure>\n"
                "<GroundStructure Name=\"Sim_Mute\"><LandBehavior>SPAWN_INDIGENOUS_UNITS</LandBehavior></GroundStructure>\n"
+               // side leaders for the sandbox leader objectives (test_sandbox_leader_objectives_1214)
+               "<GroundInfantry Name=\"Sim_Mothma\"></GroundInfantry><GroundInfantry Name=\"Sim_Palpatine\"></GroundInfantry>\n"
+               "<GroundInfantry Name=\"Sim_Tyber\"></GroundInfantry>\n"
                "</S>\n");
     write_file(root / "Data/XML/Story_Plots_Sty1.xml", kPlotsFile);
     write_file(root / "Data/XML/Story_Sty1.xml", sty1_plot());
@@ -1068,6 +1071,164 @@ static void test_sandbox_spawner_reward() {
     remove_all_long(root, ec);
 }
 
+// The events of retail SANDBOX_STANDARD.XML that objectives 1 / 3 / 4 use (same names, types, prereqs, empty params).
+static const char* kSandboxStandard = R"(<Story>
+ <Event Name="Sandbox_Objective_Display"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1><Reward_Type>ENABLE_OBJECTIVE_DISPLAY</Reward_Type></Event>
+ <Event Name="Sandbox_Set_Sandbox_Objectives"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>2</Event_Param1><Reward_Type>SET_SANDBOX_OBJECTIVES</Reward_Type></Event>
+ <Event Name="Sandbox_Objective_1"><Event_Type>STORY_TRIGGER</Event_Type><Reward_Type>ADD_OBJECTIVE</Reward_Type><Reward_Param1></Reward_Param1><Prereq>Sandbox_Set_Sandbox_Objectives</Prereq></Event>
+ <Event Name="Sandbox_Objective_1_Complete"><Event_Type>STORY_VICTORY</Event_Type><Event_Param1></Event_Param1><Reward_Type>OBJECTIVE_COMPLETE</Reward_Type><Reward_Param1></Reward_Param1><Prereq>Sandbox_Objective_1</Prereq></Event>
+ <Event Name="Sandbox_Objective_3_Enable"><Event_Type>STORY_TRIGGER</Event_Type></Event>
+ <Event Name="Sandbox_Objective_3"><Event_Type>STORY_TRIGGER</Event_Type><Reward_Type>ADD_OBJECTIVE</Reward_Type><Reward_Param1></Reward_Param1><Prereq>Sandbox_Objective_1 Sandbox_Objective_3_Enable</Prereq></Event>
+ <Event Name="Sandbox_Objective_3_Complete"><Event_Type>STORY_TRIGGER</Event_Type><Event_Param1></Event_Param1><Reward_Type>OBJECTIVE_COMPLETE</Reward_Type><Reward_Param1></Reward_Param1><Prereq>Sandbox_Objective_3 Sandbox_Objective_1_Complete</Prereq></Event>
+ <Event Name="Sandbox_Objective_3_Failed"><Event_Type>STORY_TACTICAL_DESTROY</Event_Type><Event_Param1></Event_Param1><Event_Param3></Event_Param3><Reward_Type>OBJECTIVE_FAILED</Reward_Type><Reward_Param1></Reward_Param1><Prereq>Sandbox_Objective_3</Prereq></Event>
+ <Event Name="Sandbox_Objective_4_Enable"><Event_Type>STORY_TRIGGER</Event_Type></Event>
+ <Event Name="Sandbox_Objective_4"><Event_Type>STORY_TRIGGER</Event_Type><Reward_Type>ADD_OBJECTIVE</Reward_Type><Reward_Param1></Reward_Param1><Prereq>Sandbox_Objective_1 Sandbox_Objective_4_Enable</Prereq></Event>
+ <Event Name="Sandbox_Objective_4_Complete"><Event_Type>STORY_TACTICAL_DESTROY</Event_Type><Event_Param1></Event_Param1><Event_Param3></Event_Param3><Reward_Type>OBJECTIVE_COMPLETE</Reward_Type><Reward_Param1></Reward_Param1><Prereq>Sandbox_Objective_4</Prereq></Event>
+</Story>
+)";
+
+// #1214 (SET_SANDBOX_OBJECTIVES 0x32bd10): a campaign battle that is not the story's linked one loads sandbox_standard.xml
+// as a tactical plot (space and land). At story time 2 s objective 1 is TEXT_TACTICAL_PRIMARY_<LAND|SPACE>_<ATTACK|DEFEND>;
+// with a side leader present, objective 3 protects the local side's leader when the opponent has a
+// Galactic_Kill_Enemy_Leader condition, objective 4 asks to kill the enemy leaders present. The local player is the
+// Empire (Evil_Side_Name), the opponent the Underworld. Cases:
+//  A land, opponent with Kill_Enemy_Leader, Palpatine and Tyber present: LAND_ATTACK, PROTECT_EVIL_LEADER,
+//    KILL_CORRUPT_LEADER; a mid-battle save keeps the filled-in events; Tyber's death completes objective 4 and
+//    Palpatine's fails objective 3.
+//  B space, no Kill_Enemy_Leader, Mothma present: SPACE_ATTACK, no protect objective, KILL_EVIL_LEADER (sic).
+//  C land, Mothma only (the good leader is never looked for on land): objective 1 only.
+// ledger: verifies GameConstants.Good_Side_Leader_Name
+// ledger: verifies GameConstants.Evil_Side_Leader_Name
+// ledger: verifies GameConstants.Corrupt_Side_Leader_Name
+static void test_sandbox_leader_objectives_1214() {
+    std::unique_ptr<DirectoryProvider> files;
+    TypesWorld w;
+    const fs::path root = make_root("alamo_sim_story_rewards_sandbox_1214", files, w);
+    write_file(root / "Data/XML/SANDBOX_STANDARD.XML", kSandboxStandard);
+    files = std::make_unique<DirectoryProvider>(path_to_utf8(root));
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 7;
+    GalacticRules r = rules();
+    r.constants.good_side_name = "REBEL";
+    r.constants.evil_side_name = "EMPIRE";
+    r.constants.corrupt_side_name = "UNDERWORLD";
+    r.constants.good_side_leader_name = "Sim_Mothma";
+    r.constants.evil_side_leader_name = "Sim_Palpatine";
+    r.constants.corrupt_side_leader_names = {"Sim_Tyber", "Sim_Tyber_Team"};
+    StoryStart st;
+    st.files = files.get();
+    st.plot_sets = {{pEmpire, "Story_Plots_Sty1.xml"}};
+    const objects::TypeIndex mothma = w.types.resolve_name("Sim_Mothma"), palpatine = w.types.resolve_name("Sim_Palpatine"),
+                             tyber = w.types.resolve_name("Sim_Tyber");
+    CHECK(mothma != objects::kNone && palpatine != objects::kNone && tyber != objects::kNone);
+    const auto state_of = [](const lua::StoryModel* m, const char* text) {
+        if (!m) return -1;
+        for (const lua::StoryObjective& o : m->objectives())
+            if (o.text == text) return static_cast<int>(o.state);
+        return -1;  // absent
+    };
+    const auto texts = [](const lua::StoryModel* m) {
+        std::string s;
+        if (m)
+            for (const lua::StoryObjective& o : m->objectives()) s += (s.empty() ? "" : ", ") + o.text + "=" + std::to_string(int(o.state));
+        return s;
+    };
+    constexpr int kActive = 0, kComplete = 1, kFailed = 2;
+    for (int c = 0; c < 3; ++c) {
+        const bool space = c == 1;
+        GalacticSetup su = setup();
+        if (c == 0) su.victory.ai.conditions = {VictoryCondition::KillEnemyLeader};  // the Underworld (AI side)
+        SimHost host(w.types, js, cfg);
+        GalacticSim* gs = host.start_galactic(r, su);
+        CHECK(gs != nullptr);
+        if (!gs) return;
+        host.tick_once();
+        CHECK(host.start_story(st, nullptr) && host.story());
+        StorySession* ss = host.story();
+        if (!ss) return;
+        BattleRequest req;
+        req.info.kind = space ? ConflictKind::Space : ConflictKind::Land;
+        req.info.planet = rD;
+        req.info.attacker = pEmpire;
+        req.info.defender = pUnder;
+        GameMode& mode = host.start_game(space ? ModeKind::Space : ModeKind::Land);
+        objects::ObjectStore& ts = mode.primary();
+        if (c == 0) {
+            spawn_at(ts, palpatine, pEmpire, {0, 0, 0});
+            spawn_at(ts, tyber, pUnder, {50, 0, 0});
+        } else {
+            spawn_at(ts, mothma, pUnder, {0, 0, 0});
+        }
+        StoryBattleStart bs;
+        bs.request = &req;
+        bs.store = &ts;
+        bs.local_player = pEmpire;
+        std::vector<std::string> diag;
+        CHECK(ss->begin_battle(bs, host.frame(), &diag) && ss->tactical_model());
+        const auto run = [&host](int n) {
+            for (int i = 0; i < n; ++i) host.tick_once();
+        };
+        run(70);  // past story time 2 s
+        const lua::StoryModel* m = ss->tactical_model();
+        std::printf("  #1214 sandbox leaders case %c: %s\n", 'A' + c, texts(m).c_str());
+        const char* win = space ? "TEXT_TACTICAL_PRIMARY_SPACE_ATTACK" : "TEXT_TACTICAL_PRIMARY_LAND_ATTACK";
+        CHECK(state_of(m, win) == kActive);
+        if (c == 1) {
+            CHECK(m && m->objectives().size() == 2 && state_of(m, "TEXT_TACTICAL_PRIMARY_KILL_EVIL_LEADER") == kActive);
+        } else if (c == 2) {
+            CHECK(m && m->objectives().size() == 1);
+        } else {
+            CHECK(m && m->objectives().size() == 3 && state_of(m, "TEXT_TACTICAL_PRIMARY_PROTECT_EVIL_LEADER") == kActive &&
+                  state_of(m, "TEXT_TACTICAL_PRIMARY_KILL_CORRUPT_LEADER") == kActive);
+            ByteWriter saved;  // mid-battle save: the filled-in parameters travel with the plot (story save v11)
+            ss->write(saved);
+            // The save loads (pass 1, the battle rebuilt, pass 2), then the leaders die there.
+            SimHost host2(w.types, js, cfg);
+            GalacticSim* gs2 = host2.start_galactic(r, su);
+            CHECK(gs2 != nullptr);
+            if (!gs2) return;
+            host2.tick_once();
+            CHECK(host2.start_story(st, nullptr) && host2.story());
+            StorySession* s2 = host2.story();
+            if (!s2) return;
+            ByteReader pass1(saved.bytes());
+            CHECK(s2->read(pass1));
+            GameMode& mode2 = host2.start_game(ModeKind::Land);
+            objects::ObjectStore& ts2 = mode2.primary();
+            const objects::ObjectHandle hp2 = spawn_at(ts2, palpatine, pEmpire, {0, 0, 0});
+            const objects::ObjectHandle ht2 = spawn_at(ts2, tyber, pUnder, {50, 0, 0});
+            StoryBattleStart bs2 = bs;
+            bs2.store = &ts2;
+            CHECK(s2->begin_battle(bs2, host2.frame(), &diag));
+            ByteReader pass2(saved.bytes());
+            CHECK(s2->read(pass2));
+            const auto run2 = [&host2](int n) {
+                for (int i = 0; i < n; ++i) host2.tick_once();
+            };
+            run2(3);
+            const lua::StoryModel* m2 = s2->tactical_model();
+            CHECK(m2 && m2->objectives().size() == 3);
+            s2->notify_tactical({TacticalStoryEvent::Destroyed, ts2.id(ht2), 0, -1, "", -1.0});
+            ts2.destroy(ht2);
+            run2(3);
+            const int kill_after_load = state_of(m2, "TEXT_TACTICAL_PRIMARY_KILL_CORRUPT_LEADER");
+            s2->notify_tactical({TacticalStoryEvent::Destroyed, ts2.id(hp2), 0, -1, "", -1.0});
+            ts2.destroy(hp2);
+            run2(3);
+            const int protect_after_load = state_of(m2, "TEXT_TACTICAL_PRIMARY_PROTECT_EVIL_LEADER");
+            std::printf("  #1214 after load: %s\n", texts(m2).c_str());
+            CHECK(kill_after_load == kComplete && protect_after_load == kFailed);
+            s2->end_battle(pEmpire, host2.frame());
+            CHECK(host2.end_game_mode());
+        }
+        ss->end_battle(pEmpire, host.frame());
+        CHECK(host.end_game_mode());
+    }
+    std::error_code ec;
+    remove_all_long(root, ec);
+}
+
 }  // namespace story_test
 
 int main() {
@@ -1081,6 +1242,7 @@ int main() {
     story_test::test_mcx6_rewards();
     story_test::test_mcx6_tactical_edits();
     story_test::test_sandbox_spawner_reward();
+    story_test::test_sandbox_leader_objectives_1214();
     story_test::test_coverage();
     story_test::test_story_ledger();
     story_test::test_story_records_151();

@@ -115,6 +115,11 @@ struct EconomyConstants {
     // "The three names"): TheStoryMode::Load_Plots 0x28dbe0 gives Underworld_Story_Name to this faction's player
     // (sim::campaign_plot_sets). "" = none (readers keep retail's faction name then).
     std::string corrupt_side_name;
+    // #1214: Good_Side_Leader_Name (+0x1300), Evil_Side_Leader_Name (+0x1340), Corrupt_Side_Leader_Name (+0x1380, a list;
+    // FoC "Mon_Mothma", "Emperor_Palpatine", "Tyber_Zann Tyber_Zann_Team The_Peacebringer ..."). Only reader in retail:
+    // SET_SANDBOX_OBJECTIVES 0x32bd10, the protect / kill leader objectives of a campaign battle [H].
+    std::string good_side_leader_name, evil_side_leader_name;
+    std::vector<std::string> corrupt_side_leader_names;
     // mcx6 RANDOM_STORY (STORY_REWARDS_GALACTIC §1.15): GameConstants Random_Story_Triggers (+0x600), Random_Story_Max_Triggers
     // (+0x618), Random_Story_Rewards, and per side ([0] Rebel = the Good_Side_Name side, [1] Empire) the
     // Random_Story_<side>_Construction / _Destroy and Random_Story_Reward_<side>_Buildable / _Unit lists, as written

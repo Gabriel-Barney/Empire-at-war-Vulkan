@@ -3440,8 +3440,8 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
         log::set_sink([&warnings](log::Level lv, std::string_view channel, std::string_view message) {
             if (lv == log::Level::Warn && channel == "save") warnings.emplace_back(message);
         });
-        bool refused = ws.bytes().size() > 4 && ws.bytes()[0] == 10 && wl.bytes().size() > 4 && wl.bytes()[0] == 4;
-        for (uint8_t v = 1; v < 10; ++v) {
+        bool refused = ws.bytes().size() > 4 && ws.bytes()[0] == 11 && wl.bytes().size() > 4 && wl.bytes()[0] == 4;
+        for (uint8_t v = 1; v < 11; ++v) {
             std::vector<uint8_t> older = ws.bytes();
             older[0] = v;
             ByteReader ro(older);
@@ -3460,9 +3460,9 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
                    warnings[i].find(saved) != std::string::npos && warnings[i].find(reads) != std::string::npos;
         };
         ByteReader rs(ws.bytes()), rl(wl.bytes());  // the current bytes still read
-        out.old_versions_refused = refused && warnings.size() == 12 &&
-                                   names(8, "story (StorySession)", "save version 9", "reads only version 10") &&
-                                   names(11, "story.lua (StorySession scripts)", "save version 3", "reads only version 4") &&
+        out.old_versions_refused = refused && warnings.size() == 13 &&
+                                   names(9, "story (StorySession)", "save version 10", "reads only version 11") &&
+                                   names(12, "story.lua (StorySession scripts)", "save version 3", "reads only version 4") &&
                                    story.read(rs) && story.read_scripts(rl);
     }
     return out;

@@ -115,7 +115,7 @@ constexpr StoryRewardRow kRewards[] = {
     {"SET_PLANET_RESTRICTED", O::Session, "STY1 t02: StorySession::apply_reward + GalacticSim story_ops"},
     {"SET_PLANET_SPAWN", O::Session, "STY1 t02: StorySession::apply_reward + GalacticSim story_ops"},
     {"SET_PLANET_VISIBILITY_LEVEL", O::Session, "StorySession::apply_reward (galactic reveal / corruption / autoresolve)"},
-    {"SET_SANDBOX_OBJECTIVES", O::Session, "STY1 t04: StorySession tutorial state"},
+    {"SET_SANDBOX_OBJECTIVES", O::Session, "STY1 t04: StorySession tutorial state; #1214 the sandbox plot objectives 1 / 3 / 4"},
     {"SET_SPAWN", O::Session, "mcx6: the battle host re-balances the indigenous spawners (TacticalBattle::reward_set_spawn)"},
     {"SET_TACTICAL_MAP", O::Session, "StorySession::apply_reward (earlier groups)"},
     {"SET_TECH_LEVEL", O::Session, "StorySession::apply_reward (earlier groups)"},

@@ -472,8 +472,11 @@ void StorySession::reward_reset_galactic_filters(Set& /*s*/, const std::string& 
 }
 
 // SET_SANDBOX_OBJECTIVES
-void StorySession::reward_set_sandbox_objectives(Set& /*s*/, const std::string& /*type*/, const std::vector<std::string>& /*params*/) {
-    ++tutorial_.sandbox_requests;  // §2.7: body not decoded [L]; recorded only
+void StorySession::reward_set_sandbox_objectives(Set& s, const std::string& /*type*/, const std::vector<std::string>& /*params*/) {
+    ++tutorial_.sandbox_requests;  // §2.7: recorded (every plot set)
+    // #1214 (0x32bd10 [H]): in the tactical plot set, the sandbox plot's objectives 1 / 3 / 4. The spawner objectives of the
+    // same reward are service_sandbox's (mcx4 t09).
+    if (tactical_set(s)) build_sandbox_objectives(s);
 }
 
 // ---- Underworld campaign rules (§3) ----
