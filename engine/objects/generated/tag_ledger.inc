@@ -2051,7 +2051,7 @@
 {"Faction", "Space_Lose_Image", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 3, 1},
 {"Faction", "Land_Win_Image", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 3, 1},
 {"Faction", "Land_Lose_Image", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 3, 1},
-{"Faction", "Create_Player_In_Multiplayer_Games", 0x0, LedgerState::Unread, "docs/re/xml_reference_index.md", 8, 1},
+{"Faction", "Create_Player_In_Multiplayer_Games", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 8, 1},
 {"Faction", "Garrison_Reinforcement_Delay_Seconds", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"Faction", "Base_Population_Capacity", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 0, 1},
 {"Faction", "SFXEvent_HUD_Landing_Zone_Captured", 0x1f, LedgerState::RetailUnused, "docs/re/xml_reference_index.md Faction.SFXEvent_HUD_Landing_Zone_Captured", 3, 1},
