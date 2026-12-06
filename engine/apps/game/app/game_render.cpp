@@ -562,7 +562,8 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         if (!b) return {};
         const sim::LiveBattleReadView rv(*b);
         const tactical::abilities::AbilitySystem* ab = rv.ability_system();
-        const tactical::abilities::SpecialAbilityDesc* d = ab ? ab->spent_flame(id, rv.frame()) : nullptr;
+        // the world's clip: FLAME_ATTACK (0x2d) still playing after the flaming stopped
+        const tactical::abilities::SpecialAbilityDesc* d = ab && b->world_clip_type(id) == 0x2d ? ab->spent_flame(id) : nullptr;
         // ledger: consumes Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
         return d ? std::string_view(d->flame_emitter_model_name) : std::string_view{};
     });

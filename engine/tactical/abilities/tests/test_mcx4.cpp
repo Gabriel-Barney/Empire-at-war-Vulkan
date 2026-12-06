@@ -443,7 +443,7 @@ static void test_mcx4_flame_damage_delay() {
 // ledger: verifies Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
 static void test_mcx4_flame_emitter_spent() {
     // #1294 (0x7060e0 -> 0x7061b0 [H]): once the flaming stops, Flame_Emitter_Model_Name (FoC p_flamethrower00) names the
-    // proxy to hide while the FLAME_ATTACK loop (0x2d) still plays; while flaming, or without the clip, none.
+    // proxy to hide (while the world still plays the FLAME_ATTACK loop, 0x2d); while flaming, none.
     OiWorld w;
     SpecialAbilityDesc f = oi_special("Flame", SpecialClass::FlameThrower, ActivationStyle::UserInput);
     f.max_range = 100.0f;
@@ -458,25 +458,17 @@ static void test_mcx4_flame_emitter_spent() {
     const uint32_t ud = push(w.cd, w.ad, oi_unit("Bossk", 100.0f), a);
     const uint32_t vd = push(w.cd, w.ad, oi_unit("Victim", 1000.0f), AbilityObjectDesc{});
     w.make(GameMode::Land);
-    AbilityHost h;
-    h.anim_clip = [](ObjectId, int32_t type, std::string_view, uint32_t, uint32_t& n, float& fps) {
-        if (type != 0x2d) return false;
-        n = 32;
-        fps = 30.0f;
-        return true;
-    };
-    w.ab->set_host(std::move(h));
     w.add(1, ud, 0, {0, 0, 0});
     w.add(2, vd, 1, {50, 0, 0});
     const ObjectId one[] = {1};
-    CHECK(w.ab->spent_flame(1, w.frame) == nullptr);
+    CHECK(w.ab->spent_flame(1) == nullptr);
     CHECK(w.ab->targeted_ability(one, kFlameThrower, 2, -1, w.frame) == 1);
     for (int i = 0; i < 5; ++i) w.tick();
-    CHECK(w.ab->anim_type_at(1, w.frame) == 0x2d && w.ab->spent_flame(1, w.frame) == nullptr);  // flaming
+    CHECK(w.ab->spent_flame(1) == nullptr);  // flaming
     for (int i = 0; i < 60; ++i) w.tick();
-    const SpecialAbilityDesc* d = w.ab->spent_flame(1, w.frame);
-    CHECK(w.ab->anim_type_at(1, w.frame) == 0x2d && d && d->flame_emitter_model_name == "p_flamethrower00");
-    CHECK(w.ab->spent_flame(2, w.frame) == nullptr);
+    const SpecialAbilityDesc* d = w.ab->spent_flame(1);
+    CHECK(d && d->flame_emitter_model_name == "p_flamethrower00");  // stopped: the host hides it while FLAME_ATTACK plays
+    CHECK(w.ab->spent_flame(2) == nullptr);
 }
 
 // ledger: verifies Hack_Ability.Team_Member_With_Ability

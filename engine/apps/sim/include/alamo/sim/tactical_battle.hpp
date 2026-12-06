@@ -1917,6 +1917,8 @@ public:
     // objects; space: the attacker by the defender's), no overrun reveal (multiplayer only, not ported),
     // land setup phase when SetupPhaseEnabled. Null when fog is off or the battle is not set up.
     const tactical::fog::FogOfWar* fog() const { return fog_on_ ? &fog_ : nullptr; }
+    // #1294 (presentation): the clip type the animation world plays in `id`'s primary slot now, -1 when none / no world.
+    int32_t world_clip_type(objects::ObjectId id) const;
     // the battle's fog for the tactical story VMs' FogOfWar.* bindings (FogScriptHooks::fog; null when fog is
     // off). Defined in tactical_battle_fog.cpp (with engine/lua's fog bindings; otherwise a no-op).
     void bind_script_fog(lua::FogScriptHooks& out);

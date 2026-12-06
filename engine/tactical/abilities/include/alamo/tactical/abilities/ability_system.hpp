@@ -535,9 +535,10 @@ public:
     // #1294 (presentation): the clip position of that recorded clip at `frame` ((frame - play frame) x clip frames per sim
     // frame; the clip does not move in its play frame), -1 when there is none. Stands for 0x395550 (model +0xd0).
     float anim_clip_frame(ObjectId id, uint32_t frame) const;
-    // #1294 (presentation, 0x7060e0 -> 0x7061b0 [H]): the Personal_Flame_Thrower special of `id` whose flaming has stopped
-    // while its FLAME_ATTACK loop still plays (its flame proxy is to be hidden), else null.
-    const SpecialAbilityDesc* spent_flame(ObjectId id, uint32_t frame) const;
+    // #1294 (presentation, 0x7060e0 -> 0x7061b0 [H]): the Personal_Flame_Thrower special of `id` that has flamed and stopped
+    // (not applied now) and names a Flame_Emitter_Model_Name, else null. The host hides that proxy while the world still
+    // plays FLAME_ATTACK (the ability queues the clip to the world; its own record does not hold it).
+    const SpecialAbilityDesc* spent_flame(ObjectId id) const;
     bool special_applied(ObjectId id, uint32_t ability_name_crc) const;
     ObjectId special_target(ObjectId id, uint32_t ability_name_crc) const;
     // R5 jamming visual (presentation only): the applied Sensor_Jamming_Ability of `id` (null when none / dead) and the radius
