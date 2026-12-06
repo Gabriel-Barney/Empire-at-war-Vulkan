@@ -31,6 +31,7 @@ struct BinkDecoder::Impl {
     int vstream = -1;
     int astream = -1;
     int64_t decoded = 0;  // video frames out of the decoder this pass
+    int64_t index_base = 0;  // #725 Movie_Start_Frame: frames dropped at open; the next frame is numbered 0
     bool demux_eof = false;
     bool flushed = false;
     bool end = false;
@@ -233,6 +234,7 @@ struct BinkDecoder::Impl {
         int64_t idx = f->best_effort_timestamp;
         if (idx == AV_NOPTS_VALUE || idx < 0) idx = decoded;
         ++decoded;
+        idx = std::max<int64_t>(idx - index_base, 0);
         out.index = idx;
         out.pts_s = static_cast<double>(idx) * info.fps_den / static_cast<double>(info.fps_num);
         out.width = w;
@@ -353,6 +355,20 @@ std::unique_ptr<BinkDecoder> BinkDecoder::open_memory(std::vector<uint8_t> bytes
         if (err) *err = impl->err;
         return nullptr;
     }
+    // #725 Movie_Start_Frame: 0x44d920 [H] calls BinkGoto(start + 1) only when 1 < start + 1 < the frame count. Bink is
+    // inter-coded, so the frames before it are decoded and dropped, with the audio met on the way.
+    const int64_t start = opt.start_frame;
+    if (start > 0 && start + 1 < impl->info.frame_count) {
+        VideoFrame scratch;
+        for (int64_t i = 0; i < start && impl->next_frame(scratch); ++i) {
+        }
+        impl->audio.clear();
+        if (impl->end) {
+            if (err) *err = impl->err.empty() ? "Movie_Start_Frame past the end" : impl->err;
+            return nullptr;
+        }
+        impl->index_base = start;
+    }
     return std::unique_ptr<BinkDecoder>(new BinkDecoder(std::move(impl)));
 }
 
@@ -371,6 +387,7 @@ size_t BinkDecoder::take_audio(std::vector<float>& interleaved) {
 
 bool BinkDecoder::rewind() {
     impl_->audio.clear();
+    impl_->index_base = 0;  // a loop starts from the file's first frame [M]
     impl_->err.clear();
     const VideoInfo keep = impl_->info;
     if (!impl_->open()) {
