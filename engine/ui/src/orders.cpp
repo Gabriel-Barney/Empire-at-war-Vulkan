@@ -49,6 +49,7 @@ void OrderTranslator::emit_select(std::vector<uint32_t> ids) {
 }
 
 bool OrderTranslator::is_selectable(const OrderContext& ctx, uint32_t id) const {
+    if (ctx.not_really_selectable && ctx.not_really_selectable(id)) return false;  // #726 (0x29c040 [H])
     if (ctx.selectable) return ctx.selectable(id);
     if (ctx.mode == UiMode::Galactic) {
         const PickSphere* s = find_item(ctx.galactic_items, id);
