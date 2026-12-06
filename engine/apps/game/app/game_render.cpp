@@ -470,7 +470,12 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         return false;
     }
     space_ = tm->kind() == objects::ModeKind::Space;
-    table_.build(data.types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get());
+    {  // #733 Land_Terrain_Model_Mapping: the map's environment (TerrainType, map info count 4: Temperate .. Urban)
+        static constexpr const char* kEnv[] = {"Temperate", "Arctic", "Desert", "Forest", "Swamp", "Volcanic", "Urban"};
+        const uint32_t e = b->map().info.counts[4];
+        const std::string_view env = !space_ && e < std::size(kEnv) ? std::string_view(kEnv[e]) : std::string_view();
+        table_.build(data.types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get(), env);
+    }
     table_.set_owner_colours(session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish.colors : std::vector<uint8_t>{});  // p4uia t02
     builder_ = std::make_unique<render::SimInstanceBuilder>(table_, gpu.resolver.get());
     // #732 Faction.Bribed_Color (0x3a0c20 [H]): per player its faction's colour (0..255 -> 0..1, as Stealth_Color [M]);

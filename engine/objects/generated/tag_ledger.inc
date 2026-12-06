@@ -5,7 +5,7 @@
 {"GameObjectType", "Galactic_Fleet_Override_Model_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameObjectType", "Destroyed_Galactic_Model_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 64, 1},
 {"GameObjectType", "Land_Model_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1594, 1},
-{"GameObjectType", "Land_Terrain_Model_Mapping", 0x34, LedgerState::Stored, "docs/re/xml_reference_index.md", 3, 1},
+{"GameObjectType", "Land_Terrain_Model_Mapping", 0x34, LedgerState::Verified, "docs/re/xml_reference_index.md", 3, 1},
 {"GameObjectType", "Space_Model_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 778, 1},
 {"GameObjectType", "Land_Model_Anim_Override_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 27, 1},
 {"GameObjectType", "Space_Model_Anim_Override_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 0, 1},
