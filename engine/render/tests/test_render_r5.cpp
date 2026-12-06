@@ -2378,7 +2378,7 @@ static void test_blob_shadows() {
         }
     }
     {  // #733 WIND_DISTURBANCE from the FoC XML: Lancet_Air_Artillery (LandBehavior WIND_DISTURBANCE, Wind_Disturbance_Radius
-       // 100, Wind_Disturbance_Strength 5, Wind_Disturbance_Sphere_Alpha 0.1); Scout_Trooper has no such behaviour.
+       // 100, Wind_Disturbance_Strength 5, Wind_Disturbance_Sphere_Alpha 0.1) and Scout_Trooper (the speeder bike: 50, 10, 0.4).
         // ledger: verifies GameObjectType.Wind_Disturbance_Radius
         // ledger: verifies GameObjectType.Wind_Disturbance_Strength
         // ledger: verifies GameObjectType.Wind_Disturbance_Sphere_Alpha
@@ -2386,7 +2386,8 @@ static void test_blob_shadows() {
         CHECK(lancet != objects::kNone);
         if (lancet != objects::kNone)
             CHECK(real[lancet].wind_disturbance && real[lancet].wind_radius == 100.0f && real[lancet].wind_strength == 5.0f &&
-                  real[lancet].wind_alpha == 0.1f && !real[scout].wind_disturbance);
+                  real[lancet].wind_alpha == 0.1f && real[scout].wind_disturbance &&
+                  real[scout].wind_radius == 50.0f && real[scout].wind_strength == 10.0f && real[scout].wind_alpha == 0.4f);
     }
     {  // mcx4 t15 (legacy docs/re/MCX4_T15_RE_ANSWERS.md): Exclude_From_Distance_Fade (Prop_Rock_Cluster_02 true) -> no fade cull
         // ledger: verifies GameObjectType.Exclude_From_Distance_Fade
