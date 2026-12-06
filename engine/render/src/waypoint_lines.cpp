@@ -29,6 +29,17 @@ std::vector<std::pair<float, float>> waypoint_segment_dashes(float length_in, fl
     return out;
 }
 
+void waypoint_flag_transforms(const WaypointLine& line, float drop, std::vector<Mat3x4>& out) {
+    const std::vector<Float3>& pts = line.points;
+    for (size_t i = pts.size(); i-- > 1;) {
+        Mat3x4 t;
+        t.m[0][3] = pts[i].x;
+        t.m[1][3] = pts[i].y;
+        t.m[2][3] = pts[i].z - drop;
+        out.push_back(t);
+    }
+}
+
 void waypoint_line_pieces(const WaypointLine& line, std::vector<std::pair<Float3, Float3>>& out) {
     const std::vector<Float3>& pts = line.points;
     if (pts.size() < 2) return;

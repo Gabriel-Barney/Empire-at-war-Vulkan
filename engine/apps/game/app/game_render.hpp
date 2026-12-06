@@ -305,7 +305,8 @@ public:
     // #319 (legacy docs/re/UI.md 1.5, render/waypoint_lines.hpp): the waypoint lines of this frame drawn in the 3D scene with the
     // beams. draws_waypoint_lines(): the beam pass is up, so the host hands its waypoint lines here instead of the HUD.
     // set_waypoint_lines takes the HUD feed's lines: on land each point at the terrain height + 1 (0x3e9e0), the dash and
-    // the scroll as given; the colour and texture are the original's. Set before prepare().
+    // the scroll as given; the colour and texture are the original's. #1247: the WaypointFlagModelName model stands at every
+    // point after the unit's (on the ground under the line). Set before prepare().
     bool draws_waypoint_lines() const { return beams_on_ && scene_ != nullptr; }
     void set_waypoint_lines(std::span<const ui::HudWaypointLine> lines);
     void set_fog_switches(bool master, bool distance) { fog_master_ = master; fog_distance_ = distance; }
@@ -351,6 +352,8 @@ private:
     std::map<objects::ObjectId, game::EmitterGroups> emitter_groups_;
     std::vector<render::BeamInstance> script_beams_;  // ui2 t08
     std::vector<render::WaypointLine> waypoint_lines_;  // #319
+    std::string waypoint_flag_model_;                   // #1247 GameConstants WaypointFlagModelName
+    std::vector<render::Mat3x4> waypoint_flags_;        // #1247 this frame's flag transforms (set_waypoint_lines)
     bool fog_master_ = true, fog_distance_ = true;     // ui2 t08
     bool fow_render_hidden_ = false;                   // #998
     void apply_environment();

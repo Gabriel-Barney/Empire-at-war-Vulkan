@@ -451,6 +451,10 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     types_ = &data.types;
     // ledger: consumes GameConstants.Mouse_Over_Highlight_Scale
     hover_scale_ = data.db.constants().get_float("Mouse_Over_Highlight_Scale", 1.5f);
+    // #1247 (0x3e240 [H]): the model placed at each waypoint.
+    // ledger: consumes GameConstants.WaypointFlagModelName
+    waypoint_flag_model_.clear();
+    if (const auto v = data.db.constants().get("WaypointFlagModelName")) waypoint_flag_model_ = std::string(*v);
     pulses_.clear();  // shield hit flash (T14 "GameConstants.Shield_Flash_Duration family")
     shield_flash_duration_ = data.db.constants().get_float("Shield_Flash_Duration", 0.1f);  // ledger: consumes GameConstants.Shield_Flash_Duration
     gui_flash_level_ = data.db.constants().get_float("GUI_Flash_Level", 3.0f);  // ledger: consumes GameConstants.GUI_Flash_Level
@@ -918,6 +922,15 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             builder_->set_light_pulses(pulses_.empty() ? nullptr : &pulses_, pulse_now_);
         }
         builder_->build(frame_, *models_, main, bg_, &istats_);
+        // #1247 the waypoint flag models (0x3e240 [H]): one per waypoint of this frame's waypoint lines.
+        if (!waypoint_flags_.empty() && !waypoint_flag_model_.empty())
+            if (const render::GpuModel* fm = models_->named_model(waypoint_flag_model_))
+                for (const render::Mat3x4& t : waypoint_flags_) {
+                    render::Instance in;
+                    in.model = fm;
+                    in.transform = t;
+                    main.push_back(in);
+                }
         stats_.drawn = istats_.drawn;
         stats_.fog_hidden = istats_.fog_hidden;
         // --- R3/R5 render: decorations first (their footprint puffs / wakes join the particle pass) ---
@@ -1043,6 +1056,7 @@ void BattleView::apply_environment() {
 // there is no material or its upload failed.
 void BattleView::set_waypoint_lines(std::span<const ui::HudWaypointLine> lines) {
     waypoint_lines_.clear();
+    waypoint_flags_.clear();
     const terrain::MapData* map = scene_ && !space_ ? &scene_->map() : nullptr;
     for (const ui::HudWaypointLine& l : lines) {
         render::WaypointLine w;
@@ -1051,7 +1065,9 @@ void BattleView::set_waypoint_lines(std::span<const ui::HudWaypointLine> lines) 
         w.dash = l.dash_world;
         w.gap = l.gap_world;
         w.phase = l.phase_world;
-        if (w.points.size() > 1) waypoint_lines_.push_back(std::move(w));
+        if (w.points.size() < 2) continue;
+        render::waypoint_flag_transforms(w, map ? render::kWaypointLineLift : 0.0f, waypoint_flags_);  // #1247
+        waypoint_lines_.push_back(std::move(w));
     }
 }
 

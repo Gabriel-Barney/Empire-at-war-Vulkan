@@ -87,6 +87,18 @@ static void test_waypoint_lines() {
     ps.clear();
     render::waypoint_line_pieces(l, ps);
     CHECK(ps.size() == 5 && len3(ps[0].first, ps[0].second) == 2.0f && ps[4].second.x == 0.0f);
+    {  // #1247 0x3e240: the WaypointFlagModelName model at every point after the unit's, last first, `drop` below the line
+        // ledger: verifies GameConstants.WaypointFlagModelName
+        render::WaypointLine fl;
+        fl.points = {{0, 0, 1}, {10, 0, 3}, {10, 20, 5}};
+        std::vector<render::Mat3x4> flags;
+        render::waypoint_flag_transforms(fl, 1.0f, flags);
+        CHECK(flags.size() == 2 && flags[0].m[1][3] == 20.0f && flags[0].m[2][3] == 4.0f && flags[1].m[0][3] == 10.0f &&
+              flags[1].m[1][3] == 0.0f && flags[1].m[2][3] == 2.0f && flags[0].m[0][0] == 1.0f && flags[0].m[0][1] == 0.0f);
+        fl.points.resize(1);
+        render::waypoint_flag_transforms(fl, 0.0f, flags);
+        CHECK(flags.size() == 2);  // one point: nothing more
+    }
     // geometry: camera-facing quads one pixel wide on the screen, colour (255, 128, 128, 128) as a D3D colour, UV 0
     render::OrbitCamera cam;
     cam.target = {0, 0, 0};

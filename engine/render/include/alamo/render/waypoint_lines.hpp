@@ -2,7 +2,9 @@
 // beams (Transparent bucket, main scene only). StarWarsG.exe x64 [H]:
 //   * 0x3e240 (HUD waypoint draw, from the frame draw): one line per segment of a unit's waypoint list, walked from the LAST
 //     point back to the first; the dash phase starts at the HUD's scroll (+0x920, + WaypointLineLandDashVelocity a frame) and
-//     grows by each segment's length. (It also places the WaypointFlagModelName model at the points: not drawn here.)
+//     grows by each segment's length. With each segment it places the WaypointFlagModelName model (FoC
+//     w_waypoint_beacon.alo, loaded once) at the segment's later point: identity rotation, scale 1 (#1247,
+//     waypoint_flag_transforms; docs/re/WAYPOINT_FLAG.md).
 //   * 0x3e9e0: the segment's ends; on land each end goes to the terrain height + 1. Colour = a static (255, 128, 128, 128)
 //     (0x1f93e0 RGBA), texture = WaypointLineTextureName (w_generic_white.tga), render mode 2 = Engine\PrimAlpha; a dashed
 //     line passes WaypointLineLandDashLength / GapLength and the phase to 0x428db0.
@@ -43,6 +45,11 @@ std::vector<std::pair<float, float>> waypoint_segment_dashes(float length, float
 // The pieces (world segments) a line draws, in 0x3e240's order: segment by segment from the last point back to the first,
 // each segment from its later point towards its earlier one, the phase carried over by the segment lengths.
 void waypoint_line_pieces(const WaypointLine& line, std::vector<std::pair<Float3, Float3>>& out);
+
+// #1247 0x3e240 [H]: the waypoint flag models of a line, appended to `out` in 0x3e240's order: one per point after the
+// first (the unit's), from the last point back, each a translation to the point `drop` lower (the line's lift, so the flag
+// stands on the ground the line floats over). Nothing for a line of fewer than 2 points.
+void waypoint_flag_transforms(const WaypointLine& line, float drop, std::vector<Mat3x4>& out);
 
 struct WaypointLineGeometry {
     std::vector<PrimVertex> vertices;
