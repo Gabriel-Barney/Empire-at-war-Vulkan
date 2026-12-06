@@ -392,7 +392,8 @@ BountyAbilityDef parse_bounty_ability(const objects::ObjectTypeDatabase& raw, ob
 }
 
 // The applicable set of a production ability (0x48d070 inputs): Applicable_Unit_Categories (GameObjectCategoryType mask,
-// "All" = every bit), Applicable_Unit_Types and Excluded_Unit_Types (resolved type names; unknown names are dropped).
+// "All" = every bit), Excluded_Unit_Categories (the same mask, taken out), Applicable_Unit_Types and Excluded_Unit_Types
+// (resolved type names; unknown names are dropped).
 void parse_production_targets(const objects::GameObjectTypes& types, objects::FieldIndex f, SpecialAbilityDef& a,
                               std::vector<std::string>* diag) {
     const objects::ObjectTypeDatabase& raw = types.raw();
@@ -415,6 +416,10 @@ void parse_production_targets(const objects::GameObjectTypes& types, objects::Fi
             const auto m = types.enums().get(objects::EnumId::GameObjectCategory).convert(v);
             if (m) a.applicable_categories = static_cast<uint64_t>(*m);
             else note(diag, "galactic: " + a.name + ": unknown Applicable_Unit_Categories " + std::string(v));
+        } else if (ascii_iequals(tag, "Excluded_Unit_Categories")) {  // ledger: consumes Ability_Base.Excluded_Unit_Categories
+            const auto m = types.enums().get(objects::EnumId::GameObjectCategory).convert(v);
+            if (m) a.excluded_categories = static_cast<uint64_t>(*m);
+            else note(diag, "galactic: " + a.name + ": unknown Excluded_Unit_Categories " + std::string(v));
         } else if (ascii_iequals(tag, "Applicable_Unit_Types")) a.applicable_types = names(v);
         else if (ascii_iequals(tag, "Excluded_Unit_Types")) a.excluded_types = names(v);
     }
@@ -509,6 +514,9 @@ uint32_t SpecialRules::find_item(uint32_t crc) const {
 bool SpecialRules::production_applies(const SpecialAbilityDef& a, uint32_t t, uint64_t categories) {
     if (std::find(a.excluded_types.begin(), a.excluded_types.end(), t) != a.excluded_types.end()) return false;
     if (std::find(a.applicable_types.begin(), a.applicable_types.end(), t) != a.applicable_types.end()) return true;
+    // #699 (0x48d070, decompiled.c 807159 [H]): the category pass takes a type whose CategoryMask (+0x1648) meets the
+    // applicable mask (+0x60) and misses the excluded mask (+0x88, Excluded_Unit_Categories).
+    if ((a.excluded_categories & categories) != 0) return false;
     if (a.applicable_categories == ~uint64_t{0}) return true;  // "All": every type [port choice, RE open point 3]
     return (a.applicable_categories & categories) != 0;
 }

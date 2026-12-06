@@ -105,6 +105,7 @@ struct SpecialAbilityDef {
     int32_t stacking_category = 0;
     bool galaxy_wide = false;
     uint64_t applicable_categories = 0;      // GameObjectCategoryType mask; ~0 = All
+    uint64_t excluded_categories = 0;        // Excluded_Unit_Categories (ability +0x88): a type of these is never in the set
     std::vector<uint32_t> applicable_types;  // type indices
     std::vector<uint32_t> excluded_types;    // type indices
     // galab: Remove_Corruption_Ability (GALAB §1; ctor 0x5b1310, post-load 0x5b17f0): Corruption_Removal_Cost_Multiplier

@@ -514,6 +514,7 @@ SpecialAbilityDesc parse_special_ability(const data::XmlNode& node, const Abilit
     if (!style.empty() && s.style == ActivationStyle::None) note(diag, node, "unknown Activation_Style '" + std::string(style) + "'");
     s.initially_enabled = b_or(e, "Initially_Enabled", true);
     s.applicable_categories = parse_category_mask(last_text(e, "Applicable_Unit_Categories"), r, diag);
+    s.excluded_categories = parse_category_mask(last_text(e, "Excluded_Unit_Categories"), r, diag);  // ledger: consumes Ability_Base.Excluded_Unit_Categories
     s.applicable_types = type_list(list_text(e, "Applicable_Unit_Types"), r);
     s.excluded_types = type_list(list_text(e, "Excluded_Unit_Types"), r);
     s.min_range = f_or(e, "Activation_Min_Range", 0.0f);
