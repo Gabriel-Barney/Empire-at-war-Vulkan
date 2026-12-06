@@ -103,11 +103,12 @@ enum class FontUse : uint8_t {
     Button,   // a text button without its own font: Text_Button_Default_Font_Name / _Size
     World,    // in-world / HUD text (control-group numbers, fly-text, waypoint numbers): Game_Object_Name_Font_Name / _Size
     Tooltip,  // the tooltip text: Tool_Tip_Font_Name / _Size
+    TooltipSmall,  // #1249 the simple object tooltip's contents lines: Tool_Tip_Small_Font_Name / _Size (0x3b1a60 [H])
 };
 struct DefaultFonts {
     std::string text_face = kFallbackFontFace, button_face = kFallbackFontFace, world_face = kFallbackFontFace;
-    std::string tooltip_face = "Arial";
-    float text_size = 7.0f, button_size = 7.0f, world_size = 7.0f, tooltip_size = 7.0f;
+    std::string tooltip_face = "Arial", tooltip_small_face = "Arial";
+    float text_size = 7.0f, button_size = 7.0f, world_size = 7.0f, tooltip_size = 7.0f, tooltip_small_size = 5.0f;
 };
 
 // Glyphs packed into square RGBA8 pages (white, alpha = coverage). Pages only grow; dirty pages are

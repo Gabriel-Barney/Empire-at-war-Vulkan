@@ -37,6 +37,7 @@
 #include "alamo/ui/hud_markers.hpp"
 #include "alamo/ui/hud_radar.hpp"
 #include "alamo/ui/hud_world.hpp"
+#include "alamo/ui/object_tooltip.hpp"
 #include "alamo/ui/orders.hpp"
 #include "alamo/ui/upgrade_sidebar.hpp"
 
@@ -401,6 +402,10 @@ struct TacticalHudFrame {
     const MoveAcks* move_acks = nullptr;
     // Tooltips: cursor pixel for placement.
     Vec2f cursor_px{};
+    // #1249 the simple object tooltip of the hovered object (object_tooltip.hpp; empty: none), drawn at cursor_px.
+    std::vector<ObjectTooltipLine> object_tooltip;
+    bool object_tooltip_bar = false;
+    float object_tooltip_health = 1.0f;
     // [port: Gabriel] sim paused (the pause button's selected look; a click emits pause_event(!paused), orders.hpp) and
     // the queued orders of the units to mark (sim queued_orders(unit), hud_markers.hpp add_queue_markers).
     bool paused = false;
@@ -464,6 +469,7 @@ struct TacticalHudStats {
     uint32_t radar_frame_lines = 0;              // #1069 the camera frame's solid lines (inside the radar)
     bool advisor_movie = false;                  // Movie_tactical drew the advisor loop this frame
     bool tooltip = false;
+    bool object_tooltip = false;  // #1249 drawn this build
     bool pause_banner = false;          // Game Paused banner drawn
     bool pause_shell = false;           // #1037 ... on the pause_shell bones (the shell model draws the frame)
     bool sell_button = false;           // #477 tactical_sell button drawn

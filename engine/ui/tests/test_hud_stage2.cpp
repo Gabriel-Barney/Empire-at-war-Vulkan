@@ -1152,6 +1152,40 @@ void test_buttons() {
             // ledger: verifies GameConstants.Tool_Tip_Font_Name
             // ledger: verifies GameConstants.Tool_Tip_Font_Size
             CHECK2(h0.fonts.text_face == "EmpireAtWar-Medium" && near2(h0.fonts.text_size, 7.0f) && h0.fonts.tooltip_face == "Arial");
+            // #1249 Tool_Tip_Small_Font_Name / Tool_Tip_Small_Font_Size (0x3b1a60): FoC Arial 5
+            // ledger: verifies GameConstants.Tool_Tip_Small_Font_Name
+            // ledger: verifies GameConstants.Tool_Tip_Small_Font_Size
+            CHECK2(h0.fonts.tooltip_small_face == "Arial" && near2(h0.fonts.tooltip_small_size, 5.0f));
+            const data::XmlDocument gs = data::XmlDocument::parse(std::string_view(
+                "<GameConstants><Tool_Tip_Small_Font_Name>Tahoma</Tool_Tip_Small_Font_Name>"
+                "<Tool_Tip_Small_Font_Size>6</Tool_Tip_Small_Font_Size></GameConstants>"));
+            const HudConstants hs = hud_constants_from(gs.root());
+            CHECK2(hs.fonts.tooltip_small_face == "Tahoma" && near2(hs.fonts.tooltip_small_size, 6.0f));
+            {  // #1249 the simple object tooltip's lines (0x39d8f0) and panel (0x3b1b50)
+                ObjectTooltipInfo oi;
+                oi.name = U"AT-AT Walker";
+                oi.health = 0.756f;
+                const std::vector<std::u32string> in = {U"Stormtrooper", U"Scout", U"Stormtrooper"};
+                oi.contents = group_tooltip_contents(in);
+                CHECK2(oi.contents.size() == 2 && oi.contents[0].count == 2 && oi.contents[1].name == U"Scout");
+                ObjectTooltipWords ow;
+                std::vector<ObjectTooltipLine> ol = object_tooltip_lines(oi, ow);
+                CHECK2(ol.size() == 3 && ol[0].text == U"AT-AT Walker - 75%" && !ol[0].small &&
+                       ol[1].text == U"Contains: Stormtrooper x 2" && ol[1].small && ol[2].text == U"Contains: Scout");
+                oi.flagship = true;
+                oi.health = 1.5f;
+                CHECK2(object_tooltip_lines(oi, ow)[0].text == U"AT-AT Walker - 100% - Flagship");
+                oi.hardpoint = true;
+                CHECK2(object_tooltip_lines(oi, ow).size() == 1);  // a hard point: no contents
+                const float w[2] = {100.0f, 60.0f}, oth[2] = {14.0f, 10.0f};
+                const ObjectTooltipLayout ly = layout_object_tooltip(w, oth, true, 10.0f, 1000.0f, 800.0f, 50.0f, 60.0f);
+                CHECK2(near2(ly.pad_x, 3.5f) && near2(ly.pad_y, 2.8f) && near2(ly.x, 50.0f) && near2(ly.y, 92.0f));
+                CHECK2(near2(ly.bar_width, 100.0f) && near2(ly.bar_height, 4.0f) && near2(ly.width, 107.0f) &&
+                       near2(ly.height, 34.0f + 5.6f) && near2(ly.line_top[1], 92.0f + 2.8f + 14.0f));
+                CHECK2(near2(ly.bar_y, 92.0f + 2.8f + 24.0f + 3.0f));
+                const ObjectTooltipLayout edge = layout_object_tooltip(w, oth, false, 10.0f, 1000.0f, 800.0f, 990.0f, 790.0f);
+                CHECK2(near2(edge.x + edge.width, 980.0f) && near2(edge.y + edge.height, 784.0f));  // kept inside 0.98
+            }
             // ledger: verifies GameConstants.Text_Reveal_Rate
             CHECK2(near2(h0.text_reveal_rate, 120.0f));  // Text_Reveal_Rate (FoC 120)
             // mcx4 t14 (legacy docs/re/MCX4_PRES_RE_ANSWERS_3.md Q2): Num_Structures_For_Medium_Planet_Name 3 /
