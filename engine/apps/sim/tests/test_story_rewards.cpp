@@ -208,6 +208,13 @@ static fs::path make_root(const char* name, std::unique_ptr<DirectoryProvider>& 
                "<GroundStructure Name=\"Sim_Den\"><LandBehavior>SPAWN_INDIGENOUS_UNITS</LandBehavior>"
                "<Enemy_Spawn_Text>TEXT_SIM_DEN</Enemy_Spawn_Text></GroundStructure>\n"
                "<GroundStructure Name=\"Sim_Mute\"><LandBehavior>SPAWN_INDIGENOUS_UNITS</LandBehavior></GroundStructure>\n"
+               // per-faction spawn texts for the objective-list lines (test_sandbox_objective_lines_1239)
+               "<GroundStructure Name=\"Sim_Lair\"><LandBehavior>SPAWN_INDIGENOUS_UNITS</LandBehavior>"
+               "<Enemy_Spawn_Text>TEXT_LAIR_E0 TEXT_LAIR_E1</Enemy_Spawn_Text>"
+               "<Friendly_Spawn_Text>TEXT_LAIR_F0, TEXT_LAIR_F1</Friendly_Spawn_Text></GroundStructure>\n"
+               "<GroundStructure Name=\"Sim_Camp\"><LandBehavior>SPAWN_INDIGENOUS_UNITS</LandBehavior>"
+               "<Enemy_Spawn_Text>TEXT_CAMP_E0</Enemy_Spawn_Text>"
+               "<Friendly_Spawn_Text>TEXT_CAMP_F0 TEXT_CAMP_F1</Friendly_Spawn_Text></GroundStructure>\n"
                // side leaders for the sandbox leader objectives (test_sandbox_leader_objectives_1214)
                "<GroundInfantry Name=\"Sim_Mothma\"></GroundInfantry><GroundInfantry Name=\"Sim_Palpatine\"></GroundInfantry>\n"
                "<GroundInfantry Name=\"Sim_Tyber\"></GroundInfantry>\n"
@@ -1352,6 +1359,98 @@ static void test_sandbox_objective_2_1239() {
     remove_all_long(root, ec);
 }
 
+// #1239 (0x32bd10, decompiled.c 560945-561055 [H]; the index [M]): at story time 2 s of a campaign land battle the
+// sandbox adds its objective-list lines through 0x326460: TEXT_TACTICAL_PLANETARY_CREDIT_BONUS (battle info) when the
+// planet's owner is not the local player and the local player was not paid that planet type's capture bonus, then per
+// first spawner of each type its Friendly_Spawn_Text (allied, battle info) or Enemy_Spawn_Text (enemy, a numbered
+// objective), entry [local faction index] clamped to the last. Sim_Lair is the Underworld's, Sim_Camp the Empire's.
+//  A the Empire (faction 0) attacks D (the Underworld's): the credit line, TEXT_LAIR_E0 numbered, TEXT_CAMP_F0 info.
+//  B the Underworld (faction 1, the human player) defends D: no credit line, TEXT_LAIR_F1 info, TEXT_CAMP_E0 numbered
+//    (one entry: the clamp).
+//  C as A after the Empire was paid D's planet type: no credit line.
+// ledger: verifies GameObjectType.Friendly_Spawn_Text
+static void test_sandbox_objective_lines_1239() {
+    std::unique_ptr<DirectoryProvider> files;
+    TypesWorld w;
+    const fs::path root = make_root("alamo_sim_story_rewards_lines_1239", files, w);
+    write_file(root / "Data/XML/SANDBOX_STANDARD.XML", kSandboxStandard);
+    files = std::make_unique<DirectoryProvider>(path_to_utf8(root));
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 7;
+    const GalacticRules r = rules();
+    StoryStart st;
+    st.files = files.get();
+    st.plot_sets = {{pEmpire, "Story_Plots_Sty1.xml"}};
+    const objects::TypeIndex lair = w.types.resolve_name("Sim_Lair"), camp = w.types.resolve_name("Sim_Camp");
+    CHECK(lair != objects::kNone && camp != objects::kNone);
+    // the line's section: 1 battle info, 0 numbered, -1 absent
+    const auto info_of = [](const lua::StoryModel* m, const char* text) {
+        if (!m) return -1;
+        for (const lua::StoryObjective& o : m->objectives())
+            if (o.text == text) return o.battle_info ? 1 : 0;
+        return -1;
+    };
+    for (int c = 0; c < 3; ++c) {
+        const bool under = c == 1;
+        GalacticSetup su = setup();
+        su.players[0].human = !under;
+        su.players[1].human = under;
+        su.players[1].ai = !under;
+        SimHost host(w.types, js, cfg);
+        GalacticSim* gs = host.start_galactic(r, su);
+        CHECK(gs != nullptr);
+        if (!gs) return;
+        const int32_t local = under ? pUnder : pEmpire;
+        CHECK(gs->local_player() == local && gs->planets()[rD].owner == pUnder);
+        if (c == 2) {
+            // the Empire takes D and loses it again: its capture bonus for D's type is paid
+            CHECK(gs->change_owner(gs->planets()[rD].object, pEmpire) && gs->change_owner(gs->planets()[rD].object, pUnder));
+            const std::vector<uint32_t>& paid = gs->players()[pEmpire].capture_bonus_types;
+            CHECK(paid.size() == 1 && paid[0] == gs->planets()[rD].type && gs->planets()[rD].owner == pUnder);
+        }
+        host.tick_once();
+        CHECK(host.start_story(st, nullptr) && host.story());
+        StorySession* ss = host.story();
+        if (!ss) return;
+        BattleRequest req;
+        req.info.kind = ConflictKind::Land;
+        req.info.planet = rD;
+        req.info.attacker = pEmpire;
+        req.info.defender = pUnder;
+        GameMode& mode = host.start_game(ModeKind::Land);
+        objects::ObjectStore& ts = mode.primary();
+        spawn_at(ts, lair, pUnder, {0, 0, 0});
+        spawn_at(ts, lair, pUnder, {40, 0, 0});  // the second of a type adds nothing
+        spawn_at(ts, camp, pEmpire, {80, 0, 0});
+        StoryBattleStart bs;
+        bs.request = &req;
+        bs.store = &ts;
+        bs.local_player = local;
+        std::vector<std::string> diag;
+        CHECK(ss->begin_battle(bs, host.frame(), &diag) && ss->tactical_model());
+        for (int i = 0; i < 70; ++i) host.tick_once();  // past story time 2 s
+        const lua::StoryModel* m = ss->tactical_model();
+        std::string list;
+        if (m)
+            for (const lua::StoryObjective& o : m->objectives()) list += (list.empty() ? "" : ", ") + o.text + (o.battle_info ? "(i)" : "");
+        std::printf("  #1239 objective lines case %c: %s\n", 'A' + c, list.c_str());
+        const int credit = info_of(m, "TEXT_TACTICAL_PLANETARY_CREDIT_BONUS");
+        if (c == 1) {
+            CHECK(credit == -1 && info_of(m, "TEXT_LAIR_F1") == 1 && info_of(m, "TEXT_CAMP_E0") == 0);
+            CHECK(info_of(m, "TEXT_LAIR_F0") == -1 && info_of(m, "TEXT_LAIR_E0") == -1 && info_of(m, "TEXT_CAMP_F1") == -1);
+        } else {
+            CHECK(credit == (c == 0 ? 1 : -1));
+            CHECK(info_of(m, "TEXT_LAIR_E0") == 0 && info_of(m, "TEXT_CAMP_F0") == 1);
+            CHECK(info_of(m, "TEXT_LAIR_E1") == -1 && info_of(m, "TEXT_LAIR_F0") == -1 && info_of(m, "TEXT_CAMP_F1") == -1);
+        }
+        ss->end_battle(local, host.frame());
+        CHECK(host.end_game_mode());
+    }
+    std::error_code ec;
+    remove_all_long(root, ec);
+}
+
 }  // namespace story_test
 
 int main() {
@@ -1367,6 +1466,7 @@ int main() {
     story_test::test_sandbox_spawner_reward();
     story_test::test_sandbox_leader_objectives_1214();
     story_test::test_sandbox_objective_2_1239();
+    story_test::test_sandbox_objective_lines_1239();
     story_test::test_coverage();
     story_test::test_story_ledger();
     story_test::test_story_records_151();

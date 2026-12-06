@@ -985,23 +985,23 @@ void test_queue_phases() {
         CHECK(o.start(setup));
         store3 = store;
         ids3.set_next(ids.next());
-        CHECK(bytes.size() > 16 && bytes[0] == 17 && bytes[bytes.size() - 1] == 0);
+        CHECK(bytes.size() > 16 && bytes[0] == 18 && bytes[bytes.size() - 1] == 0);
         {
             std::vector<std::string> warnings;
             log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
                 if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
             });
-            for (uint8_t v = 1; v < 17; ++v) {
+            for (uint8_t v = 1; v < 18; ++v) {
                 std::vector<uint8_t> older = bytes;
                 older[0] = v;
                 ByteReader orr(older);
                 CHECK(!o.read(orr));
             }
             log::set_sink(nullptr);
-            CHECK(warnings.size() == 16);
+            CHECK(warnings.size() == 17);
             CHECK(!warnings.empty() && warnings.back().find("galactic.state") != std::string::npos &&
-                  warnings.back().find("save version 16") != std::string::npos &&
-                  warnings.back().find("reads only version 17") != std::string::npos);
+                  warnings.back().find("save version 17") != std::string::npos &&
+                  warnings.back().find("reads only version 18") != std::string::npos);
         }
         ByteReader rcur(bytes);
         CHECK(o.read(rcur) && sim_bytes(o) == bytes);

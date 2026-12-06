@@ -705,6 +705,13 @@ void test_ownership() {
     CHECK(s.players()[pUnder].account.cap == 80000.0f);
     w.run(300);
     CHECK(w.planet(rC).corruption == kCorruptionNone && !s.corruption_transition_active(rC));
+    // #1239 (0x27f900 [H]): each player is paid a planet type's capture bonus once. Both have C's type listed; Underworld
+    // taking C back (a forced transfer) pays nothing.
+    const std::vector<uint32_t> c_type{w.planet(rC).type};
+    CHECK(s.players()[pUnder].capture_bonus_types == c_type && s.players()[pEmpire].capture_bonus_types == c_type);
+    const float u1 = s.credits(pUnder);
+    CHECK(s.change_owner(w.planet(rC).object, pUnder));
+    CHECK(w.planet(rC).owner == pUnder && s.credits(pUnder) == u1);
 }
 
 // gal1 t01 (legacy docs/re/BKG1_RE_ANSWERS.md 9 side finding, 0x3f3830 / 0x3f6af0) [H]: with no physical owner, a planet

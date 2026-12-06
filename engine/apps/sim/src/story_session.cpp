@@ -2688,13 +2688,49 @@ void StorySession::service_sandbox(uint64_t frame) {
     if (!tac.sandbox_built) {
         if (lua::StoryModel::t9_seconds(frame - tac.start_frame, static_cast<float>(tac.spf)) < 2.0) return;
         tac.sandbox_built = true;
+        // #1239 (0x32bd10, decompiled.c 560945-561055 [H]): the objective-list lines, through 0x326460 (the list Lua
+        // Add_Objective(text, battle_info) writes; its 4th argument is battle_info). [open] the first line, a text of the
+        // current environment record (0x468940 on DAT_140b30b40), is not added: its field is not read yet.
+        lua::StoryModel* model = tac.set ? &tac.set->model : nullptr;
+        const int32_t local = tac.sandbox_player;
+        // The credit-bonus line (battle info): when the battle planet's owner is not the local player and the local player
+        // was not paid that planet type's capture bonus yet (player +0x298 list, 0x2825b0). The drawn text formats the
+        // type's Planet_Capture_Bonus_Reward into TEXT_TACTICAL_PLANETARY_CREDIT_BONUS (0x22b30, %d).
+        if (model && battle_ && battle_->planet < sim_->planets().size() && static_cast<size_t>(local) < sim_->players().size()) {
+            const galactic::PlanetState& pl = sim_->planets()[battle_->planet];
+            const std::vector<uint32_t>& paid = sim_->players()[static_cast<size_t>(local)].capture_bonus_types;
+            if (pl.owner != local && std::find(paid.begin(), paid.end(), pl.type) == paid.end())
+                model->add_objective("TEXT_TACTICAL_PLANETARY_CREDIT_BONUS", true);
+        }
+        // The spawn-text lines: per first spawner of a type, the type's Friendly_Spawn_Text (0x371b20, +0x19d8) when it is
+        // allied with the local player (0x39a2c0), else its Enemy_Spawn_Text (0x371a90, +0x19f0); entry [i] clamped to the
+        // last, i = the local player's faction index [M: the index argument is a register the decompile drops; FoC's
+        // "TEXT_DUMMY E_WOOKIEE U_WOOKIEE" fits Rebel 0 / Empire 1 / Underworld 6]. An empty text adds no line; the line is
+        // battle info unless the spawner is an enemy (0x39a4e0), whose line is a numbered objective.
+        const uint32_t faction = static_cast<size_t>(local) < sim_->players().size() ? sim_->players()[static_cast<size_t>(local)].faction : 0u;
         std::vector<objects::TypeIndex> seen;
         for (const objects::ObjectHandle h : st.all_objects()) {
             if (!st.alive(h) || !st.has_behavior(h, kSpawner)) continue;
             const objects::TypeIndex t = st.type(h);
             if (std::find(seen.begin(), seen.end(), t) != seen.end()) continue;
             seen.push_back(t);
-            if (sim_->relation(tac.sandbox_player, st.owner(h)) != galactic::Relation::Enemy) continue;
+            const galactic::Relation rel = sim_->relation(local, st.owner(h));
+            if (model && t < types_->raw().type_count()) {
+                const bool allied = rel == galactic::Relation::Self || rel == galactic::Relation::Ally;
+                const std::string_view raw = allied ? types_->get(t, objects::tags::Friendly_Spawn_Text)  // ledger: consumes GameObjectType.Friendly_Spawn_Text
+                                                    : types_->get(t, objects::tags::Enemy_Spawn_Text);
+                std::vector<std::string_view> entries;
+                size_t i = 0;
+                while (i < raw.size()) {
+                    while (i < raw.size() && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == ',' || raw[i] == '\r' || raw[i] == '\n')) ++i;
+                    const size_t b = i;
+                    while (i < raw.size() && !(raw[i] == ' ' || raw[i] == '\t' || raw[i] == ',' || raw[i] == '\r' || raw[i] == '\n')) ++i;
+                    if (i > b) entries.push_back(raw.substr(b, i - b));
+                }
+                if (!entries.empty())
+                    model->add_objective(entries[std::min<size_t>(faction, entries.size() - 1)], rel != galactic::Relation::Enemy);
+            }
+            if (rel != galactic::Relation::Enemy) continue;
             if (t >= types_->raw().type_count() || ascii_trim(types_->get(t, objects::tags::Enemy_Spawn_Text)).empty()) continue;
             tac.sandbox_types.push_back(t);
         }

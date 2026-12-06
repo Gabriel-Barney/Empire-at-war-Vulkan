@@ -883,9 +883,15 @@ void GalacticSim::on_owner_change(PlanetIndex planet, int32_t old_owner) {
         emit(ev);
     }
     recompute_credit_caps();
-    // 5. conflict list (battles are tactical). 6. capture bonus to a playable new owner [M amount].
-    if (!p.destroyed && faction_of(now_owner).is_playable)
-        add_credits(now_owner, static_cast<float>(rules_->types[p.type].capture_bonus), true);
+    // 5. conflict list (battles are tactical). 6. capture bonus to a playable new owner [M amount]: #1239 (0x3fb5xx [H]) once
+    // per player and planet type - the type joins the player's list (0x27f900) and the bonus is paid only when it was new.
+    if (!p.destroyed && now_owner >= 0 && static_cast<size_t>(now_owner) < players_.size() && faction_of(now_owner).is_playable) {
+        std::vector<uint32_t>& paid = players_[static_cast<size_t>(now_owner)].capture_bonus_types;
+        if (std::find(paid.begin(), paid.end(), p.type) == paid.end()) {
+            paid.push_back(p.type);
+            add_credits(now_owner, static_cast<float>(rules_->types[p.type].capture_bonus), true);
+        }
+    }
     // 8. corruption (GRC 4.3 [H]): 10 s transitions begun directly (0x4b72e0 / 0x4b7260, no 0x3ff230 rebuild). Gain
     // to type 3 when the new owner benefits, the old did not and no gain runs (after Cancel, the planet clean);
     // removal when the old owner benefited and the new one (or no owner) does not (after Cancel, still corrupted).
