@@ -3808,7 +3808,8 @@ std::vector<std::pair<int32_t, float>> losing_team_bonus(std::span<const LosingT
                                                          const std::function<bool(int32_t)>& group_paid);
 // #1240 (0x42e610 [H]): a build pad as the local player sees it. With something built or under construction on it
 // (`occupied`) it is hidden when its type has Hides_When_Built_On; empty, it is hidden from an enemy of its owner
-// (relation 1, 0x39a450) when its type has Visible_To_Enemies_When_Empty No.
+// (relation 1, 0x39a450) when its type has Visible_To_Enemies_When_Empty No - the type default (ctor 0x367100 zeroes
+// +0x97 / +0x98 [H]; FoC sets it True on 57 pad types).
 bool pad_hidden_from_local(bool occupied, bool hides_when_built_on, bool visible_to_enemies_when_empty, bool enemy);
 // Apply 0x703fe0 / remove 0x7046e0: a mod of `mod_owner` modifies a stream of `stream_type` owned by `stream_owner` with
 // recipients `recipients` when it targets that source type, the mod owner is one of the recipients, and either
