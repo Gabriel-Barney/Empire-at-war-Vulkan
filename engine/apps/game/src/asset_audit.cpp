@@ -455,9 +455,9 @@ bool asset_salvage_confirmed(const std::string& rule) {
         }
         return true;
     }
-    // ala_block_stride: retail's reader (docs/re 2) and the ANZ / ANG slots; the ALO rules: run 3 (docs/re 3).
+    // ala_block_stride: retail's reader (docs/re 2) and the ANZ / ANG slots; the ALO rules: run 3 (docs/re 3); the trailing material: 0x14c970 (#696).
     static constexpr const char* kConfirmed[] = {"ala_block_stride", "alo_trailing_junk", "alo_collision_dropped",
-                                                 "alo_skin_index_clamped"};
+                                                 "alo_skin_index_clamped", "alo_trailing_material_dropped"};
     size_t at = 0;
     while (at <= rule.size()) {
         const size_t end = std::min(rule.find(';', at), rule.size());

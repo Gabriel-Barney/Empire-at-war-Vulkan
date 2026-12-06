@@ -120,13 +120,13 @@ void test_model() {
 // tangent +X, binormal +Y, colour (0.5,0.25,v,0), [unknown 1,1,1,1 when 144], bone indices
 // (0, v, 0, 0), weights (0.25, 0.75, 0, 0) for B4I4-style records or (1,0,0,0).
 std::vector<std::uint8_t> vertex_model(std::uint32_t vid, int stride, const char* fmt, bool four_bones,
-                                       const std::vector<std::uint32_t>& bone_map) {
+                                       const std::vector<std::uint32_t>& bone_map, bool trailing_material = false) {
     W hdr; hdr.put(std::uint32_t(1)); hdr.b.resize(128, 0);
     W info; info.put(std::int32_t(-1)).put(std::uint32_t(1)).put(std::uint32_t(0));
     for (float f : {1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f}) info.put(f);
     auto skel = chunk(0x200, cat({chunk(0x201, hdr.b, false),
                                   chunk(0x202, cat({chunk(0x203, W().str("Root").b, false), chunk(0x206, info.b, false)}), true)}), true);
-    W mi; mi.put(std::uint32_t(1)); for (int i = 0; i < 6; ++i) mi.put(float(i)); mi.put(0u).put(0u).put(0u); mi.b.resize(128, 0);
+    W mi; mi.put(std::uint32_t(trailing_material ? 2 : 1)); for (int i = 0; i < 6; ++i) mi.put(float(i)); mi.put(0u).put(0u).put(0u); mi.b.resize(128, 0);
     auto material = chunk(0x10100, chunk(0x10101, W().str("MeshGloss.fx").b, false), true);
     W sinfo; sinfo.put(3u).put(1u); sinfo.b.resize(128, 0);
     W verts;
@@ -149,7 +149,8 @@ std::vector<std::uint8_t> vertex_model(std::uint32_t vid, int stride, const char
         subp = cat({subp, chunk(0x10006, bm.b, false)});
     }
     auto mesh = chunk(0x400, cat({chunk(0x401, W().str("M").b, false), chunk(0x402, mi.b, false), material,
-                                  chunk(0x10000, subp, true)}), true);
+                                  chunk(0x10000, subp, true), trailing_material ? material : std::vector<std::uint8_t>{}}),
+                      true);
     auto conn = chunk(0x600, cat({chunk(0x601, cat({mini(1, bytes_of(1u)), mini(4, bytes_of(0u))}), false),
                                   chunk(0x602, cat({mini(2, bytes_of(0u)), mini(3, bytes_of(0u))}), false)}), true);
     return cat({skel, mesh, conn});
@@ -332,6 +333,14 @@ void test_alo_salvage() {
         threw = true;
     }
     CHECK(threw);
+    // AotR shape (#696): the mesh declares two submeshes, the second has its material and no data. Strict error;
+    // salvage keeps the first submesh and drops the dangling material, as retail's loader does.
+    notes.clear();
+    const auto dangling = vertex_model(0x10007, 144, "alD3dVertNU2", false, {}, true);
+    CHECK(!parses(dangling));
+    f = alo::parse(dangling, salvage);
+    CHECK(f.model.meshes.size() == 1 && f.model.meshes[0].submeshes.size() == 1);
+    CHECK(notes.size() == 1 && notes[0].rule == "alo_trailing_material_dropped");
     // A valid model notes nothing.
     notes.clear();
     (void)alo::parse(vertex_model(0x10007, 144, "alD3dVertNU2", false, {}), salvage);
