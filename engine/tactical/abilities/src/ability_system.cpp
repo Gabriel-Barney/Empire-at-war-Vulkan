@@ -1734,6 +1734,7 @@ const SpecialAbilityDesc* AbilitySystem::spent_flame(ObjectId id) const {
         const SpecialAbilityDesc& d = data_->specials[sp.desc];
         if (d.cls != SpecialClass::FlameThrower) continue;
         if (sp.applied) return nullptr;  // still flaming
+        if (sp.target == kNoObject) continue;  // never flamed (only the activate sets the target)
         if (!d.flame_emitter_model_name.empty()) return &d;
     }
     return nullptr;
