@@ -225,6 +225,11 @@ struct HudConstants {
     // tiers") FoC's values as the defaults, the exe's own not traced: harmless, as base GameConstants.xml sets both tags.
     Rgba8 left_queue_tint{128, 128, 255, 215};        // Left_Queue_Tint
     Rgba8 right_queue_tint{255, 128, 128, 215};       // Right_Queue_Tint
+    // #731 the land reinforcement drop preview (0x345c0 [H]: the preview blob's colour, +0xb8, is GC +0x116e8 when the drop
+    // point is valid, else +0x116f8; space tints its preview models, x 1.5, which the port does not draw). [port] FoC's
+    // values as the defaults, the exe's own not traced.
+    Rgba8 reinforcement_overlay_good{0, 128, 0, 128};  // ReinforcementOverlayGoodColor
+    Rgba8 reinforcement_overlay_bad{128, 0, 0, 128};   // ReinforcementOverlayBadColor
     int32_t icons_per_column = 13;                    // Icons_Per_Column (#478: the skirmish_upgrade sidebar's rows)
     // #296 lt_weather_icon thresholds (MCX4_PRES_RE_ANSWERS_3 Q5, GC +0x13bc / +0x13c0 [H]; FoC 0.4 / 0.5)
     float min_accuracy_for_icon = 0.4f;               // Min_Accuracy_For_Icon

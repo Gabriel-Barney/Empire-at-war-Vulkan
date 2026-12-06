@@ -1045,6 +1045,15 @@ void test_buttons() {
             "<GameConstants><Left_Queue_Tint>1 2 3 4</Left_Queue_Tint><Right_Queue_Tint>5 6 7</Right_Queue_Tint></GameConstants>"));
         const HudConstants hqt = hud_constants_from(gqt.root());
         CHECK2((hqt.left_queue_tint == Rgba8{1, 2, 3, 4}) && (hqt.right_queue_tint == Rgba8{5, 6, 7, 255}));
+        // #731 the land reinforcement preview colours (0x345c0 [H], FoC 0 128 0 128 / 128 0 0 128).
+        // ledger: verifies GameConstants.ReinforcementOverlayGoodColor
+        // ledger: verifies GameConstants.ReinforcementOverlayBadColor
+        CHECK2((h0.reinforcement_overlay_good == Rgba8{0, 128, 0, 128}) && (h0.reinforcement_overlay_bad == Rgba8{128, 0, 0, 128}));
+        const data::XmlDocument gro = data::XmlDocument::parse(std::string_view(
+            "<GameConstants><ReinforcementOverlayGoodColor>1 2 3 4</ReinforcementOverlayGoodColor><ReinforcementOverlayBadColor>"
+            "5, 6, 7</ReinforcementOverlayBadColor></GameConstants>"));
+        const HudConstants hro = hud_constants_from(gro.root());
+        CHECK2((hro.reinforcement_overlay_good == Rgba8{1, 2, 3, 4}) && (hro.reinforcement_overlay_bad == Rgba8{5, 6, 7, 255}));
         // ledger: verifies GameConstants.CB_Flash_Count
         const data::XmlDocument g5 = data::XmlDocument::parse(std::string_view("<GameConstants><CB_Flash_Count>7</CB_Flash_Count></GameConstants>"));
         CHECK2(h0.cb_flash_count == 4 && hud_constants_from(g5.root()).cb_flash_count == 7);  // CB_Flash_Count (FoC 4)
