@@ -149,6 +149,11 @@ void special_target_states(const tactical::abilities::SpecialAbilityDesc& d, obj
         out.push_back({target, kEffectLeech, d.leech_effect, std::string()});
 }
 
+bool force_lightning_shows(int32_t anim_type, float clip_frame, float start_frame) {
+    // ledger: consumes Tractor_Beam_Attack_Ability.Start_Lightning_Frame_Number
+    return anim_type == kForceLightningAnim && clip_frame >= 0.0f && start_frame <= clip_frame;
+}
+
 void visual_particle(uint8_t kind, const tactical::abilities::SpecialAbilityDesc& d, std::string_view status_bones,
                      std::string& particle, std::string& bones) {
     namespace ab_ns = tactical::abilities;
@@ -208,11 +213,11 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                 }
                 // vis1 t08 Drain_Life (§5): one lightning per victim while the drain runs. #728 Force_Lightning (0x6fdc40 [M]):
                 // one per victim from the caster's source bone while the FL_Attack cast plays (0x6fd880 ends it with the
-                // clip). [port] Start_Lightning_Frame_Number (the clip frame the bolt starts on) is not read: it shows from
-                // the cast's first frame.
+                // clip). #1294: from the clip frame Start_Lightning_Frame_Number on (0x6fd880).
                 const bool drain = d->cls == ab_ns::SpecialClass::DrainLife && !d->drain_effect.empty();
                 const bool lightning = d->cls == ab_ns::SpecialClass::ForceLightning && !d->lightning_effect.empty() &&
-                                       ab.anim_type_at(o.id, battle.frame()) == kForceLightningAnim;
+                                       force_lightning_shows(ab.anim_type_at(o.id, battle.frame()),
+                                                             ab.anim_clip_frame(o.id, battle.frame()), d->start_lightning_frame);
                 if (drain || lightning) {
                     for (const ab_ns::ObjectId v : a.victims) {
                         const SnapshotObject* vo = snap.find(static_cast<objects::ObjectId>(v));

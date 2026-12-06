@@ -532,6 +532,9 @@ public:
     // OI follow-up t01 (§4.14 [port]): the owner's primary-slot animation type as the sim records it after the advance of
     // `frame` (-1 = none); what the apply gates read (tests, probes).
     int32_t anim_type_at(ObjectId id, uint32_t frame) const;
+    // #1294 (presentation): the clip position of that recorded clip at `frame` ((frame - play frame) x clip frames per sim
+    // frame; the clip does not move in its play frame), -1 when there is none. Stands for 0x395550 (model +0xd0).
+    float anim_clip_frame(ObjectId id, uint32_t frame) const;
     bool special_applied(ObjectId id, uint32_t ability_name_crc) const;
     ObjectId special_target(ObjectId id, uint32_t ability_name_crc) const;
     // R5 jamming visual (presentation only): the applied Sensor_Jamming_Ability of `id` (null when none / dead) and the radius

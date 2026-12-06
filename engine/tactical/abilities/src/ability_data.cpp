@@ -604,6 +604,9 @@ SpecialAbilityDesc parse_special_ability(const data::XmlNode& node, const Abilit
         static const std::string kLightningEffect = std::string("Lightning") + "_Effect_Name";
         s.lightning_effect = s_or(e, kLightningEffect);
         s.lightning_source_bone = s_or(e, "Lightning_Source_Bone_Name");
+        // #1294: the ledger keys this row under Tractor_Beam_Attack_Ability (the field tables' label); retail's reader is
+        // Force_Lightning's 0x6fd880 [H].
+        s.start_lightning_frame = f_or(e, "Start_Lightning_Frame_Number", 0.0f);
         s.lightning_target_bone = s_or(e, "Lightning_Target_Bone_Name");
     }
     if (s.cls == SpecialClass::LeechShields) s.leech_effect = s_or(e, "Leech_Effect");  // #1294 (presentation only)
