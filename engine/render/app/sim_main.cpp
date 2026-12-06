@@ -432,6 +432,10 @@ public:
         sky_.clear();
         if (p.curr) {
             render::interpolate(p.prev.get(), *p.curr, alpha, mode, frame_);
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+            // #733 WIND_DISTURBANCE records of the latest tick (particle emitters with 0x31 + 0x44).
+            if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, table));
+#endif
             if (streamed_) streamed_->request(frame_);
             builder_->build(frame_, *models_, main_, bg_, &stats_);
 #ifdef ALAMO_PARTICLES_HAVE_SIM

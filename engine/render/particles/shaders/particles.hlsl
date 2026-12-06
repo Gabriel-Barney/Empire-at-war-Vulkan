@@ -62,7 +62,7 @@ struct FrameConsts {
     float4 fwd;       // camera forward (looking direction)
     float4 eye;       // xyz eye, w sort range
     float4 wind;      // xyz wind, w d of the packet
-    uint4 counts;     // x spawn count, y group count
+    uint4 counts;     // x spawn count, y group count, z wind disturbance records (#733)
     float4 fog_color; // scene fog colour (rgb)
     float4 fog_vals;  // FOG_VALS x, y: f = saturate(x * camera depth + y) (1 = no fog)
     float4 ground;    // terrain grid width, height (vertices), spacing, enabled
@@ -85,6 +85,7 @@ static const uint kFAdditiveFade = 256u;   // modes 1 / 4: the alpha track fades
 static const uint kFTriangle = 512u;       // geometry 0x05 = 0 (3 vertices)
 static const uint kFGroundKill = 1024u;    // ground behaviour 1 (dies on the terrain)
 static const uint kFGroundBounce = 2048u;  // ground behaviour 2 (bounces)
+static const uint kFWindDisturbance = 4096u;  // #733 0x31 and 0x44 (+0x1104 / +0x1105): pushed by the disturbance records
 static const uint kFGroundAligned = 8192u; // #1328 0x2E (emitter +0x87d): corners in the world X/Y plane
 
 static const uint kEParent = 1u;
@@ -106,6 +107,8 @@ static const uint kEDeathParent = 4u;
 [[vk::binding(5, 0)]] StructuredBuffer<SpawnRec> Spawns;
 [[vk::binding(6, 0)]] StructuredBuffer<uint2> Groups;
 [[vk::binding(8, 0)]] StructuredBuffer<float> Heights;  // terrain grid (row-major)
+// #733 wind disturbance records (FC.counts.z), 3 float4 each: (position, radius), (velocity, strength), (alpha, 0, 0, 0).
+[[vk::binding(9, 0)]] StructuredBuffer<float4> Disturbances;
 #endif
 [[vk::binding(7, 0)]] ConstantBuffer<FrameConsts> FC;
 
@@ -210,6 +213,30 @@ bool ground_hit(float3 a, float3 b, out float3 hit, out float3 n) {
     return true;
 }
 
+// #733 the push of the wind disturbance records on a particle at P (stored space), the particle update 0x1676a0 [H]; CPU
+// reference: render::wind_disturbance_velocity (wind_disturbance.hpp). t = |P - pos| / R (t >= 1: nothing);
+// c = dot(normalize(v), normalize(P - pos)); k = (c + 1) / 2, or -(c + 1) / 2 when alpha <= 0; alpha < k: nothing;
+// else Strength x v x (1 - 2 |t - 0.5|).
+float3 wind_disturbance(float3 P) {
+    float3 sum = float3(0, 0, 0);
+    for (uint i = 0; i < FC.counts.z; ++i) {
+        const float4 a = Disturbances[i * 3u], b = Disturbances[i * 3u + 1u];
+        const float alpha = Disturbances[i * 3u + 2u].x;
+        if (!(a.w > 0.0)) continue;
+        const float3 dp = P - a.xyz;
+        const float dist = length(dp);
+        const float t = dist * (1.0 / a.w);
+        if (!(t < 1.0) || dist == 0.0) continue;
+        const float vl = length(b.xyz);
+        if (vl == 0.0) continue;
+        const float c = dot(b.xyz, dp) / (vl * dist);
+        const float k = alpha <= 0.0 ? (c + 1.0) * -0.5 : (c + 1.0) * 0.5;
+        if (alpha < k) continue;
+        sum += b.w * b.xyz * (1.0 - 2.0 * abs(t - 0.5));
+    }
+    return sum;
+}
+
 [numthreads(64, 1, 1)]
 void CSUpdate(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     if (gid.x >= FC.counts.y) return;
@@ -265,6 +292,8 @@ void CSUpdate(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     float3 v = p.vel_life.xyz + accel_of(d, e, p.pos_age.xyz, local_space) * dt;
     if ((d.flags.x & kFWind) != 0u) v += FC.wind.xyz * (0.5 * dt);
     p.vel_life.xyz = v;
+    // #733: the disturbance push joins the step's velocity only (retail +0x18), not the stored one (+0xc).
+    if ((d.flags.x & kFWindDisturbance) != 0u) v += wind_disturbance(p.pos_age.xyz);
     p.pos_age.xyz += v * dt;
     if ((d.flags.x & kFRotationFixed) == 0u) {
         const float f = p.pos_age.w / max(p.vel_life.w, 1e-6);

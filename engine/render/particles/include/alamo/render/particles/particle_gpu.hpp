@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <span>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -30,6 +31,7 @@
 #include "alamo/render/particles/particle_bump.hpp"
 #include "alamo/render/particles/particle_sim.hpp"
 #include "alamo/render/renderer.hpp"
+#include "alamo/render/wind_disturbance.hpp"
 #include "alamo/rhi/rhi.hpp"
 
 namespace alamo::render::particles {
@@ -63,6 +65,10 @@ public:
     // weather particles step with velocity + 5 x wind). World space, world units per second. Hosts set it at map load
     // from render::scene_wind (map_scene.hpp): land = the active environment's wind, space = zero.
     void set_wind(const Float3& w) { wind_ = w; }
+    // #733 the frame's wind disturbance records (render::wind_disturbances, wind_disturbance.hpp): emitters with 0x31 and
+    // 0x44 add their push to each particle's step velocity (particles.hlsl CSUpdate). Kept until the next call; an empty
+    // span clears them.
+    void set_wind_disturbances(std::span<const WindDisturbance> list) { disturbances_.assign(list.begin(), list.end()); }
     // vis1 t05 (ANIM_PARTICLES B.4, legacy docs/re/WEATHER_VISUALS.md §7): the land terrain for the ground behaviour of emitters
     // with 0x2F = 1 / 2 - the height grid (row-major, `width` x `height` vertices `spacing` world units apart from the
     // origin, world z), sampled like terrain::Terrain::sample_height. Empty = no terrain (space): no ground test. Call
@@ -143,6 +149,7 @@ private:
     bool sort_ok_ = false;
     bool enabled_ = true;
     Float3 wind_{0, 0, 0};
+    std::vector<WindDisturbance> disturbances_;
     bool fog_on_ = false;
     Float3 fog_color_{1, 1, 1};
     float fog_x_ = -0.0002f, fog_y_ = 3.0f;

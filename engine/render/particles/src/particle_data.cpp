@@ -250,6 +250,7 @@ bool load_system(std::span<const uint8_t> bytes, std::string_view name, SystemDe
             e.inherit_velocity = d.inherit_velocity;
             e.inherit_velocity_factor = d.inherit_velocity_factor;
             e.affected_by_wind = d.affected_by_wind;
+            e.affected_by_wind_disturbance = d.affected_by_wind_disturbance;
             e.ground_behavior = d.ground_behavior;
             e.bounciness = d.bounciness;
             e.random_color[0] = d.random_color.x;

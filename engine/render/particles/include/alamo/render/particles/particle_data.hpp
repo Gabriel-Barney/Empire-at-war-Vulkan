@@ -107,6 +107,7 @@ struct EmitterDef {
     bool inherit_velocity = false;   // 0x43
     float inherit_velocity_factor = 0;  // 0x28
     bool affected_by_wind = false;   // 0x31
+    bool affected_by_wind_disturbance = false;  // 0x44 (+0x1105, loader 0x15f900 [H]); applies only with 0x31 (wind_disturbance.hpp)
     uint32_t ground_behavior = 0;    // 0x2F (1 dies on the terrain, 2 bounces; particles.hlsl CSUpdate)
     float bounciness = 1;            // 0x30 (bounce v -= n (v.n)(1 + bounciness))
     // Randomisation

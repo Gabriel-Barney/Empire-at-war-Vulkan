@@ -959,6 +959,10 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
     const render::SnapshotBuffer::Pair p = buffer_.latest();
     if (p.curr && scene_) {
         render::interpolate(p.prev.get(), *p.curr, alpha, render::InterpMode::Smooth, frame_);  // alpha 1 = the current snapshot (Original)
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+        // #733 WIND_DISTURBANCE: the latest tick's records push the particles of 0x31 + 0x44 emitters.
+        if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, table_));
+#endif
         models_->request(frame_);
         if (blocking_models_) gpu.streamer->finish_pending();
         builder_->set_blob_shadow_detail(space_ ? -1 : shadow_detail_);  // blob types drop their shadow volume

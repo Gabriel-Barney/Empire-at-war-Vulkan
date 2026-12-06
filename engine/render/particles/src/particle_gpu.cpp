@@ -54,7 +54,7 @@ static_assert(sizeof(EmitterGpu) == 160);
 struct FrameConsts {
     float view_proj[16];
     float right[4], up[4], fwd[4], eye[4], wind[4];
-    uint32_t counts[4];
+    uint32_t counts[4];  // x spawns, y groups, z wind disturbance records (#733)
     float fog_color[4];  // scene fog (set_scene_fog)
     float fog_vals[4];   // FOG_VALS x, y
     float ground[4];     // terrain grid width, height, spacing, enabled (1 / 0)
@@ -70,7 +70,8 @@ enum : uint32_t {
     kFObjectSpace = 1u, kFObjectSpaceAccel = 2u, kFWind = 4u, kFRotationFixed = 8u, kFRandomDirection = 16u,
     kFColorUniform = 32u, kFWeather = 64u, kFTail = 128u, kFAdditiveFade = 256u, kFTriangle = 512u,
     kFGroundKill = 1024u, kFGroundBounce = 2048u,  // ground behaviour 1 / 2
-    kFGroundAligned = 8192u,  // #1328 0x2E (4096 is kept for #733's wind disturbance)
+    kFWindDisturbance = 4096u,                     // #733 0x31 and 0x44 (0x1676a0 tests both)
+    kFGroundAligned = 8192u,                       // #1328 0x2E
 };
 enum : uint32_t { kEParent = 1u, kESorted = 2u, kELineShape = 8u };
 
@@ -104,6 +105,7 @@ DescGpu desc_gpu(const EmitterDef& e) {
     if (e.object_space) f |= kFObjectSpace;
     if (e.object_space_acceleration) f |= kFObjectSpaceAccel;
     if (e.affected_by_wind) f |= kFWind;
+    if (e.affected_by_wind && e.affected_by_wind_disturbance) f |= kFWindDisturbance;
     if (e.rotation_fixed_at_spawn) f |= kFRotationFixed;
     if (e.random_rotation_direction) f |= kFRandomDirection;
     if (e.random_color_uniform) f |= kFColorUniform;
@@ -150,8 +152,8 @@ ParticleRenderer::~ParticleRenderer() { shutdown(); }
 bool ParticleRenderer::create_layouts() {
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkShaderStageFlags all = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    std::array<VkDescriptorSetLayoutBinding, 9> b0{};
-    for (uint32_t i = 0; i < 9; ++i) {
+    std::array<VkDescriptorSetLayoutBinding, 10> b0{};
+    for (uint32_t i = 0; i < 10; ++i) {
         b0[i].binding = i;
         b0[i].descriptorType = i == 7 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         b0[i].descriptorCount = 1;
@@ -485,6 +487,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
     fc.fog_vals[0] = fog_x_;
     fc.fog_vals[1] = fog_y_;
     for (int i = 0; i < 4; ++i) fc.ground[i] = ground_[i];
+    fc.counts[2] = static_cast<uint32_t>(disturbances_.size());
     const Float3* lv[3] = {&light_.vector, &light_.diffuse, &light_.specular};
     float* lo[3] = {fc.light0_vec, fc.light0_dif, fc.light0_spec};
     for (int k = 0; k < 3; ++k) {
@@ -587,16 +590,32 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
         const DescGpu g = desc_gpu(*desc_list[i]);
         std::memcpy(static_cast<uint8_t*>(da.ptr) + i * sizeof(DescGpu), &g, sizeof g);
     }
+    // #733 the wind disturbance records (binding 9), 3 float4 each; a 16-byte dummy without records.
+    std::vector<float> wind_records(std::max<size_t>(disturbances_.size() * 12, 4), 0.0f);
+    for (size_t i = 0; i < disturbances_.size(); ++i) {
+        const WindDisturbance& r = disturbances_[i];
+        float* q = &wind_records[i * 12];
+        q[0] = r.position.x, q[1] = r.position.y, q[2] = r.position.z, q[3] = r.radius;
+        q[4] = r.velocity.x, q[5] = r.velocity.y, q[6] = r.velocity.z, q[7] = r.strength;
+        q[8] = r.alpha;
+    }
+    const rhi::UniformAlloc wa = frame.alloc_storage(wind_records.size() * sizeof(float));
+    if (!wa) {
+        log::errorf("particles", "frame ring full (wind disturbances)");
+        for (auto& l : lists_) l.clear();
+        return;
+    }
+    std::memcpy(wa.ptr, wind_records.data(), wind_records.size() * sizeof(float));
     auto make_set = [&](const rhi::UniformAlloc& em, const rhi::UniformAlloc& sp, const rhi::UniformAlloc& gr, const rhi::UniformAlloc& cb) {
         const VkDescriptorSet set = frame.descriptors(0).allocate(set0_);
         if (!set) return set;
-        VkDescriptorBufferInfo bi[9] = {{particles_.handle, 0, VK_WHOLE_SIZE}, {order_.handle, 0, VK_WHOLE_SIZE},
-                                        {death_.handle, 0, VK_WHOLE_SIZE},     range_of(em),
-                                        range_of(da),                          range_of(sp),
-                                        range_of(gr),                          range_of(cb),
-                                        {heights_.handle, 0, VK_WHOLE_SIZE}};
-        VkWriteDescriptorSet w[9];
-        for (uint32_t i = 0; i < 9; ++i) {
+        VkDescriptorBufferInfo bi[10] = {{particles_.handle, 0, VK_WHOLE_SIZE}, {order_.handle, 0, VK_WHOLE_SIZE},
+                                         {death_.handle, 0, VK_WHOLE_SIZE},     range_of(em),
+                                         range_of(da),                          range_of(sp),
+                                         range_of(gr),                          range_of(cb),
+                                         {heights_.handle, 0, VK_WHOLE_SIZE},   range_of(wa)};
+        VkWriteDescriptorSet w[10];
+        for (uint32_t i = 0; i < 10; ++i) {
             w[i] = rhi::vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
             w[i].dstSet = set;
             w[i].dstBinding = i;
@@ -604,7 +623,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             w[i].descriptorType = i == 7 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             w[i].pBufferInfo = &bi[i];
         }
-        fn.vkUpdateDescriptorSets(ctx_->device(), 9, w, 0, nullptr);
+        fn.vkUpdateDescriptorSets(ctx_->device(), 10, w, 0, nullptr);
         return set;
     };
     auto alloc_copy = [&](const void* data, size_t bytes) {

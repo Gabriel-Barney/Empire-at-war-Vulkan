@@ -2377,6 +2377,17 @@ static void test_blob_shadows() {
                   real[jabba].dt_start_color[3] == 0.9f && real[jabba].dt_start_scale == 1.75f);
         }
     }
+    {  // #733 WIND_DISTURBANCE from the FoC XML: Lancet_Air_Artillery (LandBehavior WIND_DISTURBANCE, Wind_Disturbance_Radius
+       // 100, Wind_Disturbance_Strength 5, Wind_Disturbance_Sphere_Alpha 0.1); Scout_Trooper has no such behaviour.
+        // ledger: verifies GameObjectType.Wind_Disturbance_Radius
+        // ledger: verifies GameObjectType.Wind_Disturbance_Strength
+        // ledger: verifies GameObjectType.Wind_Disturbance_Sphere_Alpha
+        const objects::TypeIndex lancet = real.find("Lancet_Air_Artillery");
+        CHECK(lancet != objects::kNone);
+        if (lancet != objects::kNone)
+            CHECK(real[lancet].wind_disturbance && real[lancet].wind_radius == 100.0f && real[lancet].wind_strength == 5.0f &&
+                  real[lancet].wind_alpha == 0.1f && !real[scout].wind_disturbance);
+    }
     {  // mcx4 t15 (legacy docs/re/MCX4_T15_RE_ANSWERS.md): Exclude_From_Distance_Fade (Prop_Rock_Cluster_02 true) -> no fade cull
         // ledger: verifies GameObjectType.Exclude_From_Distance_Fade
         const objects::TypeIndex rock = real.find("Prop_Rock_Cluster_02");
@@ -2484,6 +2495,78 @@ static void test_dynamic_transform() {
     const double sc = ref_spring(0.5, 1.0, 1.0, 10), r = ref_spring(1.0, 0.0, 2.0, 10), a = ref_spring(1.0, 0.5, 2.0, 10);
     CHECK(std::fabs(col_len() - sc) < 1e-4 && std::fabs(main[0].light_scale.x - r) < 1e-4 && std::fabs(main[0].light_scale.z - (1.0 - r)) < 1e-4 &&
           std::fabs(main[0].light_scale.w - a) < 1e-4 && sc > 0.5 && sc < 1.0 && r < 1.0);
+}
+
+// #733 WIND_DISTURBANCE (wind_disturbance.hpp): the producer's records (0x6247e0) from two snapshots and the particle
+// update's push (0x1676a0), the CPU reference of particles.hlsl's wind_disturbance.
+static void test_wind_disturbance() {
+    using render::WindDisturbance;
+    auto approx = [](float a, float b) { return std::fabs(a - b) <= 1e-4f; };
+    {  // the push: v = (2, 0, 0), R 100, Strength 10
+        WindDisturbance r;
+        r.velocity = {2, 0, 0};
+        r.radius = 100.0f;
+        r.strength = 10.0f;
+        r.alpha = 1.0f;  // k <= 1: every direction
+        const WindDisturbance one[] = {r};
+        auto at = [&](std::span<const WindDisturbance> l, float x, float y) { return render::wind_disturbance_velocity(l, {x, y, 0}); };
+        CHECK(approx(at(one, 50, 0).x, 20.0f) && approx(at(one, 50, 0).y, 0.0f));  // t 0.5: w 1, Strength x v
+        CHECK(approx(at(one, 25, 0).x, 10.0f) && approx(at(one, -75, 0).x, 10.0f));  // t 0.25 / 0.75: w 0.5
+        CHECK(at(one, 100, 0).x == 0.0f && at(one, 0, 0).x == 0.0f && at(one, 0, 120).x == 0.0f);  // t >= 1; centre w 0
+        r.alpha = 0.4f;  // alpha > 0: skip where (c + 1) / 2 > alpha, i.e. ahead of the mover (c > -0.2)
+        const WindDisturbance ahead[] = {r};
+        CHECK(at(ahead, 50, 0).x == 0.0f && approx(at(ahead, -50, 0).x, 20.0f) && at(ahead, 0, 50).x == 0.0f);
+        r.alpha = 0.5f;  // c 0: k 0.5, not skipped
+        const WindDisturbance side[] = {r};
+        CHECK(approx(at(side, 0, 50).x, 20.0f));
+        r.alpha = -0.5f;  // alpha <= 0: k = -(c + 1) / 2, skipped behind (c < 0)
+        const WindDisturbance neg[] = {r};
+        CHECK(approx(at(neg, 50, 0).x, 20.0f) && at(neg, -50, 0).x == 0.0f);
+        r.alpha = 0.0f;  // k <= 0 = alpha: never skipped
+        const WindDisturbance zero[] = {r};
+        CHECK(approx(at(zero, -50, 0).x, 20.0f) && approx(at(zero, 0, 50).x, 20.0f));
+        WindDisturbance s = one[0];
+        s.position = {100, 0, 0};
+        s.velocity = {0, -1, 0};
+        s.radius = 0.0f;  // [port] R <= 0: nothing
+        const WindDisturbance two[] = {one[0], s};
+        CHECK(approx(at(two, 50, 0).x, 20.0f) && at(two, 50, 0).y == 0.0f);
+        WindDisturbance both[] = {one[0], s};
+        both[1].radius = 100.0f;  // the sum of both records: (20, 0) + 10 x (0, -1) x 1
+        CHECK(approx(at(both, 50, 0).x, 20.0f) && approx(at(both, 50, 0).y, -10.0f));
+    }
+    {  // the record (0x6247e0, 0x199940): v = (cos yaw, sin yaw, 0) x move, the alpha clamped to [-1, 1], none at rest
+        WindDisturbance w;
+        CHECK(!render::make_wind_disturbance({1, 2, 3}, 0.0f, 0.0f, 50, 10, 0.4f, w));
+        CHECK(render::make_wind_disturbance({1, 2, 3}, 1.5707963f, 3.0f, 50, 10, 2.0f, w) && approx(w.velocity.x, 0.0f) &&
+              approx(w.velocity.y, 3.0f) && w.velocity.z == 0.0f && w.alpha == 1.0f && w.radius == 50.0f && w.strength == 10.0f &&
+              w.position.z == 3.0f);
+        CHECK(render::make_wind_disturbance({}, 0.0f, 1.0f, 50, 10, -3.0f, w) && w.alpha == -1.0f);
+    }
+    {  // the snapshot producer: WIND_DISTURBANCE types that moved since the previous snapshot, the move per tick
+        const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
+        std::string err;
+        const auto w = render::make_synthetic_sim_world(dir, &err);
+        CHECK(w != nullptr);
+        if (!w) return;
+        render::SnapshotTypeTable table;
+        table.build(w->types, objects::ModeKind::Land);
+        CHECK(table.size() >= 1 && !table[0].wind_disturbance);
+        render::SimSnapshot a, b;
+        a.tick = 10;
+        b.tick = 12;
+        a.objects = {sobj(1, 0), sobj(2, 0), sobj(3, 5)};
+        b.objects = {sobj(1, 8), sobj(2, 0), sobj(3, 5), sobj(4, 9)};  // 1 moved 8 in 2 ticks; 2 / 3 rest; 4 is new
+        b.objects[0].facing = {0, -1, 0};
+        CHECK(render::wind_disturbances(&a, b, table).empty());  // no type has the behaviour
+        table.set_wind_disturbance(0, true, 100.0f, 5.0f, 0.1f);
+        const std::vector<WindDisturbance> l = render::wind_disturbances(&a, b, table);
+        CHECK(l.size() == 1);
+        if (l.size() == 1)
+            CHECK(l[0].position.x == 8.0f && approx(l[0].velocity.x, 0.0f) && approx(l[0].velocity.y, -4.0f) && l[0].radius == 100.0f &&
+                  l[0].strength == 5.0f && approx(l[0].alpha, 0.1f));
+        CHECK(render::wind_disturbances(nullptr, b, table).empty() && render::wind_disturbances(&b, b, table).empty());
+    }
 }
 
 // Lua Show_Emitter's particle prefix groups (BKX1_RENDER_RE §1.1) through the builder's emitter source.
@@ -2772,6 +2855,7 @@ int main() {
     test_shield_look();
     test_tread_scroll();
     test_occlusion_silhouette();
+    test_wind_disturbance();
     test_oi_builder();
     test_stage2_builder();
     test_stealth_spring();
