@@ -421,6 +421,13 @@ HudConstants hud_constants_from(const data::XmlNode& root) {
         c.waypoint_gap_length = data::parse_float_or(t, c.waypoint_gap_length);
     // ledger: consumes GameConstants.WaypointLineTextureName
     if (const std::string_view t = last("WaypointLineTextureName"); !t.empty()) c.waypoint_texture = std::string(t);
+    // ledger: consumes GameConstants.Use_Neutral_UI_Color
+    if (const std::string_view t = last("Use_Neutral_UI_Color"); !t.empty())
+        c.use_neutral_ui_color = data::parse_bool_or(t, c.use_neutral_ui_color);
+    // ledger: consumes GameConstants.Neutral_UI_Color
+    parse_rgba8(last("Neutral_UI_Color"), c.neutral_ui_color);
+    // ledger: consumes GameConstants.CB_Movie_Color
+    parse_rgba8(last("CB_Movie_Color"), c.cb_movie_color);
     // ledger: consumes GameConstants.WaypointLineLandDashVelocity
     if (const std::string_view t = last("WaypointLineLandDashVelocity"); !t.empty())
         c.waypoint_dash_velocity = data::parse_float_or(t, c.waypoint_dash_velocity);

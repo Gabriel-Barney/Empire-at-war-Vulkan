@@ -154,7 +154,15 @@ HudAction wing_select_action(int32_t wing, std::span<const uint32_t> ids, bool s
     return HudAction(hud_act::WingSelect{wing, std::vector<uint32_t>(ids.begin(), ids.end()), shift, ctrl}, kWingHitBase + wing);
 }
 
-uint32_t add_drag_box(HudDrawList& dl, const HudCanvas& canvas, const DragRect& rect, uint32_t layer) {
+DragBoxColors drag_box_colors(Rgba8 color, float flicker) {
+    const float f = std::isfinite(flicker) ? std::clamp(flicker, 0.0f, kDragBoxFlickerMax) : 0.0f;
+    DragBoxColors c;
+    c.outline = color;
+    c.fill = {color.r, color.g, color.b, static_cast<uint8_t>(std::lround((0.2f + f) * 255.0f))};
+    return c;
+}
+
+uint32_t add_drag_box(HudDrawList& dl, const HudCanvas& canvas, const DragRect& rect, uint32_t layer, const DragBoxColors& colors) {
     if (canvas.screen_width == 0 || canvas.screen_height == 0) return 0;
     const PixelBounds b = drag_select_bounds(rect);
     uint32_t n = 0;
@@ -169,11 +177,11 @@ uint32_t add_drag_box(HudDrawList& dl, const HudCanvas& canvas, const DragRect& 
         dl.add(layer, HudList::Alpha, q);
         ++n;
     };
-    quad(b.x0 + 1.0f, b.y0 + 1.0f, b.x1 - 1.0f, b.y1 - 1.0f, kDragBoxFill);
-    quad(b.x0, b.y0, b.x1, b.y0 + 1.0f, kDragBoxOutline);                                      // top
-    if (b.y1 - 1.0f > b.y0) quad(b.x0, b.y1 - 1.0f, b.x1, b.y1, kDragBoxOutline);              // bottom
-    quad(b.x0, b.y0 + 1.0f, b.x0 + 1.0f, b.y1 - 1.0f, kDragBoxOutline);                        // left
-    if (b.x1 - 1.0f > b.x0) quad(b.x1 - 1.0f, b.y0 + 1.0f, b.x1, b.y1 - 1.0f, kDragBoxOutline);  // right
+    quad(b.x0 + 1.0f, b.y0 + 1.0f, b.x1 - 1.0f, b.y1 - 1.0f, colors.fill);
+    quad(b.x0, b.y0, b.x1, b.y0 + 1.0f, colors.outline);                                      // top
+    if (b.y1 - 1.0f > b.y0) quad(b.x0, b.y1 - 1.0f, b.x1, b.y1, colors.outline);              // bottom
+    quad(b.x0, b.y0 + 1.0f, b.x0 + 1.0f, b.y1 - 1.0f, colors.outline);                        // left
+    if (b.x1 - 1.0f > b.x0) quad(b.x1 - 1.0f, b.y0 + 1.0f, b.x1, b.y1 - 1.0f, colors.outline);  // right
     return n;
 }
 
@@ -863,7 +871,8 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
                 const Vec2f sz = c.size.x > 0 && c.size.y > 0 ? c.size : Vec2f{200.0f, 200.0f};
                 Vec2f mn, mx;
                 advisor_movie_rect(p.center, frame.advisor_offset, sz, mn, mx);  // #725 CB_Movie_Offset
-                add_movie_quad(dl_, layer_of(c, p), mn, mx, static_cast<uint16_t>(frame.advisor_page), frame.advisor_alpha);
+                add_movie_quad(dl_, layer_of(c, p), mn, mx, static_cast<uint16_t>(frame.advisor_page), frame.advisor_alpha,
+                               frame.advisor_color);  // #734 CB_Movie_Color
                 stats_.advisor_movie = true;
             }
         }
@@ -871,7 +880,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         build_wings(frame);
         build_pause_banner(frame);
         // legacy docs/re/UI.md §1.1 5h: the drag rectangle is queued with the main HUD pass (not while the interface is hidden).
-        if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect) > 0;
+        if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect, kDragBoxLayer, frame.drag_colors) > 0;
         // #71 t06 (legacy docs/re/HUD_GAPS.md §2.1 [H]): no component tooltip while a HUD modal is up (HUD +0x26a0 > 0: the
         // pause shell - here the pause banner).
         tooltip_modal_ = frame.dialog_has_focus || (frame.paused && frame.pause_banner);

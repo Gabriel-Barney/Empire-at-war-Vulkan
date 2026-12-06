@@ -179,7 +179,9 @@ bool add_atlas_quad_turned(HudDrawList& dl, uint32_t layer, HudList list, const 
                            Vec2f fallback_size = {});
 // A movie frame on a HUD / 2D-scene list (STRATEGIC_GAPS §7.3 [H]): colour (1,1,1,1), PrimAlpha (straight alpha) for an
 // alpha movie (Movies.xml Alpha), PrimOpaque otherwise. `min` / `max` canvas corners (+Y up), `page` the texture page.
-void add_movie_quad(HudDrawList& dl, uint32_t layer, Vec2f min, Vec2f max, uint16_t page, bool alpha);
+// `color`: the quad's tint (#734 the command-bar advisor movie: CB_Movie_Color).
+void add_movie_quad(HudDrawList& dl, uint32_t layer, Vec2f min, Vec2f max, uint16_t page, bool alpha,
+                    Rgba8 color = {255, 255, 255, 255});
 // #725 (command-bar movie open 0x2fc7a0 [H]): the advisor / story *_Loop movie's offset from its Movie_galactic /
 // Movie_tactical bone: GameConstants CB_Movie_Offset (`cb_movie_offset`, "x y"; FoC "0 200"; unparsable = 0 200 [port])
 // plus the movie's Movies.xml Commandbar_Offset.

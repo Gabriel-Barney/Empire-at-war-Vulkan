@@ -360,6 +360,7 @@ struct TacticalHudFrame {
     int32_t advisor_page = -1;
     bool advisor_alpha = true;
     Vec2f advisor_offset{0.0f, 200.0f};  // #725 advisor_movie_offset (CB_Movie_Offset + Commandbar_Offset)
+    Rgba8 advisor_color{255, 255, 255, 255};  // #734 CB_Movie_Color (HudConstants::cb_movie_color)
     uint8_t faction_alt = 1;        // index into per-faction component lists (Blank_Texture_Name: 0 rebel, 1 empire) [port]
     bool shells_loaded = false;     // shell models drawn by alamo_ui_draw: no [port] 2D placeholder frames
     double time = 0.0;              // wall seconds (tooltip delay, blink, flash)
@@ -434,6 +435,7 @@ struct TacticalHudFrame {
     // original is the POINTER_DRAG_SELECT_MODE cursor (DragSelectPointer_00), drawn by the cursor pass, not here.
     bool drag_select = false;
     DragRect drag_rect;
+    DragBoxColors drag_colors;  // #734 drag_box_colors (Neutral_UI_Color / the local faction's colour)
     std::span<const HudWing> wings;  // [port: Gabriel] squadron wing buttons (HudWing); empty = none
     // [port: Gabriel] fleet groups on in this battle, and the local player's groups (creation order). Off: the bar is the
     // retail one whatever the feed holds.
@@ -683,16 +685,24 @@ private:
     TacticalHudStats stats_;
 };
 
-// Drag-select box (TacticalHudFrame::drag_select). Colours / outline width are not in docs/re: [inferred] from the
-// base-game screenshot (Playtest 3, 41.jpg): a faint grey translucent fill and a 1-pixel light-grey outline, both
+// Drag-select box (TacticalHudFrame::drag_select). #734 colours (0x02ee40 [H]): the outline is the box colour (FoC
+// Neutral_UI_Color 150,150,150,255), the fill its rgb at alpha 0.2 plus a random 0..0.12 flicker per mouse update; the
+// defaults below are the FoC colour without flicker. The 1-pixel outline width is [inferred] (Playtest 3, 41.jpg), both
 // inside drag_select_bounds(rect) (the outline covers the press / cursor pixel rows and columns).
-inline constexpr Rgba8 kDragBoxFill{128, 128, 128, 64};       // [inferred]
-inline constexpr Rgba8 kDragBoxOutline{176, 176, 176, 255};   // [inferred]
+inline constexpr Rgba8 kDragBoxFill{150, 150, 150, 51};
+inline constexpr Rgba8 kDragBoxOutline{150, 150, 150, 255};
+inline constexpr float kDragBoxFlickerMax = 0.12f;  // 0x02ee40: the fill alpha's random addition
+struct DragBoxColors {
+    Rgba8 fill = kDragBoxFill, outline = kDragBoxOutline;
+};
+// outline = `color`; fill = its rgb at alpha (0.2 + flicker) x 255 (flicker clamped to 0..kDragBoxFlickerMax).
+DragBoxColors drag_box_colors(Rgba8 color, float flicker);
 inline constexpr uint32_t kDragBoxLayer = 9;                  // [inferred] over the shells / panels, under tooltips (10)
 // Appends the fill and the four outline quads (Alpha list, white page) to `dl` on `layer`; returns the quads added
 // (0 for an empty canvas). Fill first, then top, bottom, left, right edges; edges collapse into the fill when the box
 // is narrower than two pixels.
-uint32_t add_drag_box(HudDrawList& dl, const HudCanvas& canvas, const DragRect& rect, uint32_t layer = kDragBoxLayer);
+uint32_t add_drag_box(HudDrawList& dl, const HudCanvas& canvas, const DragRect& rect, uint32_t layer = kDragBoxLayer,
+                      const DragBoxColors& colors = {});
 
 // Decimal with thousands separators ("13,000", "-1,250") (original screenshots; the HUD credits text 0x3e6dc0 groups too [H]).
 std::u32string hud_thousands(int64_t v);

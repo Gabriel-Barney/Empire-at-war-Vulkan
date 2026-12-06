@@ -188,6 +188,7 @@ bool App::render_frame() {
         gf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;  // FIXPASS_GALACTIC §4.2: Movie_galactic
         gf.advisor_alpha = advisor_movie_.alpha();
         gf.advisor_offset = advisor_offset();  // #725
+        gf.advisor_color = hud_consts_.cb_movie_color;  // #734 CB_Movie_Color
         ui_.galactic_hud.build(gf);
         // The shells the build wants shown (organiser, the two battle-prompt shells); re-applied to the layout on a change.
         bool shells_changed = false;

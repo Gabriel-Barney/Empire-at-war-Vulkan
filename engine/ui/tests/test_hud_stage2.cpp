@@ -2410,6 +2410,36 @@ void test_drag_box() {
                near2(fb.y, pb.y1 - 1, 0.01f));
         for (size_t i = 1; i < 5; ++i) CHECK2(q[i].color == kDragBoxOutline);
     }
+    {  // #734 (0x02ee40): Neutral_UI_Color outline, the fill at alpha 0.2 + flicker (<= 0.12)
+        // ledger: verifies GameConstants.Neutral_UI_Color
+        // ledger: verifies GameConstants.Use_Neutral_UI_Color
+        const HudConstants h0{};
+        CHECK2(h0.use_neutral_ui_color && h0.neutral_ui_color == (Rgba8{150, 150, 150, 255}));
+        const DragBoxColors d0 = drag_box_colors(h0.neutral_ui_color, 0.0f);
+        CHECK2(d0.outline == kDragBoxOutline && d0.fill == kDragBoxFill && kDragBoxFill.a == 51);
+        CHECK2(drag_box_colors(h0.neutral_ui_color, 0.12f).fill.a == 82 && drag_box_colors(h0.neutral_ui_color, 5.0f).fill.a == 82);
+        const data::XmlDocument nd = data::XmlDocument::parse(std::string_view(
+            "<GameConstants><Use_Neutral_UI_Color>False</Use_Neutral_UI_Color>"
+            "<Neutral_UI_Color>10, 20, 30, 200</Neutral_UI_Color></GameConstants>"));
+        const HudConstants hn = hud_constants_from(nd.root());
+        CHECK2(!hn.use_neutral_ui_color && hn.neutral_ui_color == (Rgba8{10, 20, 30, 200}));
+        HudDrawList cl;
+        const DragBoxColors dc = drag_box_colors(hn.neutral_ui_color, 0.0f);
+        CHECK2(add_drag_box(cl, hud.canvas(), DragRect{10, 10, 60, 40}, kDragBoxLayer, dc) == 5);
+        const auto cq = cl.items(kDragBoxLayer, HudList::Alpha);
+        CHECK2(cq.size() == 5 && cq[0].color == (Rgba8{10, 20, 30, 51}) && cq[1].color == hn.neutral_ui_color);
+    }
+    {  // #734 CB_Movie_Color (0x2fc7a0): FoC 255 255 255 220 (space separated); the advisor quad takes it
+        // ledger: verifies GameConstants.CB_Movie_Color
+        CHECK2(HudConstants{}.cb_movie_color == (Rgba8{255, 255, 255, 220}));
+        const data::XmlDocument md = data::XmlDocument::parse(std::string_view(
+            "<GameConstants><CB_Movie_Color>255 128 64 200</CB_Movie_Color></GameConstants>"));
+        const Rgba8 mc = hud_constants_from(md.root()).cb_movie_color;
+        CHECK2(mc == (Rgba8{255, 128, 64, 200}));
+        HudDrawList ml;
+        add_movie_quad(ml, 0, {0, 0}, {10, 10}, 20, true, mc);
+        CHECK2(ml.items(0, HudList::Alpha).size() == 1 && ml.items(0, HudList::Alpha)[0].color == mc);
+    }
     // The release selects what the drawn box covers: a unit projected in the box's last pixel column is in, one pixel
     // further right is out (box_select over the same DragRect).
     tactical::TreeSet trees(1);

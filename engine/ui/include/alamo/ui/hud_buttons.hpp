@@ -248,6 +248,12 @@ struct HudConstants {
     std::string waypoint_texture = "w_generic_white.tga";
     float waypoint_gap_length = 5.0f;                 // WaypointLineLandGapLength
     float waypoint_dash_velocity = 1.0f;              // WaypointLineLandDashVelocity
+    // #734 the tactical drag box (0x030fc0 / 0x039420 -> 0x02ee40 [H]): Use_Neutral_UI_Color picks Neutral_UI_Color, else the
+    // local faction's colour (0x33e340); drag_box_colors makes the outline and fill from it.
+    bool use_neutral_ui_color = true;                 // Use_Neutral_UI_Color (FoC True)
+    Rgba8 neutral_ui_color{150, 150, 150, 255};       // Neutral_UI_Color (FoC 150,150,150,255)
+    // #734 CB_Movie_Color (0x2fc7a0 [H]): the command-bar advisor movie quad's colour (FoC 255 255 255 220).
+    Rgba8 cb_movie_color{255, 255, 255, 220};
     DefaultFonts fonts;                               // the GameConstants default fonts (FontCache::set_defaults)
     float text_reveal_rate = 120.0f;                  // Text_Reveal_Rate (story text typewriter, chars / s)
     // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q2): Num_Structures_For_Medium_Planet_Name / _Large_ (planet_label_class)
