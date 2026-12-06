@@ -2237,6 +2237,13 @@ static void test_blob_shadows() {
                   d[1] == 0.0f && d[2] == 1.0f);
         }
     }
+    {  // #733 Tread_Scroll_Rate on the TREAD_SCROLL types (T4B_Tank 0.167, MPTL 0.12); 0 without the behaviour
+        // ledger: verifies GameObjectType.Tread_Scroll_Rate
+        const objects::TypeIndex t4b = real.find("T4B_Tank"), mptl = real.find("MPTL");
+        CHECK(t4b != objects::kNone && mptl != objects::kNone);
+        if (t4b != objects::kNone && mptl != objects::kNone)
+            CHECK(real[t4b].tread_scroll_rate == 0.167f && real[mptl].tread_scroll_rate == 0.12f && real[scout].tread_scroll_rate == 0.0f);
+    }
     {  // mcx4 t15 (legacy docs/re/MCX4_T15_RE_ANSWERS.md): Exclude_From_Distance_Fade (Prop_Rock_Cluster_02 true) -> no fade cull
         // ledger: verifies GameObjectType.Exclude_From_Distance_Fade
         const objects::TypeIndex rock = real.find("Prop_Rock_Cluster_02");
@@ -2385,6 +2392,64 @@ static void test_shield_look() {
     CHECK(!hidden(3));
 }
 
+// #733 TREAD_SCROLL (0x629760): each tread's UVOffset.x grows by its point's move along the facing x Tread_Scroll_Rate,
+// wrapped into [0, 1]; turning in place moves the two treads opposite ways.
+static void test_tread_scroll() {
+    const float rate = 0.5f;
+    {
+        const assets::Mat3x4 prev = render::object_transform(Vec3{0, 0, 0}, Vec3{1, 0, 0}, 1.0f);
+        const assets::Mat3x4 fwd = render::object_transform(Vec3{0.5f, 0, 0}, Vec3{1, 0, 0}, 1.0f);  // 0.5 forward
+        CHECK(std::fabs(render::tread_scroll_step(prev, fwd, 10.0f, 1.0f, rate, 0.0f) - 0.25f) < 1e-5f);
+        CHECK(std::fabs(render::tread_scroll_step(prev, fwd, 10.0f, -1.0f, rate, 0.0f) - 0.25f) < 1e-5f);
+        const assets::Mat3x4 back = render::object_transform(Vec3{-0.5f, 0, 0}, Vec3{1, 0, 0}, 1.0f);
+        CHECK(std::fabs(render::tread_scroll_step(prev, back, 10.0f, 1.0f, rate, 0.1f) - 0.85f) < 1e-5f);  // -0.15 wraps
+        CHECK(std::fabs(render::tread_scroll_step(prev, fwd, 10.0f, 1.0f, rate, 0.9f) - 0.15f) < 1e-5f);   // 1.15 wraps
+        const float a = 0.02f;  // turn left in place: the left tread (local +X) goes back, the right one forward
+        const assets::Mat3x4 turn = render::object_transform(Vec3{0, 0, 0}, Vec3{std::cos(a), std::sin(a), 0}, 1.0f);
+        const float l = render::tread_scroll_step(prev, turn, 10.0f, 1.0f, rate, 0.5f);
+        const float r = render::tread_scroll_step(prev, turn, 10.0f, -1.0f, rate, 0.5f);
+        CHECK(l < 0.5f && r > 0.5f && std::fabs((0.5f - l) - (r - 0.5f)) < 1e-4f && std::fabs(r - 0.5f - 0.1f) < 2e-3f);
+    }
+    const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
+    std::string err;
+    const auto w = render::make_synthetic_sim_world(dir, &err);
+    CHECK(w != nullptr);
+    if (!w) return;
+    render::SnapshotTypeTable table;
+    table.build(w->types, objects::ModeKind::Land);
+    CHECK(table[0].tread_scroll_rate == 0.0f);  // no TREAD_SCROLL behaviour
+    table.set_tread_scroll_rate(0, rate);
+    auto ma = std::make_shared<assets::ModelAsset>(*three_bone_model());
+    ma->name = "R5_TREADS.ALO";
+    ma->proxies.clear();
+    ma->skeleton.bind_local[1].m[0][3] = 10.0f;  // B1 on the left (+X), B2 on the right
+    ma->skeleton.bind_local[2].m[0][3] = -10.0f;
+    ma->skeleton.finalize();
+    ma->meshes[0].name = "tread_l";  // any case
+    ma->meshes[1].name = "Tread_R";
+    render::GpuModel gm;
+    gm.asset = ma;
+    gm.mesh_hidden.assign(3, 0);
+    FakeModels models;
+    models.model = &gm;
+    render::SimInstanceBuilder b(table);
+    render::InterpolatedFrame f;
+    f.tick = 1;
+    f.objects = {sobj(9, 0)};
+    std::vector<render::Instance> main, bg;
+    render::SimInstanceStats st;
+    b.build(f, models, main, bg, &st);  // the first frame only takes the transform
+    CHECK(main.size() == 1 && main[0].param_overrides.size() == 2 && main[0].param_overrides[0].mesh == 0 &&
+          main[0].param_overrides[1].mesh == 1 && main[0].param_overrides[0].param == "UVOffset" &&
+          main[0].param_overrides[0].value.x == 0.0f && st.treads_scrolled == 1);
+    // The axis is the unnormalised matrix column (retail), so the step is move x the type's scale x rate: keep it under 1.
+    const float move = 0.4f / table[0].scale, want = move * table[0].scale * rate;  // 0.2
+    f.objects[0].position = {move, 0, 0};
+    b.build(f, models, main, bg, &st);
+    CHECK(main.size() == 1 && main[0].param_overrides.size() == 2 && std::fabs(main[0].param_overrides[0].value.x - want) < 1e-5f &&
+          std::fabs(main[0].param_overrides[1].value.x - want) < 1e-5f && std::fabs(want - 0.2f) < 1e-5f);
+}
+
 static void test_script_emitters() {
     const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
     std::string err;
@@ -2481,6 +2546,7 @@ int main() {
     test_builder();
     test_script_emitters();
     test_shield_look();
+    test_tread_scroll();
     test_oi_builder();
     test_stage2_builder();
     test_stealth_spring();

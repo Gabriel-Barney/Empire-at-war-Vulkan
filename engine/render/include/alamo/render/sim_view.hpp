@@ -83,6 +83,7 @@ struct SimInstanceStats {
     uint32_t hidden_proxies = 0;       // #1294 particle proxies hidden by the proxy source (a spent flame thrower)
     uint32_t shield_meshes = 0;        // #733 meshes a shield look showed or hid (base-shield dome, Shield_Sub_Mesh)
     uint32_t shield_colored = 0;       // #733 base-shield generators drawn with a Shield_*_Color
+    uint32_t treads_scrolled = 0;      // #733 TREAD_SCROLL objects drawn with their treads' UVOffset
     uint32_t attachment_posed = 0;  // R3 T6: Model_To_Attach instances posed by the scene-model source
     uint32_t holsters_posed = 0;    // #728: objects with a moved HOLSTER_WEAPON bone
     uint32_t turrets_posed = 0;     // #728: Model_To_Attach instances with a turned turret / barrel bone
@@ -235,6 +236,9 @@ private:
         std::vector<uint8_t> combined;    // R3: hardpoint mask & bone visibility & muzzles (storage for Instance::mesh_hidden)
         bool use_combined = false;
         std::vector<MaterialParamOverride> overrides;  // #733 storage for Instance::param_overrides
+        assets::Mat3x4 tread_prev;                     // #733 TREAD_SCROLL: the transform drawn last
+        float tread_offset[2] = {0.0f, 0.0f};          // Tread_L / Tread_R UVOffset.x
+        bool tread_init = false;
         std::vector<float> glow_color;    // #76 t01: per proxy, the engine glow tint (storage for Instance::proxy_color)
         float glow_seconds = 0.0f;        // #76 t01: its smoothing
         std::vector<std::vector<uint8_t>> attach_masks;  // R3: per hardpoint, muzzle mask of its Model_To_Attach
@@ -290,6 +294,13 @@ bool projectile_laser(const SnapshotProjectile& p, const SnapshotTypeInfo& type,
 // HIDE_WHEN_FOGGED for projectiles (every shipped projectile type has it): hidden while its position is fogged for the
 // local player (fog_point_visible on the frame's fog input; no fog -> visible).
 bool projectile_fogged(const InterpolatedFrame& frame, const SnapshotProjectile& p);
+
+// #733 TREAD_SCROLL (0x629760 [H]): one step of a tread's UVOffset.x. `d` is the distance from the model's root to its
+// Tread_L sub-object (0x629cc0, world units). The tread's point is `side` x d on the object matrix's local X axis (left,
+// the matrix carries the fixed Rz(90) of 0x3ac530). Its move from `prev` to `cur`, projected on -Y of `cur` (the
+// facing, unnormalised as retail), times `rate` (Tread_Scroll_Rate), is added to `offset`, which then wraps into
+// [0, 1]. Tread_L takes side +1 and Tread_R side -1.
+float tread_scroll_step(const assets::Mat3x4& prev, const assets::Mat3x4& cur, float d, float side, float rate, float offset);
 
 // ---- Camera input (the contract with engine/ui's camera control, P1): camera parameters in, view out.
 // The UI owns input and produces CameraParams every frame; the renderer only turns them into matrices.

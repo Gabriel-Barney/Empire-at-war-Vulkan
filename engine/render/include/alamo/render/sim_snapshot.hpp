@@ -129,6 +129,9 @@ struct SnapshotTypeInfo {
     float shield_upgraded_color[4] = {1.0f, 0.0f, 1.0f, 1.0f};
     // #733 Shield_Sub_Mesh (+0x23c0): the sub-mesh a shielded unit hides while its shield is down (0x549810 [H]); "" = none.
     std::string shield_sub_mesh;
+    // #733 Tread_Scroll_Rate (+0x1b6c, constructor default 0.167) of a type with the TREAD_SCROLL behaviour (0x629760 [H]);
+    // 0 for every other type.
+    float tread_scroll_rate = 0.0f;
 };
 
 // Current _ALT index for a health fraction (SnapshotObject::alt), TACTICAL_GAPS §6.3 (0x3ac290) [H]: walk EVERY
@@ -232,6 +235,7 @@ public:
         }
         info_[t].shield_sub_mesh = std::move(sub_mesh);
     }
+    void set_tread_scroll_rate(objects::TypeIndex t, float rate) { info_[t].tread_scroll_rate = rate; }  // tests / tools
     const std::array<materials::float4, 9>& palette() const { return palette_; }
     // Type by name (case-insensitive), objects::kNone when unknown.
     objects::TypeIndex find(std::string_view name) const;
