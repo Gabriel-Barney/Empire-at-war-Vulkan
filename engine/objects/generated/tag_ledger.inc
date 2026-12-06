@@ -1459,7 +1459,7 @@
 {"GameConstants", "Depleted_Shield_Disable_Time", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Depleted_Shield_Damage_Increment", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Depleted_Shield_Regen_Cap", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
-{"GameConstants", "Nebula_Effect_Color", 0x16, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "Nebula_Effect_Color", 0x16, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Base_Shield_Speed_Modifier", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Base_Shield_Vulnerability_Modifier", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Hardpoint_Recharge_Cutoff_For_Opportunity_Fire", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},

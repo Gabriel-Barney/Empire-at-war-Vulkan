@@ -20,6 +20,7 @@
 #include "alamo/sim/battle_read_view.hpp"  // #812: the battle readers take the battle read view
 #include "alamo/tactical/abilities/ability_system.hpp"  // R4 ability effects, R5 stealth (const queries only)
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/abilities/space_fields.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"      // R5 hardpoint events
 #endif
 
@@ -785,6 +786,21 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
         }
         if (stealth_applied) o.flags = static_cast<uint8_t>(o.flags | kSnapStealthMeshes);
         else if (stealth_broken) o.stealth_time = kStealthBreakFade;
+    }
+    // #734 0x437b60 [H]: a space combat unit (unit data +0xf0) inside a nebula field - not the field object itself.
+    if (battle.is_space() && cs) {
+        const std::span<const tactical::abilities::SpaceField> fields = battle.space_fields();
+        for (SnapshotObject& o : snap.objects) {
+            if ((o.flags & kSnapCorpse) != 0 || !cs->has_unit(o.id)) continue;
+            for (const tactical::abilities::SpaceField& f : fields) {
+                if ((f.kinds & tactical::abilities::kFieldNebula) == 0 || f.id == o.id) continue;
+                const float dx = o.position.x - f.x, dy = o.position.y - f.y;
+                if (dx * dx + dy * dy <= f.radius * f.radius) {
+                    o.in_nebula = true;
+                    break;
+                }
+            }
+        }
     }
     // bkx1 t05 (BKX1_RENDER_RE §1.2): the engine glow inputs of every space unit with the SimpleSpace locomotor
     // (its service runs for corvettes, frigates, capitals and transports; #76 t01 checks the token): engines off (a
