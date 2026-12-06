@@ -920,6 +920,28 @@ static void test_lua_functions() {
     CHECK(!is_good_against(ct, "Empire_Tank", 0x2, 0x2));
     CHECK(is_good_against(ct, "Empire_Tank", 0x2, 0x3));  // max over the bits
     CHECK(!is_good_against(ct, "Rebel_Trooper", 0x1, 0x1));
+    {
+        // #1306: FoC's PGAICommands.lua Infantry / Vehicle rows. BusyTacticalFreeStore.lua Service_Attack skips a nearest
+        // enemy that Is_Good_Against the idle unit: an AT_AT_Walker (Vehicle | AntiInfantry | AntiVehicle | AntiStructure |
+        // AntiAir) is good against infantry (mean(4.0, 0.5) = 2.25), infantry is not good against it (Vehicle row: 0.25).
+        constexpr uint64_t kInf = 0x1, kVeh = 0x2, kAir = 0x4, kStr = 0x8, kHero = 0x10, kAInf = 0x100, kAVeh = 0x200,
+                           kAStr = 0x400, kAAir = 0x800;
+        galactic::ContrastTable foc;
+        galactic::ContrastRow r;
+        r.enemy = "Infantry";
+        r.enemy_mask = kInf;
+        r.friendly = {{"AntiInfantry", kAInf, 4.0f}, {"Vehicle", kVeh, 0.5f}, {"Infantry", kInf, 1.0f},
+                      {"Air", kAir, 1.0f}, {"Structure", kStr, 1.0f}, {"LandHero", kHero, 4.0f}};
+        foc.rows.push_back(r);
+        r.enemy = "Vehicle";
+        r.enemy_mask = kVeh;
+        r.friendly = {{"AntiVehicle", kAVeh, 4.0f}, {"Infantry", kInf, 0.25f}, {"Vehicle", kVeh, 1.0f},
+                      {"Air", kAir, 1.0f}, {"Structure", kStr, 1.0f}, {"LandHero", kHero, 2.0f}};
+        foc.rows.push_back(r);
+        const uint64_t at_at = kVeh | kAInf | kAVeh | kAStr | kAAir;
+        CHECK(is_good_against(foc, "AT_AT_Walker", at_at, kInf));
+        CHECK(!is_good_against(foc, "Rebel_Trooper", kInf, at_at));
+    }
     // a2l t03 (A2L_T03_RE_ANSWERS Q6.4): the weight is 0x5f1f90 (ai_weight: the mean of the matching weights != 1.0), not
     // the first match, and a row is selected by its exact key 1 << bit.
     ct.rows[0].friendly.push_back({"Heavy", 0x4, 0.25f});
