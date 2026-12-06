@@ -19,6 +19,7 @@ inline constexpr float kSpringDt = 1.0f / 30.0f;       // global frame time floa
 inline constexpr float kStealthTintMin = 0.01f;        // the model colour callback applies the tint above this (0x3a0c20)
 inline constexpr float kFogSpringTime = 0.25f;         // HideWhenFogged smooth time: omega = 2 x 4.0 = 8 / s (ctor 0x53da00)
 inline constexpr uint64_t kSpringMaxSteps = 600;       // 20 s of ticks: any longer gap is converged anyway
+inline constexpr float kNebulaFadeTime = 0.5f;         // #734 [port] the in-nebula factor's smooth time (0x437b60 rate untraced)
 
 struct SmoothSpring {
     float value = 0.0f;

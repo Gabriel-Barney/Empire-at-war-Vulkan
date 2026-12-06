@@ -86,6 +86,7 @@ struct SimInstanceStats {
     uint32_t stealthed = 0;         // R5: drawn with the stealth mesh swap (kSnapStealthMeshes)
     uint32_t stealth_tinted = 0;    // R5: drawn with the Stealth_Color multiply (spring value > 0.01)
     uint32_t bribed_tinted = 0;     // #732: drawn with the owner faction's Bribed_Color multiply
+    uint32_t nebula_tinted = 0;     // #734: drawn with the Nebula_Effect_Color fade (factor > 0.01)
     uint32_t stealth_hardpoints_hidden = 0;  // R5: hardpoint meshes / attached models hidden by stealth
     uint32_t stealth_no_shadow = 0; // R5: drawn without the shadow caster (stealth shadow bit lost)
     uint32_t projectiles = 0;       // projectiles in the frame
@@ -157,6 +158,15 @@ public:
     // (SnapshotObject::bribed) draws with LIGHT_SCALE x its owner's entry, after the stealth tint. By owner (player index);
     // an owner without an entry is not tinted.
     void set_bribed_colors(std::vector<materials::float4> by_owner) { bribed_colors_ = std::move(by_owner); }
+    // #734 GameConstants Nebula_Effect_Color (colour callback 0x3a0c20, space branch [H]): an object's in-nebula factor f
+    // follows SnapshotObject::in_nebula (1 / 0) with a critically damped spring (0x437b60; smooth time kNebulaFadeTime
+    // [port: the original's rate field +0x12c is not traced]), stepped once per new sim tick; while f > 0.01 LIGHT_SCALE.rgba
+    // is multiplied by lerp(1, color, f). FoC (1, 1, 1, 64/255): a unit in a nebula fades to a quarter opacity. Unset: off.
+    void set_nebula_color(const materials::float4& color) {
+        nebula_color_ = color;
+        nebula_on_ = true;
+    }
+    float nebula_factor(objects::ObjectId id) const;  // 0 when unknown
     void set_light_pulses(const std::map<uint64_t, LightPulse>* pulses, double now) {
         pulses_ = pulses;
         pulse_now_ = now;
@@ -211,6 +221,9 @@ private:
         StealthFx stealth;                // R5: stealth tint spring + shadow bit
         uint64_t stealth_tick = 0;        // R5: frame tick of the last stealth step
         bool stealth_init = false;
+        SmoothSpring nebula;              // #734 the in-nebula factor (0x437b60)
+        uint64_t nebula_tick = 0;
+        bool nebula_init = false;
         int alt = 0;                      // R1: applied _ALT index (obj +0x300 / model +0xc4)
         std::vector<uint8_t> combined;    // R3: hardpoint mask & bone visibility & muzzles (storage for Instance::mesh_hidden)
         bool use_combined = false;
@@ -241,6 +254,8 @@ private:
     objects::ObjectId hover_ = objects::kNoObjectId;  // set_hover
     const std::map<uint64_t, LightPulse>* pulses_ = nullptr;  // set_light_pulses
     std::vector<materials::float4> bribed_colors_;            // set_bribed_colors
+    materials::float4 nebula_color_{1, 1, 1, 1};              // set_nebula_color
+    bool nebula_on_ = false;
     double pulse_now_ = 0.0;
     float hover_scale_ = 1.5f;
     AttachmentPoseSource attach_pose_;  // R3 T6

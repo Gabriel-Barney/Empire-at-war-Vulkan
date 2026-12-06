@@ -1079,6 +1079,29 @@ static void test_battle_health() {
     CHECK(s.objects[1].health_fraction == 1.0f);                                            // repaired
     CHECK(s.objects[2].health_fraction == 1.0f && s.objects[2].health == 1000.0f);          // not a combat unit
     CHECK(s.objects[3].health_fraction == 1.0f);                                            // corpse
+    {  // #734 0x437b60: a space combat unit inside a nebula field (not the field, not a non-unit, not a corpse)
+        tactical::abilities::SpaceField neb;
+        neb.id = 99;
+        neb.kinds = tactical::abilities::kFieldNebula;
+        neb.x = 100.0f;
+        neb.y = 0.0f;
+        neb.radius = 50.0f;
+        tactical::abilities::SpaceField ion = neb;
+        ion.id = 98;
+        ion.kinds = tactical::abilities::kFieldIonStorm;
+        ion.x = -100.0f;
+        v.fields = {neb, ion};
+        s.objects[0].position = {120.0f, 10.0f, 0.0f};   // inside the nebula
+        s.objects[1].position = {-100.0f, 0.0f, 0.0f};   // inside the ion storm only
+        s.objects[2].position = {100.0f, 0.0f, 0.0f};    // not a combat unit
+        render::apply_battle_state(v, s, nullptr, nullptr);
+        CHECK(!s.objects[0].in_nebula);  // land: no nebula state
+        v.space = true;
+        render::apply_battle_state(v, s, nullptr, nullptr);
+        CHECK(s.objects[0].in_nebula && !s.objects[1].in_nebula && !s.objects[2].in_nebula && !s.objects[3].in_nebula);
+        v.space = false;
+        v.fields.clear();
+    }
     std::printf("  battle health: fraction %.3f after a 60%% hit\n", s.objects[0].health_fraction);
 }
 

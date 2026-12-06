@@ -99,6 +99,11 @@ float SimInstanceBuilder::fog_alpha(objects::ObjectId id) const {
     return it == states_.end() ? 1.0f : it->second.fog_alpha;
 }
 
+float SimInstanceBuilder::nebula_factor(objects::ObjectId id) const {
+    const auto it = states_.find(id);
+    return it == states_.end() ? 0.0f : std::clamp(it->second.nebula.value, 0.0f, 1.0f);
+}
+
 float SimInstanceBuilder::stealth_value(objects::ObjectId id) const {
     const auto it = states_.find(id);
     return it == states_.end() ? 0.0f : it->second.stealth.value();
@@ -198,6 +203,16 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
             }
             s.stealth_tick = frame.tick;
         }
+        {  // #734 the in-nebula factor (0x437b60): a new object starts converged
+            const float target = o.in_nebula ? 1.0f : 0.0f;
+            if (!s.nebula_init) {
+                s.nebula = SmoothSpring{target, 0.0f};
+                s.nebula_init = true;
+            } else if (frame.tick > s.nebula_tick) {
+                smooth_damp_steps(s.nebula, target, kNebulaFadeTime, frame.tick - s.nebula_tick);
+            }
+            s.nebula_tick = frame.tick;
+        }
         s.use_combined = false;
         if (o.flags & kSnapContained) {
             ++st.contained;
@@ -253,6 +268,12 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
             const materials::float4& c = bribed_colors_[static_cast<size_t>(o.owner)];
             in.light_scale = {in.light_scale.x * c.x, in.light_scale.y * c.y, in.light_scale.z * c.z, in.light_scale.w * c.w};
             ++st.bribed_tinted;
+        }
+        if (const float nf = std::clamp(s.nebula.value, 0.0f, 1.0f); nebula_on_ && nf > 0.01f) {  // #734 (0x3a0c20, space)
+            const auto k = [nf](float c) { return 1.0f + (c - 1.0f) * nf; };
+            in.light_scale = {in.light_scale.x * k(nebula_color_.x), in.light_scale.y * k(nebula_color_.y),
+                              in.light_scale.z * k(nebula_color_.z), in.light_scale.w * k(nebula_color_.w)};
+            ++st.nebula_tinted;
         }
         if (pulses_)  // a running light effect replaces the colour multiplier's RGB
             if (const auto it = pulses_->find(static_cast<uint64_t>(o.id)); it != pulses_->end()) {

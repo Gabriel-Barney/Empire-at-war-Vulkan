@@ -2004,6 +2004,32 @@ static void test_stealth_builder() {
         render::SimInstanceStats bst;
         bb.build(bf, models, main, bg, &bst);
         CHECK(bst.bribed_tinted == 2);  // owner 5 has no entry; owner 0's white entry still counts
+        {  // #734 Nebula_Effect_Color (0x3a0c20): an object in a nebula fades towards the colour (FoC alpha 64/255)
+            // ledger: verifies GameConstants.Nebula_Effect_Color
+            render::SimInstanceBuilder nb(bt);
+            const materials::float4 nc{1.0f, 1.0f, 1.0f, 64.0f / 255.0f};
+            render::InterpolatedFrame nfr;
+            nfr.objects = {sobj(1, 0), sobj(2, 10)};
+            nfr.objects[0].in_nebula = true;  // already inside when first seen: converged
+            nfr.tick = 1;
+            std::vector<render::Instance> nm, nbg;
+            render::SimInstanceStats ns;
+            nb.build(nfr, models, nm, nbg, &ns);
+            CHECK(ns.nebula_tinted == 0 && nb.nebula_factor(1) == 1.0f);  // no colour set: off
+            nb.set_nebula_color(nc);
+            nfr.tick = 2;
+            nb.build(nfr, models, nm, nbg, &ns);
+            CHECK(ns.nebula_tinted == 1 && nm.size() == 2);
+            if (nm.size() == 2) CHECK(std::fabs(nm[0].light_scale.w - nc.w) < 1e-5f && nm[0].light_scale.x == 1.0f && nm[1].light_scale.w == 1.0f);
+            nfr.objects[1].in_nebula = true;  // enters: the factor rises over ticks, not at once
+            nfr.tick = 3;
+            nb.build(nfr, models, nm, nbg, &ns);
+            const float f1 = nb.nebula_factor(2);
+            CHECK(f1 > 0.0f && f1 < 1.0f);
+            nfr.tick = 3 + 300;  // 10 s later: converged
+            nb.build(nfr, models, nm, nbg, &ns);
+            CHECK(nb.nebula_factor(2) > 0.99f && ns.nebula_tinted == 2);
+        }
         CHECK(main.size() == 4);
         if (main.size() == 4) {
             CHECK(std::fabs(main[0].light_scale.x - uw.x) < 1e-5f && std::fabs(main[0].light_scale.z - uw.z) < 1e-5f);

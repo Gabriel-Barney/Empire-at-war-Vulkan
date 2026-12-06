@@ -506,6 +506,13 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         }
         builder_->set_bribed_colors(std::move(bribed));
     }
+    {  // #734 GameConstants Nebula_Effect_Color (0x3a0c20 space branch [H]; 0x16 RGBA / 255, FoC 255,255,255,64)
+        // ledger: consumes GameConstants.Nebula_Effect_Color
+        float c[4] = {255, 255, 255, 64};
+        const data::XmlNode& root = game_constants(data);
+        if (root) (void)data::parse_floats(root.child_text("Nebula_Effect_Color"), c, 4);
+        builder_->set_nebula_color({c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, c[3] / 255.0f});
+    }
     const std::string map = session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish_map : b->request().map;
     scene_ = std::make_unique<render::MapScene>();
     scene_->set_objects_enabled(false);  // the battle's objects replace the placements
