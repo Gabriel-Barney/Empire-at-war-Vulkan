@@ -123,6 +123,12 @@ struct SnapshotTypeInfo {
     // (0, 0, 0) (the type's default; the max is taken as given).
     bool has_user_bounds = false;
     float user_bound_min[3] = {0, 0, 0}, user_bound_max[3] = {0, 0, 0};
+    // #733 Shield_Normal_Color (+0x21d4) / Shield_Upgraded_Color (+0x21e4): the MeshShield Color of a BASE_SHIELD
+    // generator (0x56b2d0 [H]); the type constructor's defaults are (0, 0, 1, 1) and (1, 0, 1, 1).
+    float shield_normal_color[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    float shield_upgraded_color[4] = {1.0f, 0.0f, 1.0f, 1.0f};
+    // #733 Shield_Sub_Mesh (+0x23c0): the sub-mesh a shielded unit hides while its shield is down (0x549810 [H]); "" = none.
+    std::string shield_sub_mesh;
 };
 
 // Current _ALT index for a health fraction (SnapshotObject::alt), TACTICAL_GAPS §6.3 (0x3ac290) [H]: walk EVERY
@@ -218,6 +224,14 @@ public:
         (force_cloak ? info_[t].has_cloak_color : info_[t].has_stealth_color) = true;
         (force_cloak ? info_[t].cloak_time : info_[t].stealth_time) = seconds;
     }
+    // Tests / tools: a type's #733 shield look (Shield_Normal_Color, Shield_Upgraded_Color, Shield_Sub_Mesh).
+    void set_shield_look(objects::TypeIndex t, const float (&normal)[4], const float (&upgraded)[4], std::string sub_mesh) {
+        for (int k = 0; k < 4; ++k) {
+            info_[t].shield_normal_color[k] = normal[k];
+            info_[t].shield_upgraded_color[k] = upgraded[k];
+        }
+        info_[t].shield_sub_mesh = std::move(sub_mesh);
+    }
     const std::array<materials::float4, 9>& palette() const { return palette_; }
     // Type by name (case-insensitive), objects::kNone when unknown.
     objects::TypeIndex find(std::string_view name) const;
@@ -307,6 +321,9 @@ struct SnapshotObject {
     // apply_battle_state). The colour callback 0x3a0c20 fades it towards Nebula_Effect_Color
     // (SimInstanceBuilder::set_nebula_color). Presentation only, not in digest().
     bool in_nebula = false;
+    // #733 the shield look (kShieldLook* bits; apply_battle_state): a BASE_SHIELD generator's pack (Set_State 0x56b540)
+    // and a shielded unit's shield state (Set_Shield 0x549810). Presentation only, not in digest().
+    uint8_t shield_look = 0;
     // bkx1 t05 (BKX1_RENDER_RE §1): the engine glow inputs of a space unit with a non-fighter locomotor
     // (apply_battle_state): kEngineGlow* bits (hardpoints.hpp), the timed engine disable's frames left (0 = none or
     // permanent) and speed / effective max speed. Presentation only, not in digest().
@@ -314,6 +331,11 @@ struct SnapshotObject {
     uint32_t engine_timer_frames = 0;
     float engine_speed_ratio = 0.0f;
 };
+// #733 SnapshotObject::shield_look bits.
+inline constexpr uint8_t kShieldLookBase = 0x01;      // a BASE_SHIELD generator whose pack was evaluated (state 1 or 2)
+inline constexpr uint8_t kShieldLookBaseOn = 0x02;    // ... and its shield is on (state 1)
+inline constexpr uint8_t kShieldLookUpgraded = 0x04;  // ... and the pack's upgraded byte is set
+inline constexpr uint8_t kShieldLookDown = 0x08;      // a shielded unit at 0 points or locked out (0x549810 state 2)
 // R5 stealth (ABILITIES_HARDPOINTS §3.7, TACTICAL_GAPS §2.3 Force_Cloak): while applied, meshes named BASEMESH are hidden
 // and STEALTH meshes shown. Set by apply_battle_state (AbilitySystem::is_stealthed or an active STEALTH (48) /
 // FORCE_CLOAK (54) unit ability [port: the applied flag SAP +0x2a4 itself is not exposed]).

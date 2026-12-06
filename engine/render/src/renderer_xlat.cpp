@@ -291,6 +291,7 @@ Src param_src(const fx::Parameter& p) {
 // draw; everything else is per material or per frame and lives in the pass's cached register images.
 bool draw_param(const fx::Parameter& p) {
     if (ascii_iequals(p.type.name, "COLORIZATION")) return true;  // team colour override (checked before the engine table)
+    if (instance_overridable_param(p.type.name)) return true;          // #733 Instance::param_overrides
     switch (param_src(p)) {
     case Src::World: case Src::WorldView: case Src::Wvp: case Src::WorldInv: case Src::WorldInvT: case Src::WorldViewInv:
     case Src::EyeObj: case Src::LightScale: case Src::Skin: case Src::L0Obj: return true;
@@ -381,6 +382,12 @@ materials::ParamLookup draw_lookup(const DrawLookupCtx* c) {
             write_vec(tc, out);
             return true;
         }
+        if (c->inst && c->sub && !c->inst->param_overrides.empty())  // #733
+            if (const materials::float4* v = instance_param_override(*c->inst, *c->sub, prm.type.name)) {
+                const float f4[4] = {v->x, v->y, v->z, v->w};
+                write_vec(f4, out);
+                return true;
+            }
         return engine_write(*c->e, c->store, prm, out, static_cast<Src>(code & 0x7F));
     };
 }
@@ -637,7 +644,7 @@ bool RendererCore::translated_constants_slc(const Instance& inst, const GpuSubme
     std::vector<Mat3x4> palette;
     EngineParams e;
     translated_draw_params(inst, g, view, f, palette, e);
-    const DrawLookupCtx ctx{&e, g.params.get(), &inst};
+    const DrawLookupCtx ctx{&e, g.params.get(), &inst, nullptr, nullptr, &g};
     const materials::ParamLookup lookup = draw_lookup(&ctx);
     vs = {};
     ps = {};
@@ -667,10 +674,24 @@ bool RendererCore::translated_constants_cached(const Instance& inst, const GpuSu
     std::vector<Mat3x4> palette;
     EngineParams e;
     translated_draw_params(inst, g, view, f, palette, e);
-    const DrawLookupCtx ctx{&e, g.params.get(), &inst};
+    const DrawLookupCtx ctx{&e, g.params.get(), &inst, nullptr, nullptr, &g};
     const materials::ParamLookup lookup = draw_lookup(&ctx);
     xt_images(t, *slot, fxe, *p.pass, lookup, &vs, &ps, vs_ib, ps_ib);
     return true;
+}
+
+bool instance_overridable_param(std::string_view param) {
+    return ascii_iequals(param, "Color") || ascii_iequals(param, "UVOffset");
+}
+
+const materials::float4* instance_param_override(const Instance& inst, const GpuSubmesh& g, std::string_view param) {
+    const materials::float4* hit = nullptr;
+    for (const MaterialParamOverride& o : inst.param_overrides) {
+        if (o.mesh >= 0 && static_cast<uint32_t>(o.mesh) != g.mesh) continue;
+        if (!o.effect.empty() && !ascii_iequals(o.effect, g.effect_name)) continue;
+        if (ascii_iequals(o.param, param)) hit = &o.value;
+    }
+    return hit;
 }
 
 }  // namespace alamo::render

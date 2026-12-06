@@ -849,6 +849,10 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                 } else {
                     materials::MeshMaterial m = g.material;
                     if (gr.inst->team_color_override) m.colorization = gr.inst->team_color;
+                    for (const MaterialParamOverride& po : gr.inst->param_overrides)  // #733 (instance_param_override order)
+                        if ((po.mesh < 0 || static_cast<uint32_t>(po.mesh) == g.mesh) &&
+                            (po.effect.empty() || ascii_iequals(po.effect, g.effect_name)))
+                            materials::set_mesh_material_param(m, po.param, po.value);
                     m.tex = {packed[0], packed[1], packed[2], packed[3]};
                     mats[i] = m;
                 }
@@ -896,7 +900,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                     }
                     EngineParams ep;
                     translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep);
-                    const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data()};
+                    const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data(), &g};
                     const materials::ParamLookup lookup = draw_lookup(&ctx);
                     xt_images(*xt, *xt->cur, *g.effect->effect, *p.pass, lookup, vsp, psp, static_cast<materials::IntBoolConstants*>(vip),
                               static_cast<materials::IntBoolConstants*>(pip));
@@ -940,7 +944,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                     }
                     EngineParams ep;
                     translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep);
-                    const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data()};
+                    const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data(), &g};
                     const materials::ParamLookup lookup = draw_lookup(&ctx);
                     xt_images(*xt, *xt->cur, *g.effect->effect, *p.pass, lookup, static_cast<materials::VSConstants*>(vsp),
                               static_cast<materials::PSConstants*>(psp), static_cast<materials::IntBoolConstants*>(vip),

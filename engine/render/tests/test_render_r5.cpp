@@ -25,6 +25,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/materials/params.hpp"
 #include "alamo/objects/type_fields.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/render/blob_shadows.hpp"
@@ -33,6 +34,7 @@
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/pipelines.hpp"
 #include "alamo/render/png.hpp"
+#include "alamo/render/renderer.hpp"
 #include "alamo/render/scene_anim.hpp"
 #include "alamo/render/sim_decorations.hpp"
 #include "alamo/render/sim_session.hpp"
@@ -2218,6 +2220,23 @@ static void test_blob_shadows() {
           real[bush].blob_size[1] == 30.0f);
     CHECK(real[scout].blob_material == "Generic_Shadow" && real[scout].blob_below_detail == 3 && real[scout].blob_size[0] == 18.0f &&
           real[scout].blob_size[1] == 7.0f && real[scout].blob_bone == "B_Chest");
+    {  // #733 the shield look from the FoC XML: E_Ground_Base_Shield's two colours, Destroyer_Droid's Shield_Sub_Mesh, and
+       // the type constructor's colours (0, 0, 1, 1) / (1, 0, 1, 1) on a type without them.
+        // ledger: verifies GameObjectType.Shield_Normal_Color
+        // ledger: verifies GameObjectType.Shield_Upgraded_Color
+        // ledger: verifies GameObjectType.Shield_Sub_Mesh
+        const objects::TypeIndex gen = real.find("E_Ground_Base_Shield"), droid = real.find("Destroyer_Droid");
+        CHECK(gen != objects::kNone && droid != objects::kNone);
+        if (gen != objects::kNone && droid != objects::kNone) {
+            const float* n = real[gen].shield_normal_color;
+            const float* u = real[gen].shield_upgraded_color;
+            CHECK(n[0] == 0.2f && n[1] == 0.2f && n[2] == 0.8f && n[3] == 1.0f && u[1] == 0.7f && u[2] == 0.8f);
+            CHECK(real[droid].shield_sub_mesh == "Sphere01" && real[gen].shield_sub_mesh.empty());
+            const float* d = real[scout].shield_upgraded_color;
+            CHECK(real[scout].shield_normal_color[2] == 1.0f && real[scout].shield_normal_color[0] == 0.0f && d[0] == 1.0f &&
+                  d[1] == 0.0f && d[2] == 1.0f);
+        }
+    }
     {  // mcx4 t15 (legacy docs/re/MCX4_T15_RE_ANSWERS.md): Exclude_From_Distance_Fade (Prop_Rock_Cluster_02 true) -> no fade cull
         // ledger: verifies GameObjectType.Exclude_From_Distance_Fade
         const objects::TypeIndex rock = real.find("Prop_Rock_Cluster_02");
@@ -2286,6 +2305,86 @@ static void test_blob_shadows() {
 }
 
 // Lua Show_Emitter's particle prefix groups (BKX1_RENDER_RE §1.1) through the builder's emitter source.
+// #733 the shield look: a BASE_SHIELD generator shows its SHIELD / shield_cone sub-objects while the shield is on and
+// colours its MeshShield materials with Shield_Normal_Color or, upgraded, Shield_Upgraded_Color (Set_State 0x56b540 ->
+// 0x56b2d0); a unit hides its Shield_Sub_Mesh while its shield is down (Set_Shield 0x549810).
+static void test_shield_look() {
+    {  // the per-instance parameter values: the last match of mesh, effect (any case) and name wins
+        render::GpuSubmesh g;
+        g.mesh = 1;
+        g.effect_name = "MESHSHIELD";
+        const render::MaterialParamOverride ov[] = {{-1, "MeshShield", "Color", {1, 0, 0, 1}},
+                                                    {2, "", "Color", {0, 1, 0, 1}},
+                                                    {1, "", "UVOffset", {0.25f, 0, 0, 0}},
+                                                    {-1, "MeshAdditive", "Color", {0, 0, 1, 1}}};
+        render::Instance in;
+        in.param_overrides = ov;
+        const materials::float4* c = render::instance_param_override(in, g, "color");
+        const materials::float4* u = render::instance_param_override(in, g, "UVOFFSET");
+        CHECK(c && c->x == 1.0f && c->y == 0.0f && u && u->x == 0.25f && !render::instance_param_override(in, g, "Diffuse"));
+        CHECK(render::instance_overridable_param("color") && render::instance_overridable_param("UVOffset") &&
+              !render::instance_overridable_param("Diffuse"));
+        materials::MeshMaterial m;
+        m.uv_offset_scroll = {0, 0, 7, 8};
+        CHECK(materials::set_mesh_material_param(m, "uvoffset", {0.25f, 0.5f, 9, 9}) && m.uv_offset_scroll.x == 0.25f &&
+              m.uv_offset_scroll.y == 0.5f && m.uv_offset_scroll.z == 7.0f && !materials::set_mesh_material_param(m, "Nope", {}));
+    }
+    const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
+    std::string err;
+    const auto w = render::make_synthetic_sim_world(dir, &err);
+    CHECK(w != nullptr);
+    if (!w) return;
+    render::SnapshotTypeTable table;
+    table.build(w->types, objects::ModeKind::Land);
+    const float normal[4] = {0.2f, 0.2f, 0.8f, 1.0f}, upgraded[4] = {0.2f, 0.7f, 0.8f, 1.0f};
+    table.set_shield_look(0, normal, upgraded, "sphere01");  // the XML read is checked on the FoC data in test_blob_shadows
+    auto ma = std::make_shared<assets::ModelAsset>(*three_bone_model());
+    ma->name = "R5_SHIELD.ALO";
+    ma->proxies.clear();
+    ma->meshes.clear();
+    for (const char* n : {"HULL", "shield", "SHIELD_CONE", "Sphere01"}) {  // the dome meshes are hidden in the model
+        assets::MeshInfo mi;
+        mi.name = n;
+        mi.attach_bone = 1;
+        mi.hidden = std::string_view(n) == "shield" || std::string_view(n) == "SHIELD_CONE";
+        ma->meshes.push_back(mi);
+    }
+    render::GpuModel gm;
+    gm.asset = ma;
+    gm.mesh_hidden = {0, 1, 1, 0};
+    FakeModels models;
+    models.model = &gm;
+    render::SimInstanceBuilder b(table);
+    render::InterpolatedFrame f;
+    f.tick = 1;
+    f.objects = {sobj(9, 0)};
+    std::vector<render::Instance> main, bg;
+    render::SimInstanceStats st;
+    const auto hidden = [&](size_t sub) { return main[0].mesh_hidden.size() > sub && main[0].mesh_hidden[sub] != 0; };
+    const auto color = [&]() -> const materials::float4* {
+        return main[0].param_overrides.size() == 1 && main[0].param_overrides[0].mesh < 0 &&
+                       main[0].param_overrides[0].effect == "MeshShield" && main[0].param_overrides[0].param == "Color"
+                   ? &main[0].param_overrides[0].value
+                   : nullptr;
+    };
+    b.build(f, models, main, bg, &st);  // never evaluated: the model's own flags and colour
+    CHECK(main.size() == 1 && !hidden(0) && hidden(1) && hidden(2) && !hidden(3) && main[0].param_overrides.empty() &&
+          st.shield_colored == 0);
+    f.objects[0].shield_look = render::kShieldLookBase | render::kShieldLookBaseOn;  // on: the dome shows, normal colour
+    b.build(f, models, main, bg, &st);
+    CHECK(!hidden(1) && !hidden(2) && !hidden(3) && color() && color()->z == 0.8f && color()->y == 0.2f &&
+          st.shield_meshes == 2 && st.shield_colored == 1);
+    f.objects[0].shield_look = render::kShieldLookBase | render::kShieldLookUpgraded;  // off and upgraded
+    b.build(f, models, main, bg, &st);
+    CHECK(hidden(1) && hidden(2) && color() && color()->y == 0.7f && st.shield_meshes == 0);
+    f.objects[0].shield_look = render::kShieldLookDown;  // a unit whose shield is down hides its Shield_Sub_Mesh
+    b.build(f, models, main, bg, &st);
+    CHECK(hidden(3) && hidden(1) && !hidden(0) && main[0].param_overrides.empty() && st.shield_meshes == 1 && st.shield_colored == 0);
+    f.objects[0].shield_look = 0;
+    b.build(f, models, main, bg, &st);
+    CHECK(!hidden(3));
+}
+
 static void test_script_emitters() {
     const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
     std::string err;
@@ -2381,6 +2480,7 @@ int main() {
     test_oi_snapshot();
     test_builder();
     test_script_emitters();
+    test_shield_look();
     test_oi_builder();
     test_stage2_builder();
     test_stealth_spring();

@@ -1610,6 +1610,14 @@ public:
     // A base-shield generator whose shield is on (state 1). False for other objects.
     bool base_shield_active(ObjectId id) const;
     bool base_shield_active_upgraded(ObjectId id) const;  // active, and the pack's upgraded byte is set (A1 step 6)
+    // #733 a live generator's pack as Set_State 0x56b540 left it (presentation read): state 0 never evaluated, 1 on,
+    // 2 off, and the upgraded byte (+0xc), which picks Shield_Upgraded_Color over Shield_Normal_Color. {0, false} for
+    // other objects.
+    struct BaseShieldLook {
+        uint8_t state = 0;
+        bool upgraded = false;
+    };
+    BaseShieldLook base_shield_look(ObjectId id) const;
     // The shield an AFFECTED_BY_SHIELD unit straddles (kNoObject none) and its speed factor: Base_Shield_Speed_Modifier
     // while it straddles one, else 1 (A2 "Speed": a plain factor after the SPEED multiplier, not a modifier entry).
     ObjectId base_shield_straddled(ObjectId id) const;

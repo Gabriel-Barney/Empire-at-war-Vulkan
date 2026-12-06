@@ -81,6 +81,8 @@ struct SimInstanceStats {
     uint32_t engine_glow_changed = 0;  // instances whose engine glow proxies changed visibility
     uint32_t script_emitters = 0;      // instances whose particle proxies a Show_Emitter override changed
     uint32_t hidden_proxies = 0;       // #1294 particle proxies hidden by the proxy source (a spent flame thrower)
+    uint32_t shield_meshes = 0;        // #733 meshes a shield look showed or hid (base-shield dome, Shield_Sub_Mesh)
+    uint32_t shield_colored = 0;       // #733 base-shield generators drawn with a Shield_*_Color
     uint32_t attachment_posed = 0;  // R3 T6: Model_To_Attach instances posed by the scene-model source
     uint32_t holsters_posed = 0;    // #728: objects with a moved HOLSTER_WEAPON bone
     uint32_t turrets_posed = 0;     // #728: Model_To_Attach instances with a turned turret / barrel bone
@@ -232,6 +234,7 @@ private:
         int alt = 0;                      // R1: applied _ALT index (obj +0x300 / model +0xc4)
         std::vector<uint8_t> combined;    // R3: hardpoint mask & bone visibility & muzzles (storage for Instance::mesh_hidden)
         bool use_combined = false;
+        std::vector<MaterialParamOverride> overrides;  // #733 storage for Instance::param_overrides
         std::vector<float> glow_color;    // #76 t01: per proxy, the engine glow tint (storage for Instance::proxy_color)
         float glow_seconds = 0.0f;        // #76 t01: its smoothing
         std::vector<std::vector<uint8_t>> attach_masks;  // R3: per hardpoint, muzzle mask of its Model_To_Attach

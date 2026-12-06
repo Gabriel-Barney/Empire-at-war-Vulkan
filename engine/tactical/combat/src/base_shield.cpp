@@ -56,6 +56,12 @@ bool CombatSystem::base_shield_active_upgraded(ObjectId id) const {
     return base_shield_active(id) && s->bshield_upgraded != 0;
 }
 
+CombatSystem::BaseShieldLook CombatSystem::base_shield_look(ObjectId id) const {
+    const Unit* s = unit(id);
+    if (!live(s) || !desc_of(*s).base_shield) return {};
+    return {s->bshield_state, s->bshield_upgraded != 0};
+}
+
 ObjectId CombatSystem::base_shield_straddled(ObjectId id) const {
     const Unit* u = unit(id);
     return u ? u->bshield_in : kNoObject;

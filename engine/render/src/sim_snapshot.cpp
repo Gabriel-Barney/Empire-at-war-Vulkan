@@ -203,6 +203,16 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
                 if (k < ub1.size() && parse_float(ub1[k], v)) ti.user_bound_max[k] = v;
             }
             ti.has_user_bounds = ti.user_bound_min[0] != 0.0f || ti.user_bound_min[1] != 0.0f || ti.user_bound_min[2] != 0.0f;
+            // #733 the base-shield colours (0x56b540 -> 0x56b2d0) and the unit shield's sub-mesh (0x549810).
+            // ledger: consumes GameObjectType.Shield_Normal_Color
+            const std::vector<std::string> sn = type_tokens(types, t, "Shield_Normal_Color");
+            // ledger: consumes GameObjectType.Shield_Upgraded_Color
+            const std::vector<std::string> su = type_tokens(types, t, "Shield_Upgraded_Color");
+            for (size_t k = 0; k < 4; ++k) {
+                if (k < sn.size() && parse_float(sn[k], v)) ti.shield_normal_color[k] = v;
+                if (k < su.size() && parse_float(su[k], v)) ti.shield_upgraded_color[k] = v;
+            }
+            ti.shield_sub_mesh = type_text(types, t, "Shield_Sub_Mesh");  // ledger: consumes GameObjectType.Shield_Sub_Mesh
         }
         {  // projectile laser bolts (Projectile_Custom_Render / _Width / _Length)
             float v = 0.0f;
@@ -762,7 +772,18 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     const tactical::combat::CombatSystem* cs = battle.combat_system();
     // R5: per object the active unit-ability bits, the stealth mesh state and the shield fraction (const queries).
     for (SnapshotObject& o : snap.objects) {
-        if (cs && cs->has_unit(o.id) && cs->max_shield_of(o.id) > 0.0f) o.shield_fraction = cs->shield_fraction(o.id);
+        if (cs && cs->has_unit(o.id) && cs->max_shield_of(o.id) > 0.0f) {
+            o.shield_fraction = cs->shield_fraction(o.id);
+            // #733 Set_Shield 0x549810 [H]: state 2 (down) at 0 points or while the depleted lockout (0x380ad0) runs.
+            if (!(o.shield_fraction > 0.0f) || cs->shield_lockout(o.id, battle.frame()))
+                o.shield_look = static_cast<uint8_t>(o.shield_look | kShieldLookDown);
+        }
+        if (cs && cs->has_unit(o.id)) {  // #733 a BASE_SHIELD generator's pack (Set_State 0x56b540 [H])
+            const tactical::combat::CombatSystem::BaseShieldLook bs = cs->base_shield_look(o.id);
+            if (bs.state != 0)
+                o.shield_look = static_cast<uint8_t>(o.shield_look | kShieldLookBase | (bs.state == 1 ? kShieldLookBaseOn : 0) |
+                                                     (bs.upgraded ? kShieldLookUpgraded : 0));
+        }
         // #1203: combat owns a unit's live hull during a battle (damage, repair and regen write CombatSystem, never the
         // store), so a combat unit's health, fraction and damage ALT come from it; the store's value is the spawn one.
         // A unit combat has already removed (dying, pending the flush) keeps the store's (Die set it to 0).

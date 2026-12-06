@@ -57,6 +57,7 @@ struct DrawLookupCtx {
     // so per-draw lookups skip the name / semantic comparisons.
     const fx::Effect* fx = nullptr;
     const uint8_t* src = nullptr;
+    const GpuSubmesh* sub = nullptr;  // #733 the drawn submesh (Instance::param_overrides); null: none applied
 };
 inline constexpr uint8_t kSrcColorization = 0x80;
 

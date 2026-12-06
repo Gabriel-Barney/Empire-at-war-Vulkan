@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstring>
 
+#include "alamo/core/ascii.hpp"
 #include "alamo/core/hash.hpp"
 #include "fx2_reader.hpp"
 
@@ -170,6 +171,18 @@ MeshMaterial build_mesh_material(const fx::Effect& e, const ParamLookup& lookup)
             dst[f.comp + i] = v[static_cast<size_t>(i)];
     }
     return m;
+}
+
+bool set_mesh_material_param(MeshMaterial& m, std::string_view name, const float4& value) {
+    float4* vecs[5] = {&m.diffuse, &m.emissive, &m.specular, &m.colorization, &m.uv_offset_scroll};
+    const float src[4] = {value.x, value.y, value.z, value.w};
+    for (const auto& f : kMeshFields) {
+        if (!ascii_iequals(name, f.name)) continue;
+        float* dst = &vecs[f.vec]->x;
+        for (int i = 0; i < f.count && f.comp + i < 4; ++i) dst[f.comp + i] = src[i];
+        return true;
+    }
+    return false;
 }
 
 uint32_t MaterialTable::intern(const MeshMaterial& m) {
