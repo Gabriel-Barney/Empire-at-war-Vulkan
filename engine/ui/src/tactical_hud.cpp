@@ -1109,7 +1109,9 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
         };
         const Vec3 pivot = f.has_radar_pivot ? f.radar_pivot : (f.world.view.eye + f.world.view.forward * 1000.0f);
         const float map_span = std::max(radar_view_.max_x - radar_view_.min_x, radar_view_.max_y - radar_view_.min_y);
-        const RadarFootprint fp = tactical_radar_footprint(f.world.view, f.ground_z, pivot, map_span * 2.5f);
+        RadarFootprint fp = tactical_radar_footprint(f.world.view, f.ground_z, pivot, map_span * 2.5f);
+        if (f.radar_settings && (f.world.land ? f.radar_settings->land_guide_rectangle : f.radar_settings->space_guide_rectangle))
+            radar_guide_rectangle(fp);  // #1252
         if (fp.has_polygon) {
             for (uint32_t i = 0; i < fp.count; ++i) {
                 const Vec2f a = radar_view_.to_canvas(fp.verts[i].x, fp.verts[i].y);

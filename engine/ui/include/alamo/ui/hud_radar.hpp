@@ -56,6 +56,9 @@ struct RadarSettings {
     // #727 Use_Event_System (docs/re/RADAR_BLIPS_AND_BOX.md "Use_Event_System"): false = RadarEvents::add places no
     // event. The constructor sets it (0x355650 [H]); FoC Yes.
     bool use_event_system = true;
+    // #1252 Land_ / Space_Is_Guide_Rectangle (camera box 0x358ea0, RadarMapSettings +0x130 / +0xc0 [H]): the radar camera box
+    // is the axis-aligned bounding rectangle of the ground footprint instead of the footprint itself. FoC No / No.
+    bool land_guide_rectangle = false, space_guide_rectangle = false;
 
     bool parse(const data::XmlNode& root);
     bool load(const FileProvider& files, std::string* error = nullptr);  // Data\XML\RadarMap.xml
@@ -209,5 +212,9 @@ struct RadarFootprint {
     Vec2f heading{0.0f, 1.0f};
 };
 RadarFootprint tactical_radar_footprint(const View& view, float ground_z, Vec3 pivot_world, float max_extent = 0.0f);
+// #1252 the guide rectangle (0x358ea0 asm 0x35925c-0x3592f9 [H]): a footprint polygon becomes its axis-aligned bounding
+// rectangle, (min x, min y), (max x, min y), (max x, max y), (min x, max y) (counter-clockwise, as the footprint). No
+// polygon: unchanged.
+void radar_guide_rectangle(RadarFootprint& fp);
 
 }  // namespace alamo::ui

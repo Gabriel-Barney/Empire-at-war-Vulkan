@@ -99,6 +99,12 @@ struct RadarWalk {
         }
         // ledger: consumes RadarMapSettings.Use_Event_System
         if (ascii_iequals(tag, "Use_Event_System")) out.use_event_system = data::parse_bool_or(text, out.use_event_system);
+        // ledger: consumes RadarMapSettings.Land_Is_Guide_Rectangle
+        // ledger: consumes RadarMapSettings.Space_Is_Guide_Rectangle
+        else if (ascii_iequals(tag, "Land_Is_Guide_Rectangle"))
+            out.land_guide_rectangle = data::parse_bool_or(text, out.land_guide_rectangle);
+        else if (ascii_iequals(tag, "Space_Is_Guide_Rectangle"))
+            out.space_guide_rectangle = data::parse_bool_or(text, out.space_guide_rectangle);
         else if (ascii_iequals(tag, "Space_Backdrop_Texture_Name")) out.space_backdrop = std::string(text);
         else if (ascii_iequals(tag, "Land_Backdrop_Texture_Name")) out.land_backdrop = std::string(text);
         else if (ascii_iequals(tag, "Space_FOW_Color")) out.space_fow = color(text, out.space_fow);
@@ -519,6 +525,19 @@ std::array<Vec2f, 4> camera_footprint(const View& v, float ground_z) {
         }
     }
     return out;
+}
+
+void radar_guide_rectangle(RadarFootprint& fp) {
+    if (!fp.has_polygon || fp.count == 0) return;
+    float x0 = fp.verts[0].x, x1 = x0, y0 = fp.verts[0].y, y1 = y0;
+    for (uint32_t i = 1; i < fp.count; ++i) {
+        x0 = std::min(x0, fp.verts[i].x);
+        x1 = std::max(x1, fp.verts[i].x);
+        y0 = std::min(y0, fp.verts[i].y);
+        y1 = std::max(y1, fp.verts[i].y);
+    }
+    fp.verts = {Vec2f{x0, y0}, Vec2f{x1, y0}, Vec2f{x1, y1}, Vec2f{x0, y1}, Vec2f{}};
+    fp.count = 4;
 }
 
 RadarFootprint tactical_radar_footprint(const View& v, float ground_z, Vec3 pivot_world, float max_extent) {
