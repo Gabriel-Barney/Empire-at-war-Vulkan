@@ -876,8 +876,8 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
         in.lod_bias = ti.lod_bias;
         in.alt = fog ? kFogPlanetAlt : 0;
         in.light_scale.w = fade;
-        // the selected planet pulses towards red (0x3ca480 overrides the cycle colour to 6, 0, 0).
-        if (p.id == sel_.planet && sel_.planet != objects::kNoObjectId && sel_.cycle_darken > 0.0f) {
+        // #1027 the pending-battle planet pulses towards red (0x3ca480 overrides the cycle colour to 6, 0, 0).
+        if (p.id == sel_.cycle_planet && sel_.cycle_planet != objects::kNoObjectId && sel_.cycle_darken > 0.0f) {
             in.light_scale = cycle_light_scale(in.light_scale, Vec3{6.0f, 0.0f, 0.0f}, sel_.cycle_phase, sel_.cycle_darken);
         } else if (pulses_ && p.id != objects::kNoObjectId) {  // #331 a running light effect replaces the RGB
             if (const auto it = pulses_->find(static_cast<uint64_t>(p.id)); it != pulses_->end()) {

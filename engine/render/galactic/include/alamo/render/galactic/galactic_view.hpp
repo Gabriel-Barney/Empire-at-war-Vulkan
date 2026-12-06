@@ -263,9 +263,11 @@ struct GalacticViewOptions {
 struct GalacticSelection {
     objects::ObjectId planet = objects::kNoObjectId;
     Vec3 eye{0, 0, 1}, target{0, 0, 0}, up{0, 1, 0};  // default: looking straight down, screen up = +Y
-    // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.GUI_Cycle_Speed family", planet selection 0x3ca480): the selected
-    // planet's colour cycle (mode 4, colour 6, 0, 0): phase = seconds since the selection x GUI_Cycle_Speed, darken =
-    // GUI_Darken_Level (0 = off).
+    // #1027 the red colour cycle (0x3ca480 flag 1 -> 0x392ba0 mode 4, colour 6, 0, 0 [H]) runs on the pending-battle
+    // planet while the battle banner is up (0x3ca480 is the banner's button set; its callers all take the conflict
+    // planet [M]), not on the selection: cycle_planet = that planet (kNoObjectId: none), phase = seconds since the
+    // banner x GUI_Cycle_Speed, darken = GUI_Darken_Level (0 = off).
+    objects::ObjectId cycle_planet = objects::kNoObjectId;
     float cycle_phase = 0.0f, cycle_darken = 0.0f;
 };
 

@@ -944,14 +944,22 @@ static void test_ability_pulse_and_attach(const render::GalacticWorld& w) {
     b.build(frame, models, fg, bg);
     CHECK(fg.size() == 1 && near(fg[0].light_scale.x, base.x) && near(fg[0].light_scale.y, base.y));
     CHECK(render::start_light_pulse(pulses, 100, other, 12.0) && pulses[100].c1[0] == 9.0f);  // ended: replaced
-    {  // the selection's colour cycle wins
+    {  // the pending-battle planet's colour cycle wins
         render::GalacticSelection sel;
-        sel.planet = 100;
+        sel.cycle_planet = 100;
+        sel.cycle_phase = 1.5707963f;  // factor 2 x 0.5 = 1: x (1 + 6) on red
         sel.cycle_darken = 0.5f;
         b.set_selection(sel);
         b.set_light_pulses(&pulses, 12.0);
         b.build(frame, models, fg, bg);
-        CHECK(fg.size() == 1 && !near(fg[0].light_scale.x, 9.0f));
+        CHECK(fg.size() == 1 && !near(fg[0].light_scale.x, 9.0f) && near(fg[0].light_scale.x, 7.0f * base.x));
+        b.set_light_pulses(nullptr, 0.0);
+        // #1027: a planet that is only selected (the galactic close-up's planet) keeps its own colour
+        sel.cycle_planet = objects::kNoObjectId;
+        sel.planet = 100;
+        b.set_selection(sel);
+        b.build(frame, models, fg, bg);
+        CHECK(fg.size() == 1 && near(fg[0].light_scale.x, base.x) && near(fg[0].light_scale.y, base.y));
         b.set_selection({});
     }
     b.set_light_pulses(nullptr, 0.0);

@@ -268,12 +268,13 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
         sel.target = {cam->target.x, cam->target.y, cam->target.z};
         sel.up = {cam->up.x, cam->up.y, cam->up.z};
     }
-    // the selected planet's colour cycle, its phase from the moment of the selection (wall time).
-    if (selected_planet != cycle_planet_) {
-        cycle_planet_ = selected_planet;
+    // #1027 the pending-battle planet's colour cycle, its phase from the moment of the banner (wall time).
+    if (battle_planet_ != cycle_planet_) {
+        cycle_planet_ = battle_planet_;
         cycle_t0_ = now_s;
     }
-    if (selected_planet && now_s >= 0.0) {
+    if (battle_planet_ && now_s >= 0.0) {
+        sel.cycle_planet = static_cast<objects::ObjectId>(battle_planet_);
         sel.cycle_phase = static_cast<float>((now_s - cycle_t0_) * static_cast<double>(cycle_speed_));
         sel.cycle_darken = cycle_darken_;
     }
