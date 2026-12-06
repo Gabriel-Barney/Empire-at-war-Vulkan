@@ -214,6 +214,28 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
             }
             s.nebula_tick = frame.tick;
         }
+        // #733 DYNAMIC_TRANSFORM (init 0x638050, service 0x638100 [H]): the pack starts at the start colour / scale with
+        // (int)(FPS x Delay) frames to wait; each later frame counts one down, or once none is left steps the colour
+        // spring (smooth time Dynamic_Transform_Seconds) and the scale spring (smooth time 1 s, pack +0x50 = 1). Stepped
+        // once per new sim tick; a new object starts at the start values.
+        if (tinfo && tinfo->dynamic_transform) {
+            if (!s.dyn_init) {
+                s.dyn_delay = static_cast<int32_t>(30.0f * tinfo->dt_delay);  // [M: FPS 30]
+                for (int k = 0; k < 4; ++k) s.dyn_color[k] = SmoothSpring{tinfo->dt_start_color[k], 0.0f};
+                s.dyn_scale = SmoothSpring{tinfo->dt_start_scale, 0.0f};
+                s.dyn_init = true;
+            } else {
+                for (uint64_t t = s.dyn_tick; t < frame.tick; ++t) {
+                    if (s.dyn_delay > 0) {
+                        --s.dyn_delay;
+                        continue;
+                    }
+                    for (int k = 0; k < 4; ++k) smooth_damp(s.dyn_color[k], tinfo->dt_end_color[k], tinfo->dt_seconds);
+                    smooth_damp(s.dyn_scale, tinfo->dt_end_scale, 1.0f);
+                }
+            }
+            s.dyn_tick = frame.tick;
+        }
         s.use_combined = false;
         if (o.flags & kSnapContained) {
             ++st.contained;
@@ -252,7 +274,8 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
         }
         Instance in;
         in.model = m;
-        const float scale = tinfo ? tinfo->scale : 1.0f;
+        // #733 the DYNAMIC_TRANSFORM scale replaces the type's (0x3ac530 takes pack +0x40 over type +0x658 [H]).
+        const float scale = tinfo && tinfo->dynamic_transform ? s.dyn_scale.value : tinfo ? tinfo->scale : 1.0f;
         in.transform = object_transform(o, scale);  // + movement roll / pitch
         in.motion_id = motion_key(1, static_cast<uint64_t>(o.id));
         in.light_scale = {1, 1, 1, (o.fade < 1.0f ? o.fade : 1.0f) * s.fog_alpha};
@@ -264,6 +287,11 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                                   in.light_scale.w * tint.w};
                 ++st.stealth_tinted;
             }
+        }
+        if (tinfo && tinfo->dynamic_transform) {  // #733 the pack colour multiplies the model colour (0x3a0c20 [H])
+            in.light_scale = {in.light_scale.x * s.dyn_color[0].value, in.light_scale.y * s.dyn_color[1].value,
+                              in.light_scale.z * s.dyn_color[2].value, in.light_scale.w * s.dyn_color[3].value};
+            ++st.dynamic_transformed;
         }
         if (o.bribed && o.owner >= 0 && static_cast<size_t>(o.owner) < bribed_colors_.size()) {  // #732 (0x3a0c20)
             const materials::float4& c = bribed_colors_[static_cast<size_t>(o.owner)];

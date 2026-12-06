@@ -80,6 +80,7 @@ struct SimInstanceStats {
     uint32_t muzzle_meshes = 0;     // R3: sub-objects shown by muzzle state
     uint32_t engine_glow_changed = 0;  // instances whose engine glow proxies changed visibility
     uint32_t script_emitters = 0;      // instances whose particle proxies a Show_Emitter override changed
+    uint32_t dynamic_transformed = 0;  // #733 DYNAMIC_TRANSFORM objects drawn with the pack's colour and scale
     uint32_t hidden_proxies = 0;       // #1294 particle proxies hidden by the proxy source (a spent flame thrower)
     uint32_t shield_meshes = 0;        // #733 meshes a shield look showed or hid (base-shield dome, Shield_Sub_Mesh)
     uint32_t shield_colored = 0;       // #733 base-shield generators drawn with a Shield_*_Color
@@ -233,6 +234,12 @@ private:
         SmoothSpring nebula;              // #734 the in-nebula factor (0x437b60)
         uint64_t nebula_tick = 0;
         bool nebula_init = false;
+        // #733 DYNAMIC_TRANSFORM pack (0x638050 / 0x638100): delay frames left, colour and scale springs
+        int32_t dyn_delay = 0;
+        SmoothSpring dyn_color[4];
+        SmoothSpring dyn_scale;
+        uint64_t dyn_tick = 0;
+        bool dyn_init = false;
         int alt = 0;                      // R1: applied _ALT index (obj +0x300 / model +0xc4)
         std::vector<uint8_t> combined;    // R3: hardpoint mask & bone visibility & muzzles (storage for Instance::mesh_hidden)
         bool use_combined = false;

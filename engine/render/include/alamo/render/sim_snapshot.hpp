@@ -136,6 +136,12 @@ struct SnapshotTypeInfo {
     // model gets the two OcclusionRenderPass entries (0x3a9630 -> 0x3939f0 [H]): its parts hidden behind other geometry
     // draw in the owner's colour (Instance::silhouette).
     bool occlusion_silhouette = false;
+    // #733 DYNAMIC_TRANSFORM (init 0x638050, service 0x638100 [H]): after Dynamic_Transform_Delay_Seconds the colour springs
+    // from _Start_Color to _End_Color (smooth time Dynamic_Transform_Seconds) and the scale from _Start_Scale to
+    // _End_Scale (smooth time 1 s). Type constructor defaults: delay 0, scales 0, seconds 0, colours (1, 1, 1, 1).
+    bool dynamic_transform = false;  // the type has the behaviour
+    float dt_delay = 0.0f, dt_start_scale = 0.0f, dt_end_scale = 0.0f, dt_seconds = 0.0f;
+    float dt_start_color[4] = {1.0f, 1.0f, 1.0f, 1.0f}, dt_end_color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
 };
 
 // Current _ALT index for a health fraction (SnapshotObject::alt), TACTICAL_GAPS §6.3 (0x3ac290) [H]: walk EVERY
@@ -242,6 +248,20 @@ public:
     void set_tread_scroll_rate(objects::TypeIndex t, float rate) { info_[t].tread_scroll_rate = rate; }  // tests / tools
     // Tests / tools: a type's #733 Occlusion_Silhouette_Enabled.
     void set_occlusion_silhouette(objects::TypeIndex t, bool on) { info_[t].occlusion_silhouette = on; }
+    // Tests / tools: a type's #733 DYNAMIC_TRANSFORM (sets dynamic_transform).
+    void set_dynamic_transform(objects::TypeIndex t, float delay, float start_scale, float end_scale, float seconds,
+                               const float (&start_color)[4], const float (&end_color)[4]) {
+        SnapshotTypeInfo& i = info_[t];
+        i.dynamic_transform = true;
+        i.dt_delay = delay;
+        i.dt_start_scale = start_scale;
+        i.dt_end_scale = end_scale;
+        i.dt_seconds = seconds;
+        for (int k = 0; k < 4; ++k) {
+            i.dt_start_color[k] = start_color[k];
+            i.dt_end_color[k] = end_color[k];
+        }
+    }
     const std::array<materials::float4, 9>& palette() const { return palette_; }
     // Type by name (case-insensitive), objects::kNone when unknown.
     objects::TypeIndex find(std::string_view name) const;
