@@ -30,6 +30,7 @@ bool fill_snapshot(const sim::SimHost& host, const sim::BattleReadView* battle, 
     set_snapshot_muzzles(out, in.muzzles);
     set_snapshot_foot_plants(out, in.foot_plants);
     if (battle && in.ability_fx) apply_battle_ability_fx(*battle, *in.ability_fx, in.status_bones, in.types, out, in.table);
+    if (battle && in.target_poses) apply_battle_target_poses(*battle, *in.target_poses, out);
     set_snapshot_ability_events(out, in.prev);
     return true;
 }

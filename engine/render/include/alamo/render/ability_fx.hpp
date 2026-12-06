@@ -101,7 +101,42 @@ inline uint64_t shield_penetration_key(objects::ObjectId id) { return (static_ca
 // pitch + 90: rotation_deg = (0, pitch + 90, yaw), for terrain::placement_transform. Its up axis then lies along n.
 void shield_penetration_pose(Vec3 normal, float (&rotation_deg)[3]);
 
+// #734 the EARTHQUAKE_TARGET / TELEKINESIS_TARGET pose of the target (RE comment on #734). Retail moves the target's sim
+// position (0x3a8f90) and orientation (0x3a8710); [port] the port adds it to the drawn snapshot object only:
+//   * the earthquake hops draw from the synced stream 0x140a13e24, so moving the sim would move every later draw (a
+//     flag-gated tier-2 change, docs/SIMULATION.md); here a hash of (target, hop) stands in for the draw;
+//   * the sim keeps no ramp-out state (state 3 of either behaviour): the drawn pose ends with the effect.
+// GameConstants values; the defaults are FoC's ([L] the retail ctor defaults are not traced).
+struct TargetPoseConstants {
+    float earthquake_shake_speed = 1.0f;                // Earthquake_Shake_Speed: hop length in frames at full intensity
+    float earthquake_shake_magnitude[3] = {0.0f, 0.0f, 0.7f};  // Earthquake_Shake_Magnitude: per-axis hop range
+    float telekinesis_hover_height = 22.0f;             // Telekinesis_Hover_Height
+    float telekinesis_max_bob_height = 3.0f;            // Telekinesis_Max_Bob_Height
+    float telekinesis_max_wobble_angle = 5.0f;          // Telekinesis_Max_Wobble_Angle (degrees)
+    float telekinesis_wobble_cycle_time = 1.5f;         // Telekinesis_Wobble_Cycle_Time (seconds)
+    float telekinesis_wobble_fade_time = 1.0f;          // Telekinesis_Wobble_Fade_Time (seconds)
+};
+struct TargetPose {
+    Vec3 offset{};       // added to the position
+    float roll = 0.0f;   // radians, added to SnapshotObject::roll / pitch
+    float pitch = 0.0f;
+};
+// Earthquake (0x633730 [H]): intensity s ramps 0 -> 1 over `transition` seconds from the apply frame `start`. Each hop lasts
+// round(Earthquake_Shake_Speed / max(s, 0.2)) frames (at least 1, s taken at the hop's start); its target is
+// M_c x s x u per axis, u in [-1, 1]; between hops the offset lerps from the previous target to the next.
+TargetPose earthquake_pose(const TargetPoseConstants& c, float transition, objects::ObjectId target, uint32_t start,
+                           uint32_t frame, uint32_t fps);
+// Telekinesis (0x63f210 / 0x63f730 [H]): `phase` 1 lifts by s x Telekinesis_Hover_Height (s over `transition` seconds);
+// phase 2, from the frame s reached 1 ([port] start + ceil(transition x fps)), hovers at Hover_Height + sin(2 pi p) x
+// Max_Bob_Height and tilts cos / sin(2 pi p) x Max_Wobble_Angle x fade, p = elapsed / Wobble_Cycle_Time, fade = elapsed /
+// Wobble_Fade_Time up to 1. [M] retail's two tilt angles (+0x34, +0x38) are taken as roll and pitch.
+TargetPose telekinesis_pose(const TargetPoseConstants& c, float transition, uint8_t phase, uint32_t start, uint32_t frame,
+                            uint32_t fps);
+
 #ifdef ALAMO_SIM_HAVE_BATTLES
+// #734: adds earthquake_pose / telekinesis_pose to every drawn target of an applied Earthquake / Telekinesis special
+// (after the battle state; presentation only).
+void apply_battle_target_poses(const sim::BattleReadView& battle, const TargetPoseConstants& c, SimSnapshot& snap);
 // The state effects one applied special lists on its target (none without a target): Earthquake / Telekinesis
 // Target_Particle_Effect at its bone candidates (§2.2); #1294 Leech_Shields Leech_Effect (0x7177a0 attaches it to the
 // victim with 0x38d580 while the leech runs, 0x717c70 destroys it [H]; [port] at the root: 0x38d580's standard attach-bone

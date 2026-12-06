@@ -43,6 +43,7 @@ class GameObjectTypes;
 namespace alamo::render {
 
 class AbilityFxTracker;  // ability_fx.hpp
+struct TargetPoseConstants;  // ability_fx.hpp
 class BeamStyleTable;    // sim_beams.hpp
 
 // What a fill reads besides the host and the battle. Plain data and host predicates; nothing here is written except
@@ -63,6 +64,7 @@ struct SnapshotFill {
     std::span<const SnapshotFootPlant> foot_plants;        // snapshot_foot_plants
     AbilityFxTracker* ability_fx = nullptr;                // null: no ability visuals
     std::string_view status_bones;                         // Object_Visual_Status_Particle_Attach_Bone_Names
+    const TargetPoseConstants* target_poses = nullptr;     // #734 Earthquake / Telekinesis target poses; null: none
     const objects::GameObjectTypes* types = nullptr;       // Particle_Lifetime_Frames, penetration particles
 };
 

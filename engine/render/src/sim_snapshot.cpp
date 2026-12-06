@@ -990,7 +990,7 @@ void apply_beams(const tactical::abilities::AbilitySystem& ab, const tactical::c
                     const tactical::abilities::SpecialAbilityDesc* d = ab.special_desc(v.special);
                     if (d && d->cls == tactical::abilities::SpecialClass::Cable) {
                         b.phase = v.phase;
-                        b.counter = v.counter;
+                        b.counter = static_cast<int32_t>(v.start_frame);  // the class counter
                     }
                 }
             }
