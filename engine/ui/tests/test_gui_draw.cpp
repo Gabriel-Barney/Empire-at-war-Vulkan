@@ -712,6 +712,17 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
             }
             shoot("video_options_long_rows", [&](double) {});  // #75 t02 evidence: 1920 x 1080
             CHECK(vd->get("IDC_PORT_DISPLAY_INFO") && vd->get("IDC_PORT_DISPLAY_INFO")->text == U"165 Hz, No V-sync, Exclusive, 165 fps cap");
+            // The display line has its own row: it shares no space with the UI Scale and Display Mode labels (with the shipped
+            // font at 1080p the long line ran up to the "UI Scale" label when it sat in that row).
+            for (const char* other : {"IDC_PORT_UI_SCALE_TEXT", "IDC_PORT_WINDOW_MODE_TEXT"}) {
+                const int32_t a = vd->find("IDC_PORT_DISPLAY_INFO"), b = vd->find(other);
+                CHECK(a >= 0 && b >= 0);
+                if (a < 0 || b < 0) continue;
+                const ui::GuiRect ra = vd->control_rect(static_cast<size_t>(a)), rb = vd->control_rect(static_cast<size_t>(b));
+                const bool apart = ra.max.y <= rb.min.y || rb.max.y <= ra.min.y;  // a row of its own, not just a gap
+                if (!apart) std::printf("  display line overlaps %s\n", other);
+                CHECK(apart);
+            }
             const char* ids[] = {"IDC_GAMMA_LABEL_STATIC", "IDC_GAMMA_LOW_STATIC", "IDC_GAMMA_HIGH_STATIC", "IDC_PORT_DISPLAY_INFO",
                                  "IDC_PORT_WINDOW_MODE_TEXT", "IDC_PORT_WINDOW_MODE", "IDC_PORT_UI_SCALE_TEXT", "IDC_PORT_UI_SCALE",
                                  "IDC_PORT_VSYNC_MODE_TEXT", "IDC_PORT_VSYNC_MODE", "IDC_PORT_FRAME_CAP_TEXT", "IDC_PORT_FRAME_CAP"};
