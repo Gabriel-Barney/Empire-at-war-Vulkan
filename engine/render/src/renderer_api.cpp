@@ -75,10 +75,8 @@ bool Renderer::init_beams(const TextureSource& textures, const LightningLibrary*
 }
 void Renderer::set_beams(std::span<const BeamInstance> beams, uint64_t tick) { core_->set_beams(beams, tick); }
 void Renderer::set_waypoint_lines(std::span<const WaypointLine> lines) { core_->set_waypoint_lines(lines); }
-void Renderer::set_waypoint_texture(std::string name) {
-    core_->waypoint_texture_ = name.empty() ? std::string(kWaypointLineTexture) : std::move(name);
-}
-const std::string& Renderer::waypoint_texture() const { return core_->waypoint_texture_; }
+void Renderer::set_waypoint_texture(std::string name) { core_->set_waypoint_texture(std::move(name)); }
+const std::string& Renderer::waypoint_texture() const { return core_->waypoint_texture(); }
 void Renderer::release_beams() { core_->release_beams(); }
 
 void Renderer::set_frame_ring(const rhi::FrameRing* ring) { core_->set_frame_ring(ring); }
