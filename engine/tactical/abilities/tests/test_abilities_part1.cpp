@@ -1116,6 +1116,8 @@ void test_jamming_visual_fields() {
         "<Tactical_Bribe_Ability Name=\"B\"><Bribed_Effect> Bribed_Particle_Effect </Bribed_Effect>"
         "<Bribed_Effect_Small> Bribed_Particle_Effect_Small </Bribed_Effect_Small><Effect_Z_Offset>35.0</Effect_Z_Offset>"
         "</Tactical_Bribe_Ability>"
+        "<Blast_Ability Name=\"X\"><Charging_Effect> Charge_FX </Charging_Effect><Charged_Effect>Charged_FX</Charged_Effect>"
+        "</Blast_Ability>"
         "</Abilities>";
     const data::XmlDocument doc = data::XmlDocument::parse(xml, "j.xml");
     AbilityResolvers r;
@@ -1159,6 +1161,10 @@ void test_jamming_visual_fields() {
     CHECK(bb.cls == SpecialClass::TacticalBribe && bb.bribed_effect == "Bribed_Particle_Effect" &&
           bb.bribed_effect_small == "Bribed_Particle_Effect_Small" && bb.effect_z_offset == 35.0f);
     CHECK(lk.bribed_effect.empty() && lk.bribed_effect_small.empty() && lk.effect_z_offset == 0.0f);
+    // #1294 Blast's Charging_Effect / Charged_Effect (0x71c0b0 / 0x71c190); another class does not read them
+    const SpecialAbilityDesc bl = parse_special_ability(dn.next_sibling().next_sibling().next_sibling().next_sibling().next_sibling(), r, nullptr);
+    CHECK(bl.cls == SpecialClass::Blast && bl.blast_charging_effect == "Charge_FX" && bl.blast_charged_effect == "Charged_FX");
+    CHECK(bb.blast_charging_effect.empty() && bb.blast_charged_effect.empty());
 }
 }  // namespace bo3split
 

@@ -1224,6 +1224,25 @@ static void test_special_target_states() {
         CHECK(render::force_lightning_shows(0x28, 0.0f, 0.0f) && !render::force_lightning_shows(0x27, 20.0f, 8.0f));
         CHECK(!render::force_lightning_shows(-1, -1.0f, 0.0f));
     }
+    {  // #1294 Blast's Charging_Effect / Charged_Effect on the caster by phase (0x71c0b0 / 0x71c190)
+        // ledger: verifies Blast_Ability.Charging_Effect
+        // ledger: verifies Blast_Ability.Charged_Effect
+        ab::SpecialAbilityDesc blast;
+        blast.cls = ab::SpecialClass::Blast;
+        blast.blast_charging_effect = "Charging_Effect_FX";
+        blast.blast_charged_effect = "Charged_Effect_FX";
+        std::vector<render::AbilityFxInput::State> bs;
+        render::special_owner_states(blast, 4, 0, bs);
+        CHECK(bs.size() == 1 && bs[0].target == 4 && bs[0].percent == render::kEffectBlastCharging && bs[0].particle == "Charging_Effect_FX");
+        bs.clear();
+        render::special_owner_states(blast, 4, 1, bs);
+        CHECK(bs.size() == 1 && bs[0].percent == render::kEffectBlastCharged && bs[0].particle == "Charged_Effect_FX");
+        bs.clear();
+        blast.blast_charged_effect.clear();  // FoC Peacebringer_Blast: both empty, nothing
+        render::special_owner_states(blast, 4, 1, bs);
+        render::special_owner_states(leech, 4, 0, bs);  // another class: nothing
+        CHECK(bs.empty());
+    }
     leech.leech_effect.clear();  // FoC data without the row: nothing
     render::special_target_states(leech, 7, st);
     CHECK(st.empty());

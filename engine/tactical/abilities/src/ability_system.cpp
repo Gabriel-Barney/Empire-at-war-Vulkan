@@ -1786,7 +1786,7 @@ void AbilitySystem::applied_specials(ObjectId id, std::vector<AppliedSpecialView
         // #728: a Force_Lightning cast is never marked applied (its update is visuals only); its last victim list is
         // listed so the renderer can draw the bolts while FL_Attack plays (0x6fdc40 draws while the list +0x1c8 holds).
         if (sp.applied || (data_->specials[sp.desc].cls == SpecialClass::ForceLightning && !sp.victims.empty()))
-            out.push_back({sp.desc, sp.target, sp.victims});
+            out.push_back({sp.desc, sp.target, sp.victims, sp.phase});
 }
 void AbilitySystem::visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special) {
     if (!visuals_.empty() && visuals_.front().frame + kVisualKeepFrames < frame)
