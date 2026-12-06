@@ -3842,6 +3842,28 @@ void test_foc_campaign() {
 
 }  // namespace
 
+// #699 (0x48d070 [H]): a production ability's set. The category pass takes a type whose mask meets
+// Applicable_Unit_Categories and misses Excluded_Unit_Categories ("All" too); Applicable_Unit_Types are always in and
+// Excluded_Unit_Types never.
+// ledger: verifies Ability_Base.Excluded_Unit_Categories
+void test_production_excluded_categories_699() {
+    constexpr uint64_t kShip = 1, kUpgrade = 2, kWall = 4;
+    SpecialAbilityDef a;
+    a.applicable_categories = ~uint64_t{0};
+    a.excluded_categories = kUpgrade | kWall;
+    a.applicable_types = {7};
+    a.excluded_types = {8};
+    CHECK(SpecialRules::production_applies(a, 1, kShip));
+    CHECK(!SpecialRules::production_applies(a, 2, kUpgrade) && !SpecialRules::production_applies(a, 3, kShip | kWall));
+    CHECK(SpecialRules::production_applies(a, 7, kUpgrade));  // a listed type, whatever its categories
+    CHECK(!SpecialRules::production_applies(a, 8, kShip));
+    a.applicable_categories = kShip | kUpgrade;
+    CHECK(SpecialRules::production_applies(a, 1, kShip) && !SpecialRules::production_applies(a, 2, kUpgrade) &&
+          !SpecialRules::production_applies(a, 4, 0));
+    a.excluded_categories = 0;
+    CHECK(SpecialRules::production_applies(a, 2, kUpgrade));
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash keeps the output so far
     std::string only;
@@ -3858,6 +3880,7 @@ int main(int argc, char** argv) {
         test_income();
         test_production();
         test_production_modifiers();
+        test_production_excluded_categories_699();
         test_fleets();
         test_ownership();
         test_residual_influence();  // gal1 t01

@@ -103,6 +103,7 @@ struct SpecialAbilityDesc {
     // Target filter (0x48e290, TACTICAL_COMBAT §5.4.1): a listed type passes; else the categories must hit the CategoryMask
     // (empty = reject), then the excluded types reject. No tags: nothing passes. Tactical_Bribe never reads them.
     uint64_t applicable_categories = 0;
+    uint64_t excluded_categories = 0;  // Excluded_Unit_Categories (+0x88): a type of these is no target (0x39f300)
     std::vector<int32_t> applicable_types, excluded_types;
     float min_range = 0.0f, max_range = 0.0f;    // Activation_Min_Range / Activation_Max_Range
     float target_speed_decrease = 0.0f;          // Target_Speed_Decrease_Percent

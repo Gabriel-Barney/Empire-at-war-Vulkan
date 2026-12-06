@@ -1801,10 +1801,12 @@ inline void test_bribe_hack_accept() {
     }
     // Hack: Applicable_Unit_Types only (as R2D2_Hack_Ability): a listed type passes (step 1), even when also excluded; an
     // unlisted type fails on the empty categories mask; no tags at all: nothing passes.
-    auto hack = [](std::vector<int32_t> types, std::vector<int32_t> excluded, uint64_t cats, int32_t target_type) {
+    auto hack = [](std::vector<int32_t> types, std::vector<int32_t> excluded, uint64_t cats, int32_t target_type,
+                   uint64_t excluded_cats = 0) {
         OiWorld w;
         SpecialAbilityDesc hk = oi_special("Hack", SpecialClass::Hack, ActivationStyle::UserInput);
         hk.applicable_categories = cats;
+        hk.excluded_categories = excluded_cats;
         hk.applicable_types = std::move(types);
         hk.excluded_types = std::move(excluded);
         hk.max_range = 1000.0f;
@@ -1828,6 +1830,11 @@ inline void test_bribe_hack_accept() {
     CHECK(hack({}, {}, 0, 9) == 0);            // no filter tags
     CHECK(hack({}, {}, kCatInfantry, 9) == 1); // categories hit
     CHECK(hack({}, {9}, kCatInfantry, 9) == 0);  // categories hit, then excluded
+    // #699 (0x39f300 [H]): Excluded_Unit_Categories takes a category-matched type out; a listed type stays in
+    // ledger: verifies Ability_Base.Excluded_Unit_Categories
+    CHECK(hack({}, {}, ~uint64_t{0}, 9, kCatInfantry) == 0);
+    CHECK(hack({}, {}, ~uint64_t{0}, 9, kCatCorvette) == 1);
+    CHECK(hack({9}, {}, ~uint64_t{0}, 9, kCatInfantry) == 1);
 }
 
 inline void test_maximum_firepower_incognito() {

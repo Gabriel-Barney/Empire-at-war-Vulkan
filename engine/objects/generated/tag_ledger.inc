@@ -2157,7 +2157,7 @@
 {"Ability_Base", "Unit_Strength_Factor", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 0, 1},
 {"Ability_Base", "Applicable_Unit_Categories", 0x56, LedgerState::Consumed, "docs/re/xml_reference_index.md", 361, 1},
 {"Ability_Base", "Applicable_Unit_Types", 0x1e, LedgerState::Consumed, "docs/re/xml_reference_index.md", 352, 1},
-{"Ability_Base", "Excluded_Unit_Categories", 0x56, LedgerState::Stored, "docs/re/xml_reference_index.md", 0, 1},
+{"Ability_Base", "Excluded_Unit_Categories", 0x56, LedgerState::Verified, "docs/re/xml_reference_index.md", 0, 1},
 {"Force_Healing_Ability", "Excluded_Unit_Types", 0x1e, LedgerState::Consumed, "docs/re/xml_reference_index.md", 33, 1},
 {"Force_Healing_Ability", "Owner_Light_Effect_Type", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 66, 1},
 {"Force_Healing_Ability", "Owner_Light_Effect_Color", 0x10, LedgerState::Consumed, "docs/re/xml_reference_index.md", 66, 1},
