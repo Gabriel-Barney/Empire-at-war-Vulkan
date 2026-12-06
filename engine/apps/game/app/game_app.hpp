@@ -640,6 +640,7 @@ private:
     uint32_t home_planet_ = 0;    // its cached planet (HUD +0xf80), a planet object id; 0 = not found yet
     void space_weapon_toggle(bool hotkey = false);
     std::optional<render::JamBlob> bombing_blob_;  // the green / red terrain blob under the cursor while targeting
+    std::vector<render::JamBlob> ability_rings_;   // #1280 the land ability rings of the running ability pick
     uint64_t bombing_commands_ = 0, bombing_cancels_ = 0, bombing_invalid_clicks_ = 0;
     bool bombing_run_ready() const;  // 0x312570's `ready`: controls not locked and the local run available
     void bombing_toggle();           // 0x2e7950 (cancel = 0): start (Select_Target SFX) or cancel (Cancelled SFX)

@@ -303,6 +303,8 @@ public:
     const float* shield_flash_color() const { return shield_flash_color_; }
     // the bombing-run targeting blob of this frame (HUD_GAPS §9.5; nullopt = none). Set before prepare().
     void set_bombing_blob(const std::optional<render::JamBlob>& blob) { bombing_blob_ = blob; }
+    // #1280 the land ability range / area rings of a running ability pick (game::ability_rings; land only).
+    void set_ability_rings(std::vector<render::JamBlob> rings) { ability_rings_ = std::move(rings); }
     // ui2 t08 (legacy docs/re/STORY_PRESENTATION_LUA.md 4.1 / 4.2): the story script's Play_Lightning_Effect bolts of this frame (extra beams
     // drawn with the ability beams, lightning only) and its Enable_Fog / Enable_Distance_Fog switches (scene fog off when either
     // is false; the environment's own setting decides otherwise). Presentation only.
@@ -432,6 +434,7 @@ private:
     uint32_t selection_material(const std::string& material) const;  // index into blob_mats_ (UINT32_MAX: none)
     std::vector<terrain::ShadowBlob> scene_blobs_;  // land: shadow_blobs_ + the selection circles of the frame
     std::optional<render::JamBlob> bombing_blob_;  // the land bombing-run targeting blob (drawn through jam_models_)
+    std::vector<render::JamBlob> ability_rings_;   // #1280 set_ability_rings (drawn through jam_models_)
     render::JamBlobModels jam_models_;  // R5 sensor jamming radius blobs (one model per material + colour)
     render::BeamStyleTable beam_styles_;  // R5 ability beams: per-special styles over the GameConstants fallbacks (ABILITY_VISUALS 4.2)
     render::BeamBoneFn beam_bone_;        // bone world positions (HP_trac_bone, hardpoint / muzzle bones)

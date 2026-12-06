@@ -9,6 +9,7 @@
 #include "alamo/core/x86_int.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/ui/gui_menus.hpp"
+#include "alamo/ui/hud_buttons.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/objects/type_fields.hpp"
 
@@ -78,6 +79,50 @@ BombingRunStyle bombardment_style(const galactic::FactionRules& faction) {
     s.blob_material = std::string(faction.xml_text("Bombardment_Shadow_Blob_Material_Name"));
     if (const std::string_view v = faction.xml_text("Bombardment_Blob_Size"); !v.empty()) s.blob_size = 2.0f * static_cast<float>(objects::c_atof(v));
     return s;
+}
+
+AbilityRingStyle ability_ring_style(const galactic::FactionRules& faction) {
+    AbilityRingStyle s;
+    const auto scale = [&faction](std::string_view tag, float& out) {
+        if (const std::string_view v = faction.xml_text(tag); !v.empty()) {
+            const float f = static_cast<float>(objects::c_atof(v));
+            if (std::isfinite(f)) out = f;
+        }
+    };
+    // ledger: consumes Faction.Land_Ability_Targeting_Range_Overlay_Material_Name
+    s.range_material = std::string(faction.xml_text("Land_Ability_Targeting_Range_Overlay_Material_Name"));
+    // ledger: consumes Faction.Land_Area_Effect_Range_Overlay_Material_Name
+    s.area_material = std::string(faction.xml_text("Land_Area_Effect_Range_Overlay_Material_Name"));
+    // ledger: consumes Faction.Land_Ability_Targeting_Range_Overlay_RGBA
+    (void)ui::parse_rgba8(faction.xml_text("Land_Ability_Targeting_Range_Overlay_RGBA"), s.range_color);
+    // ledger: consumes Faction.Land_Area_Effect_Range_Overlay_RGBA
+    (void)ui::parse_rgba8(faction.xml_text("Land_Area_Effect_Range_Overlay_RGBA"), s.area_color);
+    // ledger: consumes Faction.Land_Ability_Targeting_Range_Overlay_Scale_Factor
+    scale("Land_Ability_Targeting_Range_Overlay_Scale_Factor", s.range_scale);
+    // ledger: consumes Faction.Land_Area_Effect_Range_Overlay_Scale_Factor
+    scale("Land_Area_Effect_Range_Overlay_Scale_Factor", s.area_scale);
+    return s;
+}
+
+bool ability_shows_rings(uint8_t t) {
+    switch (t) {
+        case 5: case 0x11: case 0x1a: case 0x1c: case 0x2a: case 0x2f: case 0x32: case 0x43: case 0x47: case 0x49: case 0x4a:
+            return true;
+        default:
+            return false;
+    }
+}
+
+std::vector<AbilityRing> ability_rings(const AbilityRingStyle& style, float effective_radius, float area_distance,
+                                       ui::Vec3 user, bool have_cursor, ui::Vec3 cursor) {
+    std::vector<AbilityRing> out;
+    const auto add = [&out](const std::string& material, ui::Rgba8 color, float half, ui::Vec3 at) {
+        if (material.empty() || !std::isfinite(half) || !(half > 0.0f)) return;
+        out.push_back(AbilityRing{at, half, material, color});
+    };
+    add(style.range_material, style.range_color, effective_radius * style.range_scale, user);
+    if (have_cursor) add(style.area_material, style.area_color, area_distance * style.area_scale, cursor);
+    return out;
 }
 
 const char* hardpoint_type_name(uint8_t kind) {

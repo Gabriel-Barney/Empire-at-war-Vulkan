@@ -3501,6 +3501,41 @@ void hud_feeds_test(const game::GameData& data, const game::SessionSpec& spec) {
         CHECK(bs.blob_material == "Bombardment_Empire" && bs.blob_size == 400.0f);
         CHECK(game::bombardment_style(galactic::FactionRules{}).blob_material.empty());
     }
+    {  // #1280 the land ability rings (0x35280 / 0x2ee40): FoC Rebel faction values
+        // ledger: verifies Faction.Land_Ability_Targeting_Range_Overlay_Material_Name
+        // ledger: verifies Faction.Land_Area_Effect_Range_Overlay_Material_Name
+        // ledger: verifies Faction.Land_Ability_Targeting_Range_Overlay_RGBA
+        // ledger: verifies Faction.Land_Area_Effect_Range_Overlay_RGBA
+        // ledger: verifies Faction.Land_Ability_Targeting_Range_Overlay_Scale_Factor
+        // ledger: verifies Faction.Land_Area_Effect_Range_Overlay_Scale_Factor
+        galactic::FactionRules fr;
+        fr.xml_fields = {{"Land_Ability_Targeting_Range_Overlay_Material_Name", "Rebel_Land_Ability_Targeting_Range_Overlay"},
+                         {"Land_Ability_Targeting_Range_Overlay_RGBA", "255, 255, 64, 128"},
+                         {"Land_Ability_Targeting_Range_Overlay_Scale_Factor", "1.20"},
+                         {"Land_Area_Effect_Range_Overlay_Material_Name", "Rebel_Land_Area_Effect_Range_Overlay"},
+                         {"Land_Area_Effect_Range_Overlay_RGBA", "128, 255, 128, 128"},
+                         {"Land_Area_Effect_Range_Overlay_Scale_Factor", "1.20"}};
+        const game::AbilityRingStyle rs = game::ability_ring_style(fr);
+        CHECK(rs.range_material == "Rebel_Land_Ability_Targeting_Range_Overlay" &&
+              rs.area_material == "Rebel_Land_Area_Effect_Range_Overlay");
+        CHECK(rs.range_color == (ui::Rgba8{255, 255, 64, 128}) && rs.area_color == (ui::Rgba8{128, 255, 128, 128}));
+        CHECK(std::fabs(rs.range_scale - 1.2f) < 1e-5f && std::fabs(rs.area_scale - 1.2f) < 1e-5f);
+        const game::AbilityRingStyle none = game::ability_ring_style(galactic::FactionRules{});
+        CHECK(none.range_material.empty() && none.area_material.empty() && none.range_scale == 1.0f);
+        // ring types: BARRAGE, JET_PACK, FOW_REVEAL_PING, PROXIMITY_MINES ...; an object pick (HEAL 0x13) or LURE (10): none
+        CHECK(game::ability_shows_rings(5) && game::ability_shows_rings(0x11) && game::ability_shows_rings(0x1c) &&
+              game::ability_shows_rings(0x43) && game::ability_shows_rings(0x4a) && !game::ability_shows_rings(10) &&
+              !game::ability_shows_rings(0x13) && !game::ability_shows_rings(0));
+        // Boba Fett's JET_PACK (Effective_Radius 300, Area_Effect_Decal_Distance 50): sides 2 x 300 x 1.2, 2 x 50 x 1.2
+        const std::vector<game::AbilityRing> r = game::ability_rings(rs, 300.0f, 50.0f, {10, 20, 3}, true, {400, 20, 5});
+        CHECK(r.size() == 2 && std::fabs(r[0].half_size - 360.0f) < 1e-3f && r[0].center.x == 10.0f &&
+              r[0].material == rs.range_material && std::fabs(r[1].half_size - 60.0f) < 1e-3f && r[1].center.x == 400.0f &&
+              r[1].color == rs.area_color);
+        // IG-88's RADIOACTIVE_CONTAMINATE (no Effective_Radius): the area ring only; no ground point: no area ring
+        CHECK(game::ability_rings(rs, 0.0f, 125.0f, {}, true, {}).size() == 1);
+        CHECK(game::ability_rings(rs, 0.0f, 125.0f, {}, false, {}).empty());
+        CHECK(game::ability_rings(none, 300.0f, 50.0f, {}, true, {}).empty());
+    }
     // §1: HardPointType names (reticle table keys) and the yaw-rotated attachment point.
     CHECK(std::string(game::hardpoint_type_name(0)) == "HARD_POINT_ENGINE" && std::string(game::hardpoint_type_name(5)) == "HARD_POINT_WEAPON_LASER");
     CHECK(std::string(game::hardpoint_type_name(12)) == "HARD_POINT_DUMMY_ART" && std::string(game::hardpoint_type_name(13)).empty());
