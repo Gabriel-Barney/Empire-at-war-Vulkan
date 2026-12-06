@@ -654,7 +654,10 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
     const galactic::SpecialRules& sp = g.rules().special;
     switch (kind) {
         case galactic::kSpecialBlackMarket:
-            out.title = U"Black Market";
+            out.title = text_or(text, "TEXT_BLACK_MARKET_TITLE");  // #318: 0x1403c6680 [H]
+            out.market_tech = text_or(text, "TEXT_TECH");
+            out.market_slots = text_or(text, "TEXT_BLACK_MARKET_SLOTS");
+            out.market_purchased = text_or(text, "TEXT_BLACK_MARKET_PURCHASED");
             for (const galactic::BlackMarketOffer& o : g.bm_offers(player, planet, hero)) {
                 if (o.item >= sp.items.size() || out.market.size() >= 5) continue;
                 const galactic::BlackMarketItemDef& it = sp.items[o.item];
@@ -665,6 +668,7 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
                 if (!it.localized_description.empty()) m.description = text_or(text, it.localized_description);
                 m.cost = static_cast<int32_t>(std::lround(o.price));
                 m.enabled = !o.purchased && o.price <= credits;
+                m.purchased = o.purchased;
                 // the item faction's Tech_Level_Icon_Name picks the market_tech_level alternate (by prefix).
                 m.tech_icon = it.faction < g.rules().factions.size() ? g.rules().factions[it.faction].tech_level_icon : std::string();
                 out.market.push_back(std::move(m));

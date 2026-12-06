@@ -129,6 +129,7 @@ HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCach
 struct SpecialPanelData {
     std::u32string title, subtitle, hero;
     std::vector<ui::BlackMarketItem> market;
+    std::u32string market_tech, market_slots, market_purchased;  // the black market's static labels (#318)
     std::vector<ui::SabotageTarget> sabotage;
     std::vector<ui::CorruptionOption> corruption;
     uint32_t hack_target = 0;

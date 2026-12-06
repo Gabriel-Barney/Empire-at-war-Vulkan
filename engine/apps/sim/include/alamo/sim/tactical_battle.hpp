@@ -3494,6 +3494,7 @@ private:
     // The stop-and-hold of a movable unit (kStopHold: drop its land attack blocks, leave every coordinator, adopt); false
     // when `id` is not a live movable unit. DEPLOY calls it inside the activation (AbilityHost::stop_hold_now).
     bool oi_stop_hold(TacticalMode& mode, objects::ObjectId id);
+    bool oi_stop_leave(TacticalMode& mode, objects::ObjectId id);  // 0x4261f0 on one unit (+ #699 MoveAttackWhileStopped)
     // the one adopt step for a single object spawned after setup (ability spawns, Lua Spawn_Unit, hangar
     // launches). `unit` false (an object with a container or attach parent): the L1 systems only (l1_register). `unit`
     // true: a type in the battle tables becomes a battle unit (bt_adopt_built: combat, abilities, hangars, S4, L1), a

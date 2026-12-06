@@ -451,6 +451,7 @@ private:
     VideoProfile video_profile_;
     std::string video_profile_path_;
     bool have_video_profile_ = false, detail_options_ = false;
+    void print_upscaler_line();  // #107 / #108 (app_input.cpp)
     void save_video_options() {
         if (live_input() && !save_video_profile(video_profile_path_, video_profile_)) std::printf("video options: %s not written\n", video_profile_path_.c_str());
     }

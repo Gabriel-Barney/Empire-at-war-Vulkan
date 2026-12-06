@@ -12,6 +12,8 @@ struct TacticalBattleTestAccess {
     // #418: the BOMBARD_DELAY story reward's override (TacticalBattle::reward_bombard_delay; 0 = none)
     static float bombard_delay_override(const TacticalBattle& b) { return b.bombard_delay_override_; }
     static tactical::abilities::AbilitySystem& abilities(TacticalBattle& b) { return *b.abilities_; }
+    // #699: the coordinator-system stop (0x4261f0) on one unit, as a kStopLeave StopOrder runs it
+    static bool stop_leave(TacticalBattle& b, TacticalMode& mode, objects::ObjectId id) { return b.oi_stop_leave(mode, id); }
     // #487: the battle's special-weapon packs, mutable (a test restarts a new pack's charge: packs start ready).
     static tactical::abilities::SpecialWeaponSystem& special_weapons(TacticalBattle& b) { return b.l1_sw_; }
     // #88: the battle's movement system, mutable (a test puts fighters in Dead_Stop, whose retail writer is untraced).

@@ -608,12 +608,34 @@ void test_panels() {
           acts[0].as<hud_act::BlackMarketBuy>()->item == 301 && acts[0].as<hud_act::BlackMarketBuy>()->row == 0 &&
           acts[0].as<hud_act::BlackMarketBuy>()->planet == 555);
     acts.clear();
-    // hovering item 0 shows its description / cost on market_title02 / 03 at the next build
+    // #318 (0x1403c6680 / 0x1403e5aa0): market_title01..03 hold the planet name, TEXT_TECH and TEXT_BLACK_MARKET_SLOTS,
+    // not the hovered item; prices read "$ %d", grey (c0c0c0) with the name when unaffordable, and a bought item's price
+    // slot shows TEXT_BLACK_MARKET_PURCHASED in red.
+    BlackMarketItem items2[3] = {items[0], items[1], items[1]};
+    items2[2].purchased = true;
+    bf.items = items2;
+    bf.subtitle = U"Ryloth";
+    bf.tech_label = U"Tech";
+    bf.slots_label = U"Slots";
+    bf.purchased_label = U"Purchased";
     bm.build(bf);
-    bool desc = false;
-    for (const PanelSlot& s : bm.slots())
-        if (s.component == env.table.find("market_title02")) desc = s.text == U"Hits harder.";
-    CHECK(desc);
+    auto text_of = [&](const char* name) -> const PanelSlot* {
+        for (const PanelSlot& s : bm.slots())
+            if (s.component >= 0 && s.component == env.table.find(name)) return &s;
+        return nullptr;
+    };
+    const PanelSlot* t1 = text_of("market_title01");
+    const PanelSlot* t2 = text_of("market_title02");
+    const PanelSlot* t3 = text_of("market_title03");
+    CHECK(t1 && t1->text == U"Ryloth" && t2 && t2->text == U"Tech" && t3 && t3->text == U"Slots");
+    const PanelSlot* p0 = text_of("market_title05");
+    const PanelSlot* n1 = text_of("market_title06");
+    const PanelSlot* p1 = text_of("market_title07");
+    const PanelSlot* p2 = text_of("market_title09");
+    CHECK(p0 && p0->text == U"$ 1200" && p0->text_color_set && p0->text_color.r == 255);
+    CHECK(n1 && n1->text_color_set && n1->text_color.r == 0xc0 && p1 && p1->text == U"$ 900" && p1->text_color.g == 0xc0);
+    CHECK(p2 && p2->text == U"Purchased" && p2->text_color.r == 0xff && p2->text_color.g == 0x10);
+    bf.items = items;
     env.click(bm, "market_close", acts);
     env.click(bm, "market_00", acts, Button::Right);
     CHECK(acts.size() == 2 && acts[0].kind() == HudAction::Kind::PanelClose &&
