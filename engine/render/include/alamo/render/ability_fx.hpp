@@ -43,6 +43,8 @@ namespace alamo::render {
 inline constexpr uint8_t kEffectTargetState = 238;  // Earthquake / Telekinesis Target_Particle_Effect
 inline constexpr uint8_t kEffectInfection = 237;    // Infection_Particle
 inline constexpr uint8_t kEffectLeech = 236;        // #1294 Leech_Shields Leech_Effect
+inline constexpr uint8_t kEffectBlastCharging = 235;  // #1294 Blast Charging_Effect
+inline constexpr uint8_t kEffectBlastCharged = 234;   // #1294 Blast Charged_Effect
 
 // One capture's ability visuals as plain data (apply_battle_ability_fx fills it from the battle).
 struct AbilityFxInput {
@@ -106,6 +108,10 @@ void shield_penetration_pose(Vec3 normal, float (&rotation_deg)[3]);
 // list DAT_140b271e0 is not traced).
 void special_target_states(const tactical::abilities::SpecialAbilityDesc& d, objects::ObjectId target,
                            std::vector<AbilityFxInput::State>& out);
+// The state effects one applied special lists on its owner: #1294 Blast's Charging_Effect while it charges (phase 0,
+// 0x71c0b0), its Charged_Effect once charged (phase 1, 0x71c190), attached with 0x38d580 [H] ([port] at the root).
+void special_owner_states(const tactical::abilities::SpecialAbilityDesc& d, objects::ObjectId owner, uint8_t phase,
+                          std::vector<AbilityFxInput::State>& out);
 // The particle and bone candidates of one ability visual event of kind `kind` (AbilityVisualKind): TargetParticle
 // the special's Target_Particle_Effect at its bones (§2), StunnedEffect Stunned_Effect at `status_bones` (§4), #1294
 // Bribed the Tactical_Bribe Bribed_Effect_Small at the root (0x5b07c0 attaches it with 0x38d580 [H]; [port] that call's

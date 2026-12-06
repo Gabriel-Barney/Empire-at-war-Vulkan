@@ -611,6 +611,10 @@ SpecialAbilityDesc parse_special_ability(const data::XmlNode& node, const Abilit
         s.lightning_target_bone = s_or(e, "Lightning_Target_Bone_Name");
     }
     if (s.cls == SpecialClass::LeechShields) s.leech_effect = s_or(e, "Leech_Effect");  // #1294 (presentation only)
+    if (s.cls == SpecialClass::Blast) {  // #1294 (presentation only)
+        s.blast_charging_effect = s_or(e, "Charging_Effect");
+        s.blast_charged_effect = s_or(e, "Charged_Effect");
+    }
     if (s.cls == SpecialClass::TacticalBribe) {  // #1294 (presentation only)
         s.bribed_effect = s_or(e, "Bribed_Effect");
         s.bribed_effect_small = s_or(e, "Bribed_Effect_Small");

@@ -149,6 +149,15 @@ void special_target_states(const tactical::abilities::SpecialAbilityDesc& d, obj
         out.push_back({target, kEffectLeech, d.leech_effect, std::string()});
 }
 
+void special_owner_states(const tactical::abilities::SpecialAbilityDesc& d, objects::ObjectId owner, uint8_t phase,
+                          std::vector<AbilityFxInput::State>& out) {
+    if (d.cls != tactical::abilities::SpecialClass::Blast) return;
+    // ledger: consumes Blast_Ability.Charging_Effect
+    // ledger: consumes Blast_Ability.Charged_Effect
+    const std::string& p = phase == 0 ? d.blast_charging_effect : d.blast_charged_effect;
+    if (!p.empty()) out.push_back({owner, phase == 0 ? kEffectBlastCharging : kEffectBlastCharged, p, std::string()});
+}
+
 bool force_lightning_shows(int32_t anim_type, float clip_frame, float start_frame) {
     // ledger: consumes Tractor_Beam_Attack_Ability.Start_Lightning_Frame_Number
     return anim_type == kForceLightningAnim && clip_frame >= 0.0f && start_frame <= clip_frame;
@@ -201,6 +210,7 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                 if (!d) continue;
                 // Earthquake / Telekinesis (§2.2), Leech_Shields (#1294): the target particle while the effect holds.
                 special_target_states(*d, a.target, in.states);
+                special_owner_states(*d, o.id, a.phase, in.states);  // #1294 Blast's charge effects on the caster
                 // vis1 t08 Force_Healing range blob (§8): listed while the special runs; drawn when selected (heal_range_blobs).
                 if (d->cls == ab_ns::SpecialClass::ForceHealing && !d->blob_material.empty() && d->heal_range > 0.0f) {
                     SnapshotJammer h;
