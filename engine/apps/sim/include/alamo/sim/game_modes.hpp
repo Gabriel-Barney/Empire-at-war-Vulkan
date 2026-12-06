@@ -255,8 +255,16 @@ public:
     float collision_box_modifier(objects::TypeIndex t) const { return t < box_modifier_.size() ? box_modifier_[t] : 0.0f; }
     uint32_t category_of(ObjectHandle h) const;
     bool movable(ObjectHandle h) const;
-    // Map load end (Rebuild_With_Threshold on every tree).
+    // Map load end (Rebuild_With_Threshold on every tree, with the thresholds below).
     void finish_load(const ParallelFor& pf = serial_for);
+    // #734 (GOM tree set-up 0x2af4f0 [H]): the trees' large threshold at finish_load. Retail asks the mode (LandModeClass /
+    // SpaceModeClass vtable +0x128 / +0x138): land every tree Land_Collidable_Grid_Cull_Size; space every tree
+    // Space_Collidable_Grid_Cull_Size, the avoidance tree (GOM+0x558) Space_Large_Ship_Grid_Cull_Size. Both default to
+    // 500 (SpatialTreeConfig; retail's value when the map has no bounds, 0x20e5e0).
+    void set_large_thresholds(float collidable, float space_avoidance) {
+        collidable_threshold_ = collidable;
+        avoidance_threshold_ = space_avoidance;
+    }
 
     // Orders (sim state, applied by the command handler).
     void set_order(ObjectId id, const UnitOrder& o);
@@ -303,6 +311,8 @@ private:
     mutable std::vector<uint8_t> model_done_;
     bool models_dirty_ = false;
     tactical::TreeSet trees_;
+    float collidable_threshold_ = tactical::SpatialTreeConfig{}.large_threshold;
+    float avoidance_threshold_ = tactical::SpatialTreeConfig{}.large_threshold;
     tactical::Aabb bounds_{{-1.0e6f, -1.0e6f, -1.0e6f}, {1.0e6f, 1.0e6f, 1.0e6f}};
     std::map<ObjectId, UnitOrder> orders_;
     uint64_t tactical_frame_ = 0;

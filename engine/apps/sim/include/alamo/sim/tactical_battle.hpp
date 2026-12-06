@@ -1879,7 +1879,8 @@ public:
     // S7 render attitude (MovementSystem::attitude in radians, for render::object_transform): roll right-handed about
     // the forward axis (positive = right wing down; a left turn banks negative), pitch right-handed about the left axis
     // (positive = nose down), applied pitch then roll to the level yaw frame of the store facing. Space fighters, land
-    // flyers (and the bike lean); other movers 0 / 0. False (both 0) when `id` is not a mover. Const read only.
+    // flyers (and the bike lean); other movers 0 / 0. #733: a hit particle turned to its hit normal (roll 0, its pitch).
+    // False (both 0) for anything else. Const read only.
     bool unit_attitude(objects::ObjectId id, float& roll_rad, float& pitch_rad) const;
     // #335: the map placement's tilt and 0x2B ALT of `id` (MapPlacementPose); false when `id` has neither (not a map
     // placement, or one with no tilt and no mini 0x2B). Const read only.
@@ -2686,7 +2687,12 @@ private:
     struct CombatEventMarks {
         uint32_t hardpoints = 0, deaths = 0, survivors = 0;
     } consumed_;
-    void spawn_particle(TacticalMode& mode, int32_t type, Vec3 pos, int32_t owner);
+    objects::ObjectHandle spawn_particle(TacticalMode& mode, int32_t type, Vec3 pos, int32_t owner);  // invalid: none
+    // #733 (Apply_Direct_Damage 0x4c73d0, hit_particle_pose.hpp): a projectile hit's particle `ph` on `victim` at `at`.
+    // `normal` (shield-absorbed hits): the particle is turned to it. Particle_Attach_To_Collision: it follows the victim.
+    void place_hit_particle(objects::ObjectStore& store, objects::ObjectHandle ph, objects::ObjectHandle victim, Vec3 at, const Vec3* normal);
+    void follow_hit_particles(objects::ObjectStore& store);  // the attached ones to their victims' frames (expire_objects)
+    bool hit_particle_pitch(objects::ObjectId id, float& pitch_rad) const;  // a turned hit particle's (unit_attitude)
     void explosion_flinch(TacticalMode& mode, objects::ObjectHandle h);  // #362: an EXPLOSION object's area flinch
     objects::ObjectHandle spawn_prop(TacticalMode& mode, int32_t type, Vec3 pos, Vec3 facing, int32_t owner);
     // Die step 8's clone object (flags 0xc0), and the infantry corpse-path test (S9 §1.6).
@@ -2958,6 +2964,17 @@ private:
     }
     std::vector<Container> containers_;
     std::vector<TimedObject> particles_;  // spawn order; frame = death frame
+    // #733: the hit particles turned to a hit normal or attached to their victim (hit_particle_pose.hpp), in spawn order
+    // (ascending id). host: the victim followed (Particle_Attach_To_Collision), kNoObjectId when free or once the victim
+    // left; offset / facing / normal_local: the particle's position, facing and normal in the host's frame (f, l, u);
+    // normal: the world normal it is turned to, zero when not turned. A record goes with its particle.
+    struct HitParticle {
+        objects::ObjectId id = objects::kNoObjectId;
+        objects::ObjectHandle h;
+        objects::ObjectId host = objects::kNoObjectId;
+        Vec3 offset{}, facing{}, normal_local{}, normal{};
+    };
+    std::vector<HitParticle> hit_particles_;
     std::vector<TimedObject> dummies_;    // spawn order; frame = spawn frame
     // death clone objects (kFlagDeathClone) in spawn order; frame = battle frame of the removal from the
     // death plan (kForeverFrame: kept until the battle ends). The battle owns their removal (headless and with anim).

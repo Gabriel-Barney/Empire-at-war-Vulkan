@@ -140,6 +140,10 @@ void TreeSet::rebuild_all_with_threshold(float large_threshold, const ParallelFo
     for_all_trees([&](SpatialTree& t) { t.rebuild_with_threshold(large_threshold, pf); });
 }
 
+void TreeSet::rebuild_all_with_thresholds(float collidable, float space_avoidance, const ParallelFor& pf) {
+    for_all_trees([&](SpatialTree& t) { t.rebuild_with_threshold(&t == &space_ ? space_avoidance : collidable, pf); });
+}
+
 void TreeSet::hash_state(const std::function<void(const void*, size_t)>& sink) const {
     uint32_t index = 0;
     auto one = [&](const SpatialTree& t) {

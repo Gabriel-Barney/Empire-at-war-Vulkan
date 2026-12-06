@@ -10,9 +10,12 @@
 //     (MSVC writes it with --regen).
 // With ALAMO_FOC_DATA (FoC "corruption" folder) a real FoC space map battle runs as well.
 
+#include <set>
+
 #include "battle_test_fixture.hpp"
 #include "direct_battle.hpp"  // #821
 #include "tactical_battle_test_access.hpp"  // ref3 t06
+#include "alamo/sim/hit_particle_pose.hpp"  // #733
 #include "alamo/core/parallel.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/host_fs.hpp"
@@ -3818,6 +3821,116 @@ void test_final_tick_losses(const Data& d) {
     CHECK(seen > 0 && recorded >= seen);
 }
 
+// ledger: verifies GameObjectType.Particle_Attach_To_Collision
+// #733 (Apply_Direct_Damage 0x4c73d0): projectile hit particles.
+//   attach: S10_Hit_FX (the frigates' Damage_Hit_Particles) with Particle_Attach_To_Collision. Each one is attached to the
+//           ship it hit and keeps its place in that ship's frame (distance and frame coordinates) while the ship moves;
+//           none is turned (not a shield hit).
+//   shield: the frigates get shields that absorb every hit and Shield_Hit_Particles S10_Shield_FX without the flag. Each
+//           shield particle is turned to minus the shot's direction (facing its azimuth, the render pitch 90 - elevation)
+//           and stays where it was spawned.
+std::string hit_attach_types(std::string t) {
+    const std::string fx = "<Particle_Lifetime_Frames>20</Particle_Lifetime_Frames></Particle>";
+    if (const size_t p = t.find(fx); p != std::string::npos) t.insert(p, "<Particle_Attach_To_Collision>1</Particle_Attach_To_Collision>");
+    return t;
+}
+std::string hit_shield_types(std::string t) {
+    const std::string at = "<Damage_Hit_Particles>S10_Hit_FX</Damage_Hit_Particles>";
+    if (const size_t p = t.find(at); p != std::string::npos)
+        t.insert(p, "<Shield_Points>1000000</Shield_Points><Shield_Hit_Particles>S10_Shield_FX</Shield_Hit_Particles>");
+    const std::string fx = "<Particle Name=\"S10_Hit_FX\">";
+    if (const size_t p = t.find(fx); p != std::string::npos)
+        t.insert(p, "<Particle Name=\"S10_Shield_FX\"><Particle_Lifetime_Frames>20</Particle_Lifetime_Frames></Particle>\n ");
+    return t;
+}
+struct HitParticleRun {
+    uint32_t attached = 0, turned = 0, follow_checks = 0, follow_bad = 0, moved = 0, turn_bad = 0, still_bad = 0;
+};
+HitParticleRun hit_particle_run(const Data& d) {
+    HitParticleRun out;
+    galactic::GalacticSetup setup = make_setup(d, false);
+    for (galactic::StartingForce& f : setup.forces)
+        if (f.player == 1) f.planet = 1;
+    DirectBattle db(d, setup);
+    CHECK(db.ok());
+    if (!db.ok()) return out;
+    BattleConfig cfg;
+    cfg.max_frames = 1500;
+    TacticalBattle& b = db.start(db.space_request(1, 1, 0, "S10_Space_B"), space_map(), cfg);
+    struct Seen {
+        objects::ObjectId host;
+        Vec3 local, host_pos, pos;
+    };
+    std::map<objects::ObjectId, Seen> seen;
+    std::set<objects::ObjectId> counted;
+    for (uint64_t t = 0; t < 1500 && !b.finished(); ++t) {
+        db.tick();
+        const objects::ObjectStore& st = db.mode().primary();
+        for (const TacticalBattleTestAccess::HitParticleView& r : TacticalBattleTestAccess::hit_particles(b)) {
+            const objects::ObjectHandle ph = st.find(r.id);
+            if (!st.alive(ph)) continue;
+            const Vec3 pp = st.position(ph);
+            const bool turned = r.normal.x != 0.0f || r.normal.y != 0.0f || r.normal.z != 0.0f;
+            if (counted.insert(r.id).second) {
+                if (r.host != objects::kNoObjectId) ++out.attached;
+                if (turned) ++out.turned;
+            }
+            if (turned) {
+                Vec3 f{};
+                float want = 0.0f, roll = 1.0f, pitch = 0.0f;
+                CHECK(normal_pose(r.normal, f, want));
+                const Vec3 sf = st.facing(ph);
+                if (!b.unit_attitude(r.id, roll, pitch) || std::fabs(pitch - want) > 1e-4f || roll != 0.0f ||
+                    std::fabs(sf.x - f.x) + std::fabs(sf.y - f.y) + std::fabs(sf.z - f.z) > 1e-4f)
+                    ++out.turn_bad;
+            }
+            if (r.host == objects::kNoObjectId) {
+                auto [it, fresh] = seen.try_emplace(r.id, Seen{r.host, {}, {}, pp});
+                if (!fresh && (std::fabs(it->second.pos.x - pp.x) + std::fabs(it->second.pos.y - pp.y) + std::fabs(it->second.pos.z - pp.z)) > 1e-3f)
+                    ++out.still_bad;
+                continue;
+            }
+            const objects::ObjectHandle vh = st.find(r.host);
+            if (!st.alive(vh)) continue;
+            const Vec3 vp = st.position(vh);
+            const ObjectFrame fr = object_frame(st.facing(vh));
+            const Vec3 local = to_frame(fr, Vec3{pp.x - vp.x, pp.y - vp.y, pp.z - vp.z});
+            auto [it, fresh] = seen.try_emplace(r.id, Seen{r.host, local, vp, pp});
+            if (fresh) continue;
+            ++out.follow_checks;
+            const Vec3 a = it->second.local;
+            if (std::fabs(a.x - local.x) + std::fabs(a.y - local.y) + std::fabs(a.z - local.z) > 1e-2f) ++out.follow_bad;
+            const Vec3 hp = it->second.host_pos;
+            if (std::fabs(hp.x - vp.x) + std::fabs(hp.y - vp.y) > 1e-3f) ++out.moved;
+            it->second.host_pos = vp;
+        }
+    }
+    return out;
+}
+void test_hit_particles() {
+    const char* prefix = g_temp_prefix;
+    {
+        g_types_patch = hit_attach_types;
+        g_temp_prefix = "alamo_sim_battle_tests_hitfx_attach";
+        auto d = make_data();
+        g_types_patch = nullptr;
+        const HitParticleRun r = hit_particle_run(*d);
+        std::printf("  attach: %u attached, %u turned; %u follow checks (%u with the ship moved), %u off its place\n", r.attached, r.turned,
+                    r.follow_checks, r.moved, r.follow_bad);
+        CHECK(r.attached > 0 && r.turned == 0 && r.follow_checks > 0 && r.moved > 0 && r.follow_bad == 0);
+    }
+    {
+        g_types_patch = hit_shield_types;
+        g_temp_prefix = "alamo_sim_battle_tests_hitfx_shield";
+        auto d = make_data();
+        g_types_patch = nullptr;
+        const HitParticleRun r = hit_particle_run(*d);
+        std::printf("  shield: %u turned, %u attached; %u off their normal pose, %u moved\n", r.turned, r.attached, r.turn_bad, r.still_bad);
+        CHECK(r.turned > 0 && r.attached == 0 && r.turn_bad == 0 && r.still_bad == 0);
+    }
+    g_temp_prefix = prefix;
+}
+
 // story t06 (BT §3.1a): the tactical victory monitor in the S10 space battle (Underworld 1 attacks the Empire 0).
 //   held:    ENABLE_VICTORY 0 at the battle's first tick (Param1-less and extra "1" rewards change nothing); the fight runs
 //            to its end with every 0xb / 0xf test queued, nothing declared, the battle running; ENABLE_VICTORY 1 releases
@@ -4640,7 +4753,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             ByteWriter w;
             b->write_part(TacticalBattle::SavePart::State, w);
             std::vector<uint8_t> stale = w.bytes();
-            if (stale.size() >= 4) stale[0] = 33, stale[1] = stale[2] = stale[3] = 0;  // u32 version, little-endian
+            if (stale.size() >= 4) stale[0] = 34, stale[1] = stale[2] = stale[3] = 0;  // u32 version, little-endian
             std::vector<std::string> warnings;
             alamo::log::set_sink([&warnings](alamo::log::Level level, std::string_view channel, std::string_view message) {
                 if (level == alamo::log::Level::Warn && channel == "save") warnings.emplace_back(message);
@@ -4648,8 +4761,8 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             ByteReader rs(stale);
             out.stale_refused = !b->read_part(TacticalBattle::SavePart::State, rs);
             out.stale_refused = out.stale_refused && warnings.size() == 1 && warnings[0].find("battle.state") != std::string::npos &&
-                                warnings[0].find("save version 33;") != std::string::npos &&
-                                warnings[0].find("reads only version 34") != std::string::npos;
+                                warnings[0].find("save version 34;") != std::string::npos &&
+                                warnings[0].find("reads only version 35") != std::string::npos;
             // #961: the module parts read only version 3 (1 and 2 were read before): each part stamped with them is refused
             // before anything is read, and the warning names the part's chunk and the version.
             out.parts_old_refused = true;
@@ -4946,6 +5059,8 @@ int main(int argc, char** argv) {
     test_runtime_obstacles(true);
     std::printf("t41: the final tick's deaths are in the battle's loss records\n");
     test_final_tick_losses(*d);
+    std::printf("#733: hit particles attached to their victim (Particle_Attach_To_Collision) and turned to the hit normal\n");
+    test_hit_particles();
     std::printf("story t06: tactical victory monitor (hold, queued tests, ENABLE_VICTORY, VICTORY reward)\n");
     test_victory_monitor(*d);
     std::printf("OI objects: behaviour Initialise draws + scheduling\n");  // OI objects

@@ -130,6 +130,12 @@ public:
     // S10-int constants.
     float engines_disabled_speed_modifier() const { return engines_disabled_speed_; }  // Engines_Disabled_Speed_Modifier
     tactical::abilities::AbilityConfig ability_config(bool space, bool skirmish) const;
+    // #734 (0x2af4f0 [H]): the spatial trees' large thresholds of a land or space battle (TacticalMode::set_large_thresholds):
+    // GameConstants Land_ / Space_Collidable_Grid_Cull_Size, and Space_Large_Ship_Grid_Cull_Size for the space avoidance
+    // tree (a land battle keeps the default there: retail's land mode sets no +0x558 tree).
+    float tree_collidable_threshold(bool space) const { return space ? space_collidable_cull_ : land_collidable_cull_; }
+    float tree_avoidance_threshold(bool space) const { return space ? space_large_ship_cull_ : kDefaultTreeThreshold; }
+    static constexpr float kDefaultTreeThreshold = 500.0f;  // SpatialTreeConfig::large_threshold
     // OI tactical: CombatConfig defaults from GameConstants (tc::apply_game_constants: low-health threshold, melee cutoff,
     // opportunity-fire cutoff, diminishing-firepower curve); the battle sets mode / health multipliers on top.
     const tactical::combat::CombatConfig& combat_config() const { return combat_config_; }
@@ -322,6 +328,9 @@ private:
     float nebula_ability_disable_ = 5.0f, force_ability_disable_ = 0.0f, ion_storm_shield_disable_ = 5.0f;
     int32_t max_remote_bombs_ = 20;  // GameConstants Max_Remote_Bombs_Per_Player (FoC 20)
     float earthquake_transition_ = 2.0f, telekinesis_transition_ = 0.75f;  // GameConstants *_Transition_Time
+    // GameConstants *_Grid_Cull_Size (FoC 64 / 500 / 500); [L] the ctor default is not traced: 500, the no-bounds value.
+    float land_collidable_cull_ = kDefaultTreeThreshold, space_collidable_cull_ = kDefaultTreeThreshold;
+    float space_large_ship_cull_ = kDefaultTreeThreshold;
     tactical::combat::CombatConfig combat_config_;  // OI tactical
     TransitionConstants transition_;                // battle host
     const FileProvider* files_ = nullptr;           // battle host: model reads
