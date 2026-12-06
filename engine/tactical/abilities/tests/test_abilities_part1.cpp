@@ -1111,6 +1111,7 @@ void test_jamming_visual_fields() {
         "<Force_Lightning_Ability Name=\"L\"><Lightning_Effect_Name> Force_Lightning_Effect </Lightning_Effect_Name>"
         "<Lightning_Source_Bone_Name>B_Hand_L</Lightning_Source_Bone_Name><Lightning_Target_Bone_Name>B_Chest</Lightning_Target_Bone_Name>"
         "</Force_Lightning_Ability>"
+        "<Leech_Shields_Ability Name=\"K\"><Leech_Effect> Leech_Effect </Leech_Effect></Leech_Shields_Ability>"
         "</Abilities>";
     const data::XmlDocument doc = data::XmlDocument::parse(xml, "j.xml");
     AbilityResolvers r;
@@ -1145,6 +1146,9 @@ void test_jamming_visual_fields() {
     CHECK(fl.cls == SpecialClass::ForceLightning && fl.lightning_effect == "Force_Lightning_Effect" &&
           fl.lightning_source_bone == "B_Hand_L" && fl.lightning_target_bone == "B_Chest" && fl.drain_effect.empty());
     CHECK(drain.lightning_effect.empty() && other.lightning_source_bone.empty());
+    // #1294 Leech_Shields' Leech_Effect (0x7177a0); another class does not read it
+    const SpecialAbilityDesc lk = parse_special_ability(dn.next_sibling().next_sibling().next_sibling(), r, nullptr);
+    CHECK(lk.cls == SpecialClass::LeechShields && lk.leech_effect == "Leech_Effect" && fl.leech_effect.empty());
 }
 }  // namespace bo3split
 

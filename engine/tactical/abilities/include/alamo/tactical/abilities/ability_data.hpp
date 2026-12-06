@@ -265,6 +265,9 @@ struct SpecialAbilityDesc {
     // (legacy docs/re/MCX4_T15_RE_ANSWERS.md "Hack_Ability.Lightning_Source_Bone_Name family" [M]: the rows the field
     // tables file under Hack_Ability are Force_Lightning_Ability's table 0xa3ea70).
     std::string lightning_effect, lightning_source_bone, lightning_target_bone;
+    // #1294 (presentation only): Leech_Shields_Ability Leech_Effect, the particle 0x7177a0 attaches to the victim while the
+    // leech runs (0x38d580; destroyed by the end 0x717c70) [H].
+    std::string leech_effect;
 };
 
 // Ability description of one object type. Index = the host's ability-type index (for combat units

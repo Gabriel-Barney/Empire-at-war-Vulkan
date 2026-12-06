@@ -42,6 +42,7 @@
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/tree_set.hpp"  // #1203 live hull
 #include "alamo/test/stub_battle_view.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"  // #1294
 #endif
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/terrain/placement.hpp"
@@ -1176,6 +1177,35 @@ static void test_battle_turret() {
 }
 
 // #335: apply_battle_placements - the tilt on live objects only; the mini 0x2B ALT is never drawn (the health ALT stays).
+// #1294 the state effects of one applied special on its target (special_target_states)
+static void test_special_target_states() {
+    namespace ab = tactical::abilities;
+    std::vector<render::AbilityFxInput::State> st;
+    ab::SpecialAbilityDesc leech;
+    leech.cls = ab::SpecialClass::LeechShields;
+    leech.leech_effect = "Leech_Effect";
+    leech.target_particle_effect = "Ignored";  // only Earthquake / Telekinesis list Target_Particle_Effect
+    // ledger: verifies Leech_Shields_Ability.Leech_Effect
+    render::special_target_states(leech, 7, st);
+    CHECK(st.size() == 1 && st[0].target == 7 && st[0].percent == render::kEffectLeech && st[0].particle == "Leech_Effect" &&
+          st[0].bones.empty());
+    st.clear();
+    render::special_target_states(leech, objects::kNoObjectId, st);  // no victim: nothing
+    CHECK(st.empty());
+    ab::SpecialAbilityDesc quake;
+    quake.cls = ab::SpecialClass::Earthquake;
+    quake.target_particle_effect = "Earthquake_Dust_Particles";
+    quake.target_particle_bones = {"B_Root", "ROOT"};
+    quake.leech_effect = "Ignored";
+    render::special_target_states(quake, 3, st);
+    CHECK(st.size() == 1 && st[0].percent == render::kEffectTargetState && st[0].particle == "Earthquake_Dust_Particles" &&
+          st[0].bones == "B_Root,ROOT");
+    st.clear();
+    leech.leech_effect.clear();  // FoC data without the row: nothing
+    render::special_target_states(leech, 7, st);
+    CHECK(st.empty());
+}
+
 static void test_placement_poses() {
     render::SimSnapshot s;
     for (int32_t id : {1, 2, 3, 4}) {
@@ -1211,6 +1241,7 @@ int main() {
     test_damage_alt();
     test_placement_tilt();
 #ifdef ALAMO_SIM_HAVE_BATTLES
+    test_special_target_states();
     test_placement_poses();
     test_battle_health();
     test_battle_turret();

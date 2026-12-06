@@ -33,12 +33,16 @@ class BattleReadView;
 namespace alamo::objects {
 class GameObjectTypes;
 }
+namespace alamo::tactical::abilities {
+struct SpecialAbilityDesc;
+}
 
 namespace alamo::render {
 
 // SnapshotEffect::percent of the state effects [port: free keys below kEffectLobChargeup 239].
 inline constexpr uint8_t kEffectTargetState = 238;  // Earthquake / Telekinesis Target_Particle_Effect
 inline constexpr uint8_t kEffectInfection = 237;    // Infection_Particle
+inline constexpr uint8_t kEffectLeech = 236;        // #1294 Leech_Shields Leech_Effect
 
 // One capture's ability visuals as plain data (apply_battle_ability_fx fills it from the battle).
 struct AbilityFxInput {
@@ -96,6 +100,12 @@ inline uint64_t shield_penetration_key(objects::ObjectId id) { return (static_ca
 void shield_penetration_pose(Vec3 normal, float (&rotation_deg)[3]);
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
+// The state effects one applied special lists on its target (none without a target): Earthquake / Telekinesis
+// Target_Particle_Effect at its bone candidates (§2.2); #1294 Leech_Shields Leech_Effect (0x7177a0 attaches it to the
+// victim with 0x38d580 while the leech runs, 0x717c70 destroys it [H]; [port] at the root: 0x38d580's standard attach-bone
+// list DAT_140b271e0 is not traced).
+void special_target_states(const tactical::abilities::SpecialAbilityDesc& d, objects::ObjectId target,
+                           std::vector<AbilityFxInput::State>& out);
 // Fills the input from the battle (const reads between ticks): applied Earthquake / Telekinesis specials, active
 // infections (Infection_Particle of the first special that names one [port]: the victim keeps no infector type),
 // the abilities' visual events after tracker.visual_serial (a particle name that is no object type: none, as retail's
