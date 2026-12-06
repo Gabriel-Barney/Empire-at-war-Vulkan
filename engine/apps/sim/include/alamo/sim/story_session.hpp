@@ -267,6 +267,9 @@ struct StoryBattleStart {
     std::function<bool(int32_t player, bool units_only)> side_destroyed;
     // Wave 2b (legacy docs/re/SCRIPT_GAPS.md §4.1): STORY_SPACE/LAND_TACTICAL are dispatched in single-player games only.
     bool multiplayer = false;
+    // #1239: the map's secondary structure type (TacticalBattle::map_secondary_type; UINT32_MAX = none): picks the land
+    // sandbox plot and fills its objective 2.
+    uint32_t map_secondary_type = UINT32_MAX;
     // Wave 2b HOOK [fog agent] (legacy docs/re/FOG_OF_WAR.md §6.6): polled each tactical T9 when set (unset: the two types never
     // fire). fog_point_visible = !FOW_Point_Test(player, pos, force 0) fogged (STORY_FOG_POSITION_REVEAL, Param1
     // "x y z"); fog_object_visible = !FOW_Object_Hidden(player, object, 0) (STORY_FOG_OBJECT_REVEAL, Param1 = a type
@@ -881,7 +884,9 @@ private:
     // #1214: sandbox_standard.xml joins the tactical plot set (made, owned by `player`, when there is none). False when
     // the data has no such file or it does not load.
     bool add_sandbox_plot(int32_t player, std::vector<std::string>* diagnostics, uint32_t number_override = UINT32_MAX,
-                          bool from_save = false);
+                          bool from_save = false, std::string_view file = "sandbox_standard.xml");
+    // #1239 (0x32bd10 [H]): the sandbox plot's objective 2 from the map's secondary structure type.
+    void build_sandbox_objective_2(Set& s, uint32_t secondary_type);
     // #1214 (SET_SANDBOX_OBJECTIVES 0x32bd10): the sandbox plot's objective 1 (win the battle) and the protect / kill
     // leader objectives 3 / 4, written into its events and enabled.
     void build_sandbox_objectives(Set& s);

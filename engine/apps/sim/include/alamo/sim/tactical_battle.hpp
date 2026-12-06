@@ -3345,6 +3345,9 @@ private:
     // (true = Defending Forces Position, false = Attacker Entry Position, position), map order.
 public:  // #817 BattleAi host interface
     std::vector<std::pair<bool, Vec3>> bt_start_markers() const;
+    // #1239: the map's secondary structure, retail DAT_140b30570 (map load 0x2b0a20 [H]): the type of the last
+    // Map_Load_Spawn_Table pick (FoC: the Random_Secondary_Structure_* markers, or Bonus_Spawn_Point); kNone = none.
+    objects::TypeIndex map_secondary_type() const { return bt_secondary_type_; }
     // #414: consumes UnitAI data-pack stamps drawn at vf7 Attach during bt_map_load so BattleAi::fill reuses them
     // without drawing a second time.
     struct MapUnitAiStamps {
@@ -3454,6 +3457,7 @@ private:
     uint32_t bt_lead_participant_ = 0xFFFFFFFFu;
     bool bt_raid_ = false, bt_sw_killed_ = false, bt_used_ = false;
     bool bt_have_ds_ = false;  // DEATH_STAR_POSITION marker found (space maps)
+    objects::TypeIndex bt_secondary_type_ = objects::kNone;  // #1239 map_secondary_type()
     // bkg3 b0028 (BKG3 RE b0028 [H]): the garrison / hangar spawn byte (retail obj +0x3CB). hg_adopt adds a SPAWN_SQUADRON
     // carrier with spawning off while hg_spawn_off_ is set: the skirmish team-marker structures (0x295cf0 clears +0x3CB
     // after the create), map placements of a skirmish whose placement byte (mini 0x29) is 0 (every _MP_ map object), and

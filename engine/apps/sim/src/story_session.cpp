@@ -2209,7 +2209,7 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
             return false;
         }
         if (!load_tactical(res.file, res.player, diagnostics, res.number, true)) return false;  // #954: no script runs
-        return res.sandbox_plot.empty() || add_sandbox_plot(res.player, diagnostics, res.number, true);  // #1214
+        return res.sandbox_plot.empty() || add_sandbox_plot(res.player, diagnostics, res.number, true, res.sandbox_plot);  // #1214 / #1239
     }
     battle_.reset();
     // Battle snapshot (request order: defender forces, attacker forces, then the starbase / structures).
@@ -2322,20 +2322,31 @@ bool StorySession::begin_battle(const StoryBattleStart& s, uint64_t frame, std::
         else loaded = load_tactical(plots, owner, diagnostics);
     }
     // #1214: the sandbox plot itself, in space and on land (its objectives 1 / 3 / 4; SET_SANDBOX_OBJECTIVES fills them).
-    if (sandbox && s.store && files_) loaded = add_sandbox_plot(owner, diagnostics) || loaded;
+    // #1239 (0x329530 [H]): on land, when the plot's player (the planet owner [M]) is not the local player and the map
+    // has a secondary structure, the land plot instead: sandbox_land_capture.xml for a CAPTURE_POINT structure (0x370320
+    // behaviour 0x3d), else sandbox_land_destroy.xml.
+    if (sandbox && s.store && files_) {
+        const uint32_t sec = s.map_secondary_type < types_->size() ? s.map_secondary_type : UINT32_MAX;
+        std::string_view file = "sandbox_standard.xml";
+        if (!space && sec != UINT32_MAX && battle_->defender != sim_->local_player()) {
+            static const objects::BehaviorTypeId kCapturePoint = objects::behavior_type_id("CAPTURE_POINT");
+            file = types_->has_behavior(sec, objects::BehaviorSet::Union, kCapturePoint) ? "sandbox_land_capture.xml"
+                                                                                         : "sandbox_land_destroy.xml";
+        }
+        if (add_sandbox_plot(owner, diagnostics, UINT32_MAX, false, file)) {
+            loaded = true;
+            if (sec != UINT32_MAX) build_sandbox_objective_2(*tactical_->set, sec);
+        }
+    }
     return loaded;
 }
 
-// #1214 (0x329530, called from the battle start 0x28fda0 [H]): the sandbox plot joins the tactical story table. Retail
-// loads sandbox_standard.xml when the plot's player (the battle-start player, the planet owner [M]) is the local
-// player or the battle is in space; else, on land, sandbox_land_destroy.xml / sandbox_land_capture.xml when the map has a
-// secondary structure (DAT_140b30570, with / without behaviour 0x3d), else sandbox_standard.xml. [port] always
-// sandbox_standard.xml: the three files carry the same objective 1 / 3 / 4 events, and the secondary structure of a map
-// is not decoded ([L], #1239). [port] the plot joins the battle's one tactical plot set (a set of its own, owned by
+// #1214 (0x329530, called from the battle start 0x28fda0 [H]): the sandbox plot `kPlot` joins the tactical story table
+// (begin_battle picks the file, #1239). [port] the plot joins the battle's one tactical plot set (a set of its own, owned by
 // `player`, when the battle has no tactical plots); retail's plot is a plot of the planet owner in the mode's table.
 // Data without the file loads nothing.
-bool StorySession::add_sandbox_plot(int32_t player, std::vector<std::string>* diagnostics, uint32_t number_override, bool from_save) {
-    static constexpr std::string_view kPlot = "sandbox_standard.xml";
+bool StorySession::add_sandbox_plot(int32_t player, std::vector<std::string>* diagnostics, uint32_t number_override, bool from_save,
+                                    std::string_view kPlot) {
     std::vector<uint8_t> bytes;
     if (!files_ || !files_->read("Data\\XML\\" + std::string(kPlot), bytes)) return false;
     if (!tactical_->set && !load_tactical({}, player, diagnostics, number_override, from_save)) return false;
@@ -2726,11 +2737,35 @@ bool set_plot_param(lua::StoryModel& m, std::string_view plot_name, std::string_
 }
 }  // namespace
 
+// #1239: objective 2 of SET_SANDBOX_OBJECTIVES 0x32bd10 (decompiled.c 560345-560420) [H]. The map's secondary structure
+// type (DAT_140b30570) with a non-empty Secondary_Objective text: the text into Sandbox_Objective_2 and _2_Complete's
+// Reward_Param1, the type name into _2_Complete's Event_Param1, then for a CAPTURE_POINT type (behaviour 0x3d) the local
+// faction name into Event_Param2 (STORY_CAPTURE_STRUCTURE), else "1" into Event_Param3 (STORY_TACTICAL_DESTROY). An
+// event the plot does not have is skipped (sandbox_standard.xml has no objective 2). [port] written when the plot
+// loads, not at the reward: the type is a map-load fact the battle save does not keep, and the objective 2 events
+// cannot fire before the reward's Sandbox_Objective_1; the edits are saved with the plot (StoryEventState::lua_edits).
+void StorySession::build_sandbox_objective_2(Set& s, uint32_t secondary_type) {
+    if (s.sandbox_plot.empty() || secondary_type >= types_->size()) return;
+    // ledger: consumes GameObjectType.Secondary_Objective
+    const std::string text(ascii_trim(types_->get(secondary_type, objects::tags::Secondary_Objective)));
+    if (text.empty()) return;
+    static const objects::BehaviorTypeId kCapturePoint = objects::behavior_type_id("CAPTURE_POINT");
+    const bool capture = types_->has_behavior(secondary_type, objects::BehaviorSet::Union, kCapturePoint);
+    lua::StoryModel& m = s.model;
+    const std::string& plot = s.sandbox_plot;
+    set_plot_param(m, plot, "Sandbox_Objective_2", true, 0, text);
+    if (set_plot_param(m, plot, "Sandbox_Objective_2_Complete", true, 0, text)) {
+        set_plot_param(m, plot, "Sandbox_Objective_2_Complete", false, 0, type_name_of(*types_, secondary_type));
+        if (capture) set_plot_param(m, plot, "Sandbox_Objective_2_Complete", false, 1, faction_name(sim_->local_player()));
+        else set_plot_param(m, plot, "Sandbox_Objective_2_Complete", false, 2, "1");
+    }
+}
+
 // #1214: SET_SANDBOX_OBJECTIVES 0x32bd10 (decompiled.c 559917-561520) [H unless marked], the parts after the spawners:
 //  * Objective 1: text TEXT_TACTICAL_PRIMARY_<LAND|SPACE>_<ATTACK|DEFEND> (0x327e00: _DEFEND when the plot's player, set
 //    by 0x329530 from the battle start, is the local player; that player is the planet owner [M]) into the Reward_Param1
 //    of Sandbox_Objective_1 and _1_Complete, and the local player's faction name into _1_Complete's Event_Param1
-//    (STORY_VICTORY). Objective 2 (the map's secondary structure, Secondary_Objective) is #1239 and not here.
+//    (STORY_VICTORY). Objective 2 (the map's secondary structure) is build_sandbox_objective_2 (#1239).
 //  * Leaders: GameConstants Good_ / Evil_Side_Leader_Name and every Corrupt_Side_Leader_Name entry. Present: in space,
 //    some object of the battle of that type (retail walks the fleets' contents, [port] every live object); on land
 //    only the evil and corrupt leaders are looked for (a live object of the type), the good leader never.
