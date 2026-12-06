@@ -1169,8 +1169,11 @@ void App::build_tactical_hud() {
     ui::hud_units_from_frame(bview_.frame(), sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
     {  // #1121 (0x2e7fd0 [H]): each record's anchor from the drawn model's box (both lists ascending id)
         const std::vector<render::SnapshotObject>& fo = bview_.frame().objects;
+        const sim::TacticalBattle* sb = session_ ? session_->battle() : nullptr;
         size_t k = 0;
         for (ui::HudUnit& u : units) {
+            // #1238: a base shield's radar range shows while it is on.
+            if (sb) u.shield_on = sim::LiveBattleReadView(*sb).base_shield_on(static_cast<objects::ObjectId>(u.id));
             while (k < fo.size() && static_cast<uint32_t>(fo[k].id) < u.id) ++k;
             if (k < fo.size() && static_cast<uint32_t>(fo[k].id) == u.id) u.has_box = bview_.world_box(fo[k], u.box_center, u.box_axes);
             // #1069: a fog-hidden object the renderer draws as a fog ghost keeps its radar blip (ui::radar_blip_shown).

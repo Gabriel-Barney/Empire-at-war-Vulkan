@@ -103,6 +103,8 @@ public:
     virtual float health(ObjectId id) const = 0;
     virtual float max_health(ObjectId id) const = 0;
     virtual float shield_fraction(ObjectId id) const = 0;
+    // #1238: a BASE_SHIELD object's shield is on (CombatSystem::base_shield_active; retail pack state 1, 0x56b540 [H]).
+    virtual bool base_shield_on(ObjectId id) const = 0;
     virtual float target_radius(ObjectId id) const = 0;
     virtual ObjectId current_target(ObjectId id) const = 0;         // kNoObjectId: none
     virtual tactical::combat::CanHit can_hit(ObjectId attacker, ObjectId target) const = 0;
@@ -264,6 +266,7 @@ public:
     float health(ObjectId id) const override;
     float max_health(ObjectId id) const override;
     float shield_fraction(ObjectId id) const override;
+    bool base_shield_on(ObjectId id) const override;
     float target_radius(ObjectId id) const override;
     ObjectId current_target(ObjectId id) const override;
     tactical::combat::CanHit can_hit(ObjectId attacker, ObjectId target) const override;

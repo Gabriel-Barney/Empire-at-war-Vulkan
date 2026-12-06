@@ -75,6 +75,9 @@ tactical::Vec3 LiveBattleReadView::combat_facing(ObjectId id) const { return b_-
 float LiveBattleReadView::health(ObjectId id) const { return b_->combat().health(id); }
 float LiveBattleReadView::max_health(ObjectId id) const { return b_->combat().max_health(id); }
 float LiveBattleReadView::shield_fraction(ObjectId id) const { return b_->combat().shield_fraction(id); }
+bool LiveBattleReadView::base_shield_on(ObjectId id) const {
+    return b_->combat().has_unit(id) && b_->combat().base_shield_active(id);
+}
 float LiveBattleReadView::target_radius(ObjectId id) const { return b_->combat().target_radius(id); }
 objects::ObjectId LiveBattleReadView::current_target(ObjectId id) const { return b_->combat().current_target(id); }
 tactical::combat::CanHit LiveBattleReadView::can_hit(ObjectId attacker, ObjectId target) const { return b_->combat().can_hit(attacker, target); }

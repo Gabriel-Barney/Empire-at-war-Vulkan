@@ -742,7 +742,7 @@
 {"GameObjectType", "Max_Flinch_Hold_Seconds", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 0, 1},
 {"GameObjectType", "Attack_Flinch_Interval_Seconds", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 0, 1},
 {"GameObjectType", "Idle_Flinch_Interval_Seconds", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 0, 1},
-{"GameObjectType", "Radar_Range_Icon_Name", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 12, 1},
+{"GameObjectType", "Radar_Range_Icon_Name", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 12, 1},
 {"GameObjectType", "Marker_For_Specific_Object_Type", 0x1e, LedgerState::Consumed, "docs/re/xml_reference_index.md", 53, 1},
 {"GameObjectType", "Place_Other_Type_At_Every_Specific_Marker_Position", 0x1d, LedgerState::Consumed, "docs/re/xml_reference_index.md", 2, 1},
 {"GameObjectType", "Planet_Ability_Icon", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 64, 1},

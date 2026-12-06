@@ -440,6 +440,14 @@ Vec2f radar_clip_position(Vec2f p, float min_x, float min_y, float max_x, float 
     return {clamp_axis(p.x, min_x + kInset, max_x - kInset), clamp_axis(p.y, min_y + kInset, max_y - kInset)};
 }
 
+float radar_range_radius(const HudUnit& u, const HudTypeInfo& t, bool allied_local, bool reinforce_list_open) {
+    if (t.radar_icon.empty() && !t.radar_model_blip) return 0.0f;  // the dot path skips the range (595026 / 595072)
+    float r = 0.0f;
+    if (t.base_shield_range > 0.0f && u.shield_on) r = t.radar_range_icon.empty() ? 0.0f : t.base_shield_range;
+    else if (t.reinforce_range > 0.0f && allied_local && reinforce_list_open) r = t.reinforce_range;
+    return std::fabs(r) > 1e-4f ? r : 0.0f;
+}
+
 bool radar_blip_shown(const HudUnit& u, const HudTypeInfo* t, bool hostile) {
     if (t && (!t->visible_on_radar || t->radar_field)) return false;  // #1021: fields are discs, not blips (0x35b4d0 [H])
     if (t && hostile && !t->visible_on_enemy_radar) return false;
@@ -1012,6 +1020,22 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
         }
         if (!drawn) dot(dl_, ulayer, c, u.selected ? 2.5f : 1.5f, col);
         ++stats_.radar_blips;
+        // #1238 (0x35b4d0 / 0x26ba90 [H]): the range disc over the blip, after it on the same layer: the range icon's art in
+        // the blip colour at alpha 100, 2 x radius world units across, turned with the blip's facing.
+        if (t && !t->radar_range_icon.empty()) {
+            const bool allied = u.owner >= 0 && !hostile && !(f.radar_neutral && f.radar_neutral(u.owner));
+            const float r = radar_range_radius(u, *t, allied, reinforce_list_open_);
+            const float wx = f.map_max_x - f.map_min_x, wy = f.map_max_y - f.map_min_y;
+            if (r > 0.0f && wx > 0.0f && wy > 0.0f) {
+                const Vec2f sz{2.0f * r * radar_view_.size.x / wx, 2.0f * r * radar_view_.size.y / wy};
+                const Rgba8 rc{col.r, col.g, col.b, 100};
+                const float a = t->radar_show_facing ? u.yaw_deg : 0.0f;
+                const bool ok = a != 0.0f ? add_atlas_quad_turned(dl_, ulayer, HudList::Alpha, *atlas_, t->radar_range_icon, c, sz, 1.0f,
+                                                                  rc, a * 0.017453292519943295f - 1.5707963267948966f, false)
+                                          : add_atlas_quad(dl_, ulayer, HudList::Alpha, *atlas_, t->radar_range_icon, c, sz, 1.0f, rc);
+                if (ok) ++stats_.radar_ranges;
+            }
+        }
     }
     // Pings: the event type's .alo (Event_Model_Name, legacy docs/re/UI.md §1.7) goes to radar_models() for the host's HudModelDrawer;
     // [port] an expanding, fading ring of dots stands in when the type has no model or the host draws no models. Story blips
