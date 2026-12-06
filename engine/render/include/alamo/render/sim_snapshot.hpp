@@ -119,6 +119,10 @@ struct SnapshotTypeInfo {
     // mcx4 t15 (MCX4_T15_RE_ANSWERS "GameObjectType.Exclude_From_Distance_Fade", render set-up 0x3a4820 [M]): the type is
     // not faded out with camera distance (props, skydomes): no Object_Fade_End cull for its instances.
     bool no_distance_fade = false;
+    // #1237 User_Bound_Min / User_Bound_Max: the model's bound box override (0x12db90 [H]), set when the min is not
+    // (0, 0, 0) (the type's default; the max is taken as given).
+    bool has_user_bounds = false;
+    float user_bound_min[3] = {0, 0, 0}, user_bound_max[3] = {0, 0, 0};
 };
 
 // Current _ALT index for a health fraction (SnapshotObject::alt), TACTICAL_GAPS §6.3 (0x3ac290) [H]: walk EVERY
@@ -194,6 +198,14 @@ public:
     }
     // Tests / tools: a type's R5 stealth look (colour R, G, B, A in 0..1, transition time in seconds), Stealth_Ability or
     // Force_Cloak_Ability.
+    // Tests / tools: a type's #1237 user bound box (has_user_bounds = min not (0, 0, 0), as the table build).
+    void set_user_bounds(objects::TypeIndex t, const float (&mn)[3], const float (&mx)[3]) {
+        for (int k = 0; k < 3; ++k) {
+            info_[t].user_bound_min[k] = mn[k];
+            info_[t].user_bound_max[k] = mx[k];
+        }
+        info_[t].has_user_bounds = mn[0] != 0.0f || mn[1] != 0.0f || mn[2] != 0.0f;
+    }
     void set_stealth(objects::TypeIndex t, const float color[4], float seconds, bool force_cloak = false) {
         float* c = force_cloak ? info_[t].cloak_color : info_[t].stealth_color;
         for (int k = 0; k < 4; ++k) c[k] = color[k];

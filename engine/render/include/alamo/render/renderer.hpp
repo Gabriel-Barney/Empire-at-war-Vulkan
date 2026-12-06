@@ -223,6 +223,10 @@ struct Instance {
     bool no_shadow = false;
     // mcx4 t15 (Exclude_From_Distance_Fade, SnapshotTypeInfo::no_distance_fade): not culled beyond Object_Fade_End.
     bool no_distance_fade = false;
+    // #1237 User_Bound_Min / _Max (model create 0x3a4820 / swap 0x3be4b0 -> 0x12db90 [H]): when set, this box (model
+    // space) replaces the model's bounds for the frustum, fade-distance and LOD tests.
+    bool has_user_bounds = false;
+    assets::Aabb user_bounds;
     // FF inputs hook (FfDrawHook); null = the renderer's per-draw records. Must outlive the frame's build.
     const FfDrawHook* ff_hook = nullptr;
     // [port] TAA object motion (taa.hpp): the key this object keeps from frame to frame (motion_key), so the renderer can

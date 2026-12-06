@@ -269,6 +269,11 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
         // a blob-shadow type at this detail has its stencil shadow off (the terrain blob replaces it).
         if (blob_detail_ > 0 && tinfo && blob_detail_ < tinfo->blob_below_detail) in.no_shadow = true;
         in.no_distance_fade = tinfo && tinfo->no_distance_fade;  // mcx4 t15
+        if (tinfo && tinfo->has_user_bounds) {  // #1237
+            in.has_user_bounds = true;
+            in.user_bounds = {{tinfo->user_bound_min[0], tinfo->user_bound_min[1], tinfo->user_bound_min[2]},
+                              {tinfo->user_bound_max[0], tinfo->user_bound_max[1], tinfo->user_bound_max[2]}};
+        }
         in.team_color_override = true;
         in.team_color = o.team_color;
         in.lod_bias = o.lod_bias;

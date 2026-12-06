@@ -178,6 +178,16 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             }
             // ledger: consumes GameObjectType.Exclude_From_Distance_Fade
             ti.no_distance_fade = types.get_bool(t, "Exclude_From_Distance_Fade") || yes_text(type_text(types, t, "Exclude_From_Distance_Fade"));
+            // #1237 (0x3a4820 / 0x3be4b0 [H]): a non-zero User_Bound_Min makes (min, max) the model's bound box.
+            // ledger: consumes GameObjectType.User_Bound_Min
+            // ledger: consumes GameObjectType.User_Bound_Max
+            const std::vector<std::string> ub0 = type_tokens(types, t, "User_Bound_Min");
+            const std::vector<std::string> ub1 = type_tokens(types, t, "User_Bound_Max");
+            for (size_t k = 0; k < 3; ++k) {
+                if (k < ub0.size() && parse_float(ub0[k], v)) ti.user_bound_min[k] = v;
+                if (k < ub1.size() && parse_float(ub1[k], v)) ti.user_bound_max[k] = v;
+            }
+            ti.has_user_bounds = ti.user_bound_min[0] != 0.0f || ti.user_bound_min[1] != 0.0f || ti.user_bound_min[2] != 0.0f;
         }
         {  // projectile laser bolts (Projectile_Custom_Render / _Width / _Length)
             float v = 0.0f;
