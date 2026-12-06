@@ -1335,14 +1335,14 @@ static void test_gpu(const std::string& src_dir) {
                 c.pitch = 0.6f;
                 c.distance = 260.0f;
                 const render::ViewMatrices v = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
-                auto px = [&](float x, float (&out)[2]) {
+                auto to_px = [&](float x, float (&out)[2]) {
                     const render::Float4 cl = v.view_proj * render::Float4{x, 0.0f, 15.0f, 1.0f};
                     out[0] = (cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w);
                     out[1] = (0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h);
                 };
                 float p0[2], p1[2];
-                px(0.0f, p0);
-                px(40.0f, p1);
+                to_px(0.0f, p0);
+                to_px(40.0f, p1);
                 const float dx = p1[0] - p0[0], dy = p1[1] - p0[1], len = std::sqrt(dx * dx + dy * dy);
                 if (len > best) {
                     best = len;
@@ -1398,8 +1398,7 @@ static void test_gpu(const std::string& src_dir) {
             }
             pr.set_wind_disturbances({});
             // pixels per world unit along +X at the system: best / 40
-            std::printf("gpu: wind disturbance - centroid shift along +X: off %.1f px, on %.1f px (%.2f px per unit)
-", shift[0],
+            std::printf("gpu: wind disturbance - centroid shift along +X: off %.1f px, on %.1f px (%.2f px per unit)\n", shift[0],
                         shift[1], best / 40.0f);
             CHECK(std::fabs(shift[0]) < 0.1f * best && shift[1] > 0.3f * best);
         }
