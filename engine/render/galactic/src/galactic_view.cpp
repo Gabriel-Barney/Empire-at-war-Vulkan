@@ -816,18 +816,34 @@ assets::Mat3x4 GalacticSceneBuilder::planet_attach_transform(const GalacticPlane
     return out;
 }
 
+float GalacticSceneBuilder::planet_fade_alpha(double revealed_at, double now, float seconds) {
+    if (revealed_at < 0.0 || seconds <= 0.0f) return 1.0f;
+    return static_cast<float>(std::clamp((now - revealed_at) / static_cast<double>(seconds), 0.0, 1.0));
+}
+
 void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource& models, std::vector<Instance>& main,
                                  std::vector<Instance>& background, GalacticViewStats* stats) {
     GalacticViewStats st;
     main.clear();
     background.clear();
     if (anims_.size() != frame.planets.size()) anims_.resize(frame.planets.size());
+    if (row_fogged_.size() != frame.planets.size()) {
+        row_fogged_.assign(frame.planets.size(), -1);
+        row_revealed_.assign(frame.planets.size(), -1.0);
+    }
     const std::span<const GalacticPlanetSnap> planets = frame.planets;
     const float overlay = overlay_fade(route_zoom_);  // [port] rings, selection, fleet lines: not in the planet close-up
     // Planets and scenery (row order).
     for (const GalacticPlanetSnap& p : planets) {
         if (!(p.flags & kGalDrawable)) continue;
         const bool fog = (p.flags & kGalFogged) && (p.flags & kGalPlanet) && !(p.flags & kGalBackground);
+        float fade = 1.0f;  // #1244: the reveal fade
+        if (p.row < row_fogged_.size()) {
+            if (row_fogged_[p.row] == 1 && !fog) row_revealed_[p.row] = fade_now_;
+            row_fogged_[p.row] = fog ? 1 : 0;
+            fade = planet_fade_alpha(row_revealed_[p.row], fade_now_, fade_seconds_);
+            if (fade >= 1.0f) row_revealed_[p.row] = -1.0;
+        }
         const std::string name = planet_model(p);
         const GpuModel* m = models.model(name);
         // A fogged planet is its own model's grid_ALT2 mesh (MeshAlpha w_planet_grid.tga; C2_galactic_silent.png). Without that
@@ -855,6 +871,7 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
         in.team_color = p.team_color;
         in.lod_bias = ti.lod_bias;
         in.alt = fog ? kFogPlanetAlt : 0;
+        in.light_scale.w = fade;
         // the selected planet pulses towards red (0x3ca480 overrides the cycle colour to 6, 0, 0).
         if (p.id == sel_.planet && sel_.planet != objects::kNoObjectId && sel_.cycle_darken > 0.0f) {
             in.light_scale = cycle_light_scale(in.light_scale, Vec3{6.0f, 0.0f, 0.0f}, sel_.cycle_phase, sel_.cycle_darken);

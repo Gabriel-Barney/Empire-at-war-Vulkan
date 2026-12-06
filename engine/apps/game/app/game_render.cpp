@@ -170,6 +170,8 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
     corruption_path_ = render::load_corruption_path_settings(game_constants(data));
     cycle_speed_ = data.db.constants().get_float("GUI_Cycle_Speed", cycle_speed_);     // ledger: consumes GameConstants.GUI_Cycle_Speed
     cycle_darken_ = data.db.constants().get_float("GUI_Darken_Level", cycle_darken_);  // ledger: consumes GameConstants.GUI_Darken_Level
+    // #1244: a revealed planet's fade-in (GalacticSceneBuilder::set_planet_fade).
+    planet_fade_ = data.db.constants().get_float("GUI_Planet_Fade_Duration", planet_fade_);  // ledger: consumes GameConstants.GUI_Planet_Fade_Duration
     types_.build(data.types);
     models_ = std::make_unique<render::GalacticModels>(gpu.renderer, gpu.streamer.get(), gpu.cache.get(), data.files.get());
     portrait_models_ = std::make_unique<render::GalacticModels>(gpu.renderer, gpu.streamer.get(), gpu.cache.get(), data.files.get());
@@ -282,6 +284,7 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
         std::erase_if(pulses_, [&](const auto& e) { return !render::light_pulse_rgb(e.second, now_s, one, scratch); });
     }
     builder_->set_light_pulses(pulses_.empty() || now_s < 0.0 ? nullptr : &pulses_, now_s);
+    builder_->set_planet_fade(now_s >= 0.0 ? planet_fade_ : 0.0f, now_s);  // #1244 (wall time)
     builder_->build(frame_, *models_, main, background);
     // Corruption smoke: kept alive by key; the particles advance on wall time (presentation only, the galactic map
     // animates while paused too [port]).

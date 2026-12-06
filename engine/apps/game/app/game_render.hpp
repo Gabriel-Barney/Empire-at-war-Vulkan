@@ -171,6 +171,7 @@ private:
     render::SimplifiedColors simplified_;  // #468 (set_simplified_colors)
     render::CorruptionPathSettings corruption_path_;  // FIXPASS_GALACTIC §3.2 (GameConstants)
     float cycle_speed_ = 5.0f, cycle_darken_ = 0.5f;   // GUI_Cycle_Speed / GUI_Darken_Level
+    float planet_fade_ = 0.5f;                         // GUI_Planet_Fade_Duration (#1244; FoC 0.5)
     uint32_t cycle_planet_ = 0;                        // the selection the cycle started for
     double cycle_t0_ = 0.0;
     render::GalacticPauseClock pause_clock_;  // #727
