@@ -869,6 +869,29 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         fn.vkCmdEndRendering(primary);
         cleared = true;
     }
+    // 1a. #733 the galactic midground, then midforeground scene (0x1402b6aa0 order [H]): the scene hook's renderables of
+    //     each layer (In_Midground / In_Midforeground particle types: the corruption smoke), each scene with its own depth
+    //     clear first, like the main scene after the background (legacy docs/re/RENDER.md 1.2).
+    if (hook)
+        for (const SceneLayer layer : {SceneLayer::Midground, SceneLayer::Midforeground}) {
+            if (!hook->has_layer(layer)) continue;
+            begin_target(fn, primary, scene, depth, cleared ? nullptr : clear, true, false);
+            SceneHookPass hp;
+            hp.frame = &frame;
+            hp.cmd = primary;
+            hp.view = &view;
+            hp.bucket = PhaseBucket::Transparent;
+            hp.layer = layer;
+            hp.color_format = desc_.color_format;
+            hp.depth_format = depth ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
+            hp.stencil_format = depth && (scene.depth().aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
+            hp.samples = static_cast<VkSampleCountFlagBits>(msaa_);
+            hp.width = W;
+            hp.height = H;
+            hook->draw(hp);
+            fn.vkCmdEndRendering(primary);
+            cleared = true;
+        }
     // 1b. Terrain patches (bucket 0, the terrain render task precedes the bucket's mesh draws), then the
     //     terrain decorations 3, 2, 1, 0, 4 (legacy docs/re/DECORATIONS.md 0 item 2).
     bool depth_cleared = false;

@@ -7,7 +7,8 @@
 //     0x2B) back-to-front with one CSSort group each;
 //   draw(bucket): systems back-to-front (per renderable, legacy docs/re/RENDER.md 1.4), inside a system its emitters in file order, one
 //     instanced draw each (6 vertices x pool, dead slots degenerate): bucket 8 (Transparent), bucket 7 (Water) for
-//     systems flagged water, bucket 11 (Heat) for heat emitters (0x3B, drawn as PrimAlpha).
+//     systems flagged water, bucket 11 (Heat) for heat emitters (0x3B, drawn as PrimAlpha); #733 systems with a
+//     SystemState::layer draw in that scene's pass instead (has_layer, before the main scene).
 // Blend states (SPEC 3.1): 0 opaque (z-write), 1/4 ONE/ONE (alpha fades RGB), 2/5/7/13 SRCALPHA/INVSRCALPHA,
 // 3/6 ZERO/SRCCOLOR, 11 the lit bump draw (PrimParticleBumpAlpha, particle_bump.hpp: SRCALPHA/INVSRCALPHA, z-write,
 // alpha test; the emitter's 0x45 normal map, light 0 + SH fill from scene_lighting). Scene fog is applied
@@ -41,6 +42,7 @@ struct ParticleFrameStats {
     uint32_t systems = 0, systems_drawn = 0, systems_culled = 0, systems_hidden = 0;
     uint32_t emitters_drawn = 0, draw_calls = 0, sorted_emitters = 0;
     uint32_t water_draws = 0, transparent_draws = 0, heat_draws = 0;
+    uint32_t midground_draws = 0, midforeground_draws = 0;  // #733 the SceneLayer passes
     uint32_t textures = 0, textures_pending = 0;
     uint32_t bump_emitters = 0;  // emitters drawn with the blend mode 11 bump draw
 };
@@ -86,6 +88,7 @@ public:
 
     void prepare(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view) override;
     bool has(PhaseBucket bucket) const override;
+    bool has_layer(SceneLayer layer) const override;  // #733 systems with SystemState::layer
     void draw(const SceneHookPass& pass) override;
     // Bucket 8 interleave by distance with the transparent meshes (B.5): systems of the Transparent list.
     uint32_t draw_count(PhaseBucket bucket) const override;
@@ -147,7 +150,7 @@ private:
     // Frame state (prepare -> draw).
     rhi::Frame* frame_ = nullptr;
     VkDescriptorSet draw_set_ = VK_NULL_HANDLE;
-    std::vector<SystemDraw> lists_[3];  // water, transparent, heat
+    std::vector<SystemDraw> lists_[5];  // water, transparent, heat, midground, midforeground (#733: non-heat emitters)
     std::map<std::pair<const GpuTexture*, const GpuTexture*>, VkDescriptorSet> tex_sets_;
     ParticleFrameStats stats_;
 };

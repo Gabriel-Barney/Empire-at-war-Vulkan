@@ -1425,6 +1425,26 @@ static void test_gpu(const render::GalacticWorld& w, const std::string& src_dir)
 }
 
 // ------------------------------------------------------------------------------------- real data
+// #733 In_Midground / In_Midforeground (0x397680, type +0x3f / +0x40) read into GalacticTypeInfo; a galactic particle
+// effect of such a type draws in that scene (galactic_effect_layer), every other type in the main one. The scenes'
+// order and depth clears are test_particles' layer test.
+// ledger: verifies GameObjectType.In_Midground
+// ledger: verifies GameObjectType.In_Midforeground
+static void test_effect_layers(const render::GalacticWorld& w) {
+    render::GalacticTypeTable types;
+    types.build(w.types);
+    const objects::TypeIndex mid = types.find("Syn_Midground_Particles"), fore = types.find("Syn_Midforeground_Particles"),
+                             fleet = types.find("Galactic_Fleet");
+    CHECK(types.valid(mid) && types.valid(fore) && types.valid(fleet));
+    if (!types.valid(mid) || !types.valid(fore) || !types.valid(fleet)) return;
+    CHECK(types[mid].in_midground && !types[mid].in_midforeground && !types[fore].in_midground && types[fore].in_midforeground);
+    CHECK(!types[fleet].in_midground && !types[fleet].in_midforeground);
+    CHECK(render::galactic_effect_layer(types[mid]) == render::SceneLayer::Midground);
+    CHECK(render::galactic_effect_layer(types[fore]) == render::SceneLayer::Midforeground);
+    CHECK(render::galactic_effect_layer(types[fleet]) == render::SceneLayer::Main);
+    std::printf("effect layers: OK\n");
+}
+
 static void test_real_data() {
     const std::string root = env_or_empty("ALAMO_FOC_DATA");
     if (root.empty()) {
@@ -1479,6 +1499,15 @@ static void test_real_data() {
     bool fleet_model = false;
     for (const auto& f : b.snap->fleets) fleet_model = fleet_model || builder.fleet_model(f) == "w_planet_fleet.alo";
     CHECK(fleet_model);
+    // #733 FoC's corruption smoke: the planet particles in the midground scene, the route line in the midforeground one.
+    auto layer_of = [&](const char* name) {
+        const objects::TypeIndex t = types.find(name);
+        return types.valid(t) ? render::galactic_effect_layer(types[t]) : render::SceneLayer::Main;
+    };
+    CHECK(layer_of("Heavy_Galactic_Corruption_Particles") == render::SceneLayer::Midground &&
+          layer_of("Light_Galactic_Corruption_Particles") == render::SceneLayer::Midground &&
+          layer_of("Galactic_Corruption_Line_Particles") == render::SceneLayer::Midforeground &&
+          layer_of("Galactic_Fleet") == render::SceneLayer::Main);
 }
 
 // Planet portraits (planet_portrait.hpp) on FoC data: Kuat's and Kashyyyk's galactic models rendered into the 512 x 512 RGBA target
@@ -1687,6 +1716,7 @@ int main() {
     CHECK(world != nullptr);
     if (world) {
         test_scene_rules(*world);
+        test_effect_layers(*world);
         test_simplified_colors(*world);
         test_corruption_fraction(*world);
         test_fleets_and_selection(*world);

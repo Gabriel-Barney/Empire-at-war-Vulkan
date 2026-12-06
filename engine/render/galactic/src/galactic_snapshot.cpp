@@ -47,6 +47,8 @@ void GalacticTypeTable::build(const GameObjectTypes& types) {
         const float lb = types.get_float(t, "LOD_Bias");
         ti.lod_bias = std::isfinite(lb) && lb >= 0.0f ? lb : kDefaultLodBias;
         ti.in_background = yes(data::trim(type_text(types, t, "In_Background")));
+        ti.in_midground = yes(data::trim(type_text(types, t, "In_Midground")));
+        ti.in_midforeground = yes(data::trim(type_text(types, t, "In_Midforeground")));
         ti.loop_idle = yes(data::trim(type_text(types, t, "Loop_Idle_Anim_00")));
         const std::string rate(data::trim(type_text(types, t, "Idle_Anim_00_Rate_Mod")));
         if (!rate.empty()) {

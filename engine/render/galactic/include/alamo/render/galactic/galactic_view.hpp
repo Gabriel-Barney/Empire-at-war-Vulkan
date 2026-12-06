@@ -396,10 +396,11 @@ private:
 };
 
 // Underworld corruption smoke (STRATEGIC_GAPS §6.1 scenes [H data]): GameConstants Corruption_Particle_Name (FoC
-// Heavy_Galactic_Corruption_Particles, p_planet_corrupt_large.alo) on corrupted planets in the midground scene and
-// Corruption_Particle_Line_Name (FoC Galactic_Corruption_Line_Particles, p_planet_corrupt2.alo) on routes in the
-// midforeground scene. Particle_Brightness_Per_Corruption_Level is kept for reference: the per-planet pairs come
-// from the sim (GalacticPlanetSnap::corruption_pairs).
+// Heavy_Galactic_Corruption_Particles, p_planet_corrupt_large.alo) on corrupted planets and
+// Corruption_Particle_Line_Name (FoC Galactic_Corruption_Line_Particles, p_planet_corrupt2.alo) on routes; each draws in
+// the scene its type picks (galactic_effect_layer: FoC sets In_Midground on the planet ones, In_Midforeground on the
+// line). Particle_Brightness_Per_Corruption_Level is kept for reference: the per-planet pairs come from the sim
+// (GalacticPlanetSnap::corruption_pairs).
 struct GalacticCorruptionSettings {
     std::string planet_particle = "Heavy_Galactic_Corruption_Particles";
     std::string line_particle = "Galactic_Corruption_Line_Particles";
@@ -454,7 +455,7 @@ GalacticStationSpin load_galactic_station_spin(const data::XmlNode& game_constan
 struct GalacticCorruptionEffect {
     uint64_t key = 0;        // planet: bit 58 | row; line: bit 57 | (row a << 24) | row b
     const std::string* type = nullptr;
-    bool line = false;       // route effect (midforeground scene) vs planet (midground)
+    bool line = false;       // route effect vs planet
     assets::Mat3x4 transform{};
     // Planet effects with the particle object (kGalCorruptionParticles), GRC 4.5: the host snaps the system scalars
     // every frame (ProxyAttachments::set_effect_scalars): colour RGBA = brightness (setter index 4), emission scale =
@@ -466,6 +467,13 @@ struct GalacticCorruptionEffect {
     // (ProxyAttachments::set_effect_line_shape).
     float line_radius = 0.0f, line_length = 0.0f, line_fraction = 1.0f;
 };
+// #733 the render scene of a galactic particle effect of type `t` (0x397680 [H] picks the scene from type +0x3e
+// In_Background, +0x3f In_Midground, +0x40 In_Midforeground; the order it tests them in is [M], here midground first).
+// [port] In_Background on a particle type keeps the main scene (no FoC particle sets it; the background scene is
+// render()'s `sky` instance list, which the scene hook does not draw into).
+inline SceneLayer galactic_effect_layer(const GalacticTypeInfo& t) {
+    return t.in_midground ? SceneLayer::Midground : t.in_midforeground ? SceneLayer::Midforeground : SceneLayer::Main;
+}
 inline uint64_t galactic_corruption_planet_key(uint32_t row) { return (1ull << 58) | row; }
 inline uint64_t galactic_corruption_line_key(uint32_t a, uint32_t b) {
     return (1ull << 57) | (uint64_t{a & 0xffffffu} << 24) | (b & 0xffffffu);

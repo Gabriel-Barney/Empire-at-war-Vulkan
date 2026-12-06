@@ -15,6 +15,7 @@
 //   * sim (alamo_render_sim present): the synthetic sim map with particle proxies on every object, particles on vs off
 //     -> identical per-tick CRC logs
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1177,6 +1178,63 @@ static void test_gpu(const std::string& src_dir) {
             std::printf("wrote %s\n", weather_png.c_str());
             world.set_visible(wh, false);
             world.release(wh);
+        }
+        // #733 the galactic midground / midforeground scenes (0x1402b6aa0 [H]: background, midground, midforeground,
+        // main; each scene clears depth first). Opaque (blend 0, z-write) blobs on the view axis: a near green one and a
+        // far red / blue one. Both in the main scene: the near one covers the far one. Near in the midground, far in the
+        // main scene: the far one is drawn over it (the main scene comes later with depth cleared); near in the
+        // midground, far in the midforeground: the same (midforeground after midground, depth cleared). The types' tags
+        // pick the layer in test_render_galactic (test_effect_layers).
+        {
+            auto blob = [&](float r, float gch, float b, float along) {
+                EmitterDef e = basic_emitter(4, 30.0f, 40.0f);
+                e.blend_mode = 0;
+                e.color_texture = "SYN_WHITE";
+                for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+                for (float& c : e.tracks[kRed].v) c = r;
+                for (float& c : e.tracks[kGreen].v) c = gch;
+                for (float& c : e.tracks[kBlue].v) c = b;
+                assets::Mat3x4 t;  // along the view axis from the target (15 up) towards the eye
+                t.m[0][3] = cam.target.x + along * (vm.eye.x - cam.target.x);
+                t.m[1][3] = cam.target.y + along * (vm.eye.y - cam.target.y);
+                t.m[2][3] = cam.target.z + along * (vm.eye.z - cam.target.z);
+                return world.create(one(e, "SYN_LAYER"), t);
+            };
+            const ParticleWorld::Handle nearh = blob(0.0f, 1.0f, 0.0f, 0.5f), redh = blob(1.0f, 0.0f, 0.0f, 0.0f),
+                                        blueh = blob(0.0f, 0.0f, 1.0f, 0.0f);
+            auto centre = [&](uint32_t layer_near, ParticleWorld::Handle farh, uint32_t layer_far, ParticleFrameStats* stats) {
+                world.set_layer(nearh, static_cast<uint8_t>(layer_near));
+                world.set_layer(farh, static_cast<uint8_t>(layer_far));
+                world.set_visible(redh, farh == redh);
+                world.set_visible(blueh, farh == blueh);
+                bool lok = true;
+                for (int f = 0; f < 20; ++f) {
+                    world.update(ParticleWorld::tick_delta(1));
+                    lok = frame(g, o, vm, {}, ro) && lok;
+                }
+                CHECK(lok);
+                if (stats) *stats = pr.last_stats();
+                const render::Float4 cl = vm.view_proj * render::Float4{cam.target.x, cam.target.y, cam.target.z, 1.0f};
+                const int x = std::clamp(static_cast<int>((cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w)), 0, static_cast<int>(o.w) - 1);
+                const int y = std::clamp(static_cast<int>((0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h)), 0, static_cast<int>(o.h) - 1);
+                const uint8_t* q = static_cast<const uint8_t*>(o.readback.mapped()) + (static_cast<size_t>(y) * o.w + static_cast<size_t>(x)) * 4;
+                return std::array<int, 3>{q[0], q[1], q[2]};
+            };
+            ParticleFrameStats main_st, mid_st, fore_st;
+            const std::array<int, 3> both_main = centre(0, redh, 0, &main_st);
+            const std::array<int, 3> mid_main = centre(1, redh, 0, &mid_st);
+            const std::array<int, 3> mid_fore = centre(1, blueh, 2, &fore_st);
+            std::printf("gpu: layers - main/main (%d %d %d), midground/main (%d %d %d) %u mid draws, midground/midforeground (%d %d %d) "
+                        "%u mid %u fore draws\n",
+                        both_main[0], both_main[1], both_main[2], mid_main[0], mid_main[1], mid_main[2], mid_st.midground_draws, mid_fore[0],
+                        mid_fore[1], mid_fore[2], fore_st.midground_draws, fore_st.midforeground_draws);
+            CHECK(both_main[1] > 200 && both_main[0] < 60 && main_st.midground_draws == 0 && main_st.midforeground_draws == 0);
+            CHECK(mid_main[0] > 200 && mid_main[1] < 60 && mid_st.midground_draws >= 1 && mid_st.midforeground_draws == 0);
+            CHECK(mid_fore[2] > 200 && mid_fore[1] < 60 && fore_st.midground_draws >= 1 && fore_st.midforeground_draws >= 1);
+            for (ParticleWorld::Handle h : {nearh, redh, blueh}) {
+                world.set_visible(h, false);
+                world.release(h);
+            }
         }
         g.renderer.set_scene_hook(nullptr);
     }
