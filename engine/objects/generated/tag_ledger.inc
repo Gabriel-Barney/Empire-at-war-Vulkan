@@ -1338,7 +1338,7 @@
 {"GameConstants", "Object_Max_Speed_Multiplier_Land", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Object_Max_Health_Multiplier_Space", 0x8, LedgerState::Consumed, "", 1, 1},
 {"GameConstants", "Object_Max_Health_Multiplier_Land", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
-{"GameConstants", "Auto_Rotate_For_Space_Targeting", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "Auto_Rotate_For_Space_Targeting", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Auto_Adjust_Move_For_Space_Targeting", 0x0, LedgerState::Stored, "", 0, 1},
 {"GameConstants", "In_Game_Cinematics", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Production_Speed_Mod_Base_Vs_Tech_0", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},

@@ -638,42 +638,15 @@ bool live_run(const game::GameData& data, const game::SessionSpec& spec, command
             s.tick();
             ++t;
         }
+        // The withdrawn fleet (the human's fleet that has a planet again) is where the retreat finder pointed. #1248: its
+        // size depends on the battle's losses, so the fleet drag and drop below uses the fleet the trooper launches into.
         const std::vector<uint32_t> before = human_fleets();
-        const galactic::FleetState* big = nullptr;
-        for (const uint32_t i : before)
-            if (g->fleets()[i].contents.size() >= 2) big = &g->fleets()[i];
-        std::printf("fleet management: %zu human fleet(s), %s\n", before.size(), big ? "one with 2+ units" : "none with 2+ units");
-        CHECK(big != nullptr);
-        if (big) {
-            std::printf("retreat: the withdrawn fleet is at planet %u (expected %u)\n", big->planet, retreat_to);
-            CHECK(big->planet == retreat_to);
-        }
-        if (big) {
-            const auto fleet_id = static_cast<uint32_t>(gst.id(big->object));
-            const auto unit_id = static_cast<uint32_t>(gst.id(big->contents.back()));
-            const auto planet_id = static_cast<uint32_t>(gst.id(g->planets()[big->planet].object));
-            const size_t n0 = big->contents.size();
-            commands::EventData det(commands::EventType::FleetManagement);
-            det.set("target", planet_id).set("fleet", fleet_id).set("unit", unit_id).set("op", 2u);
-            CHECK(s.submit(std::move(det)).ok());
-            for (int i = 0; i < 3; ++i) s.tick();
-            t += 3;
-            const std::vector<uint32_t> mid = human_fleets();
-            CHECK(mid.size() == before.size() + 1);
-            uint32_t lone = 0;
-            for (const uint32_t i : mid)
-                if (g->fleets()[i].contents.size() == 1 && static_cast<uint32_t>(gst.id(g->fleets()[i].contents[0])) == unit_id)
-                    lone = static_cast<uint32_t>(gst.id(g->fleets()[i].object));
-            CHECK(lone != 0);
-            commands::EventData mrg(commands::EventType::FleetManagement);
-            mrg.set("target", fleet_id).set("fleet", lone).set("unit", commands::kNoObject).set("op", 3u);
-            CHECK(s.submit(std::move(mrg)).ok());
-            for (int i = 0; i < 3; ++i) s.tick();
-            t += 3;
-            CHECK(human_fleets().size() == before.size());
-            const uint32_t back = g->fleet_of(gst.find(static_cast<objects::ObjectId>(fleet_id)));
-            CHECK(back != galactic::kNoFleet && g->fleets()[back].contents.size() == n0);
-            std::printf("fleet management: detached unit %u and merged it back (%zu units)\n", unit_id, n0);
+        std::printf("fleet management: %zu human fleet(s)\n", before.size());
+        CHECK(!before.empty());
+        if (!before.empty()) {
+            const galactic::FleetState& withdrawn = g->fleets()[before.front()];
+            std::printf("retreat: the withdrawn fleet is at planet %u (expected %u)\n", withdrawn.planet, retreat_to);
+            CHECK(withdrawn.planet == retreat_to);
         }
         // FleetManagement launch (op 4) and land (op 5): a trooper of the human planet's surface goes up into a human fleet
         // in orbit there, then lands again.
@@ -705,6 +678,30 @@ bool live_run(const game::GameData& data, const game::SessionSpec& spec, command
             for (int i = 0; i < 3; ++i) s.tick();
             t += 3;
             CHECK(g->fleets()[fleet].contents.size() == n0 + 1 && g->planets()[at].surface.size() == s0 - 1);
+            {  // Fleet drag and drop (FleetManagement, GalacticSim P host block): detach the trooper into a fleet of its own
+               // at the planet (op 2), then merge it back (op 3).
+                const std::vector<uint32_t> fleets0 = human_fleets();
+                commands::EventData det(commands::EventType::FleetManagement);
+                det.set("target", planet_id).set("fleet", fleet_id).set("unit", trooper).set("op", 2u);
+                CHECK(s.submit(std::move(det)).ok());
+                for (int i = 0; i < 3; ++i) s.tick();
+                t += 3;
+                const std::vector<uint32_t> mid = human_fleets();
+                CHECK(mid.size() == fleets0.size() + 1);
+                uint32_t lone = 0;
+                for (const uint32_t i : mid)
+                    if (g->fleets()[i].contents.size() == 1 && static_cast<uint32_t>(gst.id(g->fleets()[i].contents[0])) == trooper)
+                        lone = static_cast<uint32_t>(gst.id(g->fleets()[i].object));
+                CHECK(lone != 0);
+                commands::EventData mrg(commands::EventType::FleetManagement);
+                mrg.set("target", fleet_id).set("fleet", lone).set("unit", commands::kNoObject).set("op", 3u);
+                CHECK(s.submit(std::move(mrg)).ok());
+                for (int i = 0; i < 3; ++i) s.tick();
+                t += 3;
+                CHECK(human_fleets().size() == fleets0.size());
+                CHECK(g->fleets()[fleet].contents.size() == n0 + 1);
+                std::printf("fleet management: detached unit %u and merged it back (%zu units)\n", trooper, n0 + 1);
+            }
             CHECK(s.submit(galactic::fleet_management_event(galactic::kFleetLand, planet_id, fleet_id, trooper)).ok());
             for (int i = 0; i < 3; ++i) s.tick();
             t += 3;

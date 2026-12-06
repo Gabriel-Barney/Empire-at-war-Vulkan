@@ -1057,6 +1057,7 @@ void test_team_container_slot();
 void test_team_head_alone();
 void test_convert_container_unit();
 void test_charge_up_slew();
+void test_space_auto_rotate();
 
 // ================================================================================================
 // hero clashes (legacy docs/re/HERO_CLASH.md §1-§6)
