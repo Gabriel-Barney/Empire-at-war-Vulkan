@@ -2283,6 +2283,10 @@ private:
     // battle for the planet owner at the first DUMMY_SPECIAL_WEAPON_SOURCE object, registered with the L1 systems; one per
     // (owner, Special_Weapon_Index). Returns the number spawned.
     uint32_t bt_ground_special_weapons(TacticalMode& mode);
+    // #725 (0x293d60 from the skirmish start 0xeed80, Load_Map 0x56480 [H]): a skirmish space map gives each slot player
+    // whose faction Is_Playable its faction's Standalone_Space_Maps_Special_Weapon_A, then _B, at the first
+    // DUMMY_SPECIAL_WEAPON_SOURCE object (else the map origin), when the type's Special_Weapon_Index >= 0. Returns the count.
+    uint32_t bt_standalone_space_weapons(TacticalMode& mode);
     void bt_ttm_stamp(const objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id, SimRng& rng);  // #498
     // --- SPAWN_INDIGENOUS_UNITS and DEBRIS (TRU1_C_RE §1 / §3; tactical_battle_spawners.cpp) ---
     struct IndigenousSpawner {
