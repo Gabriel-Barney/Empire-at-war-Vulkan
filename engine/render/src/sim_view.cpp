@@ -273,6 +273,20 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
         in.alt = s.alt;
         st.alt_nonzero += s.alt != 0 ? 1u : 0u;
         if (pose_) in.bone_world = pose_(o.id, *m);  // R3: animated pose (empty = bind)
+        // #728 HOLSTER_WEAPON (0x635950 [H]): the bone between its holstered and drawn translations, in its own frame
+        // [M: the translation's frame]; at 0 / 0 / 0 (the FoC drawn value) the model's own pose.
+        if (tinfo && m->asset && o.holster >= 0.0f && !tinfo->holster_bone.empty()) {
+            const float a = std::clamp(o.holster, 0.0f, 1.0f);
+            assets::Mat3x4 tr;
+            for (int k = 0; k < 3; ++k)
+                tr.m[k][3] = tinfo->holster_holstered_at[k] + (tinfo->holster_drawn_at[k] - tinfo->holster_holstered_at[k]) * a;
+            const int32_t hb = m->asset->skeleton.find(tinfo->holster_bone);
+            if ((tr.m[0][3] != 0.0f || tr.m[1][3] != 0.0f || tr.m[2][3] != 0.0f) &&
+                bone_offset_pose(m->asset->skeleton, in.bone_world, hb, tr, s.holster)) {
+                in.bone_world = s.holster;
+                ++st.holsters_posed;
+            }
+        }
         // #728 TurretBehavior: the turret bone yawed, the barrel bone pitched, on top of the unit's pose.
         if (tinfo && m->asset && (o.turret_pitch != 0.0f || o.turret_yaw != 0.0f) &&
             (!tinfo->turret_bone.empty() || !tinfo->barrel_bone.empty())) {

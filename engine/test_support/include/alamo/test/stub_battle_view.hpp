@@ -84,6 +84,7 @@ public:
         int32_t engines_online = -1;  // < 0: no engine state
         uint32_t engine_reenable = 0;
         bool has_attitude = false;
+        float holster = -1.0f;  // #728 holster_draw
         float roll = 0.0f, pitch = 0.0f;
         bool fog_hidden = false;      // fog_object_hidden for every player
     };
@@ -233,6 +234,7 @@ public:
         pitch_rad = u(id)->pitch;
         return true;
     }
+    float holster_draw(ObjectId id) const override { return u(id) ? u(id)->holster : -1.0f; }
     bool map_placement_pose(ObjectId id, sim::MapPlacementPose& out) const override {
         const auto it = poses.find(id);
         if (it == poses.end()) return false;

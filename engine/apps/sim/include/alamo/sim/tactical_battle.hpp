@@ -1884,6 +1884,8 @@ public:
     // #335: the map placement's tilt and 0x2B ALT of `id` (MapPlacementPose); false when `id` has neither (not a map
     // placement, or one with no tilt and no mini 0x2B). Const read only.
     bool map_placement_pose(objects::ObjectId id, MapPlacementPose& out) const;
+    // #728: the HOLSTER_WEAPON bone's draw (EngineLoops::holster_draw at this frame): 1 drawn, 0 holstered, -1 none.
+    float holster_draw(objects::ObjectId id) const { return engine_loops_.holster_draw(id, frame_); }
     const tactical::combat::CombatSystem& combat() const { return *combat_; }
     // a TEAM container's record owner (Container::owner: loss records, replenish spawns); -1 when `id` is no
     // container of this battle.

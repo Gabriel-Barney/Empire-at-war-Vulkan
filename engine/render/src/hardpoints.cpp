@@ -355,6 +355,24 @@ EngineGlow engine_glow(uint8_t flags, uint32_t timer_frames, float speed_ratio, 
     return e;
 }
 
+bool bone_offset_pose(const assets::Skeleton& skeleton, std::span<const assets::Mat3x4> base, int32_t bone,
+                      const assets::Mat3x4& local, std::vector<assets::Mat3x4>& out) {
+    const size_t n = skeleton.size();
+    if (bone < 0 || static_cast<size_t>(bone) >= n) return false;
+    const std::span<const assets::Mat3x4> from = base.size() == n ? base : std::span<const assets::Mat3x4>(skeleton.bind_world);
+    out.assign(from.begin(), from.end());
+    out.resize(n);
+    const auto r = static_cast<size_t>(bone);
+    const assets::Mat3x4 d = out[r] * local * out[r].inverse();
+    std::vector<uint8_t> sub(n);
+    for (size_t b = r; b < n; ++b) {  // parents precede their children
+        const int32_t p = b < skeleton.parents.size() ? skeleton.parents[b] : -1;
+        sub[b] = b == r || (p >= 0 && static_cast<size_t>(p) < b && sub[static_cast<size_t>(p)]) ? 1 : 0;
+        if (sub[b]) out[b] = d * out[b];
+    }
+    return true;
+}
+
 bool turret_pose(const assets::Skeleton& skeleton, std::span<const assets::Mat3x4> base, int32_t turret_bone,
                  int32_t barrel_bone, float pitch_deg, float yaw_deg, std::vector<assets::Mat3x4>& out) {
     const size_t n = skeleton.size();

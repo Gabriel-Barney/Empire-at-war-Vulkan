@@ -6,6 +6,7 @@
 // engine loop requests; a repeat determinism check; and FoC data (ALAMO_FOC_DATA: an Empire station upgraded
 // mid-battle, a Star Destroyer launching and replacing squadrons).
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -542,6 +543,7 @@ void test_holster_weapon() {
     take();
     CHECK(log.size() == 1 && log[0].op == Op::Suppress && log[0].fade == 0.0f && log[0].id == 1);
     CHECK(e.has_holster(1) && !e.holster_drawn(1) && e.suppressed(1) && !e.idle_on(1));
+    CHECK(e.holster_draw(1, 1) == 0.0f && e.holster_draw(2, 1) == -1.0f);  // #728: holstered; no holster
     // Not engaged: nothing at any frame; engaged off the 15-frame cadence: nothing either.
     for (uint32_t f = 2; f <= 31; ++f) e.holster_service(1, vader, f == 16 || f == 29, false, f);
     take();
@@ -551,6 +553,8 @@ void test_holster_weapon() {
     take();
     CHECK(log.size() == 1 && log[0].op == Op::DrawWeapon && e.holster_drawn(1) && e.holster_transitioning(1) && e.suppressed(1));
     CHECK(e.holster_last_engaged(1) == 45);
+    // #728: the bone lerp over the transition [45, 50]: 0 at the start, 0.4 at 47, 1 at the end
+    CHECK(e.holster_draw(1, 45) == 0.0f && std::fabs(e.holster_draw(1, 47) - 0.4f) < 1e-6f && e.holster_draw(1, 50) == 1.0f);
     for (uint32_t f = 46; f <= 49; ++f) e.holster_service(1, vader, false, false, f);
     take();
     CHECK(log.empty() && e.suppressed(1) && e.holster_transitioning(1));
@@ -570,6 +574,7 @@ void test_holster_weapon() {
     // Holster start: HolsterWeapon, then suppress with each loop's own fade (-1).
     CHECK(log.size() == 2 && log[0].op == Op::HolsterWeapon && log[1].op == Op::Suppress && log[1].fade < 0.0f);
     CHECK(!e.holster_drawn(1) && e.suppressed(1) && !e.idle_on(1) && e.holster_transitioning(1));
+    CHECK(e.holster_draw(1, 495) == 1.0f && e.holster_draw(1, 500) == 0.0f);  // #728: back to holstered
     // The holster transition completes without an unsuppress.
     for (uint32_t f = 496; f <= 505; ++f) e.holster_service(1, vader, false, false, f);
     take();

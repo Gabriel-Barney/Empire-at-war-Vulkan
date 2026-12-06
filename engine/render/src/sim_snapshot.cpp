@@ -168,6 +168,14 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             ti.blob_bone = type_text(types, t, "Blob_Shadow_Bone_Name");
             ti.turret_bone = type_text(types, t, "Turret_Bone_Name");  // #728 TurretBehavior bones
             ti.barrel_bone = type_text(types, t, "Barrel_Bone_Name");
+            // #728 HOLSTER_WEAPON bone and its two translations (x, y, z)
+            ti.holster_bone = type_text(types, t, "Holster_Weapon_Bone_Name");
+            const std::vector<std::string> hd = type_tokens(types, t, "Holster_Drawn_Bone_Translation");
+            const std::vector<std::string> hh = type_tokens(types, t, "Holster_Holstered_Bone_Translation");
+            for (size_t k = 0; k < 3; ++k) {
+                if (k < hd.size() && parse_float(hd[k], v)) ti.holster_drawn_at[k] = v;
+                if (k < hh.size() && parse_float(hh[k], v)) ti.holster_holstered_at[k] = v;
+            }
             // ledger: consumes GameObjectType.Exclude_From_Distance_Fade
             ti.no_distance_fade = types.get_bool(t, "Exclude_From_Distance_Fade") || yes_text(type_text(types, t, "Exclude_From_Distance_Fade"));
         }
@@ -817,6 +825,10 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
         o.turret_pitch = std::isfinite(mv.turret_elevation) ? mv.turret_elevation : 0.0f;
         o.turret_yaw = std::isfinite(mv.turret_yaw) ? mv.turret_yaw : 0.0f;
     }
+    for (SnapshotObject& o : snap.objects) {  // #728 HOLSTER_WEAPON bone
+        const float h = (o.flags & kSnapCorpse) != 0 ? -1.0f : battle.holster_draw(o.id);
+        o.holster = std::isfinite(h) ? h : -1.0f;
+    }
     apply_battle_placements(battle, snap);  // #335 map placement tilt
     apply_battle_beams(battle, snap, beam_styles);  // R5 ability beams
 }
@@ -1144,6 +1156,7 @@ void interpolate(const SimSnapshot* prev, const SimSnapshot& curr, float alpha, 
             o.turret_pitch = interp_angle(a.turret_pitch * kRad, o.turret_pitch * kRad, alpha) / kRad;
             o.turret_yaw = interp_angle(a.turret_yaw * kRad, o.turret_yaw * kRad, alpha) / kRad;
         }
+        if (a.holster >= 0.0f && o.holster >= 0.0f) o.holster = interp_lerp(a.holster, o.holster, alpha);  // #728
         o.health = interp_lerp(a.health, o.health, alpha);
         o.health_fraction = interp_lerp(a.health_fraction, o.health_fraction, alpha);
         o.fade = interp_lerp(a.fade, o.fade, alpha);

@@ -198,6 +198,7 @@ public:
     virtual std::string_view locomotor_token(uint32_t type) const = 0;  // the mode's *_LOCOMOTOR token ("" = none)
     virtual bool unit_attitude(ObjectId id, float& roll_rad, float& pitch_rad) const = 0;  // false: no attitude
     virtual bool map_placement_pose(ObjectId id, MapPlacementPose& out) const = 0;       // #335; false: none
+    virtual float holster_draw(ObjectId id) const = 0;  // #728 HOLSTER_WEAPON bone: 1 drawn, 0 holstered, -1 none
     virtual bool has_fog() const = 0;                               // the battle runs fog of war
     virtual tactical::fog::FogRenderView fog_render_view(int32_t player) const = 0;  // has_fog() first
     virtual bool fog_allied(int32_t player, int32_t owner) const = 0;                // has_fog() first
@@ -336,6 +337,7 @@ public:
     std::string_view locomotor_token(uint32_t type) const override;
     bool unit_attitude(ObjectId id, float& roll_rad, float& pitch_rad) const override;
     bool map_placement_pose(ObjectId id, MapPlacementPose& out) const override;
+    float holster_draw(ObjectId id) const override;
     bool has_fog() const override;
     tactical::fog::FogRenderView fog_render_view(int32_t player) const override;
     bool fog_allied(int32_t player, int32_t owner) const override;
