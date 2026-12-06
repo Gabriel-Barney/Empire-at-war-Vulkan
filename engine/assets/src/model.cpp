@@ -658,8 +658,11 @@ bool build_sim_model(std::span<const std::uint8_t> bytes, std::string_view name,
                         }
                     }
                     if (!info) throw FormatError("mesh without info chunk 0x402", c->offset);
-                    if (has_pending_mat) throw FormatError("trailing material without submesh data", c->offset);
-                    if (declared_submeshes != mesh.submeshes.size())
+                    // Salvage alo_trailing_material_dropped (alo.cpp parse_mesh): the last declared submesh has a
+                    // material and no data; retail skips it.
+                    if (has_pending_mat && mesh.submeshes.size() + 1 != declared_submeshes)
+                        throw FormatError("trailing material without submesh data", c->offset);
+                    if (declared_submeshes != mesh.submeshes.size() + (has_pending_mat ? 1u : 0u))
                         throw FormatError("mesh submesh count mismatch", c->offset);
                     mesh.object_index = object_count++;
                     raw_meshes.push_back(std::move(mesh));

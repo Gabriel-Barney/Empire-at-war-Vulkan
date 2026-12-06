@@ -336,8 +336,18 @@ void parse_mesh(const Chunk& c, Ctx& ctx) {
         }
     }
     if (!info) throw FormatError("mesh without info chunk 0x402", c.offset);
-    if (pending) throw FormatError("trailing material without submesh data", c.offset);
-    if (m.declared_submeshes != m.submeshes.size())
+    // Salvage (AotR shape, #696): the last declared submesh has its material but no 0x10000 data. Retail's mesh loader
+    // (0x14c970) fills the material slot, finds no submesh data, and does not advance the slot, so that submesh draws
+    // nothing and the rest of the mesh draws [M]. Keep the loaded submeshes and drop the dangling material.
+    bool dropped = false;
+    if (pending) {
+        if (!ctx.salvage() || m.submeshes.size() + 1 != m.declared_submeshes)
+            throw FormatError("trailing material without submesh data", c.offset);
+        ctx.note("alo_trailing_material_dropped",
+                 "mesh '" + m.name + "': material " + pending->shader + " has no submesh data");
+        dropped = true;
+    }
+    if (m.declared_submeshes != m.submeshes.size() + (dropped ? 1u : 0u))
         throw FormatError("mesh '" + m.name + "' declares " + std::to_string(m.declared_submeshes) +
                               " submeshes, found " + std::to_string(m.submeshes.size()),
                           c.offset);
