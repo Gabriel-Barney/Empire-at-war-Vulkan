@@ -1267,6 +1267,39 @@ void test_hardpoints() {
     const render::HardpointLayout l = render::build_hardpoint_layout(m, defs);
     CHECK(l.meshes == 7 && l.proxies == 3 && l.hardpoints == 3 && l.sub_objects() == 13 && l.attachment_index(1) == 11);
     CHECK(l.attach_bone == (std::vector<int32_t>{1, 5, -1}));
+    CHECK(l.turret_bone == (std::vector<std::string>{"", "", ""}) && l.barrel_bone.size() == 3);
+    {  // #728: Turret_Bone_Name / Barrel_Bone_Name name bones of the attached model (kept as names)
+        std::vector<render::HardpointDef> td = defs;
+        td[0].tags = {{"Turret_Bone_Name", "Turret_00"}, {"Barrel_Bone_Name", "Barrel_00"}};
+        const render::HardpointLayout lt = render::build_hardpoint_layout(m, td);
+        CHECK(lt.turret_bone[0] == "Turret_00" && lt.barrel_bone[0] == "Barrel_00" && lt.turret_bone[1].empty());
+    }
+    {  // #728 turret_pose: root, turret (z 1), barrel (x 1 from the turret), muzzle (x 2 from the barrel)
+        assets::Skeleton sk;
+        sk.names = {"Root", "Turret", "Barrel", "Muzzle"};
+        sk.parents = {-1, 0, 1, 2};
+        auto at = [](float x, float y, float z) {
+            assets::Mat3x4 t;
+            t.m[0][3] = x;
+            t.m[1][3] = y;
+            t.m[2][3] = z;
+            return t;
+        };
+        sk.bind_world = {at(0, 0, 0), at(0, 0, 1), at(1, 0, 1), at(3, 0, 1)};
+        std::vector<assets::Mat3x4> out;
+        CHECK(!render::turret_pose(sk, {}, -1, 7, 10.0f, 20.0f, out) && out.empty());
+        auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+        // yaw 90: the barrel swings from +x to +y about the turret's Z; the root and the turret's origin stay
+        CHECK(render::turret_pose(sk, {}, 1, 2, 0.0f, 90.0f, out) && out.size() == 4);
+        CHECK(near(out[2].m[0][3], 0.0f) && near(out[2].m[1][3], 1.0f) && near(out[2].m[2][3], 1.0f));
+        CHECK(near(out[3].m[1][3], 3.0f) && near(out[1].m[2][3], 1.0f) && near(out[0].m[0][3], 0.0f));
+        // pitch 90 (no yaw): the muzzle rises above the barrel (X toward +Z, the sim's fire axis)
+        CHECK(render::turret_pose(sk, {}, 1, 2, 90.0f, 0.0f, out));
+        CHECK(near(out[3].m[0][3], 1.0f) && near(out[3].m[2][3], 3.0f) && near(out[2].m[0][3], 1.0f));
+        // both: yaw first, then the pitch about the turned barrel
+        CHECK(render::turret_pose(sk, {}, 1, 2, 90.0f, 90.0f, out));
+        CHECK(near(out[3].m[0][3], 0.0f) && near(out[3].m[1][3], 1.0f) && near(out[3].m[2][3], 3.0f));
+    }
     using V = std::vector<uint8_t>;
     using U = std::vector<uint32_t>;
     //                       meshes 0..6           proxies  attachments

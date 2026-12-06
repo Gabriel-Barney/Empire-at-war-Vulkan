@@ -273,6 +273,17 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
         in.alt = s.alt;
         st.alt_nonzero += s.alt != 0 ? 1u : 0u;
         if (pose_) in.bone_world = pose_(o.id, *m);  // R3: animated pose (empty = bind)
+        // #728 TurretBehavior: the turret bone yawed, the barrel bone pitched, on top of the unit's pose.
+        if (tinfo && m->asset && (o.turret_pitch != 0.0f || o.turret_yaw != 0.0f) &&
+            (!tinfo->turret_bone.empty() || !tinfo->barrel_bone.empty())) {
+            const assets::Skeleton& sk = m->asset->skeleton;
+            const int32_t tb = tinfo->turret_bone.empty() ? -1 : sk.find(tinfo->turret_bone);
+            const int32_t bb = tinfo->barrel_bone.empty() ? -1 : sk.find(tinfo->barrel_bone);
+            if (turret_pose(sk, in.bone_world, tb, bb, o.turret_pitch, o.turret_yaw, s.turret)) {
+                in.bone_world = s.turret;
+                ++st.turrets_posed;
+            }
+        }
         // R3: the clip's per-bone visibility, then the muzzle flashes, on top of the hardpoint mask (meshes and proxies by
         // their own bone).
         if (m->asset) {
@@ -462,6 +473,7 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
         // Model_To_Attach at Attachment_Bone, HardPoints order, after the owner.
         const HardpointLayout* lay = s.vis.layout();
         if (lay && s.attach_masks.size() != lay->hardpoints) s.attach_masks.assign(lay->hardpoints, {});
+        if (lay && s.attach_turret.size() != lay->hardpoints) s.attach_turret.assign(lay->hardpoints, {});
         for (uint32_t h = 0; lay && m->asset && h < lay->hardpoints && h < lay->attach_model.size(); ++h) {
             if (lay->attach_model[h].empty() || !s.vis.attachment_visible(h)) continue;
             if (stealth_on) {  // R5 stealth: the hardpoint's model is hidden with its mesh (ABILITY_VISUALS 1.3)
@@ -483,6 +495,20 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
             if (attach_pose_) {
                 at.bone_world = attach_pose_(*am, frame.tick);
                 st.attachment_posed += at.bone_world.empty() ? 0u : 1u;
+            }
+            // #728 HP turret (legacy TACTICAL_COMBAT.md, slew 0x381ff0 [H]): the turret bone turns about Z by the yaw, the
+            // barrel bone about Y by the pitch, on top of the attached model's own pose.
+            if (const size_t ti = (static_cast<size_t>(o.hardpoint_first) + h) * 2;
+                am->asset && h < lay->turret_bone.size() && ti + 1 < frame.hardpoint_turret.size() &&
+                (frame.hardpoint_turret[ti] != 0.0f || frame.hardpoint_turret[ti + 1] != 0.0f)) {
+                const assets::Skeleton& sk = am->asset->skeleton;
+                const int32_t tb = lay->turret_bone[h].empty() ? -1 : sk.find(lay->turret_bone[h]);
+                const int32_t bb = lay->barrel_bone[h].empty() ? -1 : sk.find(lay->barrel_bone[h]);
+                if (turret_pose(sk, at.bone_world, tb, bb, frame.hardpoint_turret[ti], frame.hardpoint_turret[ti + 1],
+                                s.attach_turret[h])) {
+                    at.bone_world = s.attach_turret[h];
+                    ++st.turrets_posed;
+                }
             }
             // R3: muzzles on a hardpoint's attached model (fire bones of Model_To_Attach).
             bool hp_muzzle = false;

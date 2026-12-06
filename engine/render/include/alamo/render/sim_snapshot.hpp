@@ -109,6 +109,9 @@ struct SnapshotTypeInfo {
     float blob_intensity = 1.0f;
     int32_t blob_below_detail = 0;
     std::string blob_bone;
+    // #728 TurretBehavior attach (0x631ea0 / 0x632120, legacy MCX4_T15_RE_ANSWERS.md "GameObjectType.Barrel_Bone_Name"
+    // [H]): Turret_Bone_Name (+0x540, yawed) and Barrel_Bone_Name (+0x560, pitched) on the type's model; "" = none.
+    std::string turret_bone, barrel_bone;
     // mcx4 t15 (MCX4_T15_RE_ANSWERS "GameObjectType.Exclude_From_Distance_Fade", render set-up 0x3a4820 [M]): the type is
     // not faded out with camera distance (props, skydomes): no Object_Fade_End cull for its instances.
     bool no_distance_fade = false;
@@ -250,6 +253,9 @@ struct SnapshotObject {
     // the level heading); R3 spin-away corpses: the spin roll. 0 otherwise.
     float roll = 0.0f;
     float pitch = 0.0f;
+    // #728: a TURRET unit's turret elevation / yaw (degrees, relative to the body; MovementSystem UnitView), drawn on the
+    // type's turret / barrel bones. 0 for everything else. Not in digest().
+    float turret_pitch = 0.0f, turret_yaw = 0.0f;
     // #335: a map placement's tilt (radians, sim::MapPlacementPose; apply_battle_placements): the model is drawn
     // F Ry(tilt_y) Rx(tilt_x), F the facing frame above (roll / pitch included). 0 for everything else. Not in digest().
     float tilt_x = 0.0f;
@@ -425,6 +431,9 @@ struct SimSnapshot {
     objects::ModeKind mode = objects::ModeKind::Space;
     std::vector<SnapshotObject> objects;       // ascending id
     std::vector<uint8_t> hardpoint_destroyed;  // 1 = destroyed, ranges per object
+    // #728: (pitch, yaw) in degrees per hardpoint_destroyed entry, 2 floats each (CombatSystem::hardpoint_turret_pose);
+    // empty when no hardpoint is turned.
+    std::vector<float> hardpoint_turret;
     std::vector<SnapshotEffect> effects;       // attached effects of objects in `objects`: ascending id, report order per id
     std::vector<SnapshotHardpointEvent> hardpoint_events;  // R5: this tick's destructions, event order
     std::shared_ptr<const FogFrameInput> fog;  // R5: the local player's FOW grid (null = no fog of war)
@@ -710,6 +719,7 @@ struct InterpolatedFrame {
     objects::ModeKind sim_mode = objects::ModeKind::Space;
     std::vector<SnapshotObject> objects;       // ascending id
     std::vector<uint8_t> hardpoint_destroyed;  // the current snapshot's
+    std::vector<float> hardpoint_turret;       // the current snapshot's (#728) [port: not blended between ticks]
     std::vector<SnapshotEffect> effects;       // the current snapshot's
     std::vector<SnapshotHardpointEvent> hardpoint_events;  // the current snapshot's (R5)
     std::shared_ptr<const FogFrameInput> fog;  // the current snapshot's (R5; shared, immutable)

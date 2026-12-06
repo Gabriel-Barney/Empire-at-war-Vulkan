@@ -166,6 +166,8 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             if (parse_float(type_text(types, t, "Blob_Shadow_Intensity"), v)) ti.blob_intensity = v;
             ti.blob_below_detail = leading_int(type_text(types, t, "Blob_Shadow_Below_Detail_Level"));
             ti.blob_bone = type_text(types, t, "Blob_Shadow_Bone_Name");
+            ti.turret_bone = type_text(types, t, "Turret_Bone_Name");  // #728 TurretBehavior bones
+            ti.barrel_bone = type_text(types, t, "Barrel_Bone_Name");
             // ledger: consumes GameObjectType.Exclude_From_Distance_Fade
             ti.no_distance_fade = types.get_bool(t, "Exclude_From_Distance_Fade") || yes_text(type_text(types, t, "Exclude_From_Distance_Fade"));
         }
@@ -324,6 +326,7 @@ uint64_t SimSnapshot::digest() const {
     }
     h.u32(static_cast<uint32_t>(hardpoint_destroyed.size()));
     if (!hardpoint_destroyed.empty()) h.bytes(hardpoint_destroyed.data(), hardpoint_destroyed.size());
+    if (!hardpoint_turret.empty()) h.bytes(hardpoint_turret.data(), hardpoint_turret.size() * sizeof(float));
     h.u32(static_cast<uint32_t>(effects.size()));
     for (const SnapshotEffect& e : effects) {
         h.i32(e.id);
@@ -470,6 +473,7 @@ void build_snapshot(const objects::ObjectStore& store, uint64_t tick, uint64_t m
     out.mode = store.mode();
     out.objects.clear();
     out.hardpoint_destroyed.clear();
+    out.hardpoint_turret.clear();
     out.effects.clear();
     out.hardpoint_events.clear();
     out.fog.reset();
@@ -782,6 +786,21 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
             snap, [&combat](ObjectId id) { return combat.hardpoint_count(id); },
             [&combat](ObjectId id, uint32_t k) { return combat.hardpoint_destroyed(id, k); });
         for (const tactical::combat::HardpointEvent& e : combat.hardpoint_events()) hp.push_back({e.owner, e.index});
+        // #728: the turret pose of each hardpoint (same matching rule); the vector stays empty while none is turned.
+        snap.hardpoint_turret.clear();
+        for (const SnapshotObject& o : snap.objects) {
+            if (o.hardpoint_count == 0 || combat.hardpoint_count(o.id) != o.hardpoint_count) continue;
+            for (uint32_t k = 0; k < o.hardpoint_count; ++k) {
+                float pitch = 0.0f, yaw = 0.0f;
+                if (!combat.hardpoint_turret_pose(o.id, k, pitch, yaw) || (pitch == 0.0f && yaw == 0.0f)) continue;
+                if (snap.hardpoint_turret.empty()) snap.hardpoint_turret.assign(snap.hardpoint_destroyed.size() * 2, 0.0f);
+                const size_t i = (static_cast<size_t>(o.hardpoint_first) + k) * 2;
+                if (i + 1 < snap.hardpoint_turret.size()) {
+                    snap.hardpoint_turret[i] = pitch;
+                    snap.hardpoint_turret[i + 1] = yaw;
+                }
+            }
+        }
         // Only objects whose hardpoint list matches the combat one (apply_hardpoint_source's rule).
         std::erase_if(hp, [&](const SnapshotHardpointEvent& e) {
             const SnapshotObject* o = snap.find(e.id);
@@ -791,6 +810,13 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     set_snapshot_hardpoint_events(snap, hp);
     // fighter / flyer roll and pitch (bike lean) from the movement system.
     apply_snapshot_attitude(snap, [&battle](ObjectId id, float& r, float& p) { return battle.unit_attitude(id, r, p); });
+    // #728: the TURRET's current elevation / yaw (S8 t24 turret motion) for the type's turret / barrel bones.
+    for (SnapshotObject& o : snap.objects) {
+        if ((o.flags & kSnapCorpse) != 0 || !battle.has_movement(o.id)) continue;
+        const tactical::movement::UnitView mv = battle.movement_view(o.id);
+        o.turret_pitch = std::isfinite(mv.turret_elevation) ? mv.turret_elevation : 0.0f;
+        o.turret_yaw = std::isfinite(mv.turret_yaw) ? mv.turret_yaw : 0.0f;
+    }
     apply_battle_placements(battle, snap);  // #335 map placement tilt
     apply_battle_beams(battle, snap, beam_styles);  // R5 ability beams
 }
@@ -1073,6 +1099,7 @@ void interpolate(const SimSnapshot* prev, const SimSnapshot& curr, float alpha, 
     out.sim_mode = curr.mode;
     out.objects.assign(curr.objects.begin(), curr.objects.end());
     out.hardpoint_destroyed.assign(curr.hardpoint_destroyed.begin(), curr.hardpoint_destroyed.end());
+    out.hardpoint_turret.assign(curr.hardpoint_turret.begin(), curr.hardpoint_turret.end());
     out.effects.assign(curr.effects.begin(), curr.effects.end());
     out.hardpoint_events.assign(curr.hardpoint_events.begin(), curr.hardpoint_events.end());
     out.fog = curr.fog;
@@ -1111,6 +1138,11 @@ void interpolate(const SimSnapshot* prev, const SimSnapshot& curr, float alpha, 
             o.facing = interp_facing(a.facing, o.facing, alpha);
             o.roll = interp_angle(a.roll, o.roll, alpha);
             o.pitch = interp_angle(a.pitch, o.pitch, alpha);
+        }
+        if (a.turret_pitch != o.turret_pitch || a.turret_yaw != o.turret_yaw) {  // #728, degrees
+            constexpr float kRad = 3.14159265f / 180.0f;
+            o.turret_pitch = interp_angle(a.turret_pitch * kRad, o.turret_pitch * kRad, alpha) / kRad;
+            o.turret_yaw = interp_angle(a.turret_yaw * kRad, o.turret_yaw * kRad, alpha) / kRad;
         }
         o.health = interp_lerp(a.health, o.health, alpha);
         o.health_fraction = interp_lerp(a.health_fraction, o.health_fraction, alpha);

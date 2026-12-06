@@ -81,6 +81,7 @@ struct SimInstanceStats {
     uint32_t engine_glow_changed = 0;  // instances whose engine glow proxies changed visibility
     uint32_t script_emitters = 0;      // instances whose particle proxies a Show_Emitter override changed
     uint32_t attachment_posed = 0;  // R3 T6: Model_To_Attach instances posed by the scene-model source
+    uint32_t turrets_posed = 0;     // #728: Model_To_Attach instances with a turned turret / barrel bone
     uint32_t stealthed = 0;         // R5: drawn with the stealth mesh swap (kSnapStealthMeshes)
     uint32_t stealth_tinted = 0;    // R5: drawn with the Stealth_Color multiply (spring value > 0.01)
     uint32_t stealth_hardpoints_hidden = 0;  // R5: hardpoint meshes / attached models hidden by stealth
@@ -210,6 +211,8 @@ private:
         std::vector<float> glow_color;    // #76 t01: per proxy, the engine glow tint (storage for Instance::proxy_color)
         float glow_seconds = 0.0f;        // #76 t01: its smoothing
         std::vector<std::vector<uint8_t>> attach_masks;  // R3: per hardpoint, muzzle mask of its Model_To_Attach
+        std::vector<Mat3x4> turret;                      // #728: the TURRET unit's pose with its turret / barrel turned
+        std::vector<std::vector<Mat3x4>> attach_turret;  // #728: per hardpoint, its Model_To_Attach pose with the turret turned
         bool have_last = false;           // R5: last visible state (ghost source)
         SnapshotObject last;
         std::vector<uint8_t> last_mask;
