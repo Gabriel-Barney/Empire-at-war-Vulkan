@@ -1133,6 +1133,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                 const Built::Group& gr = b.groups[it.group];
                 if (it.pass < 0 || it.fading || !gr.inst->motion_id) continue;
                 const GpuSubmesh& g = *gr.g;
+                if (g.silhouette) continue;  // #733 blended, drawn only where the mesh is hidden
                 if (g.passes[static_cast<size_t>(it.pass)].pass->push.alpha_func != always || (it.tp && it.tp->can_discard)) continue;
                 Mat3x4 delta;
                 if (!taa_->motion_delta(gr.inst->motion_id, gr.inst->transform, delta)) continue;
