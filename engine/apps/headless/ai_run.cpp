@@ -1,6 +1,7 @@
 // alamo_headless --economy --galactic-ai: see ai_run.hpp.
 #include "ai_run.hpp"
 #include "crc_out.hpp"
+#include "speech_frames.hpp"  // #655
 
 #include <optional>
 #include <algorithm>
@@ -386,7 +387,7 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                     return false;
                 }
             }
-            sim::load_tactical_systems(*files, rules, &db.constants(), b);  // Int-final: weather, retreat, strikes data
+            sim::load_tactical_systems(*files, rules, &db.constants(), b, alamo::headless::clash_speech_frames(*files));  // Int-final: weather, retreat, strikes data
             // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
             b.map_candidate_source = sim::map_candidate_source(*files, [v = files](std::string_view gl, bool mod) {
                 return v->list(gl, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);

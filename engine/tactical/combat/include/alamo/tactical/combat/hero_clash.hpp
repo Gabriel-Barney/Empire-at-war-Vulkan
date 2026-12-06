@@ -133,8 +133,21 @@ struct HeroClashEntry {
     std::vector<ClashAction> actions;         // the Attack / Move / Special_Ability actions among them, file order
 };
 
+// #655: TheSpeechConversationManager's line table (0x140a17260 [M]: the exe's string table, NULL-terminated after 8):
+// Vader / Obi-Wan pairs, one exchange per pair. The talking clash (Play_Conversation_Events) plays them in order.
+inline constexpr size_t kClashConversationLines = 8;
+inline constexpr std::array<std::string_view, kClashConversationLines> kClashConversationEvents = {
+    "Hero_Clash_Obiwan_Vader__Vader_01", "Hero_Clash_Obiwan_Vader__Obiwan_01", "Hero_Clash_Obiwan_Vader__Vader_02",
+    "Hero_Clash_Obiwan_Vader__Obiwan_02", "Hero_Clash_Obiwan_Vader__Vader_03", "Hero_Clash_Obiwan_Vader__Obiwan_03",
+    "Hero_Clash_Obiwan_Vader__Vader_04", "Hero_Clash_Obiwan_Vader__Obiwan_04"};
+
 struct HeroClashData {
     std::vector<HeroClashEntry> entries;  // file order, duplicates kept
+    // #655: how many sim frames each conversation line holds the talking exchange (kClashConversationEvents order).
+    // Retail waits on the Miles stream (SpeechEventManager System_Update 0x321dc0: AIL_stream_status == 4) [M]; [port] the
+    // line's sample length in frames, rounded up, set by the host at load (load_tactical_systems). 0: the line ends at the
+    // next service (retail with no audio stream); -1: no such speech event (0x320a50 finds none: the line is not queued).
+    std::array<int32_t, kClashConversationLines> line_frames{};
 };
 
 // Parses HEROCLASH.XML bytes (appends to `out`); false when the root is not <Hero_Clashes>. First + Second win chance
@@ -189,8 +202,6 @@ public:
     // variant `variant` (already drawn), one-shot, blend 0.1, speed 1, start frame 0, no lock (Play_Animation 0x3a92f0).
     // Called for both heroes only when the manager plays the exchange. Default: nothing (no animation world).
     virtual void play(ObjectId id, std::string_view anim, uint32_t variant) { (void)id, (void)anim, (void)variant; }
-    // The speech manager allows / is done with a conversation (0x3223c0 / 0x3223f0). [port] audio: the host may answer true.
-    virtual bool speech_idle() = 0;
     // Take_Damage (0x3a9e30): victim, kind 1, amount, the winner as a non-projectile source, no hardpoint.
     virtual void damage(ObjectId victim, float amount, ObjectId source) = 0;
 
@@ -319,6 +330,24 @@ public:
         return c;
     }
     std::vector<EndEvent> take_ended() { return std::exchange(ended_, {}); }
+    // #655: TheSpeechConversationManager. `state` (DAT_140a17250): 0 idle, 1 the first line of a pair plays, 2 the second,
+    // 3 a pair ended, 4 the table is done (no more conversations), -1 off. `index` (DAT_140b2b398): the next line.
+    // `line_end`: [port] the frame the queued line ends (retail: the Miles stream's end).
+    struct Conversation {
+        int32_t state = 0;
+        int32_t index = 0;
+        uint32_t line_end = 0;
+        bool allows() const;                                       // 0x3223c0
+        bool talking() const { return state == 1 || state == 2; }  // 0x3223f0
+    };
+    const Conversation& conversation() const { return conv_; }
+    // A conversation line queued (the host plays it after stopping all speech, 0x321830(mgr, 1)): its index in
+    // kClashConversationEvents and the frame. Every line since the last clear / load, queue order (read by count, as ended()).
+    struct LineEvent {
+        uint32_t line = 0;
+        uint32_t frame = 0;
+    };
+    const std::vector<LineEvent>& lines() const { return lines_; }
     // Every end since the last clear / load / take_ended, end order (the audio host reads new ones by count).
     const std::vector<EndEvent>& ended() const { return ended_; }
     uint32_t started_total() const { return started_; }
@@ -338,6 +367,9 @@ private:
     void begin_snap(Clash& c, uint32_t frame, HeroClashHost& host);
     void fight(Clash& c, HeroClashHost& host);
     void new_exchange(Clash& c, uint32_t frame, HeroClashHost& host, SimRng& rng);
+    bool conversation_start(uint32_t frame);    // 0x3225a0
+    void conversation_service(uint32_t frame);  // System_Update 0x321dc0 -> the line-done callback 0x322400
+    bool conversation_queue(uint32_t frame);    // 0x320a50 / 0x321170 of the line at `index` (then index + 1)
     bool apply_damage(Clash& c, uint32_t frame, HeroClashHost& host);  // false: the clash ended
     void release(const Clash& c, ObjectId hero, HeroClashHost& host) const;
     void end(Clash& c, ObjectId winner, uint32_t frame, HeroClashHost& host, bool by_removal);
@@ -362,6 +394,8 @@ private:
     std::vector<ActionClash> action_clashes_;
     uint32_t action_ended_ = 0;
     std::vector<EndEvent> ended_;
+    Conversation conv_;
+    std::vector<LineEvent> lines_;
     uint32_t started_ = 0;
     bool changed_ = false;
 };

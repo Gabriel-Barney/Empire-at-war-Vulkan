@@ -2119,7 +2119,7 @@ void CampaignBattles::l1_transport_step(const lua::CinematicStep& st) {
 
 // --- Int-final: the hosts' tactical-systems data (campaign_battles.hpp load_tactical_systems) ---
 void load_tactical_systems(const FileProvider& provider, const galactic::GalacticRules& rules, const data::GameConstants* constants,
-                           CampaignBattleOptions& opt) {
+                           CampaignBattleOptions& opt, const std::function<int32_t(std::string_view)>& speech_frames) {
     opt.retreat_increment_frames = load_retreat_increments(rules);
     opt.retreat_flight_increments = load_retreat_flight_increments(rules);
     opt.l1_factions = load_l1_factions(rules);
@@ -2127,7 +2127,16 @@ void load_tactical_systems(const FileProvider& provider, const galactic::Galacti
     auto wd = std::make_shared<tactical::combat::WeatherData>();
     opt.weather = (tactical::combat::load_weather_data(provider, *wd) && !wd->scenarios.empty()) ? std::move(wd) : nullptr;
     auto hc = std::make_shared<tactical::combat::HeroClashData>();  // s78n t06
-    opt.hero_clash = (tactical::combat::load_hero_clash_data(provider, *hc) && !hc->entries.empty()) ? std::move(hc) : nullptr;
+    if (tactical::combat::load_hero_clash_data(provider, *hc) && !hc->entries.empty()) {
+        // #655: the conversation lines' hold, only read when an entry plays conversations (AotR / AotCW turn it on)
+        const bool talks = std::any_of(hc->entries.begin(), hc->entries.end(), [](const auto& e) { return e.play_conversation; });
+        if (talks && speech_frames)
+            for (size_t i = 0; i < tactical::combat::kClashConversationLines; ++i)
+                hc->line_frames[i] = speech_frames(tactical::combat::kClashConversationEvents[i]);
+        opt.hero_clash = std::move(hc);
+    } else {
+        opt.hero_clash = nullptr;
+    }
 }
 // --- end Int-final ---
 

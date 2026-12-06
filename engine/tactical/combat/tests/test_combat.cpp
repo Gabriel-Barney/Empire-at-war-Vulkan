@@ -115,6 +115,7 @@ int main(int argc, char** argv) {
     test_hero_clash_end_and_save();
     test_hero_clash_pairing();
     test_hero_clash_fire_refused();
+    test_hero_clash_conversation();
     test_hero_clash_foc_data();
     test_clash_action_parse();  // mcx4 (lane mcx4-tac2)
     test_clash_action_pick();

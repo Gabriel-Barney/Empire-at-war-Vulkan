@@ -1619,6 +1619,105 @@ void test_hero_clash_fight() {
 
 namespace bo3split {
 
+// #655 (TheSpeechConversationManager 0x3223c0 / 0x3223f0 / 0x3225a0 / 0x322400 [M]): a Play_Conversation_Events clash talks
+// in pairs from the 8-line table. The first exchange is a conversation (no draw); the Vader line holds its frames, then the
+// Obi-Wan line holds its own, and only then does the next exchange start (a fight: a conversation never follows one).
+// After the 8th line the table is done (state 4): no more conversations. A missing event (-1) is not queued: state 0,
+// index 0. Save / load keeps the state.
+void test_hero_clash_conversation() {
+    const auto rig = [](ClashRig& r) {
+        r.data.entries[0].play_conversation = true;
+        r.data.line_frames = {40, 50, 60, 70, 10, 20, 30, 45};
+        r.host.get(1)->health = r.host.get(2)->health = 1.0e9f;  // nobody dies
+        r.host.get(2)->pos = Vec3{17.65f, 0.0f, 0.0f};          // at the combat distance: straight to the fight
+    };
+    {
+        ClashRig r;
+        rig(r);
+        r.step();
+        r.step();  // approach -> fight; the first exchange is the talking one
+        CHECK(!r.m.empty() && r.m.clashes()[0].outcome == kExchangeConversation);
+        CHECK(r.rng.draws() == 0);  // a conversation exchange draws nothing
+        CHECK(r.m.conversation().state == 1 && r.m.conversation().index == 1 && r.m.lines().size() == 1);
+        // save / load in the middle of the first line
+        for (int i = 0; i < 5; ++i) r.step();
+        {
+            ByteWriter w;
+            r.m.write(w);
+            ClashRig b;
+            rig(b);
+            ByteReader rd(w.bytes());
+            CHECK(b.m.read(rd) && rd.done());
+            CHECK(b.m.conversation().state == r.m.conversation().state && b.m.conversation().index == r.m.conversation().index &&
+                  b.m.conversation().line_end == r.m.conversation().line_end);
+            StateHasher h1, h2;
+            r.m.hash(h1);
+            b.m.hash(h2);
+            CHECK(h1.digest() == h2.digest());
+        }
+        std::vector<uint32_t> conv_starts;  // frames of the conversation exchanges
+        uint32_t last_exchanges = r.m.clashes()[0].exchanges, after_pair = 0, held_wrong = 0;
+        for (int i = 0; i < 6000 && !r.m.empty(); ++i) {
+            const size_t lines_before = r.m.lines().size();
+            r.step();
+            if (r.m.empty()) break;
+            const HeroClashManager::Clash& c = r.m.clashes()[0];
+            if (c.exchanges != last_exchanges) {
+                last_exchanges = c.exchanges;
+                if (c.outcome == kExchangeConversation) conv_starts.push_back(c.ex_start);
+                // a fight right after a conversation: not before the pair's second line has run its frames
+                if (c.outcome != kExchangeConversation && r.m.lines().size() >= 2 && r.m.lines().size() % 2 == 0 &&
+                    after_pair < r.m.lines().size()) {
+                    const HeroClashManager::LineEvent& l = r.m.lines().back();
+                    if (c.ex_start < l.frame + static_cast<uint32_t>(r.data.line_frames[l.line])) ++held_wrong;
+                    after_pair = static_cast<uint32_t>(r.m.lines().size());
+                }
+            }
+            (void)lines_before;
+        }
+        const std::vector<HeroClashManager::LineEvent>& ls = r.m.lines();
+        std::printf("  #655 conversation: %zu lines, %zu talking exchanges, state %d\n", ls.size(), conv_starts.size() + 1,
+                    r.m.conversation().state);
+        CHECK(ls.size() == 8);
+        bool order = ls.size() == 8, gaps = ls.size() == 8;
+        for (size_t k = 0; k < ls.size(); ++k) {
+            if (ls[k].line != k) order = false;
+            // the pair's second line is queued when the first one's frames ran out
+            if (k % 2 == 1 && ls[k].frame != ls[k - 1].frame + static_cast<uint32_t>(r.data.line_frames[k - 1])) gaps = false;
+        }
+        CHECK(order && gaps);
+        CHECK(conv_starts.size() == 3);  // 4 talking exchanges in all (the first one before the loop)
+        CHECK(held_wrong == 0);
+        CHECK(r.m.conversation().state == 4 && r.m.conversation().index == 0 && !r.m.conversation().allows());
+    }
+    {  // the second line's event is missing: not queued, state 0 / index 0, so the table restarts at line 0
+        ClashRig r;
+        rig(r);
+        r.data.line_frames[1] = -1;
+        r.step();  // the clash starts (detection)
+        for (int i = 0; i < 1500 && !r.m.empty(); ++i) r.step();
+        const std::vector<HeroClashManager::LineEvent>& ls = r.m.lines();
+        bool all_first = !ls.empty();
+        for (const HeroClashManager::LineEvent& l : ls) all_first = all_first && l.line == 0;
+        std::printf("  #655 missing second line: %zu lines (all line 0: %d), state %d, clashes %zu\n", ls.size(), all_first ? 1 : 0,
+                    r.m.conversation().state, r.m.clashes().size());
+        CHECK(ls.size() >= 2 && all_first);
+        CHECK(r.m.conversation().state != 4);
+    }
+    {  // no conversation data (every line 0 frames): the pair ends within two services
+        ClashRig r;
+        rig(r);
+        r.data.line_frames = {};
+        r.step();
+        r.step();
+        CHECK(r.m.lines().size() == 1);
+        r.step();
+        CHECK(r.m.lines().size() == 2 && r.m.conversation().state == 2);
+        r.step();
+        CHECK(r.m.conversation().state == 3);
+    }
+}
+
 void test_hero_clash_end_and_save() {
     {  // a hero removed in the fight: ends with the other as winner; the survivor is released, the gone hero's flag cleared
         ClashRig r;

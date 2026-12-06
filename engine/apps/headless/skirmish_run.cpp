@@ -1,6 +1,7 @@
 // alamo_headless --skirmish-ai (A1 stage 2): see skirmish_run.hpp.
 #include "skirmish_run.hpp"
 #include "crc_out.hpp"
+#include "speech_frames.hpp"  // #655
 #include "tactical_trace.hpp"  // --trace-out
 
 #include <algorithm>
@@ -898,7 +899,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         };
         sim::SessionHooks hooks;
         hooks.battle_options = [&s](sim::SimHost&, galactic::GalacticSim& g, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b);  // Int-final: weather, retreat, strikes data
+            sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b, alamo::headless::clash_speech_frames(*s.files));  // Int-final: weather, retreat, strikes data
             add_galactic_context(s, g, b);  // a1j t07
             return true;
         };
@@ -1507,7 +1508,7 @@ bool skirmish_save_start(const SkirmishSaveData& d, const sim::SessionParts& par
     };
     sim::SessionHooks hooks;
     hooks.battle_options = [&s](sim::SimHost&, galactic::GalacticSim& g, sim::CampaignBattleOptions& b) {
-        sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b);
+        sim::load_tactical_systems(*s.files, s.rules, &s.db.constants(), b, alamo::headless::clash_speech_frames(*s.files));
         add_galactic_context(s, g, b);  // a1j t07
         return true;
     };

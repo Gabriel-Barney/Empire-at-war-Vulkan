@@ -92,7 +92,6 @@ struct ActionStub final : HeroClashHost {
     void face(ObjectId id, float yaw) override { get(id)->yaw = yaw; }
     void hold(ObjectId, bool) override {}
     bool clip(ObjectId, std::string_view, uint32_t, uint32_t&, uint32_t&, float&) override { return false; }
-    bool speech_idle() override { return true; }
     void damage(ObjectId, float, ObjectId) override {}
 
     bool action_clashes() override { return support; }
@@ -587,11 +586,11 @@ void test_clash_action_end_and_save() {
         a.m.hash(ha2);
         b.m.hash(hb2);
         CHECK(ha2.digest() == hb2.digest());
-        // A save without an action clash is the version-1 layout (byte-identical to the melee-only saves).
+        // A save without an action clash is the melee-only layout (version 3 since #655's conversation state).
         HeroClashManager empty;
         ByteWriter we;
         empty.write(we);
-        CHECK(!we.bytes().empty() && we.bytes()[0] == 1u);
+        CHECK(!we.bytes().empty() && we.bytes()[0] == 3u);
     }
 }
 

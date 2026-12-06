@@ -544,8 +544,11 @@ private:
 // Int-final: every tactical-systems loader above in one call (retreat increments, flight increments, L1 factions, L1
 // constants, weather tables) into `opt`; what the hosts (alamo_headless / alamo_game) call before CampaignBattles.
 // `constants` null = the shipped defaults. Weather: null when WeatherScenarios.xml has no scenario.
+// #655: `speech_frames` (audio::speech_frames_fn: a speech event's length in sim frames, -1 no such event) sets the hero
+// clash conversation lines' hold (HeroClashData::line_frames) when an entry plays conversations; empty: every line
+// holds 0 frames (retail with no audio stream).
 void load_tactical_systems(const FileProvider& provider, const galactic::GalacticRules& rules, const data::GameConstants* constants,
-                           CampaignBattleOptions& opt);
+                           CampaignBattleOptions& opt, const std::function<int32_t(std::string_view)>& speech_frames = {});
 
 // Int-final: the corruption command (SpecialAbility, kind 6). [port] data layout (legacy docs/re/COMMANDS.md gives only "a per-kind
 // layout"): u32 defiler galactic object id, u32 planet galactic object id, u8 corruption type (CorruptionTypeEnum

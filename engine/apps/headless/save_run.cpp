@@ -1,6 +1,7 @@
 // alamo_headless N1 save / load (owner: n1-host): see save_run.hpp.
 #include "save_run.hpp"
 #include "crc_out.hpp"
+#include "speech_frames.hpp"  // #655
 
 #include <optional>
 #include <algorithm>
@@ -660,7 +661,7 @@ public:
             return true;
         };
         hooks.battle_options = [this](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*files_, rules_, &db_.constants(), b);
+            sim::load_tactical_systems(*files_, rules_, &db_.constants(), b, alamo::headless::clash_speech_frames(*files_));
             // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
             b.map_candidate_source = sim::map_candidate_source(*files_, [v = &files_->vfs()](std::string_view g, bool mod) {
                 return v->list(g, mod ? vfs::Vfs::kLayerMod : vfs::Vfs::kLayerBase | vfs::Vfs::kLayerMeg);

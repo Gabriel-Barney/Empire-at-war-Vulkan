@@ -203,7 +203,6 @@ public:
         (void)id, (void)anim, (void)variant;
 #endif
     }
-    bool speech_idle() override { return true; }  // [port] no speech manager in the sim
     void damage(tc::ObjectId victim, float amount, tc::ObjectId source) override {
         // Take_Damage kind 1, the winner as a non-projectile source, no hardpoint: queued for combat phase D of this tick
         // (BattleHooks::before_units, like crush and attrition) so a death is reported by this tick's combat.

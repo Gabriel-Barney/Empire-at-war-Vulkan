@@ -242,6 +242,10 @@ std::string_view GameAudioHost::clash_win_speech(const tactical::combat::HeroCla
     return first_won ? data->entries[entry].first_speech : data->entries[entry].second_speech;
 }
 
+std::string_view GameAudioHost::clash_conversation_line(uint32_t line) {
+    return line < tactical::combat::kClashConversationLines ? tactical::combat::kClashConversationEvents[line] : std::string_view();
+}
+
 std::string_view GameAudioHost::weather_name(uint8_t type) {
     static constexpr const char* kNames[] = {"CLEAR", "RAIN", "SNOW", "SANDSTORM", "ASH"};  // LandModeClass::tLandWeather order
     return type < std::size(kNames) ? std::string_view(kNames[type]) : std::string_view("CLEAR");
@@ -938,6 +942,19 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
             if (line.empty()) continue;
             speech(line);
             ++stats_.clash_win_speech;
+        }
+    }
+    // #655: a talking clash's conversation lines (TheSpeechConversationManager 0x3225a0 / 0x322400): all speech stops
+    // (0x321830(mgr, 1)), then the line is queued. The sim holds the exchange for the line's sample length.
+    {
+        const auto lines = rv.hero_clash_lines();
+        if (lines.size() < clash_lines_seen_) clash_lines_seen_ = 0;  // cleared (load / new battle)
+        for (; clash_lines_seen_ < lines.size(); ++clash_lines_seen_) {
+            const std::string_view line = clash_conversation_line(lines[clash_lines_seen_].line);
+            if (line.empty()) continue;
+            if (system_) system_->stop_all_speech();
+            speech(line);
+            ++stats_.clash_lines;
         }
     }
     // ccpgu t01 (SKIRMISH_SETUP 4.2): the control point domination countdown lines.
@@ -1984,6 +2001,7 @@ void GameAudioHost::battle_reset() {
     hidden_.clear();
     battle_reported_ = false;
     clash_ends_seen_ = 0;
+    clash_lines_seen_ = 0;
     upgrades_seen_ = 0;
     cp_timer_ = -1;
     retreating_player_ = -1;

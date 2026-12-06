@@ -1,6 +1,7 @@
 // alamo_headless --economy --battles MODE: see battle_run.hpp.
 #include "battle_run.hpp"
 #include "crc_out.hpp"
+#include "speech_frames.hpp"  // #655
 
 #include <chrono>
 #include <cinttypes>
@@ -129,7 +130,7 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
             return true;
         };
         hooks.battle_options = [&](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
-            sim::load_tactical_systems(*files, rules, &db.constants(), b);  // Int-final: weather, retreat, strikes data
+            sim::load_tactical_systems(*files, rules, &db.constants(), b, alamo::headless::clash_speech_frames(*files));  // Int-final: weather, retreat, strikes data
             if (vfs_files) {
                 // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
                 b.map_candidate_source = sim::map_candidate_source(*files, [v = vfs_files](std::string_view g, bool mod) {

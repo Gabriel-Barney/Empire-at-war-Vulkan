@@ -18,6 +18,9 @@
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"  // map candidates per layer
+#ifdef ALAMO_GAME_HAVE_AUDIO
+#include "alamo/audio/decode.hpp"  // #655 speech_frames_fn
+#endif
 #ifdef ALAMO_GAME_HAVE_UI
 #include "alamo/ui/gui_menus.hpp"  // kAutoResolveNever
 #include "alamo/ui/orders.hpp"  // pause_event / read_pause_event
@@ -326,7 +329,12 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     // no advanced campaign options, so 1.0 there (whether the skirmish options dialog sets flag 0x20 is not traced).
     bo.battle.interventions_enabled = spec_.interventions_enabled();
     bo.battle.skip_human_units = true;  // the human's units take orders only from commands (stand-ins skip them)
+#ifdef ALAMO_GAME_HAVE_AUDIO
+    // #655: the hero clash conversation lines hold for their speech samples' length (alamo_headless passes the same)
+    sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), bo, audio::speech_frames_fn(*d.files));
+#else
     sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), bo);  // Int-final: weather, retreat, strikes data
+#endif
     if (d.vfs) {
         // the random map picker's candidate table (CU8F_T03_T05_RE §1.1), built on the first pick [port].
         bo.map_candidate_source = sim::map_candidate_source(*d.files, [v = d.vfs](std::string_view g, bool mod) {

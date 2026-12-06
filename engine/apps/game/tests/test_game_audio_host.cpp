@@ -613,6 +613,10 @@ void test_garrison_and_clash_lines() {
     CHECK(H::clash_win_speech(&d, 1, false) == "Obiwan_Win");
     CHECK(H::clash_win_speech(&d, 0, true).empty());
     CHECK(H::clash_win_speech(&d, 5, true).empty() && H::clash_win_speech(nullptr, 0, true).empty());
+    // #655: the conversation lines (TheSpeechConversationManager's table, 0x140a17260)
+    CHECK(H::clash_conversation_line(0) == "Hero_Clash_Obiwan_Vader__Vader_01");
+    CHECK(H::clash_conversation_line(7) == "Hero_Clash_Obiwan_Vader__Obiwan_04");
+    CHECK(H::clash_conversation_line(8).empty());
 }
 
 void test_inactive() {
