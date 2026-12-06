@@ -276,6 +276,10 @@ struct SpecialAbilityDesc {
     // #1294 (presentation only): Leech_Shields_Ability Leech_Effect, the particle 0x7177a0 attaches to the victim while the
     // leech runs (0x38d580; destroyed by the end 0x717c70) [H].
     std::string leech_effect;
+    // #1294 (presentation only): Blast_Ability Charging_Effect / Charged_Effect, attached to the caster (0x38d580) by the
+    // activate 0x71c0b0 while it charges, then by the update 0x71c190 once charged, until the special ends [H]. FoC's
+    // only Blast (Peacebringer_Blast) leaves both empty.
+    std::string blast_charging_effect, blast_charged_effect;
     // #1294 (presentation only): Tactical_Bribe_Ability's bribe-success effects (0x5b07c0 [H]). Bribed_Effect_Small is
     // attached to the bribed unit (0x38d580); Bribed_Effect is a standalone object at the target's first attach bone (else
     // its model top) raised by Effect_Z_Offset.
