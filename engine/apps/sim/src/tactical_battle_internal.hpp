@@ -220,6 +220,13 @@ public:
     void facing_set(tc::ObjectId id, tactical::Vec3 f) override {
         if (b_->movement_ && b_->movement_->has_unit(id)) b_->movement_->snap_yaw(id, dmath::atan2(f.y, f.x) * (180.0f / dmath::kPiF));
     }
+    // #1248: the space targeting service's turn toward the target (locomotor vf +0x218), skipped while the locomotor is
+    // suspended (vf +0x210; [port] speed factor 0).
+    void turn_in_place(tc::ObjectId id, float yaw_deg, uint32_t frame) override {
+        if (!b_->movement_ || !b_->movement_->has_unit(id) || !(b_->movement_->speed_factor(id) > 0.0f)) return;
+        if (b_->l1_jumps_.departing(id)) return;  // [port] the hyperspace departure owns the ship
+        (void)b_->movement_->turn_in_place(id, yaw_deg, frame);
+    }
     // the TURRET aim of a land turret unit (MovementSystem S8 t24 model, one frame behind the combat
     // target; -2 beyond the rotate extent); #1205: a unit without a movement unit (a turret structure, a space defense
     // satellite) answers from the battle's structure turrets; no turret model answers -1 (treated as aimed).

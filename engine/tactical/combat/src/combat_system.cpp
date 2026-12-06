@@ -75,6 +75,7 @@ void apply_game_constants(CombatConfig& c, const data::GameConstants& gc) {
     c.low_health_threshold = gc.shared.health_low_percent_threshold.value_or(c.low_health_threshold);  // GameConstants::shared
     c.turn_multiplier_space = gc.shared.object_max_speed_multiplier_space.value_or(c.turn_multiplier_space);  // S9 t05
     c.turn_multiplier_land = gc.shared.object_max_speed_multiplier_land.value_or(c.turn_multiplier_land);
+    c.auto_rotate_space_targeting = gc.get_bool("Auto_Rotate_For_Space_Targeting", c.auto_rotate_space_targeting);  // #1248
     c.short_range_cutoff = gc.get_float("Melee_Cutoff_Range", c.short_range_cutoff);
     c.opportunity_recharge_cutoff = gc.get_float("Hardpoint_Recharge_Cutoff_For_Opportunity_Fire", c.opportunity_recharge_cutoff);
     // the remaining data-backed knobs (FoC: only Base_Shield_Vulnerability_Modifier 2.0f differs from the
@@ -2048,6 +2049,32 @@ bool CombatSystem::needs_turn_to(const Unit& u, const Unit& t) const {
     return abs_f(wrap_deg(to - yaw)) > tol;
 }
 
+void CombatSystem::space_auto_rotate(Unit& u, const Unit& t, ObjectId tid, uint32_t frame) {
+    // #1248 (Service_Space 0x633ae0, the in-range branch after the state [H]): the unit turns toward its target when
+    //  - Auto_Rotate_For_Space_Targeting (0x140b16dd0) is set, or the target is ordered (vf +0x108 0x566b40: TD +0xf4; the
+    //    port's `ordered` of the land service), or the object's hardpoint list (+0x2d0) is missing or empty;
+    //  - it has a locomotor (+0x333 != -1);
+    //  - it is not moving (0x39ade0: locomotor vf +0x1c0(0), kUnitMoving) [port: retail also turns a moving unit whose
+    //    move carries formation flag 0x10 (0x3970c0), measured against the formation's facing - not modelled];
+    //  - the locomotor is not suspended (vf +0x210 0x42cd10: the host's turn_in_place hook tests it);
+    //  - and the yaw from the unit to the aim point (the target's position, or its targeted hardpoint's bone 0x396ce0)
+    //    differs from the unit's yaw by more than 10 degrees (0x20b100 / 0x20b6d0 on the two orientations).
+    // Then TD +0x140 := 1 [port: no reader found, not kept] and the locomotor's vf +0x218 turns it in place to that yaw.
+    // [port] For a unit with hardpoints the UNIT_AI behaviour (0x12, 0x4f5800) adds a broadside offset of 0 / +90 / -90
+    // from three per-object values (+0x108 +0x3c / +0x40 / +0x44 [L]); the port adds 0 (the head-on case).
+    if (!hooks_ || !desc_of(u).has_locomotor || (u.flags & kUnitMoving)) return;
+    const bool ordered = u.ordered_target != kNoObject && u.ordered_target == tid;
+    if (!cfg_.auto_rotate_space_targeting && !ordered && u.hp_count != 0) return;
+    const int32_t hp = ordered ? u.ordered_hp : u.auto_hp;
+    Vec3 p = t.pos;
+    if (hp >= 0 && static_cast<uint32_t>(hp) < t.hp_count) p = hp_world(t, data_->hardpoints[hps_[t.hp_begin + static_cast<uint32_t>(hp)].desc]);
+    const float dx = p.x - u.pos.x, dy = p.y - u.pos.y;
+    const float to = (dx == 0.0f && dy == 0.0f) ? 0.0f : dmath::atan2(dy, dx) * kRadToDeg;
+    const float yaw = dmath::atan2(u.facing.y, u.facing.x) * kRadToDeg;
+    if (!(abs_f(wrap_deg(to - yaw)) > 10.0f)) return;
+    hooks_->turn_in_place(u.id, to, frame);
+}
+
 void CombatSystem::face_toward(Unit& u, Vec3 p, float max_step) {
     // max_step < 0: the facing snap 0x394440 (yaw to the target; [port] no pitch: port units stay level, so
     // Targeting_Land_Model_Stay_Horiz_Flat changes nothing). Else the turn request, locomotor vf +0x2e8 (s78f t08 [H]:
@@ -2248,6 +2275,7 @@ void CombatSystem::targeting_service(Unit& u, uint32_t frame, SimRng& rng) {
             s = 4;
         }
         set_tstate(u, s, tid);
+        if (in_range) space_auto_rotate(u, *t, tid, frame);
         hold_fire(u, tid);
         return;
     }

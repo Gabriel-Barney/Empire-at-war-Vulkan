@@ -105,6 +105,7 @@ int main(int argc, char** argv) {
     test_convert_container_unit();    // s78i t04
     test_scan_player_order();         // s78g t04
     test_charge_up_slew();           // s78f t04
+    test_space_auto_rotate();        // #1248
     test_hardpoint_aim_target_bones();  // S8 t27
     test_scan_range_query();
     test_shared_team_target();

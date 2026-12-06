@@ -675,6 +675,10 @@ struct CombatConfig {
     // projectile's Max_Rate_Of_Turn (0x372560). apply_game_constants reads both; the mode picks one.
     float turn_multiplier_space = 1.0f;
     float turn_multiplier_land = 1.0f;
+    // #1248: Auto_Rotate_For_Space_Targeting (GC +0x15d0, bool; FoC False [port: False without the tag]). Set, every idle
+    // space unit with a locomotor turns toward its in-range target (Service_Space 0x633ae0); clear, only an ordered
+    // target or a unit without hardpoints does.
+    bool auto_rotate_space_targeting = false;
     // mcx4 (MCX4_T11_T12_RE_ANSWERS §B4, WeaponBehavior 0x54d090): Crouch_Move_Fire_Angle_Cutoff (GC +0x1534, degrees; FoC
     // 20 [M: the ctor default was not read]). A unit in the crouched-move clip (CombatHooks::crouch_moving) fires its own
     // weapon only while |yaw to the target - its facing yaw| <= this.
@@ -852,6 +856,12 @@ public:
     // The targeting service turned `id` (the facing snap 0x394440 or the [port] turn step): the new facing (a level unit
     // vector) for the host's locomotor (serial phase D). Default: nothing.
     virtual void facing_set(ObjectId /*id*/, Vec3 /*facing*/) {}
+    // #1248 (Service_Space 0x633ae0 [H]): the space targeting service asks the locomotor (behaviour 1) to turn in place to
+    // `yaw_deg` (vf +0x218, the direction (cos, sin, 0) of the yaw). The host skips a suspended locomotor (vf +0x210
+    // 0x42cd10: pack +0x260; [port] speed factor 0) and otherwise hands it to its turn-in-place (MovementSystem::
+    // turn_in_place: a starship stops and turns at its rate, a fighter only in Dead_Stop). Serial phase D. No draws.
+    // Default: nothing.
+    virtual void turn_in_place(ObjectId /*id*/, float /*yaw_deg*/, uint32_t /*frame*/) {}
     // The unit's TURRET aim toward its current target (0x631cc0 / 0x632050) as the host models it: 1 the angles are
     // reached, 0 still slewing, -2 cannot aim (the aim yaw is beyond the rotate extent: 0x631cc0 false), -1 not modelled
     // or not aiming - [port] treated as reached. Serial phase D. Default: -1.
@@ -2201,6 +2211,7 @@ private:
     void set_tstate(Unit& u, uint8_t s, ObjectId target);  // slot 31 0x568c80
     bool needs_turn_to(const Unit& u, const Unit& t) const;  // slot 48 0x568230
     float turn_step(const Unit& u) const;                    // 0x372560: Max_Rate_Of_Turn x the land multiplier
+    void space_auto_rotate(Unit& u, const Unit& t, ObjectId tid, uint32_t frame);  // #1248, Service_Space 0x633ae0
     void face_toward(Unit& u, Vec3 p, float max_step);      // snap (max_step < 0) or [port] turn step; facing_set hook
     void attack_idle(Unit& u, bool arg, uint32_t frame, SimRng& rng, bool ordered);  // slot 47 (ordered: TD +0xf4)
     bool auto_deploy_check(const Unit& u, ObjectId target) const;  // 0x568e60

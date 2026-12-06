@@ -1960,3 +1960,91 @@ void test_hero_clash_foc_data() {
     std::printf("hero clash foc data: %zu entries\n", d.entries.size());
 }
 }  // namespace bo3split
+
+namespace bo3split {
+
+// #1248 (Service_Space 0x633ae0 [H]): an idle space unit turns in place toward its in-range target when the yaw error is
+// over 10 degrees and Auto_Rotate_For_Space_Targeting is set, the target is ordered, or the unit has no hardpoints.
+struct TurnHooks final : CombatHooks {
+    std::vector<std::pair<ObjectId, float>> turns;  // turn_in_place calls (id, yaw)
+    void turn_in_place(ObjectId id, float yaw_deg, uint32_t) override { turns.emplace_back(id, yaw_deg); }
+};
+struct SpaceTurnWorld {
+    World w;
+    TurnHooks h;
+    SpaceTurnWorld(bool hardpoints, bool constant, Vec3 at, bool locomotor = true) {
+        ProjectileDesc p;
+        p.max_speed = 20.0f;
+        w.data.projectiles.push_back(p);
+        HardpointDesc hd;
+        hd.kind = HardpointKind::Engine;
+        hd.health = 100.0f;
+        w.data.hardpoints.push_back(hd);
+        UnitDesc s;
+        s.tactical_health = 100.0f;
+        s.max_attack_distance = 300.0f;
+        s.weapon_projectile = 0;
+        s.weapon_recharge = 0.2f;
+        s.has_locomotor = locomotor;
+        if (hardpoints) s.hardpoints = {0};
+        const uint32_t sd = push_unit(w.data, s);
+        UnitDesc t;
+        t.tactical_health = 1.0e7f;
+        t.radius = 5.0f;
+        const uint32_t td = push_unit(w.data, t);
+        CombatConfig cfg;
+        cfg.mode = GameMode::Space;
+        cfg.inaccuracy_enabled = false;
+        cfg.auto_rotate_space_targeting = constant;
+        w.make(cfg);
+        w.sys->set_hooks(&h);
+        w.add(1, sd, 0, Vec3{0, 0, 0});
+        w.add(2, td, 1, at);
+    }
+};
+
+void test_space_auto_rotate() {
+    {  // no hardpoints, the scan's target 90 degrees off: one turn request toward it on the first service
+        SpaceTurnWorld s(false, false, Vec3{0, 100, 0});
+        for (int i = 0; i < 5 && s.h.turns.empty(); ++i) s.w.tick();
+        CHECK(s.h.turns.size() == 1 && s.h.turns[0].first == 1);
+        CHECK(!s.h.turns.empty() && std::fabs(s.h.turns[0].second - 90.0f) < 1e-3f);
+        CHECK(s.w.sys->current_target(1) == 2);
+    }
+    {  // hardpoints, constant clear, a scan target: no turn
+        SpaceTurnWorld s(true, false, Vec3{0, 100, 0});
+        for (int i = 0; i < 10; ++i) s.w.tick();
+        CHECK(s.w.sys->current_target(1) == 2 && s.h.turns.empty());
+    }
+    {  // hardpoints, Auto_Rotate_For_Space_Targeting set: turns
+        SpaceTurnWorld s(true, true, Vec3{0, -100, 0});
+        for (int i = 0; i < 5 && s.h.turns.empty(); ++i) s.w.tick();
+        CHECK(!s.h.turns.empty() && std::fabs(s.h.turns[0].second + 90.0f) < 1e-3f);
+    }
+    {  // hardpoints, an ordered target (TD +0xf4, vf +0x108): turns
+        SpaceTurnWorld s(true, false, Vec3{0, 100, 0});
+        s.w.sys->order_attack(1, 2);
+        for (int i = 0; i < 5 && s.h.turns.empty(); ++i) s.w.tick();
+        CHECK(!s.h.turns.empty() && std::fabs(s.h.turns[0].second - 90.0f) < 1e-3f);
+    }
+    {  // within 10 degrees (yaw ~5.7): no turn
+        SpaceTurnWorld s(false, false, Vec3{100, 10, 0});
+        for (int i = 0; i < 10; ++i) s.w.tick();
+        CHECK(s.w.sys->current_target(1) == 2 && s.h.turns.empty());
+    }
+    {  // moving (0x39ade0), or no locomotor: no turn
+        SpaceTurnWorld s(false, false, Vec3{0, 100, 0});
+        s.w.sys->set_flag(1, kUnitMoving, true);
+        for (int i = 0; i < 10; ++i) s.w.tick();
+        CHECK(s.w.sys->current_target(1) == 2 && s.h.turns.empty());
+        SpaceTurnWorld n(false, false, Vec3{0, 100, 0}, false);
+        for (int i = 0; i < 10; ++i) n.w.tick();
+        CHECK(n.w.sys->current_target(1) == 2 && n.h.turns.empty());
+    }
+    {  // out of range: no turn
+        SpaceTurnWorld s(false, false, Vec3{0, 900, 0});
+        for (int i = 0; i < 10; ++i) s.w.tick();
+        CHECK(s.h.turns.empty());
+    }
+}
+}  // namespace bo3split
