@@ -373,12 +373,12 @@ void test_buy_list_shipped() {
                     sp.size(), count(d, f, false, true, false), count(d, f, false, false, true), ld.size(), count(d, f, true, true, false),
                     count(d, f, true, false, true), sp.empty() ? "-" : sp[0].c_str(), ld.empty() ? "-" : ld[0].c_str());
     }
-    // #699 (0x2926c0 [H]): FoC tags Pirates, Neutral, Hostile and Sarlacc (none of them playable): a skirmish gets those
-    // four players after the slots, in Factions.xml order.
+    // #699 (0x2926c0 [H]): FoC tags Pirates, Neutral, Hostile, Sarlacc (Factions.xml) and Hutts (Expansion_Factions.xml), none playable: a skirmish gets
+    // those five players after the slots, in FactionFiles order (#685 row 3).
     {
         std::vector<std::string> mp;
         for (const uint32_t f : d.rules.multiplayer_extra_factions()) mp.push_back(d.rules.factions[f].name);
-        CHECK((mp == std::vector<std::string>{"Pirates", "Neutral", "Hostile", "Sarlacc"}));
+        CHECK((mp == std::vector<std::string>{"Pirates", "Neutral", "Hostile", "Sarlacc", "Hutts"}));
     }
     // §2.7: Empire space 23 rows, 20 without named heroes.
     CHECK(count(d, "Empire", false, true, false) == 23 && count(d, "Empire", false, false, false) == 20);

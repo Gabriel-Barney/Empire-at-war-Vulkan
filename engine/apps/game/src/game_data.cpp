@@ -273,7 +273,7 @@ bool make_skirmish_galaxy(const GameData& data, const SkirmishSetup& setup, gala
     g.players = {human, ai};
     g.players.insert(g.players.end(), extras.begin(), extras.end());
     // #699 (0x2926c0 [H]): after the slots, one player per faction with Create_Player_In_Multiplayer_Games that is not
-    // Is_Playable, in faction-table order (FoC: Pirates, Neutral, Hostile, Sarlacc). Map objects resolve their owner by
+    // Is_Playable, in faction-table order (FoC: Pirates, Neutral, Hostile, Sarlacc, Hutts). Map objects resolve their owner by
     // faction (TacticalBattle::bt_map_owner); natives without a player go to Hostile.
     auto is_slot = [&](uint32_t f) {
         bool slot = f == human.faction || f == ai.faction;
