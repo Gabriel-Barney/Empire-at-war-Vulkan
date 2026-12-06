@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/data/values.hpp"
 #include "alamo/render/camera.hpp"
 #include "alamo/render/sim_view.hpp"
 #include "alamo/rhi/context.hpp"
@@ -17,10 +18,10 @@ namespace alamo::render {
 namespace {
 // The type name of a portrait name, or `name` itself when it is already a bare type name.
 std::string_view type_of(std::string_view name) { return is_planet_portrait_name(name) ? planet_portrait_type(name) : name; }
-constexpr float kPortraitPitch = 0.34906585f;  // 20 degrees down [port]
-constexpr float kPortraitFill = 0.9f;          // bounding sphere diameter / frame height [port]
-constexpr float kLightYawOffset = -0.7853982f;  // sun 45 degrees round from the camera [port]
-constexpr float kLightElevation = 0.5235988f;   // and 30 degrees up [port]
+assets::Float3 turned(const assets::Float3& p) {
+    const float c = std::cos(kPlanetSceneTurn), s = std::sin(kPlanetSceneTurn);
+    return {c * p.x - s * p.y, s * p.x + c * p.y, p.z};
+}
 
 // The portrait is drawn with RecordOptions::coverage_alpha over (0, 0, 0, 0): colour premultiplied, alpha = the
 // coverage of the opaque and alpha-blended passes, additive light (the planet's glow quad) in the colour only.
@@ -48,7 +49,64 @@ std::string_view planet_portrait_type(std::string_view name) {
 
 PlanetPortraits::PlanetPortraits(Renderer& r, rhi::Allocator& alloc, rhi::FrameRing& ring, GalacticModelSource& models,
                                  const GalacticTypeTable& types)
-    : r_(&r), alloc_(&alloc), ring_(&ring), models_(&models), types_(&types), lighting_(galactic_lighting(GalacticLightSettings{}, 1.0f)) {}
+    : r_(&r), alloc_(&alloc), ring_(&ring), models_(&models), types_(&types) {}
+
+PlanetSceneConstants load_planet_scene_constants(const data::XmlNode& root) {
+    PlanetSceneConstants c;
+    if (!root) return c;
+    float v[4];
+    // Battle_Load_Planet_Viewport: kept, not applied yet (planet_portrait.hpp [port]).
+    if (data::parse_floats(root.child_text("Battle_Load_Planet_Viewport"), v, 4) == 4) std::copy(v, v + 4, c.viewport);
+    // ledger: consumes GameConstants.Battle_Load_Planet_Direction
+    if (data::parse_floats(root.child_text("Battle_Load_Planet_Direction"), v, 3) == 3) c.direction = {v[0], v[1], v[2]};
+    // ledger: consumes GameConstants.Battle_Load_Planet_Ambient
+    if (data::parse_floats(root.child_text("Battle_Load_Planet_Ambient"), v, 3) == 3) c.ambient = {v[0], v[1], v[2]};
+    return c;
+}
+
+CameraParams planet_scene_camera(const assets::Aabb& b, const PlanetSceneConstants& c) {
+    CameraParams cp;
+    cp.target = {0, 0, 0};             // the model's translation [H]
+    cp.fov_x = std::atan(0.5f);        // 0x261ab0(-0.25, 0.25, ...): fov = atan(right - left) [H]
+    cp.znear = 1.0f;
+    cp.zfar = 10000.0f;
+    float half = 0.0f;                 // |half-extent| of the turned model's world box
+    if (b.valid()) {
+        assets::Float3 mn{1e30f, 1e30f, 1e30f}, mx{-1e30f, -1e30f, -1e30f};
+        for (int k = 0; k < 8; ++k) {
+            const assets::Float3 p = turned({(k & 1) ? b.max.x : b.min.x, (k & 2) ? b.max.y : b.min.y, (k & 4) ? b.max.z : b.min.z});
+            mn = {std::min(mn.x, p.x), std::min(mn.y, p.y), std::min(mn.z, p.z)};
+            mx = {std::max(mx.x, p.x), std::max(mx.y, p.y), std::max(mx.z, p.z)};
+        }
+        const float hx = 0.5f * (mx.x - mn.x), hy = 0.5f * (mx.y - mn.y), hz = 0.5f * (mx.z - mn.z);
+        half = std::sqrt(hx * hx + hy * hy + hz * hz);
+    }
+    const float d = std::max(half, 1e-3f) * 0.5f / std::tan(0.5f * cp.fov_x);  // [H] the extra x 0.5
+    const assets::Float3 dir = c.direction;
+    const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+    if (len > 1e-6f) {
+        cp.yaw = std::atan2(dir.y, dir.x);
+        cp.pitch = std::atan2(dir.z, std::sqrt(dir.x * dir.x + dir.y * dir.y));
+    }
+    cp.distance = std::max(len, 1e-6f) * d;  // Direction is not normalised [H]
+    return cp;
+}
+
+Lighting planet_scene_lighting(const PlanetSceneConstants& c) {
+    Lighting l = Lighting::space_default();
+    constexpr float kDeg = 0.017453292f;
+    l.set_sun_angles(-30.0f * kDeg, 45.0f * kDeg);  // 0x276d80(-0.5236, 0.7854) [H]
+    l.sun.color = l.sun.specular = {1, 1, 1};       // [M] never set: the default white
+    l.sun.intensity = 0.5f;                         // 0x276f90 [H]
+    l.fill[0].intensity = l.fill[1].intensity = 0.0f;
+    l.ambient = c.ambient;
+    l.clear_color = {0, 0, 0};
+    l.fog_enabled = false;
+    l.environment = "battle load planet scene";
+    l.skydome[0].clear();
+    l.skydome[1].clear();
+    return l;
+}
 
 PlanetPortraits::~PlanetPortraits() { destroy(); }
 
@@ -139,26 +197,11 @@ bool PlanetPortraits::render_job(Job& j, rhi::Frame& frame, VkCommandBuffer cmd)
             return false;
         }
     }
-    // Camera fitted to the drawn bounding sphere [port].
-    // Radius = the largest half-extent of the drawn bounds (the circumscribed sphere of the box leaves a ringed
-    // planet at half the frame).
-    const assets::Aabb b = m->drawn_bounds();
-    assets::Sphere s = m->drawn_sphere();
-    if (b.valid())
-        s.radius = std::max({b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z}) * 0.5f;
-    const float rad = std::max(s.radius, 1e-3f);
-    CameraParams cp;
-    cp.target = s.center;
-    cp.yaw = -1.5707963f;  // looking north (+Y)
-    cp.pitch = kPortraitPitch;
-    cp.fov_x = kGalacticFovX;
-    cp.distance = rad / (kPortraitFill * std::tan(0.5f * cp.fov_x));
-    cp.znear = std::max(0.01f, cp.distance - 2.0f * rad);
-    cp.zfar = cp.distance + 2.0f * rad;
-    const ViewMatrices vm = camera_view(cp, n, n);
+    // #1246: the battle load screen's planet scene (planet_scene_camera / planet_scene_lighting).
+    const ViewMatrices vm = camera_view(planet_scene_camera(m->drawn_bounds(), scene_), n, n);
     Instance in;
     in.model = m;
-    in.transform = object_transform({0, 0, 0}, kIdentityFacing, 1.0f);
+    in.transform = object_transform({0, 0, 0}, {std::sin(kPlanetSceneTurn), -std::cos(kPlanetSceneTurn), 0.0f}, 1.0f);
     r_->prepare_pipelines(*m);
 
     const rhi::DeviceFns& fn = alloc_->context().vkd();
@@ -170,10 +213,7 @@ bool PlanetPortraits::render_job(Job& j, rhi::Frame& frame, VkCommandBuffer cmd)
     pt.extent = {n, n};
     pt.clear[0] = pt.clear[1] = pt.clear[2] = pt.clear[3] = 0.0f;
     pt.color_after = rhi::ImageState::TransferSrc;
-    // Sun from the camera side, kLightYawOffset to the left and kLightElevation up (lit three-quarter view) [port].
-    Lighting lit = lighting_;
-    const float ly = cp.yaw + kLightYawOffset, le = kLightElevation;
-    lit.sun.direction = {std::cos(ly) * std::cos(le), std::sin(ly) * std::cos(le), std::sin(le)};
+    const Lighting lit = planet_scene_lighting(scene_);
     const Lighting saved = r_->lighting();
     r_->set_lighting(lit);
     begin_pass(fn, cmd, pt);

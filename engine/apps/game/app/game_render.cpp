@@ -174,7 +174,7 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
     models_ = std::make_unique<render::GalacticModels>(gpu.renderer, gpu.streamer.get(), gpu.cache.get(), data.files.get());
     portrait_models_ = std::make_unique<render::GalacticModels>(gpu.renderer, gpu.streamer.get(), gpu.cache.get(), data.files.get());
     portraits_ = std::make_unique<render::PlanetPortraits>(gpu.renderer, gpu.alloc, gpu.ring, *portrait_models_, types_);
-    portraits_->set_lighting(render::galactic_lighting(galactic_light_settings(&data), 1.0f));
+    portraits_->set_scene(render::load_planet_scene_constants(game_constants(data)));  // #1246
     ropt.threads = gpu.js->worker_count();
     ropt.space = true;     // background list = the galactic background scene
     ropt.galactic = true;  // no bloom / heat
