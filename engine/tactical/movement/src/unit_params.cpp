@@ -49,6 +49,7 @@ UnitDesc unit_desc_from_type(const objects::GameObjectTypes& t, uint32_t ti) {
     d.container_arrangement = t.get_string(ti, objects::tags::ContainerArrangement).empty() ? -1 : t.get(ti, objects::tags::ContainerArrangement);
     d.movement_prediction_interval = t.get(ti, objects::tags::MovementPredictionInterval);  // s78n t14 part B
     d.avoidance_disabled = t.get(ti, objects::tags::Avoidance_Disabled);
+    d.special_submit = t.get(ti, objects::tags::Use_Special_Submit_Rules);  // #1242
     const uint64_t layer = t.get(ti, objects::tags::Space_Layer);
     d.space_layer = layer != 0 ? static_cast<uint32_t>(layer) : static_cast<uint32_t>(kLayerFrigate);
     d.layer_z = t.get(ti, objects::tags::Layer_Z_Adjust);

@@ -487,7 +487,7 @@
 {"GameObjectType", "SecondaryTurnLookaheadDistance", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},
 {"GameObjectType", "Space_Layer", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 583, 1},
 {"GameObjectType", "Stationary_Space_Layer", 0xe, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
-{"GameObjectType", "Use_Special_Submit_Rules", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 7, 1},
+{"GameObjectType", "Use_Special_Submit_Rules", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 7, 1},
 {"GameObjectType", "Custom_Soft_Footprint_Radius", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 155, 1},
 {"GameObjectType", "Custom_Hard_XExtent", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 229, 1},
 {"GameObjectType", "Custom_Hard_YExtent", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 227, 1},

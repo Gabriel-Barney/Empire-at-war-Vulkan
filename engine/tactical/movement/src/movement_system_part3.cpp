@@ -61,7 +61,9 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             u.path_start = frame;
             u.path_lag = 0.0f;  // S10-int
             u.following = true;
-            space_.set_track(u.d.id, u.d.space_layer, u.d.radius, frame, u.wps);
+            // #1242: the path submit 0x53a900 drops a Use_Special_Submit_Rules object's record (0x539470)
+            if (u.d.special_submit) space_.clear_track(u.d.id);
+            else space_.set_track(u.d.id, u.d.space_layer, u.d.radius, frame, u.wps);
         }
         ALAMO_PROFILE_STEP(steps, "mov.space.plan");
     }

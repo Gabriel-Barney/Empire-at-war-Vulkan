@@ -78,6 +78,7 @@ struct SubObjectsTag {
     X(Int, ContainerArrangement, 0)                                                                                   \
     X(Float, MovementPredictionInterval, 0.0f)                                                                        \
     X(Bool, Avoidance_Disabled, false)                                                                                \
+    X(Bool, Use_Special_Submit_Rules, false)                                                                          \
     X(Mask, Space_Layer, 0)                                                                                           \
     X(Float, Layer_Z_Adjust, 0.0f)                                                                                    \
     X(Int, Stationary_Space_Layer, 0)                                                                                 \

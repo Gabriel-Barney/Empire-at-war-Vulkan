@@ -642,6 +642,10 @@ void MovementSystem::layer_box_query(V2 centre, float half, std::vector<uint32_t
 }
 
 void MovementSystem::park_space(Unit& u, uint32_t frame) {
+    if (u.d.special_submit) {  // #1242: the stop / idle submit 0x53acf0 drops the record (0x539470)
+        space_.clear_track(u.d.id);
+        return;
+    }
     SpaceWaypoint w;
     w.pos = u.m.pos;
     w.heading = u.m.yaw;

@@ -2545,6 +2545,51 @@ static uint32_t run_space(MovementSystem& sys, uint32_t first, uint32_t max_fram
     return f - first;
 }
 
+// #1242 (ObjectTrackingSystemClass 0x53a900 / 0x53acf0 -> 0x539470 [H]): in space a Use_Special_Submit_Rules object keeps
+// no tracking record - parked, on its path or parked again - so the other units' planning does not see it; the same
+// ship without the flag is seen. Its own move is unchanged.
+static void test_space_special_submit() {
+    for (const bool special : {false, true}) {
+        MovementConfig cfg;
+        cfg.mode = MoveMode::Space;
+        MovementSystem sys(cfg);
+        sys.space().set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
+        UnitDesc t;
+        t.id = 1;
+        t.pos = {0.0f, 0.0f};
+        t.max_speed = 4.0f;
+        t.turn_rate = 1.5f;
+        t.radius = 50.0f;
+        t.space_layer = kLayerFrigate;
+        t.type_name = "Transport";
+        t.special_submit = special;
+        CHECK(sys.add_unit(t));
+        UnitDesc o = t;
+        o.id = 2;
+        o.pos = {2000.0f, 0.0f};
+        o.special_submit = false;
+        o.type_name = "Frigate";
+        CHECK(sys.add_unit(o));
+        const auto seen = [&](V2 p, uint32_t frame) { return sys.space().query_point(p, static_cast<float>(frame), 10.0f, kLayerFrigate, 2, frame) != 0; };
+        CHECK(seen({0.0f, 0.0f}, 0) == !special);  // parked at spawn (the stop submit)
+        SimRng rng(3);
+        MoveOrder m;
+        m.units = {1};
+        m.destination = {0.0f, 1500.0f};
+        sys.move(m, rng, 0);
+        uint32_t f = 0;
+        bool on_path_seen = false;
+        for (; f < 3000 && !sys.view(1).arrived; ++f) {
+            sys.tick(f, rng, serial_for);
+            if (f == 60) on_path_seen = seen(sys.view(1).pos, f + 1);
+        }
+        CHECK(sys.view(1).arrived && distance(sys.view(1).pos, V2{0.0f, 1500.0f}) < 1.0f);  // its own move as before
+        CHECK(on_path_seen == !special);  // the path submit
+        CHECK(seen(sys.view(1).pos, f + 1) == !special);  // parked again
+        std::printf("space special submit %s: arrived at frame %u\n", special ? "on" : "off", f);
+    }
+}
+
 static void test_space_group() {
     MovementConfig cfg;
     cfg.mode = MoveMode::Space;
@@ -4362,6 +4407,7 @@ int main() {
     test_land_group();
     test_push_search();
     test_space();
+    test_space_special_submit();  // #1242
     test_space_index();
     test_space_group();
     test_oi_land();  // OI tactical
