@@ -44,6 +44,7 @@ float len3(const Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
 Vec3 sub(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 Vec3 add(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 constexpr float kDragLineWidth = 2.0f;  // 0x3da30: the width it passes to the line builder [H]
+constexpr float kFleetLineWidth = 2.0f;  // #734 0x435c30: the width it passes to the line builder [H]
 Vec3 mul(const Vec3& a, float s) { return {a.x * s, a.y * s, a.z * s}; }
 Vec3 cross(const Vec3& a, const Vec3& b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 float dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -642,6 +643,9 @@ CorruptionPathSettings load_corruption_path_settings(const data::XmlNode& root) 
     if (!root) return s;
     const std::string tex(ascii_trim(root.child_text("Fleet_Hyperspace_Band_Texture_Name")));
     if (!tex.empty()) s.texture = tex;
+    // ledger: consumes GameConstants.Fleet_Movement_Line_Texture_Name
+    if (const std::string ft(ascii_trim(root.child_text("Fleet_Movement_Line_Texture_Name"))); !ft.empty())
+        s.fleet_line_texture = ft;
     float v[4] = {0, 0, 0, 0};
     if (parse_float_list(root.child_text("Corruption_Path_Width"), v, 1) == 1 && std::isfinite(v[0]) && v[0] >= 0.0f) s.width = v[0];
     if (const size_t n = parse_float_list(root.child_text("Corruption_Path_Color"), v, 4); n >= 3) {
@@ -1003,18 +1007,21 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
         ++st.fleets;
         st.stealth_fleets += in.alt == 1 ? 1u : 0u;
     }
-    // Movement lines of fleets in flight (ascending id).
+    // Movement lines of fleets in flight (ascending id). #734 0x435c30 [H]: a Fleet_Movement_Line_Texture_Name line in the
+    // owner colour, width 2.0 to the line builder (x corruption_width_scale, as the drag preview), tinted like the
+    // corruption paths; [port] faded with the overlay.
     for (const GalacticFleetSnap& f : frame.fleets) {
         if (!opt_.fleet_lines || !(overlay > 0.0f) || !(f.flags & kGalFleetMoving) || f.to >= planets.size()) continue;
         const Vec3 a = f.position, b = planets[f.to].position;
         const Vec3 d = sub(b, a);
         const float len = len3(d), rb = planet_radius(planets[f.to].type) * 1.15f;
         if (!(len > rb + 0.5f)) continue;
-        const GpuModel* m = models.primitive(GalacticPrimitive::Ribbon, rgba8_of(f.team_color));
+        const GpuModel* m = models.line(opt_.corruption_path.fleet_line_texture, rgba8_of(f.team_color));
         if (!m) continue;
         Instance in;
         in.model = m;
-        in.transform = ribbon_transform(a, sub(b, mul(d, rb / len)), opt_.fleet_line_width * overlay);
+        in.light_scale = {f.team_color.x * overlay, f.team_color.y * overlay, f.team_color.z * overlay, overlay};
+        in.transform = ribbon_transform(a, sub(b, mul(d, rb / len)), kFleetLineWidth * opt_.corruption_width_scale);
         main.push_back(in);
         ++st.fleet_lines;
     }
