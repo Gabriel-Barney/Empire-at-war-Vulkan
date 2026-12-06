@@ -476,6 +476,42 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                 in.mesh_hidden = s.combined;
             }
         }
+        // #733 the shield look on top of the masks above. A BASE_SHIELD generator (Set_State 0x56b540 [H]) shows its
+        // SHIELD sub-object and shield_cone while the shield is on and hides them otherwise, and colours every MeshShield
+        // material with Shield_Upgraded_Color while the pack's upgraded byte is set, else Shield_Normal_Color (0x56b2d0).
+        // A shielded unit hides its Shield_Sub_Mesh while the shield is down (Set_Shield 0x549810 [H]).
+        s.overrides.clear();
+        if (m->asset && tinfo && (o.shield_look & (kShieldLookBase | kShieldLookDown)) != 0) {
+            const assets::ModelAsset& ma = *m->asset;
+            const bool base = (o.shield_look & kShieldLookBase) != 0;
+            const bool down = (o.shield_look & kShieldLookDown) != 0 && !tinfo->shield_sub_mesh.empty();
+            if (base || down) {
+                if (!s.use_combined) {
+                    const std::span<const uint8_t> mask = in.mesh_hidden.empty() ? std::span<const uint8_t>(m->mesh_hidden) : in.mesh_hidden;
+                    s.combined.assign(mask.begin(), mask.end());
+                }
+                if (s.combined.size() < ma.meshes.size()) s.combined.resize(ma.meshes.size(), 0);
+                for (size_t i = 0; i < ma.meshes.size(); ++i) {
+                    const std::string& nm = ma.meshes[i].name;
+                    uint8_t want = s.combined[i];
+                    if (base && (ascii_iequals(nm, "SHIELD") || ascii_iequals(nm, "shield_cone")))
+                        want = (o.shield_look & kShieldLookBaseOn) != 0 ? uint8_t{0} : uint8_t{1};
+                    if (down && ascii_iequals(nm, tinfo->shield_sub_mesh)) want = 1;
+                    if (want != s.combined[i]) {
+                        s.combined[i] = want;
+                        ++st.shield_meshes;
+                    }
+                }
+                s.use_combined = true;
+                in.mesh_hidden = s.combined;
+            }
+            if (base) {
+                const float* c = (o.shield_look & kShieldLookUpgraded) != 0 ? tinfo->shield_upgraded_color : tinfo->shield_normal_color;
+                s.overrides.push_back({-1, "MeshShield", "Color", {c[0], c[1], c[2], c[3]}});
+                in.param_overrides = s.overrides;
+                ++st.shield_colored;
+            }
+        }
         // bkx1 t05 (BKX1_RENDER_RE §1): the SimpleSpace engine glow - the engine particle proxies by name
         // prefix (pe / pte / pi) hidden or shown on top of the mask above (engine_glow: TURBO picks pte over pe, engines
         // off hide G, ion stun shows pi). Only pi is ever un-hidden here: pe / pte keep the mask above, so a destroyed engine

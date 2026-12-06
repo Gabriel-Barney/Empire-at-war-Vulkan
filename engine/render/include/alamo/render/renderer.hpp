@@ -196,6 +196,22 @@ struct GpuModel {
 using FfDrawHook = std::function<void(const GpuSubmesh& g, size_t pass, const materials::ExprInputs& in,
                                       materials::FfDrawData& data)>;
 
+// #733 one per-instance material parameter value. Retail gives an object its own copy of a mesh's material (0x14d4a0)
+// and sets a parameter on it: the MeshShield Color of a base shield (0x56b2d0), the UVOffset of a tread (0x629760).
+// Here the value replaces the parameter of every drawn submesh that matches, in the native (MeshMaterial) and the
+// translated paths; fixed-function passes ignore it.
+struct MaterialParamOverride {
+    int32_t mesh = -1;          // ModelAsset::meshes index; -1 = every mesh
+    std::string_view effect;    // effect name without path or extension, any case ("MeshShield"); empty = every effect
+    std::string_view param;     // parameter name, any case ("Color", "UVOffset")
+    materials::float4 value{0, 0, 0, 0};
+};
+struct Instance;
+// The override of `param` for submesh `g` of `inst` (the last match wins), or null.
+const materials::float4* instance_param_override(const Instance& inst, const GpuSubmesh& g, std::string_view param);
+// The parameter names an override may name in a translated pass (rewritten per draw there).
+bool instance_overridable_param(std::string_view param);
+
 struct Instance {
     const GpuModel* model = nullptr;
     Mat3x4 transform;
@@ -214,6 +230,9 @@ struct Instance {
     // the end leaves the system as it is. Must outlive the frame's build.
     std::span<const float> proxy_color;
     float proxy_color_seconds = 0.0f;  // its smoothing (0 = snap)
+    // #733 per-instance material parameter values (MaterialParamOverride; only instance_overridable_param names). Empty:
+    // the model's own. Must outlive the frame's build.
+    std::span<const MaterialParamOverride> param_overrides;
     // R4 damage state: current model alternate (legacy docs/re/RENDER.md 5 / TERRAIN_WATER_POST 1.6). Meshes named "_ALTn" draw only
     // when n == alt; meshes without an _ALT suffix always draw. Every alternate is uploaded (GpuSubmesh::alt), so the
     // swap is per instance and per frame. Default 0 = the undamaged model.
