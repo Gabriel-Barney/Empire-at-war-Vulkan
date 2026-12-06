@@ -32,7 +32,10 @@
 // Black market texts (#318, open 0x1403c6680 / item fill 0x1403e5aa0 [H]): market_title00 = TEXT_BLACK_MARKET_TITLE, 01 =
 // the planet's name [M], 02 = TEXT_TECH, 03 = TEXT_BLACK_MARKET_SLOTS; item k's name / price on market_title(4 + 2k) /
 // (5 + 2k), the price as "$ %d", or TEXT_BLACK_MARKET_PURCHASED in red (ff,10,10) once bought; an unaffordable item's
-// name and price are c0c0c0. [port] sabotage name k on bm_title_40(k + 2);
+// name and price are c0c0c0. Sabotage texts (#318, open 0x1403c82f0 / target fill 0x1403e6ff0 [H]): bm_title empty,
+// bm_title01 = TEXT_SABOTAGE_BUILDING, bm_text_steal = TEXT_SABOTAGE_DESCRIPTION ([port] one slot: retail word-wraps it
+// into cloned lines), target k's "$ %d" price on bm_title_R0C and name on bm_title_40(k + 2); an unaffordable target's
+// price and name are c0c0c0, and a price above the base cost is red (f0,0,0).
 // hero frame good = the local player's bar, evil = the enemy bar (FIXPASS_GALACTIC §2.1); the encyclopedia
 // (HUD_GAPS §2.2) appears Encyclopedia_Delay (Long_Encyclopedia_Delay with IDC_DELAY_TOOLTIPS) after the hovered subject
 // last changed, fades in / out at Encyclopedia_Fade_Rate, stays at least Encyclopedia_Min_Display_Time, and sits on the
@@ -390,10 +393,11 @@ struct SabotageTarget {
     std::u32string name;
     int32_t cost = -1;
     bool enabled = true;
+    bool raised = false;  // the cost is above the type's base sabotage cost (a cost modifier): the price is red
 };
 struct SabotageFrame : PanelFrame {
     uint32_t planet = commands::kNoObject;
-    std::u32string title, subtitle, steal_text;
+    std::u32string title, subtitle, steal_text;  // "" (retail clears bm_title), TEXT_SABOTAGE_BUILDING, TEXT_SABOTAGE_DESCRIPTION
     std::span<const SabotageTarget> targets;  // up to 10 (5 rows x 2 columns, row-major)
 };
 class SabotagePanel : public HudPanel {

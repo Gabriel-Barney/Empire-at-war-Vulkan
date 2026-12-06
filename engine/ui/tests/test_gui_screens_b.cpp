@@ -649,6 +649,30 @@ void test_panels() {
     sf.planet = 556;
     sf.targets = tg;
     sab.build(sf);
+    // #318 (0x1403e6ff0): target k's price "$ %d" on bm_title_R0C, its name on bm_title_40(k + 2); unaffordable = c0c0c0
+    // price and name, a raised cost = a red (f0,0,0) price.
+    {
+        SabotageTarget tg2[2] = {tg[0], tg[1]};
+        tg2[0].raised = true;
+        tg2[1].enabled = false;
+        sf.targets = tg2;
+        sf.subtitle = U"Sabotage a building";
+        sab.build(sf);
+        auto slot = [&](const char* name) -> const PanelSlot* {
+            for (const PanelSlot& s : sab.slots())
+                if (s.component >= 0 && s.component == env.table.find(name)) return &s;
+            return nullptr;
+        };
+        const PanelSlot* sp0 = slot("bm_title_000");
+        const PanelSlot* sp1 = slot("bm_title_001");
+        const PanelSlot* sn0 = slot("bm_title_402");
+        const PanelSlot* sn1 = slot("bm_title_403");
+        CHECK(sp0 && sp0->text == U"$ 300" && sp0->text_color_set && sp0->text_color.r == 0xf0 && sp0->text_color.g == 0);
+        CHECK(sn0 && sn0->text == U"Barracks" && sn0->text_color.g == 255);
+        CHECK(sp1 && sp1->text == U"$ 500" && sp1->text_color.r == 0xc0 && sn1 && sn1->text_color.r == 0xc0);
+        sf.targets = tg;
+        sab.build(sf);
+    }
     acts.clear();
     env.click(sab, "bm_0001", acts);
     CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::SabotageTarget &&

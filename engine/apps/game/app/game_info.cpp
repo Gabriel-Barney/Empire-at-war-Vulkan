@@ -675,7 +675,9 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
             }
             break;
         case galactic::kSpecialSabotage:
-            out.title = U"Sabotage";
+            // #318 (0x1403c82f0 [H]): bm_title is cleared; bm_title01 / bm_text_steal hold these two texts.
+            out.sabotage_building = text_or(text, "TEXT_SABOTAGE_BUILDING");
+            out.sabotage_description = text_or(text, "TEXT_SABOTAGE_DESCRIPTION");
             for (const galactic::SabotageTarget& t : g.sabotage_targets(player, planet, hero)) {
                 ui::SabotageTarget r;
                 r.object = static_cast<uint32_t>(st.id(t.structure));
@@ -683,6 +685,9 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
                 r.name = type_label(d, text, static_cast<objects::TypeIndex>(t.type));
                 r.cost = t.cost;
                 r.enabled = static_cast<float>(t.cost) <= credits;
+                // above the base cost: the planet's earlier sabotages scale it (sabotage_cost_with); the tutorial cost is
+                // never scaled.
+                r.raised = g.sabotage_count(planet) > 0 && !g.players()[static_cast<size_t>(player)].sabotage_tutorial;
                 out.sabotage.push_back(std::move(r));
             }
             break;
