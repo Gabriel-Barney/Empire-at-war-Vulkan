@@ -525,13 +525,15 @@ void test_unit_died_presentation() {
 // #359: the trooper's Damage_Normal clone. `primary`: HIDE_WHEN_FOGGED in the clone's generic set keeps the primary path
 // (a clone object); without it the infantry corpse path makes none (death_clone_corpse_path).
 bool g_clone_primary = true;
+bool g_clone_idle = false;  // #729: the clone type has Should_Death_Clone_Play_Idle
 std::string clone_patch(std::string t) {
     const std::string at = "<GroundInfantry Name=\"S10_Trooper\">";
     if (const size_t p = t.find(at); p != std::string::npos) t.insert(p + at.size(), "<Death_Clone>Damage_Normal, S10_Trooper_Clone</Death_Clone>");
     const size_t end = t.find("</S10>");
     if (end != std::string::npos)
         t.insert(end, std::string(" <GroundInfantry Name=\"S10_Trooper_Clone\"><Death_Persistence_Duration>5</Death_Persistence_Duration>") +
-                          (g_clone_primary ? "<Behavior>HIDE_WHEN_FOGGED</Behavior>" : "") + "</GroundInfantry>\n");
+                          (g_clone_primary ? "<Behavior>HIDE_WHEN_FOGGED</Behavior>" : "") +
+                          (g_clone_idle ? "<Should_Death_Clone_Play_Idle>Yes</Should_Death_Clone_Play_Idle>" : "") + "</GroundInfantry>\n");
     return t;
 }
 
@@ -592,6 +594,56 @@ void test_clone_copies_slot() {
     CHECK(first.frame >= 7.0f && first.frame <= 8.0f);  // the copied frame, advanced at most two half-speed frames
 #else
     std::printf("  #359 clone slot: skipped (no engine/anim)\n");
+#endif
+}
+
+// #729 Should_Death_Clone_Play_Idle (legacy docs/re/MCX4_PRES_RE_ANSWERS_3.md Q7 [H read]): a trooper dies while its row runs no
+// clip; a clone type with the flag starts Idle (any variant), one without it plays nothing there.
+void test_clone_plays_idle() {
+#ifdef ALAMO_SIM_HAVE_ANIM
+    for (const bool flag : {true, false}) {
+        g_temp_prefix = flag ? "alamo_sim_r3h_tests_729_idle" : "alamo_sim_r3h_tests_729_none";
+        g_clone_primary = true;
+        g_clone_idle = flag;
+        g_types_patch = clone_patch;
+        auto d = make_data();
+        g_types_patch = nullptr;
+        g_clone_idle = false;
+        const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper"), clone_t = d->types.resolve_name("S10_Trooper_Clone");
+        const auto model = synth_model("R3H_TROOPER", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u}, {anim::kAnimDie, 40u}});
+        const auto clone_model = synth_model("R3H_CLONE", {{anim::kAnimIdle, 30u}, {anim::kAnimIdle, 30u}});
+        SimAnimation animation(d->types, *d->files);
+        animation.set_model(trooper, objects::ModeKind::Land, model.get());
+        animation.set_model(clone_t, objects::ModeKind::Land, clone_model.get());
+        objects::ObjectId victim = objects::kNoObjectId, clone = objects::kNoObjectId;
+        anim::SlotView first;
+        land_battle(*d, &animation, 900, [&](TacticalBattle& b, TacticalMode& tm, SimHost&) {
+            objects::ObjectStore& st = tm.primary();
+            anim::AnimWorld* w = animation.find_world(tm) ? &animation.world(tm) : nullptr;
+            if (victim == objects::kNoObjectId) {
+                if (b.frame() < 30 || !w) return true;
+                for (const objects::ObjectHandle h : st.all_objects())
+                    if (victim == objects::kNoObjectId && st.alive(h) && st.type(h) == trooper && w->contains(st.id(h))) victim = st.id(h);
+                if (victim == objects::kNoObjectId) return false;
+                anim::PlayRequest none;
+                none.type = anim::kNoAnimType;  // the dying row runs no animation
+                CHECK(w->play(victim, none, nullptr, b.frame()) == anim::PlayResult::Cleared && w->slot(victim).type == anim::kNoAnimType);
+                CHECK(b.script_damage(tm, victim, 1.0e6f, false));
+                return true;
+            }
+            for (const objects::ObjectHandle h : st.all_objects())
+                if (st.alive(h) && st.type(h) == clone_t) clone = st.id(h);
+            if (clone == objects::kNoObjectId || !w || !w->contains(clone)) return b.frame() < 200;
+            first = w->slot(clone);
+            return false;
+        });
+        std::printf("  #729 clone idle (flag %d): clone type %d v%u\n", flag ? 1 : 0, first.type, first.variant);
+        CHECK(clone != objects::kNoObjectId);
+        if (flag) CHECK(first.type == anim::kAnimIdle && first.variant <= 1);
+        else CHECK(first.type == anim::kNoAnimType);
+    }
+#else
+    std::printf("  #729 clone idle: skipped (no engine/anim)\n");
 #endif
 }
 
@@ -1167,6 +1219,7 @@ int main() {
     test_pad_sell_start();  // tru3 t06
     test_unit_died_presentation();  // #327 t06
     test_clone_copies_slot();       // #359
+    test_clone_plays_idle();        // #729
     test_corpse_path_no_model();    // #359
     test_death_explosion_pick();    // #358
     test_spin_wreck();              // #357

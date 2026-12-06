@@ -258,6 +258,7 @@ struct SubObjectsTag {
     X(Text, Specific_Death_Anim_Type, "")                                                                             \
     X(Text, Specific_Death_Anim_Index, "")                                                                            \
     X(Bool, Remove_Upon_Death, false)                                                                                 \
+    X(Bool, Should_Death_Clone_Play_Idle, false)                                                                      \
     X(Bool, Spin_Away_On_Death, false)                                                                                \
     X(List, Spin_Away_On_Death_Explosion, 0)                                                                          \
     X(Bool, Allow_Idle_When_Moving, false)                                                                            \

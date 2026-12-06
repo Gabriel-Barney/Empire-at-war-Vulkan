@@ -48,6 +48,7 @@ TypeAnimParams type_anim_params(const objects::GameObjectTypes& types, objects::
     opt_float(objects::tags::Deployment_Anim_Rate, p.deployment_anim_rate);
     p.allow_idle_when_moving = types.get(t, objects::tags::Allow_Idle_When_Moving);
     p.deploys = types.get(t, objects::tags::Deploys);  // #361
+    p.death_clone_play_idle = types.get(t, objects::tags::Should_Death_Clone_Play_Idle);  // #729
     return p;
 }
 

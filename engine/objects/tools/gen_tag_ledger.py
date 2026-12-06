@@ -259,6 +259,12 @@ OUT_OF_SCOPE = {
     ("GameObjectType", "Beacon_Radar_Map_Event_Name"): _MP,
     ("Faction", "SFXEvent_HUD_Tactical_Victory_Near"): _MP,  # MCX4_T13_RE_ANSWERS: overrun reveal, game types 1 / 2 / 4 only
     ("Faction", "Multiplayer_Campaign_Heroes"): _MP,
+    # docs/re/CINEMATIC_ANIMATION_EVENT.md (#729): read only by command event 26, which FoC posts nowhere (replay /
+    # network decode only); the story scripts use Lua Play_Animation("Cinematic", ...) instead
+    ("GameObjectType", "Cinematic_Anim_Index"): _MP,
+    ("GameObjectType", "Cinematic_Anim_Blend_Seconds"): _MP,
+    ("GameObjectType", "Cinematic_Anim_Speed"): _MP,
+    ("GameObjectType", "Pause_During_Cinematic_Anim"): _MP,
     ("Faction", "Multiplayer_Map_Preview_Icon"): _MP,
     ("Faction", "SFXEvent_Player_Taunt"): _MP,
     ("GameConstants", "Battle_Pending_Timeout_Seconds"): _MP,  # GALACTIC_DIALOGS §1.1: MP banner countdown only
