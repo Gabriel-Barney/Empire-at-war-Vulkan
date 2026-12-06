@@ -209,6 +209,8 @@ struct AppliedSpecialView {
     ObjectId target = kNoObject;
     std::span<const ObjectId> victims;  // the cast's victim list (Drain_Life...); valid until the next tick
     uint8_t phase = 0;                  // #1294 the class phase (Blast: 0 charging, 1 charged)
+    // #734 Earthquake / Telekinesis: the apply frame (the target behaviour's state 1 / 2 is `phase`); else the class counter.
+    uint32_t start_frame = 0;
 };
 
 struct AbilityEvent {

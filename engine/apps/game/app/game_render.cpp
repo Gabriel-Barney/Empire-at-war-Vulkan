@@ -919,6 +919,7 @@ void BattleView::capture(const GameSession& session) {
     // vis1 t06 (ABILITY_PARTICLES): ability target / status particles.
     in.ability_fx = &ability_fx_;
     in.status_bones = status_bones_;
+    in.target_poses = &target_poses_;  // #734 Earthquake / Telekinesis target poses
     in.types = types_;
     if (!render::fill_snapshot(host, view ? &*view : nullptr, in, *snap, pf)) return;
     if (animated) {

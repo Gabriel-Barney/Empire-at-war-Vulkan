@@ -1248,6 +1248,61 @@ static void test_special_target_states() {
     CHECK(st.empty());
 }
 
+// #734 the Earthquake / Telekinesis target poses (earthquake_pose / telekinesis_pose; RE comment on #734).
+// ledger: verifies GameConstants.Earthquake_Shake_Speed
+// ledger: verifies GameConstants.Earthquake_Shake_Magnitude
+// ledger: verifies GameConstants.Telekinesis_Hover_Height
+// ledger: verifies GameConstants.Telekinesis_Max_Bob_Height
+// ledger: verifies GameConstants.Telekinesis_Max_Wobble_Angle
+// ledger: verifies GameConstants.Telekinesis_Wobble_Cycle_Time
+// ledger: verifies GameConstants.Telekinesis_Wobble_Fade_Time
+static void test_target_poses() {
+    const render::TargetPoseConstants c;  // FoC: speed 1, magnitude (0, 0, 0.7); 22, 3, 5 deg, 1.5 s, 1 s
+    const auto near = [](float a, float b) { return std::fabs(a - b) <= 1e-4f; };
+    {  // Earthquake: x / y stay 0 with FoC's magnitude; |z| <= 0.7 x s, s = elapsed / 2 s; nothing at the apply frame.
+        render::TargetPose p = render::earthquake_pose(c, 2.0f, 9, 100, 100, 30);
+        CHECK(p.offset.x == 0.0f && p.offset.y == 0.0f && p.offset.z == 0.0f);
+        float zmax = 0.0f;
+        bool moved = false;
+        for (uint32_t f = 101; f < 400; ++f) {
+            p = render::earthquake_pose(c, 2.0f, 9, 100, f, 30);
+            const float s = std::min(1.0f, static_cast<float>(f - 100) / 60.0f);
+            CHECK(p.offset.x == 0.0f && p.offset.y == 0.0f && std::fabs(p.offset.z) <= 0.7f * s + 1e-5f);
+            zmax = std::max(zmax, std::fabs(p.offset.z));
+            if (f > 160 && p.offset.z != render::earthquake_pose(c, 2.0f, 9, 100, f - 1, 30).offset.z) moved = true;
+        }
+        CHECK(zmax > 0.35f && moved);  // a new hop every frame at full intensity
+        // Earthquake_Shake_Speed 4: at full intensity a hop lasts 4 frames, the offset lerps between the hop targets.
+        render::TargetPoseConstants slow = c;
+        slow.earthquake_shake_speed = 4.0f;
+        slow.earthquake_shake_magnitude[0] = 2.0f;
+        float x[13];
+        for (uint32_t k = 0; k < 13; ++k) x[k] = render::earthquake_pose(slow, 2.0f, 9, 100, 300 + k, 30).offset.x;
+        int kinks = 0;  // slope changes: only at hop edges, one in 4 frames
+        for (uint32_t k = 1; k < 12; ++k) {
+            CHECK(std::fabs(x[k]) <= 2.0f);
+            if (!near(x[k + 1] - x[k], x[k] - x[k - 1])) ++kinks;
+        }
+        CHECK(kinks >= 1 && kinks <= 3);
+    }
+    // Telekinesis: the lift over 0.75 s (Telekinesis_Hover_Height 22), then hover 22 + sin x 3 (Telekinesis_Max_Bob_Height)
+    // with the wobble (Telekinesis_Max_Wobble_Angle 5, Telekinesis_Wobble_Cycle_Time 1.5) fading in over 1 s
+    // (Telekinesis_Wobble_Fade_Time).
+    {
+        render::TargetPose p = render::telekinesis_pose(c, 0.75f, 1, 0, 0, 30);
+        CHECK(p.offset.z == 0.0f && p.roll == 0.0f && p.pitch == 0.0f);
+        p = render::telekinesis_pose(c, 0.75f, 1, 0, 11, 30);  // s = 11 / 22.5
+        CHECK(near(p.offset.z, 22.0f * (11.0f / 30.0f) / 0.75f));
+        p = render::telekinesis_pose(c, 0.75f, 2, 0, 23, 30);  // hold from frame ceil(22.5) = 23: p = 0, fade 0
+        CHECK(near(p.offset.z, 22.0f) && near(p.roll, 0.0f) && near(p.pitch, 0.0f));
+        p = render::telekinesis_pose(c, 0.75f, 2, 0, 23 + 15, 30);  // 0.5 s: p = 1/3, fade 0.5
+        const float a = 6.2831855f / 3.0f, w = 5.0f * 0.5f * 3.14159265f / 180.0f;
+        CHECK(near(p.offset.z, 22.0f + std::sin(a) * 3.0f) && near(p.roll, std::cos(a) * w) && near(p.pitch, std::sin(a) * w));
+        p = render::telekinesis_pose(c, 0.75f, 2, 0, 23 + 45, 30);  // 1.5 s: one full cycle, fade 1
+        CHECK(near(p.offset.z, 22.0f) && near(p.roll, 5.0f * 3.14159265f / 180.0f) && std::fabs(p.pitch) < 1e-4f);
+    }
+}
+
 static void test_placement_poses() {
     render::SimSnapshot s;
     for (int32_t id : {1, 2, 3, 4}) {
@@ -1284,6 +1339,7 @@ int main() {
     test_placement_tilt();
 #ifdef ALAMO_SIM_HAVE_BATTLES
     test_special_target_states();
+    test_target_poses();
     test_placement_poses();
     test_battle_health();
     test_battle_turret();
