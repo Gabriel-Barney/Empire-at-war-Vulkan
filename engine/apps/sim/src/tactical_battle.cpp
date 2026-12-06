@@ -845,6 +845,9 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     bt_landing_points(mode);     // §3.3: the attacker's map-owned reinforcement points
     ga_spawn_upgrades(mode);     // galab t03 (0x2a1eb0 -> 0x2afc10): planet-bonus upgrade objects, after the start forces
     bt_sky_domes(mode);          // the post-load start's sky dome objects (the last ids of the setup)
+    // #734 (0x2af4f0): the mode's tree thresholds, *_Grid_Cull_Size; only which entries sit in the root list changes
+    // (query results and the spatial hash do not).
+    mode.set_large_thresholds(catalog_->tree_collidable_threshold(space_), catalog_->tree_avoidance_threshold(space_));
     mode.finish_load(pf);
     space_obstacles_sync(mode);  // the starbase / structures as space static entries (MOVEMENT §2.2)
     land_obstacles_sync(mode, pf);   // LAND_OBSTACLE objects spawned during the setup (MOVEMENT §1.3)

@@ -108,6 +108,10 @@ BattleCatalog::BattleCatalog(const objects::GameObjectTypes& types, const FilePr
         max_remote_bombs_ = constants->get_int("Max_Remote_Bombs_Per_Player", max_remote_bombs_);  // mcx4 (PLACE_REMOTE_BOMB gate)
         earthquake_transition_ = constants->get_float("Earthquake_Transition_Time", earthquake_transition_);    // trl2 t03
         telekinesis_transition_ = constants->get_float("Telekinesis_Transition_Time", telekinesis_transition_);
+        // #734 (0x2af4f0 [H]): the spatial trees' large thresholds (TacticalMode::set_large_thresholds).
+        land_collidable_cull_ = constants->get_float("Land_Collidable_Grid_Cull_Size", land_collidable_cull_);
+        space_collidable_cull_ = constants->get_float("Space_Collidable_Grid_Cull_Size", space_collidable_cull_);
+        space_large_ship_cull_ = constants->get_float("Space_Large_Ship_Grid_Cull_Size", space_large_ship_cull_);
         tc::apply_game_constants(combat_config_, *constants);  // OI tactical (TACTICAL_GAPS 3.2 / 3.3)
         movement_constants_ = tactical::movement::MovementConstants::from_game_constants(*constants);  // mcx4 t11
         walk_animation_cutoff_ = constants->get_float("WalkAnimationCutoff", walk_animation_cutoff_);
