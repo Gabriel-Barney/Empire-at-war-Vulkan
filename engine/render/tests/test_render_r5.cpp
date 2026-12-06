@@ -1972,6 +1972,31 @@ static void test_stealth_builder() {
         b0.build(f, models, main, bg, &st);
         CHECK(b0.fog_alpha(1) == 0.0f);
     }
+    {  // #732 Faction.Bribed_Color (0x3a0c20): a bribed object draws with its owner's colour multiplied in
+        // ledger: verifies Faction.Bribed_Color
+        render::SnapshotTypeTable bt;
+        bt.build(w->types, objects::ModeKind::Space);
+        render::SimInstanceBuilder bb(bt);
+        const materials::float4 uw{155.0f / 255.0f, 153.0f / 255.0f, 119.0f / 255.0f, 1.0f};  // FoC Underworld
+        bb.set_bribed_colors({materials::float4{1, 1, 1, 1}, uw});
+        render::InterpolatedFrame bf;
+        bf.objects = {sobj(1, 0), sobj(2, 10), sobj(3, 20), sobj(4, 30)};
+        const int32_t owners[4] = {1, 1, 5, 0};
+        const bool bribed[4] = {true, false, true, true};
+        for (size_t i = 0; i < 4; ++i) {
+            bf.objects[i].owner = owners[i];
+            bf.objects[i].bribed = bribed[i];
+        }
+        bf.tick = 1;
+        render::SimInstanceStats bst;
+        bb.build(bf, models, main, bg, &bst);
+        CHECK(bst.bribed_tinted == 2);  // owner 5 has no entry; owner 0's white entry still counts
+        CHECK(main.size() == 4);
+        if (main.size() == 4) {
+            CHECK(std::fabs(main[0].light_scale.x - uw.x) < 1e-5f && std::fabs(main[0].light_scale.z - uw.z) < 1e-5f);
+            CHECK(main[1].light_scale.x == 1.0f && main[2].light_scale.x == 1.0f && main[3].light_scale.x == 1.0f);
+        }
+    }
     std::printf("stealth / fog springs: OK\n");
 }
 

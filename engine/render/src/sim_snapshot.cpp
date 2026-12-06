@@ -734,6 +734,7 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
         }
         if (!abp || !abp->has_object(o.id)) continue;
         const tactical::abilities::AbilitySystem& ab = *abp;
+        o.bribed = ab.bribed(o.id);  // #732
         for (uint32_t t = 0; t <= tactical::abilities::kMaxAbilityType && t < 128; ++t) {
             const auto type = static_cast<uint8_t>(t);
             if (ab.has_ability(o.id, type) && ab.is_active(o.id, type)) o.ability_bits[t / 64] |= uint64_t{1} << (t % 64);

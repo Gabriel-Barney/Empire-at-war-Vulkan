@@ -100,6 +100,9 @@ struct LightningStyle {
     float interval_min = 0.0f, interval_max = 0.1f;  // Bolt_Creation_Interval_Min / Max (seconds)
     bool update_all = false;                 // Update_All: every bolt is reshaped each tick
     float cycles_per_distance = 0.0f, rotations_per_second = 0.0f, radius = 0.0f;
+    // #732 Texture_Repeat / Texture_Scroll (docs/re/LIGHTNING_TEXTURE.md): world length per texture repeat along the bolt
+    // (0: the texture is stretched once over the bolt) and the scroll rate along it, in repeats per second of the bolt's age.
+    float texture_repeat = 0.0f, texture_scroll = 0.0f;
     bool helix() const { return radius > 0.0f; }
 };
 class LightningLibrary {
@@ -213,8 +216,11 @@ bool beam_dot(const BeamInstance& b, float fraction, std::vector<PrimVertex>& v,
 // with Detail + 3 levels [M]. Deterministic in (seed, time).
 std::vector<Float3> lightning_points(const LightningStyle& st, const Float3& a, const Float3& b, uint32_t seed, float time, float phase);
 // Camera-facing strip of a poly-line (width `w` world units, colour), appended.
+// #732: V along the bolt = s x tiling + v_offset, s 0..1 over the points, tiling = arc length / repeat (repeat <= 0: 1)
+// (strip vertex build 0x7b3bf0 [H]); v_offset = lightning_scroll_offset.
+float lightning_scroll_offset(float scroll, float age);
 void lightning_strip(const std::vector<Float3>& pts, const Float3& eye, float w, const uint8_t (&rgba)[4], std::vector<PrimVertex>& v,
-                     std::vector<uint32_t>& idx);
+                     std::vector<uint32_t>& idx, float repeat = 0.0f, float v_offset = 0.0f);
 
 struct BeamGeometry {
     struct Batch {

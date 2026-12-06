@@ -249,6 +249,11 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                 ++st.stealth_tinted;
             }
         }
+        if (o.bribed && o.owner >= 0 && static_cast<size_t>(o.owner) < bribed_colors_.size()) {  // #732 (0x3a0c20)
+            const materials::float4& c = bribed_colors_[static_cast<size_t>(o.owner)];
+            in.light_scale = {in.light_scale.x * c.x, in.light_scale.y * c.y, in.light_scale.z * c.z, in.light_scale.w * c.w};
+            ++st.bribed_tinted;
+        }
         if (pulses_)  // a running light effect replaces the colour multiplier's RGB
             if (const auto it = pulses_->find(static_cast<uint64_t>(o.id)); it != pulses_->end()) {
                 const float base[3] = {in.light_scale.x, in.light_scale.y, in.light_scale.z};

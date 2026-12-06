@@ -162,6 +162,14 @@ static void test_constants_and_styles() {
     CHECK(lib2.load(bytes_of(lx)) && lib2.size() == 1);
     const render::LightningStyle* ls = lib2.find("LEECH_SHIELDS");
     CHECK(ls && ls->bolts == 4 && ls->width_min == 0.5f && ls->displace[0] == 0.3f && ls->color_start[2] == 235 && ls->update_all);
+    CHECK(ls->texture_repeat == 0.0f && ls->texture_scroll == 0.0f);  // #732: absent -> stretched, still
+    // ledger: verifies LightningEffect.Texture_Repeat
+    // ledger: verifies LightningEffect.Texture_Scroll
+    const std::string kx = "<LightningEffects><LightningEffect name=\"Kessel_Mouse_Droid_Hack\"><Texture_Repeat>1</Texture_Repeat>"
+                           "<Texture_Scroll>50</Texture_Scroll></LightningEffect></LightningEffects>";
+    CHECK(lib2.load(bytes_of(kx)) && lib2.size() == 2);
+    const render::LightningStyle* kl = lib2.find("Kessel_Mouse_Droid_Hack");
+    CHECK(kl && kl->texture_repeat == 1.0f && kl->texture_scroll == 50.0f);  // FoC's only non-zero record
 }
 
 // ------------------------------------------------------------------------------------------------ geometry
@@ -244,6 +252,16 @@ static void test_geometry() {
     render::lightning_strip(arc, {400, -500, 300}, 1.5f, col, sv, si);
     CHECK(sv.size() == 66 && si.size() == 32 * 6 && sv[0].uv[1] == 0.0f && sv[64].uv[1] == 1.0f);
     CHECK_NEAR(len3({sv[10].pos[0], sv[10].pos[1], sv[10].pos[2]}, {sv[11].pos[0], sv[11].pos[1], sv[11].pos[2]}), 1.5, 1e-3);
+    // #732 Texture_Repeat / Texture_Scroll (0x7b3bf0 / 0x7b3740): V along the bolt runs to arc length / repeat, then shifts by
+    // frac(scroll x age).
+    const std::vector<Float3> straight = {{0, 0, 0}, {50, 0, 0}, {100, 0, 0}};
+    sv.clear();
+    si.clear();
+    render::lightning_strip(straight, {50, -500, 0}, 1.0f, col, sv, si, 25.0f, 0.25f);
+    CHECK(sv.size() == 6 && sv[0].uv[1] == 0.25f && sv[2].uv[1] == 2.25f && sv[4].uv[1] == 4.25f);  // 100 / 25 = 4 repeats
+    CHECK(render::lightning_scroll_offset(0.0f, 3.7f) == 0.0f);
+    CHECK_NEAR(render::lightning_scroll_offset(50.0f, 0.105f), 0.25, 1e-4);  // 5.25 -> 0.25
+    CHECK_NEAR(render::lightning_scroll_offset(-1.0f, 0.25f), 0.75, 1e-6);   // frac of -0.25
 }
 
 // ------------------------------------------------------------------------------------------------ animation
