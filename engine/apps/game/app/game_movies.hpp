@@ -44,6 +44,7 @@ public:
     // Movies.xml Alpha of the open movie (STRATEGIC_GAPS §7.3): decoded with the alpha plane, drawn on PrimAlpha
     // (ui::add_movie_quad alpha = true); false = opaque (no entry, or Alpha No).
     bool alpha() const { return alpha_; }
+    bool overlay() const { return overlay_; }  // #725 Movies.xml Overlay
     // Movies.xml Cannot_Skip of the open movie.
     bool cannot_skip() const { return cannot_skip_; }
     // Movies.xml music flags of the open movie (STRATEGIC_GAPS §7.3 / §7.4): Has_Credits (+0xD0, the movie-music flag ->
@@ -72,6 +73,7 @@ private:
     uint64_t serial_ = 0;
     bool has_frame_ = false;
     bool alpha_ = false;
+    bool overlay_ = false;
     bool cannot_skip_ = false;
     bool has_credits_ = false, halt_music_ = false;
     bool pause_game_ = false;  // Pause_Game_While_Playing

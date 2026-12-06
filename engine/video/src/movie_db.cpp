@@ -69,6 +69,7 @@ std::vector<MovieEntry> parse_movies(const data::XmlNode& root) {
         e.name = std::string(m.attribute("Name"));
         e.file = std::string(m.child_text("Movie_File"));
         e.alpha = flag(m, "Alpha", false);
+        e.overlay = flag(m, "Overlay", false);  // ledger: consumes Movie.Overlay
         e.cannot_skip = flag(m, "Cannot_Skip", false);
         e.loop = flag(m, "Loop", false);
         float off[2] = {0, 0};

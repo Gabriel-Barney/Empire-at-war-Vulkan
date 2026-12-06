@@ -103,6 +103,9 @@ struct MovieEntry {
     std::string name;            // Name attribute
     std::string file;            // Movie_File (game-relative path, "" = none)
     bool alpha = false;          // Alpha: decode the alpha plane, draw with straight alpha (PrimAlpha) - else opaque
+    // #725 (movie open 0x44d920 [H]): Overlay - a full-screen movie with Overlay or Alpha goes into the movie scene's later,
+    // blended list (with the credits text and crawl) instead of the opaque base list [M on the visible effect].
+    bool overlay = false;
     bool cannot_skip = false;    // Cannot_Skip
     bool loop = false;           // Loop
     int commandbar_offset[2] = {0, 0};  // Commandbar_Offset
