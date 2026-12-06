@@ -881,8 +881,10 @@ void SabotagePanel::build(const SabotageFrame& f) {
             b.id = t.object;
             b.value = static_cast<int32_t>(k);
             slots_.push_back(b);
-            add_text_slot(fmt2("bm_title_%d0%d", r, c), t.cost >= 0 ? num32(t.cost) : std::u32string());
-            add_text_slot(id_n("bm_title_40%d", static_cast<int>(k) + 2), t.name);
+            constexpr Rgba8 kWhite{255, 255, 255, 255}, kGrey{0xc0, 0xc0, 0xc0, 255}, kRaised{0xf0, 0, 0, 255};  // 0x1403e6ff0
+            const Rgba8 price_ink = !t.enabled ? kGrey : t.raised ? kRaised : kWhite;
+            add_text_slot(fmt2("bm_title_%d0%d", r, c), t.cost >= 0 ? U"$ " + num32(t.cost) : std::u32string(), price_ink);
+            add_text_slot(id_n("bm_title_40%d", static_cast<int>(k) + 2), t.name, t.enabled ? kWhite : kGrey);
         }
         add_close("bm_close");
         draw_slots(f);

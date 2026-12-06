@@ -1749,9 +1749,8 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     ui::SabotageFrame sf;
     frame_of(sf, show && kind == galactic::kSpecialSabotage);
     sf.planet = planet_id;
-    sf.title = pd.title;
-    sf.subtitle = pd.subtitle;
-    sf.steal_text = pd.hero;
+    sf.subtitle = pd.sabotage_building;  // #318: bm_title stays empty
+    sf.steal_text = pd.sabotage_description;
     sf.targets = pd.sabotage;
     sabotage_.build(sf);
     ui::CorruptionFrame cf;
