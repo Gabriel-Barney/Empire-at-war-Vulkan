@@ -25,6 +25,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/objects/type_fields.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/render/blob_shadows.hpp"
 #include "alamo/render/fog_view.hpp"
@@ -1996,6 +1997,26 @@ static void test_stealth_builder() {
             CHECK(std::fabs(main[0].light_scale.x - uw.x) < 1e-5f && std::fabs(main[0].light_scale.z - uw.z) < 1e-5f);
             CHECK(main[1].light_scale.x == 1.0f && main[2].light_scale.x == 1.0f && main[3].light_scale.x == 1.0f);
         }
+    }
+    {  // #1237 User_Bound_Min / _Max: a type with a non-zero min hands its box to every instance; a zero min keeps the mesh's
+        // ledger: verifies GameObjectType.User_Bound_Min
+        // ledger: verifies GameObjectType.User_Bound_Max
+        CHECK(objects::find_type_field("User_Bound_Min") != 0xFFFFFFFFu && objects::find_type_field("User_Bound_Max") != 0xFFFFFFFFu);
+        render::SnapshotTypeTable ub;
+        ub.build(w->types, objects::ModeKind::Space);
+        const float mn[3] = {-500.0f, -500.0f, 0.0f}, mx[3] = {500.0f, 500.0f, 40.0f};
+        ub.set_user_bounds(0, mn, mx);
+        render::SimInstanceBuilder ubb(ub);
+        render::InterpolatedFrame uf;
+        uf.objects = {sobj(1, 0)};
+        uf.tick = 1;
+        ubb.build(uf, models, main, bg, &st);
+        CHECK(main.size() == 1 && main[0].has_user_bounds && main[0].user_bounds.min.x == -500.0f && main[0].user_bounds.max.z == 40.0f);
+        const float zero[3] = {0.0f, 0.0f, 0.0f};
+        ub.set_user_bounds(0, zero, mx);
+        render::SimInstanceBuilder ubb2(ub);
+        ubb2.build(uf, models, main, bg, &st);
+        CHECK(main.size() == 1 && !main[0].has_user_bounds);
     }
     std::printf("stealth / fog springs: OK\n");
 }

@@ -526,7 +526,8 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
             InstInfo& o = info[ii];
             ++o.st.instances;
             const GpuModel& gm = *in.model;
-            const assets::Aabb box = gm.bounds.valid() ? assets::transform_aabb(in.transform, gm.bounds) : assets::Aabb{};
+            const assets::Aabb& local = in.has_user_bounds ? in.user_bounds : gm.bounds;  // #1237
+            const assets::Aabb box = local.valid() ? assets::transform_aabb(in.transform, local) : assets::Aabb{};
             if (opts.frustum_cull && box.valid() && !aabb_visible(view_frustum, box)) {
                 ++o.st.culled;
                 continue;
