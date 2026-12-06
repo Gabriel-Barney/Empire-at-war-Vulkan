@@ -1754,18 +1754,22 @@ static void test_gpu_silhouette(Gpu& g) {
         return o.pixels();
     };
     const std::vector<uint8_t> off = frame(false, 2), on = frame(true, 2);
+    in[0].silhouette_color = {0, 0, 1, 128.0f / 255.0f};  // the colour is per instance (no param_overrides set)
+    const std::vector<uint8_t> blue = frame(true, 2);
     size_t changed = 0;
-    long long dr = 0, dg = 0;
-    for (size_t i = 0; i + 3 < off.size() && i + 3 < on.size(); i += 4) {
+    long long dr = 0, dg = 0, db = 0;
+    for (size_t i = 0; i + 3 < off.size() && i + 3 < on.size() && i + 3 < blue.size(); i += 4) {
         const int a = std::abs(int(on[i]) - int(off[i])) + std::abs(int(on[i + 1]) - int(off[i + 1])) + std::abs(int(on[i + 2]) - int(off[i + 2]));
         if (a <= 12) continue;
         ++changed;
         dr += int(on[i]) - int(off[i]);
         dg += int(on[i + 1]) - int(off[i + 1]);
+        db += int(blue[i + 2]) - int(on[i + 2]);
     }
-    std::printf("gpu silhouette: %zu pixels tinted behind the occluder (red %+lld, green %+lld)\n", changed, dr, dg);
-    // The hidden tank shows through the nearer one, blended halfway to red.
-    CHECK(changed > 200 && dr > 0 && dg < 0);
+    std::printf("gpu silhouette: %zu pixels tinted behind the occluder (red %+lld, green %+lld; then blue: blue %+lld)\n", changed, dr,
+                dg, db);
+    // The hidden tank shows through the nearer one, blended halfway to the instance's colour.
+    CHECK(changed > 200 && dr > 0 && dg < 0 && db > 0);
     g.ring.wait_idle();
     if (up) rr.destroy_model(tank);
     o.destroy(g);

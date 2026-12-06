@@ -382,7 +382,7 @@ materials::ParamLookup draw_lookup(const DrawLookupCtx* c) {
             write_vec(tc, out);
             return true;
         }
-        if (c->inst && c->sub && !c->inst->param_overrides.empty())  // #733
+        if (c->inst && c->sub && (c->sub->silhouette || !c->inst->param_overrides.empty()))  // #733
             if (const materials::float4* v = instance_param_override(*c->inst, *c->sub, prm.type.name)) {
                 const float f4[4] = {v->x, v->y, v->z, v->w};
                 write_vec(f4, out);
