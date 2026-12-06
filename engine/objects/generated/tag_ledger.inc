@@ -34,7 +34,7 @@
 {"GameObjectType", "MovementPredictionInterval", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 48, 1},
 {"GameObjectType", "MinimumPushReturnDistance", 0x8, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameObjectType.MinimumPushReturnDistance", 102, 1},
 {"GameObjectType", "PathFrameDelay", 0x5, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
-{"GameObjectType", "MoveAttackWhileStopped", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 0, 1},
+{"GameObjectType", "MoveAttackWhileStopped", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 0, 1},
 {"GameObjectType", "Is_Dummy", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 325, 1},
 {"GameObjectType", "Is_Marker", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 144, 1},
 {"GameObjectType", "Is_Editor_Placed", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 15, 1},

@@ -30,6 +30,7 @@
 #include <functional>
 
 #include "alamo/vfs/vfs.hpp"
+#include "tactical_battle_test_access.hpp"
 
 namespace {
 
@@ -66,6 +67,8 @@ std::string map1_types(std::string t) {
         "</SpecialStructure>\n"
         " <SpecialStructure Name=\"M1_Side_Both\"><Tactical_Health>500</Tactical_Health><Always_Side_With_Defender>true</Always_Side_With_Defender>"
         "<Always_Side_With_Invader>true</Always_Side_With_Invader></SpecialStructure>\n"
+        " <GroundInfantry Name=\"M1_Stay_Trooper\"><Variant_Of_Existing_Type>S10_Trooper</Variant_Of_Existing_Type>"
+        "<MoveAttackWhileStopped>Yes</MoveAttackWhileStopped></GroundInfantry>\n"
         " <SpaceUnit Name=\"M1_Escorted\"><Variant_Of_Existing_Type>S10_Frigate</Variant_Of_Existing_Type>"
         "<Space_Escort_Unit_Types>S10_Corvette, S10_Corvette</Space_Escort_Unit_Types></SpaceUnit>\n";
     t.insert(t.rfind("</S10>"), add);
@@ -372,6 +375,36 @@ void test_land_exit_door(const Data& d, bool door) {
                         door ? "M1_Door_Squad" : "S10_Squad", n, near, static_cast<double>(ex), static_cast<double>(ey), static_cast<double>(far));
             CHECK(n == 4 && near == n);  // ledger: verifies GameObjectType.Exit_Door_Distance
         });  // ledger: verifies GameObjectType.Exit_Door_Angle_Degrees
+}
+
+// #699 (0x4261f0 -> 0x397160 / 0x39bcb0 [H]): the coordinator-system stop leaves every coordinator; a unit whose type has
+// MoveAttackWhileStopped is adopted again at once (held by a coordinator, one draw), a plain one is not.
+// ledger: verifies GameObjectType.MoveAttackWhileStopped
+void test_land_move_attack_while_stopped(const Data& d) {
+    const uint32_t stay = type_of(d, "M1_Stay_Trooper"), plain = type_of(d, "S10_Trooper");
+    terrain::MapData m = land_map();
+    m.objects.push_back(place("Defending Forces Position", 600.0f, 600.0f, 0));
+    m.objects.push_back(place("Attacker Entry Position", 200.0f, 200.0f, 1));
+    m.objects.push_back(place("M1_Stay_Trooper", 1000.0f, 1000.0f, 0));
+    m.objects.push_back(place("S10_Trooper", 1100.0f, 1000.0f, 0));
+    run_map_battle(
+        d, true, m, make_setup(d, true), [](galactic::GalacticSim&, galactic::BattleRequest&) {},
+        [&](galactic::GalacticSim&, TacticalBattle& b, TacticalMode& tm) {
+            using TA = TacticalBattleTestAccess;
+            using Hold = tactical::movement::MovementSystem::CoordinatorHold;
+            const objects::ObjectStore& st = tm.primary();
+            objects::ObjectId a = objects::kNoObjectId, p = objects::kNoObjectId;
+            for (const objects::ObjectHandle h : st.all_objects()) {
+                if (!st.alive(h) || std::fabs(st.position(h).y - 1000.0f) > 20.0f) continue;
+                if (static_cast<uint32_t>(st.type(h)) == stay) a = st.id(h);
+                if (static_cast<uint32_t>(st.type(h)) == plain) p = st.id(h);
+            }
+            CHECK(a != objects::kNoObjectId && p != objects::kNoObjectId);
+            CHECK(TA::stop_leave(b, tm, a) && TA::stop_leave(b, tm, p));
+            const Hold ha = b.movement().coordinator_hold(a), hp = b.movement().coordinator_hold(p);
+            std::printf("  move-attack while stopped: flagged hold %d, plain hold %d\n", static_cast<int>(ha), static_cast<int>(hp));
+            CHECK(ha == Hold::NoFormation && hp == Hold::None);
+        });
 }
 
 // #70 t07 (0x2a1eb0 [H]): pass 1 reads no used flag, so two structures that remember the same in-base marker both stand
@@ -966,6 +999,8 @@ int main(int argc, char** argv) {
     test_land_spawn_bone(*d, true);
     std::printf("map1: land spawner Open / launch / Close cycle (#44 t01)\n");
     test_land_spawner_cycle(*d);
+    std::printf("map1: MoveAttackWhileStopped re-adopts after the coordinator-system stop (#699)\n");
+    test_land_move_attack_while_stopped(*d);
     std::printf(g_fail ? "alamo_sim_map1_tests: %d failure(s)\n" : "alamo_sim_map1_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

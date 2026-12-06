@@ -661,7 +661,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                     // Stop order, order_stop).
                     team_attack_drop(ids);
                     if (e.value == ta::kStopLeave) {
-                        (void)movement_->stop_and_leave(e.id);
+                        (void)oi_stop_leave(mode, e.id);
                     } else {
                         movement_->stop(ids);
                         if (e.value == ta::kStopAdopt && bt_rng_) (void)mv_adopt(mode, u->h, *bt_rng_);
@@ -972,6 +972,21 @@ void TacticalBattle::oi_deployed_behaviors(TacticalMode& mode, objects::ObjectId
                 break;
             }
     }
+}
+
+// The coordinator-system stop 0x4261f0 (decompiled.c 730047 [H]) on one unit: it stops and leaves every coordinator;
+// #699: then, when 0x397160 says MoveAttackWhileStopped (type +0x3d4 [H]), it adopts at once (0x39bcb0, through the
+// adopt predicate: one ctor draw), so the unit stays under a coordinator. [port] 0x397160 also looks into a TEAM
+// container's first member; the StopOrder events name units, so only the unit's own type is read.
+bool TacticalBattle::oi_stop_leave(TacticalMode& mode, objects::ObjectId id) {
+    const Unit* u = unit_by_id(id);
+    if (!u || !movement_ || !movement_->stop_and_leave(id)) return false;
+    const objects::GameObjectTypes& types = catalog_->types();
+    const auto flagged = [&types](uint32_t t) {
+        return t < types.size() && types.get(static_cast<objects::TypeIndex>(t), objects::tags::MoveAttackWhileStopped);  // ledger: consumes GameObjectType.MoveAttackWhileStopped
+    };
+    if (bt_rng_ && flagged(u->type)) (void)mv_adopt(mode, u->h, *bt_rng_);
+    return true;
 }
 
 bool TacticalBattle::oi_stop_hold(TacticalMode& mode, objects::ObjectId id) {

@@ -452,6 +452,7 @@ struct SubObjectsTag {
     X(Bool, Is_Branched_Map_Discardable, true)                                                                        \
     X(Bool, Loads_When_Faction_Present, false)                                                                        \
     X(Bool, Is_Marker, false)                                                                                         \
+    X(Bool, MoveAttackWhileStopped, false)                                                                            \
     X(List, Space_Escort_Unit_Types, 0)                                                                               \
     X(Bool, Is_Decoration, false)                                                                                     \
     X(Text, Tactical_Additional_Structure_Type, "")                                                                   \
