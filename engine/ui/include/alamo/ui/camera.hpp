@@ -163,12 +163,17 @@ struct GalacticCameraConstants {
     float initial_pullback = 700, zoomed_pullback_radius_fraction = 3.0f;
     Vec3 zoomed_offset_radius_fractions{0, 0, 1.05f};
     float zoom_time = 0.65f;  // smoothstep 3t^2 - 2t^3 (legacy docs/re/RENDER.md §3.5)
+    float battle_zoom_time = 1.0f;   // #1250 GMC_Battle_Zoom_Time (GC +0x1bc; FoC 1.0): the dolly into a fought battle
+    float battle_fade_time = 0.75f;  // #1250 GMC_Battle_Fade_Time (GC +0x1c0; FoC 0.75)
     float right_button_scroll_factor = 0.25f;
     float scroll_plane = 10.0f;  // Galactic_Scroll_Plane: z of the camera's look-at point (legacy docs/re/P1_CAMERA_INPUT.md §1)
     Vec3 start_position{0, 0, 0};
     // Camera_Stop_Left / _Right are read only by dead code (no caller, STRATEGIC_GAPS §7.1) and Camera_Z_Position has no
     // reader: not parsed.
 };
+// #1250 (galactic camera update 0x44a3f0 [H]): the battle dolly's eased fraction c of the linear time fraction f (clamped
+// to [0, 1]): 1.6 f up to f = 0.25 (0.4), then 0.4 + (f - f^2 / 2 - 0.21875) x 1.6 / 0.75 (1 at f = 1).
+float battle_dolly_curve(float f);
 struct UiConstants {
     ScrollConstants tactical{2, 4000, 1000, 50, 2.0f};
     ScrollConstants strategic{2, 400, 80, 50, 2.0f};
@@ -505,6 +510,20 @@ public:
     void zoom_to_planet(Vec3 planet, float radius);
     void zoom_out();
     void step(float dt);
+    // #1250 (GALACTIC battle start, 0x2be640 conflict state 1 -> 2 -> 3 and the camera's dolly 0x44a1a0 / 0x44a3f0 [H]):
+    // after the Fight answer the camera dollies to the conflict planet over GMC_Battle_Zoom_Time seconds of wall time
+    // (step's dt), and the battle starts when it ends. With c = battle_dolly_curve(t / Zoom_Time): the look-at moves from
+    // where it is to the planet's centre (the remaining distance (1 - c) x d), the pullback is GMC_InitialPullbackDistance
+    // x (1 - 0.75 c) and the down pitch -GMC_InitialPitchAngleDegrees x (1 - 0.75 c) (retail writes both from the
+    // constants, whatever the camera showed). It is done once the remaining distance is <= 5 (at once when the look-at is
+    // already within 5 of the planet), and the look-at then snaps onto the planet. Once t + GMC_Battle_Fade_Time >= Zoom_Time a fade to black of 0.75 x Fade_Time
+    // starts (0x44b300; FoC: from 0.25 s, black at 0.8125 s). Input does not move the camera meanwhile. [port] The near /
+    // far plane scaling of the same update (both to a quarter over c) is not modelled.
+    void start_battle_dolly(Vec3 planet);
+    void end_battle_dolly();  // the camera returns to its pose from before the dolly
+    bool battle_dolly() const { return dolly_; }
+    bool battle_dolly_done() const { return dolly_ && dolly_done_; }
+    float battle_fade_alpha() const;  // 0 clear .. 1 black
 
     Vec3 look_at() const;
     float pitch_deg() const;   // down angle (positive)
@@ -547,6 +566,9 @@ private:
     float planet_radius_ = 0;
     Pose from_{};
     float t_anim_ = 1.0f;
+    bool dolly_ = false, dolly_done_ = false;
+    Vec3 dolly_from_{}, dolly_to_{};
+    float dolly_t_ = 0.0f, dolly_c_ = 0.0f, dolly_fade_start_ = -1.0f;
     float fov_deg_ = 0.0f;
     float scroll_vx_ = 0.0f, scroll_vy_ = 0.0f;
     bool scroll_locked_ = false;  // ui2 t06

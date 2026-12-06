@@ -21,6 +21,7 @@ enum class SimHold : uint8_t {
     BattleEnd,     // the battle-end screen is open
     StorySummary,  // the story summary is open
     Movie,         // a Pause_Game_While_Playing movie plays (full screen or on the advisor slot; mcx4 t14)
+    BattleZoom,    // #1250: the galactic camera's dolly into a fought battle (before its load screen)
     LoadIntro,     // the load screen's first frames (it reaches the screen before the push's blocking load)
     Screen,        // the main menu without the attract demo, the battle load screen, quitting
     AttractIdle,   // the attract demo's idle pause (rendering continues)
@@ -49,6 +50,7 @@ struct SimGateInput {
     bool battle_end_open = false;
     bool story_summary_open = false;
     bool movie_pauses_game = false;  // a playing movie (full screen or advisor) with Pause_Game_While_Playing
+    bool battle_zoom = false;        // #1250 the battle dolly runs (the conflict waits for it)
     bool load_intro = false;         // load-screen frames still to show before the push
     bool demo_session = false;       // the attract demo's session
     bool attract_idle = false;

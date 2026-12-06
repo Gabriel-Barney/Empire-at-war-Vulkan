@@ -40,6 +40,7 @@ void holds() {
         {SimHold::BattleEnd, [](game::SimGateInput& i) { i.battle_end_open = true; }},
         {SimHold::StorySummary, [](game::SimGateInput& i) { i.story_summary_open = true; }},
         {SimHold::Movie, [](game::SimGateInput& i) { i.movie_pauses_game = true; }},
+        {SimHold::BattleZoom, [](game::SimGateInput& i) { i.battle_zoom = true; }},  // #1250
         {SimHold::LoadIntro, [](game::SimGateInput& i) { i.load_intro = true; }},
         {SimHold::Screen, [](game::SimGateInput& i) { i.screen = Screen::BattleLoad; }},
     };

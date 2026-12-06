@@ -13,6 +13,7 @@ const char* sim_hold_name(SimHold h) {
         case SimHold::BattleEnd: return "battle end";
         case SimHold::StorySummary: return "story summary";
         case SimHold::Movie: return "movie";
+        case SimHold::BattleZoom: return "battle zoom";
         case SimHold::LoadIntro: return "load intro";
         case SimHold::Screen: return "screen";
         case SimHold::AttractIdle: return "attract idle";
@@ -30,6 +31,7 @@ SimTickPlan sim_tick_plan(const SimGateInput& in) {
     if (in.battle_end_open) return hold(SimHold::BattleEnd);
     if (in.story_summary_open) return hold(SimHold::StorySummary);
     if (in.movie_pauses_game) return hold(SimHold::Movie);
+    if (in.battle_zoom) return hold(SimHold::BattleZoom);
     if (in.load_intro) return hold(SimHold::LoadIntro);
     const bool demo = in.screen == S::Menu && in.demo_session;
     if ((in.screen == S::Menu && !demo) || in.screen == S::BattleLoad || in.screen == S::Quit) return hold(SimHold::Screen);

@@ -717,6 +717,7 @@ void App::session_started(const std::vector<std::string>& diag) {
     end_movies_.clear();
     battle_view_pending_ = false;
     load_intro_frames_ = 0;
+    end_battle_dolly();  // #1250
     battle_place_.clear();
     prompt_ = {};
     ar_log_seen_ = 0;
@@ -777,6 +778,7 @@ void App::end_session() {
     if (ui_.load.is_open()) ui_.load.close();
     battle_view_pending_ = false;
     load_intro_frames_ = 0;
+    end_battle_dolly();  // #1250
     hologram_reset();  // #331 its talking head ends with the session
     if (light_loop_held()) {  // the HUD's Light_Loop ends with the session (light_loop_step no longer runs)
         advisor_movie_.stop(audio_);

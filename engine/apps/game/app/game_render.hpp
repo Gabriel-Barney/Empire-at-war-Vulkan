@@ -114,6 +114,7 @@ public:
     }
 
     ui::GalacticCameraController& camera() { return camera_; }
+    const ui::GalacticCameraController& camera() const { return camera_; }
     // the fleet drag preview segments of the next prepare() (GalacticSceneBuilder::set_drag_lines).
     void set_drag_lines(std::vector<render::GalacticDragLine> lines) {
         if (builder_) builder_->set_drag_lines(std::move(lines));
