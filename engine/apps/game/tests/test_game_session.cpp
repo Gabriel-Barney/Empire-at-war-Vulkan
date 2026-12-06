@@ -1111,8 +1111,8 @@ void campaign_end_movies_test() {
     const auto m = [](bool gate, uint8_t kind) {
         return game::campaign_end_movies(gate, kind, "Empire_Win_Deathstar", "Empire_Win_Space", "Empire_Win_Land", "", "");
     };
-    for (const uint8_t k : {3, 6, 7}) CHECK(m(true, k).win == "Empire_Win_Deathstar");
-    for (const uint8_t k : {0, 1, 5, 8, 0x10}) CHECK(m(true, k).win == "Empire_Win_Space");
+    for (const uint8_t k : std::initializer_list<uint8_t>{3, 6, 7}) CHECK(m(true, k).win == "Empire_Win_Deathstar");
+    for (const uint8_t k : std::initializer_list<uint8_t>{0, 1, 5, 8, 0x10}) CHECK(m(true, k).win == "Empire_Win_Space");
     CHECK(m(true, 0).finale == "Empire_Win_Land");
     const game::CampaignEndMovies off = m(false, 3);
     CHECK(off.win.empty() && off.finale.empty() && off.finale2.empty() && off.post_credits.empty());
