@@ -128,6 +128,8 @@ public:
     void init(const ComponentTable& table, const TextureAtlas& atlas, FontCache& fonts, const TextDatabase* text = nullptr);
     void set_config(const TooltipConfig& c) { cfg_ = c; }
     const TooltipConfig& config() const { return cfg_; }
+    // #727 (0x9db00 [H]): the Droid Log / a tech tree dialog is open - hint_anchor adds Droid_Encyclopedia_Offset.
+    void set_holocron_open(bool open) { holocron_open_ = open; }
     // What the cursor is over this frame (a HUD component and / or a world object; -1 / 0 = nothing), called once per
     // frame. HUD_GAPS §2.2: the countdown (cfg.encyclopedia_wait(): 750 ms, 4000 ms with delay_tooltips) restarts
     // whenever the subject changes or is lost; when it expires the pop-up is created for that subject (shown_*) and
@@ -173,6 +175,7 @@ private:
     FontCache* fonts_ = nullptr;
     const TextDatabase* text_ = nullptr;
     TooltipConfig cfg_;
+    bool holocron_open_ = false;
     int32_t component_ = -1;
     uint32_t object_ = 0;
     double since_ = 0.0;

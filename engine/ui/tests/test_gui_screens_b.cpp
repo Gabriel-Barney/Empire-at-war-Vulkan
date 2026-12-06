@@ -152,6 +152,16 @@ void test_encyclopedia_fade_anchor() {
         // No hint bone: [port] the galactic bone's base-canvas place.
         const Vec2f at3 = enc.hint_anchor(HudLayout{}, cv);
         CHECK(near(at3.x, -512.0f + 65.0f) && near(at3.y, -384.0f + 309.0f));
+        // #727 Droid_Encyclopedia_Offset: with the Droid Log / a tech tree open the anchor moves by the offset.
+        // ledger: verifies GameConstants.Droid_Encyclopedia_Offset
+        TooltipConfig dc = enc.config();
+        dc.droid_encyclopedia_offset = {24.0f, -179.0f};
+        enc.set_config(dc);
+        enc.set_holocron_open(true);
+        const Vec2f at4 = enc.hint_anchor(HudLayout{}, cv);
+        CHECK(near(at4.x, at3.x + 24.0f) && near(at4.y, at3.y - 179.0f));
+        enc.set_holocron_open(false);
+        CHECK(near(enc.hint_anchor(HudLayout{}, cv).x, at3.x));
     }
     // #1030 (0x308890 zoomed [H]): the close-up's pinned copy draws with no hover (the panel stays Hidden), at full alpha, in
     // the zoomed_back layer, its bottom-left at the planet_info anchor + zoomed_back Default_Offset (-132, 30).

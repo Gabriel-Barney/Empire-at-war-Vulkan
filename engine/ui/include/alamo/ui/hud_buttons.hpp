@@ -183,6 +183,9 @@ struct TooltipConfig {
     // _Icon_Y_Offset (the icon, +y up) and _Class_Y_Offset (the class line below the band). FoC 11 / 68 / 258 / 39 / -12 / 5.
     float enc_population_x = 11.0f, enc_name_x = 68.0f, enc_cost_x = 258.0f, enc_icon_x = 39.0f, enc_icon_y = -12.0f,
           enc_class_y = 5.0f;
+    // #727 (0x9db00 -> pop-up placement 0x308890 [H]): GameConstants Droid_Encyclopedia_Offset (FoC 24 -179), added to
+    // the pop-up's anchor while the Droid Log or a tech tree dialog is open [M: bone space, +y up, like the anchor].
+    Vec2f droid_encyclopedia_offset{24.0f, -179.0f};
     double encyclopedia_wait() const { return delay_tooltips ? long_encyclopedia_delay : encyclopedia_delay; }
 };
 // GameConstants Tooltip_Delay / Encyclopedia_Delay / Long_Encyclopedia_Delay (ms), Encyclopedia_Fade_Rate (/s) and

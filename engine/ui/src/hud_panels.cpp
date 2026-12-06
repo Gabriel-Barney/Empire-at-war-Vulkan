@@ -156,6 +156,7 @@ Vec2f EncyclopediaPanel::hint_anchor(const HudLayout& layout, const HudCanvas& c
     const CommandBarComponent* back = table_ ? table_->get(zoomed ? "zoomed_back" : "encyclopedia_back") : nullptr;
     if (!back && table_) back = table_->get("encyclopedia_back");
     if (back) at = {at.x + back->default_offset.x, at.y + back->default_offset.y};
+    if (holocron_open_) at = {at.x + cfg_.droid_encyclopedia_offset.x, at.y + cfg_.droid_encyclopedia_offset.y};  // #727
     return at;
 }
 

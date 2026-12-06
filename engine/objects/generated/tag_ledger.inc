@@ -1367,7 +1367,7 @@
 {"GameConstants", "Planet_Ability_Icon_Names", 0x1b, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Planet_Ability_Text_IDs", 0x1b, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Planet_Ability_RGBs", 0x12, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
-{"GameConstants", "Droid_Encyclopedia_Offset", 0xf, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "Droid_Encyclopedia_Offset", 0xf, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "ReinforcementOverlayGoodColor", 0x16, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "ReinforcementOverlayBadColor", 0x16, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Display_Bink_Movie_Frames", 0x0, LedgerState::OutOfScope, "docs/xml-scope.md \"Out-of-scope tag-ledger rows\": debug keys", 1, 1},
