@@ -5,7 +5,7 @@
     <Space_Model_Name>Mod_Corvette.alo</Space_Model_Name>
     <Tactical_Health>250</Tactical_Health>
     <Build_Cost_Credits>400</Build_Cost_Credits>
-    <Shield_Sub_Mesh>MOD_SHIELD</Shield_Sub_Mesh>
+    <Ignore_For_Reoptimization>Yes</Ignore_For_Reoptimization>
     <Fires_Forward>No</Fires_Forward>
   </SpaceUnit>
 </ModObjects>

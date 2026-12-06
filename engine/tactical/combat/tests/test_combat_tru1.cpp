@@ -161,11 +161,14 @@ void test_base_shield_state() {
     // Always_Off; the first evaluation has no delay; off -> on waits Base_Shield_Delay_Time after the last off service.
     {
         ShieldWorld s;
+        CHECK(s.w.sys->base_shield_look(1).state == 0);  // #733 never evaluated
         s.ticks(1);
         CHECK(s.on());  // first evaluation at the first tick, no delay
+        CHECK(s.w.sys->base_shield_look(1).state == 1 && !s.w.sys->base_shield_look(1).upgraded);
         s.w.sys->remove_base_power(0, 99);
         s.ticks(15);  // the next 15-frame service finds it unpowered
         CHECK(!s.on());
+        CHECK(s.w.sys->base_shield_look(1).state == 2 && s.w.sys->base_shield_look(2).state == 0);  // #733 (no unit 2)
         s.w.sys->add_base_power(0, 99);
         s.ticks(15);  // powered again; the wait counts from the last off service
         CHECK(!s.on());
@@ -266,6 +269,8 @@ void test_base_shield_upgrade_keys() {
     s.w.sys->add_base_shield_upgrade(0, 77, a);
     s.w.sys->add_base_shield_upgrade(0, 77, b);
     CHECK(s.w.sys->base_shield_upgraded(0) && !s.w.sys->base_shield_upgraded(1));
+    s.ticks(1);  // #733 the first evaluation sets the pack's upgraded byte (Shield_Upgraded_Color)
+    CHECK(s.w.sys->base_shield_look(1).state == 1 && s.w.sys->base_shield_look(1).upgraded);
     s.w.sys->remove_base_shield_upgrade(0, 77, a);
     CHECK(s.w.sys->base_shield_upgraded(0));  // the other ability of the same source is still there
     s.w.sys->remove_base_shield_upgrade(1, 77, b);  // another player's key: nothing

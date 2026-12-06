@@ -71,6 +71,9 @@ void fill_generic_record(const fx::Effect& e, const GenericLayout& layout, const
 // BendScale/DebugColor, Planet: Atmosphere/CityColor/AtmospherePower/CloudScrollRate).
 // `tex` is left zero (= kNoTexture, white slot 0, sampler slot 0); the caller fills the indices.
 MeshMaterial build_mesh_material(const fx::Effect& e, const ParamLookup& lookup);
+// #733 writes one parameter's value (any case) into its MeshMaterial field per the same table; false when the name has
+// none. The first `count` components of `value` go in (UVOffset: x, y).
+bool set_mesh_material_param(MeshMaterial& m, std::string_view name, const float4& value);
 
 // Global deduplicated MaterialTable: one record per distinct content, insertion order (index =
 // first insertion). Content hash is FNV-1a over the record bytes (deterministic).
