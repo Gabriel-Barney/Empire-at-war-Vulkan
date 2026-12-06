@@ -116,6 +116,8 @@ public:
     // space 5 s / -3.0).
     float elevated_vulnerability_duration(bool space) const { return space ? space_elev_vuln_secs_ : elev_vuln_secs_; }
     float elevated_vulnerability_factor(bool space) const { return space ? space_elev_vuln_factor_ : elev_vuln_factor_; }
+    // #725 (0x3615d0 [H]): GC Multiplayer_Losing_Team_Bonus_Credit_Percentage (+0x5c0, FoC 0.08; absent: 0 [port], no bonus).
+    float losing_team_bonus_pct() const { return losing_team_bonus_pct_; }
     // mcx4 tac2 (MCX4_T10_RE_ANSWERS §19, A1_READINGS §35.2 state 4 [H]): GC Skirmish_Reinforcement_Delay_Frames (+0x117e8,
     // ctor and FoC 90), the base entry of a player's reinforcement-time list (player +0x230).
     int32_t skirmish_reinforcement_delay_frames() const { return skirmish_reinforce_delay_; }
@@ -310,6 +312,7 @@ private:
     bool use_reinforcement_points_ = true;
     float allow_reinforcement_fraction_ = 0.0f;
     float space_reinforcement_sweep_ = 200.0f;
+    float losing_team_bonus_pct_ = 0.0f;
     float elev_vuln_secs_ = 15.0f, elev_vuln_factor_ = -3.0f, space_elev_vuln_secs_ = 15.0f, space_elev_vuln_factor_ = -3.0f;
     int32_t skirmish_reinforce_delay_ = 90;
     float override_death_persistence_ = 0.0f;

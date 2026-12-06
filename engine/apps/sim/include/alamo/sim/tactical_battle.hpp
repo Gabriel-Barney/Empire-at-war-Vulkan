@@ -3410,6 +3410,8 @@ private:
         IncomeStreamDef def;  // parse_income_stream (mcx4 t10 / tac2, MCX4_T09_RE_ANSWERS Q10 [H])
     };
     std::vector<SkIncome> sk_income_;
+    std::vector<float> sk_frame_income_;  // #725 this frame's income-stream pay per player (retail player +0x7c)
+    void sk_losing_team_bonus(const TacticalMode& mode);
     const IncomeStreamDef& sk_income_of(uint32_t type);
     // #574: per-type Bounty_On_Faction_Ability data (parsed on first use, by type), and the kill bounty
     // (tactical_battle_bounty.cpp; 0x392600's tactical branch [H]) of a dying battle unit `victim` whose killer is
@@ -3786,6 +3788,21 @@ float income_stream_pay(float base_value, float base_interval, std::span<const I
 // the whole pay; mode 1 the owner s = clamp(pay x owner_share, 0, pay), every other (pay - s) / N (N counts the owner);
 // mode 0 pay / N. Shares <= 0 are not paid in mode 1 (returned as 0).
 float income_share(uint8_t mode, float owner_share, int32_t owner, int32_t recipient, size_t recipients, float pay);
+// #725 (0x3615d0 [H], every skirmish frame from 0x3639d0): GameConstants Multiplayer_Losing_Team_Bonus_Credit_Percentage.
+// `players` are the playable players in index order with this frame's income-stream pay. They form groups: the first
+// seeds A, a player allied with A[0] joins A, else B (seeded by the first such player, then its allies), else C. Nothing
+// is paid unless A, B and C are all non-empty and every C member is allied with C[0] (two teams, or four or more
+// alliances: no bonus), or when every group's sum S is 0. The top group (largest S) gets nothing; each other group G gets
+// X = (S_top - S_G) x pct when `group_paid(G's first player)` (space: an ally of it owns a DUMMY_STAR_BASE object):
+// all of X to a one-member group, else each member (S_G > 0 ? 1 - income / S_G : 1 / n) x X (these weights sum to n - 1,
+// so a group of 3+ is paid more than X - retail's rule, kept). Returns (player, credits) in payment order, amounts > 0.
+struct LosingTeamPlayer {
+    int32_t player = -1;
+    float income = 0.0f;
+};
+std::vector<std::pair<int32_t, float>> losing_team_bonus(std::span<const LosingTeamPlayer> players,
+                                                         const std::function<bool(int32_t, int32_t)>& allied, float pct,
+                                                         const std::function<bool(int32_t)>& group_paid);
 // Apply 0x703fe0 / remove 0x7046e0: a mod of `mod_owner` modifies a stream of `stream_type` owned by `stream_owner` with
 // recipients `recipients` when it targets that source type, the mod owner is one of the recipients, and either
 // Affects_All_Allied_Sources is set or the two owners are the same.

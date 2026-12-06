@@ -1092,6 +1092,49 @@ std::string bounty_patch(std::string t) {
 // parse; then a land battle: the Underworld (1) crushes an Empire (0) trooper and is paid round(1.75 x 10) = 18 (17.5,
 // half away from zero), nobody else; the Empire crushes an Underworld trooper and nobody is paid (no Empire-held ability
 // names the Underworld).
+// #725 (0x3615d0 [H]): the skirmish losing-team bonus.
+// ledger: verifies GameConstants.Multiplayer_Losing_Team_Bonus_Credit_Percentage
+void test_losing_team_bonus() {
+    // teams: 0,1 -> team 0; 2 -> team 1; 3,4,5 -> team 2; 6 -> team 3
+    const int team[] = {0, 0, 1, 2, 2, 2, 3};
+    const auto allied = [&](int32_t a, int32_t b) { return team[a] == team[b]; };
+    const auto yes = [](int32_t) { return true; };
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+    // three one-player teams, incomes 10 / 6 / 0: 0.32 and 0.80 (Multiplayer_Losing_Team_Bonus_Credit_Percentage 0.08)
+    const auto one = [&](float a, float b, float c) {
+        const LosingTeamPlayer p[] = {{0, a}, {2, b}, {3, c}};
+        return losing_team_bonus(p, allied, 0.08f, yes);
+    };
+    auto r = one(10, 6, 0);
+    CHECK(r.size() == 2 && r[0].first == 2 && near(r[0].second, 0.32f) && r[1].first == 3 && near(r[1].second, 0.8f));
+    CHECK(one(0, 0, 0).empty() && one(5, 5, 5).empty());
+    {  // two teams: nothing; a fourth alliance: nothing
+        const LosingTeamPlayer two[] = {{0, 10}, {2, 0}};
+        const LosingTeamPlayer four[] = {{0, 10}, {2, 0}, {3, 0}, {6, 0}};
+        CHECK(losing_team_bonus(two, allied, 0.08f, yes).empty() && losing_team_bonus(four, allied, 0.08f, yes).empty());
+    }
+    {  // A = [6, 4], B = [7], C = [2, 1]: B 0.24; C's 0.56 split 1/3 / 2/3
+        const LosingTeamPlayer p[] = {{0, 6}, {1, 4}, {2, 7}, {3, 2}, {4, 1}};
+        r = losing_team_bonus(p, allied, 0.08f, yes);
+        CHECK(r.size() == 3 && r[0].first == 2 && near(r[0].second, 0.24f) && near(r[1].second, 0.56f / 3.0f) &&
+              near(r[2].second, 0.56f * 2.0f / 3.0f));
+    }
+    {  // a three-member group: each (1 - 1/3) of the pool (retail's overpay); all-zero incomes: 1/n each
+        const LosingTeamPlayer p[] = {{0, 10}, {2, 10}, {3, 1}, {4, 1}, {5, 1}};
+        r = losing_team_bonus(p, allied, 0.08f, yes);
+        CHECK(r.size() == 3 && near(r[0].second, 0.56f * 2.0f / 3.0f));
+        const LosingTeamPlayer z[] = {{0, 10}, {2, 10}, {3, 0}, {4, 0}, {5, 0}};
+        r = losing_team_bonus(z, allied, 0.08f, yes);
+        CHECK(r.size() == 3 && near(r[0].second, 0.8f / 3.0f));
+    }
+    {  // space: a group with no allied station gets nothing, the others are still paid
+        const auto no_mid = [](int32_t first) { return first != 2; };
+        const LosingTeamPlayer p[] = {{0, 10}, {2, 6}, {3, 0}};
+        r = losing_team_bonus(p, allied, 0.08f, no_mid);
+        CHECK(r.size() == 1 && r[0].first == 3);
+    }
+}
+
 void test_tactical_bounty() {
     const BountyEntry none[] = {{1, 0.0f}};
     const BountyEntry mixed[] = {{2, 0.25f}, {1, 1.5f}, {1, 0.5f}, {3, -0.5f}};
@@ -1705,6 +1748,7 @@ int main() {
     test_death_explosions_end();
     std::printf("mcx4 tac2: income streams\n");
     test_income_streams();
+    test_losing_team_bonus();
     std::printf("#574: the tactical kill bounty (Bounty_On_Faction_Ability)\n");
     test_tactical_bounty();
     std::printf("#542: a non-fighting player's corruption upgrade pays its kill bounty\n");

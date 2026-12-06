@@ -91,6 +91,8 @@ BattleCatalog::BattleCatalog(const objects::GameObjectTypes& types, const FilePr
             constants->get_float("Space_Reinforcement_Collision_Check_Distance", space_reinforcement_sweep_);  // #1169
         // mcx4 tac2 (MCX4_T10_RE_ANSWERS §16, §19, §18)
         elev_vuln_secs_ = constants->get_float("Elevated_Vulnerability_Duration", elev_vuln_secs_);
+        // ledger: consumes GameConstants.Multiplayer_Losing_Team_Bonus_Credit_Percentage
+        losing_team_bonus_pct_ = constants->get_float("Multiplayer_Losing_Team_Bonus_Credit_Percentage", losing_team_bonus_pct_);
         elev_vuln_factor_ = constants->get_float("Elevated_Vulnerability_Factor", elev_vuln_factor_);
         space_elev_vuln_secs_ = constants->get_float("Space_Elevated_Vulnerability_Duration", space_elev_vuln_secs_);
         space_elev_vuln_factor_ = constants->get_float("Space_Elevated_Vulnerability_Factor", space_elev_vuln_factor_);
