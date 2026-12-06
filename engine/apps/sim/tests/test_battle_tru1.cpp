@@ -909,8 +909,30 @@ void test_land(const Data& d) {
 
 }  // namespace
 
+// ledger: verifies GameConstants.Terrain_Resurface_Rand
+void test_ttm_cell_draw() {
+    // #734 0x1341e0 [H]: one Get_Int(1, Terrain_Resurface_Rand) per stamp cell. FoC's 2 is one LCG step (the #498 trace
+    // runs); 1 draws nothing; 3 rejects values above the range, so a cell can take more than one step.
+    SimRng a(1234), b(1234);
+    const int32_t n = TacticalBattle::ttm_cell_draw(a, 2);
+    CHECK(n >= 1 && n <= 2 && a.draws() == 1 && n == 1 + static_cast<int32_t>(b.next15() & 1u));
+    SimRng c(1234);
+    CHECK(TacticalBattle::ttm_cell_draw(c, 1) == 1 && c.draws() == 0);
+    SimRng e(0);
+    uint64_t extra = 0;
+    for (int i = 0; i < 200; ++i) {
+        const uint64_t before = e.draws();
+        const int32_t v = TacticalBattle::ttm_cell_draw(e, 3);
+        CHECK(v >= 1 && v <= 3);
+        extra += e.draws() - before - 1;
+    }
+    CHECK(extra > 0);  // a value 3 (mask 3, range 2) is redrawn
+}
+
 int main() {
     const auto d = make_data();
+    std::printf("terrain stamp: Terrain_Resurface_Rand draws\n");
+    test_ttm_cell_draw();
     std::printf("space: retreat jump-out flight, debris\n");
     test_space(*d);
     std::printf("land: indigenous spawners\n");

@@ -136,6 +136,9 @@ public:
     float tree_collidable_threshold(bool space) const { return space ? space_collidable_cull_ : land_collidable_cull_; }
     float tree_avoidance_threshold(bool space) const { return space ? space_large_ship_cull_ : kDefaultTreeThreshold; }
     static constexpr float kDefaultTreeThreshold = 500.0f;  // SpatialTreeConfig::large_threshold
+    // #734 GameConstants Terrain_Resurface_Rand (+0x11790): the upper bound of the terrain-texture stamp's per-cell
+    // Get_Int(1, Rand) (0x624310 -> 0x1341e0 [H]; TacticalBattle::bt_ttm_stamp).
+    int32_t terrain_resurface_rand() const { return terrain_resurface_rand_; }
     // OI tactical: CombatConfig defaults from GameConstants (tc::apply_game_constants: low-health threshold, melee cutoff,
     // opportunity-fire cutoff, diminishing-firepower curve); the battle sets mode / health multipliers on top.
     const tactical::combat::CombatConfig& combat_config() const { return combat_config_; }
@@ -331,6 +334,8 @@ private:
     // GameConstants *_Grid_Cull_Size (FoC 64 / 500 / 500); [L] the ctor default is not traced: 500, the no-bounds value.
     float land_collidable_cull_ = kDefaultTreeThreshold, space_collidable_cull_ = kDefaultTreeThreshold;
     float space_large_ship_cull_ = kDefaultTreeThreshold;
+    // [port] FoC's 2 when the data lacks it (the GameConstants ctor default is not traced).
+    int32_t terrain_resurface_rand_ = 2;
     tactical::combat::CombatConfig combat_config_;  // OI tactical
     TransitionConstants transition_;                // battle host
     const FileProvider* files_ = nullptr;           // battle host: model reads

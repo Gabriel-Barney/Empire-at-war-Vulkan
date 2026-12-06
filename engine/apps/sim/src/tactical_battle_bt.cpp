@@ -926,18 +926,20 @@ std::optional<TacticalBattle::MapUnitAiStamps> TacticalBattle::take_unit_ai_stam
 void TacticalBattle::bt_ttm_stamp(const objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id, SimRng& rng) {
     // #498: TerrainTextureModificationBehaviorClass vf10 (0x624310 [H]) after the base initialise: the texture stamp 0x1341e0
     // walks its rectangle in 10-unit steps (x, then y, both from 0 to the extent inclusive, float accumulation) and makes
-    // one synced Get_Int(1, N) per cell (0x1ffb40). The values only pick texture cells; the trace's runs (196 = 14 x 14,
-    // 225 = 15 x 15) show one LCG step per cell [M: N a power of two, no rejection step], drawn here as next15.
+    // one synced Get_Int(1, N) per cell (0x1ffb40), N = GameConstants Terrain_Resurface_Rand (#734 [H]; ttm_cell_draw).
+    // The values only pick texture cells; the trace's runs (196 = 14 x 14, 225 = 15 x 15) show one LCG step per cell with
+    // FoC's N = 2.
     static const objects::BehaviorTypeId kTtm = objects::behavior_type_id("TERRAIN_TEXTURE_MODIFICATION");
     if (id != kTtm || kTtm == objects::kNoBehavior || !catalog_) return;
     const objects::GameObjectTypes& types = catalog_->types();
     const objects::TypeIndex t = st.type(h);
     if (t >= types.size()) return;
+    const int32_t resurface_rand = catalog_->terrain_resurface_rand();
     const auto stamp = [&](float x_extent, float y_extent) {
         if (!(0.0f <= x_extent)) return;
         for (float x = 0.0f; x <= x_extent; x = x + 10.0f)
             for (float y = 0.0f; 0.0f <= y_extent && y <= y_extent; y = y + 10.0f) {
-                (void)rng.next15();
+                (void)ttm_cell_draw(rng, resurface_rand);
                 ++map_stats_.ttm_draws;
             }
     };

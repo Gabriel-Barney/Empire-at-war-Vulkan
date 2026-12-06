@@ -2316,6 +2316,14 @@ private:
     // DUMMY_SPECIAL_WEAPON_SOURCE object (else the map origin), when the type's Special_Weapon_Index >= 0. Returns the count.
     uint32_t bt_standalone_space_weapons(TacticalMode& mode);
     void bt_ttm_stamp(const objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id, SimRng& rng);  // #498
+public:
+    // #734 one cell of the terrain-texture stamp 0x1341e0 [H]: n = Get_Int(1, Terrain_Resurface_Rand) from the synced
+    // stream (0x1ffb40, SimRng::range_int: no draw when the bounds are equal, rejection steps when the range + 1 is not a
+    // power of two). A cell with n > 1 is a repaint candidate. [port] The repaint itself (the cell's texture byte becomes
+    // the material where the cell normal's z >= 1 - Terrain_Resurface_Tolerance) is not made: no port terrain texture
+    // changes after the load, so only the draws are kept in step.
+    static int32_t ttm_cell_draw(SimRng& rng, int32_t resurface_rand) { return rng.range_int(1, resurface_rand); }
+private:
     // --- SPAWN_INDIGENOUS_UNITS and DEBRIS (TRU1_C_RE §1 / §3; tactical_battle_spawners.cpp) ---
     struct IndigenousSpawner {
         objects::ObjectId id = objects::kNoObjectId;
