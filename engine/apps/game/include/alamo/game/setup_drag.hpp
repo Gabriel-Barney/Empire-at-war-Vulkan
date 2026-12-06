@@ -31,6 +31,14 @@ SetupDragPoint setup_drag_point(const SetupDrag& d, float ground_x, float ground
 bool setup_drag_valid(const tactical::fog::FogGrid* owner_grid, float x, float y);
 // Command 31 SetupPhaseMove: object, x, y, z, angle (degrees).
 commands::EventData setup_move_event(uint32_t unit, const SetupDragPoint& p, float facing_deg);
+// #1281 (0x3bd840 / 0x3bded0, 0x3bf660 [H]): the invalid-drag tint. The dragged unit on an invalid spot carries the steady
+// Color_Flash (light mode 1, SetupPhaseInvalidDragColor, duration 1e18); on a valid spot mode 0; the drag's end clears it.
+// `tinted` = the unit tinted now (0 none), `unit` = the dragged unit (0 none). Clear `clear` then start `start` (0 = none).
+struct SetupTintStep {
+    uint32_t clear = 0, start = 0, tinted = 0;
+};
+SetupTintStep setup_drag_tint(uint32_t tinted, uint32_t unit, bool valid);
+inline constexpr float kSetupTintDuration = 1.0e18f;  // 0x3bd840: the record never runs out while the drag holds
 // The yaw in degrees of a facing vector (atan2(y, x)); 0 for a zero vector.
 float facing_degrees(float fx, float fy);
 

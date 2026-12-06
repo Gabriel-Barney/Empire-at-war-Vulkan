@@ -397,6 +397,8 @@ HudConstants hud_constants_from(const data::XmlNode& root) {
     parse_rgba8(last("Right_Queue_Tint"), c.right_queue_tint);
     parse_rgba8(last("ReinforcementOverlayGoodColor"), c.reinforcement_overlay_good);
     parse_rgba8(last("ReinforcementOverlayBadColor"), c.reinforcement_overlay_bad);
+    // ledger: consumes GameConstants.SetupPhaseInvalidDragColor
+    parse_rgba8(last("SetupPhaseInvalidDragColor"), c.setup_invalid_drag_color);
     parse_rgba8(last("Good_Ground_Color_Tint"), c.good_ground_tint);
     parse_rgba8(last("High_Ground_Color_Tint"), c.high_ground_tint);
     parse_rgba8(last("Slow_Ground_Color_Tint"), c.slow_ground_tint);

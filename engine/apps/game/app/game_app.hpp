@@ -686,6 +686,7 @@ private:
     std::optional<render::JamBlob> reinforce_blob_;  // the drop-point preview blob (green valid / red invalid)
     std::optional<game::SetupDrag> setup_drag_;      // #1291 the held land setup-phase drag (app_input)
     bool setup_drag_valid_ = false;                  // #1291 its drop point is not fogged for the owner (0x3bd840)
+    uint32_t setup_tinted_ = 0;                      // #1281 the unit carrying the invalid-drag tint (0 none)
     // #731 the reinforcement-point region rings (ui::ReinforceRegions, docs/re/REINFORCE_REGION.md): this frame's rings,
     // drawn with the selection circles.
     ui::ReinforceRegions reinforce_regions_;

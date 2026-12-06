@@ -230,6 +230,9 @@ struct HudConstants {
     // values as the defaults, the exe's own not traced.
     Rgba8 reinforcement_overlay_good{0, 128, 0, 128};  // ReinforcementOverlayGoodColor
     Rgba8 reinforcement_overlay_bad{128, 0, 0, 128};   // ReinforcementOverlayBadColor
+    // #1281 the land setup-phase drag (0x3bd840 / 0x3bded0 [H], GC +0x114c): a unit dragged to an invalid spot carries a
+    // steady Color_Flash light record in this colour. [port] FoC's value as the default; the light takes it / 255 [M].
+    Rgba8 setup_invalid_drag_color{200, 0, 0, 0};      // SetupPhaseInvalidDragColor
     // #731 the ground colour tints (ground_tint.hpp, 0x5ee820 [H]; GC +0x115c / +0x117c / +0x118c / +0x119c / +0x11ac).
     // [port] FoC's values as the defaults, the exe's own not traced; the light effect takes them / 255 [M].
     Rgba8 good_ground_tint{0, 255, 0, 255};      // Good_Ground_Color_Tint

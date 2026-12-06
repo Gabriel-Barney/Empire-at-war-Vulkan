@@ -1551,6 +1551,20 @@ void App::battle_input() {
             }
             if (setup_drag_ && !lb.down) setup_drag_.reset();
         }
+        // #1281 the invalid-drag tint (0x3bd840 / 0x3bded0; 0x3bf660 clears it at the drag's end) [port: on the unit where
+        // it stands, as the drag has no preview]
+        const game::SetupTintStep ts = game::setup_drag_tint(setup_tinted_, setup_drag_ ? setup_drag_->unit : 0u, setup_drag_valid_);
+        if (ts.clear) bview_.clear_light_pulse(ts.clear);
+        if (ts.start) {
+            render::LightPulse p;
+            p.type = 1;  // Color_Flash
+            p.c1[0] = hud_consts_.setup_invalid_drag_color.r / 255.0f;
+            p.c1[1] = hud_consts_.setup_invalid_drag_color.g / 255.0f;
+            p.c1[2] = hud_consts_.setup_invalid_drag_color.b / 255.0f;
+            p.duration = game::kSetupTintDuration;
+            bview_.set_light_pulse(ts.start, p, now_s_);
+        }
+        setup_tinted_ = ts.tinted;
     }
     bool order_input = !drop_click && !targeted && !world_blocked && !bombing_click && !sw_click && !picks_.holds_orders() &&
                        !setup_drag_held;

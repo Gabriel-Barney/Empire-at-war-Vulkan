@@ -1162,7 +1162,7 @@
 {"GameConstants", "LandFOWColor", 0x16, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "SpaceReinforceFOWColor", 0x16, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "SetupPhaseFOWColor", 0x16, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
-{"GameConstants", "SetupPhaseInvalidDragColor", 0x16, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "SetupPhaseInvalidDragColor", 0x16, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "SetupPhaseCountdownSeconds", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "SpaceFOWHeight", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Good_Ground_Color_Tint", 0x16, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
