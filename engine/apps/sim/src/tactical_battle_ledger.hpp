@@ -204,7 +204,7 @@
     REBUILT(pad_restore_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(pad_start_types_, "#916: setup() takes it from the planet's records; a rebuild gets the saved battle's list from the host (battles chunk v6)") \
     DERIVED(map_preplaced_, "#334 t03: scratch of the map load, consumed and cleared by setup's bt_pad_restore") \
-    DERIVED(sk_income_, "per-type cache (filled from type data on first use)") \
+    DERIVED(sk_income_, "per-type cache (filled from type data on first use)")     DERIVED(sk_frame_income_, "#725: this frame's income-stream pay per player, zeroed and refilled by sk_income every frame") \
     DERIVED(bounty_defs_, "#574: per-type Bounty_On_Faction cache (filled from type data on first use)") \
     SAVED(bt_removals_, state, "unhashed: follow-up candidate (#797): removal records the battle end reads (unit_losses, object_removed)") \
     SAVED(bt_landing_, state, "unhashed: follow-up candidate (#797): landing points") \
