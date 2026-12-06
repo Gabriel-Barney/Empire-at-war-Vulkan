@@ -541,6 +541,7 @@ game::SimGateInput App::sim_gate_input() const {
     in.story_summary_open = story_summary_open_;
     // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q6): a Pause_Game_While_Playing movie holds the game mode while it plays.
     in.movie_pauses_game = (full_movie_.playing() && full_movie_.pauses_game()) || (advisor_movie_.playing() && advisor_movie_.pauses_game());
+    in.battle_zoom = battle_dolly_;  // #1250
     in.load_intro = load_intro_frames_ > 0;
     in.demo_session = demo_session();  // OI host: the attract demo behind the main menu
     in.attract_idle = in.demo_session && attract_.idle_paused();
@@ -961,6 +962,7 @@ void App::galactic_input() {
     }
     if ((!opt_.hidden || !opt_.smoke.empty()) && wheel_to_camera) gview_.camera().update(input_, ui_.bindings, dt_);
     gview_.camera().step(dt_);
+    battle_dolly_step();  // #1250
     const uint32_t planet_before_input = selected_planet_;  // LOCK_PLANET_SELECTION restores it below
     const ui::CameraParams cp = gview_.camera_params(w, h);
     ui::OrderContext ctx;

@@ -637,6 +637,54 @@ void test_parse() {
           u.strategic.deceleration == 2.0f);
 }
 
+// #1250 (galactic camera update 0x44a3f0 / 0x44a1a0 [H]): the dolly into a fought battle - GMC_Battle_Zoom_Time 1.0,
+// GMC_Battle_Fade_Time 0.75 (FoC), pullback 700, pitch 30 down.
+void test_battle_dolly() {
+    CHECK(battle_dolly_curve(0.0f) == 0.0f && near(battle_dolly_curve(0.125f), 0.2f, 1e-6f));
+    CHECK(near(battle_dolly_curve(0.25f), 0.4f, 1e-6f) && near(battle_dolly_curve(1.0f), 1.0f, 1e-6f));
+    CHECK(near(battle_dolly_curve(0.5f), 0.4f + (0.5f - 0.125f - 0.21875f) * 1.6f / 0.75f, 1e-6f));
+    CHECK(battle_dolly_curve(-1.0f) == 0.0f && near(battle_dolly_curve(3.0f), 1.0f, 1e-6f));
+    for (float f = 0.0f; f < 1.0f; f += 0.01f) CHECK(battle_dolly_curve(f + 0.01f) >= battle_dolly_curve(f));
+    GalacticCameraController g;
+    g.set_look_at({0, 0, 0});  // the look-at on the scroll plane (z 10)
+    g.zoom_to_planet({500, 0, 10}, 20.0f);  // whatever the camera showed: the dolly starts from the constants' pose
+    g.step(1.0f);
+    g.start_battle_dolly({1000, 0, 10});
+    CHECK(g.battle_dolly() && !g.battle_dolly_done() && g.battle_fade_alpha() == 0.0f);
+    // from the zoom pose's look-at (planet + offset 1.05 r: z 31) moved onto the planet's plane
+    CHECK(near(g.look_at().x, 500.0f) && near(g.look_at().z, 10.0f) && near(g.pullback(), 700.0f) && near(g.pitch_deg(), 30.0f));
+    g.step(0.125f);  // f 0.125: c 0.2
+    CHECK(near(g.look_at().x, 600.0f, 1e-2f) && near(g.pullback(), 700.0f * 0.85f, 1e-2f) && near(g.pitch_deg(), 30.0f * 0.85f, 1e-3f));
+    CHECK(g.battle_fade_alpha() == 0.0f);
+    g.step(0.125f);  // t 0.25: t + 0.75 >= 1, the fade starts (0.75 x 0.75 = 0.5625 s)
+    CHECK(g.battle_fade_alpha() == 0.0f && !g.battle_dolly_done());
+    g.step(0.28125f);  // half the fade
+    CHECK(near(g.battle_fade_alpha(), 0.5f, 1e-4f) && !g.battle_dolly_done());
+    InputState in;
+    Bindings keys;
+    g.update(in, keys, 0.1f);  // input does not move the dolly (nor advance it)
+    CHECK(near(g.battle_fade_alpha(), 0.5f, 1e-4f));
+    g.step(0.36f);  // t 0.89125: (1 - c) x 500 > 5 still (done from f ~0.903)
+    CHECK(g.battle_fade_alpha() == 1.0f && !g.battle_dolly_done());
+    g.step(0.08f);  // t 0.97125: within 5, done; the look-at snaps onto the planet (+0x50 := +0x44)
+    CHECK(g.battle_dolly_done() && near(g.look_at().x, 1000.0f, 1e-2f) && near(g.pullback(), 175.0f, 1.0f) && near(g.pitch_deg(), 7.5f, 0.05f));
+    g.end_battle_dolly();  // back to the pose from before
+    CHECK(!g.battle_dolly() && g.battle_fade_alpha() == 0.0f && g.zoomed() && near(g.pullback(), 60.0f));
+    // a look-at already within 5 of the planet: done at once, no fade
+    g.start_battle_dolly({g.look_at().x + 3.0f, g.look_at().y, 10.0f});
+    CHECK(g.battle_dolly_done() && g.battle_fade_alpha() == 0.0f);
+    g.end_battle_dolly();
+    // the constants
+    const char* gc = R"(<GameConstants>
+  <GMC_Battle_Zoom_Time>2.0</GMC_Battle_Zoom_Time>
+  <GMC_Battle_Fade_Time>0.5</GMC_Battle_Fade_Time>
+</GameConstants>)";
+    const data::XmlDocument gdoc = data::XmlDocument::parse(std::string_view(gc), "gc.xml");
+    const UiConstants u = parse_ui_constants(gdoc.root());
+    CHECK(u.galactic.battle_zoom_time == 2.0f && u.galactic.battle_fade_time == 0.5f);
+    CHECK(UiConstants{}.galactic.battle_zoom_time == 1.0f && UiConstants{}.galactic.battle_fade_time == 0.75f);
+}
+
 // ---- picking -----------------------------------------------------------------------------------------
 tactical::Aabb cube(float x, float y, float z, float r) { return {{x - r, y - r, z - r}, {x + r, y + r, z + r}}; }
 
@@ -2048,6 +2096,7 @@ int main() {
     test_camera();
     test_camera_p1();
     test_camera_margin();  // #297
+    test_battle_dolly();   // #1250
     test_camera_keys();  // #47 t11
     test_parse();
     test_picking();

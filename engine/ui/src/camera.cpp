@@ -259,6 +259,8 @@ UiConstants parse_ui_constants(const data::XmlNode& g) {
     read_f(g, "GMC_ZoomedPullbackPlanetRadiusFraction", c.zoomed_pullback_radius_fraction);
     read_v3(g, "GMC_ZoomedPositionOffsetPlanetRadiusFractions", c.zoomed_offset_radius_fractions);
     read_f(g, "GMC_ZoomTime", c.zoom_time);
+    read_f(g, "GMC_Battle_Zoom_Time", c.battle_zoom_time);  // #1250
+    read_f(g, "GMC_Battle_Fade_Time", c.battle_fade_time);
     read_f(g, "Galactic_Right_Button_Scroll_Speed_Factor", c.right_button_scroll_factor);
     read_f(g, "Galactic_Scroll_Plane", c.scroll_plane);
     read_v3(g, "Starting_Galactic_Camera_Position", c.start_position);
@@ -875,6 +877,43 @@ void GalacticCameraController::zoom_out() {
 }
 void GalacticCameraController::step(float dt) {
     if (t_anim_ < 1.0f) t_anim_ = c_.zoom_time > 0.0f ? clampf(t_anim_ + dt / c_.zoom_time, 0.0f, 1.0f) : 1.0f;
+    if (dolly_ && !dolly_done_) {
+        // 0x44a3f0: f from the wall time since the start; the fade starts the first update with t + Fade >= Zoom
+        dolly_t_ += dt > 0.0f ? dt : 0.0f;
+        if (dolly_fade_start_ < 0.0f && c_.battle_zoom_time <= dolly_t_ + c_.battle_fade_time) dolly_fade_start_ = dolly_t_;
+        const float f = c_.battle_zoom_time > 0.0f ? dolly_t_ / c_.battle_zoom_time : 1.0f;
+        dolly_c_ = battle_dolly_curve(f);
+        const float dx = dolly_to_.x - dolly_from_.x, dy = dolly_to_.y - dolly_from_.y, dz = dolly_to_.z - dolly_from_.z;
+        if ((1.0f - dolly_c_) * std::sqrt(dx * dx + dy * dy + dz * dz) <= 5.0f) dolly_done_ = true;
+    }
+}
+
+float battle_dolly_curve(float f) {
+    f = clampf(f, 0.0f, 1.0f);
+    if (f > 0.25f) return 0.4f + ((f - f * f / 2.0f) - 0.25f + 0.03125f) * 1.6f / 0.75f;
+    return f * 1.6f;
+}
+void GalacticCameraController::start_battle_dolly(Vec3 planet) {
+    // 0x44a1a0: from the camera's look-at (its view ray on the planet's plane) to the planet; the first update measures
+    // the remaining distance (a look-at already on the planet ends it at once)
+    dolly_from_ = blended().look;
+    dolly_from_.z = planet.z;
+    dolly_to_ = planet;
+    dolly_ = true;
+    dolly_done_ = false;
+    dolly_t_ = 0.0f;
+    dolly_c_ = 0.0f;
+    dolly_fade_start_ = -1.0f;
+    step(0.0f);
+}
+void GalacticCameraController::end_battle_dolly() {
+    dolly_ = dolly_done_ = false;
+    dolly_fade_start_ = -1.0f;
+}
+float GalacticCameraController::battle_fade_alpha() const {
+    if (!dolly_ || dolly_fade_start_ < 0.0f) return 0.0f;
+    const float d = 0.75f * c_.battle_fade_time;
+    return d > 0.0f ? clampf((dolly_t_ - dolly_fade_start_) / d, 0.0f, 1.0f) : 1.0f;
 }
 
 GalacticCameraController::Pose GalacticCameraController::free_pose() const {
@@ -887,6 +926,12 @@ GalacticCameraController::Pose GalacticCameraController::zoom_pose() const {
             r * c_.zoomed_pullback_radius_fraction};
 }
 GalacticCameraController::Pose GalacticCameraController::blended() const {
+    if (dolly_) {  // #1250: the battle dolly's pose
+        const float c = dolly_c_, k = 1.0f - 0.75f * c;
+        const auto lerp = [c](float a, float b) { return a + (b - a) * c; };
+        const Vec3 look = dolly_done_ ? dolly_to_ : Vec3{lerp(dolly_from_.x, dolly_to_.x), lerp(dolly_from_.y, dolly_to_.y), lerp(dolly_from_.z, dolly_to_.z)};
+        return {look, -c_.initial_pitch_deg * k, c_.initial_pullback * k};
+    }
     const Pose to = zoomed_ ? zoom_pose() : free_pose();
     if (t_anim_ >= 1.0f) return to;
     const float s = t_anim_ * t_anim_ * (3.0f - 2.0f * t_anim_);
@@ -900,6 +945,10 @@ float GalacticCameraController::pullback() const { return blended().pullback; }
 
 void GalacticCameraController::update(const InputState& in, const Bindings& keys, float dt) {
     if (dt > 1.0f) dt = 1.0f;
+    if (dolly_) {  // #1250: no scrolling or zooming during the battle dolly (the host's step advances it)
+        dragging_ = false;
+        return;
+    }
     const ButtonState& mb = in.button(Button::Middle);
     const ButtonState& rb = in.button(Button::Right);
     const InputFrame& f = in.frame();

@@ -579,6 +579,10 @@ private:
     bool battle_end_open_ = false;        // battle-end screen shown: ticks held until Continue (presentation only)
     std::u32string battle_place_;         // the running battle's localized place (the battle-end screen's title line)
     int32_t load_intro_frames_ = 0;       // frames left before the blocking load runs (0 = none; presentation only)
+    // #1250: the galactic camera's dolly into the fought battle runs (the sim held); its load screen opens when it ends.
+    bool battle_dolly_ = false;
+    PlanetIndex dolly_planet_ = kInvalidPlanet;
+    bool dolly_space_ = false;
     uint32_t load_intro_shown_ = 0;       // frames presented since the load screen opened
     uint64_t load_open_tick_ = 0;         // sim tick at which the load screen opened ahead of the tactical push
     bool battle_view_pending_ = false;    // the load screen is up; BattleView::start runs once it has been presented
@@ -1220,6 +1224,9 @@ private:
     // `mission` (a story-linked LINK_TACTICAL battle) opens IDD_LAND / SPACE_MISSION_LOAD_DIALOG (legacy docs/re/UI.md §5.1).
     bool open_battle_load(PlanetIndex planet, bool space, bool mission = false);
     void end_load_intro_frame();
+    bool start_battle_dolly(PlanetIndex planet, bool space);  // #1250: false = no planet to dolly to (the load screen opens)
+    void battle_dolly_step();                                 // #1250: the dolly ended -> the load screen
+    void end_battle_dolly();
     void post_tick();
     void step_sim();  // #806 sim_gate.hpp decides whether / how the frame ticks
     game::SimGateInput sim_gate_input() const;

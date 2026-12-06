@@ -618,7 +618,9 @@ void App::answer_battle_prompt(bool auto_resolve) {
     const galactic::GalacticSim* g = galaxy();
     const galactic::ConflictInfo* head = session_ ? session_->conflict_head() : nullptr;
     const bool sent = session_ && session_->choose_battle(c);
-    if (sent && !ar && head) open_battle_load(head->planet, head->kind == galactic::ConflictKind::Space);  // QA t11
+    // #1250: the camera dollies to the planet first (the sim held), then the load screen (QA t11) opens
+    if (sent && !ar && head && !start_battle_dolly(head->planet, head->kind == galactic::ConflictKind::Space))
+        open_battle_load(head->planet, head->kind == galactic::ConflictKind::Space);  // QA t11
     if (sent && ar && g && head) {
         ++auto_resolves_;
         auto_pending_ = true;

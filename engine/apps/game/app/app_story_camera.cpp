@@ -454,7 +454,8 @@ void App::story_camera_commands() {
 // to list 4 (0x25c190 / 0x25c100) and the scene draws its six lists in order (0x25c8c0) [H]. Here: dialogs layer 0,
 // added with the bars before GuiManager::build, whose dialog k draws on layer k.
 void App::build_story_fade(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const {
-    const float a = story_fade_.alpha(now_s_);
+    // #1250: the battle dolly's fade to black (0x44b300) on the same quad
+    const float a = std::max(story_fade_.alpha(now_s_), battle_dolly_ ? gview_.camera().battle_fade_alpha() : 0.0f);
     if (!(a > 0.0f)) return;
     ui::HudQuad q;
     q.min = canvas.pixel_to_canvas(0.0f, static_cast<float>(h));

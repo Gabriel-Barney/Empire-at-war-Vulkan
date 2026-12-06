@@ -558,6 +558,39 @@ std::u32string App::battle_place_name(PlanetIndex planet) const {
     return g && planet < g->planets().size() ? planet_label(data_, ui_.text, *g, planet) : std::u32string();
 }
 
+// #1250 (GALACTIC conflict state 1 -> 2 -> 3, 0x2be640 [H]): after the Fight answer the galactic camera dollies to the
+// conflict planet (GalacticCameraController::start_battle_dolly: GMC_Battle_Zoom_Time of wall time, the fade to black
+// from GMC_Battle_Fade_Time before its end) and the battle starts when it ends. The conflict waits for it: the sim is
+// held (SimHold::BattleZoom), then the load screen opens as before. [port] A planet not drawn (no pick sphere) skips it.
+bool App::start_battle_dolly(PlanetIndex planet, bool space) {
+    const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
+    if (!g || planet >= g->planets().size() || screen() != Screen::Galactic) return false;
+    const auto id = static_cast<uint32_t>(g->store().id(g->planets()[planet].object));
+    for (const ui::PickSphere& s : gview_.pick_items())
+        if (s.kind == ui::PickKind::Planet && s.id == id) {
+            gview_.camera().start_battle_dolly(s.center);
+            battle_dolly_ = true;
+            dolly_planet_ = planet;
+            dolly_space_ = space;
+            std::printf("battle dolly: to planet %u\n", planet);
+            battle_dolly_step();  // a look-at already on the planet ends it at once
+            return true;
+        }
+    return false;
+}
+void App::battle_dolly_step() {
+    if (!battle_dolly_ || !gview_.camera().battle_dolly_done()) return;
+    const PlanetIndex planet = dolly_planet_;
+    const bool space = dolly_space_;
+    end_battle_dolly();
+    open_battle_load(planet, space);
+}
+void App::end_battle_dolly() {
+    battle_dolly_ = false;
+    dolly_planet_ = kInvalidPlanet;
+    gview_.camera().end_battle_dolly();
+}
+
 // QA t16 (legacy docs/re/UI.md §5.1 step 1, §5.2): fills the load dialog from the planet type's text, as IDD_PLANET_INFO (GALACTIC_DIALOGS
 // §9.2) [inferred: the same fields; the fill function of the load dialog is not traced field by field]. The sim
 // is held until it has been presented (end_load_intro_frame); no load moved off this thread.
