@@ -106,6 +106,8 @@ LightningStyle parse_lightning(const data::XmlNode& e) {
     s.cycles_per_distance = parse_f(tx("Cycles_Per_Distance"), 0.0f);
     s.rotations_per_second = parse_f(tx("Rotations_Per_Second"), 0.0f);
     s.radius = parse_f(tx("Radius"), 0.0f);
+    s.texture_repeat = parse_f(tx("Texture_Repeat"), s.texture_repeat);  // #732
+    s.texture_scroll = parse_f(tx("Texture_Scroll"), s.texture_scroll);
     return s;
 }
 
@@ -395,9 +397,22 @@ std::vector<Float3> lightning_points(const LightningStyle& st, const Float3& a, 
     return pts;
 }
 
+float lightning_scroll_offset(float scroll, float age) {
+    // 0x7b3740 [H]: the strip's texture offset is frac(scroll x t), t the bolt's age (0 when scroll is 0).
+    if (scroll == 0.0f || !std::isfinite(scroll) || !std::isfinite(age)) return 0.0f;
+    const float x = scroll * age;
+    return x - std::floor(x);
+}
+
 void lightning_strip(const std::vector<Float3>& pts, const Float3& eye, float w, const uint8_t (&rgba)[4], std::vector<PrimVertex>& v,
-                     std::vector<uint32_t>& idx) {
+                     std::vector<uint32_t>& idx, float repeat, float v_offset) {
     if (pts.size() < 2) return;
+    float tiling = 1.0f;  // #732 0x7b3bf0 [H]: length / Texture_Repeat, 1 when the repeat is 0
+    if (repeat > 0.0f) {
+        float arc = 0.0f;
+        for (size_t i = 1; i < pts.size(); ++i) { const Float3 d = sub(pts[i], pts[i - 1]); arc += std::sqrt(dot(d, d)); }
+        tiling = arc / repeat;
+    }
     const uint32_t col = d3dcolor(rgba);
     const float h = 0.5f * w;
     const auto base = static_cast<uint32_t>(v.size());
@@ -406,7 +421,7 @@ void lightning_strip(const std::vector<Float3>& pts, const Float3& eye, float w,
         Float3 t = sub(pts[std::min(i + 1, n - 1)], pts[i > 0 ? i - 1 : 0]);
         Float3 perp = cross(t, sub(eye, pts[i]));
         if (!normalise(perp)) perp = {0.0f, 0.0f, 1.0f};
-        const float vv = static_cast<float>(i) / static_cast<float>(n - 1);
+        const float vv = static_cast<float>(i) / static_cast<float>(n - 1) * tiling + v_offset;
         v.push_back(pv(add(pts[i], mul(perp, h)), col, 1.0f, vv));
         v.push_back(pv(sub(pts[i], mul(perp, h)), col, 0.0f, vv));
     }
@@ -459,7 +474,8 @@ void BeamGeometry::build(std::span<const BeamDraw> draws, const ViewMatrices& vi
                     std::lround(static_cast<float>(d.lightning->color_start[i]) +
                                 (static_cast<float>(d.lightning->color_end[i]) - static_cast<float>(d.lightning->color_start[i])) * k),
                     0L, 255L));
-            lightning_strip(pts, view.eye, bolt.width, c, vertices, group(d.lightning->texture));
+            lightning_strip(pts, view.eye, bolt.width, c, vertices, group(d.lightning->texture), d.lightning->texture_repeat,
+                            lightning_scroll_offset(d.lightning->texture_scroll, bolt.age));
             ++bolts;
         }
     }

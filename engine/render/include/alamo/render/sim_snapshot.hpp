@@ -281,6 +281,10 @@ struct SnapshotObject {
     // 0x4eb020), no surface FX / foot plants play (surface type 0x11); the host also drops its radar blip, mutes its sounds
     // and skips it in the mouse pick. Presentation only, not in digest().
     bool script_hidden = false;
+    // #732 obj +0x3cc: converted by a Tactical_Bribe (AbilitySystem::bribed; apply_battle_state). The colour callback
+    // 0x3a0c20 then multiplies the model colour by the owner faction's Bribed_Color (SimInstanceBuilder::set_bribed_colors).
+    // Presentation only, not in digest().
+    bool bribed = false;
     // bkx1 t05 (BKX1_RENDER_RE §1): the engine glow inputs of a space unit with a non-fighter locomotor
     // (apply_battle_state): kEngineGlow* bits (hardpoints.hpp), the timed engine disable's frames left (0 = none or
     // permanent) and speed / effective max speed. Presentation only, not in digest().

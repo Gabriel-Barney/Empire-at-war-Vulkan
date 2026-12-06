@@ -473,6 +473,19 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     table_.build(data.types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get());
     table_.set_owner_colours(session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish.colors : std::vector<uint8_t>{});  // p4uia t02
     builder_ = std::make_unique<render::SimInstanceBuilder>(table_, gpu.resolver.get());
+    // #732 Faction.Bribed_Color (0x3a0c20 [H]): per player its faction's colour (0..255 -> 0..1, as Stealth_Color [M]);
+    // FoC Underworld 155, 153, 119, 255. A player whose faction has none: no entry beyond white.
+    if (const galactic::GalacticSim* g = session.galaxy()) {
+        std::vector<materials::float4> bribed(g->players().size(), materials::float4{1, 1, 1, 1});
+        for (size_t p = 0; p < g->players().size(); ++p) {
+            const uint32_t f = g->players()[p].faction;
+            if (f >= g->rules().factions.size()) continue;
+            float c[4] = {255, 255, 255, 255};
+            const size_t n = data::parse_floats(g->rules().factions[f].xml_text("Bribed_Color"), c, 4);
+            if (n >= 3) bribed[p] = {c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, (n == 4 ? c[3] : 255.0f) / 255.0f};
+        }
+        builder_->set_bribed_colors(std::move(bribed));
+    }
     const std::string map = session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish_map : b->request().map;
     scene_ = std::make_unique<render::MapScene>();
     scene_->set_objects_enabled(false);  // the battle's objects replace the placements
