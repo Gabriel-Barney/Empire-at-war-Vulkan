@@ -279,6 +279,13 @@ public:
     // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, 0x392ba0 mode 3): the rapid GUI flash of a click-selected object - the colour
     // x (1 + GUI_Flash_Level x remaining / GUI_Rapid_Flash_Duration), three times; a new flash replaces a running one.
     void rapid_flash(uint32_t id, double now);
+    // #731 (0x3a8bd0 sets the mode directly): start `p` on `id` replacing any running effect / clear the effect (mode 0).
+    void set_light_pulse(uint32_t id, render::LightPulse p, double now) {
+        if (id == 0) return;
+        p.start = now;
+        pulses_[id] = p;
+    }
+    void clear_light_pulse(uint32_t id) { pulses_.erase(id); }
     const float* shield_flash_color() const { return shield_flash_color_; }
     // the bombing-run targeting blob of this frame (HUD_GAPS §9.5; nullopt = none). Set before prepare().
     void set_bombing_blob(const std::optional<render::JamBlob>& blob) { bombing_blob_ = blob; }

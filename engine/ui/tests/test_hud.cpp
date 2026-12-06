@@ -772,6 +772,50 @@ void test_game_fonts() {
 #endif
 }
 
+// #731 the reinforcement-point region rings (0x53d860 [H], docs/re/REINFORCE_REGION.md).
+// ledger: verifies GameObjectType.Reinforcement_Region_Blob_Name
+void test_reinforce_regions() {
+    ReinforceRegions rr;
+    std::vector<ReinforceRegionPoint> pts(3);
+    pts[0].id = 5;
+    pts[0].position = {100, 200, 3};
+    pts[0].material = "Reinforcement_Point_Radius_Overlay";
+    pts[0].radius = 250.0f;
+    pts[0].allied = true;
+    pts[1] = pts[0];
+    pts[1].id = 6;
+    pts[1].allied = false;  // an enemy's point: never
+    pts[2] = pts[0];
+    pts[2].id = 7;
+    pts[2].material.clear();  // no Reinforcement_Region_Blob_Name: never
+    // list shut, nothing placed: nothing shown
+    ReinforceRegionStep s = rr.update(pts, true, false, false);
+    CHECK(s.blobs.empty() && s.start.empty() && s.stop.empty());
+    // list open: the allied point's ring (2 x radius wide: half-size = radius, land) and its effect starts once
+    s = rr.update(pts, true, true, false);
+    CHECK(s.blobs.size() == 1 && s.start == std::vector<uint32_t>{5} && s.stop.empty());
+    CHECK(s.blobs.size() == 1 && s.blobs[0].id == 5 && s.blobs[0].radius == 250.0f && s.blobs[0].land &&
+          s.blobs[0].material == "Reinforcement_Point_Radius_Overlay" && s.blobs[0].center.x == 100.0f);
+    s = rr.update(pts, true, true, false);
+    CHECK(s.blobs.size() == 1 && s.start.empty() && s.stop.empty());
+    // list shut but a drop point being picked: still shown
+    s = rr.update(pts, true, false, true);
+    CHECK(s.blobs.size() == 1 && s.start.empty() && s.stop.empty());
+    // both off: hidden, the effect cleared
+    s = rr.update(pts, true, false, false);
+    CHECK(s.blobs.empty() && s.start.empty() && s.stop == std::vector<uint32_t>{5});
+    // space: never (land-only blob builder)
+    s = rr.update(pts, false, true, true);
+    CHECK(s.blobs.empty() && s.start.empty() && s.stop.empty());
+    // a shown point that goes away (destroyed, captured by the enemy) stops
+    s = rr.update(pts, true, true, false);
+    CHECK(s.start == std::vector<uint32_t>{5});
+    pts[0].allied = false;
+    s = rr.update(pts, true, true, false);
+    CHECK(s.blobs.empty() && s.stop == std::vector<uint32_t>{5});
+    CHECK(kReinforceRegionPulseColor == 2.0f && kReinforceRegionPulseSeconds == 3.0f);
+}
+
 void test_world() {
     const ComponentTable t = hud_test::load_table();
     const TextureAtlas atlas = hud_test::make_atlas();
@@ -2585,6 +2629,7 @@ int main() {
     test_text();
     test_game_fonts();
     test_world();
+    test_reinforce_regions();
     test_world_status_icons();  // #475
     test_world_unit_icon_markers();  // #1148
     test_record_bars_1121();

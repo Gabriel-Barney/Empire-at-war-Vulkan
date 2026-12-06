@@ -125,7 +125,15 @@ bool App::render_frame() {
     } else if (battle_view) {
         // no selection circles while a linked battle's P11 input block holds (legacy docs/re/UI.md §1.3, flag 0x140a28c91).
         if (screen() == Screen::Battle && !cinematic_hides_hud() && !linked_ui_.input_blocked()) {
-            bview_.set_selection_blobs(ui_.tactical_hud.selection_blobs());  // last HUD build's circles (one frame behind)
+            // last HUD build's circles (one frame behind), then #731 the reinforcement-point region rings
+            const std::vector<ui::SelectionBlob>& sel = ui_.tactical_hud.selection_blobs();
+            if (region_blobs_.empty()) {
+                bview_.set_selection_blobs(sel);
+            } else {
+                scene_selection_blobs_.assign(sel.begin(), sel.end());
+                scene_selection_blobs_.insert(scene_selection_blobs_.end(), region_blobs_.begin(), region_blobs_.end());
+                bview_.set_selection_blobs(scene_selection_blobs_);
+            }
             bview_.set_heal_selection(synced_selection());                   // Force_Healing range blobs
         } else {
             bview_.set_selection_blobs({});  // load screen / attract demo: no selection

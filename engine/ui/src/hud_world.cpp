@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <string>
 
 #include "alamo/core/hash.hpp"
@@ -413,6 +414,30 @@ float selection_blob_radius(const HudTypeInfo& t, bool land) {
     // is the quad's full width, so the half-size is s / 2 in both modes.
     (void)land;
     return 0.5f * t.select_box_scale * t.scale;
+}
+
+ReinforceRegionStep ReinforceRegions::update(std::span<const ReinforceRegionPoint> points, bool land, bool list_open,
+                                            bool placing) {
+    ReinforceRegionStep out;
+    std::vector<uint32_t> now;
+    const bool gate = land && (list_open || placing);
+    for (const ReinforceRegionPoint& p : points) {
+        if (!gate || !p.allied || p.material.empty() || p.id == 0) continue;
+        now.push_back(p.id);
+        SelectionBlob b;
+        b.id = p.id;
+        b.center = p.position;
+        b.radius = p.radius;  // the blob is 2 x radius wide (0x38cd10 [H])
+        b.land = true;
+        b.material = p.material;
+        out.blobs.push_back(std::move(b));
+    }
+    std::sort(now.begin(), now.end());
+    now.erase(std::unique(now.begin(), now.end()), now.end());
+    std::set_difference(now.begin(), now.end(), shown_.begin(), shown_.end(), std::back_inserter(out.start));
+    std::set_difference(shown_.begin(), shown_.end(), now.begin(), now.end(), std::back_inserter(out.stop));
+    shown_ = std::move(now);
+    return out;
 }
 
 void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
