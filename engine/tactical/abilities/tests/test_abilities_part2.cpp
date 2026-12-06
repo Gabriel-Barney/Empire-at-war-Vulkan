@@ -730,6 +730,9 @@ void test_oi_anim_gates_and_locks() {
         CHECK(w.ab->targeted_ability(one, kForceLightning, 2, -1, w.frame) == 1);
         w.tick();
         CHECK(!w.sys->alive(2) && w.ab->anim_type_at(1, w.frame) == 0x28);
+        // #1294 the clip position (0x395550): it advances with the frames; none for an object without a clip
+        CHECK(w.ab->anim_clip_frame(1, w.frame) >= 0.0f && w.ab->anim_clip_frame(1, w.frame + 10) > w.ab->anim_clip_frame(1, w.frame));
+        CHECK(w.ab->anim_clip_frame(2, w.frame) == -1.0f && w.ab->anim_clip_frame(99, w.frame) == -1.0f);
         CHECK(!w.ab->can_activate(1, kForceSight, false, false, w.frame));
         CHECK(w.ab->force_recharge(1, kForceLightning, 0.0f));
         w.ab->targeted_ability(one, kForceLightning, 3, -1, w.frame);

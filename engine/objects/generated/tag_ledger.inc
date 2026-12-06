@@ -2296,7 +2296,7 @@
 {"Arc_Sweep_Attack_Ability", "Damage_Interval_In_Secs", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},
 {"Tractor_Beam_Attack_Ability", "Damage_Amount", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 27, 1},
 {"Tractor_Beam_Attack_Ability", "Damage_Application_Time_In_Secs", 0x8, LedgerState::RetailUnused, "docs/re/xml_reference_index.md Tractor_Beam_Attack_Ability.Damage_Application_Time_In_Secs", 1, 1},
-{"Tractor_Beam_Attack_Ability", "Start_Lightning_Frame_Number", 0x8, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"Tractor_Beam_Attack_Ability", "Start_Lightning_Frame_Number", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"Tractor_Beam_Attack_Ability", "Lightning_Effect_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 5, 1},
 {"Hack_Ability", "Lightning_Source_Bone_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},
 {"Hack_Ability", "Lightning_Target_Bone_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 3, 1},

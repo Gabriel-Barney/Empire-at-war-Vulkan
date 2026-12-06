@@ -110,6 +110,9 @@ void special_target_states(const tactical::abilities::SpecialAbilityDesc& d, obj
 // the special's Target_Particle_Effect at its bones (§2), StunnedEffect Stunned_Effect at `status_bones` (§4), #1294
 // Bribed the Tactical_Bribe Bribed_Effect_Small at the root (0x5b07c0 attaches it with 0x38d580 [H]; [port] that call's
 // attach-bone list is not traced, and Bribed_Effect, the standalone credit model, is not drawn yet).
+// #1294 (0x6fd880 [H]): Force_Lightning's bolts show while the caster plays FL_Attack (anim type 0x28) from the clip
+// frame Start_Lightning_Frame_Number on (`clip_frame` = AbilitySystem::anim_clip_frame; retail 0x395550 <= the row).
+bool force_lightning_shows(int32_t anim_type, float clip_frame, float start_frame);
 void visual_particle(uint8_t kind, const tactical::abilities::SpecialAbilityDesc& d, std::string_view status_bones,
                      std::string& particle, std::string& bones);
 // Fills the input from the battle (const reads between ticks): applied Earthquake / Telekinesis specials, active

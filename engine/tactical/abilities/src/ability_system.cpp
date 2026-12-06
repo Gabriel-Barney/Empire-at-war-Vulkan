@@ -1722,6 +1722,11 @@ int32_t AbilitySystem::anim_type_at(ObjectId id, uint32_t frame) const {
     const Obj* o = obj(id);
     return o ? anim_view(*o, frame).type : -1;
 }
+float AbilitySystem::anim_clip_frame(ObjectId id, uint32_t frame) const {
+    const Obj* o = obj(id);
+    if (!o || o->anim_type < 0) return -1.0f;
+    return frame > o->anim_start ? static_cast<float>(frame - o->anim_start) * o->anim_rate : 0.0f;
+}
 bool AbilitySystem::lock_movement(ObjectId id, bool lock, uint32_t frame) {
     Obj* o = obj(id);
     if (!o) return false;

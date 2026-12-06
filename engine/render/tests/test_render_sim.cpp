@@ -1218,6 +1218,12 @@ static void test_special_target_states() {
         render::visual_particle(static_cast<uint8_t>(ab::AbilityVisualKind::StunnedEffect), bribe, "B_HEAD", p, b);
         CHECK(p == "S" && b == "B_HEAD");
     }
+    {  // #1294 Start_Lightning_Frame_Number (0x6fd880): FL_Attack from clip frame N on; Emperor N = 8
+        // ledger: verifies Tractor_Beam_Attack_Ability.Start_Lightning_Frame_Number
+        CHECK(!render::force_lightning_shows(0x28, 7.5f, 8.0f) && render::force_lightning_shows(0x28, 8.0f, 8.0f));
+        CHECK(render::force_lightning_shows(0x28, 0.0f, 0.0f) && !render::force_lightning_shows(0x27, 20.0f, 8.0f));
+        CHECK(!render::force_lightning_shows(-1, -1.0f, 0.0f));
+    }
     leech.leech_effect.clear();  // FoC data without the row: nothing
     render::special_target_states(leech, 7, st);
     CHECK(st.empty());
