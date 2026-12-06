@@ -1437,7 +1437,7 @@ static void test_planet_portrait(const std::string& src_dir) {
         types.build(w->types);
         render::GalacticModels models(g.renderer, streamer.get(), cache.get(), w->files.get());
         render::PlanetPortraits portraits(g.renderer, g.alloc, g.ring, models, types);
-        portraits.set_lighting(render::galactic_lighting(render::load_galactic_light_settings(w->gdb->constants().element), 1.0f));
+        portraits.set_scene(render::load_planet_scene_constants(w->gdb->constants().element));
         const std::string name = render::planet_portrait_name("Kuat");
         CHECK(render::is_planet_portrait_name(name) && render::planet_portrait_type(name) == "Kuat" &&
               !render::is_planet_portrait_name("planet_portrait:") && !render::is_planet_portrait_name("load_overlay.tga"));
@@ -1537,6 +1537,38 @@ static void test_planet_portrait(const std::string& src_dir) {
     g.ctx.shutdown();
 }
 
+// #1246 (0x8f6c0 / 0xd3eb0 [H]): the battle load screen's planet scene - GameConstants Battle_Load_Planet_*, the camera
+// (Direction x |half-extent of the 150-degree turned box| x 0.5 / tan(atan(0.5) / 2), Direction not normalised) and lights.
+// ledger: verifies GameConstants.Battle_Load_Planet_Direction
+// ledger: verifies GameConstants.Battle_Load_Planet_Ambient
+static void test_planet_scene() {
+    const render::PlanetSceneConstants def;
+    CHECK(def.direction.y == 0.75f && def.ambient.z == 0.13f && def.viewport[2] == 1.0f);
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(
+        "<GameConstants><Battle_Load_Planet_Viewport>0.1, 0.9, 0.8, 0.2</Battle_Load_Planet_Viewport>"
+        "<Battle_Load_Planet_Direction>0 2 0</Battle_Load_Planet_Direction>"
+        "<Battle_Load_Planet_Ambient>0.2 0.3 0.4</Battle_Load_Planet_Ambient></GameConstants>"));
+    const render::PlanetSceneConstants c = render::load_planet_scene_constants(doc.root());
+    CHECK(near(c.viewport[0], 0.1f) && near(c.viewport[3], 0.2f) && c.direction.y == 2.0f && near(c.ambient.y, 0.3f));
+    assets::Aabb box;
+    box.min = {-1, -1, -1};
+    box.max = {1, 1, 1};
+    render::CameraParams cp = render::planet_scene_camera(box, def);
+    const float xy = std::cos(0.5235988f) + std::sin(0.5235988f);  // the turned unit square's half width
+    const float half = std::sqrt(2.0f * xy * xy + 1.0f);
+    const float d = half * 0.5f / std::tan(0.5f * std::atan(0.5f));
+    CHECK(near(cp.fov_x, std::atan(0.5f)) && cp.znear == 1.0f && cp.zfar == 10000.0f);
+    CHECK(near(cp.distance, d * std::sqrt(0.75f * 0.75f + 0.55f * 0.55f), 1e-3f));
+    CHECK(near(cp.yaw, 1.5707963f) && near(cp.pitch, std::atan2(0.55f, 0.75f)));
+    CHECK(cp.target.x == 0.0f && cp.target.y == 0.0f && cp.target.z == 0.0f);
+    cp = render::planet_scene_camera(box, c);  // Direction 0 2 0: twice as far, level
+    CHECK(near(cp.distance, 2.0f * d, 1e-3f) && near(cp.pitch, 0.0f));
+    const render::Lighting l = render::planet_scene_lighting(c);
+    const float el = 0.7853982f;
+    CHECK(l.sun.intensity == 0.5f && l.fill[0].intensity == 0.0f && l.fill[1].intensity == 0.0f && near(l.ambient.z, 0.4f));
+    CHECK(near(l.sun.direction.z, std::sin(el)) && l.sun.color.x == 1.0f);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -1544,6 +1576,7 @@ int main() {
     test_primitives();
     test_r2_records();
     test_interp();
+    test_planet_scene();
     std::string err;
     const fs::path dir = fs::temp_directory_path() / "alamo_render_galactic_tests";
     std::error_code ec;
