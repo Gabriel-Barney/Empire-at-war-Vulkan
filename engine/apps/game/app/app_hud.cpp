@@ -1170,6 +1170,14 @@ void App::build_tactical_hud() {
     // Drag-select box: the world-owned left drag that OrderTranslator box-selects on release (same rect and threshold).
     hf.drag_select = input_.button(ui::Button::Left).dragging;
     hf.drag_rect = input_.button(ui::Button::Left).drag;
+    if (hf.drag_select) {  // #734 0x02ee40: the box colour; the fill's alpha flickers by 0..0.12 per update [port: per frame]
+        ui::Rgba8 box = hud_consts_.neutral_ui_color;
+        if (!hud_consts_.use_neutral_ui_color)
+            if (const galactic::GalacticSim* g = galaxy()) box = faction_rgba(*g, local_player(), false, box);
+        drag_flicker_seed_ = drag_flicker_seed_ * 1664525u + 1013904223u;  // UI only, never the sim's random
+        const float flicker = static_cast<float>(drag_flicker_seed_ >> 8) / 16777216.0f * ui::kDragBoxFlickerMax;
+        hf.drag_colors = ui::drag_box_colors(box, flicker);
+    }
     std::vector<ui::HudUnit> units;
     const std::vector<uint32_t> sel = orders_.selection();
     // ui asks 3 / 4: the bracket radius from the model's bounding sphere x scale; one unit icon per squadron / unit.
@@ -1394,6 +1402,7 @@ void App::build_tactical_hud() {
     hf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;
     hf.advisor_alpha = advisor_movie_.alpha();
     hf.advisor_offset = advisor_offset();  // #725
+    hf.advisor_color = hud_consts_.cb_movie_color;  // #734 CB_Movie_Color
     // #296 the ability palette: open while its unit lives and is the local player's; TacticalHud closes it when the cursor
     // leaves its reach (0x2ff5a0) or the unit has no ability left.
     if (palette_unit_ != 0) {

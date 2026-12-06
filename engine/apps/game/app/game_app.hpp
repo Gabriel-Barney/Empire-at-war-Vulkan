@@ -495,6 +495,7 @@ private:
     // hovered object (the pop-up keeps drawing its shown_object() while fading out after the hover is lost).
     ui::TooltipConfig ency_cfg_;
     ui::HudConstants hud_consts_;  // GameConstants HUD values (hud_constants_from)
+    uint32_t drag_flicker_seed_ = 1;  // #734 the drag box fill's flicker (UI only)
     // mcx4 t14 (banner 0x365150): set once at the battle's victory declare, shown until the battle ends.
     bool win_banner_set_ = false;
     size_t reserve_seen_ = 0;  // the local reinforcement pool's size last tick (CB_Flash_Count flash)

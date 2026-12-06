@@ -264,11 +264,11 @@ void advisor_movie_rect(Vec2f bone, Vec2f offset, Vec2f size, Vec2f& min, Vec2f&
     max = {top_left.x + size.x, top_left.y};
 }
 
-void add_movie_quad(HudDrawList& dl, uint32_t layer, Vec2f min, Vec2f max, uint16_t page, bool alpha) {
+void add_movie_quad(HudDrawList& dl, uint32_t layer, Vec2f min, Vec2f max, uint16_t page, bool alpha, Rgba8 color) {
     HudQuad q;
     q.min = min;
     q.max = max;
-    q.color = {255, 255, 255, 255};
+    q.color = color;
     q.page = page;
     dl.add(layer, alpha ? HudList::Alpha : HudList::Opaque, q);
 }
