@@ -321,7 +321,8 @@ void WorldRenderer::set_fow_box(float x0, float y0, float x1, float y1) {
 void WorldRenderer::set_space_fow_height(float z) {
     if (!std::isfinite(z) || z == space_fow_height_) return;
     space_fow_height_ = z;
-    ++fow_box_gen_;  // as a new box: each slot rewrites its plane buffer when it next records
+    // as a new box: each slot rewrites its plane buffer when it next records (no box yet: the first write reads it)
+    if (fow_box_gen_ != 0) ++fow_box_gen_;
 }
 
 // Space FOW plane (legacy docs/re/DECORATIONS.md 2.7): the box at SpaceFOWHeight, PrimVert, white. Grid UV = 200 repeats across the
