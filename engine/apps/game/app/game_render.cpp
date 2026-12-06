@@ -185,6 +185,7 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
     camera_ = ui::GalacticCameraController(uc.galactic, uc.strategic);
     corruption_ = render::load_galactic_corruption_settings(game_constants(data));
     pause_clock_ = render::load_galactic_pause_clock(game_constants(data));  // #727
+    station_spin_ = render::load_galactic_station_spin(game_constants(data));  // #1245
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     pworld_ = std::make_unique<render::particles::ParticleWorld>(1u << 18);  // [port] capacity: corruption smoke only
     plib_ = std::make_unique<render::particles::ParticleLibrary>(data.files.get());
@@ -278,6 +279,16 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
     }
     builder_->set_selection(sel);
     builder_->set_route_zoom(camera_.zoom_blend());  // FIXPASS_GALACTIC §3.3: route tint blend with the zoom
+    {  // #1245 the close-up station spin: camera state 3 on the zoomed planet, when it has a starbase
+        const double sdt = now_s >= 0.0 && spin_last_s_ >= 0.0 ? std::clamp(now_s - spin_last_s_, 0.0, 0.1) : 0.0;
+        if (now_s >= 0.0) spin_last_s_ = now_s;
+        const render::GalacticPlanetSnap* zp = nullptr;
+        for (const render::GalacticPlanetSnap& q : frame_.planets)
+            if (zoom_planet_ != objects::kNoObjectId && q.id == zoom_planet_) zp = &q;
+        const bool close_up = camera_.zoom_state() == 3 && zp && zp->starbase != objects::kNoObjectId;
+        builder_->set_station_spin(close_up ? zoom_planet_ : objects::kNoObjectId,
+                                   station_spin_.advance(static_cast<float>(sdt), close_up));
+    }
     if (now_s >= 0.0) {  // #331 the ability light effects (wall time); ended ones are dropped
         const float one[3] = {1.0f, 1.0f, 1.0f};
         float scratch[3];

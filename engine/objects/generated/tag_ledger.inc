@@ -1107,7 +1107,7 @@
 {"GameConstants", "Galactic_Zoom_In_Light_Angle", 0x10, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Galactic_Zoom_Out_Light_Angle", 0x10, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Galactic_Zoom_In_Station_Offset", 0x10, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameConstants.Galactic_Zoom_In_Station_Offset", 1, 1},
-{"GameConstants", "Galactic_Zoom_In_Station_Rotation", 0x8, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "Galactic_Zoom_In_Station_Rotation", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Random_Story_Triggers", 0x2a, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Random_Story_Max_Triggers", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Random_Story_Rebel_Construction", 0x2a, LedgerState::Consumed, "", 1, 1},

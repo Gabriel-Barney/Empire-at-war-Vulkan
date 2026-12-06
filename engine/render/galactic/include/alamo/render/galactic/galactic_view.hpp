@@ -31,6 +31,7 @@
 //               GalacticViewOptions::selection_unrevealed_color. Decorative, not a range ring.
 // Procedural geometry (ribbons, rings, synthetic planets / fleets) is effect-less (unlit stand-in, vertex colour).
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -301,6 +302,12 @@ public:
     // Host input for the next build(): the camera zoom factor f of FIXPASS_GALACTIC §3.1 (route colour blend; sparkles
     // off at f == 1). Kept until changed; default 0 (zoomed out).
     void set_route_zoom(float f) { route_zoom_ = f; }
+    // #1245 Galactic_Zoom_In_Station_Rotation (0x3e7840 [H], GalacticStationSpin): the starbase of planet `planet` is drawn
+    // turned `yaw` radians about +Z (the close-up's station). kNoObjectId: none.
+    void set_station_spin(objects::ObjectId planet, float yaw) {
+        spin_planet_ = planet;
+        spin_yaw_ = yaw;
+    }
     // the fleet drag preview segments of the next build() (kept until changed; empty = no drag). Drawn as
     // CorruptionPathSettings::texture (GameConstants Fleet_Hyperspace_Band_Texture_Name, the +0x70 texture the preview
     // reads) ribbons of width 2.0 x corruption_width_scale [port: the original passes 2.0 to the same line builder as the
@@ -374,6 +381,8 @@ private:
     RowAnim sel_anim_;            // selection model IDLE_00
     GalacticSelection sel_;
     float route_zoom_ = 0.0f;
+    objects::ObjectId spin_planet_ = objects::kNoObjectId;  // set_station_spin
+    float spin_yaw_ = 0.0f;
     std::vector<CorruptionPathLine> paths_;
     std::vector<GalacticDragLine> drag_lines_;
     const std::map<uint64_t, LightPulse>* pulses_ = nullptr;
@@ -420,6 +429,24 @@ private:
     double offset_frames_ = 0.0, last_s_ = -1.0;
 };
 GalacticPauseClock load_galactic_pause_clock(const data::XmlNode& game_constants_root);
+// #1245 the planet close-up's station spin (0x3e7840 [H], docs/re/GALACTIC_STATION_SPIN.md): while the camera is zoomed in
+// (camera state 3) on a planet with a starbase, the station's angle grows by elapsed seconds x Galactic_Zoom_In_Station_Rotation
+// (radians per second [M]; FoC 0.04) and the station is drawn turned by it about +Z. The angle is kept between close-ups
+// (retail +0x10c8 is only ever added to).
+class GalacticStationSpin {
+public:
+    float rate = 0.04f;  // Galactic_Zoom_In_Station_Rotation
+    // `dt` seconds of this frame; `zoomed_in` = camera state 3 on a planet with a starbase. Returns the angle.
+    float advance(float dt, bool zoomed_in) {
+        if (zoomed_in && dt > 0.0f && std::isfinite(dt)) yaw_ += dt * rate;
+        return yaw_;
+    }
+    float yaw() const { return yaw_; }
+
+private:
+    float yaw_ = 0.0f;
+};
+GalacticStationSpin load_galactic_station_spin(const data::XmlNode& game_constants_root);
 // One corruption effect to keep alive this frame (the host syncs it as a particle effect by `key`, from the Particle
 // type `type`'s Galactic_Model_Name).
 struct GalacticCorruptionEffect {

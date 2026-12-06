@@ -901,7 +901,11 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
         }
         Instance in;
         in.model = m;
-        in.transform = object_transform(add(p.position, starbase_offset(planet_radius(p.type))), kIdentityFacing, ti.scale);
+        // #1245: the close-up's station turns about +Z (the identity facing (0, -1, 0) rotated by the spin angle).
+        const Vec3 facing = (p.id == spin_planet_ && spin_planet_ != objects::kNoObjectId)
+                                ? Vec3{std::sin(spin_yaw_), -std::cos(spin_yaw_), 0.0f}
+                                : kIdentityFacing;
+        in.transform = object_transform(add(p.position, starbase_offset(planet_radius(p.type))), facing, ti.scale);
         in.team_color_override = true;
         in.team_color = p.starbase_color;
         in.lod_bias = ti.lod_bias;
@@ -1153,6 +1157,14 @@ GalacticPauseClock load_galactic_pause_clock(const data::XmlNode& root) {
     // ledger: consumes GameConstants.Animate_During_Galactic_Mode_Pause
     if (root) c.animate_while_paused = data::parse_bool_or(ascii_trim(root.child_text("Animate_During_Galactic_Mode_Pause")), false);
     return c;
+}
+
+GalacticStationSpin load_galactic_station_spin(const data::XmlNode& root) {
+    GalacticStationSpin s;
+    if (!root) return s;
+    float r = 0.0f;
+    if (parse_float_list(root.child_text("Galactic_Zoom_In_Station_Rotation"), &r, 1) == 1 && std::isfinite(r)) s.rate = r;
+    return s;
 }
 
 GalacticCorruptionSettings load_galactic_corruption_settings(const data::XmlNode& root) {

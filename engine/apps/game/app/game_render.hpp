@@ -121,6 +121,8 @@ public:
     }
     // The camera's planet box (ui::galactic_scroll_box; the camera widens it by 15 %).
     void set_camera_bounds(const ui::CameraBox& b) { camera_.set_bounds(b); }
+    // #1245 the planet of the last zoom_to_planet (0 / kNoObjectId: none): its starbase spins in the close-up.
+    void set_zoom_planet(uint32_t id) { zoom_planet_ = id ? static_cast<objects::ObjectId>(id) : objects::kNoObjectId; }
     ui::CameraParams camera_params(uint32_t w, uint32_t h) const;
     const render::GalacticFrame& frame() const { return frame_; }
     const render::GalacticTypeTable& types() const { return types_; }
@@ -183,6 +185,9 @@ private:
     // Underworld corruption smoke (render agent host ask 3): the galactic map's own particle world; the effects of
     // galactic_corruption_effects are synced by key every frame (each Particle type's Galactic_Model_Name).
     render::GalacticCorruptionSettings corruption_;
+    render::GalacticStationSpin station_spin_;  // #1245
+    objects::ObjectId zoom_planet_ = objects::kNoObjectId;  // set_zoom_planet
+    double spin_last_s_ = -1.0;  // the station spin's last wall time
     render::GalacticCorruptionLineGrowth corruption_lines_;  // #1215 per-line grow fractions
     std::vector<render::GalacticCorruptionEffect> corruption_fx_;
     double last_frame_s_ = -1.0;
