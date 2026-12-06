@@ -20,6 +20,23 @@ bool stolen_vehicle(const sim::BattleReadView& b, objects::ObjectId id) {
     return b.has_combat_unit(id) && (b.combat_flags(id) & tactical::combat::kUnitStolenVehicle) != 0;
 }
 
+// #685 row 2: Tactical_Bribe's apply 0x5b07c0 [H] swaps a converted object's type pointer in place for its
+// Conversion_Ability_Changes_To_Enemy type (resolved at type +0x1ad0), each team member to its own. [port] The sim keeps
+// the original type: all twelve FoC conversion types are Variant_Of_Existing_Type copies that change only the
+// SFXEvent_* voice lines (and Death_SFXEvent_Start_Die), so the port reads the conversion type where those lines are
+// read, the unit responses here. A mod whose conversion type changes stats or models does not get them. Deaths keep the
+// original type's line.
+// ledger: consumes GameObjectType.Conversion_Ability_Changes_To_Enemy
+objects::TypeIndex conversion_type(const objects::GameObjectTypes& types, objects::TypeIndex t) {
+    if (t == objects::kNone || t >= types.size()) return t;
+    std::string_view name = types.get_string(t, "Conversion_Ability_Changes_To_Enemy");
+    while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.remove_prefix(1);
+    while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.remove_suffix(1);
+    if (name.empty()) return t;
+    const objects::TypeIndex c = types.resolve_name(name);
+    return c == objects::kNone ? t : c;
+}
+
 }  // namespace
 
 void GameAudioHost::set_command_rankings(std::string_view text) { command_rankings_ = command_rankings(text); }
@@ -140,7 +157,13 @@ void GameAudioHost::respond(const objects::GameObjectTypes& types, const command
             }
         }
     }
-    unit_response(types, st.type(h), static_cast<uint64_t>(st.id(h)), kind, group, tactical ? st.owner(h) : -1, fields, hp_kind,
+    objects::TypeIndex speaker_type = st.type(h);
+    // #685 row 2: a bribed speaker (or one in a bribed team: its members are converted too) speaks its conversion type's lines
+    if (b && b->unit_hud_status(st.id(h)).bribed) {
+        speaker_type = conversion_type(types, speaker_type);
+        resolve.plain_source_type = conversion_type(types, resolve.plain_source_type);
+    }
+    unit_response(types, speaker_type, static_cast<uint64_t>(st.id(h)), kind, group, tactical ? st.owner(h) : -1, fields, hp_kind,
                   non_hero, assist, resolve);
 }
 

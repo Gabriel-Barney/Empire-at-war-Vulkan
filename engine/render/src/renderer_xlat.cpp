@@ -382,7 +382,7 @@ materials::ParamLookup draw_lookup(const DrawLookupCtx* c) {
             write_vec(tc, out);
             return true;
         }
-        if (c->inst && c->sub && !c->inst->param_overrides.empty())  // #733
+        if (c->inst && c->sub && (c->sub->silhouette || !c->inst->param_overrides.empty()))  // #733
             if (const materials::float4* v = instance_param_override(*c->inst, *c->sub, prm.type.name)) {
                 const float f4[4] = {v->x, v->y, v->z, v->w};
                 write_vec(f4, out);
@@ -685,6 +685,7 @@ bool instance_overridable_param(std::string_view param) {
 }
 
 const materials::float4* instance_param_override(const Instance& inst, const GpuSubmesh& g, std::string_view param) {
+    if (g.silhouette && ascii_iequals(param, "Color")) return &inst.silhouette_color;  // #733 the occluded effect's COLOR
     const materials::float4* hit = nullptr;
     for (const MaterialParamOverride& o : inst.param_overrides) {
         if (o.mesh >= 0 && static_cast<uint32_t>(o.mesh) != g.mesh) continue;

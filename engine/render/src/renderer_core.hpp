@@ -311,6 +311,9 @@ private:
     bool upload_texture(GpuTexture& t, const assets::TextureAsset& tex);
     void setup_lit(const assets::ModelAsset& model, const assets::Submesh& sm, GpuSubmesh& g,
                    const std::function<int(const std::string&, assets::TextureRole)>& add_texture);
+    // #733 appends the occlusion silhouette variants (GpuSubmesh::silhouette) of `out`'s render submeshes.
+    void add_silhouette_variants(const assets::ModelAsset& model, GpuModel& out,
+                                 const std::function<int(const std::string&, assets::TextureRole)>& add_texture);
 
     rhi::Context* ctx_ = nullptr;
     rhi::Allocator* alloc_ = nullptr;

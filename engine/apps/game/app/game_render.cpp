@@ -125,6 +125,9 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
     rd.effects = effects.get();
     rd.pipeline_cache_dir = cache_dir.empty() ? render::default_pipeline_cache_dir() : path_from_utf8(cache_dir);
     if (!cache_dir.empty()) rd.shader_cache_dir = path_from_utf8(cache_dir) / "shaders";
+    // #733 the occlusion silhouettes (0x140b169e0, read by 0x3a9630 / 0x3be4b0 [H]); FoC sets it true.
+    // ledger: consumes GameConstants.Occlusion_Silhouettes_Enabled
+    rd.occlusion_silhouettes = d.db.constants().get_bool("Occlusion_Silhouettes_Enabled", false);
     if (!renderer.init(c, alloc, up, rd)) {
         if (err) *err = "renderer init failed";
         return false;

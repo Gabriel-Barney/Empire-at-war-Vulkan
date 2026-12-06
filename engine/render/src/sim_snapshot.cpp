@@ -213,6 +213,10 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
                 if (k < su.size() && parse_float(su[k], v)) ti.shield_upgraded_color[k] = v;
             }
             ti.shield_sub_mesh = type_text(types, t, "Shield_Sub_Mesh");  // ledger: consumes GameObjectType.Shield_Sub_Mesh
+            // #733 the occlusion silhouette (0x3a9630 / 0x3be4b0 [H]: type +0xd9 gates the OcclusionRenderPass pair).
+            // ledger: consumes GameObjectType.Occlusion_Silhouette_Enabled
+            ti.occlusion_silhouette =
+                types.get_bool(t, "Occlusion_Silhouette_Enabled") || yes_text(type_text(types, t, "Occlusion_Silhouette_Enabled"));
         }
         {  // projectile laser bolts (Projectile_Custom_Render / _Width / _Length)
             float v = 0.0f;
@@ -252,6 +256,13 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             ti.has_cloak_color = color("Force_Cloak_Color", ti.cloak_color);
             ti.stealth_time = seconds("Stealth_Transition_Time");
             ti.cloak_time = seconds("Force_Cloak_Transition_In_Secs");
+        }
+        {  // #733 TREAD_SCROLL (0x629760 reads type +0x1b6c each frame)
+            static const objects::BehaviorTypeId kTread = objects::behavior_type_id("TREAD_SCROLL");
+            float v = 0.167f;  // the type constructor's 0x3e2b020c
+            // ledger: consumes GameObjectType.Tread_Scroll_Rate
+            if (!parse_float(type_text(types, t, "Tread_Scroll_Rate"), v)) v = 0.167f;
+            if (kTread != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, kTread)) ti.tread_scroll_rate = v;
         }
         const bool laser = ti.projectile_custom_render == 1 || ti.projectile_custom_render == 2;  // no model (1 summary item 1)
         ti.ghost_last_state = types.get_bool(t, "Last_State_Visible_Under_FOW") || yes_text(type_text(types, t, "Last_State_Visible_Under_FOW"));

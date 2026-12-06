@@ -290,6 +290,25 @@ void test_synthetic() {
         CHECK(game::make_skirmish_galaxy(d, e, g, &err) && err.empty());
         CHECK(forces_of(g, 0, game::kSkirmishHumanPlanet) == 0 && forces_of(g, 1, game::kSkirmishBattlePlanet) == 3);
     }
+    // #699 (0x2926c0 [H]): with Create_Player_In_Multiplayer_Games set on some faction, the players after the slots are
+    // exactly the tagged factions that are not Is_Playable, in faction-table order (Neutral before Pirates here); a tagged
+    // playable faction (Hapan) gets none. Without the tag anywhere (above) the port keeps Neutral (+ Hostile).
+    {
+        auto faction_of = [&](const char* n) -> galactic::FactionRules& { return d.rules.factions[d.rules.find_faction(n)]; };
+        err.clear();
+        CHECK(game::make_skirmish_galaxy(d, s, g, &err));
+        // the fallback: Neutral, then the native owner (the second, non-playable CHISS entry here)
+        CHECK(g.players.size() == 4 && g.players[2].faction == d.rules.find_faction("Neutral") &&
+              g.players[3].faction == d.rules.native_owner_faction());
+        for (const char* n : {"Pirates", "Neutral", "Hapan"}) faction_of(n).create_player_mp = true;
+        err.clear();
+        CHECK(game::make_skirmish_galaxy(d, s, g, &err));
+        std::vector<std::string> names;
+        for (const auto& p : g.players) names.push_back(d.rules.factions[p.faction].name);
+        CHECK((names == std::vector<std::string>{"Chiss", "Yevetha", "Neutral", "Pirates"}));  // ledger: verifies Faction.Create_Player_In_Multiplayer_Games
+        CHECK(!g.players[2].ai && !g.players[3].ai);
+        for (const char* n : {"Pirates", "Neutral", "Hapan"}) faction_of(n).create_player_mp = false;
+    }
     s.land = true;
     err.clear();
     CHECK(game::make_skirmish_galaxy(d, s, g, &err));
@@ -357,6 +376,13 @@ void test_buy_list_shipped() {
         std::printf("buy list FoC %s: space %zu (heroes on %zu, MP-listed %zu), land %zu (heroes on %zu, MP-listed %zu); first: %s / %s\n", f,
                     sp.size(), count(d, f, false, true, false), count(d, f, false, false, true), ld.size(), count(d, f, true, true, false),
                     count(d, f, true, false, true), sp.empty() ? "-" : sp[0].c_str(), ld.empty() ? "-" : ld[0].c_str());
+    }
+    // #699 (0x2926c0 [H]): FoC tags Pirates, Neutral, Hostile, Sarlacc (Factions.xml) and Hutts (Expansion_Factions.xml), none playable: a skirmish gets
+    // those five players after the slots, in FactionFiles order (#685 row 3).
+    {
+        std::vector<std::string> mp;
+        for (const uint32_t f : d.rules.multiplayer_extra_factions()) mp.push_back(d.rules.factions[f].name);
+        CHECK((mp == std::vector<std::string>{"Pirates", "Neutral", "Hostile", "Sarlacc", "Hutts"}));
     }
     // §2.7: Empire space 23 rows, 20 without named heroes.
     CHECK(count(d, "Empire", false, true, false) == 23 && count(d, "Empire", false, false, false) == 20);

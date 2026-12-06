@@ -202,6 +202,10 @@ struct GalacticRules {
     // Is_Playable nor Is_Neutral nor Can_Control_Planets (FoC: Hostile). kNoIndex if none. Retail holds a player per
     // faction instead (campaign_setup.cpp); this picks the one native player the port adds, by data, not by name.
     uint32_t native_owner_faction() const;
+    // #699 (0x2926c0, decompiled.c 453058-453085 [H]): the multiplayer / skirmish player list adds, after the slot players,
+    // one player per faction with Create_Player_In_Multiplayer_Games (+0x2ee0) that is not Is_Playable (+0x20a8), in
+    // faction-table order (FoC: Pirates, Neutral, Hostile, Sarlacc, Hutts). Empty when no faction sets the tag.
+    std::vector<uint32_t> multiplayer_extra_factions() const;
 };
 
 // GameConstants -> EconomyConstants (fields absent from the XML keep the vanilla defaults).

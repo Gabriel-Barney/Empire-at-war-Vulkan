@@ -785,6 +785,46 @@ void RendererCore::setup_lit(const assets::ModelAsset& model, const assets::Subm
     }
 }
 
+// #733 the occlusion silhouette (0x3a9630 -> 0x3939f0 [H]). Retail adds two OcclusionRenderPassClass entries to the
+// object's model, 0x48a3e0(colour, 1) and (colour, 2): the effects MeshOccludedUnit and RSkinOccludedUnit (the table at
+// 0x140a2aa08, by index), whose COLOR is the colour. The FXO pass draws where the mesh is behind the depth buffer
+// (ZFUNC GREATER, no depth write, SRCALPHA / INVSRCALPHA) once per pixel (stencil ref / masks 0x40, NOTEQUAL, REPLACE;
+// the shadow volumes use 0x3f, BlobStencilMasked 0x80). Here each drawn render submesh gets a copy that shares its
+// buffers and uses the effect of its vertex family (RSkin for skinned) [M: which of the model's meshes the pass list
+// covers; shadow volumes and heat meshes are left out]. The variants only draw for an Instance::silhouette instance.
+void RendererCore::add_silhouette_variants(const assets::ModelAsset& model, GpuModel& out,
+                                           const std::function<int(const std::string&, assets::TextureRole)>& add_texture) {
+    static constexpr const char* kEffects[2] = {"MeshOccludedUnit.fx", "RSkinOccludedUnit.fx"};
+    bool present[2] = {false, false};
+    for (int k = 0; k < 2; ++k) present[k] = desc_.effects->get(kEffects[k]) != nullptr;  // never the green default
+    const size_t own = out.submeshes.size();
+    out.submeshes.reserve(own * 2);
+    for (size_t i = 0; i < own; ++i) {
+        const GpuSubmesh& src = out.submeshes[i];
+        if (src.silhouette || !src.effect || src.lit == LitStatus::NoEffect) continue;
+        if (src.bucket == PhaseBucket::Shadow || src.bucket == PhaseBucket::Heat) continue;
+        if (!present[src.skinned ? 1 : 0] || src.submesh >= model.submeshes.size()) continue;
+        GpuSubmesh v;
+        v.submesh = src.submesh;
+        v.mesh = src.mesh;
+        v.lod = src.lod;
+        v.alt = src.alt;
+        v.layout = src.layout;
+        v.skinned = src.skinned;
+        v.vertices = src.vertices;  // shared, not owned
+        v.indices = src.indices;
+        v.index_type = src.index_type;
+        v.index_count = src.index_count;
+        v.silhouette = true;
+        assets::Submesh sm;  // the material only: the occluded effect with its own defaults (Color set per draw)
+        sm.material.effect = kEffects[src.skinned ? 1 : 0];
+        sm.format = model.submeshes[src.submesh].format;
+        setup_lit(model, sm, v, add_texture);
+        if (v.lit != LitStatus::Lit) continue;
+        out.submeshes.push_back(std::move(v));
+    }
+}
+
 bool RendererCore::upload_model(std::shared_ptr<const assets::ModelAsset> model, const TextureSource& textures, GpuModel& out,
                             jobs::JobSystem* js, std::string* error) {
     out = GpuModel{};
@@ -873,6 +913,7 @@ bool RendererCore::upload_model(std::shared_ptr<const assets::ModelAsset> model,
         out.upload_bytes += sm.vertices.size() + sm.indices.size();
         out.submeshes.push_back(std::move(g));
     }
+    if (ok && desc_.occlusion_silhouettes && desc_.effects) add_silhouette_variants(*model, out, add_texture);
 
     out.textures.resize(reqs.size());
     std::vector<uint8_t> tex_ok(reqs.size(), 0);
@@ -990,6 +1031,7 @@ void RendererCore::release_buffer(rhi::Buffer& b) {
 
 void RendererCore::destroy_model(GpuModel& m) {
     for (GpuSubmesh& g : m.submeshes) {
+        if (g.silhouette) continue;  // #733 shared with the submesh it copies
         release_buffer(g.vertices);
         release_buffer(g.indices);
     }
