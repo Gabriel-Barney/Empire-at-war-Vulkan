@@ -230,6 +230,13 @@ struct HudConstants {
     // values as the defaults, the exe's own not traced.
     Rgba8 reinforcement_overlay_good{0, 128, 0, 128};  // ReinforcementOverlayGoodColor
     Rgba8 reinforcement_overlay_bad{128, 0, 0, 128};   // ReinforcementOverlayBadColor
+    // #731 the ground colour tints (ground_tint.hpp, 0x5ee820 [H]; GC +0x115c / +0x117c / +0x118c / +0x119c / +0x11ac).
+    // [port] FoC's values as the defaults, the exe's own not traced; the light effect takes them / 255 [M].
+    Rgba8 good_ground_tint{0, 255, 0, 255};      // Good_Ground_Color_Tint
+    Rgba8 high_ground_tint{0, 0, 255, 255};      // High_Ground_Color_Tint
+    Rgba8 slow_ground_tint{255, 255, 0, 255};    // Slow_Ground_Color_Tint
+    Rgba8 lava_ground_tint{255, 0, 0, 255};      // Lava_Ground_Color_Tint
+    Rgba8 infantry_ground_tint{0, 255, 255, 255};  // Infantry_Ground_Color_Tint
     int32_t icons_per_column = 13;                    // Icons_Per_Column (#478: the skirmish_upgrade sidebar's rows)
     // #296 lt_weather_icon thresholds (MCX4_PRES_RE_ANSWERS_3 Q5, GC +0x13bc / +0x13c0 [H]; FoC 0.4 / 0.5)
     float min_accuracy_for_icon = 0.4f;               // Min_Accuracy_For_Icon

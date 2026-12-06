@@ -686,6 +686,10 @@ private:
     ui::ReinforceRegions reinforce_regions_;
     std::vector<ui::SelectionBlob> region_blobs_, scene_selection_blobs_;
     std::vector<std::pair<std::string, float>> region_types_;  // per type: Reinforcement_Region_Blob_Name, _Enabling_Radius
+    // #731 the ground colour tints (ui/ground_tint.hpp): per unit the surface last seen; per type whether it names SurfaceFX.
+    void step_ground_tints(const sim::TacticalBattle& b);
+    std::map<uint32_t, uint32_t> tint_surface_;
+    std::vector<uint8_t> surface_fx_types_;
     uint64_t reinforce_invalid_clicks_ = 0, beacons_placed_ = 0, hotkey_abilities_ = 0;
     // P1 move acknowledgement (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3): GameConstants values by ui::AckEffect / ui::AckRadar index.
     std::array<std::string, 4> ack_fx_{};

@@ -287,6 +287,14 @@ public:
         pulses_[id] = p;
     }
     void clear_light_pulse(uint32_t id) { pulses_.erase(id); }
+    // The type of the light effect running on `id` at wall time `now` (0 none; record +8 of 0x3a8bd0).
+    uint8_t light_pulse_type(uint32_t id, double now) const {
+        const auto it = pulses_.find(id);
+        if (it == pulses_.end()) return 0;
+        const float one[3] = {1.0f, 1.0f, 1.0f};
+        float scratch[3];
+        return render::light_pulse_rgb(it->second, now, one, scratch) ? static_cast<uint8_t>(it->second.type) : uint8_t{0};
+    }
     const float* shield_flash_color() const { return shield_flash_color_; }
     // the bombing-run targeting blob of this frame (HUD_GAPS §9.5; nullopt = none). Set before prepare().
     void set_bombing_blob(const std::optional<render::JamBlob>& blob) { bombing_blob_ = blob; }
