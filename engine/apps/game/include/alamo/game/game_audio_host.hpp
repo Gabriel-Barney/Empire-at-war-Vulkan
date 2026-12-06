@@ -83,6 +83,7 @@ struct GameAudioStats {
     uint64_t tsw_activations = 0, tsw_fires = 0, tsw_planet_deaths = 0;  // tsw_audio cues played
     uint64_t lob_chargeups = 0, lob_charged = 0;                         // lobbing charge-up / charged cues
     uint64_t control_point_lines = 0;                                    // control point countdown lines
+    uint64_t clash_lines = 0;  // #655: hero clash conversation lines played
     uint64_t garrison_lines = 0, clash_win_speech = 0;                   // aud4: SFXEvent_Bunker_Garrisoned / clash win speech
     uint64_t anim_sounds = 0;                                           // AnimationSFXMaps SOUND rows started
     uint64_t planet_reveals = 0, production_sfx = 0, build_music = 0;    // aud2 t01 / t03
@@ -669,6 +670,8 @@ public:
                               bool owner_is_ally, bool community_property);
     static std::string_view fire_event(std::string_view hardpoint_fire, std::string_view shooter_fire);
     static std::string_view clash_win_speech(const tactical::combat::HeroClashData* data, uint32_t entry, bool first_won);
+    // #655: the speech event of a conversation line (kClashConversationEvents), empty past the table
+    static std::string_view clash_conversation_line(uint32_t line);
     // legacy docs/re/AUDIO.md §2.3: this tick's "any player has its faction super weapon on the map". The first report after
     // battle_reset re-picks the mode's music (the start forces are known one tick after the Battle scene began); later
     // reports only set the flag that the next mode switch reads.
@@ -893,6 +896,7 @@ private:
     std::unordered_set<uint64_t> hidden_;     // lookup only: the Lua-hidden part of inaudible_ (muted in cinematics too)
     std::vector<objects::TypeIndex> super_weapon_types_;  // every faction's Faction_Super_Weapon type (resolved once)
     bool super_weapon_types_ready_ = false, battle_reported_ = false;
+    size_t clash_lines_seen_ = 0;  // #655: HeroClashManager::lines() entries already played
     size_t clash_ends_seen_ = 0;  // HeroClashManager::ended() entries already voiced  // battle_reported_: a battle_tick ran since battle_reset
     size_t upgrades_seen_ = 0;                // TacticalBattle::station_upgrades() announced so far
     int32_t cp_timer_ = -1;                   // TacticalBattle::control_point_timer() at the last battle_tick

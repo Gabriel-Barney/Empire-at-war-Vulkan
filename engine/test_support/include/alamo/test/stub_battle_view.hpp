@@ -131,6 +131,7 @@ public:
     std::vector<tactical::combat::HeroClashManager::Clash> clashes;
     std::vector<tactical::combat::HeroClashManager::ActionClash> action_clashes;
     std::vector<tactical::combat::HeroClashManager::EndEvent> clash_ends;
+    std::vector<tactical::combat::HeroClashManager::LineEvent> clash_lines;  // #655
     const tactical::combat::HeroClashData* clash_data = nullptr;
     bool weather_on = false;
     tactical::combat::WeatherType weather_kind = tactical::combat::WeatherType::Clear;
@@ -365,6 +366,7 @@ public:
     std::span<const tactical::combat::HeroClashManager::Clash> hero_clashes() const override { return clashes; }
     std::span<const tactical::combat::HeroClashManager::ActionClash> hero_action_clashes() const override { return action_clashes; }
     std::span<const tactical::combat::HeroClashManager::EndEvent> hero_clash_ends() const override { return clash_ends; }
+    std::span<const tactical::combat::HeroClashManager::LineEvent> hero_clash_lines() const override { return clash_lines; }
     const tactical::combat::HeroClashData* hero_clash_data() const override { return clash_data; }
     bool weather_active() const override { return weather_on; }
     tactical::combat::WeatherType weather_type() const override { return weather_kind; }

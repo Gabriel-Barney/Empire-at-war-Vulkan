@@ -1192,7 +1192,6 @@ struct ClashStub final : HeroClashHost {
     };
     std::vector<Play> plays;
     void play(ObjectId id, std::string_view anim, uint32_t variant) override { plays.push_back({id, std::string(anim), variant}); }
-    bool speech_idle() override { return true; }
     void damage(ObjectId victim, float amount, ObjectId) override {
         U* u = get(victim);
         u->health -= amount;
@@ -1225,6 +1224,7 @@ void test_hero_clash_end_and_save();
 void test_hero_clash_pairing();
 void test_hero_clash_fire_refused();
 void test_hero_clash_foc_data();
+void test_hero_clash_conversation();  // #655
 void test_clash_action_parse();  // mcx4 (lane mcx4-tac2): test_combat_clash_actions.cpp
 void test_clash_action_pick();
 void test_clash_attack_action();

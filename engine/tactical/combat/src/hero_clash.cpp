@@ -82,8 +82,8 @@ Vec3 get_vec(ByteReader& r) {
 
 // Version 1: melee clashes only (also written while no action-driven clash runs, so those saves stay byte-identical);
 // version 2 adds the action-driven clashes.
-constexpr uint32_t kSaveVersion = 1;
-constexpr uint32_t kSaveVersionActions = 2;
+constexpr uint32_t kSaveVersion = 3;         // 3: #655 the conversation state
+constexpr uint32_t kSaveVersionActions = 4;  // 4: #655 the conversation state
 
 int32_t integer(std::string_view v, int32_t fallback) { return v.empty() ? fallback : objects::c_atoi(v); }
 
@@ -294,10 +294,61 @@ void HeroClashManager::clear() {
     clashes_.clear();
     action_clashes_.clear();
     ended_.clear();
+    conv_ = {};
+    lines_.clear();
+}
+
+// ---- #655: TheSpeechConversationManager (0x3223c0 .. 0x322780) ------------------------------------------------------
+
+bool HeroClashManager::Conversation::allows() const {
+    return state != 4 && state != -1 && index >= 0 && static_cast<size_t>(index) < kClashConversationLines;
+}
+
+bool HeroClashManager::conversation_queue(uint32_t frame) {
+    // 0x320a50 builds the event by name (none: 0, the line is not queued), 0x321170 queues it; the index moves on first.
+    const auto line = static_cast<uint32_t>(conv_.index++);
+    const int32_t frames = data_ ? data_->line_frames[line] : 0;
+    if (frames < 0) return false;
+    conv_.line_end = frame + static_cast<uint32_t>(frames);
+    lines_.push_back({line, frame});
+    return true;
+}
+
+bool HeroClashManager::conversation_start(uint32_t frame) {
+    // 0x3225a0: all speech stops (0x321830(mgr, 1): the host, on the line event), then the next line is queued: state 1.
+    // Nothing queued (no line left, or no such event): state 0, index 0.
+    if (conv_.index >= 0 && static_cast<size_t>(conv_.index) < kClashConversationLines && conversation_queue(frame)) {
+        conv_.state = 1;
+        return true;
+    }
+    conv_.state = 0;
+    conv_.index = 0;
+    return false;
+}
+
+void HeroClashManager::conversation_service(uint32_t frame) {
+    // System_Update 0x321dc0: a playing line whose stream stopped [port: its frames ran out] is popped and the done callback
+    // 0x322400 runs. State 1: the pair's second line is queued (state 2; none: 0, index 0). State 2: the pair is over - 3,
+    // or 4 with index 0 once the table is done.
+    if (!conv_.talking() || frame < conv_.line_end) return;
+    if (conv_.state == 1) {
+        if (static_cast<size_t>(conv_.index) < kClashConversationLines && conversation_queue(frame)) {
+            conv_.state = 2;
+        } else {
+            conv_.state = 0;
+            conv_.index = 0;
+        }
+    } else if (static_cast<size_t>(conv_.index) >= kClashConversationLines) {
+        conv_.index = 0;
+        conv_.state = 4;
+    } else {
+        conv_.state = 3;
+    }
 }
 
 void HeroClashManager::update(uint32_t frame, HeroClashHost& host, SimRng& rng) {
     if (!data_) return;
+    conversation_service(frame);  // [port] the speech manager's service, before the clash step
     detect(frame, host);
     // Every running clash in list order; a clash may end itself (removed here, the next one still runs).
     for (size_t i = 0; i < clashes_.size();) {
@@ -445,7 +496,7 @@ bool HeroClashManager::update_clash(Clash& c, uint32_t frame, HeroClashHost& hos
     }
     // State 3, the exchanges (0x6ad230).
     if (c.outcome == kExchangeConversation) {
-        if (host.speech_idle()) new_exchange(c, frame, host, rng);
+        if (!conv_.talking()) new_exchange(c, frame, host, rng);  // 0x3223f0: the line pair still plays
         return true;
     }
     if (!c.playing) {  // hero 1 plays no clash animation (the first fight frame, or nothing was played)
@@ -503,7 +554,7 @@ void HeroClashManager::new_exchange(Clash& c, uint32_t frame, HeroClashHost& hos
     uint8_t o = kExchangeDraw;
     // [port] "the previous outcome was not 4" reads the current outcome (+0xb8) as the one just finished: a conversation is
     // never followed by another; the weights below exclude the last fought outcome (+0xbc).
-    if (c.outcome != kExchangeConversation && e.play_conversation && host.speech_idle()) {
+    if (c.outcome != kExchangeConversation && e.play_conversation && conv_.allows()) {
         o = kExchangeConversation;  // no draw
     } else {
         o = clash_pick_outcome(c.previous, e.first_win, e.second_win, rng);
@@ -560,6 +611,7 @@ void HeroClashManager::new_exchange(Clash& c, uint32_t frame, HeroClashHost& hos
     c.ex_fps = play ? fps1 : 0.0f;
     c.outcome = o;
     ++c.exchanges;
+    if (o == kExchangeConversation) (void)conversation_start(frame);  // #655: the talking exchange starts its line pair
 }
 
 bool HeroClashManager::apply_damage(Clash& c, uint32_t frame, HeroClashHost& host) {
@@ -992,6 +1044,11 @@ void HeroClashManager::end_action(RunningAction& r, const ClashAction& a, HeroCl
 // ---- state ------------------------------------------------------------------------------------------------------------
 
 void HeroClashManager::hash(StateHasher& h) const {
+    if (conv_.state != 0 || conv_.index != 0 || conv_.line_end != 0) {  // #655 (absent until a conversation ran)
+        h.i32(conv_.state);
+        h.i32(conv_.index);
+        h.u32(conv_.line_end);
+    }
     h.u32(static_cast<uint32_t>(clashes_.size()));
     for (const Clash& c : clashes_) {
         h.u32(c.entry);
@@ -1066,6 +1123,7 @@ void HeroClashManager::write(ByteWriter& w) const {
         w.u8(c.outcome).u8(c.previous).i32(c.ex_winner).i32(c.ex_loser).boolean(c.damage_applied).boolean(c.playing);
         w.u32(c.ex_start).u32(c.ex_frames).f32(c.ex_fps).u32(c.exchanges);
     }
+    w.i32(conv_.state).i32(conv_.index).u32(conv_.line_end);  // #655 (versions 3 / 4)
     if (action_clashes_.empty()) return;
     w.u32(action_ended_).u32(static_cast<uint32_t>(action_clashes_.size()));
     for (const ActionClash& c : action_clashes_) {
@@ -1120,6 +1178,12 @@ bool HeroClashManager::read(ByteReader& r) {
         if (c.state < kApproach || c.state > kFight || c.outcome > kExchangeConversation || c.previous > kExchangeConversation) return false;
         if (!data_ || c.entry >= data_->entries.size()) return false;  // set_data before read (the host's data)
     }
+    Conversation conv;  // #655
+    conv.state = r.i32();
+    conv.index = r.i32();
+    conv.line_end = r.u32();
+    if (!r.ok() || conv.state < -1 || conv.state > 4 || conv.index < 0 || static_cast<size_t>(conv.index) > kClashConversationLines)
+        return false;
     std::vector<ActionClash> actions;
     uint32_t action_ended = 0;
     if (version == kSaveVersionActions) {
@@ -1162,6 +1226,8 @@ bool HeroClashManager::read(ByteReader& r) {
     action_ended_ = action_ended;
     started_ = started;
     ended_.clear();
+    conv_ = conv;
+    lines_.clear();
     changed_ = true;
     return true;
 }

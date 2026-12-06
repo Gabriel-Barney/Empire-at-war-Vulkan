@@ -1107,6 +1107,22 @@ public:
     std::string origin(const SampleRef& r) const override { return exists(r) ? "mem" : ""; }
 };
 
+// #655: speech_frames_fn - a speech event's first sample length in sim frames (rounded up), -1 without the event, 0 when
+// the sample cannot be read.
+void test_speech_frames() {
+    MemoryProvider p = make_tree();
+    const std::vector<uint8_t> wav = make_wav(22050, 2205 * 3 + 1, 441.0f);  // 0.3 s + 1 sample: 9 frames + a bit -> 10
+    p.add("Data\\Audio\\Speech\\English\\L1_ENG.MP3", std::string(wav.begin(), wav.end()));
+    const auto frames = speech_frames_fn(p);
+    CHECK(frames("Line_1") == 10);
+    CHECK(frames("line_1") == 10);   // event names are case-insensitive
+    CHECK(frames("Line_2") == 0);    // the event exists, its sample does not
+    CHECK(frames("No_Such") == -1);  // no such event
+    const std::vector<uint8_t> exact = make_wav(22050, 2205 * 3, 441.0f);  // exactly 9 frames
+    p.add("Data\\Audio\\Speech\\English\\L3_ENG.MP3", std::string(exact.begin(), exact.end()));
+    CHECK(frames("Line_3") == 9);
+}
+
 void test_decode_backend() {
     const std::vector<uint8_t> wav = make_wav(22050, 2205, 441.0f);  // 0.1 s
     CHECK(sniff_container(wav) == Container::Wav);
@@ -1829,6 +1845,7 @@ int main() {
     test_speech_file();  // #62 t01
     test_determinism();
     test_decode_backend();
+    test_speech_frames();  // #655
     test_streams();
     test_aud2_mixer();
     test_aud2_sfx_lookup();

@@ -165,6 +165,8 @@ public:
     virtual std::span<const tactical::combat::HeroClashManager::Clash> hero_clashes() const = 0;
     virtual std::span<const tactical::combat::HeroClashManager::ActionClash> hero_action_clashes() const = 0;
     virtual std::span<const tactical::combat::HeroClashManager::EndEvent> hero_clash_ends() const = 0;
+    // #655: the conversation lines queued (HeroClashManager::lines; read by count)
+    virtual std::span<const tactical::combat::HeroClashManager::LineEvent> hero_clash_lines() const = 0;
     virtual const tactical::combat::HeroClashData* hero_clash_data() const = 0;
 
     // land weather (WeatherSystem)
@@ -312,6 +314,7 @@ public:
     std::span<const tactical::combat::HeroClashManager::Clash> hero_clashes() const override;
     std::span<const tactical::combat::HeroClashManager::ActionClash> hero_action_clashes() const override;
     std::span<const tactical::combat::HeroClashManager::EndEvent> hero_clash_ends() const override;
+    std::span<const tactical::combat::HeroClashManager::LineEvent> hero_clash_lines() const override;
     const tactical::combat::HeroClashData* hero_clash_data() const override;
     bool weather_active() const override;
     tactical::combat::WeatherType weather_type() const override;

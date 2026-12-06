@@ -3,10 +3,14 @@
 // (SFX, 44.1 kHz mono) and MP3 (music, speech) - legacy docs/assets/CATALOG.md.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#include "alamo/core/file_provider.hpp"
 
 namespace alamo::audio {
 
@@ -36,5 +40,13 @@ struct PcmBuffer {
 
 // Full decode to interleaved f32 at the file's own rate and channel count.
 bool decode_audio(std::span<const uint8_t> bytes, PcmBuffer& out, std::string* err = nullptr);
+
+// #655: a speech event's length in sim frames, for simulation rules that wait on a line (the hero clash conversation).
+// The returned function loads SpeechEvents (AudioDatabase) and reads the speech samples (GameSampleSource, `language`)
+// through `files` on first use; `files` must outlive it. Per event: -1 when there is no such speech event; else the
+// decoded length of its first file at `fps` frames per second, rounded up, or 0 when that file cannot be read or decoded.
+// Independent of the audio backend (the result is game data, the same with audio off).
+std::function<int32_t(std::string_view event)> speech_frames_fn(const FileProvider& files, std::string language = "English",
+                                                                 uint32_t fps = 30);
 
 }  // namespace alamo::audio

@@ -1,4 +1,8 @@
 #include "alamo/audio/decode.hpp"
+#include <cmath>
+#include <memory>
+#include "alamo/audio/audio_db.hpp"
+#include "alamo/audio/sample_source.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -103,6 +107,44 @@ bool decode_audio(std::span<const uint8_t> bytes, PcmBuffer& out, std::string* e
         return false;
     }
     return true;
+}
+
+std::function<int32_t(std::string_view)> speech_frames_fn(const FileProvider& files, std::string language, uint32_t fps) {
+    struct State {
+        const FileProvider* files = nullptr;
+        std::string language;
+        uint32_t fps = 30;
+        bool loaded = false;
+        AudioDatabase db;
+        std::unique_ptr<GameSampleSource> samples;
+    };
+    auto st = std::make_shared<State>();
+    st->files = &files;
+    st->language = std::move(language);
+    st->fps = fps;
+    return [st](std::string_view event) -> int32_t {
+        if (!st->loaded) {
+            st->loaded = true;
+            (void)st->db.load(*st->files);
+            GameSampleConfig cfg;
+            cfg.language = st->language;
+            st->samples = std::make_unique<GameSampleSource>(*st->files, cfg);
+        }
+        const uint32_t i = st->db.find_speech(event);
+        if (i == kNoEvent) return -1;
+        const SpeechEvent& e = st->db.speech()[i];
+        if (e.files.empty()) return 0;
+        SampleRef ref;
+        ref.bus = Bus::Speech;
+        ref.file = e.files.front();
+        std::vector<uint8_t> bytes;
+        if (!st->samples->read(ref, bytes)) return 0;
+        const std::optional<AudioInfo> info = probe_audio(bytes);
+        if (!info || info->sample_rate == 0) return 0;
+        // frames = ceil(samples x fps / rate), in integers (no float rounding)
+        const uint64_t num = info->frames * st->fps, den = info->sample_rate;
+        return static_cast<int32_t>((num + den - 1) / den);
+    };
 }
 
 }  // namespace alamo::audio

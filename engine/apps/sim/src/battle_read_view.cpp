@@ -147,6 +147,9 @@ std::span<const tactical::combat::HeroClashManager::ActionClash> LiveBattleReadV
     return b_->hero_clashes().action_clashes();
 }
 std::span<const tactical::combat::HeroClashManager::EndEvent> LiveBattleReadView::hero_clash_ends() const { return b_->hero_clashes().ended(); }
+std::span<const tactical::combat::HeroClashManager::LineEvent> LiveBattleReadView::hero_clash_lines() const {
+    return b_->hero_clashes().lines();
+}
 const tactical::combat::HeroClashData* LiveBattleReadView::hero_clash_data() const { return b_->hero_clashes().data(); }
 
 bool LiveBattleReadView::weather_active() const { return b_->weather().active(); }
