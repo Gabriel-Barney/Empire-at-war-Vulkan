@@ -95,6 +95,7 @@ struct PlanetInfoData {
     // passed as one item: '\n' splits it.
     std::vector<std::u32string> tactical, advantages, history;
     std::u32string terrain, weather, natives;  // Describe_Terrain / Describe_Weather / Describe_Population
+    std::u32string wildlife;                   // Describe_Wildlife (#726): only a dialog with IDC_STATIC_WILDLIFE shows it
     // IDC_PLANET_ICON: the planet's model rendered by the host (512 x 512, battle-load-screen camera / lights) under a
     // texture name its GuiImageResolver serves. planet_overlay "" = load_overlay.tga.
     std::string planet_icon, planet_overlay;

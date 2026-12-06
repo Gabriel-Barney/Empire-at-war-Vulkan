@@ -389,6 +389,7 @@ bool GameScreens::show_planet_info(const PlanetInfoData& p) {
     d->set_text("IDC_STATIC_TERRAIN", p.terrain);
     d->set_text("IDC_STATIC_WEATHER", p.weather);
     d->set_text("IDC_STATIC_NATIVE", p.natives);
+    d->set_text("IDC_STATIC_WILDLIFE", p.wildlife);  // #726: retail sets it after the natives; no-op without the control
     const std::string overlay = p.planet_overlay.empty() ? std::string("load_overlay.tga") : p.planet_overlay;
     const std::pair<const char*, const std::string*> images[] = {{"IDC_PLANET_ICON", &p.planet_icon},
                                                                  {"IDC_PLANET_OVERLAY", &overlay},

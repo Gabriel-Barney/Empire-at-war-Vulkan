@@ -532,7 +532,7 @@
 {"GameObjectType", "GUI_Row", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 238, 1},
 {"GameObjectType", "GUI_Hide_Health_Bar", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 15, 1},
 {"GameObjectType", "Describe_Population", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 64, 1},
-{"GameObjectType", "Describe_Wildlife", 0x17, LedgerState::Stored, "docs/re/xml_reference_index.md", 64, 1},
+{"GameObjectType", "Describe_Wildlife", 0x17, LedgerState::Verified, "docs/re/xml_reference_index.md", 64, 1},
 {"GameObjectType", "Describe_Terrain", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 64, 1},
 {"GameObjectType", "Describe_Weather", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 64, 1},
 {"GameObjectType", "Describe_Tactical", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 64, 1},

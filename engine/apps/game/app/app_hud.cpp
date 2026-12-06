@@ -528,6 +528,10 @@ void App::planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const {
     if (std::u32string v = text("Describe_History"); !v.empty()) d.history.push_back(std::move(v));
     if (typed && t < data_.rules.types.size()) d.planet_icon = render::planet_portrait_name(data_.rules.types[t].name);
     d.natives = text("Describe_Population");
+    // #726 (0x8f6c0 load screen, 0xd3eb0 planet info [H]): set on IDC_STATIC_WILDLIFE, which the shipped GUIDIALOGS.RC
+    // does not have, so only a mod dialog that adds the control shows it.
+    // ledger: consumes GameObjectType.Describe_Wildlife
+    d.wildlife = text("Describe_Wildlife");
     d.terrain = text("Describe_Terrain");
     d.weather = text("Describe_Weather");
     d.weather_icon = ui::planet_info_weather_icon(field("Encyclopedia_Weather_Icon"));
@@ -624,6 +628,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     info.terrain = std::move(d.terrain);
     info.weather = std::move(d.weather);
     info.natives = std::move(d.natives);
+    info.wildlife = std::move(d.wildlife);
     info.planet_icon = std::move(d.planet_icon);
     info.weather_icon = std::move(d.weather_icon);
     info.map_icon = std::move(d.map_icon);
