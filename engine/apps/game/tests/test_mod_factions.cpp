@@ -295,7 +295,11 @@ void test_synthetic() {
     // playable faction (Hapan) gets none. Without the tag anywhere (above) the port keeps Neutral (+ Hostile).
     {
         auto faction_of = [&](const char* n) -> galactic::FactionRules& { return d.rules.factions[d.rules.find_faction(n)]; };
-        CHECK(g.players.size() == 3 && g.players[2].faction == d.rules.find_faction("Neutral"));  // the fallback
+        err.clear();
+        CHECK(game::make_skirmish_galaxy(d, s, g, &err));
+        // the fallback: Neutral, then the native owner (the second, non-playable CHISS entry here)
+        CHECK(g.players.size() == 4 && g.players[2].faction == d.rules.find_faction("Neutral") &&
+              g.players[3].faction == d.rules.native_owner_faction());
         for (const char* n : {"Pirates", "Neutral", "Hapan"}) faction_of(n).create_player_mp = true;
         err.clear();
         CHECK(game::make_skirmish_galaxy(d, s, g, &err));
