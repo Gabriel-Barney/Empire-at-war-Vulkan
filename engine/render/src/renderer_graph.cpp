@@ -530,9 +530,17 @@ void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarg
 void resolve_into(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& ms, rhi::RenderTarget* color_dst,
                   rhi::RenderTarget* depth_dst) {
     // #1349: same-layout barriers too when a previous pass left them as attachments (its writes before the resolve's).
-    ms.begin_attachments(fn, cmd, color_dst != nullptr, depth_dst != nullptr);
+    ms.begin_attachments(fn, cmd, color_dst != nullptr, false);
     if (color_dst) color_dst->begin_attachments(fn, cmd, true, false);
     if (depth_dst) {
+        // The resolve reads the multisampled depth in the colour-attachment-output stage too: the previous pass's depth
+        // writes are made visible to that read as well as to the fragment tests.
+        const rhi::Image& m = ms.depth();
+        VkImageMemoryBarrier2 mb = rhi::transition(m.handle, ms.depth_state(), rhi::ImageState::DepthAttachment, m.range());
+        mb.dstStageMask |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        mb.dstAccessMask |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+        rhi::cmd_barrier(fn, cmd, mb);
+        ms.set_depth_state(rhi::ImageState::DepthAttachment);
         // The depth resolve writes in the colour-attachment-output stage (not the fragment tests): the barrier into the
         // attachment layout covers that stage too, on both sides (an earlier resolve into the same image).
         const rhi::Image& d = depth_dst->depth();

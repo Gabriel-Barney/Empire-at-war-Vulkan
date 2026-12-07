@@ -129,8 +129,8 @@ bool FrameFadePass::record(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color
             wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             wr.pImageInfo = &ii;
             fn.vkUpdateDescriptorSets(ctx_->device(), 1, &wr, 0, nullptr);
-            if (cur != rhi::ImageState::ColorAttachment)
-                rhi::cmd_barrier(fn, cmd, rhi::transition(color, cur, rhi::ImageState::ColorAttachment));
+            // #1349: also when already an attachment (a same-layout barrier after another pass's writes).
+            rhi::cmd_barrier(fn, cmd, rhi::transition(color, cur, rhi::ImageState::ColorAttachment));
             cur = rhi::ImageState::ColorAttachment;
             auto ca = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
             ca.imageView = view;
