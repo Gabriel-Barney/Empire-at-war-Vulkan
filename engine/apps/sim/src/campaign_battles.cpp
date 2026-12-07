@@ -413,7 +413,7 @@ bool CampaignBattles::read_state(ByteReader& r) {
         in(req.story_map);
     }
     std::vector<uint32_t> pad_types(flight == 2 ? read_count(r) : 0u);  // #916: a running battle's pad record types at its start
-    for (uint32_t& t : pad_types) t = r.u32();
+    for (uint32_t& t : pad_types) t = objects::read_type_index(r);  // #144: through the active remap
     LinkedState linked_state;
     read_linked(r, linked_state);
     if (!r.ok() || !r.done() || flight > 2) return false;
@@ -1374,7 +1374,7 @@ void CampaignBattles::linked_end_battle() {
 namespace {
 template <class Ar, class Rec>
 void linked_record_io(Ar& a, Rec& r) {
-    a(r.kind, r.planet, r.attacker, r.map, r.defender, r.forced_type, r.plots, r.sandbox, r.arrival, r.presentation_a, r.presentation_b);
+    a(r.kind, r.planet, r.attacker, r.map, r.defender, save_io::type(r.forced_type), r.plots, r.sandbox, r.arrival, r.presentation_a, r.presentation_b);
     a(r.resolution, r.banner, r.flagship_split, r.banner_shown, r.corruption_type);
 }
 template <class Ar, class Pr>

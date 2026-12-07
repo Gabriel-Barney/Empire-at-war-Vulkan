@@ -20,6 +20,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/sim/story_session.hpp"
+#include "alamo/objects/type_remap.hpp"
 
 namespace alamo::sim {
 
@@ -641,7 +642,7 @@ bool StorySession::read_sty1(ByteReader& r, Sty1Save& out) {
     for (uint32_t i = 0; i < n && r.ok(); ++i) {
         StoryGates::Power p;
         p.player = r.i32();
-        p.type = r.u32();
+        p.type = objects::read_type_index(r);  // #144: through the active remap
         p.name_crc = r.u32();
         p.revoked = r.boolean();
         out.gates.powers.push_back(p);

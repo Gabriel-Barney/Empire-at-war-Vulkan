@@ -2,6 +2,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/sim/object_scripts.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <span>
 
@@ -13,6 +14,7 @@
 #include "alamo/lua/presentation.hpp"
 #include "alamo/lua/script_remaining.hpp"
 #include "alamo/lua/script_save.hpp"
+#include "alamo/objects/type_remap.hpp"
 #if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
 #endif
@@ -743,7 +745,7 @@ bool ObjectScriptHost::read(ByteReader& r, std::string* err) {
     if (!r.ok() || nt > kMaxSavedCount) return fail("bad type instance count");
     std::vector<TypeRec> types(nt);
     for (TypeRec& tr : types) {
-        tr.type = static_cast<objects::TypeIndex>(r.u32());
+        tr.type = objects::read_type_index(r);  // #144: through the active remap
         tr.slot = r.i32();
         if (!r.ok() || stores_.empty() || tr.type >= stores_.front()->mode->types().size()) return fail("bad type instance record");
         tr.name = trimmed_script_name(stores_.front()->mode->types().get(tr.type, objects::tags::Lua_Script));
@@ -835,6 +837,9 @@ bool ObjectScriptHost::read(ByteReader& r, std::string* err) {
         }
         new_types.push_back(std::move(ts));
     }
+    if (objects::active_type_remap())  // #144: saved in ascending saved index; type_scripts_ is kept ascending by current index
+        std::stable_sort(new_types.begin(), new_types.end(),
+                         [](const std::unique_ptr<TypeScript>& a, const std::unique_ptr<TypeScript>& b) { return a->type < b->type; });
     // Commit: the rebuilt session's scripts, pools and type instances are replaced whole (scripts first: they point
     // into the pools).
     for (uint32_t i = 0; i < ns; ++i) stores_[i]->scripts = std::move(new_scripts[i]);
