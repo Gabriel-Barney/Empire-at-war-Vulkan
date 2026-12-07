@@ -451,7 +451,12 @@ space map: `tr_space`, `fotr_space`, `remake_space` and `aol_space` (#704). The 
 (`STEAMMOD=<id>`) unless the corpus runner passes the setup's own mount. Their retail runs come from
 `tools/parity/mod_refs.py` (#703): `plan` prints the legacy probe kit's command for one run, with the mod mounted and the
 menus set by hand; `run` repeats it and writes `add_refs.cmd`, which records the complete runs on the scenario. Until
-those runs are recorded, the scenarios skip (exit 77).
+those runs are recorded, the scenarios skip (exit 77). `parity_harness.py run --port-only --seeds N --scenario <id>`
+runs the port side alone and needs no retail runs. It checks that every seed finishes and that both slot factions report
+every metric family. It also checks that the first seed's final CRC matches the same seed run with `--workers 1`. It
+reports each metric's spread over the seeds. The harness reads the slot factions from the trace's own human and AI
+flags, so a mod's factions are reported under the names the scenario gives them (Age of Legends: `New_Republic` and
+`Galactic_Empire`, set with the scenario's `ai`).
 
 ### Reference set
 
