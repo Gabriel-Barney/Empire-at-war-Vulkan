@@ -293,6 +293,14 @@ public:
         if (take(&s, in)) s += "x";
     }
     template <class T>
+    void type(T& v, In in = In::Both) {  // #144: a type index changes like any field
+        field(v, in);
+    }
+    template <class T>
+    void types(std::vector<T>& v, In in = In::Both) {
+        vec(v, in);
+    }
+    template <class T>
     void vec(std::vector<T>& v, In in = In::Both) {
         if (take(&v, in)) v.push_back(T(7));
     }
