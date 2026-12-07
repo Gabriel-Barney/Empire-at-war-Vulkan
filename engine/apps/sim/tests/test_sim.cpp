@@ -613,9 +613,8 @@ static void test_save_session(const World& w) {
     {  // #144: type_list_change
         SessionDescriptor now = d;
         CHECK(SessionDescriptor::type_list_change(d, now).empty());
-        now.type_names = {"Syn_A", "Syn_B", "Syn_C"};  // an added type: the saved indices still fit, but no remap yet
-        CHECK(SessionDescriptor::type_list_change(d, now) ==
-              "the object type list changed (1 added, 0 of the saved types moved); Load anyway needs it unchanged");
+        now.type_names = {"Syn_A", "Syn_B", "Syn_C"};  // an added type
+        CHECK(SessionDescriptor::type_list_change(d, now).empty());  // an added type loads through the remap (#144)
         now.type_names = {"Syn_A"};
         CHECK(SessionDescriptor::type_list_change(d, now) == "object type Syn_B was in this save and is not loaded now");
         now.type_names.clear();  // a host that does not say: no test

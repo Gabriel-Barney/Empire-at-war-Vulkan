@@ -1,5 +1,6 @@
 #include "alamo/commands/command.hpp"
 
+#include "alamo/core/type_remap.hpp"
 #include "alamo/core/utf8.hpp"
 
 #include <stdexcept>
@@ -301,6 +302,17 @@ EventData control_group(uint8_t group, bool assign, bool add) {
     e.set("group", group).set("assign", assign ? 1u : 0u).set("add", (assign && add) ? 1u : 0u);
     return e;
 }
+}  // namespace ev
+
+bool remap_payload_types(EventData& p) {
+    if (!active_type_remap() || (p.type() != EventType::Production && p.type() != EventType::TacticalBuild)) return true;
+    const uint32_t t = remap_type_index(p.u("type_index"));
+    if (t == kRemapGone || t > 0xFFFFu) return false;  // gone, or past the field's 16 bits
+    p.set("type_index", t);
+    return true;
+}
+
+namespace ev {
 EventData production(uint16_t type_index, ObjectId location, bool cancel, uint8_t queue, uint8_t index) {
     EventData e(EventType::Production);
     e.set("type_index", type_index).set("location", location).set("cancel", cancel ? 1u : 0u).set("queue", queue).set("index", index);

@@ -262,8 +262,8 @@ public:
         const bool queued = r_.boolean();
         const uint32_t n = r_.u32();
         const std::span<const uint8_t> p = r_.raw(n);
-        if (!r_.ok() || commands::decode_payload(type, p, x) != commands::DecodeError::None) {
-            r_.fail();
+        if (!r_.ok() || commands::decode_payload(type, p, x) != commands::DecodeError::None || !commands::remap_payload_types(x)) {
+            r_.fail();  // #144: remap_payload_types refuses a type the current data lacks
             return;
         }
         x.set_queued(queued);

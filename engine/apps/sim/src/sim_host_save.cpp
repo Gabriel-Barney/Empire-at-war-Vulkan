@@ -1,7 +1,9 @@
 // N1 save / load of a SimHost session (owner: n1-host). Chunk list and load procedure: save_session.hpp.
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 
+#include "alamo/core/type_remap.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/core/log.hpp"
@@ -576,7 +578,8 @@ bool SimHost::load(const SaveFile& in, std::string* err, LoadReport* report) {
     if (!rep.descriptor_error.empty()) {
         rep.different_data = SessionDescriptor::only_data_differs(saved, session());
         if (!rep.different_data || !allow_different_data_) return finish(false);
-        // #144: a changed type list cannot load yet; say which saved type is gone, or that the list moved.
+        // #144: a saved type the current data lacks refuses the load, by name; a list that moved or grew is read through
+        // a TypeRemapScope (below) that maps every saved type index to the current one by name.
         if (std::string t = SessionDescriptor::type_list_change(saved, session()); !t.empty()) {
             rep.descriptor_error = std::move(t);
             return finish(false);
@@ -584,6 +587,16 @@ bool SimHost::load(const SaveFile& in, std::string* err, LoadReport* report) {
         // D3: load anyway; the chunks below decide whether the state fits the current data.
         rep.descriptor_error.clear();
         rep.loaded_with_different_data = loaded_with_different_data_ = true;
+    }
+
+    // #144: the save's type list differs from ours (only past the Load anyway gate: different data never loads without
+    // it): every chunk reads its type indices through the name map for the whole load, both passes and the rebuild.
+    std::vector<uint32_t> type_map;
+    std::optional<TypeRemapScope> remap;
+    if (const SessionDescriptor now = session(); !saved.type_names.empty() && saved.type_names != now.type_names) {
+        type_map = build_type_remap(saved.type_names, now.type_names);
+        remap.emplace(type_map);
+        rep.types_remapped = true;
     }
 
     // Stage 2: a save taken during a battle has more modes than the rebuilt session (save_session.hpp "LOADING A SAVE

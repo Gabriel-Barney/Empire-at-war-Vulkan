@@ -164,10 +164,9 @@ struct SessionDescriptor {
     // mods block: a save from before mcx3).
     static std::vector<std::string> mod_changes(const SessionDescriptor& saved, const SessionDescriptor& current);
     static std::string join_changes(const std::vector<std::string>& lines);
-    // #144 (Load anyway, D3): "" when the saved type list is the current one, or either side does not say (no names).
-    // Otherwise the first saved type the current data lacks ("object type <name> was in this save and is not loaded
-    // now"), else "the object type list changed (...)": the saved indices would point at other types. [port] a later
-    // slice remaps saved type indices by name, so an added or moved type will load.
+    // #144 (Load anyway, D3): the first saved type the current data lacks ("object type <name> was in this save and is
+    // not loaded now"); "" otherwise (the same list, either side without names, or types that moved or were added: those
+    // load through SimHost::load's type remap, which reads every saved type index by name).
     static std::string type_list_change(const SessionDescriptor& saved, const SessionDescriptor& current);
 };
 
@@ -213,6 +212,9 @@ struct LoadReport {
     bool different_data = false;
     // The load went ahead over a data difference (allowed): the session runs on other data than it was saved with.
     bool loaded_with_different_data = false;
+    // #144: the save's object type list differed from the current one (moved or added types): its type indices were
+    // read through the name map.
+    bool types_remapped = false;
     bool ok() const { return descriptor_error.empty() && failed.empty() && missing.empty() && unexpected.empty(); }
     std::string text() const;             // one line
 };
