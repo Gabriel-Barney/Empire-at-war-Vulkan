@@ -529,7 +529,12 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
         const float cx = 0.5f * (box.min.x + box.max.x) - view.eye.x, cy = 0.5f * (box.min.y + box.max.y) - view.eye.y,
                     cz = 0.5f * (box.min.z + box.max.z) - view.eye.z;
         const float dist = around_eye ? 0.0f : cx * cx + cy * cy + cz * cz;
-        Pending heat{2u, dist, {}, {}}, main{s.water ? 0u : 1u, dist, {}, {}};
+        // #733 a midground / midforeground system draws in that scene (its heat emitters stay in the heat pass).
+        const uint32_t main_list = s.layer == static_cast<uint8_t>(SceneLayer::Midground)       ? 3u
+                                   : s.layer == static_cast<uint8_t>(SceneLayer::Midforeground) ? 4u
+                                   : s.water                                                    ? 0u
+                                                                                                : 1u;
+        Pending heat{2u, dist, {}, {}}, main{main_list, dist, {}, {}};
         for (const EmitterState& e : s.emitters) {  // file order
             if (e.live == 0 || e.base == UINT32_MAX || !e.def->enabled) continue;
             EmitterGpu g{};
@@ -742,6 +747,15 @@ bool ParticleRenderer::has(PhaseBucket bucket) const {
     }
 }
 
+bool ParticleRenderer::has_layer(SceneLayer layer) const {
+    if (!draw_set_) return false;
+    switch (layer) {
+        case SceneLayer::Midground: return !lists_[3].empty();
+        case SceneLayer::Midforeground: return !lists_[4].empty();
+        default: return false;
+    }
+}
+
 uint32_t ParticleRenderer::draw_count(PhaseBucket bucket) const {
     return draw_set_ && bucket == PhaseBucket::Transparent ? static_cast<uint32_t>(lists_[1].size()) : 0u;
 }
@@ -754,7 +768,12 @@ void ParticleRenderer::draw(const SceneHookPass& p) { draw_range(p, 0, UINT32_MA
 
 void ParticleRenderer::draw_range(const SceneHookPass& p, uint32_t begin, uint32_t end) {
     if (!ctx_ || !draw_set_ || !p.frame) return;
-    const int li = p.bucket == PhaseBucket::Water ? 0 : p.bucket == PhaseBucket::Transparent ? 1 : p.bucket == PhaseBucket::Heat ? 2 : -1;
+    const int li = p.layer == SceneLayer::Midground            ? 3
+                   : p.layer == SceneLayer::Midforeground      ? 4
+                   : p.bucket == PhaseBucket::Water            ? 0
+                   : p.bucket == PhaseBucket::Transparent      ? 1
+                   : p.bucket == PhaseBucket::Heat             ? 2
+                                                               : -1;
     if (li < 0 || lists_[li].empty()) return;
     end = std::min<uint32_t>(end, static_cast<uint32_t>(lists_[li].size()));
     if (begin >= end) return;
@@ -791,7 +810,9 @@ void ParticleRenderer::draw_range(const SceneHookPass& p, uint32_t begin, uint32
             ++stats_.draw_calls;
             if (li == 0) ++stats_.water_draws;
             else if (li == 1) ++stats_.transparent_draws;
-            else ++stats_.heat_draws;
+            else if (li == 2) ++stats_.heat_draws;
+            else if (li == 3) ++stats_.midground_draws;
+            else ++stats_.midforeground_draws;
         }
     }
 }

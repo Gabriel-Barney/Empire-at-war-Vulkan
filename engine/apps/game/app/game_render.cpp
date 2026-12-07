@@ -319,6 +319,7 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
             render::particles::SystemPtr def = plib_->get(types_[t].model);
             if (!def) continue;
             pattach_->sync_effect(e.key, std::move(def), e.transform, 1.0f);
+            pattach_->set_effect_layer(e.key, render::galactic_effect_layer(types_[t]));  // #733 In_Midground / In_Midforeground
             if (e.scalars) pattach_->set_effect_scalars(e.key, e.brightness, e.scale, e.energy);  // GRC 4.5 transition ramp
             if (e.line) pattach_->set_effect_line_shape(e.key, e.line_radius, e.line_length, e.line_fraction);  // 0x172df0
         }

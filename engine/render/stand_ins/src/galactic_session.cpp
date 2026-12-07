@@ -153,6 +153,9 @@ std::unique_ptr<GalacticWorld> make_synthetic_galactic_world(const std::string& 
     xml += " <StarBase Name=\"Syn_Starbase\">" + model(GalacticPrimitive::Station, rgba8(255, 255, 255)) +
            "<Scale_Factor>2.0</Scale_Factor></StarBase>\n";
     xml += " <GroundCompany Name=\"Syn_Infantry\"></GroundCompany>\n";
+    // #733 particle types in the galactic midground / midforeground scenes (FoC: the corruption smoke).
+    xml += " <Particle Name=\"Syn_Midground_Particles\"><In_Midground>Yes</In_Midground></Particle>\n";
+    xml += " <Particle Name=\"Syn_Midforeground_Particles\"><In_Midforeground>Yes</In_Midforeground></Particle>\n";
     xml += "</GalacticSynth>\n";
     const bool ok = write_file(root / "Data/XML/GameObjectFiles.xml", "<GameObjectFiles><File>GalacticSynth.xml</File></GameObjectFiles>\n") &&
                     write_file(root / "Data/XML/GalacticSynth.xml", xml);

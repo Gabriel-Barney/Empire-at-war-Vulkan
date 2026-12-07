@@ -81,6 +81,10 @@ enum class PhaseBucket : uint8_t {
     Terrain = 0, TerrainMesh, Fissure, Opaque, Occluded, OpaqueNonOccluding, Shadow, Water, Transparent, Lasers,
     Bloom, Heat, Count
 };
+// #733 the galactic render scenes after the background one (0x397680 picks an object's scene from its type: +0x3e
+// In_Background, +0x3f In_Midground, +0x40 In_Midforeground; else the main scene). 0x1402b6aa0 draws background,
+// midground, midforeground, then main [H]. Main = 0 is every scene hook draw inside the main scene's buckets.
+enum class SceneLayer : uint8_t { Main = 0, Midground = 1, Midforeground = 2 };
 PhaseBucket phase_bucket(materials::RenderPhase p);
 const char* phase_bucket_name(PhaseBucket b);
 
@@ -452,6 +456,7 @@ struct SceneHookPass {
     VkFormat color_format = VK_FORMAT_UNDEFINED, depth_format = VK_FORMAT_UNDEFINED, stencil_format = VK_FORMAT_UNDEFINED;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;  // [port] MSAA: the scene target's sample count
     uint32_t width = 0, height = 0;
+    SceneLayer layer = SceneLayer::Main;  // #733 Midground / Midforeground: the whole scene (bucket Transparent)
 };
 class SceneHook {
 public:
@@ -470,6 +475,12 @@ public:
     virtual uint32_t draw_count(PhaseBucket /*bucket*/) const { return 0; }
     virtual float draw_distance(PhaseBucket /*bucket*/, uint32_t /*index*/) const { return 0.0f; }
     virtual void draw_range(const SceneHookPass& pass, uint32_t /*begin*/, uint32_t /*end*/) { draw(pass); }
+    // #733 the hook has renderables of the midground / midforeground scene (has_layer(Main) is not asked). render() draws
+    // each such scene after the background scene and before the main one, in its own pass that clears depth first (the
+    // background scenes' depth clear, legacy docs/re/RENDER.md 1.2), with one draw() of layer `layer`, bucket
+    // Transparent. [port] with the main camera: retail draws these scenes with near 10 / far 100000 [H]; the depth is
+    // cleared after each, so only clipping at the main camera's near / far differs.
+    virtual bool has_layer(SceneLayer /*layer*/) const { return false; }
 };
 
 // ---- Colour + depth pass helpers (dynamic rendering, sync2 barriers).
