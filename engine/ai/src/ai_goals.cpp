@@ -4,6 +4,7 @@
 #include <cmath>
 #include <utility>
 
+#include "alamo/ai/retail_sort.hpp"
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -19,9 +20,10 @@ float clamp_desire(double d) {
     return f > kAiBigFloat ? kAiBigFloat : f;
 }
 
+// 0x7229d0 -> 0x720eb0 with 0x7220c0 (eff(b) < eff(a)): retail's introsort, unstable on ties (retail_sort.hpp) [H].
 void sort_by_eff(std::vector<Goal>& v) {
-    std::stable_sort(v.begin(), v.end(), [](const Goal& a, const Goal& b) {
-        return GoalSystem::effective_desire(a) > GoalSystem::effective_desire(b);
+    retail_sort::sort(v.begin(), v.end(), [](const Goal& a, const Goal& b) {
+        return GoalSystem::effective_desire(b) < GoalSystem::effective_desire(a);
     });
 }
 
