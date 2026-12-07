@@ -459,8 +459,9 @@ std::vector<std::u32string> percent_items(const GuiManager& gui, std::span<const
 }  // namespace
 
 void FrontEnd::fill_port_controls(GuiDialog& d, const CameraSettings& s) {
-    d.set_items("IDC_PORT_CAMERA_MODE", {gui_->port_text(U"Current Controls"), gui_->port_text(U"Tactical 360")},
-                s.tactical_camera_mode == TacticalCameraMode::Tactical360 ? 1 : 0);
+    d.set_items("IDC_PORT_CAMERA_MODE",
+                {gui_->port_text(U"Current Controls"), gui_->port_text(U"Tactical 360"), gui_->port_text(U"Classic Retail")},
+                static_cast<int32_t>(s.tactical_camera_mode));  // the row = the enum value (#1185)
     d.set_checked("IDC_PORT_CHORD_ORBIT", s.chord_orbit);
     d.enable("IDC_PORT_CHORD_ORBIT", s.tactical_camera_mode == TacticalCameraMode::Tactical360);
     d.set_range("IDC_PORT_GALACTIC_FOV_SLIDER", static_cast<int32_t>(kGalacticFovMinDeg), static_cast<int32_t>(kGalacticFovMaxDeg));
@@ -485,7 +486,9 @@ void FrontEnd::fill_port_controls(GuiDialog& d, const CameraSettings& s) {
 CameraSettings FrontEnd::read_port_controls(const GuiDialog& d) const {
     CameraSettings s = p_.camera_settings ? p_.camera_settings() : CameraSettings{};
     if (const GuiControl* c = d.get("IDC_PORT_CAMERA_MODE"))
-        s.tactical_camera_mode = c->selected == 1 ? TacticalCameraMode::Tactical360 : TacticalCameraMode::CurrentControls;
+        s.tactical_camera_mode = c->selected == 1   ? TacticalCameraMode::Tactical360
+                                 : c->selected == 2 ? TacticalCameraMode::ClassicRetail
+                                                    : TacticalCameraMode::CurrentControls;
     if (const GuiControl* c = d.get("IDC_PORT_CHORD_ORBIT")) s.chord_orbit = c->checked;
     if (const GuiControl* c = d.get("IDC_PORT_GALACTIC_FOV_SLIDER")) s.galactic_fov_deg = static_cast<float>(c->value);
     if (const GuiControl* c = d.get("IDC_PORT_TACTICAL_FOV_SLIDER")) s.tactical_fov_deg = static_cast<float>(c->value);

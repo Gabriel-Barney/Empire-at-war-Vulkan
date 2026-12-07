@@ -876,3 +876,22 @@ technique, and the lower techniques would go through translation and fixed-funct
 speed-up the port does not need. Switching would also mean reloading every material when the option changes.
 
 Revisit if a low-end preset needs the cheaper techniques for speed.
+
+## Classic Retail camera preset
+
+Recommended option of #1185, taken in an unattended run (2026-12-07).
+
+Camera and Controls lists a third tactical camera mode, **Classic Retail** (`tactical_camera_mode=classic`): Current
+Controls without the port's additions. Yaw and pitch are clamped to the data (`Yaw_` / `Pitch_Min` / `Max`, free rotation
+off, no roll), the scroll keys are the arrows while the player kept the port's W A S D, and the port's keyboard yaw /
+pitch / roll / zoom keys do nothing. Wheel zoom, Insert overview levels, End, Home, edge scroll speed and the land pitch
+spline are Current Controls' code, which already follows `docs/re` (`alamo_ui_tests`); a test checks that Classic Retail
+gives exactly the same results for them.
+
+Why: the proposal reserves the name for a preset verified against retail. The behaviours come from the decompile, but
+the by-eye comparison against a retail capture (both-buttons rotate, zoom steps, overview levels, End / Home, edge
+scroll, land pitch) has not been made, because the retail capture is blocked until the user is back. #1185 stays open
+for that capture.
+
+Revisit if the capture shows a difference: fix it in Current Controls' retail code, which both modes share, or in the
+Classic Retail clamps and bindings.
