@@ -1118,6 +1118,10 @@ void test_jamming_visual_fields() {
         "</Tactical_Bribe_Ability>"
         "<Blast_Ability Name=\"X\"><Charging_Effect> Charge_FX </Charging_Effect><Charged_Effect>Charged_FX</Charged_Effect>"
         "</Blast_Ability>"
+        "<Hack_Ability Name=\"HK\"><Lightning_Effect_Name> Hack_Zaps </Lightning_Effect_Name>"
+        "<Lightning_Target_Bone_Name>B_Turret</Lightning_Target_Bone_Name><Start_Lightning_Frame_Number>8</Start_Lightning_Frame_Number>"
+        "</Hack_Ability>"
+        "<Repair_Ability Name=\"RP\"><Lightning_Effect_Name> Repair_Zaps </Lightning_Effect_Name></Repair_Ability>"
         "</Abilities>";
     const data::XmlDocument doc = data::XmlDocument::parse(xml, "j.xml");
     AbilityResolvers r;
@@ -1153,6 +1157,15 @@ void test_jamming_visual_fields() {
           fl.lightning_source_bone == "B_Hand_L" && fl.lightning_target_bone == "B_Chest" && fl.drain_effect.empty());
     CHECK(drain.lightning_effect.empty() && other.lightning_source_bone.empty());
     CHECK(fl.start_lightning_frame == 8.0f && drain.start_lightning_frame == 0.0f);  // #1294 (0x6fd880)
+    {  // #1241: Hack / Repair read the bolt (0x7013d0 / 0x70c580 [H]); Start_Lightning_Frame_Number stays Force_Lightning's
+        data::XmlNode n = dn;
+        while (n && n.name() != "Hack_Ability") n = n.next_sibling();
+        const SpecialAbilityDesc hk = parse_special_ability(n, r, nullptr);
+        const SpecialAbilityDesc rp = parse_special_ability(n.next_sibling(), r, nullptr);
+        CHECK(hk.cls == SpecialClass::Hack && hk.lightning_effect == "Hack_Zaps" && hk.lightning_target_bone == "B_Turret" &&
+              hk.lightning_source_bone.empty() && hk.start_lightning_frame == 0.0f);
+        CHECK(rp.cls == SpecialClass::Repair && rp.lightning_effect == "Repair_Zaps");
+    }
     // #1294 Leech_Shields' Leech_Effect (0x7177a0); another class does not read it
     const SpecialAbilityDesc lk = parse_special_ability(dn.next_sibling().next_sibling().next_sibling(), r, nullptr);
     CHECK(lk.cls == SpecialClass::LeechShields && lk.leech_effect == "Leech_Effect" && fl.leech_effect.empty());

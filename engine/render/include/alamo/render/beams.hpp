@@ -41,6 +41,8 @@ inline constexpr uint8_t kBeamDrain = 69;
 inline constexpr uint8_t kBeamForceLightning = 15;
 // #1294: Cable_Ability (unit-ability type 27, CABLE_ATTACK) draws its rope (CableRope below), not a ribbon.
 inline constexpr uint8_t kBeamCable = 27;
+// #1241: Hack / Repair (unit-ability types 20 / 21) draw their Lightning_Effect_Name bolt to the target while the special runs.
+inline constexpr uint8_t kBeamHack = 20, kBeamRepair = 21;
 inline constexpr float kBeamDotSize = 3.5f, kBeamDotColorScale = 0.7f;  // 0x37e650 / 0x1f9860
 inline constexpr uint32_t kBeamDotPeriod = 50;                           // counter period: 1/50 of the beam per tick
 inline constexpr float kBeamDefaultWidth = 10.0f;                        // [M] width <= 0 (0x271cd0 default untraced)
