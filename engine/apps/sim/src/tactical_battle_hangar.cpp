@@ -680,6 +680,9 @@ std::vector<TacticalBattle::BuildOptionInfo> TacticalBattle::station_build_optio
             if (q.builder == builder && q.type == o.type) ++o.queued;
         const uint8_t c = hangar_rules().build_check(st, player, builder, t);
         if (c == 1) continue;  // not buildable here (e.g. outside the battle tables)
+        // #697 (0x288b80 [H]): a missing prerequisite, a limit the live or lifetime count reaches, or a later upgrade level
+        // owned leaves the type off the bar; only a limit reached through the queued orders shows it disabled.
+        if (!hangar_rules().bar_listed(st, player, t)) continue;
         o.block = c != 0 ? c : (static_cast<float>(o.cost) > credits ? uint8_t{3} : uint8_t{0});
         if (o.block == 0 && hangar_rules().queue_full(player, t)) o.block = 1;  // QueueFull (build bar item 4)
         out.push_back(o);

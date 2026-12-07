@@ -341,10 +341,24 @@ void test_build_check(const Data& d) {
     w.host.unit_list[0].second = false;
     CHECK(g.build_check(st, 2, ally_base, up) == 0);
     CHECK(g.build_limits(st, 0, up) == 4 && g.build_check(st, 0, ally_base, up) == 4);
+    // #697 (0x288b80): a missing prerequisite leaves the type off the bar
+    CHECK(!g.bar_listed(st, 0, up) && g.bar_listed(st, 2, up));
     // Build_Limit_Current_For_All_Allies 1: an S10_Base_Upgrade of the ally, or a queued one, reaches it (5)
     const auto upi = static_cast<int32_t>(up);
     w.host.prod->enqueue(2, ally_base, upi, 1.0f, 0, 0);
     CHECK(g.build_check(st, 2, ally_base, up) == 5);
+    // #697: reached through the queued order only, the type stays on the bar (disabled); a live one takes it off
+    CHECK(g.build_limits(st, 2, up, nullptr, false) == 0 && g.bar_listed(st, 2, up));
+    const objects::ObjectId live_up = w.unit("S10_Base_Upgrade", 2);
+    CHECK(g.build_limits(st, 2, up, nullptr, false) == 5 && !g.bar_listed(st, 2, up));
+    w.store.destroy(w.store.find(live_up));
+    // #697: the Next_Upgrade_Level_Type chain - an owned later level takes the type off the bar (the owner's only)
+    const objects::TypeIndex nq = ti(d, "S10_No_Queue_Upgrade");
+    CHECK(g.bar_listed(st, 2, nq));
+    const objects::ObjectId next_level = w.unit("S10_Land_Upgrade", 2);
+    CHECK(!g.bar_listed(st, 2, nq) && g.bar_listed(st, 0, nq));
+    w.store.destroy(w.store.find(next_level));
+    CHECK(g.bar_listed(st, 2, nq));
     // Build_Limit_Lifetime_For_All_Allies 1 (S10_Tech_Upgrade, the Underworld row): the galactic built count reaches it
     const objects::ObjectId under_base = w.unit("S10_Star_Base_1", 1);
     CHECK(g.build_check(st, 1, under_base, tech) == 0);
