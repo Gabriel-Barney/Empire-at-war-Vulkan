@@ -1886,6 +1886,11 @@ void test_deploy_extents(const Data& d) {
                 const float dx = 5.0f * static_cast<float>(k);
                 free_drops += b->land_drop_valid(*tm, 1, key, p.x + ax * dx, p.y + ay * dx, true, false) ? 1 : 0;
             }
+            if (f == 5) {  // #1291 slice 2: the setup drop overlap test (0x3b6170 step 3, human flags, the dragged unit skipped)
+                CHECK(!b->setup_drop_clear(*tm, bare, p.x, p.y));  // onto the deploying unit's footprint: taken
+                CHECK(b->setup_drop_clear(*tm, dep, p.x + ax * 5000.0f, p.y + ay * 5000.0f));  // nothing out there
+                CHECK(b->setup_drop_clear(*tm, objects::kNoObjectId, p.x, p.y));  // unknown unit: no test
+            }
             if (seen.any && (seen.hx != hx || seen.hy != hy || seen.free_drops != free_drops)) seen.same = false;
             seen.any = true;
             seen.hx = hx;

@@ -1013,6 +1013,16 @@ public:
     // The reinforcement-radius inputs land_drop_valid checks for `player` (TACTICAL_GAPS §4.2.1 test 4, GOM list +0x2f0):
     // every active object of `st` with a Reinforcement_Enabling_Radius or _Prevention_Radius, in GOM order. Read-only.
     std::vector<LandDropRadiusObject> land_drop_radius_objects(const objects::ObjectStore& st, int32_t player) const;
+    // land_drop_valid test 3's blocker filter and footprint (0x3b6170 dc:656398-656492, 0x38de80 [H]): true when `h` is a
+    // blocking object for a drop by a human (`human`) or AI issuer, with its footprint box in `out`.
+    bool land_drop_blocker(const objects::ObjectStore& st, objects::ObjectHandle h, bool human, DropBox& out) const;
+    // #1291 slice 2 (the #1291 RE comment, 0x3b6170 step 3 as the setup drag 0x3bd840 calls it [H]): the overlap test of a
+    // setup-phase drop of `unit` at (x, y). The setup flags are those of a human issuer (movers count, landing transports
+    // only when persistent, mines never); the dragged unit itself is skipped. The slot box = the unit's half extents
+    // (drop_half_extents of its type) at (x, y) along yaw 0 ([port] the one-unit group: 0x20acd0 of the centre to its
+    // own slot). No passability term (retail's 0x50e120 is a stub), no reinforcement radii (param_6 = 0); the fog term
+    // is the app's (setup_drag_valid). Space, no movement, or an unknown unit -> true.
+    bool setup_drop_clear(const TacticalMode& mode, objects::ObjectId unit, float x, float y) const;
     float player_drop_yaw(int32_t player) const {
         for (uint8_t s = 1; s < side_count(); ++s)  // a skirmish slot's own side; anyone else side 0's
             if (side_player(s) == player) return drop_yaw(s);
