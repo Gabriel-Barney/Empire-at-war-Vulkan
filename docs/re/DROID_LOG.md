@@ -43,7 +43,7 @@ engine/apps/game/app/app_story_present.cpp for the append.
 
 ## Port
 
-- The append matches: same keys, same colours (app_story_present.cpp).
+- The append matches: same keys, same colours (app_story_present.cpp). The list holds only these advisor rows; story dialogs do not reach it (`Holocron::droid_log`, engine/apps/game/app/game_info.cpp).
 - The rows are cleared at every session start, which matches retail for a new game and for a front-end load.
 - [port] A load started inside a running game also starts with an empty log; retail keeps the old rows [M]. The
   difference is cosmetic and left as is.
