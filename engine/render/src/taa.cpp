@@ -168,6 +168,7 @@ constexpr VkFormat kHistoryFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kUpscaleMotionFormat = VK_FORMAT_R32G32_SFLOAT;  // [port] FSR motion vectors (the RHI has no RG16F)
 constexpr VkFormat kUpscaleDepthFormat = VK_FORMAT_R32_SFLOAT;      // [port] FSR depth copy
 constexpr VkFormat kDepthHistoryFormat = VK_FORMAT_R32_SFLOAT;  // linear view distance, written by the DEPTH pass
+constexpr VkFormat kReactiveFormat = VK_FORMAT_R8_UNORM;         // #1374 reactive mask (SceneHook::draw_reactive)
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;  // VS declares the block too
 
 }  // namespace
@@ -182,15 +183,16 @@ bool TaaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, VkDescriptorSetLayo
     samplers_.init(ctx);
     if (!cache_.init(ctx)) return false;
     const rhi::DeviceFns& fn = ctx.vkd();
-    std::array<VkDescriptorSetLayoutBinding, 5> b{};  // resolve: scene colour, scene depth, colour history, depth history, velocity
-    for (uint32_t i = 0; i < 5; ++i) {
+    // resolve: scene colour, scene depth, colour history, depth history, velocity, reactive mask (#1374)
+    std::array<VkDescriptorSetLayoutBinding, 6> b{};
+    for (uint32_t i = 0; i < 6; ++i) {
         b[i].binding = i;
         b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         b[i].descriptorCount = 1;
         b[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     auto ci = rhi::vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
-    ci.bindingCount = 5;
+    ci.bindingCount = 6;
     ci.pBindings = b.data();
     if (fn.vkCreateDescriptorSetLayout(ctx.device(), &ci, nullptr, &set_resolve_) != VK_SUCCESS) return false;
     ci.bindingCount = 1;
@@ -237,6 +239,7 @@ void TaaPass::shutdown() {
     velocity_.shutdown();
     upscale_motion_.shutdown();
     upscale_depth_.shutdown();
+    reactive_.shutdown();
     cache_.shutdown(false);
     samplers_.shutdown();
     ctx_ = nullptr;
@@ -489,8 +492,66 @@ void TaaPass::record_velocity(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi
     velocity_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
 }
 
+bool TaaPass::ensure_reactive(VkExtent2D ext) {
+    if (reactive_.has_color() && reactive_.extent().width == ext.width && reactive_.extent().height == ext.height) return true;
+    if (reactive_.has_color()) ctx_->wait_idle();  // resize on the frame thread: the old mask may be in flight
+    reactive_.shutdown();
+    rhi::RenderTargetDesc d;
+    d.color = rhi::from_vk(kReactiveFormat);
+    d.name = "render.taa_reactive";
+    if (!reactive_.init(*alloc_, d, ext)) {
+        log::errorf("render", "TAA reactive mask (%ux%u) could not be created", ext.width, ext.height);
+        return false;
+    }
+    return true;
+}
+
+// #1374 the reactive mask: R8 cleared to 0, then the hook's reactive draws, depth-tested against the finished scene depth
+// (read-only attachment, as the velocity pass). Every frame, so a mask from an earlier frame never leaks in.
+bool TaaPass::record_reactive(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, SceneHook* hook,
+                              const ViewMatrices* view) {
+    last_reactive_ = 0;
+    if (!ensure_reactive(scene.extent())) return false;
+    const rhi::DeviceFns& fn = ctx_->vkd();
+    reactive_.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
+    auto ca = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+    ca.imageView = reactive_.color().attachment_view ? reactive_.color().attachment_view : reactive_.color().view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    ca.clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+    auto da = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+    da.imageView = scene.depth().attachment_view ? scene.depth().attachment_view : scene.depth().view;
+    da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    da.storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+    auto ri = rhi::vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+    ri.renderArea = {{0, 0}, scene.extent()};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    ri.pDepthAttachment = &da;
+    fn.vkCmdBeginRendering(cmd, &ri);
+    if (hook && view) {
+        SceneHookPass hp;
+        hp.frame = &frame;
+        hp.cmd = cmd;
+        hp.view = view;
+        hp.bucket = PhaseBucket::Transparent;
+        hp.color_format = kReactiveFormat;
+        hp.depth_format = scene.depth().vk_format();
+        hp.samples = VK_SAMPLE_COUNT_1_BIT;
+        hp.width = scene.extent().width;
+        hp.height = scene.extent().height;
+        last_reactive_ = hook->draw_reactive(hp);
+    }
+    fn.vkCmdEndRendering(cmd);
+    reactive_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
+    return true;
+}
+
 bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, float sharpen, float weight,
-                      VkDescriptorSet hot_set0) {
+                      VkDescriptorSet hot_set0, SceneHook* reactive, const ViewMatrices* view) {
     history_valid_ = false;  // set again below once the new history is written
     if (!scene.has_color() || !scene.has_depth()) return false;
     const VkExtent2D ext = scene.extent();
@@ -538,6 +599,7 @@ bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     scene.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     scene.transition_depth(fn, cmd, rhi::ImageState::DepthRead);
     if (velocity) record_velocity(fn, cmd, scene, hot_set0);
+    if (!record_reactive(frame, cmd, scene, reactive, view)) return false;
     const VkSampler point = samplers_.get(rhi::SamplerKey::point_clamp());
     const VkSampler linear = samplers_.get(rhi::SamplerKey::linear_clamp());
     const VkDescriptorSet rs = frame.descriptors(0).allocate(set_resolve_);
@@ -548,30 +610,31 @@ bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
         // On a reset the history slots show the scene colour (unread: the shader takes the current colour only).
         const VkImageView prev_c = reset_now_ ? scene.color().view : src.color().view;
         const VkImageView prev_d = reset_now_ ? scene.color().view : depth_src.color().view;
-        const VkDescriptorImageInfo ii[5] = {
+        const VkDescriptorImageInfo ii[6] = {
             {point, scene.color().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
             {point, scene.depth().view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
             {linear, prev_c, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
             {point, prev_d, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            {point, velocity ? velocity_.color().view : scene.color().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+            {point, velocity ? velocity_.color().view : scene.color().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {point, reactive_.color().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
         const VkDescriptorImageInfo si[2] = {{point, dst.color().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
                                              {point, scene.depth().view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL}};
-        VkWriteDescriptorSet wr[7];
-        for (uint32_t i = 0; i < 7; ++i) {
+        VkWriteDescriptorSet wr[8];
+        for (uint32_t i = 0; i < 8; ++i) {
             wr[i] = rhi::vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
             wr[i].descriptorCount = 1;
             wr[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            if (i < 5) {
+            if (i < 6) {
                 wr[i].dstSet = rs;
                 wr[i].dstBinding = i;
                 wr[i].pImageInfo = &ii[i];
             } else {
-                wr[i].dstSet = i == 5 ? ss : ds;
+                wr[i].dstSet = i == 6 ? ss : ds;
                 wr[i].dstBinding = 0;
-                wr[i].pImageInfo = &si[i - 5];
+                wr[i].pImageInfo = &si[i - 6];
             }
         }
-        fn.vkUpdateDescriptorSets(ctx_->device(), 7, wr, 0, nullptr);
+        fn.vkUpdateDescriptorSets(ctx_->device(), 8, wr, 0, nullptr);
     }
     // 1. Resolve -> history[cur].
     const rhi::ClearValues clear{};
@@ -661,7 +724,8 @@ bool TaaPass::ensure_motion_pipeline() {
     return motion_pipe_ != VK_NULL_HANDLE;
 }
 
-bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0) {
+bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0,
+                             SceneHook* reactive, const ViewMatrices* view) {
     history_valid_ = false;  // set again below once this frame's camera is the previous one
     if (!scene.has_color() || !scene.has_depth()) return false;
     const VkExtent2D ext = scene.extent();
@@ -691,6 +755,7 @@ bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::Render
     const rhi::DeviceFns& fn = ctx_->vkd();
     scene.transition_depth(fn, cmd, rhi::ImageState::DepthRead);
     if (velocity) record_velocity(fn, cmd, scene, hot_set0);
+    if (!record_reactive(frame, cmd, scene, reactive, view)) return false;
     const VkSampler point = samplers_.get(rhi::SamplerKey::point_clamp());
     const VkDescriptorSet ms = frame.descriptors(0).allocate(set_motion_);
     if (!ms || !point) return false;

@@ -32,6 +32,10 @@ enum : uint32_t { kDrawOpaque = 0, kDrawAdditive = 1, kDrawAlpha = 2, kDrawModul
 // Draw mode of an emitter (SPEC 3.1 table): 0 opaque, 1/4 additive, 3/6 modulate, 11 bump when `bump` (technique t1/t2;
 // false = t0, drawn as plain alpha), the rest alpha. Heat emitters draw as PrimAlpha (SPEC 0x3B).
 uint32_t particle_draw_mode(const EmitterDef& e, bool bump = true);
+// [port] #1374 whether an emitter writes the TAA / FSR / XeSS reactive mask (ParticleRenderer::draw_reactive): additive
+// draws (blend 1 / 4) and blended weather emitters (draw mode alpha: blend 2 / 5 / 7 / 13 and the rest), never heat
+// emitters (their own pass), opaque, modulate or the bump draw (they write depth / darken; their history is kept).
+bool particle_reactive(const EmitterDef& e);
 
 // The scene light the bump draw reads: DIR_LIGHT_VEC_0 (towards the light, normalised; zero for intensity 0),
 // DIR_LIGHT_DIFFUSE_0 = colour x intensity, DIR_LIGHT_SPECULAR_0 = specular x 2 x intensity, SPH_LIGHT_FILL.

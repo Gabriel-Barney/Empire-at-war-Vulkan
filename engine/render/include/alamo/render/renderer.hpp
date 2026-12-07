@@ -324,6 +324,10 @@ struct RecordOptions {
     bool taa = false;
     float taa_sharpen = 0.25f;  // kTaaDefaultSharpen
     float taa_weight = -1.0f;   // share of the current frame in the resolve (smaller = stronger smoothing); < 0: kTaaCurrentWeight
+    // [port] #1374 reactive mask on TAA / FSR / XeSS frames (SceneHook::draw_reactive): where small additive / weather
+    // particles drew, the TAA resolve takes the current frame and FSR / XeSS get it as their reactive / responsive mask.
+    // false: the mask stays cleared (the look before #1374). No effect when neither TAA nor an upscaler runs.
+    bool taa_reactive = true;
     // [port] BM2b: this frame's TAA step (jitter index, history, object motion) may be taken back with
     // Renderer::discard_taa_frame() before the next render() - the benchmark's fixed-frames mode draws an unsettled frame
     // again and must not let it into the history. The frame itself is drawn exactly as without the flag.
@@ -435,6 +439,7 @@ struct DrawStats {
     // [port] TAA (RecordOptions::taa): the resolve ran; this frame restarted the history (current frame only).
     bool taa = false, taa_reset = false;
     uint32_t taa_movers = 0;  // draws of the TAA velocity pass (keyed instances that moved since the last frame)
+    uint32_t taa_reactive_draws = 0;  // #1374 draws into the reactive mask (SceneHook::draw_reactive) this frame
     // [port] FSR (RecordOptions::upscaler): the frame was drawn at render_width x render_height and upscaled by FSR.
     bool fsr = false;
     bool xess = false;  // [port] the same with XeSS (RecordOptions::upscaler = Upscaler::Xess)
@@ -481,6 +486,12 @@ public:
     // Transparent. [port] with the main camera: retail draws these scenes with near 10 / far 100000 [H]; the depth is
     // cleared after each, so only clipping at the main camera's near / far differs.
     virtual bool has_layer(SceneLayer /*layer*/) const { return false; }
+    // [port] #1374 reactive mask (TAA / FSR / XeSS frames, RecordOptions::taa_reactive): the hook's main-scene renderables
+    // that never build up temporal history (small additive and weather particles) drawn once more into an R8 mask at the
+    // render size, after the post chain: `pass.color_format` R8_UNORM (cleared to 0; 1 = take the current frame),
+    // `pass.depth_format` the finished scene depth (read-only, no stencil attachment), one sample, bucket Transparent. The
+    // hook sets its own viewport / scissor. Returns the draws recorded (0: nothing reactive this frame).
+    virtual uint32_t draw_reactive(const SceneHookPass& /*pass*/) { return 0; }
 };
 
 // ---- Colour + depth pass helpers (dynamic rendering, sync2 barriers).

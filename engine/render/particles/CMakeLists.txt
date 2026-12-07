@@ -16,7 +16,7 @@ set(_pt_headers)
 # name : entry : profile : define (CS = compute entries with read-write particle buffers)
 foreach(spec "particles_cs_update:CSUpdate:cs_6_0:CS" "particles_cs_spawn:CSSpawn:cs_6_0:CS" "particles_cs_sort:CSSort:cs_6_0:CS"
              "particles_cs_clear:CSClear:cs_6_0:CS"
-             "particles_vs:VSMain:vs_6_0:GFX" "particles_ps:PSMain:ps_6_0:GFX")
+             "particles_vs:VSMain:vs_6_0:GFX" "particles_ps:PSMain:ps_6_0:GFX" "particles_ps_reactive:PSReactive:ps_6_0:GFX")
   string(REPLACE ":" ";" parts "${spec}")
   list(GET parts 0 _name)
   list(GET parts 1 _entry)

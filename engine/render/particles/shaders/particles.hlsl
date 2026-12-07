@@ -598,4 +598,21 @@ float4 PSMain(VSOut i) : SV_Target0 {
     if (PC.mode == 0u && c.a <= 0.0) discard;
     return c;
 }
+
+// [port] #1374 reactive mask (TAA / FSR / XeSS; SceneHook::draw_reactive): how much of the current frame this particle's
+// pixel should take, into an R8 target blended with MAX. Additive: the light it adds (fogged as PSMain fogs it); the
+// blended weather modes: its coverage. kReactiveGain: a particle adding a quarter of white or covering a quarter is fully
+// reactive (a moving 1-2 px flake never builds up history, so anything visible should replace it).
+static const float kReactiveGain = 4.0;
+float4 PSReactive(VSOut i) : SV_Target0 {
+    const float4 c = ColorTex.Sample(ColorSmp, i.uv) * i.col;
+    float v;
+    if (PC.mode == 1u) {
+        v = max(c.r, max(c.g, c.b)) * c.a;  // additive: RGB x alpha is what PSMain adds
+        if (PC.fog != 0u) v *= i.fogf;
+    } else {
+        v = c.a;
+    }
+    return float4(saturate(v * kReactiveGain), 0.0, 0.0, 0.0);
+}
 #endif

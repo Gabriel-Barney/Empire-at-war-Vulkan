@@ -16,6 +16,7 @@
 #include "particles_cs_spawn.h"
 #include "particles_cs_update.h"
 #include "particles_ps.h"
+#include "particles_ps_reactive.h"
 #include "particles_vs.h"
 
 namespace alamo::render::particles {
@@ -395,23 +396,26 @@ VkDescriptorSet ParticleRenderer::texture_set(rhi::Frame& frame, const GpuTextur
     return s;
 }
 
-VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p) {
-    const auto key = std::make_tuple(mode, p.color_format, p.depth_format, p.stencil_format, p.samples);
+VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p, bool reactive) {
+    const uint32_t key_mode = reactive ? mode | kReactiveKey : mode;
+    const auto key = std::make_tuple(key_mode, p.color_format, p.depth_format, p.stencil_format, p.samples);
     auto it = gfx_.find(key);
     if (it != gfx_.end()) return it->second;
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_vs, sizeof g_particles_vs));
-    const std::vector<uint32_t> fs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_ps, sizeof g_particles_ps));
+    const std::vector<uint32_t> fs =
+        reactive ? rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_ps_reactive, sizeof g_particles_ps_reactive))
+                 : rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_ps, sizeof g_particles_ps));
     rhi::GraphicsPipelineDesc d;
     d.vs_spirv = vs;
     d.fs_spirv = fs;
     d.vs_entry = "VSMain";
-    d.fs_entry = "PSMain";
+    d.fs_entry = reactive ? "PSReactive" : "PSMain";
     d.raster.cull = VK_CULL_MODE_NONE;
     d.depth.depth_test = p.depth_format != VK_FORMAT_UNDEFINED;
-    // Opaque (0) and the bump draw (PrimParticleBumpAlpha t1 / t2: ZWRITEENABLE 1) write depth.
-    d.depth.depth_write = (mode == kDrawOpaque || mode == kDrawBump) && d.depth.depth_test;
+    // Opaque (0) and the bump draw (PrimParticleBumpAlpha t1 / t2: ZWRITEENABLE 1) write depth; the reactive mask never does.
+    d.depth.depth_write = !reactive && (mode == kDrawOpaque || mode == kDrawBump) && d.depth.depth_test;
     d.depth.depth_op = VK_COMPARE_OP_LESS_OR_EQUAL;
-    switch (mode) {
+    switch (reactive ? UINT32_MAX : mode) {
         case 1:  // ONE / ONE
             d.blend.enable = true;
             d.blend.src_color = d.blend.dst_color = VK_BLEND_FACTOR_ONE;
@@ -435,13 +439,21 @@ VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p) {
             break;
         default: break;
     }
+    if (reactive) {  // #1374 R8 mask: the largest value of the particles over the pixel
+        d.blend.enable = true;
+        d.blend.src_color = d.blend.dst_color = VK_BLEND_FACTOR_ONE;
+        d.blend.color_op = VK_BLEND_OP_MAX;
+        d.blend.src_alpha = d.blend.dst_alpha = VK_BLEND_FACTOR_ONE;
+        d.blend.alpha_op = VK_BLEND_OP_MAX;
+        d.blend.write_mask = VK_COLOR_COMPONENT_R_BIT;
+    }
     const VkFormat color = p.color_format;
     d.color_formats = std::span<const VkFormat>(&color, 1);
     d.depth_format = p.depth_format;
     d.stencil_format = p.stencil_format;
     d.samples = p.samples;
     d.layout = layout_;
-    d.name = "particles.draw";
+    d.name = reactive ? "particles.reactive" : "particles.draw";
     const VkPipeline pl = cache_.create_graphics(d);
     if (!pl) log::errorf("particles", "draw pipeline (mode %u) failed", mode);
     gfx_.emplace(key, pl);
@@ -565,6 +577,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             di.mode = particle_draw_mode(*e.def);  // heat: PrimAlpha (SPEC 0x3B); 11: the lit bump draw
             di.tex = texture(e.def->color_texture);
             di.bump = di.mode == kDrawBump ? texture(e.def->bump_texture, &flat_bump_) : &flat_bump_;
+            di.reactive = particle_reactive(*e.def);
             if (di.mode == kDrawBump) ++stats_.bump_emitters;
             (e.def->heat ? heat : main).items.push_back(di);
             ++stats_.emitters_drawn;
@@ -788,6 +801,51 @@ float ParticleRenderer::draw_distance(PhaseBucket bucket, uint32_t index) const 
 }
 
 void ParticleRenderer::draw(const SceneHookPass& p) { draw_range(p, 0, UINT32_MAX); }
+
+// #1374 the reactive mask: the main scene's Water / Transparent systems again, only their reactive emitters (additive,
+// blended weather), in the same order with the same draw table and textures; the MAX blend makes the order irrelevant.
+uint32_t ParticleRenderer::draw_reactive(const SceneHookPass& p) {
+    if (!ctx_ || !draw_set_ || !p.frame || !enabled_) return 0;
+    const rhi::DeviceFns& fn = ctx_->vkd();
+    const VkCommandBuffer cmd = p.cmd;
+    uint32_t draws = 0;
+    VkPipeline bound = VK_NULL_HANDLE;
+    VkDescriptorSet bound_tex = VK_NULL_HANDLE;
+    for (const int li : {0, 1}) {
+        for (const SystemDraw& s : lists_[li]) {
+            for (const DrawItem& d : s.items) {
+                if (!d.reactive) continue;
+                const VkPipeline pl = pipeline(d.mode, p, true);
+                if (!pl) continue;
+                if (draws == 0) {  // viewport with negative height (camera.hpp: D3D clip-space Y up), as draw_range
+                    const VkViewport vp{0.0f, static_cast<float>(p.height), static_cast<float>(p.width), -static_cast<float>(p.height), 0.0f, 1.0f};
+                    const VkRect2D sc{{0, 0}, {p.width, p.height}};
+                    fn.vkCmdSetViewport(cmd, 0, 1, &vp);
+                    fn.vkCmdSetScissor(cmd, 0, 1, &sc);
+                }
+                if (pl != bound) {
+                    fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
+                    fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &draw_set_, 0, nullptr);
+                    bound = pl;
+                    bound_tex = VK_NULL_HANDLE;
+                }
+                const VkDescriptorSet ts = texture_set(*p.frame, d.tex, d.bump);
+                if (!ts) continue;
+                if (ts != bound_tex) {
+                    fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &ts, 0, nullptr);
+                    bound_tex = ts;
+                }
+                const Push pc{d.entry, d.mode, fog_on_ ? 1u : 0u, 0u};
+                fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                      sizeof pc, &pc);
+                fn.vkCmdDraw(cmd, 6, d.pool, 0, 0);
+                ++draws;
+            }
+        }
+    }
+    stats_.reactive_draws += draws;
+    return draws;
+}
 
 void ParticleRenderer::draw_range(const SceneHookPass& p, uint32_t begin, uint32_t end) {
     if (!ctx_ || !draw_set_ || !p.frame) return;

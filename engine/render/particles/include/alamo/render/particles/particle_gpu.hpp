@@ -47,6 +47,7 @@ struct ParticleFrameStats {
     uint32_t midground_draws = 0, midforeground_draws = 0;  // #733 the SceneLayer passes
     uint32_t textures = 0, textures_pending = 0;
     uint32_t bump_emitters = 0;  // emitters drawn with the blend mode 11 bump draw
+    uint32_t reactive_draws = 0;  // #1374 draws into the TAA / FSR / XeSS reactive mask (draw_reactive)
 };
 
 class ParticleRenderer final : public SceneHook {
@@ -100,6 +101,10 @@ public:
     uint32_t draw_count(PhaseBucket bucket) const override;
     float draw_distance(PhaseBucket bucket, uint32_t index) const override;
     void draw_range(const SceneHookPass& pass, uint32_t begin, uint32_t end) override;
+    // #1374 the reactive mask: the Water / Transparent lists' reactive emitters (particle_reactive) once more with the
+    // PSReactive shader, MAX-blended into the R8 mask, depth-tested, no depth write. Heat and the #733 layer scenes are
+    // left out (other targets / depth). Off (set_enabled(false)): nothing.
+    uint32_t draw_reactive(const SceneHookPass& pass) override;
 
     const ParticleFrameStats& last_stats() const { return stats_; }
 
@@ -115,6 +120,7 @@ private:
         uint32_t mode = 2;       // kDraw*: 0 opaque, 1 additive, 2 alpha, 3 modulate, 4 bump
         const GpuTexture* tex = nullptr;
         const GpuTexture* bump = nullptr;  // mode 4: the normal map; otherwise the flat built-in (never sampled)
+        bool reactive = false;   // #1374 drawn into the reactive mask too (particle_reactive)
     };
     struct SystemDraw {
         float distance = 0;
@@ -122,7 +128,8 @@ private:
     };
     // `fallback` (null = the soft dot) when the name is empty, missing or still uploading.
     const GpuTexture* texture(const std::string& name, const GpuTexture* fallback = nullptr);
-    VkPipeline pipeline(uint32_t mode, const SceneHookPass& p);
+    static constexpr uint32_t kReactiveKey = 0x100u;  // pipeline key bit: the reactive-mask variant of a mode
+    VkPipeline pipeline(uint32_t mode, const SceneHookPass& p, bool reactive = false);
     VkDescriptorSet texture_set(rhi::Frame& frame, const GpuTexture* t, const GpuTexture* bump);
     bool create_layouts();
 

@@ -10,7 +10,8 @@
 //     hook (buckets 7 / 8), 0 validation messages, PNG logs/particles_synthetic.png; blend mode 11 (#313): the bump draw
 //     against the CPU reference, PNG logs/particles_bump.png; weather fade (#1098): a weather cube away from the world
 //     origin draws its particles unfaded; wind disturbance (#733): a record pushes a 0x31 + 0x44 emitter's particles
-//     along its motion, the emitter without 0x44 stays put
+//     along its motion, the emitter without 0x44 stays put; #1374 reactive mask: a small additive dot that jumps every
+//     frame keeps at least 80 % of its AA-off peak under TAA (and fades without the mask); mask 0 leaves TAA bit-identical
 //   * weather fade (#1098, particle_weather.hpp): distance, ramp and the faded channel per blend mode
 //   * tail kite and spawn scale (#1375, particle_kite.hpp): the triangle's 2s base, k against the tail bound, 1 + r bounds
 //   * blend mode 11 (PrimParticleBumpAlpha, particle_bump.hpp): draw modes, light constants, tangent frame, pixel maths
@@ -879,6 +880,108 @@ static bool frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, std::spa
     return drawn;
 }
 
+// #1374 reactive mask: one small white additive dot (object space, so it follows its system) that jumps ~9 px every frame
+// and so never builds up TAA history. Its peak brightness with AA off; with TAA and the reactive mask it keeps at least
+// 80 % of that; with TAA and the mask off (taa_reactive false: the look before #1374, what erased the Hoth snow) it
+// fades to a fraction. A blended non-weather particle writes no mask, and its TAA frames are byte for byte the frames
+// with the mask switched off.
+static void test_reactive_mask(Gpu& g, Offscreen& o, ParticleWorld& world, ParticleRenderer& pr, const render::RecordOptions& base) {
+    render::OrbitCamera c;
+    c.target = {0, 0, 0};
+    c.yaw = 1.5707963f;
+    c.pitch = 0.3f;
+    c.distance = 230.0f;
+    const render::ViewMatrices v = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
+    auto to_px = [&](const render::Float3& p, float (&out)[2]) {
+        const render::Float4 cl = v.view_proj * render::Float4{p.x, p.y, p.z, 1.0f};
+        out[0] = (cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w);
+        out[1] = (0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h);
+    };
+    // The world axis that moves most on screen, and its pixels per world unit.
+    float p0[2], px_[2], py_[2];
+    to_px({0, 0, 0}, p0);
+    to_px({1, 0, 0}, px_);
+    to_px({0, 1, 0}, py_);
+    const float sx = std::hypot(px_[0] - p0[0], px_[1] - p0[1]), sy = std::hypot(py_[0] - p0[0], py_[1] - p0[1]);
+    const bool along_x = sx >= sy;
+    const float ppu = along_x ? sx : sy;
+    CHECK(ppu > 0.5f);
+    constexpr int kFrames = 24;
+    const float step = 9.0f / ppu;  // world units per frame: ~9 px
+    auto place = [&](int f) {
+        const float d = (static_cast<float>(f) - kFrames / 2.0f) * step;
+        return along_x ? render::Float3{d, 0, 0} : render::Float3{0, d, 0};
+    };
+    struct Run {
+        float min_peak = 1e9f, mean_peak = 0.0f;
+        uint32_t reactive_draws = 0;
+        bool ok = true;
+        std::vector<uint8_t> last;
+    };
+    // `taa` / `reactive`: the options; `move`: the dot jumps every frame (else it sits at the origin); blend 1 or 2.
+    auto run = [&](bool taa, bool reactive, bool move, uint32_t blend) {
+        Run r;
+        EmitterDef e = basic_emitter(1, 1000.0f, 2.5f / ppu);  // a ~2.5 px square
+        e.color_texture = "SYN_WHITE";
+        e.blend_mode = blend;
+        for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+        e.object_space = true;
+        const ParticleWorld::Handle h = world.create(one(e, "SYN_REACTIVE"), {});
+        render::RecordOptions ro = base;
+        ro.taa = taa;
+        ro.taa_reactive = reactive;
+        ro.taa_sharpen = 0.0f;
+        g.renderer.reset_taa_history();
+        uint32_t measured = 0;
+        for (int f = 0; f < kFrames; ++f) {
+            const render::Float3 at = move ? place(f) : render::Float3{0, 0, 0};
+            assets::Mat3x4 t;
+            t.m[0][3] = at.x;
+            t.m[1][3] = at.y;
+            t.m[2][3] = at.z;
+            world.set_transform(h, t);
+            world.update(ParticleWorld::tick_delta(1));
+            r.ok = frame(g, o, v, {}, ro) && r.ok;
+            r.reactive_draws = std::max(r.reactive_draws, pr.last_stats().reactive_draws);
+            if (f < 8) continue;  // the dot exists and TAA has a history from here on
+            float c2[2];
+            to_px(at, c2);
+            const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
+            int peak = 0;
+            for (int y = static_cast<int>(c2[1]) - 6; y <= static_cast<int>(c2[1]) + 6; ++y)
+                for (int x = static_cast<int>(c2[0]) - 6; x <= static_cast<int>(c2[0]) + 6; ++x) {
+                    if (x < 0 || y < 0 || x >= static_cast<int>(o.w) || y >= static_cast<int>(o.h)) continue;
+                    const uint8_t* q = px + (static_cast<size_t>(y) * o.w + x) * 4;
+                    peak = std::max(peak, static_cast<int>(std::max(q[0], std::max(q[1], q[2]))));
+                }
+            r.min_peak = std::min(r.min_peak, static_cast<float>(peak));
+            r.mean_peak += static_cast<float>(peak);
+            ++measured;
+        }
+        r.mean_peak /= static_cast<float>(std::max(measured, 1u));
+        const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
+        r.last.assign(px, px + static_cast<size_t>(o.w) * o.h * 4);
+        world.set_visible(h, false);
+        world.release(h);
+        world.update(ParticleWorld::tick_delta(1));
+        return r;
+    };
+    const Run off = run(false, true, true, 1), on = run(true, true, true, 1), bare = run(true, false, true, 1);
+    std::printf("gpu: #1374 moving additive dot - peak AA off %.0f, TAA + reactive mask min %.0f mean %.0f (%u mask draws), "
+                "TAA without mask mean %.0f\n",
+                off.mean_peak, on.min_peak, on.mean_peak, on.reactive_draws, bare.mean_peak);
+    CHECK(off.ok && on.ok && bare.ok);
+    CHECK(off.mean_peak > 150.0f);
+    CHECK(on.reactive_draws >= 1 && bare.reactive_draws == 0 && off.reactive_draws == 0);
+    CHECK(on.min_peak >= 0.8f * off.mean_peak);
+    CHECK(bare.mean_peak < 0.5f * off.mean_peak);  // the bug the mask fixes: without it the dot fades
+    // Mask 0 changes nothing: a still alpha-blended (non-weather) dot writes no mask; the TAA frames match bit for bit.
+    const Run still_on = run(true, true, false, 2), still_off = run(true, false, false, 2);
+    CHECK(still_on.ok && still_off.ok && still_on.reactive_draws == 0);
+    CHECK(still_on.last == still_off.last);
+    std::printf("gpu: #1374 reactive mask: %s\n", g_fail ? "FAILED" : "ok");
+}
+
 static void test_gpu(const std::string& src_dir) {
     const bool strict = render::setup_validation_env(src_dir);
     {
@@ -1414,6 +1517,7 @@ static void test_gpu(const std::string& src_dir) {
                         shift[1], best / 40.0f);
             CHECK(std::fabs(shift[0]) < 0.1f * best && shift[1] > 0.3f * best);
         }
+        test_reactive_mask(g, o, world, pr, ro);
         g.renderer.set_scene_hook(nullptr);
     }
     g.ring.wait_idle();
