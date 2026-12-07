@@ -529,9 +529,19 @@ ScriptStep step_encyclopedia(std::string name) {
                             *aimed = true;
                         }
                     } else if (a.screen() == Screen::Galactic) {
+                        // #700: only revealed planets: an unrevealed one shows no pop-up (#1030, 0x2e2910 [H]), and
+                        // EAW-Remake's Web Way opens with its first planets unrevealed.
+                        const galactic::GalacticSim* g = a.session() ? a.session()->galaxy() : nullptr;
+                        auto revealed = [g](uint32_t id) {
+                            if (!g) return true;
+                            for (size_t i = 0; i < g->planets().size(); ++i)
+                                if (static_cast<uint32_t>(g->store().id(g->planets()[i].object)) == id)
+                                    return g->planet_revealed_raw(static_cast<PlanetIndex>(i));
+                            return true;
+                        };
                         std::vector<ui::PickSphere> planets;
                         for (const ui::PickSphere& s : a.galactic_view().pick_items())
-                            if (s.kind == ui::PickKind::Planet) planets.push_back(s);
+                            if (s.kind == ui::PickKind::Planet && revealed(s.id)) planets.push_back(s);
                         if (!planets.empty()) {
                             const ui::PickSphere& s = planets[*aims % planets.size()];
                             a.galactic_camera().set_look_at(s.center);
