@@ -286,6 +286,23 @@ and wing health, hero slots). The retail HUD is the only HUD. Click and draw rul
 while Modern was built stay, because the retail HUD calls them. A video profile that still has `hud_style` or `hud_*`
 Modern keys loads; the keys are ignored and dropped on the next save.
 
+## Tactical 360 stays at its v1 scope
+
+Recommended options of #1209, #1210, #1211, #1212 and #1213, taken in an unattended run (2026-12-07) after the
+Tactical 360 playtests (#1181, #1182).
+
+None of the five deferred extensions is built: the galactic camera keeps its retail-derived controls (#1209), the space
+pivot stays on the tactical plane (#1210), the orbit stays yaw-around-up / pitch-around-right with Alt+MMB roll and no
+trackball style (#1211), the HUD gets no compass or pivot overlay beyond the radar's footprint and heading chevron
+(#1212), and zooming out to the overview keeps the player's roll and pitch, with Backslash and End to level it (#1213).
+
+Why: the land and space playtests turned up nothing that any of them would fix (the one defect, the land orbit snap at
+the terrain, was fixed in the orbit itself). None of them is retail behaviour, and the camera exception covers the v1
+scope only, while the focus is tier-1 and tier-2 parity.
+
+Revisit any of them on a player's report that Tactical 360 needs it; the galactic camera also once Classic Retail
+(#1185) is verified.
+
 ## Tactical camera: exception to the current focus
 
 Gabriel, 2026-12-05 (#1178). A named exception to "Current focus: parity tiers 1 and 2 only", for the v1 scope of
