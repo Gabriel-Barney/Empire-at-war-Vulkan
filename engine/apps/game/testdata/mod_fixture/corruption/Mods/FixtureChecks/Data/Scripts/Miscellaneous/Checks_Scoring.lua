@@ -5,7 +5,8 @@ function Base_Definitions()
 end
 
 -- mcx0: a call to a binding with an effect gap (binding ledger "partial": the port guessed part of it); never run.
--- mcx8 t12: StringCompare matches retail now; EvaluateTypeList is the binding still partial (its tactical leaf, mcx4).
+-- mcx8 t12 / #1403: StringCompare and EvaluateTypeList match retail now; GameObjectWrapper.Get_AI_Power_Vs_Unit is a
+-- binding still partial (its power-versus weight).
 function Checks_Compare(a, b)
-    return EvaluateTypeList(a, b)
+    return a.Get_AI_Power_Vs_Unit(b)
 end
