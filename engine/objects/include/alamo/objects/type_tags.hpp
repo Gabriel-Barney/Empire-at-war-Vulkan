@@ -533,6 +533,7 @@ struct SubObjectsTag {
     X(Bool, Stay_In_Transport_During_Ground_Battle, false)                                                            \
     X(Float, Harass_Enemy_Exclusion_Range, 0.0f)                                                                      \
     X(Float, Avoid_Enemy_Exclusion_Range, 0.0f)                                                                       \
+    X(Text, Ignore_For_Reoptimization, "")                                                                            \
     X(Text, Landing_Transport_Variant, "")                                                                            \
     X(Float, Reinforcement_Enabling_Radius, 0.0f)                                                                     \
     X(Bool, Victory_Relevant, false)                                                                                  \

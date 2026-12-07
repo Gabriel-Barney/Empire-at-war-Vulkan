@@ -58,6 +58,19 @@ MovementConstants load(const std::string& body) {
 
 bool near(float a, float b) { return std::fabs(a - b) <= 1e-5f * (1.0f + std::fabs(b)); }
 
+// #77 [port] reads (constants.hpp): MovementReevaluationFrameCount, LandObjectTrackingInterval, LandObjectTrackingTreeCount
+// and GripperCombatGridSnapDistance default to FoC's values and take a mod's.
+void test_unread_movement_constants() {
+    const MovementConstants d;
+    CHECK(d.movement_reevaluation_frame_count == 10 && d.land_object_tracking_interval == 20 &&
+          d.land_object_tracking_tree_count == 25 && near(d.gripper_combat_grid_snap_distance, 35.0f));
+    const MovementConstants k = load(
+        "<MovementReevaluationFrameCount> 7 </MovementReevaluationFrameCount><LandObjectTrackingInterval>40</LandObjectTrackingInterval>"
+        "<LandObjectTrackingTreeCount>3</LandObjectTrackingTreeCount><GripperCombatGridSnapDistance>12.5</GripperCombatGridSnapDistance>");
+    CHECK(k.movement_reevaluation_frame_count == 7 && k.land_object_tracking_interval == 40 &&
+          k.land_object_tracking_tree_count == 3 && near(k.gripper_combat_grid_snap_distance, 12.5f));
+}
+
 // ledger: verifies GameConstants.FormationMinimumSideError
 // ledger: verifies GameConstants.FormationMaximumSideError
 void test_formation_side_error() {
@@ -389,6 +402,7 @@ void test_rotate_formation_facing_moves() {
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    test_unread_movement_constants();  // #77
     test_formation_side_error();
     test_approximation_forward_distance();
     test_infantry_teams_split();

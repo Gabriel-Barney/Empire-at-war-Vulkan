@@ -6,6 +6,7 @@
     <Tactical_Health>250</Tactical_Health>
     <Build_Cost_Credits>400</Build_Cost_Credits>
     <Ignore_For_Reoptimization>Yes</Ignore_For_Reoptimization>
+    <Walker_Acceleration_Magic_Number>1.5</Walker_Acceleration_Magic_Number>
     <Fires_Forward>No</Fires_Forward>
   </SpaceUnit>
 </ModObjects>

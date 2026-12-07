@@ -81,6 +81,15 @@ MovementConstants MovementConstants::from_game_constants(const data::GameConstan
     c.land_speed_multiplier = gc.shared.object_max_speed_multiplier_land.value_or(c.land_speed_multiplier);  // GameConstants::shared
     c.space_speed_multiplier = gc.shared.object_max_speed_multiplier_space.value_or(c.space_speed_multiplier);
     c.infantry_turn_blend_time = gc.shared.infantry_turn_blend_time.value_or(c.infantry_turn_blend_time);  // mcx4 t11
+    // #77 [port] reads, nothing uses them yet (constants.hpp)
+    // ledger: consumes GameConstants.MovementReevaluationFrameCount
+    c.movement_reevaluation_frame_count = get_u32(gc, "MovementReevaluationFrameCount", c.movement_reevaluation_frame_count);
+    // ledger: consumes GameConstants.LandObjectTrackingInterval
+    c.land_object_tracking_interval = get_u32(gc, "LandObjectTrackingInterval", c.land_object_tracking_interval);
+    // ledger: consumes GameConstants.LandObjectTrackingTreeCount
+    c.land_object_tracking_tree_count = get_u32(gc, "LandObjectTrackingTreeCount", c.land_object_tracking_tree_count);
+    // ledger: consumes GameConstants.GripperCombatGridSnapDistance
+    c.gripper_combat_grid_snap_distance = gc.get_float("GripperCombatGridSnapDistance", c.gripper_combat_grid_snap_distance);
     c.space_guard_range = gc.get_float("Space_Guard_Range", c.space_guard_range);  // S7 t37
     c.land_guard_range = gc.get_float("Land_Guard_Range", c.land_guard_range);
     c.max_waypoints_per_path = get_u32(gc, "MaxWaypointsPerPath", c.max_waypoints_per_path);  // s78f t02
