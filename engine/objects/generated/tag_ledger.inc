@@ -1221,7 +1221,7 @@
 {"GameConstants", "GUI_Rapid_Flash_Duration", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "GUI_Cycle_Speed", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "GUI_Darken_Level", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
-{"GameConstants", "GUI_Cycle_Color", 0x10, LedgerState::Stored, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "GUI_Cycle_Color", 0x10, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "GUI_Hilite_Level", 0x8, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameConstants.GUI_Hilite_Level", 1, 1},
 {"GameConstants", "GUI_Planet_Flash_Level", 0x8, LedgerState::RetailUnused, "docs/re/xml_reference_index.md GameConstants.GUI_Planet_Flash_Level", 1, 1},
 {"GameConstants", "GUI_Planet_Fade_Duration", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},

@@ -176,6 +176,7 @@ private:
     render::SimplifiedColors simplified_;  // #468 (set_simplified_colors)
     render::CorruptionPathSettings corruption_path_;  // FIXPASS_GALACTIC §3.2 (GameConstants)
     float cycle_speed_ = 5.0f, cycle_darken_ = 0.5f;   // GUI_Cycle_Speed / GUI_Darken_Level
+    Vec3 cycle_color_{1.0f, -1.0f, -1.0f};            // GUI_Cycle_Color [port] kept for Find_Weakness (#1343)
     float planet_fade_ = 0.5f;                         // GUI_Planet_Fade_Duration (#1244; FoC 0.5)
     uint32_t battle_planet_ = 0;                       // #1027 set_battle_planet
     uint32_t cycle_planet_ = 0;                        // the pending-battle planet the cycle started for

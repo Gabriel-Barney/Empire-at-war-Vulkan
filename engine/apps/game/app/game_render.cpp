@@ -174,6 +174,11 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
     corruption_path_ = render::load_corruption_path_settings(game_constants(data));
     cycle_speed_ = data.db.constants().get_float("GUI_Cycle_Speed", cycle_speed_);     // ledger: consumes GameConstants.GUI_Cycle_Speed
     cycle_darken_ = data.db.constants().get_float("GUI_Darken_Level", cycle_darken_);  // ledger: consumes GameConstants.GUI_Darken_Level
+    // #734 [port] GUI_Cycle_Color (FoC 1, -1, -1) is read and kept, but nothing draws with it yet. Retail's planet
+    // pulses (0x3ca480 / 0x3ea1b0) overwrite it with (6, 0, 0), which cycle_light_scale already uses. Its one live
+    // reader is the Find_Weakness ability's target pulse (0x6fb360), which the port lacks (#1343).
+    if (const auto v = data.db.constants().get("GUI_Cycle_Color"))  // ledger: consumes GameConstants.GUI_Cycle_Color
+        if (const auto c = data::parse_vec3(*v)) cycle_color_ = *c;
     // #1244: a revealed planet's fade-in (GalacticSceneBuilder::set_planet_fade).
     planet_fade_ = data.db.constants().get_float("GUI_Planet_Fade_Duration", planet_fade_);  // ledger: consumes GameConstants.GUI_Planet_Fade_Duration
     types_.build(data.types);
