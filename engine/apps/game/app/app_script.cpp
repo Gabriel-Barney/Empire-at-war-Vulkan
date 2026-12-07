@@ -2033,6 +2033,19 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_wait("load screen ready", [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 6000));
         s.push_back(step_shot(prefix + "_load.png"));
         s.push_back(step_load_begin());
+        if (env_or_empty("ALAMO_SMOKE_ARRIVAL") == "1") {
+            // #1171 by-eye check: the opening fleet's hyperspace-in (docs/re/HYPERSPACE_IN.md; a campaign space battle's
+            // fleet, bt_fleet_arrival: a skirmish places its start units) at battle frames: hidden
+            // (< 25), coming into view at 30, the fast stretch, the slow glide, landed (> 149). Opt-in, so the smoke's
+            // golden run is unchanged.
+            for (const uint32_t at : {10u, 31u, 36u, 42u, 60u, 100u, 160u}) {
+                s.push_back(step_wait("arrival frame " + std::to_string(at), [at](AppProbe& a) {
+                    const sim::TacticalBattle* b = a.session() ? a.session()->battle() : nullptr;
+                    return !b || b->frame() >= at;
+                }, 2000));
+                s.push_back(step_shot(prefix + "_arrival_" + std::to_string(at) + ".png"));
+            }
+        }
         s.push_back(step_ticks("battle settles", 30));
         const bool camera_playtest = env_or_empty("ALAMO_SMOKE_CAMERA") == "1";  // #1181 / #1182 (app_script_camera.cpp)
         if (camera_playtest) s.push_back(step_tactical360_on());
