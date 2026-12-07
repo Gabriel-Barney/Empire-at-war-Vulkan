@@ -1541,6 +1541,7 @@ bool BattleAi::read(ByteReader& r) {
                 size_t pos = 0;
                 cmd::Command c;
                 if (!r.ok() || cmd::decode_command(bytes, pos, c) != cmd::DecodeError::None || pos != bytes.size()) return false;
+                if (!cmd::remap_payload_types(c.payload)) return false;  // #144
                 out.push_back(std::move(c));
             }
             return r.ok();

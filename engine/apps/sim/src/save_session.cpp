@@ -194,11 +194,7 @@ std::string SessionDescriptor::type_list_change(const SessionDescriptor& s, cons
     std::unordered_set<std::string_view> now(c.type_names.begin(), c.type_names.end());
     for (const std::string& n : s.type_names)
         if (!now.count(n)) return "object type " + n + " was in this save and is not loaded now";
-    size_t moved = 0;
-    for (size_t i = 0; i < s.type_names.size(); ++i)
-        if (i >= c.type_names.size() || s.type_names[i] != c.type_names[i]) ++moved;
-    return "the object type list changed (" + std::to_string(c.type_names.size() - s.type_names.size()) + " added, " +
-           std::to_string(moved) + " of the saved types moved); Load anyway needs it unchanged";
+    return {};  // moved or added types load through the type remap (SimHost::load)
 }
 
 bool SessionDescriptor::only_data_differs(const SessionDescriptor& s, const SessionDescriptor& c) {
