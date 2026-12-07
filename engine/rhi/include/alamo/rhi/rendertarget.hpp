@@ -75,6 +75,11 @@ public:
     void transition_color(const DeviceFns& fn, VkCommandBuffer cmd, ImageState to);
     void transition_depth(const DeviceFns& fn, VkCommandBuffer cmd, ImageState to);
 
+    // #1349: the barriers a new dynamic-rendering instance over this target needs: into the attachment state, or, when the
+    // target is already there (a previous instance wrote it), a same-layout barrier that orders that instance's attachment
+    // writes before this one's load / clear and writes (dynamic rendering has no implicit dependency between instances).
+    void begin_attachments(const DeviceFns& fn, VkCommandBuffer cmd, bool color, bool depth);
+
     // Transitions to attachment states and begins dynamic rendering over the whole target, setting
     // viewport and scissor. clear == nullptr loads the previous contents.
     void begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, const ClearValues* clear = nullptr);
