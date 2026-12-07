@@ -630,6 +630,44 @@ void test_tactical360_pose_and_pan() {
             land.update(in, keys, drv.f.dt);
         }
     }
+
+    // 9. #1182 land: a steady Ctrl+MMB pitch drag stops where the eye would go under the terrain. The drawn forward never
+    // jumps (it snapped 40-95 degrees when the orientation kept turning under the ground while params_360 drew a lifted
+    // pose) and the eye stays clear of the ground; dragging back pitches away from it again.
+    {
+        TacticalCameraController land(land_mode_defaults(), UiConstants{}.tactical, tactical360_tuning());
+        land.set_land_mode(true);
+        land.set_bounds({-3000, -3000, 3000, 3000});
+        land.set_terrain_height([](float, float) { return 0.0f; });
+        land.set_look_at({0.0f, 0.0f, 0.0f});
+        land.set_distance(460.0f);
+        FrameDriver drv(1280, 720);
+        InputState in;
+        drv.step(1.0f / 60.0f);
+        drv.move(640, 200);
+        drv.key(vk::kControl, true);
+        drv.down(Button::Middle);
+        in.update(drv.f);
+        land.update(in, keys, drv.f.dt);
+        Vec3 prev = make_view(land.params(16.0f / 9.0f), 1280, 720).forward;
+        float max_step = 0.0f, min_eye = 1e9f;
+        for (int i = 0; i < 2; ++i) {
+            for (int k = 0; k < 90; ++k) {
+                drv.step(1.0f / 60.0f);
+                drv.move(640, 200 + (i == 0 ? 1 : 89) * 18 + (i == 0 ? k : -k) * 18);
+                in.update(drv.f);
+                land.update(in, keys, drv.f.dt);
+                const View v = make_view(land.params(16.0f / 9.0f), 1280, 720);
+                const float c = std::clamp(prev.x * v.forward.x + prev.y * v.forward.y + prev.z * v.forward.z, -1.0f, 1.0f);
+                max_step = std::max(max_step, std::acos(c) * 57.29578f);
+                min_eye = std::min(min_eye, v.eye.z);
+                prev = v.forward;
+            }
+        }
+        CHECK(max_step < 15.0f);
+        CHECK(min_eye >= 0.0f);
+        drv.up(Button::Middle);
+    }
 }
 
 // ---- Step 3: Continuous zoom, overview hysteresis, selection focus, smooth easing, script handoffs ----
@@ -675,6 +713,20 @@ void test_tactical360_zoom_focus_and_scripts() {
         CHECK(nearf(sp.target_distance(), 725.0f, 1e-3f));
         settle(sp);
         CHECK(nearf(sp.distance(), 725.0f, 0.5f));
+    }
+
+    // 2b. Scripted Rotate_Camera_To / Rotate_Camera_By (app_story_camera.cpp: set_yaw_deg each frame) from a pitched,
+    // rolled Tactical 360 pose (#1182): the yaw lands where the script asks, the pivot stays, nothing turns NaN.
+    {
+        TacticalCameraController sp(space_mode_defaults(), UiConstants{}.tactical, tactical360_tuning());
+        sp.set_look_at({300.0f, -200.0f, 0.0f});
+        sp.rotate(0.0f, 20.0f);
+        sp.roll(25.0f);
+        for (float y : {0.0f, 90.0f, 200.0f, 350.0f, 10.0f}) {
+            sp.set_yaw_deg(y);
+            CHECK(std::isfinite(sp.yaw_deg()) && nearf(std::fabs(std::remainder(sp.yaw_deg() - y, 360.0f)), 0.0f, 0.5f));
+            CHECK(nearf(sp.look_at().x, 300.0f, 1e-2f) && nearf(sp.look_at().y, -200.0f, 1e-2f));
+        }
     }
 
     // 3. Land pitch spline automatic vs manual pitch + Backslash / End / Home re-engaging automatic pitch
@@ -1166,7 +1218,7 @@ void test_pointer_zoom_and_camera_dialog() {
     // 2. Rollout defaults & mode switching preserve saved key bindings
     {
         CameraSettings settings;
-        CHECK(settings.tactical_camera_mode == TacticalCameraMode::CurrentControls && !settings.chord_orbit);
+        CHECK(settings.tactical_camera_mode == TacticalCameraMode::CurrentControls && settings.chord_orbit);  // #1183 / #1181
 
         HotkeyTable hk_table;
         hk_table.bind(hk::kRollLeft, {'J', HotkeyMod::None});

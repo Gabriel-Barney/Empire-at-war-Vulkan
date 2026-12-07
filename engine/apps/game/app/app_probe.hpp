@@ -200,6 +200,12 @@ public:
     virtual void reset_demo_stats() = 0;
     virtual void cut_demo_shot() = 0;  // the next demo camera frame cuts to the next unit
     virtual bool demo_side_view() const = 0;
+
+    // ---- window ----
+    // What the app does when another application takes the focus (WM_ACTIVATEAPP off: cursor lock, router, camera drags
+    // dropped), for the camera playtest's focus loss mid-orbit (#1181). The window itself keeps its state.
+    virtual void lose_focus_for_test() = 0;
+    virtual bool battle_cam_active() const = 0;  // the battle cam (Movie Mode / Cinematic View) runs
 };
 
 }  // namespace alamo_game_app

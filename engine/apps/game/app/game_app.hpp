@@ -399,6 +399,8 @@ private:
     void reset_demo_stats() override { demo_stats_ = {}; }
     void cut_demo_shot() override { demo_shot_t0_ = -1.0; }
     bool demo_side_view() const override { return demo_side_view_; }
+    void lose_focus_for_test() override { on_focus_lost(); }
+    bool battle_cam_active() const override { return cine_.cam.active(); }
     ui::InputState input_;
     ui::InputRouter router_;
     ui::RoutedInput routed_;
@@ -1070,6 +1072,7 @@ private:
     // Fullscreen losing the foreground minimizes the window and gives the desktop its resolution back; regaining it
     // restores the window and the full-screen mode (live play only).
     void on_activation_changed();
+    void on_focus_lost();  // the input side of a focus loss: cursor lock off, router reset, camera drags dropped
     float render_alpha();
     void show_battle_end(bool dialog = true);  // dialog false = the bookkeeping only (BT §2.9.6 skip)
     int32_t galactic_faction_icon(const galactic::GalacticSim& g, int32_t player) const;

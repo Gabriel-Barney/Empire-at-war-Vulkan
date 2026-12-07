@@ -451,7 +451,7 @@ void options_round_trip() {
     CHECK(!game::OptionsProfile{}.camera.fleet_groups);  // off by default
     CHECK(!game::OptionsProfile{}.camera.fleet_cohesion);  // #157: Loose by default
     CHECK(game::OptionsProfile{}.camera.tactical_camera_mode == ui::TacticalCameraMode::CurrentControls &&
-          !game::OptionsProfile{}.camera.chord_orbit);  // rollout defaults: Current Controls, chord_orbit off
+          game::OptionsProfile{}.camera.chord_orbit);  // a fresh profile: Current Controls (#1183), chord orbit on (#1181)
     // #175: a new game has fleet groups when the option or --fleet-groups says so.
     ui::CameraSettings off, on;
     on.fleet_groups = true;

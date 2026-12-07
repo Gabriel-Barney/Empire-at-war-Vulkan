@@ -33,6 +33,16 @@ ScriptStep step_ticks(std::string name, uint64_t n);
 ScriptStep step_key(std::string name, uint16_t key);
 // Galactic: a human combat fleet ordered (selected, then right-click) at the nearest defended hostile planet.
 ScriptStep step_galactic_attack();
+// A hotkey slot pressed with its current binding (key + modifier from the HotkeyTable).
+ScriptStep step_hotkey(std::string name, uint16_t slot);
+// The battle camera jumps to the centre of the local player's movable units.
+void camera_on_local_units(AppProbe& a);
+
+// ALAMO_SMOKE_CAMERA=1 (app_script_camera.cpp, #1181 / #1182): Tactical 360 with chord orbit on from the battle's start,
+// then the camera playtest steps (orbit, roll and level, grab-pan, wheel zoom and overview, radar footprints, follow,
+// End / Home, the chord and the clicks around it, a focus loss mid-orbit); PNGs <prefix>_t360_*.png.
+ScriptStep step_tactical360_on();
+void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& prefix);
 
 // --smoke saveload (app_script_saveload.cpp): the steps after the main menu is shown.
 void add_saveload_steps(std::vector<ScriptStep>& s);

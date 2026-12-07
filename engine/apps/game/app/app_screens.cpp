@@ -56,14 +56,16 @@ void App::sync_exclusive_fullscreen() {
     if (want) std::printf("video: exclusive full screen %s\n", sc_.exclusive() ? "on" : ctx_.caps().full_screen_exclusive ? "refused" : "not offered by the driver");
 }
 
+void App::on_focus_lost() {
+    win_.set_cursor_locked(false);
+    router_.reset();
+    space_focus_latch_.reset();
+    focus_selection_requested_ = false;
+    if (bview_.active()) bview_.camera().clear_transient_state();
+}
+
 void App::on_activation_changed() {
-    if (!win_.app_active()) {
-        win_.set_cursor_locked(false);
-        router_.reset();
-        space_focus_latch_.reset();
-        focus_selection_requested_ = false;
-        if (bview_.active()) bview_.camera().clear_transient_state();
-    }
+    if (!win_.app_active()) on_focus_lost();
     if (window_mode_ != ui::WindowMode::Fullscreen || !live_input()) return;
     if (!win_.app_active()) {
         fullscreen_restore_device_ = display_device_name(win_.native_handle());
