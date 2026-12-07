@@ -397,7 +397,12 @@ bool GameAudioHost::init(const GameData& data, AudioBackendKind kind, uint32_t s
 const audio::UnitSounds& GameAudioHost::sounds(const objects::GameObjectTypes& types, objects::TypeIndex t) {
     auto it = sounds_.find(t);
     if (it != sounds_.end()) return *it->second;
-    auto s = std::make_unique<audio::UnitSounds>();
+    return *sounds_.emplace(t, std::make_unique<audio::UnitSounds>(type_sounds(types, t))).first->second;
+}
+
+audio::UnitSounds GameAudioHost::type_sounds(const objects::GameObjectTypes& types, objects::TypeIndex t) {
+    audio::UnitSounds out;
+    audio::UnitSounds* s = &out;
     if (t != objects::kNone && t < types.size()) {
         static constexpr const char* kTags[audio::kUnitOrderCount] = {
             "SFXEvent_Select",     "SFXEvent_Move",        "SFXEvent_Fleet_Move", "SFXEvent_Attack",       "SFXEvent_Guard",
@@ -414,12 +419,16 @@ const audio::UnitSounds& GameAudioHost::sounds(const objects::GameObjectTypes& t
         s->death_end = std::string(types.get_string(t, "Death_SFXEvent_End_Die"));
         s->ambient_loop = std::string(types.get_string(t, "SFXEvent_Ambient_Loop"));
         s->ambient_moving = std::string(types.get_string(t, "SFXEvent_Ambient_Moving"));
+        // #49: the delay between two ambient-moving one-shots (5-10 s for the fighters' fly-bys). Without them the timer
+        // drew 0 and every moving fighter restarted its fly-by every frame, starving the other sounds of voices.
+        s->ambient_moving_min_seconds = types.get_float(t, "SFXEvent_Ambient_Moving_Min_Delay_Seconds");
+        s->ambient_moving_max_seconds = types.get_float(t, "SFXEvent_Ambient_Moving_Max_Delay_Seconds");
         s->engine_idle_loop = std::string(types.get_string(t, "SFXEvent_Engine_Idle_Loop"));
         s->engine_moving_loop = std::string(types.get_string(t, "SFXEvent_Engine_Moving_Loop"));
         s->engine_cinematic_focus_loop = std::string(types.get_string(t, "SFXEvent_Engine_Cinematic_Focus_Loop"));
         s->projectile_detonate = std::string(types.get_string(t, "Projectile_SFXEvent_Detonate"));
     }
-    return *sounds_.emplace(t, std::move(s)).first->second;
+    return out;
 }
 
 void GameAudioHost::ui(std::string_view event) {
