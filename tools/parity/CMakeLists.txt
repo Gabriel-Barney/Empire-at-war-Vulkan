@@ -14,6 +14,9 @@ endif()
 set(_parity ${CMAKE_CURRENT_SOURCE_DIR}/parity_harness.py)
 add_test(NAME parity_harness_selftest COMMAND ${ALAMO_PARITY_PYTHON} -I ${_parity} selftest)
 set_tests_properties(parity_harness_selftest PROPERTIES TIMEOUT 60)
+# #703 / #704: the reference mods' parity scenarios and their retail-run kit (mod_refs.py; its selftest needs no data)
+add_test(NAME parity_mod_refs_selftest COMMAND ${ALAMO_PARITY_PYTHON} -I ${CMAKE_CURRENT_SOURCE_DIR}/mod_refs.py selftest)
+set_tests_properties(parity_mod_refs_selftest PROPERTIES TIMEOUT 60)
 # the galactic auto-resolve against the retail battles of autoresolve_refs.json, over 200 seeds
 # (autoresolve_check.py; its selftest needs no data). Skips (77) without ALAMO_FOC_DATA.
 add_test(NAME parity_autoresolve_selftest COMMAND ${ALAMO_PARITY_PYTHON} -I ${CMAKE_CURRENT_SOURCE_DIR}/autoresolve_check.py selftest)

@@ -245,3 +245,4 @@ alamo_video_tests
 meg_selftest
 parity_autoresolve_selftest
 parity_harness_selftest
+parity_mod_refs_selftest
