@@ -453,6 +453,17 @@ int detail::tactical_evaluate_perception(Call& c, std::string_view name, int32_t
     return push_num(c, v);
 }
 
+int detail::tactical_evaluate_type_list(Call& c, int32_t player, int target_index,
+                                        const std::vector<AiTacticalScriptHost::TypeListQuery>& entries, std::vector<uint8_t>& out) {
+    AiTacticalScriptHost* h = host_of(c.L);
+    if (!h) return -2;
+    AiArg t;
+    AiPoint p;
+    arg_of(c, target_index, t, p);
+    const int r = h->evaluate_type_list(script_of(c.L), player, t, entries, out);
+    return r == -2 ? -2 : (r != 0 && out.size() == entries.size() ? 1 : 0);
+}
+
 void attach_ai_tactical_host(LuaVm& vm, AiTacticalScriptHost* host) {
     detail::set_registry_ptr(vm.state(), kTacticalHostKey, host);
 }

@@ -19,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <unordered_map>
 #include <type_traits>
 #include <utility>
 
@@ -1034,6 +1035,50 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
         }
         return evaluate(player, std::string(name), handle, out);
     }
+    // #1403 EvaluateTypeList's tactical branch (0x69b670 [H]): Target[.Location].EnemyUnitsBitfield with one parameter per
+    // entry, the Location step for a unit target only. [port] Each entry is its own one-parameter equation (its bit 0),
+    // so the bit order of a many-parameter bitfield (types first here) does not matter; the equations live in a private
+    // set (etl_eqs, built on the sim thread, never shared with the goal evaluators) and are kept by text.
+    int evaluate_type_list(int32_t script, int32_t player, const lua::AiArg& target,
+                           const std::vector<lua::AiTacticalScriptHost::TypeListQuery>& entries, std::vector<uint8_t>& out) override {
+        (void)script;
+        out.clear();
+        if (!w.is_player(player)) return 0;
+        int32_t handle = -1;
+        if (target.target >= 0) {
+            const Slot* s = slot_of(target.target);
+            if (!s) return 0;
+            handle = s->handle;
+        } else if (target.object) {
+            const int32_t id = id_of(target.object);
+            handle = perc.handle_of_object(id);
+            if (handle < 0) handle = perc.register_unit(w, id);
+        }
+        if (!perc.is_target(handle)) return 0;
+        const bool unit = perc.target(handle).kind == PerceptionTarget::Kind::Unit;
+        for (const lua::AiTacticalScriptHost::TypeListQuery& e : entries) {
+            std::string text = unit ? "Variable_Target.Location.EnemyUnitsBitfield {" : "Variable_Target.EnemyUnitsBitfield {";
+            text += e.category ? "Parameter_Category = GameObjectCategoryType[" + e.name + "]}" : "Parameter_Type = \"" + e.name + "\"}";
+            uint32_t eq = kUnresolved;
+            if (const auto it = etl_index.find(text); it != etl_index.end()) {
+                eq = it->second;
+            } else {
+                eq = etl_eqs.add("ETL" + std::to_string(etl_index.size()), text);
+                if (eq != kUnresolved) etl_eqs.link();
+                etl_index.emplace(text, eq);
+            }
+            if (eq == kUnresolved) return 0;
+            EvalContext c = eval_context(player, handle);
+            c.rng = &rng.synced();
+            const EvalResult r = perc.evaluate(etl_eqs, eq, c, w);
+            ++eval_count;
+            if (!r.ok) return 0;
+            out.push_back(r.value != 0.0 ? 1 : 0);
+        }
+        return 1;
+    }
+    EquationSet etl_eqs;                                  // #1403: EvaluateTypeList's per-entry equations
+    std::unordered_map<std::string, uint32_t> etl_index;  // their text -> index (kUnresolved: did not parse)
 };
 
 // ================================================================ per-player AI (goal hooks + services)

@@ -79,6 +79,18 @@ public:
     // EvaluatePerception(name, player [, target]) in the tactical context. False -> nil.
     virtual bool evaluate_perception(int32_t script, std::string_view name, int32_t player, const AiArg& target,
                                      double& out) = 0;
+    // #1403 EvaluateTypeList's tactical branch (0x69b670 [H]): per entry, whether Target.Location.EnemyUnitsBitfield
+    // {Parameter_Type = name} (category: {Parameter_Category = GameObjectCategoryType[name]}) is set for `player`; the
+    // Location step only when the target is a unit. out[i] = 1 / 0 per entry; false = the evaluation failed (nil).
+    // -2 = not handled (the binding keeps its own reading).
+    struct TypeListQuery {
+        bool category = false;
+        std::string name;
+    };
+    virtual int evaluate_type_list(int32_t /*script*/, int32_t /*player*/, const AiArg& /*target*/,
+                                   const std::vector<TypeListQuery>& /*entries*/, std::vector<uint8_t>& /*out*/) {
+        return -2;
+    }
 
     // ---- L1 final (script_remaining.hpp). Defaults: -2 = not handled here (the binding then uses the mode's
     // ScriptStrikeHooks; without them it answers nil) ----

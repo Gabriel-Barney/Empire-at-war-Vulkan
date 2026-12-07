@@ -27,6 +27,7 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/lua/ai_tactical_bridge.hpp"
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/presentation.hpp"
@@ -167,6 +168,10 @@ int ai_give_desire_bonus(Call& c, int32_t player, std::string_view goal, objects
 // bind_ai_tactical.cpp: EvaluatePerception(name, player [, target at target_index; 0 = none]) through the attached
 // tactical AI host (AI targets and task forces accepted). Pushes the result and returns 1; -2 = no tactical host.
 int tactical_evaluate_perception(Call& c, std::string_view name, int32_t player, int target_index);
+// #1403 bind_ai_tactical.cpp: EvaluateTypeList's tactical evaluation through the attached tactical AI host
+// (AiTacticalScriptHost::evaluate_type_list, target at target_index). 1 = out filled, 0 = failed, -2 = no host / not handled.
+int tactical_evaluate_type_list(Call& c, int32_t player, int target_index,
+                                const std::vector<AiTacticalScriptHost::TypeListQuery>& entries, std::vector<uint8_t>& out);
 // refixf t03, bind_fog.cpp: FOW_Object_Hidden 0x35f470(player, object, force) through the attached fog hooks
 // (fog_bridge.hpp FogScriptHooks::object_hidden); false without fog.
 bool object_fogged_for(Call& c, int32_t player, objects::ObjectHandle h, bool force);

@@ -637,6 +637,30 @@ function MainForce_Thread()
   Report(string.format("EXRESULT player=%d res=%s", PlayerObject.Get_ID(), tostring(res)))
 end
 )";
+// #1403 (variant 14): EvaluateTypeList on the goal's enemy unit target, through the tactical perception
+// (Target.Location.EnemyUnitsBitfield per entry).
+const char* kPlanTypeList = R"(
+require("SynAICommands")
+function Report(m) error(m) end
+ScriptPoolCount = 1
+function Definitions()
+  Category = "Syn_Destroy_Unit"
+  TaskForce = { { "MainForce", "Frigate | Corvette = 1,3" } }
+end
+function MainForce_Thread()
+  if Reported then
+    while true do Sleep(10) end
+  end
+  if not TestValid(Target) then ScriptExit() end
+  local wl = WeightedTypeList.Create()
+  wl.Parse({"Syn_Frigate", "Syn_Corvette", "Infantry"}, {1, 1, 1})
+  local r = EvaluateTypeList(PlayerObject, AITarget, wl)
+  Reported = true
+  if not r then Report("ETLRESULT nil") end
+  Report(string.format("ETLRESULT type=%s frigate=%s corvette=%s infantry=%s", Target.Get_Type().Get_Name(),
+    tostring(r[1]), tostring(r[2]), tostring(r[3])))
+end
+)";
 // ref5 t07 (variant 13, space): the in-frame trap of a frame snapshot. The task force wants four corvettes: the free store
 // gives two, Produce_Force leaves two pool entries pending; the population cap leaves room for ONE more corvette. The plan
 // polls its space Reinforce block twice in the same Lua run (two polls in one AI frame, AI_TACTICAL §7.4: one unit per
@@ -1530,6 +1554,7 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     if (variant == 11) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanAttackPos);     // mcx6 t06
     if (variant == 12) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanExplore);       // aitac t07
     if (variant == 13) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanSameFrame);     // ref5 t07
+    if (variant == 14) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanTypeList);      // #1403
     if (variant == 8) files.add("Data\\Scripts\\AI\\LandMode\\SynLandOnly.lua", kPlanLanding);  // replaces kPlanLandOnly
     if (variant == 9) {  // a1k t01
         files.add("Data\\Scripts\\AI\\SpaceMode\\SynSweep.lua", kPlanCollect);
@@ -3610,6 +3635,22 @@ void test_explore_area() {
     CHECK(moves_fog >= 1);
 }
 
+// #1403 (0x69b670): EvaluateTypeList in a tactical plan answers from the perception grid's cells at the enemy unit target's
+// location, and an absent category (Infantry) is false. Before #1403 only the target object itself was tested; in this
+// skirmish the first target is a corvette with an enemy frigate in its cells, so the frigate entry is true although the
+// target object is not a frigate (the unit near the target decides, not the target alone).
+void test_evaluate_type_list() {
+    const RunResult r = run(30 * 20, 1, 14);
+    std::string rep;
+    for (const std::string& e : r.errors)
+        if (rep.empty() && e.find("ETLRESULT") != std::string::npos) rep = e;
+    std::printf("evaluate type list: %s\n", rep.empty() ? "(no report)" : rep.c_str());
+    const bool corvette = rep.find("type=SYN_CORVETTE") != std::string::npos;
+    CHECK(corvette || rep.find("type=SYN_FRIGATE") != std::string::npos);
+    CHECK(rep.find(corvette ? "frigate=true" : "corvette=true") != std::string::npos);  // a type other than the target's
+    CHECK(rep.find("infantry=false") != std::string::npos);
+}
+
 // S7 t27 (AI_TACTICAL §7.3.3 item 5): the land Prepare_Ambush step = Land_FOW_Reveal_Range x weather sight factor (not a
 // terrain factor), else the max attack range; <= 0 -> no walk.
 // S7 t26 (AI_TACTICAL §7.3.3 item 4): No_Units_Remaining fires when every remaining entry is a hero / special weapon.
@@ -4117,6 +4158,7 @@ int main(int argc, char** argv) {
     scenario("story_world", test_story_world);  // aitac t01
     scenario("block_new_order_signals", test_block_new_order_signals);  // aitac t05
     scenario("explore_area", test_explore_area);  // aitac t07
+    scenario("evaluate_type_list", test_evaluate_type_list);  // #1403
     scenario("no_units_remaining_heroes", test_no_units_remaining_heroes);  // S7 t26
     scenario("ability_finished", test_ability_finished);
     scenario("save_load_6", [] { test_save_load(6, 30 * 4, 30 * 40); });  // an ambush block in flight (member / moving lists, plan frame)
