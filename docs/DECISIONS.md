@@ -286,6 +286,23 @@ and wing health, hero slots). The retail HUD is the only HUD. Click and draw rul
 while Modern was built stay, because the retail HUD calls them. A video profile that still has `hud_style` or `hud_*`
 Modern keys loads; the keys are ignored and dropped on the next save.
 
+## Tactical 360 stays at its v1 scope
+
+Recommended options of #1209, #1210, #1211, #1212 and #1213, taken in an unattended run (2026-12-07) after the
+Tactical 360 playtests (#1181, #1182).
+
+None of the five deferred extensions is built: the galactic camera keeps its retail-derived controls (#1209), the space
+pivot stays on the tactical plane (#1210), the orbit stays yaw-around-up / pitch-around-right with Alt+MMB roll and no
+trackball style (#1211), the HUD gets no compass or pivot overlay beyond the radar's footprint and heading chevron
+(#1212), and zooming out to the overview keeps the player's roll and pitch, with Backslash and End to level it (#1213).
+
+Why: the land and space playtests turned up nothing that any of them would fix (the one defect, the land orbit snap at
+the terrain, was fixed in the orbit itself). None of them is retail behaviour, and the camera exception covers the v1
+scope only, while the focus is tier-1 and tier-2 parity.
+
+Revisit any of them on a player's report that Tactical 360 needs it; the galactic camera also once Classic Retail
+(#1185) is verified.
+
 ## Tactical camera: exception to the current focus
 
 Gabriel, 2026-12-05 (#1178). A named exception to "Current focus: parity tiers 1 and 2 only", for the v1 scope of
@@ -522,6 +539,22 @@ per-object passes, budget Lua GC. Results must stay identical for any worker cou
 sim redesign (`docs/SIMULATION.md` "Parallel simulation design"; steps P0-P7 of `legacy docs/SIM_PARALLEL_DESIGN.md`, an exception to the current focus since 2026-11-14)
 lands every step that moves AI decisions or random draws behind a config flag defaulting to the old path; the default is
 switched in its own commit only after the parity harness shows the new path inside the old path's distribution.
+
+## The AI lane stays off by default
+
+Recommended option of #100 and #638, taken in an unattended run (2026-12-07).
+
+The tactical AI lane (`--ai-lane`; AI decisions at tick N + k_ai, think() on its own thread) stays behind its flag, off
+by default in `alamo_game` and `alamo_headless`. The lane itself is done: inline and threaded lanes give identical CRC
+logs with no live reads (#636), and its outcome A/B passes (96 seeds of `geonosis_skirmish`, #637).
+
+Why: #100's own bar for the switch is a `land_battle` tick median at least 20 % below lane off, and the threaded lane
+is 11 % below (1.792 against 2.016 ms, #637). What is left on the sim thread is the capture (`tac.ai.capture`, about
+0.44 ms a tick). The switch also moves every battle's AI timing by k_ai ticks away from retail's, while the current focus
+is tier-1 and tier-2 parity. Speed alone, at 11 %, does not pay for that.
+
+Revisit if the capture cost comes down far enough to meet the 20 % bar (the candidates are on #100: the production
+facts, the per-tick snapshot store copy), or if a tick budget (`docs/SIMULATION.md`) is missed with the lane off.
 
 ## Build speed
 
