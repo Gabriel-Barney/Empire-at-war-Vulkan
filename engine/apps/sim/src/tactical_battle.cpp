@@ -1378,11 +1378,11 @@ void TacticalBattle::issue_orders(TacticalMode& mode, SimRng& rng, const std::fu
             ++stats_.orders;
             continue;
         }
-        // s78n t20 interim (space): the approach aims with the unit's own range (no 100 floor)
-        const float k = (dist - 0.7f * (u.range > 0.0f ? u.range : range)) / dist;
+        // #1407 (space): the approach goes to the target, the free-spot search from there (as attack_approach)
         mv::MoveOrder o;
         o.units = {u.id};
-        o.destination = {up.x + (ep.x - up.x) * k, up.y + (ep.y - up.y) * k};
+        o.destination = {ep.x, ep.y};
+        o.search_from_goal = true;
         const tactical::Aabb& b = mode.bounds();
         o.destination.x = std::clamp(o.destination.x, b.min.x, b.max.x);
         o.destination.y = std::clamp(o.destination.y, b.min.y, b.max.y);
@@ -1661,7 +1661,19 @@ void TacticalBattle::attack_approach(TacticalMode& mode, const Unit& u, Vec3 tp,
     // target (`goal`); in range, nobody moves and the formation is still replaced (fighter_new_order).
     const bool fighter = goal != objects::kNoObjectId && space_ && movement_->has_unit(u.id) &&
                          movement_->view(u.id).locomotor == mv::LocomotorKind::Fighter;
-    if (d > 0.8f * range) {
+    // #1407 (Service_Space 0x633ae0, 1099271-1099352 [H]): out of range (slot 44 "in max range" false, or slot 45 "too
+    // close" true; [port] R only, no extent) the ship gets a kind-3 block whose re-plan (0x417520 type 2 [H]) sends it to
+    // 0x59caa0(start radius 0) around the target's point: the free spot next to the target. No weapon-range stop on the
+    // way (SimpleSpace and the space formation plan have none [M]). [port] the target's position stands for 0x583930's
+    // lead-predicted point. Fighters keep the interim 70% / 80% rule (their attack runs are FighterFormation's).
+    if (!fighter && space_ && d > range) {
+        mv::MoveOrder o;
+        o.units = {u.id};
+        o.destination = {std::clamp(tp.x, bb.min.x, bb.max.x), std::clamp(tp.y, bb.min.y, bb.max.y)};
+        o.search_from_goal = true;
+        o.skip_destination_check = true;
+        movement_->move(o, rng, frame_);
+    } else if ((fighter || !space_) && d > 0.8f * range) {
         const float k = (d - 0.7f * range) / d;
         mv::MoveOrder o;
         o.units = {u.id};

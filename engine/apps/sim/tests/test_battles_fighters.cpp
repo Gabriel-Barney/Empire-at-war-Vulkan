@@ -734,6 +734,49 @@ void test_escort_attack_in_range() {
     CHECK(squad != objects::kNoObjectId && two && in_range && attack_stack && attack_record);
 }
 
+// #1407 (Service_Space 0x633ae0 -> 0x417520 type 2 -> 0x59caa0, start radius 0): a ship ordered onto an enemy out of its
+// range closes to the free spot next to the target, not to 70% of its range. The carrier (a frigate variant, about 1400
+// range) starts 3000 from the enemy; its goal lands within a few rings of the enemy, on its own side.
+void test_space_attack_closes_1407() {
+    namespace mv = tactical::movement;
+    using R = commands::RejectReason;
+    FighterBattle fb;
+    if (!start_fighter_battle(fb, false, true)) return;
+    const uint32_t carrier_type = type_of(*fb.d, "S10_Carrier");
+    bool ordered = false, goal_ok = false;
+    float gd = -1.0f, d0 = -1.0f;
+    for (uint64_t t = 0; t < 600 && !ordered; ++t) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 200) continue;  // past the arrivals
+        const objects::ObjectStore& st = tm->primary();
+        objects::ObjectId carrier = objects::kNoObjectId, enemy = objects::kNoObjectId;
+        for (const objects::ObjectHandle h : st.owned_by(0))
+            if (st.alive(h) && st.type(h) == carrier_type) carrier = st.id(h);
+        for (const objects::ObjectHandle h : st.owned_by(1))
+            if (st.alive(h) && b->movement().has_unit(st.id(h)) && b->combat().has_unit(st.id(h)) &&
+                b->movement().view(st.id(h)).locomotor != mv::LocomotorKind::Fighter && enemy == objects::kNoObjectId)
+                enemy = st.id(h);
+        CHECK(carrier != objects::kNoObjectId && enemy != objects::kNoObjectId);
+        if (carrier == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
+        const Vec3 ep = st.position(st.find(enemy));
+        const tactical::Aabb& bb = tm->bounds();
+        const float sx = ep.x - 3000.0f >= bb.min.x + 100.0f ? ep.x - 3000.0f : ep.x + 3000.0f;
+        CHECK(b->teleport(*tm, carrier, Vec3{sx, ep.y, ep.z}, Vec3{1, 0, 0}));
+        d0 = std::fabs(sx - ep.x);
+        CHECK(b->order_attack(*tm, 0, std::span<const objects::ObjectId>(&carrier, 1), enemy, fb.host->random().synced()) == R::None);
+        ordered = true;
+        const mv::UnitView v = b->movement().view(carrier);
+        gd = std::sqrt((v.goal.x - ep.x) * (v.goal.x - ep.x) + (v.goal.y - ep.y) * (v.goal.y - ep.y));
+        // within a few 50-unit rings of the enemy, on the carrier's side (the old rule stopped 0.7 x range ~ 980 short)
+        goal_ok = v.has_goal && gd < 400.0f && (v.goal.x - ep.x) * (sx - ep.x) >= 0.0f;
+    }
+    std::printf("  #1407 space attack approach: from %.0f out, the goal is %.0f from the enemy\n", static_cast<double>(d0),
+                static_cast<double>(gd));
+    CHECK(ordered && goal_ok);
+}
+
 // the AI order paths give the movement layer the same block as the host record. A Lua Guard_Target of the
 // carrier by the squadron (BattleAi, as the tactical AI's group order): the movement stack holds one guard object block
 // (flags 0x02, the carrier) and the record matches; the carrier then moves and the squadron's formation keeps that block
@@ -1496,6 +1539,7 @@ int main(int argc, char** argv) {
     std::printf("s78f review: host record vs the movement stack (shift waypoint, attack order, a dying station)\n");
     test_escort_waypoint();
     test_escort_attack_in_range();
+    test_space_attack_closes_1407();
     test_ai_fighter_blocks();  // s78f t10
     test_fighter_station_dies();
     std::printf("S7 t22: a fogged formation goal toggles Idle <-> Directed_Combat\n");
