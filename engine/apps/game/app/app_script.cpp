@@ -1672,19 +1672,32 @@ ScriptStep step_galactic_move(bool drag) {
 std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe) {
     std::vector<ScriptStep> s;
     // Intro movies (when FFmpeg's Bink decoder is present): one frame shown, PNG, then Esc skips each one.
-    s.push_back({"intro movies skipped", [](AppProbe& a, ui::InputFrame& f) {
+    // #46: ALAMO_SMOKE_MOVIE_SHOTS=<frame>,<frame>,... (with --movie <name>, e.g. a text-crawl movie) shoots the movie at
+    // those frames as game_intro_movie_<frame>.png and skips it only after the last one (the crawl's scroll by eye).
+    std::vector<int> movie_shots;
+    const std::string shots_env = env_or_empty("ALAMO_SMOKE_MOVIE_SHOTS");
+    for (std::string_view rest = shots_env; !rest.empty();) {
+        const size_t c = rest.find(',');
+        const std::string item(rest.substr(0, c));
+        if (const int v = std::atoi(item.c_str()); v > 0) movie_shots.push_back(v);
+        rest = c == std::string_view::npos ? std::string_view{} : rest.substr(c + 1);
+    }
+    const int last_shot = movie_shots.empty() ? 0 : *std::max_element(movie_shots.begin(), movie_shots.end());
+    s.push_back({"intro movies skipped", [movie_shots, last_shot](AppProbe& a, ui::InputFrame& f) {
                      static int n = 0;
                      if (a.screen() != Screen::Movie) return true;
-                     if (++n % 20 == 0) {
+                     if (++n % 20 == 0 && n > last_shot) {
                          f.keys_down.set(ui::vk::kEscape);
                          f.keys_pressed.set(ui::vk::kEscape);
                      }
                      // (not the save / load smoke: it shares the PNG folder and writes only game_smoke_saveload_*.png)
-                     if (n == 10 && a.full_movie_shown() && !a.options().png_dir.empty() && a.options().smoke != "saveload")
-                         a.control().shot_path = a.options().png_dir + "/game_intro_movie.png";
+                     const bool can_shoot = a.full_movie_shown() && !a.options().png_dir.empty() && a.options().smoke != "saveload";
+                     if (n == 10 && can_shoot) a.control().shot_path = a.options().png_dir + "/game_intro_movie.png";
+                     if (can_shoot && std::find(movie_shots.begin(), movie_shots.end(), n) != movie_shots.end())
+                         a.control().shot_path = a.options().png_dir + "/game_intro_movie_" + std::to_string(n) + ".png";
                      return false;
                  },
-                 1200});
+                 static_cast<uint32_t>(last_shot) + 1200u});
     s.push_back(step_wait("menu shown", [](AppProbe& a) { return a.ui().gui.top() != nullptr && a.frames() > 2; }, 600));
     if (opt.smoke == "saveload") {  // N1 follow-up: the save / load menus driven like a player (app_script_saveload.cpp)
         add_saveload_steps(s);
