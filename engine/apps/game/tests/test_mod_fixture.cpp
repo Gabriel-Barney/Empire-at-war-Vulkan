@@ -260,8 +260,8 @@ void test_compat_checks(const std::string& foc) {
     CHECK(retail_eq(r, "unread_tag", "factions: Checks_Unread_Faction_Tag") != nullptr);  // retail ignores it too
 
     const auto bg = std::find_if(r.binding_gaps.begin(), r.binding_gaps.end(),
-                                 // StringCompare is Full now; EvaluateTypeList is the binding still Partial.
-                                 [](const alamo::game::BindingGapCall& b) { return b.name == "EvaluateTypeList"; });
+                                 // StringCompare and EvaluateTypeList are Full now; Get_AI_Power_Vs_Unit is still Partial.
+                                 [](const alamo::game::BindingGapCall& b) { return b.name == "GameObjectWrapper.Get_AI_Power_Vs_Unit"; });
     CHECK(bg != r.binding_gaps.end());
     if (bg != r.binding_gaps.end()) {
         CHECK(bg->effect == "partial" && bg->call_sites == 1 && bg->in_mod);
