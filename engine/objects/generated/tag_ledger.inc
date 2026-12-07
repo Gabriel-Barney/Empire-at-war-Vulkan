@@ -122,7 +122,7 @@
 {"GameObjectType", "Layer_Z_Adjust", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 277, 1},
 {"GameObjectType", "Affiliation", 0x1b, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1364, 1},
 {"GameObjectType", "Squadron_Capacity", 0x5, LedgerState::Consumed, "docs/re/xml_reference_index.md", 63, 1},
-{"GameObjectType", "Camera_Aligned", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 65, 1},
+{"GameObjectType", "Camera_Aligned", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 65, 1},
 {"GameObjectType", "Loop_Idle_Anim_00", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 362, 1},
 {"GameObjectType", "Idle_Anim_00_Rate_Mod", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 73, 1},
 {"GameObjectType", "Planet_Credit_Value", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 65, 1},
