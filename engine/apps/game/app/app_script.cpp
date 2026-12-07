@@ -1669,19 +1669,41 @@ ScriptStep step_galactic_move(bool drag) {
 
 }  // namespace script
 
+// The positive frame numbers of a comma-separated environment variable ("10,150,600"), in its order.
+std::vector<int> frame_list_env(const char* name) {
+    std::vector<int> out;
+    const std::string env = env_or_empty(name);
+    for (std::string_view rest = env; !rest.empty();) {
+        const size_t c = rest.find(',');
+        const std::string item(rest.substr(0, c));
+        if (const int v = std::atoi(item.c_str()); v > 0) out.push_back(v);
+        rest = c == std::string_view::npos ? std::string_view{} : rest.substr(c + 1);
+    }
+    return out;
+}
+
+// Clicks the battle load screen's Begin until the load screen is gone.
+ScriptStep step_load_begin() {
+    auto c = std::make_shared<script::ClickState>();
+    return {"begin", [c](AppProbe& a, ui::InputFrame& f) {
+                if (a.screen() != Screen::BattleLoad) return true;
+                const ui::GuiDialog* d = a.ui().gui.find(a.ui().load.dialog());
+                const int32_t i = d ? d->find("IDC_BEGIN_BUTTON") : -1;
+                if (i < 0) return false;
+                const ui::GuiRect r = d->control_rect(static_cast<size_t>(i));
+                const ui::Vec2f p = a.ui().gui.canvas().canvas_to_pixel(0.5f * (r.min.x + r.max.x), 0.5f * (r.min.y + r.max.y));
+                if (script::click_at(*c, f, static_cast<int32_t>(p.x), static_cast<int32_t>(p.y), ui::Button::Left)) *c = {};
+                return false;
+            },
+            600};
+}
+
 std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe) {
     std::vector<ScriptStep> s;
     // Intro movies (when FFmpeg's Bink decoder is present): one frame shown, PNG, then Esc skips each one.
     // #46: ALAMO_SMOKE_MOVIE_SHOTS=<frame>,<frame>,... (with --movie <name>, e.g. a text-crawl movie) shoots the movie at
     // those frames as game_intro_movie_<frame>.png and skips it only after the last one (the crawl's scroll by eye).
-    std::vector<int> movie_shots;
-    const std::string shots_env = env_or_empty("ALAMO_SMOKE_MOVIE_SHOTS");
-    for (std::string_view rest = shots_env; !rest.empty();) {
-        const size_t c = rest.find(',');
-        const std::string item(rest.substr(0, c));
-        if (const int v = std::atoi(item.c_str()); v > 0) movie_shots.push_back(v);
-        rest = c == std::string_view::npos ? std::string_view{} : rest.substr(c + 1);
-    }
+    const std::vector<int> movie_shots = frame_list_env("ALAMO_SMOKE_MOVIE_SHOTS");
     const int last_shot = movie_shots.empty() ? 0 : *std::max_element(movie_shots.begin(), movie_shots.end());
     s.push_back({"intro movies skipped", [movie_shots, last_shot](AppProbe& a, ui::InputFrame& f) {
                      static int n = 0;
@@ -1909,18 +1931,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
     auto battle_steps = [&s, &opt](const std::string& prefix) {
         s.push_back(step_wait("load screen ready", [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 6000));
         s.push_back(step_shot(prefix + "_load.png"));
-        s.push_back({"begin", [](AppProbe& a, ui::InputFrame& f) {
-                         static ClickState c;  // one Begin per run of this step
-                         if (a.screen() != Screen::BattleLoad) return true;
-                         const ui::GuiDialog* d = a.ui().gui.find(a.ui().load.dialog());
-                         const int32_t i = d ? d->find("IDC_BEGIN_BUTTON") : -1;
-                         if (i < 0) return false;
-                         const ui::GuiRect r = d->control_rect(static_cast<size_t>(i));
-                         const ui::Vec2f p = a.ui().gui.canvas().canvas_to_pixel(0.5f * (r.min.x + r.max.x), 0.5f * (r.min.y + r.max.y));
-                         if (click_at(c, f, static_cast<int32_t>(p.x), static_cast<int32_t>(p.y), ui::Button::Left)) c = {};
-                         return false;
-                     },
-                     600});
+        s.push_back(step_load_begin());
         s.push_back(step_ticks("battle settles", 30));
         const bool camera_playtest = env_or_empty("ALAMO_SMOKE_CAMERA") == "1";  // #1181 / #1182 (app_script_camera.cpp)
         if (camera_playtest) s.push_back(step_tactical360_on());
@@ -2252,6 +2263,27 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                                                 },
                                                 2}));
             s.push_back(when(start_click, true, step_click_control("IDD_MAIN_CAMPAIGN_DIALOG", "IDC_MAIN_CAMPAIGN_START")));
+            // #46: ALAMO_SMOKE_STORY_SHOTS=<frame>,<frame>,... plays a story campaign that opens on a mission (FoC's
+            // Full_Story_Campaign_Underworld): the mission's load screen, Begin, then game_story_mission_<frame>.png that many
+            // frames after Begin (the opening cinematic's letterbox, text, fades and locks by eye). The script ends there.
+            if (const std::vector<int> story_shots = frame_list_env("ALAMO_SMOKE_STORY_SHOTS"); !story_shots.empty()) {
+                s.push_back(step_wait("story mission load screen ready",
+                                      [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 6000));
+                s.push_back(step_shot("game_story_load.png"));
+                s.push_back(step_load_begin());
+                auto begun = std::make_shared<uint64_t>(0);
+                s.push_back(step_wait("story mission begun", [begun](AppProbe& a) {
+                    *begun = a.frames();
+                    return true;
+                }, 2));
+                for (const int n : story_shots) {
+                    s.push_back(step_wait("story mission frame " + std::to_string(n),
+                                          [begun, n](AppProbe& a) { return a.frames() >= *begun + static_cast<uint64_t>(n); },
+                                          static_cast<uint32_t>(n) + 600u));
+                    s.push_back(step_shot("game_story_mission_" + std::to_string(n) + ".png"));
+                }
+                return s;
+            }
         } else {
             s.push_back(step_click_control("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_CUSTOM_CAMPAIGN_BUTTON"));
             s.push_back(step_shot("game_campaign_select.png"));
