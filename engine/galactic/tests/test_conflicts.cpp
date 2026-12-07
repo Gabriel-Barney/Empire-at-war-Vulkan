@@ -1601,10 +1601,10 @@ void test_linked_battle_gates() {
 void test_story_block_freezes_frame() {
     World w({{pEmpire, rA, tInfantry}, {pEmpire, rB, tInfantry}, {pUnder, rB, tInfantry}, {pUnder, rC, tFrigate}},
             true);
-    w.rules.special.types[tInfantry].named_hero = true;  // #1412: only a named hero (or a structure-tied unit) respawns
-    objects::ObjectHandle hero{};
-    for (objects::ObjectHandle h : w.sim.planets()[rA].surface)
-        if (w.store.owner(h) == pEmpire) hero = h;
+    // #1412: only a named hero (or a structure-tied unit) respawns (0x48eb10): the hero is a named Corvette.
+    if (w.rules.special.types.size() <= tCorvette) w.rules.special.types.resize(w.rules.types.size());
+    w.rules.special.types[tCorvette].named_hero = true;
+    const objects::ObjectHandle hero = w.sim.spawn_unit(pEmpire, rA, tCorvette);
     CHECK(w.store.exists(hero));
     // Linked battle pending, the local player in no queued conflict: not frozen.
     CHECK(w.sim.queue_linked_battle() && !w.sim.story_block());
