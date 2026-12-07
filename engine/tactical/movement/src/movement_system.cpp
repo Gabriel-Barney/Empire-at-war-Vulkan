@@ -1568,7 +1568,8 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
                 Unit& u = units_[idx[s.member]];
                 V2 target = slot_world(dest, fwd, s);
                 if (!(order.flags & kMoveFlagSkipValidation))
-                    target = find_space_destination(space_, k, target, u.m.pos, u.d.radius, u.d.space_layer, u.d.id, frame, reserved);
+                    target = find_space_destination(space_, k, target, u.m.pos, u.d.radius, u.d.space_layer, u.d.id, frame, reserved,
+                                                    order.search_from_goal ? 0.0f : -1.0f);  // #1407
                 reserved.push_back({target, u.d.radius * k.occupation_radius_coefficient_space});
                 u.goal = target;
                 u.has_goal = true;

@@ -2396,6 +2396,10 @@ static void test_space() {
     // Destination search: a goal inside the asteroid moves to a free ring point biased toward the ship.
     const V2 dst = find_space_destination(occ, k, {0.0f, 0.0f}, {-2000.0f, 0.0f}, 60.0f, kLayerFrigate, 1, 0, {});
     CHECK(distance(dst, {0.0f, 0.0f}) >= 400.0f + 72.0f && dst.x < 0.0f);
+    // #1407 the space attack approach (0x417520 -> 0x59caa0, start radius 0): rings 0, 50, 100, ... from the goal, so the
+    // first free point toward the ship is the 500 ring (450 < 400 + 72), not the 80.4 + 50 n ring of the default.
+    const V2 dst0 = find_space_destination(occ, k, {0.0f, 0.0f}, {-2000.0f, 0.0f}, 60.0f, kLayerFrigate, 1, 0, {}, 0.0f);
+    CHECK(std::fabs(distance(dst0, {0.0f, 0.0f}) - 500.0f) < 0.01f && dst0.x < 0.0f && std::fabs(dst0.y) < 0.01f);
     // Hermite: zero-length segment interpolates yaw.
     std::vector<SpaceWaypoint> turn(2);
     turn[0].heading = 0.0f;
