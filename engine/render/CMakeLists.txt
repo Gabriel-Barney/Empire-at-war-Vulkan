@@ -430,6 +430,12 @@ function(alamo_render_add_sim_targets)
   target_link_libraries(alamo_render_jam_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_test_support)
   add_test(NAME alamo_render_jam_tests COMMAND alamo_render_jam_tests)
   set_tests_properties(alamo_render_jam_tests PROPERTIES TIMEOUT 300)
+  alamo_register_deferred_pch_targets(
+    alamo_render_sim
+    alamo_render_sim_tests
+    alamo_render_r5_tests
+    alamo_render_beams_tests
+    alamo_render_jam_tests)
 endfunction()
 cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} CALL alamo_render_add_sim_targets)
 
