@@ -938,8 +938,9 @@ void CorruptionPanel::build(const CorruptionFrame& f) {
             b.value = o.corruption_type >= 0 ? o.corruption_type : 0;
             slots_.push_back(b);
             add_text_slot("corrupt_title_" + x1, o.title);
-            add_text_slot("corrupt_cost_" + x1, o.cost >= 0 ? num32(o.cost) : std::u32string());
-            for (size_t n = 0; n < o.lines.size() && n < 5; ++n) add_text_slot(id_n("corrupt_text%02d", static_cast<int>(n)) + x1, o.lines[n]);
+            add_text_slot("corrupt_cost_" + x1, o.cost >= 0 ? U"$ " + num32(o.cost) : std::u32string());
+            for (size_t n = 0; n < o.lines.size() && n < 4; ++n) add_text_slot(id_n("corrupt_text%02d", static_cast<int>(n)) + x1, o.lines[n]);
+            if (!f.requirement_label.empty()) add_text_slot("corrupt_text04" + x1, f.requirement_label);
             for (size_t n = 0; n < o.requirements.size() && n < 8; ++n) {
                 PanelSlot r;
                 r.component = find(id_n("corrupt_icon_%02d", static_cast<int>(n)) + x1);
