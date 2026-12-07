@@ -745,6 +745,7 @@ void test_space_attack_closes_1407() {
     const uint32_t carrier_type = type_of(*fb.d, "S10_Carrier");
     bool ordered = false, goal_ok = false;
     float gd = -1.0f, d0 = -1.0f;
+    objects::ObjectId carrier_id = objects::kNoObjectId;
     for (uint64_t t = 0; t < 600 && !ordered; ++t) {
         fb.host->tick_once();
         TacticalBattle* b = fb.battles->battle();
@@ -764,17 +765,40 @@ void test_space_attack_closes_1407() {
         const tactical::Aabb& bb = tm->bounds();
         const float sx = ep.x - 3000.0f >= bb.min.x + 100.0f ? ep.x - 3000.0f : ep.x + 3000.0f;
         CHECK(b->teleport(*tm, carrier, Vec3{sx, ep.y, ep.z}, Vec3{1, 0, 0}));
+        // the slow carrier must live through the approach under fire (this checks where it goes, not the fight)
+        const_cast<tactical::combat::CombatSystem&>(b->combat()).make_invulnerable(carrier, 1000000, b->frame());
         d0 = std::fabs(sx - ep.x);
         CHECK(b->order_attack(*tm, 0, std::span<const objects::ObjectId>(&carrier, 1), enemy, fb.host->random().synced()) == R::None);
         ordered = true;
+        carrier_id = carrier;
         const mv::UnitView v = b->movement().view(carrier);
         gd = std::sqrt((v.goal.x - ep.x) * (v.goal.x - ep.x) + (v.goal.y - ep.y) * (v.goal.y - ep.y));
         // within a few 50-unit rings of the enemy, on the carrier's side (the old rule stopped 0.7 x range ~ 980 short)
         goal_ok = v.has_goal && gd < 400.0f && (v.goal.x - ep.x) * (sx - ep.x) >= 0.0f;
     }
-    std::printf("  #1407 space attack approach: from %.0f out, the goal is %.0f from the enemy\n", static_cast<double>(d0),
-                static_cast<double>(gd));
-    CHECK(ordered && goal_ok);
+    // then it flies there and arrives (the path ends at the searched spot)
+    bool arrived = false, failed = false;
+    uint64_t frames = 0;
+    for (; frames < 1500 && ordered && !arrived && !failed; ++frames) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm) break;
+        const objects::ObjectStore& st = tm->primary();
+        const bool alive = st.alive(st.find(carrier_id)) && b->movement().has_unit(carrier_id);
+        if (!alive) {
+            std::printf("    f%llu carrier gone\n", static_cast<unsigned long long>(frames));
+            break;
+        }
+        const mv::UnitView v = b->movement().view(carrier_id);
+        arrived = v.arrived;
+        failed = v.failed;
+    }
+    std::printf("  #1407 space attack approach: from %.0f out, the goal is %.0f from the enemy; arrived %d failed %d after %llu "
+                "frames\n",
+                static_cast<double>(d0), static_cast<double>(gd), arrived ? 1 : 0, failed ? 1 : 0,
+                static_cast<unsigned long long>(frames));
+    CHECK(ordered && goal_ok && arrived);
 }
 
 // the AI order paths give the movement layer the same block as the host record. A Lua Guard_Target of the

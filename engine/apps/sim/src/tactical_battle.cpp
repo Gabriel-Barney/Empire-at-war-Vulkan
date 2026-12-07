@@ -1378,11 +1378,12 @@ void TacticalBattle::issue_orders(TacticalMode& mode, SimRng& rng, const std::fu
             ++stats_.orders;
             continue;
         }
-        // #1407 (space): the approach goes to the target, the free-spot search from there (as attack_approach)
+        // s78n t20 interim (space): the approach aims with the unit's own range (no 100 floor). [port] the stand-in keeps
+        // it; ordered attacks close to the target's free spot (#1407, attack_approach).
+        const float k = (dist - 0.7f * (u.range > 0.0f ? u.range : range)) / dist;
         mv::MoveOrder o;
         o.units = {u.id};
-        o.destination = {ep.x, ep.y};
-        o.search_from_goal = true;
+        o.destination = {up.x + (ep.x - up.x) * k, up.y + (ep.y - up.y) * k};
         const tactical::Aabb& b = mode.bounds();
         o.destination.x = std::clamp(o.destination.x, b.min.x, b.max.x);
         o.destination.y = std::clamp(o.destination.y, b.min.y, b.max.y);
