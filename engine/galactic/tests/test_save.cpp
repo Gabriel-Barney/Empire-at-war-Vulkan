@@ -835,7 +835,8 @@ void test_synthetic() {
     // #1022: a produced ship is a fleet of its own in slot 0 (0x401660): the galactic digest moves.
     // #1239: galactic save v18 adds each player's paid capture-bonus planet types, and a planet type's capture bonus is
     // paid once per player.
-    sc.pin = 0x353b92ed420a7f83ull;
+    // #1392: a pay-as-you-go head finishes one service after its timer runs out (0x498f70): the galactic digest moves.
+    sc.pin = 0x02a909394cb69802ull;
     run_scenario(sc);
 }
 

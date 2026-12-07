@@ -31,6 +31,7 @@
     DERIVED(planet_by_slot_, "from the restored planet handles (read())") \
     SAVED(neutral_player_, unhashed) \
     SAVED(frame_, hashed) \
+    DERIVED(next_build_serial_, "#1390: trace-only enqueue count for BuildEntry::serial, read by the queue trace alone; 0 after read()") \
     SAVED(pause_, hashed) \
     SAVED(linked_battle_pending_, hashed) \
     SAVED(last_cycle_frame_, hashed) \

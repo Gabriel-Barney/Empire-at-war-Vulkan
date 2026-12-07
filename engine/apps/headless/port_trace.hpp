@@ -21,8 +21,8 @@
 //     change, except on keyframes (the first sample with objects, then every key_every mode frames).
 //
 // --queue-out FILE (open_queues, #1390): the galactic production queues in the "Q2QUEUES 1" side-file format of the
-// retail reader (legacy q2_traces/README.md "Production queues", production.q2q), so tools/parity reads the port's
-// queues as it reads retail's:
+// retail reader (legacy tools/probe_mod/q2_traces/README.md "Production queues", production.q2q), so tools/parity
+// reads the port's queues as it reads retail's:
 //   Q <global frame> <mode frame> <planet object id> <queue 0 ground / 1 space> <n>
 //     [<type index>:<player>:<start frame>:<frames>:<T f32>:<remaining f32>:<cost f32>:<tag>:<planet id>:<created id>]...
 //   one line per planet and queue when it changes, and every one on keyframes; type indices are the trace's T lines;
