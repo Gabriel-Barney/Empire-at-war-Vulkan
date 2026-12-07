@@ -749,6 +749,7 @@ void App::frame() {
         audio_.set_listener({cp.eye.x, cp.eye.y, cp.eye.z}, {cp.target.x, cp.target.y, cp.target.z}, cinematic, fog_skip);
     }
     audio_flags();  // OI host: modal / GUI-only / attract
+    story_lua_log();
     // aud2 t04 (legacy docs/re/AUDIO.md §6.1 / §2.3): audio updates and music only while this application is active. Smoke, hidden and
     // benchmark runs (no live input) never pause: their audio clock must not depend on window focus.
     audio_.set_app_active(win_.app_active() || !live_input());

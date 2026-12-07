@@ -6,6 +6,7 @@
 #include "alamo/assets/model.hpp"
 #include "alamo/assets/vertex_layout.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/data/values.hpp"
 
 namespace alamo::ui {
 
@@ -57,8 +58,21 @@ ShellModelInfo shell_model_info(const assets::ModelAsset& model) {
         if (first_mesh[b] >= 0) {
             const ShellMesh& sm = info.meshes[static_cast<size_t>(first_mesh[b])];
             if (sm.max.x >= sm.min.x && sm.max.y >= sm.min.y) {
-                bone.half_size = {0.5f * (sm.max.x - sm.min.x), 0.5f * (sm.max.y - sm.min.y)};
-                bone.rect_center = {0.5f * (sm.max.x + sm.min.x), 0.5f * (sm.max.y + sm.min.y)};
+                // The mesh bounds are in the bone's frame; the placeholder shows (and takes clicks) in the model's, so the
+                // rectangle goes through the bone's rotation (Thrawn's Revenge's GC menu turns its row bones 90 degrees:
+                // a 200 x 30 row is 30 x 200 in the bone frame). Axis-aligned bones (every FoC shell) are unchanged.
+                float lo_x = 0, lo_y = 0, hi_x = 0, hi_y = 0;
+                for (int k = 0; k < 4; ++k) {
+                    const float lx = (k & 1) ? sm.max.x : sm.min.x, ly = (k & 2) ? sm.max.y : sm.min.y;
+                    const float wx = w.m[0][0] * lx + w.m[0][1] * ly, wy = w.m[1][0] * lx + w.m[1][1] * ly;
+                    lo_x = k ? std::min(lo_x, wx) : wx;
+                    hi_x = k ? std::max(hi_x, wx) : wx;
+                    lo_y = k ? std::min(lo_y, wy) : wy;
+                    hi_y = k ? std::max(hi_y, wy) : wy;
+                }
+                bone.half_size = {0.5f * (hi_x - lo_x), 0.5f * (hi_y - lo_y)};
+                bone.rect_center = {0.5f * (hi_x + lo_x), 0.5f * (hi_y + lo_y)};
+                bone.mesh = first_mesh[b];
             }
         }
         info.bones.push_back(std::move(bone));
@@ -95,6 +109,7 @@ size_t ShellSet::load(const ComponentTable& table, const ModelLoader& loader, st
         Shell s;
         s.component = i;
         s.model_name = c.model_name;
+        s.dialog_scene = data::parse_flag_char(c.raw_value("DIALOG_SCENE"));
         s.info = shell_model_info(*model);
         s.model = std::move(model);
         s.mesh_hidden = shell_mesh_hidden(s.info, s.alt);

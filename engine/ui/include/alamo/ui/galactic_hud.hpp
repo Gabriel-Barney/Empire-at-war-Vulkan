@@ -768,7 +768,8 @@ private:
     void build_planet_map(const GalacticHudFrame& f);  // ui4 t04
     bool map_drop(std::vector<commands::EventData>* out) const;
     std::u32string text_or(const char* key, std::u32string_view fallback) const;
-    void hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size);
+    // `from`: the placement of a shell-bone component (its pick order, HudHitBox::shell / z / mesh).
+    void hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, const ComponentPlacement* from = nullptr);
     Vec2f component_size(uint32_t component, const ComponentPlacement& p) const;
     void text_at(int32_t component, std::u32string_view text, Vec2f anchor, uint32_t layer, uint8_t alpha = 255,
                  const Rgba8* color = nullptr, bool second_color = false, int32_t font = -1);

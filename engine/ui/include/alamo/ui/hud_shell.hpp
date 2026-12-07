@@ -63,6 +63,10 @@ public:
         ShellModelInfo info;
         int32_t alt = 0;            // faction / variant index of the visible _ALT meshes
         bool visible = true;        // drawn (and its bones place components)
+        // Dialog_Scene (field 0x3e5 bit 0x40): retail registers the model in the HUD's dialog scene (manager +0xfd8,
+        // 0x3492e0 -> 0x2de6d0 [H]), drawn after HUD layers 5-6 and before 7-8 (0x300980 in the frame, 0x67440 [H]), so
+        // an opaque dialog backdrop covers the layers 0-6 HUD (Thrawn's Revenge's GC menu hides the galactic HUD).
+        bool dialog_scene = false;
         std::vector<uint8_t> mesh_hidden;
         // #1070 one faded mesh group (set_mesh_alpha): the meshes whose name starts with fade_prefix draw at fade_alpha
         // (a second render::Instance, light_scale.w = fade_alpha). mask_main / mask_faded are the two instances' hidden

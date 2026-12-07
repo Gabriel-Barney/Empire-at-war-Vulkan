@@ -56,10 +56,11 @@ void ShellDrawer::wait_uploads(const rhi::Uploader& up) const {
     }
 }
 
-void ShellDrawer::instances(const ShellSet& set, const HudLayout& layout, std::vector<render::Instance>& out) const {
+void ShellDrawer::instances(const ShellSet& set, const HudLayout& layout, std::vector<render::Instance>& out, int32_t half) const {
     for (const Entry& e : models_) {
         const ShellSet::Shell* s = set.find(e.component);
         if (!s || !s->visible) continue;
+        if (half >= 0 && s->dialog_scene != (half == 2)) continue;
         const Vec2f off = layout.shell_offset(e.component);
         render::Instance in;
         in.model = e.model.get();
@@ -87,10 +88,10 @@ void ShellDrawer::instances(const ShellSet& set, const HudLayout& layout, std::v
 
 bool ShellDrawer::draw(render::Renderer& r, rhi::Frame& frame, VkCommandBuffer cmd, const HudCanvas& canvas,
                        const ShellSet& set, const HudLayout& layout, uint32_t half, render::DrawStats* stats) {
-    if (half != 0) return true;
+    if (half != 0 && half != 2) return true;
     make_resident(r);  // after this frame's record_acquires (the HUD pass is recorded after the world)
     scratch_.clear();
-    instances(set, layout, scratch_);
+    instances(set, layout, scratch_, static_cast<int32_t>(half));
     if (scratch_.empty()) return true;
     const render::Lighting world = r.lighting();
     r.set_lighting(hud_lighting());

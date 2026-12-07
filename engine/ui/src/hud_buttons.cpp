@@ -67,7 +67,14 @@ Rgba8 mul(Rgba8 a, Rgba8 b) {
 
 HudTextStyle button_text_style(const CommandBarComponent& c, FontCache& fonts, const HudCanvas& canvas) {
     HudTextStyle st;
-    st.font = fonts.component_font(c.font_name, c.font_point_size, FontUse::Button, canvas.font_height());
+    // Retail's component init (0x3492e0 [H]) keeps Scale (field 0x398) on the instance and measures and draws the text
+    // with it (0x34c8e0), so a Font_Point_Size 24 label at Scale 0.4 shows at about 10 pt (Thrawn's Revenge's GC menu).
+    // [port] A sized font is rasterised at the scaled size, so it stays sharp; an unsized one is drawn scaled.
+    const float scale = c.scale > 0.0f ? c.scale : 1.0f;
+    const bool sized = c.font_point_size > 0.0f;
+    st.font = fonts.component_font(c.font_name, sized ? c.font_point_size * scale : c.font_point_size, FontUse::Button,
+                                   canvas.font_height());
+    if (!sized) st.scale = scale;
     st.color = c.has_text_color ? c.text_color : Rgba8{};
     st.outline = c.text_outline;
     st.emboss = c.text_emboss;
@@ -101,6 +108,17 @@ void HudButtons::apply_associated_text(const TextDatabase* text) {
         if (key.empty()) continue;
         const std::u16string* s = text ? text->find(key) : nullptr;
         state(static_cast<uint32_t>(i)).text = s ? gui_unescape(utf16_to_utf32(*s)) : utf8_to_utf32(key);
+    }
+}
+
+void HudButtons::reset_script_state() {
+    for (auto& [component, r] : runtime_) {
+        const CommandBarComponent* c = table_ && component < table_->size() ? &(*table_)[component] : nullptr;
+        if (r.script_visible >= 0) r.hidden = c && c->hidden;
+        if (r.script_enabled >= 0) r.disabled = c && c->disabled;
+        r.script_visible = r.script_enabled = -1;
+        r.flash = false;
+        r.blink_start = -1.0;
     }
 }
 

@@ -1003,6 +1003,10 @@ private:
     // menu dialogs without the tactical HUD).
     bool demo_session() const override { return session_ != nullptr && session_->spec().attract; }
     void audio_flags();
+    // [port] The story scripts' Lua errors and notes (StorySession::lua_messages) to stderr as they appear: retail
+    // writes its script errors to the log, and a mod's broken script is otherwise silent here.
+    void story_lua_log();
+    size_t story_lua_seen_ = 0;
     // The Lua cinematic camera is up: retail's cinematic controller active in state 4 (Start_Cinematic_Camera 0x2ccd80),
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;

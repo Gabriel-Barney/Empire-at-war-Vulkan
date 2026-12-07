@@ -8,7 +8,8 @@
 // [port] lighting: Renderer::draw lights with the renderer's current Lighting; for the HUD the drawer swaps in
 // hud_lighting() (white key light along +Z = towards the viewer, ambient 0.35, no fog) for the duration of the
 // draw and restores the world's. Frame step split [port]: every visible shell draws in half 0 (after layers 0-1),
-// half 1 draws nothing (which shells the original puts in the second half is not documented).
+// half 1 draws nothing (which shells the original puts in the second half is not documented); half 2 (after layers 5-6)
+// draws the Dialog_Scene shells (ShellSet::Shell::dialog_scene).
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -34,8 +35,9 @@ public:
     // Blocks until every buffer / texture upload of the shells finished (loading screens, tests): the next frame's
     // record_acquires makes them drawable.
     void wait_uploads(const rhi::Uploader& up) const;
-    // Instances of the visible shells for the current layout (valid while `set` / this drawer are unchanged).
-    void instances(const ShellSet& set, const HudLayout& layout, std::vector<render::Instance>& out) const;
+    // Instances of the visible shells for the current layout (valid while `set` / this drawer are unchanged); `half` 0 =
+    // the shells without Dialog_Scene, 2 = the Dialog_Scene ones, -1 = all.
+    void instances(const ShellSet& set, const HudLayout& layout, std::vector<render::Instance>& out, int32_t half = -1) const;
     // Records the shells of `half` into the open HUD pass (call from the HudRenderer ShellModels step).
     bool draw(render::Renderer& r, rhi::Frame& frame, VkCommandBuffer cmd, const HudCanvas& canvas, const ShellSet& set,
               const HudLayout& layout, uint32_t half, render::DrawStats* stats = nullptr);

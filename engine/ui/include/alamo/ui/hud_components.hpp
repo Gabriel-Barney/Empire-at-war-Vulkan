@@ -224,6 +224,7 @@ struct ShellBone {
     float x = 0, y = 0, z = 0;
     Vec2f half_size{};      // 0 = no placeholder mesh
     Vec2f rect_center{};    // placeholder rectangle centre relative to the bone (model units)
+    int32_t mesh = -1;      // index of that placeholder mesh in the model (retail's pick order on equal depth)
 };
 
 struct ComponentPlacement {
@@ -234,6 +235,7 @@ struct ComponentPlacement {
     Vec2f size{};            // canvas units: the bone's placeholder rectangle (0 = unknown; fallbacks)
     Vec2f rect_center{};     // canvas centre of that rectangle (== center unless the mesh is off-centre)
     float z = 0.0f;          // bone z (model units, + = towards the viewer)
+    int32_t mesh = -1;       // the bone's placeholder mesh index (ShellBone::mesh), -1 = none / fallback
 };
 
 // Layer of a component's draw: its base layer, raised to kShellLayerMin when it sits on a shell bone ([port]: above the first

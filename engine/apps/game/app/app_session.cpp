@@ -2,6 +2,8 @@
 #include "game_app.hpp"
 #include "options_pages.hpp"  // new_game_fleet_groups
 
+#include <cstdio>
+
 #include "alamo/audio/audio_system.hpp"
 
 namespace alamo_game_app {
@@ -207,6 +209,19 @@ void App::audio_flags() {
         }
 #endif
     audio_.set_tutorial_player(tutorial);
+}
+
+void App::story_lua_log() {
+#ifdef ALAMO_SIM_HAVE_STORY
+    const sim::StorySession* story = session_ ? session_->host().story() : nullptr;
+    if (!story) {
+        story_lua_seen_ = 0;
+        return;
+    }
+    const std::vector<std::string>& msgs = story->lua_messages();
+    if (story_lua_seen_ > msgs.size()) story_lua_seen_ = 0;  // a new session
+    for (; story_lua_seen_ < msgs.size(); ++story_lua_seen_) std::fprintf(stderr, "[story lua] %s\n", msgs[story_lua_seen_].c_str());
+#endif
 }
 
 // The Lua presentation's camera is cinematic (listener at the camera, legacy docs/re/AUDIO.md §1.2).
@@ -741,6 +756,8 @@ void App::session_started(const std::vector<std::string>& diag) {
         return;
     }
     gui_calls_seen_ = gui_log_events_ = 0;  // a new story log
+    ui_.galactic_hud.buttons().reset_script_state();  // and no Lua GUI overrides from the last game
+    ui_.tactical_hud.buttons().reset_script_state();
     hp_flash_.clear();
     hover_ship_ = 0;
     hud_hardpoints_.clear();
