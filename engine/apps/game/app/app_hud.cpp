@@ -1138,8 +1138,13 @@ void App::build_tactical_hud() {
         hf.map_max_x = box.max_x;
         hf.map_max_y = box.max_y;
     }
-    // ui ask 7: the battle's planet (the feed fills tech level and population).
-    if (const galactic::GalacticSim* g = galaxy())
+    // ui ask 7: the battle's planet (the feed fills tech level and population). A skirmish has no planet object in retail:
+    // the map's MN_ name (skirmish_map_label, 0x316260 [H]), not the port's skirmish-galaxy planet.
+    if (session_ && session_->spec().kind == SessionKind::Skirmish) {
+        const game::SkirmishMapLabel l = game::skirmish_map_label(session_->spec().skirmish_map);
+        const std::u16string* s = l.key.empty() ? nullptr : ui_.text.find(l.key);
+        hf.planet_name = s ? ui::utf16_to_utf32(*s) : ui::utf8_to_utf32(l.fallback);
+    } else if (const galactic::GalacticSim* g = galaxy())
         if (const sim::TacticalBattle* b = session_->battle(); b && b->request().info.planet < g->planets().size()) {
             const uint32_t pt = display_planet_type(*g, b->request().info.planet);
             hf.planet_name = pt != g->planets()[b->request().info.planet].type && pt < data_.types.size()

@@ -261,6 +261,18 @@ void test_load_map_icon() {
     CHECK(battle_load_map_icon("").empty() && battle_load_map_icon("Data\\Art\\Maps\\").empty());
 }
 
+// The skirmish Text_Planet_tactical (0x316260): "MN" + the upper-case stem, else the stem cut to 16.
+void test_map_label() {
+    using alamo::game::skirmish_map_label;
+    const auto a = skirmish_map_label("Data\\Art\\Maps\\_MP_LAND_TR_TEMPSNOW.TED");
+    CHECK(a.key == "MN_MP_LAND_TR_TEMPSNOW" && a.fallback == "_MP_LAND_TR_TEMP");
+    const auto b = skirmish_map_label("_mp_space_themaw.ted");
+    CHECK(b.key == "MN_MP_SPACE_THEMAW" && b.fallback == "_MP_SPACE_THEMAW");
+    const auto c = skirmish_map_label("DATA/CUSTOMMAPS/My.Map.TED");  // cut at the first ".t" / ".T"
+    CHECK(c.key == "MNMY.MAP" && c.fallback == "MY.MAP");
+    CHECK(skirmish_map_label("").key.empty() && skirmish_map_label("Data\\Art\\Maps\\").fallback.empty());
+}
+
 // skirmish_space_maps / skirmish_land_maps leave out maps whose file is empty through the normal lookup (Thrawn's
 // Revenge ships a 0-byte _MP_SPACE_KUAT.ted over the FoC one). Sorted by name, no map moved to the front.
 void test_map_lists_skip_empty() {
@@ -344,6 +356,7 @@ int main() {
     test_fake_install();
     test_map_lists_skip_empty();
     test_load_map_icon();
+    test_map_label();
     test_real_data();
     std::printf(g_fail ? "alamo_game_skirmish_maps_tests: %d failure(s)\n" : "alamo_game_skirmish_maps_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
