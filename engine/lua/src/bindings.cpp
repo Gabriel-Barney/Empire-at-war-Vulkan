@@ -509,7 +509,11 @@ int invoke(lua_State* L, const Invocation& inv, char* err, size_t cap) noexcept 
         return -1;
     }
     try {
-        return inv.fn(c);
+        if (slow_call_ms() <= 0) return inv.fn(c);
+        const int64_t t0 = profile::now_ns();
+        const int n = inv.fn(c);
+        note_binding_time(inv.label, profile::now_ns() - t0);
+        return n;
     } catch (const std::exception& e) {
         std::snprintf(err, cap, "%s: %s", inv.label, e.what());
     } catch (...) {

@@ -4188,6 +4188,14 @@ int32_t TacticalAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
         }
     }
     const auto max_range = static_cast<float>(r.max_distance > 0.0 ? r.max_distance : 0.0);
+    // Every target's evaluation reads the same grid: share its cell walks (exact, threat_grid.hpp begin_force_memo).
+    struct ForceMemoScope {
+        const TacticalPerceptionGrid& g;
+        explicit ForceMemoScope(const TacticalPerceptionGrid& grid) : g(grid) { g.begin_force_memo(); }
+        ~ForceMemoScope() { g.end_force_memo(); }
+        ForceMemoScope(const ForceMemoScope&) = delete;
+        ForceMemoScope& operator=(const ForceMemoScope&) = delete;
+    } const memo(perc.grid());
     std::vector<ScoredTarget> cands;
     for (size_t i = 0; i < pa->slots.size(); ++i) {
         const Slot& s = pa->slots[i];
