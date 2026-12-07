@@ -20,6 +20,7 @@ struct AiRunOptions {
     std::string human;             // faction played by the scripted human (empty = AI vs AI)
     std::string human_script;      // the human's recorded command stream (empty = the human gives no orders)
     std::string trace_out;         // per-tick Q2TRACE 1 state trace of the run (port_trace.hpp); first run only
+    std::string queue_out;         // with trace_out: the production queues as a Q2QUEUES 1 side file (#1390)
     // per-tick Q2TRACE 1 trace of the tactical battle on top (tactical_trace.hpp, as --skirmish-ai's), one sample
     // per tick while a battle runs: the story-mission scenario of tools/parity (story_kessel); first run only.
     std::string tactical_trace_out;

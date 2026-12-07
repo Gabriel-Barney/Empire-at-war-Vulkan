@@ -1105,6 +1105,7 @@ RejectReason GalacticSim::enqueue(int32_t player, PlanetIndex planet, uint32_t t
     e.build_time = build_time_for(player, planet, type);
     e.player = player;
     e.cost = static_cast<float>(cost);
+    e.serial = ++next_build_serial_;
     restart_head(e);  // timer starts at the current frame for T [H]
     if (!payg) add_credits(player, -e.cost, false);  // 0x3fff70: notify off (A2K_T10_CREDIT_NOTIFY_RE Q3)
     queue.push_back(e);
@@ -1203,7 +1204,10 @@ void GalacticSim::service_production(PlanetIndex planet) {
         }
         const bool payg = pays_as_you_go(e.player);
         const float rem = econ::timer_remaining_seconds(e.start, e.duration, now);
-        const bool done = payg ? rem == 0.0f : econ::timer_due(e.start, e.duration, now);
+        // Head done 0x498f70 [H]: a pay-as-you-go head is done when the remaining time cached by the previous service
+        // (+0x1c, written when an installment is paid) is 0, so it finishes one service after its timer runs out (#1392);
+        // an up-front payer when its timer is due.
+        const bool done = payg ? e.remaining == 0.0f : econ::timer_due(e.start, e.duration, now);
         if (done) {
             // Ground cap stall [L]: the head waits.
             if (q == kGroundQueue && static_cast<int32_t>(p.surface.size()) >= rules_->constants.max_ground_forces_on_planet &&

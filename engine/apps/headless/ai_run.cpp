@@ -370,7 +370,8 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                     {"label", "alamo_headless --economy --galactic-ai" + std::string(aopt.story ? " --story" : "") +
                                   (aopt.human.empty() ? std::string() : " --human " + aopt.human)},
                     {"game_type", "0"}, {"mode_type", "0"}, {"target_ticks", std::to_string(opt.ticks)}};
-                if (!trace.open(aopt.trace_out, meta, cfg.seed, terr)) {
+                if (!trace.open(aopt.trace_out, meta, cfg.seed, terr) ||
+                    (!aopt.queue_out.empty() && !trace.open_queues(aopt.queue_out, terr))) {
                     std::fprintf(stderr, "galactic-ai: %s\n", terr.c_str());
                     return false;
                 }
@@ -664,6 +665,7 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
                 return false;
             }
             std::printf("wrote %s\n", aopt.trace_out.c_str());
+            if (!aopt.queue_out.empty()) std::printf("wrote %s\n", aopt.queue_out.c_str());
         }
         if (ttrace.is_open()) {
             std::string terr;

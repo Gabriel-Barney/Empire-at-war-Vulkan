@@ -2,10 +2,12 @@
 # 1. A short HotM galactic-AI run (with the story plots, --story) with --check-workers and --trace-out: only the first run writes the trace, so equal CRCs
 #    and AI logs across worker counts show the trace changes nothing in the sim.
 # 2. q2trace.py validate re-reads the trace, rebuilds the objects frame by frame and recomputes every digest (exit 0 = consistent).
-file(REMOVE "${TRACE}")
+# 3. --queue-out (#1390): the production-queue side file has the Q2QUEUES 1 header, queue lines with entries and the end line.
+set(QUEUES "${TRACE}.q2q")
+file(REMOVE "${TRACE}" "${QUEUES}")
 get_filename_component(_dir "${TRACE}" DIRECTORY)
 file(MAKE_DIRECTORY "${_dir}")
-execute_process(COMMAND "${EXE}" --economy --galactic-ai --story --ticks 300 --check-workers --quiet --trace-out "${TRACE}" RESULT_VARIABLE _rc)
+execute_process(COMMAND "${EXE}" --economy --galactic-ai --story --ticks 300 --check-workers --quiet --trace-out "${TRACE}" --queue-out "${QUEUES}" RESULT_VARIABLE _rc)
 if(NOT _rc EQUAL 0)
   message(FATAL_ERROR "alamo_headless --trace-out run failed (exit ${_rc})")
 endif()
@@ -21,3 +23,18 @@ execute_process(COMMAND "${PY}" -I "${Q2TRACE}" validate "${TRACE}" RESULT_VARIA
 if(NOT _rc EQUAL 0)
   message(FATAL_ERROR "q2trace.py validate failed on ${TRACE} (exit ${_rc})")
 endif()
+file(STRINGS "${QUEUES}" _q)
+list(LENGTH _q _qn)
+list(GET _q 0 _q0)
+math(EXPR _qlast "${_qn} - 1")
+list(GET _q ${_qlast} _qe)
+set(_with 0)
+foreach(_l IN LISTS _q)
+  if(_l MATCHES "^Q [0-9]+ [0-9]+ [0-9]+ [01] [1-9][0-9]* [0-9]+:")
+    math(EXPR _with "${_with} + 1")
+  endif()
+endforeach()
+if(NOT _q0 STREQUAL "Q2QUEUES 1" OR NOT _qe STREQUAL "end" OR _with EQUAL 0)
+  message(FATAL_ERROR "${QUEUES}: header '${_q0}', last line '${_qe}', ${_with} queue lines with entries")
+endif()
+message(STATUS "${QUEUES}: ${_with} queue lines with entries")
