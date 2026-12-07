@@ -34,8 +34,10 @@
 // auto-resolve result; the active BattleRequest (v7: with each force's flagship contents); the per-planet random maps;
 // the conflict log. Not saved: the config
 // and the host callbacks (decide, start_battle, pause, pick_map, on_survival_roll, on_space_decide), re-attached by the host.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -92,11 +94,12 @@ void put_u32s(ByteWriter& w, const std::vector<uint32_t>& v) {
     for (uint32_t x : v) w.u32(x);
 }
 
-bool get_u32s(ByteReader& r, std::vector<uint32_t>& v) {
+// a list of type indices (#144: through the active TypeRemapScope)
+bool get_types(ByteReader& r, std::vector<uint32_t>& v) {
     uint32_t n = 0;
     if (!r.count(n, 4)) return false;
     v.assign(n, 0u);
-    for (uint32_t& x : v) x = r.u32();
+    for (uint32_t& x : v) x = objects::read_type_index(r);
     return r.ok();
 }
 
@@ -215,9 +218,13 @@ bool GalacticSim::read(ByteReader& r) {
     const objects::ObjectStore& st = *store_;
     const uint32_t version = r.u32();
     if (!r.ok() || !save_version_current("galactic.state (GalacticSim)", version, {kGalacticSaveVersion})) return false;
-    const uint32_t rows = r.u32(), routes = r.u32(), types = r.u32(), np = r.u32();
-    if (!r.ok() || rows != planets_.size() || routes != map_.routes.size() || types != rules_->types.size() ||
-        np != players_.size())
+    // #144: under a TypeRemapScope the save's type list is the map's (its indices read through it, as current indices);
+    // without one it is ours.
+    const std::span<const uint32_t>* remap = objects::active_type_remap();
+    const uint32_t rows = r.u32(), routes = r.u32(), saved_types = r.u32(), np = r.u32();
+    const uint32_t types = static_cast<uint32_t>(rules_->types.size());
+    if (!r.ok() || rows != planets_.size() || routes != map_.routes.size() ||
+        saved_types != (remap ? static_cast<uint32_t>(remap->size()) : types) || np != players_.size())
         return false;
     const int32_t P = static_cast<int32_t>(np);
     const auto player_ok = [P](int32_t p) { return p >= kNoPlayer && p < P; };
@@ -323,9 +330,10 @@ bool GalacticSim::read(ByteReader& r) {
         e.planet = r.u32();
         e.other_planet = r.u32();
         e.fleet = r.u32();
-        e.type = r.u32();
+        e.type = objects::read_type_index(r);
         e.object = r.i32();
         e.value = r.i32();
+        if (e.type == objects::kRemapGone) return false;  // #144: a type the current data lacks
     }
     std::vector<int32_t> ground_shy;  // cu8f t04b (v5)
     uint32_t ng = 0;
@@ -367,24 +375,33 @@ bool GalacticSim::read(ByteReader& r) {
         if (!r.ok() || (p.home != kInvalidPlanet && p.home >= rows)) return false;
     }
     for (PlanetState& p : planets) {
-        p.siphon_type = r.u32();
+        p.siphon_type = objects::read_type_index(r);
         p.siphon_source = r.i32();
         p.bonus_holder = r.i32();
         if (!r.ok() || (p.siphon_type != kNoIndex && p.siphon_type >= types) || !player_ok(p.bonus_holder)) return false;
     }
     {
         const uint32_t nn = r.u32();
-        if (!r.ok() || nn > types * np) return false;
+        if (!r.ok() || nn > saved_types * np) return false;
         neutralized.resize(nn);
         for (uint32_t i = 0; i < nn; ++i) {
             NeutralizedEntry& e = neutralized[i];
             e.player = r.i32();
-            e.type = r.u32();
+            e.type = objects::read_type_index(r);
             e.count = r.i32();
             if (!r.ok() || !valid_player(e.player) || e.type >= types || e.count < 1) return false;
-            if (i > 0 && (neutralized[i - 1].player > e.player ||
-                          (neutralized[i - 1].player == e.player && neutralized[i - 1].type >= e.type)))
+            if (!remap && i > 0 &&
+                (neutralized[i - 1].player > e.player ||
+                 (neutralized[i - 1].player == e.player && neutralized[i - 1].type >= e.type)))
                 return false;  // ascending, unique
+        }
+        if (remap) {  // #144: the saved order is by the saved indices; the list is kept by the current ones
+            const auto before = [](const NeutralizedEntry& a, const NeutralizedEntry& b) {
+                return a.player != b.player ? a.player < b.player : a.type < b.type;
+            };
+            std::sort(neutralized.begin(), neutralized.end(), before);
+            for (size_t i = 1; i < neutralized.size(); ++i)
+                if (!before(neutralized[i - 1], neutralized[i])) return false;  // unique
         }
     }
     std::vector<StructureSlot> slots;  // map1 t06
@@ -405,7 +422,7 @@ bool GalacticSim::read(ByteReader& r) {
         if (!r.count(nt, 4)) return false;
         p.initial_placement.resize(nt);
         for (uint32_t& t : p.initial_placement) {
-            t = r.u32();
+            t = objects::read_type_index(r);
             if (!r.ok() || t >= types) return false;
         }
     }
@@ -416,7 +433,7 @@ bool GalacticSim::read(ByteReader& r) {
         if (!r.count(n_excl, 5)) return false;
         ar_excl.resize(n_excl);
         for (auto& [t, land] : ar_excl) {
-            t = r.u32();
+            t = objects::read_type_index(r);
             land = r.boolean();
             if (!r.ok() || t >= types) return false;
         }
@@ -443,7 +460,7 @@ bool GalacticSim::read(ByteReader& r) {
             if (!r.count(n_m, 4) || (k > 0 && survivors[k].first <= survivors[k - 1].first)) return false;
             survivors[k].second.resize(n_m);
             for (uint32_t& m : survivors[k].second) {
-                m = r.u32();
+                m = objects::read_type_index(r);
                 if (!r.ok() || m >= rules_->types.size()) return false;
             }
         }
@@ -454,7 +471,7 @@ bool GalacticSim::read(ByteReader& r) {
         p.planet_upgrades.resize(n_up);
         for (auto& [planet, t] : p.planet_upgrades) {
             planet = r.u32();
-            t = r.u32();
+            t = objects::read_type_index(r);
             if (!r.ok() || planet >= rows || t >= types) return false;
         }
     }
@@ -470,7 +487,7 @@ bool GalacticSim::read(ByteReader& r) {
             std::vector<PersistedUpgradeObject>& v = planets[pl].upgrade_objects;
             v.resize(n);
             for (PersistedUpgradeObject& u : v) {
-                u.type = r.u32();
+                u.type = objects::read_type_index(r);
                 u.owner = r.i32();
                 u.frame = r.i32();
                 if (!r.ok() || u.type >= types || !player_ok(u.owner)) return false;
@@ -517,7 +534,7 @@ bool GalacticSim::read(ByteReader& r) {
         if (!r.count(n_cb, 4)) return false;
         p.capture_bonus_types.resize(n_cb);
         for (uint32_t& t : p.capture_bonus_types) {
-            t = r.u32();
+            t = objects::read_type_index(r);
             if (!r.ok() || t >= types) return false;
         }
     }
@@ -752,7 +769,7 @@ bool ConflictManager::read(ByteReader& r) {
         if (!r.count(np, 16)) return false;
         c.pieces.resize(np);
         for (ArPiece& p : c.pieces) {
-            p.type = r.u32();
+            p.type = objects::read_type_index(r);
             p.categories = r.u64();
             p.power = r.f32();
             p.name = p.type < types.size() ? std::string_view(types[p.type].name) : std::string_view();  // as combatant_of
@@ -766,7 +783,7 @@ bool ConflictManager::read(ByteReader& r) {
         if (!r.count(nsb, 8)) return false;
         c.starbase.resize(nsb);
         for (ArStarbaseLevel& l : c.starbase) {
-            l.type = r.u32();
+            l.type = objects::read_type_index(r);
             l.power = r.f32();
         }
         {
@@ -779,7 +796,7 @@ bool ConflictManager::read(ByteReader& r) {
             }
         }
         const auto get_piece = [&r, &types](ArPiece& p) {
-            p.type = r.u32();
+            p.type = objects::read_type_index(r);
             p.categories = r.u64();
             p.power = r.f32();
             p.name = p.type < types.size() ? std::string_view(types[p.type].name) : std::string_view();
@@ -793,6 +810,16 @@ bool ConflictManager::read(ByteReader& r) {
         }
         c.planet = r.boolean();  // #558
         if (!r.ok()) return false;
+        // #144: a piece whose type the current data lacks (the remap's kRemapGone) refuses the save; these fields have no
+        // range check of their own.
+        const auto gone = [](uint32_t t) { return t == objects::kRemapGone; };
+        for (const ArPiece& p : c.pieces)
+            if (gone(p.type)) return false;
+        for (const ArPiece& p : c.spawned)
+            if (gone(p.type)) return false;
+        for (const ArStarbaseLevel& l : c.starbase)
+            if (gone(l.type)) return false;
+        if (gone(c.shot.type)) return false;
     }
     uint32_t nsides = 0;
     if (!r.count(nsides, 6)) return false;
@@ -820,7 +847,9 @@ bool ConflictManager::read(ByteReader& r) {
     a.winner = r.i32();
     a.loser = r.i32();
     a.retreating = r.i32();
-    if (!r.ok() || !get_u8s(r, a.survives) || !get_u32s(r, a.starbase_type) || !get_u8s(r, a.cargo_survives)) return false;
+    if (!r.ok() || !get_u8s(r, a.survives) || !get_types(r, a.starbase_type) || !get_u8s(r, a.cargo_survives)) return false;
+    for (const uint32_t t : a.starbase_type)
+        if (t == objects::kRemapGone) return false;  // #144
     for (int s = 0; s < 2; ++s)
         if (!get_f64s(r, a.vec[s])) return false;
     for (int s = 0; s < 2; ++s)
