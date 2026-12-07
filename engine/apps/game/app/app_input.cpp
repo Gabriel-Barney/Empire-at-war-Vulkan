@@ -1484,7 +1484,8 @@ void App::battle_input() {
     // reroutes the left button [H]: a press on an own unit with a locomotor picks it up (0x3bd630: owner == local, LOCOMOTOR);
     // the mouse moves it by the ground offset since the pick-up (0x3c1400 grab anchor); the release drops it (0x3bec30) with
     // command 31 when the point is not fogged on the owner's grid (0x3bd840 -> 0x4c0e00). [port] the group is the one unit
-    // (the signal 0x1d setup groups are not modelled), no overlap test, the unit keeps its facing.
+    // (the signal 0x1d setup groups are not modelled), the unit keeps its facing. #1291 slice 2: the drop spot must
+    // also be clear of other objects' footprints (TacticalBattle::setup_drop_clear, 0x3b6170 step 3).
     bool setup_drag_held = false;
     {
         const sim::TacticalBattle* sb = battle();
@@ -1539,7 +1540,9 @@ void App::battle_input() {
                 setup_drag_.reset();  // signal 0x10: the dragged object is gone, the drag ends
             } else if (ground(gx, gy)) {
                 const game::SetupDragPoint p = game::setup_drag_point(*setup_drag_, gx, gy);
-                setup_drag_valid_ = game::setup_drag_valid(sb->fog()->grid(me), p.x, p.y);
+                // #1291 slice 2: 0x3bd840 also ANDs the formation layout's bits (0x3b6170 step 3, the overlap with other objects)
+                setup_drag_valid_ = game::setup_drag_valid(sb->fog()->grid(me), p.x, p.y) &&
+                                    sb->setup_drop_clear(*tm, static_cast<objects::ObjectId>(setup_drag_->unit), p.x, p.y);
                 if (lb.released) {
                     if (setup_drag_valid_) {
                         cmds.push_back(game::setup_move_event(setup_drag_->unit, p, setup_drag_->facing_deg));
