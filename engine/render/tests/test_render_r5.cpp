@@ -2145,6 +2145,32 @@ static void test_stealth_builder() {
             nb.build(nfr, models, nm, nbg, &ns);
             CHECK(nb.nebula_factor(2) > 0.99f && ns.nebula_tinted == 2);
         }
+        {  // #1343 the Find_Weakness mark (0x392ba0(pick, 4)): the marked object cycles with GUI_Cycle_Color, mode 4
+            // ledger: verifies GameConstants.GUI_Cycle_Color
+            render::SimInstanceBuilder wb(bt);
+            render::InterpolatedFrame wf;
+            wf.objects = {sobj(1, 0), sobj(2, 10)};
+            wf.objects[1].weakness_marked = true;
+            wf.tick = 1;
+            std::vector<render::Instance> wm, wbg;
+            render::SimInstanceStats ws;
+            wb.build(wf, models, wm, wbg, &ws);
+            CHECK(ws.weakness_cycled == 0);  // no cycle set: off
+            const float foc[3] = {1.0f, -1.0f, -1.0f};  // FoC GUI_Cycle_Color
+            wb.set_weakness_cycle(foc, 1.5707963f, 0.5f);  // sin = 1: factor 1 -> (2, 0, 0)
+            wf.tick = 2;
+            wb.build(wf, models, wm, wbg, &ws);
+            CHECK(ws.weakness_cycled == 1 && wm.size() == 2);
+            if (wm.size() == 2) {
+                CHECK(wm[0].light_scale.x == 1.0f && wm[0].light_scale.y == 1.0f);
+                CHECK(std::fabs(wm[1].light_scale.x - 2.0f) < 1e-5f && std::fabs(wm[1].light_scale.y) < 1e-5f &&
+                      std::fabs(wm[1].light_scale.z) < 1e-5f && wm[1].light_scale.w == 1.0f);
+            }
+            wb.set_weakness_cycle(foc, -1.5707963f, 0.5f);  // sin = -1: factor 0, the unlit model
+            wf.tick = 3;
+            wb.build(wf, models, wm, wbg, &ws);
+            if (wm.size() == 2) CHECK(std::fabs(wm[1].light_scale.x - 1.0f) < 1e-5f && std::fabs(wm[1].light_scale.y - 1.0f) < 1e-5f);
+        }
         CHECK(main.size() == 4);
         if (main.size() == 4) {
             CHECK(std::fabs(main[0].light_scale.x - uw.x) < 1e-5f && std::fabs(main[0].light_scale.z - uw.z) < 1e-5f);

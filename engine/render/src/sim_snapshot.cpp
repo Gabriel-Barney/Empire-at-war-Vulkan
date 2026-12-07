@@ -835,6 +835,8 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     for (const sim::AttachedEffect& e : battle.attached_effects()) fx.push_back({e.id, e.asset, e.percent, e.frame});
     const tactical::abilities::AbilitySystem* abp = battle.ability_system();
     const tactical::combat::CombatSystem* cs = battle.combat_system();
+    std::vector<objects::ObjectId> marks;  // #1343
+    if (abp) abp->weakness_marks(marks);
     // R5: per object the active unit-ability bits, the stealth mesh state and the shield fraction (const queries).
     for (SnapshotObject& o : snap.objects) {
         if (cs && cs->has_unit(o.id) && cs->max_shield_of(o.id) > 0.0f) {
@@ -857,6 +859,7 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
             o.health_fraction = std::clamp(o.health / cs->max_health(o.id), 0.0f, 1.0f);
             if (table && table->valid(o.type)) o.alt = damage_alt_index((*table)[o.type], o.health_fraction);
         }
+        o.weakness_marked = std::binary_search(marks.begin(), marks.end(), o.id);  // #1343
         if (!abp || !abp->has_object(o.id)) continue;
         const tactical::abilities::AbilitySystem& ab = *abp;
         o.bribed = ab.bribed(o.id);  // #732

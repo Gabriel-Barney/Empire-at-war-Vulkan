@@ -359,6 +359,10 @@ struct SnapshotObject {
     // 0x3a0c20 then multiplies the model colour by the owner faction's Bribed_Color (SimInstanceBuilder::set_bribed_colors).
     // Presentation only, not in digest().
     bool bribed = false;
+    // #1343 marked by a Find_Weakness ability (AbilitySystem::weakness_marks; apply_battle_state): 0x392ba0(pick, 4)
+    // runs the colour cycle with GameConstants.GUI_Cycle_Color on it (SimInstanceBuilder::set_weakness_cycle).
+    // Presentation only, not in digest().
+    bool weakness_marked = false;
     // #734 0x437b60 [H]: a space combat unit inside a nebula field (Is_Nebula + SPACE_OBSTACLE circle, space_fields;
     // apply_battle_state). The colour callback 0x3a0c20 fades it towards Nebula_Effect_Color
     // (SimInstanceBuilder::set_nebula_color). Presentation only, not in digest().

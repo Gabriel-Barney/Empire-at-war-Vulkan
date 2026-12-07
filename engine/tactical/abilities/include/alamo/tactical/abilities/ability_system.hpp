@@ -524,6 +524,9 @@ public:
     // #475 (TACTICAL_COMMANDBAR_COMPONENTS "Overhead status record"): obj +0x3cc, set to 1 only when a Tactical_Bribe
     // converts the object [H]. [port] also true for a member of a bribed team container.
     bool bribed(ObjectId id) const;
+    // #1343 (0x6fb360 -> 0x392ba0(pick, 4)): the live units a Find_Weakness ability has marked (ascending id). The
+    // renderer pulses them with GameConstants.GUI_Cycle_Color.
+    void weakness_marks(std::vector<ObjectId>& out) const;
     bool tractored(ObjectId id) const;                     // CD +0x132
     bool interdicting(ObjectId id) const;
     // TRU1 t03 (legacy docs/re/TRU1_GRAVITY_FIELD.md): `id` is slowed by a gravity control field (obj +0x3a1 bit 0x40; also

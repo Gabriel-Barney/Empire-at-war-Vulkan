@@ -2168,6 +2168,9 @@ void test_find_weakness_1343() {
     w.tick();
     CHECK_EQ(w.sys->modifier(4, ModList::Defense), -1.0f);
     for (ObjectId id : {2, 3, 5, 6}) CHECK_EQ(w.sys->modifier(id, ModList::Defense), 0.0f);
+    std::vector<ObjectId> marks;  // the renderer's list (the GUI_Cycle_Color cycle)
+    w.ab->weakness_marks(marks);
+    CHECK(marks.size() == 1 && marks[0] == 4);
     for (int i = 0; i < 10; ++i) w.tick();  // still one mark
     CHECK_EQ(w.sys->modifier(5, ModList::Defense), 0.0f);
     DamageRequest r;  // allied fire deals 1 + bonus on the mark
@@ -2179,6 +2182,8 @@ void test_find_weakness_1343() {
     for (int i = 0; i < 3; ++i) w.tick();
     CHECK_EQ(w.sys->modifier(5, ModList::Defense), -1.0f);
     CHECK_EQ(w.sys->modifier(3, ModList::Defense), 0.0f);
+    w.ab->weakness_marks(marks);
+    CHECK(marks.size() == 1 && marks[0] == 5);
     std::printf("  #1343 Find_Weakness: 4 marked (Damage 50, 4 < 5), then 5 after 4 died; damage x2 on the mark\n");
 }
 

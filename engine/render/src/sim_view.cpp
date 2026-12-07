@@ -304,7 +304,13 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                               in.light_scale.z * k(nebula_color_.z), in.light_scale.w * k(nebula_color_.w)};
             ++st.nebula_tinted;
         }
-        if (pulses_)  // a running light effect replaces the colour multiplier's RGB
+        if (o.weakness_marked && weak_darken_ > 0.0f) {  // #1343 the Find_Weakness cycle (0x392ba0 mode 4)
+            const float base[3] = {in.light_scale.x, in.light_scale.y, in.light_scale.z};
+            float rgb[3];
+            light_cycle_rgb(base, weak_color_, weak_phase_, weak_darken_, rgb);
+            in.light_scale = {rgb[0], rgb[1], rgb[2], in.light_scale.w};
+            ++st.weakness_cycled;
+        } else if (pulses_)  // a running light effect replaces the colour multiplier's RGB
             if (const auto it = pulses_->find(static_cast<uint64_t>(o.id)); it != pulses_->end()) {
                 const float base[3] = {in.light_scale.x, in.light_scale.y, in.light_scale.z};
                 float rgb[3];
