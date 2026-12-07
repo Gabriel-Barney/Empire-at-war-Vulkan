@@ -6,6 +6,7 @@
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/data/xml_values.hpp"
+#include "alamo/ui/gui_dialog.hpp"
 #include "alamo/ui/hud_font.hpp"
 #include "ui_strings.hpp"
 
@@ -90,6 +91,17 @@ float blink_alpha(const CommandBarComponent& c, double start, double now) {
 const ButtonRuntime* HudButtons::find_state(uint32_t component) const {
     const auto it = runtime_.find(component);
     return it == runtime_.end() ? nullptr : &it->second;
+}
+
+void HudButtons::apply_associated_text(const TextDatabase* text) {
+    if (!table_) return;
+    for (size_t i = 0; i < table_->size(); ++i) {
+        // ledger: consumes CommandBarComponent.Associated_Text
+        const std::string_view key = (*table_)[i].raw_value("Associated_Text");
+        if (key.empty()) continue;
+        const std::u16string* s = text ? text->find(key) : nullptr;
+        state(static_cast<uint32_t>(i)).text = s ? gui_unescape(utf16_to_utf32(*s)) : utf8_to_utf32(key);
+    }
 }
 
 ButtonRuntime& HudButtons::state(uint32_t component) {

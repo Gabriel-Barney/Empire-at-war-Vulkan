@@ -130,6 +130,7 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     fonts_ = &fonts;
     text_ = text;
     buttons_.bind(table);
+    buttons_.apply_associated_text(text);  // #698
     auto f = [&](const char* n) { return table.find(n); };
     name_ = f("g_planet_name");
     value_ = f("g_planet_value");

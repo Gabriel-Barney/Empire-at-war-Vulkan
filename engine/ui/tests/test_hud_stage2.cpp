@@ -1156,6 +1156,25 @@ void test_buttons() {
             a = ground_tint_step(0, 3, false, 5);  // between plain surfaces: nothing
             CHECK2(!a.clear && a.start == GT::None);
         }
+        // #698 Associated_Text (0x349a20 [H]): a component's text at creation, localised; the key without an entry
+        {
+            ComponentTable at;
+            const data::XmlDocument cx = data::XmlDocument::parse(std::string_view(
+                "<CommandBarComponents><CommandBarComponent Name=\"gc_header\"><Type>TextButton</Type>"
+                "<Associated_Text>TEXT_GC_HEADER</Associated_Text></CommandBarComponent>"
+                "<CommandBarComponent Name=\"gc_missing\"><Type>TextButton</Type><Associated_Text>TEXT_NOT_THERE</Associated_Text>"
+                "</CommandBarComponent><CommandBarComponent Name=\"gc_plain\"><Type>TextButton</Type></CommandBarComponent>"
+                "</CommandBarComponents>"));
+            at.parse(cx.root());
+            TextDatabase td;
+            td.add("TEXT_GC_HEADER", u"Galactic Conquest");
+            HudButtons hb;
+            hb.bind(at);
+            hb.apply_associated_text(&td);
+            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_header"))).text == U"Galactic Conquest");
+            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_missing"))).text == U"TEXT_NOT_THERE");
+            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_plain"))).text.empty());
+        }
         // ledger: verifies GameConstants.CB_Flash_Count
         const data::XmlDocument g5 = data::XmlDocument::parse(std::string_view("<GameConstants><CB_Flash_Count>7</CB_Flash_Count></GameConstants>"));
         CHECK2(h0.cb_flash_count == 4 && hud_constants_from(g5.root()).cb_flash_count == 7);  // CB_Flash_Count (FoC 4)
