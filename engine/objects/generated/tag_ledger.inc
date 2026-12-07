@@ -1437,7 +1437,7 @@
 {"GameConstants", "Max_Build_Queue", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 0, 1},
 {"GameConstants", "Space_Tactical_Unit_Cap", 0x6, LedgerState::Consumed, "docs/re/xml_reference_index.md", 8, 1},
 {"GameConstants", "Terrain_Resurface_Rand", 0x6, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
-{"GameConstants", "Terrain_Resurface_Tolerance", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
+{"GameConstants", "Terrain_Resurface_Tolerance", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Base_Shield_Delay_Time", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"GameConstants", "Min_Game_Speed", 0x8, LedgerState::Stored, "", 0, 1},
 {"GameConstants", "Max_Game_Speed", 0x8, LedgerState::Stored, "", 0, 1},

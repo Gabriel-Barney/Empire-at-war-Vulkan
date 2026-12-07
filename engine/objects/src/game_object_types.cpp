@@ -50,6 +50,8 @@ const Def kDefaults[] = {
     {"Projectile_Max_Flight_Distance", "50.0"}, {"Alternate_Max_Speed", "1.0"}, {"Alternate_Max_Rate_Of_Turn", "2.0"},
     {"Max_Thrust", "0.015"}, {"Max_Rate_Of_Roll", "2.0"}, {"Bank_Turn_Angle", "70.0"}, {"Max_Lift", "0.8"},
     {"Stopping_Distance", "2.0"},
+    // #1344: the constructor 0x367250 writes 0x3e (62) to +0x1b70 [H]; the terrain stamp 0x1341e0 paints it.
+    {"Terrain_Texture_Modifier_Material", "62"},
     {"Movement_Animation_Speed", "0.25"}, {"Walk_Animation_Speed", "0.25"}, {"Crouch_Animation_Speed", "0.25"},
     {"Dense_FOW_Reveal_Range_Multiplier", "0.5"},
     {"Induced_Flinch_Range", "100.0"}, {"Induced_Flinch_Intensity", "1.0"},  // #362: type +0x20e0 / +0x20e4, ctor 0x367250

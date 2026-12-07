@@ -360,6 +360,24 @@ bool MapScene::load(const FileProvider& files, std::string_view map, const GameT
     return false;
 }
 
+bool MapScene::apply_terrain_material(std::span<const uint8_t> material, const ParallelFor& parallel, std::string* error) {
+    // #1344: retail stamps the terrain's own bytes (0x1341e0) and asks its renderer to refresh the touched rectangle; the
+    // port's scene holds a separate copy of the map, so the battle's bytes are copied in before the GPU upload.
+    terrain::Terrain& t = map_.terrain;
+    if (space_ || started_ || !t.present || material.size() != t.material.size()) return false;
+    if (std::equal(material.begin(), material.end(), t.material.begin())) return true;
+    std::copy(material.begin(), material.end(), t.material.begin());
+    const auto start = clock::now();
+    std::string err;
+    if (!terrain::build_terrain_mesh(t, mesh_, {}, parallel, &err)) {
+        if (error) *error = "terrain mesh: " + err;
+        return false;
+    }
+    stats_.mesh_ms += ms_since(start);
+    stats_.mesh = mesh_.stats;
+    return true;
+}
+
 bool MapScene::load_impl(const FileProvider& files, std::string_view map, const GameTypeResolver* resolver, const ParallelFor& parallel,
                          std::string* error) {
     auto fail = [&](const std::string& why) {

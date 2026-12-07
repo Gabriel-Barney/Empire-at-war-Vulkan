@@ -140,7 +140,7 @@ public:
     // Get_Int(1, Rand) (0x624310 -> 0x1341e0 [H]; TacticalBattle::bt_ttm_stamp).
     int32_t terrain_resurface_rand() const { return terrain_resurface_rand_; }
     // #734 / #1344 GameConstants Terrain_Resurface_Tolerance: a stamp cell is repainted only where its normal's z >= 1 -
-    // Tolerance (0x1341e0 [H]; TacticalBattle::ttm_flat_enough). [port] The repaint itself is #1344.
+    // Tolerance (0x624310 passes +0x11794 to 0x1341e0 [H]; TacticalBattle::ttm_stamp / ttm_flat_enough).
     float terrain_resurface_tolerance() const { return terrain_resurface_tolerance_; }
     // OI tactical: CombatConfig defaults from GameConstants (tc::apply_game_constants: low-health threshold, melee cutoff,
     // opportunity-fire cutoff, diminishing-firepower curve); the battle sets mode / health multipliers on top.
