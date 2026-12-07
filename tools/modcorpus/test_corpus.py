@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ctest driver of the corpus runner (alamo_modcorpus_tests). No game data needed.
 
-1. grade.py --selftest (the G0-G3 rules and the drop comparison on hand-made results).
+1. grade.py --selftest (the G0-G4 rules and the drop comparison on hand-made results), and how the parity stage reads a
+   parity_harness.py run (G4, #705).
 2. A check-stage sweep of the conformance mods `stacks` (engine/apps/game/testdata/conformance/stacks): the grades and
    stacks its README promises (cycle and base-EaW mods G0 with their reason, declared and hinted submods stacked).
 3. A check-stage sweep of the synthetic fixture (testdata/mod_fixture, with its fake Steam library): every mod G1,
@@ -83,6 +84,26 @@ def main() -> int:
     common = ["--bin", a.bin, "--stages", "check", "--corpus", os.path.join(work, "none.json")]
 
     check("grade selftest", grade.selftest() == 0)
+
+    # 1b. the parity stage (G4, #705): how a parity_harness.py run is read, and the scenario setting
+    pr = run_corpus.Runner.parity_result
+    total = "Q4 parity harness: tr_space (x)\n\nsummary: timing FAIL 2, PASS 9\ntotal: FAIL 3, N/A 1, PASS 20\n"
+    got = pr("tr_space", {"exit": 1, "seconds": 5.0, "timed_out": False, "text": total})
+    check("parity: out of tolerance", (got["status"], got["error"]) == ("failed", "3 metric(s) FAIL"), str(got))
+    check("parity: pass", pr("tr_space", {"exit": 0, "seconds": 5.0, "timed_out": False, "text": "total: PASS 20\n"})["status"] == "ok")
+    got = pr("tr_space", {"exit": 77, "seconds": 0.1, "timed_out": False, "text": "SKIP tr_space: no reference runs under X\n"})
+    check("parity: no retail references", (got["status"], got["error"]) == ("skipped", "SKIP tr_space: no reference runs under X"), str(got))
+    check("parity: harness error", pr("x", {"exit": 2, "seconds": 0.1, "timed_out": False, "text": "ERROR: no scenario x\n"})["status"] == "error")
+    check("parity: timeout", pr("x", {"exit": None, "seconds": 9.0, "timed_out": True, "text": ""})["status"] == "timeout")
+    rn = run_corpus.Runner(run_corpus.parse_args(["--stages", "check,runs,smokes,parity", "--bin", a.bin]), {})
+    check("parity: no scenario is n/a", rn.parity([], {}, work) == {"status": "n/a"})
+    check("parity: stage parsed", rn.a.stages == ["check", "runs", "smokes", "parity"], str(rn.a.stages))
+    check("parity: default stages", run_corpus.parse_args([]).stages == ["check", "runs", "smokes"])
+    g = grade.grade({"stages": rn.a.stages, "report": {"errors": 0, "loaded": True, "grade": {"g3_static": True, "blocking": []}},
+                     "runs": {k: {"status": "ok", "exit": 0, "orders": 1, "decisions": 1} for k in grade.RUNS},
+                     "smokes": {k: {"status": "ok"} for k in grade.SMOKES}, "parity": pr("tr_space", {"exit": 0, "seconds": 1.0,
+                                                                                                    "timed_out": False, "text": ""})})
+    check("parity: G4", g["grade"] == "G4", str(g))
 
     # 2. conformance stacks
     out = os.path.join(work, "stacks")

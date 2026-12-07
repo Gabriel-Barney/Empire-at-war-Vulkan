@@ -30,6 +30,8 @@ GALACTIC_RE = re.compile(r"galactic-ai (.+?) workers (\d+): (\d+) ticks \(([\d.]
 STORY_RE = re.compile(r"galactic-ai: story: (\d+) events fired, (\d+) Lua notes")
 SMOKE_RE = re.compile(r"^smoke (\S+): (\d+) / (\d+) steps", re.M)
 STEP_TIMEOUT_RE = re.compile(r"^script: step '([^']*)' timed out", re.M)
+PARITY_FAIL_RE = re.compile(r"^total: .*\bFAIL (\d+)", re.M)  # parity_harness.py render(): one total line per scenario
+PARITY_HARNESS = os.path.join(ROOT, "tools", "parity", "parity_harness.py")
 SANITIZER_RE = re.compile(r"ERROR: AddressSanitizer: (\S+)|runtime error: (.{0,120})")
 
 
@@ -129,6 +131,8 @@ class Runner:
             parts.append(file_id(self.headless))
         if "smokes" in self.a.stages:
             parts.append(file_id(self.game_exe))
+        if "parity" in self.a.stages:
+            parts += [file_id(self.headless), file_id(PARITY_HARNESS)]
         if self.a.asan:
             parts.append(file_id(self.asan_headless))
         return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
@@ -139,6 +143,8 @@ class Runner:
             need.append(self.headless)
         if "smokes" in self.a.stages:
             need.append(self.game_exe)
+        if "parity" in self.a.stages:
+            need += [self.headless, PARITY_HARNESS]
         if self.a.asan:
             need.append(self.asan_headless)
         return [p for p in need if not os.path.isfile(p)]
@@ -357,6 +363,39 @@ class Runner:
             out["smoke_" + kind] = res
         return out
 
+    # -- iv. parity (#705): the mod's harness scenario against that mod's retail probe runs (#703, #704)
+    @staticmethod
+    def parity_result(scenario: str, r: dict) -> dict:
+        """The parity result of one parity_harness.py run (exit 0 pass, 1 out of tolerance, 77 skipped, else an error)."""
+        res = {"scenario": scenario, "exit": r["exit"], "seconds": r["seconds"]}
+        if r["timed_out"]:
+            res["status"] = "timeout"
+        elif r["exit"] == 0:
+            res["status"] = "ok"
+        elif r["exit"] == 1:
+            res["status"] = "failed"
+            n = sum(int(x) for x in PARITY_FAIL_RE.findall(r["text"]))
+            res["error"] = f"{n} metric(s) FAIL" if n else last_line(r["text"])
+        elif r["exit"] == 77:
+            res["status"] = "skipped"
+            res["error"] = last_line(r["text"], r"skip|SKIP|missing|no ")
+        else:
+            res["status"] = "error"
+            res["error"] = r.get("error") or last_line(r["text"])
+        return res
+
+    def parity(self, args: list[str], s: dict, d: str) -> dict:
+        scenario = s.get("parity_scenario")
+        if not scenario:
+            return {"status": "n/a"}
+        env = dict(self.env)
+        env["ALAMO_FOC_DATA"] = self.a.game
+        if self.a.parity_refs:
+            env["ALAMO_Q2_TRACES"] = self.a.parity_refs
+        cmd = [sys.executable, "-I", PARITY_HARNESS, "run", "--scenario", scenario, "--port-exe", self.headless,
+               "--out", os.path.join(d, "parity")] + [f"--port-arg={x}" for x in args]
+        return self.parity_result(scenario, run(cmd, os.path.join(d, "parity.txt"), self.a.timeout, env))
+
     # -- one setup
     def setup(self, m: dict, registry: dict, build: str) -> dict:
         key = m["key"]
@@ -406,11 +445,18 @@ class Runner:
             res["smokes"] = self.smokes(res["args"], s, d)
             for k, v in res["smokes"].items():
                 log(f"  {key}: {k} {v.get('status')} " + (f"{v.get('steps')} / {v.get('of')} steps" if "steps" in v else ""))
+        if "parity" in self.a.stages and not refused:
+            # only a mod that is G3 without it: the harness replays retail's scenario, minutes per mod
+            if gr.grade(dict(res, stages=list(gr.DEFAULT_STAGES)), s["accept"])["grade"] == "G3":
+                res["parity"] = self.parity(res["args"], s, d)
+                log(f"  {key}: parity {res['parity'].get('status')} {res['parity'].get('scenario', '')}")
+            else:
+                res["parity"] = {"status": "not run", "error": "below G3"}
         res["grade"] = gr.grade(res, s["accept"])
         res["seconds"] = round(time.monotonic() - t0, 1)
         hashes = {k: registry[k]["content_hash"] for k in res["stack"] if k in registry}
         transient = [v for v in list((res.get("runs") or {}).values()) + list((res.get("smokes") or {}).values())
-                     if v.get("status") in ("timeout", "skipped")]
+                     + ([res["parity"]] if res.get("parity") else []) if v.get("status") in ("timeout", "skipped")]
         if hashes and "tool_error" not in summary and not transient:  # a timeout / skip / tool failure is run again next time
             os.makedirs(self.cache_dir, exist_ok=True)
             with open(cache_path, "w", encoding="utf-8") as f:
@@ -534,7 +580,9 @@ def parse_args(argv=None):
     ap.add_argument("--out-root", default=os.path.join(ROOT, "logs", "modcorpus"))
     ap.add_argument("--date", default=datetime.date.today().isoformat())
     ap.add_argument("--only", default="")
-    ap.add_argument("--stages", default="check,runs,smokes")
+    ap.add_argument("--stages", default=",".join(gr.DEFAULT_STAGES),
+                    help="check, runs, smokes, and the opt-in parity (G4: each mod's parity_scenario against its retail runs)")
+    ap.add_argument("--parity-refs", default=None, help="the retail reference runs of the parity stage (default ALAMO_Q2_TRACES)")
     ap.add_argument("--space-ticks", type=int, default=3000)
     ap.add_argument("--land-ticks", type=int, default=3000)
     ap.add_argument("--galactic-ticks", type=int, default=9000)
@@ -618,7 +666,7 @@ def main(argv=None) -> int:
         with open(os.path.join(rn.day, setup_file(m["key"]) + ".json"), "w", encoding="utf-8") as f:
             json.dump(res, f, indent=1)
         matrix["mods"][m["key"]] = {k: res.get(k) for k in ("display_name", "name", "stack", "args", "fingerprint", "grade", "cached",
-                                                             "runs", "smokes", "asan", "seconds")}
+                                                             "runs", "smokes", "parity", "asan", "seconds")}
         matrix["mods"][m["key"]]["build"] = build  # per entry: a partial rerun keeps the day's older entries with their build
         g = res["grade"]
         log(f"  => {g['grade']}" + (f", first blocker: {g['blocking'][0]}" if g["blocking"] else ""))

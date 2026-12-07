@@ -6,7 +6,8 @@
     "the setup's own entry wins. Keys: name, reference, space_map, land_map, campaign, skirmish_args (extra",
     "alamo_headless arguments of the skirmish runs), galactic_args, smoke_env ({VAR: value} for the smokes), blockers (the",
     "last recorded sweep's open blockers, a note the runner does not read), accept",
-    "([{blocker: regex, why, ref}]: an explained, retail-equivalent or by-design blocker that does not lower the grade)."
+    "([{blocker: regex, why, ref}]: an explained, retail-equivalent or by-design blocker that does not lower the grade; never a parity one),",
+    "parity_scenario (the tools/parity/scenarios.json id the opt-in parity stage runs for G4, with the mod's mount as --port-arg; #704 adds them)."
   ],
   "mods": {
     "1125571106": {
