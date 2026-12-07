@@ -699,12 +699,13 @@ CampaignMenu build_campaign_menu(std::span<const data::CampaignDef* const> sorte
         // (conquest) list. Retail's tutorial chooser does not filter on it, and its story campaigns (all Is_Listed false
         // in FoC) are started by name, so the story and tutorial lists keep them.
         const bool listed = bool_field(*c, "Is_Listed", true);
-        // [port-text-begin: the Campaign_Set name prefix, not shown]
-        if (ascii_istarts_with(set, "Tutorial")) {
+        // IDD_SELECT_TUTORIAL_DIALOG's opener (0xe4300 [H]) lists the single-player campaigns 0x478f90 returns (one per
+        // Campaign_Set) whose Tutorial bool (+0x260, code 0x0) is set. FoC's tutorials all set it; Thrawn's Revenge's
+        // GCMenu_Rebel (set GCMenu) sets it too: the mod's Galactic Conquest button is IDC_MAIN_MENU_TUTORIAL.
+        if (bool_field(*c, "Tutorial", false)) {  // [port-text: an XML tag name, not shown]
             add(m.tutorials, *c, set, faction, custom);
             continue;
         }
-        // [port-text-end]
         if (listed) add(m.custom, *c, set, faction, custom);  // #695: whatever Supports_Custom_Settings says
         if (!custom) add(m.story, *c, set, faction, custom);
     }
@@ -899,6 +900,16 @@ void FrontEnd::fill_custom_staging(GuiDialog& d) {
         if (s)
             for (const Vec2f& p : s->map_dots) img->markers.push_back({p, {}, kGalacticMapDotColor, std::string(kGalacticMapDot)});
     }
+}
+
+// IDD_SELECT_TUTORIAL_DIALOG (0xe4c70 [H], after the opener fills the list and on every selection): the selected
+// campaign's Description_Text in IDC_CAMPAIGN_DESCRIPTION (Thrawn's Revenge: "Click 'Start Game' below ...").
+void FrontEnd::fill_tutorial_description(GuiDialog& d) {
+    const GuiControl* list = d.get("IDC_STAGING_MAP_LIST");
+    const CampaignSetInfo* s = list && list->selected >= 0 && static_cast<size_t>(list->selected) < menu_.tutorials.size()
+                                   ? &menu_.tutorials[static_cast<size_t>(list->selected)]
+                                   : nullptr;
+    d.set_text("IDC_CAMPAIGN_DESCRIPTION", s && !s->description_text.empty() ? text(s->description_text) : std::u32string());
 }
 
 std::u32string FrontEnd::skirmish_row_text(const SkirmishMapInfo& m) const {
@@ -1740,6 +1751,7 @@ void FrontEnd::setup(GuiDialog& d) {
         std::vector<std::u32string> items;
         for (const CampaignSetInfo& s : menu_.tutorials) items.push_back(text(s.text_id.empty() ? s.set : s.text_id));
         d.set_items("IDC_STAGING_MAP_LIST", std::move(items), menu_.tutorials.empty() ? -1 : 0);
+        fill_tutorial_description(d);
     } else if (ascii_iequals(n, kOptions) || ascii_iequals(n, kInGameOptions)) {
         // [port: Gabriel] the hidden Mods / Network slot opens the camera and controls dialog when it is merged.
         const char* slot = ascii_iequals(n, kOptions) ? "IDC_MAIN_OPTIONS_MODS" : "IDC_IN_GAME_OPTIONS_NETWORK";
@@ -1967,6 +1979,7 @@ void FrontEnd::on_change(const GuiEvent& e, std::vector<MenuAction>& out) {
     }
     if (ascii_iequals(n, kCampaignSelect)) fill_campaign_select(*d);
     else if (ascii_iequals(n, kCustomStaging) && e.control == "IDC_STAGING_MAP_LIST") fill_custom_staging(*d);
+    else if (ascii_iequals(n, kTutorial) && e.control == "IDC_STAGING_MAP_LIST") fill_tutorial_description(*d);
     else if (ascii_iequals(n, kSkirmish) && e.kind == GuiEvent::Kind::SelectionChanged) {
         if (e.control == "IDC_GAME_TYPE_LIST" && e.value >= 0 && static_cast<size_t>(e.value) < game_type_rows_.size()) {
             if (const int32_t t = game_type_rows_[static_cast<size_t>(e.value)]; t != game_type_) {

@@ -283,8 +283,14 @@ void GalacticHud::resize(uint32_t width, uint32_t height) {
     }
 }
 
-void GalacticHud::hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size) {
-    hits_.push_back(make_hit_box(component, layer, center, size));
+void GalacticHud::hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, const ComponentPlacement* from) {
+    HudHitBox h = make_hit_box(component, layer, center, size);
+    if (from && from->from_bone) {
+        h.shell = from->shell;
+        h.z = from->z;
+        h.mesh = from->mesh;
+    }
+    hits_.push_back(h);
 }
 
 int32_t GalacticHud::hit_test(int32_t px, int32_t py) const { return topmost_hit(hits_, canvas_, px, py); }
@@ -835,7 +841,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, i, p.center, p.size, f.faction_alt, f.time,
                                    static_cast<int32_t>(layer) - c.base_layer);
         if (p.size.x > 0) size = p.size;
-        hit(static_cast<int32_t>(i), layer, p.size.x > 0 ? p.rect_center : p.center, size);
+        hit(static_cast<int32_t>(i), layer, p.size.x > 0 ? p.rect_center : p.center, size, &p);
         ++stats_.buttons;
     }
 
@@ -2095,6 +2101,15 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     map_open_ = f.advanced_map_open;
     shell(commandbar_, !map_open_);
     shell(map_shell_, map_open_);
+    // HUD_GAPS §5.2: a Lua GUI_Component_Visibility on a shell (mods only: Thrawn's Revenge shows its Galactic Conquest
+    // menu, s_shield_24 and its submenus, this way) overrides the HUD's own choice, as it does for the other components.
+    // Without an override (none yet, or a new game: HudButtons::reset_script_state) such a Dialog_Scene shell is its Hidden.
+    for (const uint32_t ci : layout_.shells()) {
+        if (const ButtonRuntime* r = buttons_.find_state(ci); r && r->script_visible >= 0)
+            shell(static_cast<int32_t>(ci), r->script_visible == 1);
+        else if (ci < table_->size() && data::parse_flag_char((*table_)[ci].raw_value("DIALOG_SCENE")))
+            shell(static_cast<int32_t>(ci), !(*table_)[ci].hidden);
+    }
     stats_.organize_shown = organize;
     // Prompt buttons not shown this frame take no clicks.
     for (const int32_t ci : {choice_left_, choice_right_, single_button_})

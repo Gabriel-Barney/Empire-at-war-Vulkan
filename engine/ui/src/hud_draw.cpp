@@ -426,7 +426,7 @@ std::span<const HudFrameStep> hud_frame_steps() {
     static constexpr HudFrameStep kSteps[] = {
         {HudStepKind::Layers, 0, 1},   {HudStepKind::ShellModels, 0, 0}, {HudStepKind::Layers, 2, 4},
         {HudStepKind::HudScene2d, 0, 0}, {HudStepKind::Layers, 5, 6},  {HudStepKind::Models2, 0, 0},
-        {HudStepKind::Layers, 7, 8},   {HudStepKind::ShellModels, 1, 1}, {HudStepKind::Teletype, 0, 0},
+        {HudStepKind::ShellModels, 2, 2}, {HudStepKind::Layers, 7, 8},   {HudStepKind::ShellModels, 1, 1}, {HudStepKind::Teletype, 0, 0},
         {HudStepKind::Layers, 9, 10},  {HudStepKind::Dialogs, 0, 0},     {HudStepKind::Layers, 11, 12},
         {HudStepKind::Cursor, 0, 0},
     };
@@ -447,11 +447,16 @@ int32_t topmost_hit(std::span<const HudHitBox> hits, const HudCanvas& canvas, in
     const Vec2f c = canvas.pixel_to_canvas(static_cast<float>(px) + 0.5f, static_cast<float>(py) + 0.5f);
     int32_t best = -1;
     uint32_t best_layer = 0;
+    const HudHitBox* best_box = nullptr;
     for (const HudHitBox& h : hits) {
         if (c.x < h.min.x || c.x > h.max.x || c.y < h.min.y || c.y > h.max.y) continue;
-        if (best < 0 || h.layer >= best_layer) {
+        bool take = best < 0 || h.layer >= best_layer;
+        if (best >= 0 && h.shell >= 0 && h.shell == best_box->shell && h.z == best_box->z && h.mesh >= 0 && best_box->mesh >= 0)
+            take = h.mesh < best_box->mesh;
+        if (take) {
             best = h.component;
             best_layer = h.layer;
+            best_box = &h;
         }
     }
     return best;

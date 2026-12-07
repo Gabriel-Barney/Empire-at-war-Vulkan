@@ -115,6 +115,10 @@ public:
     // the text table and makes it the component's text. Gives every bound component with one that text (localised by
     // `text`; the key itself without a table or an entry, as the HUDs' other keyed texts). HUD code may replace it later.
     void apply_associated_text(const TextDatabase* text);
+    // A new game: the Lua GUI_Component_Visibility / _Enable overrides end (each component's Hidden / Disabled again) and
+    // its flash / blink stop. Retail builds the HUD anew per game; Thrawn's Revenge shows its GC menu backdrop (Dialog_Scene
+    // s_shield_24) right before LOAD_CAMPAIGN, and the loaded campaign starts without it.
+    void reset_script_state();
     // Runtime state of a component; created on first use with hidden / disabled = the component's Hidden /
     // Disabled data (components without a runtime entry also use those).
     ButtonRuntime& state(uint32_t component);

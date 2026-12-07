@@ -706,6 +706,7 @@ void HudLayout::update(const HudCanvas& canvas, const ComponentTable& table) {
             p.size = {2.0f * b.half_size.x, 2.0f * b.half_size.y};
             p.rect_center = {p.center.x + b.rect_center.x, p.center.y + b.rect_center.y};
             p.z = b.z;
+            p.mesh = b.mesh;
             continue;
         }
         const auto fb = fallback_.find(i);

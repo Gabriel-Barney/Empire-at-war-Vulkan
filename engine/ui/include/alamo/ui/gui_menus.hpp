@@ -615,6 +615,7 @@ private:
     void new_campaign(std::vector<MenuAction>& out);
     void back_to_pause_menu();  // #1095: No / Esc on the in-game quit question reopen the Esc menu
     void fill_custom_staging(GuiDialog& d);
+    void fill_tutorial_description(GuiDialog& d);
     void fill_skirmish(GuiDialog& d);
     void fill_skirmish_slots(GuiDialog& d);  // the player rows for the selected map's player count
     void fill_game_options(GuiDialog& d, const GameOptionsSetup& o);  // ui1 t06

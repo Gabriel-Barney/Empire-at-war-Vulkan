@@ -312,6 +312,27 @@ void test_shell_models() {
     CHECK2(info.meshes[3].alt == 0 && info.meshes[4].alt == 1 && info.meshes[0].alt == -1 && info.meshes[0].hidden);
     const std::vector<uint8_t> m0 = shell_mesh_hidden(info, 0), m1 = shell_mesh_hidden(info, 1);
     CHECK2((m0 == std::vector<uint8_t>{1, 1, 1, 0, 1}) && (m1 == std::vector<uint8_t>{1, 1, 1, 1, 0}));
+    {  // A bone turned 90 degrees about Z (Thrawn's Revenge's GC menu rows): a 15 x 100 bone-frame mesh, off-centre by
+       // (0, 20), is a 100 x 15 rectangle in the model, off-centre by (-20, 0).
+        assets::ModelAsset rm;
+        rm.skeleton.names = {"Root", "inf_map_04"};
+        rm.skeleton.parents = {-1, 0};
+        rm.skeleton.visible = {1, 1};
+        rm.skeleton.billboard_mode = {0, 0};
+        assets::Mat3x4 rot;
+        rot.m[0][0] = 0; rot.m[0][1] = -1; rot.m[1][0] = 1; rot.m[1][1] = 0;
+        rot.m[0][3] = -410; rot.m[1][3] = 45;
+        rm.skeleton.bind_local = {assets::Mat3x4{}, rot};
+        rm.skeleton.finalize();
+        assets::MeshInfo mi;
+        mi.name = "inf_map_04";
+        mi.attach_bone = 1;
+        mi.file_bounds = {{-15, 20 - 100, 0}, {15, 20 + 100, 0}};
+        rm.meshes.push_back(mi);
+        const ShellModelInfo ri = shell_model_info(rm);
+        CHECK2(ri.bones.size() == 1 && near2(ri.bones[0].half_size.x, 100) && near2(ri.bones[0].half_size.y, 15) &&
+               near2(ri.bones[0].rect_center.x, -20) && near2(ri.bones[0].rect_center.y, 0) && near2(ri.bones[0].x, -410));
+    }
 
     const ComponentTable t = stage2_table();
     ShellSet set;
@@ -324,6 +345,18 @@ void test_shell_models() {
     CHECK2(n == 1 && missing.empty() && set.shells()[0].component == static_cast<uint32_t>(t.find("i_main_skirmish")));
     set.set_alt(set.shells()[0].component, 1);
     CHECK2(set.shells()[0].mesh_hidden == m1);
+    CHECK2(!set.shells()[0].dialog_scene);
+    {  // Dialog_Scene (Thrawn's Revenge's GC menu backdrop s_shield_24): drawn at ShellModels half 2, not half 0.
+        ComponentTable dt;
+        const data::XmlDocument dd = data::XmlDocument::parse(
+            std::string_view("<C><CommandBarComponent Name=\"s_shield_24\"><Type>Shell</Type>"
+                             "<Model_Name>i_tactical_controls.alo</Model_Name><Dialog_Scene>True</Dialog_Scene>"
+                             "</CommandBarComponent></C>"),
+            "dialog.xml");
+        if (dd.ok()) dt.parse(dd.root());
+        ShellSet ds;
+        CHECK2(ds.load(dt, [&](std::string_view) { return model; }) == 1 && ds.shells()[0].dialog_scene);
+    }
     // #1070 a faded mesh group (retail 0x3e3a20, land_art_ALT* at alpha 0.25): the main instance hides the group, the
     // faded one shows only the group's meshes that mesh_hidden shows; masks follow set_alt; alpha 1 = one instance.
     const uint32_t sc = set.shells()[0].component;
