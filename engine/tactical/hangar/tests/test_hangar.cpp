@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/type_remap.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/data/xml.hpp"
@@ -1603,6 +1604,33 @@ void test_contents_production_loops_save() {
     }
     ByteReader rp(pb);
     CHECK(tp2.read(rp) && bytes_of(tp2) == pb && tp2.completed().size() == 2 && tp2.count_type(0, 7) == 1);
+    {  // #144: read under a type remap (7 <-> 9): the orders and the build counts take the current indices; a map that
+       // marks 8 gone refuses the save and leaves the production as it was
+        std::vector<uint32_t> swap(10);
+        for (uint32_t t = 0; t < 10; ++t) swap[t] = t == 7 ? 9 : t == 9 ? 7 : t;
+        TacticalProduction tp4(30);
+        {
+            const TypeRemapScope scope(swap);
+            ByteReader rs(pb);
+            CHECK(tp4.read(rs));
+        }
+        for (int32_t pl = 0; pl < 2; ++pl)
+            for (int32_t t = 0; t < 10; ++t)
+                CHECK(tp4.count_type(pl, static_cast<int32_t>(swap[static_cast<size_t>(t)])) == tp2.count_type(pl, t));
+        CHECK(tp4.completed().size() == tp2.completed().size());
+        for (size_t k = 0; k < tp4.completed().size(); ++k)
+            CHECK(tp4.completed()[k].type == static_cast<int32_t>(swap[static_cast<size_t>(tp2.completed()[k].type)]));
+        std::vector<uint32_t> gone = swap;
+        gone[8] = kRemapGone;
+        TacticalProduction tp5(30);
+        const std::vector<uint8_t> before = bytes_of(tp5);
+        {
+            const TypeRemapScope scope(gone);
+            ByteReader rg(pb);
+            CHECK(!tp5.read(rg));
+        }
+        CHECK(bytes_of(tp5) == before);
+    }
     uint32_t diverged = 0;
     for (uint32_t f = 11; f <= 60; ++f) {
         if (f == 20) {
