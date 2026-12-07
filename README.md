@@ -33,23 +33,27 @@ it for any purpose without asking.
 
 ## Project status
 
-**Work in progress, not yet a complete game.** As of late November 2026 the foundations are done and most core systems
-work; the remaining work is mostly animation states, maps, audio, story campaigns, UI art, and the full parity check
-against the retail game.
+**Close to feature-complete, now in the parity and QA stage.** As of early December 2026 almost every box on the
+[roadmap](#roadmap-and-progress) is closed: the core systems, maps, audio, story campaigns, UI art, the camera rework,
+reinforcements and the architecture work have all landed. What is left is the milestone parity check against the
+retail game, the reference-mod parity runs, and the interactive QA leftovers from playtesting.
 
 | Area | State |
 | --- | --- |
 | Galactic conquest | Plays: economy, production, fleets, travel, the galactic AI, Forces of Corruption's special systems (corruption and the Underworld), hero abilities and victory rules |
 | Tactical battles | Space and land battles play through to an outcome: movement, combat, abilities, hardpoints, garrisons, hangars, fog of war, reinforcements, weather and the tactical AI |
-| Saves and replays | Done: save and load across galactic conquest, battles, AI and every Lua VM, plus replays of recorded orders |
+| Maps and camera | Skirmish and campaign maps load, with terrain, environments and map special weapons; the tactical camera rework, including the optional Tactical 360 camera, is done |
+| Story campaigns | Story scripts, movies, tutorials and campaign endings (win movies and credits) run; a new game presents its opening rewards |
+| Saves and replays | Done: save and load across galactic conquest, battles, AI and every Lua VM, plus replays of recorded orders. Saves still load after a mod adds, removes or reorders object types |
 | Lua scripting | Lua 5.0.2 with the game's script API bound; story and AI scripts run |
-| Rendering | Vulkan renderer with the game's own effects translated to SPIR-V; FSR and XeSS upscaling work, with follow-ups open |
-| Mods | The mod system loads real mods; Thrawn's Revenge is the first full compatibility case |
-| Front end | The retail HUD and menus, skirmish setup, the mod picker, and the Command Center launcher |
-| Still in progress | Maps and map loading, audio hookups, story campaigns end to end, UI art and fonts (retail captures, playtests and by-eye follow-ups), the milestone parity check and a full QA pass |
+| Audio | Music, 3D sound, map ambience, the battle announcer, unit voice lines, hero clash dialogue and galactic and UI sounds play on their retail triggers, with an optional audio event log |
+| Rendering | Vulkan renderer with the game's own effects translated to SPIR-V; FSR and XeSS upscaling and TAA, including a reactive mask for weather particles |
+| Mods | The mod system loads real mods. Four reference mods (Thrawn's Revenge, Age of Legends, EAW-Remake and Fall of the Republic) reach compatibility grade G3, and the G4 retail parity runs are in progress |
+| Front end | The retail HUD, menus and UI art, skirmish setup, the mod picker, and the Command Center launcher |
+| Still in progress | The milestone tier-2 parity check (one skirmish metric is outside retail's range), the reference-mod retail parity runs, and interactive QA leftovers from the 4K and galactic playtests |
 
-Some numbers, from 2026-11-29: about 555,000 lines of C++ in `engine/` (tests included), about 27,500 lines of Rust in
-the launcher, 241 required synthetic test entries that run on every change, and 357 closed and 112 open issues.
+Some numbers, from 2026-12-07: about 610,000 lines of C++ in `engine/` (tests included), about 28,000 lines of Rust in
+the launcher, 245 required synthetic test entries that run on every change, and 642 closed and 11 open issues.
 
 The work currently goes to tier-1 and tier-2 parity with the retail game (see [How correctness is
 checked](#how-correctness-is-checked)), with named exceptions for mod support, fleet groups, fleet cohesion and names, the upscalers and the
@@ -280,7 +284,7 @@ time, with every step declared `Behaviour: none` and checked against the stored 
 | Phase | What | State |
 | --- | --- | --- |
 | A0 Provable refactors | The behaviour check in CI, complete simulation path lists, hash coverage, one table of port subtypes | Done |
-| A1 Tactical HUD out of `App` | HUD feed, typed HUD actions, world picks and the tick gate moved into the tested game library | Done, except the galactic fleet picking rule (#926) |
+| A1 Tactical HUD out of `App` | HUD feed, typed HUD actions, world picks and the tick gate moved into the tested game library | Done |
 | A2 Battle read view | One read-only interface between the battle and presentation (HUD, audio, radar) | Done |
 | A3 Script and session adapters | Battle script hooks wired once, a declared AI interface, one session assembly for game and headless | Done |
 | A4 Inside `TacticalBattle` | One unit-removal function, building a battle in a test without a whole campaign, hangar glue behind an interface | Done |
