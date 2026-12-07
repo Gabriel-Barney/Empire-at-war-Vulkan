@@ -667,6 +667,22 @@ static void scan_corpus(const char* what, const std::string& root, bool eaw, uin
     (void)eaw;
 }
 
+// #1328 track tables: 32 samples at i / 32 (0x16fc60 [H]); mode 0 linear, 1 cosine ease, 2 step (0x170b20 [H]).
+static void test_track_resample() {
+    TrackTable lin = resample_track(0.0f, 1.0f, 0, {}, false);
+    CHECK(lin.v[0] == 0.0f && std::abs(lin.v[16] - 0.5f) < 1e-6f && std::abs(lin.v[31] - 31.0f / 32.0f) < 1e-6f);
+    const TrackTable ease = resample_track(0.0f, 1.0f, 1, {}, false);
+    CHECK(ease.interpolation == 1 && std::abs(ease.v[16] - 0.5f) < 1e-6f);
+    CHECK(std::abs(ease.v[8] - 0.5f * (1.0f - std::cos(3.14159265f * 0.25f))) < 1e-5f && ease.v[8] < lin.v[8]);
+    const TrackTable step = resample_track(0.0f, 1.0f, 2, {}, false);
+    CHECK(step.v[0] == 0.0f && step.v[31] == 0.0f);
+    // A key at 50 %: the ease runs per segment; byte tracks are scaled to 0..1.
+    const TrackKeyPoint mid[1] = {{0.5f, 255.0f}};
+    const TrackTable bt = resample_track(0.0f, 0.0f, 1, mid, true);
+    CHECK(std::abs(bt.v[16] - 1.0f) < 1e-6f && std::abs(bt.v[8] - 0.5f) < 1e-5f && std::abs(bt.v[24] - 0.5f) < 1e-5f);
+    std::printf("track resample: linear v[8] %.4f, cosine v[8] %.4f\n", static_cast<double>(lin.v[8]), static_cast<double>(ease.v[8]));
+}
+
 static void test_real_data() {
     const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
     if (foc.empty() && eaw.empty()) {
@@ -1236,6 +1252,74 @@ static void test_gpu(const std::string& src_dir) {
                 world.release(h);
             }
         }
+        // #1328 corner shapes: one big white particle at the origin. Quad vs triangle geometry (0x05 = 0: half the area);
+        // 0x2E ground-aligned seen edge-on (eye level) vs from above; a tail kite that trails behind the motion.
+        {
+            struct Shot {
+                uint32_t lit = 0, left = 0, right = 0;
+                int cx = 0;
+                uint32_t live = 0;
+                bool ok = false;
+            };
+            auto shoot = [&](EmitterDef e, const render::ViewMatrices& v) {
+                Shot r;
+                e.color_texture = "SYN_WHITE";
+                for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+                const ParticleWorld::Handle h = world.create(one(e, "SYN_SHAPE"), {});
+                r.ok = true;
+                for (int f = 0; f < 4; ++f) {
+                    world.update(ParticleWorld::tick_delta(1));
+                    r.ok = frame(g, o, v, {}, ro) && r.ok;
+                }
+                r.live = world.system(h)->emitters[0].live;
+                const render::Float4 cl = v.view_proj * render::Float4{0.0f, 0.0f, 0.0f, 1.0f};
+                r.cx = static_cast<int>((cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w));
+                const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
+                for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) {
+                    if (px[i * 4] <= 60) continue;
+                    ++r.lit;
+                    const int x = static_cast<int>(i % o.w);
+                    if (x < r.cx - 2) ++r.left;
+                    else if (x > r.cx + 2) ++r.right;
+                }
+                world.set_visible(h, false);
+                world.release(h);
+                return r;
+            };
+            render::OrbitCamera c;
+            c.target = {0, 0, 0};
+            c.yaw = 1.5707963f;
+            c.pitch = 0.0f;
+            c.distance = 230.0f;
+            const render::ViewMatrices eye_level = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
+            c.pitch = 1.5f;
+            const render::ViewMatrices above = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
+            const EmitterDef base = basic_emitter(1, 100.0f, 60.0f);
+            const Shot quad = shoot(base, eye_level);
+            EmitterDef te = base;
+            te.geometry = 0;
+            const Shot tri = shoot(te, eye_level);
+            EmitterDef ge = base;
+            ge.ground_aligned = true;
+            const Shot g_edge = shoot(ge, eye_level), g_top = shoot(ge, above);
+            const Shot quad_top = shoot(base, above);
+            EmitterDef ke = base;
+            ke.has_tail = true;
+            ke.tail_size = 5.0f;
+            ke.velocity.kind = 0;
+            ke.velocity.point[0] = 1.0f;  // +x: |v_view| = 1, stretch 1 + 5 = 6
+            const Shot kite = shoot(ke, eye_level);
+            const render::Float4 ahead = eye_level.view_proj * render::Float4{1.0f, 0.0f, 0.0f, 1.0f};
+            const bool moves_right = (ahead.x / ahead.w * 0.5f + 0.5f) * static_cast<float>(o.w) > static_cast<float>(kite.cx);
+            const uint32_t behind = moves_right ? kite.left : kite.right, front = moves_right ? kite.right : kite.left;
+            std::printf("gpu: #1328 shapes - quad %u, triangle %u, ground edge-on %u / above %u (quad above %u), kite behind %u front %u\n",
+                        quad.lit, tri.lit, g_edge.lit, g_top.lit, quad_top.lit, behind, front);
+            CHECK(quad.ok && tri.ok && g_edge.ok && g_top.ok && quad_top.ok && kite.ok);
+            CHECK(quad.live == 1 && tri.live == 1 && kite.live == 1);
+            CHECK(quad.lit > 1000 && tri.lit > quad.lit * 4 / 10 && tri.lit < quad.lit * 6 / 10);
+            CHECK(g_edge.lit < quad.lit / 20 && g_top.lit > quad_top.lit * 8 / 10);
+            CHECK(behind > front * 3);
+        }
         g.renderer.set_scene_hook(nullptr);
     }
     g.ring.wait_idle();
@@ -1659,6 +1743,7 @@ int main() {
     test_attach();
     test_shape_kind5();  // #1215
     test_spawn_sources();
+    test_track_resample();  // #1328
     test_real_data();
     test_bump();
     test_gpu(src_dir);
