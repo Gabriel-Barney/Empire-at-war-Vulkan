@@ -60,6 +60,10 @@ bool near(float a, float b) { return std::fabs(a - b) <= 1e-5f * (1.0f + std::fa
 
 // #77 [port] reads (constants.hpp): MovementReevaluationFrameCount, LandObjectTrackingInterval, LandObjectTrackingTreeCount
 // and GripperCombatGridSnapDistance default to FoC's values and take a mod's.
+// ledger: verifies GameConstants.MovementReevaluationFrameCount
+// ledger: verifies GameConstants.LandObjectTrackingInterval
+// ledger: verifies GameConstants.LandObjectTrackingTreeCount
+// ledger: verifies GameConstants.GripperCombatGridSnapDistance
 void test_unread_movement_constants() {
     const MovementConstants d;
     CHECK(d.movement_reevaluation_frame_count == 10 && d.land_object_tracking_interval == 20 &&
