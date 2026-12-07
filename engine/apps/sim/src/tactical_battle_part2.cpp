@@ -342,8 +342,9 @@ float TacticalBattle::population_used(int32_t player) const {
         const auto registered = [&](const Participant& P) { return P.owner == player && !(cfg_.skirmish && !P.reserve); };
         // #86 (TRL2_A_RE_ANSWERS Q2.2 [H]): 0x2a00b0 places the start forces without registering the contents its special
         // branches take - a Unique_Ground_Unit type (+0x1b60, the stand-in branch; [port] the hero is spawned as itself)
-        // and a Stay_In_Transport_During_Ground_Battle type (+0x2d, carried into a structure or the transport; [port] it
-        // stands on the field). Reinforcement unloads (0x6438a0) were not read for these branches: they count as before.
+        // and a Stay_In_Transport_During_Ground_Battle type (+0x2d, carried into a structure - hero_holder, #685 row 1 - or
+        // the transport; [port] it stands on the field). Reinforcement unloads (0x6438a0) were not read for these branches:
+        // they count as before.
         const objects::GameObjectTypes& types = catalog_->types();
         // The branches take container contents only: a single object (no members) is registered at 0x2a1afa whatever its type.
         const auto start_unregistered = [&](const Participant& P, uint32_t t) {
@@ -468,6 +469,25 @@ cmd::RejectReason TacticalBattle::reinforce_gate(int32_t player, uint32_t part, 
 
 // a1i t05 (A1_READINGS §35.4 item 3): the campaign land refusals (silent): a type that stays in its transport during ground
 // battles, or one the battle planet restricts (0x373490).
+objects::ObjectId TacticalBattle::hero_holder(const TacticalMode& mode, int32_t owner) const {
+    const objects::GameObjectTypes& types = catalog_->types();
+    const objects::ObjectStore& st = mode.primary();
+    objects::ObjectId best = objects::kNoObjectId;
+    float best_health = 0.0f;
+    for (const objects::ObjectHandle h : st.all_objects()) {  // object order
+        if (!st.alive(h) || st.dying(h) || st.owner(h) != owner) continue;
+        const objects::TypeIndex t = st.type(h);
+        // ledger: consumes GameObjectType.Can_Contain_Heroes_During_Ground_Battle (#685 row 1; [port] the pick only, see the header)
+        if (t >= types.size() || !types.get_bool(t, "Can_Contain_Heroes_During_Ground_Battle")) continue;
+        const float hp = st.health(h);
+        if (best == objects::kNoObjectId || hp > best_health) {
+            best = st.id(h);
+            best_health = hp;
+        }
+    }
+    return best;
+}
+
 bool TacticalBattle::reinforce_type_refused(const Participant& p) const {
     if (space_ || cfg_.skirmish) return false;
     const objects::GameObjectTypes& types = catalog_->types();

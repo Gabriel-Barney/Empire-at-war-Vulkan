@@ -651,7 +651,7 @@
 {"GameObjectType", "Neutralization_Cost", 0x8, LedgerState::Consumed, "", 52, 1},
 {"GameObjectType", "Can_Be_Neutralized_By_Minor_Heroes", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 53, 1},
 {"GameObjectType", "Can_Be_Neutralized_By_Major_Heroes", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 53, 1},
-{"GameObjectType", "Can_Contain_Heroes_During_Ground_Battle", 0x0, LedgerState::Stored, "docs/re/xml_reference_index.md", 26, 1},
+{"GameObjectType", "Can_Contain_Heroes_During_Ground_Battle", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 26, 1},
 {"GameObjectType", "Respawn_Tied_To_Structure", 0x1d, LedgerState::Verified, "docs/re/xml_reference_index.md", 0, 1},
 {"GameObjectType", "Create_Additional_Object", 0x1d, LedgerState::Stored, "docs/re/xml_reference_index.md", 0, 1},
 {"GameObjectType", "Space_Escort_Unit_Types", 0x1e, LedgerState::Consumed, "docs/re/xml_reference_index.md", 2, 1},
