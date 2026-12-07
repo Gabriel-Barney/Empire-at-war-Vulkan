@@ -317,6 +317,9 @@ objects::ObjectStore* parent_store(LuaVm::Impl& vm);  // nullptr without a bridg
 // `ud` when absent or when the cached payload differs.
 void push_cached_userdata(lua_State* L, const Ud& ud, lua_Number key);
 void push_type(lua_State* L, LuaVm::Impl& vm, uint32_t type_index);
+// #144: after a heap read under a TypeRemapScope the type wrapper cache (keyed by type index) is keyed again by each
+// wrapper's current index, so push_type finds the restored wrapper of a type.
+void rekey_type_cache(lua_State* L);
 void push_player(lua_State* L, LuaVm::Impl& vm, int32_t player_id);
 bool object_alive(const LuaVm::Impl& vm, const Ud& ud);
 objects::ObjectHandle object_handle(const Ud& ud);

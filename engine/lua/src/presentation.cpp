@@ -12,6 +12,7 @@
 #include "alamo/core/frames.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/objects/type_remap.hpp"
 #include "vm_internal.hpp"
 
 namespace alamo::lua {
@@ -261,6 +262,11 @@ bool get_arg(ByteReader& r, PresentationArg& a) {
     a.b = r.boolean();
     a.number = r.f64();
     a.id = r.i32();
+    if (a.kind == PresentationArg::Kind::Type) {  // #144: a type index through the active remap
+        const uint32_t t = objects::remap_type_index(static_cast<uint32_t>(a.id));
+        if (t == objects::kRemapGone) r.fail();
+        a.id = static_cast<int32_t>(t);
+    }
     a.text = r.str();
     return r.ok();
 }
@@ -467,7 +473,8 @@ bool PresentationLog::read(ByteReader& r) {
         p.frame = r.u32();
         p.seq = r.u32();
         p.object = r.i32();
-        p.type = r.i32();
+        p.type = static_cast<int32_t>(objects::read_type_index(r));  // #144
+        if (p.type == static_cast<int32_t>(objects::kRemapGone)) r.fail();
         p.type_name = r.str();
         p.bone = r.str();
     }
