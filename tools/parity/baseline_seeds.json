@@ -1,5 +1,5 @@
 {
- "commit": "c046a8f1",
+ "commit": "18f2308f",
  "mode": "distribution",
  "scenarios": {
   "geonosis_skirmish": {
@@ -68,7 +68,7 @@
    }
   },
   "hotm_galactic": {
-   "commit": "c046a8f1",
+   "commit": "18f2308f",
    "references": [
     "20261108-170824-galactic-vanilla-lua",
     "20261030-061228-galactic-vanilla-lua",
@@ -146,7 +146,7 @@
     "diag.rng_draws_total": "INFO",
     "econ.credits_at_13500[Empire]": "PASS",
     "econ.credits_at_13500[Rebel]": "PASS",
-    "econ.credits_at_13500[Underworld]": "FAIL",
+    "econ.credits_at_13500[Underworld]": "PASS",
     "econ.credits_at_4500[Empire]": "PASS",
     "econ.credits_at_4500[Rebel]": "PASS",
     "econ.credits_at_4500[Underworld]": "PASS",
@@ -224,7 +224,7 @@
     "travel.hop_ticks[Underworld:SHOLA->NALHUTTA]": "FAIL",
     "travel.hop_ticks[Underworld:SHOLA->THE_MAW]": "PASS",
     "travel.hop_ticks[Underworld:TATOOINE->CORELLIA]": "PASS",
-    "travel.hop_ticks[Underworld:TATOOINE->NABOO]": "FAIL",
+    "travel.hop_ticks[Underworld:TATOOINE->NABOO]": "PASS",
     "travel.hop_ticks[Underworld:THE_MAW->KASHYYYK]": "FAIL",
     "travel.hop_ticks[Underworld:THE_MAW->SHOLA]": "FAIL",
     "travel.hop_ticks[Underworld:THE_MAW->YAVIN]": "PASS",
@@ -243,13 +243,12 @@
      "INFO": 1
     },
     "income": {
-     "FAIL": 1,
      "INFO": 2,
-     "PASS": 22
+     "PASS": 23
     },
     "timing": {
-     "FAIL": 6,
-     "PASS": 77
+     "FAIL": 5,
+     "PASS": 78
     }
    }
   }

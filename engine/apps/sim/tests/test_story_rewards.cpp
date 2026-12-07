@@ -297,7 +297,10 @@ static void test_sty1_rewards() {
         cfg.seed = 7;
         cfg.story_crc = true;
         SimHost host(w.types, js, cfg);
-        const GalacticRules rules_keep = rules();
+        GalacticRules rules_keep = rules();
+        // #1412: the Corvette respawns only as a named hero (0x48eb10)
+        if (rules_keep.special.types.size() <= tCorvette) rules_keep.special.types.resize(rules_keep.types.size());
+        rules_keep.special.types[tCorvette].named_hero = true;
         GalacticSim* gs = host.start_galactic(rules_keep, setup());
         CHECK(gs != nullptr);
         if (!gs) return;
