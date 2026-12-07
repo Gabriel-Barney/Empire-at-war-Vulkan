@@ -216,7 +216,8 @@ struct GalacticBuildOption {
 };
 // HudObjective: tactical_hud.hpp.
 // One g_special_ability row (CommandBarComponents: TextButton beside the planet): the dragged fleet's ability kind at
-// that planet (#455, retail 0x3eb200 [H]). Retail never disables a row.
+// that planet (#455, retail 0x3eb200 [H]). Retail never disables a row; its frame and icon are tinted orange (f7,aa,46)
+// (#318).
 // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q2): a planet's label class from its ground structure count: below
 // Num_Structures_For_Medium_Planet_Name 0, below Num_Structures_For_Large_Planet_Name 1, else 2.
 constexpr int32_t planet_label_class(size_t structures, int32_t medium, int32_t large) {

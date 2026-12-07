@@ -608,6 +608,13 @@ void test_anim_hack_drag() {
                     hud.build(gf);  // the rows of this drag
                     CHECK(hud.drag().active && hud.stats().ability_rows == 2 && asked.size() == 2 && asked[0].first == 960 &&
                           asked[0].second == 100 && asked[1].second == 101);
+                    {  // #318 t07 (0x1403eb200 [H]): the row's quads are tinted orange (f7,aa,46)
+                        bool orange = false;
+                        for (uint32_t l = 0; l < kHudLayers; ++l)
+                            for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha))
+                                orange = orange || (q.color.r == 0xf7 && q.color.g == 0xaa && q.color.b == 0x46);
+                        CHECK(orange);
+                    }
                     const Vec2f p = row_px(pi);
                     const auto x = static_cast<int32_t>(p.x), y = static_cast<int32_t>(p.y);
                     CHECK(hud.hit_test(x, y) == sc);

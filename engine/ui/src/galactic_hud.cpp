@@ -1786,7 +1786,9 @@ void GalacticHud::build_special_abilities(const GalacticHudFrame& f) {
         const Vec2f ctr{at.x + c.offset.x, at.y + c.offset.y};
         const Vec2f mn{ctr.x - 0.5f * size.x, ctr.y - 0.5f * size.y}, mx{ctr.x + 0.5f * size.x, ctr.y + 0.5f * size.y};
         const bool over = cur.x >= mn.x && cur.x <= mx.x && cur.y >= mn.y && cur.y <= mx.y;
-        const Rgba8 tint = with_alpha(Rgba8{}, alpha);
+        // #318 t07 (0x1403eb200 [H]): the shown clone is tinted orange (f7,aa,46,ff) through vf+0x10. [port] the text keeps
+        // the component's Text_Color (whether vf+0x10 also colours the text is not read).
+        const Rgba8 tint = with_alpha(Rgba8{0xf7, 0xaa, 0x46, 255}, alpha);
         if (const std::string* frame = pick(c.blank_texture, 0))
             add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, *frame, ctr, {}, c.scale, tint, size);
         const std::string* icon = !r.icon.empty() ? &r.icon : pick(c.icon_alternate_texture, f.faction_alt);
