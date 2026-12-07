@@ -1698,6 +1698,36 @@ ScriptStep step_load_begin() {
             600};
 }
 
+// #46: ALAMO_SMOKE_STORY_SHOTS=<frame>,<frame>,... with a story campaign or tutorial that opens on a mission (FoC's
+// Full_Story_Campaign_Underworld, EaW's story campaigns, the tutorials): the mission's load screen, Begin, then
+// game_story_mission_<frame>.png that many frames after Begin (the opening crawl, cinematic letterbox, text, fades and
+// locks by eye). True when the steps were added: the script then ends there.
+bool add_story_mission_shots(std::vector<ScriptStep>& s) {
+    const std::vector<int> story_shots = frame_list_env("ALAMO_SMOKE_STORY_SHOTS");
+    if (story_shots.empty()) return false;
+    // a campaign that opens on the galaxy map (FoC's Tutorial_One) has no load screen: its frames count from the map.
+    auto galactic = std::make_shared<bool>(false);
+    s.push_back(script::step_wait("story mission load screen or galaxy map", [galactic](AppProbe& a) {
+        *galactic = a.screen() == Screen::Galactic;
+        return *galactic || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
+    }, 6000));
+    for (ScriptStep st : {script::step_shot("game_story_load.png"), step_load_begin()})
+        s.push_back({st.name, [galactic, run = std::move(st.run)](AppProbe& a, ui::InputFrame& f) { return *galactic || run(a, f); },
+                     st.timeout_frames});
+    auto begun = std::make_shared<uint64_t>(0);
+    s.push_back(script::step_wait("story mission begun", [begun](AppProbe& a) {
+        *begun = a.frames();
+        return true;
+    }, 2));
+    for (const int n : story_shots) {
+        s.push_back(script::step_wait("story mission frame " + std::to_string(n),
+                              [begun, n](AppProbe& a) { return a.frames() >= *begun + static_cast<uint64_t>(n); },
+                              static_cast<uint32_t>(n) + 600u));
+        s.push_back(script::step_shot("game_story_mission_" + std::to_string(n) + ".png"));
+    }
+    return true;
+}
+
 std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe) {
     std::vector<ScriptStep> s;
     // Intro movies (when FFmpeg's Bink decoder is present): one frame shown, PNG, then Esc skips each one.
@@ -2169,7 +2199,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         // A custom set's own campaign (Sandbox_Equal_Footing_Empire: #1027 / #158 play a chosen faction): its row in the
         // staging list, then the StartCampaign action of that campaign in place of the Play button [port: the smoke
         // skips the staging dialog's faction pick].
-        std::optional<ui::CampaignChoice> custom_choice;
+        std::optional<ui::CampaignChoice> custom_choice, tutorial_choice;
         if (!want.empty()) {
             const ui::CampaignMenu menu = ui::build_campaign_menu(probe.data().db);
             for (size_t i = 0; i < menu.custom.size() && *custom_row < 0; ++i)
@@ -2184,7 +2214,11 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                     if (ascii_iequals(menu.story[i].factions[j].campaign, want)) *story_row = static_cast<int64_t>(i), story_faction = j;
                 if (*story_row >= 0 && story_faction < menu.story[i].factions.size()) story_choice = menu.story[i].factions[story_faction];
             }
-            if (*custom_row < 0 && *story_row < 0)
+            for (size_t i = 0; i < menu.tutorials.size() && *custom_row < 0 && *story_row < 0 && !tutorial_choice; ++i)
+                for (const ui::CampaignChoice& c : menu.tutorials[i].factions)
+                    if (!tutorial_choice && (ascii_iequals(menu.tutorials[i].set, want) || ascii_iequals(c.campaign, want))) tutorial_choice = c;
+            if (tutorial_choice) std::printf("script: campaign smoke plays the tutorial %s (%s)\n", tutorial_choice->campaign.c_str(), tutorial_choice->faction.c_str());
+            if (*custom_row < 0 && *story_row < 0 && !tutorial_choice)
                 probe.control().notes.push_back("ALAMO_SMOKE_CAMPAIGN_SET " + want + ": no such campaign set or campaign, first custom row kept");
             if (*story_row >= 0) std::printf("script: campaign smoke plays New Campaign row %" PRId64 ", faction button %zu\n", *story_row, story_faction);
         }
@@ -2263,27 +2297,20 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                                                 },
                                                 2}));
             s.push_back(when(start_click, true, step_click_control("IDD_MAIN_CAMPAIGN_DIALOG", "IDC_MAIN_CAMPAIGN_START")));
-            // #46: ALAMO_SMOKE_STORY_SHOTS=<frame>,<frame>,... plays a story campaign that opens on a mission (FoC's
-            // Full_Story_Campaign_Underworld): the mission's load screen, Begin, then game_story_mission_<frame>.png that many
-            // frames after Begin (the opening cinematic's letterbox, text, fades and locks by eye). The script ends there.
-            if (const std::vector<int> story_shots = frame_list_env("ALAMO_SMOKE_STORY_SHOTS"); !story_shots.empty()) {
-                s.push_back(step_wait("story mission load screen ready",
-                                      [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 6000));
-                s.push_back(step_shot("game_story_load.png"));
-                s.push_back(step_load_begin());
-                auto begun = std::make_shared<uint64_t>(0);
-                s.push_back(step_wait("story mission begun", [begun](AppProbe& a) {
-                    *begun = a.frames();
-                    return true;
-                }, 2));
-                for (const int n : story_shots) {
-                    s.push_back(step_wait("story mission frame " + std::to_string(n),
-                                          [begun, n](AppProbe& a) { return a.frames() >= *begun + static_cast<uint64_t>(n); },
-                                          static_cast<uint32_t>(n) + 600u));
-                    s.push_back(step_shot("game_story_mission_" + std::to_string(n) + ".png"));
-                }
-                return s;
-            }
+            if (add_story_mission_shots(s)) return s;
+        } else if (tutorial_choice) {  // #46: a tutorial, started by the action its IDD_SELECT_TUTORIAL_DIALOG row sends
+            s.push_back({"start the tutorial", [c = *tutorial_choice](AppProbe& a, ui::InputFrame&) {
+                             const ui::GuiDialog* d = a.ui().gui.find("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG");
+                             if (!d || d != a.ui().gui.top()) return false;
+                             ui::MenuAction act;
+                             act.kind = ui::MenuAction::Kind::StartCampaign;
+                             act.campaign = c.campaign;
+                             act.faction = c.faction;
+                             a.menu_action(act);
+                             return true;
+                         },
+                         600});
+            if (add_story_mission_shots(s)) return s;
         } else {
             s.push_back(step_click_control("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_CUSTOM_CAMPAIGN_BUTTON"));
             s.push_back(step_shot("game_campaign_select.png"));
