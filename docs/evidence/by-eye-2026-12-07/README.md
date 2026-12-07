@@ -89,3 +89,19 @@ All of these come from `--width 3840 --height 2160`. The hidden window is 3840x2
 | port-159-4k-resolution-list.jpg | The Display options resolution list at 4K. |
 | port-159-4k-campaign-score.jpg | The campaign score screen. |
 | port-159-4k-planet-closeup.jpg | The galactic planet close-up with the Base Layout. |
+
+## #1383 and #379: scripted QA leftovers
+
+These come from main 7467c369 plus this branch's smoke steps, at 1280x720:
+
+```
+alamo_game --smoke skirmish --fleet-groups ...
+ALAMO_SMOKE_CAMPAIGN_SET=Sandbox_Equal_Footing_Empire ALAMO_SMOKE_SCREENS=1 ALAMO_AUDIO_LOG=FILE alamo_game --smoke campaign ...
+ALAMO_SMOKE_VOICE=1 ALAMO_AUDIO_LOG=FILE alamo_game --smoke land|skirmish --battle-max-frames 14000 ...
+```
+
+| File | What it shows |
+|---|---|
+| port-1383-fleet-group-locked.jpg | A locked fleet group (N, then Y): the group ring and its header tab in the selected-unit bar. |
+| port-1383-fleet-group-ungrouped.jpg | The same ships after U: the group ring and the header tab are gone. |
+| port-1383-galactic-labels.jpg | The galactic map: planet names sit to the right of each planet, clear of the fleet and hero icons (U12). |

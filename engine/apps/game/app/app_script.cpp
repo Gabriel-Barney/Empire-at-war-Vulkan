@@ -414,6 +414,14 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
                      return false;
                  },
                  1400});
+    // #1383: U on the still-selected group ungroups it (the group is gone and the bar loses its header tab).
+    s.push_back(press("ungroup the fleet group (U)", 'U'));
+    s.push_back(step_wait("fleet group ungrouped", [own_group](AppProbe& a) {
+        const bool gone = own_group(a) == nullptr;
+        if (gone) std::printf("script: fleet groups: ungrouped, %u header tab(s) left\n", a.ui().tactical_hud.stats().fleet_tabs);
+        return gone;
+    }, 300));
+    s.push_back(step_shot(prefix + "_fleet_ungrouped.png"));
 }
 
 void add_control_group_steps(std::vector<ScriptStep>& s) {
@@ -1277,6 +1285,69 @@ ScriptStep step_combat(bool land) {
             6000};
 }
 
+// #379 playtest by log (opt-in: ALAMO_SMOKE_VOICE=1, run with ALAMO_AUDIO_LOG=<file>): after the engagement, `frames`
+// more battle frames with one local order every 90 frames, so the log holds enough unit responses to count. The orders
+// cycle: the whole force attacks the enemy nearest its centroid (a group line), the whole force moves to the enemy's
+// centroid (a group line), one unit moves (a plain line), one unit attacks. A select goes out 10 frames before each
+// order, as a player's click would. Ends early when either side has no fighting unit left.
+ScriptStep step_voice_playtest(uint32_t frames) {
+    struct State {
+        uint32_t n = 0, orders = 0;
+    };
+    auto st = std::make_shared<State>();
+    return {"voice playtest orders", [st, frames](AppProbe& a, ui::InputFrame&) {
+                if (!a.session() || !a.battle_view().active() || a.screen() != Screen::Battle) return true;  // the battle ended
+                const int32_t me = a.local_player();
+                const std::vector<ProbeUnit> units = a.battle_units();
+                std::vector<uint32_t> mine, theirs;
+                double cx = 0, cy = 0, ex = 0, ey = 0;
+                for (const ProbeUnit& u : units) {
+                    if (u.owner < 0 || !u.fights) continue;
+                    if (u.owner == me) {
+                        mine.push_back(static_cast<uint32_t>(u.id));
+                        cx += u.position.x;
+                        cy += u.position.y;
+                    } else if (a.hostile(me, u.owner)) {
+                        theirs.push_back(static_cast<uint32_t>(u.id));
+                        ex += u.position.x;
+                        ey += u.position.y;
+                    }
+                }
+                const uint32_t n = st->n++;
+                if (mine.empty() || theirs.empty() || n >= frames) {
+                    std::printf("script: voice playtest - %u orders over %u frames, %zu local and %zu enemy fighting units left\n", st->orders, n,
+                                mine.size(), theirs.size());
+                    return true;
+                }
+                cx /= static_cast<double>(mine.size());
+                cy /= static_cast<double>(mine.size());
+                ex /= static_cast<double>(theirs.size());
+                ey /= static_cast<double>(theirs.size());
+                uint32_t target = theirs.front();
+                double best = -1;
+                for (const ProbeUnit& u : units)
+                    if (u.owner >= 0 && u.fights && u.owner != me && a.hostile(me, u.owner)) {
+                        const double dx = u.position.x - cx, dy = u.position.y - cy, d = dx * dx + dy * dy;
+                        if (best < 0 || d < best) {
+                            best = d;
+                            target = static_cast<uint32_t>(u.id);
+                        }
+                    }
+                a.battle_camera().jump_to({static_cast<float>(cx), static_cast<float>(cy), 0.0f});
+                const uint32_t phase = n % 90, kind = (n / 90) % 4;
+                const bool group = kind < 2;
+                const std::vector<uint32_t> who = group ? mine : std::vector<uint32_t>{mine[(n / 360) % mine.size()]};
+                if (phase == 0) a.submit_command(commands::ev::select(who));
+                if (phase != 10) return false;
+                ++st->orders;
+                if (kind == 0 || kind == 3) a.submit_command(commands::ev::attack(target, who));
+                else if (kind == 1) a.submit_command(commands::ev::move_to_position(static_cast<float>(ex), static_cast<float>(ey), 0.0f));
+                else a.submit_command(commands::ev::move_to_position(static_cast<float>((cx + ex) / 2), static_cast<float>((cy + ey) / 2), 0.0f));
+                return false;
+            },
+            frames + 600};
+}
+
 // Battle (P4 host): a reinforcement from the pad - the pad's BeginReinforcement action for the first reserve, then a left
 // click in the world at the screen centre (the camera is on the local units) = the drop point -> Reinforce in the command
 // stream. A drop the cap refuses (QueueFull) is repeated every 90 frames until one deployed or 900 frames passed (the
@@ -2044,6 +2115,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         if (prefix == "game_land" || prefix == "game_skirmish") {  // combat: the forces engage (shots, deaths, animation, decals)
             s.push_back(step_combat(prefix == "game_land"));
             s.push_back(step_shot(prefix + "_combat.png"));
+            if (env_or_empty("ALAMO_SMOKE_VOICE") == "1") s.push_back(step_voice_playtest(5400));  // #379: 90 s of orders
         }
         gate_steps(s, unit_steps, no_units);
         gate_battle_over(s, unit_steps);
