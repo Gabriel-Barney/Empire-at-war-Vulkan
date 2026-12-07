@@ -43,6 +43,7 @@
 #include "alamo/objects/object_store.hpp"
 #include "alamo/render/beams.hpp"
 #include "alamo/render/fog_view.hpp"
+#include "alamo/render/wind_disturbance.hpp"
 
 namespace alamo::objects {
 class GameObjectTypes;
@@ -142,6 +143,10 @@ struct SnapshotTypeInfo {
     bool dynamic_transform = false;  // the type has the behaviour
     float dt_delay = 0.0f, dt_start_scale = 0.0f, dt_end_scale = 0.0f, dt_seconds = 0.0f;
     float dt_start_color[4] = {1.0f, 1.0f, 1.0f, 1.0f}, dt_end_color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    // #733 WIND_DISTURBANCE (0x6247e0 [H], wind_disturbance.hpp): the type has the behaviour in the table's mode, and its
+    // Wind_Disturbance_Radius (+0x448), _Strength (+0x44c) and _Sphere_Alpha (+0x450) (0 when unset).
+    bool wind_disturbance = false;
+    float wind_radius = 0.0f, wind_strength = 0.0f, wind_alpha = 0.0f;
 };
 
 // Current _ALT index for a health fraction (SnapshotObject::alt), TACTICAL_GAPS §6.3 (0x3ac290) [H]: walk EVERY
@@ -261,6 +266,13 @@ public:
             i.dt_start_color[k] = start_color[k];
             i.dt_end_color[k] = end_color[k];
         }
+    }
+    // Tests / tools: a type's #733 wind disturbance (behaviour present, radius, strength, sphere alpha).
+    void set_wind_disturbance(objects::TypeIndex t, bool on, float radius, float strength, float alpha) {
+        info_[t].wind_disturbance = on;
+        info_[t].wind_radius = radius;
+        info_[t].wind_strength = strength;
+        info_[t].wind_alpha = alpha;
     }
     const std::array<materials::float4, 9>& palette() const { return palette_; }
     // Type by name (case-insensitive), objects::kNone when unknown.
@@ -554,6 +566,12 @@ void build_snapshot(const objects::ObjectStore& store, uint64_t tick, uint64_t m
 // The top tactical mode of a host (false and `out` emptied when there is none).
 bool capture_snapshot(const sim::SimHost& host, const SnapshotTypeTable& table, SimSnapshot& out,
                       const ParallelFor& pf = serial_for, const SnapshotOptions& options = {});
+
+// #733 the frame's wind disturbance records (wind_disturbance.hpp, 0x6247e0 [H]): one per object of `curr` whose type
+// has WIND_DISTURBANCE and that moved since `prev` (matched by id), in ascending id. The move is the distance per tick
+// (prev -> curr over curr.tick - prev.tick ticks, retail: per logic frame); the yaw is the facing's heading. No `prev`,
+// or an object absent from it: no record.
+std::vector<WindDisturbance> wind_disturbances(const SimSnapshot* prev, const SimSnapshot& curr, const SnapshotTypeTable& table);
 
 // Int-B consumers (after build / capture, before publish). Effects: entries with an empty asset or whose object is not
 // in `snap.objects` are dropped; the rest are stored by ascending id (stable: report order kept per id).

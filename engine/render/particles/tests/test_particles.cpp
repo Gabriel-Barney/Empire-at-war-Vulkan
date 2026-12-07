@@ -9,7 +9,8 @@
 //   * GPU (skipped without a Vulkan 1.3 device): the synthetic systems simulated + drawn through Renderer::render's scene
 //     hook (buckets 7 / 8), 0 validation messages, PNG logs/particles_synthetic.png; blend mode 11 (#313): the bump draw
 //     against the CPU reference, PNG logs/particles_bump.png; weather fade (#1098): a weather cube away from the world
-//     origin draws its particles unfaded
+//     origin draws its particles unfaded; wind disturbance (#733): a record pushes a 0x31 + 0x44 emitter's particles
+//     along its motion, the emitter without 0x44 stays put
 //   * weather fade (#1098, particle_weather.hpp): distance, ramp and the faded channel per blend mode
 //   * blend mode 11 (PrimParticleBumpAlpha, particle_bump.hpp): draw modes, light constants, tangent frame, pixel maths
 //   * sim (alamo_render_sim present): the synthetic sim map with particle proxies on every object, particles on vs off
@@ -1319,6 +1320,87 @@ static void test_gpu(const std::string& src_dir) {
             CHECK(quad.lit > 1000 && tri.lit > quad.lit * 4 / 10 && tri.lit < quad.lit * 6 / 10);
             CHECK(g_edge.lit < quad.lit / 20 && g_top.lit > quad_top.lit * 8 / 10);
             CHECK(behind > front * 3);
+        }
+        // #733 wind disturbance (particles.hlsl wind_disturbance, CPU reference render::wind_disturbance_velocity): a record
+        // 50 units behind the system moving +X (R 100, v (60, 0, 0), Strength 1) pushes the particles of a 0x31 + 0x44
+        // emitter towards +X until the sphere's edge (x -> 50); the same emitter without 0x44 stays at the system. The lit
+        // pixels' centroid moves towards the projection of +X.
+        {
+            render::ViewMatrices dv{};
+            float best = -1.0f, sdir[2] = {0, 0};
+            for (const float yaw : {0.0f, 1.5707963f}) {
+                render::OrbitCamera c;
+                c.target = {0, 0, 15};
+                c.yaw = yaw;
+                c.pitch = 0.6f;
+                c.distance = 260.0f;
+                const render::ViewMatrices v = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
+                auto to_px = [&](float x, float (&out)[2]) {
+                    const render::Float4 cl = v.view_proj * render::Float4{x, 0.0f, 15.0f, 1.0f};
+                    out[0] = (cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w);
+                    out[1] = (0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h);
+                };
+                float p0[2], p1[2];
+                to_px(0.0f, p0);
+                to_px(40.0f, p1);
+                const float dx = p1[0] - p0[0], dy = p1[1] - p0[1], len = std::sqrt(dx * dx + dy * dy);
+                if (len > best) {
+                    best = len;
+                    dv = v;
+                    sdir[0] = dx / len;
+                    sdir[1] = dy / len;
+                }
+            }
+            CHECK(best > 40.0f);
+            render::WindDisturbance rec;
+            rec.position = {-50.0f, 0.0f, 15.0f};
+            rec.velocity = {60.0f, 0.0f, 0.0f};
+            rec.radius = 100.0f;
+            rec.strength = 1.0f;
+            rec.alpha = 1.0f;
+            pr.set_wind_disturbances(std::span<const render::WindDisturbance>(&rec, 1));
+            float shift[2] = {};
+            for (int k = 0; k < 2; ++k) {
+                EmitterDef e = basic_emitter(60, 3.0f, 4.0f);
+                e.color_texture = "SYN_WHITE";
+                for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+                e.affected_by_wind = true;  // the scene wind is zero here
+                e.affected_by_wind_disturbance = k == 1;
+                assets::Mat3x4 t;
+                t.m[2][3] = 15.0f;
+                const ParticleWorld::Handle dh = world.create(one(e, "SYN_WIND_DISTURBANCE"), t);
+                bool dok = true;
+                for (int f = 0; f < 60; ++f) {
+                    world.update(ParticleWorld::tick_delta(1));
+                    dok = frame(g, o, dv, {}, ro) && dok;
+                }
+                CHECK(dok);
+                const auto* dp = static_cast<const uint8_t*>(o.readback.mapped());
+                double sx = 0, sy = 0, n = 0;
+                for (uint32_t y = 0; y < o.h; ++y)
+                    for (uint32_t x = 0; x < o.w; ++x) {
+                        const uint8_t* q = dp + (static_cast<size_t>(y) * o.w + x) * 4;
+                        if (q[0] > 60 || q[1] > 60) {
+                            sx += x;
+                            sy += y;
+                            n += 1;
+                        }
+                    }
+                float p0[2];
+                const render::Float4 cl = dv.view_proj * render::Float4{0.0f, 0.0f, 15.0f, 1.0f};
+                p0[0] = (cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w);
+                p0[1] = (0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h);
+                CHECK(n > 50);
+                if (n > 0) shift[k] = static_cast<float>((sx / n - p0[0]) * sdir[0] + (sy / n - p0[1]) * sdir[1]);
+                world.set_visible(dh, false);
+                world.release(dh);
+                world.update(ParticleWorld::tick_delta(1));
+            }
+            pr.set_wind_disturbances({});
+            // pixels per world unit along +X at the system: best / 40
+            std::printf("gpu: wind disturbance - centroid shift along +X: off %.1f px, on %.1f px (%.2f px per unit)\n", shift[0],
+                        shift[1], best / 40.0f);
+            CHECK(std::fabs(shift[0]) < 0.1f * best && shift[1] > 0.3f * best);
         }
         g.renderer.set_scene_hook(nullptr);
     }
