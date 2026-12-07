@@ -600,6 +600,14 @@ static void test_static_scan() {
     CHECK(scan.global_calls.at("Create_Thread") == 1 && scan.global_calls.at("Spawn_Unit") == 1);
     CHECK(scan.method_calls.at("Get_Name") == 1 && scan.library_calls.at("string.format") == 1);
     CHECK(scan.defined.count("Definitions") && scan.defined.count("GlobalThing") && !scan.defined.count("helper"));
+    // A field definition is not a call: `function A.B(`, `function A.B.C(`, `function A:B(` (an EmmyLua stub file such
+    // as Thrawn's Revenge's eaw-types-emmyluadoc.lua declares every binding this way); a call on the same name still counts.
+    ScriptScan defs;
+    scan_script("function GameObject.Get_AI_Power_Vs_Unit(game_object) end\nfunction A.B.Spawn_Unit(x) end\n"
+                "function TaskForce:Produce_Force() end\nobj.Get_Name()",
+                defs);
+    CHECK(defs.method_calls.count("Get_AI_Power_Vs_Unit") == 0 && defs.method_calls.count("Spawn_Unit") == 0 &&
+          defs.method_calls.count("Produce_Force") == 0 && defs.method_calls.at("Get_Name") == 1);
     ScanSummary sum;
     const std::string rep = scan_report(scan, &sum);
     // Five engine globals are called; how many are implemented depends on which L1 families have landed.

@@ -110,6 +110,15 @@ bool call_follows(const std::vector<Token>& t, size_t i) {
     return (n.kind == Tok::Punct && (n.text == "(" || n.text == "{")) || n.kind == Tok::String;
 }
 
+// Token i (a name after "." or ":") ends a dotted chain Name (. Name)* that follows the keyword "function": a field
+// definition, not a call.
+bool field_definition(const std::vector<Token>& t, size_t i) {
+    size_t k = i;
+    while (k >= 2 && t[k - 1].kind == Tok::Punct && (t[k - 1].text == "." || t[k - 1].text == ":") && t[k - 2].kind == Tok::Name)
+        k -= 2;
+    return k >= 1 && k != i && t[k - 1].kind == Tok::Name && t[k - 1].text == "function";
+}
+
 }  // namespace
 
 void scan_script(std::string_view source, ScriptScan& scan) {
@@ -133,6 +142,7 @@ void scan_script(std::string_view source, ScriptScan& scan) {
         if (!after_dot && !after_local && i + 1 < t.size() && t[i + 1].kind == Tok::Punct && t[i + 1].text == "=")
             scan.defined.insert(name);
         if (!call_follows(t, i)) continue;
+        if (after_dot && field_definition(t, i)) continue;  // function A.B( / A.B.C( / A:B( defines the field
         if (after_dot) {
             const Token* recv = i >= 2 ? &t[i - 2] : nullptr;
             const bool plain_recv =
