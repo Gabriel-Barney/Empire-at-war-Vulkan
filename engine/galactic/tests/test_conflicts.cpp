@@ -1601,6 +1601,7 @@ void test_linked_battle_gates() {
 void test_story_block_freezes_frame() {
     World w({{pEmpire, rA, tInfantry}, {pEmpire, rB, tInfantry}, {pUnder, rB, tInfantry}, {pUnder, rC, tFrigate}},
             true);
+    w.rules.special.types[tInfantry].named_hero = true;  // #1412: only a named hero (or a structure-tied unit) respawns
     objects::ObjectHandle hero{};
     for (objects::ObjectHandle h : w.sim.planets()[rA].surface)
         if (w.store.owner(h) == pEmpire) hero = h;

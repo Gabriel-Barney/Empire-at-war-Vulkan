@@ -557,6 +557,9 @@ GalacticRules make_rules() {
     co.hyperspace_speed = 2.0f;
     co.ai_combat_power = 600.0f;
     co.piracy_value = 30.0f;
+    // #1412: the departing corvette respawns only as a named hero (0x48eb10 [H]); the scenario covers a respawn.
+    r.special.types.resize(tTypeCount);
+    r.special.types[tCorvette].named_hero = true;
     return r;
 }
 

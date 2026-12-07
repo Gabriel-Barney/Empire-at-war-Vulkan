@@ -341,12 +341,15 @@ void test_respawn() {
     const GalacticEvent* ev = w.last(GalacticEventKind::HeroRespawned);
     CHECK(ev && ev->planet == rB && ev->player == pEmp && ev->type == tTyber);
     // Default time: seconds <= 0 -> Default_Hero_Respawn_Time (360 s = 10800 frames).
-    const ObjectHandle g = s.spawn_unit(pEmp, rA, tMerc);
+    // #1412 (0x48eb10 prologue) [H]: a type with no tied structure that is not Is_Named_Hero is never queued.
+    const ObjectHandle gm = s.spawn_unit(pEmp, rA, tMerc);
+    CHECK(!s.schedule_hero_respawn(gm, rA, 0.0f) && s.respawns_pending(rA).empty());
+    const ObjectHandle g = s.spawn_unit(pEmp, rA, tUrai);
     CHECK(s.hero_depart(g, rA, 0.0f) && !w.store.alive(g) && s.respawns_pending(rA).size() == 1 &&
           s.respawns_pending(rA)[0].due == s.frame() + 10800);
     // A player without planets (the Rebel once C is destroyed): the entry is dropped when due.
     CHECK(s.planet_destroy(rC, pEmp) && s.planets_owned(pReb) == 0);
-    const ObjectHandle n = s.spawn_unit(pReb, rE, tMerc);
+    const ObjectHandle n = s.spawn_unit(pReb, rE, tIG88);
     CHECK(s.hero_depart(n, rE, 1.0f) && s.respawns_pending(rE).size() == 1);
     w.run(31);
     CHECK(s.respawns_pending(rE).empty() && w.planet(rE).surface.empty() && s.planets_owned(pReb) == 0);
@@ -360,10 +363,10 @@ void test_respawn() {
     CHECK(tr.sim.schedule_hero_respawn(th2, rA, 5.0f) && tr.sim.respawns_pending(rA).size() == 1);
     // A2 galactic: HIJACK_UNIT step 3 (AI_GALACTIC_3 §4.3) - magic_spawn drops the pending entries of its type on every
     // planet (any owner), other types stay.
-    const ObjectHandle th3 = tr.sim.spawn_unit(pEmp, rB, tMerc);
+    const ObjectHandle th3 = tr.sim.spawn_unit(pEmp, rB, tUrai);
     CHECK(tr.sim.schedule_hero_respawn(th3, rB, 5.0f) && tr.sim.respawns_pending(rB).size() == 1);
     CHECK(tr.sim.magic_spawn(pEmp, rA, tTyber, false, false));
-    CHECK(tr.sim.respawns_pending(rA).empty() && tr.sim.respawns_pending(rB).size() == 1 && tr.sim.respawns_pending(rB)[0].type == tMerc);
+    CHECK(tr.sim.respawns_pending(rA).empty() && tr.sim.respawns_pending(rB).size() == 1 && tr.sim.respawns_pending(rB)[0].type == tUrai);
 }
 
 // ---- 2b. black market -------------------------------------------------------------------------------------------------
@@ -484,11 +487,12 @@ void test_sabotage() {
         s.set_sabotage_tutorial(pUnd, false);
         // n = 1 option: no draw; one candidate: Get_Int(0, 0) draws nothing; then vf12 = Get_Float(5, 5): 1 draw.
         SimRng expect = w.rng;
-        const float r = expect.range_float(5.0f, 5.0f);
+        (void)expect.range_float(5.0f, 5.0f);
         const float c0 = s.credits(pUnd);
         CHECK(s.ground_activated_trigger(sab, rB));
         CHECK(w.rng == expect && !w.store.alive(st) && s.sabotage_count(rB) == 1 && s.credits(pUnd) == c0);  // AI not charged [H]
-        CHECK(!w.store.alive(sab) && s.respawns_pending(rB).size() == 1 && s.respawns_pending(rB)[0].due == due_after(s.frame(), r));
+        // #1412: the saboteur is a generic hero (no Is_Named_Hero): the draw is made, nothing is queued (0x48eb10 [H]).
+        CHECK(!w.store.alive(sab) && s.respawns_pending(rB).empty());
         CHECK(w.count(GalacticEventKind::GalacticSabotage) == 0);  // the story event is the command path's
         // Cost escalation: 1000 x 2^n.
         const ObjectHandle st2 = s.spawn_unit(pEmp, rB, tSpecial);
@@ -517,7 +521,7 @@ void test_sabotage() {
               RejectReason::None);
         CHECK(!w.store.alive(st) && !w.store.alive(sab) && s.credits(pUnd) == c0 - commands::requantize(kQuantAmount, 1000.0f) &&
               s.sabotage_count(rB) == 1);
-        CHECK(s.respawns_pending(rB).size() == 1 && s.respawns_pending(rB)[0].due == s.frame() + 10800);  // R = 0 -> default
+        CHECK(s.respawns_pending(rB).empty());  // #1412: a generic saboteur is not queued (0x48eb10 [H])
         CHECK(w.last(GalacticEventKind::GalacticSabotage) && w.last(GalacticEventKind::GalacticSabotage)->type == tSpecial);
         // Wrong structure / not affordable.
         const ObjectHandle sab2 = s.spawn_unit(pUnd, rB, tSaboteur);
@@ -526,7 +530,7 @@ void test_sabotage() {
         CHECK(s.sabotage_execute_structure(pUnd, rA, sab2, st2, 1.0f, 0.0f) == RejectReason::InvalidTarget);
     }
     {
-        World w;  // Planet_Vigilance (C) + a generic hero: fails, the saboteur dies, respawn after Get_Float(5, 5)
+        World w;  // Planet_Vigilance (C) + a generic hero: fails, the saboteur dies (the Get_Float(5, 5) draw; no respawn, #1412)
         GalacticSim& s = w.sim;
         s.set_corruption(rC, 3, pUnd);
         const ObjectHandle sab = s.spawn_unit(pUnd, rC, tSaboteur);
@@ -535,7 +539,7 @@ void test_sabotage() {
         (void)expect.range_float(5.0f, 5.0f);  // the trigger's Causes_Despawn draw (hero already dead: nothing scheduled)
         CHECK(s.ground_activated_trigger(sab, rC));
         CHECK(w.rng == expect && !w.store.alive(sab) && first_structure(w, rC, tSpecial) != ObjectHandle{} && s.sabotage_count(rC) == 0);
-        CHECK(s.respawns_pending(rC).size() == 1 && s.respawns_pending(rC)[0].due == due_after(s.frame(), 5.0f));
+        CHECK(s.respawns_pending(rC).empty());  // #1412: a generic saboteur is not queued (0x48eb10 [H])
         CHECK(w.count(GalacticEventKind::SabotageVigilance) == 1 && w.last(GalacticEventKind::SabotageVigilance)->other_player == pReb);
         // #62 (0x5b1920 [H]): the vigilance branch skips the story LAND_ON / DEPLOY call 0x3284c0, which only the success
         // branch makes - so no SpecialApplied, although the apply returns true (the trigger's respawn draw above).
@@ -1223,8 +1227,8 @@ void test_corruption() {
     CHECK(w.rng == expect && w.planet(rB).corruption == kCorruptionNone && s.effective_corruption_type(rB) == 6 &&
           s.corruption_particle_pairs(rB).present && s.credits(pUnd) == c1 - 200.0f);
     CHECK(w.planet(rB).corruption_end - w.planet(rB).corruption_start == 150u);
-    CHECK(s.corruptions_completed(pUnd, 6) == 1 && !w.store.alive(sab) && s.respawns_pending(rB).size() == 1 &&
-          s.respawns_pending(rB)[0].due == s.frame() + 10800);
+    // #1412: the departed saboteur is a generic hero: no respawn is queued (0x48eb10 [H]).
+    CHECK(s.corruptions_completed(pUnd, 6) == 1 && !w.store.alive(sab) && s.respawns_pending(rB).empty());
     w.run(151);
     CHECK(w.planet(rB).corruption == 6 && w.planet(rB).corrupting_player == pUnd && !s.corruption_transition_active(rB));
     // Weighted pick over all three (2 mercs, one Piracy done): Piracy 1 + 1/2 = 1.5, Intimidation 2/1 = 2, Black_Market

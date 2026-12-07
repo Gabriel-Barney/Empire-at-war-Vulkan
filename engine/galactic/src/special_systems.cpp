@@ -325,6 +325,15 @@ bool GalacticSim::schedule_hero_respawn(ObjectHandle hero, PlanetIndex planet, f
     uint32_t tied = rules_->types[type].respawn_tied_to_structure;
     for (const uint32_t m : rules_->types[type].company_units)
         if (tied == kNoIndex && m < rules_->types.size()) tied = rules_->types[m].respawn_tied_to_structure;
+    // #1412 (0x48eb10 prologue) [H]: a type with no tied structure (+0x2008) that is not Is_Named_Hero (+0x13) is never
+    // queued: a generic hero (Underworld_Saboteur) that departs (corruption, sabotage, vigilance) does not come back. A
+    // company counts as named when it or one of its units is (the member test, as for the tie above).
+    if (tied == kNoIndex) {
+        bool named = special().type(type).named_hero;
+        for (const uint32_t m : rules_->types[type].company_units)
+            named = named || (m < rules_->types.size() && special().type(m).named_hero);
+        if (!named) return false;
+    }
     if (tied != kNoIndex) {
         uint32_t structures = 0, units = 0;
         for (const ObjectHandle h : store_->all_objects()) {

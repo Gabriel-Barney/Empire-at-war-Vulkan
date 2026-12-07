@@ -373,7 +373,7 @@ void test_siphon() {
         GalacticSim& s = w.sim;
         const ObjectHandle sm = s.spawn_unit(pUnd, rE, tSmuggler);  // E: Planet_Vigilance
         CHECK(!s.ground_activated_trigger(sm, rE) && !w.store.alive(sm) && w.count(GalacticEventKind::SiphonVigilance) == 1);
-        CHECK(w.planet(rE).siphon_player == kNoPlayer && s.respawns_pending(rE).size() == 1);
+        CHECK(w.planet(rE).siphon_player == kNoPlayer && s.respawns_pending(rE).empty());  // #1412: a generic hero is not queued
         const ObjectHandle sm2 = s.spawn_unit(pUnd, rB, tSmuggler);
         CHECK(s.ground_activated_trigger(sm2, rB) && w.planet(rB).siphon_player == pUnd && w.planet(rB).siphon_fraction == 0.5f);
     }
