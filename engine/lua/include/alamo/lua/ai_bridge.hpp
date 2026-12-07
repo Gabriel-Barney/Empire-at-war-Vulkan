@@ -122,6 +122,11 @@ public:
     virtual bool free_store_has(int32_t script, objects::ObjectHandle unit) = 0;
     virtual bool unit_in_transit(objects::ObjectHandle unit) = 0;
     virtual bool unit_safe(objects::ObjectHandle unit) = 0;
+    // Is_Transport (0x57d3a0 [H]: the object's TRANSPORT behaviour, slot 5). Retail's galactic ground company is its
+    // Company_Transport_Unit object (0x400b40 -> 0x400f30, behaviour 5 [H]; the type field [M]), so the free store's
+    // MoveUnit takes Find_Ground_Unit_Target for it (#446). The port keeps the company type as the store type: the host
+    // answers for those. 1 / 0: the answer; -1: none (the store's behaviours decide).
+    virtual int unit_is_transport(objects::ObjectHandle /*unit*/) { return -1; }
     virtual bool free_store_move(int32_t script, objects::ObjectHandle unit, const AiArg& destination) = 0;
 
     // ---- globals ----
