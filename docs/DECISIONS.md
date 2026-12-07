@@ -928,3 +928,22 @@ for that capture.
 
 Revisit if the capture shows a difference: fix it in Current Controls' retail code, which both modes share, or in the
 Classic Retail clamps and bindings.
+
+## Service streams stay off by default
+
+Recommended option of #347, taken in an unattended run (2026-12-07), keeping Gabriel's hold of 2026-11-25.
+
+The counter-based service streams (`hangar`, `reinforce`, `landing`, `garrison`, `pads`, `weapons`, `queues`;
+`TacticalBattle::ServiceRunDefaults::streams`) stay off: the services draw from the synced stream, as retail does, and
+`--svc-streams` stays an opt-in for tests and A/B runs. No default switch is made, so per-seed battle outcomes, CRC goldens
+and parity baselines do not move.
+
+Why: Gabriel held the switches until tier-2 parity is reached (#95), because they move the per-seed outcomes that the
+parity work measures, and #95 is still open. The port-vs-port A/B (`parity_harness.py outcome`, 12 seeds per arm, all
+seven services on together) found no failed outcome check either way. But on `foc_land_campaign` the three ended battles
+changed from 3 all-destroyed Empire wins to 3 all-retreated, one of them a Rebel win, and three ended battles per arm is
+too few to call that inside the distribution. The grading against retail that docs/SIMULATION.md "Flag-gated tier-2
+changes" asks for needs the Q2 reference runs, which are not on this machine.
+
+Revisit when #95 closes: then switch one service per change, each with its own 12-seed distribution A/B against the
+synced path and retail, as docs/SIMULATION.md "Flag-gated tier-2 changes" describes.
