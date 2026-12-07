@@ -1105,6 +1105,7 @@ RejectReason GalacticSim::enqueue(int32_t player, PlanetIndex planet, uint32_t t
     e.build_time = build_time_for(player, planet, type);
     e.player = player;
     e.cost = static_cast<float>(cost);
+    e.serial = ++next_build_serial_;
     restart_head(e);  // timer starts at the current frame for T [H]
     if (!payg) add_credits(player, -e.cost, false);  // 0x3fff70: notify off (A2K_T10_CREDIT_NOTIFY_RE Q3)
     queue.push_back(e);

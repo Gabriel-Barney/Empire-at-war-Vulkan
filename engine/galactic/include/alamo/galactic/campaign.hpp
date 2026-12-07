@@ -166,6 +166,10 @@ struct BuildEntry {
     float remaining = 0.0f;   // remaining seconds when last advanced (+0x1c)
     int32_t player = kNoPlayer;
     float cost = 0.0f;        // C (+0x28)
+    // [port] trace id: the sim's enqueue count when this entry was queued, so a queue trace tells two identical
+    // entries apart (the tag field of the retail production.q2q, #1390). Not saved (0 after a load), not hashed,
+    // read by nothing in the sim.
+    uint32_t serial = 0;
 };
 
 struct PlayerState {
@@ -1574,6 +1578,7 @@ private:
     std::vector<PlanetIndex> planet_by_slot_;  // store slot -> planet row
     int32_t neutral_player_ = kNoPlayer;
     int32_t frame_ = 0;
+    uint32_t next_build_serial_ = 0;  // BuildEntry::serial source (trace only, not saved)
     int32_t pause_ = 0;
     bool linked_battle_pending_ = false;  // REMAINING_GAPS 6.4; hashed in the OI tail
     // Fiscal-cycle fields. The mode's frame-0 cycle runs before the galaxy is built, so it pays nobody and draws no

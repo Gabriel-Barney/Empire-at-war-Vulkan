@@ -1,5 +1,5 @@
 {
- "commit": "446013b3",
+ "commit": "7ca83c47",
  "mode": "distribution",
  "scenarios": {
   "geonosis_skirmish": {
@@ -68,7 +68,7 @@
    }
   },
   "hotm_galactic": {
-   "commit": "446013b3",
+   "commit": "7ca83c47",
    "references": [
     "20261108-170824-galactic-vanilla-lua",
     "20261030-061228-galactic-vanilla-lua",
@@ -116,7 +116,7 @@
     "build.ticks[CORELLIAN_GUNBOAT@NABOO]": "PASS",
     "build.ticks[CRUSADER_GUNSHIP@FELUCIA]": "PASS",
     "build.ticks[CRUSADER_GUNSHIP@NALHUTTA]": "PASS",
-    "build.ticks[DESTROYER_DROID_COMPANY@NALHUTTA]": "FAIL",
+    "build.ticks[DESTROYER_DROID_COMPANY@NALHUTTA]": "PASS",
     "build.ticks[INTERCEPTOR4_FRIGATE@THE_MAW]": "PASS",
     "build.ticks[REBEL_GROUND_MINING_FACILITY@KAMINO]": "PASS",
     "build.ticks[REBEL_GROUND_MINING_FACILITY@MONCALIMARI]": "PASS",
@@ -127,6 +127,7 @@
     "build.ticks[REBEL_INFANTRY_SQUAD@NABOO/n2/c]": "PASS",
     "build.ticks[REBEL_INFANTRY_SQUAD@NABOO]": "PASS",
     "build.ticks[REBEL_LIGHT_TANK_BRIGADE@YAVIN]": "PASS",
+    "build.ticks[REBEL_STAR_BASE_1@SHOLA/c]": "PASS",
     "build.ticks[REBEL_TANK_BUSTER_SQUAD@KAMINO]": "PASS",
     "build.ticks[REBEL_TANK_BUSTER_SQUAD@NABOO/c]": "PASS",
     "build.ticks[REBEL_TANK_BUSTER_SQUAD@NABOO/n2/c]": "PASS",
@@ -137,10 +138,11 @@
     "build.ticks[R_GROUND_BARRACKS@SHOLA]": "PASS",
     "build.ticks[R_GROUND_HEAVY_VEHICLE_FACTORY@YAVIN]": "PASS",
     "build.ticks[UNDERWORLD_DISRUPTOR_MERC_SQUAD@NALHUTTA]": "PASS",
-    "build.ticks[UNDERWORLD_MDU_COMPANY@SHOLA]": "FAIL",
+    "build.ticks[UNDERWORLD_MDU_COMPANY@SHOLA]": "PASS",
     "build.ticks[UNDERWORLD_MERC_SQUAD@FELUCIA]": "PASS",
     "build.ticks[UNDERWORLD_MERC_SQUAD@NALHUTTA]": "PASS",
     "build.ticks[UNDERWORLD_SABOTEUR_TEAM@NALHUTTA]": "PASS",
+    "build.ticks[UNDERWORLD_STAR_BASE_2@NALHUTTA]": "PASS",
     "build.ticks[U_GROUND_PALACE@FELUCIA]": "PASS",
     "build.ticks[U_GROUND_PALACE@SHOLA]": "PASS",
     "build.ticks[Y-WING_SQUADRON@MONCALIMARI]": "PASS",
@@ -251,8 +253,8 @@
      "PASS": 22
     },
     "timing": {
-     "FAIL": 8,
-     "PASS": 76
+     "FAIL": 6,
+     "PASS": 80
     }
    }
   }

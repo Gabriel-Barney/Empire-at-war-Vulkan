@@ -58,6 +58,8 @@
 //       (q6 t07 [port] test knob: as a SWITCH_CONTROL story reward at frame 0, e.g. Thrawn's Revenge's INITIALIZE_AI types).
 //       [--trace-out FILE]: per-tick Q2TRACE 1 state trace (port_trace.hpp) for tools/probe_mod/q2_traces/q2trace.py; with
 //       --skirmish-ai the tactical battle's trace (tactical_trace.hpp: owner / type / hull per object, first shot).
+//       [--queue-out FILE]: with --trace-out in --galactic-ai runs, the production queues per tick as a Q2QUEUES 1 side
+//       file (port_trace.hpp), the format of the retail production.q2q (#1390).
 //       [--tactical-trace-out FILE]: in --galactic-ai runs, the same tactical trace of every battle while it is
 //       on top (story missions: tools/parity story_kessel).
 //       [--story]: also run the campaign's story plot sets, as the retail sandbox does.
@@ -240,6 +242,7 @@ struct Options {
     std::string ai_log, ai_golden;
     std::string ai_human, ai_human_script;  // A2 galactic: --human FACTION [--human-script FILE]
     std::vector<std::string> ai_types;      // --ai-type FACTION=TYPE (repeatable)
+    std::string queue_out;                  // --queue-out FILE (Q2QUEUES 1 side file, with --trace-out; #1390)
     std::string trace_out;                  // --trace-out FILE (Q2TRACE 1 state trace, galactic AI runs; --skirmish-ai)
     std::string tactical_trace_out;         // --tactical-trace-out FILE (galactic AI runs: the battles on top)
     int64_t story_esc_at = -1;              // --story-esc-at F (galactic AI story runs, ai_run.hpp)
@@ -953,6 +956,7 @@ static int headless_main(int argc, char** argv) {
         else if (a == "--human") opt.ai_human = next();                // A2 galactic
         else if (a == "--human-script") opt.ai_human_script = next();  // A2 galactic
         else if (a == "--ai-type") opt.ai_types.push_back(next());        // q6 t07
+        else if (a == "--queue-out") opt.queue_out = next();             // #1390
         else if (a == "--trace-out") opt.trace_out = next();            // q2f t05
         else if (a == "--tactical-trace-out") opt.tactical_trace_out = next();  // storyb t03
         else if (a == "--story-esc-at") opt.story_esc_at = std::strtoll(next().c_str(), nullptr, 10);  // tst2 t02
@@ -1164,6 +1168,7 @@ static int headless_main(int argc, char** argv) {
             a.human_script = opt.ai_human_script;  // A2 galactic
             a.ai_types = opt.ai_types;             // q6 t07
             a.trace_out = opt.trace_out;           // q2f t05
+            a.queue_out = opt.queue_out;           // #1390
             a.tactical_trace_out = opt.tactical_trace_out;  // storyb t03
             a.story = opt.story;                   // q2f t03
             a.story_esc_at = opt.story_esc_at;     // tst2 t02

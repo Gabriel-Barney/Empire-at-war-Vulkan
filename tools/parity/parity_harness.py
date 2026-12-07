@@ -370,7 +370,8 @@ def galactic_metrics(trace_path, queue_path=None, ai_log=None, sample_ticks=(450
             out["econ.credits_at_%d[%s]" % (t, f)] = v
     if not income:
         notes.append("no credits in the trace (reader v1 found no player vector)")
-    # Production: retail queue starts (production.q2q) or port build orders (AI log); build time per type.
+    # Production: queue starts (retail production.q2q, port --queue-out port.q2q, #1390), else port build orders (AI log);
+    # build time per type.
     builds = None
     durations = collections.defaultdict(list)
 
@@ -1037,7 +1038,7 @@ def _port_command(scen, exe, out_dir, ref_info, seed=None):
         return [exe, "--economy", "--galactic-ai", "--campaign", campaign, "--human", human] + seed_args + [
                 "--ticks", str(ref_info["ticks"]), "--workers", str(scen.get("workers", 4)), "--quiet", "--story",
                 "--crc-out", os.path.join(out_dir, "port.crc"), "--ai-log", os.path.join(out_dir, "port_ai.txt"),
-                "--trace-out", os.path.join(out_dir, "port.q2t")]
+                "--trace-out", os.path.join(out_dir, "port.q2t"), "--queue-out", os.path.join(out_dir, "port.q2q")]
     # The host logs its state on battle frame 0 and every 600 frames, frame f at host tick f + 1: one tick more than the
     # scenario so the last frame's state is written.
     return [exe, "--skirmish-ai", "skirmish", "--map", scen["map"], "--human", scen["human"], "--ticks", str(scen["ticks"] + 1)
@@ -1081,7 +1082,11 @@ def run_port(scen, exe, out_dir, ref_info, reuse, seed=None, extra=()):
     if scen["kind"] == "story":
         m, notes, info = story_metrics(os.path.join(out_dir, "port.q2t"))
     elif scen["kind"] == "galactic":
-        m, notes, info = galactic_metrics(os.path.join(out_dir, "port.q2t"), ai_log=os.path.join(out_dir, "port_ai.txt"),
+        # #1390: the port's production queues (--queue-out) go through the same queue rule as retail's production.q2q
+        # (a stalled item restarts every tick and is left out of build.ticks); the AI-log orders are the fallback.
+        queue = os.path.join(out_dir, "port.q2q")
+        m, notes, info = galactic_metrics(os.path.join(out_dir, "port.q2t"), queue_path=queue if os.path.exists(queue) else None,
+                                          ai_log=os.path.join(out_dir, "port_ai.txt"),
                                           factory_reduced=scen.get("factory_reduced"),
                                           corruption_timed=scen.get("corruption_timed"))
     else:
@@ -1727,6 +1732,29 @@ def selftest():
         pm, _, _ = galactic_metrics(port, ai_log=ai, sample_ticks=(59,))
         check(pm.get("build.ticks[REBEL_X-WING_SQUADRON@CORELLIA]") == 22, "port build: order 18 -> completion 40 (%s)" % pm.get("build.ticks[REBEL_X-WING_SQUADRON@CORELLIA]"))
         check(pm.get("ai.build_count[Rebel]") == 1, "port build orders counted")
+        # #1390: the port's --queue-out side file goes through retail's queue rule. Item 1 stalls (pay as you go: its start
+        # restarts every tick 21..25), then builds 25 -> 45; item 2 builds 50 -> 58 unstalled; item 3 is still queued at
+        # the end. Only item 2 counts, as on the retail side; the AI-log rule (order -> completion) counted the stall.
+        pq = os.path.join(tmp, "port.q2q")
+        Q = ["Q2QUEUES 1"]
+        for t in range(20, 60):
+            items = []
+            if t < 45:
+                s = min(t, 25)
+                items.append("4:0:%d:%d:%s:%s:%s:1:2:4194303" % (s, 20, _f(1.0), _f(0.5), _f(300.0)))
+            if 50 <= t < 58:
+                items.append("4:0:50:8:%s:%s:%s:2:2:4194303" % (_f(1.0), _f(0.5), _f(300.0)))
+            if t >= 58:
+                items.append("4:0:58:8:%s:%s:%s:3:2:4194303" % (_f(1.0), _f(0.5), _f(300.0)))
+            Q.append("Q %d %d 2 1 %d %s" % (t, t, len(items), " ".join(items)))
+        with open(pq, "w", encoding="ascii", newline="\n") as fh:
+            fh.write("\n".join(Q + ["E frames_reached", "end"]) + "\n")
+        qm, _, _ = galactic_metrics(port, queue_path=pq, ai_log=ai, sample_ticks=(59,))
+        check(qm.get("build.ticks[REBEL_X-WING_SQUADRON@CORELLIA]") == 8,
+              "port queue trace: the stalled item is left out, the unstalled 50 -> 58 counts (%s)" % qm.get(
+                  "build.ticks[REBEL_X-WING_SQUADRON@CORELLIA]"))
+        check(qm.get("ai.build_count[Rebel]") == 3, "port queue trace: every queued item counted once (%s)" % qm.get(
+            "ai.build_count[Rebel]"))
         tols = {"travel.hop_ticks": {"abs": 2}, "build.ticks": {"abs": 3}, "econ.income_cycle1": {"rel": 0.02},
                 "econ.income_mean": {"rel": 0.02}, "econ.cycle_tick": {"abs": 0}, "econ.credits_at": {"rel": 0.1},
                 "ai.build_mix": {"min_overlap": 0.6}, "ai": {"rel": 0.25, "abs": 2}, "ai.fleet_targets": {"min_overlap": 0.5},
