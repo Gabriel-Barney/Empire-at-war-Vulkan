@@ -11,6 +11,7 @@ struct Particle {
     float4 vel_life;  // xyz velocity, w lifetime (s)
     float4 rnd;       // random colour offsets 0..1 (rgb added, a subtracted)
     float4 misc;      // x rotation (rad), y spin scale (signed), z alive (0/1), w 1 = died on the ground (hidden, frozen)
+    float4 ext;       // x spawn scale 1 + r, r uniform in [-R, R], R = chunk 0x12 (#1375, 0x164690 [H]); yzw unused
 };
 
 struct ShapeGpu {
@@ -26,8 +27,8 @@ struct DescGpu {
     float4 motion;     // x outward speed, y outward acceleration, z inherit factor (0 = off), w tail size
     uint4 flags;       // x bits (kF*), y blend mode, z texture cells, w columns
     float4 rcolor;     // 0x2C
-    float4 rot;        // x random initial rotation, y random rotation speed, z weather cube size, w weather camera distance
-    float4 weather;    // x fade start, y fade length, z bounciness (0x30)
+    float4 rot;        // x random scale R (0x12, #1375), y random rotation speed, z weather cube size, w weather camera distance
+    float4 weather;    // x fade start, y fade length, z bounciness (0x30), w tail bound D (#1375, particle_kite.hpp)
     ShapeGpu vel;
     ShapeGpu pos;
     uint4 interp[2];   // track interpolation modes 0..6
@@ -314,6 +315,7 @@ void CSClear(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     p.vel_life = float4(0, 0, 0, 0);
     p.rnd = float4(0, 0, 0, 0);
     p.misc = float4(0, 0, 0, 0);
+    p.ext = float4(0, 0, 0, 0);
     Particles[g.x + lid.x] = p;
     Order[g.x + lid.x] = 0xFFFFFFFFu;
 }
@@ -370,9 +372,13 @@ void CSSpawn(uint3 tid : SV_DispatchThreadID) {
     p.vel_life = float4(vel, r.life);
     const float u = rnd01(s);
     p.rnd = (d.flags.x & kFColorUniform) != 0u ? float4(u, u, u, rnd01(s)) : float4(u, rnd01(s), rnd01(s), rnd01(s));
-    p.misc.x = (rnd01(s) * 2.0 - 1.0) * d.rot.x;
+    // #1375 (0x164690 [H], particle_kite.hpp): chunk 0x12 is the random scale, 1 + r with r uniform in [-R, R]. The
+    // rotation starts at 0; with 0x48 (rotation fixed at spawn) the one rotation step 0x16b830 runs at spawn: the rotation
+    // track's first sample x 2 pi x the spin scale.
+    p.ext = float4(1.0 + (rnd01(s) * 2.0 - 1.0) * d.rot.x, 0.0, 0.0, 0.0);
     float spin = 1.0 - rnd01(s) * d.rot.y;
     if ((d.flags.x & kFRandomDirection) != 0u && rnd01(s) < 0.5) spin = -spin;
+    p.misc.x = (d.flags.x & kFRotationFixed) != 0u ? track(d, 6u, 0.0) * 6.2831853 * spin : 0.0;
     p.misc.y = spin;
     p.misc.z = 1.0;
     p.misc.w = 0.0;
@@ -512,22 +518,24 @@ VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     float2 c = float2((cid == 1u || cid == 2u) ? 1.0 : -1.0, (cid >= 2u) ? 1.0 : -1.0);
     if (tri) c = cid == 0u ? float2(0.0, -1.0) : cid == 1u ? float2(-1.0, 1.0) : float2(1.0, 1.0);
     float3 offset;
-    const float half_size = 0.5 * size;
+    const float half_size = 0.5 * size * p.ext.x;  // #1375: s = 0.5 x (1 + r) x the scale track (0x168ac0 [H])
     const bool ground = (d.flags.x & kFGroundAligned) != 0u;
     if ((d.flags.x & kFTail) != 0u) {
-        // #1328 tail [M] (0x168ac0's tail branch): a kite on the screen-plane velocity dir - the front +dir x s, the sides
-        // +-perp x s, the tail -dir x s x stretch behind the particle; stretch = 1 + |v_view| x tail / max(|v_view|, D),
-        // so it shortens as the particle moves toward the camera. [port] D = 1: retail's bound (+0x10e8, the velocity
-        // shape's extent, +0x10f8 / +0x10e4) is not mapped to fields [L]. Kite vertex k takes corner k's UV (quad: tail,
-        // +perp side, front, -perp side; triangle: tail, side, front).
+        // #1328 / #1375 tail (0x168ac0's tail branch [H], CPU reference particle_kite.hpp tail_kite): a kite on the
+        // screen-plane velocity dir - the sides +-perp x s, the tail -dir x s x stretch behind the particle, and for the
+        // quad the front +dir x s; stretch = 1 + |v_view| x tail / max(|v_view|, D), D = the CPU's tail bound (weather.w),
+        // so it shortens as the particle moves toward the camera. The triangle is tail, +perp, -perp: a base 2s wide
+        // centred on the particle. Kite vertex k takes corner k's UV (quad: tail, +perp side, front, -perp side; triangle:
+        // tail (0.5, 1), +perp (0, 0), -perp (1, 0), so the texture's centre column runs down the streak's axis).
         const float3 vp = wv - FC.fwd.xyz * dot(wv, FC.fwd.xyz);
         const float vl = length(vp);
         const float3 dir = vl > 1e-4 ? vp / vl : FC.right.xyz;
         const float3 perp = normalize(cross(FC.fwd.xyz, dir));
-        const float stretch = 1.0 + vl * d.motion.w / max(vl, 1.0);
+        const float bound = max(vl, d.weather.w);
+        const float stretch = bound != 0.0 ? 1.0 + vl * d.motion.w / bound : 1.0;
         if (cid == 0u) offset = -dir * stretch;
         else if (cid == 1u) offset = perp;
-        else if (cid == 2u) offset = dir;
+        else if (cid == 2u) offset = tri ? -perp : dir;
         else offset = -perp;
         offset *= half_size;
     } else {

@@ -19,6 +19,8 @@ alamo_game --benchmark fixed --bench-save F --bench-ticks N --bench-png-dir D --
 | port-1102-hoth-snow-noaa.jpg, -zoom | Hoth snow with bm-medium, which has AA off. The flakes show. |
 | port-1102-hoth-snow-taa.jpg, -zoom | The same frame with bm-high, which uses TAA. The flakes are gone, so TAA erases them (#1374). |
 | port-1061-dagobah-rain-noaa.jpg, -zoom | Dagobah rain with AA off. The streaks are under a pixel wide (#1375). |
+| port-1375-dagobah-rain-noaa-zoom.png | The same save with #1375 (branch `claude/1375-rain-kite`), frame 400 with bm-medium, a 2x crop at (900, 200). The streaks now draw as full-pixel lines down their axis. |
+| port-1375-dagobah-rain-noaa-zoom4.png | A 4x crop at (380, 320) of frame 200 of that run: two streaks about one pixel wide and about 45 pixels long, centred on their axis. |
 
 ## #1027: Coruscant close-up
 

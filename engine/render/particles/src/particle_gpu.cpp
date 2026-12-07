@@ -10,6 +10,7 @@
 #include "alamo/render/convert.hpp"
 #include "alamo/render/frustum.hpp"
 #include "alamo/render/particles/particle_bump.hpp"
+#include "alamo/render/particles/particle_kite.hpp"
 #include "particles_cs_clear.h"
 #include "particles_cs_sort.h"
 #include "particles_cs_spawn.h"
@@ -23,9 +24,9 @@ namespace {
 
 // GPU records (particles.hlsl; every member 16-byte aligned, so std430 = the C++ layout).
 struct ParticleGpu {
-    float v[16];
+    float v[20];  // pos_age, vel_life, rnd, misc, ext (#1375: x the spawn scale 1 + r)
 };
-static_assert(sizeof(ParticleGpu) == 64);
+static_assert(sizeof(ParticleGpu) == 80);
 struct ShapeGpu {
     uint32_t kind[4];
     float a[4], b[4], c[4], d[4];
@@ -121,13 +122,14 @@ DescGpu desc_gpu(const EmitterDef& e) {
     d.flags[2] = std::max<uint32_t>(e.texture_cells, 1u);
     d.flags[3] = std::max<uint32_t>(static_cast<uint32_t>(std::lround(std::sqrt(static_cast<double>(d.flags[2])))), 1u);
     for (int i = 0; i < 4; ++i) d.rcolor[i] = e.random_color[i];
-    d.rot[0] = e.random_initial_rotation;
+    d.rot[0] = e.random_scale;
     d.rot[1] = e.random_rotation_speed;
     d.rot[2] = e.weather_cube_size;
     d.rot[3] = e.weather_camera_distance;
     d.weather[0] = e.weather_fade_start;
     d.weather[1] = e.weather_fade_length;
     d.weather[2] = e.bounciness;  // vis1 t05
+    d.weather[3] = tail_bound(e);  // #1375: the tail's D (particle_kite.hpp)
     d.vel = shape_gpu(e.velocity);
     d.pos = shape_gpu(e.position);
     for (uint32_t t = 0; t < kTrackCount; ++t) {
