@@ -60,3 +60,30 @@ Each run passes `--video-options FILE` with `aa_mode=taa` plus `upscaler=fsr|xes
 | port-108-xess-quality-land.jpg | XeSS Quality, land combat. |
 | port-108-xess-performance-space.jpg | XeSS Performance, space combat. |
 | port-107-108-land-zoom.jpg | 3x crops of the same land combat frame, one row per run. The moving troopers on the left and the selected squads on the right show no ghost trails. |
+
+## #158: galactic HUD, all three factions
+
+```
+ALAMO_SMOKE_CAMPAIGN_SET=Sandbox_Equal_Footing_<Empire|Rebel|Underworld> ALAMO_SMOKE_SCREENS=1 ALAMO_SMOKE_ZOOM_LIGHT=1 alamo_game --smoke campaign ...
+```
+
+| File | What it shows |
+|---|---|
+| port-158-empire-galactic-sheet.jpg | Contact sheet of every Empire campaign smoke shot (main 3463066d). |
+| port-158-rebel-galactic-sheet.jpg | The same for the Rebel campaign. |
+| port-158-underworld-galactic-sheet.jpg | The same for the Underworld campaign. |
+| port-158-droid-log-before.jpg | The Droid Log listing the raw story dialog file name "Dialog_Expansion_GC_Solo". |
+| port-158-droid-log-after.jpg | The same page with #1382: only advisor rows, so it is empty at this point. |
+
+## #159: 4K pass
+
+All of these come from `--width 3840 --height 2160`. The hidden window is 3840x2130 on this desktop. The full-frame shots are scaled to half size; the `-1to1` files are crops at full size.
+
+| File | What it shows |
+|---|---|
+| port-159-4k-tactical-bar-hover-1to1.jpg | The tactical bar, minimap and a hover tooltip at 1:1. |
+| port-159-4k-space-battle-1to1.jpg | Space battle selection rings, bars and group numbers at 1:1. |
+| port-159-4k-victory-loss-list.jpg | The victory screen with long loss lists. |
+| port-159-4k-resolution-list.jpg | The Display options resolution list at 4K. |
+| port-159-4k-campaign-score.jpg | The campaign score screen. |
+| port-159-4k-planet-closeup.jpg | The galactic planet close-up with the Base Layout. |
