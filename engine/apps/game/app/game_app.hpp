@@ -1184,6 +1184,12 @@ private:
     void shutdown();
     void frame();
     void handle_menu_actions(const std::vector<ui::MenuAction>& acts);
+    // #318 t03: a campaign start / save load waits one frame, so the frame showing the campaign dialog's progress bar or
+    // the IDD_DIALOG_BOX_SMALL loading box is presented first (retail 0x1400bc270 -> 0x1400bd960 loads on the next
+    // update). run_pending_menu_action() runs it at the next frame's start.
+    void run_pending_menu_action();
+    std::optional<ui::MenuAction> pending_menu_;
+    bool pending_menu_now_ = false;  // set while run_pending_menu_action() replays it
     // the mod picker (app_mods.cpp). init_mod_picker lists the installed mods and sets MenuProviders::mods;
     // check_mod runs the load report of a row on a worker thread (one at a time; the newest request waits), poll_mod_check
     // hands a finished one to the dialog; launch_mod restarts the exe with the row's mod arguments and quits.

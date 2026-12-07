@@ -1881,6 +1881,15 @@ void App::apply_tooltip_config() {
     ui_.tactical_hud.set_tooltip_config(ency_cfg_);
     for (ui::HudPanel* p : panels()) p->set_tooltip_config(ency_cfg_);
 }
+void App::run_pending_menu_action() {
+    if (!pending_menu_) return;
+    const ui::MenuAction a = *std::exchange(pending_menu_, std::nullopt);
+    if (a.kind == ui::MenuAction::Kind::LoadGame && !screens_.message_dialog().empty()) screens_.close(screens_.message_dialog());
+    pending_menu_now_ = true;
+    handle_menu_actions({a});
+    pending_menu_now_ = false;
+}
+
 void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
     using K = ui::MenuAction::Kind;
     for (const ui::MenuAction& a : acts) {
@@ -1889,6 +1898,10 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
             case K::ShowCredits: show_credits(); break;  // ui1 t03
             case K::StartTutorial:  // a tutorial is a campaign of the tutorial set (CampaignSetInfo), started the same way
             case K::StartCampaign: {
+                if (!pending_menu_now_) {  // #318 t03: the campaign dialog's progress bar shows for a frame first
+                    pending_menu_ = a;
+                    break;
+                }
                 SessionChoice c;  // built by make_session_spec (human conflicts ask Fight / Auto-resolve / Retreat)
                 c.kind = GameKind::Campaign;
                 c.campaign = a.campaign;
@@ -1956,7 +1969,20 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 break;
             }
             case K::SaveGame: save_game_as(a.save); break;          // N1 / t09
-            case K::LoadGame: load_saved_game(a.save); break;
+            case K::LoadGame:
+                if (!pending_menu_now_) {
+                    // #318 t03 (0x1400bc270 [H]): IDD_DIALOG_BOX_SMALL with TEXT_SAVELOAD_LOADING_MSG and no buttons, then
+                    // the load on the next update; a galactic save shows nothing else, a battle save its load screen.
+                    ui::MessageBoxSpec m;
+                    m.tag = "loading";
+                    m.small = true;
+                    m.caption = txt("TEXT_SAVELOAD_LOADING_MSG", U"Loading...");
+                    screens_.show_message(m);
+                    pending_menu_ = a;
+                    break;
+                }
+                load_saved_game(a.save);
+                break;
             case K::DeleteSave: delete_saved_game(a.save); break;
             case K::ResumeGame: paused_ = false; break;
             case K::QuitToMainMenu:
