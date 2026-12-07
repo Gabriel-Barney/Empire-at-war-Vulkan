@@ -478,7 +478,7 @@ objects::ObjectId TacticalBattle::hero_holder(const TacticalMode& mode, int32_t 
         if (!st.alive(h) || st.dying(h) || st.owner(h) != owner) continue;
         const objects::TypeIndex t = st.type(h);
         // ledger: consumes GameObjectType.Can_Contain_Heroes_During_Ground_Battle (#685 row 1; [port] the pick only, see the header)
-        if (t >= types.size() || !types.get_bool(t, "Can_Contain_Heroes_During_Ground_Battle")) continue;
+        if (t >= types.size() || !types.get(t, objects::tags::Can_Contain_Heroes_During_Ground_Battle)) continue;
         const float hp = st.health(h);
         if (best == objects::kNoObjectId || hp > best_health) {
             best = st.id(h);
