@@ -1065,7 +1065,7 @@ void tune_special(galactic::GalacticRules& r, const objects::ObjectTypeDatabase&
     s.abilities = {halt};
     const uint32_t halter = raw.find("Halter_T");
     s.types[halter].abilities = {0};
-    s.types[halter].generic_hero = true;
+    s.types[halter].generic_hero = true;  // #1412: not queued for respawn when it departs (0x48eb10)
     galactic::BlackMarketItemDef a, b;
     a.name = "Halt_Tech";
     a.name_crc = galactic::special_name_crc(a.name);
@@ -1179,8 +1179,8 @@ uint64_t special_session() {
     CHECK(run(vm, "UFleet.Activate_Ability(ft) UFleet.Activate_Ability('frigate_t')") == "" && g.store->alive(h[0]));
     const SimRng before = g.sim_rng;
     CHECK(run(vm, "H1.Activate_Ability('Frigate_T')") == "");
-    CHECK(!g.store->alive(h[0]) && sim.planets()[0].halt_until > halted_before && sim.respawns_pending(0).size() == 1 &&
-          !(g.sim_rng == before));
+    CHECK(!g.store->alive(h[0]) && sim.planets()[0].halt_until > halted_before && sim.respawns_pending(0).empty() &&
+          !(g.sim_rng == before));  // #1412: generic Halter_T is not queued
 
     // Task forces: Land_Units / Activate_Ability only forward to the AI host, which fires the trigger itself (engine/ai):
     // the binding adds no second fire. Galactic Activate_Ability passes the argument's type name (any case in, the
@@ -1194,7 +1194,7 @@ uint64_t special_session() {
           gtrue(vm, "sf") && gtrue(vm, "tfn"));  // no return value (L1P4_LUA_GAPS 1.2 item 4)
     CHECK(ai.orders.size() == 3 && ai.orders[0] == AiTfOrder::LandUnits && ai.orders[1] == AiTfOrder::ActivateAbility &&
           ai.orders[2] == AiTfOrder::ActivateAbility && ai.abilities.size() == 2 && ai.abilities[0].empty() &&
-          ai.abilities[1] == "Halter_T" && g.store->alive(h[1]) && g.store->alive(h[2]) && sim.respawns_pending(0).size() == 1);
+          ai.abilities[1] == "Halter_T" && g.store->alive(h[1]) && g.store->alive(h[2]) && sim.respawns_pending(0).empty());
     // a2m t05 (A2M_T04_RE_ANSWERS Q4.1) [H]: Produce_Force's argument 1, when present (a Lua nil counts), must resolve to a
     // planet, else the script error stops the script with nothing created; argument 2, when present, must be a bool.
     {
@@ -1216,7 +1216,7 @@ uint64_t special_session() {
     // The fleet itself with a matching type name: every carried unit of that type (content order) tries its abilities -
     // both remaining saboteurs apply.
     CHECK(run(vm, "UFleet.Activate_Ability('HALTER_T')") == "");
-    CHECK(!g.store->alive(h[1]) && !g.store->alive(h[2]) && sim.respawns_pending(0).size() == 3);
+    CHECK(!g.store->alive(h[1]) && !g.store->alive(h[2]) && sim.respawns_pending(0).empty());  // #1412: generic heroes
     // A landed unit (on a surface) fires nothing ("is landed").
     vm.set_object_global("Landed", sim.planets()[0].surface.front());
     CHECK(run(vm, "Landed.Activate_Ability()") == "" && messages_with("is landed") == 1);
@@ -1316,7 +1316,7 @@ void test_company_member_views() {
     // the halter in the same fleet, which has the same ability, does not fire.
     CHECK(run(vm, "r = smuggler_transport.Activate_Ability() rn = (r == nil) gone = not sm.Is_Valid()") == "");
     CHECK(gtrue(vm, "rn") && gtrue(vm, "gone") && !g.store->alive(comp) && g.store->alive(hal) &&
-          sim.respawns_pending(0).size() == 1);
+          sim.respawns_pending(0).empty());  // #1412: a generic company is not queued (0x48eb10)
     CHECK(vm.errors().empty());
     for (const std::string& m : vm.messages())
         if (m.find("SCRIPT ERROR") != std::string::npos) {
