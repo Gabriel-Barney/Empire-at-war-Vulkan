@@ -671,6 +671,8 @@ inline std::string prod_types() {
                       // and one without a Tactical_Production_Queue (default -1): never built in a battle
                       " <UpgradeObject Name=\"S10_No_Queue_Upgrade\"><Behavior>DUMMY_UPGRADE</Behavior><Affiliation>Empire</Affiliation>"
                       "<Tactical_Build_Cost_Multiplayer>10</Tactical_Build_Cost_Multiplayer><Tactical_Build_Time_Seconds>1</Tactical_Build_Time_Seconds>"
+                      // #697: an upgrade chain for the bar's listing test (S10_Land_Upgrade is the next level)
+                      "<Next_Upgrade_Level_Type>S10_Land_Upgrade</Next_Upgrade_Level_Type>"
                       "</UpgradeObject>\n");
     return t;
 }

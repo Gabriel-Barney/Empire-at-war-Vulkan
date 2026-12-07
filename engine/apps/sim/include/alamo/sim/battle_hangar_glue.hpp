@@ -104,7 +104,14 @@ public:
         uint32_t get(objects::TypeIndex type, int32_t owner) const;
     };
     static TypeCounts type_counts(const objects::ObjectStore& st);
-    uint8_t build_limits(const objects::ObjectStore& st, int32_t player, objects::TypeIndex type, const TypeCounts* counts = nullptr) const;
+    // queued false: the current limits count live objects only, without the queued orders (the listing test 0x288b80).
+    uint8_t build_limits(const objects::ObjectStore& st, int32_t player, objects::TypeIndex type, const TypeCounts* counts = nullptr,
+                         bool queued = true) const;
+    // #697 (0x288b80, the tactical build bar's listing test [H]): a type the bar lists at all. Its prerequisites are owned,
+    // its limits not reached by the lifetime and live counts (queued orders do not count: a limit reached only through
+    // the queue leaves the button listed and disabled, 0x288d70), and the player owns no object of a later upgrade level
+    // (the Next_Upgrade_Level_Type chain, type +0xa70). A type failing it is left off the bar, not shown disabled.
+    bool bar_listed(const objects::ObjectStore& st, int32_t player, objects::TypeIndex type) const;
     // #646: for each of `types`, the player's active objects (ascending id) for which build_check is not 1 (the AI's
     // tactical_builders), in one pass over the battle's live units. `rows` (optional, kept by the caller across calls): the
     // builder types' faction-row tokens (their match keys: trimmed, upper case), per (builder type, faction) - type data,

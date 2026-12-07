@@ -194,7 +194,7 @@ BattleHangarGlue::TypeCounts BattleHangarGlue::type_counts(const objects::Object
 }
 
 uint8_t BattleHangarGlue::build_limits(const objects::ObjectStore& st, int32_t player, objects::TypeIndex type,
-                                       const TypeCounts* counts) const {
+                                       const TypeCounts* counts, bool queued) const {
     const objects::GameObjectTypes& types = host_->types();
     const tactical::hangar::TacticalProduction* production = host_->production();  // set while production is enabled
     // Tactical_Build_Prerequisites: every listed type owned alive by the player [port: all-of].
@@ -248,7 +248,7 @@ uint8_t BattleHangarGlue::build_limits(const objects::ObjectStore& st, int32_t p
             for (const objects::ObjectHandle h : st.all_objects())
                 if (st.active(h) && st.type(h) == type && allied(st.owner(h))) ++n;
         }
-        for (uint32_t p = 0; p < players; ++p)
+        for (uint32_t p = 0; queued && p < players; ++p)
             if (allied(static_cast<int32_t>(p))) n += production->count_type(static_cast<int32_t>(p), static_cast<int32_t>(type));
         if (n >= static_cast<uint32_t>(limit)) return 5;
     }
@@ -259,10 +259,23 @@ uint8_t BattleHangarGlue::build_limits(const objects::ObjectStore& st, int32_t p
     const int32_t per_player = types.get(type, objects::tags::Build_Limit_Current_Per_Player);  // default -1: none
     if (per_player == 0) return 5;
     if (per_player > 0) {
-        const uint32_t n = production->count_type(player, static_cast<int32_t>(type)) + host_->participants(player, static_cast<uint32_t>(type));
+        const uint32_t n = (queued ? production->count_type(player, static_cast<int32_t>(type)) : 0u) +
+                           host_->participants(player, static_cast<uint32_t>(type));
         if (n >= static_cast<uint32_t>(per_player)) return 5;
     }
     return 0;
+}
+
+bool BattleHangarGlue::bar_listed(const objects::ObjectStore& st, int32_t player, objects::TypeIndex type) const {
+    if (build_limits(st, player, type, nullptr, false) != 0) return false;
+    const objects::GameObjectTypes& types = host_->types();
+    objects::TypeIndex next = types.resolve_name(hg_trim(types.get(type, objects::tags::Next_Upgrade_Level_Type)));
+    for (int guard = 0; guard < 16 && next != objects::kNone && next < types.size(); ++guard) {
+        for (const objects::ObjectHandle h : st.all_objects())
+            if (st.active(h) && st.alive(h) && st.owner(h) == player && st.type(h) == next) return false;
+        next = types.resolve_name(hg_trim(types.get(next, objects::tags::Next_Upgrade_Level_Type)));
+    }
+    return true;
 }
 
 bool BattleHangarGlue::ring_spot(Vec3 center, std::span<const Vec3> occupied, Vec3& at) {
