@@ -415,14 +415,16 @@ void App::story_reward_step() {
         // A loaded save has its fired rewards already. Retail saves the locks, the advisor switch and the screen text with the
         // HUD; the port saves the presenter in the game chunk (v2) and reads it back here. A save without it (v1)
         // feeds the rewards whose state lasts again (StoryPresenter::is_lasting_reward); text, pointers, forced clicks, speech
-        // and camera moves are not replayed then [port].
-        const bool restored = story_present_restore();
+        // and camera moves are not replayed then [port]. A new game presents what its story fired before this first look
+        // (#1385: the opening events fire on the first story service), through the scan below.
+        const bool from_save = !loaded_save_.empty();
+        const bool restored = from_save && story_present_restore();
         reward_cursor_.assign(story->plot_set_count(), 0);
         std::vector<const lua::StoryFired*> replay;
         for (size_t set = 0; set < story->plot_set_count(); ++set) {
             const std::vector<lua::StoryFired>& fired = story->model(set).fired();
-            reward_cursor_[set] = fired.size();
-            if (restored || !story_plot_presented(story->plot_set_player(set))) continue;
+            reward_cursor_[set] = story_first_reward(from_save, fired.size());
+            if (!from_save || restored || !story_plot_presented(story->plot_set_player(set))) continue;
             for (const lua::StoryFired& f : fired)
                 if (StoryPresenter::is_lasting_reward(f.reward_type)) replay.push_back(&f);
         }

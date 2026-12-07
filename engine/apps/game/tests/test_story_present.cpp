@@ -721,6 +721,15 @@ void any_plot_test() {
     CHECK(!game::story_plot_presented(-1));  // no player: no plot set was loaded for it
 }
 
+// #1385: a new game presents what its story fired before the host first looked (Tutorial_One's welcome hint, cinematic
+// mode and camera moves fire on the first story service); a loaded save starts after them.
+void first_reward_test() {
+    CHECK(game::story_first_reward(false, 0) == 0);
+    CHECK(game::story_first_reward(false, 34) == 0);   // new game: all 34 opening rewards are presented
+    CHECK(game::story_first_reward(true, 34) == 34);   // loaded save: presented before it was saved
+    CHECK(game::story_first_reward(true, 0) == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -736,5 +745,6 @@ int main() {
     text_layout_test();  // #1053
     cinematic_text_test();  // #1105
     any_plot_test();        // #1044
+    first_reward_test();    // #1385
     return alamo::test::report("alamo_game_story_present_tests");
 }
