@@ -884,4 +884,11 @@ void TacticalBattle::sidebar_feed(int32_t player, SidebarFeed& out) const {
     }
 }
 
+std::string TacticalBattle::weather_objective_text() const {
+    const tactical::combat::WeatherData* d = l1_weather_.data();
+    if (space_ || !d) return {};
+    const bool over = l1_weather_.active() && l1_weather_.intensity() > 0.5f;
+    return d->modifiers[over ? static_cast<size_t>(l1_weather_.type()) : size_t{0}].objective_text;
+}
+
 }  // namespace alamo::sim

@@ -105,6 +105,7 @@ CampaignBattles::~CampaignBattles() {
 #ifdef ALAMO_SIM_HAVE_STORY
     if (story_fog_session_ && story_fog_session_ == host_->story()) {
         story_fog_session_->set_enable_fow_hook({});  // fog follow-up
+        story_fog_session_->set_weather_objective_hook({});  // #1347
         story_fog_session_->set_victory_hooks({}, {});  // story t09
         story_fog_session_->set_tactical_reward_hook({});  // STY1 t06
     }
@@ -1000,6 +1001,7 @@ void CampaignBattles::hook(SimHost& host) {
 #ifdef ALAMO_SIM_HAVE_STORY
     if (StorySession* s = host.story(); s && s != story_fog_session_) {  // fog follow-up: ENABLE_FOW story rewards
         s->set_enable_fow_hook([this](bool has_param, int32_t value) { story_fog_reward(has_param, value); });
+        s->set_weather_objective_hook([this]() { return battle_ ? battle_->weather_objective_text() : std::string(); });  // #1347
         s->set_victory_hooks([this](bool has_param, int32_t value) { story_victory_enable(has_param, value); },  // story t09
                              [this](const std::string& faction, bool short_silent) { story_victory(faction, short_silent); });
         s->set_tactical_reward_hook([this](const std::string& type, const std::vector<std::string>& params) { story_tactical_reward(type, params); });

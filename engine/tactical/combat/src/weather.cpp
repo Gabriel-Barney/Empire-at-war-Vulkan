@@ -108,6 +108,8 @@ bool load_weather_data(const FileProvider& files, WeatherData& out, std::vector<
                     wm.sight.emplace_back(key, v);
                 } else if (iequal(tag, "Icon_Name")) {
                     wm.icon = std::string(e.text_trimmed());
+                } else if (iequal(tag, "Objective_Text")) {  // #1347
+                    wm.objective_text = std::string(e.text_trimmed());
                 }
             }
         }
