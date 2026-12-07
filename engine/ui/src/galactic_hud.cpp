@@ -871,7 +871,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
     for (const GalacticBuildOption& o : options) {
         if (o.space != build_space_tab_) continue;
         size_t& next = row_next[o.row == 0 ? 0 : 1];
-        if (next >= create_.size()) continue;  // the row is full: dropped
+        if (next >= std::min(create_.size(), static_cast<size_t>(std::max(0, f.build_buttons)))) continue;  // full: dropped
         pad_used[next] = 1;
         const int32_t ci = create_[next];
         next += 2;

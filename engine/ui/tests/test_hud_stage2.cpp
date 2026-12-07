@@ -1159,6 +1159,12 @@ void test_buttons() {
         // ledger: verifies GameConstants.CB_Flash_Count
         const data::XmlDocument g5 = data::XmlDocument::parse(std::string_view("<GameConstants><CB_Flash_Count>7</CB_Flash_Count></GameConstants>"));
         CHECK2(h0.cb_flash_count == 4 && hud_constants_from(g5.root()).cb_flash_count == 7);  // CB_Flash_Count (FoC 4)
+        // #698 the command bar's build button counts (retail defaults 26 / 24, 0x2cb1d1); a mod's 34 / 26 replaces them
+        const data::XmlDocument grc = data::XmlDocument::parse(std::string_view(
+            "<GameConstants><Strategic_Command_Bar_Buildable_Row_Count>34</Strategic_Command_Bar_Buildable_Row_Count>"
+            "<Tactical_Command_Bar_Buildable_Row_Count>26</Tactical_Command_Bar_Buildable_Row_Count></GameConstants>"));
+        CHECK2(h0.strategic_build_buttons == 26 && h0.tactical_build_buttons == 24);
+        CHECK2(hud_constants_from(grc.root()).strategic_build_buttons == 34 && hud_constants_from(grc.root()).tactical_build_buttons == 26);
         // #296 the lt_weather_icon thresholds (FoC 0.4 / 0.5).
         // ledger: verifies GameConstants.Min_Accuracy_For_Icon
         // ledger: verifies GameConstants.Min_Sight_Range_For_Icon
