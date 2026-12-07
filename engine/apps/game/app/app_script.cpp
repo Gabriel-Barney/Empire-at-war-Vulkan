@@ -282,10 +282,12 @@ ScriptStep step_key(std::string name, uint16_t key) {
 }
 
 // Pause (the Pause hotkey, slot 153 -> pause_event in the command stream): once the entry drained no tick runs while
-// rendering continues; then resume. Checks the sim frame stands still for 20 frames.
-void add_pause_steps(std::vector<ScriptStep>& s) {
+// rendering continues; then resume. Checks the sim frame stands still for 20 frames. `shot` (not empty): a PNG of the
+// paused frame (the pause banner / shell, #319 t04).
+void add_pause_steps(std::vector<ScriptStep>& s, std::string shot = {}) {
     s.push_back(step_key("pause key", ui::vk::kPause));
     s.push_back(step_wait("paused", [](AppProbe& a) { return a.session() && a.session()->paused(); }, 300));
+    if (!shot.empty()) s.push_back(step_shot(std::move(shot)));
     auto frame0 = std::make_shared<uint64_t>(0);
     auto n = std::make_shared<int>(0);
     s.push_back({"sim stands still while paused", [frame0, n](AppProbe& a, ui::InputFrame&) {
@@ -1048,7 +1050,8 @@ ScriptStep step_drag_box(std::string file) {
 
 // R2 t03 (ALAMO_SMOKE_ZOOM_LIGHT=1, campaign): zoom onto the first planet and shoot it with the camera settled (the galactic
 // light record at its zoomed-in angles / intensity: GalacticView::use_scene blends with camera().zoom_blend()), then zoom
-// back out. Presentation only (camera + selection), no command.
+// back out. Presentation only (camera + selection), no command. ALAMO_SMOKE_ZOOM_PLANET=<planet type> (#1027: the
+// Coruscant close-up) zooms onto that planet instead when the local player sees it, else notes it and takes the first.
 ScriptStep step_zoom_light(std::string file) {
     struct State {
         int phase = 0, wait = 0;
@@ -1059,11 +1062,23 @@ ScriptStep step_zoom_light(std::string file) {
     return {"zoom light", [st](AppProbe& a, ui::InputFrame& f) {
                 if (a.screen() != Screen::Galactic) return false;
                 if (st->phase == 0) {
-                    for (const ui::PickSphere& p : a.galactic_view().pick_items()) {
-                        bool seen = false;  // a planet the local player sees (a fogged one is a flat wireframe globe)
+                    const std::string want = env_or_empty("ALAMO_SMOKE_ZOOM_PLANET");
+                    // The seen planet's type name ("" = fogged or not a planet): a fogged one is a flat wireframe globe.
+                    auto seen_type = [&a](const ui::PickSphere& p) -> std::string {
+                        if (p.kind != ui::PickKind::Planet) return {};
                         for (const render::GalacticPlanetSnap& ps : a.galactic_view().frame().planets)
-                            seen = seen || (static_cast<uint32_t>(ps.id) == p.id && !(ps.flags & render::kGalFogged));
-                        if (p.kind == ui::PickKind::Planet && seen) {
+                            if (static_cast<uint32_t>(ps.id) == p.id && !(ps.flags & render::kGalFogged))
+                                return ps.type < a.data().types.size() ? std::string(a.data().types.name(ps.type)) : std::string("?");
+                        return {};
+                    };
+                    bool any_wanted = false;
+                    for (const ui::PickSphere& p : a.galactic_view().pick_items())
+                        any_wanted = any_wanted || (!want.empty() && ascii_iequals(seen_type(p), want));
+                    if (!want.empty() && !any_wanted) a.control().notes.push_back("zoom light: " + want + " not seen by the local player, zoomed the first seen planet");
+                    for (const ui::PickSphere& p : a.galactic_view().pick_items()) {
+                        const std::string type = seen_type(p);
+                        if (!type.empty() && (!any_wanted || ascii_iequals(type, want))) {
+                            std::printf("script: zoom light onto %s\n", type.c_str());
                             a.select_planet(p.id);
                             a.galactic_camera().set_look_at({p.center.x, p.center.y, 0.0f});
                             a.galactic_camera().zoom_to_planet(p.center, p.radius);
@@ -1917,6 +1932,9 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         }));
         s.push_back(step_shot(prefix + "_battle.png"));
         if (env_or_empty("ALAMO_SMOKE_DRAG_BOX") == "1") s.push_back(step_drag_box(prefix + "_drag_box.png"));
+        // #319 review shots (opt-in: ALAMO_SMOKE_REVIEW=1, so the default smoke command stream is unchanged): the move
+        // acknowledgement right after the move order, and the pause banner / shell.
+        const bool review = env_or_empty("ALAMO_SMOKE_REVIEW") == "1";
         s.push_back(step_move_ground());
         s.push_back(step_wait("move routed", [](AppProbe& a) {
             static uint32_t waits = 0;  // what was selected when the move did not route
@@ -1941,6 +1959,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             }
             return false;
         }, 600));
+        if (review) s.push_back(step_shot(prefix + "_move_ack.png"));
         // Queueable actions: shift+right-click an enemy (queued attack), then shift+right-click the ground (queued move);
         // the HUD shows the selected units' queue markers.
         s.push_back(step_attack_enemy(no_enemy, true));
@@ -1964,7 +1983,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             s.push_back(step_reinforce());
             s.push_back(step_shot(prefix + "_reinforced.png"));
         }
-        add_pause_steps(s);
+        add_pause_steps(s, review ? prefix + "_paused.png" : std::string());
         if (prefix == "game_land" || prefix == "game_skirmish") {  // combat: the forces engage (shots, deaths, animation, decals)
             s.push_back(step_combat(prefix == "game_land"));
             s.push_back(step_shot(prefix + "_combat.png"));
@@ -2120,10 +2139,18 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         auto custom_row = std::make_shared<int64_t>(-1), story_row = std::make_shared<int64_t>(-1);
         size_t story_faction = 0;
         ui::CampaignChoice story_choice;
+        // A custom set's own campaign (Sandbox_Equal_Footing_Empire: #1027 / #158 play a chosen faction): its row in the
+        // staging list, then the StartCampaign action of that campaign in place of the Play button [port: the smoke
+        // skips the staging dialog's faction pick].
+        std::optional<ui::CampaignChoice> custom_choice;
         if (!want.empty()) {
             const ui::CampaignMenu menu = ui::build_campaign_menu(probe.data().db);
             for (size_t i = 0; i < menu.custom.size() && *custom_row < 0; ++i)
                 if (ascii_iequals(menu.custom[i].set, want)) *custom_row = static_cast<int64_t>(i);
+            for (size_t i = 0; i < menu.custom.size() && *custom_row < 0; ++i)
+                for (const ui::CampaignChoice& c : menu.custom[i].factions)
+                    if (*custom_row < 0 && ascii_iequals(c.campaign, want)) *custom_row = static_cast<int64_t>(i), custom_choice = c;
+            if (custom_choice) std::printf("script: campaign smoke plays custom row %" PRId64 " as %s (%s)\n", *custom_row, custom_choice->campaign.c_str(), custom_choice->faction.c_str());
             for (size_t i = 0; i < menu.story.size() && *custom_row < 0 && *story_row < 0; ++i) {
                 if (ascii_iequals(menu.story[i].set, want)) *story_row = static_cast<int64_t>(i);
                 for (size_t j = 0; j < menu.story[i].factions.size() && *story_row < 0; ++j)
@@ -2213,7 +2240,19 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             s.push_back(step_click_control("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_CUSTOM_CAMPAIGN_BUTTON"));
             s.push_back(step_shot("game_campaign_select.png"));
             if (*custom_row >= 0) exact_row("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_STAGING_MAP_LIST", custom_row);
-            s.push_back(step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON"));
+            if (custom_choice) {
+                s.push_back({"start the chosen custom campaign", [c = *custom_choice](AppProbe& a, ui::InputFrame&) {
+                                 ui::MenuAction act;
+                                 act.kind = ui::MenuAction::Kind::StartCampaign;
+                                 act.campaign = c.campaign;
+                                 act.faction = c.faction;
+                                 a.menu_action(act);
+                                 return true;
+                             },
+                             2});
+            } else {
+                s.push_back(step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON"));
+            }
         }
         s.push_back(step_wait("galactic map", [](AppProbe& a) { return a.screen() == Screen::Galactic; }, 600));
         close_auto_holocron(s);
