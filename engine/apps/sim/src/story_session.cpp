@@ -31,6 +31,7 @@
 #include "alamo/lua/story_model.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/save_session.hpp"  // N1: write_system
+#include "alamo/objects/type_remap.hpp"
 #if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
 #endif
@@ -3080,7 +3081,7 @@ bool read_event(ByteReader& r, galactic::GalacticEvent& e) {
     e.planet = static_cast<PlanetIndex>(r.u32());
     e.other_planet = static_cast<PlanetIndex>(r.u32());
     e.fleet = r.u32();
-    e.type = r.u32();
+    e.type = objects::read_type_index(r);  // #144: through the active remap
     e.object = r.i32();
     e.value = r.i32();
     return r.ok();
@@ -3396,7 +3397,7 @@ bool StorySession::read(ByteReader& r) {
         tac_id.sandbox_player = r.i32();
         const uint32_t n = read_count(r);
         for (uint32_t i = 0; i < n && r.ok(); ++i) {
-            tac_id.sandbox_types.push_back(r.u32());
+            tac_id.sandbox_types.push_back(objects::read_type_index(r));  // #144: through the active remap
             tac_id.sandbox_paid.push_back(r.u8());
         }
         tac_id.sandbox_plot = r.str();  // v11 (#1214)

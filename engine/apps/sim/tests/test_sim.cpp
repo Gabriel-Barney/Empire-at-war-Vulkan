@@ -51,6 +51,8 @@
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/objects/type_remap.hpp"
+#include "save_io.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"  // dialog_log (L1/S4 wave 1 test)
 #include "alamo/lua/presentation.hpp"  // the movie state of the Esc test
@@ -76,6 +78,73 @@ static std::string testdata(const std::string& name) {
 }
 
 // ------------------------------------------------------------------------------------------ pacing
+// #144 (save_io.hpp): a field passed as type(field) writes and hashes as the plain field, and reads through the active
+// type remap: u32 and i32 fields (-1 = none kept), a vector of types and a (type, value) pair list; other fields are
+// untouched; a type the map marks gone fails the read.
+static void test_save_io_type_fields() {
+    namespace sio = alamo::sim::save_io;
+    struct Rec {
+        uint32_t t = 0, plain = 0;
+        int32_t ti = -1, none = -1;
+        std::vector<uint32_t> list;
+        std::vector<std::pair<int32_t, uint32_t>> cache;
+    };
+    const auto io = [](auto& a, auto& r) {
+        a(sio::type(r.t), r.plain, sio::type(r.ti), sio::type(r.none), sio::type(r.list), sio::type(r.cache));
+    };
+    const auto plain_io = [](auto& a, auto& r) { a(r.t, r.plain, r.ti, r.none, r.list, r.cache); };
+    Rec src;
+    src.t = 1;
+    src.plain = 1;
+    src.ti = 2;
+    src.list = {0, 1, 2};
+    src.cache = {{2, 7}, {0, 9}};
+    ByteWriter w1, w2;
+    {
+        sio::Out o(w1);
+        io(o, src);
+        sio::Out p(w2);
+        plain_io(p, src);
+    }
+    CHECK(w1.bytes() == w2.bytes());
+    StateHasher h1, h2;
+    {
+        sio::Hash a(h1);
+        io(a, src);
+        sio::Hash b(h2);
+        plain_io(b, src);
+    }
+    CHECK(h1.digest() == h2.digest());
+    const std::vector<uint8_t> bytes = w1.bytes();
+    {
+        Rec back;
+        ByteReader r(bytes);
+        sio::In in(r);
+        io(in, back);
+        CHECK(r.ok() && r.done() && back.t == 1 && back.ti == 2 && back.list == src.list && back.cache == src.cache);
+    }
+    const std::vector<uint32_t> swap{2, 1, 0};  // saved 0 -> now 2, 2 -> 0
+    {
+        const alamo::objects::TypeRemapScope scope(swap);
+        Rec back;
+        ByteReader r(bytes);
+        sio::In in(r);
+        io(in, back);
+        CHECK(r.ok() && r.done() && back.t == 1 && back.plain == 1 && back.ti == 0 && back.none == -1);
+        CHECK((back.list == std::vector<uint32_t>{2, 1, 0}));
+        CHECK((back.cache == std::vector<std::pair<int32_t, uint32_t>>{{0, 7}, {2, 9}}));
+    }
+    {
+        const std::vector<uint32_t> gone{2, alamo::objects::kRemapGone, 0};
+        const alamo::objects::TypeRemapScope scope(gone);
+        Rec back;
+        ByteReader r(bytes);
+        sio::In in(r);
+        io(in, back);
+        CHECK(!r.ok());
+    }
+}
+
 static void test_pacing() {
     FrameSynchronizer fs;
     CHECK(!fs.pace(0));  // stopped until a mode starts
@@ -3996,6 +4065,7 @@ static void test_real_data() {
 }
 
 int main(int argc, char** argv) {
+    test_save_io_type_fields();  // #144
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     for (int i = 1; i < argc; ++i)

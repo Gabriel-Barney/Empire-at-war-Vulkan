@@ -8,6 +8,7 @@
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/script_remaining.hpp"  // GlobalValueStore, process_global_values
 #include "alamo/lua/script_save.hpp"       // the GameScoring script block
+#include "alamo/objects/type_remap.hpp"
 #if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
 #endif
@@ -359,7 +360,7 @@ bool SimHost::read_scoring(ByteReader& r) {
         e.planet = r.u32();
         e.other_planet = r.u32();
         e.fleet = r.u32();
-        e.type = r.u32();
+        e.type = objects::read_type_index(r);  // #144: through the active remap
         e.object = r.i32();
         e.value = r.i32();
     }
