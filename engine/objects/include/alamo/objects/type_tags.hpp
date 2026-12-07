@@ -416,6 +416,7 @@ struct SubObjectsTag {
     X(Bool, Base_Shield_Always_Off, false)                                                                            \
     X(Int, Tactical_Bribe_Cost, 0)                                                                                    \
     X(Text, Unique_Ground_Unit, "")                                                                                   \
+    X(Bool, Can_Contain_Heroes_During_Ground_Battle, false)                                                           \
     X(Text, Unique_Space_Unit, "")                                                                                    \
     X(Bool, Apply_Special_Ability_To_Self_On_Creation, false)                                                         \
     X(Float, Gravity_Control_Field_Range, 0.0f)                                                                       \

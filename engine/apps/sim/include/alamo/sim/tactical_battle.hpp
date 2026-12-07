@@ -709,6 +709,15 @@ public:
         uint32_t participant = kNoParticipant;  // Released: the participant the deploy created (none: the unit was gone)
     };
     const std::vector<ContainedUnit>& contained() const { return contained_; }
+    // #685 row 1 (0x2a00b0, the campaign land arrival [H]; MCX4_T10 §4, TRL2_A §2.2 via the #685 RE comments): a start
+    // unit whose type has Stay_In_Transport_During_Ground_Battle and no Unique_Ground_Unit goes into the friendly structure
+    // whose type has Can_Contain_Heroes_During_Ground_Battle with the highest health (a garrison contents add 0x379d30 with
+    // no capacity test; the host's death releases it, 0x37a060), else into its transport. hero_holder is that pick: the
+    // live, not dying object of `owner` in `mode` with the flag and the highest health ([port] the first in object order on
+    // a tie; "friendly" read as the same owner), kNoObjectId when none. [port] Nothing places a unit there yet: the port
+    // keeps the unit on the field (population_used), because which arrivals take the branch (a transport's contents, not a
+    // lone galactic hero) and the transport fallback are [M] and the retail decompile is missing (2026-12-06). Read-only.
+    objects::ObjectId hero_holder(const TacticalMode& mode, int32_t owner) const;
     objects::ObjectId contained_host(size_t i) const;
     uint32_t landings_in_flight(int32_t player) const;
     // mcx4 tac2 (MCX4_T10_RE_ANSWERS §15 / §16a [H]): Apply_Elevated_Vulnerability (0x3a8550) on a combat unit - one
