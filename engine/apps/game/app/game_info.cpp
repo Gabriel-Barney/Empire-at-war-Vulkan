@@ -196,18 +196,11 @@ ui::DroidLogInfo Holocron::droid_log(const GameSession& s, const GameData& d, co
     const galactic::GalacticSim* g = s.galaxy();
     if (!g) return out;
     std::vector<std::u32string> lines;
-#ifdef ALAMO_SIM_HAVE_STORY
-    if (const sim::StorySession* story = s.host().story())
-        for (size_t set = 0; set < story->plot_set_count(); ++set) {
-            if (story->plot_set_player(set) != s.local_player()) continue;
-            for (const lua::StoryDialogEntry& e : story->model(set).dialog_log())
-                if (!e.dialog.empty()) lines.push_back(text_or(text, e.dialog));
-        }
-#endif
-    // ui4 t11 (P4_SIM_SYSTEMS §2.7.2): then the rows of every advisor line shown in galactic mode ("Day N", the text, the
+    // ui4 t11 (P4_SIM_SYSTEMS §2.7.2): the rows of every advisor line shown in galactic mode ("Day N", the text, the
     // separator), oldest first; retail has no battle entry of its own. [port] the last 120 rows.
+    // docs/re/DROID_LOG.md [H]: the advisor line push 0x49810 is the append's only caller, so story dialogs (the
+    // Story_Dialog file names) never reach the Droid Log; they are the holocron's story page.
     const size_t first = advisor_rows.size() > 120 ? advisor_rows.size() - 120 : 0;
-    out.colors.assign(lines.size(), ui::Rgba8{0, 0, 0, 0});  // story dialog lines: the skin's colours
     for (size_t i = first; i < advisor_rows.size(); ++i) {
         lines.push_back(advisor_rows[i]);
         out.colors.push_back(i < advisor_colors.size() ? advisor_colors[i] : ui::Rgba8{0, 0, 0, 0});

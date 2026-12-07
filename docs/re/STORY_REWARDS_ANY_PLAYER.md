@@ -38,4 +38,4 @@ local HUD from any loaded plot set: the local player's, an AI faction's, or anot
 - `game::story_plot_presented(player)` is true for any loaded plot set.
 - `App::story_reward_step` feeds every plot set's fired rewards, galactic and tactical, to the presenter and the media cues.
 - The headless speech clock does the same, so the speech ends match the game.
-- The Lua-side highlights and the droid log's dialog lines are other paths and keep the local player's plot sets.
+- The Lua-side highlights are another path and keep the local player's plot sets. The Droid Log takes no story dialog lines (docs/re/DROID_LOG.md).
