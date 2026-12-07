@@ -2806,7 +2806,7 @@
 {"CommandBarComponent", "Receptor", 0x50, LedgerState::Unread, "", 0, 1},
 {"CommandBarComponent", "Toggle", 0x50, LedgerState::Consumed, "docs/re/xml_reference_index.md", 13, 1},
 {"CommandBarComponent", "Tab", 0x50, LedgerState::Consumed, "docs/re/xml_reference_index.md", 16, 1},
-{"CommandBarComponent", "Associated_Text", 0x17, LedgerState::Unread, "", 0, 1},
+{"CommandBarComponent", "Associated_Text", 0x17, LedgerState::Consumed, "", 0, 1},
 {"CommandBarComponent", "Hidden", 0x50, LedgerState::Consumed, "docs/re/xml_reference_index.md", 18, 1},
 {"CommandBarComponent", "Clear_Color", 0x50, LedgerState::Unread, "", 0, 1},
 {"CommandBarComponent", "Disabled", 0x50, LedgerState::Consumed, "docs/re/xml_reference_index.md", 11, 1},

@@ -246,6 +246,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     text_ = text;
     world_.bind(table);
     buttons_.bind(table);
+    buttons_.apply_associated_text(text);  // #698
     slot_component_.assign(48, -1);
     health_component_.assign(48, -1);
     shield_component_.assign(48, -1);

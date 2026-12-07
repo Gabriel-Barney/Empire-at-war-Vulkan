@@ -111,6 +111,10 @@ struct ButtonClick {
 class HudButtons {
 public:
     void bind(const ComponentTable& table) { table_ = &table; }
+    // #698 Associated_Text (component type +0x3c0): retail's component creation (0x349a20 [H]) looks a non-empty key up in
+    // the text table and makes it the component's text. Gives every bound component with one that text (localised by
+    // `text`; the key itself without a table or an entry, as the HUDs' other keyed texts). HUD code may replace it later.
+    void apply_associated_text(const TextDatabase* text);
     // Runtime state of a component; created on first use with hidden / disabled = the component's Hidden /
     // Disabled data (components without a runtime entry also use those).
     ButtonRuntime& state(uint32_t component);
