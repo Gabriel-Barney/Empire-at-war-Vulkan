@@ -1,5 +1,5 @@
 {
- "commit": "53ee4487",
+ "commit": "b9c6f0d3",
  "mode": "distribution",
  "scenarios": {
   "geonosis_skirmish": {
@@ -68,7 +68,7 @@
    }
   },
   "hotm_galactic": {
-   "commit": "53ee4487",
+   "commit": "b9c6f0d3",
    "references": [
     "20261108-170824-galactic-vanilla-lua",
     "20261030-061228-galactic-vanilla-lua",
@@ -121,7 +121,6 @@
     "build.ticks[REBEL_GROUND_MINING_FACILITY@KAMINO]": "PASS",
     "build.ticks[REBEL_GROUND_MINING_FACILITY@MONCALIMARI]": "PASS",
     "build.ticks[REBEL_GROUND_MINING_FACILITY@NABOO/c]": "PASS",
-    "build.ticks[REBEL_INFANTRY_SQUAD@KAMINO/n2]": "PASS",
     "build.ticks[REBEL_INFANTRY_SQUAD@KAMINO]": "PASS",
     "build.ticks[REBEL_INFANTRY_SQUAD@MONCALIMARI/c]": "PASS",
     "build.ticks[REBEL_INFANTRY_SQUAD@MONCALIMARI]": "PASS",
@@ -135,6 +134,7 @@
     "build.ticks[R_GALACTIC_TURBOLASER_TOWER_DEFENSES@YAVIN]": "PASS",
     "build.ticks[R_GROUND_BARRACKS@KAMINO]": "PASS",
     "build.ticks[R_GROUND_BARRACKS@NABOO/c]": "PASS",
+    "build.ticks[R_GROUND_BARRACKS@SHOLA]": "PASS",
     "build.ticks[R_GROUND_HEAVY_VEHICLE_FACTORY@YAVIN]": "PASS",
     "build.ticks[UNDERWORLD_DISRUPTOR_MERC_SQUAD@NALHUTTA]": "PASS",
     "build.ticks[UNDERWORLD_MDU_COMPANY@SHOLA]": "PASS",
@@ -177,7 +177,7 @@
     "outcome.planets_final[Empire]": "PASS",
     "outcome.planets_final[Rebel]": "FAIL",
     "outcome.planets_final[Underworld]": "FAIL",
-    "outcome.shola_capture_tick[Rebel]": "FAIL",
+    "outcome.shola_capture_tick[Rebel]": "PASS",
     "outcome.shola_captured[Rebel]": "PASS",
     "travel.hop_ticks[Rebel:CORELLIA->KUAT]": "PASS",
     "travel.hop_ticks[Rebel:CORELLIA->TATOOINE]": "PASS",
@@ -239,8 +239,8 @@
      "PASS": 15
     },
     "battle outcomes": {
-     "FAIL": 3,
-     "PASS": 6
+     "FAIL": 2,
+     "PASS": 7
     },
     "diagnostic": {
      "INFO": 1
