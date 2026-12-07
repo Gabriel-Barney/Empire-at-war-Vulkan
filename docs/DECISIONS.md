@@ -295,12 +295,29 @@ Gabriel, 2026-12-05 (#1178). A named exception to "Current focus: parity tiers 1
   clearance, radar footprint, `LMB + RMB` chord orbit) and its tests, fixes and refactors are in focus. The galactic
   camera, manual space altitude, trackball orbit styles, HUD compass / pivot overlays and auto-level on zoom-out stay
   deferred until the playtests (#1181, #1182) are in; each needs its own decision.
-- **Rollout:** Current Controls stays the default (`tactical_camera_mode=current`); Tactical 360 is opt-in in Camera and
-  Controls. Orbit is `Ctrl + MMB` and chord orbit is off (`chord_orbit=0`) until the Windows chord playtest (#1181)
-  decides whether `LMB + RMB` becomes Tactical 360's default orbit. Whether new profiles start in Tactical 360 is decided
-  after both playtests (#1183).
+- **Rollout:** decided after the playtests; see "Tactical camera rollout" below.
 - **Land roll:** land keeps full 360-degree yaw and roll, as "Camera and controls" says; free pitch is limited only
-  where the eye would enter the terrain (the spring arm keeps it `Min_Height_Above_Terrain` clear).
+  where the eye would enter the terrain (the spring arm keeps it `Min_Height_Above_Terrain` clear). The orbit's pitch
+  stops there too (#1182): it does not turn on under the ground while the drawn pose is lifted.
+
+## Tactical camera rollout
+
+Recommended options of #1181 and #1183, taken in an unattended run (2026-12-07) on the scripted land and space
+playtests (`ALAMO_SMOKE_CAMERA=1`, `engine/apps/game/app/app_script_camera.cpp`; evidence on #1181 and #1182).
+
+- **New profiles start in Current Controls** (`tactical_camera_mode=current`); Tactical 360 stays opt-in in Camera and
+  Controls. Existing profiles keep their saved mode.
+- **Chord orbit is on by default** (`chord_orbit=1` in a fresh profile): once Tactical 360 is chosen, `LMB + RMB`
+  orbits. It acts only in Tactical 360; Current Controls keeps retail's Both Mouse Buttons Rotate. A profile saved
+  before this keeps the `chord_orbit` it wrote.
+
+Why: the chord passed every scripted check (both press and release orders, re-press while draining, box and double-click
+selection, double-press moves, the ability palette and its targeting, focus loss), so the proposal's step-4 condition
+for making `LMB + RMB` the Tactical 360 orbit is met. The proposal keeps Current Controls as the rollout default, and
+nothing in the playtests argues for changing a retail player's first camera: the playtests were scripted, not played by
+a person, and Classic Retail (#1185) is not verified yet.
+
+Revisit if players who try Tactical 360 prefer it as the first camera, or once Classic Retail is verified.
 
 ## Current focus: parity tiers 1 and 2 only
 

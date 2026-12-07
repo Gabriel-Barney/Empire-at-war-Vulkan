@@ -1894,6 +1894,8 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                      },
                      600});
         s.push_back(step_ticks("battle settles", 30));
+        const bool camera_playtest = env_or_empty("ALAMO_SMOKE_CAMERA") == "1";  // #1181 / #1182 (app_script_camera.cpp)
+        if (camera_playtest) s.push_back(step_tactical360_on());
         // a mod can start a skirmish with no local units at all (Age of Legends' land skirmish has none in retail
         // either, modc t09 A4): select all then passes after its wait and the unit steps up to the battle end are skipped.
         auto no_units = std::make_shared<bool>(false);
@@ -1959,6 +1961,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         }, 600));
         s.push_back(step_shot(prefix + "_queued.png"));
         if (env_or_empty("ALAMO_SMOKE_NO_ABILITY_PICK") != "1") s.push_back(step_ability_pick());  // (=1: A/B check, the step moves no CRC)
+        if (camera_playtest) add_camera_playtest_steps(s, prefix);
         if (prefix == "game_skirmish") {  // P4 host: the bought fleet overflows the cap - a reserve dropped from the pad
             if (env_or_empty("ALAMO_SMOKE_REINFORCE_HOVER") == "1") s.push_back(step_reinforce_hover(prefix + "_reinforce_hover.png"));
             s.push_back(step_reinforce());

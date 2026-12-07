@@ -786,7 +786,23 @@ void TacticalCameraController::rotate_360(float dyaw, float dpitch) {
     const float up_sign = (drag_ == Drag::Rotate) ? drag_up_sign_ : (q_up(q_).z >= 0.0f ? 1.0f : -1.0f);
     CameraQuat& dst = (t_.orbit_pan_smooth_time > 0.0f && q_smoothing_) ? q_target_ : q_;
     if (dyaw != 0.0f) dst = q_mul(q_axis_angle({0.0f, 0.0f, 1.0f}, -dyaw * up_sign * kDegToRad), dst);
-    if (dpitch != 0.0f) dst = q_mul(dst, q_axis_angle({1.0f, 0.0f, 0.0f}, -dpitch * kDegToRad));
+    if (dpitch != 0.0f) {
+        const CameraQuat before = q_norm(dst);
+        dst = q_mul(dst, q_axis_angle({1.0f, 0.0f, 0.0f}, -dpitch * kDegToRad));
+        // #1182 land: the pitch stops where even the shortest spring arm would put the eye under the terrain. Without
+        // this the orientation kept turning under the ground while params_360 drew a lifted pose, and the view snapped
+        // 40-95 degrees (and the drag direction reversed) when the orbit came out on the other side. A pose that is
+        // already buried may still pitch (out of it).
+        if (land_ && height_) {
+            const float d_min = std::max({c_.near_clip * 2.0f, c_.min_height_above_terrain + 1.0f, std::min(c_.distance_min * 0.25f, 30.0f)});
+            auto buried = [&](const CameraQuat& q) {
+                bool lift = false;
+                (void)spring_arm_clear_dist(height_, look_, q_forward(q_norm(q)) * -1.0f, dist_.value, d_min, c_.min_height_above_terrain, lift);
+                return lift;
+            };
+            if (buried(dst) && !buried(before)) dst = before;
+        }
+    }
     dst = q_norm(dst);
     if (!(t_.orbit_pan_smooth_time > 0.0f && q_smoothing_)) q_target_ = q_;
     update_stable_heading();

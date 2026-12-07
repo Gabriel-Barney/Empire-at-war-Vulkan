@@ -280,10 +280,10 @@ struct CameraSettings {
     bool fleet_groups = false;
     // [port] Tactical camera rework (docs/camera-rework-proposal-v2.md): Current Controls is the rollout default;
     // Tactical 360 is opt-in, with its own LMB + RMB chord-orbit toggle (never conflicting with retail Gameplay Options).
-    // [port: Gabriel] Current Controls stays the default and chord orbit off until the #1181 playtest
-    // (docs/DECISIONS.md "Tactical camera: exception to the current focus", its Rollout row).
+    // [port] Current Controls stays the default for new profiles (#1183); chord orbit is on by default, so Tactical 360
+    // orbits with LMB + RMB once chosen (#1181). It acts only in Tactical 360. docs/DECISIONS.md "Tactical camera rollout".
     TacticalCameraMode tactical_camera_mode = TacticalCameraMode::CurrentControls;
-    bool chord_orbit = false;
+    bool chord_orbit = true;
     // [port: Gabriel 2026-12-04, #157] the last fleet cohesion the player chose in a space battle (O or the HUD line;
     // true = Tight): a new game starts with it (docs/DECISIONS.md "Fleet cohesion"). No dialog control; Loose by default.
     bool fleet_cohesion = false;
