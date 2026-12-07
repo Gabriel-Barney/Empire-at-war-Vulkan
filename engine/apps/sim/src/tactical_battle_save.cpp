@@ -66,6 +66,10 @@ private:
     void note(const T& x) {
         fields.push_back({reinterpret_cast<uintptr_t>(std::addressof(x)), sizeof(T)});
     }
+    template <class T>
+    void note(const save_io::TypeField<T>& f) {  // #144: the type field it marks, not the marker
+        note(*f.p);
+    }
 };
 
 }  // namespace
