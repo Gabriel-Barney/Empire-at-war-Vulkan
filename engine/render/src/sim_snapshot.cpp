@@ -264,6 +264,27 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             if (!parse_float(type_text(types, t, "Tread_Scroll_Rate"), v)) v = 0.167f;
             if (kTread != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, kTread)) ti.tread_scroll_rate = v;
         }
+        {  // #733 DYNAMIC_TRANSFORM (0x638050 copies type +0x2400..+0x242c into the pack)
+            static const objects::BehaviorTypeId kDynamic = objects::behavior_type_id("DYNAMIC_TRANSFORM");
+            ti.dynamic_transform = kDynamic != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, kDynamic);
+            float v = 0.0f;
+            // ledger: consumes GameObjectType.Dynamic_Transform_Delay_Seconds
+            if (parse_float(type_text(types, t, "Dynamic_Transform_Delay_Seconds"), v)) ti.dt_delay = v;
+            // ledger: consumes GameObjectType.Dynamic_Transform_Start_Scale
+            if (parse_float(type_text(types, t, "Dynamic_Transform_Start_Scale"), v)) ti.dt_start_scale = v;
+            // ledger: consumes GameObjectType.Dynamic_Transform_End_Scale
+            if (parse_float(type_text(types, t, "Dynamic_Transform_End_Scale"), v)) ti.dt_end_scale = v;
+            // ledger: consumes GameObjectType.Dynamic_Transform_Seconds
+            if (parse_float(type_text(types, t, "Dynamic_Transform_Seconds"), v)) ti.dt_seconds = v;  // a float (0x638050)
+            // ledger: consumes GameObjectType.Dynamic_Transform_Start_Color
+            const std::vector<std::string> sc = type_tokens(types, t, "Dynamic_Transform_Start_Color");
+            // ledger: consumes GameObjectType.Dynamic_Transform_End_Color
+            const std::vector<std::string> ec = type_tokens(types, t, "Dynamic_Transform_End_Color");
+            for (size_t k = 0; k < 4; ++k) {
+                if (k < sc.size() && parse_float(sc[k], v)) ti.dt_start_color[k] = v;
+                if (k < ec.size() && parse_float(ec[k], v)) ti.dt_end_color[k] = v;
+            }
+        }
         const bool laser = ti.projectile_custom_render == 1 || ti.projectile_custom_render == 2;  // no model (1 summary item 1)
         ti.ghost_last_state = types.get_bool(t, "Last_State_Visible_Under_FOW") || yes_text(type_text(types, t, "Last_State_Visible_Under_FOW"));
         ti.ghost_initial_state =

@@ -2355,6 +2355,28 @@ static void test_blob_shadows() {
         if (t4b != objects::kNone && mptl != objects::kNone)
             CHECK(real[t4b].tread_scroll_rate == 0.167f && real[mptl].tread_scroll_rate == 0.12f && real[scout].tread_scroll_rate == 0.0f);
     }
+    {  // #733 DYNAMIC_TRANSFORM from the FoC XML: Cuddles_The_Rancor (behaviour on) and its death clone (tags, no behaviour)
+        // ledger: verifies GameObjectType.Dynamic_Transform_Delay_Seconds
+        // ledger: verifies GameObjectType.Dynamic_Transform_Start_Scale
+        // ledger: verifies GameObjectType.Dynamic_Transform_End_Scale
+        // ledger: verifies GameObjectType.Dynamic_Transform_Seconds
+        // ledger: verifies GameObjectType.Dynamic_Transform_Start_Color
+        // ledger: verifies GameObjectType.Dynamic_Transform_End_Color
+        // Cuddles_The_Rancor's XML: Dynamic_Transform_Delay_Seconds 0, Dynamic_Transform_Start_Scale 0.01,
+        // Dynamic_Transform_End_Scale 0.8, Dynamic_Transform_Seconds 5, Dynamic_Transform_Start_Color and
+        // Dynamic_Transform_End_Color alpha 1.
+        const objects::TypeIndex rancor = real.find("Cuddles_The_Rancor"), clone = real.find("Cuddles_The_Rancor_Death_Clone_00"),
+                                 jabba = real.find("UMP_CINE_HOLOJABBA");
+        CHECK(rancor != objects::kNone && clone != objects::kNone && jabba != objects::kNone);
+        if (rancor != objects::kNone && clone != objects::kNone && jabba != objects::kNone) {
+            const render::SnapshotTypeInfo& c = real[rancor];
+            CHECK(c.dynamic_transform && c.dt_delay == 0.0f && c.dt_start_scale == 0.01f && c.dt_end_scale == 0.8f && c.dt_seconds == 5.0f &&
+                  c.dt_start_color[3] == 1.0f && c.dt_end_color[0] == 1.0f);
+            CHECK(!real[clone].dynamic_transform && !real[scout].dynamic_transform && real[scout].dt_start_color[0] == 1.0f);
+            CHECK(real[jabba].dynamic_transform && real[jabba].dt_delay == 0.1f && real[jabba].dt_seconds == 120.0f &&
+                  real[jabba].dt_start_color[3] == 0.9f && real[jabba].dt_start_scale == 1.75f);
+        }
+    }
     {  // mcx4 t15 (legacy docs/re/MCX4_T15_RE_ANSWERS.md): Exclude_From_Distance_Fade (Prop_Rock_Cluster_02 true) -> no fade cull
         // ledger: verifies GameObjectType.Exclude_From_Distance_Fade
         const objects::TypeIndex rock = real.find("Prop_Rock_Cluster_02");
@@ -2420,6 +2442,48 @@ static void test_blob_shadows() {
     }
     CHECK(with_blob >= 250 && blob_at_on >= 20 && blob_at_on < with_blob);
     std::printf("blob shadows: %u types with Blob_Shadow_Material_Name, %u draw a blob at Shadow detail On\n", with_blob, blob_at_on);
+}
+
+// #733 DYNAMIC_TRANSFORM (0x638050 / 0x638100): the pack starts at the start colour / scale, waits (int)(30 x delay) ticks,
+// then springs the colour (smooth time Dynamic_Transform_Seconds) and the scale (1 s); the scale replaces the type's and
+// the colour multiplies LIGHT_SCALE.
+static void test_dynamic_transform() {
+    const std::string dir = (fs::temp_directory_path() / "alamo_render_r5_tests").string();
+    std::string err;
+    const auto w = render::make_synthetic_sim_world(dir, &err);
+    CHECK(w != nullptr);
+    if (!w) return;
+    render::SnapshotTypeTable table;
+    table.build(w->types, objects::ModeKind::Land);
+    CHECK(!table[0].dynamic_transform);
+    const float c0[4] = {1.0f, 0.0f, 0.0f, 1.0f}, c1[4] = {0.0f, 0.0f, 1.0f, 0.5f};
+    table.set_dynamic_transform(0, 0.1f, 0.5f, 1.0f, 2.0f, c0, c1);  // 3 ticks of delay
+    render::GpuModel gm;
+    gm.asset = three_bone_model();
+    gm.mesh_hidden.assign(3, 0);
+    FakeModels models;
+    models.model = &gm;
+    render::SimInstanceBuilder b(table);
+    render::InterpolatedFrame f;
+    f.tick = 1;
+    f.objects = {sobj(9, 0)};
+    std::vector<render::Instance> main, bg;
+    render::SimInstanceStats st;
+    const auto col_len = [&]() {
+        const assets::Mat3x4& m = main[0].transform;
+        return std::sqrt(m.m[0][0] * m.m[0][0] + m.m[1][0] * m.m[1][0] + m.m[2][0] * m.m[2][0]);
+    };
+    b.build(f, models, main, bg, &st);
+    CHECK(main.size() == 1 && std::fabs(col_len() - 0.5f) < 1e-5f && main[0].light_scale.x == 1.0f && main[0].light_scale.y == 0.0f &&
+          main[0].light_scale.z == 0.0f && st.dynamic_transformed == 1);
+    f.tick = 4;  // the three delay ticks: nothing moves
+    b.build(f, models, main, bg, &st);
+    CHECK(std::fabs(col_len() - 0.5f) < 1e-5f && main[0].light_scale.x == 1.0f);
+    f.tick = 14;  // ten spring ticks
+    b.build(f, models, main, bg, &st);
+    const double sc = ref_spring(0.5, 1.0, 1.0, 10), r = ref_spring(1.0, 0.0, 2.0, 10), a = ref_spring(1.0, 0.5, 2.0, 10);
+    CHECK(std::fabs(col_len() - sc) < 1e-4 && std::fabs(main[0].light_scale.x - r) < 1e-4 && std::fabs(main[0].light_scale.z - (1.0 - r)) < 1e-4 &&
+          std::fabs(main[0].light_scale.w - a) < 1e-4 && sc > 0.5 && sc < 1.0 && r < 1.0);
 }
 
 // Lua Show_Emitter's particle prefix groups (BKX1_RENDER_RE §1.1) through the builder's emitter source.
@@ -2704,6 +2768,7 @@ int main() {
     test_oi_snapshot();
     test_builder();
     test_script_emitters();
+    test_dynamic_transform();
     test_shield_look();
     test_tread_scroll();
     test_occlusion_silhouette();
