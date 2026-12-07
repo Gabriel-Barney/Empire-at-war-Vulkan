@@ -25,6 +25,7 @@
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_system.hpp"
+#include "alamo/audio/game_audio.hpp"  // #49 UnitSounds
 #endif
 #ifdef ALAMO_GAME_HAVE_LUA_AUDIO
 #include "alamo/lua/presentation.hpp"  // aud8 t05
@@ -2500,7 +2501,37 @@ void test_cinematic_engine_loop() {
 #endif
 }
 
+// #49: the host reads SFXEvent_Ambient_Moving's delays from the type table (the fighters' fly-bys: 5-10 s). They were
+// left at 0, so every moving fighter restarted its fly-by every frame (a space skirmish logged 34937 fly-by starts and
+// 205412 voiceless cycles).
+void test_ambient_moving_delays_49() {
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>F.xml</File></L>");
+    files.add("Data\\XML\\F.xml", R"(<?xml version="1.0"?>
+<SpaceUnits>
+  <SpaceUnit Name="Fighter"><SFXEvent_Ambient_Moving> Fly_By </SFXEvent_Ambient_Moving>
+    <SFXEvent_Ambient_Moving_Min_Delay_Seconds> 5 </SFXEvent_Ambient_Moving_Min_Delay_Seconds>
+    <SFXEvent_Ambient_Moving_Max_Delay_Seconds> 10 </SFXEvent_Ambient_Moving_Max_Delay_Seconds></SpaceUnit>
+  <SpaceUnit Name="Quiet"/>
+</SpaceUnits>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    const objects::TypeIndex fighter = types.resolve_name("Fighter"), quiet = types.resolve_name("Quiet");
+    CHECK(fighter != objects::kNone && quiet != objects::kNone);
+#ifdef ALAMO_GAME_HAVE_AUDIO
+    const audio::UnitSounds f = GameAudioHost::type_sounds(types, fighter);
+    CHECK(f.ambient_moving.find("Fly_By") != std::string::npos);
+    CHECK(f.ambient_moving_min_seconds == 5.0f && f.ambient_moving_max_seconds == 10.0f);
+    const audio::UnitSounds q = GameAudioHost::type_sounds(types, quiet);
+    CHECK(q.ambient_moving.empty() && q.ambient_moving_min_seconds == 0.0f && q.ambient_moving_max_seconds == 0.0f);
+#endif
+}
+
 int main() {
+    test_ambient_moving_delays_49();  // #49
     test_delayed_fire_sounds();  // trl2 t08
     test_cinematic_engine_loop();  // #564
     test_object_sfx_t05();

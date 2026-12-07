@@ -25,6 +25,7 @@
 #include <filesystem>
 
 #include "alamo/assets/texture.hpp"
+#include "alamo/audio/audio_system.hpp"  // ALAMO_AUDIO_LOG
 #include "alamo/core/bytes.hpp"  // write_text_file
 #include "alamo/crash/crash_handler.hpp"
 #include "alamo/data/values.hpp"  // parse_floats
@@ -444,7 +445,9 @@ bool App::init() {
         const sim::TacticalBattle* b = session_ ? session_->battle() : nullptr;
         return b && b->fog_object_hidden(local_player(), static_cast<objects::ObjectId>(object), false);
     });
-    audio_.set_log_limit(kGameAudioLogLimit);  // [port] the newest few thousand events only (GameAudioHost::set_log_limit)
+    // [port] the newest few thousand events only (GameAudioHost::set_log_limit); ALAMO_AUDIO_LOG=<file> (#49 / #379 playtests by
+    // log) keeps every event and writes the log to <file> when the run ends.
+    audio_.set_log_limit(env_or_empty("ALAMO_AUDIO_LOG").empty() ? kGameAudioLogLimit : static_cast<size_t>(-1));
     ui_.gui.set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
     if (live_input()) ui_.gui.set_clipboard([] { return clipboard_text(); }, [](std::u32string_view t) { set_clipboard_text(t); });
     ui_.galactic_hud.set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
@@ -552,6 +555,11 @@ int App::run() {
             if (!opt_.profile_out.empty() && !write_text_file(opt_.profile_out, text))  // #137: a UTF-8 path
                 std::fprintf(stderr, "cannot write %s\n", opt_.profile_out.c_str());
         }
+    }
+    if (const std::string path = env_or_empty("ALAMO_AUDIO_LOG"); !path.empty()) {  // #49 / #379: the whole audio event log
+        const alamo::audio::AudioSystem* as = audio_.system();
+        if (!as || !write_text_file(path, as->log_text())) std::fprintf(stderr, "cannot write the audio log %s\n", path.c_str());
+        else std::printf("audio log: %zu events written to %s\n", as->log().size(), path.c_str());
     }
     int rc = bench_active() ? bench_finish() : 0;
     if (!script_.empty()) {
