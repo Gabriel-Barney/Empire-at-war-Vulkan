@@ -702,7 +702,7 @@ CampaignMenu build_campaign_menu(std::span<const data::CampaignDef* const> sorte
         // IDD_SELECT_TUTORIAL_DIALOG's opener (0xe4300 [H]) lists the single-player campaigns 0x478f90 returns (one per
         // Campaign_Set) whose Tutorial bool (+0x260, code 0x0) is set. FoC's tutorials all set it; Thrawn's Revenge's
         // GCMenu_Rebel (set GCMenu) sets it too: the mod's Galactic Conquest button is IDC_MAIN_MENU_TUTORIAL.
-        if (bool_field(*c, "Tutorial", false)) {
+        if (bool_field(*c, "Tutorial", false)) {  // [port-text: an XML tag name, not shown]
             add(m.tutorials, *c, set, faction, custom);
             continue;
         }
