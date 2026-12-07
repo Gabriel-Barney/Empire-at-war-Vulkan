@@ -114,16 +114,17 @@ void test_mod(const std::string& foc) {
                               "\"limits\":", "\"grade\":"})
             CHECK(contains(js, k));
         CHECK(r.grade.grade == "G1");
-        // ModObjects.xml sets Ignore_For_Reoptimization (a stored tag, ledger; #733 made Shield_Sub_Mesh consumed; mcx4 marked Size_Value retail-unused): an honour gap from the mod's file that blocks G3's
+        // ModObjects.xml sets Walker_Acceleration_Magic_Number (a stored tag, ledger; #733 made Shield_Sub_Mesh consumed; mcx4 marked Size_Value retail-unused;
+        // #77 made Ignore_For_Reoptimization consumed, so it is no gap now): an honour gap from the mod's file that blocks G3's
         // static part; Fires_Forward = No is the default, so it is no gap.
         const auto gap = std::find_if(r.honour_gaps.begin(), r.honour_gaps.end(),
-                                      [](const alamo::game::HonourGap& g) { return g.cls == "GameObjectType" && g.tag == "Ignore_For_Reoptimization"; });
+                                      [](const alamo::game::HonourGap& g) { return g.cls == "GameObjectType" && g.tag == "Walker_Acceleration_Magic_Number"; });
         CHECK(gap != r.honour_gaps.end() && gap->in_mod && gap->uses == 1 && gap->state == "stored");
         CHECK(gap != r.honour_gaps.end() && icontains(gap->first_file, "ModObjects.xml"));
         CHECK(std::none_of(r.honour_gaps.begin(), r.honour_gaps.end(),
-                           [](const alamo::game::HonourGap& g) { return g.tag == "Fires_Forward"; }));
+                           [](const alamo::game::HonourGap& g) { return g.tag == "Fires_Forward" || g.tag == "Ignore_For_Reoptimization"; }));
         CHECK(!r.grade.g3_static && !r.grade.blocking.empty());
-        CHECK(r.issues.find(alamo::IssueKind::HonourGap, "GameObjectType.Ignore_For_Reoptimization", gap != r.honour_gaps.end() ? gap->first_file : "") != nullptr);
+        CHECK(r.issues.find(alamo::IssueKind::HonourGap, "GameObjectType.Walker_Acceleration_Magic_Number", gap != r.honour_gaps.end() ? gap->first_file : "") != nullptr);
         CHECK(contains(js, "\"result\": \"ok\""));
         CHECK(contains(js, "\"errors\": 0"));
         CHECK(contains(js, "\"added\": 5"));
