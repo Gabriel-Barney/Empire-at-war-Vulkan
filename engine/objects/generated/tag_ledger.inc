@@ -1793,7 +1793,7 @@
 {"HardPoint", "Turret_Bone_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 41, 1},
 {"HardPoint", "Barrel_Bone_Name", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 33, 1},
 {"HardPoint", "Requires_Manual_Target_Assignment", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
-{"HardPoint", "Manual_Hardpoint_Firing_Cooldown_Secs", 0x8, LedgerState::Unread, "docs/re/xml_reference_index.md", 1, 1},
+{"HardPoint", "Manual_Hardpoint_Firing_Cooldown_Secs", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"HardPoint", "Allows_Special_Weapon_Use", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 2, 1},
 {"HardPoint", "Blast_Ability_Fire_Projectile_Type", 0x1d, LedgerState::Consumed, "docs/re/xml_reference_index.md", 1, 1},
 {"HardPoint", "Text_ID", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 6720, 1},

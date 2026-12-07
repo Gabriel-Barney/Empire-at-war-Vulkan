@@ -114,6 +114,12 @@ void test_turret_slew() {
         }
         CHECK_NEAR(t.yaw(), 0.0, 1.0e-3);
     }
+    {   // #685 row 4 (0x285d70 [H]): the manual-shot stamp is int(FPS x Manual_Hardpoint_Firing_Cooldown_Secs) frames.
+        HardpointDesc hd;
+        CHECK(hd.manual_fire_cooldown_frames(30) == 0);
+        hd.manual_fire_cooldown_secs = 25;
+        CHECK(hd.manual_fire_cooldown_frames(30) == 750);
+    }
     {   // [port] Requires_Manual_Target_Assignment: the weapon's target stands in for the manual target (no cone test).
         TurretWorld t(true, 60.0f, 25.0f, true);
         t.w.add(2, 1, 1, at_bearing(90.0f, 500.0f));  // outside the 60 extent: aim clamped to 60
