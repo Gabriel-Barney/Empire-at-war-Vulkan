@@ -529,9 +529,19 @@ ScriptStep step_encyclopedia(std::string name) {
                             *aimed = true;
                         }
                     } else if (a.screen() == Screen::Galactic) {
+                        // #700: only revealed planets: an unrevealed one shows no pop-up (#1030, 0x2e2910 [H]), and
+                        // EAW-Remake's Web Way opens with its first planets unrevealed.
+                        const galactic::GalacticSim* g = a.session() ? a.session()->galaxy() : nullptr;
+                        auto revealed = [g](uint32_t id) {
+                            if (!g) return true;
+                            for (size_t i = 0; i < g->planets().size(); ++i)
+                                if (static_cast<uint32_t>(g->store().id(g->planets()[i].object)) == id)
+                                    return g->planet_revealed_raw(static_cast<PlanetIndex>(i));
+                            return true;
+                        };
                         std::vector<ui::PickSphere> planets;
                         for (const ui::PickSphere& s : a.galactic_view().pick_items())
-                            if (s.kind == ui::PickKind::Planet) planets.push_back(s);
+                            if (s.kind == ui::PickKind::Planet && revealed(s.id)) planets.push_back(s);
                         if (!planets.empty()) {
                             const ui::PickSphere& s = planets[*aims % planets.size()];
                             a.galactic_camera().set_look_at(s.center);
@@ -762,13 +772,19 @@ ScriptStep step_select_all(std::shared_ptr<bool> none = nullptr) {
 }
 
 // Battle: aim the camera at the nearest enemy unit, then right-click it (Attack).
-ScriptStep step_attack_enemy(bool shift = false) {
+// #701: a mod's battle can open with no enemy the local player sees (Age of Legends' _MP_SPACE_GEONOSIS skirmish): after
+// kNoEnemyFrames with none, a note, `no_enemy` set and the step done; the steps that need the attack check the flag. The
+// shift (queued) click is skipped at once when the first click found none.
+constexpr int kNoEnemyFrames = 450;
+ScriptStep step_attack_enemy(const std::shared_ptr<bool>& no_enemy, bool shift = false) {
+    auto waited = std::make_shared<int>(0);
     auto st = std::make_shared<ClickState>();
     auto target = std::make_shared<uint32_t>(0);
     auto px = std::make_shared<std::pair<int32_t, int32_t>>(0, 0);
     auto settle = std::make_shared<int>(0);
     auto probe = std::make_shared<int32_t>(0);
-    return {shift ? "shift+right-click an enemy" : "right-click an enemy", [st, target, px, settle, shift, probe](AppProbe& a, ui::InputFrame& f) {
+    return {shift ? "shift+right-click an enemy" : "right-click an enemy", [st, target, px, settle, shift, probe, no_enemy, waited](AppProbe& a, ui::InputFrame& f) {
+                if (*no_enemy) return true;
                 if (!a.session() || !a.battle_view().active() || a.screen() != Screen::Battle) return false;
                 const render::InterpolatedFrame& fr = a.battle_view().frame();
                 const render::SnapshotObject* t = nullptr;
@@ -782,7 +798,16 @@ ScriptStep step_attack_enemy(bool shift = false) {
                         t = &o;
                         break;
                     }
-                if (!t) return false;
+                if (!t) {
+                    if (*target == 0 && ++*waited >= kNoEnemyFrames) {
+                        *no_enemy = true;
+                        a.control().notes.push_back("enemy click: no enemy the local player sees after " + std::to_string(*waited) +
+                                                    " frames: the attack checks are skipped");
+                        std::printf("script: enemy click - no visible enemy after %d frames, attack checks skipped\n", *waited);
+                        return true;
+                    }
+                    return false;
+                }
                 if (*target == 0) {
                     *target = static_cast<uint32_t>(t->id);
                     a.battle_camera().jump_to({t->position.x, t->position.y, 0.0f});
@@ -873,6 +898,25 @@ void gate_steps(std::vector<ScriptStep>& s, size_t from, const std::shared_ptr<b
     for (size_t k = from; k < s.size(); ++k) {
         auto run = std::move(s[k].run);
         s[k].run = [skip, run](AppProbe& a, ui::InputFrame& f) { return *skip || run(a, f); };
+    }
+}
+
+// #701: the unit steps from `from` on are skipped once the battle-end screen is up (a mod's tiny opening battle, Age of
+// Legends' 1 X-wing against 2 Viragos, can end before them); one note when that happens.
+void gate_battle_over(std::vector<ScriptStep>& s, size_t from) {
+    auto noted = std::make_shared<bool>(false);
+    for (size_t k = from; k < s.size(); ++k) {
+        auto run = std::move(s[k].run);
+        std::string name = s[k].name;
+        s[k].run = [noted, run, name](AppProbe& a, ui::InputFrame& f) {
+            if (!a.battle_end_open()) return run(a, f);
+            if (!*noted) {
+                *noted = true;
+                a.control().notes.push_back("the battle ended before '" + name + "': the remaining unit steps are skipped");
+                std::printf("script: battle ended before '%s', remaining unit steps skipped\n", name.c_str());
+            }
+            return true;
+        };
     }
 }
 
@@ -1496,6 +1540,7 @@ ScriptStep step_galactic_move(bool drag) {
         uint64_t refused0 = 0;
         int drag_frame = 0;
         ClickState click;
+        int retries = 0;  // #701: fleets lost to an enemy attack before they arrived
     };
     auto st = std::make_shared<State>();
     return {drag ? "galactic move by drag" : "galactic move by click", [st, drag](AppProbe& a, ui::InputFrame& f) {
@@ -1576,6 +1621,17 @@ ScriptStep step_galactic_move(bool drag) {
                     return true;
                 }
                 if (!store.alive(st->member)) {
+                    // #701: an aggressive mod AI (Age of Legends) can destroy the fleet before it arrives: the step picks
+                    // another fleet, up to 3 times, with a note; then it fails.
+                    if (st->retries < 3) {
+                        const int retries = st->retries + 1;
+                        std::printf("script: the moving fleet's unit died: another fleet (retry %d)\n", retries);
+                        a.control().notes.push_back("galactic move: fleet " + std::to_string(st->fleet) +
+                                                    " was destroyed before it arrived, another fleet moved");
+                        *st = State{};
+                        st->retries = retries;
+                        return false;
+                    }
                     std::fprintf(stderr, "script: the moving fleet's unit died\n");
                     a.control().failed = true;
                     return true;
@@ -1841,6 +1897,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         // a mod can start a skirmish with no local units at all (Age of Legends' land skirmish has none in retail
         // either, modc t09 A4): select all then passes after its wait and the unit steps up to the battle end are skipped.
         auto no_units = std::make_shared<bool>(false);
+        auto no_enemy = std::make_shared<bool>(false);
         s.push_back(step_select_all(no_units));
         const size_t unit_steps = s.size();
         s.push_back(step_ticks("selection drained", 3));
@@ -1849,8 +1906,10 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_encyclopedia("encyclopedia over a unit"));
         s.push_back(step_shot(prefix + "_encyclopedia.png"));
         if (env_or_empty("ALAMO_SMOKE_SCREENS") == "1") s.push_back(step_unit_tooltip(prefix + "_screen_tooltip.png"));
-        s.push_back(step_attack_enemy());
-        s.push_back(step_wait("attack routed into the battle", [](AppProbe& a) { return a.session() && a.session()->order_stats().attacks >= 1; }, 600));
+        s.push_back(step_attack_enemy(no_enemy));
+        s.push_back(step_wait("attack routed into the battle", [no_enemy](AppProbe& a) {
+            return *no_enemy || (a.session() && a.session()->order_stats().attacks >= 1);
+        }, 600));
         s.push_back(step_ticks("battle runs", 60));
         s.push_back(step_wait("camera on the local units", [](AppProbe& a) {
             camera_on_local_units(a);
@@ -1884,10 +1943,10 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         }, 600));
         // Queueable actions: shift+right-click an enemy (queued attack), then shift+right-click the ground (queued move);
         // the HUD shows the selected units' queue markers.
-        s.push_back(step_attack_enemy(true));
+        s.push_back(step_attack_enemy(no_enemy, true));
         s.push_back(step_move_ground(true));
-        s.push_back(step_wait("queued orders routed", [](AppProbe& a) {
-            return a.session() && a.session()->order_stats().attacks >= 2 && a.session()->order_stats().moves >= 2;
+        s.push_back(step_wait("queued orders routed", [no_enemy](AppProbe& a) {
+            return a.session() && (*no_enemy || a.session()->order_stats().attacks >= 2) && a.session()->order_stats().moves >= 2;
         }, 600));
         s.push_back(step_wait("queue markers shown", [](AppProbe& a) {
             if (a.queues().empty()) return false;
@@ -1911,6 +1970,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             s.push_back(step_shot(prefix + "_combat.png"));
         }
         gate_steps(s, unit_steps, no_units);
+        gate_battle_over(s, unit_steps);
         // Battle end (time limit): the battle-end screen, then Continue.
         s.push_back(step_wait("battle-end screen", [](AppProbe& a) { return a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd); }, 20000));
         s.push_back(step_shot(prefix + "_battle_end.png"));
