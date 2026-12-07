@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/type_remap.hpp"
 #include "alamo/tactical/hangar/contents.hpp"
 #include "alamo/tactical/hangar/engine_loops.hpp"
 #include "alamo/tactical/hangar/hangar_system.hpp"
@@ -47,7 +48,7 @@ BuildOrder get_order(ByteReader& r) {
     o.id = r.u32();
     o.player = r.i32();
     o.builder = r.i32();
-    o.type = r.i32();
+    o.type = read_type_index_i32(r);  // #144: through the active remap
     o.total_frames = r.u32();
     o.frames_left = r.u32();
     o.issued = r.u32();
@@ -122,7 +123,7 @@ bool HangarSystem::read(ByteReader& r) {
         if (!r.count(m, 16)) return false;
         c.entries.resize(m);
         for (Entry& e : c.entries) {
-            e.type = r.i32();
+            e.type = read_type_index_i32(r);  // #144: through the active remap
             e.live = r.i32();
             e.max = r.i32();
             e.remaining = r.i32();
@@ -133,7 +134,7 @@ bool HangarSystem::read(ByteReader& r) {
         for (Spawned& s : c.spawned) {
             s.id = r.i32();
             s.serial = r.u32();
-            s.type = r.i32();
+            s.type = read_type_index_i32(r);  // #144: through the active remap
             s.entry = r.i32();
             s.spent = r.u8();
             if (!r.ok() || s.entry < -1 || s.entry >= entries) return false;
@@ -146,7 +147,7 @@ bool HangarSystem::read(ByteReader& r) {
         q.serial = r.u32();
         q.carrier = r.i32();
         q.owner = r.i32();
-        q.type = r.i32();
+        q.type = read_type_index_i32(r);  // #144: through the active remap
         q.entry = r.i32();
         q.from_pending = r.boolean();
         q.bay = r.i32();
@@ -252,7 +253,7 @@ bool TacticalProduction::read(ByteReader& r) {
         if (!r.count(m, 8)) return false;
         l.resize(m);
         for (auto& [type, k] : l) {
-            type = r.i32();
+            type = read_type_index_i32(r);  // #144: through the active remap
             k = r.u32();
         }
     }

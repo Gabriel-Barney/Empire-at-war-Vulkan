@@ -1,9 +1,9 @@
-#include "alamo/objects/type_remap.hpp"
+#include "alamo/core/type_remap.hpp"
 
 #include <string_view>
 #include <unordered_map>
 
-namespace alamo::objects {
+namespace alamo {
 
 namespace {
 thread_local const std::span<const uint32_t>* g_active = nullptr;
@@ -26,8 +26,8 @@ TypeRemapScope::~TypeRemapScope() { g_active = prev_; }
 const std::span<const uint32_t>* active_type_remap() noexcept { return g_active; }
 
 uint32_t remap_type_index(uint32_t saved) noexcept {
-    if (saved == kNone || !g_active) return saved;
+    if (saved == kTypeIndexNone || !g_active) return saved;
     return saved < g_active->size() ? (*g_active)[saved] : kRemapGone;
 }
 
-}  // namespace alamo::objects
+}  // namespace alamo

@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/type_remap.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/combat/modifiers.hpp"
 #include "alamo/tactical/combat/weather.hpp"
@@ -563,7 +564,7 @@ bool CombatSystem::read(ByteReader& r) {
         e.id = r.i32();
         e.killer = r.i32();
         e.kind = r.u8();
-        e.death_clone = r.i32();
+        e.death_clone = read_type_index_i32(r);  // #144: through the active remap
         e.clone_key = r.i32();
         e.death_projectile = r.i32();
         e.spin_away = r.boolean();
@@ -577,8 +578,8 @@ bool CombatSystem::read(ByteReader& r) {
         const uint8_t kind = r.u8();
         e.owner_dying = r.boolean();
         e.last_of_kind = r.boolean();
-        e.explosion_type = r.i32();
-        e.breakoff_type = r.i32();
+        e.explosion_type = read_type_index_i32(r);  // #144: through the active remap
+        e.breakoff_type = read_type_index_i32(r);
         if (!r.ok() || kind > static_cast<uint8_t>(HardpointKind::DummyArt)) return false;
         e.kind = static_cast<HardpointKind>(kind);
     }
@@ -639,7 +640,7 @@ bool CombatSystem::read(ByteReader& r) {
     std::vector<SurvivorEvent> survivors(n);
     for (SurvivorEvent& e : survivors) {
         e.dead = r.i32();
-        e.type = r.i32();
+        e.type = read_type_index_i32(r);  // #144: through the active remap
         e.owner = r.i32();
         e.position = get_vec3<Vec3>(r);
         e.facing = get_vec3<Vec3>(r);

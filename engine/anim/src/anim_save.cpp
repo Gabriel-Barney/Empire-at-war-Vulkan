@@ -7,6 +7,7 @@
 #include "alamo/anim/anim_behaviors.hpp"
 #include "alamo/anim/anim_state.hpp"
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/type_remap.hpp"
 #include "alamo/core/hash.hpp"
 
 namespace alamo::anim {
@@ -258,7 +259,7 @@ bool AnimBehaviors::read(ByteReader& r) {
         c.phase_end = r.u64();
         c.persist_frames = r.u64();
         c.fade_frames = r.u64();
-        c.info.object_type = r.u32();
+        c.info.object_type = read_type_index(r);  // #144: through the active remap
         c.info.owner = r.i32();
         for (float& v : c.info.position) v = r.f32();
         for (float& v : c.info.facing) v = r.f32();
