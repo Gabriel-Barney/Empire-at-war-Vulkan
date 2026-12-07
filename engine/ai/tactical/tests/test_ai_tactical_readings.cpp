@@ -411,6 +411,7 @@ static void test_service_timing() {
 // not moving (0x39ade0): Harass_Enemy_Exclusion_Range (type +0x204c) / Avoid_Enemy_Exclusion_Range (+0x2050). Harass moves to enemy + normalize(map_centre - enemy) x the enemy's weapon range (0x3749d0),
 // clamped to the map box (mode +0x208).
 // ledger: verifies GameObjectType.Harass_Enemy_Exclusion_Range
+// ledger: verifies GameObjectType.Avoid_Enemy_Exclusion_Range
 static void test_exclusion_ranges() {
     CHECK(exclusion_active(300.0f, false));
     CHECK(!exclusion_active(300.0f, true));  // a movement order in progress

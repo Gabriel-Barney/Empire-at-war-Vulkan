@@ -115,7 +115,7 @@ void test_mod(const std::string& foc) {
             CHECK(contains(js, k));
         CHECK(r.grade.grade == "G1");
         // ModObjects.xml sets Walker_Acceleration_Magic_Number (a stored tag, ledger; #733 made Shield_Sub_Mesh consumed; mcx4 marked Size_Value retail-unused;
-        // #77 made Ignore_For_Reoptimization consumed, so it is no gap now): an honour gap from the mod's file that blocks G3's
+        // #687 marked Ignore_For_Reoptimization retail-unused, so it is no gap now): an honour gap from the mod's file that blocks G3's
         // static part; Fires_Forward = No is the default, so it is no gap.
         const auto gap = std::find_if(r.honour_gaps.begin(), r.honour_gaps.end(),
                                       [](const alamo::game::HonourGap& g) { return g.cls == "GameObjectType" && g.tag == "Walker_Acceleration_Magic_Number"; });
