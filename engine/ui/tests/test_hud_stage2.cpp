@@ -843,6 +843,56 @@ void test_wrap() {
     CHECK2(mb.lines == 2 && near2(mb.height, tb.height));
 }
 
+// ledger: verifies CommandBarComponent.Offset_Render
+void test_offset_render_lines() {
+    // docs/re/OFFSET_RENDER.md: retail draws a text with line breaks as clones of the component, line k at render offset
+    // (0, k x line height); 0x34e280 / 0x34f1b0 add that offset only with Offset_Render [H]. bm_text_steal (FoC True)
+    // stacks its lines; a component without the flag draws every line on the first.
+    static const char* kXml = R"(<?xml version="1.0"?>
+<CommandBarComponents>
+  <CommandBarComponent Name="bm_text_steal"><Type>TextButton</Type><Font_Name>EmpireAtWar-Medium</Font_Name>
+    <Font_Point_Size>9</Font_Point_Size><Offset_Render>True</Offset_Render><Base_Layer>7</Base_Layer></CommandBarComponent>
+  <CommandBarComponent Name="text_flat"><Type>TextButton</Type><Font_Name>EmpireAtWar-Medium</Font_Name>
+    <Font_Point_Size>9</Font_Point_Size><Offset_Render>False</Offset_Render><Base_Layer>7</Base_Layer></CommandBarComponent>
+  <CommandBarComponent Name="text_unset"><Type>TextButton</Type><Font_Name>EmpireAtWar-Medium</Font_Name>
+    <Font_Point_Size>9</Font_Point_Size><Base_Layer>7</Base_Layer></CommandBarComponent>
+</CommandBarComponents>)";
+    ComponentTable t;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(kXml), "offset_render.xml");
+    CHECK2(doc.ok());
+    if (!doc.ok()) return;
+    t.parse(doc.root());
+    CHECK2(t.get("bm_text_steal") && t.get("bm_text_steal")->offset_render && !t.get("text_flat")->offset_render &&
+           !t.get("text_unset")->offset_render);
+    const TextureAtlas atlas = stage2_atlas();
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    const HudCanvas cv = HudCanvas::make(1024, 768);
+    HudButtons b;
+    b.bind(t);
+    // The distinct glyph-row centres (canvas Y) of the drawn text.
+    const auto rows = [&](const char* name) {
+        const auto c = static_cast<uint32_t>(t.find(name));
+        b.state(c).text = U"ab\ncd\nef";
+        HudDrawList dl;
+        b.draw(dl, atlas, &fonts, cv, c, {0, 0}, {}, 1, 1.0);
+        std::vector<float> ys;
+        for (const HudQuad& q : dl.items(7, HudList::Text)) {
+            const float y = 0.5f * (q.min.y + q.max.y);
+            if (std::none_of(ys.begin(), ys.end(), [&](float v) { return std::fabs(v - y) < 0.5f; })) ys.push_back(y);
+        }
+        std::sort(ys.begin(), ys.end());
+        return std::make_pair(ys, dl.items(7, HudList::Text).size());
+    };
+    const auto [stacked, n_stacked] = rows("bm_text_steal");
+    const auto [flat, n_flat] = rows("text_flat");
+    const auto [unset, n_unset] = rows("text_unset");
+    CHECK2(n_stacked == 6 && n_flat == 6 && n_unset == 6);  // two glyphs per line, every line drawn
+    CHECK2(stacked.size() == 3 && flat.size() == 1 && unset.size() == 1);
+    if (stacked.size() == 3) CHECK2(std::fabs((stacked[2] - stacked[1]) - (stacked[1] - stacked[0])) < 0.01f && stacked[1] > stacked[0]);
+    if (stacked.size() == 3 && flat.size() == 1) CHECK2(std::fabs(stacked[2] - flat[0]) < 0.01f);  // line 0 at the anchor
+}
+
 // ------------------------------------------------------------------------------------------- buttons
 void test_buttons() {
     const ComponentTable t = stage2_table();
@@ -2958,6 +3008,7 @@ int run_stage2_tests() {
 #endif
     test_hotkeys();
     test_wrap();
+    test_offset_render_lines();
     test_buttons();
     test_radar();
     test_markers();

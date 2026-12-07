@@ -2838,7 +2838,7 @@
 {"CommandBarComponent", "Snap_Location", 0x50, LedgerState::Verified, "docs/re/xml_reference_index.md", 115, 1},
 {"CommandBarComponent", "Blink_Duration", 0x8, LedgerState::Consumed, "docs/re/xml_reference_index.md", 12, 1},
 {"CommandBarComponent", "Scale_Duration", 0x8, LedgerState::Verified, "docs/re/xml_reference_index.md", 115, 1},
-{"CommandBarComponent", "Offset_Render", 0x50, LedgerState::Unread, "docs/re/xml_reference_index.md", 110, 1},
+{"CommandBarComponent", "Offset_Render", 0x50, LedgerState::Verified, "docs/re/xml_reference_index.md", 110, 1},
 {"CommandBarComponent", "Blink_Fade", 0x50, LedgerState::Consumed, "docs/re/xml_reference_index.md", 4, 1},
 {"CommandBarComponent", "No_Hidden_Collision", 0x50, LedgerState::Consumed, "docs/re/xml_reference_index.md", 169, 1},
 {"CommandBarComponent", "Manual_Offset", 0x50, LedgerState::Consumed, "docs/re/xml_reference_index.md", 12, 1},
