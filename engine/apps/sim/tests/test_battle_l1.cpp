@@ -218,7 +218,7 @@ std::unique_ptr<Data> make_data(const char* folder = "alamo_sim_l1_tests", const
     write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
     write_file(x / "CampaignFiles.xml", "<CampaignFiles></CampaignFiles>\n");
     write_file(x / "WeatherScenarios.xml", "<Weather_Scenarios><Weather_Scenario name=\"Rain_Test\"><Phase name=\"CLEAR\"><Emitter_Intensity>0.0</Emitter_Intensity><Duration>4</Duration><Ease_Out_Duration>2</Ease_Out_Duration></Phase><Phase name=\"RAIN\"><Emitter_Intensity>1.0</Emitter_Intensity><Duration>6</Duration><Ease_Out_Duration>2</Ease_Out_Duration></Phase></Weather_Scenario></Weather_Scenarios>\n");
-    write_file(x / "WeatherModifiers.xml", "<WeatherModifies><WeatherModifier name=\"rain\"><Sight_Range_Modifier name=\"Infantry\">0.5f</Sight_Range_Modifier><Weapon_Accuracy_Modifier name=\"Bomb\">0.4f</Weapon_Accuracy_Modifier></WeatherModifier></WeatherModifies>\n");
+    write_file(x / "WeatherModifiers.xml", "<WeatherModifies><WeatherModifier name=\"rain\"><Sight_Range_Modifier name=\"Infantry\">0.5f</Sight_Range_Modifier><Weapon_Accuracy_Modifier name=\"Bomb\">0.4f</Weapon_Accuracy_Modifier><Objective_Text> TEXT_TACTICAL_WEATHER_OBJECTIVE_RAIN </Objective_Text></WeatherModifier></WeatherModifies>\n");
     write_file(x / "GameConstants.xml", "<GameConstants>\n <Space_Retreat_Allowed_Countdown_Seconds>5.0</Space_Retreat_Allowed_Countdown_Seconds>\n</GameConstants>\n");
     write_file(d->root / "Data/Scripts/Library/PGAICommands.lua",
                "function Set_Contrast_Values()\n\tEnemyContrastTypes[1] = \"Frigate\"\n\tFriendlyContrastTypeNames = {\"Frigate\"}\n"
@@ -673,6 +673,8 @@ struct LandRun {
     uint64_t trace = 0;
     bool fought = false, weather_on = false, weather_advanced = false, forced = false, rain_sight = false;
     bool rain_hud = false;  // #296 unit_hud_status carries the sight modifier for lt_weather_icon
+    // #1347 the sandbox line's text (0x468940): the rain record's Objective_Text over 0.5, else the clear record's (none)
+    bool rain_objective = false, clear_objective_none = true;
     bool bombard_started = false, bombard_hit = false, bombard_reset = false;
     bool run_started = false, bombers_flew = false, run_done = false, refused_unavailable = false;
     bool bombard_fed = false, run_fed = false;  // the strike_starts presentation feed
@@ -811,6 +813,10 @@ LandRun run_land(const Data& d, int32_t workers, bool via_command = false) {
             out.rain_sight = out.rain_sight || b->weather_sight_modifier(victim) == 0.5f;
         if (b->weather().type() == tactical::combat::WeatherType::Rain && b->weather().intensity() > 0.5f && victim != objects::kNoObjectId)
             out.rain_hud = out.rain_hud || b->unit_hud_status(victim).weather_sight == 0.5f;
+        if (b->weather().intensity() > 0.5f && b->weather().type() == tactical::combat::WeatherType::Rain)
+            out.rain_objective = out.rain_objective || b->weather_objective_text() == "TEXT_TACTICAL_WEATHER_OBJECTIVE_RAIN";
+        else if (b->weather().intensity() <= 0.5f)
+            out.clear_objective_none = out.clear_objective_none && b->weather_objective_text().empty();
         if (f == 400) {
             const uint32_t before = b->weather().phase_index();
             out.forced = b->force_weather(host.random().synced()) && b->weather().phase_index() != before;
@@ -960,6 +966,7 @@ void test_land(const Data& d) {
                 a.fought, a.weather_on, a.weather_advanced, a.forced, a.rain_sight, a.refused_unavailable, a.bombard_started, a.bombard_hit,
                 a.bombard_reset, a.run_started, a.bombers_flew, a.run_done, a.trace);
     CHECK(a.fought && a.weather_on && a.weather_advanced && a.forced && a.rain_sight && a.rain_hud);
+    CHECK(a.rain_objective && a.clear_objective_none);  // #1347
     CHECK(a.refused_unavailable && a.bombard_started && a.bombard_hit && a.bombard_reset);
     CHECK(a.run_started && a.bombers_flew && a.run_done);
     CHECK(a.bombard_fed && a.run_fed);  // strike_starts names the bombardment and the run's first bomber

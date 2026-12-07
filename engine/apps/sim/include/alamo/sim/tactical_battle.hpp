@@ -1347,6 +1347,9 @@ public:
     // the weather data set above (null: none), so the render host can name the running scenario's emitter
     // (the active environment's Weather effect name looked up here). Read-only; not hashed.
     const tactical::combat::WeatherData* weather_data() const { return l1_weather_data_.get(); }
+    // #1347 (0x468940 [H]): the current weather record's Objective_Text - the current type's record above intensity 0.5,
+    // else the first (clear) one; "" without weather data or in space.
+    std::string weather_objective_text() const;
     bool force_weather(SimRng& rng);
     // Sight factor of a battle object (Weather_Category of its type; 1.0 without weather): the fog's Land_FOW_Reveal_Range
     // x weather factor (FOG_OF_WAR §3.1.1; owner: fog agent). Weather FowDirty events this tick: weather().events().

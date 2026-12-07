@@ -1431,10 +1431,23 @@ static void test_sandbox_objective_lines_1239() {
         bs.request = &req;
         bs.store = &ts;
         bs.local_player = local;
+        // #1347: the weather line - A the host's rain text, B the clear record's none, C no host hook
+        if (c == 0) ss->set_weather_objective_hook([] { return std::string("TEXT_TACTICAL_WEATHER_OBJECTIVE_RAIN"); });
+        else if (c == 1) ss->set_weather_objective_hook([] { return std::string(); });
+        else ss->set_weather_objective_hook({});
         std::vector<std::string> diag;
         CHECK(ss->begin_battle(bs, host.frame(), &diag) && ss->tactical_model());
         for (int i = 0; i < 70; ++i) host.tick_once();  // past story time 2 s
         const lua::StoryModel* m = ss->tactical_model();
+        if (c == 0 && m) {  // battle info, added before the credit-bonus and spawn-text lines
+            size_t wi = SIZE_MAX, ci = SIZE_MAX;
+            for (size_t i = 0; i < m->objectives().size(); ++i) {
+                if (m->objectives()[i].text == "TEXT_TACTICAL_WEATHER_OBJECTIVE_RAIN") wi = i;
+                if (m->objectives()[i].text == "TEXT_TACTICAL_PLANETARY_CREDIT_BONUS") ci = i;
+            }
+            CHECK(wi != SIZE_MAX && ci != SIZE_MAX && wi < ci && m->objectives()[wi].battle_info);
+        } else
+            CHECK(info_of(m, "TEXT_TACTICAL_WEATHER_OBJECTIVE_RAIN") == -1);
         std::string list;
         if (m)
             for (const lua::StoryObjective& o : m->objectives()) list += (list.empty() ? "" : ", ") + o.text + (o.battle_info ? "(i)" : "");

@@ -2690,10 +2690,17 @@ void StorySession::service_sandbox(uint64_t frame) {
         if (lua::StoryModel::t9_seconds(frame - tac.start_frame, static_cast<float>(tac.spf)) < 2.0) return;
         tac.sandbox_built = true;
         // #1239 (0x32bd10, decompiled.c 560945-561055 [H]): the objective-list lines, through 0x326460 (the list Lua
-        // Add_Objective(text, battle_info) writes; its 4th argument is battle_info). [open] the first line, a text of the
-        // current environment record (0x468940 on DAT_140b30b40), is not added: its field is not read yet.
+        // Add_Objective(text, battle_info) writes; its 4th argument is battle_info).
         lua::StoryModel* model = tac.set ? &tac.set->model : nullptr;
         const int32_t local = tac.sandbox_player;
+        // #1347 (decompiled.c 560898 [H]): the first line (battle info), the current weather record's Objective_Text
+        // (0x468940 on the weather state DAT_140b30b40: the current type's record above intensity 0.5, else the first,
+        // clear one). Not in space (the builder's game-mode 2 branch clears the flag [M: 2 = space]). 0x326460 adds no
+        // line for an empty text (FoC's clear has none).
+        if (model && weather_objective_ && battle_ && battle_->kind != 2) {
+            const std::string w = weather_objective_();
+            if (!w.empty()) model->add_objective(w, true);
+        }
         // The credit-bonus line (battle info): when the battle planet's owner is not the local player and the local player
         // was not paid that planet type's capture bonus yet (player +0x298 list, 0x2825b0). The drawn text formats the
         // type's Planet_Capture_Bonus_Reward into TEXT_TACTICAL_PLANETARY_CREDIT_BONUS (0x22b30, %d).

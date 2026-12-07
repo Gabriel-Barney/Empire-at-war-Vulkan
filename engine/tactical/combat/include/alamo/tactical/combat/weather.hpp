@@ -61,6 +61,9 @@ struct WeatherTypeModifiers {
     std::array<float, kProjectileCategoryCount> accuracy{1, 1, 1, 1, 1, 1, 1, 1, 1, 1};  // unset = 1
     std::vector<std::pair<std::string, float>> speed, sight;  // (upper-cased Weather_Category name, value)
     std::string icon;  // Icon_Name (#478: the land sidebar's weather slot, 0x468860 [M]); "" none (clear)
+    // Objective_Text (#1347): the sandbox objective list's first line (0x468940: record +0xb0, the parser's fifth string
+    // after Icon_Name, Display_Text, Class_Text and Description_Text [H]); "" none (FoC's clear has none)
+    std::string objective_text;
 };
 
 struct WeatherData {
