@@ -102,6 +102,7 @@
    "mod": {"workshop": "1463042552", "corpus": "1463042552"},
    "map": "_MP_SPACE_GEONOSIS",
    "human": "New_Republic",
+   "ai": "Galactic_Empire",
    "ticks": 5400,
    "frames": [600, 1200, 1800, 2400, 3000, 3600, 4200, 4800, 5400],
    "workers": 4

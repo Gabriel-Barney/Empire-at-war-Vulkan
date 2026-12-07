@@ -21,6 +21,11 @@ parsers are tools/parity/trace_parsers.py (the Q2 kit imports them from there).
       against the flag-off runs' distribution, then against the retail runs'. Exit 1 when a metric fails the flag-off
       distribution; the retail grading is reported beside it (it is what the default flag-off run is held to by its own
       baseline). No baseline in this mode. Writes <out>/<scenario>/ab/report.txt and report.json.
+      --port-only (#704): the port side of a skirmish scenario alone, for a scenario whose retail runs are not recorded
+      yet (the reference mods). Over --seeds N seeds (default 1) it checks that every run finishes, that both slot factions
+      have every metric family at every graded frame, and that the first seed's final CRC is the same with --workers 1;
+      it reports each metric's spread over the seeds and the run's Lua errors. Nothing is compared with retail. Writes
+      <out>/<scenario>/port_only/report.txt and report.json. Exit 0 when every check passes, 1 otherwise, 2 on error.
   parity_harness.py retail [--scenario ID ...] [--refs DIR]
       The retail runs of a scenario against each other: the run-to-run spread the tolerances must allow.
   parity_harness.py list [--refs DIR]
@@ -72,7 +77,11 @@ CATEGORY = {"travel": "timing", "build": "timing", "econ": "income", "ai": "AI c
 # contents apart), construction stand-ins, squadron containers and starbase-upgrade objects.
 NOT_UNIT = ("PROJ_", "_MARKER", "BACKDROP", "ASTEROID", "NEBULA", "STARS_", "STAR_BACKDROP", "SPACE_JUNK", "DEATH_CLONE",
             "_PAD", "CONTAINER", "_UPGRADE", "MERCHANT_DOCK", "EXPLOSION", "DAMAGE_SPACE", "DAMAGE_LAND", "PARTICLE",
-            "_DUD", "PROJECTILE_")  # Large_Dud / Huge_Dud and Projectile_Shield_Absorb_* are particle types, not units
+            "_DUD", "PROJECTILE_",  # Large_Dud / Huge_Dud and Projectile_Shield_Absorb_* are particle types, not units
+            # #704, the reference mods' hit and death effects and faction marker objects (player-owned, not units): Thrawn's
+            # Revenge TurboHit_Large / _Blue; EAW-Remake Turbolaser_Hit_Shield, Turbo_Death_*, No_Doctrine_*, Default_Fleet_Status_*
+            "TURBOHIT", "_HIT_SHIELD", "TURBO_DEATH_", "_DOCTRINE", "FLEET_STATUS",
+            "ESCAPE_POD", "EJECTOR_SEAT")  # Age of Legends' Class_6_Escape_Pod / Ejector_Seat_*, spawned by a dying ship
 
 
 # ---- small helpers ---------------------------------------------------------------------------------------------------
@@ -103,6 +112,13 @@ def overlap(a, b):
     if sa == 0 and sb == 0:
         return 1.0
     return sum(min(a[k], b[k]) for k in set(a) | set(b)) / max(sa, sb)
+
+
+def metric_factions(names):
+    """The factions to report, in a fixed order: the base game's (Empire, Rebel, Underworld) first, then any other
+    faction a mod scenario names (#704: Age of Legends' New_Republic / Galactic_Empire), sorted."""
+    have = {n for n in names if n and not str(n).startswith("slot")}
+    return [f for f in FACTIONS if f in have] + sorted(have - set(FACTIONS))
 
 
 def assign_factions(by_owner, allowed=FACTIONS):
@@ -466,7 +482,7 @@ def skirmish_snapshot_metrics(snaps, credits, frames, out):
     if not have:
         return
     use = [f for f in have if f in frames or f == have[0]]
-    for f in FACTIONS:
+    for f in metric_factions(k for fr in use for k in snaps[fr]):
         built, lost = collections.Counter(), 0
         prev = None
         for fr in use:
@@ -493,20 +509,27 @@ def skirmish_snapshot_metrics(snaps, credits, frames, out):
     for fr in sorted(credits):
         if fr in frames and fr % 1800 == 0:
             for f, v in credits[fr].items():
-                if f in FACTIONS:
+                if f and not f.startswith("slot"):
                     out["econ.credits_at_%d[%s]" % (fr, f)] = v
 
 
 def skirmish_retail_metrics(trace_path, frames):
     """Retail skirmish trace: unit snapshots, credits, damage taken (health lost) and the first shot."""
     types, meta = {}, {}
+    flags0 = {}  # #704: each player's first human / AI flags (C lines), read ahead so frame 1 already has both factions
     with open(trace_path, "r", encoding="ascii") as fh:
         for line in fh:
             if line.startswith("T "):
                 p = line.split()
                 types[int(p[1])] = p[4]
+            elif line.startswith("meta skirmish "):
+                meta["skirmish"] = line.split(None, 2)[2].strip()
+            elif line.startswith("C "):
+                p = line.split()
+                if len(p) >= 6 and int(p[1]) not in flags0:
+                    flags0[int(p[1])] = (int(p[4]), int(p[5]))
     objs = {}  # id -> [owner, type, health]
-    players, flags = {}, {}
+    players, flags = {}, dict(flags0)
     snaps, credits = {}, {}
     damage = collections.Counter()
     first_shot = None
@@ -517,6 +540,13 @@ def skirmish_retail_metrics(trace_path, frames):
     def close(frame):
         if frame is None:
             return
+        if not owner_fac and objs:
+            # #704: the trace's own record first: each player's human / AI flag (C lines) and the faction the scenario line
+            # names for it ("human Empire idle vs AI Rebel"). A mod's units carry no base-game faction tokens (Thrawn's
+            # Revenge's New Republic flies A9s), so the token guess below is the fallback for traces without those flags.
+            flagged = {i: cfac(i) for i, (h, a) in flags0.items() if h or a}
+            if len(flagged) == 2 and len(set(flagged.values())) == 2 and not any(v.startswith("slot") for v in flagged.values()):
+                owner_fac.update(flagged)
         if not owner_fac and objs:
             by = collections.defaultdict(list)
             for o in objs.values():
@@ -590,9 +620,8 @@ def skirmish_retail_metrics(trace_path, frames):
     close(mf)
     out = {}
     skirmish_snapshot_metrics(snaps, credits, frames, out)
-    for f in FACTIONS:
-        if f in owner_fac.values():
-            out["combat.damage_taken[%s]" % f] = damage.get(f, 0.0)
+    for f in metric_factions(owner_fac.values()):
+        out["combat.damage_taken[%s]" % f] = damage.get(f, 0.0)
     if first_shot is not None:
         out["combat.first_shot_frame"] = first_shot
     out["outcome.battle_ended"] = 0 if end_reason in ("ticks_reached", "frames_reached") else 1
@@ -605,8 +634,9 @@ UNITS_RE = re.compile(r"p(\d+)\{([^}]*)\}")
 PAD_RE = re.compile(r"\d+:\S+?/p(\d+)=(\S+)")
 
 
-def skirmish_port_metrics(ai_log, frames, ticks_wanted, run_text=""):
-    """Port skirmish host AI log (alamo_headless --skirmish-ai skirmish --ai-log): state blocks every 600 battle frames."""
+def skirmish_port_metrics(ai_log, frames, ticks_wanted, run_text="", slot_factions=None):
+    """Port skirmish host AI log (alamo_headless --skirmish-ai skirmish --ai-log): state blocks every 600 battle frames.
+    slot_factions: {slot: faction} from the run's own trace (#704); without it, a guess from the slots' unit names."""
     snaps, credits, slot_fac = {}, {}, {}
     cur = None
     with open(ai_log, "r", encoding="utf-8", errors="replace") as fh:
@@ -631,7 +661,9 @@ def skirmish_port_metrics(ai_log, frames, ticks_wanted, run_text=""):
                     if is_unit(content):
                         snaps[cur][int(slot)][content.upper()] += 1
     # Slot factions from what each slot owns at the start.
-    if snaps:
+    if slot_factions:
+        slot_fac.update(slot_factions)
+    elif snaps:
         first = snaps[min(snaps)]
         slot_fac.update(assign_factions({slot: list(cnt.elements()) for slot, cnt in first.items()}))
     fsnaps = {fr: {slot_fac[s]: c for s, c in d.items() if s in slot_fac} for fr, d in snaps.items()}
@@ -1041,8 +1073,10 @@ def _port_command(scen, exe, out_dir, ref_info, seed=None):
                 "--trace-out", os.path.join(out_dir, "port.q2t"), "--queue-out", os.path.join(out_dir, "port.q2q")]
     # The host logs its state on battle frame 0 and every 600 frames, frame f at host tick f + 1: one tick more than the
     # scenario so the last frame's state is written.
-    return [exe, "--skirmish-ai", "skirmish", "--map", scen["map"], "--human", scen["human"], "--ticks", str(scen["ticks"] + 1)
-            ] + seed_args + [
+    # A scenario whose factions are not Empire / Rebel (#704: Age of Legends) names its AI faction: --ai puts it beside the human.
+    ai = ["--ai", scen["ai"]] if scen.get("ai") else []
+    return [exe, "--skirmish-ai", "skirmish", "--map", scen["map"], "--human", scen["human"]] + ai + [
+            "--ticks", str(scen["ticks"] + 1)] + seed_args + [
             "--workers", str(scen.get("workers", 4)), "--quiet", "--ai-log", os.path.join(out_dir, "port_ai.txt"),
             "--crc-out", os.path.join(out_dir, "port.crc"), "--trace-out", os.path.join(out_dir, "port.q2t")]
 
@@ -1072,7 +1106,8 @@ def run_port(scen, exe, out_dir, ref_info, reuse, seed=None, extra=()):
     cmd = port_command(scen, exe, out_dir, ref_info, seed, extra)
     log = os.path.join(out_dir, "port_run.txt")
     if not (reuse and os.path.exists(os.path.join(out_dir, "port_ai.txt")) and _logged_command(log) == " ".join(cmd)):
-        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        # a mod's console output is not always UTF-8 (#704: Age of Legends' XML warnings)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
         with open(log, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(" ".join(cmd) + "\n" + r.stdout + r.stderr)
         if r.returncode != 0:
@@ -1090,10 +1125,11 @@ def run_port(scen, exe, out_dir, ref_info, reuse, seed=None, extra=()):
                                           factory_reduced=scen.get("factory_reduced"),
                                           corruption_timed=scen.get("corruption_timed"))
     else:
-        m, notes, info = skirmish_port_metrics(os.path.join(out_dir, "port_ai.txt"), set(scen["frames"]), scen["ticks"] + 1, text)
         trace = os.path.join(out_dir, "port.q2t")
+        cm, tinfo = skirmish_port_trace_metrics(trace, set(scen["frames"])) if os.path.exists(trace) else ({}, {})
+        m, notes, info = skirmish_port_metrics(os.path.join(out_dir, "port_ai.txt"), set(scen["frames"]), scen["ticks"] + 1, text,
+                                               tinfo.get("factions"))
         if os.path.exists(trace):
-            cm, _ = skirmish_port_trace_metrics(trace, set(scen["frames"]))
             m.update(cm)
         else:
             notes.append("no port tactical trace (%s): combat.* has no port value" % trace)
@@ -1170,6 +1206,8 @@ def cmd_run(a):
     commit = a.commit or git_head()
     seeds_mode = bool(getattr(a, "seeds", None))
     port_extra = list(getattr(a, "port_arg", None) or [])
+    if getattr(a, "port_only", False):
+        return cmd_port_only(a, scens, ids, exe, commit, port_extra)
     ab_mode = bool(getattr(a, "ab", False))
     if ab_mode and (not seeds_mode or not port_extra):
         print("ERROR: --ab compares the port with and without --port-arg over --seeds seeds: give both")
@@ -1316,6 +1354,119 @@ def cmd_run(a):
         write_json(a.write_baseline, new_base)
         print("wrote baseline %s" % a.write_baseline)
     return rc
+
+
+PORT_ONLY_FAMILIES = ("ai.build_count", "outcome.units_final", "outcome.units_lost", "combat.damage_taken")
+
+
+def port_only_checks(scen, runs, w1_crc):
+    """#704: the checks of a port-only run. runs = [(seed, metrics, info, run_text)]; w1_crc = the first seed's final CRC
+    with --workers 1 (None: not run). Returns [(check, ok, detail)]."""
+    out = []
+    crc_re = re.compile(r"final CRC ([0-9a-f]+)")
+    credit_frames = sorted(f for f in scen["frames"] if f % 1800 == 0)
+    for seed, m, info, text in runs:
+        facs = sorted(set((info.get("factions") or {}).values()))
+        out.append(("seed %d: two slot factions" % seed, len(facs) == 2, ", ".join(facs) or "none"))
+        missing = ["%s[%s]" % (fam, f) for f in facs for fam in PORT_ONLY_FAMILIES if "%s[%s]" % (fam, f) not in m]
+        missing += ["econ.credits_at_%d[%s]" % (fr, f) for f in facs for fr in credit_frames
+                    if "econ.credits_at_%d[%s]" % (fr, f) not in m]
+        out.append(("seed %d: every metric family for both factions" % seed, not missing,
+                    "missing %s" % ", ".join(missing) if missing else "%d metrics" % len(m)))
+        out.append(("seed %d: ran to the end (%d ticks)" % (seed, scen["ticks"] + 1), m.get("outcome.battle_ended") == 0,
+                    "battle_ended %s" % m.get("outcome.battle_ended")))
+    if w1_crc is not None:
+        mm = crc_re.search(runs[0][3])
+        first = mm.group(1) if mm else None
+        out.append(("seed %d: final CRC with --workers %d equals --workers 1" % (runs[0][0], scen.get("workers", 4)),
+                    first is not None and first == w1_crc, "%s / %s" % (first, w1_crc)))
+    return out
+
+
+def port_only_spread(runs):
+    """Per scalar metric: (mean, sd, min, max) over the seeds; build mixes as mean items per type."""
+    vals = collections.defaultdict(list)
+    mixes = collections.defaultdict(collections.Counter)
+    for _, m, _, _ in runs:
+        for k, v in m.items():
+            if isinstance(v, dict):
+                mixes[k].update(v)
+            elif isinstance(v, (int, float)):
+                vals[k].append(float(v))
+    rows = []
+    for k in sorted(vals):
+        xs = vals[k]
+        rows.append((k, statistics.mean(xs), statistics.pstdev(xs) if len(xs) > 1 else 0.0, min(xs), max(xs), len(xs)))
+    mix_rows = {k: {t: n / len(runs) for t, n in c.most_common()} for k, c in sorted(mixes.items())}
+    return rows, mix_rows
+
+
+def cmd_port_only(a, scens, ids, exe, commit, port_extra):
+    if not os.environ.get("ALAMO_FOC_DATA"):
+        print("SKIP: ALAMO_FOC_DATA not set (the port run needs the game data)")
+        return SKIP
+    if not exe or not os.path.exists(exe):
+        print("SKIP: no alamo_headless.exe (give --port-exe)")
+        return SKIP
+    rc, ran = 0, 0
+    lua_re = re.compile(r"(\d+) Lua errors")
+    crc_re = re.compile(r"final CRC ([0-9a-f]+)")
+    for sid in ids:
+        scen = scens["scenarios"].get(sid)
+        if scen is None:
+            print("unknown scenario %s (have %s)" % (sid, ", ".join(scens["scenarios"])))
+            return 2
+        if scen["kind"] != "skirmish":
+            print("SKIP %s: --port-only covers skirmish scenarios (this one is %s)" % (sid, scen["kind"]))
+            continue
+        seeds = seed_list(scen, None, {}, a.seeds or 1, a.seed_base)
+        out_dir = os.path.join(a.out or os.path.join(HERE, "out"), sid, "port_only")
+        runs = []
+        try:
+            for s in seeds:  # one at a time: each run already uses the scenario's workers
+                d = os.path.join(out_dir, "seed_%d" % s)
+                m, _, info = run_port(scen, exe, d, None, a.reuse_port, s, port_extra)
+                with open(os.path.join(d, "port_run.txt"), "r", encoding="utf-8", errors="replace") as fh:
+                    runs.append((s, m, info, fh.read()))
+            w1 = dict(scen, workers=1)
+            d1 = os.path.join(out_dir, "seed_%d_w1" % seeds[0])
+            run_port(w1, exe, d1, None, a.reuse_port, seeds[0], port_extra)
+            with open(os.path.join(d1, "port_run.txt"), "r", encoding="utf-8", errors="replace") as fh:
+                mm = crc_re.search(fh.read())
+            w1_crc = mm.group(1) if mm else "?"
+        except RuntimeError as e:
+            print("ERROR %s: %s" % (sid, e))
+            rc = max(rc, 1)
+            continue
+        checks = port_only_checks(scen, runs, w1_crc)
+        rows, mix_rows = port_only_spread(runs)
+        lua = [int(lua_re.search(t).group(1)) if lua_re.search(t) else 0 for _, _, _, t in runs]
+        failed = [c for c in checks if not c[1]]
+        lines = ["%s (port only, %s): %s" % (sid, commit or "?", scen.get("title", "")),
+                 "  seeds %s; %s" % (seed_range(seeds), runs[0][2].get("port_cmd")),
+                 "  Lua errors per seed: %s" % ", ".join(str(n) for n in lua),
+                 "checks: %d passed, %d failed" % (len(checks) - len(failed), len(failed))]
+        lines += ["  %-4s %s (%s)" % ("ok" if ok else "FAIL", name, detail) for name, ok, detail in checks]
+        lines.append("metrics over %d seed(s) (mean +- sd, min..max):" % len(seeds))
+        lines += ["  %-44s %10.4g +- %-8.3g %g..%g" % (k, mu, sd, lo, hi) for k, mu, sd, lo, hi, _ in rows]
+        for k, mix in mix_rows.items():
+            lines.append("  %s: %s" % (k, ", ".join("%s %.3g" % kv for kv in list(mix.items())[:8]) or "nothing built"))
+        lines.append("retail: not graded (%s)" % (scen.get("awaiting") or "references recorded: run without --port-only"))
+        text = "\n".join(lines) + "\n"
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "report.txt"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        write_json(os.path.join(out_dir, "report.json"), {
+            "scenario": sid, "commit": commit, "mode": "port_only", "seeds": seeds, "lua_errors": lua,
+            "checks": [{"check": n, "ok": ok, "detail": d} for n, ok, d in checks],
+            "metrics": [{"metric": k, "mean": mu, "sd": sd, "min": lo, "max": hi, "n": n} for k, mu, sd, lo, hi, n in rows],
+            "build_mix": mix_rows})
+        print(text, end="")
+        print("wrote %s" % os.path.join(out_dir, "report.txt"))
+        if failed:
+            rc = max(rc, 1)
+        ran += 1
+    return rc if ran or rc else SKIP
 
 
 def leave_one_out(scen, tols, runs):
@@ -1883,6 +2034,40 @@ def selftest():
             if s.get("mod"):
                 check(str(s["mod"].get("workshop", "")).isdigit() and s["kind"] == "skirmish",
                       "mod scenario %s names its Workshop id and is a skirmish" % sid)
+        # #704: a mod's factions come from the trace's own human / AI flags, not from unit-name tokens.
+        mod_trace = os.path.join(tmp, "mod.q2t")
+        with open(mod_trace, "w", encoding="ascii", newline="\n") as fh:
+            fh.write("meta skirmish space 2 players, human New_Republic idle vs AI Galactic_Empire\nend_header\n"
+                     "T 1 0 0 T65XWing_Red\nT 2 0 0 TIE_Interceptor_Shielded\nT 3 0 0 TurboHit_Large\n"
+                     "F 0 0 1\nO 10 0 1 0 0 0 0 0 0 41200000 0\nO 11 1 2 0 0 0 0 0 0 41200000 0\n"
+                     "C 0 45bb8000 47c35000 1 0\nC 1 45bb8000 47c35000 0 1\n"
+                     "F 0 0 600\nO 11 1 2 0 0 0 0 0 0 40800000 0\nO 12 1 2 0 0 0 0 0 0 41200000 0\n"
+                     "O 13 0 3 0 0 0 0 0 0 3f800000 0\n"
+                     "C 0 45bb8000 47c35000 1 0\nC 1 45bb8000 47c35000 0 1\nE ticks_reached\nend\n")
+        mm, _, minfo = skirmish_retail_metrics(mod_trace, {600})
+        check(minfo["factions"] == {0: "New_Republic", 1: "Galactic_Empire"},
+              "mod trace: factions from the human / AI flags (%s)" % minfo["factions"])
+        check(mm.get("ai.build_count[Galactic_Empire]") == 1 and mm.get("ai.build_count[New_Republic]") == 0,
+              "mod trace: the AI's new interceptor counts, the human's hit effect does not (%s)" %
+              {k: v for k, v in mm.items() if k.startswith("ai.build_count")})
+        check(mm.get("combat.damage_taken[Galactic_Empire]") == 6.0, "mod trace: damage per mod faction (%s)" %
+              mm.get("combat.damage_taken[Galactic_Empire]"))
+        check(metric_factions(["Rebel", "New_Republic", "Empire", "slot2"]) == ["Empire", "Rebel", "New_Republic"],
+              "metric_factions: base factions first, then the mod's, no slot names")
+        # #704 --port-only checks: two factions, every family, the end reached, the worker-count CRC.
+        pscen = {"frames": [600, 1800], "ticks": 1800, "workers": 4}
+        full = {"ai.build_count[A]": 1, "outcome.units_final[A]": 1, "outcome.units_lost[A]": 0, "combat.damage_taken[A]": 0,
+                "econ.credits_at_1800[A]": 1, "ai.build_count[B]": 1, "outcome.units_final[B]": 1, "outcome.units_lost[B]": 0,
+                "combat.damage_taken[B]": 0, "econ.credits_at_1800[B]": 1, "outcome.battle_ended": 0}
+        ok_run = (1, full, {"factions": {0: "A", 1: "B"}}, "final CRC 00ab")
+        check(all(c[1] for c in port_only_checks(pscen, [ok_run], "00ab")), "port-only: a complete run passes")
+        bad = port_only_checks(pscen, [(1, {k: v for k, v in full.items() if "[B]" not in k},
+                                        {"factions": {0: "A", 1: "B"}}, "final CRC 00ab")], "00cd")
+        check([c[0] for c in bad if not c[1]] == ["seed 1: every metric family for both factions",
+                                                 "seed 1: final CRC with --workers 4 equals --workers 1"],
+              "port-only: missing metrics and a worker CRC split fail (%s)" % [c[0] for c in bad if not c[1]])
+        one = port_only_checks(pscen, [(1, full, {"factions": {0: "A"}}, "final CRC 00ab")], None)
+        check([c[0] for c in one if not c[1]] == ["seed 1: two slot factions"], "port-only: one slot faction fails")
         # No reference runs -> skip code.
         empty = os.path.join(tmp, "norefs")
         os.makedirs(empty)
@@ -1984,6 +2169,8 @@ def main(argv=None):
                    help="an extra alamo_headless argument for every port run (repeatable; write --port-arg=--ai-lane)")
     r.add_argument("--ab", action="store_true", help="with --seeds and --port-arg: the flag-on runs graded against the "
                                                      "flag-off runs' distribution (and reported against retail's)")
+    r.add_argument("--port-only", action="store_true", help="skirmish scenarios: the port side alone (run, factions, "
+                                                            "worker invariance, metric spread), no retail grading (#704)")
     t = sub.add_parser("retail")
     t.add_argument("--scenario", action="append")
     t.add_argument("--refs")
