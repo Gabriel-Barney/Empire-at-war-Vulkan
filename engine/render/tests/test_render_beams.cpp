@@ -5,20 +5,26 @@
 // ALAMO_FOC_DATA, Vulkan 1.3): the beams drawn additive by Renderer::set_beams in the Transparent bucket, validation 0
 // errors.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "alamo/assets/asset_cache.hpp"
 #include "alamo/core/hash.hpp"
+#include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/object_types.hpp"
 #include "alamo/render/beams.hpp"
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/pipelines.hpp"
@@ -582,6 +588,215 @@ static void test_snapshot_fields() {
     CHECK(f.beams.empty());
 }
 
+// ------------------------------------------------------------------------------------------------ #1294 cable rope
+// docs/re/CABLE_ROPE.md: the Cable_Ability fields parsed per special (0x6f22f0 defaults), the rope (0x7b0180 links,
+// 0x6f2490 end pull, 0x7b1800 update), the animator's states and the strip geometry.
+static void test_cables() {
+    namespace fs = std::filesystem;
+    {  // BeamStyleTable: a Cable_Ability's fields (FoC Snowspeeder "Cable"), and the constructor defaults
+        const fs::path tmp = fs::temp_directory_path() /
+                             ("alamo_render_cables_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        const fs::path x = tmp / "Data" / "XML";
+        std::error_code ec;
+        fs::create_directories(x, ec);
+        auto write = [](const fs::path& p, const std::string& s) {
+            std::ofstream f(p, std::ios::binary);
+            f << s;
+        };
+        write(x / "GameObjectFiles.xml", "<Game_Object_Files><File>Types.xml</File></Game_Object_Files>");
+        write(x / "Types.xml",
+              "<Objects><GroundVehicle Name=\"Speeder\"><Abilities SubObjectList=\"Yes\"><Cable_Ability Name=\"Cable\">"
+              "<Cable_Width>2.5</Cable_Width><Cable_Fadeout_Time>5</Cable_Fadeout_Time><Cable_Render_Mode>ALPHA</Cable_Render_Mode>"
+              "<Cable_Texture_Name>W_Cable.tga</Cable_Texture_Name><Drop_Phase_Duration>110</Drop_Phase_Duration>"
+              "<Pull_Phase_Duration>140</Pull_Phase_Duration><Cable_Length_Fraction>0.62f</Cable_Length_Fraction>"
+              "<Cable_End_Speed_Fraction>2.0f</Cable_End_Speed_Fraction></Cable_Ability></Abilities></GroundVehicle>"
+              "<GroundVehicle Name=\"Mod_Speeder\"><Abilities SubObjectList=\"Yes\"><Cable_Ability Name=\"Mod_Cable\">"
+              "<Cable_Render_Mode> Additive </Cable_Render_Mode><Cable_Texture_Name>Mod_Rope.tga</Cable_Texture_Name>"
+              "</Cable_Ability></Abilities></GroundVehicle></Objects>");
+        DirectoryProvider dp(path_to_utf8(tmp));
+        objects::ObjectTypeDatabase db;
+        (void)db.load(dp);
+        objects::GameObjectTypes types;
+        CHECK(types.build(db, &dp));
+        render::BeamStyleTable styles;
+        styles.build(types, {});
+        const render::BeamStyle* c = styles.find(name_crc("Cable"));
+        const render::BeamStyle* m = styles.find(name_crc("Mod_Cable"));
+        CHECK(c && m);
+        if (c && m) {
+            // ledger: verifies Cable_Ability.Cable_Width
+            // ledger: verifies Cable_Ability.Cable_Texture_Name
+            // ledger: verifies Cable_Ability.Cable_Render_Mode
+            CHECK(c->width == 2.5f && c->texture == "W_Cable.tga" && c->blend == 2);
+            CHECK(c->cable_length_fraction == 0.62f && c->cable_end_speed_fraction == 2.0f && c->cable_drop == 110.0f && c->cable_pull == 140.0f);
+            // the defaults (0x6f22f0): width 5, fractions 0.5, phases 180; ADDITIVE is the prim mode 1
+            CHECK(m->width == 5.0f && m->texture == "Mod_Rope.tga" && m->blend == 1 && m->cable_length_fraction == 0.5f &&
+                  m->cable_end_speed_fraction == 0.5f && m->cable_drop == 180.0f);
+        }
+        const render::BeamStyle d = render::default_beam_style(render::kBeamCable, {});
+        CHECK(d.texture == "W_Cable.tga" && d.width == 5.0f && d.blend == 2 && d.dots == 0 && d.lightning.empty());
+        fs::remove_all(tmp, ec);
+    }
+    {  // 0x7b0180: a point under 5 from the last is not laid; a link's rest = the laid distance x Cable_Length_Fraction
+        // ledger: verifies Cable_Ability.Cable_Length_Fraction
+        render::CableRope r;
+        CHECK(r.add_point({0, 0, 0}, 1.0f, true) == 0 && r.links.empty());
+        CHECK(r.add_point({3, 0, 0}, 0.62f, true) == 0 && r.particles.size() == 1);
+        CHECK(r.add_point({10, 0, 0}, 0.62f, true) == 1 && r.links.size() == 1);
+        CHECK_NEAR(r.links[0].rest, 6.2, 1e-5);
+        // the update: a pinned pair stays; an unpinned particle falls under gravity and is pulled back by the link
+        r.add_point({20, 0, 0}, 0.62f, false);
+        r.gravity = render::kCableGravity;
+        const Float3 before = r.point(2);
+        r.step(1.0f / 30.0f);
+        CHECK(r.point(0).x == 0.0f && r.point(1).x == 10.0f && r.point(2).z < before.z);
+        for (int i = 0; i < 200; ++i) r.step(1.0f / 30.0f);
+        CHECK(len3(r.point(1), r.point(2)) < 10.0f);  // pulled towards the rest length 6.2
+        // the ground plane (0, 0, 1) at z: a particle below goes 0.5 under it
+        r.plane = true;
+        r.plane_z = 50.0f;
+        r.step(1.0f / 30.0f);
+        CHECK_NEAR(r.point(2).z, 49.5, 1e-4);
+        // the colour fades white -> transparent by age / fade; finished once faded while fading
+        r.age = 10.0f;
+        r.fade = 0.0f;
+        uint8_t col[4];
+        r.color(col);
+        CHECK(col[0] == 255 && col[3] == 255);
+        r.fade = 40.0f;
+        r.color(col);
+        CHECK(col[3] == 191 && !r.finished());
+        r.fading = true;
+        r.age = 40.0f;
+        r.color(col);
+        CHECK(col[3] == 0 && r.finished());
+    }
+    {  // 0x6f2490: the end moves at most speed x 0.2 x Cable_End_Speed_Fraction towards the target, its height kept
+        // ledger: verifies Cable_Ability.Cable_End_Speed_Fraction
+        render::CableRope r;
+        r.add_point({0, 0, 40}, 1.0f, true);
+        render::cable_chase(r, 0, {100, 0, 0}, 5.0f, 2.0f, false, 0);
+        CHECK_NEAR(r.point(0).x, 2.0, 1e-5);
+        CHECK(r.point(0).z == 40.0f && r.point(0).y == 0.0f);
+        render::cable_chase(r, 0, {100, 0, 0}, 5.0f, 0.5f, false, 0);
+        CHECK_NEAR(r.point(0).x, 2.5, 1e-5);
+        render::cable_chase(r, 0, {3, 0, 0}, 5.0f, 2.0f, false, 0);  // closer than one step: it reaches the target
+        CHECK_NEAR(r.point(0).x, 3.0, 1e-5);
+        // wrapping: half a step, mostly across the line to the target (0.9 across, 0.1 towards it); the side picks the way
+        render::CableRope w0 = r, w1 = r;
+        render::cable_chase(w0, 0, {103, 0, 0}, 5.0f, 2.0f, true, 0);
+        render::cable_chase(w1, 0, {103, 0, 0}, 5.0f, 2.0f, true, 1);
+        const Float3 a = w0.point(0), b = w1.point(0);
+        CHECK_NEAR(len3(a, {3, 0, 40}), 1.0, 1e-4);
+        CHECK(std::fabs(a.y) > 0.9f && a.x > 3.0f && a.y * b.y < 0.0f);
+        // 0x6f3180 +0x154: the target right of the user's heading is side 1
+        CHECK(render::cable_side({0, 0, 0}, {1, 0, 0}, {0, -10, 0}) == 1 && render::cable_side({0, 0, 0}, {1, 0, 0}, {0, 10, 0}) == 0);
+    }
+    {  // the animator: drop (a point per service while the user moves), pull (the last point at the user), wrap, let go
+        render::BeamInstance b;
+        b.key = 77;
+        b.kind = render::kBeamCable;
+        b.style = render::default_beam_style(render::kBeamCable, {});
+        b.style.width = 2.5f;
+        b.style.cable_length_fraction = 0.62f;
+        b.style.cable_end_speed_fraction = 2.0f;
+        b.style.cable_drop = 20.0f;
+        b.style.cable_pull = 10.0f;
+        b.end = {0, 0, 0};
+        b.speed = 5.0f;
+        b.phase = render::kCableDropping;
+        render::CableAnimator an;
+        uint64_t tick = 100;
+        auto at = [](int32_t k) {  // the user circles the target at radius 60, 10 units per service
+            const float t = static_cast<float>(k) * 10.0f / 60.0f;
+            return Float3{60.0f * std::cos(t), 60.0f * std::sin(t), 30.0f};
+        };
+        b.start = at(0);
+        b.counter = 0;
+        an.step(tick, std::span<const render::BeamInstance>(&b, 1));
+        const render::CableRope* r = an.rope(77);
+        CHECK(r && r->particles.size() == 1 && r->plane && r->plane_z == 20.0f && r->gravity == -10.0f);
+        CHECK(an.draws().size() == 1 && an.draws()[0].points.size() == 1);
+        for (int32_t k = 1; k <= 20; ++k) {
+            b.start = at(k);
+            b.counter = k;
+            an.step(++tick, std::span<const render::BeamInstance>(&b, 1));
+        }
+        r = an.rope(77);
+        CHECK(r && r->particles.size() == 20 && r->links.size() == 19);  // drop: services 1..19 lay a point each
+        if (r && r->particles.size() == 20) {
+            CHECK(r->particles.back().pinned && !r->particles[10].pinned && r->particles[0].pinned);
+            CHECK_NEAR(r->links[5].rest, 10.0f * 0.62f, 0.2f);  // the chord laid (about 10) x 0.62
+            CHECK(std::hypot(r->point(0).x, r->point(0).y) < 60.0f);  // the end moved towards the target
+        }
+        const render::CableDraw& d = an.draws()[0];
+        CHECK(d.points.size() == 20 && d.width == 2.5f && d.texture == "W_Cable.tga" && d.blend == 2 && d.color[3] == 255);
+        b.start = at(21);
+        b.counter = 21;  // pull: the last point follows the user
+        an.step(++tick, std::span<const render::BeamInstance>(&b, 1));
+        r = an.rope(77);
+        CHECK(r && r->particles.size() == 20 && len3(r->point(19), at(21)) < 1e-4f && r->particles[0].pinned);
+        b.phase = render::kCableWrapping;  // Drop + Pull: the last point is let go
+        b.counter = 0;
+        an.step(++tick, std::span<const render::BeamInstance>(&b, 1));
+        r = an.rope(77);
+        CHECK(r && !r->particles.back().pinned);
+        // let go after the wrapping: fading over 70 s, then dropped
+        an.step(++tick, {});
+        r = an.rope(77);
+        CHECK(r && r->fading && r->fade == 70.0f && !r->plane && !r->particles[0].pinned);
+        for (int k = 0; k < 100 && an.size() > 0; ++k) {
+            tick += 30;
+            an.step(tick, {});
+        }
+        CHECK(an.size() == 0 && an.draws().empty());
+        // geometry: a rope of three or more points is a strip in its blend's batch; fewer are skipped
+        render::CableDraw c3;
+        c3.points = {{0, 0, 0}, {10, 0, 0}, {20, 0, 0}};
+        c3.texture = "W_Cable.tga";
+        render::CableDraw c2 = c3;
+        c2.points.pop_back();
+        render::CableDraw add = c3;
+        add.blend = 1;
+        add.texture = "Rope.tga";
+        render::OrbitCamera cam;
+        const render::ViewMatrices v = render::make_view(cam, 640, 480, 1.0f, 5000.0f);
+        render::BeamGeometry g;
+        const render::CableDraw cd[] = {c3, c2, add};
+        g.build({}, v, cd);
+        CHECK(g.cables == 2 && g.skipped == 1 && g.batches.size() == 2 && g.vertices.size() == 12);
+        if (g.batches.size() == 2) CHECK(g.batches[0].alpha && g.batches[0].texture == "W_Cable.tga" && !g.batches[1].alpha);
+        if (g.vertices.size() == 12)  // 0x7b3bf0: U along the rope (stretched once), V 1 -> 0 across
+            CHECK(g.vertices[0].uv[0] == 0.0f && g.vertices[4].uv[0] == 1.0f && g.vertices[2].uv[0] == 0.5f && g.vertices[0].uv[1] == 1.0f &&
+                  g.vertices[1].uv[1] == 0.0f);
+    }
+    {  // SnapshotBeam -> BeamInstance: the cable ends at the target position (no z adjust) and carries its service inputs
+        render::InterpolatedFrame f;
+        f.objects = {obj(10, 0, 0, 0, 30, 0), obj(20, 1, 80, 0, 0, 1)};
+        f.objects[0].facing = {0, 1, 0};
+        render::SnapshotBeam cb;
+        cb.kind = render::kBeamCable;
+        cb.owner = 10;
+        cb.target = 20;
+        cb.phase = render::kCableWrapping;
+        cb.counter = 7;
+        cb.speed = 5.0f;
+        cb.style = render::default_beam_style(render::kBeamCable, {});
+        f.beams = {cb};
+        const std::vector<render::BeamInstance> out = render::beams_from_frame(f, nullptr, {});
+        CHECK(out.size() == 1);
+        if (out.size() == 1)
+            CHECK(out[0].kind == render::kBeamCable && out[0].phase == render::kCableWrapping && out[0].counter == 7 && out[0].speed == 5.0f &&
+                  out[0].heading.y == 1.0f && out[0].start.z == 30.0f && out[0].end.x == 80.0f && out[0].end.z == 0.0f);
+        render::SimSnapshot a, b;
+        a.beams = {cb};
+        b = a;
+        CHECK(a.digest() == b.digest());
+        b.beams[0].counter = 8;
+        CHECK(a.digest() != b.digest());
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ real abilities
 namespace tc = alamo::tactical::combat;
 namespace ta = alamo::tactical::abilities;
@@ -1021,6 +1236,57 @@ static void test_beams_gpu(Gpu& g, [[maybe_unused]] const std::string& src_dir) 
     size_t lit2 = 0;
     for (size_t i = 0; i < px2.size(); i += 4) lit2 += (px2[i] + px2[i + 1] + px2[i + 2]) > 8 ? 1u : 0u;
     CHECK(lit2 == 0);
+    // #1294 a Cable_Ability rope (FoC "Cable": W_Cable.tga, width 2.5, ALPHA): the user runs along y = 60 from x = -200, a
+    // point laid per service; drawn with Engine\PrimAlpha over a grey clear
+    {
+        render::BeamInstance cb;
+        cb.key = 1000;
+        cb.kind = render::kBeamCable;
+        cb.style = render::default_beam_style(render::kBeamCable, {});
+        cb.style.width = 2.5f;
+        cb.style.cable_length_fraction = 0.62f;
+        cb.style.cable_end_speed_fraction = 2.0f;
+        cb.style.cable_drop = 110.0f;
+        cb.style.cable_pull = 140.0f;
+        cb.phase = render::kCableDropping;
+        cb.speed = 5.0f;
+        cb.end = {0, -100, -20};
+        const float grey[4] = {0.5f, 0.5f, 0.5f, 1.0f};
+        uint64_t ct = tick + 120;
+        render::DrawStats sc;
+        for (int32_t k = 0; k <= 40; ++k) {
+            cb.start = {-200.0f + 10.0f * static_cast<float>(k), 60.0f, 0.0f};
+            cb.counter = k;
+            rr.set_beams(std::span<const render::BeamInstance>(&cb, 1), ct++);
+        }
+        bool drawn = false;
+        for (int k = 0; k < 100 && !drawn; ++k) {
+            rr.set_beams(std::span<const render::BeamInstance>(&cb, 1), ct);  // the same tick: no service, the rope holds still
+            CHECK(render_frame(g, rr, o, v, sc, grey));
+            drawn = sc.beam_cables == 1 && sc.beam_pending == 0;
+            rr.wait_pipelines();
+        }
+        const render::BeamGeometry& cg = render::renderer_core(rr).last_beam_geometry();
+        std::printf("cable gpu: %u cables, %u pending; %zu vertices, %zu batches (alpha %d)\n", sc.beam_cables, sc.beam_pending, cg.vertices.size(),
+                    cg.batches.size(), cg.batches.empty() ? -1 : int{cg.batches[0].alpha});
+        CHECK(drawn && cg.batches.size() == 1 && cg.batches[0].alpha && cg.vertices.size() >= 2 * 30);
+        const std::vector<uint8_t> pc = o.pixels();
+        CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/render_cable.png", o.w, o.h, [&] {
+            std::vector<uint8_t> p = pc;
+            for (size_t i = 3; i < p.size(); i += 4) p[i] = 255;
+            return p;
+        }()));
+        size_t changed = 0;  // pixels the rope changed from the grey clear
+        for (size_t i = 0; i < pc.size(); i += 4)
+            changed += (std::abs(int{pc[i]} - 128) + std::abs(int{pc[i + 1]} - 128) + std::abs(int{pc[i + 2]} - 128)) > 12 ? 1u : 0u;
+        std::printf("cable gpu: %zu pixels changed\n", changed);
+        CHECK(changed > 100);
+        rr.set_beams({}, ct + 1);  // let go: it fades over 35 s, then is dropped
+        for (int k = 0; k < 60; ++k) rr.set_beams({}, ct + 2 + 30 * static_cast<uint64_t>(k));
+        render::DrawStats s3;
+        CHECK(render_frame(g, rr, o, v, s3, clear));
+        CHECK(s3.beam_cables == 0);
+    }
     // #319 waypoint lines (no beams): a dashed line 400 long at y = -60 and a solid one at y = 60, PrimAlpha (255, 128, 128, 128)
     {
         render::WaypointLine wl[2];
@@ -1094,6 +1360,7 @@ int main() {
     test_frame_resolution();
     test_drain_beams();  // vis1 t08
     test_snapshot_fields();
+    test_cables();  // #1294
     test_apply_beams();
     test_waypoint_lines();  // #319
     const bool strict = render::setup_validation_env(src_dir);

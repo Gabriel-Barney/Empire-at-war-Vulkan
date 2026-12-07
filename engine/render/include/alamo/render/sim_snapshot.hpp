@@ -488,6 +488,11 @@ struct SnapshotBeam {
     float end_z_adjust = 0.0f;                              // the target type's Ranged_Target_Z_Adjust (added to the centre)
     uint32_t frame = 0;                                     // battle frame of the record (zap identity)
     BeamStyle style;
+    // #1294 cable (kBeamCable): the special's state and service counter (AppliedSpecialView) and the user's effective max
+    // speed (apply_battle_beams; 0 unknown).
+    uint8_t phase = 0;
+    int32_t counter = 0;
+    float speed = 0.0f;
 };
 
 struct SimSnapshot {

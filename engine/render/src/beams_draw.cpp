@@ -28,6 +28,7 @@ struct RendererCore::BeamRenderState {
     TextureSource source;
     LightningLibrary lightning;
     BeamAnimator anim;
+    CableAnimator cables;  // #1294 Cable_Ability ropes (kBeamCable instances)
     BeamGeometry geo;
     BeamPrimFx add;    // Engine\PrimAdditive: the beams
     BeamPrimFx alpha;  // Engine\PrimAlpha: the waypoint lines (no pass: not drawn)
@@ -101,14 +102,17 @@ void RendererCore::set_beams(std::span<const BeamInstance> beams, uint64_t tick)
         beams_active_ = false;
         return;
     }
-    beams_->anim.step(tick, beams);
-    beams_active_ = !beams_->anim.draws().empty() || !beams_->waypoints.empty();
+    std::vector<BeamInstance> ribbons, ropes;
+    for (const BeamInstance& b : beams) (b.kind == kBeamCable ? ropes : ribbons).push_back(b);
+    beams_->anim.step(tick, ribbons);
+    beams_->cables.step(tick, ropes);
+    beams_active_ = !beams_->anim.draws().empty() || !beams_->cables.draws().empty() || !beams_->waypoints.empty();
 }
 
 void RendererCore::set_waypoint_lines(std::span<const WaypointLine> lines) {
     if (!beams_) return;
     beams_->waypoints.assign(lines.begin(), lines.end());
-    beams_active_ = !beams_->anim.draws().empty() || !beams_->waypoints.empty();
+    beams_active_ = !beams_->anim.draws().empty() || !beams_->cables.draws().empty() || !beams_->waypoints.empty();
 }
 
 void RendererCore::shutdown_beams() {
@@ -124,7 +128,7 @@ void RendererCore::shutdown_beams() {
 void RendererCore::draw_beams(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, DrawStats& st) {
     if (!beams_ || !beams_->add.pass) return;
     BeamRenderState& bs = *beams_;
-    bs.geo.build(bs.anim.draws(), view);
+    bs.geo.build(bs.anim.draws(), view, bs.cables.draws());
     if (bs.alpha.pass) bs.wgeo.build(bs.waypoints, view);
     else bs.wgeo = {};
     if (bs.geo.batches.empty() && bs.wgeo.indices.empty()) return;
@@ -156,7 +160,8 @@ void RendererCore::draw_beams(rhi::Frame& frame, VkCommandBuffer cmd, const View
     struct Ready {
         uint32_t first_index, index_count;
         const GpuTexture* tex;
-        bool alpha;  // waypoint lines (PrimAlpha), else a beam batch (PrimAdditive)
+        bool alpha;  // waypoint lines and #1294 ALPHA cables (PrimAlpha), else a beam batch (PrimAdditive)
+        bool lines = false;  // the waypoint lines
     };
     std::vector<Ready> ready;
     for (const BeamGeometry::Batch& batch : bs.geo.batches) {
@@ -165,13 +170,14 @@ void RendererCore::draw_beams(rhi::Frame& frame, VkCommandBuffer cmd, const View
             ++st.beam_pending;
             continue;
         }
-        ready.push_back({batch.first_index, batch.index_count, t, false});
+        // a cable batch in PrimAlpha falls back to PrimAdditive when Engine\PrimAlpha has no pass
+        ready.push_back({batch.first_index, batch.index_count, t, batch.alpha && bs.alpha.pass != nullptr, false});
     }
     // the waypoint lines follow the beam data in the buffer (vertex and index offsets shifted by the beams')
     const auto wv0 = static_cast<uint32_t>(bs.geo.vertices.size()), wi0 = static_cast<uint32_t>(bs.geo.indices.size());
     if (!bs.wgeo.indices.empty()) {
         if (const GpuTexture* t = resident(waypoint_texture_))  // #734 WaypointLineTextureName
-            ready.push_back({wi0, static_cast<uint32_t>(bs.wgeo.indices.size()), t, true});
+            ready.push_back({wi0, static_cast<uint32_t>(bs.wgeo.indices.size()), t, true, true});
         else
             ++st.beam_pending;
     }
@@ -223,13 +229,14 @@ void RendererCore::draw_beams(rhi::Frame& frame, VkCommandBuffer cmd, const View
         g.no_depth_write = true;
         g.fog = true;
         draws.push_back(std::move(g));
-        lines_drawn = lines_drawn || r.alpha;
+        lines_drawn = lines_drawn || r.lines;
     }
     const uint32_t drawn = ff_geometry_draws(frame, cmd, view, std::span<const FfGeoDraw>(draws.data(), draws.size()));
     if (drawn == draws.size()) {
         st.beam_ribbons += bs.geo.ribbons;
         st.beam_dots += bs.geo.dots;
         st.beam_bolts += bs.geo.bolts;
+        st.beam_cables += bs.geo.cables;
         if (lines_drawn) {
             st.waypoint_lines += bs.wgeo.lines;
             st.waypoint_pieces += bs.wgeo.pieces;

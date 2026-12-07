@@ -97,6 +97,7 @@ add_library(alamo_render STATIC
   src/lens_flares.cpp
   src/light_sources.cpp
   src/beams.cpp
+  src/cables.cpp
   src/beams_draw.cpp
   src/waypoint_lines.cpp
   src/ssao.cpp
