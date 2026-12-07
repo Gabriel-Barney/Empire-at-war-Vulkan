@@ -1090,8 +1090,10 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
 }
 
 materials::float4 GalacticSceneBuilder::cycle_light_scale(materials::float4 base, const Vec3& cycle, float phase, float darken) {
-    const float f = std::sin(phase) * darken + darken;
-    return {base.x * (1.0f + cycle.x * f), base.y * (1.0f + cycle.y * f), base.z * (1.0f + cycle.z * f), base.w};
+    const float b[3] = {base.x, base.y, base.z}, c[3] = {cycle.x, cycle.y, cycle.z};
+    float o[3];
+    light_cycle_rgb(b, c, phase, darken, o);
+    return {o[0], o[1], o[2], base.w};
 }
 
 float GalacticSceneBuilder::overlay_fade(float zoom) {

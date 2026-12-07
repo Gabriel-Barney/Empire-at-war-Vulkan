@@ -1702,6 +1702,16 @@ bool AbilitySystem::bribed(ObjectId id) const {
     const Obj* c = o->container != kNoObject ? obj(o->container) : nullptr;
     return c && c->bribed;
 }
+void AbilitySystem::weakness_marks(std::vector<ObjectId>& out) const {
+    out.clear();
+    for (const Obj& o : objs_)
+        if (!o.dead)
+            for (const SpecialState& sp : o.specials)
+                if (data_->specials[sp.desc].cls == SpecialClass::FindWeakness && sp.target != kNoObject && alive_unit(sp.target))
+                    out.push_back(sp.target);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+}
 bool AbilitySystem::tractored(ObjectId id) const {
     const Obj* o = obj(id);
     return o && o->tractored;

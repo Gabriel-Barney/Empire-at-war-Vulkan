@@ -174,11 +174,8 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
     corruption_path_ = render::load_corruption_path_settings(game_constants(data));
     cycle_speed_ = data.db.constants().get_float("GUI_Cycle_Speed", cycle_speed_);     // ledger: consumes GameConstants.GUI_Cycle_Speed
     cycle_darken_ = data.db.constants().get_float("GUI_Darken_Level", cycle_darken_);  // ledger: consumes GameConstants.GUI_Darken_Level
-    // #734 [port] GUI_Cycle_Color (FoC 1, -1, -1) is read and kept, but nothing draws with it yet. Retail's planet
-    // pulses (0x3ca480 / 0x3ea1b0) overwrite it with (6, 0, 0), which cycle_light_scale already uses. Its one live
-    // reader is the Find_Weakness ability's target pulse (0x6fb360), which the port lacks (#1343).
-    if (const auto v = data.db.constants().get("GUI_Cycle_Color"))  // ledger: consumes GameConstants.GUI_Cycle_Color
-        if (const auto c = data::parse_vec3(*v)) cycle_color_ = *c;
+    // #734 GUI_Cycle_Color: retail's planet pulses (0x3ca480 / 0x3ea1b0) overwrite it with (6, 0, 0), which
+    // cycle_light_scale uses; its one live reader is the Find_Weakness mark (BattleView::start, #1343).
     // #1244: a revealed planet's fade-in (GalacticSceneBuilder::set_planet_fade).
     planet_fade_ = data.db.constants().get_float("GUI_Planet_Fade_Duration", planet_fade_);  // ledger: consumes GameConstants.GUI_Planet_Fade_Duration
     types_.build(data.types);
@@ -473,6 +470,16 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     types_ = &data.types;
     // ledger: consumes GameConstants.Mouse_Over_Highlight_Scale
     hover_scale_ = data.db.constants().get_float("Mouse_Over_Highlight_Scale", 1.5f);
+    // #1343 GUI_Cycle_Color (FoC 1, -1, -1): the Find_Weakness mark's colour cycle (0x6fb360 -> 0x392ba0(pick, 4)),
+    // at GUI_Cycle_Speed / GUI_Darken_Level as the galactic cycles.
+    if (const auto v = data.db.constants().get("GUI_Cycle_Color"))  // ledger: consumes GameConstants.GUI_Cycle_Color
+        if (const auto c = data::parse_vec3(*v)) {
+            weak_color_[0] = c->x;
+            weak_color_[1] = c->y;
+            weak_color_[2] = c->z;
+        }
+    weak_speed_ = data.db.constants().get_float("GUI_Cycle_Speed", weak_speed_);
+    weak_darken_ = data.db.constants().get_float("GUI_Darken_Level", weak_darken_);
     // #1247 (0x3e240 [H]): the model placed at each waypoint.
     // ledger: consumes GameConstants.WaypointFlagModelName
     waypoint_flag_model_.clear();
@@ -977,6 +984,9 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             float scratch[3];
             std::erase_if(pulses_, [&](const auto& kv) { return !render::light_pulse_rgb(kv.second, pulse_now_, one, scratch); });
             builder_->set_light_pulses(pulses_.empty() ? nullptr : &pulses_, pulse_now_);
+        }
+        {  // #1343 the Find_Weakness mark's colour cycle (wall time)
+            builder_->set_weakness_cycle(weak_color_, static_cast<float>(pulse_now_ * static_cast<double>(weak_speed_)), weak_darken_);
         }
         builder_->build(frame_, *models_, main, bg_, &istats_);
         // #1247 the waypoint flag models (0x3e240 [H]): one per waypoint of this frame's waypoint lines.

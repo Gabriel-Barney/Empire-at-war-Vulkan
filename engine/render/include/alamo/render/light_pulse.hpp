@@ -62,6 +62,13 @@ inline bool light_pulse_rgb(const LightPulse& p, double now, const float base[3]
     return true;
 }
 
+// mcx4 t14 (colour callback 0x3a0c20, mode 4, the colour cycle of 0x392ba0): base.rgb x (1 + cycle x (sin(phase) x
+// darken + darken)). The galactic planet cycle passes (6, 0, 0); Find_Weakness passes GUI_Cycle_Color (#1343).
+inline void light_cycle_rgb(const float base[3], const float cycle[3], float phase, float darken, float out[3]) {
+    const float f = std::sin(phase) * darken + darken;
+    for (int k = 0; k < 3; ++k) out[k] = base[k] * (1.0f + cycle[k] * f);
+}
+
 // Starts `p` on object `id` at `now` (0x48e4d0 / 0x48e880 [H]): only when the object runs no light effect, so a running
 // pulse is kept; a pulse that has ended is replaced. Type 0 or id 0: nothing. True when it started.
 template <class Map>

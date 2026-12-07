@@ -176,7 +176,6 @@ private:
     render::SimplifiedColors simplified_;  // #468 (set_simplified_colors)
     render::CorruptionPathSettings corruption_path_;  // FIXPASS_GALACTIC §3.2 (GameConstants)
     float cycle_speed_ = 5.0f, cycle_darken_ = 0.5f;   // GUI_Cycle_Speed / GUI_Darken_Level
-    Vec3 cycle_color_{1.0f, -1.0f, -1.0f};            // GUI_Cycle_Color [port] kept for Find_Weakness (#1343)
     float planet_fade_ = 0.5f;                         // GUI_Planet_Fade_Duration (#1244; FoC 0.5)
     uint32_t battle_planet_ = 0;                       // #1027 set_battle_planet
     uint32_t cycle_planet_ = 0;                        // the pending-battle planet the cycle started for
@@ -406,6 +405,8 @@ private:
     float gui_flash_level_ = 3.0f, gui_rapid_flash_duration_ = 0.1f;  // GUI_Flash_Level / GUI_Rapid_Flash_Duration
     float shield_flash_color_[3] = {1.0f, 1.1f, 1.25f};  // GameConstants Shield_Flash_Scale
     float hover_scale_ = 1.5f;                        // GameConstants Mouse_Over_Highlight_Scale
+    // #1343 the Find_Weakness mark's colour cycle: GUI_Cycle_Color / GUI_Cycle_Speed / GUI_Darken_Level
+    float weak_color_[3] = {1.0f, -1.0f, -1.0f}, weak_speed_ = 5.0f, weak_darken_ = 0.5f;
     std::vector<render::Instance> bg_;
     render::SimInstanceStats istats_;
     ui::TacticalCameraController camera_;
