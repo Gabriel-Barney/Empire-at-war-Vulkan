@@ -37,6 +37,7 @@
     SAVED(corruption_type_, unhashed) \
     SAVED(tactical_map_, hashed) \
     REBUILT(enable_fow_, "host callback") \
+    REBUILT(weather_objective_, "host callback (#1347)") \
     REBUILT(enable_victory_, "host callback") \
     REBUILT(victory_, "host callback") \
     REBUILT(drain_tap_, "host callback") \
