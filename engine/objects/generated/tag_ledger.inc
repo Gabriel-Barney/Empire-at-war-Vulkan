@@ -1827,7 +1827,7 @@
 {"Campaign", "Min_Custom_Starting_Credits", 0x6, LedgerState::Stored, "", 0, 1},
 {"Campaign", "Max_Custom_Starting_Credits", 0x6, LedgerState::Stored, "docs/re/xml_reference_index.md", 0, 1},
 {"Campaign", "Description_Text", 0x17, LedgerState::Consumed, "docs/re/xml_reference_index.md", 63, 1},
-{"Campaign", "Tutorial", 0x0, LedgerState::Consumed, "docs/re/xml_reference_index.md", 9, 1},
+{"Campaign", "Tutorial", 0x0, LedgerState::Verified, "docs/re/xml_reference_index.md", 9, 1},
 {"Campaign", "Human_Victory_Conditions", 0x45, LedgerState::Consumed, "docs/re/xml_reference_index.md", 24, 1},
 {"Campaign", "AI_Victory_Conditions", 0x45, LedgerState::Consumed, "docs/re/xml_reference_index.md", 24, 1},
 {"Campaign", "Human_Victory_Credit_Target", 0x6, LedgerState::Consumed, "", 0, 1},

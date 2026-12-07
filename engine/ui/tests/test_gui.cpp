@@ -963,12 +963,40 @@ void test_campaign_menu_is_listed() {
     std::vector<const data::CampaignDef*> sorted;
     for (data::CampaignDef& c : defs) {
         if (c.name == "MP_Conquest") c.raw.emplace_back("Is_Multiplayer", " Yes ");
+        if (c.name == "Tutorial_Hidden") c.raw.emplace_back("Tutorial", "true");
         sorted.push_back(&c);
     }
     const CampaignMenu m = build_campaign_menu(std::span<const data::CampaignDef* const>(sorted));
     CHECK(m.custom.size() == 3u && m.custom[0].set == "Set_Shown" && m.custom[1].set == "Set_Yes" && m.custom[2].set == "Set_Conquest");
     CHECK(!m.custom[2].custom);  // Supports_Custom_Settings is kept for the set
     CHECK(m.story.size() == 2u && m.story[0].set == "Story" && m.story[1].set == "Set_Conquest" && m.tutorials.size() == 1u);
+}
+
+// The tutorial list (IDD_SELECT_TUTORIAL_DIALOG, opener 0xe4300 [H]) takes the campaigns whose Tutorial bool (+0x260) is set,
+// whatever their Campaign_Set is named. Thrawn's Revenge's Galactic Conquest button opens that dialog, and its only entry
+// is GCMenu_Rebel (set GCMenu, Tutorial true, Supports_Custom_Settings True); a "Tutorial..." set without the flag is not
+// a tutorial.
+// ledger: verifies Campaign.Tutorial
+void test_campaign_menu_tutorial_flag() {
+    auto def = [](const char* name, const char* set, const char* tutorial) {
+        data::CampaignDef c;
+        c.name = name;
+        c.campaign_set = set;
+        c.starting_active_player = "Rebel";
+        c.text_id = "Galactic Conquest Selection Menu";
+        c.raw.emplace_back("Supports_Custom_Settings", "True");
+        if (tutorial) c.raw.emplace_back("Tutorial", tutorial);
+        return c;
+    };
+    data::CampaignDef defs[] = {def("GCMenu_Rebel", "GCMenu", "true"), def("Tutorial_Named", "Tutorial_Named_Set", nullptr),
+                                def("Tutorial_Off", "Tutorial_Off_Set", "false"), def("Flag_T", "Set_T", " T ")};
+    std::vector<const data::CampaignDef*> sorted;
+    for (data::CampaignDef& c : defs) sorted.push_back(&c);
+    const CampaignMenu m = build_campaign_menu(std::span<const data::CampaignDef* const>(sorted));
+    CHECK(m.tutorials.size() == 2u && m.tutorials[0].set == "GCMenu" && m.tutorials[1].set == "Set_T");
+    CHECK(m.tutorials[0].factions.size() == 1u && m.tutorials[0].factions[0].campaign == "GCMenu_Rebel");
+    CHECK(m.tutorials[0].text_id == "Galactic Conquest Selection Menu");
+    CHECK(m.custom.size() == 2u && m.custom[0].set == "Tutorial_Named_Set" && m.custom[1].set == "Tutorial_Off_Set");
 }
 
 // #452 (docs/re/SINGLE_PLAYER_DIALOGS.md "IDD_MAIN_CAMPAIGN_DIALOG", retail FoC 0xe9920 / 0xc4d90 / 0xc5250 [H]): FoC's New
@@ -996,6 +1024,7 @@ BEGIN
     PUSHBUTTON      "TEXT_BUTTON_CANCEL",IDC_CANCEL_BUTTON,32,346,168,18
     PUSHBUTTON      "TEXT_BUTTON_START_GAME",IDC_PLAY_BUTTON,466,346,167,18
     LISTBOX         IDC_STAGING_MAP_LIST,31,40,397,178,LBS_SORT | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "",IDC_CAMPAIGN_DESCRIPTION,46,231,580,93
 END
 )RC";
 
@@ -1019,6 +1048,7 @@ void test_main_campaign() {
     Env env;
     CHECK(env.script.merge(kMainCampaignRc) && env.gui.has_dialog("IDD_MAIN_CAMPAIGN_DIALOG"));
     env.text.add("TEXT_SUGGEST_TUTORIAL", u"Play the tutorial first?");
+    env.text.add("TEXT_TUTORIAL_ONE_DESCRIPTION", u"Learn to fly.");
     CampaignMenu menu;
     {
         CampaignSetInfo story;
@@ -1027,6 +1057,7 @@ void test_main_campaign() {
         menu.story.push_back(story);
         CampaignSetInfo tut;
         tut.set = "Tutorial_One";
+        tut.description_text = "TEXT_TUTORIAL_ONE_DESCRIPTION";
         tut.factions = {{"Tutorial_One_Campaign", "Rebel"}};
         menu.tutorials.push_back(tut);
     }
@@ -1135,6 +1166,8 @@ void test_main_campaign() {
         acts.clear();
         fe.update(env.click(*env.gui.top(), "IDC_DIALOG_BOX_BUTTON_LEFT"), env.last, acts);  // Yes
         CHECK(fe.top() == "IDD_SELECT_TUTORIAL_DIALOG" && env.gui.open_count() == 1 && acts.empty());
+        // 0xe4c70 [H]: the selected campaign's Description_Text
+        CHECK(env.gui.top()->get("IDC_CAMPAIGN_DESCRIPTION")->text == U"Learn to fly.");
         // the front end remembers it asked, even before the host's profile says so
         single_player(fe);
         fe.update(env.click(*env.gui.top(), "IDC_NEW_CAMPAIGN_BUTTON"), env.last, acts);
@@ -3370,6 +3403,7 @@ int main() {
     test_routing_and_controls();
     test_widgets_ui5();
     test_campaign_menu_is_listed();
+    test_campaign_menu_tutorial_flag();
     test_menus();
     test_main_campaign();
     test_load_screen();
