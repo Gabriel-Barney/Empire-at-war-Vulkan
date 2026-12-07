@@ -13,6 +13,9 @@
 // kNoObjectId + the raw handle for a handle that names no object); the hasher hashes an object handle as its id
 // (kNoObjectId when none) and a fleet reference as the fleet object's id. The reader checks nothing beyond the byte
 // counts: the semantic checks stay in GalacticSim::read / ConflictManager::read after the visit.
+// #144: a type index field is type() / types() / check_type(): the reader reads it through the active TypeRemapScope
+// (objects::read_type_index), so a save made under another type order reads by name; the writer and the hasher treat it
+// as a u32, so the save bytes and the CRC are unchanged.
 // Included by galactic_save.cpp, campaign.cpp and conflicts.cpp only (not installed).
 #pragma once
 #include <concepts>
@@ -26,6 +29,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/objects/object_store.hpp"
+#include "alamo/objects/type_remap.hpp"
 
 namespace alamo::galactic::records {
 
@@ -99,6 +103,8 @@ public:
     // A value the reader checks against the rebuilt session instead of restoring (is_planet, type).
     void check_b(bool v, In in = In::Both) { b(v, in); }
     void check_u32(uint32_t v, In in = In::Both) { u32(v, in); }
+    void type(uint32_t v, In in = In::Both) { u32(v, in); }
+    void check_type(uint32_t v, In in = In::Both) { u32(v, in); }
     // A count, then each element through fn(archive, element); min_bytes is the reader's lower bound per element.
     template <class T, class F>
     void list(const std::vector<T>& v, In in, size_t /*min_bytes*/, F&& fn) {
@@ -112,6 +118,7 @@ public:
     void u32s(const std::vector<uint32_t>& v, In in = In::Both) {
         list(v, in, 4, [](Writer& a, uint32_t x) { a.u32(x); });
     }
+    void types(const std::vector<uint32_t>& v, In in = In::Both) { u32s(v, in); }
     // A fleet's members and their carrier flags (one u8 per member, 0 past the end of `carried`).
     void contents(const std::vector<ObjectHandle>& c, const std::vector<uint8_t>& carried) {
         w_.u32(static_cast<uint32_t>(c.size()));
@@ -181,6 +188,13 @@ public:
         if (in == In::Hash) return;
         if (r_.u32() != v) r_.fail();
     }
+    void type(uint32_t& v, In in = In::Both) {  // the caller checks the range
+        if (in != In::Hash) v = objects::read_type_index(r_);
+    }
+    void check_type(const uint32_t& v, In in = In::Both) {
+        if (in == In::Hash) return;
+        if (objects::read_type_index(r_) != v) r_.fail();
+    }
     template <class T, class F>
     void list(std::vector<T>& v, In in, size_t min_bytes, F&& fn) {
         if (in == In::Hash) return;
@@ -200,6 +214,9 @@ public:
     }
     void u32s(std::vector<uint32_t>& v, In in = In::Both) {
         list(v, in, 4, [](Reader& a, uint32_t& x) { a.u32(x); });
+    }
+    void types(std::vector<uint32_t>& v, In in = In::Both) {
+        list(v, in, 4, [](Reader& a, uint32_t& x) { a.type(x); });
     }
     void contents(std::vector<ObjectHandle>& c, std::vector<uint8_t>& carried) {
         uint32_t n = 0;
@@ -269,6 +286,8 @@ public:
     }
     void check_b(bool v, In in = In::Both) { b(v, in); }
     void check_u32(uint32_t v, In in = In::Both) { u32(v, in); }
+    void type(uint32_t v, In in = In::Both) { u32(v, in); }
+    void check_type(uint32_t v, In in = In::Both) { u32(v, in); }
     template <class T, class F>
     void list(const std::vector<T>& v, In in, size_t /*min_bytes*/, F&& fn) {
         if (in == In::Save) return;
@@ -281,6 +300,7 @@ public:
     void u32s(const std::vector<uint32_t>& v, In in = In::Both) {
         list(v, in, 4, [](Hasher& a, uint32_t x) { a.u32(x); });
     }
+    void types(const std::vector<uint32_t>& v, In in = In::Both) { u32s(v, in); }
     void contents(const std::vector<ObjectHandle>& c, const std::vector<uint8_t>& carried) {
         h_.u32(static_cast<uint32_t>(c.size()));
         for (size_t i = 0; i < c.size(); ++i) {
@@ -322,12 +342,12 @@ void visit(Ar& ar, R& p) {
     ar.b(p.bm_tutorial, In::Save);
     ar.b(p.sabotage_tutorial, In::Save);
     for (auto& c : p.corruptions_completed) ar.i32(c, In::Save);
-    ar.u32s(p.locked_types, In::Save);
-    ar.u32s(p.unlocked_types, In::Save);
-    ar.u32s(p.production_disabled, In::Save);
+    ar.types(p.locked_types, In::Save);
+    ar.types(p.unlocked_types, In::Save);
+    ar.types(p.production_disabled, In::Save);
     ar.i32(p.max_tech_level, In::Save);
     ar.list(p.built, In::Save, 8, [](auto& a, auto& e) {
-        a.u32(e.first);
+        a.type(e.first);
         a.i32(e.second);
     });
 }
@@ -343,7 +363,7 @@ void visit(Ar& ar, R& p) {
     if constexpr (Ar::kHashing) {
         if (!p.is_planet) return;
     }
-    ar.check_u32(p.type, In::Save);
+    ar.check_type(p.type, In::Save);
     ar.handle(p.object);
     ar.b(p.initialised);
     ar.i32(p.owner);
@@ -407,7 +427,7 @@ void visit(Ar& ar, R& p) {
     });
     for (auto& q : p.queue)
         ar.list(q, In::Both, 28, [](auto& a, auto& e) {
-            a.u32(e.type);
+            a.type(e.type);
             a.f32(e.build_time);
             a.i32(e.start);
             a.i32(e.duration);
@@ -425,12 +445,12 @@ void visit(Ar& ar, R& p) {
     ar.i32(p.sabotage_count, In::Save);
     ar.list(p.respawns, In::Save, 13, [](auto& a, auto& e) {
         a.i32(e.due);
-        a.u32(e.type);
+        a.type(e.type);
         a.i32(e.owner);
         a.u8(e.flag);
     });
     ar.list(p.built_objects, In::Save, 24, [](auto& a, auto& e) {
-        a.u32(e.type);
+        a.type(e.type);
         a.f32(e.x);
         a.f32(e.y);
         a.f32(e.z);

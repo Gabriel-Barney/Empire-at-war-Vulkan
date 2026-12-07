@@ -36,6 +36,7 @@
 #include "alamo/galactic/economy.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/objects/type_remap.hpp"
 #include "foc_data.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 #include "alamo/test/support.hpp"
@@ -254,6 +255,75 @@ void check_unchanged_after_bad_reads(GalacticSim& c, ConflictManager& cm, const 
                 sp.t, sp.sim.size(), sp.cm.size(), rejected, accepted, broken);
 }
 
+// #144: a save read under a TypeRemapScope reads every type index by name. Two non-planet types are swapped: one that
+// the state uses (a build count) and the next non-planet type. Loading the save under the swap moves those types
+// everywhere (the build counts are checked); writing that state and loading it under the swap again gives the original
+// bytes back. A map that marks a used type gone, or a map of another size than the saved list, refuses the save.
+void check_type_remap(const Scenario& sc, objects::ObjectStore& store, objects::IdCounter& ids, SimRng& rng, const SavePoint& sp,
+                      const GalacticSim& c) {
+    const auto restore = [&] {  // start() made objects and drew ids: back to the save point, as the main load does
+        store = *sp.store;
+        ids.set_next(sp.next_id);
+        ByteReader rr(sp.rng);
+        CHECK(rng.read(rr) && rr.done());
+    };
+    const std::vector<TypeInfo>& tl = sc.rules->types;
+    const uint32_t n = static_cast<uint32_t>(tl.size());
+    uint32_t a = kNoIndex, b = kNoIndex;
+    for (const PlayerState& p : c.players())
+        for (const auto& [t, count] : p.built)
+            if (a == kNoIndex && t < n && tl[t].kind != UnitKind::Planet) a = t;
+    for (uint32_t t = 0; t < n && a != kNoIndex; ++t)
+        if (t != a && tl[t].kind != UnitKind::Planet) {
+            b = t;
+            break;
+        }
+    CHECK(a != kNoIndex && b != kNoIndex);
+    if (a == kNoIndex || b == kNoIndex) return;
+    std::vector<uint32_t> swap(n);
+    for (uint32_t t = 0; t < n; ++t) swap[t] = t == a ? b : t == b ? a : t;
+    const auto load = [&](std::span<const uint32_t> map, const std::vector<uint8_t>& sim, const std::vector<uint8_t>& conf,
+                          std::vector<uint8_t>* sim_out, std::vector<uint8_t>* conf_out, const GalacticSim* check_built) {
+        GalacticSim g(*sc.rules, store, rng);
+        const bool started = g.start(sc.setup);
+        restore();
+        if (!started) return false;
+        ConflictManager cm(g, *sc.crules, rng, sc.cfg);
+        attach_host(cm);
+        cm.attach();
+        const objects::TypeRemapScope scope(map);
+        ByteReader sr(sim), cr(conf);
+        if (!g.read(sr) || !cm.read(cr)) return false;
+        if (sim_out) *sim_out = sim_bytes(g);
+        if (conf_out) *conf_out = cm_bytes(cm);
+        if (check_built) {
+            bool same = g.players().size() == check_built->players().size();
+            for (size_t i = 0; same && i < g.players().size(); ++i) {
+                const auto& was = check_built->players()[i].built;
+                const auto& now = g.players()[i].built;
+                same = was.size() == now.size();
+                for (size_t k = 0; same && k < now.size(); ++k)
+                    same = now[k].first == (was[k].first < n ? swap[was[k].first] : was[k].first) && now[k].second == was[k].second;
+            }
+            CHECK(same);
+        }
+        return true;
+    };
+    std::vector<uint8_t> sim1, conf1, sim2, conf2;
+    CHECK(load(swap, sp.sim, sp.cm, &sim1, &conf1, &c));
+    CHECK(sim1 != sp.sim);  // the swapped type is in the state
+    CHECK(load(swap, sim1, conf1, &sim2, &conf2, nullptr));
+    CHECK(sim2 == sp.sim && conf2 == sp.cm);
+    std::vector<uint32_t> gone = swap;
+    gone[a] = objects::kRemapGone;
+    CHECK(!load(gone, sp.sim, sp.cm, nullptr, nullptr, nullptr));
+    std::vector<uint32_t> longer = swap;
+    longer.push_back(n);
+    CHECK(!load(longer, sp.sim, sp.cm, nullptr, nullptr, nullptr));
+    restore();
+    std::printf("    type remap at t=%d: types %u <-> %u swapped and back, a gone type and a longer list refused\n", sp.t, a, b);
+}
+
 void run_scenario(const Scenario& sc) {
     std::printf("  %s: %d ticks\n", sc.name.c_str(), sc.ticks);
     objects::IdCounter ids;
@@ -386,6 +456,7 @@ void run_scenario(const Scenario& sc) {
         CHECK(sim_bytes(c) == sp.sim);  // save -> load -> save
         CHECK(cm_bytes(cm) == sp.cm);
         if (i == bad_data_at) check_unchanged_after_bad_reads(c, cm, sp, sc.full_prefix_limit);
+        if (i + 1 == saves.size()) check_type_remap(sc, store, ids, rng, sp, c);  // #144
         const TickDigest d0 = digest_of(c, cm, store, rng);
         if (!(d0 == rec[static_cast<size_t>(sp.t)]))
             std::printf("FAIL %s load at t=%d: hashes differ after read:%s\n", sc.name.c_str(), sp.t,
