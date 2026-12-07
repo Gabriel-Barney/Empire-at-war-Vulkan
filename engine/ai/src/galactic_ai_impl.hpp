@@ -658,6 +658,8 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
         return false;
     }
     bool unit_safe(ObjectHandle unit) override;
+    // #446: a company with a Company_Transport_Unit is the transport object in retail (ai_bridge.hpp).
+    int unit_is_transport(ObjectHandle unit) override { return store.alive(unit) && sim.is_company_transport(unit) ? 1 : -1; }
     bool free_store_move(int32_t script, ObjectHandle unit, const lua::AiArg& destination) override;
     int32_t find_target(int32_t script, const lua::AiFindTargetRequest& r) override;
     int32_t find_stage_area(int32_t, const lua::AiArg& player, const lua::AiArg& target, const lua::AiArg&) override;
