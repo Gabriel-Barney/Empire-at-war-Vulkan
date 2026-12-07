@@ -692,7 +692,9 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
             }
             break;
         case galactic::kSpecialCorruption: {
-            out.title = U"Corruption";
+            // #318 (0x1403c6eb0 [H]): the choice-mode title and each choice's requirement label.
+            out.title = text_or(text, "TEXT_CORRUPTION_TITLE");
+            out.corruption_requirement = text_or(text, "TEXT_CORRUPTION_REQUIREMENT");
             // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Corruption_Choice_Name family"): per choice the icon, name,
             // benefit text and mission requirement icon from the GameConstants lists.
             const CorruptionChoiceArt art = corruption_art(d);
@@ -714,6 +716,8 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
                 o.tooltip.icon = std::string(tip.icon);
                 o.tooltip.header = tip.title_id.empty() ? o.title : text_or(text, tip.title_id);
                 if (!tip.body_id.empty()) o.tooltip.description = text_or(text, tip.body_id);
+                // [port] the requirement rows below fill corrupt_text01x..03x (retail shows the requirements as icons; the
+                // panel keeps 4 lines, corrupt_text04x is TEXT_CORRUPTION_REQUIREMENT).
                 if (r.mission_need > 0) o.lines.push_back(fraction("Missions ", r.mission_have, r.mission_need));
                 if (r.units_need > 0) o.lines.push_back(fraction("Units ", r.units_have, r.units_need));
                 if (r.planets_need > 0) o.lines.push_back(fraction("Planets ", r.planets_have, r.planets_need));

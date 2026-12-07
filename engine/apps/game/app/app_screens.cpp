@@ -1756,9 +1756,9 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     ui::CorruptionFrame cf;
     frame_of(cf, show && kind == galactic::kSpecialCorruption);
     cf.planet = planet_id;
-    cf.planet_title = pd.subtitle;
-    cf.planet_subtitle = pd.title;
-    cf.defiler_text = pd.hero;
+    cf.planet_title = pd.title;        // #318 (0x1403c6eb0 [H]): TEXT_CORRUPTION_TITLE, then the planet's name
+    cf.planet_subtitle = pd.subtitle;  // the defiler lines stay empty in choice mode
+    cf.requirement_label = pd.corruption_requirement;
     cf.options = pd.corruption;  // P4 host: requirement n/m rows, enabled by corruption_requirements (all four checks)
     corrupt_tips_.clear();
     for (const ui::CorruptionOption& o : pd.corruption) corrupt_tips_.push_back(o.tooltip);

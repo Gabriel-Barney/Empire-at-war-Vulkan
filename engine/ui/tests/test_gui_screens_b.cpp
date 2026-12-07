@@ -687,11 +687,27 @@ void test_panels() {
     opts[1].corruption_type = 6;
     opts[1].icon = "i_button_vader.tga";
     opts[1].enabled = false;
+    opts[0].cost = 1500;
+    opts[0].lines = {U"l0", U"l1", U"l2", U"l3", U"l4"};
     CorruptionFrame cf;
     cf.open = true;
     cf.planet = 557;
     cf.options = opts;
+    cf.requirement_label = U"Requirements";
     cor.build(cf);
+    {  // #318 (0x1403c6eb0 [H]): "$ %d" cost, four description lines, the requirement label on corrupt_text04x.
+        auto slot = [&](const char* name) -> const PanelSlot* {
+            for (const PanelSlot& s : cor.slots())
+                if (s.component >= 0 && s.component == env.table.find(name)) return &s;
+            return nullptr;
+        };
+        const PanelSlot* cost = slot("corrupt_cost_a");
+        const PanelSlot* l3 = slot("corrupt_text03a");
+        const PanelSlot* req = slot("corrupt_text04a");
+        CHECK(cost && cost->text == U"$ 1500");
+        CHECK(l3 && l3->text == U"l3");
+        CHECK(req && req->text == U"Requirements");
+    }
     acts.clear();
     env.click(cor, "corrupt_button_icon_a", acts);
     env.click(cor, "corrupt_button_icon_b", acts);
