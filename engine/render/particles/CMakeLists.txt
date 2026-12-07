@@ -84,5 +84,6 @@ function(alamo_render_particles_add_sim)
   # identical per-tick CRC logs, particles actually spawned, 0 validation messages.
   add_test(NAME alamo_render_sim_particles_check COMMAND alamo_render_app --sim-headless-check --ticks 300 --expect-particles)
   set_tests_properties(alamo_render_sim_particles_check PROPERTIES TIMEOUT 300)
+  alamo_register_deferred_pch_targets(alamo_render_particles_sim)
 endfunction()
 cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} CALL alamo_render_particles_add_sim)

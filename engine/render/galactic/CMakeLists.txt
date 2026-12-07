@@ -40,5 +40,6 @@ function(alamo_render_add_galactic_targets)
   # messages.
   add_test(NAME alamo_render_galactic_headless_check COMMAND alamo_render_app --galactic-headless-check --ticks 600)
   set_tests_properties(alamo_render_galactic_headless_check PROPERTIES TIMEOUT 300)
+  alamo_register_deferred_pch_targets(alamo_render_galactic alamo_render_galactic_tests)
 endfunction()
 cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} CALL alamo_render_add_galactic_targets)

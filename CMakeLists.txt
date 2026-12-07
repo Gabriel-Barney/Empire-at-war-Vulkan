@@ -48,6 +48,9 @@ add_subdirectory(engine)
 add_subdirectory(tools/parity)
 add_subdirectory(tools/fuzz)
 
+# Apply the shared engine PCH to engine targets created in deferred calls of this directory.
+cmake_language(DEFER CALL alamo_apply_deferred_pch_targets)
+
 # A tests/test_suites.txt rule that matches no configured test is stale (renamed test, or module not configured).
 # Deferred: engine/render and engine/apps/game add some tests in deferred calls of this directory.
 cmake_language(DEFER CALL alamo_test_suites_check)

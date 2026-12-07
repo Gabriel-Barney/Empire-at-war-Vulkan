@@ -565,5 +565,6 @@ function(alamo_game_add_exe)
            COMMAND alamo_game --hidden --bench-scenario ${PROJECT_SOURCE_DIR}/tests/benchmark/space_battle.abench)
   set_tests_properties(alamo_game_bench_scenario_headless PROPERTIES TIMEOUT 60
                        PASS_REGULAR_EXPRESSION "space_battle.abench is an alamo_headless scenario \\(host headless\\)")
+  alamo_register_deferred_pch_targets(alamo_game alamo_game_display_tests)
 endfunction()
 cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} CALL alamo_game_add_exe)
