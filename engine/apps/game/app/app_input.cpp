@@ -1866,7 +1866,7 @@ ui::CameraTuning App::option_tuning(ui::CameraTuning t) const {
     // owns LMB + RMB chord orbit cleanly so the two dialogs never conflict.
     t.both_buttons_rotate = t.mode == ui::TacticalCameraMode::Tactical360 ? false : gameplay_.both_buttons_rotate;
     t.alternate_mouse = gameplay_.alternate_mouse;  // #469: the camera half of IDC_ALTERNATE_MOUSE_CONTROLS
-    return t;
+    return ui::mode_tuning(t);  // #1185: Classic Retail clamps the rotation
 }
 
 void App::apply_camera_tuning() {

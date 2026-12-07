@@ -498,6 +498,17 @@ void options_pages() {
         game::CameraPage::load(game::OptionsKeys::parse(bad), def_cam);
         CHECK(def_cam.camera.tactical_camera_mode == ui::TacticalCameraMode::CurrentControls && !def_cam.camera.chord_orbit);
     }
+    {  // #1185: Classic Retail saves as "classic" and loads back
+        game::CameraPage::Settings c;
+        c.camera.tactical_camera_mode = ui::TacticalCameraMode::ClassicRetail;
+        std::ostringstream o;
+        game::CameraPage::save(o, c);
+        CHECK(o.str().find("tactical_camera_mode=classic\n") != std::string::npos);
+        std::istringstream back(o.str());
+        game::CameraPage::Settings r;
+        game::CameraPage::load(game::OptionsKeys::parse(back), r);
+        CHECK(r.camera.tactical_camera_mode == ui::TacticalCameraMode::ClassicRetail);
+    }
     ui::HotkeyProfile keys;
     game::KeysPage::load(k, keys);
     CHECK(keys.size() == 1 && keys["Pause"] == 80);

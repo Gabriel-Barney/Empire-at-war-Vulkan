@@ -1442,7 +1442,8 @@ void test_controls() {
         // Tactical camera mode defaults to Current Controls (the chord-orbit box greyed, ticked by default since #1181);
         // selecting Tactical 360 enables it.
         CHECK((d && d->get("IDC_PORT_CAMERA_MODE") && d->get("IDC_PORT_CAMERA_MODE")->selected == 0 &&
-               d->get("IDC_PORT_CAMERA_MODE")->items == std::vector<std::u32string>{U"Current Controls", U"Tactical 360"}));
+               d->get("IDC_PORT_CAMERA_MODE")->items ==
+                   std::vector<std::u32string>{U"Current Controls", U"Tactical 360", U"Classic Retail"}));  // #1185
         CHECK(d && d->get("IDC_PORT_CHORD_ORBIT") && d->get("IDC_PORT_CHORD_ORBIT")->checked && !d->get("IDC_PORT_CHORD_ORBIT")->enabled);
         d->set_selected("IDC_PORT_CAMERA_MODE", 1);
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortControlsDialog, "IDC_PORT_CAMERA_MODE", 1)},
