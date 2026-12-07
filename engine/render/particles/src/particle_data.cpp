@@ -37,42 +37,6 @@ Shape to_shape(const particle::SpawnShape& s) {
     return o;
 }
 
-// Track -> 32 samples at life fractions i / 31: the header start value at 0 %, the keys (time in percent) in
-// between, the end value at 100 %. Mode 2 holds the value of the last point at or before the sample (step); modes
-// 0 and 1 interpolate linearly (the meaning of 1 is not traced, B.2 [L]; linear is kept for it).
-TrackTable resample(const particle::Track& t, bool bytes) {
-    struct P {
-        float time, value;
-    };
-    std::vector<P> pts;
-    pts.reserve(t.keys.size() + 2);
-    pts.push_back({0.0f, t.start});
-    // Key records are (value, time as a 0..1 life fraction); byte tracks store the value as a u32 0..255, which
-    // alamo_formats returns as a float (SPEC 3.3, corrected after the survey of all 1,490 emitters).
-    for (const particle::TrackKey& k : t.keys) {
-        const float value = bytes ? std::min(k.value, 255.0f) : k.value;
-        pts.push_back({std::clamp(k.time, 0.0f, 1.0f) * 100.0f, value});
-    }
-    pts.push_back({100.0f, t.end});
-    std::stable_sort(pts.begin(), pts.end(), [](const P& a, const P& b) { return a.time < b.time; });
-    TrackTable out;
-    out.interpolation = t.interpolation;
-    const float scale = bytes ? 1.0f / 255.0f : 1.0f;
-    for (uint32_t i = 0; i < kTrackSamples; ++i) {
-        const float time = 100.0f * static_cast<float>(i) / static_cast<float>(kTrackSamples - 1);
-        size_t j = 0;
-        while (j + 1 < pts.size() && pts[j + 1].time <= time) ++j;
-        float v = pts[j].value;
-        if (t.interpolation != 2 && j + 1 < pts.size()) {
-            const float span = pts[j + 1].time - pts[j].time;
-            const float f = span > 0.0f ? (time - pts[j].time) / span : 0.0f;
-            v = pts[j].value + (pts[j + 1].value - pts[j].value) * f;
-        }
-        out.v[i] = v * scale;
-    }
-    return out;
-}
-
 float length3(const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
 
 void derive(EmitterDef& e) {
@@ -96,6 +60,45 @@ void derive(EmitterDef& e) {
 }
 
 }  // namespace
+
+// #1328 Track -> 32 samples at life fractions i / 32 (the table builder 0x16fc60 [H]): the header start value at 0 %, the
+// keys (time in percent) in between, the end value at 100 % (so sample 31, at 96.875 %, is short of the end value, as
+// in retail). Between two points the ease 0x170b20 [H]: mode 0 linear, 1 cosine ((1 - cos(pi f)) / 2), 2 step (the
+// earlier point's value).
+TrackTable resample_track(float start, float end, uint32_t interpolation, std::span<const TrackKeyPoint> keys, bool bytes) {
+    struct P {
+        float time, value;
+    };
+    std::vector<P> pts;
+    pts.reserve(keys.size() + 2);
+    pts.push_back({0.0f, start});
+    // Key records are (value, time as a 0..1 life fraction); byte tracks store the value as a u32 0..255, which
+    // alamo_formats returns as a float (SPEC 3.3, corrected after the survey of all 1,490 emitters).
+    for (const TrackKeyPoint& k : keys) {
+        const float value = bytes ? std::min(k.value, 255.0f) : k.value;
+        pts.push_back({std::clamp(k.time, 0.0f, 1.0f) * 100.0f, value});
+    }
+    pts.push_back({100.0f, end});
+    std::stable_sort(pts.begin(), pts.end(), [](const P& a, const P& b) { return a.time < b.time; });
+    TrackTable out;
+    out.interpolation = interpolation;
+    const float scale = bytes ? 1.0f / 255.0f : 1.0f;
+    for (uint32_t i = 0; i < kTrackSamples; ++i) {
+        const float time = 100.0f * static_cast<float>(i) / static_cast<float>(kTrackSamples);
+        size_t j = 0;
+        while (j + 1 < pts.size() && pts[j + 1].time <= time) ++j;
+        float v = pts[j].value;
+        if (interpolation != 2 && j + 1 < pts.size()) {
+            const float span = pts[j + 1].time - pts[j].time;
+            float f = span > 0.0f ? (time - pts[j].time) / span : 0.0f;
+            if (interpolation == 1) f = 0.5f * (1.0f - std::cos(3.14159265f * f));
+            v = pts[j].value + (pts[j + 1].value - pts[j].value) * f;
+        }
+        out.v[i] = v * scale;
+    }
+    return out;
+}
+
 
 float Shape::extent() const {
     switch (kind) {
@@ -217,6 +220,7 @@ bool load_system(std::span<const uint8_t> bytes, std::string_view name, SystemDe
             e.bump_texture = pe.bump_texture.empty() ? std::string() : texture_base_name(pe.bump_texture);
             e.blend_mode = d.blend_mode;
             e.geometry = d.geometry;
+            e.ground_aligned = d.alternate_vertex_layout;  // #1328 0x2E
             e.texture_cells = std::max<uint32_t>(d.texture_cells, 1u);
             e.depth_sort = d.depth_sort;
             e.heat = d.is_heat_particle;
@@ -271,7 +275,13 @@ bool load_system(std::span<const uint8_t> bytes, std::string_view name, SystemDe
                 e.position.cube_half = 0.5f * e.weather_cube_size;
             }
             for (uint32_t t = 0; t < kTrackCount; ++t) {
-                if (t < pe.tracks.size()) e.tracks[t] = resample(pe.tracks[t], t <= kAlpha);
+                if (t < pe.tracks.size()) {
+                    const particle::Track& pt = pe.tracks[t];
+                    std::vector<TrackKeyPoint> keys;
+                    keys.reserve(pt.keys.size());
+                    for (const particle::TrackKey& k : pt.keys) keys.push_back({k.time, k.value});
+                    e.tracks[t] = resample_track(pt.start, pt.end, pt.interpolation, keys, t <= kAlpha);
+                }
                 else e.tracks[t].v.fill(t <= kAlpha || t == kScale ? 1.0f : 0.0f);
             }
             e.spawn_on_death = pe.spawn_on_death == 0xFFFFFFFFu ? -1 : static_cast<int32_t>(pe.spawn_on_death);

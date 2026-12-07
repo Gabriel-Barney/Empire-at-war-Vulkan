@@ -3,7 +3,7 @@
 //
 // Entry points: CSUpdate (age / death / forces / integration of every slot of the packet's emitters), CSSpawn (initial
 // state of the CPU's spawn records), CSSort (per-emitter back-to-front order, one group per sorted emitter), VSMain /
-// PSMain (camera-facing quads expanded from SV_VertexID, one instanced draw per emitter in file order).
+// PSMain (camera-facing or 0x2E ground-aligned quads / triangles expanded from SV_VertexID, one instanced draw per emitter in file order).
 // Compute entries are compiled with -D CS (read-write particle buffers); the graphics ones read only.
 
 struct Particle {
@@ -85,6 +85,7 @@ static const uint kFAdditiveFade = 256u;   // modes 1 / 4: the alpha track fades
 static const uint kFTriangle = 512u;       // geometry 0x05 = 0 (3 vertices)
 static const uint kFGroundKill = 1024u;    // ground behaviour 1 (dies on the terrain)
 static const uint kFGroundBounce = 2048u;  // ground behaviour 2 (bounces)
+static const uint kFGroundAligned = 8192u; // #1328 0x2E (emitter +0x87d): corners in the world X/Y plane
 
 static const uint kEParent = 1u;
 static const uint kESorted = 2u;
@@ -472,25 +473,40 @@ VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
         if ((d.flags.x & kFAdditiveFade) != 0u) col.rgb *= fade;
         else if (d.flags.y == 2u || d.flags.y == 5u || d.flags.y == 7u) col.a *= fade;
     }
-    // Quad corner (two triangles: 0 1 2, 0 2 3).
+    // Corners (#1328, the vertex builder 0x168ac0 [H]). Quad: two triangles 0 1 2, 0 2 3 over (-1,-1) (1,-1) (1,1) (-1,1).
+    // Triangle geometry (0x05 = 0): one triangle over retail's table 0x140a12588 (0,-1) (-1,1) (1,1); vertices 3..5 are
+    // degenerate. The UV of a corner is (c.x / 2 + 1/2, 1/2 - c.y / 2) of the cell [M: retail's triangle UVs not traced].
+    const bool tri = (d.flags.x & kFTriangle) != 0u;
+    if (tri && vid % 6u >= 3u) return o;
     const uint corner_ids[6] = {0u, 1u, 2u, 0u, 2u, 3u};
     const uint cid = corner_ids[vid % 6u];
-    const float2 c = float2((cid == 1u || cid == 2u) ? 1.0 : -1.0, (cid >= 2u) ? 1.0 : -1.0);
+    float2 c = float2((cid == 1u || cid == 2u) ? 1.0 : -1.0, (cid >= 2u) ? 1.0 : -1.0);
+    if (tri) c = cid == 0u ? float2(0.0, -1.0) : cid == 1u ? float2(-1.0, 1.0) : float2(1.0, 1.0);
     float3 offset;
     const float half_size = 0.5 * size;
+    const bool ground = (d.flags.x & kFGroundAligned) != 0u;
     if ((d.flags.x & kFTail) != 0u) {
-        // Stretched along the screen-plane velocity: 1 + |v| x tail / max(|v|, 1) (SPEC 0x42).
-        float3 vp = wv - FC.fwd.xyz * dot(wv, FC.fwd.xyz);
+        // #1328 tail [M] (0x168ac0's tail branch): a kite on the screen-plane velocity dir - the front +dir x s, the sides
+        // +-perp x s, the tail -dir x s x stretch behind the particle; stretch = 1 + |v_view| x tail / max(|v_view|, D),
+        // so it shortens as the particle moves toward the camera. [port] D = 1: retail's bound (+0x10e8, the velocity
+        // shape's extent, +0x10f8 / +0x10e4) is not mapped to fields [L]. Kite vertex k takes corner k's UV (quad: tail,
+        // +perp side, front, -perp side; triangle: tail, side, front).
+        const float3 vp = wv - FC.fwd.xyz * dot(wv, FC.fwd.xyz);
         const float vl = length(vp);
         const float3 dir = vl > 1e-4 ? vp / vl : FC.right.xyz;
         const float3 perp = normalize(cross(FC.fwd.xyz, dir));
-        const float speed = length(wv);
-        const float stretch = 1.0 + speed * d.motion.w / max(speed, 1.0);
-        offset = (dir * c.x * stretch + perp * c.y) * half_size;
+        const float stretch = 1.0 + vl * d.motion.w / max(vl, 1.0);
+        if (cid == 0u) offset = -dir * stretch;
+        else if (cid == 1u) offset = perp;
+        else if (cid == 2u) offset = dir;
+        else offset = -perp;
+        offset *= half_size;
     } else {
         const float sa = sin(p.misc.x), ca = cos(p.misc.x);
         const float2 r = float2(c.x * ca - c.y * sa, c.x * sa + c.y * ca);
-        offset = (FC.right.xyz * r.x + FC.up.xyz * r.y) * half_size;
+        // #1328 0x2E set (0x169d30 [H]): the rotation table is not multiplied by the camera matrix, so the quad lies in the
+        // world z = 0 plane (ground-aligned). [port] retail's +0x1106 variant (the emitter's own transform) is not mapped.
+        offset = ground ? float3(r.x, r.y, 0.0) * half_size : (FC.right.xyz * r.x + FC.up.xyz * r.y) * half_size;
     }
     o.pos = mul_vp(wp + offset);
     o.fogf = saturate(FC.fog_vals.x * dot(wp - FC.eye.xyz, FC.fwd.xyz) + FC.fog_vals.y);
@@ -503,8 +519,8 @@ VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     if (PC.mode == kDrawBump) {
         // particle_bump_vs: T = the quad's rotated right axis (the 0x16b3d0 table colour), N = the view's z axis,
         // B = cross(N, T); L and H = normalize(normalize(eye - v) + L) into that frame; COLOR0.rgb = the fill at N.
-        const float3 n = -FC.fwd.xyz;
-        const float3 t = FC.right.xyz * cos(p.misc.x) + FC.up.xyz * sin(p.misc.x);
+        const float3 n = ground ? float3(0, 0, 1) : -FC.fwd.xyz;
+        const float3 t = ground ? float3(cos(p.misc.x), sin(p.misc.x), 0) : FC.right.xyz * cos(p.misc.x) + FC.up.xyz * sin(p.misc.x);
         const float3 b = cross(n, t);
         const float3 l = FC.light0_vec.xyz;
         const float3 to_eye = FC.eye.xyz - (wp + offset);

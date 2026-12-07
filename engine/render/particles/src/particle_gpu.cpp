@@ -70,6 +70,7 @@ enum : uint32_t {
     kFObjectSpace = 1u, kFObjectSpaceAccel = 2u, kFWind = 4u, kFRotationFixed = 8u, kFRandomDirection = 16u,
     kFColorUniform = 32u, kFWeather = 64u, kFTail = 128u, kFAdditiveFade = 256u, kFTriangle = 512u,
     kFGroundKill = 1024u, kFGroundBounce = 2048u,  // ground behaviour 1 / 2
+    kFGroundAligned = 8192u,  // #1328 0x2E (4096 is kept for #733's wind disturbance)
 };
 enum : uint32_t { kEParent = 1u, kESorted = 2u, kELineShape = 8u };
 
@@ -110,6 +111,7 @@ DescGpu desc_gpu(const EmitterDef& e) {
     if (e.has_tail) f |= kFTail;
     if (e.blend_mode == 1 || e.blend_mode == 4) f |= kFAdditiveFade;
     if (e.geometry == 0) f |= kFTriangle;
+    if (e.ground_aligned) f |= kFGroundAligned;
     if (!e.weather && e.ground_behavior == 1) f |= kFGroundKill;  // weather particles ignore the ground (SPEC 0x3D)
     if (!e.weather && e.ground_behavior == 2) f |= kFGroundBounce;
     d.flags[0] = f;
