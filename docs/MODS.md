@@ -446,8 +446,12 @@ G4 comes from the corpus runner's `parity` stage (`--stages check,runs,smokes,pa
 it and has a `parity_scenario` in `corpus.json`, the stage runs `tools/parity/parity_harness.py run --scenario <id>`
 with the mod's mount as `--port-arg` and the retail runs from `--parity-refs` (default `ALAMO_Q2_TRACES`). Exit 0 gives
 G4. Anything else keeps the setup at G3 with the reason as its blocker: metrics out of tolerance, the scenario's retail
-references missing (exit 77), or no scenario. The retail runs come from the probe kits (#703) and the scenarios from
-#704.
+references missing (exit 77), or no scenario. Each reference mod has one scenario, a space skirmish on its corpus
+space map: `tr_space`, `fotr_space`, `remake_space` and `aol_space` (#704). The harness mounts the scenario's mod
+(`STEAMMOD=<id>`) unless the corpus runner passes the setup's own mount. Their retail runs come from
+`tools/parity/mod_refs.py` (#703): `plan` prints the legacy probe kit's command for one run, with the mod mounted and the
+menus set by hand; `run` repeats it and writes `add_refs.cmd`, which records the complete runs on the scenario. Until
+those runs are recorded, the scenarios skip (exit 77).
 
 ### Reference set
 

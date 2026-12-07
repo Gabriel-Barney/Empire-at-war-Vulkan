@@ -1007,8 +1007,18 @@ def default_seed(scen, ref_info):
 
 
 def port_command(scen, exe, out_dir, ref_info, seed=None, extra=()):
-    """seed None: the single-run mode's seed (default_seed). extra: arguments added to the end of the command (--port-arg)."""
-    return _port_command(scen, exe, out_dir, ref_info, seed) + list(extra)
+    """seed None: the single-run mode's seed (default_seed). extra: arguments added to the end of the command (--port-arg).
+    A mod scenario (#704) mounts its mod, STEAMMOD=<workshop id>, unless extra already mounts one (the corpus runner's
+    --port-arg names the setup's own mount)."""
+    return _port_command(scen, exe, out_dir, ref_info, seed) + mod_mount(scen, extra) + list(extra)
+
+
+def mod_mount(scen, extra=()):
+    """The mod mount argument a mod scenario adds to the port command ([] for a base-game scenario)."""
+    mod = scen.get("mod") or {}
+    if not mod.get("workshop") or any(str(x).upper().startswith(("STEAMMOD=", "MODPATH=")) for x in extra):
+        return []
+    return ["STEAMMOD=" + mod["workshop"]]
 
 
 def _port_command(scen, exe, out_dir, ref_info, seed=None):
@@ -1184,6 +1194,9 @@ def cmd_run(a):
             print("unknown scenario %s (have %s)" % (sid, ", ".join(scens["scenarios"])))
             return 2
         have, missing = resolve_refs(scen, refs_dir, fallback)
+        if not scen["references"]:
+            print("SKIP %s: no retail reference runs recorded yet (%s; kit: %s)" % (sid, scen.get("awaiting", "?"), scen["kit"]))
+            continue
         if not have:
             print("SKIP %s: no reference run under %s (missing %s; kit: %s)" % (sid, refs_dir, ", ".join(missing), scen["kit"]))
             continue
@@ -1565,6 +1578,14 @@ def selftest_distribution(check, tmp):
         cmd = port_command(sc_, "exe", tmp, ri, 3, ["--ai-lane", "--ai-lane-k", "2"])
         check(cmd[-3:] == ["--ai-lane", "--ai-lane-k", "2"] and cmd[:len(cmd) - 3] == port_command(sc_, "exe", tmp, ri, 3),
               "port args appended to the %s port command (%s)" % (kind, cmd))
+    # #704: a mod scenario mounts its mod before the port args, unless the port args mount one already.
+    msc = {"kind": "skirmish", "map": "M", "human": "Empire", "ticks": 10, "mod": {"workshop": "1125571106"}}
+    base = port_command({k: v for k, v in msc.items() if k != "mod"}, "exe", tmp, {}, 3)
+    check(port_command(msc, "exe", tmp, {}, 3, ["--ai-lane"]) == base + ["STEAMMOD=1125571106", "--ai-lane"],
+          "mod scenario mounts STEAMMOD=<id> before the port args")
+    check(port_command(msc, "exe", tmp, {}, 3, ["STEAMMOD=1125571106:sub"]) == base + ["STEAMMOD=1125571106:sub"],
+          "a mount in the port args (the corpus runner's) replaces the scenario's")
+    check(mod_mount({"kind": "galactic"}) == [], "base-game scenario: no mount")
     # #630: run_port_seeds hands the port args to every seed's run (run_port swapped for a recorder here).
     global run_port
     real_run_port, seen = run_port, []
@@ -1829,7 +1850,11 @@ def selftest():
         check(bool((sc.get("distribution") or {}).get("why")) and set(DIST_DEFAULTS) <= set(sc["distribution"]),
               "scenarios.json distribution settings complete, with a reason")
         for sid, s in sc["scenarios"].items():
-            check(bool(s.get("references")) and bool(s.get("kit")), "scenario %s has references and a kit" % sid)
+            check((bool(s.get("references")) or bool(s.get("awaiting"))) and bool(s.get("kit")),
+                  "scenario %s has references (or says what it awaits) and a kit" % sid)
+            if s.get("mod"):
+                check(str(s["mod"].get("workshop", "")).isdigit() and s["kind"] == "skirmish",
+                      "mod scenario %s names its Workshop id and is a skirmish" % sid)
         # No reference runs -> skip code.
         empty = os.path.join(tmp, "norefs")
         os.makedirs(empty)
