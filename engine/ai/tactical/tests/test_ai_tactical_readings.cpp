@@ -8,6 +8,7 @@
 //   9   FreeStoreService first eligible at F = 600 (then 1200), On_Unit_Service at F = 61
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "alamo/ai/tactical/exclusion.hpp"
@@ -248,6 +249,55 @@ static void test_attack_position_square() {
     CHECK(zero.centre.x == 600.0f && zero.centre.y == 600.0f);
 }
 
+// ---------------------------------------------------------------- the FindTarget force memo
+// begin_force_memo / end_force_memo: inside the scope cell_force answers from the cells' cached (object, term) lists; the
+// results must be the very same floats as the walk, for every exclusion, and the walk must be back after the scope.
+static void test_force_memo_exact() {
+    PerceptionWorld w = make_world();
+    const float xs[] = {600.0f, 615.0f, 590.0f, 640.0f, 605.0f};
+    for (int32_t i = 0; i < 5; ++i) {
+        w.objects.push_back(make_unit(10 + i, 1, xs[i], 600.0f + 7.0f * static_cast<float>(i)));  // player 1, overlapping
+        w.objects.back().health = 0.3f + 0.13f * static_cast<float>(i);
+    }
+    w.objects.push_back(make_unit(20, 0, 620.0f, 610.0f));  // player 0's own unit in the same cells
+    w.index();
+    TacticalPerceptionGrid g;
+    g.init(TacticalMode::Land, w.map, 2, land_cfg());
+    for (int32_t i = 0; i < 5; ++i) CHECK(g.register_object(w, 10 + i, 0));
+    CHECK(g.register_object(w, 20, 0));
+    g.service_all(w, 1);
+    std::vector<uint32_t> cells;
+    g.rect_cells({500.0f, 500.0f, 750.0f, 750.0f}, cells);
+    const int32_t excludes[] = {-1, 10, 12, 14, 20, 99};
+    float walked[2][6], memo[2][6];
+    auto run = [&](float (&out)[2][6]) {
+        for (int a = 0; a < 2; ++a)
+            for (int k = 0; k < 6; ++k) {
+                GridQuery q;
+                q.self = 0;
+                q.ally = a == 1;
+                q.attenuator = 0.5f;
+                q.exclude = excludes[k];
+                out[a][k] = g.cells_force(w, cells, q);
+            }
+    };
+    run(walked);
+    g.begin_force_memo();
+    run(memo);
+    run(memo);  // second pass: every cell from the memo
+    g.end_force_memo();
+    for (int a = 0; a < 2; ++a)
+        for (int k = 0; k < 6; ++k) CHECK(std::memcmp(&walked[a][k], &memo[a][k], sizeof(float)) == 0);
+    CHECK(walked[0][0] > walked[0][1] && walked[0][1] > 0.0f && walked[1][0] > 0.0f && walked[1][4] == 0.0f);
+    // after the scope a changed world is walked again (no stale memo)
+    w.objects[0].health = 1.0f;
+    GridQuery q;
+    q.self = 0;
+    q.ally = false;
+    q.attenuator = 0.5f;
+    CHECK(g.cells_force(w, cells, q) != walked[0][0]);
+}
+
 // ---------------------------------------------------------------- 6 free-store admission
 static void test_admission() {
     // land: a TEAM with a locomotor owned by the AI
@@ -430,6 +480,7 @@ int main() {
     test_unit_ai_stamps();
     test_destroy_memory();
     test_attack_position_square();  // mcx6 t06
+    test_force_memo_exact();
     test_admission();
     test_service_timing();
     test_exclusion_ranges();  // #687

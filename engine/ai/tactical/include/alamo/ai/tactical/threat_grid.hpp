@@ -55,7 +55,10 @@
 #include <cstdint>
 #include <map>
 #include <span>
+#include <string>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -203,6 +206,13 @@ public:
     // ---- queries (const) ----
     float cell_force(const PerceptionWorld& w, uint32_t cell, const GridQuery& q) const;
     float cells_force(const PerceptionWorld& w, std::span<const uint32_t> cells, const GridQuery& q) const;
+    // [port] speed: between begin_force_memo() and end_force_memo() (one FindTarget, nothing writes the grid or the world
+    // meanwhile) cell_force keeps, per cell and query, the passing entries' (object id, term) in walk order and sums them
+    // again skipping q.exclude: the same terms added in the same order, so the same float. A FindTarget over hundreds of
+    // targets whose location areas overlap (Thrawn's Revenge's free store: EnemyForce of every enemy unit) walked the
+    // same crowded cells once per target (about 0.3 s per call). Only the thread that began it uses the memo.
+    void begin_force_memo() const;
+    void end_force_memo() const;
     // FriendlyUnitConcentration: entries whose centre cell is the cell; memory only while fogged. Each entry adds its object's
     // type AI_Combat_Power, with no exclusion of the location's own unit (A1_READINGS §16).
     float cell_concentration(const PerceptionWorld& w, uint32_t cell, const GridQuery& q) const;
@@ -298,6 +308,17 @@ private:
     std::vector<std::vector<int32_t>> player_objects_;        // player -> object ids (registration order)
     std::map<int32_t, GridObject> objects_;           // id -> record (lookup; hashed in id order)
     std::vector<int32_t> registration_order_;
+
+    struct ForceMemo {
+        uint64_t category = 0;
+        int32_t self = 0;
+        bool ally = false;
+        float attenuator = 0.0f;
+        std::string faction;
+        std::unordered_map<uint32_t, std::vector<std::pair<int32_t, float>>> cells;  // cell -> (object id, term)
+    };
+    mutable std::vector<ForceMemo> force_memos_;
+    mutable std::thread::id force_memo_thread_{};  // default id = no memo
 };
 
 }  // namespace alamo::ai::tactical

@@ -61,6 +61,31 @@ private:
     profile::Scope scope_;
 };
 
+// [port] diagnostic: ALAMO_LUA_SLOW_MS=<ms> logs (Warn, "lua") every thread resume / AI event call that takes longer, with
+// the script function and where it yielded. Wall-clock and write-only (a log line), so the simulation never sees it; unset
+// or 0 = off. Finds the script behind a periodic hitch (a mod's AI plan that walks every object once in a while).
+double slow_call_ms();  // the threshold, read once; 0 = off
+
+class SlowCallTimer {
+public:
+    SlowCallTimer() noexcept : start_(slow_call_ms() > 0 ? profile::now_ns() : -1) {}
+    // Milliseconds since construction when over the threshold, else 0.
+    double over() const noexcept {
+        if (start_ < 0) return 0;
+        const double ms = static_cast<double>(profile::now_ns() - start_) / 1e6;
+        return ms >= slow_call_ms() ? ms : 0;
+    }
+
+private:
+    int64_t start_;
+};
+// With the threshold set, every engine binding call adds its time to a per-thread table (label -> calls, ns);
+// binding_time_report() returns the heaviest entries since the last report and clears the table.
+void note_binding_time(const char* label, int64_t ns);
+std::string binding_time_report(size_t top = 6);
+// Logs "slow call: <what> <ms>" when `t` is over the threshold.
+void log_slow_call(const SlowCallTimer& t, std::string_view what);
+
 // the runaway-script guard (LuaVmOptions::script_budget). A count hook armed on the lua_State that is about
 // to run raises a Lua error tagged kRunawayTag after `budget` VM instructions; the error unwinds to the resume / pcall
 // that started the run (only Lua's own frames: the hook fires inside luaV_execute). Armed around each entry and put
