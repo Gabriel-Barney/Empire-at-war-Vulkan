@@ -800,6 +800,27 @@ uint32_t member_view_type(const LuaVm::Impl& vm, const Ud& ud) {
     return i < members.size() ? members[i] : objects::kNone;
 }
 
+void rekey_type_cache(lua_State* L) {
+    push_registry_table(L, kTypeCacheKey);
+    const int old = lua_gettop(L);
+    lua_newtable(L);
+    const int fresh = lua_gettop(L);
+    lua_pushnil(L);
+    while (lua_next(L, old) != 0) {  // the old table's node order: deterministic for one restored heap
+        const Ud* ud = static_cast<const Ud*>(lua_touserdata(L, -1));
+        if (ud && ud->cls == cls_type()) {
+            lua_pushnumber(L, static_cast<lua_Number>(ud->value));
+            lua_pushvalue(L, -2);
+            lua_rawset(L, fresh);
+        }
+        lua_pop(L, 1);  // the value; the key stays for lua_next
+    }
+    lua_pushstring(L, kTypeCacheKey);
+    lua_pushvalue(L, fresh);
+    lua_rawset(L, LUA_REGISTRYINDEX);
+    lua_settop(L, old - 1);
+}
+
 void push_type(lua_State* L, LuaVm::Impl& vm, uint32_t type_index) {
     if (!vm.host.types || type_index >= vm.host.types->raw().type_count()) {
         lua_pushnil(L);

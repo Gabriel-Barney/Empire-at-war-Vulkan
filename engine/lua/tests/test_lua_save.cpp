@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/objects/type_remap.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/hash.hpp"
@@ -427,6 +428,78 @@ end
     CHECK(x.messages() == y.messages());
 }
 
+// #144: a heap saved under one type list and read under a TypeRemapScope into a VM whose types are the same names in
+// another order: the saved type wrappers name the same types by name, and Find_Object_Type returns the restored wrapper
+// (the wrapper cache is keyed again by the current index). A map that marks a saved wrapper's type gone refuses the heap.
+struct TypeList {
+    fs::path root;
+    std::unique_ptr<DirectoryProvider> dp;
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    bool ok = false;
+    TypeList(const char* dir, const char* first, const char* second) {
+        root = fs::temp_directory_path() / dir;
+        std::error_code ec;
+        remove_all_long(root, ec);
+        write_file(root / "Data/XML/GameObjectFiles.xml", "<L><File>S.xml</File></L>");
+        write_file(root / "Data/XML/S.xml", std::string("<R><GroundInfantry Name=\"") + first +
+                                                "\"><Tactical_Health>40</Tactical_Health></GroundInfantry><GroundInfantry Name=\"" +
+                                                second + "\"><Tactical_Health>30</Tactical_Health></GroundInfantry></R>");
+        dp = std::make_unique<DirectoryProvider>(root.string());
+        ok = raw.load(*dp) && types.build(raw);
+    }
+    ~TypeList() {
+        std::error_code ec;
+        remove_all_long(root, ec);
+    }
+};
+
+static void test_type_remap() {
+    const TypeList a("alamo_lua_save_types_a", "Trooper", "Scout"), b("alamo_lua_save_types_b", "Scout", "Trooper");
+    CHECK(a.ok && b.ok && a.raw.type_count() == b.raw.type_count());
+    if (!a.ok || !b.ok) return;
+    const objects::TypeIndex at = a.raw.find("Trooper"), as = a.raw.find("Scout");
+    const objects::TypeIndex bt = b.raw.find("Trooper"), bs = b.raw.find("Scout");
+    CHECK(at != bt && as != bs);
+    std::vector<uint32_t> map(a.raw.type_count());
+    for (uint32_t i = 0; i < map.size(); ++i) map[i] = i;
+    map[at] = bt;
+    map[as] = bs;
+    GameRandom ra(3, 3), rb(3, 3);
+    LuaHost ha, hb;
+    ha.types = &a.types;
+    ha.rng = &ra;
+    hb.types = &b.types;
+    hb.rng = &rb;
+    LuaVm va(ha, options());
+    CHECK(run(va, "tr = Find_Object_Type('Trooper') sc = Find_Object_Type('Scout') kept = {[tr] = 1, [sc] = 2}") == "");
+    const std::vector<uint8_t> bytes = save(va);
+    {
+        LuaVm vb(hb, options());
+        bool loaded = false;
+        {
+            const objects::TypeRemapScope scope(map);
+            loaded = load(vb, bytes);
+        }
+        CHECK(loaded);
+        CHECK(run(vb, "ok = (tr == Find_Object_Type('Trooper') and sc == Find_Object_Type('Scout') and "
+                      "kept[Find_Object_Type('Trooper')] == 1 and kept[Find_Object_Type('Scout')] == 2) and 1 or 0") == "");
+        CHECK(gnum(vb, "ok") == 1.0);
+    }
+    {
+        std::vector<uint32_t> gone = map;
+        gone[as] = objects::kRemapGone;
+        LuaVm vb(hb, options());
+        const std::vector<uint8_t> before = save(vb);
+        bool loaded = true;
+        {
+            const objects::TypeRemapScope scope(gone);
+            loaded = load(vb, bytes);
+        }
+        CHECK(!loaded && save(vb) == before);
+    }
+}
+
 // Same bytes with a recomputed checksum (u32 version, u8 saved, u64 FNV-1a of the rest).
 static void reseal(std::vector<uint8_t>& d) {
     if (d.size() < 13) return;
@@ -748,6 +821,23 @@ static void test_bridges() {
         CHECK(ha.digest() == hb.digest());
         CHECK(b.relation(1, 0) == PlayerRelation::Ally && b.local_player() == 1 && b.ai_suspended());
         CHECK(b.credits(0) == 5000.0f);
+        {  // #144: the tech overrides read through a type remap (4 <-> 12) are keyed by the current index; a gone 4 refuses
+            std::vector<uint32_t> swap(13);
+            for (uint32_t t = 0; t < 13; ++t) swap[t] = t == 4 ? 12 : t == 12 ? 4 : t;
+            LuaPlayerWorld d;
+            {
+                const objects::TypeRemapScope scope(swap);
+                ByteReader rs(w.bytes());
+                CHECK(d.read(rs) && rs.done());
+            }
+            CHECK(d.states()[0].tech_override.size() == 2 && d.states()[0].tech_override.at(4) && !d.states()[0].tech_override.at(12));
+            std::vector<uint32_t> gone = swap;
+            gone[4] = objects::kRemapGone;
+            LuaPlayerWorld e;
+            const objects::TypeRemapScope scope(gone);
+            ByteReader rg(w.bytes());
+            CHECK(!e.read(rg));
+        }
         LuaPlayerWorld c;
         c.set_players(std::vector<LuaPlayerSetup>(2));
         StateHasher hc0;
@@ -910,6 +1000,7 @@ static void test_shipped_scripts() {
 }
 
 int main() {
+    test_type_remap();  // #144
     log::set_min_level(log::Level::Error);
     World w;
     CHECK(w.ok);

@@ -13,6 +13,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/lua/script_loader.hpp"
+#include "alamo/objects/type_remap.hpp"
 #include "vm_internal.hpp"
 
 #include "ldo.h"     // luaD_rawrunprotected (finalize_for_close)
@@ -768,6 +769,7 @@ bool read_vm_body(LuaVm::Impl& vm, ByteReader& r) {
     vm.save_error.clear();
     vm.touched = true;
     lua_close(old);
+    if (objects::active_type_remap()) detail::rekey_type_cache(vm.L);  // #144
     return true;
 }
 

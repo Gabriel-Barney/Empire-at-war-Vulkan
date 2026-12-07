@@ -45,6 +45,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/objects/type_remap.hpp"
 #include "vm_internal.hpp"
 
 // Lua internals: the PATCHED copies in the build dir (alamo_serial in CommonHeader / global_State). Included last:
@@ -878,6 +879,11 @@ struct Loader {
                 if (!r.ok()) return fail("truncated");
                 ud.cls = class_id(cls);
                 if (ud.cls == kNoClass) return fail("an engine userdata of an unknown class");
+                if (ud.cls == cls_type()) {  // #144: a type wrapper's index through the active remap
+                    const uint32_t t = objects::remap_type_index(static_cast<uint32_t>(ud.value));
+                    if (t == objects::kRemapGone) return fail("a type wrapper of a type the current data lacks");
+                    ud.value = t;
+                }
                 ud.binding = binding.empty() ? kNoBinding : global_row(binding);
                 if (!binding.empty() && ud.binding == kNoBinding) return fail("an engine userdata of an unknown binding");
                 o.bytes.resize(sizeof ud);

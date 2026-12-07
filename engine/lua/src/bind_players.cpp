@@ -30,6 +30,7 @@
 #include "alamo/lua/players.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/type_remap.hpp"
 
 namespace alamo::lua {
 
@@ -300,10 +301,16 @@ bool LuaPlayerWorld::read(ByteReader& r) {
         u.team = r.i32();
         const uint32_t nt = r.u32();
         if (!r.ok() || nt > r.remaining() / 5) return false;
+        // #144: saved in ascending saved index; read through the active remap (a std::map: kept in current order). The
+        // ascending check is on the saved indices.
+        uint32_t prev_saved = 0;
         for (uint32_t k = 0; k < nt; ++k) {
-            const uint32_t type = r.u32();
+            const uint32_t saved = r.u32();
             const bool locked = r.boolean();
-            if (!r.ok() || (!s.tech_override.empty() && type <= s.tech_override.rbegin()->first)) return false;
+            if (!r.ok() || (k > 0 && saved <= prev_saved)) return false;
+            prev_saved = saved;
+            const uint32_t type = objects::remap_type_index(saved);
+            if (type == objects::kRemapGone) return false;
             s.tech_override.emplace(type, locked);
         }
         s.actor = r.boolean();
