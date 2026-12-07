@@ -27,6 +27,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/lua/ai_bridge.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/lua/players.hpp"
 #include "alamo/lua/presentation.hpp"
@@ -1401,7 +1402,14 @@ int m_is_selectable(Call& c) {
     return push_bool(c, store(c)->has_behavior(self_object(c), objects::beh::Selectable));
 }
 
-int m_is_transport(Call& c) { return push_bool(c, store(c)->has_behavior(self_object(c), objects::beh::Transport)); }
+// Is_Transport 0x57d3a0 [H]. An AI VM's host answers first (AiScriptHost::unit_is_transport: a galactic company).
+int m_is_transport(Call& c) {
+    if (AiScriptHost* h = c.vm && c.vm->owner ? ai_host(*c.vm->owner) : nullptr) {
+        const int r = h->unit_is_transport(self_object(c));
+        if (r >= 0) return push_bool(c, r != 0);
+    }
+    return push_bool(c, store(c)->has_behavior(self_object(c), objects::beh::Transport));
+}
 
 // Can_Move (0x5744a0): the coordinator accepts the unit and it is not movement-locked (A1_READINGS §28.9) [port: "accepts"
 // = has a locomotor that is not suspended, inferred].

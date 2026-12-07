@@ -1,5 +1,5 @@
 {
- "commit": "b9c6f0d3",
+ "commit": "c046a8f1",
  "mode": "distribution",
  "scenarios": {
   "geonosis_skirmish": {
@@ -68,7 +68,7 @@
    }
   },
   "hotm_galactic": {
-   "commit": "b9c6f0d3",
+   "commit": "c046a8f1",
    "references": [
     "20261108-170824-galactic-vanilla-lua",
     "20261030-061228-galactic-vanilla-lua",
@@ -99,7 +99,7 @@
     "ai.build_count[Rebel]": "PASS",
     "ai.build_count[Underworld]": "PASS",
     "ai.build_mix[Empire]": "PASS",
-    "ai.build_mix[Rebel]": "FAIL",
+    "ai.build_mix[Rebel]": "PASS",
     "ai.build_mix[Underworld]": "PASS",
     "ai.first_build_tick[Rebel]": "PASS",
     "ai.first_build_tick[Underworld]": "PASS",
@@ -122,8 +122,8 @@
     "build.ticks[REBEL_GROUND_MINING_FACILITY@MONCALIMARI]": "PASS",
     "build.ticks[REBEL_GROUND_MINING_FACILITY@NABOO/c]": "PASS",
     "build.ticks[REBEL_INFANTRY_SQUAD@KAMINO]": "PASS",
-    "build.ticks[REBEL_INFANTRY_SQUAD@MONCALIMARI/c]": "PASS",
     "build.ticks[REBEL_INFANTRY_SQUAD@MONCALIMARI]": "PASS",
+    "build.ticks[REBEL_INFANTRY_SQUAD@NABOO/n2/c]": "PASS",
     "build.ticks[REBEL_INFANTRY_SQUAD@NABOO]": "PASS",
     "build.ticks[REBEL_LIGHT_TANK_BRIGADE@YAVIN]": "PASS",
     "build.ticks[REBEL_STAR_BASE_1@SHOLA/c]": "PASS",
@@ -136,7 +136,6 @@
     "build.ticks[R_GROUND_BARRACKS@NABOO/c]": "PASS",
     "build.ticks[R_GROUND_BARRACKS@SHOLA]": "PASS",
     "build.ticks[R_GROUND_HEAVY_VEHICLE_FACTORY@YAVIN]": "PASS",
-    "build.ticks[UNDERWORLD_DISRUPTOR_MERC_SQUAD@NALHUTTA]": "PASS",
     "build.ticks[UNDERWORLD_MDU_COMPANY@SHOLA]": "PASS",
     "build.ticks[UNDERWORLD_MERC_SQUAD@FELUCIA]": "PASS",
     "build.ticks[UNDERWORLD_MERC_SQUAD@NALHUTTA]": "PASS",
@@ -147,7 +146,7 @@
     "diag.rng_draws_total": "INFO",
     "econ.credits_at_13500[Empire]": "PASS",
     "econ.credits_at_13500[Rebel]": "PASS",
-    "econ.credits_at_13500[Underworld]": "PASS",
+    "econ.credits_at_13500[Underworld]": "FAIL",
     "econ.credits_at_4500[Empire]": "PASS",
     "econ.credits_at_4500[Rebel]": "PASS",
     "econ.credits_at_4500[Underworld]": "PASS",
@@ -169,14 +168,14 @@
     "econ.income_cycle1[Underworld]": "INFO",
     "econ.income_mean[Empire]": "PASS",
     "econ.income_mean[Rebel]": "PASS",
-    "econ.income_mean[Underworld]": "FAIL",
+    "econ.income_mean[Underworld]": "PASS",
     "outcome.captures[Empire]": "PASS",
     "outcome.captures[Rebel]": "PASS",
     "outcome.captures[Underworld]": "PASS",
     "outcome.owner_changes": "PASS",
     "outcome.planets_final[Empire]": "PASS",
-    "outcome.planets_final[Rebel]": "FAIL",
-    "outcome.planets_final[Underworld]": "FAIL",
+    "outcome.planets_final[Rebel]": "PASS",
+    "outcome.planets_final[Underworld]": "PASS",
     "outcome.shola_capture_tick[Rebel]": "PASS",
     "outcome.shola_captured[Rebel]": "PASS",
     "travel.hop_ticks[Rebel:CORELLIA->KUAT]": "PASS",
@@ -225,7 +224,7 @@
     "travel.hop_ticks[Underworld:SHOLA->NALHUTTA]": "FAIL",
     "travel.hop_ticks[Underworld:SHOLA->THE_MAW]": "PASS",
     "travel.hop_ticks[Underworld:TATOOINE->CORELLIA]": "PASS",
-    "travel.hop_ticks[Underworld:TATOOINE->NABOO]": "PASS",
+    "travel.hop_ticks[Underworld:TATOOINE->NABOO]": "FAIL",
     "travel.hop_ticks[Underworld:THE_MAW->KASHYYYK]": "FAIL",
     "travel.hop_ticks[Underworld:THE_MAW->SHOLA]": "FAIL",
     "travel.hop_ticks[Underworld:THE_MAW->YAVIN]": "PASS",
@@ -234,13 +233,11 @@
    },
    "summary": {
     "AI choices": {
-     "FAIL": 1,
      "N/A": 1,
-     "PASS": 15
+     "PASS": 16
     },
     "battle outcomes": {
-     "FAIL": 2,
-     "PASS": 7
+     "PASS": 9
     },
     "diagnostic": {
      "INFO": 1
@@ -251,8 +248,8 @@
      "PASS": 22
     },
     "timing": {
-     "FAIL": 5,
-     "PASS": 79
+     "FAIL": 6,
+     "PASS": 77
     }
    }
   }

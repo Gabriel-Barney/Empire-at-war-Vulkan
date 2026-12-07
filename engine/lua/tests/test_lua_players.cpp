@@ -1440,6 +1440,8 @@ public:
     std::map<int32_t, objects::ObjectHandle> targets;
     int32_t stage = -1;
     bool take_bonus = false;  // give_desire_bonus: status 42 (unfinished) when true
+    objects::ObjectHandle company{};  // unit_is_transport: 1 for this object, else no answer (#446)
+    int unit_is_transport(objects::ObjectHandle h) override { return company && h == company ? 1 : -1; }
     std::vector<std::pair<std::string, double>> bonuses;
     int32_t give_desire_bonus(int32_t, int32_t, std::string_view goal, objects::ObjectHandle, double, double seconds) override {
         if (!take_bonus) return -1;
@@ -1512,6 +1514,22 @@ void test_mcx8_t12() {
         vm.set_object_global("Unowned", g.store->create(sp));
         CHECK(run(vm, "o1 = Stray.Get_Owner() o2 = Unowned.Get_Owner() o3 = Frig.Get_Owner().Get_ID()") == "");
         CHECK(gnil(vm, "o1") && gnil(vm, "o2") && gnum(vm, "o3") == 0.0);
+    }
+
+    // #446 Is_Transport: the AI host answers first (a galactic company is its Company_Transport_Unit object in retail,
+    // 0x400f30), else the store's TRANSPORT behaviour decides.
+    {
+        objects::SpawnParams sp;
+        sp.type = g.raw.find("Trooper_T");
+        sp.owner = 0;
+        const objects::ObjectHandle trooper = g.store->create(sp);
+        vm.set_object_global("Trp", trooper);
+        CHECK(run(vm, "t1 = Trp.Is_Transport() t2 = Frig.Is_Transport()") == "");
+        CHECK(!gtrue(vm, "t1") && !gtrue(vm, "t2"));
+        ai.company = trooper;
+        CHECK(run(vm, "t1 = Trp.Is_Transport() t2 = Frig.Is_Transport()") == "");
+        CHECK(gtrue(vm, "t1") && !gtrue(vm, "t2"));
+        ai.company = {};
     }
 
     // StringCompare: the first two arguments; more are ignored.
