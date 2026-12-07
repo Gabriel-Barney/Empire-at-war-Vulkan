@@ -1633,9 +1633,9 @@ void BattleAi::ensure_type_facts() {
         f.reinforcement_enabling_radius = types.get(ti, objects::tags::Reinforcement_Enabling_Radius);
         f.reinforcement_prevention_radius = types.get(ti, objects::tags::Reinforcement_Prevention_Radius);
         // ledger: consumes GameObjectType.Harass_Enemy_Exclusion_Range (#687; [port] no HARASS service, exclusion.hpp)
-        f.harass_exclusion_range = types.get_float(ti, "Harass_Enemy_Exclusion_Range");
+        f.harass_exclusion_range = types.get(ti, objects::tags::Harass_Enemy_Exclusion_Range);
         // ledger: consumes GameObjectType.Avoid_Enemy_Exclusion_Range (#687; [port] no AVOID_DANGER service, exclusion.hpp)
-        f.avoid_exclusion_range = types.get_float(ti, "Avoid_Enemy_Exclusion_Range");
+        f.avoid_exclusion_range = types.get(ti, objects::tags::Avoid_Enemy_Exclusion_Range);
         if (t == types.size()) break;  // the behaviour bits and member flags have no out-of-range form
         f.influences_capture = types.get(ti, objects::tags::Influences_Capture_Point);
         const auto has = [&](objects::BehaviorTypeId b) { return types.has_behavior(ti, objects::BehaviorSet::Union, b); };

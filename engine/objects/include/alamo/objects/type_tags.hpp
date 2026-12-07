@@ -530,6 +530,8 @@ struct SubObjectsTag {
     X(Bool, Destroy_When_Child_Dies, false)                                                                           \
     X(Float, Minimum_Time_Before_Pad_Can_Build_Again, 0.0f)                                                           \
     X(Bool, Stay_In_Transport_During_Ground_Battle, false)                                                            \
+    X(Float, Harass_Enemy_Exclusion_Range, 0.0f)                                                                      \
+    X(Float, Avoid_Enemy_Exclusion_Range, 0.0f)                                                                       \
     X(Text, Landing_Transport_Variant, "")                                                                            \
     X(Float, Reinforcement_Enabling_Radius, 0.0f)                                                                     \
     X(Bool, Victory_Relevant, false)                                                                                  \
