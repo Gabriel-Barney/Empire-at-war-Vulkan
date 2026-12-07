@@ -554,6 +554,7 @@ bool AbilitySystem::class_apply(Obj& o, SpecialState& sp, ObjectId target, int32
             return true;
 
         case C::ForceHealing:  // 2.3.1: apply is a no-op; the update does the work
+        case C::FindWeakness:  // #1343: likewise (update 0x6fb360 marks the target)
             sp.applied = 1;
             return true;
 
@@ -1173,6 +1174,7 @@ void AbilitySystem::class_update(Obj& o, SpecialState& sp, uint32_t frame) {
     const Vec3 me = position(o);
     switch (s.cls) {
         case C::ForceHealing: heal_pass(o, s, frame); return;
+        case C::FindWeakness: find_weakness_pass(o, sp, s, frame); return;  // #1343
 
         case C::StarbaseUpgrade: {  // 0x70ec20: once (SAP +0x230), then Kill(upgrade object, flag 1) whatever happened
             if (sp.phase != 0) return;
@@ -1933,6 +1935,12 @@ void AbilitySystem::class_remove(Obj& o, SpecialState& sp, uint32_t frame) {
     const SpecialAbilityDesc& s = data_->specials[sp.desc];
     switch (s.cls) {
         case C::Spawn: spawn_detonate(o, sp, frame); return;
+        case C::FindWeakness:  // #1343 [port]: the mark's entry goes with the ability (retail's removal not traced)
+            if (sp.target != kNoObject && alive_unit(sp.target))
+                combat_->remove_unit_modifiers_in_list(sp.target, ModList::Defense, o.id, s.name_crc);
+            sp.target = kNoObject;
+            sp.victims.clear();
+            return;
         case C::EnhanceDefense: return;  // s78n t04 (§5.4.4 item 3c): never removed (0x6fae20 is unreachable)
         case C::CombatBonus:
         case C::BattlefieldModifier:
@@ -2209,6 +2217,45 @@ void AbilitySystem::heal_pass(Obj& o, const SpecialAbilityDesc& s, uint32_t fram
         }
     }
     if (harmed && !o.dead) queue_play(o.id, kAnimHeal, kDrawVariant, false, 0.0f, 1.0f, frame);
+}
+
+void AbilitySystem::find_weakness_pass(Obj& o, SpecialState& sp, const SpecialAbilityDesc& s, uint32_t frame) {
+    // #1343: FindWeaknessAbilityClass update 0x6fb360 (decompiled.c 1234850-1235010) [H unless marked].
+    //  1. The owner's per-ability list (+0x100, keyed by the ability name) drops gone objects; still a live one: nothing.
+    //  2. Candidates (query 0x2a9ff0 [M: every object of the battle]): a live combat unit that passes the ability's
+    //     applicability (0x48e290: Applicable_Unit_Categories / Types) and is an enemy of the owner (0x39a4e0). The kept
+    //     one has the largest type Damage (+0xdec); only a strictly larger one replaces it ([port] ascending id stands in
+    //     for the query order).
+    //  3. 0x3fe810 on the pick: a permanent entry of -Damage_Bonus_Percentage (0x6fb740: a negative one is 0) with the
+    //     ability's Stacking_Category, set by source [M: the Defense list, list 0, used as 1 - r; the source is the
+    //     owner, keyed here by the ability name CRC where retail passes the owner's type name]. Then the pick joins the
+    //     list (0x48cca0 / 0x48e4d0: EffectOn) and 0x392ba0(pick, 4) starts its light pulse (the render's).
+    if (!o.combat_unit || o.dead) return;
+    if (sp.target != kNoObject) {
+        if (alive_unit(sp.target)) return;
+        sp.target = kNoObject;
+        sp.victims.clear();
+    }
+    ObjectId best = kNoObject;
+    float best_damage = 0.0f;
+    const combat::CombatData& cd = combat_->data();
+    for (size_t i = 0; i < combat_->unit_count(); ++i) {
+        const ObjectId u = combat_->unit_id_at(i);
+        if (u == o.id || !alive_unit(u) || !enemy(o.owner, combat_->owner(u))) continue;
+        if (!target_filter(s, u)) continue;
+        const float d = cd.units[combat_->desc_index(u)].type_damage;
+        if (best == kNoObject || d > best_damage) {
+            best = u;
+            best_damage = d;
+        }
+    }
+    if (best == kNoObject) return;
+    const float bonus = s.bonus[static_cast<size_t>(ModList::Damage)];
+    combat_->set_unit_modifier(best, ModList::Defense, s.stacking_category, -(bonus > 0.0f ? bonus : 0.0f), combat::kPermanent,
+                               s.name_crc, o.id);
+    sp.target = best;
+    sp.victims.assign(1, best);
+    event(AbilityEventKind::EffectOn, sp.trigger, o.id, best, frame);
 }
 
 uint32_t AbilitySystem::wave_victims(Obj& o, SpecialState& sp, float radius, std::vector<ObjectId>& out) {

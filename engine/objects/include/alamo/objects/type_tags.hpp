@@ -286,6 +286,7 @@ struct SubObjectsTag {
     X(Text, Projectile_Lifetime_Detonation_Particle, "")                                                              \
     X(Text, Projectile_Ground_Detonation_Particle, "")                                                                \
     X(Float, Projectile_Damage, 0.0f)                                                                                 \
+    X(Float, Damage, 0.0f) /* Find_Weakness marks the largest (#1343, 0x6fb360) */                                    \
     X(Text, Damage_Type, "Damage_Default")                                                                            \
     X(Int, Projectile_Category, -1)                                                                                   \
     X(Bool, Causes_Infection, false)                                                                                  \

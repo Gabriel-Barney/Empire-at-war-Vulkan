@@ -1483,6 +1483,7 @@ void AbilitySystem::apply_automatic(Obj& o, uint32_t frame) {
             case SpecialClass::GarrisonUpgrade:  // Ground_ / Space_Automatic on the upgrade object
             case SpecialClass::WeaponSwap:  // OI abilities: Permanent_Weapon_Swap (Ground_Automatic) [port: at unit add]
             case SpecialClass::StarbaseUpgrade:  // Skirmish_Automatic on the built upgrade object (HARDPOINT_DISABLED §3)
+            case SpecialClass::FindWeakness:     // #1343: Space_Automatic (Thrawn / Dodonna)
             case SpecialClass::ForceHealing: apply(o, sp, o.id, -1, frame); break;
             default: break;
         }

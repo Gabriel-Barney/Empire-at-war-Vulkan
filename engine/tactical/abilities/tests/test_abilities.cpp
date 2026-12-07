@@ -66,6 +66,7 @@ int main(int argc, char** argv) {
     test_oi_detonations();
     test_oi_shields_jamming_ion();
     test_oi_class_bodies();
+    test_find_weakness_1343();  // #1343
     // REMAINING_GAPS §5
     test_gaps_eject_thief();
     test_mdu1_deploy_stop_hold_now();
