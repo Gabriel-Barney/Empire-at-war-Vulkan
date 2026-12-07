@@ -1320,7 +1320,8 @@ void test_foc() {
     // #1022: each starting and produced ship is a fleet of its own in slot 0 (0x401660): the galactic digest moves.
     // #1239: galactic save v18 (each player's paid capture-bonus planet types); the capture bonus is paid once per type.
     // #1392: a pay-as-you-go head finishes on the tick its cached remaining reaches 0 (0x498f70), one tick sooner.
-    sc.pin = 0x752f36ea37e7d711ull;  // FoC data
+    // #1412: a departed generic hero (the Underworld saboteur) is not queued for respawn (0x48eb10).
+    sc.pin = 0x62f882437fc22953ull;  // FoC data
     run_scenario(sc);
 }
 
