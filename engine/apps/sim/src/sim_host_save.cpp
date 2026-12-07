@@ -575,6 +575,11 @@ bool SimHost::load(const SaveFile& in, std::string* err, LoadReport* report) {
     if (!rep.descriptor_error.empty()) {
         rep.different_data = SessionDescriptor::only_data_differs(saved, session());
         if (!rep.different_data || !allow_different_data_) return finish(false);
+        // #144: a changed type list cannot load yet; say which saved type is gone, or that the list moved.
+        if (std::string t = SessionDescriptor::type_list_change(saved, session()); !t.empty()) {
+            rep.descriptor_error = std::move(t);
+            return finish(false);
+        }
         // D3: load anyway; the chunks below decide whether the state fits the current data.
         rep.descriptor_error.clear();
         rep.loaded_with_different_data = loaded_with_different_data_ = true;

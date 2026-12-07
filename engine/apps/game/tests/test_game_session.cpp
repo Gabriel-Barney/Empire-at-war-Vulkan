@@ -4847,6 +4847,9 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
     sim::SessionDescriptor sd;
     CHECK(game::read_save_file(path, f, &err) && sim::read_session(f, sd, &err));
     CHECK(sd.mods.size() == 1 && sd.mods[0].name == "Stack Sub" && sd.mods[0].version == "1.0" && sd.mods[0].key == "StackSub");
+    // #144: and the type names, in type-index order.
+    CHECK(sd.type_names.size() == old_data.types.size() && !sd.type_names.empty() &&
+          sd.type_names.back() == old_data.types.name(static_cast<objects::TypeIndex>(old_data.types.size() - 1)));
     // Refused, readably, as a data difference (the in-memory map is set again, as the other save tests do).
     game::SessionSpec back;
     CHECK(game::GameSession::spec_from_save(f, back, &err));
@@ -4881,6 +4884,31 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
         if (!ok) std::printf("  load anyway: %s\n", err.c_str());
         CHECK(ok && s.loaded() && s.loaded_with_different_data());
         if (ok) s.tick();
+    }
+    // #144: Load anyway refuses a save whose type list the current data does not have, naming a removed type first.
+    const auto with_names = [&](std::vector<std::string> names) {
+        sim::SessionDescriptor d = sd;
+        d.type_names = std::move(names);
+        ByteWriter w;
+        d.write(w);
+        SaveFile g = f;
+        CHECK(g.replace("session", f.find("session")->version, w));
+        game::GameSession s(cur_data, js, back);
+        s.set_allow_different_data(true);
+        CHECK(!s.start_from_save(g, &err) && !s.loaded());
+        return s.load_report().descriptor_error;
+    };
+    {
+        std::vector<std::string> gone = sd.type_names;
+        gone.push_back("Gone_Type_144");
+        const std::string e = with_names(gone);
+        std::printf("load anyway, a removed type: %s\n", e.c_str());
+        CHECK(e == "object type Gone_Type_144 was in this save and is not loaded now");
+        std::vector<std::string> moved = sd.type_names;
+        if (moved.size() >= 2) std::swap(moved[0], moved[1]);
+        const std::string m = with_names(moved);
+        std::printf("load anyway, a moved type: %s\n", m.c_str());
+        CHECK(m == "the object type list changed (0 added, 2 of the saved types moved); Load anyway needs it unchanged");
     }
     // Same data: loads as before, not marked.
     {

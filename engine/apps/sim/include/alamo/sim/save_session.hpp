@@ -114,8 +114,8 @@ struct SaveMod {
 };
 
 struct SessionDescriptor {
-    // 2: the scheduler's max_players is a u16 (no 64-player cap); version 1 still reads.
-    static constexpr uint32_t kVersion = 2;
+    // 2: the scheduler's max_players is a u16 (no 64-player cap). 3 (#144): the object type names, after `writer`.
+    static constexpr uint32_t kVersion = 3;
 
     // What to build: "galactic" = a data-driven campaign / galactic conquest; hosts may define their own kinds
     // (alamo_headless "synthetic").
@@ -137,6 +137,9 @@ struct SessionDescriptor {
     // from different game data is refused.
     uint64_t data_fingerprint = 0;
     std::string writer;                   // engine build that wrote the save (informational)
+    // #144: the object type names in type-index order, as the session's data had them (empty: the host does not say).
+    // Never compared by mismatch (data_fingerprint covers them); Load anyway reads them (type_list_change).
+    std::vector<std::string> type_names;
     // the mods the data was loaded with (VFS order). Written after `writer` only when not empty, so a save
     // without mods keeps the version 1 bytes and an older reader's layout; a save without the block reads as no mods.
     std::vector<SaveMod> mods;
@@ -161,6 +164,11 @@ struct SessionDescriptor {
     // mods block: a save from before mcx3).
     static std::vector<std::string> mod_changes(const SessionDescriptor& saved, const SessionDescriptor& current);
     static std::string join_changes(const std::vector<std::string>& lines);
+    // #144 (Load anyway, D3): "" when the saved type list is the current one, or either side does not say (no names).
+    // Otherwise the first saved type the current data lacks ("object type <name> was in this save and is not loaded
+    // now"), else "the object type list changed (...)": the saved indices would point at other types. [port] a later
+    // slice remaps saved type indices by name, so an added or moved type will load.
+    static std::string type_list_change(const SessionDescriptor& saved, const SessionDescriptor& current);
 };
 
 // The descriptor of a save, without loading anything (what the application needs to rebuild the session).
