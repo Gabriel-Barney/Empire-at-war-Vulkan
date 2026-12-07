@@ -485,9 +485,10 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // The galactic perception target list (legacy docs/re/AI_GALACTIC.md "Galactic perception target list"): one entry per planet, no
     // scenery rows (Galaxy_Core_Art_Model) (legacy docs/re/BKG1_RE_ANSWERS.md B.9 / B.10: Init seeds E with S x 12 in HotM) [H].
     // Retail's order is GOM category-3 order = the planet rows in reverse; FindTarget walks it so (find_target). The goal
-    // walk keeps the rows in forward order [port]: with retail's walk order the port's stable Commit sort
-    // breaks desire ties differently from retail's std::sort 0x720eb0 (unstable above 32 entries, legacy docs/re/AI_GALACTIC.md
-    // "Commit" step 2), and the hotm_galactic parity metrics got worse (B.10). Computed on each call (no shared cache).
+    // walk keeps the rows in forward order [port], also with retail's source order and Commit sort in place (#444,
+    // docs/re/GOAL_PASS_ORDER.md §2): with the forward walk the port's Underworld starts its first Deploy_Saboteur at
+    // Corellia on frame 103 and its next at Naboo on 397, as retail's Lua plan records show in every HotM capture; the
+    // reverse walk starts at MonCalimari and moves 7 hotm_galactic metrics to FAIL. Computed on each call (no shared cache).
     uint32_t target_list_size() const {
         uint32_t n = 0;
         for (const gal::PlanetState& p : sim.planets()) n += p.is_planet ? 1u : 0u;

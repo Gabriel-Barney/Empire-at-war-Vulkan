@@ -290,6 +290,62 @@ void AiDefinitions::link() {
     }
 }
 
+namespace {
+
+uint32_t retail_string_hash(std::string_view key) {  // 0x11f9c0
+    uint32_t x = 0x84222325u;
+    for (const char c : key) x = (x ^ static_cast<uint8_t>(c)) * 0x1b3u;
+    const int32_t v = static_cast<int32_t>(x & 0x7fffffffu);
+    int32_t r = (v % 0x1f31d) * 0x41a7 - (v / 0x1f31d) * 0xb14;  // Schrage: 16807 * v mod (2^31 - 1)
+    if (r < 0) r += 0x7fffffff;
+    return static_cast<uint32_t>(r);
+}
+
+}  // namespace
+
+std::vector<size_t> retail_function_set_order(const std::vector<std::string>& keys) {
+    std::vector<size_t> list;  // the map's node list, in iteration order
+    size_t buckets = 8;
+    const auto bucket_of = [&](size_t k) { return retail_string_hash(keys[k]) & (buckets - 1); };
+    const auto less = [&](size_t a, size_t b) { return keys[a] < keys[b]; };  // memcmp, then length
+    // The insert position of key k in `l` (0x11f570): after the bucket's last key <= k, else before the bucket's first;
+    // an empty bucket inserts at the end. Returns -1 for a key already present.
+    const auto insert_pos = [&](const std::vector<size_t>& l, size_t k) -> ptrdiff_t {
+        const size_t b = bucket_of(k);
+        ptrdiff_t lo = -1, hi = -1;
+        for (size_t i = 0; i < l.size(); ++i)
+            if (bucket_of(l[i]) == b) {
+                if (lo < 0) lo = static_cast<ptrdiff_t>(i);
+                hi = static_cast<ptrdiff_t>(i);
+            }
+        if (hi < 0) return static_cast<ptrdiff_t>(l.size());
+        for (ptrdiff_t i = hi; i >= lo; --i) {  // a bucket's members are contiguous in the list
+            if (!less(k, l[static_cast<size_t>(i)])) return keys[l[static_cast<size_t>(i)]] == keys[k] ? -1 : i + 1;
+        }
+        return lo;
+    };
+    for (size_t k = 0; k < keys.size(); ++k) {
+        if (insert_pos(list, k) < 0) continue;
+        const size_t size = list.size();
+        if (static_cast<float>(size + 1) / static_cast<float>(buckets) > 1.0f) {  // 0x32fd50 growth
+            const size_t want = std::max<size_t>(8, size + 1);
+            size_t n = buckets;
+            if (n < want) n = (n < 0x200 && n * 8 >= want) ? n * 8 : want;
+            size_t p = 1;
+            while (p < n) p <<= 1;
+            buckets = p;
+            std::vector<size_t> regrouped;  // 0x145230: walk the old list, each node joins its new bucket in key order
+            for (const size_t node : list) {
+                const ptrdiff_t at = insert_pos(regrouped, node);
+                regrouped.insert(regrouped.begin() + at, node);
+            }
+            list = std::move(regrouped);
+        }
+        list.insert(list.begin() + insert_pos(list, k), k);
+    }
+    return list;
+}
+
 void AiDefinitions::add_function_set(std::string_view set_name, std::string_view xml, const std::string& file) {
     const data::XmlDocument doc = data::XmlDocument::parse(xml, file);
     if (!doc.ok()) {
@@ -302,6 +358,7 @@ void AiDefinitions::add_function_set(std::string_view set_name, std::string_view
     }
     GoalFunctionSet s;
     s.name = std::string(set_name);
+    std::vector<std::string> keys;  // every entry's element name, for retail's iteration order
     for (const data::XmlNode n : doc.root().children()) {
         GoalFunctionEntry e;
         const std::string_view goal = n.child_text("Goal");
@@ -311,12 +368,20 @@ void AiDefinitions::add_function_set(std::string_view set_name, std::string_view
         // Vanilla BasicDefensiveGalacticSet Generate_Magic_Space_Defense lists Zero then Needs_Magic_Space_Defense;
         // retail spawns that magic defense (a2m r1: the Rebel fleet at Yavin on mode frame 56, legacy docs/PHASE4.md).
         for (const data::XmlNode f : n.children("Function")) e.function = std::string(f.text_trimmed());
-        if (e.goal == kAiNone) {
+        if (e.goal == kAiNone)
             diagnostics.push_back(diag(file, n.line(), "unknown goal '" + std::string(goal) + "' in set " + s.name));
-            continue;
-        }
-        s.entries.push_back(std::move(e));
+        s.entries.push_back(std::move(e));  // an unknown goal is dropped below, after it took its place in the map
+        keys.emplace_back(n.name());
     }
+    // Retail walks the set in its hash map's order (retail_function_set_order) [H]. A repeated element name is held once
+    // by retail's map, which refuses the second (0x6b76a0); the port keeps the first [port: retail fails that set's load].
+    std::vector<GoalFunctionEntry> ordered;
+    const std::vector<size_t> order = retail_function_set_order(keys);
+    if (order.size() != keys.size()) diagnostics.push_back(file + ": repeated entry name in set " + s.name + " (first kept)");
+    ordered.reserve(order.size());
+    for (const size_t i : order)
+        if (s.entries[i].goal != kAiNone) ordered.push_back(std::move(s.entries[i]));
+    s.entries = std::move(ordered);
     sets.push_back(std::move(s));
 }
 

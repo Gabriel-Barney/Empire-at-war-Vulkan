@@ -54,10 +54,19 @@ struct GoalFunctionEntry {
     uint32_t goal = kAiNone;  // goal type index
     std::string function;     // perception equation name
 };
+// entries are in retail's iteration order, not file order (retail_function_set_order).
 struct GoalFunctionSet {
     std::string name;  // file base name ("BasicOffensiveGalacticSet")
     std::vector<GoalFunctionEntry> entries;
 };
+
+// The order in which retail walks a function set's entries (0x60fd30, docs/re/GOAL_PASS_ORDER.md §1) [H]. The set
+// (AIGoalProposalFunctionSetClass, built by 0x6b75a0 / 0x6b76a0) is a hash map keyed by each entry's XML element name:
+// hash 0x11f9c0 (32-bit FNV-1a, then the MINSTD step), 8 buckets at max load 1.0, each bucket kept sorted by key
+// (find 0x11f570, insert 0x32fd50), grown x8 below 512 buckets and regrouped bucket by bucket (rehash 0x145230).
+// Input: the element names in file order. Output: indices into `keys` in iteration order; a repeated name is left out
+// (the map holds it once).
+std::vector<size_t> retail_function_set_order(const std::vector<std::string>& keys);
 
 struct TemplateSwitch {
     std::vector<int32_t> goal_categories;   // Goals/Category

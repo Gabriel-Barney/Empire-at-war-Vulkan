@@ -8,6 +8,7 @@
 //     (tests/golden/ai_golden.txt; regenerate with --write-golden);
 //   * real data (ALAMO_FOC_DATA / ALAMO_EAW_DATA): every shipped perception equation file parsed,
 //     coverage report to logs/ai_perception_coverage_<game>.txt, every campaign seeded and run.
+#include <algorithm>
 #include <chrono>
 #include <cinttypes>
 #include <cmath>
@@ -21,7 +22,9 @@
 #include <thread>
 #include <vector>
 
+#include "alamo/ai/ai_definitions.hpp"
 #include "alamo/ai/ai_free_store_path.hpp"
+#include "alamo/ai/retail_sort.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/ai/ai_path_finder.hpp"
 #ifdef ALAMO_AI_HAVE_GALACTIC_AI
@@ -60,6 +63,68 @@ using namespace alamo::ai;
 namespace fs = std::filesystem;
 
 using ::alamo::test::g_fail;
+
+// ---- #444: retail's goal-source order and Commit sort (docs/re/GOAL_PASS_ORDER.md) ------------------------------------
+
+static void test_goal_pass_order() {
+    const auto names = [](const std::vector<std::string>& keys) {
+        std::string out;
+        for (const size_t i : retail_function_set_order(keys)) out += (out.empty() ? "" : " ") + keys[i];
+        return out;
+    };
+    // Vanilla AI_GoalSet_Underworld_Galactic (11 entries: grows to 64 buckets at the 9th) and BasicOffensiveGalacticSet,
+    // element names in file order. Expected = the iteration order of retail's map (0x11f9c0 hash, 0x11f570 / 0x32fd50
+    // insert, 0x145230 rehash), from an independent model of the same functions.
+    CHECK(names({"Corrupt_Planet", "Black_Market_Purchase", "Hack_Super_Weapon", "Sabotage_Planet", "Build_Underworld_Palace",
+                 "Build_Underworld_Barracks", "Build_Underworld_Vehicle_Factory", "Build_Underworld_Droid_Works",
+                 "Build_Initial_Starbase_Only", "Build_Initial_Groundbase_Only", "Build_Underworld_Starbase"}) ==
+          "Corrupt_Planet Black_Market_Purchase Build_Underworld_Barracks Hack_Super_Weapon Sabotage_Planet "
+          "Build_Underworld_Palace Build_Underworld_Vehicle_Factory Build_Underworld_Droid_Works Build_Initial_Starbase_Only "
+          "Build_Initial_Groundbase_Only Build_Underworld_Starbase");
+    CHECK(names({"Flush_MajorItem_Budget", "Build_Space_Forces", "Build_Ground_Forces", "Reclaim_Excess_MajorItem_Budget",
+                 "Conquer_Pirate", "Conquer_To_Reconnect", "GrowTowardDistantSystem", "WeakenPlanet", "Conquer_Opponent",
+                 "Death_Star_Use", "Raid", "Unrestricted_Grab_Space", "Unrestricted_Grab_Land"}) ==
+          "Build_Ground_Forces Flush_MajorItem_Budget Build_Space_Forces Conquer_Pirate Reclaim_Excess_MajorItem_Budget "
+          "Conquer_To_Reconnect GrowTowardDistantSystem WeakenPlanet Conquer_Opponent Death_Star_Use Raid "
+          "Unrestricted_Grab_Space Unrestricted_Grab_Land");
+    CHECK(names({"Garrison_Bunker", "Orbital_Bombardment", "Deploy_Troop_Transports", "Garrison_Transport", "Build_Bunker",
+                 "Skirmish_Generate_Magic_Cash_Drop_Land"}) ==
+          "Garrison_Bunker Build_Bunker Deploy_Troop_Transports Orbital_Bombardment Garrison_Transport "
+          "Skirmish_Generate_Magic_Cash_Drop_Land");
+    CHECK(retail_function_set_order({"A", "B", "A"}).size() == 2);  // a repeated name is held once
+
+    // The sort: descending, insertion sort (stable) up to 32 entries, introsort above.
+    struct E {
+        int key, id;
+    };
+    const auto desc = [](const E& a, const E& b) { return b.key < a.key; };
+    uint32_t x = 12345u;
+    for (int n = 0; n <= 300; n += (n < 40 ? 1 : 13)) {
+        for (int ties = 1; ties <= 8; ties *= 2) {
+            std::vector<E> v;
+            for (int i = 0; i < n; ++i) {
+                x = x * 1664525u + 1013904223u;
+                v.push_back({static_cast<int>((x >> 16) % static_cast<uint32_t>(ties)), i});
+            }
+            std::vector<E> r = v;
+            retail_sort::sort(r.begin(), r.end(), desc);
+            bool sorted = true, stable = true;
+            for (size_t i = 1; i < r.size(); ++i) {
+                sorted = sorted && !desc(r[i], r[i - 1]);
+                stable = stable && (r[i].key != r[i - 1].key || r[i - 1].id < r[i].id);
+            }
+            CHECK(sorted);
+            if (n <= 32) CHECK(stable);
+#ifdef _MSC_VER  // the MSVC STL's std::sort is retail's algorithm: the same permutation, ties included
+            std::vector<E> m = v;
+            std::sort(m.begin(), m.end(), desc);
+            bool same = true;
+            for (size_t i = 0; i < m.size(); ++i) same = same && m[i].id == r[i].id;
+            CHECK(same);
+#endif
+        }
+    }
+}
 
 // ---- equation language --------------------------------------------------------------------------
 
@@ -1292,6 +1357,7 @@ int main(int argc, char** argv) {
             return g_fail ? 1 : 0;
         }
     }
+    test_goal_pass_order();
     test_language();
     test_enum_literal_files();
     test_hand_cases();
