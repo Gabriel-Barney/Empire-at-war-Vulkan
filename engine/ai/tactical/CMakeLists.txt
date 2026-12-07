@@ -19,6 +19,7 @@ add_library(alamo_ai_tactical STATIC
   src/find_target.cpp
   src/damage_tracking.cpp
   src/free_store.cpp
+  src/exclusion.cpp  # #687: the HARASS / AVOID_DANGER exclusion ranges
   src/tactical_credits.cpp
   # stage 1b: perception (evaluators, token leaves, leaf cache, threat grid, Lua-facing functions)
   src/perception_world.cpp

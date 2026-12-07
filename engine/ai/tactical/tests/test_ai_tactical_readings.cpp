@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "alamo/ai/tactical/exclusion.hpp"
 #include "alamo/ai/tactical/free_store.hpp"
 #include "alamo/ai/tactical/perception_world.hpp"
 #include "alamo/ai/tactical/threat_grid.hpp"
@@ -405,6 +406,24 @@ static void test_service_timing() {
     }
 }
 
+// ---------------------------------------------------------------- #687 exclusion ranges
+// The #687 RE comments (0x58dd10 HARASS, 0x58e8e0 AVOID_DANGER [H]): both act only with a positive range on a unit that is
+// not moving (0x39ade0): Harass_Enemy_Exclusion_Range (type +0x204c) / Avoid_Enemy_Exclusion_Range (+0x2050). Harass moves to enemy + normalize(map_centre - enemy) x the enemy's weapon range (0x3749d0),
+// clamped to the map box (mode +0x208).
+// ledger: verifies GameObjectType.Harass_Enemy_Exclusion_Range
+static void test_exclusion_ranges() {
+    CHECK(exclusion_active(300.0f, false));
+    CHECK(!exclusion_active(300.0f, true));  // a movement order in progress
+    CHECK(!exclusion_active(0.0f, false));   // the type sets no range
+    const ExclusionVec2 c{1000.0f, 1000.0f}, half{1000.0f, 1000.0f};
+    ExclusionVec2 p = harass_point({400.0f, 1000.0f}, c, half, 250.0f);  // west of the centre: 250 towards it
+    CHECK(p.x == 650.0f && p.y == 1000.0f);
+    p = harass_point({1000.0f, 1900.0f}, c, half, 2500.0f);  // past the far edge: clamped to the box
+    CHECK(p.x == 1000.0f && p.y == 0.0f);
+    p = harass_point({1000.0f, 1000.0f}, c, half, 250.0f);  // on the centre: no direction
+    CHECK(p.x == 1000.0f && p.y == 1000.0f);
+}
+
 int main() {
     test_fow_rounding();
     test_unit_ai_stamps();
@@ -412,6 +431,7 @@ int main() {
     test_attack_position_square();  // mcx6 t06
     test_admission();
     test_service_timing();
+    test_exclusion_ranges();  // #687
     if (g_fail) {
         std::printf("alamo_ai_tactical_readings_tests: %d failure(s)\n", g_fail);
         return 1;

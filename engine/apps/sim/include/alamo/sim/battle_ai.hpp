@@ -319,6 +319,8 @@ private:
         int32_t additional_population_capacity = 0;
         float reinforcement_enabling_radius = 0.0f;
         float reinforcement_prevention_radius = 0.0f;
+        // #687 (ai/tactical/exclusion.hpp): HARASS 0x58dd10 / AVOID_DANGER 0x58e8e0 ranges. [port] read; nothing services them
+        float harass_exclusion_range = 0.0f, avoid_exclusion_range = 0.0f;
     };
     std::vector<TypeFacts> type_facts_;
     void ensure_type_facts();
