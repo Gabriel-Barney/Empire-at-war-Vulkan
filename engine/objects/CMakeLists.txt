@@ -10,6 +10,7 @@ add_library(alamo_objects STATIC
   src/enums.cpp
   src/game_object_types.cpp
   src/object_store.cpp
+  src/type_remap.cpp  # #144: saved type indices read through a name map (Load anyway)
   # tag ledger (generated/tag_ledger.inc from tools/gen_tag_ledger.py; read by the load report).
   src/tag_ledger.cpp
 )
