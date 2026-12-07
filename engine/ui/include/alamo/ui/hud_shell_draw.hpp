@@ -5,9 +5,9 @@
 // mesh mask = ShellSet's per-faction _ALT selection + the hidden placeholders, Instance::alt = the shell's alt (the
 // renderer's own _ALT test would otherwise keep only the _ALT0 meshes).
 //
-// [port] lighting: Renderer::draw lights with the renderer's current Lighting; for the HUD the drawer swaps in
-// hud_lighting() (white key light along +Z = towards the viewer, ambient 0.35, no fog) for the duration of the
-// draw and restores the world's. Frame step split [port]: every visible shell draws in half 0 (after layers 0-1),
+// Lighting: Renderer::draw lights with the renderer's current Lighting; for the HUD the drawer swaps in
+// hud_lighting() (retail's HUD scene default environment, RtsSceneClass 0x272100: sun 0.5 at 45 deg elevation with
+// specular, two blue fills, no ambient, no fog) for the duration of the draw and restores the world's. Frame step split [port]: every visible shell draws in half 0 (after layers 0-1),
 // half 1 draws nothing (which shells the original puts in the second half is not documented); half 2 (after layers 5-6)
 // draws the Dialog_Scene shells (ShellSet::Shell::dialog_scene).
 #pragma once
