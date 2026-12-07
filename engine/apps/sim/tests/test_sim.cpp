@@ -534,11 +534,24 @@ static void test_save_session(const World& w) {
     d.set_option("a", "1");
     d.data_fingerprint = 0x1234;
     d.writer = "test";
+    d.type_names = {"Syn_A", "Syn_B"};  // #144
     ByteWriter dw;
     d.write(dw);
     SessionDescriptor e;
     ByteReader dr(dw.bytes());
     CHECK(e.read(dr) && dr.done());
+    CHECK(e.type_names == d.type_names);
+    {  // #144: type_list_change
+        SessionDescriptor now = d;
+        CHECK(SessionDescriptor::type_list_change(d, now).empty());
+        now.type_names = {"Syn_A", "Syn_B", "Syn_C"};  // an added type: the saved indices still fit, but no remap yet
+        CHECK(SessionDescriptor::type_list_change(d, now) ==
+              "the object type list changed (1 added, 0 of the saved types moved); Load anyway needs it unchanged");
+        now.type_names = {"Syn_A"};
+        CHECK(SessionDescriptor::type_list_change(d, now) == "object type Syn_B was in this save and is not loaded now");
+        now.type_names.clear();  // a host that does not say: no test
+        CHECK(SessionDescriptor::type_list_change(d, now).empty());
+    }
     CHECK(SessionDescriptor::mismatch(d, e).empty() && e.option("a") == "1" && e.option("zz", "x") == "x");
     {
         // a version-1 descriptor (written before the 64-slot cap went: u8 scheduler max_players) is refused (#962), and
@@ -573,7 +586,9 @@ static void test_save_session(const World& w) {
         log::set_sink(nullptr);
         log::set_min_level(level_before);
         CHECK(!v1_read && !envelope_read && !inner_read);
-        CHECK(envelope_err == "session chunk is save version 1; this build reads only version 2" && err == envelope_err);
+        CHECK(envelope_err == "session chunk is save version 1; this build reads only version " +
+                                  std::to_string(SessionDescriptor::kVersion) &&
+              err == envelope_err);
         CHECK(warnings.size() == 3 && warnings.back().find("session (SessionDescriptor) is save version 1") != std::string::npos);
     }
     SessionDescriptor f = e;

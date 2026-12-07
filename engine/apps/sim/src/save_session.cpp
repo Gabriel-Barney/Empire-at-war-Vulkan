@@ -2,6 +2,7 @@
 #include "alamo/sim/save_session.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -95,6 +96,8 @@ void SessionDescriptor::write(ByteWriter& w) const {
     for (const auto& [k, v] : opts) w.str(k).str(v);
     w.u64(data_fingerprint);
     w.str(writer);
+    w.u32(static_cast<uint32_t>(type_names.size()));  // #144 (version 3)
+    for (const std::string& n : type_names) w.str(n);
     if (!mods.empty()) {  // optional trailing block
         w.u32(static_cast<uint32_t>(mods.size()));
         for (const SaveMod& m : mods) w.str(m.key).str(m.name).str(m.version).u64(m.content_hash);
@@ -136,6 +139,10 @@ bool SessionDescriptor::read(ByteReader& r) {
     }
     d.data_fingerprint = r.u64();
     d.writer = r.str();
+    const uint32_t nt = r.u32();  // #144: the type names
+    if (!r.ok() || nt > kMaxCount) return false;
+    d.type_names.reserve(nt);
+    for (uint32_t i = 0; i < nt && r.ok(); ++i) d.type_names.push_back(r.str());
     if (r.ok() && !r.done()) {  // the mods block
         const uint32_t nm = r.u32();
         if (!r.ok() || nm > kMaxCount) return false;
@@ -180,6 +187,18 @@ std::string SessionDescriptor::mismatch(const SessionDescriptor& s, const Sessio
     if (compared(s.options) != compared(c.options)) return "session options differ";
     if (s.data_fingerprint != c.data_fingerprint) return data_change(s, c);
     return {};
+}
+
+std::string SessionDescriptor::type_list_change(const SessionDescriptor& s, const SessionDescriptor& c) {
+    if (s.type_names.empty() || c.type_names.empty() || s.type_names == c.type_names) return {};
+    std::unordered_set<std::string_view> now(c.type_names.begin(), c.type_names.end());
+    for (const std::string& n : s.type_names)
+        if (!now.count(n)) return "object type " + n + " was in this save and is not loaded now";
+    size_t moved = 0;
+    for (size_t i = 0; i < s.type_names.size(); ++i)
+        if (i >= c.type_names.size() || s.type_names[i] != c.type_names[i]) ++moved;
+    return "the object type list changed (" + std::to_string(c.type_names.size() - s.type_names.size()) + " added, " +
+           std::to_string(moved) + " of the saved types moved); Load anyway needs it unchanged";
 }
 
 bool SessionDescriptor::only_data_differs(const SessionDescriptor& s, const SessionDescriptor& c) {

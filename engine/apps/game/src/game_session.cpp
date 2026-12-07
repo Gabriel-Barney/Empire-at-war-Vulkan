@@ -1334,6 +1334,8 @@ void GameSession::describe_session() {
     for (const std::string& t : ai_types_) h.str(t);
     d.data_fingerprint = sim::combine_fingerprints({dd.types_fingerprint(), sim::fingerprint_galactic(dd.rules, setup_), h.digest()});
     d.writer = "alamo_game (N1 t09)";
+    d.type_names.reserve(dd.types.size());  // #144: Load anyway names a removed type
+    for (size_t t = 0; t < dd.types.size(); ++t) d.type_names.emplace_back(dd.types.name(static_cast<objects::TypeIndex>(t)));
     d.mods = save_mods(dd.mods);  // the stack, for a readable refusal (empty without mods: v1 bytes)
     host_->set_session(std::move(d));
 }
