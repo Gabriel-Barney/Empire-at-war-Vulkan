@@ -96,6 +96,13 @@ bool story_text_over_letterbox(float letterbox_level, bool gui_dialog_open);
 // (FoC's AI plot sets, Story_Plots_*_AI_Heroes*, fire only SPAWN_HERO / UNIQUE_UNIT / BUILDABLE_UNIT.)
 bool story_plot_presented(int32_t plot_player);
 
+// #1385: where the host starts reading a plot set's fired rewards when it first sees a story session. A new game
+// presents everything the story fired before the host's first look: the opening events fire on the session's first
+// story service, so Tutorial_One's welcome hint, cinematic mode and camera moves are already fired by then. A loaded
+// save presented them before it was saved, so the host starts after them (replaying only the lasting ones when the save
+// has no presenter state).
+size_t story_first_reward(bool loaded_from_save, size_t fired_count);
+
 // One of the ten tutorial arrow slots (§3.2).
 struct StoryArrow {
     enum class Kind : uint8_t { Component, Planet, Fleet, Production, Ability, MapObject, Unit };  // Unit: FLASH_UNIT

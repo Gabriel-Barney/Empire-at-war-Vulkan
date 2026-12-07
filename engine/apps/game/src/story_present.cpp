@@ -90,6 +90,8 @@ size_t StoryTextLine::revealed(double now, double chars_per_second) const {
 
 bool story_plot_presented(int32_t plot_player) { return plot_player >= 0; }
 
+size_t story_first_reward(bool loaded_from_save, size_t fired_count) { return loaded_from_save ? fired_count : 0; }
+
 StoryTextLayout story_text_layout(float corner_x, float corner_y, float canvas_width, float units_per_px_x, float units_per_px_y,
                                   size_t lines, bool cinematic, float back_width, float line_height) {
     StoryTextLayout l;
