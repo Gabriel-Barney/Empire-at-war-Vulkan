@@ -94,7 +94,7 @@ void visit(Ar& ar, R& t) {
     ar.field(t.def, In::Save);
     ar.str(t.name, In::Save);
     ar.list(t.units, In::Save, save::kHandleBytes, handle_each);
-    ar.vec(t.wanted, In::Save);
+    ar.types(t.wanted, In::Save);  // #144: type indices
     ar.vec(t.wanted_source, In::Save);
     ar.vec(t.builds, In::Save);
     ar.field(t.stage);
@@ -141,7 +141,7 @@ inline constexpr size_t kSelectionBytes = 4 + save::kHandleBytes + 4 + 4 + 1 + 4
 
 template <class Ar, Of<PpSelection> R>
 void visit(Ar& ar, R& s) {
-    ar.field(s.type, In::Save);
+    ar.type(s.type, In::Save);
     ar.handle(s.unit, In::Save);
     ar.field(s.tf, In::Save);
     ar.field(s.source, In::Save);
@@ -180,7 +180,7 @@ void visit(Ar& ar, R& b) {
     ar.field(b.type, In::Hash);
     ar.field(b.tf);
     ar.field(b.player, In::Save);
-    ar.field(b.type, In::Save);
+    ar.type(b.type, In::Save);
     ar.field(b.dest, In::Save);
     ar.field(b.queue, In::Save);
     ar.enumeration(b.state, BuildState::Failed);
@@ -210,7 +210,7 @@ inline constexpr size_t kReservationBytes = 4 + 4 + 4;
 template <class Ar, Of<QueueReservation> R>
 void visit(Ar& ar, R& q) {
     ar.field(q.pp);
-    ar.field(q.type);
+    ar.type(q.type);
     ar.field(q.time, In::Save);
 }
 
@@ -224,7 +224,7 @@ void visit(Ar& ar, R& q) {
     ar.vec(q.tasks, In::Save);
     ar.field(q.current);
     ar.field(q.current_queue_id);
-    ar.field(q.current_type, In::Save);
+    ar.type(q.current_type, In::Save);
     ar.vec(q.tasks, In::Hash);
     ar.list(q.reservations, In::Both, kReservationBytes, visit_each);
 }

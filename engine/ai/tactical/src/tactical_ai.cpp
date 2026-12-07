@@ -339,6 +339,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     bool relink_types = false;
     uint32_t saved_type_count = 0;
     uint64_t saved_types_digest = 0;
+    bool saved_types_remapped = false;  // #144: the save was read under a TypeRemapScope
     // first_solve: Init at proposal (PP+0x104 == 0, FreeStore Setup A ignores +0x30); else the re-solve at accept.
     bool solve_pp(PlayerAi& p, uint32_t plan, const Goal& g, TacticalPpResult& out, bool first_solve);
     // The solve's input (no RNG set). snapshot: the host / world callbacks are replaced by their answers
@@ -5302,7 +5303,8 @@ bool TacticalAiWorld::read(ByteReader& r) {
     uint32_t type_count = 0;
     uint64_t types_digest = 0;
     if (!new_w.read(r, type_count, types_digest)) return false;
-    if (!m.w.types.empty() && (type_count != m.w.types.size() || types_digest != m.w.types_digest())) return io::bad(r);
+    if (!m.w.types.empty() && !io::saved_types_match(type_count, types_digest, m.w.types.size(), m.w.types_digest()))  // #144
+        return io::bad(r);
     std::vector<TacticalAiObject> new_facts;
     in.list(new_facts, io::In::Save, io::kFactBytes, io::visit_each);
     if (!r.ok() || new_facts.size() != new_w.objects.size()) return io::bad(r);  // facts[i] belongs to objects[i]
@@ -5599,7 +5601,7 @@ bool TacticalAiWorld::read(ByteReader& r) {
             const float net = r.f32(), escrow = r.f32();
             std::vector<std::pair<int32_t, int32_t>> buys(io::count(r, 8));
             for (auto& [type, pad] : buys) {
-                type = r.i32();
+                type = io::get_type<int32_t>(r);  // #144
                 pad = r.i32();
             }
             const auto pit = new_pps.find(id);
@@ -5665,6 +5667,7 @@ bool TacticalAiWorld::read(ByteReader& r) {
     m.relink_types = m.w.types.empty() && type_count > 0;
     m.saved_type_count = type_count;
     m.saved_types_digest = types_digest;
+    m.saved_types_remapped = objects::active_type_remap() != nullptr;  // #144: relink() checks nothing then
     m.facts = std::move(new_facts);
     m.prev = std::move(new_prev);
     m.world = std::move(new_world);
@@ -5726,7 +5729,8 @@ bool TacticalAiWorld::relink() {
     PerceptionWorld scratch;
     std::vector<TacticalAiObject> f;
     m.host.fill(scratch, f);
-    if (scratch.types.size() != m.saved_type_count || scratch.types_digest() != m.saved_types_digest) return false;
+    if (!m.saved_types_remapped && (scratch.types.size() != m.saved_type_count || scratch.types_digest() != m.saved_types_digest))
+        return false;
     m.w.types = std::move(scratch.types);
     // The callbacks the host installs with the types (its fill() sets them up when the world has no types yet).
     auto take = [](auto& mine, auto& theirs) {

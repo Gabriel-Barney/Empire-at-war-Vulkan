@@ -31,6 +31,7 @@
 #include "alamo/ai/tactical/target_list.hpp"
 #include "alamo/ai/tactical/zone_reachability.hpp"
 #include "alamo/core/bytes.hpp"
+#include "alamo/objects/type_remap.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/test/support.hpp"
@@ -844,6 +845,26 @@ static void test_component_saves() {
         CHECK(fs2.read(r) && r.done());
     }
     CHECK(digest_of(fs2) == digest_of(fs) && fs2.type_count(2) == fs.type_count(2) && fs2.reservation(14) == 6 && !fs2.contains(77));
+    {  // #144: read under a type remap (0 <-> 2) the entries take the current type indices and the per-type counts follow;
+       // a map that marks type 2 gone refuses the store and leaves it as it was
+        const std::vector<uint32_t> swap{2, 1, 0};
+        TacticalFreeStore fs3;
+        {
+            const alamo::objects::TypeRemapScope scope(swap);
+            ByteReader r(fw.bytes());
+            CHECK(fs3.read(r) && r.done());
+        }
+        for (uint32_t t = 0; t < 3; ++t) CHECK(fs3.type_count(swap[t]) == fs.type_count(t));
+        CHECK(fs3.reservation(14) == 6);
+        const std::vector<uint32_t> gone{0, 1, alamo::objects::kRemapGone};
+        const uint64_t before = digest_of(fs3);
+        {
+            const alamo::objects::TypeRemapScope scope(gone);
+            ByteReader r(fw.bytes());
+            CHECK(!fs3.read(r));
+        }
+        CHECK(digest_of(fs3) == before);
+    }
     {
         std::vector<uint8_t> bad = fw.bytes();
         bad[8] = 20;  // first id 5 -> 20 (> 9): not ascending
