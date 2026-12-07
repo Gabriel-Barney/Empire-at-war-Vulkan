@@ -65,14 +65,17 @@ tie can still land differently if a desire term differs.
 
 ## 4. Result on hotm_galactic (12 seeds, the 9 retail references, 2026-12-07)
 
+All metrics (the harness's `total:` line):
+
 | Variant | FAIL | PASS |
 |---|---|---|
-| main 22ae1758 | 12 | 120 |
-| source order + sort, forward walk (landed) | 10 | 120 |
-| all three, reverse walk | 17 | 111 |
+| main 22ae1758 | 16 | 119 |
+| source order + sort, forward walk (landed) | 13 | 120 |
+| all three, reverse walk | 20 | 111 |
 
-The landed variant fixes econ.income_mean[Underworld] and travel.hop_ticks[Underworld:NALHUTTA->KASHYYYK] and adds no
-FAIL. The reverse walk adds the Rebel Shola capture and four hop FAILs.
+The landed variant fixes econ.income_mean[Underworld], travel.hop_ticks[Underworld:NALHUTTA->KASHYYYK] and
+build.ticks[REBEL_INFANTRY_SQUAD@NABOO/n2/c], and adds no FAIL. The reverse walk adds the Rebel Shola capture and four hop
+FAILs.
 
 Still to take: the gai3 goal-pass probe (legacy tools/probe_mod/gai3_goalpass) on retail, whose evals.tsv gives the
 source cursor per evaluation and so checks section 1's order directly. The 2026-12-07 attempt could not start the game
