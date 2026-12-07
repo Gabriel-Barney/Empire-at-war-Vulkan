@@ -198,6 +198,7 @@ bool App::render_frame() {
         gf.advisor_alpha = advisor_movie_.alpha();
         gf.advisor_offset = advisor_offset();  // #725
         gf.advisor_color = hud_consts_.cb_movie_color;  // #734 CB_Movie_Color
+        gf.build_buttons = hud_consts_.strategic_build_buttons;  // #698
         ui_.galactic_hud.build(gf);
         // The shells the build wants shown (organiser, the two battle-prompt shells); re-applied to the layout on a change.
         bool shells_changed = false;

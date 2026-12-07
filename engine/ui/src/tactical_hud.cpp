@@ -1344,7 +1344,8 @@ void TacticalHud::build_buy_buttons(const TacticalHudFrame& f) {
     static constexpr Vec2f kHitOffset{1.0f, -4.0f};     // their centre relative to the bone
     const Vec2f anchor = f.has_build_anchor ? canvas_.pixel_to_canvas(f.build_anchor_px.x, f.build_anchor_px.y)
                                             : Vec2f{0.0f, -0.5f * canvas_.height + 430.0f};
-    for (size_t i = 0; i < f.build_options.size() && i < buy_component_.size(); ++i) {
+    const size_t shown = std::min(buy_component_.size(), static_cast<size_t>(std::max(0, f.build_buttons)));  // #698
+    for (size_t i = 0; i < f.build_options.size() && i < shown; ++i) {
         const int32_t ci = buy_component_[i];
         if (ci < 0) continue;
         const HudBuildOption& o = f.build_options[i];

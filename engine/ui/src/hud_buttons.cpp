@@ -429,6 +429,11 @@ HudConstants hud_constants_from(const data::XmlNode& root) {
     parse_rgba8(last("Infantry_Ground_Color_Tint"), c.infantry_ground_tint);
     if (const std::string_view t = last("CB_Flash_Count"); !t.empty())
         c.cb_flash_count = static_cast<int32_t>(data::parse_float_or(t, static_cast<float>(c.cb_flash_count)));
+    // #698 the command bar's build button counts (HudConstants::strategic_build_buttons / tactical_build_buttons)
+    if (const std::string_view t = last("Strategic_Command_Bar_Buildable_Row_Count"); !t.empty())
+        c.strategic_build_buttons = std::max(0, static_cast<int32_t>(data::parse_float_or(t, static_cast<float>(c.strategic_build_buttons))));
+    if (const std::string_view t = last("Tactical_Command_Bar_Buildable_Row_Count"); !t.empty())
+        c.tactical_build_buttons = std::max(0, static_cast<int32_t>(data::parse_float_or(t, static_cast<float>(c.tactical_build_buttons))));
     // ledger: consumes GameConstants.Min_Accuracy_For_Icon
     // ledger: consumes GameConstants.Min_Sight_Range_For_Icon
     if (const std::string_view t = last("Min_Accuracy_For_Icon"); !t.empty())

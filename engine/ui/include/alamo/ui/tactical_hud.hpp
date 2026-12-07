@@ -371,6 +371,7 @@ struct TacticalHudFrame {
     bool advisor_alpha = true;
     Vec2f advisor_offset{0.0f, 200.0f};  // #725 advisor_movie_offset (CB_Movie_Offset + Commandbar_Offset)
     Rgba8 advisor_color{255, 255, 255, 255};  // #734 CB_Movie_Color (HudConstants::cb_movie_color)
+    int32_t build_buttons = 24;  // #698 the buy buttons filled at most (HudConstants::tactical_build_buttons)
     uint8_t faction_alt = 1;        // index into per-faction component lists (Blank_Texture_Name: 0 rebel, 1 empire) [port]
     bool shells_loaded = false;     // shell models drawn by alamo_ui_draw: no [port] 2D placeholder frames
     double time = 0.0;              // wall seconds (tooltip delay, blink, flash)

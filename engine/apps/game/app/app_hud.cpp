@@ -1399,6 +1399,7 @@ void App::build_tactical_hud() {
     hf.advisor_alpha = advisor_movie_.alpha();
     hf.advisor_offset = advisor_offset();  // #725
     hf.advisor_color = hud_consts_.cb_movie_color;  // #734 CB_Movie_Color
+    hf.build_buttons = hud_consts_.tactical_build_buttons;  // #698
     // #296 the ability palette: open while its unit lives and is the local player's; TacticalHud closes it when the cursor
     // leaves its reach (0x2ff5a0) or the unit has no ability left.
     if (palette_unit_ != 0) {

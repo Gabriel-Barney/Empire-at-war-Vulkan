@@ -406,6 +406,7 @@ struct GalacticHudFrame {
     bool advisor_alpha = true;
     Vec2f advisor_offset{0.0f, 200.0f};  // #725 advisor_movie_offset (CB_Movie_Offset + Commandbar_Offset)
     Rgba8 advisor_color{255, 255, 255, 255};  // #734 CB_Movie_Color (HudConstants::cb_movie_color)
+    int32_t build_buttons = 26;  // #698 the build pads filled: the first b_Create_%02d (HudConstants::strategic_build_buttons)
     // §5.1 build tab shown (the pads' colour follows each option's `space`); informational.
 };
 

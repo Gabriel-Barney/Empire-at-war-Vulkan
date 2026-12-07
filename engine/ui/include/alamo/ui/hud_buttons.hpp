@@ -218,6 +218,12 @@ struct HudConstants {
     Rgba8 win_message_color{223, 243, 255, 255};      // Win_Message_Color
     Rgba8 lose_message_color{255, 244, 223, 255};     // Lose_Message_Color
     int32_t cb_flash_count = 4;                       // CB_Flash_Count (b_reinforcement flashes on a pool add)
+    // #698 (GC +0x121f0 / +0x121f4, defaults 0x18 / 0x1a at 0x2cb1d1 [H]): the build buttons the command bar fills. The
+    // galactic build pads are component ids 10 .. 9 + Strategic count (0x2f5a50 case 2, the bar fill), the tactical ones
+    // 0x109 .. 0x108 + Tactical count (0x31be00's button id, 0x2f4e20). [M] b_Create_k is component id 10 + k (the name
+    // table order); the port's tactical buy buttons are the Build_00..05 bone grid, so the tactical count caps those.
+    int32_t strategic_build_buttons = 26;             // Strategic_Command_Bar_Buildable_Row_Count
+    int32_t tactical_build_buttons = 24;              // Tactical_Command_Bar_Buildable_Row_Count
     // #727 SpaceReinforceFeedbackOnlyWhileDragging (GC +0x11d4, FoC false; space_reinforce_overlay_shown).
     bool space_reinforce_feedback_only_while_dragging = false;
     // #727 the galactic build-queue pad tints (docs/re/GALACTIC_BUILD_QUEUE.md "The queue tints", 0x3e6220 [H]): the space
