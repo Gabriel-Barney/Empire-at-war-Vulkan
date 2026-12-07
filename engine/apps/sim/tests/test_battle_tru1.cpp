@@ -927,6 +927,9 @@ void test_ttm_cell_draw() {
         extra += e.draws() - before - 1;
     }
     CHECK(extra > 0);  // a value 3 (mask 3, range 2) is redrawn
+    // #1344 the slope test with FoC's Tolerance .03: z 0.97 passes, a 15-degree slope (z 0.966) does not.
+    CHECK(TacticalBattle::ttm_flat_enough(1.0f, 0.03f) && TacticalBattle::ttm_flat_enough(0.97f, 0.03f) &&
+          !TacticalBattle::ttm_flat_enough(0.9659f, 0.03f) && !TacticalBattle::ttm_flat_enough(0.99f, 0.0f));
 }
 
 int main() {

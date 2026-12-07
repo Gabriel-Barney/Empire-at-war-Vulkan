@@ -139,6 +139,9 @@ public:
     // #734 GameConstants Terrain_Resurface_Rand (+0x11790): the upper bound of the terrain-texture stamp's per-cell
     // Get_Int(1, Rand) (0x624310 -> 0x1341e0 [H]; TacticalBattle::bt_ttm_stamp).
     int32_t terrain_resurface_rand() const { return terrain_resurface_rand_; }
+    // #734 / #1344 GameConstants Terrain_Resurface_Tolerance: a stamp cell is repainted only where its normal's z >= 1 -
+    // Tolerance (0x1341e0 [H]; TacticalBattle::ttm_flat_enough). [port] The repaint itself is #1344.
+    float terrain_resurface_tolerance() const { return terrain_resurface_tolerance_; }
     // OI tactical: CombatConfig defaults from GameConstants (tc::apply_game_constants: low-health threshold, melee cutoff,
     // opportunity-fire cutoff, diminishing-firepower curve); the battle sets mode / health multipliers on top.
     const tactical::combat::CombatConfig& combat_config() const { return combat_config_; }
@@ -336,6 +339,7 @@ private:
     float space_large_ship_cull_ = kDefaultTreeThreshold;
     // [port] FoC's 2 when the data lacks it (the GameConstants ctor default is not traced).
     int32_t terrain_resurface_rand_ = 2;
+    float terrain_resurface_tolerance_ = 0.03f;  // [port] FoC's value when the data lacks it (ctor default not traced)
     tactical::combat::CombatConfig combat_config_;  // OI tactical
     TransitionConstants transition_;                // battle host
     const FileProvider* files_ = nullptr;           // battle host: model reads

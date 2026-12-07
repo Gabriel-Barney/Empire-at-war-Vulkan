@@ -2323,6 +2323,10 @@ public:
     // the material where the cell normal's z >= 1 - Terrain_Resurface_Tolerance) is not made: no port terrain texture
     // changes after the load, so only the draws are kept in step.
     static int32_t ttm_cell_draw(SimRng& rng, int32_t resurface_rand) { return rng.range_int(1, resurface_rand); }
+    // #1344 the stamp's slope test (0x1341e0 [H]): a candidate cell is repainted only when its normal's z >= 1 - Tolerance
+    // (FoC .03: within about 14 degrees of flat). [port] Not called yet: the point -> cell rule, the rotation and the
+    // normal byte (terrain+0x50, table 0x231da0) are untraced and the retail decompile is missing from disk (#1344).
+    static bool ttm_flat_enough(float normal_z, float tolerance) { return normal_z >= 1.0f - tolerance; }
 private:
     // --- SPAWN_INDIGENOUS_UNITS and DEBRIS (TRU1_C_RE §1 / §3; tactical_battle_spawners.cpp) ---
     struct IndigenousSpawner {

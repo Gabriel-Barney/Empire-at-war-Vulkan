@@ -113,6 +113,7 @@ BattleCatalog::BattleCatalog(const objects::GameObjectTypes& types, const FilePr
         space_collidable_cull_ = constants->get_float("Space_Collidable_Grid_Cull_Size", space_collidable_cull_);
         space_large_ship_cull_ = constants->get_float("Space_Large_Ship_Grid_Cull_Size", space_large_ship_cull_);
         terrain_resurface_rand_ = constants->get_int("Terrain_Resurface_Rand", terrain_resurface_rand_);  // #734 (0x1341e0)
+        terrain_resurface_tolerance_ = constants->get_float("Terrain_Resurface_Tolerance", terrain_resurface_tolerance_);  // #1344
         tc::apply_game_constants(combat_config_, *constants);  // OI tactical (TACTICAL_GAPS 3.2 / 3.3)
         movement_constants_ = tactical::movement::MovementConstants::from_game_constants(*constants);  // mcx4 t11
         walk_animation_cutoff_ = constants->get_float("WalkAnimationCutoff", walk_animation_cutoff_);
