@@ -1572,6 +1572,31 @@ void test_render_target(Gpu& g) {
     }));
     CHECK(close_to(g.pixel(32, 36), Rgba{255, 0, 0, 255}));
     CHECK(close_to(g.pixel(2, 2), Rgba{0, 0, 255, 255}));
+    // #1349: a target already in the attachment state still gets a barrier when a new rendering instance starts on it - the
+    // same layout, the previous instance's attachment writes before this one's load / clear, reads and writes. The barrier
+    // calls go to a counting stub (nothing is recorded).
+    {
+        static std::vector<VkImageMemoryBarrier2> seen;
+        seen.clear();
+        DeviceFns probe = fn;
+        probe.vkCmdPipelineBarrier2 = [](VkCommandBuffer, const VkDependencyInfo* di) {
+            for (uint32_t i = 0; i < di->imageMemoryBarrierCount; ++i) seen.push_back(di->pImageMemoryBarriers[i]);
+        };
+        scene.set_color_state(ImageState::ShaderRead);
+        scene.begin_attachments(probe, VK_NULL_HANDLE, true, true);  // no depth image: colour only
+        CHECK(seen.size() == 1 && seen[0].newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
+              scene.color_state() == ImageState::ColorAttachment);
+        seen.clear();
+        scene.begin_attachments(probe, VK_NULL_HANDLE, true, false);
+        CHECK(seen.size() == 1 && seen[0].oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
+              seen[0].newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
+              (seen[0].srcStageMask & VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT) != 0 &&
+              seen[0].srcAccessMask == VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT &&
+              seen[0].dstAccessMask == (VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT));
+        seen.clear();
+        scene.begin_attachments(probe, VK_NULL_HANDLE, false, false);
+        CHECK(seen.empty());
+    }
     g.ctx.wait_idle();
     CHECK(scene.resize({256, 256}) && scene.extent().width == 128);
     CHECK(!scene.resize({256, 256}));

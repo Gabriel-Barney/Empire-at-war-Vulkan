@@ -137,22 +137,25 @@ void RenderTarget::transition_depth(const DeviceFns& fn, VkCommandBuffer cmd, Im
     depth_state_ = to;
 }
 
-void RenderTarget::begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, const ClearValues* clear) {
-    // Always from the tracked state (not Undefined) so earlier sampling of this target (bloom
-    // ping-pong, SceneTexture reuse) is ordered before the new writes.
+void RenderTarget::begin_attachments(const DeviceFns& fn, VkCommandBuffer cmd, bool color, bool depth) {
     VkImageMemoryBarrier2 b[2];
     uint32_t n = 0;
-    if (has_color() && color_state_ != ImageState::ColorAttachment) {
-        b[n++] = transition(color_.handle, color_state_, ImageState::ColorAttachment,
-                            color_.range());
+    // transition() from an attachment state to itself is the write -> read + write same-layout barrier.
+    if (color && has_color()) {
+        b[n++] = transition(color_.handle, color_state_, ImageState::ColorAttachment, color_.range());
         color_state_ = ImageState::ColorAttachment;
     }
-    if (has_depth() && depth_state_ != ImageState::DepthAttachment) {
-        b[n++] = transition(depth_.handle, depth_state_, ImageState::DepthAttachment,
-                            depth_.range());
+    if (depth && has_depth()) {
+        b[n++] = transition(depth_.handle, depth_state_, ImageState::DepthAttachment, depth_.range());
         depth_state_ = ImageState::DepthAttachment;
     }
     cmd_barrier(fn, cmd, std::span<const VkImageMemoryBarrier2>(b, n));
+}
+
+void RenderTarget::begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, const ClearValues* clear) {
+    // Always from the tracked state (not Undefined) so earlier sampling of this target (bloom
+    // ping-pong, SceneTexture reuse) is ordered before the new writes.
+    begin_attachments(fn, cmd, true, true);
 
     const VkAttachmentLoadOp load = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
     auto ca = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
