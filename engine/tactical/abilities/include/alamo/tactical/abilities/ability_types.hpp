@@ -211,6 +211,10 @@ enum class SpecialClass : uint8_t {
     // player's) skirmish garrison list, the list the start-force re-delivery copies; the remove erases one occurrence of
     // each. An aura class (no service).
     GarrisonUpgrade,
+    // #1343 (FindWeaknessAbilityClass, update 0x6fb360 [H]): automatic; while the ability has no live marked object it
+    // marks the enemy unit (applicable categories / types) with the largest type Damage (+0xdec): a permanent Defense
+    // (list 0) entry of -Damage_Bonus_Percentage set by source (the owner), so allied fire deals 1 + bonus there.
+    FindWeakness,
 };
 SpecialClass special_class_from_tag(std::string_view element_name);
 const char* special_class_name(SpecialClass c);

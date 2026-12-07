@@ -554,6 +554,7 @@ struct UnitDesc {
     // TURRET unit that cannot aim at this type (beyond its rotate extent) turns its body instead of dropping it.
     bool hold_fire_for_special_ability = false;
     bool limited_turrets_turn = false;
+    float type_damage = 0.0f;  // #1343: GameObjectType Damage (+0xdec), the Find_Weakness pick's key (0x6fb360)
     // mcx4 t03 (LOB_SOLVER §5.3, aim 0x54a270): Fires_Forward (+0x44) - the unit's own weapon shots leave along the
     // shooter's facing instead of toward the led, inaccurate aim point (FireAtPosition and the travel limit still use it).
     bool fires_forward = false;

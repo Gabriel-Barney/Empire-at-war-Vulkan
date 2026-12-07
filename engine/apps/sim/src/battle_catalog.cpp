@@ -841,6 +841,7 @@ void BattleCatalog::s9_unit_fields(uint32_t t, tc::UnitDesc& u, BuildState& s) c
     // the target-type flags of the hold-fire rule and the TURRET cannot-aim branch.
     u.hold_fire_for_special_ability = ty.get(t, objects::tags::Should_Attacker_Hold_Fire_For_Special_Ability);
     u.limited_turrets_turn = ty.get(t, objects::tags::Should_Cause_Limited_Turrets_To_Turn);
+    u.type_damage = ty.get(t, objects::tags::Damage);  // ledger: consumes GameObjectType.Damage (#1343 Find_Weakness)
     u.fires_forward = ty.get(t, objects::tags::Fires_Forward);  // mcx4 t03 (LOB_SOLVER §5.3)
     for (std::string_view n : ty.get(t, objects::tags::Death_Projectiles)) {
         const int32_t pt = type_or_none(n);
