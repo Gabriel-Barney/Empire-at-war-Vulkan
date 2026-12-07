@@ -321,10 +321,8 @@ private:
         float reinforcement_prevention_radius = 0.0f;
         // #687 (ai/tactical/exclusion.hpp): HARASS 0x58dd10 / AVOID_DANGER 0x58e8e0 ranges. [port] read; nothing services them
         float harass_exclusion_range = 0.0f, avoid_exclusion_range = 0.0f;
-        // #77: Ignore_For_Reoptimization (type +0x22d8, a name/string field by xml_field_tables.md). No RE of its reader and
-        // the retail decompile missing (2026-12-06): by its name, the type is left out when the AI re-optimises its plans or
-        // forces. [port] kept as written; nothing reads it, so the AI is unchanged.
-        std::string ignore_for_reoptimization;
+        // #687: Ignore_For_Reoptimization (type +0x22d8) is retail-unused: only the type copy 0x4c4940 touches it
+        // (docs/re/unused_fields.md).
     };
     std::vector<TypeFacts> type_facts_;
     void ensure_type_facts();
