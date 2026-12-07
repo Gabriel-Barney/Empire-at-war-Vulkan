@@ -530,6 +530,11 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     scene_->set_runtime_decals_enabled(!space_);
     std::string e;
     bool ok = scene_->load(*data.files, map, gpu.resolver.get(), jobs::make_parallel_for(*gpu.js), &e);
+    // #1344: the battle's map load repainted its terrain copy (TERRAIN_TEXTURE_MODIFICATION, 0x1341e0); the scene takes
+    // those bytes before start() uploads the terrain, so the patches show the repaint from the first frame.
+    if (ok && !space_ && !scene_->apply_terrain_material(b->map().terrain.material, jobs::make_parallel_for(*gpu.js), &e) &&
+        !e.empty())
+        ok = false;
     // cu8g t02 (CU8G_T02_ENV_PICK_RE §1 / §2): the battle's environment (the map-load pick; a loaded save: the map's start
     // index) before start(), which applies its lighting, clouds and skydomes.
     env_wanted_ = b->environment_index();
