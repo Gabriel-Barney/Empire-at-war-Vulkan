@@ -1054,6 +1054,25 @@ void test_buttons() {
         const TooltipConfig c3 = tooltip_config_from(g3.root());
         CHECK2(near2(c3.enc_population_x, 1.0f) && near2(c3.enc_name_x, 2.0f) && near2(c3.enc_cost_x, 3.0f) && near2(c3.enc_icon_x, 4.0f) &&
                near2(c3.enc_icon_y, -5.0f) && near2(c3.enc_class_y, 6.0f));
+        // #698 Associated_Text (0x349a20 [H]): a component's text at creation, localised; the key without an entry
+        {
+            ComponentTable at;
+            const data::XmlDocument cx = data::XmlDocument::parse(std::string_view(
+                "<CommandBarComponents><CommandBarComponent Name=\"gc_header\"><Type>TextButton</Type>"
+                "<Associated_Text>TEXT_GC_HEADER</Associated_Text></CommandBarComponent>"
+                "<CommandBarComponent Name=\"gc_missing\"><Type>TextButton</Type><Associated_Text>TEXT_NOT_THERE</Associated_Text>"
+                "</CommandBarComponent><CommandBarComponent Name=\"gc_plain\"><Type>TextButton</Type></CommandBarComponent>"
+                "</CommandBarComponents>"));
+            at.parse(cx.root());
+            TextDatabase td;
+            td.add("TEXT_GC_HEADER", u"Galactic Conquest");
+            HudButtons hb;
+            hb.bind(at);
+            hb.apply_associated_text(&td);
+            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_header"))).text == U"Galactic Conquest");
+            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_missing"))).text == U"TEXT_NOT_THERE");
+            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_plain"))).text.empty());
+        }
         const HudConstants h0 = hud_constants_from(gc.root()), h3 = hud_constants_from(g3.root());
         CHECK2(near2(h0.health_bar_spacing, 2.0f) && h0.radar_colorize_selected && (h0.battle_pending_color == Rgba8{255, 32, 32, 240}));
         CHECK2(near2(h3.health_bar_spacing, 3.5f) && !h3.radar_colorize_selected && (h3.radar_selected_color == Rgba8{1, 2, 3, 4}) &&
@@ -1155,25 +1174,6 @@ void test_buttons() {
             CHECK2(a.clear && a.start == GT::Infantry);
             a = ground_tint_step(0, 3, false, 5);  // between plain surfaces: nothing
             CHECK2(!a.clear && a.start == GT::None);
-        }
-        // #698 Associated_Text (0x349a20 [H]): a component's text at creation, localised; the key without an entry
-        {
-            ComponentTable at;
-            const data::XmlDocument cx = data::XmlDocument::parse(std::string_view(
-                "<CommandBarComponents><CommandBarComponent Name=\"gc_header\"><Type>TextButton</Type>"
-                "<Associated_Text>TEXT_GC_HEADER</Associated_Text></CommandBarComponent>"
-                "<CommandBarComponent Name=\"gc_missing\"><Type>TextButton</Type><Associated_Text>TEXT_NOT_THERE</Associated_Text>"
-                "</CommandBarComponent><CommandBarComponent Name=\"gc_plain\"><Type>TextButton</Type></CommandBarComponent>"
-                "</CommandBarComponents>"));
-            at.parse(cx.root());
-            TextDatabase td;
-            td.add("TEXT_GC_HEADER", u"Galactic Conquest");
-            HudButtons hb;
-            hb.bind(at);
-            hb.apply_associated_text(&td);
-            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_header"))).text == U"Galactic Conquest");
-            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_missing"))).text == U"TEXT_NOT_THERE");
-            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_plain"))).text.empty());
         }
         // ledger: verifies GameConstants.CB_Flash_Count
         const data::XmlDocument g5 = data::XmlDocument::parse(std::string_view("<GameConstants><CB_Flash_Count>7</CB_Flash_Count></GameConstants>"));
