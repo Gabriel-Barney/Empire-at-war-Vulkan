@@ -214,6 +214,10 @@ bool FsrPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& t
     dd.color = image_resource(scene.color().handle, scene.color().vk_format(), render, FFX_API_RESOURCE_USAGE_READ_ONLY, read);
     dd.depth = image_resource(depth.color().handle, depth.color().vk_format(), render, FFX_API_RESOURCE_USAGE_READ_ONLY, read);
     dd.motionVectors = image_resource(mv.color().handle, mv.color().vk_format(), render, FFX_API_RESOURCE_USAGE_READ_ONLY, read);
+    // #1374 the reactive mask (small additive / weather particles: take the current frame there), left in ShaderRead.
+    rhi::RenderTarget& reactive = taa.reactive_mask();
+    if (reactive.has_color() && reactive.extent().width == render.width && reactive.extent().height == render.height)
+        dd.reactive = image_resource(reactive.color().handle, reactive.color().vk_format(), render, FFX_API_RESOURCE_USAGE_READ_ONLY, read);
     dd.output = image_resource(output_.color().handle, output_.color().vk_format(), display_, FFX_API_RESOURCE_USAGE_UAV,
                                FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
     dd.jitterOffset = {taa.upscale_jitter_x(), taa.upscale_jitter_y()};

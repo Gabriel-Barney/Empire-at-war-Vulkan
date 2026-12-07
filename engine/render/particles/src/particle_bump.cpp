@@ -19,6 +19,12 @@ float sat(float v) { return std::clamp(v, 0.0f, 1.0f); }
 
 }  // namespace
 
+bool particle_reactive(const EmitterDef& e) {
+    if (e.heat) return false;
+    const uint32_t m = particle_draw_mode(e);
+    return m == kDrawAdditive || (e.weather && m == kDrawAlpha);
+}
+
 uint32_t particle_draw_mode(const EmitterDef& e, bool bump) {
     if (e.heat) return kDrawAlpha;  // heat: PrimAlpha (SPEC 0x3B)
     switch (e.blend_mode) {
