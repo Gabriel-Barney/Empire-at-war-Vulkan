@@ -12,6 +12,7 @@
 //     origin draws its particles unfaded; wind disturbance (#733): a record pushes a 0x31 + 0x44 emitter's particles
 //     along its motion, the emitter without 0x44 stays put
 //   * weather fade (#1098, particle_weather.hpp): distance, ramp and the faded channel per blend mode
+//   * tail kite and spawn scale (#1375, particle_kite.hpp): the triangle's 2s base, k against the tail bound, 1 + r bounds
 //   * blend mode 11 (PrimParticleBumpAlpha, particle_bump.hpp): draw modes, light constants, tangent frame, pixel maths
 //   * sim (alamo_render_sim present): the synthetic sim map with particle proxies on every object, particles on vs off
 //     -> identical per-tick CRC logs
@@ -38,6 +39,7 @@
 #include "alamo/render/particles/particle_bump.hpp"
 #include "alamo/render/particles/particle_data.hpp"
 #include "alamo/render/particles/particle_gpu.hpp"
+#include "alamo/render/particles/particle_kite.hpp"
 #include "alamo/render/particles/particle_sim.hpp"
 #include "alamo/render/particles/particle_synthetic.hpp"
 #include "alamo/render/particles/particle_weather.hpp"
@@ -1257,8 +1259,8 @@ static void test_gpu(const std::string& src_dir) {
         // 0x2E ground-aligned seen edge-on (eye level) vs from above; a tail kite that trails behind the motion.
         {
             struct Shot {
-                uint32_t lit = 0, left = 0, right = 0;
-                int cx = 0;
+                uint32_t lit = 0, left = 0, right = 0, above = 0, below = 0;
+                int cx = 0, cy = 0;
                 uint32_t live = 0;
                 bool ok = false;
             };
@@ -1275,13 +1277,17 @@ static void test_gpu(const std::string& src_dir) {
                 r.live = world.system(h)->emitters[0].live;
                 const render::Float4 cl = v.view_proj * render::Float4{0.0f, 0.0f, 0.0f, 1.0f};
                 r.cx = static_cast<int>((cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w));
+                r.cy = static_cast<int>((cl.y / cl.w * 0.5f + 0.5f) * static_cast<float>(o.h));
                 const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
                 for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) {
                     if (px[i * 4] <= 60) continue;
                     ++r.lit;
                     const int x = static_cast<int>(i % o.w);
+                    const int y = static_cast<int>(i / o.w);
                     if (x < r.cx - 2) ++r.left;
                     else if (x > r.cx + 2) ++r.right;
+                    if (y < r.cy - 2) ++r.above;
+                    else if (y > r.cy + 2) ++r.below;
                 }
                 world.set_visible(h, false);
                 world.release(h);
@@ -1310,6 +1316,9 @@ static void test_gpu(const std::string& src_dir) {
             ke.velocity.kind = 0;
             ke.velocity.point[0] = 1.0f;  // +x: |v_view| = 1, stretch 1 + 5 = 6
             const Shot kite = shoot(ke, eye_level);
+            EmitterDef tk = ke;  // #1375: the triangle kite's base is 2s wide, centred on the particle (both sides of its axis)
+            tk.geometry = 0;
+            const Shot tri_kite = shoot(tk, eye_level);
             const render::Float4 ahead = eye_level.view_proj * render::Float4{1.0f, 0.0f, 0.0f, 1.0f};
             const bool moves_right = (ahead.x / ahead.w * 0.5f + 0.5f) * static_cast<float>(o.w) > static_cast<float>(kite.cx);
             const uint32_t behind = moves_right ? kite.left : kite.right, front = moves_right ? kite.right : kite.left;
@@ -1320,6 +1329,9 @@ static void test_gpu(const std::string& src_dir) {
             CHECK(quad.lit > 1000 && tri.lit > quad.lit * 4 / 10 && tri.lit < quad.lit * 6 / 10);
             CHECK(g_edge.lit < quad.lit / 20 && g_top.lit > quad_top.lit * 8 / 10);
             CHECK(behind > front * 3);
+            std::printf("gpu: #1375 triangle kite - lit %u, above the axis %u, below %u\n", tri_kite.lit, tri_kite.above, tri_kite.below);
+            CHECK(tri_kite.ok && tri_kite.live == 1 && tri_kite.above > 200 && tri_kite.below > 200);
+            CHECK(tri_kite.above * 10 > tri_kite.below * 8 && tri_kite.below * 10 > tri_kite.above * 8);
         }
         // #733 wind disturbance (particles.hlsl wind_disturbance, CPU reference render::wind_disturbance_velocity): a record
         // 50 units behind the system moving +X (R 100, v (60, 0, 0), Strength 1) pushes the particles of a 0x31 + 0x44
@@ -1787,6 +1799,60 @@ static void test_weather_emitter() {
     CHECK(live(w, o) > 0 && !ParticleWorld::camera_relative(*w.system(o)));
 }
 
+// #1375 (0x168ac0 / 0x164690 [H], particle_kite.hpp): P_RAIN_MED00-like values - s 0.5, tail 33, v (0, 0, -300), a
+// point velocity shape (D 300). Horizontal camera: the triangle's base is symmetric about the particle and 2s wide, the
+// tail runs up behind the fall with k = 34 at |v_perp| = D and 17.5 at 150; looking straight down k = 1. The spawn scale
+// 1 + r stays in [1 - R, 1 + R].
+static void test_tail_kite() {
+    auto near1 = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    EmitterDef e = basic_emitter(10, 1.0f);
+    e.has_tail = true;
+    e.tail_size = 33.0f;
+    e.velocity.kind = 0;
+    e.velocity.point[2] = -300.0f;
+    CHECK(near1(tail_bound(e), 300.0f));
+    EmitterDef g = e;
+    g.acceleration[0] = 3.0f;
+    g.acceleration[1] = 4.0f;
+    g.gravity = -2.0f;
+    CHECK(near1(tail_bound(g), 303.0f));  // |a| 5 + gravity (signed) -2
+    g.inherit_velocity = true;
+    CHECK(tail_bound(g) == kTailBoundInherit);
+    CHECK(near1(tail_scale(300.0f, 33.0f, 300.0f), 34.0f) && near1(tail_scale(150.0f, 33.0f, 300.0f), 17.5f));
+    CHECK(near1(tail_scale(600.0f, 33.0f, 300.0f), 34.0f) && tail_scale(0.0f, 33.0f, 0.0f) == 1.0f);
+    const assets::Float3 fwd{0, 1, 0}, right{1, 0, 0};  // horizontal camera looking along +y
+    const TailKite t = tail_kite({0, 0, -300}, fwd, right, 0.5f, 33.0f, tail_bound(e), true);
+    CHECK(near1(t.k, 34.0f));
+    const assets::Float3 a = t.corner[1], b = t.corner[2];
+    CHECK(near1(a.x + b.x, 0.0f) && near1(a.y + b.y, 0.0f) && near1(a.z + b.z, 0.0f));  // symmetric about P
+    CHECK(near1(std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)), 1.0f));  // 2s
+    CHECK(near1(a.z, 0.0f) && near1(t.corner[0].x, 0.0f) && near1(t.corner[0].z, 17.0f));  // tail 34 x 0.5 straight up
+    const TailKite half = tail_kite({0, 0, -150}, fwd, right, 0.5f, 33.0f, 300.0f, true);
+    CHECK(near1(half.k, 17.5f) && near1(half.corner[0].z, 8.75f));
+    const TailKite top = tail_kite({0, 0, -300}, {0, 0, -1}, right, 0.5f, 33.0f, 300.0f, true);
+    CHECK(near1(top.k, 1.0f) && near1(top.corner[0].x, -0.5f));  // no motion in the camera plane: dir = the right axis
+    const TailKite quad = tail_kite({0, 0, -300}, fwd, right, 0.5f, 33.0f, 300.0f, false);
+    CHECK(near1(quad.corner[2].z, -0.5f) && near1(quad.corner[1].x, -quad.corner[3].x));  // the front, the two sides
+    // Spawn scale: 1 + r, r uniform in [-R, R].
+    float lo = 10.0f, hi = -10.0f;
+    for (int i = 0; i < 1000; ++i) {
+        const float f = random_scale_factor(0.4f, static_cast<float>(i) / 1000.0f);
+        lo = std::min(lo, f);
+        hi = std::max(hi, f);
+    }
+    CHECK(near1(lo, 0.6f) && hi < 1.4f && hi > 1.399f && random_scale_factor(0.0f, 0.7f) == 1.0f);
+    // The culling reach pads the largest size by 1 + R.
+    auto reach = [](float r) {
+        SystemDef s;
+        EmitterDef x = basic_emitter(10, 1.0f, 4.0f);
+        x.random_scale = r;
+        s.emitters = {x};
+        finalize_system(s);
+        return s.emitters[0].reach;
+    };
+    CHECK(near1(reach(0.5f) - reach(0.0f), 2.0f));
+}
+
 // #1098 (StarWarsG.exe 0x140168ac0, read in the disassembly [H]): the fade of a weather particle. The distance is
 // |c - (w - c)| = |2c - w| (c the cube centre, w the particle's wrapped offset from it); the factor is 0 below the start,
 // (d - start) / length over the ramp, else 1 (also with length 0); blend 1 / 4 scale RGB, 2 / 5 / 7 alpha, the rest nothing.
@@ -1822,6 +1888,7 @@ int main() {
     test_throttle();
     test_weather_emitter();  // #1061
     test_weather_fade();     // #1098
+    test_tail_kite();        // #1375
     test_attach();
     test_shape_kind5();  // #1215
     test_spawn_sources();

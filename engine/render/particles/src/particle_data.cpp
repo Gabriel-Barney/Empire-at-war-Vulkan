@@ -56,6 +56,7 @@ void derive(EmitterDef& e) {
     if (e.weather) accel = 0.0f;
     float size = 0.0f;
     for (float v : e.tracks[kScale].v) size = std::max(size, std::fabs(v));
+    size *= 1.0f + std::fabs(e.random_scale);  // #1375: the spawn scale 1 + r, |r| <= R
     e.reach = e.position.extent() + speed * l + 0.5f * accel * l * l + size + 1.5f * std::fabs(e.tail_size);
 }
 
@@ -258,7 +259,7 @@ bool load_system(std::span<const uint8_t> bytes, std::string_view name, SystemDe
             e.random_color[2] = d.random_color.z;
             e.random_color[3] = d.random_color.w;
             e.random_color_uniform = d.random_color_uniform;
-            e.random_initial_rotation = d.random_initial_rotation;
+            e.random_scale = d.random_scale;
             e.random_rotation_speed = std::clamp(d.random_rotation_speed, 0.0f, 1.0f);
             e.random_rotation_direction = d.random_rotation_direction;
             e.rotation_fixed_at_spawn = d.rotation_fixed_at_spawn;

@@ -113,7 +113,7 @@ struct EmitterDef {
     // Randomisation
     float random_color[4] = {0, 0, 0, 0};  // 0x2C
     bool random_color_uniform = false;     // 0x2D
-    float random_initial_rotation = 0;     // 0x12
+    float random_scale = 0;                // 0x12: size x (1 + r), r uniform in [-R, R] (#1375, 0x164690 [H])
     float random_rotation_speed = 0;       // 0x17 (clamped 0..1)
     bool random_rotation_direction = false;// 0x23
     bool rotation_fixed_at_spawn = false;  // 0x48

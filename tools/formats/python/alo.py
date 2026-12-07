@@ -107,7 +107,7 @@ EMITTER_FIELDS = {
     0x07: ("use_bursts", "<?"), 0x08: ("object_space", "<?"), 0x09: ("outward_speed", "<f"),
     0x0A: ("acceleration", "<3f"), 0x0B: ("outward_acceleration", "<f"), 0x0C: ("gravity", "<f"),
     0x0F: ("lifetime", "<f"), 0x10: ("texture_cells", "<I"), 0x11: ("random_color_legacy", "<f"),
-    0x12: ("random_initial_rotation", "<f"), 0x13: ("random_lifetime", "<f"), 0x14: ("index", "<I"),
+    0x12: ("random_scale", "<f"), 0x13: ("random_lifetime", "<f"), 0x14: ("index", "<I"),
     0x15: ("enabled", "<?"), 0x17: ("random_rotation_speed", "<f"), 0x23: ("random_rotation_direction", "<?"),
     0x24: ("initial_delay", "<f"), 0x25: ("burst_delay", "<f"), 0x26: ("particles_per_burst", "<I"),
     0x27: ("burst_count", "<I"), 0x28: ("inherit_velocity_factor", "<f"), 0x2A: ("particles_per_second", "<I"),

@@ -51,7 +51,7 @@ std::vector<SystemPtr> synthetic_systems() {
         fill_track(e.tracks[kGreen], 0.7f, 0.15f);
         fill_track(e.tracks[kBlue], 0.25f, 0.0f);
         fill_track(e.tracks[kScale], 10.0f, 3.0f);
-        e.random_initial_rotation = 3.14159f;
+        e.random_scale = 0.3f;
         s->emitters.push_back(e);
         finalize_system(*s);
         out.push_back(s);

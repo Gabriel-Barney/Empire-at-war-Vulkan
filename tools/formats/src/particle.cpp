@@ -22,7 +22,7 @@ constexpr EmitterFieldInfo kFields[] = {
     {0x0F, "lifetime", T::F32, C::High, "particle lifetime in seconds"},
     {0x10, "texture_cells", T::U32, C::High, "texture atlas cell count (square: columns = sqrt)"},
     {0x11, "random_color_legacy", T::F32, C::Medium, "legacy: uniform RGB colour variance (replaced by 0x2C)"},
-    {0x12, "random_initial_rotation", T::F32, C::Medium, "initial rotation randomised in [-r, r]"},
+    {0x12, "random_scale", T::F32, C::High, "size scaled by 1 + r, r uniform in [-R, R] (0x164690, #1375)"},
     {0x13, "random_lifetime", T::F32, C::High, "lifetime variance fraction: life in [L(1-r), L]"},
     {0x14, "index", T::U32, C::High, "emitter index within the system (verified = file order)"},
     {0x15, "enabled", T::Bool, C::Medium, "emitter enabled (always 1; the loader forces 1)"},
@@ -245,7 +245,7 @@ EmitterDesc parse_emitter_desc(Bytes block, std::size_t base) {
             case 0x0F: d.lifetime = f(); break;
             case 0x10: d.texture_cells = u(); break;
             case 0x11: { const float v = f(); d.random_color = {v, v, v, d.random_color.w}; break; }
-            case 0x12: d.random_initial_rotation = f(); break;
+            case 0x12: d.random_scale = f(); break;
             case 0x13: d.random_lifetime = f(); break;
             case 0x14: d.index = u(); break;
             case 0x15: d.enabled = b(); break;
