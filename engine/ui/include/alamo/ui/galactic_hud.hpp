@@ -171,6 +171,8 @@ struct GalacticFleetSlot {
     // TACTICAL_SUPER_WEAPON flag [M]): a drop on the header pad is refused.
     bool lead = false;
     bool no_lead = false;
+    // #1083 garrison board only: the unit is not the local player's (0x3e3a20 disables its Pad_NN); own units drag.
+    bool foreign = false;
 };
 // One fleet in orbit at the selected planet, as the organiser sees it (legacy docs/re/UI.md §7.2). The HUD, not the host, decides which
 // of the three panes q1 / q2 / q3 it fills, from `slot`, `enemy` and the planet's GalacticPlanetInfo::orbit_local; the
@@ -371,7 +373,8 @@ struct GalacticHudFrame {
     // ground company contents or count, 0x50b970 / 0x50ba40). One unit per pad (`garrison[k]` -> Pad_k, no stacking): its
     // "big_" + Icon_Name art when the atlas has it, else the icon; "i_button_unknown.tga" unless `garrison_known`
     // (GroundCompanyContents). Host: the planet's surface units allied with its owner, [port] in surface order (retail
-    // keeps a per-unit pad index). [port] the pads are not drag sources.
+    // keeps a per-unit pad index). A known pad of a local player's unit (GalacticFleetSlot::foreign false) is a land drag
+    // source, as a land_fleet_NN pad; the others are not (0x347b20 disables them).
     std::span<const GalacticFleetSlot> garrison;
     bool garrison_shown = false, garrison_known = false;
     bool paused = false;        // [port: Gabriel] b_play_pause look; a click emits pause_event(!paused) (orders.hpp)

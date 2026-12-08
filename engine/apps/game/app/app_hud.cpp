@@ -857,6 +857,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
                     if (!st.alive(uh) || !g->allied(st.owner(uh), ps.owner) || hud_garrison_.size() >= 10) continue;
                     ui::GalacticFleetSlot gs;
                     gs.object = static_cast<uint32_t>(st.id(uh));
+                    gs.foreign = st.owner(uh) != local_player();  // 0x3e3a20: only own units drag from the board
                     const objects::TypeIndex t = st.type(uh);
                     gs.icon = t < ui_.hud_types.size() ? ui_.hud_types[t].icon_name : std::string();
                     hud_garrison_.push_back(std::move(gs));

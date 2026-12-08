@@ -1201,7 +1201,11 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
         } else if (!s.icon.empty() && atlas_ && atlas_->find("big_" + s.icon)) {
             s.icon = "big_" + s.icon;
         }
-        if (draw_slot(ci, s, {}, -1, 0, f.garrison_known ? s.object : 0u, true)) ++stats_.garrison_pads;
+        // 0x3e3a20 -> 0x309a80, then 0x347b20(pad, 1) for a unit of another owner: the local player's own units are
+        // land drag sources (Pad_NN Drag_And_Drop; a drop on a fleet launches them, "Fleet-slot drops"), the rest are not.
+        const bool own = f.garrison_known && !s.foreign;
+        if (draw_slot(ci, s, own ? std::vector<uint32_t>{s.object} : std::vector<uint32_t>{}, -1, 0, f.garrison_known ? s.object : 0u, !own))
+            ++stats_.garrison_pads;
     }
 }
 
