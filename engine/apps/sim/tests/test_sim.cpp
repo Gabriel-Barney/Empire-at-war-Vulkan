@@ -1832,6 +1832,77 @@ static const char* kQ6Script =
     "  end\n"
     "end\n";
 
+// Thrawn's Revenge's intervention missions: Lua fills a goal event's dialog text (Set_Dialog, Clear_Dialog_Text,
+// Add_Dialog_Text with a number) and fires it; the holocron record shows the lines through the host's text table
+// (SimHost::set_story_text_lookup, installed before the plots load). An id the table lacks shows as itself.
+static const char* kTextPlot =
+    "<Story>\n"
+    " <Event Name=\"Begin\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1></Event>\n"
+    " <Event Name=\"Goal\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>GOAL_ASSIGN</Event_Param2>"
+    "<Story_Chapter>1</Story_Chapter><Story_Dialog_Popup>False</Story_Dialog_Popup><Story_Tag>Goal_Act_I</Story_Tag></Event>\n"
+    "</Story>\n";
+static const char* kTextScript =
+    "function Base_Definitions() ServiceRate = 0.1 end\n"
+    "function Story_Event_Trigger(name) if name == \"Begin\" then Assign = true end end\n"
+    "function main()\n"
+    "  while true do\n"
+    "    if Assign then\n"
+    "      Assign = false\n"
+    "      local ev = Get_Story_Plot(\"Story_Text.xml\").Get_Event(\"Goal\")\n"
+    "      ev.Set_Dialog(\"Dialog_Text_Test\")\n"
+    "      ev.Clear_Dialog_Text()\n"
+    "      ev.Add_Dialog_Text(\"TEXT_KNOWN_TARGET\", 250)\n"
+    "      ev.Add_Dialog_Text(\"TEXT_NOT_IN_TABLE\")\n"
+    "      Story_Event(\"GOAL_ASSIGN\")\n"
+    "    end\n"
+    "    coroutine.yield(true)\n"
+    "  end\n"
+    "end\n";
+
+static void test_story_dialog_text_lookup(const World& w) {
+    const fs::path root = fs::temp_directory_path() / "alamo_sim_story_text_lookup";
+    std::error_code ec;
+    remove_all_long(root, ec);
+    write_file(root / "Data/XML/Story_Plots_Text.xml",
+               "<Story_Mode_Plots><Lua_Script>Story_Text</Lua_Script><Active_Plot>Story_Text.xml</Active_Plot>"
+               "<Suspended_Plot /></Story_Mode_Plots>\n");
+    write_file(root / "Data/XML/Story_Text.xml", kTextPlot);
+    write_file(root / "Data/Scripts/Story/Story_Text.lua", kTextScript);
+    DirectoryProvider files(path_to_utf8(root));
+    jobs::JobSystem js(jobs::JobSystemConfig{1});
+    SimConfig cfg;
+    cfg.seed = 7;
+    SimHost host(w.types, js, cfg);
+    host.set_story_text_lookup([](std::string_view id, std::string& out) {
+        if (id != "TEXT_KNOWN_TARGET") return false;
+        out = "Target income: %s credits";
+        return true;
+    });
+    const GalacticRules r = rules();  // start_galactic keeps a reference
+    GalacticSim* gs = host.start_galactic(r, setup());
+    CHECK(gs != nullptr);
+    if (!gs) return;
+    StoryStart st;
+    st.files = &files;
+    st.plot_sets = {{pEmpire, "Story_Plots_Text.xml"}};
+    std::vector<std::string> diag;
+    CHECK(host.start_story(st, &diag) && host.story());
+    if (!host.story()) return;
+    for (int t = 0; t < 30; ++t) host.tick_once();
+    for (const std::string& m : host.story()->lua_messages()) std::printf("  story text lua: %s\n", m.c_str());
+    const lua::StoryHolocron* holo = host.story()->holocron();
+    CHECK(holo != nullptr);
+    if (!holo) return;
+    const lua::StoryHolocronEntry* goal = nullptr;
+    for (const lua::StoryHolocronEntry& e : holo->entries())
+        if (e.tag == "Goal_Act_I") goal = &e;
+    CHECK(goal != nullptr);
+    if (!goal) return;
+    const std::vector<std::string>& lines = holo->lines(*goal);
+    for (const std::string& l : lines) std::printf("  story text line: %s\n", l.c_str());
+    CHECK(lines == std::vector<std::string>({"Target income: 250 credits", "TEXT_NOT_IN_TABLE"}));
+}
+
 static void test_q6_story_chain(const World& w) {
     const fs::path root = fs::temp_directory_path() / "alamo_sim_q6_story_chain";
     std::error_code ec;
@@ -4095,6 +4166,7 @@ int main(int argc, char** argv) {
     story_test::test_scoring_deaths(*world);   // storyb t14
     story_test::test_story_handle_esc(*world);  // bkc1 t01
     story_test::test_story_esc_after_movie(*world);  // tst2 t02
+    story_test::test_story_dialog_text_lookup(*world);  // TR missions: Add_Dialog_Text through the host's text table
     story_test::test_q6_story_chain(*world);   // q6: load-time resume, Perpetual ELAPSED, SWITCH_CONTROL hook
     object_script_test::test_object_scripts();  // q6: game-object Lua scripts
 #else

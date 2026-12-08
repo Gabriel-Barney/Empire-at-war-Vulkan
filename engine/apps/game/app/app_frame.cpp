@@ -508,9 +508,14 @@ void App::frame() {
             if (s.run(*this, raw)) {
                 std::printf("script: %s done (frame %" PRIu64 ", %s, tick %" PRIu64 ")\n", s.name.c_str(), frames_, screen_name(screen()),
                             session_ ? session_->host().frame() : 0);
+                std::fflush(stdout);  // a killed or stuck run still shows how far it came
                 ++script_step_;
                 step_frames_ = 0;
-            } else if (++step_frames_ > s.timeout_frames) {
+            } else if (++step_frames_ % 1800 == 0) {
+                std::printf("script: still on '%s' (frame %" PRIu64 ", %u frames in)\n", s.name.c_str(), frames_, step_frames_);
+                std::fflush(stdout);
+            }
+            if (script_step_ < script_.size() && step_frames_ > s.timeout_frames) {
                 std::fprintf(stderr, "script: step '%s' timed out (%s); dialogs:", s.name.c_str(), screen_name(screen()));
                 for (const std::string& n : ui_.gui.open_names()) std::fprintf(stderr, " %s", n.c_str());
                 std::fprintf(stderr, "\n");

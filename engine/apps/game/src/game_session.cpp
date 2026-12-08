@@ -475,6 +475,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         // q6: story reward SWITCH_CONTROL (legacy docs/re/AI_GALACTIC.md §1.2: Player::Set_AI_Type, then the difficulty) -> the
         // galactic AI, while the reward applies in T9: the new AI takes its first service at the next T7. Difficulty =
         // the session's [M: the original reads the session difficulty global]; the human keeps its control [port].
+        host_->set_story_text_lookup(story_text_lookup_);  // Lua Add_Dialog_Text lines read the game's text
         host_->set_switch_control_hook([this](const sim::StorySwitchControl& sw) {
             if (!galactic_ai_ || sw.player < 0 || static_cast<size_t>(sw.player) >= setup_.players.size()) return;
             if (setup_.players[static_cast<size_t>(sw.player)].human) return;
@@ -584,6 +585,11 @@ std::vector<commands::EventData> GameSession::pending_orders(int32_t player) con
     for (commands::Command& c : host_->pipeline().scheduler().queued())
         if (c.header.player == static_cast<uint16_t>(player)) out.push_back(std::move(c.payload));
     return out;
+}
+
+void GameSession::set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn) {
+    story_text_lookup_ = std::move(fn);
+    if (host_) host_->set_story_text_lookup(story_text_lookup_);
 }
 
 bool GameSession::tick() {

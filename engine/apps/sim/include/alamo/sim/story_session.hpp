@@ -506,6 +506,9 @@ public:
     // #1347: the running land battle's current weather Objective_Text (0x468940 on the weather state; "" none), the
     // sandbox objective list's first line. The battle host sets it (CampaignBattles). Unset: no line [port].
     void set_weather_objective_hook(std::function<std::string()> fn) { weather_objective_ = std::move(fn); }
+    // The game text table for Lua Add_Dialog_Text (StoryModel::text_lookup) of every plot set, now and later. Unset
+    // (headless): text ids show as themselves.
+    void set_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn);
     // q6: story reward SWITCH_CONTROL from any plot set goes to the host's AI (StorySwitchControl), synchronously while
     // the reward applies (T9, or a load-time Lua Story_Event). The host owns the AI players: it sets the type and
     // difficulty and gives a player that has no AI controller one. Unset: the reward does nothing [port]. SimHost installs
@@ -742,6 +745,7 @@ private:
     std::string tactical_map_[2];                              // S4: SET_TACTICAL_MAP land / space slots
     std::function<void(bool, int32_t)> enable_fow_;            // fog follow-up: ENABLE_FOW reward hook
     std::function<std::string()> weather_objective_;           // #1347: the sandbox list's weather line
+    std::function<bool(std::string_view, std::string&)> text_lookup_;  // set_text_lookup
     std::function<void(bool, int32_t)> enable_victory_;        // story t06 wiring: ENABLE_VICTORY (tactical plots)
     std::function<void(const std::string&, bool)> victory_;    // story t06 wiring: VICTORY (tactical plots)
     std::function<void(int, const std::vector<galactic::GalacticEvent>&)> drain_tap_;  // OI host
