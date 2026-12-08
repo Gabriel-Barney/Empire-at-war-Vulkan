@@ -348,6 +348,13 @@ public:
     // Scale_Factor / parent Scale_Factor), so the result has scale `effect_scale` and the bone's rotation.
     assets::Mat3x4 planet_attach_transform(const GalacticPlanetSnap& p, GalacticModelSource& models, std::span<const std::string> bones,
                                            float effect_scale) const;
+    // The world transform of a Lua Attach_Particle_Effect particle on planet `p` with no bone (the EaWX influence and
+    // owner markers of Thrawn's Revenge): the planet's position, the effect's frame turned +90 degrees about +Z (its
+    // +Y offsets land on the planet's screen left, -X ones below it), unit scale (spawn offsets in galaxy units).
+    // [port inference: retail TR capture 2026-12-07, 116 s - p_influence_N (offset 0 10 0) draws centred left of the
+    // planet at 10 units, p_allied_nr (-14 10 0) below-left; the planet object's facing and the particle system's
+    // scale handling are not read.]
+    static assets::Mat3x4 planet_lua_effect_transform(const GalacticPlanetSnap& p);
     // [port] (QA D6) galaxy-layer overlays (ownership rings, route sparkles, fleet lines, selection model) are world-space
     // and huge from the close-up camera: 1 at f == 0, 0 from f >= 0.25 on. Sparks and lines also narrow with it (their
     // primitives are opaque), the rest fades or is dropped at 0. Routes and corruption paths stay (FIXPASS_GALACTIC §3).

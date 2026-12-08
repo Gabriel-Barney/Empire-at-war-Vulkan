@@ -273,6 +273,41 @@ void App::movie_step() {
     show_menu_after_intro();
 }
 
+#ifdef ALAMO_SIM_HAVE_STORY
+// Galactic Lua Attach_Particle_Effect on a planet (lua::ParticleEffectRequest; binding-consumer:
+// GameObjectWrapper.Attach_Particle_Effect). The effect is an object of the PARTICLE type attached to the planet: its
+// Galactic_Model_Name plays at the planet (at the bone when its model has it) until Particle_Lifetime_Frames run out.
+// The EaWX influence service of Thrawn's Revenge draws its influence heart and bar (Display_Influence_N), its unrest
+// marks and the owner's emblem this way on every owned planet. Requests made while the map has no planets yet (the GC's
+// first frames) wait for it; tactical requests are the battle's (GameRender, snapshot_lua_effects).
+void App::galactic_lua_particles(const lua::PresentationLog& log) {
+    const std::vector<lua::ParticleEffectRequest>& fx = log.particle_effects();
+    if (fx.empty() || fx.back().seq < lua_fx_seq_) return;
+    const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
+    const bool galactic = g && !session_->battle() && screen() == Screen::Galactic;
+    if (galactic && gview_.frame().planets.empty()) return;  // the map is not built yet: keep the requests
+    for (const lua::ParticleEffectRequest& r : fx) {
+        if (r.seq < lua_fx_seq_) continue;
+        lua_fx_seq_ = r.seq + 1;
+        if (!galactic || r.object <= 0 || r.type_name.empty()) continue;
+        bool planet = false;
+        for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
+            if (p.id == static_cast<objects::ObjectId>(r.object)) {
+                planet = true;
+                break;
+            }
+        if (!planet) continue;
+        int32_t life = 30;  // [port] a type without Particle_Lifetime_Frames: one second, as the ability particles
+        const objects::TypeIndex t = data_.types.resolve_name(r.type_name);
+        if (t != objects::kNone && t < data_.types.size())
+            if (const int32_t l = data_.types.get(t, objects::tags::Particle_Lifetime_Frames); l > 0) life = l;
+        std::vector<std::string> bones;
+        if (!r.bone.empty()) bones.push_back(r.bone);
+        if (gview_.spawn_planet_particle(r.type_name, static_cast<uint32_t>(r.object), bones, life, now_s_, true)) ++lua_planet_fx_;
+    }
+}
+#endif
+
 // Lua presentation ops of the story VMs (lua::PresentationLog, read between ticks): Play_Bink_Movie -> the full-screen
 // slot, or the HUD advisor slot for *_LOOP* movies [port]; Stop_Bink_Movie stops both; the audio ops go to GameAudio
 // (apply_presentation_audio). The script's movie block finishes on sim frames (movie_frames), not on playback.
@@ -310,6 +345,7 @@ void App::lua_presentation() {
         }
     }
     audio_.apply_presentation(log->events(), &lua_audio_seq_);
+    galactic_lua_particles(*log);
     {  // Cinematic_Hyperspace_In arrival sounds due this frame (0x5c9a80 timer 45: delay + 20 frames after the call)
         const sim::TacticalBattle* b = battle();
         const sim::TacticalMode* tm = session_->host().modes().top_tactical();

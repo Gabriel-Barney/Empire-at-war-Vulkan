@@ -309,6 +309,8 @@ private:
     static constexpr uint16_t kMoviePage = ui::kHudPageCount - 1;    // [port] the last image page: full-screen movie
     static constexpr uint16_t kAdvisorPage = ui::kHudPageCount - 2;  // [port] the one before: advisor loop
     uint32_t lua_seq_ = 0, lua_audio_seq_ = 0;  // presentation-log cursors (movie ops / audio ops)
+    uint32_t lua_fx_seq_ = 0;     // cursor of the galactic Lua particle requests (galactic_lua_particles)
+    uint32_t lua_planet_fx_ = 0;  // galactic Lua particles shown on planets
     bool next_movie();
     void stop_movies();
     ui::Vec2f advisor_offset() const;  // #725 CB_Movie_Offset + the advisor movie's Commandbar_Offset (app_hud.cpp)
@@ -843,6 +845,7 @@ private:
     bool story_present_restore();  // the loaded save's presenter state
     void story_present_reward(const lua::StoryFired& f, uint8_t mode);
     void story_present_lua(const lua::PresentationEvent& e);
+    void galactic_lua_particles(const lua::PresentationLog& log);  // app_session.cpp
     void story_present_frame();
     std::u32string owner_label(int32_t player) const;  // a planet owner's name in the changed-hands line
     void story_advisor_frame();  // the periodic advisor hint (6.4) and the hint sound cue
