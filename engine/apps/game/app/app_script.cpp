@@ -2473,6 +2473,11 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             const std::vector<std::string> land = skirmish_land_maps(a.data());
             const char* want = std::getenv("ALAMO_SMOKE_LAND_MAP");
             int32_t row = want && *want ? a.ui().front.skirmish_map_row(want) : -1;
+            if (want && *want && row < 0) {
+                std::string listed;
+                for (const std::string& m : a.ui().front.skirmish_listed_maps()) listed += " " + m;
+                std::fprintf(stderr, "script: ALAMO_SMOKE_LAND_MAP %s is not on the Official Land list:%s\n", want, listed.c_str());
+            }
             if (row < 0) row = land.empty() ? -1 : a.ui().front.skirmish_map_row(land.front());
             if (row < 0 && a.skirmish_catalog())
                 for (const SkirmishMapEntry& e : skirmish_map_rows(*a.skirmish_catalog(), false))

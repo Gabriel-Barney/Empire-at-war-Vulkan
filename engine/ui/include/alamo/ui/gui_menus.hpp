@@ -582,6 +582,12 @@ public:
     // the row of `map` (its SkirmishMapInfo::map, case-insensitive) in the skirmish staging list as shown now
     // (active tab, sorted), -1 when that map is not listed there. Valid while the skirmish dialog is open.
     int32_t skirmish_map_row(std::string_view map) const;
+    // the map ids of the staging list rows as shown now (active tab, sorted); valid while the dialog is open.
+    std::vector<std::string> skirmish_listed_maps() const {
+        std::vector<std::string> out;
+        for (size_t i : map_view_) out.push_back(maps_[i].map);
+        return out;
+    }
     // Which tab the skirmish staging list shows: false Official (the dialog's state when it opens), true Custom.
     bool skirmish_custom_tab() const { return custom_tab_; }
     // the game type IDC_GAME_TYPE_LIST selects (the list shows the maps of that type): true Space, false Land
