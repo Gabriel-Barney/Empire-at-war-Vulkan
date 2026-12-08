@@ -29,6 +29,8 @@ ScriptStep step_click_row(std::string dialog, std::string control, std::function
 ScriptStep step_shot(std::string file);
 // Done once the session ran `n` more ticks.
 ScriptStep step_ticks(std::string name, uint64_t n);
+// A left click on a HUD component at the middle of its hit box, once no dialog is open (app_script_saveload.cpp).
+ScriptStep step_click_hud(std::string component);
 // One key press.
 ScriptStep step_key(std::string name, uint16_t key);
 // Galactic: a human combat fleet ordered (selected, then right-click) at the nearest defended hostile planet.
