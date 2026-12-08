@@ -282,7 +282,8 @@ bool App::render_frame() {
     for (const ui::HudDrawList& pl : panel_lists) merge_lists(hud_list, pl);
     if ((galactic || battle_hud) && !bench_active()) build_encyclopedia(hud_list, *canvas);  // BM2a: no tooltips
     if (!bench_active()) build_story_overlay(hud_list, *canvas);  // story text lines, advisor hint (and the pointers)
-    if (battle_view || galactic) draw_letterbox(dialogs, *canvas, w, h);  // cinematic letterbox, over the world, under the dialogs
+    // cinematic letterbox, over the world, under the dialogs; not over the attract demo's battle cam (retail's menu shows none)
+    if ((battle_view && screen() != Screen::Menu) || galactic) draw_letterbox(dialogs, *canvas, w, h);
     build_story_fade(dialogs, *canvas, w, h);  // Fade_Screen_In / _Out, Fade_On / _Off (render clock), under the dialogs too
     // OI host: the attract demo world under the menu. GuiManager's backdrop paints an opaque black fill under the
     // MenuBack_overlay quad, which would hide the world: left out while the demo is drawn [port: until engine/ui draws the

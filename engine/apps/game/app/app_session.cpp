@@ -106,6 +106,16 @@ void App::stop_attract() {
 void App::demo_camera() {
     const sim::TacticalBattle* b = battle();
     if (!b || !bview_.active()) return;
+    // [port: Gabriel 2026-12-08] Live play: the battle cam's shot chain (docs/re/BATTLE_CAM.md: Movie Mode's first pick,
+    // then the interesting-object shots - chase, orbit, fly-past, static, hardpoint), the cinematic camera retail films
+    // the demo with; it restarts whenever the chain runs out. Scripted runs keep the stand-in below (its shot checks).
+    if (script_.empty()) {
+        if (!cine_.cam.active()) {
+            cine_.cam.toggle(battle_cam_gates(), battle_cam_picks());
+            battle_cam_sync();
+        }
+        if (cine_.cam.active()) return;
+    }
     const sim::LiveBattleReadView rv(*b);  // #811
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;
     const render::SnapshotObject* target = nullptr;
