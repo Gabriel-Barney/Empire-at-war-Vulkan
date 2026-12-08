@@ -114,6 +114,13 @@ void App::open_buy_units(const SessionSpec& spec) {
         if (!start_session(spec)) open_main_menu();
         return;
     }
+    // [port rule, Gabriel 2026-12-08: the buy screen is a vanilla-only port feature] with a mod layer (MODPATH= / STEAMMOD=)
+    // the skirmish starts as retail's does, from the mod's default starting forces (Thrawn's Revenge has no such screen).
+    if (data_.vfs && vfs::has_mod_layer(*data_.vfs) && !spec.attract && !spec.skirmish_hop) {
+        std::printf("skirmish buy screen skipped: a mod is loaded, the slots start with their default forces\n");
+        if (!start_session(spec)) open_main_menu();
+        return;
+    }
     pending_skirmish_ = spec;
     bought_.clear();
     buy_ = {};
