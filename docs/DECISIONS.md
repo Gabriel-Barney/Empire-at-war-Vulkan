@@ -389,9 +389,11 @@ galactic Hor+ always applies above 4:3.
 - **Galactic map Hor+** (2026-11-13): the original's galactic horizontal FOV, atan(0.5), is taken as the 4:3 value;
   wider windows keep 4:3's vertical FOV with no aspect cap. The tactical camera keeps the original's Hor+ rule capped at
   16:9.
-- **Removed options** (2026-11-13): Auto Detect (thresholds were a guess), Hardware Mouse (the game always draws its own
-  cursor) and Widescreen (the resolution list shows every mode and the HUD follows the window's shape). Old
-  `hardware_mouse=` / `widescreen=` lines are ignored.
+- **Removed options** (2026-11-13): Auto Detect (thresholds were a guess) and Hardware Mouse (the game always draws its
+  own cursor). Old `hardware_mouse=` lines are ignored.
+- **4:3 by default, Widescreen as the option** (Gabriel, 2026-12-08; replaces the 2026-11-13 removal of Widescreen): on a
+  window wider than 4:3 the game renders into a centred 4:3 area with black side bars; the Display dialog's Widescreen
+  box fills the whole window. Profile key `widescreen` (default 0). Scripted, smoke and benchmark runs fill the window.
 - **Dialogs keep their shape** (2026-12-03, recommended option taken in the unattended UI art run; the maintainer may
   reverse it): on a screen wider than 4:3, retail stretches every GUI dialog sideways to the screen's aspect, whether
   or not its Widescreen box is ticked. At 3840 × 2160 its "Quit Current Game?" box is the same size either way, about

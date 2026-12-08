@@ -160,7 +160,8 @@ bool App::init() {
         std::fprintf(stderr, "%s\n", err.c_str());
         return false;
     }
-    if (!targets_.create(gpu_.alloc, gpu_.ring.frames_in_flight(), win_.width(), win_.height())) return false;
+    widescreen_ = !live_input() || video_profile_.widescreen;  // scripted / smoke / benchmark runs fill the window
+    if (const GameViewRect gv = view(); !targets_.create(gpu_.alloc, gpu_.ring.frames_in_flight(), gv.width, gv.height)) return false;
     gpu_.renderer.set_anisotropy(static_cast<uint32_t>(adv_video_.anisotropy));
     // Menus: skirmish maps from the data, audio volumes from the host.
     ui::MenuProviders mp;
@@ -287,6 +288,7 @@ bool App::init() {
         v.gamma = video_profile_.gamma;
         v.window_mode = window_mode_;
         v.ui_scale = ui_scale_ > 0 ? ui_scale_ : video_profile_.ui_scale;
+        v.widescreen = widescreen_;
         v.vsync = opt_.mode != rhi::PresentMode::Immediate;
         v.vsync_mode = vsync_mode_;
         v.mailbox_available = sc_.supports(rhi::PresentMode::Mailbox);
@@ -511,7 +513,7 @@ bool App::init() {
         for (const ui::ShellSet::Shell& s : panel_shells_.shells()) panel_shells_.set_visible(s.component, false);
         for (ui::HudPanel* p : panels()) {
             p->set_ui_scale(static_cast<float>(ui_scale_) / 100.0f);
-            p->resize(win_.width(), win_.height());
+            p->resize(view().width, view().height);
             panel_shells_.apply(p->layout());
         }
     }

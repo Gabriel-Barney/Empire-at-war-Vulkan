@@ -134,6 +134,7 @@ void profile_round_trip() {
     p.frame_cap = ui::kFrameCapDisplay;
     p.window_mode = ui::WindowMode::Borderless;  // UI5 t01 / display mode list
     p.ui_scale = 175;
+    p.widescreen = true;
     p.detail = 40;
     p.gamma = 70;
     p.anti_alias = ui::kAaMsaa4;
@@ -149,15 +150,16 @@ void profile_round_trip() {
     CHECK(!q.vsync && q.vsync_mode == ui::VsyncMode::Mailbox && q.frame_cap == ui::kFrameCapDisplay);
     CHECK(q.detail == 40 && q.gamma == 70 && q.anti_alias == ui::kAaMsaa4);
     CHECK(q.advanced == p.advanced);
-    CHECK(q.window_mode == ui::WindowMode::Borderless && q.ui_scale == 175);
+    CHECK(q.window_mode == ui::WindowMode::Borderless && q.ui_scale == 175 && q.widescreen);
     {
         const std::vector<game::DisplayMode> all{{1024, 768, 60}, {1280, 1024, 60}, {1920, 1080, 60}, {2560, 1440, 144}};
         ui::VideoSettings v;
         v.window_mode = ui::WindowMode::Windowed;
         v.ui_scale = 900;  // clamped to kUiScaleMax
+        v.widescreen = true;
         game::VideoProfile r;
         r.window_mode = ui::WindowMode::Fullscreen;
-        CHECK(game::update_video_profile(r, v, all) && r.window_mode == ui::WindowMode::Windowed && r.ui_scale == ui::kUiScaleMax);
+        CHECK(game::update_video_profile(r, v, all) && r.window_mode == ui::WindowMode::Windowed && r.ui_scale == ui::kUiScaleMax && r.widescreen);
     }
     // A partial file (hand-written) keeps the other values.
     {
@@ -171,6 +173,7 @@ void profile_round_trip() {
     CHECK(game::render_scale_value(75) == 0.75f && game::render_scale_value(100) == 1.0f && game::render_scale_value(0) == 0.25f);
     CHECK(r.mode.width == 0 && r.vsync && !r.advanced.ambient_occlusion && r.advanced.bloom);
     CHECK(r.window_mode == ui::WindowMode::Windowed && r.ui_scale == 100);  // the defaults: windowed, UI scale 100 %
+    CHECK(!r.widescreen);  // [port: Gabriel 2026-12-08] the default: a 4:3 game area
     // A profile from before the display mode list: "windowed=0" is Fullscreen, "windowed=1" Windowed; window_mode wins.
     for (const auto& [text, want] : {std::pair{"windowed=0\n", ui::WindowMode::Fullscreen}, std::pair{"windowed=1\n", ui::WindowMode::Windowed},
                                      std::pair{"windowed=0\nwindow_mode=borderless\nui_scale=50\n", ui::WindowMode::Borderless}}) {
@@ -185,6 +188,22 @@ void profile_round_trip() {
     CHECK(!game::load_video_profile((dir / "missing.txt").string(), r));
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
+}
+
+// [port: Gabriel 2026-12-08] Options > Video > Widescreen off: a 4:3 area centred in a wider window.
+void view_rect() {
+    using game::game_view_rect;
+    const game::GameViewRect a = game_view_rect(1920, 1080, false);
+    CHECK(a.x == 240 && a.y == 0 && a.width == 1440 && a.height == 1080);
+    const game::GameViewRect b = game_view_rect(1920, 1080, true);
+    CHECK(b.x == 0 && b.width == 1920 && b.height == 1080);
+    const game::GameViewRect c = game_view_rect(1280, 1024, false);  // narrower than 4:3: the whole window
+    CHECK(c.x == 0 && c.width == 1280 && c.height == 1024);
+    const game::GameViewRect d = game_view_rect(1024, 768, false);
+    CHECK(d.x == 0 && d.width == 1024);
+    const game::GameViewRect e = game_view_rect(3840, 2160, false);
+    CHECK(e.width == 2880 && e.x == 480);
+    CHECK(game_view_rect(800, 0, false).width == 800);
 }
 
 void detail_options() {
@@ -589,6 +608,7 @@ int main() {
     collapse_rates();
     real_modes();
     profile_round_trip();
+    view_rect();
     options_pages();
     profile_resolution_confirmation();
     detail_options();
