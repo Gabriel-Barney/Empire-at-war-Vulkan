@@ -1691,7 +1691,19 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 draw_fit_text(dl, layer, d, i, r);
                 break;
             }
-            const bool wrap = r.height() >= 2.0f * row_height(d, i);
+            bool wrap = r.height() >= 2.0f * row_height(d, i);
+            // A one-row caption wider than its control wraps below it, as retail draws TR's "Game Modes & Offline
+            // Skirmish" title (IDC_STATIC_OPTIONS, 254 x 16, EmpireAtWar-Bold) on two lines, when it is in a game face
+            // (EmpireAtWar-*); [port] a substituted face, or one of the port's own IDC_PORT_* controls, is narrowed instead
+            // (draw_text), unless half width still overflows.
+            if (!wrap && fonts_ && r.width() > 0.0f && c.text.find(U' ') != std::u32string::npos)
+                if (const HudTextStyle s = text_style(d, i, !c.enabled); s.font >= 0) {
+                    const float w = measure_text_block(*fonts_, canvas_, c.text, 0.0f, s).width;
+                    const std::string_view face = fonts_->metrics(s.font).actual_face;
+                    const bool game_face = face.size() >= 11 && std::equal(face.begin(), face.begin() + 11, "EmpireAtWar",
+                                                                           [](char x, char y) { return (x | 0x20) == (y | 0x20); });
+                    wrap = game_face && !c.id().starts_with("IDC_PORT_") ? w > r.width() : 0.5f * w > r.width();
+                }
             draw_text(dl, layer, d, i, c.text, r, c.def->align, wrap, false, !c.enabled);
             break;
         }
