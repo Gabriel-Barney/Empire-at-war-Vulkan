@@ -146,6 +146,8 @@ ScriptStep step_type(std::string text) {
             600};
 }
 
+}  // namespace
+
 // A left click on a HUD button (galactic: b_option_g, battle: b_option_t) at the middle of its hit box, once no dialog is
 // open (a story dialog is closed by the frame's script driver first).
 ScriptStep step_click_hud(std::string component) {
@@ -180,6 +182,8 @@ ScriptStep step_click_hud(std::string component) {
             },
             600};
 }
+
+namespace {
 
 // The in-game menu through the HUD's options button. `save`: first wait until the session may be saved (SimHost save
 // blockers, e.g. an animation chunk not landed yet), then hold the sim (presentation only) until the menu's own pause.

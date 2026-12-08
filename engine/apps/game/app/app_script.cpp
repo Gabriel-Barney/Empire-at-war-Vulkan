@@ -2447,6 +2447,39 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                               step_wait("story summary closed", [](AppProbe& a) { return !a.story_summary_open(); }, 300)})
             s.push_back({st.name, [no_summary, run = std::move(st.run)](AppProbe& a, ui::InputFrame& f) { return *no_summary || run(a, f); }, st.timeout_frames});
         s.push_back(step_shot("game_campaign_galactic.png"));
+        // ALAMO_SMOKE_HUD_CLICKS=a,b,...: each HUD component clicked in turn, 300 ticks, then game_campaign_click_<n>.png
+        // (a mod's menu built from HUD components, e.g. Thrawn's Revenge GCMenu: Start_GC).
+        {
+            const std::string list = env_or_empty("ALAMO_SMOKE_HUD_CLICKS");
+            size_t n = 0;
+            for (size_t at = 0; at < list.size();) {
+                size_t end = list.find(',', at);
+                if (end == std::string::npos) end = list.size();
+                if (end > at) {
+                    s.push_back(step_click_hud(list.substr(at, end - at)));
+                    s.push_back(step_ticks("after the HUD click", 300));
+                    s.push_back(step_shot("game_campaign_click_" + std::to_string(++n) + ".png"));
+                }
+                at = end + 1;
+            }
+            // ALAMO_SMOKE_LOOK_PLANET=<planet type>: then the camera on that planet at the current zoom, and
+            // game_campaign_look.png (to set against a retail capture of the same place).
+            if (const std::string look = env_or_empty("ALAMO_SMOKE_LOOK_PLANET"); !look.empty()) {
+                s.push_back({"look at " + look, [look](AppProbe& a, ui::InputFrame&) {
+                                 if (a.screen() != Screen::Galactic) return false;
+                                 for (const render::GalacticPlanetSnap& ps : a.galactic_view().frame().planets)
+                                     if (ps.type < a.data().types.size() && ascii_iequals(a.data().types.name(ps.type), look)) {
+                                         a.galactic_camera().set_look_at({ps.position.x, ps.position.y, 0.0f});
+                                         return true;
+                                     }
+                                 a.control().notes.push_back("look: no planet of type " + look);
+                                 return true;
+                             },
+                             120});
+                s.push_back(step_ticks("camera settles", 30));
+                s.push_back(step_shot("game_campaign_look.png"));
+            }
+        }
         if (env_or_empty("ALAMO_SMOKE_FLEET_SLOTS") == "1")
             s.push_back(step_fleet_slots("game_campaign_fleet_slots.png", "game_campaign_fleet_slot_drag.png"));
         if (env_or_empty("ALAMO_SMOKE_ZOOM_LIGHT") == "1") s.push_back(step_zoom_light("game_campaign_zoom_light.png"));
