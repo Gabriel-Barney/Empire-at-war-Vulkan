@@ -142,7 +142,7 @@ struct VideoSettings {
     int32_t resolution = -1;
     WindowMode window_mode = WindowMode::Fullscreen;  // [port: Gabriel] IDC_PORT_WINDOW_MODE
     int32_t ui_scale = 100;                           // [port: Gabriel] IDC_PORT_UI_SCALE, one of kUiScaleChoices
-    bool widescreen = false;                          // [port: Gabriel 2026-12-08] IDC_WIDESCREEN: off = a 4:3 game area
+    bool widescreen = true;                           // [port: Gabriel 2026-12-08] IDC_WIDESCREEN (default on, as base FoC): off = a 4:3 frame stretched to the window
     bool vsync = true;
     VsyncMode vsync_mode = VsyncMode::Fifo;  // [port: Gabriel] IDC_PORT_VSYNC_MODE
     bool mailbox_available = true;           // false: the Mailbox row says the driver lacks it (FIFO is used)

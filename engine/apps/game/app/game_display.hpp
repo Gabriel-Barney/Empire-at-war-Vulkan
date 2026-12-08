@@ -100,9 +100,10 @@ struct VideoProfile {
     // (window_mode_name); a profile from before it has "windowed=0|1" (0 = Fullscreen).
     ui::WindowMode window_mode = ui::WindowMode::Windowed;
     int32_t ui_scale = 100;  // [port: Gabriel] Options > Video > UI Scale, percent (kUiScaleMin .. kUiScaleMax; key "ui_scale")
-    // [port: Gabriel 2026-12-08] Options > Video > Widescreen (IDC_WIDESCREEN; key "widescreen"): off (the default) = retail's
-    // non-widescreen look: a 4:3 frame stretched across the whole window (game_view_rect); on = the window's own shape.
-    bool widescreen = false;
+    // [port: Gabriel 2026-12-08] Options > Video > Widescreen (IDC_WIDESCREEN; key "widescreen"): on (the default,
+    // as base FoC with the box ticked) = the window's own shape; off = retail's non-widescreen look, a 4:3 frame stretched
+    // across the whole window (game_view_rect).
+    bool widescreen = true;
     ui::VsyncMode vsync_mode = ui::VsyncMode::Fifo;
     int32_t frame_cap = 0;
     int32_t detail = 100, gamma = 50;  // IDD_VIDEO_OPTIONS_DIALOG values 0..100
