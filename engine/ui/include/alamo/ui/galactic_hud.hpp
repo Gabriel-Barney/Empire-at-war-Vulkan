@@ -569,20 +569,26 @@ int32_t galactic_planet_at(std::span<const GalacticPlanetScreen> planets, float 
 // port draws and clicks on that one mapping (maintainer decision 2026-11-25), whatever the planets' spread.
 inline constexpr float kGalacticRadarHalfX = 380.0f;
 inline constexpr float kGalacticRadarHalfY = 460.0f;
+// [port] A galaxy wider than that extent (Thrawn's Revenge: x -746..1497, y -1393..1071 in KnownLarge) would show only the
+// planets near the middle; the retail TR capture shows every planet on the radar, so retail's blip draw is not the fixed
+// extent there (it is not traced). Then the mapping is centred on the planets' bounding box and widened, in the fixed
+// extent's 380 : 460 shape, until every planet lies inside 95% of the round radar. Every FoC galaxy fits the fixed extent,
+// which stays as it is (#575).
 struct GalacticRadarFit {
     float half_x = 0.0f, half_y = 0.0f;  // half extents; 0: no planets, no mapping
     float z = 0.0f;                      // the planets' mean height (the camera footprint's plane)
+    Vec2f center{};                      // galaxy point at the radar's centre (the origin unless widened)
     Vec2f to_canvas(Vec2f at, Vec2f size, float wx, float wy) const {
-        return {at.x + wx / half_x * 0.5f * size.x, at.y + wy / half_y * 0.5f * size.y};
+        return {at.x + (wx - center.x) / half_x * 0.5f * size.x, at.y + (wy - center.y) / half_y * 0.5f * size.y};
     }
     Vec2f to_world(Vec2f at, Vec2f size, Vec2f c) const {
-        return {(c.x - at.x) / (0.5f * size.x) * half_x, (c.y - at.y) / (0.5f * size.y) * half_y};
+        return {center.x + (c.x - at.x) / (0.5f * size.x) * half_x, center.y + (c.y - at.y) / (0.5f * size.y) * half_y};
     }
     bool mapped() const { return half_x > 0.0f && half_y > 0.0f; }
     // [port] whether a galaxy point gets a blip: inside the extent. Retail's blip draw is not traced; a point outside would
     // draw over the HUD around the radar. Every FoC Galactic_Position lies inside (|x| <= 300, |y| <= 370; checked
     // 2026-11-26), so only a mod galaxy wider than the extent differs (tier 1 for that mod, a known gap).
-    bool shows(float wx, float wy) const { return std::fabs(wx) <= half_x && std::fabs(wy) <= half_y; }
+    bool shows(float wx, float wy) const { return std::fabs(wx - center.x) <= half_x && std::fabs(wy - center.y) <= half_y; }
 };
 // The fixed extent above, at the planets' mean height; no mapping without planets.
 GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets);

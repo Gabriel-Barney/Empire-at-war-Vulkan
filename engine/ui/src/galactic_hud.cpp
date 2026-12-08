@@ -1825,7 +1825,7 @@ void GalacticHud::build_special_abilities(const GalacticHudFrame& f) {
 // The galactic minimap over radar_galactic: one g_radar_blip per visible planet in its owner colour (Selected_Texture for
 // the selected planet) and the camera's footprint on the galaxy plane as a g_radar_view outline (i_radar_view is in no
 // atlas: 1-unit lines in the same layer). #575: the mapping is retail's fixed +-380 x +-460 extent (galactic_radar_fit,
-// 0x3d1260 [H]; +X right, +Y up). A planet outside that extent gets no blip (GalacticRadarFit::shows, [port] there).
+// 0x3d1260 [H]; +X right, +Y up); [port] a galaxy wider than it is fitted to the radar instead (GalacticRadarFit).
 void GalacticHud::build_radar(const GalacticHudFrame& f) {
     // ui4 t04 (GALACTIC_PLANET_MAP §8): while the planet map is open the blips are laid out on radar_galactic_adv_map.
     const int32_t radar = map_open_ && radar_adv_ >= 0 ? radar_adv_ : radar_;
@@ -2224,6 +2224,24 @@ GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets)
     fit.z = z / static_cast<float>(planets.size());
     fit.half_x = kGalacticRadarHalfX;
     fit.half_y = kGalacticRadarHalfY;
+    float x0 = planets[0].position.x, x1 = x0, y0 = planets[0].position.y, y1 = y0;
+    for (const GalacticPlanetInfo& p : planets) {
+        x0 = std::min(x0, p.position.x);
+        x1 = std::max(x1, p.position.x);
+        y0 = std::min(y0, p.position.y);
+        y1 = std::max(y1, p.position.y);
+    }
+    if (std::max(std::fabs(x0), std::fabs(x1)) <= fit.half_x && std::max(std::fabs(y0), std::fabs(y1)) <= fit.half_y) return fit;
+    // [port] wider than the fixed extent (GalacticRadarFit): centred on the bounding box, widened to the round radar.
+    fit.center = {0.5f * (x0 + x1), 0.5f * (y0 + y1)};
+    float k = 0.0f;
+    for (const GalacticPlanetInfo& p : planets) {
+        const float dx = (p.position.x - fit.center.x) / kGalacticRadarHalfX, dy = (p.position.y - fit.center.y) / kGalacticRadarHalfY;
+        k = std::max(k, std::sqrt(dx * dx + dy * dy));
+    }
+    k = std::max(k / 0.95f, 1.0f);
+    fit.half_x = kGalacticRadarHalfX * k;
+    fit.half_y = kGalacticRadarHalfY * k;
     return fit;
 }
 
