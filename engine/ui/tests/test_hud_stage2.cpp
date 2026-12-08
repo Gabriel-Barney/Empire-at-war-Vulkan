@@ -2691,10 +2691,10 @@ void test_tactical_stage2() {
             CHECK2(radar_range_radius(su, sht, true, true) == 0.0f);
             hud.build(f2, ru, rt);
         }
-        bool icon_sized = false;  // the icon quad: 0.1 x radar size / 2
+        bool icon_sized = false;  // the icon quad: 0.1 x radar size (0x26ba90: a half-extent in -1..1 space)
         for (uint32_t l = 0; l < kHudLayers; ++l)
             for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha))
-                icon_sized = icon_sized || near2(q.max.x - q.min.x, 0.05f * hud.radar_view().size.x, 0.01f);
+                icon_sized = icon_sized || near2(q.max.x - q.min.x, 0.1f * hud.radar_view().size.x, 0.01f);
         CHECK2(icon_sized);
         {  // mcx4 t14 (legacy docs/re/MCX4_T14_RE_ANSWERS.md): Radar_Icon_Scale_Land / Radar_Icon_Scale_Space multiply the icon
            // size in that mode.
@@ -2707,8 +2707,8 @@ void test_tactical_stage2() {
                 TacticalHudFrame f3 = f2;
                 f3.world.land = land;
                 hud.build(f3, ru, scaled_types);
-                bool scaled = false;  // 0.1 x radar size / 2 x the mode's scale
-                const float want = 0.05f * hud.radar_view().size.x * (land ? 3.0f : 2.0f);
+                bool scaled = false;  // 0.1 x radar size x the mode's scale
+                const float want = 0.1f * hud.radar_view().size.x * (land ? 3.0f : 2.0f);
                 for (uint32_t l = 0; l < kHudLayers; ++l)
                     for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha)) scaled = scaled || near2(q.max.x - q.min.x, want, 0.01f);
                 CHECK2(scaled);
