@@ -380,8 +380,14 @@ int8_t damage_alt_index(const SnapshotTypeInfo& t, float health_fraction) {
     return alt;
 }
 
+int64_t snapshot_owner_faction(int32_t owner, std::span<const uint32_t> owner_factions) {
+    if (owner < 0) return -1;
+    return static_cast<size_t>(owner) < owner_factions.size() ? static_cast<int64_t>(owner_factions[static_cast<size_t>(owner)]) : owner;
+}
+
 materials::float4 SnapshotTypeTable::team_color(int32_t owner, const SnapshotTypeInfo& t, uint8_t& index) const {
-    const bool neutral = owner < 0 || (static_cast<size_t>(owner) < neutral_.size() && neutral_[static_cast<size_t>(owner)] != 0);
+    const int64_t faction = snapshot_owner_faction(owner, owner_factions_);
+    const bool neutral = owner < 0 || (faction >= 0 && static_cast<size_t>(faction) < neutral_.size() && neutral_[static_cast<size_t>(faction)] != 0);
     if (!neutral) {
         const auto o = static_cast<size_t>(owner);
         index = static_cast<uint8_t>(o < owner_colours_.size() ? owner_colours_[o] % kMpPaletteSize : static_cast<uint32_t>(owner) % kMpPaletteSize);
@@ -390,7 +396,7 @@ materials::float4 SnapshotTypeTable::team_color(int32_t owner, const SnapshotTyp
     }
     index = kNeutralTeam;
     if (t.has_no_colorization) return t.no_colorization;
-    if (owner >= 0 && static_cast<size_t>(owner) < neutral_color_.size()) return neutral_color_[static_cast<size_t>(owner)];
+    if (faction >= 0 && static_cast<size_t>(faction) < neutral_color_.size()) return neutral_color_[static_cast<size_t>(faction)];
     return {1, 1, 1, 1};
 }
 

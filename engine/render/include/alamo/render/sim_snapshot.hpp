@@ -60,6 +60,10 @@ class BeamStyleTable;  // sim_beams.hpp
 
 inline constexpr uint8_t kNeutralTeam = 0xFF;  // SnapshotObject::team_index of neutral owners
 
+// The faction index whose neutral flag and No_Colorization_Color an owner (player id) takes: owner_factions[owner], or the
+// owner itself past the list (empty: a campaign's one player per faction); -1 for no owner (< 0).
+int64_t snapshot_owner_faction(int32_t owner, std::span<const uint32_t> owner_factions);
+
 // Render-relevant data of one GameObjectType, resolved once per session.
 struct SnapshotTypeInfo {
     uint32_t name_crc = 0;           // alamo::name_crc of the type name (map placements / GameTypeResolver key)
@@ -188,6 +192,11 @@ public:
     // id, that replaces a non-neutral owner's palette entry (IDC_SIMPLIFIED_FACTION_COLORS outside the MP-colour mode).
     // The palette index stays (it only feeds the snapshot digest). nullopt / owners past the list keep the palette.
     void set_owner_display_colors(std::vector<std::optional<materials::float4>> colors) { display_colors_ = std::move(colors); }
+    // The faction (FactionFiles index, the order of the neutral flags) of each player id. A skirmish's players are the slots
+    // and then the Create_Player_In_Multiplayer_Games factions, so player k is not faction k: without this the neutral
+    // check read faction k's flag, and Thrawn's Revenge's Neutral-owned palace took palette colour 2 (green). Empty = the
+    // player id is the faction index (a campaign's one player per faction). Owners past the list are their own index.
+    void set_owner_factions(std::vector<uint32_t> factions) { owner_factions_ = std::move(factions); }
     // Tests / tools: replace the model of every type (e.g. a debug box for model-less synthetic types).
     void set_model(objects::TypeIndex t, std::string model) { info_[t].model = std::move(model); }
     // Tests / tools: replace a type's R5 decoration fields.
@@ -285,8 +294,9 @@ private:
     std::array<materials::float4, 9> palette_{};
     std::vector<uint8_t> owner_colours_;  // set_owner_colours
     std::vector<std::optional<materials::float4>> display_colors_;  // set_owner_display_colors
-    std::vector<uint8_t> neutral_;                     // per owner index (faction order)
-    std::vector<materials::float4> neutral_color_;     // per owner index: the faction's No_Colorization_Color
+    std::vector<uint32_t> owner_factions_;             // set_owner_factions
+    std::vector<uint8_t> neutral_;                     // per faction (FactionFiles order)
+    std::vector<materials::float4> neutral_color_;     // per faction: its No_Colorization_Color
 };
 
 enum SnapshotFlag : uint8_t {
