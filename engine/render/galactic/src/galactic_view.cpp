@@ -820,6 +820,14 @@ assets::Mat3x4 GalacticSceneBuilder::planet_attach_transform(const GalacticPlane
     return out;
 }
 
+assets::Mat3x4 GalacticSceneBuilder::planet_lua_effect_transform(const GalacticPlanetSnap& p) {
+    assets::Mat3x4 out;  // rows: x' = -y, y' = x (+90 degrees about +Z)
+    out.m[0][0] = 0.0f, out.m[0][1] = -1.0f, out.m[0][2] = 0.0f, out.m[0][3] = p.position.x;
+    out.m[1][0] = 1.0f, out.m[1][1] = 0.0f, out.m[1][2] = 0.0f, out.m[1][3] = p.position.y;
+    out.m[2][0] = 0.0f, out.m[2][1] = 0.0f, out.m[2][2] = 1.0f, out.m[2][3] = p.position.z;
+    return out;
+}
+
 float GalacticSceneBuilder::planet_fade_alpha(double revealed_at, double now, float seconds) {
     if (revealed_at < 0.0 || seconds <= 0.0f) return 1.0f;
     return static_cast<float>(std::clamp((now - revealed_at) / static_cast<double>(seconds), 0.0, 1.0));

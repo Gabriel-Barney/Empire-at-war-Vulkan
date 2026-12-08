@@ -342,7 +342,7 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
 }
 
 bool GalacticView::spawn_planet_particle(std::string_view type, uint32_t planet, std::span<const std::string> bones,
-                                         int32_t lifetime_frames, double now) {
+                                         int32_t lifetime_frames, double now, bool lua) {
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     if (!pworld_ || !plib_ || !builder_ || !models_ || type.empty() || planet == 0) return false;
     const render::GalacticPlanetSnap* p = nullptr;
@@ -355,14 +355,31 @@ bool GalacticView::spawn_planet_particle(std::string_view type, uint32_t planet,
     if (!p || !types_.valid(t) || types_[t].model.empty()) return false;
     render::particles::SystemPtr def = plib_->get(types_[t].model);
     if (!def) return false;
-    const render::Mat3x4 m = builder_->planet_attach_transform(*p, *models_, bones, types_[t].scale);
+    if (lua && bones.empty() && types_[t].scale > 0.0f && types_[t].scale != 1.0f) {
+        // The Lua planet markers draw Scale_Factor times their file size (retail TR capture: p_influence_N, Scale_Factor
+        // 1.5, as tall as the planet). [port] the port's particles take no size from the attach transform, so the
+        // marker's system is a copy with its size track scaled (one copy per model and scale).
+        const std::string key = types_[t].model + "|" + std::to_string(types_[t].scale);
+        render::particles::SystemPtr& scaled = lua_scaled_defs_[key];
+        if (!scaled) {
+            auto copy = std::make_shared<render::particles::SystemDef>(*def);
+            for (render::particles::EmitterDef& e : copy->emitters) {
+                for (float& v : e.tracks[render::particles::kScale].v) v *= types_[t].scale;
+                e.reach *= types_[t].scale;
+            }
+            scaled = std::move(copy);
+        }
+        def = scaled;
+    }
+    const render::Mat3x4 m = lua && bones.empty() ? render::GalacticSceneBuilder::planet_lua_effect_transform(*p)
+                                                  : builder_->planet_attach_transform(*p, *models_, bones, types_[t].scale);
     const render::particles::ParticleWorld::Handle h = pworld_->create(std::move(def), m);
     if (h == 0) return false;
     const int32_t frames = lifetime_frames > 0 ? lifetime_frames : 30;
     timed_fx_.push_back({h, (now >= 0.0 ? now : 0.0) + static_cast<double>(frames) / galactic::econ::kFramesPerSecond});
     return true;
 #else
-    (void)type, (void)planet, (void)bones, (void)lifetime_frames, (void)now;
+    (void)type, (void)planet, (void)bones, (void)lifetime_frames, (void)now, (void)lua;
     return false;
 #endif
 }
@@ -396,6 +413,9 @@ void GalacticView::destroy() {
     pworld_.reset();
 #endif
     timed_fx_.clear();  // their systems went with the world
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    lua_scaled_defs_.clear();
+#endif
     pulses_.clear();
     if (models_) models_->destroy();
     models_.reset();

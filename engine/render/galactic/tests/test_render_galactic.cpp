@@ -992,6 +992,15 @@ static void test_ability_pulse_and_attach(const render::GalacticWorld& w) {
         const float tr = B::distance_fade_alpha(1485.0f, 1403.0f * 4.6f);
         CHECK(tr > 0.3f && tr < 0.6f);
     }
+    {  // Lua planet markers (TR p_influence_N 0 10 0, p_allied_nr -14 10 0): left of / below-left of the planet, unit scale.
+        const assets::Mat3x4 lm = render::GalacticSceneBuilder::planet_lua_effect_transform(p);
+        const assets::Float3 bar = lm.transform_point({0.0f, 10.0f, 0.0f});
+        CHECK(near(bar.x, 30.0f) && near(bar.y, 50.0f) && near(bar.z, 0.0f));
+        const assets::Float3 emblem = lm.transform_point({-14.0f, 10.0f, 0.0f});
+        CHECK(near(emblem.x, 30.0f) && near(emblem.y, 36.0f));
+        const assets::Float3 up = lm.transform_dir({0.0f, 0.0f, 1.0f});
+        CHECK(near(up.z, 1.0f));
+    }
     // ROOT: no model skeleton -> the planet's position, scale = the particle's own.
     const std::string bones_none[] = {"B_Core"};
     assets::Mat3x4 at = b.planet_attach_transform(p, models, bones_none, 2.0f);

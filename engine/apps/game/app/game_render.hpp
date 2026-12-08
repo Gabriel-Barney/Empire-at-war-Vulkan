@@ -149,9 +149,10 @@ public:
     // A one-shot particle of the Particle type `type` (its Galactic_Model_Name) attached to the planet with object id
     // `planet` at the first of `bones` its model has, else ROOT (GalacticSceneBuilder::planet_attach_transform); its
     // system is released after `lifetime_frames` 30 Hz frames (the particle object's removal). False when not shown
-    // (no such planet this frame, no particle model, no particle renderer).
+    // (no such planet this frame, no particle model, no particle renderer). `lua`: a Lua Attach_Particle_Effect with no
+    // bone, placed by GalacticSceneBuilder::planet_lua_effect_transform.
     bool spawn_planet_particle(std::string_view type, uint32_t planet, std::span<const std::string> bones, int32_t lifetime_frames,
-                               double now);
+                               double now, bool lua = false);
 
     std::vector<render::Instance> main, background;
     render::RecordOptions ropt;
@@ -163,6 +164,9 @@ private:
         double release_s = 0.0;
     };
     std::vector<TimedParticle> timed_fx_;  // #331 ability particles, released at their object's lifetime
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    std::map<std::string, render::particles::SystemPtr> lua_scaled_defs_;  // Lua planet markers at their Scale_Factor size
+#endif
     render::GalacticTypeTable types_;
     render::GalacticPalette palette_;
     render::GalacticSnapshotBuffer buffer_;
