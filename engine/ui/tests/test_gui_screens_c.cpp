@@ -1533,6 +1533,51 @@ void test_controls() {
         CHECK(fe.top() == "IDD_MAIN_MENU_DIALOG");
         CHECK(std::string(menu_action_name(MenuAction::Kind::LaunchMod)) == "LaunchMod");
     }
+    // The port's Mods / Benchmark follow the mod's own column at its pitch once multiplayer closes up: Thrawn's Revenge's
+    // column (pitch 35, Exit at 725) put them 17 units apart over each other with the .rc places tuned for FoC.
+    {
+        Env env;
+        CHECK(env.script.merge(R"RC(
+IDD_MAIN_MENU_DIALOG DIALOGEX 0, 0, 512, 1024
+BEGIN
+    PUSHBUTTON      "TEXT_BUTTON_GALACTIC_CONQUEST",IDC_MAIN_MENU_TUTORIAL,265,515,236,22
+    PUSHBUTTON      "TEXT_BUTTON_GAMEMODES_SKIRMISH",IDC_MAIN_MENU_SINGLE_PLAYER_GAMES,265,550,236,22
+    PUSHBUTTON      "TEXT_BUTTON_MULTIPLAYER",IDC_MAIN_MENU_MULTIPLAYER,265,585,236,22
+    PUSHBUTTON      "TEXT_BUTTON_LOAD_GAME",IDC_LOAD_GAME_MAIN,265,620,236,22
+    PUSHBUTTON      "TEXT_BUTTON_OPTIONS",IDC_OPTIONS,265,655,236,22
+    PUSHBUTTON      "TEXT_BUTTON_GAME_CREDITS",IDC_MENU_CREDITS,265,690,236,22
+    PUSHBUTTON      "TEXT_BUTTON_EXIT_GAME",IDC_MAIN_MENU_EXIT2,265,725,236,22
+END
+)RC") && env.script.merge(kPortDialogsRc) && env.script.extend(kPortDialogExtensionsRc));
+        auto top_of = [](const GuiDialog& d, const char* id) { return d.control_rect(static_cast<size_t>(d.find(id))).max.y; };
+        MenuProviders p;
+        p.mods = [] { return std::vector<ModPickerEntry>{{"", U"Base game (no mod)", true}}; };
+        p.bench_scenes = [] { return std::vector<BenchMenuEntry>{{"full", U"Full run", true, {}}}; };
+        {
+            FrontEnd fe;
+            fe.init(env.gui, {}, p);
+            fe.show_main_menu();
+            const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
+            CHECK(m && m->get("IDC_PORT_MAIN_MENU_MODS")->visible && m->get("IDC_PORT_MAIN_MENU_BENCHMARK")->visible);
+            const float exit = top_of(*m, "IDC_MAIN_MENU_EXIT2");
+            CHECK(exit == top_of(*m, "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES") - 140.0f);  // 690: the column closed up
+            CHECK(top_of(*m, "IDC_PORT_MAIN_MENU_MODS") == exit - 35.0f);              // 725
+            // 760 + 22 would pass the visible 768: Benchmark goes left of Mods on its row
+            const GuiRect mods = m->control_rect(static_cast<size_t>(m->find("IDC_PORT_MAIN_MENU_MODS")));
+            const GuiRect bench = m->control_rect(static_cast<size_t>(m->find("IDC_PORT_MAIN_MENU_BENCHMARK")));
+            CHECK(bench.max.y == mods.max.y && bench.max.x <= mods.min.x);
+        }
+        {  // Mods hidden: Benchmark takes the first slot under the column
+            MenuProviders q = p;
+            q.mods = nullptr;
+            FrontEnd fe;
+            fe.init(env.gui, {}, q);
+            fe.show_main_menu();
+            const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
+            CHECK(!m->get("IDC_PORT_MAIN_MENU_MODS")->visible);
+            CHECK(top_of(*m, "IDC_PORT_MAIN_MENU_BENCHMARK") == top_of(*m, "IDC_MAIN_MENU_EXIT2") - 35.0f);
+        }
+    }
     // #160: the benchmark screen. The port's main-menu Benchmark button (shown only with a bench_scenes provider) opens
     // IDD_PORT_BENCH_DIALOG; a runnable row shows the results (a hint before the first run) and enables Run, a row that
     // cannot run shows its note and leaves Run off; Run reports the row; results arriving show; Back / Esc return to the
