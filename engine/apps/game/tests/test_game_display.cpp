@@ -173,7 +173,7 @@ void profile_round_trip() {
     CHECK(game::render_scale_value(75) == 0.75f && game::render_scale_value(100) == 1.0f && game::render_scale_value(0) == 0.25f);
     CHECK(r.mode.width == 0 && r.vsync && !r.advanced.ambient_occlusion && r.advanced.bloom);
     CHECK(r.window_mode == ui::WindowMode::Windowed && r.ui_scale == 100);  // the defaults: windowed, UI scale 100 %
-    CHECK(!r.widescreen);  // [port: Gabriel 2026-12-08] the default: a 4:3 game area
+    CHECK(!r.widescreen);  // [port: Gabriel 2026-12-08] the default: retail's stretched 4:3 frame
     // A profile from before the display mode list: "windowed=0" is Fullscreen, "windowed=1" Windowed; window_mode wins.
     for (const auto& [text, want] : {std::pair{"windowed=0\n", ui::WindowMode::Fullscreen}, std::pair{"windowed=1\n", ui::WindowMode::Windowed},
                                      std::pair{"windowed=0\nwindow_mode=borderless\nui_scale=50\n", ui::WindowMode::Borderless}}) {
@@ -194,7 +194,7 @@ void profile_round_trip() {
 void view_rect() {
     using game::game_view_rect;
     const game::GameViewRect a = game_view_rect(1920, 1080, false);
-    CHECK(a.x == 240 && a.y == 0 && a.width == 1440 && a.height == 1080);
+    CHECK(a.x == 0 && a.y == 0 && a.width == 1440 && a.height == 1080);  // stretched across the window at present
     const game::GameViewRect b = game_view_rect(1920, 1080, true);
     CHECK(b.x == 0 && b.width == 1920 && b.height == 1080);
     const game::GameViewRect c = game_view_rect(1280, 1024, false);  // narrower than 4:3: the whole window
@@ -202,7 +202,7 @@ void view_rect() {
     const game::GameViewRect d = game_view_rect(1024, 768, false);
     CHECK(d.x == 0 && d.width == 1024);
     const game::GameViewRect e = game_view_rect(3840, 2160, false);
-    CHECK(e.width == 2880 && e.x == 480);
+    CHECK(e.width == 2880 && e.x == 0);
     CHECK(game_view_rect(800, 0, false).width == 800);
 }
 

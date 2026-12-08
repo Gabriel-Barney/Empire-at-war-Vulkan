@@ -397,20 +397,13 @@ bool App::render_frame() {
     const VkImage sw = sc_.image(image);
     rhi::cmd_barrier(fn, cmd, rhi::transition(sw, rhi::ImageState::Undefined, rhi::ImageState::TransferDst));
     const VkExtent2D sx = sc_.extent();
-    const GameViewRect gv = game_view_rect(sx.width, sx.height, widescreen_);
-    if (gv.width != sx.width || gv.height != sx.height) {  // 4:3 game area: black side bars
-        const VkClearColorValue black{};
-        const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        fn.vkCmdClearColorImage(cmd, sw, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
-        rhi::cmd_barrier(fn, cmd, rhi::transition(sw, rhi::ImageState::TransferDst, rhi::ImageState::TransferDst));
-    }
     VkImageBlit2 region{};
     region.sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2;
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
-    region.dstOffsets[0] = {static_cast<int32_t>(gv.x), static_cast<int32_t>(gv.y), 0};
-    region.dstOffsets[1] = {static_cast<int32_t>(gv.x + gv.width), static_cast<int32_t>(gv.y + gv.height), 1};
+    // The whole swapchain: a 4:3 frame (Widescreen off, game_view_rect) is stretched sideways as retail does.
+    region.dstOffsets[1] = {static_cast<int32_t>(sx.width), static_cast<int32_t>(sx.height), 1};
     VkBlitImageInfo2 bi{};
     bi.sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2;
     bi.srcImage = slot.color.handle;
@@ -533,10 +526,10 @@ void App::frame() {
         if (ui::capture_input(win_, now_s_, dt_).keys_pressed.test(ui::vk::kEscape) && !opt_.hidden) bench_cancel();
     } else {
         raw = ui::capture_input(win_, now_s_, dt_);
-        // 4:3 game area: the mouse in game-area pixels, held at its edge over the side bars (edge scrolling still works there).
-        if (const GameViewRect v = view(); v.x || v.y) {
-            raw.mouse_x = std::clamp(raw.mouse_x - static_cast<int32_t>(v.x), 0, static_cast<int32_t>(v.width) - 1);
-            raw.mouse_y = std::clamp(raw.mouse_y - static_cast<int32_t>(v.y), 0, static_cast<int32_t>(v.height) - 1);
+        // A 4:3 frame stretched across the window: the mouse in frame pixels.
+        if (const GameViewRect v = view(); v.width != win_.width() && win_.width() > 0) {
+            const int64_t x = static_cast<int64_t>(raw.mouse_x) * v.width / win_.width();
+            raw.mouse_x = static_cast<int32_t>(std::clamp<int64_t>(x, 0, static_cast<int64_t>(v.width) - 1));
         }
     }
     if (raw.keys_pressed.test(kVkF11)) {  // the frame-time overlay; the key is not passed on

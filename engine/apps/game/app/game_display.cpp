@@ -401,7 +401,6 @@ GameViewRect game_view_rect(uint32_t win_w, uint32_t win_h, bool widescreen) {
     GameViewRect r{0, 0, win_w, win_h};
     if (widescreen || win_h == 0 || static_cast<uint64_t>(win_w) * 3 <= static_cast<uint64_t>(win_h) * 4) return r;
     r.width = static_cast<uint32_t>((static_cast<uint64_t>(win_h) * 4 + 1) / 3);  // rounded
-    r.x = (win_w - r.width) / 2;
     return r;
 }
 
