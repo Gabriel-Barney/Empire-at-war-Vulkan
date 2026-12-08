@@ -429,6 +429,7 @@ void apply_galactic_route_owners(const galactic::GalacticSim& sim, int32_t playe
                                  std::vector<int32_t>& remembered) {
     if (player < 0) return;
     std::vector<uint8_t> seen(snap.planets.size(), 0);
+    const galactic::GalacticSim::QueryScan scan(sim);  // one auto-spy holder scan for every planet (TR frame time)
     for (size_t i = 0; i < snap.planets.size(); ++i)
         if (snap.planets[i].flags & kGalPlanet) seen[i] = sim.can_see_planet_owner(player, static_cast<PlanetIndex>(i)) ? 1 : 0;
     apply_galactic_route_owners(snap, seen, remembered);

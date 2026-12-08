@@ -190,6 +190,7 @@ uint32_t GalacticSim::route_between(PlanetIndex a, PlanetIndex b) const {
 }
 
 PlayerView GalacticSim::player_view(int32_t player) const {
+    const QueryScan scan(*this);  // every planet's visibility mask: one auto-spy holder scan
     PlayerView v;
     const PlayerState& ps = players_[static_cast<size_t>(player)];
     v.is_human = ps.human;
