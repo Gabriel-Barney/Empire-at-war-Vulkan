@@ -470,28 +470,27 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
 }
 
 void add_control_group_steps(std::vector<ScriptStep>& s) {
-    s.push_back({"assign control group 1 (Ctrl+1)", [](AppProbe&, ui::InputFrame& f) {
-                     static int n = 0;
-                     if (++n == 2) {
+    // per-step counters: a run with a second battle (ALAMO_SMOKE_INVADE) adds these steps again
+    s.push_back({"assign control group 1 (Ctrl+1)", [n = std::make_shared<int>(0)](AppProbe&, ui::InputFrame& f) {
+                     if (++*n == 2) {
                          f.keys_down.set(ui::vk::kControl);
                          f.keys_down.set(ui::vk::key('1'));
                          f.keys_pressed.set(ui::vk::key('1'));
                      }
-                     return n > 4;
+                     return *n > 4;
                  },
                  100});
     s.push_back(step_wait("group 1 assigned", [](AppProbe& a) {
         return a.session() && !a.session()->host().control_group(static_cast<uint8_t>(a.local_player()), 1).empty();
     }, 300));
-    s.push_back({"recall group 1 twice (camera jump)", [](AppProbe& a, ui::InputFrame& f) {
-                     static int n = 0;
-                     ++n;
-                     if (n == 1) a.battle_camera().jump_to({0.0f, 0.0f, 0.0f});
-                     if (n == 3 || n == 6) {
+    s.push_back({"recall group 1 twice (camera jump)", [n = std::make_shared<int>(0)](AppProbe& a, ui::InputFrame& f) {
+                     ++*n;
+                     if (*n == 1) a.battle_camera().jump_to({0.0f, 0.0f, 0.0f});
+                     if (*n == 3 || *n == 6) {
                          f.keys_down.set(ui::vk::key('1'));
                          f.keys_pressed.set(ui::vk::key('1'));
                      }
-                     if (n < 20) return false;
+                     if (*n < 20) return false;
                      const std::vector<objects::ObjectId>& g = a.session()->host().control_group(static_cast<uint8_t>(a.local_player()), 1);
                      double x = 0, y = 0;
                      uint32_t k = 0;
@@ -1541,6 +1540,201 @@ ScriptStep step_ability_pick() {
                 return true;
             },
             600};
+}
+
+// ALAMO_SMOKE_INVADE=1 (opt-in): a land invasion by the local player, as a player's orders. Pick an own planet P with own
+// ground units on its surface and an own idle combat fleet in its orbit, next to a hostile planet T with hostile ground
+// forces. Launch the units into that fleet (FleetManagement op launch, the orbit fleet), move it to T, answer a space
+// conflict there with Auto-Resolve, and once the fleet holds T's orbit order the Invade. `skip` is set when there is no
+// such pair or the orbit is not won (the battle steps after it then log done without running).
+ScriptStep step_galactic_invade(std::shared_ptr<bool> skip) {
+    struct State {
+        int phase = 0;
+        PlanetIndex from = kInvalidPlanet, target = kInvalidPlanet;
+        std::vector<PlanetIndex> tried;  // targets whose orbit was not won (up to 4 tries)
+        std::vector<objects::ObjectHandle> units;
+        uint32_t fleet = 0xFFFFFFFFu;
+        bool departed = false;  // the fleet was seen in flight to T
+        int wait = 0;
+        int resolving = 0;  // 1 waiting for the result screen, 2 clicking its Continue
+        ScriptStep cont;
+    };
+    auto st = std::make_shared<State>();
+    return {"galactic land invasion order", [st, skip](AppProbe& a, ui::InputFrame& f) {
+                const galactic::GalacticSim* g = a.session() ? a.session()->galaxy() : nullptr;
+                if (!g) return false;
+                const objects::ObjectStore& store = g->store();
+                const int32_t me = a.local_player();
+                const auto id_of = [&store](objects::ObjectHandle h) { return static_cast<uint32_t>(store.id(h)); };
+                const auto give_up = [&](const char* why) {
+                    std::printf("script: land invasion - %s: skipped\n", why);
+                    *skip = true;
+                    return true;
+                };
+                const auto retry = [&](const char* why) {  // another target, while tries are left
+                    st->tried.push_back(st->target);
+                    if (st->tried.size() >= 4) return give_up(why);
+                    std::printf("script: land invasion - %s: another target\n", why);
+                    st->phase = 0;
+                    st->target = st->from = kInvalidPlanet;
+                    st->units.clear();
+                    st->departed = false;
+                    st->wait = 0;
+                    return false;
+                };
+                // A battle prompt: ours at T (the orbit) or an AI attack elsewhere - both auto-resolved; then the result
+                // screen's Continue.
+                if (st->resolving == 1) {
+                    if (a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd) && a.screen_text().empty()) st->resolving = 2;
+                    else if (++st->wait > 600) st->resolving = 0;  // no result screen came
+                    return false;
+                }
+                if (st->resolving == 2) {
+                    if (st->cont.run(a, f)) st->resolving = 0;
+                    return false;
+                }
+                if (a.choice_open()) {
+                    const galactic::ConflictInfo* c = a.session()->conflict_head();
+                    const bool ours = c && c->attacker == me && c->kind == galactic::ConflictKind::Land && c->planet == st->target;
+                    if (ours && st->phase == 3) return true;  // the invasion's own prompt: the next steps take it
+                    std::printf("script: land invasion - battle prompt (attacker %d, planet %u): auto-resolved\n", c ? c->attacker : -1,
+                                c ? c->planet : 0u);
+                    const ui::HudAction act(ui::hud_act::BattleAutoResolve{});
+                    a.hud_actions({act});
+                    st->resolving = 1;
+                    st->wait = 0;
+                    st->cont = step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON");
+                    return false;
+                }
+                if (a.screen() != Screen::Galactic) return false;
+                const auto hostile_ground = [&](PlanetIndex t) {
+                    const galactic::PlanetState& p = g->planets()[t];
+                    for (const objects::ObjectHandle u : p.surface)
+                        if (store.alive(u) && g->is_hostile(store.owner(u), me)) return true;
+                    for (const objects::ObjectHandle u : p.structures)
+                        if (store.alive(u) && g->is_hostile(store.owner(u), me)) return true;
+                    return false;
+                };
+                const auto orbit_held = [&](PlanetIndex t) {
+                    const galactic::PlanetState& p = g->planets()[t];
+                    if (p.starbase_level > 0 && store.alive(p.starbase) && g->is_hostile(p.starbase_owner, me)) return false;
+                    for (size_t pl = 0; pl < g->players().size(); ++pl)
+                        if (g->is_hostile(static_cast<int32_t>(pl), me) && !g->fleets_at(t, static_cast<int32_t>(pl)).empty()) return false;
+                    return true;
+                };
+                const auto combat_fleet_at = [&](PlanetIndex pi) {
+                    for (const uint32_t fi : g->fleets_at(pi, me)) {
+                        const galactic::FleetState& fl = g->fleets()[fi];
+                        if (fl.moving) continue;
+                        for (const objects::ObjectHandle m : fl.contents)
+                            if (store.alive(m) && g->rules().types[store.type(m)].ai_combat_power > 0.0f && g->rules().types[store.type(m)].hyperspace)
+                                return fi;
+                    }
+                    return galactic::kNoFleet;
+                };
+                const auto power = [&](objects::ObjectHandle h) {
+                    return store.alive(h) ? static_cast<double>(g->rules().types[store.type(h)].ai_combat_power) : 0.0;
+                };
+                if (st->phase == 0) {
+                    // the pair with the largest margin of own orbit power at P over T's hostile orbit power (fleets and
+                    // starbase), so the Auto-Resolve that opens the orbit is likely won
+                    double best = -1e30;
+                    for (PlanetIndex pi = 0; pi < g->planets().size(); ++pi) {
+                        const galactic::PlanetState& p = g->planets()[pi];
+                        if (!p.is_planet || p.owner != me || combat_fleet_at(pi) == galactic::kNoFleet) continue;
+                        std::vector<objects::ObjectHandle> mine;
+                        for (const objects::ObjectHandle u : p.surface)
+                            if (store.alive(u) && store.owner(u) == me) mine.push_back(u);
+                        if (mine.empty()) continue;
+                        double own = 0.0;
+                        for (const uint32_t fi : g->fleets_at(pi, me))
+                            if (!g->fleets()[fi].moving)
+                                for (const objects::ObjectHandle m : g->fleets()[fi].contents) own += power(m);
+                        for (uint32_t e = g->graph().edge_begin(pi); e < g->graph().edge_end(pi); ++e) {
+                            const PlanetIndex t = g->graph().neighbour(e);
+                            const galactic::PlanetState& tp = g->planets()[t];
+                            if (!tp.is_planet || tp.owner < 0 || !g->is_hostile(tp.owner, me) || !hostile_ground(t) || !g->surface_accessible(t) ||
+                                std::find(st->tried.begin(), st->tried.end(), t) != st->tried.end())
+                                continue;
+                            double enemy = tp.starbase_level > 0 && g->is_hostile(tp.starbase_owner, me) ? power(tp.starbase) : 0.0;
+                            for (size_t pl = 0; pl < g->players().size(); ++pl)
+                                if (g->is_hostile(static_cast<int32_t>(pl), me))
+                                    for (const uint32_t fi : g->fleets_at(t, static_cast<int32_t>(pl)))
+                                        for (const objects::ObjectHandle m : g->fleets()[fi].contents) enemy += power(m);
+                            if (own - enemy <= best) continue;
+                            best = own - enemy;
+                            st->from = pi;
+                            st->target = t;
+                            st->units = mine;
+                        }
+                    }
+                    if (st->target == kInvalidPlanet) return give_up("no own planet with ground units and a combat fleet next to a hostile planet");
+                    std::printf("script: land invasion - %zu units from planet %u to planet %u (margin %.0f)\n", st->units.size(), st->from,
+                                st->target, best);
+                    // every idle fleet at P joins its combat fleet, and the troops launch into it: the whole stack goes
+                    const uint32_t main = combat_fleet_at(st->from);
+                    const uint32_t main_id = id_of(g->fleets()[main].object);
+                    for (const uint32_t fi : g->fleets_at(st->from, me))
+                        if (fi != main && !g->fleets()[fi].moving)
+                            a.submit_command(galactic::fleet_management_event(galactic::kFleetMerge, main_id, id_of(g->fleets()[fi].object),
+                                                                              commands::kNoObject));
+                    for (const objects::ObjectHandle u : st->units)
+                        a.submit_command(galactic::fleet_management_event(galactic::kFleetLaunch, main_id, commands::kNoObject, id_of(u)));
+                    st->phase = 1;
+                    st->wait = 0;
+                    return false;
+                }
+                if (st->phase == 1) {  // the launched units in a stationary fleet at P: it moves to T
+                    uint32_t fleet = galactic::kNoFleet;
+                    for (const objects::ObjectHandle u : st->units)
+                        if (store.alive(u) && fleet == galactic::kNoFleet) fleet = g->fleet_containing(u);
+                    if (fleet == galactic::kNoFleet || g->fleets()[fleet].moving || g->fleets()[fleet].planet != st->from)
+                        return ++st->wait > 600 ? give_up("the units did not launch") : false;
+                    commands::EventData ev(commands::EventType::MoveObjectToObject);
+                    ev.set("object", id_of(g->fleets()[fleet].object));
+                    ev.set("target", id_of(g->planets()[st->target].object));
+                    a.submit_command(std::move(ev));
+                    st->fleet = fleet;
+                    st->phase = 2;
+                    st->wait = 0;
+                    return false;
+                }
+                const galactic::FleetState& fl = g->fleets()[st->fleet];
+                if (!fl.alive) return retry("the fleet was lost");
+                if (st->phase == 2) {  // arrived and holding the orbit: Invade
+                    if (fl.moving) st->departed = true;
+                    if (fl.moving || fl.planet != st->target) {
+                        // stopped somewhere else after leaving (home included): the orbit fight was lost
+                        if (!fl.moving && st->departed) return retry("the fleet retreated");
+                        return ++st->wait > 6000 ? give_up("the fleet did not arrive") : false;
+                    }
+                    if (!orbit_held(st->target)) return ++st->wait > 1200 ? retry("the orbit was not won") : false;
+                    if (!hostile_ground(st->target)) return give_up("no hostile ground force left");
+                    commands::EventData ev(commands::EventType::Invade);
+                    ev.set("planet", id_of(g->planets()[st->target].object));
+                    a.submit_command(std::move(ev));
+                    std::printf("script: land invasion - invade ordered at planet %u (galaxy paused %d)\n", st->target, g->paused() ? 1 : 0);
+                    st->phase = 3;
+                    st->wait = 0;
+                    return false;
+                }
+                // phase 3: waiting for the prompt. An order refused while the galaxy was held (the battle-pending pause
+                // after the orbit fight) is given again, as a player clicks Invade again.
+                if (st->wait == 1 && a.session()->battles()) {
+                    size_t queued = 0;
+                    for (const galactic::ConflictInfo& c : a.session()->battles()->conflicts().land_queue())
+                        queued += c.attacker == me && c.planet == st->target ? 1 : 0;
+                    std::printf("script: land invasion - land conflicts queued at the target: %zu\n", queued);
+                }
+                if (++st->wait % 120 == 0 && st->wait <= 600 && !fl.moving && fl.planet == st->target && orbit_held(st->target)) {
+                    commands::EventData ev(commands::EventType::Invade);
+                    ev.set("planet", id_of(g->planets()[st->target].object));
+                    a.submit_command(std::move(ev));
+                    std::printf("script: land invasion - invade ordered again (galaxy paused %d)\n", g->paused() ? 1 : 0);
+                }
+                return st->wait > 600 ? give_up("no invasion prompt") : false;
+            },
+            30000};
 }
 
 // Galactic: pick (human combat fleet, hostile planet with defenders in orbit or a starbase) by BFS hops, select the fleet,
@@ -2604,6 +2798,24 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_wait("back on the galactic map", [](AppProbe& a) { return a.screen() == Screen::Galactic && !a.battle_view().active() && !a.battle_end_open(); }, 20000));
         // Shot at once: the AI may start the next conflict within a few ticks (the shot holds the sim).
         s.push_back(step_shot("game_campaign_galactic_after.png"));
+        if (env_or_empty("ALAMO_SMOKE_INVADE") == "1") {  // opt-in: a land invasion and its tactical battle (mods' land maps)
+            auto skip = std::make_shared<bool>(false);
+            const size_t invade_at = s.size();
+            s.push_back(answer_ai_attacks(step_galactic_invade(skip)));
+            s.push_back(step_wait("invasion battle prompt shown", [](AppProbe& a) { return a.choice_open(); }, 6000));
+            s.push_back(step_shot("game_campaign_invade_choice.png"));
+            s.push_back(step_wait("Begin the invasion", [](AppProbe& a) {
+                const ui::HudAction act(ui::hud_act::BattleBegin{});
+                a.hud_actions({act});
+                return !a.choice_open();
+            }, 10));
+            battle_steps("game_campaign_land");
+            s.push_back(step_wait("back on the galactic map after the invasion",
+                                  [](AppProbe& a) { return a.screen() == Screen::Galactic && !a.battle_view().active() && !a.battle_end_open(); }, 20000));
+            for (size_t k = invade_at + 1; k < s.size(); ++k)
+                s[k] = ScriptStep{s[k].name, [skip, run = std::move(s[k].run)](AppProbe& a, ui::InputFrame& f) { return *skip || run(a, f); },
+                                  s[k].timeout_frames};
+        }
         // GALACTIC_DIALOGS §3.1: a second attack answered Auto-Resolve - resolved at once (no progress dialog), the red
         // result line, then the battle-end screen.
         // A prompt for one of our own attacks already up (Thrawn's Revenge: the first fleet went on past the battle to its
