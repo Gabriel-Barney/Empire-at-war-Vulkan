@@ -887,6 +887,7 @@ private:
     double story_game_seconds() const;
     Screen story_fx_screen_ = Screen::Menu;
     uint64_t story_fx_battle_ = 0;
+    const GameSession* story_fx_session_ = nullptr;  // the session of the last mode check (a load's new one keeps its text)
     void story_script_event(const lua::PresentationEvent& e);
     // mcx6 t05 (app_session.cpp; script_cinematics.hpp): the story script's cinematic object calls of the running battle ->
     // GameSession::script_cinematics (hides) and the audio host (arrival / engine fly-by sounds); reset per battle.
