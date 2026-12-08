@@ -80,8 +80,11 @@ struct ButtonMove {
     const char* id;
     float up;  // canvas units, + = up
 };
-constexpr ButtonMove kMainOptionsMoves[] = {
-    {"IDC_MAIN_OPTIONS_MODS", -36.0f}, {"IDC_MAIN_OPTIONS_KEYBOARD", -36.0f}, {"IDC_MAIN_OPTIONS_GAMEPLAY", -36.0f}, {"IDC_OK_MAIN", -36.0f}};
+// EaW's main options dialog (Thrawn's Revenge ships it) has IDC_MAIN_OPTIONS_NETWORK where FoC has IDC_MAIN_OPTIONS_MODS
+// (265, 598): it moves too, or the Graphics button lands on it.
+constexpr ButtonMove kMainOptionsMoves[] = {{"IDC_MAIN_OPTIONS_MODS", -36.0f},     {"IDC_MAIN_OPTIONS_NETWORK", -36.0f},
+                                            {"IDC_MAIN_OPTIONS_KEYBOARD", -36.0f}, {"IDC_MAIN_OPTIONS_GAMEPLAY", -36.0f},
+                                            {"IDC_OK_MAIN", -36.0f}};
 constexpr ButtonMove kInGameOptionsMoves[] = {{"IDC_IN_GAME_OPTIONS_VIDEO", 7.0f},
                                               {"IDC_IN_GAME_OPTIONS_NETWORK", -22.0f},
                                               {"IDC_IN_GAME_OPTIONS_KEYBOARD", -15.0f},
@@ -1804,7 +1807,9 @@ void FrontEnd::setup(GuiDialog& d) {
         fill_tutorial_description(d);
     } else if (ascii_iequals(n, kOptions) || ascii_iequals(n, kInGameOptions)) {
         // [port: Gabriel] the hidden Mods / Network slot opens the camera and controls dialog when it is merged.
-        const char* slot = ascii_iequals(n, kOptions) ? "IDC_MAIN_OPTIONS_MODS" : "IDC_IN_GAME_OPTIONS_NETWORK";
+        const char* slot = !ascii_iequals(n, kOptions)          ? "IDC_IN_GAME_OPTIONS_NETWORK"
+                           : d.get("IDC_MAIN_OPTIONS_MODS") ? "IDC_MAIN_OPTIONS_MODS"
+                                                            : "IDC_MAIN_OPTIONS_NETWORK";  // EaW's dialog (Thrawn's Revenge)
         const bool port = gui_->has_dialog(kPortControlsDialog);
         d.show(slot, port);
         if (port) {
@@ -2291,7 +2296,7 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
             keys_work_ = p_.hotkeys ? *p_.hotkeys : HotkeyTable{};
             keys_dirty_ = false;
             push(kKeyboardPages[0]);
-        } else if (is("IDC_MAIN_OPTIONS_MODS") || is("IDC_IN_GAME_OPTIONS_NETWORK")) {  // [port: Gabriel]
+        } else if (is("IDC_MAIN_OPTIONS_MODS") || is("IDC_MAIN_OPTIONS_NETWORK") || is("IDC_IN_GAME_OPTIONS_NETWORK")) {  // [port: Gabriel]
             keys_work_ = p_.hotkeys ? *p_.hotkeys : HotkeyTable{};
             keys_dirty_ = false;
             push(kPortControlsDialog);

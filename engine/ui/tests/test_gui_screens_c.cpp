@@ -1412,6 +1412,44 @@ void test_controls() {
         CHECK(std::fabs(gc.params(4.0f / 3.0f).fov_x - 40.0f * kDegToRad) < 1e-5f);  // the setting is the 4:3 FOV (Hor+ above it)
         CHECK(std::fabs(gc.params(1.5f).fov_x - galactic_fov_x(40.0f * kDegToRad, 1.5f)) < 1e-6f);
     }
+    // EaW's main options dialog (Thrawn's Revenge): IDC_MAIN_OPTIONS_NETWORK sits where FoC's Mods button does; it takes
+    // the camera and controls slot and moves down a row with the rest, so the port's Graphics button does not cover it.
+    {
+        Env env;
+        CHECK(env.script.merge(R"RC(
+IDD_MAIN_OPTIONS_DIALOG DIALOGEX 0, 0, 512, 1024
+BEGIN
+    PUSHBUTTON      "TEXT_AUDIO_OPTIONS",IDC_MAIN_OPTIONS_AUDIO,265,526,236,21
+    PUSHBUTTON      "TEXT_VIDEO_OPTIONS",IDC_MAIN_OPTIONS_VIDEO,265,562,236,21
+    PUSHBUTTON      "TEXT_BUTTON_BACK",IDC_OK_MAIN,265,706,236,21
+    PUSHBUTTON      "TEXT_KEYBOARD_OPTIONS",IDC_MAIN_OPTIONS_KEYBOARD,265,634,236,21
+    PUSHBUTTON      "TEXT_NETWORK_OPTIONS",IDC_MAIN_OPTIONS_NETWORK,265,598,236,21
+    PUSHBUTTON      "TEXT_GAME_OPTIONS",IDC_MAIN_OPTIONS_GAMEPLAY,265,670,236,21
+END
+)RC"));
+        CHECK(env.script.extend(kPortDialogExtensionsRc) && env.script.merge(kPortDialogsRc));
+        FrontEnd fe;
+        HotkeyTable keys;
+        MenuProviders p;
+        p.hotkeys = &keys;
+        fe.init(env.gui, {}, p);
+        std::vector<MenuAction> acts;
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_MENU_DIALOG", "IDC_OPTIONS")}, InputFrame{}, acts);
+        const GuiDialog* o = env.gui.find("IDD_MAIN_OPTIONS_DIALOG");
+        CHECK(o != nullptr);
+        if (o) {
+            CHECK(o->get("IDC_MAIN_OPTIONS_NETWORK")->visible && o->get("IDC_MAIN_OPTIONS_NETWORK")->text == U"Camera and Controls");
+            const char* column[] = {"IDC_MAIN_OPTIONS_AUDIO",    "IDC_MAIN_OPTIONS_VIDEO",    "IDC_PORT_MAIN_OPTIONS_GRAPHICS", "IDC_MAIN_OPTIONS_NETWORK",
+                                    "IDC_MAIN_OPTIONS_KEYBOARD", "IDC_MAIN_OPTIONS_GAMEPLAY", "IDC_OK_MAIN"};
+            for (size_t k = 1; k < std::size(column); ++k) {  // one row (36 units) apart, top to bottom
+                const GuiRect a = o->control_rect(static_cast<size_t>(o->find(column[k - 1])));
+                const GuiRect b = o->control_rect(static_cast<size_t>(o->find(column[k])));
+                CHECK(std::fabs((a.max.y - b.max.y) - 36.0f) < 0.01f);
+            }
+        }
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_NETWORK")}, InputFrame{}, acts);
+        CHECK(fe.top() == kPortControlsDialog);
+    }
     {
         Env env;
         CHECK(env.script.merge(kPortDialogsRc) && env.gui.has_dialog(kPortControlsDialog));
