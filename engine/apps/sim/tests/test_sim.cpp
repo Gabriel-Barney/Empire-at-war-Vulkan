@@ -3237,7 +3237,7 @@ static void test_story_load_construct(const World& w) {
 }
 
 // L1/S4 wave 1: DEPLOY / DEFEAT_HERO (company members), PLANET_DESTROYED (poll), BEGIN_ERA (+ dialog
-// record), every notify_ui kind (player-scoped), and a story script's Change_Owner / Get_Parent_Object
+// record), every notify_ui kind (every plot set), and a story script's Change_Owner / Get_Parent_Object
 // through GalacticSim. Own type database in the rules' index order (so Company_Units / Is_Named_Hero
 // resolve), no golden: every event must fire once, identical logs for 0/1/4/15 workers.
 namespace story_wave1 {
@@ -3402,7 +3402,7 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
                 if (gs->store().alive(h) && gs->store().type(h) == tHeroTeam) killed = gs->destroy_object(h);
         }
         if (t == 10) {
-            // Underworld's own click reaches no Empire plot (player-scoped); the Empire's does.
+            // Underworld's click reaches the Empire's plot too: retail passes no player for the UI types (0x32e9b0).
             story.notify_ui({StoryUiEvent::ClickGui, pUnder, 0, "Button_X"});
             story.notify_ui({StoryUiEvent::SelectUnit, pEmpire, infantry_id, ""});
             story.notify_ui({StoryUiEvent::SelectPlanet, pEmpire, gs->store().id(gs->planets()[story_test::rA].object), ""});
@@ -3429,8 +3429,7 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
             }
         }
         if (t == 12) {
-            out.scoped_ok = story.log_text().find(" Gui ") == std::string::npos;  // not yet: only Underworld clicked
-            story.notify_ui({StoryUiEvent::ClickGui, pEmpire, 0, "Button_X"});
+            out.scoped_ok = story.log_text().find(" Gui ") != std::string::npos;  // Underworld's click fired it
             // P4 lua: nothing yet; then Underworld's click-time BUY_BLACK_MARKET and Underworld's sabotage, both of which
             // reach the Empire's plot set (no player scoping).
             out.special_ok = story.log_text().find(" Bought ") == std::string::npos &&
