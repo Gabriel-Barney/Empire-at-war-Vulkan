@@ -629,6 +629,7 @@ private:
     void fill_skirmish_colours(GuiDialog& d);
     void fill_skirmish_preview(GuiDialog& d);  // IDC_IMAGE and its start numbers; IDC_SCENARIO_DESCRIPTION_TEXT_BOX stays hidden
     void resolve_skirmish_colours(GuiDialog& d);  // the colour clash rule (legacy docs/re/UI.md 9.7), slot order
+    bool skirmish_slot_open(const GuiDialog& d, int32_t slot) const;  // slots 2.. on TEXT_OPEN_PLAYER
     std::u32string skirmish_row_text(const SkirmishMapInfo& m) const;
     void fill_saves(GuiDialog& d);
     void fill_audio(GuiDialog& d, const AudioVolumes& v);

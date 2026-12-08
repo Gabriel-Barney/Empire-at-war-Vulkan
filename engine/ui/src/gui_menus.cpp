@@ -1006,7 +1006,7 @@ void FrontEnd::fill_skirmish_colours(GuiDialog& d) {
         if (!has) continue;
         // legacy docs/re/UI.md 3.7.1: one U+25A0 per palette entry, drawn in the entry's colour.
         d.set_items(id, std::vector<std::u32string>(colour_palette_.size(), std::u32string(1, 0x25A0)),
-                    std::min(slot_colour_[p], static_cast<int32_t>(colour_palette_.size()) - 1));
+                    skirmish_slot_open(d, p) ? -1 : std::min(slot_colour_[p], static_cast<int32_t>(colour_palette_.size()) - 1));
         if (GuiControl* c = d.get(id)) c->item_colors = colour_palette_;
     }
 }
@@ -1040,9 +1040,10 @@ void FrontEnd::resolve_skirmish_colours(GuiDialog& d) {
     const int32_t kUsed = skirmish_slots_;  // every shown slot
     const auto palette = static_cast<int32_t>(colour_palette_.size());
     for (int32_t p = 1; p < kUsed; ++p) {
+        if (skirmish_slot_open(d, p)) continue;  // no player: not in the rule, shown blank
         const auto taken = [&](int32_t col) {
             for (int32_t q = 0; q < p; ++q)
-                if (slot_colour_[q] == col) return true;
+                if (!skirmish_slot_open(d, q) && slot_colour_[q] == col) return true;
             return false;
         };
         if (!taken(slot_colour_[p])) continue;
@@ -1056,7 +1057,8 @@ void FrontEnd::resolve_skirmish_colours(GuiDialog& d) {
     for (int32_t p = 0; p < kUsed; ++p) {
         std::snprintf(id, sizeof id, "IDC_PLAYER_COLOR_%d", p);
         const GuiControl* c = d.get(id);
-        if (c && c->selected != slot_colour_[p]) d.set_selected(id, slot_colour_[p]);
+        const int32_t want = skirmish_slot_open(d, p) ? -1 : slot_colour_[p];
+        if (c && c->selected != want) d.set_selected(id, want);
     }
 }
 
@@ -1210,8 +1212,11 @@ void FrontEnd::fill_skirmish_slots(GuiDialog& d) {
                                    : nullptr;
     const uint32_t players = m ? (m->players ? m->players : m->max_players) : 2u;
     skirmish_slots_ = std::clamp(static_cast<int32_t>(players), 2, 8);
+    // 0xfa1c0 [H]: each row is "%ls %d" of TEXT_MP_TEAM_NUMBER ("Team 1"); the bare number without that text.
     std::vector<std::u32string> teams;
-    for (int32_t t = 1; t <= skirmish_slots_; ++t) teams.push_back(ascii32(std::to_string(t)));
+    const std::u32string team_word = gui_->text_db() && gui_->text_db()->find("TEXT_MP_TEAM_NUMBER") ? text("TEXT_MP_TEAM_NUMBER") : std::u32string();
+    for (int32_t t = 1; t <= skirmish_slots_; ++t)
+        teams.push_back(team_word.empty() ? ascii32(std::to_string(t)) : team_word + U" " + ascii32(std::to_string(t)));
     char id[32];
     for (int32_t p = 0; p < 8; ++p) {
         const bool used = p < skirmish_slots_;
@@ -1242,8 +1247,23 @@ void FrontEnd::fill_skirmish_slots(GuiDialog& d) {
         const GuiControl* tc = d.get(id);
         const int32_t tsel = tc && tc->selected >= 0 && tc->items.size() == teams.size() ? tc->selected : skirmish_default_team(p);
         d.set_items(id, teams, tsel);
+        if (skirmish_slot_open(d, p)) {  // 0xfe7c0 [H]: an Open slot's faction and team boxes are cleared (blank)
+            for (const char* row : {"IDC_PLAYER_FACTION_%d", "IDC_PLAYER_TEAM_%d"}) {
+                std::snprintf(id, sizeof id, row, p);
+                d.set_selected(id, -1);
+            }
+        }
     }
     fill_skirmish_colours(d);
+}
+
+// Slots 2.. on their first row (TEXT_OPEN_PLAYER): no player.
+bool FrontEnd::skirmish_slot_open(const GuiDialog& d, int32_t slot) const {
+    if (slot < 2) return false;
+    char id[32];
+    std::snprintf(id, sizeof id, "IDC_PLAYER_NAME_%d", slot);
+    const GuiControl* nm = d.get(id);
+    return !nm || nm->selected < 1;
 }
 
 void FrontEnd::fill_skirmish(GuiDialog& d) {
@@ -1995,6 +2015,9 @@ void FrontEnd::on_change(const GuiEvent& e, std::vector<MenuAction>& out) {
                 last_map_[game_type_ == kSkirmishGameSpace ? 1 : 0] = maps_[map_view_[static_cast<size_t>(e.value)]].map;
             fill_skirmish_preview(*d);
             fill_skirmish_slots(*d);  // ui1 t07
+        } else if (ascii_istarts_with(e.control, "IDC_PLAYER_NAME_")) {
+            fill_skirmish_slots(*d);  // an Open slot clears its row, an opened one fills it (0xfe7c0 [H])
+            resolve_skirmish_colours(*d);
         } else if (ascii_istarts_with(e.control, "IDC_PLAYER_COLOR_") && e.control.size() == 18 && e.value >= 0 &&
                    static_cast<size_t>(e.value) < colour_palette_.size()) {
             // legacy docs/re/UI.md 9.7: the pick is stored as it is, then the clash rule runs in slot order.
