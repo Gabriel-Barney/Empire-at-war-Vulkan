@@ -451,8 +451,8 @@ int32_t topmost_hit(std::span<const HudHitBox> hits, const HudCanvas& canvas, in
     for (const HudHitBox& h : hits) {
         if (c.x < h.min.x || c.x > h.max.x || c.y < h.min.y || c.y > h.max.y) continue;
         bool take = best < 0 || h.layer >= best_layer;
-        if (best >= 0 && h.shell >= 0 && h.shell == best_box->shell && h.z == best_box->z && h.mesh >= 0 && best_box->mesh >= 0)
-            take = h.mesh < best_box->mesh;
+        if (best >= 0 && h.shell >= 0 && h.shell == best_box->shell && h.mesh >= 0 && best_box->mesh >= 0)
+            take = h.z != best_box->z ? h.z > best_box->z : h.mesh < best_box->mesh;
         if (take) {
             best = h.component;
             best_layer = h.layer;
