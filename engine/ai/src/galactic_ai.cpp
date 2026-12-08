@@ -2735,6 +2735,45 @@ std::unique_ptr<PlayerAi> GalacticAiWorld::Impl::make_player(int32_t player, con
     return pa;
 }
 
+// Retreat signal 0x1b (A2M_T08_T10_T14_RE t10.3) [H], galactic TF handler 0x6cf810: from the task force's elected
+// FleetObject -> vf +0xb0 0x6d0320 = Release_Forces(1.0), then TF +0x120 dropped once no member is left; from a member ->
+// vf +0x188 0x6d0370 (remove member). The released units go back to the free store, and the emptied task force raises
+// No_Units_Remaining at the next claim_units sweep, so a beaten fleet is not ordered straight back to the planet it fled.
+// [port] Event 7 after a member's removal is left to that sweep instead of being raised inside the signal.
+// [port] A retreating fleet that is not a TF's FleetObject but carries TF members (the gather paths a member's own fleet
+// to the stage) counts as 0x1b from each of those members: otherwise the gather orders the beaten fleet back along the
+// same path into the same battle each time (Thrawn's Revenge, a lone ship looping on a held planet). Retail's sender for
+// that case is not read [L].
+void GalacticAiWorld::Impl::on_retreat(ObjectHandle sender) {
+    const auto fleets = sim.fleets();
+    uint32_t sender_fleet = gal::kNoFleet;
+    for (uint32_t f = 0; f < fleets.size(); ++f)
+        if (fleets[f].alive && fleets[f].object == sender) sender_fleet = f;
+    std::vector<int32_t> release;
+    std::vector<std::pair<int32_t, ObjectHandle>> member;
+    for (auto& [id, tf] : tfs) {
+        if (sender_fleet != gal::kNoFleet && tf.fleet == sender_fleet) {
+            release.push_back(id);
+            continue;
+        }
+        for (const ObjectHandle u : tf.units)
+            if (u == sender || (sender_fleet != gal::kNoFleet && store.alive(u) && fleet_of_unit(u) == sender_fleet))
+                member.emplace_back(id, u);
+    }
+    for (const int32_t id : release) {
+        tf_release_forces(id, 1.0);
+        const auto it = tfs.find(id);
+        if (it == tfs.end()) continue;
+        decide(it->second.player, "tf " + it->second.name + " retreat: forces released");
+        if (it->second.units.empty()) it->second.fleet = gal::kNoFleet;  // 0x6d0320
+    }
+    for (const auto& [id, u] : member) {
+        tf_release_unit(id, u);  // vf +0x188 0x6d0370
+        const auto it = tfs.find(id);
+        if (it != tfs.end()) decide(it->second.player, "tf " + it->second.name + " retreat: member released");
+    }
+}
+
 void GalacticAiWorld::Impl::install_sim_hooks() {
     Impl& w = *this;
     if (w.income_hook != 0) return;
@@ -2753,6 +2792,9 @@ void GalacticAiWorld::Impl::install_sim_hooks() {
     // The production market runs inside the planets' production service (AI_GALACTIC_3 Â§5).
     w.sim.set_production_service_hook([token, self](PlanetIndex p) {
         if (!token.expired()) self->market_planet(p);
+    });
+    w.sim.set_retreat_hook([token, self](ObjectHandle sender) {
+        if (!token.expired()) self->on_retreat(sender);
     });
     // an AI player's pay-as-you-go installments go through its budget (0x53b900).
     w.sim.set_installment_hook([token, self, gs = &w.sim](PlanetIndex p, uint32_t q, const gal::BuildEntry& head, float a) {

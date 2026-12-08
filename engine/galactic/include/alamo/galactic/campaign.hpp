@@ -966,6 +966,15 @@ public:
     using ContestedCheckHook = std::function<bool(ObjectHandle shooter)>;
     void set_contested_check_hook(ContestedCheckHook hook) { hooks_.contested_check = std::move(hook); }
     bool checks_contested_space(ObjectHandle shooter) const { return !hooks_.contested_check || hooks_.contested_check(shooter); }
+    // Retreat signal 0x1b (legacy docs/re/A2M_T08_T10_T14_RE.md t10.3 [H]): raised only by the retreat functions 0x2ba6c0
+    // (space: on each fleet that leaves) and 0x2ba850 (ground: on each unit that lifts off). The galactic AI's task-force
+    // handler 0x6cf810 releases its forces when the sender is its elected FleetObject, or the member when it is one.
+    // [port] Raised synchronously by ConflictManager::retreat_fleets / retreat_ground after the move is ordered.
+    using RetreatHook = std::function<void(ObjectHandle sender)>;
+    void set_retreat_hook(RetreatHook hook) { hooks_.retreat = std::move(hook); }
+    void notify_retreat(ObjectHandle sender) const {
+        if (hooks_.retreat) hooks_.retreat(sender);
+    }
     const std::vector<GalacticEvent>& events() const { return events_; }
     // Moves the pending events to the end of `out` (stream order) and clears the stream.
     void drain_events(std::vector<GalacticEvent>& out);
@@ -1646,6 +1655,7 @@ private:
         InstallmentHook installment;
         ScoringHooks scoring;              // storyb t14
         ContestedCheckHook contested_check;  // #65 t05
+        RetreatHook retreat;                 // signal 0x1b
     };
     Hooks hooks_;
     GalacticObjectRecords records_;

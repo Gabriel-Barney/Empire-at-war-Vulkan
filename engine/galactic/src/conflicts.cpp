@@ -1771,7 +1771,7 @@ void ConflictManager::retreat_fleets(int32_t player, PlanetIndex planet) {
     for (size_t k = fleets.size(); k-- > 0;) {
         const uint32_t f = fleets[k];
         if (f >= sim_->fleets().size() || !sim_->fleets()[f].alive || sim_->fleets()[f].moving) continue;
-        sim_->move_fleet_direct(player, f, dest);
+        if (sim_->move_fleet_direct(player, f, dest) == RejectReason::None) sim_->notify_retreat(sim_->fleets()[f].object);  // signal 0x1b
     }
 }
 
@@ -1782,7 +1782,8 @@ void ConflictManager::retreat_ground(int32_t player, PlanetIndex planet) {
     const PlanetIndex dest = retreat_destination_ground(player, planet);
     if (dest == kInvalidPlanet || dest == planet) return;  // the player controls the orbit: the units stay up there
     const uint32_t f = sim_->fleet_containing(units.front());
-    if (f != kNoFleet && !sim_->fleets()[f].moving) sim_->move_fleet(player, f, dest);
+    if (f != kNoFleet && !sim_->fleets()[f].moving && sim_->move_fleet(player, f, dest) == RejectReason::None)
+        for (const ObjectHandle u : units) sim_->notify_retreat(u);  // 0x2ba850: signal 0x1b on each unit
 }
 
 void ConflictManager::wipe_player(int32_t player) {
