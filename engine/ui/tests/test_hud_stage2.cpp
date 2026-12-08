@@ -960,6 +960,36 @@ void test_buttons() {
     b.state(opt).disabled = true;
     b.update(static_cast<int32_t>(opt), std::span<const HudPointerEvent>(&rel[1], 1), false, false, 1.4, clicks);
     CHECK2(clicks.size() == 1 && b.visual(opt) == ButtonVisual::Disabled);
+    {  // TR's GC menu: a click on a Tab of a Group selects it and clears the group's other tabs; a lone tab and a
+       // non-tab member of the group are left alone.
+        ComponentTable tt;
+        const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(R"(<Root>
+<CommandBarComponent Name="d_easy"><Type>TextButton</Type><Tab>True</Tab><Group>Difficulty</Group></CommandBarComponent>
+<CommandBarComponent Name="d_med"><Type>TextButton</Type><Tab>True</Tab><Group>Difficulty</Group></CommandBarComponent>
+<CommandBarComponent Name="d_other"><Type>TextButton</Type><Group>Difficulty</Group></CommandBarComponent>
+<CommandBarComponent Name="lone"><Type>Button</Type><Tab>True</Tab><Group>Lone</Group></CommandBarComponent>
+</Root>)"), "tabs.xml");
+        CHECK2(doc.ok());
+        if (doc.ok()) tt.parse(doc.root());
+        HudButtons tb;
+        tb.bind(tt);
+        const auto easy = static_cast<uint32_t>(tt.find("d_easy")), med = static_cast<uint32_t>(tt.find("d_med"));
+        const auto other = static_cast<uint32_t>(tt.find("d_other")), lone = static_cast<uint32_t>(tt.find("lone"));
+        tb.state(other).selected = true;
+        std::vector<ButtonClick> tc;
+        const auto click = [&](uint32_t comp) {
+            const HudPointerEvent ev{HudPointerEvent::Kind::Click, Button::Left, static_cast<int32_t>(comp), 0, 0};
+            tb.update(-1, std::span<const HudPointerEvent>(&ev, 1), false, false, 2.0, tc);
+        };
+        click(med);
+        CHECK2(tb.state(med).selected && !tb.state(easy).selected && tb.state(other).selected && tc.size() == 1);
+        click(easy);
+        CHECK2(tb.state(easy).selected && !tb.state(med).selected);
+        click(easy);  // a tab is not a toggle: clicking the selected one keeps it
+        CHECK2(tb.state(easy).selected);
+        click(lone);
+        CHECK2(!tb.state(lone).selected);
+    }
     {  // #1097 (0x309af0 [H]): a pad whose picture is set by code keeps it while disabled. Without the flag the
        // Disabled_Texture (the icon's size) is drawn in its place; with it no disabled art, the icon under the tint.
         HudDrawList dd;
