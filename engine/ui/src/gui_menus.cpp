@@ -1718,11 +1718,41 @@ void FrontEnd::close_multiplayer_gap(GuiDialog& d) {
         below.push_back(i);
     }
     std::sort(below.begin(), below.end(), [&](size_t a, size_t b) { return d[a].def->y < d[b].def->y; });
+    // The port's own buttons (IDC_PORT_*, kPortDialogExtensionsRc) are not in the mod's column: the shown ones follow its
+    // last button at the column's pitch. Their .rc places sit after FoC's Exit (706, pitch 36), so FoC lays out as before;
+    // Thrawn's Revenge's column runs to 725 at pitch 35 and took Mods / Benchmark over 17 units apart (overlapping).
+    std::vector<size_t> port;
+    std::erase_if(below, [&](size_t i) {
+        const bool p = d[i].def->id.starts_with("IDC_PORT_");
+        if (p) port.push_back(i);
+        return p;
+    });
     const RcControl* prev = &m;
+    int32_t pitch = 0, last_y = m.y;  // the column's last button: its .rc y gap to the one above, and its new y
     for (const size_t i : below) {
         const RcControl& c = *d[i].def;
         d[i].offset = Vec2f{static_cast<float>(prev->x - c.x), static_cast<float>(c.y - prev->y)};  // +Y up
+        pitch = c.y - prev->y;
+        last_y = prev->y;
         prev = &c;
+    }
+    if (pitch <= 0) pitch = 36;
+    // A slot past the visible bottom (768 units: the main menu shows the 4:3 reference height; Thrawn's Revenge's credit
+    // line at 735 sits on the screen's bottom edge) is not taken: the button goes left of the previous port button, same row.
+    constexpr int32_t kVisibleBottom = 768;
+    int32_t x = m.x;
+    bool placed = false;
+    for (const size_t i : port) {
+        if (!d[i].visible) continue;
+        const RcControl& c = *d[i].def;
+        if (!placed || last_y + pitch + c.h <= kVisibleBottom) {
+            last_y += pitch;  // the next slot of the column
+            x = m.x;
+        } else {
+            x -= c.w + 8;  // left of the previous port button
+        }
+        placed = true;
+        d[i].offset = Vec2f{static_cast<float>(x - c.x), static_cast<float>(c.y - last_y)};  // +Y up
     }
 }
 
