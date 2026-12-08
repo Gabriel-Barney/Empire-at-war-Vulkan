@@ -7,7 +7,8 @@
 //   Disabled  > Pressed (left button held on it) > Selected (toggle / tab state) > MouseOver > Normal,
 // draws it from the component's textures, fires the SFX hook (Mouse_Over_SFX on hover enter, Click_SFX /
 // Right_Click_SFX on a click; P3 audio attaches a callback - nothing here plays sound) and reports clicks.
-// Toggle components flip `selected` on a left click.
+// Toggle components flip `selected` on a left click; a Tab of a Group of two or more tabs is selected by it and the
+// group's other tabs cleared.
 //
 // [port] drawing rules (the original's per-state composition is not in the docs):
 //   * layers bottom -> top (submission order in the PrimAlpha list; an additive lower effect goes to the PrimAdditive
@@ -149,6 +150,7 @@ public:
 
 private:
     const ComponentTable* table_ = nullptr;
+    void select_tab(uint32_t component);         // a Tab's click: it selected, its Group's other tabs cleared
     std::map<uint32_t, ButtonRuntime> runtime_;  // ordered: deterministic
     // #767 Cross_Fade: per component, the icon last drawn, the one it changed from and when (start < 0: no fade). Kept by
     // draw(), which is where the port sees a texture change (retail: the texture set 0x352d80).

@@ -165,6 +165,8 @@ void HudButtons::update(int32_t hover, std::span<const HudPointerEvent> events, 
             if (c.toggle) {
                 ButtonRuntime& r = runtime_[static_cast<uint32_t>(e.component)];
                 r.selected = !r.selected;
+            } else if (c.tab && !c.group.empty()) {
+                select_tab(static_cast<uint32_t>(e.component));
             }
             if (sfx_ && !c.click_sfx.empty()) sfx_(c.click_sfx, e.component);
         } else if (e.button == Button::Right) {
@@ -178,6 +180,24 @@ void HudButtons::update(int32_t hover, std::span<const HudPointerEvent> events, 
         k.x = e.x;
         k.y = e.y;
         clicks.push_back(k);
+    }
+}
+
+// A Tab component of a Group (TR's GC menu: Difficulty_Select, Era_Select, Faction_Select, Map_Select) is selected by
+// its click, a FORCE_CLICK_GUI included, and the group's other tabs are cleared: retail draws the clicked one with its
+// Selected_Texture_Name [M: from the retail TR capture; the reader of the Tab flag is not traced]. [port] Only groups
+// with two or more tabs: a lone tab (FoC's b_filters0..3, one group each) is left to its host.
+void HudButtons::select_tab(uint32_t component) {
+    if (!table_ || component >= table_->size()) return;
+    const CommandBarComponent& c = (*table_)[component];
+    size_t members = 0;
+    for (size_t k = 0; k < table_->size(); ++k) members += (*table_)[k].tab && (*table_)[k].group == c.group ? 1 : 0;
+    if (members < 2) return;
+    for (size_t k = 0; k < table_->size(); ++k) {
+        const CommandBarComponent& o = (*table_)[k];
+        if (!o.tab || o.group != c.group) continue;
+        if (k == component) state(component).selected = true;
+        else if (const auto it = runtime_.find(static_cast<uint32_t>(k)); it != runtime_.end()) it->second.selected = false;
     }
 }
 
