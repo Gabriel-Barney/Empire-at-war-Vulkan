@@ -47,6 +47,7 @@ add_subdirectory(tools/shaders/cpp)
 add_subdirectory(engine)
 add_subdirectory(tools/parity)
 add_subdirectory(tools/fuzz)
+add_subdirectory(tools/video)
 
 # Apply the shared engine PCH to engine targets created in deferred calls of this directory.
 cmake_language(DEFER CALL alamo_apply_deferred_pch_targets)
