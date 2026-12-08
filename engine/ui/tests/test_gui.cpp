@@ -230,6 +230,14 @@ BEGIN
     GROUPBOX        "Static",IDC_STATIC,5,5,115,85
 END
 
+IDD_TEST_WORDS DIALOGEX 0, 0, 400, 300
+STYLE DS_SETFONT | WS_POPUP
+CAPTION "Words"
+FONT 8, "Arial", 400, 0, 0x0
+BEGIN
+    CTEXT           "Barracks Hangar",IDC_TEST_WORDS,10,10,40,120
+END
+
 #ifdef APSTUDIO_INVOKED
 GUIDELINES DESIGNINFO
 BEGIN
@@ -412,7 +420,7 @@ bool has_event(const std::vector<GuiEvent>& ev, GuiEvent::Kind k, std::string_vi
 void test_parse() {
     Env env;
     const DialogScript& s = env.script;
-    CHECK(s.dialogs().size() == 11);
+    CHECK(s.dialogs().size() == 12);
     CHECK(s.warnings.empty());
     for (const std::string& w : s.warnings) std::printf("  warning: %s\n", w.c_str());
     const RcDialog* mm = s.find("IDD_MAIN_MENU_DIALOG");
@@ -745,6 +753,26 @@ void test_routing_and_controls() {
 
 // combo field height and drop-down scrolling, list scroll bar (arrows with art and auto-repeat, thumb
 // drag, track paging, Home / End), edit boxes (ES_AUTOHSCROLL scrolling, caret placement, selection, clipboard).
+// [port: Gabriel 2026-12-08] A wrapped static whose word is wider than the control narrows the text so the word stays
+// whole (Win32 DT_WORDBREAK breaks only between words): TR's tech-tree labels ("Barracks", 70 units) split mid-word.
+void test_static_whole_words() {
+    Env env;
+    GuiDialog* d = env.gui.open("IDD_TEST_WORDS");
+    CHECK(d != nullptr);
+    if (!d) return;
+    HudDrawList dl;
+    env.gui.build(dl, env.now);
+    std::vector<float> rows;
+    for (uint32_t l = 0; l < kHudLayers; ++l)
+        for (const HudQuad& q : dl.items(l, HudList::Text)) {
+            bool seen = false;
+            for (float y : rows) seen = seen || std::fabs(y - q.min.y) < 1.0f;
+            if (!seen) rows.push_back(q.min.y);
+        }
+    std::printf("static whole words: %zu rows\n", rows.size());
+    CHECK(rows.size() == 2);  // "Barracks" / "Hangar"
+}
+
 void test_widgets_ui5() {
     Env env;
     GuiDialog* d = env.gui.open("IDD_TEST_WIDGETS");
@@ -3420,6 +3448,7 @@ int main() {
     test_parse();
     test_placement();
     test_routing_and_controls();
+    test_static_whole_words();
     test_widgets_ui5();
     test_campaign_menu_is_listed();
     test_campaign_menu_tutorial_flag();

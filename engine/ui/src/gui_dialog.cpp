@@ -1567,6 +1567,19 @@ void GuiManager::draw_text(HudDrawList& dl, uint32_t layer, const GuiDialog& d, 
     // (GALACTIC_DIALOGS §6), so stretched fonts came out squat and just as wide.
     if (!wrap && r.width() > 0.0f && text.find(U'\n') == std::u32string_view::npos)
         s.width_scale = fit_width_scale(measure_text_block(*fonts_, canvas_, text, 0.0f, s).width, r.width());
+    // [port: Gabriel 2026-12-08] Win32 statics (DT_WORDBREAK) break lines only between words. A wrapped block whose widest
+    // word is wider than the control is narrowed (as above) so that word fits whole: TR's tech-tree row labels
+    // ("Barracks", 70 dialog units) came out split between letters ("Barrack" / "s").
+    if (wrap && r.width() > 0.0f) {
+        float widest = 0.0f;
+        for (size_t a = 0; a < text.size();) {
+            size_t b = a;
+            while (b < text.size() && text[b] != U' ' && text[b] != U'\n') ++b;
+            if (b > a) widest = std::max(widest, measure_text_block(*fonts_, canvas_, text.substr(a, b - a), 0.0f, s).width);
+            a = b + 1;
+        }
+        s.width_scale = fit_width_scale(widest * 1.02f, r.width() * canvas_.text_wrap_factor());  // margin: the wrap measures in whole pixels
+    }
     const float ax = align == TextAlign::Left ? r.min.x : align == TextAlign::Right ? r.max.x : 0.5f * (r.min.x + r.max.x);
     const float max_w = wrap ? r.width() : 0.0f;
     float top = r.max.y;
