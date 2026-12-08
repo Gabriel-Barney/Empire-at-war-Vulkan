@@ -518,7 +518,9 @@ void App::planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const {
         const std::string_view id = field(tag);
         if (id.empty()) return std::u32string();
         const std::u16string* txt = ui_.text.find(id);
-        return txt ? ui::utf16_to_utf32(*txt) : ui::utf8_to_utf32(id);
+        // MasterTextFile "\n" escapes break the line, as in the paragraph lists (Thrawn's Revenge's
+        // "Native: Ishi Tib\n300 Million" population line) [port: decoded at display, gui_unescape].
+        return txt ? ui::gui_unescape(ui::utf16_to_utf32(*txt)) : ui::utf8_to_utf32(id);
     };
     d.name = text("Text_ID");
     if (std::u32string v = text("Describe_Tactical"); !v.empty()) d.tactical.push_back(std::move(v));
