@@ -534,7 +534,14 @@ void test_draw_list() {
         marker.mesh = 36;
         CHECK(topmost_hit(std::vector<HudHitBox>{row, marker}, cv, 512, 384) == 4);
         CHECK(topmost_hit(std::vector<HudHitBox>{marker, row}, cv, 512, 384) == 4);
-        marker.z = 8.0f;  // different depth: the layer again
+        marker.z = 8.0f;  // the marker's bone is nearer the viewer: it wins
+        CHECK(topmost_hit(std::vector<HudHitBox>{row, marker}, cv, 512, 384) == 36);
+        // TR's GC menu: faction_02 (layer 7, bone z 9.49) over its layer-8 overlay disabled_faction_02 (bone z 2.52).
+        row.z = 9.4911f;
+        marker.z = 2.5152f;
+        CHECK(topmost_hit(std::vector<HudHitBox>{row, marker}, cv, 512, 384) == 4);
+        CHECK(topmost_hit(std::vector<HudHitBox>{marker, row}, cv, 512, 384) == 4);
+        marker.shell = 10;  // another shell: the layer again
         CHECK(topmost_hit(std::vector<HudHitBox>{row, marker}, cv, 512, 384) == 36);
     }
     // Frame order: every layer exactly once, ascending, shells / dialogs / cursor in between.
