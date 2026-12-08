@@ -263,6 +263,7 @@ struct GalacticViewOptions {
 struct GalacticSelection {
     objects::ObjectId planet = objects::kNoObjectId;
     Vec3 eye{0, 0, 1}, target{0, 0, 0}, up{0, 1, 0};  // default: looking straight down, screen up = +Y
+    bool camera = false;  // eye / target / up are the frame's camera (the distance fade runs only then)
     // #1027 the red colour cycle (0x3ca480 flag 1 -> 0x392ba0 mode 4, colour 6, 0, 0 [H]) runs on the pending-battle
     // planet while the battle banner is up (0x3ca480 is the banner's button set; its callers all take the conflict
     // planet [M]), not on the selection: cycle_planet = that planet (kNoObjectId: none), phase = seconds since the
@@ -333,6 +334,14 @@ public:
     }
     // The fade alpha of a planet revealed at `revealed_at` (< 0 = not fading) at `now`.
     static float planet_fade_alpha(double revealed_at, double now, float seconds);
+    // The colour callback's distance fade (0x3a0c20, mode type 0 / 2 branch [H], disassembly): an object nearer the
+    // camera than half its bounds radius fades. d = the eye's distance to the object's origin less the camera near
+    // plane (+0x30; the galactic scenes' 10 [M]), r = the length of the model bounds' half extent at the object's scale
+    // [M: the bounds vector the callback reads]; LIGHT_SCALE.w *= 0.1 + 0.9 x smoothstep(0, r / 2, d) (d <= 0: 0.1).
+    // Types with Exclude_From_Distance_Fade skip it. FoC's galaxy (Scale_Factor 1) is never near enough to fade; a
+    // mod's larger one (TR: 4.6) draws dimmed, as retail does. [port: applied to the planet rows (planets and the
+    // background scenery); fleets, starbases and markers are small enough never to fade.]
+    static float distance_fade_alpha(float distance, float radius);
     // #331 (0x48e6b0 -> 0x38d230 / 0x38d320 [M]): the world transform of a particle object attached to planet `p` at the
     // first of `bones` its model has (else ROOT: the model's root, the planet's transform), in the planet's current pose
     // when the last build() posed it, else the bind pose. The attach keeps the child's own scale (local scale = child

@@ -982,6 +982,16 @@ static void test_ability_pulse_and_attach(const render::GalacticWorld& w) {
               render::GalacticSceneBuilder::planet_fade_alpha(5.0, 5.1, 0.0f) == 1.0f);
         b.set_planet_fade(0.0f, 0.0);
     }
+    {  // 0x3a0c20 distance fade: 0.1 + 0.9 x smoothstep(0, r / 2, distance - near 10)
+        using B = render::GalacticSceneBuilder;
+        CHECK(near(B::distance_fade_alpha(5.0f, 100.0f), 0.1f));      // inside the near plane
+        CHECK(near(B::distance_fade_alpha(60.0f, 100.0f), 1.0f));     // d 50 = r / 2
+        CHECK(near(B::distance_fade_alpha(35.0f, 100.0f), 0.55f));    // t 0.5: smoothstep 0.5
+        CHECK(near(B::distance_fade_alpha(2000.0f, 1403.0f), 1.0f));  // FoC's galaxy (scale 1) at the map's distance
+        // TR's galaxy (Scale_Factor 4.6, bounds +-810) from 1485 away: dimmed as retail draws it.
+        const float tr = B::distance_fade_alpha(1485.0f, 1403.0f * 4.6f);
+        CHECK(tr > 0.3f && tr < 0.6f);
+    }
     // ROOT: no model skeleton -> the planet's position, scale = the particle's own.
     const std::string bones_none[] = {"B_Core"};
     assets::Mat3x4 at = b.planet_attach_transform(p, models, bones_none, 2.0f);
