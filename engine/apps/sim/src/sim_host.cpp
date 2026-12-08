@@ -572,6 +572,7 @@ bool SimHost::start_story(const StoryStart& start, std::vector<std::string>* dia
     s->set_command_pipeline(pipeline_.get());  // orders issued while the scripts load
     s->set_lua_gc_parallel_for(pf_);            // scheduled Lua collections on the host's job system
     s->set_switch_control_hook(switch_control_);  // q6: before the plots load (sim_host.hpp)
+    s->set_text_lookup(story_text_lookup_);        // Lua Add_Dialog_Text text, before the plots load
     g->sim()->set_emit_events(true);
     StoryStart st = start;  // Int-final: the session-wide GlobalValue table for every plot VM
     if (!st.global_values) st.global_values = global_values();

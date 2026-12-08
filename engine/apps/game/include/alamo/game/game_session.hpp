@@ -145,6 +145,9 @@ public:
     bool start(std::vector<std::string>* diagnostics = nullptr, const commands::CommandRecording* replay = nullptr,
                commands::CommandRecording* record = nullptr);
     bool started() const { return started_; }
+    // The game text table for the story's Lua Add_Dialog_Text lines (sim::StorySession::set_text_lookup). Set before
+    // start(): the campaign's plots get it as they load. Unset: text ids show as themselves.
+    void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn);
 
     bool tick();
     bool loop_iteration(uint32_t now_ms);
@@ -455,6 +458,7 @@ private:
     std::vector<uint8_t> loaded_presentation_;               // the loaded save's presentation bytes
     bool presentation_taken_ = false;
     std::function<bool()> build_tab_source_;  // #1003
+    std::function<bool(std::string_view, std::string&)> story_text_lookup_;  // set_story_text_lookup
     bool loaded_build_tab_space_ = false;     // #1003: the loaded save's galactic build tab
     std::function<void(ByteWriter&)> overlay_writer_;  // #1014
     std::vector<uint8_t> loaded_overlay_;               // #1014: the loaded save's story fade / bars bytes

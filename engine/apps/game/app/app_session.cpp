@@ -673,6 +673,14 @@ bool App::start_session(const SessionSpec& spec) {
     end_session();
     recording_ = commands::CommandRecording{};
     session_ = std::make_unique<GameSession>(data_, *js_, spec);
+    // Lua Add_Dialog_Text lines (Thrawn's Revenge's mission holocron entries) read the MasterTextFile; a missing id
+    // shows as itself (0x140a7bc58).
+    session_->set_story_text_lookup([this](std::string_view id, std::string& out) {
+        const std::u16string* t = ui_.text.find(id);
+        if (!t) return false;
+        out = ui::utf32_to_utf8(ui::utf16_to_utf32(*t));
+        return true;
+    });
     std::vector<std::string> diag;
     if (!session_->start(&diag, nullptr, &recording_)) {
         for (const std::string& d : diag) std::fprintf(stderr, "session: %s\n", d.c_str());

@@ -205,6 +205,51 @@ void close_auto_holocron(std::vector<ScriptStep>& s) {
     s.push_back(step_wait("campaign-start holocron closed", [](AppProbe& a) { return !a.story_summary_open(); }, 300));
 }
 
+// ALAMO_SMOKE_HOLOCRON_DAY=<day>: the galaxy runs on to that galactic day (battle prompts auto-resolved, battle-end
+// screens continued); every story popup on the way (a Story_Dialog_Popup chapter opens the summary: Thrawn's Revenge's
+// intervention missions) is shot as game_campaign_popup_<n>.png and closed. The story summary shot then shows the goals
+// those chapters left (the mod's missions arrive every few weeks, after the default shot's day).
+void add_holocron_day_steps(std::vector<ScriptStep>& s) {
+    const std::string v = env_or_empty("ALAMO_SMOKE_HOLOCRON_DAY");
+    const int day = v.empty() ? 0 : std::atoi(v.c_str());
+    if (day <= 0) return;
+    for (int k = 0; k < 10; ++k) {
+        auto popup = std::make_shared<bool>(false);
+        // a click step finishes once: each battle-end screen gets a fresh one.
+        auto cont = std::make_shared<ScriptStep>(step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"));
+        s.push_back({"run to day " + std::to_string(day), [popup, day, frames = std::make_shared<uint64_t>(0), cont](AppProbe& a, ui::InputFrame& f) {
+                         const galactic::GalacticSim* g = a.session() ? a.session()->galaxy() : nullptr;
+                         if (a.session() && ++*frames % 600 == 0) {
+                             const ui::GuiDialog* top = a.ui().gui.top();
+                             std::printf("script: day %d of %d, tick %llu, paused %d, top dialog %s\n", g ? static_cast<int>(g->galactic_day()) : -1, day,
+                                         static_cast<unsigned long long>(a.session()->ticks()), a.session()->paused() ? 1 : 0,
+                                         top ? std::string(top->name()).c_str() : "-");
+                             std::fflush(stdout);
+                         }
+                         if (a.story_summary_open() && a.ui().gui.find(ui::dlg::kStorySummary)) return *popup = true;
+                         if (a.choice_open()) {
+                             a.hud_actions({ui::HudAction(ui::hud_act::BattleAutoResolve{})});
+                             return false;
+                         }
+                         if (a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd)) {
+                             if (cont->run(a, f)) *cont = step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON");
+                             return false;
+                         }
+                         return g && static_cast<int>(g->galactic_day()) >= day;
+                     },
+                     400000});
+        ScriptStep shot = step_shot("game_campaign_popup_" + std::to_string(k) + ".png");
+        s.push_back({shot.name, [popup, run = std::move(shot.run)](AppProbe& a, ui::InputFrame& f) { return !*popup || run(a, f); },
+                     shot.timeout_frames});
+        ScriptStep close = step_click_control(ui::dlg::kStorySummary, "IDC_SUMMARY_DIALOG_CLOSE_BUTTON");
+        s.push_back({"close the popup", [popup, run = std::move(close.run)](AppProbe& a, ui::InputFrame& f) {
+                         return !*popup || !a.story_summary_open() || run(a, f);
+                     },
+                     close.timeout_frames});
+        s.push_back(step_wait("popup closed", [](AppProbe& a) { return !a.story_summary_open(); }, 300));
+    }
+}
+
 // Clicks list row `row` itself like a player (scrolled into view first). Unlike step_select_row it never clicks another
 // row on the way: in the saved games tree a click on a group row opens / closes that group.
 ScriptStep step_click_row(std::string dialog, std::string control, std::function<int32_t(AppProbe&)> row) {
@@ -2586,6 +2631,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"));
         *gated = s.size() - fleet_steps;
         for (size_t k = fleet_steps; k < s.size(); ++k) s[k] = needs_fleet(std::move(s[k]));
+        add_holocron_day_steps(s);
         // The galaxy stands still from here (presentation-only hold: no AI conflict interrupts the screen checks).
         s.push_back(step_wait("hold the galaxy", [](AppProbe& a) {
             a.control().script_hold = true;

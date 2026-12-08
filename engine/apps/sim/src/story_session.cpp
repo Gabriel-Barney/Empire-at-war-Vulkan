@@ -560,6 +560,7 @@ bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnos
         }
         set->model.set_player(ps.player);
         set->model.faction_of = faction_resolver(*sim_);        // wave 2b: FILTER_* compare factions
+        set->model.text_lookup = text_lookup_;                  // Lua Add_Dialog_Text (the game's text table)
         Set* raw = set.get();
         // Rewards the model leaves to the game, applied synchronously at Fire step 5 (legacy docs/re/STORY.md §6.1).
         set->model.on_reward = [this, raw](uint32_t, uint32_t, const std::string& type,
@@ -2383,6 +2384,12 @@ void StorySession::attach_tactical(const StoryBattleStart& s, uint64_t frame) {
     if (!tactical_->bridge->parent_store) tactical_->bridge->parent_store = store_;  // Mark_Parent_Mode_Object_For_Death
 }
 
+void StorySession::set_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn) {
+    text_lookup_ = std::move(fn);
+    for (const std::unique_ptr<Set>& set : sets_) set->model.text_lookup = text_lookup_;
+    if (tactical_ && tactical_->set) tactical_->set->model.text_lookup = text_lookup_;
+}
+
 bool StorySession::load_tactical(const std::string& plots, int32_t player, std::vector<std::string>* diagnostics,
                                  uint32_t number_override, bool from_save) {
     auto set = std::make_unique<Set>();
@@ -2404,6 +2411,7 @@ bool StorySession::load_tactical(const std::string& plots, int32_t player, std::
     }
     set->model.set_player(player);
     set->model.faction_of = faction_resolver(*sim_);  // wave 2b
+    set->model.text_lookup = text_lookup_;            // Lua Add_Dialog_Text
     // Wave 2b: COMMAND_UNIT (legacy docs/re/SCRIPT_GAPS.md §4.3) - a live object of that type strictly within range of the point.
     set->model.objects_within = [this](std::string_view type, double x, double y, double z, double range) {
         const objects::ObjectStore* st = tactical_ ? tactical_->store : nullptr;
