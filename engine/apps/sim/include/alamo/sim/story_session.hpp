@@ -237,7 +237,7 @@ std::string_view story_ui_event_type(StoryUiEvent e);  // "STORY_SELECT_UNIT", .
 
 struct StoryUiNotification {
     StoryUiEvent kind = StoryUiEvent::Count;
-    int32_t player = -1;      // the acting (local) player: only that player's plot sets; -1 = every set
+    int32_t player = -1;      // the acting (local) player (event filters; the tactical set); every galactic set hears it
     int32_t object = 0;       // ObjectId in the galactic store (selected unit, planet, sabotaged object); 0 = none
     std::string name;         // explicit name (GUI element, speech, movie, tech, type / planet name)
     // L1/S4 wave 1 (tactical): raised on the battle screen. SelectUnit (object = an ObjectId in the BATTLE's store),

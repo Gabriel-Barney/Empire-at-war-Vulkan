@@ -1008,13 +1008,15 @@ std::vector<std::pair<std::string, lua::StoryNotification>> StorySession::notifi
 
 void StorySession::route(const StoryTrigger& t) {
     const auto list = notifications(t);
-    // Player-scoped dispatches (legacy docs/re/STORY.md 1.3: the optional player argument): UI notifications and the S10
-    // battle results go to the acting / winning / losing / retreating player's plot sets only.
+    // Player-scoped dispatches (legacy docs/re/STORY.md 1.3: the optional player argument): the S10 battle results go to
+    // the winning / losing / retreating player's plot sets only. The UI notifications pass no player in retail
+    // (0x32e5f0 (mgr, type, 0, ...) for SELECT_PLANET 0x1a, ZOOM_INTO / OUT 0x1b / 0x1c, CLICK_GUI 0x1d (0x32e9b0),
+    // SPEECH_DONE 0x1e, GENERIC 0x21, SELECT_UNIT 0x24, MISSION_LOST 0x32, BUY_BLACK_MARKET 0x38, GALACTIC_SABOTAGE 0x39,
+    // OPEN_CORRUPTION 0x3c [H]) -> every plot set. Thrawn's Revenge hangs its build filter clicks
+    // (GCUtilityHandleClicks.xml) on the Independent_Forces plot set, not the human's.
     using K = galactic::GalacticEventKind;
     const bool battle = t.event.kind == K::BattleWon || t.event.kind == K::BattleLost || t.event.kind == K::BattleRetreat;
-    // P4 lua (L1P4_LUA_GAPS 2.2 / 2.5): BUY_BLACK_MARKET and GALACTIC_SABOTAGE pass no player -> every plot set.
-    const bool unscoped = t.kind == "UiBuyBlackMarket";
-    const bool scoped = !unscoped && (battle || t.kind.rfind("Ui", 0) == 0) && t.event.player >= 0;
+    const bool scoped = battle && t.event.player >= 0;
     for (size_t si = 0; si < sets_.size(); ++si) {
         if (scoped && sets_[si]->player != t.event.player) continue;
         for (const auto& [type, n] : list) {
