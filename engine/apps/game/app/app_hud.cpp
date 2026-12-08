@@ -597,9 +597,11 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     if (!session_) return false;
     const bool skirmish = session_->spec().kind == SessionKind::Skirmish;
     ui::PlanetInfoData d;
+    bool place = true;
     if (skirmish) {
         const uint32_t t = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
         if (t != galactic::kNoIndex) planet_type_info(d, static_cast<objects::TypeIndex>(t));
+        place = t != galactic::kNoIndex;
     } else if (const galactic::GalacticSim* g = session_->galaxy()) {
         d = planet_info_data(*g, planet);
         // The displayed planet type's portrait (render::PlanetPortraits) as the planet icon.
@@ -664,6 +666,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     info.weather_icon = std::move(d.weather_icon);
     info.map_icon = std::move(d.map_icon);
     info.native_icon = std::move(d.native_icon);
+    info.place = place;  // 0x8f6c0: no battle planet, no fill (the rc's text stays; TR's map-only skirmishes)
     info.begin_button = !session_->spec().attract;  // OI host: the attract demo starts as soon as it is loaded
     const ui::LoadScreenKind kind = ui::battle_load_screen(mission, skirmish, space);  // legacy docs/re/UI.md §5.1 "Which dialog"
     screens_.close_planet_info();  // GALACTIC_DIALOGS §9.4: IDD_PLANET_INFO never survives into a battle

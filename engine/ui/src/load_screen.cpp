@@ -65,19 +65,21 @@ void LoadScreen::fill(GuiDialog& dlg) {
     const LoadScreenInfo& info = info_;
     GuiManager& gui = *gui_;
     d->show("IDC_BEGIN_BUTTON", ready_);  // hidden while loading (§5.1 step 1)
-    const std::u32string name = gui_no_asset_name(info.planet_name);
-    d->set_text("IDC_STATIC_PLANET_NAME", name.empty() || info.title_prefix.empty() ? name : info.title_prefix + U" " + name);
-    if (GuiControl* c = d->get("IDC_STATIC_PLANET_NAME")) c->tint = info.title_color;  // #1149: the owner's colour (0x8f6c0)
-    // Caption + its label (IDC_STATIC_MED*, GUIDialogs.rc): an empty text hides both.
-    const std::pair<const char*, const char*> captions[] = {{"IDC_STATIC_TERRAIN", "IDC_STATIC_MED3"},
-                                                            {"IDC_STATIC_WEATHER", "IDC_STATIC_MED2"},
-                                                            {"IDC_STATIC_NATIVE", "IDC_STATIC_MED1"}};
-    const std::u32string* caption_text[] = {&info.terrain, &info.weather, &info.natives};
-    d->set_text("IDC_STATIC_WILDLIFE", info.wildlife);  // #726 (0x8f6c0): no-op without the control (shipped dialogs)
-    for (size_t k = 0; k < 3; ++k) {
-        d->set_text(captions[k].first, *caption_text[k]);
-        d->show(captions[k].first, !caption_text[k]->empty());
-        d->show(captions[k].second, !caption_text[k]->empty());
+    // The fill 0x8f6c0 returns at once without a battle planet: the rc's own text and images stay.
+    if (info.place) {
+        const std::u32string name = gui_no_asset_name(info.planet_name);
+        d->set_text("IDC_STATIC_PLANET_NAME", name.empty() || info.title_prefix.empty() ? name : info.title_prefix + U" " + name);
+        if (GuiControl* c = d->get("IDC_STATIC_PLANET_NAME")) c->tint = info.title_color;  // #1149: the owner's colour (0x8f6c0)
+        // Caption + its label (IDC_STATIC_MED*, GUIDialogs.rc): an empty text hides both.
+        const std::pair<const char*, const char*> captions[] = {{"IDC_STATIC_TERRAIN", "IDC_STATIC_MED3"},
+                                                                {"IDC_STATIC_WEATHER", "IDC_STATIC_MED2"},
+                                                                {"IDC_STATIC_NATIVE", "IDC_STATIC_MED1"}};
+        const std::u32string* caption_text[] = {&info.terrain, &info.weather, &info.natives};
+        d->set_text("IDC_STATIC_WILDLIFE", info.wildlife);  // #726 (0x8f6c0): no-op without the control (shipped dialogs)
+        for (size_t k = 0; k < 3; ++k) {
+            d->set_text(captions[k].first, *caption_text[k]);
+            d->show(captions[k].first, !caption_text[k]->empty());
+            d->show(captions[k].second, !caption_text[k]->empty());
     }
     const std::string overlay = info.planet_overlay.empty() ? std::string("load_overlay.tga") : info.planet_overlay;
     const std::pair<const char*, const std::string*> images[] = {{"IDC_PLANET_ICON", &info.planet_icon},
@@ -93,6 +95,7 @@ void LoadScreen::fill(GuiDialog& dlg) {
     gui.set_paragraphs(*d, "IDC_LIST_TACTICAL", info.tactical, Rgba8{50, 200, 255, 255}, kPlanetListWidth);  // as IDD_PLANET_INFO
     gui.set_paragraphs(*d, "IDC_LIST_ADVANTAGE", info.advantages, kSkinColor, kPlanetListWidth);
     gui.set_paragraphs(*d, "IDC_LIST_REFERENCE", info.history, kSkinColor, kPlanetListWidth);
+    }
     d->set_value("IDC_PROGRESS_SOLO", 0);
     d->show("IDC_PROGRESS_SOLO", true);
     char id[32];
