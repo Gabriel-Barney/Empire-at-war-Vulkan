@@ -1039,7 +1039,11 @@ bool GalacticAiWorld::Impl::solve_potential_plan(PlayerAi& pa, uint32_t plan, ui
     size_t last_veto = 99;
     io.on_veto = [&last_veto](uint32_t, size_t m) { last_veto = m; };
     std::vector<uint32_t> selection;
-    const bool ok = run_pp_solver(ms, io, selection, cfg.solver_max_picks);
+    bool ok = false;
+    {  // the marshallers only read the sim: one holder scan per player for every can-build / cost query (TR stalls)
+        const gal::GalacticSim::QueryScan scan(sim);
+        ok = run_pp_solver(ms, io, selection, cfg.solver_max_picks);
+    }
     const PlanDefinition& def = library.plans[plan];
     if (!ok) {  // port diagnostics (never hashed; the Finalize checks are pure, so re-running them is free of effects)
         std::string failed;
