@@ -32,9 +32,14 @@ std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& ty
         h.generic_hero = types.get_bool(t, "Is_Generic_Hero");
         h.squadron_member = types.squadron_member(t);
         h.icon_name = std::string(data::trim(types.get_string(t, "Icon_Name")));
-        h.radar_icon = std::string(data::trim(types.get_string(t, "Radar_Icon_Name")));
+        // The GameObjectType constructor (0x368459 / 0x368b7e): an unset Radar_Icon_Name is i_radar_default_blip.tga and an
+        // unset Radar_Icon_Size 0.05 0.05. [port] an empty <Radar_Icon_Name/> reads as unset (TR sets it only on squadron
+        // containers, which have no blip); retail's empty name would take the dot path (0x35b4d0 checks the length).
+        static const uint32_t kIconField = objects::find_type_field("Radar_Icon_Name");
+        const bool icon_set = kIconField != 0xFFFFFFFFu && types.value(t, kIconField) != nullptr;
+        h.radar_icon = icon_set ? std::string(data::trim(types.get_string(t, "Radar_Icon_Name"))) : std::string("i_radar_default_blip.tga");
         float rs[2] = {0.0f, 0.0f};
-        if (data::parse_floats(types.get_string(t, "Radar_Icon_Size"), rs, 2) == 2) h.radar_icon_size = {rs[0], rs[1]};
+        h.radar_icon_size = data::parse_floats(types.get_string(t, "Radar_Icon_Size"), rs, 2) == 2 ? Vec2f{rs[0], rs[1]} : Vec2f{0.05f, 0.05f};
         // ledger: consumes GameObjectType.Radar_Icon_Scale_Land
         h.radar_scale_land = data::parse_float_or(data::trim(types.get_string(t, "Radar_Icon_Scale_Land")), 1.0f);
         // ledger: consumes GameObjectType.Radar_Icon_Scale_Space
