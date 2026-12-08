@@ -481,7 +481,13 @@ void test_skirmish_default_teams() {
         const GuiControl* t = rig.control(id.c_str());
         rows.push_back(t && t->visible && t->items.size() == 8 ? t->selected : -9);
     }
-    CHECK(rows == (std::vector<int32_t>{0, 1, 0, 0, 0, 0, 0, 0}));
+    // 0xfe7c0 [H]: an Open slot's faction, colour and team boxes are blank
+    CHECK(rows == (std::vector<int32_t>{0, 1, -1, -1, -1, -1, -1, -1}));
+    for (int32_t p = 2; p < 8; ++p) {
+        const std::string f = "IDC_PLAYER_FACTION_" + std::to_string(p), c = "IDC_PLAYER_COLOR_" + std::to_string(p);
+        const GuiControl *fc = rig.control(f.c_str()), *cc = rig.control(c.c_str());
+        CHECK((!fc || fc->selected == -1) && (!cc || cc->selected == -1));
+    }
     for (int32_t p = 2; p < 8; ++p) {  // open every slot as an Easy AI; the team boxes stay untouched
         const std::string id = "IDC_PLAYER_NAME_" + std::to_string(p);
         rig.env.gui.find(kStaging)->set_selected(id, 1);
@@ -492,8 +498,19 @@ void test_skirmish_default_teams() {
         const GuiControl* t = rig.control(id.c_str());
         CHECK(t && t->selected == (p == 1 ? 1 : 0));
     }
+    for (int32_t p = 2; p < 8; ++p) {  // an opened slot fills its faction and colour
+        const std::string f = "IDC_PLAYER_FACTION_" + std::to_string(p), c = "IDC_PLAYER_COLOR_" + std::to_string(p);
+        const GuiControl *fc = rig.control(f.c_str()), *cc = rig.control(c.c_str());
+        CHECK((!fc || fc->items.empty() || fc->selected >= 0) && (!cc || cc->items.empty() || cc->selected >= 0));
+    }
     CHECK(rig.start() == "_MP_LAND_EIGHT");
     CHECK(rig.acts.size() == 1 && rig.acts[0].teams == (std::vector<int32_t>{1, 2, 1, 1, 1, 1, 1, 1}));
+    {  // 0xfa1c0 [H]: the rows read "%ls %d" of TEXT_MP_TEAM_NUMBER
+        Rig named({map_row("_MP_LAND_X", "", 2, false, false)});
+        named.env.text.add("TEXT_MP_TEAM_NUMBER", u"Team");
+        named.open_staging();
+        CHECK(named.control("IDC_PLAYER_TEAM_0")->items == (std::vector<std::u32string>{U"Team 1", U"Team 2"}));
+    }
     std::printf("skirmish default teams: slots 0..7 open on");
     for (int32_t r : rows) std::printf(" %d", r + 1);
     std::printf("\n");
