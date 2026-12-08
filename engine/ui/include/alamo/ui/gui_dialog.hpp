@@ -225,6 +225,7 @@ public:
     }
     GuiRect rect() const;
     GuiRect control_rect(size_t i) const;
+    float stretch_x() const { return stretch_x_; }  // .rc x units to canvas units (GuiManager::place)
     // Dialog height in canvas units: the .rc height less GuiManager::trim_dialog_height.
     float height() const { return static_cast<float>(def_->h) - height_trim_; }
     // Topmost visible control at a canvas point, -1 if none.
@@ -237,6 +238,9 @@ private:
     std::vector<GuiControl> controls_;
     Vec2f origin_{};
     float height_trim_ = 0.0f;
+    // [port: Gabriel 2026-12-08] retail draws its 1024 x 768 dialog space across the whole screen: on a canvas wider than 4:3
+    // every x and width is stretched by (canvas aspect) / (4:3), with or without its Widescreen box (glyphs are not).
+    float stretch_x_ = 1.0f;
     bool placed_ = false;
     int32_t focus_ = -1;
     bool keyboard_focus_ = false;

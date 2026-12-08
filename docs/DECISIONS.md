@@ -391,17 +391,15 @@ galactic Hor+ always applies above 4:3.
   16:9.
 - **Removed options** (2026-11-13): Auto Detect (thresholds were a guess) and Hardware Mouse (the game always draws its
   own cursor). Old `hardware_mouse=` lines are ignored.
-- **4:3 by default, Widescreen as the option** (Gabriel, 2026-12-08; replaces the 2026-11-13 removal of Widescreen): on a
-  window wider than 4:3 the game renders a 4:3 frame at the window's height and stretches it across the whole window, as
-  retail does with Widescreen unticked (no bars; world and UI look wide, `docs/evidence/ui-retail-2026-12-03/retail-1095-4x3-*`);
-  the Display dialog's Widescreen box renders at the window's own shape. Profile key `widescreen` (default 0). Scripted, smoke and benchmark runs fill the window.
-- **Dialogs keep their shape** (2026-12-03, recommended option taken in the unattended UI art run; the maintainer may
-  reverse it): on a screen wider than 4:3, retail stretches every GUI dialog sideways to the screen's aspect, whether
-  or not its Widescreen box is ticked. At 3840 × 2160 its "Quit Current Game?" box is the same size either way, about
-  1.35 × the port's width at the same height (`docs/evidence/ui-retail-2026-12-03/`). Its glyphs are not stretched. The port draws dialogs in their
-  resource shape at the UI scale and does not stretch them, so its art is not distorted. As a result, a dialog's text
-  can wrap onto more lines than in retail, and a box can look narrower. Those differences are not defects. Text that
-  overflows its box still is.
+- **Aspect as base FoC, Widescreen ticked by default** (Gabriel, 2026-12-08: "match base foc with the widescreen box
+  checked"; replaces the 2026-11-13 removal of Widescreen): the Display dialog's Widescreen box is on by default and the
+  game renders at the window's own shape. Unticked, it renders a 4:3 frame at the window's height and stretches it across
+  the whole window, as retail does (no bars, `docs/evidence/ui-retail-2026-12-03/retail-1095-4x3-*`). Profile key
+  `widescreen` (default 1). Scripted, smoke and benchmark runs render at the window's shape.
+- **Dialogs stretch as retail's** (Gabriel, 2026-12-08; reverses "Dialogs keep their shape", 2026-12-03): on a canvas
+  wider than 4:3 every GUI dialog's x and widths are stretched by (canvas aspect) / (4:3), with or without Widescreen,
+  as retail draws its 1024 x 768 dialog space across the screen (`retail-1034-video-dialog`: a 16:9 Video box about
+  1.33 x its resource width). Glyphs are not stretched (`GuiDialog::stretch_x`).
 
 ## FSR upscaling
 

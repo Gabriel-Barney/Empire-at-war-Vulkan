@@ -134,7 +134,7 @@ void profile_round_trip() {
     p.frame_cap = ui::kFrameCapDisplay;
     p.window_mode = ui::WindowMode::Borderless;  // UI5 t01 / display mode list
     p.ui_scale = 175;
-    p.widescreen = true;
+    p.widescreen = false;  // the non-default value round-trips
     p.detail = 40;
     p.gamma = 70;
     p.anti_alias = ui::kAaMsaa4;
@@ -150,16 +150,16 @@ void profile_round_trip() {
     CHECK(!q.vsync && q.vsync_mode == ui::VsyncMode::Mailbox && q.frame_cap == ui::kFrameCapDisplay);
     CHECK(q.detail == 40 && q.gamma == 70 && q.anti_alias == ui::kAaMsaa4);
     CHECK(q.advanced == p.advanced);
-    CHECK(q.window_mode == ui::WindowMode::Borderless && q.ui_scale == 175 && q.widescreen);
+    CHECK(q.window_mode == ui::WindowMode::Borderless && q.ui_scale == 175 && !q.widescreen);
     {
         const std::vector<game::DisplayMode> all{{1024, 768, 60}, {1280, 1024, 60}, {1920, 1080, 60}, {2560, 1440, 144}};
         ui::VideoSettings v;
         v.window_mode = ui::WindowMode::Windowed;
         v.ui_scale = 900;  // clamped to kUiScaleMax
-        v.widescreen = true;
+        v.widescreen = false;
         game::VideoProfile r;
         r.window_mode = ui::WindowMode::Fullscreen;
-        CHECK(game::update_video_profile(r, v, all) && r.window_mode == ui::WindowMode::Windowed && r.ui_scale == ui::kUiScaleMax && r.widescreen);
+        CHECK(game::update_video_profile(r, v, all) && r.window_mode == ui::WindowMode::Windowed && r.ui_scale == ui::kUiScaleMax && !r.widescreen);
     }
     // A partial file (hand-written) keeps the other values.
     {
@@ -173,7 +173,7 @@ void profile_round_trip() {
     CHECK(game::render_scale_value(75) == 0.75f && game::render_scale_value(100) == 1.0f && game::render_scale_value(0) == 0.25f);
     CHECK(r.mode.width == 0 && r.vsync && !r.advanced.ambient_occlusion && r.advanced.bloom);
     CHECK(r.window_mode == ui::WindowMode::Windowed && r.ui_scale == 100);  // the defaults: windowed, UI scale 100 %
-    CHECK(!r.widescreen);  // [port: Gabriel 2026-12-08] the default: retail's stretched 4:3 frame
+    CHECK(r.widescreen);  // [port: Gabriel 2026-12-08] the default: base FoC with Widescreen ticked
     // A profile from before the display mode list: "windowed=0" is Fullscreen, "windowed=1" Windowed; window_mode wins.
     for (const auto& [text, want] : {std::pair{"windowed=0\n", ui::WindowMode::Fullscreen}, std::pair{"windowed=1\n", ui::WindowMode::Windowed},
                                      std::pair{"windowed=0\nwindow_mode=borderless\nui_scale=50\n", ui::WindowMode::Borderless}}) {

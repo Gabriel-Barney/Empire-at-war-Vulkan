@@ -186,7 +186,7 @@ bool GuiDialog::focus(std::string_view id) {
 GuiRect GuiDialog::rect() const {
     GuiRect r;
     r.min = {origin_.x, origin_.y - height()};
-    r.max = {origin_.x + static_cast<float>(def_->w), origin_.y};
+    r.max = {origin_.x + static_cast<float>(def_->w) * stretch_x_, origin_.y};
     return r;
 }
 
@@ -194,9 +194,9 @@ GuiRect GuiDialog::control_rect(size_t i) const {
     const RcControl& c = *controls_[i].def;
     GuiRect r;
     const Vec2f off = controls_[i].offset, sc = controls_[i].scale;
-    r.min.x = origin_.x + static_cast<float>(c.x) + off.x;
+    r.min.x = origin_.x + (static_cast<float>(c.x) + off.x) * stretch_x_;
     r.max.y = origin_.y - static_cast<float>(c.y) + off.y;
-    r.max.x = r.min.x + static_cast<float>(c.w) * sc.x;
+    r.max.x = r.min.x + static_cast<float>(c.w) * sc.x * stretch_x_;
     r.min.y = r.max.y - static_cast<float>(c.h) * sc.y;
     return r;
 }
@@ -290,8 +290,9 @@ std::u32string GuiManager::port_text(std::u32string_view english) const {
 }
 
 void GuiManager::place(GuiDialog& d) const {
+    d.stretch_x_ = canvas_.height > 0.0f ? std::max(1.0f, canvas_.width / canvas_.height * 0.75f) : 1.0f;
     if (d.placed_) return;
-    const auto w = static_cast<float>(d.def().w);
+    const float w = static_cast<float>(d.def().w) * d.stretch_x_;
     const float h = d.height();
     if (h > canvas_.height || h > kHudBaseHeight) {
         // Menu column (taller than the base canvas; a UI-scaled canvas may be taller than the column itself): top edge, right edge on the screen's right edge (base 20.jpg at 16:9: the buttons end ~1 % from the
@@ -1731,7 +1732,7 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 }
             // [port] a left-aligned control that runs past the dialog's right edge (TR's IDC_INTERNET_DIALOG_SUBHEADER,
             // x 300 + 915 in a 965-wide IDD_SKIRMISH_STAGING_DIALOG) stops there: retail stretches the dialog sideways
-            // ("Dialogs keep their shape", docs/DECISIONS.md) and its text ends inside it; the port narrows the line to fit.
+            // and its text ends inside it; at 4:3 (no stretch, "Dialogs stretch as retail's") the port narrows the line to fit.
             GuiRect tr = r;
             if (const GuiRect dr = d.rect(); !wrap && c.def->align == TextAlign::Left && tr.min.x < dr.max.x && tr.max.x > dr.max.x)
                 tr.max.x = dr.max.x;
@@ -1943,6 +1944,7 @@ void GuiManager::build(HudDrawList& dl, double now) {
     for (auto& dp : stack_) {
         GuiDialog& d = *dp;
         const auto w = static_cast<float>(d.def().w);
+        const float k = d.stretch_x();
         const bool column = static_cast<float>(d.def().h) > canvas_.height || static_cast<float>(d.def().h) > kHudBaseHeight;
         const float base_x = column ? 0.5f * kHudBaseWidth - w : d.origin().x;
         for (size_t i = 0; i < d.size(); ++i) {
@@ -1952,8 +1954,8 @@ void GuiManager::build(HudDrawList& dl, double now) {
             for (const std::string& id : backdrop_hotspots_) hot = hot || iequals(c.def->id, id);
             if (!hot) continue;
             const float base_left = base_x + static_cast<float>(c.def->x);
-            c.scale.x = sx;
-            c.offset.x = base_left * sx - (d.origin().x + static_cast<float>(c.def->x));
+            c.scale.x = sx / k;  // control_rect multiplies x, offsets and widths by the dialog's stretch
+            c.offset.x = (base_left * sx - d.origin().x) / k - static_cast<float>(c.def->x);
             c.scale.y = column ? sy : 1.0f;
             c.offset.y = column ? static_cast<float>(c.def->y) * (1.0f - sy) : 0.0f;
         }

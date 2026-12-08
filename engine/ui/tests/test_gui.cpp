@@ -505,7 +505,16 @@ void test_placement() {
     // Widescreen: canvas widens to 1365.3 units, the column moves to the screen's right edge (base 20.jpg), units stay
     // 768 tall; the Petroglyph hotspot follows the stretched backdrop (GALAXY_MAP_PRESENTATION §5: 4:3 x x 1365.3 / 1024).
     env.gui.resize(1920, 1080);
-    CHECK(std::fabs(mm->origin().x - (0.5f * env.gui.canvas().width - 512.0f)) < 0.01f && mm->origin().y == 384.0f);
+    // [port: Gabriel 2026-12-08] as retail (retail-1034-video-dialog, Widescreen ticked): every dialog's x and widths stretch by
+    // (canvas aspect) / (4:3), 1.333 at 16:9 - the column ends on the right edge, the confirm box stays centred.
+    {
+        const float k = env.gui.canvas().width / env.gui.canvas().height * 0.75f;
+        CHECK(std::fabs(k - 4.0f / 3.0f) < 0.01f && std::fabs(mm->stretch_x() - k) < 1e-4f && std::fabs(qc->stretch_x() - k) < 1e-4f);
+        CHECK(std::fabs(mm->origin().x - (0.5f * env.gui.canvas().width - 512.0f * k)) < 0.01f && mm->origin().y == 384.0f);
+        CHECK(std::fabs(mm->rect().max.x - 0.5f * env.gui.canvas().width) < 0.01f);
+        const GuiRect qr = qc->rect();
+        CHECK(std::fabs(qr.width() - 337.0f * k) < 0.01f && std::fabs(qr.min.x + qr.max.x) < 1.01f && std::fabs(qr.height() - 144.0f) < 0.01f);
+    }
     {
         HudDrawList dl;
         env.gui.build(dl, 0.0);
