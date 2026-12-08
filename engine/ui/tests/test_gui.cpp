@@ -2650,12 +2650,22 @@ void test_galactic_hud() {
                   a.as<hud_act::RadarCameraJump>()->y == -460.0f);
             CHECK(!galactic_radar_click(GalacticRadarFit{}, {0.0f, 0.0f}, {200.0f, 200.0f}, {50.0f, -100.0f}, 7, "radar_galactic",
                                         Button::Left, a));  // no planets: no mapping
-            std::vector<GalacticPlanetInfo> moved(g.planets.begin(), g.planets.end());  // a planet past the extent has no blip
-            moved[0].position.x = 500.0f;
+            // [port] a galaxy past the extent (Thrawn's Revenge): centred on the planets' box and widened in the 380 : 460
+            // shape until every planet is inside 95% of the round radar, so every planet keeps its blip.
+            std::vector<GalacticPlanetInfo> moved(g.planets.begin(), g.planets.end());
+            moved[0].position = {1500.0f, 0.0f, 0.0f};
+            moved[1].position = {-500.0f, 0.0f, 0.0f};
+            const GalacticRadarFit wide = galactic_radar_fit(moved);
+            CHECK(wide.center.x == 500.0f && wide.center.y == 0.0f && std::fabs(wide.half_x - 1000.0f / 0.95f) < 1e-2f &&
+                  std::fabs(wide.half_y / wide.half_x - 460.0f / 380.0f) < 1e-5f && wide.shows(1500.0f, 0.0f) && wide.shows(-500.0f, 0.0f));
+            const Vec2f mid = wide.to_canvas({10.0f, 20.0f}, {200.0f, 100.0f}, 500.0f, 0.0f);
+            CHECK(mid.x == 10.0f && mid.y == 20.0f);  // the box centre at the radar's centre
+            const Vec2f back = wide.to_world({10.0f, 20.0f}, {200.0f, 100.0f}, wide.to_canvas({10.0f, 20.0f}, {200.0f, 100.0f}, 1200.0f, -300.0f));
+            CHECK(std::fabs(back.x - 1200.0f) < 1e-2f && std::fabs(back.y + 300.0f) < 1e-2f);
             GalacticHudFrame far = g;
             far.planets = moved;
             h2.build(far);
-            CHECK(h2.stats().radar_blips == 1);
+            CHECK(h2.stats().radar_blips == 2);
             h2.build(g);
         }
         {  // #1048 (g_radar_blip 0x346a10 [H]): a click on a blip names its planet in the jump; on empty radar, none
