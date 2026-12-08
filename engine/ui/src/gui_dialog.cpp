@@ -1703,6 +1703,18 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                     const bool game_face = face.size() >= 11 && std::equal(face.begin(), face.begin() + 11, "EmpireAtWar",
                                                                            [](char x, char y) { return (x | 0x20) == (y | 0x20); });
                     wrap = game_face && !c.id().starts_with("IDC_PORT_") ? w > r.width() : 0.5f * w > r.width();
+                    // [port: Gabriel 2026-12-08] ...only when the wrapped lines clear the controls under it: TR's Galactic
+                    // Conquest header (IDD_SELECT_TUTORIAL_DIALOG IDC_INTERNET_DIALOG_HEADER, 510 x 21, its list 7 units
+                    // below) is one line in retail's widened dialog; wrapped, it ran into the list. It is narrowed instead.
+                    if (wrap) {
+                        const float lines = std::ceil(w / r.width());
+                        const float bottom = r.max.y - lines * row_height(d, i);  // +Y up
+                        for (size_t j = 0; j < d.size() && wrap; ++j) {
+                            if (j == i || !d[j].visible || !d[j].def) continue;
+                            const GuiRect o = d.control_rect(j);
+                            if (o.max.y <= r.min.y + 0.5f && o.max.y > bottom && o.min.x < r.max.x && o.max.x > r.min.x) wrap = false;
+                        }
+                    }
                 }
             // [port] a left-aligned control that runs past the dialog's right edge (TR's IDC_INTERNET_DIALOG_SUBHEADER,
             // x 300 + 915 in a 965-wide IDD_SKIRMISH_STAGING_DIALOG) stops there: retail stretches the dialog sideways
