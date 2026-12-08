@@ -64,6 +64,7 @@ bool GalacticSim::buildable(PlanetIndex planet, int32_t player, uint32_t type) c
 std::vector<uint32_t> GalacticSim::buildable(PlanetIndex planet, int32_t player) const {
     std::vector<uint32_t> out;
     if (!valid_player(player) || !valid_planet(planet) || planets_[planet].owner != player) return out;
+    const QueryScan scan(*this);  // one player-wide production scan for every type
     for (uint32_t t = 0; t < rules_->types.size(); ++t)
         if (buildable(planet, player, t)) out.push_back(t);
     return out;

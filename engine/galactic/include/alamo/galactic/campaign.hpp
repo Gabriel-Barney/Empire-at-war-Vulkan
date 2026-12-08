@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -846,6 +847,33 @@ public:
     // `planet` = sum over stacking categories (ascending) of the largest value in each, over the merged player-wide
     // and planet-local tables, capped at 0.999999; the multiplier is 1 - bonus. 0 when nothing applies.
     float production_bonus(int32_t player, PlanetIndex planet, uint32_t type, bool time) const;
+    // [port] While a QueryScan lives, the galaxy-wide holder scans of production_bonus (the player's production
+    // abilities) and of the visibility fold (the player's always-on spies) run once per player and are reused. Only for
+    // a run of const queries (the sim cannot change under it): a build bar asks for hundreds of types and a galaxy map
+    // for every planet, each scan walking every object; Thrawn's Revenge's galaxy made that seconds per frame. Nested
+    // scopes keep the outer memo.
+    struct AutoSpyHolder {
+        uint32_t mask = 0;
+        PlanetIndex at = 0;
+        float range = 0.0f;  // the holder type's reach (influence range, its company units' too); <= 0: only `at`
+    };
+    struct QueryMemo {
+        // per player: the galaxy-wide production ability indices of its holders, each once
+        std::vector<std::pair<int32_t, std::vector<uint32_t>>> production;
+        // per player: its always-on spy holders (planets it owns, its live objects at every planet)
+        std::vector<std::pair<int32_t, std::vector<AutoSpyHolder>>> auto_spy;
+    };
+    class QueryScan {
+    public:
+        explicit QueryScan(const GalacticSim& g);
+        ~QueryScan();
+        QueryScan(const QueryScan&) = delete;
+        QueryScan& operator=(const QueryScan&) = delete;
+
+    private:
+        const GalacticSim& g_;
+        std::unique_ptr<QueryMemo> memo_;  // set when this scope is the outermost
+    };
     bool pays_as_you_go(int32_t player) const;
     PlayerView player_view(int32_t player) const;
 
@@ -1517,6 +1545,11 @@ private:
     // P4 sim (src/special_systems.cpp)
     const SpecialRules& special() const { return rules_->special; }
     const TypeSpecial& special_type(ObjectHandle h) const;
+    // QueryScan's memo (null outside a scope): not saved, not hashed.
+    mutable QueryMemo* query_memo_ = nullptr;
+    // The galaxy-wide production abilities (special().production indices, each once) of `player`'s holders: the planets it
+    // owns, its live objects at every planet and in every fleet. production_bonus's player-wide part; memoised in a scope.
+    void collect_player_production(int32_t player, std::vector<uint32_t>& out) const;
     bool is_hero_type(uint32_t type) const;
     bool faction_pairing(int32_t player, int32_t owner) const;  // 0x48d900
     bool special_accepts(const SpecialAbilityDef& a, ObjectHandle unit, int32_t owner, PlanetIndex planet) const;
@@ -1636,6 +1669,7 @@ private:
     uint32_t visibility_baseline(PlanetIndex planet, int32_t player) const;
     uint32_t visibility_presence(PlanetIndex planet, int32_t player) const;
     uint32_t visibility_auto_spy(PlanetIndex planet, int32_t player) const;
+    void collect_auto_spy(int32_t player, std::vector<AutoSpyHolder>& out) const;  // visibility_auto_spy's holder scan
     uint32_t visibility_expiry_frame(float seconds) const;
     bool apply_system_spy(const SpecialAbilityDef& a, ObjectHandle unit, int32_t owner, PlanetIndex planet);
     void expire_visibility(PlanetIndex planet);  // planet service 0x3fe1b0 -> 0x285e40

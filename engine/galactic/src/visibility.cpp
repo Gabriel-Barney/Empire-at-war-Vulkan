@@ -128,21 +128,49 @@ uint32_t GalacticSim::visibility_auto_spy(PlanetIndex planet, int32_t player) co
     if (!valid_player(player)) return 0;
     const Vec3 c = planets_[planet].position;
     uint32_t acc = 0;
+    const auto fold = [&](const std::vector<AutoSpyHolder>& holders) {
+        for (const AutoSpyHolder& h : holders) {
+            if ((acc | h.mask) == acc) continue;
+            if (h.at == planet) {
+                acc |= h.mask;
+                continue;
+            }
+            if (!(h.range > 0.0f)) continue;
+            const Vec3 q = planets_[h.at].position;
+            const float dx = q.x - c.x, dy = q.y - c.y, dz = q.z - c.z;
+            if (dx * dx + dy * dy + dz * dz <= h.range * h.range) acc |= h.mask;
+        }
+    };
+    if (query_memo_) {
+        auto& players = query_memo_->auto_spy;
+        auto it = std::find_if(players.begin(), players.end(), [&](const auto& e) { return e.first == player; });
+        if (it == players.end()) {
+            players.emplace_back(player, std::vector<AutoSpyHolder>{});
+            collect_auto_spy(player, players.back().second);
+            it = players.end() - 1;
+        }
+        fold(it->second);
+    } else {
+        std::vector<AutoSpyHolder> holders;
+        collect_auto_spy(player, holders);
+        fold(holders);
+    }
+    return acc;
+}
+
+void GalacticSim::collect_auto_spy(int32_t player, std::vector<AutoSpyHolder>& out) const {
+    out.clear();
+    if (!valid_player(player)) return;
     const auto consider = [&](uint32_t type, PlanetIndex at) {
         const uint32_t m = special().type(type).auto_spy_mask;
-        if (m == 0 || (acc | m) == acc) return;
-        if (at == planet) {
-            acc |= m;
-            return;
+        if (m == 0) return;
+        float r = 0.0f;
+        if (type < rules_->types.size()) {
+            r = rules_->types[type].influence_range;
+            for (const uint32_t cu : rules_->types[type].company_units)
+                if (cu < rules_->types.size()) r = std::max(r, rules_->types[cu].influence_range);
         }
-        if (type >= rules_->types.size()) return;
-        float r = rules_->types[type].influence_range;
-        for (const uint32_t cu : rules_->types[type].company_units)
-            if (cu < rules_->types.size()) r = std::max(r, rules_->types[cu].influence_range);
-        if (!(r > 0.0f)) return;
-        const Vec3 q = planets_[at].position;
-        const float dx = q.x - c.x, dy = q.y - c.y, dz = q.z - c.z;
-        if (dx * dx + dy * dy + dz * dz <= r * r) acc |= m;
+        out.push_back(AutoSpyHolder{m, at, r});
     };
     const auto obj = [&](ObjectHandle h, PlanetIndex at) {
         if (store_->alive(h) && store_->owner(h) == player) consider(static_cast<uint32_t>(store_->type(h)), at);
@@ -160,7 +188,6 @@ uint32_t GalacticSim::visibility_auto_spy(PlanetIndex planet, int32_t player) co
         for (ObjectHandle s : d.structures) obj(s, q);
         obj(d.starbase, q);
     }
-    return acc;
 }
 
 // ---- fold and accessors -----------------------------------------------------------------------------------------------
