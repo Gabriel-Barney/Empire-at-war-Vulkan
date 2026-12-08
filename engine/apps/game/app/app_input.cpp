@@ -2030,10 +2030,10 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                     resize_ui();
                     std::printf("video: UI scale %d %%\n", ui_scale_);
                 }
-                if (live_input() && a.video.widescreen != widescreen_) {  // [port: Gabriel 2026-12-08] 4:3 game area or the whole window
+                if (live_input() && a.video.widescreen != widescreen_) {  // [port: Gabriel 2026-12-08] stretched 4:3 frame or the window's shape
                     widescreen_ = a.video.widescreen;
                     rebuild_targets();
-                    std::printf("video: %s\n", widescreen_ ? "widescreen (whole window)" : "4:3 game area");
+                    std::printf("video: %s\n", widescreen_ ? "widescreen (the window's shape)" : "4:3 frame stretched to the window");
                 }
                 update_display_rate(true);
                 // t12: tried now, stored on the Yes answer of "keep these settings?" (or as the old mode on No / timeout).

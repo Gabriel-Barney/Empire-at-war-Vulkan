@@ -392,8 +392,9 @@ galactic Hor+ always applies above 4:3.
 - **Removed options** (2026-11-13): Auto Detect (thresholds were a guess) and Hardware Mouse (the game always draws its
   own cursor). Old `hardware_mouse=` lines are ignored.
 - **4:3 by default, Widescreen as the option** (Gabriel, 2026-12-08; replaces the 2026-11-13 removal of Widescreen): on a
-  window wider than 4:3 the game renders into a centred 4:3 area with black side bars; the Display dialog's Widescreen
-  box fills the whole window. Profile key `widescreen` (default 0). Scripted, smoke and benchmark runs fill the window.
+  window wider than 4:3 the game renders a 4:3 frame at the window's height and stretches it across the whole window, as
+  retail does with Widescreen unticked (no bars; world and UI look wide, `docs/evidence/ui-retail-2026-12-03/retail-1095-4x3-*`);
+  the Display dialog's Widescreen box renders at the window's own shape. Profile key `widescreen` (default 0). Scripted, smoke and benchmark runs fill the window.
 - **Dialogs keep their shape** (2026-12-03, recommended option taken in the unattended UI art run; the maintainer may
   reverse it): on a screen wider than 4:3, retail stretches every GUI dialog sideways to the screen's aspect, whether
   or not its Widescreen box is ticked. At 3840 × 2160 its "Quit Current Game?" box is the same size either way, about

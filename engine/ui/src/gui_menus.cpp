@@ -1522,7 +1522,7 @@ void FrontEnd::fill_video(GuiDialog& d) {
     d.set_items("IDC_PORT_UI_SCALE", percent_items(*gui_, kUiScaleChoices), static_cast<int32_t>(ui_scale_row(v.ui_scale)));
     // [port: Gabriel 2026-11-13] the shipped "V-sync enabled" check is gone: the V-Sync Mode list's Off row turns it off.
     d.show("IDC_VSYNC_ENABLED", false);
-    d.set_checked("IDC_WIDESCREEN", v.widescreen);  // [port: Gabriel 2026-12-08] off: the game in a 4:3 area (black side bars); on: the whole window
+    d.set_checked("IDC_WIDESCREEN", v.widescreen);  // [port: Gabriel 2026-12-08] off: a 4:3 frame stretched across the window (retail); on: the window's own shape
     d.show("IDC_HARDWARE_MOUSE", false);  // [port: Gabriel 2026-11-13] the option is gone: the game always draws its own cursor
     // [port: Gabriel] Display / Graphics split: this dialog is Display. Anti-Aliasing and Detail Level (and the Advanced and
     // Auto Detect buttons) belong to Graphics: their rows are hidden and the rows under them move up into the space.
