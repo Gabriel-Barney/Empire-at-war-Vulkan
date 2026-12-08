@@ -703,6 +703,9 @@ void App::end_load_intro_frame() {
 void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPlanetInfo>& planets) {
     const uint32_t w = targets_.width, h = targets_.height;
     const galactic::GalacticSim* g = galaxy();
+    // Presentation reads only: the visibility / production holder scans run once per player for the whole HUD build.
+    std::optional<galactic::GalacticSim::QueryScan> scan;
+    if (g) scan.emplace(*g);
     f.view = ui::make_view(gview_.camera_params(w, h), w, h);
     f.objectives_open = story_present_.objectives_shown();  // ENABLE_OBJECTIVE_DISPLAY
     planets.clear();

@@ -18,6 +18,7 @@
     CHECKED(rules_, "start(): write() stores the type count, read() refuses another") \
     CHECKED(store_, "the session's object store (restored first): handles are saved as object ids") \
     REBUILT(rng_, "the session's random stream (saved by the session)") \
+    DERIVED(query_memo_, "QueryScan scratch: null outside a scope of const queries") \
     REBUILT(pf_, "the host's ParallelFor") \
     CHECKED(map_, "start(): write() stores the route count, read() refuses another") \
     REBUILT(graph_, "start(): the planet graph of the map") \
