@@ -2495,7 +2495,25 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                          }, 3100});
             s.push_back(step_shot("game_campaign_transit.png"));
         }
-        add_pause_steps(s);  // galactic pause / resume
+        // Galactic pause / resume. An AI attack's battle prompt (Thrawn's Revenge attacks in the first minutes) is
+        // answered first, and the Pause key pressed again every 120 frames the session is not paused (the prompt took
+        // the first press); in the vanilla smoke the first press pauses within a few frames, so the steps run as before.
+        const size_t pause_at = s.size();
+        add_pause_steps(s);
+        s[pause_at] = answer_ai_attacks(std::move(s[pause_at]));
+        {
+            auto frames = std::make_shared<int>(0);
+            ScriptStep& w = s[pause_at + 1];
+            w = answer_ai_attacks({w.name, [frames, run = std::move(w.run)](AppProbe& a, ui::InputFrame& f) {
+                                       if (run(a, f)) return true;
+                                       if (++*frames % 120 == 0 && !a.choice_open()) {
+                                           f.keys_down.set(ui::vk::kPause);
+                                           f.keys_pressed.set(ui::vk::kPause);
+                                       }
+                                       return false;
+                                   },
+                                   w.timeout_frames});
+        }
         s.push_back(step_encyclopedia("encyclopedia over a planet"));
         s.push_back(step_shot("game_campaign_encyclopedia.png"));
         // the fleet steps below (hops, attacks, the battle, the second attack and its auto-resolve) need a fleet of
