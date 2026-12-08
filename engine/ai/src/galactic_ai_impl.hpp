@@ -359,6 +359,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // changed player). The stagger ordinal comes from cfg.players, which must already list the player.
     std::unique_ptr<PlayerAi> make_player(int32_t player, const AiPlayerTypeDef* type, int32_t difficulty,
                                           std::vector<std::string>* diagnostics);
+    void on_retreat(ObjectHandle sender);  // retreat signal 0x1b -> the TF handler 0x6cf810
     void install_sim_hooks();          // the income / production-service / installment hooks (once, first AI player)
     void retire_player(int32_t player);  // ends the player's plans, PotentialPlans and free-store moves
     const gal::TypeInfo* type_info(uint32_t t) const { return t < sim.rules().types.size() ? &sim.rules().types[t] : nullptr; }

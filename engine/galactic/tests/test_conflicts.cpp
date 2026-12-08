@@ -1145,6 +1145,8 @@ void test_human_retreat_after_battle() {
         got = r;
         return true;
     };
+    std::vector<ObjectHandle> signalled;  // retreat signal 0x1b: raised on each fleet that leaves (0x2ba6c0)
+    w.sim.set_retreat_hook([&signalled](ObjectHandle sender) { signalled.push_back(sender); });
     w.arrive_at_b();
     CHECK(w.cm->battle_active());
     if (got.forces.size() != 2 || got.forces[1].start.empty()) return;
@@ -1154,9 +1156,14 @@ void test_human_retreat_after_battle() {
     w.cm->finish_battle(res);
     const std::vector<uint32_t> f = w.sim.fleets_at(rB, pUnder);
     bool moving_to_c = false;
+    std::vector<ObjectHandle> retreated;
     for (const FleetState& fl : w.sim.fleets())
-        if (fl.alive && fl.owner == pUnder && fl.moving && fl.to == rA) moving_to_c = true;
+        if (fl.alive && fl.owner == pUnder && fl.moving && fl.to == rA) {
+            moving_to_c = true;
+            retreated.push_back(fl.object);
+        }
     CHECK(moving_to_c);
+    CHECK(signalled == retreated);
     int retreat_events = 0;
     for (const GalacticEvent& e : w.sim.events()) retreat_events += e.kind == GalacticEventKind::BattleRetreat;
     CHECK(retreat_events == 0);  // R = -1: the loser's fleets retreat without a retreat event
