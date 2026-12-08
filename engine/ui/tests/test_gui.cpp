@@ -1699,6 +1699,15 @@ void test_load_screen() {
     CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, titled));
     d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
     CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->text.empty());
+    // 0x8f6c0 returns at once without a battle planet (TR's skirmish maps that name none): the rc's text and images stay.
+    LoadScreenInfo nowhere;
+    nowhere.place = false;
+    nowhere.planet_name = U"Hoth";
+    nowhere.planet_icon = "i_planet_hoth.tga";
+    CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, nowhere));
+    d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
+    CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->text == U"current planet name" && d->get("IDC_PLANET_ICON")->image.empty() &&
+          d->get("IDC_PROGRESS_SOLO")->visible && !d->get("IDC_PROGRESS0")->visible);
     ls.close();
     // #1104: Esc while the load screen reads "Loading..." used to reach FrontEnd::on_cancel, whose generic pop() closed the
     // load dialog: LoadScreen then lost it and never posted Begin, so the story never started (a frozen battle view). The
