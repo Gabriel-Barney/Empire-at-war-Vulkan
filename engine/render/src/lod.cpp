@@ -23,8 +23,13 @@ int choose_lod(int max_lod_index, float detail) {
 int mesh_alt_index(std::string_view n) {
     for (size_t i = 0; i + 5 <= n.size(); ++i) {
         if (n[i] == '_' && ascii_to_upper(n[i + 1]) == 'A' && ascii_to_upper(n[i + 2]) == 'L' &&
-            ascii_to_upper(n[i + 3]) == 'T' && std::isdigit(static_cast<unsigned char>(n[i + 4])))
-            return n[i + 4] - '0';
+            ascii_to_upper(n[i + 3]) == 'T' && std::isdigit(static_cast<unsigned char>(n[i + 4]))) {
+            // every digit: Thrawn's Revenge's organiser board has land_art_ALT0..ALT48 (Zoomed_Terrain_Index up to 47);
+            // one digit read land_art_ALT11 as alternate 1, and alternate 11 drew nothing.
+            int v = 0;
+            for (size_t k = i + 4; k < n.size() && k < i + 7 && std::isdigit(static_cast<unsigned char>(n[k])); ++k) v = v * 10 + (n[k] - '0');
+            return v;
+        }
     }
     return -1;
 }
