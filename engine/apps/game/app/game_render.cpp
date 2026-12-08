@@ -510,6 +510,11 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         table_.build(data.types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get(), env);
     }
     table_.set_owner_colours(session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish.colors : std::vector<uint8_t>{});  // p4uia t02
+    if (const galactic::GalacticSim* g = session.galaxy()) {  // player id -> faction, for the neutral-owner colour
+        std::vector<uint32_t> factions;
+        for (const auto& p : g->players()) factions.push_back(p.faction);
+        table_.set_owner_factions(std::move(factions));
+    }
     builder_ = std::make_unique<render::SimInstanceBuilder>(table_, gpu.resolver.get());
     // #732 Faction.Bribed_Color (0x3a0c20 [H]): per player its faction's colour (0..255 -> 0..1, as Stealth_Color [M]);
     // FoC Underworld 155, 153, 119, 255. A player whose faction has none: no entry beyond white.

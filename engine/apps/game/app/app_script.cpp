@@ -2226,8 +2226,11 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_select_row("IDD_SKIRMISH_STAGING_DIALOG", "IDC_STAGING_MAP_LIST", [](AppProbe& a) {
             // The first land map by name (the old list's first land row): its row in the staging list as the front end sorted it;
             // else the first land row of the Official tab.
+            // ALAMO_SMOKE_LAND_MAP=<map file name> picks that map instead (a mod's map to look at).
             const std::vector<std::string> land = skirmish_land_maps(a.data());
-            int32_t row = land.empty() ? -1 : a.ui().front.skirmish_map_row(land.front());
+            const char* want = std::getenv("ALAMO_SMOKE_LAND_MAP");
+            int32_t row = want && *want ? a.ui().front.skirmish_map_row(want) : -1;
+            if (row < 0) row = land.empty() ? -1 : a.ui().front.skirmish_map_row(land.front());
             if (row < 0 && a.skirmish_catalog())
                 for (const SkirmishMapEntry& e : skirmish_map_rows(*a.skirmish_catalog(), false))
                     if (e.kind == 1 && row < 0) row = a.ui().front.skirmish_map_row(e.map);

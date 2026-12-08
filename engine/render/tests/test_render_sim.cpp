@@ -495,6 +495,12 @@ static void test_synthetic(const render::SyntheticSimWorld& w) {
         const materials::float4 d2 = table.team_color(2, table[frig], idx);
         CHECK(d2.x == table.palette()[2].x);
         table.set_owner_display_colors({});
+        // set_owner_factions: the neutral check reads the owner's faction, not faction[owner] (a skirmish's Neutral player
+        // sits after the slots: Thrawn's Revenge's player 2 is the Neutral faction 3).
+        const std::vector<uint32_t> skirmish{0, 1, 3, 4};
+        CHECK(render::snapshot_owner_faction(2, skirmish) == 3 && render::snapshot_owner_faction(3, skirmish) == 4);
+        CHECK(render::snapshot_owner_faction(6, skirmish) == 6 && render::snapshot_owner_faction(-1, skirmish) == -1);
+        CHECK(render::snapshot_owner_faction(2, {}) == 2);
     }
 
     // Read-only: CRC logs with and without the render side after every tick.
