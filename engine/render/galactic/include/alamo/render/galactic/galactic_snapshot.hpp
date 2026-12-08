@@ -68,6 +68,7 @@ struct GalacticTypeInfo {
     bool in_midforeground = false;
     bool loop_idle = false;       // Loop_Idle_Anim_00
     float idle_rate = 1.0f;       // Idle_Anim_00_Rate_Mod
+    bool no_distance_fade = false;  // Exclude_From_Distance_Fade (GalacticSceneBuilder::distance_fade_alpha)
 };
 
 class GalacticTypeTable {

@@ -50,6 +50,9 @@ void GalacticTypeTable::build(const GameObjectTypes& types) {
         ti.in_midground = yes(data::trim(type_text(types, t, "In_Midground")));
         ti.in_midforeground = yes(data::trim(type_text(types, t, "In_Midforeground")));
         ti.loop_idle = yes(data::trim(type_text(types, t, "Loop_Idle_Anim_00")));
+        // ledger: consumes GameObjectType.Exclude_From_Distance_Fade
+        ti.no_distance_fade = types.get_bool(t, "Exclude_From_Distance_Fade") ||
+                              yes(data::trim(type_text(types, t, "Exclude_From_Distance_Fade")));
         const std::string rate(data::trim(type_text(types, t, "Idle_Anim_00_Rate_Mod")));
         if (!rate.empty()) {
             const float r = std::strtof(rate.c_str(), nullptr);

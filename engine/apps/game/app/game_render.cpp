@@ -273,6 +273,7 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
         sel.eye = {cam->eye.x, cam->eye.y, cam->eye.z};
         sel.target = {cam->target.x, cam->target.y, cam->target.z};
         sel.up = {cam->up.x, cam->up.y, cam->up.z};
+        sel.camera = true;
     }
     // #1027 the pending-battle planet's colour cycle, its phase from the moment of the banner (wall time).
     if (battle_planet_ != cycle_planet_) {
