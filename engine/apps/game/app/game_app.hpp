@@ -619,7 +619,12 @@ private:
     // [port: Gabriel] Options > Video > UI Scale in percent (live play: the profile's, 100 at first start); 0 in scripted /
     // smoke / benchmark runs, which keep the original fitted UI so their captures do not depend on the window size.
     int32_t ui_scale_ = 0;
-    void resize_ui();  // the GUI, both HUDs and the side panels to the window size at ui_scale_
+    void resize_ui();  // the GUI, both HUDs and the side panels to the game area at ui_scale_
+    // [port: Gabriel 2026-12-08] Options > Video > Widescreen: off (the default in live play) keeps the game in a 4:3 area
+    // centred in a wider window, black bars at the sides; on, or any scripted / smoke / benchmark run, fills the window.
+    bool widescreen_ = true;
+    GameViewRect view() const { return game_view_rect(win_.width(), win_.height(), widescreen_); }
+    void rebuild_targets();  // the frame targets and the UI canvas to view()
     uint64_t video_applies_ = 0;
     bool menu_dialog_open() const override;  // the in-game menu or one of its option / save / load / quit dialogs is open
     uint32_t sell_object_ = 0;          // #477: the object whose tactical_sell button is open (0 = none)

@@ -18,14 +18,24 @@ ui::InputFrame App::idle_frame() const {
 
 // ------------------------------------------------------------------------------------------------ render
 void App::resize_ui() {
-    ui_.resize(win_.width(), win_.height(), ui_scale_);
+    const GameViewRect v = view();
+    ui_.resize(v.width, v.height, ui_scale_);
     // The side panels (hero / market / slice / sabotage / corruption / hack) follow the same canvas; their shells re-anchor.
     const float s = static_cast<float>(ui_scale_) / 100.0f;
     for (ui::HudPanel* p : panels()) {
         p->set_ui_scale(s);
-        p->resize(win_.width(), win_.height());
+        p->resize(v.width, v.height);
         if (panel_shells_ok_) panel_shells_.apply(p->layout());
     }
+}
+
+void App::rebuild_targets() {
+    const GameViewRect v = view();
+    gpu_.ring.wait_idle();
+    targets_.destroy(gpu_.alloc);
+    if (!targets_.create(gpu_.alloc, gpu_.ring.frames_in_flight(), v.width, v.height))
+        std::printf("video: frame targets %ux%u not created\n", v.width, v.height);
+    resize_ui();
 }
 
 bool App::present_settled() const {
@@ -385,12 +395,21 @@ bool App::render_frame() {
     // Present: blit the frame into the swapchain image; optional readback for a PNG.
     const VkImage sw = sc_.image(image);
     rhi::cmd_barrier(fn, cmd, rhi::transition(sw, rhi::ImageState::Undefined, rhi::ImageState::TransferDst));
+    const VkExtent2D sx = sc_.extent();
+    const GameViewRect gv = game_view_rect(sx.width, sx.height, widescreen_);
+    if (gv.width != sx.width || gv.height != sx.height) {  // 4:3 game area: black side bars
+        const VkClearColorValue black{};
+        const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        fn.vkCmdClearColorImage(cmd, sw, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+        rhi::cmd_barrier(fn, cmd, rhi::transition(sw, rhi::ImageState::TransferDst, rhi::ImageState::TransferDst));
+    }
     VkImageBlit2 region{};
     region.sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2;
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
-    region.dstOffsets[1] = {static_cast<int32_t>(sc_.extent().width), static_cast<int32_t>(sc_.extent().height), 1};
+    region.dstOffsets[0] = {static_cast<int32_t>(gv.x), static_cast<int32_t>(gv.y), 0};
+    region.dstOffsets[1] = {static_cast<int32_t>(gv.x + gv.width), static_cast<int32_t>(gv.y + gv.height), 1};
     VkBlitImageInfo2 bi{};
     bi.sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2;
     bi.srcImage = slot.color.handle;
@@ -474,9 +493,7 @@ void App::frame() {
     if (win_.take_resized() && win_.width() > 0 && win_.height() > 0) {
         gpu_.ring.wait_idle();
         sc_.recreate(win_.width(), win_.height());
-        targets_.destroy(gpu_.alloc);
-        targets_.create(gpu_.alloc, gpu_.ring.frames_in_flight(), win_.width(), win_.height());
-        resize_ui();
+        rebuild_targets();
     }
     // 1. Input (script frames replace the window in smoke runs).
     ui::InputFrame raw;
@@ -515,6 +532,11 @@ void App::frame() {
         if (ui::capture_input(win_, now_s_, dt_).keys_pressed.test(ui::vk::kEscape) && !opt_.hidden) bench_cancel();
     } else {
         raw = ui::capture_input(win_, now_s_, dt_);
+        // 4:3 game area: the mouse in game-area pixels, held at its edge over the side bars (edge scrolling still works there).
+        if (const GameViewRect v = view(); v.x || v.y) {
+            raw.mouse_x = std::clamp(raw.mouse_x - static_cast<int32_t>(v.x), 0, static_cast<int32_t>(v.width) - 1);
+            raw.mouse_y = std::clamp(raw.mouse_y - static_cast<int32_t>(v.y), 0, static_cast<int32_t>(v.height) - 1);
+        }
     }
     if (raw.keys_pressed.test(kVkF11)) {  // the frame-time overlay; the key is not passed on
         overlay_.set_shown(!overlay_.shown(), opt_.profile);
