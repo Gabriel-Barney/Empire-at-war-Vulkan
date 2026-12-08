@@ -524,8 +524,14 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
                 if (ch >= U'a' && ch <= U'z') ch = static_cast<char32_t>(ch - U'a' + U'A');
             // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q2): the size class's Alternate_Font_Name entry (FoC Medium / Medium /
             // Bold) at the component's own point size; out of range keeps Font_Name.
+            // The component's Scale applies to its text (0x3492e0 / 0x34c8e0 [H], as button_text_style): FoC's 1.0,
+            // Thrawn's Revenge's 0.8.
+            const float scale = c->scale > 0.0f ? c->scale : 1.0f;
             const std::string alt = alternate_font_entry(c->alternate_font_name, p.label_class);
-            const int32_t lf = alt.empty() || !fonts_ ? -1 : fonts_->component_font(alt, c->font_point_size, FontUse::Button, canvas_.font_height());
+            const int32_t lf = !fonts_ ? -1
+                               : !alt.empty() ? fonts_->component_font(alt, c->font_point_size * scale, FontUse::Button, canvas_.font_height())
+                               : scale != 1.0f ? fonts_->component_font(c->font_name, c->font_point_size * scale, FontUse::Text, canvas_.font_height())
+                                               : -1;
             text_at(name_, upper, {at.x + o.x, at.y + o.y}, 0, alpha, &p.owner_color, false, lf);
         }
         if (!p.fogged) {
