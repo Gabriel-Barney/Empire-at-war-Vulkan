@@ -1704,7 +1704,13 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                                                                            [](char x, char y) { return (x | 0x20) == (y | 0x20); });
                     wrap = game_face && !c.id().starts_with("IDC_PORT_") ? w > r.width() : 0.5f * w > r.width();
                 }
-            draw_text(dl, layer, d, i, c.text, r, c.def->align, wrap, false, !c.enabled);
+            // [port] a left-aligned control that runs past the dialog's right edge (TR's IDC_INTERNET_DIALOG_SUBHEADER,
+            // x 300 + 915 in a 965-wide IDD_SKIRMISH_STAGING_DIALOG) stops there: retail stretches the dialog sideways
+            // ("Dialogs keep their shape", docs/DECISIONS.md) and its text ends inside it; the port narrows the line to fit.
+            GuiRect tr = r;
+            if (const GuiRect dr = d.rect(); !wrap && c.def->align == TextAlign::Left && tr.min.x < dr.max.x && tr.max.x > dr.max.x)
+                tr.max.x = dr.max.x;
+            draw_text(dl, layer, d, i, c.text, tr, c.def->align, wrap, false, !c.enabled);
             break;
         }
         case GuiGadgetType::Frame:
