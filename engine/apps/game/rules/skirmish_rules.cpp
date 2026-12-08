@@ -226,6 +226,19 @@ std::string battle_load_map_icon(std::string_view map) {
     return name + ".dds";
 }
 
+SkirmishMapLabel skirmish_map_label(std::string_view map) {
+    std::string stem(map);
+    for (const char* cut : {".t", ".T"})
+        if (const size_t p = stem.find(cut); p != std::string::npos) stem.resize(p);
+    if (const size_t s = stem.find_last_of("\\/"); s != std::string::npos) stem = stem.substr(s + 1);
+    ascii_upper_in_place(stem);
+    SkirmishMapLabel l;
+    if (stem.empty()) return l;
+    l.key = "MN" + stem;
+    l.fallback = stem.substr(0, 16);
+    return l;
+}
+
 uint32_t skirmish_galaxy_planet(const galactic::GalacticRules& rules, std::string_view map, bool land, std::string_view map_planet) {
     const auto usable = [&](uint32_t t) {
         const galactic::TypeInfo& p = rules.types[t];

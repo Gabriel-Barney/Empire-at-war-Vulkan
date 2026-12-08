@@ -134,6 +134,15 @@ std::string skirmish_map_planet_type(const galactic::GalacticRules& rules, std::
 // dropped and the extension (if any) replaced by .dds ("Data\Art\Maps\_MP_SPACE_THEMAW.TED" -> "_MP_SPACE_THEMAW.dds").
 // "" for an empty name. The caller hides the picture when the texture does not exist, as retail does.
 std::string battle_load_map_icon(std::string_view map);
+// The tactical HUD's Text_Planet_tactical (HUD component 8) in a battle with no planet object, i.e. a skirmish: the HUD text
+// refresh 0x316260 [H]. stem = `map` cut at its first ".t" / ".T", then the part after the last '\' ([port] or '/'). The label
+// is the text of `key` = "MN" + upper(stem) ("Data\Art\Maps\_MP_LAND_TR_TEMPSNOW.TED" -> MN_MP_LAND_TR_TEMPSNOW, Thrawn's
+// Revenge's "Alderaan Attack"; vanilla MN_MP_LAND_BESPIN "Bespin"), else `fallback` = upper(stem) cut to 16 characters.
+struct SkirmishMapLabel {
+    std::string key;
+    std::string fallback;
+};
+SkirmishMapLabel skirmish_map_label(std::string_view map);
 // modc t19 [port] (retail has no skirmish galaxy: it loads the map directly; the port hosts a skirmish as a galactic hop
 // onto a planet of this type). The planet type of the skirmish galaxy, as a type index of `rules`, from the data only:
 //   1. the map's planet type (skirmish_map_planet_type) when it is usable,
