@@ -2561,7 +2561,20 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_shot("game_campaign_galactic_after.png"));
         // GALACTIC_DIALOGS §3.1: a second attack answered Auto-Resolve - resolved at once (no progress dialog), the red
         // result line, then the battle-end screen.
-        s.push_back(step_galactic_attack());
+        // A prompt for one of our own attacks already up (Thrawn's Revenge: the first fleet went on past the battle to its
+        // target, Emberlene) is the one answered: a new order would move that fleet out of its pending conflict.
+        {
+            ScriptStep attack = step_galactic_attack();
+            s.push_back({attack.name, [run = std::move(attack.run)](AppProbe& a, ui::InputFrame& f) {
+                             const galactic::ConflictInfo* c = a.choice_open() && a.session() ? a.session()->conflict_head() : nullptr;
+                             if (c && c->attacker == a.local_player()) {
+                                 std::printf("script: our own attack's battle prompt is up: answered instead of a new attack\n");
+                                 return true;
+                             }
+                             return run(a, f);
+                         },
+                         attack.timeout_frames});
+        }
         s.push_back(step_wait("battle prompt shown again", [](AppProbe& a) { return a.choice_open(); }, 6000));
         s.push_back(step_wait("Auto-Resolve", [](AppProbe& a) {
             const ui::HudAction act(ui::hud_act::BattleAutoResolve{});
