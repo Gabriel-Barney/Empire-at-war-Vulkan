@@ -417,7 +417,40 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     // ---- 1. a custom campaign, the in-game menu, Save "smoke_main" ----
     s.push_back(step_click_control(kMainMenu, "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES"));
     s.push_back(step_click_control("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_CUSTOM_CAMPAIGN_BUTTON"));
-    s.push_back(step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON"));
+    // ALAMO_SMOKE_CAMPAIGN_SET=<campaign> (one campaign of any custom, New Campaign or tutorial set, e.g. Thrawn's
+    // Revenge's KnownLarge_Era_1_Empire): the staging dialog's StartCampaign action for that campaign in place of the
+    // Play button (a mod's story campaign saved and loaded with its Lua plots). Unset or no such campaign: Play.
+    {
+        ScriptStep play = step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON");
+        auto chosen = std::make_shared<int>(-1);  // -1 not decided, 0 Play, 1 the chosen campaign started
+        s.push_back({play.name, [chosen, run = std::move(play.run)](AppProbe& a, ui::InputFrame& f) {
+                         if (*chosen < 0) {
+                             const std::string want = env_or_empty("ALAMO_SMOKE_CAMPAIGN_SET");
+                             *chosen = 0;
+                             if (!want.empty() && top_is(a, "IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG")) {
+                                 const ui::CampaignMenu menu = ui::build_campaign_menu(a.data().db);
+                                 for (const auto* list : {&menu.custom, &menu.story, &menu.tutorials})
+                                     for (const auto& set : *list)
+                                         for (const ui::CampaignChoice& c : set.factions)
+                                             if (*chosen == 0 && ascii_iequals(c.campaign, want)) {
+                                                 std::printf("script: saveload smoke plays %s (%s)\n", c.campaign.c_str(), c.faction.c_str());
+                                                 ui::MenuAction act;
+                                                 act.kind = ui::MenuAction::Kind::StartCampaign;
+                                                 act.campaign = c.campaign;
+                                                 act.faction = c.faction;
+                                                 a.menu_action(act);
+                                                 *chosen = 1;
+                                             }
+                                 if (*chosen == 0) a.control().notes.push_back("ALAMO_SMOKE_CAMPAIGN_SET " + want + ": no such campaign, Play kept");
+                             } else if (!want.empty()) {
+                                 *chosen = -1;  // the staging dialog is not up yet
+                                 return false;
+                             }
+                         }
+                         return *chosen == 1 || run(a, f);
+                     },
+                     play.timeout_frames});
+    }
     s.push_back(step_wait("galactic map", [](AppProbe& a) { return a.screen() == Screen::Galactic; }, 600));
     close_auto_holocron(s);
     s.push_back(step_ticks("galaxy runs", 30));
