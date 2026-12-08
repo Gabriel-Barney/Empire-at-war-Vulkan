@@ -2219,6 +2219,10 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         gate_steps(s, next_from, skipped);
     };
     if (opt.smoke == "land") {  // land skirmish: the first land map of the list (rows after the space maps)
+        if (env_or_empty("ALAMO_SMOKE_SCREENS") == "1") {  // the single-player menu (a mod's title, its wrap)
+            s.push_back(step_wait("single player menu open", [](AppProbe& a) { return a.ui().gui.find("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG") != nullptr; }, 600));
+            s.push_back(step_shot("game_land_single_player_menu.png"));
+        }
         s.push_back(step_click_control("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_SKIRMISH_GAMES_BUTTON"));
         // the Land game type (its row, the rows are sorted by text).
         s.push_back(step_select_game_type(ui::kSkirmishGameLand));
