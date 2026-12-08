@@ -2146,13 +2146,13 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         // the buy screen is a [port] feature (SKIRMISH_SETUP §2.7: retail has none); a faction with nothing to buy
         // (Age of Legends' list-header faction) passes it with nothing bought instead of stopping the smoke.
         auto empty = std::make_shared<bool>(false);
-        auto skipped = std::make_shared<bool>(false);  // no buy screen (free starting units off): nothing to click
+        auto skipped = std::make_shared<bool>(false);  // no buy screen (free starting units off, or a mod): nothing to click
         s.push_back({"buy list read", [empty, skipped, space_buy](AppProbe& a, ui::InputFrame&) {
                          if (!a.ui().gui.find(ui::dlg::kBuyUnits)) {
                              if (!a.session()) return false;
                              *empty = *skipped = true;
-                             a.control().notes.push_back("no buy screen (free starting units off): the slots start without forces");
-                             std::printf("script: buy screen skipped - free starting units off\n");
+                             a.control().notes.push_back("no buy screen (free starting units off, or a mod is loaded)");
+                             std::printf("script: buy screen skipped - free starting units off, or a mod\n");
                              return true;
                          }
                          // a row counts when it is affordable and, in the space smoke, can move (Max_Speed > 0);

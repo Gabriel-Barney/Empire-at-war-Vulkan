@@ -479,7 +479,9 @@ Retail's row placement and its valid-move test `0x3f0010` are not read. While an
   that event at startup is not traced. The per-language splash rows are already out of scope (`docs/xml-scope.md`).
 - **Pre-battle skirmish buy screen kept** (Gabriel, 2026-11-04): the port keeps its buy-units screen between skirmish
   staging and Start Game, although retail single-player skirmish has none (its buy dialog opens only inside a battle).
-  Its list follows retail's filter. Revisit if the in-battle buy dialog is built.
+  Its list follows retail's filter. Revisit if the in-battle buy dialog is built. Vanilla only (Gabriel, 2026-12-08): with
+  a mod loaded the screen is skipped and the slots start with the mod's default forces, as in retail (Thrawn's Revenge
+  playtest finding 5).
 - **Screenshot files** (lane-3 run, 2026-11-24, #466; ratified by Gabriel, 2026-12-01): the screenshot key keeps
   retail's name `EAW_<YYYYMMDD>_<HHMMSScc>` and `ScreenShots` folder, but writes a PNG (the port's capture path
   already encodes PNG; retail writes TGA) into a folder beside the saves, not under the game's working folder (the
