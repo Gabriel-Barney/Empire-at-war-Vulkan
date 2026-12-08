@@ -5,3 +5,6 @@ if(NOT WIN32)
 endif()
 add_executable(framegrab framegrab.cpp)
 target_link_libraries(framegrab PRIVATE alamo_render alamo_engine_flags mfplat mfreadwrite mfuuid propsys ole32)
+# bikframes: decoded frames of a Bink movie (the engine's decoder) as PNGs with their alpha.
+add_executable(bikframes bikframes.cpp)
+target_link_libraries(bikframes PRIVATE alamo_video alamo_render alamo_engine_flags)
