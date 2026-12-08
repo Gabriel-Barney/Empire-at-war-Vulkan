@@ -284,6 +284,7 @@ const char* kRadarTypes = R"(<?xml version="1.0"?>
  <SpaceProp Name="Radar_Field"><Is_Visible_On_Radar>Yes</Is_Visible_On_Radar><Is_Asteroid_Field>Yes</Is_Asteroid_Field></SpaceProp>
  <SpaceProp Name="Radar_Nebula"><Is_Visible_On_Radar>Yes</Is_Visible_On_Radar><Is_Nebula>Yes</Is_Nebula></SpaceProp>
  <SpaceProp Name="Radar_Storm"><Is_Visible_On_Radar>Yes</Is_Visible_On_Radar><Is_Ion_Storm>Yes</Is_Ion_Storm></SpaceProp>
+ <SpaceUnit Name="Radar_Iconed"><Radar_Icon_Name>i_radar_isd.tga</Radar_Icon_Name><Radar_Icon_Size>0.1 0.08</Radar_Icon_Size></SpaceUnit>
 </Radar>
 )";
 
@@ -310,6 +311,13 @@ void test_radar_blip_types() {
     CHECK(!ui::radar_blip_shown(u, rock, false) && ui::radar_blip_shown(u, ship, false) && ui::radar_blip_shown(u, ship, true));
     CHECK(ui::radar_blip_shown(u, shy, false) && !ui::radar_blip_shown(u, shy, true));
     CHECK(!ui::radar_blip_shown(u, field, false) && !ui::radar_blip_shown(u, nebula, false) && !ui::radar_blip_shown(u, storm, false));
+    // the GameObjectType ctor (0x368459 / 0x368b7e): an unset Radar_Icon_Name is i_radar_default_blip.tga, an unset
+    // Radar_Icon_Size 0.05 0.05; a set name and size are kept.
+    const ui::HudTypeInfo* iconed = info("Radar_Iconed");
+    CHECK(iconed);
+    if (!iconed) return;
+    CHECK(ship->radar_icon == "i_radar_default_blip.tga" && ship->radar_icon_size.x == 0.05f && ship->radar_icon_size.y == 0.05f);
+    CHECK(iconed->radar_icon == "i_radar_isd.tga" && iconed->radar_icon_size.x == 0.1f && iconed->radar_icon_size.y == 0.08f);
 }
 
 }  // namespace
