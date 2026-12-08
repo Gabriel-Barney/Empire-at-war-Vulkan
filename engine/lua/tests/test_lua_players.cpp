@@ -172,6 +172,7 @@ struct Galaxy {
                   "<Hyperspace_Speed>1.0</Hyperspace_Speed></SpaceUnit>\n"
                   "<GroundInfantry Name=\"Trooper_T\"><CategoryMask>Infantry</CategoryMask>"
                   "<AI_Combat_Power>50</AI_Combat_Power><Affiliation>Rebel, Empire</Affiliation></GroundInfantry>\n"
+                  "<Container Name=\"Galactic_Fleet\"><Behavior>FLEET</Behavior></Container>\n"
                   "<SpaceUnit Name=\"Hero_Ship_T\"><CategoryMask>Frigate</CategoryMask><Is_Named_Hero>Yes</Is_Named_Hero>"
                   "<Hyperspace>Yes</Hyperspace><Hyperspace_Speed>1.0</Hyperspace_Speed></SpaceUnit>\n"
                   // P4 lua: a galactic saboteur hero and a unit with a Black Market gated unit ability.
@@ -905,6 +906,10 @@ void test_galactic_ops() {
                   "n2 = PA.Get_Contained_Object_Count() h1 = Fleet.Contains_Hero() h2 = PA.Contains_Hero() h3 = Tr.Contains_Hero() "
                   "hl = table.getn(Fleet.Get_Contained_Heroes()) hn = Fleet.Get_Contained_Heroes()[1] == Hero "
                   "ct = Fleet.Contains_Object_Type(Find_Object_Type('Hero_Ship_T'))") == "");
+    // A fleet's type is Galactic_Fleet (TR ChangeOwnerUtilities is_in_company: a unit in a fleet is in no company).
+    CHECK(run(vm, "ft = Fleet.Get_Type() == Find_Object_Type('Galactic_Fleet') "
+                  "co = F1.Get_Parent_Object().Get_Type() ~= Find_Object_Type('Galactic_Fleet')") == "");
+    CHECK(gtrue(vm, "ft") && !gtrue(vm, "co"));
     CHECK(gtrue(vm, "p1") && gtrue(vm, "l1") && gtrue(vm, "l2") && gtrue(vm, "l3") && gnum(vm, "n1") == 3.0 &&
           gnum(vm, "n2") == 2.0);
     CHECK(gtrue(vm, "h1") && gtrue(vm, "h2") && !gtrue(vm, "h3") && gnum(vm, "hl") == 1.0 && gtrue(vm, "hn") && gtrue(vm, "ct"));

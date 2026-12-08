@@ -56,7 +56,13 @@ int m_object_get_id(Call& c) {
 int m_object_get_type(Call& c) {
     // a company member view's type is its Company_Units entry (vm_internal.hpp).
     const uint32_t member = detail::member_view_type(*c.vm, *c.self);
-    detail::push_type(c.L, *c.vm, member != objects::kNone ? member : c.vm->host.store->type(self_object(c)));
+    uint32_t t = member != objects::kNone ? member : c.vm->host.store->type(self_object(c));
+    // A galactic fleet is the original's Galactic_Fleet object (Containers.xml); the port's fleet object has no store
+    // type (GalacticSim::create_fleet), so Get_Type names that type. Thrawn's Revenge's is_in_company compares a
+    // unit's parent with Find_Object_Type("Galactic_Fleet"); nil made every fleet a "company" (LockedPlanetHandler:86).
+    if (t == objects::kNone && c.vm->host.types && c.vm->host.store->has_behavior(self_object(c), objects::beh::Fleet))
+        t = c.vm->host.types->raw().find("Galactic_Fleet");
+    detail::push_type(c.L, *c.vm, t);
     return 1;
 }
 
