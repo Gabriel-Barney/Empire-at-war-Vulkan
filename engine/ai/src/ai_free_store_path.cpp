@@ -44,19 +44,37 @@ std::vector<PlanetIndex> ai_reach_flood(const galactic::PlanetGraph& graph, cons
     return out;
 }
 
+StageAdjacency ai_stage_adjacency(const galactic::PlanetGraph& graph, std::span<const uint32_t> rank) {
+    // Adjacency in node order: ascending rank (ties and no rank: ascending planet index = graph edge order).
+    const uint32_t n = graph.size();
+    StageAdjacency a;
+    a.begin.reserve(n + 1);
+    for (PlanetIndex p = 0; p < n; ++p) {
+        a.begin.push_back(static_cast<uint32_t>(a.next.size()));
+        for (uint32_t e = graph.edge_begin(p); e < graph.edge_end(p); ++e)
+            if (graph.neighbour(e) < n) a.next.push_back(graph.neighbour(e));
+        if (rank.size() >= n)
+            std::stable_sort(a.next.begin() + a.begin.back(), a.next.end(),
+                             [&](PlanetIndex x, PlanetIndex y) { return rank[x] < rank[y]; });
+    }
+    a.begin.push_back(static_cast<uint32_t>(a.next.size()));
+    return a;
+}
+
 std::vector<PlanetIndex> ai_stage_flood(const galactic::PlanetGraph& graph, const galactic::PlayerView& view,
                                         PlanetIndex target, int m, std::span<const uint32_t> rank) {
+    if (target >= graph.size() || !graph.included(target)) return {};
+    return ai_stage_flood(graph, view, target, m, ai_stage_adjacency(graph, rank));
+}
+
+std::vector<PlanetIndex> ai_stage_flood(const galactic::PlanetGraph& graph, const galactic::PlayerView& view,
+                                        PlanetIndex target, int m, const StageAdjacency& adj) {
     std::vector<PlanetIndex> best;
     const uint32_t n = graph.size();
-    if (target >= n || !graph.included(target)) return best;
-    // Adjacency in node order: ascending rank (ties and no rank: ascending planet index = graph edge order).
-    std::vector<std::vector<PlanetIndex>> adj(n);
-    for (PlanetIndex p = 0; p < n; ++p) {
-        for (uint32_t e = graph.edge_begin(p); e < graph.edge_end(p); ++e)
-            if (graph.neighbour(e) < n) adj[p].push_back(graph.neighbour(e));
-        if (rank.size() >= n)
-            std::stable_sort(adj[p].begin(), adj[p].end(), [&](PlanetIndex a, PlanetIndex b) { return rank[a] < rank[b]; });
-    }
+    if (target >= n || !graph.included(target) || adj.begin.size() != n + 1) return best;
+    const auto neighbours = [&](PlanetIndex p) {
+        return std::span<const PlanetIndex>(adj.next.data() + adj.begin[p], adj.begin[p + 1] - adj.begin[p]);
+    };
     const galactic::PathRequest req = ai_path_request(kInvalidPlanet, target, m);
     auto held = [&](PlanetIndex p) { return galactic::PlayerView::bit(view.held_by_ally, p, false); };
     auto benefit = [&](PlanetIndex p) { return galactic::PlayerView::bit(view.corrupted, p, false) && view.benefits_from_corruption; };
@@ -75,7 +93,7 @@ std::vector<PlanetIndex> ai_stage_flood(const galactic::PlanetGraph& graph, cons
         for (size_t k = 0; k < q.size(); ++k) {
             const PlanetIndex at = q[k];
             if (held(at)) out.push_back(at);
-            for (const PlanetIndex nb : adj[at]) {
+            for (const PlanetIndex nb : neighbours(at)) {
                 if (visited[nb]) continue;
                 visited[nb] = 1;
                 if (passes(nb)) q.push_back(nb);
@@ -91,7 +109,7 @@ std::vector<PlanetIndex> ai_stage_flood(const galactic::PlanetGraph& graph, cons
     // neighbour order instead of the largest run.
     const bool keep_all = m == 4;
     std::vector<PlanetIndex> run;
-    for (const PlanetIndex nb : adj[target]) {
+    for (const PlanetIndex nb : neighbours(target)) {
         if (visited[nb]) continue;
         if (!passes(nb)) {
             visited[nb] = 1;

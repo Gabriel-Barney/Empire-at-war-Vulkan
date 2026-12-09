@@ -147,6 +147,8 @@ private:
 
 PlanScriptRuntime::PlanScriptRuntime(VmSetup setup) : setup_(std::move(setup)), read_cache_(std::make_shared<ReadCache>()) {}
 
+const FileProvider* PlanScriptRuntime::cached_files(const FileProvider* files) const { return read_cache_->wrap(files); }
+
 std::unique_ptr<lua::LuaVm> PlanScriptRuntime::make_vm(const std::string& name, const std::string& chunk,
                                                         const std::string& chunk_name, std::string* err) {
     ++created_;
@@ -489,7 +491,10 @@ std::unique_ptr<lua::LuaVm> start_free_store_vm(PlanScriptRuntime& runtime, cons
     // mcx6 t07 (legacy docs/re/LUA_API.md "Script lookup and require"): a name from XML loads whichever LUA_PATH entry exists first
     // (NAME.lua then NAME.lc in the install folder, then in each script root in order), .lc included.
     std::vector<uint8_t> bytes;
-    const std::string path = lua::read_script(files, script, bytes);
+    // through the runtime's read cache: a control switch starts a free store per player (Thrawn's Revenge: ~20 in a
+    // tick), each reading the same script
+    const FileProvider* cached = runtime.cached_files(&files);
+    const std::string path = lua::read_script(cached ? *cached : files, script, bytes);
     std::string err;
     std::unique_ptr<lua::LuaVm> vm =
         path.empty() ? nullptr : runtime.make_vm(script, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()), path, &err);

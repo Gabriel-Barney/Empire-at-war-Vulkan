@@ -44,6 +44,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -107,6 +108,16 @@ enum class Op : uint8_t {
     Number, Token, Function, Script,
     Neg, Add, Sub, Mul, Div, Random, Clamp,
     Gt, Ge, Lt, Le, Eq, Ne,
+    TokenSum,
+};
+
+// A TokenSum node's cache for its resolver (TokenResolver::resolve_sum): whatever the resolver derives once from the
+// node's terms. Shared by copies of the expression.
+struct TokenSumCache {
+    std::mutex mu;
+    const void* owner = nullptr;  // what `counts` was built for (the resolver's choice); null = not built
+    size_t owner_size = 0;
+    std::vector<uint32_t> counts;
 };
 
 // Flat expression tree; nodes_[root()] is the top. Children always precede their parent.
@@ -122,6 +133,12 @@ struct ExprNode {
     // Token, sp4a (S7) [port]: the path as one upper-case dotted key ("ENEMYFORCE.SPACETOTALUNNORMALIZED"), built once by the
     // parser and handed to the resolver as TokenRef::key. Empty for a node not made by the parser.
     std::string path_key;
+    // TokenSum [port, same values]: the left-deep run "a + T1 + T2 + ... + Tn" (n >= 2, every T a Token node of one root
+    // and path) folded at load (fold_token_sums): a is evaluated, then the terms are added left to right, as the Add
+    // nodes did. The terms are Expression::sums[sum_begin, sum_begin + sum_count); the Add and Token nodes stay in
+    // `nodes` (no longer reached from the root), so walkers that list tokens still see every term.
+    uint32_t sum_begin = 0, sum_count = 0;
+    std::shared_ptr<TokenSumCache> sum_cache;
 };
 inline constexpr uint32_t kUnresolved = 0xFFFFFFFFu;
 
@@ -129,9 +146,13 @@ struct Expression {
     std::vector<ExprNode> nodes;
     std::vector<TokenId> path;
     std::vector<Param> params;
+    std::vector<uint32_t> sums;  // TokenSum terms (node indices)
     uint32_t root = 0;
     bool empty() const { return nodes.empty(); }
 };
+// Folds every left-deep run of two or more additions of one token path into a TokenSum node (Thrawn's Revenge sums
+// hundreds of Variable_Target.Type.IsType terms per equation). Values and failures are unchanged.
+void fold_token_sums(Expression& x);
 
 struct ParseError {
     uint32_t offset = 0;  // byte offset in the expression text
@@ -291,6 +312,27 @@ public:
         (void)ctx;
         (void)ref;
         return run(state, out);
+    }
+    // A TokenSum's terms (one root and path, their own params): `out` holds the run's left operand; each term is
+    // resolved and added in order, as the Add nodes would. On a failure `failed` = the term's index and false. A resolver
+    // may answer a run at once, with the same value and the same failure (GalacticSimTokenResolver: Type.IsType).
+    struct TokenRun {
+        const Expression* x = nullptr;
+        const ExprNode* node = nullptr;  // the TokenSum node
+        const TokenTable* tokens = nullptr;
+        size_t size() const { return node->sum_count; }
+        TokenRef term(size_t i) const;
+    };
+    virtual bool resolve_sum(const EvalContext& ctx, const TokenRun& run, double& out, size_t& failed) const {
+        for (size_t i = 0; i < run.size(); ++i) {
+            double v = 0.0;
+            if (!resolve(ctx, run.term(i), v)) {
+                failed = i;
+                return false;
+            }
+            out = out + v;
+        }
+        return true;
     }
 };
 

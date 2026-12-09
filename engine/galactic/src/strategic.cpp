@@ -6,6 +6,8 @@
 // the only RNG consumer is detect_stealthed (one synced draw per qualifying candidate, a second (evade, Q11) when the
 // first is below the chance; candidate order).
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <iterator>
 
 #include "alamo/galactic/campaign.hpp"
@@ -159,7 +161,7 @@ void GalacticSim::set_max_tech_level(int32_t player, int32_t level) {
     if (valid_player(player)) players_[static_cast<size_t>(player)].max_tech_level = level;
 }
 
-BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t type, bool check_credits) const {
+BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t type, bool check_credits, bool cost_last) const {
     BuildCheck r;
     const auto fail = [&r](int32_t step, int32_t reason = kBuildOk, uint32_t detail = kNoIndex) {
         r.ok = false;
@@ -177,9 +179,11 @@ BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t
     if (t.cinematic_only) return fail(1);
     // 2. Affiliation lists the player's faction (hand-built rules: an empty list = any faction [port]).
     if ((t.data_rules || !t.affiliation.empty()) && !contains(t.affiliation, ps.faction)) return fail(2);
-    // 3. planet-adjusted cost >= 1 and build time >= 0.
-    const int32_t cost = build_cost_for(player, planet, type);
-    if (cost < 1 || build_time_for(player, planet, type) < 0.0f) return fail(3);
+    // 3. planet-adjusted cost >= 1 and build time >= 0. `cost_last` (a yes / no query without credits: every step is
+    // a pure test and ok is their conjunction) runs it after the cheap steps instead: the same ok, another failing step.
+    const bool cost_now = !(cost_last && !check_credits);
+    const int32_t cost = cost_now ? build_cost_for(player, planet, type) : 1;
+    if (cost_now && (cost < 1 || build_time_for(player, planet, type) < 0.0f)) return fail(3);
     // 4. not a generic ground base.
     if (t.dummy == kDummyGroundBase) return fail(4);
     // 5. ground- or space-buildable.
@@ -202,8 +206,24 @@ BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t
     // 13. space-buildable: the starbase is nobody's or the player's.
     if (space_ok && p.starbase_owner != kNoPlayer && p.starbase_owner != player) return fail(13);
     // 14. Required_Special_Structures OR chains, on this planet (any chain member present; unresolvable passes).
+    // the planet's live structure types, read once (Thrawn's Revenge: OR chains of dozens of yards per type)
+    std::array<uint32_t, 32> here{};
+    size_t n_here = 0;
+    bool here_ready = false, here_all = true;
     const auto present = [&](uint32_t req) {
         if (req == kNoIndex) return true;
+        if (!here_ready) {
+            here_ready = true;
+            for (ObjectHandle s : p.structures)
+                if (store_->alive(s)) {
+                    if (n_here == here.size()) {
+                        here_all = false;
+                        break;
+                    }
+                    here[n_here++] = static_cast<uint32_t>(store_->type(s));
+                }
+        }
+        if (here_all) return std::find(here.begin(), here.begin() + static_cast<std::ptrdiff_t>(n_here), req) != here.begin() + static_cast<std::ptrdiff_t>(n_here);
         for (ObjectHandle s : p.structures)
             if (store_->alive(s) && static_cast<uint32_t>(store_->type(s)) == req) return true;
         return false;
@@ -269,6 +289,7 @@ BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t
     if (t.requires_initial_placement &&
         std::find(p.initial_placement.begin(), p.initial_placement.end(), type) == p.initial_placement.end())
         return fail(24);
+    if (!cost_now && (build_cost_for(player, planet, type) < 1 || build_time_for(player, planet, type) < 0.0f)) return fail(3);
     r.ok = true;
     return r;
 }

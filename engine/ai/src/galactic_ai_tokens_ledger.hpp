@@ -34,5 +34,7 @@
     DERIVED(fmemo_, "a cache: function values of one guarded span (frame, epoch, galaxy fingerprint), equal to a re-evaluation") \
     CHECKED(mu_, "the leaf cache's lock, held by write() / hash() / read()") \
     SAVED(cache_, hashed) \
+    CHECKED(dirty_, "the entries without a CRC digest yet: hash() builds and clears them, read() lists every loaded entry") \
+    CHECKED(index_, "a lookup index of every cache_ node (no values of its own): read() rebuilds it from the cache it loads") \
     SAVED(hits_, unhashed) \
     CHECKED(epoch_, "a change counter for the memos' guard: not restored, read() advances it (the cache was replaced)")

@@ -29,11 +29,13 @@
 // their Lua; they run only from serial sim-thread callers).
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <shared_mutex>
+#include <unordered_map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -401,9 +403,15 @@ public:
     // hits re-evaluating it would count. The caller clears it whenever its guard (frame, epoch, galaxy fingerprint)
     // changes.
     bool evaluate_function(const EvalContext& ctx, uint32_t ref, FunctionRun run, void* state, double& out) const override;
+    // A run of Target / Location Type.IsType terms (Thrawn's Revenge: up to 363 in one equation) answered from a count per
+    // planet type built once for the run: the first term is resolved as usual (its failure, its probe), then each of
+    // the others adds 1.0 when it names the planet's type, 0.0 otherwise, in the same order of additions.
+    bool resolve_sum(const EvalContext& ctx, const TokenRun& run, double& out, size_t& failed) const override;
     void function_memo_on(std::span<const uint8_t> random_free) { fmemo_.random_free = random_free; fmemo_.on = true; }
     void function_memo_off() { fmemo_.on = false; }
     void function_memo_clear() { fmemo_.values.clear(); }
+    // the number of a leaf parameter key: equal for equal keys, in this process (0 = the empty key); the leaf index's part
+    static uint32_t params_id(const std::string& key);
     bool implements(Root root, std::span<const TokenId> path, const TokenTable& tokens) const override;
     // mcx0 t05 (docs/MODS.md "AI token coverage"): the token path registry. path_registered: the root-relative, upper-case
     // path ("ENEMYFORCE.SPACETOTAL", "HOMEPLANET.TYPE.TOKEN") is one a handler evaluates on that root; implements() and
@@ -439,40 +447,51 @@ public:
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
     // the CRC of the saved state (GalacticAiWorld::hash adds it last): the fields write() saves after the version,
-    // through the same list (visit_saved), the hit counter left out. #152: each leaf-cache entry's bytes are kept
-    // (Entry::crc_image, rebuilt only when the entry is stored again) and fed to the hasher whole - the same byte stream
-    // as hash_full, which formats every field again (the reference the tests compare it with).
+    // through the same list (visit_saved), the hit counter left out, except that each leaf-cache entry is hashed as the
+    // digest of its saved bytes (a fresh StateHasher over them), not the bytes: Thrawn's Revenge keeps ~80k entries,
+    // ~33 MB of bytes, too much to stream at a checkpoint. #152: the digest is kept (Entry::crc_digest, rebuilt only
+    // when the entry is stored again); hash_full formats every entry again (the reference the tests compare it with).
     void hash(StateHasher& h) const;
     void hash_full(StateHasher& h) const;
-    // Builds the images of the entries stored since the last hash on `pf`, so hash() only streams them (Thrawn's
-    // Revenge: ~80k entries, ~12k restored between checkpoints, ~10 ms built serially). Optional; same bytes either way.
+    // Builds the digests of the entries stored since the last call on `pf`, so hash() only streams them (Thrawn's
+    // Revenge: ~12k entries stored between two 64-tick checkpoints, ~10 ms built at once). The world calls it every
+    // frame, which spreads the work over the ticks. Optional; same bytes either way.
     void prepare_hash(const ParallelFor& pf) const;
 
     // One token node's cache entry key (§9.9): the node = (leaf, inst, self), the entry = the parameter set.
+    // The order of the cache (and so of the save and the hash): (leaf_hash, leaf, inst, self, params_hash, params). The
+    // hashes are of the strings' bytes (FNV-1a; the empty parameter set is 0), so the order depends on the content only
+    // and a node's entries stay together; most compares end on an integer instead of a shared key prefix (Thrawn's
+    // Revenge: tens of thousands of entries, thousands stored a tick).
     struct CacheKey {
         std::string leaf;  // root kind + leaf path
         int32_t inst = -1;  // evaluator instance: planet index (Target / Location roots), player id, -1 = Game
         int32_t self = -1;  // the perception system's AI player (Self)
         std::string params;  // canonical parameter set (sorted; see param key rules in the .cpp)
-        friend auto operator<=>(const CacheKey&, const CacheKey&) = default;
-        friend bool operator==(const CacheKey&, const CacheKey&) = default;
-    };
-    // sp4a: a lookup key that owns no strings, and the transparent order of the cache (the same order as CacheKey's: leaf,
-    // inst, self, params, strings compared by char_traits), so a hit allocates nothing and the saved key order is unchanged.
-    struct CacheKeyView {
-        std::string_view leaf;
-        int32_t inst = -1;
-        int32_t self = -1;
-        std::string_view params;
+        uint64_t leaf_hash = 0;    // text_hash(leaf): set by rehash()
+        uint64_t params_hash = 0;  // text_hash(params), 0 for none: set by rehash()
+        static uint64_t text_hash(std::string_view s) {
+            if (s.empty()) return 0;
+            uint64_t x = 1469598103934665603ull;
+            for (const char c : s) x = (x ^ static_cast<uint8_t>(c)) * 1099511628211ull;
+            return x == 0 ? 1 : x;
+        }
+        void rehash() {
+            leaf_hash = text_hash(leaf);
+            params_hash = text_hash(params);
+        }
+        friend bool operator==(const CacheKey& a, const CacheKey& b) {
+            return a.leaf == b.leaf && a.inst == b.inst && a.self == b.self && a.params == b.params;
+        }
     };
     struct CacheLess {
-        using is_transparent = void;
-        using Tied = std::tuple<std::string_view, int32_t, int32_t, std::string_view>;
-        static Tied tie(const CacheKey& k) { return {k.leaf, k.inst, k.self, k.params}; }
-        static Tied tie(const CacheKeyView& k) { return {k.leaf, k.inst, k.self, k.params}; }
-        template <class A, class B>
-        bool operator()(const A& a, const B& b) const {
-            return tie(a) < tie(b);
+        bool operator()(const CacheKey& a, const CacheKey& b) const {
+            if (a.leaf_hash != b.leaf_hash) return a.leaf_hash < b.leaf_hash;
+            if (const int c = a.leaf.compare(b.leaf); c != 0) return c < 0;
+            if (a.inst != b.inst) return a.inst < b.inst;
+            if (a.self != b.self) return a.self < b.self;
+            if (a.params_hash != b.params_hash) return a.params_hash < b.params_hash;
+            return a.params.compare(b.params) < 0;
         }
     };
 
@@ -522,16 +541,18 @@ private:
         double value = 0.0;
         int32_t stamp = 0;
         std::vector<Param> params;  // the bindings copy (0x64c840): what the 0xE recompute evaluates with
-        // #152: this entry's CRC bytes (key + fields, the saved layout), empty = to be rebuilt. Every store goes through
-        // store(), which clears them; not saved (a loaded entry starts empty).
-        std::vector<uint8_t> crc_image;
+        // #152: the digest of this entry's saved bytes (key + fields), valid when crc_ready. Every store goes through
+        // store(), which clears it; not saved (a loaded entry starts without one).
+        uint64_t crc_digest = 0;
+        bool crc_ready = false;
         void store(double v, int32_t frame) {
             value = v;
             stamp = frame;
-            crc_image.clear();
+            crc_ready = false;
         }
     };
-    static void build_crc_image(const CacheKey& k, Entry& e);  // Entry::crc_image from the entry's saved layout
+    static uint64_t entry_digest(const CacheKey& k, const Entry& e);  // the digest of the entry's saved bytes
+    static void build_crc_digest(const CacheKey& k, Entry& e);          // Entry::crc_digest, crc_ready
     struct FunctionMemo {  // evaluate_function's values: not saved, not hashed (a value it gives equals a re-evaluation)
         bool on = false;
         std::span<const uint8_t> random_free;  // per equation: 1 = no '#' (Op::Random) in it or the functions it calls
@@ -549,7 +570,27 @@ public:
 
 private:
     mutable LeafCache cache_;
-    mutable uint64_t hits_ = 0;
+    // the entries without a digest (stored or inserted since it was built), possibly twice; under mu_.
+    // A node pointer stays valid until clear_cache() or read() replaces the cache, which reset the list.
+    mutable std::vector<std::pair<const CacheKey*, Entry*>> dirty_;
+    // [port] every node of cache_ by (leaf, instance, Self, the parameter key's number): the leaf lookup (Thrawn's
+    // Revenge: ~80k nodes whose keys share long parameter strings, a third of a story script's perception time in the
+    // map's string compares). Complete: a node is added where cache_ gains it (leaf(), read()), so a key it lacks is not
+    // in cache_. The leaf view is the node's own string. Under mu_, as cache_.
+    struct LeafIndexKey {
+        std::string_view leaf;
+        int32_t inst = -1;
+        int32_t self = -1;
+        uint32_t params = 0;
+        friend bool operator==(const LeafIndexKey&, const LeafIndexKey&) = default;
+    };
+    struct LeafIndexHash {
+        size_t operator()(const LeafIndexKey& k) const;
+    };
+    mutable std::unordered_map<LeafIndexKey, LeafCache::value_type*, LeafIndexHash> index_;
+    void index_all();  // index_ from cache_ (read())
+    // counted callers are serial: an atomic so a counted hit takes no exclusive lock (relaxed: the order is theirs)
+    mutable std::atomic<uint64_t> hits_{0};
     uint64_t epoch_ = 0;  // epoch()
 };
 

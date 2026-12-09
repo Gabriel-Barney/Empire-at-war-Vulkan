@@ -244,6 +244,9 @@ struct StoryPlot {
     std::vector<StoryEventState> state;
     std::map<std::string, uint32_t> by_name;  // upper-case event name -> index (first definition)
     std::vector<uint32_t> walk;               // event indices in the original's table order
+    // [port] `walk` split by event type (each list in walk order): a dispatch visits only the events of its type
+    // (Thrawn's Revenge: thousands of events, ~60 us a Story_Event when every one was compared).
+    std::map<std::string, std::vector<uint32_t>, std::less<>> walk_by_type;
     std::vector<std::string> pending_script_triggers;  // fired names not delivered (no VM attached)
 };
 
@@ -485,6 +488,8 @@ public:
 
 private:
     friend class StoryTable;
+    // plots_[p]'s walk restricted to events of `type` (walk order); empty when it has none.
+    const std::vector<uint32_t>& walk_of(uint32_t p, std::string_view type) const;
     void dispatch_in(uint32_t p, const std::string& type, const StoryNotification& n);  // type already normalised
     void set_table_replaced(uint32_t plot, bool replaced);  // StoryTable: a later set's plot of the same name
     bool gated(uint32_t p, uint32_t e) const;  // armed, unfired, enabled, plot active
