@@ -982,6 +982,17 @@ struct FakeTactical final : AiTacticalScriptHost {
         out = 7.5;
         return n != "Missing";
     }
+    // #1403 EvaluateTypeList's tactical branch
+    std::vector<TypeListQuery> etl;
+    int etl_ret = 1;
+    std::vector<uint8_t> etl_bits;
+    int evaluate_type_list(int32_t, int32_t p, const AiArg& t, const std::vector<TypeListQuery>& q, std::vector<uint8_t>& out) override {
+        etl = q;
+        player = p;
+        target = t.target;
+        out = etl_bits;
+        return etl_ret;
+    }
 };
 
 static void test_tactical_perception(const Db& db) {
@@ -997,6 +1008,32 @@ static void test_tactical_perception(const Db& db) {
     CHECK(gnum(vm, "a") == 7.5 && gnum(vm, "b") == 7.5 && gnum(vm, "c") == 7.5 && gnil(vm, "d") && th.calls == 4);
     CHECK(th.name == "Missing" && th.player == 1 && th.target == -1 && th.tf == -1);
     CHECK(run(vm, "EvaluatePerception('X', P, TF)") == "" && th.tf == 3 && th.target == -1);
+    // #1403 (0x69b670): EvaluateTypeList's type and category entries go to the tactical host's perception, in list order
+    // (the AI target is checked through the plain AI host first, as for any AI player)
+#if ALAMO_LUA_PLAYERS
+    FakeAi ai;
+    attach_ai_host(vm, &ai, 1);
+    LuaPlayerWorld world;
+    std::vector<LuaPlayerSetup> setup(2);
+    setup[0].faction = "Empire";
+    setup[1].faction = "Rebel";
+    world.set_players(setup);
+    attach_player_world(vm, &world);
+    th.etl_bits = {0, 1};
+    CHECK(run(vm, "wl = WeightedTypeList.Create() wl.Parse({'Trooper', 'Infantry'}, {1, 2}) "
+                  "r = EvaluateTypeList(P, AITarget, wl) r1 = r[1] r2 = r[2]") == "");
+    CHECK(th.etl.size() == 2 && th.etl[0].name == "Trooper" && !th.etl[0].category && th.etl[1].name == "Infantry" &&
+          th.etl[1].category && th.player == 1 && th.target == 5);
+    CHECK(!gtrue(vm, "r1") && gtrue(vm, "r2"));
+    th.etl_bits = {1, 1};
+    CHECK(run(vm, "r = EvaluateTypeList(P, AITarget, wl) r1 = r[1]") == "" && gtrue(vm, "r1"));
+    // a failed evaluation (0): the target-object reading (an AI target without an object: nothing found) [port]
+    th.etl_ret = 0;
+    CHECK(run(vm, "r = EvaluateTypeList(P, AITarget, wl) r1 = r[1] r2 = r[2]") == "" && !gtrue(vm, "r1") && !gtrue(vm, "r2"));
+    th.etl_ret = 1;
+    attach_player_world(vm, nullptr);
+    attach_ai_host(vm, nullptr, -1);
+#endif
     CHECK(run_stop(vm, "EvaluatePerception(1, P)").find("Expected string") != std::string::npos);
     // S7 t20 (AI_TACTICAL §7.3.2): Move_To argument errors are script errors (logged, no unwind) answering nil.
     CHECK(run(vm, "m1 = TF.Move_To()") == "" && gnil(vm, "m1") && last_message_has(vm, "SCRIPT ERROR: No destination set for TaskForce"));

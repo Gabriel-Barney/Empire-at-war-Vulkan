@@ -205,6 +205,51 @@ void close_auto_holocron(std::vector<ScriptStep>& s) {
     s.push_back(step_wait("campaign-start holocron closed", [](AppProbe& a) { return !a.story_summary_open(); }, 300));
 }
 
+// ALAMO_SMOKE_HOLOCRON_DAY=<day>: the galaxy runs on to that galactic day (battle prompts auto-resolved, battle-end
+// screens continued); every story popup on the way (a Story_Dialog_Popup chapter opens the summary: Thrawn's Revenge's
+// intervention missions) is shot as game_campaign_popup_<n>.png and closed. The story summary shot then shows the goals
+// those chapters left (the mod's missions arrive every few weeks, after the default shot's day).
+void add_holocron_day_steps(std::vector<ScriptStep>& s) {
+    const std::string v = env_or_empty("ALAMO_SMOKE_HOLOCRON_DAY");
+    const int day = v.empty() ? 0 : std::atoi(v.c_str());
+    if (day <= 0) return;
+    for (int k = 0; k < 10; ++k) {
+        auto popup = std::make_shared<bool>(false);
+        // a click step finishes once: each battle-end screen gets a fresh one.
+        auto cont = std::make_shared<ScriptStep>(step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"));
+        s.push_back({"run to day " + std::to_string(day), [popup, day, frames = std::make_shared<uint64_t>(0), cont](AppProbe& a, ui::InputFrame& f) {
+                         const galactic::GalacticSim* g = a.session() ? a.session()->galaxy() : nullptr;
+                         if (a.session() && ++*frames % 600 == 0) {
+                             const ui::GuiDialog* top = a.ui().gui.top();
+                             std::printf("script: day %d of %d, tick %llu, paused %d, top dialog %s\n", g ? static_cast<int>(g->galactic_day()) : -1, day,
+                                         static_cast<unsigned long long>(a.session()->ticks()), a.session()->paused() ? 1 : 0,
+                                         top ? std::string(top->name()).c_str() : "-");
+                             std::fflush(stdout);
+                         }
+                         if (a.story_summary_open() && a.ui().gui.find(ui::dlg::kStorySummary)) return *popup = true;
+                         if (a.choice_open()) {
+                             a.hud_actions({ui::HudAction(ui::hud_act::BattleAutoResolve{})});
+                             return false;
+                         }
+                         if (a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd)) {
+                             if (cont->run(a, f)) *cont = step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON");
+                             return false;
+                         }
+                         return g && static_cast<int>(g->galactic_day()) >= day;
+                     },
+                     400000});
+        ScriptStep shot = step_shot("game_campaign_popup_" + std::to_string(k) + ".png");
+        s.push_back({shot.name, [popup, run = std::move(shot.run)](AppProbe& a, ui::InputFrame& f) { return !*popup || run(a, f); },
+                     shot.timeout_frames});
+        ScriptStep close = step_click_control(ui::dlg::kStorySummary, "IDC_SUMMARY_DIALOG_CLOSE_BUTTON");
+        s.push_back({"close the popup", [popup, run = std::move(close.run)](AppProbe& a, ui::InputFrame& f) {
+                         return !*popup || !a.story_summary_open() || run(a, f);
+                     },
+                     close.timeout_frames});
+        s.push_back(step_wait("popup closed", [](AppProbe& a) { return !a.story_summary_open(); }, 300));
+    }
+}
+
 // Clicks list row `row` itself like a player (scrolled into view first). Unlike step_select_row it never clicks another
 // row on the way: in the saved games tree a click on a group row opens / closes that group.
 ScriptStep step_click_row(std::string dialog, std::string control, std::function<int32_t(AppProbe&)> row) {
@@ -282,10 +327,12 @@ ScriptStep step_key(std::string name, uint16_t key) {
 }
 
 // Pause (the Pause hotkey, slot 153 -> pause_event in the command stream): once the entry drained no tick runs while
-// rendering continues; then resume. Checks the sim frame stands still for 20 frames.
-void add_pause_steps(std::vector<ScriptStep>& s) {
+// rendering continues; then resume. Checks the sim frame stands still for 20 frames. `shot` (not empty): a PNG of the
+// paused frame (the pause banner / shell, #319 t04).
+void add_pause_steps(std::vector<ScriptStep>& s, std::string shot = {}) {
     s.push_back(step_key("pause key", ui::vk::kPause));
     s.push_back(step_wait("paused", [](AppProbe& a) { return a.session() && a.session()->paused(); }, 300));
+    if (!shot.empty()) s.push_back(step_shot(std::move(shot)));
     auto frame0 = std::make_shared<uint64_t>(0);
     auto n = std::make_shared<int>(0);
     s.push_back({"sim stands still while paused", [frame0, n](AppProbe& a, ui::InputFrame&) {
@@ -412,31 +459,38 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
                      return false;
                  },
                  1400});
+    // #1383: U on the still-selected group ungroups it (the group is gone and the bar loses its header tab).
+    s.push_back(press("ungroup the fleet group (U)", 'U'));
+    s.push_back(step_wait("fleet group ungrouped", [own_group](AppProbe& a) {
+        const bool gone = own_group(a) == nullptr;
+        if (gone) std::printf("script: fleet groups: ungrouped, %u header tab(s) left\n", a.ui().tactical_hud.stats().fleet_tabs);
+        return gone;
+    }, 300));
+    s.push_back(step_shot(prefix + "_fleet_ungrouped.png"));
 }
 
 void add_control_group_steps(std::vector<ScriptStep>& s) {
-    s.push_back({"assign control group 1 (Ctrl+1)", [](AppProbe&, ui::InputFrame& f) {
-                     static int n = 0;
-                     if (++n == 2) {
+    // per-step counters: a run with a second battle (ALAMO_SMOKE_INVADE) adds these steps again
+    s.push_back({"assign control group 1 (Ctrl+1)", [n = std::make_shared<int>(0)](AppProbe&, ui::InputFrame& f) {
+                     if (++*n == 2) {
                          f.keys_down.set(ui::vk::kControl);
                          f.keys_down.set(ui::vk::key('1'));
                          f.keys_pressed.set(ui::vk::key('1'));
                      }
-                     return n > 4;
+                     return *n > 4;
                  },
                  100});
     s.push_back(step_wait("group 1 assigned", [](AppProbe& a) {
         return a.session() && !a.session()->host().control_group(static_cast<uint8_t>(a.local_player()), 1).empty();
     }, 300));
-    s.push_back({"recall group 1 twice (camera jump)", [](AppProbe& a, ui::InputFrame& f) {
-                     static int n = 0;
-                     ++n;
-                     if (n == 1) a.battle_camera().jump_to({0.0f, 0.0f, 0.0f});
-                     if (n == 3 || n == 6) {
+    s.push_back({"recall group 1 twice (camera jump)", [n = std::make_shared<int>(0)](AppProbe& a, ui::InputFrame& f) {
+                     ++*n;
+                     if (*n == 1) a.battle_camera().jump_to({0.0f, 0.0f, 0.0f});
+                     if (*n == 3 || *n == 6) {
                          f.keys_down.set(ui::vk::key('1'));
                          f.keys_pressed.set(ui::vk::key('1'));
                      }
-                     if (n < 20) return false;
+                     if (*n < 20) return false;
                      const std::vector<objects::ObjectId>& g = a.session()->host().control_group(static_cast<uint8_t>(a.local_player()), 1);
                      double x = 0, y = 0;
                      uint32_t k = 0;
@@ -529,9 +583,19 @@ ScriptStep step_encyclopedia(std::string name) {
                             *aimed = true;
                         }
                     } else if (a.screen() == Screen::Galactic) {
+                        // #700: only revealed planets: an unrevealed one shows no pop-up (#1030, 0x2e2910 [H]), and
+                        // EAW-Remake's Web Way opens with its first planets unrevealed.
+                        const galactic::GalacticSim* g = a.session() ? a.session()->galaxy() : nullptr;
+                        auto revealed = [g](uint32_t id) {
+                            if (!g) return true;
+                            for (size_t i = 0; i < g->planets().size(); ++i)
+                                if (static_cast<uint32_t>(g->store().id(g->planets()[i].object)) == id)
+                                    return g->planet_revealed_raw(static_cast<PlanetIndex>(i));
+                            return true;
+                        };
                         std::vector<ui::PickSphere> planets;
                         for (const ui::PickSphere& s : a.galactic_view().pick_items())
-                            if (s.kind == ui::PickKind::Planet) planets.push_back(s);
+                            if (s.kind == ui::PickKind::Planet && revealed(s.id)) planets.push_back(s);
                         if (!planets.empty()) {
                             const ui::PickSphere& s = planets[*aims % planets.size()];
                             a.galactic_camera().set_look_at(s.center);
@@ -762,13 +826,19 @@ ScriptStep step_select_all(std::shared_ptr<bool> none = nullptr) {
 }
 
 // Battle: aim the camera at the nearest enemy unit, then right-click it (Attack).
-ScriptStep step_attack_enemy(bool shift = false) {
+// #701: a mod's battle can open with no enemy the local player sees (Age of Legends' _MP_SPACE_GEONOSIS skirmish): after
+// kNoEnemyFrames with none, a note, `no_enemy` set and the step done; the steps that need the attack check the flag. The
+// shift (queued) click is skipped at once when the first click found none.
+constexpr int kNoEnemyFrames = 450;
+ScriptStep step_attack_enemy(const std::shared_ptr<bool>& no_enemy, bool shift = false) {
+    auto waited = std::make_shared<int>(0);
     auto st = std::make_shared<ClickState>();
     auto target = std::make_shared<uint32_t>(0);
     auto px = std::make_shared<std::pair<int32_t, int32_t>>(0, 0);
     auto settle = std::make_shared<int>(0);
     auto probe = std::make_shared<int32_t>(0);
-    return {shift ? "shift+right-click an enemy" : "right-click an enemy", [st, target, px, settle, shift, probe](AppProbe& a, ui::InputFrame& f) {
+    return {shift ? "shift+right-click an enemy" : "right-click an enemy", [st, target, px, settle, shift, probe, no_enemy, waited](AppProbe& a, ui::InputFrame& f) {
+                if (*no_enemy) return true;
                 if (!a.session() || !a.battle_view().active() || a.screen() != Screen::Battle) return false;
                 const render::InterpolatedFrame& fr = a.battle_view().frame();
                 const render::SnapshotObject* t = nullptr;
@@ -782,7 +852,16 @@ ScriptStep step_attack_enemy(bool shift = false) {
                         t = &o;
                         break;
                     }
-                if (!t) return false;
+                if (!t) {
+                    if (*target == 0 && ++*waited >= kNoEnemyFrames) {
+                        *no_enemy = true;
+                        a.control().notes.push_back("enemy click: no enemy the local player sees after " + std::to_string(*waited) +
+                                                    " frames: the attack checks are skipped");
+                        std::printf("script: enemy click - no visible enemy after %d frames, attack checks skipped\n", *waited);
+                        return true;
+                    }
+                    return false;
+                }
                 if (*target == 0) {
                     *target = static_cast<uint32_t>(t->id);
                     a.battle_camera().jump_to({t->position.x, t->position.y, 0.0f});
@@ -873,6 +952,25 @@ void gate_steps(std::vector<ScriptStep>& s, size_t from, const std::shared_ptr<b
     for (size_t k = from; k < s.size(); ++k) {
         auto run = std::move(s[k].run);
         s[k].run = [skip, run](AppProbe& a, ui::InputFrame& f) { return *skip || run(a, f); };
+    }
+}
+
+// #701: the unit steps from `from` on are skipped once the battle-end screen is up (a mod's tiny opening battle, Age of
+// Legends' 1 X-wing against 2 Viragos, can end before them); one note when that happens.
+void gate_battle_over(std::vector<ScriptStep>& s, size_t from) {
+    auto noted = std::make_shared<bool>(false);
+    for (size_t k = from; k < s.size(); ++k) {
+        auto run = std::move(s[k].run);
+        std::string name = s[k].name;
+        s[k].run = [noted, run, name](AppProbe& a, ui::InputFrame& f) {
+            if (!a.battle_end_open()) return run(a, f);
+            if (!*noted) {
+                *noted = true;
+                a.control().notes.push_back("the battle ended before '" + name + "': the remaining unit steps are skipped");
+                std::printf("script: battle ended before '%s', remaining unit steps skipped\n", name.c_str());
+            }
+            return true;
+        };
     }
 }
 
@@ -1004,7 +1102,8 @@ ScriptStep step_drag_box(std::string file) {
 
 // R2 t03 (ALAMO_SMOKE_ZOOM_LIGHT=1, campaign): zoom onto the first planet and shoot it with the camera settled (the galactic
 // light record at its zoomed-in angles / intensity: GalacticView::use_scene blends with camera().zoom_blend()), then zoom
-// back out. Presentation only (camera + selection), no command.
+// back out. Presentation only (camera + selection), no command. ALAMO_SMOKE_ZOOM_PLANET=<planet type> (#1027: the
+// Coruscant close-up) zooms onto that planet instead when the local player sees it, else notes it and takes the first.
 ScriptStep step_zoom_light(std::string file) {
     struct State {
         int phase = 0, wait = 0;
@@ -1015,11 +1114,23 @@ ScriptStep step_zoom_light(std::string file) {
     return {"zoom light", [st](AppProbe& a, ui::InputFrame& f) {
                 if (a.screen() != Screen::Galactic) return false;
                 if (st->phase == 0) {
-                    for (const ui::PickSphere& p : a.galactic_view().pick_items()) {
-                        bool seen = false;  // a planet the local player sees (a fogged one is a flat wireframe globe)
+                    const std::string want = env_or_empty("ALAMO_SMOKE_ZOOM_PLANET");
+                    // The seen planet's type name ("" = fogged or not a planet): a fogged one is a flat wireframe globe.
+                    auto seen_type = [&a](const ui::PickSphere& p) -> std::string {
+                        if (p.kind != ui::PickKind::Planet) return {};
                         for (const render::GalacticPlanetSnap& ps : a.galactic_view().frame().planets)
-                            seen = seen || (static_cast<uint32_t>(ps.id) == p.id && !(ps.flags & render::kGalFogged));
-                        if (p.kind == ui::PickKind::Planet && seen) {
+                            if (static_cast<uint32_t>(ps.id) == p.id && !(ps.flags & render::kGalFogged))
+                                return ps.type < a.data().types.size() ? std::string(a.data().types.name(ps.type)) : std::string("?");
+                        return {};
+                    };
+                    bool any_wanted = false;
+                    for (const ui::PickSphere& p : a.galactic_view().pick_items())
+                        any_wanted = any_wanted || (!want.empty() && ascii_iequals(seen_type(p), want));
+                    if (!want.empty() && !any_wanted) a.control().notes.push_back("zoom light: " + want + " not seen by the local player, zoomed the first seen planet");
+                    for (const ui::PickSphere& p : a.galactic_view().pick_items()) {
+                        const std::string type = seen_type(p);
+                        if (!type.empty() && (!any_wanted || ascii_iequals(type, want))) {
+                            std::printf("script: zoom light onto %s\n", type.c_str());
                             a.select_planet(p.id);
                             a.galactic_camera().set_look_at({p.center.x, p.center.y, 0.0f});
                             a.galactic_camera().zoom_to_planet(p.center, p.radius);
@@ -1218,6 +1329,69 @@ ScriptStep step_combat(bool land) {
             6000};
 }
 
+// #379 playtest by log (opt-in: ALAMO_SMOKE_VOICE=1, run with ALAMO_AUDIO_LOG=<file>): after the engagement, `frames`
+// more battle frames with one local order every 90 frames, so the log holds enough unit responses to count. The orders
+// cycle: the whole force attacks the enemy nearest its centroid (a group line), the whole force moves to the enemy's
+// centroid (a group line), one unit moves (a plain line), one unit attacks. A select goes out 10 frames before each
+// order, as a player's click would. Ends early when either side has no fighting unit left.
+ScriptStep step_voice_playtest(uint32_t frames) {
+    struct State {
+        uint32_t n = 0, orders = 0;
+    };
+    auto st = std::make_shared<State>();
+    return {"voice playtest orders", [st, frames](AppProbe& a, ui::InputFrame&) {
+                if (!a.session() || !a.battle_view().active() || a.screen() != Screen::Battle) return true;  // the battle ended
+                const int32_t me = a.local_player();
+                const std::vector<ProbeUnit> units = a.battle_units();
+                std::vector<uint32_t> mine, theirs;
+                double cx = 0, cy = 0, ex = 0, ey = 0;
+                for (const ProbeUnit& u : units) {
+                    if (u.owner < 0 || !u.fights) continue;
+                    if (u.owner == me) {
+                        mine.push_back(static_cast<uint32_t>(u.id));
+                        cx += u.position.x;
+                        cy += u.position.y;
+                    } else if (a.hostile(me, u.owner)) {
+                        theirs.push_back(static_cast<uint32_t>(u.id));
+                        ex += u.position.x;
+                        ey += u.position.y;
+                    }
+                }
+                const uint32_t n = st->n++;
+                if (mine.empty() || theirs.empty() || n >= frames) {
+                    std::printf("script: voice playtest - %u orders over %u frames, %zu local and %zu enemy fighting units left\n", st->orders, n,
+                                mine.size(), theirs.size());
+                    return true;
+                }
+                cx /= static_cast<double>(mine.size());
+                cy /= static_cast<double>(mine.size());
+                ex /= static_cast<double>(theirs.size());
+                ey /= static_cast<double>(theirs.size());
+                uint32_t target = theirs.front();
+                double best = -1;
+                for (const ProbeUnit& u : units)
+                    if (u.owner >= 0 && u.fights && u.owner != me && a.hostile(me, u.owner)) {
+                        const double dx = u.position.x - cx, dy = u.position.y - cy, d = dx * dx + dy * dy;
+                        if (best < 0 || d < best) {
+                            best = d;
+                            target = static_cast<uint32_t>(u.id);
+                        }
+                    }
+                a.battle_camera().jump_to({static_cast<float>(cx), static_cast<float>(cy), 0.0f});
+                const uint32_t phase = n % 90, kind = (n / 90) % 4;
+                const bool group = kind < 2;
+                const std::vector<uint32_t> who = group ? mine : std::vector<uint32_t>{mine[(n / 360) % mine.size()]};
+                if (phase == 0) a.submit_command(commands::ev::select(who));
+                if (phase != 10) return false;
+                ++st->orders;
+                if (kind == 0 || kind == 3) a.submit_command(commands::ev::attack(target, who));
+                else if (kind == 1) a.submit_command(commands::ev::move_to_position(static_cast<float>(ex), static_cast<float>(ey), 0.0f));
+                else a.submit_command(commands::ev::move_to_position(static_cast<float>((cx + ex) / 2), static_cast<float>((cy + ey) / 2), 0.0f));
+                return false;
+            },
+            frames + 600};
+}
+
 // Battle (P4 host): a reinforcement from the pad - the pad's BeginReinforcement action for the first reserve, then a left
 // click in the world at the screen centre (the camera is on the local units) = the drop point -> Reinforce in the command
 // stream. A drop the cap refuses (QueueFull) is repeated every 90 frames until one deployed or 900 frames passed (the
@@ -1368,6 +1542,201 @@ ScriptStep step_ability_pick() {
             600};
 }
 
+// ALAMO_SMOKE_INVADE=1 (opt-in): a land invasion by the local player, as a player's orders. Pick an own planet P with own
+// ground units on its surface and an own idle combat fleet in its orbit, next to a hostile planet T with hostile ground
+// forces. Launch the units into that fleet (FleetManagement op launch, the orbit fleet), move it to T, answer a space
+// conflict there with Auto-Resolve, and once the fleet holds T's orbit order the Invade. `skip` is set when there is no
+// such pair or the orbit is not won (the battle steps after it then log done without running).
+ScriptStep step_galactic_invade(std::shared_ptr<bool> skip) {
+    struct State {
+        int phase = 0;
+        PlanetIndex from = kInvalidPlanet, target = kInvalidPlanet;
+        std::vector<PlanetIndex> tried;  // targets whose orbit was not won (up to 4 tries)
+        std::vector<objects::ObjectHandle> units;
+        uint32_t fleet = 0xFFFFFFFFu;
+        bool departed = false;  // the fleet was seen in flight to T
+        int wait = 0;
+        int resolving = 0;  // 1 waiting for the result screen, 2 clicking its Continue
+        ScriptStep cont;
+    };
+    auto st = std::make_shared<State>();
+    return {"galactic land invasion order", [st, skip](AppProbe& a, ui::InputFrame& f) {
+                const galactic::GalacticSim* g = a.session() ? a.session()->galaxy() : nullptr;
+                if (!g) return false;
+                const objects::ObjectStore& store = g->store();
+                const int32_t me = a.local_player();
+                const auto id_of = [&store](objects::ObjectHandle h) { return static_cast<uint32_t>(store.id(h)); };
+                const auto give_up = [&](const char* why) {
+                    std::printf("script: land invasion - %s: skipped\n", why);
+                    *skip = true;
+                    return true;
+                };
+                const auto retry = [&](const char* why) {  // another target, while tries are left
+                    st->tried.push_back(st->target);
+                    if (st->tried.size() >= 4) return give_up(why);
+                    std::printf("script: land invasion - %s: another target\n", why);
+                    st->phase = 0;
+                    st->target = st->from = kInvalidPlanet;
+                    st->units.clear();
+                    st->departed = false;
+                    st->wait = 0;
+                    return false;
+                };
+                // A battle prompt: ours at T (the orbit) or an AI attack elsewhere - both auto-resolved; then the result
+                // screen's Continue.
+                if (st->resolving == 1) {
+                    if (a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd) && a.screen_text().empty()) st->resolving = 2;
+                    else if (++st->wait > 600) st->resolving = 0;  // no result screen came
+                    return false;
+                }
+                if (st->resolving == 2) {
+                    if (st->cont.run(a, f)) st->resolving = 0;
+                    return false;
+                }
+                if (a.choice_open()) {
+                    const galactic::ConflictInfo* c = a.session()->conflict_head();
+                    const bool ours = c && c->attacker == me && c->kind == galactic::ConflictKind::Land && c->planet == st->target;
+                    if (ours && st->phase == 3) return true;  // the invasion's own prompt: the next steps take it
+                    std::printf("script: land invasion - battle prompt (attacker %d, planet %u): auto-resolved\n", c ? c->attacker : -1,
+                                c ? c->planet : 0u);
+                    const ui::HudAction act(ui::hud_act::BattleAutoResolve{});
+                    a.hud_actions({act});
+                    st->resolving = 1;
+                    st->wait = 0;
+                    st->cont = step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON");
+                    return false;
+                }
+                if (a.screen() != Screen::Galactic) return false;
+                const auto hostile_ground = [&](PlanetIndex t) {
+                    const galactic::PlanetState& p = g->planets()[t];
+                    for (const objects::ObjectHandle u : p.surface)
+                        if (store.alive(u) && g->is_hostile(store.owner(u), me)) return true;
+                    for (const objects::ObjectHandle u : p.structures)
+                        if (store.alive(u) && g->is_hostile(store.owner(u), me)) return true;
+                    return false;
+                };
+                const auto orbit_held = [&](PlanetIndex t) {
+                    const galactic::PlanetState& p = g->planets()[t];
+                    if (p.starbase_level > 0 && store.alive(p.starbase) && g->is_hostile(p.starbase_owner, me)) return false;
+                    for (size_t pl = 0; pl < g->players().size(); ++pl)
+                        if (g->is_hostile(static_cast<int32_t>(pl), me) && !g->fleets_at(t, static_cast<int32_t>(pl)).empty()) return false;
+                    return true;
+                };
+                const auto combat_fleet_at = [&](PlanetIndex pi) {
+                    for (const uint32_t fi : g->fleets_at(pi, me)) {
+                        const galactic::FleetState& fl = g->fleets()[fi];
+                        if (fl.moving) continue;
+                        for (const objects::ObjectHandle m : fl.contents)
+                            if (store.alive(m) && g->rules().types[store.type(m)].ai_combat_power > 0.0f && g->rules().types[store.type(m)].hyperspace)
+                                return fi;
+                    }
+                    return galactic::kNoFleet;
+                };
+                const auto power = [&](objects::ObjectHandle h) {
+                    return store.alive(h) ? static_cast<double>(g->rules().types[store.type(h)].ai_combat_power) : 0.0;
+                };
+                if (st->phase == 0) {
+                    // the pair with the largest margin of own orbit power at P over T's hostile orbit power (fleets and
+                    // starbase), so the Auto-Resolve that opens the orbit is likely won
+                    double best = -1e30;
+                    for (PlanetIndex pi = 0; pi < g->planets().size(); ++pi) {
+                        const galactic::PlanetState& p = g->planets()[pi];
+                        if (!p.is_planet || p.owner != me || combat_fleet_at(pi) == galactic::kNoFleet) continue;
+                        std::vector<objects::ObjectHandle> mine;
+                        for (const objects::ObjectHandle u : p.surface)
+                            if (store.alive(u) && store.owner(u) == me) mine.push_back(u);
+                        if (mine.empty()) continue;
+                        double own = 0.0;
+                        for (const uint32_t fi : g->fleets_at(pi, me))
+                            if (!g->fleets()[fi].moving)
+                                for (const objects::ObjectHandle m : g->fleets()[fi].contents) own += power(m);
+                        for (uint32_t e = g->graph().edge_begin(pi); e < g->graph().edge_end(pi); ++e) {
+                            const PlanetIndex t = g->graph().neighbour(e);
+                            const galactic::PlanetState& tp = g->planets()[t];
+                            if (!tp.is_planet || tp.owner < 0 || !g->is_hostile(tp.owner, me) || !hostile_ground(t) || !g->surface_accessible(t) ||
+                                std::find(st->tried.begin(), st->tried.end(), t) != st->tried.end())
+                                continue;
+                            double enemy = tp.starbase_level > 0 && g->is_hostile(tp.starbase_owner, me) ? power(tp.starbase) : 0.0;
+                            for (size_t pl = 0; pl < g->players().size(); ++pl)
+                                if (g->is_hostile(static_cast<int32_t>(pl), me))
+                                    for (const uint32_t fi : g->fleets_at(t, static_cast<int32_t>(pl)))
+                                        for (const objects::ObjectHandle m : g->fleets()[fi].contents) enemy += power(m);
+                            if (own - enemy <= best) continue;
+                            best = own - enemy;
+                            st->from = pi;
+                            st->target = t;
+                            st->units = mine;
+                        }
+                    }
+                    if (st->target == kInvalidPlanet) return give_up("no own planet with ground units and a combat fleet next to a hostile planet");
+                    std::printf("script: land invasion - %zu units from planet %u to planet %u (margin %.0f)\n", st->units.size(), st->from,
+                                st->target, best);
+                    // every idle fleet at P joins its combat fleet, and the troops launch into it: the whole stack goes
+                    const uint32_t main = combat_fleet_at(st->from);
+                    const uint32_t main_id = id_of(g->fleets()[main].object);
+                    for (const uint32_t fi : g->fleets_at(st->from, me))
+                        if (fi != main && !g->fleets()[fi].moving)
+                            a.submit_command(galactic::fleet_management_event(galactic::kFleetMerge, main_id, id_of(g->fleets()[fi].object),
+                                                                              commands::kNoObject));
+                    for (const objects::ObjectHandle u : st->units)
+                        a.submit_command(galactic::fleet_management_event(galactic::kFleetLaunch, main_id, commands::kNoObject, id_of(u)));
+                    st->phase = 1;
+                    st->wait = 0;
+                    return false;
+                }
+                if (st->phase == 1) {  // the launched units in a stationary fleet at P: it moves to T
+                    uint32_t fleet = galactic::kNoFleet;
+                    for (const objects::ObjectHandle u : st->units)
+                        if (store.alive(u) && fleet == galactic::kNoFleet) fleet = g->fleet_containing(u);
+                    if (fleet == galactic::kNoFleet || g->fleets()[fleet].moving || g->fleets()[fleet].planet != st->from)
+                        return ++st->wait > 600 ? give_up("the units did not launch") : false;
+                    commands::EventData ev(commands::EventType::MoveObjectToObject);
+                    ev.set("object", id_of(g->fleets()[fleet].object));
+                    ev.set("target", id_of(g->planets()[st->target].object));
+                    a.submit_command(std::move(ev));
+                    st->fleet = fleet;
+                    st->phase = 2;
+                    st->wait = 0;
+                    return false;
+                }
+                const galactic::FleetState& fl = g->fleets()[st->fleet];
+                if (!fl.alive) return retry("the fleet was lost");
+                if (st->phase == 2) {  // arrived and holding the orbit: Invade
+                    if (fl.moving) st->departed = true;
+                    if (fl.moving || fl.planet != st->target) {
+                        // stopped somewhere else after leaving (home included): the orbit fight was lost
+                        if (!fl.moving && st->departed) return retry("the fleet retreated");
+                        return ++st->wait > 6000 ? give_up("the fleet did not arrive") : false;
+                    }
+                    if (!orbit_held(st->target)) return ++st->wait > 1200 ? retry("the orbit was not won") : false;
+                    if (!hostile_ground(st->target)) return give_up("no hostile ground force left");
+                    commands::EventData ev(commands::EventType::Invade);
+                    ev.set("planet", id_of(g->planets()[st->target].object));
+                    a.submit_command(std::move(ev));
+                    std::printf("script: land invasion - invade ordered at planet %u (galaxy paused %d)\n", st->target, g->paused() ? 1 : 0);
+                    st->phase = 3;
+                    st->wait = 0;
+                    return false;
+                }
+                // phase 3: waiting for the prompt. An order refused while the galaxy was held (the battle-pending pause
+                // after the orbit fight) is given again, as a player clicks Invade again.
+                if (st->wait == 1 && a.session()->battles()) {
+                    size_t queued = 0;
+                    for (const galactic::ConflictInfo& c : a.session()->battles()->conflicts().land_queue())
+                        queued += c.attacker == me && c.planet == st->target ? 1 : 0;
+                    std::printf("script: land invasion - land conflicts queued at the target: %zu\n", queued);
+                }
+                if (++st->wait % 120 == 0 && st->wait <= 600 && !fl.moving && fl.planet == st->target && orbit_held(st->target)) {
+                    commands::EventData ev(commands::EventType::Invade);
+                    ev.set("planet", id_of(g->planets()[st->target].object));
+                    a.submit_command(std::move(ev));
+                    std::printf("script: land invasion - invade ordered again (galaxy paused %d)\n", g->paused() ? 1 : 0);
+                }
+                return st->wait > 600 ? give_up("no invasion prompt") : false;
+            },
+            30000};
+}
+
 // Galactic: pick (human combat fleet, hostile planet with defenders in orbit or a starbase) by BFS hops, select the fleet,
 // then right-click the planet.
 ScriptStep step_galactic_attack() {
@@ -1496,6 +1865,7 @@ ScriptStep step_galactic_move(bool drag) {
         uint64_t refused0 = 0;
         int drag_frame = 0;
         ClickState click;
+        int retries = 0;  // #701: fleets lost to an enemy attack before they arrived
     };
     auto st = std::make_shared<State>();
     return {drag ? "galactic move by drag" : "galactic move by click", [st, drag](AppProbe& a, ui::InputFrame& f) {
@@ -1576,6 +1946,17 @@ ScriptStep step_galactic_move(bool drag) {
                     return true;
                 }
                 if (!store.alive(st->member)) {
+                    // #701: an aggressive mod AI (Age of Legends) can destroy the fleet before it arrives: the step picks
+                    // another fleet, up to 3 times, with a note; then it fails.
+                    if (st->retries < 3) {
+                        const int retries = st->retries + 1;
+                        std::printf("script: the moving fleet's unit died: another fleet (retry %d)\n", retries);
+                        a.control().notes.push_back("galactic move: fleet " + std::to_string(st->fleet) +
+                                                    " was destroyed before it arrived, another fleet moved");
+                        *st = State{};
+                        st->retries = retries;
+                        return false;
+                    }
                     std::fprintf(stderr, "script: the moving fleet's unit died\n");
                     a.control().failed = true;
                     return true;
@@ -1598,22 +1979,87 @@ ScriptStep step_galactic_move(bool drag) {
 
 }  // namespace script
 
+// The positive frame numbers of a comma-separated environment variable ("10,150,600"), in its order.
+std::vector<int> frame_list_env(const char* name) {
+    std::vector<int> out;
+    const std::string env = env_or_empty(name);
+    for (std::string_view rest = env; !rest.empty();) {
+        const size_t c = rest.find(',');
+        const std::string item(rest.substr(0, c));
+        if (const int v = std::atoi(item.c_str()); v > 0) out.push_back(v);
+        rest = c == std::string_view::npos ? std::string_view{} : rest.substr(c + 1);
+    }
+    return out;
+}
+
+// Clicks the battle load screen's Begin until the load screen is gone.
+ScriptStep step_load_begin() {
+    auto c = std::make_shared<script::ClickState>();
+    return {"begin", [c](AppProbe& a, ui::InputFrame& f) {
+                if (a.screen() != Screen::BattleLoad) return true;
+                const ui::GuiDialog* d = a.ui().gui.find(a.ui().load.dialog());
+                const int32_t i = d ? d->find("IDC_BEGIN_BUTTON") : -1;
+                if (i < 0) return false;
+                const ui::GuiRect r = d->control_rect(static_cast<size_t>(i));
+                const ui::Vec2f p = a.ui().gui.canvas().canvas_to_pixel(0.5f * (r.min.x + r.max.x), 0.5f * (r.min.y + r.max.y));
+                if (script::click_at(*c, f, static_cast<int32_t>(p.x), static_cast<int32_t>(p.y), ui::Button::Left)) *c = {};
+                return false;
+            },
+            600};
+}
+
+// #46: ALAMO_SMOKE_STORY_SHOTS=<frame>,<frame>,... with a story campaign or tutorial that opens on a mission (FoC's
+// Full_Story_Campaign_Underworld, EaW's story campaigns, the tutorials): the mission's load screen, Begin, then
+// game_story_mission_<frame>.png that many frames after Begin (the opening crawl, cinematic letterbox, text, fades and
+// locks by eye). True when the steps were added: the script then ends there.
+bool add_story_mission_shots(std::vector<ScriptStep>& s) {
+    const std::vector<int> story_shots = frame_list_env("ALAMO_SMOKE_STORY_SHOTS");
+    if (story_shots.empty()) return false;
+    // a campaign that opens on the galaxy map (FoC's Tutorial_One) has no load screen: its frames count from the map.
+    auto galactic = std::make_shared<bool>(false);
+    s.push_back(script::step_wait("story mission load screen or galaxy map", [galactic](AppProbe& a) {
+        *galactic = a.screen() == Screen::Galactic;
+        return *galactic || (a.screen() == Screen::BattleLoad && a.ui().load.ready());
+    }, 6000));
+    for (ScriptStep st : {script::step_shot("game_story_load.png"), step_load_begin()})
+        s.push_back({st.name, [galactic, run = std::move(st.run)](AppProbe& a, ui::InputFrame& f) { return *galactic || run(a, f); },
+                     st.timeout_frames});
+    auto begun = std::make_shared<uint64_t>(0);
+    s.push_back(script::step_wait("story mission begun", [begun](AppProbe& a) {
+        *begun = a.frames();
+        return true;
+    }, 2));
+    for (const int n : story_shots) {
+        s.push_back(script::step_wait("story mission frame " + std::to_string(n),
+                              [begun, n](AppProbe& a) { return a.frames() >= *begun + static_cast<uint64_t>(n); },
+                              static_cast<uint32_t>(n) + 600u));
+        s.push_back(script::step_shot("game_story_mission_" + std::to_string(n) + ".png"));
+    }
+    return true;
+}
+
 std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe) {
     std::vector<ScriptStep> s;
     // Intro movies (when FFmpeg's Bink decoder is present): one frame shown, PNG, then Esc skips each one.
-    s.push_back({"intro movies skipped", [](AppProbe& a, ui::InputFrame& f) {
+    // #46: ALAMO_SMOKE_MOVIE_SHOTS=<frame>,<frame>,... (with --movie <name>, e.g. a text-crawl movie) shoots the movie at
+    // those frames as game_intro_movie_<frame>.png and skips it only after the last one (the crawl's scroll by eye).
+    const std::vector<int> movie_shots = frame_list_env("ALAMO_SMOKE_MOVIE_SHOTS");
+    const int last_shot = movie_shots.empty() ? 0 : *std::max_element(movie_shots.begin(), movie_shots.end());
+    s.push_back({"intro movies skipped", [movie_shots, last_shot](AppProbe& a, ui::InputFrame& f) {
                      static int n = 0;
                      if (a.screen() != Screen::Movie) return true;
-                     if (++n % 20 == 0) {
+                     if (++n % 20 == 0 && n > last_shot) {
                          f.keys_down.set(ui::vk::kEscape);
                          f.keys_pressed.set(ui::vk::kEscape);
                      }
                      // (not the save / load smoke: it shares the PNG folder and writes only game_smoke_saveload_*.png)
-                     if (n == 10 && a.full_movie_shown() && !a.options().png_dir.empty() && a.options().smoke != "saveload")
-                         a.control().shot_path = a.options().png_dir + "/game_intro_movie.png";
+                     const bool can_shoot = a.full_movie_shown() && !a.options().png_dir.empty() && a.options().smoke != "saveload";
+                     if (n == 10 && can_shoot) a.control().shot_path = a.options().png_dir + "/game_intro_movie.png";
+                     if (can_shoot && std::find(movie_shots.begin(), movie_shots.end(), n) != movie_shots.end())
+                         a.control().shot_path = a.options().png_dir + "/game_intro_movie_" + std::to_string(n) + ".png";
                      return false;
                  },
-                 1200});
+                 static_cast<uint32_t>(last_shot) + 1200u});
     s.push_back(step_wait("menu shown", [](AppProbe& a) { return a.ui().gui.top() != nullptr && a.frames() > 2; }, 600));
     if (opt.smoke == "saveload") {  // N1 follow-up: the save / load menus driven like a player (app_script_saveload.cpp)
         add_saveload_steps(s);
@@ -1825,22 +2271,27 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
     auto battle_steps = [&s, &opt](const std::string& prefix) {
         s.push_back(step_wait("load screen ready", [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 6000));
         s.push_back(step_shot(prefix + "_load.png"));
-        s.push_back({"begin", [](AppProbe& a, ui::InputFrame& f) {
-                         static ClickState c;  // one Begin per run of this step
-                         if (a.screen() != Screen::BattleLoad) return true;
-                         const ui::GuiDialog* d = a.ui().gui.find(a.ui().load.dialog());
-                         const int32_t i = d ? d->find("IDC_BEGIN_BUTTON") : -1;
-                         if (i < 0) return false;
-                         const ui::GuiRect r = d->control_rect(static_cast<size_t>(i));
-                         const ui::Vec2f p = a.ui().gui.canvas().canvas_to_pixel(0.5f * (r.min.x + r.max.x), 0.5f * (r.min.y + r.max.y));
-                         if (click_at(c, f, static_cast<int32_t>(p.x), static_cast<int32_t>(p.y), ui::Button::Left)) c = {};
-                         return false;
-                     },
-                     600});
+        s.push_back(step_load_begin());
+        if (env_or_empty("ALAMO_SMOKE_ARRIVAL") == "1") {
+            // #1171 by-eye check: the opening fleet's hyperspace-in (docs/re/HYPERSPACE_IN.md; a campaign space battle's
+            // fleet, bt_fleet_arrival: a skirmish places its start units) at battle frames: hidden
+            // (< 25), coming into view at 30, the fast stretch, the slow glide, landed (> 149). Opt-in, so the smoke's
+            // golden run is unchanged.
+            for (const uint32_t at : {10u, 31u, 36u, 42u, 60u, 100u, 160u}) {
+                s.push_back(step_wait("arrival frame " + std::to_string(at), [at](AppProbe& a) {
+                    const sim::TacticalBattle* b = a.session() ? a.session()->battle() : nullptr;
+                    return !b || b->frame() >= at;
+                }, 2000));
+                s.push_back(step_shot(prefix + "_arrival_" + std::to_string(at) + ".png"));
+            }
+        }
         s.push_back(step_ticks("battle settles", 30));
+        const bool camera_playtest = env_or_empty("ALAMO_SMOKE_CAMERA") == "1";  // #1181 / #1182 (app_script_camera.cpp)
+        if (camera_playtest) s.push_back(step_tactical360_on());
         // a mod can start a skirmish with no local units at all (Age of Legends' land skirmish has none in retail
         // either, modc t09 A4): select all then passes after its wait and the unit steps up to the battle end are skipped.
         auto no_units = std::make_shared<bool>(false);
+        auto no_enemy = std::make_shared<bool>(false);
         s.push_back(step_select_all(no_units));
         const size_t unit_steps = s.size();
         s.push_back(step_ticks("selection drained", 3));
@@ -1849,8 +2300,10 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_encyclopedia("encyclopedia over a unit"));
         s.push_back(step_shot(prefix + "_encyclopedia.png"));
         if (env_or_empty("ALAMO_SMOKE_SCREENS") == "1") s.push_back(step_unit_tooltip(prefix + "_screen_tooltip.png"));
-        s.push_back(step_attack_enemy());
-        s.push_back(step_wait("attack routed into the battle", [](AppProbe& a) { return a.session() && a.session()->order_stats().attacks >= 1; }, 600));
+        s.push_back(step_attack_enemy(no_enemy));
+        s.push_back(step_wait("attack routed into the battle", [no_enemy](AppProbe& a) {
+            return *no_enemy || (a.session() && a.session()->order_stats().attacks >= 1);
+        }, 600));
         s.push_back(step_ticks("battle runs", 60));
         s.push_back(step_wait("camera on the local units", [](AppProbe& a) {
             camera_on_local_units(a);
@@ -1858,6 +2311,9 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         }));
         s.push_back(step_shot(prefix + "_battle.png"));
         if (env_or_empty("ALAMO_SMOKE_DRAG_BOX") == "1") s.push_back(step_drag_box(prefix + "_drag_box.png"));
+        // #319 review shots (opt-in: ALAMO_SMOKE_REVIEW=1, so the default smoke command stream is unchanged): the move
+        // acknowledgement right after the move order, and the pause banner / shell.
+        const bool review = env_or_empty("ALAMO_SMOKE_REVIEW") == "1";
         s.push_back(step_move_ground());
         s.push_back(step_wait("move routed", [](AppProbe& a) {
             static uint32_t waits = 0;  // what was selected when the move did not route
@@ -1882,12 +2338,13 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             }
             return false;
         }, 600));
+        if (review) s.push_back(step_shot(prefix + "_move_ack.png"));
         // Queueable actions: shift+right-click an enemy (queued attack), then shift+right-click the ground (queued move);
         // the HUD shows the selected units' queue markers.
-        s.push_back(step_attack_enemy(true));
+        s.push_back(step_attack_enemy(no_enemy, true));
         s.push_back(step_move_ground(true));
-        s.push_back(step_wait("queued orders routed", [](AppProbe& a) {
-            return a.session() && a.session()->order_stats().attacks >= 2 && a.session()->order_stats().moves >= 2;
+        s.push_back(step_wait("queued orders routed", [no_enemy](AppProbe& a) {
+            return a.session() && (*no_enemy || a.session()->order_stats().attacks >= 2) && a.session()->order_stats().moves >= 2;
         }, 600));
         s.push_back(step_wait("queue markers shown", [](AppProbe& a) {
             if (a.queues().empty()) return false;
@@ -1900,17 +2357,20 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         }, 600));
         s.push_back(step_shot(prefix + "_queued.png"));
         if (env_or_empty("ALAMO_SMOKE_NO_ABILITY_PICK") != "1") s.push_back(step_ability_pick());  // (=1: A/B check, the step moves no CRC)
+        if (camera_playtest) add_camera_playtest_steps(s, prefix);
         if (prefix == "game_skirmish") {  // P4 host: the bought fleet overflows the cap - a reserve dropped from the pad
             if (env_or_empty("ALAMO_SMOKE_REINFORCE_HOVER") == "1") s.push_back(step_reinforce_hover(prefix + "_reinforce_hover.png"));
             s.push_back(step_reinforce());
             s.push_back(step_shot(prefix + "_reinforced.png"));
         }
-        add_pause_steps(s);
+        add_pause_steps(s, review ? prefix + "_paused.png" : std::string());
         if (prefix == "game_land" || prefix == "game_skirmish") {  // combat: the forces engage (shots, deaths, animation, decals)
             s.push_back(step_combat(prefix == "game_land"));
             s.push_back(step_shot(prefix + "_combat.png"));
+            if (env_or_empty("ALAMO_SMOKE_VOICE") == "1") s.push_back(step_voice_playtest(5400));  // #379: 90 s of orders
         }
         gate_steps(s, unit_steps, no_units);
+        gate_battle_over(s, unit_steps);
         // Battle end (time limit): the battle-end screen, then Continue.
         s.push_back(step_wait("battle-end screen", [](AppProbe& a) { return a.battle_end_open() && a.ui().gui.find(ui::dlg::kBattleEnd); }, 20000));
         s.push_back(step_shot(prefix + "_battle_end.png"));
@@ -1925,13 +2385,13 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         // the buy screen is a [port] feature (SKIRMISH_SETUP §2.7: retail has none); a faction with nothing to buy
         // (Age of Legends' list-header faction) passes it with nothing bought instead of stopping the smoke.
         auto empty = std::make_shared<bool>(false);
-        auto skipped = std::make_shared<bool>(false);  // no buy screen (free starting units off): nothing to click
+        auto skipped = std::make_shared<bool>(false);  // no buy screen (free starting units off, or a mod): nothing to click
         s.push_back({"buy list read", [empty, skipped, space_buy](AppProbe& a, ui::InputFrame&) {
                          if (!a.ui().gui.find(ui::dlg::kBuyUnits)) {
                              if (!a.session()) return false;
                              *empty = *skipped = true;
-                             a.control().notes.push_back("no buy screen (free starting units off): the slots start without forces");
-                             std::printf("script: buy screen skipped - free starting units off\n");
+                             a.control().notes.push_back("no buy screen (free starting units off, or a mod is loaded)");
+                             std::printf("script: buy screen skipped - free starting units off, or a mod\n");
                              return true;
                          }
                          // a row counts when it is affordable and, in the space smoke, can move (Max_Speed > 0);
@@ -1998,6 +2458,10 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         gate_steps(s, next_from, skipped);
     };
     if (opt.smoke == "land") {  // land skirmish: the first land map of the list (rows after the space maps)
+        if (env_or_empty("ALAMO_SMOKE_SCREENS") == "1") {  // the single-player menu (a mod's title, its wrap)
+            s.push_back(step_wait("single player menu open", [](AppProbe& a) { return a.ui().gui.find("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG") != nullptr; }, 600));
+            s.push_back(step_shot("game_land_single_player_menu.png"));
+        }
         s.push_back(step_click_control("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_SKIRMISH_GAMES_BUTTON"));
         // the Land game type (its row, the rows are sorted by text).
         s.push_back(step_select_game_type(ui::kSkirmishGameLand));
@@ -2005,8 +2469,11 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_select_row("IDD_SKIRMISH_STAGING_DIALOG", "IDC_STAGING_MAP_LIST", [](AppProbe& a) {
             // The first land map by name (the old list's first land row): its row in the staging list as the front end sorted it;
             // else the first land row of the Official tab.
+            // ALAMO_SMOKE_LAND_MAP=<map file name> picks that map instead (a mod's map to look at).
             const std::vector<std::string> land = skirmish_land_maps(a.data());
-            int32_t row = land.empty() ? -1 : a.ui().front.skirmish_map_row(land.front());
+            const char* want = std::getenv("ALAMO_SMOKE_LAND_MAP");
+            int32_t row = want && *want ? a.ui().front.skirmish_map_row(want) : -1;
+            if (row < 0) row = land.empty() ? -1 : a.ui().front.skirmish_map_row(land.front());
             if (row < 0 && a.skirmish_catalog())
                 for (const SkirmishMapEntry& e : skirmish_map_rows(*a.skirmish_catalog(), false))
                     if (e.kind == 1 && row < 0) row = a.ui().front.skirmish_map_row(e.map);
@@ -2060,17 +2527,29 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         auto custom_row = std::make_shared<int64_t>(-1), story_row = std::make_shared<int64_t>(-1);
         size_t story_faction = 0;
         ui::CampaignChoice story_choice;
+        // A custom set's own campaign (Sandbox_Equal_Footing_Empire: #1027 / #158 play a chosen faction): its row in the
+        // staging list, then the StartCampaign action of that campaign in place of the Play button [port: the smoke
+        // skips the staging dialog's faction pick].
+        std::optional<ui::CampaignChoice> custom_choice, tutorial_choice;
         if (!want.empty()) {
             const ui::CampaignMenu menu = ui::build_campaign_menu(probe.data().db);
             for (size_t i = 0; i < menu.custom.size() && *custom_row < 0; ++i)
                 if (ascii_iequals(menu.custom[i].set, want)) *custom_row = static_cast<int64_t>(i);
+            for (size_t i = 0; i < menu.custom.size() && *custom_row < 0; ++i)
+                for (const ui::CampaignChoice& c : menu.custom[i].factions)
+                    if (*custom_row < 0 && ascii_iequals(c.campaign, want)) *custom_row = static_cast<int64_t>(i), custom_choice = c;
+            if (custom_choice) std::printf("script: campaign smoke plays custom row %" PRId64 " as %s (%s)\n", *custom_row, custom_choice->campaign.c_str(), custom_choice->faction.c_str());
             for (size_t i = 0; i < menu.story.size() && *custom_row < 0 && *story_row < 0; ++i) {
                 if (ascii_iequals(menu.story[i].set, want)) *story_row = static_cast<int64_t>(i);
                 for (size_t j = 0; j < menu.story[i].factions.size() && *story_row < 0; ++j)
                     if (ascii_iequals(menu.story[i].factions[j].campaign, want)) *story_row = static_cast<int64_t>(i), story_faction = j;
                 if (*story_row >= 0 && story_faction < menu.story[i].factions.size()) story_choice = menu.story[i].factions[story_faction];
             }
-            if (*custom_row < 0 && *story_row < 0)
+            for (size_t i = 0; i < menu.tutorials.size() && *custom_row < 0 && *story_row < 0 && !tutorial_choice; ++i)
+                for (const ui::CampaignChoice& c : menu.tutorials[i].factions)
+                    if (!tutorial_choice && (ascii_iequals(menu.tutorials[i].set, want) || ascii_iequals(c.campaign, want))) tutorial_choice = c;
+            if (tutorial_choice) std::printf("script: campaign smoke plays the tutorial %s (%s)\n", tutorial_choice->campaign.c_str(), tutorial_choice->faction.c_str());
+            if (*custom_row < 0 && *story_row < 0 && !tutorial_choice)
                 probe.control().notes.push_back("ALAMO_SMOKE_CAMPAIGN_SET " + want + ": no such campaign set or campaign, first custom row kept");
             if (*story_row >= 0) std::printf("script: campaign smoke plays New Campaign row %" PRId64 ", faction button %zu\n", *story_row, story_faction);
         }
@@ -2149,11 +2628,37 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                                                 },
                                                 2}));
             s.push_back(when(start_click, true, step_click_control("IDD_MAIN_CAMPAIGN_DIALOG", "IDC_MAIN_CAMPAIGN_START")));
+            if (add_story_mission_shots(s)) return s;
+        } else if (tutorial_choice) {  // #46: a tutorial, started by the action its IDD_SELECT_TUTORIAL_DIALOG row sends
+            s.push_back({"start the tutorial", [c = *tutorial_choice](AppProbe& a, ui::InputFrame&) {
+                             const ui::GuiDialog* d = a.ui().gui.find("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG");
+                             if (!d || d != a.ui().gui.top()) return false;
+                             ui::MenuAction act;
+                             act.kind = ui::MenuAction::Kind::StartCampaign;
+                             act.campaign = c.campaign;
+                             act.faction = c.faction;
+                             a.menu_action(act);
+                             return true;
+                         },
+                         600});
+            if (add_story_mission_shots(s)) return s;
         } else {
             s.push_back(step_click_control("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_CUSTOM_CAMPAIGN_BUTTON"));
             s.push_back(step_shot("game_campaign_select.png"));
             if (*custom_row >= 0) exact_row("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_STAGING_MAP_LIST", custom_row);
-            s.push_back(step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON"));
+            if (custom_choice) {
+                s.push_back({"start the chosen custom campaign", [c = *custom_choice](AppProbe& a, ui::InputFrame&) {
+                                 ui::MenuAction act;
+                                 act.kind = ui::MenuAction::Kind::StartCampaign;
+                                 act.campaign = c.campaign;
+                                 act.faction = c.faction;
+                                 a.menu_action(act);
+                                 return true;
+                             },
+                             2});
+            } else {
+                s.push_back(step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON"));
+            }
         }
         s.push_back(step_wait("galactic map", [](AppProbe& a) { return a.screen() == Screen::Galactic; }, 600));
         close_auto_holocron(s);
@@ -2181,6 +2686,39 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                               step_wait("story summary closed", [](AppProbe& a) { return !a.story_summary_open(); }, 300)})
             s.push_back({st.name, [no_summary, run = std::move(st.run)](AppProbe& a, ui::InputFrame& f) { return *no_summary || run(a, f); }, st.timeout_frames});
         s.push_back(step_shot("game_campaign_galactic.png"));
+        // ALAMO_SMOKE_HUD_CLICKS=a,b,...: each HUD component clicked in turn, 300 ticks, then game_campaign_click_<n>.png
+        // (a mod's menu built from HUD components, e.g. Thrawn's Revenge GCMenu: Start_GC).
+        {
+            const std::string list = env_or_empty("ALAMO_SMOKE_HUD_CLICKS");
+            size_t n = 0;
+            for (size_t at = 0; at < list.size();) {
+                size_t end = list.find(',', at);
+                if (end == std::string::npos) end = list.size();
+                if (end > at) {
+                    s.push_back(step_click_hud(list.substr(at, end - at)));
+                    s.push_back(step_ticks("after the HUD click", 300));
+                    s.push_back(step_shot("game_campaign_click_" + std::to_string(++n) + ".png"));
+                }
+                at = end + 1;
+            }
+            // ALAMO_SMOKE_LOOK_PLANET=<planet type>: then the camera on that planet at the current zoom, and
+            // game_campaign_look.png (to set against a retail capture of the same place).
+            if (const std::string look = env_or_empty("ALAMO_SMOKE_LOOK_PLANET"); !look.empty()) {
+                s.push_back({"look at " + look, [look](AppProbe& a, ui::InputFrame&) {
+                                 if (a.screen() != Screen::Galactic) return false;
+                                 for (const render::GalacticPlanetSnap& ps : a.galactic_view().frame().planets)
+                                     if (ps.type < a.data().types.size() && ascii_iequals(a.data().types.name(ps.type), look)) {
+                                         a.galactic_camera().set_look_at({ps.position.x, ps.position.y, 0.0f});
+                                         return true;
+                                     }
+                                 a.control().notes.push_back("look: no planet of type " + look);
+                                 return true;
+                             },
+                             120});
+                s.push_back(step_ticks("camera settles", 30));
+                s.push_back(step_shot("game_campaign_look.png"));
+            }
+        }
         if (env_or_empty("ALAMO_SMOKE_FLEET_SLOTS") == "1")
             s.push_back(step_fleet_slots("game_campaign_fleet_slots.png", "game_campaign_fleet_slot_drag.png"));
         if (env_or_empty("ALAMO_SMOKE_ZOOM_LIGHT") == "1") s.push_back(step_zoom_light("game_campaign_zoom_light.png"));
@@ -2196,7 +2734,25 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                          }, 3100});
             s.push_back(step_shot("game_campaign_transit.png"));
         }
-        add_pause_steps(s);  // galactic pause / resume
+        // Galactic pause / resume. An AI attack's battle prompt (Thrawn's Revenge attacks in the first minutes) is
+        // answered first, and the Pause key pressed again every 120 frames the session is not paused (the prompt took
+        // the first press); in the vanilla smoke the first press pauses within a few frames, so the steps run as before.
+        const size_t pause_at = s.size();
+        add_pause_steps(s);
+        s[pause_at] = answer_ai_attacks(std::move(s[pause_at]));
+        {
+            auto frames = std::make_shared<int>(0);
+            ScriptStep& w = s[pause_at + 1];
+            w = answer_ai_attacks({w.name, [frames, run = std::move(w.run)](AppProbe& a, ui::InputFrame& f) {
+                                       if (run(a, f)) return true;
+                                       if (++*frames % 120 == 0 && !a.choice_open()) {
+                                           f.keys_down.set(ui::vk::kPause);
+                                           f.keys_pressed.set(ui::vk::kPause);
+                                       }
+                                       return false;
+                                   },
+                                   w.timeout_frames});
+        }
         s.push_back(step_encyclopedia("encyclopedia over a planet"));
         s.push_back(step_shot("game_campaign_encyclopedia.png"));
         // the fleet steps below (hops, attacks, the battle, the second attack and its auto-resolve) need a fleet of
@@ -2242,9 +2798,40 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_wait("back on the galactic map", [](AppProbe& a) { return a.screen() == Screen::Galactic && !a.battle_view().active() && !a.battle_end_open(); }, 20000));
         // Shot at once: the AI may start the next conflict within a few ticks (the shot holds the sim).
         s.push_back(step_shot("game_campaign_galactic_after.png"));
+        if (env_or_empty("ALAMO_SMOKE_INVADE") == "1") {  // opt-in: a land invasion and its tactical battle (mods' land maps)
+            auto skip = std::make_shared<bool>(false);
+            const size_t invade_at = s.size();
+            s.push_back(answer_ai_attacks(step_galactic_invade(skip)));
+            s.push_back(step_wait("invasion battle prompt shown", [](AppProbe& a) { return a.choice_open(); }, 6000));
+            s.push_back(step_shot("game_campaign_invade_choice.png"));
+            s.push_back(step_wait("Begin the invasion", [](AppProbe& a) {
+                const ui::HudAction act(ui::hud_act::BattleBegin{});
+                a.hud_actions({act});
+                return !a.choice_open();
+            }, 10));
+            battle_steps("game_campaign_land");
+            s.push_back(step_wait("back on the galactic map after the invasion",
+                                  [](AppProbe& a) { return a.screen() == Screen::Galactic && !a.battle_view().active() && !a.battle_end_open(); }, 20000));
+            for (size_t k = invade_at + 1; k < s.size(); ++k)
+                s[k] = ScriptStep{s[k].name, [skip, run = std::move(s[k].run)](AppProbe& a, ui::InputFrame& f) { return *skip || run(a, f); },
+                                  s[k].timeout_frames};
+        }
         // GALACTIC_DIALOGS §3.1: a second attack answered Auto-Resolve - resolved at once (no progress dialog), the red
         // result line, then the battle-end screen.
-        s.push_back(step_galactic_attack());
+        // A prompt for one of our own attacks already up (Thrawn's Revenge: the first fleet went on past the battle to its
+        // target, Emberlene) is the one answered: a new order would move that fleet out of its pending conflict.
+        {
+            ScriptStep attack = step_galactic_attack();
+            s.push_back({attack.name, [run = std::move(attack.run)](AppProbe& a, ui::InputFrame& f) {
+                             const galactic::ConflictInfo* c = a.choice_open() && a.session() ? a.session()->conflict_head() : nullptr;
+                             if (c && c->attacker == a.local_player()) {
+                                 std::printf("script: our own attack's battle prompt is up: answered instead of a new attack\n");
+                                 return true;
+                             }
+                             return run(a, f);
+                         },
+                         attack.timeout_frames});
+        }
         s.push_back(step_wait("battle prompt shown again", [](AppProbe& a) { return a.choice_open(); }, 6000));
         s.push_back(step_wait("Auto-Resolve", [](AppProbe& a) {
             const ui::HudAction act(ui::hud_act::BattleAutoResolve{});
@@ -2256,6 +2843,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         s.push_back(step_click_control(ui::dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"));
         *gated = s.size() - fleet_steps;
         for (size_t k = fleet_steps; k < s.size(); ++k) s[k] = needs_fleet(std::move(s[k]));
+        add_holocron_day_steps(s);
         // The galaxy stands still from here (presentation-only hold: no AI conflict interrupts the screen checks).
         s.push_back(step_wait("hold the galaxy", [](AppProbe& a) {
             a.control().script_hold = true;

@@ -31,6 +31,7 @@
 #include "alamo/lua/story_model.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/save_session.hpp"  // N1: write_system
+#include "alamo/objects/type_remap.hpp"
 #if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
 #endif
@@ -559,6 +560,7 @@ bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnos
         }
         set->model.set_player(ps.player);
         set->model.faction_of = faction_resolver(*sim_);        // wave 2b: FILTER_* compare factions
+        set->model.text_lookup = text_lookup_;                  // Lua Add_Dialog_Text (the game's text table)
         Set* raw = set.get();
         // Rewards the model leaves to the game, applied synchronously at Fire step 5 (legacy docs/re/STORY.md §6.1).
         set->model.on_reward = [this, raw](uint32_t, uint32_t, const std::string& type,
@@ -1007,13 +1009,15 @@ std::vector<std::pair<std::string, lua::StoryNotification>> StorySession::notifi
 
 void StorySession::route(const StoryTrigger& t) {
     const auto list = notifications(t);
-    // Player-scoped dispatches (legacy docs/re/STORY.md 1.3: the optional player argument): UI notifications and the S10
-    // battle results go to the acting / winning / losing / retreating player's plot sets only.
+    // Player-scoped dispatches (legacy docs/re/STORY.md 1.3: the optional player argument): the S10 battle results go to
+    // the winning / losing / retreating player's plot sets only. The UI notifications pass no player in retail
+    // (0x32e5f0 (mgr, type, 0, ...) for SELECT_PLANET 0x1a, ZOOM_INTO / OUT 0x1b / 0x1c, CLICK_GUI 0x1d (0x32e9b0),
+    // SPEECH_DONE 0x1e, GENERIC 0x21, SELECT_UNIT 0x24, MISSION_LOST 0x32, BUY_BLACK_MARKET 0x38, GALACTIC_SABOTAGE 0x39,
+    // OPEN_CORRUPTION 0x3c [H]) -> every plot set. Thrawn's Revenge hangs its build filter clicks
+    // (GCUtilityHandleClicks.xml) on the Independent_Forces plot set, not the human's.
     using K = galactic::GalacticEventKind;
     const bool battle = t.event.kind == K::BattleWon || t.event.kind == K::BattleLost || t.event.kind == K::BattleRetreat;
-    // P4 lua (L1P4_LUA_GAPS 2.2 / 2.5): BUY_BLACK_MARKET and GALACTIC_SABOTAGE pass no player -> every plot set.
-    const bool unscoped = t.kind == "UiBuyBlackMarket";
-    const bool scoped = !unscoped && (battle || t.kind.rfind("Ui", 0) == 0) && t.event.player >= 0;
+    const bool scoped = battle && t.event.player >= 0;
     for (size_t si = 0; si < sets_.size(); ++si) {
         if (scoped && sets_[si]->player != t.event.player) continue;
         for (const auto& [type, n] : list) {
@@ -2380,6 +2384,12 @@ void StorySession::attach_tactical(const StoryBattleStart& s, uint64_t frame) {
     if (!tactical_->bridge->parent_store) tactical_->bridge->parent_store = store_;  // Mark_Parent_Mode_Object_For_Death
 }
 
+void StorySession::set_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn) {
+    text_lookup_ = std::move(fn);
+    for (const std::unique_ptr<Set>& set : sets_) set->model.text_lookup = text_lookup_;
+    if (tactical_ && tactical_->set) tactical_->set->model.text_lookup = text_lookup_;
+}
+
 bool StorySession::load_tactical(const std::string& plots, int32_t player, std::vector<std::string>* diagnostics,
                                  uint32_t number_override, bool from_save) {
     auto set = std::make_unique<Set>();
@@ -2401,6 +2411,7 @@ bool StorySession::load_tactical(const std::string& plots, int32_t player, std::
     }
     set->model.set_player(player);
     set->model.faction_of = faction_resolver(*sim_);  // wave 2b
+    set->model.text_lookup = text_lookup_;            // Lua Add_Dialog_Text
     // Wave 2b: COMMAND_UNIT (legacy docs/re/SCRIPT_GAPS.md §4.3) - a live object of that type strictly within range of the point.
     set->model.objects_within = [this](std::string_view type, double x, double y, double z, double range) {
         const objects::ObjectStore* st = tactical_ ? tactical_->store : nullptr;
@@ -2689,10 +2700,17 @@ void StorySession::service_sandbox(uint64_t frame) {
         if (lua::StoryModel::t9_seconds(frame - tac.start_frame, static_cast<float>(tac.spf)) < 2.0) return;
         tac.sandbox_built = true;
         // #1239 (0x32bd10, decompiled.c 560945-561055 [H]): the objective-list lines, through 0x326460 (the list Lua
-        // Add_Objective(text, battle_info) writes; its 4th argument is battle_info). [open] the first line, a text of the
-        // current environment record (0x468940 on DAT_140b30b40), is not added: its field is not read yet.
+        // Add_Objective(text, battle_info) writes; its 4th argument is battle_info).
         lua::StoryModel* model = tac.set ? &tac.set->model : nullptr;
         const int32_t local = tac.sandbox_player;
+        // #1347 (decompiled.c 560898 [H]): the first line (battle info), the current weather record's Objective_Text
+        // (0x468940 on the weather state DAT_140b30b40: the current type's record above intensity 0.5, else the first,
+        // clear one). Not in space (the builder's game-mode 2 branch clears the flag [M: 2 = space]). 0x326460 adds no
+        // line for an empty text (FoC's clear has none).
+        if (model && weather_objective_ && battle_ && battle_->kind != 2) {
+            const std::string w = weather_objective_();
+            if (!w.empty()) model->add_objective(w, true);
+        }
         // The credit-bonus line (battle info): when the battle planet's owner is not the local player and the local player
         // was not paid that planet type's capture bonus yet (player +0x298 list, 0x2825b0). The drawn text formats the
         // type's Planet_Capture_Bonus_Reward into TEXT_TACTICAL_PLANETARY_CREDIT_BONUS (0x22b30, %d).
@@ -3080,7 +3098,7 @@ bool read_event(ByteReader& r, galactic::GalacticEvent& e) {
     e.planet = static_cast<PlanetIndex>(r.u32());
     e.other_planet = static_cast<PlanetIndex>(r.u32());
     e.fleet = r.u32();
-    e.type = r.u32();
+    e.type = objects::read_type_index(r);  // #144: through the active remap
     e.object = r.i32();
     e.value = r.i32();
     return r.ok();
@@ -3396,7 +3414,7 @@ bool StorySession::read(ByteReader& r) {
         tac_id.sandbox_player = r.i32();
         const uint32_t n = read_count(r);
         for (uint32_t i = 0; i < n && r.ok(); ++i) {
-            tac_id.sandbox_types.push_back(r.u32());
+            tac_id.sandbox_types.push_back(objects::read_type_index(r));  // #144: through the active remap
             tac_id.sandbox_paid.push_back(r.u8());
         }
         tac_id.sandbox_plot = r.str();  // v11 (#1214)

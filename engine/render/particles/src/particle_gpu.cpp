@@ -10,11 +10,13 @@
 #include "alamo/render/convert.hpp"
 #include "alamo/render/frustum.hpp"
 #include "alamo/render/particles/particle_bump.hpp"
+#include "alamo/render/particles/particle_kite.hpp"
 #include "particles_cs_clear.h"
 #include "particles_cs_sort.h"
 #include "particles_cs_spawn.h"
 #include "particles_cs_update.h"
 #include "particles_ps.h"
+#include "particles_ps_reactive.h"
 #include "particles_vs.h"
 
 namespace alamo::render::particles {
@@ -23,9 +25,9 @@ namespace {
 
 // GPU records (particles.hlsl; every member 16-byte aligned, so std430 = the C++ layout).
 struct ParticleGpu {
-    float v[16];
+    float v[20];  // pos_age, vel_life, rnd, misc, ext (#1375: x the spawn scale 1 + r)
 };
-static_assert(sizeof(ParticleGpu) == 64);
+static_assert(sizeof(ParticleGpu) == 80);
 struct ShapeGpu {
     uint32_t kind[4];
     float a[4], b[4], c[4], d[4];
@@ -54,7 +56,7 @@ static_assert(sizeof(EmitterGpu) == 160);
 struct FrameConsts {
     float view_proj[16];
     float right[4], up[4], fwd[4], eye[4], wind[4];
-    uint32_t counts[4];
+    uint32_t counts[4];  // x spawns, y groups, z wind disturbance records (#733)
     float fog_color[4];  // scene fog (set_scene_fog)
     float fog_vals[4];   // FOG_VALS x, y
     float ground[4];     // terrain grid width, height, spacing, enabled (1 / 0)
@@ -70,6 +72,8 @@ enum : uint32_t {
     kFObjectSpace = 1u, kFObjectSpaceAccel = 2u, kFWind = 4u, kFRotationFixed = 8u, kFRandomDirection = 16u,
     kFColorUniform = 32u, kFWeather = 64u, kFTail = 128u, kFAdditiveFade = 256u, kFTriangle = 512u,
     kFGroundKill = 1024u, kFGroundBounce = 2048u,  // ground behaviour 1 / 2
+    kFWindDisturbance = 4096u,                     // #733 0x31 and 0x44 (0x1676a0 tests both)
+    kFGroundAligned = 8192u,                       // #1328 0x2E
 };
 enum : uint32_t { kEParent = 1u, kESorted = 2u, kELineShape = 8u };
 
@@ -103,6 +107,7 @@ DescGpu desc_gpu(const EmitterDef& e) {
     if (e.object_space) f |= kFObjectSpace;
     if (e.object_space_acceleration) f |= kFObjectSpaceAccel;
     if (e.affected_by_wind) f |= kFWind;
+    if (e.affected_by_wind && e.affected_by_wind_disturbance) f |= kFWindDisturbance;
     if (e.rotation_fixed_at_spawn) f |= kFRotationFixed;
     if (e.random_rotation_direction) f |= kFRandomDirection;
     if (e.random_color_uniform) f |= kFColorUniform;
@@ -110,6 +115,7 @@ DescGpu desc_gpu(const EmitterDef& e) {
     if (e.has_tail) f |= kFTail;
     if (e.blend_mode == 1 || e.blend_mode == 4) f |= kFAdditiveFade;
     if (e.geometry == 0) f |= kFTriangle;
+    if (e.ground_aligned) f |= kFGroundAligned;
     if (!e.weather && e.ground_behavior == 1) f |= kFGroundKill;  // weather particles ignore the ground (SPEC 0x3D)
     if (!e.weather && e.ground_behavior == 2) f |= kFGroundBounce;
     d.flags[0] = f;
@@ -117,13 +123,14 @@ DescGpu desc_gpu(const EmitterDef& e) {
     d.flags[2] = std::max<uint32_t>(e.texture_cells, 1u);
     d.flags[3] = std::max<uint32_t>(static_cast<uint32_t>(std::lround(std::sqrt(static_cast<double>(d.flags[2])))), 1u);
     for (int i = 0; i < 4; ++i) d.rcolor[i] = e.random_color[i];
-    d.rot[0] = e.random_initial_rotation;
+    d.rot[0] = e.random_scale;
     d.rot[1] = e.random_rotation_speed;
     d.rot[2] = e.weather_cube_size;
     d.rot[3] = e.weather_camera_distance;
     d.weather[0] = e.weather_fade_start;
     d.weather[1] = e.weather_fade_length;
     d.weather[2] = e.bounciness;  // vis1 t05
+    d.weather[3] = tail_bound(e);  // #1375: the tail's D (particle_kite.hpp)
     d.vel = shape_gpu(e.velocity);
     d.pos = shape_gpu(e.position);
     for (uint32_t t = 0; t < kTrackCount; ++t) {
@@ -148,8 +155,8 @@ ParticleRenderer::~ParticleRenderer() { shutdown(); }
 bool ParticleRenderer::create_layouts() {
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkShaderStageFlags all = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    std::array<VkDescriptorSetLayoutBinding, 9> b0{};
-    for (uint32_t i = 0; i < 9; ++i) {
+    std::array<VkDescriptorSetLayoutBinding, 10> b0{};
+    for (uint32_t i = 0; i < 10; ++i) {
         b0[i].binding = i;
         b0[i].descriptorType = i == 7 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         b0[i].descriptorCount = 1;
@@ -389,23 +396,26 @@ VkDescriptorSet ParticleRenderer::texture_set(rhi::Frame& frame, const GpuTextur
     return s;
 }
 
-VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p) {
-    const auto key = std::make_tuple(mode, p.color_format, p.depth_format, p.stencil_format, p.samples);
+VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p, bool reactive) {
+    const uint32_t key_mode = reactive ? mode | kReactiveKey : mode;
+    const auto key = std::make_tuple(key_mode, p.color_format, p.depth_format, p.stencil_format, p.samples);
     auto it = gfx_.find(key);
     if (it != gfx_.end()) return it->second;
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_vs, sizeof g_particles_vs));
-    const std::vector<uint32_t> fs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_ps, sizeof g_particles_ps));
+    const std::vector<uint32_t> fs =
+        reactive ? rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_ps_reactive, sizeof g_particles_ps_reactive))
+                 : rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_ps, sizeof g_particles_ps));
     rhi::GraphicsPipelineDesc d;
     d.vs_spirv = vs;
     d.fs_spirv = fs;
     d.vs_entry = "VSMain";
-    d.fs_entry = "PSMain";
+    d.fs_entry = reactive ? "PSReactive" : "PSMain";
     d.raster.cull = VK_CULL_MODE_NONE;
     d.depth.depth_test = p.depth_format != VK_FORMAT_UNDEFINED;
-    // Opaque (0) and the bump draw (PrimParticleBumpAlpha t1 / t2: ZWRITEENABLE 1) write depth.
-    d.depth.depth_write = (mode == kDrawOpaque || mode == kDrawBump) && d.depth.depth_test;
+    // Opaque (0) and the bump draw (PrimParticleBumpAlpha t1 / t2: ZWRITEENABLE 1) write depth; the reactive mask never does.
+    d.depth.depth_write = !reactive && (mode == kDrawOpaque || mode == kDrawBump) && d.depth.depth_test;
     d.depth.depth_op = VK_COMPARE_OP_LESS_OR_EQUAL;
-    switch (mode) {
+    switch (reactive ? UINT32_MAX : mode) {
         case 1:  // ONE / ONE
             d.blend.enable = true;
             d.blend.src_color = d.blend.dst_color = VK_BLEND_FACTOR_ONE;
@@ -429,13 +439,21 @@ VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p) {
             break;
         default: break;
     }
+    if (reactive) {  // #1374 R8 mask: the largest value of the particles over the pixel
+        d.blend.enable = true;
+        d.blend.src_color = d.blend.dst_color = VK_BLEND_FACTOR_ONE;
+        d.blend.color_op = VK_BLEND_OP_MAX;
+        d.blend.src_alpha = d.blend.dst_alpha = VK_BLEND_FACTOR_ONE;
+        d.blend.alpha_op = VK_BLEND_OP_MAX;
+        d.blend.write_mask = VK_COLOR_COMPONENT_R_BIT;
+    }
     const VkFormat color = p.color_format;
     d.color_formats = std::span<const VkFormat>(&color, 1);
     d.depth_format = p.depth_format;
     d.stencil_format = p.stencil_format;
     d.samples = p.samples;
     d.layout = layout_;
-    d.name = "particles.draw";
+    d.name = reactive ? "particles.reactive" : "particles.draw";
     const VkPipeline pl = cache_.create_graphics(d);
     if (!pl) log::errorf("particles", "draw pipeline (mode %u) failed", mode);
     gfx_.emplace(key, pl);
@@ -483,6 +501,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
     fc.fog_vals[0] = fog_x_;
     fc.fog_vals[1] = fog_y_;
     for (int i = 0; i < 4; ++i) fc.ground[i] = ground_[i];
+    fc.counts[2] = static_cast<uint32_t>(disturbances_.size());
     const Float3* lv[3] = {&light_.vector, &light_.diffuse, &light_.specular};
     float* lo[3] = {fc.light0_vec, fc.light0_dif, fc.light0_spec};
     for (int k = 0; k < 3; ++k) {
@@ -529,7 +548,12 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
         const float cx = 0.5f * (box.min.x + box.max.x) - view.eye.x, cy = 0.5f * (box.min.y + box.max.y) - view.eye.y,
                     cz = 0.5f * (box.min.z + box.max.z) - view.eye.z;
         const float dist = around_eye ? 0.0f : cx * cx + cy * cy + cz * cz;
-        Pending heat{2u, dist, {}, {}}, main{s.water ? 0u : 1u, dist, {}, {}};
+        // #733 a midground / midforeground system draws in that scene (its heat emitters stay in the heat pass).
+        const uint32_t main_list = s.layer == static_cast<uint8_t>(SceneLayer::Midground)       ? 3u
+                                   : s.layer == static_cast<uint8_t>(SceneLayer::Midforeground) ? 4u
+                                   : s.water                                                    ? 0u
+                                                                                                : 1u;
+        Pending heat{2u, dist, {}, {}}, main{main_list, dist, {}, {}};
         for (const EmitterState& e : s.emitters) {  // file order
             if (e.live == 0 || e.base == UINT32_MAX || !e.def->enabled) continue;
             EmitterGpu g{};
@@ -553,6 +577,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             di.mode = particle_draw_mode(*e.def);  // heat: PrimAlpha (SPEC 0x3B); 11: the lit bump draw
             di.tex = texture(e.def->color_texture);
             di.bump = di.mode == kDrawBump ? texture(e.def->bump_texture, &flat_bump_) : &flat_bump_;
+            di.reactive = particle_reactive(*e.def);
             if (di.mode == kDrawBump) ++stats_.bump_emitters;
             (e.def->heat ? heat : main).items.push_back(di);
             ++stats_.emitters_drawn;
@@ -580,16 +605,32 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
         const DescGpu g = desc_gpu(*desc_list[i]);
         std::memcpy(static_cast<uint8_t*>(da.ptr) + i * sizeof(DescGpu), &g, sizeof g);
     }
+    // #733 the wind disturbance records (binding 9), 3 float4 each; a 16-byte dummy without records.
+    std::vector<float> wind_records(std::max<size_t>(disturbances_.size() * 12, 4), 0.0f);
+    for (size_t i = 0; i < disturbances_.size(); ++i) {
+        const WindDisturbance& r = disturbances_[i];
+        float* q = &wind_records[i * 12];
+        q[0] = r.position.x, q[1] = r.position.y, q[2] = r.position.z, q[3] = r.radius;
+        q[4] = r.velocity.x, q[5] = r.velocity.y, q[6] = r.velocity.z, q[7] = r.strength;
+        q[8] = r.alpha;
+    }
+    const rhi::UniformAlloc wa = frame.alloc_storage(wind_records.size() * sizeof(float));
+    if (!wa) {
+        log::errorf("particles", "frame ring full (wind disturbances)");
+        for (auto& l : lists_) l.clear();
+        return;
+    }
+    std::memcpy(wa.ptr, wind_records.data(), wind_records.size() * sizeof(float));
     auto make_set = [&](const rhi::UniformAlloc& em, const rhi::UniformAlloc& sp, const rhi::UniformAlloc& gr, const rhi::UniformAlloc& cb) {
         const VkDescriptorSet set = frame.descriptors(0).allocate(set0_);
         if (!set) return set;
-        VkDescriptorBufferInfo bi[9] = {{particles_.handle, 0, VK_WHOLE_SIZE}, {order_.handle, 0, VK_WHOLE_SIZE},
-                                        {death_.handle, 0, VK_WHOLE_SIZE},     range_of(em),
-                                        range_of(da),                          range_of(sp),
-                                        range_of(gr),                          range_of(cb),
-                                        {heights_.handle, 0, VK_WHOLE_SIZE}};
-        VkWriteDescriptorSet w[9];
-        for (uint32_t i = 0; i < 9; ++i) {
+        VkDescriptorBufferInfo bi[10] = {{particles_.handle, 0, VK_WHOLE_SIZE}, {order_.handle, 0, VK_WHOLE_SIZE},
+                                         {death_.handle, 0, VK_WHOLE_SIZE},     range_of(em),
+                                         range_of(da),                          range_of(sp),
+                                         range_of(gr),                          range_of(cb),
+                                         {heights_.handle, 0, VK_WHOLE_SIZE},   range_of(wa)};
+        VkWriteDescriptorSet w[10];
+        for (uint32_t i = 0; i < 10; ++i) {
             w[i] = rhi::vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
             w[i].dstSet = set;
             w[i].dstBinding = i;
@@ -597,7 +638,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             w[i].descriptorType = i == 7 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             w[i].pBufferInfo = &bi[i];
         }
-        fn.vkUpdateDescriptorSets(ctx_->device(), 9, w, 0, nullptr);
+        fn.vkUpdateDescriptorSets(ctx_->device(), 10, w, 0, nullptr);
         return set;
     };
     auto alloc_copy = [&](const void* data, size_t bytes) {
@@ -742,6 +783,15 @@ bool ParticleRenderer::has(PhaseBucket bucket) const {
     }
 }
 
+bool ParticleRenderer::has_layer(SceneLayer layer) const {
+    if (!draw_set_) return false;
+    switch (layer) {
+        case SceneLayer::Midground: return !lists_[3].empty();
+        case SceneLayer::Midforeground: return !lists_[4].empty();
+        default: return false;
+    }
+}
+
 uint32_t ParticleRenderer::draw_count(PhaseBucket bucket) const {
     return draw_set_ && bucket == PhaseBucket::Transparent ? static_cast<uint32_t>(lists_[1].size()) : 0u;
 }
@@ -752,9 +802,59 @@ float ParticleRenderer::draw_distance(PhaseBucket bucket, uint32_t index) const 
 
 void ParticleRenderer::draw(const SceneHookPass& p) { draw_range(p, 0, UINT32_MAX); }
 
+// #1374 the reactive mask: the main scene's Water / Transparent systems again, only their reactive emitters (additive,
+// blended weather), in the same order with the same draw table and textures; the MAX blend makes the order irrelevant.
+uint32_t ParticleRenderer::draw_reactive(const SceneHookPass& p) {
+    if (!ctx_ || !draw_set_ || !p.frame || !enabled_) return 0;
+    const rhi::DeviceFns& fn = ctx_->vkd();
+    const VkCommandBuffer cmd = p.cmd;
+    uint32_t draws = 0;
+    VkPipeline bound = VK_NULL_HANDLE;
+    VkDescriptorSet bound_tex = VK_NULL_HANDLE;
+    for (const int li : {0, 1}) {
+        for (const SystemDraw& s : lists_[li]) {
+            for (const DrawItem& d : s.items) {
+                if (!d.reactive) continue;
+                const VkPipeline pl = pipeline(d.mode, p, true);
+                if (!pl) continue;
+                if (draws == 0) {  // viewport with negative height (camera.hpp: D3D clip-space Y up), as draw_range
+                    const VkViewport vp{0.0f, static_cast<float>(p.height), static_cast<float>(p.width), -static_cast<float>(p.height), 0.0f, 1.0f};
+                    const VkRect2D sc{{0, 0}, {p.width, p.height}};
+                    fn.vkCmdSetViewport(cmd, 0, 1, &vp);
+                    fn.vkCmdSetScissor(cmd, 0, 1, &sc);
+                }
+                if (pl != bound) {
+                    fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
+                    fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &draw_set_, 0, nullptr);
+                    bound = pl;
+                    bound_tex = VK_NULL_HANDLE;
+                }
+                const VkDescriptorSet ts = texture_set(*p.frame, d.tex, d.bump);
+                if (!ts) continue;
+                if (ts != bound_tex) {
+                    fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &ts, 0, nullptr);
+                    bound_tex = ts;
+                }
+                const Push pc{d.entry, d.mode, fog_on_ ? 1u : 0u, 0u};
+                fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                      sizeof pc, &pc);
+                fn.vkCmdDraw(cmd, 6, d.pool, 0, 0);
+                ++draws;
+            }
+        }
+    }
+    stats_.reactive_draws += draws;
+    return draws;
+}
+
 void ParticleRenderer::draw_range(const SceneHookPass& p, uint32_t begin, uint32_t end) {
     if (!ctx_ || !draw_set_ || !p.frame) return;
-    const int li = p.bucket == PhaseBucket::Water ? 0 : p.bucket == PhaseBucket::Transparent ? 1 : p.bucket == PhaseBucket::Heat ? 2 : -1;
+    const int li = p.layer == SceneLayer::Midground            ? 3
+                   : p.layer == SceneLayer::Midforeground      ? 4
+                   : p.bucket == PhaseBucket::Water            ? 0
+                   : p.bucket == PhaseBucket::Transparent      ? 1
+                   : p.bucket == PhaseBucket::Heat             ? 2
+                                                               : -1;
     if (li < 0 || lists_[li].empty()) return;
     end = std::min<uint32_t>(end, static_cast<uint32_t>(lists_[li].size()));
     if (begin >= end) return;
@@ -791,7 +891,9 @@ void ParticleRenderer::draw_range(const SceneHookPass& p, uint32_t begin, uint32
             ++stats_.draw_calls;
             if (li == 0) ++stats_.water_draws;
             else if (li == 1) ++stats_.transparent_draws;
-            else ++stats_.heat_draws;
+            else if (li == 2) ++stats_.heat_draws;
+            else if (li == 3) ++stats_.midground_draws;
+            else ++stats_.midforeground_draws;
         }
     }
 }

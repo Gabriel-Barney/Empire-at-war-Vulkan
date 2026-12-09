@@ -608,6 +608,13 @@ void test_anim_hack_drag() {
                     hud.build(gf);  // the rows of this drag
                     CHECK(hud.drag().active && hud.stats().ability_rows == 2 && asked.size() == 2 && asked[0].first == 960 &&
                           asked[0].second == 100 && asked[1].second == 101);
+                    {  // #318 t07 (0x1403eb200 [H]): the row's quads are tinted orange (f7,aa,46)
+                        bool orange = false;
+                        for (uint32_t l = 0; l < kHudLayers; ++l)
+                            for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha))
+                                orange = orange || (q.color.r == 0xf7 && q.color.g == 0xaa && q.color.b == 0x46);
+                        CHECK(orange);
+                    }
                     const Vec2f p = row_px(pi);
                     const auto x = static_cast<int32_t>(p.x), y = static_cast<int32_t>(p.y);
                     CHECK(hud.hit_test(x, y) == sc);
@@ -770,6 +777,42 @@ void test_anim_hack_drag() {
         hud.build(gf);
         CHECK(hud.stats().slot_highlights == 1);
         gf.cursor_px = {};
+        // 8. #1477 / #1478: the host feeds the local player's slot-0 fleets as one button (merged_fleets). A click selects
+        //    them all; a drag merges them into the dragged fleet ahead of the drop's order, so the whole slot moves.
+        GalacticPlanetStack s0 = a;
+        s0.slot = 0;
+        s0.merged_fleets = {962, 963};
+        planets[0].stacks = {s0, b2};
+        planets[1].stacks.clear();
+        hud.build(gf);
+        CHECK(hud.stats().stack_icons == 2);  // one button for slot 0, slot 2 stays empty
+        {
+            const Vec2f p = slot_px(0, 0);
+            std::vector<HudAction> sel_acts;
+            std::vector<commands::EventData> cmds;
+            RoutedInput ri;
+            const auto x = static_cast<int32_t>(p.x), y = static_cast<int32_t>(p.y);
+            ri.world.mouse_x = x;
+            ri.world.mouse_y = y;
+            ri.hover_component = hud.hit_test(x, y);
+            ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, ri.hover_component, x, y},
+                      {HudPointerEvent::Kind::Release, Button::Left, ri.hover_component, x, y},
+                      {HudPointerEvent::Kind::Click, Button::Left, ri.hover_component, x, y}};
+            hud.update_input(ri, false, false, 7.0, cmds, &sel_acts);
+            const auto* sel = sel_acts.size() == 1 ? sel_acts[0].as<hud_act::GalacticSelect>() : nullptr;
+            CHECK(sel && sel->ids == std::vector<uint32_t>({960, 962, 963}));
+        }
+        const commands::EventData m962 = fleet_management_event(commands::kFleetMerge, 960, 962, kNone);
+        const commands::EventData m963 = fleet_management_event(commands::kFleetMerge, 960, 963, kNone);
+        so = drag_map(slot_px(0, 0), slot_px(1, 1), &valid);  // Zone 1 to another planet's empty slot
+        CHECK(valid && so.size() == 4 && so[0] == m962 && so[1] == m963 &&
+              so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, 1) &&
+              so[3] == commands::ev::move_object_to_object(960, 101));
+        so = drag_map(slot_px(0, 0), slot_px(0, 2), &valid);  // onto its own planet's empty slot
+        CHECK(valid && so.size() == 3 && so[0] == m962 && so[1] == m963 &&
+              so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, commands::kNoObject, 2));
+        so = drag_map(slot_px(0, 0), slot_px(0, 1), &valid);  // onto its own other fleet: the slot merges, then joins it
+        CHECK(valid && so.size() == 3 && so[0] == m962 && so[1] == m963 && so[2] == fleet_management_event(commands::kFleetMerge, 961, 960, kNone));
         gf.show_fleet_slots = false;
         planets[0].stacks.clear();
         hud.build(gf);
@@ -1405,6 +1448,44 @@ void test_controls() {
         CHECK(std::fabs(gc.params(4.0f / 3.0f).fov_x - 40.0f * kDegToRad) < 1e-5f);  // the setting is the 4:3 FOV (Hor+ above it)
         CHECK(std::fabs(gc.params(1.5f).fov_x - galactic_fov_x(40.0f * kDegToRad, 1.5f)) < 1e-6f);
     }
+    // EaW's main options dialog (Thrawn's Revenge): IDC_MAIN_OPTIONS_NETWORK sits where FoC's Mods button does; it takes
+    // the camera and controls slot and moves down a row with the rest, so the port's Graphics button does not cover it.
+    {
+        Env env;
+        CHECK(env.script.merge(R"RC(
+IDD_MAIN_OPTIONS_DIALOG DIALOGEX 0, 0, 512, 1024
+BEGIN
+    PUSHBUTTON      "TEXT_AUDIO_OPTIONS",IDC_MAIN_OPTIONS_AUDIO,265,526,236,21
+    PUSHBUTTON      "TEXT_VIDEO_OPTIONS",IDC_MAIN_OPTIONS_VIDEO,265,562,236,21
+    PUSHBUTTON      "TEXT_BUTTON_BACK",IDC_OK_MAIN,265,706,236,21
+    PUSHBUTTON      "TEXT_KEYBOARD_OPTIONS",IDC_MAIN_OPTIONS_KEYBOARD,265,634,236,21
+    PUSHBUTTON      "TEXT_NETWORK_OPTIONS",IDC_MAIN_OPTIONS_NETWORK,265,598,236,21
+    PUSHBUTTON      "TEXT_GAME_OPTIONS",IDC_MAIN_OPTIONS_GAMEPLAY,265,670,236,21
+END
+)RC"));
+        CHECK(env.script.extend(kPortDialogExtensionsRc) && env.script.merge(kPortDialogsRc));
+        FrontEnd fe;
+        HotkeyTable keys;
+        MenuProviders p;
+        p.hotkeys = &keys;
+        fe.init(env.gui, {}, p);
+        std::vector<MenuAction> acts;
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_MENU_DIALOG", "IDC_OPTIONS")}, InputFrame{}, acts);
+        const GuiDialog* o = env.gui.find("IDD_MAIN_OPTIONS_DIALOG");
+        CHECK(o != nullptr);
+        if (o) {
+            CHECK(o->get("IDC_MAIN_OPTIONS_NETWORK")->visible && o->get("IDC_MAIN_OPTIONS_NETWORK")->text == U"Camera and Controls");
+            const char* column[] = {"IDC_MAIN_OPTIONS_AUDIO",    "IDC_MAIN_OPTIONS_VIDEO",    "IDC_PORT_MAIN_OPTIONS_GRAPHICS", "IDC_MAIN_OPTIONS_NETWORK",
+                                    "IDC_MAIN_OPTIONS_KEYBOARD", "IDC_MAIN_OPTIONS_GAMEPLAY", "IDC_OK_MAIN"};
+            for (size_t k = 1; k < std::size(column); ++k) {  // one row (36 units) apart, top to bottom
+                const GuiRect a = o->control_rect(static_cast<size_t>(o->find(column[k - 1])));
+                const GuiRect b = o->control_rect(static_cast<size_t>(o->find(column[k])));
+                CHECK(std::fabs((a.max.y - b.max.y) - 36.0f) < 0.01f);
+            }
+        }
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_NETWORK")}, InputFrame{}, acts);
+        CHECK(fe.top() == kPortControlsDialog);
+    }
     {
         Env env;
         CHECK(env.script.merge(kPortDialogsRc) && env.gui.has_dialog(kPortControlsDialog));
@@ -1432,10 +1513,12 @@ void test_controls() {
         // #175: the fleet groups checkbox shows the setting; unticked here, so Accept reports it off.
         CHECK(d && d->get("IDC_PORT_FLEET_GROUPS") && d->get("IDC_PORT_FLEET_GROUPS")->checked);
         if (d && d->get("IDC_PORT_FLEET_GROUPS")) d->set_checked("IDC_PORT_FLEET_GROUPS", false);
-        // Tactical camera mode defaults to Current Controls (chord orbit disabled); selecting Tactical 360 enables chord orbit.
+        // Tactical camera mode defaults to Current Controls (the chord-orbit box greyed, ticked by default since #1181);
+        // selecting Tactical 360 enables it.
         CHECK((d && d->get("IDC_PORT_CAMERA_MODE") && d->get("IDC_PORT_CAMERA_MODE")->selected == 0 &&
-               d->get("IDC_PORT_CAMERA_MODE")->items == std::vector<std::u32string>{U"Current Controls", U"Tactical 360"}));
-        CHECK(d && d->get("IDC_PORT_CHORD_ORBIT") && !d->get("IDC_PORT_CHORD_ORBIT")->checked && !d->get("IDC_PORT_CHORD_ORBIT")->enabled);
+               d->get("IDC_PORT_CAMERA_MODE")->items ==
+                   std::vector<std::u32string>{U"Current Controls", U"Tactical 360", U"Classic Retail"}));  // #1185
+        CHECK(d && d->get("IDC_PORT_CHORD_ORBIT") && d->get("IDC_PORT_CHORD_ORBIT")->checked && !d->get("IDC_PORT_CHORD_ORBIT")->enabled);
         d->set_selected("IDC_PORT_CAMERA_MODE", 1);
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortControlsDialog, "IDC_PORT_CAMERA_MODE", 1)},
                   InputFrame{}, acts);
@@ -1523,6 +1606,51 @@ void test_controls() {
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Cancel, kPortModsDialog, "")}, InputFrame{}, acts);
         CHECK(fe.top() == "IDD_MAIN_MENU_DIALOG");
         CHECK(std::string(menu_action_name(MenuAction::Kind::LaunchMod)) == "LaunchMod");
+    }
+    // The port's Mods / Benchmark follow the mod's own column at its pitch once multiplayer closes up: Thrawn's Revenge's
+    // column (pitch 35, Exit at 725) put them 17 units apart over each other with the .rc places tuned for FoC.
+    {
+        Env env;
+        CHECK(env.script.merge(R"RC(
+IDD_MAIN_MENU_DIALOG DIALOGEX 0, 0, 512, 1024
+BEGIN
+    PUSHBUTTON      "TEXT_BUTTON_GALACTIC_CONQUEST",IDC_MAIN_MENU_TUTORIAL,265,515,236,22
+    PUSHBUTTON      "TEXT_BUTTON_GAMEMODES_SKIRMISH",IDC_MAIN_MENU_SINGLE_PLAYER_GAMES,265,550,236,22
+    PUSHBUTTON      "TEXT_BUTTON_MULTIPLAYER",IDC_MAIN_MENU_MULTIPLAYER,265,585,236,22
+    PUSHBUTTON      "TEXT_BUTTON_LOAD_GAME",IDC_LOAD_GAME_MAIN,265,620,236,22
+    PUSHBUTTON      "TEXT_BUTTON_OPTIONS",IDC_OPTIONS,265,655,236,22
+    PUSHBUTTON      "TEXT_BUTTON_GAME_CREDITS",IDC_MENU_CREDITS,265,690,236,22
+    PUSHBUTTON      "TEXT_BUTTON_EXIT_GAME",IDC_MAIN_MENU_EXIT2,265,725,236,22
+END
+)RC") && env.script.merge(kPortDialogsRc) && env.script.extend(kPortDialogExtensionsRc));
+        auto top_of = [](const GuiDialog& d, const char* id) { return d.control_rect(static_cast<size_t>(d.find(id))).max.y; };
+        MenuProviders p;
+        p.mods = [] { return std::vector<ModPickerEntry>{{"", U"Base game (no mod)", true}}; };
+        p.bench_scenes = [] { return std::vector<BenchMenuEntry>{{"full", U"Full run", true, {}}}; };
+        {
+            FrontEnd fe;
+            fe.init(env.gui, {}, p);
+            fe.show_main_menu();
+            const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
+            CHECK(m && m->get("IDC_PORT_MAIN_MENU_MODS")->visible && m->get("IDC_PORT_MAIN_MENU_BENCHMARK")->visible);
+            const float exit = top_of(*m, "IDC_MAIN_MENU_EXIT2");
+            CHECK(exit == top_of(*m, "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES") - 140.0f);  // 690: the column closed up
+            CHECK(top_of(*m, "IDC_PORT_MAIN_MENU_MODS") == exit - 35.0f);              // 725
+            // 760 + 22 would pass the visible 768: Benchmark goes left of Mods on its row
+            const GuiRect mods = m->control_rect(static_cast<size_t>(m->find("IDC_PORT_MAIN_MENU_MODS")));
+            const GuiRect bench = m->control_rect(static_cast<size_t>(m->find("IDC_PORT_MAIN_MENU_BENCHMARK")));
+            CHECK(bench.max.y == mods.max.y && bench.max.x <= mods.min.x);
+        }
+        {  // Mods hidden: Benchmark takes the first slot under the column
+            MenuProviders q = p;
+            q.mods = nullptr;
+            FrontEnd fe;
+            fe.init(env.gui, {}, q);
+            fe.show_main_menu();
+            const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
+            CHECK(!m->get("IDC_PORT_MAIN_MENU_MODS")->visible);
+            CHECK(top_of(*m, "IDC_PORT_MAIN_MENU_BENCHMARK") == top_of(*m, "IDC_MAIN_MENU_EXIT2") - 35.0f);
+        }
     }
     // #160: the benchmark screen. The port's main-menu Benchmark button (shown only with a bench_scenes provider) opens
     // IDD_PORT_BENCH_DIALOG; a runnable row shows the results (a hint before the first run) and enables Run, a row that

@@ -29,10 +29,13 @@
 // their Lua; they run only from serial sim-thread callers).
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <shared_mutex>
+#include <unordered_map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,6 +47,7 @@
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/ai/pp_marshallers.hpp"  // PpContrastEntry and the shared contrast arithmetic
 #include "alamo/core/galaxy.hpp"
+#include "alamo/core/parallel.hpp"
 
 namespace alamo {
 class ByteReader;
@@ -314,9 +318,15 @@ public:
     // runs), the clock of the player TimeSince*er tokens; < 0 = `frame`. The player conflict stamps (signals 0x11 /
     // 0x13 of AI_GALACTIC_TOKENS §8.2) are taken after it by observe_conflicts.
     void refresh(int32_t frame, int64_t logic_frame = -1);
-    void set_hooks(Hooks hooks) { hooks_ = std::move(hooks); }
+    void set_hooks(Hooks hooks) {
+        hooks_ = std::move(hooks);
+        ++epoch_;
+    }
     // The loaded GameObjectCategoryType enum for Parameter_Category masks and the Capital default (null = vanilla table).
-    void set_category_enum(const objects::EnumConverter* categories) { categories_ = categories; }
+    void set_category_enum(const objects::EnumConverter* categories) {
+        categories_ = categories;
+        ++epoch_;
+    }
     void clear_cache();
     // #635: while one lives, this thread's leaf-cache hits are not counted (cache_hits): the batched goal values, whose
     // hit pattern depends on the fan-out. The cache contents are what the serial evaluation leaves.
@@ -330,6 +340,25 @@ public:
     private:
         bool prev_;
     };
+    // While one lives on a thread, it records whether every token that thread resolves comes from the leaf cache (a hit,
+    // or a miss computed and stored). Each cached token is its handler's tail call, so its value is the entry's, and an
+    // entry stays as it is until the frame or epoch() changes: such an evaluation gives the same value again until then.
+    // A token computed live (no cache row) clears it.
+    class CachedProbe {
+    public:
+        CachedProbe();
+        ~CachedProbe();
+        CachedProbe(const CachedProbe&) = delete;
+        CachedProbe& operator=(const CachedProbe&) = delete;
+        bool all_cached() const { return all_; }
+
+    private:
+        bool* prev_;
+        bool all_ = true;
+    };
+    // Changes whenever leaf-cache entries can change other than by a miss: refresh (frame, visibility recomputes, conflict
+    // stamps), clear_cache, read, the hooks or the category table.
+    uint64_t epoch() const { return epoch_; }
 
     // q6 t03 (AI_GALACTIC_TOKENS §8.2): one pass of the 0x11 / 0x13 listener 0x66d490 over the conflict manager's state
     // since the last pass, stamping `now` (the global logic frame). The port has no planet signal, so it reads the
@@ -368,6 +397,21 @@ public:
     uint32_t visible_flags(PlanetIndex planet, int32_t player) const;
 
     bool resolve(const EvalContext& ctx, const TokenRef& token, double& out) const override;
+    // While a function memo is on (a FindTarget batch's fan-out, a Script_-free serial evaluation): a function marked in
+    // `random_free` keeps its value per (function, self, target, enemy, human) when every token under it was a leaf-cache
+    // row or frame-stable (CachedProbe), and gives it back to later evaluations; a counted one is credited the cache
+    // hits re-evaluating it would count. The caller clears it whenever its guard (frame, epoch, galaxy fingerprint)
+    // changes.
+    bool evaluate_function(const EvalContext& ctx, uint32_t ref, FunctionRun run, void* state, double& out) const override;
+    // A run of Target / Location Type.IsType terms (Thrawn's Revenge: up to 363 in one equation) answered from a count per
+    // planet type built once for the run: the first term is resolved as usual (its failure, its probe), then each of
+    // the others adds 1.0 when it names the planet's type, 0.0 otherwise, in the same order of additions.
+    bool resolve_sum(const EvalContext& ctx, const TokenRun& run, double& out, size_t& failed) const override;
+    void function_memo_on(std::span<const uint8_t> random_free) { fmemo_.random_free = random_free; fmemo_.on = true; }
+    void function_memo_off() { fmemo_.on = false; }
+    void function_memo_clear() { fmemo_.values.clear(); }
+    // the number of a leaf parameter key: equal for equal keys, in this process (0 = the empty key); the leaf index's part
+    static uint32_t params_id(const std::string& key);
     bool implements(Root root, std::span<const TokenId> path, const TokenTable& tokens) const override;
     // mcx0 t05 (docs/MODS.md "AI token coverage"): the token path registry. path_registered: the root-relative, upper-case
     // path ("ENEMYFORCE.SPACETOTAL", "HOMEPLANET.TYPE.TOKEN") is one a handler evaluates on that root; implements() and
@@ -403,37 +447,51 @@ public:
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
     // the CRC of the saved state (GalacticAiWorld::hash adds it last): the fields write() saves after the version,
-    // through the same list (visit_saved), the hit counter left out. #152: each leaf-cache entry's bytes are kept
-    // (Entry::crc_image, rebuilt only when the entry is stored again) and fed to the hasher whole - the same byte stream
-    // as hash_full, which formats every field again (the reference the tests compare it with).
+    // through the same list (visit_saved), the hit counter left out, except that each leaf-cache entry is hashed as the
+    // digest of its saved bytes (a fresh StateHasher over them), not the bytes: Thrawn's Revenge keeps ~80k entries,
+    // ~33 MB of bytes, too much to stream at a checkpoint. #152: the digest is kept (Entry::crc_digest, rebuilt only
+    // when the entry is stored again); hash_full formats every entry again (the reference the tests compare it with).
     void hash(StateHasher& h) const;
     void hash_full(StateHasher& h) const;
+    // Builds the digests of the entries stored since the last call on `pf`, so hash() only streams them (Thrawn's
+    // Revenge: ~12k entries stored between two 64-tick checkpoints, ~10 ms built at once). The world calls it every
+    // frame, which spreads the work over the ticks. Optional; same bytes either way.
+    void prepare_hash(const ParallelFor& pf) const;
 
     // One token node's cache entry key (§9.9): the node = (leaf, inst, self), the entry = the parameter set.
+    // The order of the cache (and so of the save and the hash): (leaf_hash, leaf, inst, self, params_hash, params). The
+    // hashes are of the strings' bytes (FNV-1a; the empty parameter set is 0), so the order depends on the content only
+    // and a node's entries stay together; most compares end on an integer instead of a shared key prefix (Thrawn's
+    // Revenge: tens of thousands of entries, thousands stored a tick).
     struct CacheKey {
         std::string leaf;  // root kind + leaf path
         int32_t inst = -1;  // evaluator instance: planet index (Target / Location roots), player id, -1 = Game
         int32_t self = -1;  // the perception system's AI player (Self)
         std::string params;  // canonical parameter set (sorted; see param key rules in the .cpp)
-        friend auto operator<=>(const CacheKey&, const CacheKey&) = default;
-        friend bool operator==(const CacheKey&, const CacheKey&) = default;
-    };
-    // sp4a: a lookup key that owns no strings, and the transparent order of the cache (the same order as CacheKey's: leaf,
-    // inst, self, params, strings compared by char_traits), so a hit allocates nothing and the saved key order is unchanged.
-    struct CacheKeyView {
-        std::string_view leaf;
-        int32_t inst = -1;
-        int32_t self = -1;
-        std::string_view params;
+        uint64_t leaf_hash = 0;    // text_hash(leaf): set by rehash()
+        uint64_t params_hash = 0;  // text_hash(params), 0 for none: set by rehash()
+        static uint64_t text_hash(std::string_view s) {
+            if (s.empty()) return 0;
+            uint64_t x = 1469598103934665603ull;
+            for (const char c : s) x = (x ^ static_cast<uint8_t>(c)) * 1099511628211ull;
+            return x == 0 ? 1 : x;
+        }
+        void rehash() {
+            leaf_hash = text_hash(leaf);
+            params_hash = text_hash(params);
+        }
+        friend bool operator==(const CacheKey& a, const CacheKey& b) {
+            return a.leaf == b.leaf && a.inst == b.inst && a.self == b.self && a.params == b.params;
+        }
     };
     struct CacheLess {
-        using is_transparent = void;
-        using Tied = std::tuple<std::string_view, int32_t, int32_t, std::string_view>;
-        static Tied tie(const CacheKey& k) { return {k.leaf, k.inst, k.self, k.params}; }
-        static Tied tie(const CacheKeyView& k) { return {k.leaf, k.inst, k.self, k.params}; }
-        template <class A, class B>
-        bool operator()(const A& a, const B& b) const {
-            return tie(a) < tie(b);
+        bool operator()(const CacheKey& a, const CacheKey& b) const {
+            if (a.leaf_hash != b.leaf_hash) return a.leaf_hash < b.leaf_hash;
+            if (const int c = a.leaf.compare(b.leaf); c != 0) return c < 0;
+            if (a.inst != b.inst) return a.inst < b.inst;
+            if (a.self != b.self) return a.self < b.self;
+            if (a.params_hash != b.params_hash) return a.params_hash < b.params_hash;
+            return a.params.compare(b.params) < 0;
         }
     };
 
@@ -441,6 +499,7 @@ public:
 
 private:
     friend struct Impl;
+    bool resolve_token(const EvalContext& ctx, const TokenRef& token, double& out) const;  // resolve() without the probe
     template <class W, bool kEntryImages = false>
     void visit_saved(W& w) const;  // galactic_ai_save.cpp
     void build_neighbours();  // planet evaluator neighbour lists (0x661da0)
@@ -482,150 +541,57 @@ private:
         double value = 0.0;
         int32_t stamp = 0;
         std::vector<Param> params;  // the bindings copy (0x64c840): what the 0xE recompute evaluates with
+        // #152: the digest of this entry's saved bytes (key + fields), valid when crc_ready. Every store goes through
+        // store(), which clears it; not saved (a loaded entry starts without one).
+        uint64_t crc_digest = 0;
+        bool crc_ready = false;
         void store(double v, int32_t frame) {
             value = v;
             stamp = frame;
+            crc_ready = false;
         }
     };
-    mutable std::mutex mu_;
+    static uint64_t entry_digest(const CacheKey& k, const Entry& e);  // the digest of the entry's saved bytes
+    static void build_crc_digest(const CacheKey& k, Entry& e);          // Entry::crc_digest, crc_ready
+    struct FunctionMemo {  // evaluate_function's values: not saved, not hashed (a value it gives equals a re-evaluation)
+        bool on = false;
+        std::span<const uint8_t> random_free;  // per equation: 1 = no '#' (Op::Random) in it or the functions it calls
+        std::shared_mutex mu;
+        struct Kept {
+            double value = 0.0;
+            uint64_t leaves = 0;  // its top-level cached leaf reads: the hits a re-evaluation counts (hits_)
+        };
+        std::map<std::tuple<uint32_t, int32_t, int32_t, int32_t, int32_t>, Kept> values;
+    };
+    mutable FunctionMemo fmemo_;
+    mutable std::shared_mutex mu_;  // shared: leaf-cache lookups (the batched perception values read it from the fan-out)
 public:
-    // Contiguous two-level leaf cache with identical (leaf, inst, self, params) ordering to std::map<CacheKey, Entry, CacheLess>.
-    // Groups by leaf name (~60 keys), then O(1) by inst (-1..4095), then small sorted contiguous vector by (self, params).
-    class LeafCache {
-    public:
-        // limit: guard flat-indexed instance range before spilling to overflow map
-        static constexpr int32_t kFlatInstMax = 4096;
-        struct SubEntry {
-            int32_t self = 0;
-            std::string params;
-            Entry entry;
-        };
-        struct InstBucket {
-            std::vector<SubEntry> items;
-            // #152: packed CRC bytes for this (leaf, inst) bucket in sorted (self, params) order;
-            // rebuilt lazily (and in parallel across dirty buckets) on CRC capture.
-            mutable bool crc_dirty = true;
-            mutable std::vector<uint8_t> crc_packed;
-        };
-        struct LeafGroup {
-            std::map<int32_t, InstBucket> neg;
-            std::vector<InstBucket> by_inst;
-            std::map<int32_t, InstBucket> overflow;
-        };
-
-        size_t size() const { return count_; }
-        bool empty() const { return count_ == 0; }
-        void clear() {
-            groups_.clear();
-            count_ = 0;
-        }
-
-        Entry* find(std::string_view leaf, int32_t inst, int32_t self, std::string_view params) {
-            const auto git = groups_.find(leaf);
-            if (git == groups_.end()) return nullptr;
-            InstBucket* b = bucket_of(git->second, inst);
-            if (!b || b->items.empty()) return nullptr;
-            const auto it = std::lower_bound(b->items.begin(), b->items.end(), std::pair<int32_t, std::string_view>{self, params},
-                                             [](const SubEntry& a, const std::pair<int32_t, std::string_view>& k) {
-                                                 return a.self != k.first ? a.self < k.first : std::string_view(a.params) < k.second;
-                                             });
-            if (it != b->items.end() && it->self == self && it->params == params) return &it->entry;
-            return nullptr;
-        }
-
-        std::pair<Entry*, bool> emplace(std::string_view leaf, int32_t inst, int32_t self, std::string params) {
-            auto git = groups_.find(leaf);
-            if (git == groups_.end()) git = groups_.emplace(std::string(leaf), LeafGroup{}).first;
-            InstBucket& b = ensure_bucket(git->second, inst);
-            b.crc_dirty = true;
-            const auto it = std::lower_bound(b.items.begin(), b.items.end(), std::pair<int32_t, std::string_view>{self, params},
-                                             [](const SubEntry& a, const std::pair<int32_t, std::string_view>& k) {
-                                                 return a.self != k.first ? a.self < k.first : std::string_view(a.params) < k.second;
-                                             });
-            if (it != b.items.end() && it->self == self && it->params == params) return {&it->entry, false};
-            auto ins = b.items.insert(it, SubEntry{self, std::move(params), Entry{}});
-            ++count_;
-            return {&ins->entry, true};
-        }
-
-        bool holds(std::string_view leaf, int32_t inst, int32_t self) const {
-            const auto git = groups_.find(leaf);
-            if (git == groups_.end()) return false;
-            const InstBucket* b = bucket_of(git->second, inst);
-            if (!b || b->items.empty()) return false;
-            const auto it = std::lower_bound(b->items.begin(), b->items.end(), self,
-                                             [](const SubEntry& a, int32_t s) { return a.self < s; });
-            return it != b->items.end() && it->self == self;
-        }
-
-        template <class Fn>
-        void for_each_node(std::string_view leaf, int32_t inst, int32_t self, Fn&& fn) const {
-            const auto git = groups_.find(leaf);
-            if (git == groups_.end()) return;
-            const InstBucket* b = bucket_of(git->second, inst);
-            if (!b || b->items.empty()) return;
-            for (auto it = std::lower_bound(b->items.begin(), b->items.end(), self,
-                                            [](const SubEntry& a, int32_t s) { return a.self < s; });
-                 it != b->items.end() && it->self == self; ++it) {
-                fn(it->entry);
-            }
-        }
-
-        template <class Fn>
-        void for_each_bucket(Fn&& fn) const {
-            for (const auto& [leaf, g] : groups_) {
-                for (const auto& [inst, b] : g.neg)
-                    if (!b.items.empty()) fn(leaf, inst, b);
-                for (size_t idx = 0; idx < g.by_inst.size(); ++idx) {
-                    const InstBucket& b = g.by_inst[idx];
-                    if (!b.items.empty()) fn(leaf, static_cast<int32_t>(idx) - 1, b);
-                }
-                for (const auto& [inst, b] : g.overflow)
-                    if (!b.items.empty()) fn(leaf, inst, b);
-            }
-        }
-
-        template <class Fn>
-        void for_each(Fn&& fn) const {
-            for_each_bucket([&](const std::string& leaf, int32_t inst, const InstBucket& b) {
-                for (const SubEntry& se : b.items) fn(leaf, inst, se.self, se.params, se.entry);
-            });
-        }
-
-    private:
-        static InstBucket* bucket_of(LeafGroup& g, int32_t inst) {
-            if (inst >= -1 && inst < kFlatInstMax) {
-                const auto idx = static_cast<size_t>(inst + 1);
-                return idx < g.by_inst.size() ? &g.by_inst[idx] : nullptr;
-            }
-            auto& m = inst < -1 ? g.neg : g.overflow;
-            const auto it = m.find(inst);
-            return it != m.end() ? &it->second : nullptr;
-        }
-        static const InstBucket* bucket_of(const LeafGroup& g, int32_t inst) {
-            if (inst >= -1 && inst < kFlatInstMax) {
-                const auto idx = static_cast<size_t>(inst + 1);
-                return idx < g.by_inst.size() ? &g.by_inst[idx] : nullptr;
-            }
-            const auto& m = inst < -1 ? g.neg : g.overflow;
-            const auto it = m.find(inst);
-            return it != m.end() ? &it->second : nullptr;
-        }
-        static InstBucket& ensure_bucket(LeafGroup& g, int32_t inst) {
-            if (inst >= -1 && inst < kFlatInstMax) {
-                const auto idx = static_cast<size_t>(inst + 1);
-                if (g.by_inst.size() <= idx) g.by_inst.resize(idx + 1);
-                return g.by_inst[idx];
-            }
-            return (inst < -1 ? g.neg : g.overflow)[inst];
-        }
-        std::map<std::string, LeafGroup, std::less<>> groups_;
-        size_t count_ = 0;
-    };
+    using LeafCache = std::map<CacheKey, Entry, CacheLess>;  // sp4a: transparent lookups (CacheLess)
 
 private:
     mutable LeafCache cache_;
-    mutable uint64_t hits_ = 0;
+    // the entries without a digest (stored or inserted since it was built), possibly twice; under mu_.
+    // A node pointer stays valid until clear_cache() or read() replaces the cache, which reset the list.
+    mutable std::vector<std::pair<const CacheKey*, Entry*>> dirty_;
+    // [port] every node of cache_ by (leaf, instance, Self, the parameter key's number): the leaf lookup (Thrawn's
+    // Revenge: ~80k nodes whose keys share long parameter strings, a third of a story script's perception time in the
+    // map's string compares). Complete: a node is added where cache_ gains it (leaf(), read()), so a key it lacks is not
+    // in cache_. The leaf view is the node's own string. Under mu_, as cache_.
+    struct LeafIndexKey {
+        std::string_view leaf;
+        int32_t inst = -1;
+        int32_t self = -1;
+        uint32_t params = 0;
+        friend bool operator==(const LeafIndexKey&, const LeafIndexKey&) = default;
+    };
+    struct LeafIndexHash {
+        size_t operator()(const LeafIndexKey& k) const;
+    };
+    mutable std::unordered_map<LeafIndexKey, LeafCache::value_type*, LeafIndexHash> index_;
+    void index_all();  // index_ from cache_ (read())
+    // counted callers are serial: an atomic so a counted hit takes no exclusive lock (relaxed: the order is theirs)
+    mutable std::atomic<uint64_t> hits_{0};
+    uint64_t epoch_ = 0;  // epoch()
 };
 
 }  // namespace alamo::ai

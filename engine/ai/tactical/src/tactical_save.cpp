@@ -86,7 +86,7 @@ bool get_player(ByteReader& r, PerceptionPlayerInfo& p) {
     p.bombing_run_available = r.boolean();
     p.orbital_bombardment_available = r.boolean();
     p.tech_level = r.f32();
-    return r.ok() && io::get_vec(r, p.reinforcements) && io::get_vec(r, p.production_queue);
+    return r.ok() && io::get_type_vec(r, p.reinforcements) && io::get_type_vec(r, p.production_queue);  // #144: type indices
 }
 
 void put_hard_point(ByteWriter& w, const PerceptionHardPoint& h) {
@@ -159,8 +159,8 @@ void put_object(ByteWriter& w, const PerceptionObject& o) {
 bool get_object(ByteReader& r, PerceptionObject& o) {
     o.id = r.i32();
     o.owner = r.i32();
-    o.type = r.i32();
-    o.rep_type = r.i32();
+    o.type = io::get_type<int32_t>(r);  // #144: through the active remap
+    o.rep_type = io::get_type<int32_t>(r);
     o.alive = r.boolean();
     o.has_unit_ai = r.boolean();
     o.team_or_hide_when_fogged = r.boolean();
@@ -180,14 +180,14 @@ bool get_object(ByteReader& r, PerceptionObject& o) {
     o.has_damage_tracking = r.boolean();
     o.last_damage_frame = r.i32();
     o.is_build_pad = r.boolean();
-    o.built_type = r.i32();
+    o.built_type = io::get_type<int32_t>(r);
     o.is_cash_point = r.boolean();
     o.cash_point_value = r.f32();
     o.contestable = r.boolean();
     o.garrison_capacity = r.i32();
     o.garrison_occupants = r.i32();
     o.additional_population_capacity = r.f32();
-    if (!r.ok() || !io::get_vec(r, o.contained_types)) return false;
+    if (!r.ok() || !io::get_type_vec(r, o.contained_types)) return false;
     o.engines_online = r.boolean();
     o.dummy_ground_structure = r.boolean();
     o.dummy_star_base = r.boolean();
@@ -313,7 +313,7 @@ bool PerceptionWorld::read(ByteReader& r, uint32_t& saved_type_count, uint64_t& 
     const uint64_t digest = r.u64();
     if (!r.ok()) return false;
     // This world's types (when it has some) must be the writer's; definitions are not restored.
-    if (!types.empty() && (type_count != types.size() || digest != types_digest())) return io::bad(r);
+    if (!types.empty() && !io::saved_types_match(type_count, digest, types.size(), types_digest())) return io::bad(r);  // #144
     st.objects.resize(io::count(r, kObjectBytes));
     for (PerceptionObject& o : st.objects)
         if (!get_object(r, o)) return false;
@@ -705,7 +705,7 @@ bool TacticalFreeStore::read(ByteReader& r) {
     for (uint32_t i = 0; i < n && r.ok(); ++i) {
         const int32_t id = r.i32();
         Entry e;
-        e.type_id = r.u32();
+        e.type_id = io::get_type<uint32_t>(r);  // #144
         e.owner_pp = r.i32();
         if (!r.ok() || e.owner_pp < -1 || (!es.empty() && es.rbegin()->first >= id)) return io::bad(r);
         es.emplace_hint(es.end(), id, e);

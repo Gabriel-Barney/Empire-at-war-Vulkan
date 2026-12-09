@@ -4,11 +4,7 @@
 // [H] rules are the doc's; [M] / [port] mark the data the port does not have (see the A2 open items).
 #include "galactic_ai_impl.hpp"
 
-#include <unordered_map>
-#include <unordered_set>
-
 #include "alamo/ai/pp_marshallers.hpp"  // ref5 t05
-#include "alamo/core/profile.hpp"
 #include "alamo/galactic/auto_resolve.hpp"
 
 namespace alamo::ai {
@@ -37,7 +33,6 @@ struct PpRec {  // rec[i] (0xB8)
     bool is_hero = false;        // +0x54
     bool non_escort = false, escort = false;  // +0xB0 / +0xB1
     bool ground = false, space = false;       // +0x90 / +0x91 layer flags (AI_GALACTIC_TOKENS §9.8: +0x90 ground, +0x91 space)
-    int8_t terrain_restricted = -1;           // cached sim.planet_restricts(tplanet(), type): -1 unknown, 0 no, 1 yes
 };
 
 struct PpSlot {  // 0x50 B
@@ -76,9 +71,6 @@ struct GalPp {
     std::map<uint32_t, uint32_t> rec_of_type;  // dedup set (keyed by type index)
     std::vector<PpSlot> slots;
     std::vector<FsUnit> units;
-    std::unordered_map<uint32_t, std::vector<int32_t>> units_by_type;  // indices into `units`, ascending order
-    std::vector<ObjectHandle> free_units_cache;
-    std::unordered_set<uint32_t> free_unit_types;
     double max_key = 0.0;
     std::vector<PlanetIndex> stages;  // 0x140b3a660[tf]
 
@@ -87,7 +79,6 @@ struct GalPp {
     // selection (PP+0x58 / +0x78 / +0xC0 / +0x108 / +0x180)
     std::vector<uint32_t> sel_rec;
     std::vector<int32_t> sel_unit, sel_slot, sel_entry;
-    std::vector<float> sel_commit_wgt;
     std::vector<PlanetIndex> sel_source;
     std::vector<uint8_t> sel_queue;
     std::vector<float> sel_btime;
@@ -115,9 +106,6 @@ struct GalPp {
         if (has_target()) terrain = w.sim.planet_terrain(tplanet());  // A2 galactic hook
         pop_cap = w.sim.population_capped(player);  // AI: only with AI_Uses_Galactic_Pop_Cap (§3.5)
         if (pop_cap) remaining_pop = w.ai_remaining_pop(player);
-        free_units_cache = w.free_units(player);
-        free_unit_types.reserve(free_units_cache.size());
-        for (const ObjectHandle u : free_units_cache) free_unit_types.insert(w.store.type(u));
     }
     // 0x5f22c0 (§6.2): T's effectiveness on the PP terrain (GalacticSim::terrain_effectiveness; missing -> 1.0).
     double effectiveness(uint32_t t) const { return terrain < 0 ? 1.0 : w.sim.terrain_effectiveness(tplanet(), t); }
@@ -179,9 +167,19 @@ struct GalPp {
         rec_of_type.emplace(type, i);
         return i;
     }
+    // The free store's types, collected once per solve: Setup B asks this for every non-affiliated type of every team
+    // list, and free_units() walks every unit against every task force (a large mod's solve took 50-230 ms here).
     bool free_store_holds(uint32_t t) const {
-        return free_unit_types.find(t) != free_unit_types.end();
+        if (!free_types_ready) {
+            for (const ObjectHandle u : w.free_units(player)) free_types.push_back(w.store.type(u));
+            std::sort(free_types.begin(), free_types.end());
+            free_types.erase(std::unique(free_types.begin(), free_types.end()), free_types.end());
+            free_types_ready = true;
+        }
+        return std::binary_search(free_types.begin(), free_types.end(), t);
     }
+    mutable std::vector<uint32_t> free_types;  // free_store_holds()
+    mutable bool free_types_ready = false;
     // A2k t02 (A2K_T02_RE_ANSWERS Q2(b)) [H]: P = AI_Combat_Power(T) x the hull fraction (0x396df0) of the chosen free
     // unit (`unit` = index into `units`; -1 = a produced unit, full hull).
     double power_eff(uint32_t r, int32_t unit) const {
@@ -217,94 +215,67 @@ struct GalPp {
         return has_target() ? pa.stage_list(tplanet(), level) : pa.source_planets(level);
     }
 
-    // Per-solve cache for recompute_eta(): source_list() and can_build_at/btime_at do not change during one solve.
-    bool eta_cache_init = false;
-    std::vector<PlanetIndex> eta_owned;
-    std::vector<float> eta_init_a, eta_init_b;
-    std::vector<std::vector<int8_t>> eta_can_build;  // [rec_idx][owned_idx]: -1 unknown, 0 no, 1 yes
-    std::vector<std::vector<float>> eta_btime;       // [rec_idx][owned_idx]: cached btime_at (-1 = unknown)
-
     // ---- ETA (0x6bfcf0 -> 0x6639f0, §2.1) [H; source list M] ----
     void recompute_eta() {
-        ALAMO_PROFILE_SCOPE("ai.pp.eta");
         sel_source.assign(sel_rec.size(), kInvalidPlanet);
         if (reach_level > 5) {
             eta = static_cast<float>(kInf);
             return;
         }
         const auto planets = w.sim.planets();
-        const std::vector<PlanetIndex>& list = source_list();
-        if (!eta_cache_init) {
-            eta_cache_init = true;
-            eta_owned.reserve(list.size());
-            eta_init_a.reserve(list.size());
-            eta_init_b.reserve(list.size());
-            for (const PlanetIndex p : list) {
-                if (p < planets.size() && planets[p].owner == player && w.sim.is_planet_revealed(p)) {
-                    eta_owned.push_back(p);
-                    eta_init_a.push_back(first_solve ? w.production_queue_time(p, 0) : w.planet_queue_time(p, 0));
-                    eta_init_b.push_back(first_solve ? w.production_queue_time(p, 1) : w.planet_queue_time(p, 1));
-                }
-            }
-        }
-        const size_t n_owned = eta_owned.size();
-        if (eta_can_build.size() < recs.size()) {
-            eta_can_build.resize(recs.size());
-            eta_btime.resize(recs.size());
-        }
+        // Source planets: the target reachability object's list for the level (0x665160, AI_GALACTIC_3 §8), cached 10 s.
+        const std::vector<PlanetIndex> list = source_list();
         struct Pool {
             bool used = false;
             float time = 0.0f;
         };
-        std::vector<Pool> pool_a(n_owned), pool_b(n_owned);
-        for (size_t k = 0; k < n_owned; ++k) {
-            pool_a[k].time = eta_init_a[k];
-            pool_b[k].time = eta_init_b[k];
+        std::vector<Pool> pool_a(list.size()), pool_b(list.size());
+        // a2m r2 (A2M_R2_RE_A §1.5, AI_GALACTIC_2 §2.1) [H]: the start time is the planet production queue's own time
+        // (0x401ba0: the current item's remaining time + the rest's build times) on the first solve (Init at proposal),
+        // the AIPlanetBuildQueue time 0x53bb20(q, 1, 0) on re-solves. [M] the queue argument of 0x401ba0 is the pool's.
+        for (size_t k = 0; k < list.size(); ++k) {
+            pool_a[k].time = first_solve ? w.production_queue_time(list[k], 0) : w.planet_queue_time(list[k], 0);
+            pool_b[k].time = first_solve ? w.production_queue_time(list[k], 1) : w.planet_queue_time(list[k], 1);
         }
-        // Track list[0] == tplanet() for structures even if tplanet() wasn't in eta_owned (e.g. unrevealed).
-        bool target_is_first = !list.empty() && list[0] == tplanet();
-        int32_t target_owned_idx = -1;
-        if (target_is_first && !eta_owned.empty() && eta_owned[0] == tplanet()) target_owned_idx = 0;
-        Pool target_extra_a{false, target_is_first && target_owned_idx < 0 ? (first_solve ? w.production_queue_time(list[0], 0) : w.planet_queue_time(list[0], 0)) : 0.0f};
-        Pool target_extra_b{false, target_is_first && target_owned_idx < 0 ? (first_solve ? w.production_queue_time(list[0], 1) : w.planet_queue_time(list[0], 1)) : 0.0f};
         float structure_sum = 0.0f;
         const gal::FactionRules* fr = nullptr;
         const uint32_t fi = w.sim.players()[static_cast<size_t>(player)].faction;
         if (fi < w.sim.rules().factions.size()) fr = &w.sim.rules().factions[fi];
         for (size_t i = 0; i < sel_rec.size(); ++i) {
             if (sel_unit[i] >= 0) continue;  // free-store entries are nulled
-            const uint32_t rec_i = sel_rec[i];
-            const uint32_t t = recs[rec_i].type;
+            const uint32_t t = recs[sel_rec[i]].type;
             const gal::TypeInfo* x = ti(t);
             if (!x) continue;
             const bool queue_a = x->build_cost > 0 && w.sim.queue_kind(t) == gal::kGroundQueue;  // A2 galactic: queue_kind
             sel_queue[i] = queue_a ? 0 : 1;
             std::vector<Pool>& pool = queue_a ? pool_a : pool_b;
             if (is_structure(t)) {
+                // a2m r2 (A2M_R2_RE_A §1.5) [H]: the build time is taken at list[0] (the target whenever the player holds
+                // it: the flood starts there); when list[0] is the target its pool entry is also marked used, so the
+                // structure's ETA includes the target queue's wait (the accept test 0 < AllowedTime < ETA then sees it).
                 const PlanetIndex at = list.empty() ? tplanet() : list[0];
                 const float bt = w.btime_at(player, t, at);
                 sel_source[i] = tplanet();
                 sel_btime[i] = bt;
                 structure_sum += bt;
-                if (target_is_first) {
-                    Pool& tp = target_owned_idx >= 0 ? pool[0] : (queue_a ? target_extra_a : target_extra_b);
-                    tp.used = true;
-                    tp.time += bt;
+                if (!list.empty() && list[0] == tplanet()) {
+                    pool[0].used = true;
+                    pool[0].time += bt;
                 }
                 continue;
             }
             const gal::TypeInfo* tx = ti(w.travel_type_of(t));  // a company travels as its transport (SG 1.7)
             float speed = tx ? tx->hyperspace_speed : x->hyperspace_speed;
+            // x the fleet speed multiplier M (STRATEGIC_GAPS §2.1), as the fleet's departure speed.
             const float fspeed = (fr ? fr->hyperspace_speed_factor : 1.0f) * w.sim.fleet_speed_multiplier();
-            auto& cb = eta_can_build[rec_i];
-            if (cb.empty() && n_owned > 0) cb.assign(n_owned, -1);
             int32_t best = -1;
             float best_c = 0.0f;
-            for (size_t k = 0; k < n_owned; ++k) {
-                const PlanetIndex p = eta_owned[k];
-                if (cb[k] < 0) cb[k] = w.can_build_at(player, t, p) ? 1 : 0;
-                if (!cb[k]) continue;
+            for (size_t k = 0; k < list.size(); ++k) {
+                const PlanetIndex p = list[k];
                 const gal::PlanetState& ps = planets[p];
+                // a2m t05 (A2M_T04_RE_ANSWERS Q2.3) [H]: revealed 0x3fa420 + the can-build gate 0x2804d0 (its step 24 is
+                // the only surface rule); no +0xd0 test in this loop.
+                if (!w.sim.is_planet_revealed(p) || !w.can_build_at(player, t, p)) continue;
                 float c = pool[k].time;
                 if (has_target() && speed > 0.0f) {
                     const Vec3 a = planets[static_cast<size_t>(target)].position, b = ps.position;
@@ -319,15 +290,13 @@ struct GalPp {
                     best_c = c;
                 }
             }
+            // No source: the build task waits on the market (§2.3) and the ETA ignores it [H]. Since the Production veto
+            // (A2f t02 R1, same list and test as Setup C) this happens only in a MagicPlan (spawned, no queue).
             if (best < 0) continue;
-            const auto bk = static_cast<size_t>(best);
-            const PlanetIndex p = eta_owned[bk];
-            auto& btv = eta_btime[rec_i];
-            if (btv.empty()) btv.assign(n_owned, -1.0f);
-            if (btv[bk] < 0.0f) btv[bk] = w.btime_at(player, t, p);
-            const float bt = btv[bk];
-            pool[bk].used = true;
-            pool[bk].time += bt;
+            const PlanetIndex p = list[static_cast<size_t>(best)];
+            const float bt = w.btime_at(player, t, p);
+            pool[static_cast<size_t>(best)].used = true;
+            pool[static_cast<size_t>(best)].time += bt;
             sel_source[i] = p;
             sel_btime[i] = bt;
         }
@@ -336,8 +305,6 @@ struct GalPp {
             if (p.used) e = std::max(e, p.time);
         for (const Pool& p : pool_b)
             if (p.used) e = std::max(e, p.time);
-        if (target_extra_a.used) e = std::max(e, target_extra_a.time);
-        if (target_extra_b.used) e = std::max(e, target_extra_b.time);
         eta = e;
     }
 
@@ -363,7 +330,8 @@ struct GalPp {
             // the untyped total of its layer [H].
             const int32_t e = sel_entry[i];
             if (e >= 2 && static_cast<size_t>(e) < entries.size()) {
-                remaining[static_cast<size_t>(e)] -= static_cast<double>(sel_commit_wgt[i]) * P;
+                const ContrastEntry& ce = entries[static_cast<size_t>(e)];
+                remaining[static_cast<size_t>(e)] -= static_cast<double>(weight(r.type, ce.row, !ce.space)) * P;
             }
             if (entries.size() > 1) {
                 if (r.space) remaining[total_entry(true)] -= P;
@@ -423,7 +391,6 @@ public:
     //     fire for a galactic unit [M, open item 4]: a unit in a moving fleet is kept. INDIGENOUS_UNIT types never
     //     reach the galactic free store [port].
     void setup_a() override {
-        ALAMO_PROFILE_SCOPE("ai.pp.fs_setup_a");
         p_.stages.assign(p_.def.task_forces.size(), p_.tplanet());
         if (p_.has_target()) {
             const int level = static_cast<int>(p_.w.defs.goals[p_.goal_type].reachability);
@@ -437,7 +404,7 @@ public:
         const auto& planets = p_.w.sim.planets();
         const float health_floor = p_.w.sim.rules().constants.health_low_percent_threshold;
         const int path_level = p_.has_target() && p_.w.defs.goals[p_.goal_type].reachability == Reachability::SingleHopDisconnected ? 4 : 3;
-        for (const ObjectHandle u : p_.free_units_cache) {
+        for (const ObjectHandle u : p_.w.free_units(p_.player)) {
             const objects::ObjectId id = p_.w.store.id(u);
             // A candidate needs PP+0x104 == 0 (the first solve) or +0x30 == 0 (A1_READINGS §28.5).
             if (!p_.first_solve && p_.w.unit_reserved.count(id) != 0) continue;
@@ -476,8 +443,6 @@ public:
                 f.key = sum / static_cast<double>(p_.stages.size());
             }
             p_.max_key = std::max(p_.max_key, f.key);
-            const auto ui = static_cast<int32_t>(p_.units.size());
-            p_.units_by_type[f.type].push_back(ui);
             p_.units.push_back(f);
         }
     }
@@ -499,16 +464,14 @@ public:
         PpRec& r = p_.recs[i];
         if (!(p_.hero(r.type) || (p_.def.allow_free_store_units && !p_.def.magic_plan))) return 0.0f;
         if (r.free_unit >= 0) return 1.0f;
-        const auto bit = p_.units_by_type.find(r.type);
-        if (bit == p_.units_by_type.end()) return 0.0f;
         int32_t best = -1;
         float best_s = 0.0f;
-        for (const int32_t u : bit->second) {
-            const FsUnit& f = p_.units[static_cast<size_t>(u)];
-            if (f.consumed) continue;
+        for (size_t u = 0; u < p_.units.size(); ++u) {
+            const FsUnit& f = p_.units[u];
+            if (f.consumed || f.type != r.type) continue;
             const float s = (p_.max_key != 0.0 ? static_cast<float>(1.0 - f.key / p_.max_key) : 0.0f) + 2.0f;  // +2 galactic
             if (best < 0 || s > best_s) {
-                best = u;
+                best = static_cast<int32_t>(u);
                 best_s = s;
             }
         }
@@ -605,30 +568,28 @@ public:
     explicit ProductionM(GalPp& p) : p_(p) {}
     bool permanent_veto() const override { return true; }
     void setup_c() override {  // 0x725c50 [H]
-        ALAMO_PROFILE_SCOPE("ai.pp.prod_setup_c");
-        // Pre-filter source_list() once to revealed planets owned by this player, and cache their queue times.
-        struct OwnedSource {
-            PlanetIndex planet;
-            float qtime[2];
-        };
-        std::vector<OwnedSource> owned;
-        const auto planets = p_.w.sim.planets();
-        const std::vector<PlanetIndex>& src = p_.source_list();
-        owned.reserve(src.size());
-        for (const PlanetIndex k : src) {
-            if (k < planets.size() && planets[k].owner == p_.player && p_.w.sim.is_planet_revealed(k))
-                owned.push_back({k, {p_.queue_time(k, 0u), p_.queue_time(k, 1u)}});
-        }
         for (PpRec& r : p_.recs) {
             const uint32_t t = r.type;
             if (!(p_.has_target() && p_.is_structure(t))) {
+                // "travel estimate" 0x664210(target reachability, T, level) (AI_GALACTIC_3 §8) [H]: not a travel time
+                // but the mean, over the level's source planets (0x665160) that pass the tests below, of btime(T, planet)
+                // + that planet's queue time; no planet -> 1e18.
+                // a2m t05 (A2M_T04_RE_ANSWERS Q2) [H]: a planet counts when it is revealed (0x3fa420), has a production
+                // object (+0xd0; every port planet has its production queues [port]) and passes the full can-build gate
+                // 0x2804d0, whose step 24 is the only surface rule (land-only kinds). No separate surface veto: a space
+                // unit is estimated at a planet with a destroyed surface (Interceptor4_Frigate at The_Maw).
+                // Queue time by the first-solve flag 0x140b3a524: the first solve (PP Init 0x6c0d00) reads the production
+                // behaviour's current item remaining time (0x401ba0); the re-solves the AIPlanetBuildQueue time
+                // (0x559b40 -> 0x53bb20(q, 1, 0), planet_queue_time).
                 double sum = 0.0;
                 int32_t n = 0;
+                // bkg3 b0103 (A2M_T04_RE_ANSWERS Q2.2 step 3 [H]): sel = 1 when T +0x86c (build cost) < 1, else by the
+                // queue kind (+0xf0c / kind 0x5F; the port's queue_kind).
                 const gal::TypeInfo* tx = p_.ti(t);
                 const uint32_t q = tx && tx->build_cost >= 1 && p_.w.sim.queue_kind(t) == gal::kGroundQueue ? 0u : 1u;
-                for (const OwnedSource& os : owned) {
-                    if (!p_.w.can_build_at(p_.player, t, os.planet)) continue;
-                    sum += static_cast<double>(p_.w.btime_at(p_.player, t, os.planet)) + static_cast<double>(os.qtime[q]);
+                for (const PlanetIndex k : p_.source_list()) {
+                    if (!p_.w.sim.is_planet_revealed(k) || !p_.w.can_build_at(p_.player, t, k)) continue;
+                    sum += static_cast<double>(p_.w.btime_at(p_.player, t, k)) + static_cast<double>(p_.queue_time(k, q));
                     ++n;
                 }
                 const double est = n > 0 ? sum / static_cast<double>(n) : kInf;
@@ -756,7 +717,7 @@ public:
     explicit HeroM(GalPp& p) : p_(p) {}
     void setup_b() override {  // 0x726410: extra hero candidates
         if (!(p_.any_hero_attach || p_.any_special)) return;
-        for (const ObjectHandle u : p_.free_units_cache) {  // free-store heroes / special weapons
+        for (const ObjectHandle u : p_.w.free_units(p_.player)) {  // free-store heroes / special weapons
             const uint32_t t = p_.w.store.type(u);
             const uint32_t h = rep(t);
             if ((named(h) || special(h)) && allowed(h)) p_.ensure_rec(t);
@@ -845,10 +806,8 @@ public:
     explicit TerrainM(GalPp& p) : p_(p) {}
     float score(uint32_t i) override {
         if (!p_.has_target()) return 0.0f;
-        PpRec& r = p_.recs[i];
-        const uint32_t t = r.type;
-        if (r.terrain_restricted < 0) r.terrain_restricted = p_.w.sim.planet_restricts(p_.tplanet(), t) ? 1 : 0;
-        if (r.terrain_restricted != 0) return kVeto;  // 0x373490 (A2 galactic hook)
+        const uint32_t t = p_.recs[i].type;
+        if (p_.w.sim.planet_restricts(p_.tplanet(), t)) return kVeto;  // 0x373490 (A2 galactic hook)
         return p_.terrain < 0 ? 0.0f : static_cast<float>(p_.effectiveness(t));
     }
 
@@ -1071,14 +1030,7 @@ bool GalacticAiWorld::Impl::solve_potential_plan(PlayerAi& pa, uint32_t plan, ui
         pp.sel_rec.push_back(c);
         pp.sel_unit.push_back(-1);
         pp.sel_slot.push_back(pp.recs[c].team_slot);
-        const int32_t ce_idx = pp.recs[c].contrast_entry;
-        pp.sel_entry.push_back(ce_idx);
-        float cw = 0.0f;
-        if (ce_idx >= 2 && static_cast<size_t>(ce_idx) < pp.entries.size()) {
-            const ContrastEntry& ce = pp.entries[static_cast<size_t>(ce_idx)];
-            cw = pp.weight(pp.recs[c].type, ce.row, !ce.space);
-        }
-        pp.sel_commit_wgt.push_back(cw);
+        pp.sel_entry.push_back(pp.recs[c].contrast_entry);
         pp.sel_source.push_back(kInvalidPlanet);
         pp.sel_queue.push_back(1);
         pp.sel_btime.push_back(0.0f);
@@ -1095,7 +1047,11 @@ bool GalacticAiWorld::Impl::solve_potential_plan(PlayerAi& pa, uint32_t plan, ui
     size_t last_veto = 99;
     io.on_veto = [&last_veto](uint32_t, size_t m) { last_veto = m; };
     std::vector<uint32_t> selection;
-    const bool ok = run_pp_solver(ms, io, selection, cfg.solver_max_picks);
+    bool ok = false;
+    {  // the marshallers only read the sim: one holder scan per player for every can-build / cost query (TR stalls)
+        const gal::GalacticSim::QueryScan scan(sim);
+        ok = run_pp_solver(ms, io, selection, cfg.solver_max_picks);
+    }
     const PlanDefinition& def = library.plans[plan];
     if (!ok) {  // port diagnostics (never hashed; the Finalize checks are pure, so re-running them is free of effects)
         std::string failed;

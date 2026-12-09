@@ -481,8 +481,48 @@ void TacticalPerceptionGrid::visit_cell_entries(uint32_t cell, int32_t self, boo
         if (fogged_for(entries_[ei].object, self) == memory_while_fogged) fn(entries_[ei]);
 }
 
+void TacticalPerceptionGrid::begin_force_memo() const {
+    force_memos_.clear();
+    force_memo_thread_ = std::this_thread::get_id();
+}
+
+void TacticalPerceptionGrid::end_force_memo() const {
+    force_memos_.clear();
+    force_memo_thread_ = std::thread::id{};
+}
+
 float TacticalPerceptionGrid::cell_force(const PerceptionWorld& w, uint32_t cell, const GridQuery& q) const {
     if (!valid() || cell >= cell_count() || (q.category & category_union_) == 0) return 0.0f;
+    if (force_memo_thread_ != std::thread::id{} && force_memo_thread_ == std::this_thread::get_id()) {
+        ForceMemo* m = nullptr;
+        for (ForceMemo& f : force_memos_)
+            if (f.category == q.category && f.self == q.self && f.ally == q.ally && f.attenuator == q.attenuator &&
+                f.faction == q.faction)
+                m = &f;
+        if (!m) {
+            m = &force_memos_.emplace_back();
+            m->category = q.category;
+            m->self = q.self;
+            m->ally = q.ally;
+            m->attenuator = q.attenuator;
+            m->faction = std::string(q.faction);
+        }
+        auto [it, fresh] = m->cells.try_emplace(cell);
+        if (fresh) {
+            GridQuery all = q;
+            all.exclude = -1;
+            visit_cell_entries(cell, q.self, false, [&](const Entry& e) {
+                const PerceptionObject* o = w.object(e.object);
+                if (!o || !owner_passes(w, *o, all)) return;
+                const float power = entry_power_now(w, *o, e);
+                it->second.emplace_back(o->id, power / e.area * cell_w_ * cell_h_ * (1.0f - (1.0f - o->health) * q.attenuator));
+            });
+        }
+        float sum = 0.0f;
+        for (const auto& [id, term] : it->second)
+            if (id != q.exclude) sum += term;
+        return sum;
+    }
     float sum = 0.0f;
     // Memory entries [H] quirk (open item 3a): counted again while NOT fogged (the live entries' test).
     visit_cell_entries(cell, q.self, false, [&](const Entry& e) {

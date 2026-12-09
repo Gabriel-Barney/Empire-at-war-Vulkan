@@ -217,6 +217,18 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             // ledger: consumes GameObjectType.Occlusion_Silhouette_Enabled
             ti.occlusion_silhouette =
                 types.get_bool(t, "Occlusion_Silhouette_Enabled") || yes_text(type_text(types, t, "Occlusion_Silhouette_Enabled"));
+            // #733 WIND_DISTURBANCE (0x6247e0 [H]): the behaviour in this mode's list and its three fields (wind_disturbances).
+            static const objects::BehaviorTypeId kWind = objects::behavior_type_id("WIND_DISTURBANCE");
+            ti.wind_disturbance = kWind != objects::kNoBehavior &&
+                                  types.has_behavior(t, space ? objects::BehaviorSet::Space : objects::BehaviorSet::Land, kWind);
+            if (ti.wind_disturbance) {
+                // ledger: consumes GameObjectType.Wind_Disturbance_Radius
+                if (parse_float(type_text(types, t, "Wind_Disturbance_Radius"), v)) ti.wind_radius = v;
+                // ledger: consumes GameObjectType.Wind_Disturbance_Strength
+                if (parse_float(type_text(types, t, "Wind_Disturbance_Strength"), v)) ti.wind_strength = v;
+                // ledger: consumes GameObjectType.Wind_Disturbance_Sphere_Alpha
+                if (parse_float(type_text(types, t, "Wind_Disturbance_Sphere_Alpha"), v)) ti.wind_alpha = v;
+            }
         }
         {  // projectile laser bolts (Projectile_Custom_Render / _Width / _Length)
             float v = 0.0f;
@@ -263,6 +275,27 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
             // ledger: consumes GameObjectType.Tread_Scroll_Rate
             if (!parse_float(type_text(types, t, "Tread_Scroll_Rate"), v)) v = 0.167f;
             if (kTread != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, kTread)) ti.tread_scroll_rate = v;
+        }
+        {  // #733 DYNAMIC_TRANSFORM (0x638050 copies type +0x2400..+0x242c into the pack)
+            static const objects::BehaviorTypeId kDynamic = objects::behavior_type_id("DYNAMIC_TRANSFORM");
+            ti.dynamic_transform = kDynamic != objects::kNoBehavior && types.has_behavior(t, objects::BehaviorSet::Union, kDynamic);
+            float v = 0.0f;
+            // ledger: consumes GameObjectType.Dynamic_Transform_Delay_Seconds
+            if (parse_float(type_text(types, t, "Dynamic_Transform_Delay_Seconds"), v)) ti.dt_delay = v;
+            // ledger: consumes GameObjectType.Dynamic_Transform_Start_Scale
+            if (parse_float(type_text(types, t, "Dynamic_Transform_Start_Scale"), v)) ti.dt_start_scale = v;
+            // ledger: consumes GameObjectType.Dynamic_Transform_End_Scale
+            if (parse_float(type_text(types, t, "Dynamic_Transform_End_Scale"), v)) ti.dt_end_scale = v;
+            // ledger: consumes GameObjectType.Dynamic_Transform_Seconds
+            if (parse_float(type_text(types, t, "Dynamic_Transform_Seconds"), v)) ti.dt_seconds = v;  // a float (0x638050)
+            // ledger: consumes GameObjectType.Dynamic_Transform_Start_Color
+            const std::vector<std::string> sc = type_tokens(types, t, "Dynamic_Transform_Start_Color");
+            // ledger: consumes GameObjectType.Dynamic_Transform_End_Color
+            const std::vector<std::string> ec = type_tokens(types, t, "Dynamic_Transform_End_Color");
+            for (size_t k = 0; k < 4; ++k) {
+                if (k < sc.size() && parse_float(sc[k], v)) ti.dt_start_color[k] = v;
+                if (k < ec.size() && parse_float(ec[k], v)) ti.dt_end_color[k] = v;
+            }
         }
         const bool laser = ti.projectile_custom_render == 1 || ti.projectile_custom_render == 2;  // no model (1 summary item 1)
         ti.ghost_last_state = types.get_bool(t, "Last_State_Visible_Under_FOW") || yes_text(type_text(types, t, "Last_State_Visible_Under_FOW"));
@@ -347,8 +380,14 @@ int8_t damage_alt_index(const SnapshotTypeInfo& t, float health_fraction) {
     return alt;
 }
 
+int64_t snapshot_owner_faction(int32_t owner, std::span<const uint32_t> owner_factions) {
+    if (owner < 0) return -1;
+    return static_cast<size_t>(owner) < owner_factions.size() ? static_cast<int64_t>(owner_factions[static_cast<size_t>(owner)]) : owner;
+}
+
 materials::float4 SnapshotTypeTable::team_color(int32_t owner, const SnapshotTypeInfo& t, uint8_t& index) const {
-    const bool neutral = owner < 0 || (static_cast<size_t>(owner) < neutral_.size() && neutral_[static_cast<size_t>(owner)] != 0);
+    const int64_t faction = snapshot_owner_faction(owner, owner_factions_);
+    const bool neutral = owner < 0 || (faction >= 0 && static_cast<size_t>(faction) < neutral_.size() && neutral_[static_cast<size_t>(faction)] != 0);
     if (!neutral) {
         const auto o = static_cast<size_t>(owner);
         index = static_cast<uint8_t>(o < owner_colours_.size() ? owner_colours_[o] % kMpPaletteSize : static_cast<uint32_t>(owner) % kMpPaletteSize);
@@ -357,7 +396,7 @@ materials::float4 SnapshotTypeTable::team_color(int32_t owner, const SnapshotTyp
     }
     index = kNeutralTeam;
     if (t.has_no_colorization) return t.no_colorization;
-    if (owner >= 0 && static_cast<size_t>(owner) < neutral_color_.size()) return neutral_color_[static_cast<size_t>(owner)];
+    if (faction >= 0 && static_cast<size_t>(faction) < neutral_color_.size()) return neutral_color_[static_cast<size_t>(faction)];
     return {1, 1, 1, 1};
 }
 
@@ -365,6 +404,27 @@ materials::float4 SnapshotTypeTable::team_color(int32_t owner, const SnapshotTyp
 const SnapshotObject* SimSnapshot::find(ObjectId id) const {
     const auto it = std::lower_bound(objects.begin(), objects.end(), id, [](const SnapshotObject& o, ObjectId v) { return o.id < v; });
     return it != objects.end() && it->id == id ? &*it : nullptr;
+}
+
+std::vector<WindDisturbance> wind_disturbances(const SimSnapshot* prev, const SimSnapshot& curr, const SnapshotTypeTable& table) {
+    std::vector<WindDisturbance> out;
+    if (!prev || curr.tick <= prev->tick) return out;
+    const auto ticks = static_cast<float>(curr.tick - prev->tick);
+    for (const SnapshotObject& o : curr.objects) {
+        if (!table.valid(o.type) || !table[o.type].wind_disturbance) continue;
+        const SnapshotObject* before = prev->find(o.id);
+        if (!before) continue;
+        const float dx = o.position.x - before->position.x, dy = o.position.y - before->position.y,
+                    dz = o.position.z - before->position.z;
+        const float move = std::sqrt(dx * dx + dy * dy + dz * dz) / ticks;
+        const float yaw = std::atan2(o.facing.y, o.facing.x);  // the object's heading (+0x8c)
+        const SnapshotTypeInfo& ti = table[o.type];
+        WindDisturbance w;
+        if (make_wind_disturbance({o.position.x, o.position.y, o.position.z}, yaw, move, ti.wind_radius, ti.wind_strength,
+                                  ti.wind_alpha, w))
+            out.push_back(w);
+    }
+    return out;
 }
 
 uint64_t SimSnapshot::digest() const {
@@ -781,6 +841,8 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     for (const sim::AttachedEffect& e : battle.attached_effects()) fx.push_back({e.id, e.asset, e.percent, e.frame});
     const tactical::abilities::AbilitySystem* abp = battle.ability_system();
     const tactical::combat::CombatSystem* cs = battle.combat_system();
+    std::vector<objects::ObjectId> marks;  // #1343
+    if (abp) abp->weakness_marks(marks);
     // R5: per object the active unit-ability bits, the stealth mesh state and the shield fraction (const queries).
     for (SnapshotObject& o : snap.objects) {
         if (cs && cs->has_unit(o.id) && cs->max_shield_of(o.id) > 0.0f) {
@@ -803,6 +865,7 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
             o.health_fraction = std::clamp(o.health / cs->max_health(o.id), 0.0f, 1.0f);
             if (table && table->valid(o.type)) o.alt = damage_alt_index((*table)[o.type], o.health_fraction);
         }
+        o.weakness_marked = std::binary_search(marks.begin(), marks.end(), o.id);  // #1343
         if (!abp || !abp->has_object(o.id)) continue;
         const tactical::abilities::AbilitySystem& ab = *abp;
         o.bribed = ab.bribed(o.id);  // #732

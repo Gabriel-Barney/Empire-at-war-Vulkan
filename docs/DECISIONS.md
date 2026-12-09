@@ -286,6 +286,23 @@ and wing health, hero slots). The retail HUD is the only HUD. Click and draw rul
 while Modern was built stay, because the retail HUD calls them. A video profile that still has `hud_style` or `hud_*`
 Modern keys loads; the keys are ignored and dropped on the next save.
 
+## Tactical 360 stays at its v1 scope
+
+Recommended options of #1209, #1210, #1211, #1212 and #1213, taken in an unattended run (2026-12-07) after the
+Tactical 360 playtests (#1181, #1182).
+
+None of the five deferred extensions is built: the galactic camera keeps its retail-derived controls (#1209), the space
+pivot stays on the tactical plane (#1210), the orbit stays yaw-around-up / pitch-around-right with Alt+MMB roll and no
+trackball style (#1211), the HUD gets no compass or pivot overlay beyond the radar's footprint and heading chevron
+(#1212), and zooming out to the overview keeps the player's roll and pitch, with Backslash and End to level it (#1213).
+
+Why: the land and space playtests turned up nothing that any of them would fix (the one defect, the land orbit snap at
+the terrain, was fixed in the orbit itself). None of them is retail behaviour, and the camera exception covers the v1
+scope only, while the focus is tier-1 and tier-2 parity.
+
+Revisit any of them on a player's report that Tactical 360 needs it; the galactic camera also once Classic Retail
+(#1185) is verified.
+
 ## Tactical camera: exception to the current focus
 
 Gabriel, 2026-12-05 (#1178). A named exception to "Current focus: parity tiers 1 and 2 only", for the v1 scope of
@@ -295,12 +312,29 @@ Gabriel, 2026-12-05 (#1178). A named exception to "Current focus: parity tiers 1
   clearance, radar footprint, `LMB + RMB` chord orbit) and its tests, fixes and refactors are in focus. The galactic
   camera, manual space altitude, trackball orbit styles, HUD compass / pivot overlays and auto-level on zoom-out stay
   deferred until the playtests (#1181, #1182) are in; each needs its own decision.
-- **Rollout:** Current Controls stays the default (`tactical_camera_mode=current`); Tactical 360 is opt-in in Camera and
-  Controls. Orbit is `Ctrl + MMB` and chord orbit is off (`chord_orbit=0`) until the Windows chord playtest (#1181)
-  decides whether `LMB + RMB` becomes Tactical 360's default orbit. Whether new profiles start in Tactical 360 is decided
-  after both playtests (#1183).
+- **Rollout:** decided after the playtests; see "Tactical camera rollout" below.
 - **Land roll:** land keeps full 360-degree yaw and roll, as "Camera and controls" says; free pitch is limited only
-  where the eye would enter the terrain (the spring arm keeps it `Min_Height_Above_Terrain` clear).
+  where the eye would enter the terrain (the spring arm keeps it `Min_Height_Above_Terrain` clear). The orbit's pitch
+  stops there too (#1182): it does not turn on under the ground while the drawn pose is lifted.
+
+## Tactical camera rollout
+
+Recommended options of #1181 and #1183, taken in an unattended run (2026-12-07) on the scripted land and space
+playtests (`ALAMO_SMOKE_CAMERA=1`, `engine/apps/game/app/app_script_camera.cpp`; evidence on #1181 and #1182).
+
+- **New profiles start in Current Controls** (`tactical_camera_mode=current`); Tactical 360 stays opt-in in Camera and
+  Controls. Existing profiles keep their saved mode.
+- **Chord orbit is on by default** (`chord_orbit=1` in a fresh profile): once Tactical 360 is chosen, `LMB + RMB`
+  orbits. It acts only in Tactical 360; Current Controls keeps retail's Both Mouse Buttons Rotate. A profile saved
+  before this keeps the `chord_orbit` it wrote.
+
+Why: the chord passed every scripted check (both press and release orders, re-press while draining, box and double-click
+selection, double-press moves, the ability palette and its targeting, focus loss), so the proposal's step-4 condition
+for making `LMB + RMB` the Tactical 360 orbit is met. The proposal keeps Current Controls as the rollout default, and
+nothing in the playtests argues for changing a retail player's first camera: the playtests were scripted, not played by
+a person, and Classic Retail (#1185) is not verified yet.
+
+Revisit if players who try Tactical 360 prefer it as the first camera, or once Classic Retail is verified.
 
 ## Current focus: parity tiers 1 and 2 only
 
@@ -355,16 +389,17 @@ galactic Hor+ always applies above 4:3.
 - **Galactic map Hor+** (2026-11-13): the original's galactic horizontal FOV, atan(0.5), is taken as the 4:3 value;
   wider windows keep 4:3's vertical FOV with no aspect cap. The tactical camera keeps the original's Hor+ rule capped at
   16:9.
-- **Removed options** (2026-11-13): Auto Detect (thresholds were a guess), Hardware Mouse (the game always draws its own
-  cursor) and Widescreen (the resolution list shows every mode and the HUD follows the window's shape). Old
-  `hardware_mouse=` / `widescreen=` lines are ignored.
-- **Dialogs keep their shape** (2026-12-03, recommended option taken in the unattended UI art run; the maintainer may
-  reverse it): on a screen wider than 4:3, retail stretches every GUI dialog sideways to the screen's aspect, whether
-  or not its Widescreen box is ticked. At 3840 × 2160 its "Quit Current Game?" box is the same size either way, about
-  1.35 × the port's width at the same height (`docs/evidence/ui-retail-2026-12-03/`). Its glyphs are not stretched. The port draws dialogs in their
-  resource shape at the UI scale and does not stretch them, so its art is not distorted. As a result, a dialog's text
-  can wrap onto more lines than in retail, and a box can look narrower. Those differences are not defects. Text that
-  overflows its box still is.
+- **Removed options** (2026-11-13): Auto Detect (thresholds were a guess) and Hardware Mouse (the game always draws its
+  own cursor). Old `hardware_mouse=` lines are ignored.
+- **Aspect as base FoC, Widescreen ticked by default** (Gabriel, 2026-12-08: "match base foc with the widescreen box
+  checked"; replaces the 2026-11-13 removal of Widescreen): the Display dialog's Widescreen box is on by default and the
+  game renders at the window's own shape. Unticked, it renders a 4:3 frame at the window's height and stretches it across
+  the whole window, as retail does (no bars, `docs/evidence/ui-retail-2026-12-03/retail-1095-4x3-*`). Profile key
+  `widescreen` (default 1). Scripted, smoke and benchmark runs render at the window's shape.
+- **Dialogs stretch as retail's** (Gabriel, 2026-12-08; reverses "Dialogs keep their shape", 2026-12-03): on a canvas
+  wider than 4:3 every GUI dialog's x and widths are stretched by (canvas aspect) / (4:3), with or without Widescreen,
+  as retail draws its 1024 x 768 dialog space across the screen (`retail-1034-video-dialog`: a 16:9 Video box about
+  1.33 x its resource width). Glyphs are not stretched (`GuiDialog::stretch_x`).
 
 ## FSR upscaling
 
@@ -445,7 +480,9 @@ Retail's row placement and its valid-move test `0x3f0010` are not read. While an
   that event at startup is not traced. The per-language splash rows are already out of scope (`docs/xml-scope.md`).
 - **Pre-battle skirmish buy screen kept** (Gabriel, 2026-11-04): the port keeps its buy-units screen between skirmish
   staging and Start Game, although retail single-player skirmish has none (its buy dialog opens only inside a battle).
-  Its list follows retail's filter. Revisit if the in-battle buy dialog is built.
+  Its list follows retail's filter. Revisit if the in-battle buy dialog is built. Vanilla only (Gabriel, 2026-12-08): with
+  a mod loaded the screen is skipped and the slots start with the mod's default forces, as in retail (Thrawn's Revenge
+  playtest finding 5).
 - **Screenshot files** (lane-3 run, 2026-11-24, #466; ratified by Gabriel, 2026-12-01): the screenshot key keeps
   retail's name `EAW_<YYYYMMDD>_<HHMMSScc>` and `ScreenShots` folder, but writes a PNG (the port's capture path
   already encodes PNG; retail writes TGA) into a folder beside the saves, not under the game's working folder (the
@@ -497,7 +534,9 @@ long check. Today a running check is not cancelled; the newest request waits for
 
 ## Performance goal
 
-Gabriel, 2026-10-30; later amended by the AI stagger rows above.
+Gabriel, 2026-10-30; later amended by the AI stagger rows above. Gabriel, 2026-12-08: the tick goal is every tick below
+16.7 ms, keeping 30 ticks/s: a tick is run between two frames on the main thread, so one longer than a 60 fps frame
+stutters even though the sim keeps time. The 33.3 ms limit stays the hard limit while that goal is worked towards.
 
 Use the cores better and keep large game or AI updates off single ticks (budget: tick p99 below 16.7 ms and no tick above 33.3 ms, `docs/SIMULATION.md`): measure
 first, then move long AI and pathing work to background jobs applied a fixed number of ticks later, parallelise serial
@@ -505,6 +544,22 @@ per-object passes, budget Lua GC. Results must stay identical for any worker cou
 sim redesign (`docs/SIMULATION.md` "Parallel simulation design"; steps P0-P7 of `legacy docs/SIM_PARALLEL_DESIGN.md`, an exception to the current focus since 2026-11-14)
 lands every step that moves AI decisions or random draws behind a config flag defaulting to the old path; the default is
 switched in its own commit only after the parity harness shows the new path inside the old path's distribution.
+
+## The AI lane stays off by default
+
+Recommended option of #100 and #638, taken in an unattended run (2026-12-07).
+
+The tactical AI lane (`--ai-lane`; AI decisions at tick N + k_ai, think() on its own thread) stays behind its flag, off
+by default in `alamo_game` and `alamo_headless`. The lane itself is done: inline and threaded lanes give identical CRC
+logs with no live reads (#636), and its outcome A/B passes (96 seeds of `geonosis_skirmish`, #637).
+
+Why: #100's own bar for the switch is a `land_battle` tick median at least 20 % below lane off, and the threaded lane
+is 11 % below (1.792 against 2.016 ms, #637). What is left on the sim thread is the capture (`tac.ai.capture`, about
+0.44 ms a tick). The switch also moves every battle's AI timing by k_ai ticks away from retail's, while the current focus
+is tier-1 and tier-2 parity. Speed alone, at 11 %, does not pay for that.
+
+Revisit if the capture cost comes down far enough to meet the 20 % bar (the candidates are on #100: the production
+facts, the per-tick snapshot store copy), or if a tick budget (`docs/SIMULATION.md`) is missed with the lane off.
 
 ## Build speed
 
@@ -859,3 +914,41 @@ technique, and the lower techniques would go through translation and fixed-funct
 speed-up the port does not need. Switching would also mean reloading every material when the option changes.
 
 Revisit if a low-end preset needs the cheaper techniques for speed.
+
+## Classic Retail camera preset
+
+Recommended option of #1185, taken in an unattended run (2026-12-07).
+
+Camera and Controls lists a third tactical camera mode, **Classic Retail** (`tactical_camera_mode=classic`): Current
+Controls without the port's additions. Yaw and pitch are clamped to the data (`Yaw_` / `Pitch_Min` / `Max`, free rotation
+off, no roll), the scroll keys are the arrows while the player kept the port's W A S D, and the port's keyboard yaw /
+pitch / roll / zoom keys do nothing. Wheel zoom, Insert overview levels, End, Home, edge scroll speed and the land pitch
+spline are Current Controls' code, which already follows `docs/re` (`alamo_ui_tests`); a test checks that Classic Retail
+gives exactly the same results for them.
+
+Why: the proposal reserves the name for a preset verified against retail. The behaviours come from the decompile, but
+the by-eye comparison against a retail capture (both-buttons rotate, zoom steps, overview levels, End / Home, edge
+scroll, land pitch) has not been made, because the retail capture is blocked until the user is back. #1185 stays open
+for that capture.
+
+Revisit if the capture shows a difference: fix it in Current Controls' retail code, which both modes share, or in the
+Classic Retail clamps and bindings.
+
+## Service streams stay off by default
+
+Recommended option of #347, taken in an unattended run (2026-12-07), keeping Gabriel's hold of 2026-11-25.
+
+The counter-based service streams (`hangar`, `reinforce`, `landing`, `garrison`, `pads`, `weapons`, `queues`;
+`TacticalBattle::ServiceRunDefaults::streams`) stay off: the services draw from the synced stream, as retail does, and
+`--svc-streams` stays an opt-in for tests and A/B runs. No default switch is made, so per-seed battle outcomes, CRC goldens
+and parity baselines do not move.
+
+Why: Gabriel held the switches until tier-2 parity is reached (#95), because they move the per-seed outcomes that the
+parity work measures, and #95 is still open. The port-vs-port A/B (`parity_harness.py outcome`, 12 seeds per arm, all
+seven services on together) found no failed outcome check either way. But on `foc_land_campaign` the three ended battles
+changed from 3 all-destroyed Empire wins to 3 all-retreated, one of them a Rebel win, and three ended battles per arm is
+too few to call that inside the distribution. The grading against retail that docs/SIMULATION.md "Flag-gated tier-2
+changes" asks for needs the Q2 reference runs, which are not on this machine.
+
+Revisit when #95 closes: then switch one service per change, each with its own 12-seed distribution A/B against the
+synced path and retail, as docs/SIMULATION.md "Flag-gated tier-2 changes" describes.

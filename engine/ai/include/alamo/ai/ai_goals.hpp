@@ -9,10 +9,10 @@
 // First pass: GoalSystemConfig::retail_cadence (galactic, a2m r2) seeds it from sources x targets; otherwise [port] the
 // quota of the very first pass is the cap term.
 //
-// PROPOSAL CURSOR (0x6cb120, §1.5): sources = the player type's (goal type, function) pairs in
-// GoalProposalFunctionSets order, filtered by the context's mode. For each proposable source (block list
-// empty, template switch > 0, exclusion counter 0): Global types once with no target, others over every
-// target (index order) that Applies; candidates skipped by slot 9 (already active, or blocked) do not
+// PROPOSAL CURSOR (0x6cb120, §1.5): sources = the player type's (goal type, function) pairs, the GoalProposalFunctionSets
+// in file order and each set in retail's hash-map order (retail_function_set_order), filtered by the context's mode.
+// For each proposable source (block list empty, template switch > 0, exclusion counter 0): Global types once with no
+// target, others over every target (the mode's target list order) that Applies; candidates skipped by slot 9 (already active, or blocked) do not
 // count. Each counted candidate evaluates
 //   desire = Evaluate(function){double} + (double)((float)c1*w1 + (float)c2*w2)
 // (c1/c2 = recent failed goals / activations, Learning). desire > 0 -> slot 10 (hook accept: the plan pick
@@ -41,9 +41,8 @@
 //
 // COMMIT (0x6c8710) and RESOLVE (0x6c8970): exactly §1.6, with the hysteresis
 //   eff(d) = state > 0 && 0.01 < d < 40 ? d + (1 - (d - 0.01) / 39.99) * 1.6 : d.
-// [port] Every sort is std::stable_sort descending (the original's std::sort is insertion sort, i.e.
-// stable, up to 32 elements and unstable above; ties keep insertion order here - a documented deviation
-// that is only lockstep-safe because every peer runs this code). Category order: stable descending by
+// Every goal sort is retail's std::sort 0x720eb0, descending by effective desire (retail_sort.hpp: insertion sort, so
+// stable, up to 32 elements; an introsort, unstable on ties, above) [H]. Category order: stable descending by
 // normalised budget weight [M]. The per-category extra-goal count (AIPlayerType GoalSetExtensionSize, +0xE8 of the
 // player type, not of the template) is GoalSystemConfig::extra_goals_per_category.
 //

@@ -17,6 +17,7 @@ add_library(alamo_core STATIC
   src/atomic_file.cpp
   # mod compatibility issue sink (docs/MODS.md "Fault containment and the no-abort rule"; diagnostics only, never read by sim logic).
   src/compat_issue.cpp
+  src/type_remap.cpp  # #144: saved type indices read through a name map (Load anyway)
 )
 add_library(alamo::core ALIAS alamo_core)
 target_include_directories(alamo_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

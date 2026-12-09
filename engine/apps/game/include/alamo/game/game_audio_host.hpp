@@ -555,6 +555,12 @@ public:
     // value is the mark or one frame below it (the arm and the first countdown step can fall in the same tick).
     static std::string_view control_point_line(int32_t prev, int32_t timer, int32_t leader, int32_t local_player, bool leader_is_enemy);
 
+    // A type's unit sounds as the host reads them from the type table (the responses, fire, death, ambient and engine
+    // events, the ambient-moving delays); `sounds` caches them per type. Public for the tests (#49); audio builds only.
+#ifdef ALAMO_GAME_HAVE_AUDIO
+    static audio::UnitSounds type_sounds(const objects::GameObjectTypes& types, objects::TypeIndex t);
+#endif
+
     // aud4 (battle_tick's presentation rules, public for the tests; both builds):
     // L1_S4_REMAINING §4.1: a unit that actually entered a garrison -> the local faction's SFXEvent_Bunker_Garrisoned
     // [M: for the local player's own units only], else "". SFXEvent_Bunker_Vacated has no traced trigger (backlog).

@@ -105,6 +105,7 @@ CampaignBattles::~CampaignBattles() {
 #ifdef ALAMO_SIM_HAVE_STORY
     if (story_fog_session_ && story_fog_session_ == host_->story()) {
         story_fog_session_->set_enable_fow_hook({});  // fog follow-up
+        story_fog_session_->set_weather_objective_hook({});  // #1347
         story_fog_session_->set_victory_hooks({}, {});  // story t09
         story_fog_session_->set_tactical_reward_hook({});  // STY1 t06
     }
@@ -413,7 +414,7 @@ bool CampaignBattles::read_state(ByteReader& r) {
         in(req.story_map);
     }
     std::vector<uint32_t> pad_types(flight == 2 ? read_count(r) : 0u);  // #916: a running battle's pad record types at its start
-    for (uint32_t& t : pad_types) t = r.u32();
+    for (uint32_t& t : pad_types) t = objects::read_type_index(r);  // #144: through the active remap
     LinkedState linked_state;
     read_linked(r, linked_state);
     if (!r.ok() || !r.done() || flight > 2) return false;
@@ -1000,6 +1001,7 @@ void CampaignBattles::hook(SimHost& host) {
 #ifdef ALAMO_SIM_HAVE_STORY
     if (StorySession* s = host.story(); s && s != story_fog_session_) {  // fog follow-up: ENABLE_FOW story rewards
         s->set_enable_fow_hook([this](bool has_param, int32_t value) { story_fog_reward(has_param, value); });
+        s->set_weather_objective_hook([this]() { return battle_ ? battle_->weather_objective_text() : std::string(); });  // #1347
         s->set_victory_hooks([this](bool has_param, int32_t value) { story_victory_enable(has_param, value); },  // story t09
                              [this](const std::string& faction, bool short_silent) { story_victory(faction, short_silent); });
         s->set_tactical_reward_hook([this](const std::string& type, const std::vector<std::string>& params) { story_tactical_reward(type, params); });
@@ -1374,7 +1376,7 @@ void CampaignBattles::linked_end_battle() {
 namespace {
 template <class Ar, class Rec>
 void linked_record_io(Ar& a, Rec& r) {
-    a(r.kind, r.planet, r.attacker, r.map, r.defender, r.forced_type, r.plots, r.sandbox, r.arrival, r.presentation_a, r.presentation_b);
+    a(r.kind, r.planet, r.attacker, r.map, r.defender, save_io::type(r.forced_type), r.plots, r.sandbox, r.arrival, r.presentation_a, r.presentation_b);
     a(r.resolution, r.banner, r.flagship_split, r.banner_shown, r.corruption_type);
 }
 template <class Ar, class Pr>

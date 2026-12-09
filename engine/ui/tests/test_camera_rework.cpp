@@ -630,6 +630,44 @@ void test_tactical360_pose_and_pan() {
             land.update(in, keys, drv.f.dt);
         }
     }
+
+    // 9. #1182 land: a steady Ctrl+MMB pitch drag stops where the eye would go under the terrain. The drawn forward never
+    // jumps (it snapped 40-95 degrees when the orientation kept turning under the ground while params_360 drew a lifted
+    // pose) and the eye stays clear of the ground; dragging back pitches away from it again.
+    {
+        TacticalCameraController land(land_mode_defaults(), UiConstants{}.tactical, tactical360_tuning());
+        land.set_land_mode(true);
+        land.set_bounds({-3000, -3000, 3000, 3000});
+        land.set_terrain_height([](float, float) { return 0.0f; });
+        land.set_look_at({0.0f, 0.0f, 0.0f});
+        land.set_distance(460.0f);
+        FrameDriver drv(1280, 720);
+        InputState in;
+        drv.step(1.0f / 60.0f);
+        drv.move(640, 200);
+        drv.key(vk::kControl, true);
+        drv.down(Button::Middle);
+        in.update(drv.f);
+        land.update(in, keys, drv.f.dt);
+        Vec3 prev = make_view(land.params(16.0f / 9.0f), 1280, 720).forward;
+        float max_step = 0.0f, min_eye = 1e9f;
+        for (int i = 0; i < 2; ++i) {
+            for (int k = 0; k < 90; ++k) {
+                drv.step(1.0f / 60.0f);
+                drv.move(640, 200 + (i == 0 ? 1 : 89) * 18 + (i == 0 ? k : -k) * 18);
+                in.update(drv.f);
+                land.update(in, keys, drv.f.dt);
+                const View v = make_view(land.params(16.0f / 9.0f), 1280, 720);
+                const float c = std::clamp(prev.x * v.forward.x + prev.y * v.forward.y + prev.z * v.forward.z, -1.0f, 1.0f);
+                max_step = std::max(max_step, std::acos(c) * 57.29578f);
+                min_eye = std::min(min_eye, v.eye.z);
+                prev = v.forward;
+            }
+        }
+        CHECK(max_step < 15.0f);
+        CHECK(min_eye >= 0.0f);
+        drv.up(Button::Middle);
+    }
 }
 
 // ---- Step 3: Continuous zoom, overview hysteresis, selection focus, smooth easing, script handoffs ----
@@ -675,6 +713,20 @@ void test_tactical360_zoom_focus_and_scripts() {
         CHECK(nearf(sp.target_distance(), 725.0f, 1e-3f));
         settle(sp);
         CHECK(nearf(sp.distance(), 725.0f, 0.5f));
+    }
+
+    // 2b. Scripted Rotate_Camera_To / Rotate_Camera_By (app_story_camera.cpp: set_yaw_deg each frame) from a pitched,
+    // rolled Tactical 360 pose (#1182): the yaw lands where the script asks, the pivot stays, nothing turns NaN.
+    {
+        TacticalCameraController sp(space_mode_defaults(), UiConstants{}.tactical, tactical360_tuning());
+        sp.set_look_at({300.0f, -200.0f, 0.0f});
+        sp.rotate(0.0f, 20.0f);
+        sp.roll(25.0f);
+        for (float y : {0.0f, 90.0f, 200.0f, 350.0f, 10.0f}) {
+            sp.set_yaw_deg(y);
+            CHECK(std::isfinite(sp.yaw_deg()) && nearf(std::fabs(std::remainder(sp.yaw_deg() - y, 360.0f)), 0.0f, 0.5f));
+            CHECK(nearf(sp.look_at().x, 300.0f, 1e-2f) && nearf(sp.look_at().y, -200.0f, 1e-2f));
+        }
     }
 
     // 3. Land pitch spline automatic vs manual pitch + Backslash / End / Home re-engaging automatic pitch
@@ -1166,7 +1218,7 @@ void test_pointer_zoom_and_camera_dialog() {
     // 2. Rollout defaults & mode switching preserve saved key bindings
     {
         CameraSettings settings;
-        CHECK(settings.tactical_camera_mode == TacticalCameraMode::CurrentControls && !settings.chord_orbit);
+        CHECK(settings.tactical_camera_mode == TacticalCameraMode::CurrentControls && settings.chord_orbit);  // #1183 / #1181
 
         HotkeyTable hk_table;
         hk_table.bind(hk::kRollLeft, {'J', HotkeyMod::None});
@@ -1185,6 +1237,116 @@ void test_pointer_zoom_and_camera_dialog() {
     }
 }
 
+// #1185 Classic Retail: Current Controls with the original's clamps and binding set. The retail-derived behaviours
+// (wheel zoom steps, Insert overview levels, End, Home, edge scroll speed, the land pitch spline) are the ones
+// test_ui.cpp checks against docs/re for Current Controls; here Classic Retail must give exactly the same results.
+void test_classic_retail() {
+    CameraTuning classic;
+    classic.mode = TacticalCameraMode::ClassicRetail;
+    classic = mode_tuning(classic);
+    CHECK(!classic.free_rotation && mode_tuning(CameraTuning{}).free_rotation && mode_tuning(tactical360_tuning()).free_rotation);
+
+    // Rotation: yaw / pitch clamped to the data (Yaw_ / Pitch_Min / Max), no roll; Current Controls rotates freely.
+    {
+        TacticalCameraController cl(space_mode_defaults(), UiConstants{}.tactical, classic);
+        TacticalCameraController cur(space_mode_defaults(), UiConstants{}.tactical, mode_tuning(CameraTuning{}));
+        CHECK(!cl.tactical360());
+        for (TacticalCameraController* c : {&cl, &cur}) {
+            c->rotate(0.0f, 200.0f);
+            c->roll(30.0f);
+        }
+        const TacticalCameraConstants sp = space_mode_defaults();
+        CHECK(cl.pitch_deg() <= sp.pitch_max + 1e-3f && cl.pitch_deg() >= sp.pitch_min - 1e-3f && nearf(cl.roll_deg(), 0.0f));
+        CHECK(cur.pitch_deg() > sp.pitch_max + 1.0f || !nearf(cur.roll_deg(), 0.0f));
+        cl.rotate(0.0f, -400.0f);
+        CHECK(nearf(cl.pitch_deg(), sp.pitch_min, 1e-2f));
+    }
+
+    // Bindings: the scroll keys on the arrows, no keyboard yaw / pitch / roll / zoom; a rebound scroll key is kept.
+    {
+        HotkeyTable ht;
+        Bindings b;
+        ht.apply_to_bindings(b, TacticalCameraMode::ClassicRetail);
+        CHECK(b.binding(Action::ScrollUp, 0) == (KeyBinding{vk::kUp, kModAny}));
+        CHECK(b.binding(Action::ScrollDown, 0) == (KeyBinding{vk::kDown, kModAny}));
+        CHECK(b.binding(Action::ScrollLeft, 0) == (KeyBinding{vk::kLeft, kModAny}));
+        CHECK(b.binding(Action::ScrollRight, 0) == (KeyBinding{vk::kRight, kModAny}));
+        for (const Action a : {Action::RotateLeft, Action::RotateRight, Action::PitchUp, Action::PitchDown, Action::RollLeft,
+                               Action::RollRight, Action::ZoomIn, Action::ZoomOut})
+            CHECK(b.binding(a, 0).key == 0 && b.binding(a, 1).key == 0);
+        CHECK(b.binding(Action::ResetCamera, 0).key == vk::kEnd);
+        ht.bind(hk::kScrollUp, {'I', HotkeyMod::None});
+        ht.apply_to_bindings(b, TacticalCameraMode::ClassicRetail);
+        CHECK(b.binding(Action::ScrollUp, 0).key == 'I' && b.binding(Action::ScrollDown, 0).key == vk::kDown);
+        Bindings cur;
+        HotkeyTable{}.apply_to_bindings(cur);  // Current Controls keeps the port's W A S D and camera keys
+        CHECK(cur.binding(Action::ScrollUp, 0).key == 'W' && cur.binding(Action::RotateLeft, 0).key == vk::kLeft);
+    }
+
+    // Zoom steps, Insert overview levels, End, Home, edge scroll, the land spline: the same as Current Controls.
+    for (bool land : {false, true}) {
+        const TacticalCameraConstants cc = land ? land_mode_defaults() : space_mode_defaults();
+        TacticalCameraController cl(cc, UiConstants{}.tactical, classic);
+        TacticalCameraController cur(cc, UiConstants{}.tactical, mode_tuning(CameraTuning{}));
+        Bindings keys_cl, keys_cur;
+        HotkeyTable{}.apply_to_bindings(keys_cl, TacticalCameraMode::ClassicRetail);
+        HotkeyTable{}.apply_to_bindings(keys_cur);
+        const auto same = [&](const char* what) {
+            const Vec3 a = cl.look_at(), b = cur.look_at();
+            const bool ok = nearf(a.x, b.x, 1e-2f) && nearf(a.y, b.y, 1e-2f) && nearf(cl.distance(), cur.distance(), 1e-2f) &&
+                            nearf(cl.pitch_deg(), cur.pitch_deg(), 1e-2f) && nearf(cl.yaw_deg(), cur.yaw_deg(), 1e-2f) &&
+                            cl.overview_level() == cur.overview_level() && cl.overview_changes() == cur.overview_changes();
+            if (!ok) std::printf("  classic retail differs from Current Controls after %s (land %d)\n", what, land ? 1 : 0);
+            CHECK(ok);
+        };
+        for (TacticalCameraController* c : {&cl, &cur}) {
+            c->set_bounds({-4000, -4000, 4000, 4000});
+            c->set_home({250.0f, -120.0f, 0.0f});
+            c->set_look_at({600.0f, 400.0f, 0.0f});
+        }
+        same("setup");
+        for (float n : {1.0f, 1.0f, -3.0f, 2.0f}) {
+            for (TacticalCameraController* c : {&cl, &cur}) {
+                c->zoom(n);
+                settle(*c);
+            }
+            same("a wheel zoom");
+        }
+        for (int i = 0; i < 3; ++i) {
+            for (TacticalCameraController* c : {&cl, &cur}) {
+                c->toggle_overview();
+                settle(*c);
+            }
+            same("Insert");
+        }
+        for (TacticalCameraController* c : {&cl, &cur}) {
+            c->rotate(20.0f, 0.0f);
+            c->reset();
+            settle(*c);
+        }
+        same("End");
+        for (TacticalCameraController* c : {&cl, &cur}) {
+            c->home();
+            settle(*c);
+        }
+        same("Home");
+        // Edge scroll: the pointer on the right edge for half a second (the fullscreen speed, §2).
+        InputState in_cl, in_cur;
+        FrameDriver drv(1280, 720);
+        const float x0 = cl.look_at().x;
+        for (int i = 0; i < 30; ++i) {
+            drv.step(1.0f / 60.0f);
+            drv.move(1279, 360);
+            in_cl.update(drv.f);
+            in_cur.update(drv.f);
+            cl.update(in_cl, keys_cl, drv.f.dt);
+            cur.update(in_cur, keys_cur, drv.f.dt);
+        }
+        CHECK(cl.look_at().x > x0 + 1.0f);  // it scrolled
+        same("an edge scroll");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1193,6 +1355,7 @@ int main() {
     test_tactical360_zoom_focus_and_scripts();
     test_chord_orbit_and_draining();
     test_pointer_zoom_and_camera_dialog();
+    test_classic_retail();
     if (g_fail) {
         std::printf("alamo_ui_camera_rework_tests: %d failure(s)\n", g_fail);
         return 1;

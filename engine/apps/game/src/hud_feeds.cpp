@@ -494,6 +494,7 @@ std::vector<ui::GalacticBuildOption> galactic_build_options(const galactic::Gala
     std::vector<ui::GalacticBuildOption> out;
     if (planet >= g.planets().size() || player < 0 || static_cast<size_t>(player) >= g.players().size()) return out;
     if (g.planets()[planet].owner != player) return out;  // §5.1.1: the bar lists only at the local player's own planet
+    const galactic::GalacticSim::QueryScan scan(g);  // const queries only: one player-wide production scan
     for (const uint32_t t : g.buildable(planet, player)) {
         if (t >= g.rules().types.size() || t > 0xFFFFu) continue;
         const galactic::TypeInfo& ti = g.rules().types[t];

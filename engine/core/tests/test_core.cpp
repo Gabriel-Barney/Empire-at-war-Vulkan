@@ -11,6 +11,7 @@
 #include <string>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/type_remap.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/galaxy.hpp"
@@ -141,6 +142,37 @@ static void test_remove_all_long_safety(const std::filesystem::path& tmp) {
 
 // mcx8 t11 (docs/MODS.md "Determinism with mods"): the x86 conversion / decrement results, identical on MSVC and clang.
 // volatile inputs keep the checks at run time (the compiler cannot fold an out-of-range cast it might treat as UB).
+// #144 (core/type_remap.hpp): no scope reads an index as itself; a scope maps it by the saved list, keeps "none" (u32
+// 0xFFFFFFFF, i32 -1), fails the reader on a gone type or an index past the saved list, and nests.
+void test_type_remap() {
+    using namespace alamo;
+    const std::vector<std::string> saved{"A", "B", "C"}, now{"C", "X", "A"};
+    const std::vector<uint32_t> map = build_type_remap(saved, now);
+    CHECK(map.size() == 3 && map[0] == 2 && map[1] == kRemapGone && map[2] == 0);
+    ByteWriter w;
+    w.u32(0).u32(2).u32(kTypeIndexNone).i32(-1).u32(1);
+    const std::vector<uint8_t> b = w.bytes();
+    {
+        ByteReader r(b);
+        CHECK(read_type_index(r) == 0 && read_type_index(r) == 2 && read_type_index(r) == kTypeIndexNone &&
+              read_type_index_i32(r) == -1 && read_type_index(r) == 1 && r.ok());
+    }
+    {
+        const TypeRemapScope scope(map);
+        ByteReader r(b);
+        CHECK(read_type_index(r) == 2 && read_type_index(r) == 0 && read_type_index(r) == kTypeIndexNone &&
+              read_type_index_i32(r) == -1 && r.ok());
+        CHECK(read_type_index(r) == kRemapGone && !r.ok());  // B is gone
+        const std::vector<uint32_t> inner{1};
+        {
+            const TypeRemapScope nested(inner);
+            CHECK(remap_type_index(0) == 1 && remap_type_index(1) == kRemapGone);  // past the saved list
+        }
+        CHECK(remap_type_index(0) == 2);
+    }
+    CHECK(active_type_remap() == nullptr && remap_type_index(1) == 1);
+}
+
 void test_x86_int() {
     static_assert(alamo::trunc_i32(2.9f) == 2 && alamo::trunc_i32(-2.9f) == -2);
     static_assert(alamo::trunc_i32(99999999999.0f) == INT32_MIN && alamo::dec_wrap(INT32_MIN) == INT32_MAX);
@@ -223,6 +255,7 @@ void test_utf8() {  // #138: the shared well-formedness rule (core/utf8.hpp)
 }
 
 int main() {
+    test_type_remap();  // #144
     test_x86_int();
     test_frames();
     test_utf8();

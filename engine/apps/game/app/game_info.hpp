@@ -131,7 +131,9 @@ struct SpecialPanelData {
     std::vector<ui::BlackMarketItem> market;
     std::u32string market_tech, market_slots, market_purchased;  // the black market's static labels (#318)
     std::vector<ui::SabotageTarget> sabotage;
+    std::u32string sabotage_building, sabotage_description;  // the sabotage shell's texts (#318)
     std::vector<ui::CorruptionOption> corruption;
+    std::u32string corruption_requirement;  // TEXT_CORRUPTION_REQUIREMENT (#318)
     uint32_t hack_target = 0;
     std::u32string hack_cost;
     std::vector<std::u32string> hack_lines;

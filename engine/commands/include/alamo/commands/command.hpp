@@ -140,6 +140,10 @@ DecodeError decode_payload(uint16_t type, std::span<const uint8_t> bytes, EventD
 void encode_command(const Command& c, std::vector<uint8_t>& out);
 std::vector<uint8_t> encode_command(const Command& c);
 DecodeError decode_command(std::span<const uint8_t> in, size_t& pos, Command& out);
+// #144: a saved payload's object type index (Production / TacticalBuild type_index) through the active TypeRemapScope
+// (alamo/core/type_remap.hpp); false when the current data lacks the type. Without a scope it changes nothing. The save
+// readers that hold commands call it after decoding.
+bool remap_payload_types(EventData& p);
 
 // Canonical drain order: scheduled tick, then player id (PlayerList index), then arrival sequence.
 // Matches the original executor (legacy docs/re/COMMANDS.md §4.5).

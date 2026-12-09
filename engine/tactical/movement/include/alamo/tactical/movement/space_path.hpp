@@ -344,8 +344,12 @@ struct ReservedSpot {
     V2 pos;
     float radius = 0.0f;
 };
+// #1407 `start_radius` >= 0: the first ring's radius before x 1.34 (0x59caa0 param_6), unclamped; the space attack
+// approach (0x417520 type 2) passes 0, so ring 0 is the goal itself and the rings grow by the increment from there.
+// < 0 (default): the unit's radius, at least the clearance.
 V2 find_space_destination(const SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
-                          uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved);
+                          uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved,
+                          float start_radius = -1.0f);
 
 struct SpacePose {
     V2 pos;

@@ -51,6 +51,8 @@
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/objects/type_remap.hpp"
+#include "save_io.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"  // dialog_log (L1/S4 wave 1 test)
 #include "alamo/lua/presentation.hpp"  // the movie state of the Esc test
@@ -76,6 +78,73 @@ static std::string testdata(const std::string& name) {
 }
 
 // ------------------------------------------------------------------------------------------ pacing
+// #144 (save_io.hpp): a field passed as type(field) writes and hashes as the plain field, and reads through the active
+// type remap: u32 and i32 fields (-1 = none kept), a vector of types and a (type, value) pair list; other fields are
+// untouched; a type the map marks gone fails the read.
+static void test_save_io_type_fields() {
+    namespace sio = alamo::sim::save_io;
+    struct Rec {
+        uint32_t t = 0, plain = 0;
+        int32_t ti = -1, none = -1;
+        std::vector<uint32_t> list;
+        std::vector<std::pair<int32_t, uint32_t>> cache;
+    };
+    const auto io = [](auto& a, auto& r) {
+        a(sio::type(r.t), r.plain, sio::type(r.ti), sio::type(r.none), sio::type(r.list), sio::type(r.cache));
+    };
+    const auto plain_io = [](auto& a, auto& r) { a(r.t, r.plain, r.ti, r.none, r.list, r.cache); };
+    Rec src;
+    src.t = 1;
+    src.plain = 1;
+    src.ti = 2;
+    src.list = {0, 1, 2};
+    src.cache = {{2, 7}, {0, 9}};
+    ByteWriter w1, w2;
+    {
+        sio::Out o(w1);
+        io(o, src);
+        sio::Out p(w2);
+        plain_io(p, src);
+    }
+    CHECK(w1.bytes() == w2.bytes());
+    StateHasher h1, h2;
+    {
+        sio::Hash a(h1);
+        io(a, src);
+        sio::Hash b(h2);
+        plain_io(b, src);
+    }
+    CHECK(h1.digest() == h2.digest());
+    const std::vector<uint8_t> bytes = w1.bytes();
+    {
+        Rec back;
+        ByteReader r(bytes);
+        sio::In in(r);
+        io(in, back);
+        CHECK(r.ok() && r.done() && back.t == 1 && back.ti == 2 && back.list == src.list && back.cache == src.cache);
+    }
+    const std::vector<uint32_t> swap{2, 1, 0};  // saved 0 -> now 2, 2 -> 0
+    {
+        const alamo::objects::TypeRemapScope scope(swap);
+        Rec back;
+        ByteReader r(bytes);
+        sio::In in(r);
+        io(in, back);
+        CHECK(r.ok() && r.done() && back.t == 1 && back.plain == 1 && back.ti == 0 && back.none == -1);
+        CHECK((back.list == std::vector<uint32_t>{2, 1, 0}));
+        CHECK((back.cache == std::vector<std::pair<int32_t, uint32_t>>{{0, 7}, {2, 9}}));
+    }
+    {
+        const std::vector<uint32_t> gone{2, alamo::objects::kRemapGone, 0};
+        const alamo::objects::TypeRemapScope scope(gone);
+        Rec back;
+        ByteReader r(bytes);
+        sio::In in(r);
+        io(in, back);
+        CHECK(!r.ok());
+    }
+}
+
 static void test_pacing() {
     FrameSynchronizer fs;
     CHECK(!fs.pace(0));  // stopped until a mode starts
@@ -534,11 +603,23 @@ static void test_save_session(const World& w) {
     d.set_option("a", "1");
     d.data_fingerprint = 0x1234;
     d.writer = "test";
+    d.type_names = {"Syn_A", "Syn_B"};  // #144
     ByteWriter dw;
     d.write(dw);
     SessionDescriptor e;
     ByteReader dr(dw.bytes());
     CHECK(e.read(dr) && dr.done());
+    CHECK(e.type_names == d.type_names);
+    {  // #144: type_list_change
+        SessionDescriptor now = d;
+        CHECK(SessionDescriptor::type_list_change(d, now).empty());
+        now.type_names = {"Syn_A", "Syn_B", "Syn_C"};  // an added type
+        CHECK(SessionDescriptor::type_list_change(d, now).empty());  // an added type loads through the remap (#144)
+        now.type_names = {"Syn_A"};
+        CHECK(SessionDescriptor::type_list_change(d, now) == "object type Syn_B was in this save and is not loaded now");
+        now.type_names.clear();  // a host that does not say: no test
+        CHECK(SessionDescriptor::type_list_change(d, now).empty());
+    }
     CHECK(SessionDescriptor::mismatch(d, e).empty() && e.option("a") == "1" && e.option("zz", "x") == "x");
     {
         // a version-1 descriptor (written before the 64-slot cap went: u8 scheduler max_players) is refused (#962), and
@@ -573,7 +654,9 @@ static void test_save_session(const World& w) {
         log::set_sink(nullptr);
         log::set_min_level(level_before);
         CHECK(!v1_read && !envelope_read && !inner_read);
-        CHECK(envelope_err == "session chunk is save version 1; this build reads only version 2" && err == envelope_err);
+        CHECK(envelope_err == "session chunk is save version 1; this build reads only version " +
+                                  std::to_string(SessionDescriptor::kVersion) &&
+              err == envelope_err);
         CHECK(warnings.size() == 3 && warnings.back().find("session (SessionDescriptor) is save version 1") != std::string::npos);
     }
     SessionDescriptor f = e;
@@ -1748,6 +1831,77 @@ static const char* kQ6Script =
     "    coroutine.yield(true)\n"
     "  end\n"
     "end\n";
+
+// Thrawn's Revenge's intervention missions: Lua fills a goal event's dialog text (Set_Dialog, Clear_Dialog_Text,
+// Add_Dialog_Text with a number) and fires it; the holocron record shows the lines through the host's text table
+// (SimHost::set_story_text_lookup, installed before the plots load). An id the table lacks shows as itself.
+static const char* kTextPlot =
+    "<Story>\n"
+    " <Event Name=\"Begin\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1></Event>\n"
+    " <Event Name=\"Goal\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>GOAL_ASSIGN</Event_Param2>"
+    "<Story_Chapter>1</Story_Chapter><Story_Dialog_Popup>False</Story_Dialog_Popup><Story_Tag>Goal_Act_I</Story_Tag></Event>\n"
+    "</Story>\n";
+static const char* kTextScript =
+    "function Base_Definitions() ServiceRate = 0.1 end\n"
+    "function Story_Event_Trigger(name) if name == \"Begin\" then Assign = true end end\n"
+    "function main()\n"
+    "  while true do\n"
+    "    if Assign then\n"
+    "      Assign = false\n"
+    "      local ev = Get_Story_Plot(\"Story_Text.xml\").Get_Event(\"Goal\")\n"
+    "      ev.Set_Dialog(\"Dialog_Text_Test\")\n"
+    "      ev.Clear_Dialog_Text()\n"
+    "      ev.Add_Dialog_Text(\"TEXT_KNOWN_TARGET\", 250)\n"
+    "      ev.Add_Dialog_Text(\"TEXT_NOT_IN_TABLE\")\n"
+    "      Story_Event(\"GOAL_ASSIGN\")\n"
+    "    end\n"
+    "    coroutine.yield(true)\n"
+    "  end\n"
+    "end\n";
+
+static void test_story_dialog_text_lookup(const World& w) {
+    const fs::path root = fs::temp_directory_path() / "alamo_sim_story_text_lookup";
+    std::error_code ec;
+    remove_all_long(root, ec);
+    write_file(root / "Data/XML/Story_Plots_Text.xml",
+               "<Story_Mode_Plots><Lua_Script>Story_Text</Lua_Script><Active_Plot>Story_Text.xml</Active_Plot>"
+               "<Suspended_Plot /></Story_Mode_Plots>\n");
+    write_file(root / "Data/XML/Story_Text.xml", kTextPlot);
+    write_file(root / "Data/Scripts/Story/Story_Text.lua", kTextScript);
+    DirectoryProvider files(path_to_utf8(root));
+    jobs::JobSystem js(jobs::JobSystemConfig{1});
+    SimConfig cfg;
+    cfg.seed = 7;
+    SimHost host(w.types, js, cfg);
+    host.set_story_text_lookup([](std::string_view id, std::string& out) {
+        if (id != "TEXT_KNOWN_TARGET") return false;
+        out = "Target income: %s credits";
+        return true;
+    });
+    const GalacticRules r = rules();  // start_galactic keeps a reference
+    GalacticSim* gs = host.start_galactic(r, setup());
+    CHECK(gs != nullptr);
+    if (!gs) return;
+    StoryStart st;
+    st.files = &files;
+    st.plot_sets = {{pEmpire, "Story_Plots_Text.xml"}};
+    std::vector<std::string> diag;
+    CHECK(host.start_story(st, &diag) && host.story());
+    if (!host.story()) return;
+    for (int t = 0; t < 30; ++t) host.tick_once();
+    for (const std::string& m : host.story()->lua_messages()) std::printf("  story text lua: %s\n", m.c_str());
+    const lua::StoryHolocron* holo = host.story()->holocron();
+    CHECK(holo != nullptr);
+    if (!holo) return;
+    const lua::StoryHolocronEntry* goal = nullptr;
+    for (const lua::StoryHolocronEntry& e : holo->entries())
+        if (e.tag == "Goal_Act_I") goal = &e;
+    CHECK(goal != nullptr);
+    if (!goal) return;
+    const std::vector<std::string>& lines = holo->lines(*goal);
+    for (const std::string& l : lines) std::printf("  story text line: %s\n", l.c_str());
+    CHECK(lines == std::vector<std::string>({"Target income: 250 credits", "TEXT_NOT_IN_TABLE"}));
+}
 
 static void test_q6_story_chain(const World& w) {
     const fs::path root = fs::temp_directory_path() / "alamo_sim_q6_story_chain";
@@ -3154,7 +3308,7 @@ static void test_story_load_construct(const World& w) {
 }
 
 // L1/S4 wave 1: DEPLOY / DEFEAT_HERO (company members), PLANET_DESTROYED (poll), BEGIN_ERA (+ dialog
-// record), every notify_ui kind (player-scoped), and a story script's Change_Owner / Get_Parent_Object
+// record), every notify_ui kind (every plot set), and a story script's Change_Owner / Get_Parent_Object
 // through GalacticSim. Own type database in the rules' index order (so Company_Units / Is_Named_Hero
 // resolve), no golden: every event must fire once, identical logs for 0/1/4/15 workers.
 namespace story_wave1 {
@@ -3319,7 +3473,7 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
                 if (gs->store().alive(h) && gs->store().type(h) == tHeroTeam) killed = gs->destroy_object(h);
         }
         if (t == 10) {
-            // Underworld's own click reaches no Empire plot (player-scoped); the Empire's does.
+            // Underworld's click reaches the Empire's plot too: retail passes no player for the UI types (0x32e9b0).
             story.notify_ui({StoryUiEvent::ClickGui, pUnder, 0, "Button_X"});
             story.notify_ui({StoryUiEvent::SelectUnit, pEmpire, infantry_id, ""});
             story.notify_ui({StoryUiEvent::SelectPlanet, pEmpire, gs->store().id(gs->planets()[story_test::rA].object), ""});
@@ -3346,8 +3500,7 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
             }
         }
         if (t == 12) {
-            out.scoped_ok = story.log_text().find(" Gui ") == std::string::npos;  // not yet: only Underworld clicked
-            story.notify_ui({StoryUiEvent::ClickGui, pEmpire, 0, "Button_X"});
+            out.scoped_ok = story.log_text().find(" Gui ") != std::string::npos;  // Underworld's click fired it
             // P4 lua: nothing yet; then Underworld's click-time BUY_BLACK_MARKET and Underworld's sabotage, both of which
             // reach the Empire's plot set (no player scoping).
             out.special_ok = story.log_text().find(" Bought ") == std::string::npos &&
@@ -3981,6 +4134,7 @@ static void test_real_data() {
 }
 
 int main(int argc, char** argv) {
+    test_save_io_type_fields();  // #144
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
     for (int i = 1; i < argc; ++i)
@@ -4012,6 +4166,7 @@ int main(int argc, char** argv) {
     story_test::test_scoring_deaths(*world);   // storyb t14
     story_test::test_story_handle_esc(*world);  // bkc1 t01
     story_test::test_story_esc_after_movie(*world);  // tst2 t02
+    story_test::test_story_dialog_text_lookup(*world);  // TR missions: Add_Dialog_Text through the host's text table
     story_test::test_q6_story_chain(*world);   // q6: load-time resume, Perpetual ELAPSED, SWITCH_CONTROL hook
     object_script_test::test_object_scripts();  // q6: game-object Lua scripts
 #else

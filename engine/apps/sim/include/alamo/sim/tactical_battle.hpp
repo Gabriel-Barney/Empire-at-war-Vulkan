@@ -709,6 +709,15 @@ public:
         uint32_t participant = kNoParticipant;  // Released: the participant the deploy created (none: the unit was gone)
     };
     const std::vector<ContainedUnit>& contained() const { return contained_; }
+    // #685 row 1 (0x2a00b0, the campaign land arrival [H]; MCX4_T10 §4, TRL2_A §2.2 via the #685 RE comments): a start
+    // unit whose type has Stay_In_Transport_During_Ground_Battle and no Unique_Ground_Unit goes into the friendly structure
+    // whose type has Can_Contain_Heroes_During_Ground_Battle with the highest health (a garrison contents add 0x379d30 with
+    // no capacity test; the host's death releases it, 0x37a060), else into its transport. hero_holder is that pick: the
+    // live, not dying object of `owner` in `mode` with the flag and the highest health ([port] the first in object order on
+    // a tie; "friendly" read as the same owner), kNoObjectId when none. [port] Nothing places a unit there yet: the port
+    // keeps the unit on the field (population_used), because which arrivals take the branch (a transport's contents, not a
+    // lone galactic hero) and the transport fallback are [M] and the retail decompile is missing (2026-12-06). Read-only.
+    objects::ObjectId hero_holder(const TacticalMode& mode, int32_t owner) const;
     objects::ObjectId contained_host(size_t i) const;
     uint32_t landings_in_flight(int32_t player) const;
     // mcx4 tac2 (MCX4_T10_RE_ANSWERS §15 / §16a [H]): Apply_Elevated_Vulnerability (0x3a8550) on a combat unit - one
@@ -1013,6 +1022,16 @@ public:
     // The reinforcement-radius inputs land_drop_valid checks for `player` (TACTICAL_GAPS §4.2.1 test 4, GOM list +0x2f0):
     // every active object of `st` with a Reinforcement_Enabling_Radius or _Prevention_Radius, in GOM order. Read-only.
     std::vector<LandDropRadiusObject> land_drop_radius_objects(const objects::ObjectStore& st, int32_t player) const;
+    // land_drop_valid test 3's blocker filter and footprint (0x3b6170 dc:656398-656492, 0x38de80 [H]): true when `h` is a
+    // blocking object for a drop by a human (`human`) or AI issuer, with its footprint box in `out`.
+    bool land_drop_blocker(const objects::ObjectStore& st, objects::ObjectHandle h, bool human, DropBox& out) const;
+    // #1291 slice 2 (the #1291 RE comment, 0x3b6170 step 3 as the setup drag 0x3bd840 calls it [H]): the overlap test of a
+    // setup-phase drop of `unit` at (x, y). The setup flags are those of a human issuer (movers count, landing transports
+    // only when persistent, mines never); the dragged unit itself is skipped. The slot box = the unit's half extents
+    // (drop_half_extents of its type) at (x, y) along yaw 0 ([port] the one-unit group: 0x20acd0 of the centre to its
+    // own slot). No passability term (retail's 0x50e120 is a stub), no reinforcement radii (param_6 = 0); the fog term
+    // is the app's (setup_drag_valid). Space, no movement, or an unknown unit -> true.
+    bool setup_drop_clear(const TacticalMode& mode, objects::ObjectId unit, float x, float y) const;
     float player_drop_yaw(int32_t player) const {
         for (uint8_t s = 1; s < side_count(); ++s)  // a skirmish slot's own side; anyone else side 0's
             if (side_player(s) == player) return drop_yaw(s);
@@ -1328,6 +1347,9 @@ public:
     // the weather data set above (null: none), so the render host can name the running scenario's emitter
     // (the active environment's Weather effect name looked up here). Read-only; not hashed.
     const tactical::combat::WeatherData* weather_data() const { return l1_weather_data_.get(); }
+    // #1347 (0x468940 [H]): the current weather record's Objective_Text - the current type's record above intensity 0.5,
+    // else the first (clear) one; "" without weather data or in space.
+    std::string weather_objective_text() const;
     bool force_weather(SimRng& rng);
     // Sight factor of a battle object (Weather_Category of its type; 1.0 without weather): the fog's Land_FOW_Reveal_Range
     // x weather factor (FOG_OF_WAR §3.1.1; owner: fog agent). Weather FowDirty events this tick: weather().events().
@@ -2297,6 +2319,47 @@ private:
     // DUMMY_SPECIAL_WEAPON_SOURCE object (else the map origin), when the type's Special_Weapon_Index >= 0. Returns the count.
     uint32_t bt_standalone_space_weapons(TacticalMode& mode);
     void bt_ttm_stamp(const objects::ObjectStore& st, objects::ObjectHandle h, objects::BehaviorTypeId id, SimRng& rng);  // #498
+public:
+    // #734 one cell of the terrain-texture stamp 0x1341e0 [H]: n = Get_Int(1, Terrain_Resurface_Rand) from the synced
+    // stream (0x1ffb40, SimRng::range_int: no draw when the bounds are equal, rejection steps when the range + 1 is not a
+    // power of two). A step with n > 1 is a repaint candidate (ttm_stamp).
+    static int32_t ttm_cell_draw(SimRng& rng, int32_t resurface_rand) { return rng.range_int(1, resurface_rand); }
+    // #1344 the stamp's slope test (0x1341e0 [H]): a candidate cell is repainted only when its normal's z >= 1 - Tolerance
+    // (FoC .03: within about 14 degrees of flat).
+    static bool ttm_flat_enough(float normal_z, float tolerance) { return normal_z >= 1.0f - tolerance; }
+    // #1344 the rectangle of one stamp call (0x624310 -> 0x1341e0 [H]). A step (i, j), i = 0, 10, .. <= x_extent (outer),
+    // j = 0, 10, .. <= y_extent (inner), float accumulation, is the local point (i + x0, j + y0), rotated by the angle
+    // and moved to the centre: x = (lx cos - ly sin) + cx, y = (ly cos + lx sin) + cy.
+    //   own stamp: the object's x, y (+0x78 / +0x7c), its yaw (+0x8c, degrees x 0.017453292), extents (Obstacle_Width + 80,
+    //     Obstacle_Height + 80) and start (Obstacle_X_Offset - 40, Obstacle_Y_Offset - 40); a zero offset is
+    //     -|box half y| x Scale_Factor (X, 0x372e20) / -|box half x| x Scale_Factor (Y, 0x372ec0), the halves the zero
+    //     width / height take (bt_ttm_stamp).
+    //   join stamp: angle 0, centre the midpoint, extents max(|dx|, 60) x max(|dy|, 60), start -extent / 2.
+    struct TtmRect {
+        float cx = 0.0f, cy = 0.0f;
+        float cos_a = 1.0f, sin_a = 0.0f;
+        float x0 = 0.0f, y0 = 0.0f;
+        float x_extent = 0.0f, y_extent = 0.0f;
+    };
+    // #1344 TERRAIN_TEXTURE_MODIFICATION's terrain repaint, 0x1341e0 [H]. Per step: n = ttm_cell_draw (always, keeping the
+    // synced stream in step); when n > 1 and `enabled` (the type's Terrain_Texture_Modifier_Square, +0xda, default on):
+    // the grid vertex (floor(x / 20), floor(y / 20)), each clamped to the grid (an out-of-int value clamps to 0, as
+    // cvttss2si's 0x80000000 does), and when ttm_flat_enough(ttm_normal_z(vertex), tolerance) its texture byte
+    // (terrain +0x20, 4 bytes per vertex, byte +2: Terrain::material) becomes `material`. Retail's byte is the one
+    // 0x133b10 / Terrain::cell_surface_type reads, so the repaint is sim state (the cover test and SurfaceFX read it).
+    // Without a terrain grid (`t` null or empty) only the draws are made. Returns the steps.
+    static uint32_t ttm_stamp(terrain::Terrain* t, const TtmRect& r, SimRng& rng, int32_t resurface_rand, float tolerance,
+                              uint8_t material, bool enabled);
+    // #1344 the z of a grid vertex's quantised normal: the byte terrain +0x50 (0x137bf0: 0x135b80's normal, quantised by
+    // 0x231de0 to the table entry with the largest dot product, first on ties) read back through the table 0x231da0
+    // (0x231e70: entries 0..254 Halton base 2 / base 3 from index 0, (sqrt(1 - v) cos 2 pi u, sqrt(1 - v) sin 2 pi u,
+    // sqrt v), entry 255 (0, 0, 1)) [H]. 0x135b80's gradients are retail's, including their mixed-up terms:
+    //   gx = 2 (H(x+1, y) - H(x+1, y-1)) + (H(x+1, y-1) - H(x-1, y-1)) + (H(x+1, y+1) - H(x-1, y+1))
+    //   gy = 2 (H(x, y+1) - H(x-1, y+1)) + (H(x-1, y+1) - H(x-1, y-1)) + (H(x+1, y+1) - H(x+1, y-1))
+    //   n = (2s gy - 4s gx, 2s gx - 4s gy, 12 s^2) normalised, s = 20, H clamped to the grid.
+    // [M] the table is built with dmath's sin / cos (retail: the CRT's), so a near tie can quantise differently.
+    static float ttm_normal_z(const terrain::Terrain& t, int32_t x, int32_t y);
+private:
     // --- SPAWN_INDIGENOUS_UNITS and DEBRIS (TRU1_C_RE §1 / §3; tactical_battle_spawners.cpp) ---
     struct IndigenousSpawner {
         objects::ObjectId id = objects::kNoObjectId;

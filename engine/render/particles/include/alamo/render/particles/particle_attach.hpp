@@ -52,6 +52,8 @@ public:
     // #1215 the corruption line (0x3fbfe0 -> 0x172df0, every frame): ParticleWorld::set_line_shape on every live system
     // of owner `key`. Unknown keys are ignored.
     void set_effect_line_shape(uint64_t key, float radius, float length, float fraction);
+    // #733 the render scene of every live system of owner `key` (ParticleWorld::set_layer). Unknown keys are ignored.
+    void set_effect_layer(uint64_t key, SceneLayer layer);
     ParticleLibrary& library() { return *lib_; }
     void end();
     void clear();  // releases every owner

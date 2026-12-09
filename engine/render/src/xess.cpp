@@ -258,7 +258,9 @@ bool XessPass::prepare(VkExtent2D display, UpscaleQuality quality) {
     xess_vk_init_params_t ip{};
     ip.outputResolution = out;
     ip.qualitySetting = xess_quality(quality);
-    ip.initFlags = XESS_INIT_FLAG_LDR_INPUT_COLOR;  // display-referred 8-bit colour; low-res motion vectors + depth
+    // Display-referred 8-bit colour; low-res motion vectors + depth; #1374 the responsive pixel mask (TaaPass::reactive_mask,
+    // written every frame by upscale_inputs) where small additive / weather particles drew.
+    ip.initFlags = XESS_INIT_FLAG_LDR_INPUT_COLOR | XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK;
     {
         const rhi::Context::ThirdPartyValidation tp;  // its kernels / weights upload
         r = rt_->init(rt_->ctx, &ip);
@@ -276,6 +278,8 @@ bool XessPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& 
     if (!available_ || !rt_->ctx || !output_.has_color()) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkExtent2D render = scene.extent();
+    rhi::RenderTarget& reactive = taa.reactive_mask();  // #1374 initialised with XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK: required
+    if (!reactive.has_color() || reactive.extent().width != render.width || reactive.extent().height != render.height) return false;
     scene.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     output_.transition_color(fn, cmd, rhi::ImageState::General);
     rhi::RenderTarget& mv = taa.upscale_motion();
@@ -286,6 +290,7 @@ bool XessPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& 
     ep.colorTexture = view_info(scene.color(), render);
     ep.velocityTexture = view_info(mv.color(), render);
     ep.depthTexture = view_info(depth.color(), render);
+    ep.responsivePixelMaskTexture = view_info(reactive.color(), render);
     ep.outputTexture = view_info(output_.color(), display_);
     // Render pixels, +y down: the same convention as FSR's jitterOffset (checked 2026-11-13 on Endor: the three flipped
     // signs blur the picture and keep a still camera moving, alamo_render_xess_tests' settle check fails).

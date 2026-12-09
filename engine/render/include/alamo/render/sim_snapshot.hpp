@@ -43,6 +43,7 @@
 #include "alamo/objects/object_store.hpp"
 #include "alamo/render/beams.hpp"
 #include "alamo/render/fog_view.hpp"
+#include "alamo/render/wind_disturbance.hpp"
 
 namespace alamo::objects {
 class GameObjectTypes;
@@ -58,6 +59,10 @@ class GameTypeResolver;
 class BeamStyleTable;  // sim_beams.hpp
 
 inline constexpr uint8_t kNeutralTeam = 0xFF;  // SnapshotObject::team_index of neutral owners
+
+// The faction index whose neutral flag and No_Colorization_Color an owner (player id) takes: owner_factions[owner], or the
+// owner itself past the list (empty: a campaign's one player per faction); -1 for no owner (< 0).
+int64_t snapshot_owner_faction(int32_t owner, std::span<const uint32_t> owner_factions);
 
 // Render-relevant data of one GameObjectType, resolved once per session.
 struct SnapshotTypeInfo {
@@ -136,6 +141,16 @@ struct SnapshotTypeInfo {
     // model gets the two OcclusionRenderPass entries (0x3a9630 -> 0x3939f0 [H]): its parts hidden behind other geometry
     // draw in the owner's colour (Instance::silhouette).
     bool occlusion_silhouette = false;
+    // #733 DYNAMIC_TRANSFORM (init 0x638050, service 0x638100 [H]): after Dynamic_Transform_Delay_Seconds the colour springs
+    // from _Start_Color to _End_Color (smooth time Dynamic_Transform_Seconds) and the scale from _Start_Scale to
+    // _End_Scale (smooth time 1 s). Type constructor defaults: delay 0, scales 0, seconds 0, colours (1, 1, 1, 1).
+    bool dynamic_transform = false;  // the type has the behaviour
+    float dt_delay = 0.0f, dt_start_scale = 0.0f, dt_end_scale = 0.0f, dt_seconds = 0.0f;
+    float dt_start_color[4] = {1.0f, 1.0f, 1.0f, 1.0f}, dt_end_color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    // #733 WIND_DISTURBANCE (0x6247e0 [H], wind_disturbance.hpp): the type has the behaviour in the table's mode, and its
+    // Wind_Disturbance_Radius (+0x448), _Strength (+0x44c) and _Sphere_Alpha (+0x450) (0 when unset).
+    bool wind_disturbance = false;
+    float wind_radius = 0.0f, wind_strength = 0.0f, wind_alpha = 0.0f;
 };
 
 // Current _ALT index for a health fraction (SnapshotObject::alt), TACTICAL_GAPS §6.3 (0x3ac290) [H]: walk EVERY
@@ -177,6 +192,11 @@ public:
     // id, that replaces a non-neutral owner's palette entry (IDC_SIMPLIFIED_FACTION_COLORS outside the MP-colour mode).
     // The palette index stays (it only feeds the snapshot digest). nullopt / owners past the list keep the palette.
     void set_owner_display_colors(std::vector<std::optional<materials::float4>> colors) { display_colors_ = std::move(colors); }
+    // The faction (FactionFiles index, the order of the neutral flags) of each player id. A skirmish's players are the slots
+    // and then the Create_Player_In_Multiplayer_Games factions, so player k is not faction k: without this the neutral
+    // check read faction k's flag, and Thrawn's Revenge's Neutral-owned palace took palette colour 2 (green). Empty = the
+    // player id is the faction index (a campaign's one player per faction). Owners past the list are their own index.
+    void set_owner_factions(std::vector<uint32_t> factions) { owner_factions_ = std::move(factions); }
     // Tests / tools: replace the model of every type (e.g. a debug box for model-less synthetic types).
     void set_model(objects::TypeIndex t, std::string model) { info_[t].model = std::move(model); }
     // Tests / tools: replace a type's R5 decoration fields.
@@ -242,6 +262,27 @@ public:
     void set_tread_scroll_rate(objects::TypeIndex t, float rate) { info_[t].tread_scroll_rate = rate; }  // tests / tools
     // Tests / tools: a type's #733 Occlusion_Silhouette_Enabled.
     void set_occlusion_silhouette(objects::TypeIndex t, bool on) { info_[t].occlusion_silhouette = on; }
+    // Tests / tools: a type's #733 DYNAMIC_TRANSFORM (sets dynamic_transform).
+    void set_dynamic_transform(objects::TypeIndex t, float delay, float start_scale, float end_scale, float seconds,
+                               const float (&start_color)[4], const float (&end_color)[4]) {
+        SnapshotTypeInfo& i = info_[t];
+        i.dynamic_transform = true;
+        i.dt_delay = delay;
+        i.dt_start_scale = start_scale;
+        i.dt_end_scale = end_scale;
+        i.dt_seconds = seconds;
+        for (int k = 0; k < 4; ++k) {
+            i.dt_start_color[k] = start_color[k];
+            i.dt_end_color[k] = end_color[k];
+        }
+    }
+    // Tests / tools: a type's #733 wind disturbance (behaviour present, radius, strength, sphere alpha).
+    void set_wind_disturbance(objects::TypeIndex t, bool on, float radius, float strength, float alpha) {
+        info_[t].wind_disturbance = on;
+        info_[t].wind_radius = radius;
+        info_[t].wind_strength = strength;
+        info_[t].wind_alpha = alpha;
+    }
     const std::array<materials::float4, 9>& palette() const { return palette_; }
     // Type by name (case-insensitive), objects::kNone when unknown.
     objects::TypeIndex find(std::string_view name) const;
@@ -253,8 +294,9 @@ private:
     std::array<materials::float4, 9> palette_{};
     std::vector<uint8_t> owner_colours_;  // set_owner_colours
     std::vector<std::optional<materials::float4>> display_colors_;  // set_owner_display_colors
-    std::vector<uint8_t> neutral_;                     // per owner index (faction order)
-    std::vector<materials::float4> neutral_color_;     // per owner index: the faction's No_Colorization_Color
+    std::vector<uint32_t> owner_factions_;             // set_owner_factions
+    std::vector<uint8_t> neutral_;                     // per faction (FactionFiles order)
+    std::vector<materials::float4> neutral_color_;     // per faction: its No_Colorization_Color
 };
 
 enum SnapshotFlag : uint8_t {
@@ -327,6 +369,10 @@ struct SnapshotObject {
     // 0x3a0c20 then multiplies the model colour by the owner faction's Bribed_Color (SimInstanceBuilder::set_bribed_colors).
     // Presentation only, not in digest().
     bool bribed = false;
+    // #1343 marked by a Find_Weakness ability (AbilitySystem::weakness_marks; apply_battle_state): 0x392ba0(pick, 4)
+    // runs the colour cycle with GameConstants.GUI_Cycle_Color on it (SimInstanceBuilder::set_weakness_cycle).
+    // Presentation only, not in digest().
+    bool weakness_marked = false;
     // #734 0x437b60 [H]: a space combat unit inside a nebula field (Is_Nebula + SPACE_OBSTACLE circle, space_fields;
     // apply_battle_state). The colour callback 0x3a0c20 fades it towards Nebula_Effect_Color
     // (SimInstanceBuilder::set_nebula_color). Presentation only, not in digest().
@@ -534,6 +580,12 @@ void build_snapshot(const objects::ObjectStore& store, uint64_t tick, uint64_t m
 // The top tactical mode of a host (false and `out` emptied when there is none).
 bool capture_snapshot(const sim::SimHost& host, const SnapshotTypeTable& table, SimSnapshot& out,
                       const ParallelFor& pf = serial_for, const SnapshotOptions& options = {});
+
+// #733 the frame's wind disturbance records (wind_disturbance.hpp, 0x6247e0 [H]): one per object of `curr` whose type
+// has WIND_DISTURBANCE and that moved since `prev` (matched by id), in ascending id. The move is the distance per tick
+// (prev -> curr over curr.tick - prev.tick ticks, retail: per logic frame); the yaw is the facing's heading. No `prev`,
+// or an object absent from it: no record.
+std::vector<WindDisturbance> wind_disturbances(const SimSnapshot* prev, const SimSnapshot& curr, const SnapshotTypeTable& table);
 
 // Int-B consumers (after build / capture, before publish). Effects: entries with an empty asset or whose object is not
 // in `snap.objects` are dropped; the rest are stored by ascending id (stable: report order kept per id).

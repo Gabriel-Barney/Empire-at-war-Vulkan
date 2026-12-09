@@ -995,7 +995,7 @@ void test_gpu(const std::string& src_dir) {
         std::printf("gpu %ux%u: world %u draws; hud %u quads, %u batches, %u layers, %u callbacks, %u glyph page uploads, "
                     "shell draws %u\n",
                     w, h, ds.draws, hs.quads, hs.batches, hs.layers, hs.callbacks, hs.page_uploads, shell_draws);
-        CHECK(hs.layers == 13 && hs.callbacks == 7 && hs.batches > 0 && shell_draws >= 1);  // 7 non-layer steps
+        CHECK(hs.layers == 13 && hs.callbacks == 8 && hs.batches > 0 && shell_draws >= 1);  // 8 non-layer steps
         if (w == 1024) CHECK(hs.page_uploads >= 2);  // glyph page(s) + the radar page on the first frame
         CHECK(ds.draws >= 8);  // 5 boxes + 3 selection blobs
         const auto* px = static_cast<const uint8_t*>(o.readback.mapped());

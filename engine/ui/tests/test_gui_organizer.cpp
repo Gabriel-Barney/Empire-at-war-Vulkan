@@ -187,23 +187,30 @@ struct Env {
 
 // #1083 (0x3e3a20 -> 0x3095c0 [H]): the garrison stands on the board, one unit per Pad_NN in feed order, "big_" art when
 // the atlas has it; unseen contents show i_button_unknown and give no unit pop-up; nothing without garrison_shown or with
-// the organiser closed. [port] the pads are not drag sources.
+// the organiser closed. A pad of the local player's own unit is a land drag source (Pad_NN Drag_And_Drop): a drop on an
+// own fleet's pad launches the unit into that fleet; another owner's pad (0x347b20 disables it) is not.
 void test_garrison() {
     Env e(true);
     e.atlas.add({"big_i_atst.tga", 0, 0, 30, 30, true});
-    const std::vector<GalacticFleetSlot> garrison = {{501, "i_atst.tga"}, {502, "i_veers.tga"}};
+    std::vector<GalacticFleetSlot> garrison = {{501, "i_atst.tga"}, {502, "i_veers.tga"}};
+    garrison[1].foreign = true;
     e.frame.garrison = garrison;
     e.frame.garrison_shown = true;
     e.frame.garrison_known = true;
     auto icon = [&](const char* n) { return e.hidden(n) ? std::string() : e.hud.buttons().find_state(static_cast<uint32_t>(e.id(n)))->icon_override; };
     e.build({}, true);
     CHECK(icon("Pad_00") == "big_i_atst.tga" && icon("Pad_01") == "i_veers.tga" && e.hidden("Pad_02"));
-    CHECK(e.hud.stats().garrison_pads == 2 && !e.hud.draggable(e.id("Pad_00")));
+    CHECK(e.hud.stats().garrison_pads == 2 && e.hud.draggable(e.id("Pad_00")) && !e.hud.draggable(e.id("Pad_01")));
     GalacticHud::PadSubject ps;
     CHECK(e.hud.pad_subject(e.id("Pad_01"), ps) && ps.object == 502);
+    e.build({make_fleet(900, 0, false, 1)}, true);
+    bool valid = false;
+    const std::vector<commands::EventData> o = e.drag("Pad_00", "q1_0001", &valid);
+    CHECK(valid && o.size() == 1 && o[0] == fleet_management_event(commands::kFleetLaunch, 900, commands::kNoObject, 501));
     e.frame.garrison_known = false;  // only the count is seen
     e.build({}, true);
     CHECK(icon("Pad_00") == "i_button_unknown.tga" && icon("Pad_01") == "i_button_unknown.tga" && !e.hud.pad_subject(e.id("Pad_00"), ps));
+    CHECK(!e.hud.draggable(e.id("Pad_00")));
     e.frame.garrison_shown = false;
     e.build({}, true);
     CHECK(e.hidden("Pad_00") && e.hidden("Pad_01") && e.hud.stats().garrison_pads == 0);

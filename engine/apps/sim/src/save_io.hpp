@@ -8,6 +8,9 @@
 // Encoding: ByteWriter primitives (floats as bit patterns), enums as their underlying type, ObjectHandle as u64,
 // Vec3 as 3 x f32, vectors / maps as u32 count + elements, pairs as first then second. In fails (ByteReader::fail) on
 // a count above kMaxCount or larger than the bytes left; callers check ok() and done().
+// #144: a field that holds an object type index is passed as type(field) (a u32 / i32, a vector of them, or a pair
+// whose first is one): Out and Hash treat it as the plain field, so the bytes and the CRC do not move; In reads it
+// through the active TypeRemapScope (objects::read_type_index), which fails the read on a type the data lacks.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -22,11 +25,22 @@
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/objects/object_store.hpp"
+#include "alamo/objects/type_remap.hpp"
 
 namespace alamo::sim::save_io {
 
 // limit: guard save decode: counts, refuses (ok() false)
 constexpr uint32_t kMaxCount = 1u << 24;
+
+// #144: a saved object type index (see the header comment). Made by type(field).
+template <class T>
+struct TypeField {
+    T* p;
+};
+template <class T>
+TypeField<T> type(T& x) {
+    return {&x};
+}
 
 class Out {
 public:
@@ -48,6 +62,10 @@ public:
     void v(const std::string& x) { w_.str(x); }
     void v(const Vec3& x) { w_.f32(x.x).f32(x.y).f32(x.z); }
     void v(objects::ObjectHandle x) { w_.u64(x.value); }
+    template <class T>
+    void v(TypeField<T> f) {
+        v(*f.p);
+    }
     // EventData: u8 type id, bool queued, the canonical payload (commands::encode_payload) as u32 length + bytes.
     void v(const commands::EventData& x) {
         std::vector<uint8_t> p;
@@ -142,6 +160,10 @@ public:
         h_.f32(x.z);
     }
     void v(objects::ObjectHandle x) { h_.u64(x.value); }
+    template <class T>
+    void v(TypeField<T> f) {
+        v(*f.p);
+    }
     void v(const commands::EventData& x) {
         std::vector<uint8_t> p;
         commands::encode_payload(x, p);
@@ -231,13 +253,17 @@ public:
         x.z = r_.f32();
     }
     void v(objects::ObjectHandle& x) { x.value = r_.u64(); }
+    template <class T>
+    void v(TypeField<T> f) {
+        tv(*f.p);
+    }
     void v(commands::EventData& x) {
         const uint8_t type = r_.u8();
         const bool queued = r_.boolean();
         const uint32_t n = r_.u32();
         const std::span<const uint8_t> p = r_.raw(n);
-        if (!r_.ok() || commands::decode_payload(type, p, x) != commands::DecodeError::None) {
-            r_.fail();
+        if (!r_.ok() || commands::decode_payload(type, p, x) != commands::DecodeError::None || !commands::remap_payload_types(x)) {
+            r_.fail();  // #144: remap_payload_types refuses a type the current data lacks
             return;
         }
         x.set_queued(queued);
@@ -276,12 +302,12 @@ public:
     }
 
     template <class... T>
-    In& operator()(T&... x) {
+    In& operator()(T&&... x) {  // forwarding: a type(field) wrapper is a temporary
         (v(x), ...);
         return *this;
     }
     template <class... T>
-    In& save_only(T&... x) {
+    In& save_only(T&&... x) {
         (v(x), ...);
         return *this;
     }
@@ -316,6 +342,31 @@ public:
     }
 
 private:
+    void tv(uint32_t& x) {
+        x = objects::read_type_index(r_);
+        if (x == objects::kRemapGone) r_.fail();  // a type the current data lacks
+    }
+    void tv(int32_t& x) {
+        uint32_t u = 0;
+        tv(u);
+        x = static_cast<int32_t>(u);
+    }
+    template <class T>
+    void tv(std::vector<T>& x) {
+        const uint32_t n = count();
+        x.clear();
+        x.resize(n);
+        for (T& e : x) {
+            if (!r_.ok()) break;
+            tv(e);
+        }
+    }
+    template <class A, class B>
+    void tv(std::pair<A, B>& x) {  // a (type, value) pair
+        tv(x.first);
+        v(x.second);
+    }
+
     ByteReader& r_;
 };
 

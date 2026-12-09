@@ -608,7 +608,14 @@ struct Evaluator {
                 const Equation& e = set.equation(n.ref);
                 if (!e.parsed || e.expr.empty()) return fail(EvalError::Function, x, i);
                 reseed(e.name);  // A2 tactical: the inner Evaluate reseeds the shared '#' state [M]
-                return eval(e.expr, e.expr.root, depth + 1, out);
+                struct Call {
+                    Evaluator* ev;
+                    const Expression* x;
+                    uint32_t depth;
+                } call{this, &e.expr, depth + 1};
+                return resolver.evaluate_function(
+                    ctx, n.ref, [](void* p, double& v) { const Call& c = *static_cast<Call*>(p); return c.ev->eval(*c.x, c.x->root, c.depth, v); },
+                    &call, out);
             }
             case Op::Script: {  // A2 stage 2: the resolver may run the Script_<File> evaluator
                 const std::span<const Param> params = std::span<const Param>(x.params).subspan(n.param_begin, n.param_count);
@@ -619,6 +626,13 @@ struct Evaluator {
                 double a = 0;
                 if (!eval(x, n.a, depth, a)) return false;
                 out = -a;
+                return true;
+            }
+            case Op::TokenSum: {
+                if (!eval(x, n.a, depth, out)) return false;
+                const TokenResolver::TokenRun run{&x, &n, &set.tokens()};
+                size_t failed = 0;
+                if (!resolver.resolve_sum(ctx, run, out, failed)) return fail(EvalError::Token, x, x.sums[n.sum_begin + failed]);
                 return true;
             }
             case Op::Clamp: {
@@ -745,6 +759,48 @@ std::string eval_failure_site(const EquationSet& set, const EvalResult& r) {
     }
 }
 
+// ---- TokenSum ----
+
+TokenRef TokenResolver::TokenRun::term(size_t i) const {
+    const ExprNode& t = x->nodes[x->sums[node->sum_begin + i]];
+    TokenRef r;
+    r.root = t.root;
+    r.path = std::span<const TokenId>(x->path).subspan(t.path_begin, t.path_len);
+    r.params = std::span<const Param>(x->params).subspan(t.param_begin, t.param_count);
+    r.tokens = tokens;
+    r.key = t.path_key;
+    return r;
+}
+
+void fold_token_sums(Expression& x) {
+    // Children precede parents, so walking down from the top meets a run's outermost Add first; its inner Adds are
+    // marked and skipped.
+    std::vector<uint8_t> inner(x.nodes.size(), 0);
+    for (size_t i = x.nodes.size(); i-- > 0;) {
+        if (inner[i] || x.nodes[i].op != Op::Add) continue;
+        const ExprNode& top = x.nodes[i];
+        const ExprNode& first = x.nodes[top.b];
+        if (first.op != Op::Token || first.path_key.empty()) continue;
+        std::vector<uint32_t> terms;  // right to left
+        uint32_t at = static_cast<uint32_t>(i);
+        while (x.nodes[at].op == Op::Add) {
+            const ExprNode& t = x.nodes[x.nodes[at].b];
+            if (t.op != Op::Token || t.root != first.root || t.path_key != first.path_key) break;
+            terms.push_back(x.nodes[at].b);
+            if (at != i) inner[at] = 1;
+            at = x.nodes[at].a;
+        }
+        if (terms.size() < 2) continue;
+        ExprNode& n = x.nodes[i];
+        n.op = Op::TokenSum;
+        n.a = at;
+        n.sum_begin = static_cast<uint32_t>(x.sums.size());
+        n.sum_count = static_cast<uint32_t>(terms.size());
+        x.sums.insert(x.sums.end(), terms.rbegin(), terms.rend());
+        n.sum_cache = std::make_shared<TokenSumCache>();
+    }
+}
+
 // ---- parsing ----
 
 bool parse_expression(std::string_view text, TokenTable& tokens, Expression& out, ParseError* err,
@@ -775,6 +831,7 @@ uint32_t EquationSet::add(std::string_view name, std::string_view text, LoadRepo
     }
     Parser p(e.text, tokens_, e.expr, enum_literals());
     e.parsed = p.run(&e.error);
+    if (e.parsed) fold_token_sums(e.expr);
     if (report) {
         ++report->equations;
         if (!e.parsed) {

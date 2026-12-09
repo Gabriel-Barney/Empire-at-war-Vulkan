@@ -177,6 +177,7 @@ struct Options {
     bool frame_overlay = false, profile = false;
     std::string profile_out;
     double profile_budget = 1000.0 / 30.0;
+    uint32_t crc_every = 0;  // --crc-every N: hash the sim every N ticks (0 = the mode's default; smoke: every tick)
     // BM2a: --benchmark realtime|fixed and the --bench-* flags (benchmark.hpp; app_benchmark.cpp). size_set: --width /
     // --height given (they win over the preset's window size).
     BenchmarkOptions bench;
@@ -309,6 +310,8 @@ private:
     static constexpr uint16_t kMoviePage = ui::kHudPageCount - 1;    // [port] the last image page: full-screen movie
     static constexpr uint16_t kAdvisorPage = ui::kHudPageCount - 2;  // [port] the one before: advisor loop
     uint32_t lua_seq_ = 0, lua_audio_seq_ = 0;  // presentation-log cursors (movie ops / audio ops)
+    uint32_t lua_fx_seq_ = 0;     // cursor of the galactic Lua particle requests (galactic_lua_particles)
+    uint32_t lua_planet_fx_ = 0;  // galactic Lua particles shown on planets
     bool next_movie();
     void stop_movies();
     ui::Vec2f advisor_offset() const;  // #725 CB_Movie_Offset + the advisor movie's Commandbar_Offset (app_hud.cpp)
@@ -399,6 +402,8 @@ private:
     void reset_demo_stats() override { demo_stats_ = {}; }
     void cut_demo_shot() override { demo_shot_t0_ = -1.0; }
     bool demo_side_view() const override { return demo_side_view_; }
+    void lose_focus_for_test() override { on_focus_lost(); }
+    bool battle_cam_active() const override { return cine_.cam.active(); }
     ui::InputState input_;
     ui::InputRouter router_;
     ui::RoutedInput routed_;
@@ -628,7 +633,12 @@ private:
     // [port: Gabriel] Options > Video > UI Scale in percent (live play: the profile's, 100 at first start); 0 in scripted /
     // smoke / benchmark runs, which keep the original fitted UI so their captures do not depend on the window size.
     int32_t ui_scale_ = 0;
-    void resize_ui();  // the GUI, both HUDs and the side panels to the window size at ui_scale_
+    void resize_ui();  // the GUI, both HUDs and the side panels to the game area at ui_scale_
+    // [port: Gabriel 2026-12-08] Options > Video > Widescreen: off (the default in live play) keeps the game in a 4:3 area
+    // centred in a wider window, black bars at the sides; on, or any scripted / smoke / benchmark run, fills the window.
+    bool widescreen_ = true;
+    GameViewRect view() const { return game_view_rect(win_.width(), win_.height(), widescreen_); }
+    void rebuild_targets();  // the frame targets and the UI canvas to view()
     uint64_t video_applies_ = 0;
     bool menu_dialog_open() const override;  // the in-game menu or one of its option / save / load / quit dialogs is open
     uint32_t sell_object_ = 0;          // #477: the object whose tactical_sell button is open (0 = none)
@@ -854,6 +864,7 @@ private:
     bool story_present_restore();  // the loaded save's presenter state
     void story_present_reward(const lua::StoryFired& f, uint8_t mode);
     void story_present_lua(const lua::PresentationEvent& e);
+    void galactic_lua_particles(const lua::PresentationLog& log);  // app_session.cpp
     void story_present_frame();
     std::u32string owner_label(int32_t player) const;  // a planet owner's name in the changed-hands line
     void story_advisor_frame();  // the periodic advisor hint (6.4) and the hint sound cue
@@ -895,6 +906,7 @@ private:
     double story_game_seconds() const;
     Screen story_fx_screen_ = Screen::Menu;
     uint64_t story_fx_battle_ = 0;
+    const GameSession* story_fx_session_ = nullptr;  // the session of the last mode check (a load's new one keeps its text)
     void story_script_event(const lua::PresentationEvent& e);
     // mcx6 t05 (app_session.cpp; script_cinematics.hpp): the story script's cinematic object calls of the running battle ->
     // GameSession::script_cinematics (hides) and the audio host (arrival / engine fly-by sounds); reset per battle.
@@ -1014,6 +1026,10 @@ private:
     // menu dialogs without the tactical HUD).
     bool demo_session() const override { return session_ != nullptr && session_->spec().attract; }
     void audio_flags();
+    // [port] The story scripts' Lua errors and notes (StorySession::lua_messages) to stderr as they appear: retail
+    // writes its script errors to the log, and a mod's broken script is otherwise silent here.
+    void story_lua_log();
+    size_t story_lua_seen_ = 0;
     // The Lua cinematic camera is up: retail's cinematic controller active in state 4 (Start_Cinematic_Camera 0x2ccd80),
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;
@@ -1083,6 +1099,7 @@ private:
     // Fullscreen losing the foreground minimizes the window and gives the desktop its resolution back; regaining it
     // restores the window and the full-screen mode (live play only).
     void on_activation_changed();
+    void on_focus_lost();  // the input side of a focus loss: cursor lock off, router reset, camera drags dropped
     float render_alpha();
     void show_battle_end(bool dialog = true);  // dialog false = the bookkeeping only (BT §2.9.6 skip)
     int32_t galactic_faction_icon(const galactic::GalacticSim& g, int32_t player) const;
@@ -1198,6 +1215,12 @@ private:
     void shutdown();
     void frame();
     void handle_menu_actions(const std::vector<ui::MenuAction>& acts);
+    // #318 t03: a campaign start / save load waits one frame, so the frame showing the campaign dialog's progress bar or
+    // the IDD_DIALOG_BOX_SMALL loading box is presented first (retail 0x1400bc270 -> 0x1400bd960 loads on the next
+    // update). run_pending_menu_action() runs it at the next frame's start.
+    void run_pending_menu_action();
+    std::optional<ui::MenuAction> pending_menu_;
+    bool pending_menu_now_ = false;  // set while run_pending_menu_action() replays it
     // the mod picker (app_mods.cpp). init_mod_picker lists the installed mods and sets MenuProviders::mods;
     // check_mod runs the load report of a row on a worker thread (one at a time; the newest request waits), poll_mod_check
     // hands a finished one to the dialog; launch_mod restarts the exe with the row's mod arguments and quits.

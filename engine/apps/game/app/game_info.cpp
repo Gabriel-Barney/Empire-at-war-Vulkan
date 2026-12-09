@@ -196,18 +196,11 @@ ui::DroidLogInfo Holocron::droid_log(const GameSession& s, const GameData& d, co
     const galactic::GalacticSim* g = s.galaxy();
     if (!g) return out;
     std::vector<std::u32string> lines;
-#ifdef ALAMO_SIM_HAVE_STORY
-    if (const sim::StorySession* story = s.host().story())
-        for (size_t set = 0; set < story->plot_set_count(); ++set) {
-            if (story->plot_set_player(set) != s.local_player()) continue;
-            for (const lua::StoryDialogEntry& e : story->model(set).dialog_log())
-                if (!e.dialog.empty()) lines.push_back(text_or(text, e.dialog));
-        }
-#endif
-    // ui4 t11 (P4_SIM_SYSTEMS §2.7.2): then the rows of every advisor line shown in galactic mode ("Day N", the text, the
+    // ui4 t11 (P4_SIM_SYSTEMS §2.7.2): the rows of every advisor line shown in galactic mode ("Day N", the text, the
     // separator), oldest first; retail has no battle entry of its own. [port] the last 120 rows.
+    // docs/re/DROID_LOG.md [H]: the advisor line push 0x49810 is the append's only caller, so story dialogs (the
+    // Story_Dialog file names) never reach the Droid Log; they are the holocron's story page.
     const size_t first = advisor_rows.size() > 120 ? advisor_rows.size() - 120 : 0;
-    out.colors.assign(lines.size(), ui::Rgba8{0, 0, 0, 0});  // story dialog lines: the skin's colours
     for (size_t i = first; i < advisor_rows.size(); ++i) {
         lines.push_back(advisor_rows[i]);
         out.colors.push_back(i < advisor_colors.size() ? advisor_colors[i] : ui::Rgba8{0, 0, 0, 0});
@@ -675,7 +668,9 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
             }
             break;
         case galactic::kSpecialSabotage:
-            out.title = U"Sabotage";
+            // #318 (0x1403c82f0 [H]): bm_title is cleared; bm_title01 / bm_text_steal hold these two texts.
+            out.sabotage_building = text_or(text, "TEXT_SABOTAGE_BUILDING");
+            out.sabotage_description = text_or(text, "TEXT_SABOTAGE_DESCRIPTION");
             for (const galactic::SabotageTarget& t : g.sabotage_targets(player, planet, hero)) {
                 ui::SabotageTarget r;
                 r.object = static_cast<uint32_t>(st.id(t.structure));
@@ -683,11 +678,16 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
                 r.name = type_label(d, text, static_cast<objects::TypeIndex>(t.type));
                 r.cost = t.cost;
                 r.enabled = static_cast<float>(t.cost) <= credits;
+                // above the base cost: the planet's earlier sabotages scale it (sabotage_cost_with); the tutorial cost is
+                // never scaled.
+                r.raised = g.sabotage_count(planet) > 0 && !g.players()[static_cast<size_t>(player)].sabotage_tutorial;
                 out.sabotage.push_back(std::move(r));
             }
             break;
         case galactic::kSpecialCorruption: {
-            out.title = U"Corruption";
+            // #318 (0x1403c6eb0 [H]): the choice-mode title and each choice's requirement label.
+            out.title = text_or(text, "TEXT_CORRUPTION_TITLE");
+            out.corruption_requirement = text_or(text, "TEXT_CORRUPTION_REQUIREMENT");
             // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Corruption_Choice_Name family"): per choice the icon, name,
             // benefit text and mission requirement icon from the GameConstants lists.
             const CorruptionChoiceArt art = corruption_art(d);
@@ -709,6 +709,8 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
                 o.tooltip.icon = std::string(tip.icon);
                 o.tooltip.header = tip.title_id.empty() ? o.title : text_or(text, tip.title_id);
                 if (!tip.body_id.empty()) o.tooltip.description = text_or(text, tip.body_id);
+                // [port] the requirement rows below fill corrupt_text01x..03x (retail shows the requirements as icons; the
+                // panel keeps 4 lines, corrupt_text04x is TEXT_CORRUPTION_REQUIREMENT).
                 if (r.mission_need > 0) o.lines.push_back(fraction("Missions ", r.mission_have, r.mission_need));
                 if (r.units_need > 0) o.lines.push_back(fraction("Units ", r.units_have, r.units_need));
                 if (r.planets_need > 0) o.lines.push_back(fraction("Planets ", r.planets_have, r.planets_need));

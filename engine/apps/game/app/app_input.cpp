@@ -1484,7 +1484,8 @@ void App::battle_input() {
     // reroutes the left button [H]: a press on an own unit with a locomotor picks it up (0x3bd630: owner == local, LOCOMOTOR);
     // the mouse moves it by the ground offset since the pick-up (0x3c1400 grab anchor); the release drops it (0x3bec30) with
     // command 31 when the point is not fogged on the owner's grid (0x3bd840 -> 0x4c0e00). [port] the group is the one unit
-    // (the signal 0x1d setup groups are not modelled), no overlap test, the unit keeps its facing.
+    // (the signal 0x1d setup groups are not modelled), the unit keeps its facing. #1291 slice 2: the drop spot must
+    // also be clear of other objects' footprints (TacticalBattle::setup_drop_clear, 0x3b6170 step 3).
     bool setup_drag_held = false;
     {
         const sim::TacticalBattle* sb = battle();
@@ -1539,7 +1540,9 @@ void App::battle_input() {
                 setup_drag_.reset();  // signal 0x10: the dragged object is gone, the drag ends
             } else if (ground(gx, gy)) {
                 const game::SetupDragPoint p = game::setup_drag_point(*setup_drag_, gx, gy);
-                setup_drag_valid_ = game::setup_drag_valid(sb->fog()->grid(me), p.x, p.y);
+                // #1291 slice 2: 0x3bd840 also ANDs the formation layout's bits (0x3b6170 step 3, the overlap with other objects)
+                setup_drag_valid_ = game::setup_drag_valid(sb->fog()->grid(me), p.x, p.y) &&
+                                    sb->setup_drop_clear(*tm, static_cast<objects::ObjectId>(setup_drag_->unit), p.x, p.y);
                 if (lb.released) {
                     if (setup_drag_valid_) {
                         cmds.push_back(game::setup_move_event(setup_drag_->unit, p, setup_drag_->facing_deg));
@@ -1863,7 +1866,7 @@ ui::CameraTuning App::option_tuning(ui::CameraTuning t) const {
     // owns LMB + RMB chord orbit cleanly so the two dialogs never conflict.
     t.both_buttons_rotate = t.mode == ui::TacticalCameraMode::Tactical360 ? false : gameplay_.both_buttons_rotate;
     t.alternate_mouse = gameplay_.alternate_mouse;  // #469: the camera half of IDC_ALTERNATE_MOUSE_CONTROLS
-    return t;
+    return ui::mode_tuning(t);  // #1185: Classic Retail clamps the rotation
 }
 
 void App::apply_camera_tuning() {
@@ -1878,6 +1881,15 @@ void App::apply_tooltip_config() {
     ui_.tactical_hud.set_tooltip_config(ency_cfg_);
     for (ui::HudPanel* p : panels()) p->set_tooltip_config(ency_cfg_);
 }
+void App::run_pending_menu_action() {
+    if (!pending_menu_) return;
+    const ui::MenuAction a = *std::exchange(pending_menu_, std::nullopt);
+    if (a.kind == ui::MenuAction::Kind::LoadGame && !screens_.message_dialog().empty()) screens_.close(screens_.message_dialog());
+    pending_menu_now_ = true;
+    handle_menu_actions({a});
+    pending_menu_now_ = false;
+}
+
 void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
     using K = ui::MenuAction::Kind;
     for (const ui::MenuAction& a : acts) {
@@ -1886,6 +1898,10 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
             case K::ShowCredits: show_credits(); break;  // ui1 t03
             case K::StartTutorial:  // a tutorial is a campaign of the tutorial set (CampaignSetInfo), started the same way
             case K::StartCampaign: {
+                if (!pending_menu_now_) {  // #318 t03: the campaign dialog's progress bar shows for a frame first
+                    pending_menu_ = a;
+                    break;
+                }
                 SessionChoice c;  // built by make_session_spec (human conflicts ask Fight / Auto-resolve / Retreat)
                 c.kind = GameKind::Campaign;
                 c.campaign = a.campaign;
@@ -1953,7 +1969,20 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 break;
             }
             case K::SaveGame: save_game_as(a.save); break;          // N1 / t09
-            case K::LoadGame: load_saved_game(a.save); break;
+            case K::LoadGame:
+                if (!pending_menu_now_) {
+                    // #318 t03 (0x1400bc270 [H]): IDD_DIALOG_BOX_SMALL with TEXT_SAVELOAD_LOADING_MSG and no buttons, then
+                    // the load on the next update; a galactic save shows nothing else, a battle save its load screen.
+                    ui::MessageBoxSpec m;
+                    m.tag = "loading";
+                    m.small = true;
+                    m.caption = txt("TEXT_SAVELOAD_LOADING_MSG", U"Loading...");
+                    screens_.show_message(m);
+                    pending_menu_ = a;
+                    break;
+                }
+                load_saved_game(a.save);
+                break;
             case K::DeleteSave: delete_saved_game(a.save); break;
             case K::ResumeGame: paused_ = false; break;
             case K::QuitToMainMenu:
@@ -2000,6 +2029,11 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                     ui_scale_ = s;  // [port: Gabriel] UI Scale: the canvas is rebuilt now (the window size may not change)
                     resize_ui();
                     std::printf("video: UI scale %d %%\n", ui_scale_);
+                }
+                if (live_input() && a.video.widescreen != widescreen_) {  // [port: Gabriel 2026-12-08] stretched 4:3 frame or the window's shape
+                    widescreen_ = a.video.widescreen;
+                    rebuild_targets();
+                    std::printf("video: %s\n", widescreen_ ? "widescreen (the window's shape)" : "4:3 frame stretched to the window");
                 }
                 update_display_rate(true);
                 // t12: tried now, stored on the Yes answer of "keep these settings?" (or as the old mode on No / timeout).

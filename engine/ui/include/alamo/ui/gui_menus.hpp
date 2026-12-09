@@ -142,6 +142,7 @@ struct VideoSettings {
     int32_t resolution = -1;
     WindowMode window_mode = WindowMode::Fullscreen;  // [port: Gabriel] IDC_PORT_WINDOW_MODE
     int32_t ui_scale = 100;                           // [port: Gabriel] IDC_PORT_UI_SCALE, one of kUiScaleChoices
+    bool widescreen = true;                           // [port: Gabriel 2026-12-08] IDC_WIDESCREEN (default on, as base FoC): off = a 4:3 frame stretched to the window
     bool vsync = true;
     VsyncMode vsync_mode = VsyncMode::Fifo;  // [port: Gabriel] IDC_PORT_VSYNC_MODE
     bool mailbox_available = true;           // false: the Mailbox row says the driver lacks it (FIFO is used)
@@ -280,10 +281,10 @@ struct CameraSettings {
     bool fleet_groups = false;
     // [port] Tactical camera rework (docs/camera-rework-proposal-v2.md): Current Controls is the rollout default;
     // Tactical 360 is opt-in, with its own LMB + RMB chord-orbit toggle (never conflicting with retail Gameplay Options).
-    // [port: Gabriel] Current Controls stays the default and chord orbit off until the #1181 playtest
-    // (docs/DECISIONS.md "Tactical camera: exception to the current focus", its Rollout row).
+    // [port] Current Controls stays the default for new profiles (#1183); chord orbit is on by default, so Tactical 360
+    // orbits with LMB + RMB once chosen (#1181). It acts only in Tactical 360. docs/DECISIONS.md "Tactical camera rollout".
     TacticalCameraMode tactical_camera_mode = TacticalCameraMode::CurrentControls;
-    bool chord_orbit = false;
+    bool chord_orbit = true;
     // [port: Gabriel 2026-12-04, #157] the last fleet cohesion the player chose in a space battle (O or the HUD line;
     // true = Tight): a new game starts with it (docs/DECISIONS.md "Fleet cohesion"). No dialog control; Loose by default.
     bool fleet_cohesion = false;
@@ -615,6 +616,7 @@ private:
     void new_campaign(std::vector<MenuAction>& out);
     void back_to_pause_menu();  // #1095: No / Esc on the in-game quit question reopen the Esc menu
     void fill_custom_staging(GuiDialog& d);
+    void fill_tutorial_description(GuiDialog& d);
     void fill_skirmish(GuiDialog& d);
     void fill_skirmish_slots(GuiDialog& d);  // the player rows for the selected map's player count
     void fill_game_options(GuiDialog& d, const GameOptionsSetup& o);  // ui1 t06
@@ -628,6 +630,7 @@ private:
     void fill_skirmish_colours(GuiDialog& d);
     void fill_skirmish_preview(GuiDialog& d);  // IDC_IMAGE and its start numbers; IDC_SCENARIO_DESCRIPTION_TEXT_BOX stays hidden
     void resolve_skirmish_colours(GuiDialog& d);  // the colour clash rule (legacy docs/re/UI.md 9.7), slot order
+    bool skirmish_slot_open(const GuiDialog& d, int32_t slot) const;  // slots 2.. on TEXT_OPEN_PLAYER
     std::u32string skirmish_row_text(const SkirmishMapInfo& m) const;
     void fill_saves(GuiDialog& d);
     void fill_audio(GuiDialog& d, const AudioVolumes& v);

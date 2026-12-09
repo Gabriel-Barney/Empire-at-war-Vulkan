@@ -31,6 +31,7 @@
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/type_fields.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/objects/type_remap.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_OBJECTS_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
@@ -1638,6 +1639,55 @@ static void test_carried_type() {
         bad[bad.size() - 12] = static_cast<uint8_t>(plain.slot());
         ByteReader rc(bad);
         CHECK(!t.read(rc) && store_bytes(t) == b);
+        // #144: the same save read into data that lists the types in another order, with a new one first, through the
+        // name map; each object keeps its type by name. Without the map the list check refuses it; a saved type the
+        // map marks gone is refused.
+        const fs::path root2 = fs::temp_directory_path() / "alamo_objects_remap_test";
+        remove_all_long(root2, ec);
+        write_file(root2 / "Data/XML/GameObjectFiles.xml", "<L><File>C.xml</File></L>");
+        write_file(root2 / "Data/XML/C.xml",
+                   "<R><SpaceUnit Name=\"Newcomer\"><Behavior>SELECTABLE</Behavior></SpaceUnit>\n"
+                   "<SpaceUnit Name=\"Ship\"><Behavior>SELECTABLE</Behavior></SpaceUnit>\n"
+                   "<GroundCompany Name=\"Company\"><Behavior>SELECTABLE</Behavior></GroundCompany>\n"
+                   "<TransportUnit Name=\"Dropship\"><Behavior>TRANSPORT</Behavior></TransportUnit></R>");
+        DirectoryProvider dp2(root2.string());
+        ObjectTypeDatabase raw2;
+        CHECK(raw2.load(dp2));
+        GameObjectTypes types2;
+        CHECK(types2.build(raw2, &dp2));
+        const auto names = [](const GameObjectTypes& ty) {
+            std::vector<std::string> n;
+            for (size_t i = 0; i < ty.size(); ++i) n.emplace_back(ty.name(static_cast<TypeIndex>(i)));
+            return n;
+        };
+        const std::vector<std::string> saved_names = names(types), now_names = names(types2);
+        const std::vector<uint32_t> map = build_type_remap(saved_names, now_names);
+        CHECK(map.size() == types.size() && map[drop] == raw2.find("Dropship") && map[ship] == raw2.find("Ship"));
+        CHECK(remap_type_index(drop) == drop && remap_type_index(kNone) == kNone);  // no scope: as saved
+        IdCounter i3;
+        ObjectStore u(ModeKind::Land, StoreKind::Primary, types2, &i3);
+        ByteReader rn(b);
+        CHECK(!u.read(rn));  // another type list, no map: refused
+        {
+            TypeRemapScope scope(map);
+            CHECK(remap_type_index(kNone) == kNone && remap_type_index(static_cast<uint32_t>(map.size())) == kRemapGone);
+            ByteReader rm(b);
+            CHECK(u.read(rm) && rm.done());
+            CHECK(u.alive(d) && types2.name(u.type(d)) == "Dropship" && types2.name(u.type(o)) == "Ship" &&
+                  types2.name(u.type(plain)) == "Ship" && types2.name(u.carried_type(d)) == "Company" &&
+                  types2.name(u.carried_type(o)) == "Company");
+        }
+        CHECK(active_type_remap() == nullptr);  // the scope ended
+        {
+            std::vector<uint32_t> gone = map;
+            gone[ship] = kRemapGone;  // Ship is not in the current data
+            TypeRemapScope scope(gone);
+            IdCounter i4;
+            ObjectStore v(ModeKind::Land, StoreKind::Primary, types2, &i4);
+            ByteReader rg(b);
+            CHECK(!v.read(rg));
+        }
+        remove_all_long(root2, ec);
     }
     CHECK(s.set_carried_type(o, kNone) && s.set_carried_type(d, kNone) && store_digest(s) == none);  // cleared
     // Gone with the object: still readable while dead-pending, none after the flush and for the slot's next object.

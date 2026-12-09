@@ -4847,6 +4847,9 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
     sim::SessionDescriptor sd;
     CHECK(game::read_save_file(path, f, &err) && sim::read_session(f, sd, &err));
     CHECK(sd.mods.size() == 1 && sd.mods[0].name == "Stack Sub" && sd.mods[0].version == "1.0" && sd.mods[0].key == "StackSub");
+    // #144: and the type names, in type-index order.
+    CHECK(sd.type_names.size() == old_data.types.size() && !sd.type_names.empty() &&
+          sd.type_names.back() == old_data.types.name(static_cast<objects::TypeIndex>(old_data.types.size() - 1)));
     // Refused, readably, as a data difference (the in-memory map is set again, as the other save tests do).
     game::SessionSpec back;
     CHECK(game::GameSession::spec_from_save(f, back, &err));
@@ -4881,6 +4884,77 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
         if (!ok) std::printf("  load anyway: %s\n", err.c_str());
         CHECK(ok && s.loaded() && s.loaded_with_different_data());
         if (ok) s.tick();
+    }
+    // #144: Load anyway refuses a save that names a type the current data lacks, by name.
+    const auto with_names = [&](std::vector<std::string> names) {
+        sim::SessionDescriptor d = sd;
+        d.type_names = std::move(names);
+        ByteWriter w;
+        d.write(w);
+        SaveFile g = f;
+        CHECK(g.replace("session", f.find("session")->version, w));
+        game::GameSession s(cur_data, js, back);
+        s.set_allow_different_data(true);
+        CHECK(!s.start_from_save(g, &err) && !s.loaded());
+        return s.load_report().descriptor_error;
+    };
+    {
+        std::vector<std::string> gone = sd.type_names;
+        gone.push_back("Gone_Type_144");
+        const std::string e = with_names(gone);
+        std::printf("load anyway, a removed type: %s\n", e.c_str());
+        CHECK(e == "object type Gone_Type_144 was in this save and is not loaded now");
+    }
+    // #144: Load anyway across a type list that grew at the front (every saved type index moves by one): each chunk reads
+    // its type indices by name, so the loaded session holds the same objects of the same types (by name) as a load into
+    // the unchanged list, and it ticks on.
+    {
+        const auto census = [](const game::GameSession& s) {
+            std::map<std::string, int> out;
+            const auto& modes = s.host().modes();
+            for (size_t i = 0; i < modes.depth(); ++i) {
+                const sim::GameMode& m = modes.at(i);
+                const objects::ObjectStore& st = m.primary();
+                for (const objects::ObjectHandle h : st.all_objects()) ++out[std::string(m.types().name(st.type(h)))];
+            }
+            return out;
+        };
+        std::map<std::string, int> want;
+        {
+            game::GameSession s(cur_data, js, back);
+            s.set_allow_different_data(true);
+            CHECK(s.start_from_save(f, &err) && !s.load_report().types_remapped);
+            want = census(s);
+        }
+        const fs::path shift_dir = fs::temp_directory_path() / "alamo_game_session_tests_v3";
+        remove_all_long(shift_dir, ec);
+        fs::copy(cur_dir, shift_dir, fs::copy_options::recursive, ec);
+        CHECK(!ec);
+        const fs::path shift_types = shift_dir / "Data" / "XML" / "GSTypes.xml";
+        std::string x = ::alamo::test::read_file(shift_types);
+        const size_t root = x.find("<GS>");
+        CHECK(root != std::string::npos);
+        if (root != std::string::npos) {
+            x.insert(root + 4, "\n <Projectile Name=\"Added_Type_144\"><Max_Speed>10</Max_Speed></Projectile>");
+            write_file(shift_types, x);
+            game::GameData shift_data;
+            CHECK(game::load_game_data_dir(path_to_utf8(shift_dir), shift_data, &err));
+            shift_data.mods = stack("1.1", 0x11);
+            CHECK(shift_data.types.size() == cur_data.types.size() + 1);
+            game::GameSession s(shift_data, js, back);
+            s.set_allow_different_data(true);
+            const bool ok = s.start_from_save(f, &err);
+            if (!ok) std::printf("  load anyway, an added type: %s\n", err.c_str());
+            CHECK(ok && s.loaded_with_different_data() && s.load_report().types_remapped);
+            if (ok) {
+                const std::map<std::string, int> got = census(s);
+                CHECK(got == want && !want.empty());
+                std::printf("load anyway, an added type: %zu type names, %d objects as saved\n", got.size(),
+                            [&] { int n = 0; for (const auto& [k, v] : got) n += v; return n; }());
+                for (int i = 0; i < 5; ++i) s.tick();
+            }
+        }
+        remove_all_long(shift_dir, ec);
     }
     // Same data: loads as before, not marked.
     {

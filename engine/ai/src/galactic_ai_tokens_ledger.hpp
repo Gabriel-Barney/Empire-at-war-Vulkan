@@ -31,6 +31,10 @@
     DERIVED(neighbours_, "planet evaluator lists, rebuilt from the sim's static map data") \
     SAVED(visible_, hashed) \
     SAVED(last_surface_, hashed) \
+    DERIVED(fmemo_, "a cache: function values of one guarded span (frame, epoch, galaxy fingerprint), equal to a re-evaluation") \
     CHECKED(mu_, "the leaf cache's lock, held by write() / hash() / read()") \
     SAVED(cache_, hashed) \
-    SAVED(hits_, unhashed)
+    CHECKED(dirty_, "the entries without a CRC digest yet: hash() builds and clears them, read() lists every loaded entry") \
+    CHECKED(index_, "a lookup index of every cache_ node (no values of its own): read() rebuilds it from the cache it loads") \
+    SAVED(hits_, unhashed) \
+    CHECKED(epoch_, "a change counter for the memos' guard: not restored, read() advances it (the cache was replaced)")

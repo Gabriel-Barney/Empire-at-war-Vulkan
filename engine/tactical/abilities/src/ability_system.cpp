@@ -1483,6 +1483,7 @@ void AbilitySystem::apply_automatic(Obj& o, uint32_t frame) {
             case SpecialClass::GarrisonUpgrade:  // Ground_ / Space_Automatic on the upgrade object
             case SpecialClass::WeaponSwap:  // OI abilities: Permanent_Weapon_Swap (Ground_Automatic) [port: at unit add]
             case SpecialClass::StarbaseUpgrade:  // Skirmish_Automatic on the built upgrade object (HARDPOINT_DISABLED §3)
+            case SpecialClass::FindWeakness:     // #1343: Space_Automatic (Thrawn / Dodonna)
             case SpecialClass::ForceHealing: apply(o, sp, o.id, -1, frame); break;
             default: break;
         }
@@ -1701,6 +1702,16 @@ bool AbilitySystem::bribed(ObjectId id) const {
     const Obj* c = o->container != kNoObject ? obj(o->container) : nullptr;
     return c && c->bribed;
 }
+void AbilitySystem::weakness_marks(std::vector<ObjectId>& out) const {
+    out.clear();
+    for (const Obj& o : objs_)
+        if (!o.dead)
+            for (const SpecialState& sp : o.specials)
+                if (data_->specials[sp.desc].cls == SpecialClass::FindWeakness && sp.target != kNoObject && alive_unit(sp.target))
+                    out.push_back(sp.target);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+}
 bool AbilitySystem::tractored(ObjectId id) const {
     const Obj* o = obj(id);
     return o && o->tractored;
@@ -1787,6 +1798,11 @@ void AbilitySystem::applied_specials(ObjectId id, std::vector<AppliedSpecialView
         // listed so the renderer can draw the bolts while FL_Attack plays (0x6fdc40 draws while the list +0x1c8 holds).
         if (sp.applied || (data_->specials[sp.desc].cls == SpecialClass::ForceLightning && !sp.victims.empty()))
             out.push_back({sp.desc, sp.target, sp.victims, sp.phase, static_cast<uint32_t>(sp.counter)});
+}
+ObjectId AbilitySystem::special_actor(ObjectId id, uint32_t special) const {
+    const Obj* o = obj(id);
+    if (!o || special >= data_->specials.size()) return kNoObject;
+    return acting_member(*o, data_->specials[special]);
 }
 void AbilitySystem::visual(AbilityVisualKind k, uint32_t frame, ObjectId owner, ObjectId target, uint32_t special) {
     if (!visuals_.empty() && visuals_.front().frame + kVisualKeepFrames < frame)

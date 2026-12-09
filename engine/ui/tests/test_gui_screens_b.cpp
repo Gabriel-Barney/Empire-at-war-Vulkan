@@ -649,6 +649,30 @@ void test_panels() {
     sf.planet = 556;
     sf.targets = tg;
     sab.build(sf);
+    // #318 (0x1403e6ff0): target k's price "$ %d" on bm_title_R0C, its name on bm_title_40(k + 2); unaffordable = c0c0c0
+    // price and name, a raised cost = a red (f0,0,0) price.
+    {
+        SabotageTarget tg2[2] = {tg[0], tg[1]};
+        tg2[0].raised = true;
+        tg2[1].enabled = false;
+        sf.targets = tg2;
+        sf.subtitle = U"Sabotage a building";
+        sab.build(sf);
+        auto slot = [&](const char* name) -> const PanelSlot* {
+            for (const PanelSlot& s : sab.slots())
+                if (s.component >= 0 && s.component == env.table.find(name)) return &s;
+            return nullptr;
+        };
+        const PanelSlot* sp0 = slot("bm_title_000");
+        const PanelSlot* sp1 = slot("bm_title_001");
+        const PanelSlot* sn0 = slot("bm_title_402");
+        const PanelSlot* sn1 = slot("bm_title_403");
+        CHECK(sp0 && sp0->text == U"$ 300" && sp0->text_color_set && sp0->text_color.r == 0xf0 && sp0->text_color.g == 0);
+        CHECK(sn0 && sn0->text == U"Barracks" && sn0->text_color.g == 255);
+        CHECK(sp1 && sp1->text == U"$ 500" && sp1->text_color.r == 0xc0 && sn1 && sn1->text_color.r == 0xc0);
+        sf.targets = tg;
+        sab.build(sf);
+    }
     acts.clear();
     env.click(sab, "bm_0001", acts);
     CHECK(acts.size() == 1 && acts[0].kind() == HudAction::Kind::SabotageTarget &&
@@ -663,11 +687,27 @@ void test_panels() {
     opts[1].corruption_type = 6;
     opts[1].icon = "i_button_vader.tga";
     opts[1].enabled = false;
+    opts[0].cost = 1500;
+    opts[0].lines = {U"l0", U"l1", U"l2", U"l3", U"l4"};
     CorruptionFrame cf;
     cf.open = true;
     cf.planet = 557;
     cf.options = opts;
+    cf.requirement_label = U"Requirements";
     cor.build(cf);
+    {  // #318 (0x1403c6eb0 [H]): "$ %d" cost, four description lines, the requirement label on corrupt_text04x.
+        auto slot = [&](const char* name) -> const PanelSlot* {
+            for (const PanelSlot& s : cor.slots())
+                if (s.component >= 0 && s.component == env.table.find(name)) return &s;
+            return nullptr;
+        };
+        const PanelSlot* cost = slot("corrupt_cost_a");
+        const PanelSlot* l3 = slot("corrupt_text03a");
+        const PanelSlot* req = slot("corrupt_text04a");
+        CHECK(cost && cost->text == U"$ 1500");
+        CHECK(l3 && l3->text == U"l3");
+        CHECK(req && req->text == U"Requirements");
+    }
     acts.clear();
     env.click(cor, "corrupt_button_icon_a", acts);
     env.click(cor, "corrupt_button_icon_b", acts);

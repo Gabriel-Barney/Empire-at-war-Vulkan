@@ -598,7 +598,8 @@ SpecialAbilityDesc parse_special_ability(const data::XmlNode& node, const Abilit
         s.drain_source_bone = s_or(e, "Drain_Source_Bone_Name");
         s.drain_target_bone = s_or(e, "Drain_Target_Bone_Name");
     }
-    if (s.cls == SpecialClass::ForceLightning) {  // #728 (presentation only)
+    // #728 / #1241 (presentation only): Force_Lightning (+0x190) and Hack / Repair (+0x180, readers 0x7013d0 / 0x70c580 [H])
+    if (s.cls == SpecialClass::ForceLightning || s.cls == SpecialClass::Hack || s.cls == SpecialClass::Repair) {
         // The name is built: a plain literal would also count, in the tag ledger, for Laser_Defense_Ability's
         // retail-unused field of the same name, which this class-gated read never touches (gen_tag_ledger.py
         // literal_classes / built_tag_reads).
@@ -607,7 +608,7 @@ SpecialAbilityDesc parse_special_ability(const data::XmlNode& node, const Abilit
         s.lightning_source_bone = s_or(e, "Lightning_Source_Bone_Name");
         // #1294: the ledger keys this row under Tractor_Beam_Attack_Ability (the field tables' label); retail's reader is
         // Force_Lightning's 0x6fd880 [H].
-        s.start_lightning_frame = f_or(e, "Start_Lightning_Frame_Number", 0.0f);
+        if (s.cls == SpecialClass::ForceLightning) s.start_lightning_frame = f_or(e, "Start_Lightning_Frame_Number", 0.0f);
         s.lightning_target_bone = s_or(e, "Lightning_Target_Bone_Name");
     }
     if (s.cls == SpecialClass::LeechShields) s.leech_effect = s_or(e, "Leech_Effect");  // #1294 (presentation only)

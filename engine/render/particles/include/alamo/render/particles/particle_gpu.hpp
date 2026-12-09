@@ -7,7 +7,8 @@
 //     0x2B) back-to-front with one CSSort group each;
 //   draw(bucket): systems back-to-front (per renderable, legacy docs/re/RENDER.md 1.4), inside a system its emitters in file order, one
 //     instanced draw each (6 vertices x pool, dead slots degenerate): bucket 8 (Transparent), bucket 7 (Water) for
-//     systems flagged water, bucket 11 (Heat) for heat emitters (0x3B, drawn as PrimAlpha).
+//     systems flagged water, bucket 11 (Heat) for heat emitters (0x3B, drawn as PrimAlpha); #733 systems with a
+//     SystemState::layer draw in that scene's pass instead (has_layer, before the main scene).
 // Blend states (SPEC 3.1): 0 opaque (z-write), 1/4 ONE/ONE (alpha fades RGB), 2/5/7/13 SRCALPHA/INVSRCALPHA,
 // 3/6 ZERO/SRCCOLOR, 11 the lit bump draw (PrimParticleBumpAlpha, particle_bump.hpp: SRCALPHA/INVSRCALPHA, z-write,
 // alpha test; the emitter's 0x45 normal map, light 0 + SH fill from scene_lighting). Scene fog is applied
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <span>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -29,6 +31,7 @@
 #include "alamo/render/particles/particle_bump.hpp"
 #include "alamo/render/particles/particle_sim.hpp"
 #include "alamo/render/renderer.hpp"
+#include "alamo/render/wind_disturbance.hpp"
 #include "alamo/rhi/rhi.hpp"
 
 namespace alamo::render::particles {
@@ -41,8 +44,10 @@ struct ParticleFrameStats {
     uint32_t systems = 0, systems_drawn = 0, systems_culled = 0, systems_hidden = 0;
     uint32_t emitters_drawn = 0, draw_calls = 0, sorted_emitters = 0;
     uint32_t water_draws = 0, transparent_draws = 0, heat_draws = 0;
+    uint32_t midground_draws = 0, midforeground_draws = 0;  // #733 the SceneLayer passes
     uint32_t textures = 0, textures_pending = 0;
     uint32_t bump_emitters = 0;  // emitters drawn with the blend mode 11 bump draw
+    uint32_t reactive_draws = 0;  // #1374 draws into the TAA / FSR / XeSS reactive mask (draw_reactive)
 };
 
 class ParticleRenderer final : public SceneHook {
@@ -61,6 +66,10 @@ public:
     // weather particles step with velocity + 5 x wind). World space, world units per second. Hosts set it at map load
     // from render::scene_wind (map_scene.hpp): land = the active environment's wind, space = zero.
     void set_wind(const Float3& w) { wind_ = w; }
+    // #733 the frame's wind disturbance records (render::wind_disturbances, wind_disturbance.hpp): emitters with 0x31 and
+    // 0x44 add their push to each particle's step velocity (particles.hlsl CSUpdate). Kept until the next call; an empty
+    // span clears them.
+    void set_wind_disturbances(std::span<const WindDisturbance> list) { disturbances_.assign(list.begin(), list.end()); }
     // vis1 t05 (ANIM_PARTICLES B.4, legacy docs/re/WEATHER_VISUALS.md §7): the land terrain for the ground behaviour of emitters
     // with 0x2F = 1 / 2 - the height grid (row-major, `width` x `height` vertices `spacing` world units apart from the
     // origin, world z), sampled like terrain::Terrain::sample_height. Empty = no terrain (space): no ground test. Call
@@ -86,11 +95,16 @@ public:
 
     void prepare(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view) override;
     bool has(PhaseBucket bucket) const override;
+    bool has_layer(SceneLayer layer) const override;  // #733 systems with SystemState::layer
     void draw(const SceneHookPass& pass) override;
     // Bucket 8 interleave by distance with the transparent meshes (B.5): systems of the Transparent list.
     uint32_t draw_count(PhaseBucket bucket) const override;
     float draw_distance(PhaseBucket bucket, uint32_t index) const override;
     void draw_range(const SceneHookPass& pass, uint32_t begin, uint32_t end) override;
+    // #1374 the reactive mask: the Water / Transparent lists' reactive emitters (particle_reactive) once more with the
+    // PSReactive shader, MAX-blended into the R8 mask, depth-tested, no depth write. Heat and the #733 layer scenes are
+    // left out (other targets / depth). Off (set_enabled(false)): nothing.
+    uint32_t draw_reactive(const SceneHookPass& pass) override;
 
     const ParticleFrameStats& last_stats() const { return stats_; }
 
@@ -106,6 +120,7 @@ private:
         uint32_t mode = 2;       // kDraw*: 0 opaque, 1 additive, 2 alpha, 3 modulate, 4 bump
         const GpuTexture* tex = nullptr;
         const GpuTexture* bump = nullptr;  // mode 4: the normal map; otherwise the flat built-in (never sampled)
+        bool reactive = false;   // #1374 drawn into the reactive mask too (particle_reactive)
     };
     struct SystemDraw {
         float distance = 0;
@@ -113,7 +128,8 @@ private:
     };
     // `fallback` (null = the soft dot) when the name is empty, missing or still uploading.
     const GpuTexture* texture(const std::string& name, const GpuTexture* fallback = nullptr);
-    VkPipeline pipeline(uint32_t mode, const SceneHookPass& p);
+    static constexpr uint32_t kReactiveKey = 0x100u;  // pipeline key bit: the reactive-mask variant of a mode
+    VkPipeline pipeline(uint32_t mode, const SceneHookPass& p, bool reactive = false);
     VkDescriptorSet texture_set(rhi::Frame& frame, const GpuTexture* t, const GpuTexture* bump);
     bool create_layouts();
 
@@ -140,6 +156,7 @@ private:
     bool sort_ok_ = false;
     bool enabled_ = true;
     Float3 wind_{0, 0, 0};
+    std::vector<WindDisturbance> disturbances_;
     bool fog_on_ = false;
     Float3 fog_color_{1, 1, 1};
     float fog_x_ = -0.0002f, fog_y_ = 3.0f;
@@ -147,7 +164,7 @@ private:
     // Frame state (prepare -> draw).
     rhi::Frame* frame_ = nullptr;
     VkDescriptorSet draw_set_ = VK_NULL_HANDLE;
-    std::vector<SystemDraw> lists_[3];  // water, transparent, heat
+    std::vector<SystemDraw> lists_[5];  // water, transparent, heat, midground, midforeground (#733: non-heat emitters)
     std::map<std::pair<const GpuTexture*, const GpuTexture*>, VkDescriptorSet> tex_sets_;
     ParticleFrameStats stats_;
 };

@@ -116,6 +116,9 @@ void ParticleWorld::set_fade(Handle h, float f) {
 void ParticleWorld::set_water(Handle h, bool w) {
     if (auto* s = const_cast<SystemState*>(system(h))) s->water = w;
 }
+void ParticleWorld::set_layer(Handle h, uint8_t layer) {
+    if (auto* s = const_cast<SystemState*>(system(h))) s->layer = layer;
+}
 
 namespace {
 // One critically damped spring step toward `target` over dt (exact solution, omega = spring rate).

@@ -27,6 +27,7 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/lua/ai_tactical_bridge.hpp"
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/presentation.hpp"
@@ -59,6 +60,31 @@ private:
     bool outer_;
     profile::Scope scope_;
 };
+
+// [port] diagnostic: ALAMO_LUA_SLOW_MS=<ms> logs (Warn, "lua") every thread resume / AI event call that takes longer, with
+// the script function and where it yielded. Wall-clock and write-only (a log line), so the simulation never sees it; unset
+// or 0 = off. Finds the script behind a periodic hitch (a mod's AI plan that walks every object once in a while).
+double slow_call_ms();  // the threshold, read once; 0 = off
+
+class SlowCallTimer {
+public:
+    SlowCallTimer() noexcept : start_(slow_call_ms() > 0 ? profile::now_ns() : -1) {}
+    // Milliseconds since construction when over the threshold, else 0.
+    double over() const noexcept {
+        if (start_ < 0) return 0;
+        const double ms = static_cast<double>(profile::now_ns() - start_) / 1e6;
+        return ms >= slow_call_ms() ? ms : 0;
+    }
+
+private:
+    int64_t start_;
+};
+// With the threshold set, every engine binding call adds its time to a per-thread table (label -> calls, ns);
+// binding_time_report() returns the heaviest entries since the last report and clears the table.
+void note_binding_time(const char* label, int64_t ns);
+std::string binding_time_report(size_t top = 6);
+// Logs "slow call: <what> <ms>" when `t` is over the threshold.
+void log_slow_call(const SlowCallTimer& t, std::string_view what);
 
 // the runaway-script guard (LuaVmOptions::script_budget). A count hook armed on the lua_State that is about
 // to run raises a Lua error tagged kRunawayTag after `budget` VM instructions; the error unwinds to the resume / pcall
@@ -167,6 +193,10 @@ int ai_give_desire_bonus(Call& c, int32_t player, std::string_view goal, objects
 // bind_ai_tactical.cpp: EvaluatePerception(name, player [, target at target_index; 0 = none]) through the attached
 // tactical AI host (AI targets and task forces accepted). Pushes the result and returns 1; -2 = no tactical host.
 int tactical_evaluate_perception(Call& c, std::string_view name, int32_t player, int target_index);
+// #1403 bind_ai_tactical.cpp: EvaluateTypeList's tactical evaluation through the attached tactical AI host
+// (AiTacticalScriptHost::evaluate_type_list, target at target_index). 1 = out filled, 0 = failed, -2 = no host / not handled.
+int tactical_evaluate_type_list(Call& c, int32_t player, int target_index,
+                                const std::vector<AiTacticalScriptHost::TypeListQuery>& entries, std::vector<uint8_t>& out);
 // refixf t03, bind_fog.cpp: FOW_Object_Hidden 0x35f470(player, object, force) through the attached fog hooks
 // (fog_bridge.hpp FogScriptHooks::object_hidden); false without fog.
 bool object_fogged_for(Call& c, int32_t player, objects::ObjectHandle h, bool force);
@@ -317,6 +347,9 @@ objects::ObjectStore* parent_store(LuaVm::Impl& vm);  // nullptr without a bridg
 // `ud` when absent or when the cached payload differs.
 void push_cached_userdata(lua_State* L, const Ud& ud, lua_Number key);
 void push_type(lua_State* L, LuaVm::Impl& vm, uint32_t type_index);
+// #144: after a heap read under a TypeRemapScope the type wrapper cache (keyed by type index) is keyed again by each
+// wrapper's current index, so push_type finds the restored wrapper of a type.
+void rekey_type_cache(lua_State* L);
 void push_player(lua_State* L, LuaVm::Impl& vm, int32_t player_id);
 bool object_alive(const LuaVm::Impl& vm, const Ud& ud);
 objects::ObjectHandle object_handle(const Ud& ud);

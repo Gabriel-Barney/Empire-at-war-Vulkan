@@ -11,6 +11,8 @@
 //                   [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--mailbox|--immediate] [MODPATH=..]
 //                   [--frame-overlay] [--profile [--profile-out FILE] [--profile-budget MS]]   OPT1 frame-time overlay
 //                   (F11 toggles it) / tick profiler + per-phase frame report at exit (frame_overlay.hpp)
+//                   [--crc-every N]   hash the sim every N ticks (a profiled smoke at the live game's 64 measures
+//                   what play pays; the smoke's default, every tick, adds the AI state hash to each tick)
 //        alamo_game --smoke skirmish|campaign|land|saveload --png-dir DIR [...]   scripted input through the real menus
 //                   (tests; saveload: the save / load menus, app_script_saveload.cpp);
 //                   ends with the presentation-on/off check (the run's per-tick CRC log == a fresh presentation-free
@@ -25,6 +27,7 @@
 #include <filesystem>
 
 #include "alamo/assets/texture.hpp"
+#include "alamo/audio/audio_system.hpp"  // ALAMO_AUDIO_LOG
 #include "alamo/core/bytes.hpp"  // write_text_file
 #include "alamo/crash/crash_handler.hpp"
 #include "alamo/data/values.hpp"  // parse_floats
@@ -159,7 +162,8 @@ bool App::init() {
         std::fprintf(stderr, "%s\n", err.c_str());
         return false;
     }
-    if (!targets_.create(gpu_.alloc, gpu_.ring.frames_in_flight(), win_.width(), win_.height())) return false;
+    widescreen_ = !live_input() || video_profile_.widescreen;  // scripted / smoke / benchmark runs fill the window
+    if (const GameViewRect gv = view(); !targets_.create(gpu_.alloc, gpu_.ring.frames_in_flight(), gv.width, gv.height)) return false;
     gpu_.renderer.set_anisotropy(static_cast<uint32_t>(adv_video_.anisotropy));
     // Menus: skirmish maps from the data, audio volumes from the host.
     ui::MenuProviders mp;
@@ -286,6 +290,7 @@ bool App::init() {
         v.gamma = video_profile_.gamma;
         v.window_mode = window_mode_;
         v.ui_scale = ui_scale_ > 0 ? ui_scale_ : video_profile_.ui_scale;
+        v.widescreen = widescreen_;
         v.vsync = opt_.mode != rhi::PresentMode::Immediate;
         v.vsync_mode = vsync_mode_;
         v.mailbox_available = sc_.supports(rhi::PresentMode::Mailbox);
@@ -444,7 +449,9 @@ bool App::init() {
         const sim::TacticalBattle* b = session_ ? session_->battle() : nullptr;
         return b && b->fog_object_hidden(local_player(), static_cast<objects::ObjectId>(object), false);
     });
-    audio_.set_log_limit(kGameAudioLogLimit);  // [port] the newest few thousand events only (GameAudioHost::set_log_limit)
+    // [port] the newest few thousand events only (GameAudioHost::set_log_limit); ALAMO_AUDIO_LOG=<file> (#49 / #379 playtests by
+    // log) keeps every event and writes the log to <file> when the run ends.
+    audio_.set_log_limit(env_or_empty("ALAMO_AUDIO_LOG").empty() ? kGameAudioLogLimit : static_cast<size_t>(-1));
     ui_.gui.set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
     if (live_input()) ui_.gui.set_clipboard([] { return clipboard_text(); }, [](std::u32string_view t) { set_clipboard_text(t); });
     ui_.galactic_hud.set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
@@ -508,7 +515,7 @@ bool App::init() {
         for (const ui::ShellSet::Shell& s : panel_shells_.shells()) panel_shells_.set_visible(s.component, false);
         for (ui::HudPanel* p : panels()) {
             p->set_ui_scale(static_cast<float>(ui_scale_) / 100.0f);
-            p->resize(win_.width(), win_.height());
+            p->resize(view().width, view().height);
             panel_shells_.apply(p->layout());
         }
     }
@@ -552,6 +559,11 @@ int App::run() {
             if (!opt_.profile_out.empty() && !write_text_file(opt_.profile_out, text))  // #137: a UTF-8 path
                 std::fprintf(stderr, "cannot write %s\n", opt_.profile_out.c_str());
         }
+    }
+    if (const std::string path = env_or_empty("ALAMO_AUDIO_LOG"); !path.empty()) {  // #49 / #379: the whole audio event log
+        const alamo::audio::AudioSystem* as = audio_.system();
+        if (!as || !write_text_file(path, as->log_text())) std::fprintf(stderr, "cannot write the audio log %s\n", path.c_str());
+        else std::printf("audio log: %zu events written to %s\n", as->log().size(), path.c_str());
     }
     int rc = bench_active() ? bench_finish() : 0;
     if (!script_.empty()) {
@@ -778,6 +790,7 @@ static const GameFlag kGameFlags[] = {
     {"--profile", false, "", false, [](FT& t, const GF&, FV) { t.opt.profile = true; return true; }},
     {"--profile-out", true, "", false, [](FT& t, const GF&, FV v) { t.opt.profile = true, t.opt.profile_out = v; return true; }},
     {"--profile-budget", true, "", false, [](FT& t, const GF&, FV v) { t.opt.profile_budget = std::strtod(v.c_str(), nullptr); return true; }},
+    {"--crc-every", true, "", false, [](FT& t, const GF&, FV v) { t.opt.crc_every = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 10)); return true; }},
     // bm2 / bm3: read before the loop (load_bench_scenario_arg, bench_regen_prepare); the loop only skips the value.
     {"--bench-scenario", true, "", false, [](FT&, const GF&, FV) { return true; }},
     {"--bench-make", true, "", false, [](FT&, const GF&, FV) { return true; }},
@@ -942,6 +955,7 @@ int main(int argc, char** argv) {
         else if (opt.bench.mode != BenchMode::Off) alamo::sim::SimHost::set_default_crc_cadence(kGameCrcCheckpoint);
         else alamo::sim::SimHost::set_default_crc_cadence(kGameCrcCheckpoint, kGameCrcRing);
     }
+    if (opt.crc_every > 0) alamo::sim::SimHost::set_default_crc_cadence(opt.crc_every);
     const bool above = opt.priority >= 0 ? opt.priority == 1 : opt.smoke.empty();
     set_process_priority(above);
     // SIMP sp1 (design 4.1): no power throttling of the process; the sim thread (this one) one priority step up with the

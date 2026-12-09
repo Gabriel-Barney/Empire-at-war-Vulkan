@@ -252,6 +252,7 @@ bool CommandScheduler::read(ByteReader& r) {
             const std::span<const uint8_t> bytes = r.raw(len);
             size_t pos = 0;
             if (!r.ok() || decode_command(bytes, pos, c) != DecodeError::None || pos != len) return false;
+            if (!remap_payload_types(c.payload)) return false;  // #144
             const uint16_t p = c.header.player;
             const uint32_t seq = c.header.sequence;
             if (c.header.scheduled_tick != tick || p >= np || !c.payload.def().scheduled || !c.payload.valid() ||

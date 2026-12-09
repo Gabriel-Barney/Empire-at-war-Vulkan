@@ -7,7 +7,8 @@
 //   Disabled  > Pressed (left button held on it) > Selected (toggle / tab state) > MouseOver > Normal,
 // draws it from the component's textures, fires the SFX hook (Mouse_Over_SFX on hover enter, Click_SFX /
 // Right_Click_SFX on a click; P3 audio attaches a callback - nothing here plays sound) and reports clicks.
-// Toggle components flip `selected` on a left click.
+// Toggle components flip `selected` on a left click; a Tab of a Group of two or more tabs is selected by it and the
+// group's other tabs cleared.
 //
 // [port] drawing rules (the original's per-state composition is not in the docs):
 //   * layers bottom -> top (submission order in the PrimAlpha list; an additive lower effect goes to the PrimAdditive
@@ -111,6 +112,14 @@ struct ButtonClick {
 class HudButtons {
 public:
     void bind(const ComponentTable& table) { table_ = &table; }
+    // #698 Associated_Text (component type +0x3c0): retail's component creation (0x349a20 [H]) looks a non-empty key up in
+    // the text table and makes it the component's text. Gives every bound component with one that text (localised by
+    // `text`; the key itself without a table or an entry, as the HUDs' other keyed texts). HUD code may replace it later.
+    void apply_associated_text(const TextDatabase* text);
+    // A new game: the Lua GUI_Component_Visibility / _Enable overrides end (each component's Hidden / Disabled again) and
+    // its flash / blink stop. Retail builds the HUD anew per game; Thrawn's Revenge shows its GC menu backdrop (Dialog_Scene
+    // s_shield_24) right before LOAD_CAMPAIGN, and the loaded campaign starts without it.
+    void reset_script_state();
     // Runtime state of a component; created on first use with hidden / disabled = the component's Hidden /
     // Disabled data (components without a runtime entry also use those).
     ButtonRuntime& state(uint32_t component);
@@ -141,6 +150,7 @@ public:
 
 private:
     const ComponentTable* table_ = nullptr;
+    void select_tab(uint32_t component);         // a Tab's click: it selected, its Group's other tabs cleared
     std::map<uint32_t, ButtonRuntime> runtime_;  // ordered: deterministic
     // #767 Cross_Fade: per component, the icon last drawn, the one it changed from and when (start < 0: no fade). Kept by
     // draw(), which is where the port sees a texture change (retail: the texture set 0x352d80).
@@ -218,6 +228,12 @@ struct HudConstants {
     Rgba8 win_message_color{223, 243, 255, 255};      // Win_Message_Color
     Rgba8 lose_message_color{255, 244, 223, 255};     // Lose_Message_Color
     int32_t cb_flash_count = 4;                       // CB_Flash_Count (b_reinforcement flashes on a pool add)
+    // #698 (GC +0x121f0 / +0x121f4, defaults 0x18 / 0x1a at 0x2cb1d1 [H]): the build buttons the command bar fills. The
+    // galactic build pads are component ids 10 .. 9 + Strategic count (0x2f5a50 case 2, the bar fill), the tactical ones
+    // 0x109 .. 0x108 + Tactical count (0x31be00's button id, 0x2f4e20). [M] b_Create_k is component id 10 + k (the name
+    // table order); the port's tactical buy buttons are the Build_00..05 bone grid, so the tactical count caps those.
+    int32_t strategic_build_buttons = 26;             // Strategic_Command_Bar_Buildable_Row_Count
+    int32_t tactical_build_buttons = 24;              // Tactical_Command_Bar_Buildable_Row_Count
     // #727 SpaceReinforceFeedbackOnlyWhileDragging (GC +0x11d4, FoC false; space_reinforce_overlay_shown).
     bool space_reinforce_feedback_only_while_dragging = false;
     // #727 the galactic build-queue pad tints (docs/re/GALACTIC_BUILD_QUEUE.md "The queue tints", 0x3e6220 [H]): the space

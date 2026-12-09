@@ -316,6 +316,14 @@ public:
         if (take(in)) x.max_y += 1.0f;
     }
     template <class T>
+    void type(T& v, io::In in = io::In::Both) {  // #144: a type index changes like any field
+        field(v, in);
+    }
+    template <class T>
+    void types(std::vector<T>& v, io::In in = io::In::Both) {
+        vec(v, in);
+    }
+    template <class T>
     void vec(std::vector<T>& v, io::In in = io::In::Both) {
         if (take(in)) v.push_back(T(7));
     }

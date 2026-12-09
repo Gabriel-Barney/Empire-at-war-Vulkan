@@ -35,6 +35,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/terrain/ted.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -909,8 +910,158 @@ void test_land(const Data& d) {
 
 }  // namespace
 
+// ledger: verifies GameConstants.Terrain_Resurface_Rand
+void test_ttm_cell_draw() {
+    // #734 0x1341e0 [H]: one Get_Int(1, Terrain_Resurface_Rand) per stamp cell. FoC's 2 is one LCG step (the #498 trace
+    // runs); 1 draws nothing; 3 rejects values above the range, so a cell can take more than one step.
+    SimRng a(1234), b(1234);
+    const int32_t n = TacticalBattle::ttm_cell_draw(a, 2);
+    CHECK(n >= 1 && n <= 2 && a.draws() == 1 && n == 1 + static_cast<int32_t>(b.next15() & 1u));
+    SimRng c(1234);
+    CHECK(TacticalBattle::ttm_cell_draw(c, 1) == 1 && c.draws() == 0);
+    SimRng e(0);
+    uint64_t extra = 0;
+    for (int i = 0; i < 200; ++i) {
+        const uint64_t before = e.draws();
+        const int32_t v = TacticalBattle::ttm_cell_draw(e, 3);
+        CHECK(v >= 1 && v <= 3);
+        extra += e.draws() - before - 1;
+    }
+    CHECK(extra > 0);  // a value 3 (mask 3, range 2) is redrawn
+    // #1344 the slope test with FoC's Tolerance .03: z 0.97 passes, a 15-degree slope (z 0.966) does not.
+    CHECK(TacticalBattle::ttm_flat_enough(1.0f, 0.03f) && TacticalBattle::ttm_flat_enough(0.97f, 0.03f) &&
+          !TacticalBattle::ttm_flat_enough(0.9659f, 0.03f) && !TacticalBattle::ttm_flat_enough(0.99f, 0.0f));
+}
+
+namespace {
+
+// A 33 x 33 grid, flat (height 0) for x < 20, then a 45-degree ramp along x (20 world units up per 20 across: raw 410).
+terrain::Terrain ttm_grid() {
+    terrain::Terrain t;
+    t.present = true;
+    t.width = t.height = 33;
+    t.heights.assign(33u * 33u, 0);
+    t.material.assign(33u * 33u, 0);
+    for (uint32_t y = 0; y < 33; ++y)
+        for (uint32_t x = 20; x < 33; ++x) t.heights[y * 33 + x] = static_cast<int16_t>((x - 20) * 410);
+    return t;
+}
+
+// The vertices ttm_stamp should paint, from the same draws (a copy of the stream) and the rectangle mapped by hand.
+std::vector<uint8_t> ttm_expected(const terrain::Terrain& t, SimRng rng, float extent_x, float extent_y,
+                                  std::vector<std::pair<int32_t, int32_t>> (*cells)(float, float), float tolerance) {
+    std::vector<uint8_t> out(t.material.size(), 0);
+    for (float i = 0.0f; i <= extent_x; i = i + 10.0f)
+        for (float j = 0.0f; j <= extent_y; j = j + 10.0f) {
+            if (TacticalBattle::ttm_cell_draw(rng, 2) <= 1) continue;
+            for (const auto& [x, y] : cells(i, j))
+                if (TacticalBattle::ttm_flat_enough(TacticalBattle::ttm_normal_z(t, x, y), tolerance)) out[static_cast<size_t>(y * 33 + x)] = 1;
+        }
+    return out;
+}
+
+std::vector<uint8_t> ttm_painted(const terrain::Terrain& t, uint8_t material) {
+    std::vector<uint8_t> out(t.material.size(), 0);
+    for (size_t k = 0; k < t.material.size(); ++k) out[k] = t.material[k] == material ? 1 : 0;
+    return out;
+}
+
+}  // namespace
+
+// ledger: verifies GameConstants.Terrain_Resurface_Tolerance
+void test_ttm_stamp() {
+    // #1344 0x1341e0 [H]: the stamp rectangle, its rotation and the Tolerance gate on a synthetic flat / ramp grid.
+    const terrain::Terrain base = ttm_grid();
+    // normals: flat vertices read the table's straight-up entry (z 1); the ramp's (and its foot's) are steep.
+    CHECK(TacticalBattle::ttm_normal_z(base, 5, 5) == 1.0f && TacticalBattle::ttm_normal_z(base, 0, 0) == 1.0f);
+    CHECK(TacticalBattle::ttm_normal_z(base, 25, 10) < 0.9f && TacticalBattle::ttm_normal_z(base, 20, 10) < 0.97f);
+
+    // Unrotated: centre (200, 200), start (-50, -30), extents 100 x 60 -> world x 150..250, y 170..230.
+    TacticalBattle::TtmRect r;
+    r.cx = r.cy = 200.0f;
+    r.x0 = -50.0f;
+    r.y0 = -30.0f;
+    r.x_extent = 100.0f;
+    r.y_extent = 60.0f;
+    terrain::Terrain a = base;
+    SimRng ra(77);
+    const SimRng ra0 = ra;
+    CHECK(TacticalBattle::ttm_stamp(&a, r, ra, 2, 0.03f, 9, true) == 11u * 7u && ra.draws() == 77u);
+    const auto unrotated = +[](float i, float j) {
+        return std::vector<std::pair<int32_t, int32_t>>{{static_cast<int32_t>(std::floor((150.0f + i) / 20.0f)),
+                                                         static_cast<int32_t>(std::floor((170.0f + j) / 20.0f))}};
+    };
+    const std::vector<uint8_t> want_a = ttm_expected(base, ra0, 100.0f, 60.0f, unrotated, 0.03f);
+    CHECK(ttm_painted(a, 9) == want_a);
+    int painted_a = 0;
+    for (int32_t y = 0; y < 33; ++y)
+        for (int32_t x = 0; x < 33; ++x)
+            if (a.material[static_cast<size_t>(y * 33 + x)] == 9) {
+                ++painted_a;
+                CHECK(x >= 7 && x <= 12 && y >= 8 && y <= 11);  // inside the unrotated rectangle's cells
+            }
+    CHECK(painted_a > 0);
+
+    // Rotated 90 degrees (cos 0, sin 1): (lx, ly) -> (-ly, lx), so world x 170..230, y 150..250.
+    TacticalBattle::TtmRect rr = r;
+    rr.cos_a = 0.0f;
+    rr.sin_a = 1.0f;
+    terrain::Terrain b = base;
+    SimRng rb(77);
+    (void)TacticalBattle::ttm_stamp(&b, rr, rb, 2, 0.03f, 9, true);
+    const auto rotated = +[](float i, float j) {
+        return std::vector<std::pair<int32_t, int32_t>>{{static_cast<int32_t>(std::floor((200.0f - (j - 30.0f)) / 20.0f)),
+                                                         static_cast<int32_t>(std::floor((200.0f + (i - 50.0f)) / 20.0f))}};
+    };
+    CHECK(ttm_painted(b, 9) == ttm_expected(base, SimRng(77), 100.0f, 60.0f, rotated, 0.03f));
+    int painted_b = 0;
+    for (int32_t y = 0; y < 33; ++y)
+        for (int32_t x = 0; x < 33; ++x)
+            if (b.material[static_cast<size_t>(y * 33 + x)] == 9) {
+                ++painted_b;
+                CHECK(x >= 8 && x <= 11 && y >= 7 && y <= 12);
+            }
+    CHECK(painted_b > 0 && ttm_painted(b, 9) != ttm_painted(a, 9));
+
+    // Disabled (Terrain_Texture_Modifier_Square off) and Rand 1 (n is never > 1): the draws only.
+    terrain::Terrain c = base;
+    SimRng rc(77);
+    CHECK(TacticalBattle::ttm_stamp(&c, r, rc, 2, 0.03f, 9, false) == 77u && rc.draws() == 77u && c.material == base.material);
+    CHECK(TacticalBattle::ttm_stamp(&c, r, rc, 1, 0.03f, 9, true) == 77u && rc.draws() == 77u && c.material == base.material);
+    // No terrain: the same draws.
+    SimRng rn(77);
+    CHECK(TacticalBattle::ttm_stamp(nullptr, r, rn, 2, 0.03f, 9, true) == 77u && rn.draws() == 77u);
+
+    // Tolerance over the ramp (world x 380..520 -> vertices 19..26, y 170..230): FoC's .03 paints only the flat x = 19
+    // column; Tolerance 1 (z >= 0) paints the ramp too; Tolerance 0 still paints the flat column (z exactly 1).
+    TacticalBattle::TtmRect ramp = r;
+    ramp.cx = 450.0f;
+    ramp.x0 = -70.0f;
+    ramp.x_extent = 140.0f;
+    const auto ramp_cells = +[](float i, float j) {
+        return std::vector<std::pair<int32_t, int32_t>>{{static_cast<int32_t>(std::floor((380.0f + i) / 20.0f)),
+                                                         static_cast<int32_t>(std::floor((170.0f + j) / 20.0f))}};
+    };
+    for (const float tol : {0.03f, 1.0f, 0.0f}) {
+        terrain::Terrain g = base;
+        SimRng rg(5);
+        (void)TacticalBattle::ttm_stamp(&g, ramp, rg, 2, tol, 9, true);
+        CHECK(ttm_painted(g, 9) == ttm_expected(base, SimRng(5), 140.0f, 60.0f, ramp_cells, tol));
+        int flat = 0, steep = 0;
+        for (int32_t y = 0; y < 33; ++y)
+            for (int32_t x = 0; x < 33; ++x)
+                if (g.material[static_cast<size_t>(y * 33 + x)] == 9) ++(x < 20 ? flat : steep);
+        CHECK(flat > 0);
+        CHECK(tol == 1.0f ? steep > 0 : steep == 0);
+    }
+}
+
 int main() {
     const auto d = make_data();
+    std::printf("terrain stamp: Terrain_Resurface_Rand draws\n");
+    test_ttm_cell_draw();
+    std::printf("terrain stamp: the repaint rectangle and Terrain_Resurface_Tolerance\n");
+    test_ttm_stamp();
     std::printf("space: retreat jump-out flight, debris\n");
     test_space(*d);
     std::printf("land: indigenous spawners\n");

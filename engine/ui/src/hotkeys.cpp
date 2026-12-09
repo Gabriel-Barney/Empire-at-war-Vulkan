@@ -399,6 +399,21 @@ void HotkeyTable::apply_to_bindings(Bindings& b, TacticalCameraMode mode) const 
         b.clear(a);
         b.bind(a, 0, kb(slots_[s], false));
     }
+    // #1185 Classic Retail: retail's binding set. The scroll keys are the arrows (retail's defaults; the port moved them
+    // to W A S D) while the player kept the port's default, and the port's keyboard camera axes (yaw / pitch / roll /
+    // zoom keys, which the original has none of) are off. A scroll key the player rebound keeps its binding.
+    if (mode == TacticalCameraMode::ClassicRetail) {
+        const uint16_t arrows[4] = {vk::kUp, vk::kDown, vk::kLeft, vk::kRight};
+        for (size_t i = 0; i < std::size(any); ++i) {
+            const auto& [a, s] = any[i];
+            if (!(slots_[s] == kSlots[s].def)) continue;
+            b.clear(a);
+            b.bind(a, 0, {arrows[i], kModAny});
+        }
+        for (const Action a : {Action::RotateLeft, Action::RotateRight, Action::PitchUp, Action::PitchDown, Action::RollLeft,
+                               Action::RollRight, Action::ZoomIn, Action::ZoomOut})
+            b.clear(a);
+    }
     // [port] TKL-friendly unmodified [ / ] roll defaults (exact-modifier None, avoiding Shift+[ and Alt+[/] ability slots),
     // applied as secondary roll slots when the player kept the default roll binding and no hotkey owns unmodified [ / ].
     // Tactical 360 only (#1179, docs/camera-rework-proposal-v2.md): Current Controls keeps the retail binding set. The

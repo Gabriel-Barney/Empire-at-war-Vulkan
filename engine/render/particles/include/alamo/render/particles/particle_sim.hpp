@@ -149,6 +149,10 @@ struct SystemState {
     bool visible = true;    // drawing gate (hidden proxies, B.3); updating continues
     float fade = 1.0f;      // parent model fade (submit skipped at <= 0.01)
     bool water = false;     // system flag +0x338: bucket 7 instead of 8
+    // #733 the render scene of the owning object's type (0x397680: In_Midground -> midground, In_Midforeground ->
+    // midforeground; the galactic corruption smoke): a render::SceneLayer value, 0 = the main scene; else drawn in that
+    // scene, before the main one.
+    uint8_t layer = 0;
     bool released = false;  // detached: no new spawns (leave particles) - removed once empty
     bool alive = false;
     SpawnMeshPtr mesh;      // parent mesh for spawn sources 1-3 (null: they use the position shape [port])
@@ -206,6 +210,7 @@ public:
     void set_visible(Handle h, bool visible);
     void set_fade(Handle h, float fade);
     void set_water(Handle h, bool water);
+    void set_layer(Handle h, uint8_t layer);  // #733 SystemState::layer
     // The scalar setter (0x173220): `value` = 1 float (Detail, Emission), 2 (Immediate) or 4 (Color RGBA); smoothing
     // seconds s: the spring rate is 1 / s, s <= 0 -> 0.01 and the value snaps to the target. Detail re-evaluates the
     // emitters' active slots whenever their count changes. Callers (STRATEGIC_GAPS §6.2): planet corruption, weather

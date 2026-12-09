@@ -128,8 +128,9 @@ struct SubObjectsTag {
     X(Ref, Obstacle_Proxy_Type, 0)                                                                                    \
     X(Float, Obstacle_Width, 0.0f)                                                                                    \
     X(Float, Obstacle_Height, 0.0f)                                                                                   \
-    X(Int, Terrain_Texture_Modifier_Material, 0)                                                                      \
+    X(Int, Terrain_Texture_Modifier_Material, 62)                                                                     \
     X(Float, Terrain_Texture_Modifier_Join_Distance, 0.0f)                                                            \
+    X(Bool, Terrain_Texture_Modifier_Square, true)                                                                    \
     X(Float, Obstacle_X_Offset, 0.0f)                                                                                 \
     X(Float, Obstacle_Y_Offset, 0.0f)                                                                                 \
     X(Bool, Fine_Tune_Occupied_Passability, true)                                                                     \
@@ -286,6 +287,7 @@ struct SubObjectsTag {
     X(Text, Projectile_Lifetime_Detonation_Particle, "")                                                              \
     X(Text, Projectile_Ground_Detonation_Particle, "")                                                                \
     X(Float, Projectile_Damage, 0.0f)                                                                                 \
+    X(Float, Damage, 0.0f) /* Find_Weakness marks the largest (#1343, 0x6fb360) */                                    \
     X(Text, Damage_Type, "Damage_Default")                                                                            \
     X(Int, Projectile_Category, -1)                                                                                   \
     X(Bool, Causes_Infection, false)                                                                                  \
@@ -416,6 +418,7 @@ struct SubObjectsTag {
     X(Bool, Base_Shield_Always_Off, false)                                                                            \
     X(Int, Tactical_Bribe_Cost, 0)                                                                                    \
     X(Text, Unique_Ground_Unit, "")                                                                                   \
+    X(Bool, Can_Contain_Heroes_During_Ground_Battle, false)                                                           \
     X(Text, Unique_Space_Unit, "")                                                                                    \
     X(Bool, Apply_Special_Ability_To_Self_On_Creation, false)                                                         \
     X(Float, Gravity_Control_Field_Range, 0.0f)                                                                       \
@@ -530,6 +533,9 @@ struct SubObjectsTag {
     X(Bool, Destroy_When_Child_Dies, false)                                                                           \
     X(Float, Minimum_Time_Before_Pad_Can_Build_Again, 0.0f)                                                           \
     X(Bool, Stay_In_Transport_During_Ground_Battle, false)                                                            \
+    X(Float, Harass_Enemy_Exclusion_Range, 0.0f)                                                                      \
+    X(Float, Avoid_Enemy_Exclusion_Range, 0.0f)                                                                       \
+    X(Text, Ignore_For_Reoptimization, "")                                                                            \
     X(Text, Landing_Transport_Variant, "")                                                                            \
     X(Float, Reinforcement_Enabling_Radius, 0.0f)                                                                     \
     X(Bool, Victory_Relevant, false)                                                                                  \

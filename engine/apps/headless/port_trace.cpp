@@ -45,6 +45,19 @@ bool PortStateTrace::open(const std::string& path, const std::vector<std::pair<s
     return true;
 }
 
+bool PortStateTrace::open_queues(const std::string& path, std::string& err) {
+    queues_path_ = path;
+    queues_out_.open(alamo::long_path(alamo::path_from_utf8(path)), std::ios::binary | std::ios::trunc);
+    if (!queues_out_) {
+        err = "cannot write " + path;
+        return false;
+    }
+    queues_out_ << "Q2QUEUES 1\n# Q <global_frame> <mode_frame> <planet_id> <queue 0=ground 1=space> <n> "
+                   "[<type_index>:<player>:<start_frame>:<frames>:<T_f32>:<remain_f32>:<cost_f32>:<tag>:<planet>:<created_id>]..."
+                   "  (alamo_headless --queue-out)\n";
+    return true;
+}
+
 void PortStateTrace::start(const alamo::galactic::GalacticSim& gs, uint32_t seed) {
     out_ << "F 0 0 0 " << hex8(seed) << " 0 1 0 " << gs.last_cycle_frame() << ' ' << gs.next_cycle_frame() << ' '
          << gs.galactic_day() << '\n';
@@ -158,6 +171,30 @@ void PortStateTrace::sample(const alamo::galactic::GalacticSim& gs, const Sample
     out_ << head;
     if (key) out_ << "K " << s.global_frame << '\n';
     out_ << body;
+    if (queues_out_.is_open()) sample_queues(gs, s, key);
+}
+
+void PortStateTrace::sample_queues(const alamo::galactic::GalacticSim& gs, const Sample& s, bool key) {
+    namespace gal = alamo::galactic;
+    const alamo::objects::ObjectStore& store = gs.store();
+    std::string body;
+    for (const gal::PlanetState& p : gs.planets()) {
+        if (!p.is_planet || !store.alive(p.object)) continue;
+        const uint32_t pid = static_cast<uint32_t>(store.id(p.object));
+        for (uint32_t q = 0; q < 2; ++q) {
+            const std::vector<gal::BuildEntry>& entries = p.queue[q];
+            std::string line = std::to_string(pid) + ' ' + std::to_string(q) + ' ' + std::to_string(entries.size());
+            for (const gal::BuildEntry& e : entries)
+                line += ' ' + std::to_string(type_index(gs, e.type)) + ':' + std::to_string(e.player) + ':' + std::to_string(e.start) +
+                        ':' + std::to_string(e.duration) + ':' + fbits(e.build_time) + ':' + fbits(e.remaining) + ':' +
+                        fbits(e.cost) + ':' + std::to_string(e.serial) + ':' + std::to_string(pid) + ':' + std::to_string(kNone);
+            std::string& last = queues_[{pid, q}];
+            if (key || last != line)
+                body += "Q " + std::to_string(s.global_frame) + ' ' + std::to_string(gs.frame()) + ' ' + line + '\n';
+            last = std::move(line);
+        }
+    }
+    queues_out_ << body;
 }
 
 bool PortStateTrace::finish(const std::string& reason, std::string& err) {
@@ -170,6 +207,14 @@ bool PortStateTrace::finish(const std::string& reason, std::string& err) {
     if (!out_) {
         err = "write failed: " + path_;
         return false;
+    }
+    if (queues_out_.is_open()) {
+        queues_out_ << "E " << reason << "\nend\n";
+        queues_out_.close();
+        if (!queues_out_) {
+            err = "write failed: " + queues_path_;
+            return false;
+        }
     }
     return true;
 }

@@ -524,6 +524,9 @@ public:
     // #475 (TACTICAL_COMMANDBAR_COMPONENTS "Overhead status record"): obj +0x3cc, set to 1 only when a Tactical_Bribe
     // converts the object [H]. [port] also true for a member of a bribed team container.
     bool bribed(ObjectId id) const;
+    // #1343 (0x6fb360 -> 0x392ba0(pick, 4)): the live units a Find_Weakness ability has marked (ascending id). The
+    // renderer pulses them with GameConstants.GUI_Cycle_Color.
+    void weakness_marks(std::vector<ObjectId>& out) const;
     bool tractored(ObjectId id) const;                     // CD +0x132
     bool interdicting(ObjectId id) const;
     // TRU1 t03 (legacy docs/re/TRU1_GRAVITY_FIELD.md): `id` is slowed by a gravity control field (obj +0x3a1 bit 0x40; also
@@ -553,6 +556,9 @@ public:
     // #728); the description of a specials index; the target visuals of the last kVisualKeepFrames frames
     // (record order; a host takes the entries whose serial is above the last one it saw).
     void applied_specials(ObjectId id, std::vector<AppliedSpecialView>& out) const;
+    // #1241 (presentation only): the object that acts for special `special` of `id` - Hack / Repair's Team_Member_With_Ability
+    // member, else `id` (kNoObject for an unknown id or special).
+    ObjectId special_actor(ObjectId id, uint32_t special) const;
     const SpecialAbilityDesc* special_desc(uint32_t index) const {
         return index < data_->specials.size() ? &data_->specials[index] : nullptr;
     }
@@ -1110,6 +1116,7 @@ private:
     Vec3 remote_bomb_launch(Obj& o, const SpecialAbilityDesc& s, ObjectId target);
     bool range_ok(const Obj& o, const SpecialAbilityDesc& s, ObjectId target, bool with_container = false) const;
     void heal_pass(Obj& o, const SpecialAbilityDesc& s, uint32_t frame);
+    void find_weakness_pass(Obj& o, SpecialState& sp, const SpecialAbilityDesc& s, uint32_t frame);  // #1343
     uint32_t wave_victims(Obj& o, SpecialState& sp, float radius, std::vector<ObjectId>& out);
     // an animation's timing on sim frames (§4.13). rate = clip frames per sim frame at speed 1 (clip fps / 30,
     // the sim animation's clock); count = clip frames, end = max(count - 2, 0) (where a one-shot finishes); count = 0:

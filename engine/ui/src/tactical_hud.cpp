@@ -246,6 +246,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     text_ = text;
     world_.bind(table);
     buttons_.bind(table);
+    buttons_.apply_associated_text(text);  // #698
     slot_component_.assign(48, -1);
     health_component_.assign(48, -1);
     shield_component_.assign(48, -1);
@@ -1020,8 +1021,10 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
         const uint32_t ulayer = t && t->radar_foreground && blayer + 1 < kHudLayers ? blayer + 1 : blayer;
         if (t && !t->radar_icon.empty()) {
             const float k = f.world.land ? t->radar_scale_land : t->radar_scale_space;  // Radar_Icon_Scale_*
+            // 0x26ba90 (icon record, +0x3d set): Radar_Icon_Size is a half-extent in the radar's -1..1 space, so the quad
+            // spans size x the radar's canvas size.
             const Vec2f sz = t->radar_icon_size.x > 0.0f && t->radar_icon_size.y > 0.0f
-                                 ? Vec2f{t->radar_icon_size.x * 0.5f * radar_view_.size.x * k, t->radar_icon_size.y * 0.5f * radar_view_.size.y * k}
+                                 ? Vec2f{t->radar_icon_size.x * radar_view_.size.x * k, t->radar_icon_size.y * radar_view_.size.y * k}
                                  : Vec2f{};
             // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q12, 0x35b4d0 / 0x26ba90): with Radar_Show_Facing the quad turns by
             // yaw - 90 degrees counter-clockwise (an angle of exactly 0 is not turned); Radar_Rotate_Icon shifts the UVs.
@@ -1344,7 +1347,8 @@ void TacticalHud::build_buy_buttons(const TacticalHudFrame& f) {
     static constexpr Vec2f kHitOffset{1.0f, -4.0f};     // their centre relative to the bone
     const Vec2f anchor = f.has_build_anchor ? canvas_.pixel_to_canvas(f.build_anchor_px.x, f.build_anchor_px.y)
                                             : Vec2f{0.0f, -0.5f * canvas_.height + 430.0f};
-    for (size_t i = 0; i < f.build_options.size() && i < buy_component_.size(); ++i) {
+    const size_t shown = std::min(buy_component_.size(), static_cast<size_t>(std::max(0, f.build_buttons)));  // #698
+    for (size_t i = 0; i < f.build_options.size() && i < shown; ++i) {
         const int32_t ci = buy_component_[i];
         if (ci < 0) continue;
         const HudBuildOption& o = f.build_options[i];

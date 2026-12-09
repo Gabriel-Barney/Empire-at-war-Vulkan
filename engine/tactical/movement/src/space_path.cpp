@@ -1466,7 +1466,8 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
 }
 
 V2 find_space_destination(const SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
-                          uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved) {
+                          uint32_t layer, ObjectId self, uint32_t now, std::span<const ReservedSpot> reserved,
+                          float start_radius) {
     const float clear = std::max(radius * k.occupation_radius_coefficient_space, 1.0f);
     auto is_free = [&](V2 p) {
         if (!occ.inside_box(p)) return false;
@@ -1479,8 +1480,8 @@ V2 find_space_destination(const SpaceOccupancy& occ, const MovementConstants& k,
     if (is_free(goal)) return goal;
     const V2 ad = approach_from - goal;
     const float base = length_sq(ad) > 0.0f ? heading_deg(ad) : 0.0f;
-    float r = radius * 1.34f;
-    if (r < clear) r = clear;
+    float r = (start_radius >= 0.0f ? start_radius : radius) * 1.34f;
+    if (start_radius < 0.0f && r < clear) r = clear;
     for (int ring = 0; ring < 40; ++ring, r += k.destination_search_radius_increment_space) {
         const uint32_t count = static_cast<uint32_t>(std::floor(kTwoPi * r / clear)) + 1u;
         for (uint32_t i = 0; i < count; ++i) {

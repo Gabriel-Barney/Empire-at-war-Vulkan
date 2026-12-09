@@ -81,6 +81,10 @@ enum class PhaseBucket : uint8_t {
     Terrain = 0, TerrainMesh, Fissure, Opaque, Occluded, OpaqueNonOccluding, Shadow, Water, Transparent, Lasers,
     Bloom, Heat, Count
 };
+// #733 the galactic render scenes after the background one (0x397680 picks an object's scene from its type: +0x3e
+// In_Background, +0x3f In_Midground, +0x40 In_Midforeground; else the main scene). 0x1402b6aa0 draws background,
+// midground, midforeground, then main [H]. Main = 0 is every scene hook draw inside the main scene's buckets.
+enum class SceneLayer : uint8_t { Main = 0, Midground = 1, Midforeground = 2 };
 PhaseBucket phase_bucket(materials::RenderPhase p);
 const char* phase_bucket_name(PhaseBucket b);
 
@@ -320,6 +324,10 @@ struct RecordOptions {
     bool taa = false;
     float taa_sharpen = 0.25f;  // kTaaDefaultSharpen
     float taa_weight = -1.0f;   // share of the current frame in the resolve (smaller = stronger smoothing); < 0: kTaaCurrentWeight
+    // [port] #1374 reactive mask on TAA / FSR / XeSS frames (SceneHook::draw_reactive): where small additive / weather
+    // particles drew, the TAA resolve takes the current frame and FSR / XeSS get it as their reactive / responsive mask.
+    // false: the mask stays cleared (the look before #1374). No effect when neither TAA nor an upscaler runs.
+    bool taa_reactive = true;
     // [port] BM2b: this frame's TAA step (jitter index, history, object motion) may be taken back with
     // Renderer::discard_taa_frame() before the next render() - the benchmark's fixed-frames mode draws an unsettled frame
     // again and must not let it into the history. The frame itself is drawn exactly as without the flag.
@@ -431,6 +439,7 @@ struct DrawStats {
     // [port] TAA (RecordOptions::taa): the resolve ran; this frame restarted the history (current frame only).
     bool taa = false, taa_reset = false;
     uint32_t taa_movers = 0;  // draws of the TAA velocity pass (keyed instances that moved since the last frame)
+    uint32_t taa_reactive_draws = 0;  // #1374 draws into the reactive mask (SceneHook::draw_reactive) this frame
     // [port] FSR (RecordOptions::upscaler): the frame was drawn at render_width x render_height and upscaled by FSR.
     bool fsr = false;
     bool xess = false;  // [port] the same with XeSS (RecordOptions::upscaler = Upscaler::Xess)
@@ -452,6 +461,7 @@ struct SceneHookPass {
     VkFormat color_format = VK_FORMAT_UNDEFINED, depth_format = VK_FORMAT_UNDEFINED, stencil_format = VK_FORMAT_UNDEFINED;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;  // [port] MSAA: the scene target's sample count
     uint32_t width = 0, height = 0;
+    SceneLayer layer = SceneLayer::Main;  // #733 Midground / Midforeground: the whole scene (bucket Transparent)
 };
 class SceneHook {
 public:
@@ -470,6 +480,18 @@ public:
     virtual uint32_t draw_count(PhaseBucket /*bucket*/) const { return 0; }
     virtual float draw_distance(PhaseBucket /*bucket*/, uint32_t /*index*/) const { return 0.0f; }
     virtual void draw_range(const SceneHookPass& pass, uint32_t /*begin*/, uint32_t /*end*/) { draw(pass); }
+    // #733 the hook has renderables of the midground / midforeground scene (has_layer(Main) is not asked). render() draws
+    // each such scene after the background scene and before the main one, in its own pass that clears depth first (the
+    // background scenes' depth clear, legacy docs/re/RENDER.md 1.2), with one draw() of layer `layer`, bucket
+    // Transparent. [port] with the main camera: retail draws these scenes with near 10 / far 100000 [H]; the depth is
+    // cleared after each, so only clipping at the main camera's near / far differs.
+    virtual bool has_layer(SceneLayer /*layer*/) const { return false; }
+    // [port] #1374 reactive mask (TAA / FSR / XeSS frames, RecordOptions::taa_reactive): the hook's main-scene renderables
+    // that never build up temporal history (small additive and weather particles) drawn once more into an R8 mask at the
+    // render size, after the post chain: `pass.color_format` R8_UNORM (cleared to 0; 1 = take the current frame),
+    // `pass.depth_format` the finished scene depth (read-only, no stencil attachment), one sample, bucket Transparent. The
+    // hook sets its own viewport / scissor. Returns the draws recorded (0: nothing reactive this frame).
+    virtual uint32_t draw_reactive(const SceneHookPass& /*pass*/) { return 0; }
 };
 
 // ---- Colour + depth pass helpers (dynamic rendering, sync2 barriers).

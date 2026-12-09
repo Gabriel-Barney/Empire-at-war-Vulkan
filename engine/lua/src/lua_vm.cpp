@@ -13,6 +13,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/lua/script_loader.hpp"
+#include "alamo/objects/type_remap.hpp"
 #include "vm_internal.hpp"
 
 #include "ldo.h"     // luaD_rawrunprotected (finalize_for_close)
@@ -219,13 +220,14 @@ void gc_hook(lua_State*, int end) {
     static const profile::ZoneId all = profile::register_zone("lua.gc");
     static const profile::ZoneId automatic = profile::register_zone("lua.gc.auto");
     if (!end) {
-        t_gc_start = profile::enabled() ? profile::now_ns() : -1;
+        t_gc_start = profile::enabled() || detail::slow_call_ms() > 0 ? profile::now_ns() : -1;
         return;
     }
     if (t_gc_start >= 0) {
         const int64_t ns = profile::now_ns() - t_gc_start;
         profile::add_zone_ns(all, ns);
         if (!t_gc_scheduled) profile::add_zone_ns(automatic, ns);
+        if (detail::slow_call_ms() > 0) detail::note_binding_time("<lua gc>", ns);  // ALAMO_LUA_SLOW_MS reports
     }
     t_gc_start = -1;
 }
@@ -244,6 +246,55 @@ void runaway_hook(lua_State* L, lua_Debug* ar) {
     luaL_error(L, "%s: the script ran its instruction budget without yielding and was stopped", kRunawayTag.data());
 }
 }  // namespace
+
+double slow_call_ms() {
+    static const double ms = [] {
+        const char* v = std::getenv("ALAMO_LUA_SLOW_MS");
+        return v ? std::max(0.0, std::atof(v)) : 0.0;
+    }();
+    return ms;
+}
+
+namespace {
+struct BindingTime {
+    uint64_t calls = 0;
+    int64_t ns = 0;
+};
+std::map<const char*, BindingTime>& binding_times() {
+    thread_local std::map<const char*, BindingTime> t;  // labels are static strings: the pointer is the key
+    return t;
+}
+}  // namespace
+
+void note_binding_time(const char* label, int64_t ns) {
+    BindingTime& b = binding_times()[label];
+    ++b.calls;
+    b.ns += ns;
+}
+
+std::string binding_time_report(size_t top) {
+    std::vector<std::pair<const char*, BindingTime>> v(binding_times().begin(), binding_times().end());
+    binding_times().clear();
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
+    std::string out;
+    for (size_t i = 0; i < v.size() && i < top; ++i) {
+        char line[64];
+        std::snprintf(line, sizeof line, " %.1f ms / %llu", static_cast<double>(v[i].second.ns) / 1e6,
+                      static_cast<unsigned long long>(v[i].second.calls));
+        out += std::string(out.empty() ? "" : ",") + " " + v[i].first + line;
+    }
+    return out.empty() ? "" : " [bindings:" + out + "]";
+}
+
+void log_slow_call(const SlowCallTimer& t, std::string_view what) {
+    if (const double ms = t.over(); ms > 0) {
+        char line[48];
+        std::snprintf(line, sizeof line, " %.1f ms", ms);
+        log::write(log::Level::Warn, "lua", "slow call: " + std::string(what) + line + binding_time_report());
+    } else if (slow_call_ms() > 0) {
+        binding_times().clear();
+    }
+}
 
 BudgetSave arm_script_budget(lua_State* L, int budget) {
     BudgetSave saved{lua_gethook(L), lua_gethookmask(L), lua_gethookcount(L), false};
@@ -427,7 +478,9 @@ bool LuaVm::call(std::string_view global_function, std::string* err) {
         if (err) *err = std::string(global_function) + " is not a global function";
         return false;
     }
+    const detail::SlowCallTimer slow;
     const int st = protected_call(L, 0, 0);
+    detail::log_slow_call(slow, global_function);
     if (st != 0) {
         const char* m = lua_tostring(L, -1);
         if (err) *err = m ? m : "error";
@@ -496,8 +549,30 @@ size_t LuaVm::service_threads() {
         t.started = true;
         vm.current_thread = id;
         const detail::BudgetSave saved = detail::arm_script_budget(t.co, vm.options.script_budget);  // per resume
+        if (detail::slow_call_ms() > 0) (void)detail::binding_time_report(0);  // this resume's bindings only
+        const detail::SlowCallTimer slow;
         const int st = lua_resume(t.co, nargs);
         detail::restore_script_budget(t.co, saved);
+        if (const double ms = slow.over(); ms > 0) {
+            lua_Debug where{};
+            std::string at;
+            for (int level = 1; level <= 8 && lua_getstack(t.co, level, &where) && lua_getinfo(t.co, "Sl", &where); ++level)
+                at += (at.empty() ? "" : " < ") + std::string(where.short_src) + ":" + std::to_string(where.currentline);
+            if (at.empty()) at = "returned";
+            {  // the script's own name: tostring(Script), as PGBase's debug lines print it
+                const int top = lua_gettop(vm.L);
+                lua_pushstring(vm.L, "tostring");
+                lua_rawget(vm.L, LUA_GLOBALSINDEX);
+                lua_pushstring(vm.L, "Script");
+                lua_rawget(vm.L, LUA_GLOBALSINDEX);
+                if (lua_type(vm.L, -2) == LUA_TFUNCTION && lua_pcall(vm.L, 1, 1, 0) == 0 && lua_isstring(vm.L, -1))
+                    at = std::string(lua_tostring(vm.L, -1)) + ": " + at;
+                lua_settop(vm.L, top);
+            }
+            char line[96];
+            std::snprintf(line, sizeof line, "%.1f ms", ms);
+            log::write(log::Level::Warn, "lua", "slow resume: thread " + t.function + " " + line + " (yielded at " + at + ")" + detail::binding_time_report());
+        }
         vm.current_thread = -1;
         if (st != 0) {
             const char* m = lua_tostring(t.co, -1);
@@ -768,6 +843,7 @@ bool read_vm_body(LuaVm::Impl& vm, ByteReader& r) {
     vm.save_error.clear();
     vm.touched = true;
     lua_close(old);
+    if (objects::active_type_remap()) detail::rekey_type_cache(vm.L);  // #144
     return true;
 }
 

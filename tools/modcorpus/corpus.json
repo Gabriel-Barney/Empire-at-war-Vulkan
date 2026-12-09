@@ -6,25 +6,30 @@
     "the setup's own entry wins. Keys: name, reference, space_map, land_map, campaign, skirmish_args (extra",
     "alamo_headless arguments of the skirmish runs), galactic_args, smoke_env ({VAR: value} for the smokes), blockers (the",
     "last recorded sweep's open blockers, a note the runner does not read), accept",
-    "([{blocker: regex, why, ref}]: an explained, retail-equivalent or by-design blocker that does not lower the grade)."
+    "([{blocker: regex, why, ref}]: an explained, retail-equivalent or by-design blocker that does not lower the grade; never a parity one),",
+    "parity_scenario (the tools/parity/scenarios.json id the opt-in parity stage runs for G4, with the mod's mount as --port-arg; #704 adds them)."
   ],
   "mods": {
     "1125571106": {
       "name": "Thrawn's Revenge",
-      "reference": true,
+      "reference": true, "parity_scenario": "tr_space",
       "space_map": "_MP_SPACE_FIERY",
       "land_map": "_MP_LAND_BLOOD_GULCH",
-      "campaign": "Thrawn_Empire"
+      "campaign": "Thrawn_Empire",
+      "blockers": [
+        "2026-12-07 (#698, 1125571106): G3 at main 26e96e9b (run_corpus.py --only, stages check, runs, smokes): the load report's static G3 part holds (#1401 row counts, #1402 Associated_Text, #1404 EvaluateTypeList, #1405 stub definitions are not calls), the runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91, smoke_campaign 110 of 110. G4 waits on the mod's retail probe runs (#703, the Steam fix)",
+        "2026-12-06 (#698, 1125571106): G2; space, land and galactic runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91 and smoke_campaign 110 of 110"
+      ]
     },
     "1976399102": {
       "name": "Fall of the Republic",
-      "reference": true,
+      "reference": true, "parity_scenario": "fotr_space",
       "space_map": "_MP_SPACE_TRANSITORY_TWISTS",
       "land_map": "_MP_LAND_HOTH_ECHO_BASE",
       "campaign": "Sandbox_Rimward_Republic",
       "skirmish_args": ["--human", "Rebel"],
       "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Sandbox_Rimward_Republic"},
-      "blockers": ["2026-12-05 (#699): G2; space, land and galactic runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91 and smoke_campaign 119 of 119 (the smoke closes the mod's button-less campaign-start IDD_NEUTRALIZE_HERO_DIALOG with Esc and resumes the galaxy its story paused)", "G3 is held only by the static part of the load report: 133 honour gaps (first GameObjectType.Camera_Aligned; #77 tag-ledger tickets) and binding_unconsumed EvaluateTypeList"],
+      "blockers": ["2026-12-07 (#699, 1976399102): G3 at main 26e96e9b (run_corpus.py --only, stages check, runs, smokes): the load report's static G3 part holds (#1401 row counts, #1402 Associated_Text, #1404 EvaluateTypeList, #1405 stub definitions are not calls), the runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91, smoke_campaign 112 of 112. G4 waits on the mod's retail probe runs (#703, the Steam fix)", "2026-12-05 (#699): G2; space, land and galactic runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91 and smoke_campaign 119 of 119 (the smoke closes the mod's button-less campaign-start IDD_NEUTRALIZE_HERO_DIALOG with Esc and resumes the galaxy its story paused)"],
       "accept": [
         {"blocker": "^galactic: no AI orders$",
          "why": "the sandbox starts every player at AI_Player_Control None; the GC master script switches the AI on only after the human answers its HISTORICAL_GC_CHOICE popup, which a headless AI-only run never does",
@@ -33,23 +38,27 @@
     },
     "1770851727": {
       "name": "EAW-Remake",
-      "reference": true,
+      "reference": true, "parity_scenario": "remake_space",
       "space_map": "_MP_SPACE_GEONOSIS",
       "land_map": "_MP_LAND_UTAPAU",
       "campaign": "GC_Mini_Web_Way_Imperial",
-      "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Web_Way2"}
+      "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Web_Way2"},
+      "blockers": [
+        "2026-12-07 (#700, 1770851727): G3 at main 26e96e9b (run_corpus.py --only, stages check, runs, smokes): the load report's static G3 part holds (#1401 row counts, #1402 Associated_Text, #1404 EvaluateTypeList, #1405 stub definitions are not calls), the runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91, smoke_campaign 112 of 112. G4 waits on the mod's retail probe runs (#703, the Steam fix)",
+        "2026-12-06 (#700, 1770851727): G2; space, land and galactic runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91 and smoke_campaign 112 of 112 (the planet encyclopedia step aims at revealed planets: the Web Way opens with Agamar_WW unrevealed)"
+      ]
     },
     "1463042552": {
       "name": "Star Wars: Age of Legends",
-      "reference": true,
+      "reference": true, "parity_scenario": "aol_space",
       "space_map": "_MP_SPACE_GEONOSIS",
       "land_map": "_MP_LAND_UTAPAU",
       "campaign": "Sandbox_Balance_New_Republic",
       "smoke_env": {"ALAMO_SMOKE_CAMPAIGN_SET": "Sandbox_Balance", "ALAMO_SMOKE_SKIRMISH_FACTION": "1"},
       "blockers": [
-        "2026-12-05 (#701, 1463042552): runs pass (space / land / galactic 0 Lua errors, 4-worker equal); grade G1 on the smokes with smoke_env picking a real faction (row 1, New_Republic) and the Sandbox_Balance set: row 0 of the mod's faction list is the Faction_Header_Major_Powers heading (playable, no units), and the default campaign row starts Sandbox_Historical_Rebel as Hostile",
-        "smoke_skirmish 65 of 91: 'right-click an enemy' times out at battle start on _MP_SPACE_GEONOSIS (no enemy hull in view / known to the local player yet); attract hulls: 8 of 24 nose-first, 11 sideways (#696)",
-        "smoke_campaign 45 of 104: the first attacked battle (1 X-wing vs 2 Viragos at Transitory Mists) ends before 'attack routed into the battle' sees it (IDD_BATTLE_END_DIALOG already open); smoke flow timing on this mod's tiny opening fleets",
+        "2026-12-07 (#701, 1463042552): G3 at main 26e96e9b (run_corpus.py --only, stages check, runs, smokes): the load report's static G3 part holds (#1401 row counts, #1402 Associated_Text, #1404 EvaluateTypeList, #1405 stub definitions are not calls), the runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91, smoke_campaign 112 of 112. G4 waits on the mod's retail probe runs (#703, the Steam fix)",
+        "2026-12-06 (#701, 1463042552): G2; space, land and galactic runs pass (0 Lua errors, 4-worker equal), smoke_skirmish 91 of 91 and smoke_campaign 112 of 112. smoke_env picks a real faction (row 1, New_Republic) and the Sandbox_Balance set: row 0 of the mod's faction list is the Faction_Header_Major_Powers heading (playable, no units), and the default campaign row starts Sandbox_Historical_Rebel as Hostile",
+        "the smokes pass with notes, not port gaps: the space skirmish opens with no enemy the local player sees (the attack checks are skipped), the first campaign battle (1 X-wing vs 2 Viragos) ends before the unit steps, and the AI can destroy the fleet the galactic move picked (another one moves)",
         "the mod's Data/Scripts/AI/SpaceMode/BuildStructureSpace.lua starts with a UTF-8 BOM and does not compile, a tactical AI script error outside the Lua error count (docs/MODS.md: retail's Lua does not skip a BOM either): a mod-data fault, not a port blocker",
         "the static honour gaps (#77 tag-ledger tickets)"
       ],

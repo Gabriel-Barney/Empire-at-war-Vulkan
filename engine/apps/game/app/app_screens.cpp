@@ -56,14 +56,16 @@ void App::sync_exclusive_fullscreen() {
     if (want) std::printf("video: exclusive full screen %s\n", sc_.exclusive() ? "on" : ctx_.caps().full_screen_exclusive ? "refused" : "not offered by the driver");
 }
 
+void App::on_focus_lost() {
+    win_.set_cursor_locked(false);
+    router_.reset();
+    space_focus_latch_.reset();
+    focus_selection_requested_ = false;
+    if (bview_.active()) bview_.camera().clear_transient_state();
+}
+
 void App::on_activation_changed() {
-    if (!win_.app_active()) {
-        win_.set_cursor_locked(false);
-        router_.reset();
-        space_focus_latch_.reset();
-        focus_selection_requested_ = false;
-        if (bview_.active()) bview_.camera().clear_transient_state();
-    }
+    if (!win_.app_active()) on_focus_lost();
     if (window_mode_ != ui::WindowMode::Fullscreen || !live_input()) return;
     if (!win_.app_active()) {
         fullscreen_restore_device_ = display_device_name(win_.native_handle());
@@ -109,6 +111,13 @@ void App::open_buy_units(const SessionSpec& spec) {
         spec.skirmish_options.set ? spec.skirmish_options : sim::skirmish_option_defaults(data_.db.constants());
     if (!opts.starting_units && !spec.attract && !spec.skirmish_hop) {
         std::printf("skirmish buy screen skipped: free starting units off, the slots start without forces\n");
+        if (!start_session(spec)) open_main_menu();
+        return;
+    }
+    // [port rule, Gabriel 2026-12-08: the buy screen is a vanilla-only port feature] with a mod layer (MODPATH= / STEAMMOD=)
+    // the skirmish starts as retail's does, from the mod's default starting forces (Thrawn's Revenge has no such screen).
+    if (data_.vfs && vfs::has_mod_layer(*data_.vfs) && !spec.attract && !spec.skirmish_hop) {
+        std::printf("skirmish buy screen skipped: a mod is loaded, the slots start with their default forces\n");
         if (!start_session(spec)) open_main_menu();
         return;
     }
@@ -1749,17 +1758,16 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     ui::SabotageFrame sf;
     frame_of(sf, show && kind == galactic::kSpecialSabotage);
     sf.planet = planet_id;
-    sf.title = pd.title;
-    sf.subtitle = pd.subtitle;
-    sf.steal_text = pd.hero;
+    sf.subtitle = pd.sabotage_building;  // #318: bm_title stays empty
+    sf.steal_text = pd.sabotage_description;
     sf.targets = pd.sabotage;
     sabotage_.build(sf);
     ui::CorruptionFrame cf;
     frame_of(cf, show && kind == galactic::kSpecialCorruption);
     cf.planet = planet_id;
-    cf.planet_title = pd.subtitle;
-    cf.planet_subtitle = pd.title;
-    cf.defiler_text = pd.hero;
+    cf.planet_title = pd.title;        // #318 (0x1403c6eb0 [H]): TEXT_CORRUPTION_TITLE, then the planet's name
+    cf.planet_subtitle = pd.subtitle;  // the defiler lines stay empty in choice mode
+    cf.requirement_label = pd.corruption_requirement;
     cf.options = pd.corruption;  // P4 host: requirement n/m rows, enabled by corruption_requirements (all four checks)
     corrupt_tips_.clear();
     for (const ui::CorruptionOption& o : pd.corruption) corrupt_tips_.push_back(o.tooltip);

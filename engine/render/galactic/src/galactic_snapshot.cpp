@@ -47,7 +47,12 @@ void GalacticTypeTable::build(const GameObjectTypes& types) {
         const float lb = types.get_float(t, "LOD_Bias");
         ti.lod_bias = std::isfinite(lb) && lb >= 0.0f ? lb : kDefaultLodBias;
         ti.in_background = yes(data::trim(type_text(types, t, "In_Background")));
+        ti.in_midground = yes(data::trim(type_text(types, t, "In_Midground")));
+        ti.in_midforeground = yes(data::trim(type_text(types, t, "In_Midforeground")));
         ti.loop_idle = yes(data::trim(type_text(types, t, "Loop_Idle_Anim_00")));
+        // ledger: consumes GameObjectType.Exclude_From_Distance_Fade
+        ti.no_distance_fade = types.get_bool(t, "Exclude_From_Distance_Fade") ||
+                              yes(data::trim(type_text(types, t, "Exclude_From_Distance_Fade")));
         const std::string rate(data::trim(type_text(types, t, "Idle_Anim_00_Rate_Mod")));
         if (!rate.empty()) {
             const float r = std::strtof(rate.c_str(), nullptr);
@@ -428,6 +433,7 @@ void apply_galactic_route_owners(const galactic::GalacticSim& sim, int32_t playe
     std::vector<uint32_t> masks;
     sim.all_visibility_masks(player, masks);
     std::vector<uint8_t> seen(snap.planets.size(), 0);
+    const galactic::GalacticSim::QueryScan scan(sim);  // one auto-spy holder scan for every planet (TR frame time)
     for (size_t i = 0; i < snap.planets.size(); ++i)
         if (snap.planets[i].flags & kGalPlanet) {
             const uint32_t vm = i < masks.size() ? masks[i] : 0u;

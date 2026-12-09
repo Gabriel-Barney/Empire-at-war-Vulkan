@@ -7,10 +7,12 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "alamo/ai/ai_context.hpp"
@@ -323,6 +325,8 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     int64_t eval_count = 0;  // perception evaluations (diagnostic)
     uint64_t eval_batched = 0;  // #635: of them, batched goal-candidate values (diagnostic)
     std::vector<uint8_t> eq_concurrent;  // #635: per equation 0 unknown, 1 visiting, 2 concurrent, 3 serial only
+    // per equation, 1 = neither it nor a function it calls draws '#' (the resolver's function memo); built with the set
+    std::vector<uint8_t> eq_random_free;
     // sp4a (S7): the "~ eval pos / nonpos <fn>" counters of `stats` per equation id, for the last name spelling evaluated
     // with that id (the keys keep the caller's spelling, as before); std::map nodes are stable and `stats` is never erased.
     struct EvalStatSlot {
@@ -359,6 +363,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // changed player). The stagger ordinal comes from cfg.players, which must already list the player.
     std::unique_ptr<PlayerAi> make_player(int32_t player, const AiPlayerTypeDef* type, int32_t difficulty,
                                           std::vector<std::string>* diagnostics);
+    void on_retreat(ObjectHandle sender);  // retreat signal 0x1b -> the TF handler 0x6cf810
     void install_sim_hooks();          // the income / production-service / installment hooks (once, first AI player)
     void retire_player(int32_t player);  // ends the player's plans, PotentialPlans and free-store moves
     const gal::TypeInfo* type_info(uint32_t t) const { return t < sim.rules().types.size() ? &sim.rules().types[t] : nullptr; }
@@ -436,8 +441,25 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // references) runs no Lua and draws nothing from the synced RNG ('#' reseeds its own LCG per evaluation), so goal
     // candidates may evaluate it on any thread. Serial, memoised per equation.
     bool concurrent_equation(uint32_t e);
+    void build_random_free();  // eq_random_free
+    std::span<const uint8_t> random_free();  // eq_random_free, built on first use
+    // The FindTarget memo's and the resolver's function memo's guard: both are cleared when the frame, the resolver's
+    // epoch() or target_memo_fingerprint() changed since the last call.
+    void memo_guard();
     // evaluate_id of such an equation without its bookkeeping: const, any thread, the leaf cache's hits not counted.
     bool evaluate_concurrent(int32_t self, int32_t opponent, uint32_t e, int32_t target, double& out) const;
+    // ... and whether the value may be reused until the frame or the resolver's epoch changes (CachedProbe).
+    bool evaluate_concurrent(int32_t self, int32_t opponent, uint32_t e, int32_t target, double& out, bool& reusable) const;
+    // find_target's batched values that may be reused (evaluate_concurrent's `reusable`), per (equation, self, opponent,
+    // target), for one frame and resolver epoch: Thrawn's Revenge's free store asks for the same values ~180 times in one
+    // tick. Not saved or hashed (a re-evaluation gives the same value and, uncounted, changes nothing).
+    std::map<std::tuple<uint32_t, int32_t, int32_t, int32_t>, double> target_memo;
+    int64_t target_memo_frame = -1;
+    uint64_t target_memo_epoch = 0;
+    uint64_t target_memo_state = 0;  // target_memo_fingerprint() when filled
+    // What the probe's frame-stable uncached tokens read (frame_stable_token): each planet's owner, starbase level,
+    // starbase limit and surface, and the players' factions.
+    uint64_t target_memo_fingerprint() const;
     // evaluate_id's bookkeeping for a batched value (serial, visit order); a failure is evaluated again, uncounted, for
     // its diagnostic site.
     void evaluated_batched(int32_t self, int32_t opponent, uint32_t e, const std::string& fn, int32_t target, bool ok, double value);
@@ -446,6 +468,10 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     bool script_evaluate(const EvalContext& c, std::string_view name, std::span<const Param> params, double& out);
     std::vector<ObjectHandle> player_units(int32_t p) const;
     uint32_t fleet_of_unit(ObjectHandle u) const;
+    // [port] while set: fleet_of_unit's answers (sim.fleet_containing's: the first alive fleet holding the unit), taken
+    // once while no fleet changes (auto_land_free_units, which asks for every free unit; Thrawn's Revenge: hundreds of
+    // fleets). Null: ask the sim.
+    const std::unordered_map<uint64_t, uint32_t>* fleet_memo = nullptr;
     PlanetIndex planet_of_unit(ObjectHandle u) const;
     bool on_surface(ObjectHandle u) const { return fleet_of_unit(u) == gal::kNoFleet && planet_of_unit(u) != kInvalidPlanet; }
     bool tf_owns(ObjectHandle u) const;
@@ -472,6 +498,9 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // the path finder's node order as a rank per planet row (galactic_ai.cpp); rebuilt lazily (static data).
     std::vector<uint32_t> node_rank;
     std::span<const uint32_t> planet_node_rank();
+    // ai_stage_flood's adjacency in that node order, built with node_rank (static data).
+    StageAdjacency stage_adj;
+    const StageAdjacency& stage_adjacency();
     bool can_build_at(int32_t player, uint32_t type, PlanetIndex p) const { return galactic_ai_can_build(sim, player, type, p); }
     // Ground structure slots (A2 f t01): the slot max 0x372740 = planet data +0x230, seeded from the planet type's
     // Special_Structures_Land (+0x92C) (AI_GALACTIC_TOKENS MaxStructureSlots, STRATEGIC_GAPS §1 step 18) [H];
@@ -485,9 +514,10 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // The galactic perception target list (legacy docs/re/AI_GALACTIC.md "Galactic perception target list"): one entry per planet, no
     // scenery rows (Galaxy_Core_Art_Model) (legacy docs/re/BKG1_RE_ANSWERS.md B.9 / B.10: Init seeds E with S x 12 in HotM) [H].
     // Retail's order is GOM category-3 order = the planet rows in reverse; FindTarget walks it so (find_target). The goal
-    // walk keeps the rows in forward order [port]: with retail's walk order the port's stable Commit sort
-    // breaks desire ties differently from retail's std::sort 0x720eb0 (unstable above 32 entries, legacy docs/re/AI_GALACTIC.md
-    // "Commit" step 2), and the hotm_galactic parity metrics got worse (B.10). Computed on each call (no shared cache).
+    // walk keeps the rows in forward order [port], also with retail's source order and Commit sort in place (#444,
+    // docs/re/GOAL_PASS_ORDER.md §2): with the forward walk the port's Underworld starts its first Deploy_Saboteur at
+    // Corellia on frame 103 and its next at Naboo on 397, as retail's Lua plan records show in every HotM capture; the
+    // reverse walk starts at MonCalimari and moves 7 hotm_galactic metrics to FAIL. Computed on each call (no shared cache).
     uint32_t target_list_size() const {
         uint32_t n = 0;
         for (const gal::PlanetState& p : sim.planets()) n += p.is_planet ? 1u : 0u;
@@ -657,6 +687,8 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
         return false;
     }
     bool unit_safe(ObjectHandle unit) override;
+    // #446: a company with a Company_Transport_Unit is the transport object in retail (ai_bridge.hpp).
+    int unit_is_transport(ObjectHandle unit) override { return store.alive(unit) && sim.is_company_transport(unit) ? 1 : -1; }
     bool free_store_move(int32_t script, ObjectHandle unit, const lua::AiArg& destination) override;
     int32_t find_target(int32_t script, const lua::AiFindTargetRequest& r) override;
     int32_t find_stage_area(int32_t, const lua::AiArg& player, const lua::AiArg& target, const lua::AiArg&) override;
@@ -727,6 +759,16 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     void slice_begin() override { stage_view_valid = false; }
     void slice_end() override { stage_view_valid = false; }
     const std::vector<PlanetIndex>& stage_list(PlanetIndex target, int level);
+    // The flood's view inside a proposal slice: built at the slice's first rebuild and kept until slice_end(). The
+    // slice does not change the galaxy, so every rebuild in it would build the same view (a slice that expires a
+    // whole level's lists rebuilds hundreds). Outside a slice every rebuild builds its own.
+    bool in_slice = false;
+    std::optional<gal::PlayerView> slice_view;
+    void slice_begin() override { in_slice = true; }
+    void slice_end() override {
+        in_slice = false;
+        slice_view.reset();
+    }
     // Slot 6 (0x664450) with no exclude / include list: level 4 -> the target; level > 5 or an empty list -> none
     // (kInvalidPlanet); else list[0].
     PlanetIndex stage_of(PlanetIndex target, int level);

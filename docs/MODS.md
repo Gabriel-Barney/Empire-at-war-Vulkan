@@ -432,14 +432,31 @@ One grade per mod and per stack; each includes the ones below it. The rules live
 | G1 | Loads | 0 errors |
 | G2 | Runs | Space and land skirmish (3000 ticks, workers 0 and 4, CRC logs equal) and one galactic campaign (9000 ticks): exit 0, no timeout, AI orders and decisions, no Lua error beyond documented retail ones. A mod with no map of a kind has that run "n/a" |
 | G3 | Plays | G2, the hidden smokes pass, and the report's `grade.g3_static` holds: no honour gap, binding gap, missing reward or token, asset reject or unconfirmed salvage in the mod's own content |
-| G4 | Matches | G3, and retail differential checks agree (tier-1 rules exact, tier-2 metrics within the distribution). Needs retail runs; never given by the tools |
+| G4 | Matches | G3, and retail differential checks agree (tier-1 rules exact, tier-2 metrics within the distribution): the mod's parity harness scenario passes against that mod's retail probe runs. Given only by a sweep with the opt-in `parity` stage |
 
 What lowers a grade: an error gives G0; an honour gap, `asset_rejected`, `binding_unconsumed`, `reward_missing` or
 `token_missing` in content the mod uses keeps it below G3; a retail-equivalent finding never lowers it. The load report
-supplies G0 / G1 and the static G3 part; the corpus runner adds the runs (G2) and smokes (G3). A sweep that skipped runs
-gives at most G1, one that skipped smokes at most G2. `tools/modcorpus/corpus.json` may list per-setup accepted
-blockers (a regex with a `why` and a reference) that are retail-equivalent or by the mod's design; they are reported
-under `accepted` and do not lower the grade.
+supplies G0 / G1 and the static G3 part; the corpus runner adds the runs (G2), smokes (G3) and parity (G4). A sweep
+that skipped runs gives at most G1, one that skipped smokes at most G2, one without the `parity` stage at most G3.
+`tools/modcorpus/corpus.json` may list per-setup accepted blockers (a regex with a `why` and a reference) that are
+retail-equivalent or by the mod's design; they are reported under `accepted` and do not lower the grade. A parity
+blocker is never accepted: G4 is the retail agreement itself.
+
+G4 comes from the corpus runner's `parity` stage (`--stages check,runs,smokes,parity`). For a setup that is G3 without
+it and has a `parity_scenario` in `corpus.json`, the stage runs `tools/parity/parity_harness.py run --scenario <id>`
+with the mod's mount as `--port-arg` and the retail runs from `--parity-refs` (default `ALAMO_Q2_TRACES`). Exit 0 gives
+G4. Anything else keeps the setup at G3 with the reason as its blocker: metrics out of tolerance, the scenario's retail
+references missing (exit 77), or no scenario. Each reference mod has one scenario, a space skirmish on its corpus
+space map: `tr_space`, `fotr_space`, `remake_space` and `aol_space` (#704). The harness mounts the scenario's mod
+(`STEAMMOD=<id>`) unless the corpus runner passes the setup's own mount. Their retail runs come from
+`tools/parity/mod_refs.py` (#703): `plan` prints the legacy probe kit's command for one run, with the mod mounted and the
+menus set by hand; `run` repeats it and writes `add_refs.cmd`, which records the complete runs on the scenario. Until
+those runs are recorded, the scenarios skip (exit 77). `parity_harness.py run --port-only --seeds N --scenario <id>`
+runs the port side alone and needs no retail runs. It checks that every seed finishes and that both slot factions report
+every metric family. It also checks that the first seed's final CRC matches the same seed run with `--workers 1`. It
+reports each metric's spread over the seeds. The harness reads the slot factions from the trace's own human and AI
+flags, so a mod's factions are reported under the names the scenario gives them (Age of Legends: `New_Republic` and
+`Galactic_Empire`, set with the scenario's `ai`).
 
 ### Reference set
 
@@ -609,8 +626,9 @@ blocks G3.
 - **Runner**: `tools/modcorpus/run_corpus.py` (Python, standard library, `-I`) discovers setups through
   `alamo_mod_check --list-mods`, and per setup (cached while the content hash and build are unchanged) runs the load
   report, the space and land skirmishes on workers 0 and 4 with `--compare`, one galactic campaign, and the hidden
-  smokes (`--stages check,runs,smokes`; `--asan` adds sanitizer runs). Results go to `logs/modcorpus/<date>/`. It exits
-  non-zero when a grade drops against the baseline and names the first new blocker. `--list` prints the detected set.
+  smokes (`--stages check,runs,smokes`; `--asan` adds sanitizer runs; the opt-in `parity` stage adds the G4 check).
+  Results go to `logs/modcorpus/<date>/`. It exits non-zero when a grade drops against the baseline and names the first
+  new blocker. `--list` prints the detected set.
 
 ### Determinism with mods
 
@@ -637,7 +655,7 @@ against the game's, and conflict warnings (two total conversions, a submod above
 |---|---|
 | FoC mods only | Base-EaW mods are detected and refused with the reason (G0); the heuristic alone only warns |
 | Retail squadrons | Squadrons use retail's `Squadron_Units` lists and prices for base FoC and mods; no resize or price scaling |
-| Load anyway | A save from another mod version may load when its saved state still reads against the current data: in practice the type list is unchanged and every referenced faction and script exists. A save whose type list gained or reordered types is refused (a remap by name is #144, out of focus). The session is marked; continuing it is not supported (narrowed 2026-11-22 to what is built) |
+| Load anyway | A save from another mod version may load when its saved state still reads against the current data: in practice the type list is unchanged and every referenced faction and script exists. A save whose type list gained or reordered types is refused (a remap by name is #144). The save keeps its type names (session descriptor version 3), so the refusal names a type the save has and the current data lacks. The session is marked; continuing it is not supported (narrowed 2026-11-22 to what is built) |
 | Element tags carry no behaviour | Everywhere; base-FoC golden moves are approved once the change is shown to match retail |
 | Broken art matches retail | Salvage where retail draws, nothing where retail shows nothing, always reported; `--strict` lists every defect |
 | Corpus and target | The installed mods and their stacks; G3 on every installed setup, G4 on the reference set |
@@ -648,8 +666,9 @@ against the game's, and conflict warnings (two total conversions, a submod above
 
 ## Checklist run
 
-The checklist above, for every installed mod and stack, is automated by the corpus runner. The block between the
-markers is generated; do not edit it by hand. Per-setup results, command output and load reports stay in
+The checklist above, for every installed mod and stack, is automated by the corpus runner. A sweep that should name G4
+adds the `parity` stage: `run_corpus.py --stages check,runs,smokes,parity --write-md --md docs/MODS.md`. The block
+between the markers is generated; do not edit it by hand. Per-setup results, command output and load reports stay in
 `logs/modcorpus/<date>/`.
 
 <!-- modcorpus:begin -->

@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/type_remap.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/space_fields.hpp"
 #include "alamo/tactical/abilities/special_weapons.hpp"
@@ -319,7 +320,7 @@ bool AbilitySystem::read(ByteReader& r) {
     for (SpawnRequest& s : spawns) {
         s.serial = r.u32();
         const uint8_t purpose = r.u8();
-        s.object_type = r.i32();
+        s.object_type = read_type_index_i32(r);  // #144: through the active remap
         s.position = get_vec3<Vec3>(r);
         s.facing = get_vec3<Vec3>(r);
         s.owner = r.i32();

@@ -14,6 +14,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/galactic/bitset.hpp"
 #include "alamo/objects/object_store.hpp"
+#include "alamo/objects/type_remap.hpp"
 
 namespace alamo::ai::save {
 
@@ -139,6 +140,31 @@ inline bool get_bitset(ByteReader& r, galactic::Bitset& out) {
     return true;
 }
 
+// #144: a saved object type index, read through the active TypeRemapScope; a type the current data lacks fails the read.
+// -1 (an i32 "none") and 0xFFFFFFFF read as themselves.
+template <class T>
+T get_type(ByteReader& r) {
+    const uint32_t t = objects::read_type_index(r);
+    if (t == objects::kRemapGone) r.fail();
+    return static_cast<T>(t);
+}
+template <class T>
+bool get_type_vec(ByteReader& r, std::vector<T>& out) {
+    const uint32_t n = count(r, 4);
+    std::vector<T> v;
+    v.reserve(n);
+    for (uint32_t i = 0; i < n && r.ok(); ++i) v.push_back(get_type<T>(r));
+    if (!r.ok()) return false;
+    out = std::move(v);
+    return true;
+}
+// The saved type list is ours: under a TypeRemapScope its count is the map's and the digest (made from the saved data)
+// is not compared, since the loader matched the lists by name; without one, the count and the digest are ours.
+inline bool saved_types_match(uint32_t saved_count, uint64_t saved_digest, size_t our_count, uint64_t our_digest) {
+    if (const auto* m = objects::active_type_remap()) return saved_count == m->size();
+    return saved_count == our_count && saved_digest == our_digest;
+}
+
 // Rejects the data (r.fail()) and returns false: semantic checks of the readers.
 inline bool bad(ByteReader& r) {
     r.fail();
@@ -192,6 +218,15 @@ public:
     template <class U, class T>
     void field_as(const T& v, In in = In::Both) {  // a wider in-memory value saved as U
         if (in != In::Hash) put<U>(w_, static_cast<U>(v));
+    }
+    // #144: an object type index (u32 / i32) or a list of them: written as the plain field.
+    template <class T>
+    void type(const T& v, In in = In::Both) {
+        field(v, in);
+    }
+    template <class T>
+    void types(const std::vector<T>& v, In in = In::Both) {
+        vec(v, in);
     }
     template <class E>
     void enumeration(const E& e, E /*max*/, In in = In::Both) {
@@ -254,6 +289,14 @@ public:
     template <class U, class T>
     void field_as(T& v, In in = In::Both) {
         if (in != In::Hash) v = static_cast<T>(get<U>(r_));
+    }
+    template <class T>
+    void type(T& v, In in = In::Both) {  // #144: through the active remap
+        if (in != In::Hash) v = get_type<T>(r_);
+    }
+    template <class T>
+    void types(std::vector<T>& v, In in = In::Both) {
+        if (in != In::Hash) get_type_vec(r_, v);
     }
     template <class E>
     void enumeration(E& e, E max, In in = In::Both) {  // a value past `max` is invalid data
@@ -320,6 +363,14 @@ public:
     void field_as(const T& v, In in = In::Both) {
         if (in != In::Save) h_.value(static_cast<U>(v));
     }
+    template <class T>
+    void type(const T& v, In in = In::Both) {
+        field(v, in);
+    }
+    template <class T>
+    void types(const std::vector<T>& v, In in = In::Both) {
+        vec(v, in);
+    }
     template <class E>
     void enumeration(const E& e, E /*max*/, In in = In::Both) {
         if (in != In::Save) h_.u8(static_cast<uint8_t>(e));
@@ -375,6 +426,19 @@ constexpr auto pair_fields(In in) {
     return [in](auto& ar, auto& p) {
         ar.field(p.first, in);
         ar.field(p.second, in);
+    };
+}
+// #144: pair elements whose first / second is an object type index.
+constexpr auto type_first_pair(In in) {
+    return [in](auto& ar, auto& p) {
+        ar.type(p.first, in);
+        ar.field(p.second, in);
+    };
+}
+constexpr auto type_second_pair(In in) {
+    return [in](auto& ar, auto& p) {
+        ar.field(p.first, in);
+        ar.type(p.second, in);
     };
 }
 

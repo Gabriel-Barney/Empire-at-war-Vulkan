@@ -31,6 +31,8 @@ inline bool version(ByteReader& r, uint32_t want) {
 // byte layout.
 using ai::save::count;
 using ai::save::get;
+using ai::save::get_type;      // #144
+using ai::save::get_type_vec;
 using ai::save::get_handle;
 using ai::save::get_vec;
 using ai::save::min_size;
@@ -77,6 +79,9 @@ using ai::save::handle_each;
 using ai::save::In;
 using ai::save::Of;
 using ai::save::pair_fields;
+using ai::save::saved_types_match;  // #144
+using ai::save::type_first_pair;
+using ai::save::type_second_pair;
 using ai::save::visit_each;
 
 // The shared archives, declared in this namespace so a visit(archive, record) call finds the records' field lists here.
@@ -126,7 +131,7 @@ inline constexpr size_t kPickBytes = 4 + 1 + 4 + 4 + 4;  // lower bound (skai t1
 
 template <class Ar, Of<TacticalPpPick> R>
 void visit(Ar& ar, R& k) {
-    ar.field(k.type);
+    ar.type(k.type);  // #144
     ar.enumeration(k.source, PpSource::Produce);
     ar.field(k.ref);
     ar.field(k.tf);

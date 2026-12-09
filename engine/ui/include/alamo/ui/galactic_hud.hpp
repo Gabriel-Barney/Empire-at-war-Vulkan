@@ -79,6 +79,10 @@ struct GalacticPlanetStack {
     // {fleet, planet}; on an organiser fleet pad -> FleetManagement merge; on the land pad -> land (only at the selected
     // planet). Land-forces entries are click-only.
     uint32_t fleet = 0;
+    // #1477 / #1478 (0x2efb40 counts every fleet in a slot, 0x3f9370): the local player's other slot-0 fleets at this
+    // planet, drawn in this one button with `fleet`. A click selects them all; a drag first merges them into `fleet`
+    // (FleetManagement op 3), as retail's drag handlers 0x3d02e0 / 0x3d1490 consolidate slot 0 through 0x3d5050.
+    std::vector<uint32_t> merged_fleets;
     // GALAXY_MAP_PRESENTATION §1.4 (0x3df060): the button's colour is white and its secondary colour the owner faction's.
     // [M] drawn as a tint of the pancake stack texture (the rim is grey / white art; the unit icon and the badges stay
     // white). Host: the owner's Factions.xml <Color> (which faction field the original reads is not traced).
@@ -171,6 +175,8 @@ struct GalacticFleetSlot {
     // TACTICAL_SUPER_WEAPON flag [M]): a drop on the header pad is refused.
     bool lead = false;
     bool no_lead = false;
+    // #1083 garrison board only: the unit is not the local player's (0x3e3a20 disables its Pad_NN); own units drag.
+    bool foreign = false;
 };
 // One fleet in orbit at the selected planet, as the organiser sees it (legacy docs/re/UI.md §7.2). The HUD, not the host, decides which
 // of the three panes q1 / q2 / q3 it fills, from `slot`, `enemy` and the planet's GalacticPlanetInfo::orbit_local; the
@@ -216,7 +222,8 @@ struct GalacticBuildOption {
 };
 // HudObjective: tactical_hud.hpp.
 // One g_special_ability row (CommandBarComponents: TextButton beside the planet): the dragged fleet's ability kind at
-// that planet (#455, retail 0x3eb200 [H]). Retail never disables a row.
+// that planet (#455, retail 0x3eb200 [H]). Retail never disables a row; its frame and icon are tinted orange (f7,aa,46)
+// (#318).
 // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q2): a planet's label class from its ground structure count: below
 // Num_Structures_For_Medium_Planet_Name 0, below Num_Structures_For_Large_Planet_Name 1, else 2.
 constexpr int32_t planet_label_class(size_t structures, int32_t medium, int32_t large) {
@@ -370,7 +377,8 @@ struct GalacticHudFrame {
     // ground company contents or count, 0x50b970 / 0x50ba40). One unit per pad (`garrison[k]` -> Pad_k, no stacking): its
     // "big_" + Icon_Name art when the atlas has it, else the icon; "i_button_unknown.tga" unless `garrison_known`
     // (GroundCompanyContents). Host: the planet's surface units allied with its owner, [port] in surface order (retail
-    // keeps a per-unit pad index). [port] the pads are not drag sources.
+    // keeps a per-unit pad index). A known pad of a local player's unit (GalacticFleetSlot::foreign false) is a land drag
+    // source, as a land_fleet_NN pad; the others are not (0x347b20 disables them).
     std::span<const GalacticFleetSlot> garrison;
     bool garrison_shown = false, garrison_known = false;
     bool paused = false;        // [port: Gabriel] b_play_pause look; a click emits pause_event(!paused) (orders.hpp)
@@ -405,6 +413,7 @@ struct GalacticHudFrame {
     bool advisor_alpha = true;
     Vec2f advisor_offset{0.0f, 200.0f};  // #725 advisor_movie_offset (CB_Movie_Offset + Commandbar_Offset)
     Rgba8 advisor_color{255, 255, 255, 255};  // #734 CB_Movie_Color (HudConstants::cb_movie_color)
+    int32_t build_buttons = 26;  // #698 the build pads filled: the first b_Create_%02d (HudConstants::strategic_build_buttons)
     // §5.1 build tab shown (the pads' colour follows each option's `space`); informational.
 };
 
@@ -472,6 +481,7 @@ struct GalacticDrag {
     uint32_t over_slot_planet = 0, over_slot_fleet = 0;  // that slot's planet / fleet (0 = empty slot)
     int32_t layers = 0;          // map fleet: pancake layers drawn under the dragged icon (Drag_Back)
     Rgba8 tint{};                // map fleet: its pancake's owner tint (GalacticPlanetStack::owner_color)
+    std::vector<uint32_t> merged_fleets;  // map fleet: GalacticPlanetStack::merged_fleets, merged into `fleet` ahead of a drop's order
     // #763 (docs/re/COMMAND_BAR_DRAG.md "Ctrl-drag of a stack"): the dragged pad's units (an organiser stack's members,
     // else the one unit), its text (the count), its Stackable and Can_Drag_Stack flags; and +0x7dd, Ctrl held && the
     // pad's Can_Drag_Stack, set each frame of the drag. The drop reads Ctrl as it is then (HUD +0x21a9).
@@ -567,20 +577,26 @@ int32_t galactic_planet_at(std::span<const GalacticPlanetScreen> planets, float 
 // port draws and clicks on that one mapping (maintainer decision 2026-11-25), whatever the planets' spread.
 inline constexpr float kGalacticRadarHalfX = 380.0f;
 inline constexpr float kGalacticRadarHalfY = 460.0f;
+// [port] A galaxy wider than that extent (Thrawn's Revenge: x -746..1497, y -1393..1071 in KnownLarge) would show only the
+// planets near the middle; the retail TR capture shows every planet on the radar, so retail's blip draw is not the fixed
+// extent there (it is not traced). Then the mapping is centred on the planets' bounding box and widened, in the fixed
+// extent's 380 : 460 shape, until every planet lies inside 95% of the round radar. Every FoC galaxy fits the fixed extent,
+// which stays as it is (#575).
 struct GalacticRadarFit {
     float half_x = 0.0f, half_y = 0.0f;  // half extents; 0: no planets, no mapping
     float z = 0.0f;                      // the planets' mean height (the camera footprint's plane)
+    Vec2f center{};                      // galaxy point at the radar's centre (the origin unless widened)
     Vec2f to_canvas(Vec2f at, Vec2f size, float wx, float wy) const {
-        return {at.x + wx / half_x * 0.5f * size.x, at.y + wy / half_y * 0.5f * size.y};
+        return {at.x + (wx - center.x) / half_x * 0.5f * size.x, at.y + (wy - center.y) / half_y * 0.5f * size.y};
     }
     Vec2f to_world(Vec2f at, Vec2f size, Vec2f c) const {
-        return {(c.x - at.x) / (0.5f * size.x) * half_x, (c.y - at.y) / (0.5f * size.y) * half_y};
+        return {center.x + (c.x - at.x) / (0.5f * size.x) * half_x, center.y + (c.y - at.y) / (0.5f * size.y) * half_y};
     }
     bool mapped() const { return half_x > 0.0f && half_y > 0.0f; }
     // [port] whether a galaxy point gets a blip: inside the extent. Retail's blip draw is not traced; a point outside would
     // draw over the HUD around the radar. Every FoC Galactic_Position lies inside (|x| <= 300, |y| <= 370; checked
     // 2026-11-26), so only a mod galaxy wider than the extent differs (tier 1 for that mod, a known gap).
-    bool shows(float wx, float wy) const { return std::fabs(wx) <= half_x && std::fabs(wy) <= half_y; }
+    bool shows(float wx, float wy) const { return std::fabs(wx - center.x) <= half_x && std::fabs(wy - center.y) <= half_y; }
 };
 // The fixed extent above, at the planets' mean height; no mapping without planets.
 GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets);
@@ -766,7 +782,8 @@ private:
     void build_planet_map(const GalacticHudFrame& f);  // ui4 t04
     bool map_drop(std::vector<commands::EventData>* out) const;
     std::u32string text_or(const char* key, std::u32string_view fallback) const;
-    void hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size);
+    // `from`: the placement of a shell-bone component (its pick order, HudHitBox::shell / z / mesh).
+    void hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, const ComponentPlacement* from = nullptr);
     Vec2f component_size(uint32_t component, const ComponentPlacement& p) const;
     void text_at(int32_t component, std::u32string_view text, Vec2f anchor, uint32_t layer, uint8_t alpha = 255,
                  const Rgba8* color = nullptr, bool second_color = false, int32_t font = -1);
@@ -881,6 +898,7 @@ private:
         Vec2f min{}, max{};  // canvas
         int32_t component = -1, slot = -1;
         uint32_t fleet = 0, planet = 0;  // fleet 0: an empty slot oval
+        std::vector<uint32_t> merged_fleets;  // GalacticPlanetStack::merged_fleets
         bool draggable = false;
         bool enemy = false;
         int32_t layers = 0;

@@ -462,6 +462,7 @@ void test_lod() {
     CHECK(render::mesh_alt_index("HULL_ALT1") == 1);
     CHECK(render::mesh_alt_index("hull_alt0_lod2") == 0);
     CHECK(render::mesh_alt_index("HULL_LOD1") == -1);
+    CHECK(render::mesh_alt_index("land_art_ALT11") == 11 && render::mesh_alt_index("land_art_ALT48") == 48);  // TR organiser board
     assets::ModelAsset m;
     m.meshes = {mesh("BODY", -1), mesh("BODY_LOD0", 0), mesh("BODY_LOD1", 1), mesh("BODY_LOD2", 2), mesh("FLASH", -1, true),
                 mesh("DMG_ALT1", -1), mesh("DMG_ALT0", -1)};

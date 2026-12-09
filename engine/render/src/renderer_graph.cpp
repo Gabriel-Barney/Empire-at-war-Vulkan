@@ -491,8 +491,7 @@ bool RendererCore::post_darken(rhi::Frame& frame, VkCommandBuffer cmd, const mat
 namespace detail {
 void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, bool depth, const float* clear_color,
                   bool clear_depth, bool secondaries) {
-    t.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
-    if (depth) t.transition_depth(fn, cmd, rhi::ImageState::DepthAttachment);
+    t.begin_attachments(fn, cmd, true, depth);  // #1349: also orders a previous pass's writes on the same attachments
     auto ca = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
     ca.imageView = t.color().attachment_view ? t.color().attachment_view : t.color().view;
     ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -530,12 +529,18 @@ void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarg
 // attachments; a barrier after the pass orders the depth resolve (colour-attachment-output stage) before later depth use.
 void resolve_into(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& ms, rhi::RenderTarget* color_dst,
                   rhi::RenderTarget* depth_dst) {
-    if (color_dst) {
-        ms.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
-        color_dst->transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
-    }
+    // #1349: same-layout barriers too when a previous pass left them as attachments (its writes before the resolve's).
+    ms.begin_attachments(fn, cmd, color_dst != nullptr, false);
+    if (color_dst) color_dst->begin_attachments(fn, cmd, true, false);
     if (depth_dst) {
-        ms.transition_depth(fn, cmd, rhi::ImageState::DepthAttachment);
+        // The resolve reads the multisampled depth in the colour-attachment-output stage too: the previous pass's depth
+        // writes are made visible to that read as well as to the fragment tests.
+        const rhi::Image& m = ms.depth();
+        VkImageMemoryBarrier2 mb = rhi::transition(m.handle, ms.depth_state(), rhi::ImageState::DepthAttachment, m.range());
+        mb.dstStageMask |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        mb.dstAccessMask |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+        rhi::cmd_barrier(fn, cmd, mb);
+        ms.set_depth_state(rhi::ImageState::DepthAttachment);
         // The depth resolve writes in the colour-attachment-output stage (not the fragment tests): the barrier into the
         // attachment layout covers that stage too, on both sides (an earlier resolve into the same image).
         const rhi::Image& d = depth_dst->depth();
@@ -869,6 +874,29 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         fn.vkCmdEndRendering(primary);
         cleared = true;
     }
+    // 1a. #733 the galactic midground, then midforeground scene (0x1402b6aa0 order [H]): the scene hook's renderables of
+    //     each layer (In_Midground / In_Midforeground particle types: the corruption smoke), each scene with its own depth
+    //     clear first, like the main scene after the background (legacy docs/re/RENDER.md 1.2).
+    if (hook)
+        for (const SceneLayer layer : {SceneLayer::Midground, SceneLayer::Midforeground}) {
+            if (!hook->has_layer(layer)) continue;
+            begin_target(fn, primary, scene, depth, cleared ? nullptr : clear, true, false);
+            SceneHookPass hp;
+            hp.frame = &frame;
+            hp.cmd = primary;
+            hp.view = &view;
+            hp.bucket = PhaseBucket::Transparent;
+            hp.layer = layer;
+            hp.color_format = desc_.color_format;
+            hp.depth_format = depth ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
+            hp.stencil_format = depth && (scene.depth().aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
+            hp.samples = static_cast<VkSampleCountFlagBits>(msaa_);
+            hp.width = W;
+            hp.height = H;
+            hook->draw(hp);
+            fn.vkCmdEndRendering(primary);
+            cleared = true;
+        }
     // 1b. Terrain patches (bucket 0, the terrain render task precedes the bucket's mesh draws), then the
     //     terrain decorations 3, 2, 1, 0, 4 (legacy docs/re/DECORATIONS.md 0 item 2).
     bool depth_cleared = false;
@@ -1158,21 +1186,25 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
             }
         }
         taa_->commit_motion(instances);
+        // #1374 the reactive mask's draws: the scene hook's small additive / weather particles (the mask is cleared either way).
+        SceneHook* const reactive = opts.taa_reactive ? hook : nullptr;
         if (xess_on) {  // [port] XeSS: the same inputs as FSR, then the upscale into xess_->output()
-            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0) && xess_->dispatch(primary, out, *taa_, taa_->history_reset());
+            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0, reactive, &view) &&
+                      xess_->dispatch(primary, out, *taa_, taa_->history_reset());
             st.xess = fsr_out;
             st.taa_reset = fsr_out && taa_->history_reset();
         } else if (fsr_on) {  // [port] FSR: motion vectors + depth of the resolved scene, then the upscale into fsr_->output()
-            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0) &&
+            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0, reactive, &view) &&
                       fsr_->dispatch(primary, out, *taa_, opts.fsr_sharpness, opts.frame_ms, taa_->history_reset());
             st.fsr = fsr_out;
             st.taa_reset = fsr_out && taa_->history_reset();
         } else {
             st.taa = taa_->resolve(frame, primary, out, opts.taa_sharpen,
-                                   opts.taa_weight >= 0.0f ? opts.taa_weight : kTaaCurrentWeight, b.set0);
+                                   opts.taa_weight >= 0.0f ? opts.taa_weight : kTaaCurrentWeight, b.set0, reactive, &view);
             st.taa_reset = st.taa && taa_->history_reset();
         }
         st.taa_movers = taa_->last_movers();
+        st.taa_reactive_draws = taa_->last_reactive_draws();
         if (gt) gt->end_scope(primary, taa_scope);
     }
     if (opts.smaa && !fsr_on) {  // [port] SMAA 1x on the finished frame (smaa.hpp; not on FSR frames); SceneTexture is free again here

@@ -523,6 +523,27 @@ void test_draw_list() {
     add_movie_quad(mv, 0, {0, 0}, {800, 600}, 21, false);
     CHECK(mv.items(0, HudList::Alpha).size() == 1 && mv.items(0, HudList::Opaque).size() == 1 &&
           mv.items(0, HudList::Alpha)[0].page == 20 && mv.items(0, HudList::Opaque)[0].color == (Rgba8{255, 255, 255, 255}));
+    {  // topmost_hit: highest layer; same shell + depth -> first mesh (Thrawn's Revenge's row over its state marker).
+        const HudCanvas cv = HudCanvas::make(1024, 768);
+        const Vec2f at = cv.pixel_to_canvas(512.5f, 384.5f);
+        HudHitBox row = make_hit_box(4, 7, at, {200, 30}), marker = make_hit_box(36, 8, at, {200, 30});
+        CHECK(topmost_hit(std::vector<HudHitBox>{row, marker}, cv, 512, 384) == 36);  // no shell info: the layer
+        row.shell = marker.shell = 9;
+        row.z = marker.z = 7.0f;
+        row.mesh = 4;
+        marker.mesh = 36;
+        CHECK(topmost_hit(std::vector<HudHitBox>{row, marker}, cv, 512, 384) == 4);
+        CHECK(topmost_hit(std::vector<HudHitBox>{marker, row}, cv, 512, 384) == 4);
+        marker.z = 8.0f;  // the marker's bone is nearer the viewer: it wins
+        CHECK(topmost_hit(std::vector<HudHitBox>{row, marker}, cv, 512, 384) == 36);
+        // TR's GC menu: faction_02 (layer 7, bone z 9.49) over its layer-8 overlay disabled_faction_02 (bone z 2.52).
+        row.z = 9.4911f;
+        marker.z = 2.5152f;
+        CHECK(topmost_hit(std::vector<HudHitBox>{row, marker}, cv, 512, 384) == 4);
+        CHECK(topmost_hit(std::vector<HudHitBox>{marker, row}, cv, 512, 384) == 4);
+        marker.shell = 10;  // another shell: the layer again
+        CHECK(topmost_hit(std::vector<HudHitBox>{row, marker}, cv, 512, 384) == 36);
+    }
     // Frame order: every layer exactly once, ascending, shells / dialogs / cursor in between.
     int next = 0;
     size_t shells = 0;
@@ -533,8 +554,12 @@ void test_draw_list() {
         }
         if (s.kind == HudStepKind::ShellModels) ++shells;
     }
-    CHECK(next == 13 && shells == 2 && hud_frame_steps().back().kind == HudStepKind::Cursor);
-    CHECK(hud_frame_steps()[1].kind == HudStepKind::ShellModels && hud_frame_steps()[10].kind == HudStepKind::Dialogs);
+    CHECK(next == 13 && shells == 3 && hud_frame_steps().back().kind == HudStepKind::Cursor);
+    CHECK(hud_frame_steps()[1].kind == HudStepKind::ShellModels && hud_frame_steps()[11].kind == HudStepKind::Dialogs);
+    // Dialog_Scene shells (half 2) right after layers 5-6 (and Models2), before layers 7-8 (retail 0x67440 [H]).
+    for (size_t i = 0; i < hud_frame_steps().size(); ++i)
+        if (hud_frame_steps()[i].kind == HudStepKind::ShellModels && hud_frame_steps()[i].first == 2)
+            CHECK(hud_frame_steps()[i + 1].kind == HudStepKind::Layers && hud_frame_steps()[i + 1].first == 7);
 }
 
 void test_text() {

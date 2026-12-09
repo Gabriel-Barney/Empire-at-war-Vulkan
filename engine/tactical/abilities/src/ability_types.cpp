@@ -175,6 +175,7 @@ constexpr ClassName kClasses[] = {
     {"Cable_Ability", SpecialClass::Cable},
     {"Starbase_Upgrade_Ability", SpecialClass::StarbaseUpgrade},
     {"Garrison_Upgrade_Ability", SpecialClass::GarrisonUpgrade},  // tru3 t05
+    {"Find_Weakness_Ability", SpecialClass::FindWeakness},        // #1343
 };
 
 }  // namespace

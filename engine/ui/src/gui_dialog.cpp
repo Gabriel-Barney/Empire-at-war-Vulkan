@@ -186,7 +186,7 @@ bool GuiDialog::focus(std::string_view id) {
 GuiRect GuiDialog::rect() const {
     GuiRect r;
     r.min = {origin_.x, origin_.y - height()};
-    r.max = {origin_.x + static_cast<float>(def_->w), origin_.y};
+    r.max = {origin_.x + static_cast<float>(def_->w) * stretch_x_, origin_.y};
     return r;
 }
 
@@ -194,9 +194,9 @@ GuiRect GuiDialog::control_rect(size_t i) const {
     const RcControl& c = *controls_[i].def;
     GuiRect r;
     const Vec2f off = controls_[i].offset, sc = controls_[i].scale;
-    r.min.x = origin_.x + static_cast<float>(c.x) + off.x;
+    r.min.x = origin_.x + (static_cast<float>(c.x) + off.x) * stretch_x_;
     r.max.y = origin_.y - static_cast<float>(c.y) + off.y;
-    r.max.x = r.min.x + static_cast<float>(c.w) * sc.x;
+    r.max.x = r.min.x + static_cast<float>(c.w) * sc.x * stretch_x_;
     r.min.y = r.max.y - static_cast<float>(c.h) * sc.y;
     return r;
 }
@@ -290,8 +290,9 @@ std::u32string GuiManager::port_text(std::u32string_view english) const {
 }
 
 void GuiManager::place(GuiDialog& d) const {
+    d.stretch_x_ = canvas_.height > 0.0f ? std::max(1.0f, canvas_.width / canvas_.height * 0.75f) : 1.0f;
     if (d.placed_) return;
-    const auto w = static_cast<float>(d.def().w);
+    const float w = static_cast<float>(d.def().w) * d.stretch_x_;
     const float h = d.height();
     if (h > canvas_.height || h > kHudBaseHeight) {
         // Menu column (taller than the base canvas; a UI-scaled canvas may be taller than the column itself): top edge, right edge on the screen's right edge (base 20.jpg at 16:9: the buttons end ~1 % from the
@@ -1567,6 +1568,19 @@ void GuiManager::draw_text(HudDrawList& dl, uint32_t layer, const GuiDialog& d, 
     // (GALACTIC_DIALOGS §6), so stretched fonts came out squat and just as wide.
     if (!wrap && r.width() > 0.0f && text.find(U'\n') == std::u32string_view::npos)
         s.width_scale = fit_width_scale(measure_text_block(*fonts_, canvas_, text, 0.0f, s).width, r.width());
+    // [port: Gabriel 2026-12-08] Win32 statics (DT_WORDBREAK) break lines only between words. A wrapped block whose widest
+    // word is wider than the control is narrowed (as above) so that word fits whole: TR's tech-tree row labels
+    // ("Barracks", 70 dialog units) came out split between letters ("Barrack" / "s").
+    if (wrap && r.width() > 0.0f) {
+        float widest = 0.0f;
+        for (size_t a = 0; a < text.size();) {
+            size_t b = a;
+            while (b < text.size() && text[b] != U' ' && text[b] != U'\n') ++b;
+            if (b > a) widest = std::max(widest, measure_text_block(*fonts_, canvas_, text.substr(a, b - a), 0.0f, s).width);
+            a = b + 1;
+        }
+        s.width_scale = fit_width_scale(widest * 1.02f, r.width() * canvas_.text_wrap_factor());  // margin: the wrap measures in whole pixels
+    }
     const float ax = align == TextAlign::Left ? r.min.x : align == TextAlign::Right ? r.max.x : 0.5f * (r.min.x + r.max.x);
     const float max_w = wrap ? r.width() : 0.0f;
     float top = r.max.y;
@@ -1691,8 +1705,38 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 draw_fit_text(dl, layer, d, i, r);
                 break;
             }
-            const bool wrap = r.height() >= 2.0f * row_height(d, i);
-            draw_text(dl, layer, d, i, c.text, r, c.def->align, wrap, false, !c.enabled);
+            bool wrap = r.height() >= 2.0f * row_height(d, i);
+            // A one-row caption wider than its control wraps below it, as retail draws TR's "Game Modes & Offline
+            // Skirmish" title (IDC_STATIC_OPTIONS, 254 x 16, EmpireAtWar-Bold) on two lines, when it is in a game face
+            // (EmpireAtWar-*); [port] a substituted face, or one of the port's own IDC_PORT_* controls, is narrowed instead
+            // (draw_text), unless half width still overflows.
+            if (!wrap && fonts_ && r.width() > 0.0f && c.text.find(U' ') != std::u32string::npos)
+                if (const HudTextStyle s = text_style(d, i, !c.enabled); s.font >= 0) {
+                    const float w = measure_text_block(*fonts_, canvas_, c.text, 0.0f, s).width;
+                    const std::string_view face = fonts_->metrics(s.font).actual_face;
+                    const bool game_face = face.size() >= 11 && std::equal(face.begin(), face.begin() + 11, "EmpireAtWar",
+                                                                           [](char x, char y) { return (x | 0x20) == (y | 0x20); });
+                    wrap = game_face && !c.id().starts_with("IDC_PORT_") ? w > r.width() : 0.5f * w > r.width();
+                    // [port: Gabriel 2026-12-08] ...only when the wrapped lines clear the controls under it: TR's Galactic
+                    // Conquest header (IDD_SELECT_TUTORIAL_DIALOG IDC_INTERNET_DIALOG_HEADER, 510 x 21, its list 7 units
+                    // below) is one line in retail's widened dialog; wrapped, it ran into the list. It is narrowed instead.
+                    if (wrap) {
+                        const float lines = std::ceil(w / r.width());
+                        const float bottom = r.max.y - lines * row_height(d, i);  // +Y up
+                        for (size_t j = 0; j < d.size() && wrap; ++j) {
+                            if (j == i || !d[j].visible || !d[j].def) continue;
+                            const GuiRect o = d.control_rect(j);
+                            if (o.max.y <= r.min.y + 0.5f && o.max.y > bottom && o.min.x < r.max.x && o.max.x > r.min.x) wrap = false;
+                        }
+                    }
+                }
+            // [port] a left-aligned control that runs past the dialog's right edge (TR's IDC_INTERNET_DIALOG_SUBHEADER,
+            // x 300 + 915 in a 965-wide IDD_SKIRMISH_STAGING_DIALOG) stops there: retail stretches the dialog sideways
+            // and its text ends inside it; at 4:3 (no stretch, "Dialogs stretch as retail's") the port narrows the line to fit.
+            GuiRect tr = r;
+            if (const GuiRect dr = d.rect(); !wrap && c.def->align == TextAlign::Left && tr.min.x < dr.max.x && tr.max.x > dr.max.x)
+                tr.max.x = dr.max.x;
+            draw_text(dl, layer, d, i, c.text, tr, c.def->align, wrap, false, !c.enabled);
             break;
         }
         case GuiGadgetType::Frame:
@@ -1900,6 +1944,7 @@ void GuiManager::build(HudDrawList& dl, double now) {
     for (auto& dp : stack_) {
         GuiDialog& d = *dp;
         const auto w = static_cast<float>(d.def().w);
+        const float k = d.stretch_x();
         const bool column = static_cast<float>(d.def().h) > canvas_.height || static_cast<float>(d.def().h) > kHudBaseHeight;
         const float base_x = column ? 0.5f * kHudBaseWidth - w : d.origin().x;
         for (size_t i = 0; i < d.size(); ++i) {
@@ -1909,8 +1954,8 @@ void GuiManager::build(HudDrawList& dl, double now) {
             for (const std::string& id : backdrop_hotspots_) hot = hot || iequals(c.def->id, id);
             if (!hot) continue;
             const float base_left = base_x + static_cast<float>(c.def->x);
-            c.scale.x = sx;
-            c.offset.x = base_left * sx - (d.origin().x + static_cast<float>(c.def->x));
+            c.scale.x = sx / k;  // control_rect multiplies x, offsets and widths by the dialog's stretch
+            c.offset.x = (base_left * sx - d.origin().x) / k - static_cast<float>(c.def->x);
             c.scale.y = column ? sy : 1.0f;
             c.offset.y = column ? static_cast<float>(c.def->y) * (1.0f - sy) : 0.0f;
         }

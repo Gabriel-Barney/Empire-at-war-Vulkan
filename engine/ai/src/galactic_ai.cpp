@@ -231,7 +231,15 @@ bool GalacticAiWorld::Impl::evaluate_id(int32_t self, int32_t opponent, uint32_t
     if (e == kUnresolved) return false;
     EvalContext c = eval_context(self, opponent, target);
     c.rng = &rng.synced();
+    // A Script_-free equation reuses the function values kept under the memos' guard (a Script_ may run Lua, which can
+    // change the galaxy in the middle of the evaluation).
+    const bool memo = concurrent_equation(e);
+    if (memo) {
+        memo_guard();
+        res.function_memo_on(random_free());
+    }
     const EvalResult r = ai::evaluate(eqs, e, c, res);
+    if (memo) res.function_memo_off();
     count_evaluation(e, fn, r);
     if (!r.ok) return false;
     out = r.value;
@@ -256,6 +264,25 @@ bool GalacticAiWorld::Impl::concurrent_equation(uint32_t e) {
     return pure;
 }
 
+void GalacticAiWorld::Impl::build_random_free() {
+    // 0 unknown, 1 visiting (a Function_ cycle: not memoised), 2 free, 3 draws
+    std::vector<uint8_t> state(eqs.size(), 0);
+    const auto visit = [&](auto&& self, uint32_t e) -> bool {
+        if (state[e] != 0) return state[e] == 2;
+        state[e] = 1;
+        bool free = true;
+        for (const ExprNode& n : eqs.equation(e).expr.nodes) {
+            if (n.op == Op::Random || n.op == Op::Script) free = false;
+            else if (n.op == Op::Function && (n.ref == kUnresolved || n.ref >= eqs.size() || !self(self, n.ref))) free = false;
+            if (!free) break;
+        }
+        state[e] = free ? 2 : 3;
+        return free;
+    };
+    eq_random_free.assign(eqs.size(), 0);
+    for (uint32_t e = 0; e < eqs.size(); ++e) eq_random_free[e] = visit(visit, e) ? 1 : 0;
+}
+
 bool GalacticAiWorld::Impl::evaluate_concurrent(int32_t self, int32_t opponent, uint32_t e, int32_t target, double& out) const {
     if (e == kUnresolved) return false;
     const GalacticSimTokenResolver::Uncounted uncounted;
@@ -263,6 +290,43 @@ bool GalacticAiWorld::Impl::evaluate_concurrent(int32_t self, int32_t opponent, 
     if (!r.ok) return false;
     out = r.value;
     return true;
+}
+
+void GalacticAiWorld::Impl::memo_guard() {
+    const uint64_t state = target_memo_fingerprint();
+    if (target_memo_frame == sim.frame() && target_memo_epoch == res.epoch() && target_memo_state == state) return;
+    target_memo.clear();
+    res.function_memo_clear();
+    target_memo_frame = sim.frame();
+    target_memo_epoch = res.epoch();
+    target_memo_state = state;
+}
+
+std::span<const uint8_t> GalacticAiWorld::Impl::random_free() {
+    if (eq_random_free.size() != eqs.size()) build_random_free();
+    return eq_random_free;
+}
+
+uint64_t GalacticAiWorld::Impl::target_memo_fingerprint() const {
+    uint64_t h = 0xCBF29CE484222325ull;
+    const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001B3ull; };
+    for (size_t p = 0; p < sim.planets().size(); ++p) {
+        const gal::PlanetState& ps = sim.planets()[p];
+        mix(static_cast<uint32_t>(ps.owner));
+        mix(static_cast<uint32_t>(ps.starbase_level));
+        mix(static_cast<uint32_t>(sim.max_starbase_level(static_cast<PlanetIndex>(p))));
+        mix(sim.surface_accessible(static_cast<PlanetIndex>(p)) ? 1u : 0u);
+    }
+    for (const gal::PlayerState& pl : sim.players()) mix(pl.faction);
+    return h;
+}
+
+bool GalacticAiWorld::Impl::evaluate_concurrent(int32_t self, int32_t opponent, uint32_t e, int32_t target, double& out,
+                                               bool& reusable) const {
+    const GalacticSimTokenResolver::CachedProbe probe;
+    const bool ok = evaluate_concurrent(self, opponent, e, target, out);
+    reusable = ok && probe.all_cached();
+    return ok;
 }
 
 void GalacticAiWorld::Impl::evaluated_batched(int32_t self, int32_t opponent, uint32_t e, const std::string& fn, int32_t target,
@@ -327,7 +391,13 @@ std::vector<ObjectHandle> GalacticAiWorld::Impl::player_units(int32_t p) const {
     return out;
 }
 
-uint32_t GalacticAiWorld::Impl::fleet_of_unit(ObjectHandle u) const { return sim.fleet_containing(u); }
+uint32_t GalacticAiWorld::Impl::fleet_of_unit(ObjectHandle u) const {
+    if (fleet_memo && u) {
+        const auto it = fleet_memo->find(u.value);
+        return it == fleet_memo->end() ? gal::kNoFleet : it->second;
+    }
+    return u && store.exists(u) ? sim.fleet_containing(u, store.owner(u)) : sim.fleet_containing(u);  // between sim steps
+}
 
 PlanetIndex GalacticAiWorld::Impl::planet_of_unit(ObjectHandle u) const {
     const uint32_t f = fleet_of_unit(u);
@@ -347,8 +417,16 @@ bool GalacticAiWorld::Impl::tf_owns(ObjectHandle u) const {
 
 std::vector<ObjectHandle> GalacticAiWorld::Impl::free_units(int32_t p) const {
     std::vector<ObjectHandle> out;
-    for (const ObjectHandle u : player_units(p))
-        if (!tf_owns(u)) out.push_back(u);
+    const std::vector<ObjectHandle> units = player_units(p);
+    if (units.empty()) return out;
+    // tf_owns for every unit: the alive task forces' units gathered once (Thrawn's Revenge: hundreds of units each)
+    std::vector<uint64_t> owned;
+    for (const auto& [id, t] : tfs)
+        if (t.alive)
+            for (const ObjectHandle u : t.units) owned.push_back(u.value);
+    std::sort(owned.begin(), owned.end());
+    for (const ObjectHandle u : units)
+        if (!std::binary_search(owned.begin(), owned.end(), u.value)) out.push_back(u);
     return out;
 }
 
@@ -463,7 +541,14 @@ std::span<const uint32_t> GalacticAiWorld::Impl::planet_node_rank() {
     std::stable_sort(order.begin(), order.end(), [&](PlanetIndex a, PlanetIndex b) { return key(a) > key(b); });
     node_rank.assign(planets.size(), 0);
     for (size_t k = 0; k < order.size(); ++k) node_rank[order[k]] = static_cast<uint32_t>(k);
+    stage_adj = {};
     return node_rank;
+}
+
+const StageAdjacency& GalacticAiWorld::Impl::stage_adjacency() {
+    const std::span<const uint32_t> rank = planet_node_rank();  // resets stage_adj when it rebuilds
+    if (stage_adj.begin.size() != sim.graph().size() + 1) stage_adj = ai_stage_adjacency(sim.graph(), rank);
+    return stage_adj;
 }
 
 // Lua _FindStageArea (FindStageAreaClass::Lua_Call 0x6990f0, A2K_T02_RE_ANSWERS Q1) [H]: the target's reachability slot 6
@@ -781,7 +866,7 @@ bool PlayerAi::blocked(uint32_t goal_type, int32_t target) {
 // reached planets in flood output order.
 std::vector<PlanetIndex> PlayerAi::flood(int mode, std::vector<uint8_t>* reached) {
     const gal::PlanetGraph& g = w->sim.graph();
-    gal::PlayerView view = w->sim.player_view(player);
+    gal::PlayerView view = w->sim.player_view(player, true);  // flood: path rules only
     view.dangerous = w->ai_dangerous(player);
     const auto planets = w->sim.planets();
     std::vector<PlanetIndex> starts;
@@ -824,12 +909,15 @@ const std::vector<PlanetIndex>& PlayerAi::stage_list(PlanetIndex target, int lev
     SourceList& s = stage_lists[target][static_cast<size_t>(level)];
     if (s.frame < 0 || w->now - s.frame > static_cast<int64_t>(10 * kAiFps)) {
         s.frame = w->now;
-        if (!stage_view_valid) {
-            stage_view_cache = w->sim.player_view(player);
-            stage_view_cache.dangerous = w->ai_dangerous(player);
-            stage_view_valid = true;
-        }
-        s.planets = ai_stage_flood(w->sim.graph(), stage_view_cache, target, level, w->planet_node_rank());
+        const auto make_view = [&] {
+            gal::PlayerView v = w->sim.player_view(player, true);  // stage flood: path rules only
+            v.dangerous = w->ai_dangerous(player);
+            return v;
+        };
+        std::optional<gal::PlayerView> own;
+        const gal::PlayerView& view = in_slice ? (slice_view ? *slice_view : slice_view.emplace(make_view()))
+                                               : own.emplace(make_view());
+        s.planets = ai_stage_flood(w->sim.graph(), view, target, level, w->stage_adjacency());
     }
     return s.planets;
 }
@@ -1919,7 +2007,7 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
             if (!movable_fleet(f)) return finish(false);
             gal::PathScratch scratch;
             std::vector<PlanetIndex> path;
-            const gal::PlayerView view = sim.player_view(tf.player);
+            const gal::PlayerView view = sim.player_view(tf.player, true);  // find_fleet_path only
             const gal::PathRequest req = gal::PathRequest::for_fleet_move_mode(fs.planet, s.dest, s.mode);
             if (!gal::find_fleet_path(sim.graph(), view, req, scratch, path) || path.size() < 2) {
                 const gal::PathRequest any = gal::PathRequest::for_fleet_move_mode(fs.planet, s.dest, 5);
@@ -2320,7 +2408,23 @@ void GalacticAiWorld::Impl::auto_land_free_units(int32_t player) {
     if (player < 0 || static_cast<size_t>(player) >= sim.players().size() || sim.players()[static_cast<size_t>(player)].human) return;
     if (sim.paused()) return;
     const auto& rules = sim.rules();
+    // fleet_of_unit from one pass over the fleets, taken again after a landing changed them
+    std::unordered_map<uint64_t, uint32_t> memo;
+    bool memo_ok = false;
+    struct Reset {
+        const std::unordered_map<uint64_t, uint32_t>*& m;
+        ~Reset() { m = nullptr; }
+    } reset{fleet_memo};
     for (const ObjectHandle u : free_units(player)) {
+        if (!memo_ok) {
+            memo.clear();
+            const auto fleets = sim.fleets();
+            for (uint32_t i = 0; i < fleets.size(); ++i)
+                if (fleets[i].alive)
+                    for (const ObjectHandle c : fleets[i].contents) memo.try_emplace(c.value, i);  // the first fleet holds it
+            memo_ok = true;
+        }
+        fleet_memo = &memo;
         if (!store.alive(u) || !unit_safe(u) || unit_in_transit(u)) continue;  // 2
         const gal::TypeInfo* ti = type_info(store.type(u));
         const gal::TypeInfo* tt = type_info(sim.travel_type(u));
@@ -2335,6 +2439,8 @@ void GalacticAiWorld::Impl::auto_land_free_units(int32_t player) {
         if (sim.planets()[p].owner != player) continue;  // [port] the port's op 5 refuses a foreign planet
         const uint32_t pid = static_cast<uint32_t>(store.id(sim.planets()[p].object));
         const uint32_t uid = static_cast<uint32_t>(store.id(u));
+        fleet_memo = nullptr;  // the fleets change from here
+        memo_ok = false;
         fleet_op(player, gal::kFleetDetach, pid, static_cast<uint32_t>(store.id(sim.fleets()[f].object)), uid,
                  "auto-land detach " + std::to_string(uid) + " at " + planet_name(p));
         const uint32_t g = fleet_of_unit(u);  // op 2 made U a fleet of its own (or it already was alone)
@@ -2367,7 +2473,7 @@ int32_t GalacticAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
     const bool have_source = reachable && r.relative.present;
     const PlanetIndex source = have_source ? planet_arg(r.relative) : kInvalidPlanet;
     const AiPathFinder* finder = have_source && valid_planet(source) ? ensure_path_finder(player) : nullptr;
-    std::vector<PlanetIndex> path;
+    std::vector<PlanetIndex> path;  // slot7's path and hop weights: one buffer pair for every planet
     std::vector<uint32_t> wts;
     auto slot7 = [&](PlanetIndex t) -> double {
         if (!valid_planet(source) || !finder || !finder->created()) return kReachNone;
@@ -2384,36 +2490,62 @@ int32_t GalacticAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
     // The perception target list order: planet rows in reverse (legacy docs/re/A2M_T08_T10_T14_RE.md t14.7: the retail Rebel slice pick
     // lists Tatooine, Shola, Nal Hutta, Kashyyyk, Kuat, Felucia, Corellia, then the best, The_Maw) [H]. The first
     // highest score is the best, so the order decides which planet gets probability p.
-    std::vector<uint32_t> eligible;
-    eligible.reserve(sim.planets().size());
+    // The application and reachability tests read only the sim and the path finder, never the leaf cache or the
+    // evaluation counters, so they run first for every planet; the perception values follow in list order.
+    std::vector<uint32_t> listed;
     for (size_t k = sim.planets().size(); k-- > 0;) {  // target_list_at order: planet rows in reverse
         if (!sim.planets()[k].is_planet) continue;
         const auto t = static_cast<uint32_t>(k);
         if (!applies(player, static_cast<int32_t>(t), flags)) continue;
         if (have_source && slot7(static_cast<PlanetIndex>(t)) >= kReachNone) continue;
-        eligible.push_back(t);
+        listed.push_back(t);
     }
-    const bool par = eligible.size() >= 4 && concurrent_equation(eq);
-    std::vector<uint8_t> par_ok;
-    std::vector<double> par_val;
-    if (par) {
-        par_ok.assign(eligible.size(), 0);
-        par_val.assign(eligible.size(), 0.0);
-        const int32_t opp = pa->ctx.opponent;
-        cfg.pf(static_cast<uint32_t>(eligible.size()), 1, [&](uint32_t b, uint32_t e) {
-            for (uint32_t i = b; i < e; ++i)
-                par_ok[i] = evaluate_concurrent(player, opp, eq, static_cast<int32_t>(eligible[i]), par_val[i]) ? 1 : 0;
-        });
+    // A pure equation's values on the fan-out, then counted in list order (the goal system's batch, #635): Thrawn's
+    // Revenge's free store asks this for every free unit with ~170-leaf equations, seconds of one galactic tick.
+    std::vector<double> batch_value;
+    std::vector<uint8_t> batch_ok;
+    constexpr size_t kMinFanOut = 4;  // fewer run in place (GoalSystem's threshold)
+    const bool batched = listed.size() >= kMinFanOut && concurrent_equation(eq);
+    if (batched) {
+        ALAMO_PROFILE_SCOPE("ai.find_target.batch");
+        batch_value.assign(listed.size(), 0.0);
+        batch_ok.assign(listed.size(), 0);
+        memo_guard();
+        const int32_t opponent = pa->ctx.opponent;
+        std::vector<uint32_t> todo;  // the planets without a reusable value
+        for (size_t j = 0; j < listed.size(); ++j) {
+            const auto it = target_memo.find({eq, player, opponent, static_cast<int32_t>(listed[j])});
+            if (it == target_memo.end()) {
+                todo.push_back(static_cast<uint32_t>(j));
+                continue;
+            }
+            batch_ok[j] = 1;
+            batch_value[j] = it->second;
+        }
+        std::vector<uint8_t> reusable(listed.size(), 0);
+        if (!todo.empty()) res.function_memo_on(random_free());
+        if (!todo.empty())
+            cfg.pf(static_cast<uint32_t>(todo.size()), 1, [&](uint32_t b, uint32_t e) {
+                for (uint32_t i = b; i < e; ++i) {
+                    const uint32_t j = todo[i];
+                    bool keep = false;
+                    batch_ok[j] = evaluate_concurrent(player, opponent, eq, static_cast<int32_t>(listed[j]), batch_value[j], keep) ? 1 : 0;
+                    reusable[j] = keep ? 1 : 0;
+                }
+            });
+        res.function_memo_off();
+        for (const uint32_t j : todo)
+            if (reusable[j]) target_memo.emplace(std::tuple{eq, player, opponent, static_cast<int32_t>(listed[j])}, batch_value[j]);
     }
-    for (size_t i = 0; i < eligible.size(); ++i) {
-        const uint32_t t = eligible[i];
+    for (size_t j = 0; j < listed.size(); ++j) {
+        const uint32_t t = listed[j];
         double v = 0.0;
-        if (par) {
-            evaluated_batched(player, pa->ctx.opponent, eq, r.perception, static_cast<int32_t>(t), par_ok[i] != 0, par_val[i]);
-            if (!par_ok[i]) continue;
-            v = par_val[i];
-        } else {
-            if (!evaluate_id(player, pa->ctx.opponent, eq, r.perception, static_cast<int32_t>(t), v)) continue;
+        if (batched) {
+            evaluated_batched(player, pa->ctx.opponent, eq, r.perception, static_cast<int32_t>(t), batch_ok[j] != 0, batch_value[j]);
+            if (!batch_ok[j]) continue;
+            v = batch_value[j];
+        } else if (!evaluate_id(player, pa->ctx.opponent, eq, r.perception, static_cast<int32_t>(t), v)) {
+            continue;
         }
         if (range > 0.0 && valid_planet(source)) {
             const Vec3 a = sim.planets()[t].position, b = sim.planets()[source].position;
@@ -2762,6 +2894,45 @@ std::unique_ptr<PlayerAi> GalacticAiWorld::Impl::make_player(int32_t player, con
     return pa;
 }
 
+// Retreat signal 0x1b (A2M_T08_T10_T14_RE t10.3) [H], galactic TF handler 0x6cf810: from the task force's elected
+// FleetObject -> vf +0xb0 0x6d0320 = Release_Forces(1.0), then TF +0x120 dropped once no member is left; from a member ->
+// vf +0x188 0x6d0370 (remove member). The released units go back to the free store, and the emptied task force raises
+// No_Units_Remaining at the next claim_units sweep, so a beaten fleet is not ordered straight back to the planet it fled.
+// [port] Event 7 after a member's removal is left to that sweep instead of being raised inside the signal.
+// [port] A retreating fleet that is not a TF's FleetObject but carries TF members (the gather paths a member's own fleet
+// to the stage) counts as 0x1b from each of those members: otherwise the gather orders the beaten fleet back along the
+// same path into the same battle each time (Thrawn's Revenge, a lone ship looping on a held planet). Retail's sender for
+// that case is not read [L].
+void GalacticAiWorld::Impl::on_retreat(ObjectHandle sender) {
+    const auto fleets = sim.fleets();
+    uint32_t sender_fleet = gal::kNoFleet;
+    for (uint32_t f = 0; f < fleets.size(); ++f)
+        if (fleets[f].alive && fleets[f].object == sender) sender_fleet = f;
+    std::vector<int32_t> release;
+    std::vector<std::pair<int32_t, ObjectHandle>> member;
+    for (auto& [id, tf] : tfs) {
+        if (sender_fleet != gal::kNoFleet && tf.fleet == sender_fleet) {
+            release.push_back(id);
+            continue;
+        }
+        for (const ObjectHandle u : tf.units)
+            if (u == sender || (sender_fleet != gal::kNoFleet && store.alive(u) && fleet_of_unit(u) == sender_fleet))
+                member.emplace_back(id, u);
+    }
+    for (const int32_t id : release) {
+        tf_release_forces(id, 1.0);
+        const auto it = tfs.find(id);
+        if (it == tfs.end()) continue;
+        decide(it->second.player, "tf " + it->second.name + " retreat: forces released");
+        if (it->second.units.empty()) it->second.fleet = gal::kNoFleet;  // 0x6d0320
+    }
+    for (const auto& [id, u] : member) {
+        tf_release_unit(id, u);  // vf +0x188 0x6d0370
+        const auto it = tfs.find(id);
+        if (it != tfs.end()) decide(it->second.player, "tf " + it->second.name + " retreat: member released");
+    }
+}
+
 void GalacticAiWorld::Impl::install_sim_hooks() {
     Impl& w = *this;
     if (w.income_hook != 0) return;
@@ -2780,6 +2951,9 @@ void GalacticAiWorld::Impl::install_sim_hooks() {
     // The production market runs inside the planets' production service (AI_GALACTIC_3 Â§5).
     w.sim.set_production_service_hook([token, self](PlanetIndex p) {
         if (!token.expired()) self->market_planet(p);
+    });
+    w.sim.set_retreat_hook([token, self](ObjectHandle sender) {
+        if (!token.expired()) self->on_retreat(sender);
     });
     // an AI player's pay-as-you-go installments go through its budget (0x53b900).
     w.sim.set_installment_hook([token, self, gs = &w.sim](PlanetIndex p, uint32_t q, const gal::BuildEntry& head, float a) {
@@ -2895,6 +3069,10 @@ void GalacticAiWorld::update_player(int32_t player, int64_t now, bool galactic_o
     if (w.perception_frame != now) {
         ALAMO_PROFILE_SCOPE("ai.gal.frame");  // once-per-frame work (GC, snapshot, perception, story requests)
         w.perception_frame = now;
+        {  // the last frame's stored leaf-cache entries get their CRC digests now, so a checkpoint only streams them
+            ALAMO_PROFILE_SCOPE("ai.gal.crc_digests");
+            w.res.prepare_hash(w.cfg.pf);
+        }
         {  // staggered scheduled Lua collections, once per frame before any script of this world runs
             std::vector<lua::LuaVm*> vms;  // free stores by player, plans by id, evaluators by name (saved orders)
             for (const auto& a : w.ai)
@@ -3153,14 +3331,13 @@ void GalacticAiWorld::hash(StateHasher& h) const {
     // bkg2 b0099: not hashed. The CRC is taken after the frame's update_player calls, whose drains empty the queue (a
     // save may still hold one taken between the sim step and the drain, #122).
     assert(w.lost_tfs.empty() && w.lost_members.empty());
-    {
-        ALAMO_PROFILE_SCOPE("crc.ai.ctx");
-        h.u32(static_cast<uint32_t>(w.ai.size()));
-        for (const auto& a : w.ai) {
-            h.boolean(a != nullptr);
-            if (a) a->ctx.hash(h);
-        }
+    profile::Steps steps;  // wall clock only: which part of the AI CRC costs (crc.ai.goals split)
+    h.u32(static_cast<uint32_t>(w.ai.size()));
+    for (const auto& a : w.ai) {
+        h.boolean(a != nullptr);
+        if (a) a->ctx.hash(h);
     }
+    ALAMO_PROFILE_STEP(steps, "crc.ai.goals.players");
     // #145: the records' field lists (galactic_ai_records.hpp): a map entry is its key, then the record's hashed fields.
     galactic_io::RecordHasher rec(h, &w.store);
     h.u32(static_cast<uint32_t>(w.plans.size()));
@@ -3199,16 +3376,17 @@ void GalacticAiWorld::hash(StateHasher& h) const {
         h.i32(k.second);
         h.f64(v);
     }
+    ALAMO_PROFILE_STEP(steps, "crc.ai.goals.records");
     h.u32(static_cast<uint32_t>(w.globals.size()));
     for (const auto& [k, v] : w.globals) {
         h.str(k);
         lua::hash_global_value(h, v);  // L1 final: same bytes for non-table values
     }
     h.u64(w.orders);
-    {
-        ALAMO_PROFILE_SCOPE("crc.ai.res");
-        w.res.hash(h);  // the token resolver's saved state (leaf cache, stamps, observer)
-    }
+    ALAMO_PROFILE_STEP(steps, "crc.ai.goals.globals");
+    if (w.cfg.pf) w.res.prepare_hash(w.cfg.pf);
+    w.res.hash(h);  // the token resolver's saved state (leaf cache, stamps, observer)
+    ALAMO_PROFILE_STEP(steps, "crc.ai.goals.leaf_cache");
 }
 
 void GalacticAiWorld::register_crc(CrcRegistry& registry, const std::string& name) const {

@@ -130,6 +130,7 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     fonts_ = &fonts;
     text_ = text;
     buttons_.bind(table);
+    buttons_.apply_associated_text(text);  // #698
     auto f = [&](const char* n) { return table.find(n); };
     name_ = f("g_planet_name");
     value_ = f("g_planet_value");
@@ -282,8 +283,14 @@ void GalacticHud::resize(uint32_t width, uint32_t height) {
     }
 }
 
-void GalacticHud::hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size) {
-    hits_.push_back(make_hit_box(component, layer, center, size));
+void GalacticHud::hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, const ComponentPlacement* from) {
+    HudHitBox h = make_hit_box(component, layer, center, size);
+    if (from && from->from_bone) {
+        h.shell = from->shell;
+        h.z = from->z;
+        h.mesh = from->mesh;
+    }
+    hits_.push_back(h);
 }
 
 int32_t GalacticHud::hit_test(int32_t px, int32_t py) const { return topmost_hit(hits_, canvas_, px, py); }
@@ -412,6 +419,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
             sh.component = ci;
             sh.slot = slot_index;
             sh.fleet = st.fleet;
+            sh.merged_fleets = st.merged_fleets;
             sh.planet = p.planet;
             const std::string_view dd = cc.raw_value("DRAG_AND_DROP");
             sh.draggable = !st.land && !st.enemy && data::parse_flag_char(dd);
@@ -517,8 +525,14 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
                 if (ch >= U'a' && ch <= U'z') ch = static_cast<char32_t>(ch - U'a' + U'A');
             // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q2): the size class's Alternate_Font_Name entry (FoC Medium / Medium /
             // Bold) at the component's own point size; out of range keeps Font_Name.
+            // The component's Scale applies to its text (0x3492e0 / 0x34c8e0 [H], as button_text_style): FoC's 1.0,
+            // Thrawn's Revenge's 0.8.
+            const float scale = c->scale > 0.0f ? c->scale : 1.0f;
             const std::string alt = alternate_font_entry(c->alternate_font_name, p.label_class);
-            const int32_t lf = alt.empty() || !fonts_ ? -1 : fonts_->component_font(alt, c->font_point_size, FontUse::Button, canvas_.font_height());
+            const int32_t lf = !fonts_ ? -1
+                               : !alt.empty() ? fonts_->component_font(alt, c->font_point_size * scale, FontUse::Button, canvas_.font_height())
+                               : scale != 1.0f ? fonts_->component_font(c->font_name, c->font_point_size * scale, FontUse::Text, canvas_.font_height())
+                                               : -1;
             text_at(name_, upper, {at.x + o.x, at.y + o.y}, 0, alpha, &p.owner_color, false, lf);
         }
         if (!p.fogged) {
@@ -834,7 +848,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, i, p.center, p.size, f.faction_alt, f.time,
                                    static_cast<int32_t>(layer) - c.base_layer);
         if (p.size.x > 0) size = p.size;
-        hit(static_cast<int32_t>(i), layer, p.size.x > 0 ? p.rect_center : p.center, size);
+        hit(static_cast<int32_t>(i), layer, p.size.x > 0 ? p.rect_center : p.center, size, &p);
         ++stats_.buttons;
     }
 
@@ -871,7 +885,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
     for (const GalacticBuildOption& o : options) {
         if (o.space != build_space_tab_) continue;
         size_t& next = row_next[o.row == 0 ? 0 : 1];
-        if (next >= create_.size()) continue;  // the row is full: dropped
+        if (next >= std::min(create_.size(), static_cast<size_t>(std::max(0, f.build_buttons)))) continue;  // full: dropped
         pad_used[next] = 1;
         const int32_t ci = create_[next];
         next += 2;
@@ -1188,7 +1202,11 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
         } else if (!s.icon.empty() && atlas_ && atlas_->find("big_" + s.icon)) {
             s.icon = "big_" + s.icon;
         }
-        if (draw_slot(ci, s, {}, -1, 0, f.garrison_known ? s.object : 0u, true)) ++stats_.garrison_pads;
+        // 0x3e3a20 -> 0x309a80, then 0x347b20(pad, 1) for a unit of another owner: the local player's own units are
+        // land drag sources (Pad_NN Drag_And_Drop; a drop on a fleet launches them, "Fleet-slot drops"), the rest are not.
+        const bool own = f.garrison_known && !s.foreign;
+        if (draw_slot(ci, s, own ? std::vector<uint32_t>{s.object} : std::vector<uint32_t>{}, -1, 0, f.garrison_known ? s.object : 0u, !own))
+            ++stats_.garrison_pads;
     }
 }
 
@@ -1530,6 +1548,15 @@ void GalacticHud::drag_update(const RoutedInput& routed, std::vector<commands::E
                 const size_t sent = out.size();
                 drop(&out, actions);
                 dropped = true;
+                // #1478 (0x3d02e0 / 0x3d1490 -> 0x3d5050 [H]): a slot-0 button's fleets merge into the dragged one before the
+                // drop's order, so the whole slot moves.
+                if (out.size() > sent && drag_.unit == 0) {
+                    std::vector<commands::EventData> merges;
+                    for (const uint32_t f : drag_.merged_fleets)
+                        if (f != 0 && f != drag_.fleet)
+                            merges.push_back(fleet_management_event(commands::kFleetMerge, drag_.fleet, f, commands::kNoObject));
+                    out.insert(out.begin() + static_cast<std::ptrdiff_t>(sent), merges.begin(), merges.end());
+                }
                 // #767: every unit the drop moved pops in at its new pad (0x3cf7d0 and the organiser drops set record
                 // +0x30 on each moved unit). Organiser and land-force drags only: a map pad drag is not traced.
                 if (out.size() > sent && drag_.unit != 0 && drag_.fleet_index < kMapFleetIndex) {
@@ -1568,6 +1595,7 @@ void GalacticHud::drag_update(const RoutedInput& routed, std::vector<commands::E
             drag_.icon = press_stack_.icon;
             drag_.layers = press_stack_.layers;
             drag_.tint = press_stack_.tint;
+            drag_.merged_fleets = press_stack_.merged_fleets;
         }
     }
     if (!drag_.active) return;
@@ -1786,7 +1814,9 @@ void GalacticHud::build_special_abilities(const GalacticHudFrame& f) {
         const Vec2f ctr{at.x + c.offset.x, at.y + c.offset.y};
         const Vec2f mn{ctr.x - 0.5f * size.x, ctr.y - 0.5f * size.y}, mx{ctr.x + 0.5f * size.x, ctr.y + 0.5f * size.y};
         const bool over = cur.x >= mn.x && cur.x <= mx.x && cur.y >= mn.y && cur.y <= mx.y;
-        const Rgba8 tint = with_alpha(Rgba8{}, alpha);
+        // #318 t07 (0x1403eb200 [H]): the shown clone is tinted orange (f7,aa,46,ff) through vf+0x10. [port] the text keeps
+        // the component's Text_Color (whether vf+0x10 also colours the text is not read).
+        const Rgba8 tint = with_alpha(Rgba8{0xf7, 0xaa, 0x46, 255}, alpha);
         if (const std::string* frame = pick(c.blank_texture, 0))
             add_atlas_quad(dl_, layer, HudList::Alpha, *atlas_, *frame, ctr, {}, c.scale, tint, size);
         const std::string* icon = !r.icon.empty() ? &r.icon : pick(c.icon_alternate_texture, f.faction_alt);
@@ -1810,7 +1840,7 @@ void GalacticHud::build_special_abilities(const GalacticHudFrame& f) {
 // The galactic minimap over radar_galactic: one g_radar_blip per visible planet in its owner colour (Selected_Texture for
 // the selected planet) and the camera's footprint on the galaxy plane as a g_radar_view outline (i_radar_view is in no
 // atlas: 1-unit lines in the same layer). #575: the mapping is retail's fixed +-380 x +-460 extent (galactic_radar_fit,
-// 0x3d1260 [H]; +X right, +Y up). A planet outside that extent gets no blip (GalacticRadarFit::shows, [port] there).
+// 0x3d1260 [H]; +X right, +Y up); [port] a galaxy wider than it is fitted to the radar instead (GalacticRadarFit).
 void GalacticHud::build_radar(const GalacticHudFrame& f) {
     // ui4 t04 (GALACTIC_PLANET_MAP §8): while the planet map is open the blips are laid out on radar_galactic_adv_map.
     const int32_t radar = map_open_ && radar_adv_ >= 0 ? radar_adv_ : radar_;
@@ -2092,6 +2122,15 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     map_open_ = f.advanced_map_open;
     shell(commandbar_, !map_open_);
     shell(map_shell_, map_open_);
+    // HUD_GAPS §5.2: a Lua GUI_Component_Visibility on a shell (mods only: Thrawn's Revenge shows its Galactic Conquest
+    // menu, s_shield_24 and its submenus, this way) overrides the HUD's own choice, as it does for the other components.
+    // Without an override (none yet, or a new game: HudButtons::reset_script_state) such a Dialog_Scene shell is its Hidden.
+    for (const uint32_t ci : layout_.shells()) {
+        if (const ButtonRuntime* r = buttons_.find_state(ci); r && r->script_visible >= 0)
+            shell(static_cast<int32_t>(ci), r->script_visible == 1);
+        else if (ci < table_->size() && data::parse_flag_char((*table_)[ci].raw_value("DIALOG_SCENE")))
+            shell(static_cast<int32_t>(ci), !(*table_)[ci].hidden);
+    }
     stats_.organize_shown = organize;
     // Prompt buttons not shown this frame take no clicks.
     for (const int32_t ci : {choice_left_, choice_right_, single_button_})
@@ -2200,6 +2239,24 @@ GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets)
     fit.z = z / static_cast<float>(planets.size());
     fit.half_x = kGalacticRadarHalfX;
     fit.half_y = kGalacticRadarHalfY;
+    float x0 = planets[0].position.x, x1 = x0, y0 = planets[0].position.y, y1 = y0;
+    for (const GalacticPlanetInfo& p : planets) {
+        x0 = std::min(x0, p.position.x);
+        x1 = std::max(x1, p.position.x);
+        y0 = std::min(y0, p.position.y);
+        y1 = std::max(y1, p.position.y);
+    }
+    if (std::max(std::fabs(x0), std::fabs(x1)) <= fit.half_x && std::max(std::fabs(y0), std::fabs(y1)) <= fit.half_y) return fit;
+    // [port] wider than the fixed extent (GalacticRadarFit): centred on the bounding box, widened to the round radar.
+    fit.center = {0.5f * (x0 + x1), 0.5f * (y0 + y1)};
+    float k = 0.0f;
+    for (const GalacticPlanetInfo& p : planets) {
+        const float dx = (p.position.x - fit.center.x) / kGalacticRadarHalfX, dy = (p.position.y - fit.center.y) / kGalacticRadarHalfY;
+        k = std::max(k, std::sqrt(dx * dx + dy * dy));
+    }
+    k = std::max(k / 0.95f, 1.0f);
+    fit.half_x = kGalacticRadarHalfX * k;
+    fit.half_y = kGalacticRadarHalfY * k;
     return fit;
 }
 
@@ -2322,7 +2379,9 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             // GALAXY_MAP_PRESENTATION §1 map fleet / land-forces button: left click selects that fleet [port: right = none].
             const StackHit* sh = stack_at(k.component, static_cast<float>(k.x), static_cast<float>(k.y));
             if (sh && sh->fleet != 0 && k.button == Button::Left) {  // [inferred] an empty slot oval: no click action
-                act(HudAction(hud_act::GalacticSelect{{sh->fleet}, k.button, k.shift, k.ctrl}, k.component,
+                std::vector<uint32_t> ids{sh->fleet};  // #1477: a slot-0 button selects every fleet it stands for
+                ids.insert(ids.end(), sh->merged_fleets.begin(), sh->merged_fleets.end());
+                act(HudAction(hud_act::GalacticSelect{std::move(ids), k.button, k.shift, k.ctrl}, k.component,
                               (*table_)[static_cast<size_t>(k.component)].name));
             }
             continue;

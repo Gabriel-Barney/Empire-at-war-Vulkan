@@ -66,6 +66,12 @@ struct CommandBarComponent {
     bool has_color = false, has_text_color = false, has_text_color2 = false;
     bool text_outline = false, text_emboss = false, left_justified = false, right_justified = false;
     float max_text_width = 0.0f;
+    // Offset_Render (type +0x3e3 bit 0x04, docs/re/OFFSET_RENDER.md): the draw (0x34e280)
+    // and text / hit (0x34f1b0) position updates add the instance's render offset only with it set [H]. Retail's
+    // multi-line texts are clones of the component, one per line, at render offset (0, k x line height); without the
+    // flag every line draws at the component's place. FoC sets it on the fleet pads q1..q3 (not their _0000 header),
+    // text_hero, the help texts and bm_text_steal.
+    bool offset_render = false;
     std::vector<std::string> tooltip_text;  // MasterTextFile keys, one per state
     // bars / animation
     int32_t max_bar_level = 10;
@@ -218,6 +224,7 @@ struct ShellBone {
     float x = 0, y = 0, z = 0;
     Vec2f half_size{};      // 0 = no placeholder mesh
     Vec2f rect_center{};    // placeholder rectangle centre relative to the bone (model units)
+    int32_t mesh = -1;      // index of that placeholder mesh in the model (retail's pick order on equal depth)
 };
 
 struct ComponentPlacement {
@@ -228,6 +235,7 @@ struct ComponentPlacement {
     Vec2f size{};            // canvas units: the bone's placeholder rectangle (0 = unknown; fallbacks)
     Vec2f rect_center{};     // canvas centre of that rectangle (== center unless the mesh is off-centre)
     float z = 0.0f;          // bone z (model units, + = towards the viewer)
+    int32_t mesh = -1;       // the bone's placeholder mesh index (ShellBone::mesh), -1 = none / fallback
 };
 
 // Layer of a component's draw: its base layer, raised to kShellLayerMin when it sits on a shell bone ([port]: above the first

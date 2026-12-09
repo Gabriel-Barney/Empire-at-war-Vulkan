@@ -1145,6 +1145,8 @@ void test_human_retreat_after_battle() {
         got = r;
         return true;
     };
+    std::vector<ObjectHandle> signalled;  // retreat signal 0x1b: raised on each fleet that leaves (0x2ba6c0)
+    w.sim.set_retreat_hook([&signalled](ObjectHandle sender) { signalled.push_back(sender); });
     w.arrive_at_b();
     CHECK(w.cm->battle_active());
     if (got.forces.size() != 2 || got.forces[1].start.empty()) return;
@@ -1154,9 +1156,14 @@ void test_human_retreat_after_battle() {
     w.cm->finish_battle(res);
     const std::vector<uint32_t> f = w.sim.fleets_at(rB, pUnder);
     bool moving_to_c = false;
+    std::vector<ObjectHandle> retreated;
     for (const FleetState& fl : w.sim.fleets())
-        if (fl.alive && fl.owner == pUnder && fl.moving && fl.to == rA) moving_to_c = true;
+        if (fl.alive && fl.owner == pUnder && fl.moving && fl.to == rA) {
+            moving_to_c = true;
+            retreated.push_back(fl.object);
+        }
     CHECK(moving_to_c);
+    CHECK(signalled == retreated);
     int retreat_events = 0;
     for (const GalacticEvent& e : w.sim.events()) retreat_events += e.kind == GalacticEventKind::BattleRetreat;
     CHECK(retreat_events == 0);  // R = -1: the loser's fleets retreat without a retreat event
@@ -1601,9 +1608,10 @@ void test_linked_battle_gates() {
 void test_story_block_freezes_frame() {
     World w({{pEmpire, rA, tInfantry}, {pEmpire, rB, tInfantry}, {pUnder, rB, tInfantry}, {pUnder, rC, tFrigate}},
             true);
-    objects::ObjectHandle hero{};
-    for (objects::ObjectHandle h : w.sim.planets()[rA].surface)
-        if (w.store.owner(h) == pEmpire) hero = h;
+    // #1412: only a named hero (or a structure-tied unit) respawns (0x48eb10): the hero is a named Corvette.
+    if (w.rules.special.types.size() <= tCorvette) w.rules.special.types.resize(w.rules.types.size());
+    w.rules.special.types[tCorvette].named_hero = true;
+    const objects::ObjectHandle hero = w.sim.spawn_unit(pEmpire, rA, tCorvette);
     CHECK(w.store.exists(hero));
     // Linked battle pending, the local player in no queued conflict: not frozen.
     CHECK(w.sim.queue_linked_battle() && !w.sim.story_block());

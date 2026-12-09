@@ -146,7 +146,7 @@ struct EmitterDesc {
     // Randomisation
     Vec4 random_color;                     // 0x2C per-channel variance (fraction, alpha subtracts)
     bool random_color_uniform = false;     // 0x2D same variance for R, G, B
-    float random_initial_rotation = 0;     // 0x12
+    float random_scale = 0;                // 0x12: size x (1 + r), r uniform in [-R, R] (#1375, 0x164690 [H])
     float random_rotation_speed = 0;       // 0x17 fraction (0..1)
     bool random_rotation_direction = false;// 0x23 50% of particles spin the other way
     bool rotation_fixed_at_spawn = false;  // 0x48 rotation evaluated once at spawn

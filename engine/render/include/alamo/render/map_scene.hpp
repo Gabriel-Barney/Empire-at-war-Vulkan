@@ -154,6 +154,11 @@ public:
     // left empty (nothing loaded).
     bool load(const FileProvider& files, std::string_view map, const GameTypeResolver* resolver,
               const ParallelFor& parallel = serial_for, std::string* error = nullptr);
+    // #1344 between load and start: the battle's per-vertex terrain materials (the TERRAIN_TEXTURE_MODIFICATION repaint
+    // of the sim's map copy) replace the loaded ones, and the terrain mesh is rebuilt when any byte changed, so start()
+    // uploads the repainted blend data. A land map only; a size that differs from the loaded grid is ignored (false).
+    bool apply_terrain_material(std::span<const uint8_t> material, const ParallelFor& parallel = serial_for,
+                                std::string* error = nullptr);
     // GPU part: world buffers / textures / water targets on `r`, model and sky-object requests on the
     // streamer, the start environment as the renderer's lighting, the world attached to `r`.
     bool start(Renderer& r, ModelStreamer& streamer, assets::AssetCache& cache, const WorldOptions& options = {},

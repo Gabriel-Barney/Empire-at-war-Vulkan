@@ -66,6 +66,10 @@ private:
     void note(const T& x) {
         fields.push_back({reinterpret_cast<uintptr_t>(std::addressof(x)), sizeof(T)});
     }
+    template <class T>
+    void note(const save_io::TypeField<T>& f) {  // #144: the type field it marks, not the marker
+        note(*f.p);
+    }
 };
 
 }  // namespace
@@ -88,20 +92,21 @@ const char* TacticalBattle::save_part_name(SavePart p) {
 // The host state of the battle, one field list for both directions (save_io.hpp). Self = TacticalBattle or const.
 template <class Ar, class Self>
 void TacticalBattle::state_io(Ar& a, Self& b) {
-    a(b.types_used_, b.descs_);  // checked against the rebuilt battle by read_part
+    // #144: type(field) marks a saved object type index (save_io.hpp): read through the active remap
+    a(save_io::type(b.types_used_), b.descs_);  // checked against the rebuilt battle by read_part
     a.seq(b.parts_, [](auto& x, auto& p) {
-        x(p.galactic, p.galactic_id, p.owner, p.type, p.side, p.reserve, p.starbase, p.structure, p.deployed, p.built);
-        x(p.pop, p.power, p.spawned, p.alive, p.map, p.third, p.unplaced, p.other_type, p.spots);
+        x(p.galactic, p.galactic_id, p.owner, save_io::type(p.type), p.side, p.reserve, p.starbase, p.structure, p.deployed, p.built);
+        x(p.pop, p.power, p.spawned, p.alive, p.map, p.third, p.unplaced, save_io::type(p.other_type), p.spots);
         x(p.script_block);  // #1174 (state version 32)
     });
     // #758 (state version 30): the contained units, after the participants their releases created
-    a.seq(b.contained_, [](auto& x, auto& c) { x(c.galactic, c.flagship, c.owner, c.type, c.state, c.at, c.face, c.participant); });
+    a.seq(b.contained_, [](auto& x, auto& c) { x(c.galactic, c.flagship, c.owner, save_io::type(c.type), c.state, c.at, c.face, c.participant); });
     a.seq(b.units_, [](auto& x, auto& u) {
-        x(u.id, u.h, u.participant, u.type, u.side, u.movable, u.alive, u.retreated, u.tracked, u.engines_offline);
+        x(u.id, u.h, u.participant, save_io::type(u.type), u.side, u.movable, u.alive, u.retreated, u.tracked, u.engines_offline);
         x(u.dt_next, u.container, u.power, u.range, u.attached_to, u.attach_bone, u.flags_3a2, u.fighter_seen);
         x(u.snap0, u.snap1, u.snapped);  // #357 (25)
     });
-    a.seq(b.containers_, [](auto& x, auto& c) { x(c.id, c.h, c.alive, c.removed, c.team, c.type, c.owner, c.squad_type); });
+    a.seq(b.containers_, [](auto& x, auto& c) { x(c.id, c.h, c.alive, c.removed, c.team, save_io::type(c.type), c.owner, save_io::type(c.squad_type)); });
     auto timed = [](auto& x, auto& t) { x(t.id, t.h, t.frame); };
     a.seq(b.particles_, timed);
     a.seq(b.hit_particles_, [](auto& x, auto& r) { x(r.id, r.h, r.host, r.offset, r.facing, r.normal_local, r.normal); });  // #733 (35)
@@ -150,7 +155,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a(b.s4_used_);
     a(b.fog_pings_, b.fog_on_, b.fog_global_active_, b.fog_global_render_);
     // L1 systems
-    a(b.l1_desc_cache_, b.l1_in_asteroid_, b.l1_weather_started_, b.fog_weather_dirty_);
+    a(save_io::type(b.l1_desc_cache_), b.l1_in_asteroid_, b.l1_weather_started_, b.fog_weather_dirty_);
     a.seq(b.l1_trackers_, [](auto& x, auto& t) { x(t.id, t.acc, t.rate, t.next); });
     a(b.l1_final_blow_);
     a.seq(b.l1_bombard_, [](auto& x, auto& s) {
@@ -158,27 +163,27 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
         x(s.ready, s.interval, s.start, s.next_shot, s.cursor, s.deferred, s.shot, s.salvo, s.target);
     });
     a.seq(b.l1_runs_, [](auto& x, auto& s) {
-        x(s.player, s.enabled, s.available, s.in_progress, s.disabled, s.ready, s.interval, s.last_start, s.bomber_type);
+        x(s.player, s.enabled, s.available, s.in_progress, s.disabled, s.ready, s.interval, s.last_start, save_io::type(s.bomber_type));
         x.seq(s.bombers, [](auto& y, auto& m) {
             y(m.id, m.marker, m.pos, m.dir, m.exit, m.speed, m.next_fire, m.projectile, m.range, m.recharge);
         });
         x(s.total);
     });
     a(b.l1_used_, b.l1_planet_destroyed_, b.l1_tsw_story_winner_);
-    a.seq(b.l1_tsw_debris_, [](auto& x, auto& d) { x(d.tsw, d.type, d.pos, d.facing); });
+    a.seq(b.l1_tsw_debris_, [](auto& x, auto& d) { x(d.tsw, save_io::type(d.type), d.pos, d.facing); });
     // Int-final: build pads
     a.seq(b.pads_, [](auto& x, auto& p) {
-        x(p.pad, p.uc, p.built, p.builder, p.uc_end, p.cooldown_start, p.cooldown_end, p.locked, p.built_type);
+        x(p.pad, p.uc, p.built, p.builder, p.uc_end, p.cooldown_start, p.cooldown_end, p.locked, save_io::type(p.built_type));
     });
     a(b.pads_used_);
     // battle host (BT pass)
-    a.seq(b.bt_markers_, [](auto& x, auto& m) { x(m.id, m.type, m.kind, m.owner, m.pos, m.facing, m.specific, m.used); });
-    a.seq(b.bt_removals_, [](auto& x, auto& r) { x(r.owner, r.object_type, r.original_type, r.survived); });
+    a.seq(b.bt_markers_, [](auto& x, auto& m) { x(m.id, save_io::type(m.type), m.kind, m.owner, m.pos, m.facing, m.specific, m.used); });
+    a.seq(b.bt_removals_, [](auto& x, auto& r) { x(r.owner, save_io::type(r.object_type), save_io::type(r.original_type), r.survived); });
     a(b.bt_landing_, b.bt_shields_, b.bt_attrition_ids_, b.bt_attrition_kills_, b.bt_lead_, b.bt_lead_participant_);
     a(b.bt_raid_, b.bt_sw_killed_, b.bt_used_, b.bt_have_ds_, b.bt_ds_pos_);
     a.seq(b.bt_ramps_, [](auto& x, auto& r) { x(r.id, r.rate); });
     // OI abilities
-    a.seq(b.oi_respawns_, [](auto& x, auto& r) { x(r.due, r.type, r.owner, r.pos, r.facing); });
+    a.seq(b.oi_respawns_, [](auto& x, auto& r) { x(r.due, save_io::type(r.type), r.owner, r.pos, r.facing); });
     a(b.oi_global_frame_);
     // hangars / station upgrade / production
     a.seq(b.hg_.order_cost, [](auto& x, auto& c) { x(c.order, c.player, c.cost, c.ai); });
@@ -208,7 +213,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a(b.sp_indigenous_);  // tru2 t01
     a.seq(b.sp_homes_, [](auto& x, auto& e) { x(e.id, e.home, e.leash); });
     // the skirmish slots' start-force re-delivery (state version 15)
-    a.seq(b.sk_garrisons_, [](auto& x, auto& g) { x(g.player, g.types, g.ids, g.timer, g.pending); });
+    a.seq(b.sk_garrisons_, [](auto& x, auto& g) { x(g.player, save_io::type(g.types), g.ids, g.timer, g.pending); });
     // the land formation records (state version 18; `locked` is derived each tick)
     a.seq(b.lformations_, [](auto& x, auto& r) {  // #488 (state 26): the block stack
         x(r.mover);
@@ -329,7 +334,7 @@ bool TacticalBattle::read_types(ByteReader& r) {
     uint32_t n = 0;
     if (!r.count(n, 4)) return false;
     std::vector<uint32_t> saved(n);
-    for (uint32_t& t : saved) t = r.u32();
+    for (uint32_t& t : saved) t = objects::read_type_index(r);  // #144
     if (!r.ok() || !r.done() || saved.size() < types_used_.size() ||
         !std::equal(types_used_.begin(), types_used_.end(), saved.begin()))
         return false;

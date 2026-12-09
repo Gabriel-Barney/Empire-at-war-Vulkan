@@ -206,7 +206,7 @@ counter, `create` refused). Rules:
 | Player input to screen | Presentation reads the published state it already reads. |
 | AI reaction | Fixed k_ai ticks (default 2), per world, saved. |
 | Background results | +k per job (the `LatencyJob` contract). |
-| Tick wall time | Budget p99 below 16.7 ms, no tick above 33.3 ms. |
+| Tick wall time | Goal: every tick below 16.7 ms, one 60 fps frame (ticks run on the main thread between frames, so a longer tick delays a frame even when the sim keeps its 30 ticks/s). Until then: p99 below 16.7 ms, no tick above 33.3 ms. Measure at the live CRC cadence (`--crc-every 64`). |
 
 Overrun rule: if the AI lane is not done when its batch is due, the critical lane waits; it never skips or reorders. The cost
 shows as a tick-time spike, not as a different outcome.

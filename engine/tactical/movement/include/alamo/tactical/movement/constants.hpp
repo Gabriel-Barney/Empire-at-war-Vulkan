@@ -140,6 +140,18 @@ struct MovementConstants {
     // mcx4 t11 (MCX4_T11_T12_RE_ANSWERS §B4 "Blend times", 0x620190 [H]): InfantryTurnBlendTime (GC +0x1528 = 0x140b16d28,
     // FoC 0.2), the cap of the Walk arrival turn's TURNL / TURNR blend (seconds).
     float infantry_turn_blend_time = 0.2f;
+    // #77 (the tag-ledger exit, run 2026-12-06c): four GameConstants with no RE read yet (xml_field_tables.md gives only
+    // their offsets) and the retail decompile missing from disk (2026-12-06). [port] read and kept for the movement code
+    // that will use them; nothing reads them, so movement is unchanged. Defaults are FoC's GameConstants.xml values.
+    //   MovementReevaluationFrameCount (GC +0x152c, int): by its name, the frames between a mover's path re-evaluations.
+    //   LandObjectTrackingInterval (+0x146c, int) / LandObjectTrackingTreeCount (+0x1470, int): by their names, the land
+    //   object-tracking tree's refresh interval (frames) and its tree count.
+    //   GripperCombatGridSnapDistance (+0x15b8, float): by its name, a snap distance of the gripper (attack-position)
+    //   combat grid.
+    uint32_t movement_reevaluation_frame_count = 10;
+    uint32_t land_object_tracking_interval = 20;
+    uint32_t land_object_tracking_tree_count = 25;
+    float gripper_combat_grid_snap_distance = 35.0f;
 
     static MovementConstants from_game_constants(const data::GameConstants& gc);
 };

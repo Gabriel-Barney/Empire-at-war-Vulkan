@@ -3,7 +3,9 @@
 #include "galactic_records.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <span>
 #include <utility>
 
 #include "alamo/objects/behaviors.hpp"
@@ -189,7 +191,8 @@ uint32_t GalacticSim::route_between(PlanetIndex a, PlanetIndex b) const {
     return kNoRoute;
 }
 
-PlayerView GalacticSim::player_view(int32_t player) const {
+PlayerView GalacticSim::player_view(int32_t player, bool for_path) const {
+    const QueryScan scan(*this);  // every planet's visibility mask: one auto-spy holder scan
     PlayerView v;
     const PlayerState& ps = players_[static_cast<size_t>(player)];
     v.is_human = ps.human;
@@ -224,7 +227,7 @@ PlayerView GalacticSim::player_view(int32_t player) const {
     }
     // GRC 2: the LOCAL player's visibility mask (+0x1a8, the original reads the local mask whatever the mover: quirk kept)
     // bits 0x1 Planet_Ownership and 0x10 Fleet_Presence. No local player: left empty (= all visible).
-    if (valid_player(reveal_.local_player)) {
+    if (valid_player(reveal_.local_player) && !(for_path && v.has_ai_system && !v.is_human)) {
         v.ownership_visible.resize(n);
         v.local_orbit_visible.resize(n);
         std::vector<uint32_t> masks;
@@ -248,12 +251,15 @@ PlayerView GalacticSim::player_view(int32_t player) const {
 // ---- setup ---------------------------------------------------------------------------------------------------
 
 bool GalacticSim::start(const GalacticSetup& setup, std::vector<std::string>* diagnostics) {
+    auto_spy_types_.assign(rules_->types.size(), 0);
+    for (uint32_t t = 0; t < rules_->types.size(); ++t) auto_spy_types_[t] = special().type(t).auto_spy_mask != 0 ? 1 : 0;
     map_ = setup.map;
     const size_t n = map_.planets.size();
     players_.clear();
     relations_.clear();
     planets_.assign(n, PlanetState{});
     fleets_.clear();
+    live_fleets_.clear();
     records_.company_survivors.clear();  // mcx4 t22
     records_.paid_costs.clear();         // #191
     records_.pathfinders.clear();        // #515
@@ -975,57 +981,189 @@ float GalacticSim::production_bonus(int32_t player, PlanetIndex planet, uint32_t
     const TypeInfo& t = rules_->types[type];
     if (t.build_cost <= 0) return 0.0f;
     const SpecialAbilityClass want = time ? SpecialAbilityClass::ReduceTime : SpecialAbilityClass::ReducePrice;
+    const float cap = std::bit_cast<float>(0x3f7fffefu);  // step 5's bound (below)
+    // max per category is order independent and idempotent: each ability counts once, local and player-wide alike
+    const auto fold = [&](const std::vector<uint32_t>& held, auto&& add) {
+        for (uint32_t ai : held) {
+            const SpecialAbilityDef& a = special().production[ai];
+            if (a.cls != want || !SpecialRules::production_applies(a, type, t.categories)) continue;
+            add(a.stacking_category, a.production_reduction);
+        }
+    };
+    const auto sum_sorted = [](auto& cats) {  // ascending category order (unique keys), then summed
+        std::sort(cats.begin(), cats.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        float bonus = cats.front().second;
+        for (size_t i = 1; i < cats.size(); ++i) bonus = bonus + cats[i].second;
+        return bonus;
+    };
+    if (query_memo_) {
+        // a run of const queries: the planet's local list and the player-wide part per (player, type, time) once
+        QueryMemo& m = *query_memo_;
+        if (m.local_ready.size() != planets_.size()) {
+            m.local_ready.assign(planets_.size(), 0);
+            m.local_production.assign(planets_.size(), {});
+        }
+        if (!m.local_ready[planet]) {
+            collect_local_production(planet, m.local_production[planet]);
+            m.local_ready[planet] = 1;
+        }
+        const QueryMemo::PlayerBonus* pb = nullptr;
+        if (valid_player(player)) {
+            const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(player)) << 33) | (static_cast<uint64_t>(type) << 1) |
+                                 (time ? 1u : 0u);
+            auto it = m.player_bonus.find(key);
+            if (it == m.player_bonus.end()) {
+                auto& players = m.production;
+                auto pl = std::find_if(players.begin(), players.end(), [&](const auto& e) { return e.first == player; });
+                if (pl == players.end()) {
+                    players.emplace_back(player, std::vector<uint32_t>{});
+                    collect_player_production(player, players.back().second);
+                    pl = players.end() - 1;
+                }
+                QueryMemo::PlayerBonus part;
+                fold(pl->second, [&](int32_t cat, float v) {
+                    auto c = std::find_if(part.cats.begin(), part.cats.end(), [&](const auto& x) { return x.first == cat; });
+                    if (c == part.cats.end()) part.cats.emplace_back(cat, v);
+                    else c->second = std::max(c->second, v);
+                });
+                if (!part.cats.empty()) {
+                    std::vector<std::pair<int32_t, float>> sorted = part.cats;
+                    const float bonus = sum_sorted(sorted);
+                    part.alone = bonus >= 1.0f ? cap : bonus;
+                }
+                it = m.player_bonus.emplace(key, std::move(part)).first;
+            }
+            pb = &it->second;
+        }
+        // the local records, merged into a copy of the player-wide part (a small buffer: few stacking categories)
+        constexpr size_t kInline = 32;
+        std::array<std::pair<int32_t, float>, kInline> buf;
+        size_t n = 0;
+        bool overflow = false, local_record = false;
+        const auto add = [&](int32_t cat, float v) {
+            for (size_t i = 0; i < n; ++i)
+                if (buf[i].first == cat) {
+                    buf[i].second = std::max(buf[i].second, v);
+                    return;
+                }
+            if (n == kInline) overflow = true;
+            else buf[n++] = {cat, v};
+        };
+        fold(m.local_production[planet], [&](int32_t cat, float v) {
+            if (!local_record && pb)
+                for (const auto& [pc, pv] : pb->cats) add(pc, pv);
+            local_record = true;
+            add(cat, v);
+        });
+        if (!local_record) return pb ? pb->alone : 0.0f;
+        if (!overflow) {
+            std::span<std::pair<int32_t, float>> cats(buf.data(), n);
+            float bonus = sum_sorted(cats);
+            if (bonus > cap || bonus >= 1.0f) bonus = cap;
+            return bonus;
+        }
+        // more categories than the buffer holds: the plain fold below
+    }
     std::vector<std::pair<int32_t, float>> best;  // stacking category -> largest value
     bool local_record = false;
-    const auto take = [&](const TypeSpecial& ts, bool galaxy) {
-        for (uint32_t ai : ts.production) {
-            const SpecialAbilityDef& a = special().production[ai];
-            if (a.cls != want || a.galaxy_wide != galaxy || !SpecialRules::production_applies(a, type, t.categories)) continue;
-            if (!galaxy) local_record = true;
-            auto it = std::find_if(best.begin(), best.end(), [&](const auto& b) { return b.first == a.stacking_category; });
-            if (it == best.end()) best.emplace_back(a.stacking_category, a.production_reduction);
-            else it->second = std::max(it->second, a.production_reduction);
+    const auto into_best = [&](int32_t cat, float v) {
+        auto it = std::find_if(best.begin(), best.end(), [&](const auto& x) { return x.first == cat; });
+        if (it == best.end()) best.emplace_back(cat, v);
+        else it->second = std::max(it->second, v);
+    };
+    {
+        std::vector<uint32_t> held;
+        collect_local_production(planet, held);
+        fold(held, [&](int32_t cat, float v) {
+            local_record = true;
+            into_best(cat, v);
+        });
+        if (valid_player(player)) {
+            collect_player_production(player, held);
+            fold(held, into_best);
         }
-    };
-    const auto holder = [&](ObjectHandle h, int32_t owner, bool galaxy) {
-        const TypeSpecial& ts = special_type(h);
-        if (ts.production.empty() || !store_->alive(h) || store_->owner(h) != owner) return;
-        take(ts, galaxy);
-    };
-    const auto at_planet = [&](const PlanetState& q, int32_t owner, bool galaxy) {
-        for (ObjectHandle s : q.structures) holder(s, owner, galaxy);
-        holder(q.starbase, owner, galaxy);
-        for (ObjectHandle u : q.surface) holder(u, owner, galaxy);
-    };
-    const PlanetState& p = planets_[planet];
-    if (!p.destroyed && valid_player(p.owner)) {
-        take(special().type(p.type), false);
-        at_planet(p, p.owner, false);
-        for (uint32_t f : p.orbit)
-            if (fleets_[f].alive && !fleets_[f].moving && fleets_[f].owner == p.owner)
-                for (ObjectHandle m : fleets_[f].contents) holder(m, p.owner, false);
-    }
-    if (valid_player(player)) {
-        for (const PlanetState& q : planets_) {
-            if (!q.is_planet) continue;
-            if (q.owner == player && !q.destroyed) take(special().type(q.type), true);
-            at_planet(q, player, true);
-        }
-        for (const FleetState& f : fleets_)
-            if (f.alive && f.owner == player)
-                for (ObjectHandle m : f.contents) holder(m, player, true);
     }
     if (best.empty()) return 0.0f;
-    std::sort(best.begin(), best.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    float bonus = best.front().second;
-    for (size_t i = 1; i < best.size(); ++i) bonus = bonus + best[i].second;
+    float bonus = sum_sorted(best);
     // Bounds (step 5): a planet-local record carries the upper bound 0x3f7fffef (~0.999999); bonus >= 1 is capped too.
-    const float cap = std::bit_cast<float>(0x3f7fffefu);
     if ((local_record && bonus > cap) || bonus >= 1.0f) bonus = cap;
     return bonus;
 }
 
+void GalacticSim::collect_local_production(PlanetIndex planet, std::vector<uint32_t>& out) const {
+    out.clear();
+    if (special().production.empty() || !valid_planet(planet)) return;
+    const PlanetState& p = planets_[planet];
+    if (p.destroyed || !valid_player(p.owner)) return;
+    const auto take = [&](const TypeSpecial& ts) {
+        for (uint32_t ai : ts.production)
+            if (!special().production[ai].galaxy_wide && std::find(out.begin(), out.end(), ai) == out.end()) out.push_back(ai);
+    };
+    const auto holder = [&](ObjectHandle h) {
+        const TypeSpecial& ts = special_type(h);
+        if (ts.production.empty() || !store_->alive(h) || store_->owner(h) != p.owner) return;
+        take(ts);
+    };
+    take(special().type(p.type));
+    for (ObjectHandle s : p.structures) holder(s);
+    holder(p.starbase);
+    for (ObjectHandle u : p.surface) holder(u);
+    for (uint32_t f : p.orbit)
+        if (fleets_[f].alive && !fleets_[f].moving && fleets_[f].owner == p.owner)
+            for (ObjectHandle m : fleets_[f].contents) holder(m);
+}
+
+// The player-wide holders of production_bonus: max per category is order independent and idempotent, so each
+// galaxy-wide ability is kept once and the per-type filter (class, applicability) runs on the short list.
+void GalacticSim::collect_player_production(int32_t player, std::vector<uint32_t>& out) const {
+    out.clear();
+    if (special().production.empty() || !valid_player(player)) return;
+    const auto take = [&](const TypeSpecial& ts) {
+        for (uint32_t ai : ts.production)
+            if (special().production[ai].galaxy_wide && std::find(out.begin(), out.end(), ai) == out.end()) out.push_back(ai);
+    };
+    const auto holder = [&](ObjectHandle h) {
+        const TypeSpecial& ts = special_type(h);
+        if (ts.production.empty() || !store_->alive(h) || store_->owner(h) != player) return;
+        take(ts);
+    };
+    for (const PlanetState& q : planets_) {
+        if (!q.is_planet) continue;
+        if (q.owner == player && !q.destroyed) take(special().type(q.type));
+        for (ObjectHandle s : q.structures) holder(s);
+        holder(q.starbase);
+        for (ObjectHandle u : q.surface) holder(u);
+    }
+    for (const FleetState& f : fleets_)
+        if (f.alive && f.owner == player)
+            for (ObjectHandle m : f.contents) holder(m);
+}
+
+GalacticSim::QueryScan::QueryScan(const GalacticSim& g) : g_(g) {
+    if (!g_.query_memo_) {
+        memo_ = std::make_unique<QueryMemo>();
+        g_.query_memo_ = memo_.get();
+    }
+}
+
+GalacticSim::QueryScan::~QueryScan() {
+    if (memo_) g_.query_memo_ = nullptr;
+}
+
 float GalacticSim::build_time_for(int32_t player, PlanetIndex planet, uint32_t type) const {
+    if (query_memo_) {
+        const uint64_t key = (static_cast<uint64_t>(static_cast<uint16_t>(player)) << 48) |
+                             (static_cast<uint64_t>(static_cast<uint16_t>(planet)) << 32) | type;
+        if (query_memo_->build_time_key == key) return query_memo_->build_time;
+        const float v = build_time_compute(player, planet, type);
+        query_memo_->build_time_key = key;
+        query_memo_->build_time = v;
+        return v;
+    }
+    return build_time_compute(player, planet, type);
+}
+
+float GalacticSim::build_time_compute(int32_t player, PlanetIndex planet, uint32_t type) const {
     const TypeInfo& t = rules_->types[type];
     const PlanetState& p = planets_[planet];
     const PlayerState& ps = players_[static_cast<size_t>(player)];
@@ -1044,11 +1182,31 @@ float GalacticSim::build_time_for(int32_t player, PlanetIndex planet, uint32_t t
         in.ai_multiplier = rules_->difficulties[ps.difficulty].galactic_build_time_multiplier;
     if (!fr.benefits_from_corruption) in.corruption_multiplier = fr.corruption_time_mult[corrupted(planet) ? 1 : 0];
     if (t.reduced_by_factories) {
+        // each structure (and the starbase) counts once per listing of its type; the store is read once per object,
+        // not once per listed type (Thrawn's Revenge lists dozens of yards against a full surface: ~18 ms a solve)
+        const auto& req = t.required_special_structures;
+        const std::vector<uint32_t>* sorted = nullptr;  // in a query scope: the list sorted once per type
+        if (query_memo_ && req.size() > 8) {
+            auto [it, fresh] = query_memo_->sorted_required.try_emplace(type);
+            if (fresh) {
+                it->second = req;
+                std::sort(it->second.begin(), it->second.end());
+            }
+            sorted = &it->second;
+        }
+        const auto listed = [&](ObjectHandle s) {
+            if (!store_->alive(s)) return 0;
+            const uint32_t st = static_cast<uint32_t>(store_->type(s));
+            if (sorted) {
+                const auto [lo, hi] = std::equal_range(sorted->begin(), sorted->end(), st);
+                return static_cast<int32_t>(hi - lo);
+            }
+            return static_cast<int32_t>(std::count(req.begin(), req.end(), st));
+        };
         int32_t count = 0;
-        for (uint32_t req : t.required_special_structures) {
-            for (ObjectHandle s : p.structures)
-                if (store_->alive(s) && store_->type(s) == req) ++count;
-            if (store_->alive(p.starbase) && store_->type(p.starbase) == req) ++count;
+        if (!req.empty()) {
+            for (ObjectHandle s : p.structures) count += listed(s);
+            count += listed(p.starbase);
         }
         in.factories = std::max(1, count);
     }
@@ -1107,6 +1265,7 @@ RejectReason GalacticSim::enqueue(int32_t player, PlanetIndex planet, uint32_t t
     e.build_time = build_time_for(player, planet, type);
     e.player = player;
     e.cost = static_cast<float>(cost);
+    e.serial = ++next_build_serial_;
     restart_head(e);  // timer starts at the current frame for T [H]
     if (!payg) add_credits(player, -e.cost, false);  // 0x3fff70: notify off (A2K_T10_CREDIT_NOTIFY_RE Q3)
     queue.push_back(e);
@@ -1205,7 +1364,10 @@ void GalacticSim::service_production(PlanetIndex planet) {
         }
         const bool payg = pays_as_you_go(e.player);
         const float rem = econ::timer_remaining_seconds(e.start, e.duration, now);
-        const bool done = payg ? rem == 0.0f : econ::timer_due(e.start, e.duration, now);
+        // Head done 0x498f70 [H]: a pay-as-you-go head is done when the remaining time cached by the previous service
+        // (+0x1c, written when an installment is paid) is 0, so it finishes one service after its timer runs out (#1392);
+        // an up-front payer when its timer is due.
+        const bool done = payg ? e.remaining == 0.0f : econ::timer_due(e.start, e.duration, now);
         if (done) {
             // Ground cap stall [L]: the head waits.
             if (q == kGroundQueue && static_cast<int32_t>(p.surface.size()) >= rules_->constants.max_ground_forces_on_planet &&
@@ -1401,6 +1563,7 @@ uint32_t GalacticSim::create_fleet(int32_t player, PlanetIndex planet, int32_t s
     if (fleet_by_slot_.size() <= f.object.slot()) fleet_by_slot_.resize(f.object.slot() + 1, kNoFleet);
     fleet_by_slot_[f.object.slot()] = idx;
     fleets_.push_back(std::move(f));
+    live_fleets_.push_back(idx);  // the newest index: still ascending
     planets_[planet].orbit.push_back(idx);
     if (slot >= 0 && slot < kOrbitSlots) fleets_[idx].slot = static_cast<int8_t>(slot);
     else settle_slots(planet);  // the owner's lowest free orbit slot
@@ -1435,6 +1598,8 @@ void GalacticSim::kill_fleet(uint32_t fleet) {
     remove_from_orbit(f.planet, fleet);
     f.alive = false;
     f.moving = false;
+    if (const auto it = std::lower_bound(live_fleets_.begin(), live_fleets_.end(), fleet); it != live_fleets_.end() && *it == fleet)
+        live_fleets_.erase(it);
     store_->destroy(f.object);
 }
 
@@ -1679,7 +1844,7 @@ RejectReason GalacticSim::move_fleet(int32_t player, uint32_t fleet, PlanetIndex
     PathRequest req;
     req.source = f.planet;
     req.destination = destination;
-    const PlayerView view = player_view(player);
+    const PlayerView view = player_view(player, true);
     std::vector<PlanetIndex> path;
     if (!find_fleet_path(graph_, view, req, scratch_, path)) return RejectReason::InvalidTarget;
     return begin_move(fleet, std::move(path));

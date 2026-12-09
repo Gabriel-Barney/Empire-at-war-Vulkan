@@ -6,13 +6,26 @@
 namespace alamo::ui {
 
 render::Lighting ShellDrawer::hud_lighting() {
+    // Retail's HUD scenes (0x30ae50: 0xfb8 / 0xfc8 / 0xfd8, each a new RtsSceneClass 0x272100) keep the scene
+    // constructor's default environment; nothing sets their lights afterwards. 0x272100 writes env +0x60 sun specular
+    // (1,1,1), +0x6c ambient 0, +0x78.. intensities (0.5, 1, 1), +0x84 sun colour (1,1,1), +0x90 / +0x9c fill colours
+    // (0.25, 0.25, 0.5), and 0x276d80 the directions (sun yaw 0 / elevation 45 deg, fills yaw 120 / 210, elevation
+    // -10 deg); 0x277830 turns them into the light set (fills without specular). A lit HUD material (Thrawn's Revenge's
+    // Rebel_Faceplate_ALT1: Diffuse 1, Specular 1, Emissive 0, MeshAlpha's mul_x2) reads about 0.35 irradiance here.
     render::Lighting l = render::Lighting::engine_default();
-    l.sun.direction = {0.0f, 0.0f, 1.0f};
+    l.sun.direction = render::light_direction(0.0f, 0.7853982f);
     l.sun.color = {1.0f, 1.0f, 1.0f};
-    l.sun.specular = {0.0f, 0.0f, 0.0f};
-    l.sun.intensity = 1.0f;
-    for (render::DirLight& f : l.fill) f.intensity = 0.0f;
-    l.ambient = {0.35f, 0.35f, 0.35f};
+    l.sun.specular = {1.0f, 1.0f, 1.0f};
+    l.sun.intensity = 0.5f;
+    const float fill_yaw[2] = {2.0943951f, 3.6651914f};
+    for (int i = 0; i < 2; ++i) {
+        render::DirLight& f = l.fill[i];
+        f.direction = render::light_direction(fill_yaw[i], -0.1745329f);
+        f.color = {0.25f, 0.25f, 0.5f};
+        f.specular = {0.0f, 0.0f, 0.0f};
+        f.intensity = 1.0f;
+    }
+    l.ambient = {0.0f, 0.0f, 0.0f};
     l.fog_enabled = false;
     l.space = true;
     l.environment = "hud";
@@ -56,10 +69,11 @@ void ShellDrawer::wait_uploads(const rhi::Uploader& up) const {
     }
 }
 
-void ShellDrawer::instances(const ShellSet& set, const HudLayout& layout, std::vector<render::Instance>& out) const {
+void ShellDrawer::instances(const ShellSet& set, const HudLayout& layout, std::vector<render::Instance>& out, int32_t half) const {
     for (const Entry& e : models_) {
         const ShellSet::Shell* s = set.find(e.component);
         if (!s || !s->visible) continue;
+        if (half >= 0 && s->dialog_scene != (half == 2)) continue;
         const Vec2f off = layout.shell_offset(e.component);
         render::Instance in;
         in.model = e.model.get();
@@ -87,10 +101,10 @@ void ShellDrawer::instances(const ShellSet& set, const HudLayout& layout, std::v
 
 bool ShellDrawer::draw(render::Renderer& r, rhi::Frame& frame, VkCommandBuffer cmd, const HudCanvas& canvas,
                        const ShellSet& set, const HudLayout& layout, uint32_t half, render::DrawStats* stats) {
-    if (half != 0) return true;
+    if (half != 0 && half != 2) return true;
     make_resident(r);  // after this frame's record_acquires (the HUD pass is recorded after the world)
     scratch_.clear();
-    instances(set, layout, scratch_);
+    instances(set, layout, scratch_, static_cast<int32_t>(half));
     if (scratch_.empty()) return true;
     const render::Lighting world = r.lighting();
     r.set_lighting(hud_lighting());

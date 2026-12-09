@@ -685,6 +685,70 @@ void test_land_retreat_end() {
     CHECK(late.bunker_dead == 1 && late.lander_left == 1);
 }
 
+// ---- #685 row 1 ----
+// The bunker data plus T_Hold / T_Hold_B (structures with Can_Contain_Heroes_During_Ground_Battle).
+std::string holder_patch(std::string t) {
+    t = bunker_patch(std::move(t));
+    const size_t end = t.find("</S10>");
+    if (end != std::string::npos)
+        t.insert(end, " <GroundStructure Name=\"T_Hold\"><Tactical_Health>500</Tactical_Health><CategoryMask>Structure</CategoryMask>"
+                      "<Victory_Relevant>No</Victory_Relevant><Can_Contain_Heroes_During_Ground_Battle>Yes</Can_Contain_Heroes_During_Ground_Battle>"
+                      "</GroundStructure>\n"
+                      " <GroundStructure Name=\"T_Hold_B\"><Variant_Of_Existing_Type>T_Hold</Variant_Of_Existing_Type></GroundStructure>\n");
+    return t;
+}
+
+// #685 row 1 (0x2a00b0 [H], the #685 RE comments): the arrival puts a Stay_In_Transport_During_Ground_Battle unit into the
+// friendly Can_Contain_Heroes_During_Ground_Battle structure with the highest health. Player 1 gets a bunker (no flag, the
+// healthiest), T_Hold and T_Hold_B; T_Hold is damaged, so T_Hold_B is the pick, until T_Hold_B drops below it; the
+// enemy's holder is never player 1's pick; before the spawns there is none.
+// ledger: verifies GameObjectType.Can_Contain_Heroes_During_Ground_Battle
+void test_hero_holder() {
+    g_temp_prefix = "alamo_sim_trl2_tests_hero_holder";
+    g_types_patch = holder_patch;
+    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    g_types_patch = nullptr;
+    const uint32_t bunker_t = type_of(*d, "T_Bunker"), hold_t = type_of(*d, "T_Hold"), hold_b_t = type_of(*d, "T_Hold_B");
+    bool ran = false;
+    objects::ObjectId none_before = 1, pick = objects::kNoObjectId, want = objects::kNoObjectId, enemy_pick = 1;
+    land_battle(
+        *d, 40,
+        [&](TacticalBattle& b, TacticalMode& tm, SimHost&) {
+            if (b.frame() != 1 || ran) return true;
+            ran = true;
+            namespace mv = alamo::tactical::movement;
+            objects::ObjectStore& st = tm.primary();
+            none_before = b.hero_holder(tm, 1);
+            const auto spawn = [&](uint32_t type, int32_t cx, int32_t owner) {
+                objects::SpawnParams sp;
+                sp.type = static_cast<objects::TypeIndex>(type);
+                sp.owner = owner;
+                const mv::V2 c = mv::cell_center(cx, 50);
+                sp.position = Vec3{c.x, c.y, 0.0f};
+                sp.facing = Vec3{1.0f, 0.0f, 0.0f};
+                return b.script_spawn(tm, sp);
+            };
+            const objects::ObjectHandle bunker = spawn(bunker_t, 40, 1), a = spawn(hold_t, 46, 1), bh = spawn(hold_b_t, 52, 1);
+            spawn(hold_t, 58, 0);  // the enemy's, at full health
+            if (!st.alive(bunker) || !st.alive(a) || !st.alive(bh)) return false;
+            st.set_health(bunker, st.health(bunker) * 4.0f);
+            st.set_health(a, st.health(a) * 0.5f);
+            want = st.id(bh);
+            pick = b.hero_holder(tm, 1);
+            enemy_pick = b.hero_holder(tm, 0);
+            st.set_health(bh, st.health(a) * 0.5f);  // now T_Hold has the most
+            if (b.hero_holder(tm, 1) != st.id(a)) pick = objects::kNoObjectId;
+            return false;
+        },
+        false, nullptr);
+    std::printf("  #685 row 1: ran %d, none before %d, pick %u (want %u), enemy pick set %d\n", ran,
+                none_before == objects::kNoObjectId, static_cast<unsigned>(pick), static_cast<unsigned>(want),
+                enemy_pick != objects::kNoObjectId);
+    CHECK(ran && none_before == objects::kNoObjectId);
+    CHECK(pick != objects::kNoObjectId && pick == want);
+    CHECK(enemy_pick != objects::kNoObjectId && enemy_pick != want);
+}
+
 // ---- trl2 t02 ----
 // S10_Squad (4 S10_Trooper) at Population_Value 2: each trooper's share is 0.5.
 std::string pop2_patch(std::string t) {
@@ -1166,6 +1230,8 @@ int main() {
     std::printf("trl2 t05: land retreat end\n");
     test_land_retreat_end();
     test_starbase_self_destruct();
+    std::printf("#685 row 1: the hero holder pick\n");
+    test_hero_holder();
     if (g_fail) {
         std::printf("alamo_sim_trl2_tests: %d failure(s)\n", g_fail);
         return 1;

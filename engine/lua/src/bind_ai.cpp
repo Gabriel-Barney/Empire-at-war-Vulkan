@@ -858,7 +858,9 @@ bool dispatch_task_force_event(LuaVm& vm, int32_t tf, AiTaskForceKind kind, std:
     push_tf(L, tf, kind);
     for (const AiEventArg& a : args) push_arg(L, *impl, a);
     const detail::ExecZone zone;  // lua.exec
+    const detail::SlowCallTimer slow;
     const int st = vm.protected_call(L, static_cast<int>(args.size()) + 1, 0);  // runaway guard
+    detail::log_slow_call(slow, handler);
     bool ok = true;
     if (st != 0) {
         if (err) *err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "error";
@@ -876,7 +878,9 @@ bool call_global_function(LuaVm& vm, std::string_view name, const std::vector<Ai
     if (!push_global_function(L, name)) return false;
     for (const AiEventArg& a : args) push_arg(L, *impl, a);
     const detail::ExecZone zone;  // lua.exec
+    const detail::SlowCallTimer slow;
     const int st = vm.protected_call(L, static_cast<int>(args.size()), 0);
+    detail::log_slow_call(slow, name);
     bool ok = true;
     if (st != 0) {
         if (err) *err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "error";
@@ -895,7 +899,9 @@ bool call_global_number(LuaVm& vm, std::string_view name, const std::vector<AiEv
     if (!push_global_function(L, name)) return false;
     for (const AiEventArg& a : args) push_arg(L, *impl, a);
     const detail::ExecZone zone;  // lua.exec
+    const detail::SlowCallTimer slow;
     const int st = vm.protected_call(L, static_cast<int>(args.size()), 1);
+    detail::log_slow_call(slow, name);
     bool ok = false;
     if (st != 0) {
         if (err) *err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "error";
@@ -916,7 +922,9 @@ bool call_global_value(LuaVm& vm, std::string_view name, const std::vector<AiEve
     if (!push_global_function(L, name)) return false;
     for (const AiEventArg& a : args) push_arg(L, *impl, a);
     const detail::ExecZone zone;  // lua.exec
+    const detail::SlowCallTimer slow;
     const int st = vm.protected_call(L, static_cast<int>(args.size()), 1);
+    detail::log_slow_call(slow, name);
     bool ok = false;
     if (st != 0) {
         if (err) *err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "error";

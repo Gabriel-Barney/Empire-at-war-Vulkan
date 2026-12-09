@@ -141,11 +141,21 @@ struct HudHitBox {
     uint32_t layer = 0;
     Vec2f min{}, max{};  // canvas units
     uint32_t slot = 0;   // panel slot (s_select_NN) or 0
+    // The shell placeholder the box comes from (ComponentPlacement::shell / z / mesh), shell -1 = none.
+    int32_t shell = -1;
+    float z = 0.0f;
+    int32_t mesh = -1;
 };
 
 // Hit box of a component drawn at `center` with `size` (canvas units, +Y up).
 HudHitBox make_hit_box(int32_t component, uint32_t layer, Vec2f center, Vec2f size, uint32_t slot = 0);
 // The topmost box under pixel (px, py): highest layer, then the latest added on that layer; its component, or -1.
+// Two boxes on placeholders of the same shell go by depth instead (the bone nearer the viewer, larger z, wins), then by
+// mesh order (the first mesh wins): retail picks the shell scenes' meshes (HUD pick 0x2fbc70: scene vtable +0x58 on the
+// 0xfc8, dialog and main scenes [H]) and the nearest-first ray keeps the nearest hit, the first of equal ones. So Thrawn's
+// Revenge's row button (inf_map_04, mesh 4) takes the click over its layer-8 state marker (disabled_inf_map_04, mesh 36)
+// on the same rectangle, and its GC menu's faction_02 (bone z 9.49) over the layer-8 overlay disabled_faction_02 (bone
+// z 2.52) [port inference: depth order from the nearest-first ray; retail starts the picked faction].
 int32_t topmost_hit(std::span<const HudHitBox> hits, const HudCanvas& canvas, int32_t px, int32_t py);
 // A rectangle outline of 2-unit lines plus a translucent fill ([port] stand-in plates).
 void frame_rect(HudDrawList& dl, uint32_t layer, Vec2f center, Vec2f size, Rgba8 back, Rgba8 edge);
@@ -242,7 +252,7 @@ TextBlock measure_text_block(FontCache& fonts, const HudCanvas& canvas, std::u32
 // ---- Frame order (§1.1) ---------------------------------------------------------------------------
 enum class HudStepKind : uint8_t {
     Layers,        // draw layers [first, last]
-    ShellModels,   // ortho 3D shell models (camera kHudCameraShells); half 0 = first half, 1 = second
+    ShellModels,   // ortho 3D shell models (camera kHudCameraShells); half 0 = first half, 1 = second, 2 = Dialog_Scene shells (after layers 5-6)
     HudScene2d,    // HUD-owned Scene2d
     Models2,       // second ortho model set (kHudCameraModels2)
     Teletype,      // tutorial / teletype text

@@ -194,10 +194,10 @@ void visit(Ar& ar, R& p) {
 template <class Ar, Of<TacticalReinforcement> R>
 void visit(Ar& ar, R& e) {
     ar.field(e.key);
-    ar.field(e.type, In::Save);
+    ar.type(e.type, In::Save);  // #144: type indices
     ar.field(e.population, In::Save);
     ar.field(e.units, In::Save);
-    ar.field(e.member_type, In::Save);
+    ar.type(e.member_type, In::Save);
     ar.field(e.member_create_team, In::Save);
     ar.field(e.count, In::Save);
 }
@@ -213,8 +213,8 @@ void visit(Ar& ar, R& t) {
     ar.enumeration(t.kind, lua::AiTaskForceKind::Land, In::Save);
     ar.list(t.units, In::Both, kHandleBytes, [](auto& a, auto& h) { a.handle(h); });
     ar.list(t.pending, In::Both, kReinforcementBytes, visit_each);
-    ar.list(t.reservations, In::Both, kPairBytes, pair_fields(In::Save));
-    ar.list(t.producing, t.producing.empty() ? In::Save : In::Both, kPairBytes, pair_fields(In::Both));
+    ar.list(t.reservations, In::Both, kPairBytes, type_second_pair(In::Save));  // (pad, type)
+    ar.list(t.producing, t.producing.empty() ? In::Save : In::Both, kPairBytes, type_first_pair(In::Both));  // (type, builder)
     ar.str(t.priorities, In::Save);
 }
 
@@ -242,7 +242,7 @@ void visit(Ar& ar, R& s) {
     ar.vec(s.members, In::Save);
     ar.vec(s.moving, In::Save);
     ar.vec(s.pending, In::Save);
-    ar.list(s.landings, In::Save, kPairBytes, pair_fields(In::Save));  // a1j t01
+    ar.list(s.landings, In::Save, kPairBytes, type_second_pair(In::Save));  // a1j t01; (pool key, company type)
     ar.field(s.saved_removable, In::Save);
     ar.field(s.target_owner, In::Save);  // q6 land end chain
 }

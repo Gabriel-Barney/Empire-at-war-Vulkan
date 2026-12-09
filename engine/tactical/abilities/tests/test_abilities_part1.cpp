@@ -1118,6 +1118,10 @@ void test_jamming_visual_fields() {
         "</Tactical_Bribe_Ability>"
         "<Blast_Ability Name=\"X\"><Charging_Effect> Charge_FX </Charging_Effect><Charged_Effect>Charged_FX</Charged_Effect>"
         "</Blast_Ability>"
+        "<Hack_Ability Name=\"HK\"><Lightning_Effect_Name> Hack_Zaps </Lightning_Effect_Name>"
+        "<Lightning_Target_Bone_Name>B_Turret</Lightning_Target_Bone_Name><Start_Lightning_Frame_Number>8</Start_Lightning_Frame_Number>"
+        "</Hack_Ability>"
+        "<Repair_Ability Name=\"RP\"><Lightning_Effect_Name> Repair_Zaps </Lightning_Effect_Name></Repair_Ability>"
         "</Abilities>";
     const data::XmlDocument doc = data::XmlDocument::parse(xml, "j.xml");
     AbilityResolvers r;
@@ -1153,6 +1157,15 @@ void test_jamming_visual_fields() {
           fl.lightning_source_bone == "B_Hand_L" && fl.lightning_target_bone == "B_Chest" && fl.drain_effect.empty());
     CHECK(drain.lightning_effect.empty() && other.lightning_source_bone.empty());
     CHECK(fl.start_lightning_frame == 8.0f && drain.start_lightning_frame == 0.0f);  // #1294 (0x6fd880)
+    {  // #1241: Hack / Repair read the bolt (0x7013d0 / 0x70c580 [H]); Start_Lightning_Frame_Number stays Force_Lightning's
+        data::XmlNode n = dn;
+        while (n && n.name() != "Hack_Ability") n = n.next_sibling();
+        const SpecialAbilityDesc hk = parse_special_ability(n, r, nullptr);
+        const SpecialAbilityDesc rp = parse_special_ability(n.next_sibling(), r, nullptr);
+        CHECK(hk.cls == SpecialClass::Hack && hk.lightning_effect == "Hack_Zaps" && hk.lightning_target_bone == "B_Turret" &&
+              hk.lightning_source_bone.empty() && hk.start_lightning_frame == 0.0f);
+        CHECK(rp.cls == SpecialClass::Repair && rp.lightning_effect == "Repair_Zaps");
+    }
     // #1294 Leech_Shields' Leech_Effect (0x7177a0); another class does not read it
     const SpecialAbilityDesc lk = parse_special_ability(dn.next_sibling().next_sibling().next_sibling(), r, nullptr);
     CHECK(lk.cls == SpecialClass::LeechShields && lk.leech_effect == "Leech_Effect" && fl.leech_effect.empty());
@@ -2120,6 +2133,59 @@ void test_oi_shields_jamming_ion() {
 }  // namespace bo3split
 
 namespace bo3split {
+
+// #1343 Find_Weakness (update 0x6fb360): Space_Automatic; marks the enemy applicable unit with the largest type Damage with
+// a permanent Defense entry of -Damage_Bonus_Percentage; one live mark at a time; a new one once the mark dies; the mark's
+// entry goes with the ability's removal. Equal Damage: the lower id is kept. Excluded category / allies: never marked.
+void test_find_weakness_1343() {
+    OiWorld w;
+    SpecialAbilityDesc fw = oi_special("Thrawn_Find_Weakness", SpecialClass::FindWeakness, ActivationStyle::SpaceAutomatic);
+    fw.applicable_categories = kCatCapital | kCatFrigate;
+    fw.bonus[static_cast<size_t>(ModList::Damage)] = 1.0f;
+    fw.stacking_category = 0;
+    fw.service_interval = 1;
+    const uint32_t fs = add_special(w.ad, fw);
+    AbilityObjectDesc a;
+    a.specials = {fs};
+    const uint32_t hero = push(w.cd, w.ad, oi_unit("Thrawn", 1000.0f, 5.0f, kCatCapital), a);
+    UnitDesc big = oi_unit("Star_Destroyer_Enemy", 1000.0f, 5.0f, kCatCapital);
+    big.type_damage = 50.0f;
+    UnitDesc mid = oi_unit("Frigate_Enemy", 500.0f, 5.0f, kCatFrigate);
+    mid.type_damage = 20.0f;
+    UnitDesc fighter = oi_unit("Fighter_Enemy", 50.0f, 5.0f, kCatFighter);
+    fighter.type_damage = 90.0f;  // the largest, but not an applicable category
+    const uint32_t bd = push(w.cd, w.ad, big, AbilityObjectDesc{});
+    const uint32_t md = push(w.cd, w.ad, mid, AbilityObjectDesc{});
+    const uint32_t fd = push(w.cd, w.ad, fighter, AbilityObjectDesc{});
+    w.make(GameMode::Space);
+    w.add(1, hero, 0, {0, 0, 0});
+    w.add(2, bd, 0, {100, 0, 0});  // an allied capital with the largest applicable Damage: never marked
+    w.add(3, md, 1, {200, 0, 0});
+    w.add(4, bd, 1, {300, 0, 0});
+    w.add(5, bd, 1, {400, 0, 0});  // equal to 4: 4 (the lower id) is kept
+    w.add(6, fd, 1, {500, 0, 0});
+    w.tick();
+    w.tick();
+    CHECK_EQ(w.sys->modifier(4, ModList::Defense), -1.0f);
+    for (ObjectId id : {2, 3, 5, 6}) CHECK_EQ(w.sys->modifier(id, ModList::Defense), 0.0f);
+    std::vector<ObjectId> marks;  // the renderer's list (the GUI_Cycle_Color cycle)
+    w.ab->weakness_marks(marks);
+    CHECK(marks.size() == 1 && marks[0] == 4);
+    for (int i = 0; i < 10; ++i) w.tick();  // still one mark
+    CHECK_EQ(w.sys->modifier(5, ModList::Defense), 0.0f);
+    DamageRequest r;  // allied fire deals 1 + bonus on the mark
+    r.victim = 4;
+    r.amount = 100.0f;
+    w.sys->take_damage(r, w.frame);
+    CHECK_EQ(w.sys->health(4), 800.0f);
+    w.sys->kill_unit(4, kNoObject, kKindNormal, w.frame);  // the mark dies: the next pick is 5
+    for (int i = 0; i < 3; ++i) w.tick();
+    CHECK_EQ(w.sys->modifier(5, ModList::Defense), -1.0f);
+    CHECK_EQ(w.sys->modifier(3, ModList::Defense), 0.0f);
+    w.ab->weakness_marks(marks);
+    CHECK(marks.size() == 1 && marks[0] == 5);
+    std::printf("  #1343 Find_Weakness: 4 marked (Damage 50, 4 < 5), then 5 after 4 died; damage x2 on the mark\n");
+}
 
 void test_oi_class_bodies() {
     // Force_Healing (§2.3.1): due := now + int(FPS x interval + 0.5); all damaged allies in range get amount added.

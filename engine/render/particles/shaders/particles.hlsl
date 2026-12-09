@@ -3,7 +3,7 @@
 //
 // Entry points: CSUpdate (age / death / forces / integration of every slot of the packet's emitters), CSSpawn (initial
 // state of the CPU's spawn records), CSSort (per-emitter back-to-front order, one group per sorted emitter), VSMain /
-// PSMain (camera-facing quads expanded from SV_VertexID, one instanced draw per emitter in file order).
+// PSMain (camera-facing or 0x2E ground-aligned quads / triangles expanded from SV_VertexID, one instanced draw per emitter in file order).
 // Compute entries are compiled with -D CS (read-write particle buffers); the graphics ones read only.
 
 struct Particle {
@@ -11,6 +11,7 @@ struct Particle {
     float4 vel_life;  // xyz velocity, w lifetime (s)
     float4 rnd;       // random colour offsets 0..1 (rgb added, a subtracted)
     float4 misc;      // x rotation (rad), y spin scale (signed), z alive (0/1), w 1 = died on the ground (hidden, frozen)
+    float4 ext;       // x spawn scale 1 + r, r uniform in [-R, R], R = chunk 0x12 (#1375, 0x164690 [H]); yzw unused
 };
 
 struct ShapeGpu {
@@ -26,8 +27,8 @@ struct DescGpu {
     float4 motion;     // x outward speed, y outward acceleration, z inherit factor (0 = off), w tail size
     uint4 flags;       // x bits (kF*), y blend mode, z texture cells, w columns
     float4 rcolor;     // 0x2C
-    float4 rot;        // x random initial rotation, y random rotation speed, z weather cube size, w weather camera distance
-    float4 weather;    // x fade start, y fade length, z bounciness (0x30)
+    float4 rot;        // x random scale R (0x12, #1375), y random rotation speed, z weather cube size, w weather camera distance
+    float4 weather;    // x fade start, y fade length, z bounciness (0x30), w tail bound D (#1375, particle_kite.hpp)
     ShapeGpu vel;
     ShapeGpu pos;
     uint4 interp[2];   // track interpolation modes 0..6
@@ -62,7 +63,7 @@ struct FrameConsts {
     float4 fwd;       // camera forward (looking direction)
     float4 eye;       // xyz eye, w sort range
     float4 wind;      // xyz wind, w d of the packet
-    uint4 counts;     // x spawn count, y group count
+    uint4 counts;     // x spawn count, y group count, z wind disturbance records (#733)
     float4 fog_color; // scene fog colour (rgb)
     float4 fog_vals;  // FOG_VALS x, y: f = saturate(x * camera depth + y) (1 = no fog)
     float4 ground;    // terrain grid width, height (vertices), spacing, enabled
@@ -85,6 +86,8 @@ static const uint kFAdditiveFade = 256u;   // modes 1 / 4: the alpha track fades
 static const uint kFTriangle = 512u;       // geometry 0x05 = 0 (3 vertices)
 static const uint kFGroundKill = 1024u;    // ground behaviour 1 (dies on the terrain)
 static const uint kFGroundBounce = 2048u;  // ground behaviour 2 (bounces)
+static const uint kFWindDisturbance = 4096u;  // #733 0x31 and 0x44 (+0x1104 / +0x1105): pushed by the disturbance records
+static const uint kFGroundAligned = 8192u; // #1328 0x2E (emitter +0x87d): corners in the world X/Y plane
 
 static const uint kEParent = 1u;
 static const uint kESorted = 2u;
@@ -105,6 +108,8 @@ static const uint kEDeathParent = 4u;
 [[vk::binding(5, 0)]] StructuredBuffer<SpawnRec> Spawns;
 [[vk::binding(6, 0)]] StructuredBuffer<uint2> Groups;
 [[vk::binding(8, 0)]] StructuredBuffer<float> Heights;  // terrain grid (row-major)
+// #733 wind disturbance records (FC.counts.z), 3 float4 each: (position, radius), (velocity, strength), (alpha, 0, 0, 0).
+[[vk::binding(9, 0)]] StructuredBuffer<float4> Disturbances;
 #endif
 [[vk::binding(7, 0)]] ConstantBuffer<FrameConsts> FC;
 
@@ -209,6 +214,30 @@ bool ground_hit(float3 a, float3 b, out float3 hit, out float3 n) {
     return true;
 }
 
+// #733 the push of the wind disturbance records on a particle at P (stored space), the particle update 0x1676a0 [H]; CPU
+// reference: render::wind_disturbance_velocity (wind_disturbance.hpp). t = |P - pos| / R (t >= 1: nothing);
+// c = dot(normalize(v), normalize(P - pos)); k = (c + 1) / 2, or -(c + 1) / 2 when alpha <= 0; alpha < k: nothing;
+// else Strength x v x (1 - 2 |t - 0.5|).
+float3 wind_disturbance(float3 P) {
+    float3 sum = float3(0, 0, 0);
+    for (uint i = 0; i < FC.counts.z; ++i) {
+        const float4 a = Disturbances[i * 3u], b = Disturbances[i * 3u + 1u];
+        const float alpha = Disturbances[i * 3u + 2u].x;
+        if (!(a.w > 0.0)) continue;
+        const float3 dp = P - a.xyz;
+        const float dist = length(dp);
+        const float t = dist * (1.0 / a.w);
+        if (!(t < 1.0) || dist == 0.0) continue;
+        const float vl = length(b.xyz);
+        if (vl == 0.0) continue;
+        const float c = dot(b.xyz, dp) / (vl * dist);
+        const float k = alpha <= 0.0 ? (c + 1.0) * -0.5 : (c + 1.0) * 0.5;
+        if (alpha < k) continue;
+        sum += b.w * b.xyz * (1.0 - 2.0 * abs(t - 0.5));
+    }
+    return sum;
+}
+
 [numthreads(64, 1, 1)]
 void CSUpdate(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     if (gid.x >= FC.counts.y) return;
@@ -264,6 +293,8 @@ void CSUpdate(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     float3 v = p.vel_life.xyz + accel_of(d, e, p.pos_age.xyz, local_space) * dt;
     if ((d.flags.x & kFWind) != 0u) v += FC.wind.xyz * (0.5 * dt);
     p.vel_life.xyz = v;
+    // #733: the disturbance push joins the step's velocity only (retail +0x18), not the stored one (+0xc).
+    if ((d.flags.x & kFWindDisturbance) != 0u) v += wind_disturbance(p.pos_age.xyz);
     p.pos_age.xyz += v * dt;
     if ((d.flags.x & kFRotationFixed) == 0u) {
         const float f = p.pos_age.w / max(p.vel_life.w, 1e-6);
@@ -284,6 +315,7 @@ void CSClear(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     p.vel_life = float4(0, 0, 0, 0);
     p.rnd = float4(0, 0, 0, 0);
     p.misc = float4(0, 0, 0, 0);
+    p.ext = float4(0, 0, 0, 0);
     Particles[g.x + lid.x] = p;
     Order[g.x + lid.x] = 0xFFFFFFFFu;
 }
@@ -340,9 +372,13 @@ void CSSpawn(uint3 tid : SV_DispatchThreadID) {
     p.vel_life = float4(vel, r.life);
     const float u = rnd01(s);
     p.rnd = (d.flags.x & kFColorUniform) != 0u ? float4(u, u, u, rnd01(s)) : float4(u, rnd01(s), rnd01(s), rnd01(s));
-    p.misc.x = (rnd01(s) * 2.0 - 1.0) * d.rot.x;
+    // #1375 (0x164690 [H], particle_kite.hpp): chunk 0x12 is the random scale, 1 + r with r uniform in [-R, R]. The
+    // rotation starts at 0; with 0x48 (rotation fixed at spawn) the one rotation step 0x16b830 runs at spawn: the rotation
+    // track's first sample x 2 pi x the spin scale.
+    p.ext = float4(1.0 + (rnd01(s) * 2.0 - 1.0) * d.rot.x, 0.0, 0.0, 0.0);
     float spin = 1.0 - rnd01(s) * d.rot.y;
     if ((d.flags.x & kFRandomDirection) != 0u && rnd01(s) < 0.5) spin = -spin;
+    p.misc.x = (d.flags.x & kFRotationFixed) != 0u ? track(d, 6u, 0.0) * 6.2831853 * spin : 0.0;
     p.misc.y = spin;
     p.misc.z = 1.0;
     p.misc.w = 0.0;
@@ -472,25 +508,42 @@ VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
         if ((d.flags.x & kFAdditiveFade) != 0u) col.rgb *= fade;
         else if (d.flags.y == 2u || d.flags.y == 5u || d.flags.y == 7u) col.a *= fade;
     }
-    // Quad corner (two triangles: 0 1 2, 0 2 3).
+    // Corners (#1328, the vertex builder 0x168ac0 [H]). Quad: two triangles 0 1 2, 0 2 3 over (-1,-1) (1,-1) (1,1) (-1,1).
+    // Triangle geometry (0x05 = 0): one triangle over retail's table 0x140a12588 (0,-1) (-1,1) (1,1); vertices 3..5 are
+    // degenerate. The UV of a corner is (c.x / 2 + 1/2, 1/2 - c.y / 2) of the cell [M: retail's triangle UVs not traced].
+    const bool tri = (d.flags.x & kFTriangle) != 0u;
+    if (tri && vid % 6u >= 3u) return o;
     const uint corner_ids[6] = {0u, 1u, 2u, 0u, 2u, 3u};
     const uint cid = corner_ids[vid % 6u];
-    const float2 c = float2((cid == 1u || cid == 2u) ? 1.0 : -1.0, (cid >= 2u) ? 1.0 : -1.0);
+    float2 c = float2((cid == 1u || cid == 2u) ? 1.0 : -1.0, (cid >= 2u) ? 1.0 : -1.0);
+    if (tri) c = cid == 0u ? float2(0.0, -1.0) : cid == 1u ? float2(-1.0, 1.0) : float2(1.0, 1.0);
     float3 offset;
-    const float half_size = 0.5 * size;
+    const float half_size = 0.5 * size * p.ext.x;  // #1375: s = 0.5 x (1 + r) x the scale track (0x168ac0 [H])
+    const bool ground = (d.flags.x & kFGroundAligned) != 0u;
     if ((d.flags.x & kFTail) != 0u) {
-        // Stretched along the screen-plane velocity: 1 + |v| x tail / max(|v|, 1) (SPEC 0x42).
-        float3 vp = wv - FC.fwd.xyz * dot(wv, FC.fwd.xyz);
+        // #1328 / #1375 tail (0x168ac0's tail branch [H], CPU reference particle_kite.hpp tail_kite): a kite on the
+        // screen-plane velocity dir - the sides +-perp x s, the tail -dir x s x stretch behind the particle, and for the
+        // quad the front +dir x s; stretch = 1 + |v_view| x tail / max(|v_view|, D), D = the CPU's tail bound (weather.w),
+        // so it shortens as the particle moves toward the camera. The triangle is tail, +perp, -perp: a base 2s wide
+        // centred on the particle. Kite vertex k takes corner k's UV (quad: tail, +perp side, front, -perp side; triangle:
+        // tail (0.5, 1), +perp (0, 0), -perp (1, 0), so the texture's centre column runs down the streak's axis).
+        const float3 vp = wv - FC.fwd.xyz * dot(wv, FC.fwd.xyz);
         const float vl = length(vp);
         const float3 dir = vl > 1e-4 ? vp / vl : FC.right.xyz;
         const float3 perp = normalize(cross(FC.fwd.xyz, dir));
-        const float speed = length(wv);
-        const float stretch = 1.0 + speed * d.motion.w / max(speed, 1.0);
-        offset = (dir * c.x * stretch + perp * c.y) * half_size;
+        const float bound = max(vl, d.weather.w);
+        const float stretch = bound != 0.0 ? 1.0 + vl * d.motion.w / bound : 1.0;
+        if (cid == 0u) offset = -dir * stretch;
+        else if (cid == 1u) offset = perp;
+        else if (cid == 2u) offset = tri ? -perp : dir;
+        else offset = -perp;
+        offset *= half_size;
     } else {
         const float sa = sin(p.misc.x), ca = cos(p.misc.x);
         const float2 r = float2(c.x * ca - c.y * sa, c.x * sa + c.y * ca);
-        offset = (FC.right.xyz * r.x + FC.up.xyz * r.y) * half_size;
+        // #1328 0x2E set (0x169d30 [H]): the rotation table is not multiplied by the camera matrix, so the quad lies in the
+        // world z = 0 plane (ground-aligned). [port] retail's +0x1106 variant (the emitter's own transform) is not mapped.
+        offset = ground ? float3(r.x, r.y, 0.0) * half_size : (FC.right.xyz * r.x + FC.up.xyz * r.y) * half_size;
     }
     o.pos = mul_vp(wp + offset);
     o.fogf = saturate(FC.fog_vals.x * dot(wp - FC.eye.xyz, FC.fwd.xyz) + FC.fog_vals.y);
@@ -503,8 +556,8 @@ VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     if (PC.mode == kDrawBump) {
         // particle_bump_vs: T = the quad's rotated right axis (the 0x16b3d0 table colour), N = the view's z axis,
         // B = cross(N, T); L and H = normalize(normalize(eye - v) + L) into that frame; COLOR0.rgb = the fill at N.
-        const float3 n = -FC.fwd.xyz;
-        const float3 t = FC.right.xyz * cos(p.misc.x) + FC.up.xyz * sin(p.misc.x);
+        const float3 n = ground ? float3(0, 0, 1) : -FC.fwd.xyz;
+        const float3 t = ground ? float3(cos(p.misc.x), sin(p.misc.x), 0) : FC.right.xyz * cos(p.misc.x) + FC.up.xyz * sin(p.misc.x);
         const float3 b = cross(n, t);
         const float3 l = FC.light0_vec.xyz;
         const float3 to_eye = FC.eye.xyz - (wp + offset);
@@ -544,5 +597,22 @@ float4 PSMain(VSOut i) : SV_Target0 {
     if (PC.mode == 1u) c = float4(c.rgb * c.a, 1.0);  // additive: the alpha fades RGB (SPEC 3.1)
     if (PC.mode == 0u && c.a <= 0.0) discard;
     return c;
+}
+
+// [port] #1374 reactive mask (TAA / FSR / XeSS; SceneHook::draw_reactive): how much of the current frame this particle's
+// pixel should take, into an R8 target blended with MAX. Additive: the light it adds (fogged as PSMain fogs it); the
+// blended weather modes: its coverage. kReactiveGain: a particle adding a quarter of white or covering a quarter is fully
+// reactive (a moving 1-2 px flake never builds up history, so anything visible should replace it).
+static const float kReactiveGain = 4.0;
+float4 PSReactive(VSOut i) : SV_Target0 {
+    const float4 c = ColorTex.Sample(ColorSmp, i.uv) * i.col;
+    float v;
+    if (PC.mode == 1u) {
+        v = max(c.r, max(c.g, c.b)) * c.a;  // additive: RGB x alpha is what PSMain adds
+        if (PC.fog != 0u) v *= i.fogf;
+    } else {
+        v = c.a;
+    }
+    return float4(saturate(v * kReactiveGain), 0.0, 0.0, 0.0);
 }
 #endif

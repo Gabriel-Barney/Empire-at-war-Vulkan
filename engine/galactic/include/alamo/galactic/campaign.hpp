@@ -31,10 +31,12 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -166,6 +168,10 @@ struct BuildEntry {
     float remaining = 0.0f;   // remaining seconds when last advanced (+0x1c)
     int32_t player = kNoPlayer;
     float cost = 0.0f;        // C (+0x28)
+    // [port] trace id: the sim's enqueue count when this entry was queued, so a queue trace tells two identical
+    // entries apart (the tag field of the retail production.q2q, #1390). Not saved (0 after a load), not hashed,
+    // read by nothing in the sim.
+    uint32_t serial = 0;
 };
 
 struct PlayerState {
@@ -847,8 +853,56 @@ public:
     // `planet` = sum over stacking categories (ascending) of the largest value in each, over the merged player-wide
     // and planet-local tables, capped at 0.999999; the multiplier is 1 - bonus. 0 when nothing applies.
     float production_bonus(int32_t player, PlanetIndex planet, uint32_t type, bool time) const;
+    // [port] While a QueryScan lives, the galaxy-wide holder scans of production_bonus (the player's production
+    // abilities) and of the visibility fold (the player's always-on spies) run once per player and are reused. Only for
+    // a run of const queries (the sim cannot change under it): a build bar asks for hundreds of types and a galaxy map
+    // for every planet, each scan walking every object; Thrawn's Revenge's galaxy made that seconds per frame. Nested
+    // scopes keep the outer memo.
+    struct AutoSpyHolder {
+        uint32_t mask = 0;
+        PlanetIndex at = 0;
+        float range = 0.0f;  // the holder type's reach (influence range, its company units' too); <= 0: only `at`
+    };
+    struct QueryMemo {
+        // per player: the galaxy-wide production ability indices of its holders, each once
+        std::vector<std::pair<int32_t, std::vector<uint32_t>>> production;
+        // per player: its always-on spy holders (planets it owns, its live objects at every planet)
+        std::vector<std::pair<int32_t, std::vector<AutoSpyHolder>>> auto_spy;
+        // per planet (indexed by it; ready once filled): the planet-local production ability indices (its type's, its
+        // owner's holders there), each once; an AI plan solve asks production_bonus for every candidate type at every
+        // source planet
+        std::vector<std::vector<uint32_t>> local_production;
+        std::vector<uint8_t> local_ready;
+        // per (player, type, time): the player-wide part of production_bonus: the largest value per stacking category,
+        // and the bonus it gives alone (no planet-local record)
+        struct PlayerBonus {
+            std::vector<std::pair<int32_t, float>> cats;
+            float alone = 0.0f;
+        };
+        std::unordered_map<uint64_t, PlayerBonus> player_bonus;
+        // the last build_time_for (player, planet, type) and its value: a solve's can-build check asks it and its
+        // estimate asks it again at once
+        uint64_t build_time_key = ~uint64_t{0};
+        float build_time = 0.0f;
+        // per type: its Required_Special_Structures sorted (build_time_for's factory count at every source planet)
+        std::unordered_map<uint32_t, std::vector<uint32_t>> sorted_required;
+    };
+    class QueryScan {
+    public:
+        explicit QueryScan(const GalacticSim& g);
+        ~QueryScan();
+        QueryScan(const QueryScan&) = delete;
+        QueryScan& operator=(const QueryScan&) = delete;
+
+    private:
+        const GalacticSim& g_;
+        std::unique_ptr<QueryMemo> memo_;  // set when this scope is the outermost
+    };
     bool pays_as_you_go(int32_t player) const;
-    PlayerView player_view(int32_t player) const;
+    // `for_path`: the view only feeds the path rules (find_fleet_path, the AI floods), which read the local visibility
+    // mask only for a human or AI-less mover (PlayerView::is_passable): for any other the mask's auto-spy scan is skipped
+    // and ownership_visible / local_orbit_visible stay empty.
+    PlayerView player_view(int32_t player, bool for_path = false) const;
 
     // ---- A2 galactic: hooks for the galactic AI (src/ai_hooks.cpp) ---------------------------------------
     // Income tick listeners (IncomeTick above). Called from update() (serial) on the fiscal-cycle frame, inside the
@@ -967,6 +1021,15 @@ public:
     using ContestedCheckHook = std::function<bool(ObjectHandle shooter)>;
     void set_contested_check_hook(ContestedCheckHook hook) { hooks_.contested_check = std::move(hook); }
     bool checks_contested_space(ObjectHandle shooter) const { return !hooks_.contested_check || hooks_.contested_check(shooter); }
+    // Retreat signal 0x1b (legacy docs/re/A2M_T08_T10_T14_RE.md t10.3 [H]): raised only by the retreat functions 0x2ba6c0
+    // (space: on each fleet that leaves) and 0x2ba850 (ground: on each unit that lifts off). The galactic AI's task-force
+    // handler 0x6cf810 releases its forces when the sender is its elected FleetObject, or the member when it is one.
+    // [port] Raised synchronously by ConflictManager::retreat_fleets / retreat_ground after the move is ordered.
+    using RetreatHook = std::function<void(ObjectHandle sender)>;
+    void set_retreat_hook(RetreatHook hook) { hooks_.retreat = std::move(hook); }
+    void notify_retreat(ObjectHandle sender) const {
+        if (hooks_.retreat) hooks_.retreat(sender);
+    }
     const std::vector<GalacticEvent>& events() const { return events_; }
     // Moves the pending events to the end of `out` (stream order) and clears the stream.
     void drain_events(std::vector<GalacticEvent>& out);
@@ -1053,6 +1116,9 @@ public:
     ObjectHandle container_of(ObjectHandle object) const;
     std::vector<ObjectHandle> contents_of(ObjectHandle object) const;
     uint32_t fleet_containing(ObjectHandle unit) const;  // live fleet whose contents hold `unit`, kNoFleet if none
+    // The same answer between sim steps, where a unit sits in one fleet at most: the fleets of `owner` (the unit's owner,
+    // nearly always its fleet's) are searched first, so most fleets are passed over on their owner.
+    uint32_t fleet_containing(ObjectHandle unit, int32_t owner) const;
 
     // ---- P4 sim: FoC galactic special systems (src/special_systems.cpp; overview in special_systems.hpp) ---------------
     // Hero trigger (P4 6.1): every Ground_Activated ability of the unit's type, list order ("apply all"); accept and
@@ -1215,7 +1281,7 @@ public:
     uint32_t representative_type(ObjectHandle object) const;
     int32_t surface_forces(PlanetIndex planet) const;       // 0x3f9530 [M]: live surface units, any owner
     // Buildability 0x2804d0 in the SG 1.3 order. check_credits: step 6 for players with Is_Human (+0x62 [M]).
-    BuildCheck build_check(int32_t player, PlanetIndex planet, uint32_t type, bool check_credits = false) const;
+    BuildCheck build_check(int32_t player, PlanetIndex planet, uint32_t type, bool check_credits = false, bool cost_last = false) const;
     int32_t built_count(int32_t player, uint32_t type) const;  // step 22 count (0x281c70: + containers listing `type`)
     int32_t live_count(int32_t player, uint32_t type) const;   // step 23 live count (0x281df0)
     int32_t max_tech_level(int32_t player) const;
@@ -1514,6 +1580,19 @@ private:
     // P4 sim (src/special_systems.cpp)
     const SpecialRules& special() const { return rules_->special; }
     const TypeSpecial& special_type(ObjectHandle h) const;
+    // QueryScan's memo (null outside a scope): not saved, not hashed.
+    mutable QueryMemo* query_memo_ = nullptr;
+    // collect_auto_spy: per type of rules_, 1 when it has an auto-spy mask (start() builds it from the rules; empty: no
+    // type is skipped). Derived from the rules: not saved, not hashed.
+    std::vector<uint8_t> auto_spy_types_;
+    float build_time_compute(int32_t player, PlanetIndex planet, uint32_t type) const;  // build_time_for, not memoised
+    // The galaxy-wide production abilities (special().production indices, each once) of `player`'s holders: the planets it
+    // owns, its live objects at every planet and in every fleet. production_bonus's player-wide part; memoised in a scope.
+    void collect_player_production(int32_t player, std::vector<uint32_t>& out) const;
+    // The planet-local production abilities (special().production indices, not Galaxy_Wide, each once) of `planet`:
+    // its type's, and those of its owner's live structures, starbase, surface units and stationary orbit fleets there;
+    // none on a destroyed or unowned planet. production_bonus's local part; memoised in a scope.
+    void collect_local_production(PlanetIndex planet, std::vector<uint32_t>& out) const;
     bool is_hero_type(uint32_t type) const;
     bool faction_pairing(int32_t player, int32_t owner) const;  // 0x48d900
     bool special_accepts(const SpecialAbilityDef& a, ObjectHandle unit, int32_t owner, PlanetIndex planet) const;
@@ -1579,11 +1658,13 @@ private:
     std::vector<PlanetState> planets_;
     std::vector<FleetState> fleets_;
     std::vector<uint32_t> fleet_by_slot_;   // store slot -> fleet index (kNoFleet)
+    std::vector<uint32_t> live_fleets_;     // the alive fleets' indices, ascending (fleet_containing walks these)
     bool starting_join_ = false;  // #1022: GalacticSetup::starting_ships_join while start() creates the starting forces (not saved)
     bool slot_choices_ = false;  // a command chose a slot or a destination slot: hashed in the "FSL1" tail from then on
     std::vector<PlanetIndex> planet_by_slot_;  // store slot -> planet row
     int32_t neutral_player_ = kNoPlayer;
     int32_t frame_ = 0;
+    uint32_t next_build_serial_ = 0;  // BuildEntry::serial source (trace only, not saved)
     int32_t pause_ = 0;
     bool linked_battle_pending_ = false;  // REMAINING_GAPS 6.4; hashed in the OI tail
     // Fiscal-cycle fields. The mode's frame-0 cycle runs before the galaxy is built, so it pays nobody and draws no
@@ -1631,6 +1712,7 @@ private:
     // GRC 2 (src/visibility.cpp)
     uint32_t visibility_baseline(PlanetIndex planet, int32_t player) const;
     uint32_t visibility_auto_spy(PlanetIndex planet, int32_t player) const;
+    void collect_auto_spy(int32_t player, std::vector<AutoSpyHolder>& out) const;  // visibility_auto_spy's holder scan
     uint32_t visibility_expiry_frame(float seconds) const;
     bool apply_system_spy(const SpecialAbilityDef& a, ObjectHandle unit, int32_t owner, PlanetIndex planet);
     void expire_visibility(PlanetIndex planet);  // planet service 0x3fe1b0 -> 0x285e40
@@ -1650,6 +1732,7 @@ private:
         InstallmentHook installment;
         ScoringHooks scoring;              // storyb t14
         ContestedCheckHook contested_check;  // #65 t05
+        RetreatHook retreat;                 // signal 0x1b
     };
     Hooks hooks_;
     GalacticObjectRecords records_;

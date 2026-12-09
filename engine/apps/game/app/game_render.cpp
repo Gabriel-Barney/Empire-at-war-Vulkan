@@ -174,6 +174,8 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
     corruption_path_ = render::load_corruption_path_settings(game_constants(data));
     cycle_speed_ = data.db.constants().get_float("GUI_Cycle_Speed", cycle_speed_);     // ledger: consumes GameConstants.GUI_Cycle_Speed
     cycle_darken_ = data.db.constants().get_float("GUI_Darken_Level", cycle_darken_);  // ledger: consumes GameConstants.GUI_Darken_Level
+    // #734 GUI_Cycle_Color: retail's planet pulses (0x3ca480 / 0x3ea1b0) overwrite it with (6, 0, 0), which
+    // cycle_light_scale uses; its one live reader is the Find_Weakness mark (BattleView::start, #1343).
     // #1244: a revealed planet's fade-in (GalacticSceneBuilder::set_planet_fade).
     planet_fade_ = data.db.constants().get_float("GUI_Planet_Fade_Duration", planet_fade_);  // ledger: consumes GameConstants.GUI_Planet_Fade_Duration
     types_.build(data.types);
@@ -271,6 +273,7 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
         sel.eye = {cam->eye.x, cam->eye.y, cam->eye.z};
         sel.target = {cam->target.x, cam->target.y, cam->target.z};
         sel.up = {cam->up.x, cam->up.y, cam->up.z};
+        sel.camera = true;
     }
     // #1027 the pending-battle planet's colour cycle, its phase from the moment of the banner (wall time).
     if (battle_planet_ != cycle_planet_) {
@@ -319,6 +322,7 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
             render::particles::SystemPtr def = plib_->get(types_[t].model);
             if (!def) continue;
             pattach_->sync_effect(e.key, std::move(def), e.transform, 1.0f);
+            pattach_->set_effect_layer(e.key, render::galactic_effect_layer(types_[t]));  // #733 In_Midground / In_Midforeground
             if (e.scalars) pattach_->set_effect_scalars(e.key, e.brightness, e.scale, e.energy);  // GRC 4.5 transition ramp
             if (e.line) pattach_->set_effect_line_shape(e.key, e.line_radius, e.line_length, e.line_fraction);  // 0x172df0
         }
@@ -338,7 +342,7 @@ void GalacticView::prepare(float alpha, double now_s, uint32_t selected_planet, 
 }
 
 bool GalacticView::spawn_planet_particle(std::string_view type, uint32_t planet, std::span<const std::string> bones,
-                                         int32_t lifetime_frames, double now) {
+                                         int32_t lifetime_frames, double now, bool lua) {
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     if (!pworld_ || !plib_ || !builder_ || !models_ || type.empty() || planet == 0) return false;
     const render::GalacticPlanetSnap* p = nullptr;
@@ -351,14 +355,31 @@ bool GalacticView::spawn_planet_particle(std::string_view type, uint32_t planet,
     if (!p || !types_.valid(t) || types_[t].model.empty()) return false;
     render::particles::SystemPtr def = plib_->get(types_[t].model);
     if (!def) return false;
-    const render::Mat3x4 m = builder_->planet_attach_transform(*p, *models_, bones, types_[t].scale);
+    if (lua && bones.empty() && types_[t].scale > 0.0f && types_[t].scale != 1.0f) {
+        // The Lua planet markers draw Scale_Factor times their file size (retail TR capture: p_influence_N, Scale_Factor
+        // 1.5, as tall as the planet). [port] the port's particles take no size from the attach transform, so the
+        // marker's system is a copy with its size track scaled (one copy per model and scale).
+        const std::string key = types_[t].model + "|" + std::to_string(types_[t].scale);
+        render::particles::SystemPtr& scaled = lua_scaled_defs_[key];
+        if (!scaled) {
+            auto copy = std::make_shared<render::particles::SystemDef>(*def);
+            for (render::particles::EmitterDef& e : copy->emitters) {
+                for (float& v : e.tracks[render::particles::kScale].v) v *= types_[t].scale;
+                e.reach *= types_[t].scale;
+            }
+            scaled = std::move(copy);
+        }
+        def = scaled;
+    }
+    const render::Mat3x4 m = lua && bones.empty() ? render::GalacticSceneBuilder::planet_lua_effect_transform(*p)
+                                                  : builder_->planet_attach_transform(*p, *models_, bones, types_[t].scale);
     const render::particles::ParticleWorld::Handle h = pworld_->create(std::move(def), m);
     if (h == 0) return false;
     const int32_t frames = lifetime_frames > 0 ? lifetime_frames : 30;
     timed_fx_.push_back({h, (now >= 0.0 ? now : 0.0) + static_cast<double>(frames) / galactic::econ::kFramesPerSecond});
     return true;
 #else
-    (void)type, (void)planet, (void)bones, (void)lifetime_frames, (void)now;
+    (void)type, (void)planet, (void)bones, (void)lifetime_frames, (void)now, (void)lua;
     return false;
 #endif
 }
@@ -392,6 +413,9 @@ void GalacticView::destroy() {
     pworld_.reset();
 #endif
     timed_fx_.clear();  // their systems went with the world
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    lua_scaled_defs_.clear();
+#endif
     pulses_.clear();
     if (models_) models_->destroy();
     models_.reset();
@@ -467,6 +491,16 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     types_ = &data.types;
     // ledger: consumes GameConstants.Mouse_Over_Highlight_Scale
     hover_scale_ = data.db.constants().get_float("Mouse_Over_Highlight_Scale", 1.5f);
+    // #1343 GUI_Cycle_Color (FoC 1, -1, -1): the Find_Weakness mark's colour cycle (0x6fb360 -> 0x392ba0(pick, 4)),
+    // at GUI_Cycle_Speed / GUI_Darken_Level as the galactic cycles.
+    if (const auto v = data.db.constants().get("GUI_Cycle_Color"))  // ledger: consumes GameConstants.GUI_Cycle_Color
+        if (const auto c = data::parse_vec3(*v)) {
+            weak_color_[0] = c->x;
+            weak_color_[1] = c->y;
+            weak_color_[2] = c->z;
+        }
+    weak_speed_ = data.db.constants().get_float("GUI_Cycle_Speed", weak_speed_);
+    weak_darken_ = data.db.constants().get_float("GUI_Darken_Level", weak_darken_);
     // #1247 (0x3e240 [H]): the model placed at each waypoint.
     // ledger: consumes GameConstants.WaypointFlagModelName
     waypoint_flag_model_.clear();
@@ -497,6 +531,11 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         table_.build(data.types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get(), env);
     }
     table_.set_owner_colours(session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish.colors : std::vector<uint8_t>{});  // p4uia t02
+    if (const galactic::GalacticSim* g = session.galaxy()) {  // player id -> faction, for the neutral-owner colour
+        std::vector<uint32_t> factions;
+        for (const auto& p : g->players()) factions.push_back(p.faction);
+        table_.set_owner_factions(std::move(factions));
+    }
     builder_ = std::make_unique<render::SimInstanceBuilder>(table_, gpu.resolver.get());
     // #732 Faction.Bribed_Color (0x3a0c20 [H]): per player its faction's colour (0..255 -> 0..1, as Stealth_Color [M]);
     // FoC Underworld 155, 153, 119, 255. A player whose faction has none: no entry beyond white.
@@ -524,6 +563,11 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     scene_->set_runtime_decals_enabled(!space_);
     std::string e;
     bool ok = scene_->load(*data.files, map, gpu.resolver.get(), jobs::make_parallel_for(*gpu.js), &e);
+    // #1344: the battle's map load repainted its terrain copy (TERRAIN_TEXTURE_MODIFICATION, 0x1341e0); the scene takes
+    // those bytes before start() uploads the terrain, so the patches show the repaint from the first frame.
+    if (ok && !space_ && !scene_->apply_terrain_material(b->map().terrain.material, jobs::make_parallel_for(*gpu.js), &e) &&
+        !e.empty())
+        ok = false;
     // cu8g t02 (CU8G_T02_ENV_PICK_RE §1 / §2): the battle's environment (the map-load pick; a loaded save: the map's start
     // index) before start(), which applies its lighting, clouds and skydomes.
     env_wanted_ = b->environment_index();
@@ -958,6 +1002,10 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
     const render::SnapshotBuffer::Pair p = buffer_.latest();
     if (p.curr && scene_) {
         render::interpolate(p.prev.get(), *p.curr, alpha, render::InterpMode::Smooth, frame_);  // alpha 1 = the current snapshot (Original)
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+        // #733 WIND_DISTURBANCE: the latest tick's records push the particles of 0x31 + 0x44 emitters.
+        if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, table_));
+#endif
         models_->request(frame_);
         if (blocking_models_) gpu.streamer->finish_pending();
         builder_->set_blob_shadow_detail(space_ ? -1 : shadow_detail_);  // blob types drop their shadow volume
@@ -967,6 +1015,9 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             float scratch[3];
             std::erase_if(pulses_, [&](const auto& kv) { return !render::light_pulse_rgb(kv.second, pulse_now_, one, scratch); });
             builder_->set_light_pulses(pulses_.empty() ? nullptr : &pulses_, pulse_now_);
+        }
+        {  // #1343 the Find_Weakness mark's colour cycle (wall time)
+            builder_->set_weakness_cycle(weak_color_, static_cast<float>(pulse_now_ * static_cast<double>(weak_speed_)), weak_darken_);
         }
         builder_->build(frame_, *models_, main, bg_, &istats_);
         // #1247 the waypoint flag models (0x3e240 [H]): one per waypoint of this frame's waypoint lines.

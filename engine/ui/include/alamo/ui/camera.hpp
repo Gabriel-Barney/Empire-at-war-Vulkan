@@ -199,6 +199,10 @@ struct CameraBox {
 enum class TacticalCameraMode : uint8_t {
     CurrentControls = 0,  // Rollout default: existing controls and pose behavior
     Tactical360 = 1,      // Opt-in quaternion 360-degree camera, grab-pan, continuous zoom, selection focus
+    // #1185: Current Controls without the port's additions: yaw / pitch clamped to the data (no free rotation, no roll),
+    // scroll keys on the arrows, no keyboard yaw / pitch / roll / zoom. The rest (wheel zoom, Insert overview, End,
+    // Home, edge scroll, the land pitch spline) is Current Controls' retail-derived behaviour.
+    ClassicRetail = 2,
 };
 
 // Options and rates. Options (legacy docs/re/P1_CAMERA_INPUT.md §3.1; the host copies them from the profile / options menu):
@@ -227,6 +231,11 @@ struct CameraTuning {
     float key_pitch_deg_per_s = 60.0f, key_roll_deg_per_s = 60.0f;
     float free_pitch_per_mouse_unit = -1.5f;
 };
+// #1185: the mode's fixed tuning on top of the options: Classic Retail turns free rotation off, the other modes on.
+inline CameraTuning mode_tuning(CameraTuning t) {
+    t.free_rotation = t.mode != TacticalCameraMode::ClassicRetail;
+    return t;
+}
 
 // Terrain height under a world (x, y) (land maps; the host wraps terrain::Heightmap sampling).
 using TerrainHeightFn = std::function<float(float x, float y)>;

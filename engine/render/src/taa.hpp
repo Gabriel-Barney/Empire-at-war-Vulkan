@@ -20,6 +20,9 @@
 // resolve(): the movers' velocity pass, then one full-screen pass writing FSR's motion vectors (RG32F, uv units) and a
 // copy of the scene depth (R32F) at the render size. No colour history is kept (FSR keeps its own). A provisional frame
 // (BM2b) can be discarded here as with TAA, but FSR's internal history keeps it.
+// [port] #1374 reactive mask: resolve() and upscale_inputs() first clear an R8 target at the render size and let the scene
+// hook draw its small additive / weather particles into it (SceneHook::draw_reactive, depth-tested against the finished
+// scene depth). The resolve takes the current frame where it is set; FSR / XeSS get it as their reactive / responsive mask.
 #pragma once
 #include <cstdint>
 #include <span>
@@ -76,10 +79,12 @@ public:
     // Velocity pass + resolve + sharpen into `scene` (colour in any tracked state, depth sampled). `hot_set0` is the build's
     // set 0 (the movers' DrawData / bones). False (scene untouched, history invalid) when a target / descriptor / pipeline
     // is missing.
+    // `reactive`: the hook that draws the reactive mask (null: the mask stays cleared); `view` the frame's (jittered) camera.
     bool resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, float sharpen, float weight,
-                 VkDescriptorSet hot_set0);
+                 VkDescriptorSet hot_set0, SceneHook* reactive = nullptr, const ViewMatrices* view = nullptr);
     bool history_reset() const { return reset_now_; }  // this frame took the current colour only
     uint32_t last_movers() const { return last_movers_; }  // movers the last resolve drew
+    uint32_t last_reactive_draws() const { return last_reactive_; }  // #1374 draws the last reactive mask took
 
     // [port] FSR: phases > 0 switches the jitter to FSR's sequence of that length (upscale_jitter_pixels), 0 back to
     // TAA's; a change restarts everything (reset()).
@@ -95,9 +100,13 @@ public:
     // The upscaler's (FSR / XeSS) inputs from the finished scene (colour untouched, depth sampled): velocity pass for
     // the movers, then upscale_motion() / upscale_depth() at the scene's size, left in ShaderRead. False when a target /
     // pipeline is missing.
-    bool upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0);
+    bool upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0,
+                        SceneHook* reactive = nullptr, const ViewMatrices* view = nullptr);
     rhi::RenderTarget& upscale_motion() { return upscale_motion_; }
     rhi::RenderTarget& upscale_depth() { return upscale_depth_; }
+    // #1374 R8 reactive mask at the scene's size (0 = keep the history, 1 = take the current frame), left in ShaderRead
+    // by resolve() / upscale_inputs().
+    rhi::RenderTarget& reactive_mask() { return reactive_; }
     const TaaCamera& camera() const { return cam_; }  // this frame's un-jittered camera
 
 private:
@@ -106,6 +115,9 @@ private:
     bool ensure_velocity_pipelines(VkFormat depth_format);
     bool ensure_fsr_targets(VkExtent2D ext);
     bool ensure_motion_pipeline();
+    bool ensure_reactive(VkExtent2D ext);
+    // Clears reactive_ and records `hook`'s reactive draws into it (scene depth in DepthRead); false: no target.
+    bool record_reactive(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, SceneHook* hook, const ViewMatrices* view);
     void destroy_pipelines();
     void record_velocity(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0);
 
@@ -126,6 +138,8 @@ private:
     rhi::RenderTarget velocity_;          // RGBA32F: previous uv, previous NDC depth, 1 = written (movers only)
     rhi::RenderTarget upscale_motion_;    // [port] FSR / XeSS: RG32F motion vectors (uv units, current -> previous)
     rhi::RenderTarget upscale_depth_;     // [port] FSR / XeSS: R32F copy of the 0..1 scene depth
+    rhi::RenderTarget reactive_;          // #1374 R8 reactive mask (render size)
+    uint32_t last_reactive_ = 0;
     uint32_t upscale_phases_ = 0;         // 0: TAA jitter; else the upscaler's sequence length
     float upscale_jx_ = 0, upscale_jy_ = 0;  // this frame's upscaler jitter (render pixels, y down)
     uint32_t cur_ = 0;               // history written this frame

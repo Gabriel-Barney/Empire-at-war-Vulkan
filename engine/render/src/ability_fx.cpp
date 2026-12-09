@@ -371,6 +371,27 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                         snap.beams.push_back(std::move(b));
                     }
                 }
+                // #1241 Hack / Repair (0x7013d0 / 0x70c580 [H]): one Lightning_Effect_Name bolt from the acting member
+                // (Team_Member_With_Ability) to the target while the special runs (applied until the clip ends).
+                const bool hack = d->cls == ab_ns::SpecialClass::Hack, repair = d->cls == ab_ns::SpecialClass::Repair;
+                if ((hack || repair) && !d->lightning_effect.empty()) {
+                    const SnapshotObject* vo = snap.find(static_cast<objects::ObjectId>(a.target));
+                    const ab_ns::ObjectId actor = ab.special_actor(o.id, a.special);
+                    if (vo && (vo->flags & kSnapCorpse) == 0 && actor != ab_ns::kNoObject) {
+                        SnapshotBeam b;
+                        b.kind = hack ? kBeamHack : kBeamRepair;
+                        b.owner = static_cast<objects::ObjectId>(actor);
+                        b.target = vo->id;
+                        b.frame = battle.frame();
+                        const float z = types && vo->type < types->size() ? types->get_float(vo->type, "Ranged_Target_Z_Adjust") : 0.0f;
+                        b.end_z_adjust = std::isfinite(z) ? z : 0.0f;
+                        b.style.texture.clear();  // lightning only
+                        b.style.lightning = d->lightning_effect;
+                        b.style.start_bone = d->lightning_source_bone;
+                        b.style.end_bone = d->lightning_target_bone;
+                        snap.beams.push_back(std::move(b));
+                    }
+                }
             }
         }
         if (!combat.has_unit(o.id)) continue;

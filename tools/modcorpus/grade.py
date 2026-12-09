@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compatibility grades G0-G3 for one mod or stack (docs/MODS.md "Compatibility grades").
+"""Compatibility grades G0-G4 for one mod or stack (docs/MODS.md "Compatibility grades").
 
 The corpus runner (run_corpus.py) collects one *result* per setup: the load report summary of `alamo_mod_check` (v5) and
 the outcome of each headless run and smoke. This module turns that into a grade, the blockers that keep it from the next
@@ -17,14 +17,18 @@ Grades (each includes the ones below it):
   G3 Plays    G2, and the hidden smokes (skirmish, campaign) passed and the report's static G3 part holds
               (`grade.g3_static`: no honour gap, binding gap, missing reward or token, asset reject or unconfirmed
               salvage in the mod's own content).
-  G4 needs retail runs (§14) and is never given here.
+  G4 Matches  G3, and the mod's parity harness scenario (corpus.json `parity_scenario`, tools/parity/scenarios.json)
+              passed against the retail probe runs of that mod: `parity_harness.py run` exit 0 (#705). Only a sweep with the
+              opt-in `parity` stage gives it; a mod with no scenario, or a scenario whose retail references are missing
+              (exit 77), stays G3 with that as its blocker. A parity blocker is never accepted: G4 is the retail agreement
+              itself.
 
 Accepted blockers: corpus.json may list, per setup, blockers that are explained as retail-equivalent or as the mod's own
 design (with a `why` and a reference, e.g. legacy docs/MODS.md §10.4 t44). A blocker matching one (regex search) is reported under
 `accepted` and does not lower the grade.
 
 Stages: a sweep that skipped the runs (--stages check) cannot give more than G1, one that skipped the smokes not more
-than G2. A drop is counted against the previous grade capped the same way, so a quicker sweep is not a regression.
+than G2, one without the opt-in `parity` stage not more than G3 (the default stages are check, runs and smokes). A drop is counted against the previous grade capped the same way, so a quicker sweep is not a regression.
 
   python -I tools/modcorpus/grade.py --selftest
   python -I tools/modcorpus/grade.py RESULT.json [--corpus corpus.json]   grade one per-setup result file
@@ -37,10 +41,11 @@ import os
 import re
 import sys
 
-GRADES = ("G0", "G1", "G2", "G3")
+GRADES = ("G0", "G1", "G2", "G3", "G4")
 RUNS = ("space", "land", "galactic")
 SMOKES = ("smoke_skirmish", "smoke_campaign")
-ALL_STAGES = ("check", "runs", "smokes")
+ALL_STAGES = ("check", "runs", "smokes", "parity")
+DEFAULT_STAGES = ("check", "runs", "smokes")  # parity is opt-in: it needs the retail probe runs of each mod (#703)
 
 
 def grade_index(g: str) -> int:
@@ -49,12 +54,14 @@ def grade_index(g: str) -> int:
 
 def stage_cap(stages) -> str:
     """The highest grade a sweep with these stages can give."""
-    stages = set(stages or ALL_STAGES)
+    stages = set(stages or DEFAULT_STAGES)
     if "runs" not in stages:
         return "G1"
     if "smokes" not in stages:
         return "G2"
-    return "G3"
+    if "parity" not in stages:
+        return "G3"
+    return "G4"
 
 
 def _report_blockers(report: dict | None) -> list[str]:
@@ -125,6 +132,23 @@ def _smoke_blockers(name: str, smoke: dict | None) -> list[str]:
     return [f"{name}: {st or 'failed'} (exit {smoke.get('exit')})" + (f": {detail}" if detail else "")]
 
 
+def _parity_blockers(parity: dict | None) -> list[str]:
+    """What keeps a G3 mod from G4: its parity harness scenario's result (run_corpus.Runner.parity)."""
+    if parity is None:
+        return ["parity: not run"]
+    st = parity.get("status")
+    if st == "ok":
+        return []
+    if st == "n/a":
+        return ["parity: no harness scenario (corpus.json parity_scenario, #704)"]
+    if st == "skipped":
+        return [f"parity: {parity.get('scenario', '?')} skipped: " + (parity.get("error") or "no retail references (#703)")]
+    if st == "timeout":
+        return [f"parity: {parity.get('scenario', '?')} timeout after {parity.get('seconds', '?')} s"]
+    detail = parity.get("error") or ""
+    return [f"parity: {parity.get('scenario', '?')} {st or 'failed'} (exit {parity.get('exit')})" + (f": {detail}" if detail else "")]
+
+
 def _accept(blockers: list[str], accepts: list[dict]) -> tuple[list[str], list[dict]]:
     kept, accepted = [], []
     for b in blockers:
@@ -139,7 +163,7 @@ def _accept(blockers: list[str], accepts: list[dict]) -> tuple[list[str], list[d
 def grade(result: dict, accepts: list[dict] | None = None) -> dict:
     """{grade, blocking (what keeps it from the next grade, first = first blocker), accepted, notes, cap}."""
     accepts = accepts or []
-    stages = result.get("stages") or list(ALL_STAGES)
+    stages = result.get("stages") or list(DEFAULT_STAGES)
     cap = stage_cap(stages)
     report = result.get("report")
     notes: list[str] = []
@@ -183,7 +207,13 @@ def grade(result: dict, accepts: list[dict] | None = None) -> dict:
     accepted += acc
     if g2:
         return {"grade": "G2", "blocking": g2, "accepted": accepted, "notes": notes, "cap": cap}
-    return {"grade": "G3", "blocking": [], "accepted": accepted, "notes": notes, "cap": cap}
+    if cap == "G3":
+        return {"grade": "G3", "blocking": [], "accepted": accepted, "notes": notes, "cap": cap}
+
+    g3 = _parity_blockers(result.get("parity"))  # never accepted: G4 is the retail agreement itself
+    if g3:
+        return {"grade": "G3", "blocking": g3, "accepted": accepted, "notes": notes, "cap": cap}
+    return {"grade": "G4", "blocking": [], "accepted": accepted, "notes": notes, "cap": cap}
 
 
 def _norm_blocker(b: str) -> str:
@@ -234,7 +264,7 @@ def _ok_run(**kw) -> dict:
 
 
 def _full(**kw) -> dict:
-    res = {"stages": list(ALL_STAGES),
+    res = {"stages": list(DEFAULT_STAGES),
            "report": {"errors": 0, "loaded": True, "grade": {"grade": "G1", "g3_static": True, "blocking": []}},
            "runs": {"space": _ok_run(), "land": _ok_run(), "galactic": _ok_run()},
            "smokes": {"smoke_skirmish": {"status": "ok", "exit": 0}, "smoke_campaign": {"status": "ok", "exit": 0}}}
@@ -295,11 +325,28 @@ def selftest() -> int:
     check("static open", grade(res)["blocking"], ["static: honour_gap Foo.Bar"])
     res = _full(asan_mode=True, asan={"space": _ok_run(sanitizer="heap-use-after-free")})
     check("asan report", grade(res)["blocking"], ["asan space: sanitizer report: heap-use-after-free"])
+    # G4 (#705): only with the parity stage, and only when the mod's harness scenario passed
+    par = list(ALL_STAGES)
+    check("parity cap", stage_cap(par), "G4")
+    check("default stages cap G3", stage_cap(None), "G3")
+    check("parity ok G4", grade(_full(stages=par, parity={"status": "ok", "exit": 0, "scenario": "tr_space"}))["grade"], "G4")
+    r = grade(_full(stages=par))
+    check("parity not run", (r["grade"], r["blocking"]), ("G3", ["parity: not run"]))
+    r = grade(_full(stages=par, parity={"status": "n/a"}))
+    check("no scenario", (r["grade"], r["blocking"]), ("G3", ["parity: no harness scenario (corpus.json parity_scenario, #704)"]))
+    r = grade(_full(stages=par, parity={"status": "skipped", "exit": 77, "scenario": "tr_space"}))
+    check("no retail references", r["blocking"], ["parity: tr_space skipped: no retail references (#703)"])
+    r = grade(_full(stages=par, parity={"status": "failed", "exit": 1, "scenario": "tr_space", "error": "3 metric(s) FAIL"}),
+              [{"blocker": "^parity", "why": "x"}])
+    check("parity failure never accepted", (r["grade"], r["blocking"]), ("G3", ["parity: tr_space failed (exit 1): 3 metric(s) FAIL"]))
+    res = _full(stages=par, parity={"status": "ok", "exit": 0})
+    res["report"]["grade"] = {"grade": "G1", "g3_static": False, "blocking": ["honour_gap Foo.Bar"]}
+    check("G2 mod not lifted by parity", grade(res)["grade"], "G2")
 
-    prev = {"stages": list(ALL_STAGES), "mods": {"A": {"grade": "G2", "blocking": ["smoke_campaign: failed (exit 1)"]},
+    prev = {"stages": list(DEFAULT_STAGES), "mods": {"A": {"grade": "G2", "blocking": ["smoke_campaign: failed (exit 1)"]},
                                                  "B": {"grade": "G1", "blocking": ["space: 3 Lua error(s)"]},
                                                  "C": {"grade": "G3", "blocking": []}, "D": {"grade": "G1", "blocking": []}}}
-    cur = {"stages": list(ALL_STAGES), "mods": {"A": {"grade": "G0", "blocking": ["load: bad XML"]},
+    cur = {"stages": list(DEFAULT_STAGES), "mods": {"A": {"grade": "G0", "blocking": ["load: bad XML"]},
                                                 "B": {"grade": "G1", "blocking": ["space: 5 Lua error(s)"]},
                                                 "C": {"grade": "G3", "blocking": []}, "E": {"grade": "G1", "blocking": []}}}
     c = compare(prev, cur)
@@ -308,8 +355,12 @@ def selftest() -> int:
     quick = {"stages": ["check"], "mods": {"C": {"grade": "G1", "blocking": []}}}
     check("capped previous is no drop", compare(prev, quick)["drops"], [])
     check("raise", compare(cur, prev)["raised"], [{"key": "A", "before": "G0", "after": "G2"}])
-    nested = {"stages": list(ALL_STAGES), "mods": {"A": {"grade": {"grade": "G0", "blocking": ["load: bad XML"]}}}}
+    nested = {"stages": list(DEFAULT_STAGES), "mods": {"A": {"grade": {"grade": "G0", "blocking": ["load: bad XML"]}}}}
     check("nested matrix entries", compare(prev, nested)["drops"][0]["after"], "G0")
+    g4prev = {"stages": list(ALL_STAGES), "mods": {"T": {"grade": "G4", "blocking": []}}}
+    check("G4 capped to G3 by a default sweep", compare(g4prev, {"stages": list(DEFAULT_STAGES), "mods": {"T": {"grade": "G3", "blocking": []}}})["drops"], [])
+    check("G4 -> G3 with parity is a drop", [d["first_new_blocker"] for d in compare(g4prev, {"stages": list(ALL_STAGES), "mods": {
+        "T": {"grade": "G3", "blocking": ["parity: tr_space failed (exit 1)"]}}})["drops"]], ["parity: tr_space failed (exit 1)"])
     check("norm blocker", _norm_blocker("space: 3 Lua error(s): x"), _norm_blocker("space: 4 Lua error(s): y"))
 
     print(f"grade selftest: {'FAILED, ' + str(fails) + ' case(s)' if fails else 'ok'}")

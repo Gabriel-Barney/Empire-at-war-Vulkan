@@ -18,14 +18,24 @@ ui::InputFrame App::idle_frame() const {
 
 // ------------------------------------------------------------------------------------------------ render
 void App::resize_ui() {
-    ui_.resize(win_.width(), win_.height(), ui_scale_);
+    const GameViewRect v = view();
+    ui_.resize(v.width, v.height, ui_scale_);
     // The side panels (hero / market / slice / sabotage / corruption / hack) follow the same canvas; their shells re-anchor.
     const float s = static_cast<float>(ui_scale_) / 100.0f;
     for (ui::HudPanel* p : panels()) {
         p->set_ui_scale(s);
-        p->resize(win_.width(), win_.height());
+        p->resize(v.width, v.height);
         if (panel_shells_ok_) panel_shells_.apply(p->layout());
     }
+}
+
+void App::rebuild_targets() {
+    const GameViewRect v = view();
+    gpu_.ring.wait_idle();
+    targets_.destroy(gpu_.alloc);
+    if (!targets_.create(gpu_.alloc, gpu_.ring.frames_in_flight(), v.width, v.height))
+        std::printf("video: frame targets %ux%u not created\n", v.width, v.height);
+    resize_ui();
 }
 
 bool App::present_settled() const {
@@ -202,6 +212,7 @@ bool App::render_frame() {
         gf.advisor_alpha = advisor_movie_.alpha();
         gf.advisor_offset = advisor_offset();  // #725
         gf.advisor_color = hud_consts_.cb_movie_color;  // #734 CB_Movie_Color
+        gf.build_buttons = hud_consts_.strategic_build_buttons;  // #698
         const auto hb0 = Clock::now();
         ui_.galactic_hud.build(gf);
         ft_.hud_build += static_cast<float>(ms_since(hb0));
@@ -277,7 +288,8 @@ bool App::render_frame() {
     for (const ui::HudDrawList& pl : panel_lists) merge_lists(hud_list, pl);
     if ((galactic || battle_hud) && !bench_active()) build_encyclopedia(hud_list, *canvas);  // BM2a: no tooltips
     if (!bench_active()) build_story_overlay(hud_list, *canvas);  // story text lines, advisor hint (and the pointers)
-    if (battle_view || galactic) draw_letterbox(dialogs, *canvas, w, h);  // cinematic letterbox, over the world, under the dialogs
+    // cinematic letterbox, over the world, under the dialogs; not over the attract demo's battle cam (retail's menu shows none)
+    if ((battle_view && screen() != Screen::Menu) || galactic) draw_letterbox(dialogs, *canvas, w, h);
     build_story_fade(dialogs, *canvas, w, h);  // Fade_Screen_In / _Out, Fade_On / _Off (render clock), under the dialogs too
     // OI host: the attract demo world under the menu. GuiManager's backdrop paints an opaque black fill under the
     // MenuBack_overlay quad, which would hide the world: left out while the demo is drawn [port: until engine/ui draws the
@@ -392,12 +404,14 @@ bool App::render_frame() {
     // Present: blit the frame into the swapchain image; optional readback for a PNG.
     const VkImage sw = sc_.image(image);
     rhi::cmd_barrier(fn, cmd, rhi::transition(sw, rhi::ImageState::Undefined, rhi::ImageState::TransferDst));
+    const VkExtent2D sx = sc_.extent();
     VkImageBlit2 region{};
     region.sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2;
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
-    region.dstOffsets[1] = {static_cast<int32_t>(sc_.extent().width), static_cast<int32_t>(sc_.extent().height), 1};
+    // The whole swapchain: a 4:3 frame (Widescreen off, game_view_rect) is stretched sideways as retail does.
+    region.dstOffsets[1] = {static_cast<int32_t>(sx.width), static_cast<int32_t>(sx.height), 1};
     VkBlitImageInfo2 bi{};
     bi.sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2;
     bi.srcImage = slot.color.handle;
@@ -476,13 +490,12 @@ void App::frame() {
     const double now = bench_active() ? bench_now() : script_.empty() ? ms_since(t0_) / 1000.0 : static_cast<double>(frames_) / 30.0;
     dt_ = static_cast<float>(std::clamp(now - now_s_, 0.0, 0.1));
     now_s_ = now;
+    run_pending_menu_action();  // #318 t03: last frame's campaign start / save load, now that its frame was shown
     if (win_.take_activation_changed()) on_activation_changed();  // [port] alt-tab out of / back into Fullscreen
     if (win_.take_resized() && win_.width() > 0 && win_.height() > 0) {
         gpu_.ring.wait_idle();
         sc_.recreate(win_.width(), win_.height());
-        targets_.destroy(gpu_.alloc);
-        targets_.create(gpu_.alloc, gpu_.ring.frames_in_flight(), win_.width(), win_.height());
-        resize_ui();
+        rebuild_targets();
     }
     // 1. Input (script frames replace the window in smoke runs).
     ui::InputFrame raw;
@@ -503,9 +516,14 @@ void App::frame() {
             if (s.run(*this, raw)) {
                 std::printf("script: %s done (frame %" PRIu64 ", %s, tick %" PRIu64 ")\n", s.name.c_str(), frames_, screen_name(screen()),
                             session_ ? session_->host().frame() : 0);
+                std::fflush(stdout);  // a killed or stuck run still shows how far it came
                 ++script_step_;
                 step_frames_ = 0;
-            } else if (++step_frames_ > s.timeout_frames) {
+            } else if (++step_frames_ % 1800 == 0) {
+                std::printf("script: still on '%s' (frame %" PRIu64 ", %u frames in)\n", s.name.c_str(), frames_, step_frames_);
+                std::fflush(stdout);
+            }
+            if (script_step_ < script_.size() && step_frames_ > s.timeout_frames) {
                 std::fprintf(stderr, "script: step '%s' timed out (%s); dialogs:", s.name.c_str(), screen_name(screen()));
                 for (const std::string& n : ui_.gui.open_names()) std::fprintf(stderr, " %s", n.c_str());
                 std::fprintf(stderr, "\n");
@@ -521,6 +539,11 @@ void App::frame() {
         if (ui::capture_input(win_, now_s_, dt_).keys_pressed.test(ui::vk::kEscape) && !opt_.hidden) bench_cancel();
     } else {
         raw = ui::capture_input(win_, now_s_, dt_);
+        // A 4:3 frame stretched across the window: the mouse in frame pixels.
+        if (const GameViewRect v = view(); v.width != win_.width() && win_.width() > 0) {
+            const int64_t x = static_cast<int64_t>(raw.mouse_x) * v.width / win_.width();
+            raw.mouse_x = static_cast<int32_t>(std::clamp<int64_t>(x, 0, static_cast<int64_t>(v.width) - 1));
+        }
     }
     if (raw.keys_pressed.test(kVkF11)) {  // the frame-time overlay; the key is not passed on
         overlay_.set_shown(!overlay_.shown(), opt_.profile);
@@ -755,6 +778,7 @@ void App::frame() {
         audio_.set_listener({cp.eye.x, cp.eye.y, cp.eye.z}, {cp.target.x, cp.target.y, cp.target.z}, cinematic, fog_skip);
     }
     audio_flags();  // OI host: modal / GUI-only / attract
+    story_lua_log();
     // aud2 t04 (legacy docs/re/AUDIO.md §6.1 / §2.3): audio updates and music only while this application is active. Smoke, hidden and
     // benchmark runs (no live input) never pause: their audio clock must not depend on window focus.
     audio_.set_app_active(win_.app_active() || !live_input());

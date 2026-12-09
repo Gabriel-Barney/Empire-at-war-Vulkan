@@ -61,6 +61,15 @@ std::vector<PlanetIndex> ai_reach_flood(const galactic::PlanetGraph& graph, cons
 // order (sized to the graph); adjacency is walked in ascending rank. Empty rank = ascending planet index.
 std::vector<PlanetIndex> ai_stage_flood(const galactic::PlanetGraph& graph, const galactic::PlayerView& view,
                                         PlanetIndex target, int m, std::span<const uint32_t> rank = {});
+// The flood's adjacency in node order (CSR: planet p's neighbours are next[begin[p] .. begin[p + 1])). It depends only
+// on the graph and the rank, so a caller that floods many targets builds it once (ai_stage_adjacency) and passes it.
+struct StageAdjacency {
+    std::vector<uint32_t> begin;
+    std::vector<PlanetIndex> next;
+};
+StageAdjacency ai_stage_adjacency(const galactic::PlanetGraph& graph, std::span<const uint32_t> rank = {});
+std::vector<PlanetIndex> ai_stage_flood(const galactic::PlanetGraph& graph, const galactic::PlayerView& view,
+                                        PlanetIndex target, int m, const StageAdjacency& adj);
 
 // 0x691250: wrapping int32 sum of hop_weights[0 .. min(1000, path_size - 1)); -1 for an empty path.
 int32_t free_store_path_sum(std::span<const uint32_t> hop_weights, size_t path_size);

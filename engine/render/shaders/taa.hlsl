@@ -11,7 +11,10 @@
 //     * clip: the history is clipped to the current 3x3 neighbourhood (YCoCg variance box intersected with min / max);
 //       the box is wider where the history sat still (more accumulation) and tighter where it moved;
 //     * blend: Params.x of the current frame, raised with how far the history had to be clipped and to 1 on
-//       disocclusion (luma-weighted against flicker).
+//       disocclusion (luma-weighted against flicker);
+//     * reactive (#1374): where the reactive mask is set (small additive / weather particles, SceneHook::draw_reactive) the
+//       blend leans to the current frame (weight -> 1, luma weighting off), so a dot that moves every frame keeps its
+//       brightness instead of fading into a history it never builds up. Mask 0 changes nothing.
 // DEPTH: scene depth -> linear view distance (R32F), kept for the next frame's disocclusion test.
 // SHARPEN: history -> scene colour, unsharp mask of the 4 neighbours by Params.z, clamped to their min / max.
 
@@ -45,6 +48,8 @@ float LinearDepth(float4 dp, float ndc) {
 [[vk::combinedImageSampler]][[vk::binding(3, 0)]] SamplerState PrevDepthSmp;
 [[vk::combinedImageSampler]][[vk::binding(4, 0)]] Texture2D<float4> VelTex;  // previous uv, previous NDC depth, 1 = written
 [[vk::combinedImageSampler]][[vk::binding(4, 0)]] SamplerState VelSmp;
+[[vk::combinedImageSampler]][[vk::binding(5, 0)]] Texture2D<float> ReactiveTex;  // #1374 R8: 1 = take the current frame
+[[vk::combinedImageSampler]][[vk::binding(5, 0)]] SamplerState ReactiveSmp;
 
 // Relative depth error where the history starts to be dropped / is dropped completely.
 static const float kDisoccLo = 0.03;
@@ -165,8 +170,13 @@ float4 PSResolve(float4 pos : SV_Position) : SV_Target0 {
     float a = PC.Params.x;
     a = lerp(a, max(a, kClipWeight), saturate(clipped * 4.0));
     a = lerp(a, 1.0, disocc);
+    // #1374 reactive mask: towards the current frame, and the luma weighting fades out with it (a bright flake over a dark
+    // history would otherwise still lose most of its weight).
+    const float reactive = saturate(ReactiveTex.Load(int3(p, 0)));
+    a = lerp(a, 1.0, reactive);
+    const float lw = 1.0 - reactive;
     // Luma-weighted blend (bright sub-pixel sparks do not dominate the average).
-    const float wc = a / (1.0 + ToYCoCg(cur.rgb).x), wh = (1.0 - a) / (1.0 + ToYCoCg(hist.rgb).x);
+    const float wc = a / (1.0 + lw * ToYCoCg(cur.rgb).x), wh = (1.0 - a) / (1.0 + lw * ToYCoCg(hist.rgb).x);
     float4 r;
     r.rgb = (cur.rgb * wc + hist.rgb * wh) / (wc + wh);
     r.a = lerp(hist.a, cur.a, a);

@@ -2,6 +2,8 @@
 #include "game_app.hpp"
 #include "options_pages.hpp"  // new_game_fleet_groups
 
+#include <cstdio>
+
 #include "alamo/audio/audio_system.hpp"
 
 namespace alamo_game_app {
@@ -104,6 +106,16 @@ void App::stop_attract() {
 void App::demo_camera() {
     const sim::TacticalBattle* b = battle();
     if (!b || !bview_.active()) return;
+    // [port: Gabriel 2026-12-08] Live play: the battle cam's shot chain (docs/re/BATTLE_CAM.md: Movie Mode's first pick,
+    // then the interesting-object shots - chase, orbit, fly-past, static, hardpoint), the cinematic camera retail films
+    // the demo with; it restarts whenever the chain runs out. Scripted runs keep the stand-in below (its shot checks).
+    if (script_.empty()) {
+        if (!cine_.cam.active()) {
+            cine_.cam.toggle(battle_cam_gates(), battle_cam_picks());
+            battle_cam_sync();
+        }
+        if (cine_.cam.active()) return;
+    }
     const sim::LiveBattleReadView rv(*b);  // #811
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;
     const render::SnapshotObject* target = nullptr;
@@ -209,6 +221,19 @@ void App::audio_flags() {
     audio_.set_tutorial_player(tutorial);
 }
 
+void App::story_lua_log() {
+#ifdef ALAMO_SIM_HAVE_STORY
+    const sim::StorySession* story = session_ ? session_->host().story() : nullptr;
+    if (!story) {
+        story_lua_seen_ = 0;
+        return;
+    }
+    const std::vector<std::string>& msgs = story->lua_messages();
+    if (story_lua_seen_ > msgs.size()) story_lua_seen_ = 0;  // a new session
+    for (; story_lua_seen_ < msgs.size(); ++story_lua_seen_) std::fprintf(stderr, "[story lua] %s\n", msgs[story_lua_seen_].c_str());
+#endif
+}
+
 // The Lua presentation's camera is cinematic (listener at the camera, legacy docs/re/AUDIO.md §1.2).
 bool App::presentation_cinematic() const {
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -258,6 +283,41 @@ void App::movie_step() {
     show_menu_after_intro();
 }
 
+#ifdef ALAMO_SIM_HAVE_STORY
+// Galactic Lua Attach_Particle_Effect on a planet (lua::ParticleEffectRequest; binding-consumer:
+// GameObjectWrapper.Attach_Particle_Effect). The effect is an object of the PARTICLE type attached to the planet: its
+// Galactic_Model_Name plays at the planet (at the bone when its model has it) until Particle_Lifetime_Frames run out.
+// The EaWX influence service of Thrawn's Revenge draws its influence heart and bar (Display_Influence_N), its unrest
+// marks and the owner's emblem this way on every owned planet. Requests made while the map has no planets yet (the GC's
+// first frames) wait for it; tactical requests are the battle's (GameRender, snapshot_lua_effects).
+void App::galactic_lua_particles(const lua::PresentationLog& log) {
+    const std::vector<lua::ParticleEffectRequest>& fx = log.particle_effects();
+    if (fx.empty() || fx.back().seq < lua_fx_seq_) return;
+    const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
+    const bool galactic = g && !session_->battle() && screen() == Screen::Galactic;
+    if (galactic && gview_.frame().planets.empty()) return;  // the map is not built yet: keep the requests
+    for (const lua::ParticleEffectRequest& r : fx) {
+        if (r.seq < lua_fx_seq_) continue;
+        lua_fx_seq_ = r.seq + 1;
+        if (!galactic || r.object <= 0 || r.type_name.empty()) continue;
+        bool planet = false;
+        for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
+            if (p.id == static_cast<objects::ObjectId>(r.object)) {
+                planet = true;
+                break;
+            }
+        if (!planet) continue;
+        int32_t life = 30;  // [port] a type without Particle_Lifetime_Frames: one second, as the ability particles
+        const objects::TypeIndex t = data_.types.resolve_name(r.type_name);
+        if (t != objects::kNone && t < data_.types.size())
+            if (const int32_t l = data_.types.get(t, objects::tags::Particle_Lifetime_Frames); l > 0) life = l;
+        std::vector<std::string> bones;
+        if (!r.bone.empty()) bones.push_back(r.bone);
+        if (gview_.spawn_planet_particle(r.type_name, static_cast<uint32_t>(r.object), bones, life, now_s_, true)) ++lua_planet_fx_;
+    }
+}
+#endif
+
 // Lua presentation ops of the story VMs (lua::PresentationLog, read between ticks): Play_Bink_Movie -> the full-screen
 // slot, or the HUD advisor slot for *_LOOP* movies [port]; Stop_Bink_Movie stops both; the audio ops go to GameAudio
 // (apply_presentation_audio). The script's movie block finishes on sim frames (movie_frames), not on playback.
@@ -295,6 +355,7 @@ void App::lua_presentation() {
         }
     }
     audio_.apply_presentation(log->events(), &lua_audio_seq_);
+    galactic_lua_particles(*log);
     {  // Cinematic_Hyperspace_In arrival sounds due this frame (0x5c9a80 timer 45: delay + 20 frames after the call)
         const sim::TacticalBattle* b = battle();
         const sim::TacticalMode* tm = session_->host().modes().top_tactical();
@@ -415,14 +476,16 @@ void App::story_reward_step() {
         // A loaded save has its fired rewards already. Retail saves the locks, the advisor switch and the screen text with the
         // HUD; the port saves the presenter in the game chunk (v2) and reads it back here. A save without it (v1)
         // feeds the rewards whose state lasts again (StoryPresenter::is_lasting_reward); text, pointers, forced clicks, speech
-        // and camera moves are not replayed then [port].
-        const bool restored = story_present_restore();
+        // and camera moves are not replayed then [port]. A new game presents what its story fired before this first look
+        // (#1385: the opening events fire on the first story service), through the scan below.
+        const bool from_save = !loaded_save_.empty();
+        const bool restored = from_save && story_present_restore();
         reward_cursor_.assign(story->plot_set_count(), 0);
         std::vector<const lua::StoryFired*> replay;
         for (size_t set = 0; set < story->plot_set_count(); ++set) {
             const std::vector<lua::StoryFired>& fired = story->model(set).fired();
-            reward_cursor_[set] = fired.size();
-            if (restored || !story_plot_presented(story->plot_set_player(set))) continue;
+            reward_cursor_[set] = story_first_reward(from_save, fired.size());
+            if (!from_save || restored || !story_plot_presented(story->plot_set_player(set))) continue;
             for (const lua::StoryFired& f : fired)
                 if (StoryPresenter::is_lasting_reward(f.reward_type)) replay.push_back(&f);
         }
@@ -610,6 +673,14 @@ bool App::start_session(const SessionSpec& spec) {
     end_session();
     recording_ = commands::CommandRecording{};
     session_ = std::make_unique<GameSession>(data_, *js_, spec);
+    // Lua Add_Dialog_Text lines (Thrawn's Revenge's mission holocron entries) read the MasterTextFile; a missing id
+    // shows as itself (0x140a7bc58).
+    session_->set_story_text_lookup([this](std::string_view id, std::string& out) {
+        const std::u16string* t = ui_.text.find(id);
+        if (!t) return false;
+        out = ui::utf32_to_utf8(ui::utf16_to_utf32(*t));
+        return true;
+    });
     std::vector<std::string> diag;
     if (!session_->start(&diag, nullptr, &recording_)) {
         for (const std::string& d : diag) std::fprintf(stderr, "session: %s\n", d.c_str());
@@ -739,6 +810,8 @@ void App::session_started(const std::vector<std::string>& diag) {
         return;
     }
     gui_calls_seen_ = gui_log_events_ = 0;  // a new story log
+    ui_.galactic_hud.buttons().reset_script_state();  // and no Lua GUI overrides from the last game
+    ui_.tactical_hud.buttons().reset_script_state();
     hp_flash_.clear();
     hover_ship_ = 0;
     hud_hardpoints_.clear();

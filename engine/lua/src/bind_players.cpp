@@ -30,6 +30,7 @@
 #include "alamo/lua/players.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/type_remap.hpp"
 
 namespace alamo::lua {
 
@@ -300,10 +301,16 @@ bool LuaPlayerWorld::read(ByteReader& r) {
         u.team = r.i32();
         const uint32_t nt = r.u32();
         if (!r.ok() || nt > r.remaining() / 5) return false;
+        // #144: saved in ascending saved index; read through the active remap (a std::map: kept in current order). The
+        // ascending check is on the saved indices.
+        uint32_t prev_saved = 0;
         for (uint32_t k = 0; k < nt; ++k) {
-            const uint32_t type = r.u32();
+            const uint32_t saved = r.u32();
             const bool locked = r.boolean();
-            if (!r.ok() || (!s.tech_override.empty() && type <= s.tech_override.rbegin()->first)) return false;
+            if (!r.ok() || (k > 0 && saved <= prev_saved)) return false;
+            prev_saved = saved;
+            const uint32_t type = objects::remap_type_index(saved);
+            if (type == objects::kRemapGone) return false;
             s.tech_override.emplace(type, locked);
         }
         s.actor = r.boolean();
@@ -1073,8 +1080,10 @@ int m_list_parse(Call& c) {
 // type's CategoryMask / Property_Flags. Galactic: the target must be a planet (else an error); the units are its surface
 // units (Target.EnemyForce.HasGroundUnitsBitfield) and its orbiting fleets' members (HasSpaceUnitsBitfield) [M: which
 // planet lists the leaves walk].
-// Tactical [inferred]: the port has no Target.Location.EnemyUnitsBitfield leaf, so only the target's own game object is
-// tested (when it is an enemy unit).
+// Tactical (#1403, 0x69b670 [H]: the perception path Target (0xa43c58), Location (0xa43e08, only when the target's +0x30
+// virtual gives an object), EnemyUnitsBitfield (0xa43ee4), one Parameter_Type / Parameter_Category per entry, evaluated
+// by 0x4dd1d0): with a tactical AI host, its perception answers each type / category entry. [port] Without one, and for
+// a properties entry, only the target's own game object is tested (when it is an enemy unit).
 int g_evaluate_type_list(Call& c) {
     if (c.nargs != 3) return c.script_error_stop("Evaluate_Type_List: Invalid number of parameters. Expected 3, got %d.", c.nargs);
     const LuaPlayerWorld* w = world_of(c.L);
@@ -1102,9 +1111,11 @@ int g_evaluate_type_list(Call& c) {
     } else if (target.object) {
         objs.push_back(target.object);
     }
+    const bool galactic = galactic_of(c, w) != nullptr;
 
     const objects::GameObjectTypes* types = c.vm->host.types;
     std::vector<ListEntry> entries;
+    std::vector<std::string> names;
     if (!push_instance_field(c.L, list->value, "items")) return push_nil(c);
     const int items_index = lua_gettop(c.L);
     const int n = array_length(c.L, items_index);
@@ -1112,11 +1123,32 @@ int g_evaluate_type_list(Call& c) {
         lua_rawgeti(c.L, items_index, i);
         const char* s = lua_type(c.L, -1) == LUA_TSTRING ? lua_tostring(c.L, -1) : "";
         entries.push_back(resolve_list_entry(types, s));
+        names.emplace_back(s);
         lua_pop(c.L, 1);
     }
     lua_pop(c.L, 1);
 
     std::vector<uint8_t> found(entries.size(), 0);
+    // #1403 tactical (0x69b670 [H]): the type and category entries through the tactical AI host's perception,
+    // Target.Location.EnemyUnitsBitfield per entry. A properties entry, and every entry without a tactical AI host, keep
+    // the reading below (the target object alone) [port].
+    std::vector<uint8_t> via_host(entries.size(), 0);
+    if (!galactic) {
+        std::vector<AiTacticalScriptHost::TypeListQuery> q;
+        std::vector<size_t> at;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            if (entries[i].kind != ListEntry::Kind::Type && entries[i].kind != ListEntry::Kind::Category) continue;
+            q.push_back({entries[i].kind == ListEntry::Kind::Category, names[i]});
+            at.push_back(i);
+        }
+        std::vector<uint8_t> bits;
+        const int r = q.empty() ? -2 : detail::tactical_evaluate_type_list(c, self, 2, q, bits);
+        if (r == 1)  // 0 (an entry the perception could not evaluate): the reading below for all [port]
+            for (size_t k = 0; k < at.size(); ++k) {
+                found[at[k]] = bits[k];
+                via_host[at[k]] = 1;
+            }
+    }
     for (const objects::ObjectHandle h : objs) {
         if (!h || !st.alive(h)) continue;
         const int32_t owner = st.owner(h);
@@ -1125,7 +1157,7 @@ int g_evaluate_type_list(Call& c) {
         if (!types || t >= types->raw().type_count()) continue;
         for (size_t i = 0; i < entries.size(); ++i) {
             const ListEntry& e = entries[i];
-            if (found[i]) continue;
+            if (found[i] || via_host[i]) continue;
             switch (e.kind) {
                 case ListEntry::Kind::Type: found[i] = t == e.type ? 1 : 0; break;
                 case ListEntry::Kind::Category: found[i] = (e.mask & types->get(t, objects::tags::CategoryMask)) != 0 ? 1 : 0; break;

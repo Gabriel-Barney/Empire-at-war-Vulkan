@@ -380,6 +380,21 @@ static void test_billboards() {
     CHECK(near3(par.transform_dir({1, 0, 0}), 0, 2, 0) && near3(par.transform_dir({0, 0, 1}), 0, 0, 2));
 }
 
+// ledger: verifies GameObjectType.Camera_Aligned
+static void test_camera_aligned_billboards_follow_the_camera() {
+    // Camera_Aligned (galactic planets, PLANETS.XML) makes retail refresh the model's transform every frame
+    // (0x3989a0 -> 0x2be640 -> 0x3ac530), so a planet that does not move still turns its billboard bones to the
+    // current camera. The port evaluates billboards on every draw: the same object world, drawn under two cameras,
+    // faces each of them.
+    assets::Mat3x4 world;
+    for (int i = 0; i < 3; ++i) world.m[i][i] = 1.0f;
+    const assets::Float3 up{0, 0, 1}, sun{0, 0, 1};
+    const assets::Mat3x4 a = render::billboard_world(world, 2, world, 0.0f, {0, -100, 0}, {1, 0, 0}, up, {0, 1, 0}, sun);
+    const assets::Mat3x4 b = render::billboard_world(world, 2, world, 0.0f, {100, 0, 0}, {0, 1, 0}, up, {-1, 0, 0}, sun);
+    CHECK(near3(a.transform_dir({0, -1, 0}), 0, -1, 0));  // -Y faces the camera at -Y
+    CHECK(near3(b.transform_dir({0, -1, 0}), 1, 0, 0));   // and, unmoved, the camera at +X next frame
+}
+
 struct RunSpec {
     uint64_t ticks = 600;
     int32_t workers = -1;
@@ -480,6 +495,12 @@ static void test_synthetic(const render::SyntheticSimWorld& w) {
         const materials::float4 d2 = table.team_color(2, table[frig], idx);
         CHECK(d2.x == table.palette()[2].x);
         table.set_owner_display_colors({});
+        // set_owner_factions: the neutral check reads the owner's faction, not faction[owner] (a skirmish's Neutral player
+        // sits after the slots: Thrawn's Revenge's player 2 is the Neutral faction 3).
+        const std::vector<uint32_t> skirmish{0, 1, 3, 4};
+        CHECK(render::snapshot_owner_faction(2, skirmish) == 3 && render::snapshot_owner_faction(3, skirmish) == 4);
+        CHECK(render::snapshot_owner_faction(6, skirmish) == 6 && render::snapshot_owner_faction(-1, skirmish) == -1);
+        CHECK(render::snapshot_owner_faction(2, {}) == 2);
     }
 
     // Read-only: CRC logs with and without the render side after every tick.
@@ -1345,6 +1366,7 @@ int main() {
     test_battle_turret();
 #endif
     test_billboards();
+    test_camera_aligned_billboards_follow_the_camera();
     std::string err;
     const fs::path dir = fs::temp_directory_path() / "alamo_render_sim_tests";
     std::error_code ec;

@@ -9,12 +9,16 @@
 //   * GPU (skipped without a Vulkan 1.3 device): the synthetic systems simulated + drawn through Renderer::render's scene
 //     hook (buckets 7 / 8), 0 validation messages, PNG logs/particles_synthetic.png; blend mode 11 (#313): the bump draw
 //     against the CPU reference, PNG logs/particles_bump.png; weather fade (#1098): a weather cube away from the world
-//     origin draws its particles unfaded
+//     origin draws its particles unfaded; wind disturbance (#733): a record pushes a 0x31 + 0x44 emitter's particles
+//     along its motion, the emitter without 0x44 stays put; #1374 reactive mask: a small additive dot that jumps every
+//     frame keeps at least 80 % of its AA-off peak under TAA (and fades without the mask); mask 0 leaves TAA bit-identical
 //   * weather fade (#1098, particle_weather.hpp): distance, ramp and the faded channel per blend mode
+//   * tail kite and spawn scale (#1375, particle_kite.hpp): the triangle's 2s base, k against the tail bound, 1 + r bounds
 //   * blend mode 11 (PrimParticleBumpAlpha, particle_bump.hpp): draw modes, light constants, tangent frame, pixel maths
 //   * sim (alamo_render_sim present): the synthetic sim map with particle proxies on every object, particles on vs off
 //     -> identical per-tick CRC logs
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +40,7 @@
 #include "alamo/render/particles/particle_bump.hpp"
 #include "alamo/render/particles/particle_data.hpp"
 #include "alamo/render/particles/particle_gpu.hpp"
+#include "alamo/render/particles/particle_kite.hpp"
 #include "alamo/render/particles/particle_sim.hpp"
 #include "alamo/render/particles/particle_synthetic.hpp"
 #include "alamo/render/particles/particle_weather.hpp"
@@ -666,6 +671,22 @@ static void scan_corpus(const char* what, const std::string& root, bool eaw, uin
     (void)eaw;
 }
 
+// #1328 track tables: 32 samples at i / 32 (0x16fc60 [H]); mode 0 linear, 1 cosine ease, 2 step (0x170b20 [H]).
+static void test_track_resample() {
+    TrackTable lin = resample_track(0.0f, 1.0f, 0, {}, false);
+    CHECK(lin.v[0] == 0.0f && std::abs(lin.v[16] - 0.5f) < 1e-6f && std::abs(lin.v[31] - 31.0f / 32.0f) < 1e-6f);
+    const TrackTable ease = resample_track(0.0f, 1.0f, 1, {}, false);
+    CHECK(ease.interpolation == 1 && std::abs(ease.v[16] - 0.5f) < 1e-6f);
+    CHECK(std::abs(ease.v[8] - 0.5f * (1.0f - std::cos(3.14159265f * 0.25f))) < 1e-5f && ease.v[8] < lin.v[8]);
+    const TrackTable step = resample_track(0.0f, 1.0f, 2, {}, false);
+    CHECK(step.v[0] == 0.0f && step.v[31] == 0.0f);
+    // A key at 50 %: the ease runs per segment; byte tracks are scaled to 0..1.
+    const TrackKeyPoint mid[1] = {{0.5f, 255.0f}};
+    const TrackTable bt = resample_track(0.0f, 0.0f, 1, mid, true);
+    CHECK(std::abs(bt.v[16] - 1.0f) < 1e-6f && std::abs(bt.v[8] - 0.5f) < 1e-5f && std::abs(bt.v[24] - 0.5f) < 1e-5f);
+    std::printf("track resample: linear v[8] %.4f, cosine v[8] %.4f\n", static_cast<double>(lin.v[8]), static_cast<double>(ease.v[8]));
+}
+
 static void test_real_data() {
     const std::string foc = env_or_empty("ALAMO_FOC_DATA"), eaw = env_or_empty("ALAMO_EAW_DATA");
     if (foc.empty() && eaw.empty()) {
@@ -857,6 +878,108 @@ static bool frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, std::spa
     g.ring.wait_idle();
     g.alloc.invalidate(o.readback.alloc);
     return drawn;
+}
+
+// #1374 reactive mask: one small white additive dot (object space, so it follows its system) that jumps ~9 px every frame
+// and so never builds up TAA history. Its peak brightness with AA off; with TAA and the reactive mask it keeps at least
+// 80 % of that; with TAA and the mask off (taa_reactive false: the look before #1374, what erased the Hoth snow) it
+// fades to a fraction. A blended non-weather particle writes no mask, and its TAA frames are byte for byte the frames
+// with the mask switched off.
+static void test_reactive_mask(Gpu& g, Offscreen& o, ParticleWorld& world, ParticleRenderer& pr, const render::RecordOptions& base) {
+    render::OrbitCamera c;
+    c.target = {0, 0, 0};
+    c.yaw = 1.5707963f;
+    c.pitch = 0.3f;
+    c.distance = 230.0f;
+    const render::ViewMatrices v = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
+    auto to_px = [&](const render::Float3& p, float (&out)[2]) {
+        const render::Float4 cl = v.view_proj * render::Float4{p.x, p.y, p.z, 1.0f};
+        out[0] = (cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w);
+        out[1] = (0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h);
+    };
+    // The world axis that moves most on screen, and its pixels per world unit.
+    float p0[2], px_[2], py_[2];
+    to_px({0, 0, 0}, p0);
+    to_px({1, 0, 0}, px_);
+    to_px({0, 1, 0}, py_);
+    const float sx = std::hypot(px_[0] - p0[0], px_[1] - p0[1]), sy = std::hypot(py_[0] - p0[0], py_[1] - p0[1]);
+    const bool along_x = sx >= sy;
+    const float ppu = along_x ? sx : sy;
+    CHECK(ppu > 0.5f);
+    constexpr int kFrames = 24;
+    const float step = 9.0f / ppu;  // world units per frame: ~9 px
+    auto place = [&](int f) {
+        const float d = (static_cast<float>(f) - kFrames / 2.0f) * step;
+        return along_x ? render::Float3{d, 0, 0} : render::Float3{0, d, 0};
+    };
+    struct Run {
+        float min_peak = 1e9f, mean_peak = 0.0f;
+        uint32_t reactive_draws = 0;
+        bool ok = true;
+        std::vector<uint8_t> last;
+    };
+    // `taa` / `reactive`: the options; `move`: the dot jumps every frame (else it sits at the origin); blend 1 or 2.
+    auto run = [&](bool taa, bool reactive, bool move, uint32_t blend) {
+        Run r;
+        EmitterDef e = basic_emitter(1, 1000.0f, 2.5f / ppu);  // a ~2.5 px square
+        e.color_texture = "SYN_WHITE";
+        e.blend_mode = blend;
+        for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+        e.object_space = true;
+        const ParticleWorld::Handle h = world.create(one(e, "SYN_REACTIVE"), {});
+        render::RecordOptions ro = base;
+        ro.taa = taa;
+        ro.taa_reactive = reactive;
+        ro.taa_sharpen = 0.0f;
+        g.renderer.reset_taa_history();
+        uint32_t measured = 0;
+        for (int f = 0; f < kFrames; ++f) {
+            const render::Float3 at = move ? place(f) : render::Float3{0, 0, 0};
+            assets::Mat3x4 t;
+            t.m[0][3] = at.x;
+            t.m[1][3] = at.y;
+            t.m[2][3] = at.z;
+            world.set_transform(h, t);
+            world.update(ParticleWorld::tick_delta(1));
+            r.ok = frame(g, o, v, {}, ro) && r.ok;
+            r.reactive_draws = std::max(r.reactive_draws, pr.last_stats().reactive_draws);
+            if (f < 8) continue;  // the dot exists and TAA has a history from here on
+            float c2[2];
+            to_px(at, c2);
+            const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
+            int peak = 0;
+            for (int y = static_cast<int>(c2[1]) - 6; y <= static_cast<int>(c2[1]) + 6; ++y)
+                for (int x = static_cast<int>(c2[0]) - 6; x <= static_cast<int>(c2[0]) + 6; ++x) {
+                    if (x < 0 || y < 0 || x >= static_cast<int>(o.w) || y >= static_cast<int>(o.h)) continue;
+                    const uint8_t* q = px + (static_cast<size_t>(y) * o.w + x) * 4;
+                    peak = std::max(peak, static_cast<int>(std::max(q[0], std::max(q[1], q[2]))));
+                }
+            r.min_peak = std::min(r.min_peak, static_cast<float>(peak));
+            r.mean_peak += static_cast<float>(peak);
+            ++measured;
+        }
+        r.mean_peak /= static_cast<float>(std::max(measured, 1u));
+        const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
+        r.last.assign(px, px + static_cast<size_t>(o.w) * o.h * 4);
+        world.set_visible(h, false);
+        world.release(h);
+        world.update(ParticleWorld::tick_delta(1));
+        return r;
+    };
+    const Run off = run(false, true, true, 1), on = run(true, true, true, 1), bare = run(true, false, true, 1);
+    std::printf("gpu: #1374 moving additive dot - peak AA off %.0f, TAA + reactive mask min %.0f mean %.0f (%u mask draws), "
+                "TAA without mask mean %.0f\n",
+                off.mean_peak, on.min_peak, on.mean_peak, on.reactive_draws, bare.mean_peak);
+    CHECK(off.ok && on.ok && bare.ok);
+    CHECK(off.mean_peak > 150.0f);
+    CHECK(on.reactive_draws >= 1 && bare.reactive_draws == 0 && off.reactive_draws == 0);
+    CHECK(on.min_peak >= 0.8f * off.mean_peak);
+    CHECK(bare.mean_peak < 0.5f * off.mean_peak);  // the bug the mask fixes: without it the dot fades
+    // Mask 0 changes nothing: a still alpha-blended (non-weather) dot writes no mask; the TAA frames match bit for bit.
+    const Run still_on = run(true, true, false, 2), still_off = run(true, false, false, 2);
+    CHECK(still_on.ok && still_off.ok && still_on.reactive_draws == 0);
+    CHECK(still_on.last == still_off.last);
+    std::printf("gpu: #1374 reactive mask: %s\n", g_fail ? "FAILED" : "ok");
 }
 
 static void test_gpu(const std::string& src_dir) {
@@ -1178,6 +1301,223 @@ static void test_gpu(const std::string& src_dir) {
             world.set_visible(wh, false);
             world.release(wh);
         }
+        // #733 the galactic midground / midforeground scenes (0x1402b6aa0 [H]: background, midground, midforeground,
+        // main; each scene clears depth first). Opaque (blend 0, z-write) blobs on the view axis: a near green one and a
+        // far red / blue one. Both in the main scene: the near one covers the far one. Near in the midground, far in the
+        // main scene: the far one is drawn over it (the main scene comes later with depth cleared); near in the
+        // midground, far in the midforeground: the same (midforeground after midground, depth cleared). The types' tags
+        // pick the layer in test_render_galactic (test_effect_layers).
+        {
+            auto blob = [&](float r, float gch, float b, float along) {
+                EmitterDef e = basic_emitter(4, 30.0f, 40.0f);
+                e.blend_mode = 0;
+                e.color_texture = "SYN_WHITE";
+                for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+                for (float& c : e.tracks[kRed].v) c = r;
+                for (float& c : e.tracks[kGreen].v) c = gch;
+                for (float& c : e.tracks[kBlue].v) c = b;
+                assets::Mat3x4 t;  // along the view axis from the target (15 up) towards the eye
+                t.m[0][3] = cam.target.x + along * (vm.eye.x - cam.target.x);
+                t.m[1][3] = cam.target.y + along * (vm.eye.y - cam.target.y);
+                t.m[2][3] = cam.target.z + along * (vm.eye.z - cam.target.z);
+                return world.create(one(e, "SYN_LAYER"), t);
+            };
+            const ParticleWorld::Handle nearh = blob(0.0f, 1.0f, 0.0f, 0.5f), redh = blob(1.0f, 0.0f, 0.0f, 0.0f),
+                                        blueh = blob(0.0f, 0.0f, 1.0f, 0.0f);
+            auto centre = [&](uint32_t layer_near, ParticleWorld::Handle farh, uint32_t layer_far, ParticleFrameStats* stats) {
+                world.set_layer(nearh, static_cast<uint8_t>(layer_near));
+                world.set_layer(farh, static_cast<uint8_t>(layer_far));
+                world.set_visible(redh, farh == redh);
+                world.set_visible(blueh, farh == blueh);
+                bool lok = true;
+                for (int f = 0; f < 20; ++f) {
+                    world.update(ParticleWorld::tick_delta(1));
+                    lok = frame(g, o, vm, {}, ro) && lok;
+                }
+                CHECK(lok);
+                if (stats) *stats = pr.last_stats();
+                const render::Float4 cl = vm.view_proj * render::Float4{cam.target.x, cam.target.y, cam.target.z, 1.0f};
+                const int x = std::clamp(static_cast<int>((cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w)), 0, static_cast<int>(o.w) - 1);
+                const int y = std::clamp(static_cast<int>((0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h)), 0, static_cast<int>(o.h) - 1);
+                const uint8_t* q = static_cast<const uint8_t*>(o.readback.mapped()) + (static_cast<size_t>(y) * o.w + static_cast<size_t>(x)) * 4;
+                return std::array<int, 3>{q[0], q[1], q[2]};
+            };
+            ParticleFrameStats main_st, mid_st, fore_st;
+            const std::array<int, 3> both_main = centre(0, redh, 0, &main_st);
+            const std::array<int, 3> mid_main = centre(1, redh, 0, &mid_st);
+            const std::array<int, 3> mid_fore = centre(1, blueh, 2, &fore_st);
+            std::printf("gpu: layers - main/main (%d %d %d), midground/main (%d %d %d) %u mid draws, midground/midforeground (%d %d %d) "
+                        "%u mid %u fore draws\n",
+                        both_main[0], both_main[1], both_main[2], mid_main[0], mid_main[1], mid_main[2], mid_st.midground_draws, mid_fore[0],
+                        mid_fore[1], mid_fore[2], fore_st.midground_draws, fore_st.midforeground_draws);
+            CHECK(both_main[1] > 200 && both_main[0] < 60 && main_st.midground_draws == 0 && main_st.midforeground_draws == 0);
+            CHECK(mid_main[0] > 200 && mid_main[1] < 60 && mid_st.midground_draws >= 1 && mid_st.midforeground_draws == 0);
+            CHECK(mid_fore[2] > 200 && mid_fore[1] < 60 && fore_st.midground_draws >= 1 && fore_st.midforeground_draws >= 1);
+            for (ParticleWorld::Handle h : {nearh, redh, blueh}) {
+                world.set_visible(h, false);
+                world.release(h);
+            }
+        }
+        // #1328 corner shapes: one big white particle at the origin. Quad vs triangle geometry (0x05 = 0: half the area);
+        // 0x2E ground-aligned seen edge-on (eye level) vs from above; a tail kite that trails behind the motion.
+        {
+            struct Shot {
+                uint32_t lit = 0, left = 0, right = 0, above = 0, below = 0;
+                int cx = 0, cy = 0;
+                uint32_t live = 0;
+                bool ok = false;
+            };
+            auto shoot = [&](EmitterDef e, const render::ViewMatrices& v) {
+                Shot r;
+                e.color_texture = "SYN_WHITE";
+                for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+                const ParticleWorld::Handle h = world.create(one(e, "SYN_SHAPE"), {});
+                r.ok = true;
+                for (int f = 0; f < 4; ++f) {
+                    world.update(ParticleWorld::tick_delta(1));
+                    r.ok = frame(g, o, v, {}, ro) && r.ok;
+                }
+                r.live = world.system(h)->emitters[0].live;
+                const render::Float4 cl = v.view_proj * render::Float4{0.0f, 0.0f, 0.0f, 1.0f};
+                r.cx = static_cast<int>((cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w));
+                r.cy = static_cast<int>((cl.y / cl.w * 0.5f + 0.5f) * static_cast<float>(o.h));
+                const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
+                for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) {
+                    if (px[i * 4] <= 60) continue;
+                    ++r.lit;
+                    const int x = static_cast<int>(i % o.w);
+                    const int y = static_cast<int>(i / o.w);
+                    if (x < r.cx - 2) ++r.left;
+                    else if (x > r.cx + 2) ++r.right;
+                    if (y < r.cy - 2) ++r.above;
+                    else if (y > r.cy + 2) ++r.below;
+                }
+                world.set_visible(h, false);
+                world.release(h);
+                return r;
+            };
+            render::OrbitCamera c;
+            c.target = {0, 0, 0};
+            c.yaw = 1.5707963f;
+            c.pitch = 0.0f;
+            c.distance = 230.0f;
+            const render::ViewMatrices eye_level = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
+            c.pitch = 1.5f;
+            const render::ViewMatrices above = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
+            const EmitterDef base = basic_emitter(1, 100.0f, 60.0f);
+            const Shot quad = shoot(base, eye_level);
+            EmitterDef te = base;
+            te.geometry = 0;
+            const Shot tri = shoot(te, eye_level);
+            EmitterDef ge = base;
+            ge.ground_aligned = true;
+            const Shot g_edge = shoot(ge, eye_level), g_top = shoot(ge, above);
+            const Shot quad_top = shoot(base, above);
+            EmitterDef ke = base;
+            ke.has_tail = true;
+            ke.tail_size = 5.0f;
+            ke.velocity.kind = 0;
+            ke.velocity.point[0] = 1.0f;  // +x: |v_view| = 1, stretch 1 + 5 = 6
+            const Shot kite = shoot(ke, eye_level);
+            EmitterDef tk = ke;  // #1375: the triangle kite's base is 2s wide, centred on the particle (both sides of its axis)
+            tk.geometry = 0;
+            const Shot tri_kite = shoot(tk, eye_level);
+            const render::Float4 ahead = eye_level.view_proj * render::Float4{1.0f, 0.0f, 0.0f, 1.0f};
+            const bool moves_right = (ahead.x / ahead.w * 0.5f + 0.5f) * static_cast<float>(o.w) > static_cast<float>(kite.cx);
+            const uint32_t behind = moves_right ? kite.left : kite.right, front = moves_right ? kite.right : kite.left;
+            std::printf("gpu: #1328 shapes - quad %u, triangle %u, ground edge-on %u / above %u (quad above %u), kite behind %u front %u\n",
+                        quad.lit, tri.lit, g_edge.lit, g_top.lit, quad_top.lit, behind, front);
+            CHECK(quad.ok && tri.ok && g_edge.ok && g_top.ok && quad_top.ok && kite.ok);
+            CHECK(quad.live == 1 && tri.live == 1 && kite.live == 1);
+            CHECK(quad.lit > 1000 && tri.lit > quad.lit * 4 / 10 && tri.lit < quad.lit * 6 / 10);
+            CHECK(g_edge.lit < quad.lit / 20 && g_top.lit > quad_top.lit * 8 / 10);
+            CHECK(behind > front * 3);
+            std::printf("gpu: #1375 triangle kite - lit %u, above the axis %u, below %u\n", tri_kite.lit, tri_kite.above, tri_kite.below);
+            CHECK(tri_kite.ok && tri_kite.live == 1 && tri_kite.above > 200 && tri_kite.below > 200);
+            CHECK(tri_kite.above * 10 > tri_kite.below * 8 && tri_kite.below * 10 > tri_kite.above * 8);
+        }
+        // #733 wind disturbance (particles.hlsl wind_disturbance, CPU reference render::wind_disturbance_velocity): a record
+        // 50 units behind the system moving +X (R 100, v (60, 0, 0), Strength 1) pushes the particles of a 0x31 + 0x44
+        // emitter towards +X until the sphere's edge (x -> 50); the same emitter without 0x44 stays at the system. The lit
+        // pixels' centroid moves towards the projection of +X.
+        {
+            render::ViewMatrices dv{};
+            float best = -1.0f, sdir[2] = {0, 0};
+            for (const float yaw : {0.0f, 1.5707963f}) {
+                render::OrbitCamera c;
+                c.target = {0, 0, 15};
+                c.yaw = yaw;
+                c.pitch = 0.6f;
+                c.distance = 260.0f;
+                const render::ViewMatrices v = render::make_view(c, o.w, o.h, 1.0f, 5000.0f);
+                auto to_px = [&](float x, float (&out)[2]) {
+                    const render::Float4 cl = v.view_proj * render::Float4{x, 0.0f, 15.0f, 1.0f};
+                    out[0] = (cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w);
+                    out[1] = (0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h);
+                };
+                float p0[2], p1[2];
+                to_px(0.0f, p0);
+                to_px(40.0f, p1);
+                const float dx = p1[0] - p0[0], dy = p1[1] - p0[1], len = std::sqrt(dx * dx + dy * dy);
+                if (len > best) {
+                    best = len;
+                    dv = v;
+                    sdir[0] = dx / len;
+                    sdir[1] = dy / len;
+                }
+            }
+            CHECK(best > 40.0f);
+            render::WindDisturbance rec;
+            rec.position = {-50.0f, 0.0f, 15.0f};
+            rec.velocity = {60.0f, 0.0f, 0.0f};
+            rec.radius = 100.0f;
+            rec.strength = 1.0f;
+            rec.alpha = 1.0f;
+            pr.set_wind_disturbances(std::span<const render::WindDisturbance>(&rec, 1));
+            float shift[2] = {};
+            for (int k = 0; k < 2; ++k) {
+                EmitterDef e = basic_emitter(60, 3.0f, 4.0f);
+                e.color_texture = "SYN_WHITE";
+                for (float& a : e.tracks[kAlpha].v) a = 1.0f;
+                e.affected_by_wind = true;  // the scene wind is zero here
+                e.affected_by_wind_disturbance = k == 1;
+                assets::Mat3x4 t;
+                t.m[2][3] = 15.0f;
+                const ParticleWorld::Handle dh = world.create(one(e, "SYN_WIND_DISTURBANCE"), t);
+                bool dok = true;
+                for (int f = 0; f < 60; ++f) {
+                    world.update(ParticleWorld::tick_delta(1));
+                    dok = frame(g, o, dv, {}, ro) && dok;
+                }
+                CHECK(dok);
+                const auto* dp = static_cast<const uint8_t*>(o.readback.mapped());
+                double sx = 0, sy = 0, n = 0;
+                for (uint32_t y = 0; y < o.h; ++y)
+                    for (uint32_t x = 0; x < o.w; ++x) {
+                        const uint8_t* q = dp + (static_cast<size_t>(y) * o.w + x) * 4;
+                        if (q[0] > 60 || q[1] > 60) {
+                            sx += x;
+                            sy += y;
+                            n += 1;
+                        }
+                    }
+                float p0[2];
+                const render::Float4 cl = dv.view_proj * render::Float4{0.0f, 0.0f, 15.0f, 1.0f};
+                p0[0] = (cl.x / cl.w * 0.5f + 0.5f) * static_cast<float>(o.w);
+                p0[1] = (0.5f - cl.y / cl.w * 0.5f) * static_cast<float>(o.h);
+                CHECK(n > 50);
+                if (n > 0) shift[k] = static_cast<float>((sx / n - p0[0]) * sdir[0] + (sy / n - p0[1]) * sdir[1]);
+                world.set_visible(dh, false);
+                world.release(dh);
+                world.update(ParticleWorld::tick_delta(1));
+            }
+            pr.set_wind_disturbances({});
+            // pixels per world unit along +X at the system: best / 40
+            std::printf("gpu: wind disturbance - centroid shift along +X: off %.1f px, on %.1f px (%.2f px per unit)\n", shift[0],
+                        shift[1], best / 40.0f);
+            CHECK(std::fabs(shift[0]) < 0.1f * best && shift[1] > 0.3f * best);
+        }
+        test_reactive_mask(g, o, world, pr, ro);
         g.renderer.set_scene_hook(nullptr);
     }
     g.ring.wait_idle();
@@ -1563,6 +1903,60 @@ static void test_weather_emitter() {
     CHECK(live(w, o) > 0 && !ParticleWorld::camera_relative(*w.system(o)));
 }
 
+// #1375 (0x168ac0 / 0x164690 [H], particle_kite.hpp): P_RAIN_MED00-like values - s 0.5, tail 33, v (0, 0, -300), a
+// point velocity shape (D 300). Horizontal camera: the triangle's base is symmetric about the particle and 2s wide, the
+// tail runs up behind the fall with k = 34 at |v_perp| = D and 17.5 at 150; looking straight down k = 1. The spawn scale
+// 1 + r stays in [1 - R, 1 + R].
+static void test_tail_kite() {
+    auto near1 = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    EmitterDef e = basic_emitter(10, 1.0f);
+    e.has_tail = true;
+    e.tail_size = 33.0f;
+    e.velocity.kind = 0;
+    e.velocity.point[2] = -300.0f;
+    CHECK(near1(tail_bound(e), 300.0f));
+    EmitterDef g = e;
+    g.acceleration[0] = 3.0f;
+    g.acceleration[1] = 4.0f;
+    g.gravity = -2.0f;
+    CHECK(near1(tail_bound(g), 303.0f));  // |a| 5 + gravity (signed) -2
+    g.inherit_velocity = true;
+    CHECK(tail_bound(g) == kTailBoundInherit);
+    CHECK(near1(tail_scale(300.0f, 33.0f, 300.0f), 34.0f) && near1(tail_scale(150.0f, 33.0f, 300.0f), 17.5f));
+    CHECK(near1(tail_scale(600.0f, 33.0f, 300.0f), 34.0f) && tail_scale(0.0f, 33.0f, 0.0f) == 1.0f);
+    const assets::Float3 fwd{0, 1, 0}, right{1, 0, 0};  // horizontal camera looking along +y
+    const TailKite t = tail_kite({0, 0, -300}, fwd, right, 0.5f, 33.0f, tail_bound(e), true);
+    CHECK(near1(t.k, 34.0f));
+    const assets::Float3 a = t.corner[1], b = t.corner[2];
+    CHECK(near1(a.x + b.x, 0.0f) && near1(a.y + b.y, 0.0f) && near1(a.z + b.z, 0.0f));  // symmetric about P
+    CHECK(near1(std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)), 1.0f));  // 2s
+    CHECK(near1(a.z, 0.0f) && near1(t.corner[0].x, 0.0f) && near1(t.corner[0].z, 17.0f));  // tail 34 x 0.5 straight up
+    const TailKite half = tail_kite({0, 0, -150}, fwd, right, 0.5f, 33.0f, 300.0f, true);
+    CHECK(near1(half.k, 17.5f) && near1(half.corner[0].z, 8.75f));
+    const TailKite top = tail_kite({0, 0, -300}, {0, 0, -1}, right, 0.5f, 33.0f, 300.0f, true);
+    CHECK(near1(top.k, 1.0f) && near1(top.corner[0].x, -0.5f));  // no motion in the camera plane: dir = the right axis
+    const TailKite quad = tail_kite({0, 0, -300}, fwd, right, 0.5f, 33.0f, 300.0f, false);
+    CHECK(near1(quad.corner[2].z, -0.5f) && near1(quad.corner[1].x, -quad.corner[3].x));  // the front, the two sides
+    // Spawn scale: 1 + r, r uniform in [-R, R].
+    float lo = 10.0f, hi = -10.0f;
+    for (int i = 0; i < 1000; ++i) {
+        const float f = random_scale_factor(0.4f, static_cast<float>(i) / 1000.0f);
+        lo = std::min(lo, f);
+        hi = std::max(hi, f);
+    }
+    CHECK(near1(lo, 0.6f) && hi < 1.4f && hi > 1.399f && random_scale_factor(0.0f, 0.7f) == 1.0f);
+    // The culling reach pads the largest size by 1 + R.
+    auto reach = [](float r) {
+        SystemDef s;
+        EmitterDef x = basic_emitter(10, 1.0f, 4.0f);
+        x.random_scale = r;
+        s.emitters = {x};
+        finalize_system(s);
+        return s.emitters[0].reach;
+    };
+    CHECK(near1(reach(0.5f) - reach(0.0f), 2.0f));
+}
+
 // #1098 (StarWarsG.exe 0x140168ac0, read in the disassembly [H]): the fade of a weather particle. The distance is
 // |c - (w - c)| = |2c - w| (c the cube centre, w the particle's wrapped offset from it); the factor is 0 below the start,
 // (d - start) / length over the ramp, else 1 (also with length 0); blend 1 / 4 scale RGB, 2 / 5 / 7 alpha, the rest nothing.
@@ -1598,9 +1992,11 @@ int main() {
     test_throttle();
     test_weather_emitter();  // #1061
     test_weather_fade();     // #1098
+    test_tail_kite();        // #1375
     test_attach();
     test_shape_kind5();  // #1215
     test_spawn_sources();
+    test_track_resample();  // #1328
     test_real_data();
     test_bump();
     test_gpu(src_dir);

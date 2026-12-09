@@ -231,14 +231,14 @@ void dump_system(const SystemDef& s) {
                     static_cast<double>(e.acceleration[1]), static_cast<double>(e.acceleration[2]), static_cast<double>(e.gravity),
                     static_cast<double>(e.outward_speed), static_cast<double>(e.outward_acceleration), e.inherit_velocity ? 1 : 0,
                     static_cast<double>(e.inherit_velocity_factor), e.spawn_source, e.pool, e.parent, static_cast<double>(e.reach));
-        std::printf("      vel kind %u (r %.2f box %.1f..%.1f pt %.1f %.1f %.1f) pos kind %u (r %.2f cyl %.2f/%.2f box %.1f..%.1f) rcolor %.2f %.2f %.2f %.2f rot %.2f spin %.2f\n",
+        std::printf("      vel kind %u (r %.2f box %.1f..%.1f pt %.1f %.1f %.1f) pos kind %u (r %.2f cyl %.2f/%.2f box %.1f..%.1f) rcolor %.2f %.2f %.2f %.2f rscale %.2f spin %.2f\n",
                     e.velocity.kind, static_cast<double>(e.velocity.sphere_radius), static_cast<double>(e.velocity.box_min[2]),
                     static_cast<double>(e.velocity.box_max[2]), static_cast<double>(e.velocity.point[0]), static_cast<double>(e.velocity.point[1]),
                     static_cast<double>(e.velocity.point[2]), e.position.kind, static_cast<double>(e.position.sphere_radius),
                     static_cast<double>(e.position.cylinder_radius), static_cast<double>(e.position.cylinder_height),
                     static_cast<double>(e.position.box_min[0]), static_cast<double>(e.position.box_max[0]), static_cast<double>(e.random_color[0]),
                     static_cast<double>(e.random_color[1]), static_cast<double>(e.random_color[2]), static_cast<double>(e.random_color[3]),
-                    static_cast<double>(e.random_initial_rotation), static_cast<double>(e.random_rotation_speed));
+                    static_cast<double>(e.random_scale), static_cast<double>(e.random_rotation_speed));
         static const char* names[kTrackCount] = {"R", "G", "B", "A", "S", "T", "W"};
         for (uint32_t t = 0; t < kTrackCount; ++t) {
             std::printf("      %s(m%u):", names[t], e.tracks[t].interpolation);

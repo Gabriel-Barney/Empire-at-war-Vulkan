@@ -19,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <unordered_map>
 #include <type_traits>
 #include <utility>
 
@@ -339,6 +340,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     bool relink_types = false;
     uint32_t saved_type_count = 0;
     uint64_t saved_types_digest = 0;
+    bool saved_types_remapped = false;  // #144: the save was read under a TypeRemapScope
     // first_solve: Init at proposal (PP+0x104 == 0, FreeStore Setup A ignores +0x30); else the re-solve at accept.
     bool solve_pp(PlayerAi& p, uint32_t plan, const Goal& g, TacticalPpResult& out, bool first_solve);
     // The solve's input (no RNG set). snapshot: the host / world callbacks are replaced by their answers
@@ -1056,6 +1058,50 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
         }
         return evaluate(player, std::string(name), handle, out);
     }
+    // #1403 EvaluateTypeList's tactical branch (0x69b670 [H]): Target[.Location].EnemyUnitsBitfield with one parameter per
+    // entry, the Location step for a unit target only. [port] Each entry is its own one-parameter equation (its bit 0),
+    // so the bit order of a many-parameter bitfield (types first here) does not matter; the equations live in a private
+    // set (etl_eqs, built on the sim thread, never shared with the goal evaluators) and are kept by text.
+    int evaluate_type_list(int32_t script, int32_t player, const lua::AiArg& target,
+                           const std::vector<lua::AiTacticalScriptHost::TypeListQuery>& entries, std::vector<uint8_t>& out) override {
+        (void)script;
+        out.clear();
+        if (!w.is_player(player)) return 0;
+        int32_t handle = -1;
+        if (target.target >= 0) {
+            const Slot* s = slot_of(target.target);
+            if (!s) return 0;
+            handle = s->handle;
+        } else if (target.object) {
+            const int32_t id = id_of(target.object);
+            handle = perc.handle_of_object(id);
+            if (handle < 0) handle = perc.register_unit(w, id);
+        }
+        if (!perc.is_target(handle)) return 0;
+        const bool unit = perc.target(handle).kind == PerceptionTarget::Kind::Unit;
+        for (const lua::AiTacticalScriptHost::TypeListQuery& e : entries) {
+            std::string text = unit ? "Variable_Target.Location.EnemyUnitsBitfield {" : "Variable_Target.EnemyUnitsBitfield {";
+            text += e.category ? "Parameter_Category = GameObjectCategoryType[" + e.name + "]}" : "Parameter_Type = \"" + e.name + "\"}";
+            uint32_t eq = kUnresolved;
+            if (const auto it = etl_index.find(text); it != etl_index.end()) {
+                eq = it->second;
+            } else {
+                eq = etl_eqs.add("ETL" + std::to_string(etl_index.size()), text);
+                if (eq != kUnresolved) etl_eqs.link();
+                etl_index.emplace(text, eq);
+            }
+            if (eq == kUnresolved) return 0;
+            EvalContext c = eval_context(player, handle);
+            c.rng = &rng.synced();
+            const EvalResult r = perc.evaluate(etl_eqs, eq, c, w);
+            ++eval_count;
+            if (!r.ok) return 0;
+            out.push_back(r.value != 0.0 ? 1 : 0);
+        }
+        return 1;
+    }
+    EquationSet etl_eqs;                                  // #1403: EvaluateTypeList's per-entry equations
+    std::unordered_map<std::string, uint32_t> etl_index;  // their text -> index (kUnresolved: did not parse)
 };
 
 // ================================================================ per-player AI (goal hooks + services)
@@ -4201,6 +4247,18 @@ int32_t TacticalAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
                 par_ok[k] = evaluate_concurrent_id(player, eq, pa->slots[eligible[k]].handle, par_val[k]) ? 1 : 0;
         });
     }
+    // Every target's serial evaluation reads the same grid: share its cell walks (exact, threat_grid.hpp begin_force_memo).
+    struct ForceMemoScope {
+        const TacticalPerceptionGrid* g = nullptr;
+        explicit ForceMemoScope(const TacticalPerceptionGrid* grid) : g(grid) {
+            if (g) g->begin_force_memo();
+        }
+        ~ForceMemoScope() {
+            if (g) g->end_force_memo();
+        }
+        ForceMemoScope(const ForceMemoScope&) = delete;
+        ForceMemoScope& operator=(const ForceMemoScope&) = delete;
+    } const memo(par ? nullptr : &perc.grid());
     std::vector<ScoredTarget> cands;
     for (size_t k = 0; k < eligible.size(); ++k) {
         const size_t i = eligible[k];
@@ -5361,7 +5419,8 @@ bool TacticalAiWorld::read(ByteReader& r) {
     uint32_t type_count = 0;
     uint64_t types_digest = 0;
     if (!new_w.read(r, type_count, types_digest)) return false;
-    if (!m.w.types.empty() && (type_count != m.w.types.size() || types_digest != m.w.types_digest())) return io::bad(r);
+    if (!m.w.types.empty() && !io::saved_types_match(type_count, types_digest, m.w.types.size(), m.w.types_digest()))  // #144
+        return io::bad(r);
     std::vector<TacticalAiObject> new_facts;
     in.list(new_facts, io::In::Save, io::kFactBytes, io::visit_each);
     if (!r.ok() || new_facts.size() != new_w.objects.size()) return io::bad(r);  // facts[i] belongs to objects[i]
@@ -5658,7 +5717,7 @@ bool TacticalAiWorld::read(ByteReader& r) {
             const float net = r.f32(), escrow = r.f32();
             std::vector<std::pair<int32_t, int32_t>> buys(io::count(r, 8));
             for (auto& [type, pad] : buys) {
-                type = r.i32();
+                type = io::get_type<int32_t>(r);  // #144
                 pad = r.i32();
             }
             const auto pit = new_pps.find(id);
@@ -5724,6 +5783,7 @@ bool TacticalAiWorld::read(ByteReader& r) {
     m.relink_types = m.w.types.empty() && type_count > 0;
     m.saved_type_count = type_count;
     m.saved_types_digest = types_digest;
+    m.saved_types_remapped = objects::active_type_remap() != nullptr;  // #144: relink() checks nothing then
     m.facts = std::move(new_facts);
     m.prev = std::move(new_prev);
     m.world = std::move(new_world);
@@ -5785,7 +5845,8 @@ bool TacticalAiWorld::relink() {
     PerceptionWorld scratch;
     std::vector<TacticalAiObject> f;
     m.host.fill(scratch, f);
-    if (scratch.types.size() != m.saved_type_count || scratch.types_digest() != m.saved_types_digest) return false;
+    if (!m.saved_types_remapped && (scratch.types.size() != m.saved_type_count || scratch.types_digest() != m.saved_types_digest))
+        return false;
     m.w.types = std::move(scratch.types);
     // The callbacks the host installs with the types (its fill() sets them up when the world has no types yet).
     auto take = [](auto& mine, auto& theirs) {

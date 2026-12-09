@@ -219,10 +219,34 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
         // Orbiting heroes show only in their fleet's slot, as in the original (Gabriel, playtest 3, 2026-10-29).
         out.stacks.push_back(std::move(s));
     };
+    // #1477 / #1478 (0x2efb40 / 0x3f9370 [H]): retail's slot 0 is one slot however many fleets hold it, so the local
+    // player's idle slot-0 fleets here are one button (the first fleet's, units summed) instead of spilling into the
+    // free slots 1 and 2 until the zoom consolidation (#1022) merges them. Its click and drag carry every fleet.
+    Merged slot0;
+    std::vector<uint32_t> slot0_others;
+    std::string_view slot0_name;
     for (const uint32_t fi : orbit_fleets) {
         const galactic::FleetState& fl = fleets[fi];
         if (fl.contents.empty()) continue;
         const bool own = friendly(fl.owner);
+        if (fl.owner == me && fl.slot == 0 && !fl.moving) {
+            std::vector<objects::ObjectHandle> live;
+            for (const objects::ObjectHandle m : fl.contents)
+                if (st.alive(m)) {
+                    live.push_back(m);
+                    slot0.all_stealth = slot0.all_stealth && g.hidden(m);
+                }
+            if (live.empty()) continue;
+            const uint32_t fleet = st.alive(fl.object) ? static_cast<uint32_t>(st.id(fl.object)) : 0u;
+            slot0.live.insert(slot0.live.end(), live.begin(), live.end());
+            if (slot0.fleet == 0) {
+                slot0.fleet = fleet;
+                slot0_name = displayed_object_name(g, fl.object);
+            } else if (fleet != 0) {
+                slot0_others.push_back(fleet);
+            }
+            continue;
+        }
         if (!own && !fleet_presence) continue;
         std::vector<objects::ObjectHandle> live;
         bool all_stealth = true;
@@ -242,6 +266,13 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
         }
         // [port] #157: an own fleet's name (names are the player's own; other players' fleets show none)
         push_stack(fl.owner, own, live, all_stealth, fleet, fl.slot, fl.owner == me ? displayed_object_name(g, fl.object) : std::string_view{});
+    }
+    if (!slot0.live.empty()) {
+        push_stack(me, true, slot0.live, slot0.all_stealth, slot0.fleet, 0, slot0_name);
+        out.stacks.back().merged_fleets = std::move(slot0_others);
+        // selected when any of its fleets leads the selection
+        for (const uint32_t f : out.stacks.back().merged_fleets)
+            out.stacks.back().selected = out.stacks.back().selected || (!orders_.selection().empty() && orders_.selection().front() == f);
     }
     for (const auto& [owner, m] : merged) push_stack(owner, false, m.live, m.all_stealth, m.fleet, -1);
     for (const auto& [owner, n] : land) {
@@ -510,7 +541,9 @@ void App::planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const {
         const std::string_view id = field(tag);
         if (id.empty()) return std::u32string();
         const std::u16string* txt = ui_.text.find(id);
-        return txt ? ui::utf16_to_utf32(*txt) : ui::utf8_to_utf32(id);
+        // MasterTextFile "\n" escapes break the line, as in the paragraph lists (Thrawn's Revenge's
+        // "Native: Ishi Tib\n300 Million" population line) [port: decoded at display, gui_unescape].
+        return txt ? ui::gui_unescape(ui::utf16_to_utf32(*txt)) : ui::utf8_to_utf32(id);
     };
     d.name = text("Text_ID");
     if (std::u32string v = text("Describe_Tactical"); !v.empty()) d.tactical.push_back(std::move(v));
@@ -589,9 +622,11 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     if (!session_) return false;
     const bool skirmish = session_->spec().kind == SessionKind::Skirmish;
     ui::PlanetInfoData d;
+    bool place = true;
     if (skirmish) {
         const uint32_t t = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
         if (t != galactic::kNoIndex) planet_type_info(d, static_cast<objects::TypeIndex>(t));
+        place = t != galactic::kNoIndex;
     } else if (const galactic::GalacticSim* g = session_->galaxy()) {
         d = planet_info_data(*g, planet);
         // The displayed planet type's portrait (render::PlanetPortraits) as the planet icon.
@@ -656,6 +691,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     info.weather_icon = std::move(d.weather_icon);
     info.map_icon = std::move(d.map_icon);
     info.native_icon = std::move(d.native_icon);
+    info.place = place;  // 0x8f6c0: no battle planet, no fill (the rc's text stays; TR's map-only skirmishes)
     info.begin_button = !session_->spec().attract;  // OI host: the attract demo starts as soon as it is loaded
     const ui::LoadScreenKind kind = ui::battle_load_screen(mission, skirmish, space);  // legacy docs/re/UI.md §5.1 "Which dialog"
     screens_.close_planet_info();  // GALACTIC_DIALOGS §9.4: IDD_PLANET_INFO never survives into a battle
@@ -690,6 +726,9 @@ void App::end_load_intro_frame() {
 void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPlanetInfo>& planets) {
     const uint32_t w = targets_.width, h = targets_.height;
     const galactic::GalacticSim* g = galaxy();
+    // Presentation reads only: the visibility / production holder scans run once per player for the whole HUD build.
+    std::optional<galactic::GalacticSim::QueryScan> scan;
+    if (g) scan.emplace(*g);
     f.view = ui::make_view(gview_.camera_params(w, h), w, h);
     f.objectives_open = story_present_.objectives_shown();  // ENABLE_OBJECTIVE_DISPLAY
     const bool simp_colors = simplified_colors_now();
@@ -867,6 +906,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
                     if (!st.alive(uh) || !g->allied(st.owner(uh), ps.owner) || hud_garrison_.size() >= 10) continue;
                     ui::GalacticFleetSlot gs;
                     gs.object = static_cast<uint32_t>(st.id(uh));
+                    gs.foreign = st.owner(uh) != local_player();  // 0x3e3a20: only own units drag from the board
                     const objects::TypeIndex t = st.type(uh);
                     gs.icon = t < ui_.hud_types.size() ? ui_.hud_types[t].icon_name : std::string();
                     hud_garrison_.push_back(std::move(gs));
@@ -1153,8 +1193,13 @@ void App::build_tactical_hud() {
         hf.map_max_x = box.max_x;
         hf.map_max_y = box.max_y;
     }
-    // ui ask 7: the battle's planet (the feed fills tech level and population).
-    if (const galactic::GalacticSim* g = galaxy())
+    // ui ask 7: the battle's planet (the feed fills tech level and population). A skirmish has no planet object in retail:
+    // the map's MN_ name (skirmish_map_label, 0x316260 [H]), not the port's skirmish-galaxy planet.
+    if (session_ && session_->spec().kind == SessionKind::Skirmish) {
+        const game::SkirmishMapLabel l = game::skirmish_map_label(session_->spec().skirmish_map);
+        const std::u16string* s = l.key.empty() ? nullptr : ui_.text.find(l.key);
+        hf.planet_name = s ? ui::utf16_to_utf32(*s) : ui::utf8_to_utf32(l.fallback);
+    } else if (const galactic::GalacticSim* g = galaxy())
         if (const sim::TacticalBattle* b = session_->battle(); b && b->request().info.planet < g->planets().size()) {
             const uint32_t pt = display_planet_type(*g, b->request().info.planet);
             hf.planet_name = pt != g->planets()[b->request().info.planet].type && pt < data_.types.size()
@@ -1414,6 +1459,7 @@ void App::build_tactical_hud() {
     hf.advisor_alpha = advisor_movie_.alpha();
     hf.advisor_offset = advisor_offset();  // #725
     hf.advisor_color = hud_consts_.cb_movie_color;  // #734 CB_Movie_Color
+    hf.build_buttons = hud_consts_.tactical_build_buttons;  // #698
     // #296 the ability palette: open while its unit lives and is the local player's; TacticalHud closes it when the cursor
     // leaves its reach (0x2ff5a0) or the unit has no ability left.
     if (palette_unit_ != 0) {

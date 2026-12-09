@@ -80,8 +80,11 @@ struct ButtonMove {
     const char* id;
     float up;  // canvas units, + = up
 };
-constexpr ButtonMove kMainOptionsMoves[] = {
-    {"IDC_MAIN_OPTIONS_MODS", -36.0f}, {"IDC_MAIN_OPTIONS_KEYBOARD", -36.0f}, {"IDC_MAIN_OPTIONS_GAMEPLAY", -36.0f}, {"IDC_OK_MAIN", -36.0f}};
+// EaW's main options dialog (Thrawn's Revenge ships it) has IDC_MAIN_OPTIONS_NETWORK where FoC has IDC_MAIN_OPTIONS_MODS
+// (265, 598): it moves too, or the Graphics button lands on it.
+constexpr ButtonMove kMainOptionsMoves[] = {{"IDC_MAIN_OPTIONS_MODS", -36.0f},     {"IDC_MAIN_OPTIONS_NETWORK", -36.0f},
+                                            {"IDC_MAIN_OPTIONS_KEYBOARD", -36.0f}, {"IDC_MAIN_OPTIONS_GAMEPLAY", -36.0f},
+                                            {"IDC_OK_MAIN", -36.0f}};
 constexpr ButtonMove kInGameOptionsMoves[] = {{"IDC_IN_GAME_OPTIONS_VIDEO", 7.0f},
                                               {"IDC_IN_GAME_OPTIONS_NETWORK", -22.0f},
                                               {"IDC_IN_GAME_OPTIONS_KEYBOARD", -15.0f},
@@ -459,8 +462,9 @@ std::vector<std::u32string> percent_items(const GuiManager& gui, std::span<const
 }  // namespace
 
 void FrontEnd::fill_port_controls(GuiDialog& d, const CameraSettings& s) {
-    d.set_items("IDC_PORT_CAMERA_MODE", {gui_->port_text(U"Current Controls"), gui_->port_text(U"Tactical 360")},
-                s.tactical_camera_mode == TacticalCameraMode::Tactical360 ? 1 : 0);
+    d.set_items("IDC_PORT_CAMERA_MODE",
+                {gui_->port_text(U"Current Controls"), gui_->port_text(U"Tactical 360"), gui_->port_text(U"Classic Retail")},
+                static_cast<int32_t>(s.tactical_camera_mode));  // the row = the enum value (#1185)
     d.set_checked("IDC_PORT_CHORD_ORBIT", s.chord_orbit);
     d.enable("IDC_PORT_CHORD_ORBIT", s.tactical_camera_mode == TacticalCameraMode::Tactical360);
     d.set_range("IDC_PORT_GALACTIC_FOV_SLIDER", static_cast<int32_t>(kGalacticFovMinDeg), static_cast<int32_t>(kGalacticFovMaxDeg));
@@ -485,7 +489,9 @@ void FrontEnd::fill_port_controls(GuiDialog& d, const CameraSettings& s) {
 CameraSettings FrontEnd::read_port_controls(const GuiDialog& d) const {
     CameraSettings s = p_.camera_settings ? p_.camera_settings() : CameraSettings{};
     if (const GuiControl* c = d.get("IDC_PORT_CAMERA_MODE"))
-        s.tactical_camera_mode = c->selected == 1 ? TacticalCameraMode::Tactical360 : TacticalCameraMode::CurrentControls;
+        s.tactical_camera_mode = c->selected == 1   ? TacticalCameraMode::Tactical360
+                                 : c->selected == 2 ? TacticalCameraMode::ClassicRetail
+                                                    : TacticalCameraMode::CurrentControls;
     if (const GuiControl* c = d.get("IDC_PORT_CHORD_ORBIT")) s.chord_orbit = c->checked;
     if (const GuiControl* c = d.get("IDC_PORT_GALACTIC_FOV_SLIDER")) s.galactic_fov_deg = static_cast<float>(c->value);
     if (const GuiControl* c = d.get("IDC_PORT_TACTICAL_FOV_SLIDER")) s.tactical_fov_deg = static_cast<float>(c->value);
@@ -696,12 +702,13 @@ CampaignMenu build_campaign_menu(std::span<const data::CampaignDef* const> sorte
         // (conquest) list. Retail's tutorial chooser does not filter on it, and its story campaigns (all Is_Listed false
         // in FoC) are started by name, so the story and tutorial lists keep them.
         const bool listed = bool_field(*c, "Is_Listed", true);
-        // [port-text-begin: the Campaign_Set name prefix, not shown]
-        if (ascii_istarts_with(set, "Tutorial")) {
+        // IDD_SELECT_TUTORIAL_DIALOG's opener (0xe4300 [H]) lists the single-player campaigns 0x478f90 returns (one per
+        // Campaign_Set) whose Tutorial bool (+0x260, code 0x0) is set. FoC's tutorials all set it; Thrawn's Revenge's
+        // GCMenu_Rebel (set GCMenu) sets it too: the mod's Galactic Conquest button is IDC_MAIN_MENU_TUTORIAL.
+        if (bool_field(*c, "Tutorial", false)) {  // [port-text: an XML tag name, not shown]
             add(m.tutorials, *c, set, faction, custom);
             continue;
         }
-        // [port-text-end]
         if (listed) add(m.custom, *c, set, faction, custom);  // #695: whatever Supports_Custom_Settings says
         if (!custom) add(m.story, *c, set, faction, custom);
     }
@@ -898,6 +905,16 @@ void FrontEnd::fill_custom_staging(GuiDialog& d) {
     }
 }
 
+// IDD_SELECT_TUTORIAL_DIALOG (0xe4c70 [H], after the opener fills the list and on every selection): the selected
+// campaign's Description_Text in IDC_CAMPAIGN_DESCRIPTION (Thrawn's Revenge: "Click 'Start Game' below ...").
+void FrontEnd::fill_tutorial_description(GuiDialog& d) {
+    const GuiControl* list = d.get("IDC_STAGING_MAP_LIST");
+    const CampaignSetInfo* s = list && list->selected >= 0 && static_cast<size_t>(list->selected) < menu_.tutorials.size()
+                                   ? &menu_.tutorials[static_cast<size_t>(list->selected)]
+                                   : nullptr;
+    d.set_text("IDC_CAMPAIGN_DESCRIPTION", s && !s->description_text.empty() ? text(s->description_text) : std::u32string());
+}
+
 std::u32string FrontEnd::skirmish_row_text(const SkirmishMapInfo& m) const {
     if (!m.label.empty()) return m.label;
     if (m.name_key.empty()) return ascii32(map_file_label(m.map));
@@ -992,7 +1009,7 @@ void FrontEnd::fill_skirmish_colours(GuiDialog& d) {
         if (!has) continue;
         // legacy docs/re/UI.md 3.7.1: one U+25A0 per palette entry, drawn in the entry's colour.
         d.set_items(id, std::vector<std::u32string>(colour_palette_.size(), std::u32string(1, 0x25A0)),
-                    std::min(slot_colour_[p], static_cast<int32_t>(colour_palette_.size()) - 1));
+                    skirmish_slot_open(d, p) ? -1 : std::min(slot_colour_[p], static_cast<int32_t>(colour_palette_.size()) - 1));
         if (GuiControl* c = d.get(id)) c->item_colors = colour_palette_;
     }
 }
@@ -1026,9 +1043,10 @@ void FrontEnd::resolve_skirmish_colours(GuiDialog& d) {
     const int32_t kUsed = skirmish_slots_;  // every shown slot
     const auto palette = static_cast<int32_t>(colour_palette_.size());
     for (int32_t p = 1; p < kUsed; ++p) {
+        if (skirmish_slot_open(d, p)) continue;  // no player: not in the rule, shown blank
         const auto taken = [&](int32_t col) {
             for (int32_t q = 0; q < p; ++q)
-                if (slot_colour_[q] == col) return true;
+                if (!skirmish_slot_open(d, q) && slot_colour_[q] == col) return true;
             return false;
         };
         if (!taken(slot_colour_[p])) continue;
@@ -1042,7 +1060,8 @@ void FrontEnd::resolve_skirmish_colours(GuiDialog& d) {
     for (int32_t p = 0; p < kUsed; ++p) {
         std::snprintf(id, sizeof id, "IDC_PLAYER_COLOR_%d", p);
         const GuiControl* c = d.get(id);
-        if (c && c->selected != slot_colour_[p]) d.set_selected(id, slot_colour_[p]);
+        const int32_t want = skirmish_slot_open(d, p) ? -1 : slot_colour_[p];
+        if (c && c->selected != want) d.set_selected(id, want);
     }
 }
 
@@ -1196,8 +1215,11 @@ void FrontEnd::fill_skirmish_slots(GuiDialog& d) {
                                    : nullptr;
     const uint32_t players = m ? (m->players ? m->players : m->max_players) : 2u;
     skirmish_slots_ = std::clamp(static_cast<int32_t>(players), 2, 8);
+    // 0xfa1c0 [H]: each row is "%ls %d" of TEXT_MP_TEAM_NUMBER ("Team 1"); the bare number without that text.
     std::vector<std::u32string> teams;
-    for (int32_t t = 1; t <= skirmish_slots_; ++t) teams.push_back(ascii32(std::to_string(t)));
+    const std::u32string team_word = gui_->text_db() && gui_->text_db()->find("TEXT_MP_TEAM_NUMBER") ? text("TEXT_MP_TEAM_NUMBER") : std::u32string();
+    for (int32_t t = 1; t <= skirmish_slots_; ++t)
+        teams.push_back(team_word.empty() ? ascii32(std::to_string(t)) : team_word + U" " + ascii32(std::to_string(t)));
     char id[32];
     for (int32_t p = 0; p < 8; ++p) {
         const bool used = p < skirmish_slots_;
@@ -1228,8 +1250,23 @@ void FrontEnd::fill_skirmish_slots(GuiDialog& d) {
         const GuiControl* tc = d.get(id);
         const int32_t tsel = tc && tc->selected >= 0 && tc->items.size() == teams.size() ? tc->selected : skirmish_default_team(p);
         d.set_items(id, teams, tsel);
+        if (skirmish_slot_open(d, p)) {  // 0xfe7c0 [H]: an Open slot's faction and team boxes are cleared (blank)
+            for (const char* row : {"IDC_PLAYER_FACTION_%d", "IDC_PLAYER_TEAM_%d"}) {
+                std::snprintf(id, sizeof id, row, p);
+                d.set_selected(id, -1);
+            }
+        }
     }
     fill_skirmish_colours(d);
+}
+
+// Slots 2.. on their first row (TEXT_OPEN_PLAYER): no player.
+bool FrontEnd::skirmish_slot_open(const GuiDialog& d, int32_t slot) const {
+    if (slot < 2) return false;
+    char id[32];
+    std::snprintf(id, sizeof id, "IDC_PLAYER_NAME_%d", slot);
+    const GuiControl* nm = d.get(id);
+    return !nm || nm->selected < 1;
 }
 
 void FrontEnd::fill_skirmish(GuiDialog& d) {
@@ -1485,7 +1522,7 @@ void FrontEnd::fill_video(GuiDialog& d) {
     d.set_items("IDC_PORT_UI_SCALE", percent_items(*gui_, kUiScaleChoices), static_cast<int32_t>(ui_scale_row(v.ui_scale)));
     // [port: Gabriel 2026-11-13] the shipped "V-sync enabled" check is gone: the V-Sync Mode list's Off row turns it off.
     d.show("IDC_VSYNC_ENABLED", false);
-    d.show("IDC_WIDESCREEN", false);  // [port: Gabriel 2026-11-13] the option is gone: every display mode is listed, the HUD follows the window shape
+    d.set_checked("IDC_WIDESCREEN", v.widescreen);  // [port: Gabriel 2026-12-08] off: a 4:3 frame stretched across the window (retail); on: the window's own shape
     d.show("IDC_HARDWARE_MOUSE", false);  // [port: Gabriel 2026-11-13] the option is gone: the game always draws its own cursor
     // [port: Gabriel] Display / Graphics split: this dialog is Display. Anti-Aliasing and Detail Level (and the Advanced and
     // Auto Detect buttons) belong to Graphics: their rows are hidden and the rows under them move up into the space.
@@ -1684,11 +1721,41 @@ void FrontEnd::close_multiplayer_gap(GuiDialog& d) {
         below.push_back(i);
     }
     std::sort(below.begin(), below.end(), [&](size_t a, size_t b) { return d[a].def->y < d[b].def->y; });
+    // The port's own buttons (IDC_PORT_*, kPortDialogExtensionsRc) are not in the mod's column: the shown ones follow its
+    // last button at the column's pitch. Their .rc places sit after FoC's Exit (706, pitch 36), so FoC lays out as before;
+    // Thrawn's Revenge's column runs to 725 at pitch 35 and took Mods / Benchmark over 17 units apart (overlapping).
+    std::vector<size_t> port;
+    std::erase_if(below, [&](size_t i) {
+        const bool p = d[i].def->id.starts_with("IDC_PORT_");
+        if (p) port.push_back(i);
+        return p;
+    });
     const RcControl* prev = &m;
+    int32_t pitch = 0, last_y = m.y;  // the column's last button: its .rc y gap to the one above, and its new y
     for (const size_t i : below) {
         const RcControl& c = *d[i].def;
         d[i].offset = Vec2f{static_cast<float>(prev->x - c.x), static_cast<float>(c.y - prev->y)};  // +Y up
+        pitch = c.y - prev->y;
+        last_y = prev->y;
         prev = &c;
+    }
+    if (pitch <= 0) pitch = 36;
+    // A slot past the visible bottom (768 units: the main menu shows the 4:3 reference height; Thrawn's Revenge's credit
+    // line at 735 sits on the screen's bottom edge) is not taken: the button goes left of the previous port button, same row.
+    constexpr int32_t kVisibleBottom = 768;
+    int32_t x = m.x;
+    bool placed = false;
+    for (const size_t i : port) {
+        if (!d[i].visible) continue;
+        const RcControl& c = *d[i].def;
+        if (!placed || last_y + pitch + c.h <= kVisibleBottom) {
+            last_y += pitch;  // the next slot of the column
+            x = m.x;
+        } else {
+            x -= c.w + 8;  // left of the previous port button
+        }
+        placed = true;
+        d[i].offset = Vec2f{static_cast<float>(x - c.x), static_cast<float>(c.y - last_y)};  // +Y up
     }
 }
 
@@ -1737,9 +1804,12 @@ void FrontEnd::setup(GuiDialog& d) {
         std::vector<std::u32string> items;
         for (const CampaignSetInfo& s : menu_.tutorials) items.push_back(text(s.text_id.empty() ? s.set : s.text_id));
         d.set_items("IDC_STAGING_MAP_LIST", std::move(items), menu_.tutorials.empty() ? -1 : 0);
+        fill_tutorial_description(d);
     } else if (ascii_iequals(n, kOptions) || ascii_iequals(n, kInGameOptions)) {
         // [port: Gabriel] the hidden Mods / Network slot opens the camera and controls dialog when it is merged.
-        const char* slot = ascii_iequals(n, kOptions) ? "IDC_MAIN_OPTIONS_MODS" : "IDC_IN_GAME_OPTIONS_NETWORK";
+        const char* slot = !ascii_iequals(n, kOptions)          ? "IDC_IN_GAME_OPTIONS_NETWORK"
+                           : d.get("IDC_MAIN_OPTIONS_MODS") ? "IDC_MAIN_OPTIONS_MODS"
+                                                            : "IDC_MAIN_OPTIONS_NETWORK";  // EaW's dialog (Thrawn's Revenge)
         const bool port = gui_->has_dialog(kPortControlsDialog);
         d.show(slot, port);
         if (port) {
@@ -1964,6 +2034,7 @@ void FrontEnd::on_change(const GuiEvent& e, std::vector<MenuAction>& out) {
     }
     if (ascii_iequals(n, kCampaignSelect)) fill_campaign_select(*d);
     else if (ascii_iequals(n, kCustomStaging) && e.control == "IDC_STAGING_MAP_LIST") fill_custom_staging(*d);
+    else if (ascii_iequals(n, kTutorial) && e.control == "IDC_STAGING_MAP_LIST") fill_tutorial_description(*d);
     else if (ascii_iequals(n, kSkirmish) && e.kind == GuiEvent::Kind::SelectionChanged) {
         if (e.control == "IDC_GAME_TYPE_LIST" && e.value >= 0 && static_cast<size_t>(e.value) < game_type_rows_.size()) {
             if (const int32_t t = game_type_rows_[static_cast<size_t>(e.value)]; t != game_type_) {
@@ -1979,6 +2050,9 @@ void FrontEnd::on_change(const GuiEvent& e, std::vector<MenuAction>& out) {
                 last_map_[game_type_ == kSkirmishGameSpace ? 1 : 0] = maps_[map_view_[static_cast<size_t>(e.value)]].map;
             fill_skirmish_preview(*d);
             fill_skirmish_slots(*d);  // ui1 t07
+        } else if (ascii_istarts_with(e.control, "IDC_PLAYER_NAME_")) {
+            fill_skirmish_slots(*d);  // an Open slot clears its row, an opened one fills it (0xfe7c0 [H])
+            resolve_skirmish_colours(*d);
         } else if (ascii_istarts_with(e.control, "IDC_PLAYER_COLOR_") && e.control.size() == 18 && e.value >= 0 &&
                    static_cast<size_t>(e.value) < colour_palette_.size()) {
             // legacy docs/re/UI.md 9.7: the pick is stored as it is, then the clash rule runs in slot order.
@@ -2222,7 +2296,7 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
             keys_work_ = p_.hotkeys ? *p_.hotkeys : HotkeyTable{};
             keys_dirty_ = false;
             push(kKeyboardPages[0]);
-        } else if (is("IDC_MAIN_OPTIONS_MODS") || is("IDC_IN_GAME_OPTIONS_NETWORK")) {  // [port: Gabriel]
+        } else if (is("IDC_MAIN_OPTIONS_MODS") || is("IDC_MAIN_OPTIONS_NETWORK") || is("IDC_IN_GAME_OPTIONS_NETWORK")) {  // [port: Gabriel]
             keys_work_ = p_.hotkeys ? *p_.hotkeys : HotkeyTable{};
             keys_dirty_ = false;
             push(kPortControlsDialog);
@@ -2263,6 +2337,7 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
             // A list left on the row the stored value shows keeps that value (a hand-edited profile's 130 stays 130).
             if (const std::optional<size_t> row = picked(*d, "IDC_PORT_UI_SCALE", std::size(kUiScaleChoices)); row && *row != ui_scale_row(v.ui_scale))
                 v.ui_scale = kUiScaleChoices[*row];
+            if (const GuiControl* x = d->get("IDC_WIDESCREEN")) v.widescreen = x->checked;
             // U9: the V-Sync Mode list is the one v-sync setting: row 0 is Off (the mode is remembered while v-sync is off).
             if (const GuiControl* x = d->get("IDC_PORT_VSYNC_MODE"); x && x->selected >= 0 && static_cast<size_t>(x->selected) <= kVsyncModeCount) {
                 v.vsync = x->selected > 0;

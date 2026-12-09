@@ -62,8 +62,13 @@ struct GalacticTypeInfo {
     float scale = 1.0f;           // Scale_Factor
     float lod_bias = 4.0f;        // LOD_Bias
     bool in_background = false;   // In_Background (galactic background scene, legacy docs/re/SPACE_AND_OPEN.md A.3 table)
+    // #733 0x397680: type +0x3f In_Midground / +0x40 In_Midforeground pick the galactic midground / midforeground scene
+    // (FoC: the corruption particles). The port draws them for particle effects (galactic_effect_layer).
+    bool in_midground = false;
+    bool in_midforeground = false;
     bool loop_idle = false;       // Loop_Idle_Anim_00
     float idle_rate = 1.0f;       // Idle_Anim_00_Rate_Mod
+    bool no_distance_fade = false;  // Exclude_From_Distance_Fade (GalacticSceneBuilder::distance_fade_alpha)
 };
 
 class GalacticTypeTable {

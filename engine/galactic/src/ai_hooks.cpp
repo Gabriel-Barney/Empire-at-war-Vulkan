@@ -55,11 +55,17 @@ RejectReason GalacticSim::can_enqueue(int32_t player, PlanetIndex planet, uint32
     return check_enqueue(player, planet, type, nullptr);
 }
 
-// GalacticSim::buildable(PlanetIndex, int32_t, uint32_t) lives beside build_check in strategic.cpp.
+bool GalacticSim::buildable(PlanetIndex planet, int32_t player, uint32_t type) const {
+    if (!valid_player(player) || !valid_planet(planet) || type >= rules_->types.size()) return false;
+    const TypeInfo& t = rules_->types[type];
+    // only ok is read: the cost step last (build_check's cost_last), after the cheap refusals
+    return t.build_cost >= 1 && queue_kind_of(t) >= 0 && build_check(player, planet, type, false, true).ok;  // OI galactic: SG 1.3
+}
 
 std::vector<uint32_t> GalacticSim::buildable(PlanetIndex planet, int32_t player) const {
     std::vector<uint32_t> out;
     if (!valid_player(player) || !valid_planet(planet) || planets_[planet].owner != player) return out;
+    const QueryScan scan(*this);  // one player-wide production scan for every type
     for (uint32_t t = 0; t < rules_->types.size(); ++t)
         if (buildable(planet, player, t)) out.push_back(t);
     return out;

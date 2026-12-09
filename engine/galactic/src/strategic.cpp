@@ -6,6 +6,8 @@
 // the only RNG consumer is detect_stealthed (one synced draw per qualifying candidate, a second (evade, Q11) when the
 // first is below the chance; candidate order).
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <iterator>
 
 #include "alamo/galactic/campaign.hpp"
@@ -159,7 +161,7 @@ void GalacticSim::set_max_tech_level(int32_t player, int32_t level) {
     if (valid_player(player)) players_[static_cast<size_t>(player)].max_tech_level = level;
 }
 
-BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t type, bool check_credits) const {
+BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t type, bool check_credits, bool cost_last) const {
     BuildCheck r;
     const auto fail = [&r](int32_t step, int32_t reason = kBuildOk, uint32_t detail = kNoIndex) {
         r.ok = false;
@@ -177,9 +179,11 @@ BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t
     if (t.cinematic_only) return fail(1);
     // 2. Affiliation lists the player's faction (hand-built rules: an empty list = any faction [port]).
     if ((t.data_rules || !t.affiliation.empty()) && !contains(t.affiliation, ps.faction)) return fail(2);
-    // 3. planet-adjusted cost >= 1 and build time >= 0.
-    const int32_t cost = build_cost_for(player, planet, type);
-    if (cost < 1 || build_time_for(player, planet, type) < 0.0f) return fail(3);
+    // 3. planet-adjusted cost >= 1 and build time >= 0. `cost_last` (a yes / no query without credits: every step is
+    // a pure test and ok is their conjunction) runs it after the cheap steps instead: the same ok, another failing step.
+    const bool cost_now = !(cost_last && !check_credits);
+    const int32_t cost = cost_now ? build_cost_for(player, planet, type) : 1;
+    if (cost_now && (cost < 1 || build_time_for(player, planet, type) < 0.0f)) return fail(3);
     // 4. not a generic ground base.
     if (t.dummy == kDummyGroundBase) return fail(4);
     // 5. ground- or space-buildable.
@@ -202,8 +206,24 @@ BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t
     // 13. space-buildable: the starbase is nobody's or the player's.
     if (space_ok && p.starbase_owner != kNoPlayer && p.starbase_owner != player) return fail(13);
     // 14. Required_Special_Structures OR chains, on this planet (any chain member present; unresolvable passes).
+    // the planet's live structure types, read once (Thrawn's Revenge: OR chains of dozens of yards per type)
+    std::array<uint32_t, 32> here{};
+    size_t n_here = 0;
+    bool here_ready = false, here_all = true;
     const auto present = [&](uint32_t req) {
         if (req == kNoIndex) return true;
+        if (!here_ready) {
+            here_ready = true;
+            for (ObjectHandle s : p.structures)
+                if (store_->alive(s)) {
+                    if (n_here == here.size()) {
+                        here_all = false;
+                        break;
+                    }
+                    here[n_here++] = static_cast<uint32_t>(store_->type(s));
+                }
+        }
+        if (here_all) return std::find(here.begin(), here.begin() + static_cast<std::ptrdiff_t>(n_here), req) != here.begin() + static_cast<std::ptrdiff_t>(n_here);
         for (ObjectHandle s : p.structures)
             if (store_->alive(s) && static_cast<uint32_t>(store_->type(s)) == req) return true;
         return false;
@@ -269,100 +289,9 @@ BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t
     if (t.requires_initial_placement &&
         std::find(p.initial_placement.begin(), p.initial_placement.end(), type) == p.initial_placement.end())
         return fail(24);
+    if (!cost_now && (build_cost_for(player, planet, type) < 1 || build_time_for(player, planet, type) < 0.0f)) return fail(3);
     r.ok = true;
     return r;
-}
-
-// Fast boolean equivalent of `t.build_cost >= 1 && queue_kind_of(t) >= 0 && build_check(player, planet, type, false).ok`.
-// Runs cheap O(1) owner/type/tech/planet gates before expensive galaxy-wide production_bonus() and live_count() scans.
-bool GalacticSim::buildable(PlanetIndex planet, int32_t player, uint32_t type) const {
-    if (!valid_player(player) || !valid_planet(planet) || type >= rules_->types.size()) return false;
-    const PlanetState& p = planets_[planet];
-    if (p.owner != player) return false;  // step 10
-    const TypeInfo& t = rules_->types[type];
-    if (t.build_cost < 1 || queue_kind_of(t) < 0) return false;
-    if (t.cinematic_only) return false;                                                   // step 1
-    if (t.dummy == kDummyGroundBase) return false;                                        // step 4
-    if (t.company_member || t.squadron_member || t.transport_behavior) return false;      // step 11
-    const bool ground_ok = t.required_ground_base != 0 || is_ground_structure_type(t);
-    const bool space_ok = t.required_star_base != 0 || (is_star_base_type(t) && t.base_level == 1);
-    if (!ground_ok && !space_ok) return false;                                            // step 5
-    const PlayerState& ps = players_[static_cast<size_t>(player)];
-    if (ps.tech_level < t.tech_level) return false;                                       // step 16
-    if (t.advances_tech != 0 && (ps.tech_level != t.tech_level || ps.max_tech_level < t.advances_tech)) return false;  // step 7
-    if (p.starbase_level < t.required_star_base) return false;                            // step 17b
-    if (space_ok && p.starbase_owner != kNoPlayer && p.starbase_owner != player) return false;  // step 13
-    if (t.limit_lifetime == 0 || t.limit_current == 0) return false;                      // steps 22-23
-    if ((t.data_rules || !t.affiliation.empty()) && !contains(t.affiliation, ps.faction)) return false;  // step 2
-    if (!t.required_planets.empty() && !contains(t.required_planets, p.type)) return false;              // step 19
-    if (type_locked(player, type)) return false;                                          // step 8
-    if (t.build_initially_locked && !type_unlocked(player, type)) return false;           // step 9
-    if (t.requires_initial_placement &&
-        std::find(p.initial_placement.begin(), p.initial_placement.end(), type) == p.initial_placement.end())
-        return false;  // step 24b
-    const bool accessible = surface_accessible(planet);
-    const bool needs_surface = t.dummy != 0 ? (t.dummy == kDummyGroundBase || t.dummy == kDummyGroundCompany || t.dummy == kDummyGroundStructure)
-                                            : (t.kind == UnitKind::GroundUnit || t.kind == UnitKind::GroundStructure);
-    if (!(accessible || !needs_surface || t.generic_hero)) return false;                  // step 24a
-    if (planet_restricts(planet, type)) return false;                                     // step 12
-    if (t.required_ground_base > 0 && ground_base_level(planet) < t.required_ground_base) return false;  // step 17a
-    const TypeInfo& pt = rules_->types[p.type];
-    if (is_star_base_type(t)) {                                                           // step 20
-        const int32_t cur = p.starbase_level, max_level = pt.max_space_base;
-        const int32_t next = cur == 0 ? (max_level != 0 ? 1 : 0) : (cur != 5 && cur <= max_level ? cur + 1 : 0);
-        if (t.base_level != next || max_level < next) return false;
-        if (starbase_orbit_blocked(planet, player)) return false;
-    }
-    if (is_orbital_structure_type(t) && p.starbase_level < 1) return false;               // step 21b
-    if (is_ground_structure_type(t) && pt.ground_structure_slots >= 0 && structure_family_count(planet, false) >= pt.ground_structure_slots)
-        return false;  // step 18a
-    if (is_orbital_structure_type(t) && pt.orbital_structure_slots >= 0 && structure_family_count(planet, true) >= pt.orbital_structure_slots)
-        return false;  // step 18b
-    const auto present = [&](uint32_t req) {
-        if (req == kNoIndex) return true;
-        for (ObjectHandle s : p.structures)
-            if (store_->alive(s) && static_cast<uint32_t>(store_->type(s)) == req) return true;
-        return false;
-    };
-    if (t.data_rules || !t.required_special_groups.empty()) {                             // step 14
-        for (const std::vector<uint32_t>& chain : t.required_special_groups)
-            if (!chain.empty() && !std::any_of(chain.begin(), chain.end(), present)) return false;
-    } else {
-        for (uint32_t req : t.required_special_structures)
-            if (!present(req)) return false;
-    }
-    for (uint32_t req : t.required_orbiting_units) {                                      // step 15
-        bool found = false;
-        for (uint32_t f : p.orbit) {
-            if (!fleets_[f].alive) continue;
-            for (ObjectHandle m : fleets_[f].contents) found = found || (store_->alive(m) && static_cast<uint32_t>(store_->type(m)) == req);
-        }
-        if (!found) return false;
-    }
-    if ((is_ground_structure_type(t) || is_orbital_structure_type(t)) && t.max_instances_per_planet >= 0) {  // step 21a
-        int32_t n = 0;
-        for (ObjectHandle s : p.structures) n += (store_->alive(s) && static_cast<uint32_t>(store_->type(s)) == type) ? 1 : 0;
-        for (const auto& q : p.queue)
-            for (const BuildEntry& e : q) n += e.type == type ? 1 : 0;
-        if (n >= t.max_instances_per_planet) return false;
-    }
-    if (t.limit_lifetime > 0 && built_count(player, type) >= t.limit_lifetime) return false;  // step 22
-    if (t.limit_current > 0 && live_count(player, type) + queued_count(player, type) >= t.limit_current) return false;  // step 23
-    // Step 3 last: skip expensive galaxy-wide production_bonus() scans when base cost/time and multipliers guarantee
-    // cost >= 1 and time >= 0 (production_bonus is strictly < 1.0f, so 1 - bonus > 0).
-    const FactionRules& fr = faction_of(player);
-    const size_t corr_idx = corrupted(planet) ? 1u : 0u;
-    const float m_corr_price = fr.benefits_from_corruption ? 1.0f : fr.corruption_price_mult[corr_idx];
-    const float m_corr_time = fr.benefits_from_corruption ? 1.0f : fr.corruption_time_mult[corr_idx];
-    const float ai_mult = (ps.ai && !ps.human && ps.difficulty < rules_->difficulties.size())
-                              ? rules_->difficulties[ps.difficulty].galactic_build_time_multiplier
-                              : 1.0f;
-    const bool fast_cost_ok = t.build_cost >= 1 && m_corr_price > 0.0f;
-    const bool fast_time_ok = ps.cheat || (t.build_time_seconds >= 0 && rules_->constants.production_speed_factor >= 0.0f &&
-                                           m_corr_time >= 0.0f && ai_mult >= 0.0f);
-    if (!fast_cost_ok && build_cost_for(player, planet, type) < 1) return false;
-    if (!fast_time_ok && build_time_for(player, planet, type) < 0.0f) return false;
-    return true;
 }
 
 // ---- SG 2.2: galactic stealth --------------------------------------------------------------------------------------------

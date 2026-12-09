@@ -820,9 +820,30 @@ assets::Mat3x4 GalacticSceneBuilder::planet_attach_transform(const GalacticPlane
     return out;
 }
 
+assets::Mat3x4 GalacticSceneBuilder::planet_lua_effect_transform(const GalacticPlanetSnap& p) {
+    assets::Mat3x4 out;  // rows: x' = -y, y' = x (+90 degrees about +Z)
+    out.m[0][0] = 0.0f, out.m[0][1] = -1.0f, out.m[0][2] = 0.0f, out.m[0][3] = p.position.x;
+    out.m[1][0] = 1.0f, out.m[1][1] = 0.0f, out.m[1][2] = 0.0f, out.m[1][3] = p.position.y;
+    out.m[2][0] = 0.0f, out.m[2][1] = 0.0f, out.m[2][2] = 1.0f, out.m[2][3] = p.position.z;
+    return out;
+}
+
 float GalacticSceneBuilder::planet_fade_alpha(double revealed_at, double now, float seconds) {
     if (revealed_at < 0.0 || seconds <= 0.0f) return 1.0f;
     return static_cast<float>(std::clamp((now - revealed_at) / static_cast<double>(seconds), 0.0, 1.0));
+}
+
+float GalacticSceneBuilder::distance_fade_alpha(float distance, float radius) {
+    constexpr float kNear = 10.0f;  // the camera's +0x30 (galactic scenes: near 10)
+    const float d = distance - kNear, half = radius * 0.5f;
+    float s = 0.0f;
+    if (!(d > 0.0f)) s = 0.0f;
+    else if (!(d < half)) s = 1.0f;
+    else {
+        const float t = d / half;
+        s = t * t * (3.0f - 2.0f * t);
+    }
+    return 0.1f + 0.9f * s;
 }
 
 void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource& models, std::vector<Instance>& main,
@@ -876,6 +897,13 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
         in.lod_bias = ti.lod_bias;
         in.alt = fog ? kFogPlanetAlt : 0;
         in.light_scale.w = fade;
+        if (sel_.camera && !ti.no_distance_fade && m->bounds.valid()) {  // 0x3a0c20's distance fade
+            const assets::Float3 h{0.5f * (m->bounds.max.x - m->bounds.min.x), 0.5f * (m->bounds.max.y - m->bounds.min.y),
+                                   0.5f * (m->bounds.max.z - m->bounds.min.z)};
+            const float radius = std::sqrt(h.x * h.x + h.y * h.y + h.z * h.z) * ti.scale;
+            const float dx = sel_.eye.x - p.position.x, dy = sel_.eye.y - p.position.y, dz = sel_.eye.z - p.position.z;
+            in.light_scale.w *= distance_fade_alpha(std::sqrt(dx * dx + dy * dy + dz * dz), radius);
+        }
         // #1027 the pending-battle planet pulses towards red (0x3ca480 overrides the cycle colour to 6, 0, 0).
         if (p.id == sel_.cycle_planet && sel_.cycle_planet != objects::kNoObjectId && sel_.cycle_darken > 0.0f) {
             in.light_scale = cycle_light_scale(in.light_scale, Vec3{6.0f, 0.0f, 0.0f}, sel_.cycle_phase, sel_.cycle_darken);
@@ -1090,8 +1118,10 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
 }
 
 materials::float4 GalacticSceneBuilder::cycle_light_scale(materials::float4 base, const Vec3& cycle, float phase, float darken) {
-    const float f = std::sin(phase) * darken + darken;
-    return {base.x * (1.0f + cycle.x * f), base.y * (1.0f + cycle.y * f), base.z * (1.0f + cycle.z * f), base.w};
+    const float b[3] = {base.x, base.y, base.z}, c[3] = {cycle.x, cycle.y, cycle.z};
+    float o[3];
+    light_cycle_rgb(b, c, phase, darken, o);
+    return {o[0], o[1], o[2], base.w};
 }
 
 float GalacticSceneBuilder::overlay_fade(float zoom) {

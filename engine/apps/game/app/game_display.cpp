@@ -397,6 +397,13 @@ constexpr ProfileAdvBool kProfileAdvBools[] = {{"soft_shadows", &ui::AdvancedVid
                                                {"ambient_occlusion", &ui::AdvancedVideoSettings::ambient_occlusion}};
 }  // namespace
 
+GameViewRect game_view_rect(uint32_t win_w, uint32_t win_h, bool widescreen) {
+    GameViewRect r{0, 0, win_w, win_h};
+    if (widescreen || win_h == 0 || static_cast<uint64_t>(win_w) * 3 <= static_cast<uint64_t>(win_h) * 4) return r;
+    r.width = static_cast<uint32_t>((static_cast<uint64_t>(win_h) * 4 + 1) / 3);  // rounded
+    return r;
+}
+
 bool update_video_profile(VideoProfile& p, const ui::VideoSettings& v, const std::vector<DisplayMode>& modes) {
     if (v.unconfirmed) return false;
     if (v.resolution >= 0 && static_cast<size_t>(v.resolution) < modes.size()) p.mode = modes[static_cast<size_t>(v.resolution)];
@@ -405,6 +412,7 @@ bool update_video_profile(VideoProfile& p, const ui::VideoSettings& v, const std
     p.frame_cap = v.frame_cap;
     p.window_mode = v.window_mode;
     p.ui_scale = std::clamp(v.ui_scale, ui::kUiScaleMin, ui::kUiScaleMax);
+    p.widescreen = v.widescreen;
     p.detail = v.detail;
     p.anti_alias = v.anti_alias;
     p.upscaler = v.upscaler >= ui::kUpscalerOff && v.upscaler <= ui::kUpscalerXess ? v.upscaler : ui::kUpscalerOff;
@@ -442,6 +450,7 @@ bool load_video_profile(const std::string& path, VideoProfile& p) {
     num("refresh_hz", hz);
     p.mode = {static_cast<uint32_t>(std::max(0, w)), static_cast<uint32_t>(std::max(0, h)), static_cast<uint32_t>(std::max(0, hz))};
     flag("vsync", p.vsync);
+    flag("widescreen", p.widescreen);
     if (auto it = kv.find("windowed"); it != kv.end())  // a profile from before the display mode list
         p.window_mode = it->second == "1" || it->second == "true" || it->second == "on" ? ui::WindowMode::Windowed : ui::WindowMode::Fullscreen;
     if (auto it = kv.find("window_mode"); it != kv.end())
@@ -490,7 +499,7 @@ bool save_video_profile(const std::string& path, const VideoProfile& p) {
     f << "# alamo_game video options (written by the Video / Advanced video dialogs)\n";
     f << "width=" << p.mode.width << "\nheight=" << p.mode.height << "\nrefresh_hz=" << p.mode.hz << "\n";
     f << "vsync=" << (p.vsync ? 1 : 0) << "\nvsync_mode=" << (p.vsync_mode == ui::VsyncMode::Mailbox ? "mailbox" : "fifo") << "\n";
-    f << "window_mode=" << window_mode_name(p.window_mode) << "\nui_scale=" << p.ui_scale << "\n";
+    f << "window_mode=" << window_mode_name(p.window_mode) << "\nui_scale=" << p.ui_scale << "\nwidescreen=" << (p.widescreen ? 1 : 0) << "\n";
     for (const ProfileInt& e : kProfileInts) f << e.key << "=" << p.*e.field << "\n";
     f << "aa_mode=" << aa_mode_name(p.anti_alias) << "\n";
     f << "upscaler=" << upscaler_name(p.upscaler) << "\nupscale_quality=" << upscale_quality_name(p.upscale_quality) << "\n";

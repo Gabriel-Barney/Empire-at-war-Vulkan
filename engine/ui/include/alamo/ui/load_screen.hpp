@@ -54,6 +54,9 @@ struct LoadScreenInfo {
     std::string planet_icon, planet_overlay, weather_icon, map_icon, native_icon;  // textures ("" = hidden; overlay "" = load_overlay.tga)
     std::vector<std::u32string> tactical, advantages, history;  // the planet text lists (paragraphs, wrapped to the list)
     bool begin_button = true;  // single player / game type 3: wait for Begin; false: close as soon as loaded
+    // The fill 0x8f6c0 returns at once without a battle planet (a skirmish map that names none): the title, captions,
+    // pictures and lists keep the dialog's own rc text and images. false = no planet.
+    bool place = true;
 };
 
 struct LoadScreenEvent {

@@ -100,6 +100,10 @@ struct VideoProfile {
     // (window_mode_name); a profile from before it has "windowed=0|1" (0 = Fullscreen).
     ui::WindowMode window_mode = ui::WindowMode::Windowed;
     int32_t ui_scale = 100;  // [port: Gabriel] Options > Video > UI Scale, percent (kUiScaleMin .. kUiScaleMax; key "ui_scale")
+    // [port: Gabriel 2026-12-08] Options > Video > Widescreen (IDC_WIDESCREEN; key "widescreen"): on (the default,
+    // as base FoC with the box ticked) = the window's own shape; off = retail's non-widescreen look, a 4:3 frame stretched
+    // across the whole window (game_view_rect).
+    bool widescreen = true;
     ui::VsyncMode vsync_mode = ui::VsyncMode::Fifo;
     int32_t frame_cap = 0;
     int32_t detail = 100, gamma = 50;  // IDD_VIDEO_OPTIONS_DIALOG values 0..100
@@ -120,6 +124,13 @@ struct VideoProfile {
 // upscale_quality_name); a profile from when FSR / XeSS were in the Anti-aliasing list ("aa_mode=fsr_<quality>",
 // "xess_<quality>") loads as that upscaler at that quality with TAA.
 bool update_video_profile(VideoProfile& p, const ui::VideoSettings& v, const std::vector<DisplayMode>& modes);
+// [port: Gabriel 2026-12-08] The frame the game renders for a win_w x win_h window: the window's size when `widescreen` or when
+// the window is not wider than 4:3; else 4:3 at the window's height (x, y 0), which present stretches across the whole window
+// as retail does with Widescreen unticked.
+struct GameViewRect {
+    uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+GameViewRect game_view_rect(uint32_t win_w, uint32_t win_h, bool widescreen);
 // t43: the stored Detail value is the level of the seven advanced options (ui::advanced_detail_level); applied with them and
 // to a profile saved before the two agreed.
 void sync_detail(VideoProfile& p);

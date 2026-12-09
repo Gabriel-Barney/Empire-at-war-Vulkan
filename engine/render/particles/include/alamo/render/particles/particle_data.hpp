@@ -24,6 +24,7 @@ namespace alamo {
 class FileProvider;
 }
 
+
 namespace alamo::render::particles {
 
 inline constexpr uint32_t kTrackSamples = 32;       // resampled table size (SPEC 3.3)
@@ -57,9 +58,16 @@ struct Shape {
 std::array<float, 3> shape_kind5_sample(float radius, float length, float fraction, bool surface, const float (&u)[4]);
 
 struct TrackTable {
-    uint32_t interpolation = 0;  // header mini 0x04 (0/1/2; meaning [L], B.2 / C.2)
+    uint32_t interpolation = 0;  // header mini 0x04: 0 linear, 1 cosine ease, 2 step (#1328, 0x170b20 [H])
     std::array<float, kTrackSamples> v{};
 };
+
+// #1328: a file track (header start / end values, interpolation, keys as (life fraction 0..1, value)) as its 32-entry
+// table, sampled at i / 32 (0x16fc60 [H]); byte tracks (0..255) are scaled to 0..1.
+struct TrackKeyPoint {
+    float time = 0, value = 0;
+};
+TrackTable resample_track(float start, float end, uint32_t interpolation, std::span<const TrackKeyPoint> keys, bool bytes);
 
 struct EmitterDef {
     std::string name;           // 0x16
@@ -69,6 +77,7 @@ struct EmitterDef {
     // Rendering
     uint32_t blend_mode = 0;    // 0x04 (SPEC 3.1 table)
     uint32_t geometry = 1;      // 0x05: 0 = 3 vertices, 1 = 4 vertices per particle
+    bool ground_aligned = false;  // 0x2E (#1328): the corners lie in the world X/Y plane, not facing the camera
     uint32_t texture_cells = 1; // 0x10
     bool depth_sort = false;    // 0x2B
     bool heat = false;          // 0x3B: bucket 11
@@ -98,12 +107,13 @@ struct EmitterDef {
     bool inherit_velocity = false;   // 0x43
     float inherit_velocity_factor = 0;  // 0x28
     bool affected_by_wind = false;   // 0x31
+    bool affected_by_wind_disturbance = false;  // 0x44 (+0x1105, loader 0x15f900 [H]); applies only with 0x31 (wind_disturbance.hpp)
     uint32_t ground_behavior = 0;    // 0x2F (1 dies on the terrain, 2 bounces; particles.hlsl CSUpdate)
     float bounciness = 1;            // 0x30 (bounce v -= n (v.n)(1 + bounciness))
     // Randomisation
     float random_color[4] = {0, 0, 0, 0};  // 0x2C
     bool random_color_uniform = false;     // 0x2D
-    float random_initial_rotation = 0;     // 0x12
+    float random_scale = 0;                // 0x12: size x (1 + r), r uniform in [-R, R] (#1375, 0x164690 [H])
     float random_rotation_speed = 0;       // 0x17 (clamped 0..1)
     bool random_rotation_direction = false;// 0x23
     bool rotation_fixed_at_spawn = false;  // 0x48

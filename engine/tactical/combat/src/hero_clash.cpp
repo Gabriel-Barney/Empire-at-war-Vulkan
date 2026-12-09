@@ -1,6 +1,7 @@
 // hero clashes: HEROCLASH.XML and the land mode's HeroClashManager (legacy docs/re/HERO_CLASH.md §1-§6).
 #include "alamo/tactical/combat/hero_clash.hpp"
 #include "alamo/core/frames.hpp"
+#include "alamo/core/type_remap.hpp"
 #include "alamo/core/x86_int.hpp"
 
 #include <algorithm>
@@ -1149,8 +1150,8 @@ bool HeroClashManager::read(ByteReader& r) {
         c.entry = r.u32();
         c.hero1 = r.i32();
         c.hero2 = r.i32();
-        c.type1 = r.i32();
-        c.type2 = r.i32();
+        c.type1 = read_type_index_i32(r);  // #144: through the active remap
+        c.type2 = read_type_index_i32(r);
         c.health1 = r.f32();
         c.health2 = r.f32();
         c.state = r.u8();

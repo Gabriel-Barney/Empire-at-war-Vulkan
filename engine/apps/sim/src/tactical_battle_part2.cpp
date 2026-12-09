@@ -342,8 +342,9 @@ float TacticalBattle::population_used(int32_t player) const {
         const auto registered = [&](const Participant& P) { return P.owner == player && !(cfg_.skirmish && !P.reserve); };
         // #86 (TRL2_A_RE_ANSWERS Q2.2 [H]): 0x2a00b0 places the start forces without registering the contents its special
         // branches take - a Unique_Ground_Unit type (+0x1b60, the stand-in branch; [port] the hero is spawned as itself)
-        // and a Stay_In_Transport_During_Ground_Battle type (+0x2d, carried into a structure or the transport; [port] it
-        // stands on the field). Reinforcement unloads (0x6438a0) were not read for these branches: they count as before.
+        // and a Stay_In_Transport_During_Ground_Battle type (+0x2d, carried into a structure - hero_holder, #685 row 1 - or
+        // the transport; [port] it stands on the field). Reinforcement unloads (0x6438a0) were not read for these branches:
+        // they count as before.
         const objects::GameObjectTypes& types = catalog_->types();
         // The branches take container contents only: a single object (no members) is registered at 0x2a1afa whatever its type.
         const auto start_unregistered = [&](const Participant& P, uint32_t t) {
@@ -468,6 +469,25 @@ cmd::RejectReason TacticalBattle::reinforce_gate(int32_t player, uint32_t part, 
 
 // a1i t05 (A1_READINGS §35.4 item 3): the campaign land refusals (silent): a type that stays in its transport during ground
 // battles, or one the battle planet restricts (0x373490).
+objects::ObjectId TacticalBattle::hero_holder(const TacticalMode& mode, int32_t owner) const {
+    const objects::GameObjectTypes& types = catalog_->types();
+    const objects::ObjectStore& st = mode.primary();
+    objects::ObjectId best = objects::kNoObjectId;
+    float best_health = 0.0f;
+    for (const objects::ObjectHandle h : st.all_objects()) {  // object order
+        if (!st.alive(h) || st.dying(h) || st.owner(h) != owner) continue;
+        const objects::TypeIndex t = st.type(h);
+        // ledger: consumes GameObjectType.Can_Contain_Heroes_During_Ground_Battle (#685 row 1; [port] the pick only, see the header)
+        if (t >= types.size() || !types.get(t, objects::tags::Can_Contain_Heroes_During_Ground_Battle)) continue;
+        const float hp = st.health(h);
+        if (best == objects::kNoObjectId || hp > best_health) {
+            best = st.id(h);
+            best_health = hp;
+        }
+    }
+    return best;
+}
+
 bool TacticalBattle::reinforce_type_refused(const Participant& p) const {
     if (space_ || cfg_.skirmish) return false;
     const objects::GameObjectTypes& types = catalog_->types();
@@ -1640,50 +1660,11 @@ bool TacticalBattle::land_drop_valid(const TacticalMode& mode, int32_t player, o
         if (fog_point_fogged(player, s.x, s.y, true)) return false;
     }
     // 3. footprints: the formation box (broad phase), then each slot's own box against each blocking object's box.
-    static const objects::BehaviorTypeId kMine = objects::behavior_type_id("PROXIMITY_MINE");
-    static const objects::BehaviorTypeId kLanding = objects::behavior_type_id("TRANSPORT_LANDING");
     const DropBox formation{x, y, lay.half_x, lay.half_y, yaw};
     const std::vector<LandDropRadiusObject> radius = land_drop_radius_objects(st, player);  // 4. radius inputs
     for (const objects::ObjectHandle h : st.all_objects()) {  // GOM order
-        if (!st.alive(h)) continue;
-        const objects::TypeIndex t = st.type(h);
-        if (t >= types.size()) continue;
-        const Vec3 q = st.position(h);
-        // a1h t06 (§4.2.2 item 4): the object tree GOM +0xd8 - Collidable_By_Projectile_Living (a death clone: _Dead),
-        // any owner; never proximity mines; an AI issuer ignores movers; a human issuer ignores landing transports (item 3).
-        if (!types.get(t, st.dying(h) ? objects::tags::Collidable_By_Projectile_Dead : objects::tags::Collidable_By_Projectile_Living)) continue;
-        if (kMine != objects::kNoBehavior && st.has_behavior(h, kMine)) continue;
-        const bool obstacle = st.has_behavior(h, objects::beh::LandObstacle);
-        if (!human && st.has_behavior(h, objects::beh::Locomotor) && !obstacle) continue;
-        // a1i t05 (A1_READINGS §35.4 item 2): a persistent cinematic landing (pack +0xc9) still blocks a human drop.
-        if (human && kLanding != objects::kNoBehavior && st.has_behavior(h, kLanding) && !st.landing_persist(h)) continue;
-        // Footprint 0x38de80: centre + R(yaw)(Custom_Hard_X/YExtent_Offset) x Scale_Factor, half extents 0x371be0, along yaw.
-        const Vec3 f = st.facing(h);
         DropBox xb;
-        xb.yaw_deg = f.x == 0.0f && f.y == 0.0f ? 0.0f : yaw_of(f);
-        const float sc = types.scale_factor(t);
-        const float ox = types.get(t, objects::tags::Custom_Hard_XExtent_Offset) * sc, oy = types.get(t, objects::tags::Custom_Hard_YExtent_Offset) * sc;
-        float sn = 0.0f, cs = 1.0f;
-        dmath::sincos(xb.yaw_deg * (dmath::kPiF / 180.0f), sn, cs);
-        xb.cx = q.x + ox * cs - oy * sn;
-        xb.cy = q.y + ox * sn + oy * cs;
-        // a1i t05 (§35.4 item 1, 0x396850 rule 2): a Deploys type with a locomotor while it deploys / is deployed uses
-        // its deployed extents. s78n t10 (TACTICAL_COMBAT §5.4.6 item 4.3): Walk state 0x18 Deploying or 0x19 Deployed of
-        // a movement-backed unit (as unit_half_extents), else [port] DEPLOY active. [M, not ported] a land squad
-        // container's joint box as a blocker (whether 0x3b6170's tree query returns containers was not traced).
-        bool dep = false;
-        if (types.get(t, objects::tags::Deploys) && st.has_behavior(h, objects::beh::Locomotor)) {
-            if (movement_ && movement_->has_unit(st.id(h))) {
-                const mv::LocoState ds = movement_->deploy_state(st.id(h));
-                dep = ds == mv::LocoState::WalkDeploying || ds == mv::LocoState::WalkDeployed;
-            } else {
-                dep = abilities_ && abilities_->deployed(st.id(h));
-            }
-        }
-        if (dep)
-            sim::drop_deployed_extents(types, catalog_, t, xb.hx, xb.hy);
-        else
-            sim::drop_half_extents(types, catalog_, t, xb.hx, xb.hy);
+        if (!land_drop_blocker(st, h, human, xb)) continue;
         if (!drop_boxes_overlap(formation, xb)) continue;
         for (const LandDropSlot& s : lay.slots)
             if (drop_boxes_overlap(DropBox{s.x, s.y, s.hx, s.hy, s.yaw_deg}, xb)) return false;  // footprint taken
@@ -1691,6 +1672,71 @@ bool TacticalBattle::land_drop_valid(const TacticalMode& mode, int32_t player, o
     // 4. reinforcement radii (check-radius: AI and human drops are not forced).
     for (const LandDropSlot& s : lay.slots)
         if (!land_drop_radius_ok(s.x, s.y, radius, use_reinforcement_points)) return false;
+    return true;
+}
+
+bool TacticalBattle::land_drop_blocker(const objects::ObjectStore& st, objects::ObjectHandle h, bool human, DropBox& xb) const {
+    static const objects::BehaviorTypeId kMine = objects::behavior_type_id("PROXIMITY_MINE");
+    static const objects::BehaviorTypeId kLanding = objects::behavior_type_id("TRANSPORT_LANDING");
+    if (!st.alive(h)) return false;
+    const objects::GameObjectTypes& types = catalog_->types();
+    const objects::TypeIndex t = st.type(h);
+    if (t >= types.size()) return false;
+    const Vec3 q = st.position(h);
+    // a1h t06 (§4.2.2 item 4): the object tree GOM +0xd8 - Collidable_By_Projectile_Living (a death clone: _Dead),
+    // any owner; never proximity mines; an AI issuer ignores movers; a human issuer ignores landing transports (item 3).
+    if (!types.get(t, st.dying(h) ? objects::tags::Collidable_By_Projectile_Dead : objects::tags::Collidable_By_Projectile_Living)) return false;
+    if (kMine != objects::kNoBehavior && st.has_behavior(h, kMine)) return false;
+    const bool obstacle = st.has_behavior(h, objects::beh::LandObstacle);
+    if (!human && st.has_behavior(h, objects::beh::Locomotor) && !obstacle) return false;
+    // a1i t05 (A1_READINGS §35.4 item 2): a persistent cinematic landing (pack +0xc9) still blocks a human drop.
+    if (human && kLanding != objects::kNoBehavior && st.has_behavior(h, kLanding) && !st.landing_persist(h)) return false;
+    // Footprint 0x38de80: centre + R(yaw)(Custom_Hard_X/YExtent_Offset) x Scale_Factor, half extents 0x371be0, along yaw.
+    const Vec3 f = st.facing(h);
+    xb = DropBox{};
+    xb.yaw_deg = f.x == 0.0f && f.y == 0.0f ? 0.0f : yaw_of(f);
+    const float sc = types.scale_factor(t);
+    const float ox = types.get(t, objects::tags::Custom_Hard_XExtent_Offset) * sc, oy = types.get(t, objects::tags::Custom_Hard_YExtent_Offset) * sc;
+    float sn = 0.0f, cs = 1.0f;
+    dmath::sincos(xb.yaw_deg * (dmath::kPiF / 180.0f), sn, cs);
+    xb.cx = q.x + ox * cs - oy * sn;
+    xb.cy = q.y + ox * sn + oy * cs;
+    // a1i t05 (§35.4 item 1, 0x396850 rule 2): a Deploys type with a locomotor while it deploys / is deployed uses
+    // its deployed extents. s78n t10 (TACTICAL_COMBAT §5.4.6 item 4.3): Walk state 0x18 Deploying or 0x19 Deployed of
+    // a movement-backed unit (as unit_half_extents), else [port] DEPLOY active. [M, not ported] a land squad
+    // container's joint box as a blocker (whether 0x3b6170's tree query returns containers was not traced).
+    bool dep = false;
+    if (types.get(t, objects::tags::Deploys) && st.has_behavior(h, objects::beh::Locomotor)) {
+        if (movement_ && movement_->has_unit(st.id(h))) {
+            const mv::LocoState ds = movement_->deploy_state(st.id(h));
+            dep = ds == mv::LocoState::WalkDeploying || ds == mv::LocoState::WalkDeployed;
+        } else {
+            dep = abilities_ && abilities_->deployed(st.id(h));
+        }
+    }
+    if (dep)
+        sim::drop_deployed_extents(types, catalog_, t, xb.hx, xb.hy);
+    else
+        sim::drop_half_extents(types, catalog_, t, xb.hx, xb.hy);
+    return true;
+}
+
+bool TacticalBattle::setup_drop_clear(const TacticalMode& mode, objects::ObjectId unit, float x, float y) const {
+    if (space_ || !movement_) return true;  // land only
+    if (!std::isfinite(x) || !std::isfinite(y)) return false;
+    const objects::ObjectStore& st = mode.primary();
+    const objects::ObjectHandle uh = st.find(unit);
+    if (!st.alive(uh)) return true;
+    const objects::TypeIndex ut = st.type(uh);
+    if (ut >= catalog_->types().size()) return true;
+    DropBox slot{x, y, 0.0f, 0.0f, 0.0f};
+    sim::drop_half_extents(catalog_->types(), catalog_, ut, slot.hx, slot.hy);
+    for (const objects::ObjectHandle h : st.all_objects()) {  // GOM order
+        if (h == uh) continue;  // a member of the dragged group (param_11)
+        DropBox xb;
+        if (!land_drop_blocker(st, h, true, xb)) continue;
+        if (drop_boxes_overlap(slot, xb)) return false;
+    }
     return true;
 }
 

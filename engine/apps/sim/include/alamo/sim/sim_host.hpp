@@ -373,6 +373,12 @@ public:
         switch_control_ = std::move(hook);
         if (story_) story_->set_switch_control_hook(switch_control_);
     }
+    // The game text table for Lua Add_Dialog_Text (StorySession::set_text_lookup), installed like the hook above on
+    // every story session before its plots load. Unset (headless): text ids show as themselves.
+    void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn) {
+        story_text_lookup_ = std::move(fn);
+        if (story_) story_->set_text_lookup(story_text_lookup_);
+    }
 
     // ---- N1 save / load (owner: n1-host; save_session.hpp) ----
     // The application describes the session it built (kind, campaign, data, players, options, data fingerprint);
@@ -469,6 +475,7 @@ private:
     ModeUpdateHook before_story_;                                            // P4 host
     ModeUpdateHook after_story_;                                             // OI host
     std::function<void(const StorySwitchControl&)> switch_control_;          // q6: SWITCH_CONTROL reward -> host AI
+    std::function<bool(std::string_view, std::string&)> story_text_lookup_;  // set_story_text_lookup
 #ifdef ALAMO_SIM_HAVE_STORY
     lua::GlobalValueStore global_values_;  // Int-final
 #endif

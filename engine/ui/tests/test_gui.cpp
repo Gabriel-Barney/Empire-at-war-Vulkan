@@ -230,6 +230,14 @@ BEGIN
     GROUPBOX        "Static",IDC_STATIC,5,5,115,85
 END
 
+IDD_TEST_WORDS DIALOGEX 0, 0, 400, 300
+STYLE DS_SETFONT | WS_POPUP
+CAPTION "Words"
+FONT 8, "Arial", 400, 0, 0x0
+BEGIN
+    CTEXT           "Barracks Hangar",IDC_TEST_WORDS,10,10,40,120
+END
+
 #ifdef APSTUDIO_INVOKED
 GUIDELINES DESIGNINFO
 BEGIN
@@ -412,7 +420,7 @@ bool has_event(const std::vector<GuiEvent>& ev, GuiEvent::Kind k, std::string_vi
 void test_parse() {
     Env env;
     const DialogScript& s = env.script;
-    CHECK(s.dialogs().size() == 11);
+    CHECK(s.dialogs().size() == 12);
     CHECK(s.warnings.empty());
     for (const std::string& w : s.warnings) std::printf("  warning: %s\n", w.c_str());
     const RcDialog* mm = s.find("IDD_MAIN_MENU_DIALOG");
@@ -497,7 +505,16 @@ void test_placement() {
     // Widescreen: canvas widens to 1365.3 units, the column moves to the screen's right edge (base 20.jpg), units stay
     // 768 tall; the Petroglyph hotspot follows the stretched backdrop (GALAXY_MAP_PRESENTATION §5: 4:3 x x 1365.3 / 1024).
     env.gui.resize(1920, 1080);
-    CHECK(std::fabs(mm->origin().x - (0.5f * env.gui.canvas().width - 512.0f)) < 0.01f && mm->origin().y == 384.0f);
+    // [port: Gabriel 2026-12-08] as retail (retail-1034-video-dialog, Widescreen ticked): every dialog's x and widths stretch by
+    // (canvas aspect) / (4:3), 1.333 at 16:9 - the column ends on the right edge, the confirm box stays centred.
+    {
+        const float k = env.gui.canvas().width / env.gui.canvas().height * 0.75f;
+        CHECK(std::fabs(k - 4.0f / 3.0f) < 0.01f && std::fabs(mm->stretch_x() - k) < 1e-4f && std::fabs(qc->stretch_x() - k) < 1e-4f);
+        CHECK(std::fabs(mm->origin().x - (0.5f * env.gui.canvas().width - 512.0f * k)) < 0.01f && mm->origin().y == 384.0f);
+        CHECK(std::fabs(mm->rect().max.x - 0.5f * env.gui.canvas().width) < 0.01f);
+        const GuiRect qr = qc->rect();
+        CHECK(std::fabs(qr.width() - 337.0f * k) < 0.01f && std::fabs(qr.min.x + qr.max.x) < 1.01f && std::fabs(qr.height() - 144.0f) < 0.01f);
+    }
     {
         HudDrawList dl;
         env.gui.build(dl, 0.0);
@@ -745,6 +762,26 @@ void test_routing_and_controls() {
 
 // combo field height and drop-down scrolling, list scroll bar (arrows with art and auto-repeat, thumb
 // drag, track paging, Home / End), edit boxes (ES_AUTOHSCROLL scrolling, caret placement, selection, clipboard).
+// [port: Gabriel 2026-12-08] A wrapped static whose word is wider than the control narrows the text so the word stays
+// whole (Win32 DT_WORDBREAK breaks only between words): TR's tech-tree labels ("Barracks", 70 units) split mid-word.
+void test_static_whole_words() {
+    Env env;
+    GuiDialog* d = env.gui.open("IDD_TEST_WORDS");
+    CHECK(d != nullptr);
+    if (!d) return;
+    HudDrawList dl;
+    env.gui.build(dl, env.now);
+    std::vector<float> rows;
+    for (uint32_t l = 0; l < kHudLayers; ++l)
+        for (const HudQuad& q : dl.items(l, HudList::Text)) {
+            bool seen = false;
+            for (float y : rows) seen = seen || std::fabs(y - q.min.y) < 1.0f;
+            if (!seen) rows.push_back(q.min.y);
+        }
+    std::printf("static whole words: %zu rows\n", rows.size());
+    CHECK(rows.size() == 2);  // "Barracks" / "Hangar"
+}
+
 void test_widgets_ui5() {
     Env env;
     GuiDialog* d = env.gui.open("IDD_TEST_WIDGETS");
@@ -963,12 +1000,40 @@ void test_campaign_menu_is_listed() {
     std::vector<const data::CampaignDef*> sorted;
     for (data::CampaignDef& c : defs) {
         if (c.name == "MP_Conquest") c.raw.emplace_back("Is_Multiplayer", " Yes ");
+        if (c.name == "Tutorial_Hidden") c.raw.emplace_back("Tutorial", "true");
         sorted.push_back(&c);
     }
     const CampaignMenu m = build_campaign_menu(std::span<const data::CampaignDef* const>(sorted));
     CHECK(m.custom.size() == 3u && m.custom[0].set == "Set_Shown" && m.custom[1].set == "Set_Yes" && m.custom[2].set == "Set_Conquest");
     CHECK(!m.custom[2].custom);  // Supports_Custom_Settings is kept for the set
     CHECK(m.story.size() == 2u && m.story[0].set == "Story" && m.story[1].set == "Set_Conquest" && m.tutorials.size() == 1u);
+}
+
+// The tutorial list (IDD_SELECT_TUTORIAL_DIALOG, opener 0xe4300 [H]) takes the campaigns whose Tutorial bool (+0x260) is set,
+// whatever their Campaign_Set is named. Thrawn's Revenge's Galactic Conquest button opens that dialog, and its only entry
+// is GCMenu_Rebel (set GCMenu, Tutorial true, Supports_Custom_Settings True); a "Tutorial..." set without the flag is not
+// a tutorial.
+// ledger: verifies Campaign.Tutorial
+void test_campaign_menu_tutorial_flag() {
+    auto def = [](const char* name, const char* set, const char* tutorial) {
+        data::CampaignDef c;
+        c.name = name;
+        c.campaign_set = set;
+        c.starting_active_player = "Rebel";
+        c.text_id = "Galactic Conquest Selection Menu";
+        c.raw.emplace_back("Supports_Custom_Settings", "True");
+        if (tutorial) c.raw.emplace_back("Tutorial", tutorial);
+        return c;
+    };
+    data::CampaignDef defs[] = {def("GCMenu_Rebel", "GCMenu", "true"), def("Tutorial_Named", "Tutorial_Named_Set", nullptr),
+                                def("Tutorial_Off", "Tutorial_Off_Set", "false"), def("Flag_T", "Set_T", " T ")};
+    std::vector<const data::CampaignDef*> sorted;
+    for (data::CampaignDef& c : defs) sorted.push_back(&c);
+    const CampaignMenu m = build_campaign_menu(std::span<const data::CampaignDef* const>(sorted));
+    CHECK(m.tutorials.size() == 2u && m.tutorials[0].set == "GCMenu" && m.tutorials[1].set == "Set_T");
+    CHECK(m.tutorials[0].factions.size() == 1u && m.tutorials[0].factions[0].campaign == "GCMenu_Rebel");
+    CHECK(m.tutorials[0].text_id == "Galactic Conquest Selection Menu");
+    CHECK(m.custom.size() == 2u && m.custom[0].set == "Tutorial_Named_Set" && m.custom[1].set == "Tutorial_Off_Set");
 }
 
 // #452 (docs/re/SINGLE_PLAYER_DIALOGS.md "IDD_MAIN_CAMPAIGN_DIALOG", retail FoC 0xe9920 / 0xc4d90 / 0xc5250 [H]): FoC's New
@@ -996,6 +1061,7 @@ BEGIN
     PUSHBUTTON      "TEXT_BUTTON_CANCEL",IDC_CANCEL_BUTTON,32,346,168,18
     PUSHBUTTON      "TEXT_BUTTON_START_GAME",IDC_PLAY_BUTTON,466,346,167,18
     LISTBOX         IDC_STAGING_MAP_LIST,31,40,397,178,LBS_SORT | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "",IDC_CAMPAIGN_DESCRIPTION,46,231,580,93
 END
 )RC";
 
@@ -1019,6 +1085,7 @@ void test_main_campaign() {
     Env env;
     CHECK(env.script.merge(kMainCampaignRc) && env.gui.has_dialog("IDD_MAIN_CAMPAIGN_DIALOG"));
     env.text.add("TEXT_SUGGEST_TUTORIAL", u"Play the tutorial first?");
+    env.text.add("TEXT_TUTORIAL_ONE_DESCRIPTION", u"Learn to fly.");
     CampaignMenu menu;
     {
         CampaignSetInfo story;
@@ -1027,6 +1094,7 @@ void test_main_campaign() {
         menu.story.push_back(story);
         CampaignSetInfo tut;
         tut.set = "Tutorial_One";
+        tut.description_text = "TEXT_TUTORIAL_ONE_DESCRIPTION";
         tut.factions = {{"Tutorial_One_Campaign", "Rebel"}};
         menu.tutorials.push_back(tut);
     }
@@ -1135,6 +1203,8 @@ void test_main_campaign() {
         acts.clear();
         fe.update(env.click(*env.gui.top(), "IDC_DIALOG_BOX_BUTTON_LEFT"), env.last, acts);  // Yes
         CHECK(fe.top() == "IDD_SELECT_TUTORIAL_DIALOG" && env.gui.open_count() == 1 && acts.empty());
+        // 0xe4c70 [H]: the selected campaign's Description_Text
+        CHECK(env.gui.top()->get("IDC_CAMPAIGN_DESCRIPTION")->text == U"Learn to fly.");
         // the front end remembers it asked, even before the host's profile says so
         single_player(fe);
         fe.update(env.click(*env.gui.top(), "IDC_NEW_CAMPAIGN_BUTTON"), env.last, acts);
@@ -1666,6 +1736,15 @@ void test_load_screen() {
     CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, titled));
     d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
     CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->text.empty());
+    // 0x8f6c0 returns at once without a battle planet (TR's skirmish maps that name none): the rc's text and images stay.
+    LoadScreenInfo nowhere;
+    nowhere.place = false;
+    nowhere.planet_name = U"Hoth";
+    nowhere.planet_icon = "i_planet_hoth.tga";
+    CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, nowhere));
+    d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
+    CHECK(d && d->get("IDC_STATIC_PLANET_NAME")->text == U"current planet name" && d->get("IDC_PLANET_ICON")->image.empty() &&
+          d->get("IDC_PROGRESS_SOLO")->visible && !d->get("IDC_PROGRESS0")->visible);
     ls.close();
     // #1104: Esc while the load screen reads "Loading..." used to reach FrontEnd::on_cancel, whose generic pop() closed the
     // load dialog: LoadScreen then lost it and never posted Begin, so the story never started (a frozen battle view). The
@@ -2608,12 +2687,22 @@ void test_galactic_hud() {
                   a.as<hud_act::RadarCameraJump>()->y == -460.0f);
             CHECK(!galactic_radar_click(GalacticRadarFit{}, {0.0f, 0.0f}, {200.0f, 200.0f}, {50.0f, -100.0f}, 7, "radar_galactic",
                                         Button::Left, a));  // no planets: no mapping
-            std::vector<GalacticPlanetInfo> moved(g.planets.begin(), g.planets.end());  // a planet past the extent has no blip
-            moved[0].position.x = 500.0f;
+            // [port] a galaxy past the extent (Thrawn's Revenge): centred on the planets' box and widened in the 380 : 460
+            // shape until every planet is inside 95% of the round radar, so every planet keeps its blip.
+            std::vector<GalacticPlanetInfo> moved(g.planets.begin(), g.planets.end());
+            moved[0].position = {1500.0f, 0.0f, 0.0f};
+            moved[1].position = {-500.0f, 0.0f, 0.0f};
+            const GalacticRadarFit wide = galactic_radar_fit(moved);
+            CHECK(wide.center.x == 500.0f && wide.center.y == 0.0f && std::fabs(wide.half_x - 1000.0f / 0.95f) < 1e-2f &&
+                  std::fabs(wide.half_y / wide.half_x - 460.0f / 380.0f) < 1e-5f && wide.shows(1500.0f, 0.0f) && wide.shows(-500.0f, 0.0f));
+            const Vec2f mid = wide.to_canvas({10.0f, 20.0f}, {200.0f, 100.0f}, 500.0f, 0.0f);
+            CHECK(mid.x == 10.0f && mid.y == 20.0f);  // the box centre at the radar's centre
+            const Vec2f back = wide.to_world({10.0f, 20.0f}, {200.0f, 100.0f}, wide.to_canvas({10.0f, 20.0f}, {200.0f, 100.0f}, 1200.0f, -300.0f));
+            CHECK(std::fabs(back.x - 1200.0f) < 1e-2f && std::fabs(back.y + 300.0f) < 1e-2f);
             GalacticHudFrame far = g;
             far.planets = moved;
             h2.build(far);
-            CHECK(h2.stats().radar_blips == 1);
+            CHECK(h2.stats().radar_blips == 2);
             h2.build(g);
         }
         {  // #1048 (g_radar_blip 0x346a10 [H]): a click on a blip names its planet in the jump; on empty radar, none
@@ -3368,8 +3457,10 @@ int main() {
     test_parse();
     test_placement();
     test_routing_and_controls();
+    test_static_whole_words();
     test_widgets_ui5();
     test_campaign_menu_is_listed();
+    test_campaign_menu_tutorial_flag();
     test_menus();
     test_main_campaign();
     test_load_screen();

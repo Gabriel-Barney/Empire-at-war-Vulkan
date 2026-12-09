@@ -263,6 +263,7 @@ struct GalacticViewOptions {
 struct GalacticSelection {
     objects::ObjectId planet = objects::kNoObjectId;
     Vec3 eye{0, 0, 1}, target{0, 0, 0}, up{0, 1, 0};  // default: looking straight down, screen up = +Y
+    bool camera = false;  // eye / target / up are the frame's camera (the distance fade runs only then)
     // #1027 the red colour cycle (0x3ca480 flag 1 -> 0x392ba0 mode 4, colour 6, 0, 0 [H]) runs on the pending-battle
     // planet while the battle banner is up (0x3ca480 is the banner's button set; its callers all take the conflict
     // planet [M]), not on the selection: cycle_planet = that planet (kNoObjectId: none), phase = seconds since the
@@ -333,12 +334,27 @@ public:
     }
     // The fade alpha of a planet revealed at `revealed_at` (< 0 = not fading) at `now`.
     static float planet_fade_alpha(double revealed_at, double now, float seconds);
+    // The colour callback's distance fade (0x3a0c20, mode type 0 / 2 branch [H], disassembly): an object nearer the
+    // camera than half its bounds radius fades. d = the eye's distance to the object's origin less the camera near
+    // plane (+0x30; the galactic scenes' 10 [M]), r = the length of the model bounds' half extent at the object's scale
+    // [M: the bounds vector the callback reads]; LIGHT_SCALE.w *= 0.1 + 0.9 x smoothstep(0, r / 2, d) (d <= 0: 0.1).
+    // Types with Exclude_From_Distance_Fade skip it. FoC's galaxy (Scale_Factor 1) is never near enough to fade; a
+    // mod's larger one (TR: 4.6) draws dimmed, as retail does. [port: applied to the planet rows (planets and the
+    // background scenery); fleets, starbases and markers are small enough never to fade.]
+    static float distance_fade_alpha(float distance, float radius);
     // #331 (0x48e6b0 -> 0x38d230 / 0x38d320 [M]): the world transform of a particle object attached to planet `p` at the
     // first of `bones` its model has (else ROOT: the model's root, the planet's transform), in the planet's current pose
     // when the last build() posed it, else the bind pose. The attach keeps the child's own scale (local scale = child
     // Scale_Factor / parent Scale_Factor), so the result has scale `effect_scale` and the bone's rotation.
     assets::Mat3x4 planet_attach_transform(const GalacticPlanetSnap& p, GalacticModelSource& models, std::span<const std::string> bones,
                                            float effect_scale) const;
+    // The world transform of a Lua Attach_Particle_Effect particle on planet `p` with no bone (the EaWX influence and
+    // owner markers of Thrawn's Revenge): the planet's position, the effect's frame turned +90 degrees about +Z (its
+    // +Y offsets land on the planet's screen left, -X ones below it), unit scale (spawn offsets in galaxy units).
+    // [port inference: retail TR capture 2026-12-07, 116 s - p_influence_N (offset 0 10 0) draws centred left of the
+    // planet at 10 units, p_allied_nr (-14 10 0) below-left; the planet object's facing and the particle system's
+    // scale handling are not read.]
+    static assets::Mat3x4 planet_lua_effect_transform(const GalacticPlanetSnap& p);
     // [port] (QA D6) galaxy-layer overlays (ownership rings, route sparkles, fleet lines, selection model) are world-space
     // and huge from the close-up camera: 1 at f == 0, 0 from f >= 0.25 on. Sparks and lines also narrow with it (their
     // primitives are opaque), the rest fades or is dropped at 0. Routes and corruption paths stay (FIXPASS_GALACTIC §3).
@@ -396,10 +412,11 @@ private:
 };
 
 // Underworld corruption smoke (STRATEGIC_GAPS §6.1 scenes [H data]): GameConstants Corruption_Particle_Name (FoC
-// Heavy_Galactic_Corruption_Particles, p_planet_corrupt_large.alo) on corrupted planets in the midground scene and
-// Corruption_Particle_Line_Name (FoC Galactic_Corruption_Line_Particles, p_planet_corrupt2.alo) on routes in the
-// midforeground scene. Particle_Brightness_Per_Corruption_Level is kept for reference: the per-planet pairs come
-// from the sim (GalacticPlanetSnap::corruption_pairs).
+// Heavy_Galactic_Corruption_Particles, p_planet_corrupt_large.alo) on corrupted planets and
+// Corruption_Particle_Line_Name (FoC Galactic_Corruption_Line_Particles, p_planet_corrupt2.alo) on routes; each draws in
+// the scene its type picks (galactic_effect_layer: FoC sets In_Midground on the planet ones, In_Midforeground on the
+// line). Particle_Brightness_Per_Corruption_Level is kept for reference: the per-planet pairs come from the sim
+// (GalacticPlanetSnap::corruption_pairs).
 struct GalacticCorruptionSettings {
     std::string planet_particle = "Heavy_Galactic_Corruption_Particles";
     std::string line_particle = "Galactic_Corruption_Line_Particles";
@@ -454,7 +471,7 @@ GalacticStationSpin load_galactic_station_spin(const data::XmlNode& game_constan
 struct GalacticCorruptionEffect {
     uint64_t key = 0;        // planet: bit 58 | row; line: bit 57 | (row a << 24) | row b
     const std::string* type = nullptr;
-    bool line = false;       // route effect (midforeground scene) vs planet (midground)
+    bool line = false;       // route effect vs planet
     assets::Mat3x4 transform{};
     // Planet effects with the particle object (kGalCorruptionParticles), GRC 4.5: the host snaps the system scalars
     // every frame (ProxyAttachments::set_effect_scalars): colour RGBA = brightness (setter index 4), emission scale =
@@ -466,6 +483,13 @@ struct GalacticCorruptionEffect {
     // (ProxyAttachments::set_effect_line_shape).
     float line_radius = 0.0f, line_length = 0.0f, line_fraction = 1.0f;
 };
+// #733 the render scene of a galactic particle effect of type `t` (0x397680 [H] picks the scene from type +0x3e
+// In_Background, +0x3f In_Midground, +0x40 In_Midforeground; the order it tests them in is [M], here midground first).
+// [port] In_Background on a particle type keeps the main scene (no FoC particle sets it; the background scene is
+// render()'s `sky` instance list, which the scene hook does not draw into).
+inline SceneLayer galactic_effect_layer(const GalacticTypeInfo& t) {
+    return t.in_midground ? SceneLayer::Midground : t.in_midforeground ? SceneLayer::Midforeground : SceneLayer::Main;
+}
 inline uint64_t galactic_corruption_planet_key(uint32_t row) { return (1ull << 58) | row; }
 inline uint64_t galactic_corruption_line_key(uint32_t a, uint32_t b) {
     return (1ull << 57) | (uint64_t{a & 0xffffffu} << 24) | (b & 0xffffffu);

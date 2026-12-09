@@ -110,6 +110,7 @@ void apply_field(CommandBarComponent& c, const std::string& tag, std::string_vie
     else if (is("LEFT_JUSTIFIED")) c.left_justified = b(false);
     else if (is("RIGHT_JUSTIFIED")) c.right_justified = b(false);
     else if (is("MAX_TEXT_WIDTH")) c.max_text_width = data::parse_float_or(text, 0.0f);
+    else if (is("OFFSET_RENDER")) c.offset_render = b(false);
     else if (is("TOOLTIP_TEXT")) c.tooltip_text = names(text);
     else if (is("MAX_BAR_LEVEL")) c.max_bar_level = std::clamp(data::parse_int_or(text, 10), 0, 64);
     else if (is("SMOOTH_BAR")) c.smooth_bar = b(false);
@@ -705,6 +706,7 @@ void HudLayout::update(const HudCanvas& canvas, const ComponentTable& table) {
             p.size = {2.0f * b.half_size.x, 2.0f * b.half_size.y};
             p.rect_center = {p.center.x + b.rect_center.x, p.center.y + b.rect_center.y};
             p.z = b.z;
+            p.mesh = b.mesh;
             continue;
         }
         const auto fb = fallback_.find(i);

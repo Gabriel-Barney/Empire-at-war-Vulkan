@@ -1,4 +1,6 @@
 #include "alamo/objects/object_store.hpp"
+
+#include "alamo/objects/type_remap.hpp"
 #include "alamo/core/sim_crc.hpp"
 
 #include <algorithm>
@@ -604,8 +606,10 @@ bool ObjectStore::read(ByteReader& r) {
     if (!r.ok() || !save_version_current("objects (ObjectStore)", version, {kSaveVersion})) return false;
     const uint8_t saved_mode = r.u8(), saved_kind = r.u8();
     const uint64_t type_count = r.u64(), digest = r.u64();
-    if (!r.ok() || saved_mode != static_cast<uint8_t>(mode_) || saved_kind != static_cast<uint8_t>(kind_) ||
-        type_count != types_->size() || digest != types_digest())
+    // #144: under a type remap (Load anyway across a changed type list) the saved list is the map's, not ours.
+    const std::span<const uint32_t>* remap = active_type_remap();
+    const bool same_types = remap ? type_count == remap->size() : type_count == types_->size() && digest == types_digest();
+    if (!r.ok() || saved_mode != static_cast<uint8_t>(mode_) || saved_kind != static_cast<uint8_t>(kind_) || !same_types)
         return false;
     const ObjectId next_id = r.i32();
     // Parse into a scratch store; *this changes only once everything parsed and checked out.
@@ -641,7 +645,7 @@ bool ObjectStore::read(ByteReader& r) {
         t.used_[s] = static_cast<uint8_t>(r.boolean());
         t.id_[s] = r.i32();
         t.parent_mode_id_[s] = r.i32();
-        t.type_[s] = r.u32();
+        t.type_[s] = read_type_index(r);  // #144: through the type remap, when one is active
         t.owner_[s] = r.i32();
         t.position_[s] = get_vec3(r);
         t.facing_[s] = get_vec3(r);
@@ -758,7 +762,7 @@ bool ObjectStore::read(ByteReader& r) {
     if (!get_count(r, 8, ncarried)) return false;
     for (uint32_t i = 0, prev_slot = 0; i < ncarried; ++i) {
         const uint32_t s = r.u32();
-        const TypeIndex carried = r.u32();
+        const TypeIndex carried = read_type_index(r);
         if (!r.ok() || (i > 0 && s <= prev_slot) || s >= cap || !t.used_[s] || carried >= ntypes) return false;
         if (t.behavior_index_[s][beh::Transport] == 0xFF && t.behavior_index_[s][beh::TransportLanding] == 0xFF) return false;
         t.carried_type_[s] = carried;

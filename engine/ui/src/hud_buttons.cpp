@@ -6,6 +6,7 @@
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/data/xml_values.hpp"
+#include "alamo/ui/gui_dialog.hpp"
 #include "alamo/ui/hud_font.hpp"
 #include "ui_strings.hpp"
 
@@ -22,6 +23,27 @@ const std::string* pick(const std::vector<std::string>& v, int32_t i) {
 }
 
 Vec2f offset_down(Vec2f c, Vec2f off) { return {c.x + off.x, c.y - off.y}; }  // Text_Offset / Text_Offset2: +Y down
+
+// A text with line breaks on a component without Max_Text_Width. Retail draws such a text as clones of the component,
+// one per line (0x34b350), each at render offset (0, k x line height) (0x2e4260, the sabotage description 0x3c82f0 [H]).
+// The draw position update adds that offset only when the component sets Offset_Render (0x34e280 / 0x34f1b0 [H]), so
+// without it every line lands on the first. Line k's centre is k line heights below `at` (the first line's centre).
+void add_text_lines(HudDrawList& dl, uint32_t layer, FontCache& fonts, const HudCanvas& canvas, const CommandBarComponent& c,
+                    std::u32string_view text, Vec2f at, const HudTextStyle& st) {
+    if (st.font < 0) return;
+    const float s = st.scale > 0.0f ? st.scale : 1.0f;
+    const float lh = static_cast<float>(fonts.metrics(st.font).line_height) * canvas.units_per_pixel_y * s;
+    size_t k = 0, from = 0;
+    while (from <= text.size()) {
+        size_t end = text.find(U'\n', from);
+        if (end == std::u32string_view::npos) end = text.size();
+        const std::u32string_view line = text.substr(from, end - from);
+        const float dy = c.offset_render ? static_cast<float>(k) * lh : 0.0f;
+        if (!line.empty()) add_text(dl, layer, HudList::Text, fonts, canvas, line, {at.x, at.y - dy}, st);
+        ++k;
+        from = end + 1;
+    }
+}
 // #1136: the art offsets (Icon_ / Mouse_Over_ / Disabled_ / Lower_Effect_ / Upper_Effect_ / Overlay_ / Build_Dial_Offset)
 // are +Y up, the bone frame: b_space_tab (0 -26) and b_planet_tab (0 32) meet between their bones [H].
 Vec2f offset_up(Vec2f c, Vec2f off) { return {c.x + off.x, c.y + off.y}; }
@@ -45,7 +67,14 @@ Rgba8 mul(Rgba8 a, Rgba8 b) {
 
 HudTextStyle button_text_style(const CommandBarComponent& c, FontCache& fonts, const HudCanvas& canvas) {
     HudTextStyle st;
-    st.font = fonts.component_font(c.font_name, c.font_point_size, FontUse::Button, canvas.font_height());
+    // Retail's component init (0x3492e0 [H]) keeps Scale (field 0x398) on the instance and measures and draws the text
+    // with it (0x34c8e0), so a Font_Point_Size 24 label at Scale 0.4 shows at about 10 pt (Thrawn's Revenge's GC menu).
+    // [port] A sized font is rasterised at the scaled size, so it stays sharp; an unsized one is drawn scaled.
+    const float scale = c.scale > 0.0f ? c.scale : 1.0f;
+    const bool sized = c.font_point_size > 0.0f;
+    st.font = fonts.component_font(c.font_name, sized ? c.font_point_size * scale : c.font_point_size, FontUse::Button,
+                                   canvas.font_height());
+    if (!sized) st.scale = scale;
     st.color = c.has_text_color ? c.text_color : Rgba8{};
     st.outline = c.text_outline;
     st.emboss = c.text_emboss;
@@ -69,6 +98,28 @@ float blink_alpha(const CommandBarComponent& c, double start, double now) {
 const ButtonRuntime* HudButtons::find_state(uint32_t component) const {
     const auto it = runtime_.find(component);
     return it == runtime_.end() ? nullptr : &it->second;
+}
+
+void HudButtons::apply_associated_text(const TextDatabase* text) {
+    if (!table_) return;
+    for (size_t i = 0; i < table_->size(); ++i) {
+        // ledger: consumes CommandBarComponent.Associated_Text
+        const std::string_view key = (*table_)[i].raw_value("Associated_Text");
+        if (key.empty()) continue;
+        const std::u16string* s = text ? text->find(key) : nullptr;
+        state(static_cast<uint32_t>(i)).text = s ? gui_unescape(utf16_to_utf32(*s)) : utf8_to_utf32(key);
+    }
+}
+
+void HudButtons::reset_script_state() {
+    for (auto& [component, r] : runtime_) {
+        const CommandBarComponent* c = table_ && component < table_->size() ? &(*table_)[component] : nullptr;
+        if (r.script_visible >= 0) r.hidden = c && c->hidden;
+        if (r.script_enabled >= 0) r.disabled = c && c->disabled;
+        r.script_visible = r.script_enabled = -1;
+        r.flash = false;
+        r.blink_start = -1.0;
+    }
 }
 
 ButtonRuntime& HudButtons::state(uint32_t component) {
@@ -114,6 +165,8 @@ void HudButtons::update(int32_t hover, std::span<const HudPointerEvent> events, 
             if (c.toggle) {
                 ButtonRuntime& r = runtime_[static_cast<uint32_t>(e.component)];
                 r.selected = !r.selected;
+            } else if (c.tab && !c.group.empty()) {
+                select_tab(static_cast<uint32_t>(e.component));
             }
             if (sfx_ && !c.click_sfx.empty()) sfx_(c.click_sfx, e.component);
         } else if (e.button == Button::Right) {
@@ -127,6 +180,24 @@ void HudButtons::update(int32_t hover, std::span<const HudPointerEvent> events, 
         k.x = e.x;
         k.y = e.y;
         clicks.push_back(k);
+    }
+}
+
+// A Tab component of a Group (TR's GC menu: Difficulty_Select, Era_Select, Faction_Select, Map_Select) is selected by
+// its click, a FORCE_CLICK_GUI included, and the group's other tabs are cleared: retail draws the clicked one with its
+// Selected_Texture_Name [M: from the retail TR capture; the reader of the Tab flag is not traced]. [port] Only groups
+// with two or more tabs: a lone tab (FoC's b_filters0..3, one group each) is left to its host.
+void HudButtons::select_tab(uint32_t component) {
+    if (!table_ || component >= table_->size()) return;
+    const CommandBarComponent& c = (*table_)[component];
+    size_t members = 0;
+    for (size_t k = 0; k < table_->size(); ++k) members += (*table_)[k].tab && (*table_)[k].group == c.group ? 1 : 0;
+    if (members < 2) return;
+    for (size_t k = 0; k < table_->size(); ++k) {
+        const CommandBarComponent& o = (*table_)[k];
+        if (!o.tab || o.group != c.group) continue;
+        if (k == component) state(component).selected = true;
+        else if (const auto it = runtime_.find(static_cast<uint32_t>(k)); it != runtime_.end()) it->second.selected = false;
     }
 }
 
@@ -293,6 +364,8 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
             const Vec2f at = offset_down(center, c.text_offset);
             if (c.max_text_width > 0.0f)
                 add_text_block(dl, layer, HudList::Text, *fonts, canvas, r.text, at, c.max_text_width, st);
+            else if (r.text.find(U'\n') != std::u32string::npos)
+                add_text_lines(dl, layer, *fonts, canvas, c, r.text, at, st);
             else
                 add_text(dl, layer, HudList::Text, *fonts, canvas, r.text, at, st);
         }
@@ -406,6 +479,11 @@ HudConstants hud_constants_from(const data::XmlNode& root) {
     parse_rgba8(last("Infantry_Ground_Color_Tint"), c.infantry_ground_tint);
     if (const std::string_view t = last("CB_Flash_Count"); !t.empty())
         c.cb_flash_count = static_cast<int32_t>(data::parse_float_or(t, static_cast<float>(c.cb_flash_count)));
+    // #698 the command bar's build button counts (HudConstants::strategic_build_buttons / tactical_build_buttons)
+    if (const std::string_view t = last("Strategic_Command_Bar_Buildable_Row_Count"); !t.empty())
+        c.strategic_build_buttons = std::max(0, static_cast<int32_t>(data::parse_float_or(t, static_cast<float>(c.strategic_build_buttons))));
+    if (const std::string_view t = last("Tactical_Command_Bar_Buildable_Row_Count"); !t.empty())
+        c.tactical_build_buttons = std::max(0, static_cast<int32_t>(data::parse_float_or(t, static_cast<float>(c.tactical_build_buttons))));
     // ledger: consumes GameConstants.Min_Accuracy_For_Icon
     // ledger: consumes GameConstants.Min_Sight_Range_For_Icon
     if (const std::string_view t = last("Min_Accuracy_For_Icon"); !t.empty())

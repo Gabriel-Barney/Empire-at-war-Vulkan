@@ -114,16 +114,17 @@ void test_mod(const std::string& foc) {
                               "\"limits\":", "\"grade\":"})
             CHECK(contains(js, k));
         CHECK(r.grade.grade == "G1");
-        // ModObjects.xml sets Ignore_For_Reoptimization (a stored tag, ledger; #733 made Shield_Sub_Mesh consumed; mcx4 marked Size_Value retail-unused): an honour gap from the mod's file that blocks G3's
+        // ModObjects.xml sets Walker_Acceleration_Magic_Number (a stored tag, ledger; #733 made Shield_Sub_Mesh consumed; mcx4 marked Size_Value retail-unused;
+        // #687 marked Ignore_For_Reoptimization retail-unused, so it is no gap now): an honour gap from the mod's file that blocks G3's
         // static part; Fires_Forward = No is the default, so it is no gap.
         const auto gap = std::find_if(r.honour_gaps.begin(), r.honour_gaps.end(),
-                                      [](const alamo::game::HonourGap& g) { return g.cls == "GameObjectType" && g.tag == "Ignore_For_Reoptimization"; });
+                                      [](const alamo::game::HonourGap& g) { return g.cls == "GameObjectType" && g.tag == "Walker_Acceleration_Magic_Number"; });
         CHECK(gap != r.honour_gaps.end() && gap->in_mod && gap->uses == 1 && gap->state == "stored");
         CHECK(gap != r.honour_gaps.end() && icontains(gap->first_file, "ModObjects.xml"));
         CHECK(std::none_of(r.honour_gaps.begin(), r.honour_gaps.end(),
-                           [](const alamo::game::HonourGap& g) { return g.tag == "Fires_Forward"; }));
+                           [](const alamo::game::HonourGap& g) { return g.tag == "Fires_Forward" || g.tag == "Ignore_For_Reoptimization"; }));
         CHECK(!r.grade.g3_static && !r.grade.blocking.empty());
-        CHECK(r.issues.find(alamo::IssueKind::HonourGap, "GameObjectType.Ignore_For_Reoptimization", gap != r.honour_gaps.end() ? gap->first_file : "") != nullptr);
+        CHECK(r.issues.find(alamo::IssueKind::HonourGap, "GameObjectType.Walker_Acceleration_Magic_Number", gap != r.honour_gaps.end() ? gap->first_file : "") != nullptr);
         CHECK(contains(js, "\"result\": \"ok\""));
         CHECK(contains(js, "\"errors\": 0"));
         CHECK(contains(js, "\"added\": 5"));
@@ -259,8 +260,8 @@ void test_compat_checks(const std::string& foc) {
     CHECK(retail_eq(r, "unread_tag", "factions: Checks_Unread_Faction_Tag") != nullptr);  // retail ignores it too
 
     const auto bg = std::find_if(r.binding_gaps.begin(), r.binding_gaps.end(),
-                                 // StringCompare is Full now; EvaluateTypeList is the binding still Partial.
-                                 [](const alamo::game::BindingGapCall& b) { return b.name == "EvaluateTypeList"; });
+                                 // StringCompare and EvaluateTypeList are Full now; Get_AI_Power_Vs_Unit is still Partial.
+                                 [](const alamo::game::BindingGapCall& b) { return b.name == "GameObjectWrapper.Get_AI_Power_Vs_Unit"; });
     CHECK(bg != r.binding_gaps.end());
     if (bg != r.binding_gaps.end()) {
         CHECK(bg->effect == "partial" && bg->call_sites == 1 && bg->in_mod);

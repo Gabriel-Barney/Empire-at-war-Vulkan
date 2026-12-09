@@ -80,6 +80,7 @@ struct SimInstanceStats {
     uint32_t muzzle_meshes = 0;     // R3: sub-objects shown by muzzle state
     uint32_t engine_glow_changed = 0;  // instances whose engine glow proxies changed visibility
     uint32_t script_emitters = 0;      // instances whose particle proxies a Show_Emitter override changed
+    uint32_t dynamic_transformed = 0;  // #733 DYNAMIC_TRANSFORM objects drawn with the pack's colour and scale
     uint32_t hidden_proxies = 0;       // #1294 particle proxies hidden by the proxy source (a spent flame thrower)
     uint32_t shield_meshes = 0;        // #733 meshes a shield look showed or hid (base-shield dome, Shield_Sub_Mesh)
     uint32_t shield_colored = 0;       // #733 base-shield generators drawn with a Shield_*_Color
@@ -91,6 +92,7 @@ struct SimInstanceStats {
     uint32_t stealthed = 0;         // R5: drawn with the stealth mesh swap (kSnapStealthMeshes)
     uint32_t stealth_tinted = 0;    // R5: drawn with the Stealth_Color multiply (spring value > 0.01)
     uint32_t bribed_tinted = 0;     // #732: drawn with the owner faction's Bribed_Color multiply
+    uint32_t weakness_cycled = 0;   // #1343: drawn with the Find_Weakness GUI_Cycle_Color cycle
     uint32_t nebula_tinted = 0;     // #734: drawn with the Nebula_Effect_Color fade (factor > 0.01)
     uint32_t stealth_hardpoints_hidden = 0;  // R5: hardpoint meshes / attached models hidden by stealth
     uint32_t stealth_no_shadow = 0; // R5: drawn without the shadow caster (stealth shadow bit lost)
@@ -176,6 +178,15 @@ public:
         nebula_on_ = true;
     }
     float nebula_factor(objects::ObjectId id) const;  // 0 when unknown
+    // #1343 the Find_Weakness mark (SnapshotObject::weakness_marked): 0x392ba0(pick, 4) runs the colour cycle
+    // (light_cycle_rgb) with GameConstants.GUI_Cycle_Color, GUI_Darken_Level and phase = wall time x GUI_Cycle_Speed
+    // [port: retail starts the phase at the pick]. It replaces the colour multiplier's RGB as a light effect does: one
+    // colour effect per object, the mark winning. darken <= 0: off.
+    void set_weakness_cycle(const float color[3], float phase, float darken) {
+        for (int k = 0; k < 3; ++k) weak_color_[k] = color[k];
+        weak_phase_ = phase;
+        weak_darken_ = darken;
+    }
     void set_light_pulses(const std::map<uint64_t, LightPulse>* pulses, double now) {
         pulses_ = pulses;
         pulse_now_ = now;
@@ -233,6 +244,12 @@ private:
         SmoothSpring nebula;              // #734 the in-nebula factor (0x437b60)
         uint64_t nebula_tick = 0;
         bool nebula_init = false;
+        // #733 DYNAMIC_TRANSFORM pack (0x638050 / 0x638100): delay frames left, colour and scale springs
+        int32_t dyn_delay = 0;
+        SmoothSpring dyn_color[4];
+        SmoothSpring dyn_scale;
+        uint64_t dyn_tick = 0;
+        bool dyn_init = false;
         int alt = 0;                      // R1: applied _ALT index (obj +0x300 / model +0xc4)
         std::vector<uint8_t> combined;    // R3: hardpoint mask & bone visibility & muzzles (storage for Instance::mesh_hidden)
         bool use_combined = false;
@@ -268,6 +285,7 @@ private:
     objects::ObjectId hover_ = objects::kNoObjectId;  // set_hover
     const std::map<uint64_t, LightPulse>* pulses_ = nullptr;  // set_light_pulses
     std::vector<materials::float4> bribed_colors_;            // set_bribed_colors
+    float weak_color_[3] = {1.0f, -1.0f, -1.0f}, weak_phase_ = 0.0f, weak_darken_ = 0.0f;  // set_weakness_cycle
     materials::float4 nebula_color_{1, 1, 1, 1};              // set_nebula_color
     bool nebula_on_ = false;
     double pulse_now_ = 0.0;

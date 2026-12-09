@@ -262,6 +262,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
   # writes the results to a folder; ALAMO_SIM_TESTDATA is only the --regen default folder.
   add_executable(alamo_sim_tests sim/tests/test_sim.cpp)
   target_link_libraries(alamo_sim_tests PRIVATE alamo_sim alamo_vfs alamo_test_support)
+  target_include_directories(alamo_sim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sim/src)  # #144: save_io.hpp
   target_compile_definitions(alamo_sim_tests PRIVATE "ALAMO_SIM_TESTDATA=\"${CMAKE_CURRENT_SOURCE_DIR}/sim/testdata\"")
   add_test(NAME alamo_sim_tests COMMAND alamo_sim_tests)
   set_tests_properties(alamo_sim_tests PROPERTIES TIMEOUT 600)

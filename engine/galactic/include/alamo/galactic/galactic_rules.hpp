@@ -5,8 +5,11 @@
 // ObjectStore and the 16-bit type index of the Production event map onto it directly.
 #pragma once
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -195,7 +198,16 @@ struct GalacticRules {
 
     uint32_t find_faction(std::string_view name) const;     // case-insensitive, kNoIndex if absent
     uint32_t find_difficulty(std::string_view name) const;
-    uint32_t find_type(std::string_view name) const;        // first definition
+    uint32_t find_type(std::string_view name) const;        // first definition, case-insensitive
+    // find_type's index: the upper-cased name -> its first definition, built at the first lookup and again when the
+    // type count changes (types are named once, at load). A hit is checked against the type's name and a miss scans
+    // `types`. Shared by copies, which rebuild it when their counts differ.
+    struct TypeNameIndex {
+        std::mutex mu;
+        size_t count = static_cast<size_t>(-1);
+        std::unordered_map<std::string, uint32_t> first;
+    };
+    std::shared_ptr<TypeNameIndex> type_names = std::make_shared<TypeNameIndex>();
     uint32_t neutral_faction() const;                       // first Is_Neutral faction, kNoIndex if none
     // modc t03 [port, inferred from the S10 probe, REMAINING_GAPS 3.3]: the faction whose player owns a tactical map's
     // native objects when their own faction has no player: the first faction (FactionFiles.xml order) that is neither

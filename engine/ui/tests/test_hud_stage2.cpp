@@ -312,6 +312,27 @@ void test_shell_models() {
     CHECK2(info.meshes[3].alt == 0 && info.meshes[4].alt == 1 && info.meshes[0].alt == -1 && info.meshes[0].hidden);
     const std::vector<uint8_t> m0 = shell_mesh_hidden(info, 0), m1 = shell_mesh_hidden(info, 1);
     CHECK2((m0 == std::vector<uint8_t>{1, 1, 1, 0, 1}) && (m1 == std::vector<uint8_t>{1, 1, 1, 1, 0}));
+    {  // A bone turned 90 degrees about Z (Thrawn's Revenge's GC menu rows): a 15 x 100 bone-frame mesh, off-centre by
+       // (0, 20), is a 100 x 15 rectangle in the model, off-centre by (-20, 0).
+        assets::ModelAsset rm;
+        rm.skeleton.names = {"Root", "inf_map_04"};
+        rm.skeleton.parents = {-1, 0};
+        rm.skeleton.visible = {1, 1};
+        rm.skeleton.billboard_mode = {0, 0};
+        assets::Mat3x4 rot;
+        rot.m[0][0] = 0; rot.m[0][1] = -1; rot.m[1][0] = 1; rot.m[1][1] = 0;
+        rot.m[0][3] = -410; rot.m[1][3] = 45;
+        rm.skeleton.bind_local = {assets::Mat3x4{}, rot};
+        rm.skeleton.finalize();
+        assets::MeshInfo mi;
+        mi.name = "inf_map_04";
+        mi.attach_bone = 1;
+        mi.file_bounds = {{-15, 20 - 100, 0}, {15, 20 + 100, 0}};
+        rm.meshes.push_back(mi);
+        const ShellModelInfo ri = shell_model_info(rm);
+        CHECK2(ri.bones.size() == 1 && near2(ri.bones[0].half_size.x, 100) && near2(ri.bones[0].half_size.y, 15) &&
+               near2(ri.bones[0].rect_center.x, -20) && near2(ri.bones[0].rect_center.y, 0) && near2(ri.bones[0].x, -410));
+    }
 
     const ComponentTable t = stage2_table();
     ShellSet set;
@@ -324,6 +345,18 @@ void test_shell_models() {
     CHECK2(n == 1 && missing.empty() && set.shells()[0].component == static_cast<uint32_t>(t.find("i_main_skirmish")));
     set.set_alt(set.shells()[0].component, 1);
     CHECK2(set.shells()[0].mesh_hidden == m1);
+    CHECK2(!set.shells()[0].dialog_scene);
+    {  // Dialog_Scene (Thrawn's Revenge's GC menu backdrop s_shield_24): drawn at ShellModels half 2, not half 0.
+        ComponentTable dt;
+        const data::XmlDocument dd = data::XmlDocument::parse(
+            std::string_view("<C><CommandBarComponent Name=\"s_shield_24\"><Type>Shell</Type>"
+                             "<Model_Name>i_tactical_controls.alo</Model_Name><Dialog_Scene>True</Dialog_Scene>"
+                             "</CommandBarComponent></C>"),
+            "dialog.xml");
+        if (dd.ok()) dt.parse(dd.root());
+        ShellSet ds;
+        CHECK2(ds.load(dt, [&](std::string_view) { return model; }) == 1 && ds.shells()[0].dialog_scene);
+    }
     // #1070 a faded mesh group (retail 0x3e3a20, land_art_ALT* at alpha 0.25): the main instance hides the group, the
     // faded one shows only the group's meshes that mesh_hidden shows; masks follow set_alt; alpha 1 = one instance.
     const uint32_t sc = set.shells()[0].component;
@@ -843,6 +876,56 @@ void test_wrap() {
     CHECK2(mb.lines == 2 && near2(mb.height, tb.height));
 }
 
+// ledger: verifies CommandBarComponent.Offset_Render
+void test_offset_render_lines() {
+    // docs/re/OFFSET_RENDER.md: retail draws a text with line breaks as clones of the component, line k at render offset
+    // (0, k x line height); 0x34e280 / 0x34f1b0 add that offset only with Offset_Render [H]. bm_text_steal (FoC True)
+    // stacks its lines; a component without the flag draws every line on the first.
+    static const char* kXml = R"(<?xml version="1.0"?>
+<CommandBarComponents>
+  <CommandBarComponent Name="bm_text_steal"><Type>TextButton</Type><Font_Name>EmpireAtWar-Medium</Font_Name>
+    <Font_Point_Size>9</Font_Point_Size><Offset_Render>True</Offset_Render><Base_Layer>7</Base_Layer></CommandBarComponent>
+  <CommandBarComponent Name="text_flat"><Type>TextButton</Type><Font_Name>EmpireAtWar-Medium</Font_Name>
+    <Font_Point_Size>9</Font_Point_Size><Offset_Render>False</Offset_Render><Base_Layer>7</Base_Layer></CommandBarComponent>
+  <CommandBarComponent Name="text_unset"><Type>TextButton</Type><Font_Name>EmpireAtWar-Medium</Font_Name>
+    <Font_Point_Size>9</Font_Point_Size><Base_Layer>7</Base_Layer></CommandBarComponent>
+</CommandBarComponents>)";
+    ComponentTable t;
+    const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(kXml), "offset_render.xml");
+    CHECK2(doc.ok());
+    if (!doc.ok()) return;
+    t.parse(doc.root());
+    CHECK2(t.get("bm_text_steal") && t.get("bm_text_steal")->offset_render && !t.get("text_flat")->offset_render &&
+           !t.get("text_unset")->offset_render);
+    const TextureAtlas atlas = stage2_atlas();
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    const HudCanvas cv = HudCanvas::make(1024, 768);
+    HudButtons b;
+    b.bind(t);
+    // The distinct glyph-row centres (canvas Y) of the drawn text.
+    const auto rows = [&](const char* name) {
+        const auto c = static_cast<uint32_t>(t.find(name));
+        b.state(c).text = U"ab\ncd\nef";
+        HudDrawList dl;
+        b.draw(dl, atlas, &fonts, cv, c, {0, 0}, {}, 1, 1.0);
+        std::vector<float> ys;
+        for (const HudQuad& q : dl.items(7, HudList::Text)) {
+            const float y = 0.5f * (q.min.y + q.max.y);
+            if (std::none_of(ys.begin(), ys.end(), [&](float v) { return std::fabs(v - y) < 0.5f; })) ys.push_back(y);
+        }
+        std::sort(ys.begin(), ys.end());
+        return std::make_pair(ys, dl.items(7, HudList::Text).size());
+    };
+    const auto [stacked, n_stacked] = rows("bm_text_steal");
+    const auto [flat, n_flat] = rows("text_flat");
+    const auto [unset, n_unset] = rows("text_unset");
+    CHECK2(n_stacked == 6 && n_flat == 6 && n_unset == 6);  // two glyphs per line, every line drawn
+    CHECK2(stacked.size() == 3 && flat.size() == 1 && unset.size() == 1);
+    if (stacked.size() == 3) CHECK2(std::fabs((stacked[2] - stacked[1]) - (stacked[1] - stacked[0])) < 0.01f && stacked[1] > stacked[0]);
+    if (stacked.size() == 3 && flat.size() == 1) CHECK2(std::fabs(stacked[2] - flat[0]) < 0.01f);  // line 0 at the anchor
+}
+
 // ------------------------------------------------------------------------------------------- buttons
 void test_buttons() {
     const ComponentTable t = stage2_table();
@@ -877,6 +960,36 @@ void test_buttons() {
     b.state(opt).disabled = true;
     b.update(static_cast<int32_t>(opt), std::span<const HudPointerEvent>(&rel[1], 1), false, false, 1.4, clicks);
     CHECK2(clicks.size() == 1 && b.visual(opt) == ButtonVisual::Disabled);
+    {  // TR's GC menu: a click on a Tab of a Group selects it and clears the group's other tabs; a lone tab and a
+       // non-tab member of the group are left alone.
+        ComponentTable tt;
+        const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(R"(<Root>
+<CommandBarComponent Name="d_easy"><Type>TextButton</Type><Tab>True</Tab><Group>Difficulty</Group></CommandBarComponent>
+<CommandBarComponent Name="d_med"><Type>TextButton</Type><Tab>True</Tab><Group>Difficulty</Group></CommandBarComponent>
+<CommandBarComponent Name="d_other"><Type>TextButton</Type><Group>Difficulty</Group></CommandBarComponent>
+<CommandBarComponent Name="lone"><Type>Button</Type><Tab>True</Tab><Group>Lone</Group></CommandBarComponent>
+</Root>)"), "tabs.xml");
+        CHECK2(doc.ok());
+        if (doc.ok()) tt.parse(doc.root());
+        HudButtons tb;
+        tb.bind(tt);
+        const auto easy = static_cast<uint32_t>(tt.find("d_easy")), med = static_cast<uint32_t>(tt.find("d_med"));
+        const auto other = static_cast<uint32_t>(tt.find("d_other")), lone = static_cast<uint32_t>(tt.find("lone"));
+        tb.state(other).selected = true;
+        std::vector<ButtonClick> tc;
+        const auto click = [&](uint32_t comp) {
+            const HudPointerEvent ev{HudPointerEvent::Kind::Click, Button::Left, static_cast<int32_t>(comp), 0, 0};
+            tb.update(-1, std::span<const HudPointerEvent>(&ev, 1), false, false, 2.0, tc);
+        };
+        click(med);
+        CHECK2(tb.state(med).selected && !tb.state(easy).selected && tb.state(other).selected && tc.size() == 1);
+        click(easy);
+        CHECK2(tb.state(easy).selected && !tb.state(med).selected);
+        click(easy);  // a tab is not a toggle: clicking the selected one keeps it
+        CHECK2(tb.state(easy).selected);
+        click(lone);
+        CHECK2(!tb.state(lone).selected);
+    }
     {  // #1097 (0x309af0 [H]): a pad whose picture is set by code keeps it while disabled. Without the flag the
        // Disabled_Texture (the icon's size) is drawn in its place; with it no disabled art, the icon under the tint.
         HudDrawList dd;
@@ -1004,6 +1117,25 @@ void test_buttons() {
         const TooltipConfig c3 = tooltip_config_from(g3.root());
         CHECK2(near2(c3.enc_population_x, 1.0f) && near2(c3.enc_name_x, 2.0f) && near2(c3.enc_cost_x, 3.0f) && near2(c3.enc_icon_x, 4.0f) &&
                near2(c3.enc_icon_y, -5.0f) && near2(c3.enc_class_y, 6.0f));
+        // #698 Associated_Text (0x349a20 [H]): a component's text at creation, localised; the key without an entry
+        {
+            ComponentTable at;
+            const data::XmlDocument cx = data::XmlDocument::parse(std::string_view(
+                "<CommandBarComponents><CommandBarComponent Name=\"gc_header\"><Type>TextButton</Type>"
+                "<Associated_Text>TEXT_GC_HEADER</Associated_Text></CommandBarComponent>"
+                "<CommandBarComponent Name=\"gc_missing\"><Type>TextButton</Type><Associated_Text>TEXT_NOT_THERE</Associated_Text>"
+                "</CommandBarComponent><CommandBarComponent Name=\"gc_plain\"><Type>TextButton</Type></CommandBarComponent>"
+                "</CommandBarComponents>"));
+            at.parse(cx.root());
+            TextDatabase td;
+            td.add("TEXT_GC_HEADER", u"Galactic Conquest");
+            HudButtons hb;
+            hb.bind(at);
+            hb.apply_associated_text(&td);
+            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_header"))).text == U"Galactic Conquest");
+            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_missing"))).text == U"TEXT_NOT_THERE");
+            CHECK2(hb.state(static_cast<uint32_t>(at.find("gc_plain"))).text.empty());
+        }
         const HudConstants h0 = hud_constants_from(gc.root()), h3 = hud_constants_from(g3.root());
         CHECK2(near2(h0.health_bar_spacing, 2.0f) && h0.radar_colorize_selected && (h0.battle_pending_color == Rgba8{255, 32, 32, 240}));
         CHECK2(near2(h3.health_bar_spacing, 3.5f) && !h3.radar_colorize_selected && (h3.radar_selected_color == Rgba8{1, 2, 3, 4}) &&
@@ -1109,6 +1241,12 @@ void test_buttons() {
         // ledger: verifies GameConstants.CB_Flash_Count
         const data::XmlDocument g5 = data::XmlDocument::parse(std::string_view("<GameConstants><CB_Flash_Count>7</CB_Flash_Count></GameConstants>"));
         CHECK2(h0.cb_flash_count == 4 && hud_constants_from(g5.root()).cb_flash_count == 7);  // CB_Flash_Count (FoC 4)
+        // #698 the command bar's build button counts (retail defaults 26 / 24, 0x2cb1d1); a mod's 34 / 26 replaces them
+        const data::XmlDocument grc = data::XmlDocument::parse(std::string_view(
+            "<GameConstants><Strategic_Command_Bar_Buildable_Row_Count>34</Strategic_Command_Bar_Buildable_Row_Count>"
+            "<Tactical_Command_Bar_Buildable_Row_Count>26</Tactical_Command_Bar_Buildable_Row_Count></GameConstants>"));
+        CHECK2(h0.strategic_build_buttons == 26 && h0.tactical_build_buttons == 24);
+        CHECK2(hud_constants_from(grc.root()).strategic_build_buttons == 34 && hud_constants_from(grc.root()).tactical_build_buttons == 26);
         // #296 the lt_weather_icon thresholds (FoC 0.4 / 0.5).
         // ledger: verifies GameConstants.Min_Accuracy_For_Icon
         // ledger: verifies GameConstants.Min_Sight_Range_For_Icon
@@ -2583,10 +2721,10 @@ void test_tactical_stage2() {
             CHECK2(radar_range_radius(su, sht, true, true) == 0.0f);
             hud.build(f2, ru, rt);
         }
-        bool icon_sized = false;  // the icon quad: 0.1 x radar size / 2
+        bool icon_sized = false;  // the icon quad: 0.1 x radar size (0x26ba90: a half-extent in -1..1 space)
         for (uint32_t l = 0; l < kHudLayers; ++l)
             for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha))
-                icon_sized = icon_sized || near2(q.max.x - q.min.x, 0.05f * hud.radar_view().size.x, 0.01f);
+                icon_sized = icon_sized || near2(q.max.x - q.min.x, 0.1f * hud.radar_view().size.x, 0.01f);
         CHECK2(icon_sized);
         {  // mcx4 t14 (legacy docs/re/MCX4_T14_RE_ANSWERS.md): Radar_Icon_Scale_Land / Radar_Icon_Scale_Space multiply the icon
            // size in that mode.
@@ -2599,8 +2737,8 @@ void test_tactical_stage2() {
                 TacticalHudFrame f3 = f2;
                 f3.world.land = land;
                 hud.build(f3, ru, scaled_types);
-                bool scaled = false;  // 0.1 x radar size / 2 x the mode's scale
-                const float want = 0.05f * hud.radar_view().size.x * (land ? 3.0f : 2.0f);
+                bool scaled = false;  // 0.1 x radar size x the mode's scale
+                const float want = 0.1f * hud.radar_view().size.x * (land ? 3.0f : 2.0f);
                 for (uint32_t l = 0; l < kHudLayers; ++l)
                     for (const HudQuad& q : hud.draw_list().items(l, HudList::Alpha)) scaled = scaled || near2(q.max.x - q.min.x, want, 0.01f);
                 CHECK2(scaled);
@@ -2958,6 +3096,7 @@ int run_stage2_tests() {
 #endif
     test_hotkeys();
     test_wrap();
+    test_offset_render_lines();
     test_buttons();
     test_radar();
     test_markers();

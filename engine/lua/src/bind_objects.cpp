@@ -25,9 +25,9 @@
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/ascii.hpp"
-#include "alamo/core/profile.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
+#include "alamo/lua/ai_bridge.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/lua/players.hpp"
 #include "alamo/lua/presentation.hpp"
@@ -891,7 +891,6 @@ int g_find_all_with_hint(Call& c) {
 // objects; vm_internal.hpp member views): each entry that passes the filters gives a member view right after the
 // company's place in the walk [port order], with the company's owner and the entry type as its representative type.
 int g_find_all_objects_of_type(Call& c) {
-    ALAMO_PROFILE_SCOPE("lua.find_all");
     if (c.nargs < 1) return c.script_error_stop("FindAllObjectsOfType -- Expected a filter parameter.");
     const objects::GameObjectTypes* ty = types(c);
     ObjectFilter f;
@@ -916,18 +915,18 @@ int g_find_all_objects_of_type(Call& c) {
     const ObjectBridge* b = bridge(c);
     const bool members = st->mode() == objects::ModeKind::Galactic;
     int n = 0;
-    const auto all = st->all_objects();
-    for (size_t idx = all.size(); idx-- > 0;) {
-        const ObjectHandle h = all[idx];
-        if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
-        if (!st->alive(h)) continue;  // [port] killed, not yet flushed (see above)
+    // The newest-first walk (script_objects_newest_first) without its copy: pushing wrappers does not change the store.
+    const std::span<const ObjectHandle> all = st->all_objects();
+    for (size_t k = all.size(); k-- > 0;) {
+        const ObjectHandle h = all[k];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;  // [port] killed, not yet flushed
         if (f.have_owner && st->owner(h) != f.owner) continue;
         if (type_filters_pass(*ty, f, representative_type(c, b, h))) {
             detail::push_object(c.L, *c.vm, h);
             lua_rawseti(c.L, -2, ++n);
         }
         if (!members) continue;
-        const std::vector<TypeIndex> refs = ty->get_type_refs(st->type(h), objects::tags::Company_Units);
+        const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
         for (uint32_t i = 0; i < refs.size(); ++i) {
             if (refs[i] == objects::kNone || !type_filters_pass(*ty, f, refs[i])) continue;
             detail::push_member_view(c.L, *c.vm, h, i);
@@ -954,14 +953,16 @@ int find_first(Call& c) {
     const TypeIndex t = ty->raw().find(c.string(1));
     if (t == objects::kNone) return push_nil(c);
     const bool members = st->mode() == objects::ModeKind::Galactic;
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
-        if (!st->alive(h)) continue;
+    const std::span<const ObjectHandle> all = st->all_objects();  // newest first, as Find_All_Objects_Of_Type
+    for (size_t k = all.size(); k-- > 0;) {
+        const ObjectHandle h = all[k];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;
         if (st->type(h) == t) {
             detail::push_object(c.L, *c.vm, h);
             return 1;
         }
         if (!members) continue;
-        const std::vector<TypeIndex> refs = ty->get_type_refs(st->type(h), objects::tags::Company_Units);
+        const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
         for (uint32_t i = 0; i < refs.size(); ++i)
             if (refs[i] == t) {
                 detail::push_member_view(c.L, *c.vm, h, i);
@@ -1004,7 +1005,6 @@ int m_get_all_planets(Call& c) {
 // [port] Ownerless objects (owner -1) are in no player's list and never found; the player list is the owner ids; the
 // "allied or self" relation is !ObjectBridge::is_enemy (self always); without a player world no player is neutral.
 int g_find_nearest(Call& c) {
-    ALAMO_PROFILE_SCOPE("lua.find_nearest");
     if (c.nargs < 1 || c.nargs > 4)
         return c.script_error_stop("Find_Nearest - invalid number of parameters. Expected between 1 and 4, got %d.", c.nargs);
     objects::ObjectStore* st = store(c);
@@ -1059,10 +1059,7 @@ int g_find_nearest(Call& c) {
     ObjectHandle best{};
     int32_t best_owner = 0;
     double best_d = 0.0;
-    const auto all = st->all_objects();
-    for (size_t idx = all.size(); idx-- > 0;) {
-        const ObjectHandle h = all[idx];
-        if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
+    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
         if (h == self || !st->active(h)) continue;
         const int32_t q = st->owner(h);
         if (q < 0 || !st->has_behavior(h, unit_ai)) continue;
@@ -1410,7 +1407,14 @@ int m_is_selectable(Call& c) {
     return push_bool(c, store(c)->has_behavior(self_object(c), objects::beh::Selectable));
 }
 
-int m_is_transport(Call& c) { return push_bool(c, store(c)->has_behavior(self_object(c), objects::beh::Transport)); }
+// Is_Transport 0x57d3a0 [H]. An AI VM's host answers first (AiScriptHost::unit_is_transport: a galactic company).
+int m_is_transport(Call& c) {
+    if (AiScriptHost* h = c.vm && c.vm->owner ? ai_host(*c.vm->owner) : nullptr) {
+        const int r = h->unit_is_transport(self_object(c));
+        if (r >= 0) return push_bool(c, r != 0);
+    }
+    return push_bool(c, store(c)->has_behavior(self_object(c), objects::beh::Transport));
+}
 
 // Can_Move (0x5744a0): the coordinator accepts the unit and it is not movement-locked (A1_READINGS §28.9) [port: "accepts"
 // = has a locomotor that is not suspended, inferred].

@@ -172,6 +172,7 @@ struct Galaxy {
                   "<Hyperspace_Speed>1.0</Hyperspace_Speed></SpaceUnit>\n"
                   "<GroundInfantry Name=\"Trooper_T\"><CategoryMask>Infantry</CategoryMask>"
                   "<AI_Combat_Power>50</AI_Combat_Power><Affiliation>Rebel, Empire</Affiliation></GroundInfantry>\n"
+                  "<Container Name=\"Galactic_Fleet\"><Behavior>FLEET</Behavior></Container>\n"
                   "<SpaceUnit Name=\"Hero_Ship_T\"><CategoryMask>Frigate</CategoryMask><Is_Named_Hero>Yes</Is_Named_Hero>"
                   "<Hyperspace>Yes</Hyperspace><Hyperspace_Speed>1.0</Hyperspace_Speed></SpaceUnit>\n"
                   // P4 lua: a galactic saboteur hero and a unit with a Black Market gated unit ability.
@@ -905,6 +906,10 @@ void test_galactic_ops() {
                   "n2 = PA.Get_Contained_Object_Count() h1 = Fleet.Contains_Hero() h2 = PA.Contains_Hero() h3 = Tr.Contains_Hero() "
                   "hl = table.getn(Fleet.Get_Contained_Heroes()) hn = Fleet.Get_Contained_Heroes()[1] == Hero "
                   "ct = Fleet.Contains_Object_Type(Find_Object_Type('Hero_Ship_T'))") == "");
+    // A fleet's type is Galactic_Fleet (TR ChangeOwnerUtilities is_in_company: a unit in a fleet is in no company).
+    CHECK(run(vm, "ft = Fleet.Get_Type() == Find_Object_Type('Galactic_Fleet') "
+                  "co = F1.Get_Parent_Object().Get_Type() ~= Find_Object_Type('Galactic_Fleet')") == "");
+    CHECK(gtrue(vm, "ft") && !gtrue(vm, "co"));
     CHECK(gtrue(vm, "p1") && gtrue(vm, "l1") && gtrue(vm, "l2") && gtrue(vm, "l3") && gnum(vm, "n1") == 3.0 &&
           gnum(vm, "n2") == 2.0);
     CHECK(gtrue(vm, "h1") && gtrue(vm, "h2") && !gtrue(vm, "h3") && gnum(vm, "hl") == 1.0 && gtrue(vm, "hn") && gtrue(vm, "ct"));
@@ -1065,7 +1070,7 @@ void tune_special(galactic::GalacticRules& r, const objects::ObjectTypeDatabase&
     s.abilities = {halt};
     const uint32_t halter = raw.find("Halter_T");
     s.types[halter].abilities = {0};
-    s.types[halter].generic_hero = true;
+    s.types[halter].generic_hero = true;  // #1412: not queued for respawn when it departs (0x48eb10)
     galactic::BlackMarketItemDef a, b;
     a.name = "Halt_Tech";
     a.name_crc = galactic::special_name_crc(a.name);
@@ -1179,8 +1184,8 @@ uint64_t special_session() {
     CHECK(run(vm, "UFleet.Activate_Ability(ft) UFleet.Activate_Ability('frigate_t')") == "" && g.store->alive(h[0]));
     const SimRng before = g.sim_rng;
     CHECK(run(vm, "H1.Activate_Ability('Frigate_T')") == "");
-    CHECK(!g.store->alive(h[0]) && sim.planets()[0].halt_until > halted_before && sim.respawns_pending(0).size() == 1 &&
-          !(g.sim_rng == before));
+    CHECK(!g.store->alive(h[0]) && sim.planets()[0].halt_until > halted_before && sim.respawns_pending(0).empty() &&
+          !(g.sim_rng == before));  // #1412: generic Halter_T is not queued
 
     // Task forces: Land_Units / Activate_Ability only forward to the AI host, which fires the trigger itself (engine/ai):
     // the binding adds no second fire. Galactic Activate_Ability passes the argument's type name (any case in, the
@@ -1194,7 +1199,7 @@ uint64_t special_session() {
           gtrue(vm, "sf") && gtrue(vm, "tfn"));  // no return value (L1P4_LUA_GAPS 1.2 item 4)
     CHECK(ai.orders.size() == 3 && ai.orders[0] == AiTfOrder::LandUnits && ai.orders[1] == AiTfOrder::ActivateAbility &&
           ai.orders[2] == AiTfOrder::ActivateAbility && ai.abilities.size() == 2 && ai.abilities[0].empty() &&
-          ai.abilities[1] == "Halter_T" && g.store->alive(h[1]) && g.store->alive(h[2]) && sim.respawns_pending(0).size() == 1);
+          ai.abilities[1] == "Halter_T" && g.store->alive(h[1]) && g.store->alive(h[2]) && sim.respawns_pending(0).empty());
     // a2m t05 (A2M_T04_RE_ANSWERS Q4.1) [H]: Produce_Force's argument 1, when present (a Lua nil counts), must resolve to a
     // planet, else the script error stops the script with nothing created; argument 2, when present, must be a bool.
     {
@@ -1216,7 +1221,7 @@ uint64_t special_session() {
     // The fleet itself with a matching type name: every carried unit of that type (content order) tries its abilities -
     // both remaining saboteurs apply.
     CHECK(run(vm, "UFleet.Activate_Ability('HALTER_T')") == "");
-    CHECK(!g.store->alive(h[1]) && !g.store->alive(h[2]) && sim.respawns_pending(0).size() == 3);
+    CHECK(!g.store->alive(h[1]) && !g.store->alive(h[2]) && sim.respawns_pending(0).empty());  // #1412: generic heroes
     // A landed unit (on a surface) fires nothing ("is landed").
     vm.set_object_global("Landed", sim.planets()[0].surface.front());
     CHECK(run(vm, "Landed.Activate_Ability()") == "" && messages_with("is landed") == 1);
@@ -1316,7 +1321,7 @@ void test_company_member_views() {
     // the halter in the same fleet, which has the same ability, does not fire.
     CHECK(run(vm, "r = smuggler_transport.Activate_Ability() rn = (r == nil) gone = not sm.Is_Valid()") == "");
     CHECK(gtrue(vm, "rn") && gtrue(vm, "gone") && !g.store->alive(comp) && g.store->alive(hal) &&
-          sim.respawns_pending(0).size() == 1);
+          sim.respawns_pending(0).empty());  // #1412: a generic company is not queued (0x48eb10)
     CHECK(vm.errors().empty());
     for (const std::string& m : vm.messages())
         if (m.find("SCRIPT ERROR") != std::string::npos) {
@@ -1440,6 +1445,8 @@ public:
     std::map<int32_t, objects::ObjectHandle> targets;
     int32_t stage = -1;
     bool take_bonus = false;  // give_desire_bonus: status 42 (unfinished) when true
+    objects::ObjectHandle company{};  // unit_is_transport: 1 for this object, else no answer (#446)
+    int unit_is_transport(objects::ObjectHandle h) override { return company && h == company ? 1 : -1; }
     std::vector<std::pair<std::string, double>> bonuses;
     int32_t give_desire_bonus(int32_t, int32_t, std::string_view goal, objects::ObjectHandle, double, double seconds) override {
         if (!take_bonus) return -1;
@@ -1512,6 +1519,22 @@ void test_mcx8_t12() {
         vm.set_object_global("Unowned", g.store->create(sp));
         CHECK(run(vm, "o1 = Stray.Get_Owner() o2 = Unowned.Get_Owner() o3 = Frig.Get_Owner().Get_ID()") == "");
         CHECK(gnil(vm, "o1") && gnil(vm, "o2") && gnum(vm, "o3") == 0.0);
+    }
+
+    // #446 Is_Transport: the AI host answers first (a galactic company is its Company_Transport_Unit object in retail,
+    // 0x400f30), else the store's TRANSPORT behaviour decides.
+    {
+        objects::SpawnParams sp;
+        sp.type = g.raw.find("Trooper_T");
+        sp.owner = 0;
+        const objects::ObjectHandle trooper = g.store->create(sp);
+        vm.set_object_global("Trp", trooper);
+        CHECK(run(vm, "t1 = Trp.Is_Transport() t2 = Frig.Is_Transport()") == "");
+        CHECK(!gtrue(vm, "t1") && !gtrue(vm, "t2"));
+        ai.company = trooper;
+        CHECK(run(vm, "t1 = Trp.Is_Transport() t2 = Frig.Is_Transport()") == "");
+        CHECK(gtrue(vm, "t1") && !gtrue(vm, "t2"));
+        ai.company = {};
     }
 
     // StringCompare: the first two arguments; more are ignored.

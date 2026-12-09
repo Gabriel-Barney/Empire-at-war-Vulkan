@@ -288,11 +288,14 @@ if(_alamo_unknown)
   message(FATAL_ERROR "Links to alamo_* targets that no configured module defines: ${_alamo_unknown}. The module that defines it was configured without what that target needs: add those modules to the list, or use all.")
 endif()
 
-# Point every engine library / executable at the shared PCH. Done here, after all subdirectories, so no
-# module file needs to know about it. Targets that opted out (DISABLE_PRECOMPILE_HEADERS) or already have their own PCH stay.
-if(ALAMO_PCH)
-  _alamo_collect_targets(${CMAKE_CURRENT_SOURCE_DIR} _alamo_all_targets)
-  foreach(_t IN LISTS _alamo_all_targets)
+function(_alamo_apply_shared_pch)
+  if(NOT ALAMO_PCH OR NOT TARGET alamo_pch)
+    return()
+  endif()
+  foreach(_t IN LISTS ARGN)
+    if(NOT TARGET ${_t})
+      continue()
+    endif()
     get_target_property(_type ${_t} TYPE)
     get_target_property(_off ${_t} DISABLE_PRECOMPILE_HEADERS)
     get_target_property(_own ${_t} PRECOMPILE_HEADERS)
@@ -300,4 +303,27 @@ if(ALAMO_PCH)
       set_property(TARGET ${_t} PROPERTY PRECOMPILE_HEADERS_REUSE_FROM alamo_pch)
     endif()
   endforeach()
+endfunction()
+
+# Engine targets created in root-level deferred calls (cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} ...))
+# exist only after this file finishes; register them at their creation sites and apply the shared PCH in a final
+# deferred call from the top-level CMakeLists.txt.
+function(alamo_register_deferred_pch_targets)
+  set_property(GLOBAL APPEND PROPERTY ALAMO_DEFERRED_PCH_TARGETS ${ARGN})
+endfunction()
+
+function(alamo_apply_deferred_pch_targets)
+  get_property(_deferred GLOBAL PROPERTY ALAMO_DEFERRED_PCH_TARGETS)
+  if(_deferred)
+    list(REMOVE_DUPLICATES _deferred)
+    _alamo_apply_shared_pch(${_deferred})
+  endif()
+endfunction()
+
+# Point every engine library / executable created during add_subdirectory above at the shared PCH (deferred engine
+# targets register via alamo_register_deferred_pch_targets). Targets that opted out (DISABLE_PRECOMPILE_HEADERS) or
+# already have their own PCH stay.
+if(ALAMO_PCH)
+  _alamo_collect_targets(${CMAKE_CURRENT_SOURCE_DIR} _alamo_all_targets)
+  _alamo_apply_shared_pch(${_alamo_all_targets})
 endif()

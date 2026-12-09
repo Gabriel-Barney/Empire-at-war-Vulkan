@@ -19,6 +19,14 @@
 //     containment (unit -> fleet, fleet / surface unit / structure -> planet), fleets typed GALACTIC_FLEET.
 //   G lines for planets, C lines for players (credits / cap as f32 bits), X when an object leaves; O / G / C only on a
 //     change, except on keyframes (the first sample with objects, then every key_every mode frames).
+//
+// --queue-out FILE (open_queues, #1390): the galactic production queues in the "Q2QUEUES 1" side-file format of the
+// retail reader (legacy tools/probe_mod/q2_traces/README.md "Production queues", production.q2q), so tools/parity
+// reads the port's queues as it reads retail's:
+//   Q <global frame> <mode frame> <planet object id> <queue 0 ground / 1 space> <n>
+//     [<type index>:<player>:<start frame>:<frames>:<T f32>:<remaining f32>:<cost f32>:<tag>:<planet id>:<created id>]...
+//   one line per planet and queue when it changes, and every one on keyframes; type indices are the trace's T lines;
+//   tag = BuildEntry::serial; created id = 0x3FFFFF (unset, as in the retail captures). Then "E <reason>" and "end".
 #pragma once
 #include <cstdint>
 #include <fstream>
@@ -44,6 +52,8 @@ public:
     bool open(const std::string& path, const std::vector<std::pair<std::string, std::string>>& meta, uint32_t seed,
               std::string& err);
     bool is_open() const { return out_.is_open(); }
+    // Opens the production-queue side file (call after open()). False with `err` set when it cannot be written.
+    bool open_queues(const std::string& path, std::string& err);
     // The mode-frame-0 line, before the first tick: cycle fields only, no objects.
     void start(const alamo::galactic::GalacticSim& gs, uint32_t seed);
     // After a tick: the F / S lines and every object / planet / player line that changed.
@@ -53,6 +63,7 @@ public:
 
 private:
     uint32_t type_index(const alamo::galactic::GalacticSim& gs, uint32_t store_type);
+    void sample_queues(const alamo::galactic::GalacticSim& gs, const Sample& s, bool key);
 
     std::ofstream out_;
     std::string path_;
@@ -62,4 +73,7 @@ private:
     std::map<uint32_t, std::string> planets_;  // planet object id -> last G line
     std::map<uint32_t, std::string> players_;  // player index -> last C line
     std::map<uint32_t, std::string> types_;    // trace type index -> name (footer)
+    std::ofstream queues_out_;
+    std::string queues_path_;
+    std::map<std::pair<uint32_t, uint32_t>, std::string> queues_;  // (planet object id, queue) -> last Q line body
 };
