@@ -534,7 +534,9 @@ long check. Today a running check is not cancelled; the newest request waits for
 
 ## Performance goal
 
-Gabriel, 2026-10-30; later amended by the AI stagger rows above.
+Gabriel, 2026-10-30; later amended by the AI stagger rows above. Gabriel, 2026-12-08: the tick goal is every tick below
+16.7 ms, keeping 30 ticks/s: a tick is run between two frames on the main thread, so one longer than a 60 fps frame
+stutters even though the sim keeps time. The 33.3 ms limit stays the hard limit while that goal is worked towards.
 
 Use the cores better and keep large game or AI updates off single ticks (budget: tick p99 below 16.7 ms and no tick above 33.3 ms, `docs/SIMULATION.md`): measure
 first, then move long AI and pathing work to background jobs applied a fixed number of ticks later, parallelise serial

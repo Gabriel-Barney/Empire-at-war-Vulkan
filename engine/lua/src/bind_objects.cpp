@@ -915,15 +915,18 @@ int g_find_all_objects_of_type(Call& c) {
     const ObjectBridge* b = bridge(c);
     const bool members = st->mode() == objects::ModeKind::Galactic;
     int n = 0;
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
-        if (!st->alive(h)) continue;  // [port] killed, not yet flushed (see above)
+    // The newest-first walk (script_objects_newest_first) without its copy: pushing wrappers does not change the store.
+    const std::span<const ObjectHandle> all = st->all_objects();
+    for (size_t k = all.size(); k-- > 0;) {
+        const ObjectHandle h = all[k];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;  // [port] killed, not yet flushed
         if (f.have_owner && st->owner(h) != f.owner) continue;
         if (type_filters_pass(*ty, f, representative_type(c, b, h))) {
             detail::push_object(c.L, *c.vm, h);
             lua_rawseti(c.L, -2, ++n);
         }
         if (!members) continue;
-        const std::vector<TypeIndex> refs = ty->get_type_refs(st->type(h), objects::tags::Company_Units);
+        const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
         for (uint32_t i = 0; i < refs.size(); ++i) {
             if (refs[i] == objects::kNone || !type_filters_pass(*ty, f, refs[i])) continue;
             detail::push_member_view(c.L, *c.vm, h, i);
@@ -950,14 +953,16 @@ int find_first(Call& c) {
     const TypeIndex t = ty->raw().find(c.string(1));
     if (t == objects::kNone) return push_nil(c);
     const bool members = st->mode() == objects::ModeKind::Galactic;
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
-        if (!st->alive(h)) continue;
+    const std::span<const ObjectHandle> all = st->all_objects();  // newest first, as Find_All_Objects_Of_Type
+    for (size_t k = all.size(); k-- > 0;) {
+        const ObjectHandle h = all[k];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;
         if (st->type(h) == t) {
             detail::push_object(c.L, *c.vm, h);
             return 1;
         }
         if (!members) continue;
-        const std::vector<TypeIndex> refs = ty->get_type_refs(st->type(h), objects::tags::Company_Units);
+        const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
         for (uint32_t i = 0; i < refs.size(); ++i)
             if (refs[i] == t) {
                 detail::push_member_view(c.L, *c.vm, h, i);

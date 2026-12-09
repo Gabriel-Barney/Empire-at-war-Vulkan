@@ -799,7 +799,7 @@ uint32_t member_view_type(const LuaVm::Impl& vm, const Ud& ud) {
     const objects::GameObjectTypes* types = vm.host.types;
     const objects::ObjectHandle h = object_handle(ud);
     if (!st || !types || !st->exists(h)) return objects::kNone;
-    const std::vector<objects::TypeIndex> members = types->get_type_refs(st->type(h), objects::tags::Company_Units);
+    const std::span<const objects::TypeIndex> members = types->company_unit_refs(st->type(h));
     const uint32_t i = member_index(ud);
     return i < members.size() ? members[i] : objects::kNone;
 }

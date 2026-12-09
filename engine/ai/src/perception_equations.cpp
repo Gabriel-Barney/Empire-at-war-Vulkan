@@ -608,7 +608,14 @@ struct Evaluator {
                 const Equation& e = set.equation(n.ref);
                 if (!e.parsed || e.expr.empty()) return fail(EvalError::Function, x, i);
                 reseed(e.name);  // A2 tactical: the inner Evaluate reseeds the shared '#' state [M]
-                return eval(e.expr, e.expr.root, depth + 1, out);
+                struct Call {
+                    Evaluator* ev;
+                    const Expression* x;
+                    uint32_t depth;
+                } call{this, &e.expr, depth + 1};
+                return resolver.evaluate_function(
+                    ctx, n.ref, [](void* p, double& v) { const Call& c = *static_cast<Call*>(p); return c.ev->eval(*c.x, c.x->root, c.depth, v); },
+                    &call, out);
             }
             case Op::Script: {  // A2 stage 2: the resolver may run the Script_<File> evaluator
                 const std::span<const Param> params = std::span<const Param>(x.params).subspan(n.param_begin, n.param_count);

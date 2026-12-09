@@ -167,11 +167,19 @@ struct GalPp {
         rec_of_type.emplace(type, i);
         return i;
     }
+    // The free store's types, collected once per solve: Setup B asks this for every non-affiliated type of every team
+    // list, and free_units() walks every unit against every task force (a large mod's solve took 50-230 ms here).
     bool free_store_holds(uint32_t t) const {
-        for (const ObjectHandle u : w.free_units(player))
-            if (w.store.type(u) == t) return true;
-        return false;
+        if (!free_types_ready) {
+            for (const ObjectHandle u : w.free_units(player)) free_types.push_back(w.store.type(u));
+            std::sort(free_types.begin(), free_types.end());
+            free_types.erase(std::unique(free_types.begin(), free_types.end()), free_types.end());
+            free_types_ready = true;
+        }
+        return std::binary_search(free_types.begin(), free_types.end(), t);
     }
+    mutable std::vector<uint32_t> free_types;  // free_store_holds()
+    mutable bool free_types_ready = false;
     // A2k t02 (A2K_T02_RE_ANSWERS Q2(b)) [H]: P = AI_Combat_Power(T) x the hull fraction (0x396df0) of the chosen free
     // unit (`unit` = index into `units`; -1 = a produced unit, full hull).
     double power_eff(uint32_t r, int32_t unit) const {

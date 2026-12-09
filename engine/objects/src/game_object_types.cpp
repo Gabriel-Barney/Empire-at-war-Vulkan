@@ -804,8 +804,10 @@ bool GameObjectTypes::build(const ObjectTypeDatabase& raw, const FileProvider* p
         }
     }
     const Ids& I = ids();
+    company_unit_refs_.assign(n, {});
     for (TypeIndex t = 0; t < n; ++t) {
         if (!effective(t, I.company_units).items.empty()) ++stats_.companies;
+        for (std::string_view m : effective(t, I.company_units).items) company_unit_refs_[t].push_back(resolve_name(m));
         if (!effective(t, I.squadron_units).items.empty()) ++stats_.squadrons;
         if (have_hardpoints_) {
             const size_t listed = effective(t, I.hardpoints).items.size();

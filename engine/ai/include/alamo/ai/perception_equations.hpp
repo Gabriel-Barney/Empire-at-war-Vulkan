@@ -283,6 +283,15 @@ public:
         (void)out;
         return false;
     }
+    // `Function_<name>.Evaluate` (equation `ref`), after the evaluator reseeded '#' for it: `run(state, out)` evaluates
+    // it. Default: run it. A resolver may give a value it kept instead (GalacticSimTokenResolver: a FindTarget batch
+    // reuses a '#'-free function's value across the batch's equations), so it must be the value run would give.
+    using FunctionRun = bool (*)(void* state, double& out);
+    virtual bool evaluate_function(const EvalContext& ctx, uint32_t ref, FunctionRun run, void* state, double& out) const {
+        (void)ctx;
+        (void)ref;
+        return run(state, out);
+    }
 };
 
 enum class EvalError : uint8_t { None, Token, Function, Script, Recursion, Random, Empty, DivideByZero, Clamp };  // last two: A2 galactic

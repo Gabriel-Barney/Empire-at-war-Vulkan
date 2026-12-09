@@ -73,7 +73,10 @@ void GoalSystem::service(int64_t now) {
     now_ = now;
     if (pending_ready_ >= 0) {  // a slice's solves are in flight
         if (now < pending_ready_) return;
-        apply_pending();
+        {
+            ALAMO_PROFILE_SCOPE("ai.goals.pending");  // the slice's plan solves applied (ai.goals split)
+            apply_pending();
+        }
         if (std::exchange(pending_pass_done_, false)) {
             end_pass(now);
             return;
@@ -107,6 +110,7 @@ void GoalSystem::service(int64_t now) {
 }
 
 void GoalSystem::end_pass(int64_t now) {
+    ALAMO_PROFILE_SCOPE("ai.goals.end_pass");  // budget weights + commit (ai.goals split)
     hooks_->budget_weights();
     commit(now);
     const int32_t players = std::max(1, hooks_->quota_players());
