@@ -754,10 +754,6 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     // target, ai_stage_flood): one cache per (this AI player, target planet row) and level 0..5, rebuilt when more than
     // 10 x FPS frames old (stamp written before the build). Empty until first used; sized to the planet count.
     std::vector<std::array<SourceList, 6>> stage_lists;
-    bool stage_view_valid = false;
-    gal::PlayerView stage_view_cache;
-    void slice_begin() override { stage_view_valid = false; }
-    void slice_end() override { stage_view_valid = false; }
     const std::vector<PlanetIndex>& stage_list(PlanetIndex target, int level);
     // The flood's view inside a proposal slice: built at the slice's first rebuild and kept until slice_end(). The
     // slice does not change the galaxy, so every rebuild in it would build the same view (a slice that expires a
