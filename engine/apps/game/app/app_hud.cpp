@@ -228,9 +228,33 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
         // Orbiting heroes show only in their fleet's slot, as in the original (Gabriel, playtest 3, 2026-10-29).
         out.stacks.push_back(std::move(s));
     };
+    // #1477 / #1478 (0x2efb40 / 0x3f9370 [H]): retail's slot 0 is one slot however many fleets hold it, so the local
+    // player's idle slot-0 fleets here are one button (the first fleet's, units summed) instead of spilling into the
+    // free slots 1 and 2 until the zoom consolidation (#1022) merges them. Its click and drag carry every fleet.
+    Merged slot0;
+    std::vector<uint32_t> slot0_others;
+    std::string_view slot0_name;
     for (const galactic::FleetState& fl : g.fleets()) {
         if (!fl.alive || fl.planet != row || fl.contents.empty()) continue;
         const bool own = friendly(fl.owner);
+        if (fl.owner == me && fl.slot == 0 && !fl.moving) {
+            std::vector<objects::ObjectHandle> live;
+            for (const objects::ObjectHandle m : fl.contents)
+                if (st.alive(m)) {
+                    live.push_back(m);
+                    slot0.all_stealth = slot0.all_stealth && g.hidden(m);
+                }
+            if (live.empty()) continue;
+            const uint32_t fleet = st.alive(fl.object) ? static_cast<uint32_t>(st.id(fl.object)) : 0u;
+            slot0.live.insert(slot0.live.end(), live.begin(), live.end());
+            if (slot0.fleet == 0) {
+                slot0.fleet = fleet;
+                slot0_name = displayed_object_name(g, fl.object);
+            } else if (fleet != 0) {
+                slot0_others.push_back(fleet);
+            }
+            continue;
+        }
         if (!own && !fleet_presence) continue;
         std::vector<objects::ObjectHandle> live;
         bool all_stealth = true;
@@ -250,6 +274,13 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
         }
         // [port] #157: an own fleet's name (names are the player's own; other players' fleets show none)
         push_stack(fl.owner, own, live, all_stealth, fleet, fl.slot, fl.owner == me ? displayed_object_name(g, fl.object) : std::string_view{});
+    }
+    if (!slot0.live.empty()) {
+        push_stack(me, true, slot0.live, slot0.all_stealth, slot0.fleet, 0, slot0_name);
+        out.stacks.back().merged_fleets = std::move(slot0_others);
+        // selected when any of its fleets leads the selection
+        for (const uint32_t f : out.stacks.back().merged_fleets)
+            out.stacks.back().selected = out.stacks.back().selected || (!orders_.selection().empty() && orders_.selection().front() == f);
     }
     for (const auto& [owner, m] : merged) push_stack(owner, false, m.live, m.all_stealth, m.fleet, -1);
     for (const auto& [owner, n] : land) {

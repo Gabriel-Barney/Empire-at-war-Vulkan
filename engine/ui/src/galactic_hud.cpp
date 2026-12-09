@@ -419,6 +419,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
             sh.component = ci;
             sh.slot = slot_index;
             sh.fleet = st.fleet;
+            sh.merged_fleets = st.merged_fleets;
             sh.planet = p.planet;
             const std::string_view dd = cc.raw_value("DRAG_AND_DROP");
             sh.draggable = !st.land && !st.enemy && data::parse_flag_char(dd);
@@ -1547,6 +1548,15 @@ void GalacticHud::drag_update(const RoutedInput& routed, std::vector<commands::E
                 const size_t sent = out.size();
                 drop(&out, actions);
                 dropped = true;
+                // #1478 (0x3d02e0 / 0x3d1490 -> 0x3d5050 [H]): a slot-0 button's fleets merge into the dragged one before the
+                // drop's order, so the whole slot moves.
+                if (out.size() > sent && drag_.unit == 0) {
+                    std::vector<commands::EventData> merges;
+                    for (const uint32_t f : drag_.merged_fleets)
+                        if (f != 0 && f != drag_.fleet)
+                            merges.push_back(fleet_management_event(commands::kFleetMerge, drag_.fleet, f, commands::kNoObject));
+                    out.insert(out.begin() + static_cast<std::ptrdiff_t>(sent), merges.begin(), merges.end());
+                }
                 // #767: every unit the drop moved pops in at its new pad (0x3cf7d0 and the organiser drops set record
                 // +0x30 on each moved unit). Organiser and land-force drags only: a map pad drag is not traced.
                 if (out.size() > sent && drag_.unit != 0 && drag_.fleet_index < kMapFleetIndex) {
@@ -1585,6 +1595,7 @@ void GalacticHud::drag_update(const RoutedInput& routed, std::vector<commands::E
             drag_.icon = press_stack_.icon;
             drag_.layers = press_stack_.layers;
             drag_.tint = press_stack_.tint;
+            drag_.merged_fleets = press_stack_.merged_fleets;
         }
     }
     if (!drag_.active) return;
@@ -2368,7 +2379,9 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             // GALAXY_MAP_PRESENTATION §1 map fleet / land-forces button: left click selects that fleet [port: right = none].
             const StackHit* sh = stack_at(k.component, static_cast<float>(k.x), static_cast<float>(k.y));
             if (sh && sh->fleet != 0 && k.button == Button::Left) {  // [inferred] an empty slot oval: no click action
-                act(HudAction(hud_act::GalacticSelect{{sh->fleet}, k.button, k.shift, k.ctrl}, k.component,
+                std::vector<uint32_t> ids{sh->fleet};  // #1477: a slot-0 button selects every fleet it stands for
+                ids.insert(ids.end(), sh->merged_fleets.begin(), sh->merged_fleets.end());
+                act(HudAction(hud_act::GalacticSelect{std::move(ids), k.button, k.shift, k.ctrl}, k.component,
                               (*table_)[static_cast<size_t>(k.component)].name));
             }
             continue;
