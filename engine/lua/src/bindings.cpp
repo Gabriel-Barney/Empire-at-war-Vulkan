@@ -5,6 +5,7 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <unordered_map>
 
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/objects/game_object_types.hpp"
@@ -118,6 +119,12 @@ struct Registry {
     std::vector<uint32_t> parent;
     std::vector<detail::MethodSlot> slots;
     std::vector<std::map<std::string, uint32_t, std::less<>>> methods_by_class;  // lookup only
+    // per class, its methods and its ancestors' (the nearest class's slot): find_method's answer in one hash lookup
+    struct NameHash {
+        using is_transparent = void;
+        size_t operator()(std::string_view v) const { return std::hash<std::string_view>{}(v); }
+    };
+    std::vector<std::unordered_map<std::string, uint32_t, NameHash, std::equal_to<>>> resolved_by_class;
     std::vector<detail::ImplFn> global_fn;  // per table row (globals only)
     std::vector<detail::ModeGate> global_gate;  // per table row (globals only)
     std::map<std::string, uint32_t, std::less<>> global_rows;
@@ -158,6 +165,10 @@ struct Registry {
             if (methods_by_class[c].count(e.name)) continue;
             add_slot(detail::kNoBinding, c, e.name, e.fn);
         }
+        resolved_by_class.resize(classes.size());
+        for (uint32_t cls = 0; cls < classes.size(); ++cls)
+            for (uint32_t c = cls; c != detail::kNoClass && c < classes.size(); c = parent[c])
+                for (const auto& [name, slot] : methods_by_class[c]) resolved_by_class[cls].emplace(name, slot);  // nearest first
     }
     uint32_t id(std::string_view c) const {
         const auto it = std::lower_bound(classes.begin(), classes.end(), c);
@@ -286,11 +297,9 @@ const std::vector<MethodSlot>& method_slots() { return reg().slots; }
 
 uint32_t find_method(uint32_t cls, std::string_view name) {
     const Registry& r = reg();
-    for (uint32_t c = cls; c != kNoClass && c < r.classes.size(); c = r.parent[c]) {
-        const auto it = r.methods_by_class[c].find(name);
-        if (it != r.methods_by_class[c].end()) return it->second;
-    }
-    return kNoBinding;
+    if (cls == kNoClass || cls >= r.resolved_by_class.size()) return kNoBinding;
+    const auto it = r.resolved_by_class[cls].find(name);
+    return it != r.resolved_by_class[cls].end() ? it->second : kNoBinding;
 }
 
 ImplFn global_impl(uint32_t row) { return row < reg().global_fn.size() ? reg().global_fn[row] : nullptr; }
@@ -395,6 +404,7 @@ bool alive_in(const objects::ObjectStore* st, const Ud& ud) {
 
 const char kMetaKey[] = "alamo.meta";
 const char kObjCacheKey[] = "alamo.objcache";
+const char kGlobalNamesKey[] = "alamo.gnames";  // install_globals: the engine globals' names, row order
 const char kObjCacheParentKey[] = "alamo.objcache.parent";  // wave 2b: parent-mode wrappers (Get_Parent_Mode_Object)
 const char kTypeCacheKey[] = "alamo.typecache";
 const char kWrapCacheKey[] = "alamo.wrapcache";  // class id -> (key -> wrapper): players, plots, events, ...
@@ -660,20 +670,77 @@ void push_engine_userdata(lua_State* L, const Ud& ud) {
 }
 
 void install_globals(lua_State* L, LuaVm::Impl& /*vm*/, bool with_script) {
+    // The rows and their classes, worked out once (every VM start installs them: TR's control switches start ~20 AI
+    // VMs in a tick); installed in table order, as before.
+    struct Row {
+        uint32_t row = 0;
+        uint32_t cls = 0;
+    };
+    static const std::vector<Row> rows = [] {
+        std::vector<Row> out;
+        const auto table = binding_table();
+        for (uint32_t row = 0; row < table.size(); ++row) {
+            const BindingInfo& b = table[row];
+            if (b.kind != BindingKind::Global || is_host_value_global(b.name)) continue;
+            if (is_unregistered_global(b.name)) continue;
+            uint32_t cls = *b.cls ? class_id(b.cls) : cls_user_var();
+            for (const auto& [name, c] : kPortGlobalClasses)
+                if (name == b.name && class_id(c) != kNoClass) cls = class_id(c);
+            out.push_back({row, cls});
+        }
+        return out;
+    }();
     const auto table = binding_table();
-    for (uint32_t row = 0; row < table.size(); ++row) {
-        const BindingInfo& b = table[row];
-        if (b.kind != BindingKind::Global || is_host_value_global(b.name)) continue;
-        if (is_unregistered_global(b.name)) continue;
+    // A reinstall (with_script false: an object script instance taken again from the pool) keeps a global that still
+    // holds the same engine userdata (payload and metatable): putting a new one there changes nothing a script can see,
+    // and TR's story spawns attach hundreds of instances a tick.
+    if (!with_script) push_registry_table(L, kMetaKey);
+    const int meta = lua_gettop(L);
+    // A reinstall reads the names from a registry array (made at this VM's first reinstall): no name is hashed and
+    // looked up in the string table again.
+    int names = 0;
+    if (!with_script) {
+        push_registry_table(L, kGlobalNamesKey);
+        if (lua_type(L, -1) != LUA_TTABLE) {
+            lua_pop(L, 1);
+            lua_newtable(L);
+            for (size_t i = 0; i < rows.size(); ++i) {
+                lua_pushstring(L, table[rows[i].row].name);
+                lua_rawseti(L, -2, static_cast<int>(i + 1));
+            }
+            lua_pushstring(L, kGlobalNamesKey);
+            lua_pushvalue(L, -2);
+            lua_rawset(L, LUA_REGISTRYINDEX);
+        }
+        names = lua_gettop(L);
+    }
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const Row& r = rows[i];
         Ud ud;
-        ud.cls = *b.cls ? class_id(b.cls) : cls_user_var();
-        for (const auto& [name, cls] : kPortGlobalClasses)
-            if (name == b.name && class_id(cls) != kNoClass) ud.cls = class_id(cls);
-        ud.binding = row;
-        lua_pushstring(L, b.name);
+        ud.cls = r.cls;
+        ud.binding = r.row;
+        if (names) lua_rawgeti(L, names, static_cast<int>(i + 1));
+        else lua_pushstring(L, table[r.row].name);
+        if (!with_script) {
+            lua_pushvalue(L, -1);
+            lua_rawget(L, LUA_GLOBALSINDEX);
+            bool same = false;
+            if (lua_type(L, -1) == LUA_TUSERDATA && lua_getmetatable(L, -1)) {
+                const auto* old = static_cast<const Ud*>(lua_touserdata(L, -2));
+                same = lua_rawequal(L, -1, meta) && old->cls == ud.cls && old->binding == ud.binding && old->value == ud.value &&
+                       old->id == ud.id && old->reserved == ud.reserved;
+                lua_pop(L, 1);  // the metatable
+            }
+            lua_pop(L, 1);  // the old value
+            if (same) {
+                lua_pop(L, 1);  // the name
+                continue;
+            }
+        }
         push_engine_userdata(L, ud);
         lua_rawset(L, LUA_GLOBALSINDEX);
     }
+    if (!with_script) lua_pop(L, 2);  // the names and the metatable table
     if (!with_script) return;
     Ud script;
     script.cls = cls_script();

@@ -153,6 +153,22 @@ uint32_t GalacticRules::find_difficulty(std::string_view name) const {
 }
 
 uint32_t GalacticRules::find_type(std::string_view name) const {
+    // Thrawn's Revenge: ~1,500 story buildable rewards a minute, each a scan of thousands of names (~20 us).
+    if (type_names) {
+        uint32_t hit = kNoIndex;
+        {
+            std::lock_guard<std::mutex> lock(type_names->mu);
+            if (type_names->count != types.size()) {
+                type_names->first.clear();
+                for (size_t i = 0; i < types.size(); ++i)
+                    type_names->first.try_emplace(ascii_upper(types[i].name), static_cast<uint32_t>(i));
+                type_names->count = types.size();
+            }
+            const auto it = type_names->first.find(ascii_upper(name));
+            if (it != type_names->first.end()) hit = it->second;
+        }
+        if (hit < types.size() && ascii_iequals(types[hit].name, name)) return hit;
+    }
     for (size_t i = 0; i < types.size(); ++i)
         if (ascii_iequals(types[i].name, name)) return static_cast<uint32_t>(i);
     return kNoIndex;

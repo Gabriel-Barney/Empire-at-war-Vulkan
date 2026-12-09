@@ -36,6 +36,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -862,9 +863,24 @@ public:
         std::vector<std::pair<int32_t, std::vector<uint32_t>>> production;
         // per player: its always-on spy holders (planets it owns, its live objects at every planet)
         std::vector<std::pair<int32_t, std::vector<AutoSpyHolder>>> auto_spy;
-        // per planet: the planet-local production ability indices (its type's, its owner's holders there), each once;
-        // an AI plan solve asks production_bonus for every candidate type at every source planet
-        std::vector<std::pair<PlanetIndex, std::vector<uint32_t>>> local_production;
+        // per planet (indexed by it; ready once filled): the planet-local production ability indices (its type's, its
+        // owner's holders there), each once; an AI plan solve asks production_bonus for every candidate type at every
+        // source planet
+        std::vector<std::vector<uint32_t>> local_production;
+        std::vector<uint8_t> local_ready;
+        // per (player, type, time): the player-wide part of production_bonus: the largest value per stacking category,
+        // and the bonus it gives alone (no planet-local record)
+        struct PlayerBonus {
+            std::vector<std::pair<int32_t, float>> cats;
+            float alone = 0.0f;
+        };
+        std::unordered_map<uint64_t, PlayerBonus> player_bonus;
+        // the last build_time_for (player, planet, type) and its value: a solve's can-build check asks it and its
+        // estimate asks it again at once
+        uint64_t build_time_key = ~uint64_t{0};
+        float build_time = 0.0f;
+        // per type: its Required_Special_Structures sorted (build_time_for's factory count at every source planet)
+        std::unordered_map<uint32_t, std::vector<uint32_t>> sorted_required;
     };
     class QueryScan {
     public:
@@ -878,7 +894,10 @@ public:
         std::unique_ptr<QueryMemo> memo_;  // set when this scope is the outermost
     };
     bool pays_as_you_go(int32_t player) const;
-    PlayerView player_view(int32_t player) const;
+    // `for_path`: the view only feeds the path rules (find_fleet_path, the AI floods), which read the local visibility
+    // mask only for a human or AI-less mover (PlayerView::is_passable): for any other the mask's auto-spy scan is skipped
+    // and ownership_visible / local_orbit_visible stay empty.
+    PlayerView player_view(int32_t player, bool for_path = false) const;
 
     // ---- A2 galactic: hooks for the galactic AI (src/ai_hooks.cpp) ---------------------------------------
     // Income tick listeners (IncomeTick above). Called from update() (serial) on the fiscal-cycle frame, inside the
@@ -1092,6 +1111,9 @@ public:
     ObjectHandle container_of(ObjectHandle object) const;
     std::vector<ObjectHandle> contents_of(ObjectHandle object) const;
     uint32_t fleet_containing(ObjectHandle unit) const;  // live fleet whose contents hold `unit`, kNoFleet if none
+    // The same answer between sim steps, where a unit sits in one fleet at most: the fleets of `owner` (the unit's owner,
+    // nearly always its fleet's) are searched first, so most fleets are passed over on their owner.
+    uint32_t fleet_containing(ObjectHandle unit, int32_t owner) const;
 
     // ---- P4 sim: FoC galactic special systems (src/special_systems.cpp; overview in special_systems.hpp) ---------------
     // Hero trigger (P4 6.1): every Ground_Activated ability of the unit's type, list order ("apply all"); accept and
@@ -1254,7 +1276,7 @@ public:
     uint32_t representative_type(ObjectHandle object) const;
     int32_t surface_forces(PlanetIndex planet) const;       // 0x3f9530 [M]: live surface units, any owner
     // Buildability 0x2804d0 in the SG 1.3 order. check_credits: step 6 for players with Is_Human (+0x62 [M]).
-    BuildCheck build_check(int32_t player, PlanetIndex planet, uint32_t type, bool check_credits = false) const;
+    BuildCheck build_check(int32_t player, PlanetIndex planet, uint32_t type, bool check_credits = false, bool cost_last = false) const;
     int32_t built_count(int32_t player, uint32_t type) const;  // step 22 count (0x281c70: + containers listing `type`)
     int32_t live_count(int32_t player, uint32_t type) const;   // step 23 live count (0x281df0)
     int32_t max_tech_level(int32_t player) const;
@@ -1550,6 +1572,10 @@ private:
     const TypeSpecial& special_type(ObjectHandle h) const;
     // QueryScan's memo (null outside a scope): not saved, not hashed.
     mutable QueryMemo* query_memo_ = nullptr;
+    // collect_auto_spy: per type of rules_, 1 when it has an auto-spy mask (start() builds it from the rules; empty: no
+    // type is skipped). Derived from the rules: not saved, not hashed.
+    std::vector<uint8_t> auto_spy_types_;
+    float build_time_compute(int32_t player, PlanetIndex planet, uint32_t type) const;  // build_time_for, not memoised
     // The galaxy-wide production abilities (special().production indices, each once) of `player`'s holders: the planets it
     // owns, its live objects at every planet and in every fleet. production_bonus's player-wide part; memoised in a scope.
     void collect_player_production(int32_t player, std::vector<uint32_t>& out) const;
@@ -1622,6 +1648,7 @@ private:
     std::vector<PlanetState> planets_;
     std::vector<FleetState> fleets_;
     std::vector<uint32_t> fleet_by_slot_;   // store slot -> fleet index (kNoFleet)
+    std::vector<uint32_t> live_fleets_;     // the alive fleets' indices, ascending (fleet_containing walks these)
     bool starting_join_ = false;  // #1022: GalacticSetup::starting_ships_join while start() creates the starting forces (not saved)
     bool slot_choices_ = false;  // a command chose a slot or a destination slot: hashed in the "FSL1" tail from then on
     std::vector<PlanetIndex> planet_by_slot_;  // store slot -> planet row

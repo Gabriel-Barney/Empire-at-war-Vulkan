@@ -72,6 +72,9 @@ public:
     size_t pooled(uint32_t plan) const;
     size_t vms_created() const { return created_; }
 
+    // `files` behind this runtime's read cache (the provider its VMs read through), or `files` itself when the cache
+    // serves another provider.
+    const FileProvider* cached_files(const FileProvider* files) const;
     // A fresh VM running `chunk` (a whole script file) with `name`; prepare() applied first.
     std::unique_ptr<lua::LuaVm> make_vm(const std::string& name, const std::string& chunk, const std::string& chunk_name,
                                         std::string* err);

@@ -172,8 +172,12 @@ void GalacticSim::collect_auto_spy(int32_t player, std::vector<AutoSpyHolder>& o
         }
         out.push_back(AutoSpyHolder{m, at, r});
     };
+    // auto_spy_types_ (start()): an object of a type with no mask is skipped before its owner is read
     const auto obj = [&](ObjectHandle h, PlanetIndex at) {
-        if (store_->alive(h) && store_->owner(h) == player) consider(static_cast<uint32_t>(store_->type(h)), at);
+        if (!store_->alive(h)) return;
+        const auto t = static_cast<uint32_t>(store_->type(h));
+        if (t < auto_spy_types_.size() && !auto_spy_types_[t]) return;  // consider() would drop it
+        if (store_->owner(h) == player) consider(t, at);
     };
     for (PlanetIndex q = 0; q < planets_.size(); ++q) {
         const PlanetState& d = planets_[q];

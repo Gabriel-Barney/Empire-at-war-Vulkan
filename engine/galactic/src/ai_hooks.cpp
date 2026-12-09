@@ -58,7 +58,8 @@ RejectReason GalacticSim::can_enqueue(int32_t player, PlanetIndex planet, uint32
 bool GalacticSim::buildable(PlanetIndex planet, int32_t player, uint32_t type) const {
     if (!valid_player(player) || !valid_planet(planet) || type >= rules_->types.size()) return false;
     const TypeInfo& t = rules_->types[type];
-    return t.build_cost >= 1 && queue_kind_of(t) >= 0 && build_check(player, planet, type, false).ok;  // OI galactic: SG 1.3
+    // only ok is read: the cost step last (build_check's cost_last), after the cheap refusals
+    return t.build_cost >= 1 && queue_kind_of(t) >= 0 && build_check(player, planet, type, false, true).ok;  // OI galactic: SG 1.3
 }
 
 std::vector<uint32_t> GalacticSim::buildable(PlanetIndex planet, int32_t player) const {

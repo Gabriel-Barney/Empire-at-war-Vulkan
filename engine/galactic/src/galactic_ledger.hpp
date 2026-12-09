@@ -19,6 +19,7 @@
     CHECKED(store_, "the session's object store (restored first): handles are saved as object ids") \
     REBUILT(rng_, "the session's random stream (saved by the session)") \
     DERIVED(query_memo_, "QueryScan scratch: null outside a scope of const queries") \
+    DERIVED(auto_spy_types_, "from the rules in start(): which types collect_auto_spy considers (empty: all)") \
     REBUILT(pf_, "the host's ParallelFor") \
     CHECKED(map_, "start(): write() stores the route count, read() refuses another") \
     REBUILT(graph_, "start(): the planet graph of the map") \
@@ -26,6 +27,7 @@
     SAVED(relations_, hashed) \
     SAVED(planets_, hashed) \
     SAVED(fleets_, hashed) \
+    DERIVED(live_fleets_, "the alive fleets, ascending: create_fleet / kill_fleet / start() / read()") \
     DERIVED(fleet_by_slot_, "from the restored fleet handles (read())") \
     SAVED(slot_choices_, unhashed) \
     DERIVED(starting_join_, "#1022: true only inside start()'s starting-forces loop") \

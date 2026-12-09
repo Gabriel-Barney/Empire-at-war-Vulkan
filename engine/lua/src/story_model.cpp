@@ -110,6 +110,24 @@ bool list_has(const std::vector<std::string>& list, std::string_view name) {
         if (ascii_iequals(s, name)) return true;
     return false;
 }
+// list_has(name_list(s), name) without the list: each entry of s compared in place (ascii_iequals ignores the case
+// name_list's upper-casing removes).
+bool text_list_has(std::string_view s, std::string_view name) {
+    while (!s.empty()) {
+        while (!s.empty() && is_sep(s.front())) s.remove_prefix(1);
+        size_t n = 0;
+        while (n < s.size() && !is_sep(s[n])) ++n;
+        if (n && ascii_iequals(s.substr(0, n), name)) return true;
+        s.remove_prefix(n);
+    }
+    return false;
+}
+// name_list(s).empty() without the list
+bool text_list_empty(std::string_view s) {
+    for (const char c : s)
+        if (!is_sep(c)) return false;
+    return true;
+}
 
 // Event parameter (from XML or Lua) against a pushed parameter (generic rule).
 bool param_matches(const StoryParam& want, const StoryParam& got) {
@@ -415,6 +433,7 @@ uint32_t StoryModel::add_plot(std::string_view plot_name, std::string_view xml, 
     for (const uint32_t e : plot.walk)
         if (plot.events[e].in_table) walk_in_table.push_back(e);
     plot.walk.swap(walk_in_table);
+    for (const uint32_t e : plot.walk) plot.walk_by_type[plot.events[e].type].push_back(e);
     // Prereq groups (Compute_Dependants 0x452d70): names resolve inside this plot; unknown names are
     // dropped from their group; dependants are appended in table-walk order.
     for (const uint32_t e : plot.walk) {
@@ -1075,10 +1094,10 @@ bool StoryModel::evaluate(uint32_t p, uint32_t e, std::string_view type, const S
         return level != st.seen_level;
     }
     if (type == "STORY_AI_NOTIFICATION") {
-        if (!list_has(name_list(text_at(ep, 1)), n.name)) return false;
-        const std::vector<std::string> objects = name_list(text_at(ep, 0));
-        return n.has_object ? list_has(objects, n.params.empty() ? std::string_view() : std::string_view(n.params[0].text))
-                            : objects.empty();
+        if (!text_list_has(text_at(ep, 1), n.name)) return false;  // Story_Event runs this for every event: no lists built
+        const std::string_view objects = text_at(ep, 0);
+        return n.has_object ? text_list_has(objects, n.params.empty() ? std::string_view() : std::string_view(n.params[0].text))
+                            : text_list_empty(objects);
     }
     if (type == "STORY_DESTROY" || type == "STORY_TACTICAL_DESTROY") {
         // Wave 2b, StoryEventDestroyClass (§4.5, 0x454780): Param1 = destroyed type names, each with a counter (1, or
@@ -1161,9 +1180,16 @@ StoryNotification ai_notification(std::string_view name, std::string_view object
 }
 }  // namespace
 
+const std::vector<uint32_t>& StoryModel::walk_of(uint32_t p, std::string_view type) const {
+    static const std::vector<uint32_t> none;
+    const auto it = plots_[p].walk_by_type.find(type);
+    return it == plots_[p].walk_by_type.end() ? none : it->second;
+}
+
 void StoryModel::dispatch_in(uint32_t p, const std::string& type, const StoryNotification& n) {
     if (p >= plots_.size() || !plots_[p].active || !plots_[p].in_table) return;
-    const std::vector<uint32_t> walk = plots_[p].walk;
+    // the walk's events of this type, in walk order (a copy: a fire may rebuild the plot's lists)
+    const std::vector<uint32_t> walk = walk_of(p, type);
     for (const uint32_t e : walk) {
         if (plots_[p].events[e].type != type || !gated(p, e)) continue;
         if (!evaluate(p, e, type, n)) continue;
@@ -1383,7 +1409,7 @@ uint32_t StoryModel::poll(std::string_view type_in, const std::function<bool(con
     const size_t before = fired_.size();
     for (const uint32_t p : plot_walk_) {
         if (!plots_[p].active) continue;
-        const std::vector<uint32_t> walk = plots_[p].walk;
+        const std::vector<uint32_t> walk = walk_of(p, type);
         for (const uint32_t e : walk) {
             if (plots_[p].events[e].type != type || !gated(p, e)) continue;
             if (match(plots_[p].events[e])) fire(p, e);
@@ -1403,7 +1429,7 @@ void StoryModel::set_clock(uint32_t frame, double seconds, bool paused) {
 void StoryModel::service_elapsed() {
     for (const uint32_t p : plot_walk_) {
         if (!plots_[p].active) continue;
-        const std::vector<uint32_t> walk = plots_[p].walk;
+        const std::vector<uint32_t> walk = walk_of(p, "STORY_ELAPSED");
         for (const uint32_t e : walk) {
             if (plots_[p].events[e].type != "STORY_ELAPSED" || !gated(p, e)) continue;
             if (tick_timer(plots_[p].state[e], parse_float(text_at(plots_[p].events[e].event_params, 0), 0.0))) fire(p, e);
@@ -1453,7 +1479,7 @@ void StoryModel::service_plot(uint32_t p) {
 void StoryModel::service_objective_timeouts() {
     for (const uint32_t p : plot_walk_) {
         if (!plots_[p].active) continue;
-        const std::vector<uint32_t> walk = plots_[p].walk;
+        const std::vector<uint32_t> walk = walk_of(p, "STORY_OBJECTIVE_TIMEOUT");
         for (const uint32_t e : walk) {
             if (plots_[p].events[e].type != "STORY_OBJECTIVE_TIMEOUT" || !gated(p, e)) continue;
             if (tick_timer(plots_[p].state[e], parse_float(text_at(plots_[p].events[e].event_params, 0), 0.0))) fire(p, e);

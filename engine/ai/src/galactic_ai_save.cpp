@@ -99,10 +99,6 @@ public:
         h_.str(v);
         return *this;
     }
-    HashWriter& raw(std::span<const uint8_t> b) {  // #152: bytes as they are (a ByteWriter image of the same calls)
-        h_.bytes(b.data(), b.size());
-        return *this;
-    }
 
 private:
     StateHasher& h_;
@@ -364,25 +360,34 @@ void GalacticSimTokenResolver::write(ByteWriter& w) const {
     visit_saved(w);
 }
 
-void GalacticSimTokenResolver::build_crc_image(const CacheKey& k, Entry& e) {
-    ByteWriter b;
-    put_cache_entry(b, k, e);
-    e.crc_image.assign(b.bytes().begin(), b.bytes().end());
+uint64_t GalacticSimTokenResolver::entry_digest(const CacheKey& k, const Entry& e) {
+    StateHasher eh;
+    HashWriter hw(eh);
+    put_cache_entry(hw, k, e);
+    return eh.digest();
+}
+
+void GalacticSimTokenResolver::build_crc_digest(const CacheKey& k, Entry& e) {
+    e.crc_digest = entry_digest(k, e);
+    e.crc_ready = true;
 }
 
 void GalacticSimTokenResolver::prepare_hash(const ParallelFor& pf) const {
-    // The entries stored since the last hash, gathered under the lock; their images are then built on the fan-out
-    // without it (a nested fan-out must not hold a mutex: job_system.hpp DEADLOCK RULE). The hash runs at the end of
-    // a tick, when nothing stores, and each range writes only its own entries' images.
+    // The entries stored since the last call, taken under the lock; their digests are then built on the fan-out
+    // without it (a nested fan-out must not hold a mutex: job_system.hpp DEADLOCK RULE). The callers run between the
+    // world's evaluations (the frame's start, the hash at the end of a tick), when nothing stores, and each range writes
+    // only its own entries' digests (the list is made unique first).
     std::vector<std::pair<const CacheKey*, Entry*>> dirty;
     {
         std::lock_guard<std::shared_mutex> lock(mu_);
-        for (auto& [k, e] : cache_)
-            if (e.crc_image.empty()) dirty.emplace_back(&k, &e);
+        dirty.swap(dirty_);
     }
-    constexpr uint32_t kGrain = 256;  // entries per range: an image is a few hundred bytes
+    if (dirty.empty()) return;
+    std::sort(dirty.begin(), dirty.end());
+    dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
+    constexpr uint32_t kGrain = 256;  // entries per range: an entry is a few hundred bytes
     pf(static_cast<uint32_t>(dirty.size()), kGrain, [&dirty](uint32_t b, uint32_t e) {
-        for (uint32_t i = b; i < e; ++i) build_crc_image(*dirty[i].first, *dirty[i].second);
+        for (uint32_t i = b; i < e; ++i) build_crc_digest(*dirty[i].first, *dirty[i].second);
     });
 }
 
@@ -406,15 +411,22 @@ void GalacticSimTokenResolver::visit_saved(W& w) const {
     for (const uint8_t x : last_battle_) w.u8(x);
     std::lock_guard<std::shared_mutex> lock(mu_);
     w.u32(static_cast<uint32_t>(cache_.size()));
+    if constexpr (kEntryImages) {  // #152: the digests prepare_hash has not built yet, here, under mu_
+        for (const auto& [k, e] : dirty_)
+            if (!e->crc_ready) build_crc_digest(*k, *e);
+        dirty_.clear();
+    }
     for (auto& [k, e] : cache_) {  // cache_ is mutable: the images are built here, under mu_
-        if constexpr (kEntryImages) {  // #152: the entry's bytes, formatted once per store (the lock is held)
-            if (e.crc_image.empty()) build_crc_image(k, e);  // prepare_hash built them, when it ran
-            w.raw(e.crc_image);
+        if constexpr (kEntryImages) {  // #152: the entry's digest, built once per store (the lock is held)
+            if (!e.crc_ready) build_crc_digest(k, e);  // none left after the list above
+            w.u64(e.crc_digest);
+        } else if constexpr (kHashing<W>) {  // hash_full: the same digest, formatted again
+            w.u64(entry_digest(k, e));
         } else {
             put_cache_entry(w, k, e);
         }
     }
-    save_only(w, hits_);  // a statistic (cache_hits)
+    save_only(w, hits_.load(std::memory_order_relaxed));  // a statistic (cache_hits)
     // version 2
     w.i32(logic_frame_);
     for (const std::vector<int32_t>& s : player_stamps_) {
@@ -469,13 +481,19 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
         k.inst = r.i32();
         k.self = r.i32();
         k.params = r.str();
+        k.rehash();
         Entry e;
         e.value = r.f64();
         e.stamp = r.i32();
         e.params.resize(save::count(r, 18));
         for (Param& p : e.params)
             if (!get_param(r, p)) break;
-        if (!cache.empty() && !(cache.rbegin()->first < k)) r.fail();
+        // the saved order is the cache's; a save from before the hashed order loads too (each key placed in order), a
+        // repeated key does not
+        if (!cache.empty() && !CacheLess{}(cache.rbegin()->first, k)) {
+            if (!cache.emplace(std::move(k), std::move(e)).second) r.fail();
+            continue;
+        }
         cache.emplace_hint(cache.end(), std::move(k), std::move(e));
     }
     const uint64_t hits = r.u64();
@@ -532,7 +550,11 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
     else build_neighbours();
     std::lock_guard<std::shared_mutex> lock(mu_);
     cache_ = std::move(cache);
-    hits_ = hits;
+    index_all();  // its nodes were the old cache's
+    dirty_.clear();  // a loaded entry has no image yet: every one is dirty
+    dirty_.reserve(cache_.size());
+    for (auto& [k, e] : cache_) dirty_.emplace_back(&k, &e);
+    hits_.store(hits, std::memory_order_relaxed);
     return true;
 }
 

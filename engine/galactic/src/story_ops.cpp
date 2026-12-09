@@ -13,9 +13,20 @@ namespace alamo::galactic {
 
 uint32_t GalacticSim::fleet_containing(ObjectHandle unit) const {
     if (!unit) return kNoFleet;
-    for (uint32_t i = 0; i < fleets_.size(); ++i)
-        if (fleets_[i].alive && std::find(fleets_[i].contents.begin(), fleets_[i].contents.end(), unit) != fleets_[i].contents.end())
-            return i;
+    for (const uint32_t i : live_fleets_)  // the alive fleets in index order: the first that holds the unit
+        if (std::find(fleets_[i].contents.begin(), fleets_[i].contents.end(), unit) != fleets_[i].contents.end()) return i;
+    return kNoFleet;
+}
+
+uint32_t GalacticSim::fleet_containing(ObjectHandle unit, int32_t owner) const {
+    if (!unit) return kNoFleet;
+    const auto holds = [&](uint32_t i) {
+        return std::find(fleets_[i].contents.begin(), fleets_[i].contents.end(), unit) != fleets_[i].contents.end();
+    };
+    for (const uint32_t i : live_fleets_)
+        if (fleets_[i].owner == owner && holds(i)) return i;
+    for (const uint32_t i : live_fleets_)
+        if (fleets_[i].owner != owner && holds(i)) return i;
     return kNoFleet;
 }
 

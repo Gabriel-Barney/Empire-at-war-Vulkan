@@ -576,6 +576,9 @@ bool GalacticSim::read(ByteReader& r) {
     events_ = std::move(events);
     // Rebuilt caches: store slot -> fleet / planet (creation order, so a reused slot maps to the newest fleet as
     // create_fleet left it), the per-tick owner derivation scratch, the spawn payload latch.
+    live_fleets_.clear();
+    for (uint32_t i = 0; i < fleets_.size(); ++i)
+        if (fleets_[i].alive) live_fleets_.push_back(i);
     fleet_by_slot_.clear();
     for (uint32_t i = 0; i < fleets_.size(); ++i) {
         const ObjectHandle h = fleets_[i].object;

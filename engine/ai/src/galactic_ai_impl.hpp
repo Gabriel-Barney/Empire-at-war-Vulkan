@@ -7,10 +7,12 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "alamo/ai/ai_context.hpp"
@@ -466,6 +468,10 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     bool script_evaluate(const EvalContext& c, std::string_view name, std::span<const Param> params, double& out);
     std::vector<ObjectHandle> player_units(int32_t p) const;
     uint32_t fleet_of_unit(ObjectHandle u) const;
+    // [port] while set: fleet_of_unit's answers (sim.fleet_containing's: the first alive fleet holding the unit), taken
+    // once while no fleet changes (auto_land_free_units, which asks for every free unit; Thrawn's Revenge: hundreds of
+    // fleets). Null: ask the sim.
+    const std::unordered_map<uint64_t, uint32_t>* fleet_memo = nullptr;
     PlanetIndex planet_of_unit(ObjectHandle u) const;
     bool on_surface(ObjectHandle u) const { return fleet_of_unit(u) == gal::kNoFleet && planet_of_unit(u) != kInvalidPlanet; }
     bool tf_owns(ObjectHandle u) const;
@@ -492,6 +498,9 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // the path finder's node order as a rank per planet row (galactic_ai.cpp); rebuilt lazily (static data).
     std::vector<uint32_t> node_rank;
     std::span<const uint32_t> planet_node_rank();
+    // ai_stage_flood's adjacency in that node order, built with node_rank (static data).
+    StageAdjacency stage_adj;
+    const StageAdjacency& stage_adjacency();
     bool can_build_at(int32_t player, uint32_t type, PlanetIndex p) const { return galactic_ai_can_build(sim, player, type, p); }
     // Ground structure slots (A2 f t01): the slot max 0x372740 = planet data +0x230, seeded from the planet type's
     // Special_Structures_Land (+0x92C) (AI_GALACTIC_TOKENS MaxStructureSlots, STRATEGIC_GAPS §1 step 18) [H];
@@ -746,6 +755,16 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     // 10 x FPS frames old (stamp written before the build). Empty until first used; sized to the planet count.
     std::vector<std::array<SourceList, 6>> stage_lists;
     const std::vector<PlanetIndex>& stage_list(PlanetIndex target, int level);
+    // The flood's view inside a proposal slice: built at the slice's first rebuild and kept until slice_end(). The
+    // slice does not change the galaxy, so every rebuild in it would build the same view (a slice that expires a
+    // whole level's lists rebuilds hundreds). Outside a slice every rebuild builds its own.
+    bool in_slice = false;
+    std::optional<gal::PlayerView> slice_view;
+    void slice_begin() override { in_slice = true; }
+    void slice_end() override {
+        in_slice = false;
+        slice_view.reset();
+    }
     // Slot 6 (0x664450) with no exclude / include list: level 4 -> the target; level > 5 or an empty list -> none
     // (kInvalidPlanet); else list[0].
     PlanetIndex stage_of(PlanetIndex target, int level);
