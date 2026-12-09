@@ -21,11 +21,15 @@ class FontCache;
 namespace alamo_game_app {
 
 struct FrameTimes {  // one host frame, ms
-    float frame = 0;    // frame start to the next frame start (includes the frame cap and the window pump)
-    float sim = 0;      // step_sim: ticks + post-tick snapshot captures
-    float prepare = 0;  // world view prepare (interpolation, instances, particles) wherever it ran
-    float render = 0;   // render_frame
-    float wait = 0;     // inside render_frame: frame-slot fence + swapchain acquire + present
+    float frame = 0;         // frame start to the next frame start (includes the frame cap and the window pump)
+    float sim = 0;           // step_sim: ticks + post-tick snapshot captures
+    float prepare = 0;       // world view prepare (interpolation, instances, particles) wherever it ran
+    float world_render = 0;  // gpu_.renderer.render
+    float hud_feed = 0;      // build_galactic_hud / build_tactical_hud
+    float hud_build = 0;     // ui_.galactic_hud.build
+    float hud_record = 0;    // gpu_.hud.record
+    float render = 0;        // render_frame
+    float wait = 0;          // inside render_frame: frame-slot fence + swapchain acquire + present
 };
 
 class FrameOverlay {

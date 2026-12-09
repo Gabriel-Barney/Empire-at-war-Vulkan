@@ -1,7 +1,9 @@
 #include "alamo/tactical/movement/space_path.hpp"
+#include "alamo/core/profile.hpp"
 #include "alamo/core/sim_crc.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -128,11 +130,60 @@ void SpaceOccupancy::make_pieces(Track& tr) {
 
 uint32_t SpaceOccupancy::query_static(V2 a, V2 b, float radius) const {
     uint32_t bits = 0;
+    if (statics_.empty()) return 0;
+    const V2 qlo{std::min(a.x, b.x), std::min(a.y, b.y)}, qhi{std::max(a.x, b.x), std::max(a.y, b.y)};
+    const bool indexed = index_.valid && !index_.s_start.empty() && std::isfinite(qlo.x) && std::isfinite(qlo.y) &&
+                         std::isfinite(qhi.x) && std::isfinite(qhi.y) && std::isfinite(radius);
+    if (indexed) {
+        int32_t cx0 = 0, cy0 = 0, cx1 = -1, cy1 = -1;
+        index_cells({qlo.x - radius, qlo.y - radius}, {qhi.x + radius, qhi.y + radius}, cx0, cy0, cx1, cy1);
+        for (int32_t y = cy0; y <= cy1; ++y)
+            for (int32_t x = cx0; x <= cx1; ++x) {
+                const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
+                for (uint32_t k = index_.s_start[c]; k < index_.s_start[c + 1]; ++k) {
+                    const uint32_t e = index_.s_items[k];
+                    if (x == std::max(index_.s_c0[e * 2], cx0) && y == std::max(index_.s_c0[e * 2 + 1], cy0)) {
+                        const Static& s = statics_[e].second;
+                        const float rr = radius + s.r;
+                        if (seg_point_dist_sq(a, b, s.c) < rr * rr) bits |= s.bits;
+                    }
+                }
+            }
+        return bits;
+    }
     for (const auto& [id, s] : statics_) {
         const float rr = radius + s.r;
         if (seg_point_dist_sq(a, b, s.c) < rr * rr) bits |= s.bits;
     }
     return bits;
+}
+
+void SpaceOccupancy::rasterize_static(V2 origin, float cell, int32_t W, int32_t H, float inflate, uint32_t mask, int32_t si,
+                                      int32_t gi, std::vector<uint8_t>& blocked) const {
+    const float inv_cell = 1.0f / cell;
+    for (const auto& [id, s] : statics_) {
+        if ((s.bits & mask) == 0) continue;
+        const float rr = inflate + s.r;
+        if (!(rr > 0.0f) || !std::isfinite(rr)) continue;
+        const float rr2 = rr * rr;
+        const int32_t x0 = std::max(0, static_cast<int32_t>(std::floor((s.c.x - rr - origin.x) * inv_cell)) - 1);
+        const int32_t x1 = std::min(W - 1, static_cast<int32_t>(std::ceil((s.c.x + rr - origin.x) * inv_cell)) + 1);
+        const int32_t y0 = std::max(0, static_cast<int32_t>(std::floor((s.c.y - rr - origin.y) * inv_cell)) - 1);
+        const int32_t y1 = std::min(H - 1, static_cast<int32_t>(std::ceil((s.c.y + rr - origin.y) * inv_cell)) + 1);
+        for (int32_t y = y0; y <= y1; ++y) {
+            const float py = origin.y + static_cast<float>(y) * cell;
+            const float dy = py - s.c.y;
+            const float dy2 = dy * dy;
+            if (dy2 >= rr2) continue;
+            const int32_t row = y * W;
+            for (int32_t x = x0; x <= x1; ++x) {
+                const int32_t idx = row + x;
+                if (blocked[static_cast<size_t>(idx)] || idx == si || idx == gi) continue;
+                const float dx = origin.x + static_cast<float>(x) * cell - s.c.x;
+                if (dx * dx + dy2 < rr2) blocked[static_cast<size_t>(idx)] = 1;
+            }
+        }
+    }
 }
 
 // the margin of the grid index and of query_segment's track cull. A query circle on [a, b] passes an entry's test
@@ -156,6 +207,17 @@ void SpaceOccupancy::index_cells(V2 lo, V2 hi, int32_t& x0, int32_t& y0, int32_t
     y1 = cell(hi.y, g.oy, g.ny);
     if (x1 < x0) std::swap(x0, x1);
     if (y1 < y0) std::swap(y0, y1);
+}
+
+constexpr size_t track_layer_bucket(uint32_t layer) {
+    switch (layer) {
+        case kLayerCapital: return 0;
+        case kLayerFrigate: return 1;
+        case kLayerCorvette: return 2;
+        case kLayerFighter: return 3;
+        case kLayerSuperCapital: return 4;
+        default: return 5;
+    }
 }
 
 void SpaceOccupancy::build_index() {
@@ -190,7 +252,10 @@ void SpaceOccupancy::build_index() {
     g.nx = std::clamp(static_cast<int32_t>((mx.x - mn.x) * g.inv_cell) + 1, 1, kMaxIndexCells + 1);
     g.ny = std::clamp(static_cast<int32_t>((mx.y - mn.y) * g.inv_cell) + 1, 1, kMaxIndexCells + 1);
     const size_t cells = static_cast<size_t>(g.nx) * static_cast<size_t>(g.ny);
-    auto fill = [&](size_t first, size_t count, std::vector<uint32_t>& start, std::vector<uint32_t>& items, std::vector<int32_t>& c0) {
+    auto fill_indices = [&](const std::vector<size_t>& box_indices, std::vector<uint32_t>& start, std::vector<uint32_t>& items,
+                            std::vector<int32_t>& c0) {
+        const size_t count = box_indices.size();
+        if (count == 0) return;
         start.assign(cells + 1, 0);
         c0.assign(count * 2, 0);
         std::vector<uint32_t> at;
@@ -201,8 +266,9 @@ void SpaceOccupancy::build_index() {
                 at.assign(start.begin(), start.end() - 1);
             }
             for (size_t e = 0; e < count; ++e) {
+                const size_t bi = box_indices[e];
                 int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-                index_cells(lo[first + e], hi[first + e], x0, y0, x1, y1);
+                index_cells(lo[bi], hi[bi], x0, y0, x1, y1);
                 c0[e * 2] = x0;
                 c0[e * 2 + 1] = y0;
                 for (int32_t y = y0; y <= y1; ++y)
@@ -214,73 +280,215 @@ void SpaceOccupancy::build_index() {
             }
         }
     };
-    fill(0, statics_.size(), g.s_start, g.s_items, g.s_c0);
-    fill(statics_.size(), tracks_.size(), g.t_start, g.t_items, g.t_c0);
+    std::vector<size_t> s_boxes(statics_.size());
+    for (size_t i = 0; i < statics_.size(); ++i) s_boxes[i] = i;
+    fill_indices(s_boxes, g.s_start, g.s_items, g.s_c0);
+    std::array<std::vector<size_t>, kTrackLayerBuckets> layer_boxes;
+    for (size_t i = 0; i < tracks_.size(); ++i) {
+        const auto& [id, t] = tracks_[i];
+        const size_t lb = track_layer_bucket(t.layer);
+        layer_boxes[lb].push_back(statics_.size() + i);
+        g.t_layers[lb].cull.push_back(TrackCull{id, t.layer, static_cast<uint32_t>(i), t.r, t.lo, t.hi});
+    }
+    for (size_t lb = 0; lb < kTrackLayerBuckets; ++lb)
+        fill_indices(layer_boxes[lb], g.t_layers[lb].start, g.t_layers[lb].items, g.t_layers[lb].c0);
     g.valid = true;
+}
+
+uint32_t SpaceOccupancy::query_statics_only(V2 a, V2 b, float radius, ObjectId self) const {
+    uint32_t bits = 0;
+    if (statics_.empty()) return 0;
+    const V2 qlo{std::min(a.x, b.x), std::min(a.y, b.y)}, qhi{std::max(a.x, b.x), std::max(a.y, b.y)};
+    const bool indexed = index_.valid && !index_.s_start.empty() && std::isfinite(qlo.x) && std::isfinite(qlo.y) &&
+                         std::isfinite(qhi.x) && std::isfinite(qhi.y) && std::isfinite(radius);
+    if (!indexed) {
+        for (const auto& [id, s] : statics_) {
+            if (id == self) continue;
+            const float rr = radius + s.r;
+            if (seg_point_dist_sq(a, b, s.c) < rr * rr) bits |= s.bits;
+        }
+        return bits;
+    }
+    int32_t cx0 = 0, cy0 = 0, cx1 = -1, cy1 = -1;
+    index_cells({qlo.x - radius, qlo.y - radius}, {qhi.x + radius, qhi.y + radius}, cx0, cy0, cx1, cy1);
+    for (int32_t y = cy0; y <= cy1; ++y)
+        for (int32_t x = cx0; x <= cx1; ++x) {
+            const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
+            for (uint32_t k = index_.s_start[c]; k < index_.s_start[c + 1]; ++k) {
+                const uint32_t e = index_.s_items[k];
+                if (x == std::max(index_.s_c0[e * 2], cx0) && y == std::max(index_.s_c0[e * 2 + 1], cy0)) {
+                    const auto& [id, s] = statics_[e];
+                    if (id == self) continue;
+                    const float rr = radius + s.r;
+                    if (seg_point_dist_sq(a, b, s.c) < rr * rr) bits |= s.bits;
+                }
+            }
+        }
+    return bits;
+}
+
+uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self,
+                                           uint32_t now) const {
+    if (tracks_.empty() || layer == 0) return 0;
+    if (t1 < t0) std::swap(t0, t1);
+    const float horizon = static_cast<float>(now) + static_cast<float>(window_);
+    if (t0 > horizon) return 0;
+    uint32_t bits = 0;
+    constexpr uint32_t kAllTrackBits = kSpaceStatic | kSpaceMoving;
+    const V2 qlo{std::min(a.x, b.x), std::min(a.y, b.y)}, qhi{std::max(a.x, b.x), std::max(a.y, b.y)};
+    const float qdt = t1 - t0;
+    const V2 qv = qdt > 0.0f ? (b - a) * (1.0f / qdt) : V2{};
+    auto q_at = [&](float u) { return qdt > 0.0f ? a + qv * (u - t0) : a; };
+    const bool indexed = index_.valid && std::isfinite(qlo.x) && std::isfinite(qlo.y) && std::isfinite(qhi.x) &&
+                         std::isfinite(qhi.y) && std::isfinite(radius);
+    if (!indexed) {
+        for (const auto& [id, tr] : tracks_) {
+            if ((bits & kAllTrackBits) == kAllTrackBits) break;
+            if (id == self || (tr.layer & layer) == 0) continue;
+            const float rr = radius + tr.r;
+            const float reach = rr + kCullMargin;
+            if (qlo.x - tr.hi.x > reach || tr.lo.x - qhi.x > reach || qlo.y - tr.hi.y > reach || tr.lo.y - qhi.y > reach) continue;
+            const float rr2 = rr * rr;
+            for (const Piece& p : tr.pieces) {
+                if (p.ps > t1) break;
+                if (p.pe < t0 || (bits & p.bit) != 0) continue;
+                const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
+                if (u0 > u1) continue;
+                const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
+                const V2 d0 = q_at(u0) - tp0;
+                if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2) {
+                    bits |= p.bit;
+                    if ((bits & kAllTrackBits) == kAllTrackBits) break;
+                }
+            }
+        }
+        return bits;
+    }
+    int32_t cx0 = 0, cy0 = 0, cx1 = -1, cy1 = -1;
+    index_cells({qlo.x - radius, qlo.y - radius}, {qhi.x + radius, qhi.y + radius}, cx0, cy0, cx1, cy1);
+    auto visit_layer = [&](size_t lb) {
+        const TrackLayerGrid& lg = index_.t_layers[lb];
+        if (lg.cull.empty() || (bits & kAllTrackBits) == kAllTrackBits) return;
+        for (int32_t y = cy0; y <= cy1; ++y)
+            for (int32_t x = cx0; x <= cx1; ++x) {
+                const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
+                for (uint32_t k = lg.start[c]; k < lg.start[c + 1]; ++k) {
+                    const uint32_t e = lg.items[k];
+                    if (x != std::max(lg.c0[e * 2], cx0) || y != std::max(lg.c0[e * 2 + 1], cy0)) continue;
+                    const TrackCull& tc = lg.cull[e];
+                    if (tc.id == self || (lb == 5 && (tc.layer & layer) == 0)) continue;
+                    const float rr = radius + tc.r;
+                    const float reach = rr + kCullMargin;
+                    if (qlo.x - tc.hi.x > reach || tc.lo.x - qhi.x > reach || qlo.y - tc.hi.y > reach || tc.lo.y - qhi.y > reach) continue;
+                    const Track& tr = tracks_[tc.track_idx].second;
+                    const float rr2 = rr * rr;
+                    for (const Piece& p : tr.pieces) {
+                        if (p.ps > t1) break;
+                        if (p.pe < t0 || (bits & p.bit) != 0) continue;
+                        const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
+                        if (u0 > u1) continue;
+                        const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
+                        const V2 d0 = q_at(u0) - tp0;
+                        if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2) {
+                            bits |= p.bit;
+                            if ((bits & kAllTrackBits) == kAllTrackBits) return;
+                        }
+                    }
+                }
+            }
+    };
+    const size_t single = track_layer_bucket(layer);
+    if (single < 5) {
+        visit_layer(single);
+        visit_layer(5);
+    } else {
+        static constexpr uint32_t kBits[5] = {kLayerCapital, kLayerFrigate, kLayerCorvette, kLayerFighter, kLayerSuperCapital};
+        for (size_t lb = 0; lb < 5; ++lb)
+            if ((layer & kBits[lb]) != 0) visit_layer(lb);
+        visit_layer(5);
+    }
+    return bits;
 }
 
 uint32_t SpaceOccupancy::query_segment(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, bool with_static,
                                        uint32_t now, float static_bonus) const {
-    uint32_t bits = 0;
-    const V2 qlo{std::min(a.x, b.x), std::min(a.y, b.y)}, qhi{std::max(a.x, b.x), std::max(a.y, b.y)};
-    // with the index only the entries whose box shares a cell with the query box (segment box +- radius) are
-    // tested, each once: in the cell (max(entry first x, query first x), max(entry first y, query first y)), which both cell
-    // ranges contain. Without it (or for a non-finite query) every entry is tested. Same tests, OR of bits: same result.
-    const bool indexed = index_.valid && std::isfinite(qlo.x) && std::isfinite(qlo.y) && std::isfinite(qhi.x) &&
-                         std::isfinite(qhi.y) && std::isfinite(radius) && std::isfinite(static_bonus);
+    uint32_t bits = with_static ? query_statics_only(a, b, radius + static_bonus, self) : 0u;
+    bits |= query_tracks_only(a, b, t0, t1, radius, layer, self, now);
+    return bits;
+}
+
+bool SpaceOccupancy::any_point_hit(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const {
+    const bool indexed = index_.valid && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(radius);
     int32_t cx0 = 0, cy0 = 0, cx1 = -1, cy1 = -1;
-    // a positive static bonus widens the candidate box (a larger box visits the same entries plus more; the
-    // per-entry tests decide)
-    const float qr = with_static && static_bonus > 0.0f ? radius + static_bonus : radius;
-    if (indexed) index_cells({qlo.x - qr, qlo.y - qr}, {qhi.x + qr, qhi.y + qr}, cx0, cy0, cx1, cy1);
-    // Calls f(entry index) for the candidate entries of one kind.
-    auto visit = [&](size_t count, const std::vector<uint32_t>& start, const std::vector<uint32_t>& items, const std::vector<int32_t>& c0,
-                     auto&& f) {
-        if (!indexed) {
-            for (size_t e = 0; e < count; ++e) f(e);
-            return;
+    if (indexed) index_cells({p.x - radius, p.y - radius}, {p.x + radius, p.y + radius}, cx0, cy0, cx1, cy1);
+    auto check_static = [&](size_t e) -> bool {
+        const auto& [id, s] = statics_[e];
+        if (id == self || s.bits == 0) return false;
+        const float rr = radius + s.r;
+        return length_sq(p - s.c) < rr * rr;
+    };
+    if (!statics_.empty()) {
+        if (!indexed || index_.s_start.empty()) {
+            for (size_t e = 0; e < statics_.size(); ++e)
+                if (check_static(e)) return true;
+        } else {
+            for (int32_t y = cy0; y <= cy1; ++y)
+                for (int32_t x = cx0; x <= cx1; ++x) {
+                    const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
+                    for (uint32_t k = index_.s_start[c]; k < index_.s_start[c + 1]; ++k) {
+                        const uint32_t e = index_.s_items[k];
+                        if (x == std::max(index_.s_c0[e * 2], cx0) && y == std::max(index_.s_c0[e * 2 + 1], cy0) && check_static(e))
+                            return true;
+                    }
+                }
         }
+    }
+    const float horizon = static_cast<float>(now) + static_cast<float>(window_);
+    if (tracks_.empty() || layer == 0 || t > horizon) return false;
+    auto check_pieces = [&](const Track& tr, float rr2) -> bool {
+        for (const Piece& pc : tr.pieces) {
+            if (pc.ps > t) break;
+            if (pc.pe < t || pc.bit == 0) continue;
+            const V2 tp0 = pc.seg ? pc.p0 + pc.pv * (t - pc.ps) : pc.p0;
+            if (length_sq(p - tp0) < rr2) return true;
+        }
+        return false;
+    };
+    if (!indexed) {
+        for (const auto& [id, tr] : tracks_) {
+            if (id == self || (tr.layer & layer) == 0) continue;
+            const float rr = radius + tr.r;
+            const float reach = rr + kCullMargin;
+            if (p.x - tr.hi.x > reach || tr.lo.x - p.x > reach || p.y - tr.hi.y > reach || tr.lo.y - p.y > reach) continue;
+            if (check_pieces(tr, rr * rr)) return true;
+        }
+        return false;
+    }
+    auto hit_layer = [&](size_t lb) -> bool {
+        const TrackLayerGrid& lg = index_.t_layers[lb];
+        if (lg.cull.empty()) return false;
         for (int32_t y = cy0; y <= cy1; ++y)
             for (int32_t x = cx0; x <= cx1; ++x) {
                 const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
-                for (uint32_t k = start[c]; k < start[c + 1]; ++k) {
-                    const uint32_t e = items[k];
-                    if (x == std::max(c0[e * 2], cx0) && y == std::max(c0[e * 2 + 1], cy0)) f(e);
+                for (uint32_t k = lg.start[c]; k < lg.start[c + 1]; ++k) {
+                    const uint32_t e = lg.items[k];
+                    if (x != std::max(lg.c0[e * 2], cx0) || y != std::max(lg.c0[e * 2 + 1], cy0)) continue;
+                    const TrackCull& tc = lg.cull[e];
+                    if (tc.id == self || (lb == 5 && (tc.layer & layer) == 0)) continue;
+                    const float rr = radius + tc.r;
+                    const float reach = rr + kCullMargin;
+                    if (p.x - tc.hi.x > reach || tc.lo.x - p.x > reach || p.y - tc.hi.y > reach || tc.lo.y - p.y > reach) continue;
+                    if (check_pieces(tracks_[tc.track_idx].second, rr * rr)) return true;
                 }
             }
+        return false;
     };
-    if (with_static) {
-        visit(statics_.size(), index_.s_start, index_.s_items, index_.s_c0, [&](size_t e) {
-            const auto& [id, s] = statics_[e];
-            if (id == self) return;
-            const float rr = radius + static_bonus + s.r;  // + SpaceStaticObstacleAvoidanceBonusDistance
-            if (seg_point_dist_sq(a, b, s.c) < rr * rr) bits |= s.bits;
-        });
-    }
-    if (t1 < t0) std::swap(t0, t1);
-    const float horizon = static_cast<float>(now) + static_cast<float>(window_);
-    if (t0 > horizon) return bits;
-    const float qdt = t1 - t0;
-    const V2 qv = qdt > 0.0f ? (b - a) * (1.0f / qdt) : V2{};
-    auto q_at = [&](float u) { return qdt > 0.0f ? a + qv * (u - t0) : a; };
-    // OPT3 t06 cull: the query circle stays on [a, b] and every piece's point inside the track's waypoint box, so a track
-    // whose box is more than rr + kCullMargin away on an axis cannot pass the distance test: skipping it changes no bit.
-    visit(tracks_.size(), index_.t_start, index_.t_items, index_.t_c0, [&](size_t e) {
-        const auto& [id, tr] = tracks_[e];
-        if (id == self || (tr.layer & layer) == 0) return;
-        const float rr = radius + tr.r;
-        const float reach = rr + kCullMargin;
-        if (qlo.x - tr.hi.x > reach || tr.lo.x - qhi.x > reach || qlo.y - tr.hi.y > reach || tr.lo.y - qhi.y > reach) return;
-        const float rr2 = rr * rr;
-        for (const Piece& p : tr.pieces) {
-            const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
-            if (u0 > u1) continue;
-            const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
-            const V2 d0 = q_at(u0) - tp0;
-            if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2) bits |= p.bit;
-        }
-    });
-    return bits;
+    const size_t single = track_layer_bucket(layer);
+    if (single < 5) return hit_layer(single) || hit_layer(5);
+    static constexpr uint32_t kBits[5] = {kLayerCapital, kLayerFrigate, kLayerCorvette, kLayerFighter, kLayerSuperCapital};
+    for (size_t lb = 0; lb < 5; ++lb)
+        if ((layer & kBits[lb]) != 0 && hit_layer(lb)) return true;
+    return hit_layer(5);
 }
 
 void SpaceOccupancy::hash(StateHasher& h) const {
@@ -426,6 +634,7 @@ struct Search {
     float dist0 = 0.0f;
     float best_progress = 0.0f;
     uint32_t pushes = 0;
+    float min_obs_factor = 0.0f;  // strict lower bound on motion_factor_r() for early visited-cell pruning
     // OI tactical: speed change and facing mode
     float accel = 0.0f, decel = 0.0f;
     bool facing = false;
@@ -452,22 +661,26 @@ struct Search {
     float motion_factor(V2 a, V2 b, float t0, float t1, uint8_t op) const { return motion_factor_r(a, b, t0, t1, op, sagitta); }
     float motion_factor_r(V2 a, V2 b, float t0, float t1, uint8_t op, float inflate) const {
         float f = 1.0f;
+        const bool outside = !occ.inside_box(b);
+        if (outside) {
+            if (rejects_on_hit(op)) return -1.0f;
+            if (endpoints_inside && distance(b, req.start) > far_from_start + 100.0f) return -1.0f;
+        }
         const bool use_static = (tp.mask & 0x3Eu) != 0;
+        const bool far = distance(b, req.start) > far_from_start;
         // mcx4 t11 (MOVEMENT §2.2 obstacle test item 1): the static test is offset by SpaceStaticObstacleAvoidanceBonusDistance
-        uint32_t bits = occ.query_segment(a, b, static_cast<float>(req.now) + t0, static_cast<float>(req.now) + t1,
-                                          req.radius + inflate, req.layer, req.self, use_static, req.now,
-                                          k.space_static_obstacle_avoidance_bonus_distance);
-        bits &= tp.mask;
+        uint32_t bits = 0;
+        if (use_static) {
+            bits = occ.query_statics_only(a, b, req.radius + inflate + k.space_static_obstacle_avoidance_bonus_distance, req.self) & tp.mask;
+            if (bits != 0 && (rejects_on_hit(op) || ((bits & ~kSpaceMoving) != 0 && far))) return -1.0f;
+        }
+        bits |= occ.query_tracks_only(a, b, static_cast<float>(req.now) + t0, static_cast<float>(req.now) + t1,
+                                      req.radius + inflate, req.layer, req.self, req.now) & tp.mask;
         if (bits != 0) {
-            const bool far = distance(b, req.start) > far_from_start;
             if (rejects_on_hit(op) || ((bits & ~kSpaceMoving) != 0 && far)) return -1.0f;
             f *= k.min_obstacle_cost_space / k.current_path_cost_coefficient_space;
         }
-        if (!occ.inside_box(b)) {
-            if (rejects_on_hit(op)) return -1.0f;
-            if (endpoints_inside && distance(b, req.start) > far_from_start + 100.0f) return -1.0f;
-            f *= k.off_map_cost_penalty;
-        }
+        if (outside) f *= k.off_map_cost_penalty;
         return f;
     }
 
@@ -487,12 +700,13 @@ struct Search {
     // skipping it changes nothing but time).
     template <class M>
     void push(const SpaceScratch::Node& parent, int32_t parent_index, V2 pos, float heading, float dt, float dist, M&& mult_of,
-              uint8_t op, float node_speed, const SpaceScratch::Node* arc = nullptr) {
+              uint8_t op, float node_speed, float min_mult_factor = 0.0f, const SpaceScratch::Node* arc = nullptr) {
         if (pushes >= tp.budget) return;
         const float wh = wrap_deg(heading);
         const uint64_t key = vkey(cell(pos.x, req.start.x), cell(pos.y, req.start.y), bucket(wh));
         SpaceScratch::Visit* it = sc.visited.find(key);
         if (it && it->closed && !reexpand_op(op)) return;
+        if (it && min_mult_factor > 0.0f && parent.g + dt * min_mult_factor > it->g) return;
         const float mult = mult_of();
         if (mult <= 0.0f) return;
         SpaceScratch::Node n;
@@ -549,7 +763,8 @@ struct Search {
         const float dist = std::fabs(v1 * v1 - v0 * v0) / (2.0f * a);
         const float dt = std::fabs(v1 - v0) / a;
         const V2 np = n.pos + dir_from_deg(n.heading) * dist;
-        push(n, ni, np, n.heading, dt, dist, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, op); }, op, v1);
+        push(n, ni, np, n.heading, dt, dist, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, op); }, op, v1,
+             min_obs_factor);
     }
 
     // Tangent point from p onto goal circle `side` such that p -> T joins the circle in its direction of travel.
@@ -585,7 +800,7 @@ struct Search {
         if (std::fabs(wrap_deg(hd - n.heading)) > step_deg) return;  // must already head along it [port]
         const float dt = L / v;
         push(n, ni, t, hd, dt, L, [&] { return k.special_aligned_operator_bonus * motion_factor(n.pos, t, n.time, n.time + dt, op); },
-             op, v);
+             op, v, k.special_aligned_operator_bonus * min_obs_factor);
     }
 
     // Ops 17 / 21 / 22: final arc along goal circle `side` from n.pos onto the goal pose, at the wait speed.
@@ -616,7 +831,7 @@ struct Search {
         arc.arc_c = cc;
         arc.arc_r = rs;
         arc.arc_sweep = o * sweep;
-        push(n, ni, req.goal, goal_facing, dt, L, mult, op, wait_speed, &arc);
+        push(n, ni, req.goal, goal_facing, dt, L, mult, op, wait_speed, k.wait_operator_speed_coefficient * min_obs_factor, &arc);
     }
 
     bool on_circle(const SpaceScratch::Node& n, int side) const {
@@ -632,10 +847,21 @@ struct Search {
     void expand_facing(const SpaceScratch::Node& n, int32_t ni, V2 fwd, float dg, bool first, const bool* have_escape,
                        const float* escape) {
         const float speed = tp.speed;
+        {
+            const float obs_m = k.current_path_cost_coefficient_space > 0.0f
+                                    ? k.min_obstacle_cost_space / k.current_path_cost_coefficient_space
+                                    : 1.0f;
+            const float off_m = k.off_map_cost_penalty;
+            float mmin = std::min(1.0f, obs_m);
+            mmin = std::min(mmin, off_m);
+            mmin = std::min(mmin, obs_m * off_m);
+            min_obs_factor = mmin > 0.0f ? mmin * 0.9999f : 0.0f;
+        }
         {  // op 10: full step D
             const V2 np = n.pos + fwd * D;
             const float dt = D / speed;
-            push(n, ni, np, n.heading, dt, D, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, 10); }, 10, speed);
+            push(n, ni, np, n.heading, dt, D, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, 10); }, 10, speed,
+                 min_obs_factor);
         }
         for (int side = 0; side < 2; ++side) tangent_op(n, ni, side, static_cast<uint8_t>(11 + side), speed);  // ops 11 / 12
         for (int side = 0; side < 2; ++side) {  // ops 13 / 14: arcs left / right one turn step
@@ -646,7 +872,8 @@ struct Search {
             const float dt = L / speed;
             const float m = 1.0f + 0.5f / std::max(1.0f, dg / 400.0f);
             const auto op = static_cast<uint8_t>(13 + side);
-            push(n, ni, np, nh, dt, L, [&] { return m * motion_factor(n.pos, np, n.time, n.time + dt, op); }, op, speed);
+            push(n, ni, np, nh, dt, L, [&] { return m * motion_factor(n.pos, np, n.time, n.time + dt, op); }, op, speed,
+                 m * min_obs_factor);
         }
         if (wait_speed > 0.0f && n.speed <= wait_speed)  // ops 15 / 16: tangents at the wait speed
             for (int side = 0; side < 2; ++side) tangent_op(n, ni, side, static_cast<uint8_t>(15 + side), wait_speed);
@@ -661,7 +888,8 @@ struct Search {
             const float L = std::min(wait_speed * dt, dg);
             const V2 np = n.pos + fwd * L;
             push(n, ni, np, n.heading, dt, L,
-                 [&] { return k.wait_operator_cost_coefficient * motion_factor(n.pos, np, n.time, n.time + dt, 18); }, 18, wait_speed);
+                 [&] { return k.wait_operator_cost_coefficient * motion_factor(n.pos, np, n.time, n.time + dt, 18); }, 18, wait_speed,
+                 k.wait_operator_cost_coefficient * min_obs_factor);
         }
         if (n.speed < speed) speed_change(n, ni, speed, 19);                                  // op 19
         if (n.speed > wait_speed && wait_speed > 0.0f) speed_change(n, ni, wait_speed, 20);  // op 20
@@ -690,12 +918,22 @@ struct Search {
             push(n, ni, np, n.heading, dt, L, [&] {
                 const float m = motion_factor(n.pos, np, n.time, n.time + dt, op);
                 return m <= 0.0f ? -1.0f : tcost.factor(np) * m;  // a rejected move is not pushed
-            }, op, tp.speed);
+            }, op, tp.speed, min_obs_factor);
         }
     }
 
     bool run(std::vector<SpaceScratch::Node>& chain) {
         const float speed = tp.speed;
+        {
+            const float obs_m = k.current_path_cost_coefficient_space > 0.0f
+                                    ? k.min_obstacle_cost_space / k.current_path_cost_coefficient_space
+                                    : 1.0f;
+            const float off_m = k.off_map_cost_penalty;
+            float mmin = std::min(1.0f, obs_m);
+            mmin = std::min(mmin, off_m);
+            mmin = std::min(mmin, obs_m * off_m);
+            min_obs_factor = mmin > 0.0f ? mmin * 0.9999f : 0.0f;
+        }
         buckets = std::max<int32_t>(1, static_cast<int32_t>(std::floor(static_cast<float>(k.max_rotations_space) / tp.rot_div)));
         step_deg = 360.0f / static_cast<float>(buckets);
         dist0 = distance(req.start, req.goal);
@@ -802,7 +1040,8 @@ struct Search {
                 const float L = std::min(dg, D);
                 const V2 np = n.pos + fwd * L;
                 const float dt = L / speed;
-                push(n, ni, np, n.heading, dt, L, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, 0); }, 0, speed);
+                push(n, ni, np, n.heading, dt, L, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, 0); }, 0, speed,
+                     min_obs_factor);
             }
             // op 1: arc toward the goal
             if (std::fabs(herr) > 0.01f && std::fabs(herr) <= step_deg) {
@@ -811,7 +1050,8 @@ struct Search {
                 arc(n.pos, n.heading, herr, np, nh);
                 const float L = R * std::fabs(herr) * kDegToRad;
                 const float dt = L / speed;
-                push(n, ni, np, nh, dt, L, [&] { return 0.99f * motion_factor(n.pos, np, n.time, n.time + dt, 1); }, 1, speed);
+                push(n, ni, np, nh, dt, L, [&] { return 0.99f * motion_factor(n.pos, np, n.time, n.time + dt, 1); }, 1, speed,
+                     0.99f * min_obs_factor);
             }
             // ops 2 / 3: arcs left / right one turn step
             for (int side = 0; side < 2; ++side) {
@@ -823,13 +1063,14 @@ struct Search {
                 const float m = 1.0f + 0.5f / std::max(1.0f, dg / 400.0f);
                 push(n, ni, np, nh, dt, L,
                      [&] { return m * motion_factor(n.pos, np, n.time, n.time + dt, static_cast<uint8_t>(2 + side)); },
-                     static_cast<uint8_t>(2 + side), speed);
+                     static_cast<uint8_t>(2 + side), speed, m * min_obs_factor);
             }
             // op 4: straight to the goal, after op 1
             if (n.op == 1 || (ni == 0 && std::fabs(herr) <= 0.01f)) {
                 const float dt = dg / speed;
                 push(n, ni, req.goal, heading_deg(req.goal - n.pos), dt, dg,
-                     [&] { return 0.98f * motion_factor(n.pos, req.goal, n.time, n.time + dt, 4); }, 4, speed);
+                     [&] { return 0.98f * motion_factor(n.pos, req.goal, n.time, n.time + dt, 4); }, 4, speed,
+                     0.98f * min_obs_factor);
             }
             // OI tactical: ops 5 / 6 - speed up to max (after a wait / slow-down), slow down to the wait speed.
             if (n.speed < speed) speed_change(n, ni, speed, 5);
@@ -840,7 +1081,8 @@ struct Search {
                 const float L = std::min(wait_speed * dt, dg);
                 const V2 np = n.pos + fwd * L;
                 push(n, ni, np, n.heading, dt, L,
-                     [&] { return k.wait_operator_cost_coefficient * motion_factor(n.pos, np, n.time, n.time + dt, 7); }, 7, wait_speed);
+                     [&] { return k.wait_operator_cost_coefficient * motion_factor(n.pos, np, n.time, n.time + dt, 7); }, 7, wait_speed,
+                     k.wait_operator_cost_coefficient * min_obs_factor);
             }
             // ops 8 / 9: turn in place to the escape headings (first expansion only)
             if (first) {
@@ -953,10 +1195,7 @@ bool static_route(const SpaceOccupancy& occ, const SpaceRequest& req, float spee
     const int32_t si = cell_of(req.start), gi = cell_of(req.goal);
     const float inflate = req.radius + c * 0.7072f;
     std::vector<uint8_t> blocked(static_cast<size_t>(W) * static_cast<size_t>(H), 0);
-    for (int32_t i = 0; i < W * H; ++i) {
-        const V2 p = centre(i);
-        blocked[static_cast<size_t>(i)] = (i != si && i != gi && (occ.query_static(p, p, inflate) & req.mask) != 0) ? 1 : 0;
-    }
+    occ.rasterize_static(mn, c, W, H, inflate, req.mask, si, gi, blocked);
     std::vector<float> g(blocked.size(), 3.0e38f);
     std::vector<int32_t> parent(blocked.size(), -1);
     std::vector<uint8_t> closed(blocked.size(), 0);
@@ -1101,30 +1340,62 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
     return plan_space_path(occ, k, req, sc, out, nullptr);
 }
 
-bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
-                     SpacePath& out, const ParallelFor* pf) {
+void plan_space_path_try1(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
+                          SpacePath& out, SpaceTry1State& state) {
     out = SpacePath{};
+    state = SpaceTry1State{};
     const float dist = distance(req.start, req.goal);
-    if (!(req.speed > 0.0f)) return false;
+    if (!(req.speed > 0.0f)) {
+        state.done = true;
+        return;
+    }
     if (dist < 40.0f) {
         straight_path(req, req.speed, out.wps);
         out.ok = true;
         out.skipped = true;
-        return true;
+        state.done = true;
+        return;
     }
     TryParams tp;
     tp.budget = k.space_pathfind_max_expansions;
     tp.mask = req.mask;
     tp.speed = req.speed;
     float budget_f = static_cast<float>(tp.budget);
-    float best_progress = 0.0f;
+    next_try(tp, budget_f, 1, dist, 0.0f, k, req);
+    TryResult cur;
+    cur.tp = tp;
+    {
+        ALAMO_PROFILE_SCOPE("space.try1");
+        run_try(occ, k, req, sc, cur, nullptr, 0);
+    }
+    out.tries = 1;
+    out.pushes = cur.pushes;
+    state.pushes = cur.pushes;
+    state.best_progress = std::max(0.0f, cur.best_progress);
+    if (cur.ok) {
+        chain_to_waypoints(cur.chain, req, cur.tp.speed, cur.step_deg, out.wps);
+        out.ok = true;
+        state.done = true;
+    }
+}
+
+bool plan_space_path_retries(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
+                             const SpaceTry1State& state, SpacePath& out, const ParallelFor* pf) {
+    if (state.done) return out.ok;
+    const float dist = distance(req.start, req.goal);
+    TryParams tp;
+    tp.budget = k.space_pathfind_max_expansions;
+    tp.mask = req.mask;
+    tp.speed = req.speed;
+    float budget_f = static_cast<float>(tp.budget);
+    next_try(tp, budget_f, 1, dist, 0.0f, k, req);
+    float best_progress = state.best_progress;
+    out.tries = 1;
+    out.pushes = state.pushes;
     const uint32_t tries = std::max<uint32_t>(1, k.space_pathing_tries);
-    // results of tries 2..N (index t - 2) run in parallel waves: when try t (t >= 2) has no usable result, tries t..N
-    // run at once, try t with its exact parameters and the later ones with the chain's parameters for the best progress
-    // known now (the real one can only grow; a later try whose parameters that changes starts the next wave).
     std::vector<TryResult> spec;
     if (pf && tries >= 2) spec.resize(tries - 1);
-    constexpr uint32_t kWaveTries = 8;  // a wave runs at most this many tries (a mod may set many)
+    constexpr uint32_t kWaveTries = 8;
     const auto wave = [&](uint32_t from) {
         const uint32_t last = std::min(tries, from + kWaveTries - 1);
         TryParams stp = tp;
@@ -1139,7 +1410,7 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
             SpaceScratch s2;
             for (uint32_t i = b; i < e; ++i) {
                 const uint32_t self = from + i;
-                if (lowest_ok.load(std::memory_order_relaxed) < self) continue;  // a lower try already succeeded
+                if (lowest_ok.load(std::memory_order_relaxed) < self) continue;
                 TryResult& r = spec[self - 2];
                 run_try(occ, k, req, s2, r, &lowest_ok, self);
                 if (r.done && r.ok) {
@@ -1151,15 +1422,19 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
         });
     };
     TryResult cur;
-    for (uint32_t t = 1; t <= tries; ++t) {
+    for (uint32_t t = 2; t <= tries; ++t) {
         next_try(tp, budget_f, t, dist, best_progress, k, req);
         TryResult* r = nullptr;
-        if (t >= 2 && !spec.empty()) {
+        if (!spec.empty()) {
             TryResult& sp = spec[t - 2];
-            if (!(sp.done && same_params(sp.tp, tp)) && t < tries) wave(t);  // the wave runs try t exactly
-            if (sp.done && same_params(sp.tp, tp)) r = &sp;  // the speculative run had exactly this try's parameters
+            if (!(sp.done && same_params(sp.tp, tp)) && t < tries) {
+                ALAMO_PROFILE_SCOPE("space.wave");
+                wave(t);
+            }
+            if (sp.done && same_params(sp.tp, tp)) r = &sp;
         }
         if (!r) {
+            ALAMO_PROFILE_SCOPE("space.retry");
             cur.tp = tp;
             run_try(occ, k, req, sc, cur, nullptr, 0);
             r = &cur;
@@ -1175,8 +1450,19 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
     }
     out.ok = true;
     out.fallback = true;
-    if (!static_route(occ, req, req.speed, out.wps)) straight_path(req, req.speed, out.wps);
+    {
+        ALAMO_PROFILE_SCOPE("space.static_route");
+        if (!static_route(occ, req, req.speed, out.wps)) straight_path(req, req.speed, out.wps);
+    }
     return true;
+}
+
+bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
+                     SpacePath& out, const ParallelFor* pf) {
+    SpaceTry1State st;
+    plan_space_path_try1(occ, k, req, sc, out, st);
+    if (st.done) return out.ok;
+    return plan_space_path_retries(occ, k, req, sc, st, out, pf);
 }
 
 V2 find_space_destination(const SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,
@@ -1184,12 +1470,11 @@ V2 find_space_destination(const SpaceOccupancy& occ, const MovementConstants& k,
     const float clear = std::max(radius * k.occupation_radius_coefficient_space, 1.0f);
     auto is_free = [&](V2 p) {
         if (!occ.inside_box(p)) return false;
-        if (occ.query_point(p, static_cast<float>(now), clear, layer, self, now) != 0) return false;
         for (const ReservedSpot& r : reserved) {
             const float rr = clear + r.radius;
             if (length_sq(p - r.pos) < rr * rr) return false;
         }
-        return true;
+        return !occ.any_point_hit(p, static_cast<float>(now), clear, layer, self, now);
     };
     if (is_free(goal)) return goal;
     const V2 ad = approach_from - goal;

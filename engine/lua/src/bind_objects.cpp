@@ -25,6 +25,7 @@
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/profile.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/lua/object_bridge.hpp"
@@ -890,6 +891,7 @@ int g_find_all_with_hint(Call& c) {
 // objects; vm_internal.hpp member views): each entry that passes the filters gives a member view right after the
 // company's place in the walk [port order], with the company's owner and the entry type as its representative type.
 int g_find_all_objects_of_type(Call& c) {
+    ALAMO_PROFILE_SCOPE("lua.find_all");
     if (c.nargs < 1) return c.script_error_stop("FindAllObjectsOfType -- Expected a filter parameter.");
     const objects::GameObjectTypes* ty = types(c);
     ObjectFilter f;
@@ -914,7 +916,10 @@ int g_find_all_objects_of_type(Call& c) {
     const ObjectBridge* b = bridge(c);
     const bool members = st->mode() == objects::ModeKind::Galactic;
     int n = 0;
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
+    const auto all = st->all_objects();
+    for (size_t idx = all.size(); idx-- > 0;) {
+        const ObjectHandle h = all[idx];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
         if (!st->alive(h)) continue;  // [port] killed, not yet flushed (see above)
         if (f.have_owner && st->owner(h) != f.owner) continue;
         if (type_filters_pass(*ty, f, representative_type(c, b, h))) {
@@ -999,6 +1004,7 @@ int m_get_all_planets(Call& c) {
 // [port] Ownerless objects (owner -1) are in no player's list and never found; the player list is the owner ids; the
 // "allied or self" relation is !ObjectBridge::is_enemy (self always); without a player world no player is neutral.
 int g_find_nearest(Call& c) {
+    ALAMO_PROFILE_SCOPE("lua.find_nearest");
     if (c.nargs < 1 || c.nargs > 4)
         return c.script_error_stop("Find_Nearest - invalid number of parameters. Expected between 1 and 4, got %d.", c.nargs);
     objects::ObjectStore* st = store(c);
@@ -1053,7 +1059,10 @@ int g_find_nearest(Call& c) {
     ObjectHandle best{};
     int32_t best_owner = 0;
     double best_d = 0.0;
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
+    const auto all = st->all_objects();
+    for (size_t idx = all.size(); idx-- > 0;) {
+        const ObjectHandle h = all[idx];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
         if (h == self || !st->active(h)) continue;
         const int32_t q = st->owner(h);
         if (q < 0 || !st->has_behavior(h, unit_ai)) continue;

@@ -199,8 +199,8 @@ void App::bench_autopilot() {
         note("load screen: Begin");
     }
     if (choice_open_) {
-        answer_battle_prompt(false);
-        note("battle prompt: Begin");
+        answer_battle_prompt(opt_.bench.auto_resolve);
+        note(opt_.bench.auto_resolve ? "battle prompt: Auto-Resolve" : "battle prompt: Begin");
     }
     if (battle_end_open_ && ui_.gui.find(ui::dlg::kBattleEnd)) {
         ui_.gui.close(ui::dlg::kBattleEnd);

@@ -82,11 +82,25 @@ void StateHasher::bytes(const void* data, size_t len) noexcept {
             tail_len_ = 0;
         }
     }
+    uint64_t h = h_;
+    while (len >= 32) {
+        const uint64_t w0 = load_le(p);
+        const uint64_t w1 = load_le(p + 8);
+        const uint64_t w2 = load_le(p + 16);
+        const uint64_t w3 = load_le(p + 24);
+        h = round_word(h, w0);
+        h = round_word(h, w1);
+        h = round_word(h, w2);
+        h = round_word(h, w3);
+        p += 32;
+        len -= 32;
+    }
     while (len >= 8) {
-        h_ = round_word(h_, load_le(p));
+        h = round_word(h, load_le(p));
         p += 8;
         len -= 8;
     }
+    h_ = h;
     while (len != 0) {
         acc_ |= static_cast<uint64_t>(*p++) << (8u * tail_len_++);
         --len;

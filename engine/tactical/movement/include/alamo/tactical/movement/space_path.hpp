@@ -66,6 +66,7 @@
 // unchanged; zero-length segments interpolate yaw linearly.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <span>
@@ -132,11 +133,19 @@ public:
     // grown by `static_bonus` (SpaceStaticObstacleAvoidanceBonusDistance in the planner, MOVEMENT §2.2).
     uint32_t query_segment(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, bool with_static,
                            uint32_t now, float static_bonus = 0.0f) const;
+    uint32_t query_statics_only(V2 a, V2 b, float radius, ObjectId self) const;
+    uint32_t query_tracks_only(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, uint32_t now) const;
     uint32_t query_point(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const {
         return query_segment(p, p, t, t, radius, layer, self, true, now);
     }
+    // Boolean short-circuiting equivalent of query_point(...) != 0 (stops on the first static or track hit).
+    bool any_point_hit(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const;
     // Static entries only (no time).
     uint32_t query_static(V2 a, V2 b, float radius) const;
+    // Rasterize static entries matching `mask` into a W x H grid of cells of size `cell` starting at `origin`,
+    // marking cells whose centre is strictly within `inflate + entry.r` (leaving `si` and `gi` open).
+    void rasterize_static(V2 origin, float cell, int32_t W, int32_t H, float inflate, uint32_t mask, int32_t si, int32_t gi,
+                          std::vector<uint8_t>& blocked) const;
     // builds the uniform-grid index query_segment uses to visit only the entries near the query. Call it from one
     // thread before parallel queries; every mutation drops it and query_segment falls back to the full scan. Each entry
     // that can pass the per-entry test is visited exactly once, with the same test, and the result is an OR of bits, so the
@@ -201,12 +210,27 @@ private:
     }
     // uniform grid over the entries' boxes (statics: centre +- radius + margin; tracks: waypoint box +- radius +
     // margin). Per kind, the entries overlapping each cell (CSR, entry index order) and each entry's first cell.
+    struct TrackCull {
+        ObjectId id = 0;
+        uint32_t layer = 0;
+        uint32_t track_idx = 0;  // index into tracks_
+        float r = 0.0f;
+        V2 lo, hi;
+    };
+    struct TrackLayerGrid {
+        std::vector<uint32_t> start, items;
+        std::vector<int32_t> c0;
+        std::vector<TrackCull> cull;
+    };
+    // 0: Capital, 1: Frigate, 2: Corvette, 3: Fighter, 4: SuperCapital, 5: other/multi-layer
+    static constexpr size_t kTrackLayerBuckets = 6;
     struct Index {
         bool valid = false;
         float ox = 0.0f, oy = 0.0f, inv_cell = 0.0f;
         int32_t nx = 0, ny = 0;
-        std::vector<uint32_t> s_start, s_items, t_start, t_items;
-        std::vector<int32_t> s_c0, t_c0;  // per entry: first cell x, first cell y
+        std::vector<uint32_t> s_start, s_items;
+        std::vector<int32_t> s_c0;  // per static entry: first cell x, first cell y
+        std::array<TrackLayerGrid, kTrackLayerBuckets> t_layers;
     };
     // Cell range of [lo, hi] clamped to the grid (index_.nx / ny > 0).
     void index_cells(V2 lo, V2 hi, int32_t& x0, int32_t& y0, int32_t& x1, int32_t& y1) const;
@@ -300,6 +324,18 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
 // for any worker count and timing.
 bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
                      SpacePath& out, const ParallelFor* pf);
+// Two-phase batching helper for tick_space: try 1 runs across all requesting ships in parallel first, then only the
+// few ships that failed try 1 run retries 2..N with parallel waves (`pf`), eliminating single-ship straggler stalls
+// without nested ParallelFor oversubscription. Output is bit-for-bit identical to plan_space_path.
+struct SpaceTry1State {
+    float best_progress = 0.0f;
+    uint32_t pushes = 0;
+    bool done = false;  // true if finished on try 1 (or skipped/invalid)
+};
+void plan_space_path_try1(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
+                          SpacePath& out, SpaceTry1State& state);
+bool plan_space_path_retries(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
+                             const SpaceTry1State& state, SpacePath& out, const ParallelFor* pf);
 
 // Destination search (§2.4, 0x59caa0): goal if free, else biased rings starting at radius * 1.34,
 // +50 per ring, 40 rings; `reserved` = other group members' destinations (with their radii),

@@ -6,8 +6,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <map>
 #include <span>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "alamo/ai/pp_marshallers.hpp"  // ref5 t05
 #include "alamo/core/sim_rng.hpp"
@@ -66,8 +69,11 @@ struct TacPp {
     std::vector<PpRec> recs;
     std::map<int32_t, uint32_t> rec_of_type;
     std::vector<PpSlot> slots;
-    std::vector<std::vector<int32_t>> slot_types;  // per slot: the team's type list
+    std::deque<std::vector<int32_t>> owned_slot_types;
+    std::vector<const std::vector<int32_t>*> slot_types;  // per slot: the team's type list (cached or owned)
     std::vector<FsUnit> units;
+    std::unordered_map<int32_t, std::vector<int32_t>> units_by_type;  // indices into `units`, ascending order
+    std::unordered_set<int32_t> free_unit_types;
     double max_key = 0.0;
     std::vector<int32_t> pool_left;  // Reinforcement: entry counts left (0 = cleared)
     bool pool_open = false;          // Reinforcement Setup A ran (pool built)
@@ -92,7 +98,11 @@ struct TacPp {
     size_t esc_base = 0;
     bool layer_active_space = false, layer_active_ground = false;
 
-    explicit TacPp(const TacticalPpInput& i) : in(i), def(*i.def), types(*i.types) {}
+    explicit TacPp(const TacticalPpInput& i) : in(i), def(*i.def), types(*i.types) {
+        free_unit_types.reserve(in.free_units.size());
+        for (const PpFreeUnit& u : in.free_units)
+            if (!u.reserved) free_unit_types.insert(u.type);
+    }
 
     const PerceptionType* ti(int32_t t) const { return t >= 0 && static_cast<size_t>(t) < types.size() ? &types[static_cast<size_t>(t)] : nullptr; }
     uint64_t mask_of(int32_t t) const { const auto* x = ti(t); return x ? x->category : 0; }
@@ -115,14 +125,23 @@ struct TacPp {
     const TeamDef& team_def(const PpSlot& s) const { return def.task_forces[s.tf].teams[s.team]; }
 
     // ---- the hooks of the shared marshallers (alamo/ai/pp_marshallers.hpp) ----
-    void pp_begin_slots() { slot_types.clear(); }
+    void pp_begin_slots() {
+        owned_slot_types.clear();
+        slot_types.clear();
+    }
     void pp_init_slot(PpSlot&, uint32_t tf, uint32_t team) {
+        const size_t si = slot_types.size();
+        if (si < in.cached_slot_types.size() && in.cached_slot_types[si] != nullptr) {
+            slot_types.push_back(in.cached_slot_types[si]);
+            return;
+        }
         const TaskForceDef& d = def.task_forces[tf];
-        slot_types.push_back(pp_team_types(d, d.teams[team], types, in.category_mask));
+        owned_slot_types.push_back(pp_team_types(d, d.teams[team], types, in.category_mask));
+        slot_types.push_back(&owned_slot_types.back());
     }
     template <class F>
     void pp_team_candidates(size_t si, F&& add) {  // 0x729550 (no galactic upgrade variants)
-        for (const int32_t t : slot_types[si])
+        for (const int32_t t : *slot_types[si])
             if (affiliated(t) || free_store_holds(t)) add(t);
     }
     int32_t pp_draw_start_team(int32_t teams) { return in.rng->range_int(0, teams - 1); }
@@ -149,9 +168,7 @@ struct TacPp {
         return i;
     }
     bool free_store_holds(int32_t t) const {
-        for (const PpFreeUnit& u : in.free_units)
-            if (u.type == t && !u.reserved) return true;
-        return false;
+        return free_unit_types.find(t) != free_unit_types.end();
     }
     double power_eff(uint32_t r) const {
         double p = static_cast<double>(power_of(recs[r].type));
@@ -280,6 +297,8 @@ public:
                 }
             }
             p_.max_key = std::max(p_.max_key, f.key);
+            const auto ui = static_cast<int32_t>(p_.units.size());
+            p_.units_by_type[u.type].push_back(ui);
             p_.units.push_back(f);
         }
     }
@@ -291,15 +310,17 @@ public:
         r.pool = -1;
         r.contrast_entry = -1;
         if (!(p_.hero(r.type) || (p_.def.allow_free_store_units && !p_.def.magic_plan))) return 0.0f;  // type +0x13
+        const auto bit = p_.units_by_type.find(r.type);
+        if (bit == p_.units_by_type.end()) return 0.0f;
         int32_t best = -1;
         float best_s = 0.0f;
-        for (size_t u = 0; u < p_.units.size(); ++u) {
-            const FsUnit& f = p_.units[u];
-            if (f.consumed || p_.in.free_units[static_cast<size_t>(f.index)].type != r.type) continue;
+        for (const int32_t u : bit->second) {
+            const FsUnit& f = p_.units[static_cast<size_t>(u)];
+            if (f.consumed) continue;
             // No +2 outside galactic; the +2 of unit +0x3A2 bit 2 is not modelled [port: flag unknown].
             const float s = p_.max_key != 0.0 ? static_cast<float>(1.0 - f.key / p_.max_key) : 0.0f;
             if (best < 0 || s > best_s) {
-                best = static_cast<int32_t>(u);
+                best = u;
                 best_s = s;
             }
         }
@@ -634,7 +655,8 @@ private:
 }  // namespace
 
 std::vector<int32_t> pp_team_types(const TaskForceDef& d, const TeamDef& t, const std::vector<PerceptionType>& types,
-                                   const std::function<uint64_t(std::string_view)>& category_mask) {
+                                   const std::function<uint64_t(std::string_view)>& category_mask,
+                                   const std::unordered_map<std::string, int32_t>* type_by_name) {
     std::vector<int32_t> out;
     uint64_t mask = 0;
     bool is_mask = !t.names.empty();
@@ -645,6 +667,16 @@ std::vector<int32_t> pp_team_types(const TaskForceDef& d, const TeamDef& t, cons
     }
     uint64_t filter = 0;
     for (const std::string& n : d.masks) filter |= category_mask ? category_mask(n) : 0;
+    auto find_by_name = [&](std::string_view raw) -> int32_t {
+        const std::string_view trimmed = ai_trim(raw);
+        if (type_by_name) {
+            const auto it = type_by_name->find(ai_upper_copy(trimmed));
+            return it != type_by_name->end() ? it->second : -1;
+        }
+        for (size_t ty = 0; ty < types.size(); ++ty)
+            if (iequal(types[ty].name, trimmed)) return static_cast<int32_t>(ty);
+        return -1;
+    };
     if (is_mask) {
         for (size_t ty = 0; ty < types.size(); ++ty) {
             const PerceptionType& x = types[ty];
@@ -654,17 +686,23 @@ std::vector<int32_t> pp_team_types(const TaskForceDef& d, const TeamDef& t, cons
             out.push_back(static_cast<int32_t>(ty));
         }
     } else {
-        for (const std::string& n : t.names)
-            for (size_t ty = 0; ty < types.size(); ++ty)
-                if (iequal(types[ty].name, ai_trim(n))) {
-                    if (!types[ty].pp_excluded && std::find(out.begin(), out.end(), static_cast<int32_t>(ty)) == out.end())
-                        out.push_back(static_cast<int32_t>(ty));
-                    break;
-                }
+        std::unordered_set<int32_t> seen;
+        seen.reserve(t.names.size());
+        for (const std::string& n : t.names) {
+            const int32_t ty = find_by_name(n);
+            if (ty >= 0 && !types[static_cast<size_t>(ty)].pp_excluded && seen.insert(ty).second) out.push_back(ty);
+        }
     }
-    for (const std::string& x : d.excluded_types)
-        for (size_t ty = 0; ty < types.size(); ++ty)
-            if (iequal(types[ty].name, ai_trim(x))) out.erase(std::remove(out.begin(), out.end(), static_cast<int32_t>(ty)), out.end());
+    if (!d.excluded_types.empty()) {
+        std::unordered_set<int32_t> excl;
+        excl.reserve(d.excluded_types.size());
+        for (const std::string& x : d.excluded_types) {
+            const int32_t ty = find_by_name(x);
+            if (ty >= 0) excl.insert(ty);
+        }
+        if (!excl.empty())
+            out.erase(std::remove_if(out.begin(), out.end(), [&](int32_t ty) { return excl.count(ty) != 0; }), out.end());
+    }
     return out;
 }
 

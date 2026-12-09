@@ -58,11 +58,14 @@ void test_flag_tables() {
                          {"--bench-max-unsettled", true, "", true},     {"--bench-report", true, "", false},
                          {"--bench-crc-out", true, "", false},          {"--bench-png-dir", true, "", false},
                          {"--bench-png-every", true, "", false},        {"--bench-no-verify", false, "", false},
+                         {"--bench-auto-resolve", false, "", false},
                          {"--bench-redraw-every", true, "", false},     {"--bench-trace", true, "", false}};
     const Row bench_new[] = {{"--bench-new-save", true, "", false}, {"--bench-map", true, "", false},
-                             {"--bench-human", true, "", false},    {"--bench-ai", true, "", false},
-                             {"--bench-scale", true, "", true},     {"--bench-save-after", true, "", false},
-                             {"--bench-seed", true, "", false},     {"--bench-maps", false, "", false}};
+                             {"--bench-campaign", true, "", false}, {"--bench-faction", true, "", false},
+                             {"--bench-difficulty", true, "", false}, {"--bench-human", true, "", false},
+                             {"--bench-ai", true, "", false},       {"--bench-scale", true, "", true},
+                             {"--bench-save-after", true, "", false}, {"--bench-seed", true, "", false},
+                             {"--bench-maps", false, "", false}};
     const auto same = [](std::span<const BenchFlag> t, std::span<const Row> want) {
         if (t.size() != want.size()) return false;
         for (size_t k = 0; k < t.size(); ++k)
@@ -110,12 +113,12 @@ void test_flags() {
     std::string err;
     CHECK(parse_all({"--hidden", "--benchmark", "fixed", "--bench-save", "C:\\s\\a.alsv", "--bench-preset", "bm-low", "--bench-ticks", "120",
                      "--bench-frames-per-tick", "3", "--bench-settle", "5", "--bench-max-unsettled", "40", "--bench-report", "r.json",
-                     "--bench-crc-out", "c.crc", "--bench-png-dir", "png", "--bench-png-every", "30", "--bench-no-verify", "--bench-redraw-every",
+                     "--bench-crc-out", "c.crc", "--bench-png-dir", "png", "--bench-png-every", "30", "--bench-no-verify", "--bench-auto-resolve", "--bench-redraw-every",
                      "4", "--width", "800"},
                     o, rest, err) == 0);
     CHECK(o.mode == BenchMode::FixedFrames && o.fixed() && o.active());
     CHECK(o.save == "C:\\s\\a.alsv" && o.preset == "bm-low" && o.ticks == 120 && o.frames_per_tick == 3 && o.settle_frames == 5);
-    CHECK(o.max_unsettled == 40 && o.report == "r.json" && o.crc_out == "c.crc" && o.png_dir == "png" && o.png_every == 30 && !o.verify);
+    CHECK(o.max_unsettled == 40 && o.report == "r.json" && o.crc_out == "c.crc" && o.png_dir == "png" && o.png_every == 30 && !o.verify && o.auto_resolve);
     CHECK(o.redraw_every == 4);
     CHECK(rest == (std::vector<std::string>{"--hidden", "--width", "800"}));
     CHECK(check_benchmark_options(o).empty());

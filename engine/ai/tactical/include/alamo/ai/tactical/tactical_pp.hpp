@@ -17,6 +17,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "alamo/ai/ai_plans.hpp"
@@ -81,6 +82,8 @@ struct TacticalPpInput {
     // Types (PerceptionWorld order) + category names.
     const std::vector<PerceptionType>* types = nullptr;
     std::function<uint64_t(std::string_view)> category_mask;
+    // Optional pre-expanded team type lists in (tf, team) slot order; avoids re-scanning all object types per solve.
+    std::vector<const std::vector<int32_t>*> cached_slot_types;
     // the space-layer category bits (tactical_space_categories); 0 = the stock names through category_mask.
     uint64_t space_categories = 0;
     // Sources.
@@ -166,6 +169,7 @@ bool solve_tactical_pp(const TacticalPpInput& input, TacticalPpResult& out);
 // GameObjectCategoryType name (types in type order with mask overlap and the TF unit filter, flags +0x67/+0x29/+0x21
 // clear), else the '|' list of type names; -Name excluded.
 std::vector<int32_t> pp_team_types(const TaskForceDef& tf, const TeamDef& team, const std::vector<PerceptionType>& types,
-                                   const std::function<uint64_t(std::string_view)>& category_mask);
+                                   const std::function<uint64_t(std::string_view)>& category_mask,
+                                   const std::unordered_map<std::string, int32_t>* type_by_name = nullptr);
 
 }  // namespace alamo::ai::tactical

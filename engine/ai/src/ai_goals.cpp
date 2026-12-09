@@ -105,7 +105,10 @@ void GoalSystem::service(int64_t now) {
 }
 
 void GoalSystem::end_pass(int64_t now) {
-    hooks_->budget_weights();
+    {
+        ALAMO_PROFILE_SCOPE("ai.goals.budget_w");
+        hooks_->budget_weights();
+    }
     commit(now);
     const int32_t players = std::max(1, hooks_->quota_players());
     const auto cap = static_cast<int32_t>(20.0f / static_cast<float>(players) + 0.5f);
@@ -117,6 +120,7 @@ void GoalSystem::end_pass(int64_t now) {
 }
 
 bool GoalSystem::skip(uint32_t goal_type, int32_t target) {
+    ALAMO_PROFILE_SCOPE("ai.goals.skip");
     if (cfg_.like_sets ? active_like(goal_type, target) : find_active(goal_type, target) != nullptr) return true;
     return hooks_->blocked(goal_type, target);
 }
@@ -138,7 +142,10 @@ bool GoalSystem::proposal_slice(int64_t now) {
         ++evals_pass_;
         double v = 0.0;
         if (batched && batched->prepared) {
-            hooks_->evaluated(s.equation, s.function, target, batched->ok != 0, batched->value);
+            {
+                ALAMO_PROFILE_SCOPE("ai.goals.evaluated");
+                hooks_->evaluated(s.equation, s.function, target, batched->ok != 0, batched->value);
+            }
             if (!batched->ok) return;
             v = batched->value;
         } else {
@@ -461,6 +468,7 @@ void GoalSystem::maintenance(int32_t category, int64_t now) {
 }
 
 void GoalSystem::commit(int64_t now) {
+    ALAMO_PROFILE_SCOPE("ai.goals.commit");
     ++commits_;
     const size_t ncat = active_.size();
     // 1. Re-evaluate incumbents (no learning terms).
@@ -513,6 +521,7 @@ void GoalSystem::commit(int64_t now) {
 }
 
 void GoalSystem::resolve(int32_t category, int64_t now) {
+    ALAMO_PROFILE_SCOPE("ai.goals.resolve");
     const size_t ci = static_cast<size_t>(category);
     std::vector<Goal>& A = active_[ci];
     std::vector<Goal>& P = proposed_[ci];

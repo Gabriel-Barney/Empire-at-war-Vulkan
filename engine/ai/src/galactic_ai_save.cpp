@@ -103,6 +103,7 @@ public:
         h_.bytes(b.data(), b.size());
         return *this;
     }
+    const ParallelFor* parallel() const noexcept { return h_.parallel(); }
 
 private:
     StateHasher& h_;
@@ -372,27 +373,51 @@ void GalacticSimTokenResolver::visit_saved(W& w) const {
     for (const uint8_t x : last_battle_) w.u8(x);
     std::lock_guard<std::mutex> lock(mu_);
     w.u32(static_cast<uint32_t>(cache_.size()));
-    const auto put_entry = [](auto& o, const CacheKey& k, const Entry& e) {  // version 3 entry layout, version 4 parameters
-        o.str(k.leaf);
-        o.i32(k.inst);
-        o.i32(k.self);
-        o.str(k.params);
+    const auto put_entry = [](auto& o, const std::string& leaf, int32_t inst, int32_t self, const std::string& params, const Entry& e) {
+        o.str(leaf);
+        o.i32(inst);
+        o.i32(self);
+        o.str(params);
         o.f64(e.value);
         o.i32(e.stamp);
         o.u32(static_cast<uint32_t>(e.params.size()));
         for (const Param& p : e.params) put_param(o, p);
     };
-    for (auto& [k, e] : cache_) {  // cache_ is mutable: the images are built here, under mu_
-        if constexpr (kEntryImages) {  // #152: the entry's bytes, formatted once per store (the lock is held)
-            if (e.crc_image.empty()) {
-                ByteWriter b;
-                put_entry(b, k, e);
-                e.crc_image.assign(b.bytes().begin(), b.bytes().end());
-            }
-            w.raw(e.crc_image);
-        } else {
-            put_entry(w, k, e);
+    if constexpr (kEntryImages) {  // #152: per-(leaf, inst) packed CRC bytes, rebuilt in parallel when dirty (the lock is held)
+        struct DirtyBucket {
+            const std::string* leaf;
+            int32_t inst;
+            const LeafCache::InstBucket* bucket;
+        };
+        std::vector<DirtyBucket> dirty;
+        cache_.for_each_bucket([&](const std::string& leaf, int32_t inst, const LeafCache::InstBucket& b) {
+            if (b.crc_dirty) dirty.push_back({&leaf, inst, &b});
+        });
+        if (!dirty.empty()) {
+            const auto rebuild = [&](uint32_t b, uint32_t e) {
+                ByteWriter scratch;
+                for (uint32_t i = b; i < e; ++i) {
+                    const DirtyBucket& d = dirty[i];
+                    ByteWriter bw;
+                    for (const LeafCache::SubEntry& se : d.bucket->items)
+                        put_entry(bw, *d.leaf, d.inst, se.self, se.params, se.entry);
+                    const std::span<const uint8_t> bytes = bw.bytes();
+                    d.bucket->crc_packed.assign(bytes.begin(), bytes.end());
+                    d.bucket->crc_dirty = false;
+                }
+                (void)scratch;
+            };
+            const ParallelFor* pf = w.parallel();
+            if (pf && dirty.size() >= 4) (*pf)(static_cast<uint32_t>(dirty.size()), 1, rebuild);
+            else rebuild(0, static_cast<uint32_t>(dirty.size()));
         }
+        cache_.for_each_bucket([&](const std::string&, int32_t, const LeafCache::InstBucket& b) {
+            if (!b.crc_packed.empty()) w.raw(b.crc_packed);
+        });
+    } else {
+        cache_.for_each([&](const std::string& leaf, int32_t inst, int32_t self, const std::string& params, const Entry& e) {
+            put_entry(w, leaf, inst, self, params, e);
+        });
     }
     save_only(w, hits_);  // a statistic (cache_hits)
     // version 2
@@ -440,7 +465,9 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
         e = r.u8();
         if (e > 1) r.fail();
     }
-    LeafCache cache;  // sp4a: the resolver's map type (same key order)
+    LeafCache cache;
+    CacheKey prev_k;
+    bool have_prev = false;
     const uint32_t nc = save::count(r, 32);
     for (uint32_t i = 0; i < nc && r.ok(); ++i) {
         CacheKey k;
@@ -454,8 +481,12 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
         e.params.resize(save::count(r, 18));
         for (Param& p : e.params)
             if (!get_param(r, p)) break;
-        if (!cache.empty() && !(cache.rbegin()->first < k)) r.fail();
-        cache.emplace_hint(cache.end(), std::move(k), std::move(e));
+        if (have_prev && !(prev_k < k)) r.fail();
+        prev_k = k;
+        have_prev = true;
+        const auto [slot, inserted] = cache.emplace(k.leaf, k.inst, k.self, std::move(k.params));
+        (void)inserted;
+        *slot = std::move(e);
     }
     const uint64_t hits = r.u64();
     const int32_t logic_frame = r.i32();

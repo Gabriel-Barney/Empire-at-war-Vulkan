@@ -824,9 +824,12 @@ const std::vector<PlanetIndex>& PlayerAi::stage_list(PlanetIndex target, int lev
     SourceList& s = stage_lists[target][static_cast<size_t>(level)];
     if (s.frame < 0 || w->now - s.frame > static_cast<int64_t>(10 * kAiFps)) {
         s.frame = w->now;
-        gal::PlayerView view = w->sim.player_view(player);
-        view.dangerous = w->ai_dangerous(player);
-        s.planets = ai_stage_flood(w->sim.graph(), view, target, level, w->planet_node_rank());
+        if (!stage_view_valid) {
+            stage_view_cache = w->sim.player_view(player);
+            stage_view_cache.dangerous = w->ai_dangerous(player);
+            stage_view_valid = true;
+        }
+        s.planets = ai_stage_flood(w->sim.graph(), stage_view_cache, target, level, w->planet_node_rank());
     }
     return s.planets;
 }
@@ -2364,11 +2367,11 @@ int32_t GalacticAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
     const bool have_source = reachable && r.relative.present;
     const PlanetIndex source = have_source ? planet_arg(r.relative) : kInvalidPlanet;
     const AiPathFinder* finder = have_source && valid_planet(source) ? ensure_path_finder(player) : nullptr;
+    std::vector<PlanetIndex> path;
+    std::vector<uint32_t> wts;
     auto slot7 = [&](PlanetIndex t) -> double {
         if (!valid_planet(source) || !finder || !finder->created()) return kReachNone;
         if (source == t) return 0.0;
-        std::vector<PlanetIndex> path;
-        std::vector<uint32_t> wts;
         finder->get_path(source, t, path, &wts);
         return ai_reach_path_cost(wts, path.size(), static_cast<int>(reach), sim.rules().constants.threat_reachability_tolerance);
     };
@@ -2381,13 +2384,37 @@ int32_t GalacticAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
     // The perception target list order: planet rows in reverse (legacy docs/re/A2M_T08_T10_T14_RE.md t14.7: the retail Rebel slice pick
     // lists Tatooine, Shola, Nal Hutta, Kashyyyk, Kuat, Felucia, Corellia, then the best, The_Maw) [H]. The first
     // highest score is the best, so the order decides which planet gets probability p.
+    std::vector<uint32_t> eligible;
+    eligible.reserve(sim.planets().size());
     for (size_t k = sim.planets().size(); k-- > 0;) {  // target_list_at order: planet rows in reverse
         if (!sim.planets()[k].is_planet) continue;
         const auto t = static_cast<uint32_t>(k);
         if (!applies(player, static_cast<int32_t>(t), flags)) continue;
         if (have_source && slot7(static_cast<PlanetIndex>(t)) >= kReachNone) continue;
+        eligible.push_back(t);
+    }
+    const bool par = eligible.size() >= 4 && concurrent_equation(eq);
+    std::vector<uint8_t> par_ok;
+    std::vector<double> par_val;
+    if (par) {
+        par_ok.assign(eligible.size(), 0);
+        par_val.assign(eligible.size(), 0.0);
+        const int32_t opp = pa->ctx.opponent;
+        cfg.pf(static_cast<uint32_t>(eligible.size()), 1, [&](uint32_t b, uint32_t e) {
+            for (uint32_t i = b; i < e; ++i)
+                par_ok[i] = evaluate_concurrent(player, opp, eq, static_cast<int32_t>(eligible[i]), par_val[i]) ? 1 : 0;
+        });
+    }
+    for (size_t i = 0; i < eligible.size(); ++i) {
+        const uint32_t t = eligible[i];
         double v = 0.0;
-        if (!evaluate_id(player, pa->ctx.opponent, eq, r.perception, static_cast<int32_t>(t), v)) continue;
+        if (par) {
+            evaluated_batched(player, pa->ctx.opponent, eq, r.perception, static_cast<int32_t>(t), par_ok[i] != 0, par_val[i]);
+            if (!par_ok[i]) continue;
+            v = par_val[i];
+        } else {
+            if (!evaluate_id(player, pa->ctx.opponent, eq, r.perception, static_cast<int32_t>(t), v)) continue;
+        }
         if (range > 0.0 && valid_planet(source)) {
             const Vec3 a = sim.planets()[t].position, b = sim.planets()[source].position;
             const double dx = static_cast<double>(a.x) - b.x, dy = static_cast<double>(a.y) - b.y, dz = static_cast<double>(a.z) - b.z;
@@ -3126,10 +3153,13 @@ void GalacticAiWorld::hash(StateHasher& h) const {
     // bkg2 b0099: not hashed. The CRC is taken after the frame's update_player calls, whose drains empty the queue (a
     // save may still hold one taken between the sim step and the drain, #122).
     assert(w.lost_tfs.empty() && w.lost_members.empty());
-    h.u32(static_cast<uint32_t>(w.ai.size()));
-    for (const auto& a : w.ai) {
-        h.boolean(a != nullptr);
-        if (a) a->ctx.hash(h);
+    {
+        ALAMO_PROFILE_SCOPE("crc.ai.ctx");
+        h.u32(static_cast<uint32_t>(w.ai.size()));
+        for (const auto& a : w.ai) {
+            h.boolean(a != nullptr);
+            if (a) a->ctx.hash(h);
+        }
     }
     // #145: the records' field lists (galactic_ai_records.hpp): a map entry is its key, then the record's hashed fields.
     galactic_io::RecordHasher rec(h, &w.store);
@@ -3175,7 +3205,10 @@ void GalacticAiWorld::hash(StateHasher& h) const {
         lua::hash_global_value(h, v);  // L1 final: same bytes for non-table values
     }
     h.u64(w.orders);
-    w.res.hash(h);  // the token resolver's saved state (leaf cache, stamps, observer)
+    {
+        ALAMO_PROFILE_SCOPE("crc.ai.res");
+        w.res.hash(h);  // the token resolver's saved state (leaf cache, stamps, observer)
+    }
 }
 
 void GalacticAiWorld::register_crc(CrcRegistry& registry, const std::string& name) const {

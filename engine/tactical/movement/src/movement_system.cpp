@@ -1551,6 +1551,7 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         u.cohesion_group = fighter ? 0u : group;
     }
     std::vector<ReservedSpot> reserved;
+    if (!(order.flags & kMoveFlagSkipValidation)) space_.build_index();
     V2 dest = order.destination;
     if (space_.has_box()) {
         dest.x = std::clamp(dest.x, space_.box_min().x, space_.box_max().x);

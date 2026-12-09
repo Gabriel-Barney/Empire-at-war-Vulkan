@@ -482,18 +482,146 @@ private:
         double value = 0.0;
         int32_t stamp = 0;
         std::vector<Param> params;  // the bindings copy (0x64c840): what the 0xE recompute evaluates with
-        // #152: this entry's CRC bytes (key + fields, the saved layout), empty = to be rebuilt. Every store goes through
-        // store(), which clears them; not saved (a loaded entry starts empty).
-        std::vector<uint8_t> crc_image;
         void store(double v, int32_t frame) {
             value = v;
             stamp = frame;
-            crc_image.clear();
         }
     };
     mutable std::mutex mu_;
 public:
-    using LeafCache = std::map<CacheKey, Entry, CacheLess>;  // sp4a: transparent lookups (CacheLess)
+    // Contiguous two-level leaf cache with identical (leaf, inst, self, params) ordering to std::map<CacheKey, Entry, CacheLess>.
+    // Groups by leaf name (~60 keys), then O(1) by inst (-1..4095), then small sorted contiguous vector by (self, params).
+    class LeafCache {
+    public:
+        // limit: guard flat-indexed instance range before spilling to overflow map
+        static constexpr int32_t kFlatInstMax = 4096;
+        struct SubEntry {
+            int32_t self = 0;
+            std::string params;
+            Entry entry;
+        };
+        struct InstBucket {
+            std::vector<SubEntry> items;
+            // #152: packed CRC bytes for this (leaf, inst) bucket in sorted (self, params) order;
+            // rebuilt lazily (and in parallel across dirty buckets) on CRC capture.
+            mutable bool crc_dirty = true;
+            mutable std::vector<uint8_t> crc_packed;
+        };
+        struct LeafGroup {
+            std::map<int32_t, InstBucket> neg;
+            std::vector<InstBucket> by_inst;
+            std::map<int32_t, InstBucket> overflow;
+        };
+
+        size_t size() const { return count_; }
+        bool empty() const { return count_ == 0; }
+        void clear() {
+            groups_.clear();
+            count_ = 0;
+        }
+
+        Entry* find(std::string_view leaf, int32_t inst, int32_t self, std::string_view params) {
+            const auto git = groups_.find(leaf);
+            if (git == groups_.end()) return nullptr;
+            InstBucket* b = bucket_of(git->second, inst);
+            if (!b || b->items.empty()) return nullptr;
+            const auto it = std::lower_bound(b->items.begin(), b->items.end(), std::pair<int32_t, std::string_view>{self, params},
+                                             [](const SubEntry& a, const std::pair<int32_t, std::string_view>& k) {
+                                                 return a.self != k.first ? a.self < k.first : std::string_view(a.params) < k.second;
+                                             });
+            if (it != b->items.end() && it->self == self && it->params == params) return &it->entry;
+            return nullptr;
+        }
+
+        std::pair<Entry*, bool> emplace(std::string_view leaf, int32_t inst, int32_t self, std::string params) {
+            auto git = groups_.find(leaf);
+            if (git == groups_.end()) git = groups_.emplace(std::string(leaf), LeafGroup{}).first;
+            InstBucket& b = ensure_bucket(git->second, inst);
+            b.crc_dirty = true;
+            const auto it = std::lower_bound(b.items.begin(), b.items.end(), std::pair<int32_t, std::string_view>{self, params},
+                                             [](const SubEntry& a, const std::pair<int32_t, std::string_view>& k) {
+                                                 return a.self != k.first ? a.self < k.first : std::string_view(a.params) < k.second;
+                                             });
+            if (it != b.items.end() && it->self == self && it->params == params) return {&it->entry, false};
+            auto ins = b.items.insert(it, SubEntry{self, std::move(params), Entry{}});
+            ++count_;
+            return {&ins->entry, true};
+        }
+
+        bool holds(std::string_view leaf, int32_t inst, int32_t self) const {
+            const auto git = groups_.find(leaf);
+            if (git == groups_.end()) return false;
+            const InstBucket* b = bucket_of(git->second, inst);
+            if (!b || b->items.empty()) return false;
+            const auto it = std::lower_bound(b->items.begin(), b->items.end(), self,
+                                             [](const SubEntry& a, int32_t s) { return a.self < s; });
+            return it != b->items.end() && it->self == self;
+        }
+
+        template <class Fn>
+        void for_each_node(std::string_view leaf, int32_t inst, int32_t self, Fn&& fn) const {
+            const auto git = groups_.find(leaf);
+            if (git == groups_.end()) return;
+            const InstBucket* b = bucket_of(git->second, inst);
+            if (!b || b->items.empty()) return;
+            for (auto it = std::lower_bound(b->items.begin(), b->items.end(), self,
+                                            [](const SubEntry& a, int32_t s) { return a.self < s; });
+                 it != b->items.end() && it->self == self; ++it) {
+                fn(it->entry);
+            }
+        }
+
+        template <class Fn>
+        void for_each_bucket(Fn&& fn) const {
+            for (const auto& [leaf, g] : groups_) {
+                for (const auto& [inst, b] : g.neg)
+                    if (!b.items.empty()) fn(leaf, inst, b);
+                for (size_t idx = 0; idx < g.by_inst.size(); ++idx) {
+                    const InstBucket& b = g.by_inst[idx];
+                    if (!b.items.empty()) fn(leaf, static_cast<int32_t>(idx) - 1, b);
+                }
+                for (const auto& [inst, b] : g.overflow)
+                    if (!b.items.empty()) fn(leaf, inst, b);
+            }
+        }
+
+        template <class Fn>
+        void for_each(Fn&& fn) const {
+            for_each_bucket([&](const std::string& leaf, int32_t inst, const InstBucket& b) {
+                for (const SubEntry& se : b.items) fn(leaf, inst, se.self, se.params, se.entry);
+            });
+        }
+
+    private:
+        static InstBucket* bucket_of(LeafGroup& g, int32_t inst) {
+            if (inst >= -1 && inst < kFlatInstMax) {
+                const auto idx = static_cast<size_t>(inst + 1);
+                return idx < g.by_inst.size() ? &g.by_inst[idx] : nullptr;
+            }
+            auto& m = inst < -1 ? g.neg : g.overflow;
+            const auto it = m.find(inst);
+            return it != m.end() ? &it->second : nullptr;
+        }
+        static const InstBucket* bucket_of(const LeafGroup& g, int32_t inst) {
+            if (inst >= -1 && inst < kFlatInstMax) {
+                const auto idx = static_cast<size_t>(inst + 1);
+                return idx < g.by_inst.size() ? &g.by_inst[idx] : nullptr;
+            }
+            const auto& m = inst < -1 ? g.neg : g.overflow;
+            const auto it = m.find(inst);
+            return it != m.end() ? &it->second : nullptr;
+        }
+        static InstBucket& ensure_bucket(LeafGroup& g, int32_t inst) {
+            if (inst >= -1 && inst < kFlatInstMax) {
+                const auto idx = static_cast<size_t>(inst + 1);
+                if (g.by_inst.size() <= idx) g.by_inst.resize(idx + 1);
+                return g.by_inst[idx];
+            }
+            return (inst < -1 ? g.neg : g.overflow)[inst];
+        }
+        std::map<std::string, LeafGroup, std::less<>> groups_;
+        size_t count_ = 0;
+    };
 
 private:
     mutable LeafCache cache_;

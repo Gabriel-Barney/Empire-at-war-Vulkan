@@ -273,6 +273,98 @@ BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t
     return r;
 }
 
+// Fast boolean equivalent of `t.build_cost >= 1 && queue_kind_of(t) >= 0 && build_check(player, planet, type, false).ok`.
+// Runs cheap O(1) owner/type/tech/planet gates before expensive galaxy-wide production_bonus() and live_count() scans.
+bool GalacticSim::buildable(PlanetIndex planet, int32_t player, uint32_t type) const {
+    if (!valid_player(player) || !valid_planet(planet) || type >= rules_->types.size()) return false;
+    const PlanetState& p = planets_[planet];
+    if (p.owner != player) return false;  // step 10
+    const TypeInfo& t = rules_->types[type];
+    if (t.build_cost < 1 || queue_kind_of(t) < 0) return false;
+    if (t.cinematic_only) return false;                                                   // step 1
+    if (t.dummy == kDummyGroundBase) return false;                                        // step 4
+    if (t.company_member || t.squadron_member || t.transport_behavior) return false;      // step 11
+    const bool ground_ok = t.required_ground_base != 0 || is_ground_structure_type(t);
+    const bool space_ok = t.required_star_base != 0 || (is_star_base_type(t) && t.base_level == 1);
+    if (!ground_ok && !space_ok) return false;                                            // step 5
+    const PlayerState& ps = players_[static_cast<size_t>(player)];
+    if (ps.tech_level < t.tech_level) return false;                                       // step 16
+    if (t.advances_tech != 0 && (ps.tech_level != t.tech_level || ps.max_tech_level < t.advances_tech)) return false;  // step 7
+    if (p.starbase_level < t.required_star_base) return false;                            // step 17b
+    if (space_ok && p.starbase_owner != kNoPlayer && p.starbase_owner != player) return false;  // step 13
+    if (t.limit_lifetime == 0 || t.limit_current == 0) return false;                      // steps 22-23
+    if ((t.data_rules || !t.affiliation.empty()) && !contains(t.affiliation, ps.faction)) return false;  // step 2
+    if (!t.required_planets.empty() && !contains(t.required_planets, p.type)) return false;              // step 19
+    if (type_locked(player, type)) return false;                                          // step 8
+    if (t.build_initially_locked && !type_unlocked(player, type)) return false;           // step 9
+    if (t.requires_initial_placement &&
+        std::find(p.initial_placement.begin(), p.initial_placement.end(), type) == p.initial_placement.end())
+        return false;  // step 24b
+    const bool accessible = surface_accessible(planet);
+    const bool needs_surface = t.dummy != 0 ? (t.dummy == kDummyGroundBase || t.dummy == kDummyGroundCompany || t.dummy == kDummyGroundStructure)
+                                            : (t.kind == UnitKind::GroundUnit || t.kind == UnitKind::GroundStructure);
+    if (!(accessible || !needs_surface || t.generic_hero)) return false;                  // step 24a
+    if (planet_restricts(planet, type)) return false;                                     // step 12
+    if (t.required_ground_base > 0 && ground_base_level(planet) < t.required_ground_base) return false;  // step 17a
+    const TypeInfo& pt = rules_->types[p.type];
+    if (is_star_base_type(t)) {                                                           // step 20
+        const int32_t cur = p.starbase_level, max_level = pt.max_space_base;
+        const int32_t next = cur == 0 ? (max_level != 0 ? 1 : 0) : (cur != 5 && cur <= max_level ? cur + 1 : 0);
+        if (t.base_level != next || max_level < next) return false;
+        if (starbase_orbit_blocked(planet, player)) return false;
+    }
+    if (is_orbital_structure_type(t) && p.starbase_level < 1) return false;               // step 21b
+    if (is_ground_structure_type(t) && pt.ground_structure_slots >= 0 && structure_family_count(planet, false) >= pt.ground_structure_slots)
+        return false;  // step 18a
+    if (is_orbital_structure_type(t) && pt.orbital_structure_slots >= 0 && structure_family_count(planet, true) >= pt.orbital_structure_slots)
+        return false;  // step 18b
+    const auto present = [&](uint32_t req) {
+        if (req == kNoIndex) return true;
+        for (ObjectHandle s : p.structures)
+            if (store_->alive(s) && static_cast<uint32_t>(store_->type(s)) == req) return true;
+        return false;
+    };
+    if (t.data_rules || !t.required_special_groups.empty()) {                             // step 14
+        for (const std::vector<uint32_t>& chain : t.required_special_groups)
+            if (!chain.empty() && !std::any_of(chain.begin(), chain.end(), present)) return false;
+    } else {
+        for (uint32_t req : t.required_special_structures)
+            if (!present(req)) return false;
+    }
+    for (uint32_t req : t.required_orbiting_units) {                                      // step 15
+        bool found = false;
+        for (uint32_t f : p.orbit) {
+            if (!fleets_[f].alive) continue;
+            for (ObjectHandle m : fleets_[f].contents) found = found || (store_->alive(m) && static_cast<uint32_t>(store_->type(m)) == req);
+        }
+        if (!found) return false;
+    }
+    if ((is_ground_structure_type(t) || is_orbital_structure_type(t)) && t.max_instances_per_planet >= 0) {  // step 21a
+        int32_t n = 0;
+        for (ObjectHandle s : p.structures) n += (store_->alive(s) && static_cast<uint32_t>(store_->type(s)) == type) ? 1 : 0;
+        for (const auto& q : p.queue)
+            for (const BuildEntry& e : q) n += e.type == type ? 1 : 0;
+        if (n >= t.max_instances_per_planet) return false;
+    }
+    if (t.limit_lifetime > 0 && built_count(player, type) >= t.limit_lifetime) return false;  // step 22
+    if (t.limit_current > 0 && live_count(player, type) + queued_count(player, type) >= t.limit_current) return false;  // step 23
+    // Step 3 last: skip expensive galaxy-wide production_bonus() scans when base cost/time and multipliers guarantee
+    // cost >= 1 and time >= 0 (production_bonus is strictly < 1.0f, so 1 - bonus > 0).
+    const FactionRules& fr = faction_of(player);
+    const size_t corr_idx = corrupted(planet) ? 1u : 0u;
+    const float m_corr_price = fr.benefits_from_corruption ? 1.0f : fr.corruption_price_mult[corr_idx];
+    const float m_corr_time = fr.benefits_from_corruption ? 1.0f : fr.corruption_time_mult[corr_idx];
+    const float ai_mult = (ps.ai && !ps.human && ps.difficulty < rules_->difficulties.size())
+                              ? rules_->difficulties[ps.difficulty].galactic_build_time_multiplier
+                              : 1.0f;
+    const bool fast_cost_ok = t.build_cost >= 1 && m_corr_price > 0.0f;
+    const bool fast_time_ok = ps.cheat || (t.build_time_seconds >= 0 && rules_->constants.production_speed_factor >= 0.0f &&
+                                           m_corr_time >= 0.0f && ai_mult >= 0.0f);
+    if (!fast_cost_ok && build_cost_for(player, planet, type) < 1) return false;
+    if (!fast_time_ok && build_time_for(player, planet, type) < 0.0f) return false;
+    return true;
+}
+
 // ---- SG 2.2: galactic stealth --------------------------------------------------------------------------------------------
 
 void GalacticSim::oi_on_spawn(ObjectHandle h) {
@@ -387,7 +479,7 @@ int32_t GalacticSim::groundbase_owner(PlanetIndex planet) const {
     return kNoPlayer;
 }
 
-bool GalacticSim::can_see_planet_info(int32_t player, PlanetIndex planet, PlanetInfo what) const {
+bool GalacticSim::can_see_planet_info_masked(int32_t player, PlanetIndex planet, PlanetInfo what, uint32_t vis_mask) const {
     const auto qi = static_cast<size_t>(what);
     if (!valid_player(player) || !valid_planet(planet) || qi >= std::size(kInfoQueries)) return false;
     const InfoQuery& q = kInfoQueries[qi];
@@ -402,7 +494,7 @@ bool GalacticSim::can_see_planet_info(int32_t player, PlanetIndex planet, Planet
         const int32_t go = groundbase_owner(planet);
         if (go != kNoPlayer && !allied(player, go)) return false;
     }
-    if ((visibility_mask(planet, player) & q.bits) != 0) return true;  // 3. (0x50c550)
+    if ((vis_mask & q.bits) != 0) return true;  // 3. (0x50c550)
     // Base-level fallback (0x50c420 / 0x50b840): allied with the base owner, or Minimum_Visible_Base_Level (+0x20ac, #727 [H]) <= the base level.
     if (what == PlanetInfo::StarbaseLevel || what == PlanetInfo::GroundBaseLevel) {
         const bool sb = what == PlanetInfo::StarbaseLevel;
@@ -414,6 +506,11 @@ bool GalacticSim::can_see_planet_info(int32_t player, PlanetIndex planet, Planet
     return false;
 }
 
+bool GalacticSim::can_see_planet_info(int32_t player, PlanetIndex planet, PlanetInfo what) const {
+    if (!valid_player(player) || !valid_planet(planet)) return false;
+    return can_see_planet_info_masked(player, planet, what, visibility_mask(planet, player));
+}
+
 bool GalacticSim::can_see_starbase_info(int32_t player, PlanetIndex planet) const {
     return can_see_planet_info(player, planet, PlanetInfo::StarbaseLevel);
 }
@@ -422,29 +519,54 @@ bool GalacticSim::can_see_groundbase_info(int32_t player, PlanetIndex planet) co
     return can_see_planet_info(player, planet, PlanetInfo::GroundBaseLevel);
 }
 
+static bool can_see_planet_owner_impl(const GalacticSim& sim, int32_t player, PlanetIndex planet, uint32_t vis_mask,
+                                      const PlanetState& p, const TypeInfo* pt, const objects::ObjectStore& store,
+                                      std::span<const FleetState> fleets) {
+    const bool sb_stealth = pt && pt->starbase_stealth, gb_stealth = pt && pt->groundbase_stealth;
+    if (!gb_stealth) {
+        if (!sb_stealth && (vis_mask & kVisPlanetOwnership) != 0) return true;
+        for (uint32_t f : p.orbit)
+            if (f < fleets.size() && fleets[f].alive && fleets[f].owner == player) return true;
+    }
+    if (p.starbase_level > 0 && sim.can_see_planet_info_masked(player, planet, GalacticSim::PlanetInfo::StarbaseLevel, vis_mask)) return true;
+    if (sim.ground_base_level(planet) > 0 && sim.can_see_planet_info_masked(player, planet, GalacticSim::PlanetInfo::GroundBaseLevel, vis_mask)) return true;
+    if (!sim.can_see_planet_info_masked(player, planet, GalacticSim::PlanetInfo::GroundCompanyContents, vis_mask)) return false;
+    for (ObjectHandle u : p.surface)
+        if (store.alive(u)) return true;
+    return false;
+}
+
 bool GalacticSim::can_see_planet_owner(int32_t player, PlanetIndex planet) const {
     if (!valid_player(player) || !valid_planet(planet)) return false;
     const PlanetState& p = planets_[planet];
     if (p.corruption != kCorruptionNone && benefits(player)) return true;
     if (p.owner != kNoPlayer && p.owner == local_player()) return true;
     const TypeInfo* pt = p.type < rules_->types.size() ? &rules_->types[p.type] : nullptr;
-    const bool sb_stealth = pt && pt->starbase_stealth, gb_stealth = pt && pt->groundbase_stealth;
-    if (!gb_stealth) {
-        if (!sb_stealth && (visibility_mask(planet, player) & kVisPlanetOwnership) != 0) return true;
-        for (uint32_t f : p.orbit)
-            if (f < fleets_.size() && fleets_[f].alive && fleets_[f].owner == player) return true;
-    }
-    if (p.starbase_level > 0 && can_see_starbase_info(player, planet)) return true;            // 0x3f8b30 = D +0x148
-    if (ground_base_level(planet) > 0 && can_see_groundbase_info(player, planet)) return true;  // 0x3f8aa0 = D +0x130
-    if (!can_see_planet_info(player, planet, PlanetInfo::GroundCompanyContents)) return false;
-    for (ObjectHandle u : p.surface)  // 0x3f9530: the D +0xe0 entries not marked removed
-        if (store_->alive(u)) return true;
-    return false;
+    return can_see_planet_owner_impl(*this, player, planet, visibility_mask(planet, player), p, pt, *store_, fleets_);
+}
+
+bool GalacticSim::can_see_planet_owner_masked(int32_t player, PlanetIndex planet, uint32_t vis_mask) const {
+    if (!valid_player(player) || !valid_planet(planet)) return false;
+    const PlanetState& p = planets_[planet];
+    if (p.corruption != kCorruptionNone && benefits(player)) return true;
+    if (p.owner != kNoPlayer && p.owner == local_player()) return true;
+    const TypeInfo* pt = p.type < rules_->types.size() ? &rules_->types[p.type] : nullptr;
+    return can_see_planet_owner_impl(*this, player, planet, vis_mask, p, pt, *store_, fleets_);
 }
 
 int32_t GalacticSim::map_owner(int32_t player, PlanetIndex planet) const {
     if (!valid_planet(planet) || !planet_revealed_raw(planet) || !can_see_planet_owner(player, planet)) return kNoPlayer;
     return planets_[planet].owner;
+}
+
+int32_t GalacticSim::map_owner_masked(int32_t player, PlanetIndex planet, uint32_t vis_mask) const {
+    if (!valid_player(player) || !valid_planet(planet) || !planet_revealed_raw(planet)) return kNoPlayer;
+    const PlanetState& p = planets_[planet];
+    if (p.corruption != kCorruptionNone && benefits(player)) return p.owner;
+    if (p.owner != kNoPlayer && p.owner == local_player()) return p.owner;
+    const TypeInfo* pt = p.type < rules_->types.size() ? &rules_->types[p.type] : nullptr;
+    if (!can_see_planet_owner_impl(*this, player, planet, vis_mask, p, pt, *store_, fleets_)) return kNoPlayer;
+    return p.owner;
 }
 
 // ---- SG 1.4: event-driven victories ------------------------------------------------------------------------------------

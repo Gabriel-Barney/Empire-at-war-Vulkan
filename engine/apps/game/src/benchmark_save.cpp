@@ -50,6 +50,9 @@ std::vector<std::string> repeated(const std::vector<std::string>& names, uint32_
 constexpr BenchFlag kBenchNewFlags[] = {
     {"--bench-new-save", true, "", false},
     {"--bench-map", true, "", false},
+    {"--bench-campaign", true, "", false},
+    {"--bench-faction", true, "", false},
+    {"--bench-difficulty", true, "", false},
     {"--bench-human", true, "", false},
     {"--bench-ai", true, "", false},
     {"--bench-scale", true, "", true},  // 1..kMaxScale
@@ -85,6 +88,9 @@ int parse_bench_new_arg(std::span<const std::string> args, size_t& i, BenchNewSa
     uint64_t n = 0;
     if (a == "--bench-new-save") return value(o.out) ? 1 : -1;
     if (a == "--bench-map") return value(o.map) ? 1 : -1;
+    if (a == "--bench-campaign") return value(o.campaign) ? 1 : -1;
+    if (a == "--bench-faction") return value(o.faction) ? 1 : -1;
+    if (a == "--bench-difficulty") return number(0, 2, n) ? (o.difficulty = static_cast<int32_t>(n), 1) : -1;
     if (a == "--bench-human") return value(o.human) ? 1 : -1;
     if (a == "--bench-ai") return value(o.ai) ? 1 : -1;
     if (a == "--bench-scale") return number(1, kMaxScale, n) ? (o.scale = static_cast<uint32_t>(n), 1) : -1;
@@ -98,10 +104,14 @@ int parse_bench_new_arg(std::span<const std::string> args, size_t& i, BenchNewSa
 }
 
 std::string check_bench_new_save(const BenchNewSave& o) {
-    if (!o.out.empty() && o.map.empty()) return "--bench-new-save needs --bench-map MAP (a skirmish map; --bench-maps lists them)";
+    if (!o.out.empty() && o.map.empty() && o.campaign.empty())
+        return "--bench-new-save needs --bench-map MAP or --bench-campaign NAME (--bench-maps lists skirmish maps)";
+    if (!o.map.empty() && !o.campaign.empty()) return "--bench-map and --bench-campaign do not mix";
     if (!o.out.empty() && o.maps) return "--bench-new-save and --bench-maps do not mix";
-    if (o.human.empty() || o.ai.empty()) return "--bench-human / --bench-ai need a faction name";
-    if (upper(o.human) == upper(o.ai)) return "--bench-human and --bench-ai must be different factions";
+    if (o.campaign.empty()) {
+        if (o.human.empty() || o.ai.empty()) return "--bench-human / --bench-ai need a faction name";
+        if (upper(o.human) == upper(o.ai)) return "--bench-human and --bench-ai must be different factions";
+    }
     return {};
 }
 
@@ -109,6 +119,45 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
     if (const std::string why = check_bench_new_save(o); !why.empty()) {
         fail(err, why);
         return false;
+    }
+    if (!o.campaign.empty()) {
+        SessionChoice choice;
+        choice.kind = GameKind::Campaign;
+        choice.campaign = o.campaign;
+        choice.faction = o.faction;
+        choice.difficulty = o.difficulty;
+        SessionOptions options;
+        options.seed = o.seed;
+        GameSession session(data, js, make_session_spec(choice, options));
+        std::vector<std::string> diag;
+        if (!session.start(&diag)) {
+            std::string why = "the campaign did not start";
+            for (const std::string& d : diag) why += "; " + d;
+            fail(err, why);
+            return false;
+        }
+        for (uint64_t t = 0; t < o.save_after; ++t) {
+            if (!session.tick()) {
+                fail(err, "the campaign stopped at tick " + std::to_string(session.host().frame()) + " before --bench-save-after " +
+                              std::to_string(o.save_after));
+                return false;
+            }
+        }
+        sim::SessionDescriptor d = session.host().session();
+        d.data_root.clear();
+        session.host().set_session(std::move(d));
+        SaveFile file;
+        const SaveMeta meta = session.save_meta(sanitize_save_name(host_utf8(host_path(o.out).stem())), 0);
+        std::string e;
+        if (!session.save(file, meta, &e) || !write_save_file(file, o.out, &e)) {
+            fail(err, "cannot save: " + e);
+            return false;
+        }
+        session.save_written();
+        if (summary)
+            *summary = "saved tick " + std::to_string(session.host().frame()) + " of campaign " + o.campaign +
+                       (o.faction.empty() ? std::string() : " (" + o.faction + ")") + " to " + o.out;
+        return true;
     }
     terrain::MapData probe;
     std::string merr;

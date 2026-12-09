@@ -722,6 +722,10 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     // target, ai_stage_flood): one cache per (this AI player, target planet row) and level 0..5, rebuilt when more than
     // 10 x FPS frames old (stamp written before the build). Empty until first used; sized to the planet count.
     std::vector<std::array<SourceList, 6>> stage_lists;
+    bool stage_view_valid = false;
+    gal::PlayerView stage_view_cache;
+    void slice_begin() override { stage_view_valid = false; }
+    void slice_end() override { stage_view_valid = false; }
     const std::vector<PlanetIndex>& stage_list(PlanetIndex target, int level);
     // Slot 6 (0x664450) with no exclude / include list: level 4 -> the target; level > 5 or an empty list -> none
     // (kInvalidPlanet); else list[0].

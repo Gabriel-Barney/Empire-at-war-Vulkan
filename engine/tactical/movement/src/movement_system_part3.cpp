@@ -14,31 +14,47 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         space_.build_index();  // the parallel planners' occupancy queries visit only nearby entries
         ALAMO_PROFILE_STEP(steps, "mov.space.index");
         std::vector<SpacePath> out(req.size());
+        std::vector<SpaceTry1State> st1(req.size());
+        auto make_req = [&](uint32_t r, ThreatFn& tf) {
+            const Unit& u = units_[req[r]];
+            SpaceRequest q;
+            q.self = u.d.id;
+            q.start = u.m.pos;
+            q.goal = u.goal;
+            q.start_heading = u.m.yaw;
+            q.speed = std::min(u.lp.max_speed, u.cohesion_speed);  // [port] fleet cohesion cap (3e38: none)
+            if (u.idle_drift) q.speed = std::max(q.speed, k.space_idle_movement_speed);  // #714: the getters' minimum
+            q.turn_rate = u.lp.turn_rate;
+            q.radius = u.d.radius;
+            q.layer = u.d.space_layer;
+            q.now = frame;
+            q.accel = u.lp.accel;      // OI tactical: speed-change operators
+            q.decel = u.lp.decel;
+            q.goal_facing = u.facing;  // OI tactical: facing mode (kNoFacing = none)
+            tf = owner_threat(u);      // §4.2: threat mode
+            q.threat_threshold = u.threat;
+            q.space_layer_type = u.d.space_layer_type;
+            q.threat = tf ? &tf : nullptr;
+            return q;
+        };
+        // Phase 1: run try 1 for every requesting ship in parallel (fast path; no nested ParallelFor).
         pf(static_cast<uint32_t>(req.size()), 1, [&](uint32_t b, uint32_t e) {
             SpaceScratch sc;
             for (uint32_t r = b; r < e; ++r) {
-                const Unit& u = units_[req[r]];
-                SpaceRequest q;
-                q.self = u.d.id;
-                q.start = u.m.pos;
-                q.goal = u.goal;
-                q.start_heading = u.m.yaw;
-                q.speed = std::min(u.lp.max_speed, u.cohesion_speed);  // [port] fleet cohesion cap (3e38: none)
-                if (u.idle_drift) q.speed = std::max(q.speed, k.space_idle_movement_speed);  // #714: the getters' minimum
-                q.turn_rate = u.lp.turn_rate;
-                q.radius = u.d.radius;
-                q.layer = u.d.space_layer;
-                q.now = frame;
-                q.accel = u.lp.accel;      // OI tactical: speed-change operators
-                q.decel = u.lp.decel;
-                q.goal_facing = u.facing;  // OI tactical: facing mode (kNoFacing = none)
-                const ThreatFn tf = owner_threat(u);  // §4.2: threat mode
-                q.threat_threshold = u.threat;
-                q.space_layer_type = u.d.space_layer_type;
-                q.threat = tf ? &tf : nullptr;
-                plan_space_path(space_, k, q, sc, out[r], &pf);  // retries in parallel, same result
+                ThreatFn tf;
+                const SpaceRequest q = make_req(r, tf);
+                plan_space_path_try1(space_, k, q, sc, out[r], st1[r]);
             }
         });
+        // Phase 2: only ships that failed try 1 run retries 2..N, using parallel waves across all worker threads
+        // with lowest_ok early-abort so a single hard ship never stalls on one thread while other cores sit idle.
+        SpaceScratch retry_sc;
+        for (uint32_t r = 0; r < static_cast<uint32_t>(req.size()); ++r) {
+            if (st1[r].done) continue;
+            ThreatFn tf;
+            const SpaceRequest q = make_req(r, tf);
+            plan_space_path_retries(space_, k, q, retry_sc, st1[r], out[r], &pf);
+        }
         for (size_t r = 0; r < req.size(); ++r) {
             Unit& u = units_[req[r]];
             u.need_path = false;

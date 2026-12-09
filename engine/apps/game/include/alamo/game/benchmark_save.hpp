@@ -29,10 +29,13 @@ namespace alamo::game {
 struct BenchNewSave {
     std::string out;                  // --bench-new-save FILE ("" = not requested)
     std::string map;                  // --bench-map (a _MP_SPACE_* or _MP_LAND_* skirmish map)
+    std::string campaign;             // --bench-campaign (a galactic campaign name, mutually exclusive with --bench-map)
+    std::string faction;              // --bench-faction (campaign human faction; "" = Starting_Active_Player)
+    int32_t difficulty = 1;           // --bench-difficulty (0..2, campaign difficulty)
     // [name-ok: the benchmark command line's default factions (any faction name is accepted), recorded in the scenes' make lines]
     std::string human = "Empire", ai = "Rebel";  // --bench-human / --bench-ai
     uint32_t scale = 1;               // --bench-scale N: the default forces of both sides repeated N times (1..16)
-    uint64_t save_after = 300;        // --bench-save-after T: ticks after the battle started
+    uint64_t save_after = 300;        // --bench-save-after T: ticks after the battle (or campaign) started
     uint32_t seed = 1;                // --bench-seed S
     bool maps = false;                // --bench-maps
     bool active() const { return !out.empty() || maps; }

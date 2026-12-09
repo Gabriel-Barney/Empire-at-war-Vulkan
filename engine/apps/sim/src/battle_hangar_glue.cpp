@@ -146,18 +146,23 @@ uint8_t BattleHangarGlue::build_check(const objects::ObjectStore& st, int32_t pl
     const int32_t builder_owner = st.owner(bh);
     if (builder_owner != player && !host_->allied(player, builder_owner)) return 1;
     if (!host_->unit_live(builder)) return 1;
+    const auto list = types.get(st.type(bh), host_->buildable_list_tag());
+    if (list.empty()) return 1;
     // The builder type's buildable list (buildable_list_tag, #660), the row of the builder owner's faction (#663, 0x497140
     // [H]: an ally's builder offers its own faction's row).
     std::string_view faction;
     if (builder_owner >= 0 && static_cast<size_t>(builder_owner) < host_->player_count()) faction = host_->faction_name(host_->faction(builder_owner));
     const std::string_view name = host_->type_name(type);
     bool listed = false, in_row = false;
-    for (const std::string_view tok : types.get(st.type(bh), host_->buildable_list_tag())) {
+    for (const std::string_view tok : list) {
         if (types.resolve_name(hg_trim(tok)) == objects::kNone) {
             in_row = hg_same(tok, faction);
             continue;
         }
-        listed = listed || (in_row && hg_same(tok, name));
+        if (in_row && hg_same(tok, name)) {
+            listed = true;
+            break;
+        }
     }
     if (!listed) return 1;
     if (!type_priced(type)) return 1;  // #663

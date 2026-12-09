@@ -723,7 +723,7 @@ GalacticSnapshot snapshot_from_sim(const gal::GalacticSim& sim, bool ai_uses_fog
             std::vector<uint32_t>& row = s.visibility[p];
             row.resize(planets.size());
             for (size_t i = 0; i < planets.size(); ++i)
-                row[i] = sim.visibility_sources(static_cast<PlanetIndex>(i), static_cast<int32_t>(p)).presence;
+                row[i] = sim.visibility_presence(static_cast<PlanetIndex>(i), static_cast<int32_t>(p));
         }
     }
     // The LOCAL player's folded mask (PD +0x1A8) bits the non-AI branches read: 0x1 ownership visible (passability),
@@ -731,8 +731,10 @@ GalacticSnapshot snapshot_from_sim(const gal::GalacticSim& sim, bool ai_uses_fog
     if (const int32_t local = sim.local_player(); local >= 0) {
         s.ownership_visible = galactic::Bitset(planets.size());
         s.local_orbit_visible = galactic::Bitset(planets.size());
+        std::vector<uint32_t> masks;
+        sim.all_visibility_masks(local, masks);
         for (size_t i = 0; i < planets.size(); ++i) {
-            const uint32_t m = sim.visibility_mask(static_cast<PlanetIndex>(i), local);
+            const uint32_t m = i < masks.size() ? masks[i] : 0u;
             s.ownership_visible.set(i, (m & gal::kVisPlanetOwnership) != 0);
             s.local_orbit_visible.set(i, (m & gal::kVisFleetPresence) != 0);
         }
@@ -1044,12 +1046,7 @@ std::vector<GalacticSimTokenResolver::FoggedLeaf> GalacticSimTokenResolver::fogg
 
 bool GalacticSimTokenResolver::cache_holds(std::string_view leaf, int32_t inst, int32_t self) const {
     std::lock_guard<std::mutex> lock(mu_);
-    CacheKey lo;
-    lo.leaf = std::string(leaf);
-    lo.inst = inst;
-    lo.self = self;
-    const auto it = cache_.lower_bound(lo);
-    return it != cache_.end() && it->first.leaf == leaf && it->first.inst == inst && it->first.self == self;
+    return cache_.holds(leaf, inst, self);
 }
 
 bool GalacticSimTokenResolver::implements(Root root, std::span<const TokenId> path, const TokenTable& tokens) const {
@@ -1103,11 +1100,11 @@ struct GalacticSimTokenResolver::Impl {
             const bool forced = force_leaf != nullptr && *force_leaf == key && force_inst == inst;
             if (!forced) {
                 std::lock_guard<std::mutex> lock(r.mu_);
-                const auto it = r.cache_.find(CacheKeyView{key, inst, ctx.self, pk});
-                if (it != r.cache_.end() && it->second.stamp != 0 &&
+                const Entry* e = r.cache_.find(key, inst, ctx.self, pk);
+                if (e && e->stamp != 0 &&
                     (life == kLifeForever ||
-                     static_cast<int64_t>(r.frame_) <= static_cast<int64_t>(it->second.stamp) + static_cast<int64_t>(life) * kAiFps)) {
-                    out = it->second.value;
+                     static_cast<int64_t>(r.frame_) <= static_cast<int64_t>(e->stamp) + static_cast<int64_t>(life) * kAiFps)) {
+                    out = e->value;
                     if (!t_cache_uncounted) ++r.hits_;
                     return true;
                 }
@@ -1116,9 +1113,9 @@ struct GalacticSimTokenResolver::Impl {
         if (!compute(out)) return false;  // failures are never cached
         if (life != 0) {
             std::lock_guard<std::mutex> lock(r.mu_);
-            const auto [it, inserted] = r.cache_.try_emplace(CacheKey{std::string(key), inst, ctx.self, std::move(pk)});
-            if (inserted) it->second.params.assign(params.begin(), params.end());
-            it->second.store(out, r.frame_);  // #152: the CRC bytes are rebuilt at the next capture
+            const auto [e, inserted] = r.cache_.emplace(key, inst, ctx.self, std::move(pk));
+            if (inserted) e->params.assign(params.begin(), params.end());
+            e->store(out, r.frame_);  // #152: the CRC bytes are rebuilt at the next capture
         }
         return true;
     }
@@ -2539,7 +2536,7 @@ void GalacticSimTokenResolver::raise_presence(PlanetIndex planet, int32_t player
     // faction default | 0x71 (own fleet in orbit) | 0x191 (own surface unit). Only players with an AI system.
     const auto players = sim_->players();
     if (player < 0 || static_cast<size_t>(player) >= players.size() || !players[static_cast<size_t>(player)].ai) return;
-    visibility_event(planet, player, sim_->visibility_sources(planet, player).presence);
+    visibility_event(planet, player, sim_->visibility_presence(planet, player));
 }
 
 void GalacticSimTokenResolver::visibility_event(PlanetIndex planet, int32_t player, uint32_t mask) {
@@ -2565,14 +2562,7 @@ void GalacticSimTokenResolver::visibility_event(PlanetIndex planet, int32_t play
         std::vector<std::vector<Param>> entries;
         {
             std::lock_guard<std::mutex> lock(mu_);
-            CacheKey lo;
-            lo.leaf = key;
-            lo.inst = ip;
-            lo.self = player;
-            for (auto it = cache_.lower_bound(lo); it != cache_.end() && it->first.leaf == key && it->first.inst == ip &&
-                                                   it->first.self == player;
-                 ++it)
-                entries.push_back(it->second.params);
+            cache_.for_each_node(key, ip, player, [&](const Entry& e) { entries.push_back(e.params); });
         }
         if (entries.empty() || entries.size() > kRecomputeMaxEntries) return;
         x.force_leaf = &key;
