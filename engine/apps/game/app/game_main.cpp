@@ -11,6 +11,8 @@
 //                   [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--mailbox|--immediate] [MODPATH=..]
 //                   [--frame-overlay] [--profile [--profile-out FILE] [--profile-budget MS]]   OPT1 frame-time overlay
 //                   (F11 toggles it) / tick profiler + per-phase frame report at exit (frame_overlay.hpp)
+//                   [--crc-every N]   hash the sim every N ticks (a profiled smoke at the live game's 64 measures
+//                   what play pays; the smoke's default, every tick, adds the AI state hash to each tick)
 //        alamo_game --smoke skirmish|campaign|land|saveload --png-dir DIR [...]   scripted input through the real menus
 //                   (tests; saveload: the save / load menus, app_script_saveload.cpp);
 //                   ends with the presentation-on/off check (the run's per-tick CRC log == a fresh presentation-free
@@ -788,6 +790,7 @@ static const GameFlag kGameFlags[] = {
     {"--profile", false, "", false, [](FT& t, const GF&, FV) { t.opt.profile = true; return true; }},
     {"--profile-out", true, "", false, [](FT& t, const GF&, FV v) { t.opt.profile = true, t.opt.profile_out = v; return true; }},
     {"--profile-budget", true, "", false, [](FT& t, const GF&, FV v) { t.opt.profile_budget = std::strtod(v.c_str(), nullptr); return true; }},
+    {"--crc-every", true, "", false, [](FT& t, const GF&, FV v) { t.opt.crc_every = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 10)); return true; }},
     // bm2 / bm3: read before the loop (load_bench_scenario_arg, bench_regen_prepare); the loop only skips the value.
     {"--bench-scenario", true, "", false, [](FT&, const GF&, FV) { return true; }},
     {"--bench-make", true, "", false, [](FT&, const GF&, FV) { return true; }},
@@ -952,6 +955,7 @@ int main(int argc, char** argv) {
         else if (opt.bench.mode != BenchMode::Off) alamo::sim::SimHost::set_default_crc_cadence(kGameCrcCheckpoint);
         else alamo::sim::SimHost::set_default_crc_cadence(kGameCrcCheckpoint, kGameCrcRing);
     }
+    if (opt.crc_every > 0) alamo::sim::SimHost::set_default_crc_cadence(opt.crc_every);
     const bool above = opt.priority >= 0 ? opt.priority == 1 : opt.smoke.empty();
     set_process_priority(above);
     // SIMP sp1 (design 4.1): no power throttling of the process; the sim thread (this one) one priority step up with the

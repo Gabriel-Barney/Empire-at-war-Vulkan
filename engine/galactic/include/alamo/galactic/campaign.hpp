@@ -862,6 +862,9 @@ public:
         std::vector<std::pair<int32_t, std::vector<uint32_t>>> production;
         // per player: its always-on spy holders (planets it owns, its live objects at every planet)
         std::vector<std::pair<int32_t, std::vector<AutoSpyHolder>>> auto_spy;
+        // per planet: the planet-local production ability indices (its type's, its owner's holders there), each once;
+        // an AI plan solve asks production_bonus for every candidate type at every source planet
+        std::vector<std::pair<PlanetIndex, std::vector<uint32_t>>> local_production;
     };
     class QueryScan {
     public:
@@ -1550,6 +1553,10 @@ private:
     // The galaxy-wide production abilities (special().production indices, each once) of `player`'s holders: the planets it
     // owns, its live objects at every planet and in every fleet. production_bonus's player-wide part; memoised in a scope.
     void collect_player_production(int32_t player, std::vector<uint32_t>& out) const;
+    // The planet-local production abilities (special().production indices, not Galaxy_Wide, each once) of `planet`:
+    // its type's, and those of its owner's live structures, starbase, surface units and stationary orbit fleets there;
+    // none on a destroyed or unowned planet. production_bonus's local part; memoised in a scope.
+    void collect_local_production(PlanetIndex planet, std::vector<uint32_t>& out) const;
     bool is_hero_type(uint32_t type) const;
     bool faction_pairing(int32_t player, int32_t owner) const;  // 0x48d900
     bool special_accepts(const SpecialAbilityDef& a, ObjectHandle unit, int32_t owner, PlanetIndex planet) const;

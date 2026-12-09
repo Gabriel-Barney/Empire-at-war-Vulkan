@@ -198,6 +198,11 @@ public:
 
     // Derived (Â§6.2).
     bool company_member(TypeIndex t) const { return company_member_[t] != 0; }
+    // Company_Units as types (get_type_refs(t, tags::Company_Units)), resolved once when the types are built: the Lua
+    // finds read it for every galactic object they walk (TR galaxy stutter, the list was rebuilt per object per call).
+    std::span<const TypeIndex> company_unit_refs(TypeIndex t) const {
+        return t < company_unit_refs_.size() ? std::span<const TypeIndex>(company_unit_refs_[t]) : std::span<const TypeIndex>();
+    }
     bool squadron_member(TypeIndex t) const { return squadron_member_[t] != 0; }
     // Byte +0xE3 of §9.4: set on the type named by some type's
     // Place_Other_Type_At_Every_Specific_Marker_Position (tested by parent-mode death marking).
@@ -254,6 +259,7 @@ private:
     std::vector<State> state_;
     std::vector<FieldValue> defaults_;
     std::vector<uint8_t> resolved_, resolve_pass_, company_member_, squadron_member_, placed_at_markers_;
+    std::vector<std::vector<TypeIndex>> company_unit_refs_;  // company_unit_refs()
     std::array<std::vector<BehaviorBits>, 5> bits_;
     std::vector<std::vector<uint32_t>> hardpoint_ids_, faction_ids_;
     std::vector<std::string_view> hp_name_, faction_name_;

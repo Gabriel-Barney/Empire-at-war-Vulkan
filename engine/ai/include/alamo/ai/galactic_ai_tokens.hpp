@@ -33,6 +33,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,6 +45,7 @@
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/ai/pp_marshallers.hpp"  // PpContrastEntry and the shared contrast arithmetic
 #include "alamo/core/galaxy.hpp"
+#include "alamo/core/parallel.hpp"
 
 namespace alamo {
 class ByteReader;
@@ -314,9 +316,15 @@ public:
     // runs), the clock of the player TimeSince*er tokens; < 0 = `frame`. The player conflict stamps (signals 0x11 /
     // 0x13 of AI_GALACTIC_TOKENS §8.2) are taken after it by observe_conflicts.
     void refresh(int32_t frame, int64_t logic_frame = -1);
-    void set_hooks(Hooks hooks) { hooks_ = std::move(hooks); }
+    void set_hooks(Hooks hooks) {
+        hooks_ = std::move(hooks);
+        ++epoch_;
+    }
     // The loaded GameObjectCategoryType enum for Parameter_Category masks and the Capital default (null = vanilla table).
-    void set_category_enum(const objects::EnumConverter* categories) { categories_ = categories; }
+    void set_category_enum(const objects::EnumConverter* categories) {
+        categories_ = categories;
+        ++epoch_;
+    }
     void clear_cache();
     // #635: while one lives, this thread's leaf-cache hits are not counted (cache_hits): the batched goal values, whose
     // hit pattern depends on the fan-out. The cache contents are what the serial evaluation leaves.
@@ -330,6 +338,25 @@ public:
     private:
         bool prev_;
     };
+    // While one lives on a thread, it records whether every token that thread resolves comes from the leaf cache (a hit,
+    // or a miss computed and stored). Each cached token is its handler's tail call, so its value is the entry's, and an
+    // entry stays as it is until the frame or epoch() changes: such an evaluation gives the same value again until then.
+    // A token computed live (no cache row) clears it.
+    class CachedProbe {
+    public:
+        CachedProbe();
+        ~CachedProbe();
+        CachedProbe(const CachedProbe&) = delete;
+        CachedProbe& operator=(const CachedProbe&) = delete;
+        bool all_cached() const { return all_; }
+
+    private:
+        bool* prev_;
+        bool all_ = true;
+    };
+    // Changes whenever leaf-cache entries can change other than by a miss: refresh (frame, visibility recomputes, conflict
+    // stamps), clear_cache, read, the hooks or the category table.
+    uint64_t epoch() const { return epoch_; }
 
     // q6 t03 (AI_GALACTIC_TOKENS §8.2): one pass of the 0x11 / 0x13 listener 0x66d490 over the conflict manager's state
     // since the last pass, stamping `now` (the global logic frame). The port has no planet signal, so it reads the
@@ -368,6 +395,15 @@ public:
     uint32_t visible_flags(PlanetIndex planet, int32_t player) const;
 
     bool resolve(const EvalContext& ctx, const TokenRef& token, double& out) const override;
+    // While a function memo is on (a FindTarget batch's fan-out, a Script_-free serial evaluation): a function marked in
+    // `random_free` keeps its value per (function, self, target, enemy, human) when every token under it was a leaf-cache
+    // row or frame-stable (CachedProbe), and gives it back to later evaluations; a counted one is credited the cache
+    // hits re-evaluating it would count. The caller clears it whenever its guard (frame, epoch, galaxy fingerprint)
+    // changes.
+    bool evaluate_function(const EvalContext& ctx, uint32_t ref, FunctionRun run, void* state, double& out) const override;
+    void function_memo_on(std::span<const uint8_t> random_free) { fmemo_.random_free = random_free; fmemo_.on = true; }
+    void function_memo_off() { fmemo_.on = false; }
+    void function_memo_clear() { fmemo_.values.clear(); }
     bool implements(Root root, std::span<const TokenId> path, const TokenTable& tokens) const override;
     // mcx0 t05 (docs/MODS.md "AI token coverage"): the token path registry. path_registered: the root-relative, upper-case
     // path ("ENEMYFORCE.SPACETOTAL", "HOMEPLANET.TYPE.TOKEN") is one a handler evaluates on that root; implements() and
@@ -408,6 +444,9 @@ public:
     // as hash_full, which formats every field again (the reference the tests compare it with).
     void hash(StateHasher& h) const;
     void hash_full(StateHasher& h) const;
+    // Builds the images of the entries stored since the last hash on `pf`, so hash() only streams them (Thrawn's
+    // Revenge: ~80k entries, ~12k restored between checkpoints, ~10 ms built serially). Optional; same bytes either way.
+    void prepare_hash(const ParallelFor& pf) const;
 
     // One token node's cache entry key (§9.9): the node = (leaf, inst, self), the entry = the parameter set.
     struct CacheKey {
@@ -441,6 +480,7 @@ public:
 
 private:
     friend struct Impl;
+    bool resolve_token(const EvalContext& ctx, const TokenRef& token, double& out) const;  // resolve() without the probe
     template <class W, bool kEntryImages = false>
     void visit_saved(W& w) const;  // galactic_ai_save.cpp
     void build_neighbours();  // planet evaluator neighbour lists (0x661da0)
@@ -491,13 +531,26 @@ private:
             crc_image.clear();
         }
     };
-    mutable std::mutex mu_;
+    static void build_crc_image(const CacheKey& k, Entry& e);  // Entry::crc_image from the entry's saved layout
+    struct FunctionMemo {  // evaluate_function's values: not saved, not hashed (a value it gives equals a re-evaluation)
+        bool on = false;
+        std::span<const uint8_t> random_free;  // per equation: 1 = no '#' (Op::Random) in it or the functions it calls
+        std::shared_mutex mu;
+        struct Kept {
+            double value = 0.0;
+            uint64_t leaves = 0;  // its top-level cached leaf reads: the hits a re-evaluation counts (hits_)
+        };
+        std::map<std::tuple<uint32_t, int32_t, int32_t, int32_t, int32_t>, Kept> values;
+    };
+    mutable FunctionMemo fmemo_;
+    mutable std::shared_mutex mu_;  // shared: leaf-cache lookups (the batched perception values read it from the fan-out)
 public:
     using LeafCache = std::map<CacheKey, Entry, CacheLess>;  // sp4a: transparent lookups (CacheLess)
 
 private:
     mutable LeafCache cache_;
     mutable uint64_t hits_ = 0;
+    uint64_t epoch_ = 0;  // epoch()
 };
 
 }  // namespace alamo::ai

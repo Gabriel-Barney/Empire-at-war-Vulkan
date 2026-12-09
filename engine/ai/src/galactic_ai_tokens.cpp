@@ -3,6 +3,7 @@
 #include "alamo/ai/galactic_ai_tokens.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -574,6 +575,43 @@ std::string param_key(std::span<const Param> params, bool category_as_mask, cons
     return out;
 }
 
+// param_key behind a per-thread memo: a perception equation hands the same parameter span to its leaf on every
+// evaluation, and building the key (upper-case copies, %.17g, a sort) was most of a leaf-cache hit (Thrawn's Revenge:
+// ~170 IsConnectedTo leaves per Is_Connected_To_Enemy, a free-store burst of seconds). An entry is used only when the
+// span, the mode and the converter match and the parameters still equal the copy it was built from, so a reused span
+// with other contents builds its own key. Pure function of the parameters: the key, the cache and its CRC are unchanged.
+const std::string& param_key_memo(std::span<const Param> params, bool category_as_mask, const objects::EnumConverter* categories) {
+    struct Entry {
+        const Param* data = nullptr;
+        size_t size = 0;
+        bool category_as_mask = false;
+        const objects::EnumConverter* categories = nullptr;
+        std::vector<Param> copy;
+        std::string key;
+    };
+    // limit: guard memo slots per thread for parameter keys; a collision only recomputes the key. Sized for a large
+    // mod's working set (Thrawn's Revenge: ~170 spans in Is_Connected_To_Enemy alone): at 256 the slots evicted each
+    // other and most leaves rebuilt their key.
+    constexpr size_t kSlots = 4096;
+    thread_local std::vector<Entry> memo(kSlots);
+    const auto same = [](const Param& a, const Param& b) {
+        return a.name == b.name && a.value.kind == b.value.kind && std::bit_cast<uint64_t>(a.value.number) == std::bit_cast<uint64_t>(b.value.number) &&
+               a.value.text == b.value.text && a.value.enum_values == b.value.enum_values && a.value.enum_value == b.value.enum_value;
+    };
+    const uint64_t h = (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(params.data())) ^ params.size()) * 0x9E3779B97F4A7C15ull;
+    Entry& e = memo[static_cast<size_t>(h >> 52) % kSlots];  // the product's top 12 bits
+    if (e.data == params.data() && e.size == params.size() && e.category_as_mask == category_as_mask && e.categories == categories &&
+        std::equal(params.begin(), params.end(), e.copy.begin(), e.copy.end(), same))
+        return e.key;
+    e.key = param_key(params, category_as_mask, categories);
+    e.copy.assign(params.begin(), params.end());
+    e.data = params.data();
+    e.size = params.size();
+    e.category_as_mask = category_as_mask;
+    e.categories = categories;
+    return e.key;
+}
+
 // q6 t18 (§9.9): every fog mask M of a cached fogged leaf (single bits).
 constexpr uint32_t fogged_bits() {
     uint32_t m = 0;
@@ -756,18 +794,31 @@ GalacticSimTokenResolver::GalacticSimTokenResolver(const gal::GalacticSim& sim, 
     : sim_(&sim), types_(types), hooks_(std::move(hooks)) {}
 
 void GalacticSimTokenResolver::clear_cache() {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::lock_guard<std::shared_mutex> lock(mu_);
     cache_.clear();
+    ++epoch_;
 }
 
 namespace {
 thread_local bool t_cache_uncounted = false;  // GalacticSimTokenResolver::Uncounted
+thread_local uint64_t t_leaf_reads = 0;  // top-level cached leaf reads under a probe (evaluate_function's hit credit)
 }  // namespace
 GalacticSimTokenResolver::Uncounted::Uncounted() : prev_(t_cache_uncounted) { t_cache_uncounted = true; }
 GalacticSimTokenResolver::Uncounted::~Uncounted() { t_cache_uncounted = prev_; }
 
+namespace {
+thread_local bool* t_probe = nullptr;      // the live CachedProbe's flag
+thread_local bool* t_token_cached = nullptr;  // resolve(): set when the token's own leaf is a cached one
+thread_local int32_t t_leaf_depth = 0;     // leaf() computes in progress (a nested leaf is part of its parent's value)
+}  // namespace
+GalacticSimTokenResolver::CachedProbe::CachedProbe() : prev_(t_probe) { t_probe = &all_; }
+GalacticSimTokenResolver::CachedProbe::~CachedProbe() {
+    t_probe = prev_;
+    if (prev_ && !all_) *prev_ = false;
+}
+
 uint64_t GalacticSimTokenResolver::cache_hits() const {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::lock_guard<std::shared_mutex> lock(mu_);
     return hits_;
 }
 
@@ -795,6 +846,7 @@ void GalacticSimTokenResolver::build_neighbours() {
 }
 
 void GalacticSimTokenResolver::refresh(int32_t frame, int64_t logic_frame) {
+    ++epoch_;  // CachedProbe: entries may change here
     frame_ = frame;
     logic_frame_ = logic_frame >= 0 ? static_cast<int32_t>(logic_frame) : frame;
     for (std::vector<int32_t>& s : player_stamps_)
@@ -901,6 +953,7 @@ int32_t GalacticSimTokenResolver::player_stamp(int which, int32_t player) const 
 }
 
 void GalacticSimTokenResolver::observe_conflicts(const gal::ConflictManager& cm, int32_t now) {
+    ++epoch_;  // CachedProbe: entries may change here
     const std::vector<gal::ConflictLogEntry>& log = cm.log();
     // A version-1 image (no observer state) or a log shorter than the position seen: re-synchronise without stamping.
     if (conflict_log_seen_ == kLogUnseen || conflict_log_seen_ > log.size()) conflict_log_seen_ = static_cast<uint32_t>(log.size());
@@ -1043,7 +1096,7 @@ std::vector<GalacticSimTokenResolver::FoggedLeaf> GalacticSimTokenResolver::fogg
 }
 
 bool GalacticSimTokenResolver::cache_holds(std::string_view leaf, int32_t inst, int32_t self) const {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::lock_guard<std::shared_mutex> lock(mu_);
     CacheKey lo;
     lo.leaf = std::string(leaf);
     lo.inst = inst;
@@ -1098,24 +1151,45 @@ struct GalacticSimTokenResolver::Impl {
     template <class F>
     bool leaf(std::string_view key, int32_t inst, int32_t life, std::span<const Param> params, F&& compute, double& out) const {
         std::string pk;  // sp4a: the lookup builds only the parameter key (empty for no parameters); the leaf name is a view
+        if (life != 0 && t_leaf_depth == 0 && t_token_cached) *t_token_cached = true;  // CachedProbe
         if (life != 0) {
-            if (!params.empty()) pk = param_key(params, key.substr(0, 3) == "PF:", r.categories_);
+            // the memo's key is only valid until the next leaf on this thread (compute() may run one): a hit uses it at
+            // once, a miss copies it below before computing.
+            const std::string_view memo = params.empty() ? std::string_view() : std::string_view(param_key_memo(params, key.substr(0, 3) == "PF:", r.categories_));
             const bool forced = force_leaf != nullptr && *force_leaf == key && force_inst == inst;
             if (!forced) {
-                std::lock_guard<std::mutex> lock(r.mu_);
-                const auto it = r.cache_.find(CacheKeyView{key, inst, ctx.self, pk});
-                if (it != r.cache_.end() && it->second.stamp != 0 &&
-                    (life == kLifeForever ||
-                     static_cast<int64_t>(r.frame_) <= static_cast<int64_t>(it->second.stamp) + static_cast<int64_t>(life) * kAiFps)) {
-                    out = it->second.value;
-                    if (!t_cache_uncounted) ++r.hits_;
+                bool hit = false;
+                {  // a lookup only reads the cache: shared, so the batched values do not queue on it
+                    std::shared_lock<std::shared_mutex> lock(r.mu_);
+                    const auto it = r.cache_.find(CacheKeyView{key, inst, ctx.self, memo});
+                    if (it != r.cache_.end() && it->second.stamp != 0 &&
+                        (life == kLifeForever ||
+                         static_cast<int64_t>(r.frame_) <= static_cast<int64_t>(it->second.stamp) + static_cast<int64_t>(life) * kAiFps)) {
+                        out = it->second.value;
+                        hit = true;
+                    }
+                }
+                if (hit) {
+                    if (!t_cache_uncounted) {  // counted callers are serial; the counter is written exclusively
+                        std::lock_guard<std::shared_mutex> lock(r.mu_);
+                        ++r.hits_;
+                    }
                     return true;
                 }
             }
+            pk.assign(memo);
         }
-        if (!compute(out)) return false;  // failures are never cached
+        bool computed = false;
+        {
+            ++t_leaf_depth;  // compute() may resolve other leaves: they are part of this one's value
+            struct Depth {
+                ~Depth() { --t_leaf_depth; }
+            } depth;
+            computed = compute(out);
+        }
+        if (!computed) return false;  // failures are never cached
         if (life != 0) {
-            std::lock_guard<std::mutex> lock(r.mu_);
+            std::lock_guard<std::shared_mutex> lock(r.mu_);
             const auto [it, inserted] = r.cache_.try_emplace(CacheKey{std::string(key), inst, ctx.self, std::move(pk)});
             if (inserted) it->second.params.assign(params.begin(), params.end());
             it->second.store(out, r.frame_);  // #152: the CRC bytes are rebuilt at the next capture
@@ -1944,7 +2018,18 @@ struct GalacticSimTokenResolver::Impl {
         // Thrawn's Revenge picks planets by name with it (BasicGalacticEquations_Generated.xml, ...).
         if (k == "TYPE.ISTYPE") {
             if (ps.type >= rules.types.size()) return false;
-            return out = b2d(type_named(ps.type, param_texts(params, "Parameter_Type"))), true;
+            // param_texts' names without its vector (Thrawn's Revenge evaluates this leaf millions of times)
+            const std::string_view own = rules.types[ps.type].name;
+            bool named = false;
+            for (const Param& q : params) {
+                if (named || !ai_iequal(q.name, "Parameter_Type")) continue;
+                if (q.value.kind == ParamValue::Kind::Enum) {
+                    for (const std::string& e : q.value.enum_values) named = named || ai_iequal(own, e);
+                } else if (q.value.kind != ParamValue::Kind::Number) {
+                    named = ai_iequal(own, q.value.text);
+                }
+            }
+            return out = b2d(named), true;
         }
         if (k == "BLACKMARKETABILITIESAVAILABLE" || k == "BLACKMARKETMINIMUMABILITYPRICE") {
             const bool avail = k == "BLACKMARKETABILITIESAVAILABLE";
@@ -2524,7 +2609,7 @@ bool GalacticSimTokenResolver::enemy_force(int32_t self, PlanetIndex planet, boo
 }
 
 size_t GalacticSimTokenResolver::cache_size() const {
-    std::lock_guard<std::mutex> lock(mu_);
+    std::lock_guard<std::shared_mutex> lock(mu_);
     return cache_.size();
 }
 
@@ -2543,6 +2628,7 @@ void GalacticSimTokenResolver::raise_presence(PlanetIndex planet, int32_t player
 }
 
 void GalacticSimTokenResolver::visibility_event(PlanetIndex planet, int32_t player, uint32_t mask) {
+    ++epoch_;  // CachedProbe: entries may change here
     const auto planets = sim_->planets();
     const auto players = sim_->players();
     if (planet >= planets.size() || !planets[planet].is_planet || player < 0 || static_cast<size_t>(player) >= players.size()) return;
@@ -2564,7 +2650,7 @@ void GalacticSimTokenResolver::visibility_event(PlanetIndex planet, int32_t play
     auto node = [&](const std::string& key, const std::string& path) {
         std::vector<std::vector<Param>> entries;
         {
-            std::lock_guard<std::mutex> lock(mu_);
+            std::lock_guard<std::shared_mutex> lock(mu_);
             CacheKey lo;
             lo.leaf = key;
             lo.inst = ip;
@@ -2632,7 +2718,78 @@ bool GalacticSimTokenResolver::dispatches(const EvalContext& ctx, Root root, std
     return !unmatched;
 }
 
+namespace {
+// The parser's key, or the path's names upper-cased and joined (resolve_token's rule).
+std::string key_of(const TokenRef& token) {
+    if (!token.key.empty() || !token.tokens) return std::string(token.key);
+    std::string built;
+    for (const TokenId id : token.path) {
+        if (!built.empty()) built += '.';
+        built += ai_upper_copy(token.tokens->name(id));
+    }
+    return built;
+}
+// The uncached tokens a CachedProbe still counts as reusable: they read only the map (planet type, hints, slot and
+// starbase limits), each planet's owner, starbase level and surface, the players' factions, and the conflict / conversion
+// stamps with the logic frame (both set by refresh, which moves the epoch). A caller reusing a value checks the
+// planets' owners, starbase levels and surfaces and the players' factions itself (GalacticAiWorld's find_target memo).
+bool frame_stable_token(Root root, std::string_view k) {
+    if (root == Root::Self) return k == "ISFACTION";
+    if (root != Root::Target && root != Root::Location) return false;
+    return k == "ISFACTION" || k == "OWNER.ISFACTION" || k == "TYPE.ISTYPE" || k == "ISSURFACEACCESSIBLE" || k == "STARBASELEVEL" ||
+           k == "STARBASELEVELUNNORMALIZED" || k == "MAXSTARBASELEVEL" || k == "MAXSTRUCTURESLOTSUNNORMALIZED" ||
+           k.starts_with("HINTS.") || k == "TIMESINCECONVERSION" || k == "TIMESINCESPACECONFLICT" || k == "TIMESINCEGROUNDCONFLICT";
+}
+}  // namespace
+
 bool GalacticSimTokenResolver::resolve(const EvalContext& ctx, const TokenRef& token, double& out) const {
+    if (!t_probe) return resolve_token(ctx, token, out);
+    bool cached = false;  // CachedProbe: did this token's value come from a cached leaf?
+    bool* const outer = std::exchange(t_token_cached, &cached);
+    const bool ok = resolve_token(ctx, token, out);
+    t_token_cached = outer;
+    if (cached) ++t_leaf_reads;
+    else if (!frame_stable_token(token.root, key_of(token))) *t_probe = false;
+    return ok;
+}
+
+bool GalacticSimTokenResolver::evaluate_function(const EvalContext& ctx, uint32_t ref, FunctionRun run, void* state,
+                                                 double& out) const {
+    if (!fmemo_.on || ref >= fmemo_.random_free.size() || !fmemo_.random_free[ref]) return run(state, out);
+    const auto key = std::tuple{ref, ctx.self, ctx.target, ctx.enemy, ctx.human};
+    uint64_t leaves = 0;
+    bool found = false;
+    {
+        std::shared_lock<std::shared_mutex> lock(fmemo_.mu);
+        if (const auto it = fmemo_.values.find(key); it != fmemo_.values.end()) {
+            out = it->second.value;  // its tokens were all cached rows or frame-stable: the calling probe stays as it is
+            leaves = it->second.leaves;
+            found = true;
+        }
+    }
+    if (found) {
+        t_leaf_reads += leaves;
+        if (!t_cache_uncounted) {  // every one of those reads would hit now (same frame and epoch): count them
+            std::lock_guard<std::shared_mutex> lock(mu_);
+            hits_ += leaves;
+        }
+        return true;
+    }
+    bool ok = false, keep = false;
+    const uint64_t reads0 = t_leaf_reads;
+    {
+        const CachedProbe probe;  // an uncached token clears the caller's probe too
+        ok = run(state, out);
+        keep = ok && probe.all_cached();
+    }
+    if (keep) {
+        std::lock_guard<std::shared_mutex> lock(fmemo_.mu);
+        fmemo_.values.emplace(key, FunctionMemo::Kept{out, t_leaf_reads - reads0});
+    }
+    return ok;
+}
+
+bool GalacticSimTokenResolver::resolve_token(const EvalContext& ctx, const TokenRef& token, double& out) const {
     if (!token.tokens) return false;
     std::string built;  // sp4a (S7): only for a token without the parser's key
     std::string_view key = token.key;

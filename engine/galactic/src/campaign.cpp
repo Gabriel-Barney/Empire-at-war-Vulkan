@@ -976,33 +976,31 @@ float GalacticSim::production_bonus(int32_t player, PlanetIndex planet, uint32_t
     const SpecialAbilityClass want = time ? SpecialAbilityClass::ReduceTime : SpecialAbilityClass::ReducePrice;
     std::vector<std::pair<int32_t, float>> best;  // stacking category -> largest value
     bool local_record = false;
-    const auto take = [&](const TypeSpecial& ts, bool galaxy) {
-        for (uint32_t ai : ts.production) {
-            const SpecialAbilityDef& a = special().production[ai];
-            if (a.cls != want || a.galaxy_wide != galaxy || !SpecialRules::production_applies(a, type, t.categories)) continue;
-            if (!galaxy) local_record = true;
-            auto it = std::find_if(best.begin(), best.end(), [&](const auto& b) { return b.first == a.stacking_category; });
-            if (it == best.end()) best.emplace_back(a.stacking_category, a.production_reduction);
-            else it->second = std::max(it->second, a.production_reduction);
+    {  // planet-local: max per category is order independent and idempotent, so each local ability counts once
+        const auto use_local = [&](const std::vector<uint32_t>& held) {
+            for (uint32_t ai : held) {
+                const SpecialAbilityDef& a = special().production[ai];
+                if (a.cls != want || !SpecialRules::production_applies(a, type, t.categories)) continue;
+                local_record = true;
+                auto it = std::find_if(best.begin(), best.end(), [&](const auto& b) { return b.first == a.stacking_category; });
+                if (it == best.end()) best.emplace_back(a.stacking_category, a.production_reduction);
+                else it->second = std::max(it->second, a.production_reduction);
+            }
+        };
+        if (query_memo_) {
+            auto& planets = query_memo_->local_production;
+            auto it = std::find_if(planets.begin(), planets.end(), [&](const auto& e) { return e.first == planet; });
+            if (it == planets.end()) {
+                planets.emplace_back(planet, std::vector<uint32_t>{});
+                collect_local_production(planet, planets.back().second);
+                it = planets.end() - 1;
+            }
+            use_local(it->second);
+        } else {
+            std::vector<uint32_t> held;
+            collect_local_production(planet, held);
+            use_local(held);
         }
-    };
-    const auto holder = [&](ObjectHandle h, int32_t owner, bool galaxy) {
-        const TypeSpecial& ts = special_type(h);
-        if (ts.production.empty() || !store_->alive(h) || store_->owner(h) != owner) return;
-        take(ts, galaxy);
-    };
-    const auto at_planet = [&](const PlanetState& q, int32_t owner, bool galaxy) {
-        for (ObjectHandle s : q.structures) holder(s, owner, galaxy);
-        holder(q.starbase, owner, galaxy);
-        for (ObjectHandle u : q.surface) holder(u, owner, galaxy);
-    };
-    const PlanetState& p = planets_[planet];
-    if (!p.destroyed && valid_player(p.owner)) {
-        take(special().type(p.type), false);
-        at_planet(p, p.owner, false);
-        for (uint32_t f : p.orbit)
-            if (fleets_[f].alive && !fleets_[f].moving && fleets_[f].owner == p.owner)
-                for (ObjectHandle m : fleets_[f].contents) holder(m, p.owner, false);
     }
     if (valid_player(player)) {
         const auto use = [&](const std::vector<uint32_t>& held) {
@@ -1037,6 +1035,29 @@ float GalacticSim::production_bonus(int32_t player, PlanetIndex planet, uint32_t
     const float cap = std::bit_cast<float>(0x3f7fffefu);
     if ((local_record && bonus > cap) || bonus >= 1.0f) bonus = cap;
     return bonus;
+}
+
+void GalacticSim::collect_local_production(PlanetIndex planet, std::vector<uint32_t>& out) const {
+    out.clear();
+    if (special().production.empty() || !valid_planet(planet)) return;
+    const PlanetState& p = planets_[planet];
+    if (p.destroyed || !valid_player(p.owner)) return;
+    const auto take = [&](const TypeSpecial& ts) {
+        for (uint32_t ai : ts.production)
+            if (!special().production[ai].galaxy_wide && std::find(out.begin(), out.end(), ai) == out.end()) out.push_back(ai);
+    };
+    const auto holder = [&](ObjectHandle h) {
+        const TypeSpecial& ts = special_type(h);
+        if (ts.production.empty() || !store_->alive(h) || store_->owner(h) != p.owner) return;
+        take(ts);
+    };
+    take(special().type(p.type));
+    for (ObjectHandle s : p.structures) holder(s);
+    holder(p.starbase);
+    for (ObjectHandle u : p.surface) holder(u);
+    for (uint32_t f : p.orbit)
+        if (fleets_[f].alive && !fleets_[f].moving && fleets_[f].owner == p.owner)
+            for (ObjectHandle m : fleets_[f].contents) holder(m);
 }
 
 // The player-wide holders of production_bonus: max per category is order independent and idempotent, so each
@@ -1095,11 +1116,16 @@ float GalacticSim::build_time_for(int32_t player, PlanetIndex planet, uint32_t t
         in.ai_multiplier = rules_->difficulties[ps.difficulty].galactic_build_time_multiplier;
     if (!fr.benefits_from_corruption) in.corruption_multiplier = fr.corruption_time_mult[corrupted(planet) ? 1 : 0];
     if (t.reduced_by_factories) {
+        // each structure (and the starbase) counts once per listing of its type; the store is read once per object,
+        // not once per listed type (Thrawn's Revenge lists dozens of yards against a full surface: ~18 ms a solve)
+        const auto& req = t.required_special_structures;
+        const auto listed = [&](ObjectHandle s) {
+            return store_->alive(s) ? static_cast<int32_t>(std::count(req.begin(), req.end(), static_cast<uint32_t>(store_->type(s)))) : 0;
+        };
         int32_t count = 0;
-        for (uint32_t req : t.required_special_structures) {
-            for (ObjectHandle s : p.structures)
-                if (store_->alive(s) && store_->type(s) == req) ++count;
-            if (store_->alive(p.starbase) && store_->type(p.starbase) == req) ++count;
+        if (!req.empty()) {
+            for (ObjectHandle s : p.structures) count += listed(s);
+            count += listed(p.starbase);
         }
         in.factories = std::max(1, count);
     }

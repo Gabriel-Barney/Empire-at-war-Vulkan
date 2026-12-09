@@ -177,6 +177,7 @@ struct Options {
     bool frame_overlay = false, profile = false;
     std::string profile_out;
     double profile_budget = 1000.0 / 30.0;
+    uint32_t crc_every = 0;  // --crc-every N: hash the sim every N ticks (0 = the mode's default; smoke: every tick)
     // BM2a: --benchmark realtime|fixed and the --bench-* flags (benchmark.hpp; app_benchmark.cpp). size_set: --width /
     // --height given (they win over the preset's window size).
     BenchmarkOptions bench;

@@ -126,6 +126,18 @@ void put_param(W& w, const Param& p) {
     for (const std::string& e : p.value.enum_values) w.str(e);
     w.u64(static_cast<uint64_t>(p.value.enum_value));  // version 4
 }
+// a leaf cache entry: version 3 entry layout, version 4 parameters
+template <class W, class Key, class Entry>
+void put_cache_entry(W& o, const Key& k, const Entry& e) {
+    o.str(k.leaf);
+    o.i32(k.inst);
+    o.i32(k.self);
+    o.str(k.params);
+    o.f64(e.value);
+    o.i32(e.stamp);
+    o.u32(static_cast<uint32_t>(e.params.size()));
+    for (const Param& p : e.params) put_param(o, p);
+}
 bool get_param(ByteReader& r, Param& p) {
     p.name = r.str();
     const uint8_t kind = r.u8();
@@ -352,6 +364,28 @@ void GalacticSimTokenResolver::write(ByteWriter& w) const {
     visit_saved(w);
 }
 
+void GalacticSimTokenResolver::build_crc_image(const CacheKey& k, Entry& e) {
+    ByteWriter b;
+    put_cache_entry(b, k, e);
+    e.crc_image.assign(b.bytes().begin(), b.bytes().end());
+}
+
+void GalacticSimTokenResolver::prepare_hash(const ParallelFor& pf) const {
+    // The entries stored since the last hash, gathered under the lock; their images are then built on the fan-out
+    // without it (a nested fan-out must not hold a mutex: job_system.hpp DEADLOCK RULE). The hash runs at the end of
+    // a tick, when nothing stores, and each range writes only its own entries' images.
+    std::vector<std::pair<const CacheKey*, Entry*>> dirty;
+    {
+        std::lock_guard<std::shared_mutex> lock(mu_);
+        for (auto& [k, e] : cache_)
+            if (e.crc_image.empty()) dirty.emplace_back(&k, &e);
+    }
+    constexpr uint32_t kGrain = 256;  // entries per range: an image is a few hundred bytes
+    pf(static_cast<uint32_t>(dirty.size()), kGrain, [&dirty](uint32_t b, uint32_t e) {
+        for (uint32_t i = b; i < e; ++i) build_crc_image(*dirty[i].first, *dirty[i].second);
+    });
+}
+
 void GalacticSimTokenResolver::hash(StateHasher& h) const {
     HashWriter hw(h);
     visit_saved<HashWriter, true>(hw);
@@ -370,28 +404,14 @@ void GalacticSimTokenResolver::visit_saved(W& w) const {
         for (const int32_t x : *v) w.i32(x);
     for (const int8_t x : last_corruption_) w.u8(static_cast<uint8_t>(x));
     for (const uint8_t x : last_battle_) w.u8(x);
-    std::lock_guard<std::mutex> lock(mu_);
+    std::lock_guard<std::shared_mutex> lock(mu_);
     w.u32(static_cast<uint32_t>(cache_.size()));
-    const auto put_entry = [](auto& o, const CacheKey& k, const Entry& e) {  // version 3 entry layout, version 4 parameters
-        o.str(k.leaf);
-        o.i32(k.inst);
-        o.i32(k.self);
-        o.str(k.params);
-        o.f64(e.value);
-        o.i32(e.stamp);
-        o.u32(static_cast<uint32_t>(e.params.size()));
-        for (const Param& p : e.params) put_param(o, p);
-    };
     for (auto& [k, e] : cache_) {  // cache_ is mutable: the images are built here, under mu_
         if constexpr (kEntryImages) {  // #152: the entry's bytes, formatted once per store (the lock is held)
-            if (e.crc_image.empty()) {
-                ByteWriter b;
-                put_entry(b, k, e);
-                e.crc_image.assign(b.bytes().begin(), b.bytes().end());
-            }
+            if (e.crc_image.empty()) build_crc_image(k, e);  // prepare_hash built them, when it ran
             w.raw(e.crc_image);
         } else {
-            put_entry(w, k, e);
+            put_cache_entry(w, k, e);
         }
     }
     save_only(w, hits_);  // a statistic (cache_hits)
@@ -423,6 +443,7 @@ void GalacticSimTokenResolver::visit_saved(W& w) const {
 }
 
 bool GalacticSimTokenResolver::read(ByteReader& r) {
+    ++epoch_;  // CachedProbe
     const uint32_t version = r.u32();
     if (!r.ok() || !save_version_current("ai (GalacticSimTokenResolver)", version, {kResolverVersion})) return false;
     const int32_t frame = r.i32();
@@ -509,7 +530,7 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
     last_battle_ = std::move(battle);
     if (n == 0) neighbours_.clear();  // never refreshed: the next refresh initialises everything
     else build_neighbours();
-    std::lock_guard<std::mutex> lock(mu_);
+    std::lock_guard<std::shared_mutex> lock(mu_);
     cache_ = std::move(cache);
     hits_ = hits;
     return true;

@@ -323,6 +323,8 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     int64_t eval_count = 0;  // perception evaluations (diagnostic)
     uint64_t eval_batched = 0;  // #635: of them, batched goal-candidate values (diagnostic)
     std::vector<uint8_t> eq_concurrent;  // #635: per equation 0 unknown, 1 visiting, 2 concurrent, 3 serial only
+    // per equation, 1 = neither it nor a function it calls draws '#' (the resolver's function memo); built with the set
+    std::vector<uint8_t> eq_random_free;
     // sp4a (S7): the "~ eval pos / nonpos <fn>" counters of `stats` per equation id, for the last name spelling evaluated
     // with that id (the keys keep the caller's spelling, as before); std::map nodes are stable and `stats` is never erased.
     struct EvalStatSlot {
@@ -437,8 +439,25 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // references) runs no Lua and draws nothing from the synced RNG ('#' reseeds its own LCG per evaluation), so goal
     // candidates may evaluate it on any thread. Serial, memoised per equation.
     bool concurrent_equation(uint32_t e);
+    void build_random_free();  // eq_random_free
+    std::span<const uint8_t> random_free();  // eq_random_free, built on first use
+    // The FindTarget memo's and the resolver's function memo's guard: both are cleared when the frame, the resolver's
+    // epoch() or target_memo_fingerprint() changed since the last call.
+    void memo_guard();
     // evaluate_id of such an equation without its bookkeeping: const, any thread, the leaf cache's hits not counted.
     bool evaluate_concurrent(int32_t self, int32_t opponent, uint32_t e, int32_t target, double& out) const;
+    // ... and whether the value may be reused until the frame or the resolver's epoch changes (CachedProbe).
+    bool evaluate_concurrent(int32_t self, int32_t opponent, uint32_t e, int32_t target, double& out, bool& reusable) const;
+    // find_target's batched values that may be reused (evaluate_concurrent's `reusable`), per (equation, self, opponent,
+    // target), for one frame and resolver epoch: Thrawn's Revenge's free store asks for the same values ~180 times in one
+    // tick. Not saved or hashed (a re-evaluation gives the same value and, uncounted, changes nothing).
+    std::map<std::tuple<uint32_t, int32_t, int32_t, int32_t>, double> target_memo;
+    int64_t target_memo_frame = -1;
+    uint64_t target_memo_epoch = 0;
+    uint64_t target_memo_state = 0;  // target_memo_fingerprint() when filled
+    // What the probe's frame-stable uncached tokens read (frame_stable_token): each planet's owner, starbase level,
+    // starbase limit and surface, and the players' factions.
+    uint64_t target_memo_fingerprint() const;
     // evaluate_id's bookkeeping for a batched value (serial, visit order); a failure is evaluated again, uncounted, for
     // its diagnostic site.
     void evaluated_batched(int32_t self, int32_t opponent, uint32_t e, const std::string& fn, int32_t target, bool ok, double value);

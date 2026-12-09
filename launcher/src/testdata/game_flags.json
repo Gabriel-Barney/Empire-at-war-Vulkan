@@ -28,6 +28,7 @@
     {"flag": "--profile", "value": false, "one_of": [], "positive": false},
     {"flag": "--profile-out", "value": true, "one_of": [], "positive": false},
     {"flag": "--profile-budget", "value": true, "one_of": [], "positive": false},
+    {"flag": "--crc-every", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-scenario", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-make", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-regen", "value": true, "one_of": [], "positive": false},
