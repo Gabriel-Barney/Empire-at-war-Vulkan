@@ -79,6 +79,10 @@ struct GalacticPlanetStack {
     // {fleet, planet}; on an organiser fleet pad -> FleetManagement merge; on the land pad -> land (only at the selected
     // planet). Land-forces entries are click-only.
     uint32_t fleet = 0;
+    // #1477 / #1478 (0x2efb40 counts every fleet in a slot, 0x3f9370): the local player's other slot-0 fleets at this
+    // planet, drawn in this one button with `fleet`. A click selects them all; a drag first merges them into `fleet`
+    // (FleetManagement op 3), as retail's drag handlers 0x3d02e0 / 0x3d1490 consolidate slot 0 through 0x3d5050.
+    std::vector<uint32_t> merged_fleets;
     // GALAXY_MAP_PRESENTATION §1.4 (0x3df060): the button's colour is white and its secondary colour the owner faction's.
     // [M] drawn as a tint of the pancake stack texture (the rim is grey / white art; the unit icon and the badges stay
     // white). Host: the owner's Factions.xml <Color> (which faction field the original reads is not traced).
@@ -477,6 +481,7 @@ struct GalacticDrag {
     uint32_t over_slot_planet = 0, over_slot_fleet = 0;  // that slot's planet / fleet (0 = empty slot)
     int32_t layers = 0;          // map fleet: pancake layers drawn under the dragged icon (Drag_Back)
     Rgba8 tint{};                // map fleet: its pancake's owner tint (GalacticPlanetStack::owner_color)
+    std::vector<uint32_t> merged_fleets;  // map fleet: GalacticPlanetStack::merged_fleets, merged into `fleet` ahead of a drop's order
     // #763 (docs/re/COMMAND_BAR_DRAG.md "Ctrl-drag of a stack"): the dragged pad's units (an organiser stack's members,
     // else the one unit), its text (the count), its Stackable and Can_Drag_Stack flags; and +0x7dd, Ctrl held && the
     // pad's Can_Drag_Stack, set each frame of the drag. The drop reads Ctrl as it is then (HUD +0x21a9).
@@ -893,6 +898,7 @@ private:
         Vec2f min{}, max{};  // canvas
         int32_t component = -1, slot = -1;
         uint32_t fleet = 0, planet = 0;  // fleet 0: an empty slot oval
+        std::vector<uint32_t> merged_fleets;  // GalacticPlanetStack::merged_fleets
         bool draggable = false;
         bool enemy = false;
         int32_t layers = 0;

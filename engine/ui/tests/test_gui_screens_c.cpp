@@ -777,6 +777,42 @@ void test_anim_hack_drag() {
         hud.build(gf);
         CHECK(hud.stats().slot_highlights == 1);
         gf.cursor_px = {};
+        // 8. #1477 / #1478: the host feeds the local player's slot-0 fleets as one button (merged_fleets). A click selects
+        //    them all; a drag merges them into the dragged fleet ahead of the drop's order, so the whole slot moves.
+        GalacticPlanetStack s0 = a;
+        s0.slot = 0;
+        s0.merged_fleets = {962, 963};
+        planets[0].stacks = {s0, b2};
+        planets[1].stacks.clear();
+        hud.build(gf);
+        CHECK(hud.stats().stack_icons == 2);  // one button for slot 0, slot 2 stays empty
+        {
+            const Vec2f p = slot_px(0, 0);
+            std::vector<HudAction> sel_acts;
+            std::vector<commands::EventData> cmds;
+            RoutedInput ri;
+            const auto x = static_cast<int32_t>(p.x), y = static_cast<int32_t>(p.y);
+            ri.world.mouse_x = x;
+            ri.world.mouse_y = y;
+            ri.hover_component = hud.hit_test(x, y);
+            ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, ri.hover_component, x, y},
+                      {HudPointerEvent::Kind::Release, Button::Left, ri.hover_component, x, y},
+                      {HudPointerEvent::Kind::Click, Button::Left, ri.hover_component, x, y}};
+            hud.update_input(ri, false, false, 7.0, cmds, &sel_acts);
+            const auto* sel = sel_acts.size() == 1 ? sel_acts[0].as<hud_act::GalacticSelect>() : nullptr;
+            CHECK(sel && sel->ids == std::vector<uint32_t>({960, 962, 963}));
+        }
+        const commands::EventData m962 = fleet_management_event(commands::kFleetMerge, 960, 962, kNone);
+        const commands::EventData m963 = fleet_management_event(commands::kFleetMerge, 960, 963, kNone);
+        so = drag_map(slot_px(0, 0), slot_px(1, 1), &valid);  // Zone 1 to another planet's empty slot
+        CHECK(valid && so.size() == 4 && so[0] == m962 && so[1] == m963 &&
+              so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, 1) &&
+              so[3] == commands::ev::move_object_to_object(960, 101));
+        so = drag_map(slot_px(0, 0), slot_px(0, 2), &valid);  // onto its own planet's empty slot
+        CHECK(valid && so.size() == 3 && so[0] == m962 && so[1] == m963 &&
+              so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, commands::kNoObject, 2));
+        so = drag_map(slot_px(0, 0), slot_px(0, 1), &valid);  // onto its own other fleet: the slot merges, then joins it
+        CHECK(valid && so.size() == 3 && so[0] == m962 && so[1] == m963 && so[2] == fleet_management_event(commands::kFleetMerge, 961, 960, kNone));
         gf.show_fleet_slots = false;
         planets[0].stacks.clear();
         hud.build(gf);
