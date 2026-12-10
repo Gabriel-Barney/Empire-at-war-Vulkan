@@ -2033,6 +2033,7 @@ private:
         uint8_t ret = 0, valid = 0;
     };
     std::vector<FAvoidMemo> favoid_memo_;  // by units_ index, inside tick_fighters only
+    const ParallelFor* tick_pf_ = nullptr;  // the tick's workers while a space tick runs (build_index in move_space)
     std::vector<FighterEvent> fevents_;  // this tick
     std::vector<FighterFormation> fforms_;  // ascending key
     bool fform_internal_ = false;           // a plan / re-path of the formation tick (keeps the formation)

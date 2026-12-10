@@ -311,6 +311,14 @@ void SpaceOccupancy::build_index(const ParallelFor* pf) {
         TrackLayerGrid& lg = g.t_layers[lb];
         std::vector<V2> plo, phi;
         std::vector<size_t> boxes;
+        {
+            size_t total = 0;  // the pieces below, so the arrays grow once
+            for (size_t e = 0; e < lg.cull.size(); ++e) total += tracks_[lg.cull[e].track_idx].second.wps.size() + 1;
+            lg.pieces.reserve(total);
+            plo.reserve(total);
+            phi.reserve(total);
+            boxes.reserve(total);
+        }
         for (size_t e = 0; e < lg.cull.size(); ++e) {
             const Track& t = tracks_[lg.cull[e].track_idx].second;
             const size_t n = t.wps.size();
@@ -336,25 +344,35 @@ void SpaceOccupancy::build_index(const ParallelFor* pf) {
             return;
         }
         fill_boxes(boxes, plo, phi, lg.p_start, lg.p_items, lg.p_c0);
-        // each cell's pieces latest-ending first, with their times and bit beside the index: a query walks a cell
-        // until the first piece that ended before its window (every later one did too)
         lg.p_hot.resize(lg.p_items.size());
-        for (size_t k = 0; k < lg.p_items.size(); ++k) {
-            const PieceCull& pc = lg.pieces[lg.p_items[k]];
+    };
+    // each cell's pieces latest-ending first, with their times and bit beside the index: a query walks a cell until the
+    // first piece that ended before its window (every later one did too). Each cell is its own (a total order: the
+    // piece index breaks ties), so the cells of every layer are shared across the workers after the layers are built.
+    const auto hot_cell = [&](size_t lb, size_t c) {
+        TrackLayerGrid& lg = g.t_layers[lb];
+        if (lg.p_start.empty()) return;
+        const uint32_t k0 = lg.p_start[c], k1 = lg.p_start[c + 1];
+        for (uint32_t k = k0; k < k1; ++k) {
             const uint32_t e = lg.p_items[k];
+            const PieceCull& pc = lg.pieces[e];
             lg.p_hot[k] = PieceHot{pc.pe, pc.ps, e << 2 | pc.bit,
                                    static_cast<uint32_t>(lg.p_c0[e * 2]) | static_cast<uint32_t>(lg.p_c0[e * 2 + 1]) << 16};
         }
-        for (size_t c = 0; c + 1 < lg.p_start.size(); ++c)
-            std::sort(lg.p_hot.begin() + lg.p_start[c], lg.p_hot.begin() + lg.p_start[c + 1],
-                      [](const PieceHot& x, const PieceHot& y) { return x.pe > y.pe || (x.pe == y.pe && x.eb < y.eb); });
+        std::sort(lg.p_hot.begin() + k0, lg.p_hot.begin() + k1,
+                  [](const PieceHot& x, const PieceHot& y) { return x.pe > y.pe || (x.pe == y.pe && x.eb < y.eb); });
     };
+    const size_t units = kTrackLayerBuckets * cells;
     if (pf) {
         (*pf)(static_cast<uint32_t>(kTrackLayerBuckets), 1, [&](uint32_t b, uint32_t e) {
             for (uint32_t lb = b; lb < e; ++lb) build_layer(lb);
         });
+        (*pf)(static_cast<uint32_t>(units), 512, [&](uint32_t b, uint32_t e) {
+            for (uint32_t u = b; u < e; ++u) hot_cell(u / cells, u % cells);
+        });
     } else {
         for (size_t lb = 0; lb < kTrackLayerBuckets; ++lb) build_layer(lb);
+        for (size_t u = 0; u < units; ++u) hot_cell(u / cells, u % cells);
     }
     g.valid = true;
 }
