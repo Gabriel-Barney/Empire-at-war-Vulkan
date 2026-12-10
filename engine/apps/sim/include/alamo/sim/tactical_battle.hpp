@@ -3026,6 +3026,13 @@ private:
         if (removal_trace_) removal_trace_->push_back({id, s});
     }
     std::vector<Container> containers_;
+    // bt_team_positions' scratch (derived, never saved or hashed)
+    struct TeamBox {
+        Vec3 lo{0.0f, 0.0f, 0.0f}, hi{0.0f, 0.0f, 0.0f};
+        bool any = false;
+    };
+    std::vector<objects::ObjectId> team_pos_ids_;
+    std::vector<TeamBox> team_pos_boxes_;
     std::vector<TimedObject> particles_;  // spawn order; frame = death frame
     // #733: the hit particles turned to a hit normal or attached to their victim (hit_particle_pose.hpp), in spawn order
     // (ascending id). host: the victim followed (Particle_Attach_To_Collision), kNoObjectId when free or once the victim
