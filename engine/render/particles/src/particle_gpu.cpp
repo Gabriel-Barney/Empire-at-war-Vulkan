@@ -527,13 +527,14 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
     std::vector<Pending> pend;
     std::vector<uint32_t> sort_entries;
     const Frustum fr = frustum_of(view.view_proj);
+    world_->draw_bounds(draw_bounds_);  // every candidate's box, across the workers
     world_->for_each([&](uint32_t index, const SystemState& s) {
         ++stats_.systems;
         if (!enabled_ || !s.visible || !(s.fade > 0.01f)) {
             ++stats_.systems_hidden;
             return;
         }
-        const Aabb box = world_->bounds(s);  // empty emitters: a unit box at the system (B.5)
+        const Aabb& box = draw_bounds_[index];  // bounds(s): empty emitters a unit box at the system (B.5)
         // #1061: weather particles draw around the camera, not around the system (at the origin): never culled.
         const bool around_eye = ParticleWorld::camera_relative(s);
         if (!around_eye && !aabb_visible(fr, box)) {

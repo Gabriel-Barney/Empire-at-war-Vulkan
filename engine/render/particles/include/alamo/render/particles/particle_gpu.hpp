@@ -157,6 +157,7 @@ private:
     bool enabled_ = true;
     Float3 wind_{0, 0, 0};
     std::vector<WindDisturbance> disturbances_;
+    std::vector<Aabb> draw_bounds_;  // prepare: ParticleWorld::draw_bounds (kept between frames)
     bool fog_on_ = false;
     Float3 fog_color_{1, 1, 1};
     float fog_x_ = -0.0002f, fog_y_ = 3.0f;

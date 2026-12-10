@@ -633,6 +633,19 @@ Aabb ParticleWorld::bounds(const SystemState& s) const {
     return box;
 }
 
+void ParticleWorld::draw_bounds(std::vector<Aabb>& out) const {
+    out.resize(systems_.size());
+    const auto run = [&](uint32_t b, uint32_t e) {
+        for (uint32_t i = b; i < e; ++i) {
+            const SystemState& s = systems_[i];
+            if (s.alive && s.visible && s.fade > 0.01f) out[i] = bounds(s);
+        }
+    };
+    const auto n = static_cast<uint32_t>(systems_.size());
+    if (parallel_ && n > 64) parallel_(n, 32, run);
+    else run(0, n);
+}
+
 bool ParticleWorld::camera_relative(const SystemState& s) {
     for (const EmitterState& e : s.emitters)
         if (e.live > 0 && e.def && e.def->weather) return true;
