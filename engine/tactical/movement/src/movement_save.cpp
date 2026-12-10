@@ -1373,9 +1373,12 @@ bool MovementSystem::read(ByteReader& r) {
     quota_used_ = quota;
     map_floor_ = map_floor;
     stats_ = stats;
+    for (const ObjectId id : unit_ids_)
+        if (id >= 0 && static_cast<size_t>(id) < slot_by_id_.size()) slot_by_id_[static_cast<size_t>(id)] = -1;
     units_ = std::move(units);
     unit_ids_.resize(units_.size());
     for (size_t i = 0; i < units_.size(); ++i) unit_ids_[i] = units_[i].d.id;
+    reindex_from(0);
     coll_ = std::move(coll);
     crush_ = std::move(crush);
     push_kills_ = std::move(push_kills);

@@ -179,7 +179,25 @@ const PlayerInfo& CombatSystem::player(int32_t p) const {
     return players_[static_cast<size_t>(p)];
 }
 
+void CombatSystem::index_unit(size_t i) {
+    const ObjectId id = units_[i].id;
+    if (id < 0 || id >= kDirectIds) return;
+    if (static_cast<size_t>(id) >= slot_by_id_.size()) slot_by_id_.resize(static_cast<size_t>(id) + 1 + slot_by_id_.size() / 2, -1);
+    slot_by_id_[static_cast<size_t>(id)] = static_cast<int32_t>(i);
+}
+
+void CombatSystem::reindex_units() {
+    for (const ObjectId id : unit_ids_)
+        if (id >= 0 && static_cast<size_t>(id) < slot_by_id_.size()) slot_by_id_[static_cast<size_t>(id)] = -1;
+    unit_ids_.resize(units_.size());
+    for (size_t i = 0; i < units_.size(); ++i) {
+        unit_ids_[i] = units_[i].id;
+        index_unit(i);
+    }
+}
+
 int32_t CombatSystem::find(ObjectId id) const {
+    if (id >= 0 && id < kDirectIds) return static_cast<size_t>(id) < slot_by_id_.size() ? slot_by_id_[static_cast<size_t>(id)] : -1;
     const auto it = std::lower_bound(unit_ids_.begin(), unit_ids_.end(), id);
     if (it == unit_ids_.end() || *it != id) return -1;
     return static_cast<int32_t>(it - unit_ids_.begin());
@@ -231,6 +249,7 @@ bool CombatSystem::add_unit(const UnitSpawn& s, uint32_t frame, SimRng& rng) {
     }
     unit_ids_.push_back(u.id);
     units_.push_back(std::move(u));
+    index_unit(units_.size() - 1);
     cands_.emplace_back();
     cands_.back().reserve(cand_reserve_);
     Unit& nu = units_.back();

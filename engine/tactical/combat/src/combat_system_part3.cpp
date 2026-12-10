@@ -30,8 +30,7 @@ void CombatSystem::flush() {
             ++w;
         }
         units_.resize(w);
-        unit_ids_.resize(w);
-        for (size_t i = 0; i < w; ++i) unit_ids_[i] = units_[i].id;
+        reindex_units();
         cands_.resize(w);
         hps_.swap(flush_hps_);
         // OI abilities: repairer lists of removed units go with them.

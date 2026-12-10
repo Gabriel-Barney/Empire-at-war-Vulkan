@@ -1188,6 +1188,11 @@ private:
     const AbilityData* data_;
     AbilityConfig cfg_;
     std::vector<Obj> objs_;  // sorted by id
+    // find()'s direct table: an objs_ index by id for ids in [0, kDirectIds), checked against objs_ (a stale entry reads as
+    // absent); every change to objs_ re-records the entries from the first index it moved (reindex_from)
+    static constexpr ObjectId kDirectIds = 1 << 22;  // limit: guard direct-table ids (16 MiB at most; larger ids still found)
+    std::vector<int32_t> slot_by_id_;
+    void reindex_from(size_t first);
     std::vector<AbilityEvent> events_;
     std::vector<AbilityVisualEvent> visuals_;  // presentation only (not hashed / saved; visual_events())
     uint32_t visual_serial_ = 0;               // the last AbilityVisualEvent::serial

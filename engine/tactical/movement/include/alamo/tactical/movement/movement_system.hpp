@@ -1999,6 +1999,10 @@ private:
     SpaceOccupancy space_;
     std::vector<Unit> units_;  // ascending id
     std::vector<ObjectId> unit_ids_;  // units_[i].d.id beside units_ (find() searches these); every change to units_ updates it
+    // find()'s direct table: units_ index by id for ids in [0, kDirectIds) (-1: none); other ids use unit_ids_
+    static constexpr ObjectId kDirectIds = 1 << 22;  // limit: guard direct-table ids (16 MiB at most; larger ids still found)
+    std::vector<int32_t> slot_by_id_;
+    void reindex_from(size_t first);  // the direct table's entries of units_[first..] (after an insert or erase there)
     SpatialTree tree_;
     mutable QueryContext qctx_;
     uint32_t quota_used_ = 0;

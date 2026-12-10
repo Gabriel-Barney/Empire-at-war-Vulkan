@@ -2353,6 +2353,11 @@ private:
     std::vector<Unit> units_;  // sorted by id
     // units_[i].id beside units_ (find() searches these instead of the large Unit records); every change to units_ updates it
     std::vector<ObjectId> unit_ids_;
+    // find()'s direct table: units_ index by id for ids in [0, kDirectIds) (-1: none); other ids use unit_ids_
+    static constexpr ObjectId kDirectIds = 1 << 22;  // limit: guard direct-table ids (16 MiB at most; larger ids still found)
+    std::vector<int32_t> slot_by_id_;
+    void index_unit(size_t i);  // records units_[i] in the lookups (unit_ids_ already holds it)
+    void reindex_units();       // rebuilds unit_ids_ and the direct table from units_
     std::vector<Hardpoint> hps_;
     std::vector<std::vector<Candidate>> cands_;  // per unit index (phase C)
     std::vector<Projectile> projectiles_;        // serial order
