@@ -531,17 +531,24 @@ bool AnimWorld::sample_local(uint32_t r, size_t n, std::span<Mat34> local, std::
     const AnimModel* m = model_[r];
     if (!m || !m->has_skeleton || m->skeleton.size() != n || local.size() < n) return false;
     const Skeleton& sk = m->skeleton;
-    for (size_t b = 0; b < n; ++b) local[b] = sk.bind_local[b];
     const bool want_vis = visible.size() >= n;
     if (want_vis)
         for (size_t b = 0; b < n; ++b) visible[b] = 1;
-    // Chain mask (gameplay single-bone reads evaluate only the bone and its ancestors).
-    std::vector<uint8_t> mask;
+    // Chain mask (gameplay single-bone reads evaluate only the bone and its ancestors: only those entries of `local` are
+    // written, the rest keep whatever the caller's buffer held). The buffers are per thread: no allocation per read.
+    thread_local std::vector<uint8_t> mask_buf;
+    const uint8_t* mask = nullptr;
     if (chain_bone >= 0) {
-        mask.assign(n, 0);
-        for (int32_t b = chain_bone; b >= 0 && static_cast<size_t>(b) < n; b = sk.parents[static_cast<size_t>(b)]) mask[static_cast<size_t>(b)] = 1;
+        mask_buf.assign(n, 0);
+        for (int32_t b = chain_bone; b >= 0 && static_cast<size_t>(b) < n; b = sk.parents[static_cast<size_t>(b)]) {
+            mask_buf[static_cast<size_t>(b)] = 1;
+            local[static_cast<size_t>(b)] = sk.bind_local[static_cast<size_t>(b)];
+        }
+        mask = mask_buf.data();
+    } else {
+        for (size_t b = 0; b < n; ++b) local[b] = sk.bind_local[b];
     }
-    const auto wanted = [&](int32_t bone) { return bone >= 0 && static_cast<size_t>(bone) < n && (mask.empty() || mask[static_cast<size_t>(bone)]); };
+    const auto wanted = [&](int32_t bone) { return bone >= 0 && static_cast<size_t>(bone) < n && (!mask || mask[static_cast<size_t>(bone)]); };
 
     const ClipRef* prim = slot_clip(r, kPrimary);
     const ClipRef* prev = fade_active_[r] ? slot_clip(r, kPrevious) : nullptr;
@@ -550,7 +557,7 @@ bool AnimWorld::sample_local(uint32_t r, size_t n, std::span<Mat34> local, std::
         uint32_t a = 0, b = 0, pa = 0, pb = 0;
         float t = 0.0f, pt = 0.0f;
         sample_keys(frame_[kPrimary][r], prim->clip->frame_count, a, b, t);
-        std::vector<int16_t> prev_track;  // bone -> previous clip track
+        thread_local std::vector<int16_t> prev_track;  // bone -> previous clip track (filled below when `prev`)
         float w = 1.0f;
         if (prev) {
             sample_keys(frame_[kPrevious][r], prev->clip->frame_count, pa, pb, pt);
@@ -631,10 +638,16 @@ bool AnimWorld::bone_transform(ObjectId id, int32_t bone, Mat34& out) const {
     const Skeleton& sk = model_[r]->skeleton;
     const size_t n = sk.size();
     if (bone < 0 || static_cast<size_t>(bone) >= n) return false;
-    std::vector<Mat34> local(n), world(n);
-    if (!sample_local(r, n, local, {}, bone)) return false;
+    // Per-thread buffers: sample_local writes (and the chain compose reads) only the bone's chain entries.
+    thread_local std::vector<Mat34> local, world;
+    thread_local std::vector<int32_t> chain;
+    if (local.size() < n) {
+        local.resize(n);
+        world.resize(n);
+    }
+    if (!sample_local(r, n, std::span<Mat34>(local.data(), n), {}, bone)) return false;
     // Compose the chain only (root first).
-    std::vector<int32_t> chain;
+    chain.clear();
     for (int32_t b = bone; b >= 0; b = sk.parents[static_cast<size_t>(b)]) chain.push_back(b);
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
         const size_t b = static_cast<size_t>(*it);
