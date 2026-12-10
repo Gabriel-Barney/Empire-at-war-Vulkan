@@ -54,14 +54,18 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         for (uint32_t r = 0; r < static_cast<uint32_t>(req.size()); ++r)
             if (!st1[r].done) failed.push_back(r);
         constexpr size_t kShipsAcross = 3;
+        // A few ships (a typical tick): each ship's tries also run as parallel waves inside its task (nested), so the
+        // longest ship's chain does not hold the tick while the other threads idle. Many (a fleet-wide re-plan): one
+        // ship per task only, every thread busy without speculative tries. Either way the serial chain's result.
+        constexpr size_t kShipsWaves = 64;
         if (failed.size() >= kShipsAcross) {
+            const ParallelFor* inner = failed.size() <= kShipsWaves ? &pf : nullptr;
             pf(static_cast<uint32_t>(failed.size()), 1, [&](uint32_t b, uint32_t e) {
-                SpaceScratch& sc = thread_space_scratch();
                 for (uint32_t i = b; i < e; ++i) {
                     const uint32_t r = failed[i];
                     ThreatFn tf;
                     const SpaceRequest q = make_req(r, tf);
-                    plan_space_path_retries(space_, k, q, sc, st1[r], out[r], nullptr);
+                    plan_space_path_retries(space_, k, q, thread_space_scratch(), st1[r], out[r], inner);
                 }
             });
         } else {
