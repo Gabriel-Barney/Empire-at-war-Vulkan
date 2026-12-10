@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "alamo/render/light_pulse.hpp"
@@ -63,6 +64,10 @@ private:
     ModelStreamer* streamer_;
     std::unordered_map<std::string, uint32_t> by_name_;  // upper-cased name -> streamer handle (lookup only)
     std::vector<uint32_t> handles_;                       // request order
+    // type_model's handle per type, with the model name it was made for (a set_model on the table re-resolves it): the
+    // lookup above upper-cases the name (an allocation) and the HUD, builder and particles ask per object per frame.
+    std::vector<std::pair<std::string, uint32_t>> type_handle_;
+    std::vector<uint8_t> type_cached_;
 };
 
 struct SimInstanceStats {

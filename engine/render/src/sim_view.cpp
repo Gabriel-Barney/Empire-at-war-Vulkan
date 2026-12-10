@@ -37,7 +37,17 @@ uint32_t StreamedSimModels::handle(const std::string& name) {
 
 const GpuModel* StreamedSimModels::type_model(objects::TypeIndex type) {
     if (!table_->valid(type) || (*table_)[type].model.empty()) return nullptr;
-    const uint32_t h = handle((*table_)[type].model);
+    const std::string& name = (*table_)[type].model;
+    if (type_cached_.size() <= type) {
+        type_cached_.resize(table_->size(), 0u);
+        type_handle_.resize(table_->size());
+    }
+    auto& [cached_name, h] = type_handle_[type];
+    if (!type_cached_[type] || cached_name != name) {
+        cached_name = name;
+        h = handle(name);
+        type_cached_[type] = 1u;
+    }
     return streamer_->state(h) == ModelStreamer::State::Ready ? streamer_->model(h) : nullptr;
 }
 
