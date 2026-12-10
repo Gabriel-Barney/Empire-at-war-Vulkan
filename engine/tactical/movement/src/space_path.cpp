@@ -576,53 +576,10 @@ bool SpaceOccupancy::any_point_hit(V2 p, float t, float radius, uint32_t layer, 
                 }
         }
     }
-    const float horizon = static_cast<float>(now) + static_cast<float>(window_);
-    if (tracks_.empty() || layer == 0 || t > horizon) return false;
-    auto check_pieces = [&](const Track& tr, float rr2) -> bool {
-        for (size_t pi = first_live(tr, t); pi < tr.pieces.size(); ++pi) {
-            const Piece& pc = tr.pieces[pi];
-            if (pc.ps > t) break;
-            if (pc.pe < t || pc.bit == 0) continue;
-            const V2 tp0 = pc.seg ? pc.p0 + pc.pv * (t - pc.ps) : pc.p0;
-            if (length_sq(p - tp0) < rr2) return true;
-        }
-        return false;
-    };
-    if (!indexed) {
-        for (const auto& [id, tr] : tracks_) {
-            if (id == self || (tr.layer & layer) == 0) continue;
-            const float rr = radius + tr.r;
-            const float reach = rr + kCullMargin;
-            if (p.x - tr.hi.x > reach || tr.lo.x - p.x > reach || p.y - tr.hi.y > reach || tr.lo.y - p.y > reach) continue;
-            if (check_pieces(tr, rr * rr)) return true;
-        }
-        return false;
-    }
-    auto hit_layer = [&](size_t lb) -> bool {
-        const TrackLayerGrid& lg = index_.t_layers[lb];
-        if (lg.cull.empty()) return false;
-        for (int32_t y = cy0; y <= cy1; ++y)
-            for (int32_t x = cx0; x <= cx1; ++x) {
-                const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
-                for (uint32_t k = lg.start[c]; k < lg.start[c + 1]; ++k) {
-                    const uint32_t e = lg.items[k];
-                    if (x != std::max(lg.c0[e * 2], cx0) || y != std::max(lg.c0[e * 2 + 1], cy0)) continue;
-                    const TrackCull& tc = lg.cull[e];
-                    if (tc.id == self || (lb == 5 && (tc.layer & layer) == 0)) continue;
-                    const float rr = radius + tc.r;
-                    const float reach = rr + kCullMargin;
-                    if (p.x - tc.hi.x > reach || tc.lo.x - p.x > reach || p.y - tc.hi.y > reach || tc.lo.y - p.y > reach) continue;
-                    if (check_pieces(tracks_[tc.track_idx].second, rr * rr)) return true;
-                }
-            }
-        return false;
-    };
-    const size_t single = track_layer_bucket(layer);
-    if (single < 5) return hit_layer(single) || hit_layer(5);
-    static constexpr uint32_t kBits[5] = {kLayerCapital, kLayerFrigate, kLayerCorvette, kLayerFighter, kLayerSuperCapital};
-    for (size_t lb = 0; lb < 5; ++lb)
-        if ((layer & kBits[lb]) != 0 && hit_layer(lb)) return true;
-    return hit_layer(5);
+    // the tracks: query_tracks_only of the point at one instant (its piece grid; a zero-length query's test is the
+    // squared distance to the piece's point at t, as here before), any bit settling it
+    constexpr uint32_t kAny = kSpaceStatic | kSpaceMoving;
+    return query_tracks_only(p, p, t, t, radius, layer, self, now, kAny, kAny) != 0;
 }
 
 void SpaceOccupancy::hash(StateHasher& h) const {
