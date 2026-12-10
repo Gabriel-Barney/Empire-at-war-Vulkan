@@ -62,8 +62,22 @@ void sample_keys(float frame, uint32_t count, uint32_t& a, uint32_t& b, float& t
 // ---- membership --------------------------------------------------------------------------------------
 
 uint32_t AnimWorld::row(ObjectId id) const {
+    if (id >= 0 && id < kRowTable) {  // every row's id in the table's range has its entry; past its end: no row
+        const auto i = static_cast<size_t>(id);
+        return i < row_of_.size() ? row_of_[i] : kNoRow;
+    }
     const auto it = std::lower_bound(id_.begin(), id_.end(), id);
     return (it != id_.end() && *it == id) ? static_cast<uint32_t>(it - id_.begin()) : kNoRow;
+}
+
+void AnimWorld::reindex_rows(size_t from) {
+    for (size_t k = from; k < id_.size(); ++k) {
+        const ObjectId id = id_[k];
+        if (id < 0 || id >= kRowTable) continue;
+        const auto i = static_cast<size_t>(id);
+        if (i >= row_of_.size()) row_of_.resize(i + 1, kNoRow);
+        row_of_[i] = static_cast<uint32_t>(k);
+    }
 }
 
 uint32_t AnimWorld::insert_row(ObjectId id) {
@@ -92,12 +106,14 @@ uint32_t AnimWorld::insert_row(ObjectId id) {
     insert_at(fade_duration_, at, 0.0f);
     insert_at(fade_remaining_, at, 0.0f);
     insert_at(fade_weight_, at, 1.0f);
+    reindex_rows(at);
     return static_cast<uint32_t>(at);
 }
 
 bool AnimWorld::remove(ObjectId id) {
     const uint32_t r = row(id);
     if (r == kNoRow) return false;
+    if (id >= 0 && id < kRowTable && static_cast<size_t>(id) < row_of_.size()) row_of_[static_cast<size_t>(id)] = kNoRow;
     erase_at(id_, r);
     erase_at(model_, r);
     erase_at(model_crc_, r);
@@ -120,6 +136,7 @@ bool AnimWorld::remove(ObjectId id) {
     erase_at(fade_duration_, r);
     erase_at(fade_remaining_, r);
     erase_at(fade_weight_, r);
+    reindex_rows(r);
     return true;
 }
 

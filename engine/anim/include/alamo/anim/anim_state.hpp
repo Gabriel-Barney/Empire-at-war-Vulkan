@@ -219,6 +219,7 @@ private:
     static constexpr uint32_t kNoRow = 0xFFFFFFFFu;
     uint32_t row(ObjectId id) const;
     uint32_t insert_row(ObjectId id);
+    void reindex_rows(size_t from);  // row_of_ for the rows from `from` on (after an insert / erase / load)
     void advance_row(uint32_t r, double t);
     PlayResult play_row(uint32_t r, const PlayRequest& req, SimRng* rng, uint64_t frame);
     void clear_slot(uint32_t r, Slot s);
@@ -228,6 +229,9 @@ private:
     AnimTunables tunables_;
     // SoA by row (ascending id).
     std::vector<ObjectId> id_;
+    // derived: id -> row for the ids in [0, kRowTable) (kNoRow: none); row() searches id_ for any other id
+    static constexpr ObjectId kRowTable = 1 << 20;  // limit: guard
+    std::vector<uint32_t> row_of_;
     std::vector<const AnimModel*> model_;
     std::vector<uint32_t> model_crc_;  // name_crc(model->model), 0 without a model
     std::vector<double> last_time_;

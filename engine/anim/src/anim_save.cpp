@@ -145,6 +145,8 @@ bool AnimWorld::read(ByteReader& r, const std::function<const AnimModel*(ObjectI
 
     // Commit (tunables unchanged).
     id_ = std::move(st.id_);
+    row_of_.clear();
+    reindex_rows(0);
     model_ = std::move(st.model_);
     model_crc_ = std::move(st.model_crc_);
     last_time_ = std::move(st.last_time_);
