@@ -688,9 +688,10 @@ std::vector<SnapshotFootPlant> snapshot_foot_plants(const EventRange& events) {
 // the movement attitude of every mover (TacticalBattle::unit_attitude through apply_snapshot_attitude). With `table`
 // (R4) also the Particle_Effect of every active unit ability (AbilitySystem::is_active + record): the name is resolved as
 // a GameObjectType (its model, e.g. a Particles.xml type) and used as an ALO name otherwise; one effect per (object,
-// ability type), SnapshotEffect::percent = kEffectAbilityBase + type. Const reads between ticks only.
+// ability type), SnapshotEffect::percent = kEffectAbilityBase + type. Const reads between ticks only. `pf` runs the
+// per-object combat / ability pass (each object writes only its own record; the result does not depend on it).
 void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable* table = nullptr,
-                        const BeamStyleTable* beam_styles = nullptr);
+                        const BeamStyleTable* beam_styles = nullptr, const ParallelFor& pf = serial_for);
 // R5 ability beams (ABILITY_VISUALS §2 / §4 / §6.1): snap.beams from the battle - one record per applied Tractor_Beam (30),
 // Energy_Weapon (31; target hardpoint = the ordered one, else the best, CombatSystem::choose_target_hardpoint), Super_Laser
 // (55, once its active phase runs) and Leech_Shields (58) special; a Laser_Defense (56) zap only while the sim's

@@ -836,19 +836,21 @@ void apply_battle_projectiles(const sim::BattleReadView& battle, SimSnapshot& sn
 }
 
 void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable* table,
-                        const BeamStyleTable* beam_styles) {
+                        const BeamStyleTable* beam_styles, const ParallelFor& pf) {
     std::vector<SnapshotEffect> fx;
     for (const sim::AttachedEffect& e : battle.attached_effects()) fx.push_back({e.id, e.asset, e.percent, e.frame});
     const tactical::abilities::AbilitySystem* abp = battle.ability_system();
     const tactical::combat::CombatSystem* cs = battle.combat_system();
     std::vector<objects::ObjectId> marks;  // #1343
     if (abp) abp->weakness_marks(marks);
-    // R5: per object the active unit-ability bits, the stealth mesh state and the shield fraction (const queries).
-    for (SnapshotObject& o : snap.objects) {
+    // R5: per object the active unit-ability bits, the stealth mesh state and the shield fraction (const queries of the
+    // combat and ability systems, which keep no mutable caches: the objects run in parallel).
+    const uint32_t frame = battle.frame();
+    const auto per_object = [&](SnapshotObject& o) {
         if (cs && cs->has_unit(o.id) && cs->max_shield_of(o.id) > 0.0f) {
             o.shield_fraction = cs->shield_fraction(o.id);
             // #733 Set_Shield 0x549810 [H]: state 2 (down) at 0 points or while the depleted lockout (0x380ad0) runs.
-            if (!(o.shield_fraction > 0.0f) || cs->shield_lockout(o.id, battle.frame()))
+            if (!(o.shield_fraction > 0.0f) || cs->shield_lockout(o.id, frame))
                 o.shield_look = static_cast<uint8_t>(o.shield_look | kShieldLookDown);
         }
         if (cs && cs->has_unit(o.id)) {  // #733 a BASE_SHIELD generator's pack (Set_State 0x56b540 [H])
@@ -866,7 +868,7 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
             if (table && table->valid(o.type)) o.alt = damage_alt_index((*table)[o.type], o.health_fraction);
         }
         o.weakness_marked = std::binary_search(marks.begin(), marks.end(), o.id);  // #1343
-        if (!abp || !abp->has_object(o.id)) continue;
+        if (!abp || !abp->has_object(o.id)) return;
         const tactical::abilities::AbilitySystem& ab = *abp;
         o.bribed = ab.bribed(o.id);  // #732
         ab.active_ability_bits(o.id, o.ability_bits);
@@ -874,7 +876,7 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
         // firing, stun, expiry), plus Is_Stealthed. A unit ability that is still active but no longer applied is a break:
         // the tint then fades with the 0.3 s break time (ABILITY_VISUALS §1.1) [M: expiry is told from a break by the ability
         // having ended too].
-        bool stealth_applied = ab.is_stealthed(o.id, battle.frame()), stealth_broken = false;
+        bool stealth_applied = ab.is_stealthed(o.id, frame), stealth_broken = false;
         for (const uint8_t st : {kAbilityStealth, kAbilityForceCloak}) {
             const tactical::abilities::UnitAbilityRecord* rec = ab.has_ability(o.id, st) ? ab.record(o.id, st) : nullptr;
             const bool applied = rec && ab.special_applied(o.id, rec->gui_name_crc);
@@ -883,7 +885,10 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
         }
         if (stealth_applied) o.flags = static_cast<uint8_t>(o.flags | kSnapStealthMeshes);
         else if (stealth_broken) o.stealth_time = kStealthBreakFade;
-    }
+    };
+    pf(static_cast<uint32_t>(snap.objects.size()), 64, [&](uint32_t b, uint32_t e) {
+        for (uint32_t i = b; i < e; ++i) per_object(snap.objects[i]);
+    });
     // #734 0x437b60 [H]: a space combat unit (unit data +0xf0) inside a nebula field - not the field object itself.
     if (battle.is_space() && cs) {
         const std::span<const tactical::abilities::SpaceField> fields = battle.space_fields();
