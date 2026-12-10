@@ -155,15 +155,26 @@ lua::BridgeHookSets CampaignBattles::script_hook_sets() const {
 
 std::span<const std::string> CampaignBattles::hidden_sub_objects(objects::ObjectId id) const {
 #if defined(ALAMO_SIM_HAVE_STORY) || defined(ALAMO_SIM_HAVE_TACTICAL_AI)
-    for (const lua::ObjectBridge* b : script_bridges()) {
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-        if (ai_ && b == &ai_->world().object_bridge()) {  // #634: the AI's published copy with the lane on
-            if (const std::span<const std::string> v = ai_->hidden_sub_objects(id); !v.empty()) return v;
-            continue;
-        }
+    // script_bridges() order without its vector (the render builder asks per object per frame).
+    if (!battle_) return {};
+    const lua::ObjectBridge* ai_bridge = nullptr;
+    const lua::ObjectBridge* story_b = nullptr;
+#ifdef ALAMO_SIM_HAVE_STORY
+    story_b = story_bridge_.get();
 #endif
-        if (const std::span<const std::string> v = b->hidden_sub_objects(id); !v.empty()) return v;
-    }
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    if (ai_) ai_bridge = &ai_->world().object_bridge();
+#endif
+    const auto ask = [&](const lua::ObjectBridge* b) -> std::span<const std::string> {
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+        if (b == ai_bridge) return ai_->hidden_sub_objects(id);  // #634: the AI's published copy with the lane on
+#endif
+        return b->hidden_sub_objects(id);
+    };
+    if (story_b)
+        if (const std::span<const std::string> v = ask(story_b); !v.empty()) return v;
+    if (ai_bridge && ai_bridge != story_b)
+        if (const std::span<const std::string> v = ask(ai_bridge); !v.empty()) return v;
 #else
     (void)id;
 #endif
