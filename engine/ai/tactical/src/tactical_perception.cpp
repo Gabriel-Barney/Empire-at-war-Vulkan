@@ -192,6 +192,13 @@ double param_number(std::span<const Param> ps, std::string_view name, double fal
     return end != s.c_str() ? v : fallback;
 }
 
+// The Parameter_Type names' list of a leaf, per thread (no allocation per leaf): param_names refills it, and no leaf
+// using it evaluates another leaf before it is done with it.
+std::vector<std::string_view>& type_names_scratch() {
+    thread_local std::vector<std::string_view> v;
+    return v;
+}
+
 // Every name of every `name` parameter (String / Identifier text split at '|' / ',' / spaces, Enum values).
 void param_names(std::span<const Param> ps, std::string_view name, std::vector<std::string_view>& out) {
     out.clear();
@@ -519,7 +526,7 @@ struct Eval {
                  double& out) const {
         if (!w.is_player(ctx.self)) return false;
         const uint64_t cat = category(ps);
-        std::vector<std::string_view> types;
+        std::vector<std::string_view>& types = type_names_scratch();
         param_names(ps, "Parameter_Type", types);
         float best = 1.0e18f;
         const auto n = static_cast<int32_t>(w.players.size());
@@ -666,7 +673,7 @@ struct Eval {
             case Ev::Type: {
                 const PerceptionObject* o = unit_object(n.a);
                 if (!o) return false;
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 const PerceptionType* t = w.type_of(*o);  // A1_READINGS §23: the object's OWN type; none -> fail
                 if (!t) return false;
@@ -731,7 +738,7 @@ struct Eval {
                     out = 0.0;
                     return true;
                 }
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 out = (types.empty() || listed(types, type_name(o->built_type))) ? 1.0 : 0.0;
                 return true;
@@ -753,7 +760,7 @@ struct Eval {
                 return true;
             }
             case Leaf::ContainsHero: {
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 bool hit = hero_or_listed(o->type, types);
                 for (size_t i = 0; !hit && i < o->contained_types.size(); ++i) hit = hero_or_listed(o->contained_types[i], types);
@@ -852,7 +859,7 @@ struct Eval {
             case Leaf::FriendlyUnitsBitfield: case Leaf::EnemyUnitsBitfield: {
                 if (!w.is_player(ctx.self)) return false;
                 q.ally = l == Leaf::FriendlyUnitsBitfield;
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 std::vector<BitfieldMatcher> m;
                 for (const std::string_view t : types) m.push_back({t, 0});
@@ -939,7 +946,7 @@ struct Eval {
             }
             case Leaf::OpenBuildPadCount: {
                 if (P != ctx.self) return false;
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 // the listed types' indices once per call, and only when the host answers pad_accepts (each
                 // type_index() scans every type name; it was run per open pad and name, 90 % of land goal scoring).
@@ -962,7 +969,7 @@ struct Eval {
             }
             case Leaf::TacticalBuiltStructureCount: {
                 if (P != ctx.self) return false;
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 uint32_t c = 0;
                 for (const PerceptionObject& o : w.objects) {
@@ -992,7 +999,7 @@ struct Eval {
             case Leaf::IsBombingRunAvailable: out = pl.bombing_run_available ? 1.0 : 0.0; return true;
             case Leaf::IsOrbitalBombardmentAvailable: out = pl.orbital_bombardment_available ? 1.0 : 0.0; return true;
             case Leaf::HasUnit: {
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 const double want = param_number(ps, "Parameter_Count", 1.0);
                 const double complete = param_number(ps, "Parameter_Only_Consider_Complete", 0.0);
