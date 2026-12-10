@@ -124,7 +124,23 @@ Merge merge_of_code(uint8_t code) {
 
 std::span<const TypeField> type_fields() { return table().fields; }
 
-uint32_t find_type_field(std::string_view tag) { return table().find(tag); }
+uint32_t find_type_field(std::string_view tag) {
+    // Typed reads name their tag through the same literal every call: a per-thread memo by the text's address answers
+    // those without hashing. A hit needs the text to equal its field's own name exactly; the table holds no two names
+    // equal but for case, so that field is what the lookup returns for this text.
+    struct Memo {
+        const char* p = nullptr;
+        size_t n = 0;
+        uint32_t id = 0;
+    };
+    thread_local Memo memo[512];
+    const FieldIndexTable& t = table();
+    Memo& m = memo[(reinterpret_cast<uintptr_t>(tag.data()) >> 3) & 511u];
+    if (m.p == tag.data() && m.n == tag.size() && m.p != nullptr && t.fields[m.id].tag == tag) return m.id;
+    const uint32_t id = t.find(tag);
+    if (id < t.fields.size() && t.fields[id].tag == tag) m = {tag.data(), tag.size(), id};
+    return id;
+}
 
 int32_t c_atoi(std::string_view s) { return data::xml_values::c_atoi(s); }
 
