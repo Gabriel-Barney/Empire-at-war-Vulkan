@@ -150,7 +150,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         }
     }
     ALAMO_PROFILE_STEP(steps, "mov.space.follow");
-    tick_fighters(frame);  // FIGHTER_FLYING §2-§5 (serial, ascending id)
+    tick_fighters(frame, pf);  // FIGHTER_FLYING §2-§5 (serial, ascending id)
     ALAMO_PROFILE_STEP(steps, "mov.space.fighters");
 }
 
@@ -1039,14 +1039,31 @@ void MovementSystem::fighter_squad_estimates() {
     }
 }
 
-void MovementSystem::tick_fighters(uint32_t frame) {
+void MovementSystem::tick_fighters(uint32_t frame, const ParallelFor& pf) {
     bool any = false;
     for (const Unit& u : units_) any = any || is_fighter(u);
     if (!any) return;
     if (!fgrids_.built && space_.has_box()) fgrids_.build(space_.box_min(), space_.box_max());  // §5 build (0x4faf40)
     fighter_squad_estimates();
+    // Each fighter's avoid query as its step would ask it from its state now (fighter_step sets b.p from the unit's
+    // position first), answered in parallel. The serial steps take an answer only when their own query is the same bits.
+    if (favoid_) {
+        favoid_memo_.assign(units_.size(), FAvoidMemo{});
+        pf(static_cast<uint32_t>(units_.size()), 16, [&](uint32_t b, uint32_t e) {
+            for (uint32_t i = b; i < e; ++i) {
+                Unit& u = units_[i];
+                if (!is_fighter(u)) continue;
+                FAvoidMemo& m = favoid_memo_[i];
+                m.a = {u.m.pos.x, u.m.pos.y, u.z};  // b.p as fighter_step's first line sets it
+                f_avoid_args(u, m.a, m.c, m.h, m.b);
+                m.ret = favoid_(u.d.id, m.c, m.h, m.a, m.b, m.hit) ? 1 : 0;
+                m.valid = 1;
+            }
+        });
+    }
     for (Unit& u : units_)
         if (is_fighter(u)) fighter_step(u, frame);
+    favoid_memo_.clear();
     for (Unit& u : units_)
         if (is_fighter(u)) park_space(u, frame);  // [port] the occupancy track = the current position
 }
@@ -1097,20 +1114,42 @@ void MovementSystem::f_steer(Unit& u, F3 aim, float v, float& tb, float& thb, fl
 }
 
 // §3.5 avoid (0x5c8b70). Without the host hook (headless: no tactical tree) it returns false at once.
-bool MovementSystem::f_avoid(Unit& u, F3& aim, float& tb, float& thb, float& lb) {
-    if (!favoid_) return false;
-    FighterState& f = u.fs;
+void MovementSystem::f_avoid_args(Unit& u, F3 p, F3& centre, F3& half, F3& e) {
+    const FighterState& f = u.fs;
     const FighterKin k = fkin(u);
     float tl = 2.0f / (k.turn * kFighterDegToRad);
     if (fsquad(u) && &fleader(u) == &u) tl *= 2.0f;
     const float s = f3_length(f.b.v);
-    const F3 p = f.b.p;
     const F3 lo{p.x - s, p.y - s, p.z - s}, hi{p.x + s, p.y + s, p.z + s};
-    const F3 centre{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
-    const F3 half{std::fabs(hi.x - lo.x) * 0.5f, std::fabs(hi.y - lo.y) * 0.5f, std::fabs(hi.z - lo.z) * 0.5f};
-    const F3 e{tl * f.b.v.x + p.x, tl * f.b.v.y + p.y, tl * f.b.v.z + p.z};
+    centre = {(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
+    half = {std::fabs(hi.x - lo.x) * 0.5f, std::fabs(hi.y - lo.y) * 0.5f, std::fabs(hi.z - lo.z) * 0.5f};
+    e = {tl * f.b.v.x + p.x, tl * f.b.v.y + p.y, tl * f.b.v.z + p.z};
+}
+
+namespace {
+bool same_bits(const F3& x, const F3& y) {
+    return std::bit_cast<uint32_t>(x.x) == std::bit_cast<uint32_t>(y.x) && std::bit_cast<uint32_t>(x.y) == std::bit_cast<uint32_t>(y.y) &&
+           std::bit_cast<uint32_t>(x.z) == std::bit_cast<uint32_t>(y.z);
+}
+}  // namespace
+
+bool MovementSystem::f_avoid(Unit& u, F3& aim, float& tb, float& thb, float& lb) {
+    if (!favoid_) return false;
+    FighterState& f = u.fs;
+    const F3 p = f.b.p;
+    F3 centre, half, e;
+    f_avoid_args(u, p, centre, half, e);
     F3 hit;
-    if (favoid_(u.d.id, centre, half, p, e, hit)) {
+    bool avoided = false;
+    const size_t ui = static_cast<size_t>(&u - units_.data());
+    if (ui < favoid_memo_.size() && favoid_memo_[ui].valid && same_bits(favoid_memo_[ui].c, centre) &&
+        same_bits(favoid_memo_[ui].h, half) && same_bits(favoid_memo_[ui].a, p) && same_bits(favoid_memo_[ui].b, e)) {
+        avoided = favoid_memo_[ui].ret != 0;
+        hit = favoid_memo_[ui].hit;
+    } else {
+        avoided = favoid_(u.d.id, centre, half, p, e, hit);
+    }
+    if (avoided) {
         F3 away = f3_sub(p, hit);
         if (away == F3{}) away = {1.0f, 0.0f, 0.0f};
         f_steer(u, f3_add(away, p), favoid_speed(u), tb, thb, lb);  // avoid_speed()

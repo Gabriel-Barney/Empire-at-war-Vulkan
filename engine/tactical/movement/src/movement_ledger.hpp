@@ -42,7 +42,7 @@
     SAVED(despawned_, hashed) \
     SAVED(squads_, hashed) \
     SAVED(fgrids_, hashed) \
-    REBUILT(favoid_, "host callback") \
+    REBUILT(favoid_, "host callback")     DERIVED(favoid_memo_, "answers of favoid_ inside one tick_fighters pass (cleared at its end)") \
     SAVED(fevents_, hashed) \
     SAVED(fforms_, hashed) \
     DERIVED(fform_internal_, "scratch inside the formation tick (read() clears it)") \

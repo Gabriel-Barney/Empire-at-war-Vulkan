@@ -1633,7 +1633,7 @@ private:
     bool fpath_open(Unit& u);  // F (the container = the leader, else own) has a current path that is not complete
     void freset_path(Unit& u);
     void fleave(FighterCellGrid& g, Unit& u, bool dogfight);
-    void tick_fighters(uint32_t frame);
+    void tick_fighters(uint32_t frame, const ParallelFor& pf);
     void fighter_squad_estimates();
     void fighter_step(Unit& u, uint32_t frame);
     void f_moving(Unit& u);
@@ -1646,6 +1646,7 @@ private:
     void f_follow(Unit& u, float v_req, float z_goal);
     float f_station_speed(Unit& u, float v, float lo, float hi);
     bool f_avoid(Unit& u, F3& aim, float& tb, float& thb, float& lb);
+    void f_avoid_args(Unit& u, F3 p, F3& centre, F3& half, F3& e);  // f_avoid's query from p (box, segment p -> e)
     void f_steer(Unit& u, F3 aim, float v, float& tb, float& thb, float& lb);
     void f_chase(Unit& u, const Unit& x, RelAngles rel, float& tb, float& thb, float& lb);
     static void f_commit(Unit& u) { u.fs.b.p = f3_add(u.fs.b.p, u.fs.b.v); }
@@ -2025,6 +2026,13 @@ private:
     std::vector<FighterSquad> squads_;  // ascending container id
     FighterCellGrids fgrids_;
     FighterAvoidFn favoid_;
+    // tick_fighters: each fighter's avoid query on its state at the pass start, answered in parallel before the serial
+    // pass; f_avoid takes an answer only for the bit-identical query (favoid_ is a pure read of the tick's snapshot).
+    struct FAvoidMemo {
+        F3 c, h, a, b, hit;
+        uint8_t ret = 0, valid = 0;
+    };
+    std::vector<FAvoidMemo> favoid_memo_;  // by units_ index, inside tick_fighters only
     std::vector<FighterEvent> fevents_;  // this tick
     std::vector<FighterFormation> fforms_;  // ascending key
     bool fform_internal_ = false;           // a plan / re-path of the formation tick (keeps the formation)
