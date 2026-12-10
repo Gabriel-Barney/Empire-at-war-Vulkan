@@ -747,6 +747,7 @@ struct Search {
 
     int32_t buckets = 24;
     float step_deg = 15.0f;
+    float cos_far = -2.0f;  // cos(step_deg + 2 degrees), set by run()
     float D = 300.0f;
     float R = 0.0f;
     float wait_speed = 0.0f;
@@ -1086,6 +1087,9 @@ struct Search {
         }
         buckets = std::max<int32_t>(1, static_cast<int32_t>(std::floor(static_cast<float>(k.max_rotations_space) / tp.rot_div)));
         step_deg = 360.0f / static_cast<float>(buckets);
+        // cos(step_deg + 2 degrees): see the op 1 test (no skip when that reaches 180)
+        cos_far = step_deg + 2.0f < 180.0f ? static_cast<float>(std::cos((static_cast<double>(step_deg) + 2.0) * 3.14159265358979323846 / 180.0))
+                                           : -2.0f;
         dist0 = distance(req.start, req.goal);
         D = std::max(speed, k.xy_expansion_distance_space * tp.step_scale);
         if (dist0 < 2.0f * D) D = std::max(50.0f, dist0 * 0.5f);
@@ -1185,8 +1189,16 @@ struct Search {
                 first = false;
                 continue;
             }
-            const float hgoal = heading_deg(req.goal - n.pos);
-            const float herr = wrap_deg(hgoal - n.heading);
+            // The heading to the goal decides op 1 (|herr| <= step_deg) and op 4 (after op 1, or at the start). Elsewhere a
+            // node whose forward direction is clearly more than step_deg (+2 degrees) off the goal direction cannot take
+            // op 1: the dot-product test settles that without the atan2, and both are then unused.
+            const V2 gd = req.goal - n.pos;
+            const bool need_h = n.op == 1 || ni == 0 || !(dg > 1.0e-3f && dot(fwd, gd) < cos_far * dg);
+            float hgoal = 0.0f, herr = 1.0e30f;  // unused unless need_h (herr: neither op 1 nor op 4 applies)
+            if (need_h) {
+                hgoal = heading_deg(gd);
+                herr = wrap_deg(hgoal - n.heading);
+            }
             // op 0: straight ahead by min(distance to goal, D)
             {
                 const float L = std::min(dg, D);
