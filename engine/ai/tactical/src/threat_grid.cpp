@@ -41,6 +41,21 @@ float hard_point_power(const PerceptionWorld& w, const PerceptionObject& o, int3
     return 0.0f;
 }
 
+// hard_point_power over one walk in which nothing changes: an object's hard points are read once for all its entries
+// (they are listed next to each other), not once per entry.
+struct HardPointPowers {
+    int32_t id = -1;
+    std::vector<PerceptionHardPoint> hps;
+    float operator()(const PerceptionWorld& w, const PerceptionObject& o, int32_t index) {
+        if (index < 0 || !w.hard_points) return hard_point_power(w, o, index);
+        if (o.id != id) {
+            w.object_hard_points(o, hps);
+            id = o.id;
+        }
+        return static_cast<size_t>(index) < hps.size() ? hps[static_cast<size_t>(index)].power : 0.0f;
+    }
+};
+
 }  // namespace
 
 UnitAiStamps draw_unit_ai_stamps(SimRng& rng, uint32_t frame) {
@@ -528,10 +543,11 @@ float TacticalPerceptionGrid::cell_force(const PerceptionWorld& w, uint32_t cell
         if (fresh) {
             GridQuery all = q;
             all.exclude = -1;
+            HardPointPowers powers;
             visit_cell_entries(cell, q.self, false, [&](const Entry& e) {
                 const PerceptionObject* o = w.object(e.object);
                 if (!o || !owner_passes(w, *o, all)) return;
-                const float power = entry_power_now(w, *o, e);
+                const float power = powers(w, *o, e.hard_point);
                 it->second.emplace_back(o->id, power / e.area * cell_w_ * cell_h_ * (1.0f - (1.0f - o->health) * q.attenuator));
             });
         }
@@ -541,11 +557,12 @@ float TacticalPerceptionGrid::cell_force(const PerceptionWorld& w, uint32_t cell
         return sum;
     }
     float sum = 0.0f;
+    HardPointPowers powers;
     // Memory entries [H] quirk (open item 3a): counted again while NOT fogged (the live entries' test).
     visit_cell_entries(cell, q.self, false, [&](const Entry& e) {
         const PerceptionObject* o = w.object(e.object);
         if (!o || !owner_passes(w, *o, q)) return;
-        const float power = entry_power_now(w, *o, e);
+        const float power = powers(w, *o, e.hard_point);
         sum += power / e.area * cell_w_ * cell_h_ * (1.0f - (1.0f - o->health) * q.attenuator);
     });
     return sum;
