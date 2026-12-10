@@ -1573,6 +1573,12 @@ bool AbilitySystem::has_ability(ObjectId id, uint8_t type) const {
     const Obj* o = obj(id);
     return o && has(*o, type);
 }
+void AbilitySystem::active_ability_bits(ObjectId id, uint64_t (&bits)[2]) const {
+    const Obj* o = obj(id);
+    if (!o) return;
+    for (uint32_t t = 0; t <= kMaxAbilityType && t < 128; ++t)
+        if (has(*o, t) && active_state(*o, t)) bits[t / 64] |= uint64_t{1} << (t % 64);
+}
 bool AbilitySystem::is_active(ObjectId id, uint8_t type) const {
     const Obj* o = obj(id);
     return o && active_state(*o, type);

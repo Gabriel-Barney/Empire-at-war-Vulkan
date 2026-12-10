@@ -244,7 +244,7 @@ bool GpuModel::resident() const {
     return true;
 }
 
-assets::Aabb GpuModel::drawn_bounds() const { return submesh_bounds(true); }
+assets::Aabb GpuModel::drawn_bounds() const { return drawn_cached ? drawn_at_upload : submesh_bounds(true); }
 assets::Aabb GpuModel::cull_bounds() const { return submesh_bounds(false); }
 
 assets::Aabb GpuModel::submesh_bounds(bool default_mask) const {
@@ -942,6 +942,8 @@ bool RendererCore::upload_model(std::shared_ptr<const assets::ModelAsset> model,
         if (t.image) out.upload_bytes += rhi::mip_chain_size(t.image.format, t.image.width, t.image.height, t.image.mips);
     }
     out.bounds = out.cull_bounds();  // every uploaded mesh: an instance mask may show any of them
+    out.drawn_at_upload = out.submesh_bounds(true);  // mesh_hidden and the submeshes are final here
+    out.drawn_cached = true;
     if (!ok && error) *error = "GPU allocation or upload failed";
     return ok;
 }

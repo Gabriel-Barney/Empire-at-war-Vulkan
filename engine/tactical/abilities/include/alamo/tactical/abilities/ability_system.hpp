@@ -497,6 +497,9 @@ public:
     std::span<const ObjectId> members_of(ObjectId container) const;
     bool has_ability(ObjectId id, uint8_t type) const;
     bool is_active(ObjectId id, uint8_t type) const;  // Is_Unit_Ability_Active (0x39b950)
+    // Bit t of bits[t / 64] set = has_ability(id, t) && is_active(id, t), for t in 0 .. min(kMaxAbilityType, 127) (one
+    // lookup of `id` instead of two per type; the render snapshot asks it per object per tick). bits are not cleared.
+    void active_ability_bits(ObjectId id, uint64_t (&bits)[2]) const;
     // the object's Saber_Throw data - the Saber_Name projectile (-1 none) and Catch_Dist; false without one.
     bool saber_params(ObjectId id, int32_t& projectile, float& catch_dist) const;
     bool can_activate(ObjectId id, uint8_t type, bool check_recharge, bool check_nebula, uint32_t frame) const;
