@@ -180,6 +180,7 @@ const PlayerInfo& CombatSystem::player(int32_t p) const {
 }
 
 void CombatSystem::index_unit(size_t i) {
+    ++share_ver_;
     const ObjectId id = units_[i].id;
     if (id < 0 || id >= kDirectIds) return;
     if (static_cast<size_t>(id) >= slot_by_id_.size()) slot_by_id_.resize(static_cast<size_t>(id) + 1 + slot_by_id_.size() / 2, -1);
@@ -187,6 +188,7 @@ void CombatSystem::index_unit(size_t i) {
 }
 
 void CombatSystem::reindex_units() {
+    ++share_ver_;
     for (const ObjectId id : unit_ids_)
         if (id >= 0 && static_cast<size_t>(id) < slot_by_id_.size()) slot_by_id_[static_cast<size_t>(id)] = -1;
     unit_ids_.resize(units_.size());
@@ -402,13 +404,26 @@ void CombatSystem::order_attack(ObjectId attacker, ObjectId target, int32_t hard
     order(*u);
     // S8 t17 (FIGHTER_FLYING §4.10 B writer 2, TACTICAL_COMBAT §2.8 C step 3): the set path writes the squadron's team
     // target, so every member is ordered (index order = id order; the host's per-member orders make this idempotent).
-    if (u->share_group != kNoObject)
-        for (Unit& w : units_)
-            if (&w != u && w.share_group == u->share_group && !(w.flags & kUnitDead)) order(w);
+    if (u->share_group != kNoObject) {
+        if (share_memo_ver_ != share_ver_ || share_memo_group_ != u->share_group) {
+            share_memo_.clear();
+            for (size_t i = 0; i < units_.size(); ++i)
+                if (units_[i].share_group == u->share_group) share_memo_.push_back(static_cast<uint32_t>(i));
+            share_memo_ver_ = share_ver_;
+            share_memo_group_ = u->share_group;
+        }
+        for (const uint32_t i : share_memo_) {
+            Unit& w = units_[i];
+            if (&w != u && !(w.flags & kUnitDead)) order(w);
+        }
+    }
 }
 
 void CombatSystem::set_share_group(ObjectId id, ObjectId group) {
-    if (Unit* u = unit(id)) u->share_group = group;
+    if (Unit* u = unit(id)) {
+        u->share_group = group;
+        ++share_ver_;
+    }
 }
 
 ObjectId CombatSystem::share_group(ObjectId id) const {

@@ -2358,6 +2358,12 @@ private:
     std::vector<int32_t> slot_by_id_;
     void index_unit(size_t i);  // records units_[i] in the lookups (unit_ids_ already holds it)
     void reindex_units();       // rebuilds unit_ids_ and the direct table from units_
+    // order_attack's squadron members: the indices of units_ with share_group share_memo_group_, ascending, while
+    // share_ver_ (bumped by index_unit, reindex_units and set_share_group: every change of units_' layout or a
+    // share_group) is share_memo_ver_
+    uint64_t share_ver_ = 0, share_memo_ver_ = ~0ull;
+    ObjectId share_memo_group_ = -1;
+    std::vector<uint32_t> share_memo_;
     std::vector<Hardpoint> hps_;
     std::vector<std::vector<Candidate>> cands_;  // per unit index (phase C)
     std::vector<Projectile> projectiles_;        // serial order
