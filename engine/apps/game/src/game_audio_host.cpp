@@ -653,7 +653,6 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
         else hidden_.erase(static_cast<uint64_t>(id));
         if (rv.hyperspace_departing(id)) continue;  // hyperspace states: the locomotor leaves the loops alone
         const bool moving = battle.engine_moving(rv.movement_view(id).speed);
-        moving_[id] = moving;
         game_->object_moving(static_cast<uint64_t>(id), moving);
     }
     if (!super_weapon && battle.lead_object() != objects::kNoObjectId) {  // the spawned super weapon (§4.8 lead object)
@@ -699,7 +698,6 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     for (const tactical::combat::DeathEvent& d : rv.deaths()) {
         const objects::ObjectHandle h = handle_of(d.id);
         if (!store.exists(h)) continue;
-        moving_.erase(static_cast<objects::ObjectId>(d.id));
         died.push_back(static_cast<objects::ObjectId>(d.id));
         combat = combat || store.owner(h) == local_player || owner_of(d.killer) == local_player;
     }
@@ -715,7 +713,6 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
         }
         game_->object_removed(static_cast<uint64_t>(*it));
         if (std::find(died.begin(), died.end(), *it) == died.end()) ++stats_.removed;
-        moving_.erase(*it);
         inaudible_.erase(static_cast<uint64_t>(*it));
         hidden_.erase(static_cast<uint64_t>(*it));
         it = spawned_.erase(it);
@@ -2005,7 +2002,6 @@ void GameAudioHost::battle_reset() {
     intro_frame_ = 0;
     have_serial_ = false;
     spawned_.clear();
-    moving_.clear();
     inaudible_.clear();
     hidden_.clear();
     battle_reported_ = false;
