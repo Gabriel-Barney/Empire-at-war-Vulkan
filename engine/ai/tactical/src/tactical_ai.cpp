@@ -389,6 +389,27 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
             can_build.clear();
         }
     } pp_slice;
+    // Per-tick memo for find_target() evaluations keyed by (player, eq, handle); cleared on every refresh() / frame change.
+    struct FindEvalKey {
+        int32_t player = -1;
+        uint32_t eq = 0;
+        int32_t handle = -1;
+        bool operator==(const FindEvalKey&) const = default;
+    };
+    struct FindEvalKeyHash {
+        size_t operator()(const FindEvalKey& k) const noexcept {
+            uint64_t h = static_cast<uint64_t>(static_cast<uint32_t>(k.player)) * 0x9E3779B97F4A7C15ull;
+            h ^= static_cast<uint64_t>(k.eq) * 0xBF58476D1CE4E5B9ull;
+            h ^= static_cast<uint64_t>(static_cast<uint32_t>(k.handle)) * 0x94D049BB133111EBull;
+            return static_cast<size_t>(h ^ (h >> 32));
+        }
+    };
+    struct FindEvalVal {
+        double value = 0.0;
+        bool ok = false;
+    };
+    std::unordered_map<FindEvalKey, FindEvalVal, FindEvalKeyHash> find_eval_memo;
+    uint32_t find_eval_memo_frame = ~0u;
     // --- end A2 tactical ---
 
     // ---- helpers ----
@@ -664,6 +685,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     // A task force releases `u` (TaskForce vf49 0x5ff610): 0x6c27d0 with the plan's PP `pp` (-1 none), re-admission.
     void release_to_free_store(int32_t player, ObjectHandle u, int32_t pp);
     void service_free_store(PlayerAi& p);
+    void drain_amortized(PlayerAi& p);
     int32_t pp_of_tf(const TfRec& t) const {
         const auto it = plans.find(t.plan);
         return it == plans.end() ? -1 : it->second.pp;
@@ -694,6 +716,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     int32_t instantiate(PlayerAi& p, Goal& g);
     void end_plan(int32_t id, bool by_goal_system);
     void service_plans(int32_t player);
+    void service_one_plan(int32_t player, int32_t id);
     void drain_world_requests(int32_t player, int32_t plan);
     void drain_requests(lua::LuaPlayerWorld& from, int32_t plan);  // aitac t01
     void tf_event(const TfRec& tf, std::string_view event, const std::vector<lua::AiEventArg>& args, bool always_queue = false,
@@ -1126,6 +1149,13 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     std::map<std::pair<int32_t, uint8_t>, FloodSet> floods;
     float contrast_mult = 1.0f;  // A2 tactical: Land_ / Space_AI_Contrast_Multiplier of the difficulty
     float build_time_mult = 1.0f;  // Land_ / Space_Build_Time_Multiplier of the difficulty (AllowedTime base)
+    // --ai-amortize state (deterministic time-slicing for large FreeStore On_Unit_Service and plan bursts)
+    std::vector<int32_t> fs_pending_units;
+    size_t fs_pending_cursor = 0;
+    size_t fs_pending_batch = 16;
+    std::vector<int32_t> plan_pending_ids;
+    size_t plan_pending_cursor = 0;
+    size_t plan_pending_batch = 2;
     // Land execution path finder (TACTICAL_GAPS §6.1): the player's own zone graph (node costs from its threat grid),
     // created at Execution slot 6 (first service) and recomputed on the PHASE2_ANSWERS Q11 cadence.
     ZoneGraph paths;
@@ -1653,6 +1683,8 @@ void TacticalAiWorld::Impl::release_to_free_store(int32_t player, ObjectHandle u
 }
 
 void TacticalAiWorld::Impl::refresh(bool fill) {
+    find_eval_memo.clear();
+    find_eval_memo_frame = mode_frame;
     profile::Steps steps;  // sp0: tac.ai.perception split (wall-clock only)
     if (fill) host.fill(w, facts);
     ALAMO_PROFILE_STEP(steps, "tac.perc.fill");
@@ -1817,9 +1849,47 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
         lua::set_number_global(vm, "LastService", p.sched.last_service);
     }
     if (step.run_unit_service) {
-        for (const int32_t id : step.units) {
-            // Entry +0x30 set = reserved by a PotentialPlan: not serviced. 0x4d5a70 tests nothing else (no order-lock
-            // test, A1_READINGS §28.2 / §28.5). Re-checked per unit: a callback may have released or reserved it.
+        if (cfg.amortize_ai && step.units.size() > 16) {
+            p.fs_pending_units = std::move(step.units);
+            p.fs_pending_cursor = 0;
+            p.fs_pending_batch = std::max<size_t>(12, (p.fs_pending_units.size() + 7) / 8);
+            lua::set_number_global(vm, "LastUnitService", p.sched.last_unit_service);
+        } else {
+            for (const int32_t id : step.units) {
+                // Entry +0x30 set = reserved by a PotentialPlan: not serviced. 0x4d5a70 tests nothing else (no order-lock
+                // test, A1_READINGS §28.2 / §28.5). Re-checked per unit: a callback may have released or reserved it.
+                if (!p.fs.contains(id) || p.fs.reservation(id) >= 0) continue;
+                const ObjectHandle h = store.find(id);
+                if (!store.alive(h)) continue;
+                lua::AiEventArg a;
+                a.kind = lua::AiEventArg::Object;
+                a.object = h;
+                std::string err;
+                if (!lua::call_global_function(vm, "On_Unit_Service", {a}, &err) && !err.empty())
+                    errors.push_back("free store " + std::to_string(p.player) + " On_Unit_Service: " + err);
+            }
+            lua::set_number_global(vm, "LastUnitService", p.sched.last_unit_service);
+        }
+    }
+    drain_world_requests(p.player, -1);
+    append_script_errors(vm, "free store " + std::to_string(p.player) + ": ", errors);  // with SCRIPT ERROR lines
+    lua::clear_script_logs(vm);
+}
+
+void TacticalAiWorld::Impl::drain_amortized(PlayerAi& p) {
+    if (p.fs_vm && p.fs_pending_cursor < p.fs_pending_units.size()) {
+        ALAMO_PROFILE_SCOPE("ai.execution");
+        lua::LuaVm& vm = *p.fs_vm;
+        vm.set_time(static_cast<double>(free_store_mode_time(mode_frame)));
+        vm.set_frame(mode_frame);
+        fs_servicing = p.player;
+        struct Reset {
+            int32_t& v;
+            ~Reset() { v = -1; }
+        } reset{fs_servicing};
+        const size_t end = std::min(p.fs_pending_units.size(), p.fs_pending_cursor + p.fs_pending_batch);
+        for (; p.fs_pending_cursor < end; ++p.fs_pending_cursor) {
+            const int32_t id = p.fs_pending_units[p.fs_pending_cursor];
             if (!p.fs.contains(id) || p.fs.reservation(id) >= 0) continue;
             const ObjectHandle h = store.find(id);
             if (!store.alive(h)) continue;
@@ -1830,11 +1900,24 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
             if (!lua::call_global_function(vm, "On_Unit_Service", {a}, &err) && !err.empty())
                 errors.push_back("free store " + std::to_string(p.player) + " On_Unit_Service: " + err);
         }
-        lua::set_number_global(vm, "LastUnitService", p.sched.last_unit_service);
+        if (p.fs_pending_cursor >= p.fs_pending_units.size()) {
+            p.fs_pending_units.clear();
+            p.fs_pending_cursor = 0;
+        }
+        drain_world_requests(p.player, -1);
+        append_script_errors(vm, "free store " + std::to_string(p.player) + ": ", errors);
+        lua::clear_script_logs(vm);
     }
-    drain_world_requests(p.player, -1);
-    append_script_errors(vm, "free store " + std::to_string(p.player) + ": ", errors);  // with SCRIPT ERROR lines
-    lua::clear_script_logs(vm);
+    if (p.plan_pending_cursor < p.plan_pending_ids.size()) {
+        ALAMO_PROFILE_SCOPE("ai.planning");
+        const size_t end = std::min(p.plan_pending_ids.size(), p.plan_pending_cursor + p.plan_pending_batch);
+        for (; p.plan_pending_cursor < end; ++p.plan_pending_cursor)
+            service_one_plan(p.player, p.plan_pending_ids[p.plan_pending_cursor]);
+        if (p.plan_pending_cursor >= p.plan_pending_ids.size()) {
+            p.plan_pending_ids.clear();
+            p.plan_pending_cursor = 0;
+        }
+    }
 }
 
 int32_t TacticalAiWorld::Impl::free_store_count(int32_t script, int) {
@@ -2896,42 +2979,52 @@ void TacticalAiWorld::Impl::drain_requests(lua::LuaPlayerWorld& from, int32_t pl
     from.purge_goal_requests.clear();
 }
 
+void TacticalAiWorld::Impl::service_one_plan(int32_t player, int32_t id) {
+    auto it = plans.find(id);
+    if (it == plans.end() || it->second.ended) return;
+    PlanInstance& pi = it->second;
+    // Original_Target_Owner_Changed for unit targets (old, new owner).
+    if (pi.slot >= 0 && pi.target_owner >= 0) {
+        const Slot* s = slot_of(target_id(player, pi.slot));
+        const PerceptionObject* o = s && s->alive ? object(s->t.object_id) : nullptr;
+        if (o && o->owner != pi.target_owner) {
+            lua::AiEventArg a, b;
+            a.kind = b.kind = lua::AiEventArg::Player;
+            a.id = pi.target_owner;
+            b.id = o->owner;
+            pi.target_owner = o->owner;
+            for (const int32_t t : std::vector<int32_t>(pi.tfs))
+                if (const TfRec* rec = tf_rec(t)) tf_event(*rec, "Original_Target_Owner_Changed", {a, b});
+        }
+    }
+    it = plans.find(id);
+    if (it == plans.end()) return;
+    lua::LuaVm& vm = *it->second.vm;
+    vm.set_time(static_cast<double>(free_store_mode_time(mode_frame)));
+    vm.set_frame(mode_frame);
+    current_plan = id;
+    vm.service_threads();
+    current_plan = -1;
+    drain_world_requests(player, id);
+    it = plans.find(id);
+    if (it == plans.end()) return;
+    it->second.live_threads = static_cast<uint32_t>(it->second.vm->thread_count());
+    if (it->second.vm->exit_requested() || it->second.live_threads == 0) end_plan(id, false);
+}
+
 void TacticalAiWorld::Impl::service_plans(int32_t player) {
     std::vector<int32_t> ids;
     for (const auto& [id, pi] : plans)
         if (pi.player == player && !pi.ended) ids.push_back(id);
-    for (const int32_t id : ids) {
-        auto it = plans.find(id);
-        if (it == plans.end() || it->second.ended) continue;
-        PlanInstance& pi = it->second;
-        // Original_Target_Owner_Changed for unit targets (old, new owner).
-        if (pi.slot >= 0 && pi.target_owner >= 0) {
-            const Slot* s = slot_of(target_id(player, pi.slot));
-            const PerceptionObject* o = s && s->alive ? object(s->t.object_id) : nullptr;
-            if (o && o->owner != pi.target_owner) {
-                lua::AiEventArg a, b;
-                a.kind = b.kind = lua::AiEventArg::Player;
-                a.id = pi.target_owner;
-                b.id = o->owner;
-                pi.target_owner = o->owner;
-                for (const int32_t t : std::vector<int32_t>(pi.tfs))
-                    if (const TfRec* rec = tf_rec(t)) tf_event(*rec, "Original_Target_Owner_Changed", {a, b});
-            }
+    if (cfg.amortize_ai && ids.size() > 2) {
+        if (PlayerAi* pa = player_ai(player)) {
+            pa->plan_pending_ids = std::move(ids);
+            pa->plan_pending_cursor = 0;
+            pa->plan_pending_batch = std::max<size_t>(2, (pa->plan_pending_ids.size() + 3) / 4);
+            return;
         }
-        it = plans.find(id);
-        if (it == plans.end()) continue;
-        lua::LuaVm& vm = *it->second.vm;
-        vm.set_time(static_cast<double>(free_store_mode_time(mode_frame)));
-        vm.set_frame(mode_frame);
-        current_plan = id;
-        vm.service_threads();
-        current_plan = -1;
-        drain_world_requests(player, id);
-        it = plans.find(id);
-        if (it == plans.end()) continue;
-        it->second.live_threads = static_cast<uint32_t>(it->second.vm->thread_count());
-        if (it->second.vm->exit_requested() || it->second.live_threads == 0) end_plan(id, false);
     }
+    for (const int32_t id : ids) service_one_plan(player, id);
 }
 
 // ================================================================ statuses
@@ -4194,6 +4287,7 @@ int32_t TacticalAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
         stat("FindTarget: could not locate tactical AI manager");
         return -1;
     }
+    ALAMO_PROFILE_SCOPE("lua.find_target");
     bool ok = true;
     const uint32_t flags = parse_application_flags(r.application, &ok);
     if (!ok || (flags & app::Global)) {
@@ -4236,47 +4330,77 @@ int32_t TacticalAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
         eligible.push_back(i);
     }
     const uint32_t eq = equation(r.perception);
-    const bool par = eligible.size() >= 4 && eq != kUnresolved && concurrent_equation(r.perception);
-    std::vector<uint8_t> par_ok;
-    std::vector<double> par_val;
-    if (par) {
-        par_ok.assign(eligible.size(), 0);
-        par_val.assign(eligible.size(), 0.0);
-        cfg.pf(static_cast<uint32_t>(eligible.size()), 1, [&](uint32_t b, uint32_t e) {
-            for (uint32_t k = b; k < e; ++k)
-                par_ok[k] = evaluate_concurrent_id(player, eq, pa->slots[eligible[k]].handle, par_val[k]) ? 1 : 0;
-        });
+    if (find_eval_memo_frame != mode_frame) {
+        find_eval_memo.clear();
+        find_eval_memo_frame = mode_frame;
     }
-    // Every target's serial evaluation reads the same grid: share its cell walks (exact, threat_grid.hpp begin_force_memo).
-    struct ForceMemoScope {
-        const TacticalPerceptionGrid* g = nullptr;
-        explicit ForceMemoScope(const TacticalPerceptionGrid* grid) : g(grid) {
-            if (g) g->begin_force_memo();
+    const bool use_memo = eq != kUnresolved;
+    std::vector<size_t> missing_k;
+    std::vector<uint8_t> slot_ok(eligible.size(), 0);
+    std::vector<double> slot_val(eligible.size(), 0.0);
+    if (use_memo) {
+        missing_k.reserve(eligible.size());
+        for (size_t k = 0; k < eligible.size(); ++k) {
+            const Slot& s = pa->slots[eligible[k]];
+            const auto it = find_eval_memo.find(FindEvalKey{player, eq, s.handle});
+            if (it != find_eval_memo.end()) {
+                slot_ok[k] = it->second.ok ? 1 : 0;
+                slot_val[k] = it->second.value;
+            } else {
+                missing_k.push_back(k);
+            }
         }
-        ~ForceMemoScope() {
-            if (g) g->end_force_memo();
+    } else {
+        missing_k.resize(eligible.size());
+        for (size_t k = 0; k < eligible.size(); ++k) missing_k[k] = k;
+    }
+    const bool par = missing_k.size() >= 4 && eq != kUnresolved && concurrent_equation(r.perception);
+    if (par) {
+        cfg.pf(static_cast<uint32_t>(missing_k.size()), 1, [&](uint32_t b, uint32_t e) {
+            for (uint32_t mi = b; mi < e; ++mi) {
+                const size_t k = missing_k[mi];
+                slot_ok[k] = evaluate_concurrent_id(player, eq, pa->slots[eligible[k]].handle, slot_val[k]) ? 1 : 0;
+            }
+        });
+        for (const size_t k : missing_k) {
+            const Slot& s = pa->slots[eligible[k]];
+            find_eval_memo.emplace(FindEvalKey{player, eq, s.handle}, FindEvalVal{slot_val[k], slot_ok[k] != 0});
         }
-        ForceMemoScope(const ForceMemoScope&) = delete;
-        ForceMemoScope& operator=(const ForceMemoScope&) = delete;
-    } const memo(par ? nullptr : &perc.grid());
+    } else if (!missing_k.empty()) {
+        // Every target's serial evaluation reads the same grid: share its cell walks (exact, threat_grid.hpp begin_force_memo).
+        struct ForceMemoScope {
+            const TacticalPerceptionGrid* g = nullptr;
+            explicit ForceMemoScope(const TacticalPerceptionGrid* grid) : g(grid) {
+                if (g) g->begin_force_memo();
+            }
+            ~ForceMemoScope() {
+                if (g) g->end_force_memo();
+            }
+            ForceMemoScope(const ForceMemoScope&) = delete;
+            ForceMemoScope& operator=(const ForceMemoScope&) = delete;
+        } const memo(&perc.grid());
+        for (const size_t k : missing_k) {
+            const Slot& s = pa->slots[eligible[k]];
+            double v = 0.0;
+            const bool ev_ok = evaluate(player, r.perception, s.handle, v);
+            slot_ok[k] = ev_ok ? 1 : 0;
+            slot_val[k] = v;
+            if (use_memo) find_eval_memo.emplace(FindEvalKey{player, eq, s.handle}, FindEvalVal{v, ev_ok});
+        }
+    }
+    if (use_memo) eval_count += eligible.size() - missing_k.size();
+    if (par) eval_count += missing_k.size();
     std::vector<ScoredTarget> cands;
     for (size_t k = 0; k < eligible.size(); ++k) {
+        if (!slot_ok[k]) continue;
         const size_t i = eligible[k];
         const Slot& s = pa->slots[i];
-        double v = 0.0;
-        if (par) {
-            ++eval_count;
-            if (!par_ok[k]) continue;
-            v = par_val[k];
-        } else {
-            if (!evaluate(player, r.perception, s.handle, v)) continue;
-        }
         if (max_range > 0.0f && have_origin) {
             const Vec3f q = slot_position(s);
             const float dx = q.x - origin.x, dy = q.y - origin.y, dz = q.z - origin.z;
             if (dx * dx + dy * dy + dz * dz > max_range * max_range) continue;
         }
-        cands.push_back({static_cast<uint32_t>(i), v});
+        cands.push_back({static_cast<uint32_t>(i), slot_val[k]});
     }
     const TargetPick pick = select_target(cands, wgt, rng.synced());
     if (pick.target < 0) return -1;
@@ -4758,7 +4882,17 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
     for (auto& pa : w.ai)
         if (pa) {
             const profile::Scope zone(kPlayerZone[std::clamp<int32_t>(pa->player, 0, 8)]);
+            if (w.cfg.amortize_ai && enabled && pa->ctx.initialised()) {
+                if (pa->ctx.planning_clock.next == pa->ctx.goal_clock.next) pa->ctx.planning_clock.next += 1;
+                if (pa->ctx.execution_clock.next == pa->ctx.goal_clock.next ||
+                    pa->ctx.execution_clock.next == pa->ctx.planning_clock.next)
+                    pa->ctx.execution_clock.next += 1;
+                if (pa->ctx.execution_clock.next == pa->ctx.goal_clock.next ||
+                    pa->ctx.execution_clock.next == pa->ctx.planning_clock.next)
+                    pa->ctx.execution_clock.next += 1;
+            }
             pa->ctx.service(now, enabled, false);
+            if (w.cfg.amortize_ai && enabled) w.drain_amortized(*pa);
         }
     // The pipeline posts a diagnostic CommandResult per direct order and nothing subscribes on this bus: drop them here
     // or the queue grows for the whole battle. Sim code never reads it (events.hpp), so no CRC or saved state depends on it.

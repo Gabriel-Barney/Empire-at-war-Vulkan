@@ -1413,6 +1413,18 @@ int main(int argc, char** argv) {
             auto d = alamo::sim::TacticalBattle::service_run_defaults();
             d.space_plan_spread = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
             alamo::sim::TacticalBattle::set_service_run_defaults(d);
+        } else if (a == "--space-steering") {  // 2D static/threat navgrid + turn-clamped ORCA/RVO space steering
+            auto d = alamo::sim::TacticalBattle::service_run_defaults();
+            d.space_steering = true;
+            alamo::sim::TacticalBattle::set_service_run_defaults(d);
+        } else if (a == "--parallel-combat") {  // parallel hardpoint weapon/opp-fire pass with per-unit counter RNG
+            auto d = alamo::sim::TacticalBattle::service_run_defaults();
+            d.parallel_combat = true;
+            alamo::sim::TacticalBattle::set_service_run_defaults(d);
+        } else if (a == "--ai-amortize") {  // deterministically time-slice FreeStore/plan bursts and stagger AI clocks
+            auto d = alamo::sim::TacticalBattle::service_run_defaults();
+            d.amortize_ai = true;
+            alamo::sim::TacticalBattle::set_service_run_defaults(d);
         } else if (a == "--svc-parallel-min" && i + 1 < argc) {  // per-unit service loops fork from this many units
             auto d = alamo::sim::TacticalBattle::service_run_defaults();
             d.parallel_min = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));

@@ -39,6 +39,7 @@
 #include "alamo/game/save_export.hpp"
 #include "alamo/render/galactic/galactic_snapshot.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
+#include "alamo/sim/tactical_battle.hpp"
 
 namespace alamo_game_app {
 
@@ -960,6 +961,16 @@ int main(int argc, char** argv) {
         else alamo::sim::SimHost::set_default_crc_cadence(kGameCrcCheckpoint, kGameCrcRing);
     }
     if (opt.crc_every > 0) alamo::sim::SimHost::set_default_crc_cadence(opt.crc_every);
+    // Enable high-throughput deterministic simulation modes by default for live play (non-smoke, non-benchmark):
+    // 2D static/threat navgrid + ORCA space steering, parallel hardpoint combat with per-unit counter RNG, and
+    // deterministic FreeStore/plan AI amortization. Smoke and benchmark runs keep retail-exact defaults.
+    if (opt.smoke.empty() && !opt.bench.active()) {
+        auto d = alamo::sim::TacticalBattle::service_run_defaults();
+        d.space_steering = true;
+        d.parallel_combat = true;
+        d.amortize_ai = true;
+        alamo::sim::TacticalBattle::set_service_run_defaults(d);
+    }
     const bool above = opt.priority >= 0 ? opt.priority == 1 : opt.smoke.empty();
     set_process_priority(above);
     // SIMP sp1 (design 4.1): no power throttling of the process; the sim thread (this one) one priority step up with the

@@ -247,6 +247,7 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
     cfg.pp_latency = setup.pp_latency;
     cfg.ai_lane = setup.ai_lane;  // sp3
     cfg.k_ai = setup.k_ai == 0 ? 1 : setup.k_ai;
+    cfg.amortize_ai = TacticalBattle::service_run_defaults().amortize_ai;
     // A2 tactical (§3.2). One source with the battle's land count (TacticalBattle::population_used reads the
     // catalog's GameConstants value).
     allow_reinforcement_fraction_ = b_->catalog() ? b_->catalog()->allow_reinforcement_fraction() : setup.constants.allow_reinforcement_percentage;
@@ -1990,7 +1991,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             o.shield = c.shield_fraction(id);
             o.max_attack_range = u ? u->range : 0.0f;
         }
-        if (o.mobile && b_->movement_system()->has_unit(id)) o.speed = b_->movement_system()->view(id).speed * 30.0f;  // [M] units per second
+        if (o.mobile) o.speed = b_->movement_system()->speed_of(id) * 30.0f;  // [M] units per second
         o.combat_power = u ? u->power : (static_cast<size_t>(type) < w.types.size() ? w.types[static_cast<size_t>(type)].combat_power : 0.0f);
         // A1_READINGS §29 [H]: a TEAM container is in the threat grid (UNIT_AI from its own type) as one whole-object entry
         // of its company type (0x396380, team data +0x58), with that type's tactical power, the first member's attack range
@@ -2098,7 +2099,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         fs.type_dummy_star_base = tf.dummy_star_base;
         fs.has_tactical_super_weapon = st.has_behavior(h, kTacticalSuperWeapon);
         if (mt != members.end()) a.team_members = mt->second;
-        a.moving = o.mobile && b_->movement_system()->has_unit(id) && b_->movement_system()->view(id).has_goal;
+        a.moving = o.mobile && b_->movement_system()->has_goal_of(id);
         a.attack_target = c.has_unit(id) && c.current_target(id) != tc::kNoObject ? c.current_target(id) : -1;
         // A1 t06 [port]: a TEAM container has no movement / combat entry of its own (its orders go to the live members,
         // team_units), so its move and attack state is its members': moving while any member has a movement goal, the
@@ -2110,7 +2111,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
             for (const int32_t m : mt->second) {
                 const auto mid = static_cast<objects::ObjectId>(m);
                 const TacticalBattle::Unit* mu = b_->unit_by_id(mid);
-                if (mu && mu->movable && b_->movement_system()->has_unit(mid) && b_->movement_system()->view(mid).has_goal) a.moving = true;
+                if (mu && mu->movable && b_->movement_system()->has_goal_of(mid)) a.moving = true;
                 if (a.attack_target < 0 && c.has_unit(mid) && c.current_target(mid) != tc::kNoObject) a.attack_target = c.current_target(mid);
             }
         }

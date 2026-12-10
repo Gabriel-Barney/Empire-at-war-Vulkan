@@ -3816,6 +3816,9 @@ public:
         // (retail: every request in its tick). Only a tick with more than 256 space path requests is affected, which no
         // golden or parity scenario reaches. Changes per-seed outcomes of such battles.
         uint32_t space_plan_spread = 8;
+        bool space_steering = false;  // MovementConfig::space_steering (--space-steering): 2D navgrid + ORCA/RVO
+        bool parallel_combat = false; // CombatConfig::parallel_units (--parallel-combat): parallel weapons + per-unit RNG
+        bool amortize_ai = false;     // TacticalAiConfig::amortize_ai (--ai-amortize): time-slice FreeStore/plan bursts
     };
     static void set_service_run_defaults(const ServiceRunDefaults& d);
     static ServiceRunDefaults service_run_defaults();

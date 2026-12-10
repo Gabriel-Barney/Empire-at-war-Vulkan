@@ -695,6 +695,9 @@ struct CombatConfig {
     // 20 [M: the ctor default was not read]). A unit in the crouched-move clip (CombatHooks::crouch_moving) fires its own
     // weapon only while |yaw to the target - its facing yaw| <= this.
     float crouch_move_fire_angle_cutoff = 20.0f;
+    // [port] Parallel hardpoint weapon/opportunity-fire pass with per-unit counter-based RNG (--parallel-combat,
+    // tier 2/3: moves per-seed RNG draws, 100% worker-count deterministic).
+    bool parallel_units = false;
 };
 
 // OI tactical (TACTICAL_GAPS 3.2 / 3.3): the GameConstants fields combat reads - Health_Low_Percent_Threshold
@@ -2215,6 +2218,10 @@ private:
     // `suspended` (MOVEMENT §3.2 "A locomotor swap undeploys"): TARGETING and WEAPON are suspended (jetpack
     // flight), the hardpoints are not - they keep their last target (nothing new is pushed) and still count down / fire.
     void update_weapons(Unit& u, uint32_t frame, SimRng& rng, bool suspended = false);
+    void update_weapons_own(Unit& u, uint32_t frame, SimRng& rng, bool suspended);
+    void update_weapons_hp_parallel(Unit& u, uint32_t unit_index, uint32_t frame, bool suspended, uint32_t tick_seed,
+                                    QueryContext& ctx);
+    bool opportunity_scan_parallel(Unit& u, Hardpoint& h, uint32_t frame, SimRng& rng, QueryContext& ctx);
     // slot 44 && !slot 45 for target `t` measured from `from` (the targeting object's position; a team's from its
     // head), with `u`'s weapon and range.
     bool in_attack_range(const Unit& u, Vec3 from, const Unit& t) const;
@@ -2252,7 +2259,7 @@ private:
     // r1b t10 (TACTICAL_COMBAT §2.9 Q2 "Hardpoint turret slew"): the turret frame of a hardpoint (origin, x, y, z; the
     // centre is -y), one HP_Update slew step (0x381ff0 with the aim 0x383650), and Fire_At's barrel pre-check (step 2).
     void turret_frame(const Unit& u, const HardpointDesc& hd, Vec3& o, Vec3& x, Vec3& y, Vec3& z) const;
-    void turret_slew(const Unit& u, Hardpoint& h);
+    void turret_slew(const Unit& u, Hardpoint& h, ObjectId& main_cache_id, Vec3& main_cache_ap);
     bool turret_on_target(const Unit& u, const Hardpoint& h, Vec3 target) const;
     int32_t model_alt_of(const Unit& u) const;
     // Spawn_Projectile's garrison branch - a synced pick among the host's gun bones within 60 degrees of the target.
@@ -2271,7 +2278,7 @@ private:
     bool crouch_fire_cone(const Unit& u, Vec3 target) const;  // |target yaw - facing yaw| <= the crouch cutoff
     bool hp_state_allows(const Unit& u, const Hardpoint& h, const Unit* t) const;
     bool opportunity_allowed(const Unit& u, const HardpointDesc& hd, bool idle) const;
-    bool opportunity_fire(Unit& u, Hardpoint& h, uint32_t frame, SimRng& rng);
+    bool opportunity_fire(Unit& u, Hardpoint& h, uint32_t unit_index, uint32_t hp_index, uint32_t frame, SimRng& rng);
     bool opportunity_valid(const Unit& u, const Hardpoint& h, const Unit& t) const;
     float weapon_delay(const Unit& u, const HardpointDesc* hd) const;
     float fire_rate(const Unit& u) const;
@@ -2366,6 +2373,34 @@ private:
     std::vector<uint32_t> share_memo_;
     std::vector<Hardpoint> hps_;
     std::vector<std::vector<Candidate>> cands_;  // per unit index (phase C)
+    // Phase C parallel pre-gather for hardpoint opportunity-fire scans (derived scratch, read in phase D).
+    struct OppCand {
+        ObjectId id = kNoObject;
+        int32_t player = -1;
+        float score = 0.0f;
+    };
+    struct OppSpan {
+        uint32_t hp_index = 0;
+        uint32_t begin = 0;
+        uint32_t end = 0;
+    };
+    struct UnitOppCache {
+        Vec3 facing{};
+        float range_mult = 0.0f;
+        int32_t priority_override = -1;
+        uint8_t valid = 0;
+        std::vector<OppSpan> spans;
+        std::vector<OppCand> items;
+    };
+    std::vector<UnitOppCache> opp_cands_;
+    mutable std::vector<uint8_t> broadside_masks_;  // per HardpointDesc: bit 0=fwd, 1=right, 2=left (cached on first use)
+    // Phase D parallel weapon/turret scratch (derived per tick).
+    struct PendingHpFire {
+        uint32_t hp_index = 0;
+        bool opp = false;
+    };
+    std::vector<uint8_t> unit_weapons_flags_;  // 0=skip, 1=active, 2=suspended
+    std::vector<std::vector<PendingHpFire>> pending_hp_fires_;
     std::vector<Projectile> projectiles_;        // serial order
     std::vector<SweepHit> sweep_;                 // per projectile (phase E)
     std::vector<Delayed> delayed_;

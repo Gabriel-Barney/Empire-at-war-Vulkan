@@ -20,6 +20,10 @@
     SAVED(units_, hashed) \
     SAVED(hps_, hashed) \
     DERIVED(cands_, "phase C scratch, written before it is read") \
+    DERIVED(opp_cands_, "phase C opportunity-fire scratch, written before it is read") \
+    DERIVED(broadside_masks_, "per-HardpointDesc broadside side masks, derived from data_->hardpoints") \
+    DERIVED(unit_weapons_flags_, "phase D per-unit weapon/turret active flags") \
+    DERIVED(pending_hp_fires_, "phase D parallel weapon fire queue, drained in phase D") \
     DERIVED(unit_ids_, "find()'s copy of the units' ids, rebuilt by read()") \
     DERIVED(slot_by_id_, "find()'s index-by-id table, rebuilt by read()")     DERIVED(share_ver_, "order_attack's member cache stamp, bumped by every layout or share_group change")     DERIVED(share_memo_ver_, "order_attack's member cache: the stamp it was built at")     DERIVED(share_memo_group_, "order_attack's member cache: its group")     DERIVED(share_memo_, "order_attack's member cache: units_ indices of that group") \
     SAVED(projectiles_, hashed) \
