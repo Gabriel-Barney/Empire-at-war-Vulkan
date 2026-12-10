@@ -618,11 +618,8 @@ void SpaceOccupancy::hash(StateHasher& h) const {
 // SpaceScratch::VisitTable - linear probing over a power-of-two slot array; clear() bumps a generation instead
 // of touching the slots.
 size_t SpaceScratch::VisitTable::slot_of(uint64_t key) const {
-    uint64_t x = key + 0x9E3779B97F4A7C15ull;  // splitmix64 finaliser
-    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
-    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
-    x ^= x >> 31;
-    return static_cast<size_t>(x) & (n_ - 1);
+    // Fibonacci hashing: the product's top bits (every key bit reaches them)
+    return static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> shift_);
 }
 
 void SpaceScratch::VisitTable::next_gen() {
@@ -637,6 +634,7 @@ void SpaceScratch::VisitTable::clear(size_t expected) {
     while (cap < expected * 2) cap *= 2;
     count_ = 0;
     n_ = cap;
+    shift_ = 64u - static_cast<uint32_t>(std::countr_zero(cap));
     if (cap > slots_.size()) {
         slots_.assign(cap, Slot{});
         gen_ = 1;
@@ -679,6 +677,7 @@ void SpaceScratch::VisitTable::grow() {
     for (size_t i = 0; i < n_; ++i)
         if (slots_[i].gen == gen_) moving_.emplace_back(slots_[i].key, slots_[i].v);
     n_ = n_ == 0 ? 64 : n_ * 2;
+    shift_ = 64u - static_cast<uint32_t>(std::countr_zero(n_));
     count_ = 0;
     if (n_ > slots_.size()) {
         slots_.assign(n_, Slot{});
