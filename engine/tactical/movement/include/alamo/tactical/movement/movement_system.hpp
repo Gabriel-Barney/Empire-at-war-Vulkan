@@ -2024,6 +2024,9 @@ private:
     std::vector<ObjectId> despawned_;
     // space fighters
     std::vector<FighterSquad> squads_;  // ascending container id
+    // squads_ row by squad id for ids in [0, size) (-1: none); rebuilt wherever squads_ gains, loses or reorders rows
+    std::vector<int32_t> squad_row_;
+    void reindex_squads();
     FighterCellGrids fgrids_;
     FighterAvoidFn favoid_;
     // tick_fighters: each fighter's avoid query on its state at the pass start, answered in parallel before the serial

@@ -909,8 +909,22 @@ std::vector<uint32_t> MovementSystem::order_indices(const MoveOrder& order) cons
 }
 
 FighterSquad* MovementSystem::squad_ptr(ObjectId id) {
+    if (id >= 0 && static_cast<size_t>(id) < squad_row_.size()) {  // the table covers every squad id (reindex_squads)
+        const int32_t r = squad_row_[static_cast<size_t>(id)];
+        return r >= 0 ? &squads_[static_cast<size_t>(r)] : nullptr;
+    }
     auto it = std::lower_bound(squads_.begin(), squads_.end(), id, [](const FighterSquad& s, ObjectId v) { return s.id < v; });
     return it != squads_.end() && it->id == id ? &*it : nullptr;
+}
+
+void MovementSystem::reindex_squads() {
+    constexpr ObjectId kRowTable = ObjectId{1} << 22;  // limit: guard (larger ids take the binary search)
+    ObjectId top = -1;
+    for (const FighterSquad& s : squads_)
+        if (s.id >= 0 && s.id < kRowTable) top = std::max(top, s.id);
+    squad_row_.assign(static_cast<size_t>(top + 1), -1);
+    for (size_t r = 0; r < squads_.size(); ++r)
+        if (squads_[r].id >= 0 && squads_[r].id < kRowTable) squad_row_[static_cast<size_t>(squads_[r].id)] = static_cast<int32_t>(r);
 }
 
 FighterSquad* MovementSystem::fighter_squad(ObjectId id) { return squad_ptr(id); }
@@ -1759,6 +1773,7 @@ bool MovementSystem::set_fighter_squad(const FighterSquadDesc& desc) {
         ns.id = desc.id;
         if (const Unit* l = unit_ptr(mem.front())) ns.dest = l->fs.dest;
         s = &*squads_.insert(it, std::move(ns));
+        reindex_squads();
     }
     for (ObjectId m : s->members)
         if (std::find(mem.begin(), mem.end(), m) == mem.end())
@@ -1803,6 +1818,7 @@ bool MovementSystem::remove_fighter_squad(ObjectId id) {
     fgrids_.dogfight.leave(id, s->dog);
     fgrids_.parking.leave(id, s->park);
     squads_.erase(squads_.begin() + (s - squads_.data()));
+    reindex_squads();
     fighter_removed(id);  // targets naming the container become dying
     return true;
 }

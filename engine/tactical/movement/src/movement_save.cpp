@@ -1386,6 +1386,7 @@ bool MovementSystem::read(ByteReader& r) {
     for (size_t i = 0; i + 1 < fa.size(); i += 2) formation_attacks_.push_back({fa[i], fa[i + 1]});
     despawned_ = std::move(despawned);
     squads_ = std::move(squads);
+    reindex_squads();
     fgrids_ = std::move(fgrids);
     fevents_ = std::move(fevents);
     fforms_ = std::move(fforms);
