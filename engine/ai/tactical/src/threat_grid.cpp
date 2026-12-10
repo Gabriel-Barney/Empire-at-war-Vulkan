@@ -165,6 +165,7 @@ void TacticalPerceptionGrid::rect_cells(const Rect2& r, std::vector<uint32_t>& o
     const int32_t c1 = std::min(nx_ - 1, trunc_i((r.max_x - left_) / cell_w_));
     const int32_t r0 = std::max(0, trunc_i((top_ - r.max_y) / cell_h_));
     const int32_t r1 = std::min(ny_ - 1, trunc_i((top_ - r.min_y) / cell_h_));
+    if (r1 >= r0 && c1 >= c0) out.reserve(static_cast<size_t>(r1 - r0 + 1) * static_cast<size_t>(c1 - c0 + 1));
     for (int32_t row = r0; row <= r1; ++row)
         for (int32_t col = c0; col <= c1; ++col) out.push_back(static_cast<uint32_t>(row * nx_ + col));
 }

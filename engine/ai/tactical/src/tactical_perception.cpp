@@ -301,7 +301,7 @@ struct Eval {
     }
     uint64_t category(std::span<const Param> ps) const {
         if (!find_param(ps, "Parameter_Category")) return ~0ull;
-        std::vector<std::string_view> names;
+        thread_local std::vector<std::string_view> names;  // per thread: no allocation per leaf (nothing below re-enters)
         param_names(ps, "Parameter_Category", names);
         uint64_t m = 0;
         for (const std::string_view n : names) m |= p.config().category_mask ? p.config().category_mask(n) : 0;
