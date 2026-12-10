@@ -1445,14 +1445,20 @@ void TacticalBattle::refresh_script_control() {
     }
     const auto n = units_.size();
     script_ctl_.assign(n, ScriptUnitControl{});
-    for (size_t i = 0; i < n; ++i) {
-        const Unit& u = units_[i];
-        if (!u.alive || u.retreated) continue;
-        ScriptUnitControl c = script_unit_control(u.id);
-        if (u.container < containers_.size() && containers_[u.container].id != u.id)
-            merge_control(c, script_unit_control(containers_[u.container].id));  // the squad's Lua object
-        script_ctl_[i] = c;
-    }
+    // per-index writes; the control functions read their bridges' script state (const lookups), which nothing writes
+    // while this runs: the units run in parallel
+    const auto body = [&](uint32_t b, uint32_t e) {
+        for (uint32_t i = b; i < e; ++i) {
+            const Unit& u = units_[i];
+            if (!u.alive || u.retreated) continue;
+            ScriptUnitControl c = script_unit_control(u.id);
+            if (u.container < containers_.size() && containers_[u.container].id != u.id)
+                merge_control(c, script_unit_control(containers_[u.container].id));  // the squad's Lua object
+            script_ctl_[i] = c;
+        }
+    };
+    if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(static_cast<uint32_t>(n), kSvcParallelGrain, body);
+    else body(0, static_cast<uint32_t>(n));
 }
 
 void TacticalBattle::script_opportunity_fire(objects::ObjectId id, bool on) {
