@@ -126,6 +126,8 @@ public:
     bool static_entry(ObjectId id, V2& center, float& radius, uint32_t& bits) const;
     // Replaces the track of `id`. `start_frame` = absolute frame of waypoint time 0.
     void set_track(ObjectId id, uint32_t layer, float radius, uint32_t start_frame, std::vector<SpaceWaypoint> wps);
+    // set_track(id, layer, radius, start_frame, {w}), refilling an existing track's storage (a parked unit's, every tick)
+    void set_track_point(ObjectId id, uint32_t layer, float radius, uint32_t start_frame, const SpaceWaypoint& w);
     void clear_track(ObjectId id);
 
     // OR of the bits of every entry the circle (radius) swept a -> b over absolute frames [t0, t1]

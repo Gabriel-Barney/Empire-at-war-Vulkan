@@ -88,6 +88,20 @@ void SpaceOccupancy::set_track(ObjectId id, uint32_t layer, float radius, uint32
     make_pieces(t);
     put(tracks_, id, std::move(t));
 }
+void SpaceOccupancy::set_track_point(ObjectId id, uint32_t layer, float radius, uint32_t start_frame, const SpaceWaypoint& w) {
+    const auto it = find(tracks_, id);
+    if (it == tracks_.end()) {
+        set_track(id, layer, radius, start_frame, {w});
+        return;
+    }
+    index_.valid = false;
+    Track& t = it->second;  // every field as set_track's fresh Track: the given ones, then make_pieces' (box, pieces, order)
+    t.layer = layer;
+    t.r = radius;
+    t.start = start_frame;
+    t.wps.assign(1, w);
+    make_pieces(t);
+}
 void SpaceOccupancy::clear_track(ObjectId id) {
     index_.valid = false;
     erase(tracks_, id);

@@ -665,7 +665,7 @@ void MovementSystem::park_space(Unit& u, uint32_t frame) {
     SpaceWaypoint w;
     w.pos = u.m.pos;
     w.heading = u.m.yaw;
-    space_.set_track(u.d.id, u.d.space_layer, u.d.radius, frame, {w});
+    space_.set_track_point(u.d.id, u.d.space_layer, u.d.radius, frame, w);
 }
 
 // ---------------------------------------------------------------- orders
