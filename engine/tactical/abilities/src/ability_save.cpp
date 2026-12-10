@@ -608,6 +608,7 @@ bool SpaceFieldIndex::read(ByteReader& r) {
     }
     if (!r.ok() || !r.done()) return false;
     fields_ = std::move(fields);
+    rebuild_grid();
     return true;
 }
 
