@@ -1374,6 +1374,8 @@ bool MovementSystem::read(ByteReader& r) {
     map_floor_ = map_floor;
     stats_ = stats;
     units_ = std::move(units);
+    unit_ids_.resize(units_.size());
+    for (size_t i = 0; i < units_.size(); ++i) unit_ids_[i] = units_[i].d.id;
     coll_ = std::move(coll);
     crush_ = std::move(crush);
     push_kills_ = std::move(push_kills);

@@ -1998,6 +1998,7 @@ private:
     float water_height_ = 0.0f;
     SpaceOccupancy space_;
     std::vector<Unit> units_;  // ascending id
+    std::vector<ObjectId> unit_ids_;  // units_[i].d.id beside units_ (find() searches these); every change to units_ updates it
     SpatialTree tree_;
     mutable QueryContext qctx_;
     uint32_t quota_used_ = 0;

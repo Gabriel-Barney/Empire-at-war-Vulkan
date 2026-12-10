@@ -352,9 +352,9 @@ bool MovementSystem::split_from_formation(ObjectId id, SimRng& rng) {
 }
 
 int32_t MovementSystem::find(ObjectId id) const {
-    auto it = std::lower_bound(units_.begin(), units_.end(), id, [](const Unit& u, ObjectId v) { return u.d.id < v; });
-    if (it == units_.end() || it->d.id != id) return -1;
-    return static_cast<int32_t>(it - units_.begin());
+    const auto it = std::lower_bound(unit_ids_.begin(), unit_ids_.end(), id);
+    if (it == unit_ids_.end() || *it != id) return -1;
+    return static_cast<int32_t>(it - unit_ids_.begin());
 }
 
 void MovementSystem::configure(Unit& u) const {
@@ -409,6 +409,7 @@ bool MovementSystem::add_unit(const UnitDesc& d) {
         u.fs.stored = u.fs.b.o;
     }
     auto it = std::lower_bound(units_.begin(), units_.end(), d.id, [](const Unit& a, ObjectId v) { return a.d.id < v; });
+    unit_ids_.insert(unit_ids_.begin() + (it - units_.begin()), d.id);
     it = units_.insert(it, std::move(u));
     if (cfg_.mode == MoveMode::Land && it->d.team_container) {
         // s78n t03 (TACTICAL_COMBAT §5.4.4 item 2.1): the team helper moves the new container (at its members' mean) by the
@@ -449,6 +450,7 @@ bool MovementSystem::remove_impl(ObjectId id) {
     circled_removed(id);  // #266: flyers circling it stop circling (0x63b900 [H])
     const bool steering = units_[static_cast<size_t>(i)].anchor >= 0 || units_[static_cast<size_t>(i)].d.team_container;
     units_.erase(units_.begin() + i);
+    unit_ids_.erase(unit_ids_.begin() + i);
     for (Unit& m : units_)  // a removed container releases its members
         if (m.anchor == id) {
             m.anchor = -1;
