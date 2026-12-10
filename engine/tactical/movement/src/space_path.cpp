@@ -1109,8 +1109,7 @@ struct Search {
         buckets = std::max<int32_t>(1, static_cast<int32_t>(std::floor(static_cast<float>(k.max_rotations_space) / tp.rot_div)));
         step_deg = 360.0f / static_cast<float>(buckets);
         // cos(step_deg + 2 degrees): see the op 1 test (no skip when that reaches 180)
-        cos_far = step_deg + 2.0f < 180.0f ? static_cast<float>(std::cos((static_cast<double>(step_deg) + 2.0) * 3.14159265358979323846 / 180.0))
-                                           : -2.0f;
+        cos_far = step_deg + 2.0f < 180.0f ? dmath::cos((step_deg + 2.0f) * kDegToRad) : -2.0f;
         dist0 = distance(req.start, req.goal);
         D = std::max(speed, k.xy_expansion_distance_space * tp.step_scale);
         if (dist0 < 2.0f * D) D = std::max(50.0f, dist0 * 0.5f);
