@@ -314,6 +314,92 @@ bool avoid_precise(const AvoidObstacle& o, F3 a, F3 b, bool& inside) {
     return false;
 }
 
+namespace {
+constexpr int32_t kAvoidGridCells = 64;  // limit: dynamic cells per axis of the avoidance grid (cell size grows with the extent)
+// the overlap test compares |c_q - c_l| with h_q + h_l in floats: boxes grown by this pass every member it can accept
+float avoid_margin(float c, float h) { return 1.0f + (std::fabs(c) + std::fabs(h)) * 1.0e-4f; }
+}  // namespace
+
+void AvoidGrid::build(std::span<const AvoidObstacle> members) {
+    start.clear();
+    items.clear();
+    nx = ny = 0;
+    if (members.size() < 16) return;
+    float lx = 0.0f, ly = 0.0f, hx = 0.0f, hy = 0.0f;
+    for (size_t i = 0; i < members.size(); ++i) {
+        const AvoidObstacle& o = members[i];
+        if (!std::isfinite(o.box_c.x) || !std::isfinite(o.box_c.y) || !std::isfinite(o.box_h.x) || !std::isfinite(o.box_h.y)) return;
+        const float mx = std::fabs(o.box_h.x) + avoid_margin(o.box_c.x, o.box_h.x), my = std::fabs(o.box_h.y) + avoid_margin(o.box_c.y, o.box_h.y);
+        if (i == 0) {
+            lx = o.box_c.x - mx, ly = o.box_c.y - my, hx = o.box_c.x + mx, hy = o.box_c.y + my;
+        } else {
+            lx = std::min(lx, o.box_c.x - mx), ly = std::min(ly, o.box_c.y - my);
+            hx = std::max(hx, o.box_c.x + mx), hy = std::max(hy, o.box_c.y + my);
+        }
+    }
+    const float cell = std::max(1.0f, std::max(hx - lx, hy - ly) / static_cast<float>(kAvoidGridCells));
+    x0 = lx;
+    y0 = ly;
+    inv = 1.0f / cell;
+    nx = std::clamp(static_cast<int32_t>((hx - lx) * inv) + 1, 1, kAvoidGridCells + 1);
+    ny = std::clamp(static_cast<int32_t>((hy - ly) * inv) + 1, 1, kAvoidGridCells + 1);
+    const auto cells = static_cast<size_t>(nx) * static_cast<size_t>(ny);
+    auto span_of = [&](const AvoidObstacle& o, int32_t& cx0, int32_t& cy0, int32_t& cx1, int32_t& cy1) {
+        const float mx = std::fabs(o.box_h.x) + avoid_margin(o.box_c.x, o.box_h.x), my = std::fabs(o.box_h.y) + avoid_margin(o.box_c.y, o.box_h.y);
+        cx0 = std::clamp(static_cast<int32_t>(std::floor((o.box_c.x - mx - x0) * inv)), 0, nx - 1);
+        cy0 = std::clamp(static_cast<int32_t>(std::floor((o.box_c.y - my - y0) * inv)), 0, ny - 1);
+        cx1 = std::clamp(static_cast<int32_t>(std::floor((o.box_c.x + mx - x0) * inv)), 0, nx - 1);
+        cy1 = std::clamp(static_cast<int32_t>(std::floor((o.box_c.y + my - y0) * inv)), 0, ny - 1);
+    };
+    start.assign(cells + 1, 0);
+    for (const AvoidObstacle& o : members) {
+        int32_t cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
+        span_of(o, cx0, cy0, cx1, cy1);
+        for (int32_t y = cy0; y <= cy1; ++y)
+            for (int32_t x = cx0; x <= cx1; ++x) ++start[static_cast<size_t>(y) * static_cast<size_t>(nx) + static_cast<size_t>(x) + 1];
+    }
+    for (size_t c = 0; c < cells; ++c) start[c + 1] += start[c];
+    items.assign(start[cells], 0);
+    std::vector<uint32_t> at(start.begin(), start.end() - 1);
+    for (size_t i = 0; i < members.size(); ++i) {
+        int32_t cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
+        span_of(members[i], cx0, cy0, cx1, cy1);
+        for (int32_t y = cy0; y <= cy1; ++y)
+            for (int32_t x = cx0; x <= cx1; ++x) items[at[static_cast<size_t>(y) * static_cast<size_t>(nx) + static_cast<size_t>(x)]++] = static_cast<uint32_t>(i);
+    }
+}
+
+bool space_avoid(std::span<const AvoidObstacle> members, const AvoidGrid& grid, F3 centre, F3 half, F3 a, F3 b, F3& hit_pos) {
+    if (!grid.on() || !std::isfinite(centre.x) || !std::isfinite(centre.y) || !std::isfinite(half.x) || !std::isfinite(half.y))
+        return space_avoid(members, centre, half, a, b, hit_pos);
+    const float mx = std::fabs(half.x) + avoid_margin(centre.x, half.x), my = std::fabs(half.y) + avoid_margin(centre.y, half.y);
+    const int32_t cx0 = std::clamp(static_cast<int32_t>(std::floor((centre.x - mx - grid.x0) * grid.inv)), 0, grid.nx - 1);
+    const int32_t cy0 = std::clamp(static_cast<int32_t>(std::floor((centre.y - my - grid.y0) * grid.inv)), 0, grid.ny - 1);
+    const int32_t cx1 = std::clamp(static_cast<int32_t>(std::floor((centre.x + mx - grid.x0) * grid.inv)), 0, grid.nx - 1);
+    const int32_t cy1 = std::clamp(static_cast<int32_t>(std::floor((centre.y + my - grid.y0) * grid.inv)), 0, grid.ny - 1);
+    thread_local std::vector<uint32_t> cand;
+    cand.clear();
+    for (int32_t y = cy0; y <= cy1; ++y)
+        for (int32_t x = cx0; x <= cx1; ++x) {
+            const size_t c = static_cast<size_t>(y) * static_cast<size_t>(grid.nx) + static_cast<size_t>(x);
+            cand.insert(cand.end(), grid.items.begin() + grid.start[c], grid.items.begin() + grid.start[c + 1]);
+        }
+    std::sort(cand.begin(), cand.end());
+    cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+    bool inside = false;  // hit-record byte 1: shared across candidates, never reset (§5.7)
+    for (const uint32_t i : cand) {
+        const AvoidObstacle& o = members[i];
+        if (std::fabs(centre.x - o.box_c.x) > half.x + o.box_h.x || std::fabs(centre.y - o.box_c.y) > half.y + o.box_h.y ||
+            std::fabs(centre.z - o.box_c.z) > half.z + o.box_h.z)
+            continue;
+        if (avoid_precise(o, a, b, inside) && !inside) {
+            hit_pos = o.pos;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool space_avoid(std::span<const AvoidObstacle> members, F3 centre, F3 half, F3 a, F3 b, F3& hit_pos) {
     bool inside = false;  // hit-record byte 1: shared across candidates, never reset (§5.7)
     for (const AvoidObstacle& o : members) {

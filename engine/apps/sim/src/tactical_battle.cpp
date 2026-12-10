@@ -394,6 +394,7 @@ void TacticalBattle::avoid_snapshot(const objects::ObjectStore& store) {
     }
     std::sort(avoid_members_.begin(), avoid_members_.end(),
               [](const mv::AvoidObstacle& a, const mv::AvoidObstacle& b) { return a.id < b.id; });
+    avoid_grid_.build(avoid_members_);
 }
 
 // ---- setup ---------------------------------------------------------------------------------------------------------
@@ -633,7 +634,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         if (!movement_->space().has_box()) movement_->space().set_box({mn[0], mn[1]}, {mx[0], mx[1]});
         // SPACE_AVOIDANCE: the fighter avoidance hook over this tick's tree members (avoid_snapshot).
         movement_->set_fighter_avoid_fn([this](mv::ObjectId, mv::F3 c, mv::F3 h, mv::F3 a, mv::F3 b, mv::F3& hit) {
-            return mv::space_avoid(avoid_members_, c, h, a, b, hit);
+            return mv::space_avoid(avoid_members_, avoid_grid_, c, h, a, b, hit);
         });
         fighter_formation_hooks();  // s78f t02
     } else {

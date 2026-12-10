@@ -86,6 +86,7 @@
     DERIVED(clr_types_, "per-type cache (filled from type data on first use)") \
     DERIVED(clr_known_, "per-type cache (filled from type data on first use)") \
     DERIVED(avoid_members_, "the SPACE_AVOIDANCE members of this tick") \
+    DERIVED(avoid_grid_, "the grid over avoid_members_, built with them") \
     DERIVED(avoid_type_, "per-type cache (filled from type data on first use)") \
     SAVED(combat_, part, hashed) \
     SAVED(abilities_, part, hashed) \

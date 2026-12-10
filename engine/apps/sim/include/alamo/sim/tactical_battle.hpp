@@ -3002,6 +3002,7 @@ private:
     std::vector<tactical::movement::ClearanceInfo> clr_types_;  // §6.3.1: per type (derived from type / model data)
     std::vector<uint8_t> clr_known_;                            // clr_types_[t] computed
     std::vector<tactical::movement::AvoidObstacle> avoid_members_;  // SPACE_AVOIDANCE: this tick's members (derived)
+    tactical::movement::AvoidGrid avoid_grid_;  // their grid (derived with them)
     std::vector<int8_t> avoid_type_;  // per type: -1 unknown, 0 not a member, 1 member, 2 member with SHIELDED
     std::unique_ptr<tactical::combat::CombatSystem> combat_;
     std::unique_ptr<tactical::abilities::AbilitySystem> abilities_;

@@ -105,6 +105,18 @@ bool avoid_precise(const AvoidObstacle& o, F3 a, F3 b, bool& inside);
 // clear -> true with its position in hit_pos; byte 1 set -> skipped, and every later hit is rejected (false).
 bool space_avoid(std::span<const AvoidObstacle> members, F3 centre, F3 half, F3 a, F3 b, F3& hit_pos);
 
+// An XY grid over members' boxes (grown by a margin), so space_avoid visits only the members near the query: the
+// candidates of the query's cells, in member order, through the same tests - the same result. Built once per
+// snapshot; off (the scan) for a few members or a non-finite box.
+struct AvoidGrid {
+    float x0 = 0.0f, y0 = 0.0f, inv = 0.0f;
+    int32_t nx = 0, ny = 0;
+    std::vector<uint32_t> start, items;
+    void build(std::span<const AvoidObstacle> members);
+    bool on() const { return !start.empty(); }
+};
+bool space_avoid(std::span<const AvoidObstacle> members, const AvoidGrid& grid, F3 centre, F3 half, F3 a, F3 b, F3& hit_pos);
+
 // the precise test 0x38f900 as the projectile segment query calls it (0x2abcf0, TACTICAL_COMBAT §3.4 /
 // §2.9 Q1). Query mask `mask` (7 with Projectile_Does_Shield_Damage, else 5); mesh masks (§5.6) are 1, except the
 // SHIELD mesh of a type with the shield behaviour (o.skip_shield), whose mask is `shield_mask` (2 while shield points
