@@ -204,6 +204,7 @@ constexpr float kCullMargin = 16.0f;
 constexpr float kMinIndexCell = 128.0f;
 // limit: dynamic spatial index cells per axis; cell size grows with the extent
 constexpr int32_t kMaxIndexCells = 128;  // per axis
+constexpr size_t kMaxGridPieces = size_t{1} << 30;  // limit: guard PieceHot packs a piece index in 30 bits
 
 void SpaceOccupancy::index_cells(V2 lo, V2 hi, int32_t& x0, int32_t& y0, int32_t& x1, int32_t& y1) const {
     const Index& g = index_;
@@ -328,17 +329,25 @@ void SpaceOccupancy::build_index(const ParallelFor* pf) {
                 phi.push_back({bhi.x + m, bhi.y + m});
             }
         }
+        if (lg.pieces.size() >= kMaxGridPieces) {  // the packed index would not fit: every track is walked whole
+            lg.pieces.clear();
+            lg.whole.clear();
+            for (size_t e = 0; e < lg.cull.size(); ++e) lg.whole.push_back(static_cast<uint32_t>(e));
+            return;
+        }
         fill_boxes(boxes, plo, phi, lg.p_start, lg.p_items, lg.p_c0);
         // each cell's pieces latest-ending first, with their times and bit beside the index: a query walks a cell
         // until the first piece that ended before its window (every later one did too)
         lg.p_hot.resize(lg.p_items.size());
         for (size_t k = 0; k < lg.p_items.size(); ++k) {
             const PieceCull& pc = lg.pieces[lg.p_items[k]];
-            lg.p_hot[k] = PieceHot{pc.pe, pc.ps, lg.p_items[k], pc.bit};
+            const uint32_t e = lg.p_items[k];
+            lg.p_hot[k] = PieceHot{pc.pe, pc.ps, e << 2 | pc.bit,
+                                   static_cast<uint32_t>(lg.p_c0[e * 2]) | static_cast<uint32_t>(lg.p_c0[e * 2 + 1]) << 16};
         }
         for (size_t c = 0; c + 1 < lg.p_start.size(); ++c)
             std::sort(lg.p_hot.begin() + lg.p_start[c], lg.p_hot.begin() + lg.p_start[c + 1],
-                      [](const PieceHot& x, const PieceHot& y) { return x.pe > y.pe || (x.pe == y.pe && x.e < y.e); });
+                      [](const PieceHot& x, const PieceHot& y) { return x.pe > y.pe || (x.pe == y.pe && x.eb < y.eb); });
     };
     if (pf) {
         (*pf)(static_cast<uint32_t>(kTrackLayerBuckets), 1, [&](uint32_t b, uint32_t e) {
@@ -442,9 +451,10 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
                     for (uint32_t k = lg.p_start[c]; k < lg.p_start[c + 1]; ++k) {
                         const PieceHot& h = lg.p_hot[k];
                         if (h.pe < t0) break;  // latest-ending first: the rest ended before the window too
-                        if (h.ps > t1 || ((bits | ~want) & h.bit) != 0) continue;
-                        const uint32_t e = h.e;
-                        if (x != std::max(lg.p_c0[e * 2], cx0) || y != std::max(lg.p_c0[e * 2 + 1], cy0)) continue;
+                        if (h.ps > t1 || ((bits | ~want) & h.eb & 3u) != 0) continue;
+                        if (x != std::max(static_cast<int32_t>(h.c0 & 0xFFFFu), cx0) || y != std::max(static_cast<int32_t>(h.c0 >> 16), cy0))
+                            continue;
+                        const uint32_t e = h.eb >> 2;
                         const PieceCull& p = lg.pieces[e];
                         if (p.id == self || (lb == 5 && (p.layer & layer) == 0)) continue;
                         const float rr = radius + p.r;

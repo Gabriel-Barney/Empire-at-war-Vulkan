@@ -241,8 +241,8 @@ private:
     };
     struct PieceHot {  // a piece grid entry: what a query tests before it loads the piece
         float pe, ps;
-        uint32_t e;  // index into pieces
-        uint32_t bit;
+        uint32_t eb;  // index into pieces << 2 | the piece's bit (kSpaceMoving or kSpaceStatic)
+        uint32_t c0;  // the piece's first cell: x | y << 16 (the query's dedupe without loading p_c0)
     };
     struct TrackLayerGrid {
         std::vector<uint32_t> start, items;
