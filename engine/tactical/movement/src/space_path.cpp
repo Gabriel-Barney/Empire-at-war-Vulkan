@@ -642,7 +642,7 @@ size_t SpaceScratch::VisitTable::slot_of(uint64_t key) const {
 
 void SpaceScratch::VisitTable::next_gen() {
     if (++gen_ == 0) {  // wrapped: every slot reads as used by generation 0
-        for (Slot& sl : slots_) sl.gen = 0;
+        for (Slot& sl : slots_) sl.v.gen = 0;
         gen_ = 1;
     }
 }
@@ -666,7 +666,7 @@ SpaceScratch::Visit* SpaceScratch::VisitTable::find(uint64_t key) {
     const size_t mask = n_ - 1;
     for (size_t i = slot_of(key);; i = (i + 1) & mask) {
         Slot& sl = slots_[i];
-        if (sl.gen != gen_) return nullptr;
+        if (sl.v.gen != gen_) return nullptr;
         if (sl.key == key) return &sl.v;
     }
 }
@@ -676,15 +676,17 @@ void SpaceScratch::VisitTable::emplace(uint64_t key, Visit v) {
     const size_t mask = n_ - 1;
     for (size_t i = slot_of(key);; i = (i + 1) & mask) {
         Slot& sl = slots_[i];
-        if (sl.gen != gen_) {
+        if (sl.v.gen != gen_) {
             sl.key = key;
-            sl.v = v;
-            sl.gen = gen_;
+            sl.v.g = v.g;
+            sl.v.closed = v.closed;
+            sl.v.gen = gen_;
             ++count_;
             return;
         }
         if (sl.key == key) {
-            sl.v = v;
+            sl.v.g = v.g;
+            sl.v.closed = v.closed;
             return;
         }
     }
@@ -693,7 +695,7 @@ void SpaceScratch::VisitTable::emplace(uint64_t key, Visit v) {
 void SpaceScratch::VisitTable::grow() {
     moving_.clear();
     for (size_t i = 0; i < n_; ++i)
-        if (slots_[i].gen == gen_) moving_.emplace_back(slots_[i].key, slots_[i].v);
+        if (slots_[i].v.gen == gen_) moving_.emplace_back(slots_[i].key, slots_[i].v);
     n_ = n_ == 0 ? 64 : n_ * 2;
     shift_ = 64u - static_cast<uint32_t>(std::countr_zero(n_));
     count_ = 0;

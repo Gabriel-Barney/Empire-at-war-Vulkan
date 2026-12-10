@@ -331,6 +331,7 @@ struct SpaceScratch {
     struct Visit {
         float g;
         bool closed;
+        uint16_t gen = 0;  // VisitTable's: the slot is used when gen == its generation (kept in the padding: 16-byte slots)
     };
     // the visited states, an open-addressing table (probed only, never iterated, so the layout cannot change a
     // result; it replaced a std::unordered_map whose per-node allocations and clear() were a large part of a long search).
@@ -344,15 +345,14 @@ struct SpaceScratch {
     private:
         struct Slot {
             uint64_t key = 0;
-            Visit v{0.0f, false};
-            uint32_t gen = 0;  // the slot is used when gen == gen_
+            Visit v{0.0f, false};  // v.gen: the slot is used when v.gen == gen_
         };
         size_t slot_of(uint64_t key) const;
         void grow();
         void next_gen();  // every slot reads as empty
         std::vector<Slot> slots_;  // storage; the table uses its first n_ (a power of two), so a big search's
         size_t n_ = 0;             // storage does not make every later, small one probe a large, cold array
-        uint32_t gen_ = 0;
+        uint16_t gen_ = 0;
         uint32_t shift_ = 64;  // 64 - log2(n_)
         size_t count_ = 0;
         std::vector<std::pair<uint64_t, Visit>> moving_;  // grow()'s entries in flight
