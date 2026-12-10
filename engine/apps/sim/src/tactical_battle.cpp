@@ -1090,6 +1090,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
                 groups.back().push_back(units_[i].id);
             }
             containers_.push_back(ct);
+            note_container(containers_.size() - 1);
             ++stats_.containers;
             bt_used_ = true;
             // cu8l t01 (CU8K_T02_T06_RE §1.2, §4 rules 1 / 4): a land team container's LandTeamContainer locomotor

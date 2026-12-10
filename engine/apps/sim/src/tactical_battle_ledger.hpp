@@ -33,6 +33,8 @@
     DERIVED(despawning_, "scratch inside one call (script_despawn)") \
     DERIVED(team_pos_ids_, "scratch inside one call (bt_team_positions)") \
     DERIVED(team_pos_boxes_, "scratch inside one call (bt_team_positions)") \
+    DERIVED(container_by_id_, "a lookup over containers_, noted at each push and rebuilt in finalize_load") \
+    DERIVED(containers_noted_, "how many containers container_by_id_ covers") \
     DERIVED(removal_trace_, "#819: test-only trace sink (null in engine runs, never read by the sim)") \
     SAVED(consumed_, state, "unhashed: follow-up candidate (#797): consume_events' positions in this tick's combat event lists") \
     DERIVED(deploy_unload_, "scratch inside one call or tick") \

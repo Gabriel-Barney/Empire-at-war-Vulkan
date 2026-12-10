@@ -612,19 +612,46 @@ std::string_view TacticalBattle::map_hint(objects::ObjectId id) const {
     return it != map_hints_.end() && it->first == id ? std::string_view(it->second) : std::string_view();
 }
 
+void TacticalBattle::note_container(size_t i) {
+    if (i == containers_noted_) containers_noted_ = i + 1;  // noted in order (a gap keeps the table off: lookups scan)
+    const objects::ObjectId id = containers_[i].id;
+    if (id < 0 || id >= kContainerIds) return;
+    const auto k = static_cast<size_t>(id);
+    if (k >= container_by_id_.size()) container_by_id_.resize(k + 1 + container_by_id_.size() / 2, -1);
+    if (container_by_id_[k] < 0) container_by_id_[k] = static_cast<int32_t>(i);  // keeps the first
+}
+
+void TacticalBattle::index_containers() {
+    container_by_id_.clear();
+    containers_noted_ = 0;
+    for (size_t i = 0; i < containers_.size(); ++i) note_container(i);
+}
+
+const TacticalBattle::Container* TacticalBattle::container_of(objects::ObjectId id) const {
+    if (id >= 0 && id < kContainerIds && containers_noted_ == containers_.size()) {
+        const auto k = static_cast<size_t>(id);
+        const int32_t j = k < container_by_id_.size() ? container_by_id_[k] : -1;
+        if (j >= 0 && static_cast<size_t>(j) < containers_.size() && containers_[static_cast<size_t>(j)].id == id)
+            return &containers_[static_cast<size_t>(j)];
+        if (j < 0) return nullptr;  // noted: none
+    }
+    for (const Container& ct : containers_)  // container order (an id outside the table)
+        if (ct.id == id) return &ct;
+    return nullptr;
+}
+
 objects::TypeIndex TacticalBattle::representative_type(objects::ObjectId id) const {
     if (id == objects::kNoObjectId) return objects::kNone;
-    for (const Container& ct : containers_)  // container order; ids are unique
-        if (ct.id == id) return ct.team && ct.type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(ct.type) : objects::kNone;
-    return objects::kNone;
+    const Container* ct = container_of(id);
+    if (!ct) return objects::kNone;
+    return ct->team && ct->type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(ct->type) : objects::kNone;
 }
 
 objects::TypeIndex TacticalBattle::team_company_type(objects::ObjectId id) const {
     if (id == objects::kNoObjectId) return objects::kNone;
-    for (const Container& ct : containers_)  // container order; ids are unique
-        if (ct.id == id)
-            return ct.team && ct.squad_type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(ct.squad_type) : objects::kNone;
-    return objects::kNone;
+    const Container* ct = container_of(id);
+    if (!ct) return objects::kNone;
+    return ct->team && ct->squad_type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(ct->squad_type) : objects::kNone;
 }
 
 bool TacticalBattle::bt_team(uint32_t company_type, uint32_t first_member, uint32_t& object_type, uint32_t& behavior_type,

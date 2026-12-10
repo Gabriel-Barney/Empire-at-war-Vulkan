@@ -3033,6 +3033,14 @@ private:
         bool any = false;
     };
     std::vector<objects::ObjectId> team_pos_ids_;
+    // containers_ index of the first container with each id in [0, kContainerIds); -1 none. Derived: noted at each
+    // push_back (containers_ only grows) and rebuilt in finalize_load. A lookup checks the entry's id and scans on a miss.
+    static constexpr objects::ObjectId kContainerIds = 1 << 22;  // limit: guard direct-table ids (larger ids are scanned)
+    std::vector<int32_t> container_by_id_;
+    size_t containers_noted_ = 0;  // containers_.size() the table covers (else lookups scan)
+    void note_container(size_t i);
+    void index_containers();
+    const Container* container_of(objects::ObjectId id) const;  // the first container with `id`, or null
     std::vector<TeamBox> team_pos_boxes_;
     std::vector<TimedObject> particles_;  // spawn order; frame = death frame
     // #733: the hit particles turned to a hit normal or attached to their victim (hit_particle_pose.hpp), in spawn order

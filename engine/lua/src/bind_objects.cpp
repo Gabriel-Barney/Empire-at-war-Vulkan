@@ -1062,7 +1062,12 @@ int g_find_nearest(Call& c) {
     for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
         if (h == self || !st->active(h)) continue;
         const int32_t q = st->owner(h);
-        if (q < 0 || !st->has_behavior(h, unit_ai)) continue;
+        if (q < 0) continue;
+        // the distance first: an object that would not replace the best changes nothing, whatever the (pure) tests
+        // below say
+        const double d = distance_sq(from, st->position(h));
+        if (best && !(d < best_d || (d == best_d && q < best_owner))) continue;
+        if (!st->has_behavior(h, unit_ai)) continue;
         if ((st->flags(h) & objects::kFlagNoAiOwnerList) != 0) continue;
 #if ALAMO_LUA_PLAYERS
         if (world && world->is_neutral(q)) continue;
@@ -1072,8 +1077,7 @@ int g_find_nearest(Call& c) {
         if (rep >= ty->raw().type_count() || !type_filters_pass(*ty, f, rep)) continue;
         if ((cat & ty->get(rep, objects::tags::CategoryMask)) == 0) continue;
         if (have_player && detail::object_fogged_for(c, player, h, true)) continue;
-        const double d = distance_sq(from, st->position(h));
-        if (!best || d < best_d || (d == best_d && q < best_owner)) {
+        {
             best = h;
             best_owner = q;
             best_d = d;

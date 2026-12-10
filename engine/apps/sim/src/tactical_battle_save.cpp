@@ -469,6 +469,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
 //   #952 the movement pair gates / "hidden" (s78n t18 review: State's units and containers, Garrison's holders, set on
 //        Movement's units) and the running hero clash pairs (the HeroClashManager read with Combat -> CombatSystem).
 void TacticalBattle::finalize_load() {
+    index_containers();
     share_groups_sync();
     feed_pair_gates();
     hero_clash_sync();
