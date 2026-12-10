@@ -233,6 +233,7 @@ struct PerceptionWorld {
 
 private:
     std::vector<std::pair<int32_t, uint32_t>> id_index_;  // sorted (id, index); lookup only
+    std::vector<int32_t> id_row_;  // by id in [0, size): id_index_'s first index for it (-1 none); built with it
 };
 
 // ASCII case-insensitive equality (names, factions): alamo::ascii_iequals.
