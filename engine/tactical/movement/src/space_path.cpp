@@ -860,6 +860,7 @@ struct Search {
         n.parent = parent_index;
         n.op = op;
         n.speed = node_speed;
+        n.key = key;
         if (it) {
             if (it->closed) {
                 if (n.g > it->g) return;  // (a non-re-expanding op returned above)
@@ -1124,9 +1125,9 @@ struct Search {
         s.pos = req.start;
         s.heading = wrap_deg(req.start_heading);
         s.speed = speed;
+        s.key = vkey(cell(s.pos.x, req.start.x), cell(s.pos.y, req.start.y), bucket(s.heading));
         sc.nodes.push_back(s);
-        sc.visited.emplace(vkey(cell(s.pos.x, req.start.x), cell(s.pos.y, req.start.y), bucket(s.heading)),
-                           SpaceScratch::Visit{0.0f, false});
+        sc.visited.emplace(s.key, SpaceScratch::Visit{0.0f, false});
         sc.heap.push(hval(s.pos, s.heading), 0);
         pushes = 1;
 
@@ -1159,7 +1160,7 @@ struct Search {
             }
             const int32_t ni = sc.heap.pop().value;
             const SpaceScratch::Node n = sc.nodes[static_cast<size_t>(ni)];
-            const uint64_t key = vkey(cell(n.pos.x, req.start.x), cell(n.pos.y, req.start.y), bucket(n.heading));
+            const uint64_t key = n.key;  // push formed it from this pos and heading
             if (SpaceScratch::Visit* vit = sc.visited.find(key)) {
                 if (vit->closed || n.g > vit->g) continue;
                 vit->closed = true;

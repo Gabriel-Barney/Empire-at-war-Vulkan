@@ -316,6 +316,7 @@ struct SpaceScratch {
         // OI tactical: final arcs (ops 17 / 21 / 22): circle centre, radius (0 = not an arc) and signed sweep (deg).
         V2 arc_c;
         float arc_r = 0.0f, arc_sweep = 0.0f;
+        uint64_t key = 0;  // the visited key of (pos, heading), as push formed it (the pop reads it back)
     };
     std::vector<Node> nodes;
     RetailHeap<int32_t> heap;
