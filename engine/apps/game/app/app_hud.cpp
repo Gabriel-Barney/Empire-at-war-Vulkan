@@ -1234,7 +1234,7 @@ void App::build_tactical_hud() {
         const float flicker = static_cast<float>(drag_flicker_seed_ >> 8) / 16777216.0f * ui::kDragBoxFlickerMax;
         hf.drag_colors = ui::drag_box_colors(box, flicker);
     }
-    std::vector<ui::HudUnit> units;
+    std::vector<ui::HudUnit>& units = hud_units_;  // built in place (hud_units(); its capacity kept between frames)
     const std::vector<uint32_t> sel = orders_.selection();
     // ui asks 3 / 4: the bracket radius from the model's bounding sphere x scale; one unit icon per squadron / unit.
     ui::hud_units_from_frame(bview_.frame(), sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
@@ -1453,7 +1453,7 @@ void App::build_tactical_hud() {
     hf.reticles = &reticles_;
     hf.images = &hud_images_;
     hf.fleet_preview = fleet_goals_;  // [port: Gabriel] #179 move preview circles
-    hud_units_ = units;
+    // hud_units_ (units) holds the build's units for hud_units()
     // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_tactical (the HUD's own component), only while it plays.
     hf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;
     hf.advisor_alpha = advisor_movie_.alpha();

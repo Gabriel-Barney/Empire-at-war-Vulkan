@@ -32,7 +32,7 @@ inline void hud_units_from_frame(const render::InterpolatedFrame& frame, std::sp
     auto to8 = [](float f) { return static_cast<uint8_t>(std::lround(std::clamp(f, 0.0f, 1.0f) * 255.0f)); };
     for (const render::SnapshotObject& o : frame.objects) {  // ascending id
         if ((o.flags & (render::kSnapDying | render::kSnapDeathClone)) != 0 || o.fade <= 0.0f) continue;
-        HudUnit u;
+        HudUnit& u = out.emplace_back();  // built in place (no copy of the record)
         const auto oid = static_cast<uint32_t>(o.id);  // objects::ObjectId is signed; ids are >= 1
         u.id = oid;
         u.type = o.type;
@@ -52,7 +52,6 @@ inline void hud_units_from_frame(const render::InterpolatedFrame& frame, std::sp
         u.fog_hidden = (o.flags & render::kSnapFogHidden) != 0;  // ... and fog-hidden ones
         u.contained = (o.flags & render::kSnapContained) != 0;   // ... and garrisoned / transported ones
         u.background = (o.flags & render::kSnapBackground) != 0;  // #1069: a white radar icon
-        out.push_back(u);
     }
 }
 
