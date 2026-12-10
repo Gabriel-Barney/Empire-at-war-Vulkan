@@ -273,6 +273,50 @@ static void test_timing() {
     }
 }
 
+// The systems of an update step in parallel (set_parallel): the packets and the world equal the one-thread update's,
+// whatever order the workers take the chunks in. Systems that finish mid-run free their slots in the same order.
+static void test_parallel_update() {
+    const float d = ParticleWorld::tick_delta(1);
+    const auto run = [&](bool parallel) {
+        ParticleWorld w(1u << 16);
+        w.set_throttle(false);
+        w.set_record_packets(true);
+        if (parallel)  // chunks of `grain` taken last first: a schedule no real pool is more adversarial than
+            w.set_parallel([](uint32_t count, uint32_t grain, const RangeFn& fn) {
+                grain = grain ? grain : 1u;
+                for (uint32_t b = (count - 1) / grain * grain + grain; b > 0;) {
+                    b -= grain;
+                    fn(b, std::min(count, b + grain));
+                }
+            });
+        std::vector<UpdatePacket> all;
+        for (int t = 0; t < 40; ++t) {
+            if (t < 20) {
+                EmitterDef e = basic_emitter(15u + static_cast<uint32_t>(t), 0.4f);
+                e.random_lifetime = 0.5f;
+                e.stop_time = 0.3f + 0.05f * static_cast<float>(t % 5);  // finishes, frees, the slot is reused
+                w.create(one(e), {});
+            }
+            w.update(d);
+            for (UpdatePacket& p : w.take_packets()) all.push_back(std::move(p));
+        }
+        return std::make_pair(std::move(all), w.stats());
+    };
+    const auto [serial, s_stats] = run(false);
+    const auto [par, p_stats] = run(true);
+    bool same = serial.size() == par.size() && s_stats.spawned == p_stats.spawned && s_stats.systems == p_stats.systems;
+    size_t spawns = 0;
+    for (size_t i = 0; same && i < serial.size(); ++i) {
+        same = serial[i].emitters.size() == par[i].emitters.size() && serial[i].spawns.size() == par[i].spawns.size();
+        for (size_t k = 0; same && k < serial[i].emitters.size(); ++k) same = serial[i].emitters[k].base == par[i].emitters[k].base;
+        for (size_t k = 0; same && k < serial[i].spawns.size(); ++k)
+            same = std::memcmp(&serial[i].spawns[k], &par[i].spawns[k], sizeof(SpawnRecord)) == 0;
+        spawns += serial[i].spawns.size();
+    }
+    CHECK(same && spawns > 100);
+    std::printf("parallel update: %zu packets, %zu spawns, identical\n", serial.size(), spawns);
+}
+
 // ------------------------------------------------------------------------------------------ R4 throttle / scalars
 // STRATEGIC_GAPS §6.2: the throttle global is statically 1. An undrawn system (updated before) gathers d and steps once
 // >= 0.1 s gathered (4 ticks of 0.03 s: 0.12 s), with that d; a drawn one steps every update. The scalar setter springs
@@ -1990,6 +2034,7 @@ int main() {
     test_names_pools();
     test_timing();
     test_throttle();
+    test_parallel_update();
     test_weather_emitter();  // #1061
     test_weather_fade();     // #1098
     test_tail_kite();        // #1375

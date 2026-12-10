@@ -80,6 +80,16 @@ ParticleWorld::Handle ParticleWorld::create(SystemPtr def, const Mat3x4& transfo
     s.def = std::move(def);
     s.cur = s.prev = transform;
     s.alive = true;
+    {  // the system's stream: one world draw through a 32-bit finaliser (an LCG seeded with the LCG's next output would
+       // replay the previous system's stream one step behind)
+        uint32_t x = rng_.next();
+        x ^= x >> 16;
+        x *= 0x85EBCA6Bu;
+        x ^= x >> 13;
+        x *= 0xC2B2AE35u;
+        x ^= x >> 16;
+        s.rng = FreeRng(x);
+    }
     if (mesh && !mesh->positions.empty()) {
         s.mesh = std::move(mesh);
         s.mesh_world = mesh_world;
@@ -277,13 +287,13 @@ void ParticleWorld::free_system(SystemState& s) {
     free_systems_.push_back(static_cast<uint32_t>(&s - systems_.data()));
 }
 
-bool ParticleWorld::mesh_point(const SystemState& s, const EmitterDef& ed, uint32_t vertex, float (&out)[3]) {
+bool ParticleWorld::mesh_point(SystemState& s, const EmitterDef& ed, uint32_t vertex, float (&out)[3]) {
     if (!s.mesh) return false;
     const std::vector<Float3>& pos = s.mesh->positions;
     const std::vector<uint32_t>& ix = s.mesh->indices;
     const uint32_t nv = static_cast<uint32_t>(pos.size());
     Float3 p{}, n{};
-    auto pick = [this](uint32_t count) { return std::min(count - 1u, static_cast<uint32_t>(rng_.uniform() * static_cast<float>(count))); };
+    auto pick = [&s](uint32_t count) { return std::min(count - 1u, static_cast<uint32_t>(s.rng.uniform() * static_cast<float>(count))); };
     if (ed.spawn_source == 1) {  // a random vertex; its position doubles as the offset direction (0x13e930)
         p = pos[pick(nv)];
         n = p;
@@ -294,7 +304,7 @@ bool ParticleWorld::mesh_point(const SystemState& s, const EmitterDef& ed, uint3
         const uint32_t i0 = ix[3 * t], i1 = ix[3 * t + 1], i2 = ix[3 * t + 2];
         if (i0 >= nv || i1 >= nv || i2 >= nv) return false;
         const Float3 a = pos[i0], b = pos[i1], c = pos[i2];
-        float u = rng_.uniform(), v = rng_.uniform();
+        float u = s.rng.uniform(), v = s.rng.uniform();
         if (u + v > 1.0f) {
             u = 1.0f - u;
             v = 1.0f - v;
@@ -365,8 +375,38 @@ void ParticleWorld::update(float d) {
         s.drawn = false;
         s.updated = true;
         ++totals_.system_steps;
-        step_system(s, dd, pkt);
+        steps_.push_back({static_cast<uint32_t>(&s - systems_.data()), dd, false});
     }
+    // B.4 first step, in system order (a detail change may queue GPU clears); then the systems' steps, each into its own
+    // packet part, merged in system order: the packet and the world do not depend on the worker count.
+    for (const Step& st : steps_) smooth_scalars(systems_[st.index], st.d);
+    const uint32_t n = static_cast<uint32_t>(steps_.size());
+    if (parts_.size() < n) parts_.resize(n);
+    const auto run = [&](uint32_t b, uint32_t e) {
+        for (uint32_t i = b; i < e; ++i) {
+            UpdatePacket* part = nullptr;
+            if (pkt) {
+                part = &parts_[i];
+                part->emitters.clear();
+                part->spawns.clear();
+            }
+            steps_[i].done = step_system(systems_[steps_[i].index], steps_[i].d, part);
+        }
+    };
+    if (parallel_ && n > 1) parallel_(n, 4, run);
+    else run(0, n);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (pkt) {
+            const auto base = static_cast<uint32_t>(pkt->emitters.size());
+            pkt->emitters.insert(pkt->emitters.end(), parts_[i].emitters.begin(), parts_[i].emitters.end());
+            for (SpawnRecord r : parts_[i].spawns) {
+                r.emitter += base;
+                pkt->spawns.push_back(r);
+            }
+        }
+        if (steps_[i].done) free_system(systems_[steps_[i].index]);
+    }
+    steps_.clear();
 }
 
 std::vector<UpdatePacket> ParticleWorld::take_packets() {
@@ -382,8 +422,7 @@ std::vector<UpdatePacket> ParticleWorld::take_packets() {
     return out;
 }
 
-void ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
-    smooth_scalars(s, d);
+bool ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
     const Float3 p0 = s.prev.translation(), p1 = s.cur.translation();
     s.velocity = {(p1.x - p0.x) / d, (p1.y - p0.y) / d, (p1.z - p0.z) / d};
     s.time += d;
@@ -467,12 +506,12 @@ void ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
                 const float l = std::max(ed.lifetime, 0.001f);
                 uint32_t slot;
                 while (take_slot(e, slot)) {
-                    e.age[slot] = rng_.uniform() * l;
+                    e.age[slot] = s.rng.uniform() * l;
                     e.life[slot] = l;
                     ++e.live;
                     ++e.spawned;
                     if (pkt && pe >= 0)
-                        pkt->spawns.push_back({slot, static_cast<uint32_t>(pe), e.age[slot], l, 1.0f, rng_.next(), -1, 0});
+                        pkt->spawns.push_back({slot, static_cast<uint32_t>(pe), e.age[slot], l, 1.0f, s.rng.next(), -1, 0});
                 }
                 sc.age = a1;
                 return;
@@ -499,11 +538,11 @@ void ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
                 if (per_vertex > 1) {
                     vorder.resize(per_vertex);
                     for (uint32_t k = 0; k < per_vertex; ++k) vorder[k] = k;
-                    for (uint32_t k = per_vertex; k > 1; --k) std::swap(vorder[k - 1], vorder[rng_.next() % k]);
+                    for (uint32_t k = per_vertex; k > 1; --k) std::swap(vorder[k - 1], vorder[s.rng.next() % k]);
                 }
                 for (uint32_t n = 0; n < ed.per_event * per_vertex; ++n) {
-                    if (!(rng_.uniform() < s.emission_scale)) continue;
-                    const float life = ed.lifetime * (1.0f - ed.random_lifetime * rng_.uniform());
+                    if (!(s.rng.uniform() < s.emission_scale)) continue;
+                    const float life = ed.lifetime * (1.0f - ed.random_lifetime * s.rng.uniform());
                     if (pre_age >= life) continue;  // older than its lifetime: skipped
                     uint32_t slot;
                     if (!take_slot(e, slot)) {
@@ -516,7 +555,7 @@ void ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
                     ++e.spawned;
                     const float lerp = std::clamp(1.0f - pre_age / d, 0.0f, 1.0f);
                     if (pkt && pe >= 0) {
-                        SpawnRecord rec{slot, static_cast<uint32_t>(pe), pre_age, life, lerp, rng_.next(), parent_slot,
+                        SpawnRecord rec{slot, static_cast<uint32_t>(pe), pre_age, life, lerp, s.rng.next(), parent_slot,
                                         sc.from_death ? kSpawnFromDeath : 0u};
                         if (on_mesh && mesh_point(s, ed, vorder.empty() ? 0u : vorder[n % per_vertex], rec.point)) rec.flags |= kSpawnMeshPoint;
                         pkt->spawns.push_back(rec);
@@ -573,7 +612,7 @@ void ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
         all_done = all_done && done;
     }
     s.prev = s.cur;
-    if (all_done) free_system(s);  // every emitter finished: the system kills itself (no linger)
+    return all_done;  // every emitter finished: the system kills itself (no linger)
 }
 
 Aabb ParticleWorld::bounds(const SystemState& s) const {
