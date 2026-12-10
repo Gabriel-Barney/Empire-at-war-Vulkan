@@ -237,6 +237,11 @@ private:
         uint32_t layer;
         bool seg;
     };
+    struct PieceHot {  // a piece grid entry: what a query tests before it loads the piece
+        float pe, ps;
+        uint32_t e;  // index into pieces
+        uint32_t bit;
+    };
     struct TrackLayerGrid {
         std::vector<uint32_t> start, items;
         std::vector<int32_t> c0;
@@ -245,6 +250,7 @@ private:
         std::vector<uint32_t> p_start, p_items;
         std::vector<int32_t> p_c0;
         std::vector<PieceCull> pieces;
+        std::vector<PieceHot> p_hot;  // p_items' entries, each cell's latest-ending first (query_tracks_only walks these)
         std::vector<uint32_t> whole;  // indices into cull
     };
     // 0: Capital, 1: Frigate, 2: Corvette, 3: Fighter, 4: SuperCapital, 5: other/multi-layer

@@ -201,9 +201,9 @@ void SpaceOccupancy::rasterize_static(V2 origin, float cell, int32_t W, int32_t 
 // only within radius + entry radius of the entry (a static's centre, a track piece's point inside the waypoint box); the
 // margin covers the float rounding of the per-entry tests by orders of magnitude, so a skipped entry could not pass.
 constexpr float kCullMargin = 16.0f;
-constexpr float kMinIndexCell = 256.0f;
+constexpr float kMinIndexCell = 128.0f;
 // limit: dynamic spatial index cells per axis; cell size grows with the extent
-constexpr int32_t kMaxIndexCells = 64;  // per axis
+constexpr int32_t kMaxIndexCells = 128;  // per axis
 
 void SpaceOccupancy::index_cells(V2 lo, V2 hi, int32_t& x0, int32_t& y0, int32_t& x1, int32_t& y1) const {
     const Index& g = index_;
@@ -329,6 +329,16 @@ void SpaceOccupancy::build_index() {
             }
         }
         fill_indices(boxes, lg.p_start, lg.p_items, lg.p_c0);
+        // each cell's pieces latest-ending first, with their times and bit beside the index: a query walks a cell
+        // until the first piece that ended before its window (every later one did too)
+        lg.p_hot.resize(lg.p_items.size());
+        for (size_t k = 0; k < lg.p_items.size(); ++k) {
+            const PieceCull& pc = lg.pieces[lg.p_items[k]];
+            lg.p_hot[k] = PieceHot{pc.pe, pc.ps, lg.p_items[k], pc.bit};
+        }
+        for (size_t c = 0; c + 1 < lg.p_start.size(); ++c)
+            std::sort(lg.p_hot.begin() + lg.p_start[c], lg.p_hot.begin() + lg.p_start[c + 1],
+                      [](const PieceHot& x, const PieceHot& y) { return x.pe > y.pe || (x.pe == y.pe && x.e < y.e); });
     }
     g.valid = true;
 }
@@ -420,10 +430,12 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
                 for (int32_t x = cx0; x <= cx1; ++x) {
                     const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
                     for (uint32_t k = lg.p_start[c]; k < lg.p_start[c + 1]; ++k) {
-                        const uint32_t e = lg.p_items[k];
-                        const PieceCull& p = lg.pieces[e];
-                        if (p.pe < t0 || p.ps > t1 || ((bits | ~want) & p.bit) != 0) continue;
+                        const PieceHot& h = lg.p_hot[k];
+                        if (h.pe < t0) break;  // latest-ending first: the rest ended before the window too
+                        if (h.ps > t1 || ((bits | ~want) & h.bit) != 0) continue;
+                        const uint32_t e = h.e;
                         if (x != std::max(lg.p_c0[e * 2], cx0) || y != std::max(lg.p_c0[e * 2 + 1], cy0)) continue;
+                        const PieceCull& p = lg.pieces[e];
                         if (p.id == self || (lb == 5 && (p.layer & layer) == 0)) continue;
                         const float rr = radius + p.r;
                         const float reach = rr + kCullMargin;
