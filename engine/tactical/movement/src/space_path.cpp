@@ -343,7 +343,7 @@ void SpaceOccupancy::build_index() {
     g.valid = true;
 }
 
-uint32_t SpaceOccupancy::query_statics_only(V2 a, V2 b, float radius, ObjectId self) const {
+uint32_t SpaceOccupancy::query_statics_only(V2 a, V2 b, float radius, ObjectId self, uint32_t want, uint32_t stop) const {
     uint32_t bits = 0;
     if (statics_.empty()) return 0;
     const V2 qlo{std::min(a.x, b.x), std::min(a.y, b.y)}, qhi{std::max(a.x, b.x), std::max(a.y, b.y)};
@@ -366,9 +366,12 @@ uint32_t SpaceOccupancy::query_statics_only(V2 a, V2 b, float radius, ObjectId s
                 const uint32_t e = index_.s_items[k];
                 if (x == std::max(index_.s_c0[e * 2], cx0) && y == std::max(index_.s_c0[e * 2 + 1], cy0)) {
                     const auto& [id, s] = statics_[e];
-                    if (id == self) continue;
+                    if (id == self || (s.bits & want) == 0) continue;
                     const float rr = radius + s.r;
-                    if (seg_point_dist_sq(a, b, s.c) < rr * rr) bits |= s.bits;
+                    if (seg_point_dist_sq(a, b, s.c) < rr * rr) {
+                        bits |= s.bits;
+                        if ((bits & stop) != 0) return bits;
+                    }
                 }
             }
         }
@@ -757,7 +760,10 @@ struct Search {
         // mcx4 t11 (MOVEMENT §2.2 obstacle test item 1): the static test is offset by SpaceStaticObstacleAvoidanceBonusDistance
         uint32_t bits = 0;
         if (use_static) {
-            bits = occ.query_statics_only(a, b, req.radius + inflate + k.space_static_obstacle_avoidance_bonus_distance, req.self) & tp.mask;
+            // only whether a masked bit hits, and whether a non-moving one does, matter below: the first non-moving hit
+            // settles both
+            bits = occ.query_statics_only(a, b, req.radius + inflate + k.space_static_obstacle_avoidance_bonus_distance, req.self,
+                                          tp.mask, tp.mask & ~kSpaceMoving) & tp.mask;
             if (bits != 0 && (rejects_on_hit(op) || ((bits & ~kSpaceMoving) != 0 && far))) return -1.0f;
         }
         // Only what decides the result is looked for: with a reject-on-hit op, or near the start, any hit settles it (and

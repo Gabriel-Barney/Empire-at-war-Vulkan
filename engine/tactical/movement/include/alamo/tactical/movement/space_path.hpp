@@ -133,7 +133,9 @@ public:
     // grown by `static_bonus` (SpaceStaticObstacleAvoidanceBonusDistance in the planner, MOVEMENT §2.2).
     uint32_t query_segment(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, bool with_static,
                            uint32_t now, float static_bonus = 0.0f) const;
-    uint32_t query_statics_only(V2 a, V2 b, float radius, ObjectId self) const;
+    // The static bits of query_segment. Entries with no bit of `want` are skipped; the walk may end once it has a bit of
+    // `stop` (the result then holds it, and maybe others).
+    uint32_t query_statics_only(V2 a, V2 b, float radius, ObjectId self, uint32_t want = ~0u, uint32_t stop = 0) const;
     // The track bits of query_segment. `want`: only those bits are looked for (the rest of the result is 0); `stop`: the
     // walk may end once it has found one of these (the result then holds it, and maybe others of `want`).
     uint32_t query_tracks_only(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, uint32_t now,
