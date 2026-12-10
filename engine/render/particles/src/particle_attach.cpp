@@ -85,7 +85,7 @@ void ProxyAttachments::release_owner(Owner& o) {
 void ProxyAttachments::sync(uint64_t key, const Instance& inst, bool water, int alt) {
     if (!inst.model || !inst.model->asset) return;
     const assets::ModelAsset& m = *inst.model->asset;
-    auto [it, fresh] = owners_.try_emplace(key);
+    auto [it, fresh] = owner_at(key);
     Owner& o = it->second;
     o.seen = generation_;
     ++stats_.owners;
@@ -158,7 +158,7 @@ void ProxyAttachments::sync(uint64_t key, const Instance& inst, bool water, int 
 
 void ProxyAttachments::sync_effect(uint64_t key, SystemPtr def, const Mat3x4& transform, float fade, bool visible, float intensity) {
     if (!def) return;
-    auto [it, fresh] = owners_.try_emplace(key);
+    auto [it, fresh] = owner_at(key);
     Owner& o = it->second;
     o.seen = generation_;
     ++stats_.owners;
@@ -213,6 +213,21 @@ void ProxyAttachments::set_effect_layer(uint64_t key, SceneLayer layer) {
         if (!s.finished && world_->valid(s.h)) world_->set_layer(s.h, static_cast<uint8_t>(layer));
 }
 
+std::pair<std::map<uint64_t, ProxyAttachments::Owner>::iterator, bool> ProxyAttachments::owner_at(uint64_t key) {
+    auto at = next_;
+    // `at` is lower_bound(key) when nothing before it is >= key and it is end or >= key
+    const bool here = next_ok_ && (at == owners_.end() || at->first >= key) && (at == owners_.begin() || std::prev(at)->first < key);
+    if (!here) at = owners_.lower_bound(key);
+    bool fresh = false;
+    if (at == owners_.end() || at->first != key) {
+        at = owners_.emplace_hint(at, key, Owner{});
+        fresh = true;
+    }
+    next_ = std::next(at);
+    next_ok_ = true;
+    return {at, fresh};
+}
+
 void ProxyAttachments::sync_static(std::span<const Instance> instances, uint64_t salt) {
     for (const Instance& in : instances) sync(static_key(in, salt), in);
 }
@@ -222,6 +237,7 @@ void ProxyAttachments::end() {
         if (it->second.seen != generation_) {
             release_owner(it->second);
             it = owners_.erase(it);
+            next_ok_ = false;
         } else {
             ++it;
         }
@@ -231,6 +247,7 @@ void ProxyAttachments::end() {
 void ProxyAttachments::clear() {
     for (auto& [k, o] : owners_) release_owner(o);
     owners_.clear();
+    next_ok_ = false;
 }
 
 }  // namespace alamo::render::particles

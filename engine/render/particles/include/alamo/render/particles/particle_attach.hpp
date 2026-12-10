@@ -87,6 +87,11 @@ private:
     ParticleWorld* world_;
     ParticleLibrary* lib_;
     std::map<uint64_t, Owner> owners_;  // ordered: deterministic creation / release order
+    // owners_.try_emplace(key) with a remembered position: the frame's syncs come in ascending key runs, so the entry
+    // after the last one found is usually where the next key belongs (checked; else the lookup). Any erase drops it.
+    std::pair<std::map<uint64_t, Owner>::iterator, bool> owner_at(uint64_t key);
+    std::map<uint64_t, Owner>::iterator next_ = owners_.end();
+    bool next_ok_ = false;
     uint64_t generation_ = 0;
     AttachStats stats_;
 };
