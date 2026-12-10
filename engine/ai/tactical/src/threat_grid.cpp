@@ -483,12 +483,29 @@ void TacticalPerceptionGrid::visit_cell_entries(uint32_t cell, int32_t self, boo
 
 void TacticalPerceptionGrid::begin_force_memo() const {
     force_memos_.clear();
+    sum_memos_.clear();
     force_memo_thread_ = std::this_thread::get_id();
 }
 
 void TacticalPerceptionGrid::end_force_memo() const {
     force_memos_.clear();
+    sum_memos_.clear();
     force_memo_thread_ = std::thread::id{};
+}
+
+bool TacticalPerceptionGrid::memo_sum(const SumKey& key, float& out) const {
+    if (force_memo_thread_ == std::thread::id{} || force_memo_thread_ != std::this_thread::get_id()) return false;
+    for (const auto& [k, v] : sum_memos_)
+        if (k == key) {
+            out = v;
+            return true;
+        }
+    return false;
+}
+
+void TacticalPerceptionGrid::memo_sum_store(const SumKey& key, float value) const {
+    if (force_memo_thread_ == std::thread::id{} || force_memo_thread_ != std::this_thread::get_id()) return;
+    sum_memos_.emplace_back(key, value);
 }
 
 float TacticalPerceptionGrid::cell_force(const PerceptionWorld& w, uint32_t cell, const GridQuery& q) const {

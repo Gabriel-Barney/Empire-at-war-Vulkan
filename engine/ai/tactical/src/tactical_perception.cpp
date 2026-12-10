@@ -222,10 +222,13 @@ std::string canonical_params(std::span<const Param> ps, std::string_view hint) {
         s += p.name;
         s += '=';
         switch (p.value.kind) {
-            case ParamValue::Kind::Number:
-                std::snprintf(buf, sizeof buf, "#%016llx", static_cast<unsigned long long>(std::bit_cast<uint64_t>(p.value.number)));
-                s += buf;
+            case ParamValue::Kind::Number: {  // "#%016llx" of the bits
+                const uint64_t bits = std::bit_cast<uint64_t>(p.value.number);
+                buf[0] = '#';
+                for (int k = 0; k < 16; ++k) buf[1 + k] = "0123456789abcdef"[(bits >> (60 - 4 * k)) & 0xFu];
+                s.append(buf, 17);
                 break;
+            }
             case ParamValue::Kind::String:
                 s += '"';
                 s += p.value.text;
@@ -435,6 +438,15 @@ struct Eval {
     // ---- shared bodies ----
     // 0x656400 (+ the land slot-13 transport rule): P = -1 -> every player.
     float player_force(int32_t P, bool friendly, uint64_t cat, float a, bool land_transports) const {
+        // a pure function of the world and the grid: within one FindTarget (the grid's memo scope) computed once
+        const TacticalPerceptionGrid::SumKey memo_key{P, (friendly ? 1u : 0u) | (land_transports ? 2u : 0u), cat, std::bit_cast<uint32_t>(a)};
+        float memo = 0.0f;
+        if (p.grid().memo_sum(memo_key, memo)) return memo;
+        const float sum = player_force_sum(P, friendly, cat, a, land_transports);
+        p.grid().memo_sum_store(memo_key, sum);
+        return sum;
+    }
+    float player_force_sum(int32_t P, bool friendly, uint64_t cat, float a, bool land_transports) const {
         if (P >= 0 && w.players[static_cast<size_t>(P)].neutral_faction) return 0.0f;
         float sum = 0.0f;
         const auto n = static_cast<int32_t>(w.players.size());
@@ -517,6 +529,9 @@ struct Eval {
                 if (id == exclude) continue;
                 const PerceptionObject* o = w.object(id);
                 if (!o || !o->alive) continue;
+                // the distance first: an object that cannot lower `best` changes nothing, whatever the (pure) tests below say
+                const float d = (three_d ? dist3(c, o->position) : dist2(c, o->position)) - own_radius - o->radius;
+                if (!(d < best)) continue;
                 const PerceptionType* t = w.type_of(*o);
                 if (!t || (t->category & cat) == 0) continue;
                 if (!types.empty()) {
@@ -524,8 +539,7 @@ struct Eval {
                     if (!rt || !listed(types, rt->name)) continue;
                 }
                 if (w.fow_active && w.object_fogged && w.object_fogged(ctx.self, id)) continue;
-                const float d = (three_d ? dist3(c, o->position) : dist2(c, o->position)) - own_radius - o->radius;
-                if (d < best) best = d;
+                best = d;
             }
         }
         out = static_cast<double>(best);

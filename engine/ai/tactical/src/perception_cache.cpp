@@ -28,10 +28,53 @@ bool leaf_cache_hit(int32_t lifetime_s, uint32_t stamp, uint32_t now) {
     return static_cast<uint64_t>(now) <= until;
 }
 
+uint64_t LeafCache::key_hash(const LeafCacheKey& k) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull; h ^= h >> 29; };
+    mix(static_cast<uint64_t>(k.eval_kind) | static_cast<uint64_t>(k.leaf) << 8 | static_cast<uint64_t>(static_cast<uint32_t>(k.eval_a)) << 32);
+    mix(static_cast<uint64_t>(static_cast<uint32_t>(k.eval_b)) | static_cast<uint64_t>(static_cast<uint32_t>(k.self)) << 32);
+    mix(static_cast<uint64_t>(static_cast<uint32_t>(k.target)) | static_cast<uint64_t>(static_cast<uint32_t>(k.enemy)) << 32);
+    mix(static_cast<uint64_t>(static_cast<uint32_t>(k.human)) | static_cast<uint64_t>(static_cast<uint32_t>(k.location)) << 32);
+    for (const char ch : k.params) mix(static_cast<unsigned char>(ch));
+    return h * 0x9E3779B97F4A7C15ull;
+}
+
+LeafCache::Map::iterator LeafCache::find_locked(const LeafCacheKey& k, uint64_t hash) {
+    if (index_.empty()) return map_.end();
+    const size_t mask = index_.size() - 1;
+    for (size_t i = static_cast<size_t>(hash >> 20) & mask;; i = (i + 1) & mask) {
+        const Slot& s = index_[i];
+        if (!s.used) return map_.end();
+        if (s.hash == hash && s.it->first == k) return s.it;
+    }
+}
+
+void LeafCache::index_insert(uint64_t hash, Map::iterator it) {
+    if ((indexed_ + 1) * 2 > index_.size()) {
+        std::vector<Slot> old = std::move(index_);
+        index_.assign(old.empty() ? 1024 : old.size() * 2, Slot{});
+        indexed_ = 0;
+        for (const Slot& s : old)
+            if (s.used) index_insert(s.hash, s.it);
+    }
+    const size_t mask = index_.size() - 1;
+    size_t i = static_cast<size_t>(hash >> 20) & mask;
+    while (index_[i].used) i = (i + 1) & mask;
+    index_[i] = Slot{hash, it, true};
+    ++indexed_;
+}
+
+void LeafCache::reindex() {
+    index_.clear();
+    indexed_ = 0;
+    for (auto it = map_.begin(); it != map_.end(); ++it) index_insert(key_hash(it->first), it);
+}
+
 bool LeafCache::lookup(const LeafCacheKey& key, int32_t lifetime_s, uint32_t now, double& out) const {
     if (lifetime_s == kCacheNone) return false;
+    const uint64_t hash = key_hash(key);
     std::lock_guard<std::mutex> lock(mu_);
-    const auto it = map_.find(key);
+    const auto it = const_cast<LeafCache*>(this)->find_locked(key, hash);
     if (it == map_.end() || !leaf_cache_hit(lifetime_s, it->second.stamp, now)) return false;
     out = it->second.value;
     if (!t_uncounted) ++hits_;
@@ -40,15 +83,22 @@ bool LeafCache::lookup(const LeafCacheKey& key, int32_t lifetime_s, uint32_t now
 
 void LeafCache::store(const LeafCacheKey& key, int32_t lifetime_s, uint32_t now, double value) {
     if (lifetime_s == kCacheNone || t_readonly) return;
+    const uint64_t hash = key_hash(key);
     std::lock_guard<std::mutex> lock(mu_);
-    Entry& e = map_[key];
-    e.value = value;
-    e.stamp = now;
+    auto it = find_locked(key, hash);
+    if (it == map_.end()) {
+        it = map_.emplace(key, Entry{}).first;
+        index_insert(hash, it);
+    }
+    it->second.value = value;
+    it->second.stamp = now;
 }
 
 void LeafCache::clear() {
     std::lock_guard<std::mutex> lock(mu_);
     map_.clear();
+    index_.clear();
+    indexed_ = 0;
     hits_ = 0;
 }
 
