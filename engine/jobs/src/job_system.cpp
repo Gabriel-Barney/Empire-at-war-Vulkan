@@ -164,8 +164,8 @@ JobSystem::JobSystem(JobSystemConfig config) {
     inline_small_ = config.inline_small;
     estimate_clock_ = config.estimate_clock ? config.estimate_clock : &profile::now_ns;
     sites_ = std::make_unique<SiteCost[]>(kSites);
-    pinned_ = workers_ > 0 && config.cpu_sets && cpu_sets_allowed() && plan.cores > 0 &&
-              workers_ + kReservedThreads <= plan.cores;
+    pinned_ = workers_ > 0 && config.cpu_sets && cpu_sets_allowed() && plan.threads > 0 &&
+              workers_ + kReservedThreads <= plan.threads;
     if (workers_ > 0) {
         // Pre-warm the loop-state pool: up to 4 nested loops per thread at once never allocate, so a steady-state frame
         // does not either (render's zero-allocation checks); deeper or more concurrent nesting grows it on demand.
@@ -479,7 +479,7 @@ void JobSystem::wait(JobCounter& counter) {
 
 void JobSystem::worker_main(uint32_t slot) {
     t_state = ThreadState{this, slot};
-    if (pinned_) (void)pin_current_thread(machine_pool().cpu_set_ids);  // sp1: one logical processor per pool core
+    if (pinned_) (void)pin_current_thread(machine_pool().thread_cpu_set_ids);  // sp1: the pool cores' logical processors
     (void)thread_scratch();  // create the arena up front
     const auto has_work = [this] { return fg_queued_.load() > 0 || ai_.queued.load() > 0 || background_startable(); };
     for (;;) {

@@ -1157,8 +1157,10 @@ static void test_pool_plan() {
         CpuTopology t;  // 8 cores x 2 SMT, one L3 (7800X3D-like)
         t.cpus = make(8, 2, 0, 0, 0, 256);
         const PoolPlan p = plan_pool(t);
-        CHECK(p.cores == 8 && p.workers == 6 && p.physical_total == 8 && p.logical_total == 16 && !p.hybrid);
+        CHECK(p.cores == 8 && p.workers == 14 && p.physical_total == 8 && p.logical_total == 16 && !p.hybrid);
         CHECK(p.cpu_set_ids.size() == 8 && p.cpu_set_ids[0] == 256 && p.cpu_set_ids[1] == 258);
+        // every SMT sibling is a pool thread: 16 threads, minus the sim and AI threads
+        CHECK(p.threads == 16 && p.thread_cpu_set_ids.size() == 16 && p.thread_cpu_set_ids[1] == 257);
         CHECK(p.background_cores == 0 && p.background_cpu_set_ids.empty());  // #127: no E-cores
     }
     {
@@ -1167,7 +1169,7 @@ static void test_pool_plan() {
         const auto e = make(16, 1, 0, 0, 8, 272);
         t.cpus.insert(t.cpus.end(), e.begin(), e.end());
         const PoolPlan p = plan_pool(t);
-        CHECK(p.hybrid && p.cores == 8 && p.workers == 6 && p.physical_total == 24);
+        CHECK(p.hybrid && p.cores == 8 && p.threads == 16 && p.workers == 14 && p.physical_total == 24);
         // #127: the 16 E-cores are the background-only pool, one logical processor each, the P pool unchanged
         CHECK(p.background_cores == 16 && p.background_cpu_set_ids.size() == 16 && p.background_cpu_set_ids[0] == 272 &&
               p.background_cpu_set_ids[15] == 287);

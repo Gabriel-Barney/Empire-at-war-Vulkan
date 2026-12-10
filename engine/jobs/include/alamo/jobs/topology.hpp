@@ -39,8 +39,12 @@ struct CpuTopology {
 
 struct PoolPlan {
     uint32_t cores = 0;               // physical cores in the chosen domain (0: no topology information)
-    uint32_t workers = 0;             // default worker count: cores - reserved threads, at least 1
+    uint32_t workers = 0;             // default worker count: threads - reserved threads, at least 1
     std::vector<uint32_t> cpu_set_ids;  // one logical processor per chosen core (the lowest-numbered sibling)
+    // Every logical processor of the chosen cores (SMT siblings included), ascending: the pool's threads. The sim's
+    // re-plan waves keep every worker busy, so a second hardware thread per core still pays (2026-12-10 fleet bench).
+    uint32_t threads = 0;
+    std::vector<uint32_t> thread_cpu_set_ids;
     bool hybrid = false;              // more than one efficiency class
     uint32_t domains = 0;             // last-level-cache domains holding performance cores
     uint32_t physical_total = 0;      // physical cores on the machine
