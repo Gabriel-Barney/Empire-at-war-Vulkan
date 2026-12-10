@@ -14,6 +14,7 @@ BattleReadView::UnitHudStatus LiveBattleReadView::unit_hud_status(ObjectId id) c
 bool LiveBattleReadView::can_attack(ObjectId id) const { return b_->combat().can_attack(static_cast<tactical::combat::ObjectId>(id)); }
 bool LiveBattleReadView::has_movement(ObjectId id) const { return b_->movement().has_unit(id); }
 tactical::movement::UnitView LiveBattleReadView::movement_view(ObjectId id) const { return b_->movement().view(id); }
+float LiveBattleReadView::movement_speed(ObjectId id) const { return b_->movement().speed_of(id); }
 std::span<const tactical::movement::V2> LiveBattleReadView::land_path(ObjectId id) const { return b_->movement().land_path(id); }
 std::span<const tactical::movement::SpaceWaypoint> LiveBattleReadView::space_path(ObjectId id) const {
     return b_->movement().space_path(id);

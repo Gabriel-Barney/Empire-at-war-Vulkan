@@ -44,6 +44,8 @@ public:
     virtual bool can_attack(ObjectId id) const = 0;                 // CombatSystem: has a live weapon
     virtual bool has_movement(ObjectId id) const = 0;               // MovementSystem: a movable unit
     virtual tactical::movement::UnitView movement_view(ObjectId id) const = 0;  // has_movement(id) first
+    // movement_view(id).speed without building the view
+    virtual float movement_speed(ObjectId id) const { return movement_view(id).speed; }
     virtual std::span<const tactical::movement::V2> land_path(ObjectId id) const = 0;
     virtual std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const = 0;
     virtual std::vector<QueuedOrder> queued_orders(ObjectId unit) const = 0;
@@ -224,6 +226,7 @@ public:
     bool can_attack(ObjectId id) const override;
     bool has_movement(ObjectId id) const override;
     tactical::movement::UnitView movement_view(ObjectId id) const override;
+    float movement_speed(ObjectId id) const override;
     std::span<const tactical::movement::V2> land_path(ObjectId id) const override;
     std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const override;
     std::vector<QueuedOrder> queued_orders(ObjectId unit) const override;

@@ -483,6 +483,11 @@ std::vector<ObjectId> MovementSystem::unit_ids() const {
     return v;
 }
 
+float MovementSystem::speed_of(ObjectId id) const {
+    const Unit* u = unit_ptr(id);
+    return u ? u->m.speed : 0.0f;
+}
+
 UnitView MovementSystem::view(ObjectId id) const {
     UnitView v;
     const Unit* u = unit_ptr(id);

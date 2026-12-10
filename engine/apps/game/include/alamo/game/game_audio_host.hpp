@@ -896,7 +896,7 @@ private:
     std::vector<std::string> player_factions_;  // set_player_factions
     std::map<int32_t, std::string> hardpoint_fire_;  // hardpoint desc index -> Fire_SFXEvent (lookup only)
     std::unordered_map<uint64_t, Vec3> positions_;                             // lookup only (never iterated)
-    std::set<objects::ObjectId> spawned_;                                      // battle units already announced
+    std::vector<objects::ObjectId> spawned_;  // battle units already announced (ascending, unique)
     std::unordered_set<uint64_t> inaudible_;  // lookup only (never iterated): Lua-hidden / fogged for the local player
     std::unordered_set<uint64_t> hidden_;     // lookup only: the Lua-hidden part of inaudible_ (muted in cinematics too)
     std::vector<objects::TypeIndex> super_weapon_types_;  // every faction's Faction_Super_Weapon type (resolved once)
