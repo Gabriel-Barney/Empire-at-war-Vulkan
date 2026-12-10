@@ -58,6 +58,7 @@
     {"flag": "--bench-human", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-ai", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-scale", "value": true, "one_of": [], "positive": true},
+    {"flag": "--bench-ships", "value": true, "one_of": [], "positive": true},
     {"flag": "--bench-save-after", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-seed", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-maps", "value": false, "one_of": [], "positive": false}

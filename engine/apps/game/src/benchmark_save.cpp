@@ -117,7 +117,8 @@ bool order_engage(GameSession& session, int32_t human, std::string* err) {
         return false;
     }
     const auto x = static_cast<float>(cx / theirs), y = static_cast<float>(cy / theirs);
-    constexpr size_t kSelectMax = 127;  // commands::ev::select's limit
+    // limit: guard commands::ev::select takes at most 127 ids a command
+    constexpr size_t kSelectMax = 127;
     for (size_t at = 0; at < mine.size(); at += kSelectMax) {
         const std::vector<uint32_t> chunk(mine.begin() + static_cast<std::ptrdiff_t>(at),
                                                    mine.begin() + static_cast<std::ptrdiff_t>(std::min(mine.size(), at + kSelectMax)));

@@ -303,6 +303,33 @@ void SpaceOccupancy::build_index() {
     }
     for (size_t lb = 0; lb < kTrackLayerBuckets; ++lb)
         fill_indices(layer_boxes[lb], g.t_layers[lb].start, g.t_layers[lb].items, g.t_layers[lb].c0);
+    // query_tracks_only's piece grid: a sorted track's pieces each under the box of the waypoints it spans; the
+    // rest (unsorted times) stay whole. lo / hi are reused for the piece boxes (statics and track boxes are indexed).
+    for (size_t lb = 0; lb < kTrackLayerBuckets; ++lb) {
+        TrackLayerGrid& lg = g.t_layers[lb];
+        lo.clear();
+        hi.clear();
+        std::vector<size_t> boxes;
+        for (size_t e = 0; e < lg.cull.size(); ++e) {
+            const Track& t = tracks_[lg.cull[e].track_idx].second;
+            const size_t n = t.wps.size();
+            if (!t.pe_sorted || n == 0 || t.pieces.size() != n + 1) {
+                lg.whole.push_back(static_cast<uint32_t>(e));
+                continue;
+            }
+            const float m = t.r + kCullMargin;
+            for (size_t i = 0; i <= n; ++i) {
+                const Piece& pc = t.pieces[i];
+                const V2 wa = t.wps[i == 0 ? 0 : i - 1].pos, wb = t.wps[i == n ? n - 1 : i].pos;
+                const V2 plo{std::min(wa.x, wb.x), std::min(wa.y, wb.y)}, phi{std::max(wa.x, wb.x), std::max(wa.y, wb.y)};
+                lg.pieces.push_back(PieceCull{plo, phi, pc.ps, pc.pe, pc.p0, pc.pv, t.r, pc.bit, lg.cull[e].id, t.layer, pc.seg});
+                boxes.push_back(lo.size());
+                lo.push_back({plo.x - m, plo.y - m});
+                hi.push_back({phi.x + m, phi.y + m});
+            }
+        }
+        fill_indices(boxes, lg.p_start, lg.p_items, lg.p_c0);
+    }
     g.valid = true;
 }
 
@@ -378,37 +405,58 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
     }
     int32_t cx0 = 0, cy0 = 0, cx1 = -1, cy1 = -1;
     index_cells({qlo.x - radius, qlo.y - radius}, {qhi.x + radius, qhi.y + radius}, cx0, cy0, cx1, cy1);
+    // The pieces a query tests are those of the tracks passing the track box cull with pe >= t0 and ps <= t1 (a sorted
+    // track's walk skips the past ones and stops at the first future one). The piece grid visits each such piece of a
+    // sorted track once, with the same test; a piece box failing the cull means the track box (which holds it) is the
+    // only one that passes, and no point of that piece lies within reach. The result is an OR of bits either way.
     auto visit_layer = [&](size_t lb) {
         const TrackLayerGrid& lg = index_.t_layers[lb];
         if (lg.cull.empty() || (bits & kAllTrackBits) == kAllTrackBits) return;
-        for (int32_t y = cy0; y <= cy1; ++y)
-            for (int32_t x = cx0; x <= cx1; ++x) {
-                const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
-                for (uint32_t k = lg.start[c]; k < lg.start[c + 1]; ++k) {
-                    const uint32_t e = lg.items[k];
-                    if (x != std::max(lg.c0[e * 2], cx0) || y != std::max(lg.c0[e * 2 + 1], cy0)) continue;
-                    const TrackCull& tc = lg.cull[e];
-                    if (tc.id == self || (lb == 5 && (tc.layer & layer) == 0)) continue;
-                    const float rr = radius + tc.r;
-                    const float reach = rr + kCullMargin;
-                    if (qlo.x - tc.hi.x > reach || tc.lo.x - qhi.x > reach || qlo.y - tc.hi.y > reach || tc.lo.y - qhi.y > reach) continue;
-                    const Track& tr = tracks_[tc.track_idx].second;
-                    const float rr2 = rr * rr;
-                    for (size_t pi = first_live(tr, t0); pi < tr.pieces.size(); ++pi) {
-                        const Piece& p = tr.pieces[pi];
-                        if (p.ps > t1) break;
-                        if (p.pe < t0 || (bits & p.bit) != 0) continue;
+        if (!lg.p_start.empty())
+            for (int32_t y = cy0; y <= cy1; ++y)
+                for (int32_t x = cx0; x <= cx1; ++x) {
+                    const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
+                    for (uint32_t k = lg.p_start[c]; k < lg.p_start[c + 1]; ++k) {
+                        const uint32_t e = lg.p_items[k];
+                        const PieceCull& p = lg.pieces[e];
+                        if (p.pe < t0 || p.ps > t1 || (bits & p.bit) != 0) continue;
+                        if (x != std::max(lg.p_c0[e * 2], cx0) || y != std::max(lg.p_c0[e * 2 + 1], cy0)) continue;
+                        if (p.id == self || (lb == 5 && (p.layer & layer) == 0)) continue;
+                        const float rr = radius + p.r;
+                        const float reach = rr + kCullMargin;
+                        if (qlo.x - p.hi.x > reach || p.lo.x - qhi.x > reach || qlo.y - p.hi.y > reach || p.lo.y - qhi.y > reach) continue;
                         const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
                         if (u0 > u1) continue;
                         const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
                         const V2 d0 = q_at(u0) - tp0;
-                        if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2) {
+                        if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr * rr) {
                             bits |= p.bit;
                             if ((bits & kAllTrackBits) == kAllTrackBits) return;
                         }
                     }
                 }
+        for (const uint32_t e : lg.whole) {
+            const TrackCull& tc = lg.cull[e];
+            if (tc.id == self || (lb == 5 && (tc.layer & layer) == 0)) continue;
+            const float rr = radius + tc.r;
+            const float reach = rr + kCullMargin;
+            if (qlo.x - tc.hi.x > reach || tc.lo.x - qhi.x > reach || qlo.y - tc.hi.y > reach || tc.lo.y - qhi.y > reach) continue;
+            const Track& tr = tracks_[tc.track_idx].second;
+            const float rr2 = rr * rr;
+            for (size_t pi = first_live(tr, t0); pi < tr.pieces.size(); ++pi) {
+                const Piece& p = tr.pieces[pi];
+                if (p.ps > t1) break;
+                if (p.pe < t0 || (bits & p.bit) != 0) continue;
+                const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
+                if (u0 > u1) continue;
+                const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
+                const V2 d0 = q_at(u0) - tp0;
+                if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2) {
+                    bits |= p.bit;
+                    if ((bits & kAllTrackBits) == kAllTrackBits) return;
+                }
             }
+        }
     };
     const size_t single = track_layer_bucket(layer);
     if (single < 5) {

@@ -222,10 +222,27 @@ private:
         float r = 0.0f;
         V2 lo, hi;
     };
+    // One piece of a time-sorted track (pe_sorted), self-contained for query_tracks_only: its box is the box of the
+    // waypoints it spans (a subset of the track's box, so a piece passing its own `reach` cull passes the track's).
+    struct PieceCull {
+        V2 lo, hi;
+        float ps, pe;
+        V2 p0, pv;
+        float r;
+        uint32_t bit;
+        ObjectId id;
+        uint32_t layer;
+        bool seg;
+    };
     struct TrackLayerGrid {
         std::vector<uint32_t> start, items;
         std::vector<int32_t> c0;
         std::vector<TrackCull> cull;
+        // query_tracks_only's grid: the pieces of the sorted tracks, and the tracks it cannot split (walked whole)
+        std::vector<uint32_t> p_start, p_items;
+        std::vector<int32_t> p_c0;
+        std::vector<PieceCull> pieces;
+        std::vector<uint32_t> whole;  // indices into cull
     };
     // 0: Capital, 1: Frigate, 2: Corvette, 3: Fighter, 4: SuperCapital, 5: other/multi-layer
     static constexpr size_t kTrackLayerBuckets = 6;
