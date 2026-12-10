@@ -3812,8 +3812,10 @@ public:
         // (headless --svc-streams). 0 = every service on the synced RNG (retail order; the goldens). A default is switched
         // only after the Q4 harness A/B (DECISIONS "Parallel sim redesign").
         uint32_t streams = 0;
-        // MovementConfig::space_plan_spread for new battles (0 = off: the goldens). Changes per-seed outcomes.
-        uint32_t space_plan_spread = 0;
+        // MovementConfig::space_plan_spread for new battles (DECISIONS "Space re-plan bursts spread over 8 ticks"): 8; 0 = off
+        // (retail: every request in its tick). Only a tick with more than 256 space path requests is affected, which no
+        // golden or parity scenario reaches. Changes per-seed outcomes of such battles.
+        uint32_t space_plan_spread = 8;
     };
     static void set_service_run_defaults(const ServiceRunDefaults& d);
     static ServiceRunDefaults service_run_defaults();
