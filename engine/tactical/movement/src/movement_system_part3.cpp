@@ -52,8 +52,20 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         // with ships, no speculative tries. Each ship's result is its serial chain's (plan_space_path) either way.
         constexpr size_t kShipsWaves = 64;
         const ParallelFor* inner = req.size() <= kShipsWaves ? &pf : nullptr;
+        // Scheduling only: the pool hands out tasks in order, so the ships whose last plan ran every try (fell back to the
+        // static route, or found nothing) start first; their retry chains are the tick's longest and no longer start
+        // last on a busy pool. Each result goes to its own out[r], so the order changes no path.
+        std::vector<uint32_t> order(req.size());
+        {
+            uint32_t n = 0;
+            for (uint32_t r = 0; r < req.size(); ++r)
+                if (units_[req[r]].fallback || units_[req[r]].failed) order[n++] = r;
+            for (uint32_t r = 0; r < req.size(); ++r)
+                if (!(units_[req[r]].fallback || units_[req[r]].failed)) order[n++] = r;
+        }
         pf(static_cast<uint32_t>(req.size()), 1, [&](uint32_t b, uint32_t e) {
-            for (uint32_t r = b; r < e; ++r) {
+            for (uint32_t x = b; x < e; ++x) {
+                const uint32_t r = order[x];
                 ThreatFn tf;
                 const SpaceRequest q = make_req(r, tf);
                 plan_space_path(space_, k, q, thread_space_scratch(), out[r], inner);
