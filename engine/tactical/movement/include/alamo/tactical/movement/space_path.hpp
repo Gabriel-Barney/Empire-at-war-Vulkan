@@ -134,7 +134,10 @@ public:
     uint32_t query_segment(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, bool with_static,
                            uint32_t now, float static_bonus = 0.0f) const;
     uint32_t query_statics_only(V2 a, V2 b, float radius, ObjectId self) const;
-    uint32_t query_tracks_only(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, uint32_t now) const;
+    // The track bits of query_segment. `want`: only those bits are looked for (the rest of the result is 0); `stop`: the
+    // walk may end once it has found one of these (the result then holds it, and maybe others of `want`).
+    uint32_t query_tracks_only(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self, uint32_t now,
+                               uint32_t want = kSpaceStatic | kSpaceMoving, uint32_t stop = 0) const;
     uint32_t query_point(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const {
         return query_segment(p, p, t, t, radius, layer, self, true, now);
     }
@@ -308,6 +311,14 @@ struct SpaceScratch {
     };
     std::vector<Node> nodes;
     RetailHeap<int32_t> heap;
+    // dir_from_deg results by the angle's bits: a pure function's cache (a search asks for the same headings over
+    // and over), so it changes no result. Sized on first use; never cleared.
+    struct DirMemo {
+        uint32_t bits = 0;
+        bool used = false;
+        V2 d;
+    };
+    std::vector<DirMemo> dirs;
     struct Visit {
         float g;
         bool closed;

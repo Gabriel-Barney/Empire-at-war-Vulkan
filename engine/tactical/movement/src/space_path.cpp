@@ -366,13 +366,16 @@ uint32_t SpaceOccupancy::query_statics_only(V2 a, V2 b, float radius, ObjectId s
 }
 
 uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float radius, uint32_t layer, ObjectId self,
-                                           uint32_t now) const {
+                                           uint32_t now, uint32_t want, uint32_t stop) const {
     if (tracks_.empty() || layer == 0) return 0;
     if (t1 < t0) std::swap(t0, t1);
     const float horizon = static_cast<float>(now) + static_cast<float>(window_);
     if (t0 > horizon) return 0;
     uint32_t bits = 0;
-    constexpr uint32_t kAllTrackBits = kSpaceStatic | kSpaceMoving;
+    want &= kSpaceStatic | kSpaceMoving;  // the only bits a track piece carries
+    if (want == 0) return 0;
+    // the caller's answer is settled once it has every wanted bit or one of `stop`
+    auto done = [&] { return (bits & want) == want || (bits & stop) != 0; };
     const V2 qlo{std::min(a.x, b.x), std::min(a.y, b.y)}, qhi{std::max(a.x, b.x), std::max(a.y, b.y)};
     const float qdt = t1 - t0;
     const V2 qv = qdt > 0.0f ? (b - a) * (1.0f / qdt) : V2{};
@@ -381,7 +384,7 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
                          std::isfinite(qhi.y) && std::isfinite(radius);
     if (!indexed) {
         for (const auto& [id, tr] : tracks_) {
-            if ((bits & kAllTrackBits) == kAllTrackBits) break;
+            if (done()) break;
             if (id == self || (tr.layer & layer) == 0) continue;
             const float rr = radius + tr.r;
             const float reach = rr + kCullMargin;
@@ -390,14 +393,14 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
             for (size_t pi = first_live(tr, t0); pi < tr.pieces.size(); ++pi) {
                 const Piece& p = tr.pieces[pi];
                 if (p.ps > t1) break;
-                if (p.pe < t0 || (bits & p.bit) != 0) continue;
+                if (p.pe < t0 || ((bits | ~want) & p.bit) != 0) continue;
                 const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
                 if (u0 > u1) continue;
                 const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
                 const V2 d0 = q_at(u0) - tp0;
                 if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2) {
                     bits |= p.bit;
-                    if ((bits & kAllTrackBits) == kAllTrackBits) break;
+                    if (done()) break;
                 }
             }
         }
@@ -411,7 +414,7 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
     // only one that passes, and no point of that piece lies within reach. The result is an OR of bits either way.
     auto visit_layer = [&](size_t lb) {
         const TrackLayerGrid& lg = index_.t_layers[lb];
-        if (lg.cull.empty() || (bits & kAllTrackBits) == kAllTrackBits) return;
+        if (lg.cull.empty() || done()) return;
         if (!lg.p_start.empty())
             for (int32_t y = cy0; y <= cy1; ++y)
                 for (int32_t x = cx0; x <= cx1; ++x) {
@@ -419,7 +422,7 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
                     for (uint32_t k = lg.p_start[c]; k < lg.p_start[c + 1]; ++k) {
                         const uint32_t e = lg.p_items[k];
                         const PieceCull& p = lg.pieces[e];
-                        if (p.pe < t0 || p.ps > t1 || (bits & p.bit) != 0) continue;
+                        if (p.pe < t0 || p.ps > t1 || ((bits | ~want) & p.bit) != 0) continue;
                         if (x != std::max(lg.p_c0[e * 2], cx0) || y != std::max(lg.p_c0[e * 2 + 1], cy0)) continue;
                         if (p.id == self || (lb == 5 && (p.layer & layer) == 0)) continue;
                         const float rr = radius + p.r;
@@ -431,7 +434,7 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
                         const V2 d0 = q_at(u0) - tp0;
                         if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr * rr) {
                             bits |= p.bit;
-                            if ((bits & kAllTrackBits) == kAllTrackBits) return;
+                            if (done()) return;
                         }
                     }
                 }
@@ -446,14 +449,14 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
             for (size_t pi = first_live(tr, t0); pi < tr.pieces.size(); ++pi) {
                 const Piece& p = tr.pieces[pi];
                 if (p.ps > t1) break;
-                if (p.pe < t0 || (bits & p.bit) != 0) continue;
+                if (p.pe < t0 || ((bits | ~want) & p.bit) != 0) continue;
                 const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
                 if (u0 > u1) continue;
                 const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
                 const V2 d0 = q_at(u0) - tp0;
                 if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr2) {
                     bits |= p.bit;
-                    if ((bits & kAllTrackBits) == kAllTrackBits) return;
+                    if (done()) return;
                 }
             }
         }
@@ -736,8 +739,19 @@ struct Search {
             bits = occ.query_statics_only(a, b, req.radius + inflate + k.space_static_obstacle_avoidance_bonus_distance, req.self) & tp.mask;
             if (bits != 0 && (rejects_on_hit(op) || ((bits & ~kSpaceMoving) != 0 && far))) return -1.0f;
         }
-        bits |= occ.query_tracks_only(a, b, static_cast<float>(req.now) + t0, static_cast<float>(req.now) + t1,
-                                      req.radius + inflate, req.layer, req.self, req.now) & tp.mask;
+        // Only what decides the result is looked for: with a reject-on-hit op, or near the start, any hit settles it (and
+        // with a static hit already in, near the start, the tracks change nothing); far from the start a non-moving hit
+        // rejects, while a moving one only needs finding when nothing has hit yet.
+        uint32_t want = tp.mask & (kSpaceStatic | kSpaceMoving), settle = want;
+        if (!rejects_on_hit(op) && far) {
+            settle = kSpaceStatic;
+            if (bits != 0) want &= kSpaceStatic;
+        } else if (bits != 0) {
+            want = 0;
+        }
+        if (want != 0)
+            bits |= occ.query_tracks_only(a, b, static_cast<float>(req.now) + t0, static_cast<float>(req.now) + t1,
+                                          req.radius + inflate, req.layer, req.self, req.now, want, settle) & tp.mask;
         if (bits != 0) {
             if (rejects_on_hit(op) || ((bits & ~kSpaceMoving) != 0 && far)) return -1.0f;
             f *= k.min_obstacle_cost_space / k.current_path_cost_coefficient_space;
@@ -803,11 +817,23 @@ struct Search {
         sc.heap.push(n.g + weight(n.travelled) * h, static_cast<int32_t>(sc.nodes.size() - 1));
     }
 
+    // dir_from_deg(deg) through the scratch's memo (bit-identical: the same call on a miss)
+    V2 dir(float deg) const {
+        const uint32_t b = std::bit_cast<uint32_t>(deg);
+        SpaceScratch::DirMemo& m = sc.dirs[(b * 2654435761u) >> 20];
+        if (!m.used || m.bits != b) {
+            m.d = dir_from_deg(deg);
+            m.bits = b;
+            m.used = true;
+        }
+        return m.d;
+    }
+
     // Arc of `ang` degrees (positive = left) from (p, h).
     void arc(V2 p, float h, float ang, V2& np, float& nh) const {
-        const V2 left = perp_left(dir_from_deg(h));
+        const V2 left = perp_left(dir(h));
         nh = h + ang;
-        const V2 nleft = perp_left(dir_from_deg(nh));
+        const V2 nleft = perp_left(dir(nh));
         if (ang >= 0.0f) {
             const V2 c = p + left * R;
             np = c - nleft * R;
@@ -824,7 +850,7 @@ struct Search {
         if (!(a > 0.0f)) return;
         const float dist = std::fabs(v1 * v1 - v0 * v0) / (2.0f * a);
         const float dt = std::fabs(v1 - v0) / a;
-        const V2 np = n.pos + dir_from_deg(n.heading) * dist;
+        const V2 np = n.pos + dir(n.heading) * dist;
         push(n, ni, np, n.heading, dt, dist, [&] { return motion_factor(n.pos, np, n.time, n.time + dt, op); }, op, v1,
              min_obs_factor);
     }
@@ -1028,6 +1054,7 @@ struct Search {
             circ_c[1] = req.goal - gl * rs;
         }
 
+        if (sc.dirs.empty()) sc.dirs.resize(4096);
         sc.nodes.clear();
         sc.heap.clear();
         sc.heap.set_capacity(std::max<uint32_t>(tp.budget, 16u));
@@ -1085,7 +1112,7 @@ struct Search {
                 break;
             }
             if (pushes >= tp.budget) break;
-            const V2 fwd = dir_from_deg(n.heading);
+            const V2 fwd = dir(n.heading);
             if (threat) {  // §4.2: ops 25-32 only
                 expand_compass(n, ni, dg);
                 first = false;
@@ -1096,7 +1123,8 @@ struct Search {
                 first = false;
                 continue;
             }
-            const float herr = wrap_deg(heading_deg(req.goal - n.pos) - n.heading);
+            const float hgoal = heading_deg(req.goal - n.pos);
+            const float herr = wrap_deg(hgoal - n.heading);
             // op 0: straight ahead by min(distance to goal, D)
             {
                 const float L = std::min(dg, D);
@@ -1130,7 +1158,7 @@ struct Search {
             // op 4: straight to the goal, after op 1
             if (n.op == 1 || (ni == 0 && std::fabs(herr) <= 0.01f)) {
                 const float dt = dg / speed;
-                push(n, ni, req.goal, heading_deg(req.goal - n.pos), dt, dg,
+                push(n, ni, req.goal, hgoal, dt, dg,
                      [&] { return 0.98f * motion_factor(n.pos, req.goal, n.time, n.time + dt, 4); }, 4, speed,
                      0.98f * min_obs_factor);
             }
