@@ -14,7 +14,6 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         space_.build_index(&pf);  // the parallel planners' occupancy queries visit only nearby entries
         ALAMO_PROFILE_STEP(steps, "mov.space.index");
         std::vector<SpacePath> out(req.size());
-        std::vector<SpaceTry1State> st1(req.size());
         auto make_req = [&](uint32_t r, ThreatFn& tf) {
             const Unit& u = units_[req[r]];
             SpaceRequest q;
@@ -37,57 +36,19 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             q.threat = tf ? &tf : nullptr;
             return q;
         };
-        // A few requests (a typical tick): each ship's task runs its try 1 and then at once its retries (nested waves), so
-        // no ship's retries wait for every other ship's try 1. Each ship's result is its own serial chain's either way.
-        constexpr size_t kFused = 64;
-        if (req.size() <= kFused) {
-            pf(static_cast<uint32_t>(req.size()), 1, [&](uint32_t b, uint32_t e) {
-                for (uint32_t r = b; r < e; ++r) {
-                    ThreatFn tf;
-                    const SpaceRequest q = make_req(r, tf);
-                    plan_space_path(space_, k, q, thread_space_scratch(), out[r], &pf);
-                }
-            });
-        } else {
-            // Phase 1: run try 1 for every requesting ship in parallel (fast path; no nested ParallelFor).
-            pf(static_cast<uint32_t>(req.size()), 1, [&](uint32_t b, uint32_t e) {
-                SpaceScratch& sc = thread_space_scratch();
-                for (uint32_t r = b; r < e; ++r) {
-                    ThreatFn tf;
-                    const SpaceRequest q = make_req(r, tf);
-                    plan_space_path_try1(space_, k, q, sc, out[r], st1[r]);
-                }
-            });
-            // Phase 2: the ships that failed try 1 run retries 2..N. Several of them (a fleet battle re-plans hundreds in one
-            // tick): one ship per task across the workers, each ship's tries in order. One or two: that ship's tries run as
-            // parallel waves (plan_space_path_retries with `pf`), so a single hard ship does not hold one thread while the
-            // others idle. Either way each ship's result is the serial chain's (plan_space_path_retries), for any worker count.
-            std::vector<uint32_t> failed;
-            for (uint32_t r = 0; r < static_cast<uint32_t>(req.size()); ++r)
-                if (!st1[r].done) failed.push_back(r);
-            constexpr size_t kShipsAcross = 3;
-            // A few ships (a typical tick): each ship's tries also run as parallel waves inside its task (nested), so the
-            // longest ship's chain does not hold the tick while the other threads idle. Many (a fleet-wide re-plan): one
-            // ship per task only, every thread busy without speculative tries. Either way the serial chain's result.
-            constexpr size_t kShipsWaves = 64;
-            if (failed.size() >= kShipsAcross) {
-                const ParallelFor* inner = failed.size() <= kShipsWaves ? &pf : nullptr;
-                pf(static_cast<uint32_t>(failed.size()), 1, [&](uint32_t b, uint32_t e) {
-                    for (uint32_t i = b; i < e; ++i) {
-                        const uint32_t r = failed[i];
-                        ThreatFn tf;
-                        const SpaceRequest q = make_req(r, tf);
-                        plan_space_path_retries(space_, k, q, thread_space_scratch(), st1[r], out[r], inner);
-                    }
-                });
-            } else {
-                for (const uint32_t r : failed) {
-                    ThreatFn tf;
-                    const SpaceRequest q = make_req(r, tf);
-                    plan_space_path_retries(space_, k, q, thread_space_scratch(), st1[r], out[r], &pf);
-                }
+        // One task per ship: its try 1 and then at once its retries (no ship waits for every other ship's try 1). Up to
+        // 64 requests (a typical tick) a ship's retries also run as parallel waves inside its task (nested), so the longest
+        // chain does not hold the tick while the other threads idle; more (a fleet-wide re-plan): every thread is busy
+        // with ships, no speculative tries. Each ship's result is its serial chain's (plan_space_path) either way.
+        constexpr size_t kShipsWaves = 64;
+        const ParallelFor* inner = req.size() <= kShipsWaves ? &pf : nullptr;
+        pf(static_cast<uint32_t>(req.size()), 1, [&](uint32_t b, uint32_t e) {
+            for (uint32_t r = b; r < e; ++r) {
+                ThreatFn tf;
+                const SpaceRequest q = make_req(r, tf);
+                plan_space_path(space_, k, q, thread_space_scratch(), out[r], inner);
             }
-        }
+        });
         for (size_t r = 0; r < req.size(); ++r) {
             Unit& u = units_[req[r]];
             u.need_path = false;
