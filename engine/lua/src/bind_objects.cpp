@@ -1067,7 +1067,12 @@ int g_find_nearest(Call& c) {
     ObjectHandle best{};
     int32_t best_owner = 0;
     double best_d = 0.0;
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
+    // script_objects_newest_first's walk without its copy (nothing below changes the store): newest first, map
+    // decorations skipped
+    const std::span<const ObjectHandle> all = st->all_objects();
+    for (size_t ai = all.size(); ai-- > 0;) {
+        const ObjectHandle h = all[ai];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
         if (h == self || !st->active(h)) continue;
         const int32_t q = st->owner(h);
         if (q < 0) continue;
