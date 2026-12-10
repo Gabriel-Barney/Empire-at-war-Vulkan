@@ -180,10 +180,9 @@ const PlayerInfo& CombatSystem::player(int32_t p) const {
 }
 
 int32_t CombatSystem::find(ObjectId id) const {
-    const auto it = std::lower_bound(units_.begin(), units_.end(), id,
-                                     [](const Unit& u, ObjectId v) { return u.id < v; });
-    if (it == units_.end() || it->id != id) return -1;
-    return static_cast<int32_t>(it - units_.begin());
+    const auto it = std::lower_bound(unit_ids_.begin(), unit_ids_.end(), id);
+    if (it == unit_ids_.end() || *it != id) return -1;
+    return static_cast<int32_t>(it - unit_ids_.begin());
 }
 
 CombatSystem::Unit* CombatSystem::unit(ObjectId id) {
@@ -230,6 +229,7 @@ bool CombatSystem::add_unit(const UnitSpawn& s, uint32_t frame, SimRng& rng) {
         h.pulses = hd.pulse_count;
         hps_.push_back(h);
     }
+    unit_ids_.push_back(u.id);
     units_.push_back(std::move(u));
     cands_.emplace_back();
     cands_.back().reserve(cand_reserve_);

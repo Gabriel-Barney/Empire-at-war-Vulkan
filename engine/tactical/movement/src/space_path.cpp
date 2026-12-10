@@ -602,27 +602,32 @@ size_t SpaceScratch::VisitTable::slot_of(uint64_t key) const {
     x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
     x ^= x >> 31;
-    return static_cast<size_t>(x) & (slots_.size() - 1);
+    return static_cast<size_t>(x) & (n_ - 1);
 }
 
-void SpaceScratch::VisitTable::clear(size_t expected) {
-    size_t cap = 64;
-    while (cap < expected * 2) cap *= 2;
-    count_ = 0;
-    if (cap > slots_.size()) {
-        slots_.assign(cap, Slot{});
-        gen_ = 1;
-        return;
-    }
+void SpaceScratch::VisitTable::next_gen() {
     if (++gen_ == 0) {  // wrapped: every slot reads as used by generation 0
         for (Slot& sl : slots_) sl.gen = 0;
         gen_ = 1;
     }
 }
 
+void SpaceScratch::VisitTable::clear(size_t expected) {
+    size_t cap = 64;
+    while (cap < expected * 2) cap *= 2;
+    count_ = 0;
+    n_ = cap;
+    if (cap > slots_.size()) {
+        slots_.assign(cap, Slot{});
+        gen_ = 1;
+        return;
+    }
+    next_gen();
+}
+
 SpaceScratch::Visit* SpaceScratch::VisitTable::find(uint64_t key) {
-    if (slots_.empty()) return nullptr;
-    const size_t mask = slots_.size() - 1;
+    if (n_ == 0) return nullptr;
+    const size_t mask = n_ - 1;
     for (size_t i = slot_of(key);; i = (i + 1) & mask) {
         Slot& sl = slots_[i];
         if (sl.gen != gen_) return nullptr;
@@ -631,8 +636,8 @@ SpaceScratch::Visit* SpaceScratch::VisitTable::find(uint64_t key) {
 }
 
 void SpaceScratch::VisitTable::emplace(uint64_t key, Visit v) {
-    if (slots_.empty() || (count_ + 1) * 2 > slots_.size()) grow();
-    const size_t mask = slots_.size() - 1;
+    if (n_ == 0 || (count_ + 1) * 2 > n_) grow();
+    const size_t mask = n_ - 1;
     for (size_t i = slot_of(key);; i = (i + 1) & mask) {
         Slot& sl = slots_[i];
         if (sl.gen != gen_) {
@@ -650,14 +655,18 @@ void SpaceScratch::VisitTable::emplace(uint64_t key, Visit v) {
 }
 
 void SpaceScratch::VisitTable::grow() {
-    std::vector<Slot> old;
-    old.swap(slots_);
-    const uint32_t old_gen = gen_;
-    slots_.assign(old.empty() ? 64 : old.size() * 2, Slot{});
-    gen_ = 1;
+    moving_.clear();
+    for (size_t i = 0; i < n_; ++i)
+        if (slots_[i].gen == gen_) moving_.emplace_back(slots_[i].key, slots_[i].v);
+    n_ = n_ == 0 ? 64 : n_ * 2;
     count_ = 0;
-    for (const Slot& sl : old)
-        if (sl.gen == old_gen) emplace(sl.key, sl.v);
+    if (n_ > slots_.size()) {
+        slots_.assign(n_, Slot{});
+        gen_ = 1;
+    } else {
+        next_gen();
+    }
+    for (const auto& [key, v] : moving_) emplace(key, v);
 }
 
 namespace {

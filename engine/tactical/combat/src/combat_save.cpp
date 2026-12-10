@@ -664,6 +664,8 @@ bool CombatSystem::read(ByteReader& r) {
     player_mods_ = std::move(pmods);
     weather_acc_ = wacc;
     units_ = std::move(units);
+    unit_ids_.resize(units_.size());
+    for (size_t i = 0; i < units_.size(); ++i) unit_ids_[i] = units_[i].id;
     // #417: each unit's ability state is the abilities module's: AbilitySystem::restore_combat_states hands it back from
     // the saved activity once both systems are loaded.
     hps_ = std::move(hps);

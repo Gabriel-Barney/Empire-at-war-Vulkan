@@ -2351,6 +2351,8 @@ private:
     std::vector<uint8_t> sw_hp_enabled_;  // per player, player tactical data +0x2f0 (starts 1)
     std::vector<ModifierSet> player_mods_;
     std::vector<Unit> units_;  // sorted by id
+    // units_[i].id beside units_ (find() searches these instead of the large Unit records); every change to units_ updates it
+    std::vector<ObjectId> unit_ids_;
     std::vector<Hardpoint> hps_;
     std::vector<std::vector<Candidate>> cands_;  // per unit index (phase C)
     std::vector<Projectile> projectiles_;        // serial order

@@ -346,9 +346,12 @@ struct SpaceScratch {
         };
         size_t slot_of(uint64_t key) const;
         void grow();
-        std::vector<Slot> slots_;
+        void next_gen();  // every slot reads as empty
+        std::vector<Slot> slots_;  // storage; the table uses its first n_ (a power of two), so a big search's
+        size_t n_ = 0;             // storage does not make every later, small one probe a large, cold array
         uint32_t gen_ = 0;
         size_t count_ = 0;
+        std::vector<std::pair<uint64_t, Visit>> moving_;  // grow()'s entries in flight
     };
     VisitTable visited;
 };
