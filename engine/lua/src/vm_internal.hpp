@@ -255,6 +255,11 @@ struct ThreadRec {
 
 struct LuaVm::Impl {
     LuaVm* owner = nullptr;
+    // Find_Nearest's candidates (bind_objects.cpp): the objects of nearest_store at its stamp nearest_stamp that pass the
+    // tests no call argument changes, newest first (rebuilt when the store's stamp moves)
+    const void* nearest_store = nullptr;
+    uint64_t nearest_stamp = 0;
+    std::vector<objects::ObjectHandle> nearest_list;
     lua_State* L = nullptr;
     LuaHost host;
     LuaVmOptions options;

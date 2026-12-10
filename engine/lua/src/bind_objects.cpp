@@ -1067,21 +1067,29 @@ int g_find_nearest(Call& c) {
     ObjectHandle best{};
     int32_t best_owner = 0;
     double best_d = 0.0;
-    // script_objects_newest_first's walk without its copy (nothing below changes the store): newest first, map
-    // decorations skipped
-    const std::span<const ObjectHandle> all = st->all_objects();
-    for (size_t ai = all.size(); ai-- > 0;) {
-        const ObjectHandle h = all[ai];
-        if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
-        if (h == self || !st->active(h)) continue;
+    // script_objects_newest_first's objects that pass the tests no argument changes (not a map decoration, active,
+    // owned, in the AI owner list, UNIT_AI), newest first: kept per VM while the store's stamp holds (those facts are
+    // then unchanged), so a call walks only them, in the same order, through the remaining tests.
+    LuaVm::Impl& vmi = *c.vm;
+    if (vmi.nearest_store != st || vmi.nearest_stamp != st->stamp()) {
+        vmi.nearest_list.clear();
+        const std::span<const ObjectHandle> all = st->all_objects();
+        for (size_t ai = all.size(); ai-- > 0;) {
+            const ObjectHandle h = all[ai];
+            if ((st->flags(h) & (objects::kFlagMapDecoration | objects::kFlagNoAiOwnerList)) != 0) continue;
+            if (!st->active(h) || st->owner(h) < 0 || !st->has_behavior(h, unit_ai)) continue;
+            vmi.nearest_list.push_back(h);
+        }
+        vmi.nearest_store = st;
+        vmi.nearest_stamp = st->stamp();
+    }
+    for (const ObjectHandle h : vmi.nearest_list) {
+        if (h == self) continue;
         const int32_t q = st->owner(h);
-        if (q < 0) continue;
         // the distance first: an object that would not replace the best changes nothing, whatever the (pure) tests
         // below say
         const double d = distance_sq(from, st->position(h));
         if (best && !(d < best_d || (d == best_d && q < best_owner))) continue;
-        if ((st->flags(h) & objects::kFlagNoAiOwnerList) != 0) continue;
-        if (!st->has_behavior(h, unit_ai)) continue;
         // the owner-only tests (neutral, relation) are pure functions of the owner within this call: each owner's
         // answer once (owners past the table ask every time)
         if (static_cast<size_t>(q) < kOwnerMemo) {
