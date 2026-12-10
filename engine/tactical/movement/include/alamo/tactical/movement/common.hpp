@@ -46,6 +46,7 @@ inline constexpr float kRadToDeg = 57.295779513082321f;
 
 // Angle wrapped into (-180, 180].
 inline float wrap_deg(float a) {
+    if (a > -180.0f && a <= 180.0f) return a;  // fmod(a, 360) is exactly a here, and neither fix-up applies (-0 too)
     float r = std::fmod(a, 360.0f);
     if (r > 180.0f) r -= 360.0f;
     if (r <= -180.0f) r += 360.0f;
@@ -53,6 +54,7 @@ inline float wrap_deg(float a) {
 }
 // Angle wrapped into [0, 360).
 inline float norm_deg(float a) {
+    if (a >= 0.0f && a < 360.0f) return a;  // fmod(a, 360) is exactly a here, and neither fix-up applies (-0 too)
     float r = std::fmod(a, 360.0f);
     if (r < 0.0f) r += 360.0f;
     if (r >= 360.0f) r -= 360.0f;

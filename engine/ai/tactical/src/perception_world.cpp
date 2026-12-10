@@ -9,9 +9,20 @@ void PerceptionWorld::index() {
     id_index_.reserve(objects.size());
     for (uint32_t i = 0; i < objects.size(); ++i) id_index_.emplace_back(objects[i].id, i);
     std::sort(id_index_.begin(), id_index_.end());
+    constexpr int32_t kRowTable = 1 << 22;  // limit: guard (larger ids take the binary search)
+    int32_t top = -1;
+    for (const auto& [id, i] : id_index_)
+        if (id >= 0 && id < kRowTable) top = std::max(top, id);
+    id_row_.assign(static_cast<size_t>(top + 1), -1);
+    for (const auto& [id, i] : id_index_)  // ascending (id, index): the first is the lower_bound's
+        if (id >= 0 && id < kRowTable && id_row_[static_cast<size_t>(id)] < 0) id_row_[static_cast<size_t>(id)] = static_cast<int32_t>(i);
 }
 
 const PerceptionObject* PerceptionWorld::object(int32_t id) const {
+    if (id >= 0 && static_cast<size_t>(id) < id_row_.size()) {
+        const int32_t r = id_row_[static_cast<size_t>(id)];
+        return r >= 0 ? &objects[static_cast<size_t>(r)] : nullptr;
+    }
     const auto it = std::lower_bound(id_index_.begin(), id_index_.end(), std::pair<int32_t, uint32_t>(id, 0u));
     if (it == id_index_.end() || it->first != id) return nullptr;
     return &objects[it->second];

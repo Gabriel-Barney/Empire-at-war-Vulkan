@@ -139,8 +139,10 @@ bool App::render_frame() {
         gview_.prepare(render_alpha(), now_s_, selected_planet_, &cp);
         ft_.prepare += static_cast<float>(ms_since(prep0));
         gview_.use_scene(gpu_);
+        const auto wr0 = Clock::now();
         ok = gpu_.renderer.render(*f, cmd, pt, ui::to_view_matrices(cp, w, h), gview_.main, render::DrawMode::Lit, gro, &draw_stats_,
                                   nullptr, gview_.background);
+        ft_.world_render += static_cast<float>(ms_since(wr0));
     } else if (battle_view) {
         // no selection circles while a linked battle's P11 input block holds (legacy docs/re/UI.md §1.3, flag 0x140a28c91).
         if (screen() == Screen::Battle && !cinematic_hides_hud() && !linked_ui_.input_blocked()) {
@@ -203,13 +205,17 @@ bool App::render_frame() {
     std::vector<ui::GalacticPlanetInfo> planets;
     if (galactic) {
         ui::GalacticHudFrame gf;
+        const auto hf0 = Clock::now();
         build_galactic_hud(gf, planets);
+        ft_.hud_feed += static_cast<float>(ms_since(hf0));
         gf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;  // FIXPASS_GALACTIC §4.2: Movie_galactic
         gf.advisor_alpha = advisor_movie_.alpha();
         gf.advisor_offset = advisor_offset();  // #725
         gf.advisor_color = hud_consts_.cb_movie_color;  // #734 CB_Movie_Color
         gf.build_buttons = hud_consts_.strategic_build_buttons;  // #698
+        const auto hb0 = Clock::now();
         ui_.galactic_hud.build(gf);
+        ft_.hud_build += static_cast<float>(ms_since(hb0));
         // The shells the build wants shown (organiser, the two battle-prompt shells); re-applied to the layout on a change.
         bool shells_changed = false;
         for (const ui::GalacticShellVisibility& v : ui_.galactic_hud.shell_visibility())
@@ -363,6 +369,7 @@ bool App::render_frame() {
     ht.extent = {w, h};
     ht.before = ht.after = rhi::ImageState::TransferSrc;
     render::DrawStats shell_stats{};
+    const auto hr0 = Clock::now();
     ok = gpu_.hud.record(
              *f, cmd, ht, *canvas, hud_list, ui_.fonts.get(),
              [&](VkCommandBuffer c, const ui::HudFrameStep& step) {
@@ -386,6 +393,7 @@ bool App::render_frame() {
              },
              nullptr, &dialogs, cursor_ok_ && !bench_active() ? &cursor_list : nullptr) &&
          ok;
+    ft_.hud_record += static_cast<float>(ms_since(hr0));
     draw_stats_.pending_pipeline += shell_stats.pending_pipeline;
     // Options > Video > Gamma over the finished frame (world + HUD), 50 = identity (t11).
     if (detail_options_ && ok) {

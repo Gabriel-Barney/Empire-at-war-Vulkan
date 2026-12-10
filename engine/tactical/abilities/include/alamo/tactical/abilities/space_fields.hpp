@@ -37,8 +37,14 @@ struct SpaceField {
 
 class SpaceFieldIndex {
 public:
-    void clear() { fields_.clear(); }
-    void add(const SpaceField& f) { fields_.push_back(f); }
+    void clear() {
+        fields_.clear();
+        rebuild_grid();
+    }
+    void add(const SpaceField& f) {
+        fields_.push_back(f);
+        rebuild_grid();
+    }
     bool remove(combat::ObjectId id);  // a field object that left the mode
     std::span<const SpaceField> fields() const { return fields_; }
     bool empty() const { return fields_.empty(); }
@@ -56,6 +62,13 @@ public:
 
 private:
     std::vector<SpaceField> fields_;  // insertion order
+    // kinds_at's grid (derived from fields_, rebuilt by every change): each cell lists the fields whose circle, grown
+    // by a margin, overlaps it, so a cell holds every field a float containment test of a point in it can pass. Off
+    // (empty `cell_start_`) when a field is not finite; a point outside the grid is in no field.
+    void rebuild_grid();
+    float gx0_ = 0.0f, gy0_ = 0.0f, ginv_ = 0.0f;
+    int32_t gnx_ = 0, gny_ = 0;
+    std::vector<uint32_t> cell_start_, cell_items_;
 };
 
 }  // namespace alamo::tactical::abilities

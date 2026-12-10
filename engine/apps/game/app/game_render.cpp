@@ -623,6 +623,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     });
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     pworld_ = std::make_unique<render::particles::ParticleWorld>(1u << 21);
+    if (gpu.js) pworld_->set_parallel(jobs::make_parallel_for(*gpu.js));  // the systems' steps across the pool
     plib_ = std::make_unique<render::particles::ParticleLibrary>(data.files.get());
     render::particles::ParticleTextureSource tex = [&gpu](std::string_view n) { return gpu.cache->texture(n, assets::TextureRole::Color); };
     if (!prender_.init(*gpu.ctx, gpu.alloc, gpu.up, *pworld_, std::move(tex))) {

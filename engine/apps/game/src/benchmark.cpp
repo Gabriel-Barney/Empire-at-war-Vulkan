@@ -89,6 +89,7 @@ constexpr BenchFlag kBenchFlags[] = {
     {"--bench-png-dir", true, "", false},
     {"--bench-png-every", true, "", false},
     {"--bench-no-verify", false, "", false},
+    {"--bench-auto-resolve", false, "", false},
     {"--bench-redraw-every", true, "", false},
     {"--bench-trace", true, "", false},
 };
@@ -110,8 +111,12 @@ int parse_benchmark_arg(std::span<const std::string> args, size_t& i, BenchmarkO
         if (err) *err = a + ": " + why;
         return -1;
     };
-    if (a == "--bench-no-verify") {  // the one switch
+    if (a == "--bench-no-verify") {
         o.verify = false;
+        return 1;
+    }
+    if (a == "--bench-auto-resolve") {
+        o.auto_resolve = true;
         return 1;
     }
     if (i + 1 >= args.size()) return fail("needs a value");

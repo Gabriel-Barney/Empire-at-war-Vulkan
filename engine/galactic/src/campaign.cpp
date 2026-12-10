@@ -230,9 +230,11 @@ PlayerView GalacticSim::player_view(int32_t player, bool for_path) const {
     if (valid_player(reveal_.local_player) && !(for_path && v.has_ai_system && !v.is_human)) {
         v.ownership_visible.resize(n);
         v.local_orbit_visible.resize(n);
+        std::vector<uint32_t> masks;
+        all_visibility_masks(reveal_.local_player, masks);
         for (size_t i = 0; i < n; ++i) {
             if (!planets_[i].is_planet) continue;
-            const uint32_t m = visibility_mask(static_cast<PlanetIndex>(i), reveal_.local_player);
+            const uint32_t m = masks[i];
             v.ownership_visible.set(i, (m & kVisPlanetOwnership) != 0);
             v.local_orbit_visible.set(i, (m & kVisFleetPresence) != 0);
         }

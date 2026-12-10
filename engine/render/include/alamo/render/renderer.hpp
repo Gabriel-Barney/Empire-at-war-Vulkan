@@ -194,6 +194,9 @@ struct GpuModel {
     assets::Aabb cull_bounds() const;
     // Union over the uploaded submeshes; default_mask = skip the meshes mesh_hidden hides.
     assets::Aabb submesh_bounds(bool default_mask) const;
+    // drawn_bounds() as computed at upload (the HUD asks per unit per frame); unset for a model built without upload.
+    assets::Aabb drawn_at_upload{{1, 1, 1}, {-1, -1, -1}};
+    bool drawn_cached = false;
 };
 
 // Per-instance fixed-function inputs hook (tools, reference tests): called once per FF draw of the instance

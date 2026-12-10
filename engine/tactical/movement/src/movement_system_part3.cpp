@@ -4,39 +4,71 @@
 #include "alamo/core/profile.hpp"
 
 namespace alamo::tactical::movement {
+namespace {
+constexpr size_t kSpreadFrom = 256;  // space plan spread: a tick with more requests than this is a burst
+}  // namespace
+
 void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     const MovementConstants& k = cfg_.constants;
     profile::Steps steps;
     std::vector<uint32_t> req;
     for (uint32_t i = 0; i < units_.size(); ++i)
         if (units_[i].need_path && frame >= units_[i].start_frame) req.push_back(i);
+    if (const uint32_t k_spread = cfg_.space_plan_spread; k_spread > 1 && req.size() > kSpreadFrom) {
+        // [port] space plan spread: a burst of requests (a fleet-wide re-order) is planned over k ticks, a unit on the
+        // tick its index stripe comes up (index % k == frame % k), so each waits at most k - 1 ticks (keeping its route
+        // meanwhile). Stateless: the pick depends only on the frame and the waiting units.
+        std::erase_if(req, [&](uint32_t i) { return i % k_spread != frame % k_spread; });
+    }
     if (!req.empty()) {
-        space_.build_index();  // the parallel planners' occupancy queries visit only nearby entries
+        space_.build_index(&pf);  // the parallel planners' occupancy queries visit only nearby entries
         ALAMO_PROFILE_STEP(steps, "mov.space.index");
         std::vector<SpacePath> out(req.size());
+        auto make_req = [&](uint32_t r, ThreatFn& tf) {
+            const Unit& u = units_[req[r]];
+            SpaceRequest q;
+            q.self = u.d.id;
+            q.start = u.m.pos;
+            q.goal = u.goal;
+            q.start_heading = u.m.yaw;
+            q.speed = std::min(u.lp.max_speed, u.cohesion_speed);  // [port] fleet cohesion cap (3e38: none)
+            if (u.idle_drift) q.speed = std::max(q.speed, k.space_idle_movement_speed);  // #714: the getters' minimum
+            q.turn_rate = u.lp.turn_rate;
+            q.radius = u.d.radius;
+            q.layer = u.d.space_layer;
+            q.now = frame;
+            q.accel = u.lp.accel;      // OI tactical: speed-change operators
+            q.decel = u.lp.decel;
+            q.goal_facing = u.facing;  // OI tactical: facing mode (kNoFacing = none)
+            tf = owner_threat(u);      // §4.2: threat mode
+            q.threat_threshold = u.threat;
+            q.space_layer_type = u.d.space_layer_type;
+            q.threat = tf ? &tf : nullptr;
+            return q;
+        };
+        // One task per ship: its try 1 and then at once its retries (no ship waits for every other ship's try 1). Up to
+        // 64 requests (a typical tick) a ship's retries also run as parallel waves inside its task (nested), so the longest
+        // chain does not hold the tick while the other threads idle; more (a fleet-wide re-plan): every thread is busy
+        // with ships, no speculative tries. Each ship's result is its serial chain's (plan_space_path) either way.
+        constexpr size_t kShipsWaves = 64;
+        const ParallelFor* inner = req.size() <= kShipsWaves ? &pf : nullptr;
+        // Scheduling only: the pool hands out tasks in order, so the ships whose last plan ran every try (fell back to the
+        // static route, or found nothing) start first; their retry chains are the tick's longest and no longer start
+        // last on a busy pool. Each result goes to its own out[r], so the order changes no path.
+        std::vector<uint32_t> order(req.size());
+        {
+            uint32_t n = 0;
+            for (uint32_t r = 0; r < req.size(); ++r)
+                if (units_[req[r]].fallback || units_[req[r]].failed) order[n++] = r;
+            for (uint32_t r = 0; r < req.size(); ++r)
+                if (!(units_[req[r]].fallback || units_[req[r]].failed)) order[n++] = r;
+        }
         pf(static_cast<uint32_t>(req.size()), 1, [&](uint32_t b, uint32_t e) {
-            SpaceScratch sc;
-            for (uint32_t r = b; r < e; ++r) {
-                const Unit& u = units_[req[r]];
-                SpaceRequest q;
-                q.self = u.d.id;
-                q.start = u.m.pos;
-                q.goal = u.goal;
-                q.start_heading = u.m.yaw;
-                q.speed = std::min(u.lp.max_speed, u.cohesion_speed);  // [port] fleet cohesion cap (3e38: none)
-                if (u.idle_drift) q.speed = std::max(q.speed, k.space_idle_movement_speed);  // #714: the getters' minimum
-                q.turn_rate = u.lp.turn_rate;
-                q.radius = u.d.radius;
-                q.layer = u.d.space_layer;
-                q.now = frame;
-                q.accel = u.lp.accel;      // OI tactical: speed-change operators
-                q.decel = u.lp.decel;
-                q.goal_facing = u.facing;  // OI tactical: facing mode (kNoFacing = none)
-                const ThreatFn tf = owner_threat(u);  // §4.2: threat mode
-                q.threat_threshold = u.threat;
-                q.space_layer_type = u.d.space_layer_type;
-                q.threat = tf ? &tf : nullptr;
-                plan_space_path(space_, k, q, sc, out[r], &pf);  // retries in parallel, same result
+            for (uint32_t x = b; x < e; ++x) {
+                const uint32_t r = order[x];
+                ThreatFn tf;
+                const SpaceRequest q = make_req(r, tf);
+                plan_space_path(space_, k, q, thread_space_scratch(), out[r], inner);
             }
         });
         for (size_t r = 0; r < req.size(); ++r) {
@@ -118,7 +150,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         }
     }
     ALAMO_PROFILE_STEP(steps, "mov.space.follow");
-    tick_fighters(frame);  // FIGHTER_FLYING §2-§5 (serial, ascending id)
+    tick_fighters(frame, pf);  // FIGHTER_FLYING §2-§5 (serial, ascending id)
     ALAMO_PROFILE_STEP(steps, "mov.space.fighters");
 }
 
@@ -877,8 +909,22 @@ std::vector<uint32_t> MovementSystem::order_indices(const MoveOrder& order) cons
 }
 
 FighterSquad* MovementSystem::squad_ptr(ObjectId id) {
+    if (id >= 0 && static_cast<size_t>(id) < squad_row_.size()) {  // the table covers every squad id (reindex_squads)
+        const int32_t r = squad_row_[static_cast<size_t>(id)];
+        return r >= 0 ? &squads_[static_cast<size_t>(r)] : nullptr;
+    }
     auto it = std::lower_bound(squads_.begin(), squads_.end(), id, [](const FighterSquad& s, ObjectId v) { return s.id < v; });
     return it != squads_.end() && it->id == id ? &*it : nullptr;
+}
+
+void MovementSystem::reindex_squads() {
+    constexpr ObjectId kRowTable = ObjectId{1} << 22;  // limit: guard (larger ids take the binary search)
+    ObjectId top = -1;
+    for (const FighterSquad& s : squads_)
+        if (s.id >= 0 && s.id < kRowTable) top = std::max(top, s.id);
+    squad_row_.assign(static_cast<size_t>(top + 1), -1);
+    for (size_t r = 0; r < squads_.size(); ++r)
+        if (squads_[r].id >= 0 && squads_[r].id < kRowTable) squad_row_[static_cast<size_t>(squads_[r].id)] = static_cast<int32_t>(r);
 }
 
 FighterSquad* MovementSystem::fighter_squad(ObjectId id) { return squad_ptr(id); }
@@ -1007,14 +1053,31 @@ void MovementSystem::fighter_squad_estimates() {
     }
 }
 
-void MovementSystem::tick_fighters(uint32_t frame) {
+void MovementSystem::tick_fighters(uint32_t frame, const ParallelFor& pf) {
     bool any = false;
     for (const Unit& u : units_) any = any || is_fighter(u);
     if (!any) return;
     if (!fgrids_.built && space_.has_box()) fgrids_.build(space_.box_min(), space_.box_max());  // §5 build (0x4faf40)
     fighter_squad_estimates();
+    // Each fighter's avoid query as its step would ask it from its state now (fighter_step sets b.p from the unit's
+    // position first), answered in parallel. The serial steps take an answer only when their own query is the same bits.
+    if (favoid_) {
+        favoid_memo_.assign(units_.size(), FAvoidMemo{});
+        pf(static_cast<uint32_t>(units_.size()), 16, [&](uint32_t b, uint32_t e) {
+            for (uint32_t i = b; i < e; ++i) {
+                Unit& u = units_[i];
+                if (!is_fighter(u)) continue;
+                FAvoidMemo& m = favoid_memo_[i];
+                m.a = {u.m.pos.x, u.m.pos.y, u.z};  // b.p as fighter_step's first line sets it
+                f_avoid_args(u, m.a, m.c, m.h, m.b);
+                m.ret = favoid_(u.d.id, m.c, m.h, m.a, m.b, m.hit) ? 1 : 0;
+                m.valid = 1;
+            }
+        });
+    }
     for (Unit& u : units_)
         if (is_fighter(u)) fighter_step(u, frame);
+    favoid_memo_.clear();
     for (Unit& u : units_)
         if (is_fighter(u)) park_space(u, frame);  // [port] the occupancy track = the current position
 }
@@ -1065,20 +1128,42 @@ void MovementSystem::f_steer(Unit& u, F3 aim, float v, float& tb, float& thb, fl
 }
 
 // §3.5 avoid (0x5c8b70). Without the host hook (headless: no tactical tree) it returns false at once.
-bool MovementSystem::f_avoid(Unit& u, F3& aim, float& tb, float& thb, float& lb) {
-    if (!favoid_) return false;
-    FighterState& f = u.fs;
+void MovementSystem::f_avoid_args(Unit& u, F3 p, F3& centre, F3& half, F3& e) {
+    const FighterState& f = u.fs;
     const FighterKin k = fkin(u);
     float tl = 2.0f / (k.turn * kFighterDegToRad);
     if (fsquad(u) && &fleader(u) == &u) tl *= 2.0f;
     const float s = f3_length(f.b.v);
-    const F3 p = f.b.p;
     const F3 lo{p.x - s, p.y - s, p.z - s}, hi{p.x + s, p.y + s, p.z + s};
-    const F3 centre{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
-    const F3 half{std::fabs(hi.x - lo.x) * 0.5f, std::fabs(hi.y - lo.y) * 0.5f, std::fabs(hi.z - lo.z) * 0.5f};
-    const F3 e{tl * f.b.v.x + p.x, tl * f.b.v.y + p.y, tl * f.b.v.z + p.z};
+    centre = {(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
+    half = {std::fabs(hi.x - lo.x) * 0.5f, std::fabs(hi.y - lo.y) * 0.5f, std::fabs(hi.z - lo.z) * 0.5f};
+    e = {tl * f.b.v.x + p.x, tl * f.b.v.y + p.y, tl * f.b.v.z + p.z};
+}
+
+namespace {
+bool same_bits(const F3& x, const F3& y) {
+    return std::bit_cast<uint32_t>(x.x) == std::bit_cast<uint32_t>(y.x) && std::bit_cast<uint32_t>(x.y) == std::bit_cast<uint32_t>(y.y) &&
+           std::bit_cast<uint32_t>(x.z) == std::bit_cast<uint32_t>(y.z);
+}
+}  // namespace
+
+bool MovementSystem::f_avoid(Unit& u, F3& aim, float& tb, float& thb, float& lb) {
+    if (!favoid_) return false;
+    FighterState& f = u.fs;
+    const F3 p = f.b.p;
+    F3 centre, half, e;
+    f_avoid_args(u, p, centre, half, e);
     F3 hit;
-    if (favoid_(u.d.id, centre, half, p, e, hit)) {
+    bool avoided = false;
+    const size_t ui = static_cast<size_t>(&u - units_.data());
+    if (ui < favoid_memo_.size() && favoid_memo_[ui].valid && same_bits(favoid_memo_[ui].c, centre) &&
+        same_bits(favoid_memo_[ui].h, half) && same_bits(favoid_memo_[ui].a, p) && same_bits(favoid_memo_[ui].b, e)) {
+        avoided = favoid_memo_[ui].ret != 0;
+        hit = favoid_memo_[ui].hit;
+    } else {
+        avoided = favoid_(u.d.id, centre, half, p, e, hit);
+    }
+    if (avoided) {
         F3 away = f3_sub(p, hit);
         if (away == F3{}) away = {1.0f, 0.0f, 0.0f};
         f_steer(u, f3_add(away, p), favoid_speed(u), tb, thb, lb);  // avoid_speed()
@@ -1688,6 +1773,7 @@ bool MovementSystem::set_fighter_squad(const FighterSquadDesc& desc) {
         ns.id = desc.id;
         if (const Unit* l = unit_ptr(mem.front())) ns.dest = l->fs.dest;
         s = &*squads_.insert(it, std::move(ns));
+        reindex_squads();
     }
     for (ObjectId m : s->members)
         if (std::find(mem.begin(), mem.end(), m) == mem.end())
@@ -1732,6 +1818,7 @@ bool MovementSystem::remove_fighter_squad(ObjectId id) {
     fgrids_.dogfight.leave(id, s->dog);
     fgrids_.parking.leave(id, s->park);
     squads_.erase(squads_.begin() + (s - squads_.data()));
+    reindex_squads();
     fighter_removed(id);  // targets naming the container become dying
     return true;
 }

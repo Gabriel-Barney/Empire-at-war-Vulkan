@@ -3212,9 +3212,15 @@ bool BattleAi::can_build_now(int32_t player, int32_t type) {
     if (!b_->production_enabled() || type < 0) return false;
     const auto t = static_cast<objects::TypeIndex>(type);
     if (!type_buildable_now(t)) return false;
+    const BattleHangarGlue rules = b_->hangar_rules();
+    if (!rules.type_buildable(player, t) || !rules.type_priced(t)) return false;
     const objects::ObjectStore& st = mode_->primary();
-    for (const int32_t id : tactical_builders(player, type))
-        if (b_->hangar_rules().build_check(st, player, static_cast<objects::ObjectId>(id), t) == 0) return true;
+    const objects::GameObjectTypes& types = b_->catalog()->types();
+    const objects::ListTag& list_tag = b_->buildable_list_tag();
+    for (const objects::ObjectHandle h : st.owned_by(player)) {
+        if (!st.active(h) || types.get(st.type(h), list_tag).empty()) continue;
+        if (rules.build_check(st, player, st.id(h), t) == 0) return true;
+    }
     return false;
 }
 // --- end A2 tactical ---

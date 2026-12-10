@@ -640,7 +640,8 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
         // [port] any owner: only the Empire names a Faction_Super_Weapon (Death_Star) in shipped data.
         if (std::find(super_weapon_types_.begin(), super_weapon_types_.end(), store.type(h)) != super_weapon_types_.end())
             super_weapon = true;
-        if (spawned_.insert(id).second) {
+        if (const auto sp = std::lower_bound(spawned_.begin(), spawned_.end(), id); sp == spawned_.end() || *sp != id) {
+            spawned_.insert(sp, id);
             game_->object_spawned(static_cast<uint64_t>(id), sounds(types, store.type(h)), store.position(h));
             ++stats_.spawned;
         }
@@ -652,8 +653,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
         if (mute.hidden) hidden_.insert(static_cast<uint64_t>(id));
         else hidden_.erase(static_cast<uint64_t>(id));
         if (rv.hyperspace_departing(id)) continue;  // hyperspace states: the locomotor leaves the loops alone
-        const bool moving = battle.engine_moving(rv.movement_view(id).speed);
-        moving_[id] = moving;
+        const bool moving = battle.engine_moving(rv.movement_speed(id));
         game_->object_moving(static_cast<uint64_t>(id), moving);
     }
     if (!super_weapon && battle.lead_object() != objects::kNoObjectId) {  // the spawned super weapon (§4.8 lead object)
@@ -699,7 +699,6 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     for (const tactical::combat::DeathEvent& d : rv.deaths()) {
         const objects::ObjectHandle h = handle_of(d.id);
         if (!store.exists(h)) continue;
-        moving_.erase(static_cast<objects::ObjectId>(d.id));
         died.push_back(static_cast<objects::ObjectId>(d.id));
         combat = combat || store.owner(h) == local_player || owner_of(d.killer) == local_player;
     }
@@ -708,17 +707,19 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
     // Objects that left without dying (retreat / hyperspace out finished, silent removal): every attached instance
     // killed at once and the object forgotten; dead ones are forgotten too once gone from the battle.
     std::sort(live.begin(), live.end());
-    for (auto it = spawned_.begin(); it != spawned_.end();) {
-        if (std::binary_search(live.begin(), live.end(), *it)) {
-            ++it;
-            continue;
+    {
+        size_t keep = 0;
+        for (const objects::ObjectId sid : spawned_) {  // ascending, as before
+            if (std::binary_search(live.begin(), live.end(), sid)) {
+                spawned_[keep++] = sid;
+                continue;
+            }
+            game_->object_removed(static_cast<uint64_t>(sid));
+            if (std::find(died.begin(), died.end(), sid) == died.end()) ++stats_.removed;
+            inaudible_.erase(static_cast<uint64_t>(sid));
+            hidden_.erase(static_cast<uint64_t>(sid));
         }
-        game_->object_removed(static_cast<uint64_t>(*it));
-        if (std::find(died.begin(), died.end(), *it) == died.end()) ++stats_.removed;
-        moving_.erase(*it);
-        inaudible_.erase(static_cast<uint64_t>(*it));
-        hidden_.erase(static_cast<uint64_t>(*it));
-        it = spawned_.erase(it);
+        spawned_.resize(keep);
     }
     // §1.2 step 11: the 2D station-upgrade announcement for the local player (own / ally / enemy).
     for (; upgrades_seen_ < battle.station_upgrades().size(); ++upgrades_seen_) {
@@ -2005,7 +2006,6 @@ void GameAudioHost::battle_reset() {
     intro_frame_ = 0;
     have_serial_ = false;
     spawned_.clear();
-    moving_.clear();
     inaudible_.clear();
     hidden_.clear();
     battle_reported_ = false;

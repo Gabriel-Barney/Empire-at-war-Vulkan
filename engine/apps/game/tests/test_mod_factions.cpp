@@ -52,9 +52,9 @@ std::string make_types() {
                     " <Planet Name=\"MF_Planet\"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain></Planet>\n";
     s += ship("Star_Destroyer", "Empire", 3000);
     s += company("Imperial_Stormtrooper_Squad", "Empire", 100);
-    s += ship("MF_Cruiser", "Chiss", 1000, "<Squadron_Capacity>4</Squadron_Capacity>");
-    s += ship("MF_Frigate", "Chiss", 500, "<Squadron_Capacity>2</Squadron_Capacity>");
-    s += ship("MF_Corvette", "Chiss", 200, "<Squadron_Capacity>1</Squadron_Capacity>");
+    s += ship("MF_Cruiser", "Chiss", 1000, "<Squadron_Capacity>4</Squadron_Capacity><CategoryMask>Capital</CategoryMask>");
+    s += ship("MF_Frigate", "Chiss", 500, "<Squadron_Capacity>2</Squadron_Capacity><CategoryMask>Frigate | AntiFighter</CategoryMask>");
+    s += ship("MF_Corvette", "Chiss", 200, "<Squadron_Capacity>1</Squadron_Capacity><CategoryMask>Corvette</CategoryMask>");
     s += " <Squadron Name=\"MF_Squadron\"><Affiliation>Chiss</Affiliation><Build_Cost_Credits>100</Build_Cost_Credits></Squadron>\n";
     s += company("MF_Trooper_Company", "Chiss", 150);
     s += ship("Y_B", "Yevetha", 300);
@@ -70,7 +70,7 @@ std::string make_types() {
     s += ship("Y_Station", "Yevetha", 40, "", 1, 0);
     s += " <SpaceUnit Name=\"Y_Slow\"><Max_Speed>2</Max_Speed><Tech_Level>1</Tech_Level><Affiliation>Yevetha</Affiliation>"
          "<Build_Cost_Credits>10</Build_Cost_Credits></SpaceUnit>\n";
-    s += ship("Y_Chiss_Ship", "Chiss", 20);
+    s += ship("Y_Chiss_Ship", "Chiss", 20, "<CategoryMask>Fighter</CategoryMask>");  // bench_ship_fleet: a craft, never a ship
     s += company("Y_G1", "Yevetha", 200);
     s += company("Y_G2", "Yevetha", 100);
     // q6 buy list (SKIRMISH_SETUP §2.7): Hapan types, in this order (type index = type-manager order).
@@ -245,6 +245,20 @@ void test_synthetic() {
     // Rebel: no list in the data, none of the base-game names defined, no affiliated type.
     CHECK(game::default_skirmish_fleet(d, "Rebel").empty());
     CHECK(game::data_fallback_forces(d.rules, d.types, "Nobody", true).empty());
+    // bench_ship_fleet: 1 capital : 3 frigates : 6 corvettes, mixed in that pattern; the Fighter ship and the squadron never.
+    {
+        const Names ten = game::bench_ship_fleet(d.rules, d.types, "Chiss", 10);
+        CHECK((ten == Names{"MF_Cruiser", "MF_Frigate", "MF_Frigate", "MF_Frigate", "MF_Corvette", "MF_Corvette", "MF_Corvette",
+                            "MF_Corvette", "MF_Corvette", "MF_Corvette"}));
+        const Names some = game::bench_ship_fleet(d.rules, d.types, "Chiss", 23);
+        CHECK(some.size() == 23);
+        CHECK(std::count(some.begin(), some.end(), "MF_Cruiser") == 3);  // floor shares 2 / 6 / 13, the remainder from the capitals on
+        CHECK(std::count(some.begin(), some.end(), "MF_Frigate") == 7);
+        CHECK(std::count(some.begin(), some.end(), "MF_Corvette") == 13);
+        CHECK(std::count(some.begin(), some.end(), "Y_Chiss_Ship") == 0);
+        CHECK(game::bench_ship_fleet(d.rules, d.types, "Yevetha", 5).empty());  // no categories: no ships
+        CHECK(game::bench_ship_fleet(d.rules, d.types, "Chiss", 0).empty());
+    }
 
     // The skirmish galaxy for two mod factions (space and land).
     game::SkirmishSetup s;

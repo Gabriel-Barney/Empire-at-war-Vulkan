@@ -13,6 +13,7 @@
 #define ALAMO_ABILITY_LEDGER(SAVED, REBUILT, DERIVED, CHECKED) \
     SAVED(anim_plays_, unhashed) \
     REBUILT(host_, "host callbacks (set_host)") \
+    DERIVED(slot_by_id_, "find()'s index-by-id table, rebuilt by read()") \
     REBUILT(specific_faction_, "s78n t04: resolved by set_host from the type data") \
     DERIVED(rng_, "the synced random stream bound by the battle (its state is saved by the battle)") \
     SAVED(spawns_, unhashed) \

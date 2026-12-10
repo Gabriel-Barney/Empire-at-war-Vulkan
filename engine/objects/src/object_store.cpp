@@ -1,3 +1,4 @@
+#include <atomic>
 #include "alamo/objects/object_store.hpp"
 
 #include "alamo/objects/type_remap.hpp"
@@ -22,6 +23,7 @@ ObjectStore::ObjectStore(ModeKind mode, StoreKind kind, const GameObjectTypes& t
 }
 
 uint32_t ObjectStore::alloc_slot() {
+    stamp_ = next_stamp();
     if (!free_.empty()) {
         const uint32_t s = free_.back();
         free_.pop_back();
@@ -61,6 +63,11 @@ bool ObjectStore::exists(ObjectHandle h) const {
     return h && s < gen_.size() && used_[s] && gen_[s] == h.generation();
 }
 
+uint64_t ObjectStore::next_stamp() {
+    static std::atomic<uint64_t> n{0};
+    return n.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 bool ObjectStore::alive(ObjectHandle h) const { return exists(h) && !(flags_[h.slot()] & kFlagDead); }
 
 void ObjectStore::init_behavior(uint32_t slot, uint32_t index, bool map_init) {
@@ -82,6 +89,7 @@ void ObjectStore::init_behavior(uint32_t slot, uint32_t index, bool map_init) {
 }
 
 void ObjectStore::attach(uint32_t slot, BehaviorTypeId id, const BehaviorService& svc, bool defer_init) {
+    stamp_ = next_stamp();
     if (id == kNoBehavior || id >= kBehaviorTypeCount || behaviors_[slot].size() >= 0xFF) return;  // unknown
     const bool first = behavior_index_[slot][id] == 0xFF;
     const auto idx = static_cast<uint32_t>(behaviors_[slot].size());
@@ -108,6 +116,7 @@ void ObjectStore::attach(uint32_t slot, BehaviorTypeId id, const BehaviorService
 }
 
 ObjectHandle ObjectStore::create(const SpawnParams& p) {
+    stamp_ = next_stamp();
     const uint32_t s = alloc_slot();
     used_[s] = 1;
     const ObjectHandle h = ObjectHandle::make(s, gen_[s]);
@@ -166,6 +175,7 @@ bool ObjectStore::add_behavior(ObjectHandle h, BehaviorTypeId id) {
 
 bool ObjectStore::remove_behavior(ObjectHandle h, uint32_t index) {
     if (!exists(h)) return false;
+    stamp_ = next_stamp();
     const uint32_t s = h.slot();
     auto& list = behaviors_[s];
     if (index >= list.size()) return false;
@@ -293,7 +303,11 @@ void ObjectStore::set_health(ObjectHandle h, float health) {
     if (exists(h)) health_[h.slot()] = health;
 }
 void ObjectStore::set_flag(ObjectHandle h, uint8_t flag) {
-    if (exists(h)) flags_[h.slot()] = static_cast<uint8_t>(flags_[h.slot()] | (flag & ~kFlagDead));
+    if (!exists(h)) return;
+    const auto v = static_cast<uint8_t>(flags_[h.slot()] | (flag & ~kFlagDead));
+    if (v == flags_[h.slot()]) return;
+    flags_[h.slot()] = v;
+    stamp_ = next_stamp();
 }
 
 bool ObjectStore::set_owner(ObjectHandle h, int32_t owner) {
@@ -310,6 +324,7 @@ bool ObjectStore::set_owner(ObjectHandle h, int32_t owner) {
         }
     }
     owner_[s] = owner;
+    stamp_ = next_stamp();
     const size_t n = static_cast<size_t>(static_cast<int64_t>(owner) + 1);
     if (by_owner_.size() <= n) by_owner_.resize(n + 1);
     by_owner_[n].push_back(h);
@@ -322,6 +337,7 @@ ObjectHandle ObjectStore::find(ObjectId id) const {
 }
 
 bool ObjectStore::destroy(ObjectHandle h) {
+    stamp_ = next_stamp();
     if (!alive(h)) return false;
     const uint32_t s = h.slot();
     if (parent_mode_id_[s] != kNoObjectId && on_parent_mode_death) on_parent_mode_death(*this, h);
@@ -331,6 +347,7 @@ bool ObjectStore::destroy(ObjectHandle h) {
 }
 
 void ObjectStore::remove_object(uint32_t slot) {
+    stamp_ = next_stamp();
     const ObjectHandle h = ObjectHandle::make(slot, gen_[slot]);
     // Scrub references in every other object, newest first; attached children die (cascade,
     // appended to the pending list and flushed in this same flush).
@@ -361,6 +378,7 @@ void ObjectStore::remove_object(uint32_t slot) {
 
 
 void ObjectStore::flush() {
+    stamp_ = next_stamp();
     if (pending_.empty()) return;
     // Index loop: cascaded kills append to pending_ and are flushed in the same pass (in order).
     for (size_t i = 0; i < pending_.size(); ++i) {
@@ -602,6 +620,7 @@ void ObjectStore::write(ByteWriter& w) const {
 }
 
 bool ObjectStore::read(ByteReader& r) {
+    stamp_ = next_stamp();
     const uint32_t version = r.u32();
     if (!r.ok() || !save_version_current("objects (ObjectStore)", version, {kSaveVersion})) return false;
     const uint8_t saved_mode = r.u8(), saved_kind = r.u8();
@@ -805,6 +824,7 @@ bool ObjectStore::read(ByteReader& r) {
     by_id_ = std::move(t.by_id_);
     delayed_ = std::move(t.delayed_);
     pending_ = std::move(t.pending_);
+    stamp_ = next_stamp();  // the loaded state is new
     last_frame_ = t.last_frame_;
     attach_draws_ = t.attach_draws_;
     ids_->set_next(next_id);

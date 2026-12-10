@@ -440,6 +440,7 @@ bool AbilitySystem::read(ByteReader& r) {
     spawn_serial_ = spawn_serial;
     direct_ctx_ = direct_ctx;
     objs_ = std::move(objs);
+    reindex_from(0);
     spawns_ = std::move(spawns);
     mines_ = std::move(mines);
     player_entries_ = std::move(player_entries);
@@ -607,6 +608,7 @@ bool SpaceFieldIndex::read(ByteReader& r) {
     }
     if (!r.ok() || !r.done()) return false;
     fields_ = std::move(fields);
+    rebuild_grid();
     return true;
 }
 

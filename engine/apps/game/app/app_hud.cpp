@@ -121,20 +121,15 @@ std::string App::representative_icon(std::span<const objects::ObjectHandle> unit
     return pick == objects::kNone ? std::string() : ui_.hud_types[pick].icon_name;
 }
 
-void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out) const {
+void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out, uint32_t vis_mask,
+                       std::span<const uint32_t> orbit_fleets) const {
     const objects::ObjectStore& st = g.store();
     const galactic::PlanetState& ps = g.planets()[row];
     auto icon = [this](objects::TypeIndex t) { return type_icon(t); };
     auto is_hero = [this](objects::TypeIndex t) { return t < ui_.hud_types.size() && ui_.hud_types[t].is_hero; };
-    // GRC 2 / REMAINING_GAPS §6.3 (can_see_planet_info for the local player): other players' forces show only as far as
-    // the planet's visibility allows - fleet stacks with FleetPresence (one stack per owner unless NumFleets), their
-    // size and heroes with FleetContents, the stack's representative icon with FleetContents or MostPowerfulShip, land
-    // stacks with NumGroundCompanies, the garrison icon and land heroes with GroundCompanyContents. Own and allied
-    // objects are always shown [port]. [port: Minor/MajorStealthHeroes not applied - which heroes are minor or major
-    // stealth heroes is not traced (STRATEGIC_GAPS); an all-stealthed enemy fleet stays hidden as before.]
     using PI = galactic::GalacticSim::PlanetInfo;
     const int32_t me = local_player();
-    auto see = [&](PI what) { return g.can_see_planet_info(me, row, what); };
+    auto see = [&](PI what) { return g.can_see_planet_info_masked(me, row, what, vis_mask); };
     const bool fleet_presence = see(PI::FleetPresence), fleet_contents = see(PI::FleetContents);
     const bool ground_count = see(PI::NumGroundCompanies), ground_contents = see(PI::GroundCompanyContents);
     const bool num_fleets = see(PI::NumFleets), most_powerful = see(PI::MostPowerfulShip);
@@ -169,20 +164,16 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
     if (best_t != objects::kNone) out.garrison_icon = icon(best_t);
     // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q2): the name label's class from the live ground structures, when the local player
     // sees the ground base info (0x50b840); else class 0.
-    if (g.can_see_groundbase_info(me, row)) {
+    if (see(PI::GroundBaseLevel)) {
         size_t n = 0;
         for (const objects::ObjectHandle h : ps.structures) n += st.alive(h) ? 1u : 0u;
         out.label_class = ui::planet_label_class(n, hud_consts_.medium_planet_structures, hud_consts_.large_planet_structures);
     }
-    // GALAXY_MAP_PRESENTATION §1.3 / §1.4: one button per orbiting fleet - unit count, the representative unit's icon,
-    // stealth (every unit galactic-stealthed) / raid (ConflictManager::raid_force) badges, enemy flag; the fleet's own
-    // orbit slot comes from the sim (FleetState::slot, playtest 3 t07; -1 = first free; the ui moves enemy fleets to
-    // slot 0 when the orbit is not the local player's). A stealthed enemy fleet is not shown.
-    // #1151 (0x3e85e5..0x3e86e8 [H]): the own-orbit layout only when no visible non-empty fleet in orbit is another player's
-    // (allies too) and the orbit controller (0x3f9270) is the local player.
     bool foreign_visible = false;
-    for (const galactic::FleetState& fl : g.fleets()) {
-        if (!fl.alive || fl.planet != row || fl.owner == me || foreign_visible) continue;
+    const auto fleets = g.fleets();
+    for (const uint32_t fi : orbit_fleets) {
+        const galactic::FleetState& fl = fleets[fi];
+        if (fl.owner == me || foreign_visible) continue;
         for (const objects::ObjectHandle m : fl.contents)
             if (st.alive(m) && !g.hidden(m)) {
                 foreign_visible = true;
@@ -234,8 +225,9 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
     Merged slot0;
     std::vector<uint32_t> slot0_others;
     std::string_view slot0_name;
-    for (const galactic::FleetState& fl : g.fleets()) {
-        if (!fl.alive || fl.planet != row || fl.contents.empty()) continue;
+    for (const uint32_t fi : orbit_fleets) {
+        const galactic::FleetState& fl = fleets[fi];
+        if (fl.contents.empty()) continue;
         const bool own = friendly(fl.owner);
         if (fl.owner == me && fl.slot == 0 && !fl.moving) {
             std::vector<objects::ObjectHandle> live;
@@ -739,77 +731,100 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     if (g) scan.emplace(*g);
     f.view = ui::make_view(gview_.camera_params(w, h), w, h);
     f.objectives_open = story_present_.objectives_shown();  // ENABLE_OBJECTIVE_DISPLAY
-    planets.clear();
-    for (const render::GalacticPlanetSnap& p : gview_.frame().planets) {
-        if (!(p.flags & render::kGalPlanet) || (p.flags & render::kGalHidden) || p.id == objects::kNoObjectId) continue;
-        ui::GalacticPlanetInfo i;
-        i.planet = static_cast<uint32_t>(p.id);
-        i.position = {p.position.x, p.position.y, p.position.z};
-        i.radius = gview_.planet_radius(p.type);
-        std::string row = g && p.row < g->map().planets.name.size() ? g->map().planets.name[p.row] : std::string();
-        // Display name: the planet type's Text_ID in MasterTextFile, else the row name.
-        const std::u16string* txt = nullptr;
-        if (p.type != objects::kNone && p.type < data_.types.size())
-            if (const std::string_view id = data_.types.get_string(p.type, "Text_ID"); !id.empty()) txt = ui_.text.find(id);
-        i.name = txt ? ui::utf16_to_utf32(*txt) : ui::utf8_to_utf32(row);
-        auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-        i.owner_color = {to8(p.team_color.x), to8(p.team_color.y), to8(p.team_color.z), 255};
-        // #1025 (0x3ea1b0 / 0x3e8a80 [H]): the map colour (name, value, ring, pips, radar blip) and the selected planet's
-        // readout = the faction colour lookup 0x33e340 (<Color>, or the #468 simplified colours) of the owner the local
-        // player sees (GalacticSim::map_owner), else the Neutral faction's. The palette colour stays the fallback when
-        // the table has no such faction.
-        if (g && p.row < g->planets().size()) {
-            const int32_t own = g->planets()[p.row].owner;
-            const int32_t fx = own >= 0 ? galactic_faction_icon(*g, own) : -1;
-            i.owner_color = faction_rgba(*g, g->map_owner(local_player(), p.row), false, i.owner_color);
-            // GALACTIC_DIALOGS §5.3: the allegiance emblem index (0 rebel, 1 empire, 2 underworld, 3 pirate, 4 hutt; the
-            // faction-icon order above swaps pirate / underworld); neutral or unowned -> none.
-            static constexpr int32_t kAllegiance[] = {0, 1, 3, 2, 4};
-            if (fx >= 0 && g->players()[static_cast<size_t>(own)].faction != g->rules().neutral_faction())
-                i.allegiance = kAllegiance[fx];
-        }
-        // Fog (render apply_galactic_fog: kGalFogged), garrison / hero icons and the fleet / land-force stacks.
-        i.fogged = (p.flags & render::kGalFogged) != 0;
-        if (g && p.row < g->planets().size()) planet_icons(*g, p.row, i);
-        i.political_control = p.control;
-        i.space_level = p.starbase_level > 0 ? p.starbase_level : -1;
-        i.ground_level = p.ground_level > 0 ? p.ground_level : -1;
-        // ui4 t10 (GALAXY_MAP_PRESENTATION §1.7): the pip rows' lengths - the planet type's Max_Space_Base (0x372780) and
-        // Special_Structures_Land (0x372740) [port: the per-planet overrides of planet data +0x230 / +0x238 are not kept].
-        if (g && p.row < g->planets().size() && g->planets()[p.row].type < g->rules().types.size()) {
-            const galactic::TypeInfo& pt = g->rules().types[g->planets()[p.row].type];
-            i.space_max = std::min(pt.max_space_base, 5);
-            i.ground_max = std::min(pt.ground_structure_slots, 9);
-        }
-        i.conflict = (p.flags & render::kGalInBattle) != 0;
-        // ui4 t03 [port]: weather / ability icons from the planet type (b_filters2), the status icons and the corruption line.
-        if (p.type != objects::kNone && p.type < data_.types.size()) {
-            i.weather_icon = std::string(data_.types.get_string(p.type, "Encyclopedia_Weather_Icon"));
-            i.ability_icon = std::string(data_.types.get_string(p.type, "Planet_Ability_Icon"));
-        }
-        if (g && p.row < g->planets().size()) planet_status(*g, p.row, i);
-        if (g && p.row < g->planets().size()) {  // OI host: REMAINING_GAPS §6.3 display gates for the local player
-            i.starbase_info = g->can_see_starbase_info(local_player(), p.row);
-            i.groundbase_info = g->can_see_groundbase_info(local_player(), p.row);
-            // GRC 2: the ui gets only what the local player can see.
-            if (!i.starbase_info) i.space_level = -1;
-            if (!i.groundbase_info) i.ground_level = -1;
-            if (!g->can_see_planet_info(local_player(), p.row, galactic::GalacticSim::PlanetInfo::PoliticalControl))
-                i.political_control = -1.0f;
-            // Text_Planetary_Income (GALACTIC_DIALOGS §5.3), behind the same gate as the planet tooltips: #1031 (0x3e8a80 /
-            // 0x3f9610 [H]) "$ %d" of Planet_Income(P, gross 0) now, read-only (planet_income_net_preview), else the base value.
-            {
-                const galactic::PlanetState& ps0 = g->planets()[p.row];
-                // §1.7 g_planet_value without the income visibility: the planet base value.
-                if (ps0.type < g->rules().types.size()) i.credits = ps0.destroyed ? g->rules().types[ps0.type].destroyed_credit_value : ps0.base_value;
-            }
-            if (!i.fogged && g->can_see_planet_info(local_player(), p.row, galactic::GalacticSim::PlanetInfo::CreditIncome)) {
-                i.income = static_cast<int64_t>(std::lround(g->planet_income_net_preview(p.row)));
-                // §1.7 g_planet_value with the income visibility (0x50b2a0): the same Planet_Income.
-                i.credits = static_cast<int32_t>(std::max<int64_t>(0, i.income));
+    const bool simp_colors = simplified_colors_now();
+    const uint32_t sel_fleet = !orders_.selection().empty() ? orders_.selection().front() : 0u;
+    const uint64_t gframe = g ? g->frame() : UINT64_MAX;
+    const int32_t me = local_player();
+    const size_t snap_n = gview_.frame().planets.size();
+    const bool cache_hit = g && gal_hud_cache_.sim == g && gal_hud_cache_.frame == gframe && gal_hud_cache_.local_player == me &&
+                           gal_hud_cache_.selected_fleet == sel_fleet && gal_hud_cache_.snap_planets == snap_n &&
+                           gal_hud_cache_.hero_filter == hero_filter_ && gal_hud_cache_.simplified_colors == simp_colors;
+    if (cache_hit) {
+        planets = gal_hud_cache_.planets;
+    } else {
+        planets.clear();
+        planets.reserve(snap_n);
+        std::vector<uint32_t> vis_masks;
+        std::vector<std::vector<uint32_t>> fleets_by_planet;
+        if (g) {
+            g->all_visibility_masks(me, vis_masks);
+            fleets_by_planet.resize(g->planets().size());
+            const auto fleets = g->fleets();
+            for (size_t fi = 0; fi < fleets.size(); ++fi) {
+                const galactic::FleetState& fl = fleets[fi];
+                if (fl.alive && fl.planet < fleets_by_planet.size()) fleets_by_planet[fl.planet].push_back(static_cast<uint32_t>(fi));
             }
         }
-        planets.push_back(std::move(i));
+        for (const render::GalacticPlanetSnap& p : gview_.frame().planets) {
+            if (!(p.flags & render::kGalPlanet) || (p.flags & render::kGalHidden) || p.id == objects::kNoObjectId) continue;
+            ui::GalacticPlanetInfo i;
+            i.planet = static_cast<uint32_t>(p.id);
+            i.position = {p.position.x, p.position.y, p.position.z};
+            i.radius = gview_.planet_radius(p.type);
+            std::string row = g && p.row < g->map().planets.name.size() ? g->map().planets.name[p.row] : std::string();
+            const std::u16string* txt = nullptr;
+            if (p.type != objects::kNone && p.type < data_.types.size())
+                if (const std::string_view id = data_.types.get_string(p.type, "Text_ID"); !id.empty()) txt = ui_.text.find(id);
+            i.name = txt ? ui::utf16_to_utf32(*txt) : ui::utf8_to_utf32(row);
+            auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+            i.owner_color = {to8(p.team_color.x), to8(p.team_color.y), to8(p.team_color.z), 255};
+            const uint32_t vm = g && p.row < vis_masks.size() ? vis_masks[p.row] : 0u;
+            if (g && p.row < g->planets().size()) {
+                const int32_t own = g->planets()[p.row].owner;
+                const int32_t fx = own >= 0 ? galactic_faction_icon(*g, own) : -1;
+                i.owner_color = faction_rgba(*g, g->map_owner_masked(me, p.row, vm), false, i.owner_color);
+                static constexpr int32_t kAllegiance[] = {0, 1, 3, 2, 4};
+                if (fx >= 0 && g->players()[static_cast<size_t>(own)].faction != g->rules().neutral_faction())
+                    i.allegiance = kAllegiance[fx];
+            }
+            i.fogged = (p.flags & render::kGalFogged) != 0;
+            if (g && p.row < g->planets().size()) planet_icons(*g, p.row, i, vm, fleets_by_planet[p.row]);
+            i.political_control = p.control;
+            i.space_level = p.starbase_level > 0 ? p.starbase_level : -1;
+            i.ground_level = p.ground_level > 0 ? p.ground_level : -1;
+            if (g && p.row < g->planets().size() && g->planets()[p.row].type < g->rules().types.size()) {
+                const galactic::TypeInfo& pt = g->rules().types[g->planets()[p.row].type];
+                i.space_max = std::min(pt.max_space_base, 5);
+                i.ground_max = std::min(pt.ground_structure_slots, 9);
+            }
+            i.conflict = (p.flags & render::kGalInBattle) != 0;
+            if (p.type != objects::kNone && p.type < data_.types.size()) {
+                i.weather_icon = std::string(data_.types.get_string(p.type, "Encyclopedia_Weather_Icon"));
+                i.ability_icon = std::string(data_.types.get_string(p.type, "Planet_Ability_Icon"));
+            }
+            if (g && p.row < g->planets().size()) planet_status(*g, p.row, i);
+            if (g && p.row < g->planets().size()) {
+                using PI = galactic::GalacticSim::PlanetInfo;
+                i.starbase_info = g->can_see_planet_info_masked(me, p.row, PI::StarbaseLevel, vm);
+                i.groundbase_info = g->can_see_planet_info_masked(me, p.row, PI::GroundBaseLevel, vm);
+                if (!i.starbase_info) i.space_level = -1;
+                if (!i.groundbase_info) i.ground_level = -1;
+                if (!g->can_see_planet_info_masked(me, p.row, PI::PoliticalControl, vm))
+                    i.political_control = -1.0f;
+                {
+                    const galactic::PlanetState& ps0 = g->planets()[p.row];
+                    if (ps0.type < g->rules().types.size()) i.credits = ps0.destroyed ? g->rules().types[ps0.type].destroyed_credit_value : ps0.base_value;
+                }
+                if (!i.fogged && g->can_see_planet_info_masked(me, p.row, PI::CreditIncome, vm)) {
+                    i.income = static_cast<int64_t>(std::lround(g->planet_income_net_preview(p.row)));
+                    i.credits = static_cast<int32_t>(std::max<int64_t>(0, i.income));
+                }
+            }
+            planets.push_back(std::move(i));
+        }
+        if (g) {
+            gal_hud_cache_.sim = g;
+            gal_hud_cache_.frame = gframe;
+            gal_hud_cache_.local_player = me;
+            gal_hud_cache_.selected_fleet = sel_fleet;
+            gal_hud_cache_.snap_planets = snap_n;
+            gal_hud_cache_.hero_filter = hero_filter_;
+            gal_hud_cache_.simplified_colors = simp_colors;
+            gal_hud_cache_.planets = planets;
+            gal_hud_cache_.pop = g->population_used(me);
+            gal_hud_cache_.pop_cap = g->population_capacity(me);
+            gal_hud_cache_.income = static_cast<int64_t>(std::lround(g->player_income_preview(me)));
+        }
     }
     hero_filter_ = (ui_.galactic_hud.filter_bits() & ui::kFilterHero) != 0;  // read by planet_icons next frame
     f.planets = planets;
@@ -827,9 +842,9 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
         f.tech = g->players()[static_cast<size_t>(local_player())].tech_level;
         // ui ask 7: population used / capacity. #1031 (0x3e8a80 [H]): Text_Day_Credits = "$ %d" of round(Player_Income(local,
         // consume 0)), the next cycle's income (already non-zero on day 1), not the last payment.
-        f.pop = g->population_used(local_player()) + (paused ? paused->population : 0);
-        f.pop_cap = g->population_capacity(local_player());
-        f.income = static_cast<int64_t>(std::lround(g->player_income_preview(local_player())));
+        f.pop = gal_hud_cache_.pop + (paused ? paused->population : 0);
+        f.pop_cap = gal_hud_cache_.pop_cap;
+        f.income = gal_hud_cache_.income;
         // HUD_GAPS §4: the day pips = the fiscal-cycle timer (mode frame - cycle start) / round(30 x Fiscal_Cycle_Time).
         f.cycle_fraction = galactic_cycle_fraction(*g);
         f.day_pip_flash = true;
@@ -1219,7 +1234,7 @@ void App::build_tactical_hud() {
         const float flicker = static_cast<float>(drag_flicker_seed_ >> 8) / 16777216.0f * ui::kDragBoxFlickerMax;
         hf.drag_colors = ui::drag_box_colors(box, flicker);
     }
-    std::vector<ui::HudUnit> units;
+    std::vector<ui::HudUnit>& units = hud_units_;  // built in place (hud_units(); its capacity kept between frames)
     const std::vector<uint32_t> sel = orders_.selection();
     // ui asks 3 / 4: the bracket radius from the model's bounding sphere x scale; one unit icon per squadron / unit.
     ui::hud_units_from_frame(bview_.frame(), sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
@@ -1260,12 +1275,17 @@ void App::build_tactical_hud() {
         v.consts = &hud_consts_;
         // #1058: the local player's Ctrl+N groups (SimHost::control_group, sorted ids). An object in several groups shows
         // the first in key order 1..9, 0 [port: retail keeps one byte, the last assigned].
+        // Only the non-empty groups, in key order, looked up once per build; none: no callback (every unit's group -1).
+        hud_groups_.clear();
         if (session_ && local_player() >= 0)
-            v.control_group = [&host = session_->host(), me = static_cast<uint8_t>(local_player())](uint32_t id) -> int8_t {
-                for (const uint8_t g : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0}) {
-                    const std::vector<objects::ObjectId>& ids = host.control_group(me, g);
-                    if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return static_cast<int8_t>(g);
-                }
+            for (const uint8_t g : std::array<uint8_t, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 0})
+                if (const std::vector<objects::ObjectId>& ids = session_->host().control_group(static_cast<uint8_t>(local_player()), g);
+                    !ids.empty())
+                    hud_groups_.push_back({g, &ids});
+        if (!hud_groups_.empty())
+            v.control_group = [this](uint32_t id) -> int8_t {
+                for (const auto& [g, ids] : hud_groups_)
+                    if (std::binary_search(ids->begin(), ids->end(), static_cast<objects::ObjectId>(id))) return static_cast<int8_t>(g);
                 return -1;
             };
         // [port: Gabriel 2026-12-04] #157: an object's galactic unit (its battle participant's) name, the player's own
@@ -1438,7 +1458,7 @@ void App::build_tactical_hud() {
     hf.reticles = &reticles_;
     hf.images = &hud_images_;
     hf.fleet_preview = fleet_goals_;  // [port: Gabriel] #179 move preview circles
-    hud_units_ = units;
+    // hud_units_ (units) holds the build's units for hud_units()
     // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_tactical (the HUD's own component), only while it plays.
     hf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;
     hf.advisor_alpha = advisor_movie_.alpha();

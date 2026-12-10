@@ -334,6 +334,8 @@ void build_galactic_snapshot(const galactic::GalacticSim& sim, uint64_t tick, co
         for (uint32_t k = 0; k < p.orbit.size(); ++k)
             if (p.orbit[k] < slot.size()) slot[p.orbit[k]] = k;
     // Fleets, fleet order, then ascending id.
+    std::vector<uint8_t> fleet_vis;
+    sim.all_fleet_visible_to_local(fleet_vis);
     out.fleets.clear();
     for (uint32_t fi = 0; fi < fleets.size(); ++fi) {
         const galactic::FleetState& f = fleets[fi];
@@ -370,7 +372,7 @@ void build_galactic_snapshot(const galactic::GalacticSim& sim, uint64_t tick, co
         if (f.moving) o.flags |= kGalFleetMoving;
         if (types.valid(o.model_type)) o.flags |= kGalFleetDrawable;
         if (ships > 0 && stealthed == ships) o.flags |= kGalFleetStealthed;
-        if (!sim.fleet_visible_to_local(fi)) o.flags |= kGalFleetHidden;  // mcx4 t14
+        if (fi < fleet_vis.size() && !fleet_vis[fi]) o.flags |= kGalFleetHidden;  // mcx4 t14
         out.fleets.push_back(o);
     }
     std::sort(out.fleets.begin(), out.fleets.end(), [](const GalacticFleetSnap& a, const GalacticFleetSnap& b) { return a.id < b.id; });
@@ -428,10 +430,15 @@ void apply_galactic_route_owners(GalacticSnapshot& snap, std::span<const uint8_t
 void apply_galactic_route_owners(const galactic::GalacticSim& sim, int32_t player, GalacticSnapshot& snap,
                                  std::vector<int32_t>& remembered) {
     if (player < 0) return;
+    std::vector<uint32_t> masks;
+    sim.all_visibility_masks(player, masks);
     std::vector<uint8_t> seen(snap.planets.size(), 0);
     const galactic::GalacticSim::QueryScan scan(sim);  // one auto-spy holder scan for every planet (TR frame time)
     for (size_t i = 0; i < snap.planets.size(); ++i)
-        if (snap.planets[i].flags & kGalPlanet) seen[i] = sim.can_see_planet_owner(player, static_cast<PlanetIndex>(i)) ? 1 : 0;
+        if (snap.planets[i].flags & kGalPlanet) {
+            const uint32_t vm = i < masks.size() ? masks[i] : 0u;
+            seen[i] = sim.can_see_planet_owner_masked(player, static_cast<PlanetIndex>(i), vm) ? 1 : 0;
+        }
     apply_galactic_route_owners(snap, seen, remembered);
 }
 

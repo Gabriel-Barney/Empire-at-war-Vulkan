@@ -12,8 +12,10 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
@@ -72,6 +74,11 @@ private:
 
     const FileProvider* files_;
     GameSampleConfig cfg_;
+    // exists() answers by (bus, lower-case file): the files and archives do not change while this object lives, and a
+    // fleet battle starts thousands of sounds a second (each a VFS walk and archive probes uncached). Guarded: backends
+    // may ask from their own threads.
+    mutable std::mutex exists_mutex_;
+    mutable std::unordered_map<std::string, bool> exists_cache_;
     std::vector<std::unique_ptr<meg::Archive>> archives_;
     std::vector<std::string> warnings_;
 };

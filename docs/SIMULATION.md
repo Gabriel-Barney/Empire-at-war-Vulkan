@@ -107,8 +107,10 @@ the work. Sim / render overlap is not done.
 
 `alamo/jobs/job_system.hpp`, `topology.hpp`. Everything here is scheduling only and golden-neutral.
 
-- **Pool:** one worker per physical core on the performance cores (highest `EfficiencyClass`) of the largest last-level
-  cache domain (then the larger L3), minus the sim thread and a reserved AI-thread slot. Workers are kept on the pool's
+- **Pool:** one worker per logical processor (SMT siblings included) of the performance cores (highest
+  `EfficiencyClass`) of the largest last-level cache domain (then the larger L3), minus the sim thread and a reserved
+  AI-thread slot. The space planner's re-plan waves keep every worker busy, so the second hardware thread per core pays
+  (fleet bench 2026-12-10: worst tick -35%, mean -5%). Workers are kept on the pool's
   cores only when they fit; `ALAMO_JOBS_CPUSETS=0` turns that off.
 - **Background-only workers (#127):** on a hybrid CPU, the automatic pool adds one worker per E-core that takes
   `Priority::Background` jobs only (never critical or AI work, also while it waits), outside the background cap.

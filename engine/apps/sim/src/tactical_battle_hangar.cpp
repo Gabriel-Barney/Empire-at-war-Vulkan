@@ -577,6 +577,7 @@ objects::ObjectId TacticalBattle::hg_spawn_squadron(TacticalMode& mode, int32_t 
             ct.squad_type = static_cast<uint32_t>(type);  // S7 fighters: Squadron_Formation_Error_Tolerance
             ci = static_cast<uint32_t>(containers_.size());
             containers_.push_back(ct);
+            note_container(containers_.size() - 1);
             ++stats_.containers;
         }
     }

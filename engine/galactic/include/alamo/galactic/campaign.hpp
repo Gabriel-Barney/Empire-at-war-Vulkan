@@ -612,6 +612,8 @@ public:
     // only: reads sim state, writes nothing, outside the CRC. True for the local player's own fleets and with no local
     // player; false for a dead fleet.
     bool fleet_visible_to_local(uint32_t fleet) const;
+    // Batch form of fleet_visible_to_local for every fleet index: identical result, collects revealers once.
+    void all_fleet_visible_to_local(std::vector<uint8_t>& out) const;
     bool planet_auto_reveal() const { return reveal_.auto_reveal; }
     void set_planet_auto_reveal(bool on) { reveal_.auto_reveal = on; }  // story ENABLE_GALACTIC_REVEAL (0x44)
     // Story rewards (GRC 1.5): REVEAL_PLANET (0x33) on every planet of a type (`on` = atoi(Param2) != 0) and
@@ -637,6 +639,9 @@ public:
     // 0x3a51e0, i.e. on reveals, ownership, arrivals, spies, story; between refreshes its entries can be stale]. They are
     // pure functions of hashed state, so only the stored entries enter the CRC. 0 for an invalid planet / player.
     uint32_t visibility_mask(PlanetIndex planet, int32_t player) const;
+    uint32_t visibility_presence(PlanetIndex planet, int32_t player) const;
+    // Batch form of visibility_mask for every planet for `player`: identical bits, O(P + objects) instead of O(P^2 * objects).
+    void all_visibility_masks(int32_t player, std::vector<uint32_t>& out) const;
     struct VisibilitySources {
         uint32_t baseline = 0, presence = 0, auto_spy = 0, stored = 0;
         uint32_t mask() const { return baseline | presence | auto_spy | stored; }
@@ -1327,6 +1332,8 @@ public:
         MajorStealthHeroes, ForceSensitiveHeroes
     };
     bool can_see_planet_info(int32_t player, PlanetIndex planet, PlanetInfo what) const;
+    // Same as can_see_planet_info when the caller already computed visibility_mask(planet, player).
+    bool can_see_planet_info_masked(int32_t player, PlanetIndex planet, PlanetInfo what, uint32_t vis_mask) const;
     bool can_see_starbase_info(int32_t player, PlanetIndex planet) const;    // PlanetInfo::StarbaseLevel (0x50c420)
     bool can_see_groundbase_info(int32_t player, PlanetIndex planet) const;  // PlanetInfo::GroundBaseLevel (0x50b840)
     // #1025 (0x50bf10 [H], decompile): whether `player` sees who owns `planet`. Yes when the planet is corrupted and the
@@ -1336,10 +1343,13 @@ public:
     // level is visible (0x50c420) and > 0, the ground base level is visible (0x50b840) and > 0, or the ground company
     // contents are visible (0x50b970) and a surface unit (D +0xe0) is alive; else no. Display only: nothing written.
     bool can_see_planet_owner(int32_t player, PlanetIndex planet) const;
+    bool can_see_planet_owner_masked(int32_t player, PlanetIndex planet, uint32_t vis_mask) const;
     // #1025 (the galaxy-map pass 0x3ea1b0 [H]): the owner whose faction colour the map shows for `planet` to `player` -
     // the planet name, value text, radar blip, ring and level pips. The owner when the raw revealed byte (D +0x2c9) is set
     // and can_see_planet_owner(player, planet); else kNoPlayer (the Neutral faction's colour).
     int32_t map_owner(int32_t player, PlanetIndex planet) const;
+    // Same as map_owner when the caller already computed visibility_mask(planet, player).
+    int32_t map_owner_masked(int32_t player, PlanetIndex planet, uint32_t vis_mask) const;
     static constexpr uint32_t kPlanetVisStarbase = kVisStarbaseLevel, kPlanetVisGroundbase = kVisGroundBaseLevel;
     // Victory events (SG 1.4). The super weapon of a battle at `planet` = the first live object in its orbit (fleet
     // order, member order) whose type has a Planet_Destruction_Ability [port: the conflict record's +0x28 id].
@@ -1701,7 +1711,6 @@ private:
     int32_t groundbase_owner(PlanetIndex planet) const;  // D +0x124 [port: first live ground structure owner]
     // GRC 2 (src/visibility.cpp)
     uint32_t visibility_baseline(PlanetIndex planet, int32_t player) const;
-    uint32_t visibility_presence(PlanetIndex planet, int32_t player) const;
     uint32_t visibility_auto_spy(PlanetIndex planet, int32_t player) const;
     void collect_auto_spy(int32_t player, std::vector<AutoSpyHolder>& out) const;  // visibility_auto_spy's holder scan
     uint32_t visibility_expiry_frame(float seconds) const;

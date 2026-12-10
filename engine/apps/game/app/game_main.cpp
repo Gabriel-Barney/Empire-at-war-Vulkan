@@ -678,7 +678,11 @@ static void remove_host_file(const std::string& path) {
 // command line into `--bench-make MANIFEST --bench-save <the new save>` (the other flags stay). 0 = ready, else the exit code.
 static int bench_regen_prepare(const Options& opt, const std::vector<std::string>& args, const std::string& manifest, std::string& regen_save,
                                std::vector<std::string>& scenario_args) {
-    const std::string root = game::game_data_root(opt.game);
+    // the flags are parsed after this (the scenario's arguments come first), so --game is read here from the raw list
+    std::string game_dir = opt.game;
+    for (size_t k = 1; k + 1 < args.size(); ++k)
+        if (args[k] == "--game") game_dir = args[k + 1];
+    const std::string root = game::game_data_root(game_dir);
     if (root.empty()) {
         std::fprintf(stderr, "alamo_game --bench-regen needs --game <corruption dir> or ALAMO_FOC_DATA\n");
         return 2;

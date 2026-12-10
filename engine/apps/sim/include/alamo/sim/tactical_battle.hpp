@@ -3002,6 +3002,7 @@ private:
     std::vector<tactical::movement::ClearanceInfo> clr_types_;  // §6.3.1: per type (derived from type / model data)
     std::vector<uint8_t> clr_known_;                            // clr_types_[t] computed
     std::vector<tactical::movement::AvoidObstacle> avoid_members_;  // SPACE_AVOIDANCE: this tick's members (derived)
+    tactical::movement::AvoidGrid avoid_grid_;  // their grid (derived with them)
     std::vector<int8_t> avoid_type_;  // per type: -1 unknown, 0 not a member, 1 member, 2 member with SHIELDED
     std::unique_ptr<tactical::combat::CombatSystem> combat_;
     std::unique_ptr<tactical::abilities::AbilitySystem> abilities_;
@@ -3026,6 +3027,21 @@ private:
         if (removal_trace_) removal_trace_->push_back({id, s});
     }
     std::vector<Container> containers_;
+    // bt_team_positions' scratch (derived, never saved or hashed)
+    struct TeamBox {
+        Vec3 lo{0.0f, 0.0f, 0.0f}, hi{0.0f, 0.0f, 0.0f};
+        bool any = false;
+    };
+    std::vector<objects::ObjectId> team_pos_ids_;
+    // containers_ index of the first container with each id in [0, kContainerIds); -1 none. Derived: noted at each
+    // push_back (containers_ only grows) and rebuilt in finalize_load. A lookup checks the entry's id and scans on a miss.
+    static constexpr objects::ObjectId kContainerIds = 1 << 22;  // limit: guard direct-table ids (larger ids are scanned)
+    std::vector<int32_t> container_by_id_;
+    size_t containers_noted_ = 0;  // containers_.size() the table covers (else lookups scan)
+    void note_container(size_t i);
+    void index_containers();
+    const Container* container_of(objects::ObjectId id) const;  // the first container with `id`, or null
+    std::vector<TeamBox> team_pos_boxes_;
     std::vector<TimedObject> particles_;  // spawn order; frame = death frame
     // #733: the hit particles turned to a hit normal or attached to their victim (hit_particle_pose.hpp), in spawn order
     // (ascending id). host: the victim followed (Particle_Attach_To_Collision), kNoObjectId when free or once the victim
@@ -3796,6 +3812,10 @@ public:
         // (headless --svc-streams). 0 = every service on the synced RNG (retail order; the goldens). A default is switched
         // only after the Q4 harness A/B (DECISIONS "Parallel sim redesign").
         uint32_t streams = 0;
+        // MovementConfig::space_plan_spread for new battles (DECISIONS "Space re-plan bursts spread over 8 ticks"): 8; 0 = off
+        // (retail: every request in its tick). Only a tick with more than 256 space path requests is affected, which no
+        // golden or parity scenario reaches. Changes per-seed outcomes of such battles.
+        uint32_t space_plan_spread = 8;
     };
     static void set_service_run_defaults(const ServiceRunDefaults& d);
     static ServiceRunDefaults service_run_defaults();

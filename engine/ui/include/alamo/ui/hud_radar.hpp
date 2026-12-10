@@ -115,6 +115,13 @@ private:
     std::vector<uint8_t> px_;
     uint32_t w_ = 0, h_ = 0;
     uint64_t generation_ = 0;
+    // The last field layer and what it was made from: the fields and the radar box are fixed for a battle while the fog
+    // re-runs build every tick.
+    std::vector<uint8_t> field_layer_;
+    std::vector<RadarField> layer_fields_;
+    float layer_box_[4] = {0, 0, 0, 0};
+    Rgba8 layer_fill_{}, layer_border_{};
+    uint32_t layer_size_ = 0;
 };
 // Passability classes (w x h, values Passability) -> RGBA with a palette.
 std::vector<uint8_t> passability_rgba(std::span<const uint8_t> classes, const PassabilityPalette& palette);

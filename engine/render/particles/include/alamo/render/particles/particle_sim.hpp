@@ -17,9 +17,11 @@
 #include <deque>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "alamo/assets/math.hpp"
+#include "alamo/core/parallel.hpp"
 #include "alamo/render/particles/particle_data.hpp"
 
 namespace alamo::render::particles {
@@ -172,6 +174,9 @@ struct SystemState {
     // radius, length and grow fraction (each emitter's private copy, emitter +0x298; the definition is untouched).
     bool line_shape = false;
     float line[3] = {0, 0, 0};  // radius, length, fraction
+    // The system's own random stream (seeded at create from one draw of the world's), so systems step in parallel with
+    // the same result at any worker count.
+    FreeRng rng = FreeRng();
     // Invisible-system throttle (B.4 / STRATEGIC_GAPS §6.2): updated before (+0x31E), drawn since the last update
     // (+0xC9, ParticleWorld::mark_drawn), the gathered d (+0xCC).
     bool updated = false;
@@ -241,6 +246,8 @@ public:
 
     // GPU consumer: packets queued since the last take (only while record_packets is on).
     void set_record_packets(bool on) { record_ = on; }
+    // Steps the systems of an update across workers (unset: one thread). The result does not depend on it.
+    void set_parallel(ParallelFor pf) { parallel_ = std::move(pf); }
     std::vector<UpdatePacket> take_packets();
 
     const SystemState* system(Handle h) const;
@@ -253,6 +260,9 @@ public:
     // World AABB of a system (B.5 culling): per emitter the positions of its trail (live particles' spawn points) padded
     // by the emitter's reach; empty emitters a unit box at the system position.
     Aabb bounds(const SystemState& s) const;
+    // bounds() of every live system that is visible with fade > 0.01 (the renderer's draw candidates), indexed as
+    // for_each; the others' entries are unset. Across the set_parallel workers (each box its own).
+    void draw_bounds(std::vector<Aabb>& out) const;
     // #1061 (legacy docs/re/WEATHER_VISUALS.md §1): the system has a weather emitter with live particles. Those draw in the
     // cube around the camera, wherever the system sits (the scenario's system sits at the world origin), so the draw
     // never culls such a system by bounds() and sorts it as at the eye.
@@ -264,10 +274,12 @@ private:
     void init_emitters(SystemState& s);
     void reset_detail(EmitterState& e, float scale2);
     void free_system(SystemState& s);
-    void step_system(SystemState& s, float d, UpdatePacket* pkt);
+    // One system's step after smooth_scalars; pkt: the system's own packet part (emitter indices from 0). true = every
+    // emitter finished (the caller frees the system).
+    bool step_system(SystemState& s, float d, UpdatePacket* pkt);
     bool take_slot(EmitterState& e, uint32_t& slot);
     // a start point on the system's parent mesh for `ed` (source 3: vertex `vertex`); false = no mesh / empty.
-    bool mesh_point(const SystemState& s, const EmitterDef& ed, uint32_t vertex, float (&out)[3]);
+    static bool mesh_point(SystemState& s, const EmitterDef& ed, uint32_t vertex, float (&out)[3]);
     std::vector<SystemState> systems_;
     std::vector<uint32_t> free_systems_;
     RangeAllocator ranges_;
@@ -279,6 +291,14 @@ private:
     std::vector<UpdatePacket> packets_;
     std::vector<ClearRange> pending_clears_;
     WorldStats totals_;
+    ParallelFor parallel_;
+    struct Step {
+        uint32_t index;
+        float d;
+        bool done;
+    };
+    std::vector<Step> steps_;           // this update's stepped systems, index order
+    std::vector<UpdatePacket> parts_;   // their packet parts (capacity kept)
 };
 
 }  // namespace alamo::render::particles

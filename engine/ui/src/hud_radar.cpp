@@ -340,7 +340,29 @@ void RadarImage::build(uint32_t size, std::span<const uint8_t> terrain, uint32_t
     const bool has_fog = fw && fh && vis.size() >= static_cast<size_t>(fw) * fh;
     const float span_x = fields.max_x - fields.min_x, span_y = fields.max_y - fields.min_y;
     // #1021: the field layer (0x268fb0 [H]), composited over the fog.
-    const std::vector<uint8_t> field_layer = fields.fields.empty() ? std::vector<uint8_t>() : radar_field_layer(fields, size);
+    if (fields.fields.empty()) {
+        field_layer_.clear();
+        layer_fields_.clear();
+        layer_size_ = 0;
+    } else {
+        const auto same_field = [](const RadarField& a, const RadarField& b) {
+            return a.x == b.x && a.y == b.y && a.radius == b.radius && a.rx == b.rx && a.ry == b.ry;
+        };
+        const auto same_rgba = [](Rgba8 a, Rgba8 b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; };
+        const bool same = layer_size_ == size && layer_box_[0] == fields.min_x && layer_box_[1] == fields.min_y &&
+                          layer_box_[2] == fields.max_x && layer_box_[3] == fields.max_y && same_rgba(layer_fill_, fields.fill) &&
+                          same_rgba(layer_border_, fields.border) &&
+                          std::equal(layer_fields_.begin(), layer_fields_.end(), fields.fields.begin(), fields.fields.end(), same_field);
+        if (!same) {
+            field_layer_ = radar_field_layer(fields, size);
+            layer_fields_.assign(fields.fields.begin(), fields.fields.end());
+            layer_box_[0] = fields.min_x, layer_box_[1] = fields.min_y, layer_box_[2] = fields.max_x, layer_box_[3] = fields.max_y;
+            layer_fill_ = fields.fill;
+            layer_border_ = fields.border;
+            layer_size_ = size;
+        }
+    }
+    const std::vector<uint8_t>& field_layer = field_layer_;
     for (uint32_t y = 0; y < size; ++y)
         for (uint32_t x = 0; x < size; ++x) {
             uint8_t* o = &px[(static_cast<size_t>(y) * size + x) * 4];

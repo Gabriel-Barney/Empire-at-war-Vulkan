@@ -333,6 +333,90 @@ bool GalacticSim::fleet_visible_to_local(uint32_t fleet) const {
     return false;
 }
 
+void GalacticSim::all_fleet_visible_to_local(std::vector<uint8_t>& out) const {
+    const size_t nf = fleets_.size();
+    out.assign(nf, 0u);
+    if (nf == 0) return;
+    if (reveal_.local_player == kNoPlayer) {
+        out.assign(nf, 1u);
+        return;
+    }
+    const auto type_of = [this](ObjectHandle h) -> const TypeInfo* {
+        if (!store_->exists(h)) return nullptr;
+        const auto t = static_cast<uint32_t>(store_->type(h));
+        return t < rules_->types.size() ? &rules_->types[t] : nullptr;
+    };
+    struct Revealer {
+        Vec3 pos;
+        float range_sq;
+    };
+    std::vector<Revealer> revealers;
+    constexpr int8_t kIntimidation = 0, kBribery = 5;
+    const float bribery_r = rules_->constants.bribery_fleet_reveal_range;
+    const auto add_unit_revealer = [&](ObjectHandle u, const Vec3& at) {
+        const TypeInfo* ti = type_of(u);
+        if (ti && store_->owner(u) == reveal_.local_player && ti->fleet_reveal_range > 0.0f)
+            revealers.push_back({at, ti->fleet_reveal_range * ti->fleet_reveal_range});
+    };
+    for (const FleetState& g : fleets_)
+        if (g.alive && g.owner == reveal_.local_player)
+            for (const ObjectHandle u : g.contents) add_unit_revealer(u, g.position);
+    const bool has_corr = first_corruption_player() != kNoPlayer;
+    for (const PlanetState& p : planets_) {
+        if (!p.is_planet) continue;
+        if (p.owner == reveal_.local_player && p.type < rules_->types.size() && rules_->types[p.type].fleet_reveal_range > 0.0f &&
+            p.corruption != kIntimidation) {
+            const float r = p.corruption == kBribery ? bribery_r : rules_->types[p.type].fleet_reveal_range;
+            if (r > 0.0f) revealers.push_back({p.position, r * r});
+        }
+        for (const ObjectHandle u : p.surface) add_unit_revealer(u, p.position);
+        for (const ObjectHandle u : p.structures) add_unit_revealer(u, p.position);
+        if (has_corr && p.corruption == kBribery && bribery_r > 0.0f)
+            revealers.push_back({p.position, bribery_r * bribery_r});
+    }
+
+    const auto revealed_at = [this](PlanetIndex p) { return valid_planet(p) && planets_[p].revealed; };
+    for (size_t fi = 0; fi < nf; ++fi) {
+        const FleetState& f = fleets_[fi];
+        if (!f.alive) continue;
+        if (f.owner == reveal_.local_player) {
+            out[fi] = 1u;
+            continue;
+        }
+        const bool fleet_hidden = hidden(f.object);
+        if (!fleet_hidden && !f.path.empty() && valid_planet(f.to) && planets_[f.to].owner == reveal_.local_player) {
+            out[fi] = 1u;
+            continue;
+        }
+        bool has_super = false;
+        for (const ObjectHandle u : f.contents)
+            if (const TypeInfo* ti = type_of(u); ti && ti->super) {
+                has_super = true;
+                break;
+            }
+        if (has_super) {
+            out[fi] = 1u;
+            continue;
+        }
+        if (fleet_hidden) continue;
+        bool match = false;
+        if (valid_player(f.owner) && players_[static_cast<size_t>(f.owner)].ai) {
+            match = revealed_at(f.path.empty() ? f.planet : f.path.back());
+        } else if (!f.path.empty() && f.path_index >= 1 && f.path_index - 1 < f.path.size()) {
+            const uint32_t i = f.path_index - 1;
+            match = revealed_at(f.path[i]) || (i > 0 && revealed_at(f.path[i - 1]));
+        }
+        if (!match) continue;
+        for (const Revealer& rv : revealers) {
+            const float dx = f.position.x - rv.pos.x, dy = f.position.y - rv.pos.y, dz = f.position.z - rv.pos.z;
+            if (dx * dx + dy * dy + dz * dz < rv.range_sq) {
+                out[fi] = 1u;
+                break;
+            }
+        }
+    }
+}
+
 // ---- CRC ---------------------------------------------------------------------------------------------------------------
 
 bool GalacticSim::reveal_state_default() const {

@@ -213,6 +213,17 @@ public:
     // same crowded cells once per target (about 0.3 s per call). Only the thread that began it uses the memo.
     void begin_force_memo() const;
     void end_force_memo() const;
+    // Within the same scope, the perception's per-player force sums (a function of the world and the grid only): `key`
+    // packs the sum's inputs bit for bit. False / ignored outside the scope or on another thread.
+    struct SumKey {
+        int32_t player = 0;
+        uint32_t flags = 0;
+        uint64_t category = 0;
+        uint32_t attenuator_bits = 0;
+        friend bool operator==(const SumKey&, const SumKey&) = default;
+    };
+    bool memo_sum(const SumKey& key, float& out) const;
+    void memo_sum_store(const SumKey& key, float value) const;
     // FriendlyUnitConcentration: entries whose centre cell is the cell; memory only while fogged. Each entry adds its object's
     // type AI_Combat_Power, with no exclusion of the location's own unit (A1_READINGS §16).
     float cell_concentration(const PerceptionWorld& w, uint32_t cell, const GridQuery& q) const;
@@ -318,6 +329,7 @@ private:
         std::unordered_map<uint32_t, std::vector<std::pair<int32_t, float>>> cells;  // cell -> (object id, term)
     };
     mutable std::vector<ForceMemo> force_memos_;
+    mutable std::vector<std::pair<SumKey, float>> sum_memos_;
     mutable std::thread::id force_memo_thread_{};  // default id = no memo
 };
 

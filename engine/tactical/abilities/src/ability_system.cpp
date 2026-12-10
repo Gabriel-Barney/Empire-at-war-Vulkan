@@ -104,7 +104,21 @@ void AbilitySystem::reserve(uint32_t objects, uint32_t events) {
     activations_.reserve(events);
 }
 
+void AbilitySystem::reindex_from(size_t first) {
+    for (size_t i = first; i < objs_.size(); ++i) {
+        const ObjectId id = objs_[i].id;
+        if (id < 0 || id >= kDirectIds) continue;
+        if (static_cast<size_t>(id) >= slot_by_id_.size()) slot_by_id_.resize(static_cast<size_t>(id) + 1 + slot_by_id_.size() / 2, -1);
+        slot_by_id_[static_cast<size_t>(id)] = static_cast<int32_t>(i);
+    }
+}
+
 int32_t AbilitySystem::find(ObjectId id) const {
+    if (id >= 0 && id < kDirectIds) {
+        if (static_cast<size_t>(id) >= slot_by_id_.size()) return -1;
+        const int32_t j = slot_by_id_[static_cast<size_t>(id)];
+        return j >= 0 && static_cast<size_t>(j) < objs_.size() && objs_[static_cast<size_t>(j)].id == id ? j : -1;
+    }
     const auto it = std::lower_bound(objs_.begin(), objs_.end(), id, [](const Obj& o, ObjectId v) { return o.id < v; });
     if (it == objs_.end() || it->id != id) return -1;
     return static_cast<int32_t>(it - objs_.begin());
@@ -149,6 +163,7 @@ bool AbilitySystem::add_unit(const combat::UnitSpawn& s, uint32_t ability_desc, 
         o.specials.push_back(sp);
     }
     objs_.push_back(std::move(o));
+    reindex_from(objs_.size() - 1);
     Obj& n = objs_.back();
     if (container != kNoObject) {
         if (Obj* c = obj(container)) {
@@ -194,6 +209,7 @@ bool AbilitySystem::add_container(ObjectId id, uint32_t ability_desc, int32_t ow
         o.specials.push_back(sp);
     }
     objs_.push_back(std::move(o));
+    reindex_from(objs_.size() - 1);
     Obj& c = objs_.back();
     for (ObjectId m : c.members)
         if (Obj* mo = obj(m)) mo->container = id;
@@ -222,6 +238,7 @@ void AbilitySystem::remove(ObjectId id) {
     gravity_unit_dying(o, 0);  // a removed generator releases its units, a removed victim leaves the list
     const bool unit = o.combat_unit != 0;
     objs_.erase(objs_.begin() + i);
+    reindex_from(static_cast<size_t>(i));
     for (Obj& c : objs_) {
         auto it = std::find(c.members.begin(), c.members.end(), id);
         if (it != c.members.end()) c.members.erase(it);
@@ -1556,6 +1573,12 @@ bool AbilitySystem::has_ability(ObjectId id, uint8_t type) const {
     const Obj* o = obj(id);
     return o && has(*o, type);
 }
+void AbilitySystem::active_ability_bits(ObjectId id, uint64_t (&bits)[2]) const {
+    const Obj* o = obj(id);
+    if (!o) return;
+    for (uint32_t t = 0; t <= kMaxAbilityType && t < 128; ++t)
+        if (has(*o, t) && active_state(*o, t)) bits[t / 64] |= uint64_t{1} << (t % 64);
+}
 bool AbilitySystem::is_active(ObjectId id, uint8_t type) const {
     const Obj* o = obj(id);
     return o && active_state(*o, type);
@@ -2436,6 +2459,7 @@ void AbilitySystem::units_removed() {
         ++w;
     }
     objs_.erase(objs_.begin() + static_cast<std::ptrdiff_t>(w), objs_.end());
+    reindex_from(0);
     for (Obj& g : objs_)  // removed units leave the gravity field lists
         g.gravity_list.erase(std::remove_if(g.gravity_list.begin(), g.gravity_list.end(), [this](ObjectId m) { return find(m) < 0; }),
                              g.gravity_list.end());

@@ -74,6 +74,7 @@ struct BenchmarkOptions {
     uint32_t png_every = 0;                             // --bench-png-every N (0 = none)
     uint32_t trace_every = 0;                           // --bench-trace N (BM3): print the live objects per owner every N measured ticks (scene authoring)
     bool verify = true;                                 // --bench-no-verify: skip the presentation on/off replay check
+    bool auto_resolve = false;                          // --bench-auto-resolve: auto-resolve battle prompts (stay on galactic map)
     uint32_t redraw_every = 0;                          // --bench-redraw-every N (tests, fixed frames): every Nth settled
                                                         // measured frame is treated as unsettled and drawn again (0 = off)
     bool active() const { return mode != BenchMode::Off; }

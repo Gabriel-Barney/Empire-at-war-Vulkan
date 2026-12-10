@@ -31,6 +31,10 @@
     DERIVED(land_obstacle_none_, "per-type cache (filled from type data on first use)") \
     DERIVED(drop_pos_, "scratch inside one call or tick") \
     DERIVED(despawning_, "scratch inside one call (script_despawn)") \
+    DERIVED(team_pos_ids_, "scratch inside one call (bt_team_positions)") \
+    DERIVED(team_pos_boxes_, "scratch inside one call (bt_team_positions)") \
+    DERIVED(container_by_id_, "a lookup over containers_, noted at each push and rebuilt in finalize_load") \
+    DERIVED(containers_noted_, "how many containers container_by_id_ covers") \
     DERIVED(removal_trace_, "#819: test-only trace sink (null in engine runs, never read by the sim)") \
     SAVED(consumed_, state, "unhashed: follow-up candidate (#797): consume_events' positions in this tick's combat event lists") \
     DERIVED(deploy_unload_, "scratch inside one call or tick") \
@@ -84,6 +88,7 @@
     DERIVED(clr_types_, "per-type cache (filled from type data on first use)") \
     DERIVED(clr_known_, "per-type cache (filled from type data on first use)") \
     DERIVED(avoid_members_, "the SPACE_AVOIDANCE members of this tick") \
+    DERIVED(avoid_grid_, "the grid over avoid_members_, built with them") \
     DERIVED(avoid_type_, "per-type cache (filled from type data on first use)") \
     SAVED(combat_, part, hashed) \
     SAVED(abilities_, part, hashed) \

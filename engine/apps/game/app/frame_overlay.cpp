@@ -198,6 +198,10 @@ std::string FrameOverlay::report() const {
     row("frame", &FrameTimes::frame);
     row("sim", &FrameTimes::sim);
     row("prepare", &FrameTimes::prepare);
+    row("world_render", &FrameTimes::world_render);
+    row("hud_feed", &FrameTimes::hud_feed);
+    row("hud_build", &FrameTimes::hud_build);
+    row("hud_record", &FrameTimes::hud_record);
     row("render", &FrameTimes::render);
     row("wait", &FrameTimes::wait);
     return out;

@@ -582,6 +582,7 @@ bool LeafCache::read(ByteReader& r) {
     if (!r.ok()) return false;
     std::lock_guard<std::mutex> lock(mu_);
     map_ = std::move(m);
+    reindex();
     hits_ = h;
     return true;
 }

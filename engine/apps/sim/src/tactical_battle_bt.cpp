@@ -612,19 +612,46 @@ std::string_view TacticalBattle::map_hint(objects::ObjectId id) const {
     return it != map_hints_.end() && it->first == id ? std::string_view(it->second) : std::string_view();
 }
 
+void TacticalBattle::note_container(size_t i) {
+    if (i == containers_noted_) containers_noted_ = i + 1;  // noted in order (a gap keeps the table off: lookups scan)
+    const objects::ObjectId id = containers_[i].id;
+    if (id < 0 || id >= kContainerIds) return;
+    const auto k = static_cast<size_t>(id);
+    if (k >= container_by_id_.size()) container_by_id_.resize(k + 1 + container_by_id_.size() / 2, -1);
+    if (container_by_id_[k] < 0) container_by_id_[k] = static_cast<int32_t>(i);  // keeps the first
+}
+
+void TacticalBattle::index_containers() {
+    container_by_id_.clear();
+    containers_noted_ = 0;
+    for (size_t i = 0; i < containers_.size(); ++i) note_container(i);
+}
+
+const TacticalBattle::Container* TacticalBattle::container_of(objects::ObjectId id) const {
+    if (id >= 0 && id < kContainerIds && containers_noted_ == containers_.size()) {
+        const auto k = static_cast<size_t>(id);
+        const int32_t j = k < container_by_id_.size() ? container_by_id_[k] : -1;
+        if (j >= 0 && static_cast<size_t>(j) < containers_.size() && containers_[static_cast<size_t>(j)].id == id)
+            return &containers_[static_cast<size_t>(j)];
+        if (j < 0) return nullptr;  // noted: none
+    }
+    for (const Container& ct : containers_)  // container order (an id outside the table)
+        if (ct.id == id) return &ct;
+    return nullptr;
+}
+
 objects::TypeIndex TacticalBattle::representative_type(objects::ObjectId id) const {
     if (id == objects::kNoObjectId) return objects::kNone;
-    for (const Container& ct : containers_)  // container order; ids are unique
-        if (ct.id == id) return ct.team && ct.type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(ct.type) : objects::kNone;
-    return objects::kNone;
+    const Container* ct = container_of(id);
+    if (!ct) return objects::kNone;
+    return ct->team && ct->type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(ct->type) : objects::kNone;
 }
 
 objects::TypeIndex TacticalBattle::team_company_type(objects::ObjectId id) const {
     if (id == objects::kNoObjectId) return objects::kNone;
-    for (const Container& ct : containers_)  // container order; ids are unique
-        if (ct.id == id)
-            return ct.team && ct.squad_type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(ct.squad_type) : objects::kNone;
-    return objects::kNone;
+    const Container* ct = container_of(id);
+    if (!ct) return objects::kNone;
+    return ct->team && ct->squad_type != 0xFFFFFFFFu ? static_cast<objects::TypeIndex>(ct->squad_type) : objects::kNone;
 }
 
 bool TacticalBattle::bt_team(uint32_t company_type, uint32_t first_member, uint32_t& object_type, uint32_t& behavior_type,
@@ -656,6 +683,42 @@ void TacticalBattle::bt_team_positions(TacticalMode& mode) {
     // FIGHTER_FLYING §4.10 B centre). A land squad container (LandTeamContainer) is never re-centred: its own mover places
     // it (MovementSystem, mv_squad_add). [port] A land squad whose members cannot steer (no mover) keeps this stand-in.
     objects::ObjectStore& st = mode.primary();
+    // One pass over the units gives each container its members' box, in units_ order as the per-container scan below
+    // takes them, when container ids are unique and no member is a container (then no box reads a position this
+    // function writes). Otherwise the scan.
+    {
+        std::vector<objects::ObjectId>& ids = team_pos_ids_;
+        ids.clear();
+        for (const Container& c : containers_) ids.push_back(c.id);
+        std::sort(ids.begin(), ids.end());
+        bool simple = std::adjacent_find(ids.begin(), ids.end()) == ids.end();
+        for (size_t i = 0; simple && i < units_.size(); ++i)
+            if (std::binary_search(ids.begin(), ids.end(), units_[i].id)) simple = false;
+        if (simple) {
+            std::vector<TeamBox>& box = team_pos_boxes_;
+            box.assign(containers_.size(), TeamBox{});
+            for (const Unit& u : units_) {
+                if (!u.alive || u.retreated || u.container == 0xFFFFFFFFu) continue;
+                TeamBox& b = box[u.container];
+                const Vec3 p = st.position(u.h);
+                if (!b.any) {
+                    b.lo = b.hi = p;
+                    b.any = true;
+                    continue;
+                }
+                b.lo = {std::min(b.lo.x, p.x), std::min(b.lo.y, p.y), std::min(b.lo.z, p.z)};
+                b.hi = {std::max(b.hi.x, p.x), std::max(b.hi.y, p.y), std::max(b.hi.z, p.z)};
+            }
+            for (size_t ci = 0; ci < containers_.size(); ++ci) {
+                const Container& c = containers_[ci];
+                if (!c.team || c.removed || !st.alive(c.h)) continue;
+                if (!space_ && movement_ && movement_->has_unit(c.id)) continue;
+                const TeamBox& b = box[ci];
+                if (b.any) st.set_position(c.h, Vec3{(b.lo.x + b.hi.x) * 0.5f, (b.lo.y + b.hi.y) * 0.5f, (b.lo.z + b.hi.z) * 0.5f});
+            }
+            return;
+        }
+    }
     for (const Container& c : containers_) {
         if (!c.team || c.removed || !st.alive(c.h)) continue;
         if (!space_ && movement_ && movement_->has_unit(c.id)) continue;

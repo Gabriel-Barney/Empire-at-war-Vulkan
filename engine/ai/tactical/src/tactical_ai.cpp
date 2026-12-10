@@ -480,14 +480,16 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
         return pure;
     }
     // The evaluate() of a function concurrent_equation() accepted, without its bookkeeping (counted serially).
-    bool evaluate_concurrent(int32_t self, const std::string& fn, int32_t handle, double& out) const {
-        const uint32_t e = equation(fn);  // a const lookup (the EquationSet does not change after load)
+    bool evaluate_concurrent_id(int32_t self, uint32_t e, int32_t handle, double& out) const {
         if (e == kUnresolved) return false;
         const LeafCacheUncounted uncounted;
         const EvalResult r = perc.evaluate(eqs, e, eval_context(self, handle), w);  // rng unset: no Script_
         if (!r.ok) return false;
         out = r.value;
         return true;
+    }
+    bool evaluate_concurrent(int32_t self, const std::string& fn, int32_t handle, double& out) const {
+        return evaluate_concurrent_id(self, equation(fn), handle, out);
     }
     bool script_evaluate(const EvalContext& c, std::string_view name, std::span<const Param> params, double& out);
     int32_t script_target(int32_t self, int32_t handle) const;
@@ -668,6 +670,27 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     }
 
     // ---- plans ----
+    std::unordered_map<std::string, int32_t> type_by_name;
+    size_t type_by_name_size = 0;
+    const std::unordered_map<std::string, int32_t>& ensure_type_by_name() {
+        if (type_by_name_size != w.types.size()) {
+            type_by_name.clear();
+            type_by_name.reserve(w.types.size());
+            for (size_t ty = 0; ty < w.types.size(); ++ty)
+                type_by_name.try_emplace(ai_upper_copy(w.types[ty].name), static_cast<int32_t>(ty));
+            type_by_name_size = w.types.size();
+        }
+        return type_by_name;
+    }
+    std::map<std::tuple<uint32_t, uint32_t, uint32_t>, std::vector<int32_t>> team_types;
+    const std::vector<int32_t>& team_type_list(uint32_t plan, uint32_t tf, uint32_t team,
+                                               const std::function<uint64_t(std::string_view)>& cat_mask) {
+        const auto key = std::make_tuple(plan, tf, team);
+        const auto it = team_types.find(key);
+        if (it != team_types.end()) return it->second;
+        const TaskForceDef& d = library.plans[plan].task_forces[tf];
+        return team_types.emplace(key, pp_team_types(d, d.teams[team], w.types, cat_mask, &ensure_type_by_name())).first->second;
+    }
     int32_t instantiate(PlayerAi& p, Goal& g);
     void end_plan(int32_t id, bool by_goal_system);
     void service_plans(int32_t player);
@@ -1334,7 +1357,7 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     bool accept_batched() override { return w->cfg.pp_streams; }
     uint32_t accept_latency() override { return w->cfg.pp_latency; }
     bool accept_prepare(Goal& g, uint32_t i) override {
-        ALAMO_PROFILE_SCOPE("tac.ai.accept");
+        ALAMO_PROFILE_SCOPE("tac.ai.accept_prep");
         if (i == 0) {
             pp_solves.clear();
             pp_plans.clear();
@@ -1350,7 +1373,7 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
         return true;
     }
     void accept_start(uint32_t n, int64_t now, int64_t ready) override {
-        ALAMO_PROFILE_SCOPE("tac.ai.accept");
+        ALAMO_PROFILE_SCOPE("tac.ai.accept_start");
         (void)n;
         pp_job.cancel();
         pp_out.clear();
@@ -1367,7 +1390,7 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
         pp_solves.clear();
     }
     bool accept_finish(Goal& g, uint32_t i) override {
-        ALAMO_PROFILE_SCOPE("tac.ai.accept");
+        ALAMO_PROFILE_SCOPE("tac.ai.accept_fin");
         fetch_pp();
         if (i >= pp_out.size() || i >= pp_plans.size()) return false;
         return accept_result(g, pp_plans[i], pp_out[i]);
@@ -2059,42 +2082,45 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
             stages.push_back(st);
         }
     }
-    std::vector<int32_t> ids;
-    p.fs.units(ids, false);
-    for (const int32_t id : ids) {
-        const PerceptionObject* o = object(id);
-        if (!o || !o->alive) continue;
-        // s78n t06 (A1_READINGS §28, HERO_CLASH §5.2): Setup A 0x7287a0 skips a unit in a hero clash (+0x3b4).
-        if (const TacticalAiObject* f = fact(id); f && f->hero_clash) continue;
-        // b0416 (B0416_MDU_REUSE_RE §1.1 test 11): Setup A skips a TACTICAL_BUILD_OBJECTS unit whose pad holds a finished or
-        // under-construction object (a deployed Mobile Defense Unit with a turret); a deployed one with an empty pad stays.
-        if (const TacticalAiObject* f = fact(id); f && f->pad_occupied) continue;
-        PpFreeUnit u;
-        u.id = id;
-        u.type = o->type;
-        u.position = o->position;
-        u.health = o->health;
-        // FreeStore Setup A 0x7287a0: a candidate needs PP+0x104 == 0 (the first solve) or +0x30 == 0 (A1_READINGS §28.5).
-        u.reserved = !first_solve && p.fs.reservation(id) >= 0;
-        if (!stages.empty()) {
-            // AI_GALACTIC_3 §1.2: Σ (Low_Threat slot-7 cost from the unit's zone)² over the finite stages + Σ 2-D
-            // distance² to each stage, divided by the stage count when a cost was finite.
-            const int32_t uz = o->zone >= 0 ? o->zone : zone_at(o->position);
-            double sum = 0.0;
-            bool finite = false;
-            for (const Stage& st : stages) {
-                const double c = zone_reachability_cost(p.zone_paths(), uz, st.zone, Reachability::LowThreat, cfg.constants);
-                if (c < kUnreachable) {
-                    sum += c * c;
-                    finite = true;
+    {
+        ALAMO_PROFILE_SCOPE("pp.free");
+        std::vector<int32_t> ids;
+        p.fs.units(ids, false);
+        for (const int32_t id : ids) {
+            const PerceptionObject* o = object(id);
+            if (!o || !o->alive) continue;
+            // s78n t06 (A1_READINGS §28, HERO_CLASH §5.2): Setup A 0x7287a0 skips a unit in a hero clash (+0x3b4).
+            if (const TacticalAiObject* f = fact(id); f && f->hero_clash) continue;
+            // b0416 (B0416_MDU_REUSE_RE §1.1 test 11): Setup A skips a TACTICAL_BUILD_OBJECTS unit whose pad holds a finished or
+            // under-construction object (a deployed Mobile Defense Unit with a turret); a deployed one with an empty pad stays.
+            if (const TacticalAiObject* f = fact(id); f && f->pad_occupied) continue;
+            PpFreeUnit u;
+            u.id = id;
+            u.type = o->type;
+            u.position = o->position;
+            u.health = o->health;
+            // FreeStore Setup A 0x7287a0: a candidate needs PP+0x104 == 0 (the first solve) or +0x30 == 0 (A1_READINGS §28.5).
+            u.reserved = !first_solve && p.fs.reservation(id) >= 0;
+            if (!stages.empty()) {
+                // AI_GALACTIC_3 §1.2: Σ (Low_Threat slot-7 cost from the unit's zone)² over the finite stages + Σ 2-D
+                // distance² to each stage, divided by the stage count when a cost was finite.
+                const int32_t uz = o->zone >= 0 ? o->zone : zone_at(o->position);
+                double sum = 0.0;
+                bool finite = false;
+                for (const Stage& st : stages) {
+                    const double c = zone_reachability_cost(p.zone_paths(), uz, st.zone, Reachability::LowThreat, cfg.constants);
+                    if (c < kUnreachable) {
+                        sum += c * c;
+                        finite = true;
+                    }
+                    const double dx = static_cast<double>(o->position.x) - st.position.x;
+                    const double dy = static_cast<double>(o->position.y) - st.position.y;
+                    sum += dx * dx + dy * dy;
                 }
-                const double dx = static_cast<double>(o->position.x) - st.position.x;
-                const double dy = static_cast<double>(o->position.y) - st.position.y;
-                sum += dx * dx + dy * dy;
+                if (finite) u.stage_key = sum / static_cast<double>(stages.size());
             }
-            if (finite) u.stage_key = sum / static_cast<double>(stages.size());
+            in.free_units.push_back(u);
         }
-        in.free_units.push_back(u);
     }
     // inside a proposal slice the first solves share the host's answers (PpSliceHost).
     PpSliceHost& sh = pp_slice;
@@ -2150,6 +2176,10 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
     const int32_t builder = p.player;
     in.contrast = battle().contrast();
     in.contrast_multiplier = p.contrast_mult;
+    in.cached_slot_types.clear();
+    for (uint32_t tfi = 0; tfi < in.def->task_forces.size(); ++tfi)
+        for (uint32_t ti = 0; ti < in.def->task_forces[tfi].teams.size(); ++ti)
+            in.cached_slot_types.push_back(&team_type_list(plan, tfi, ti, in.category_mask));
     in.recent_failures = in.has_target ? p.ctx.learning.recent_plan_failures(plan, g.target, now) : 0;
     const int32_t self = p.player;
     const Vec3f at = in.target_position;
@@ -2170,11 +2200,12 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
     // OPT2 t10 snapshot. TacticalBuild asks can_build_now only for team types of a plan without free-store units / magic
     // (tactical_pp.cpp TacticalBuildM::score); the answers are shared by the slice (PpSliceHost, cleared by any order).
     if (!(in.def->allow_free_store_units || in.def->magic_plan)) {
+        ALAMO_PROFILE_SCOPE("pp.can_build");
         std::vector<int32_t> ok;
-        for (const TaskForceDef& d : in.def->task_forces)
-            for (const TeamDef& t : d.teams)
-                for (const int32_t ty : pp_team_types(d, t, w.types, in.category_mask)) {
-                    if (std::find(ok.begin(), ok.end(), ty) != ok.end()) continue;
+        std::unordered_set<int32_t> seen_ty;
+        for (const std::vector<int32_t>* list : in.cached_slot_types)
+            for (const int32_t ty : *list) {
+                if (!seen_ty.insert(ty).second) continue;
                     bool yes = false;
                     if (shared) {  // the pool / pads cache's condition
                         std::vector<int8_t>& c = pp_slice.can_build;
@@ -2193,6 +2224,7 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
     }
     // Contrast Setup A asks the total (all bits) and every contrast row's enemy mask, only with a target and no IgnoreTarget.
     if (in.has_target && !in.def->ignore_target) {
+        ALAMO_PROFILE_SCOPE("pp.contrast");
         std::vector<uint64_t> masks{~uint64_t{0}};
         if (in.contrast)
             for (size_t j = 0; j < in.contrast->size(); ++j) masks.push_back(in.contrast->rows[j].enemy_mask);
@@ -3290,6 +3322,7 @@ bool TacticalAiWorld::Impl::explore_point(int32_t player, int32_t target, uint32
 
 int32_t TacticalAiWorld::Impl::tf_tactical_order(int32_t tf, lua::AiTacticalOrder order_kind, const lua::AiArg& dest,
                                                   const lua::AiPoint& point, double number, bool) {
+    ALAMO_PROFILE_SCOPE("tac.tf_order");
     TfRec* t = tf_rec(tf);
     if (order_kind == AiTacticalOrder::GuardTarget) {  // #442 diagnostic
         if (t) note_tf_guard(*t);
@@ -4140,6 +4173,7 @@ int32_t TacticalAiWorld::Impl::tf_build(int32_t tf, std::string_view type_name_i
 // ================================================================ queries (§6)
 
 int32_t TacticalAiWorld::Impl::find_target(int32_t script, const lua::AiFindTargetRequest& r) {
+    ALAMO_PROFILE_SCOPE("tac.find_target");
     const bool reachable = !r.reachability.empty();
     int32_t player = r.source.player;
     Vec3f origin;
@@ -4188,15 +4222,8 @@ int32_t TacticalAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
         }
     }
     const auto max_range = static_cast<float>(r.max_distance > 0.0 ? r.max_distance : 0.0);
-    // Every target's evaluation reads the same grid: share its cell walks (exact, threat_grid.hpp begin_force_memo).
-    struct ForceMemoScope {
-        const TacticalPerceptionGrid& g;
-        explicit ForceMemoScope(const TacticalPerceptionGrid& grid) : g(grid) { g.begin_force_memo(); }
-        ~ForceMemoScope() { g.end_force_memo(); }
-        ForceMemoScope(const ForceMemoScope&) = delete;
-        ForceMemoScope& operator=(const ForceMemoScope&) = delete;
-    } const memo(perc.grid());
-    std::vector<ScoredTarget> cands;
+    std::vector<size_t> eligible;
+    eligible.reserve(pa->slots.size());
     for (size_t i = 0; i < pa->slots.size(); ++i) {
         const Slot& s = pa->slots[i];
         if (!s.alive || !pa->slot_applies(static_cast<int32_t>(i), flags)) continue;
@@ -4206,8 +4233,44 @@ int32_t TacticalAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
         if (reachable && have_origin && s.t.has_reachability() && cfg.mode == TacticalMode::Land &&
             zone_reachability_cost(pa->zone_paths(), source_zone, s.t.zone, level, cfg.constants) >= kUnreachable)
             continue;
+        eligible.push_back(i);
+    }
+    const uint32_t eq = equation(r.perception);
+    const bool par = eligible.size() >= 4 && eq != kUnresolved && concurrent_equation(r.perception);
+    std::vector<uint8_t> par_ok;
+    std::vector<double> par_val;
+    if (par) {
+        par_ok.assign(eligible.size(), 0);
+        par_val.assign(eligible.size(), 0.0);
+        cfg.pf(static_cast<uint32_t>(eligible.size()), 1, [&](uint32_t b, uint32_t e) {
+            for (uint32_t k = b; k < e; ++k)
+                par_ok[k] = evaluate_concurrent_id(player, eq, pa->slots[eligible[k]].handle, par_val[k]) ? 1 : 0;
+        });
+    }
+    // Every target's serial evaluation reads the same grid: share its cell walks (exact, threat_grid.hpp begin_force_memo).
+    struct ForceMemoScope {
+        const TacticalPerceptionGrid* g = nullptr;
+        explicit ForceMemoScope(const TacticalPerceptionGrid* grid) : g(grid) {
+            if (g) g->begin_force_memo();
+        }
+        ~ForceMemoScope() {
+            if (g) g->end_force_memo();
+        }
+        ForceMemoScope(const ForceMemoScope&) = delete;
+        ForceMemoScope& operator=(const ForceMemoScope&) = delete;
+    } const memo(par ? nullptr : &perc.grid());
+    std::vector<ScoredTarget> cands;
+    for (size_t k = 0; k < eligible.size(); ++k) {
+        const size_t i = eligible[k];
+        const Slot& s = pa->slots[i];
         double v = 0.0;
-        if (!evaluate(player, r.perception, s.handle, v)) continue;
+        if (par) {
+            ++eval_count;
+            if (!par_ok[k]) continue;
+            v = par_val[k];
+        } else {
+            if (!evaluate(player, r.perception, s.handle, v)) continue;
+        }
         if (max_range > 0.0f && have_origin) {
             const Vec3f q = slot_position(s);
             const float dx = q.x - origin.x, dy = q.y - origin.y, dz = q.z - origin.z;

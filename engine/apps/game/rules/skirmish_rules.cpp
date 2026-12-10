@@ -96,6 +96,47 @@ std::string resolve_ai_type(const std::string& faction, const std::map<std::stri
 }
 #endif
 
+std::vector<std::string> bench_ship_fleet(const galactic::GalacticRules& rules, const objects::GameObjectTypes& types,
+                                          const std::string& faction, uint32_t ships) {
+    const uint32_t fi = rules.find_faction(faction);
+    if (fi == galactic::kNoIndex || ships == 0) return {};
+    std::vector<uint32_t> by_class[3];  // capital, frigate, corvette; each cheapest first (buildable_units' order)
+    for (const uint32_t t : buildable_units(rules, types, fi, false)) {
+        if (t >= types.size()) continue;  // (squadrons are not SpaceUnit kinds: buildable_units leaves them out)
+        bool cap = false, fri = false, cor = false;
+        for (const std::string_view c : types.get_list(t, objects::tags::CategoryMask)) {
+            const std::string u = ascii_upper(ascii_trim(c));
+            cap |= u == "CAPITAL" || u == "SUPER";
+            fri |= u == "FRIGATE";
+            cor |= u == "CORVETTE";
+        }
+        if (cap) by_class[0].push_back(t);
+        else if (fri) by_class[1].push_back(t);
+        else if (cor) by_class[2].push_back(t);  // a Fighter / Bomber-only type is never a ship
+    }
+    uint32_t weight[3] = {1, 3, 6};
+    uint32_t total = 0;
+    for (int c = 0; c < 3; ++c) {
+        if (by_class[c].empty()) weight[c] = 0;
+        total += weight[c];
+    }
+    if (total == 0) return {};
+    // Shares by weight (floor), the remainder to the classes in order; then the ships in a repeating class pattern so any
+    // prefix of the list is mixed too.
+    uint32_t want[3] = {0, 0, 0}, given = 0;
+    for (int c = 0; c < 3; ++c) given += want[c] = ships * weight[c] / total;
+    for (int c = 0; given < ships; c = (c + 1) % 3)
+        if (weight[c]) ++want[c], ++given;
+    std::vector<std::string> out;
+    out.reserve(ships);
+    uint32_t next[3] = {0, 0, 0};
+    while (out.size() < ships)
+        for (int c = 0; c < 3; ++c)
+            for (uint32_t k = 0; k < weight[c] && next[c] < want[c]; ++k, ++next[c])
+                out.push_back(rules.types[by_class[c][next[c] % by_class[c].size()]].name);
+    return out;
+}
+
 std::vector<std::string> data_fallback_forces(const galactic::GalacticRules& rules, const objects::GameObjectTypes& types,
                                               const std::string& faction, bool land) {
     const uint32_t fi = rules.find_faction(faction);

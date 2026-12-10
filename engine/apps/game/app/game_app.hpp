@@ -550,6 +550,19 @@ private:
     // GRC 1.1: the galactic HUD's planet list (object ids, the HUD drag's over_planet index) and the move orders to
     // unrevealed planets the host dropped; SFXEvent_Planet_Revealed plays.
     std::vector<uint32_t> hud_planet_ids_;
+    // Presentation-only cache for build_galactic_hud: rebuilt only when the sim tick or HUD filter/selection state changes.
+    struct GalacticHudCache {
+        const galactic::GalacticSim* sim = nullptr;
+        uint64_t frame = UINT64_MAX;
+        int32_t local_player = -1;
+        uint32_t selected_fleet = 0;
+        size_t snap_planets = 0;
+        bool hero_filter = false;
+        bool simplified_colors = false;
+        std::vector<ui::GalacticPlanetInfo> planets;
+        int64_t income = 0;
+        int32_t pop = 0, pop_cap = 0;
+    } gal_hud_cache_;
     std::vector<std::string> hud_structure_icons_;  // #1068 the organiser structure row's icons (GalacticHudFrame span)
     std::vector<ui::GalacticFleetSlot> hud_garrison_;  // #1083 the close-up board's garrison (GalacticHudFrame span)
     uint64_t hidden_moves_dropped_ = 0, reveal_sfx_ = 0;
@@ -608,6 +621,8 @@ private:
     std::vector<ui::HudWaypointLine> hud_waypoints_, world_waypoints_;  // #319 the feed's lines split: HUD [port] / 3D scene
     game::TacticalHudFeed hud_feed_;  // #802 the tactical HUD's battle feed (queue markers, path lines, wings, buttons)
     std::vector<game::HudObject> hud_objects_;  // the drawn objects handed to the feed (ascending id)
+    // build_tactical_hud: the local player's non-empty Ctrl+N groups (key, ids), key order 1..9, 0
+    std::vector<std::pair<uint8_t, const std::vector<objects::ObjectId>*>> hud_groups_;
     std::optional<sim::LiveBattleReadView> hud_battle_view_;  // #810 the feed's read view (its providers run in the frame build)
     uint64_t pause_toggles_ = 0;
     ui::CameraSettings camera_;         // FOVs / queue modifier from the options (camera and controls dialog)
@@ -1104,7 +1119,8 @@ private:
     }
     // pushes simplified_colors_now() to the galactic view (palette, routes) and, outside skirmish, the battle view.
     void sync_simplified_colors();
-    void planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out) const;
+    void planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out, uint32_t vis_mask,
+                      std::span<const uint32_t> orbit_fleets) const;
     ui::PlanetInfoData planet_info_data(const galactic::GalacticSim& g, PlanetIndex row) const;
     void show_auto_resolve_end(const galactic::ConflictLogEntry& e);  // ui ask 10: the battle-end screen after an auto-resolve
     void build_panels(std::vector<ui::HudDrawList>& lists);

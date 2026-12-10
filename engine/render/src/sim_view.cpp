@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <limits>
+#include <tuple>
 #include <string_view>
 #include <utility>
 
@@ -37,7 +39,17 @@ uint32_t StreamedSimModels::handle(const std::string& name) {
 
 const GpuModel* StreamedSimModels::type_model(objects::TypeIndex type) {
     if (!table_->valid(type) || (*table_)[type].model.empty()) return nullptr;
-    const uint32_t h = handle((*table_)[type].model);
+    const std::string& name = (*table_)[type].model;
+    if (type_cached_.size() <= type) {
+        type_cached_.resize(table_->size(), 0u);
+        type_handle_.resize(table_->size());
+    }
+    auto& [cached_name, h] = type_handle_[type];
+    if (!type_cached_[type] || cached_name != name) {
+        cached_name = name;
+        h = handle(name);
+        type_cached_[type] = 1u;
+    }
     return streamer_->state(h) == ModelStreamer::State::Ready ? streamer_->model(h) : nullptr;
 }
 
@@ -74,49 +86,65 @@ const TypeRenderInfo& SimInstanceBuilder::render_info(objects::TypeIndex type) {
     return it->second;
 }
 
-const HardpointVisibility* SimInstanceBuilder::hardpoint_state(objects::ObjectId id) const {
+std::map<objects::ObjectId, SimInstanceBuilder::ObjState>::const_iterator SimInstanceBuilder::find_state(objects::ObjectId id) const {
+    if (cursor_.ok) {
+        if (cursor_.it->first == id) return cursor_.it;
+        if (const auto nx = std::next(cursor_.it); nx != states_.end() && nx->first == id) {
+            cursor_.it = nx;
+            return nx;
+        }
+    }
     const auto it = states_.find(id);
+    if (it != states_.end()) {
+        cursor_.it = it;
+        cursor_.ok = true;
+    }
+    return it;
+}
+
+const HardpointVisibility* SimInstanceBuilder::hardpoint_state(objects::ObjectId id) const {
+    const auto it = find_state(id);
     return it == states_.end() ? nullptr : &it->second.vis;
 }
 
 std::span<const uint8_t> SimInstanceBuilder::mesh_mask(objects::ObjectId id) const {
-    const auto it = states_.find(id);
+    const auto it = find_state(id);
     if (it == states_.end()) return {};
     return it->second.use_combined ? std::span<const uint8_t>(it->second.combined) : it->second.vis.mask();
 }
 
 std::span<const float> SimInstanceBuilder::proxy_color(objects::ObjectId id) const {
-    const auto it = states_.find(id);
+    const auto it = find_state(id);
     return it == states_.end() ? std::span<const float>() : std::span<const float>(it->second.glow_color);
 }
 
 float SimInstanceBuilder::proxy_color_seconds(objects::ObjectId id) const {
-    const auto it = states_.find(id);
+    const auto it = find_state(id);
     return it == states_.end() ? 0.0f : it->second.glow_seconds;
 }
 
 float SimInstanceBuilder::fog_alpha(objects::ObjectId id) const {
-    const auto it = states_.find(id);
+    const auto it = find_state(id);
     return it == states_.end() ? 1.0f : it->second.fog_alpha;
 }
 
 float SimInstanceBuilder::nebula_factor(objects::ObjectId id) const {
-    const auto it = states_.find(id);
+    const auto it = find_state(id);
     return it == states_.end() ? 0.0f : std::clamp(it->second.nebula.value, 0.0f, 1.0f);
 }
 
 float SimInstanceBuilder::stealth_value(objects::ObjectId id) const {
-    const auto it = states_.find(id);
+    const auto it = find_state(id);
     return it == states_.end() ? 0.0f : it->second.stealth.value();
 }
 
 bool SimInstanceBuilder::stealth_shadow_dropped(objects::ObjectId id) const {
-    const auto it = states_.find(id);
+    const auto it = find_state(id);
     return it != states_.end() && it->second.stealth.shadow_dropped();
 }
 
 int SimInstanceBuilder::applied_alt(objects::ObjectId id, int fallback) const {
-    const auto it = states_.find(id);
+    const auto it = find_state(id);
     return it == states_.end() ? fallback : it->second.alt;
 }
 
@@ -124,14 +152,31 @@ void SimInstanceBuilder::build(const InterpolatedFrame& frame, SimModelSource& m
                                std::vector<Instance>& background, SimInstanceStats* stats) {
     SimInstanceStats st;
     ++generation_;
+    cursor_.ok = false;  // states_ changes below
     main.clear();
     background.clear();
     const FogFrameInput* fog = ghosts_enabled_ && frame.fog && frame.fog->usable() ? frame.fog.get() : nullptr;
     if (!fog) ghosts_.clear();
     size_t mz = 0;  // cursor into frame.muzzles (ascending id, like the objects)
+    // states_ walked beside the objects (both ascending id): `st_at` is lower_bound of the next id; an id below the last
+    // one (not expected) takes the plain lookup.
+    auto st_at = states_.begin();
+    objects::ObjectId last_id = std::numeric_limits<objects::ObjectId>::min();  // ids are >= 1
+    bool walk = true;
     for (const SnapshotObject& o : frame.objects) {
         ++st.objects;
-        auto [sit, fresh] = states_.try_emplace(o.id);
+        if (o.id <= last_id) walk = false;  // a repeat or a step back: the plain lookup from here
+        last_id = o.id;
+        std::map<objects::ObjectId, ObjState>::iterator sit;
+        bool fresh = false;
+        if (walk) {
+            while (st_at != states_.end() && st_at->first < o.id) ++st_at;
+            fresh = st_at == states_.end() || st_at->first != o.id;
+            sit = fresh ? states_.try_emplace(st_at, o.id) : st_at;
+            st_at = std::next(sit);
+        } else {
+            std::tie(sit, fresh) = states_.try_emplace(o.id);
+        }
         ObjState& s = sit->second;
         s.seen = generation_;
         if (fresh) s.vis.reset(o.hardpoint_count);

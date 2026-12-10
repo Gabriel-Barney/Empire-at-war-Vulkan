@@ -497,6 +497,9 @@ public:
     std::span<const ObjectId> members_of(ObjectId container) const;
     bool has_ability(ObjectId id, uint8_t type) const;
     bool is_active(ObjectId id, uint8_t type) const;  // Is_Unit_Ability_Active (0x39b950)
+    // Bit t of bits[t / 64] set = has_ability(id, t) && is_active(id, t), for t in 0 .. min(kMaxAbilityType, 127) (one
+    // lookup of `id` instead of two per type; the render snapshot asks it per object per tick). bits are not cleared.
+    void active_ability_bits(ObjectId id, uint64_t (&bits)[2]) const;
     // the object's Saber_Throw data - the Saber_Name projectile (-1 none) and Catch_Dist; false without one.
     bool saber_params(ObjectId id, int32_t& projectile, float& catch_dist) const;
     bool can_activate(ObjectId id, uint8_t type, bool check_recharge, bool check_nebula, uint32_t frame) const;
@@ -1188,6 +1191,11 @@ private:
     const AbilityData* data_;
     AbilityConfig cfg_;
     std::vector<Obj> objs_;  // sorted by id
+    // find()'s direct table: an objs_ index by id for ids in [0, kDirectIds), checked against objs_ (a stale entry reads as
+    // absent); every change to objs_ re-records the entries from the first index it moved (reindex_from)
+    static constexpr ObjectId kDirectIds = 1 << 22;  // limit: guard direct-table ids (16 MiB at most; larger ids still found)
+    std::vector<int32_t> slot_by_id_;
+    void reindex_from(size_t first);
     std::vector<AbilityEvent> events_;
     std::vector<AbilityVisualEvent> visuals_;  // presentation only (not hashed / saved; visual_events())
     uint32_t visual_serial_ = 0;               // the last AbilityVisualEvent::serial

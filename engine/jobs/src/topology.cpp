@@ -21,8 +21,9 @@ namespace alamo::jobs {
 
 std::string PoolPlan::describe() const {
     char buf[240];
-    std::snprintf(buf, sizeof buf, "%u physical / %u logical cores; pool %u cores (%s%u cache domain%s), %u default workers",
-                  physical_total, logical_total, cores, hybrid ? "P-cores, " : "", domains, domains == 1 ? "" : "s", workers);
+    std::snprintf(buf, sizeof buf, "%u physical / %u logical cores; pool %u cores / %u threads (%s%u cache domain%s), %u default workers",
+                  physical_total, logical_total, cores, threads, hybrid ? "P-cores, " : "", domains, domains == 1 ? "" : "s",
+                  workers);
     std::string out = buf;
     if (background_cores > 0) {
         std::snprintf(buf, sizeof buf, "; %u background-only E-core worker%s", background_cores,
@@ -92,10 +93,12 @@ PoolPlan plan_pool(const CpuTopology& topo, uint32_t reserved) {
         uint32_t llc = 0;
         uint32_t first_id = 0;
         uint8_t first_number = 0xFF;
+        std::vector<std::pair<uint8_t, uint32_t>> all;  // every logical processor: (number, cpu set id)
     };
     std::map<std::pair<uint16_t, uint32_t>, Core> cores;
     for (const LogicalCpu& c : topo.cpus) {
         Core& k = cores[{c.group, c.core}];
+        k.all.emplace_back(c.number, c.cpu_set_id);
         k.efficiency = std::max(k.efficiency, c.efficiency);
         if (c.number < k.first_number) {
             k.first_number = c.number;
@@ -120,8 +123,13 @@ PoolPlan plan_pool(const CpuTopology& topo, uint32_t reserved) {
     }
     // Performance cores grouped by cache domain (group, llc), keys ascending.
     std::map<std::pair<uint16_t, uint32_t>, std::vector<std::pair<uint8_t, uint32_t>>> domains;  // -> (number, cpu set id)
+    std::map<std::pair<uint16_t, uint32_t>, std::vector<std::pair<uint8_t, uint32_t>>> domain_threads;  // every sibling
     for (const auto& [key, k] : cores)
-        if (k.efficiency == top) domains[{key.first, k.llc}].emplace_back(k.first_number, k.first_id);
+        if (k.efficiency == top) {
+            domains[{key.first, k.llc}].emplace_back(k.first_number, k.first_id);
+            auto& t = domain_threads[{key.first, k.llc}];
+            t.insert(t.end(), k.all.begin(), k.all.end());
+        }
     p.domains = static_cast<uint32_t>(domains.size());
     // L3 size of a domain: the cache whose mask holds the domain's first logical processor.
     auto l3_size = [&](uint16_t group, uint8_t number) -> uint64_t {
@@ -130,6 +138,7 @@ PoolPlan plan_pool(const CpuTopology& topo, uint32_t reserved) {
         return 0;
     };
     const std::vector<std::pair<uint8_t, uint32_t>>* best = nullptr;
+    const std::vector<std::pair<uint8_t, uint32_t>>* best_threads = nullptr;
     size_t best_n = 0;
     uint64_t best_l3 = 0;
     for (const auto& [key, v] : domains) {
@@ -137,6 +146,7 @@ PoolPlan plan_pool(const CpuTopology& topo, uint32_t reserved) {
         const uint64_t l3 = l3_size(key.first, first);
         if (!best || v.size() > best_n || (v.size() == best_n && l3 > best_l3)) {
             best = &v;
+            best_threads = &domain_threads[key];
             best_n = v.size();
             best_l3 = l3;
         }
@@ -146,7 +156,11 @@ PoolPlan plan_pool(const CpuTopology& topo, uint32_t reserved) {
     std::sort(chosen.begin(), chosen.end());
     p.cores = static_cast<uint32_t>(chosen.size());
     for (const auto& [number, id] : chosen) p.cpu_set_ids.push_back(id);
-    p.workers = p.cores > reserved ? p.cores - reserved : 1u;
+    std::vector<std::pair<uint8_t, uint32_t>> threads = *best_threads;
+    std::sort(threads.begin(), threads.end());
+    p.threads = static_cast<uint32_t>(threads.size());
+    for (const auto& [number, id] : threads) p.thread_cpu_set_ids.push_back(id);
+    p.workers = p.threads > reserved ? p.threads - reserved : 1u;
     // [port] A hybrid part with few performance cores (e.g. 2 P + 8 E) still gets up to 3 workers from its other cores
     // (unpinned then: the pool does not fit the P-core set).
     const uint32_t others = p.physical_total > reserved ? p.physical_total - reserved : 1u;

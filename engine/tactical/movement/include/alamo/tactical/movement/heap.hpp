@@ -29,36 +29,37 @@ public:
     // False when dropped (full).
     bool push(float f, const T& v) {
         if (cap_ != 0 && size() >= cap_) return false;
-        a_.push_back(Item{f, v});
+        // (a hole moves instead of swaps: the moving item is the one compared at every step, as in the swap form)
+        const Item x{f, v};
+        a_.push_back(x);
         size_t i = a_.size() - 1;
         while (i > 1) {
             const size_t p = i >> 1;
-            if (a_[p].f <= a_[i].f) break;
-            Item t = a_[p];
-            a_[p] = a_[i];
-            a_[i] = t;
+            if (a_[p].f <= x.f) break;
+            a_[i] = a_[p];
             i = p;
         }
+        a_[i] = x;
         return true;
     }
 
     Item pop() {
         Item out = a_[1];
-        a_[1] = a_.back();
+        const Item x = a_.back();
         a_.pop_back();
         const size_t n = a_.size() - 1;
+        if (n == 0) return out;
         size_t i = 1;
         for (;;) {
             const size_t l = i * 2;
             if (l > n) break;
             size_t c = l;
             if (l + 1 <= n && a_[l + 1].f < a_[l].f) c = l + 1;
-            if (!(a_[c].f < a_[i].f)) break;
-            Item t = a_[c];
-            a_[c] = a_[i];
-            a_[i] = t;
+            if (!(a_[c].f < x.f)) break;
+            a_[i] = a_[c];
             i = c;
         }
+        a_[i] = x;
         return out;
     }
 

@@ -19,6 +19,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace alamo {
 class StateHasher;
@@ -92,9 +93,23 @@ private:
         double value = 0.0;
         uint32_t stamp = 0;
     };
+    using Map = std::map<LeafCacheKey, Entry>;
     mutable std::mutex mu_;
-    std::map<LeafCacheKey, Entry> map_;
+    Map map_;  // key order: the CRC and the save walk it
     mutable uint64_t hits_ = 0;
+    // a hash index over map_'s nodes (their iterators stay valid), so a lookup is one probe instead of a tree walk of
+    // key compares; derived, rebuilt whenever map_ is replaced
+    struct Slot {
+        uint64_t hash = 0;
+        Map::iterator it{};
+        bool used = false;
+    };
+    std::vector<Slot> index_;
+    size_t indexed_ = 0;
+    static uint64_t key_hash(const LeafCacheKey& k);
+    Map::iterator find_locked(const LeafCacheKey& k, uint64_t hash);
+    void index_insert(uint64_t hash, Map::iterator it);
+    void reindex();
 };
 
 }  // namespace alamo::ai::tactical

@@ -408,7 +408,7 @@ int32_t GalacticSim::groundbase_owner(PlanetIndex planet) const {
     return kNoPlayer;
 }
 
-bool GalacticSim::can_see_planet_info(int32_t player, PlanetIndex planet, PlanetInfo what) const {
+bool GalacticSim::can_see_planet_info_masked(int32_t player, PlanetIndex planet, PlanetInfo what, uint32_t vis_mask) const {
     const auto qi = static_cast<size_t>(what);
     if (!valid_player(player) || !valid_planet(planet) || qi >= std::size(kInfoQueries)) return false;
     const InfoQuery& q = kInfoQueries[qi];
@@ -423,7 +423,7 @@ bool GalacticSim::can_see_planet_info(int32_t player, PlanetIndex planet, Planet
         const int32_t go = groundbase_owner(planet);
         if (go != kNoPlayer && !allied(player, go)) return false;
     }
-    if ((visibility_mask(planet, player) & q.bits) != 0) return true;  // 3. (0x50c550)
+    if ((vis_mask & q.bits) != 0) return true;  // 3. (0x50c550)
     // Base-level fallback (0x50c420 / 0x50b840): allied with the base owner, or Minimum_Visible_Base_Level (+0x20ac, #727 [H]) <= the base level.
     if (what == PlanetInfo::StarbaseLevel || what == PlanetInfo::GroundBaseLevel) {
         const bool sb = what == PlanetInfo::StarbaseLevel;
@@ -435,6 +435,11 @@ bool GalacticSim::can_see_planet_info(int32_t player, PlanetIndex planet, Planet
     return false;
 }
 
+bool GalacticSim::can_see_planet_info(int32_t player, PlanetIndex planet, PlanetInfo what) const {
+    if (!valid_player(player) || !valid_planet(planet)) return false;
+    return can_see_planet_info_masked(player, planet, what, visibility_mask(planet, player));
+}
+
 bool GalacticSim::can_see_starbase_info(int32_t player, PlanetIndex planet) const {
     return can_see_planet_info(player, planet, PlanetInfo::StarbaseLevel);
 }
@@ -443,29 +448,54 @@ bool GalacticSim::can_see_groundbase_info(int32_t player, PlanetIndex planet) co
     return can_see_planet_info(player, planet, PlanetInfo::GroundBaseLevel);
 }
 
+static bool can_see_planet_owner_impl(const GalacticSim& sim, int32_t player, PlanetIndex planet, uint32_t vis_mask,
+                                      const PlanetState& p, const TypeInfo* pt, const objects::ObjectStore& store,
+                                      std::span<const FleetState> fleets) {
+    const bool sb_stealth = pt && pt->starbase_stealth, gb_stealth = pt && pt->groundbase_stealth;
+    if (!gb_stealth) {
+        if (!sb_stealth && (vis_mask & kVisPlanetOwnership) != 0) return true;
+        for (uint32_t f : p.orbit)
+            if (f < fleets.size() && fleets[f].alive && fleets[f].owner == player) return true;
+    }
+    if (p.starbase_level > 0 && sim.can_see_planet_info_masked(player, planet, GalacticSim::PlanetInfo::StarbaseLevel, vis_mask)) return true;
+    if (sim.ground_base_level(planet) > 0 && sim.can_see_planet_info_masked(player, planet, GalacticSim::PlanetInfo::GroundBaseLevel, vis_mask)) return true;
+    if (!sim.can_see_planet_info_masked(player, planet, GalacticSim::PlanetInfo::GroundCompanyContents, vis_mask)) return false;
+    for (ObjectHandle u : p.surface)
+        if (store.alive(u)) return true;
+    return false;
+}
+
 bool GalacticSim::can_see_planet_owner(int32_t player, PlanetIndex planet) const {
     if (!valid_player(player) || !valid_planet(planet)) return false;
     const PlanetState& p = planets_[planet];
     if (p.corruption != kCorruptionNone && benefits(player)) return true;
     if (p.owner != kNoPlayer && p.owner == local_player()) return true;
     const TypeInfo* pt = p.type < rules_->types.size() ? &rules_->types[p.type] : nullptr;
-    const bool sb_stealth = pt && pt->starbase_stealth, gb_stealth = pt && pt->groundbase_stealth;
-    if (!gb_stealth) {
-        if (!sb_stealth && (visibility_mask(planet, player) & kVisPlanetOwnership) != 0) return true;
-        for (uint32_t f : p.orbit)
-            if (f < fleets_.size() && fleets_[f].alive && fleets_[f].owner == player) return true;
-    }
-    if (p.starbase_level > 0 && can_see_starbase_info(player, planet)) return true;            // 0x3f8b30 = D +0x148
-    if (ground_base_level(planet) > 0 && can_see_groundbase_info(player, planet)) return true;  // 0x3f8aa0 = D +0x130
-    if (!can_see_planet_info(player, planet, PlanetInfo::GroundCompanyContents)) return false;
-    for (ObjectHandle u : p.surface)  // 0x3f9530: the D +0xe0 entries not marked removed
-        if (store_->alive(u)) return true;
-    return false;
+    return can_see_planet_owner_impl(*this, player, planet, visibility_mask(planet, player), p, pt, *store_, fleets_);
+}
+
+bool GalacticSim::can_see_planet_owner_masked(int32_t player, PlanetIndex planet, uint32_t vis_mask) const {
+    if (!valid_player(player) || !valid_planet(planet)) return false;
+    const PlanetState& p = planets_[planet];
+    if (p.corruption != kCorruptionNone && benefits(player)) return true;
+    if (p.owner != kNoPlayer && p.owner == local_player()) return true;
+    const TypeInfo* pt = p.type < rules_->types.size() ? &rules_->types[p.type] : nullptr;
+    return can_see_planet_owner_impl(*this, player, planet, vis_mask, p, pt, *store_, fleets_);
 }
 
 int32_t GalacticSim::map_owner(int32_t player, PlanetIndex planet) const {
     if (!valid_planet(planet) || !planet_revealed_raw(planet) || !can_see_planet_owner(player, planet)) return kNoPlayer;
     return planets_[planet].owner;
+}
+
+int32_t GalacticSim::map_owner_masked(int32_t player, PlanetIndex planet, uint32_t vis_mask) const {
+    if (!valid_player(player) || !valid_planet(planet) || !planet_revealed_raw(planet)) return kNoPlayer;
+    const PlanetState& p = planets_[planet];
+    if (p.corruption != kCorruptionNone && benefits(player)) return p.owner;
+    if (p.owner != kNoPlayer && p.owner == local_player()) return p.owner;
+    const TypeInfo* pt = p.type < rules_->types.size() ? &rules_->types[p.type] : nullptr;
+    if (!can_see_planet_owner_impl(*this, player, planet, vis_mask, p, pt, *store_, fleets_)) return kNoPlayer;
+    return p.owner;
 }
 
 // ---- SG 1.4: event-driven victories ------------------------------------------------------------------------------------

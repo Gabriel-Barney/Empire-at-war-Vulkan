@@ -12,6 +12,7 @@
 
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/game/skirmish_rules.hpp"
 #include "alamo/sim/bench_scenario.hpp"
 #include "alamo/sim/map_spawn.hpp"
 #include "alamo/terrain/terrain.hpp"
@@ -22,6 +23,8 @@ namespace {
 
 // limit: guard --bench-scale option bound (benchmark only)
 constexpr uint32_t kMaxScale = 16;
+// limit: guard --bench-ships option bound (benchmark only; ships a side)
+constexpr uint32_t kMaxShips = 2000;
 constexpr uint64_t kBattleWaitTicks = 6000;  // the battle must be on the mode stack within 200 s of game time
 
 void fail(std::string* err, std::string msg) {
@@ -38,6 +41,97 @@ std::string upper(std::string s) {
     return s;
 }
 
+// A type's CategoryMask by name (a mod may give the categories other bits): Capital / Super first, then Frigate, then
+// Corvette; Fighter / Bomber are craft, not ships.
+enum class ShipClass : uint8_t { None, Capital, Frigate, Corvette, Fighter };
+ShipClass ship_class(const objects::GameObjectTypes& types, objects::TypeIndex t) {
+    bool cap = false, fri = false, cor = false, fig = false;
+    for (const std::string_view c : types.get_list(t, objects::tags::CategoryMask)) {
+        const std::string u = upper(std::string(c));
+        cap |= u == "CAPITAL" || u == "SUPER";
+        fri |= u == "FRIGATE";
+        cor |= u == "CORVETTE";
+        fig |= u == "FIGHTER" || u == "BOMBER";
+    }
+    return cap ? ShipClass::Capital : fri ? ShipClass::Frigate : cor ? ShipClass::Corvette : fig ? ShipClass::Fighter : ShipClass::None;
+}
+
+// The battle's ships on the field per owner, by category (a fighter / bomber squadron's craft counted apart, never as a
+// ship): ", owner 0: 12 capital 40 frigate 80 corvette (132 ships), 210 fighters".
+std::string battle_census(const GameSession& session) {
+    const sim::TacticalMode* tm = session.host().modes().top_tactical();
+    if (!tm) return {};
+    const objects::ObjectStore& st = tm->primary();
+    const objects::GameObjectTypes& types = tm->types();
+    struct Count {
+        uint32_t capital = 0, frigate = 0, corvette = 0, fighter = 0;
+    };
+    std::map<int32_t, Count> by_owner;
+    for (const objects::ObjectHandle h : st.all_objects()) {
+        if (!st.active(h) || st.owner(h) < 0) continue;
+        const auto t = st.type(h);
+        if (t >= types.size()) continue;
+        const ShipClass k = ship_class(types, t);
+        Count& c = by_owner[st.owner(h)];
+        if (k == ShipClass::Capital) ++c.capital;
+        else if (k == ShipClass::Frigate) ++c.frigate;
+        else if (k == ShipClass::Corvette) ++c.corvette;
+        else if (k == ShipClass::Fighter) ++c.fighter;
+    }
+    std::string out;
+    for (const auto& [owner, c] : by_owner) {
+        const uint32_t ships = c.capital + c.frigate + c.corvette;
+        if (ships == 0 && c.fighter == 0) continue;
+        out += ", owner " + std::to_string(owner) + ": " + std::to_string(c.capital) + " capital " + std::to_string(c.frigate) + " frigate " +
+               std::to_string(c.corvette) + " corvette (" + std::to_string(ships) + " ships), " + std::to_string(c.fighter) + " fighters";
+    }
+    return out;
+}
+
+// --bench-ships: the human side's ships attack-move onto the AI fleet's centre (as a player's select + right-click with the
+// attack-move toggle, 127 ships a selection), so the two fleets fight instead of the human one idling. False when the battle
+// holds no ships of either side or an order was refused.
+bool order_engage(GameSession& session, int32_t human, std::string* err) {
+    const sim::TacticalMode* tm = session.host().modes().top_tactical();
+    if (!tm) return false;
+    const objects::ObjectStore& st = tm->primary();
+    const objects::GameObjectTypes& types = tm->types();
+    std::vector<uint32_t> mine;  // command wire ids
+    double cx = 0.0, cy = 0.0;
+    uint32_t theirs = 0;
+    for (const objects::ObjectHandle h : st.all_objects()) {
+        if (!st.active(h) || st.owner(h) < 0 || st.type(h) >= types.size()) continue;
+        const ShipClass k = ship_class(types, st.type(h));
+        if (k == ShipClass::None || k == ShipClass::Fighter) continue;
+        if (st.owner(h) == human) {
+            mine.push_back(static_cast<uint32_t>(st.id(h)));
+        } else {
+            const Vec3 p = st.position(h);
+            cx += p.x;
+            cy += p.y;
+            ++theirs;
+        }
+    }
+    if (mine.empty() || theirs == 0) {
+        fail(err, "--bench-ships: no ships to order (" + std::to_string(mine.size()) + " human, " + std::to_string(theirs) + " enemy)");
+        return false;
+    }
+    const auto x = static_cast<float>(cx / theirs), y = static_cast<float>(cy / theirs);
+    // limit: guard commands::ev::select takes at most 127 ids a command
+    constexpr size_t kSelectMax = 127;
+    for (size_t at = 0; at < mine.size(); at += kSelectMax) {
+        const std::vector<uint32_t> chunk(mine.begin() + static_cast<std::ptrdiff_t>(at),
+                                                   mine.begin() + static_cast<std::ptrdiff_t>(std::min(mine.size(), at + kSelectMax)));
+        constexpr uint8_t kAttackMove = 0x01, kPlayerOrder = 0x04;  // ui/orders.hpp move flags
+        if (!session.submit(commands::ev::select(chunk)).ok() ||
+            !session.submit(commands::ev::move_to_position(x, y, 0.0f, kAttackMove | kPlayerOrder)).ok()) {
+            fail(err, "--bench-ships: the engage order was refused");
+            return false;
+        }
+    }
+    return true;
+}
+
 std::vector<std::string> repeated(const std::vector<std::string>& names, uint32_t times) {
     std::vector<std::string> out;
     for (uint32_t i = 0; i < times; ++i) out.insert(out.end(), names.begin(), names.end());
@@ -50,9 +144,13 @@ std::vector<std::string> repeated(const std::vector<std::string>& names, uint32_
 constexpr BenchFlag kBenchNewFlags[] = {
     {"--bench-new-save", true, "", false},
     {"--bench-map", true, "", false},
+    {"--bench-campaign", true, "", false},
+    {"--bench-faction", true, "", false},
+    {"--bench-difficulty", true, "", false},
     {"--bench-human", true, "", false},
     {"--bench-ai", true, "", false},
     {"--bench-scale", true, "", true},  // 1..kMaxScale
+    {"--bench-ships", true, "", true},  // 1..kMaxShips
     {"--bench-save-after", true, "", false},
     {"--bench-seed", true, "", false},
     {"--bench-maps", false, "", false},
@@ -85,9 +183,13 @@ int parse_bench_new_arg(std::span<const std::string> args, size_t& i, BenchNewSa
     uint64_t n = 0;
     if (a == "--bench-new-save") return value(o.out) ? 1 : -1;
     if (a == "--bench-map") return value(o.map) ? 1 : -1;
+    if (a == "--bench-campaign") return value(o.campaign) ? 1 : -1;
+    if (a == "--bench-faction") return value(o.faction) ? 1 : -1;
+    if (a == "--bench-difficulty") return number(0, 2, n) ? (o.difficulty = static_cast<int32_t>(n), 1) : -1;
     if (a == "--bench-human") return value(o.human) ? 1 : -1;
     if (a == "--bench-ai") return value(o.ai) ? 1 : -1;
     if (a == "--bench-scale") return number(1, kMaxScale, n) ? (o.scale = static_cast<uint32_t>(n), 1) : -1;
+    if (a == "--bench-ships") return number(1, kMaxShips, n) ? (o.ships = static_cast<uint32_t>(n), 1) : -1;
     if (a == "--bench-save-after") return number(0, 100000, n) ? (o.save_after = n, 1) : -1;
     if (a == "--bench-seed") return number(0, 0xFFFFFFFFull, n) ? (o.seed = static_cast<uint32_t>(n), 1) : -1;
     if (a == "--bench-maps") {
@@ -98,10 +200,16 @@ int parse_bench_new_arg(std::span<const std::string> args, size_t& i, BenchNewSa
 }
 
 std::string check_bench_new_save(const BenchNewSave& o) {
-    if (!o.out.empty() && o.map.empty()) return "--bench-new-save needs --bench-map MAP (a skirmish map; --bench-maps lists them)";
+    if (!o.out.empty() && o.map.empty() && o.campaign.empty())
+        return "--bench-new-save needs --bench-map MAP or --bench-campaign NAME (--bench-maps lists skirmish maps)";
+    if (!o.map.empty() && !o.campaign.empty()) return "--bench-map and --bench-campaign do not mix";
     if (!o.out.empty() && o.maps) return "--bench-new-save and --bench-maps do not mix";
-    if (o.human.empty() || o.ai.empty()) return "--bench-human / --bench-ai need a faction name";
-    if (upper(o.human) == upper(o.ai)) return "--bench-human and --bench-ai must be different factions";
+    if (o.campaign.empty()) {
+        if (o.human.empty() || o.ai.empty()) return "--bench-human / --bench-ai need a faction name";
+        if (upper(o.human) == upper(o.ai)) return "--bench-human and --bench-ai must be different factions";
+    }
+    if (o.ships && !o.campaign.empty()) return "--bench-ships is for a space --bench-map battle";
+    if (o.ships && o.scale != 1) return "--bench-ships and --bench-scale do not mix";
     return {};
 }
 
@@ -109,6 +217,45 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
     if (const std::string why = check_bench_new_save(o); !why.empty()) {
         fail(err, why);
         return false;
+    }
+    if (!o.campaign.empty()) {
+        SessionChoice choice;
+        choice.kind = GameKind::Campaign;
+        choice.campaign = o.campaign;
+        choice.faction = o.faction;
+        choice.difficulty = o.difficulty;
+        SessionOptions options;
+        options.seed = o.seed;
+        GameSession session(data, js, make_session_spec(choice, options));
+        std::vector<std::string> diag;
+        if (!session.start(&diag)) {
+            std::string why = "the campaign did not start";
+            for (const std::string& d : diag) why += "; " + d;
+            fail(err, why);
+            return false;
+        }
+        for (uint64_t t = 0; t < o.save_after; ++t) {
+            if (!session.tick()) {
+                fail(err, "the campaign stopped at tick " + std::to_string(session.host().frame()) + " before --bench-save-after " +
+                              std::to_string(o.save_after));
+                return false;
+            }
+        }
+        sim::SessionDescriptor d = session.host().session();
+        d.data_root.clear();
+        session.host().set_session(std::move(d));
+        SaveFile file;
+        const SaveMeta meta = session.save_meta(sanitize_save_name(host_utf8(host_path(o.out).stem())), 0);
+        std::string e;
+        if (!session.save(file, meta, &e) || !write_save_file(file, o.out, &e)) {
+            fail(err, "cannot save: " + e);
+            return false;
+        }
+        session.save_written();
+        if (summary)
+            *summary = "saved tick " + std::to_string(session.host().frame()) + " of campaign " + o.campaign +
+                       (o.faction.empty() ? std::string() : " (" + o.faction + ")") + " to " + o.out;
+        return true;
     }
     terrain::MapData probe;
     std::string merr;
@@ -124,9 +271,20 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
     choice.map = o.map;
     choice.skirmish.human_faction = o.human;
     choice.skirmish.ai_faction = o.ai;
+    if (land && o.ships) {
+        fail(err, "--bench-ships needs a space map (" + o.map + " is land)");
+        return false;
+    }
     if (land) {
         choice.skirmish.ground_human = repeated(default_skirmish_ground(data, o.human), o.scale);
         choice.skirmish.ground_ai = repeated(default_skirmish_ground(data, o.ai), o.scale);
+    } else if (o.ships) {
+        choice.skirmish.units_human = bench_ship_fleet(data.rules, data.types, o.human, o.ships);
+        choice.skirmish.units_ai = bench_ship_fleet(data.rules, data.types, o.ai, o.ships);
+        if (choice.skirmish.units_human.empty() || choice.skirmish.units_ai.empty()) {
+            fail(err, "--bench-ships: " + (choice.skirmish.units_human.empty() ? o.human : o.ai) + " has no buildable capital / frigate / corvette");
+            return false;
+        }
     } else {
         choice.skirmish.units_human = repeated(default_skirmish_fleet(data, o.human), o.scale);
         choice.skirmish.units_ai = repeated(default_skirmish_fleet(data, o.ai), o.scale);
@@ -153,6 +311,7 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
         fail(err, "no battle within " + std::to_string(kBattleWaitTicks) + " ticks");
         return false;
     }
+    if (o.ships && !order_engage(session, 0, err)) return false;  // player 0 = the human slot
     for (uint64_t t = 0; t < o.save_after; ++t) {
         if (!session.tick() || !session.in_battle()) {
             fail(err, "the battle ended " + std::to_string(t) + " ticks after it started (before --bench-save-after " + std::to_string(o.save_after) +
@@ -175,7 +334,8 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
     session.save_written();
     if (summary)
         *summary = "saved tick " + std::to_string(session.host().frame()) + " (battle started at tick " + std::to_string(battle_tick) + ") of " + o.map +
-                   " (" + (land ? "land" : "space") + "), " + o.human + " (idle) vs " + o.ai + ", forces x" + std::to_string(o.scale) + " to " + o.out;
+                   " (" + (land ? "land" : "space") + "), " + o.human + " (idle) vs " + o.ai + (o.ships ? ", " + std::to_string(o.ships) + " ships a side" : ", forces x" + std::to_string(o.scale)) + " to " + o.out +
+                   battle_census(session);
     return true;
 }
 

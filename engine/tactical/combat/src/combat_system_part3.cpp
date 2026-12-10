@@ -30,6 +30,7 @@ void CombatSystem::flush() {
             ++w;
         }
         units_.resize(w);
+        reindex_units();
         cands_.resize(w);
         hps_.swap(flush_hps_);
         // OI abilities: repairer lists of removed units go with them.
@@ -415,20 +416,23 @@ float CombatSystem::emitter_radius(ObjectId id) const {
 void CombatSystem::apply_jamming(int32_t jammer_owner, Vec3 center, float radius, uint32_t frame) {
     // OI abilities (TACTICAL_GAPS §1.5 [H]): the jammer stamps objects NOT hostile to its owner (own side and allies):
     // homing missiles aimed at them fly straight, so a jammer protects friendly units in its radius.
+    // (the radius test first: every test is pure, so the order changes nothing but time)
     const float r2 = radius * radius;
     for (Unit& u : units_) {  // ascending id; every hit writes the same value (order-free)
-        if ((u.flags & kUnitDead) || !desc_of(u).has_locomotor || is_enemy(jammer_owner, u.owner)) continue;
-        if (u.damage_parent != kNoObject) continue;  // inside a container
+        if (u.flags & kUnitDead) continue;
         const Vec3 d = u.pos - center;
-        if (dot(d, d) <= r2) {
+        if (!(dot(d, d) <= r2)) continue;
+        if (!desc_of(u).has_locomotor || is_enemy(jammer_owner, u.owner)) continue;
+        if (u.damage_parent != kNoObject) continue;  // inside a container
+        {
             u.jammed_frame = frame;
             u.ever_jammed = 1;
         }
     }
     for (Projectile& p : projectiles_) {  // projectiles have a locomotor too (no reader of their stamp [H])
-        if (!p.alive || is_enemy(jammer_owner, p.owner)) continue;
+        if (!p.alive) continue;
         const Vec3 d = p.pos - center;
-        if (dot(d, d) <= r2) {
+        if (dot(d, d) <= r2 && !is_enemy(jammer_owner, p.owner)) {
             p.jammed_frame = frame;
             p.ever_jammed = 1;
         }

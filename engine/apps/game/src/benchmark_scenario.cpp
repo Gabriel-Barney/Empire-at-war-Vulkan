@@ -52,6 +52,7 @@ void apply_bench_scenario(const bench::Scenario& sc, BenchmarkOptions& o) {
     o.mode = sc.mode == "realtime" ? BenchMode::RealTime : BenchMode::FixedFrames;  // no mode key: fixed frames
     if (!sc.preset.empty()) o.preset = sc.preset;
     if (sc.frames_per_tick) o.frames_per_tick = sc.frames_per_tick;
+    if (sc.auto_resolve) o.auto_resolve = true;  // made staying on the galactic map: every run does too
 }
 
 int load_bench_scenario_arg(std::span<const std::string> args, BenchmarkOptions& o, std::string* err) {
@@ -195,6 +196,7 @@ bool write_game_scenario(const std::string& path, const bench::Scenario* base, c
     sc.mode = bench_mode_name(o.mode);
     sc.preset = o.preset;
     sc.frames_per_tick = o.fixed() ? o.frames_per_tick : 0;
+    sc.auto_resolve = o.auto_resolve;
     // The version: the scenario on disk now (a full one), kept when the remade one is the same work, else bumped.
     bench::Scenario old;
     const bool had_full = bench::Scenario::load(path, old, nullptr);

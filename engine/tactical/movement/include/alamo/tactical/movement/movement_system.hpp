@@ -168,6 +168,12 @@ struct MovementConfig {
     // keeps its speed) flying formations re-path at their updates, so retail reaches it. Off: an air lead keeps the plain
     // move the slot loop gave (the behaviour before #648; unit tests compare the two).
     bool air_formation_approach = true;
+    // [port] Space plan spread (Performance goal, tier 3, CHANGES per-seed outcomes): a tick with more than 64 space path
+    // requests (a fleet-wide re-order) plans only the units whose index % spread == frame % spread; the others keep
+    // need_path and their current route, so each waits at most spread - 1 ticks and the burst is split about spread ways.
+    // 0 or 1 = every request in its tick (retail); battles default to 8 (TacticalBattle::ServiceRunDefaults). Set per run, the same for a save and its load (headless
+    // --space-plan-spread); stateless (the pick depends only on the frame and the waiting units): no save state.
+    uint32_t space_plan_spread = 0;
 };
 
 // #649 (#482 slice 2): 0x417520's speed fit for the type-2 plan request (read 2026-11-26 [H] structure). The lead at `pos`
@@ -450,6 +456,7 @@ public:
     bool has_unit(ObjectId id) const { return find(id) >= 0; }
     std::vector<ObjectId> unit_ids() const;
     UnitView view(ObjectId id) const;
+    float speed_of(ObjectId id) const;  // view(id).speed (0 for an unknown id)
     // Drawn attitude (read-only; FIGHTER_FLYING §1.1 O = (roll, pitch, yaw), degrees): space fighters - the fighter
     // orientation's roll and pitch (wrap180; may exceed +-90 between pitch folds); land flyers - the roll (lean) and
     // pitch of the flying locomotor; bikes - the lean as roll (pitch 0); every other unit 0 / 0. Roll is right-handed
@@ -1633,7 +1640,7 @@ private:
     bool fpath_open(Unit& u);  // F (the container = the leader, else own) has a current path that is not complete
     void freset_path(Unit& u);
     void fleave(FighterCellGrid& g, Unit& u, bool dogfight);
-    void tick_fighters(uint32_t frame);
+    void tick_fighters(uint32_t frame, const ParallelFor& pf);
     void fighter_squad_estimates();
     void fighter_step(Unit& u, uint32_t frame);
     void f_moving(Unit& u);
@@ -1646,6 +1653,7 @@ private:
     void f_follow(Unit& u, float v_req, float z_goal);
     float f_station_speed(Unit& u, float v, float lo, float hi);
     bool f_avoid(Unit& u, F3& aim, float& tb, float& thb, float& lb);
+    void f_avoid_args(Unit& u, F3 p, F3& centre, F3& half, F3& e);  // f_avoid's query from p (box, segment p -> e)
     void f_steer(Unit& u, F3 aim, float v, float& tb, float& thb, float& lb);
     void f_chase(Unit& u, const Unit& x, RelAngles rel, float& tb, float& thb, float& lb);
     static void f_commit(Unit& u) { u.fs.b.p = f3_add(u.fs.b.p, u.fs.b.v); }
@@ -1998,6 +2006,11 @@ private:
     float water_height_ = 0.0f;
     SpaceOccupancy space_;
     std::vector<Unit> units_;  // ascending id
+    std::vector<ObjectId> unit_ids_;  // units_[i].d.id beside units_ (find() searches these); every change to units_ updates it
+    // find()'s direct table: units_ index by id for ids in [0, kDirectIds) (-1: none); other ids use unit_ids_
+    static constexpr ObjectId kDirectIds = 1 << 22;  // limit: guard direct-table ids (16 MiB at most; larger ids still found)
+    std::vector<int32_t> slot_by_id_;
+    void reindex_from(size_t first);  // the direct table's entries of units_[first..] (after an insert or erase there)
     SpatialTree tree_;
     mutable QueryContext qctx_;
     uint32_t quota_used_ = 0;
@@ -2018,8 +2031,19 @@ private:
     std::vector<ObjectId> despawned_;
     // space fighters
     std::vector<FighterSquad> squads_;  // ascending container id
+    // squads_ row by squad id for ids in [0, size) (-1: none); rebuilt wherever squads_ gains, loses or reorders rows
+    std::vector<int32_t> squad_row_;
+    void reindex_squads();
     FighterCellGrids fgrids_;
     FighterAvoidFn favoid_;
+    // tick_fighters: each fighter's avoid query on its state at the pass start, answered in parallel before the serial
+    // pass; f_avoid takes an answer only for the bit-identical query (favoid_ is a pure read of the tick's snapshot).
+    struct FAvoidMemo {
+        F3 c, h, a, b, hit;
+        uint8_t ret = 0, valid = 0;
+    };
+    std::vector<FAvoidMemo> favoid_memo_;  // by units_ index, inside tick_fighters only
+    const ParallelFor* tick_pf_ = nullptr;  // the tick's workers while a space tick runs (build_index in move_space)
     std::vector<FighterEvent> fevents_;  // this tick
     std::vector<FighterFormation> fforms_;  // ascending key
     bool fform_internal_ = false;           // a plan / re-path of the formation tick (keeps the formation)

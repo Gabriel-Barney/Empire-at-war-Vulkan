@@ -118,7 +118,13 @@ private:
 
     // The value's little-endian bytes appended to the stream: OR-ed into the pending word acc_ at byte tail_len_; a full
     // word is absorbed and the bytes past it start the next one. Same stream as bytes() of the LE bytes.
+    // inlined at every call site (a call per field was the hashers' main cost; MSVC kept it out of line)
     template <class U>
+#if defined(_MSC_VER)
+    [[msvc::forceinline]]
+#else
+    [[gnu::always_inline]] inline
+#endif
     void put_le(U v) noexcept {
         static_assert(std::is_unsigned_v<U> && sizeof(U) <= 8);
         constexpr uint32_t n = sizeof(U);

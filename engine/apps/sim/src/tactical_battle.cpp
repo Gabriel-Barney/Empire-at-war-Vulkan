@@ -394,6 +394,7 @@ void TacticalBattle::avoid_snapshot(const objects::ObjectStore& store) {
     }
     std::sort(avoid_members_.begin(), avoid_members_.end(),
               [](const mv::AvoidObstacle& a, const mv::AvoidObstacle& b) { return a.id < b.id; });
+    avoid_grid_.build(avoid_members_);
 }
 
 // ---- setup ---------------------------------------------------------------------------------------------------------
@@ -441,6 +442,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         mv::MovementConfig mc;
         mc.mode = space_ ? mv::MoveMode::Space : mv::MoveMode::Land;
         mc.constants = catalog_->movement_constants();  // the movement GameConstants (mods)
+        mc.space_plan_spread = service_run_defaults().space_plan_spread;
         return mc;
     };
     struct LandGrid {
@@ -633,7 +635,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         if (!movement_->space().has_box()) movement_->space().set_box({mn[0], mn[1]}, {mx[0], mx[1]});
         // SPACE_AVOIDANCE: the fighter avoidance hook over this tick's tree members (avoid_snapshot).
         movement_->set_fighter_avoid_fn([this](mv::ObjectId, mv::F3 c, mv::F3 h, mv::F3 a, mv::F3 b, mv::F3& hit) {
-            return mv::space_avoid(avoid_members_, c, h, a, b, hit);
+            return mv::space_avoid(avoid_members_, avoid_grid_, c, h, a, b, hit);
         });
         fighter_formation_hooks();  // s78f t02
     } else {
@@ -1089,6 +1091,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
                 groups.back().push_back(units_[i].id);
             }
             containers_.push_back(ct);
+            note_container(containers_.size() - 1);
             ++stats_.containers;
             bt_used_ = true;
             // cu8l t01 (CU8K_T02_T06_RE §1.2, §4 rules 1 / 4): a land team container's LandTeamContainer locomotor
@@ -1443,14 +1446,20 @@ void TacticalBattle::refresh_script_control() {
     }
     const auto n = units_.size();
     script_ctl_.assign(n, ScriptUnitControl{});
-    for (size_t i = 0; i < n; ++i) {
-        const Unit& u = units_[i];
-        if (!u.alive || u.retreated) continue;
-        ScriptUnitControl c = script_unit_control(u.id);
-        if (u.container < containers_.size() && containers_[u.container].id != u.id)
-            merge_control(c, script_unit_control(containers_[u.container].id));  // the squad's Lua object
-        script_ctl_[i] = c;
-    }
+    // per-index writes; the control functions read their bridges' script state (const lookups), which nothing writes
+    // while this runs: the units run in parallel
+    const auto body = [&](uint32_t b, uint32_t e) {
+        for (uint32_t i = b; i < e; ++i) {
+            const Unit& u = units_[i];
+            if (!u.alive || u.retreated) continue;
+            ScriptUnitControl c = script_unit_control(u.id);
+            if (u.container < containers_.size() && containers_[u.container].id != u.id)
+                merge_control(c, script_unit_control(containers_[u.container].id));  // the squad's Lua object
+            script_ctl_[i] = c;
+        }
+    };
+    if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(static_cast<uint32_t>(n), kSvcParallelGrain, body);
+    else body(0, static_cast<uint32_t>(n));
 }
 
 void TacticalBattle::script_opportunity_fire(objects::ObjectId id, bool on) {

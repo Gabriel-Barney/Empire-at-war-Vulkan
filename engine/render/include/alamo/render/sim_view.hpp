@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "alamo/render/light_pulse.hpp"
@@ -63,6 +64,10 @@ private:
     ModelStreamer* streamer_;
     std::unordered_map<std::string, uint32_t> by_name_;  // upper-cased name -> streamer handle (lookup only)
     std::vector<uint32_t> handles_;                       // request order
+    // type_model's handle per type, with the model name it was made for (a set_model on the table re-resolves it): the
+    // lookup above upper-cases the name (an allocation) and the HUD, builder and particles ask per object per frame.
+    std::vector<std::pair<std::string, uint32_t>> type_handle_;
+    std::vector<uint8_t> type_cached_;
 };
 
 struct SimInstanceStats {
@@ -296,6 +301,21 @@ private:
     uint64_t generation_ = 0;
     std::vector<Laser> lasers_;
     std::map<objects::ObjectId, ObjState> states_;          // ordered by id
+    // The accessors' lookup (find_state): the last entry found, then the one after it (callers walk the objects in
+    // ascending id), else states_.find. build() drops it (its only writer of states_); a copy starts without one.
+    // Not for concurrent callers (the accessors are called from one thread between builds).
+    struct StateCursor {
+        std::map<objects::ObjectId, ObjState>::const_iterator it{};
+        bool ok = false;
+        StateCursor() = default;
+        StateCursor(const StateCursor&) {}
+        StateCursor& operator=(const StateCursor&) {
+            ok = false;
+            return *this;
+        }
+    };
+    mutable StateCursor cursor_;
+    std::map<objects::ObjectId, ObjState>::const_iterator find_state(objects::ObjectId id) const;
     std::map<objects::TypeIndex, TypeRenderInfo> type_info_;  // lookup only
     std::map<std::pair<objects::TypeIndex, uint64_t>, HardpointLayoutPtr> layouts_;  // (type, GpuModel::uid)
 };

@@ -1,6 +1,7 @@
 #include "alamo/game/tactical_hud_feed.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
+#include <unordered_map>
 #include <cmath>
 
 #include "alamo/core/ascii.hpp"
@@ -76,33 +77,54 @@ void fill_wings(const sim::BattleReadView* b, const TacticalHudView& v, std::vec
     const objects::EnumConverter& cat = types.enums().get(objects::EnumId::GameObjectCategory);
     const auto fighter = static_cast<uint64_t>(cat.lookup("Fighter").value_or(0x1));
     const auto bomber = static_cast<uint64_t>(cat.lookup("Bomber").value_or(0x2));
+    // Squads in first-seen order (ascending member id), each with its members in that order: one flat list of
+    // (squad, unit) pairs, stably grouped by squad below (no vector per squad). A type's wing is looked up once.
     struct Squad {
         objects::ObjectId lead = objects::kNoObjectId;
         size_t wing = 0;
-        std::vector<uint32_t> ids;
+        uint32_t count = 0, first = 0;
     };
-    std::vector<Squad> squads;  // first-seen order (ascending member id)
+    thread_local std::vector<Squad> squads;
+    thread_local std::vector<std::pair<uint32_t, uint32_t>> members;  // (squad index, unit id)
+    thread_local std::unordered_map<objects::ObjectId, uint32_t> squad_of;
+    thread_local std::vector<uint8_t> type_wing;  // per type: 0 / 1 = the wing, 2 = none, 3 = not looked up yet
+    squads.clear();
+    members.clear();
+    squad_of.clear();
+    type_wing.assign(types.size(), 3u);
     for (const sim::BattleReadView::IconLink& l : b->icon_links()) {
         const HudObject* o = object_of(v.objects, static_cast<uint32_t>(l.unit));
         if (!o || o->owner != v.local_player) continue;
         const auto t = static_cast<objects::TypeIndex>(o->type);
-        if (t >= types.size() || !types.squadron_member(t)) continue;
-        const uint64_t mask = types.get_mask(t, "CategoryMask");
-        const size_t wing = (mask & bomber) != 0 ? 1u : (mask & fighter) != 0 ? 0u : 2u;
-        if (wing > 1) continue;
-        Squad* sq = nullptr;
-        for (Squad& s : squads)
-            if (s.lead == l.squad) sq = &s;
-        if (!sq) {
-            squads.push_back(Squad{l.squad, wing, {}});
-            sq = &squads.back();
+        if (t >= types.size()) continue;
+        uint8_t& tw = type_wing[t];
+        if (tw == 3u) {
+            if (!types.squadron_member(t)) {
+                tw = 2u;
+            } else {
+                const uint64_t mask = types.get_mask(t, "CategoryMask");
+                tw = (mask & bomber) != 0 ? 1u : (mask & fighter) != 0 ? 0u : 2u;
+            }
         }
-        sq->ids.push_back(static_cast<uint32_t>(l.unit));
+        if (tw > 1) continue;
+        const auto [it, fresh] = squad_of.try_emplace(l.squad, static_cast<uint32_t>(squads.size()));
+        if (fresh) squads.push_back(Squad{l.squad, tw, 0, 0});
+        ++squads[it->second].count;
+        members.emplace_back(it->second, static_cast<uint32_t>(l.unit));
+    }
+    std::stable_sort(members.begin(), members.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    {
+        uint32_t at = 0;
+        for (Squad& s : squads) {
+            s.first = at;
+            at += s.count;
+        }
     }
     for (const Squad& s : squads) {
         ui::HudWing& w = wings[s.wing];
         ++w.squadrons;
-        if (w.ids.size() + s.ids.size() <= ui::OrderTranslator::kMaxSelect) w.ids.insert(w.ids.end(), s.ids.begin(), s.ids.end());
+        if (w.ids.size() + s.count <= ui::OrderTranslator::kMaxSelect)
+            for (uint32_t k = s.first; k < s.first + s.count; ++k) w.ids.push_back(members[k].second);
     }
     std::vector<uint32_t> sel(v.selection.begin(), v.selection.end());
     std::sort(sel.begin(), sel.end());

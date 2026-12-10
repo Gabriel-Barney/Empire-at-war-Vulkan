@@ -192,6 +192,13 @@ double param_number(std::span<const Param> ps, std::string_view name, double fal
     return end != s.c_str() ? v : fallback;
 }
 
+// The Parameter_Type names' list of a leaf, per thread (no allocation per leaf): param_names refills it, and no leaf
+// using it evaluates another leaf before it is done with it.
+std::vector<std::string_view>& type_names_scratch() {
+    thread_local std::vector<std::string_view> v;
+    return v;
+}
+
 // Every name of every `name` parameter (String / Identifier text split at '|' / ',' / spaces, Enum values).
 void param_names(std::span<const Param> ps, std::string_view name, std::vector<std::string_view>& out) {
     out.clear();
@@ -222,10 +229,13 @@ std::string canonical_params(std::span<const Param> ps, std::string_view hint) {
         s += p.name;
         s += '=';
         switch (p.value.kind) {
-            case ParamValue::Kind::Number:
-                std::snprintf(buf, sizeof buf, "#%016llx", static_cast<unsigned long long>(std::bit_cast<uint64_t>(p.value.number)));
-                s += buf;
+            case ParamValue::Kind::Number: {  // "#%016llx" of the bits
+                const uint64_t bits = std::bit_cast<uint64_t>(p.value.number);
+                buf[0] = '#';
+                for (int k = 0; k < 16; ++k) buf[1 + k] = "0123456789abcdef"[(bits >> (60 - 4 * k)) & 0xFu];
+                s.append(buf, 17);
                 break;
+            }
             case ParamValue::Kind::String:
                 s += '"';
                 s += p.value.text;
@@ -298,7 +308,7 @@ struct Eval {
     }
     uint64_t category(std::span<const Param> ps) const {
         if (!find_param(ps, "Parameter_Category")) return ~0ull;
-        std::vector<std::string_view> names;
+        thread_local std::vector<std::string_view> names;  // per thread: no allocation per leaf (nothing below re-enters)
         param_names(ps, "Parameter_Category", names);
         uint64_t m = 0;
         for (const std::string_view n : names) m |= p.config().category_mask ? p.config().category_mask(n) : 0;
@@ -435,6 +445,15 @@ struct Eval {
     // ---- shared bodies ----
     // 0x656400 (+ the land slot-13 transport rule): P = -1 -> every player.
     float player_force(int32_t P, bool friendly, uint64_t cat, float a, bool land_transports) const {
+        // a pure function of the world and the grid: within one FindTarget (the grid's memo scope) computed once
+        const TacticalPerceptionGrid::SumKey memo_key{P, (friendly ? 1u : 0u) | (land_transports ? 2u : 0u), cat, std::bit_cast<uint32_t>(a)};
+        float memo = 0.0f;
+        if (p.grid().memo_sum(memo_key, memo)) return memo;
+        const float sum = player_force_sum(P, friendly, cat, a, land_transports);
+        p.grid().memo_sum_store(memo_key, sum);
+        return sum;
+    }
+    float player_force_sum(int32_t P, bool friendly, uint64_t cat, float a, bool land_transports) const {
         if (P >= 0 && w.players[static_cast<size_t>(P)].neutral_faction) return 0.0f;
         float sum = 0.0f;
         const auto n = static_cast<int32_t>(w.players.size());
@@ -507,7 +526,7 @@ struct Eval {
                  double& out) const {
         if (!w.is_player(ctx.self)) return false;
         const uint64_t cat = category(ps);
-        std::vector<std::string_view> types;
+        std::vector<std::string_view>& types = type_names_scratch();
         param_names(ps, "Parameter_Type", types);
         float best = 1.0e18f;
         const auto n = static_cast<int32_t>(w.players.size());
@@ -517,6 +536,9 @@ struct Eval {
                 if (id == exclude) continue;
                 const PerceptionObject* o = w.object(id);
                 if (!o || !o->alive) continue;
+                // the distance first: an object that cannot lower `best` changes nothing, whatever the (pure) tests below say
+                const float d = (three_d ? dist3(c, o->position) : dist2(c, o->position)) - own_radius - o->radius;
+                if (!(d < best)) continue;
                 const PerceptionType* t = w.type_of(*o);
                 if (!t || (t->category & cat) == 0) continue;
                 if (!types.empty()) {
@@ -524,8 +546,7 @@ struct Eval {
                     if (!rt || !listed(types, rt->name)) continue;
                 }
                 if (w.fow_active && w.object_fogged && w.object_fogged(ctx.self, id)) continue;
-                const float d = (three_d ? dist3(c, o->position) : dist2(c, o->position)) - own_radius - o->radius;
-                if (d < best) best = d;
+                best = d;
             }
         }
         out = static_cast<double>(best);
@@ -652,7 +673,7 @@ struct Eval {
             case Ev::Type: {
                 const PerceptionObject* o = unit_object(n.a);
                 if (!o) return false;
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 const PerceptionType* t = w.type_of(*o);  // A1_READINGS §23: the object's OWN type; none -> fail
                 if (!t) return false;
@@ -717,7 +738,7 @@ struct Eval {
                     out = 0.0;
                     return true;
                 }
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 out = (types.empty() || listed(types, type_name(o->built_type))) ? 1.0 : 0.0;
                 return true;
@@ -739,7 +760,7 @@ struct Eval {
                 return true;
             }
             case Leaf::ContainsHero: {
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 bool hit = hero_or_listed(o->type, types);
                 for (size_t i = 0; !hit && i < o->contained_types.size(); ++i) hit = hero_or_listed(o->contained_types[i], types);
@@ -838,7 +859,7 @@ struct Eval {
             case Leaf::FriendlyUnitsBitfield: case Leaf::EnemyUnitsBitfield: {
                 if (!w.is_player(ctx.self)) return false;
                 q.ally = l == Leaf::FriendlyUnitsBitfield;
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 std::vector<BitfieldMatcher> m;
                 for (const std::string_view t : types) m.push_back({t, 0});
@@ -925,7 +946,7 @@ struct Eval {
             }
             case Leaf::OpenBuildPadCount: {
                 if (P != ctx.self) return false;
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 // the listed types' indices once per call, and only when the host answers pad_accepts (each
                 // type_index() scans every type name; it was run per open pad and name, 90 % of land goal scoring).
@@ -948,7 +969,7 @@ struct Eval {
             }
             case Leaf::TacticalBuiltStructureCount: {
                 if (P != ctx.self) return false;
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 uint32_t c = 0;
                 for (const PerceptionObject& o : w.objects) {
@@ -978,7 +999,7 @@ struct Eval {
             case Leaf::IsBombingRunAvailable: out = pl.bombing_run_available ? 1.0 : 0.0; return true;
             case Leaf::IsOrbitalBombardmentAvailable: out = pl.orbital_bombardment_available ? 1.0 : 0.0; return true;
             case Leaf::HasUnit: {
-                std::vector<std::string_view> types;
+                std::vector<std::string_view>& types = type_names_scratch();
                 param_names(ps, "Parameter_Type", types);
                 const double want = param_number(ps, "Parameter_Count", 1.0);
                 const double complete = param_number(ps, "Parameter_Only_Consider_Complete", 0.0);

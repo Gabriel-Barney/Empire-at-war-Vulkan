@@ -210,6 +210,61 @@ uint32_t GalacticSim::visibility_mask(PlanetIndex planet, int32_t player) const 
     return visibility_sources(planet, player).mask();
 }
 
+void GalacticSim::all_visibility_masks(int32_t player, std::vector<uint32_t>& out) const {
+    const size_t np = planets_.size();
+    out.assign(np, 0u);
+    if (!valid_player(player) || np == 0) return;
+
+    struct AutoSpySrc {
+        PlanetIndex at;
+        Vec3 pos;
+        float range_sq;
+        uint32_t mask;
+    };
+    std::vector<AutoSpySrc> spies;
+    std::vector<uint32_t> local_spy(np, 0u);
+    const auto collect = [&](uint32_t type, PlanetIndex at) {
+        const uint32_t m = special().type(type).auto_spy_mask;
+        if (m == 0) return;
+        local_spy[at] |= m;
+        if (type >= rules_->types.size()) return;
+        float r = rules_->types[type].influence_range;
+        for (const uint32_t cu : rules_->types[type].company_units)
+            if (cu < rules_->types.size()) r = std::max(r, rules_->types[cu].influence_range);
+        if (r > 0.0f) spies.push_back({at, planets_[at].position, r * r, m});
+    };
+    const auto collect_obj = [&](ObjectHandle h, PlanetIndex at) {
+        if (store_->alive(h) && store_->owner(h) == player) collect(static_cast<uint32_t>(store_->type(h)), at);
+    };
+    for (PlanetIndex q = 0; q < np; ++q) {
+        const PlanetState& d = planets_[q];
+        if (!d.is_planet) continue;
+        if (d.owner == player) collect(d.type, q);
+        for (uint32_t f : d.orbit) {
+            const FleetState& fl = fleets_[f];
+            if (!fl.alive) continue;
+            for (ObjectHandle m : fl.contents) collect_obj(m, q);
+        }
+        for (ObjectHandle u : d.surface) collect_obj(u, q);
+        for (ObjectHandle s : d.structures) collect_obj(s, q);
+        collect_obj(d.starbase, q);
+    }
+
+    for (PlanetIndex p = 0; p < np; ++p) {
+        uint32_t mask = visibility_baseline(p, player) | visibility_presence(p, player) | local_spy[p];
+        for (const VisibilityModifier& m : visibility_modifiers(p, player)) mask |= m.value;
+        if (!spies.empty()) {
+            const Vec3 c = planets_[p].position;
+            for (const AutoSpySrc& sp : spies) {
+                if ((mask | sp.mask) == mask) continue;
+                const float dx = sp.pos.x - c.x, dy = sp.pos.y - c.y, dz = sp.pos.z - c.z;
+                if (dx * dx + dy * dy + dz * dz <= sp.range_sq) mask |= sp.mask;
+            }
+        }
+        out[p] = mask;
+    }
+}
+
 std::span<const VisibilityModifier> GalacticSim::visibility_modifiers(PlanetIndex planet, int32_t player) const {
     if (!valid_planet(planet) || !valid_player(player)) return {};
     const auto& lists = planets_[planet].visibility;

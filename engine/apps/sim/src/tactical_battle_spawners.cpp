@@ -453,6 +453,7 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
                     PackTeam pt;
                     pt.ci = static_cast<uint32_t>(containers_.size());
                     containers_.push_back(ct);
+                    note_container(containers_.size() - 1);
                     ++stats_.containers;
                     for (size_t i = chunk; i < end; ++i) {
                         team_of[i] = pt.ci;

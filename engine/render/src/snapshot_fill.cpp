@@ -12,7 +12,7 @@ bool fill_snapshot(const sim::SimHost& host, const sim::BattleReadView* battle, 
     if (!capture_snapshot(host, *in.table, out, pf, in.options)) return false;
     if (battle) {
         const sim::BattleReadView& b = *battle;
-        apply_battle_state(b, out, in.table, in.beam_styles);
+        apply_battle_state(b, out, in.table, in.beam_styles, pf);
         apply_battle_projectiles(b, out, *in.table);
         apply_battle_zaps(b, out, in.prev, in.beam_styles);
         apply_battle_jamming(b, in.local_player, out, in.table);

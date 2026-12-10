@@ -1,7 +1,9 @@
 #include "alamo/render/particles/particle_sim_attach.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <string_view>
+#include <vector>
 
 #include "alamo/render/hardpoints.hpp"
 #include "alamo/terrain/placement.hpp"
@@ -46,6 +48,26 @@ SimAttachStats sync_sim_frame(ProxyAttachments& attach, const InterpolatedFrame&
         g.fade = g.culled ? 0.0f : (o.fade < 1.0f ? o.fade : 1.0f) * fog_alpha;
         return true;
     };
+    // The library's system for a type's model, looked up once per type in this call (get() builds an upper-case key and
+    // takes the library lock; the objects and projectiles ask it per object). A call's stamp marks the entries it filled.
+    thread_local std::vector<SystemPtr> type_fx;
+    thread_local std::vector<uint32_t> type_stamp;
+    thread_local uint32_t stamp = 0;
+    if (++stamp == 0) {
+        std::fill(type_stamp.begin(), type_stamp.end(), 0u);
+        stamp = 1;
+    }
+    if (type_fx.size() < table.size()) {
+        type_fx.resize(table.size());
+        type_stamp.resize(table.size(), 0u);
+    }
+    auto type_system = [&](objects::TypeIndex t, const SnapshotTypeInfo& ti) -> SystemPtr {
+        if (type_stamp[t] != stamp) {
+            type_fx[t] = attach.library().get(ti.model);
+            type_stamp[t] = stamp;
+        }
+        return type_fx[t];
+    };
     attach.begin();
     for (const SnapshotObject& o : frame.objects) {
         ++st.objects;
@@ -54,7 +76,7 @@ SimAttachStats sync_sim_frame(ProxyAttachments& attach, const InterpolatedFrame&
         const float scale0 = g.ti ? g.ti->scale : 1.0f;
         // A type whose model is a particle file (PARTICLE objects, B.1.1): the object is the system.
         if (g.ti && !g.ti->model.empty()) {
-            if (SystemPtr fx = attach.library().get(g.ti->model)) {
+            if (SystemPtr fx = type_system(o.type, *g.ti)) {
                 attach.sync_effect(sim_owner_key(o.id), std::move(fx), object_transform(o, scale0), g.fade, !g.culled);
                 ++st.effects;
                 continue;
@@ -124,7 +146,7 @@ SimAttachStats sync_sim_frame(ProxyAttachments& attach, const InterpolatedFrame&
         if (!ti || ti->model.empty()) continue;
         const bool visible = !projectile_fogged(frame, p);
         const assets::Mat3x4 xf = projectile_transform(p, ti);
-        if (SystemPtr fx = attach.library().get(ti->model)) {
+        if (SystemPtr fx = type_system(p.type, *ti)) {
             attach.sync_effect(projectile_key(p.serial), std::move(fx), xf, 1.0f, visible);
             ++st.projectiles;
             continue;
