@@ -621,6 +621,8 @@ private:
     std::vector<ui::HudWaypointLine> hud_waypoints_, world_waypoints_;  // #319 the feed's lines split: HUD [port] / 3D scene
     game::TacticalHudFeed hud_feed_;  // #802 the tactical HUD's battle feed (queue markers, path lines, wings, buttons)
     std::vector<game::HudObject> hud_objects_;  // the drawn objects handed to the feed (ascending id)
+    // build_tactical_hud: the local player's non-empty Ctrl+N groups (key, ids), key order 1..9, 0
+    std::vector<std::pair<uint8_t, const std::vector<objects::ObjectId>*>> hud_groups_;
     std::optional<sim::LiveBattleReadView> hud_battle_view_;  // #810 the feed's read view (its providers run in the frame build)
     uint64_t pause_toggles_ = 0;
     ui::CameraSettings camera_;         // FOVs / queue modifier from the options (camera and controls dialog)
