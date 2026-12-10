@@ -39,21 +39,37 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         };
         // Phase 1: run try 1 for every requesting ship in parallel (fast path; no nested ParallelFor).
         pf(static_cast<uint32_t>(req.size()), 1, [&](uint32_t b, uint32_t e) {
-            SpaceScratch sc;
+            SpaceScratch& sc = thread_space_scratch();
             for (uint32_t r = b; r < e; ++r) {
                 ThreatFn tf;
                 const SpaceRequest q = make_req(r, tf);
                 plan_space_path_try1(space_, k, q, sc, out[r], st1[r]);
             }
         });
-        // Phase 2: only ships that failed try 1 run retries 2..N, using parallel waves across all worker threads
-        // with lowest_ok early-abort so a single hard ship never stalls on one thread while other cores sit idle.
-        SpaceScratch retry_sc;
-        for (uint32_t r = 0; r < static_cast<uint32_t>(req.size()); ++r) {
-            if (st1[r].done) continue;
-            ThreatFn tf;
-            const SpaceRequest q = make_req(r, tf);
-            plan_space_path_retries(space_, k, q, retry_sc, st1[r], out[r], &pf);
+        // Phase 2: the ships that failed try 1 run retries 2..N. Several of them (a fleet battle re-plans hundreds in one
+        // tick): one ship per task across the workers, each ship's tries in order. One or two: that ship's tries run as
+        // parallel waves (plan_space_path_retries with `pf`), so a single hard ship does not hold one thread while the
+        // others idle. Either way each ship's result is the serial chain's (plan_space_path_retries), for any worker count.
+        std::vector<uint32_t> failed;
+        for (uint32_t r = 0; r < static_cast<uint32_t>(req.size()); ++r)
+            if (!st1[r].done) failed.push_back(r);
+        constexpr size_t kShipsAcross = 3;
+        if (failed.size() >= kShipsAcross) {
+            pf(static_cast<uint32_t>(failed.size()), 1, [&](uint32_t b, uint32_t e) {
+                SpaceScratch& sc = thread_space_scratch();
+                for (uint32_t i = b; i < e; ++i) {
+                    const uint32_t r = failed[i];
+                    ThreatFn tf;
+                    const SpaceRequest q = make_req(r, tf);
+                    plan_space_path_retries(space_, k, q, sc, st1[r], out[r], nullptr);
+                }
+            });
+        } else {
+            for (const uint32_t r : failed) {
+                ThreatFn tf;
+                const SpaceRequest q = make_req(r, tf);
+                plan_space_path_retries(space_, k, q, thread_space_scratch(), st1[r], out[r], &pf);
+            }
         }
         for (size_t r = 0; r < req.size(); ++r) {
             Unit& u = units_[req[r]];

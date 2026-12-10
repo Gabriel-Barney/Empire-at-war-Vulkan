@@ -126,6 +126,17 @@ void SpaceOccupancy::make_pieces(Track& tr) {
         }
         tr.pieces.push_back(p);
     }
+    tr.pe_sorted = true;
+    for (size_t i = 1; i < tr.pieces.size() && tr.pe_sorted; ++i)
+        tr.pe_sorted = tr.pieces[i - 1].pe <= tr.pieces[i].pe;  // false on a NaN too
+    if (!tr.pieces.empty() && tr.pieces.front().pe != tr.pieces.front().pe) tr.pe_sorted = false;
+}
+
+size_t SpaceOccupancy::first_live(const Track& t, float t0) {
+    if (!t.pe_sorted) return 0;
+    // the pieces before have pe < t0: the walk's `p.pe < t0` skips them, and none can end it (ps <= pe < t0 <= t1)
+    const auto it = std::partition_point(t.pieces.begin(), t.pieces.end(), [t0](const Piece& p) { return p.pe < t0; });
+    return static_cast<size_t>(it - t.pieces.begin());
 }
 
 uint32_t SpaceOccupancy::query_static(V2 a, V2 b, float radius) const {
@@ -349,7 +360,8 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
             const float reach = rr + kCullMargin;
             if (qlo.x - tr.hi.x > reach || tr.lo.x - qhi.x > reach || qlo.y - tr.hi.y > reach || tr.lo.y - qhi.y > reach) continue;
             const float rr2 = rr * rr;
-            for (const Piece& p : tr.pieces) {
+            for (size_t pi = first_live(tr, t0); pi < tr.pieces.size(); ++pi) {
+                const Piece& p = tr.pieces[pi];
                 if (p.ps > t1) break;
                 if (p.pe < t0 || (bits & p.bit) != 0) continue;
                 const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
@@ -382,7 +394,8 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
                     if (qlo.x - tc.hi.x > reach || tc.lo.x - qhi.x > reach || qlo.y - tc.hi.y > reach || tc.lo.y - qhi.y > reach) continue;
                     const Track& tr = tracks_[tc.track_idx].second;
                     const float rr2 = rr * rr;
-                    for (const Piece& p : tr.pieces) {
+                    for (size_t pi = first_live(tr, t0); pi < tr.pieces.size(); ++pi) {
+                        const Piece& p = tr.pieces[pi];
                         if (p.ps > t1) break;
                         if (p.pe < t0 || (bits & p.bit) != 0) continue;
                         const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
@@ -446,7 +459,8 @@ bool SpaceOccupancy::any_point_hit(V2 p, float t, float radius, uint32_t layer, 
     const float horizon = static_cast<float>(now) + static_cast<float>(window_);
     if (tracks_.empty() || layer == 0 || t > horizon) return false;
     auto check_pieces = [&](const Track& tr, float rr2) -> bool {
-        for (const Piece& pc : tr.pieces) {
+        for (size_t pi = first_live(tr, t); pi < tr.pieces.size(); ++pi) {
+            const Piece& pc = tr.pieces[pi];
             if (pc.ps > t) break;
             if (pc.pe < t || pc.bit == 0) continue;
             const V2 tp0 = pc.seg ? pc.p0 + pc.pv * (t - pc.ps) : pc.p0;
@@ -1340,6 +1354,11 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
     return plan_space_path(occ, k, req, sc, out, nullptr);
 }
 
+SpaceScratch& thread_space_scratch() {
+    thread_local SpaceScratch sc;
+    return sc;
+}
+
 void plan_space_path_try1(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc,
                           SpacePath& out, SpaceTry1State& state) {
     out = SpacePath{};
@@ -1407,7 +1426,7 @@ bool plan_space_path_retries(const SpaceOccupancy& occ, const MovementConstants&
         }
         std::atomic<uint32_t> lowest_ok{std::numeric_limits<uint32_t>::max()};
         (*pf)(last - from + 1, 1, [&](uint32_t b, uint32_t e) {
-            SpaceScratch s2;
+            SpaceScratch& s2 = thread_space_scratch();
             for (uint32_t i = b; i < e; ++i) {
                 const uint32_t self = from + i;
                 if (lowest_ok.load(std::memory_order_relaxed) < self) continue;

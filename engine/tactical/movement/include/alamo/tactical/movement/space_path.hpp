@@ -180,7 +180,12 @@ private:
         std::vector<SpaceWaypoint> wps;
         std::vector<Piece> pieces;  // derived from the fields above (make_pieces), never saved or hashed
         V2 lo, hi;                  // waypoint bounding box
+        // pieces' end times are non-decreasing (no NaN): a query starts at the first piece ending at or after its window
+        // (first_live) instead of walking the path's past pieces; it would skip each of them anyway (pe < t0).
+        bool pe_sorted = false;
     };
+    // Index of the first piece a query window starting at t0 can touch (pe >= t0); 0 when the pieces are not sorted.
+    static size_t first_live(const Track& t, float t0);
     static void make_pieces(Track& t);
     // id-sorted contiguous arrays (ascending id, the order the std::maps had) instead of tree nodes: the
     // planner's inner loop walks every entry per query.
@@ -316,6 +321,9 @@ struct SpaceScratch {
 
 bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
                      SpacePath& out);
+// The calling thread's planner scratch, kept between plans (its buffers stay allocated). A plan clears what it reads, so
+// which scratch a plan uses never changes its result. One plan at a time per thread: never hold it across a plan.
+SpaceScratch& thread_space_scratch();
 // SIMP sp2: the same, with the retries run in parallel through `pf` (null: serial). Try 1 runs alone; when it fails,
 // tries 2..N run at once with the parameters the serial chain would give them if no try improved on try 1's best
 // progress, and a try past the lowest success stops early. The tries are then walked in order like the serial loop: a
