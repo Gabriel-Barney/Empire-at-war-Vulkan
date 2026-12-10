@@ -20,6 +20,8 @@
     SAVED(units_, hashed) \
     SAVED(hps_, hashed) \
     DERIVED(cands_, "phase C scratch, written before it is read") \
+    DERIVED(unit_ids_, "find()'s copy of the units' ids, rebuilt by read()") \
+    DERIVED(slot_by_id_, "find()'s index-by-id table, rebuilt by read()") \
     SAVED(projectiles_, hashed) \
     DERIVED(sweep_, "phase E scratch, written before it is read") \
     SAVED(delayed_, hashed) \
