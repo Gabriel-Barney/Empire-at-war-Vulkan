@@ -231,7 +231,7 @@ constexpr size_t track_layer_bucket(uint32_t layer) {
     }
 }
 
-void SpaceOccupancy::build_index() {
+void SpaceOccupancy::build_index(const ParallelFor* pf) {
     if (index_.valid) return;
     index_ = Index{};
     // Entry boxes, statics then tracks; a non-finite value anywhere keeps the full scan.
@@ -263,8 +263,8 @@ void SpaceOccupancy::build_index() {
     g.nx = std::clamp(static_cast<int32_t>((mx.x - mn.x) * g.inv_cell) + 1, 1, kMaxIndexCells + 1);
     g.ny = std::clamp(static_cast<int32_t>((mx.y - mn.y) * g.inv_cell) + 1, 1, kMaxIndexCells + 1);
     const size_t cells = static_cast<size_t>(g.nx) * static_cast<size_t>(g.ny);
-    auto fill_indices = [&](const std::vector<size_t>& box_indices, std::vector<uint32_t>& start, std::vector<uint32_t>& items,
-                            std::vector<int32_t>& c0) {
+    auto fill_boxes = [&](const std::vector<size_t>& box_indices, const std::vector<V2>& box_lo, const std::vector<V2>& box_hi,
+                          std::vector<uint32_t>& start, std::vector<uint32_t>& items, std::vector<int32_t>& c0) {
         const size_t count = box_indices.size();
         if (count == 0) return;
         start.assign(cells + 1, 0);
@@ -279,7 +279,7 @@ void SpaceOccupancy::build_index() {
             for (size_t e = 0; e < count; ++e) {
                 const size_t bi = box_indices[e];
                 int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-                index_cells(lo[bi], hi[bi], x0, y0, x1, y1);
+                index_cells(box_lo[bi], box_hi[bi], x0, y0, x1, y1);
                 c0[e * 2] = x0;
                 c0[e * 2 + 1] = y0;
                 for (int32_t y = y0; y <= y1; ++y)
@@ -291,6 +291,8 @@ void SpaceOccupancy::build_index() {
             }
         }
     };
+    auto fill_indices = [&](const std::vector<size_t>& box_indices, std::vector<uint32_t>& start, std::vector<uint32_t>& items,
+                            std::vector<int32_t>& c0) { fill_boxes(box_indices, lo, hi, start, items, c0); };
     std::vector<size_t> s_boxes(statics_.size());
     for (size_t i = 0; i < statics_.size(); ++i) s_boxes[i] = i;
     fill_indices(s_boxes, g.s_start, g.s_items, g.s_c0);
@@ -301,14 +303,12 @@ void SpaceOccupancy::build_index() {
         layer_boxes[lb].push_back(statics_.size() + i);
         g.t_layers[lb].cull.push_back(TrackCull{id, t.layer, static_cast<uint32_t>(i), t.r, t.lo, t.hi});
     }
-    for (size_t lb = 0; lb < kTrackLayerBuckets; ++lb)
+    // The layer grids are independent (each reads the boxes and tracks, writes only its own grid): built one per task.
+    // The piece boxes go to per-layer arrays (`lo` / `hi` hold the statics' and tracks').
+    auto build_layer = [&](size_t lb) {
         fill_indices(layer_boxes[lb], g.t_layers[lb].start, g.t_layers[lb].items, g.t_layers[lb].c0);
-    // query_tracks_only's piece grid: a sorted track's pieces each under the box of the waypoints it spans; the
-    // rest (unsorted times) stay whole. lo / hi are reused for the piece boxes (statics and track boxes are indexed).
-    for (size_t lb = 0; lb < kTrackLayerBuckets; ++lb) {
         TrackLayerGrid& lg = g.t_layers[lb];
-        lo.clear();
-        hi.clear();
+        std::vector<V2> plo, phi;
         std::vector<size_t> boxes;
         for (size_t e = 0; e < lg.cull.size(); ++e) {
             const Track& t = tracks_[lg.cull[e].track_idx].second;
@@ -321,14 +321,14 @@ void SpaceOccupancy::build_index() {
             for (size_t i = 0; i <= n; ++i) {
                 const Piece& pc = t.pieces[i];
                 const V2 wa = t.wps[i == 0 ? 0 : i - 1].pos, wb = t.wps[i == n ? n - 1 : i].pos;
-                const V2 plo{std::min(wa.x, wb.x), std::min(wa.y, wb.y)}, phi{std::max(wa.x, wb.x), std::max(wa.y, wb.y)};
-                lg.pieces.push_back(PieceCull{plo, phi, pc.ps, pc.pe, pc.p0, pc.pv, t.r, pc.bit, lg.cull[e].id, t.layer, pc.seg});
-                boxes.push_back(lo.size());
-                lo.push_back({plo.x - m, plo.y - m});
-                hi.push_back({phi.x + m, phi.y + m});
+                const V2 blo{std::min(wa.x, wb.x), std::min(wa.y, wb.y)}, bhi{std::max(wa.x, wb.x), std::max(wa.y, wb.y)};
+                lg.pieces.push_back(PieceCull{blo, bhi, pc.ps, pc.pe, pc.p0, pc.pv, t.r, pc.bit, lg.cull[e].id, t.layer, pc.seg});
+                boxes.push_back(plo.size());
+                plo.push_back({blo.x - m, blo.y - m});
+                phi.push_back({bhi.x + m, bhi.y + m});
             }
         }
-        fill_indices(boxes, lg.p_start, lg.p_items, lg.p_c0);
+        fill_boxes(boxes, plo, phi, lg.p_start, lg.p_items, lg.p_c0);
         // each cell's pieces latest-ending first, with their times and bit beside the index: a query walks a cell
         // until the first piece that ended before its window (every later one did too)
         lg.p_hot.resize(lg.p_items.size());
@@ -339,6 +339,13 @@ void SpaceOccupancy::build_index() {
         for (size_t c = 0; c + 1 < lg.p_start.size(); ++c)
             std::sort(lg.p_hot.begin() + lg.p_start[c], lg.p_hot.begin() + lg.p_start[c + 1],
                       [](const PieceHot& x, const PieceHot& y) { return x.pe > y.pe || (x.pe == y.pe && x.e < y.e); });
+    };
+    if (pf) {
+        (*pf)(static_cast<uint32_t>(kTrackLayerBuckets), 1, [&](uint32_t b, uint32_t e) {
+            for (uint32_t lb = b; lb < e; ++lb) build_layer(lb);
+        });
+    } else {
+        for (size_t lb = 0; lb < kTrackLayerBuckets; ++lb) build_layer(lb);
     }
     g.valid = true;
 }

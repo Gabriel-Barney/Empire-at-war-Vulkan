@@ -155,7 +155,7 @@ public:
     // thread before parallel queries; every mutation drops it and query_segment falls back to the full scan. Each entry
     // that can pass the per-entry test is visited exactly once, with the same test, and the result is an OR of bits, so the
     // index changes no result. Derived state: never saved or hashed.
-    void build_index();
+    void build_index(const ParallelFor* pf = nullptr);  // `pf`: the layer grids are built on it (same result)
     bool index_valid() const { return index_.valid; }
 
     void hash(StateHasher& h) const;
