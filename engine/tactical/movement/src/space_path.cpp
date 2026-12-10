@@ -750,6 +750,7 @@ struct Search {
     // SIMP sp2: a speculative try (try number `self`) stops early once a lower try succeeded (*stop < self); its result
     // is then never used. Scheduling only: a try that runs to its end is unaffected.
     const std::atomic<uint32_t>* stop = nullptr;
+    const std::atomic<uint8_t>* stale = nullptr;  // set: this speculative try's parameters are known wrong (stop early)
     uint32_t self = 0;
     bool aborted = false;
 
@@ -1135,7 +1136,8 @@ struct Search {
         int32_t found = -1;
         uint32_t polls = 0;
         while (!sc.heap.empty()) {
-            if (stop && (++polls & 127u) == 0 && stop->load(std::memory_order_relaxed) < self) {
+            if (stop && (++polls & 127u) == 0 &&
+                (stop->load(std::memory_order_relaxed) < self || (stale && stale->load(std::memory_order_relaxed) != 0))) {
                 aborted = true;
                 return false;
             }
@@ -1463,9 +1465,10 @@ struct TryResult {
 };
 
 void run_try(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& sc, TryResult& r,
-             const std::atomic<uint32_t>* stop, uint32_t self) {
+             const std::atomic<uint32_t>* stop, uint32_t self, const std::atomic<uint8_t>* stale = nullptr) {
     Search s{occ, k, req, r.tp, sc};
     s.stop = stop;
+    s.stale = stale;
     s.self = self;
     r.ok = s.run(r.chain);
     r.done = !s.aborted;
@@ -1552,17 +1555,25 @@ bool plan_space_path_retries(const SpaceOccupancy& occ, const MovementConstants&
             spec[u - 2].tp = stp;
         }
         std::atomic<uint32_t> lowest_ok{std::numeric_limits<uint32_t>::max()};
+        // stale[u - from]: try u's speculative parameters are certainly not the chain's. Try `from`'s (failed) best progress
+        // above u's speculative weight_dist (the only parameter progress feeds: max(..., best progress so far)) makes
+        // the chain's weight_dist for u at least that progress, so u's speculative one is wrong and its result would be
+        // dropped (same_params): it stops early instead. Scheduling only: a try that runs to its end is unaffected.
+        std::array<std::atomic<uint8_t>, kWaveTries> stale{};
         (*pf)(last - from + 1, 1, [&](uint32_t b, uint32_t e) {
             SpaceScratch& s2 = thread_space_scratch();
             for (uint32_t i = b; i < e; ++i) {
                 const uint32_t self = from + i;
-                if (lowest_ok.load(std::memory_order_relaxed) < self) continue;
+                if (lowest_ok.load(std::memory_order_relaxed) < self || stale[i].load(std::memory_order_relaxed) != 0) continue;
                 TryResult& r = spec[self - 2];
-                run_try(occ, k, req, s2, r, &lowest_ok, self);
+                run_try(occ, k, req, s2, r, &lowest_ok, self, &stale[i]);
                 if (r.done && r.ok) {
                     uint32_t lo = lowest_ok.load(std::memory_order_relaxed);
                     while (self < lo && !lowest_ok.compare_exchange_weak(lo, self, std::memory_order_relaxed)) {
                     }
+                } else if (r.done && self == from) {  // only try `from` runs the chain's own parameters
+                    for (uint32_t u = self + 1; u <= last; ++u)
+                        if (r.best_progress > spec[u - 2].tp.weight_dist) stale[u - from].store(1, std::memory_order_relaxed);
                 }
             }
         });
