@@ -1056,6 +1056,14 @@ int g_find_nearest(Call& c) {
     const uint64_t cat = f.have_cat ? f.cat : ~uint64_t{0};
     const ObjectHandle self = src ? detail::object_handle(*src) : ai_src;
     const Vec3 from = st->position(self);
+    const auto owner_passes = [&](int32_t q) {
+#if ALAMO_LUA_PLAYERS
+        if (world && world->is_neutral(q)) return false;
+#endif
+        return !(have_player && (q == player || !is_enemy(c, player, q)) != friendly);
+    };
+    constexpr size_t kOwnerMemo = 64;
+    std::array<uint8_t, kOwnerMemo> owner_ok{};  // 0 unknown, 1 passes, 2 fails
     ObjectHandle best{};
     int32_t best_owner = 0;
     double best_d = 0.0;
@@ -1067,12 +1075,17 @@ int g_find_nearest(Call& c) {
         // below say
         const double d = distance_sq(from, st->position(h));
         if (best && !(d < best_d || (d == best_d && q < best_owner))) continue;
-        if (!st->has_behavior(h, unit_ai)) continue;
         if ((st->flags(h) & objects::kFlagNoAiOwnerList) != 0) continue;
-#if ALAMO_LUA_PLAYERS
-        if (world && world->is_neutral(q)) continue;
-#endif
-        if (have_player && (q == player || !is_enemy(c, player, q)) != friendly) continue;
+        if (!st->has_behavior(h, unit_ai)) continue;
+        // the owner-only tests (neutral, relation) are pure functions of the owner within this call: each owner's
+        // answer once (owners past the table ask every time)
+        if (static_cast<size_t>(q) < kOwnerMemo) {
+            uint8_t& m = owner_ok[static_cast<size_t>(q)];
+            if (m == 0) m = owner_passes(q) ? 1 : 2;
+            if (m != 1) continue;
+        } else if (!owner_passes(q)) {
+            continue;
+        }
         const TypeIndex rep = representative_type(c, b, h);
         if (rep >= ty->raw().type_count() || !type_filters_pass(*ty, f, rep)) continue;
         if ((cat & ty->get(rep, objects::tags::CategoryMask)) == 0) continue;
