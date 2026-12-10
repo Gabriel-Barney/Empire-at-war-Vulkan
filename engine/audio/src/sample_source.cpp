@@ -60,9 +60,21 @@ bool GameSampleSource::read(const SampleRef& ref, std::vector<uint8_t>& out) con
 }
 
 bool GameSampleSource::exists(const SampleRef& ref) const {
-    if (files_->exists(path_for(ref))) return true;
-    const meg::Archive* a = nullptr;
-    return (ref.bus == Bus::Sfx2D || ref.bus == Bus::Sfx3D) && find_in_archives(ref.file, &a);
+    std::string key(1, static_cast<char>('0' + static_cast<int>(ref.bus)));
+    key.reserve(ref.file.size() + 1);
+    for (const char c : ref.file) key.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+    {
+        std::lock_guard lk(exists_mutex_);
+        if (const auto it = exists_cache_.find(key); it != exists_cache_.end()) return it->second;
+    }
+    bool found = files_->exists(path_for(ref));
+    if (!found) {
+        const meg::Archive* a = nullptr;
+        found = (ref.bus == Bus::Sfx2D || ref.bus == Bus::Sfx3D) && find_in_archives(ref.file, &a);
+    }
+    std::lock_guard lk(exists_mutex_);
+    exists_cache_.emplace(std::move(key), found);
+    return found;
 }
 
 std::string GameSampleSource::origin(const SampleRef& ref) const {
