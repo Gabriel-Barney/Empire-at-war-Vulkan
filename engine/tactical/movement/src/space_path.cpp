@@ -311,6 +311,12 @@ void SpaceOccupancy::build_index(const ParallelFor* pf) {
     std::vector<size_t> s_boxes(statics_.size());
     for (size_t i = 0; i < statics_.size(); ++i) s_boxes[i] = i;
     fill_indices(s_boxes, g.s_start, g.s_items, g.s_c0);
+    g.s_hot.resize(g.s_items.size());
+    for (size_t k = 0; k < g.s_items.size(); ++k) {
+        const uint32_t e = g.s_items[k];
+        const auto& [sid, st] = statics_[e];
+        g.s_hot[k] = Index::StaticHot{st.c, st.r, st.bits, sid, g.s_c0[e * 2], g.s_c0[e * 2 + 1]};
+    }
     std::array<std::vector<size_t>, kTrackLayerBuckets> layer_boxes;
     for (size_t i = 0; i < tracks_.size(); ++i) {
         const auto& [id, t] = tracks_[i];
@@ -411,10 +417,9 @@ uint32_t SpaceOccupancy::query_statics_only(V2 a, V2 b, float radius, ObjectId s
         for (int32_t x = cx0; x <= cx1; ++x) {
             const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
             for (uint32_t k = index_.s_start[c]; k < index_.s_start[c + 1]; ++k) {
-                const uint32_t e = index_.s_items[k];
-                if (x == std::max(index_.s_c0[e * 2], cx0) && y == std::max(index_.s_c0[e * 2 + 1], cy0)) {
-                    const auto& [id, s] = statics_[e];
-                    if (id == self || (s.bits & want) == 0) continue;
+                const Index::StaticHot& s = index_.s_hot[k];
+                if (x == std::max(s.c0x, cx0) && y == std::max(s.c0y, cy0)) {
+                    if (s.id == self || (s.bits & want) == 0) continue;
                     const float rr = radius + s.r;
                     if (seg_point_dist_sq(a, b, s.c) < rr * rr) {
                         bits |= s.bits;

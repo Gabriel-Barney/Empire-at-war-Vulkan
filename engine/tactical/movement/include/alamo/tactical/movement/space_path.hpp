@@ -265,6 +265,15 @@ private:
         int32_t nx = 0, ny = 0;
         std::vector<uint32_t> s_start, s_items;
         std::vector<int32_t> s_c0;  // per static entry: first cell x, first cell y
+        // s_items' entries with what query_statics_only tests (copies of statics_ and s_c0), contiguous per cell
+        struct StaticHot {
+            V2 c;
+            float r;
+            uint32_t bits;
+            ObjectId id;
+            int32_t c0x, c0y;
+        };
+        std::vector<StaticHot> s_hot;
         std::array<TrackLayerGrid, kTrackLayerBuckets> t_layers;
     };
     // Cell range of [lo, hi] clamped to the grid (index_.nx / ny > 0).
