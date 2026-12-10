@@ -168,6 +168,12 @@ struct MovementConfig {
     // keeps its speed) flying formations re-path at their updates, so retail reaches it. Off: an air lead keeps the plain
     // move the slot loop gave (the behaviour before #648; unit tests compare the two).
     bool air_formation_approach = true;
+    // [port] Space plan spread (Performance goal, tier 3, CHANGES per-seed outcomes): a tick with more than 64 space path
+    // requests (a fleet-wide re-order) plans only the units whose index % spread == frame % spread; the others keep
+    // need_path and their current route, so each waits at most spread - 1 ticks and the burst is split about spread ways.
+    // 0 or 1 = every request in its tick (retail; the goldens). Set per run, the same for a save and its load (headless
+    // --space-plan-spread); stateless (the pick depends only on the frame and the waiting units): no save state.
+    uint32_t space_plan_spread = 0;
 };
 
 // #649 (#482 slice 2): 0x417520's speed fit for the type-2 plan request (read 2026-11-26 [H] structure). The lead at `pos`

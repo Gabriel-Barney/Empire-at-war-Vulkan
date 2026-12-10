@@ -3812,6 +3812,8 @@ public:
         // (headless --svc-streams). 0 = every service on the synced RNG (retail order; the goldens). A default is switched
         // only after the Q4 harness A/B (DECISIONS "Parallel sim redesign").
         uint32_t streams = 0;
+        // MovementConfig::space_plan_spread for new battles (0 = off: the goldens). Changes per-seed outcomes.
+        uint32_t space_plan_spread = 0;
     };
     static void set_service_run_defaults(const ServiceRunDefaults& d);
     static ServiceRunDefaults service_run_defaults();

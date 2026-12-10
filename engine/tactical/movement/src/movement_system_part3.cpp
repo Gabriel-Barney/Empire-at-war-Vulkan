@@ -4,12 +4,22 @@
 #include "alamo/core/profile.hpp"
 
 namespace alamo::tactical::movement {
+namespace {
+constexpr size_t kSpreadFrom = 256;  // space plan spread: a tick with more requests than this is a burst
+}  // namespace
+
 void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     const MovementConstants& k = cfg_.constants;
     profile::Steps steps;
     std::vector<uint32_t> req;
     for (uint32_t i = 0; i < units_.size(); ++i)
         if (units_[i].need_path && frame >= units_[i].start_frame) req.push_back(i);
+    if (const uint32_t k_spread = cfg_.space_plan_spread; k_spread > 1 && req.size() > kSpreadFrom) {
+        // [port] space plan spread: a burst of requests (a fleet-wide re-order) is planned over k ticks, a unit on the
+        // tick its index stripe comes up (index % k == frame % k), so each waits at most k - 1 ticks (keeping its route
+        // meanwhile). Stateless: the pick depends only on the frame and the waiting units.
+        std::erase_if(req, [&](uint32_t i) { return i % k_spread != frame % k_spread; });
+    }
     if (!req.empty()) {
         space_.build_index(&pf);  // the parallel planners' occupancy queries visit only nearby entries
         ALAMO_PROFILE_STEP(steps, "mov.space.index");

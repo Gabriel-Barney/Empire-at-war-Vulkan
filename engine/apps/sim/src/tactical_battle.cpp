@@ -442,6 +442,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         mv::MovementConfig mc;
         mc.mode = space_ ? mv::MoveMode::Space : mv::MoveMode::Land;
         mc.constants = catalog_->movement_constants();  // the movement GameConstants (mods)
+        mc.space_plan_spread = service_run_defaults().space_plan_spread;
         return mc;
     };
     struct LandGrid {

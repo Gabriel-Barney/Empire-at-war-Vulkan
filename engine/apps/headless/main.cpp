@@ -108,6 +108,9 @@
 //       must give the original's per-tick CRCs.
 // any mode takes --svc-mode serial|parallel|reverse (the battle services graph; same results, reverse = order check)
 // and --svc-check (debug write check of the services' declared sets; violations printed to stderr), and
+// --space-plan-spread K (0 = off): a tick with more than 64 space path requests plans one index stripe of K, so a
+//   fleet-wide re-plan spreads over K ticks (MovementConfig::space_plan_spread; changes outcomes: give it to a save's
+//   run and its load alike)
 // --svc-streams hangar,reinforce,landing,garrison,pads,weapons,queues|none (those services draw from
 // counter-based streams; this MOVES per-seed outcomes), and
 // --svc-parallel-min N (the per-unit service loops fork from N units, default 256; same results, a check of the forks).
@@ -1405,6 +1408,10 @@ int main(int argc, char** argv) {
                 }
                 at = end + 1;
             }
+            alamo::sim::TacticalBattle::set_service_run_defaults(d);
+        } else if (a == "--space-plan-spread" && i + 1 < argc) {  // a space re-plan burst over N ticks (moves outcomes)
+            auto d = alamo::sim::TacticalBattle::service_run_defaults();
+            d.space_plan_spread = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
             alamo::sim::TacticalBattle::set_service_run_defaults(d);
         } else if (a == "--svc-parallel-min" && i + 1 < argc) {  // per-unit service loops fork from this many units
             auto d = alamo::sim::TacticalBattle::service_run_defaults();

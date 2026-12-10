@@ -2618,6 +2618,49 @@ static void test_space_group() {
     CHECK(arrived == 12 && facing && frames < 12000);
 }
 
+// [port] MovementConfig::space_plan_spread: a burst of more than 256 space path requests is planned over `spread` ticks
+// (one index stripe a tick), every ship within spread - 1 ticks of the burst; 0 plans them all in one tick.
+static void test_space_plan_spread() {
+    for (const uint32_t spread : {0u, 8u}) {
+        MovementConfig cfg;
+        cfg.mode = MoveMode::Space;
+        cfg.space_plan_spread = spread;
+        MovementSystem sys(cfg);
+        sys.space().set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
+        constexpr uint32_t kShips = 300;
+        for (uint32_t i = 0; i < kShips; ++i) {
+            UnitDesc d;
+            d.id = static_cast<ObjectId>(10 + i);
+            d.pos = {-4000.0f + static_cast<float>(i % 20) * 200.0f, -4000.0f + static_cast<float>(i / 20) * 200.0f};
+            d.max_speed = 4.0f;
+            d.turn_rate = 1.5f;
+            d.radius = 20.0f;
+            sys.add_unit(d);
+        }
+        SimRng rng(3);
+        for (ObjectId id : sys.unit_ids()) {
+            MoveOrder o;
+            o.units = {id};
+            o.destination = sys.view(id).pos + V2{0.0f, 600.0f};
+            sys.move(o, rng, 0);
+        }
+        uint32_t most = 0, first = 0, last = 0;
+        for (uint32_t f = 0; f < 40 && sys.stats().paths_planned < kShips; ++f) {
+            const uint32_t before = sys.stats().paths_planned;
+            sys.tick(f, rng, serial_for);
+            const uint32_t n = sys.stats().paths_planned - before;
+            if (n != 0 && before == 0) first = f;
+            if (n != 0) last = f;
+            most = std::max(most, n);
+        }
+        std::printf("space plan spread %u: %u paths, at most %u a tick, ticks %u..%u\n", spread, sys.stats().paths_planned,
+                    most, first, last);
+        CHECK(sys.stats().paths_planned >= kShips);
+        if (spread == 0) CHECK(most == kShips && first == last);
+        else CHECK(most < kShips && last - first <= spread - 1);
+    }
+}
+
 // s78n t10 (TACTICAL_COMBAT §5.4.6 port spec item 4, MOVEMENT §4.6.4): the space composition's recruit test reads the
 // world AABB 0x3982b0 of the seed and the candidate (the host's model data through set_model_bound_fn) and compares the
 // box centres: |cc - cs| <= max(2 es, 0.33 D) + ec per axis. Seed S at (0, 0), candidate C at (0, 150), both role 0, goal
@@ -4433,6 +4476,7 @@ int main() {
     test_land_obstacle_footprint();   // S8 t02
 #endif
 #ifdef MOVEMENT_REAL_DATA
+    test_space_plan_spread();  // [port] space plan spread
     test_real_data();
 #endif
     if (g_fail) {
