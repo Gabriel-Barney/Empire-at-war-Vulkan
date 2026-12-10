@@ -34,6 +34,8 @@
 //   mode <realtime | fixed>               alamo_game's benchmark mode (default fixed)
 //   preset <name>                         alamo_game's benchmark preset (window size, video options; default bm-high)
 //   frames_per_tick <K>                   fixed-frames mode: counted frames per tick (default 2)
+//   auto_resolve 1                        alamo_game answers every battle prompt with Auto-Resolve, so a galactic run
+//                                         stays on the galactic map (default: Begin, the run can enter a tactical battle)
 //   camera_anchor <world | start>         camera key targets in world units, or relative to the drawn view's own camera
 //                                         target at the first gameplay frame of the run (default world)
 //   camera <tick> <tx> <ty> <tz> <yaw> <pitch> <distance> [<fov>]
@@ -106,6 +108,7 @@ struct Scenario {
     std::string mode;              // "" (= fixed) / "realtime" / "fixed"
     std::string preset;            // "" = alamo_game's default preset
     uint32_t frames_per_tick = 0;  // 0 = alamo_game's default
+    bool auto_resolve = false;     // battle prompts: Auto-Resolve (stay on the galactic map) instead of Begin
     CameraAnchor camera_anchor = CameraAnchor::World;
     std::vector<CameraKey> camera;
 
@@ -113,7 +116,7 @@ struct Scenario {
 
     // Any format-2 key set (then to_text() writes format 2).
     bool has_v2() const noexcept {
-        return host != Host::Headless || !mode.empty() || !preset.empty() || frames_per_tick != 0 || camera_anchor != CameraAnchor::World ||
+        return host != Host::Headless || !mode.empty() || !preset.empty() || frames_per_tick != 0 || auto_resolve || camera_anchor != CameraAnchor::World ||
                !camera.empty();
     }
     // Copies the format-2 run settings and camera of `o` (a remake keeps them).
@@ -122,6 +125,7 @@ struct Scenario {
         mode = o.mode;
         preset = o.preset;
         frames_per_tick = o.frames_per_tick;
+        auto_resolve = o.auto_resolve;
         camera_anchor = o.camera_anchor;
         camera = o.camera;
     }
@@ -132,7 +136,7 @@ struct Scenario {
     bool same_content(const Scenario& o) const noexcept {
         return save == o.save && orders == o.orders && fingerprint == o.fingerprint && fingerprint_every == o.fingerprint_every &&
                start_tick == o.start_tick && ticks == o.ticks && host == o.host && mode == o.mode && preset == o.preset &&
-               frames_per_tick == o.frames_per_tick && camera_anchor == o.camera_anchor && camera == o.camera;
+               frames_per_tick == o.frames_per_tick && auto_resolve == o.auto_resolve && camera_anchor == o.camera_anchor && camera == o.camera;
     }
 
     std::string to_text() const;

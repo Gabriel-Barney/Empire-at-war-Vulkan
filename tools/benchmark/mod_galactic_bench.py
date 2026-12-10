@@ -7,6 +7,11 @@ alamo_game real-time benchmarks and alamo_headless sim-only benchmarks with prof
 
 Examples:
     python tools/benchmark/mod_galactic_bench.py make
+    python tools/benchmark/mod_galactic_bench.py make --name tr_fleet_battle --map _MP_SPACE_CORE --ships 200 --save-after 900
+
+The galactic scenario answers every battle prompt with Auto-Resolve (recorded in the scenario, so every run stays on the
+galactic map; --allow-battles turns that off). A --ships N battle gives each side N capital / frigate / corvette ships
+(fighters are never counted as ships) and orders the human fleet onto the AI's, so the measured window is ship combat.
     python tools/benchmark/mod_galactic_bench.py run --runs 3
     python tools/benchmark/mod_galactic_bench.py run --mode fixed --preset bm-high
     python tools/benchmark/mod_galactic_bench.py run --headless
@@ -82,8 +87,8 @@ def cmd_make(args: argparse.Namespace) -> int:
             "--bench-map", args.map,
             "--bench-human", args.human,
             "--bench-ai", args.ai,
-            "--bench-scale", str(args.scale),
         ]
+        save_cmd += ["--bench-ships", str(args.ships)] if args.ships else ["--bench-scale", str(args.scale)]
     else:
         save_cmd += [
             "--bench-campaign", args.campaign,
@@ -105,11 +110,13 @@ def cmd_make(args: argparse.Namespace) -> int:
     # Write a format-2 recipe with a smooth camera pan if no scenario exists yet.
     if not scenario.exists() or args.overwrite_recipe:
         if args.map:
+            forces = f"{args.ships} ships a side" if args.ships else f"x{args.scale}"
+            force_arg = f"--bench-ships {args.ships}" if args.ships else f"--bench-scale {args.scale}"
             recipe_lines = [
                 "ALAMO_BENCH 2",
                 f"name {args.name}",
-                f"description Tactical space benchmark: {args.map} {args.human} vs {args.ai} x{args.scale} ({' '.join(args.mod_arg) or 'base FoC'}), saved at tick {args.save_after}, {args.ticks} measured ticks",
-                f"make --bench-map {args.map} --bench-human {args.human} --bench-ai {args.ai} --bench-scale {args.scale} --bench-save-after {args.save_after} --bench-seed {args.seed}",
+                f"description Tactical space benchmark: {args.map} {args.human} vs {args.ai} {forces} ({' '.join(args.mod_arg) or 'base FoC'}), saved at tick {args.save_after}, {args.ticks} measured ticks",
+                f"make --bench-map {args.map} --bench-human {args.human} --bench-ai {args.ai} {force_arg} --bench-save-after {args.save_after} --bench-seed {args.seed}",
                 "host game",
                 f"mode {args.mode}",
                 f"preset {args.preset}",
@@ -153,8 +160,8 @@ def cmd_make(args: argparse.Namespace) -> int:
         "--bench-frames-per-tick", str(args.frames_per_tick),
         "--bench-report", str(make_report),
     ]
-    if args.auto_resolve:
-        make_cmd.append("--bench-auto-resolve")
+    if args.auto_resolve or (not args.map and not args.allow_battles):
+        make_cmd.append("--bench-auto-resolve")  # recorded in the scenario: every run of it auto-resolves too
     if args.no_verify:
         make_cmd.append("--bench-no-verify")
     if args.hidden:
@@ -327,6 +334,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_make.add_argument("--human", default="Empire", help="Human faction for tactical skirmish benchmark")
     sp_make.add_argument("--ai", default="Rebel", help="AI faction for tactical skirmish benchmark")
     sp_make.add_argument("--scale", type=int, default=16, help="Force multiplier (1..16) for tactical skirmish benchmark")
+    sp_make.add_argument("--ships", type=int, default=0, help="Tactical space: N capital/frigate/corvette ships a side, fleets ordered to engage (replaces --scale)")
+    sp_make.add_argument("--allow-battles", action="store_true", help="Galactic: answer battle prompts with Begin (default: Auto-Resolve, stay on the galactic map)")
     sp_make.add_argument("--faction", default="")
     sp_make.add_argument("--difficulty", type=int, default=1)
     sp_make.add_argument("--save-after", type=int, default=600, help="Sim ticks to advance before saving")

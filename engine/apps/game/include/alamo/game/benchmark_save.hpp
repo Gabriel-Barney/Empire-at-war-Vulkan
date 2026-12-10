@@ -35,6 +35,7 @@ struct BenchNewSave {
     // [name-ok: the benchmark command line's default factions (any faction name is accepted), recorded in the scenes' make lines]
     std::string human = "Empire", ai = "Rebel";  // --bench-human / --bench-ai
     uint32_t scale = 1;               // --bench-scale N: the default forces of both sides repeated N times (1..16)
+    uint32_t ships = 0;               // --bench-ships N: space only, N capital / frigate / corvette ships a side (bench_ship_fleet), not the default forces
     uint64_t save_after = 300;        // --bench-save-after T: ticks after the battle (or campaign) started
     uint32_t seed = 1;                // --bench-seed S
     bool maps = false;                // --bench-maps

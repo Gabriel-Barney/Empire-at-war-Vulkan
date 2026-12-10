@@ -64,6 +64,7 @@ void test_flag_tables() {
                              {"--bench-campaign", true, "", false}, {"--bench-faction", true, "", false},
                              {"--bench-difficulty", true, "", false}, {"--bench-human", true, "", false},
                              {"--bench-ai", true, "", false},       {"--bench-scale", true, "", true},
+                             {"--bench-ships", true, "", true},
                              {"--bench-save-after", true, "", false}, {"--bench-seed", true, "", false},
                              {"--bench-maps", false, "", false}};
     const auto same = [](std::span<const BenchFlag> t, std::span<const Row> want) {
@@ -483,7 +484,8 @@ void test_bm3() {
     CHECK(o.active() && check_bench_new_save(o).empty());
     BenchNewSave p;
     CHECK(parse({"--bench-maps"}, p, err) == 1 && p.maps && p.active() && check_bench_new_save(p).empty());
-    for (const auto& bad : std::vector<std::vector<std::string>>{{"--bench-scale", "0"}, {"--bench-scale", "17"}, {"--bench-scale", "x"}, {"--bench-save-after", "-1"},
+    for (const auto& bad : std::vector<std::vector<std::string>>{{"--bench-scale", "0"}, {"--bench-scale", "17"}, {"--bench-scale", "x"}, {"--bench-ships", "0"},
+                                                                  {"--bench-ships", "2001"}, {"--bench-save-after", "-1"},
                                                                   {"--bench-seed", "4294967296"}, {"--bench-map"}}) {
         BenchNewSave x;
         err.clear();
@@ -503,6 +505,17 @@ void test_bm3() {
     n.ai = "Rebel";
     n.maps = true;
     CHECK(check_bench_new_save(n).find("do not mix") != std::string::npos);
+    n.maps = false;
+    // --bench-ships: a space map battle's ship count a side, not with --bench-scale or a campaign
+    BenchNewSave sh;
+    CHECK(parse({"--bench-new-save", "a.alsv", "--bench-map", "_MP_SPACE_KUAT", "--bench-ships", "200"}, sh, err) == 1 && sh.ships == 200);
+    CHECK(check_bench_new_save(sh).empty());
+    sh.scale = 2;
+    CHECK(check_bench_new_save(sh).find("do not mix") != std::string::npos);
+    sh.scale = 1;
+    sh.map.clear();
+    sh.campaign = "KnownLarge";
+    CHECK(check_bench_new_save(sh).find("--bench-ships") != std::string::npos);
 }
 
 // the exe on a scenario whose save does not load (the pinned bytes are fine, the format is not a save): "scenario changed,

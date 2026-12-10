@@ -122,6 +122,16 @@ static void test_format2() {
     CHECK(!bench::Scenario::parse(head + "host both\n", r, &err));
     CHECK(!bench::Scenario::parse(head + "mode slow\n", r, &err));
     CHECK(!bench::Scenario::parse(head + "frames_per_tick 0\n", r, &err));
+    CHECK(!bench::Scenario::parse(head + "auto_resolve yes\n", r, &err));
+    {  // auto_resolve: a format-2 key on its own, round-tripped and part of the content
+        CHECK(bench::Scenario::parse(head + "auto_resolve 1\n", r, &err) && r.auto_resolve && r.has_v2());
+        CHECK(r.to_text().find("\nauto_resolve 1\n") != std::string::npos);
+        bench::Scenario r2;
+        CHECK(bench::Scenario::parse(r.to_text(), r2, &err) && r2.auto_resolve && r2.same_content(r));
+        bench::Scenario off = r2;
+        off.auto_resolve = false;
+        CHECK(!off.same_content(r2));
+    }
     CHECK(!bench::Scenario::parse(head + "camera_anchor here\n", r, &err));
     CHECK(!bench::Scenario::parse(head + "camera 0 0 0 0 0 30\n", r, &err));         // too few values
     CHECK(!bench::Scenario::parse(head + "camera 0 0 0 0 0 90 100\n", r, &err));     // pitch out of range

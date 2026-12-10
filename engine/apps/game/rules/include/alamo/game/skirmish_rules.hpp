@@ -96,6 +96,12 @@ uint32_t skirmish_hyperspace_leader(const galactic::GalacticRules& rules, const 
 // Returns the two cheapest and the median one (distinct, in that order), fewer when there are fewer.
 std::vector<std::string> data_fallback_forces(const galactic::GalacticRules& rules, const objects::GameObjectTypes& types,
                                               const std::string& faction, bool land);
+// [port, benchmark only] a large ship-combat fleet: `ships` space ships of the faction's buildable space units (the
+// data_fallback_forces filter), by CategoryMask name - Capital / Super, else Frigate, else Corvette; Fighter / Bomber
+// craft and squadrons never - mixed 1 capital : 3 frigates : 6 corvettes (a class the faction lacks gives its share to the
+// others in that order), each class cycling through its types cheapest first. Empty when the faction has no such ship.
+std::vector<std::string> bench_ship_fleet(const galactic::GalacticRules& rules, const objects::GameObjectTypes& types,
+                                          const std::string& faction, uint32_t ships);
 
 // q6: the buy-units list of IDD_SKIRMISH_BUY_UNITS_DIALOG (SKIRMISH_SETUP §2.7, candidate list 0xf0600 + rows 0xef9f0), as
 // type indices of `rules` in display order. Every type in type-manager order (type index 0..N-1) that has
