@@ -9,9 +9,9 @@ source for Claude Code and Codex").
   entry says `"source": "local"` instead of an upstream path. Edit these files directly.
 - `manifest.json` lists each skill: its upstream path, its invocation policy, and the local adaptations.
   - `"invocation": "user"`: only the user starts it (`/eaw-<name>` in Claude Code, `$eaw-<name>` in Codex). Setup,
-    triage, specification and ticket creation, multi-session planning, implementation entry, handoff and
-    retrospectives are user-invoked.
-  - `"invocation": "model"`: the agent may also start it when the task calls for it (TDD, diagnosis, design, review).
+    triage, specification, multi-session planning, handoff and retrospectives are user-invoked.
+  - `"invocation": "model"`: the agent may also start it when the task calls for it (TDD, diagnosis, design, review,
+    ticket creation and implementation).
   - An adaptation is an exact `find` / `replace` in one upstream file, or `append` text. A `find` that matches zero or
     several times fails generation, so an upstream update cannot silently drop a project change.
 - `tools/skills.py generate` writes `.claude/skills/eaw-*/` (Claude's `disable-model-invocation`) and

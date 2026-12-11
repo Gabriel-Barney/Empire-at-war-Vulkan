@@ -970,3 +970,15 @@ fighters over the battle stay in the same range. The switch is made without the 
 parity baseline or harness scenario reaches a 256-request tick, so none of them moves and the harness could not grade it.
 The cost is that ships in such battles may start a new route up to about a quarter-second later after a fleet-wide order;
 a by-eye check in a large battle is still owed.
+
+## Ticket creation and implementation are model-invoked
+
+Gabriel, 2026-12-11.
+
+`eaw-to-tickets` and `eaw-implement` are `"invocation": "model"` in `workflow/skills/manifest.json`, so the agent may
+start them when the work calls for it instead of waiting for `/eaw-to-tickets` or `/eaw-implement`. Setup, triage,
+specification, multi-session planning, handoff and retrospectives stay user-invoked.
+
+Why: the user drives most work in unattended runs that break plans into tickets and implement them, and a user-only
+gate on those two steps only added a round trip. Publishing issues and opening pull requests still go through the
+client's permissions.
