@@ -1556,6 +1556,34 @@ void test_space_focus_latch() {
     CHECK(!latch.swallow_key_up());
 }
 
+void test_space_hull_clearance() {
+    // #1543: a huge In_Background skydome / aurora (such as Space_Aurora_Brown_02 at origin with r ~ 81k) must never
+    // eject the space BattleCam eye outside the skybox; non-combat props, hidden/dying/contained objects, and zero
+    // bounds must also be ignored, while a live drawn combat ship still pushes the eye clear (#1466).
+    const V3 eye{-2947.5f, -4146.0f, 250.0f};
+    const std::vector<HullClearanceObject> scenery = {
+        // Skydome / aurora backdrop containing the entire battle
+        {.position = {0.0f, 0.0f, 0.0f}, .half_extents = {81191.7f, 81191.7f, 81191.7f}, .drawable = true, .background = true, .hidden_or_inactive = false, .combat_unit = false},
+        // Non-combat asteroid / nebula prop overlapping the camera
+        {.position = eye, .half_extents = {500.0f, 500.0f, 500.0f}, .drawable = true, .background = false, .hidden_or_inactive = false, .combat_unit = false},
+        // Non-drawable combat marker overlapping the camera
+        {.position = eye, .half_extents = {200.0f, 200.0f, 200.0f}, .drawable = false, .background = false, .hidden_or_inactive = false, .combat_unit = true},
+        // Fog-hidden / dying / corpse / contained combat unit overlapping the camera
+        {.position = eye, .half_extents = {200.0f, 200.0f, 200.0f}, .drawable = true, .background = false, .hidden_or_inactive = true, .combat_unit = true},
+        // Combat unit with missing model bounds (0)
+        {.position = eye, .half_extents = {0.0f, 0.0f, 0.0f}, .drawable = true, .background = false, .hidden_or_inactive = false, .combat_unit = true},
+    };
+    CHECK(near(clear_space_battle_cam_eye(eye, scenery), eye));
+
+    // Live drawn combat ship: eye inside its hull sphere is pushed radially to max_he + 16.
+    const std::vector<HullClearanceObject> with_ship = {
+        scenery[0],
+        {.position = {100.0f, 200.0f, 0.0f}, .half_extents = {120.0f, 40.0f, 30.0f}, .drawable = true, .background = false, .hidden_or_inactive = false, .combat_unit = true},
+    };
+    const V3 pushed = clear_space_battle_cam_eye({150.0f, 200.0f, 0.0f}, with_ship);
+    CHECK(near(pushed, {100.0f + 136.0f, 200.0f, 0.0f}));
+}
+
 }  // namespace
 
 int main() {
@@ -1588,6 +1616,7 @@ int main() {
     test_glory_dispatch();
     test_glory_controller();
     test_space_focus_latch();
+    test_space_hull_clearance();
     CHECK((glory_file_names(std::vector<std::string_view>{"a.tec, b.tec ,c.tec", "", " d.tec"}) ==
            std::vector<std::string>{"a.tec", "b.tec", "c.tec", "d.tec"}));
     if (const char* foc = std::getenv("ALAMO_FOC_DATA"); foc && *foc) test_glory_shipped(foc);

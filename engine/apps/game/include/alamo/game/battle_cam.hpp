@@ -461,4 +461,18 @@ struct SpaceFocusLatch {
     void reset() { consumed = false; }
 };
 
+// [port] #1466 / #1543: keep a space BattleCam / main-menu flyby eye clear of live drawn combat-unit hulls (ships and
+// stations) while ignoring background scenery (skydomes / auroras / planets with In_Background, whose radii can exceed
+// 80k and would otherwise eject the camera outside the skybox past zfar), non-drawn / hidden / dying / corpse /
+// contained objects, and non-combat props or markers.
+struct HullClearanceObject {
+    tactical::Vec3 position{};
+    tactical::Vec3 half_extents{};
+    bool drawable = false;
+    bool background = false;
+    bool hidden_or_inactive = false;  // dying | fog-hidden | corpse | contained
+    bool combat_unit = false;
+};
+tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects, float margin = 16.0f);
+
 }  // namespace alamo::game

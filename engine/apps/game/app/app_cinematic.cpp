@@ -745,20 +745,31 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
         keyed = terrain_clamped_eye(keyed, [m](float x, float y) { return m->terrain.sample_height(x, y); });
     }
     ui::Vec3 eye = cine_.cam.smooth_eye(keyed, c);
-    // #1466: keep space BattleCam / main-menu flyby eye clear of every drawn ship's hull bounds so shots never clip
-    // inside Star Destroyer hulls or rear engines.
+    // [port] #1466 / #1543: keep space BattleCam / main-menu flyby eye clear of live drawn combat-unit hulls so shots
+    // never clip inside Star Destroyer hulls or rear engines, without letting background scenery (skydomes / auroras
+    // like Space_Aurora_Brown_02, flags kSnapBackground) or non-combat props eject the camera outside the skybox.
     if (bview_.space()) {
-        for (const render::SnapshotObject& obj : bview_.frame().objects) {
-            const ui::Vec3 he = shot_half_extents(obj.type);
-            const float r = std::max({he.x, he.y, he.z}) + 16.0f;
-            if (r <= 16.0f) continue;
-            const ui::Vec3 delta{eye.x - obj.position.x, eye.y - obj.position.y, eye.z - obj.position.z};
-            const float d2 = tactical::dot(delta, delta);
-            if (d2 < r * r) {
-                const float d = std::sqrt(d2);
-                const ui::Vec3 n = d > 1e-3f ? ui::Vec3{delta.x / d, delta.y / d, delta.z / d} : ui::Vec3{0.0f, 0.0f, 1.0f};
-                eye = {obj.position.x + n.x * r, obj.position.y + n.y * r, obj.position.z + n.z * r};
+        if (const sim::TacticalBattle* b = battle()) {
+            const sim::LiveBattleReadView rv(*b);
+            constexpr uint8_t kInactive = render::kSnapDying | render::kSnapFogHidden | render::kSnapCorpse | render::kSnapContained;
+            std::vector<HullClearanceObject> hulls;
+            hulls.reserve(bview_.frame().objects.size());
+            for (const render::SnapshotObject& obj : bview_.frame().objects) {
+                ui::Vec3 he = bview_.type_half_extents(obj.type);
+                if (!(he.x > 0.0f) || !(he.y > 0.0f) || !(he.z > 0.0f)) {
+                    const float tr = bview_.type_radius(obj.type);
+                    he = tr > 0.0f ? ui::Vec3{tr, tr, tr} : ui::Vec3{};
+                }
+                hulls.push_back(HullClearanceObject{
+                    .position = {obj.position.x, obj.position.y, obj.position.z},
+                    .half_extents = {he.x, he.y, he.z},
+                    .drawable = (obj.flags & render::kSnapDrawable) != 0,
+                    .background = (obj.flags & render::kSnapBackground) != 0,
+                    .hidden_or_inactive = (obj.flags & kInactive) != 0,
+                    .combat_unit = rv.has_combat_unit(obj.id),
+                });
             }
+            eye = clear_space_battle_cam_eye(eye, hulls);
         }
     }
     const ui::Vec3 look = cine_.cam.filter_look(keyed_look, c);  // #671 0x4a96d0, after the smoothing
