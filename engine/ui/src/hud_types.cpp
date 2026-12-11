@@ -30,6 +30,7 @@ std::vector<HudTypeInfo> build_hud_type_table(const objects::GameObjectTypes& ty
         h.has_shields = types.get_float(t, "Shield_Points") > 0.0f;
         h.is_hero = types.get_bool(t, "Is_Named_Hero");
         h.generic_hero = types.get_bool(t, "Is_Generic_Hero");
+        h.show_hero_head = types.get_bool(t, "Show_Hero_Head");  // #1548: command ships / flagships
         h.squadron_member = types.squadron_member(t);
         h.icon_name = std::string(data::trim(types.get_string(t, "Icon_Name")));
         // The GameObjectType constructor (0x368459 / 0x368b7e): an unset Radar_Icon_Name is i_radar_default_blip.tga and an
