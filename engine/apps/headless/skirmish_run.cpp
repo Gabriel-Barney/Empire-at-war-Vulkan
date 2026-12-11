@@ -68,6 +68,10 @@ constexpr std::string_view kRetailLuaErrors[] = {
     "BOBAFETTFLAMEINFANTRY: SCRIPT ERROR: GameObjectWrapper::Move_To -- Target is already dead.",
     // #816: StealVehicle's wait loop (docs/SIMULATION.md "Retail Lua errors in outcome tests")
     "STEALVEHICLE: SCRIPT ERROR: GameObjectWrapper::Guard_Target -- Target is already dead.",
+    // #1480: DefendSpaceStation's loop re-runs Find_Nearest(Target, ...) after Sleep(1) without TestValid(Target)
+    // (docs/SIMULATION.md "Retail Lua errors in outcome tests")
+    "AI_PLAN_EXPANSIONGENERIC_DEFENDSPACESTATION: SCRIPT ERROR: Find_Nearest - parameter 1 is already dead; cannot extract a "
+    "position from it.",
 };
 
 // MP_Default_Credits through GameConstants::shared (0 without a GameConstants.xml, as before).

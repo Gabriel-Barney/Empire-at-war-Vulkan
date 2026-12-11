@@ -500,6 +500,11 @@ First entry: `BobaFettFlameInfantry.lua` `MoveUntilDone` re-issues `Move_To` on 
 `Attack_Move` on the nearest friendly structure, calls `chewie.Guard_Target` on it without `TestValid`. `Guard_Target`
 is `Move_Internal` (0x57da90, flags 2) like `Move_To` (flags 0), so a structure that died during the block raises the same
 "Target is already dead.". The loop runs only since the AI VMs' `Get_Parent_Object` answers the garrison holder (#816).
+Third entry (#1480): `AI_Plan_ExpansionGeneric_DefendSpaceStation.lua` `MainForce_Thread` ends each pass with `Sleep(1)`
+and then `Find_Nearest(Target, "Frigate | Capital", PlayerObject, false)` without `TestValid(Target)`. Retail's
+`Find_Nearest` (0x69e7c0) raises "Find_Nearest - parameter 1 is already dead; cannot extract a position from it." when
+parameter 1 is a dead object, or an AI target whose object is gone, so a station that dies during that sleep raises it.
+It showed up on `foc_station` seed 6 once space movers took retail's radius (#1480).
 
 ### Land skirmish tests without a battle end
 
