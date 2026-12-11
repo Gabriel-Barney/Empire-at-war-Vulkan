@@ -69,11 +69,11 @@ TypeIndex GalacticTypeTable::find(std::string_view name) const {
 }
 
 // ----------------------------------------------------------------------------------------- colours
-bool parse_color_bytes(std::string_view text, materials::float4& out) {
+static bool parse_channels(std::string_view text, int channels, materials::float4& out) {
     float v[4] = {0, 0, 0, 255};
     int n = 0;
     size_t i = 0;
-    while (i < text.size() && n < 4) {
+    while (i < text.size() && n < channels) {
         while (i < text.size() && (text[i] == ',' || std::isspace(static_cast<unsigned char>(text[i])))) ++i;
         if (i >= text.size()) break;
         size_t j = i;
@@ -89,6 +89,9 @@ bool parse_color_bytes(std::string_view text, materials::float4& out) {
     out = {v[0] / 255.0f, v[1] / 255.0f, v[2] / 255.0f, v[3] / 255.0f};
     return true;
 }
+
+bool parse_color_bytes(std::string_view text, materials::float4& out) { return parse_channels(text, 4, out); }
+bool parse_chart_color(std::string_view text, materials::float4& out) { return parse_channels(text, 3, out); }
 
 std::vector<FactionColor> load_faction_colors(const FileProvider& files) {
     std::vector<FactionColor> out;

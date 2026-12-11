@@ -111,6 +111,8 @@ bool faction_map_color(std::span<const FactionColor> table, std::string_view nam
 bool faction_text_color(std::span<const FactionColor> table, std::string_view name, materials::float4& out);
 // "R, G, B[, A]" bytes (commas and / or blanks; TradeRouteLines.xml has "128, 0 0, 255") -> float4 / 255.
 bool parse_color_bytes(std::string_view text, materials::float4& out);
+// Holocron series use opaque RGB. Ignore any fourth channel, even a malformed one.
+bool parse_chart_color(std::string_view text, materials::float4& out);
 
 // Owner -> colour of the galactic map. [port] legacy docs/re/SPACE_AND_OPEN.md B.3 gives the tactical rule (MP palette by player
 // slot); for the single-player galaxy the port uses the owner FACTION's <Color> (Factions.xml), falling back to the

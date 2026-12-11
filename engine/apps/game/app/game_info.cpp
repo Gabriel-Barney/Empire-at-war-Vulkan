@@ -242,7 +242,7 @@ ui::DataChartInfo Holocron::chart(const galactic::GalacticSim& g, const GameData
             const std::string key = ui::faction_label_key(text, fr.name, fr.text_id);
             name = key.empty() ? u32(fr.name) : ui::utf16_to_utf32(*text.find(key));
             materials::float4 rgba;
-            if (render::parse_color_bytes(fr.xml_text("Color"), rgba)) {
+            if (render::parse_chart_color(fr.xml_text("Color"), rgba)) {
                 const auto b8 = [](float v) { return static_cast<uint8_t>(std::lround(v * 255.0f)); };
                 col = {b8(rgba.x), b8(rgba.y), b8(rgba.z), 255};
             }
