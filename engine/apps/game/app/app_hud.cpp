@@ -53,7 +53,7 @@ ui::Rgba8 App::faction_rgba(const galactic::GalacticSim& g, int32_t player, bool
 
 bool App::space_reinforce_overlay_now() const {
     return ui::space_reinforce_overlay_shown(hud_consts_.space_reinforce_feedback_only_while_dragging,
-                                             ui_.tactical_hud.reinforce_list_open(), picks_.is(game::WorldPick::Reinforcement));
+                                             ui_.tactical_hud.reinforce_list_open(), targeting_.picks().is(game::WorldPick::Reinforcement));
 }
 
 bool App::simplified_colors_now() const {
@@ -1325,9 +1325,9 @@ void App::build_tactical_hud() {
             };
         v.interface_hidden = interface_hidden_;
         v.objectives_hidden = objectives_hidden_;
-        v.reinforce_selected = picks_.is(game::WorldPick::Reinforcement);
+        v.reinforce_selected = targeting_.picks().is(game::WorldPick::Reinforcement);
         v.beacon_ready = now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_);
-        v.beacon_selected = picks_.is(game::WorldPick::Beacon);
+        v.beacon_selected = targeting_.picks().is(game::WorldPick::Beacon);
         v.movie_mode = cine_.cam.state() == BattleCam::State::Movie;
         v.faction_icon = space_weapon_faction_icon(local_faction());
         if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);
@@ -1400,7 +1400,7 @@ void App::build_tactical_hud() {
             pts.push_back(std::move(p));
         }
         ui::ReinforceRegionStep step = reinforce_regions_.update(pts, !bview_.space(), ui_.tactical_hud.reinforce_list_open(),
-                                                                 picks_.is(game::WorldPick::Reinforcement));
+                                                                 targeting_.picks().is(game::WorldPick::Reinforcement));
         render::LightPulse pulse;
         pulse.type = 5;  // Continuous_Smooth_Pulse
         pulse.c1[0] = pulse.c1[1] = pulse.c1[2] = ui::kReinforceRegionPulseColor;
@@ -1499,15 +1499,15 @@ void App::build_tactical_hud() {
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // #296 bribe_display (0x2ad280 -> 0x3e3f20 [H]): during a Tactical_Bribe pick, the cost of the object under the cursor
     // when the users' bribe accepts it.
-    if (const sim::TacticalBattle* bb = battle(); bb && tm && picks_.is(game::WorldPick::Ability) &&
-                                                  picks_.ability().ability_type() == tactical::abilities::kTacticalBribe) {
+    if (const sim::TacticalBattle* bb = battle(); bb && tm && targeting_.picks().is(game::WorldPick::Ability) &&
+                                                  targeting_.picks().ability().ability_type() == tactical::abilities::kTacticalBribe) {
         tactical::QueryContext qc;
         const auto hit = ui::pick_world(tm->trees().all(), hf.world.view,
                                         ui::pixel_ray(hf.world.view, input_.mouse_x(), input_.mouse_y()), tactical::kSkipDead,
                                         qc, world_pick_tests());
         if (hit) {
             std::vector<tactical::abilities::ObjectId> users;
-            for (uint32_t u : picks_.ability().users()) users.push_back(static_cast<tactical::abilities::ObjectId>(u));
+            for (uint32_t u : targeting_.picks().ability().users()) users.push_back(static_cast<tactical::abilities::ObjectId>(u));
             const float cost = sim::LiveBattleReadView(*bb).ability_system()->targeting_bribe_cost(
                 users, tactical::abilities::kTacticalBribe, static_cast<tactical::abilities::ObjectId>(hit->id),
                 static_cast<uint32_t>(bb->frame()));

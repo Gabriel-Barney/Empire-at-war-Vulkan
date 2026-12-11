@@ -172,8 +172,8 @@ objects::ObjectId App::space_weapon(int32_t& icon, float& readiness, int32_t* po
 // station aim stays. The hotkey aims a ready SPECIAL_WEAPON without the SpecialWeaponsAllowed test (the command's execute
 // makes it).
 void App::space_weapon_toggle(bool hotkey) {
-    if (picks_.is(game::WorldPick::SpecialWeapon)) {
-        if (!picks_.special_weapon_station()) picks_.end(game::WorldPick::SpecialWeapon);
+    if (targeting_.picks().is(game::WorldPick::SpecialWeapon)) {
+        if (!targeting_.picks().special_weapon_station()) targeting_.picks().end(game::WorldPick::SpecialWeapon);
         return;
     }
     const sim::TacticalBattle* tb = battle();
@@ -183,7 +183,7 @@ void App::space_weapon_toggle(bool hotkey) {
     const objects::ObjectId w = space_weapon(icon, ready, &pointer, &station, hotkey);
     if (w == objects::kNoObjectId || ready < 1.0f || !tb || story_controls_locked()) return;
     if (!hotkey && !tb->special_weapons_allowed(local_player())) return;
-    picks_.begin_special_weapon(w, pointer, station);  // one pick at a time: ends the running one silently
+    targeting_.picks().begin_special_weapon(w, pointer, station);  // one pick at a time: ends the running one silently
 }
 
 // IDC_MENU_CREDITS -> the credits roll (credits_roll.hpp) over the looping Movies.xml "Credits" movie, whose

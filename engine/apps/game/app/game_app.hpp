@@ -42,6 +42,7 @@
 #include "alamo/game/mod_check.hpp"
 #include "alamo/game/mod_picker.hpp"
 #include "alamo/game/pick_mode.hpp"
+#include "alamo/game/tactical_targeting.hpp"
 #include "alamo/game/setup_drag.hpp"
 #include "alamo/vfs/mod_registry.hpp"  // vfs::ModCatalog: the mod picker's rows
 #include "alamo/game/planet_map.hpp"
@@ -359,7 +360,7 @@ private:
     int32_t hover_component() const override { return routed_.hover_component; }
     int32_t mouse_x() const override { return input_.mouse_x(); }
     int32_t mouse_y() const override { return input_.mouse_y(); }
-    const ui::TargetingController& targeting() const override { return picks_.ability(); }
+    const ui::TargetingController& targeting() const override { return targeting_.picks().ability(); }
     const std::vector<uint32_t>& selection() const override { return orders_.selection(); }
     void clear_selection() override { orders_.set_selection({}); }
     void submit_command(commands::EventData ev) override { submit(std::move(ev)); }
@@ -415,7 +416,12 @@ private:
     // #804 the tactical world picks (pick_mode.hpp): ability target, reinforcement drop, beacon, bombing run,
     // bombardment, space special weapon; one at a time. While the ability pick runs the router gives it the presses, so
     // it reads the RAW frame through its own InputState (the world's input_ never sees those clicks).
-    game::WorldPicks picks_;
+    // #1511 the tactical targeting module owns them (tactical_targeting.hpp): it returns the commands, cues and overlay
+    // of the picks it runs (so far the land strikes); App forwards input and submits what comes back.
+    game::TacticalTargeting targeting_;
+    game::TargetingContext targeting_context(std::optional<sim::LiveBattleReadView>& rv) const;
+    void take_targeting(const game::TargetingResult& r, std::vector<commands::EventData>* cmds = nullptr);
+    void strike_toggle(game::WorldPick strike);  // b_special_weapon / hotkey 22 (land) / pb_switch
     ui::InputState target_input_;
     std::vector<ui::GuiEvent> gui_events_;
     std::vector<ScriptStep> script_;
@@ -655,9 +661,7 @@ private:
     };
     std::vector<FlyTextRecord> fly_texts_;
     std::vector<ui::HudFlyText> fly_hud_;
-    // cu9g t03 (HUD_GAPS §9.4 - §9.6): the land bombing-run pick (HUD +0x20b2, picks_): toggled by the b_special_weapon
-    // click and the super-weapon hotkey; the world's next left click on a valid point sends command 28. The space
-    // special weapon's aim (b_special_weapon in space / hotkey 22) is a pick too.
+    // The space special weapon's aim (b_special_weapon in space / hotkey 22) is a pick too.
     // The local player's space special weapon (a ready one first): a SPECIAL_WEAPON object (icon = Special_Weapon_Index)
     // or a station with a special-weapon hard point (icon 2); kNoObjectId when none.
     // `pointer` = the aim pointer index, `station` = a station's special-weapon hard point (#431).
@@ -667,19 +671,8 @@ private:
     void galactic_home();         // #295: the galactic Home key (0x3d2330)
     uint32_t home_planet_ = 0;    // its cached planet (HUD +0xf80), a planet object id; 0 = not found yet
     void space_weapon_toggle(bool hotkey = false);
-    std::optional<render::JamBlob> bombing_blob_;  // the green / red terrain blob under the cursor while targeting
     std::vector<render::JamBlob> ability_rings_;   // #1280 the land ability rings of the running ability pick
-    uint64_t bombing_commands_ = 0, bombing_cancels_ = 0, bombing_invalid_clicks_ = 0;
     bool bombing_run_ready() const;  // 0x312570's `ready`: controls not locked and the local run available
-    void bombing_toggle();           // 0x2e7950 (cancel = 0): start (Select_Target SFX) or cancel (Cancelled SFX)
-    void bombing_end(bool cancel_sfx);
-    void strike_cancelled(bool bombard);  // a bombing-run / bombardment pick's cancel: blob off, the faction's cancel SFX
-    // #717 the land orbital-bombardment pick (HUD +0x2ae6), toggled by pb_switch (0x2e7bc0): on plays the bombarding ship
-    // type's SFXEvent_Bomb_Run_Select_Target (retail's +0x1360 read), a cancel the local faction's SFXEvent_Bombard_Cancelled.
-    // It shares bombing_blob_ and the strike counters with the bombing-run pick (one pick at a time).
-    bool bombard_shown() const;
-    void bombard_toggle();
-    void bombard_end(bool cancel_sfx);
     // #718 the deathstar_switch press (0x2f4e90 -> 0x2f4f30 -> 0x42b8d0): once per battle (HUD +0x2040, reset with the battle).
     bool tsw_pressed_ = false;
     void tsw_press();

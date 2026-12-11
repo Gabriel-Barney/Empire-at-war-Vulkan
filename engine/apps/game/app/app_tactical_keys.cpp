@@ -22,19 +22,16 @@ bool App::reinforce_available(objects::ObjectId galactic_id) const {
 // faction +0x2250) and flashes b_reinforcement; a list entry then starts its drop pick (BeginReinforcement). [port] The
 // open gates: a battle, controls not story-locked, and no drop point being picked (0x3400b0: nothing held [M]).
 void App::toggle_reinforcement_list() {
-    const bool allowed = battle() != nullptr && !story_controls_locked() && !picks_.is(game::WorldPick::Reinforcement);
+    const bool allowed = battle() != nullptr && !story_controls_locked() && !targeting_.picks().is(game::WorldPick::Reinforcement);
     if (ui_.tactical_hud.toggle_reinforce_list(allowed) != ui::TacticalHud::ReinforceListToggle::Opened) return;
     audio_.faction_sfx("Reinforcements_Selection_SFXEvent");  // ledger: consumes Faction.Reinforcements_Selection_SFXEvent
     story_present_.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
 }
 
 bool App::cancel_picks() {
-    const game::WorldPick p = picks_.escape();
+    game::WorldPick p = game::WorldPick::None;
+    take_targeting(targeting_.escape(&p));  // a bombing run / bombardment plays its cancel
     if (p == game::WorldPick::Reinforcement) reinforce_blob_.reset();
-    if (p == game::WorldPick::BombingRun || p == game::WorldPick::Bombardment) {
-        strike_cancelled(p == game::WorldPick::Bombardment);
-        ++bombing_cancels_;
-    }
     return p != game::WorldPick::None;
 }
 

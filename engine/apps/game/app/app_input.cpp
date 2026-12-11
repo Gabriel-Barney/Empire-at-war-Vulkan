@@ -776,14 +776,13 @@ void App::host_request(const game::host_req::BeginReinforcement& r) {  // the dr
             audio_.negative_feedback();
         return;
     }
-    picks_.begin_reinforcement(r.reserve);  // one pick at a time: ends the running one silently
+    targeting_.picks().begin_reinforcement(r.reserve);  // one pick at a time: ends the running one silently
     // mcx4 t13 (MCX4_T13_RE_ANSWERS "Faction.Reinforcements_Selection_SFXEvent family", 0xdc200): a unit picked for the
     // drop plays the local faction's line, 2D.
     audio_.faction_sfx("Reinforcements_Pick_Landing_Zone_SFXEvent");  // ledger: consumes Faction.Reinforcements_Pick_Landing_Zone_SFXEvent
-    bombing_blob_.reset();
 }
 void App::host_request(const game::host_req::BeginTargeting& r) {  // the target is the next world click (TargetingController)
-    if (picks_.begin_ability(ui::HudAction(r.targeting))) bombing_blob_.reset();
+    targeting_.picks().begin_ability(ui::HudAction(r.targeting));
 }
 void App::host_request(const game::host_req::BuildRefused&) {  // a greyed galactic build pad: GUI negative feedback, no command
     audio_.negative_feedback();
@@ -831,16 +830,16 @@ void App::host_request(const game::host_req::MoveToggle& r) { orders_.toggle_mov
 void App::host_request(const game::host_req::ToggleReinforcementList&) { toggle_reinforcement_list(); }
 void App::host_request(const game::host_req::MovieModeButton&) { camera_button(); }
 void App::host_request(const game::host_req::BeaconButton&) {
-    if (picks_.is(game::WorldPick::Beacon)) {
-        picks_.end(game::WorldPick::Beacon);
+    if (targeting_.picks().is(game::WorldPick::Beacon)) {
+        targeting_.picks().end(game::WorldPick::Beacon);
     } else if (now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_) && !story_controls_locked()) {
         cancel_picks();  // as Esc (a bombing run / bombardment plays its cancel), then any other pick ends silently
-        picks_.begin(game::WorldPick::Beacon);
+        targeting_.picks().begin(game::WorldPick::Beacon);
     }  // #430 (0x2e7e40 [H]): silent during the cooldown
 }
 void App::host_request(const game::host_req::OpenDroidLog&) { open_holocron(ui::InfoPage::DroidLog); }
-void App::host_request(const game::host_req::BombingToggle&) { bombing_toggle(); }
-void App::host_request(const game::host_req::BombardToggle&) { bombard_toggle(); }
+void App::host_request(const game::host_req::BombingToggle&) { strike_toggle(game::WorldPick::BombingRun); }
+void App::host_request(const game::host_req::BombardToggle&) { strike_toggle(game::WorldPick::Bombardment); }
 void App::host_request(const game::host_req::TswPress&) { tsw_press(); }
 void App::host_request(const game::host_req::SpaceWeaponToggle&) { space_weapon_toggle(); }
 void App::host_request(const game::host_req::TogglePlanetMap&) { set_planet_map(!planet_map_open_); }  // GALACTIC_PLANET_MAP §1.1
@@ -1215,10 +1214,10 @@ void App::battle_input() {
     // Esc ends a reinforcement / bombing-run / beacon pick (the pause menu does not open then: app_frame.cpp).
     if (input_.key_pressed(ui::vk::kEscape) && routed_.keys_to_world) cancel_picks();
     // An entry that cannot be called any more (cap reached, retreat, controls locked) ends its pick.
-    if (picks_.is(game::WorldPick::Reinforcement) && !reinforce_available(static_cast<objects::ObjectId>(picks_.reinforcement_unit())))
-        picks_.end(game::WorldPick::Reinforcement);
+    if (targeting_.picks().is(game::WorldPick::Reinforcement) && !reinforce_available(static_cast<objects::ObjectId>(targeting_.picks().reinforcement_unit())))
+        targeting_.picks().end(game::WorldPick::Reinforcement);
     reinforce_blob_.reset();
-    if (picks_.is(game::WorldPick::Reinforcement) && !world_blocked) {
+    if (targeting_.picks().is(game::WorldPick::Reinforcement) && !world_blocked) {
         // ui3 t04 (TACTICAL_GAPS §4.2.1, the human preview 0x345c0): the drop point under the cursor (land: the terrain
         // height there, re-intersected as in the bombing pick) and the validity of a human Reinforce there
         // (TacticalBattle::reinforce_point_ok = the preview's tests: check radius, fog, movers block).
@@ -1234,14 +1233,14 @@ void App::battle_input() {
             p.z = gh;
         }
         const sim::TacticalBattle* rb = battle();
-        const uint32_t unit = picks_.reinforcement_unit();
+        const uint32_t unit = targeting_.picks().reinforcement_unit();
         const auto key = static_cast<objects::ObjectId>(unit);
         const int32_t me_p = local_player();
         const bool valid = have && rb && rb->reinforce_point_ok(*tm, me_p, key, p.x, p.y);
         // The release after a right double press is swallowed (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §1.1): it does not cancel.
         const game::PickClick click = world_click();
         drop_click = click != game::PickClick::None;
-        const game::PickResult result = picks_.click(game::WorldPick::Reinforcement, click, valid);
+        const game::PickResult result = targeting_.picks().click(game::WorldPick::Reinforcement, click, valid);
         if (result == game::PickResult::Cancelled) {
             // the user's placement cancel (0x343e0, argument 1)
             audio_.faction_sfx("Reinforcements_Cancelled_SFXEvent");  // ledger: consumes Faction.Reinforcements_Cancelled_SFXEvent
@@ -1268,7 +1267,7 @@ void App::battle_input() {
         // coloured ReinforcementOverlayGoodColor when valid, else ReinforcementOverlayBadColor (0x345c0 [H], scale / 255 [M];
         // space shows the reinforcement fog overlay instead).
         const galactic::GalacticSim* g = galaxy();
-        if (picks_.is(game::WorldPick::Reinforcement) && have && rb && !bview_.space() && g && me_p >= 0 && static_cast<size_t>(me_p) < g->players().size()) {
+        if (targeting_.picks().is(game::WorldPick::Reinforcement) && have && rb && !bview_.space() && g && me_p >= 0 && static_cast<size_t>(me_p) < g->players().size()) {
             const uint32_t fi = g->players()[static_cast<size_t>(me_p)].faction;
             uint32_t type = 0;
             for (const sim::TacticalBattle::Reserve& r : rb->reserves(me_p))
@@ -1293,107 +1292,41 @@ void App::battle_input() {
     }
     // ui3 t03 [port]: the place-beacon pick - the next world left click puts the Default_Beacon_Placement radar event there
     // (BeaconPlaceDelay between two beacons); a right click cancels.
-    if (picks_.is(game::WorldPick::Beacon) && !world_blocked && !drop_click) {
+    if (targeting_.picks().is(game::WorldPick::Beacon) && !world_blocked && !drop_click) {
         const game::PickClick click = world_click();
         ui::Vec3 p{};
         const bool have = click == game::PickClick::Confirm &&
                           ui::ray_plane_z(ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()), 0.0f, p);
-        if (picks_.click(game::WorldPick::Beacon, click, have) == game::PickResult::Confirmed) {
+        if (targeting_.picks().click(game::WorldPick::Beacon, click, have) == game::PickResult::Confirmed) {
             radar_events_.add(radar_settings_, "Default_Beacon_Placement", p.x, p.y);
             beacon_last_s_ = now_s_;
             ++beacons_placed_;
         }
         drop_click = click != game::PickClick::None;
     }
-    // cu9g t03 (HUD_GAPS §9.4 - §9.6): land bombing-run targeting. Not ready any more: ends silently. While on: the blob under
-    // the cursor (green valid / red invalid), left-up on a valid point sends command 28 + the Incoming SFX and ends, on an
-    // invalid one the GUI negative SFX and targeting stays on; right-up cancels (and still reaches the world as an order).
-    // The left click is consumed either way and the drag-select box does not start (orders_ is skipped while on).
-    // #717 the orbital-bombardment pick works the same way (0x2f6c30 / 0x30c3b0 [H]): its own validity (0x528a70), command
-    // 54, the bombarding ship type's SFXEvent_Bombard_Incoming (0x5295f0, only from this click), its blob style
-    // (bombardment_style) and SFXEvent_Bombard_Cancelled.
-    bool bombing_click = false;
-    bombing_blob_.reset();
-    if (picks_.is(game::WorldPick::BombingRun) && (bview_.space() || !bombing_run_ready())) bombing_end(false);
-    // retail keeps +0x2ae6 until a click or a cancel; [port] the pick ends silently once the switch is gone (space, no record).
-    if (picks_.is(game::WorldPick::Bombardment) && (bview_.space() || !bombard_shown())) bombard_end(false);
-    const bool bombard = picks_.is(game::WorldPick::Bombardment);
-    if ((picks_.is(game::WorldPick::BombingRun) || bombard) && !world_blocked) {
-        const sim::TacticalBattle* tb = battle();
-        ui::Vec3 gp{};
-        bool have = false;
-        if (tb && ctx.ground_height) {
-            const tactical::Ray ray = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
-            float gh = 0.0f;
-            for (int i = 0; i < 4; ++i) {  // the terrain is not flat: re-intersect at the height found
-                have = ui::ray_plane_z(ray, gh, gp);
-                if (!have) break;
-                gh = ctx.ground_height(gp.x, gp.y);
-            }
-            if (have) gp.z = gh;
-        }
-        const int32_t me_player = local_player();
-        const bool valid = have && (bombard ? tb->bombardment_target_valid(me_player, {gp.x, gp.y, gp.z})
-                                            : tb->bombing_run_target_valid(me_player, {gp.x, gp.y, gp.z}));
-        const game::WorldPick pick = bombard ? game::WorldPick::Bombardment : game::WorldPick::BombingRun;
-        const game::PickClick click = world_click();
-        const game::PickResult r = picks_.click(pick, click, valid);
-        if (r == game::PickResult::Cancelled) {
-            strike_cancelled(bombard);
-            ++bombing_cancels_;
-        } else if (click == game::PickClick::Confirm) {
-            bombing_click = true;
-            if (r == game::PickResult::Confirmed) {
-                commands::EventData ev(bombard ? commands::EventType::PlanetaryBombard : commands::EventType::BombingRun);
-                ev.set_f("x", gp.x).set_f("y", gp.y).set_f("z", gp.z);
-                cmds.push_back(std::move(ev));
-                ++bombing_commands_;
-                if (bombard) {
-                    if (const objects::TypeIndex ship = tb->bombardment_ship_type(me_player); ship != objects::kNone)
-                        audio_.ui(data_.types.get_string(ship, "SFXEvent_Bombard_Incoming"));
-                } else {
-                    if (const objects::TypeIndex bt = tb->bombing_run_bomber_type(me_player); bt != objects::kNone)
-                        audio_.ui(data_.types.get_string(bt, "SFXEvent_Bomb_Run_Incoming"));
-                }
-                bombing_blob_.reset();
-            } else if (have) {
-                audio_.negative_feedback();
-                ++bombing_invalid_clicks_;
-            }
-        }
-        const galactic::GalacticSim* g = galaxy();
-        if (picks_.is(pick) && have && g && me_player >= 0 && static_cast<size_t>(me_player) < g->players().size()) {
-            const uint32_t fi = g->players()[static_cast<size_t>(me_player)].faction;
-            if (fi < g->rules().factions.size()) {
-                const BombingRunStyle style = bombard ? bombardment_style(g->rules().factions[fi]) : bombing_run_style(g->rules().factions[fi]);
-                if (!style.blob_material.empty()) {
-                    render::JamBlob b;
-                    b.center = {gp.x, gp.y, gp.z};
-                    b.half_size = 0.5f * style.blob_size;  // Bombing_Run_Blob_Size is the full side (DECORATIONS §3.2)
-                    b.material = style.blob_material;
-                    b.color[0] = valid ? 0.0f : 1.0f;  // [M] green valid, red invalid (HUD_GAPS §9.5; probe item 2)
-                    b.color[1] = valid ? 1.0f : 0.0f;
-                    b.color[2] = 0.0f;
-                    b.color[3] = 1.0f;
-                    bombing_blob_ = std::move(b);
-                }
-            }
-        }
-    }
+    // cu9g t03 (HUD_GAPS §9.4 - §9.6) / #717: the land strike picks (tactical_targeting.hpp) - their readiness, the click,
+    // command 28 / 54, the cues and the blob under the cursor. A left click on a pick is consumed either way and the
+    // drag-select box does not start (orders_ is skipped while one is on).
+    std::optional<sim::LiveBattleReadView> strike_rv;
+    const game::TargetingResult strike =
+        targeting_.update_strike(targeting_context(strike_rv), {ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
+                                                                world_click(), ctx.ground_height, world_blocked});
+    const bool bombing_click = strike.click_used;
+    take_targeting(strike, &cmds);
     // ui1 t04 [port]: while the space special weapon is aimed, a left click on an enemy object sends
     // command 25 (weapon, target object) and ends the aim; a right click cancels. Orders and the drag box wait while it is
     // on, as for the bombing run. #431 (docs/re/SPACE_SPECIAL_WEAPON_UI.md): a click on an invalid target does nothing - no
     // command, no sound - and the aim stays [M].
     bool sw_click = false;
-    if (picks_.is(game::WorldPick::SpecialWeapon)) {
+    if (targeting_.picks().is(game::WorldPick::SpecialWeapon)) {
         int32_t icon = -1;
         float ready = 0.0f;
         const objects::ObjectId aimed = space_weapon(icon, ready);
-        if (!bview_.space() || aimed != picks_.special_weapon() || ready < 1.0f) picks_.end(game::WorldPick::SpecialWeapon);  // not ready any more: silent
+        if (!bview_.space() || aimed != targeting_.picks().special_weapon() || ready < 1.0f) targeting_.picks().end(game::WorldPick::SpecialWeapon);  // not ready any more: silent
     }
-    if (picks_.is(game::WorldPick::SpecialWeapon) && !world_blocked) {
+    if (targeting_.picks().is(game::WorldPick::SpecialWeapon) && !world_blocked) {
         const sim::TacticalBattle* tb = battle();
-        const objects::ObjectId weapon = picks_.special_weapon();
+        const objects::ObjectId weapon = targeting_.picks().special_weapon();
         const game::PickClick click =
             game::pick_click(input_.button(ui::Button::Left).click && tb, input_.button(ui::Button::Right).click,
                              input_.button(ui::Button::Right).in_double_press);
@@ -1408,7 +1341,7 @@ void App::battle_input() {
             valid = hit && tb->sw_can_target(*tm, weapon, static_cast<objects::ObjectId>(hit->id));
             if (valid) target = hit->id;
         }
-        if (picks_.click(game::WorldPick::SpecialWeapon, click, valid) == game::PickResult::Confirmed) {
+        if (targeting_.picks().click(game::WorldPick::SpecialWeapon, click, valid) == game::PickResult::Confirmed) {
             commands::EventData ev(commands::EventType::SpecialWeaponFire);
             ev.set("weapon", static_cast<uint32_t>(weapon)).set("player", static_cast<uint32_t>(local_player())).set("at_position", 0u).set("target", target);
             cmds.push_back(std::move(ev));
@@ -1424,16 +1357,16 @@ void App::battle_input() {
     // #1280 (docs/re/ABILITY_RANGE_RINGS.md): while a land ring ability is aimed, the local faction's range ring round the
     // first user [port: retail passes the selection; the record is its first unit's] and the area ring at the ground
     // point under the cursor, from that user's Unit_Ability record (0x397d90: Effective_Radius, Area_Effect_Decal_Distance).
-    if (const sim::TacticalBattle* rb = battle(); rb && tm && !bview_.space() && picks_.is(game::WorldPick::Ability) &&
-                                                  game::ability_shows_rings(picks_.ability().ability_type()) &&
-                                                  !picks_.ability().users().empty()) {
+    if (const sim::TacticalBattle* rb = battle(); rb && tm && !bview_.space() && targeting_.picks().is(game::WorldPick::Ability) &&
+                                                  game::ability_shows_rings(targeting_.picks().ability().ability_type()) &&
+                                                  !targeting_.picks().ability().users().empty()) {
         const galactic::GalacticSim* g = galaxy();
         const int32_t me = local_player();
         const tactical::abilities::AbilitySystem* as = sim::LiveBattleReadView(*rb).ability_system();
-        const uint32_t user = picks_.ability().users().front();
+        const uint32_t user = targeting_.picks().ability().users().front();
         const objects::ObjectHandle uh = tm->primary().find(static_cast<objects::ObjectId>(user));
         const tactical::abilities::UnitAbilityRecord* rec =
-            as ? as->record(static_cast<tactical::abilities::ObjectId>(user), picks_.ability().ability_type()) : nullptr;
+            as ? as->record(static_cast<tactical::abilities::ObjectId>(user), targeting_.picks().ability().ability_type()) : nullptr;
         if (g && me >= 0 && static_cast<size_t>(me) < g->players().size() && rec && tm->primary().alive(uh)) {
             const uint32_t fi = g->players()[static_cast<size_t>(me)].faction;
             if (fi < g->rules().factions.size()) {
@@ -1467,9 +1400,9 @@ void App::battle_input() {
         }
     }
 #endif
-    if (!drop_click && !world_blocked && picks_.is(game::WorldPick::Ability)) {
+    if (!drop_click && !world_blocked && targeting_.picks().is(game::WorldPick::Ability)) {
         std::vector<ui::UiOrder> picks;
-        targeted = picks_.update_ability(target_input_, ui_.bindings, ctx, picks);
+        targeted = targeting_.picks().update_ability(target_input_, ui_.bindings, ctx, picks);
         for (ui::UiOrder& o : picks) {
             o.event.set_queued(o.queued);
             cmds.push_back(std::move(o.event));
@@ -1490,7 +1423,7 @@ void App::battle_input() {
     {
         const sim::TacticalBattle* sb = battle();
         const bool setup = sb && tm && !bview_.space() && sb->fog_setup_phase() && sb->fog() && !world_blocked &&
-                           !picks_.holds_orders() && !drop_click && !targeted;
+                           !targeting_.picks().holds_orders() && !drop_click && !targeted;
         if (!setup) setup_drag_.reset();
         auto ground = [&](float& gx, float& gy) {
             const tactical::Ray ray = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
@@ -1569,7 +1502,7 @@ void App::battle_input() {
         }
         setup_tinted_ = ts.tinted;
     }
-    bool order_input = !drop_click && !targeted && !world_blocked && !bombing_click && !sw_click && !picks_.holds_orders() &&
+    bool order_input = !drop_click && !targeted && !world_blocked && !bombing_click && !sw_click && !targeting_.picks().holds_orders() &&
                        !setup_drag_held;
     if (order_input && (input_.button(ui::Button::Left).click || input_.button(ui::Button::Right).click)) {
         sell_object_ = 0;
@@ -1700,7 +1633,7 @@ void App::battle_input() {
         if (e.slot == ui::hk::kAttackMove) orders_.toggle_move_toggle(ui::MoveToggle::AttackMove);  // #430: the keys flip
         else if (e.slot == ui::hk::kGuard) orders_.toggle_move_toggle(ui::MoveToggle::GuardMove);
         else if (e.slot == ui::hk::kWaypoint) orders_.toggle_move_toggle(ui::MoveToggle::Waypoint);
-        else if (e.slot == ui::hk::kSuperWeapon && !bview_.space() && bombing_run_ready()) bombing_toggle();  // 0x63f00 case 0x16 (land)
+        else if (e.slot == ui::hk::kSuperWeapon && !bview_.space() && bombing_run_ready()) strike_toggle(game::WorldPick::BombingRun);  // 0x63f00 case 0x16 (land)
         else if (e.slot == ui::hk::kSuperWeapon && bview_.space()) space_weapon_toggle(true);  // 0x63f00 case 0x16 (space)
         else if (e.slot == ui::hk::kDroidAdvisor) open_holocron(ui::InfoPage::DroidLog);  // capture C2 (no galaxy in a skirmish: nothing)
         else if (e.slot == ui::hk::kFleetCohesion) toggle_fleet_cohesion();  // [port] fleet cohesion (space battles)
@@ -1753,54 +1686,38 @@ bool App::bombing_run_ready() const {
     return b && !story_controls_locked() && b->bombing_run_available(local_player());
 }
 
-// 0x2e7950 (cancel = 0): off -> on plays the bomber type's SFXEvent_Bomb_Run_Select_Target; on -> off plays the local faction's
-// SFXEvent_Bombing_Run_Cancelled.
-void App::bombing_toggle() {
-    if (picks_.is(game::WorldPick::BombingRun)) {
-        bombing_end(true);
-        ++bombing_cancels_;
-        return;
+// 0x2e7950 / #717 0x2e7bc0 (cancel = 0): a strike pick's toggle (tactical_targeting.hpp).
+void App::strike_toggle(game::WorldPick strike) {
+    std::optional<sim::LiveBattleReadView> rv;
+    take_targeting(targeting_.toggle_strike(strike, targeting_context(rv)));
+}
+
+// The targeting module's view of this frame: `rv` holds the battle read view while the context is used.
+game::TargetingContext App::targeting_context(std::optional<sim::LiveBattleReadView>& rv) const {
+    game::TargetingContext c;
+    if (const sim::TacticalBattle* b = battle()) c.view = &rv.emplace(*b);
+    c.player = local_player();
+    c.space = bview_.space();
+    c.controls_locked = story_controls_locked();
+    const galactic::GalacticSim* g = galaxy();
+    if (g && c.player >= 0 && static_cast<size_t>(c.player) < g->players().size()) {
+        const uint32_t fi = g->players()[static_cast<size_t>(c.player)].faction;
+        if (fi < g->rules().factions.size()) c.faction = &g->rules().factions[fi];
     }
-    const sim::TacticalBattle* b = battle();
-    if (!b) return;
-    picks_.begin(game::WorldPick::BombingRun);  // one pick at a time: ends the running one silently
-    if (const objects::TypeIndex bt = b->bombing_run_bomber_type(local_player()); bt != objects::kNone)
-        audio_.ui(data_.types.get_string(bt, "SFXEvent_Bomb_Run_Select_Target"));
+    return c;
 }
 
-void App::bombing_end(bool cancel_sfx) {
-    if (!picks_.end(game::WorldPick::BombingRun)) return;
-    if (cancel_sfx) strike_cancelled(false);
-    else bombing_blob_.reset();
-}
-
-// A strike pick's cancel (right click, Esc, its toggle): the blob goes, the local faction's SFXEvent_Bombing_Run_Cancelled
-// (#717: SFXEvent_Bombard_Cancelled for the bombardment), 2D.
-void App::strike_cancelled(bool bombard) {
-    bombing_blob_.reset();
-    audio_.faction_sfx(bombard ? "SFXEvent_Bombard_Cancelled" : "SFXEvent_Bombing_Run_Cancelled");
-}
-
-// #717 0x314360's `shown` (0x528a10): the local player's switch is on the command bar.
-bool App::bombard_shown() const {
-    const sim::TacticalBattle* b = battle();
-    return b && b->bombardment_shown(local_player());
-}
-
-// #717 0x2e7bc0 (from_click = 0): off -> on plays 0x5296d0's line, the bombarding ship type's SFXEvent_Bomb_Run_Select_Target
-// (retail reads +0x1360 there, not SFXEvent_Bombard_Select_Target, which no code reads; stock ships carry neither, so the
-// pick starts silently); on -> off plays the local faction's SFXEvent_Bombard_Cancelled (faction +0x2050), 2D.
-void App::bombard_toggle() {
-    if (picks_.is(game::WorldPick::Bombardment)) {
-        bombard_end(true);
-        ++bombing_cancels_;
-        return;
+// Plays a targeting result's cues and queues its commands (`cmds`: none from a toggle or Esc).
+void App::take_targeting(const game::TargetingResult& r, std::vector<commands::EventData>* cmds) {
+    for (const game::TargetingCue& c : r.cues) {
+        switch (c.kind) {
+            case game::TargetingCue::Kind::TypeSfx: audio_.ui(data_.types.get_string(c.type, c.tag)); break;
+            case game::TargetingCue::Kind::FactionSfx: audio_.faction_sfx(c.tag); break;
+            case game::TargetingCue::Kind::Negative: audio_.negative_feedback(); break;
+        }
     }
-    const sim::TacticalBattle* b = battle();
-    if (!b) return;
-    picks_.begin(game::WorldPick::Bombardment);  // one pick at a time: ends the running one silently
-    if (const objects::TypeIndex st = b->bombardment_ship_type(local_player()); st != objects::kNone)
-        audio_.ui(data_.types.get_string(st, "SFXEvent_Bomb_Run_Select_Target"));
+    if (cmds)
+        for (const commands::EventData& e : r.commands) cmds->push_back(e);
 }
 
 // #718 0x2f4e90 [H]: the first press of the battle latches the switch (HUD +0x2040) and, when the switch's animation ends
@@ -1828,12 +1745,6 @@ void App::tsw_press() {
     ev.set("weapon", static_cast<uint32_t>(tsw)).set("op", 2);
     submit(std::move(ev), false);
     audio_.ui(data_.types.get_string(tm->primary().type(h), "TSW_SFXEvent_GUI_Bttton_Press"));
-}
-
-void App::bombard_end(bool cancel_sfx) {
-    if (!picks_.end(game::WorldPick::Bombardment)) return;
-    if (cancel_sfx) strike_cancelled(true);
-    else bombing_blob_.reset();
 }
 
 void App::move_ack(const ui::MoveAck& a) {
