@@ -30,9 +30,9 @@ std::u32string number(double v, int decimals = 0) {
     return u32(b);
 }
 
-// A text id resolved through the MasterTextFile, else the id itself.
+// A text id resolved through the MasterTextFile, else the id itself (#1486: unescape \n/\t for mod descriptions).
 std::u32string text_or(const ui::TextDatabase& text, std::string_view id) {
-    if (const std::u16string* s = text.find(id)) return ui::utf16_to_utf32(*s);
+    if (const std::u16string* s = text.find(id)) return ui::gui_unescape(ui::utf16_to_utf32(*s));
     return u32(id);
 }
 

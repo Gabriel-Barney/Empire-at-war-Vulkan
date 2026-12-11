@@ -584,8 +584,9 @@ void test_real_shell() {
                     r0.center.y);
         CHECK2(s0.placed && s0.from_bone && near2(s0.size.x, 50) && s0.center.y < -0.5f * cv.height + 120.0f);
         CHECK2(rd.placed && near2(rd.size.x, 175, 1.0f) && rd.center.x < -0.5f * cv.width + 120.0f);
-        // Land reinforcement window: top-left (bones y <= 0 -> origin on the top edge).
-        CHECK2(r0.placed && r0.center.y > 0.5f * cv.height - 80.0f && r0.center.x < -0.5f * cv.width + 60.0f);
+        // Land reinforcement window (#1485, 0x2e5580): top-left anchored at (-w/2, h/2 - 100).
+        CHECK2(r0.placed && r0.center.y > 0.5f * cv.height - 180.0f && r0.center.y < 0.5f * cv.height - 100.0f &&
+               r0.center.x < -0.5f * cv.width + 60.0f);
     }
     // #597: the Classic fleet cohesion line clear of the planet panel's name, tech and population texts with the real
     // shell, components, master text and system fonts (100 % UI scale), whole and squeezed no narrower than

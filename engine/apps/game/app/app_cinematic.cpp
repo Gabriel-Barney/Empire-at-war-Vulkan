@@ -103,6 +103,7 @@ void App::cinematic_reset() {
     cine_.letterbox.remove();
     cine_.tsw = objects::kNoObjectId;
     cine_.clock = 0;
+    cine_.entry_left = 0.0;
     space_focus_latch_.reset();
     focus_selection_requested_ = false;
     if (session_) session_->set_presentation_rate_lock(false);
@@ -110,6 +111,13 @@ void App::cinematic_reset() {
 
 void App::cinematic_step() {
     cine_.letterbox.update(dt_);
+    if (cine_.entry_left > 0.0) {  // #1490: space battle opening letterboxed fly-in
+        cine_.entry_left -= dt_;
+        if (cine_.entry_left <= 0.0 || screen() != Screen::Battle || story_cam_.active() || cine_.shot.active()) {
+            cine_.entry_left = 0.0;
+            if (!cine_.shot.active() && !cine_.cam.active()) cine_.letterbox.slide_out();
+        }
+    }
     if (screen() == Screen::Battle) glory_death_path();  // #572: every frame, so a clone counts once, as it appears
     if (cine_.cam.active()) battle_cam_step();
     if (!cine_.shot.active()) return;
@@ -149,6 +157,18 @@ void App::linked_ui_step() {
 // consumes them. A move within 1/20 of the screen of the previous cursor is swallowed (#564: the baseline follows the
 // cursor); a larger one or any button / wheel event ends the shot at once. [M] the event codes 2, 4, 5, 7, 8, 10, 12 = button / wheel events. Keys are not consumed.
 void App::cinematic_input(ui::InputFrame& raw) {
+    if (cine_.entry_left > 0.0 && !ui_.gui.has_focus()) {  // #1490: click / Space / Esc skips the entry fly-in
+        const bool skip = raw.buttons_pressed != 0 || raw.keys_pressed.test(ui::vk::kSpace) || raw.keys_pressed.test(ui::vk::kEscape);
+        raw.buttons_pressed = raw.buttons_released = raw.buttons_down = 0;
+        raw.wheel = 0.0f;
+        if (skip) {
+            raw.keys_pressed.set(ui::vk::kSpace, false);
+            raw.keys_pressed.set(ui::vk::kEscape, false);
+            cine_.entry_left = 0.0;
+            cine_.letterbox.slide_out();
+        }
+        return;
+    }
     battle_cam_input(raw);
     if (!cine_.shot.active() || ui_.gui.has_focus()) return;
     const bool button = raw.buttons_pressed != 0 || raw.buttons_released != 0 || raw.wheel != 0.0f;
@@ -165,7 +185,17 @@ void App::cinematic_input(ui::InputFrame& raw) {
 // the shot's near / far planes; FOV stays the mode camera's (no FOV keys).
 bool App::cinematic_camera(ui::CameraParams& cp) {
     if (story_camera_view(cp)) return true;  // the story script's cinematic camera (Start_Cinematic_Camera)
-    if (!cine_.shot.active()) return battle_cam_camera(cp);
+    if (!cine_.shot.active()) {
+        if (battle_cam_camera(cp)) return true;
+        if (cine_.entry_left > 0.0) {  // #1490: smooth dolly from wide arrival angle into the tactical start pose
+            const float f = static_cast<float>(std::clamp(cine_.entry_left / 5.5, 0.0, 1.0));
+            const float ease = f * f * (3.0f - 2.0f * f);
+            cp.distance *= 1.0f + 0.35f * ease;
+            cp.orbit_pitch = std::max(0.18f, cp.orbit_pitch - 0.18f * ease);
+            return true;
+        }
+        return false;
+    }
     ObjectFrame f;
     (void)drawn_object(cine_.tsw, &f);
     const int32_t c = cine_.clock;
@@ -714,7 +744,23 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
         const terrain::MapData* m = &bview_.scene()->map();
         keyed = terrain_clamped_eye(keyed, [m](float x, float y) { return m->terrain.sample_height(x, y); });
     }
-    const ui::Vec3 eye = cine_.cam.smooth_eye(keyed, c);
+    ui::Vec3 eye = cine_.cam.smooth_eye(keyed, c);
+    // #1466: keep space BattleCam / main-menu flyby eye clear of every drawn ship's hull bounds so shots never clip
+    // inside Star Destroyer hulls or rear engines.
+    if (bview_.space()) {
+        for (const render::SnapshotObject& obj : bview_.frame().objects) {
+            const ui::Vec3 he = shot_half_extents(obj.type);
+            const float r = std::max({he.x, he.y, he.z}) + 16.0f;
+            if (r <= 16.0f) continue;
+            const ui::Vec3 delta{eye.x - obj.position.x, eye.y - obj.position.y, eye.z - obj.position.z};
+            const float d2 = tactical::dot(delta, delta);
+            if (d2 < r * r) {
+                const float d = std::sqrt(d2);
+                const ui::Vec3 n = d > 1e-3f ? ui::Vec3{delta.x / d, delta.y / d, delta.z / d} : ui::Vec3{0.0f, 0.0f, 1.0f};
+                eye = {obj.position.x + n.x * r, obj.position.y + n.y * r, obj.position.z + n.z * r};
+            }
+        }
+    }
     const ui::Vec3 look = cine_.cam.filter_look(keyed_look, c);  // #671 0x4a96d0, after the smoothing
     // #572 0x49cd00 [H]: the roll keys (degrees), plus the shake's roll.
     const CinematicPose pose = apply_shake(eye, look, cine_.cam.shot_roll(c), cine_.shake, c);

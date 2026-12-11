@@ -397,6 +397,8 @@ bool pipeline_desc_from_key(const materials::PsoKey& k, VkPipelineLayout layout,
     d.raster.cull = static_cast<VkCullModeFlags>(k.cull);
     d.raster.front_face = VK_FRONT_FACE_COUNTER_CLOCKWISE;  // materials pso.hpp convention (negative-height viewport)
     d.raster.depth_bias = k.depth_bias_enable != 0;
+    // #1482: enable depth clamp on Z-fail stencil shadow volume passes so back caps never clip against zfar and underflow stencil.
+    d.raster.depth_clamp = k.stencil_enable != 0 && k.depth_write == 0 && (k.color_write_mask & 0xF) == 0;
     d.depth.depth_test = k.depth_test != 0;
     d.depth.depth_write = k.depth_write != 0;
     d.depth.depth_op = static_cast<VkCompareOp>(k.depth_compare);
@@ -475,6 +477,8 @@ bool pipeline_desc_from_translated(const materials::PsoKey& k, const materials::
     d.raster.cull = static_cast<VkCullModeFlags>(k.cull);
     d.raster.front_face = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     d.raster.depth_bias = k.depth_bias_enable != 0;
+    // #1482: enable depth clamp on translated Z-fail stencil shadow volume passes too.
+    d.raster.depth_clamp = k.stencil_enable != 0 && k.depth_write == 0 && (k.color_write_mask & 0xF) == 0;
     d.depth.depth_test = k.depth_test != 0;
     d.depth.depth_write = k.depth_write != 0;
     d.depth.depth_op = static_cast<VkCompareOp>(k.depth_compare);

@@ -506,6 +506,7 @@ class GalacticCameraController {
 public:
     explicit GalacticCameraController(GalacticCameraConstants c = {}, ScrollConstants s = UiConstants{}.strategic,
                                       CameraTuning t = {});
+    const GalacticCameraConstants& constants() const { return c_; }
     // Planet union box (galactic_scroll_box); the look-at is clamped to it widened by 15 % of each half extent.
     void set_bounds(const CameraBox& b);
     CameraBox limits() const;

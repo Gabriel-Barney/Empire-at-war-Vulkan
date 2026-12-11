@@ -542,8 +542,9 @@ void App::build_win_banner(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     st.align = ui::TextAlign::Center;
     st.color = win_banner_color_;
     const float width = canvas.width;
-    const float top = 0.4f * canvas.height;  // MCX4_PRES_RE_ANSWERS_2 Q2: Y = 0.4 is the top edge
-    ui::add_text_block(dl, kTextLayer, ui::HudList::Text, *ui_.fonts, canvas, win_banner_, {0.0f, top}, width, st);
+    // MCX4_PRES_RE_ANSWERS_2 Q2 (0x365150): Y = 0.4 from top of screen is the banner's top edge, horizontally centred.
+    const ui::Vec2f anchor = canvas.fraction_to_canvas(0.5f, 0.4f);
+    ui::add_text_block(dl, kTextLayer, ui::HudList::Text, *ui_.fonts, canvas, win_banner_, anchor, width, st);
 }
 
 // mcx4 t14 (MCX4_PRES_RE_ANSWERS_2 Q1): the countdown column, outlined text in the Game_Play_UI_Countdown font with its
@@ -563,7 +564,7 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
     st.outline = true;
     const auto line = [&](std::u32string text, const ui::Rgba8& col, float x, float y) {
         st.color = col;
-        ui::add_text_block(dl, kTextLayer, ui::HudList::Text, *ui_.fonts, canvas, text, {x * canvas.width, y * canvas.height},
+        ui::add_text_block(dl, kTextLayer, ui::HudList::Text, *ui_.fonts, canvas, text, canvas.fraction_to_canvas(x, y),
                            canvas.width, st);
     };
     const auto ascii32 = [](const std::string& s) { return std::u32string(s.begin(), s.end()); };

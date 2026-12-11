@@ -144,6 +144,10 @@ std::unique_ptr<MiniaudioBackend> MiniaudioBackend::create(const SampleSource& s
         return nullptr;
     }
     impl->engine_ok = true;
+    // #1493: Miles Sound System applies software-mixer polyphony headroom (~-12 dB) before output; miniaudio sums f32
+    // voices linearly at 1.0 master gain, running ~12 dB hotter and clipping above 0 dBFS on multi-voice mixes.
+    // Offline no_device unit tests assert raw unity voice levels directly.
+    if (!cfg.no_device) ma_engine_set_volume(&impl->engine, 0.25f);
     return std::unique_ptr<MiniaudioBackend>(new MiniaudioBackend(std::move(impl)));
 }
 

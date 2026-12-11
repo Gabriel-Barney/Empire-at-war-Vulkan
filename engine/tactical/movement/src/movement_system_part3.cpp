@@ -279,7 +279,8 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     next_wp[i] = wp;
                     float base_spd = std::min(u.lp.max_speed, u.cohesion_speed);
                     if (u.idle_drift) base_spd = std::max(base_spd, k.space_idle_movement_speed);
-                    const float pace = advance.empty() ? u.speed_factor : advance[i];
+                    // #1481: u.lp.max_speed already includes u.speed_factor (movement_system.cpp); avoid double-applying.
+                    const float pace = advance.empty() ? 1.0f : advance[i];
                     const float max_spd = std::max(0.0f, base_spd * pace);
                     const V2 to_tgt = u.wps[wp].pos - u.m.pos;
                     const float dist = length(to_tgt);
@@ -289,12 +290,14 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                         pose[i] = SpacePose{u.wps[wp].pos, u.m.yaw, 0.0f, true};
                         continue;
                     }
+                    const float accel = u.lp.accel > 0.0f ? u.lp.accel : max_spd;
+                    const float decel = u.lp.decel > 0.0f ? u.lp.decel : (base_spd > 0.0f ? base_spd : 1.0f);
                     if (!(max_spd > 0.0f)) {
-                        pose[i] = SpacePose{u.m.pos, u.m.yaw, 0.0f, false};
+                        // #1481: smoothly decelerate instead of snapping speed to 0 on cohesion-pace pause.
+                        const float ns = std::max(0.0f, u.m.speed - decel);
+                        pose[i] = SpacePose{u.m.pos + dir_from_deg(u.m.yaw) * ns, u.m.yaw, ns, false};
                         continue;
                     }
-                    const float accel = u.lp.accel > 0.0f ? u.lp.accel : max_spd;
-                    const float decel = u.lp.decel > 0.0f ? u.lp.decel : max_spd;
                     float des_spd = max_spd;
                     if (final_leg) {
                         const float v_brake = std::sqrt(2.0f * decel * dist);
@@ -379,9 +382,8 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     const float orca_spd = length(v_orca);
                     if (orca_spd > 1.0e-3f) {
                         const float des_yaw = heading_deg(v_orca);
-                        const float max_turn = u.lp.turn_rate > 0.0f
-                                                   ? u.lp.turn_rate / slowdown_for_layer(k, u.d.space_layer)
-                                                   : 360.0f;
+                        // #1481: TurnInPlaceSlowdown* applies only to turn-in-place, not normal flight steering.
+                        const float max_turn = u.lp.turn_rate > 0.0f ? u.lp.turn_rate : 360.0f;
                         new_yaw = turn_toward(u.m.yaw, des_yaw, max_turn);
                         const V2 fwd = dir_from_deg(new_yaw);
                         const float align = std::clamp(dot(fwd, v_orca * (1.0f / orca_spd)), 0.15f, 1.0f);

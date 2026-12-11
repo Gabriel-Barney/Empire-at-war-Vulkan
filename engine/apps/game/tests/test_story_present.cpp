@@ -70,6 +70,11 @@ void text_test() {
     // P4 given = remove every line with that id.
     s.on_reward("SCREEN_TEXT", P{"TEXT_B", "", "", "remove"}, 101.0, 0);
     CHECK(s.lines().empty());
+    // #1476: P6 also accepts space-separated RGB triples ("r g b", used by TR StoryUtil.lua).
+    s.on_reward("SCREEN_TEXT", P{"TEXT_A", "5", "", "", "0", "255 150 0", ""}, 102.0, 0);
+    CHECK(s.lines().size() == 1 && s.lines()[0].color == (game::StoryColor{255, 150, 0, 255}));
+    s.on_reward("SCREEN_TEXT", P{"TEXT_A", "", "", "remove"}, 102.0, 0);
+    CHECK(s.lines().empty());
     // No id: nothing. Missing text: the id itself [L].
     s.on_reward("SCREEN_TEXT", P{""}, 0.0, 0);
     CHECK(s.lines().empty());

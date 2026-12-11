@@ -79,6 +79,8 @@ struct HudCanvas {
     // Pixel (top-left origin, +Y down; pixel centres at +0.5) <-> canvas (centre origin, +Y up).
     Vec2f pixel_to_canvas(float px, float py) const;
     Vec2f canvas_to_pixel(float cx, float cy) const;
+    // Top-left screen fraction (0..1 right, 0..1 down) -> canvas (centre origin, +Y up).
+    Vec2f fraction_to_canvas(float fx, float fy) const { return {(fx - 0.5f) * width, (0.5f - fy) * height}; }
     // Snap a canvas point to the pixel grid (text, Pixel_Align): round the pixel position (half-pixel bias).
     Vec2f snap_to_pixel(Vec2f c) const;
     // Pixel lengths -> canvas lengths.

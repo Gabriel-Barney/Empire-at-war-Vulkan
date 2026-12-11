@@ -519,6 +519,11 @@ public:
     // the banner on). The host loads it into the tactical ShellSet and sets its visibility (ShellSet::set_visible + apply).
     int32_t pause_shell() const { return pause_shell_; }
     bool pause_shell_shown() const { return pause_shell_on_; }
+    // #1485 (0x2e5580 / 0x316260 [H]): i_main_reinforce shell (frame + r_RRCC / r_pop_* / r_close bones). Its alt selects
+    // the row count 0..4 (reinforcement_window_ALT0..4 = min((n - 1) / 4, 4)), not the faction.
+    int32_t reinforce_shell() const { return reinforce_shell_; }
+    bool reinforce_shell_shown() const { return reinforce_list_open_; }
+    int32_t reinforce_shell_alt() const { return reinforce_alt_; }
     // #296: the last build found the palette's unit without an ability, or the cursor out of kPaletteReach (0x2ff5a0
     // closes it then): the host closes it.
     bool palette_closed() const { return palette_closed_; }
@@ -663,6 +668,8 @@ private:
     float bombard_recharge_ = 0.0f;                       // the bar's fill of this frame
     int32_t reinforce_button_ = -1, beacon_button_ = -1, beacon_t_ = -1, camera_t_ = -1;  // ui3 t03
     int32_t reinforce_counter_ = -1, r_pop_icon_ = -1, r_pop_text_ = -1;                 // ui3 t04
+    int32_t reinforce_shell_ = -1, r_close_ = -1;                                        // #1485 i_main_reinforce / r_close
+    int32_t reinforce_alt_ = 0;                                                          // #1485 row-count alt 0..4
     bool reinforce_list_open_ = false;                                                   // #463
     int32_t planet_text_ = -1, tech_text_ = -1, pop_text_ = -1, movie_ = -1;
     int32_t pause_ = -1, pause_g_ = -1;  // [port: Gabriel] b_play_pause_t / b_play_pause

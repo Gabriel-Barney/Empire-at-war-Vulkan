@@ -76,8 +76,8 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     float3 E = SafeNormalize(EyePos.xyz - wp);
     float3 H = SafeNormalize(E + L);
 #ifdef BUMP
-    float3 T = XformVector(r0, r1, r2, v.Tangent);
-    float3 B = XformVector(r0, r1, r2, v.Binormal);
+    float3 T = SafeNormalize(XformVector(r0, r1, r2, v.Tangent));
+    float3 B = SafeNormalize(XformVector(r0, r1, r2, v.Binormal));
     o.LightTS = SafeNormalize(float3(dot(L, T), dot(L, B), dot(L, wn)));
     o.HalfTS = SafeNormalize(float3(dot(H, T), dot(H, B), dot(H, wn)));
     float3 irr = SphIrradiance(SphFill, wn);
@@ -88,9 +88,10 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     // per-vertex specular: max(N.H, 0)^16 (fixed exponent; Shininess is unused by the DX8 VS)
     float s = max(dot(wn, H), 0.0);
     s *= s; s *= s; s *= s; s *= s;
-    o.Color1 = float4(s * Light0Specular.rgb * m.Specular.rgb, 1.0);
+    // #1487: match D3D9 vs_1_1 oD0/oD1 [0,1] register clamp so bright ship specular/fill highlights do not clip to white.
+    o.Color1 = saturate(float4(s * Light0Specular.rgb * m.Specular.rgb, 1.0));
 #endif
-    o.Color0 = float4(irr * m.Diffuse.rgb * d.LightScale.rgb + m.Emissive.rgb, d.LightScale.w);
+    o.Color0 = saturate(float4(irr * m.Diffuse.rgb * d.LightScale.rgb + m.Emissive.rgb, d.LightScale.w));
     o.UV01 = float4(uv, uv);
     o.Fog = FogFactor(clip);
 #endif

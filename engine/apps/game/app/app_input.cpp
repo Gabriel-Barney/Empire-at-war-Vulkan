@@ -570,9 +570,11 @@ void App::step_sim() {
     }
     const auto now = static_cast<uint32_t>(ms_since(t0_));
     if (session_->loop_iteration(now)) {
-        prev_tick_ms_ = last_tick_ms_;
-        last_tick_ms_ = now;
         post_tick();
+        // #1481: stamp after sim tick + snapshot capture so render_alpha() starts at 0 rather than T_sim / period
+        // (avoids forward jump on tick frames followed by clamp-at-1.0 stall until the next tick).
+        prev_tick_ms_ = last_tick_ms_;
+        last_tick_ms_ = static_cast<uint32_t>(ms_since(t0_));
     }
 }
 

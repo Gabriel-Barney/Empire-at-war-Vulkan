@@ -223,8 +223,12 @@ void fleet_groups_and_queue() {
     CHECK(pad.size() == 3);
     if (pad.size() == 3) CHECK(pad[0].group == U"Strike" && pad[1].group == U"Auto: Group 9" && pad[2].group == U"No group");
     CHECK(game::reserve_group_label(s.view, kMe, 999) == U"Auto: New group");
-    s.v.fleet_groups_option = false;  // the session option off: no bar
-    CHECK(!s.frame().fleet_groups_on);
+    s.v.fleet_groups_option = false;  // the session option off: no bar and no pad group labels (#1485)
+    hf = s.frame();
+    CHECK(!hf.fleet_groups_on);
+    pad.clear();
+    if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
+    CHECK(pad.size() == 3 && pad[0].group.empty() && pad[1].group.empty() && pad[2].group.empty());
     // the build queue provider: queue order, index = position among the builder's orders, built fraction
     s.view.production_on = true;
     me.production = {{.builder = 40, .type = 2, .total_frames = 100, .frames_left = 25},

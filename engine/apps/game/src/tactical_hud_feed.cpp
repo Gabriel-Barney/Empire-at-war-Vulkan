@@ -216,7 +216,7 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
         out.push_back(std::move(e));
         types.push_back(r.type);
     }
-    if (b.fleet_groups_enabled())
+    if (v.fleet_groups_option && b.fleet_groups_enabled())
         for (ui::HudReinforcement& e : out) e.group = reserve_group_label(b, v.local_player, static_cast<objects::ObjectId>(e.unit));  // #645
     std::vector<size_t> order(out.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;

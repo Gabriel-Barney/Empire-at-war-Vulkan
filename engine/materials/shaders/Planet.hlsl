@@ -33,8 +33,8 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     float4 r0 = d.World[0], r1 = d.World[1], r2 = d.World[2];
     float3 wp = XformPoint(r0, r1, r2, v.Pos);
     float3 wn = SafeNormalize(XformVector(r0, r1, r2, v.Normal.xyz));
-    float3 T = XformVector(r0, r1, r2, v.Tangent);
-    float3 B = XformVector(r0, r1, r2, v.Binormal);
+    float3 T = SafeNormalize(XformVector(r0, r1, r2, v.Tangent));
+    float3 B = SafeNormalize(XformVector(r0, r1, r2, v.Binormal));
     float3 L = Light0Vector.xyz;
     float3 E = SafeNormalize(EyePos.xyz - wp);
     float3 H = SafeNormalize(E + L);
@@ -44,9 +44,11 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     o.LightTS = SafeNormalize(float3(dot(L, T), dot(L, B), dot(L, wn)));
     o.HalfTS = SafeNormalize(float3(dot(H, T), dot(H, B), dot(H, wn)));
     float3 irr = SphIrradiance(SphFill, wn);
-    o.Color0 = float4(irr * m.Diffuse.rgb * d.LightScale.rgb + m.Emissive.rgb, d.LightScale.w);
-    float rim = exp2(log2(abs(1.0 - dot(wn, E))) * m.Emissive.w) * m.Colorization.w;
-    o.AtmoCity = float2(rim + rim, saturate(-32.0 * dot(wn, L)));
+    // #1487: match D3D9 vs_1_1 oD0 [0,1] clamp and clamp dot(wn, E) to [0,1] so silhouette rims never explode to white.
+    o.Color0 = saturate(float4(irr * m.Diffuse.rgb * d.LightScale.rgb + m.Emissive.rgb, d.LightScale.w));
+    float ndote = saturate(dot(wn, E));
+    float rim = exp2(log2(max(1.0 - ndote, 1e-5)) * m.Emissive.w) * m.Colorization.w;
+    o.AtmoCity = float2(saturate(rim + rim), saturate(-32.0 * dot(wn, L)));
     o.UV01 = float4(v.UV, v.UV);
     o.UVCloud = float2(v.UV.x + Time_pad.x * m.UVOffset_Scroll.w, v.UV.y);
     o.Fog = FogFactor(clip);
