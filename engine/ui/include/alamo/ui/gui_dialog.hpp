@@ -154,6 +154,8 @@ struct GuiControl {
     bool key_capture = false;          // edit: a key-binding field - Tab is a key to bind there, not a focus move
     bool text_outline = false;         // [port] force an outline under the caption (readability over bright art)
     bool ui_font = false;              // [port] QA D8: text in the dialog's L_Text font instead of the gadget's skin font
+    std::string skin_id;               // [port] #1523: optional control id to inherit skin font/textures from (e.g. Display)
+    std::string_view skin_control_id() const { return skin_id.empty() ? id() : std::string_view(skin_id); }
     // [port] QA U2: a static with fit_lines > 0 is never narrowed: word-wrapped to the control width in at most fit_lines
     // lines (the last one cut with "..."), the block centred on the rectangle's height.
     int32_t fit_lines = 0;

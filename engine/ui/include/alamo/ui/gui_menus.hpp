@@ -290,8 +290,7 @@ struct CameraSettings {
     bool fleet_cohesion = false;
     friend bool operator==(const CameraSettings&, const CameraSettings&) = default;
 };
-inline constexpr float kGalacticFovMinDeg = 15.0f, kGalacticFovMaxDeg = 60.0f, kTacticalFovMinDeg = 30.0f,
-                       kTacticalFovMaxDeg = 110.0f;
+inline constexpr float kTacticalFovMinDeg = 30.0f, kTacticalFovMaxDeg = 110.0f;
 
 // [port: Gabriel] the port's own dialog IDD_PORT_CAMERA_CONTROLS_DIALOG (FOV sliders, key capture for Pause and the
 // camera yaw / pitch / roll hotkey slots, queue-modifier combo). Merge it into the script after GUIDialogs.rc

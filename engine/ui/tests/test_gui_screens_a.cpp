@@ -519,13 +519,13 @@ void test_options_polish() {
         const GuiRect box = a->control_rect(static_cast<size_t>(a->find(combo)));
         CHECK(cap.min.y >= box.max.y && cap.height() == 18.0f);
     }
-    // Camera and Controls: the shipped title control (gold header font), both key columns the same width.
+    // Camera Controls (#1523): the shipped title control (gold header font), both key columns the same width.
     env.gui.close_all();
     const GuiDialog* c = env.gui.open(kPortControlsDialog);
     CHECK(c != nullptr);
     if (!c) return;
     const GuiControl* title = c->get("IDC_STATIC_MEDIUM");
-    CHECK(title && title->text == U"Camera and Controls");
+    CHECK(title && title->text == U"Camera Controls");
     const auto column = [&](const char* id) { return c->control_rect(static_cast<size_t>(c->find(id))); };
     CHECK(column("IDC_EDIT_PORT_PAUSE").width() == column("IDC_EDIT_PORT_SCROLL_UP").width() &&
           column("IDC_EDIT_PORT_PAUSE").min.x == column("IDC_EDIT_PORT_SCROLL_UP").min.x);

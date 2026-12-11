@@ -962,6 +962,7 @@ void App::galactic_input() {
         wheel_to_camera = false;
     } else if (!story_controls_locked() && input_.wheel() > 0.0f && !planet_map_open_ && gview_.camera().zoom_state() == 3) {
         set_planet_map(true);
+        wheel_to_camera = false;  // #1526: opening the planet map consumes that wheel notch
     }
     if ((!opt_.hidden || !opt_.smoke.empty()) && wheel_to_camera) gview_.camera().update(input_, ui_.bindings, dt_);
     gview_.camera().step(dt_);
@@ -1075,13 +1076,12 @@ void App::galactic_input() {
         if (!d.active && was_dragging && cmds.size() > before) audio_.ui("GUI_Drop_Fleet");
     }
     fleet_drag_preview(ctx.view, fleets_only);
-    // L1/S4 wave 1: STORY_CLICK_GUI - a left click on a HUD component that is not disabled (the HudButtons rule: hidden /
-    // disabled components never click), name = its CommandBarComponents name (b_Create_NN, b_zoom, b_planet_tab, ...).
-    for (const ui::HudPointerEvent& e : routed_.hud)
-        if (e.kind == ui::HudPointerEvent::Kind::Click && e.button == ui::Button::Left && e.component >= 0 &&
-            static_cast<size_t>(e.component) < ui_.components.size() &&
-            ui_.galactic_hud.buttons().visual(static_cast<uint32_t>(e.component)) != ui::ButtonVisual::Disabled)
-            story_ui_.click_gui(ui_.components[static_cast<size_t>(e.component)].name);
+    // L1/S4 wave 1 / #1524: STORY_CLICK_GUI from non-forced player clicks on non-disabled HUD components.
+    {
+        std::vector<std::string_view> clicks;
+        ui::collect_story_gui_clicks(routed_.hud, ui_.components, ui_.galactic_hud.buttons(), clicks);
+        for (std::string_view name : clicks) story_ui_.click_gui(name);
+    }
     // The galactic shell panels and the hero roster (FIXPASS_GALACTIC §2.2: a good slot's click focuses the hero's
     // planet, a double click zooms; hover gives Mouse_Over_SFX, the tooltip and the encyclopedia pop-up).
     for (ui::HudPanel* p : panels())
@@ -1666,12 +1666,11 @@ void App::battle_input() {
     // L1/S4 wave 1 (tactical): STORY_CLICK_GUI to the tactical plot set - the galactic rule (left click on a component that
     // is not disabled, name = its CommandBarComponents name: b_reinforcement, b_special_weapon, ...) on the tactical HUD.
     story_ui_.set_battle(tactical_story());
-    if (story_ui_.battle())
-        for (const ui::HudPointerEvent& e : routed_.hud)
-            if (e.kind == ui::HudPointerEvent::Kind::Click && e.button == ui::Button::Left && e.component >= 0 &&
-                static_cast<size_t>(e.component) < ui_.components.size() &&
-                ui_.tactical_hud.buttons().visual(static_cast<uint32_t>(e.component)) != ui::ButtonVisual::Disabled)
-                story_ui_.click_gui(ui_.components[static_cast<size_t>(e.component)].name);
+    if (story_ui_.battle()) {
+        std::vector<std::string_view> clicks;
+        ui::collect_story_gui_clicks(routed_.hud, ui_.components, ui_.tactical_hud.buttons(), clicks);
+        for (std::string_view name : clicks) story_ui_.click_gui(name);
+    }
     if (hero_panel_.open()) hero_panel_.update_input(routed_, input_.shift(), input_.ctrl(), now_s_, &acts);
     handle_hud_actions(acts);
     queue_default_autofire(cmds);  // IDC_ABILITIES_DEFAULT_TO_AUTOFIRE

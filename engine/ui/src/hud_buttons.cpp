@@ -211,6 +211,16 @@ ButtonVisual HudButtons::visual(uint32_t component) const {
     return ButtonVisual::Normal;
 }
 
+void collect_story_gui_clicks(std::span<const HudPointerEvent> events, const ComponentTable& table,
+                              const HudButtons& buttons, std::vector<std::string_view>& out) {
+    for (const HudPointerEvent& e : events) {
+        if (e.forced || e.kind != HudPointerEvent::Kind::Click || e.button != Button::Left || e.component < 0) continue;
+        const auto idx = static_cast<size_t>(e.component);
+        if (idx >= table.size() || buttons.visual(static_cast<uint32_t>(idx)) == ButtonVisual::Disabled) continue;
+        out.push_back(table[idx].name);
+    }
+}
+
 namespace {
 // A raw Yes / True / 1 flag (fields CommandBarComponent does not model).
 bool raw_flag(const CommandBarComponent& c, std::string_view upper_tag) {

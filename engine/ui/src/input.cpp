@@ -27,6 +27,10 @@ void InputState::update(const InputFrame& f) {
         pressed_.w[i] = f.keys_pressed.w[i] | (f.keys_down.w[i] & ~was);
         released_.w[i] = was & ~f.keys_down.w[i];
     }
+    // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): expose mouse wheel notches as edge-triggered
+    // synthetic virtual keys so wheel bindings work through Bindings / HotkeyTable just like keyboard keys.
+    if (f.wheel > 0.0f) pressed_.set(vk::kWheelUp, true);
+    else if (f.wheel < 0.0f) pressed_.set(vk::kWheelDown, true);
 
     const int64_t thr2 = static_cast<int64_t>(cfg_.drag_threshold_px * cfg_.drag_threshold_px);
     for (size_t i = 0; i < kButtonCount; ++i) {
@@ -124,7 +128,7 @@ std::string_view action_name(Action a) {
         "ZoomIn",        "ZoomOut",       "ResetCamera",   "SelectAll",     "Stop",          "ControlGroup0",
         "ControlGroup1", "ControlGroup2", "ControlGroup3", "ControlGroup4", "ControlGroup5", "ControlGroup6",
         "ControlGroup7", "ControlGroup8", "ControlGroup9", "PitchUp",       "PitchDown",     "RollLeft",
-        "RollRight",     "Pause"};
+        "RollRight",     "Pause",         "GalacticMapZoomIn", "GalacticMapZoomOut"};
     const auto i = static_cast<size_t>(a);
     return i < kActionCount ? kNames[i] : std::string_view("Unknown");
 }
@@ -155,6 +159,8 @@ Bindings::Bindings() {
     bind(Action::RollRight, 0, {vk::kNumpad6, kModNone});
     bind(Action::ZoomIn, 0, {vk::kOemPlus, kModNone});
     bind(Action::ZoomOut, 0, {vk::kOemMinus, kModNone});
+    bind(Action::GalacticMapZoomIn, 0, {vk::kWheelUp, kModNone});
+    bind(Action::GalacticMapZoomOut, 0, {vk::kWheelDown, kModNone});
     bind(Action::Pause, 0, {vk::kPause, kModNone});
     bind(Action::ResetCamera, 0, {vk::kEnd, kModAny});  // slot 73
     bind(Action::SelectAll, 0, {vk::key('Y'), kModCtrl});  // [port: Gabriel] Ctrl+A -> Ctrl+Y (A moves the camera)
@@ -189,6 +195,14 @@ bool Bindings::pressed(const InputState& in, Action a) const {
     const uint8_t m = current_mods(in);
     for (const KeyBinding& b : map_[static_cast<size_t>(a)])
         if (b.key != 0 && in.key_pressed(b.key) && mods_match(b.mods, m)) return true;
+    return false;
+}
+
+bool Bindings::matches_key(const InputState& in, Action a, uint16_t key) const {
+    if (key == 0) return false;
+    const uint8_t m = current_mods(in);
+    for (const KeyBinding& b : map_[static_cast<size_t>(a)])
+        if (b.key == key && mods_match(b.mods, m)) return true;
     return false;
 }
 

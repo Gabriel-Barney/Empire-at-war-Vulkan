@@ -1360,7 +1360,9 @@ void test_controls() {
     CHECK(pause_event(true).type() == commands::EventType::PortExtension && pause_event(true).u("subtype") == kPortPauseSubtype);
     {
         HotkeyTable table;
-        CHECK(table.binding(hk::kPause).key == vk::kPause && kHotkeySlots == 166 && hotkey_slot("Pause") == hk::kPause);
+        CHECK(table.binding(hk::kPause).key == vk::kPause && kHotkeySlots == 168 && hotkey_slot("Pause") == hk::kPause &&
+              hotkey_slot("GalacticMapZoomIn") == hk::kGalacticMapZoomIn &&
+              hotkey_slot("GalacticMapZoomOut") == hk::kGalacticMapZoomOut);
         HotkeyDispatcher disp;
         InputState in;
         std::vector<commands::EventData> cmds;
@@ -1474,7 +1476,9 @@ END
         const GuiDialog* o = env.gui.find("IDD_MAIN_OPTIONS_DIALOG");
         CHECK(o != nullptr);
         if (o) {
-            CHECK(o->get("IDC_MAIN_OPTIONS_NETWORK")->visible && o->get("IDC_MAIN_OPTIONS_NETWORK")->text == U"Camera and Controls");
+            CHECK(o->get("IDC_MAIN_OPTIONS_NETWORK")->visible && o->get("IDC_MAIN_OPTIONS_NETWORK")->text == U"Camera Controls");
+            CHECK(!o->get("IDC_MAIN_OPTIONS_NETWORK")->ui_font && o->get("IDC_MAIN_OPTIONS_NETWORK")->skin_id == "IDC_MAIN_OPTIONS_VIDEO");
+            CHECK(o->get("IDC_PORT_MAIN_OPTIONS_GRAPHICS")->skin_id == "IDC_MAIN_OPTIONS_VIDEO");
             const char* column[] = {"IDC_MAIN_OPTIONS_AUDIO",    "IDC_MAIN_OPTIONS_VIDEO",    "IDC_PORT_MAIN_OPTIONS_GRAPHICS", "IDC_MAIN_OPTIONS_NETWORK",
                                     "IDC_MAIN_OPTIONS_KEYBOARD", "IDC_MAIN_OPTIONS_GAMEPLAY", "IDC_OK_MAIN"};
             for (size_t k = 1; k < std::size(column); ++k) {  // one row (36 units) apart, top to bottom
@@ -1507,7 +1511,9 @@ END
         GuiDialog* d = env.gui.top();
         CHECK(d && d->get("IDC_PORT_TACTICAL_FOV_SLIDER")->value == 70 && d->get("IDC_PORT_GALACTIC_FOV_SLIDER")->value == 27 &&
               d->get("IDC_PORT_TACTICAL_FOV_SLIDER")->range_max == 110 && d->get("IDC_EDIT_PORT_PAUSE")->text == U"Pause" &&
-              d->get("IDC_EDIT_PORT_SCROLL_UP")->text == U"W" && d->get("IDC_PORT_QUEUE_MODIFIER")->selected == 0);
+              d->get("IDC_EDIT_PORT_SCROLL_UP")->text == U"W" && d->get("IDC_PORT_QUEUE_MODIFIER")->selected == 0 &&
+              d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_IN")->text == U"Mouse Wheel Up" &&
+              d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT")->text == U"Mouse Wheel Down");
         CHECK((d && d->get("IDC_PORT_QUEUE_MODIFIER")->items ==
                         std::vector<std::u32string>{U"Umschalt", U"Ctrl", U"Alt", U"None"}));  // the table lacks the others
         // #175: the fleet groups checkbox shows the setting; unticked here, so Accept reports it off.
@@ -1535,6 +1541,45 @@ END
         kf.keys_down.set(0x77);
         fe.update({}, kf, acts);
         CHECK(d->get("IDC_EDIT_PORT_PAUSE")->text == U"F8");
+        // #1526: rebind Galactic Map Zoom In / Out to F9 / F10, verify wheel capture and Defaults reset.
+        d->focus("IDC_EDIT_PORT_GALACTIC_ZOOM_IN");
+        InputFrame gz_in;
+        gz_in.keys_pressed.set(0x78);  // F9
+        gz_in.keys_down.set(0x78);
+        fe.update({}, gz_in, acts);
+        CHECK(d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_IN")->text == U"F9");
+        d->focus("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT");
+        InputFrame gz_out;
+        gz_out.keys_pressed.set(0x79);  // F10
+        gz_out.keys_down.set(0x79);
+        fe.update({}, gz_out, acts);
+        CHECK(d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT")->text == U"F10");
+        // Defaults resets Galactic Map Zoom In / Out back to Mouse Wheel Up / Down (then re-apply our test changes).
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortControlsDialog, "IDC_DEFAULTS_BUTTON")}, InputFrame{}, acts);
+        CHECK(d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_IN")->text == U"Mouse Wheel Up" &&
+              d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT")->text == U"Mouse Wheel Down");
+        // Re-apply test edits + wheel capture on Zoom In and F10 on Zoom Out, then Accept.
+        d->set_selected("IDC_PORT_CAMERA_MODE", 1);
+        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortControlsDialog, "IDC_PORT_CAMERA_MODE", 1)},
+                  InputFrame{}, acts);
+        d->set_checked("IDC_PORT_CHORD_ORBIT", true);
+        d->set_checked("IDC_PORT_FLEET_GROUPS", false);
+        d->set_value("IDC_PORT_TACTICAL_FOV_SLIDER", 70);
+        d->set_value("IDC_PORT_GALACTIC_FOV_SLIDER", 35);
+        d->focus("IDC_EDIT_PORT_PAUSE");
+        fe.update({}, kf, acts);
+        d->focus("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT");
+        fe.update({}, gz_out, acts);
+        // Wheel capture is restricted to Galactic Map Zoom In / Out (ignored on continuous held() slots like Scroll Up).
+        d->focus("IDC_EDIT_PORT_SCROLL_UP");
+        InputFrame gz_wheel;
+        gz_wheel.wheel = 1.0f;
+        fe.update({}, gz_wheel, acts);
+        CHECK(d->get("IDC_EDIT_PORT_SCROLL_UP")->text == U"W");
+        d->focus("IDC_EDIT_PORT_GALACTIC_ZOOM_IN");
+        fe.update({}, gz_wheel, acts);
+        CHECK(d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_IN")->text == U"Mouse Wheel Up" &&
+              d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT")->text == U"F10");
         d->set_selected("IDC_PORT_QUEUE_MODIFIER", 1);
         acts.clear();
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortControlsDialog, "IDC_BUTTON_ACCEPT")}, InputFrame{}, acts);
@@ -1543,6 +1588,10 @@ END
               acts[0].camera.tactical_camera_mode == TacticalCameraMode::Tactical360 && acts[0].camera.chord_orbit &&
               acts[1].kind == MenuAction::Kind::KeybindingsChanged);
         CHECK(keys.binding(hk::kPause).key == 0x77 && binds.binding(Action::Pause, 0).key == 0x77 && binds.queue_mods() == kModCtrl);
+        CHECK(keys.binding(hk::kGalacticMapZoomIn).key == vk::kWheelUp &&
+              binds.binding(Action::GalacticMapZoomIn, 0).key == vk::kWheelUp &&
+              keys.binding(hk::kGalacticMapZoomOut).key == 0x79 &&
+              binds.binding(Action::GalacticMapZoomOut, 0).key == 0x79);
         CHECK(env.gui.find(kPortControlsDialog) == nullptr);
     }
     // #1522: neither Mods nor Benchmark is added to the main menu, even when kPortDialogExtensionsRc is applied and

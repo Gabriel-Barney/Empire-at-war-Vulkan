@@ -1849,6 +1849,65 @@ void test_routing() {
     r2.route(tap, hooks, out);
     CHECK(out.hud.size() == 3 && out.hud[2].kind == HudPointerEvent::Kind::Click && out.world.buttons_pressed == 0 &&
           r2.owner(Button::Left) == PointerTarget::None);
+    // 8. #1525: a key pressed while a modal dialog has focus (e.g. Escape closing the pause menu) and still held on the
+    // following frame after focus returns to the world must not synthesize a fresh key_pressed edge in InputState.
+    {
+        InputRouter r3;
+        InputState st;
+        bool dialog_open = true;
+        RouteHooks h3;
+        h3.dialog_focus = [&] { return dialog_open; };
+        InputFrame k;
+        k.keys_down.set(vk::kEscape);
+        k.keys_pressed.set(vk::kEscape);
+        r3.route(k, h3, out);
+        st.update(out.world);
+        CHECK(!out.keys_to_world && !st.key_pressed(vk::kEscape));
+        dialog_open = false;  // dialog closed on that Escape press; key is still held on the next frame
+        k.keys_pressed = {};
+        r3.route(k, h3, out);
+        st.update(out.world);
+        CHECK(out.keys_to_world && !out.world.keys_down.test(vk::kEscape) && !st.key_pressed(vk::kEscape));
+        // Release Escape, then press again: the new press reaches the world.
+        k.keys_down = {};
+        r3.route(k, h3, out);
+        st.update(out.world);
+        k.keys_down.set(vk::kEscape);
+        k.keys_pressed.set(vk::kEscape);
+        r3.route(k, h3, out);
+        st.update(out.world);
+        CHECK(st.key_pressed(vk::kEscape));
+    }
+    // 9. #1524: FORCE_CLICK_GUI events (forced = true) update HudButtons tab state without raising STORY_CLICK_GUI,
+    // preventing feedback loops on TR's GCMenu (Reset_Era / Reset_Map). Player left clicks still emit STORY_CLICK_GUI.
+    {
+        ComponentTable tbl;
+        const std::string xml =
+            "<CommandBarComponents>"
+            "<CommandBarComponent Name=\"era_01\"><Type>Button</Type><Tab>True</Tab><Group>Era_Select</Group></CommandBarComponent>"
+            "<CommandBarComponent Name=\"Reset_Era\"><Type>Button</Type><Tab>True</Tab><Group>Era_Select</Group></CommandBarComponent>"
+            "<CommandBarComponent Name=\"locked_btn\"><Type>Button</Type><Disabled>True</Disabled></CommandBarComponent>"
+            "</CommandBarComponents>";
+        const data::XmlDocument doc = data::XmlDocument::parse(xml);
+        CHECK(doc.ok() && tbl.parse(doc.root()) == 3);
+        HudButtons btns;
+        btns.bind(tbl);
+        const int32_t era01 = tbl.find("era_01"), reset = tbl.find("Reset_Era"), locked = tbl.find("locked_btn");
+        CHECK(era01 >= 0 && reset >= 0 && locked >= 0);
+        std::vector<HudPointerEvent> ev = {
+            {HudPointerEvent::Kind::Click, Button::Left, era01, 0, 0, false},
+            {HudPointerEvent::Kind::Click, Button::Right, era01, 0, 0, false},
+            {HudPointerEvent::Kind::Click, Button::Left, locked, 0, 0, false},
+            {HudPointerEvent::Kind::Click, Button::Left, reset, 0, 0, true},
+        };
+        std::vector<ButtonClick> clicks;
+        btns.update(-1, ev, false, false, 1.0, clicks);
+        CHECK(btns.visual(static_cast<uint32_t>(reset)) == ButtonVisual::Selected);
+        CHECK(btns.visual(static_cast<uint32_t>(era01)) != ButtonVisual::Selected);
+        std::vector<std::string_view> story_clicks;
+        collect_story_gui_clicks(ev, tbl, btns, story_clicks);
+        CHECK(story_clicks.size() == 1 && story_clicks[0] == "era_01");
+    }
 }
 
 // #178 [port: Gabriel] A selected locked fleet group gets one ground outline: a selection circle in the local player's
