@@ -164,9 +164,6 @@ private:
         double release_s = 0.0;
     };
     std::vector<TimedParticle> timed_fx_;  // #331 ability particles, released at their object's lifetime
-#ifdef ALAMO_PARTICLES_HAVE_SIM
-    std::map<std::string, render::particles::SystemPtr> lua_scaled_defs_;  // Lua planet markers at their Scale_Factor size
-#endif
     render::GalacticTypeTable types_;
     render::GalacticPalette palette_;
     render::GalacticSnapshotBuffer buffer_;
