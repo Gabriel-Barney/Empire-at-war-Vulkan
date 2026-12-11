@@ -10,6 +10,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/data/xml.hpp"
+#include "alamo/data/xml_color.hpp"
 #include "alamo/data/xml_list.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/game_object_types.hpp"
@@ -69,29 +70,13 @@ TypeIndex GalacticTypeTable::find(std::string_view name) const {
 }
 
 // ----------------------------------------------------------------------------------------- colours
-static bool parse_channels(std::string_view text, int channels, materials::float4& out) {
-    float v[4] = {0, 0, 0, 255};
-    int n = 0;
-    size_t i = 0;
-    while (i < text.size() && n < channels) {
-        while (i < text.size() && (text[i] == ',' || std::isspace(static_cast<unsigned char>(text[i])))) ++i;
-        if (i >= text.size()) break;
-        size_t j = i;
-        while (j < text.size() && text[j] != ',' && !std::isspace(static_cast<unsigned char>(text[j]))) ++j;
-        const std::string tok(text.substr(i, j - i));
-        char* end = nullptr;
-        const float f = std::strtof(tok.c_str(), &end);
-        if (end == tok.c_str() || !std::isfinite(f)) return false;
-        v[n++] = std::clamp(f, 0.0f, 255.0f);
-        i = j;
-    }
-    if (n < 3) return false;
+bool parse_color_bytes(std::string_view text, materials::float4& out) {
+    const auto color = data::xml_color_bytes(text, data::ColorChannels::Rgba);
+    if (!color) return false;
+    const auto& v = *color;
     out = {v[0] / 255.0f, v[1] / 255.0f, v[2] / 255.0f, v[3] / 255.0f};
     return true;
 }
-
-bool parse_color_bytes(std::string_view text, materials::float4& out) { return parse_channels(text, 4, out); }
-bool parse_chart_color(std::string_view text, materials::float4& out) { return parse_channels(text, 3, out); }
 
 std::vector<FactionColor> load_faction_colors(const FileProvider& files) {
     std::vector<FactionColor> out;

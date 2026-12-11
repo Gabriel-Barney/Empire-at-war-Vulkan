@@ -5,9 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <tuple>
 
 #include "alamo/core/ascii.hpp"
-#include "alamo/render/galactic/galactic_snapshot.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/conflicts.hpp"
@@ -238,14 +238,7 @@ ui::DataChartInfo Holocron::chart(const galactic::GalacticSim& g, const GameData
         ui::Rgba8 col = kColors[k % std::size(kColors)];
         if (f < d.rules.factions.size()) {
             const galactic::FactionRules& fr = d.rules.factions[f];
-            // #1535: prefer Factions.xml <Text_ID>, then the TEXT_FACTION_<NAME> fallback (GALACTIC_DIALOGS §2.7).
-            const std::string key = ui::faction_label_key(text, fr.name, fr.text_id);
-            name = key.empty() ? u32(fr.name) : ui::utf16_to_utf32(*text.find(key));
-            materials::float4 rgba;
-            if (render::parse_chart_color(fr.xml_text("Color"), rgba)) {
-                const auto b8 = [](float v) { return static_cast<uint8_t>(std::lround(v * 255.0f)); };
-                col = {b8(rgba.x), b8(rgba.y), b8(rgba.z), 255};
-            }
+            std::tie(name, col) = ui::chart_faction(text, fr.name, fr.text_id, fr.xml_text("Color"), col);
         }
         c.economy.push_back({name, col, econ_[k]});
         c.military.push_back({name, col, mil_[k]});

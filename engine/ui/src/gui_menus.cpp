@@ -12,6 +12,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/game_database.hpp"
+#include "alamo/data/xml_color.hpp"
 #include "alamo/ui/hud_components.hpp"  // utf8_to_utf32
 #include "alamo/ui/load_screen.hpp"
 #include "ui_strings.hpp"
@@ -787,6 +788,17 @@ std::string faction_label_key(const TextDatabase& text, std::string_view faction
         if (ascii_iequals(f.name, faction) && !f.text_id.empty() && text.find(f.text_id)) return f.text_id;
     const std::string key = "TEXT_FACTION_" + ascii_upper(faction);
     return text.find(key) ? key : std::string{};
+}
+
+std::pair<std::u32string, Rgba8> chart_faction(const TextDatabase& text, std::string_view name, std::string_view text_id,
+                                              std::string_view color, Rgba8 fallback) {
+    const auto key = faction_label_key(text, name, text_id);
+    const auto* label = key.empty() ? nullptr : text.find(key);
+    if (const auto rgb = data::xml_color_bytes(color, data::ColorChannels::Rgb)) {
+        const auto byte = [](float v) { return static_cast<uint8_t>(std::lround(v)); };
+        fallback = {byte((*rgb)[0]), byte((*rgb)[1]), byte((*rgb)[2]), 255};
+    }
+    return {label ? utf16_to_utf32(*label) : utf8_to_utf32(name), fallback};
 }
 
 std::u32string FrontEnd::faction_label(std::string_view faction) const {
