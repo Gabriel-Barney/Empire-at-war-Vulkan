@@ -327,8 +327,14 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     if (!icon_name.empty() && !replaces)
         add_atlas_quad(dl, layer, HudList::Alpha, atlas, icon_name, icon_at, {}, sc * r.icon_scale, with_alpha(icon_col, icon_fade));
     if (frame_tex && upper_frame) add_atlas_quad(dl, layer, HudList::Alpha, atlas, *frame_tex, icon_at, {}, sc, base);
+    // #1468: retail's draw (0x34e280 [H]) queues the Selected_Texture_Name in blend mode Selected_Alpha + 1, or 2 under
+    // Swap_Texture (mode 1 additive, 2 alpha: the icon's own mode is 2, or 1 under Draw_Additive). So a selected frame
+    // without Selected_Alpha glows: TR's GC-menu disabled_era_NN / disabled_faction_NN red bars (i_button_disabled_rect).
+    const bool selected_additive = (vis == ButtonVisual::Selected || vis == ButtonVisual::Pressed) && !c.selected_alpha &&
+                                   !raw_flag(c, "SWAP_TEXTURE");
+    const HudList state_list_kind = (state_opaque || selected_additive) && !replaces ? HudList::Additive : HudList::Alpha;
     if (state_tex)
-        add_atlas_quad(dl, layer, state_opaque && !replaces ? HudList::Additive : HudList::Alpha, atlas, *state_tex,
+        add_atlas_quad(dl, layer, state_list_kind, atlas, *state_tex,
                        replaces ? icon_at : offset_up(center, state_off), {}, sc, base);
     // Flash.
     if (r.flash)

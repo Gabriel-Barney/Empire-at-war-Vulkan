@@ -562,6 +562,32 @@ void test_draw_list() {
             CHECK(hud_frame_steps()[i + 1].kind == HudStepKind::Layers && hud_frame_steps()[i + 1].first == 7);
 }
 
+// #1468: a command-bar component's font (Text / Button) is requested bold, as retail's 0x349a20 / 0x34a4b0 / 0x351d50
+// ask the font manager for bold = 1; the tooltip and in-world fonts keep the face's own weight.
+void test_component_font_bold() {
+    struct Recorder final : GlyphRasterizer {
+        std::unique_ptr<GlyphRasterizer> box = make_box_rasterizer();
+        std::vector<FontRequest> asked;
+        int32_t create_font(const FontRequest& req, FontMetrics& out) override {
+            asked.push_back(req);
+            return box->create_font(req, out);
+        }
+        bool rasterize(int32_t font, char32_t c, GlyphBitmap& out) override { return box->rasterize(font, c, out); }
+        const char* name() const override { return "recorder"; }
+    } rec;
+    FontCache fonts(rec, 128);
+    const int32_t text = fonts.component_font("Arial", 8.0f, FontUse::Text, 1080);
+    CHECK(!rec.asked.empty() && rec.asked.back().face == "Arial" && rec.asked.back().bold);
+    const int32_t button = fonts.component_font({}, 0.0f, FontUse::Button, 1080);
+    CHECK(rec.asked.back().bold);
+    fonts.component_font({}, 0.0f, FontUse::Tooltip, 1080);
+    CHECK(rec.asked.back().face == "Arial" && !rec.asked.back().bold);
+    // the plain lookup keeps the face's weight, and is a different cache entry from the bold one
+    const int32_t plain = fonts.font("Arial", 8.0f, 1080);
+    CHECK(!rec.asked.back().bold && plain != text && text >= 0 && button >= 0);
+    CHECK(fonts.font("Arial", 8.0f, 1080, 1.0f, true) == text);
+}
+
 void test_text() {
     auto box = make_box_rasterizer();
     FontCache fonts(*box, 128);
@@ -2664,6 +2690,7 @@ int main() {
     test_layout();
     test_draw_list();
     test_text();
+    test_component_font_bold();
     test_game_fonts();
     test_world();
     test_reinforce_regions();

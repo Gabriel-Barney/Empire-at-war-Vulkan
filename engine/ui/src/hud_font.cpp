@@ -394,22 +394,22 @@ bool find_game_font(std::string_view face, GameFont* out) {
 
 bool face_is_bold(std::string_view face) { return ascii_upper(face).find("BOLD") != std::string::npos; }
 
-int32_t FontCache::font(std::string_view face, float point_size, uint32_t screen_height, float stretch) {
+int32_t FontCache::font(std::string_view face, float point_size, uint32_t screen_height, float stretch, bool bold) {
     if (face.empty()) face = kFallbackFontFace;
     const int32_t px = font_pixel_height_int(point_size > 0.0f ? point_size : 8.0f, screen_height);
-    const auto key = std::make_tuple(ascii_upper(face), px, static_cast<int32_t>(std::lround(stretch * 1000.0f)));
+    bold = bold || face_is_bold(face);
+    const auto key = std::make_tuple(ascii_upper(face), px, static_cast<int32_t>(std::lround(stretch * 1000.0f)), bold);
     const auto it = by_key_.find(key);
     if (it != by_key_.end()) return it->second;
     FontRequest req;
     req.face = std::string(face);
     req.pixel_height = px;
-    req.bold = face_is_bold(face);
+    req.bold = bold;
     req.stretch = stretch;
     Font f;
     f.raster_id = r_->create_font(req, f.metrics);
     if (f.raster_id < 0 && ascii_upper(face) != ascii_upper(kFallbackFontFace)) {
         req.face = kFallbackFontFace;
-        req.bold = false;
         f.raster_id = r_->create_font(req, f.metrics);
     }
     if (f.raster_id < 0) return -1;
@@ -501,9 +501,10 @@ int32_t FontCache::component_font(std::string_view name, float size, FontUse use
         case FontUse::Tooltip: face = d.tooltip_face; pt = d.tooltip_size; break;
         case FontUse::TooltipSmall: face = d.tooltip_small_face; pt = d.tooltip_small_size; break;
     }
-    if (!name.empty()) return font(name, size > 0.0f ? size : pt, screen_height);
-    if (size > 0.0f) return font(use == FontUse::Button ? std::string_view(d.text_face) : face, size, screen_height);
-    return font(face, pt, screen_height);
+    const bool bold = use == FontUse::Text || use == FontUse::Button;
+    if (!name.empty()) return font(name, size > 0.0f ? size : pt, screen_height, 1.0f, bold);
+    if (size > 0.0f) return font(use == FontUse::Button ? std::string_view(d.text_face) : face, size, screen_height, 1.0f, bold);
+    return font(face, pt, screen_height, 1.0f, bold);
 }
 
 void FontCache::clear() {
