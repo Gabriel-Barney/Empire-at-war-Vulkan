@@ -109,7 +109,7 @@
 //       must give the original's per-tick CRCs.
 // any mode takes --svc-mode serial|parallel|reverse (the battle services graph; same results, reverse = order check)
 // and --svc-check (debug write check of the services' declared sets; violations printed to stderr), and
-// --space-plan-spread K (default 8, 0 = off): a tick with more than 64 space path requests plans one index stripe of K, so a
+// --space-plan-spread K (default 8, 0 = off): a tick with more than 256 space path requests plans one index stripe of K, so a
 //   fleet-wide re-plan spreads over K ticks (MovementConfig::space_plan_spread; changes outcomes: give it to a save's
 //   run and its load alike)
 // --svc-streams hangar,reinforce,landing,garrison,pads,weapons,queues|none (those services draw from

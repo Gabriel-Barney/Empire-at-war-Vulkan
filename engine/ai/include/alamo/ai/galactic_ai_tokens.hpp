@@ -500,7 +500,7 @@ public:
 private:
     friend struct Impl;
     bool resolve_token(const EvalContext& ctx, const TokenRef& token, double& out) const;  // resolve() without the probe
-    template <class W, bool kEntryImages = false>
+    template <class W, bool kEntryDigests = false>
     void visit_saved(W& w) const;  // galactic_ai_save.cpp
     void build_neighbours();  // planet evaluator neighbour lists (0x661da0)
     const galactic::GalacticSim* sim_;

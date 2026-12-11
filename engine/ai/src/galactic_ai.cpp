@@ -2523,8 +2523,8 @@ int32_t GalacticAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
             batch_value[j] = it->second;
         }
         std::vector<uint8_t> reusable(listed.size(), 0);
-        if (!todo.empty()) res.function_memo_on(random_free());
-        if (!todo.empty())
+        if (!todo.empty()) {
+            res.function_memo_on(random_free());
             cfg.pf(static_cast<uint32_t>(todo.size()), 1, [&](uint32_t b, uint32_t e) {
                 for (uint32_t i = b; i < e; ++i) {
                     const uint32_t j = todo[i];
@@ -2533,6 +2533,7 @@ int32_t GalacticAiWorld::Impl::find_target(int32_t script, const lua::AiFindTarg
                     reusable[j] = keep ? 1 : 0;
                 }
             });
+        }
         res.function_memo_off();
         for (const uint32_t j : todo)
             if (reusable[j]) target_memo.emplace(std::tuple{eq, player, opponent, static_cast<int32_t>(listed[j])}, batch_value[j]);
@@ -3384,7 +3385,7 @@ void GalacticAiWorld::hash(StateHasher& h) const {
     }
     h.u64(w.orders);
     ALAMO_PROFILE_STEP(steps, "crc.ai.goals.globals");
-    if (w.cfg.pf) w.res.prepare_hash(w.cfg.pf);
+    w.res.prepare_hash(w.cfg.pf);
     w.res.hash(h);  // the token resolver's saved state (leaf cache, stamps, observer)
     ALAMO_PROFILE_STEP(steps, "crc.ai.goals.leaf_cache");
 }

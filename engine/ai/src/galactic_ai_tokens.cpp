@@ -1172,7 +1172,6 @@ bool GalacticSimTokenResolver::resolve_script(const EvalContext& ctx, std::strin
 
 // ---------------------------------------------------------------- evaluation helpers
 
-
 struct GalacticSimTokenResolver::Impl {
     const GalacticSimTokenResolver& r;
     const EvalContext& ctx;

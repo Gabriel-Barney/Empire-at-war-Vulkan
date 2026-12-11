@@ -2480,7 +2480,7 @@ void CombatSystem::tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const
                     const int32_t save_hp = h.target_hp;
                     h.target = h.opp_target;
                     h.target_hp = h.opp_hp;
-                    (void)fire_hardpoint(u, h, frame, shot_rng);
+                    fire_hardpoint(u, h, frame, shot_rng);
                     h.target = save_t;
                     h.target_hp = save_hp;
                 }

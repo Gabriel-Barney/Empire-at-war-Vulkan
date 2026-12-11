@@ -424,10 +424,8 @@ void CombatSystem::apply_jamming(int32_t jammer_owner, Vec3 center, float radius
         if (!(dot(d, d) <= r2)) continue;
         if (!desc_of(u).has_locomotor || is_enemy(jammer_owner, u.owner)) continue;
         if (u.damage_parent != kNoObject) continue;  // inside a container
-        {
-            u.jammed_frame = frame;
-            u.ever_jammed = 1;
-        }
+        u.jammed_frame = frame;
+        u.ever_jammed = 1;
     }
     for (Projectile& p : projectiles_) {  // projectiles have a locomotor too (no reader of their stamp [H])
         if (!p.alive) continue;

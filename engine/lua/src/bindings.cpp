@@ -740,8 +740,10 @@ void install_globals(lua_State* L, LuaVm::Impl& /*vm*/, bool with_script) {
         push_engine_userdata(L, ud);
         lua_rawset(L, LUA_GLOBALSINDEX);
     }
-    if (!with_script) lua_pop(L, 2);  // the names and the metatable table
-    if (!with_script) return;
+    if (!with_script) {
+        lua_pop(L, 2);  // the names and the metatable table
+        return;
+    }
     Ud script;
     script.cls = cls_script();
     lua_pushstring(L, "Script");
