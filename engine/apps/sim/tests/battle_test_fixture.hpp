@@ -1271,7 +1271,7 @@ inline void fog_use_ability(TacticalBattle& b, TacticalMode& tm, bool land, Run&
 }
 
 inline Run run_campaign(const Data& d, bool land, bool fight, int32_t workers, uint64_t ticks, float retreat_ratio = 0.0f, bool fog = true,
-                 uint32_t end_hold_frames = 0) {
+                 uint32_t end_hold_frames = 0, const BattleSettings& settings = {}) {
     Run out;
     StateHasher fog_acc;
     bool fog_refog_set = false;
@@ -1290,6 +1290,7 @@ inline Run run_campaign(const Data& d, bool land, bool fight, int32_t workers, u
     opt.battle.retreat_ratio = retreat_ratio;
     opt.battle.end_hold_frames = end_hold_frames;
     opt.battle.fog = fog;  // fog of war (owner: fog agent)
+    opt.battle.settings = settings;
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1 credit transfer with a stand-in budget: one category, allowance 0.5 of the AI's credits.
     std::vector<ai::tactical::TacticalBudgetCategory> budget(1);

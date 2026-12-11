@@ -292,7 +292,8 @@ struct FighterBattle {
 
 // The S7 t12 fighter battle: the TIE squadron (player 0) joins the S10 space fight; no stand-in orders.
 // `reserves`: extra attacker corvettes over the unit cap (#128: reinforcement deploys during the battle).
-bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uint32_t workers = 0, uint32_t reserves = 0) {
+bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uint32_t workers = 0, uint32_t reserves = 0,
+                          const BattleSettings& settings = {}) {
     fb.d = make_data(fog, false, false, false, false, false, false, false, true);
     fb.js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{static_cast<int32_t>(workers)});
     SimConfig cfg;
@@ -311,6 +312,7 @@ bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uin
     opt.battle.max_frames = 6000;
     opt.battle.order_interval = 0;
     opt.battle.fog = fog;
+    opt.battle.settings = settings;
     fb.battles = std::make_unique<CampaignBattles>(*fb.host, fb.d->crules, *fb.d->catalog,
                                                    [](const std::string& name, terrain::MapData& m) {
                                                        if (name != "S10_Space_B") return false;
@@ -1368,7 +1370,7 @@ void test_fleet_placement_campaign() {
     CHECK(ends_frame >= start_frame + 130 && ends_frame <= start_frame + 145);
 }
 
-// SP5 t03 (docs/SIMULATION.md "Counter-based random streams"): hangar services on counter-based streams (ServiceRunDefaults::streams, bit
+// SP5 t03 (docs/SIMULATION.md "Counter-based random streams"): hangar services on counter-based streams (BattleSettings::streams, bit
 // StreamId::Hangar). The carrier gets two bays and two hangar entries, so every launch draws (entry and bay picks). Off:
 // the synced draws (the default; every other test). On: each carrier draws from its own stream - the run differs from
 // the synced one and is identical at 0 / 1 / 4 / 15 workers (rule 3 with the flag on).
@@ -1400,15 +1402,13 @@ struct StreamRun {
     uint32_t reinforcements = 0;  // #128: the battle's reinforcement deploys
 };
 StreamRun run_hangar_streams(uint32_t streams, uint32_t workers, uint32_t reserves = 0,
-                             tactical::services::RunMode mode = TacticalBattle::service_run_defaults().mode) {
-    const TacticalBattle::ServiceRunDefaults saved = TacticalBattle::service_run_defaults();
-    TacticalBattle::ServiceRunDefaults d = saved;
-    d.streams = streams;
-    d.mode = mode;
-    TacticalBattle::set_service_run_defaults(d);
+                             tactical::services::RunMode mode = BattleSettings{}.mode) {
+    BattleSettings settings;
+    settings.streams = streams;
+    settings.mode = mode;
     StreamRun r;
     FighterBattle fb;
-    if (start_fighter_battle(fb, false, true, workers, reserves)) {
+    if (start_fighter_battle(fb, false, true, workers, reserves, settings)) {
         StateHasher all;
         for (uint64_t t = 0; t < 1500; ++t) {
             fb.host->tick_once();
@@ -1446,7 +1446,6 @@ StreamRun run_hangar_streams(uint32_t streams, uint32_t workers, uint32_t reserv
             for (const objects::ObjectHandle h : st.all_objects()) r.fighters += st.alive(h) && st.type(h) == tie ? 1u : 0u;
         }
     }
-    TacticalBattle::set_service_run_defaults(saved);
     return r;
 }
 }  // namespace

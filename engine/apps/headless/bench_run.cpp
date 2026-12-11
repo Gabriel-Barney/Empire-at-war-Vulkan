@@ -307,10 +307,10 @@ int bench_run(const BenchOptions& opt) {
     }
     std::unique_ptr<SaveSessionSource> src;
 #ifdef ALAMO_HEADLESS_HAVE_GAME_CORE
-    const int opened = game_host ? open_game_save_source(sc.resolve(sc.save), opt.game_dir, opt.game_args, src, err)
-                                 : open_save_source(sc.resolve(sc.save), opt.game_dir, opt.game_args, src, err);
+    const int opened = game_host ? open_game_save_source(sc.resolve(sc.save), opt.game_dir, opt.game_args, opt.flags, src, err)
+                                 : open_save_source(sc.resolve(sc.save), opt.game_dir, opt.game_args, opt.flags, src, err);
 #else
-    const int opened = open_save_source(sc.resolve(sc.save), opt.game_dir, opt.game_args, src, err);
+    const int opened = open_save_source(sc.resolve(sc.save), opt.game_dir, opt.game_args, opt.flags, src, err);
 #endif
     if (opened == 0) {
         std::printf("bench: %s: %s: skipped\n", sc.name.c_str(), err.c_str());
@@ -598,6 +598,7 @@ int bench_make(const BenchOptions& opt) {
     so.workers = opt.workers;
     so.game_dir = opt.game_dir;
     so.game_args = opt.game_args;
+    so.flags = opt.flags;
     uint64_t saved_tick = 0;
     const int made = make_save(so, saved_tick, err);
     if (made == 0) {
@@ -610,7 +611,7 @@ int bench_make(const BenchOptions& opt) {
         return 1;
     }
     std::unique_ptr<SaveSessionSource> src;
-    if (open_save_source(tmp_save, opt.game_dir, opt.game_args, src, err) != 1) {
+    if (open_save_source(tmp_save, opt.game_dir, opt.game_args, opt.flags, src, err) != 1) {
         std::fprintf(stderr, "bench-make: reopen the save: %s\n", err.c_str());
         cleanup();
         return 1;

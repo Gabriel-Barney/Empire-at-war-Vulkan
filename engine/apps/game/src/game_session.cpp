@@ -329,6 +329,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     // no advanced campaign options, so 1.0 there (whether the skirmish options dialog sets flag 0x20 is not traced).
     bo.battle.interventions_enabled = spec_.interventions_enabled();
     bo.battle.skip_human_units = true;  // the human's units take orders only from commands (stand-ins skip them)
+    bo.battle.settings = d.battle_settings;  // #1515: the host's (alamo_game's live-play modes)
 #ifdef ALAMO_GAME_HAVE_AUDIO
     // #655: the hero clash conversation lines hold for their speech samples' length (alamo_headless passes the same)
     sim::load_tactical_systems(*d.files, d.rules, &d.db.constants(), bo, audio::speech_frames_fn(*d.files));

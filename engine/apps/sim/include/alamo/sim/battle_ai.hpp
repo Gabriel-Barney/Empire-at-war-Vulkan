@@ -66,14 +66,6 @@ class SimHost;
 class TacticalBattle;
 class TacticalMode;
 
-// What the tactical AI needs from the session (loaded once by the host).
-// the process-wide default of TacticalAiSetup::ai_lane / k_ai (alamo_headless --ai-lane [--ai-lane-k K]). Set once
-// at start-up, before any setup is built; never read by sim code after that (each world keeps its own copy, saved).
-struct AiLaneDefaults {
-    bool on = false;
-    uint32_t k_ai = ai::tactical::kDefaultAiLaneLatency;
-};
-AiLaneDefaults& ai_lane_defaults();
 // how many times AI lane code (think()) read the live battle through a BattleAi host answer, process-wide, and
 // the first such answer's name (null when none). Diagnostic: alamo_headless fails a lane run with a nonzero count.
 uint64_t ai_lane_live_reads(const char** first = nullptr);
@@ -88,6 +80,7 @@ AiLaneCounts ai_lane_counts();
 // snapshot mode); BattleAi gives it to its world as the fan-out of the goal candidates and solves when the lane is on.
 ParallelFor ai_lane_context_pf(ParallelFor inner);
 
+// What the tactical AI needs from the session (loaded once by the host).
 struct TacticalAiSetup {
     const ai::AiDefinitions* defs = nullptr;
     const ai::EquationSet* equations = nullptr;
@@ -111,10 +104,13 @@ struct TacticalAiSetup {
     bool pp_streams = true;
     uint32_t pp_latency = ai::tactical::kDefaultPpLatency;
     bool plan_retest = true;  // skai t15 / t18 (TacticalAiConfig::plan_retest)
-    // sp3 (TacticalAiConfig::ai_lane / k_ai, docs/SIMULATION.md "AI lane cycle"): the AI lane, off by default; the process
-    // default (ai_lane_defaults) is what a setup starts with, so every host that builds one follows the command line.
-    bool ai_lane = ai_lane_defaults().on;
-    uint32_t k_ai = ai_lane_defaults().k_ai;
+    // sp3 (TacticalAiConfig::ai_lane / k_ai, docs/SIMULATION.md "AI lane cycle"): the AI lane, off by default; the host
+    // sets it where it builds the setup (alamo_headless --ai-lane [--ai-lane-k K], a save's recorded lane). Each world
+    // keeps its own copy (saved).
+    bool ai_lane = false;
+    uint32_t k_ai = ai::tactical::kDefaultAiLaneLatency;
+    // TacticalAiConfig::amortize_ai (alamo_headless --ai-amortize, alamo_game live play): time-slice FreeStore / plan bursts.
+    bool amortize_ai = false;
 };
 
 // The AIPlayerType of a non-human, playable, non-neutral player: its faction's Basic_AI (FactionRules::basic_ai, faction

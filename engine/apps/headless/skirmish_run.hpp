@@ -66,4 +66,4 @@ uint64_t skirmish_save_fingerprint(const SkirmishSaveData& d);
 std::string skirmish_save_map(const SkirmishSaveData& d);
 // The session goes into `parts` (host, battles glue and, with `anim`, the animation; sim::assemble_session).
 bool skirmish_save_start(const SkirmishSaveData& d, const alamo::sim::SessionParts& parts, alamo::jobs::JobSystem& js,
-                         const alamo::sim::SimConfig& cfg, bool anim, SkirmishSaveRun& run, std::string& err);
+                         const alamo::sim::SimConfig& cfg, bool anim, const BattleFlags& flags, SkirmishSaveRun& run, std::string& err);

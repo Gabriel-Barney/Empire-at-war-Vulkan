@@ -442,8 +442,8 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         mv::MovementConfig mc;
         mc.mode = space_ ? mv::MoveMode::Space : mv::MoveMode::Land;
         mc.constants = catalog_->movement_constants();  // the movement GameConstants (mods)
-        mc.space_plan_spread = service_run_defaults().space_plan_spread;
-        mc.space_steering = service_run_defaults().space_steering;
+        mc.space_plan_spread = cfg_.settings.space_plan_spread;
+        mc.space_steering = cfg_.settings.space_steering;
         return mc;
     };
     struct LandGrid {
@@ -679,7 +679,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     cc.mode = space_ ? tc::GameMode::Space : tc::GameMode::Land;
     cc.object_max_health_multiplier = space_ ? catalog_->space_health_multiplier() : catalog_->land_health_multiplier();
     cc.hardpoint_health_multiplier = space_ ? 1.5f : 1.0f;
-    cc.parallel_units = service_run_defaults().parallel_combat;
+    cc.parallel_units = cfg_.settings.parallel_combat;
     std::vector<tc::PlayerInfo> infos(players);
     for (uint32_t p = 0; p < players && p < galaxy_->players().size(); ++p) {
         infos[p].ai = !galaxy_->players()[p].human;

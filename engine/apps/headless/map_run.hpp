@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "battle_flags.hpp"
+
 struct MapRunOptions {
     std::string map;           // e.g. _MP_SPACE_KUAT
     std::string game_dir;      // FoC "corruption" folder (default: ALAMO_FOC_DATA)
@@ -53,6 +55,7 @@ struct MapRunOptions {
     // ccpgt t02 (--skirmish-ai foc-land / skirmish on a land map): --control-points, the Capture Control Points game type
     // (BattleConfig::control_point_domination). Not recorded in saves.
     bool control_points = false;
+    BattleFlags flags;  // #1515: every battle's settings and tactical AI setup (alamo_headless's battle flags)
 };
 
 int map_run(const MapRunOptions& opt);

@@ -827,6 +827,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
     s.ai->pp_streams = opt.pp_streams;  // OPT2 t10 parity knobs
     s.ai->plan_retest = opt.plan_retest;  // skai t15
     if (opt.pp_latency >= 0) s.ai->pp_latency = static_cast<uint32_t>(opt.pp_latency);
+    opt.flags.apply_ai(*s.ai);  // #1515: --ai-lane [--ai-lane-k], --ai-amortize
     const uint64_t max_ticks = opt.ticks_set ? opt.ticks : 30 * 600;
     struct Out {
         CrcLog crc;
@@ -895,6 +896,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         bo.battle.skirmish_map = s.map_host;        // skai: team markers, income, skirmish victory
         bo.battle.control_point_domination = s.map_host && s.land && opt.control_points;  // ccpgt t02
         bo.battle.skip_human_units = s.human >= 0;  // skai: the idle human gets no stand-in orders
+        bo.battle.settings = opt.flags.battle;  // #1515
         so.tactical_ai = s.ai;
         const terrain::MapData* mp = &map;
         so.map_loader = [mp](const std::string&, terrain::MapData& m) {
@@ -1489,7 +1491,7 @@ uint64_t skirmish_save_fingerprint(const SkirmishSaveData& d) { return d.fingerp
 std::string skirmish_save_map(const SkirmishSaveData& d) { return d.s.map; }
 
 bool skirmish_save_start(const SkirmishSaveData& d, const sim::SessionParts& parts, jobs::JobSystem& js, const sim::SimConfig& cfg,
-                         bool anim, SkirmishSaveRun& run, std::string& err) {
+                         bool anim, const BattleFlags& flags, SkirmishSaveRun& run, std::string& err) {
     const Session& s = d.s;
 #ifndef ALAMO_SIM_HAVE_ANIM
     if (anim) {
@@ -1509,7 +1511,12 @@ bool skirmish_save_start(const SkirmishSaveData& d, const sim::SessionParts& par
     bo.conflict.fight_ai_battles = true;
     bo.battle.max_frames = 30 * 480;
     bo.battle.skirmish = s.skirmish;
-    so.tactical_ai = s.ai;
+    bo.battle.settings = flags.battle;  // #1515
+    if (s.ai) {
+        auto ts = std::make_shared<sim::TacticalAiSetup>(*s.ai);
+        flags.apply_ai(*ts);
+        so.tactical_ai = std::move(ts);
+    }
     const terrain::MapData* mp = &d.map;
     so.map_loader = [mp](const std::string&, terrain::MapData& m) {
         m = *mp;
@@ -1589,7 +1596,7 @@ const alamo::objects::GameObjectTypes& skirmish_save_types(const SkirmishSaveDat
 uint64_t skirmish_save_fingerprint(const SkirmishSaveData&) { return 0; }
 std::string skirmish_save_map(const SkirmishSaveData&) { return {}; }
 bool skirmish_save_start(const SkirmishSaveData&, const alamo::sim::SessionParts&, alamo::jobs::JobSystem&, const alamo::sim::SimConfig&, bool,
-                         SkirmishSaveRun&, std::string& err) {
+                         const BattleFlags&, SkirmishSaveRun&, std::string& err) {
     err = "this build has no tactical AI";
     return false;
 }

@@ -144,11 +144,10 @@ void test_landing_clips() {
 // 0 / 1 / 4 / 15 workers and in every service run mode.
 uint64_t run_landing_streams(Data& d, uint32_t streams, uint32_t workers, tactical::services::RunMode run_mode, uint32_t& spawned) {
     namespace mv = alamo::tactical::movement;
-    const TacticalBattle::ServiceRunDefaults saved = TacticalBattle::service_run_defaults();
-    TacticalBattle::ServiceRunDefaults sd = saved;
+    BattleSettings sd;
     sd.streams = streams;
     sd.mode = run_mode;
-    TacticalBattle::set_service_run_defaults(sd);
+    const auto settings = [&sd](CampaignBattleOptions& o) { o.battle.settings = sd; };
     StateHasher all;
     bool dropped = false;
     uint32_t drop = 0, before = 0;
@@ -187,8 +186,7 @@ uint64_t run_landing_streams(Data& d, uint32_t streams, uint32_t workers, tactic
             spawned = b.stats().spawned - before;
             return b.frame() < drop + 400;
         },
-        false, {}, {}, workers);
-    TacticalBattle::set_service_run_defaults(saved);
+        false, {}, settings, workers);
     return all.digest();
 }
 
@@ -196,7 +194,7 @@ void test_landing_streams() {
     g_temp_prefix = "alamo_sim_r3g_tests_128";
     auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Landing);
-    const auto par = TacticalBattle::service_run_defaults().mode;
+    const auto par = BattleSettings{}.mode;
     uint32_t n_off = 0, n_on = 0, n = 0;
     const uint64_t off = run_landing_streams(*d, 0, 0, par, n_off);
     const uint64_t on = run_landing_streams(*d, bit, 0, par, n_on);
@@ -221,11 +219,10 @@ struct QueueStreamRun {
 };
 QueueStreamRun run_queue_streams(Data& d, uint32_t streams, uint32_t workers, tactical::services::RunMode run_mode) {
     namespace mv = alamo::tactical::movement;
-    const TacticalBattle::ServiceRunDefaults saved = TacticalBattle::service_run_defaults();
-    TacticalBattle::ServiceRunDefaults sd = saved;
+    BattleSettings sd;
     sd.streams = streams;
     sd.mode = run_mode;
-    TacticalBattle::set_service_run_defaults(sd);
+    const auto settings = [&sd](CampaignBattleOptions& o) { o.battle.settings = sd; };
     QueueStreamRun r;
     StateHasher all;
     std::vector<objects::ObjectId> ids;
@@ -262,8 +259,7 @@ QueueStreamRun run_queue_streams(Data& d, uint32_t streams, uint32_t workers, ta
             }
             return !r.started || b.frame() < r.started + 300;
         },
-        false, {}, {}, workers);
-    TacticalBattle::set_service_run_defaults(saved);
+        false, {}, settings, workers);
     r.digest = all.digest();
     return r;
 }
@@ -274,7 +270,7 @@ void test_queue_streams() {
     auto d = make_data(false, false, false, false, false, false, true, false, false, false, false, false, false, false,
                        false, false, false, false, true);
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Queues);
-    const auto par = TacticalBattle::service_run_defaults().mode;
+    const auto par = BattleSettings{}.mode;
     const QueueStreamRun off = run_queue_streams(*d, 0, 0, par);
     const QueueStreamRun on = run_queue_streams(*d, bit, 0, par);
     std::printf("  queue streams: off %016llx (queued attack at frame %u), on %016llx (frame %u)\n",

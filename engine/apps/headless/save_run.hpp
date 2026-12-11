@@ -51,6 +51,8 @@
 #include <string>
 #include <vector>
 
+#include "battle_flags.hpp"
+
 struct SaveRunOptions {
     std::string session;        // --save-session: synthetic | hotm | galactic
     std::string campaign;       // --campaign (galactic)
@@ -75,6 +77,7 @@ struct SaveRunOptions {
     bool story = false;             // --story
     std::string map;                // --map (skirmish)
     std::string save_when = "any";  // --save-when any|battle|galactic|pending|scheduled
+    BattleFlags flags;              // #1515: the battle flags (a load's AI lane also comes from the save)
 };
 
 int save_run(const SaveRunOptions& opt);
@@ -112,7 +115,7 @@ public:
 };
 // 1 = opened; 0 = the session needs data that is not there (skipped, err says why); -1 = error.
 int open_save_source(const std::string& save_path, const std::string& game_dir, const std::vector<std::string>& game_args,
-                     std::unique_ptr<SaveSessionSource>& out, std::string& err);
+                     const BattleFlags& flags, std::unique_ptr<SaveSessionSource>& out, std::string& err);
 // Builds a --save-session opt.session session (opt.campaign / map / battles / story / seed / workers), runs it to the
 // save point (opt.save_at, opt.save_when) and writes opt.save_file (without the machine's game-data folder in the descriptor). 1 = written (*saved_tick set); 0 = skipped (no data);
 // -1 = error.

@@ -310,6 +310,7 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
         // the --human player's units take commands only, as in alamo_game (game_session.cpp) and the skirmish
         // run: without it the battle's stand-in ordered the hands-off human's units (UM01: Tyber walked off at frame 482).
         bo.battle.skip_human_units = human >= 0;
+        bo.battle.settings = opt.flags.battle;  // #1515
         so.map_loader = sim::CampaignBattles::file_map_loader(*files);
         // the galactic AI: the A1 land-battle budget and the survival learning (no galactic resolver), started last.
         so.galactic_resolver = false;

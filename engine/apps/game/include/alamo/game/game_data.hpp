@@ -26,6 +26,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/battle_settings.hpp"  // #1515
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/mod_registry.hpp"
 
@@ -94,6 +95,10 @@ struct GameData {
     // one descriptor per mounted mod folder, Vfs::mod_dirs() order (ModEnvironment::mounted(): name, version,
     // content hash, game tag). Saves store them; nothing in gameplay reads them.
     std::vector<vfs::ModDescriptor> mods;
+    // #1515: the host's battle settings (BattleConfig::settings) every session built on this data gives its battles: alamo_game
+    // sets its live-play modes here (and AiData::tactical's amortize_ai); the defaults elsewhere. Not saved: a load takes
+    // the host's again.
+    sim::BattleSettings battle_settings;
     // N1 / t09: sim::fingerprint_types of `types`, computed on first use (saves / loads only; one process-wide cache).
     uint64_t types_fingerprint() const;
 

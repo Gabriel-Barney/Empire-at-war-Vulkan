@@ -6,7 +6,7 @@
 // not narrowed yet declares everything (kAll) and acts as a barrier. The profile laps of the old tick (tac.setup ...
 // tac.victory) are barriers at the same places, so the per-segment zones keep their meaning.
 //
-// Checks (rule 3): the debug write check (--svc-check, ServiceRunDefaults::check) digests every checkable component
+// Checks (rule 3): the debug write check (--svc-check, BattleSettings::check) digests every checkable component
 // around each service and reports one changed outside the service's write set; RunMode::Reverse runs each phase in
 // reverse order, so an undeclared read shows as a CRC difference against the Serial run (tests: test_battles_services).
 #include <atomic>
@@ -56,13 +56,9 @@ std::vector<std::string> comp_names() {
             "trees", "signals", "hooks", "host"};
 }
 
-TacticalBattle::ServiceRunDefaults g_defaults;
 std::atomic<uint64_t> g_violations_total{0};
 
 }  // namespace
-
-void TacticalBattle::set_service_run_defaults(const ServiceRunDefaults& d) { g_defaults = d; }
-TacticalBattle::ServiceRunDefaults TacticalBattle::service_run_defaults() { return g_defaults; }
 
 void TacticalBattle::set_service_check(bool on) {
     if (!on) {
@@ -371,7 +367,7 @@ void TacticalBattle::tick(TacticalMode& mode, SimRng& rng, const ParallelFor& pf
     tick_ = TickContext{&mode, &rng, &pf, sim_time, global_frame};
     if (!svc_graph_ || svc_owner_ != this) {
         build_service_graph();
-        if (service_run_defaults().check) set_service_check(true);
+        if (cfg_.settings.check) set_service_check(true);
     }
     svc_graph_->run(pf, svc_mode_, svc_check_.get());
     tick_ = TickContext{};
