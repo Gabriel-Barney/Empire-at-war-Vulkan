@@ -1,6 +1,5 @@
 ---
 name: eaw-implement
-disable-model-invocation: true
 description: "Implement a piece of work based on a spec or set of tickets."
 ---
 

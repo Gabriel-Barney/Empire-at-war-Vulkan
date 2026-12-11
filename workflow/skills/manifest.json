@@ -44,7 +44,7 @@
     "codebase-design": {"path": "skills/engineering/codebase-design", "invocation": "model"},
     "to-tickets": {
       "path": "skills/engineering/to-tickets",
-      "invocation": "user",
+      "invocation": "model",
       "adaptations": [
         {"file": "SKILL.md",
          "find": "### 2. Explore the codebase (optional)\n\nIf you have not already explored the codebase, do so to understand the current state of the code. Ticket titles and descriptions should use the project's domain glossary vocabulary, and respect ADRs in the area you're touching.",
@@ -54,7 +54,7 @@
     },
     "implement": {
       "path": "skills/engineering/implement",
-      "invocation": "user",
+      "invocation": "model",
       "adaptations": [
         {"file": "SKILL.md",
          "find": "Run typechecking regularly, single test files regularly, and the full test suite once at the end.",
