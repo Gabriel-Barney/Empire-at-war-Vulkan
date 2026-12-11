@@ -23,6 +23,7 @@
 
 #include "alamo/game/battle_cam.hpp"
 #include "alamo/game/battle_fx.hpp"
+#include "alamo/game/game_controls.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/test/support.hpp"
 
@@ -1554,6 +1555,12 @@ void test_space_focus_latch() {
     // 4. Current Controls (tactical360 = false): latch never intercepts Ctrl + Space
     CHECK(!latch.on_press(false, cam.active(), true, false, false, true));
     CHECK(!latch.swallow_key_up());
+
+    // 5. #1544: rebound Focus Selection latches only the rebound VK and never swallows Space key-up.
+    CHECK(latch.on_focus_press(true, cam.active(), 'F'));
+    CHECK(!latch.swallow_key_up(0x20));  // Space is NOT swallowed
+    CHECK(latch.swallow_key_up('F'));    // 'F' IS swallowed once
+    CHECK(!latch.swallow_key_up('F'));
 }
 
 void test_space_hull_clearance() {
@@ -1583,6 +1590,55 @@ void test_space_hull_clearance() {
     const V3 pushed = clear_space_battle_cam_eye({150.0f, 200.0f, 0.0f}, with_ship);
     CHECK(near(pushed, {100.0f + 136.0f, 200.0f, 0.0f}));
 }
+
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+void test_wing_hotkey_matching() {
+    using namespace alamo::ui;
+    auto press = [](uint32_t key, bool shift = false, bool ctrl = false, bool alt = false) {
+        InputState in;
+        InputFrame f;
+        f.keys_down.set(key);
+        f.keys_pressed.set(key);
+        if (shift) f.keys_down.set(vk::kShift);
+        if (ctrl) f.keys_down.set(vk::kControl);
+        if (alt) f.keys_down.set(vk::kAlt);
+        in.update(f);
+        return in;
+    };
+
+    // 1. Default F2 / F3 trigger fighter / bomber wing with Shift-add and Ctrl-centre
+    HotkeyTable ht;
+    {
+        const auto m = match_wing_hotkey(press(0x71), ht);
+        CHECK(m && m->wing == 0 && !m->add && !m->centre_only);
+    }
+    {
+        const auto m = match_wing_hotkey(press(0x71, true, false), ht);
+        CHECK(m && m->wing == 0 && m->add && !m->centre_only);
+    }
+    {
+        const auto m = match_wing_hotkey(press(0x72, false, true), ht);
+        CHECK(m && m->wing == 1 && !m->add && m->centre_only);
+    }
+
+    // 2. Rebind Fighter Wing to F4 (0x73): F4 triggers it, F2 stops triggering it!
+    ht.bind(hk::kSelectFighterWing, {0x73, HotkeyMod::None});
+    CHECK(!match_wing_hotkey(press(0x71), ht).has_value());
+    {
+        const auto m = match_wing_hotkey(press(0x73), ht);
+        CHECK(m && m->wing == 0 && !m->add && !m->centre_only);
+    }
+
+    // 3. Rebind Fighter Wing to 'G' (unmodified): 'G' triggers wing, but Ctrl+G (RocketAttack) does NOT shadow the ability.
+    ht.bind(hk::kSelectFighterWing, {'G', HotkeyMod::None});
+    CHECK(match_wing_hotkey(press('G'), ht).has_value());
+    CHECK(!match_wing_hotkey(press('G', false, true), ht).has_value());  // Ctrl+G is Ability_RocketAttack
+
+    // 4. Unbound wing slot never fires.
+    ht.bind(hk::kSelectBomberWing, HotkeyBinding{});
+    CHECK(!match_wing_hotkey(press(0x72), ht).has_value());
+}
+#endif
 
 }  // namespace
 
@@ -1617,6 +1673,9 @@ int main() {
     test_glory_controller();
     test_space_focus_latch();
     test_space_hull_clearance();
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    test_wing_hotkey_matching();
+#endif
     CHECK((glory_file_names(std::vector<std::string_view>{"a.tec, b.tec ,c.tec", "", " d.tec"}) ==
            std::vector<std::string>{"a.tec", "b.tec", "c.tec", "d.tec"}));
     if (const char* foc = std::getenv("ALAMO_FOC_DATA"); foc && *foc) test_glory_shipped(foc);

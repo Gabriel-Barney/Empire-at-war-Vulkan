@@ -441,24 +441,27 @@ BattleCamShot glory_shot(const InterestingObject& o, const GloryCinematic& c);
 bool interesting_shot(const InterestingObject& o, bool space, const InterestingCategories& c, UnsyncedRandom& rng,
                       BattleCamShot& out, const GloryLoader& load_glory = {});
 
-// [port] Tactical 360: Ctrl + Space frames & follows the selection. Latch Space on press so releasing Ctrl slightly
-// before Space swallows the matching Space key-up from BattleCam::movie_key_up (while leaving subsequent unmodified Space
-// taps intact regardless of Ctrl vs Space release order).
+// [port] Tactical 360: CameraFocusSelection (default Ctrl + Space, rebindable #1544) frames & follows the selection.
+// Latch its key on press so releasing its modifier slightly before the key swallows the matching key-up from
+// BattleCam::movie_key_up if both share the same virtual key (while leaving subsequent taps intact).
 struct SpaceFocusLatch {
-    bool consumed = false;
+    int32_t consumed_key = -1;
     bool on_press(bool tactical360, bool cam_active, bool ctrl, bool shift, bool alt, bool space_pressed) {
-        if (tactical360 && !cam_active && ctrl && !shift && !alt && space_pressed) {
-            consumed = true;
+        return on_focus_press(tactical360, cam_active, (ctrl && !shift && !alt && space_pressed) ? 0x20 : -1);
+    }
+    bool on_focus_press(bool tactical360, bool cam_active, int32_t matched_key) {
+        if (tactical360 && !cam_active && matched_key >= 0) {
+            consumed_key = matched_key;
             return true;
         }
         return false;
     }
-    bool swallow_key_up() {
-        if (!consumed) return false;
-        consumed = false;
+    bool swallow_key_up(int32_t key = 0x20) {
+        if (consumed_key < 0 || key != consumed_key) return false;
+        consumed_key = -1;
         return true;
     }
-    void reset() { consumed = false; }
+    void reset() { consumed_key = -1; }
 };
 
 // [port] #1466 / #1543: keep a space BattleCam / main-menu flyby eye clear of live drawn combat-unit hulls (ships and

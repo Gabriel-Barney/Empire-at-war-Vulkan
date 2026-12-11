@@ -162,6 +162,8 @@ enum class Action : uint8_t {
     Pause,
     // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): rebindable galactic map FOV zoom (default: mouse wheel up / down).
     GalacticMapZoomIn, GalacticMapZoomOut,
+    // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1544): rebindable level horizon (default: \, plus Numpad 5 in Tactical 360 while at default).
+    LevelHorizon,
     Count
 };
 inline constexpr size_t kActionCount = static_cast<size_t>(Action::Count);

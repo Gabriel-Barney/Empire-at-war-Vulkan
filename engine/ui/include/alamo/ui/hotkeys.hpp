@@ -40,7 +40,7 @@ namespace alamo::ui {
 // wingmen -> Alt+', Alt+S force sight -> Alt+=, Alt+D drain life -> Alt+\, Alt+A FoC full salvo -> Alt+. An original-format
 // profile is migrated on load (HotkeyTable::load).
 inline constexpr uint16_t kOriginalHotkeySlots = 153;
-inline constexpr uint16_t kHotkeySlots = 168;
+inline constexpr uint16_t kHotkeySlots = 172;
 
 enum class HotkeyMod : uint8_t { None = 0, Shift = 1, Ctrl = 2, Alt = 3 };  // profile encoding
 
@@ -88,7 +88,9 @@ inline constexpr uint16_t kSelectAll = 10, kSelectLike = 11, kNextUnit = 12, kPr
                           // [port] fleet groups (docs/DECISIONS.md "Fleet groups: exception to the current focus")
                           kFleetCreate = 163, kFleetUngroup = 164, kFleetLock = 165,
                           // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): rebindable galactic map FOV zoom
-                          kGalacticMapZoomIn = 166, kGalacticMapZoomOut = 167;
+                          kGalacticMapZoomIn = 166, kGalacticMapZoomOut = 167,
+                          // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1544): rebindable level horizon, Tactical 360 focus selection, fighter / bomber wings
+                          kCameraLevelHorizon = 168, kCameraFocusSelection = 169, kSelectFighterWing = 170, kSelectBomberWing = 171;
 }  // namespace hk
 
 // Profile values (name -> integer), e.g. a registry / ini abstraction owned by the host.

@@ -762,6 +762,7 @@ void TacticalCameraController::update(const InputState& in, const Bindings& keys
         dpitch = key_axis(in, keys, Action::PitchDown, Action::PitchUp) * t_.key_pitch_deg_per_s * dt;
         const float dr = key_axis(in, keys, Action::RollLeft, Action::RollRight) * t_.key_roll_deg_per_s * dt;
         if (dr != 0.0f) roll(dr);
+        if (keys.pressed(in, Action::LevelHorizon)) level_horizon();
     }
     if (dyaw != 0.0f || dpitch != 0.0f) rotate(dyaw, dpitch);
     // zoom: wheel (not while a mouse drag is active) + [port: Gabriel] keys

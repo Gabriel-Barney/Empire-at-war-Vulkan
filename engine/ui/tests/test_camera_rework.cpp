@@ -1347,6 +1347,193 @@ void test_classic_retail() {
     }
 }
 
+// #1544: configurable gameplay & camera bindings across modes (LevelHorizon, FocusSelection, Fighter/Bomber Wing,
+// ClassicRetail explicit rebinds, profile migration & defaults).
+void test_configurable_bindings() {
+    // 1. New slots & defaults
+    CHECK(hotkey_slot("CameraLevelHorizon") == hk::kCameraLevelHorizon &&
+          hotkey_slot("CameraFocusSelection") == hk::kCameraFocusSelection &&
+          hotkey_slot("SelectFighterWing") == hk::kSelectFighterWing &&
+          hotkey_slot("SelectBomberWing") == hk::kSelectBomberWing);
+    {
+        HotkeyTable def;
+        CHECK(def.binding(hk::kCameraLevelHorizon) == (HotkeyBinding{vk::kOem5, HotkeyMod::None}));
+        CHECK(def.binding(hk::kCameraFocusSelection) == (HotkeyBinding{vk::kSpace, HotkeyMod::Ctrl}));
+        CHECK(def.binding(hk::kSelectFighterWing) == (HotkeyBinding{0x71, HotkeyMod::None}));
+        CHECK(def.binding(hk::kSelectBomberWing) == (HotkeyBinding{0x72, HotkeyMod::None}));
+    }
+
+    // 2. LevelHorizon rebinding in Tactical 360 and Current Controls: new key works, old keys (\ and Numpad 5) stop.
+    for (TacticalCameraMode mode : {TacticalCameraMode::Tactical360, TacticalCameraMode::CurrentControls}) {
+        HotkeyTable ht;
+        Bindings b;
+        ht.apply_to_bindings(b, mode);
+        CHECK(b.binding(Action::LevelHorizon, 0) == (KeyBinding{vk::kOem5, kModNone}));
+        if (mode == TacticalCameraMode::Tactical360)
+            CHECK(b.binding(Action::LevelHorizon, 1) == (KeyBinding{vk::kNumpad5, kModNone}));
+        else
+            CHECK(b.binding(Action::LevelHorizon, 1).key == 0);
+
+        auto make_rolled = [&]() {
+            CameraTuning t;
+            t.mode = mode;
+            TacticalCameraController cam(space_mode_defaults(), UiConstants{}.tactical, mode_tuning(t));
+            cam.set_bounds({-4000, -4000, 4000, 4000});
+            cam.roll(35.0f);
+            CHECK(std::fabs(cam.roll_deg()) > 20.0f);
+            return cam;
+        };
+
+        // Default \ levels the horizon
+        {
+            TacticalCameraController cam = make_rolled();
+            InputState in;
+            FrameDriver drv;
+            drv.step(1.0f / 60.0f);
+            drv.key(vk::kOem5, true);
+            in.update(drv.f);
+            cam.update(in, b, drv.f.dt);
+            drv.step(1.0f / 60.0f);
+            drv.key(vk::kOem5, false);
+            in.update(drv.f);
+            for (int i = 0; i < 60; ++i) {
+                drv.step(1.0f / 60.0f);
+                in.update(drv.f);
+                cam.update(in, b, drv.f.dt);
+            }
+            CHECK(std::fabs(cam.roll_deg()) < 1.0f);
+        }
+
+        // Rebind LevelHorizon to 'B': 'B' levels, \ and Numpad 5 do NOT.
+        ht.bind(hk::kCameraLevelHorizon, {'B', HotkeyMod::None});
+        ht.apply_to_bindings(b, mode);
+        CHECK(b.binding(Action::LevelHorizon, 0) == (KeyBinding{'B', kModNone}) && b.binding(Action::LevelHorizon, 1).key == 0);
+        {
+            TacticalCameraController cam = make_rolled();
+            const float rolled = cam.roll_deg();
+            InputState in;
+            FrameDriver drv;
+            for (uint16_t old_k : {vk::kOem5, vk::kNumpad5}) {
+                drv.step(1.0f / 60.0f);
+                drv.key(old_k, true);
+                in.update(drv.f);
+                cam.update(in, b, drv.f.dt);
+                drv.step(1.0f / 60.0f);
+                drv.key(old_k, false);
+                in.update(drv.f);
+                cam.update(in, b, drv.f.dt);
+            }
+            CHECK(nearf(cam.roll_deg(), rolled, 1.0f));  // old keys no longer level
+
+            drv.step(1.0f / 60.0f);
+            drv.key('B', true);
+            in.update(drv.f);
+            cam.update(in, b, drv.f.dt);
+            drv.step(1.0f / 60.0f);
+            drv.key('B', false);
+            in.update(drv.f);
+            for (int i = 0; i < 60; ++i) {
+                drv.step(1.0f / 60.0f);
+                in.update(drv.f);
+                cam.update(in, b, drv.f.dt);
+            }
+            CHECK(std::fabs(cam.roll_deg()) < 1.0f);  // new key levels
+        }
+    }
+
+    // 3. Rebind RollLeft to 'J': 'J' rolls in CurrentControls and Tactical360; Numpad 4 and [ stop rolling.
+    for (TacticalCameraMode mode : {TacticalCameraMode::CurrentControls, TacticalCameraMode::Tactical360}) {
+        HotkeyTable ht;
+        ht.bind(hk::kRollLeft, {'J', HotkeyMod::None});
+        Bindings b;
+        ht.apply_to_bindings(b, mode);
+        CameraTuning t;
+        t.mode = mode;
+        TacticalCameraController cam(space_mode_defaults(), UiConstants{}.tactical, mode_tuning(t));
+        cam.set_bounds({-4000, -4000, 4000, 4000});
+        InputState in;
+        FrameDriver drv;
+        for (uint16_t old_k : {vk::kNumpad4, vk::kOem4}) {
+            drv.step(1.0f / 60.0f);
+            drv.key(old_k, true);
+            in.update(drv.f);
+            cam.update(in, b, drv.f.dt);
+            drv.step(1.0f / 60.0f);
+            drv.key(old_k, false);
+            in.update(drv.f);
+            cam.update(in, b, drv.f.dt);
+        }
+        CHECK(nearf(cam.roll_deg(), 0.0f, 1e-2f));
+        for (int i = 0; i < 10; ++i) {
+            drv.step(1.0f / 60.0f);
+            drv.key('J', true);
+            in.update(drv.f);
+            cam.update(in, b, drv.f.dt);
+        }
+        CHECK(std::fabs(cam.roll_deg()) > 1.0f);
+    }
+
+    // 4. ClassicRetail honors explicit player rebinds for yaw and zoom while keeping defaults off.
+    {
+        HotkeyTable ht;
+        ht.bind(hk::kYawLeft, {'J', HotkeyMod::None});
+        ht.bind(hk::kZoomIn, {'K', HotkeyMod::None});
+        Bindings b;
+        ht.apply_to_bindings(b, TacticalCameraMode::ClassicRetail);
+        CHECK(b.binding(Action::RotateLeft, 0) == (KeyBinding{'J', kModNone}));
+        CHECK(b.binding(Action::RotateRight, 0).key == 0);  // still at default -> off in ClassicRetail
+        CHECK(b.binding(Action::ZoomIn, 0) == (KeyBinding{'K', kModNone}));
+        CHECK(b.binding(Action::ZoomOut, 0).key == 0);     // still at default -> off in ClassicRetail
+
+        CameraTuning t;
+        t.mode = TacticalCameraMode::ClassicRetail;
+        TacticalCameraController cam(space_mode_defaults(), UiConstants{}.tactical, mode_tuning(t));
+        cam.set_bounds({-4000, -4000, 4000, 4000});
+        const float yaw0 = cam.yaw_deg(), d0 = cam.distance();
+        InputState in;
+        FrameDriver drv;
+        for (int i = 0; i < 15; ++i) {
+            drv.step(1.0f / 60.0f);
+            drv.key('J', true);
+            drv.key('K', true);
+            in.update(drv.f);
+            cam.update(in, b, drv.f.dt);
+        }
+        CHECK(std::fabs(cam.yaw_deg() - yaw0) > 1.0f && cam.distance() < d0 - 1.0f);
+    }
+
+    // 5. Profile round-trip, 168-slot legacy migration (no collision shadowing), and reset_defaults().
+    {
+        HotkeyTable ht;
+        ht.bind(hk::kCameraLevelHorizon, {'B', HotkeyMod::None});
+        ht.bind(hk::kSelectFighterWing, {0x73, HotkeyMod::None});  // F4
+        HotkeyProfile prof;
+        ht.save(prof);
+        HotkeyTable reloaded;
+        CHECK(reloaded.load(prof));
+        CHECK(reloaded.binding(hk::kCameraLevelHorizon) == (HotkeyBinding{'B', HotkeyMod::None}));
+        CHECK(reloaded.binding(hk::kSelectFighterWing) == (HotkeyBinding{0x73, HotkeyMod::None}));
+        reloaded.reset_defaults();
+        CHECK(reloaded.binding(hk::kCameraLevelHorizon) == (HotkeyBinding{vk::kOem5, HotkeyMod::None}));
+        CHECK(reloaded.binding(hk::kSelectFighterWing) == (HotkeyBinding{0x71, HotkeyMod::None}));
+
+        // Legacy 168-slot profile where slot 20 (Reinforce) already uses F2: SelectFighterWing is unbound, not shadowing.
+        HotkeyTable old_custom;
+        old_custom.bind(hk::kReinforce, {0x71, HotkeyMod::None});
+        HotkeyProfile legacy;
+        old_custom.save(legacy);
+        legacy["KeySettingsCount"] = 168;
+        for (uint16_t s = 168; s < kHotkeySlots; ++s) {
+            legacy.erase("KeySettingKeycode" + std::to_string(s));
+            legacy.erase("KeySettingModifier" + std::to_string(s));
+        }
+        HotkeyTable migrated;
+        CHECK(migrated.load(legacy));
+        CHECK(migrated.binding(hk::kReinforce) == (HotkeyBinding{0x71, HotkeyMod::None}));
+        CHECK(migrated.binding(hk::kSelectFighterWing).key == -1);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1356,6 +1543,7 @@ int main() {
     test_chord_orbit_and_draining();
     test_pointer_zoom_and_camera_dialog();
     test_classic_retail();
+    test_configurable_bindings();
     if (g_fail) {
         std::printf("alamo_ui_camera_rework_tests: %d failure(s)\n", g_fail);
         return 1;

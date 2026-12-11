@@ -76,5 +76,42 @@ std::vector<std::string> check_control_decisions(const ui::HotkeyTable& hotkeys,
     return out;
 }
 
+std::optional<WingHotkeyTrigger> match_wing_hotkey(const ui::InputState& in, const ui::HotkeyTable& hotkeys) {
+    const uint16_t wing_slots[2] = {ui::hk::kSelectFighterWing, ui::hk::kSelectBomberWing};
+    const bool shift = in.shift(), ctrl = in.ctrl(), alt = in.alt();
+    for (size_t wing = 0; wing < 2; ++wing) {
+        const ui::HotkeyBinding& b = hotkeys.binding(wing_slots[wing]);
+        if (b.key < 0 || !in.key_pressed(static_cast<uint32_t>(b.key))) continue;
+        bool mod_ok = false;
+        bool add = false;
+        bool centre = false;
+        switch (b.mod) {
+            case ui::HotkeyMod::None:
+                mod_ok = !alt;
+                add = shift;
+                centre = ctrl;
+                break;
+            case ui::HotkeyMod::Shift:
+                mod_ok = shift;
+                centre = ctrl;
+                break;
+            case ui::HotkeyMod::Ctrl:
+                mod_ok = ctrl;
+                add = shift;
+                break;
+            case ui::HotkeyMod::Alt:
+                mod_ok = alt;
+                add = shift;
+                centre = ctrl;
+                break;
+        }
+        if (!mod_ok) continue;
+        const int32_t owner = hotkeys.slot_for(static_cast<uint32_t>(b.key), shift, ctrl, alt);
+        if (owner >= 0 && owner != static_cast<int32_t>(wing_slots[wing])) continue;
+        return WingHotkeyTrigger{wing, add, centre};
+    }
+    return std::nullopt;
+}
+
 }  // namespace alamo::game
 #endif

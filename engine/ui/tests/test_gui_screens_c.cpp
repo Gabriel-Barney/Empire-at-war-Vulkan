@@ -1360,9 +1360,13 @@ void test_controls() {
     CHECK(pause_event(true).type() == commands::EventType::PortExtension && pause_event(true).u("subtype") == kPortPauseSubtype);
     {
         HotkeyTable table;
-        CHECK(table.binding(hk::kPause).key == vk::kPause && kHotkeySlots == 168 && hotkey_slot("Pause") == hk::kPause &&
+        CHECK(table.binding(hk::kPause).key == vk::kPause && kHotkeySlots == 172 && hotkey_slot("Pause") == hk::kPause &&
               hotkey_slot("GalacticMapZoomIn") == hk::kGalacticMapZoomIn &&
-              hotkey_slot("GalacticMapZoomOut") == hk::kGalacticMapZoomOut);
+              hotkey_slot("GalacticMapZoomOut") == hk::kGalacticMapZoomOut &&
+              hotkey_slot("CameraLevelHorizon") == hk::kCameraLevelHorizon &&
+              hotkey_slot("CameraFocusSelection") == hk::kCameraFocusSelection &&
+              hotkey_slot("SelectFighterWing") == hk::kSelectFighterWing &&
+              hotkey_slot("SelectBomberWing") == hk::kSelectBomberWing);
         HotkeyDispatcher disp;
         InputState in;
         std::vector<commands::EventData> cmds;
@@ -1513,7 +1517,15 @@ END
               d->get("IDC_PORT_TACTICAL_FOV_SLIDER")->range_max == 110 && d->get("IDC_EDIT_PORT_PAUSE")->text == U"Pause" &&
               d->get("IDC_EDIT_PORT_SCROLL_UP")->text == U"W" && d->get("IDC_PORT_QUEUE_MODIFIER")->selected == 0 &&
               d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_IN")->text == U"Mouse Wheel Up" &&
-              d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT")->text == U"Mouse Wheel Down");
+              d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT")->text == U"Mouse Wheel Down" &&
+              d->get("IDC_EDIT_PORT_LEVEL_HORIZON") && d->get("IDC_EDIT_PORT_LEVEL_HORIZON")->text == U"\\" &&
+              d->get("IDC_EDIT_PORT_FOCUS_SELECTION") && d->get("IDC_EDIT_PORT_FOCUS_SELECTION")->text == U"Ctrl + Space" &&
+              d->get("IDC_EDIT_PORT_FIGHTER_WING") && d->get("IDC_EDIT_PORT_FIGHTER_WING")->text == U"F2" &&
+              d->get("IDC_EDIT_PORT_BOMBER_WING") && d->get("IDC_EDIT_PORT_BOMBER_WING")->text == U"F3" &&
+              d->get("IDC_EDIT_PORT_FLEET_CREATE") && d->get("IDC_EDIT_PORT_FLEET_CREATE")->text == U"N" &&
+              d->get("IDC_EDIT_PORT_FLEET_UNGROUP") && d->get("IDC_EDIT_PORT_FLEET_UNGROUP")->text == U"U" &&
+              d->get("IDC_EDIT_PORT_FLEET_LOCK") && d->get("IDC_EDIT_PORT_FLEET_LOCK")->text == U"Y" &&
+              d->get("IDC_EDIT_PORT_FLEET_COHESION") && d->get("IDC_EDIT_PORT_FLEET_COHESION")->text == U"O");
         CHECK((d && d->get("IDC_PORT_QUEUE_MODIFIER")->items ==
                         std::vector<std::u32string>{U"Umschalt", U"Ctrl", U"Alt", U"None"}));  // the table lacks the others
         // #175: the fleet groups checkbox shows the setting; unticked here, so Accept reports it off.
@@ -1554,10 +1566,25 @@ END
         gz_out.keys_down.set(0x79);
         fe.update({}, gz_out, acts);
         CHECK(d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT")->text == U"F10");
-        // Defaults resets Galactic Map Zoom In / Out back to Mouse Wheel Up / Down (then re-apply our test changes).
+        // #1544: rebind Level Horizon (F7) and Fighter Wing (F4), verify Defaults resets them and Accept commits.
+        d->focus("IDC_EDIT_PORT_LEVEL_HORIZON");
+        InputFrame lh_key;
+        lh_key.keys_pressed.set(0x76);  // F7
+        lh_key.keys_down.set(0x76);
+        fe.update({}, lh_key, acts);
+        CHECK(d->get("IDC_EDIT_PORT_LEVEL_HORIZON")->text == U"F7");
+        d->focus("IDC_EDIT_PORT_FIGHTER_WING");
+        InputFrame fw_key;
+        fw_key.keys_pressed.set(0x73);  // F4
+        fw_key.keys_down.set(0x73);
+        fe.update({}, fw_key, acts);
+        CHECK(d->get("IDC_EDIT_PORT_FIGHTER_WING")->text == U"F4");
+        // Defaults resets Galactic Map Zoom In / Out, Level Horizon, and Fighter Wing back to defaults (then re-apply our test changes).
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortControlsDialog, "IDC_DEFAULTS_BUTTON")}, InputFrame{}, acts);
         CHECK(d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_IN")->text == U"Mouse Wheel Up" &&
-              d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT")->text == U"Mouse Wheel Down");
+              d->get("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT")->text == U"Mouse Wheel Down" &&
+              d->get("IDC_EDIT_PORT_LEVEL_HORIZON")->text == U"\\" &&
+              d->get("IDC_EDIT_PORT_FIGHTER_WING")->text == U"F2");
         // Re-apply test edits + wheel capture on Zoom In and F10 on Zoom Out, then Accept.
         d->set_selected("IDC_PORT_CAMERA_MODE", 1);
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortControlsDialog, "IDC_PORT_CAMERA_MODE", 1)},
@@ -1568,6 +1595,10 @@ END
         d->set_value("IDC_PORT_GALACTIC_FOV_SLIDER", 35);
         d->focus("IDC_EDIT_PORT_PAUSE");
         fe.update({}, kf, acts);
+        d->focus("IDC_EDIT_PORT_LEVEL_HORIZON");
+        fe.update({}, lh_key, acts);
+        d->focus("IDC_EDIT_PORT_FIGHTER_WING");
+        fe.update({}, fw_key, acts);
         d->focus("IDC_EDIT_PORT_GALACTIC_ZOOM_OUT");
         fe.update({}, gz_out, acts);
         // Wheel capture is restricted to Galactic Map Zoom In / Out (ignored on continuous held() slots like Scroll Up).
@@ -1591,7 +1622,11 @@ END
         CHECK(keys.binding(hk::kGalacticMapZoomIn).key == vk::kWheelUp &&
               binds.binding(Action::GalacticMapZoomIn, 0).key == vk::kWheelUp &&
               keys.binding(hk::kGalacticMapZoomOut).key == 0x79 &&
-              binds.binding(Action::GalacticMapZoomOut, 0).key == 0x79);
+              binds.binding(Action::GalacticMapZoomOut, 0).key == 0x79 &&
+              keys.binding(hk::kCameraLevelHorizon).key == 0x76 &&
+              binds.binding(Action::LevelHorizon, 0).key == 0x76 &&
+              binds.binding(Action::LevelHorizon, 1).key == 0 &&
+              keys.binding(hk::kSelectFighterWing).key == 0x73);
         CHECK(env.gui.find(kPortControlsDialog) == nullptr);
     }
     // #1522: neither Mods nor Benchmark is added to the main menu, even when kPortDialogExtensionsRc is applied and
