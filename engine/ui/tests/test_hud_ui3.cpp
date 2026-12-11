@@ -275,6 +275,23 @@ void test_tactical_controls() {
     CHECK(!beacon->disabled && !beacon_t->disabled && camera->selected);
     CHECK(!counter->hidden && counter->text == U"3");
     CHECK(!pop->hidden && pop->text == U"12/20" && !pop_icon->hidden);
+    {  // #1483 (0x316260 [H]): a pad entry stacks its type's reserves; past one it reads L"x%d", one shows no text
+        const auto keep = fr.providers.reinforcements;
+        fr.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
+            HudReinforcement r;
+            r.unit = 555;
+            r.count = 3;
+            out.push_back(r);
+        };
+        hud.build(fr, units, types);
+        const ButtonRuntime* r0 = state("r_0000");
+        CHECK(r0 && hud.stats().reinforcements == 1);
+        if (r0) CHECK(r0->text == U"x3");
+        fr.providers.reinforcements = keep;  // count 1: no text
+        hud.build(fr, units, types);
+        if (r0) CHECK(r0->text.empty());
+        hud.build(fr, units, types);
+    }
     fr.command_buttons.retreat_enabled = true;
     fr.command_buttons.retreat_dial = -1.0f;
     fr.command_buttons.reinforce_enabled = false;
