@@ -727,6 +727,7 @@ void App::add_holocron_chapter(const StoryDialogMeta& meta, size_t lines) {
     std::printf("holocron: chapter %d of %s added (%zu lines), tag %s%s%s\n", meta.chapter, meta.dialog.c_str(), lines, meta.tag.c_str(),
                 meta.popup ? ", popup" : "", meta.sfx ? ", sfx" : "");
     if (meta.popup) {
+        summary_auto_open_.disarm();
         summary_completed_ = false;
         summary_entry_ = meta.holocron_id;
         open_story_summary();
@@ -903,20 +904,16 @@ void App::galactic_screens() {
         story_page_ = -1;
     }
     if (story_summary_open_ && !ui_.gui.find(ui::dlg::kStorySummary)) story_summary_open_ = false;  // closed by Esc
-    // [port: Gabriel, 2026-11-13] a new campaign opens the mission holocron at its first chapter, once no story dialog,
-    // locked cinematic or battle prompt is up; a campaign that adds no chapter in its first 300 ticks never opens it.
-    if (summary_auto_open_) {
-        if (!holocron_chapters_.empty()) {
-            if (!story_summary_open_ && !story_controls_locked() && !ui_.gui.find(ui::dlg::kStory) && !choice_open_) {
-                summary_auto_open_ = false;
-                summary_completed_ = false;
-                summary_entry_ = 0;  // the newest row
-                open_story_summary();
-                std::printf("holocron: opened at campaign start\n");
-            }
-        } else if (session_->host().frame() > 300) {
-            summary_auto_open_ = false;
-        }
+    // [port: Gabriel, 2026-11-13; #1528] a new campaign opens the mission holocron at its first chapter, once no story
+    // dialog, locked cinematic/setup or battle prompt is up; a campaign that adds no chapter in its first 300 unlocked
+    // ticks never opens it.
+    const bool summary_blocked =
+        story_summary_open_ || story_controls_locked() || ui_.gui.find(ui::dlg::kStory) != nullptr || choice_open_;
+    if (summary_auto_open_.step(session_->host().frame(), !holocron_chapters_.empty(), summary_blocked)) {
+        summary_completed_ = false;
+        summary_entry_ = 0;  // the newest row
+        open_story_summary();
+        std::printf("holocron: opened at campaign start\n");
     }
     if (session_->battle_choice_pending() && !choice_open_)
         if (const galactic::ConflictInfo* c = session_->conflict_head()) open_battle_prompt(*g, *c);

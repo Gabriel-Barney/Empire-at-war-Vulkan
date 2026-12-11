@@ -1015,21 +1015,30 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
         t->units.push_back(unit);
         return true;
     }
-    // TaskForceClass.Get_AI_Power_Vs_Unit (L1_S4_REMAINING §2.12, tactical only): sum over the TF's units of the
-    // perception combat power x the power-versus weight (1 [port]: the TF context's WeightedTypeList table is not
-    // modelled) minus the target's power. The object form is answered by the binding (health terms).
+    // TaskForceClass.Get_AI_Power_Vs_Unit (L1_S4_REMAINING §2.12, tactical only; #1530): sum over the TF's units of
+    // perception combat power x contrast weight against the target (1.0 when no contrast row matches) minus target power.
     double ai_power_vs(const lua::AiArg& self, const lua::AiArg& other) override {
         TfRec* t = tf_rec(self.task_force);
         if (!t) return -1.0;
+        ObjectHandle target = other.object;
+        if (!target && other.target >= 0) target = target_object(other.target);
+        const PerceptionObject* to = target && store.alive(target) ? object(id_of(target)) : nullptr;
+        const PerceptionType* tb = to ? w.type_of(*to) : nullptr;
+        const galactic::ContrastTable* ct = tb ? battle().contrast() : nullptr;
         double sum = 0.0;
         for (const ObjectHandle h : t->units) {
             const PerceptionObject* o = store.alive(h) ? object(id_of(h)) : nullptr;
-            if (o) sum += static_cast<double>(o->combat_power);
+            if (!o) continue;
+            double weight = 1.0;
+            if (ct && tb) {
+                if (const PerceptionType* ta = w.type_of(*o)) {
+                    if (const std::optional<float> cw = tactical::contrast_weight_against(*ct, ta->name, ta->category, tb->category))
+                        weight = static_cast<double>(*cw);
+                }
+            }
+            sum += static_cast<double>(o->combat_power) * weight;
         }
-        ObjectHandle target = other.object;
-        if (!target && other.target >= 0) target = target_object(other.target);
-        if (const PerceptionObject* o = target && store.alive(target) ? object(id_of(target)) : nullptr)
-            sum -= static_cast<double>(o->combat_power);
+        if (to) sum -= static_cast<double>(to->combat_power);
         return sum;
     }
     // GameObjectWrapper.Explore_Area(target) (§2.3): an ExploreAreaBlockStatus over the one unit: a move to the
@@ -1847,6 +1856,9 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
     if (step.run_service) {
         vm.service_threads();
         lua::set_number_global(vm, "LastService", p.sched.last_service);
+        // #1530: refresh ServiceRate / UnitServiceRate if FreeStoreService() updated them at runtime.
+        if (!lua::global_is_nil(vm, "ServiceRate")) p.sched.service_rate = lua::global_number(vm, "ServiceRate", 0.0);
+        if (!lua::global_is_nil(vm, "UnitServiceRate")) p.sched.unit_service_rate = lua::global_number(vm, "UnitServiceRate", 0.0);
     }
     if (step.run_unit_service) {
         if (cfg.amortize_ai && step.units.size() > 16) {
@@ -4778,8 +4790,8 @@ bool TacticalAiWorld::start(std::vector<std::string>* diagnostics) {
         // both tactical modes (retail Geonosis keeps its first build plan when a Build_Refinery_Space goal outranks it;
         // the land and space goal systems share Resolve).
         gcfg.reaccept_old_candidates = true;
-        // skai t15 (SKAI_T15_TARGET_CHOICE Q3 [H]): a failed re-evaluation keeps the incumbent's desire; land only for now [port].
-        gcfg.keep_desire_on_failed_eval = w.cfg.mode == TacticalMode::Land;
+        // skai t15 (SKAI_T15_TARGET_CHOICE Q3 [H]) / #1530: a failed re-evaluation keeps the incumbent's desire in both land and space.
+        gcfg.keep_desire_on_failed_eval = true;
         // bkx1 t01 (BKX1_CADENCE_RE §1 / §3 [H]): the battle goal systems run the galactic cadence (Service 0x6cacd0,
         // Init 0x6ca1f0): the first quota seeded from sources x max(1, targets), each slice ends at the quota.
         gcfg.retail_cadence = w.cfg.retail_cadence;

@@ -912,4 +912,25 @@ std::u32string changed_hands_text(std::u32string_view fmt, std::u32string_view p
     return out;
 }
 
+bool HolocronAutoOpen::step(uint64_t sim_frame, bool has_chapter, bool blocked) {
+    if (!armed) return false;
+    if (has_chapter) {
+        if (!blocked) {
+            disarm();
+            return true;
+        }
+        return false;
+    }
+    uint64_t delta = 0;
+    if (have_frame && sim_frame > last_sim_frame) delta = sim_frame - last_sim_frame;
+    last_sim_frame = sim_frame;
+    have_frame = true;
+    if (!blocked) {
+        const uint64_t rem = kMaxUnlockedFrames - unlocked_frames;
+        unlocked_frames += static_cast<uint32_t>(delta < rem ? delta : rem);
+        if (unlocked_frames >= kMaxUnlockedFrames) disarm();
+    }
+    return false;
+}
+
 }  // namespace alamo::game

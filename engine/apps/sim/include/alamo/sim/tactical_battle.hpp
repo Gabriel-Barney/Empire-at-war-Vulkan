@@ -610,6 +610,9 @@ public:
     bool ai_fighter(objects::ObjectId id) const;  // a space unit on the fighter locomotor
     // the AI's object follow re-path (A1_READINGS §33.4): the units to the object's position tp, no destination check
     void ai_follow_move(TacticalMode& mode, const std::vector<objects::ObjectId>& units, Vec3 tp, float threat, SimRng& rng);
+    // #1529 [port]: true when a mobile, unlocked space ship is outside its effective attack range of `target_pos`;
+    // sets `moving_out` to whether the ship currently has an active movement goal.
+    bool space_attack_chase_needed(const objects::ObjectStore& st, objects::ObjectId unit_id, Vec3 target_pos, bool& moving_out) const;
     // a land guard follow that lost its object near the movers (FIGHTER_FLYING §4.11 C 3): a position guard of the
     // movers' units at `at_point`
     void ai_guard_drop(TacticalMode& mode, const std::vector<objects::ObjectId>& movers, ::alamo::tactical::movement::V2 at_point,

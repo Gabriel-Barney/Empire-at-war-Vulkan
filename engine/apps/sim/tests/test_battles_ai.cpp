@@ -15,6 +15,8 @@ int main(int argc, char** argv) {
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     std::printf("OI host: BattleAi MoveToObject, hijack_unit, AI Change_Owner\n");
     test_battle_ai_orders(*d);
+    std::printf("#1529: space defender Attack_Target follows moving enemy and respects Stop hold\n");
+    test_space_defender_attack_follow(*d);
     std::printf("refixf t02: SPACE_OBSTACLE station as a static entry, per-unit Lua orders as one group move\n");
     test_space_obstacle_orders();
     test_neutral_attack_move();  // S7 t29 / t30

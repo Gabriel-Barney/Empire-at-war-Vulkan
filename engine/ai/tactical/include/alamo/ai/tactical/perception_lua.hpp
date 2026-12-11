@@ -57,7 +57,11 @@ std::optional<Vec3f> project_by_unit_range(const PerceptionWorld& w, const Perce
 
 // ---- unit.Is_Good_Against(x) (0x57bb60) [H, A2L_T03_RE_ANSWERS Q6.4] ----------------------------------
 // For every category bit of x's type (low to high), the AI weight 0x5f1f90 (ContrastTable::ai_weight) of the
-// caller's type in the row whose enemy key is exactly that bit (no row: 0); true iff the maximum is > 1.0.
+// caller's type in the row whose enemy key is exactly that bit; std::nullopt when no row matches any target bit
+// (distinct from an explicit 0.0f row weight).
+std::optional<float> contrast_weight_against(const galactic::ContrastTable& contrast, std::string_view caller_type_name,
+                                             uint64_t caller_categories, uint64_t target_categories);
+// True iff contrast_weight_against(...) has a value > 1.0f.
 bool is_good_against(const galactic::ContrastTable& contrast, std::string_view caller_type_name, uint64_t caller_categories,
                      uint64_t target_categories);
 

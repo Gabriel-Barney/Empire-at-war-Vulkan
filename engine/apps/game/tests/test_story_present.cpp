@@ -735,6 +735,48 @@ void first_reward_test() {
     CHECK(game::story_first_reward(true, 0) == 0);
 }
 
+// #1528: campaign-start Mission Holocron auto-open does not expire while setup holds LOCK_CONTROLS or a story dialog.
+void holocron_auto_open_test() {
+    alamo::test::section("holocron auto-open (#1528)");
+    // TR Progressive GC: LOCK_CONTROLS from frame 2..357, welcome chapter arrives at frame 338, unlocks at 358.
+    game::HolocronAutoOpen a;
+    a.arm();
+    for (uint64_t f = 0; f <= 337; ++f) CHECK(!a.step(f, false, true));
+    CHECK(a.armed && a.unlocked_frames == 0);
+    for (uint64_t f = 338; f <= 357; ++f) CHECK(!a.step(f, true, true));
+    CHECK(a.armed);
+    CHECK(a.step(358, true, false));
+    CHECK(!a.armed);
+    CHECK(!a.step(359, true, false));
+
+    // Chapter arriving shortly after controls unlock (within 300 unlocked frames) still auto-opens.
+    game::HolocronAutoOpen b;
+    b.arm();
+    for (uint64_t f = 0; f <= 400; ++f) CHECK(!b.step(f, false, true));
+    for (uint64_t f = 401; f <= 550; ++f) CHECK(!b.step(f, false, false));
+    CHECK(b.armed && b.unlocked_frames == 150);
+    CHECK(b.step(551, true, false));
+    CHECK(!b.armed);
+
+    // Campaign with no opening chapter expires after 300 unlocked sim frames and never opens.
+    game::HolocronAutoOpen c;
+    c.arm();
+    for (uint64_t f = 0; f <= 350; ++f) CHECK(!c.step(f, false, true));
+    for (uint64_t f = 351; f <= 649; ++f) {
+        CHECK(!c.step(f, false, false));
+        CHECK(c.armed);
+    }
+    CHECK(!c.step(650, false, false));
+    CHECK(!c.armed);
+    CHECK(!c.step(651, true, false));
+
+    // Disarming (e.g. a Story_Dialog_Popup=True chapter opened the summary directly) prevents double-open.
+    game::HolocronAutoOpen d;
+    d.arm();
+    d.disarm();
+    CHECK(!d.step(10, true, false));
+}
+
 }  // namespace
 
 int main() {
@@ -751,5 +793,6 @@ int main() {
     cinematic_text_test();  // #1105
     any_plot_test();        // #1044
     first_reward_test();    // #1385
+    holocron_auto_open_test();  // #1528
     return alamo::test::report("alamo_game_story_present_tests");
 }
