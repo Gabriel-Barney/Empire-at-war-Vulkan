@@ -328,17 +328,37 @@ fn load_catalog(settings: &crate::config::Settings) -> (SteamInfo, Vec<ModInfo>,
     }
 }
 
+/// Picks the `alamo_game.exe` to use on startup:
+/// 1. `--game-exe <path>` on the command line, if given.
+/// 2. A sibling `alamo_game.exe` sitting next to `command-center.exe`, if present (so opening
+///    `build\bin\command-center.exe` or a packaged test build always runs that folder's build
+///    instead of a stale path remembered in `config.json`).
+/// 3. Otherwise, the saved `settings.game_exe`.
+fn startup_game_exe(
+    cli_game_exe: Option<&Path>,
+    current_exe: Option<&Path>,
+    saved: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(p) = cli_game_exe {
+        return Some(p.to_path_buf());
+    }
+    if let Some(p) = current_exe.and_then(|e| e.parent().map(|d| d.join("alamo_game.exe"))) {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    saved.map(Path::to_path_buf)
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, mut cfg: Config, cli: Cli) -> Self {
         theme::install(&cc.egui_ctx);
-        // First run: pick up a game build sitting next to the launcher.
-        if cfg.settings.game_exe.is_none() {
-            if let Some(p) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("alamo_game.exe"))) {
-                if p.is_file() {
-                    cfg.settings.game_exe = Some(p);
-                }
-            }
-        }
+        let self_exe = std::env::current_exe().ok();
+        cfg.settings.game_exe = startup_game_exe(
+            cli.game_exe.as_deref(),
+            self_exe.as_deref(),
+            cfg.settings.game_exe.as_deref(),
+        );
         // the install and the mods come from the port's own check (alamo_mod_check --list), not a scan here.
         let (steam, mods, mod_check, catalog_error) = load_catalog(&cfg.settings);
 
@@ -1892,5 +1912,38 @@ mod tests {
             assert!(left.width() >= 0.0 && right.width() >= -0.001);
             assert!((left.width() - right.width()).abs() < 1.0);
         }
+    }
+
+    #[test]
+    fn startup_game_exe_prefers_cli_then_sibling_then_saved() {
+        let dir = std::env::temp_dir().join(format!("cc_startup_game_exe_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let launcher_exe = dir.join("command-center.exe");
+        let sibling_game = dir.join("alamo_game.exe");
+        let saved_game = PathBuf::from(r"C:\old-package\alamo_game.exe");
+        let cli_game = PathBuf::from(r"E:\custom\alamo_game.exe");
+
+        // Without a sibling alamo_game.exe, the saved path is kept.
+        assert_eq!(
+            startup_game_exe(None, Some(&launcher_exe), Some(&saved_game)),
+            Some(saved_game.clone())
+        );
+        assert_eq!(startup_game_exe(None, Some(&launcher_exe), None), None);
+
+        // Once alamo_game.exe sits beside command-center.exe, it beats a stale saved path.
+        std::fs::write(&sibling_game, b"").unwrap();
+        assert_eq!(
+            startup_game_exe(None, Some(&launcher_exe), Some(&saved_game)),
+            Some(sibling_game.clone())
+        );
+
+        // An explicit --game-exe beats both the sibling and the saved path.
+        assert_eq!(
+            startup_game_exe(Some(&cli_game), Some(&launcher_exe), Some(&saved_game)),
+            Some(cli_game)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

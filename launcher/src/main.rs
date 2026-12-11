@@ -36,10 +36,21 @@ pub struct Cli {
     pub profile: Option<String>,
     /// `--launch`: start the game as soon as the window is up.
     pub launch: bool,
+    /// `--game-exe <path>`: use this `alamo_game.exe` instead of the remembered or sibling one.
+    pub game_exe: Option<std::path::PathBuf>,
 }
 
-/// Reads `--profile <name>` (or `--profile=<name>`) and `--launch`. Anything else is left
-/// alone, so an old shortcut with a flag this build doesn't know still opens the launcher.
+fn is_known_flag(arg: &str) -> bool {
+    arg == "--launch"
+        || arg == "--profile"
+        || arg.starts_with("--profile=")
+        || arg == "--game-exe"
+        || arg.starts_with("--game-exe=")
+}
+
+/// Reads `--profile <name>` (or `--profile=<name>`), `--game-exe <path>` (or `--game-exe=<path>`),
+/// and `--launch`. Anything else is left alone, so an old shortcut with a flag this build doesn't
+/// know still opens the launcher.
 pub fn parse_cli(args: &[String]) -> Cli {
     let mut cli = Cli::default();
     let mut args = args.iter().peekable();
@@ -47,15 +58,25 @@ pub fn parse_cli(args: &[String]) -> Cli {
         if arg == "--launch" {
             cli.launch = true;
         } else if arg == "--profile" {
-            // `--profile --launch` has no name; don't swallow the flag as one.
-            if args.peek().is_some_and(|next| *next != "--launch") {
+            // `--profile --launch` has no name; don't swallow another flag as one.
+            if args.peek().is_some_and(|next| !is_known_flag(next)) {
                 cli.profile = args.next().cloned();
             }
         } else if let Some(name) = arg.strip_prefix("--profile=") {
             cli.profile = Some(name.to_owned());
+        } else if arg == "--game-exe" {
+            if args.peek().is_some_and(|next| !is_known_flag(next)) {
+                cli.game_exe = args.next().map(std::path::PathBuf::from);
+            }
+        } else if let Some(path) = arg.strip_prefix("--game-exe=") {
+            cli.game_exe = Some(std::path::PathBuf::from(path));
         }
     }
     cli.profile = cli.profile.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
+    cli.game_exe = cli.game_exe.and_then(|p| {
+        let trimmed = p.to_string_lossy().trim().to_owned();
+        (!trimmed.is_empty()).then(|| std::path::PathBuf::from(trimmed))
+    });
     cli
 }
 
@@ -138,24 +159,49 @@ mod tests {
     #[test]
     fn cli_reads_profile_and_launch() {
         assert_eq!(cli(&[]), Cli::default());
-        assert_eq!(cli(&["--launch"]), Cli { profile: None, launch: true });
+        assert_eq!(cli(&["--launch"]), Cli { profile: None, launch: true, game_exe: None });
         assert_eq!(
             cli(&["--profile", "Thrawn's Revenge", "--launch"]),
-            Cli { profile: Some("Thrawn's Revenge".into()), launch: true }
+            Cli { profile: Some("Thrawn's Revenge".into()), launch: true, game_exe: None }
         );
         // Order doesn't matter, and the = form works too.
-        assert_eq!(cli(&["--launch", "--profile=Vanilla"]), Cli { profile: Some("Vanilla".into()), launch: true });
-        assert_eq!(cli(&["--profile", " 3 "]), Cli { profile: Some("3".into()), launch: false });
+        assert_eq!(
+            cli(&["--launch", "--profile=Vanilla"]),
+            Cli { profile: Some("Vanilla".into()), launch: true, game_exe: None }
+        );
+        assert_eq!(
+            cli(&["--profile", " 3 "]),
+            Cli { profile: Some("3".into()), launch: false, game_exe: None }
+        );
         // A missing or empty name is no profile, and never eats --launch.
         assert_eq!(cli(&["--profile"]), Cli::default());
-        assert_eq!(cli(&["--profile", "--launch"]), Cli { profile: None, launch: true });
-        assert_eq!(cli(&["--profile=", "--launch"]), Cli { profile: None, launch: true });
+        assert_eq!(cli(&["--profile", "--launch"]), Cli { profile: None, launch: true, game_exe: None });
+        assert_eq!(cli(&["--profile=", "--launch"]), Cli { profile: None, launch: true, game_exe: None });
         assert_eq!(cli(&["--profile", "  "]), Cli::default());
         // Unknown arguments are ignored; the last --profile wins.
         assert_eq!(
             cli(&["--verbose", "--profile", "A", "x", "--profile", "B"]),
-            Cli { profile: Some("B".into()), launch: false }
+            Cli { profile: Some("B".into()), launch: false, game_exe: None }
         );
+        // --game-exe works in both forms and doesn't swallow another flag.
+        assert_eq!(
+            cli(&["--game-exe", r"E:\repo\build\bin\alamo_game.exe", "--launch"]),
+            Cli {
+                profile: None,
+                launch: true,
+                game_exe: Some(std::path::PathBuf::from(r"E:\repo\build\bin\alamo_game.exe")),
+            }
+        );
+        assert_eq!(
+            cli(&[r"--game-exe=E:\repo\build\bin\alamo_game.exe"]),
+            Cli {
+                profile: None,
+                launch: false,
+                game_exe: Some(std::path::PathBuf::from(r"E:\repo\build\bin\alamo_game.exe")),
+            }
+        );
+        assert_eq!(cli(&["--game-exe", "--launch"]), Cli { profile: None, launch: true, game_exe: None });
+        assert_eq!(cli(&["--game-exe="]), Cli::default());
         // The retired Steam helper's argument (old shortcuts, scripts) opens the launcher.
         assert_eq!(cli(&["--steam-workshop-helper"]), Cli::default());
     }
