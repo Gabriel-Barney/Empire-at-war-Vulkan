@@ -403,7 +403,7 @@ void test_planet_info() {
     const Row rows[] = {
         {PI::StarbaseLevel, 0x2, true, 1},         {PI::GroundBaseLevel, 0x4, true, 2},
         {PI::FleetContents, 0x40, true, 1},        {PI::FleetPresence, 0x30, true, 1},
-        {PI::NumFleets, 0x20, true, 1},            {PI::GroundCompanyContents, 0x100, true, 2},
+        {PI::NumFleets, 0x10060, true, 1},         {PI::GroundCompanyContents, 0x100, true, 2},
         {PI::NumGroundCompanies, 0x180, true, 2},  {PI::MostPowerfulShip, 0x10000, false, 1},
         {PI::SpecialStructures, 0x200, true, 3},   {PI::PoliticalControl, 0xC00, true, 0},
         {PI::CreditIncome, 0x8008, false, 0},      {PI::CreditIncomeBreakdown, 0x8000, false, 0},
@@ -424,6 +424,17 @@ void test_planet_info() {
         for (const Row& r : rows) CHECK(s.can_see_planet_info(pEmp, rC, r.q) == ((r.bits & bit) != 0));
     }
     CHECK(s.can_see_starbase_info(pEmp, rC) == false);  // last bit 0x40000
+    {
+        // NumFleets (0x50b5a0): with none of its bits, a unit of category "Super" (0x375270) in orbit still shows the
+        // fleets; Fleet_Presence alone (the Rebel default 0x11) does not.
+        const auto w2 = std::make_unique<World>();
+        GalacticSim& s2 = w2->sim;
+        CHECK(s2.add_visibility_modifier(rC, pEmp, k, kVisFleetPresence, -1.0f));
+        CHECK(static_cast<bool>(s2.spawn_unit(pReb, rC, tFrigate)));
+        CHECK(s2.can_see_planet_info(pEmp, rC, PI::FleetPresence) && !s2.can_see_planet_info(pEmp, rC, PI::NumFleets));
+        w2->rules.types[tFrigate].super = true;
+        CHECK(s2.can_see_planet_info(pEmp, rC, PI::NumFleets) && !s2.can_see_planet_info(pEmp, rC, PI::FleetContents));
+    }
     CHECK(s.add_visibility_modifier(rC, pEmp, k, kVisStarbaseLevel, -1.0f) && s.can_see_starbase_info(pEmp, rC) &&
           !s.can_see_groundbase_info(pEmp, rC));
     // Stealth gates: a Rebel starbase and ground structure at C, both flags on; the Empire has Maximum there.

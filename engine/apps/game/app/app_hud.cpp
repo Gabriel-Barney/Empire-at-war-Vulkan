@@ -130,7 +130,7 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
     using PI = galactic::GalacticSim::PlanetInfo;
     const int32_t me = local_player();
     auto see = [&](PI what) { return g.can_see_planet_info_masked(me, row, what, vis_mask); };
-    const bool fleet_presence = see(PI::FleetPresence), fleet_contents = see(PI::FleetContents);
+    const bool fleet_contents = see(PI::FleetContents);
     const bool ground_count = see(PI::NumGroundCompanies), ground_contents = see(PI::GroundCompanyContents);
     const bool num_fleets = see(PI::NumFleets), most_powerful = see(PI::MostPowerfulShip);
     auto friendly = [&](int32_t owner) { return me >= 0 && owner >= 0 && g.allied(me, owner); };
@@ -182,9 +182,7 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
     }
     out.orbit_local = ui::galactic_orbit_local(me, g.orbit_controller(row), foreign_visible);
     const galactic::ConflictManager* cm = session_ && session_->battles() ? &session_->battles()->conflicts() : nullptr;
-    // Other players' fleets without NumFleets: one merged stack per owner (owner order) so the fleet count stays hidden.
     struct Merged { std::vector<objects::ObjectHandle> live; bool all_stealth = true; uint32_t fleet = 0; };
-    std::map<int32_t, Merged> merged;
     auto push_stack = [&](int32_t owner, bool own, const std::vector<objects::ObjectHandle>& live, bool all_stealth, uint32_t fleet,
                           int32_t orbit_slot, std::string_view name = {}) {
         const bool contents = own || fleet_contents;
@@ -247,7 +245,9 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
             }
             continue;
         }
-        if (!own && !fleet_presence) continue;
+        // GALAXY_MAP_PRESENTATION 1.3 (0x3eb680): another player's fleet shows only where the planet passes NumFleets
+        // (0x50b5a0), not Fleet_Presence: the Rebel default 0x11 alone shows none (retail TR: no Imperial stacks).
+        if (!own && !num_fleets) continue;
         std::vector<objects::ObjectHandle> live;
         bool all_stealth = true;
         for (const objects::ObjectHandle m : fl.contents)
@@ -257,13 +257,6 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
             }
         if (live.empty() || (!own && all_stealth)) continue;
         const uint32_t fleet = st.alive(fl.object) ? static_cast<uint32_t>(st.id(fl.object)) : 0u;
-        if (!own && !num_fleets) {
-            Merged& m = merged[fl.owner];
-            m.live.insert(m.live.end(), live.begin(), live.end());
-            m.all_stealth = m.all_stealth && all_stealth;
-            if (m.fleet == 0) m.fleet = fleet;
-            continue;
-        }
         // [port] #157: an own fleet's name (names are the player's own; other players' fleets show none)
         push_stack(fl.owner, own, live, all_stealth, fleet, fl.slot, fl.owner == me ? displayed_object_name(g, fl.object) : std::string_view{});
     }
@@ -274,7 +267,6 @@ void App::planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::Gala
         for (const uint32_t f : out.stacks.back().merged_fleets)
             out.stacks.back().selected = out.stacks.back().selected || (!orders_.selection().empty() && orders_.selection().front() == f);
     }
-    for (const auto& [owner, m] : merged) push_stack(owner, false, m.live, m.all_stealth, m.fleet, -1);
     for (const auto& [owner, n] : land) {
         ui::GalacticPlanetStack s;
         s.faction = std::max(0, galactic_faction_icon(g, owner));

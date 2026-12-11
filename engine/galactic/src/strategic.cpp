@@ -388,7 +388,7 @@ constexpr InfoQuery kInfoQueries[] = {
     {true, kGateGround, 0x4},            // GroundBaseLevel 0x50b840 (+ fallback)
     {true, kGateStarbase, 0x40},         // FleetContents 0x50b3f0
     {true, kGateStarbase, 0x10 | 0x20},  // FleetPresence 0x50b4c0 (0x10, or NumFleets)
-    {true, kGateStarbase, 0x20},         // NumFleets 0x50b5a0 (rest not traced)
+    {true, kGateStarbase, 0x20 | 0x10000},  // NumFleets 0x50b5a0 (+ Super unit in orbit, + FleetContents)
     {true, kGateGround, 0x100},          // GroundCompanyContents 0x50b970
     {true, kGateGround, 0x80 | 0x100},   // NumGroundCompanies 0x50ba40
     {false, kGateStarbase, 0x10000},     // MostPowerfulShip 0x50bb10
@@ -424,6 +424,19 @@ bool GalacticSim::can_see_planet_info_masked(int32_t player, PlanetIndex planet,
         if (go != kNoPlayer && !allied(player, go)) return false;
     }
     if ((vis_mask & q.bits) != 0) return true;  // 3. (0x50c550)
+    // NumFleets fallback (0x50b5a0): a unit of category "Super" (0x375270, TypeInfo::super) in any orbiting fleet, else
+    // FleetContents (0x50b3f0).
+    if (what == PlanetInfo::NumFleets) {
+        for (const uint32_t f : p.orbit) {
+            if (f >= fleets_.size() || !fleets_[f].alive) continue;
+            for (const ObjectHandle m : fleets_[f].contents)
+                if (store_->alive(m)) {
+                    const auto t = static_cast<size_t>(store_->type(m));
+                    if (t < rules_->types.size() && rules_->types[t].super) return true;
+                }
+        }
+        return can_see_planet_info_masked(player, planet, PlanetInfo::FleetContents, vis_mask);
+    }
     // Base-level fallback (0x50c420 / 0x50b840): allied with the base owner, or Minimum_Visible_Base_Level (+0x20ac, #727 [H]) <= the base level.
     if (what == PlanetInfo::StarbaseLevel || what == PlanetInfo::GroundBaseLevel) {
         const bool sb = what == PlanetInfo::StarbaseLevel;
