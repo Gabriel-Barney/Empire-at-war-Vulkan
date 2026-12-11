@@ -868,8 +868,7 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
                 l.event = std::string(ev);
                 game_->object_sfx(static_cast<uint64_t>(id), ev, store.position(h));
                 if (!special_ability_loop_on_target(k)) continue;
-                const ta::UnitAbilityRecord* rec = rv.ability_record(id, k);
-                const ta::ObjectId tg = rec ? rv.special_target(id, rec->gui_name_crc) : ta::kNoObject;
+                const ta::ObjectId tg = rv.ability_target(id, k);
                 if (tg == ta::kNoObject) continue;
                 const objects::ObjectHandle th = store.find(static_cast<objects::ObjectId>(tg));
                 if (!store.alive(th)) continue;

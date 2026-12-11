@@ -52,13 +52,6 @@ struct Scene {
         view.enemies = {{kMe, kEnemy}};
         view.unit(10).can_attack = true;
         view.unit(11).movable = true;
-        CHECK(!view.movement(10));
-        CHECK(view.movement(11) && view.movement(11)->speed == 0.0f);
-        CHECK(!view.ability_record(10, 1));
-        const uint32_t users[] = {10};
-        view.bribe_costs[20] = 125.0f;
-        CHECK(view.bribe_cost(users, 20) == 125.0f);
-        CHECK(view.bribe_cost(users, 11) == 0.0f);
         view.unit(20).can_attack = true;
         view.unit(20).movable = true;
         v.local_player = kMe;
@@ -391,7 +384,10 @@ void tech_row() {
     CHECK(game::tactical_tech_shown(4, false, false) == 4);
 }
 
+void battle_view_queries();
+
 int main() {
+    battle_view_queries();
     tech_row();
     diplomacy();
     order_buttons();

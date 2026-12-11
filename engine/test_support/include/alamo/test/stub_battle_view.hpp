@@ -189,6 +189,15 @@ public:
     }
     const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId) const override { return nullptr; }
     const tactical::abilities::AbilitySystem* ability_system() const override { return nullptr; }
+    std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const override {
+        if (!has_ability(id, type)) return std::nullopt;
+        tactical::abilities::AbilityDisplay state;
+        state.active = u(id)->active.count(type) != 0;
+        state.autofire = ability_autofire(id, type);
+        state.enabled = true;
+        if (const auto* record = ability_record(id, type)) state.set_text(*record);
+        return state;
+    }
     void sidebar_feed(int32_t p, SidebarFeed& out) const override { out = get(p).sidebar; }
     float garrison_respawn(int32_t p) const override { return get(p).garrison_respawn; }
     std::vector<Reserve> reserves(int32_t p) const override { return get(p).reserves; }

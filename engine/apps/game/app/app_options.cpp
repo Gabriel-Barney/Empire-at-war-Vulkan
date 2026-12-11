@@ -99,8 +99,7 @@ void App::queue_default_autofire(std::vector<commands::EventData>& cmds) {
         std::vector<uint32_t> ids;
         for (const uint32_t id : fresh) {
             const auto oid = static_cast<tactical::abilities::ObjectId>(id);
-            if (!rv.has_ability(oid, type) || rv.ability_autofire(oid, type)) continue;
-            if (const tactical::abilities::UnitAbilityRecord* r = rv.ability_record(oid, type); r && r->supports_autofire) ids.push_back(id);
+            if (rv.can_enable_autofire(oid, type)) ids.push_back(id);
         }
         for (size_t at = 0; at < ids.size(); at += ui::OrderTranslator::kMaxSelect) {
             const size_t n = std::min(ids.size() - at, ui::OrderTranslator::kMaxSelect);

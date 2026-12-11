@@ -30,6 +30,9 @@ const tactical::abilities::SpecialAbilityDesc* LiveBattleReadView::spent_flame(O
     return b_->abilities().spent_flame(id);
 }
 const tactical::abilities::AbilitySystem* LiveBattleReadView::ability_system() const { return &b_->abilities(); }
+std::optional<tactical::abilities::AbilityDisplay> LiveBattleReadView::ability_display(ObjectId id, uint8_t type) const {
+    return tactical::abilities::ability_display(b_->abilities(), id, type, frame());
+}
 
 void LiveBattleReadView::sidebar_feed(int32_t player, SidebarFeed& out) const { b_->sidebar_feed(player, out); }
 float LiveBattleReadView::garrison_respawn(int32_t player) const { return b_->garrison_respawn(player); }

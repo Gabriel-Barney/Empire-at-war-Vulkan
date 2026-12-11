@@ -22,9 +22,9 @@
 #include "alamo/ui/hud_components.hpp"
 #include "alamo/ui/tactical_hud.hpp"
 
-namespace alamo::tactical::abilities {
-class AbilitySystem;
-}
+#ifdef ALAMO_UI_HAVE_ABILITIES
+#include "alamo/tactical/abilities/ability_display.hpp"
+#endif
 
 namespace alamo::ui {
 
@@ -32,16 +32,13 @@ namespace alamo::ui {
 std::string ability_icon(uint8_t ability_type);
 
 #ifdef ALAMO_UI_HAVE_ABILITIES
-// One group's abilities at sim frame `frame` (call between ticks: const reads of the sim, like the P1 picking contract).
-void abilities_from_s9(const tactical::abilities::AbilitySystem& system, const SelectedGroup& group, uint32_t frame,
-                       std::vector<HudAbility>& out);
-// HudProviders::abilities over `system` at the frame `frame()` returns. The references must outlive the provider.
-std::function<void(const SelectedGroup&, std::vector<HudAbility>&)> s9_ability_provider(
-    const tactical::abilities::AbilitySystem& system, std::function<uint32_t()> frame);
+// Query only between ticks. The provider retains the query for the frame.
+using AbilityQuery = std::function<std::optional<tactical::abilities::AbilityDisplay>(int32_t, uint8_t)>;
+void group_abilities(const AbilityQuery& query, const SelectedGroup& group, std::vector<HudAbility>& out);
 // #476 st_ability_icon (TACTICAL_COMMANDBAR_COMPONENTS.md, 0x2e7fd0 [H]): HudUnit::ability_icon of one unit - for its
 // ability slots 0 and 1, the HudAbility icon when that ability is active and not recharging (retail state 2), else "".
-// [port] slot = the unit's command-bar button order (abilities_from_s9: ascending ability type), not its XML slot order.
-void overhead_ability_icons(const tactical::abilities::AbilitySystem& system, uint32_t unit, uint32_t frame,
+// [port] slot = the unit's command-bar button order (group_abilities: ascending ability type), not its XML slot order.
+void overhead_ability_icons(const AbilityQuery& query, uint32_t unit,
                             std::string (&out)[2]);
 #endif
 

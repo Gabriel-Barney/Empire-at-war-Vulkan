@@ -1488,8 +1488,11 @@ void App::build_tactical_hud() {
     }
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // Command bar ability buttons (special_button_NN) of the selection: S9 read-only queries between ticks.
-    if (const sim::TacticalBattle* b = battle())
-        hf.providers.abilities = ui::s9_ability_provider(*sim::LiveBattleReadView(*b).ability_system(), [b] { return b->frame(); });
+    if (const sim::TacticalBattle* b = battle()) {
+        hf.providers.abilities = [rv = sim::LiveBattleReadView(*b)](const ui::SelectedGroup& group, std::vector<ui::HudAbility>& out) {
+            ui::group_abilities([&rv](int32_t id, uint8_t type) { return rv.ability_display(id, type); }, group, out);
+        };
+    }
 #endif
     hf.hardpoints = hud_hardpoints_;
     hf.reticles = &reticles_;

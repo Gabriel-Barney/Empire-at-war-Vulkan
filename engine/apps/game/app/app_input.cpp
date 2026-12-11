@@ -1366,9 +1366,9 @@ void App::battle_input() {
         const int32_t me = local_player();
         const uint32_t user = targeting_.picks().ability().users().front();
         const objects::ObjectHandle uh = tm->primary().find(static_cast<objects::ObjectId>(user));
-        const tactical::abilities::UnitAbilityRecord* rec =
-            sim::LiveBattleReadView(*rb).ability_record(static_cast<objects::ObjectId>(user), targeting_.picks().ability().ability_type());
-        if (g && me >= 0 && static_cast<size_t>(me) < g->players().size() && rec && tm->primary().alive(uh)) {
+        const auto radii = sim::LiveBattleReadView(*rb).ability_radii(
+            static_cast<objects::ObjectId>(user), targeting_.picks().ability().ability_type());
+        if (g && me >= 0 && static_cast<size_t>(me) < g->players().size() && radii && tm->primary().alive(uh)) {
             const uint32_t fi = g->players()[static_cast<size_t>(me)].faction;
             if (fi < g->rules().factions.size()) {
                 ui::Vec3 gp{};
@@ -1385,7 +1385,7 @@ void App::battle_input() {
                 }
                 const auto up = tm->primary().position(uh);
                 for (const game::AbilityRing& r : game::ability_rings(game::ability_ring_style(g->rules().factions[fi]),
-                                                                      rec->effective_radius, rec->area_effect_decal_distance,
+                                                                      radii->effective, radii->decal,
                                                                       {up.x, up.y, up.z}, have, gp)) {
                     render::JamBlob b;
                     b.center = {r.center.x, r.center.y, r.center.z};
@@ -1519,14 +1519,15 @@ void App::battle_input() {
             }
 #ifdef ALAMO_UI_HAVE_ABILITIES
             const std::vector<uint32_t> sel = orders_.selection();
-            const tactical::abilities::AbilitySystem* as = sim::LiveBattleReadView(*sb).ability_system();
-            if (hit && order_input && as && std::find(sel.begin(), sel.end(), static_cast<uint32_t>(hit->id)) != sel.end()) {
+            if (hit && order_input && std::find(sel.begin(), sel.end(), static_cast<uint32_t>(hit->id)) != sel.end()) {
                 const objects::ObjectHandle ph = tm->primary().find(static_cast<objects::ObjectId>(hit->id));
                 ui::SelectedGroup g;
                 g.ids = {static_cast<uint32_t>(hit->id)};
                 std::vector<ui::HudAbility> abilities;
                 if (tm->primary().alive(ph) && tm->primary().owner(ph) == local_player())
-                    ui::abilities_from_s9(*as, g, static_cast<uint32_t>(sb->frame()), abilities);
+                    ui::group_abilities([rv = sim::LiveBattleReadView(*sb)](int32_t id, uint8_t type) {
+                        return rv.ability_display(id, type);
+                    }, g, abilities);
                 if (!abilities.empty()) {
                     palette_unit_ = static_cast<uint32_t>(hit->id);
                     palette_px_ = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};

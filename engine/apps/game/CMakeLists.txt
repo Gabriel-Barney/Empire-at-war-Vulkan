@@ -229,7 +229,8 @@ set_tests_properties(alamo_game_sim_gate_tests PROPERTIES TIMEOUT 60)
 
 # Data-free (#810): the tactical HUD feed on a hand-built battle read view (alamo/test/stub_battle_view.hpp).
 if(TARGET alamo_ui_hud)
-  add_executable(alamo_game_tactical_hud_feed_tests tests/test_tactical_hud_feed.cpp)
+  add_executable(alamo_game_tactical_hud_feed_tests tests/test_tactical_hud_feed.cpp tests/test_battle_view_queries.cpp)
+  set_source_files_properties(tests/test_battle_view_queries.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
   target_link_libraries(alamo_game_tactical_hud_feed_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
   add_test(NAME alamo_game_tactical_hud_feed_tests COMMAND alamo_game_tactical_hud_feed_tests)
   set_tests_properties(alamo_game_tactical_hud_feed_tests PROPERTIES TIMEOUT 60)
