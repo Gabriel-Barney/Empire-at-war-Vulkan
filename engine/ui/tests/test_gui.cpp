@@ -187,6 +187,7 @@ BEGIN
     LTEXT           "current planet name",IDC_STATIC_PLANET_NAME,91,80,623,18
     CONTROL         "",IDC_PLANET_ICON,"PETROGLYPH_DIALOG_IMAGE",WS_TABSTOP,
                     464,166,435,435
+    CONTROL         "",IDC_MAP_ICON,"PETROGLYPH_DIALOG_IMAGE",WS_TABSTOP,610,200,300,300
     CONTROL         "",IDC_PROGRESS_SOLO,"msctls_progress32",WS_BORDER,452,
                     617,465,21
     CONTROL         "",IDC_PROGRESS0,"msctls_progress32",WS_BORDER,661,597,224,14
@@ -286,6 +287,9 @@ const char* kSkinXml = R"(<?xml version="1.0" encoding="utf-8"?>
     <IDC_MENU_CREDITS>
       <Button_Right>i_button_credits.tga</Button_Right>
     </IDC_MENU_CREDITS>
+    <IDC_MAP_ICON>
+      <Small_Frame_Left>i_test_small_frame_left.tga</Small_Frame_Left>
+    </IDC_MAP_ICON>
     <IDD_TEST_WIDGETS>
       <Combo_Box_Popdown_Button>i_test_combo_button.tga</Combo_Box_Popdown_Button>
       <Scroll_Up_Button>i_test_scroll_up.tga</Scroll_Up_Button>
@@ -328,6 +332,7 @@ TextureAtlas gui_atlas() {
     a.add({"i_test_scroll_down.tga", 120, 0, 16, 16, true});
     a.add({"i_test_scroll_down_mouse_over.tga", 136, 0, 16, 16, true});
     a.add({"i_test_scroll_down_pressed.tga", 152, 0, 16, 16, true});
+    a.add({"i_test_small_frame_left.tga", 168, 0, 2, 18, true});
     return a;
 }
 
@@ -514,6 +519,9 @@ void test_placement() {
         CHECK(std::fabs(mm->rect().max.x - 0.5f * env.gui.canvas().width) < 0.01f);
         const GuiRect qr = qc->rect();
         CHECK(std::fabs(qr.width() - 337.0f * k) < 0.01f && std::fabs(qr.min.x + qr.max.x) < 1.01f && std::fabs(qr.height() - 144.0f) < 0.01f);
+        // #1489 / #1491: full-screen art (load screens, battle summary) covers the whole 16:9 canvas, as retail's.
+        const GuiRect ar = full_screen_art_rect(*qc);
+        CHECK(std::fabs(ar.width() - env.gui.canvas().width) < 0.01f && std::fabs(ar.height() - env.gui.canvas().height) < 0.01f);
     }
     {
         HudDrawList dl;
@@ -1638,11 +1646,25 @@ void test_load_screen() {
     info.planet_name = U"Kuat";
     info.history = {U"line 1", U"line 2"};
     info.planet_icon = "i_planet_kuat.tga";
+    info.map_icon = "_space_planet_kuat.dds";
     float progress = 0.0f;
     ls.set_progress_source([&] { return progress; });
     CHECK(ls.open(env.gui, LoadScreenKind::Skirmish, info));
     GuiDialog* d = env.gui.find("IDD_SKIRMISH_BATTLE_LOAD_DIALOG");
     CHECK(d && !d->get("IDC_BEGIN_BUTTON")->visible && d->get("IDC_STATIC_PLANET_NAME")->text == U"Kuat");
+    // #1489 (0x8f6c0): the map preview keeps its Small_Frame border (retail's light frame round it); other images do not.
+    CHECK(d && d->get("IDC_MAP_ICON")->visible && d->get("IDC_MAP_ICON")->image_frame && !d->get("IDC_PLANET_ICON")->image_frame);
+    if (d) {  // drawn: the image, then the border pieces round the same rectangle
+        HudDrawList dl;
+        env.gui.build(dl, 0.0);
+        const GuiRect mr = d->control_rect(static_cast<size_t>(d->find("IDC_MAP_ICON")));
+        size_t edge = 0;
+        for (uint32_t l = 0; l < kHudLayers; ++l)
+            for (const HudQuad& q : dl.items(l, HudList::Alpha))
+                if (std::abs(q.min.x - mr.min.x) < 0.01f && q.max.x < mr.min.x + 8.0f && q.min.y >= mr.min.y - 0.01f && q.max.y <= mr.max.y + 0.01f)
+                    ++edge;  // a left-edge piece (Small_Frame_Left / corners)
+        CHECK(edge > 0);
+    }
     // no live scene around it, the planet's text in the list, the overlay by default, no asset name as the title.
     CHECK(d && d->options().opaque_backdrop && d->get("IDC_LIST_REFERENCE")->items.size() >= 2 &&
           d->get("IDC_LIST_REFERENCE")->items[0] == U"line 1");
@@ -1669,6 +1691,17 @@ void test_load_screen() {
         CHECK(gui_full_screen_art(art));
         art.size = {512.0f, 1024.0f};
         CHECK(!gui_full_screen_art(art));
+        // #1489 / #1491: Thrawn's Revenge's 3840 x 2160 loadmenuback / battle_summary are full-screen art too (they were
+        // drawn inside the dialog with the 2-unit frame pieces round it: the thin border); a panel tile is not.
+        art.size = {3840.0f, 2160.0f};
+        CHECK(gui_full_screen_art(art));
+        art.size = {1024.0f, 512.0f};
+        CHECK(!gui_full_screen_art(art));
+        if (d) {  // the base area, stretched with the dialog
+            const GuiRect ar = full_screen_art_rect(*d);
+            CHECK(std::abs(ar.width() - kHudBaseWidth * d->stretch_x()) < 0.01f && std::abs(ar.height() - kHudBaseHeight) < 0.01f &&
+                  std::abs(ar.min.x + ar.max.x) < 0.01f && std::abs(ar.min.y + ar.max.y) < 0.01f);
+        }
     }
     CHECK(d && !d->get("IDC_PROGRESS0")->visible && !d->get("IDC_PROGRESS1")->visible && !d->get("IDC_PLAYER_NAME_0")->visible &&
           !d->get("IDC_PLAYER_NAME_1")->visible && d->get("IDC_PROGRESS_SOLO")->visible && d->get("IDC_PLANET_ICON")->image == "i_planet_kuat.tga");
@@ -3322,11 +3355,11 @@ void test_lua_gui() {
 }
 
 // [port: Gabriel playtest] image pages: when all slots are used the least recently requested one is reused (animated
-// cursors alone need more than kHudImagePages textures); names the host failed to load never take a slot again.
+// cursors alone need more than kGuiImagePages textures); names the host failed to load never take a slot again.
 void test_image_pages() {
     GuiImagePages pages;
     std::vector<std::string> names;
-    for (uint32_t i = 0; i < kHudImagePages; ++i) names.push_back("tex_" + std::to_string(i) + ".tga");
+    for (uint32_t i = 0; i < kGuiImagePages; ++i) names.push_back("tex_" + std::to_string(i) + ".tga");
     for (const std::string& n : names) CHECK(pages.page(n) >= 0);
     for (GuiImagePages::Entry& e : pages.entries()) pages.set_loaded(e.page, 8, 8);
     const int32_t p0 = pages.page(names[0]);  // touch 0: 1 is now the oldest
@@ -3334,12 +3367,23 @@ void test_image_pages() {
     const int32_t pn = pages.page("cursor_00.tga");
     CHECK(pn >= 0 && pn != p0 && pn == kHudPageImageBase + 1);
     CHECK(!pages.resolve("cursor_00.tga").valid);  // pending upload
-    CHECK(pages.entries().size() == kHudImagePages);
+    CHECK(pages.entries().size() == kGuiImagePages);
     for (GuiImagePages::Entry& e : pages.entries())
         if (e.width == 0) pages.set_failed(e.page);
     CHECK(pages.page("CURSOR_00.TGA") == -1);       // failed names stay out
     CHECK(pages.page("other.tga") == pn);           // and their slot is reused first
     CHECK(pages.resolve(names[0]).valid && pages.page(names[2]) == kHudPageImageBase + 2);
+    // #1489 / #1491: the movie pages (the host writes Bink frames there and clears them to the white page when a movie
+    // stops) are never handed out, however many names cycle through the slots.
+    GuiImagePages busy;
+    bool reserved = false;
+    for (uint32_t i = 0; i < 4u * kHudImagePages; ++i) {
+        const int32_t p = busy.page("cycle_" + std::to_string(i) + ".tga");
+        reserved = reserved || p == kHudPageMovie || p == kHudPageAdvisor || p < kHudPageImageBase || p >= kHudPageCount;
+        for (GuiImagePages::Entry& e : busy.entries())
+            if (e.width == 0) busy.set_loaded(e.page, 8, 8);
+    }
+    CHECK(!reserved && busy.entries().size() == kGuiImagePages && kHudPageImageBase + kGuiImagePages == kHudPageAdvisor);
 }
 
 #ifdef ALAMO_UI_HAVE_VFS

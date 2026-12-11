@@ -358,6 +358,7 @@ void App::show_battle_end(bool dialog) {
     info.your_efficiency = sum.efficiency[0];
     info.enemy_efficiency = sum.efficiency[1];
     info.can_save_replay = false;  // N1
+    info.return_to_galactic = session_ && session_->spec().kind == SessionKind::Campaign;  // #1491: a skirmish exits
     if (!dialog) return;  // a linked battle's skip - the story and score bookkeeping above, no screen, no music
     // the dialog's music call (modes 9 / 10; no change when the declare already set that mode).
     audio_.battle_end(info.victory, winner);
@@ -410,6 +411,7 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     info.your_efficiency = sum.efficiency[0];
     info.enemy_efficiency = sum.efficiency[1];
     info.can_save_replay = false;
+    info.return_to_galactic = true;  // #1491: an auto-resolve is always on the galactic map (retail-425-autoresolve-results)
     // b0310 (legacy docs/re/AUDIO.md §2.3): a lost auto-resolve names the winner's faction, as the tactical battle end does, so the
     // faction's Music_Event_Tactical_Lose_Vs_Faction row is tried first.
     // keyed by the loser on a win, by the winner on a loss (0x28f250).

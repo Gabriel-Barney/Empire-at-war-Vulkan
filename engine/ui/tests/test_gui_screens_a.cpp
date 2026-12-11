@@ -84,6 +84,20 @@ void test_screens() {
         gs.update(env.click(dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"), inv, cmds);
         CHECK(inv.size() == 1 && inv[0].kind == ScreenAction::Kind::BattleEndContinue);
     }
+    {  // #1491 (0x88fe0 tail): a galactic game's battle returns to the galactic map, a skirmish's exits; full screen both ways
+        std::vector<ScreenAction> back;
+        BattleEndInfo gal = be;
+        gal.return_to_galactic = true;
+        CHECK(gs.show_battle_end(gal));
+        const GuiDialog* gd = env.gui.find(dlg::kBattleEnd);
+        CHECK(gd && gd->options().opaque_backdrop && gd->get("IDC_CONTINUE_BUTTON")->text == U"Return to Galactic Map");
+        env.text.add("TEXT_BUTTON_RETURN_TO_GALACTIC", u"Return to Galactic");
+        env.text.add("TEXT_BUTTON_CONTINUE", u"Exit");
+        CHECK(gs.show_battle_end(gal) && env.gui.find(dlg::kBattleEnd)->get("IDC_CONTINUE_BUTTON")->text == U"Return to Galactic");
+        CHECK(gs.show_battle_end(be) && env.gui.find(dlg::kBattleEnd)->get("IDC_CONTINUE_BUTTON")->text == U"Exit");
+        gs.update(env.click(dlg::kBattleEnd, "IDC_CONTINUE_BUTTON"), back, cmds);
+        CHECK(back.size() == 1 && back[0].kind == ScreenAction::Kind::BattleEndContinue);
+    }
 
     // Playtest 2 t13: auto-resolve results figures. Battle time from seconds (TEXT_BATTLE_TIME without a number is followed by
     // hh:mm:ss; a pattern with %02d takes the parts), bounty through TEXT_SUMMARY_BOUNTY_COLLECTED, loss values and
