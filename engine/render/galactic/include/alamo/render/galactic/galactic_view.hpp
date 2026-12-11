@@ -241,9 +241,11 @@ struct GalacticViewOptions {
     // ui_005_gc_running.png (1 world unit is about 4.2 px there) [inferred].
     float route_width_scale = 1.0f;
     float corruption_width_scale = 0.25f;  // [port] world width = Corruption_Path_Width x this
-    // [port] Route sparks (the block's spark texture, motion untraced): one bright dash per route moving a -> b at
-    // spark_speed world units per galactic frame, spark_length long, <Width> x spark_width_scale wide.
-    float spark_speed = 0.6f, spark_length = 2.0f, spark_width_scale = 0.5f;
+    // Route sparks (0x5c3360 / 0x37e650 / 0x37f6f0 [H]): 8 additive Spark_Texture_Name quads per active route (4 forward
+    // A -> B at {0.15, 0.40, 0.55, 0.89}, 4 reverse B -> A at {0.45, 0.70, 0.50, 0.89}), each spark_size x spark_size
+    // world units (retail 3.5), advancing 1 / spark_steps of the centre-to-centre route length per galactic frame (retail
+    // 50 steps = 1.67 s at 30 Hz), tinted 0.7 * line_color.
+    float spark_steps = 50.0f, spark_size = 3.5f;
     float ring_brightness = 0.55f;      // [port] ownership ring colour scale (thin faint ellipse in the original)
     // kGalFogged planets (19.webp, C2_galactic_silent.png): the model's grid_ALT2 mesh; no starbase, ring, orbiting fleets
     // or corruption smoke. fog_globe_color: [port] procedural globe of a model without that mesh (the W_Space_FOW_Grid blue).
