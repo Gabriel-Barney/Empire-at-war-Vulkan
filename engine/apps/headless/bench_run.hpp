@@ -50,6 +50,7 @@ struct BenchOptions {
     bool quiet = false;
     std::string game_dir;
     std::vector<std::string> game_args;
+    BattleFlags flags;  // #1515: the battle flags of the run (and of --bench-make's save)
     // --bench-make
     SaveRunOptions make;             // session, campaign, map, battles, story, seed, save_at, save_when
     std::vector<std::string> make_args;
@@ -66,4 +67,4 @@ int bench_make(const BenchOptions& opt);
 // each tick is one GameSession::tick. Game data: game_dir, else ALAMO_FOC_DATA (0 = skipped when neither is set); VFS
 // arguments: game_args, else the save's. 1 = opened, -1 = error (err).
 int open_game_save_source(const std::string& save_path, const std::string& game_dir, const std::vector<std::string>& game_args,
-                          std::unique_ptr<SaveSessionSource>& out, std::string& err);
+                          const BattleFlags& flags, std::unique_ptr<SaveSessionSource>& out, std::string& err);

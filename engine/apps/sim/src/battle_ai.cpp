@@ -57,14 +57,6 @@ uint32_t le32(std::span<const uint8_t> b, size_t o) {
            (static_cast<uint32_t>(b[o + 3]) << 24);
 }
 
-}  // namespace
-
-AiLaneDefaults& ai_lane_defaults() {
-    static AiLaneDefaults d;
-    return d;
-}
-
-namespace {
 std::atomic<uint64_t> g_lane_live_reads{0};       // ref5 t06 [diagnostic]
 std::atomic<const char*> g_lane_live_first{nullptr};
 std::atomic<uint64_t> g_lane_battles{0}, g_lane_mismatches{0}, g_lane_refused_spawns{0};  // #634 [diagnostic]
@@ -247,7 +239,7 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
     cfg.pp_latency = setup.pp_latency;
     cfg.ai_lane = setup.ai_lane;  // sp3
     cfg.k_ai = setup.k_ai == 0 ? 1 : setup.k_ai;
-    cfg.amortize_ai = TacticalBattle::service_run_defaults().amortize_ai;
+    cfg.amortize_ai = setup.amortize_ai;
     // A2 tactical (§3.2). One source with the battle's land count (TacticalBattle::population_used reads the
     // catalog's GameConstants value).
     allow_reinforcement_fraction_ = b_->catalog() ? b_->catalog()->allow_reinforcement_fraction() : setup.constants.allow_reinforcement_percentage;

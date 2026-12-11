@@ -2373,11 +2373,6 @@ void test_control_point_domination(const Data& d, bool domination) {
 // 0 / 1 / 4 / 15 workers and in every service run mode.
 #ifdef ALAMO_SIM_HAVE_ANIM
 uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, tactical::services::RunMode run_mode, uint32_t& plays) {
-    const TacticalBattle::ServiceRunDefaults saved = TacticalBattle::service_run_defaults();
-    TacticalBattle::ServiceRunDefaults sd = saved;
-    sd.streams = streams;
-    sd.mode = run_mode;
-    TacticalBattle::set_service_run_defaults(sd);
     jobs::JobSystem js(jobs::JobSystemConfig{static_cast<int32_t>(workers)});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -2398,6 +2393,8 @@ uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, 
         opt.conflict.human_choice = galactic::BattleChoice::Fight;
         opt.battle.max_frames = 3000;
         opt.battle.land_capture_countdown = 0.0f;
+        opt.battle.settings.streams = streams;
+        opt.battle.settings.mode = run_mode;
         opt.animation = &animation;
         CampaignBattles battles(host, d.crules, *d.catalog,
                                 [](const std::string& name, terrain::MapData& m) {
@@ -2453,7 +2450,6 @@ uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, 
         }
     }
     animation.detach(host);
-    TacticalBattle::set_service_run_defaults(saved);
     return all.digest();
 }
 #endif
@@ -2461,7 +2457,7 @@ uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, 
 void test_capture_streams(const Data& d) {
 #ifdef ALAMO_SIM_HAVE_ANIM
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Garrison);
-    const auto par = TacticalBattle::service_run_defaults().mode;
+    const auto par = BattleSettings{}.mode;
     uint32_t p_off = 0, p_on = 0, p = 0;
     const uint64_t off = run_capture_streams(d, 0, 0, par, p_off);
     const uint64_t on = run_capture_streams(d, bit, 0, par, p_on);
@@ -4416,7 +4412,6 @@ void test_runtime_obstacles(bool space) {
 // alamo_sim_battle_tests over the fast tier's limit of a few seconds (entries above it carry the ctest label slow).
 void test_service_modes(const Data& d, bool land) {
     using tactical::services::RunMode;
-    const TacticalBattle::ServiceRunDefaults saved = TacticalBattle::service_run_defaults();
     {
         const uint64_t ticks = 1500;
         const Run ref = run_campaign(d, land, true, 0, ticks);
@@ -4435,9 +4430,12 @@ void test_service_modes(const Data& d, bool land) {
                               {RunMode::Parallel, false, 15, "parallel w15"},
                               {RunMode::Serial, true, 4, "write check"}};
         for (const Mode& m : modes) {
-            TacticalBattle::set_service_run_defaults({m.mode, m.check, 1});
+            BattleSettings settings;
+            settings.mode = m.mode;
+            settings.check = m.check;
+            settings.parallel_min = 1;
             const uint64_t v0 = TacticalBattle::service_violations_total();
-            const Run r = run_campaign(d, land, true, m.workers, ticks);
+            const Run r = run_campaign(d, land, true, m.workers, ticks, 0.0f, true, 0, settings);
             const auto dv = first_divergence(ref.crc, r.crc);
             const uint64_t violations = TacticalBattle::service_violations_total() - v0;
             std::printf("  %s %-12s %s, fog %s, violations %llu\n", land ? "land " : "space", m.name, dv.message.c_str(),
@@ -4445,7 +4443,6 @@ void test_service_modes(const Data& d, bool land) {
             CHECK(!dv.diverged && r.battles == ref.battles && r.fog_hash == ref.fog_hash);
             CHECK(violations == 0);
         }
-        TacticalBattle::set_service_run_defaults(saved);
     }
 }
 

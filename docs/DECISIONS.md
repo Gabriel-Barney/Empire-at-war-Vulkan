@@ -780,6 +780,11 @@ answered during the A4 run (keep `BattleHooks`), ratified by Gabriel, 2026-12-01
 renderer and launcher work with no tier and are not part of this exception. Further seam work, #879 included, needs a
 new line here naming its tickets.
 
+Extended on 2026-12-11 to #1515, on the same two conditions (Gabriel, 2026-12-11): the battle settings travel as values
+(`BattleConfig::settings`, a `BattleSettings`; the AI lane and amortization on `TacticalAiSetup`) instead of the
+process-wide `TacticalBattle::ServiceRunDefaults` and `ai_lane_defaults()`. Saves are unchanged: a load gets the same
+settings from its host again.
+
 Moving the tactical HUD and host rules out of the game host `App` into the library the synthetic tests link (phase 1,
 #802 to #806) is harness work that serves tier 1, and needs no exception: "Work without a tier (tools, harness, UI) is
 done when it serves tier-1 or tier-2 work".
@@ -939,7 +944,7 @@ Classic Retail clamps and bindings.
 Recommended option of #347, taken in an unattended run (2026-12-07), keeping Gabriel's hold of 2026-11-25.
 
 The counter-based service streams (`hangar`, `reinforce`, `landing`, `garrison`, `pads`, `weapons`, `queues`;
-`TacticalBattle::ServiceRunDefaults::streams`) stay off: the services draw from the synced stream, as retail does, and
+`BattleSettings::streams`) stay off: the services draw from the synced stream, as retail does, and
 `--svc-streams` stays an opt-in for tests and A/B runs. No default switch is made, so per-seed battle outcomes, CRC goldens
 and parity baselines do not move.
 
@@ -960,7 +965,7 @@ rule.
 
 `[port]` In a space battle, a tick with more than 256 space path requests (a fleet-wide re-order) plans only the units whose
 index % 8 == frame % 8; the others keep their route and are planned on the next ticks, each within 7 ticks
-(`MovementConfig::space_plan_spread`, default 8 through `TacticalBattle::ServiceRunDefaults`; `alamo_headless
+(`MovementConfig::space_plan_spread`, default 8 through `BattleSettings`; `alamo_headless
 --space-plan-spread 0` restores retail's every-request-in-its-tick). It holds no save state and gives the same CRCs for
 any worker count.
 

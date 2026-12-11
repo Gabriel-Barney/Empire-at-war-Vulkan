@@ -175,10 +175,10 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #ifdef ALAMO_HEADLESS_HAVE_SIM
-#include "alamo/sim/battle_ai.hpp"       // --ai-lane (ai_lane_defaults)
+#include "alamo/sim/battle_ai.hpp"       // ai_lane_live_reads, ai_lane_counts
 #include "alamo/sim/bench_scenario.hpp"  // BM1 --bench-regen
 #ifdef ALAMO_SIM_HAVE_BATTLES
-#include "alamo/sim/tactical_battle.hpp"  // SP5 --svc-mode / --svc-check
+#include "alamo/sim/battle_settings.hpp"  // SP5 --svc-mode / --svc-check
 #include "alamo/tactical/services/stream_rng.hpp"  // SP5 --svc-streams
 #endif
 #endif
@@ -194,6 +194,7 @@
 #include "alamo/jobs/topology.hpp"  // sp1: OS hints
 #include "map_run.hpp"
 #include "save_run.hpp"  // N1
+#include "battle_flags.hpp"  // #1515
 #endif
 
 namespace {
@@ -277,7 +278,111 @@ struct Options {
     uint64_t bench_save_at = 0;
     bool bench_save_at_set = false;
     std::vector<int> game_arg_index;  // argv indices parsed as game args (left out of a scenario's recorded make line)
+#ifdef ALAMO_HEADLESS_HAVE_SIM
+    // #1515: --svc-*, --space-*, --parallel-combat, --ai-lane[-k], --ai-amortize: every battle of the run (battle_flags.hpp),
+    // and those arguments as given (--bench-regen passes them on to the scenario it remakes)
+    BattleFlags flags;
+    std::vector<std::string> flag_args;
+#endif
 };
+
+#ifdef ALAMO_HEADLESS_HAVE_SIM
+// #1515: one battle-settings argument `a` (its value from `next`) into opt.flags, kept in opt.flag_args too. -1 = not one of
+// them, 0 = read, 2 = a bad value (printed).
+template <class Next>
+int parse_battle_flag(const std::string& a, Next&& next, Options& opt) {
+    [[maybe_unused]] BattleFlags& f = opt.flags;
+    std::vector<std::string> given = {a};
+    [[maybe_unused]] const auto value = [&]() {
+        given.push_back(next());
+        return given.back();
+    };
+    const auto read = [&]() {
+        opt.flag_args.insert(opt.flag_args.end(), given.begin(), given.end());
+        return 0;
+    };
+#ifdef ALAMO_SIM_HAVE_BATTLES
+    // how a battle tick runs its services graph (results are the same in every mode; the modes are checks).
+    if (a == "--svc-mode") {
+        const std::string m = value();
+        if (m == "serial") f.battle.mode = alamo::tactical::services::RunMode::Serial;
+        else if (m == "parallel") f.battle.mode = alamo::tactical::services::RunMode::Parallel;
+        else if (m == "reverse") f.battle.mode = alamo::tactical::services::RunMode::Reverse;
+        else {
+            std::fprintf(stderr, "alamo_headless: --svc-mode serial | parallel | reverse\n");
+            return 2;
+        }
+        return read();
+    }
+    if (a == "--svc-streams") {  // services on counter-based streams (moves draws)
+        f.battle.streams = 0;
+        const std::string list = value();
+        size_t at = 0;
+        while (at <= list.size()) {
+            size_t end = list.find(',', at);
+            if (end == std::string::npos) end = list.size();
+            const std::string n = list.substr(at, end - at);
+            using alamo::tactical::services::StreamId;
+            // #128: one name per converted service (StreamId)
+            static constexpr std::pair<const char*, StreamId> kNames[] = {
+                {"hangar", StreamId::Hangar},     {"reinforce", StreamId::Reinforce}, {"landing", StreamId::Landing},
+                {"garrison", StreamId::Garrison}, {"pads", StreamId::Pads},         {"weapons", StreamId::Weapons},
+                {"queues", StreamId::Queues}};
+            bool known = n.empty() || n == "none";
+            for (const auto& [name, id] : kNames)
+                if (n == name) {
+                    f.battle.streams |= 1u << static_cast<uint32_t>(id);
+                    known = true;
+                }
+            if (!known) {
+                std::fprintf(stderr,
+                             "alamo_headless: --svc-streams: unknown service '%s' (hangar | reinforce | landing | "
+                             "garrison | pads | weapons | queues | none)\n",
+                             n.c_str());
+                return 2;
+            }
+            at = end + 1;
+        }
+        return read();
+    }
+    if (a == "--space-plan-spread") {  // a space re-plan burst over N ticks (moves outcomes)
+        f.battle.space_plan_spread = static_cast<uint32_t>(std::strtoul(value().c_str(), nullptr, 10));
+        return read();
+    }
+    if (a == "--space-steering") {  // 2D static/threat navgrid + turn-clamped ORCA/RVO space steering
+        f.battle.space_steering = true;
+        return read();
+    }
+    if (a == "--parallel-combat") {  // parallel hardpoint weapon/opp-fire pass with per-unit counter RNG
+        f.battle.parallel_combat = true;
+        return read();
+    }
+    if (a == "--svc-parallel-min") {  // per-unit service loops fork from this many units
+        f.battle.parallel_min = static_cast<uint32_t>(std::strtoul(value().c_str(), nullptr, 10));
+        return read();
+    }
+    if (a == "--svc-check") {
+        f.battle.check = true;
+        return read();
+    }
+    if (a == "--ai-amortize") {  // deterministically time-slice FreeStore/plan bursts and stagger AI clocks
+        f.amortize_ai = true;
+        return read();
+    }
+#endif
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    if (a == "--ai-lane") {  // sp3
+        f.ai_lane = true;
+        return read();
+    }
+    if (a == "--ai-lane-k") {
+        f.k_ai = static_cast<uint32_t>(std::strtoul(value().c_str(), nullptr, 10));
+        return read();
+    }
+#endif
+    return -1;
+}
+#endif
 
 // Deterministic stand-in for the synced RNG / perception values (real perception comes later).
 struct Lcg {
@@ -974,9 +1079,10 @@ static int headless_main(int argc, char** argv) {
         else if (a == "--no-pp-streams") opt.pp_streams = false;                                   // OPT2 t10
         else if (a == "--plan-retest") opt.plan_retest = true;                                     // skai t15
         else if (a == "--no-plan-retest") opt.plan_retest = false;                                 // skai t18
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-        else if (a == "--ai-lane") alamo::sim::ai_lane_defaults().on = true;  // sp3
-        else if (a == "--ai-lane-k") alamo::sim::ai_lane_defaults().k_ai = static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
+#ifdef ALAMO_HEADLESS_HAVE_SIM
+        else if (const int r = parse_battle_flag(a, next, opt); r >= 0) {  // #1515: the battle settings
+            if (r > 0) return r;
+        }
 #endif
         else if (a == "--pp-latency") opt.pp_latency = std::strtoll(next().c_str(), nullptr, 10);   // OPT2 t10
         else if (a == "--aggressor") opt.aggressor = static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
@@ -1038,6 +1144,7 @@ static int headless_main(int argc, char** argv) {
         }
         args.insert(args.end(), opt.game_args.begin(), opt.game_args.end());
         if (opt.quiet) args.push_back("--quiet");
+        args.insert(args.end(), opt.flag_args.begin(), opt.flag_args.end());  // #1515: this run's battle flags
         std::vector<char*> av;
         for (std::string& x : args) av.push_back(x.data());
         std::printf("bench-regen: %s version %u, make", opt.bench_regen.c_str(), sc.version);
@@ -1064,6 +1171,7 @@ static int headless_main(int argc, char** argv) {
         b.quiet = opt.quiet;
         b.game_dir = opt.game_dir;
         b.game_args = opt.game_args;
+        b.flags = opt.flags;  // #1515
         if (opt.bench.empty()) {
             b.make.session = opt.save_session;
             b.make.campaign = opt.campaign;
@@ -1118,6 +1226,7 @@ static int headless_main(int argc, char** argv) {
         s.story = opt.story;
         s.map = opt.map;
         s.save_when = opt.save_when;
+        s.flags = opt.flags;  // #1515
         return save_run(s);
 #else
         std::fprintf(stderr, "--save-session / --load: this build has no alamo_sim\n");
@@ -1149,6 +1258,7 @@ static int headless_main(int argc, char** argv) {
         m.pp_latency = opt.pp_latency;
         m.scoring = opt.scoring;  // q6 t06
         m.object_scripts = opt.object_scripts;  // q6
+        m.flags = opt.flags;  // #1515
         if (!opt.skirmish_ai.empty()) {  // A1 stage 2: --skirmish-ai synthetic|foc [--map NAME]
             m.map = opt.map;
             m.expect_battle_end = opt.expect_battle_end;
@@ -1369,76 +1479,6 @@ int main(int argc, char** argv) {
         if (a == "--profile") profile_on = true;
         else if (a == "--profile-out" && i + 1 < argc) profile_out = argv[++i];
         else if (a == "--profile-budget" && i + 1 < argc) budget_ms = std::strtod(argv[++i], nullptr);
-#ifdef ALAMO_SIM_HAVE_BATTLES
-        // how a battle tick runs its services graph (results are the same in every mode; the modes are checks).
-        else if (a == "--svc-mode" && i + 1 < argc) {
-            const std::string m = argv[++i];
-            auto d = alamo::sim::TacticalBattle::service_run_defaults();
-            if (m == "serial") d.mode = alamo::tactical::services::RunMode::Serial;
-            else if (m == "parallel") d.mode = alamo::tactical::services::RunMode::Parallel;
-            else if (m == "reverse") d.mode = alamo::tactical::services::RunMode::Reverse;
-            else {
-                std::fprintf(stderr, "alamo_headless: --svc-mode serial | parallel | reverse\n");
-                return 2;
-            }
-            alamo::sim::TacticalBattle::set_service_run_defaults(d);
-        } else if (a == "--svc-streams" && i + 1 < argc) {  // services on counter-based streams (moves draws)
-            auto d = alamo::sim::TacticalBattle::service_run_defaults();
-            d.streams = 0;
-            const std::string list = argv[++i];
-            size_t at = 0;
-            while (at <= list.size()) {
-                size_t end = list.find(',', at);
-                if (end == std::string::npos) end = list.size();
-                const std::string n = list.substr(at, end - at);
-                using alamo::tactical::services::StreamId;
-                // #128: one name per converted service (StreamId)
-                static constexpr std::pair<const char*, StreamId> kNames[] = {
-                    {"hangar", StreamId::Hangar},     {"reinforce", StreamId::Reinforce}, {"landing", StreamId::Landing},
-                    {"garrison", StreamId::Garrison}, {"pads", StreamId::Pads},         {"weapons", StreamId::Weapons},
-                    {"queues", StreamId::Queues}};
-                bool known = n.empty() || n == "none";
-                for (const auto& [name, id] : kNames)
-                    if (n == name) {
-                        d.streams |= 1u << static_cast<uint32_t>(id);
-                        known = true;
-                    }
-                if (!known) {
-                    std::fprintf(stderr,
-                                 "alamo_headless: --svc-streams: unknown service '%s' (hangar | reinforce | landing | "
-                                 "garrison | pads | weapons | queues | none)\n",
-                                 n.c_str());
-                    return 2;
-                }
-                at = end + 1;
-            }
-            alamo::sim::TacticalBattle::set_service_run_defaults(d);
-        } else if (a == "--space-plan-spread" && i + 1 < argc) {  // a space re-plan burst over N ticks (moves outcomes)
-            auto d = alamo::sim::TacticalBattle::service_run_defaults();
-            d.space_plan_spread = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
-            alamo::sim::TacticalBattle::set_service_run_defaults(d);
-        } else if (a == "--space-steering") {  // 2D static/threat navgrid + turn-clamped ORCA/RVO space steering
-            auto d = alamo::sim::TacticalBattle::service_run_defaults();
-            d.space_steering = true;
-            alamo::sim::TacticalBattle::set_service_run_defaults(d);
-        } else if (a == "--parallel-combat") {  // parallel hardpoint weapon/opp-fire pass with per-unit counter RNG
-            auto d = alamo::sim::TacticalBattle::service_run_defaults();
-            d.parallel_combat = true;
-            alamo::sim::TacticalBattle::set_service_run_defaults(d);
-        } else if (a == "--ai-amortize") {  // deterministically time-slice FreeStore/plan bursts and stagger AI clocks
-            auto d = alamo::sim::TacticalBattle::service_run_defaults();
-            d.amortize_ai = true;
-            alamo::sim::TacticalBattle::set_service_run_defaults(d);
-        } else if (a == "--svc-parallel-min" && i + 1 < argc) {  // per-unit service loops fork from this many units
-            auto d = alamo::sim::TacticalBattle::service_run_defaults();
-            d.parallel_min = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
-            alamo::sim::TacticalBattle::set_service_run_defaults(d);
-        } else if (a == "--svc-check") {
-            auto d = alamo::sim::TacticalBattle::service_run_defaults();
-            d.check = true;
-            alamo::sim::TacticalBattle::set_service_run_defaults(d);
-        }
-#endif
         else args.push_back(argv[i]);
     }
     if (profile_on || !profile_out.empty()) alamo::profile::start(65536);

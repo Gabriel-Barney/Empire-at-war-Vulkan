@@ -119,6 +119,7 @@ int battle_run(const MapRunOptions& opt, const std::string& data_dir, const Batt
         bo.tactical = bopt.mode != "auto";
         bo.battle.retreat_ratio = bopt.retreat_ratio;
         bo.battle.max_frames = bopt.max_frames;
+        bo.battle.settings = opt.flags.battle;  // #1515
         so.map_loader = sim::CampaignBattles::file_map_loader(*files);
 #ifdef ALAMO_SIM_HAVE_ANIM
         so.animation = anim;

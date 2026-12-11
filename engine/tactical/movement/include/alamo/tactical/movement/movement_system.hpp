@@ -171,7 +171,7 @@ struct MovementConfig {
     // [port] Space plan spread (Performance goal, tier 3, CHANGES per-seed outcomes): a tick with more than 256 space path
     // requests (a fleet-wide re-order) plans only the units whose index % spread == frame % spread; the others keep
     // need_path and their current route, so each waits at most spread - 1 ticks and the burst is split about spread ways.
-    // 0 or 1 = every request in its tick (retail); battles default to 8 (TacticalBattle::ServiceRunDefaults). Set per
+    // 0 or 1 = every request in its tick (retail); battles default to 8 (sim::BattleSettings). Set per
     // run, the same for a save and its load (headless --space-plan-spread); stateless (the pick depends only on the
     // frame and the waiting units): no save state.
     uint32_t space_plan_spread = 0;

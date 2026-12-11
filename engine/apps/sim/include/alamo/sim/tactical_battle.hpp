@@ -99,6 +99,7 @@
 #include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/tactical/hangar/contents.hpp"            // station contents / tactical production
 #include "alamo/tactical/services/service_graph.hpp"  // the tick as a services phase graph
+#include "alamo/sim/battle_settings.hpp"  // #1515: BattleConfig::settings
 #include "alamo/tactical/spatial_tree.hpp"  // #365: the presence query context
 #include "alamo/terrain/ted.hpp"
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
@@ -215,6 +216,7 @@ struct BattleConfig {
     // --- end S4 ---
     // the host's session seed (SimHost::session_seed), the first input of the services' counter-based streams.
     uint32_t session_seed = 0;
+    BattleSettings settings;  // #1515: the run mode and the opt-in simulation modes (BattleSettings)
 };
 
 struct BattleStats {
@@ -3791,37 +3793,9 @@ private:
 
     // ---- SP5: the tick as a services phase graph (tactical_battle_services.cpp; docs/SIMULATION.md "Services chain") ----
     // Every step of tick() is a service with declared read / write components; tick() runs the graph. The run mode and the
-    // debug write check never change results when the declarations are right (the checks prove them), so they are
-    // process-wide defaults read when a battle is built (headless --svc-mode / --svc-check, tests).
+    // debug write check never change results when the declarations are right (the checks prove them); both come from
+    // BattleConfig::settings (BattleSettings), the run mode can be changed later (tests).
 public:
-    struct ServiceRunDefaults {
-        tactical::services::RunMode mode = tactical::services::RunMode::Parallel;
-        // Debug write check (serial; a violation is counted and printed). On by default in debug builds (NDEBUG unset),
-        // where a violation also asserts.
-#ifdef NDEBUG
-        bool check = false;
-#else
-        bool check = true;
-#endif
-        // A per-unit service loop forks through the tick's ParallelFor only with at least this many units (below it the
-        // fork costs more than the loop). Wall clock only: results do not depend on it (tests set 1 to force the forks).
-        uint32_t parallel_min = 256;
-        // SP5 t03 (docs/SIMULATION.md "Counter-based random streams"): bit (1 << StreamId) set = that service draws from counter-based
-        // streams (stream_rng(BattleConfig::session_seed, frame, id, entity)) instead of the synced RNG. Unlike the fields
-        // above this CHANGES per-seed outcomes (draw order, tier 3): set it per run, the same for a save and its load
-        // (headless --svc-streams). 0 = every service on the synced RNG (retail order; the goldens). A default is switched
-        // only after the Q4 harness A/B (DECISIONS "Parallel sim redesign").
-        uint32_t streams = 0;
-        // MovementConfig::space_plan_spread for new battles (DECISIONS "Space re-plan bursts spread over 8 ticks"): 8; 0 = off
-        // (retail: every request in its tick). Only a tick with more than 256 space path requests is affected, which no
-        // golden or parity scenario reaches. Changes per-seed outcomes of such battles.
-        uint32_t space_plan_spread = 8;
-        bool space_steering = false;  // MovementConfig::space_steering (--space-steering): 2D navgrid + ORCA/RVO
-        bool parallel_combat = false; // CombatConfig::parallel_units (--parallel-combat): parallel weapons + per-unit RNG
-        bool amortize_ai = false;     // TacticalAiConfig::amortize_ai (--ai-amortize): time-slice FreeStore/plan bursts
-    };
-    static void set_service_run_defaults(const ServiceRunDefaults& d);
-    static ServiceRunDefaults service_run_defaults();
     void set_service_mode(tactical::services::RunMode m) { svc_mode_ = m; }
     void set_service_check(bool on);
     uint64_t service_violations() const;
@@ -3842,9 +3816,10 @@ private:
     TickContext tick_{};
     std::unique_ptr<tactical::services::ServiceGraph> svc_graph_;
     const TacticalBattle* svc_owner_ = nullptr;  // the graph's lambdas capture this; rebuilt if the object moved
-    tactical::services::RunMode svc_mode_ = service_run_defaults().mode;
-    uint32_t svc_parallel_min_ = service_run_defaults().parallel_min;
-    uint32_t svc_streams_ = service_run_defaults().streams;  // services on counter-based streams (bit per StreamId)
+    // from BattleConfig::settings (cfg_ is initialised first)
+    tactical::services::RunMode svc_mode_ = cfg_.settings.mode;
+    uint32_t svc_parallel_min_ = cfg_.settings.parallel_min;
+    uint32_t svc_streams_ = cfg_.settings.streams;  // services on counter-based streams (bit per StreamId)
     // #128: the draws of service `stream` for `entity` this tick: its counter-based stream (stream_rng(session_seed, frame,
     // stream, entity)) in `own` when that service's bit is on, else the synced `rng`. `stream` is a StreamId value.
     SimRng& svc_rng(uint32_t stream, uint64_t entity, SimRng& rng, SimRng& own) const;

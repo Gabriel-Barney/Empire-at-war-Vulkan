@@ -80,7 +80,7 @@ public:
 }  // namespace
 
 int open_game_save_source(const std::string& save_path, const std::string& game_dir, const std::vector<std::string>& game_args,
-                          std::unique_ptr<SaveSessionSource>& out, std::string& err) {
+                          const BattleFlags& flags, std::unique_ptr<SaveSessionSource>& out, std::string& err) {
     auto src = std::make_unique<GameSaveSource>();
     if (!SaveFile::read_file(save_path, src->save, &err) || !sim::read_session(src->save, src->d, &err)) return -1;
     if (src->d.kind != game::GameSession::kSkirmishKind && src->d.kind != game::GameSession::kCampaignKind) {
@@ -99,6 +99,13 @@ int open_game_save_source(const std::string& save_path, const std::string& game_
         err = "game data " + root + ": " + err;
         return -1;
     }
+    // #1515: this run's battle flags for every session's battles (GameData::battle_settings, the tactical AI setup)
+#ifdef ALAMO_SIM_HAVE_BATTLES
+    src->data.battle_settings = flags.battle;
+#endif
+#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+    if (src->data.ai && src->data.ai->tactical) flags.apply_ai(*src->data.ai->tactical);
+#endif
     out = std::move(src);
     return 1;
 }

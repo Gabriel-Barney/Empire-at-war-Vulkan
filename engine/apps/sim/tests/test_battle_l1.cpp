@@ -343,7 +343,8 @@ const char* kSw460Types = R"(
 // targeting, 0x40a3b0; the trace reads the events of each tick, and the calls run between ticks).
 // sw_variant (#460, data with kSw460Types): a second Ion Cannon of the Empire and three L1_SW_Marker objects (Empire,
 // Empire, Underworld); before the command, the second cannon is aimed and a command at a friendly target is refused.
-Run run(const Data& d, int32_t workers, int follow = 0, bool via_command = false, bool sw_variant = false) {
+Run run(const Data& d, int32_t workers, int follow = 0, bool via_command = false, bool sw_variant = false,
+        const BattleSettings& settings = {}) {
     Run out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
     SimConfig cfg;
@@ -369,6 +370,7 @@ Run run(const Data& d, int32_t workers, int follow = 0, bool via_command = false
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 6000;
     opt.battle.order_interval = 0;  // no stand-in orders: the sides stay at their anchors (12000 apart)
+    opt.battle.settings = settings;
     opt.retreat_increment_frames = load_retreat_increments(d.rules);
     opt.retreat_flight_increments = load_retreat_flight_increments(d.rules);
     // TRU1 t06 (TRU1_C_RE §2.2): without the retreat cinematic the retreat completes at the countdown end, inside the TSW
@@ -703,7 +705,7 @@ struct LandRun {
 // via_command: the run is started by command 28 BombingRun and the bombardment by command 54 PlanetaryBombard through
 // TacticalBattle::handle_command instead of the direct start_bombing_run / start_bombardment calls; both must give the
 // same CRC log.
-LandRun run_land(const Data& d, int32_t workers, bool via_command = false) {
+LandRun run_land(const Data& d, int32_t workers, bool via_command = false, const BattleSettings& settings = {}) {
     LandRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
     SimConfig cfg;
@@ -720,6 +722,7 @@ LandRun run_land(const Data& d, int32_t workers, bool via_command = false) {
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 6000;
     opt.battle.order_interval = 0;
+    opt.battle.settings = settings;
     opt.battle.fog = false;
     opt.l1_constants.min_bombard_interval = opt.l1_constants.max_bombard_interval = 3.0f;
     opt.l1_constants.min_bombing_run_interval = opt.l1_constants.max_bombing_run_interval = 3.0f;
@@ -2213,7 +2216,7 @@ struct PersistRun {
     CrcLog crc;
 };
 
-PersistRun run_persist(const Data& d, int32_t workers, bool skirmish) {
+PersistRun run_persist(const Data& d, int32_t workers, bool skirmish, const BattleSettings& settings = {}) {
     PersistRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
     SimConfig cfg;
@@ -2237,6 +2240,7 @@ PersistRun run_persist(const Data& d, int32_t workers, bool skirmish) {
     opt.battle.max_frames = 900;
     opt.battle.order_interval = 0;
     opt.battle.skirmish = skirmish;
+    opt.battle.settings = settings;
     load_tactical_systems(*d.files, d.rules, &d.db.constants(), opt);
     const uint32_t empire_faction = d.rules.find_faction("Empire");
     CampaignBattles battles(host, d.crules, *d.catalog,
@@ -2348,24 +2352,21 @@ void test_pads_streams() {
                                "<LandBehavior>GRAVITY_CONTROL_FIELD</LandBehavior><Gravity_Control_Field_Range>1</Gravity_Control_Field_Range>"
                                "</SpecialStructure>"});
     const Data& d = *dp;
-    const TacticalBattle::ServiceRunDefaults saved = TacticalBattle::service_run_defaults();
+    const BattleSettings defaults;
     const auto run = [&](uint32_t streams, int32_t workers, tactical::services::RunMode m) {
-        TacticalBattle::ServiceRunDefaults sd = saved;
+        BattleSettings sd;
         sd.streams = streams;
         sd.mode = m;
-        TacticalBattle::set_service_run_defaults(sd);
-        PersistRun r = run_persist(d, workers, false);
-        TacticalBattle::set_service_run_defaults(saved);
-        return r;
+        return run_persist(d, workers, false, sd);
     };
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Pads);
-    const PersistRun off = run(0, 0, saved.mode), on = run(bit, 0, saved.mode);
+    const PersistRun off = run(0, 0, defaults.mode), on = run(bit, 0, defaults.mode);
     const CrcDivergence dv = first_divergence(off.crc, on.crc);
     std::printf("  pads streams: pad built off %d on %d, on vs off %s\n", off.built, on.built, dv.diverged ? "diverged" : "IDENTICAL");
     CHECK(off.built && on.built && dv.diverged);  // the draws moved
     for (const int32_t w : {1, 4, 15}) {
-        CHECK(!first_divergence(on.crc, run(bit, w, saved.mode).crc).diverged);
-        CHECK(!first_divergence(off.crc, run(0, w, saved.mode).crc).diverged);  // off stays worker-independent too
+        CHECK(!first_divergence(on.crc, run(bit, w, defaults.mode).crc).diverged);
+        CHECK(!first_divergence(off.crc, run(0, w, defaults.mode).crc).diverged);  // off stays worker-independent too
     }
     for (const auto m : {tactical::services::RunMode::Serial, tactical::services::RunMode::Reverse})
         CHECK(!first_divergence(on.crc, run(bit, 4, m).crc).diverged);
@@ -2383,25 +2384,22 @@ void test_weapons_streams() {
                                "<SpaceProp Name=\"L1_Planet_Prop\"><Behavior>DUMMY_SPECIAL_WEAPON_SOURCE, DUMMY_TACTICAL_SUPER_WEAPON_TARGET</Behavior>"
                                "<Death_Explosions>L1_Boom_A, L1_Boom_B</Death_Explosions></SpaceProp>"});
     const Data& d = *dp;
-    const TacticalBattle::ServiceRunDefaults saved = TacticalBattle::service_run_defaults();
+    const BattleSettings defaults;
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Weapons);
     for (const bool land : {false, true}) {
         const auto go = [&](uint32_t streams, int32_t workers, tactical::services::RunMode m) {
-            TacticalBattle::ServiceRunDefaults sd = saved;
+            BattleSettings sd;
             sd.streams = streams;
             sd.mode = m;
-            TacticalBattle::set_service_run_defaults(sd);
-            CrcLog c = land ? run_land(d, workers).crc : run(d, workers).crc;
-            TacticalBattle::set_service_run_defaults(saved);
-            return c;
+            return land ? run_land(d, workers, false, sd).crc : run(d, workers, 0, false, false, sd).crc;
         };
-        const CrcLog off = go(0, 0, saved.mode), on = go(bit, 0, saved.mode);
+        const CrcLog off = go(0, 0, defaults.mode), on = go(bit, 0, defaults.mode);
         const CrcDivergence dv = first_divergence(off, on);
         std::printf("  weapons streams (%s): on vs off %s\n", land ? "land bombardment" : "space TSW", dv.diverged ? "diverged" : "IDENTICAL");
         CHECK(dv.diverged);  // the draws moved
         for (const int32_t w : {1, 4, 15}) {
-            CHECK(!first_divergence(on, go(bit, w, saved.mode)).diverged);
-            CHECK(!first_divergence(off, go(0, w, saved.mode)).diverged);
+            CHECK(!first_divergence(on, go(bit, w, defaults.mode)).diverged);
+            CHECK(!first_divergence(off, go(0, w, defaults.mode)).diverged);
         }
         for (const auto m : {tactical::services::RunMode::Serial, tactical::services::RunMode::Reverse})
             CHECK(!first_divergence(on, go(bit, 4, m)).diverged);

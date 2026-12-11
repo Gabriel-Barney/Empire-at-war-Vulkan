@@ -158,11 +158,13 @@ struct Session {
 };
 
 // an AI-lane session (--ai-lane) records it (options "ai_lane", "k_ai"; absent = off, so other descriptors are unchanged).
-void record_ai_lane([[maybe_unused]] sim::SessionDescriptor& d) {
+void record_ai_lane([[maybe_unused]] sim::SessionDescriptor& d, [[maybe_unused]] const BattleFlags& flags) {
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-    if (!sim::ai_lane_defaults().on) return;
+    if (!flags.ai_lane) return;
+    sim::TacticalAiSetup s;
+    flags.apply_ai(s);
     d.set_option("ai_lane", "1");
-    d.set_option("k_ai", std::to_string(sim::ai_lane_defaults().k_ai));
+    d.set_option("k_ai", std::to_string(s.k_ai));
 #endif
 }
 
@@ -175,6 +177,7 @@ struct HarnessOptions {
     bool anim = false;
     bool story = false;
     std::string map;  // skirmish
+    BattleFlags flags;  // #1515: the battle flags (a load: the command line's, the AI lane from the save)
 };
 
 class Harness {
@@ -597,6 +600,7 @@ public:
             tai_->defs = &defs_;
             tai_->equations = &eqs_;
             tai_->files = files_.get();
+            ho_.flags.apply_ai(*tai_);  // #1515
         }
 #endif
         if (ho_.story && !cdef) {
@@ -638,6 +642,7 @@ public:
         bo.conflict.human_choice = ho_.battles == "auto" ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
         bo.conflict.fight_ai_battles = ho_.battles == "fight-all";
         bo.tactical = ho_.battles != "auto";
+        bo.battle.settings = ho_.flags.battle;  // #1515
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
         so.tactical_ai = tai_;
 #endif
@@ -715,7 +720,7 @@ public:
         d.set_option("battles", ho_.battles);
         if (ho_.anim) d.set_option("anim", "1");  // N1 stage 2 (absent = off: stage-1 descriptors unchanged)
         if (ho_.story) d.set_option("story", "1");
-        record_ai_lane(d);  // sp3
+        record_ai_lane(d, ho_.flags);  // sp3
         d.data_fingerprint = fingerprint_;
         host.set_session(std::move(d));
         return s;
@@ -771,7 +776,7 @@ public:
 #ifdef ALAMO_SIM_HAVE_ANIM
         parts.animation = &s->anim;
 #endif
-        if (!skirmish_save_start(*data_, parts, *s->js, cfg, ho_.anim, s->skirmish, err)) return nullptr;
+        if (!skirmish_save_start(*data_, parts, *s->js, cfg, ho_.anim, ho_.flags, s->skirmish, err)) return nullptr;
         s->after_tick = s->skirmish.after_tick;
         if (sim::GalacticMode* g = s->host->galactic_mode()) s->gs = g->sim();
         sim::SessionDescriptor d;
@@ -782,7 +787,7 @@ public:
         d.set_option("map", skirmish_save_map(*data_));
         d.set_option("battles", "fight-all");
         if (ho_.anim) d.set_option("anim", "1");
-        record_ai_lane(d);  // sp3
+        record_ai_lane(d, ho_.flags);  // sp3
         d.data_fingerprint = skirmish_save_fingerprint(*data_);
         s->host->set_session(std::move(d));
         return s;
@@ -844,6 +849,7 @@ HarnessOptions harness_options(const SaveRunOptions& opt) {
     ho.game_args = opt.game_args;
     ho.map = opt.map;
     ho.story = opt.story;
+    ho.flags = opt.flags;
     std::string b = opt.battles;
     if (const size_t plus = b.find("+anim"); plus != std::string::npos) {
         ho.anim = true;
@@ -984,10 +990,12 @@ int save_mode(Harness& hz, const SaveRunOptions& opt) {
 
 // The harness that rebuilds the session a save's descriptor describes (--load, BM1 open_save_source).
 std::unique_ptr<Harness> harness_for_save(const sim::SessionDescriptor& d, const std::string& game_dir,
-                                          const std::vector<std::string>& game_args, bool& skip, std::string& err) {
+                                          const std::vector<std::string>& game_args, const BattleFlags& flags, bool& skip,
+                                          std::string& err) {
     // The session kind decides the builder; a galactic save names its campaign.
     const std::string kind = d.kind == "synthetic" && d.option("story") == "0" ? std::string("synthetic-nostory") : d.kind;
     HarnessOptions ho;  // N1 stage 2: the session options the save recorded
+    ho.flags = flags;
     ho.campaign = d.campaign;
     ho.game_dir = game_dir;
     ho.game_args = game_args.empty() ? d.data_args : game_args;
@@ -999,8 +1007,8 @@ std::unique_ptr<Harness> harness_for_save(const sim::SessionDescriptor& d, const
     if (d.kind == "skirmish") ho.map = d.option("map");
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (d.option("ai_lane") == "1") {  // a save of an AI-lane session loads into one (its worlds keep the saved k_ai)
-        sim::ai_lane_defaults().on = true;
-        if (const std::string k = d.option("k_ai"); !k.empty()) sim::ai_lane_defaults().k_ai = static_cast<uint32_t>(std::stoul(k));
+        ho.flags.ai_lane = true;
+        if (const std::string k = d.option("k_ai"); !k.empty()) ho.flags.k_ai = static_cast<uint32_t>(std::stoul(k));
     }
 #endif
     return make_harness(kind, ho, skip, err);
@@ -1022,7 +1030,7 @@ int load_mode(const SaveRunOptions& opt) {
     std::printf("load: %s (tick %" PRIu64 "): %s session '%s', seed %u, written by %s\n", opt.load_file.c_str(), save.tick, d.kind.c_str(),
                 d.campaign.c_str(), d.seed, d.writer.c_str());
     bool skip = false;
-    auto hz = harness_for_save(d, opt.game_dir, opt.game_args, skip, err);
+    auto hz = harness_for_save(d, opt.game_dir, opt.game_args, opt.flags, skip, err);
     if (!hz) {
         std::printf("load: %s%s\n", err.c_str(), skip ? ": skipped" : "");
         return skip ? 0 : 1;
@@ -1394,11 +1402,11 @@ public:
 }  // namespace
 
 int open_save_source(const std::string& save_path, const std::string& game_dir, const std::vector<std::string>& game_args,
-                     std::unique_ptr<SaveSessionSource>& out, std::string& err) {
+                     const BattleFlags& flags, std::unique_ptr<SaveSessionSource>& out, std::string& err) {
     auto src = std::make_unique<SaveSessionSourceImpl>();
     if (!SaveFile::read_file(save_path, src->save, &err) || !sim::read_session(src->save, src->d, &err)) return -1;
     bool skip = false;
-    src->hz = harness_for_save(src->d, game_dir, game_args, skip, err);
+    src->hz = harness_for_save(src->d, game_dir, game_args, flags, skip, err);
     if (!src->hz) return skip ? 0 : -1;
     src->at = save_point(src->save);
     out = std::move(src);

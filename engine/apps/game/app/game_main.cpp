@@ -110,6 +110,13 @@ bool App::init() {
         std::fprintf(stderr, "game data: %s\n", err.c_str());
         return false;
     }
+    if (opt_.live_play_modes) {  // #1515: every session's battles and tactical AI (main() decides)
+        data_.battle_settings.space_steering = true;
+        data_.battle_settings.parallel_combat = true;
+#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+        if (data_.ai && data_.ai->tactical) data_.ai->tactical->amortize_ai = true;
+#endif
+    }
     std::printf("data: %zu object types, %zu factions, %zu campaigns in %.0f ms\n", data_.types.size(), data_.rules.factions.size(),
                 data_.db.campaigns().size(), ms_since(t0));
     js_ = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{opt_.workers});
@@ -964,13 +971,8 @@ int main(int argc, char** argv) {
     // Enable high-throughput deterministic simulation modes by default for live play (non-smoke, non-benchmark):
     // 2D static/threat navgrid + ORCA space steering, parallel hardpoint combat with per-unit counter RNG, and
     // deterministic FreeStore/plan AI amortization. Smoke and benchmark runs keep retail-exact defaults.
-    if (opt.smoke.empty() && !opt.bench.active()) {
-        auto d = alamo::sim::TacticalBattle::service_run_defaults();
-        d.space_steering = true;
-        d.parallel_combat = true;
-        d.amortize_ai = true;
-        alamo::sim::TacticalBattle::set_service_run_defaults(d);
-    }
+    // App::init gives them to every session through its GameData (#1515).
+    opt.live_play_modes = opt.smoke.empty() && !opt.bench.active();
     const bool above = opt.priority >= 0 ? opt.priority == 1 : opt.smoke.empty();
     set_process_priority(above);
     // SIMP sp1 (design 4.1): no power throttling of the process; the sim thread (this one) one priority step up with the

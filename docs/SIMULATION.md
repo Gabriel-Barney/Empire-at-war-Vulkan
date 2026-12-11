@@ -150,7 +150,7 @@ counter, `create` refused). Rules:
 - Same LCG and the same range / percent formulas, so per-draw distributions are unchanged and only per-seed outcomes move
   (draw order is tier 3; tier 2 is checked by the harness).
 - `StreamId` values are part of the outcome: never renumber.
-- Each converted service keeps its synced path behind its own bit of `TacticalBattle::ServiceRunDefaults::streams`
+- Each converted service keeps its synced path behind its own bit of `BattleSettings::streams` (`BattleConfig::settings`)
   (headless `--svc-streams`), default 0 (every service on the synced RNG). A save and its load use the same setting. The
   default changes only per "Flag-gated tier-2 changes".
 - Converted, with the entity each stream is keyed by (#128; `TacticalBattle::svc_rng` picks the stream or the synced RNG):
@@ -196,7 +196,7 @@ counter, `create` refused). Rules:
 - Inside a service, per-unit loops compute per unit in parallel and write only the unit's own slot; shared state (fog
   grids, spatial trees, signal lists, engine loops) is then changed serially in unit order. Fog: re-reveal cell lists in
   parallel, then each player's grid applies its undos in unit order on its own worker. Trees: each tree gets its boxes in
-  unit order, trees side by side. Per-unit loops fork from `ServiceRunDefaults::parallel_min` (256) units (headless
+  unit order, trees side by side. Per-unit loops fork from `BattleSettings::parallel_min` (256) units (headless
   `--svc-parallel-min`); results never depend on it.
 - Each service is timed as a `tac.s.<step>` profiler zone. Profiler zones are wall clock only; sim code never reads them.
 
@@ -215,7 +215,7 @@ shows as a tick-time spike, not as a different outcome.
 
 ## AI lane
 
-Off by default (`TacticalAiConfig::ai_lane`, process default `sim::ai_lane_defaults()`; headless `--ai-lane`
+Off by default (`TacticalAiConfig::ai_lane`, from `TacticalAiSetup::ai_lane`; headless `--ai-lane`
 `[--ai-lane-k K]`). Off is the pre-lane behaviour. With it on the AI acts on tick N and its commands apply at N + k_ai, so
 it is a tier-2 change ("Flag-gated tier-2 changes"). `think()` runs on the AI lane's own thread (one per `BattleAi`, at the
 job system's AI priority, so what it fans out is AI work) while the critical lane runs on. It runs inline with 0 workers

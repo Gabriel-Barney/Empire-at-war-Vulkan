@@ -107,8 +107,8 @@ struct SessionOptions {
     CampaignBattleOptions battle;
     CampaignBattles::MapLoader map_loader;
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-    // The tactical AI of fought battles (CampaignBattleOptions::tactical_ai; null: none). Its AI lane comes from
-    // ai_lane_defaults() (battle_ai.hpp), which alamo_headless --ai-lane sets for the whole process.
+    // The tactical AI of fought battles (CampaignBattleOptions::tactical_ai; null: none), its AI lane and amortization
+    // included (TacticalAiSetup::ai_lane / amortize_ai).
     std::shared_ptr<const TacticalAiSetup> tactical_ai;
 #endif
 #ifdef ALAMO_SIM_SESSION_HAVE_GALACTIC_AI
