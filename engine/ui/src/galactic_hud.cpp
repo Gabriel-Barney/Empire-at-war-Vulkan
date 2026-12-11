@@ -1891,8 +1891,10 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
     Vec2f a{}, b{};
     if (!galactic_radar_view(fit, f.view, rc_at, size, a, b)) return;
     const CommandBarComponent* vc = radar_view_ >= 0 ? &(*table_)[static_cast<size_t>(radar_view_)] : nullptr;
+    if (vc && vc->hidden) return;
     const uint32_t view_layer = vc ? static_cast<uint32_t>(vc->base_layer) : 4u;
-    const Rgba8 line{255, 255, 255, 220};
+    // #1473: subtle viewport outline on the galactic minimap rather than a harsh bright white box.
+    const Rgba8 line = vc && vc->has_color ? vc->color : Rgba8{200, 220, 180, 110};
     auto bar = [&](Vec2f mn, Vec2f mx) {
         add_atlas_quad(dl_, view_layer, HudList::Alpha, *atlas_, {}, {0.5f * (mn.x + mx.x), 0.5f * (mn.y + mx.y)}, {}, 1.0f,
                        line, {mx.x - mn.x, mx.y - mn.y});
@@ -2059,24 +2061,22 @@ void GalacticHud::build_battle_prompt(const GalacticHudFrame& f) {
     stats_.battle_prompt_shell = from_shell;
 }
 
-// Screen-text lines (§2.1 / §3.1) [port placement]: centred, stacked down from 140 units below the top edge. Layer
-// kScreenTextLayer, the last HUD layer drawn before the GUI dialogs (hud_frame_steps: L9-10, dialogs, L11-12), so an open
-// dialog (the in-game menu, Save / Load) covers the lines like the rest of the HUD; L11-12 stay for what follows the
-// cursor (drag icons) [port].
+// #1476: Screen-text lines (auto-resolve battle updates, holocron update notice) sit centred above the bottom command
+// bar in 7 pt font so they do not cover the top-left transmission text or the centre of the galactic map.
 void GalacticHud::build_screen_text(const GalacticHudFrame& f) {
     if (f.screen_text.empty() || !fonts_) return;
     HudTextStyle st;
-    st.font = fonts_->font("EmpireAtWar-Medium", 9.0f, canvas_.font_height());
+    st.font = fonts_->font("EmpireAtWar-Medium", 7.0f, canvas_.font_height());
     if (st.font < 0) return;
     st.outline = true;
     st.align = TextAlign::Center;
-    float y = 0.5f * canvas_.height - 140.0f;
+    float y = -0.5f * canvas_.height + 165.0f;
     for (const GalacticScreenText& l : f.screen_text) {
         if (l.text.empty() || l.alpha == 0) continue;
         st.color = with_alpha(l.color, l.alpha);
         st.outline_color = with_alpha(Rgba8{0, 0, 0, 255}, l.alpha);
         add_text(dl_, kScreenTextLayer, HudList::Text, *fonts_, canvas_, l.text, {0.0f, y}, st);
-        y -= 16.0f;
+        y += 13.0f;
         ++stats_.screen_text_lines;
     }
 }

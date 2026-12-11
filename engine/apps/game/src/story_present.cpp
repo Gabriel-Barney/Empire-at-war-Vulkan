@@ -41,13 +41,18 @@ std::u32string widen(std::string_view s) {
 }
 
 bool parse_rgb(std::string_view s, StoryColor& out) {
+    // #1476: accept both comma-separated ("255,150,0") and space-separated ("255 150 0", e.g. TR StoryUtil.lua) RGB triples.
     int v[3] = {0, 0, 0};
     int n = 0;
     size_t i = 0;
-    while (i <= s.size() && n < 3) {
-        const size_t e = std::min(s.find(',', i), s.size());
+    const auto is_sep = [](char c) { return c == ',' || c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (i < s.size() && n < 3) {
+        while (i < s.size() && is_sep(s[i])) ++i;
+        if (i >= s.size()) break;
+        size_t e = i;
+        while (e < s.size() && !is_sep(s[e])) ++e;
         v[n++] = static_cast<int>(to_int(s.substr(i, e - i)));
-        i = e + 1;
+        i = e;
     }
     if (n < 3) return false;
     out = {static_cast<uint8_t>(std::clamp(v[0], 0, 255)), static_cast<uint8_t>(std::clamp(v[1], 0, 255)),
