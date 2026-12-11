@@ -1369,6 +1369,11 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
             }
         }
     }
+    if (opt.expect_combat) {  // an AI that never acts (no orders) or never fights (no shots) fails
+        const bool combat_ok = first.orders > 0 && first.shots > 0;
+        std::printf("combat: %s (%" PRIu64 " AI orders, %lu shots)\n", combat_ok ? "ok" : "NONE", first.orders, first.shots);
+        if (!combat_ok) good = false;
+    }
     if (opt.expect_skirmish_base) {  // t50: the land skirmish starts from its base and the shipped AI plays from it
         // skai t08 (SKAI_T06_LAND_RUNS 2, retail Utapau frame 0): every slot pad but the five generic <FACTION>_BUILD_PADs starts
         // built - 10 structures per slot on _MP_LAND_UTAPAU, 20 in all - the AI issues orders, shots are fired, no Lua errors.
