@@ -418,7 +418,7 @@ inline constexpr StoryColor kChangedHandsColor{255, 24, 39, 255};
 // so long setup sequences that hold LOCK_CONTROLS (such as Thrawn's Revenge's ~358-frame setup
 // and 8 s welcome dialog delay) do not burn the auto-open window before controls unlock.
 struct HolocronAutoOpen {
-    static constexpr uint32_t kMaxUnlockedFrames = 300;
+    static constexpr uint32_t kMaxUnlockedFrames = 300;  // limit: guard (10 s unlocked campaign-start auto-open window)
     bool armed = false;
     uint32_t unlocked_frames = 0;
     uint64_t last_sim_frame = 0;
