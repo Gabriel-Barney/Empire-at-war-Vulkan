@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -77,6 +78,21 @@ struct SaliencyFeatures {
     float targets = 0.0f;  // objects targeting it
     float speed = 0.0f;    // distance moved since the last sample
 };
+// Count over the full source list before either camera filters its final candidates.
+class SaliencyTargets {
+public:
+    void observe(int32_t source, int32_t target, bool include_self) {
+        if (include_self || source != target) ++incoming_[target];
+    }
+    float count(int32_t id) const {
+        const auto it = incoming_.find(id);
+        return it == incoming_.end() ? 0.0f : static_cast<float>(it->second);
+    }
+
+private:
+    std::unordered_map<int32_t, size_t> incoming_;
+};
+
 SaliencyWeights load_saliency_weights(const data::GameConstants& gc);  // GameConstants Saliency_*; missing: the defaults
 size_t saliency_pick(std::span<const SaliencyFeatures> features, const SaliencyWeights& w);
 // |cos| of the angle between the camera's horizontal view direction and the hull's facing (x, y): 1 = nose-on or tail-on,

@@ -404,20 +404,13 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     std::vector<const render::SnapshotObject*> cand;
     for (const render::SnapshotObject* o : step_c)
         if ((o->flags & kGone) == 0 && o->fade >= 0.9f && !has(o->id, beh::Team) && !has(o->id, beh::Transport)) cand.push_back(o);
+    SaliencyTargets targets;
+    for (const auto* c : step_c) targets.observe(c->id, rv.current_target(c->id), true);
     for (const render::SnapshotObject* o : cand) {
-        SaliencyFeatures f;
         const ui::Vec3 e = shot_half_extents(o->type);
-        f.size = tactical::dot(e, e);
-        f.power = data_.types.get_float(o->type, "AI_Combat_Power");
-        f.x = o->position.x;
-        f.y = o->position.y;
-        f.health = o->health;
-        for (const render::SnapshotObject* c : step_c)
-            if (rv.current_target(c->id) == o->id) f.targets += 1.0f;
-        f.speed = rv.movement_view(o->id).speed;
         w.candidate_ids.push_back(static_cast<uint32_t>(o->id));
         w.candidate_types.push_back(static_cast<int32_t>(o->type));
-        w.candidate_features.push_back(f);
+        w.candidate_features.push_back(saliency_features(*o, tactical::dot(e, e), targets, rv));
     }
     if (!interesting_pick(cine_.interesting, first, w, cine_.rng)) return false;
     ObjectFrame frame;

@@ -1941,6 +1941,14 @@ void attract_camera_pure_test() {
         // ledger: verifies GameConstants.Saliency_Speed
         const game::SaliencyWeights w;  // FoC: 1, 1, 0.5, 0.5, 1, 1.5, 1
         CHECK(w.targets == 1.5f && w.x == 0.5f && w.y == 0.5f && w.size == 1.0f);
+        game::SaliencyTargets demo, cinematic;
+        demo.observe(10, 10, false);
+        cinematic.observe(10, 10, true);
+        for (int32_t source : {11, 12}) {
+            demo.observe(source, 10, false);
+            cinematic.observe(source, 10, true);
+        }
+        CHECK(demo.count(10) == 2 && cinematic.count(10) == 3 && cinematic.count(12) == 0);
         std::vector<game::SaliencyFeatures> f(3);
         CHECK(game::saliency_pick({}, w) == 0);
         CHECK(game::saliency_pick(f, w) == 0);  // all equal: the first

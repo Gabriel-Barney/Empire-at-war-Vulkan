@@ -8,6 +8,12 @@
 
 namespace alamo_game_app {
 
+SaliencyFeatures App::saliency_features(const render::SnapshotObject& o, float size, const SaliencyTargets& targets,
+                                        const sim::BattleReadView& view) const {
+    return {size, data_.types.get_float(o.type, "AI_Combat_Power"), o.position.x, o.position.y,
+            o.health, targets.count(o.id), view.movement_speed(o.id)};
+}
+
 void App::show_menu_after_intro() {
     flow_.on(ScreenEvent::MainMenu);
     open_main_menu();
@@ -128,7 +134,7 @@ void App::demo_camera() {
         constexpr uint8_t kNotShown = render::kSnapDying | render::kSnapBackground | render::kSnapFogHidden | render::kSnapCorpse | render::kSnapContained;
         for (const render::SnapshotObject& o : objs)
             if (o.owner >= 0 && rv.has_combat_unit(o.id) && (o.flags & render::kSnapDrawable) != 0 && (o.flags & kNotShown) == 0 &&
-                rv.movement_view(o.id).max_speed > 0.0f)
+                rv.has_movement(o.id) && rv.movement_view(o.id).max_speed > 0.0f)
                 units.push_back(&o);
         if (units.empty())
             for (const render::SnapshotObject& o : objs)
@@ -137,21 +143,14 @@ void App::demo_camera() {
         // mcx4 (MCX4_T11_T12_RE_ANSWERS §C2): the interesting object by the Saliency_* score. [port] the shown target is
         // left out while another candidate exists (variety between shots); size = the squared target radius, power =
         // the type's AI_Combat_Power, speed = the current speed (per-tick distance).
+        SaliencyTargets targets;
+        for (const auto* u : units) targets.observe(u->id, rv.current_target(u->id), false);
         std::vector<game::SaliencyFeatures> feats;
         std::vector<const render::SnapshotObject*> cands;
         for (const render::SnapshotObject* u : units) {
             if (units.size() > 1 && u->id == demo_target_) continue;
-            game::SaliencyFeatures f;
             const float r = rv.target_radius(u->id);
-            f.size = r * r;
-            f.power = data_.types.get_float(u->type, "AI_Combat_Power");
-            f.x = u->position.x;
-            f.y = u->position.y;
-            f.health = u->health;
-            for (const render::SnapshotObject* o : units)
-                if (o != u && rv.current_target(o->id) == u->id) f.targets += 1.0f;
-            f.speed = rv.movement_view(u->id).speed;
-            feats.push_back(f);
+            feats.push_back(saliency_features(*u, r * r, targets, rv));
             cands.push_back(u);
         }
         const size_t pick = game::saliency_pick(feats, saliency_);
