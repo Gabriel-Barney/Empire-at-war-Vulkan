@@ -380,7 +380,9 @@ void GalacticView::use_scene(GpuCore& gpu) {
     // --- end OI render ---
     gpu.renderer.set_object_fade(-1.0f, -1.0f);  // legacy docs/re/SPACE_AND_OPEN.md B.8: no distance fade on the galactic map
 #ifdef ALAMO_PARTICLES_HAVE_SIM
-    gpu.renderer.set_scene_hook(prender_.initialized() ? &prender_ : nullptr);  // corruption smoke
+    // #1475: hide galactic map particle markers (influence/allies/padlock) during close-up planet view, matching overlay_fade.
+    const bool show_particles = prender_.initialized() && camera_.zoom_blend() < 0.25f;
+    gpu.renderer.set_scene_hook(show_particles ? &prender_ : nullptr);
 #else
     gpu.renderer.set_scene_hook(nullptr);
 #endif

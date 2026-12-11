@@ -1008,6 +1008,8 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
             }
         }
         ghost_dragged_pad(ci, static_cast<int32_t>(s.count), r);
+        // #1475: filled fleet slots draw the unit icon cleanly without the gray empty-slot Blank_Texture_Name frame behind it.
+        r.no_blank = !empty && !r.icon_override.empty();
         const ComponentPlacement& p = layout_.placement(u);
         if (!p.placed) return false;
         const CommandBarComponent& c = (*table_)[u];

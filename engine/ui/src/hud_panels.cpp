@@ -155,7 +155,12 @@ Vec2f EncyclopediaPanel::hint_anchor(const HudLayout& layout, const HudCanvas& c
     }
     const CommandBarComponent* back = table_ ? table_->get(zoomed ? "zoomed_back" : "encyclopedia_back") : nullptr;
     if (!back && table_) back = table_->get("encyclopedia_back");
-    if (back) at = {at.x + back->default_offset.x, at.y + back->default_offset.y};
+    if (back) {
+        // #1467 / #1486: match retail 0x34c050 widescreen threshold (>= 1.75) for Default_Offset_Widescreen.
+        const bool ws = cv.height > 0.0f && (cv.width / cv.height) >= 1.75f && back->has_default_offset_widescreen;
+        const Vec2f off = ws ? back->default_offset_widescreen : back->default_offset;
+        at = {at.x + off.x, at.y + off.y};
+    }
     if (holocron_open_) at = {at.x + cfg_.droid_encyclopedia_offset.x, at.y + cfg_.droid_encyclopedia_offset.y};  // #727
     return at;
 }
@@ -178,7 +183,9 @@ Vec2f EncyclopediaPanel::build_pinned(HudDrawList& dl, const HudCanvas& cv, cons
     pinned.alpha_ = 1.0f;
     const CommandBarComponent* back = table_->get("zoomed_back");
     if (!back) back = table_->get("encyclopedia_back");
-    const Vec2f at = back ? Vec2f{anchor.x + back->default_offset.x, anchor.y + back->default_offset.y} : anchor;
+    const bool ws = back && cv.height > 0.0f && (cv.width / cv.height) >= 1.75f && back->has_default_offset_widescreen;
+    const Vec2f off = back ? (ws ? back->default_offset_widescreen : back->default_offset) : Vec2f{};
+    const Vec2f at{anchor.x + off.x, anchor.y + off.y};
     return pinned.build_at(dl, cv, e, {}, std::nullopt, at, faction_alt, true);
 }
 
@@ -213,7 +220,9 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     // Top band: population circle, icon at the icon scale (encyclopedia_icon Size.x), name, cost.
     const AtlasEntry* ie = e.icon.empty() ? nullptr : atlas_->find(e.icon);
     const float icon_scale = ico && ico->has_size && ico->size.x > 0 ? ico->size.x : 0.75f;
-    const Vec2f icon_size = ie ? Vec2f{static_cast<float>(ie->width) * icon_scale, static_cast<float>(ie->height) * icon_scale}
+    // #1486: clamp icon base dimensions to 64x64 so high-res mod atlas icons do not overflow the header band.
+    const Vec2f icon_size = ie ? Vec2f{std::min(static_cast<float>(ie->width), 64.0f) * icon_scale,
+                                       std::min(static_cast<float>(ie->height), 64.0f) * icon_scale}
                                : Vec2f{};
     const bool longform = !e.description.empty();
     // Drawn into a scratch list, then copied with every alpha scaled by the fade.
@@ -233,7 +242,8 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     // Class + ability icons under the band, right of the unit icon.
     const size_t ability_n = std::min(e.abilities.size(), kEncMaxAbilities);
     const float ability_size = kEncAbilityBase * (ico && ico->has_size && ico->size.y > 0 ? ico->size.y : 0.66f);
-    const float ability_left = kEncAbilityRight - static_cast<float>(ability_n) * kEncAbilityStep + (kEncAbilityStep - ability_size);
+    const float ability_right = std::max(kEncAbilityRight, width - 2.0f);  // #1486: track wider mod encyclopedia_back
+    const float ability_left = ability_right - static_cast<float>(ability_n) * kEncAbilityStep + (kEncAbilityStep - ability_size);
     const float class_wrap = std::max((ability_n > 0 ? ability_left - kColumnGap : width - pad.x) - cfg_.enc_name_x, 1.0f);
     const TextBlock cb = measure_text_block(fonts, cv, e.unit_class, class_wrap, ts);
     const bool unit_head = ie || !e.unit_class.empty() || ability_n > 0;
@@ -308,6 +318,8 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     Vec2f tl;
     if (bottom_left) {
         tl = {bottom_left->x, bottom_left->y + height};
+        // #1475: keep the zoomed planet info panel below the Fleet 3 box header (y ~ 90 on i_main_organize).
+        if (zoomed) tl.y = std::min(tl.y, 76.0f);
     } else if (anchor) {
         tl = *anchor;
     } else {
@@ -316,8 +328,11 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         tl = {cur.x + off.x, cur.y + off.y + height};
     }
     const float hw = 0.5f * cv.width, hh = 0.5f * cv.height;
-    tl.x = std::clamp(tl.x, -hw + kTooltipFrameMargin, hw - width - kTooltipFrameMargin);  // the rim stays on screen too
-    tl.y = std::clamp(tl.y, -hh + height + kTooltipFrameMargin, hh - kTooltipFrameMargin);
+    // #1486: guard against lo > hi when a tall mod description exceeds the canvas height (avoids std::clamp UB).
+    const float min_x = -hw + kTooltipFrameMargin, max_x = hw - width - kTooltipFrameMargin;
+    tl.x = min_x <= max_x ? std::clamp(tl.x, min_x, max_x) : min_x;
+    const float min_y = -hh + height + kTooltipFrameMargin, max_y = hh - kTooltipFrameMargin;
+    tl.y = min_y <= max_y ? std::clamp(tl.y, min_y, max_y) : max_y;
     const Vec2f center{tl.x + 0.5f * width, tl.y - 0.5f * height};
     // Background + faction frame.
     // [inferred] base-game captures (C3_*tooltip*): the inside is e_background at full opacity (22 33 73), nothing shows

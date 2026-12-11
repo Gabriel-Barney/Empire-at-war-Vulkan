@@ -857,6 +857,13 @@ void App::galactic_screens() {
         const StoryDialogMeta md = k < meta.size() ? meta[k] : StoryDialogMeta{};
         if (!md.random_plot) {
             add_holocron_chapter(md, i.lines.size());
+            // #1479: play immediate DIALOG / SFX cues carried by non-random-plot Story_Dialog chapters.
+            for (const ui::StoryDialogCue& c : i.cues) {
+                if (c.at > 0.0) continue;
+                if (c.kind == ui::StoryDialogCue::Kind::Speech) audio_.speech(c.event);
+                else audio_.ui(c.event);
+                ++story_cues_;
+            }
             continue;
         }
         // ui ask 11: the talking head (MOVIE looped / MOVIE_ONCE) plays in the dialog's portrait: a GUI image page named
@@ -1166,9 +1173,9 @@ void App::planet_popup_state(const galactic::GalacticSim& g, PlanetIndex pi, ui:
     }
 }
 
-// #724: a text id through the MasterTextFile, else the id itself.
+// #724 / #1486: a text id through the MasterTextFile (unescaped for \n/\t), else the id itself.
 std::u32string App::ency_text(const ui::TextDatabase& text, std::string_view id) {
-    if (const std::u16string* s = text.find(id)) return ui::utf16_to_utf32(*s);
+    if (const std::u16string* s = text.find(id)) return ui::gui_unescape(ui::utf16_to_utf32(*s));
     return ui::utf8_to_utf32(std::string(id));
 }
 
@@ -1281,7 +1288,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     } else if (screen() == Screen::Battle && bview_.active()) {
         // HUD_GAPS §2.2: the hover pick of build_tactical_hud (the world pick; reticle owner kept).
         for (const ui::HudUnit& u : hud_units_)
-            if (u.id == hover_ship_ && hover_ship_ != 0 && u.type < data_.types.size()) {
+            if (u.id == hover_ship_ && hover_ship_ != 0 && !u.fog_hidden && !u.stealthed && u.type < data_.types.size()) {
                 object = u.id;
                 type = u.type;
             }
