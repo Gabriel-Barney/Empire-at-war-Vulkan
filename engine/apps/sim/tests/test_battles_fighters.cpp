@@ -801,6 +801,82 @@ void test_space_attack_closes_1407() {
     CHECK(ordered && goal_ok && arrived);
 }
 
+// #1480: the ships carry no Custom_Soft_Footprint_Radius and no UnitCollisionClass, only a Space_Obstacle_Radius of 300 (as
+// Thrawn's Revenge capitals have neither tag and are sized by their models: 0x397780 -> 0x373b30 reads the soft radius,
+// else Space_Obstacle_Radius, else the model's half extent). The port's UnitCollisionClass stand-in gave every one of them
+// 15, so the free-spot search next to the target found a spot inside its hull.
+std::string big_hull_ships(std::string t) {
+    const auto rep = [&t](const std::string& a, const std::string& b) {
+        const size_t p = t.find(a);
+        if (p != std::string::npos) t.replace(p, a.size(), b);
+    };
+    rep("<Custom_Soft_Footprint_Radius>60</Custom_Soft_Footprint_Radius>", "<Space_Obstacle_Radius>300</Space_Obstacle_Radius>");
+    rep("<Custom_Soft_Footprint_Radius>30</Custom_Soft_Footprint_Radius></SpaceUnit>", "</SpaceUnit>");
+    return t;
+}
+
+// #1480 (0x633ae0 -> 0x417520 type 2 -> 0x59caa0 [H]): a ship ordered onto an enemy out of its range closes to the free
+// spot next to the target, and that spot is clear of both hulls: 0x59caa0 tests the attacker's radius 0x397780 x
+// OccupationRadiusCoefficientSpace against the occupancy, where the target stands with its own radius. With 300-radius
+// hulls the carrier settles at least 1.2 x 300 + 300 = 660 from the enemy's centre (not 33, inside it).
+void test_space_attack_hull_clear_1480() {
+    namespace mv = tactical::movement;
+    using R = commands::RejectReason;
+    g_types_patch = big_hull_ships;
+    FighterBattle fb;
+    const bool started = start_fighter_battle(fb, false, true);
+    g_types_patch = nullptr;
+    if (!started) return;
+    const uint32_t carrier_type = type_of(*fb.d, "S10_Carrier");
+    bool ordered = false;
+    objects::ObjectId carrier_id = objects::kNoObjectId, enemy_id = objects::kNoObjectId;
+    for (uint64_t t = 0; t < 600 && !ordered; ++t) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 200) continue;  // past the arrivals
+        const objects::ObjectStore& st = tm->primary();
+        objects::ObjectId carrier = objects::kNoObjectId, enemy = objects::kNoObjectId;
+        for (const objects::ObjectHandle h : st.owned_by(0))
+            if (st.alive(h) && st.type(h) == carrier_type) carrier = st.id(h);
+        for (const objects::ObjectHandle h : st.owned_by(1))
+            if (st.alive(h) && b->movement().has_unit(st.id(h)) && b->combat().has_unit(st.id(h)) &&
+                b->movement().view(st.id(h)).locomotor != mv::LocomotorKind::Fighter && enemy == objects::kNoObjectId)
+                enemy = st.id(h);
+        CHECK(carrier != objects::kNoObjectId && enemy != objects::kNoObjectId);
+        if (carrier == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
+        const Vec3 ep = st.position(st.find(enemy));
+        const tactical::Aabb& bb = tm->bounds();
+        const float sx = ep.x - 3000.0f >= bb.min.x + 100.0f ? ep.x - 3000.0f : ep.x + 3000.0f;
+        CHECK(b->teleport(*tm, carrier, Vec3{sx, ep.y, ep.z}, Vec3{1, 0, 0}));
+        auto& cs = const_cast<tactical::combat::CombatSystem&>(b->combat());
+        cs.make_invulnerable(carrier, 1000000, b->frame());  // this checks where the two end up, not the fight
+        cs.make_invulnerable(enemy, 1000000, b->frame());
+        CHECK(b->order_attack(*tm, 0, std::span<const objects::ObjectId>(&carrier, 1), enemy, fb.host->random().synced()) == R::None);
+        ordered = true;
+        carrier_id = carrier;
+        enemy_id = enemy;
+    }
+    bool arrived = false;
+    float d = -1.0f;
+    uint64_t frames = 0;
+    for (; frames < 2000 && ordered && !arrived; ++frames) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm) break;
+        const objects::ObjectStore& st = tm->primary();
+        if (!st.alive(st.find(carrier_id)) || !st.alive(st.find(enemy_id)) || !b->movement().has_unit(carrier_id)) break;
+        const Vec3 cp = st.position(st.find(carrier_id)), ep = st.position(st.find(enemy_id));
+        d = std::sqrt((cp.x - ep.x) * (cp.x - ep.x) + (cp.y - ep.y) * (cp.y - ep.y));
+        arrived = b->movement().view(carrier_id).arrived;
+    }
+    std::printf("  #1480 space attack hull clearance: 300-radius hulls, the carrier settles %.0f from the enemy's centre "
+                "(arrived %d after %llu frames; hulls touch below 600)\n",
+                static_cast<double>(d), arrived ? 1 : 0, static_cast<unsigned long long>(frames));
+    CHECK(ordered && arrived && d >= 600.0f);
+}
+
 // the AI order paths give the movement layer the same block as the host record. A Lua Guard_Target of the
 // carrier by the squadron (BattleAi, as the tactical AI's group order): the movement stack holds one guard object block
 // (flags 0x02, the carrier) and the record matches; the carrier then moves and the squadron's formation keeps that block
@@ -1564,6 +1640,7 @@ int main(int argc, char** argv) {
     test_escort_waypoint();
     test_escort_attack_in_range();
     test_space_attack_closes_1407();
+    test_space_attack_hull_clear_1480();
     test_ai_fighter_blocks();  // s78f t10
     test_fighter_station_dies();
     std::printf("S7 t22: a fogged formation goal toggles Idle <-> Directed_Combat\n");

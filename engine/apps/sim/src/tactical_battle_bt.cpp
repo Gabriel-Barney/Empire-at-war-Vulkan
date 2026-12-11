@@ -782,6 +782,18 @@ void TacticalBattle::mv_type_extents(tactical::movement::UnitDesc& d, uint32_t t
     type_half_extents(type, hx, hy);
     d.type_hx = hx;
     d.type_hy = hy;
+    if (space_) {
+        // #1480 (0x397780 -> 0x373b30 [H]): a space mover's radius - its occupancy disc, the free-spot clearance of
+        // 0x59caa0 (x OccupationRadiusCoefficientSpace) - is Scale_Factor x the soft radius, else Space_Obstacle_Radius,
+        // else the larger half extent of its space model. The UnitCollisionClass table gave every ship without a soft
+        // radius 15, so a ship attacking a capital closed to a "free" spot inside its hull. [port] no radius tag and no
+        // model data (no art): the table value stays (retail would read 0).
+        mv::SpaceObstacleHooks hooks;
+        const BattleCatalog* cat = catalog_;
+        hooks.model_half_extents = [cat](uint32_t t, float& x, float& y) { return cat->space_model_half_extents(t, x, y); };
+        const float r = mv::space_type_radius(catalog_->types(), type, &hooks);
+        if (r > 0.0f) d.radius = r;
+    }
     // s78n t26.1 (MOVEMENT §3.2.1 item 3, 0x3986b0(obj, 2)): the type has a DEPLOY unit ability (the droid has none, so it
     // deploys at every stop)
     d.deploy_ability = false;

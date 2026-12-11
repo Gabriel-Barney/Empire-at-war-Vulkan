@@ -103,6 +103,11 @@ uint32_t space_from_map(SpaceOccupancy& occ, const terrain::MapData& map, const 
                         const SpaceObstacleHooks* hooks = nullptr);
 bool space_obstacle_footprint(const objects::GameObjectTypes& types, uint32_t type, float& radius, uint32_t& bits,
                               const SpaceObstacleHooks* hooks = nullptr);
+// #1480: a type's radius in space, 0x373b30 (the radius 0x397780 gives a non-team object [H]): Scale_Factor x the first
+// positive of Custom_Soft_Footprint_Radius (+0x16b8) and Space_Obstacle_Radius (+0x16f0), else the larger |x| / |y| half
+// extent of the space model's collision bound (0x373b50, `hooks.model_half_extents`). No UnitCollisionClass term. 0 when
+// none of them is known (retail: no model, 0).
+float space_type_radius(const objects::GameObjectTypes& types, uint32_t type, const SpaceObstacleHooks* hooks = nullptr);
 V2 space_obstacle_center(const objects::GameObjectTypes& types, uint32_t type, V2 position, V2 facing);
 
 }  // namespace alamo::tactical::movement
