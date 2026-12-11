@@ -393,6 +393,11 @@ if(_alamo_sim)
     add_test(NAME alamo_headless_skirmish_ai_foc
              COMMAND alamo_headless --skirmish-ai foc --workers 4 --quiet)
     set_tests_properties(alamo_headless_skirmish_ai_synthetic alamo_headless_skirmish_ai_foc PROPERTIES TIMEOUT 1200)
+    # --ai-amortize (default on in live alamo_game play): the AI still plans, orders and fights. Its clock stagger once
+    # stepped planning and execution off the every-tick goal clock on every tick, so the AI never acted.
+    add_test(NAME alamo_headless_skirmish_ai_synthetic_amortize
+             COMMAND alamo_headless --skirmish-ai synthetic --ai-amortize --expect-combat --quiet)
+    set_tests_properties(alamo_headless_skirmish_ai_synthetic_amortize PROPERTIES TIMEOUT 600 RESOURCE_LOCK alamo_a1_skirmish_ai)
     # #636: the synthetic battles with the AI lane on: think() on the job system's AI priority at 1 / 4 / 16 / max workers,
     # inline at 0, per-tick CRCs compared. Synthetic, so the ASan nightly runs the threaded lane.
     alamo_add_worker_count_check(alamo_headless_skirmish_ai_synthetic_ai_lane REFERENCE

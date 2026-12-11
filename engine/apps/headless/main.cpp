@@ -81,6 +81,7 @@
 //       5.1), off by default; K = ticks from an AI update to the apply of its command batch (default 2).
 //   alamo_headless --skirmish-ai synthetic|foc|foc-land|foc-land-campaign|foc-station|skirmish [--map NAME] [--ticks N] [--crc-out F] [--golden F] [--check-workers]
 //       [--expect-battle-end]: fail unless the battle ends with a winner before its frame limit (S10 land outcome).
+//       [--expect-combat]: fail unless the AI issues orders and shots are fired (an AI that never acts).
 //       [--expect-skirmish-base]: foc-land only (t50): fail unless both sides start with a pre-built base, the AI acts and shots are fired.
 //       skai: foc-land and skirmish are the skirmish host: Empire (slot 0) vs Rebel (slot 1) on an _MP_ map
 //       (skirmish: --map, default _MP_SPACE_GEONOSIS), MP_Default_Credits, the factions' skirmish default forces, the battle
@@ -259,6 +260,7 @@ struct Options {
     std::string skirmish_ai;
     std::string skirmish_factions;  // --ai FACTION[,FACTION]
     bool expect_battle_end = false;  // S10 land outcome: --expect-battle-end
+    bool expect_combat = false;  // --expect-combat
     bool expect_skirmish_base = false;  // t50: --expect-skirmish-base
     bool fail_on_lua_errors = false;  // --fail-on-lua-errors
     bool report_fielded = false;  // --report-fielded
@@ -951,6 +953,7 @@ static int headless_main(int argc, char** argv) {
         else if (a == "--skirmish-ai") opt.skirmish_ai = next();  // A1 stage 2
         else if (a == "--ai") opt.skirmish_factions = next();     // q6 t02
         else if (a == "--expect-battle-end") opt.expect_battle_end = true;  // S10 land outcome
+        else if (a == "--expect-combat") opt.expect_combat = true;
         else if (a == "--expect-skirmish-base") opt.expect_skirmish_base = true;  // t50
         else if (a == "--fail-on-lua-errors") opt.fail_on_lua_errors = true;  // a1j t07
         else if (a == "--report-fielded") opt.report_fielded = true;  // tst2 t04
@@ -1149,6 +1152,7 @@ static int headless_main(int argc, char** argv) {
         if (!opt.skirmish_ai.empty()) {  // A1 stage 2: --skirmish-ai synthetic|foc [--map NAME]
             m.map = opt.map;
             m.expect_battle_end = opt.expect_battle_end;
+            m.expect_combat = opt.expect_combat;
             m.expect_skirmish_base = opt.expect_skirmish_base;
             m.human = opt.ai_human;  // skai: --skirmish-ai skirmish --human FACTION
             m.ai_factions = opt.skirmish_factions;  // q6 t02

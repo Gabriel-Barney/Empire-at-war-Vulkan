@@ -1849,7 +1849,11 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
         lua::set_number_global(vm, "LastService", p.sched.last_service);
     }
     if (step.run_unit_service) {
-        if (cfg.amortize_ai && step.units.size() > 16) {
+        if (cfg.amortize_ai && step.units.size() > 16 && p.fs_pending_cursor < p.fs_pending_units.size()) {
+            // The last snapshot is not drained yet (8 ticks against a 2 s unit service, so not in practice): keep
+            // draining it rather than restart at the front and never reach its back.
+            lua::set_number_global(vm, "LastUnitService", p.sched.last_unit_service);
+        } else if (cfg.amortize_ai && step.units.size() > 16) {
             p.fs_pending_units = std::move(step.units);
             p.fs_pending_cursor = 0;
             p.fs_pending_batch = std::max<size_t>(12, (p.fs_pending_units.size() + 7) / 8);
@@ -3018,9 +3022,15 @@ void TacticalAiWorld::Impl::service_plans(int32_t player) {
         if (pi.player == player && !pi.ended) ids.push_back(id);
     if (cfg.amortize_ai && ids.size() > 2) {
         if (PlayerAi* pa = player_ai(player)) {
+            // The last snapshot is not drained yet: keep draining it. Replacing it would restart at the front, and the
+            // plans at its back would never run.
+            if (pa->plan_pending_cursor < pa->plan_pending_ids.size()) return;
+            // Drain within one planning period (the snapshot's first batch runs this tick), so the next service finds
+            // it empty.
+            const size_t period = static_cast<size_t>(pa->ctx.planning_clock.period());
             pa->plan_pending_ids = std::move(ids);
             pa->plan_pending_cursor = 0;
-            pa->plan_pending_batch = std::max<size_t>(2, (pa->plan_pending_ids.size() + 3) / 4);
+            pa->plan_pending_batch = std::max<size_t>(2, (pa->plan_pending_ids.size() + period - 1) / period);
             return;
         }
     }
@@ -4837,6 +4847,17 @@ void TacticalAiWorld::publish(int64_t now, uint32_t mode_frame) {
 void TacticalAiWorld::think() { run_update(*impl_, true); }
 
 namespace {
+// --ai-amortize: move the planning and execution clocks off a tick they would share with another service clock. Only a
+// clock with a period above one tick is a clock to step off: the goal clock (interval 0) is due every tick, so stepping
+// off it pushes the other clock one tick on, every tick, and planning and execution never run.
+void stagger_clocks(AiContext& c) {
+    if (c.goal_clock.period() > 1 && c.planning_clock.next == c.goal_clock.next) c.planning_clock.next += 1;
+    for (int i = 0; i < 2; ++i)
+        if ((c.goal_clock.period() > 1 && c.execution_clock.next == c.goal_clock.next) ||
+            (c.planning_clock.period() > 1 && c.execution_clock.next == c.planning_clock.next))
+            c.execution_clock.next += 1;
+}
+
 void run_update(TacticalAiWorld::Impl& w, bool lane) {
     const int64_t now = w.now;
     const uint32_t mode_frame = w.mode_frame;
@@ -4882,15 +4903,7 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
     for (auto& pa : w.ai)
         if (pa) {
             const profile::Scope zone(kPlayerZone[std::clamp<int32_t>(pa->player, 0, 8)]);
-            if (w.cfg.amortize_ai && enabled && pa->ctx.initialised()) {
-                if (pa->ctx.planning_clock.next == pa->ctx.goal_clock.next) pa->ctx.planning_clock.next += 1;
-                if (pa->ctx.execution_clock.next == pa->ctx.goal_clock.next ||
-                    pa->ctx.execution_clock.next == pa->ctx.planning_clock.next)
-                    pa->ctx.execution_clock.next += 1;
-                if (pa->ctx.execution_clock.next == pa->ctx.goal_clock.next ||
-                    pa->ctx.execution_clock.next == pa->ctx.planning_clock.next)
-                    pa->ctx.execution_clock.next += 1;
-            }
+            if (w.cfg.amortize_ai && enabled && pa->ctx.initialised()) stagger_clocks(pa->ctx);
             pa->ctx.service(now, enabled, false);
             if (w.cfg.amortize_ai && enabled) w.drain_amortized(*pa);
         }
