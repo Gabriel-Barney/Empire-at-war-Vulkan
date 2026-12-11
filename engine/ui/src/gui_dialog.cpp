@@ -498,11 +498,12 @@ GuiManager::ScrollBar GuiManager::scroll_bar(const GuiDialog& d, size_t i) const
     sb.vis = scroll_rows(d, i);
     sb.active = count > sb.vis;
     sb.max_top = std::max(0, count - sb.vis);
-    const float sw = std::min(scroll_width(d, i), area.width());
-    float ah = sw;  // arrow button height: the art's aspect at the column width
+    const float sw_base = scroll_width(d, i);
+    const float sw = std::min(sw_base * d.stretch_x(), area.width());
+    float ah = std::min(sw_base, area.width());  // arrow button height: the art's aspect at unstretched width
     if (skin_) {
         const GuiImage up = image(skin_->texture(d.name(), c.id(), "Scroll_Up_Button"));
-        if (up.valid && up.size.x > 0.0f) ah = sw * up.size.y / up.size.x;
+        if (up.valid && up.size.x > 0.0f) ah = std::min(sw_base, area.width()) * up.size.y / up.size.x;
     }
     ah = std::min(ah, 0.5f * area.height());
     sb.col = {{area.max.x - sw, area.min.y}, area.max};
@@ -584,7 +585,7 @@ bool GuiManager::wrap_list_items(GuiDialog& d, std::string_view control) {
     const int32_t font = control_font(d, ui);
     if (font < 0) return true;
     // Text rect of a row: list minus the scroll column, 2 + 2 units of inset (draw_control).
-    const float units = d.control_rect(ui).width() - scroll_width(d, ui) - 6.0f;
+    const float units = d.control_rect(ui).width() - scroll_width(d, ui) * d.stretch_x() - 6.0f;
     const float max_px = units / canvas_.units_per_pixel_x;
     if (max_px <= 0.0f) return true;
     std::vector<std::u32string> items;
@@ -659,7 +660,8 @@ bool GuiManager::list_row_point(const GuiDialog& d, std::string_view control, in
     const GuiRect r = d.control_rect(ui);
     const float rh = row_height(d, ui);
     const ScrollBar sb = scroll_bar(d, ui);
-    const float right = sb.active ? sb.col.min.x : r.max.x;
+    const bool has_vscroll = c.def && c.def->has_style("WS_VSCROLL");
+    const float right = (sb.active || has_vscroll) ? sb.col.min.x : r.max.x;
     out = {0.5f * (r.min.x + right), r.max.y - 2.0f - (static_cast<float>(row - c.top) + 0.5f) * rh};
     return true;
 }
@@ -1111,7 +1113,12 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
     auto slider_from_cursor = [&](GuiDialog& d, size_t i) {
         const GuiControl& c = d[i];
         const GuiRect r = slider_parts(d, i).track;  // #1035: between the step buttons
-        const float t = r.width() > 0 ? std::clamp((cursor_.x - r.min.x) / r.width(), 0.0f, 1.0f) : 0.0f;
+        // #1545: invert slider_thumb's travel [r.min.x + tw/2, r.max.x - tw/2] so the thumb tracks the cursor 1:1 to 0 and max.
+        const float tw = slider_thumb(d, i).width();
+        const float span = r.width() - tw;
+        const float t = span > 0.0f  ? std::clamp((cursor_.x - (r.min.x + 0.5f * tw)) / span, 0.0f, 1.0f)
+                        : r.width() > 0 ? std::clamp((cursor_.x - r.min.x) / r.width(), 0.0f, 1.0f)
+                                        : 0.0f;
         const int32_t v = c.range_min + static_cast<int32_t>(std::lround(t * static_cast<float>(c.range_max - c.range_min)));
         slider_set(d, i, v, events);
     };
@@ -1157,12 +1164,17 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
                     case GuiGadgetType::TrackbarSlider: {
                         sfx("GUI_Common_Dialog_Button_Press", hc);
                         slider_drag_ = true;
-                        slider_thumb_ = slider_thumb(*target, i).contains(cursor_);  // #576: before the value moves
-                        // #1035: a step button moves the value by one; no drag, no release event
+                        // #1035 / #1545: a step button steps by one (and repeats while held), never a thumb drag or release.
                         const SliderParts sp = slider_parts(*target, i);
                         slider_step_ = static_cast<int8_t>(!sp.buttons ? 0 : sp.minus.contains(cursor_) ? -1 : sp.plus.contains(cursor_) ? 1 : 0);
-                        if (slider_step_ != 0) slider_set(*target, i, c.value + slider_step_, events);
-                        else slider_from_cursor(*target, i);
+                        if (slider_step_ != 0) {
+                            slider_thumb_ = false;
+                            slider_repeat_at_ = now + style_.scroll_repeat_delay;
+                            slider_set(*target, i, c.value + slider_step_, events);
+                        } else {
+                            slider_thumb_ = slider_thumb(*target, i).contains(cursor_);  // #576: before the value moves
+                            slider_from_cursor(*target, i);
+                        }
                         break;
                     }
                     case GuiGadgetType::ComboBox:
@@ -1183,11 +1195,12 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
                         break;
                     case GuiGadgetType::ListBox: {
                         const ScrollBar sb = scroll_bar(*target, i);
+                        const bool has_vscroll = c.def && c.def->has_style("WS_VSCROLL");
                         if (const ScrollPart part = scroll_part_at(sb, cursor_); part != ScrollPart::None) {
                             sfx("GUI_Common_Dialog_Button_Press", hc);
                             scroll_press(*target, i, part, now);
-                        } else if (sb.active && cursor_.x >= sb.col.min.x) {
-                            // inside the column but outside every part: nothing
+                        } else if ((sb.active || has_vscroll) && cursor_.x >= sb.col.min.x) {
+                            // inside the scroll column (active or reserved) but outside every part: nothing
                         } else {
                             const float rh = row_height(*target, i);
                             const int32_t row = c.top + static_cast<int32_t>((r.max.y - 2.0f - cursor_.y) / rh);
@@ -1215,6 +1228,16 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
     }
     if (slider_drag_ && slider_thumb_ && press_dialog_ && press_control_ >= 0 && (raw.buttons_down & lb) != 0)  // #576
         slider_from_cursor(*press_dialog_, static_cast<size_t>(press_control_));
+    if (slider_drag_ && slider_step_ != 0 && press_dialog_ && press_control_ >= 0 && (raw.buttons_down & lb) != 0 &&
+        now >= slider_repeat_at_) {  // #1545: hold-to-repeat on slider minus/plus step buttons
+        const auto si = static_cast<size_t>(press_control_);
+        const SliderParts sp = slider_parts(*press_dialog_, si);
+        const GuiRect& btn = slider_step_ < 0 ? sp.minus : sp.plus;
+        if (sp.buttons && btn.contains(cursor_)) {
+            slider_set(*press_dialog_, si, (*press_dialog_)[si].value + slider_step_, events);
+            slider_repeat_at_ = now + style_.scroll_repeat_rate;
+        }
+    }
     if (scroll_part_ != ScrollPart::None && (raw.buttons_down & lb) != 0) scroll_held(now);
     if (edit_drag_ && press_dialog_ && press_control_ >= 0 && (raw.buttons_down & lb) != 0 && !pressed) {
         const auto i = static_cast<size_t>(press_control_);
@@ -1308,14 +1331,15 @@ GuiRect GuiManager::slider_thumb(const GuiDialog& d, size_t i) const {
                         ? static_cast<float>(c.value - c.range_min) / static_cast<float>(c.range_max - c.range_min)
                         : 0.0f;
     const GuiImage tab = skin_ ? image(skin_->texture(d.name(), c.id(), "Dial_Tab")) : GuiImage{};
-    // #1092 (retail captures [M]: the thumb keeps its art's shape, about twice as wide as the track is high): Dial_Tab
-    // scaled as the track is (Dial_Middle drawn at the control's height when taller), else to fit the control's height.
-    Vec2f ts{6.0f, r.height()};
+    // #1092 / #1545 (retail captures [M]: the thumb keeps its art's shape, about twice as wide as the track is high):
+    // Dial_Tab scaled as the track is (Dial_Middle drawn at the control's height when taller), stretched horizontally with
+    // the dialog (d.stretch_x()) in widescreen so it stays proportional to the stretched slider bar.
+    Vec2f ts{std::min(r.width(), 6.0f * d.stretch_x()), r.height()};
     if (tab.valid && tab.size.y > 0.0f) {
         const GuiImage mid = image(skin_->texture(d.name(), c.id(), "Dial_Middle"));
         const float ref = mid.valid && mid.size.y > 0.0f ? mid.size.y : tab.size.y;
         const float s = std::min({1.0f, r.height() / ref, r.height() / tab.size.y});
-        ts = {tab.size.x * s, tab.size.y * s};
+        ts = {std::min(r.width(), tab.size.x * s * d.stretch_x()), tab.size.y * s};
     }
     const float x = r.min.x + 0.5f * ts.x + (r.width() - ts.x) * t;
     const float cy = 0.5f * (r.min.y + r.max.y);
@@ -1782,11 +1806,15 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             break;
         }
         case GuiGadgetType::ListBox: {
-            frame9(dl, layer, d, id, r, true);
             const float rh = row_height(d, i);
             const int32_t vis = visible_rows(d, i);
             const ScrollBar sb = scroll_bar(d, i);
-            const float right = sb.active ? sb.col.min.x : r.max.x;
+            const bool has_vscroll = c.def && c.def->has_style("WS_VSCROLL");
+            // #1546: a ListBox with WS_VSCROLL reserves its vertical scroll-bar column on the right even when the
+            // scroll bar is hidden, so its frame aligns with neighbouring panels (e.g. TR's IDD_SELECT_TUTORIAL_DIALOG:
+            // list right 659 - 26 scroll = 633, matching the description groupbox and Start Game button).
+            const float right = (sb.active || has_vscroll) ? sb.col.min.x : r.max.x;
+            frame9(dl, layer, d, id, {r.min, {right, r.max.y}}, true);
             for (int32_t k = 0; k < vis; ++k) {
                 const int32_t row = c.top + k;
                 if (row < 0 || row >= static_cast<int32_t>(c.items.size())) break;
