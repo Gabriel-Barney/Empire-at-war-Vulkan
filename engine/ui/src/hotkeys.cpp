@@ -121,6 +121,8 @@ constexpr HotkeySlotInfo kSlots[kHotkeySlots] = {
     // Y lock / unlock (G, L and O are Guard, Waypoint and FleetCohesion; Ctrl+Y is Select All).
     {"FleetGroupCreate", HK::Order, {K('N'), N}}, {"FleetGroupUngroup", HK::Order, {K('U'), N}},
     {"FleetGroupLock", HK::Order, {K('Y'), N}},
+    // 166..167 [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): rebindable galactic map FOV zoom.
+    {"GalacticMapZoomIn", HK::Camera, {vk::kWheelUp, N}}, {"GalacticMapZoomOut", HK::Camera, {vk::kWheelDown, N}},
 };
 
 }  // namespace
@@ -390,11 +392,17 @@ void HotkeyTable::apply_to_bindings(Bindings& b, TacticalCameraMode mode) const 
         b.clear(a);
         b.bind(a, 0, kb(slots_[s], true));
     }
-    const std::pair<Action, uint16_t> exact[] = {{Action::RotateLeft, hk::kYawLeft}, {Action::RotateRight, hk::kYawRight},
-                                                 {Action::PitchUp, hk::kPitchUp},    {Action::PitchDown, hk::kPitchDown},
-                                                 {Action::RollLeft, hk::kRollLeft},  {Action::RollRight, hk::kRollRight},
-                                                 {Action::Pause, hk::kPause},        {Action::ZoomIn, hk::kZoomIn},
-                                                 {Action::ZoomOut, hk::kZoomOut}};
+    const std::pair<Action, uint16_t> exact[] = {{Action::RotateLeft, hk::kYawLeft},
+                                                 {Action::RotateRight, hk::kYawRight},
+                                                 {Action::PitchUp, hk::kPitchUp},
+                                                 {Action::PitchDown, hk::kPitchDown},
+                                                 {Action::RollLeft, hk::kRollLeft},
+                                                 {Action::RollRight, hk::kRollRight},
+                                                 {Action::Pause, hk::kPause},
+                                                 {Action::ZoomIn, hk::kZoomIn},
+                                                 {Action::ZoomOut, hk::kZoomOut},
+                                                 {Action::GalacticMapZoomIn, hk::kGalacticMapZoomIn},
+                                                 {Action::GalacticMapZoomOut, hk::kGalacticMapZoomOut}};
     for (const auto& [a, s] : exact) {
         b.clear(a);
         b.bind(a, 0, kb(slots_[s], false));

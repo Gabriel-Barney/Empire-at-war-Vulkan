@@ -584,10 +584,66 @@ void test_camera() {
         CHECK(r.look_at().x == 0.0f);  // IDC_RIGHT_BUTTON_SCROLL off (default)
         s.up(Button::Right);
         frame(r, in, keys, s.f, 0.0f);
-        // wheel up -> request; ignored while dragging
+        // #1526: default wheel up / down narrows / widens Galactic FOV within [kGalacticFovMinDeg, kGalacticFovMaxDeg]
+        // instead of triggering planet closeup zoom; rebinding moves the FOV zoom to the new keys.
+        const float fov0 = r.fov_deg();
         s.wheel(1.0f);
         frame(r, in, keys, s.f, 0.0f);
-        CHECK(r.take_zoom_in_request());
+        CHECK(!r.take_zoom_in_request() && near(r.fov_deg(), fov0 - kGalacticFovStepDeg, 1e-4f));
+        s.wheel(-2.0f);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(near(r.fov_deg(), fov0 + kGalacticFovStepDeg, 1e-4f));
+        // Repeated input stops at the supported limits.
+        for (int i = 0; i < 30; ++i) {
+            s.wheel(1.0f);
+            frame(r, in, keys, s.f, 0.0f);
+        }
+        CHECK(near(r.fov_deg(), kGalacticFovMinDeg, 1e-4f));
+        for (int i = 0; i < 30; ++i) {
+            s.wheel(-1.0f);
+            frame(r, in, keys, s.f, 0.0f);
+        }
+        CHECK(near(r.fov_deg(), kGalacticFovMaxDeg, 1e-4f));
+        // Rebind to PageUp / PageDown: wheel no longer changes FOV, new keys do.
+        keys.bind(Action::GalacticMapZoomIn, 0, {vk::kPageUp, kModNone});
+        keys.bind(Action::GalacticMapZoomOut, 0, {vk::kPageDown, kModNone});
+        r.set_fov_deg(30.0f);
+        s.wheel(1.0f);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(near(r.fov_deg(), 30.0f, 1e-4f) && r.take_zoom_in_request());
+        s.wheel(0.0f);
+        s.key(vk::kPageUp, true);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(near(r.fov_deg(), 30.0f - kGalacticFovStepDeg, 1e-4f));
+        s.key(vk::kPageUp, false);
+        frame(r, in, keys, s.f, 0.0f);
+        s.key(vk::kPageDown, true);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(near(r.fov_deg(), 30.0f, 1e-4f));
+        s.key(vk::kPageDown, false);
+        frame(r, in, keys, s.f, 0.0f);
+        // Swapped wheel directions: Wheel Up widens FOV (with multi-notch scaling) and does NOT trigger planet zoom.
+        keys.bind(Action::GalacticMapZoomOut, 0, {vk::kWheelUp, kModNone});
+        keys.bind(Action::GalacticMapZoomIn, 0, {vk::kWheelDown, kModNone});
+        r.set_fov_deg(30.0f);
+        s.wheel(2.0f);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(!r.take_zoom_in_request() && near(r.fov_deg(), 30.0f + 2.0f * kGalacticFovStepDeg, 1e-4f));
+        s.wheel(-1.0f);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(near(r.fov_deg(), 30.0f + kGalacticFovStepDeg, 1e-4f));
+        // Modified wheel chord (Ctrl + Wheel Up): unmodified wheel up still reaches planet zoom, Ctrl + Wheel Up zooms FOV.
+        keys.bind(Action::GalacticMapZoomIn, 0, {vk::kWheelUp, kModCtrl});
+        keys.bind(Action::GalacticMapZoomOut, 0, {vk::kWheelDown, kModCtrl});
+        r.set_fov_deg(30.0f);
+        s.wheel(1.0f);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(near(r.fov_deg(), 30.0f, 1e-4f) && r.take_zoom_in_request());
+        s.key(vk::kControl, true);
+        s.wheel(1.0f);
+        frame(r, in, keys, s.f, 0.0f);
+        CHECK(!r.take_zoom_in_request() && near(r.fov_deg(), 30.0f - kGalacticFovStepDeg, 1e-4f));
+        s.key(vk::kControl, false);
     }
 }
 

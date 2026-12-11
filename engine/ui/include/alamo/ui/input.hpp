@@ -24,7 +24,8 @@ inline constexpr uint16_t kBack = 0x08, kTab = 0x09, kReturn = 0x0D, kShift = 0x
                           kEscape = 0x1B, kSpace = 0x20, kPageUp = 0x21, kPageDown = 0x22, kEnd = 0x23, kHome = 0x24,
                           kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kInsert = 0x2D, kDelete = 0x2E,
                           k0 = 0x30, kA = 0x41, kNumpadAdd = 0x6B, kNumpadSub = 0x6D, kPause = 0x13, kNumpad5 = 0x65,
-                          kNumpad4 = 0x64, kNumpad6 = 0x66, kNumpad8 = 0x68, kOemPlus = 0xBB /* = */,
+                          kNumpad4 = 0x64, kNumpad6 = 0x66, kNumpad8 = 0x68, kWheelUp = 0x88, kWheelDown = 0x89,
+                          kOemPlus = 0xBB /* = */,
                           kOemMinus = 0xBD, kOem4 = 0xDB /* [ */, kOem5 = 0xDC /* \ */, kOem6 = 0xDD /* ] */;
 inline constexpr uint16_t key(char c) { return static_cast<uint16_t>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c); }
 }  // namespace vk
@@ -159,6 +160,8 @@ enum class Action : uint8_t {
     // [port: Gabriel] (docs/DECISIONS.md "Camera and controls"), appended: free tactical camera axes and pause.
     PitchUp, PitchDown, RollLeft, RollRight,
     Pause,
+    // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): rebindable galactic map FOV zoom (default: mouse wheel up / down).
+    GalacticMapZoomIn, GalacticMapZoomOut,
     Count
 };
 inline constexpr size_t kActionCount = static_cast<size_t>(Action::Count);
@@ -192,6 +195,7 @@ public:
     }
     void clear(Action a) { map_[static_cast<size_t>(a)] = {}; }
     const KeyBinding& binding(Action a, size_t slot) const { return map_[static_cast<size_t>(a)][slot < kSlots ? slot : 0]; }
+    bool matches_key(const InputState& in, Action a, uint16_t key) const;
 
     bool held(const InputState& in, Action a) const;
     bool pressed(const InputState& in, Action a) const;

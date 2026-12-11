@@ -979,8 +979,30 @@ void GalacticCameraController::update(const InputState& in, const Bindings& keys
     if (!scroll_locked_) scroll_target(in, keys, s_, t_, edge, push, b.drag.x0, b.drag.y0, tx, ty);  // SCROLL_LOCK
     scroll_smooth(tx, ty, dt, s_, scroll_vx_, scroll_vy_);
     if (scroll_vx_ != 0.0f || scroll_vy_ != 0.0f) pan(scroll_vx_ * dt, -scroll_vy_ * dt);
-    // Wheel = planet zoom (§5); [port: Gabriel] the zoom keys act as one notch per press.
-    float notches = dragging_ ? 0.0f : in.wheel();
+    // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): rebindable Galactic Map Zoom In / Out (default:
+    // mouse wheel up / down) narrows / widens the galactic FOV within [kGalacticFovMinDeg, kGalacticFovMaxDeg].
+    const auto wheel_claimed = [&](uint16_t wk) {
+        return keys.matches_key(in, Action::GalacticMapZoomIn, wk) ||
+               keys.matches_key(in, Action::GalacticMapZoomOut, wk);
+    };
+    const bool wheel_up_claimed = wheel_claimed(vk::kWheelUp);
+    const bool wheel_down_claimed = wheel_claimed(vk::kWheelDown);
+    const bool gzoom_in = !dragging_ && keys.pressed(in, Action::GalacticMapZoomIn);
+    const bool gzoom_out = !dragging_ && keys.pressed(in, Action::GalacticMapZoomOut);
+    if (gzoom_in != gzoom_out) {
+        const bool from_wheel = (in.wheel() > 0.0f && wheel_up_claimed) || (in.wheel() < 0.0f && wheel_down_claimed);
+        const float steps = from_wheel ? std::max(1.0f, std::fabs(in.wheel())) : 1.0f;
+        const float next = std::clamp(fov_deg() + (gzoom_in ? -kGalacticFovStepDeg : kGalacticFovStepDeg) * steps,
+                                      kGalacticFovMinDeg, kGalacticFovMaxDeg);
+        set_fov_deg(next);
+    }
+    // Wheel = planet zoom (§5) only when that wheel direction is not claimed by GalacticMapZoomIn/Out; [port: Gabriel]
+    // ZoomIn / ZoomOut keys act as one notch per press.
+    float notches = 0.0f;
+    if (!dragging_) {
+        if (in.wheel() > 0.0f && !wheel_up_claimed) notches += in.wheel();
+        else if (in.wheel() < 0.0f && !wheel_down_claimed) notches += in.wheel();
+    }
     if (keys.pressed(in, Action::ZoomIn)) notches += 1.0f;
     if (keys.pressed(in, Action::ZoomOut)) notches -= 1.0f;
     zoom(notches);

@@ -155,11 +155,20 @@ void InputRouter::route(const InputFrame& raw, const RouteHooks& h, RoutedInput&
                                        : PointerTarget::World;
     }
     if (out.wheel_target != PointerTarget::World) out.world.wheel = 0.0f;
-    // Keys: only dialogs while one has focus.
+    // Keys: only dialogs while one has focus. #1525: keys held while a dialog had focus (e.g. Escape closing the
+    // pause menu while still held on the next frame) stay suppressed from the world until released so InputState does
+    // not synthesize a fresh rising edge when focus returns to the world.
     out.keys_to_world = !focus;
     if (focus) {
+        for (size_t i = 0; i < 4; ++i) dialog_keys_.w[i] |= raw.keys_down.w[i] | raw.keys_pressed.w[i];
         out.world.keys_down = {};
         out.world.keys_pressed = {};
+    } else {
+        for (size_t i = 0; i < 4; ++i) {
+            dialog_keys_.w[i] &= raw.keys_down.w[i] & ~raw.keys_pressed.w[i];
+            out.world.keys_down.w[i] &= ~dialog_keys_.w[i];
+            out.world.keys_pressed.w[i] &= ~dialog_keys_.w[i];
+        }
     }
 }
 

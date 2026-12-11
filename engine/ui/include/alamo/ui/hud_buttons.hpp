@@ -166,6 +166,11 @@ private:
 
 // Blink alpha factor 0..1 for a component's Blink_* fields started at `start` (legacy docs/re/UI.md §2.1 animation, [port]).
 float blink_alpha(const CommandBarComponent& c, double start, double now);
+// L1/S4 wave 1 / #1524: collect CommandBarComponents names for STORY_CLICK_GUI from this frame's HUD pointer events.
+// Only non-forced left clicks on non-disabled components emit STORY_CLICK_GUI (FORCE_CLICK_GUI sets forced = true so
+// it updates HUD state without feeding back into STORY_CLICK_GUI).
+void collect_story_gui_clicks(std::span<const HudPointerEvent> events, const ComponentTable& table,
+                              const HudButtons& buttons, std::vector<std::string_view>& out);
 // A TextButton's text style: its font, Text_Color (else white), outline, emboss and justification (HudButtons::draw;
 // #763 the dragged pad's text).
 HudTextStyle button_text_style(const CommandBarComponent& c, FontCache& fonts, const HudCanvas& canvas);

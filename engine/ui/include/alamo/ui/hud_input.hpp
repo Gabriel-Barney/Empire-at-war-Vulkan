@@ -56,6 +56,7 @@ struct HudPointerEvent {
     Button button = Button::Left;
     int32_t component = -1;  // component under the cursor at the event (press component for Click)
     int32_t x = 0, y = 0;
+    bool forced = false;     // #1524: synthetic FORCE_CLICK_GUI event (updates HUD state, never raises STORY_CLICK_GUI)
 };
 
 struct RoutedInput {
@@ -80,6 +81,7 @@ public:
         owner_ = {};
         press_component_ = {};
         prev_down_ = 0;
+        dialog_keys_ = {};
         chord_phase_ = ChordPhase::Idle;
         have_prev_mouse_ = false;
     }
@@ -88,6 +90,7 @@ private:
     std::array<PointerTarget, kButtonCount> owner_{};
     std::array<int32_t, kButtonCount> press_component_{};
     uint8_t prev_down_ = 0;
+    KeySet dialog_keys_{};  // #1525: keys held while a dialog had focus stay suppressed from world until released
     ChordPhase chord_phase_ = ChordPhase::Idle;
     bool have_prev_mouse_ = false;
     int32_t prev_mouse_x_ = 0, prev_mouse_y_ = 0;

@@ -98,6 +98,9 @@ float tactical_fov_x(float fov_degrees, float aspect);
 // 2 atan(tan(fov_x_4_3 / 2) x aspect x 3/4), with no upper aspect limit (ultrawide included).
 float galactic_fov_x(float fov_x_4_3, float aspect);
 inline constexpr float kGalacticFovX = 0.46364761f;  // atan(0.5) (SPACE_AND_OPEN B.8)
+inline constexpr float kGalacticFovMinDeg = 15.0f, kGalacticFovMaxDeg = 60.0f;
+// [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): per-notch / per-press galactic map FOV zoom step.
+inline constexpr float kGalacticFovStepDeg = 3.0f;
 inline constexpr float kGalacticNear = 10.0f, kGalacticFar = 10000.0f;
 
 // Piecewise-linear curve over (x, y) knots, sorted by x; clamps outside. Empty -> fallback.

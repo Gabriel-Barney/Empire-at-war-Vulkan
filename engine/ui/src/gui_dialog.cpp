@@ -1343,7 +1343,7 @@ GuiImage GuiManager::image(std::string_view texture) const {
 const GuiFontSpec& GuiManager::font_spec(const GuiDialog& d, size_t i) const {
     const GuiControl& c = d[i];
     if (c.ui_font) return skin_->font(d.name(), {}, GuiGadgetType::Text, TextAlign::Left);
-    return skin_->font(d.name(), c.id(), c.type, c.def->align);
+    return skin_->font(d.name(), c.skin_control_id(), c.type, c.def->align);
 }
 
 int32_t GuiManager::control_font(const GuiDialog& d, size_t i) const {
@@ -1660,18 +1660,19 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 }
             }
             if (pushlike) {
+                const std::string_view sid = c.skin_control_id();
                 const std::string_view suf = state_suffix(c.type == GuiGadgetType::RadioButton && c.checked);
                 auto key = [&](std::string_view part) {
                     std::string k = "Button_";
                     k += part;
                     std::string ks = k + std::string(suf);
-                    return image(skin_->texture(dn, id, ks)).valid ? ks : k;
+                    return image(skin_->texture(dn, sid, ks)).valid ? ks : k;
                 };
                 const std::string l = key("Left"), m = key("Middle"), rr = key("Right");
-                const bool any = image(skin_->texture(dn, id, l)).valid || image(skin_->texture(dn, id, m)).valid ||
-                                 image(skin_->texture(dn, id, rr)).valid;
+                const bool any = image(skin_->texture(dn, sid, l)).valid || image(skin_->texture(dn, sid, m)).valid ||
+                                 image(skin_->texture(dn, sid, rr)).valid;
                 if (any) {
-                    three_piece(dl, layer, d, id, l, m, rr, r);
+                    three_piece(dl, layer, d, sid, l, m, rr, r);
                 } else if (style_.fallback_art) {
                     fill(dl, layer, r, down ? style_.fallback_button_down : hot || focused ? style_.fallback_button_hot
                                                                                          : style_.fallback_button);

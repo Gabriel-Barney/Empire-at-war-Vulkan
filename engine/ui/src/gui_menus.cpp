@@ -198,7 +198,8 @@ constexpr EditSlot kEditSlots[] = {
     {"IDC_EDIT_PORT_ROLL_LEFT", "CameraRollLeft"}, {"IDC_EDIT_PORT_ROLL_RIGHT", "CameraRollRight"},
     {"IDC_EDIT_PORT_SCROLL_UP", "ScrollUp"}, {"IDC_EDIT_PORT_SCROLL_DOWN", "ScrollDown"}, {"IDC_EDIT_PORT_SCROLL_LEFT", "ScrollLeft"},
     {"IDC_EDIT_PORT_SCROLL_RIGHT", "ScrollRight"}, {"IDC_EDIT_PORT_ZOOM_IN", "CameraZoomIn"},
-    {"IDC_EDIT_PORT_ZOOM_OUT", "CameraZoomOut"},
+    {"IDC_EDIT_PORT_ZOOM_OUT", "CameraZoomOut"},   {"IDC_EDIT_PORT_GALACTIC_ZOOM_IN", "GalacticMapZoomIn"},
+    {"IDC_EDIT_PORT_GALACTIC_ZOOM_OUT", "GalacticMapZoomOut"},
 };
 // [port-text-end]
 
@@ -244,12 +245,12 @@ const char* menu_action_name(MenuAction::Kind k) {
 // GuiManager::caption_text, which shows it as a port string]
 // [port: Gabriel] the port's camera / controls dialog, in the GUIDialogs.rc syntax (skinned by the Default skin).
 const char* const kPortDialogsRc = R"RC(
-IDD_PORT_CAMERA_CONTROLS_DIALOG DIALOGEX 0, 0, 560, 496
+IDD_PORT_CAMERA_CONTROLS_DIALOG DIALOGEX 0, 0, 560, 520
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP
 CAPTION "Dialog"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
 BEGIN
-    LTEXT           "Camera and Controls",IDC_STATIC_MEDIUM,17,10,483,17
+    LTEXT           "Camera Controls",IDC_STATIC_MEDIUM,17,10,483,17
     RTEXT           "Tactical Camera Mode",IDC_STATIC,16,38,200,18
     COMBOBOX        IDC_PORT_CAMERA_MODE,226,38,200,80,CBS_DROPDOWNLIST | WS_TABSTOP
     CONTROL         "LMB + RMB Chord Orbit (Tactical 360)",IDC_PORT_CHORD_ORBIT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,62,310,20
@@ -279,13 +280,16 @@ BEGIN
     RTEXT           "Zoom In / Out",IDC_STATIC,16,298,200,18
     EDITTEXT        IDC_EDIT_PORT_ZOOM_IN,226,298,150,18,ES_AUTOHSCROLL
     EDITTEXT        IDC_EDIT_PORT_ZOOM_OUT,386,298,150,18,ES_AUTOHSCROLL
-    RTEXT           "Queue Orders With",IDC_STATIC,16,334,200,18
-    COMBOBOX        IDC_PORT_QUEUE_MODIFIER,226,334,150,80,CBS_DROPDOWNLIST | WS_TABSTOP
-    CONTROL         "Show Unit Path Lines",IDC_PORT_SHOW_PATH_LINES,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,364,310,23
-    CONTROL         "Fleet Groups (new games)",IDC_PORT_FLEET_GROUPS,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,390,310,23
-    PUSHBUTTON     "TEXT_BUTTON_CANCEL",IDC_CANCEL_BUTTON,14,454,160,24
-    PUSHBUTTON      "TEXT_BUTTON_DEFAULTS",IDC_DEFAULTS_BUTTON,200,454,160,24
-    PUSHBUTTON      "TEXT_BUTTON_ACCEPT",IDC_BUTTON_ACCEPT,386,454,160,24
+    RTEXT           "Galactic Map Zoom In / Out",IDC_STATIC,16,322,200,18
+    EDITTEXT        IDC_EDIT_PORT_GALACTIC_ZOOM_IN,226,322,150,18,ES_AUTOHSCROLL
+    EDITTEXT        IDC_EDIT_PORT_GALACTIC_ZOOM_OUT,386,322,150,18,ES_AUTOHSCROLL
+    RTEXT           "Queue Orders With",IDC_STATIC,16,358,200,18
+    COMBOBOX        IDC_PORT_QUEUE_MODIFIER,226,358,150,80,CBS_DROPDOWNLIST | WS_TABSTOP
+    CONTROL         "Show Unit Path Lines",IDC_PORT_SHOW_PATH_LINES,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,388,310,23
+    CONTROL         "Fleet Groups (new games)",IDC_PORT_FLEET_GROUPS,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,226,414,310,23
+    PUSHBUTTON     "TEXT_BUTTON_CANCEL",IDC_CANCEL_BUTTON,14,478,160,24
+    PUSHBUTTON      "TEXT_BUTTON_DEFAULTS",IDC_DEFAULTS_BUTTON,200,478,160,24
+    PUSHBUTTON      "TEXT_BUTTON_ACCEPT",IDC_BUTTON_ACCEPT,386,478,160,24
 END
 IDD_PORT_MODS_DIALOG DIALOGEX 0, 0, 760, 440
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP
@@ -622,6 +626,8 @@ std::u32string hotkey_label(const HotkeyBinding& b, const TextDatabase* text) {
     switch (k) {
         case 0x13: port = U"Pause"; break;
         case 0x1B: port = U"Esc"; break;
+        case vk::kWheelUp: port = U"Mouse Wheel Up"; break;
+        case vk::kWheelDown: port = U"Mouse Wheel Down"; break;
         default: break;
     }
     // [port-text-end]
@@ -1764,22 +1770,24 @@ void FrontEnd::setup(GuiDialog& d) {
         d.set_items("IDC_STAGING_MAP_LIST", std::move(items), menu_.tutorials.empty() ? -1 : 0);
         fill_tutorial_description(d);
     } else if (ascii_iequals(n, kOptions) || ascii_iequals(n, kInGameOptions)) {
-        // [port: Gabriel] the hidden Mods / Network slot opens the camera and controls dialog when it is merged.
-        const char* slot = !ascii_iequals(n, kOptions)          ? "IDC_IN_GAME_OPTIONS_NETWORK"
+        // [port: Gabriel] the hidden Mods / Network slot opens the camera controls dialog when it is merged.
+        const bool main = ascii_iequals(n, kOptions);
+        const char* video = main ? "IDC_MAIN_OPTIONS_VIDEO" : "IDC_IN_GAME_OPTIONS_VIDEO";
+        const char* slot = !main ? "IDC_IN_GAME_OPTIONS_NETWORK"
                            : d.get("IDC_MAIN_OPTIONS_MODS") ? "IDC_MAIN_OPTIONS_MODS"
                                                             : "IDC_MAIN_OPTIONS_NETWORK";  // EaW's dialog (Thrawn's Revenge)
         const bool port = gui_->has_dialog(kPortControlsDialog);
         d.show(slot, port);
         if (port) {
-            d.set_text(slot, gui_->port_text(U"Camera and Controls"));
-            use_ui_font(d, {slot});
+            d.set_text(slot, gui_->port_text(U"Camera Controls"));
+            if (GuiControl* c = d.get(slot)) c->skin_id = video;  // #1523: match neighboring Options buttons (Display)
         }
         // [port: Gabriel] Display / Graphics split: Video is Display; the Graphics button under it opens the advanced dialog.
-        const bool main = ascii_iequals(n, kOptions);
         const char* graphics = main ? "IDC_PORT_MAIN_OPTIONS_GRAPHICS" : "IDC_PORT_IN_GAME_OPTIONS_GRAPHICS";
-        if (d.get(graphics)) {
-            d.set_text(main ? "IDC_MAIN_OPTIONS_VIDEO" : "IDC_IN_GAME_OPTIONS_VIDEO", gui_->port_text(U"Display"));
+        if (GuiControl* gc = d.get(graphics)) {
+            d.set_text(video, gui_->port_text(U"Display"));
             d.set_text(graphics, gui_->port_text(U"Graphics"));
+            gc->skin_id = video;  // #1523: match neighboring Options buttons (Display)
             for (const ButtonMove& m : main ? std::span<const ButtonMove>(kMainOptionsMoves) : std::span<const ButtonMove>(kInGameOptionsMoves))
                 if (GuiControl* c = d.get(m.id)) c->offset.y = m.up;
         }
@@ -2394,12 +2402,10 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
             pop();
         } else if (is("IDC_DEFAULTS_BUTTON")) {
             const HotkeyTable defaults;
-            // [port-text: hotkey slot names, not shown]
-            for (const char* s : {"Pause", "CameraYawLeft", "CameraYawRight", "CameraPitchUp", "CameraPitchDown", "CameraRollLeft",
-                                  "CameraRollRight", "ScrollUp", "ScrollDown", "ScrollLeft", "ScrollRight", "CameraZoomIn",
-                                  "CameraZoomOut"}) {
-                const auto slot = static_cast<uint16_t>(hotkey_slot(s));
-                keys_work_.bind(slot, defaults.binding(slot));
+            for (const EditSlot& es : kEditSlots) {
+                if (!ascii_istarts_with(es.edit, "IDC_EDIT_PORT_")) continue;
+                const int32_t slot = hotkey_slot(es.slot);
+                if (slot >= 0) keys_work_.bind(static_cast<uint16_t>(slot), defaults.binding(static_cast<uint16_t>(slot)));
             }
             keys_dirty_ = true;
             fill_port_controls(*d, CameraSettings{});
@@ -2549,13 +2555,7 @@ void FrontEnd::update(std::span<const GuiEvent> events, const InputFrame& raw, s
         GuiControl& c = (*d)[static_cast<size_t>(d->focus_index())];
         const int32_t slot = c.type == GuiGadgetType::EditBox ? keyboard_edit_slot(c.id()) : -1;
         if (slot >= 0) {
-            for (uint32_t k = 1; k < 256; ++k) {
-                // UI5 t09 (legacy docs/re/UI.md §4.3 Capture): every key but Shift / Ctrl / Alt alone binds, Delete and Backspace
-                // included (retail has no per-slot clear); Esc is the dialog's cancel event. [port] Tab is a key here
-                // (MissionHolocron's default; whether retail's field receives Tab is not settled).
-                if (!raw.keys_pressed.test(k) || k == vk::kEscape || k == vk::kShift || k == vk::kControl || k == vk::kAlt ||
-                    (k >= 0xA0 && k <= 0xA5))
-                    continue;
+            auto capture_key = [&](uint32_t k) {
                 HotkeyBinding b;
                 b.key = static_cast<int32_t>(k);
                 b.mod = raw.keys_down.test(vk::kControl) ? HotkeyMod::Ctrl
@@ -2570,11 +2570,27 @@ void FrontEnd::update(std::span<const GuiEvent> events, const InputFrame& raw, s
                     rebind_key_ = b;
                     quit_action_ = "rebind";
                     push(kQuit);
-                    break;
+                    return;
                 }
                 keys_work_.bind(static_cast<uint16_t>(slot), b);
                 keys_dirty_ = true;
                 fill_keyboard(*d);
+            };
+            bool captured = false;
+            const bool wheel_slot = slot == static_cast<int32_t>(hk::kGalacticMapZoomIn) ||
+                                    slot == static_cast<int32_t>(hk::kGalacticMapZoomOut);
+            if (is_port_controls(d->name()) && wheel_slot && raw.wheel != 0.0f) {
+                capture_key(raw.wheel > 0.0f ? vk::kWheelUp : vk::kWheelDown);
+                captured = true;
+            }
+            for (uint32_t k = 1; !captured && k < 256; ++k) {
+                // UI5 t09 (legacy docs/re/UI.md §4.3 Capture): every key but Shift / Ctrl / Alt alone binds, Delete and Backspace
+                // included (retail has no per-slot clear); Esc is the dialog's cancel event. [port] Tab is a key here
+                // (MissionHolocron's default; whether retail's field receives Tab is not settled).
+                if (!raw.keys_pressed.test(k) || k == vk::kEscape || k == vk::kShift || k == vk::kControl || k == vk::kAlt ||
+                    (k >= 0xA0 && k <= 0xA5))
+                    continue;
+                capture_key(k);
                 break;
             }
         }

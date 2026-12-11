@@ -629,7 +629,7 @@ void App::story_forced_clicks() {
         if (idx < 0) continue;
         const ui::ComponentPlacement& pl = layout.placement(static_cast<uint32_t>(idx));
         const ui::Vec2f px = ui_.gui.canvas().canvas_to_pixel(pl.center.x, pl.center.y);
-        routed_.hud.push_back({ui::HudPointerEvent::Kind::Click, ui::Button::Left, idx, static_cast<int32_t>(px.x), static_cast<int32_t>(px.y)});
+        routed_.hud.push_back({ui::HudPointerEvent::Kind::Click, ui::Button::Left, idx, static_cast<int32_t>(px.x), static_cast<int32_t>(px.y), true});
     }
 }
 
