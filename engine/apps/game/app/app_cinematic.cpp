@@ -404,8 +404,8 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     std::vector<const render::SnapshotObject*> cand;
     for (const render::SnapshotObject* o : step_c)
         if ((o->flags & kGone) == 0 && o->fade >= 0.9f && !has(o->id, beh::Team) && !has(o->id, beh::Transport)) cand.push_back(o);
-    SaliencyTargets targets;
-    for (const auto* c : step_c) targets.observe(c->id, rv.current_target(c->id), true);
+    SaliencyTargets targets(SaliencyTargets::SelfTargets::Count);
+    for (const auto* c : step_c) targets.observe(c->id, rv.current_target(c->id));
     for (const render::SnapshotObject* o : cand) {
         const ui::Vec3 e = shot_half_extents(o->type);
         w.candidate_ids.push_back(static_cast<uint32_t>(o->id));

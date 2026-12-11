@@ -81,8 +81,14 @@ struct SaliencyFeatures {
 // Count over the full source list before either camera filters its final candidates.
 class SaliencyTargets {
 public:
-    void observe(int32_t source, int32_t target, bool include_self) {
-        if (include_self || source != target) ++incoming_[target];
+    enum class SelfTargets { Count, Exclude };
+    explicit SaliencyTargets(SelfTargets policy) : policy_(policy) {}
+    void observe(int32_t source, int32_t target) {
+        if (policy_ == SelfTargets::Count || source != target) ++incoming_[target];
+    }
+    // Both camera modes read the same snapshot fields but measure size differently.
+    SaliencyFeatures features(const auto& object, float size, float power, float speed) const {
+        return {size, power, object.position.x, object.position.y, object.health, count(object.id), speed};
     }
     float count(int32_t id) const {
         const auto it = incoming_.find(id);
@@ -90,6 +96,7 @@ public:
     }
 
 private:
+    SelfTargets policy_;
     std::unordered_map<int32_t, size_t> incoming_;
 };
 
