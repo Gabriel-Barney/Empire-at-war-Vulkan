@@ -122,7 +122,7 @@ pub fn check_args(foc: &Path, mods: &[PathBuf]) -> Vec<String> {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    a.extend(mods.iter().map(|m| format!("MODPATH={}", m.to_string_lossy().trim_end_matches(['\\', '/']))));
+    a.extend(mods.iter().map(|m| crate::catalog::modpath_arg(m)));
     a
 }
 

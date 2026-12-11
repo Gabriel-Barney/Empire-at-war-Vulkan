@@ -148,7 +148,7 @@ impl Report {
 pub fn conflict_args(foc: &Path, mods: &[PathBuf]) -> Vec<String> {
     let mut a: Vec<String> =
         ["--game", &foc.to_string_lossy(), "--conflicts", "--no-hash", "--json", "-"].iter().map(|s| s.to_string()).collect();
-    a.extend(mods.iter().map(|m| format!("MODPATH={}", crate::catalog::folder_arg(m))));
+    a.extend(mods.iter().map(|m| crate::catalog::modpath_arg(m)));
     a
 }
 
