@@ -116,6 +116,8 @@ static void test_model() {
     if (m && m->submeshes.size() == 1) {
         const assets::Submesh& sm = m->submeshes[0];
         CHECK(sm.vertex_count == 4 && sm.index_count == 6 && sm.vertices.size() == 4 * 64);
+        const uint16_t expected[] = {0, 1, 2, 0, 2, 3};
+        CHECK(sm.indices.size() == sizeof expected && std::memcmp(sm.indices.data(), expected, sizeof expected) == 0);
         CHECK(sm.material.effect == "MeshAlpha.fx");
         const assets::MaterialParam* tex = sm.material.find("BaseTexture");
         const assets::MaterialParam* dif = sm.material.find("Diffuse");

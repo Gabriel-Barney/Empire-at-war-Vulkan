@@ -77,6 +77,8 @@ void test_cpu() {
     mat.texture2 = "i_selection_empire.tga";
     mat.shader = "BlobStencilMasked.fx";
     const auto model = ui::selection_blob_model(mat);
+    CHECK(model && model->meshes.size() == 1 && model->meshes[0].attach_bone == 0);
+    CHECK(model && model->submeshes.size() == 1 && model->submeshes[0].vertices.size() == 4 * sizeof(assets::StaticVertex));
     CHECK(model && model->submeshes.size() == 1 && model->submeshes[0].material.effect == "BlobStencilMasked.fx");
     CHECK(model && model->submeshes[0].material.find("Texture0") &&
           model->submeshes[0].material.find("Texture0")->texture == "i_selection_cutout_space.tga" &&
