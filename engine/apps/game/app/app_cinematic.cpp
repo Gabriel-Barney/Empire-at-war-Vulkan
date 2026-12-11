@@ -401,11 +401,10 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
         step_c.push_back(&o);
     }
     // Step D, pass 2: faded in, in the world, not a TEAM or TRANSPORT. Pass 1's target counts run over step C's list.
-    std::vector<const render::SnapshotObject*> cand;
-    for (const render::SnapshotObject* o : step_c)
-        if ((o->flags & kGone) == 0 && o->fade >= 0.9f && !has(o->id, beh::Team) && !has(o->id, beh::Transport)) cand.push_back(o);
     SaliencyTargets targets(SaliencyTargets::SelfTargets::Count);
-    for (const auto* c : step_c) targets.observe(c->id, rv.current_target(c->id));
+    const auto cand = targets.candidates(step_c, [&](int32_t id) { return rv.current_target(id); }, [&](const render::SnapshotObject& o) {
+        return (o.flags & kGone) == 0 && o.fade >= 0.9f && !has(o.id, beh::Team) && !has(o.id, beh::Transport);
+    });
     for (const render::SnapshotObject* o : cand) {
         const ui::Vec3 e = shot_half_extents(o->type);
         w.candidate_ids.push_back(static_cast<uint32_t>(o->id));

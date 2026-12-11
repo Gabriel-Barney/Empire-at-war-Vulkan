@@ -1943,24 +1943,26 @@ void attract_camera_pure_test() {
         CHECK(w.targets == 1.5f && w.x == 0.5f && w.y == 0.5f && w.size == 1.0f);
         game::SaliencyTargets demo(game::SaliencyTargets::SelfTargets::Exclude);
         game::SaliencyTargets cinematic(game::SaliencyTargets::SelfTargets::Count);
-        demo.observe(10, 10);
-        cinematic.observe(10, 10);
-        for (int32_t source : {11, 12}) {
-            demo.observe(source, 10);
-            cinematic.observe(source, 10);
-        }
-        CHECK(demo.count(10) == 2 && cinematic.count(10) == 3 && cinematic.count(12) == 0);
         struct Subject {
             int32_t id;
             struct { float x, y; } position;
             float health;
         };
         const Subject subject{10, {8, 9}, 0.5f};
+        const Subject filtered{11, {}, 1}, other{12, {}, 1};
+        const std::vector<const Subject*> sources{&other, &filtered, &subject};
+        const auto target_of = [](int32_t) { return 10; };
+        const auto shots = cinematic.candidates(sources, target_of, [](const Subject& o) { return o.id != 11; });
+        CHECK((shots == std::vector<const Subject*>{&other, &subject}));
+        CHECK((demo.demo_candidates(sources, target_of, 12) == std::vector<const Subject*>{&filtered, &subject}));
+        CHECK(demo.count(10) == 2 && cinematic.count(10) == 3 && cinematic.count(12) == 0);
         const auto shot = cinematic.features(subject, 25, 12, 3);
         CHECK(shot.size == 25 && shot.power == 12 && shot.x == 8 && shot.y == 9 &&
               shot.health == 0.5f && shot.targets == 3 && shot.speed == 3);
         const auto previous = demo.features(subject, 16, 12, 3);
         CHECK(previous.targets == 2 && previous.size == 16);
+        const std::vector<const Subject*> alone{&subject};
+        CHECK(demo.demo_candidates(alone, target_of, 10) == alone && demo.count(10) == 0);
         const game::SaliencyFeatures tied[] = {previous, previous};
         CHECK(game::saliency_pick(tied, w) == 0);
         std::vector<game::SaliencyFeatures> f(3);

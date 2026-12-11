@@ -83,8 +83,20 @@ class SaliencyTargets {
 public:
     enum class SelfTargets { Count, Exclude };
     explicit SaliencyTargets(SelfTargets policy) : policy_(policy) {}
-    void observe(int32_t source, int32_t target) {
-        if (policy_ == SelfTargets::Count || source != target) ++incoming_[target];
+    // Count every source, even if it is filtered out of the shot. Preserve source order for ties.
+    template<class Object, class Target, class Eligible>
+    std::vector<const Object*> candidates(const std::vector<const Object*>& sources, Target target, Eligible eligible) {
+        incoming_.clear();
+        std::vector<const Object*> result;
+        for (const Object* object : sources) {
+            observe(object->id, target(object->id));
+            if (eligible(*object)) result.push_back(object);
+        }
+        return result;
+    }
+    template<class Object, class Target>
+    std::vector<const Object*> demo_candidates(const std::vector<const Object*>& sources, Target target, int32_t previous) {
+        return candidates(sources, target, [&](const Object& o) { return sources.size() == 1 || o.id != previous; });
     }
     // Both camera modes read the same snapshot fields but measure size differently.
     SaliencyFeatures features(const auto& object, float size, float power, float speed) const {
@@ -96,6 +108,9 @@ public:
     }
 
 private:
+    void observe(int32_t source, int32_t target) {
+        if (policy_ == SelfTargets::Count || source != target) ++incoming_[target];
+    }
     SelfTargets policy_;
     std::unordered_map<int32_t, size_t> incoming_;
 };

@@ -143,14 +143,11 @@ void App::demo_camera() {
         // left out while another candidate exists (variety between shots); size = the squared target radius, power =
         // the type's AI_Combat_Power, speed = the current speed (per-tick distance).
         SaliencyTargets targets(SaliencyTargets::SelfTargets::Exclude);
-        for (const auto* u : units) targets.observe(u->id, rv.current_target(u->id));
+        const auto cands = targets.demo_candidates(units, [&](int32_t id) { return rv.current_target(id); }, demo_target_);
         std::vector<game::SaliencyFeatures> feats;
-        std::vector<const render::SnapshotObject*> cands;
-        for (const render::SnapshotObject* u : units) {
-            if (units.size() > 1 && u->id == demo_target_) continue;
+        for (const render::SnapshotObject* u : cands) {
             const float r = rv.target_radius(u->id);
             feats.push_back(saliency_features(*u, r * r, targets, rv));
-            cands.push_back(u);
         }
         const size_t pick = game::saliency_pick(feats, saliency_);
         target = pick < cands.size() ? cands[pick] : units[demo_shots_ % units.size()];
