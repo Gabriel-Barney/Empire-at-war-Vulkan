@@ -1318,9 +1318,9 @@ void TacticalHud::build_queue(const TacticalHudFrame& f) {
         r.icon_override = e.icon;
         r.build_fill = std::clamp(e.progress, 0.0f, 1.0f) * 100.0f;
         r.text.clear();
-        if (e.count > 1) {
+        if (e.count > 1) {  // #1483 (0x316260 [H]): a stack of the type's reserves reads L"x%d"; one shows no text
             char buf[16];
-            std::snprintf(buf, sizeof buf, "%u", e.count);
+            std::snprintf(buf, sizeof buf, "x%u", e.count);
             r.text = ascii32(buf);
         }
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
@@ -1409,9 +1409,9 @@ void TacticalHud::build_reinforcements(const TacticalHudFrame& f) {
         r.disabled = !e.available;
         r.icon_override = e.icon;
         r.text.clear();
-        if (e.count > 1) {
+        if (e.count > 1) {  // #1483 (0x316260 [H]): a stack of the type's reserves reads L"x%d"; one shows no text
             char buf[16];
-            std::snprintf(buf, sizeof buf, "%u", e.count);
+            std::snprintf(buf, sizeof buf, "x%u", e.count);
             r.text = ascii32(buf);
         }
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];

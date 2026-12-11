@@ -101,3 +101,53 @@ Lua `Reinforce_Unit` (0x6a0400) does not go through this event, so it has no suc
 
 Port: `TacticalBattle::order_reinforce` returns NotAllowed while `victory_declared()`, except for a script drop
 (`test_arrival_hold` in `test_battles_story.cpp`).
+
+## The reinforcement list: one button per type (0x316260) [H]
+
+Asked in #1483 (Thrawn's Revenge: reserves listed but never callable). Read from the FoC x64 Ghidra export, 2026-12-10.
+`FUN_140316260` fills the reinforcement list (`i_main_reinforce`) when it opens (0x2e5580). After `r_pop_text`
+(`L"%d/%d"`, used / cap) and the Close text, it builds a `std::map<type, int>`:
+
+- Skirmish (0x28afb0 true): every type of the local player's type list (player +0x2c8, count +0x2d0), count 1.
+- Campaign: the local player's reserve list (the conflict's +0x40 by player: object ids, 0x3fffff skipped). For each
+  object the local player owns whose type is not flagged +0x2d (nor a company with a member type so flagged), the key
+  is its type (0x3973b0) and the count goes up by one. A type the battle planet restricts (0x373490) counts down instead.
+
+Then it fills one button per map entry, in map order, from component 0x21a on, while buttons last (0x347af0(0x21a)):
+
+```text
+icon      the type's icon (type +0x304), else i_button_temporary.tga; shown
+count < 0 disabled, tinted (128, 128, 128); count := -count
+else      enabled, white
+pop(type, mode) (0x373500) > cap - used   -> disabled
+vf 0x1e8(count); text: count == 1 -> none, else swprintf(L"x%d", count)   (0x140804eb0 = 78 00 25 00 64 00 00 00)
+0x353ad0(button, type)                                                    the button carries the type
+```
+
+The remaining buttons are cleared, and the window takes min((n - 1) / 4, 4) + 1 rows of 4 (46 units per row). So the
+list shows at most 20 types, each once, however many reserves of a type there are.
+
+Port: `game::reinforcement_pad` (`engine/apps/game/src/tactical_hud_feed.cpp`). Before #1483 the port gave every
+reserve its own button, so a fleet with more than 20 reserves left the rest without one.
+
+- [M] Map order: retail's key is the type object's address. The port orders by type index (load order).
+- [port] An entry's Reinforce names the first reserve of its type that may come in now, else the first. The #645
+  fleet-group label is that reserve's.
+
+## Arrival facing: the entry-facing record [H]
+
+Asked in #1484 (Thrawn's Revenge: reinforcements face the wrong way). Every object the space reserve drop 0x2bf2d0
+creates gets the owner's entry-facing record, mode +0x288[player +0x48] (`local_88..80`, passed whole to 0x29f810 /
+0x2bfdd0). The hyperspace start vf82(1) 0x6251d0 calls vf 0x2a0 (0x42c1c0) with the object's own orientation
+(obj +0x84). That turns (1, 0, 0) by the yaw at +8 (obj +0x8c), so the ship flies in, and stays, along the record's yaw.
+
+The campaign writer is 0x2a1eb0 (decompile lines 465847-465850 and 466036-466039). The record is set to the marker
+object's +0x84, +0x88 and +0x8c, verbatim. The defender's comes from the first `Defending Forces Position`. The
+attacker's comes from the chosen `Attacker Entry Position`, and only when its start list is not empty. The start fleet
+instead looks at the last `Defending Forces Position` (0x2a00b0's look-at argument, space only).
+
+So a reinforcement faces its entry marker's yaw, not the enemy. In the shipped maps that yaw is about 90 degrees from
+the line to the enemy. Port captures on 2026-12-10 gave the start-fleet heading minus the record yaw as -97 (FoC Kuat),
+-87 (Yavin), -94 (Coruscant), -82 (Bothawui) and -95 (Thrawn's Revenge Eiattu,
+`_MOD_SPACE_FARRFIN_OCEANROUGH_01_LOW_AN`). Retail's arrivals follow the same record. The port's `drop_facing_`,
+`deploy` and `arrival_start` apply these rules.

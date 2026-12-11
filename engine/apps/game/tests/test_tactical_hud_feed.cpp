@@ -110,8 +110,9 @@ void command_buttons() {
     std::vector<ui::HudReinforcement> pad;
     CHECK(hf.providers.reinforcements);
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
-    CHECK(pad.size() == 2 && pad[0].unit == 501 && !pad[0].available && pad[0].count == 2 && pad[1].available);
-    CHECK(pad.size() == 2 && pad[0].group.empty());  // fleet groups off: no group label
+    // #1483: both reserves are of type 0, so one entry of two; it names 502, the one that may come in
+    CHECK(pad.size() == 1 && pad[0].unit == 502 && pad[0].available && pad[0].count == 2);
+    CHECK(pad.size() == 1 && pad[0].group.empty());  // fleet groups off: no group label
     s.view.reinforce_refusals[502] = commands::RejectReason::QueueFull;
     me.retreat_block = 3;
     s.view.retreat_countdown = 0.5f;  // a running retreat's countdown wins over the allowed dial
@@ -210,7 +211,7 @@ void fleet_groups_and_queue() {
     b.owner = kEnemy;
     s.view.groups = {a, b};
     StubBattleView::Player& me = s.view.player(kMe);
-    me.reserves = {{.galactic_id = 601}, {.galactic_id = 602}, {.galactic_id = 603}};
+    me.reserves = {{.galactic_id = 601, .type = 0}, {.galactic_id = 602, .type = 1}, {.galactic_id = 603, .type = 2}};
     s.view.reserve_group[601] = {.group = 3, .picked = true};
     s.view.reserve_group[602] = {.group = 9, .picked = false};
     s.view.reserve_group[603] = {.group = commands::kAssignNoGroup, .picked = true};
@@ -237,6 +238,45 @@ void fleet_groups_and_queue() {
     if (q.size() == 3)
         CHECK(q[0].location == 40 && q[0].index == 0 && std::fabs(q[0].progress - 0.75f) < 1e-6f && q[1].index == 0 && q[2].index == 1 &&
               q[2].type_index == 5 && q[2].progress == 0.0f);
+}
+
+// #1483 (the reinforcement list fill 0x316260 [H]): one pad entry per reserve type with the count of its reserves, so a
+// fleet of more reserves than the pad's 20 buttons (5 rows of 4) still offers every type. Before, each reserve took a
+// button: 24 reserves of 3 types gave 24 entries, and the reserves past the 20th had none.
+void reinforcement_pad_by_type() {
+    Scene s;
+    StubBattleView::Player& me = s.view.player(kMe);
+    s.v.hud_types = {};
+    std::vector<ui::HudTypeInfo> ht(8);
+    ht[2].icon_name = "i_button_frigate.tga";
+    ht[5].icon_name = "i_button_corvette.tga";
+    ht[7].icon_name = "i_button_cruiser.tga";
+    s.v.hud_types = ht;
+    // 24 reserves in participant order: 10 cruisers (type 7) first, then 10 corvettes (5), then 4 frigates (2)
+    int32_t id = 700;
+    for (int i = 0; i < 10; ++i) me.reserves.push_back({.galactic_id = id++, .type = 7});
+    for (int i = 0; i < 10; ++i) me.reserves.push_back({.galactic_id = id++, .type = 5});
+    for (int i = 0; i < 4; ++i) me.reserves.push_back({.galactic_id = id++, .type = 2});
+    s.view.reinforce_refusals[700] = commands::RejectReason::QueueFull;  // the first cruiser is refused, the second is not
+    for (int32_t k = 710; k < 720; ++k) s.view.reinforce_refusals[k] = commands::RejectReason::QueueFull;  // no corvette
+    ui::TacticalHudFrame hf = s.frame();
+    CHECK(hf.command_buttons.reinforce_count == 24);  // b_reinforcement still counts every reserve
+    std::vector<ui::HudReinforcement> pad;
+    if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
+    CHECK(pad.size() == 3);  // within the 20 buttons, whatever the reserve count
+    if (pad.size() != 3) return;
+    // types ascending (retail's map order [M]): frigate, corvette, cruiser
+    CHECK(pad[0].count == 4 && pad[0].unit == 720 && pad[0].available && pad[0].icon == "i_button_frigate.tga");
+    CHECK(pad[1].count == 10 && pad[1].unit == 710 && !pad[1].available && pad[1].icon == "i_button_corvette.tga");
+    CHECK(pad[2].count == 10 && pad[2].unit == 701 && pad[2].available && pad[2].icon == "i_button_cruiser.tga");
+    const std::vector<ui::HudReinforcement> direct = game::reinforcement_pad(s.view, s.v, ht);
+    CHECK(direct.size() == 3 && direct[2].unit == 701);
+    // the called cruiser leaves the pool: the next one takes the entry
+    me.reserves.erase(me.reserves.begin() + 1);
+    pad.clear();
+    hf = s.frame();
+    if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
+    CHECK(pad.size() == 3 && pad[2].count == 9 && pad[2].unit == 702);
 }
 
 class MemoryProvider final : public alamo::FileProvider {
@@ -347,6 +387,7 @@ int main() {
     queues_and_path_lines();
     special_weapons();
     fleet_groups_and_queue();
+    reinforcement_pad_by_type();
     team_containers();
     return ::alamo::test::report("alamo_game_tactical_hud_feed_tests");
 }

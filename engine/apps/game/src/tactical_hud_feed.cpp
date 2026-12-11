@@ -186,6 +186,49 @@ std::u32string reserve_group_label(const sim::BattleReadView& b, int32_t local_p
     return ui::utf8_to_utf32(s);
 }
 
+// #1483 (the reinforcement list fill 0x316260 [H], docs/re/REINFORCE_UNIT.md "The reinforcement list"): one entry per
+// reserve TYPE, not per reserve. Retail counts the local player's reserve objects in a map keyed by type, then fills one
+// r_RRCC button per key with the type's icon and, past one, the count as L"x%d". Before, the port gave every reserve its
+// own button, so a Thrawn's Revenge fleet of more than 20 reserves (5 rows of 4) left the rest without a button: listed in
+// the b_reinforcement count but never callable while the first 20 stayed.
+// [M] key order: retail's map is ordered by the type object's address; the port takes the type index (load order).
+// [port] the entry's Reinforce names the first reserve of its type that may come in now (else the first); its fleet group
+// label (#645) is that reserve's.
+std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b, const TacticalHudView& v,
+                                                    std::span<const ui::HudTypeInfo> hud_types) {
+    std::vector<ui::HudReinforcement> out;
+    std::vector<uint32_t> types;  // the entries' types, parallel to out
+    for (const sim::BattleReadView::Reserve& r : b.reserves(v.local_player)) {
+        const bool available = reinforce_available(&b, v, r.galactic_id);  // the unit cap / retreat / hold gate of order_reinforce
+        const auto it = std::find(types.begin(), types.end(), r.type);
+        if (it != types.end()) {
+            ui::HudReinforcement& e = out[static_cast<size_t>(it - types.begin())];
+            ++e.count;
+            if (available && !e.available) {
+                e.unit = static_cast<uint32_t>(r.galactic_id);
+                e.available = true;
+            }
+            continue;
+        }
+        ui::HudReinforcement e;
+        e.unit = static_cast<uint32_t>(r.galactic_id);
+        e.icon = r.type < hud_types.size() ? hud_types[r.type].icon_name : std::string();
+        e.count = 1;
+        e.available = available;
+        out.push_back(std::move(e));
+        types.push_back(r.type);
+    }
+    if (b.fleet_groups_enabled())
+        for (ui::HudReinforcement& e : out) e.group = reserve_group_label(b, v.local_player, static_cast<objects::ObjectId>(e.unit));  // #645
+    std::vector<size_t> order(out.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t x, size_t y) { return types[x] < types[y]; });
+    std::vector<ui::HudReinforcement> sorted;
+    sorted.reserve(out.size());
+    for (const size_t i : order) sorted.push_back(std::move(out[i]));
+    return sorted;
+}
+
 void TacticalHudFeed::clear() {
     queues_.clear();
     waypoints_.clear();
@@ -440,20 +483,13 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
             if (l.points.size() > 2) waypoints_.push_back(std::move(l));
         }
     hf.waypoints = waypoints_;
-    // Reinforcement pad: the local player's undeployed reserves (the view's reserves, const read between ticks).
+    // Reinforcement pad: the local player's undeployed reserves (the view's reserves, const read between ticks), one entry
+    // per type (reinforcement_pad).
     const std::span<const ui::HudTypeInfo> htypes = v.hud_types;
     const TacticalHudView view = v;  // the providers run inside this frame's TacticalHud::build
     hf.providers.reinforcements = [b, view, htypes](std::vector<ui::HudReinforcement>& out) {
         if (!b) return;
-        for (const sim::BattleReadView::Reserve& r : b->reserves(view.local_player)) {
-            ui::HudReinforcement e;
-            e.unit = static_cast<uint32_t>(r.galactic_id);
-            e.icon = r.type < htypes.size() ? htypes[r.type].icon_name : std::string();
-            e.count = r.units;
-            e.available = reinforce_available(b, view, r.galactic_id);  // the unit cap / retreat / hold gate of order_reinforce
-            if (b->fleet_groups_enabled()) e.group = reserve_group_label(*b, view.local_player, r.galactic_id);  // #645
-            out.push_back(std::move(e));
-        }
+        out = reinforcement_pad(*b, view, htypes);
     };
     // Tactical buy bar: the first selected own builder with production options (skirmish space stations), its options
     // with price / queued count / block reason, anchored at the builder's projected pixel.

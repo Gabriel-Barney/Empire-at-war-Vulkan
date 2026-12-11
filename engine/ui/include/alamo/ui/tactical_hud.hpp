@@ -149,7 +149,7 @@ struct HudBuildOption {
 struct HudReinforcement {
     uint32_t unit = 0;          // reinforcement-pool object (Reinforce event "unit")
     std::string icon;
-    uint32_t count = 1;
+    uint32_t count = 1;         // #1483: the entry's reserves (one entry per type, 0x316260), drawn "xN" past one
     bool available = true;
     // [port] #645 (fleet groups on): the fleet group the reserve joins on arrival, as a short label under the pad (the
     // pick, else what the galactic-fleet rule gives); empty with fleet groups off. A right click on the pad asks the host
