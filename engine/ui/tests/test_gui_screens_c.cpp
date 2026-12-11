@@ -1545,70 +1545,8 @@ END
         CHECK(keys.binding(hk::kPause).key == 0x77 && binds.binding(Action::Pause, 0).key == 0x77 && binds.queue_mods() == kModCtrl);
         CHECK(env.gui.find(kPortControlsDialog) == nullptr);
     }
-    // the mod picker. The port's main-menu Mods button (shown only with a mods provider), the rows (the active one
-    // marked and selected first), a selection asks the host for the row's report (CheckMod), the report arriving enables
-    // Launch (not for the active row), Launch reports the row, Back / Esc return to the main menu.
-    {
-        Env env;
-        CHECK(env.script.merge(kPortDialogsRc) && env.script.extend(kPortDialogExtensionsRc) && env.gui.has_dialog(kPortModsDialog));
-        {  // no provider: no button
-            FrontEnd fe0;
-            fe0.init(env.gui, {}, MenuProviders{});
-            fe0.show_main_menu();
-            const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
-            CHECK(m && m->get("IDC_PORT_MAIN_MENU_MODS") && !m->get("IDC_PORT_MAIN_MENU_MODS")->visible);
-        }
-        FrontEnd fe;
-        MenuProviders p;
-        p.mods = [] {
-            return std::vector<ModPickerEntry>{{"", U"Base game (no mod)", false}, {"STEAMMOD=900000001", U"Workshop mod", true},
-                                               {"MODPATH=Mods\\Local", U"Local mod", false}};
-        };
-        fe.init(env.gui, {}, p);
-        fe.show_main_menu();
-        const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
-        CHECK(m && m->get("IDC_PORT_MAIN_MENU_MODS") && m->get("IDC_PORT_MAIN_MENU_MODS")->visible);
-        std::vector<MenuAction> acts;
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_MENU_DIALOG", "IDC_PORT_MAIN_MENU_MODS")}, InputFrame{}, acts);
-        CHECK(fe.top() == kPortModsDialog);
-        CHECK(acts.size() == 1 && acts[0].kind == MenuAction::Kind::CheckMod && acts[0].mod == "STEAMMOD=900000001");
-        GuiDialog* d = env.gui.find(kPortModsDialog);
-        CHECK(d && d->get("IDC_PORT_MODS_LIST")->items.size() == 3 && d->get("IDC_PORT_MODS_LIST")->selected == 1 &&
-              d->get("IDC_PORT_MODS_LIST")->items[1] == U"Workshop mod  (running)");
-        CHECK(d && d->get("IDC_PORT_MODS_REPORT")->items == std::vector<std::u32string>{U"Checking..."} &&
-              !d->get("IDC_PORT_MODS_LAUNCH")->enabled);
-        fe.set_mod_report("STEAMMOD=900000001", {U"Loads: OK", U"3 campaigns"});
-        CHECK(d && d->get("IDC_PORT_MODS_REPORT")->items.size() == 2 && !d->get("IDC_PORT_MODS_LAUNCH")->enabled);  // active row
-        acts.clear();
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortModsDialog, "IDC_PORT_MODS_LIST", 2)}, InputFrame{}, acts);
-        CHECK(acts.size() == 1 && acts[0].kind == MenuAction::Kind::CheckMod && acts[0].mod == "MODPATH=Mods\\Local" &&
-              fe.selected_mod() == "MODPATH=Mods\\Local");
-        CHECK(d && !d->get("IDC_PORT_MODS_LAUNCH")->enabled);
-        fe.set_mod_report("", {U"base"});  // another row's report: kept, not shown
-        CHECK(d && d->get("IDC_PORT_MODS_REPORT")->items == std::vector<std::u32string>{U"Checking..."});
-        acts.clear();
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortModsDialog, "IDC_PORT_MODS_LAUNCH")}, InputFrame{}, acts);
-        CHECK(acts.empty());  // Launch is off until the report is there
-        fe.set_mod_report("MODPATH=Mods\\Local", {U"Loads: OK", U"Submod of X"});
-        CHECK(d && d->get("IDC_PORT_MODS_LAUNCH")->enabled && d->get("IDC_PORT_MODS_REPORT")->items[1] == U"Submod of X");
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortModsDialog, "IDC_PORT_MODS_LAUNCH")}, InputFrame{}, acts);
-        CHECK(acts.size() == 1 && acts[0].kind == MenuAction::Kind::LaunchMod && acts[0].mod == "MODPATH=Mods\\Local");
-        // Back, then the picker again: the row selected last and its kept report; the base row's kept report too.
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortModsDialog, "IDC_CANCEL_BUTTON")}, InputFrame{}, acts);
-        CHECK(fe.top() == "IDD_MAIN_MENU_DIALOG");
-        acts.clear();
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_MENU_DIALOG", "IDC_PORT_MAIN_MENU_MODS")}, InputFrame{}, acts);
-        d = env.gui.find(kPortModsDialog);
-        CHECK(d && d->get("IDC_PORT_MODS_LIST")->selected == 2 && d->get("IDC_PORT_MODS_LAUNCH")->enabled);
-        CHECK(acts.size() == 1 && acts[0].mod == "MODPATH=Mods\\Local");
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortModsDialog, "IDC_PORT_MODS_LIST", 0)}, InputFrame{}, acts);
-        CHECK(d && d->get("IDC_PORT_MODS_REPORT")->items == std::vector<std::u32string>{U"base"} && d->get("IDC_PORT_MODS_LAUNCH")->enabled);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Cancel, kPortModsDialog, "")}, InputFrame{}, acts);
-        CHECK(fe.top() == "IDD_MAIN_MENU_DIALOG");
-        CHECK(std::string(menu_action_name(MenuAction::Kind::LaunchMod)) == "LaunchMod");
-    }
-    // The port's Mods / Benchmark follow the mod's own column at its pitch once multiplayer closes up: Thrawn's Revenge's
-    // column (pitch 35, Exit at 725) put them 17 units apart over each other with the .rc places tuned for FoC.
+    // #1522: neither Mods nor Benchmark is added to the main menu, even when kPortDialogExtensionsRc is applied and
+    // providers are supplied; closing the hidden Multiplayer gap still shifts the shipped column cleanly.
     {
         Env env;
         CHECK(env.script.merge(R"RC(
@@ -1627,82 +1565,12 @@ END
         MenuProviders p;
         p.mods = [] { return std::vector<ModPickerEntry>{{"", U"Base game (no mod)", true}}; };
         p.bench_scenes = [] { return std::vector<BenchMenuEntry>{{"full", U"Full run", true, {}}}; };
-        {
-            FrontEnd fe;
-            fe.init(env.gui, {}, p);
-            fe.show_main_menu();
-            const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
-            CHECK(m && m->get("IDC_PORT_MAIN_MENU_MODS")->visible && m->get("IDC_PORT_MAIN_MENU_BENCHMARK")->visible);
-            const float exit = top_of(*m, "IDC_MAIN_MENU_EXIT2");
-            CHECK(exit == top_of(*m, "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES") - 140.0f);  // 690: the column closed up
-            CHECK(top_of(*m, "IDC_PORT_MAIN_MENU_MODS") == exit - 35.0f);              // 725
-            // 760 + 22 would pass the visible 768: Benchmark goes left of Mods on its row
-            const GuiRect mods = m->control_rect(static_cast<size_t>(m->find("IDC_PORT_MAIN_MENU_MODS")));
-            const GuiRect bench = m->control_rect(static_cast<size_t>(m->find("IDC_PORT_MAIN_MENU_BENCHMARK")));
-            CHECK(bench.max.y == mods.max.y && bench.max.x <= mods.min.x);
-        }
-        {  // Mods hidden: Benchmark takes the first slot under the column
-            MenuProviders q = p;
-            q.mods = nullptr;
-            FrontEnd fe;
-            fe.init(env.gui, {}, q);
-            fe.show_main_menu();
-            const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
-            CHECK(!m->get("IDC_PORT_MAIN_MENU_MODS")->visible);
-            CHECK(top_of(*m, "IDC_PORT_MAIN_MENU_BENCHMARK") == top_of(*m, "IDC_MAIN_MENU_EXIT2") - 35.0f);
-        }
-    }
-    // #160: the benchmark screen. The port's main-menu Benchmark button (shown only with a bench_scenes provider) opens
-    // IDD_PORT_BENCH_DIALOG; a runnable row shows the results (a hint before the first run) and enables Run, a row that
-    // cannot run shows its note and leaves Run off; Run reports the row; results arriving show; Back / Esc return to the
-    // main menu and the selection is kept.
-    {
-        Env env;
-        CHECK(env.script.merge(kPortDialogsRc) && env.script.extend(kPortDialogExtensionsRc) && env.gui.has_dialog(kPortBenchDialog));
-        {  // no provider: no button
-            FrontEnd fe0;
-            fe0.init(env.gui, {}, MenuProviders{});
-            fe0.show_main_menu();
-            const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
-            CHECK(m && m->get("IDC_PORT_MAIN_MENU_BENCHMARK") && !m->get("IDC_PORT_MAIN_MENU_BENCHMARK")->visible);
-        }
         FrontEnd fe;
-        MenuProviders p;
-        p.bench_scenes = [] {
-            return std::vector<BenchMenuEntry>{{"full", U"Full run", true, {}},
-                                               {"space_battle_game", U"Space battle game  (30 s)", true, {}},
-                                               {"water_battle", U"Water battle  (not made)", false, {U"Water battle: cannot run", U"make it"}}};
-        };
         fe.init(env.gui, {}, p);
         fe.show_main_menu();
         const GuiDialog* m = env.gui.find("IDD_MAIN_MENU_DIALOG");
-        CHECK(m && m->get("IDC_PORT_MAIN_MENU_BENCHMARK") && m->get("IDC_PORT_MAIN_MENU_BENCHMARK")->visible);
-        std::vector<MenuAction> acts;
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_MENU_DIALOG", "IDC_PORT_MAIN_MENU_BENCHMARK")}, InputFrame{}, acts);
-        CHECK(fe.top() == kPortBenchDialog && acts.empty());
-        GuiDialog* d = env.gui.find(kPortBenchDialog);
-        CHECK(d && d->get("IDC_PORT_BENCH_LIST")->items.size() == 3 && d->get("IDC_PORT_BENCH_LIST")->selected == 0 &&
-              d->get("IDC_PORT_BENCH_RUN")->enabled && d->get("IDC_PORT_BENCH_RESULTS")->items.size() == 1);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortBenchDialog, "IDC_PORT_BENCH_LIST", 2)}, InputFrame{}, acts);
-        CHECK(d && !d->get("IDC_PORT_BENCH_RUN")->enabled &&
-              d->get("IDC_PORT_BENCH_RESULTS")->items == (std::vector<std::u32string>{U"Water battle: cannot run", U"make it"}));
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortBenchDialog, "IDC_PORT_BENCH_RUN")}, InputFrame{}, acts);
-        CHECK(acts.empty());  // Run is off for it
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kPortBenchDialog, "IDC_PORT_BENCH_LIST", 1)}, InputFrame{}, acts);
-        CHECK(d && d->get("IDC_PORT_BENCH_RUN")->enabled);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortBenchDialog, "IDC_PORT_BENCH_RUN")}, InputFrame{}, acts);
-        CHECK(acts.size() == 1 && acts[0].kind == MenuAction::Kind::RunBenchmark && acts[0].bench == "space_battle_game");
-        fe.set_bench_results({U"Space battle game: ok", U"  Frame time (ms): median 8.00, p99 12.00, worst 20.00"});
-        CHECK(d && d->get("IDC_PORT_BENCH_RESULTS")->items.size() == 2 && d->get("IDC_PORT_BENCH_RESULTS")->items[0] == U"Space battle game: ok");
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Cancel, kPortBenchDialog, "")}, InputFrame{}, acts);
-        CHECK(fe.top() == "IDD_MAIN_MENU_DIALOG");
-        acts.clear();
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_MAIN_MENU_DIALOG", "IDC_PORT_MAIN_MENU_BENCHMARK")}, InputFrame{}, acts);
-        d = env.gui.find(kPortBenchDialog);
-        CHECK(d && d->get("IDC_PORT_BENCH_LIST")->selected == 1 && d->get("IDC_PORT_BENCH_RESULTS")->items.size() == 2);
-        fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, kPortBenchDialog, "IDC_CANCEL_BUTTON")}, InputFrame{}, acts);
-        CHECK(fe.top() == "IDD_MAIN_MENU_DIALOG");
-        CHECK(std::string(menu_action_name(MenuAction::Kind::RunBenchmark)) == "RunBenchmark");
+        CHECK(m && !m->get("IDC_PORT_MAIN_MENU_MODS") && !m->get("IDC_PORT_MAIN_MENU_BENCHMARK"));
+        CHECK(top_of(*m, "IDC_MAIN_MENU_EXIT2") == top_of(*m, "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES") - 140.0f);  // 690: the column closed up
     }
     // t36 (QA V6): every way out of Camera and Controls lands on the Options page that opened it, not the pause menu. Real
     // mouse clicks and Esc through the GUI; the pause menu stays underneath.
