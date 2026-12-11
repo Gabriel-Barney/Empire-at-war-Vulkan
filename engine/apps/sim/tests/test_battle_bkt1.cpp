@@ -22,6 +22,7 @@
 //   * #156: the land terrain box map_extents returns is computed once at setup (TacticalBattle::land_terrain_box) and
 //     equals the per-call scan it replaced, on the staging map and on hand-made terrains.
 #include "test_battles_ai_common.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 
 #include <cstring>
 #include <functional>
@@ -677,6 +678,10 @@ void test_staging(const Data& d) {
                                  const Vec3 tp = pos(m, e), bp = pos(m, bri);
                                  const Vec3 g0 = stage(bt, m, ids, e, 2);
                                  const objects::ObjectId users[] = {bri};
+                                 const alamo::sim::LiveBattleReadView view(bt);
+                                 const uint32_t selected[] = {static_cast<uint32_t>(bri)};
+                                 CHECK(view.ability_display(bri, bribe) && view.bribe_cost(selected, e) == 40.0f);
+                                 CHECK(view.bribe_cost(selected, objects::kNoObjectId) < 0.0f);
                                  const bool ordered = TA::abilities(bt).targeted_ability(users, bribe, e, -1, bt.frame()) == 1u;
                                  float mn = 0.0f, mx = 0.0f;
                                  const bool pend = TA::abilities(bt).pending_ranges(bri, mn, mx);
