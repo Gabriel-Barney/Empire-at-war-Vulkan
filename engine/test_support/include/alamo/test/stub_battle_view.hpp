@@ -182,6 +182,12 @@ public:
                      : std::span<const tactical::movement::SpaceWaypoint>{};
     }
     std::vector<QueuedOrder> queued_orders(ObjectId id) const override { return u(id) ? u(id)->queued : std::vector<QueuedOrder>{}; }
+    std::map<ObjectId, float> bribe_costs;
+    float bribe_cost(std::span<const uint32_t> users, ObjectId target) const override {
+        const auto it = bribe_costs.find(target);
+        return users.empty() || it == bribe_costs.end() ? 0.0f : it->second;
+    }
+    const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId) const override { return nullptr; }
     const tactical::abilities::AbilitySystem* ability_system() const override { return nullptr; }
     void sidebar_feed(int32_t p, SidebarFeed& out) const override { out = get(p).sidebar; }
     float garrison_respawn(int32_t p) const override { return get(p).garrison_respawn; }

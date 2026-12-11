@@ -11,23 +11,35 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
 
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_presentation.hpp"
+#include "alamo/sim/fleet_groups.hpp"
+#include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/tactical/abilities/space_fields.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/hero_clash.hpp"
+#include "alamo/tactical/combat/weather.hpp"
+#include "alamo/tactical/fog/fog_of_war.hpp"
+#include "alamo/tactical/hangar/contents.hpp"
+#include "alamo/tactical/movement/movement_system.hpp"
 
 namespace alamo::sim {
+
+class TacticalBattle;
 
 class BattleReadView {
 public:
     using ObjectId = objects::ObjectId;
-    using IconLink = TacticalBattle::IconLink;
-    using UnitHudStatus = TacticalBattle::UnitHudStatus;
-    using SidebarFeed = TacticalBattle::SidebarFeed;
-    using Reserve = TacticalBattle::Reserve;
-    using QueuedOrder = TacticalBattle::QueuedOrder;
-    using BuildOptionInfo = TacticalBattle::BuildOptionInfo;
+    using IconLink = presentation::IconLink;
+    using UnitHudStatus = presentation::UnitHudStatus;
+    using SidebarFeed = presentation::SidebarFeed;
+    using Reserve = presentation::Reserve;
+    using QueuedOrder = presentation::QueuedOrder;
+    using BuildOptionInfo = presentation::BuildOptionInfo;
 
     virtual ~BattleReadView() = default;
 
@@ -44,6 +56,10 @@ public:
     virtual bool can_attack(ObjectId id) const = 0;                 // CombatSystem: has a live weapon
     virtual bool has_movement(ObjectId id) const = 0;               // MovementSystem: a movable unit
     virtual tactical::movement::UnitView movement_view(ObjectId id) const = 0;  // has_movement(id) first
+    std::optional<tactical::movement::UnitView> movement(ObjectId id) const {
+        if (!has_movement(id)) return std::nullopt;
+        return movement_view(id);
+    }
     // movement_view(id).speed without building the view
     virtual float movement_speed(ObjectId id) const { return movement_view(id).speed; }
     virtual std::span<const tactical::movement::V2> land_path(ObjectId id) const = 0;
@@ -52,6 +68,8 @@ public:
     // The S9 ability state the ui's ability readers take (ui::abilities_from_s9, overhead_ability_icons). Null: none
     // (a hand-built view without abilities).
     virtual const tactical::abilities::AbilitySystem* ability_system() const = 0;
+    virtual float bribe_cost(std::span<const uint32_t> users, ObjectId target) const = 0;
+    virtual const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId id) const = 0;
 
     // --- sidebar and garrison ---
     virtual void sidebar_feed(int32_t player, SidebarFeed& out) const = 0;
@@ -237,6 +255,8 @@ public:
     std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const override;
     std::vector<QueuedOrder> queued_orders(ObjectId unit) const override;
     const tactical::abilities::AbilitySystem* ability_system() const override;
+    float bribe_cost(std::span<const uint32_t> users, ObjectId target) const override;
+    const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId id) const override;
     void sidebar_feed(int32_t player, SidebarFeed& out) const override;
     float garrison_respawn(int32_t player) const override;
     std::vector<Reserve> reserves(int32_t player) const override;

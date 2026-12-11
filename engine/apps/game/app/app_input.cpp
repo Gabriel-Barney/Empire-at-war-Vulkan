@@ -1364,11 +1364,10 @@ void App::battle_input() {
                                                   !targeting_.picks().ability().users().empty()) {
         const galactic::GalacticSim* g = galaxy();
         const int32_t me = local_player();
-        const tactical::abilities::AbilitySystem* as = sim::LiveBattleReadView(*rb).ability_system();
         const uint32_t user = targeting_.picks().ability().users().front();
         const objects::ObjectHandle uh = tm->primary().find(static_cast<objects::ObjectId>(user));
         const tactical::abilities::UnitAbilityRecord* rec =
-            as ? as->record(static_cast<tactical::abilities::ObjectId>(user), targeting_.picks().ability().ability_type()) : nullptr;
+            sim::LiveBattleReadView(*rb).ability_record(static_cast<objects::ObjectId>(user), targeting_.picks().ability().ability_type());
         if (g && me >= 0 && static_cast<size_t>(me) < g->players().size() && rec && tm->primary().alive(uh)) {
             const uint32_t fi = g->players()[static_cast<size_t>(me)].faction;
             if (fi < g->rules().factions.size()) {

@@ -1,5 +1,7 @@
 // #810: LiveBattleReadView, the battle read view over a running TacticalBattle. Each query forwards to one const read.
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
 
 namespace alamo::sim {
 
@@ -20,6 +22,13 @@ std::span<const tactical::movement::SpaceWaypoint> LiveBattleReadView::space_pat
     return b_->movement().space_path(id);
 }
 std::vector<BattleReadView::QueuedOrder> LiveBattleReadView::queued_orders(ObjectId unit) const { return b_->queued_orders(unit); }
+float LiveBattleReadView::bribe_cost(std::span<const uint32_t> users, ObjectId target) const {
+    const std::vector<tactical::abilities::ObjectId> ids(users.begin(), users.end());
+    return b_->abilities().targeting_bribe_cost(ids, tactical::abilities::kTacticalBribe, target, frame());
+}
+const tactical::abilities::SpecialAbilityDesc* LiveBattleReadView::spent_flame(ObjectId id) const {
+    return b_->abilities().spent_flame(id);
+}
 const tactical::abilities::AbilitySystem* LiveBattleReadView::ability_system() const { return &b_->abilities(); }
 
 void LiveBattleReadView::sidebar_feed(int32_t player, SidebarFeed& out) const { b_->sidebar_feed(player, out); }

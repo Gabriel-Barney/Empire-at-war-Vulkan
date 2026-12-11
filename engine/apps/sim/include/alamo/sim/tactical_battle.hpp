@@ -76,6 +76,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/objects/type_tags.hpp"  // buildable_list_tag
 #include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/battle_presentation.hpp"
 #include "alamo/sim/battle_hangar_glue.hpp"  // #822
 #include "alamo/sim/battle_hangar_works.hpp"  // #882
 #include "alamo/sim/battle_records.hpp"  // #823: the outbound records
@@ -283,31 +284,6 @@ struct MapLoadStats {
     uint32_t remembered_markers = 0;  // structures placed on their remembered marker (pass 1)
     uint32_t escorts = 0;           // Space_Escort_Unit_Types participants added
     bool starbase_picked = false;   // the starbase type came from the DUMMY_STAR_BASE pick (0x407b60)
-};
-
-// #335 (map4 t04 / t05): the drawing state a map placement gives its object, read by render::apply_battle_state.
-//   * tilt: the placement rotation's x / y (radians) on top of the store facing's yaw. Retail's object matrix 0x3ac530 is
-//     Rz(+0x98) Ry(+0x94) Rx(+0x90) Rz(90 deg) [H]; the trailing Rz(90) is the model-side frame the port's yaw already
-//     takes (object_transform of the yaw facing = Rz(yaw)), so the port draws Rz(yaw) Ry(tilt_y) Rx(tilt_x). +0x90 is
-//     mini 05 (0x39ce40 copies +0x84 there), overwritten by mini 0x12 when the placement stores it. Only objects without
-//     a LOCOMOTOR: retail hands the locomotor body yaw alone, so a mover's next matrix drops the tilt [M: when].
-//   * alt: mini 0x2B, the value retail stores at obj +0x300 at load (0x39ce40 case 0x2b, a 4-byte int) [H]; -1 = no
-//     mini. It is not drawn: +0x300 is the previous damage stage of 0x3ac290, which the map-load finish 0x3a0930 runs
-//     on every object, and the drawn ALT (model +0xc4) comes from health [H] (docs/re/MAP_PLACEMENT_ROTATION_AND_ALT.md).
-//     Kept as data, with spawn_health (the store health after the spawn), for the load-time Land_Damage_SFX follow-up.
-struct MapPlacementPose {
-    float tilt_x = 0.0f;  // radians
-    float tilt_y = 0.0f;  // radians
-    int32_t alt = -1;
-    float spawn_health = 0.0f;
-};
-
-// A render-side attachment reported by the sim (Damaged_Smoke_Asset_Name at 75 % / 50 %).
-struct AttachedEffect {
-    objects::ObjectId id = kNoObjectId;
-    std::string asset;
-    uint8_t percent = 75;
-    uint32_t frame = 0;
 };
 
 // ---- a1g t04 follow-up: land company drop layout and validity (TACTICAL_GAPS §4.2.1: 0x3b6170, 0x5abc00, 0x40f970) ----
@@ -760,27 +736,7 @@ public:
     float garrison_respawn(int32_t player) const;
     // #475 (TACTICAL_COMMANDBAR_COMPONENTS.md "Overhead status record", 0x31de70 [H]): what the overhead status icons of
     // a hovered / selected unit read. All zero for an unknown id.
-    struct UnitHudStatus {
-        bool bribed = false;         // obj +0x3cc: converted by a Tactical_Bribe (AbilitySystem::bribed)
-        int32_t bombs = 0;           // obj +0x328 over the team: live projectiles stuck to it with Friendly_Damage_Amount > 0
-        bool garrison_flag = false;  // obj +0x3a2 & 2 (spawned), or [port] a skirmish start-force unit (SkGarrison ids)
-        int32_t garrison_slots = 0;  // Num_Garrison_Slots of a garrison holder
-        int32_t garrison_used = 0;   // slots taken: the occupants' summed Garrison_Value (capacity - free)
-        // #296 lt_weather_icon (gate 0x2f9950 [H], docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md "lt_weather_icon"): the current
-        // weather's accuracy modifier for the unit's weapon (its Projectile_Types entry at the weapon index, category
-        // ROCKET / MPTL_ROCKET / LASER; a TURRET object also ROCKET's) and its sight modifier (Weather_Category). 1.0
-        // without weather (or below the 0.5 blend), for a Weatherproof owner and for other categories. The host compares
-        // them with GameConstants Min_Accuracy_For_Icon / Min_Sight_Range_For_Icon.
-        float weather_accuracy = 1.0f;
-        float weather_sight = 1.0f;
-        // #296 surface_mod_icon (CombatSystem::surface_icon_step): the surface under the unit (0: none / space / no
-        // SURFACE_FX instance) and what entering it does to the icon string - `surface_icon_keep`: the previous one stays,
-        // else `surface_icon` ("" = cleared). The host applies it when the surface changes (retail keeps the string per
-        // object; the port's sim does not, so the host holds it).
-        uint32_t surface = 0;
-        bool surface_icon_keep = true;
-        std::string surface_icon;
-    };
+    using UnitHudStatus = presentation::UnitHudStatus;
     UnitHudStatus unit_hud_status(objects::ObjectId id) const;
     // #478 (presentation read; the skirmish_upgrade sidebar 0x317480 [H], docs/re/TACTICAL_COMMANDBAR_COMPONENTS.md):
     // for `player` (the local player):
@@ -791,12 +747,7 @@ public:
     //   built fraction;
     // - weather_icon: land, weather intensity over 0.5: the current type's WeatherModifiers Icon_Name (0x468860 [M]);
     // - interdicted: a space battle outside a skirmish whose retreat refusal for the player is 3 (0x2ded90).
-    struct SidebarFeed {
-        std::vector<objects::TypeIndex> completed;
-        std::vector<std::pair<objects::TypeIndex, float>> building;
-        std::string weather_icon;
-        bool interdicted = false;
-    };
+    using SidebarFeed = presentation::SidebarFeed;
     void sidebar_feed(int32_t player, SidebarFeed& out) const;
     // Garrison API for the Lua bindings (Can_Garrison / Garrison / Leave_Garrison / Eject_Garrison / Can_Garrison_Fire /
     // Is_In_Garrison / Get_Garrisoned_Units). Orders: `player` = the units' owner (script orders pass the unit's owner);
@@ -945,12 +896,7 @@ public:
 
     // --- P host (owner: game host agent): human reinforcements ---
     // The undeployed reserve participants of `player` (participant order): the tactical HUD's reinforcement pad.
-    struct Reserve {
-        objects::ObjectId galactic_id = objects::kNoObjectId;  // Reinforce event "unit"
-        uint32_t type = 0;
-        float population = 0.0f;
-        uint32_t units = 0;  // tactical objects it spawns
-    };
+    using Reserve = presentation::Reserve;
     std::vector<Reserve> reserves(int32_t player) const;
     // Tactical HUD population (ui ask 7, presentation reads): the population of `player`'s live, not retreated deployed
     // participants (the reinforcement cap rule's count) and the cap: space Space_Tactical_Unit_Cap; land (#1039) the
@@ -971,9 +917,7 @@ public:
     // World unit icons (ui ask 4, presentation read; QA U7): every live, not retreated, movable unit with the id standing
     // for its marker - the first such unit (ascending id) of its team container, else of its participant. A hangar-launched
     // squadron's members are one participant each, so the container decides. Ascending unit id.
-    struct IconLink {
-        objects::ObjectId unit = objects::kNoObjectId, squad = objects::kNoObjectId;
-    };
+    using IconLink = presentation::IconLink;
     std::vector<IconLink> icon_links() const;
     // Reinforce (legacy docs/re/COMMANDS.md id 12) from a human player or the tactical AI: reinforce_gate (owner, undeployed
     // reserve, the side not retreating, #1168 the room rule 0x2b03e0 on land and in space -> QueueFull). Space: the members by the free-placement ring search
@@ -1076,19 +1020,7 @@ public:
     // dropped and the next one is tried (at most 8 passes per tick). Dead / retreated units lose their queue.
     // Serial code, synced RNG only: identical for any worker count. In the frame CRC ("battle") once any order
     // was queued, so battles without queued orders keep their CRC stream.
-    struct QueuedOrder {
-        enum class Kind : uint8_t { Move, Attack, MoveToObject, Ability };
-        Kind kind = Kind::Move;
-        uint8_t player = 0;
-        uint32_t group = 0;                             // issuing command serial
-        objects::ObjectId target = objects::kNoObjectId; // Attack / MoveToObject / Ability 40 target
-        int32_t hardpoint = -1;                          // Attack: hard point index (-1 any)
-        float x = 0.0f, y = 0.0f;                        // Move: destination (clamped); Ability 57: ground point
-        float facing = tactical::movement::kNoFacing;    // Move
-        bool attack_move = false;                        // Move / MoveToObject: attack orders kept
-        uint8_t flags = 0;                               // Move: the event's movement flags (MoveOrder::flags)
-        commands::EventData ability;                     // Ability: the command (users / units replaced at start)
-    };
+    using QueuedOrder = presentation::QueuedOrder;
     // The pending orders of `unit` behind its current one, in run order (HUD queue markers). Empty when none. #489: a land
     // unit's shift-queued waypoints in its formation's block stack come first (Move entries, the patrol loop listed once).
     std::vector<QueuedOrder> queued_orders(objects::ObjectId unit) const;
@@ -1819,12 +1751,7 @@ public:
     // (block: 0 buyable, 1 QueueFull (a human's queue holds Max_Build_Queue entries), 3 Funds, 4 Prerequisite,
     // 5 Limit = ui HudBuildOption::Block; [port] no population check, so 2 PopCap never occurs). Empty when the builder is
     // not an own production builder.
-    struct BuildOptionInfo {
-        int32_t type = -1;
-        int32_t cost = 0;
-        uint32_t queued = 0;
-        uint8_t block = 0;
-    };
+    using BuildOptionInfo = presentation::BuildOptionInfo;
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore& st, int32_t player, objects::ObjectId builder) const;
     // --- end hangars ---
     uint32_t frame() const { return frame_; }

@@ -1,3 +1,4 @@
+#include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
@@ -436,9 +437,10 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
         for (const uint32_t id : line_units) {
             const auto oid = static_cast<objects::ObjectId>(id);
             const HudObject* o = object_of(objs, id);
-            if (!o || o->owner != me || !b->has_movement(oid)) continue;
-            const tactical::movement::UnitView mv = b->movement_view(oid);
-            if (!mv.has_goal || mv.arrived) continue;
+            if (!o || o->owner != me) continue;
+            const auto movement = b->movement(oid);
+            if (!movement || !movement->has_goal || movement->arrived) continue;
+            const auto& mv = *movement;
             ui::HudWaypointLine l;
             const ui::Vec3 here{o->position.x, o->position.y, o->position.z};
             if (path_lines) {

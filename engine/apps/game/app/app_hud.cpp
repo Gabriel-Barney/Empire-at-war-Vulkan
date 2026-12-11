@@ -1523,11 +1523,8 @@ void App::build_tactical_hud() {
                                         ui::pixel_ray(hf.world.view, input_.mouse_x(), input_.mouse_y()), tactical::kSkipDead,
                                         qc, world_pick_tests());
         if (hit) {
-            std::vector<tactical::abilities::ObjectId> users;
-            for (uint32_t u : targeting_.picks().ability().users()) users.push_back(static_cast<tactical::abilities::ObjectId>(u));
-            const float cost = sim::LiveBattleReadView(*bb).ability_system()->targeting_bribe_cost(
-                users, tactical::abilities::kTacticalBribe, static_cast<tactical::abilities::ObjectId>(hit->id),
-                static_cast<uint32_t>(bb->frame()));
+            const float cost = sim::LiveBattleReadView(*bb).bribe_cost(
+                targeting_.picks().ability().users(), static_cast<objects::ObjectId>(hit->id));
             hf.bribe_cost = cost > 0.0f ? static_cast<int32_t>(cost) : 0;
         }
     }
