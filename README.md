@@ -472,8 +472,10 @@ Open PowerShell in the project root. This checkout has a local toolchain. On a f
 | `.\dev.cmd test -R alamo_core_tests` | Run CTest directly with any CTest options |
 | `.\dev.cmd package --commit <sha>` | Build that commit (it must be `HEAD`, with a clean tree) and stage an internal package outside the checkout ("Internal packages") |
 | `.\dev.cmd build-report --preset full` | Show where that tree's last build spent its time: wall and CPU seconds, the costliest targets and files (`tools\build_report.py`) |
-| `.\dev.cmd launcher` | Build `launcher\target\release\command-center.exe` |
+| `.\dev.cmd launcher` | Build `launcher\target\release\command-center.exe` and stage a copy in `build\bin\command-center.exe` |
 | `.\dev.cmd launcher-test` | Run the launcher tests |
+| `.\dev.cmd play` | Launch `build\bin\command-center.exe` against `build\bin\alamo_game.exe` (builds missing binaries first; `--build` forces a rebuild; extra args go to Command Center) |
+| `.\dev.cmd sync` | Fast-forward local `main` to `origin/main` and rebuild `build\bin\` (`alamo_game`, `alamo_mod_check`, `Play.exe`, `command-center.exe`; `--no-build` skips the rebuild) |
 
 A failed step prints the first meaningful diagnostic, the toolchain and commit, a command that reproduces it, the elapsed time and the log path. Every run's log is in `build\logs\`, and `build\logs\dev-last.json` holds the last result.
 
@@ -485,7 +487,7 @@ Project code compiles with `/WX`. Configure with `-DALAMO_WARNINGS_AS_ERRORS=OFF
 
 `main` is protected by the repository ruleset "main: landing required". Every change lands through a pull request as one squashed commit, so `main` has a linear history. `landing`, reported by GitHub Actions, must pass on the pull request. The branch does not have to be up to date with `main`: the pull request run tests the branch merged with `main` as it was then, and the run on every push to `main` catches a break between two changes that landed close together (`docs\DECISIONS.md` "Pull requests land squashed without an up-to-date rule"). Force pushes and deleting `main` are blocked, and no one bypasses the ruleset. No approving review is required, because the maintainer cannot approve their own pull request. Work on a branch from the latest `main`, push it, and open a pull request into `main`. `gh pr merge --auto --squash` lands it when `landing` passes, and the branch is deleted after the merge.
 
-In Command Center, select `build\bin\alamo_game.exe` as the engine executable and choose the installed game folder.
+To play and test mods directly from the build tree without making a test package, run `.\dev.cmd play` or double-click `build\bin\command-center.exe` (staged by `.\dev.cmd launcher` and `.\dev.cmd sync`). When `command-center.exe` sits next to `alamo_game.exe`, it automatically targets that build instead of an older remembered path. To keep your local `main` checkout and `build\bin\` inline with GitHub after pull requests merge, run `.\dev.cmd sync`.
 
 ## Internal packages
 

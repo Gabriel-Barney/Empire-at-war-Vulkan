@@ -27,7 +27,12 @@
                                           where the preset tree's last build spent its time, from its .ninja_log:
                                           wall and CPU time, compile / link / archive, the costliest targets and
                                           files (tools\\build_report.py)
-  dev.cmd launcher | launcher-test        build or test the Rust Command Center launcher
+  dev.cmd launcher | launcher-test        build (and stage into build\\bin\\) or test the Rust Command Center launcher
+  dev.cmd play [--preset P] [--build] [-- COMMAND-CENTER ARGS]
+                                          launch Command Center from <preset>\\bin\\ against its alamo_game.exe
+                                          (builds missing game/launcher binaries first, or always with --build)
+  dev.cmd sync [--no-build] [--preset P]  fast-forward local main to origin/main and rebuild build\\bin\\
+                                          (alamo_game, alamo_mod_check, Play.exe and command-center.exe)
   dev.cmd selftest                        this script's own unit tests
 
 check, test and suite run their tests inside one of the machine's test slots (tools\\test_slots.py,
@@ -482,8 +487,139 @@ def cmd_build_report(r: Runner, args: list[str]) -> None:
                            bdir, *rest])
 
 
-def cmd_launcher(r: Runner, args: list[str], verb: str) -> None:
+PLAY_TARGETS = ("alamo_game", "alamo_mod_check", "alamo_play")
+
+
+def stage_command_center(bdir: str, root: str = ROOT) -> str:
+    """Copies launcher/target/release/command-center.exe into <bdir>\\bin\\command-center.exe."""
+    src = os.path.join(root, COMMAND_CENTER_EXE.replace("/", os.sep))
+    if not os.path.isfile(src):
+        raise StepFailed("stage command-center", 1, [f"error: {src} not found"], "run dev.cmd launcher")
+    dest = os.path.join(bdir, "bin", "command-center.exe")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    try:
+        shutil.copy2(src, dest)
+    except PermissionError as e:
+        raise StepFailed("stage command-center", 1,
+                         [f"error: could not update {dest} ({e}) — is Command Center still running?"],
+                         "close Command Center and run the command again") from None
+    return dest
+
+
+def parse_play_args(args: list[str]) -> tuple[str, bool, list[str]]:
+    preset, force_build, cc_args = DEFAULT_PRESET, False, []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            cc_args.extend(args[i + 1:])
+            break
+        if a == "--preset":
+            if i + 1 >= len(args):
+                raise SystemExit("dev.cmd play: --preset needs a value")
+            preset = args[i + 1]
+            i += 2
+            continue
+        if a == "--build":
+            force_build = True
+            i += 1
+            continue
+        cc_args.append(a)
+        i += 1
+    return preset, force_build, cc_args
+
+
+def parse_sync_args(args: list[str]) -> tuple[str, bool]:
+    preset, do_build = DEFAULT_PRESET, True
+    it = iter(args)
+    for a in it:
+        if a == "--preset":
+            preset = next(it, "")
+            if not preset:
+                raise SystemExit("dev.cmd sync: --preset needs a value")
+        elif a == "--no-build":
+            do_build = False
+        else:
+            raise SystemExit(f"dev.cmd sync: unknown argument '{a}'")
+    return preset, do_build
+
+
+def sync_refusal(branch: str, status: str) -> str | None:
+    """Why dev.cmd sync must not touch the working tree, or None."""
+    if branch != "main":
+        return f"checked out on '{branch}', not 'main': switch to main first (git switch main)"
+    if status.strip():
+        return "the tree has uncommitted changes; commit, stash or discard them before syncing main"
+    return None
+
+
+def cmd_launcher(r: Runner, args: list[str], verb: str, stage: bool = True) -> None:
     r.run(f"cargo {verb}", [os.path.join(ROOT, "launcher", "cargo.cmd"), verb, "--release", "--locked", *args])
+    if verb == "build" and stage:
+        dest = stage_command_center(build_dir(DEFAULT_PRESET))
+        line = f"dev.cmd: staged {os.path.relpath(dest, ROOT)}"
+        print(line, flush=True)
+        r.log.write(line + "\n")
+
+
+def cmd_play(r: Runner, args: list[str]) -> None:
+    preset, force_build, cc_args = parse_play_args(args)
+    bdir = build_dir(preset)
+    bin_dir = os.path.join(bdir, "bin")
+    game_exe = os.path.join(bin_dir, "alamo_game.exe")
+    mod_check_exe = os.path.join(bin_dir, "alamo_mod_check.exe")
+    src_cc = os.path.join(ROOT, COMMAND_CENTER_EXE.replace("/", os.sep))
+    staged_cc = os.path.join(bin_dir, "command-center.exe")
+
+    if force_build or not os.path.isfile(game_exe) or not os.path.isfile(mod_check_exe):
+        r.env = msvc_env()
+        configure(r, preset)
+        for target in PLAY_TARGETS:
+            build(r, bdir, target)
+
+    if force_build or not os.path.isfile(src_cc):
+        cmd_launcher(r, [], "build", stage=False)
+        staged_cc = stage_command_center(bdir)
+    elif not os.path.isfile(staged_cc) or os.path.getmtime(src_cc) > os.path.getmtime(staged_cc):
+        staged_cc = stage_command_center(bdir)
+
+    cmd = [staged_cc, "--game-exe", game_exe, *cc_args]
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen(cmd, cwd=bin_dir, creationflags=flags)
+    line = f"dev.cmd: launched {os.path.relpath(staged_cc, ROOT)} (game: {os.path.relpath(game_exe, ROOT)})"
+    print(line, flush=True)
+    r.log.write(line + "\n")
+
+
+def cmd_sync(r: Runner, args: list[str]) -> None:
+    preset, do_build = parse_sync_args(args)
+    refusal = sync_refusal(git_out(["rev-parse", "--abbrev-ref", "HEAD"], "sync"),
+                           git_out(["status", "--porcelain"], "sync"))
+    if refusal:
+        raise SystemExit(f"dev.cmd sync: {refusal}")
+    r.run("git fetch", ["git", "fetch", "origin", "--prune"])
+    before = git_out(["rev-parse", "HEAD"], "sync")
+    try:
+        r.run("git merge --ff-only", ["git", "merge", "--ff-only", "origin/main"])
+    except StepFailed as e:
+        e.remediation = ("local main has diverged from origin/main; inspect with 'git status' and "
+                         "'git log --oneline main..origin/main'")
+        raise
+    after = git_out(["rev-parse", "HEAD"], "sync")
+    note = (f"dev.cmd: updated main {before[:12]} -> {after[:12]}" if before != after
+            else f"dev.cmd: main is already up to date ({after[:12]})")
+    print(note, flush=True)
+    r.log.write(note + "\n")
+    if do_build:
+        r.env = msvc_env()
+        bdir = configure(r, preset)
+        for target in PLAY_TARGETS:
+            build(r, bdir, target)
+        cmd_launcher(r, [], "build", stage=False)
+        staged = stage_command_center(bdir)
+        ready = f"dev.cmd: {os.path.relpath(staged, ROOT)} is up to date (run dev.cmd play or double-click it)"
+        print(ready, flush=True)
+        r.log.write(ready + "\n")
 
 
 def cargo_metadata(r: Runner) -> dict:
@@ -709,10 +845,10 @@ def package_refusal(commit: str, head: str, status: str, out_dir: str, root: str
     return None
 
 
-def git_out(args: list[str]) -> str:
+def git_out(args: list[str], caller: str = "package") -> str:
     p = subprocess.run(["git", *args], capture_output=True, text=True, cwd=ROOT)
     if p.returncode:
-        raise SystemExit(f"dev.cmd package: git {' '.join(args)} failed: {p.stderr.strip()}")
+        raise SystemExit(f"dev.cmd {caller}: git {' '.join(args)} failed: {p.stderr.strip()}")
     return p.stdout.strip()
 
 
@@ -742,7 +878,7 @@ def cmd_package(r: Runner, args: list[str]) -> None:
         build(r, bdir, target)
     with contextlib.suppress(FileNotFoundError):  # cargo relinks a missing exe: nothing left over can ship
         os.remove(os.path.join(ROOT, COMMAND_CENTER_EXE.replace("/", os.sep)))
-    cmd_launcher(r, [], "build")
+    cmd_launcher(r, [], "build", stage=False)
     notice = os.path.join(bdir, os.path.basename(COMMAND_CENTER_NOTICE))
     with open(notice, "w", encoding="utf-8", newline="\n") as f:
         f.write(command_center_notice(cargo_metadata(r)))
@@ -794,6 +930,8 @@ COMMANDS = {
     "build-report": cmd_build_report,
     "launcher": lambda r, a: cmd_launcher(r, a, "build"),
     "launcher-test": lambda r, a: cmd_launcher(r, a, "test"),
+    "play": cmd_play,
+    "sync": cmd_sync,
 }
 
 
@@ -1079,6 +1217,33 @@ class _Tests(unittest.TestCase):
         self.assertIn("uncommitted", package_refusal(head, head, " M tools/dev.py", "E:\\p", "E:\\repo"))
         self.assertIn("outside the checkout", package_refusal(head, head, "", "E:\\repo\\build\\pkg", "E:\\repo"))
         self.assertIsNone(package_refusal(head, head, "", "E:\\repo-packages", "E:\\repo"))
+
+    def test_stage_command_center_copies_into_build_bin(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, COMMAND_CENTER_EXE.replace("/", os.sep))
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            with open(src, "wb") as f:
+                f.write(b"cc-binary")
+            bdir = os.path.join(d, "build")
+            dest = stage_command_center(bdir, root=d)
+            self.assertEqual(dest, os.path.join(bdir, "bin", "command-center.exe"))
+            with open(dest, "rb") as f:
+                self.assertEqual(f.read(), b"cc-binary")
+
+    def test_parse_play_and_sync_args_and_sync_refusal(self):
+        self.assertEqual(parse_play_args([]), (DEFAULT_PRESET, False, []))
+        self.assertEqual(parse_play_args(["--build", "--preset", "debug", "--profile", "TR", "--launch"]),
+                         ("debug", True, ["--profile", "TR", "--launch"]))
+        self.assertEqual(parse_play_args(["--", "--build", "--preset", "x"]),
+                         (DEFAULT_PRESET, False, ["--build", "--preset", "x"]))
+        self.assertEqual(parse_sync_args([]), (DEFAULT_PRESET, True))
+        self.assertEqual(parse_sync_args(["--no-build", "--preset", "debug"]), ("debug", False))
+        with self.assertRaises(SystemExit):
+            parse_sync_args(["--unknown"])
+        self.assertIsNone(sync_refusal("main", ""))
+        self.assertIn("not 'main'", sync_refusal("feature/x", ""))
+        self.assertIn("uncommitted", sync_refusal("main", " M tools/dev.py"))
 
 
 def selftest() -> int:
