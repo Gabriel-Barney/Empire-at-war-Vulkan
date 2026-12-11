@@ -33,10 +33,14 @@ it for any purpose without asking.
 
 ## Project status
 
-**Close to feature-complete, now in the parity and QA stage.** As of early December 2026 almost every box on the
+**Close to feature-complete, now in the parity and QA stage.** As of 11 December 2026 almost every box on the
 [roadmap](#roadmap-and-progress) is closed: the core systems, maps, audio, story campaigns, UI art, the camera rework,
-reinforcements and the architecture work have all landed. What is left is the milestone parity check against the
-retail game, the reference-mod parity runs, and the interactive QA leftovers from playtesting.
+reinforcements and the architecture work have all landed. Since 7 December the work has gone mostly to Thrawn's
+Revenge: a side-by-side video comparison with the retail game turned up a list of differences, and most are now fixed
+(the galactic and tactical HUD, menus, battle screens, cinematics, audio, movement, shadows and highlights). Its
+galactic map now runs every tick after startup inside the 16.7 ms budget. What is left is the rest of that
+comparison, the milestone parity check against the retail game, Fall of the Republic's galactic conquest, and the
+interactive QA leftovers from playtesting.
 
 | Area | State |
 | --- | --- |
@@ -48,12 +52,12 @@ retail game, the reference-mod parity runs, and the interactive QA leftovers fro
 | Lua scripting | Lua 5.0.2 with the game's script API bound; story and AI scripts run |
 | Audio | Music, 3D sound, map ambience, the battle announcer, unit voice lines, hero clash dialogue and galactic and UI sounds play on their retail triggers, with an optional audio event log |
 | Rendering | Vulkan renderer with the game's own effects translated to SPIR-V; FSR and XeSS upscaling and TAA, including a reactive mask for weather particles |
-| Mods | The mod system loads real mods. Four reference mods (Thrawn's Revenge, Age of Legends, EAW-Remake and Fall of the Republic) reach compatibility grade G3, and the G4 retail parity runs are in progress |
-| Front end | The retail HUD, menus and UI art, skirmish setup, the mod picker, and the Command Center launcher |
-| Still in progress | The milestone tier-2 parity check (one skirmish metric is outside retail's range), the reference-mod retail parity runs, and interactive QA leftovers from the 4K and galactic playtests |
+| Mods | The mod system loads real mods. Four reference mods (Thrawn's Revenge, Age of Legends, EAW-Remake and Fall of the Republic) reach compatibility grade G3, and the G4 retail parity runs are in progress. Thrawn's Revenge has been checked against retail side by side, and most of the differences found are fixed |
+| Front end | The retail HUD, menus and UI art, skirmish setup, the mod picker, and the Command Center launcher. Widescreen is on by default and stretches dialogs as retail does with its Widescreen box ticked |
+| Still in progress | The rest of the Thrawn's Revenge comparison (faction colours, map layouts, AI behaviour, battle entry facing), Fall of the Republic's galactic conquest, which does not start yet, the milestone tier-2 parity check (one skirmish metric is outside retail's range), the galactic HUD and tactical targeting refactor tickets, and interactive QA leftovers from the 4K and galactic playtests |
 
-Some numbers, from 2026-12-07: about 610,000 lines of C++ in `engine/` (tests included), about 28,000 lines of Rust in
-the launcher, 245 required synthetic test entries that run on every change, and 642 closed and 11 open issues.
+Some numbers, from 2026-12-11: about 618,000 lines of C++ in `engine/` (tests included), about 28,000 lines of Rust in
+the launcher, 245 required synthetic test entries that run on every change, and 681 closed and 26 open issues.
 
 The work currently goes to tier-1 and tier-2 parity with the retail game (see [How correctness is
 checked](#how-correctness-is-checked)), with named exceptions for mod support, fleet groups, fleet cohesion and names, the upscalers and the
@@ -129,7 +133,8 @@ The retail HUD is the only HUD; a second "Modern" HUD style was built and then r
 - Finds mods from command-line switches, mod folders and your Steam Workshop subscriptions, and stacks them in a defined order.
 - Writes a load report that lists what a mod uses and anything the engine could not load, instead of crashing.
 - Native 64-bit, so large mods are not held to the original's 32-bit memory space.
-- Thrawn's Revenge is the first full compatibility test case. The rules are in [docs/MODS.md](docs/MODS.md).
+- Thrawn's Revenge is the first full compatibility test case, checked against a recording of the retail game side by
+  side. The rules are in [docs/MODS.md](docs/MODS.md).
 
 ### Command Center launcher
 
@@ -141,7 +146,9 @@ diagnostics. It reads Workshop state from Steam's own files and contains no Valv
 - A multi-threaded, deterministic simulation: identical results with 0, 1, 4 or 16 worker threads.
 - Save and load across galactic conquest, battles, AI and Lua scripts, plus replays of recorded orders.
 - A repeatable benchmark with fixed saves, recorded orders and a scripted camera, run from the command line or from the
-  main menu's Benchmark screen (median, p99 and worst frame time per scene; Escape cancels).
+  benchmark GUI in `tools/benchmark/` (median, p99 and worst frame time per scene).
+- Optional live-play modes for big space battles: navgrid steering, parallel hardpoint combat and amortized AI
+  scheduling. They are on in normal play and off in tests, benchmarks and smoke runs, which stay bit-exact.
 - Lua 5.0.2, the same version the original uses, so scripts keep their behaviour.
 
 ## Architecture
@@ -284,7 +291,7 @@ time, with every step declared `Behaviour: none` and checked against the stored 
 | Phase | What | State |
 | --- | --- | --- |
 | A0 Provable refactors | The behaviour check in CI, complete simulation path lists, hash coverage, one table of port subtypes | Done |
-| A1 Tactical HUD out of `App` | HUD feed, typed HUD actions, world picks and the tick gate moved into the tested game library | Done |
+| A1 Tactical HUD out of `App` | HUD feed, typed HUD actions, world picks and the tick gate moved into the tested game library | Done; follow-up tickets move the galactic HUD feed and the tactical targeting picks out of `App` too (#1507–#1514, in progress) |
 | A2 Battle read view | One read-only interface between the battle and presentation (HUD, audio, radar) | Done |
 | A3 Script and session adapters | Battle script hooks wired once, a declared AI interface, one session assembly for game and headless | Done |
 | A4 Inside `TacticalBattle` | One unit-removal function, building a battle in a test without a whole campaign, hangar glue behind an interface | Done |
@@ -352,6 +359,20 @@ The first-tick figures are medians of four headless profiler runs. In each 1,500
 and the before-and-after simulation checksums matched.
 [#1158](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/1158)
 
+Thrawn's Revenge, a much larger mod than base FoC, was the target from 2026-12-08 to 2026-12-10:
+
+| Thrawn's Revenge example | Before | After |
+| --- | --- | --- |
+| Heavy space battle (`_MP_SPACE_CORE`), 99th-percentile FPS | 13.6 FPS | 30.4 FPS |
+| Heavy space battle, simulation tick p99 | 81.0 ms | 36.1 ms |
+| 200 vs 200 fleet battle, tick p99 (live-play modes on) ⁶ | 73.7 ms | 20.0 ms |
+| Galactic map, in-game ticks over 16.7 ms in 200 frames | 7 | 0 (worst 16.3 ms) |
+
+The heavy space battle figures are from
+[#1497](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/1497), whose changes are bit-identical apart from
+very large re-order bursts. The galactic figures are from
+[#1495](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/1495); only the startup ticks still go over.
+
 | Example | Before | After |
 | --- | --- | --- |
 | Land battle, typical tick (p50) | 3.06 ms | 1.32 ms (2.3x faster) |
@@ -390,6 +411,10 @@ changes, with a bit-identical checksum (120 s of galactic time, 2026-11-23,
 ⁵ The AI gathers production data in one pass per player. Both builds used default workers and had the dedicated
 tactical AI thread enabled for all three timed runs. The final rebased build measured 2.73 ms (reported 2026-11-27).
 [#747](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/747)
+
+⁶ The live-play modes change space movement, the combat random stream and AI scheduling, so their results differ from
+the default mode, but they are identical at 1 and 14 workers.
+[#1498](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/pull/1498)
 
 The job system also scales: a large pathfinding search runs 7.9x faster on 8 workers and 12x faster on 15, with
 identical results at every worker count.
