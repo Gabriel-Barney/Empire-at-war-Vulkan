@@ -1222,6 +1222,60 @@ static void test_fleets_and_selection(const render::GalacticWorld& w) {
             o.build(fr, models, ofg, obg, &os);
             CHECK(os.drag_lines == 0);
         }
+        // #1471 (0x5c3360 / 0x37e650 / 0x37f6f0 [H]): active trade routes emit 8 additive sparks (4 forward A -> B at
+        // {0.15, 0.40, 0.55, 0.89}, 4 reverse B -> A at {0.45, 0.70, 0.50, 0.89}), size 3.5 x 3.5, tinted 0.7 * line
+        // colour, advancing +/- 1 / 50 of the centre-to-centre route length per galactic frame.
+        {
+            render::GalacticFrame sf = fr;
+            sf.planets[0].position = Vec3{0.0f, 0.0f, 0.0f};
+            sf.planets[1].position = Vec3{100.0f, 0.0f, 0.0f};
+            sf.planets[0].owner = sf.planets[1].owner = 0;  // same non-neutral owner -> non-Neutral route
+            sf.planets[0].flags &= ~render::kGalFogged;
+            sf.planets[1].flags &= ~render::kGalFogged;
+            sf.fleets.clear();
+            sf.anim_frames = 0.0f;
+            render::GalacticSceneBuilder sb(types);
+            sb.options().viewpoint = 0;
+            sb.options().neutral = {0, 1};
+            sb.options().side = {render::kRouteSideGood, render::kRouteSideNone};
+            sb.options().rings = sb.options().starbases = sb.options().selection = false;
+            const materials::float4 lc = sb.style().color(render::RouteClass::Good, 0.0f);
+            const materials::float4 sc{lc.x * 0.7f, lc.y * 0.7f, lc.z * 0.7f, lc.w};
+            const render::GpuModel* spark_m = models.line(sb.style().of(render::RouteClass::Good).spark, render::rgba8_of(sc));
+            auto collect_spark_centers = [&](float anim_f) {
+                sf.anim_frames = anim_f;
+                std::vector<render::Instance> sfg, sbg;
+                render::GalacticViewStats sst;
+                sb.build(sf, models, sfg, sbg, &sst);
+                CHECK(sst.routes == 1 && sst.route_sparks == 1);
+                std::vector<float> centers;
+                for (const render::Instance& in : sfg) {
+                    if (in.model == spark_m) {
+                        // ribbon_transform places origin at a0 and +X axis scaled by ds = 3.5, +Y scaled by ds = 3.5.
+                        CHECK(near(in.transform.m[0][0], 3.5f) && near(in.transform.m[1][1], 3.5f));
+                        CHECK(near(in.light_scale.x, sc.x) && near(in.light_scale.y, sc.y) && near(in.light_scale.z, sc.z));
+                        centers.push_back(in.transform.m[0][3] + 0.5f * in.transform.m[0][0]);
+                    }
+                }
+                return centers;
+            };
+            const std::vector<float> c0 = collect_spark_centers(0.0f);
+            CHECK(c0.size() == 8);
+            const float exp0[8] = {15.0f, 40.0f, 55.0f, 89.0f, 45.0f, 70.0f, 50.0f, 89.0f};
+            for (size_t i = 0; i < 8; ++i) CHECK(near(c0[i], exp0[i], 1e-3f));
+            // 5 galactic frames = 5 / 50 = 0.10 of the 100-unit route (+10 forward A -> B, -10 reverse B -> A).
+            const std::vector<float> c5 = collect_spark_centers(5.0f);
+            CHECK(c5.size() == 8);
+            const float exp5[8] = {25.0f, 50.0f, 65.0f, 99.0f, 35.0f, 60.0f, 40.0f, 79.0f};
+            for (size_t i = 0; i < 8; ++i) CHECK(near(c5[i], exp5[i], 1e-3f));
+            // Wrap-around check at 10 frames (+20 forward -> 0.89 wraps to 0.09; -20 reverse).
+            const std::vector<float> c10 = collect_spark_centers(10.0f);
+            CHECK(c10.size() == 8 && near(c10[3], 9.0f, 1e-3f) && near(c10[4], 25.0f, 1e-3f));
+            // Full 50-frame period returns every spark to its initial position.
+            const std::vector<float> c50 = collect_spark_centers(50.0f);
+            CHECK(c50.size() == 8);
+            for (size_t i = 0; i < 8; ++i) CHECK(near(c50[i], exp0[i], 1e-3f));
+        }
         // t34: a fogged planet whose model has an _ALT2 mesh draws that alternate; without one, the procedural globe.
         render::GalacticFrame ff = frame;
         ff.routes.clear();

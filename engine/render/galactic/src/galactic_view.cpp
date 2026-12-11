@@ -986,33 +986,37 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
         in.transform = ribbon_transform(pa, pb, style_.width(rc) * opt_.route_width_scale);
         main.push_back(in);
         ++st.routes;
-        // #1471: evenly spaced additive Spark_Texture_Name (w_galaxy_dot.tga) beads marching along the route outside the
-        // planets. §3.1: sparkles are off on the Neutral slot and when zoomed in.
-        const float ra = planet_radius(planets[r.a].type) * 1.15f, rb = planet_radius(planets[r.b].type) * 1.15f;
-        const float vis = len - ra - rb;
-        if (!opt_.route_sparks || rc == RouteClass::Neutral || zf >= 1.0f || !(overlay > 0.0f) || !(vis > 0.0f) ||
-            !(opt_.spark_speed > 0.0f) || !std::isfinite(frame.anim_frames))
+        // #1471 (0x5c3360 / 0x37e650 / 0x37f6f0 / 0x3fe66b [H]): 8 additive Spark_Texture_Name (w_galaxy_dot.tga) quads
+        // per active route — 4 forward (Point_A -> Point_B) and 4 reverse (Point_B -> Point_A) — each 3.5 x 3.5 world
+        // units, tinted 0.7 * line_color, advancing 1 / 50 of the centre-to-centre route length per 30 Hz galactic frame.
+        // §3.1: sparkles are off on the Neutral slot and when zoomed in (zf >= 1).
+        if (!opt_.route_sparks || rc == RouteClass::Neutral || zf >= 1.0f || !(overlay > 0.0f) ||
+            !(opt_.spark_steps > 0.0f) || !(opt_.spark_size > 0.0f) || !std::isfinite(frame.anim_frames))
             continue;
-        const materials::float4 sc{0.5f + 0.5f * lc.x, 0.5f + 0.5f * lc.y, 0.5f + 0.5f * lc.z, lc.w * overlay};
+        const materials::float4 sc{lc.x * 0.7f, lc.y * 0.7f, lc.z * 0.7f, lc.w * overlay};
         const std::string& spark_tex = style_.of(rc).spark;
         const GpuModel* sm = !spark_tex.empty() ? models.line(spark_tex, rgba8_of(sc))
                                                 : models.primitive(GalacticPrimitive::Ribbon, rgba8_of(sc));
         if (!sm) continue;
-        const float ds = std::min(std::max(style_.width(rc) * opt_.route_width_scale * 2.2f, opt_.spark_length), vis);
-        const float step = std::max(ds * 3.0f, 18.0f);
-        const float phase = 0.618034f * static_cast<float>(&r - frame.routes.data());
-        const float shift = std::fmod(frame.anim_frames * opt_.spark_speed + phase * step, step);
-        bool emitted = false;
-        for (float s = shift; s + ds <= vis; s += step) {
-            const Vec3 a0 = add(add(pa, mul(u, ra + s)), Vec3{0, 0, 0.05f});  // lifted off the line (no z-fight)
+        static constexpr std::array<float, 8> kRetailSparks = {
+            0.15f, 0.40f, 0.55f, 0.89f, -0.45f, -0.70f, -0.50f, -0.89f};
+        const float ds = opt_.spark_size;
+        const float half_ds = 0.5f * ds;
+        const float step_frac = frame.anim_frames / opt_.spark_steps;
+        for (const float signed_start : kRetailSparks) {
+            const float dir = signed_start >= 0.0f ? 1.0f : -1.0f;
+            const float start_frac = std::fabs(signed_start);
+            float frac = std::fmod(start_frac + dir * step_frac, 1.0f);
+            if (frac < 0.0f) frac += 1.0f;
+            const float pos = frac * len;
+            const Vec3 a0 = add(add(pa, mul(u, pos - half_ds)), Vec3{0, 0, 0.05f});  // lifted off the line (no z-fight)
             Instance sp;
             sp.model = sm;
             sp.light_scale = {sc.x, sc.y, sc.z, sc.w};
             sp.transform = ribbon_transform(a0, add(a0, mul(u, ds)), ds);
             main.push_back(sp);
-            emitted = true;
         }
-        if (emitted) ++st.route_sparks;
+        ++st.route_sparks;
     }
     // Fleets in transit (ascending id). §2.1: no fleet model in orbit; one _ALT (stealth -> ALT1, else ALT0).
     for (const GalacticFleetSnap& f : frame.fleets) {
