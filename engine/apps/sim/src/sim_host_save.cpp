@@ -27,12 +27,6 @@ constexpr uint32_t kFrameChunkVersion = 2;
 // limit: guard save decode: counts, refuses
 constexpr uint32_t kMaxCount = 1u << 24;
 
-// Host chunk names in save / load order (a story session adds its four after "globals").
-constexpr const char* kHostChunks[] = {"frame", "objects", "galactic.state", "players", "rng", "commands", "globals"};
-constexpr const char* kStoryChunks[] = {"story", "story.lua", "story.bridge", "story.players", "story.presentation"};
-// "spatial" (stage 2) follows "objects" while a tactical mode is on the stack; "scoring" (a GameScoring script
-// is configured) and "object_scripts" (the object-script host exists) follow the story chunks.
-constexpr const char* kReserved[] = {"session", "spatial", "scoring", "object_scripts"};
 constexpr uint32_t kScoringSaveVersion = 1;  // the "scoring" chunk's own bytes
 
 bool valid_name(std::string_view n) {
@@ -68,14 +62,83 @@ SessionDescriptor SimHost::session() const {
     return d;
 }
 
+// This order is also the dependency order for loading. The session descriptor is checked
+// separately before either pass, including before the type remap is installed.
+struct SimHost::BuiltinChunk {
+    const char* name;
+    uint32_t version;
+    bool (*present)(const SimHost&);
+    bool (*write)(const SimHost&, ByteWriter&, std::string&);
+    bool (*read)(SimHost&, ByteReader&);
+
+    static std::span<const BuiltinChunk> all() {
+        static constexpr auto always = [](const SimHost&) { return true; };
+        static constexpr auto story = [](const SimHost& h) { return h.story_ != nullptr; };
+        static constexpr BuiltinChunk chunks[] = {
+            {"session", SessionDescriptor::kVersion, always,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.session().write(w); return true; }, nullptr},
+            {"frame", kFrameChunkVersion, always,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.write_frame(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.read_frame(r); }},
+            {"objects", kChunkVersion, always,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.write_objects(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.read_objects(r); }},
+            {"spatial", kChunkVersion, [](const SimHost& h) { return h.has_tactical_mode(); },
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.write_spatial(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.read_spatial(r); }},
+            {"galactic.state", kChunkVersion, always,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.write_galactic(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.read_galactic(r); }},
+            {"players", kChunkVersion, always,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.write_players(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.read_players(r); }},
+            {"rng", kChunkVersion, always,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.random_.write(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.random_.read(r); }},
+            {"commands", kChunkVersion, always,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.pipeline_->write(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.pipeline_->read(r); }},
+            {"globals", kChunkVersion, always,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.write_globals(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.read_globals(r); }},
+            {"story", kChunkVersion, story,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.story_->write(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.story_->read(r); }},
+            {"story.lua", kChunkVersion, story,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.story_->write_scripts(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.story_->read_scripts(r); }},
+            {"story.bridge", kChunkVersion, story,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.story_->write_bridge(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.story_->read_bridge(r); }},
+            {"story.players", kChunkVersion, story,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.story_->write_players(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.story_->read_players(r); }},
+            {"story.presentation", kChunkVersion, story,
+             [](const SimHost& h, ByteWriter& w, std::string&) { h.story_->write_presentation(w); return true; },
+             [](SimHost& h, ByteReader& r) { return h.story_->read_presentation(r); }},
+            {"scoring", kChunkVersion, [](const SimHost& h) { return h.scoring_configured(); },
+             [](const SimHost& h, ByteWriter& w, std::string& why) { return h.write_scoring(w, &why); },
+             [](SimHost& h, ByteReader& r) { return h.read_scoring(r); }},
+            {"object_scripts", kChunkVersion, [](const SimHost& h) { return h.object_scripts_ != nullptr; },
+             [](const SimHost& h, ByteWriter& w, std::string& why) { return h.object_scripts_->write(w, &why); },
+             [](SimHost& h, ByteReader& r) {
+                 // The rebuild pushes the battle store before pass 2 restores every store.
+                 if (h.load_base_depth_ != 0) return true;
+                 std::string why;
+                 if (h.object_scripts_->read(r, &why)) return true;
+                 log::write(log::Level::Warn, "sim", "load: object_scripts: " + why);
+                 return false;
+             }},
+        };
+        return chunks;
+    }
+};
+
 void SimHost::add_save_participant(SaveParticipant p) {
     if (!valid_name(p.name)) throw std::invalid_argument("save participant: bad chunk name '" + p.name + "'");
     if (!p.write || !p.read) throw std::invalid_argument("save participant " + p.name + ": write and read are required");
-    auto taken = [&p](const char* n) { return p.name == n; };
-    if (std::any_of(std::begin(kHostChunks), std::end(kHostChunks), taken) ||
-        std::any_of(std::begin(kStoryChunks), std::end(kStoryChunks), taken) ||
-        std::any_of(std::begin(kReserved), std::end(kReserved), taken))
-        throw std::invalid_argument("save participant: '" + p.name + "' is a host chunk name");
+    for (const BuiltinChunk& chunk : BuiltinChunk::all())
+        if (p.name == chunk.name) throw std::invalid_argument("save participant: '" + p.name + "' is a host chunk name");
     for (const SaveParticipant& q : participants_)
         if (q.name == p.name) throw std::invalid_argument("save participant: duplicate chunk name '" + p.name + "'");
     participants_.push_back(std::move(p));
@@ -415,57 +478,14 @@ bool SimHost::save(SaveFile& out, std::string* err) const {
     SaveFile f;
     f.tick = frame_;
     f.description = (session_.campaign.empty() ? std::string("session") : session_.campaign) + ", frame " + std::to_string(frame_);
-    auto add = [&f](const char* name, uint32_t version, const ByteWriter& w) { f.add(name, version, w); };
-    {
+    for (const BuiltinChunk& chunk : BuiltinChunk::all()) {
+        if (!chunk.present(*this)) continue;
         ByteWriter w;
-        session().write(w);
-        add("session", SessionDescriptor::kVersion, w);
-    }
-    for (const char* name : kHostChunks) {
-        ByteWriter w;
-        const std::string_view n = name;
-        if (n == "frame") write_frame(w);
-        else if (n == "objects") write_objects(w);
-        else if (n == "galactic.state") write_galactic(w);
-        else if (n == "players") write_players(w);
-        else if (n == "rng") random_.write(w);
-        else if (n == "commands") pipeline_->write(w);
-        else if (n == "globals") write_globals(w);
-        add(name, n == "frame" ? kFrameChunkVersion : kChunkVersion, w);
-        if (n == "objects" && has_tactical_mode()) {
-            ByteWriter sw;
-            write_spatial(sw);
-            add("spatial", kChunkVersion, sw);
-        }
-    }
-    if (story_) {
-        ByteWriter s, l, b, p, pr;
-        story_->write(s);
-        story_->write_scripts(l);
-        story_->write_bridge(b);
-        story_->write_players(p);
-        story_->write_presentation(pr);  // N1 stage 2
-        add("story", kChunkVersion, s);
-        add("story.lua", kChunkVersion, l);
-        add("story.bridge", kChunkVersion, b);
-        add("story.players", kChunkVersion, p);
-        add("story.presentation", kChunkVersion, pr);
-    }
-    if (scoring_configured()) {  // q6 t19
-        ByteWriter w;
-        if (!write_scoring(w, &why)) {
+        if (!chunk.write(*this, w, why)) {
             if (err) *err = "save not possible: " + why;
             return false;
         }
-        add("scoring", kChunkVersion, w);
-    }
-    if (object_scripts_) {  // q6 t19
-        ByteWriter w;
-        if (!object_scripts_->write(w, &why)) {
-            if (err) *err = "save not possible: " + why;
-            return false;
-        }
-        add("object_scripts", kChunkVersion, w);
+        f.add(chunk.name, chunk.version, w);
     }
     for (const SaveParticipant& p : participants_) {
         ByteWriter w;
@@ -499,54 +519,28 @@ bool first_pass_partial(std::string_view chunk) {
 // Reads every chunk this session expects (in dependency order: stores before the systems holding handles into them)
 // and lists the outcome in `rep` (loaded / failed / missing / unexpected).
 void SimHost::read_chunks(const SaveFile& in, LoadReport& rep) {
+    // Snapshot presence before reading frame or objects can change the mode stack.
+    std::vector<const BuiltinChunk*> active;
+    for (const BuiltinChunk& chunk : BuiltinChunk::all())
+        if (chunk.read && chunk.present(*this)) active.push_back(&chunk);
+
     std::vector<std::string> expected;
-    for (const char* name : kHostChunks) {
-        expected.emplace_back(name);
-        if (std::string_view(name) == "objects" && has_tactical_mode()) expected.emplace_back("spatial");
-    }
-    if (story_) expected.insert(expected.end(), std::begin(kStoryChunks), std::end(kStoryChunks));
-    if (scoring_configured()) expected.emplace_back("scoring");             // q6 t19
-    if (object_scripts_) expected.emplace_back("object_scripts");          // q6 t19
-    for (const SaveParticipant& p : participants_) expected.push_back(p.name);
-    for (const std::string& name : expected) {
+    auto load_one = [&](const std::string& name, uint32_t version, auto read) {
+        expected.push_back(name);
         const SaveChunk* c = in.find(name);
         if (!c) {
             rep.missing.push_back(name);
-            continue;
+            return;
         }
-        const SaveParticipant* part = nullptr;
-        for (const SaveParticipant& p : participants_)
-            if (p.name == name) part = &p;
-        const uint32_t version = part ? part->version : name == "frame" ? kFrameChunkVersion : kChunkVersion;
-        bool ok = c->version == version;
-        if (ok) {
-            ByteReader r(c->data);
-            if (part) ok = part->read(r);
-            else if (name == "frame") ok = read_frame(r);
-            else if (name == "objects") ok = read_objects(r);
-            else if (name == "spatial") ok = read_spatial(r);
-            else if (name == "galactic.state") ok = read_galactic(r);
-            else if (name == "players") ok = read_players(r);
-            else if (name == "rng") ok = random_.read(r);
-            else if (name == "commands") ok = pipeline_->read(r);
-            else if (name == "globals") ok = read_globals(r);
-            else if (name == "story") ok = story_->read(r);
-            else if (name == "story.lua") ok = story_->read_scripts(r);
-            else if (name == "story.bridge") ok = story_->read_bridge(r);
-            else if (name == "story.players") ok = story_->read_players(r);
-            else if (name == "story.presentation") ok = story_->read_presentation(r);
-            else if (name == "scoring") ok = read_scoring(r);
-            else if (name == "object_scripts") {
-                // Pass 1 of a battle load skips it: the battle's store is pushed by the rebuild, pass 2 restores every store.
-                std::string why;
-                ok = load_base_depth_ != 0 || object_scripts_->read(r, &why);
-                if (!ok) log::write(log::Level::Warn, "sim", "load: object_scripts: " + why);
-            }
-            else ok = false;
-            ok = ok && r.ok() && (r.done() || (load_base_depth_ != 0 && first_pass_partial(name)));
-        }
+        ByteReader r(c->data);
+        const bool ok = c->version == version && read(r) && r.ok() &&
+                        (r.done() || (load_base_depth_ != 0 && first_pass_partial(name)));
         (ok ? rep.loaded : rep.failed).push_back(name);
-    }
+    };
+    for (const BuiltinChunk* chunk : active)
+        load_one(chunk->name, chunk->version, [&](ByteReader& r) { return chunk->read(*this, r); });
+    for (const SaveParticipant& p : participants_)
+        load_one(p.name, p.version, [&](ByteReader& r) { return p.read(r); });
     for (const SaveChunk& c : in.chunks())
         if (c.name != "session" && std::find(expected.begin(), expected.end(), c.name) == expected.end())
             rep.unexpected.push_back(c.name);

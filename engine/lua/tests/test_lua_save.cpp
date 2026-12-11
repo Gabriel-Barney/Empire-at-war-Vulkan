@@ -30,7 +30,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
-#include "alamo/lua/lua_vm.hpp"
+#include "alamo/lua/vm_image.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/lua/players.hpp"
 #include "alamo/lua/script_gaps.hpp"
@@ -598,6 +598,22 @@ static void test_unsaveable(const World& w) {
     lua_State* L = vm.state();
     LuaVm other(host, options());
     const std::vector<uint8_t> other_before = save(other);
+    {
+        ByteWriter framed;
+        write_vm_image(framed, other);
+        ByteReader reader(framed.bytes());
+        const auto image = take_vm_image(reader);
+        CHECK(reader.ok() && reader.done() && std::ranges::equal(image, other_before));
+        LuaVm restored(host, options());
+        CHECK(restore_vm_image(image, restored));
+        auto extra = other_before;
+        extra.push_back(0);
+        CHECK(!restore_vm_image(extra, restored));
+        for (size_t n : {size_t{3}, framed.bytes().size() - 1}) {
+            ByteReader short_input(std::span<const uint8_t>(framed.bytes().data(), n));
+            CHECK(take_vm_image(short_input).empty() && !short_input.ok());
+        }
+    }
     auto refused = [&](const char* what) {
         const std::vector<uint8_t> d = save(vm);
         CHECK(!vm.save_error().empty());

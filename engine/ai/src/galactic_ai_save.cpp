@@ -41,6 +41,7 @@
 #include <string>
 #include <type_traits>
 
+#include "alamo/lua/vm_image.hpp"
 #include "ai_save_io.hpp"
 #include "galactic_ai_impl.hpp"
 #include "galactic_ai_records.hpp"
@@ -156,24 +157,8 @@ using save::put_handle;
 // ---- Lua VMs ----
 // The VM's LuaVm::write image, length-prefixed; an empty image without Lua state (set_save_lua_state(false), tests).
 void put_vm(ByteWriter& w, bool lua_state, const lua::LuaVm& vm) {
-    ByteWriter img;
-    if (lua_state) vm.write(img);
-    w.u32(static_cast<uint32_t>(img.size()));
-    w.raw(img.bytes());
-}
-
-std::span<const uint8_t> get_vm_image(ByteReader& r) {
-    const uint32_t n = r.u32();
-    if (!r.ok() || n > r.remaining()) {
-        r.fail();
-        return {};
-    }
-    return r.raw(n);
-}
-
-bool read_vm_image(std::span<const uint8_t> img, lua::LuaVm& vm) {
-    ByteReader sub(img);
-    return vm.read(sub) && sub.ok() && sub.done();
+    if (lua_state) lua::write_vm_image(w, vm);
+    else w.u32(0);
 }
 
 // ---- GlobalValue ----
@@ -790,7 +775,7 @@ bool GalacticAiWorld::read(ByteReader& r) {
     GalacticPerception perc;
     if (!snap.read(r) || !perc.read(r)) return false;
     if (perception_frame >= 0 && (snap.planet_count != planets || perc.memory_count() < snap.player_count())) return false;
-    const std::span<const uint8_t> res_image = get_vm_image(r);  // length-prefixed; read in place after validation
+    const std::span<const uint8_t> res_image = lua::take_vm_image(r);  // length-prefixed; read in place after validation
     std::map<std::pair<int32_t, int32_t>, double> markup;
     {
         const uint32_t n = save::count(r, 16);
@@ -851,12 +836,12 @@ bool GalacticAiWorld::read(ByteReader& r) {
         sp.has_fs = r.boolean();
         if (!r.ok()) return false;
         if (sp.has_fs) {
-            const std::span<const uint8_t> img = get_vm_image(r);
+            const std::span<const uint8_t> img = lua::take_vm_image(r);
             if (!r.ok()) return false;
             if (m.lua_state) {
                 const std::string& fs = pa.type->free_store_script[static_cast<size_t>(AiMode::Galactic)];
                 sp.fs_vm = m.runtime->blank_vm(fs);
-                if (!read_vm_image(img, *sp.fs_vm)) return false;
+                if (!lua::restore_vm_image(img, *sp.fs_vm)) return false;
                 m.rebind_vm(*sp.fs_vm, kFreeStoreScriptBase + pa.player, true);
             } else if (!pa.fs_vm) {
                 return false;  // tests without Lua state keep the VM start() made
@@ -877,11 +862,11 @@ bool GalacticAiWorld::read(ByteReader& r) {
                 (!plans.empty() && plans.rbegin()->first >= pi.id))
                 return false;
             if (has_vm) {
-                const std::span<const uint8_t> img = get_vm_image(r);
+                const std::span<const uint8_t> img = lua::take_vm_image(r);
                 if (!r.ok()) return false;
                 if (m.lua_state) {
                     pi.vm = m.runtime->blank_vm(m.runtime->plan_name(pi.plan));
-                    if (!read_vm_image(img, *pi.vm)) return false;
+                    if (!lua::restore_vm_image(img, *pi.vm)) return false;
                 } else {  // tests without Lua state: a new instance named as instantiate() names it
                     pi.vm = m.runtime->fresh(pi.plan);
                     if (!pi.vm) return false;
@@ -1038,12 +1023,12 @@ bool GalacticAiWorld::read(ByteReader& r) {
                 continue;
             }
             const bool with_markup = r.boolean();
-            const std::span<const uint8_t> img = get_vm_image(r);
+            const std::span<const uint8_t> img = lua::take_vm_image(r);
             if (!r.ok()) return false;
             std::unique_ptr<lua::LuaVm> vm;
             if (m.lua_state) {
                 vm = m.runtime->blank_vm(m.runtime->plan_name(p));
-                if (!read_vm_image(img, *vm)) return false;
+                if (!lua::restore_vm_image(img, *vm)) return false;
             } else {
                 vm = m.runtime->fresh(p);
                 if (!vm) return false;
@@ -1060,11 +1045,11 @@ bool GalacticAiWorld::read(ByteReader& r) {
             std::string key = r.str();
             ScriptEvaluators::Loaded e;
             e.name = r.str();
-            const std::span<const uint8_t> img = get_vm_image(r);
+            const std::span<const uint8_t> img = lua::take_vm_image(r);
             if (!r.ok() || key != ai_upper_copy(e.name) || (!evals.empty() && !(evals.rbegin()->first < key))) return false;
             if (m.lua_state) {
                 e.vm = m.runtime->blank_vm(e.name);
-                if (!read_vm_image(img, *e.vm)) return false;
+                if (!lua::restore_vm_image(img, *e.vm)) return false;
             } else {  // tests without Lua state: the evaluator loaded fresh as on first use
                 if (!m.files) return false;
                 std::string err;

@@ -47,7 +47,7 @@
 #include "alamo/lua/ai_bridge.hpp"
 #include "alamo/lua/ai_tactical_bridge.hpp"
 #include "alamo/lua/gc_schedule.hpp"  // OPT2 t04
-#include "alamo/lua/lua_vm.hpp"
+#include "alamo/lua/vm_image.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #include "alamo/lua/script_remaining.hpp"  // L1 final
 #include "alamo/objects/behaviors.hpp"
@@ -5273,27 +5273,6 @@ constexpr size_t kPlanBytes = 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 3 + 4 + 1;
 constexpr size_t kTfBytes = 4 + 4 + 4 + 4 + 4 + 1 + 4 + 4 + 4 + 4 + 4;
 constexpr size_t kStatusBytes = 4 + 4 + 4 + 1 + 1 + 1 + 8 + 8 + 12 + 4 + 12 + 8 + 4 + 1 + 1 + 4 + 4 + 4 + 1 + 4 + 4 + 4 + 1;
 
-// A Lua VM: its LuaVm::write image, length-prefixed.
-void put_vm(ByteWriter& w, const lua::LuaVm& vm) {
-    ByteWriter img;
-    vm.write(img);
-    io::put_count(w, img.size());
-    w.raw(img.bytes());
-}
-
-std::span<const uint8_t> get_image(ByteReader& r) {
-    const uint32_t n = r.u32();
-    if (!r.ok() || n > r.remaining()) {
-        r.fail();
-        return {};
-    }
-    return r.raw(n);
-}
-
-bool read_vm_image(std::span<const uint8_t> img, lua::LuaVm& vm) {
-    ByteReader sub(img);
-    return vm.read(sub) && sub.ok() && sub.done();
-}
 
 void put_value(ByteWriter& w, const lua::AiGlobalValue& v) {
     w.u8(static_cast<uint8_t>(v.kind));
@@ -5422,7 +5401,7 @@ void TacticalAiWorld::write(ByteWriter& w) const {
         p.fs.write(w);
         p.sched.write(w);
         w.boolean(p.fs_vm != nullptr);
-        if (p.fs_vm) put_vm(w, *p.fs_vm);
+        if (p.fs_vm) lua::write_vm_image(w, *p.fs_vm);
         out.list(p.bonuses, io::In::Both, io::kBonusBytes, io::visit_each);
         io::put_count(w, p.floods.size());
         for (const auto& [key, f] : p.floods) {
@@ -5463,7 +5442,7 @@ void TacticalAiWorld::write(ByteWriter& w) const {
     // ---- plans (each followed by its VM) ----
     records(m.plans, [&](const PlanInstance& pi) {
         w.boolean(pi.vm != nullptr);
-        if (pi.vm) put_vm(w, *pi.vm);
+        if (pi.vm) lua::write_vm_image(w, *pi.vm);
     });
     records(m.tfs, nothing);       // ---- task forces ----
     records(m.statuses, nothing);  // ---- blocking statuses ----
@@ -5490,7 +5469,7 @@ void TacticalAiWorld::write(ByteWriter& w) const {
             if (pristine)
                 w.u64(rt.pristine_digest(p));
             else
-                put_vm(w, *vm);
+                lua::write_vm_image(w, *vm);
         }
     }
     w.u64(static_cast<uint64_t>(rt.vms_created()));
@@ -5499,7 +5478,7 @@ void TacticalAiWorld::write(ByteWriter& w) const {
     for (const auto& [key, e] : evals) {
         w.str(key);
         w.str(e.name);
-        put_vm(w, *e.vm);
+        lua::write_vm_image(w, *e.vm);
     }
     io::put_count(w, m.scripts.missing().size());
     for (const std::string& s : m.scripts.missing()) w.str(s);
@@ -5588,7 +5567,7 @@ bool TacticalAiWorld::read(ByteReader& r) {
         new_prev[i].second = r.i32();
         if (i > 0 && new_prev[i - 1].first >= new_prev[i].first) r.fail();  // ascending ids (binary searched)
     }
-    const std::span<const uint8_t> perc_image = get_image(r);
+    const std::span<const uint8_t> perc_image = lua::take_vm_image(r);
     if (!r.ok()) return false;
     // ---- Lua world, object bridge, GlobalValue map, '#' reseed names ----
     lua::LuaPlayerWorld new_world = m.world;
@@ -5659,10 +5638,10 @@ bool TacticalAiWorld::read(ByteReader& r) {
         sp.has_fs = r.boolean();
         if (!r.ok()) return false;
         if (sp.has_fs) {
-            const std::span<const uint8_t> img = get_image(r);
+            const std::span<const uint8_t> img = lua::take_vm_image(r);
             if (!r.ok()) return false;
             sp.fs_vm = m.runtime->blank_vm(pa.type->free_store_script[mi]);
-            if (!read_vm_image(img, *sp.fs_vm)) return io::bad(r);
+            if (!lua::restore_vm_image(img, *sp.fs_vm)) return io::bad(r);
             rebind_vm(m, *sp.fs_vm, kFreeStoreScriptBase + pa.player);
         }
         in.list(sp.bonuses, io::In::Both, io::kBonusBytes, io::visit_each);
@@ -5720,10 +5699,10 @@ bool TacticalAiWorld::read(ByteReader& r) {
                 (pi.slot >= 0 && static_cast<size_t>(pi.slot) >= staged[static_cast<size_t>(pi.player)].slots.size()) ||
                 (!new_plans.empty() && new_plans.rbegin()->first >= pi.id))
                 return io::bad(r);
-            const std::span<const uint8_t> img = get_image(r);
+            const std::span<const uint8_t> img = lua::take_vm_image(r);
             if (!r.ok()) return false;
             pi.vm = m.runtime->blank_vm(m.runtime->plan_name(pi.plan));
-            if (!read_vm_image(img, *pi.vm)) return io::bad(r);
+            if (!lua::restore_vm_image(img, *pi.vm)) return io::bad(r);
             rebind_vm(m, *pi.vm, pi.id);
             const int32_t id = pi.id;
             new_plans.emplace_hint(new_plans.end(), id, std::move(pi));
@@ -5806,10 +5785,10 @@ bool TacticalAiWorld::read(ByteReader& r) {
                 pools[p].push_back(nullptr);
                 continue;
             }
-            const std::span<const uint8_t> img = get_image(r);
+            const std::span<const uint8_t> img = lua::take_vm_image(r);
             if (!r.ok()) return false;
             std::unique_ptr<lua::LuaVm> vm = m.runtime->blank_vm(m.runtime->plan_name(p));
-            if (!read_vm_image(img, *vm)) return io::bad(r);
+            if (!lua::restore_vm_image(img, *vm)) return io::bad(r);
             rebind_vm(m, *vm, -1);
             pools[p].push_back(std::move(vm));
         }
@@ -5822,10 +5801,10 @@ bool TacticalAiWorld::read(ByteReader& r) {
             std::string key = r.str();
             ScriptEvaluators::Loaded e;
             e.name = r.str();
-            const std::span<const uint8_t> img = get_image(r);
+            const std::span<const uint8_t> img = lua::take_vm_image(r);
             if (!r.ok() || key != ai_upper_copy(e.name) || (!evals.empty() && !(evals.rbegin()->first < key))) return io::bad(r);
             e.vm = m.runtime->blank_vm(e.name);
-            if (!read_vm_image(img, *e.vm)) return io::bad(r);
+            if (!lua::restore_vm_image(img, *e.vm)) return io::bad(r);
             rebind_vm(m, *e.vm, -1);
             evals.emplace_hint(evals.end(), std::move(key), std::move(e));
         }

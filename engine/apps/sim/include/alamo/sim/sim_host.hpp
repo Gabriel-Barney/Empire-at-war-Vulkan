@@ -529,6 +529,7 @@ private:
     // N1 stage 2: load pass 1 (before the rebuild) reads "frame" / "objects" for the bottom `load_base_depth_` modes
     // only (0 = every mode, the depth must match); every other chunk it reads must be read to its end (#953).
     uint32_t load_base_depth_ = 0;
+    struct BuiltinChunk;
     void read_chunks(const SaveFile& in, LoadReport& rep);
 #ifdef ALAMO_SIM_HAVE_STORY
     // the scoring VM's own player world while no story session runs (start_galactic; legacy docs/re/GAME_SCORING.md: the
