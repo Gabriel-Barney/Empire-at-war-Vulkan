@@ -588,6 +588,18 @@ static void test_fingerprint_next_level_base() {
     CHECK(SessionDescriptor::mismatch(saved, edited).find("game data differs (fingerprint") == 0);
 }
 
+// A restore before the next tick must write the same ordered chunk envelopes and payloads.
+static void check_resave(const SimHost& host, const SaveFile& original) {
+    SaveFile copy;
+    CHECK(host.save(copy));
+    CHECK(copy.chunks().size() == original.chunks().size());
+    for (size_t i = 0; i < std::min(copy.chunks().size(), original.chunks().size()); ++i) {
+        const SaveChunk& before = original.chunks()[i];
+        const SaveChunk& after = copy.chunks()[i];
+        CHECK(before.name == after.name && before.version == after.version && before.data == after.data);
+    }
+}
+
 static void test_save_session(const World& w) {
     // Descriptor: round trip, compared fields, informational fields, truncated data.
     SessionDescriptor d;
@@ -799,7 +811,7 @@ static void test_save_session(const World& w) {
     CHECK(save.chunks().size() == std::size(expected));
     for (size_t i = 0; i < std::min(save.chunks().size(), std::size(expected)); ++i) {
         CHECK(save.chunks()[i].name == expected[i]);
-        if (i != 0) CHECK(save.chunks()[i].version == (i == 1 ? 2u : 1u));
+        CHECK(save.chunks()[i].version == (i == 0 ? SessionDescriptor::kVersion : i == 1 ? 2u : 1u));
     }
     const uint32_t counter_at_save = a->counter.value;
     CHECK(a->host->run_fast(60) == 60);
@@ -815,6 +827,7 @@ static void test_save_session(const World& w) {
     CHECK(b->host->load(save, &err, &rep));
     if (!rep.ok()) std::printf("  save test load: %s\n", rep.text().c_str());
     CHECK(rep.failed.empty() && rep.missing.empty() && rep.unexpected.empty() && b->counter.value == counter_at_save);
+    check_resave(*b->host, save);
     CHECK(b->host->frame() == 60 && b->host->run_fast(60) == 60);
     const CrcDivergence dv = first_divergence(log_a, b->host->crc_log());
     if (dv.diverged) std::printf("  save test: %s\n", dv.message.c_str());
@@ -824,6 +837,13 @@ static void test_save_session(const World& w) {
     // Refusals: another seed (descriptor), a broken chunk (named), a missing chunk (named).
     auto c = build(12);
     CHECK(!c->host->load(save, &err, &rep) && !rep.descriptor_error.empty());
+    SaveFile wrong;
+    wrong.tick = save.tick;
+    for (const SaveChunk& ch : save.chunks())
+        wrong.add(ch.name, ch.version + (ch.name == "players" ? 1u : 0u), ch.data);
+    wrong.add("extra", 1, std::vector<uint8_t>{});
+    CHECK(!build(11)->host->load(wrong, &err, &rep));
+    CHECK(rep.failed == std::vector<std::string>{"players"} && rep.unexpected == std::vector<std::string>{"extra"});
     SaveFile broken, partial;
     broken.tick = partial.tick = save.tick;
     for (const SaveChunk& ch : save.chunks()) {
@@ -888,6 +908,7 @@ static void test_save_session(const World& w) {
     CHECK(tl->host->load(tsave, &err, &rep));
     if (!rep.ok()) std::printf("  tactical save test load: %s\n", rep.text().c_str());
     CHECK(tl->host->modes().depth() == 2 && fg->rebuilds == 1 && fg->reads == 2 && tl->host->frame() == tsave.tick);
+    check_resave(*tl->host, tsave);
     CHECK(tl->host->run_fast(30) == 30);
     const CrcDivergence tdv = first_divergence(log_e, tl->host->crc_log());
     if (tdv.diverged) std::printf("  tactical save test: %s\n", tdv.message.c_str());
@@ -2731,6 +2752,7 @@ static void test_presentation_save() {
         auto b = build(js);
         LoadReport rep;
         CHECK(b->load(save, &why, &rep));
+        check_resave(*b, save);
         if (!rep.ok()) std::printf("  presentation load (%s): %s\n", with_story ? "story" : "no story", rep.text().c_str());
         CHECK(b->run_fast(60) == 60);
         const CrcDivergence dv = first_divergence(log_a, b->crc_log());
