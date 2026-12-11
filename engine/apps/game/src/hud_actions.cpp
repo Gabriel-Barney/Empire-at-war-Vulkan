@@ -185,8 +185,8 @@ struct Planner {
 }  // namespace
 
 std::optional<commands::EventData> next_reserve_group_order(const sim::TacticalBattle& b, int32_t local_player, uint32_t reserve) {
-    if (!b.fleet_groups_enabled() || local_player < 0) return std::nullopt;
     const sim::LiveBattleReadView rv(b);  // #811
+    if (!rv.fleet_groups_enabled() || local_player < 0) return std::nullopt;
     std::vector<uint16_t> order{commands::kAssignDefault};
     for (const sim::FleetGroup& g : rv.fleet_groups())
         if (g.owner == static_cast<uint8_t>(local_player)) order.push_back(g.id);

@@ -1012,6 +1012,8 @@ private:
     bool first_menu_ = true;
     double demo_shot_t0_ = -1.0;  // [port] demo camera: current shot start (wall s), shot counter, followed object
     uint32_t demo_shots_ = 0;
+    SaliencyFeatures saliency_features(const render::SnapshotObject& o, float size, const SaliencyTargets& targets,
+                                       const sim::BattleReadView& view) const;
     game::SaliencyWeights saliency_;  // GameConstants Saliency_* (the demo camera's interesting-object pick)
     objects::ObjectId demo_target_ = 0;
     // Playtest 3 t14: the stand-in camera keeps a side view of the followed hull (attract_mode.hpp, demo_shot_yaw_deg).

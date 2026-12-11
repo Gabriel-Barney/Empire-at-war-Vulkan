@@ -501,39 +501,41 @@ void test_targeting() {
         SelectedGroup grp;
         grp.ids = {1};
         std::vector<HudAbility> out;
-        abilities_from_s9(as, grp, 2, out);
+        uint32_t display_frame = 2;
+        const AbilityQuery query = [&](int32_t id, uint8_t type) { return ability_display(as, id, type, display_frame); };
+        group_abilities(query, grp, out);
         CHECK(out.size() == 2 && out[0].ability_type == kDefend && out[1].ability_type == kTractorBeam);
         CHECK(out.size() == 2 && !out[0].targeted && out[1].targeted && out[1].target_kind == static_cast<uint8_t>(TargetKind::Object) &&
               out[0].icon == "i_sa_defend_mode.tga" && out[0].recharge == 1.0f && !out[0].active && out[0].enabled);
         const tactical::combat::ObjectId ids[] = {1};
         CHECK(as.set_unit_ability_mode(ids, kDefend, true, 2) == 1);
         out.clear();
-        abilities_from_s9(as, grp, 2, out);
+        group_abilities(query, grp, out);
         CHECK(!out.empty() && out[0].active && out[0].enabled);
         {  // #476: the overhead st_ability_icon of the unit - slot 0 (Defend) active, slot 1 (Tractor beam) not
             std::string icons[2] = {"x", "x"};
-            overhead_ability_icons(as, 1, 2, icons);
+            overhead_ability_icons(query, 1, icons);
             CHECK(icons[0] == "i_sa_defend_mode.tga" && icons[1].empty());
         }
         for (uint32_t fr = 2; fr < 32; ++fr) as.tick(fr, strees, rng);  // 30 active frames
         CHECK(as.set_unit_ability_mode(ids, kDefend, false, 32) == 1);  // early off: recharging
         out.clear();
-        auto provider = s9_ability_provider(as, [] { return 32u; });
-        provider(grp, out);
+        display_frame = 32;
+        group_abilities(query, grp, out);
         CHECK(!out.empty() && !out[0].active && out[0].recharge < 1.0f);
         {  // #476: off and recharging - no overhead icon; a unit without abilities has none either
             std::string icons[2] = {"x", "x"};
-            overhead_ability_icons(as, 1, 32, icons);
+            overhead_ability_icons(query, 1, icons);
             CHECK(icons[0].empty() && icons[1].empty());
             icons[0] = "x";
-            overhead_ability_icons(as, 99, 32, icons);
+            overhead_ability_icons(query, 99, icons);
             CHECK(icons[0].empty() && icons[1].empty());
         }
         // t42: a record's Alternate_Icon_Name replaces the type's art on the button (the parse: test_abilities).
         CHECK(ad.objects[0].unit_abilities[0].type == kDefend);
         ad.objects[0].unit_abilities[0].alternate_icon_name = "i_sa_strike.tga";
         out.clear();
-        abilities_from_s9(as, grp, 32, out);
+        group_abilities(query, grp, out);
         CHECK(!out.empty() && out[0].icon == "i_sa_strike.tga" && out.size() == 2 && out[1].icon == "i_sa_tractor_beam.tga");
         // mcx4 t14 (legacy docs/re/MCX4_PRES_RE_ANSWERS_2.md Q5): the record's Alternate_Name_Text / Alternate_Description_Text
         // replace the TEXT_TOOLTIP_ABILITY_<type>_NAME / _DESCRIPTION keys, each on its own.
@@ -542,11 +544,11 @@ void test_targeting() {
         CHECK(out[0].tooltip_key == "TEXT_TOOLTIP_ABILITY_DEFEND_NAME TEXT_TOOLTIP_ABILITY_DEFEND_DESCRIPTION");
         ad.objects[0].unit_abilities[0].alternate_name_text = "TEXT_ALT_NAME";
         out.clear();
-        abilities_from_s9(as, grp, 32, out);
+        group_abilities(query, grp, out);
         CHECK(!out.empty() && out[0].tooltip_key == "TEXT_ALT_NAME TEXT_TOOLTIP_ABILITY_DEFEND_DESCRIPTION");
         ad.objects[0].unit_abilities[0].alternate_description_text = "TEXT_ALT_DESC";
         out.clear();
-        abilities_from_s9(as, grp, 32, out);
+        group_abilities(query, grp, out);
         CHECK(!out.empty() && out[0].tooltip_key == "TEXT_ALT_NAME TEXT_ALT_DESC");
         // QA D5: the i_sa_* art of MT_CommandBar, by mapping or by type name.
         CHECK(ability_icon(0).empty() && ability_icon(kDefend) == "i_sa_defend_mode.tga" &&

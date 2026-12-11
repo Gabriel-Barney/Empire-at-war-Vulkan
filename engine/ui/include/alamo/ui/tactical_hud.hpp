@@ -105,7 +105,7 @@ void fold_selection_overflow(std::vector<SelectedGroup>& groups, size_t slots);
 // group; with Shift the selection without the group; with Ctrl the group's first unit - at most 127.
 std::vector<uint32_t> portrait_select_ids(const SelectedGroup& group, std::span<const uint32_t> selection, bool shift, bool ctrl);
 
-// Ability state of a selected group: read-only S9 queries (hud_abilities.hpp abilities_from_s9 fills it from
+// Ability state of a selected group: read-only S9 queries (hud_abilities.hpp group_abilities fills it from
 // tactical::abilities::AbilitySystem) or any host callback.
 struct HudAbility {
     uint8_t ability_type = 0;   // 1..76 (legacy docs/re/COMMANDS.md §2 TacticalSpecialAbility)

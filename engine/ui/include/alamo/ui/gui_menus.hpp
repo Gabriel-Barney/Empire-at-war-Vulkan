@@ -492,6 +492,12 @@ struct SkirmishFaction {
     std::string name;     // Factions.xml Name (what StartSkirmish reports)
     std::string text_id;  // Text_ID ("" = the TEXT_FACTION_<NAME> guess, then the name)
 };
+std::string faction_label_key(const TextDatabase& text, std::string_view faction, std::string_view text_id,
+                              std::span<const SkirmishFaction> alternatives = {});
+
+std::pair<std::u32string, Rgba8> chart_faction(const TextDatabase& text, std::string_view name, std::string_view text_id,
+                                              std::string_view color, Rgba8 fallback);
+
 // modc t47 (SKIRMISH_SETUP §2.8): the local skirmish slot's faction and colour kept between runs (retail keeps both in the
 // player profile). [port] the faction by name, not by row: a mod with another faction list falls back to row 0.
 struct SkirmishProfile {

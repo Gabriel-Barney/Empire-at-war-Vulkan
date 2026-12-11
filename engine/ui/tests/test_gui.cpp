@@ -3519,6 +3519,17 @@ END
     env.text.add("TEXT_FACTION_REPUBLIC", u"Galactic Republic");
     env.text.add("TEXT_FACTION_SECTORFORCES", u"Sector Forces");
     env.text.add("TEXT_FACTION_FALLBACK_SIDE", u"Fallback Side");
+    CHECK(faction_label_key(env.text, "Empire", "TEXT_FACTION_REPUBLIC") == "TEXT_FACTION_REPUBLIC");
+    CHECK(faction_label_key(env.text, "Fallback_Side", "MISSING") == "TEXT_FACTION_FALLBACK_SIDE");
+    CHECK(faction_label_key(env.text, "UnknownSide", "MISSING").empty());
+    const Rgba8 fallback{6, 7, 8, 255};
+    const auto named = chart_faction(env.text, "Empire", "TEXT_FACTION_REPUBLIC", "12,34,56,bad", fallback);
+    CHECK((named.first == U"Galactic Republic" && named.second == Rgba8{12, 34, 56, 255}));
+    const auto guessed = chart_faction(env.text, "Fallback_Side", "MISSING", "12,34,bad", fallback);
+    CHECK(guessed.first == U"Fallback Side" && guessed.second == fallback);
+    const auto raw = chart_faction(env.text, "UnknownSide", "", "1e50,34,56", fallback);
+    CHECK((raw.first == U"UnknownSide" && raw.second == Rgba8{255, 34, 56, 255}));
+    CHECK(chart_faction(env.text, "UnknownSide", "", "", fallback).second == fallback);
     CampaignMenu menu;
     {
         CampaignSetInfo s;

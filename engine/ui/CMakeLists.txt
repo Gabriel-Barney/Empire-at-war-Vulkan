@@ -68,7 +68,7 @@ add_library(alamo_ui_hud STATIC
 )
 add_library(alamo::ui_hud ALIAS alamo_ui_hud)
 target_link_libraries(alamo_ui_hud PUBLIC alamo_ui alamo_core alamo_engine_flags PRIVATE alamo_data)
-if(TARGET alamo_tactical_abilities)  # hud_abilities.hpp abilities_from_s9 (read-only AbilitySystem queries)
+if(TARGET alamo_tactical_abilities)  # hud_abilities.hpp group_abilities (read-only AbilitySystem queries)
   target_link_libraries(alamo_ui_hud PUBLIC alamo_tactical_abilities)
   target_compile_definitions(alamo_ui_hud PUBLIC ALAMO_UI_HAVE_ABILITIES=1)
 else()

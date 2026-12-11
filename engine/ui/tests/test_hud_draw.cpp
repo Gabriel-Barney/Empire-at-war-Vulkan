@@ -33,6 +33,7 @@
 #include "alamo/ui/render_bridge.hpp"
 #include "alamo/ui/selection_blob.hpp"
 #include "alamo/ui/tactical_hud.hpp"
+#include "alamo/test/blob_quad.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
 #include "hud_test_data.hpp"
@@ -77,6 +78,7 @@ void test_cpu() {
     mat.texture2 = "i_selection_empire.tga";
     mat.shader = "BlobStencilMasked.fx";
     const auto model = ui::selection_blob_model(mat);
+    CHECK(model && alamo::test::matches_blob_quad(*model));
     CHECK(model && model->submeshes.size() == 1 && model->submeshes[0].material.effect == "BlobStencilMasked.fx");
     CHECK(model && model->submeshes[0].material.find("Texture0") &&
           model->submeshes[0].material.find("Texture0")->texture == "i_selection_cutout_space.tga" &&

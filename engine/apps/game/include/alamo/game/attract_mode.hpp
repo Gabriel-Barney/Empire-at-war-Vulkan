@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -77,6 +78,43 @@ struct SaliencyFeatures {
     float targets = 0.0f;  // objects targeting it
     float speed = 0.0f;    // distance moved since the last sample
 };
+// Count over the full source list before either camera filters its final candidates.
+class SaliencyTargets {
+public:
+    enum class SelfTargets { Count, Exclude };
+    explicit SaliencyTargets(SelfTargets policy) : policy_(policy) {}
+    // Count every source, even if it is filtered out of the shot. Preserve source order for ties.
+    template<class Object, class Target, class Eligible>
+    std::vector<const Object*> candidates(const std::vector<const Object*>& sources, Target target, Eligible eligible) {
+        incoming_.clear();
+        std::vector<const Object*> result;
+        for (const Object* object : sources) {
+            observe(object->id, target(object->id));
+            if (eligible(*object)) result.push_back(object);
+        }
+        return result;
+    }
+    template<class Object, class Target>
+    std::vector<const Object*> demo_candidates(const std::vector<const Object*>& sources, Target target, int32_t previous) {
+        return candidates(sources, target, [&](const Object& o) { return sources.size() == 1 || o.id != previous; });
+    }
+    // Both camera modes read the same snapshot fields but measure size differently.
+    SaliencyFeatures features(const auto& object, float size, float power, float speed) const {
+        return {size, power, object.position.x, object.position.y, object.health, count(object.id), speed};
+    }
+    float count(int32_t id) const {
+        const auto it = incoming_.find(id);
+        return it == incoming_.end() ? 0.0f : static_cast<float>(it->second);
+    }
+
+private:
+    void observe(int32_t source, int32_t target) {
+        if (policy_ == SelfTargets::Count || source != target) ++incoming_[target];
+    }
+    SelfTargets policy_;
+    std::unordered_map<int32_t, size_t> incoming_;
+};
+
 SaliencyWeights load_saliency_weights(const data::GameConstants& gc);  // GameConstants Saliency_*; missing: the defaults
 size_t saliency_pick(std::span<const SaliencyFeatures> features, const SaliencyWeights& w);
 // |cos| of the angle between the camera's horizontal view direction and the hull's facing (x, y): 1 = nose-on or tail-on,

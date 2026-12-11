@@ -63,8 +63,7 @@ std::string ability_icon(uint8_t t) {
 }
 
 #ifdef ALAMO_UI_HAVE_ABILITIES
-void abilities_from_s9(const tactical::abilities::AbilitySystem& sys, const SelectedGroup& g, uint32_t frame,
-                       std::vector<HudAbility>& out) {
+void group_abilities(const AbilityQuery& query, const SelectedGroup& g, std::vector<HudAbility>& out) {
     using tactical::abilities::kMaxAbilityType;
     for (uint32_t t = 1; t <= kMaxAbilityType; ++t) {
         const auto type = static_cast<uint8_t>(t);
@@ -77,25 +76,19 @@ void abilities_from_s9(const tactical::abilities::AbilitySystem& sys, const Sele
         a.recharge = 0.0f;
         a.enabled = false;
         for (const uint32_t uid : g.ids) {
-            const auto id = static_cast<tactical::combat::ObjectId>(uid);
-            if (!sys.has_ability(id, type)) continue;
+            const auto state = query(static_cast<int32_t>(uid), type);
+            if (!state) continue;
             any = true;
-            if (const tactical::abilities::UnitAbilityRecord* rec = alternate.empty() ? sys.record(id, type) : nullptr)
-                alternate = rec->alternate_icon_name;
-            if (const tactical::abilities::UnitAbilityRecord* rec = have_record ? nullptr : sys.record(id, type)) {
+            if (alternate.empty()) alternate = state->icon;
+            if (!have_record && state->has_record) {
                 have_record = true;
-                alt_name = rec->alternate_name_text;
-                alt_desc = rec->alternate_description_text;
+                alt_name = state->name;
+                alt_desc = state->description;
             }
-            const bool active = sys.is_active(id, type);
-            a.active = a.active || active;
-            a.autofire = a.autofire || sys.is_autofire(id, type);
-            a.enabled = a.enabled || active || sys.can_activate(id, type, false, true, frame);
-            float r = 1.0f;
-            const int32_t counter = sys.countdown_counter(id, type), maximum = sys.countdown_maximum(id, type);
-            if (sys.countdown_phase(id, type) == 0 && counter > 0 && maximum > 0)
-                r = std::clamp(1.0f - static_cast<float>(counter) / static_cast<float>(maximum), 0.0f, 1.0f);
-            a.recharge = std::max(a.recharge, r);
+            a.active = a.active || state->active;
+            a.autofire = a.autofire || state->autofire;
+            a.enabled = a.enabled || state->enabled;
+            a.recharge = std::max(a.recharge, state->recharge);
         }
         if (!any) continue;
         const TargetKind k = ability_target_kind(type);
@@ -117,19 +110,11 @@ void abilities_from_s9(const tactical::abilities::AbilitySystem& sys, const Sele
     }
 }
 
-std::function<void(const SelectedGroup&, std::vector<HudAbility>&)> s9_ability_provider(
-    const tactical::abilities::AbilitySystem& system, std::function<uint32_t()> frame) {
-    return [&system, frame = std::move(frame)](const SelectedGroup& g, std::vector<HudAbility>& out) {
-        abilities_from_s9(system, g, frame ? frame() : 0u, out);
-    };
-}
-
-void overhead_ability_icons(const tactical::abilities::AbilitySystem& system, uint32_t unit, uint32_t frame,
-                            std::string (&out)[2]) {
+void overhead_ability_icons(const AbilityQuery& query, uint32_t unit, std::string (&out)[2]) {
     SelectedGroup g;
     g.ids = {unit};
     std::vector<HudAbility> abilities;
-    abilities_from_s9(system, g, frame, abilities);
+    group_abilities(query, g, abilities);
     for (size_t s = 0; s < 2; ++s) {
         const bool on = s < abilities.size() && abilities[s].active && abilities[s].recharge >= 1.0f;
         out[s] = on ? abilities[s].icon : std::string();

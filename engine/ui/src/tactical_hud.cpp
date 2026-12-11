@@ -1602,7 +1602,7 @@ void TacticalHud::build_sell(const TacticalHudFrame& f) {
 // blank bar with the ability's name. Button row 0 sits at the click point + the button's Offset; the bar at + Default_Offset.x;
 // row 1 Default_Offset.y lower. Both bars are as wide as the wider name + cs_ability_text's Size.x. Closed (nothing drawn,
 // palette_closed()) once the cursor is more than kPaletteReach from row 0's button, or when the unit has no ability.
-// [port] a slot is the unit's command-bar button order (abilities_from_s9: ascending ability type), as st_ability_icon
+// [port] a slot is the unit's command-bar button order (group_abilities: ascending ability type), as st_ability_icon
 // (#476); the GUI units of 0x261a70 are canvas units [M]; the bar's left edge is at its point (the w / 2 pivot 0x307de0
 // gives it) [M]; the row under the cursor draws Mouse_Over_Texture_Name (the hit ids are not components, so HudButtons
 // does not track it).

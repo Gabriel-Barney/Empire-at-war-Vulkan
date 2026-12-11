@@ -1488,8 +1488,11 @@ void App::build_tactical_hud() {
     }
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // Command bar ability buttons (special_button_NN) of the selection: S9 read-only queries between ticks.
-    if (const sim::TacticalBattle* b = battle())
-        hf.providers.abilities = ui::s9_ability_provider(*sim::LiveBattleReadView(*b).ability_system(), [b] { return b->frame(); });
+    if (const sim::TacticalBattle* b = battle()) {
+        hf.providers.abilities = [rv = sim::LiveBattleReadView(*b)](const ui::SelectedGroup& group, std::vector<ui::HudAbility>& out) {
+            ui::group_abilities([&rv](int32_t id, uint8_t type) { return rv.ability_display(id, type); }, group, out);
+        };
+    }
 #endif
     hf.hardpoints = hud_hardpoints_;
     hf.reticles = &reticles_;
@@ -1523,11 +1526,8 @@ void App::build_tactical_hud() {
                                         ui::pixel_ray(hf.world.view, input_.mouse_x(), input_.mouse_y()), tactical::kSkipDead,
                                         qc, world_pick_tests());
         if (hit) {
-            std::vector<tactical::abilities::ObjectId> users;
-            for (uint32_t u : targeting_.picks().ability().users()) users.push_back(static_cast<tactical::abilities::ObjectId>(u));
-            const float cost = sim::LiveBattleReadView(*bb).ability_system()->targeting_bribe_cost(
-                users, tactical::abilities::kTacticalBribe, static_cast<tactical::abilities::ObjectId>(hit->id),
-                static_cast<uint32_t>(bb->frame()));
+            const float cost = sim::LiveBattleReadView(*bb).bribe_cost(
+                targeting_.picks().ability().users(), static_cast<objects::ObjectId>(hit->id));
             hf.bribe_cost = cost > 0.0f ? static_cast<int32_t>(cost) : 0;
         }
     }

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/objects/game_object_types.hpp"
@@ -383,7 +384,10 @@ void tech_row() {
     CHECK(game::tactical_tech_shown(4, false, false) == 4);
 }
 
+void battle_view_queries();
+
 int main() {
+    battle_view_queries();
     tech_row();
     diplomacy();
     order_buttons();

@@ -11,23 +11,35 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
 
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_presentation.hpp"
+#include "alamo/sim/fleet_groups.hpp"
+#include "alamo/tactical/abilities/ability_display.hpp"
+#include "alamo/tactical/abilities/space_fields.hpp"
+#include "alamo/tactical/combat/combat_system.hpp"
+#include "alamo/tactical/combat/hero_clash.hpp"
+#include "alamo/tactical/combat/weather.hpp"
+#include "alamo/tactical/fog/fog_of_war.hpp"
+#include "alamo/tactical/hangar/contents.hpp"
+#include "alamo/tactical/movement/movement_system.hpp"
 
 namespace alamo::sim {
+
+class TacticalBattle;
 
 class BattleReadView {
 public:
     using ObjectId = objects::ObjectId;
-    using IconLink = TacticalBattle::IconLink;
-    using UnitHudStatus = TacticalBattle::UnitHudStatus;
-    using SidebarFeed = TacticalBattle::SidebarFeed;
-    using Reserve = TacticalBattle::Reserve;
-    using QueuedOrder = TacticalBattle::QueuedOrder;
-    using BuildOptionInfo = TacticalBattle::BuildOptionInfo;
+    using IconLink = presentation::IconLink;
+    using UnitHudStatus = presentation::UnitHudStatus;
+    using SidebarFeed = presentation::SidebarFeed;
+    using Reserve = presentation::Reserve;
+    using QueuedOrder = presentation::QueuedOrder;
+    using BuildOptionInfo = presentation::BuildOptionInfo;
 
     virtual ~BattleReadView() = default;
 
@@ -44,14 +56,36 @@ public:
     virtual bool can_attack(ObjectId id) const = 0;                 // CombatSystem: has a live weapon
     virtual bool has_movement(ObjectId id) const = 0;               // MovementSystem: a movable unit
     virtual tactical::movement::UnitView movement_view(ObjectId id) const = 0;  // has_movement(id) first
+    std::optional<tactical::movement::UnitView> movement(ObjectId id) const {
+        if (!has_movement(id)) return std::nullopt;
+        return movement_view(id);
+    }
     // movement_view(id).speed without building the view
     virtual float movement_speed(ObjectId id) const { return movement_view(id).speed; }
     virtual std::span<const tactical::movement::V2> land_path(ObjectId id) const = 0;
     virtual std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const = 0;
     virtual std::vector<QueuedOrder> queued_orders(ObjectId unit) const = 0;
-    // The S9 ability state the ui's ability readers take (ui::abilities_from_s9, overhead_ability_icons). Null: none
-    // (a hand-built view without abilities).
+    // Snapshot and effect builders still read S9 in bulk. Null for synthetic views.
     virtual const tactical::abilities::AbilitySystem* ability_system() const = 0;
+    // Between ticks only. The text in the display state is borrowed from the ability data.
+    virtual std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const = 0;
+    struct AbilityRadii { float effective, decal; };
+    std::optional<AbilityRadii> ability_radii(ObjectId id, uint8_t type) const {
+        const auto* r = ability_record(id, type);
+        if (!r) return std::nullopt;
+        return AbilityRadii{r->effective_radius, r->area_effect_decal_distance};
+    }
+    bool can_enable_autofire(ObjectId id, uint8_t type) const {
+        if (!has_ability(id, type) || ability_autofire(id, type)) return false;
+        const auto* r = ability_record(id, type);
+        return r && r->supports_autofire;
+    }
+    ObjectId ability_target(ObjectId id, uint8_t type) const {
+        const auto* r = ability_record(id, type);
+        return r ? special_target(id, r->gui_name_crc) : objects::kNoObjectId;
+    }
+    virtual float bribe_cost(std::span<const uint32_t> users, ObjectId target) const = 0;
+    virtual const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId id) const = 0;
 
     // --- sidebar and garrison ---
     virtual void sidebar_feed(int32_t player, SidebarFeed& out) const = 0;
@@ -153,7 +187,6 @@ public:
     virtual bool ability_active(ObjectId id, uint8_t ability) const = 0;
     virtual bool has_ability(ObjectId id, uint8_t ability) const = 0;
     virtual bool ability_autofire(ObjectId id, uint8_t ability) const = 0;
-    virtual const tactical::abilities::UnitAbilityRecord* ability_record(ObjectId id, uint8_t ability) const = 0;  // null: none
     virtual const tactical::abilities::SpecialAbilityDesc* special_desc(uint32_t index) const = 0;             // null: none
     virtual ObjectId special_target(ObjectId id, uint32_t ability_name_crc) const = 0;
     virtual bool is_stealthed(ObjectId id, uint32_t frame) const = 0;
@@ -199,7 +232,7 @@ public:
     virtual float capture_progress(ObjectId point) const = 0;
     // --- snapshot fill (#812: render::fill_snapshot, alamo/render/snapshot_fill.hpp) ---
     // The combat state the snapshot readers take (projectiles, hardpoints, shields, jamming, beams, stun visuals). Null:
-    // none (a hand-built view without combat). Like ability_system(), a narrow reach: the readers query it per object,
+    // none (a hand-built view without combat). A narrow reach: the readers query it per object,
     // per projectile and per event, which the view does not copy into values.
     virtual const tactical::combat::CombatSystem* combat_system() const = 0;
     virtual std::span<const AttachedEffect> attached_effects() const = 0;  // damaged-smoke reports, report order
@@ -215,6 +248,9 @@ public:
     virtual bool fog_object_hidden(int32_t player, ObjectId id, bool force) const = 0;
     virtual bool pad_hidden(int32_t player, ObjectId id) const = 0;  // #1240 TacticalBattle::pad_hidden
     virtual bool fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const = 0;
+
+private:
+    virtual const tactical::abilities::UnitAbilityRecord* ability_record(ObjectId id, uint8_t ability) const = 0;  // null: none
 };
 
 class LiveBattleReadView final : public BattleReadView {
@@ -237,6 +273,9 @@ public:
     std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const override;
     std::vector<QueuedOrder> queued_orders(ObjectId unit) const override;
     const tactical::abilities::AbilitySystem* ability_system() const override;
+    std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const override;
+    float bribe_cost(std::span<const uint32_t> users, ObjectId target) const override;
+    const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId id) const override;
     void sidebar_feed(int32_t player, SidebarFeed& out) const override;
     float garrison_respawn(int32_t player) const override;
     std::vector<Reserve> reserves(int32_t player) const override;
@@ -316,7 +355,6 @@ public:
     bool ability_active(ObjectId id, uint8_t ability) const override;
     bool has_ability(ObjectId id, uint8_t ability) const override;
     bool ability_autofire(ObjectId id, uint8_t ability) const override;
-    const tactical::abilities::UnitAbilityRecord* ability_record(ObjectId id, uint8_t ability) const override;
     const tactical::abilities::SpecialAbilityDesc* special_desc(uint32_t index) const override;
     ObjectId special_target(ObjectId id, uint32_t ability_name_crc) const override;
     bool is_stealthed(ObjectId id, uint32_t frame) const override;
@@ -363,6 +401,7 @@ public:
     bool fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const override;
 
 private:
+    const tactical::abilities::UnitAbilityRecord* ability_record(ObjectId id, uint8_t ability) const override;
     const TacticalBattle* b_;
 };
 

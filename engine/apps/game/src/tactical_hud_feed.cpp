@@ -1,3 +1,4 @@
+#include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
@@ -355,8 +356,8 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
                                                          v.consts->min_accuracy_for_icon, v.consts->min_sight_range_for_icon);
 #ifdef ALAMO_UI_HAVE_ABILITIES
             // #476: st_ability_icon, the active abilities of slots 0 / 1 (WorldHud draws them for allied units only).
-            if (const tactical::abilities::AbilitySystem* as = b->ability_system())
-                ui::overhead_ability_icons(*as, u.id, b->frame(), u.ability_icon);
+            ui::overhead_ability_icons([b](int32_t id, uint8_t type) { return b->ability_display(id, type); },
+                                       u.id, u.ability_icon);
 #endif
         }
         hf.garrison_respawn = b->garrison_respawn(me);  // #474: the local player's re-delivery fill, -1 = none
@@ -436,9 +437,10 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
         for (const uint32_t id : line_units) {
             const auto oid = static_cast<objects::ObjectId>(id);
             const HudObject* o = object_of(objs, id);
-            if (!o || o->owner != me || !b->has_movement(oid)) continue;
-            const tactical::movement::UnitView mv = b->movement_view(oid);
-            if (!mv.has_goal || mv.arrived) continue;
+            if (!o || o->owner != me) continue;
+            const auto movement = b->movement(oid);
+            if (!movement || !movement->has_goal || movement->arrived) continue;
+            const auto& mv = *movement;
             ui::HudWaypointLine l;
             const ui::Vec3 here{o->position.x, o->position.y, o->position.z};
             if (path_lines) {

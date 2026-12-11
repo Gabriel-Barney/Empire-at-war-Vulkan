@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
+#include "alamo/assets/blob_quad.hpp"
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/log.hpp"
@@ -55,51 +55,8 @@ std::vector<JamBlob> jam_blobs(const InterpolatedFrame& frame) {
 }
 
 std::shared_ptr<assets::ModelAsset> jam_blob_model(const terrain::ShadowBlobMaterial& material, const float (&color)[4]) {
-    auto m = std::make_shared<assets::ModelAsset>();
-    m->name = "JAM_BLOB_" + material.name;
-    assets::Skeleton& sk = m->skeleton;
-    sk.names = {"ROOT"};
-    sk.parents = {-1};
-    sk.visible = {1};
-    sk.billboard_mode = {0};
-    sk.bind_local = {assets::Mat3x4{}};
-    sk.finalize();
-    assets::MeshInfo mi;
-    mi.name = "BLOB";
-    mi.attach_bone = 0;
-    mi.first_submesh = 0;
-    mi.submesh_count = 1;
-    m->meshes.push_back(mi);
-    assets::Submesh sm;
-    sm.mesh = 0;
-    sm.vertex_format = "alD3dVertNU2";
-    sm.layout = assets::VertexLayout::Static;
-    sm.attach_bone = 0;
-    // Counter-clockwise seen from +Z (the renderer's outward winding, as ui::selection_blob_model).
-    const float xs[4] = {-1, 1, 1, -1}, ys[4] = {-1, -1, 1, 1};
-    sm.vertex_count = 4;
-    sm.vertices.resize(4 * 64);
-    for (int k = 0; k < 4; ++k) {
-        assets::StaticVertex v{};
-        v.position[0] = xs[k];
-        v.position[1] = ys[k];
-        v.position[2] = 0.0f;
-        v.normal[2] = 1.0f;
-        v.tangent[0] = 1.0f;
-        v.binormal[1] = 1.0f;
-        v.uv0[0] = 0.5f * (xs[k] + 1.0f);
-        v.uv0[1] = 0.5f * (1.0f - ys[k]);
-        v.color[0] = v.color[1] = v.color[2] = v.color[3] = 255;
-        std::memcpy(sm.vertices.data() + static_cast<size_t>(k) * 64, &v, 64);
-    }
-    const uint16_t idx[6] = {0, 1, 2, 0, 2, 3};
-    sm.index_type = assets::IndexType::U16;
-    sm.index_count = 6;
-    sm.indices.resize(sizeof idx);
-    std::memcpy(sm.indices.data(), idx, sizeof idx);
-    sm.bounds = {{-1, -1, 0}, {1, 1, 0}};
-    sm.sphere = {{0, 0, 0}, 1.4142136f};
-    assets::MaterialRef& mat = sm.material;
+    auto m = assets::blob_quad("JAM_BLOB_" + material.name);
+    assets::MaterialRef& mat = m->submeshes.front().material;
     mat.effect = "MeshAlpha.fx";  // ALPHA blend, MODULATE2X texture x lit diffuse (ABILITY_VISUALS 3: the blob material is ALPHA)
     assets::MaterialParam tex;
     tex.name = "BaseTexture";
@@ -111,9 +68,6 @@ std::shared_ptr<assets::ModelAsset> jam_blob_model(const terrain::ShadowBlobMate
     diffuse.type = assets::ParamType::Float4;
     diffuse.value = {color[0], color[1], color[2], color[3]};
     mat.params.push_back(std::move(diffuse));
-    m->submeshes.push_back(std::move(sm));
-    m->bounds = {{-1, -1, 0}, {1, 1, 0}};
-    m->sphere = {{0, 0, 0}, 1.4142136f};
     return m;
 }
 
