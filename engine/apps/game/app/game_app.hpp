@@ -266,6 +266,7 @@ private:
         std::set<objects::ObjectId> glory_seen;
         uint32_t glory_frame = 0;
         bool glory_any = false;
+        double entry_left = 0.0;  // #1490: space battle opening letterboxed fly-in remaining seconds
     } cine_;
     void tsw_shot_begin(const TswCue& c, const sim::TacticalBattle& b, const objects::ObjectStore& st);
     void tsw_shake(const TswCue& c, const sim::TacticalBattle& b);
@@ -274,9 +275,9 @@ private:
     void cinematic_step();    // per frame after the sim: shot clock, timer end, letterbox slide
     void cinematic_input(ui::InputFrame& raw);  // §11.2 input skip rules (before the HUD / world routing)
     bool cinematic_camera(ui::CameraParams& cp);  // the shot's camera over the RTS params; false when no shot runs
-    bool cinematic_hides_hud() const { return cine_.shot.active() || cine_.cam.active() || story_hides_hud(); }
+    bool cinematic_hides_hud() const { return cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_hides_hud(); }
     // The cursor is hidden unless the attract demo runs; [port] a GUI dialog with the focus (pause menu) shows it again.
-    bool cinematic_hides_cursor() const { return (cine_.shot.active() || cine_.cam.active() || story_cam_.active() || story_lua_mode_ || story_present_.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
+    bool cinematic_hides_cursor() const { return (cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_cam_.active() || story_lua_mode_ || story_present_.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
     // #1105: the bars, then the story text column over them while they are up (game::story_text_over_letterbox).
     void draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h);
     float letterbox_level() const;  // the bars' level now: the TSW shot's or the story overlay's, the higher

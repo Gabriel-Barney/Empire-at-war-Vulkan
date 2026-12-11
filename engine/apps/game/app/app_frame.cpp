@@ -675,6 +675,14 @@ void App::frame() {
         for (const ui::LoadScreenEvent& e : lev)
             if (e.kind == ui::LoadScreenEvent::Kind::Begin && flow_.on(ScreenEvent::LoadScreenDone)) {
                 audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
+                // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
+                // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
+                const sim::TacticalBattle* b = battle();
+                const bool linked_battle = b && b->request().linked;
+                if (cine_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
+                    cine_.entry_left = 5.5;
+                    cine_.letterbox.slide_in();
+                }
             }
     }
     // ui2 t09 (REWARDS 5.1): the LOCK_CONTROLS reward swallows all HUD and world input (buttons, wheel, keys, hover) while the
