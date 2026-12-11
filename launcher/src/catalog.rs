@@ -203,6 +203,10 @@ pub fn folder_arg(p: &Path) -> String {
     }
 }
 
+pub fn modpath_arg(path: &Path) -> String {
+    format!("MODPATH={}", folder_arg(path))
+}
+
 /// The check's arguments: the game folder when the user chose one, every extra mod folder, no content hashes.
 pub fn list_args(foc: Option<&Path>, extra: &[PathBuf]) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();

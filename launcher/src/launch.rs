@@ -47,7 +47,7 @@ pub fn data_args(profile: &Profile) -> Vec<String> {
     let mut out: Vec<String> = profile
         .mods
         .iter()
-        .map(|m| format!("MODPATH={}", m.to_string_lossy().trim_end_matches(['\\', '/'])))
+        .map(|m| crate::catalog::modpath_arg(m))
         .collect();
     out.extend(split_args(&profile.options.extra_args).into_iter().filter(|a| !a.starts_with('-') && a.contains('=')));
     out
@@ -260,7 +260,7 @@ pub fn args_with_mods(cfg: &Config, steam: &SteamInfo, profile: &Profile, mods: 
     }
     let extras = split_args(&profile.options.extra_args);
     for m in mods {
-        args.push(format!("MODPATH={}", m.to_string_lossy().trim_end_matches(['\\', '/'])));
+        args.push(crate::catalog::modpath_arg(m));
     }
     // A per-profile graphics preset is its own options file, handed to the game directly.
     if let Some(preset) = profile.video_preset.as_deref().filter(|p| !p.is_empty()) {
@@ -330,6 +330,23 @@ pub fn test_flags() -> Vec<GameFlag> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_mod_consumers_preserve_roots_and_order() {
+        let cfg = Config::default();
+        let mut p = Profile::new(1, "test");
+        p.mods = [r"E:\", r"E:\Mods\", r"D:\Mód Pack/"].map(PathBuf::from).to_vec();
+        let foc = Path::new(r"C:\FoC");
+        for args in [
+            data_args(&p),
+            args_for(&cfg, &SteamInfo::default(), &p),
+            crate::stack::check_args(foc, &p.mods),
+            crate::conflicts::conflict_args(foc, &p.mods),
+        ] {
+            let mods: Vec<_> = args.iter().filter(|a| a.starts_with("MODPATH=")).map(String::as_str).collect();
+            assert_eq!(mods, [r"MODPATH=E:\", r"MODPATH=E:\Mods", r"MODPATH=D:\Mód Pack"]);
+        }
+    }
 
     fn flags() -> Vec<GameFlag> {
         test_flags()
