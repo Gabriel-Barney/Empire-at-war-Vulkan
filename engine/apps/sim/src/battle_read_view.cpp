@@ -52,6 +52,14 @@ bool LiveBattleReadView::bombardment_shown(int32_t player) const { return b_->bo
 bool LiveBattleReadView::bombardment_available(int32_t player) const { return b_->bombardment_available(player); }
 float LiveBattleReadView::bombardment_recharge(int32_t player) const { return b_->bombardment_recharge(player); }
 bool LiveBattleReadView::special_weapons_allowed(int32_t player) const { return b_->special_weapons_allowed(player); }
+bool LiveBattleReadView::bombing_run_target_valid(int32_t player, ::alamo::Vec3 target) const {
+    return b_->bombing_run_target_valid(player, target);
+}
+bool LiveBattleReadView::bombardment_target_valid(int32_t player, ::alamo::Vec3 target) const {
+    return b_->bombardment_target_valid(player, target);
+}
+objects::TypeIndex LiveBattleReadView::bombing_run_bomber_type(int32_t player) const { return b_->bombing_run_bomber_type(player); }
+objects::TypeIndex LiveBattleReadView::bombardment_ship_type(int32_t player) const { return b_->bombardment_ship_type(player); }
 objects::ObjectId LiveBattleReadView::first_tsw() const { return b_->special_weapons().first_tsw(); }
 int32_t LiveBattleReadView::tsw_state(ObjectId tsw) const { return b_->tsw_state(tsw); }
 

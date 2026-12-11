@@ -1,0 +1,246 @@
+// alamo_game_tactical_targeting_tests (#1511, data-free): the tactical targeting module (tactical_targeting.hpp) driven by
+// clicks on a hand-built battle read view (alamo/test/stub_battle_view.hpp).
+//   * the land strike picks (bombing run, bombardment): begin, refuse, confirm (command 28 / 54 and the Incoming cue),
+//     cancel (right click, Esc, the toggle), the silent end once the strike stops being available, the strike blob.
+// Expected commands and cues are the host's before the module (app_input.cpp, HUD_GAPS §9.4 - §9.6, #717).
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "alamo/galactic/economy.hpp"
+#include "alamo/game/tactical_targeting.hpp"
+#include "alamo/test/stub_battle_view.hpp"
+#include "alamo/test/support.hpp"
+
+using ::alamo::test::g_fail;
+namespace game = alamo::game;
+namespace commands = alamo::commands;
+namespace tactical = alamo::tactical;
+using alamo::test::StubBattleView;
+using game::PickClick;
+using game::TargetingCue;
+using game::WorldPick;
+
+namespace {
+
+constexpr int32_t kMe = 1;
+constexpr alamo::objects::TypeIndex kBomber = 41, kBombardShip = 57;
+
+// A land battle where both strikes are ready; a point is valid for either with x >= 0.
+struct Battle {
+    StubBattleView view;
+    alamo::galactic::FactionRules faction;
+    game::TacticalTargeting t;
+
+    Battle() {
+        StubBattleView::Player& me = view.player(kMe);
+        me.bombing_run_available = true;
+        me.bombardment_shown = true;
+        me.bomber_type = kBomber;
+        me.bombard_ship_type = kBombardShip;
+        me.bombing_run_target_ok = [](alamo::Vec3 p) { return p.x >= 0.0f; };
+        me.bombardment_target_ok = [](alamo::Vec3 p) { return p.x >= 0.0f; };
+        faction.xml_fields = {{"Bombing_Run_Shadow_Blob_Material_Name", "bomb_blob"}, {"Bombing_Run_Blob_Size", "80"},
+                              {"Bombardment_Shadow_Blob_Material_Name", "bombard_blob"}, {"Bombardment_Blob_Size", "30"}};
+    }
+    game::TargetingContext ctx() const {
+        game::TargetingContext c;
+        c.view = &view;
+        c.player = kMe;
+        c.faction = &faction;
+        return c;
+    }
+};
+
+// The cursor straight above (x, y) over a terrain 5 high.
+game::TargetingInput at(float x, float y, PickClick click = PickClick::None) {
+    game::TargetingInput in;
+    in.ray = {{x, y, 1000.0f}, {0.0f, 0.0f, -2000.0f}, 1.0f};
+    in.click = click;
+    in.ground_height = [](float, float) { return 5.0f; };
+    return in;
+}
+
+TargetingCue type_cue(alamo::objects::TypeIndex type, std::string_view tag) { return {TargetingCue::Kind::TypeSfx, type, tag}; }
+TargetingCue faction_cue(std::string_view tag) { return {TargetingCue::Kind::FactionSfx, alamo::objects::kNone, tag}; }
+const TargetingCue kNegative{TargetingCue::Kind::Negative, alamo::objects::kNone, {}};
+
+bool near(float a, float b) { return std::fabs(a - b) < 0.5f; }  // the command's fields are quantized
+
+bool cues_are(const game::TargetingResult& r, std::vector<TargetingCue> want) { return r.cues == want; }
+
+// The example of #1511: start a bombing run, click an invalid point (refused, the pick stays), click a valid one (the
+// BombingRun command and its cue).
+void bombing_run_confirm_refuse() {
+    ::alamo::test::section("bombing run: refuse then confirm");
+    Battle b;
+    game::TargetingResult r = b.t.toggle_strike(WorldPick::BombingRun, b.ctx());
+    CHECK(b.t.picks().is(WorldPick::BombingRun));
+    CHECK(cues_are(r, {type_cue(kBomber, "SFXEvent_Bomb_Run_Select_Target")}));
+    CHECK(r.commands.empty());
+
+    // hovering: the blob under the cursor, green on a valid point, red on an invalid one
+    r = b.t.update_strike(b.ctx(), at(10.0f, 20.0f));
+    CHECK(r.cues.empty() && r.commands.empty() && !r.click_used);
+    CHECK(b.t.strike_blob().has_value());
+    if (b.t.strike_blob()) {
+        const game::TargetBlob& blob = *b.t.strike_blob();
+        CHECK(blob.material == "bomb_blob" && blob.half_size == 40.0f);  // Bombing_Run_Blob_Size is the full side
+        CHECK(blob.center.x == 10.0f && blob.center.y == 20.0f && blob.center.z == 5.0f);
+        CHECK(blob.color[0] == 0.0f && blob.color[1] == 1.0f && blob.color[3] == 1.0f);
+    }
+    r = b.t.update_strike(b.ctx(), at(-10.0f, 20.0f, PickClick::Confirm));
+    CHECK(b.t.picks().is(WorldPick::BombingRun));  // refused: the pick stays on
+    CHECK(r.click_used && r.commands.empty());
+    CHECK(cues_are(r, {kNegative}));
+    CHECK(b.t.strike_blob() && b.t.strike_blob()->color[0] == 1.0f && b.t.strike_blob()->color[1] == 0.0f);
+
+    r = b.t.update_strike(b.ctx(), at(30.0f, 40.0f, PickClick::Confirm));
+    CHECK(!b.t.picks().any());
+    CHECK(r.click_used);
+    CHECK(r.commands.size() == 1);
+    if (r.commands.size() == 1) {
+        CHECK(r.commands[0].type() == commands::EventType::BombingRun);
+        CHECK(near(r.commands[0].f("x"), 30.0f) && near(r.commands[0].f("y"), 40.0f) && near(r.commands[0].f("z"), 5.0f));
+    }
+    CHECK(cues_are(r, {type_cue(kBomber, "SFXEvent_Bomb_Run_Incoming")}));
+    CHECK(!b.t.strike_blob());
+
+    // ended: a further click is no pick's
+    r = b.t.update_strike(b.ctx(), at(30.0f, 40.0f, PickClick::Confirm));
+    CHECK(r.commands.empty() && r.cues.empty() && !r.click_used);
+}
+
+void bombardment_confirm() {
+    ::alamo::test::section("bombardment: confirm");
+    Battle b;
+    game::TargetingResult r = b.t.toggle_strike(WorldPick::Bombardment, b.ctx());
+    CHECK(b.t.picks().is(WorldPick::Bombardment));
+    CHECK(cues_are(r, {type_cue(kBombardShip, "SFXEvent_Bomb_Run_Select_Target")}));  // retail's +0x1360 read
+    r = b.t.update_strike(b.ctx(), at(1.0f, 2.0f));
+    CHECK(b.t.strike_blob() && b.t.strike_blob()->material == "bombard_blob" && b.t.strike_blob()->half_size == 30.0f);
+    r = b.t.update_strike(b.ctx(), at(1.0f, 2.0f, PickClick::Confirm));
+    CHECK(!b.t.picks().any() && r.click_used);
+    CHECK(r.commands.size() == 1 && r.commands[0].type() == commands::EventType::PlanetaryBombard);
+    CHECK(cues_are(r, {type_cue(kBombardShip, "SFXEvent_Bombard_Incoming")}));
+
+    // no striking type known: the command still goes, with no cue
+    b.view.player(kMe).bombard_ship_type = alamo::objects::kNone;
+    r = b.t.toggle_strike(WorldPick::Bombardment, b.ctx());
+    CHECK(r.cues.empty() && b.t.picks().is(WorldPick::Bombardment));
+    r = b.t.update_strike(b.ctx(), at(1.0f, 2.0f, PickClick::Confirm));
+    CHECK(r.commands.size() == 1 && r.cues.empty());
+}
+
+void cancel() {
+    ::alamo::test::section("strike cancel");
+    for (const WorldPick p : {WorldPick::BombingRun, WorldPick::Bombardment}) {
+        const std::string_view cancelled =
+            p == WorldPick::Bombardment ? "SFXEvent_Bombard_Cancelled" : "SFXEvent_Bombing_Run_Cancelled";
+        Battle b;
+        // the release after a right double press does nothing
+        b.t.toggle_strike(p, b.ctx());
+        game::TargetingResult r = b.t.update_strike(b.ctx(), at(1.0f, 1.0f, game::pick_click(false, true, true)));
+        CHECK(b.t.picks().is(p) && r.cues.empty() && !r.click_used);
+        // a right click
+        r = b.t.update_strike(b.ctx(), at(1.0f, 1.0f, PickClick::Cancel));
+        CHECK(!b.t.picks().any() && r.commands.empty() && !r.click_used);
+        CHECK(cues_are(r, {faction_cue(cancelled)}));
+        CHECK(!b.t.strike_blob());
+        // Esc
+        b.t.toggle_strike(p, b.ctx());
+        b.t.update_strike(b.ctx(), at(1.0f, 1.0f));
+        WorldPick ended = WorldPick::None;
+        r = b.t.escape(&ended);
+        CHECK(ended == p && !b.t.picks().any() && !b.t.strike_blob());
+        CHECK(cues_are(r, {faction_cue(cancelled)}));
+        // the toggle
+        b.t.toggle_strike(p, b.ctx());
+        r = b.t.toggle_strike(p, b.ctx());
+        CHECK(!b.t.picks().any() && cues_are(r, {faction_cue(cancelled)}));
+        // Esc with no pick: nothing
+        r = b.t.escape(&ended);
+        CHECK(ended == WorldPick::None && r.cues.empty());
+    }
+    // starting the other strike ends the running one silently
+    Battle b;
+    b.t.toggle_strike(WorldPick::BombingRun, b.ctx());
+    const game::TargetingResult r = b.t.toggle_strike(WorldPick::Bombardment, b.ctx());
+    CHECK(b.t.picks().is(WorldPick::Bombardment));
+    CHECK(cues_are(r, {type_cue(kBombardShip, "SFXEvent_Bomb_Run_Select_Target")}));
+}
+
+// The strike stops being available: the pick ends with no cue and no command, even on a click frame.
+void silent_end() {
+    ::alamo::test::section("strike silent end");
+    {
+        Battle b;  // the bombing run is used up
+        b.t.toggle_strike(WorldPick::BombingRun, b.ctx());
+        b.view.player(kMe).bombing_run_available = false;
+        const game::TargetingResult r = b.t.update_strike(b.ctx(), at(5.0f, 5.0f, PickClick::Confirm));
+        CHECK(!b.t.picks().any() && r.cues.empty() && r.commands.empty() && !r.click_used && !b.t.strike_blob());
+    }
+    {
+        Battle b;  // the story locks the controls
+        b.t.toggle_strike(WorldPick::BombingRun, b.ctx());
+        game::TargetingContext c = b.ctx();
+        c.controls_locked = true;
+        const game::TargetingResult r = b.t.update_strike(c, at(5.0f, 5.0f));
+        CHECK(!b.t.picks().any() && r.cues.empty());
+    }
+    {
+        Battle b;  // the bombardment switch is gone; a controls lock alone does not end it
+        b.t.toggle_strike(WorldPick::Bombardment, b.ctx());
+        game::TargetingContext c = b.ctx();
+        c.controls_locked = true;
+        b.t.update_strike(c, at(5.0f, 5.0f));
+        CHECK(b.t.picks().is(WorldPick::Bombardment));
+        b.view.player(kMe).bombardment_shown = false;
+        const game::TargetingResult r = b.t.update_strike(b.ctx(), at(5.0f, 5.0f, PickClick::Confirm));
+        CHECK(!b.t.picks().any() && r.cues.empty() && r.commands.empty());
+    }
+    for (const WorldPick p : {WorldPick::BombingRun, WorldPick::Bombardment}) {
+        Battle b;  // space, or no battle
+        b.t.toggle_strike(p, b.ctx());
+        game::TargetingContext c = b.ctx();
+        c.space = true;
+        CHECK(b.t.update_strike(c, at(5.0f, 5.0f)).cues.empty() && !b.t.picks().any());
+        b.t.toggle_strike(p, b.ctx());
+        c = b.ctx();
+        c.view = nullptr;
+        CHECK(b.t.update_strike(c, at(5.0f, 5.0f)).cues.empty() && !b.t.picks().any());
+        // and with no battle, the toggle starts nothing
+        CHECK(b.t.toggle_strike(p, c).cues.empty() && !b.t.picks().any());
+    }
+}
+
+// No ground under the cursor (a ray that misses the terrain), a blocked world and a faction with no blob material.
+void edges() {
+    ::alamo::test::section("strike edges");
+    Battle b;
+    b.t.toggle_strike(WorldPick::BombingRun, b.ctx());
+    game::TargetingInput sky = at(5.0f, 5.0f, PickClick::Confirm);
+    sky.ray.dir = {0.0f, 0.0f, 2000.0f};  // looking up
+    game::TargetingResult r = b.t.update_strike(b.ctx(), sky);
+    CHECK(b.t.picks().is(WorldPick::BombingRun) && r.click_used && r.cues.empty() && !b.t.strike_blob());  // silent refuse
+    game::TargetingInput blocked = at(5.0f, 5.0f, PickClick::Confirm);
+    blocked.world_blocked = true;
+    r = b.t.update_strike(b.ctx(), blocked);
+    CHECK(b.t.picks().is(WorldPick::BombingRun) && !r.click_used && r.commands.empty() && !b.t.strike_blob());
+    b.faction.xml_fields.clear();
+    r = b.t.update_strike(b.ctx(), at(5.0f, 5.0f));
+    CHECK(b.t.picks().is(WorldPick::BombingRun) && !b.t.strike_blob());  // targeting stays on without a blob
+    b.t.reset();
+    CHECK(!b.t.picks().any());
+}
+
+}  // namespace
+
+int main() {
+    bombing_run_confirm_refuse();
+    bombardment_confirm();
+    cancel();
+    silent_end();
+    edges();
+    return ::alamo::test::report("alamo_game_tactical_targeting_tests");
+}

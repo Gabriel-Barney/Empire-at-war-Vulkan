@@ -78,6 +78,12 @@ public:
     virtual bool bombardment_available(int32_t player) const = 0;
     virtual float bombardment_recharge(int32_t player) const = 0;
     virtual bool special_weapons_allowed(int32_t player) const = 0;
+    // #1511 the land strike picks (tactical_targeting.hpp): a point's validity for the player's bombing run /
+    // bombardment, and the striking type whose SFX the pick plays (objects::kNone: no record).
+    virtual bool bombing_run_target_valid(int32_t player, ::alamo::Vec3 target) const = 0;
+    virtual bool bombardment_target_valid(int32_t player, ::alamo::Vec3 target) const = 0;
+    virtual objects::TypeIndex bombing_run_bomber_type(int32_t player) const = 0;
+    virtual objects::TypeIndex bombardment_ship_type(int32_t player) const = 0;
     virtual ObjectId first_tsw() const = 0;                         // kNoObjectId: none
     virtual int32_t tsw_state(ObjectId tsw) const = 0;              // < 0: not a TSW
 
@@ -249,6 +255,10 @@ public:
     bool bombardment_available(int32_t player) const override;
     float bombardment_recharge(int32_t player) const override;
     bool special_weapons_allowed(int32_t player) const override;
+    bool bombing_run_target_valid(int32_t player, ::alamo::Vec3 target) const override;
+    bool bombardment_target_valid(int32_t player, ::alamo::Vec3 target) const override;
+    objects::TypeIndex bombing_run_bomber_type(int32_t player) const override;
+    objects::TypeIndex bombardment_ship_type(int32_t player) const override;
     ObjectId first_tsw() const override;
     int32_t tsw_state(ObjectId tsw) const override;
     int32_t retreat_block(int32_t player) const override;

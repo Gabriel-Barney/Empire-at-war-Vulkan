@@ -1605,8 +1605,8 @@ void App::update_cursor(ui::HudDrawList& dl) {
         if (!c.over_ui && bview_.active()) {
             const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
             const sim::TacticalBattle* tb = battle();
-            const ui::TargetingController& targeting = picks_.ability();
-            if (picks_.is(game::WorldPick::Ability) && tm && tb) {
+            const ui::TargetingController& targeting = targeting_.picks().ability();
+            if (targeting_.picks().is(game::WorldPick::Ability) && tm && tb) {
                 bool hit_friendly = false;
                 if (targeting.target_kind() == ui::TargetKind::Object) {
                     const ui::View v = ui::make_view(bview_.camera_params(targets_.width, targets_.height), targets_.width, targets_.height);
@@ -1617,17 +1617,17 @@ void App::update_cursor(ui::HudDrawList& dl) {
                     hit_friendly = hit && !sim::LiveBattleReadView(*tb).is_enemy(local_player(), sim::LiveBattleReadView(*tb).combat_owner(static_cast<tactical::combat::ObjectId>(hit->id)));
                 }
                 c.targeting = ui::ability_pick_cursor(targeting.target_kind(), targeting.ability_type(), bview_.space(), hit_friendly);
-            } else if (picks_.is(game::WorldPick::Reinforcement)) {
+            } else if (targeting_.picks().is(game::WorldPick::Reinforcement)) {
                 c.targeting = ui::CursorContext::Targeting::Reinforcement;
-            } else if (picks_.strike()) {
+            } else if (targeting_.picks().strike()) {
                 // POINTER_BOMBING_RUN_TARGET (HUD_GAPS §9.5); #717 0x2f5c80 gives the bombardment pick the same cursor (0x21)
                 c.targeting = ui::CursorContext::Targeting::BombingRun;
-            } else if (picks_.is(game::WorldPick::SpecialWeapon)) {  // POINTER_ATTACK_WITH_SPECIAL_WEAPON_n / _INVALID
+            } else if (targeting_.picks().is(game::WorldPick::SpecialWeapon)) {  // POINTER_ATTACK_WITH_SPECIAL_WEAPON_n / _INVALID
                 c.targeting = ui::CursorContext::Targeting::SpecialWeapon;
-                c.special_weapon = picks_.special_weapon_pointer();
+                c.special_weapon = targeting_.picks().special_weapon_pointer();
                 // #460 (0x491f80 / 0x386220 [H]): _INVALID unless the object under the cursor is a valid target.
                 const auto hovered = static_cast<objects::ObjectId>(bview_.hover());
-                c.target_valid = tm && tb && hovered != 0 && tb->sw_can_target(*tm, picks_.special_weapon(), hovered);
+                c.target_valid = tm && tb && hovered != 0 && tb->sw_can_target(*tm, targeting_.picks().special_weapon(), hovered);
             }
         }
         // HUD_GAPS §1.4: the repair cursor over an own / allied damaged hard point not being repaired, when the selection

@@ -4,6 +4,7 @@
 // test links the sim library that declares BattleReadView.
 #pragma once
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -30,6 +31,9 @@ public:
         bool bombardment_available = false;
         float bombardment_recharge = 0.0f;
         bool special_weapons_allowed = false;
+        // #1511 the strike picks: a point's validity (unset: every point refused) and the striking types
+        std::function<bool(::alamo::Vec3)> bombing_run_target_ok, bombardment_target_ok;
+        objects::TypeIndex bomber_type = objects::kNone, bombard_ship_type = objects::kNone;
         int32_t retreat_block = 1;  // refused
         bool retreat_cancellable = false;
     };
@@ -213,6 +217,16 @@ public:
     bool bombardment_available(int32_t p) const override { return get(p).bombardment_available; }
     float bombardment_recharge(int32_t p) const override { return get(p).bombardment_recharge; }
     bool special_weapons_allowed(int32_t p) const override { return get(p).special_weapons_allowed; }
+    bool bombing_run_target_valid(int32_t p, ::alamo::Vec3 t) const override {
+        const Player& pl = get(p);
+        return pl.bombing_run_target_ok && pl.bombing_run_target_ok(t);
+    }
+    bool bombardment_target_valid(int32_t p, ::alamo::Vec3 t) const override {
+        const Player& pl = get(p);
+        return pl.bombardment_target_ok && pl.bombardment_target_ok(t);
+    }
+    objects::TypeIndex bombing_run_bomber_type(int32_t p) const override { return get(p).bomber_type; }
+    objects::TypeIndex bombardment_ship_type(int32_t p) const override { return get(p).bombard_ship_type; }
     ObjectId first_tsw() const override { return tsw; }
     int32_t tsw_state(ObjectId id) const override { return id == tsw && tsw != objects::kNoObjectId ? tsw_state_value : -1; }
     int32_t retreat_block(int32_t p) const override { return get(p).retreat_block; }
