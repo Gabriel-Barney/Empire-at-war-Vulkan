@@ -532,9 +532,19 @@ void App::story_reward_step() {
     story_present_frame();
     for (const StoryMediaCue& c : cues) {
         if (c.kind == StoryMediaCue::Kind::Speech) {
-            if (alamo::audio::AudioSystem* as = audio_.system()) as->stop_all_speech();  // 1.4: the speech manager is flushed first: the previous line is cut off
-            audio_.speech(c.name);
-            ++reward_speeches_;
+            // #1479: only flush running speech when the new event actually resolves (avoids killing intro speech on an
+            // unknown/sentinel cue), and fall back to SFXEvents if a mod placed the cue there.
+            alamo::audio::AudioSystem* as = audio_.system();
+            const bool is_speech = !as || as->database().find_speech(c.name) != alamo::audio::kNoEvent;
+            const bool is_sfx = !is_speech && as && as->database().find_sfx(c.name) != alamo::audio::kNoEvent;
+            if (is_speech) {
+                if (as) as->stop_all_speech();  // 1.4: the speech manager is flushed first: the previous line is cut off
+                audio_.speech(c.name);
+                ++reward_speeches_;
+            } else if (is_sfx) {
+                audio_.ui(c.name);
+                ++reward_speeches_;
+            }
             continue;
         }
         if (c.kind == StoryMediaCue::Kind::Sfx) {  // the SFX reward (STORY_REWARDS_GALACTIC §1.22), 2D

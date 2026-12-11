@@ -53,9 +53,10 @@ bool media_flag(const MediaParams& params, size_t i) {
     const std::string_view v = media_param(params, i);
     return !v.empty() && std::atoi(std::string(v).c_str()) != 0;
 }
-// A cue with Reward_Param(i + 1) as its name, when that parameter is given.
+// A cue with Reward_Param(i + 1) as its name, when that parameter is given (and not the "-1" none sentinel, #1479).
 void media_named(std::vector<StoryMediaCue>& out, StoryMediaCue::Kind kind, const MediaParams& params, size_t i) {
-    if (!media_param(params, i).empty()) out.push_back({kind, std::string(media_param(params, i))});
+    const std::string_view v = media_param(params, i);
+    if (!v.empty() && v != "-1") out.push_back({kind, std::string(v)});
 }
 struct MediaHandler {
     std::string_view name;
