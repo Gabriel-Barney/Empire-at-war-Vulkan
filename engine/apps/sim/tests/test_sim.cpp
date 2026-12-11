@@ -774,13 +774,15 @@ static void test_save_session(const World& w) {
         threw = true;
     }
     CHECK(threw);  // duplicate name
-    threw = false;
-    try {
-        a->host->add_save_participant({"rng", 1, [](ByteWriter&) {}, [](ByteReader&) { return true; }, {}, {}});
-    } catch (const std::invalid_argument&) {
-        threw = true;
+    for (const char* reserved : {"session", "rng", "spatial", "story.presentation", "scoring", "object_scripts"}) {
+        threw = false;
+        try {
+            a->host->add_save_participant({reserved, 1, [](ByteWriter&) {}, [](ByteReader&) { return true; }, {}, {}});
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        CHECK(threw);
     }
-    CHECK(threw);  // host chunk name
     CHECK(a->host->run_fast(40) == 40 && a->host->save_allowed());
     // A tactical mode on the stack blocks saving when no participant can rebuild it at load (stage 2; see below).
     a->host->start_game(ModeKind::Space);
@@ -793,6 +795,12 @@ static void test_save_session(const World& w) {
     std::string err;
     CHECK(a->host->save(save, &err) && save.tick == 60 && save.find("session") && save.find("test.counter"));
     for (const char* c : {"frame", "objects", "galactic.state", "players", "rng", "commands", "globals"}) CHECK(save.find(c) != nullptr);
+    const char* expected[] = {"session", "frame", "objects", "galactic.state", "players", "rng", "commands", "globals", "test.counter"};
+    CHECK(save.chunks().size() == std::size(expected));
+    for (size_t i = 0; i < std::min(save.chunks().size(), std::size(expected)); ++i) {
+        CHECK(save.chunks()[i].name == expected[i]);
+        if (i != 0) CHECK(save.chunks()[i].version == (i == 1 ? 2u : 1u));
+    }
     const uint32_t counter_at_save = a->counter.value;
     CHECK(a->host->run_fast(60) == 60);
     CrcLog log_a;
