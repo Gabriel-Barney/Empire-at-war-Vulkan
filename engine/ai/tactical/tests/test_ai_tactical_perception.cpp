@@ -958,6 +958,10 @@ static void test_lua_functions() {
     row.friendly = {{"Vehicle", 0x2, 0.5f}, {"Empire_Tank", 0, 2.0f}};
     typed.rows.push_back(row);
     CHECK(is_good_against(typed, "Empire_Tank", 0x2, 0x1) && !is_good_against(typed, "Other_Tank", 0x2, 0x1));
+    // #1530: contrast_weight_against exposes the exact contrast multiplier for Get_AI_Power_Vs_Unit.
+    CHECK(contrast_weight_against(typed, "Empire_Tank", 0x2, 0x1) == 2.0f);
+    CHECK(contrast_weight_against(typed, "Other_Tank", 0x2, 0x1) == 0.5f);
+    CHECK(contrast_weight_against(typed, "Empire_Tank", 0x2, 0x8) == 0.0f);
     // Get_Most_Defended_Position: allied force of `player`, ties -> one Get_Float01 draw each
     PerceptionWorld lw = land_world();
     lw.objects.push_back(make_obj(1, 0, kTank, -570.0f, 570.0f, 100.0f, 10.0f));   // cell 0 only
