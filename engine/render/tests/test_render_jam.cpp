@@ -21,6 +21,7 @@
 #include "alamo/render/jam_fx.hpp"
 #include "alamo/terrain/placement.hpp"
 #include "alamo/render/sim_snapshot.hpp"
+#include "alamo/test/blob_quad.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -116,8 +117,7 @@ static void test_model() {
     if (m && m->submeshes.size() == 1) {
         const assets::Submesh& sm = m->submeshes[0];
         CHECK(sm.vertex_count == 4 && sm.index_count == 6 && sm.vertices.size() == 4 * 64);
-        const uint16_t expected[] = {0, 1, 2, 0, 2, 3};
-        CHECK(sm.indices.size() == sizeof expected && std::memcmp(sm.indices.data(), expected, sizeof expected) == 0);
+        CHECK(alamo::test::matches_blob_quad(*m));
         CHECK(sm.material.effect == "MeshAlpha.fx");
         const assets::MaterialParam* tex = sm.material.find("BaseTexture");
         const assets::MaterialParam* dif = sm.material.find("Diffuse");
