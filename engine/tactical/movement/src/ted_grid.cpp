@@ -168,21 +168,27 @@ uint32_t space_from_map(SpaceOccupancy& occ, const terrain::MapData& map, const 
 bool space_obstacle_footprint(const objects::GameObjectTypes& types, uint32_t t, float& radius, uint32_t& bits,
                               const SpaceObstacleHooks* hooks) {
     if (t >= types.size() || !types.has_behavior(t, objects::BehaviorSet::Union, kSpaceObstacle)) return false;
+    // [port] no radius tag and no model data: no entry (retail: radius 0 without a model).
+    const float r = space_type_radius(types, t, hooks);
+    if (!(r > 0.0f)) return false;
+    radius = r;
+    bits = kSpaceStatic;
+    if (types.get(t, objects::tags::Is_Impassable_Asteroid)) bits |= kSpaceImpassableAsteroid;
+    return true;
+}
+
+float space_type_radius(const objects::GameObjectTypes& types, uint32_t t, const SpaceObstacleHooks* hooks) {
+    if (t >= types.size()) return 0.0f;
     float r = types.get(t, objects::tags::Custom_Soft_Footprint_Radius);
     if (!(r > 0.0f)) r = types.get(t, objects::tags::Space_Obstacle_Radius);
     if (!(r > 0.0f)) {
         // S7 t07 (MOVEMENT §2.2, getter 0x373b50): the larger x / y half extent of the space model's collision bound.
-        // [port] no model data: no entry (retail: radius 0 without a model).
         float hx = 0.0f, hy = 0.0f;
-        if (!hooks || !hooks->model_half_extents || !hooks->model_half_extents(t, hx, hy)) return false;
+        if (!hooks || !hooks->model_half_extents || !hooks->model_half_extents(t, hx, hy)) return 0.0f;
         r = std::max(std::fabs(hx), std::fabs(hy));
-        if (!(r > 0.0f)) return false;
+        if (!(r > 0.0f)) return 0.0f;
     }
-    const float scale = types.scale_factor(t);
-    radius = r * scale;
-    bits = kSpaceStatic;
-    if (types.get(t, objects::tags::Is_Impassable_Asteroid)) bits |= kSpaceImpassableAsteroid;
-    return true;
+    return r * types.scale_factor(t);
 }
 
 }  // namespace alamo::tactical::movement

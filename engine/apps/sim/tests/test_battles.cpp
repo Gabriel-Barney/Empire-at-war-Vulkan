@@ -1088,6 +1088,13 @@ void test_foc() {
                 CHECK(u.hard_x_extent == 0.0f && u.hard_y_extent == 0.0f);
                 CHECK(std::fabs(u.model_x_extent - 109.95f) < 0.01f && std::fabs(u.model_y_extent - 23.48f) < 0.01f);
             }
+            // #1480 (0x397780 -> 0x373b30): no soft radius, no Space_Obstacle_Radius, so its space radius is the larger
+            // model half extent x Scale_Factor = 0.7 x 157.07 = 109.95 (the UnitCollisionClass stand-in gave 15).
+            tactical::movement::SpaceObstacleHooks rh;
+            rh.model_half_extents = [&catalog](uint32_t t, float& x, float& y) { return catalog.space_model_half_extents(t, x, y); };
+            const float sr = tactical::movement::space_type_radius(types, neb, &rh);
+            std::printf("foc space radius: Nebulon_B_Frigate %.2f\n", static_cast<double>(sr));
+            CHECK(std::fabs(sr - 109.95f) < 0.01f);
         } else {
             std::printf("foc range extents: Nebulon_B_Frigate: no model data (sim built without assets), skipped\n");
         }
