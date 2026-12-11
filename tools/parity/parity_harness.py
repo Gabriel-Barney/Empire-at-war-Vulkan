@@ -177,27 +177,22 @@ def galactic_credit_pass(trace_path, factions, sample_ticks, max_tick=None):
         for t in want:
             if mf is not None and mf <= t:
                 at[t] = {factions.get(i): v for i, v in players.items() if factions.get(i) in FACTIONS}
-    with open(trace_path, "r", encoding="ascii") as fh:
-        for line in fh:
-            if line.startswith("F "):
-                p = line.split()
-                if mf is not None:
-                    close_frame()
-                before = dict(players)
-                mf = int(p[3])
-                if max_tick is not None and mf > max_tick:
-                    mf = None
-                    break
-                if len(p) >= 11:
-                    cyc = int(p[10])
-                    if last_cycle is not None and cyc != last_cycle:
-                        cycle_frame = mf
-                    last_cycle = cyc
-            elif line.startswith("C "):
-                p = line.split()
-                players[int(p[1])] = tp.f32(p[2])
-            elif line.strip() == "end":
+    for t, p in tp.trace_records(trace_path, header=False):
+        if t == "F":
+            if mf is not None:
+                close_frame()
+            before = dict(players)
+            mf = int(p[3])
+            if max_tick is not None and mf > max_tick:
+                mf = None
                 break
+            if len(p) >= 11:
+                cyc = int(p[10])
+                if last_cycle is not None and cyc != last_cycle:
+                    cycle_frame = mf
+                last_cycle = cyc
+        elif t == "C":
+            players[int(p[1])] = tp.f32(p[2])
     if mf is not None:
         close_frame()
     return dict(income), at
@@ -210,12 +205,8 @@ def fleet_tracks(trace_path, max_tick=None):
     """Galactic fleet positions per mode frame, {fleet id: [(mode frame, owner, x, y)]}, and planet positions {name: (x, y)},
     from a Q2TRACE 1 file (retail or port). A mode frame sampled more than once (a paused galaxy) keeps its last sample.
     max_tick: read mode frames up to this one only."""
-    types, tracks, ppos = {}, collections.defaultdict(list), {}
-    with open(trace_path, "r", encoding="ascii") as fh:
-        for line in fh:
-            if line.startswith("T "):
-                p = line.split()
-                types[int(p[1])] = p[4]
+    tracks, ppos = collections.defaultdict(list), {}
+    types = tp.trace_types(trace_path)
     objs, planets, mf = {}, set(), None
 
     def close():
@@ -230,34 +221,23 @@ def fleet_tracks(trace_path, max_tick=None):
         for i in planets:
             if i in objs:
                 ppos[objs[i][1]] = (objs[i][2], objs[i][3])
-    with open(trace_path, "r", encoding="ascii") as fh:
-        in_header = True
-        for line in fh:
-            p = line.split()
-            if not p:
-                continue
-            t = p[0]
-            if in_header:
-                in_header = t != "end_header"
-                continue
-            if t == "F":
-                close()
-                mf = int(p[3])
-                if max_tick is not None and mf > max_tick:
-                    mf = None
-                    break
-            elif t == "O":
-                i = int(p[1])
-                if int(p[11]) & 2:
-                    objs.pop(i, None)
-                else:
-                    objs[i] = (int(p[2]), types.get(int(p[3]), "?"), tp.f32(p[4]), tp.f32(p[5]))
-            elif t == "X":
-                objs.pop(int(p[1]), None)
-            elif t == "G":
-                planets.add(int(p[1]))
-            elif t == "end":
+    for t, p in tp.trace_records(trace_path):
+        if t == "F":
+            close()
+            mf = int(p[3])
+            if max_tick is not None and mf > max_tick:
+                mf = None
                 break
+        elif t == "O":
+            i = int(p[1])
+            if int(p[11]) & 2:
+                objs.pop(i, None)
+            else:
+                objs[i] = (int(p[2]), types.get(int(p[3]), "?"), tp.f32(p[4]), tp.f32(p[5]))
+        elif t == "X":
+            objs.pop(int(p[1]), None)
+        elif t == "G":
+            planets.add(int(p[1]))
     close()
     return dict(tracks), ppos
 
@@ -515,19 +495,9 @@ def skirmish_snapshot_metrics(snaps, credits, frames, out):
 
 def skirmish_retail_metrics(trace_path, frames):
     """Retail skirmish trace: unit snapshots, credits, damage taken (health lost) and the first shot."""
-    types, meta = {}, {}
+    meta = {}
     flags0 = {}  # #704: each player's first human / AI flags (C lines), read ahead so frame 1 already has both factions
-    with open(trace_path, "r", encoding="ascii") as fh:
-        for line in fh:
-            if line.startswith("T "):
-                p = line.split()
-                types[int(p[1])] = p[4]
-            elif line.startswith("meta skirmish "):
-                meta["skirmish"] = line.split(None, 2)[2].strip()
-            elif line.startswith("C "):
-                p = line.split()
-                if len(p) >= 6 and int(p[1]) not in flags0:
-                    flags0[int(p[1])] = (int(p[4]), int(p[5]))
+    types = tp.trace_types(trace_path, meta, flags0)
     objs = {}  # id -> [owner, type, health]
     players, flags = {}, dict(flags0)
     snaps, credits = {}, {}
@@ -574,49 +544,35 @@ def skirmish_retail_metrics(trace_path, frames):
         if a and am:
             return am.group(1)
         return "slot%d" % i
-    with open(trace_path, "r", encoding="ascii") as fh:
-        in_header = True
-        for line in fh:
-            p = line.split()
-            if not p:
+    for t, p in tp.trace_records(trace_path, meta=meta):
+        if t == "F":
+            close(mf)
+            mf = int(p[3])
+        elif t == "M":
+            meta[p[1]] = " ".join(p[2:])
+            # Port tactical traces (alamo_headless --skirmish-ai --trace-out): the port's projectiles are not store
+            # objects, so the trace records the battle frame of the first shot instead of a PROJ_ object.
+            if p[1] == "first_shot_frame" and first_shot is None:
+                first_shot = int(p[2])
+        elif t == "O":
+            i = int(p[1])
+            own, name, hp = int(p[2]), types.get(int(p[3]), "?"), tp.f32(p[10])
+            if int(p[11]) & 2:
+                objs.pop(i, None)
                 continue
-            t = p[0]
-            if in_header:
-                if t == "meta":
-                    meta[p[1]] = " ".join(p[2:])
-                elif t == "end_header":
-                    in_header = False
-                continue
-            if t == "F":
-                close(mf)
-                mf = int(p[3])
-            elif t == "M":
-                meta[p[1]] = " ".join(p[2:])
-                # Port tactical traces (alamo_headless --skirmish-ai --trace-out): the port's projectiles are not store
-                # objects, so the trace records the battle frame of the first shot instead of a PROJ_ object.
-                if p[1] == "first_shot_frame" and first_shot is None:
-                    first_shot = int(p[2])
-            elif t == "O":
-                i = int(p[1])
-                own, name, hp = int(p[2]), types.get(int(p[3]), "?"), tp.f32(p[10])
-                if int(p[11]) & 2:
-                    objs.pop(i, None)
-                    continue
-                old = objs.get(i)
-                if old is None and name.upper().startswith("PROJ_") and first_shot is None and mf:
-                    first_shot = mf
-                if old is not None and owner_fac.get(own) and is_unit(name) and hp < old[2]:
-                    damage[owner_fac[own]] += old[2] - hp
-                objs[i] = [own, name, hp]
-            elif t == "X":
-                objs.pop(int(p[1]), None)
-            elif t == "C":
-                players[int(p[1])] = tp.f32(p[2])
-                flags[int(p[1])] = (int(p[4]), int(p[5])) if len(p) >= 6 else (0, 0)
-            elif t == "E":
-                end_reason = " ".join(p[1:])
-            elif t == "end":
-                break
+            old = objs.get(i)
+            if old is None and name.upper().startswith("PROJ_") and first_shot is None and mf:
+                first_shot = mf
+            if old is not None and owner_fac.get(own) and is_unit(name) and hp < old[2]:
+                damage[owner_fac[own]] += old[2] - hp
+            objs[i] = [own, name, hp]
+        elif t == "X":
+            objs.pop(int(p[1]), None)
+        elif t == "C":
+            players[int(p[1])] = tp.f32(p[2])
+            flags[int(p[1])] = (int(p[4]), int(p[5])) if len(p) >= 6 else (0, 0)
+        elif t == "E":
+            end_reason = " ".join(p[1:])
     close(mf)
     out = {}
     skirmish_snapshot_metrics(snaps, credits, frames, out)
@@ -1856,6 +1812,13 @@ def selftest():
     check(legs == [(4, 1, "A", "B", 8), (9, 1, "B", "C", 13)], "port-style legs A -> B 4 -> 8, B -> C 9 -> 13 (%s)" % legs)
     tmp = tempfile.mkdtemp(prefix="parity_selftest_")
     try:
+        partial = os.path.join(tmp, "partial.trace")
+        with open(partial, "w", encoding="ascii") as fh:
+            fh.write("Q2TRACE 1\nend_header\nF 0 0 1\nC 0 3f800000\nF 1 0 1\nC 0 40000000\nF 2 0 2\nC 0 40400000")
+        _, balances = galactic_credit_pass(partial, {0: "Empire"}, [1, 2], max_tick=1)
+        check(balances[1]["Empire"] == balances[2]["Empire"] == 2.0, "paused samples and inclusive max tick")
+        _, balances = galactic_credit_pass(partial, {0: "Empire"}, [2])
+        check(balances[2]["Empire"] == 3.0, "flush last frame at EOF without end marker")
         # Galactic: the same fixture on both sides, then a slower hop, a smaller income and a late capture on the port side.
         ret = os.path.join(tmp, "retail.q2t")
         _galactic_fixture(ret, queue_path=os.path.join(tmp, "retail.q2q"))

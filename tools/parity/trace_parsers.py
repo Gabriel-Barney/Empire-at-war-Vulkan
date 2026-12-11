@@ -101,6 +101,44 @@ def empty_metrics(source):
 
 
 # ---- trace side ------------------------------------------------------------------------------------------------
+def trace_records(path, *, header=True, meta=None):
+    """Stream body records, retaining repeated frames and tolerating an incomplete final capture.
+    Credit-only captures may start directly with a frame. Consumers decide when to flush it.
+    """
+    with open(path, "r", encoding="ascii") as fh:
+        for line in fh:
+            fields = line.split()
+            if not fields:
+                continue
+            tag = fields[0]
+            if header:
+                if tag == "meta" and meta is not None:
+                    meta[fields[1]] = " ".join(fields[2:])
+                elif tag == "end_header":
+                    header = False
+                continue
+            if tag == "end":
+                break
+            yield tag, fields
+
+
+def trace_types(path, meta=None, flags=None):
+    """Read ahead for late type declarations and optional first player flags without buffering frames."""
+    types = {}
+    with open(path, "r", encoding="ascii") as fh:
+        for line in fh:
+            if line.startswith("T "):
+                fields = line.split()
+                types[int(fields[1])] = fields[4]
+            elif meta is not None and line.startswith("meta skirmish "):
+                meta["skirmish"] = line.split(None, 2)[2].strip()
+            elif flags is not None and line.startswith("C "):
+                fields = line.split()
+                if len(fields) >= 6 and int(fields[1]) not in flags:
+                    flags[int(fields[1])] = (int(fields[4]), int(fields[5]))
+    return types
+
+
 def trace_metrics(path, factions_override=None, max_tick=None, count_types=None):
     """Metrics of a Q2TRACE 1 file (the original game, or a port run written in the same format). count_types: object
     type names whose number per planet is recorded on every change, m["structure_counts"] = [(tick, {(planet, type):
