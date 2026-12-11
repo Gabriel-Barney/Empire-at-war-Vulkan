@@ -307,8 +307,8 @@ private:
     // Bink movies: the full-screen slot (intro / logos, Lua Play_Bink_Movie) and the HUD advisor loop slot.
     MovieSlot full_movie_, advisor_movie_;
     size_t movie_index_ = 0;
-    static constexpr uint16_t kMoviePage = ui::kHudPageCount - 1;    // [port] the last image page: full-screen movie
-    static constexpr uint16_t kAdvisorPage = ui::kHudPageCount - 2;  // [port] the one before: advisor loop
+    static constexpr uint16_t kMoviePage = ui::kHudPageMovie;      // [port] the last image page: full-screen movie
+    static constexpr uint16_t kAdvisorPage = ui::kHudPageAdvisor;  // [port] the one before: advisor loop (no GUI image page)
     uint32_t lua_seq_ = 0, lua_audio_seq_ = 0;  // presentation-log cursors (movie ops / audio ops)
     uint32_t lua_fx_seq_ = 0;     // cursor of the galactic Lua particle requests (galactic_lua_particles)
     uint32_t lua_planet_fx_ = 0;  // galactic Lua particles shown on planets

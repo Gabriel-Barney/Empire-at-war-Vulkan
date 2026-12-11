@@ -91,6 +91,8 @@ void LoadScreen::fill(GuiDialog& dlg) {
         d->set_image(id, *tex);
         d->show(id, !tex->empty());
     }
+    // #1489 (0x8f6c0 [H]): the map preview keeps its custom-image border (0x1c3930); the other images hide theirs.
+    if (GuiControl* m = d->get("IDC_MAP_ICON")) m->image_frame = !info.map_icon.empty();
     constexpr Rgba8 kSkinColor{0, 0, 0, 0};
     gui.set_paragraphs(*d, "IDC_LIST_TACTICAL", info.tactical, Rgba8{50, 200, 255, 255}, kPlanetListWidth);  // as IDD_PLANET_INFO
     gui.set_paragraphs(*d, "IDC_LIST_ADVANTAGE", info.advantages, kSkinColor, kPlanetListWidth);

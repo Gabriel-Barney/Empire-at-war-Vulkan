@@ -254,7 +254,11 @@ void GameScreens::fill_battle_end_values(GuiDialog& d, const BattleEndInfo& info
 }
 
 bool GameScreens::show_battle_end(const BattleEndInfo& info) {
-    GuiDialog* d = open(dlg::kBattleEnd);
+    // #1491: retail's battle summary is a full screen (its battle_summary art covers it, full_screen_art_rect); nothing of
+    // the galactic map or HUD shows round it at any UI scale [port: black where the art does not reach].
+    GuiOpenOptions opt;
+    opt.opaque_backdrop = true;
+    GuiDialog* d = gui_ ? gui_->open(dlg::kBattleEnd, opt) : nullptr;
     if (!d) return false;
     end_ = info;
     end_off_[0] = end_off_[1] = 0;
@@ -294,6 +298,8 @@ bool GameScreens::show_battle_end(const BattleEndInfo& info) {
     layout_battle_end_rows(*d, info);
     fill_battle_end_units(*d);
     set_countdown(info.countdown);
+    d->set_text("IDC_CONTINUE_BUTTON", info.return_to_galactic ? text("TEXT_BUTTON_RETURN_TO_GALACTIC", U"Return to Galactic Map")
+                                                               : text("TEXT_BUTTON_CONTINUE", U"Continue"));
     d->focus("IDC_CONTINUE_BUTTON");
     return true;
 }

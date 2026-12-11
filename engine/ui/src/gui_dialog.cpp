@@ -43,7 +43,7 @@ int32_t GuiImagePages::page(std::string_view texture) {
         }
     for (const std::string& f : failed_)
         if (f == key) return -1;
-    if (entries_.size() < kHudImagePages) {
+    if (entries_.size() < kGuiImagePages) {  // the movie pages above stay out (hud_draw.hpp)
         Entry e;
         e.name = std::string(texture);
         e.page = static_cast<uint16_t>(kHudPageImageBase + entries_.size());
@@ -56,7 +56,7 @@ int32_t GuiImagePages::page(std::string_view texture) {
     for (Entry& e : entries_)
         if (!victim || (e.failed && !victim->failed) || (e.failed == victim->failed && e.last_use < victim->last_use))
             victim = &e;
-    if (!victim) return -1;  // only with kHudImagePages == 0: no image page at all
+    if (!victim) return -1;  // only with kGuiImagePages == 0: no image page at all
     victim->name = std::string(texture);
     victim->width = victim->height = 0;
     victim->failed = false;
@@ -1448,8 +1448,8 @@ void GuiManager::frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) co
     };
     const GuiRect r = d.rect();
     const std::string_view bg = tex("Frame_Background");
-    if (!bg.empty() && gui_full_screen_art(image(bg))) {  // 1:1 on the centred base area, no frame pieces
-        quad(dl, layer, bg, {{-0.5f * kHudBaseWidth, -0.5f * kHudBaseHeight}, {0.5f * kHudBaseWidth, 0.5f * kHudBaseHeight}});
+    if (!bg.empty() && gui_full_screen_art(image(bg))) {  // the centred base area, stretched as the dialog; no frame pieces
+        quad(dl, layer, bg, full_screen_art_rect(d));
         return;
     }
     if (!bg.empty() && !quad(dl, layer, bg, r) && style_.fallback_art) fill(dl, layer, r, style_.fallback_background);
@@ -1914,6 +1914,7 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
         }
         case GuiGadgetType::CustomImage:
             if (!c.image.empty()) quad(dl, layer, c.image, r, c.tint);
+            if (c.image_frame && !c.image.empty()) frame9(dl, layer, d, c.id(), r, false);  // #1489: the shown border
             if (c.scanlines && scan_dialog_ == &d && scan_control_ == static_cast<int32_t>(i)) scanlines(dl, layer, d, i, r, now);
             {  // legacy docs/re/UI.md 9.6.1: each label centred on its point, in the control's font, inside the rect inset by 5 %
                 const float ax = r.min.x + 0.05f * r.width(), ay = r.max.y - 0.05f * r.height();

@@ -58,7 +58,7 @@ class FontCache;
 
 // GuiImage / GuiImageResolver: hud_draw.hpp.
 
-// Assigns image pages to texture names (kHudImagePages slots). The host uploads assigned names (entries with
+// Assigns image pages to texture names (kGuiImagePages slots; never the movie pages, hud_draw.hpp). The host uploads assigned names (entries with
 // width 0 and not failed) with HudRenderer::set_image_page and marks them loaded / failed. When every slot is in use
 // a new name takes the least recently requested slot (failed slots first) and the host re-uploads it; a name the
 // host could not load is remembered and never takes a slot again [port] (animated cursors alone use more than 16
@@ -165,7 +165,11 @@ struct GuiControl {
     // image, the dialog style's Scanlines texture scrolls over it (vf15 0x1ebb60) and entering plays
     // GUI_Common_Dialog_Button_Hilight.
     bool scanlines = false;
-    int32_t radio_group = -1;          // radio buttons: group index (WS_GROUP rule)
+    // #1489: a custom image's border, the skin's Small_Frame_* pieces round its rectangle (GUIGadgetCustomImageClass +0x138,
+    // built by 0x1e9c40 [H]). The image setter 0x1eb000 colours it, then 0x1c3870 makes it transparent (every image the
+    // game fills) or 0x1c3930 shows it in the image's colour: only the load screens' IDC_MAP_ICON (0x8f6c0 [H]).
+    bool image_frame = false;
+    int32_t radio_group = -1;        // radio buttons: group index (WS_GROUP rule)
     Vec2f offset{};                    // [port] canvas-unit shift of the control rectangle (backdrop hotspots, +Y up)
     Vec2f scale{1.0f, 1.0f};           // [port] factor on the rectangle's width / height (backdrop hotspots follow the stretch)
     std::string_view id() const { return def ? std::string_view(def->id) : std::string_view(); }
@@ -284,12 +288,22 @@ std::vector<std::u32string> fit_text_lines(FontCache& fonts, int32_t font, std::
 // dialog-sized panel. Its painted panels line up with the GUIDialogs.rc controls only when it is drawn 1:1 over the centred
 // 1024 x 768 base area (IDC_PLANET_OVERLAY, x 442..924 of the 975-wide dialog = x 466..948 of the art, whose right panel
 // is 465..950); the dialog's frame pieces are then not drawn [inferred from the art and the .rc coordinates].
+// #1489 / #1491: art at least that size is the same kind: Thrawn's Revenge ships loadmenuback and battle_summary at
+// 3840 x 2160 (no FoC Frame_Background is larger than 1024 x 768; the menu column's MenuBack_overlay_panel is 512 x 1024).
+// The base area is stretched sideways with the dialog (GuiDialog::stretch_x), so on a wide screen the art covers it all, as
+// retail's battle load and battle summary screens do (retail-425-autoresolve-results.jpg, Thrawn's Revenge captures).
 // [port] IDC_LIST_* of those dialogs are 400 units wide from x = 51, but the art's left panel ends at x = 411.
 inline constexpr float kPlanetListWidth = 358.0f;
 // [port] IDC_LIST_TACTICAL (y 175) starts inside its own header (y 167..186): its rows start this much lower.
 inline constexpr float kPlanetTacticalListDrop = 12.0f;
 inline bool gui_full_screen_art(const GuiImage& im) {
-    return im.valid && im.size.x == kHudBaseWidth && im.size.y == kHudBaseHeight;
+    return im.valid && im.size.x >= kHudBaseWidth && im.size.y >= kHudBaseHeight;
+}
+// Where full-screen art is drawn for dialog `d` (canvas units): the 1024 x 768 base area round the canvas centre, its
+// width times the dialog's stretch_x (the whole canvas at the fitted UI scale on any aspect wider than 4:3).
+inline GuiRect full_screen_art_rect(const GuiDialog& d) {
+    const float hw = 0.5f * kHudBaseWidth * d.stretch_x(), hh = 0.5f * kHudBaseHeight;
+    return GuiRect{{-hw, -hh}, {hw, hh}};
 }
 
 class GuiManager {

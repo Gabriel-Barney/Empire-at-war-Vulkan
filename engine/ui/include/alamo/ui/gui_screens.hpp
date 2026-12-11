@@ -74,6 +74,10 @@ struct BattleEndInfo {
     std::vector<std::string> your_heroes, enemy_heroes;  // icons, up to 5 each
     bool can_save_replay = true;
     float countdown = -1.0f;  // seconds; < 0 hidden
+    // #1491 (0x88fe0 tail [H]): IDC_CONTINUE_BUTTON reads TEXT_BUTTON_RETURN_TO_GALACTIC after a battle of a galactic
+    // game (played or auto-resolved; retail-425-autoresolve-results.jpg), TEXT_BUTTON_CONTINUE otherwise (a skirmish:
+    // "Exit", retail-425-skirmish-results-battle-time.jpg).
+    bool return_to_galactic = false;
 };
 
 struct CampaignScoreInfo {

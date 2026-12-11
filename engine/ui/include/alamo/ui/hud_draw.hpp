@@ -65,6 +65,12 @@ inline constexpr uint16_t kHudPageImageBase = 16;  // P4 image pages (HudRendere
 inline constexpr uint16_t kHudPageCount = 32;      // texture pages bound per HUD pass
 inline constexpr uint16_t kHudFontPages = kHudPageImageBase - kHudPageFontBase;
 inline constexpr uint16_t kHudImagePages = kHudPageCount - kHudPageImageBase;
+// [port] The last two image pages belong to the Bink movie slots: the host writes movie frames into them and clears them
+// (HudRenderer::clear_image_page, which binds the white page) when a movie stops. GuiImagePages never assigns them (#1489,
+// #1491: a GUI texture on one of them, such as the cursor, drew as a white square after a battle cleared the movie pages).
+inline constexpr uint16_t kHudPageMovie = kHudPageCount - 1;    // full-screen movie
+inline constexpr uint16_t kHudPageAdvisor = kHudPageCount - 2;  // advisor loop / story talking head
+inline constexpr uint16_t kGuiImagePages = kHudImagePages - 2;  // pages GuiImagePages assigns: kHudPageImageBase onward
 
 struct HudQuad {
     Vec2f min{}, max{};              // canvas units, +Y up (min = bottom-left corner)
