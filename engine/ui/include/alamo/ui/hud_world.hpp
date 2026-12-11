@@ -58,6 +58,7 @@ struct HudTypeInfo {
     bool has_shields = false;             // Shield_Points > 0
     bool is_hero = false;                 // Is_Named_Hero
     bool generic_hero = false;            // Is_Generic_Hero (#1059: the land grab bar's hero test)
+    bool show_hero_head = false;          // Show_Hero_Head (#1548: non-hero command ships / flagships)
     // #1148: a member of a space squadron (GameObjectTypes::squadron_member: a fighter / bomber in a Squadron's Squadron_Units).
     // Its world unit icon stands for the squadron, above it with the squadron's bar; any other ship's icon sits on its hull.
     bool squadron_member = false;
@@ -212,6 +213,9 @@ void assign_unit_icons(std::span<HudUnit> units, std::span<const UnitIconLink> l
 // (Is_Named_Hero / Is_Generic_Hero: HudTypeInfo::is_hero / generic_hero) inside a transport or garrison. An ordinary unit or squad, or
 // a hero standing in the open, gets no unit icon, selected or not. Space keeps the host's squadron markers.
 bool land_unit_icon(const HudUnit& u, const HudTypeInfo& t);
+// #1548: in space, only fighter/bomber squadrons (squadron_member) and command/hero ships (Is_Named_Hero /
+// Is_Generic_Hero / Show_Hero_Head) get a battlefield portrait icon. Ordinary ships get none, selected or not.
+bool space_unit_icon(const HudTypeInfo& t);
 
 struct SelectionBlob {
     uint32_t id = 0;

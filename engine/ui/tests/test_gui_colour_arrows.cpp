@@ -106,6 +106,18 @@ BEGIN
     CONTROL         "",IDC_GAME_SPEED_SLIDER,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,282,94,200,14
     CONTROL         "",IDC_TEST_VERT_SLIDER,"msctls_trackbar32",TBS_VERT | TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,20,97,26,361
 END
+
+IDD_SELECT_TUTORIAL_DIALOG DIALOGEX 0, 0, 660, 390
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    CTEXT           "Enter the Galactic Conquest menu below...",IDC_INTERNET_DIALOG_HEADER,60,12,510,21
+    LISTBOX         IDC_STAGING_MAP_LIST,31,40,628,178,LBS_SORT | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX        "Static",IDC_STATIC,32,221,601,110
+    LTEXT           "",IDC_CAMPAIGN_DESCRIPTION,46,231,580,93
+    PUSHBUTTON      "Cancel",IDC_CANCEL_BUTTON,32,346,168,18
+    PUSHBUTTON      "Start Game",IDC_PLAY_BUTTON,466,346,167,18
+END
 )RC";
 
 // Per-control fonts as in GUIDialogs.xml: the colour combos use a big Arial Unicode MS glyph squashed by Stretch_Factor.
@@ -118,7 +130,10 @@ const char* kSkinXml = R"(<GUIDialogs><Textures File="MT_CommandBar"><Default>
   <Dial_Minus_Pressed>i_dial_minus_pressed.tga</Dial_Minus_Pressed>
   <Dial_Plus>i_dial_plus.tga</Dial_Plus><Dial_Plus_Mouse_Over>i_dial_plus_over.tga</Dial_Plus_Mouse_Over>
   <Dial_Plus_Pressed>i_dial_plus_pressed.tga</Dial_Plus_Pressed>
-</Default><IDD_KEYBOARD_OPTIONS_DIALOG>
+  <Scroll_Up_Button>i_scroll_up.tga</Scroll_Up_Button>
+</Default><IDD_SELECT_TUTORIAL_DIALOG>
+  <Small_Frame_Background>i_field_bg.tga</Small_Frame_Background>
+</IDD_SELECT_TUTORIAL_DIALOG><IDD_KEYBOARD_OPTIONS_DIALOG>
   <Small_Frame_Background>i_field_bg.tga</Small_Frame_Background>
   <Small_Frame_Top>i_field_top.tga</Small_Frame_Top>
   <Small_Frame_Bottom>i_field_bottom.tga</Small_Frame_Bottom>
@@ -153,6 +168,7 @@ struct Fix {
         atlas.add({"i_field_bg.tga", 64, 0, 16, 16, true});
         atlas.add({"i_field_top.tga", 96, 0, 16, 3, true});      // the edit field's top and bottom borders: 3 units each
         atlas.add({"i_field_bottom.tga", 128, 0, 16, 3, true});
+        atlas.add({"i_scroll_up.tga", 160, 0, 26, 25, true});
         // the slider art at MT_CommandBar's sizes: caps 5x24 / 6x24, middle 30x24, tab 45x21, step buttons 22x24
         atlas.add({"i_dial_left.tga", 0, 32, 5, 24, true});
         atlas.add({"i_dial_middle.tga", 8, 32, 30, 24, true});
@@ -676,6 +692,104 @@ void test_check_radio_caption_font() {
     CHECK(skin2.font("D", "C", GuiGadgetType::CheckBox, TextAlign::Left).top == (Rgba8{1, 2, 3, 255}));
 }
 
+// #1545: at 16:9 (3840 x 2160) the slider thumb stretches horizontally with the dialog (matching retail's widescreen
+// dialog stretch), holding a step arrow auto-repeats without triggering a thumb drag or release, and dragging the thumb
+// maps across its travel range to exact 0 and 100.
+void test_slider_widescreen_and_repeat() {
+    Fix f;
+    f.gui.resize(3840, 2160);
+    GuiDialog* d = f.gui.open("IDD_GAMEPLAY_OPTIONS_DIALOG");
+    CHECK(d != nullptr);
+    if (!d) return;
+    const size_t si = static_cast<size_t>(d->find("IDC_GAME_SPEED_SLIDER"));
+    d->set_range("IDC_GAME_SPEED_SLIDER", 0, 100);
+    d->set_value("IDC_GAME_SPEED_SLIDER", 100);
+    const GuiRect r = d->control_rect(si);
+    const GuiManager::SliderParts p = f.gui.slider_parts(*d, si);
+    const float s = r.height() / 24.0f;
+    const float sx = d->stretch_x();
+    CHECK(std::fabs(sx - 4.0f / 3.0f) < 0.01f);
+    const GuiRect th = f.gui.slider_thumb(*d, si);
+    CHECK(std::fabs(th.width() - 45.0f * s * sx) < 0.02f && std::fabs(th.height() - 21.0f * s) < 0.01f);
+    CHECK(std::fabs(th.max.x - p.track.max.x) < 0.01f);
+    std::vector<GuiEvent> ev;
+    InputRouter router;
+    bool was = false;
+    auto frame = [&](Vec2f at, bool down, double dt = 0.05) {
+        const Vec2f px = f.gui.canvas().canvas_to_pixel(at.x, at.y);
+        InputFrame in;
+        in.time = f.now;
+        in.width = 3840;
+        in.height = 2160;
+        in.mouse_x = static_cast<int32_t>(px.x);
+        in.mouse_y = static_cast<int32_t>(px.y);
+        const uint8_t lb = button_bit(Button::Left);
+        in.buttons_down = down ? lb : 0;
+        in.buttons_pressed = (down && !was) ? lb : 0;
+        in.buttons_released = (!down && was) ? lb : 0;
+        was = down;
+        RouteHooks hooks;
+        f.gui.install(hooks);
+        RoutedInput ri;
+        router.route(in, hooks, ri);
+        ev.clear();
+        f.gui.update(in, ri, f.now, ev);
+        f.now += dt;
+    };
+    const auto centre = [](const GuiRect& g) { return Vec2f{0.5f * (g.min.x + g.max.x), 0.5f * (g.min.y + g.max.y)}; };
+    // Press and hold minus: steps once immediately, then repeats after scroll_delay while held on the button.
+    frame(centre(p.minus), false);
+    frame(centre(p.minus), true, 0.45);
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 99);
+    for (int k = 0; k < 5; ++k) frame(centre(p.minus), true, 0.10);
+    const int32_t after_hold = d->get("IDC_GAME_SPEED_SLIDER")->value;
+    CHECK(after_hold < 97);
+    frame(centre(p.minus), false);
+    bool released = false;
+    for (const GuiEvent& e : ev) released = released || e.kind == GuiEvent::Kind::SliderReleased;
+    CHECK(!released);
+    // Drag thumb from its current position all the way to the left end (exact 0) and right end (exact 100).
+    const GuiRect cur = f.gui.slider_thumb(*d, si);
+    frame(centre(cur), false);
+    frame(centre(cur), true);
+    frame({p.track.min.x + 0.5f * cur.width(), centre(cur).y}, true);
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 0);
+    frame({p.track.max.x - 0.5f * cur.width(), centre(cur).y}, true);
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 100);
+    frame({p.track.max.x - 0.5f * cur.width(), centre(cur).y}, false);
+    released = false;
+    for (const GuiEvent& e : ev) released = released || e.kind == GuiEvent::Kind::SliderReleased;
+    CHECK(released);
+}
+
+// #1546: a ListBox with WS_VSCROLL reserves its vertical scroll-bar column on the right even when the scroll bar is
+// hidden (1 item). In TR's IDD_SELECT_TUTORIAL_DIALOG (list x=31 w=628, groupbox x=32 w=601, scroll width 26), the
+// list frame's right edge aligns with the description groupbox and Start Game button at both 4:3 and 3840 x 2160.
+void test_listbox_vscroll_frame_align() {
+    const std::pair<uint32_t, uint32_t> sizes[2] = {{1024u, 768u}, {3840u, 2160u}};
+    for (const auto& [w, h] : sizes) {
+        Fix f;
+        f.gui.resize(w, h);
+        GuiDialog* d = f.gui.open("IDD_SELECT_TUTORIAL_DIALOG");
+        CHECK(d != nullptr);
+        if (!d) continue;
+        d->set_items("IDC_STAGING_MAP_LIST", {U"Galactic Conquest Selection Menu"}, 0);
+        const size_t li = static_cast<size_t>(d->find("IDC_STAGING_MAP_LIST"));
+        const size_t bi = static_cast<size_t>(d->find("IDC_PLAY_BUTTON"));
+        const GuiRect list_rc = d->control_rect(li);
+        const GuiRect btn_rc = d->control_rect(bi);
+        const HudDrawList dl = f.draw();
+        const GuiImage bg = f.gui.image("i_field_bg.tga");
+        float drawn_right = -1e9f;
+        for (HudList l : {HudList::Opaque, HudList::Alpha, HudList::Additive, HudList::Modulate})
+            for (const HudQuad& q : list_quads(dl, l))
+                if (std::fabs(q.uv0.x - bg.uv0.x) < 1e-5f && std::fabs(q.uv0.y - bg.uv0.y) < 1e-5f &&
+                    std::fabs(q.min.x - list_rc.min.x) < 0.05f)
+                    drawn_right = std::max(drawn_right, q.max.x);
+        CHECK(std::fabs(drawn_right - btn_rc.max.x) < 0.05f);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -690,6 +804,8 @@ int main() {
     test_edit_field_text_inside();
     test_slider_step_buttons();
     test_check_radio_caption_font();
+    test_slider_widescreen_and_repeat();
+    test_listbox_vscroll_frame_align();
     if (g_fail) {
         std::printf("alamo_ui_colour_arrows_tests: %d failure(s)\n", g_fail);
         return 1;

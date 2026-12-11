@@ -2674,13 +2674,21 @@ void test_world_unit_icon_markers() {
     atlas.add({"i_tie.tga", 0, 0, 16, 16, true});
     auto box = make_box_rasterizer();
     FontCache fonts(*box);
-    std::vector<HudTypeInfo> types(2);
+    std::vector<HudTypeInfo> types(5);
     types[0].icon_name = "i_tie.tga";
     types[0].squadron_member = true;
     types[0].hide_health_bar = true;
     types[1].icon_name = "i_tie.tga";  // a hero ship: Piett's Accuser
     types[1].is_hero = true;
     types[1].hide_health_bar = true;
+    types[2].icon_name = "i_tie.tga";  // #1548: an ordinary capital/frigate/corvette ship (no battlefield icon)
+    types[2].hide_health_bar = true;
+    types[3].icon_name = "i_tie.tga";  // #1548: a generic hero command ship
+    types[3].generic_hero = true;
+    types[3].hide_health_bar = true;
+    types[4].icon_name = "i_tie.tga";  // #1548: a non-hero flagship with Show_Hero_Head
+    types[4].show_hero_head = true;
+    types[4].hide_health_bar = true;
     WorldHud wh;
     wh.bind(t);
     const HudCanvas cv = HudCanvas::make(1024, 768);
@@ -2745,6 +2753,27 @@ void test_world_unit_icon_markers() {
         CHECK(r.frame_own && !r.bar && !r.flag);
         CHECK(std::fabs(r.centre.x - at.x) < 1e-3f && std::fabs(r.centre.y - at.y) < 1e-3f);
         CHECK(wh.stats().unit_icons == 1);
+    }
+    {  // #1548: an ordinary space ship gets no battlefield portrait icon (friendly or hostile, selected or unselected)
+        CHECK(!space_unit_icon(types[2]));
+        for (int32_t owner : {0, 5})
+            for (bool sel : {false, true}) {
+                HudUnit x = u;
+                x.type = 2;
+                x.owner = owner;
+                x.selected = sel;
+                (void)run(x);
+                CHECK(wh.stats().unit_icons == 0);
+            }
+    }
+    {  // #1548: generic hero and Show_Hero_Head command ships keep battlefield portrait icons
+        CHECK(space_unit_icon(types[0]) && space_unit_icon(types[1]) && space_unit_icon(types[3]) && space_unit_icon(types[4]));
+        for (uint32_t ti : {3u, 4u}) {
+            HudUnit x = u;
+            x.type = ti;
+            const Seen r = run(x);
+            CHECK(r.frame_own && !r.bar && !r.flag && wh.stats().unit_icons == 1);
+        }
     }
 }
 

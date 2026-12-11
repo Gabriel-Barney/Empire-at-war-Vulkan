@@ -2731,6 +2731,7 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
         }
         const Unit* u = unit_by_id(r.id);
         if (!u || !u->alive || u->retreated || !st.alive(u->h)) {
+            if (r.hide35 && combat_ && combat_->has_unit(r.id)) combat_->set_flag(r.id, tc::kUnitInvulnerable, false);
             if (r.reinforce >= 0) finished.push_back(static_cast<uint32_t>(r.reinforce));
             continue;
         }
@@ -2748,7 +2749,8 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
             continue;
         }
         if (++r.timer > 149) {
-            // 0x624dc0: on the target, shown, then the new coordinator.
+            // 0x624dc0: on the target, shown, invulnerability cleared, then the new coordinator.
+            if (r.hide35 && combat_ && combat_->has_unit(r.id)) combat_->set_flag(r.id, tc::kUnitInvulnerable, false);
             (void)teleport(mode, r.id, r.target, st.facing(u->h));
             if (r.composes && movement_ && u->movable) {
                 one.assign(1, r.id);
@@ -2757,8 +2759,13 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
             if (r.reinforce >= 0) finished.push_back(static_cast<uint32_t>(r.reinforce));
             continue;
         }
-        // aud1 t05 (legacy docs/re/AUDIO.md §9.6): the arrival sound at state 4's timer 35 (presentation log, no sim reader).
-        if (r.timer == 35)
+        // #1547 (docs/re/HYPERSPACE_IN.md, 0x626c80 [H]): at frame 35 a SimpleSpace reinforcement drops out of
+        // hyperspace and clears its arrival INVULNERABLE flag (effect 0x4b).
+        if (r.timer == 35 && r.hide35 && combat_ && combat_->has_unit(u->id))
+            combat_->set_flag(u->id, tc::kUnitInvulnerable, false);
+        // aud1 t05 / #1547 (docs/re/HYPERSPACE_IN.md [H]): arrival sound at timer 35 for SimpleSpace, 45 for fighters.
+        const int32_t sfx_frame = !r.hide35 && ascii_iequals(mv_locomotor_token(u->type), "FIGHTER_LOCOMOTOR") ? 45 : 35;
+        if (r.timer == sfx_frame)
             records_.hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Arrive, u->id, u->type, st.owner(u->h), st.position(u->h)});
         // #1171: position += dir x speed[timer] (0x14049d400; 0 below 25).
         if (const float v = hyperspace_in_speed(r.timer); v > 0.0f) {
@@ -2801,12 +2808,24 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
 // the participant once none of its arrivals is left (LandingUnload with no landing object).
 void TacticalBattle::space_reinforce_arrivals(TacticalMode& mode, size_t first, uint32_t participant) {
     bool any = false;
+    std::vector<uint32_t> seen_containers;
     for (size_t k = first; k < units_.size(); ++k) {
         const Unit& u = units_[k];
         const std::string_view loco = mv_locomotor_token(u.type);
         const bool ship = ascii_iequals(loco, "SIMPLE_SPACE_LOCOMOTOR");
         if (!ship && !ascii_iequals(loco, "FIGHTER_LOCOMOTOR")) continue;
         if (ship && movement_ && u.movable) (void)movement_->stop_and_leave(u.id);
+        // #1547 (docs/re/HYPERSPACE_IN.md, 0x6251d0 [H]): SimpleSpace reinforcement starts INVULNERABLE until timer 35.
+        if (ship && combat_ && combat_->has_unit(u.id)) combat_->set_flag(u.id, tc::kUnitInvulnerable, true);
+        if (u.container != 0xFFFFFFFFu && u.container < containers_.size() &&
+            std::find(seen_containers.begin(), seen_containers.end(), u.container) == seen_containers.end()) {
+            seen_containers.push_back(u.container);
+            ArrivalRec cr;
+            cr.id = containers_[u.container].id;
+            cr.container = u.container;
+            cr.composes = true;
+            arrivals_.push_back(cr);
+        }
         ArrivalRec r;
         r.id = u.id;
         r.timer = 0;
@@ -2817,7 +2836,15 @@ void TacticalBattle::space_reinforce_arrivals(TacticalMode& mode, size_t first, 
         arrivals_.push_back(r);
         any = true;
     }
-    if (!any) space_reinforce_arrived(participant);  // nothing arrives through the state machine: the record at once
+    if (!any) {  // nothing arrives through the state machine: the arrival SFX and 0x19 record at once
+        const objects::ObjectStore& st = mode.primary();
+        for (size_t k = first; k < units_.size(); ++k) {
+            const Unit& u = units_[k];
+            if (st.alive(u.h))
+                records_.hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Arrive, u.id, u.type, st.owner(u.h), st.position(u.h)});
+        }
+        space_reinforce_arrived(participant);
+    }
 }
 
 // #1171 (0x49b680 [H]): 0 to frame 24, 750 to 34, 750 - 741.875 ease(i / 10) to 44, 8.125 to 119, then

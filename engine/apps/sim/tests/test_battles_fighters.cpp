@@ -1623,6 +1623,166 @@ void test_hangar_planet_gates() {
     CHECK(restricted == 3);  // S10_B restricts S10_TIE_Squadron
 }
 
+// #1547 (docs/re/HYPERSPACE_IN.md): space reinforcement drop-in parity:
+// - no premature HyperspaceSfx::Arrive at deploy (frame 0); ship emits once at timer 35, fighter at timer 45;
+// - SimpleSpace reinforcement holds kUnitInvulnerable until timer 35 (when it drops out of hyperspace and appears);
+// - a reinforced fighter squadron pushes a container arrival record so it composes (hold_from_birth) on finish.
+void test_space_reinforce_drop_in() {
+    namespace mv = tactical::movement;
+    namespace tc = tactical::combat;
+    auto d0 = make_data(false, false, false, false, false, false, false, false, true);
+    std::string t;
+    {
+        std::ifstream in(d0->root / "Data/XML/S10Types.xml", std::ios::binary);
+        t.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    auto insert_after = [&](const std::string& anchor, const std::string& add) {
+        const size_t p = t.find(anchor);
+        CHECK(p != std::string::npos);
+        if (p != std::string::npos) t.insert(p + anchor.size(), add);
+    };
+    insert_after("<SpaceUnit Name=\"S10_Frigate\">",
+                 "<Ship_Class>frigate</Ship_Class><Squadron_Capacity>1</Squadron_Capacity><Space_FOW_Reveal_Range>1500</Space_FOW_Reveal_Range>");
+    {
+        const std::string from = "<Behavior>SELECTABLE, ABILITY_COUNTDOWN</Behavior>";
+        const size_t p = t.find(from);
+        CHECK(p != std::string::npos);
+        if (p != std::string::npos) t.replace(p, from.size(), "<Behavior>SELECTABLE, ABILITY_COUNTDOWN, REVEAL</Behavior>");
+    }
+    insert_after("<SpaceUnit Name=\"S10_Corvette\">", "<Ship_Class>corvette</Ship_Class>");
+    insert_after("<SpaceUnit Name=\"S10_TIE\">", "<Ship_Class>fighter</Ship_Class>");
+    insert_after("<Squadron Name=\"S10_TIE_Squadron\">", "<Population_Value>1</Population_Value>");
+    insert_after("<Team Name=\"Team\">", "<SpaceBehavior>TEAM_LOCOMOTOR</SpaceBehavior>");
+    {
+        const std::string from = "<SpaceBehavior>STARSHIP_LOCOMOTOR</SpaceBehavior>";
+        const size_t p = t.find(from);
+        CHECK(p != std::string::npos);
+        if (p != std::string::npos) t.replace(p, from.size(), "<SpaceBehavior>SIMPLE_SPACE_LOCOMOTOR</SpaceBehavior>");
+    }
+    write_file(d0->root / "Data/XML/S10Types.xml", ::alamo::test::with_galactic_dummies(t));
+    auto d = std::make_unique<Data>();
+    d->root = d0->root;
+    d->files = std::make_unique<DirectoryProvider>(path_to_utf8(d->root));
+    std::vector<std::string> diag;
+    CHECK(d->db.load(*d->files, {}, &diag));
+    CHECK(d->raw.load(*d->files));
+    CHECK(d->types.build(d->raw, d->files.get(), &diag));
+    CHECK(galactic::load_galactic_rules(*d->files, d->db, d->types, d->rules, &diag));
+    CHECK(galactic::load_conflict_rules(*d->files, d->db, d->types, d->rules, d->crules, &diag));
+    d->catalog = std::make_unique<BattleCatalog>(d->types, d->files.get(), &d->db.constants(), &diag);
+    const uint32_t fr = type_of(*d, "S10_Frigate"), sb = type_of(*d, "S10_Star_Base_1"),
+                   sq = type_of(*d, "S10_TIE_Squadron"), tie = type_of(*d, "S10_TIE");
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimConfig cfg;
+    cfg.seed = 2027;
+    cfg.players = 4;
+    SimHost host(d->types, js, cfg);
+    galactic::GalacticSetup gsetup = make_setup(*d, false);
+    gsetup.forces = {{0, 1, sb}, {0, 1, fr}, {0, 1, sq}, {1, 2, fr}};
+    galactic::GalacticSim* gs = host.start_galactic(d->rules, gsetup);
+    CHECK(gs != nullptr);
+    if (!gs) return;
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 1000;
+    opt.battle.order_interval = 0;
+    CampaignBattles battles(host, d->crules, *d->catalog,
+                            [&](const std::string& name, terrain::MapData& m) {
+                                if (name != "S10_Space_B") return false;
+                                m = space_map();
+                                auto place = [&m](const char* type, mv::V2 at, float yaw) {
+                                    terrain::ObjectPlacement p;
+                                    p.type_crc = name_crc(type);
+                                    p.owner = 2;
+                                    p.position[0] = at.x;
+                                    p.position[1] = at.y;
+                                    p.rotation_deg[2] = yaw;
+                                    m.objects.push_back(p);
+                                };
+                                place("Defending Forces Position", mv::V2{1500.0f, 0.0f}, 270.0f);
+                                place("Attacker Entry Position", mv::V2{-1500.0f, 0.0f}, 90.0f);
+                                return true;
+                            },
+                            opt);
+    CHECK(battles.attach(nullptr));
+    for (const uint32_t f : gs->fleets_at(2, 1)) CHECK(gs->move_fleet(1, f, 1) == commands::RejectReason::None);
+    // Wait for the battle to start and the opening fleet's arrivals to finish.
+    bool started = false;
+    for (int k = 0; k < 4000; ++k) {
+        host.tick_once();
+        if (TacticalBattle* b = battles.battle(); b && host.tactical()) {
+            started = true;
+            if (b->arrivals_pending() == 0) break;
+        }
+    }
+    TacticalBattle* b = battles.battle();
+    TacticalMode* tm = host.tactical();
+    CHECK(started && b && tm && b->arrivals_pending() == 0);
+    if (!b || !tm) return;
+    // Add a reserve frigate and reserve squadron for player 1.
+    objects::ObjectId res_fr = objects::kNoObjectId, res_sq = objects::kNoObjectId;
+    CHECK(b->add_built_reserve(1, fr, res_fr) && b->add_built_reserve(1, sq, res_sq));
+    if (res_fr == objects::kNoObjectId || res_sq == objects::kNoObjectId) return;
+    const size_t sfx_before = b->records().hyperspace_sfx().size();
+    const uint32_t ends_before = b->stats().fleet_arrival_ends;
+    const size_t units_before = b->units().size();
+    SimRng rng(99);
+    CHECK(b->order_reinforce(*tm, 1, res_fr, -1200.0f, 300.0f, rng) == commands::RejectReason::None);
+    CHECK(b->order_reinforce(*tm, 1, res_sq, -1200.0f, -300.0f, rng) == commands::RejectReason::None);
+    // Find the newly spawned frigate and fighters.
+    objects::ObjectId ship_id = objects::kNoObjectId;
+    std::vector<objects::ObjectId> fighter_ids;
+    for (size_t k = units_before; k < b->units().size(); ++k) {
+        const TacticalBattle::Unit& u = b->units()[k];
+        if (u.type == fr) ship_id = u.id;
+        if (u.type == tie) fighter_ids.push_back(u.id);
+    }
+    CHECK(ship_id != objects::kNoObjectId && !fighter_ids.empty());
+    auto is_invuln = [&](objects::ObjectId id) { return (b->combat().flags(id) & tc::kUnitInvulnerable) != 0; };
+    // Frame 0 (right after deploy): no premature Arrive SFX, ship hidden and invulnerable, container arrival record present.
+    CHECK(b->records().hyperspace_sfx().size() == sfx_before);
+    CHECK(b->arrival_hidden(ship_id));
+    CHECK(is_invuln(ship_id));
+    bool has_container_rec = false;
+    for (const TacticalBattle::ArrivalRec& r : b->arrivals())
+        if (r.container != 0xFFFFFFFFu) has_container_rec = true;
+    CHECK(has_container_rec);
+    // Tick through arrival: track ship SFX frame, fighter SFX frame, and invulnerability clear frame.
+    uint32_t ship_sfx_count = 0, fighter_sfx_count = 0;
+    int32_t ship_sfx_timer = -1, fighter_sfx_timer = -1;
+    bool invuln_at_34 = false, invuln_at_35 = true, hidden_at_34 = false, hidden_at_35 = true;
+    size_t sfx_cursor = sfx_before;
+    for (int step = 1; step <= 160; ++step) {
+        host.tick_once();
+        const auto sfx = b->records().hyperspace_sfx();
+        for (; sfx_cursor < sfx.size(); ++sfx_cursor) {
+            if (sfx[sfx_cursor].kind != TacticalBattle::HyperspaceSfx::Kind::Arrive) continue;
+            if (sfx[sfx_cursor].id == ship_id) {
+                ++ship_sfx_count;
+                ship_sfx_timer = step;
+            } else if (std::find(fighter_ids.begin(), fighter_ids.end(), sfx[sfx_cursor].id) != fighter_ids.end()) {
+                ++fighter_sfx_count;
+                fighter_sfx_timer = step;
+            }
+        }
+        if (step == 34) {
+            invuln_at_34 = is_invuln(ship_id);
+            hidden_at_34 = b->arrival_hidden(ship_id);
+        }
+        if (step == 35) {
+            invuln_at_35 = is_invuln(ship_id);
+            hidden_at_35 = b->arrival_hidden(ship_id);
+        }
+        if (b->arrivals_pending() == 0) break;
+    }
+    CHECK(invuln_at_34 && hidden_at_34);
+    CHECK(!invuln_at_35 && !hidden_at_35);
+    CHECK(ship_sfx_count == 1 && ship_sfx_timer == 35);
+    CHECK(fighter_sfx_count == fighter_ids.size() && fighter_sfx_timer == 45);
+    CHECK(b->arrivals_pending() == 0);
+    CHECK(b->stats().fleet_arrival_ends == ends_before + 2);  // the ship + the fighter squadron container
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_fighter_tests";
@@ -1655,6 +1815,8 @@ int main(int argc, char** argv) {
     test_hangar_launch_presentation();
     std::printf("trl2 t06: hangar gates of the battle planet (Corruption_Bribery owner faction, Planet_Restricted_Unit_Types)\n");
     test_hangar_planet_gates();
+    std::printf("#1547: space reinforcement drop-in parity (invulnerability, SFX timing, squadron composition)\n");
+    test_space_reinforce_drop_in();
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

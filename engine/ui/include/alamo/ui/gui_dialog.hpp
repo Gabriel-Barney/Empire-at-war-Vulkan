@@ -498,6 +498,7 @@ private:
     bool slider_drag_ = false;
     bool slider_thumb_ = false;  // #576: the slider press was on its thumb (retail's drag flag +0x90)
     int8_t slider_step_ = 0;     // #1035: the slider press was on its minus (-1) or plus (+1) button
+    double slider_repeat_at_ = 0.0;  // #1545: next repeat time while holding a slider step button
     ScrollPart scroll_part_ = ScrollPart::None;  // scroll bar part held (press_dialog_ / press_control_)
     double scroll_repeat_at_ = 0.0;
     float scroll_grab_ = 0.0f;                   // thumb drag: cursor distance below the thumb's top edge
