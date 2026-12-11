@@ -2697,6 +2697,10 @@ void test_tactical_stage2() {
     hud.build(fr, units, types);
     const TacticalHudStats& st = hud.stats();
     CHECK2(st.panel_slots == 2 && st.ability_buttons == 2 && st.queue_entries == 1 && st.reinforcements == 1 && st.radar_events == 1);
+    {  // a build-queue stack reads its bare count; the reinforcement pad's L"x%d" (#1483) is not the queue's
+        const ButtonRuntime* q0 = hud.buttons().find_state(static_cast<uint32_t>(t.find("tqueue00")));
+        CHECK2(q0 && q0->text == U"2");
+    }
     CHECK2(st.buttons >= 2);  // b_retreat, b_option_t (b_hidden_t stays hidden)
     CHECK2(st.radar_blips == 3 && st.radar_icons == 0 && hud.radar_models().empty());  // no settings: the ring stand-in
     {  // Radar_Icon_Name per type, Is_Visible_On_Enemy_Radar, radar event models (legacy docs/re/UI.md §1.7)
