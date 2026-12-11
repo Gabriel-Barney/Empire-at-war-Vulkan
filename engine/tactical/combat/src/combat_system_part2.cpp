@@ -30,15 +30,15 @@ bool CombatSystem::fire_hardpoint(Unit& u, Hardpoint& h, uint32_t frame, SimRng&
     if (hooks_ && !hooks_->fire_gate(u.id, &hd, proj, dscale)) return false;
     if (hooks_ && !hooks_->shot_allowed(u.id, t.id, thp, proj)) return false;
     if (proj < 0 || static_cast<size_t>(proj) >= data_->projectiles.size()) return false;
+    // turret pre-check (§2.9 Q2 step 2): the barrel (the turret pose) within Fire_Cone_Width (full angle) of the
+    //    target object's position; a turret still turning does not fire (tested before animated bone sampling).
+    if (hd.turret && hd.turret_model && !turret_on_target(u, h, t.pos)) return false;
     // fire bones: A, or the A-B midpoint (C and D never read)
     Vec3 a = local_to_world(u, hd.bone_a);
     Vec3 b = hd.has_bone_b ? local_to_world(u, hd.bone_b) : a;
     if (hooks_) hooks_->fire_bones(u.id, static_cast<uint32_t>(&h - &hps_[u.hp_begin]), a, b);  // S10-int: animated bones
     const Vec3 ref = hd.has_bone_b ? (a + b) * 0.5f : a;
     const float range = fire_range(hd.fire_range, mod_r(u, ModList::FireRange));
-    // turret pre-check (§2.9 Q2 step 2): the barrel (the turret pose) within Fire_Cone_Width (full angle) of the
-    //    target object's position; a turret still turning does not fire.
-    if (hd.turret && hd.turret_model && !turret_on_target(u, h, t.pos)) return false;
     // 3. aim point (§2.9 Q2 step 3): the target hardpoint's bone, else 0x383f70 (range + cone per candidate; none: no shot).
     Vec3 aim0;
     if (thp >= 0) {
@@ -394,7 +394,7 @@ void CombatSystem::turret_frame(const Unit& u, const HardpointDesc& hd, Vec3& o,
     z = Vec3{0.0f, 0.0f, 1.0f};
 }
 
-void CombatSystem::turret_slew(const Unit& u, Hardpoint& h) {
+void CombatSystem::turret_slew(const Unit& u, Hardpoint& h, ObjectId& main_cache_id, Vec3& main_cache_ap) {
     // HP_Update's turret step (TACTICAL_COMBAT §2.9 Q2 "Hardpoint turret slew") [H unless tagged]. Aim (0x383650): the
     // target when its aim point (0x398440: its closest live targetable hardpoint, else its position) passes the turret
     // cone, else the opportunity target (no cone test; retail's +0xa8 candidate before it is not modelled [M]); none: a
@@ -411,10 +411,13 @@ void CombatSystem::turret_slew(const Unit& u, Hardpoint& h) {
     } else {
         const Unit* opp = unit(h.opp_target);
         if (live(main)) {
-            const int32_t chp = main->hp_count > 0 ? closest_hardpoint(*main, u.pos, true) : -1;
-            const Vec3 ap = chp >= 0 ? hp_world(*main, data_->hardpoints[hps_[main->hp_begin + static_cast<uint32_t>(chp)].desc])
-                                     : main->pos;
-            if (in_cone(u, h, ap)) t = main;
+            if (main_cache_id != main->id) {
+                main_cache_id = main->id;
+                const int32_t chp = main->hp_count > 0 ? closest_hardpoint(*main, u.pos, true) : -1;
+                main_cache_ap = chp >= 0 ? hp_world(*main, data_->hardpoints[hps_[main->hp_begin + static_cast<uint32_t>(chp)].desc])
+                                         : main->pos;
+            }
+            if (in_cone(u, h, main_cache_ap)) t = main;
         }
         if (!t && live(opp)) t = opp;
     }
@@ -2351,6 +2354,7 @@ void CombatSystem::tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const
     }
     ALAMO_PROFILE_STEP(steps, "cmb.b2_upkeep");
     // C. target candidates (parallel, no draws)
+    if (!cfg_.parallel_units && opp_cands_.size() < n) opp_cands_.resize(n);
     {
         const RangeFn fn = [this](uint32_t b, uint32_t e) {
             QueryContext* c = acquire_ctx();
@@ -2364,6 +2368,7 @@ void CombatSystem::tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const
     //    S9 per-unit order (OBJECT_RUNTIME 4.4 behaviours, legacy docs/re/ABILITIES_HARDPOINTS.md 6.2): ability
     //    countdown (hook) -> burning -> targeting -> pending ability + special abilities (hook) ->
     //    hardpoints / weapons -> converted-unit decay.
+    unit_weapons_flags_.assign(n, 0);
     if (hooks_) hooks_->before_units(frame, rng);
     drop_clash_targets();  // s78n t06
     size_t next_team = 0;  // land_teams_ cursor (slot descending)
@@ -2424,8 +2429,80 @@ void CombatSystem::tick(uint32_t frame, const TreeSet& trees, SimRng& rng, const
             if (u.flags & kUnitDead) continue;
         }
         service_repairs(u, frame);  // OI abilities: hardpoint update 0x387010 -> repair 0x387170, before the weapons
-        if (!idle) update_weapons(u, frame, rng, suspended);
+        if (!idle) {
+            unit_weapons_flags_[k] = suspended ? uint8_t{2} : uint8_t{1};
+            if (cfg_.parallel_units) update_weapons_own(u, frame, rng, suspended);
+            else update_weapons(u, frame, rng, suspended);
+        }
         converted_decay(u, frame, rng);
+    }
+    ALAMO_PROFILE_STEP(steps, "cmb.d_serial");
+    if (cfg_.parallel_units) {
+        const uint32_t tick_seed = rng.next15() | (rng.next15() << 15);
+        if (pending_hp_fires_.size() < n) pending_hp_fires_.resize(n);
+        {
+            const RangeFn fn = [this, frame, tick_seed](uint32_t b, uint32_t e) {
+                QueryContext* ctx = acquire_ctx();
+                for (uint32_t i = b; i < e; ++i) {
+                    if (unit_weapons_flags_[i] == 0 || (units_[i].flags & kUnitDead)) {
+                        pending_hp_fires_[i].clear();
+                        continue;
+                    }
+                    update_weapons_hp_parallel(units_[i], i, frame, unit_weapons_flags_[i] == 2, tick_seed, *ctx);
+                }
+                release_ctx(ctx);
+            };
+            pf(n, 16, fn);
+        }
+        ALAMO_PROFILE_STEP(steps, "cmb.d_hp_par");
+        for (uint32_t k = n; k-- > 0;) {
+            if (pending_hp_fires_[k].empty()) continue;
+            Unit& u = units_[k];
+            if (u.flags & kUnitDead) continue;
+            for (const PendingHpFire& pf_item : pending_hp_fires_[k]) {
+                Hardpoint& h = hps_[u.hp_begin + pf_item.hp_index];
+                uint64_t x = (static_cast<uint64_t>(tick_seed ^ 0x5A5A5A5Au) << 32) ^
+                             (static_cast<uint64_t>(frame) * 0x9E3779B97F4A7C15ull) ^
+                             (static_cast<uint64_t>(static_cast<uint32_t>(u.id)) * 0xBF58476D1CE4E5B9ull) ^
+                             (static_cast<uint64_t>(pf_item.hp_index) * 0x94D049BB133111EBull);
+                x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+                x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+                SimRng shot_rng(static_cast<uint32_t>(x ^ (x >> 31)));
+                if (!pf_item.opp) {
+                    if (!fire_hardpoint(u, h, frame, shot_rng)) {
+                        const HardpointDesc& hd = data_->hardpoints[h.desc];
+                        const bool hp_idle = !live(unit(h.target));
+                        if (cfg_.opportunity_fire && opportunity_allowed(u, hd, hp_idle))
+                            opportunity_fire(u, h, k, pf_item.hp_index, frame, shot_rng);
+                    }
+                } else {
+                    const ObjectId save_t = h.target;
+                    const int32_t save_hp = h.target_hp;
+                    h.target = h.opp_target;
+                    h.target_hp = h.opp_hp;
+                    (void)fire_hardpoint(u, h, frame, shot_rng);
+                    h.target = save_t;
+                    h.target_hp = save_hp;
+                }
+            }
+        }
+    } else {
+        // r1b t10: turret slew is read-only on other units and has no RNG draws, so it runs in parallel across all units.
+        const RangeFn fn = [this](uint32_t b, uint32_t e) {
+            for (uint32_t i = b; i < e; ++i) {
+                if (unit_weapons_flags_[i] == 0) continue;
+                Unit& u = units_[i];
+                if (u.flags & kUnitDead || u.hp_count == 0) continue;
+                ObjectId main_cache_id = kNoObject;
+                Vec3 main_cache_ap{};
+                for (uint32_t hi = 0; hi < u.hp_count; ++hi) {
+                    Hardpoint& h = hps_[u.hp_begin + hi];
+                    const HardpointDesc& hd = data_->hardpoints[h.desc];
+                    if (hd.turret && hd.turret_model && !hp_out(h)) turret_slew(u, h, main_cache_id, main_cache_ap);
+                }
+            }
+        };
+        pf(n, 32, fn);
     }
     ALAMO_PROFILE_STEP(steps, "cmb.d_units");
     // E. projectile sweeps (parallel)

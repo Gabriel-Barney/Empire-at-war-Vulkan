@@ -183,6 +183,40 @@ uint32_t SpaceOccupancy::query_static(V2 a, V2 b, float radius) const {
     return bits;
 }
 
+void SpaceOccupancy::query_static_near(V2 p, float search_radius, ObjectId self, uint32_t mask,
+                                       std::vector<StaticObs>& out) const {
+    out.clear();
+    if (statics_.empty() || mask == 0) return;
+    const bool indexed = index_.valid && !index_.s_start.empty() && std::isfinite(p.x) && std::isfinite(p.y) &&
+                         std::isfinite(search_radius);
+    if (indexed) {
+        int32_t cx0 = 0, cy0 = 0, cx1 = -1, cy1 = -1;
+        index_cells({p.x - search_radius, p.y - search_radius}, {p.x + search_radius, p.y + search_radius}, cx0, cy0, cx1, cy1);
+        for (int32_t y = cy0; y <= cy1; ++y) {
+            const bool check_y = y > cy0;
+            const size_t row = static_cast<size_t>(y) * static_cast<size_t>(index_.nx);
+            for (int32_t x = cx0; x <= cx1; ++x) {
+                const bool check_x = x > cx0;
+                const size_t c = row + static_cast<size_t>(x);
+                const uint32_t k1 = index_.s_start[c + 1];
+                for (uint32_t k = index_.s_start[c]; k < k1; ++k) {
+                    const Index::StaticHot& s = index_.s_hot[k];
+                    if ((check_x && s.c0x != x) || (check_y && s.c0y != y)) continue;
+                    if (s.id == self || (s.bits & mask) == 0) continue;
+                    const float rr = search_radius + s.r;
+                    if (length_sq(p - s.c) < rr * rr) out.push_back(StaticObs{s.id, s.c, s.r});
+                }
+            }
+        }
+        return;
+    }
+    for (const auto& [id, s] : statics_) {
+        if (id == self || (s.bits & mask) == 0) continue;
+        const float rr = search_radius + s.r;
+        if (length_sq(p - s.c) < rr * rr) out.push_back(StaticObs{id, s.c, s.r});
+    }
+}
+
 void SpaceOccupancy::rasterize_static(V2 origin, float cell, int32_t W, int32_t H, float inflate, uint32_t mask, int32_t si,
                                       int32_t gi, std::vector<uint8_t>& blocked) const {
     const float inv_cell = 1.0f / cell;
@@ -218,7 +252,6 @@ constexpr float kCullMargin = 16.0f;
 constexpr float kMinIndexCell = 128.0f;
 // limit: dynamic spatial index cells per axis; cell size grows with the extent
 constexpr int32_t kMaxIndexCells = 128;  // per axis
-constexpr size_t kMaxGridPieces = size_t{1} << 30;  // limit: guard PieceHot packs a piece index in 30 bits
 
 void SpaceOccupancy::index_cells(V2 lo, V2 hi, int32_t& x0, int32_t& y0, int32_t& x1, int32_t& y1) const {
     const Index& g = index_;
@@ -246,9 +279,10 @@ constexpr size_t track_layer_bucket(uint32_t layer) {
     }
 }
 
-void SpaceOccupancy::build_index(const ParallelFor* pf) {
-    if (index_.valid) return;
+void SpaceOccupancy::build_index(const ParallelFor* pf, float min_t) {
+    if (index_.valid && index_.min_t <= min_t) return;
     index_ = Index{};
+    index_.min_t = min_t;
     // Entry boxes, statics then tracks; a non-finite value anywhere keeps the full scan.
     std::vector<V2> lo, hi;
     lo.reserve(statics_.size() + tracks_.size());
@@ -317,27 +351,32 @@ void SpaceOccupancy::build_index(const ParallelFor* pf) {
         const auto& [sid, st] = statics_[e];
         g.s_hot[k] = Index::StaticHot{st.c, st.r, st.bits, sid, g.s_c0[e * 2], g.s_c0[e * 2 + 1]};
     }
-    std::array<std::vector<size_t>, kTrackLayerBuckets> layer_boxes;
     for (size_t i = 0; i < tracks_.size(); ++i) {
         const auto& [id, t] = tracks_[i];
         const size_t lb = track_layer_bucket(t.layer);
-        layer_boxes[lb].push_back(statics_.size() + i);
         g.t_layers[lb].cull.push_back(TrackCull{id, t.layer, static_cast<uint32_t>(i), t.r, t.lo, t.hi});
     }
-    // The layer grids are independent (each reads the boxes and tracks, writes only its own grid): built one per task.
-    // The piece boxes go to per-layer arrays (`lo` / `hi` hold the statics' and tracks').
+    // The layer grids are independent (each reads the tracks, writes only its own grid): built one per task.
+    // Static (stationary) pieces and moving pieces go into separate inline cell arrays (no indirection on query).
     auto build_layer = [&](size_t lb) {
-        fill_indices(layer_boxes[lb], g.t_layers[lb].start, g.t_layers[lb].items, g.t_layers[lb].c0);
         TrackLayerGrid& lg = g.t_layers[lb];
-        std::vector<V2> plo, phi;
-        std::vector<size_t> boxes;
+        std::vector<StaticPieceHot> sp_src;
+        std::vector<V2> splo, sphi;
+        std::vector<MovingPieceHot> mp_src;
+        std::vector<V2> mplo, mphi;
         {
-            size_t total = 0;  // the pieces below, so the arrays grow once
-            for (size_t e = 0; e < lg.cull.size(); ++e) total += tracks_[lg.cull[e].track_idx].second.wps.size() + 1;
-            lg.pieces.reserve(total);
-            plo.reserve(total);
-            phi.reserve(total);
-            boxes.reserve(total);
+            size_t total_s = 0, total_m = 0;
+            for (size_t e = 0; e < lg.cull.size(); ++e) {
+                const size_t n = tracks_[lg.cull[e].track_idx].second.wps.size();
+                total_s += 2;
+                total_m += n > 0 ? n - 1 : 0;
+            }
+            sp_src.reserve(total_s);
+            splo.reserve(total_s);
+            sphi.reserve(total_s);
+            mp_src.reserve(total_m);
+            mplo.reserve(total_m);
+            mphi.reserve(total_m);
         }
         for (size_t e = 0; e < lg.cull.size(); ++e) {
             const Track& t = tracks_[lg.cull[e].track_idx].second;
@@ -346,41 +385,76 @@ void SpaceOccupancy::build_index(const ParallelFor* pf) {
                 lg.whole.push_back(static_cast<uint32_t>(e));
                 continue;
             }
+            const ObjectId tid = lg.cull[e].id;
             const float m = t.r + kCullMargin;
             for (size_t i = 0; i <= n; ++i) {
                 const Piece& pc = t.pieces[i];
-                const V2 wa = t.wps[i == 0 ? 0 : i - 1].pos, wb = t.wps[i == n ? n - 1 : i].pos;
-                const V2 blo{std::min(wa.x, wb.x), std::min(wa.y, wb.y)}, bhi{std::max(wa.x, wb.x), std::max(wa.y, wb.y)};
-                lg.pieces.push_back(PieceCull{blo, bhi, pc.ps, pc.pe, pc.p0, pc.pv, t.r, pc.bit, lg.cull[e].id, t.layer, pc.seg});
-                boxes.push_back(plo.size());
-                plo.push_back({blo.x - m, blo.y - m});
-                phi.push_back({bhi.x + m, bhi.y + m});
+                if (pc.pe < min_t) continue;  // ended before any query this index will serve
+                if (pc.bit == kSpaceStatic) {
+                    sp_src.push_back(StaticPieceHot{pc.pe, pc.ps, pc.p0, t.r, tid, 0u, t.layer});
+                    splo.push_back({pc.p0.x - m, pc.p0.y - m});
+                    sphi.push_back({pc.p0.x + m, pc.p0.y + m});
+                } else {
+                    const V2 wa = t.wps[i == 0 ? 0 : i - 1].pos, wb = t.wps[i == n ? n - 1 : i].pos;
+                    const V2 blo{std::min(wa.x, wb.x), std::min(wa.y, wb.y)}, bhi{std::max(wa.x, wb.x), std::max(wa.y, wb.y)};
+                    mp_src.push_back(MovingPieceHot{pc.pe, pc.ps, pc.p0, pc.pv, blo, bhi, t.r, tid, 0u, t.layer});
+                    mplo.push_back({blo.x - m, blo.y - m});
+                    mphi.push_back({bhi.x + m, bhi.y + m});
+                }
             }
         }
-        if (lg.pieces.size() >= kMaxGridPieces) {  // the packed index would not fit: every track is walked whole
-            lg.pieces.clear();
-            lg.whole.clear();
-            for (size_t e = 0; e < lg.cull.size(); ++e) lg.whole.push_back(static_cast<uint32_t>(e));
-            return;
-        }
-        fill_boxes(boxes, plo, phi, lg.p_start, lg.p_items, lg.p_c0);
-        lg.p_hot.resize(lg.p_items.size());
+        auto scatter = [&](auto& src, const std::vector<V2>& blo, const std::vector<V2>& bhi,
+                           std::vector<uint32_t>& start, auto& hot) {
+            const size_t count = src.size();
+            if (count == 0) return;
+            start.assign(cells + 1, 0);
+            std::vector<uint32_t> at;
+            for (int pass = 0; pass < 2; ++pass) {
+                if (pass == 1) {
+                    for (size_t c = 0; c < cells; ++c) start[c + 1] += start[c];
+                    hot.resize(start[cells]);
+                    at.assign(start.begin(), start.end() - 1);
+                }
+                for (size_t e = 0; e < count; ++e) {
+                    int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+                    index_cells(blo[e], bhi[e], x0, y0, x1, y1);
+                    if (pass == 0) {
+                        src[e].c0 = static_cast<uint32_t>(x0) | (static_cast<uint32_t>(y0) << 16);
+                        for (int32_t y = y0; y <= y1; ++y)
+                            for (int32_t x = x0; x <= x1; ++x)
+                                ++start[static_cast<size_t>(y) * static_cast<size_t>(g.nx) + static_cast<size_t>(x) + 1];
+                    } else {
+                        const auto& item = src[e];
+                        for (int32_t y = y0; y <= y1; ++y)
+                            for (int32_t x = x0; x <= x1; ++x)
+                                hot[at[static_cast<size_t>(y) * static_cast<size_t>(g.nx) + static_cast<size_t>(x)]++] = item;
+                    }
+                }
+            }
+        };
+        scatter(sp_src, splo, sphi, lg.sp_start, lg.sp_hot);
+        scatter(mp_src, mplo, mphi, lg.mp_start, lg.mp_hot);
     };
-    // each cell's pieces latest-ending first, with their times and bit beside the index: a query walks a cell until the
-    // first piece that ended before its window (every later one did too). Each cell is its own (a total order: the
-    // piece index breaks ties), so the cells of every layer are shared across the workers after the layers are built.
+    // each cell's pieces earliest-starting first: a query walks a cell until the first piece that starts after its
+    // window (every later one starts after t1 too). Each cell is independent, so cells across all layers sort in parallel.
     const auto hot_cell = [&](size_t lb, size_t c) {
         TrackLayerGrid& lg = g.t_layers[lb];
-        if (lg.p_start.empty()) return;
-        const uint32_t k0 = lg.p_start[c], k1 = lg.p_start[c + 1];
-        for (uint32_t k = k0; k < k1; ++k) {
-            const uint32_t e = lg.p_items[k];
-            const PieceCull& pc = lg.pieces[e];
-            lg.p_hot[k] = PieceHot{pc.pe, pc.ps, e << 2 | pc.bit,
-                                   static_cast<uint32_t>(lg.p_c0[e * 2]) | static_cast<uint32_t>(lg.p_c0[e * 2 + 1]) << 16};
+        if (!lg.sp_start.empty()) {
+            const uint32_t k0 = lg.sp_start[c], k1 = lg.sp_start[c + 1];
+            if (k1 - k0 > 1) {
+                std::sort(lg.sp_hot.begin() + k0, lg.sp_hot.begin() + k1, [](const StaticPieceHot& x, const StaticPieceHot& y) {
+                    return x.ps < y.ps || (x.ps == y.ps && (x.id < y.id || (x.id == y.id && x.pe > y.pe)));
+                });
+            }
         }
-        std::sort(lg.p_hot.begin() + k0, lg.p_hot.begin() + k1,
-                  [](const PieceHot& x, const PieceHot& y) { return x.pe > y.pe || (x.pe == y.pe && x.eb < y.eb); });
+        if (!lg.mp_start.empty()) {
+            const uint32_t k0 = lg.mp_start[c], k1 = lg.mp_start[c + 1];
+            if (k1 - k0 > 1) {
+                std::sort(lg.mp_hot.begin() + k0, lg.mp_hot.begin() + k1, [](const MovingPieceHot& x, const MovingPieceHot& y) {
+                    return x.ps < y.ps || (x.ps == y.ps && (x.id < y.id || (x.id == y.id && x.pe > y.pe)));
+                });
+            }
+        }
     };
     const size_t units = kTrackLayerBuckets * cells;
     if (pf) {
@@ -413,21 +487,30 @@ uint32_t SpaceOccupancy::query_statics_only(V2 a, V2 b, float radius, ObjectId s
     }
     int32_t cx0 = 0, cy0 = 0, cx1 = -1, cy1 = -1;
     index_cells({qlo.x - radius, qlo.y - radius}, {qhi.x + radius, qhi.y + radius}, cx0, cy0, cx1, cy1);
-    for (int32_t y = cy0; y <= cy1; ++y)
+    const V2 ab = b - a;
+    const float l2 = length_sq(ab);
+    for (int32_t y = cy0; y <= cy1; ++y) {
+        const bool check_y = y > cy0;
+        const size_t row = static_cast<size_t>(y) * static_cast<size_t>(index_.nx);
         for (int32_t x = cx0; x <= cx1; ++x) {
-            const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
-            for (uint32_t k = index_.s_start[c]; k < index_.s_start[c + 1]; ++k) {
+            const bool check_x = x > cx0;
+            const size_t c = row + static_cast<size_t>(x);
+            const uint32_t k1 = index_.s_start[c + 1];
+            for (uint32_t k = index_.s_start[c]; k < k1; ++k) {
                 const Index::StaticHot& s = index_.s_hot[k];
-                if (x == std::max(s.c0x, cx0) && y == std::max(s.c0y, cy0)) {
-                    if (s.id == self || (s.bits & want) == 0) continue;
-                    const float rr = radius + s.r;
-                    if (seg_point_dist_sq(a, b, s.c) < rr * rr) {
-                        bits |= s.bits;
-                        if ((bits & stop) != 0) return bits;
-                    }
+                if ((check_x && s.c0x != x) || (check_y && s.c0y != y)) continue;
+                if (s.id == self || (s.bits & want) == 0) continue;
+                const float rr = radius + s.r;
+                if (qlo.x - s.c.x > rr || s.c.x - qhi.x > rr || qlo.y - s.c.y > rr || s.c.y - qhi.y > rr) continue;
+                float t = l2 > 0.0f ? dot(s.c - a, ab) / l2 : 0.0f;
+                t = std::clamp(t, 0.0f, 1.0f);
+                if (length_sq(a + ab * t - s.c) < rr * rr) {
+                    bits |= s.bits;
+                    if ((bits & stop) != 0) return bits;
                 }
             }
         }
+    }
     return bits;
 }
 
@@ -446,8 +529,8 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
     const float qdt = t1 - t0;
     const V2 qv = qdt > 0.0f ? (b - a) * (1.0f / qdt) : V2{};
     auto q_at = [&](float u) { return qdt > 0.0f ? a + qv * (u - t0) : a; };
-    const bool indexed = index_.valid && std::isfinite(qlo.x) && std::isfinite(qlo.y) && std::isfinite(qhi.x) &&
-                         std::isfinite(qhi.y) && std::isfinite(radius);
+    const bool indexed = index_.valid && t0 >= index_.min_t && std::isfinite(qlo.x) && std::isfinite(qlo.y) &&
+                         std::isfinite(qhi.x) && std::isfinite(qhi.y) && std::isfinite(radius);
     if (!indexed) {
         for (const auto& [id, tr] : tracks_) {
             if (done()) break;
@@ -474,39 +557,93 @@ uint32_t SpaceOccupancy::query_tracks_only(V2 a, V2 b, float t0, float t1, float
     }
     int32_t cx0 = 0, cy0 = 0, cx1 = -1, cy1 = -1;
     index_cells({qlo.x - radius, qlo.y - radius}, {qhi.x + radius, qhi.y + radius}, cx0, cy0, cx1, cy1);
-    // The pieces a query tests are those of the tracks passing the track box cull with pe >= t0 and ps <= t1 (a sorted
-    // track's walk skips the past ones and stops at the first future one). The piece grid visits each such piece of a
-    // sorted track once, with the same test; a piece box failing the cull means the track box (which holds it) is the
-    // only one that passes, and no point of that piece lies within reach. The result is an OR of bits either way.
+    const float qv_len_sq = length_sq(qv);
+    // Static (stationary) pieces are checked first (smaller, inline, and often settle the query immediately so moving
+    // pieces are skipped entirely). Moving pieces run only if kSpaceMoving is still wanted.
     auto visit_layer = [&](size_t lb) {
         const TrackLayerGrid& lg = index_.t_layers[lb];
         if (lg.cull.empty() || done()) return;
-        if (!lg.p_start.empty())
-            for (int32_t y = cy0; y <= cy1; ++y)
-                for (int32_t x = cx0; x <= cx1; ++x) {
-                    const size_t c = static_cast<size_t>(y) * static_cast<size_t>(index_.nx) + static_cast<size_t>(x);
-                    for (uint32_t k = lg.p_start[c]; k < lg.p_start[c + 1]; ++k) {
-                        const PieceHot& h = lg.p_hot[k];
-                        if (h.pe < t0) break;  // latest-ending first: the rest ended before the window too
-                        if (h.ps > t1 || ((bits | ~want) & h.eb & 3u) != 0) continue;
-                        if (x != std::max(static_cast<int32_t>(h.c0 & 0xFFFFu), cx0) || y != std::max(static_cast<int32_t>(h.c0 >> 16), cy0))
-                            continue;
-                        const uint32_t e = h.eb >> 2;
-                        const PieceCull& p = lg.pieces[e];
-                        if (p.id == self || (lb == 5 && (p.layer & layer) == 0)) continue;
-                        const float rr = radius + p.r;
-                        const float reach = rr + kCullMargin;
-                        if (qlo.x - p.hi.x > reach || p.lo.x - qhi.x > reach || qlo.y - p.hi.y > reach || p.lo.y - qhi.y > reach) continue;
-                        const float u0 = std::max(t0, p.ps), u1 = std::min(t1, p.pe);
-                        if (u0 > u1) continue;
-                        const V2 tp0 = p.seg ? p.p0 + p.pv * (u0 - p.ps) : p.p0;
-                        const V2 d0 = q_at(u0) - tp0;
-                        if (min_dist_sq(d0, qv - p.pv, u1 - u0) < rr * rr) {
-                            bits |= p.bit;
-                            if (done()) return;
+        if (((want & ~bits) & kSpaceStatic) != 0 && !lg.sp_start.empty()) {
+            const auto scan_static = [&]() -> bool {
+                for (int32_t y = cy0; y <= cy1; ++y) {
+                    const bool check_y = y > cy0;
+                    const uint32_t uy = static_cast<uint32_t>(y);
+                    const size_t row = static_cast<size_t>(y) * static_cast<size_t>(index_.nx);
+                    for (int32_t x = cx0; x <= cx1; ++x) {
+                        const bool check_x = x > cx0;
+                        const uint32_t ux = static_cast<uint32_t>(x);
+                        const size_t c = row + static_cast<size_t>(x);
+                        const uint32_t k1 = lg.sp_start[c + 1];
+                        for (uint32_t k = lg.sp_start[c]; k < k1; ++k) {
+                            const StaticPieceHot& h = lg.sp_hot[k];
+                            if (h.ps > t1) break;  // earliest-starting first: every later piece starts after t1
+                            if (h.pe < t0) continue;
+                            if ((check_x && (h.c0 & 0xFFFFu) != ux) || (check_y && (h.c0 >> 16) != uy)) continue;
+                            if (h.id == self || (lb == 5 && (h.layer & layer) == 0)) continue;
+                            const float rr = radius + h.r;
+                            const float reach = rr + kCullMargin;
+                            if (qlo.x - h.p0.x > reach || h.p0.x - qhi.x > reach || qlo.y - h.p0.y > reach || h.p0.y - qhi.y > reach)
+                                continue;
+                            float du;
+                            V2 d0;
+                            if (h.ps <= t0 && h.pe >= t1) {
+                                du = qdt;
+                                d0 = a - h.p0;
+                            } else {
+                                const float u0 = std::max(t0, h.ps), u1 = std::min(t1, h.pe);
+                                if (u0 > u1) continue;
+                                du = u1 - u0;
+                                d0 = q_at(u0) - h.p0;
+                            }
+                            float s = 0.0f;
+                            if (qv_len_sq > 0.0f && du > 0.0f) s = std::clamp(-dot(d0, qv) / qv_len_sq, 0.0f, du);
+                            if (length_sq(d0 + qv * s) < rr * rr) return true;
                         }
                     }
                 }
+                return false;
+            };
+            if (scan_static()) {
+                bits |= kSpaceStatic;
+                if (done()) return;
+            }
+        }
+        if (((want & ~bits) & kSpaceMoving) != 0 && !lg.mp_start.empty()) {
+            const auto scan_moving = [&]() -> bool {
+                for (int32_t y = cy0; y <= cy1; ++y) {
+                    const bool check_y = y > cy0;
+                    const uint32_t uy = static_cast<uint32_t>(y);
+                    const size_t row = static_cast<size_t>(y) * static_cast<size_t>(index_.nx);
+                    for (int32_t x = cx0; x <= cx1; ++x) {
+                        const bool check_x = x > cx0;
+                        const uint32_t ux = static_cast<uint32_t>(x);
+                        const size_t c = row + static_cast<size_t>(x);
+                        const uint32_t k1 = lg.mp_start[c + 1];
+                        for (uint32_t k = lg.mp_start[c]; k < k1; ++k) {
+                            const MovingPieceHot& h = lg.mp_hot[k];
+                            if (h.ps > t1) break;  // earliest-starting first: every later piece starts after t1
+                            if (h.pe < t0) continue;
+                            if ((check_x && (h.c0 & 0xFFFFu) != ux) || (check_y && (h.c0 >> 16) != uy)) continue;
+                            if (h.id == self || (lb == 5 && (h.layer & layer) == 0)) continue;
+                            const float rr = radius + h.r;
+                            const float reach = rr + kCullMargin;
+                            if (qlo.x - h.hi.x > reach || h.lo.x - qhi.x > reach || qlo.y - h.hi.y > reach || h.lo.y - qhi.y > reach)
+                                continue;
+                            const float u0 = std::max(t0, h.ps), u1 = std::min(t1, h.pe);
+                            if (u0 > u1) continue;
+                            const V2 tp0 = h.p0 + h.pv * (u0 - h.ps);
+                            const V2 d0 = q_at(u0) - tp0;
+                            if (min_dist_sq(d0, qv - h.pv, u1 - u0) < rr * rr) return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            if (scan_moving()) {
+                bits |= kSpaceMoving;
+                if (done()) return;
+            }
+        }
         for (const uint32_t e : lg.whole) {
             const TrackCull& tc = lg.cull[e];
             if (tc.id == self || (lb == 5 && (tc.layer & layer) == 0)) continue;
@@ -624,8 +761,11 @@ void SpaceScratch::VisitTable::next_gen() {
 }
 
 void SpaceScratch::VisitTable::clear(size_t expected) {
+    // Cap initial active size to 16384 slots (256 KB, L2-resident) so retries with huge budgets don't thrash cache
+    // when they visit fewer states; grow() still expands seamlessly if needed.
+    const size_t target = std::min<size_t>(expected * 2, 16384u);
     size_t cap = 64;
-    while (cap < expected * 2) cap *= 2;
+    while (cap < target) cap *= 2;
     count_ = 0;
     n_ = cap;
     shift_ = 64u - static_cast<uint32_t>(std::countr_zero(cap));
@@ -645,6 +785,29 @@ SpaceScratch::Visit* SpaceScratch::VisitTable::find(uint64_t key) {
         if (sl.v.gen != gen_) return nullptr;
         if (sl.key == key) return &sl.v;
     }
+}
+
+SpaceScratch::VisitTable::Probe SpaceScratch::VisitTable::probe(uint64_t key) {
+    if (n_ == 0) return {nullptr, 0};
+    const size_t mask = n_ - 1;
+    for (size_t i = slot_of(key);; i = (i + 1) & mask) {
+        Slot& sl = slots_[i];
+        if (sl.v.gen != gen_) return {nullptr, i};
+        if (sl.key == key) return {&sl.v, i};
+    }
+}
+
+void SpaceScratch::VisitTable::insert_at(size_t slot, uint64_t key, Visit v) {
+    if (n_ == 0 || (count_ + 1) * 2 > n_) {
+        emplace(key, v);
+        return;
+    }
+    Slot& sl = slots_[slot];
+    sl.key = key;
+    sl.v.g = v.g;
+    sl.v.closed = v.closed;
+    sl.v.gen = gen_;
+    ++count_;
 }
 
 void SpaceScratch::VisitTable::emplace(uint64_t key, Visit v) {
@@ -731,6 +894,8 @@ struct Search {
     float wait_speed = 0.0f;
     float sagitta = 0.0f;
     float far_from_start = 0.0f;
+    float far_from_start_sq = 0.0f;
+    float far_out_sq = 0.0f;
     bool endpoints_inside = true;
     int32_t gcx = 0, gcy = 0;
     float dist0 = 0.0f;
@@ -765,12 +930,13 @@ struct Search {
     float motion_factor_r(V2 a, V2 b, float t0, float t1, uint8_t op, float inflate) const {
         float f = 1.0f;
         const bool outside = !occ.inside_box(b);
+        const float dist_start_sq = length_sq(b - req.start);
         if (outside) {
             if (rejects_on_hit(op)) return -1.0f;
-            if (endpoints_inside && distance(b, req.start) > far_from_start + 100.0f) return -1.0f;
+            if (endpoints_inside && dist_start_sq > far_out_sq) return -1.0f;
         }
         const bool use_static = (tp.mask & 0x3Eu) != 0;
-        const bool far = distance(b, req.start) > far_from_start;
+        const bool far = dist_start_sq > far_from_start_sq;
         // mcx4 t11 (MOVEMENT §2.2 obstacle test item 1): the static test is offset by SpaceStaticObstacleAvoidanceBonusDistance
         uint32_t bits = 0;
         if (use_static) {
@@ -821,7 +987,8 @@ struct Search {
         if (pushes >= tp.budget) return;
         const float wh = wrap_deg(heading);
         const uint64_t key = vkey(cell(pos.x, req.start.x), cell(pos.y, req.start.y), bucket(wh));
-        SpaceScratch::Visit* it = sc.visited.find(key);
+        const SpaceScratch::VisitTable::Probe pr = sc.visited.probe(key);
+        SpaceScratch::Visit* const it = pr.visit;
         if (it && it->closed && !reexpand_op(op)) return;
         if (it && min_mult_factor > 0.0f && parent.g + dt * min_mult_factor > it->g) return;
         const float mult = mult_of();
@@ -851,7 +1018,7 @@ struct Search {
                 it->g = n.g;
             }
         } else {
-            sc.visited.emplace(key, SpaceScratch::Visit{n.g, false});
+            sc.visited.insert_at(pr.slot, key, SpaceScratch::Visit{n.g, false});
         }
         const float h = hval(pos, n.heading);
         sc.nodes.push_back(n);
@@ -1081,6 +1248,8 @@ struct Search {
         wait_speed = speed * k.wait_operator_speed_coefficient;
         sagitta = R * (1.0f - dmath::cos(step_deg * 0.5f * kDegToRad));
         far_from_start = req.radius * k.occupation_radius_coefficient_space + R;
+        far_from_start_sq = far_from_start * far_from_start;
+        far_out_sq = (far_from_start + 100.0f) * (far_from_start + 100.0f);
         endpoints_inside = occ.inside_box(req.start) && occ.inside_box(req.goal);
         gcx = cell(req.goal.x, req.start.x);
         gcy = cell(req.goal.y, req.start.y);
@@ -1132,6 +1301,8 @@ struct Search {
             }
         }
 
+        const float arc_L = R * step_deg * kDegToRad;
+        const float arc_dt = arc_L / speed;
         bool first = true;
         int32_t found = -1;
         uint32_t polls = 0;
@@ -1201,11 +1372,9 @@ struct Search {
                 V2 np;
                 float nh;
                 arc(n.pos, n.heading, side == 0 ? step_deg : -step_deg, np, nh);
-                const float L = R * step_deg * kDegToRad;
-                const float dt = L / speed;
                 const float m = 1.0f + 0.5f / std::max(1.0f, dg / 400.0f);
-                push(n, ni, np, nh, dt, L,
-                     [&] { return m * motion_factor(n.pos, np, n.time, n.time + dt, static_cast<uint8_t>(2 + side)); },
+                push(n, ni, np, nh, arc_dt, arc_L,
+                     [&] { return m * motion_factor(n.pos, np, n.time, n.time + arc_dt, static_cast<uint8_t>(2 + side)); },
                      static_cast<uint8_t>(2 + side), speed, m * min_obs_factor);
             }
             // op 4: straight to the goal, after op 1
@@ -1322,7 +1491,8 @@ void straight_path(const SpaceRequest& req, float speed, std::vector<SpaceWaypoi
 // goal cells always open), string-pulled with static segment tests, flown as straight legs with
 // turn-in-place corners (zero-length Hermite segments), so the ship never crosses a static entry
 // the grid saw. False when the box is missing / too large or no route exists.
-bool static_route(const SpaceOccupancy& occ, const SpaceRequest& req, float speed, std::vector<SpaceWaypoint>& out) {
+bool static_route(const SpaceOccupancy& occ, const SpaceRequest& req, float speed, SpaceScratch::StaticRouteScratch& sr,
+                  std::vector<SpaceWaypoint>& out) {
     if (!occ.has_box()) return false;
     const float c = 100.0f;
     const V2 mn = occ.box_min();
@@ -1337,85 +1507,101 @@ bool static_route(const SpaceOccupancy& occ, const SpaceRequest& req, float spee
     auto centre = [&](int32_t i) { return V2{mn.x + static_cast<float>(i % W) * c, mn.y + static_cast<float>(i / W) * c}; };
     const int32_t si = cell_of(req.start), gi = cell_of(req.goal);
     const float inflate = req.radius + c * 0.7072f;
-    std::vector<uint8_t> blocked(static_cast<size_t>(W) * static_cast<size_t>(H), 0);
-    occ.rasterize_static(mn, c, W, H, inflate, req.mask, si, gi, blocked);
-    std::vector<float> g(blocked.size(), 3.0e38f);
-    std::vector<int32_t> parent(blocked.size(), -1);
-    std::vector<uint8_t> closed(blocked.size(), 0);
-    RetailHeap<int32_t> heap;
+    const size_t total = static_cast<size_t>(W) * static_cast<size_t>(H);
+    sr.blocked.assign(total, 0);
+    occ.rasterize_static(mn, c, W, H, inflate, req.mask, si, gi, sr.blocked);
+    if (sr.g.size() < total) {
+        sr.g.resize(total);
+        sr.parent.resize(total);
+        sr.seen_gen.assign(total, 0);
+        sr.closed_gen.assign(total, 0);
+        sr.gen = 1;
+    } else if (++sr.gen == 0) {
+        std::fill(sr.seen_gen.begin(), sr.seen_gen.end(), 0u);
+        std::fill(sr.closed_gen.begin(), sr.closed_gen.end(), 0u);
+        sr.gen = 1;
+    }
+    const uint32_t gen = sr.gen;
+    sr.heap.clear();
     const V2 gp = centre(gi);
-    g[static_cast<size_t>(si)] = 0.0f;
-    heap.push(distance(centre(si), gp), si);
+    sr.g[static_cast<size_t>(si)] = 0.0f;
+    sr.parent[static_cast<size_t>(si)] = -1;
+    sr.seen_gen[static_cast<size_t>(si)] = gen;
+    sr.heap.push(distance(centre(si), gp), si);
     bool found = false;
-    while (!heap.empty()) {
-        const int32_t ci = heap.pop().value;
-        if (closed[static_cast<size_t>(ci)]) continue;
-        closed[static_cast<size_t>(ci)] = 1;
+    while (!sr.heap.empty()) {
+        const int32_t ci = sr.heap.pop().value;
+        if (sr.closed_gen[static_cast<size_t>(ci)] == gen) continue;
+        sr.closed_gen[static_cast<size_t>(ci)] = gen;
         if (ci == gi) {
             found = true;
             break;
         }
         const int32_t cx = ci % W, cy = ci / W;
+        const float cg = sr.g[static_cast<size_t>(ci)];
         for (int32_t dy = -1; dy <= 1; ++dy) {
             for (int32_t dx = -1; dx <= 1; ++dx) {
                 if (!dx && !dy) continue;
                 const int32_t nx = cx + dx, ny = cy + dy;
                 if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
                 const int32_t ni = ny * W + nx;
-                if (blocked[static_cast<size_t>(ni)] || closed[static_cast<size_t>(ni)]) continue;
-                if (dx && dy && (blocked[static_cast<size_t>(cy * W + nx)] || blocked[static_cast<size_t>(ny * W + cx)])) continue;
-                const float ng = g[static_cast<size_t>(ci)] + ((dx && dy) ? 1.41421356f : 1.0f) * c;
-                if (!(ng < g[static_cast<size_t>(ni)])) continue;
-                g[static_cast<size_t>(ni)] = ng;
-                parent[static_cast<size_t>(ni)] = ci;
-                heap.push(ng + distance(centre(ni), gp), ni);
+                const auto nidx = static_cast<size_t>(ni);
+                if (sr.blocked[nidx] || sr.closed_gen[nidx] == gen) continue;
+                if (dx && dy && (sr.blocked[static_cast<size_t>(cy * W + nx)] || sr.blocked[static_cast<size_t>(ny * W + cx)])) continue;
+                const float ng = cg + ((dx && dy) ? 1.41421356f : 1.0f) * c;
+                if (sr.seen_gen[nidx] == gen && !(ng < sr.g[nidx])) continue;
+                sr.seen_gen[nidx] = gen;
+                sr.g[nidx] = ng;
+                sr.parent[nidx] = ci;
+                sr.heap.push(ng + distance(centre(ni), gp), ni);
             }
         }
     }
     if (!found) return false;
-    std::vector<V2> pts;
-    for (int32_t i = gi; i >= 0; i = parent[static_cast<size_t>(i)]) {
-        pts.push_back(centre(i));
+    sr.pts.clear();
+    for (int32_t i = gi; i >= 0; i = sr.parent[static_cast<size_t>(i)]) {
+        sr.pts.push_back(centre(i));
         if (i == si) break;
     }
-    std::reverse(pts.begin(), pts.end());
-    pts.front() = req.start;
-    pts.back() = req.goal;
+    std::reverse(sr.pts.begin(), sr.pts.end());
+    sr.pts.front() = req.start;
+    sr.pts.back() = req.goal;
     // String pull with the static segment test.
-    std::vector<V2> pulled{pts.front()};
+    sr.pulled.clear();
+    sr.pulled.push_back(sr.pts.front());
     size_t i = 0;
-    while (i + 1 < pts.size()) {
+    while (i + 1 < sr.pts.size()) {
         size_t j = i + 1;
-        for (size_t k = pts.size() - 1; k > i + 1; --k) {
-            if ((occ.query_static(pts[i], pts[k], req.radius) & req.mask) == 0) {
+        for (size_t k = sr.pts.size() - 1; k > i + 1; --k) {
+            if ((occ.query_static(sr.pts[i], sr.pts[k], req.radius) & req.mask) == 0) {
                 j = k;
                 break;
             }
         }
-        pulled.push_back(pts[j]);
+        sr.pulled.push_back(sr.pts[j]);
         i = j;
     }
     out.clear();
     float t = 0.0f, heading = wrap_deg(req.start_heading);
     SpaceWaypoint w;
-    w.pos = pulled.front();
+    w.pos = sr.pulled.front();
     w.heading = heading;
     w.speed = speed;
     out.push_back(w);
-    for (size_t k = 1; k < pulled.size(); ++k) {
-        const V2 d = pulled[k] - pulled[k - 1];
+    for (size_t k = 1; k < sr.pulled.size(); ++k) {
+        const V2 d = sr.pulled[k] - sr.pulled[k - 1];
         if (!(length_sq(d) > 0.0f)) continue;
         const float h = heading_deg(d);
         const float turn = std::fabs(wrap_deg(h - heading));
         if (turn > 0.0f) {
             t += req.turn_rate > 0.0f ? turn / req.turn_rate : 0.0f;
-            w.pos = pulled[k - 1];
+            w.pos = sr.pulled[k - 1];
             w.heading = h;
             w.time = t;
             out.push_back(w);
         }
         t += length(d) / speed;
-        w.pos = pulled[k];
+        w.pos = sr.pulled[k];
         w.heading = h;
         w.time = t;
         out.push_back(w);
@@ -1609,7 +1795,7 @@ bool plan_space_path_retries(const SpaceOccupancy& occ, const MovementConstants&
     out.fallback = true;
     {
         ALAMO_PROFILE_SCOPE("space.static_route");
-        if (!static_route(occ, req, req.speed, out.wps)) straight_path(req, req.speed, out.wps);
+        if (!static_route(occ, req, req.speed, sc.sroute, out.wps)) straight_path(req, req.speed, out.wps);
     }
     return true;
 }
@@ -1620,6 +1806,131 @@ bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, cons
     plan_space_path_try1(occ, k, req, sc, out, st);
     if (st.done) return out.ok;
     return plan_space_path_retries(occ, k, req, sc, st, out, pf);
+}
+
+bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req,
+                               SpaceScratch& sc, SpacePath& out) {
+    out = SpacePath{};
+    if (!(req.speed > 0.0f)) return false;
+    const float dist = distance(req.start, req.goal);
+    const bool threat = req.threat_mode();
+    if (dist < 40.0f || (!threat && (occ.query_static(req.start, req.goal, req.radius) & req.mask) == 0)) {
+        out.wps.clear();
+        out.wps.push_back(SpaceWaypoint{req.start, wrap_deg(req.start_heading), req.speed, 0.0f});
+        const V2 d = req.goal - req.start;
+        const float h = length_sq(d) > 0.0f ? heading_deg(d) : wrap_deg(req.start_heading);
+        out.wps.push_back(SpaceWaypoint{req.goal, h, req.speed, dist / req.speed});
+        out.ok = true;
+        out.skipped = dist < 40.0f;
+        out.tries = 1;
+        return true;
+    }
+    if (!threat) {
+        if (static_route(occ, req, req.speed, sc.sroute, out.wps)) {
+            out.ok = true;
+            out.tries = 1;
+            return true;
+        }
+    } else if (occ.has_box()) {
+        // Threat-weighted 8-connected 2D navgrid A* (reuses StaticRouteScratch).
+        const float c = std::max(100.0f, k.threat_expansion_distance * 0.25f);
+        const V2 mn = occ.box_min();
+        const int32_t W = static_cast<int32_t>(std::ceil((occ.box_max().x - mn.x) / c)) + 1;
+        const int32_t H = static_cast<int32_t>(std::ceil((occ.box_max().y - mn.y) / c)) + 1;
+        if (W > 1 && H > 1 && static_cast<int64_t>(W) * H <= 250000) {
+            auto cell_of = [&](V2 p) {
+                const int32_t x = std::clamp(static_cast<int32_t>(std::floor((p.x - mn.x) / c + 0.5f)), 0, W - 1);
+                const int32_t y = std::clamp(static_cast<int32_t>(std::floor((p.y - mn.y) / c + 0.5f)), 0, H - 1);
+                return y * W + x;
+            };
+            auto centre = [&](int32_t i) {
+                return V2{mn.x + static_cast<float>(i % W) * c, mn.y + static_cast<float>(i / W) * c};
+            };
+            const int32_t si = cell_of(req.start), gi = cell_of(req.goal);
+            const size_t total = static_cast<size_t>(W) * static_cast<size_t>(H);
+            SpaceScratch::StaticRouteScratch& sr = sc.sroute;
+            sr.blocked.assign(total, 0);
+            occ.rasterize_static(mn, c, W, H, req.radius + c * 0.7072f, req.mask, si, gi, sr.blocked);
+            if (sr.g.size() < total) {
+                sr.g.resize(total);
+                sr.parent.resize(total);
+                sr.seen_gen.assign(total, 0);
+                sr.closed_gen.assign(total, 0);
+                sr.gen = 1;
+            } else if (++sr.gen == 0) {
+                std::fill(sr.seen_gen.begin(), sr.seen_gen.end(), 0u);
+                std::fill(sr.closed_gen.begin(), sr.closed_gen.end(), 0u);
+                sr.gen = 1;
+            }
+            const uint32_t gen = sr.gen;
+            sr.heap.clear();
+            const ThreatCost tcost = ThreatCost::make(req.threat, req.threat_threshold);
+            const V2 gp = centre(gi);
+            sr.g[static_cast<size_t>(si)] = 0.0f;
+            sr.parent[static_cast<size_t>(si)] = -1;
+            sr.seen_gen[static_cast<size_t>(si)] = gen;
+            sr.heap.push(distance(centre(si), gp), si);
+            bool found = false;
+            while (!sr.heap.empty()) {
+                const int32_t ci = sr.heap.pop().value;
+                if (sr.closed_gen[static_cast<size_t>(ci)] == gen) continue;
+                sr.closed_gen[static_cast<size_t>(ci)] = gen;
+                if (ci == gi) {
+                    found = true;
+                    break;
+                }
+                const int32_t cx = ci % W, cy = ci / W;
+                const float cg = sr.g[static_cast<size_t>(ci)];
+                for (int32_t dy = -1; dy <= 1; ++dy) {
+                    for (int32_t dx = -1; dx <= 1; ++dx) {
+                        if (!dx && !dy) continue;
+                        const int32_t nx = cx + dx, ny = cy + dy;
+                        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+                        const int32_t ni = ny * W + nx;
+                        const auto nidx = static_cast<size_t>(ni);
+                        if (sr.blocked[nidx] || sr.closed_gen[nidx] == gen) continue;
+                        if (dx && dy && (sr.blocked[static_cast<size_t>(cy * W + nx)] || sr.blocked[static_cast<size_t>(ny * W + cx)]))
+                            continue;
+                        const V2 np = centre(ni);
+                        const float step_c = ((dx && dy) ? 1.41421356f : 1.0f) * c * tcost.factor(np);
+                        const float ng = cg + step_c;
+                        if (sr.seen_gen[nidx] == gen && !(ng < sr.g[nidx])) continue;
+                        sr.seen_gen[nidx] = gen;
+                        sr.g[nidx] = ng;
+                        sr.parent[nidx] = ci;
+                        sr.heap.push(ng + distance(np, gp), ni);
+                    }
+                }
+            }
+            if (found) {
+                sr.pts.clear();
+                for (int32_t i = gi; i >= 0; i = sr.parent[static_cast<size_t>(i)]) {
+                    sr.pts.push_back(centre(i));
+                    if (i == si) break;
+                }
+                std::reverse(sr.pts.begin(), sr.pts.end());
+                sr.pts.front() = req.start;
+                sr.pts.back() = req.goal;
+                out.wps.clear();
+                out.wps.reserve(sr.pts.size());
+                float t = 0.0f;
+                for (size_t i = 0; i < sr.pts.size(); ++i) {
+                    const V2 d = i + 1 < sr.pts.size() ? sr.pts[i + 1] - sr.pts[i]
+                                                       : (i > 0 ? sr.pts[i] - sr.pts[i - 1] : V2{});
+                    const float h = length_sq(d) > 0.0f ? heading_deg(d) : wrap_deg(req.start_heading);
+                    if (i > 0) t += distance(sr.pts[i - 1], sr.pts[i]) / req.speed;
+                    out.wps.push_back(SpaceWaypoint{sr.pts[i], h, req.speed, t});
+                }
+                out.ok = true;
+                out.tries = 1;
+                return true;
+            }
+        }
+    }
+    straight_path(req, req.speed, out.wps);
+    out.ok = true;
+    out.tries = 1;
+    return true;
 }
 
 V2 find_space_destination(const SpaceOccupancy& occ, const MovementConstants& k, V2 goal, V2 approach_from, float radius,

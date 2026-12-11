@@ -296,6 +296,9 @@ struct TacticalAiConfig {
     // value). Off = today's behaviour; a world saved with the lane on loads only into a world with it on, and vice versa.
     bool ai_lane = false;
     uint32_t k_ai = kDefaultAiLaneLatency;
+    // opt-in (--ai-amortize): deterministically time-slice large FreeStore On_Unit_Service and multi-plan
+    // bursts across consecutive ticks and stagger AI service clocks so goal/plan/execution spikes don't stack.
+    bool amortize_ai = false;
     // skai t15 (SKAI_T15_PLAN_RETEST): the running-plan contrast re-test 0x6c47c0 step 2 at every commit (plan_invalid) and
     // on Resolve_Category's old-candidate path. Retail runs it (the hook runs of 2026-11-16 saw it end 11 of 73 land
     // Destroy_Structure plans). On by default since skai t18 (Gabriel, 2026-11-16, docs/SIMULATION.md "Running-plan re-test"); off = the pre-t18 port.

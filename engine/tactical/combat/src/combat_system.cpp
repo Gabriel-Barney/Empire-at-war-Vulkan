@@ -1492,6 +1492,46 @@ void CombatSystem::gather(uint32_t index, QueryContext& ctx) {
     u.needs_scan = 0;
     u.scan_due = 0;
     if (u.flags & kUnitDead) return;
+    // Pre-gather opportunity-fire candidates for hardpoints due for a scan this tick (parallel in phase C).
+    // Skipped when parallel_units is enabled because phase D itself runs opportunity scans in parallel.
+    if (!cfg_.parallel_units) {
+        UnitOppCache& oc = opp_cands_[index];
+        oc.valid = 0;
+        oc.spans.clear();
+        oc.items.clear();
+        if (cfg_.opportunity_fire && cfg_.weapons_enabled && trees_ && u.hp_count > 0 &&
+            !(u.flags & (kUnitIncognito | kUnitInLimbo | kUnitScriptNoFire)) && u.stun_end <= frame_ && !deploy_transition(u)) {
+            const float rmult = mod_r(u, ModList::FireRange);
+            const auto np_opp = static_cast<int32_t>(std::min<uint32_t>(player_count(), trees_->player_count()));
+            oc.facing = u.facing;
+            oc.range_mult = rmult;
+            oc.priority_override = u.priority_override;
+            oc.valid = 1;
+            for (uint32_t i = 0; i < u.hp_count; ++i) {
+                const Hardpoint& h = hps_[u.hp_begin + i];
+                const HardpointDesc& hd = data_->hardpoints[h.desc];
+                if (!is_weapon(hd.kind) || hp_out(h) || h.cooldown > 1 || frame_ < h.opp_next_scan) continue;
+                const Unit* cur = unit(h.opp_target);
+                if (live(cur) && opportunity_valid(u, h, *cur)) continue;
+                const uint32_t begin = static_cast<uint32_t>(oc.items.size());
+                const float range = fire_range(hd.fire_range, rmult) * 1.1f;
+                const Vec3 o = hp_world(u, hd);
+                const Aabb box{{o.x - range, o.y - range, o.z - range}, {o.x + range, o.y + range, o.z + range}};
+                for (int32_t p = 0; p < np_opp; ++p) {
+                    if (!is_enemy(u.owner, p) || !players_[static_cast<size_t>(p)].active) continue;
+                    for (EntityHandle eh : trees_->player(static_cast<uint32_t>(p)).query_aabb(box, kSkipDead, ctx)) {
+                        const Unit* t = unit(static_cast<ObjectId>(eh));
+                        if (!live(t) || !opportunity_valid(u, h, *t)) continue;
+                        if (target_hidden(u.owner, t->id, true)) continue;
+                        const float s = score(u, *t);
+                        if (s == -1.0f) continue;
+                        oc.items.push_back(OppCand{t->id, p, s});
+                    }
+                }
+                oc.spans.push_back(OppSpan{i, begin, static_cast<uint32_t>(oc.items.size())});
+            }
+        }
+    }
     if (u.ordered_target != kNoObject) {
         const Unit* o = unit(u.ordered_target);
         // attacking an ordered target: no auto scan [M] (s78n t20 batch 2: unless decide_target drops it, hover_refused)
@@ -1858,6 +1898,7 @@ void CombatSystem::update_weapons(Unit& u, uint32_t frame, SimRng& rng, bool sus
     // LOBBING_SUPERWEAPON's service follows WEAPON's (vanilla LandBehavior list order): a charge completed here
     // fires on the next WEAPON service.
     if (desc_of(u).lobbing_superweapon) lobbing_service(u, frame);
+    const auto unit_index = static_cast<uint32_t>(&u - units_.data());
     const bool transition = deploy_transition(u);
     for (uint32_t i = 0; i < u.hp_count; ++i) {
         Hardpoint& h = hps_[u.hp_begin + i];
@@ -1876,14 +1917,165 @@ void CombatSystem::update_weapons(Unit& u, uint32_t frame, SimRng& rng, bool sus
         if (!hp_state_allows(u, h, live(ht) ? ht : nullptr)) continue;
         if (fire_hardpoint(u, h, frame, rng)) continue;
         // Opportunity fire (TACTICAL_COMBAT 2.6, S9): no shot at the owner's target.
-        if (cfg_.opportunity_fire && opportunity_allowed(u, hd, idle)) opportunity_fire(u, h, frame, rng);
+        if (cfg_.opportunity_fire && opportunity_allowed(u, hd, idle)) opportunity_fire(u, h, unit_index, i, frame, rng);
     }
-    // r1b t10 (TACTICAL_COMBAT §2.9 Q2 "Hardpoint turret slew"): HP_Update turns each live turret after its
-    // Update_Weapon, so this frame's shots above read the previous pose.
+}
+
+void CombatSystem::update_weapons_own(Unit& u, uint32_t frame, SimRng& rng, bool suspended) {
+    if (desc_of(u).weapon_projectile >= 0 && !suspended) fire_unit_weapon(u, frame, rng);
+    if (desc_of(u).lobbing_superweapon) lobbing_service(u, frame);
+}
+
+bool CombatSystem::opportunity_scan_parallel(Unit& u, Hardpoint& h, uint32_t frame, SimRng& rng, QueryContext& ctx) {
+    const Unit* cur = unit(h.opp_target);
+    if (live(cur) && opportunity_valid(u, h, *cur)) return true;
+    h.opp_target = kNoObject;
+    h.opp_hp = -1;
+    if (frame < h.opp_next_scan || !trees_) return false;
+    if (u.flags & (kUnitIncognito | kUnitInLimbo)) return false;
+    h.opp_next_scan = frame + cfg_.fps / 2u;
+    const HardpointDesc& hd = data_->hardpoints[h.desc];
+    const float range = fire_range(hd.fire_range, mod_r(u, ModList::FireRange)) * 1.1f;
+    const Vec3 o = hp_world(u, hd);
+    const Aabb box{{o.x - range, o.y - range, o.z - range}, {o.x + range, o.y + range, o.z + range}};
+    const auto n = static_cast<int32_t>(player_count());
+    const auto nt = static_cast<int32_t>(trees_->player_count());
+    const int32_t start = rng.range_int(0, n - 1);
+    const Unit* best = nullptr;
+    int32_t best_hp = -1;
+    float best_score = 0.0f;
+    for (int32_t k = 0; k < n; ++k) {
+        const int32_t p = (start + k) % n;
+        if (p >= nt || !is_enemy(u.owner, p) || !players_[static_cast<size_t>(p)].active) continue;
+        for (EntityHandle eh : trees_->player(static_cast<uint32_t>(p)).query_aabb(box, kSkipDead, ctx)) {
+            const Unit* t = unit(static_cast<ObjectId>(eh));
+            if (!live(t) || !opportunity_valid(u, h, *t)) continue;
+            if (target_hidden(u.owner, t->id, true)) continue;
+            const float s = score(u, *t);
+            if (s == -1.0f) continue;
+            int32_t aim = -1;
+            const uint16_t cnt = aim_point_count(*t);
+            if (cnt > 0) {
+                int32_t kth = rng.range_int(0, static_cast<int32_t>(cnt) - 1);
+                for (uint32_t i = 0; i < t->hp_count; ++i) {
+                    const Hardpoint& th = hps_[t->hp_begin + i];
+                    if (th.destroyed || !data_->hardpoints[th.desc].targetable) continue;
+                    if (kth-- == 0) {
+                        aim = static_cast<int32_t>(i);
+                        break;
+                    }
+                }
+            }
+            if (!best || s < best_score || s == 1.0f) {
+                best = t;
+                best_hp = aim;
+                best_score = s;
+            }
+            if (s == 1.0f) goto chosen_par;
+        }
+    }
+chosen_par:
+    if (!best) return false;
+    h.opp_target = best->id;
+    h.opp_hp = best_hp;
+    return true;
+}
+
+void CombatSystem::update_weapons_hp_parallel(Unit& u, uint32_t unit_index, uint32_t frame, bool suspended, uint32_t tick_seed,
+                                              QueryContext& ctx) {
+    auto& pending = pending_hp_fires_[unit_index];
+    pending.clear();
+    if (u.hp_count == 0) return;
+    ObjectId tgt = current_target(u.id);
+    if (u.aim_target != kNoObject) {
+        const Unit* a = unit(u.aim_target);
+        if (!live(a) || !is_enemy(u.owner, a->owner)) {
+            u.aim_target = kNoObject;
+            u.aim_hp = -1;
+        } else if (u.ordered_target == kNoObject) {
+            tgt = u.aim_target;
+        }
+    }
+    const Unit* t = unit(tgt);
+    int32_t sub = -1;
+    if (live(t)) {
+        const int32_t fixed = tgt == u.ordered_target ? u.ordered_hp : tgt == u.aim_target ? u.aim_hp : tgt == u.auto_target ? u.auto_hp : -1;
+        if (fixed >= 0 && static_cast<uint32_t>(fixed) < t->hp_count && !hp_dead(hps_[t->hp_begin + static_cast<uint32_t>(fixed)]))
+            sub = fixed;
+    }
+    const bool idle = !live(t);
+    const bool transition = deploy_transition(u);
+    const UnitDesc& ud = desc_of(u);
+    const float rmult = mod_r(u, ModList::FireRange);
+    // Per-unit deterministic counter-based RNG (independent of worker count and unit order).
+    uint64_t x = (static_cast<uint64_t>(tick_seed) << 32) ^ (static_cast<uint64_t>(frame) * 0x9E3779B97F4A7C15ull) ^
+                 (static_cast<uint64_t>(static_cast<uint32_t>(u.id)) * 0xBF58476D1CE4E5B9ull);
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    SimRng urng(static_cast<uint32_t>(x ^ (x >> 31)));
     for (uint32_t i = 0; i < u.hp_count; ++i) {
         Hardpoint& h = hps_[u.hp_begin + i];
         const HardpointDesc& hd = data_->hardpoints[h.desc];
-        if (hd.turret && hd.turret_model && !hp_out(h)) turret_slew(u, h);
+        if (!is_weapon(hd.kind)) continue;
+        if (!suspended) {
+            h.target = tgt;
+            h.target_hp = sub;
+        }
+        if (!cfg_.weapons_enabled || hp_out(h) || transition) continue;
+        h.cooldown -= 1;
+        if (h.cooldown > 0) continue;
+        const Unit* ht = unit(h.target);
+        if (!hp_state_allows(u, h, live(ht) ? ht : nullptr)) continue;
+        // Fast read-only pre-check for primary fire_hardpoint (everything before hooks_ / spawn).
+        bool can_primary = false;
+        if (live(ht)) {
+            const UnitDesc& td = desc_of(*ht);
+            if (clash_allows(u.id, ht->id) &&
+                !((ht->flags & kUnitStealthed) && !ud.target_stealth_units && ht->owner != u.owner) &&
+                (hd.fire_category_restrictions & td.category_mask) == 0 && is_enemy(u.owner, ht->owner) &&
+                hd.projectile >= 0 && static_cast<size_t>(hd.projectile) < data_->projectiles.size() &&
+                !(hd.kind == HardpointKind::WeaponSpecial && target_hidden(u.owner, ht->id, true)) &&
+                !(hd.turret && hd.turret_model && !turret_on_target(u, h, ht->pos))) {
+                const Vec3 a = local_to_world(u, hd.bone_a);
+                const Vec3 b = hd.has_bone_b ? local_to_world(u, hd.bone_b) : a;
+                const Vec3 ref = hd.has_bone_b ? (a + b) * 0.5f : a;
+                const float range = fire_range(hd.fire_range, rmult);
+                const float dist_u = distance_xy(ref, ht->pos);
+                if (dist_u <= range + td.radius + 50.0f &&
+                    (hd.fire_min_range <= 0.0f || dist_u + td.radius + 50.0f >= hd.fire_min_range)) {
+                    int32_t thp = h.target_hp;
+                    if (thp >= 0 &&
+                        (static_cast<uint32_t>(thp) >= ht->hp_count || hp_dead(hps_[ht->hp_begin + static_cast<uint32_t>(thp)])))
+                        thp = -1;
+                    if (thp < 0 && ht->hp_count > 0) thp = closest_hardpoint(*ht, u.pos, true);
+                    const Vec3 aim0 =
+                        thp >= 0 ? hp_world(*ht, data_->hardpoints[hps_[ht->hp_begin + static_cast<uint32_t>(thp)].desc]) : ht->pos;
+                    const float dist = distance_xy(ref, aim0);
+                    if (thp < 0 || in_fire_range(dist, hd.fire_min_range, range, td.radius)) {
+                        const ProjectileDesc& pd = data_->projectiles[static_cast<size_t>(hd.projectile)];
+                        if (!(pd.energy_per_shot > 0.0f && has_energy_pool(u) && u.energy < pd.energy_per_shot)) {
+                            const Vec3 aim = lead_point(*ht, ref, aim0, pd.max_speed * static_cast<float>(cfg_.fps));
+                            if (thp < 0 || in_cone(u, h, aim)) can_primary = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (can_primary) {
+            pending.push_back(PendingHpFire{i, false});
+            continue;
+        }
+        if (cfg_.opportunity_fire && opportunity_allowed(u, hd, idle) && opportunity_scan_parallel(u, h, frame, urng, ctx)) {
+            pending.push_back(PendingHpFire{i, true});
+        }
+    }
+    // Turret slew in the same parallel pass (reads this tick's targets, updates turret pose for next tick).
+    ObjectId main_cache_id = kNoObject;
+    Vec3 main_cache_ap{};
+    for (uint32_t i = 0; i < u.hp_count; ++i) {
+        Hardpoint& h = hps_[u.hp_begin + i];
+        const HardpointDesc& hd = data_->hardpoints[h.desc];
+        if (hd.turret && hd.turret_model && !hp_out(h)) turret_slew(u, h, main_cache_id, main_cache_ap);
     }
 }
 
@@ -2123,17 +2315,30 @@ float CombatSystem::broadside_offset(const Unit& u, float d) const {
     // scale every side alike, so the port sums the hard points' own powers (HardpointDesc::weapon_power).
     // [port] retail keeps the sums and refreshes them on a hard point's state change (0x384d00 [M]); the port sums now.
     if (u.hp_count == 0) return 0.0f;
+    if (broadside_masks_.size() != data_->hardpoints.size()) {
+        broadside_masks_.assign(data_->hardpoints.size(), 0u);
+        for (size_t di = 0; di < data_->hardpoints.size(); ++di) {
+            const HardpointDesc& hd = data_->hardpoints[di];
+            if (!is_weapon(hd.kind) || hd.kind == HardpointKind::WeaponSpecial || hd.projectile < 0) continue;
+            const float a = (hd.has_fire_frame ? dmath::atan2(hd.fire_x.y, hd.fire_x.x) * kRadToDeg : hd.fire_yaw_deg) / kRadToDeg;
+            const float half = std::clamp(hd.fire_cone_width, 0.0f, 180.0f) * 0.5f / kRadToDeg;
+            const float c = dmath::cos(half), ca = dmath::cos(a), sa = dmath::sin(a);
+            uint8_t m = 0;
+            if (ca >= c) m |= 1u;
+            if (-sa >= c) m |= 2u;
+            if (sa >= c) m |= 4u;
+            broadside_masks_[di] = m;
+        }
+    }
     float fwd = 0.0f, left = 0.0f, right = 0.0f;
     for (uint32_t i = 0; i < u.hp_count; ++i) {
         const Hardpoint& h = hps_[u.hp_begin + i];
-        const HardpointDesc& hd = data_->hardpoints[h.desc];
-        if (hp_out(h) || !is_weapon(hd.kind) || hd.kind == HardpointKind::WeaponSpecial || hd.projectile < 0) continue;
-        const float a = (hd.has_fire_frame ? dmath::atan2(hd.fire_x.y, hd.fire_x.x) * kRadToDeg : hd.fire_yaw_deg) / kRadToDeg;
-        const float half = std::clamp(hd.fire_cone_width, 0.0f, 180.0f) * 0.5f / kRadToDeg;
-        const float c = dmath::cos(half), ca = dmath::cos(a), sa = dmath::sin(a);
-        if (ca >= c) fwd += hd.weapon_power;
-        if (-sa >= c) right += hd.weapon_power;
-        if (sa >= c) left += hd.weapon_power;
+        const uint8_t m = broadside_masks_[h.desc];
+        if (m == 0 || hp_out(h)) continue;
+        const float wp = data_->hardpoints[h.desc].weapon_power;
+        if (m & 1u) fwd += wp;
+        if (m & 2u) right += wp;
+        if (m & 4u) left += wp;
     }
     float off = 0.0f, best = fwd;
     if (fwd < right) {
@@ -2624,7 +2829,7 @@ bool CombatSystem::opportunity_valid(const Unit& u, const Hardpoint& h, const Un
     return in_cone(u, h, t.pos);
 }
 
-bool CombatSystem::opportunity_fire(Unit& u, Hardpoint& h, uint32_t frame, SimRng& rng) {
+bool CombatSystem::opportunity_fire(Unit& u, Hardpoint& h, uint32_t unit_index, uint32_t hp_index, uint32_t frame, SimRng& rng) {
     // HP_Scan_Player (0x385190) [H for the cadence / draw / box, M for the rest].
     const Unit* cur = unit(h.opp_target);
     if (!(live(cur) && opportunity_valid(u, h, *cur))) {
@@ -2635,48 +2840,77 @@ bool CombatSystem::opportunity_fire(Unit& u, Hardpoint& h, uint32_t frame, SimRn
         // [port] the scan time is not advanced, so the first service after the flag clears scans.
         if (u.flags & (kUnitIncognito | kUnitInLimbo)) return false;
         h.opp_next_scan = frame + cfg_.fps / 2u;  // rescan at most every FPS x 0.5 frames
-        const HardpointDesc& hd = data_->hardpoints[h.desc];
-        const float range = fire_range(hd.fire_range, mod_r(u, ModList::FireRange)) * 1.1f;
-        const Vec3 o = hp_world(u, hd);
-        const Aabb box{{o.x - range, o.y - range, o.z - range}, {o.x + range, o.y + range, o.z + range}};
         const auto n = static_cast<int32_t>(player_count());
         const auto nt = static_cast<int32_t>(trees_->player_count());
         const int32_t start = rng.range_int(0, n - 1);  // one synced draw (random start player)
         const Unit* best = nullptr;
         int32_t best_hp = -1;
         float best_score = 0.0f;
-        for (int32_t k = 0; k < n; ++k) {
-            const int32_t p = (start + k) % n;
-            if (p >= nt || !is_enemy(u.owner, p) || !players_[static_cast<size_t>(p)].active) continue;
-            for (EntityHandle eh : trees_->player(static_cast<uint32_t>(p)).query_aabb(box, kSkipDead, serial_ctx_)) {
-                const Unit* t = unit(static_cast<ObjectId>(eh));
-                if (!live(t) || !opportunity_valid(u, h, *t)) continue;
-                // skai t23 (TACTICAL_COMBAT §2.6): the scan skips a candidate fully fogged for the owner's player
-                // (0x35f470, force 1), for every hard point kind; keeping the current opportunity target does not
-                // re-test it.
-                if (target_hidden(u.owner, t->id, true)) continue;
-                const float s = score(u, *t);  // owner's priority set (slot 35) [M]
-                if (s == -1.0f) continue;
-                // HP_Choose_Aim_Point: synced pick among the live targetable hardpoints.
-                int32_t aim = -1;
-                const uint16_t cnt = aim_point_count(*t);
-                if (cnt > 0) {
-                    int32_t kth = rng.range_int(0, static_cast<int32_t>(cnt) - 1);
-                    for (uint32_t i = 0; i < t->hp_count; ++i) {
-                        const Hardpoint& th = hps_[t->hp_begin + i];
-                        if (th.destroyed || !data_->hardpoints[th.desc].targetable) continue;
-                        if (kth-- == 0) {
-                            aim = static_cast<int32_t>(i);
-                            break;
-                        }
+        const auto pick_cand = [&](const Unit* t, float s) -> bool {
+            // HP_Choose_Aim_Point: synced pick among the live targetable hardpoints.
+            int32_t aim = -1;
+            const uint16_t cnt = aim_point_count(*t);
+            if (cnt > 0) {
+                int32_t kth = rng.range_int(0, static_cast<int32_t>(cnt) - 1);
+                for (uint32_t i = 0; i < t->hp_count; ++i) {
+                    const Hardpoint& th = hps_[t->hp_begin + i];
+                    if (th.destroyed || !data_->hardpoints[th.desc].targetable) continue;
+                    if (kth-- == 0) {
+                        aim = static_cast<int32_t>(i);
+                        break;
                     }
                 }
-                if (!best || s < best_score || s == 1.0f) {
-                    best = t;
-                    best_hp = aim;
-                    best_score = s;
+            }
+            if (!best || s < best_score || s == 1.0f) {
+                best = t;
+                best_hp = aim;
+                best_score = s;
+            }
+            return s == 1.0f;  // the first exactly-1.0 candidate is taken at once
+        };
+        const OppSpan* cached_span = nullptr;
+        if (unit_index < opp_cands_.size()) {
+            const UnitOppCache& oc = opp_cands_[unit_index];
+            if (oc.valid && oc.facing.x == u.facing.x && oc.facing.y == u.facing.y && oc.facing.z == u.facing.z &&
+                oc.priority_override == u.priority_override && oc.range_mult == mod_r(u, ModList::FireRange)) {
+                for (const OppSpan& sp : oc.spans) {
+                    if (sp.hp_index == hp_index) {
+                        cached_span = &sp;
+                        break;
+                    }
                 }
-                if (s == 1.0f) goto chosen;  // the first exactly-1.0 candidate is taken at once
+            }
+        }
+        if (cached_span) {
+            const auto& items = opp_cands_[unit_index].items;
+            for (int32_t k = 0; k < n; ++k) {
+                const int32_t p = (start + k) % n;
+                if (p >= nt || !is_enemy(u.owner, p) || !players_[static_cast<size_t>(p)].active) continue;
+                for (uint32_t ci = cached_span->begin; ci < cached_span->end; ++ci) {
+                    const OppCand& oc = items[ci];
+                    if (oc.player != p) continue;
+                    const Unit* t = unit(oc.id);
+                    if (!live(t) || (t->flags & (kUnitSkipTargeting | kUnitIncognito | kUnitContained)) || !clash_allows(u.id, t->id))
+                        continue;
+                    if (pick_cand(t, oc.score)) goto chosen;
+                }
+            }
+        } else {
+            const HardpointDesc& hd = data_->hardpoints[h.desc];
+            const float range = fire_range(hd.fire_range, mod_r(u, ModList::FireRange)) * 1.1f;
+            const Vec3 o = hp_world(u, hd);
+            const Aabb box{{o.x - range, o.y - range, o.z - range}, {o.x + range, o.y + range, o.z + range}};
+            for (int32_t k = 0; k < n; ++k) {
+                const int32_t p = (start + k) % n;
+                if (p >= nt || !is_enemy(u.owner, p) || !players_[static_cast<size_t>(p)].active) continue;
+                for (EntityHandle eh : trees_->player(static_cast<uint32_t>(p)).query_aabb(box, kSkipDead, serial_ctx_)) {
+                    const Unit* t = unit(static_cast<ObjectId>(eh));
+                    if (!live(t) || !opportunity_valid(u, h, *t)) continue;
+                    if (target_hidden(u.owner, t->id, true)) continue;
+                    const float s = score(u, *t);  // owner's priority set (slot 35) [M]
+                    if (s == -1.0f) continue;
+                    if (pick_cand(t, s)) goto chosen;
+                }
             }
         }
     chosen:

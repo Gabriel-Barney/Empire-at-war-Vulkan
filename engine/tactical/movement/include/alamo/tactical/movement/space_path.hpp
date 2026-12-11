@@ -149,6 +149,13 @@ public:
     bool any_point_hit(V2 p, float t, float radius, uint32_t layer, ObjectId self, uint32_t now) const;
     // Static entries only (no time).
     uint32_t query_static(V2 a, V2 b, float radius) const;
+    struct StaticObs {
+        ObjectId id = 0;
+        V2 c;
+        float r = 0.0f;
+    };
+    // Collects static obstacles matching `mask` whose circle overlaps `p` within `search_radius` (excluding `self`).
+    void query_static_near(V2 p, float search_radius, ObjectId self, uint32_t mask, std::vector<StaticObs>& out) const;
     // Rasterize static entries matching `mask` into a W x H grid of cells of size `cell` starting at `origin`,
     // marking cells whose centre is strictly within `inflate + entry.r` (leaving `si` and `gi` open).
     void rasterize_static(V2 origin, float cell, int32_t W, int32_t H, float inflate, uint32_t mask, int32_t si, int32_t gi,
@@ -157,7 +164,7 @@ public:
     // thread before parallel queries; every mutation drops it and query_segment falls back to the full scan. Each entry
     // that can pass the per-entry test is visited exactly once, with the same test, and the result is an OR of bits, so the
     // index changes no result. Derived state: never saved or hashed.
-    void build_index(const ParallelFor* pf = nullptr);  // `pf`: the layer grids are built on it (same result)
+    void build_index(const ParallelFor* pf = nullptr, float min_t = -3.0e38f);  // `pf`: parallel build; `min_t`: drop pieces ending before min_t
     bool index_valid() const { return index_.valid; }
 
     void hash(StateHasher& h) const;
@@ -229,38 +236,39 @@ private:
         float r = 0.0f;
         V2 lo, hi;
     };
-    // One piece of a time-sorted track (pe_sorted), self-contained for query_tracks_only: its box is the box of the
-    // waypoints it spans (a subset of the track's box, so a piece passing its own `reach` cull passes the track's).
-    struct PieceCull {
-        V2 lo, hi;
-        float ps, pe;
-        V2 p0, pv;
-        float r;
-        uint32_t bit;
-        ObjectId id;
-        uint32_t layer;
-        bool seg;
-    };
-    struct PieceHot {  // a piece grid entry: what a query tests before it loads the piece
+    // Stationary track piece (kSpaceStatic, pv == 0, lo == hi == p0): 32 bytes, stored inline per cell (no indirection).
+    struct StaticPieceHot {
         float pe, ps;
-        uint32_t eb;  // index into pieces << 2 | the piece's bit (kSpaceMoving or kSpaceStatic)
-        uint32_t c0;  // the piece's first cell: x | y << 16 (the query's dedupe without loading p_c0)
+        V2 p0;
+        float r;
+        ObjectId id;
+        uint32_t c0;     // first cell: x | (y << 16)
+        uint32_t layer;  // tested only in bucket 5
+    };
+    // Moving track piece (kSpaceMoving, seg == true): 56 bytes, stored inline per cell (no indirection).
+    struct MovingPieceHot {
+        float pe, ps;
+        V2 p0, pv;
+        V2 lo, hi;
+        float r;
+        ObjectId id;
+        uint32_t c0;     // first cell: x | (y << 16)
+        uint32_t layer;  // tested only in bucket 5
     };
     struct TrackLayerGrid {
-        std::vector<uint32_t> start, items;
-        std::vector<int32_t> c0;
         std::vector<TrackCull> cull;
-        // query_tracks_only's grid: the pieces of the sorted tracks, and the tracks it cannot split (walked whole)
-        std::vector<uint32_t> p_start, p_items;
-        std::vector<int32_t> p_c0;
-        std::vector<PieceCull> pieces;
-        std::vector<PieceHot> p_hot;  // p_items' entries, each cell's latest-ending first (query_tracks_only walks these)
-        std::vector<uint32_t> whole;  // indices into cull
+        // query_tracks_only's piece grids: static (stationary) and moving pieces separated, each cell sorted latest-ending first
+        std::vector<uint32_t> sp_start;
+        std::vector<StaticPieceHot> sp_hot;
+        std::vector<uint32_t> mp_start;
+        std::vector<MovingPieceHot> mp_hot;
+        std::vector<uint32_t> whole;  // indices into cull for tracks that cannot be split
     };
     // 0: Capital, 1: Frigate, 2: Corvette, 3: Fighter, 4: SuperCapital, 5: other/multi-layer
     static constexpr size_t kTrackLayerBuckets = 6;
     struct Index {
         bool valid = false;
+        float min_t = -3.0e38f;
         float ox = 0.0f, oy = 0.0f, inv_cell = 0.0f;
         int32_t nx = 0, ny = 0;
         std::vector<uint32_t> s_start, s_items;
@@ -348,9 +356,15 @@ struct SpaceScratch {
     // result; it replaced a std::unordered_map whose per-node allocations and clear() were a large part of a long search).
     class VisitTable {
     public:
+        struct Probe {
+            Visit* visit;  // non-null if key is present
+            size_t slot;   // empty slot index if !visit (valid until the next mutation)
+        };
         // Empties the table, sized for about `expected` keys (it still grows past that).
         void clear(size_t expected);
         Visit* find(uint64_t key);
+        Probe probe(uint64_t key);
+        void insert_at(size_t slot, uint64_t key, Visit v);
         void emplace(uint64_t key, Visit v);
 
     private:
@@ -369,6 +383,19 @@ struct SpaceScratch {
         std::vector<std::pair<uint64_t, Visit>> moving_;  // grow()'s entries in flight
     };
     VisitTable visited;
+    // Reusable scratch for static_route() fallback (avoids 2.5 MB of heap allocs + zero-fills per fallback ship).
+    struct StaticRouteScratch {
+        std::vector<uint8_t> blocked;
+        std::vector<float> g;
+        std::vector<int32_t> parent;
+        std::vector<uint32_t> seen_gen;
+        std::vector<uint32_t> closed_gen;
+        uint32_t gen = 0;
+        RetailHeap<int32_t> heap;
+        std::vector<V2> pts;
+        std::vector<V2> pulled;
+    };
+    StaticRouteScratch sroute;
 };
 
 bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
@@ -396,6 +423,10 @@ void plan_space_path_try1(const SpaceOccupancy& occ, const MovementConstants& k,
                           SpacePath& out, SpaceTry1State& state);
 bool plan_space_path_retries(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
                              const SpaceTry1State& state, SpacePath& out, const ParallelFor* pf);
+// [port] Space steering mode (--space-steering): plans a 2D static/threat-aware waypoint polyline (fast direct check
+// when clear of static obstacles, else 8-connected 100-unit navgrid with optional ThreatCost weighting).
+bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req,
+                               SpaceScratch& scratch, SpacePath& out);
 
 // Destination search (§2.4, 0x59caa0): goal if free, else biased rings starting at radius * 1.34,
 // +50 per ring, 40 rings; `reserved` = other group members' destinations (with their radii),

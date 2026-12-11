@@ -16,6 +16,7 @@
 
 #include "alamo/ai/ai_path_finder.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/profile.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/lua/object_bridge.hpp"
 #if ALAMO_LUA_HAVE_COMMANDS
@@ -935,6 +936,7 @@ int evaluate_perception(Call& c, const LuaPlayerWorld* w, const PerceptionSource
 }
 
 int g_evaluate_perception(Call& c) {
+    ALAMO_PROFILE_SCOPE("lua.eval_perc");
     if (c.nargs != 2 && c.nargs != 3)
         return c.script_error_stop("Evaluate_Perception: Invalid number of parameters. Expected 2 or 3, got %d.", c.nargs);
     if (!c.is_string(1)) return c.script_error_stop("Evaluate_Perception: Invalid parameter type for parameter 1. Expected string.");

@@ -174,6 +174,9 @@ struct MovementConfig {
     // 0 or 1 = every request in its tick (retail); battles default to 8 (TacticalBattle::ServiceRunDefaults). Set per run, the same for a save and its load (headless
     // --space-plan-spread); stateless (the pick depends only on the frame and the waiting units): no save state.
     uint32_t space_plan_spread = 0;
+    // [port] Space steering mode (--space-steering, tier 3, CHANGES per-seed outcomes): replaces retail's space-time
+    // A* retry chain with 2D static/threat navgrid routing + parallel turn-clamped, layer-filtered ORCA/RVO avoidance.
+    bool space_steering = false;
 };
 
 // #649 (#482 slice 2): 0x417520's speed fit for the type-2 plan request (read 2026-11-26 [H] structure). The lead at `pos`
@@ -457,6 +460,7 @@ public:
     std::vector<ObjectId> unit_ids() const;
     UnitView view(ObjectId id) const;
     float speed_of(ObjectId id) const;  // view(id).speed (0 for an unknown id)
+    bool has_goal_of(ObjectId id) const;  // view(id).has_goal (false for an unknown id)
     // Drawn attitude (read-only; FIGHTER_FLYING §1.1 O = (roll, pitch, yaw), degrees): space fighters - the fighter
     // orientation's roll and pitch (wrap180; may exceed +-90 between pitch folds); land flyers - the roll (lean) and
     // pitch of the flying locomotor; bikes - the lean as roll (pitch 0); every other unit 0 / 0. Roll is right-handed

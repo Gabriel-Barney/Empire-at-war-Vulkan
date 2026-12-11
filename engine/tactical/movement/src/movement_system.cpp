@@ -488,6 +488,14 @@ float MovementSystem::speed_of(ObjectId id) const {
     return u ? u->m.speed : 0.0f;
 }
 
+bool MovementSystem::has_goal_of(ObjectId id) const {
+    const Unit* u = unit_ptr(id);
+    if (!u) return false;
+    if (u->anchor >= 0)
+        if (const Unit* k = unit_ptr(u->anchor)) return k->has_goal || u->recovery != 0;
+    return u->has_goal;
+}
+
 UnitView MovementSystem::view(ObjectId id) const {
     UnitView v;
     const Unit* u = unit_ptr(id);
@@ -1572,7 +1580,7 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         u.cohesion_group = fighter ? 0u : group;
     }
     std::vector<ReservedSpot> reserved;
-    if (!(order.flags & kMoveFlagSkipValidation)) space_.build_index(tick_pf_);
+    if (!(order.flags & kMoveFlagSkipValidation)) space_.build_index(tick_pf_, static_cast<float>(frame));
     V2 dest = order.destination;
     if (space_.has_box()) {
         dest.x = std::clamp(dest.x, space_.box_min().x, space_.box_max().x);
