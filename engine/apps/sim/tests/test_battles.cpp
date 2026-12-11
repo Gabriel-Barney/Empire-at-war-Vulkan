@@ -3389,7 +3389,7 @@ void test_campaign_ai_build_facts() {
 // #822: an AI order issuer with no follows, cap or statistics (the Production order reads none of them).
 struct NoFollowIssuer final : AiOrderIssuer {
     void follow_drop(const std::vector<objects::ObjectId>&) override {}
-    void follow_add(const std::vector<objects::ObjectId>&, objects::ObjectId, float, float, float, bool) override {}
+    void follow_add(const std::vector<objects::ObjectId>&, objects::ObjectId, float, float, float, bool, bool) override {}
     void follow_retry_at(objects::ObjectId, uint32_t) override {}
     float population_cap(int32_t) override { return -1.0f; }
     float population_used(int32_t) override { return 0.0f; }

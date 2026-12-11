@@ -16,7 +16,7 @@ public:
     // `target`'s, until `frame`.
     virtual void follow_drop(const std::vector<objects::ObjectId>& units) = 0;
     virtual void follow_add(const std::vector<objects::ObjectId>& units, objects::ObjectId target, float x, float y, float threat,
-                            bool guard) = 0;
+                            bool guard, bool attack = false) = 0;
     virtual void follow_retry_at(objects::ObjectId target, uint32_t frame) = 0;
     // the tactical population cap and use (AI_GALACTIC_3 §3.2 / §3.3) the AI's Reinforce tests
     virtual float population_cap(int32_t player) = 0;

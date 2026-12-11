@@ -152,15 +152,19 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                 const objects::ObjectId block = ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id;
                 const objects::ObjectId fobj = ai_fighter(u->id) ? block : objects::kNoObjectId;
                 if (fobj == objects::kNoObjectId) {
-                    // #1407: a ship out of range closes to the free spot next to the target (as attack_approach)
-                    if (d > range && !movement_locked(u->id)) {
-                        mv::MoveOrder o;
-                        o.units = {u->id};
-                        const tactical::Aabb& gb = mode.bounds();
-                        o.destination = {std::clamp(tp.x, gb.min.x, gb.max.x), std::clamp(tp.y, gb.min.y, gb.max.y)};
-                        o.search_from_goal = true;
-                        o.skip_destination_check = true;
-                        movement_->move(o, rng, frame_);
+                    // #1407 / #1529: a non-fighter ship out of range closes to the free spot next to the target and
+                    // registers a range-aware attack follow so defenders pursue moving targets instead of stalling.
+                    if (!movement_locked(u->id)) {
+                        if (d > range) {
+                            mv::MoveOrder o;
+                            o.units = {u->id};
+                            const tactical::Aabb& gb = mode.bounds();
+                            o.destination = {std::clamp(tp.x, gb.min.x, gb.max.x), std::clamp(tp.y, gb.min.y, gb.max.y)};
+                            o.search_from_goal = true;
+                            o.skip_destination_check = true;
+                            movement_->move(o, rng, frame_);
+                        }
+                        ai.follow_add({u->id}, tu->id, tp.x, tp.y, mv::kThreatOff, false, true);
                     }
                 } else if (d > 0.8f * range) {
                     const float k = (d - 0.7f * range) / d;

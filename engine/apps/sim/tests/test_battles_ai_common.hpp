@@ -15,6 +15,7 @@ namespace bo3split {
 
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 void test_battle_ai_orders(const Data& d);
+void test_space_defender_attack_follow(const Data& d);
 void test_space_obstacle_orders();
 void test_neutral_attack_move();
 void test_battle_ai_station_level(bool skirmish);

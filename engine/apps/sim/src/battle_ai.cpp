@@ -1429,8 +1429,8 @@ namespace {
 // queued pushes, the published danger copy and Prevent_AI_Usage answers; 10 (lane on, #634): + the published
 // attack-positioning copy. Only the current lane-off / lane-on pair is read (docs/DECISIONS.md "Save versions: only the
 // current one until 1.0"; #960); both are current writes.
-constexpr uint32_t kBattleAiSaveVersion = 7;
-constexpr uint32_t kBattleAiLaneSaveVersion = 10;
+constexpr uint32_t kBattleAiSaveVersion = 8;
+constexpr uint32_t kBattleAiLaneSaveVersion = 11;
 bool get_locks(ByteReader& r, std::vector<lua::ScriptLockFact>& v) {
     uint32_t n = 0;
     if (!r.count(n, 18)) return false;
@@ -1447,7 +1447,7 @@ bool get_locks(ByteReader& r, std::vector<lua::ScriptLockFact>& v) {
 }
 template <class A, class F>
 void follow_fields(A& a, F& f) {
-    a(f.units, f.target, f.gx, f.gy, f.r, f.threat, f.next, f.guard);
+    a(f.units, f.target, f.gx, f.gy, f.r, f.threat, f.next, f.guard, f.attack);
 }
 template <class A, class P>
 void push_fields(A& a, P& p) {  // BattleAi::LanePush (#633)
@@ -2600,7 +2600,7 @@ void BattleAi::follow_drop(const std::vector<objects::ObjectId>& units) {
 }
 
 void BattleAi::follow_add(const std::vector<objects::ObjectId>& units, objects::ObjectId target, float x, float y, float threat,
-                          bool guard) {
+                          bool guard, bool attack) {
     if (units.empty()) return;
     const TacticalBattle::Unit* lead = b_->unit_by_id(units.front());
     ObjectFollow f;
@@ -2614,6 +2614,7 @@ void BattleAi::follow_add(const std::vector<objects::ObjectId>& units, objects::
     if (guard && !b_->is_space()) f.r = std::min(f.r, b_->movement_system()->constants().land_guard_range);
     f.threat = threat;
     f.guard = guard;  // s78n t25.4
+    f.attack = attack;  // #1529
     f.next = b_->frame() + 30;  // the formation update runs at most once per FPS frames
     follows_.push_back(std::move(f));
 }
@@ -2653,7 +2654,21 @@ void BattleAi::follow_service() {
         // is the same re-path.
         const Vec3 tp = st.position(th);
         const float dx = tp.x - f.gx, dy = tp.y - f.gy;
-        if (dx * dx + dy * dy <= f.r * f.r) continue;
+        if (f.attack && b_->is_space()) {
+            // #1529: space non-fighter Attack_Target follow: stay put while already in weapon range; pursue when out
+            // of range and either the target moved past R or the ship has stopped moving. Respects movement locks.
+            const TacticalBattle::Unit* lead = b_->unit_by_id(f.units.front());
+            if (!lead || !lead->movable || b_->movement_locked(lead->id)) continue;
+            const Vec3 lp = st.position(lead->h);
+            const float ldx = tp.x - lp.x, ldy = tp.y - lp.y;
+            const float range = std::max(lead->range, 100.0f);
+            if (ldx * ldx + ldy * ldy <= range * range) continue;
+            const bool moving = b_->movement_system() && b_->movement_system()->has_unit(lead->id) &&
+                                b_->movement_system()->view(lead->id).has_goal;
+            if (moving && dx * dx + dy * dy <= f.r * f.r) continue;
+        } else if (dx * dx + dy * dy <= f.r * f.r) {
+            continue;
+        }
         // mcx6 t06 (legacy docs/re/LUA_API.md "Readers of UnitAI +0x38" 2, FIGHTER_FLYING §4.11 E): members[0]'s UNIT_AI vetoes the
         // re-path (0x4f5780) while its attack-positioning flag is set (Keep_Moving_In_Battle: unset in FoC, not read).
         // [port] a TEAM member holds no UNIT_AI of its own here: its container's flag is read. Space never sets it.

@@ -366,12 +366,15 @@ private:
         // s78n t25.4 (MOVEMENT §4.3.2 items 2 / 8): a land Guard_Target on an object - the re-path is the guard block's
         // re-plan (TacticalBattle::land_attack_order, guard, replan: the slot kept). Saved (battle.ai 4), hashed when true.
         bool guard = false;
+        // #1529: a space Attack_Target on a non-fighter ship - re-paths only when the target is outside weapon range,
+        // so defenders pursue retreating/moving targets instead of stopping at the target's initial position.
+        bool attack = false;
     };
     std::vector<ObjectFollow> follows_;  // issue order
     // AiOrderIssuer (#147): the records TacticalBattle::ai_order reads and writes
     void follow_drop(const std::vector<objects::ObjectId>& units) override;
     void follow_add(const std::vector<objects::ObjectId>& units, objects::ObjectId target, float x, float y, float threat,
-                    bool guard) override;
+                    bool guard, bool attack = false) override;
     void follow_retry_at(objects::ObjectId target, uint32_t frame) override;
     void stale_target() override;
     void order_refused(objects::ObjectId unit) override;
