@@ -780,18 +780,20 @@ std::u32string FrontEnd::text_or(std::string_view key, std::u32string fallback) 
     return gui_->port_text(fallback);
 }
 
+std::string faction_label_key(const TextDatabase& text, std::string_view faction, std::string_view text_id,
+                              std::span<const SkirmishFaction> alternatives) {
+    if (!text_id.empty() && text.find(text_id)) return std::string(text_id);
+    for (const SkirmishFaction& f : alternatives)
+        if (ascii_iequals(f.name, faction) && !f.text_id.empty() && text.find(f.text_id)) return f.text_id;
+    const std::string key = "TEXT_FACTION_" + ascii_upper(faction);
+    return text.find(key) ? key : std::string{};
+}
+
 std::u32string FrontEnd::faction_label(std::string_view faction) const {
     if (gui_->text_db()) {
-        if (p_.faction_text_id) {
-            const std::string tid = p_.faction_text_id(faction);
-            if (!tid.empty() && gui_->text_db()->find(tid)) return gui_->caption_text(tid);
-        }
-        for (const SkirmishFaction& f : p_.skirmish_factions) {
-            if (ascii_iequals(f.name, faction) && !f.text_id.empty() && gui_->text_db()->find(f.text_id))
-                return gui_->caption_text(f.text_id);
-        }
-        const std::string key = "TEXT_FACTION_" + ascii_upper(faction);
-        if (gui_->text_db()->find(key)) return gui_->caption_text(key);
+        const std::string tid = p_.faction_text_id ? p_.faction_text_id(faction) : std::string{};
+        const std::string key = faction_label_key(*gui_->text_db(), faction, tid, p_.skirmish_factions);
+        if (!key.empty()) return gui_->caption_text(key);
     }
     return ascii32(faction);
 }

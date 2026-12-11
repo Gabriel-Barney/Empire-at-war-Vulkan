@@ -7,7 +7,8 @@
 #include <iterator>
 
 #include "alamo/core/ascii.hpp"
-#include "alamo/data/values.hpp"
+#include "alamo/render/galactic/galactic_snapshot.hpp"
+#include "alamo/ui/gui_menus.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/hud_feeds.hpp"
@@ -238,14 +239,12 @@ ui::DataChartInfo Holocron::chart(const galactic::GalacticSim& g, const GameData
         if (f < d.rules.factions.size()) {
             const galactic::FactionRules& fr = d.rules.factions[f];
             // #1535: prefer Factions.xml <Text_ID>, then the TEXT_FACTION_<NAME> fallback (GALACTIC_DIALOGS §2.7).
-            const std::u16string* t = !fr.text_id.empty() ? text.find(fr.text_id) : nullptr;
-            if (!t) t = text.find(ascii_upper("TEXT_FACTION_" + fr.name));
-            name = t ? ui::utf16_to_utf32(*t) : u32(fr.name);
-            // #1537: use the faction's Factions.xml <Color> when present.
-            float rgba[4] = {0, 0, 0, 255};
-            if (data::parse_floats(fr.xml_text("Color"), rgba, 4) >= 3) {
-                const auto b8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 255.0f))); };
-                col = {b8(rgba[0]), b8(rgba[1]), b8(rgba[2]), 255};
+            const std::string key = ui::faction_label_key(text, fr.name, fr.text_id);
+            name = key.empty() ? u32(fr.name) : ui::utf16_to_utf32(*text.find(key));
+            materials::float4 rgba;
+            if (render::parse_color_bytes(fr.xml_text("Color"), rgba)) {
+                const auto b8 = [](float v) { return static_cast<uint8_t>(std::lround(v * 255.0f)); };
+                col = {b8(rgba.x), b8(rgba.y), b8(rgba.z), 255};
             }
         }
         c.economy.push_back({name, col, econ_[k]});

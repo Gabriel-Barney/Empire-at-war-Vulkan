@@ -240,6 +240,8 @@ static void test_primitives() {
     CHECK(render::parse_color_bytes(" 54, 134, 242, 255 ", col) && near(col.z, 242 / 255.0f));
     CHECK(render::parse_color_bytes("0 235 18", col) && near(col.y, 235 / 255.0f) && col.w == 1.0f);
     CHECK(!render::parse_color_bytes("12", col));
+    CHECK(!render::parse_color_bytes("", col));
+    CHECK(!render::parse_color_bytes("0 nan 123", col));
     // Ribbon / ring transforms.
     const assets::Mat3x4 r = render::GalacticSceneBuilder::ribbon_transform({10, 20, 5}, {40, 60, 5}, 2.0f);
     auto apply = [&r](float x, float y, float z) {

@@ -3519,6 +3519,9 @@ END
     env.text.add("TEXT_FACTION_REPUBLIC", u"Galactic Republic");
     env.text.add("TEXT_FACTION_SECTORFORCES", u"Sector Forces");
     env.text.add("TEXT_FACTION_FALLBACK_SIDE", u"Fallback Side");
+    CHECK(faction_label_key(env.text, "Empire", "TEXT_FACTION_REPUBLIC") == "TEXT_FACTION_REPUBLIC");
+    CHECK(faction_label_key(env.text, "Fallback_Side", "MISSING") == "TEXT_FACTION_FALLBACK_SIDE");
+    CHECK(faction_label_key(env.text, "UnknownSide", "MISSING").empty());
     CampaignMenu menu;
     {
         CampaignSetInfo s;
