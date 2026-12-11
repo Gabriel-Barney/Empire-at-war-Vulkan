@@ -1625,11 +1625,10 @@ void App::battle_input() {
     }
     std::vector<ui::HudAction> acts;
     tactical_hotkeys(hk, cmds, acts);
-    // [port: Gabriel, 2026-11-13] F2 / F3: the fighter / bomber wing (Shift adds to the selection, Ctrl centres only).
-    constexpr uint32_t kVkF2 = 0x71, kVkF3 = 0x72;
-    if (routed_.keys_to_world && !paused_)
-        for (size_t wing = 0; wing < 2; ++wing)
-            if (input_.key_pressed(wing == 0 ? kVkF2 : kVkF3)) select_wing(wing, input_.shift(), input_.ctrl());
+    // [port: Gabriel, 2026-11-13 / #1544] Fighter / Bomber wing hotkeys (default F2 / F3; Shift adds, Ctrl centres only).
+    if (routed_.keys_to_world && !paused_ && !story_keys_swallowed())
+        if (const auto trig = game::match_wing_hotkey(input_, ui_.hotkeys))
+            select_wing(trig->wing, trig->add, trig->centre_only);
     // legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.1: the attack-move (T), guard (G) and waypoint hotkeys arm the next move order's toggle.
     for (const ui::HotkeyEvent& e : hk) {
         if (e.slot == ui::hk::kAttackMove) orders_.toggle_move_toggle(ui::MoveToggle::AttackMove);  // #430: the keys flip

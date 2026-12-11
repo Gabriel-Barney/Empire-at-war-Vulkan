@@ -17,6 +17,8 @@
 // Presentation only (never read by the sim). Needs engine/ui's alamo_ui_hud (ALAMO_GAME_HAVE_CONTROLS).
 #pragma once
 #ifdef ALAMO_GAME_HAVE_CONTROLS
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,8 +28,17 @@
 
 namespace alamo::game {
 
+struct WingHotkeyTrigger {
+    size_t wing = 0;         // 0 = fighter wing, 1 = bomber wing
+    bool add = false;        // Shift held (when not required by the binding itself)
+    bool centre_only = false;  // Ctrl held (when not required by the binding itself)
+};
+
 void sync_control_bindings(const ui::HotkeyTable& hotkeys, const ui::CameraSettings& camera, ui::Bindings& bindings);
 std::vector<std::string> check_control_decisions(const ui::HotkeyTable& hotkeys, const ui::Bindings& bindings);
+// #1544: match SelectFighterWing / SelectBomberWing from the hotkey table, preserving Shift-add and Ctrl-centre
+// without shadowing another hotkey explicitly bound to that modified combo.
+std::optional<WingHotkeyTrigger> match_wing_hotkey(const ui::InputState& in, const ui::HotkeyTable& hotkeys);
 
 }  // namespace alamo::game
 #endif

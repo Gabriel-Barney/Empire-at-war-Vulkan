@@ -11,8 +11,8 @@ namespace {
 
 constexpr int32_t K(char c) { return static_cast<int32_t>(c); }
 // Win32 virtual keys not in vk:: (legacy docs/re/UI.md §4.3 defaults).
-constexpr int32_t kVkNumpad1 = 0x61, kVkNumpad2 = 0x62, kVkNumpad3 = 0x63, kVkNumpadSub = 0x6D, kVkF5 = 0x74,
-                  kVkF4 = 0x73, kVkF6 = 0x75, kVkF9 = 0x78, kVkF12 = 0x7B, kVkScrollLock = 0x91, kVkOem1 = 0xBA /* ; */, kVkOemComma = 0xBC,
+constexpr int32_t kVkNumpad1 = 0x61, kVkNumpad2 = 0x62, kVkNumpad3 = 0x63, kVkNumpadSub = 0x6D, kVkF2 = 0x71, kVkF3 = 0x72,
+                  kVkF5 = 0x74, kVkF4 = 0x73, kVkF6 = 0x75, kVkF9 = 0x78, kVkF12 = 0x7B, kVkScrollLock = 0x91, kVkOem1 = 0xBA /* ; */, kVkOemComma = 0xBC,
                   kVkOemMinus = 0xBD, kVkOemPeriod = 0xBE, kVkOem2 = 0xBF /* / */, kVkOem4 = 0xDB /* [ */,
                   kVkOem6 = 0xDD /* ] */, kVkOem7 = 0xDE /* ' */, kVkOemPlus = 0xBB /* = */, kVkOem5 = 0xDC /* backslash */,
                   kVkOem3 = 0xC0 /* ` */;
@@ -123,6 +123,9 @@ constexpr HotkeySlotInfo kSlots[kHotkeySlots] = {
     {"FleetGroupLock", HK::Order, {K('Y'), N}},
     // 166..167 [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): rebindable galactic map FOV zoom.
     {"GalacticMapZoomIn", HK::Camera, {vk::kWheelUp, N}}, {"GalacticMapZoomOut", HK::Camera, {vk::kWheelDown, N}},
+    // 168..171 [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1544): level horizon (\), Tactical 360 focus selection (Ctrl+Space), fighter/bomber wings (F2/F3).
+    {"CameraLevelHorizon", HK::Camera, {kVkOem5, N}}, {"CameraFocusSelection", HK::Camera, {vk::kSpace, C}},
+    {"SelectFighterWing", HK::Order, {kVkF2, N}}, {"SelectBomberWing", HK::Order, {kVkF3, N}},
 };
 
 }  // namespace
@@ -402,14 +405,16 @@ void HotkeyTable::apply_to_bindings(Bindings& b, TacticalCameraMode mode) const 
                                                  {Action::ZoomIn, hk::kZoomIn},
                                                  {Action::ZoomOut, hk::kZoomOut},
                                                  {Action::GalacticMapZoomIn, hk::kGalacticMapZoomIn},
-                                                 {Action::GalacticMapZoomOut, hk::kGalacticMapZoomOut}};
+                                                 {Action::GalacticMapZoomOut, hk::kGalacticMapZoomOut},
+                                                 {Action::LevelHorizon, hk::kCameraLevelHorizon}};
     for (const auto& [a, s] : exact) {
         b.clear(a);
         b.bind(a, 0, kb(slots_[s], false));
     }
     // #1185 Classic Retail: retail's binding set. The scroll keys are the arrows (retail's defaults; the port moved them
     // to W A S D) while the player kept the port's default, and the port's keyboard camera axes (yaw / pitch / roll /
-    // zoom keys, which the original has none of) are off. A scroll key the player rebound keeps its binding.
+    // zoom keys, which the original has none of) are off while at their port defaults. #1544: explicit player rebinds
+    // for scroll, yaw, and zoom are honored in Classic Retail (pitch/roll/level-horizon remain off under clamped rotation).
     if (mode == TacticalCameraMode::ClassicRetail) {
         const uint16_t arrows[4] = {vk::kUp, vk::kDown, vk::kLeft, vk::kRight};
         for (size_t i = 0; i < std::size(any); ++i) {
@@ -418,12 +423,17 @@ void HotkeyTable::apply_to_bindings(Bindings& b, TacticalCameraMode mode) const 
             b.clear(a);
             b.bind(a, 0, {arrows[i], kModAny});
         }
-        for (const Action a : {Action::RotateLeft, Action::RotateRight, Action::PitchUp, Action::PitchDown, Action::RollLeft,
-                               Action::RollRight, Action::ZoomIn, Action::ZoomOut})
+        const std::pair<Action, uint16_t> classic_default_off[] = {
+            {Action::RotateLeft, hk::kYawLeft}, {Action::RotateRight, hk::kYawRight},
+            {Action::ZoomIn, hk::kZoomIn},      {Action::ZoomOut, hk::kZoomOut},
+        };
+        for (const auto& [a, s] : classic_default_off)
+            if (slots_[s] == kSlots[s].def) b.clear(a);
+        for (const Action a : {Action::PitchUp, Action::PitchDown, Action::RollLeft, Action::RollRight, Action::LevelHorizon})
             b.clear(a);
     }
-    // [port] TKL-friendly unmodified [ / ] roll defaults (exact-modifier None, avoiding Shift+[ and Alt+[/] ability slots),
-    // applied as secondary roll slots when the player kept the default roll binding and no hotkey owns unmodified [ / ].
+    // [port] TKL-friendly unmodified [ / ] roll defaults and Numpad 5 level-horizon secondary (exact-modifier None),
+    // applied as secondary slots when the player kept the default binding and no hotkey owns that key unmodified.
     // Tactical 360 only (#1179, docs/camera-rework-proposal-v2.md): Current Controls keeps the retail binding set. The
     // keys never enter the hotkey table, so a saved profile is the same in both modes.
     auto key_free_unmodified = [&](int32_t vk_code) {
@@ -431,11 +441,13 @@ void HotkeyTable::apply_to_bindings(Bindings& b, TacticalCameraMode mode) const 
             if (slots_[i].key == vk_code && slots_[i].mod == HotkeyMod::None) return false;
         return true;
     };
-    const bool tkl_roll = mode == TacticalCameraMode::Tactical360;
-    if (tkl_roll && slots_[hk::kRollLeft] == kSlots[hk::kRollLeft].def && key_free_unmodified(kVkOem4))
+    const bool tactical_360 = mode == TacticalCameraMode::Tactical360;
+    if (tactical_360 && slots_[hk::kRollLeft] == kSlots[hk::kRollLeft].def && key_free_unmodified(kVkOem4))
         b.bind(Action::RollLeft, 1, {vk::kOem4, kModNone});
-    if (tkl_roll && slots_[hk::kRollRight] == kSlots[hk::kRollRight].def && key_free_unmodified(kVkOem6))
+    if (tactical_360 && slots_[hk::kRollRight] == kSlots[hk::kRollRight].def && key_free_unmodified(kVkOem6))
         b.bind(Action::RollRight, 1, {vk::kOem6, kModNone});
+    if (tactical_360 && slots_[hk::kCameraLevelHorizon] == kSlots[hk::kCameraLevelHorizon].def && key_free_unmodified(vk::kNumpad5))
+        b.bind(Action::LevelHorizon, 1, {vk::kNumpad5, kModNone});
     b.clear(Action::SelectAll);
     b.bind(Action::SelectAll, 0, kb(slots_[hk::kSelectAll], false));
     b.clear(Action::Stop);

@@ -613,8 +613,8 @@ void TacticalCameraController::update_360(const InputState& in, const Bindings& 
         roll(droll);
     }
 
-    // Backslash (\) or Numpad 5 (exact unmodified): smoothly level the horizon
-    if (!in.shift() && !in.ctrl() && !in.alt() && (in.key_pressed(vk::kOem5) || in.key_pressed(vk::kNumpad5))) {
+    // Level Horizon (default: \ or Numpad 5 in Tactical 360, rebindable via Action::LevelHorizon)
+    if (keys.pressed(in, Action::LevelHorizon)) {
         level_horizon();
     }
 

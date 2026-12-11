@@ -601,14 +601,17 @@ void App::battle_cam_input(ui::InputFrame& raw) {
     const BattleCamGates g = battle_cam_gates();
     const BattleCamPicks p = battle_cam_picks();
     const bool shift = down.test(ui::vk::kShift), ctrl = down.test(ui::vk::kControl), alt = down.test(ui::vk::kAlt);
-    // [port] Tactical 360: Ctrl + Space frames & follows the selection. Record Space consumed on press so releasing Ctrl
-    // slightly before Space never launches MovieMode on Space key-up.
-    if (space_focus_latch_.on_press(bview_.camera().tactical360(), cine_.cam.active(), ctrl, shift, alt,
-                                    raw.keys_pressed.test(ui::vk::kSpace))) {
-        focus_selection_requested_ = true;
-        raw.keys_pressed.set(ui::vk::kSpace, false);
-    }
     const auto slot = [&](uint32_t k) { return ui_.hotkeys.slot_for(k, shift, ctrl, alt); };
+    // [port] Tactical 360: CameraFocusSelection (default Ctrl + Space, #1544) frames & follows the selection. Latch its
+    // key on press so releasing its modifier slightly before the key never launches MovieMode on key-up if both share a key.
+    const ui::HotkeyBinding focus_b = ui_.hotkeys.binding(ui::hk::kCameraFocusSelection);
+    const bool focus_matched = focus_b.key >= 0 && raw.keys_pressed.test(static_cast<uint32_t>(focus_b.key)) &&
+                               slot(static_cast<uint32_t>(focus_b.key)) == ui::hk::kCameraFocusSelection;
+    if (space_focus_latch_.on_focus_press(bview_.camera().tactical360(), cine_.cam.active(),
+                                          focus_matched ? focus_b.key : -1)) {
+        focus_selection_requested_ = true;
+        raw.keys_pressed.set(static_cast<uint32_t>(focus_b.key), false);
+    }
     for (uint32_t k = 0; k < 256; ++k) {
         if (!raw.keys_pressed.test(k)) continue;
         BattleCam::Key key = BattleCam::Key::Other;
@@ -629,8 +632,8 @@ void App::battle_cam_input(ui::InputFrame& raw) {
     }
     for (uint32_t k = 0; k < 256; ++k)
         if (prev.test(k) && !down.test(k)) {
-            if (k == ui::vk::kSpace && space_focus_latch_.swallow_key_up()) {
-                continue;  // swallowed from MovieMode after Ctrl + Space
+            if (space_focus_latch_.swallow_key_up(static_cast<int32_t>(k))) {
+                continue;  // swallowed from MovieMode after CameraFocusSelection press on the same key
             }
             if (slot(k) == ui::hk::kMovieMode) {
                 (void)cine_.cam.movie_key_up(g, p);

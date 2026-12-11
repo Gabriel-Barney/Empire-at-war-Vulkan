@@ -128,7 +128,7 @@ std::string_view action_name(Action a) {
         "ZoomIn",        "ZoomOut",       "ResetCamera",   "SelectAll",     "Stop",          "ControlGroup0",
         "ControlGroup1", "ControlGroup2", "ControlGroup3", "ControlGroup4", "ControlGroup5", "ControlGroup6",
         "ControlGroup7", "ControlGroup8", "ControlGroup9", "PitchUp",       "PitchDown",     "RollLeft",
-        "RollRight",     "Pause",         "GalacticMapZoomIn", "GalacticMapZoomOut"};
+        "RollRight",     "Pause",         "GalacticMapZoomIn", "GalacticMapZoomOut", "LevelHorizon"};
     const auto i = static_cast<size_t>(a);
     return i < kActionCount ? kNames[i] : std::string_view("Unknown");
 }
@@ -161,6 +161,7 @@ Bindings::Bindings() {
     bind(Action::ZoomOut, 0, {vk::kOemMinus, kModNone});
     bind(Action::GalacticMapZoomIn, 0, {vk::kWheelUp, kModNone});
     bind(Action::GalacticMapZoomOut, 0, {vk::kWheelDown, kModNone});
+    bind(Action::LevelHorizon, 0, {vk::kOem5, kModNone});
     bind(Action::Pause, 0, {vk::kPause, kModNone});
     bind(Action::ResetCamera, 0, {vk::kEnd, kModAny});  // slot 73
     bind(Action::SelectAll, 0, {vk::key('Y'), kModCtrl});  // [port: Gabriel] Ctrl+A -> Ctrl+Y (A moves the camera)
