@@ -36,9 +36,9 @@ void test_space_defender_attack_follow(const Data& d) {
     setup.ai_type = [](int32_t, const galactic::GalacticSim&) { return std::string(); };
     using R = commands::RejectReason;
     std::unique_ptr<BattleAi> ai;
-    objects::ObjectId defender = objects::kNoObjectId, enemy = objects::kNoObjectId;
-    Vec3 def_start{};
-    bool ordered = false, moved_away = false, pursued = false, held = false;
+    objects::ObjectId defender = objects::kNoObjectId, enemy = objects::kNoObjectId, immobile = objects::kNoObjectId;
+    Vec3 def_start{}, init_goal{}, immobile_start{};
+    bool ordered = false, moved_away = false, repathed = false, held = false, immobile_stayed = true;
     uint32_t stop_frame = 0;
     Vec3 stop_pos{};
     for (uint64_t t = 0; t < 3000; ++t) {
@@ -50,20 +50,34 @@ void test_space_defender_attack_follow(const Data& d) {
         if (b->frame() == 3 && !ordered) {
             ordered = true;
             for (const objects::ObjectHandle h : st.all_objects()) {
-                if (!st.alive(h) || !b->movement().has_unit(st.id(h))) continue;
+                if (!st.alive(h)) continue;
+                const auto id = st.id(h);
                 const auto ty = static_cast<uint32_t>(st.type(h));
-                if (ty == type_of(d, "S10_Frigate") && st.owner(h) == 0 && defender == objects::kNoObjectId) defender = st.id(h);
-                if (ty == type_of(d, "S10_Frigate") && st.owner(h) == 1 && enemy == objects::kNoObjectId) enemy = st.id(h);
+                if (b->movement().has_unit(id)) {
+                    if (ty == type_of(d, "S10_Frigate") && st.owner(h) == 0 && defender == objects::kNoObjectId) defender = id;
+                    if (ty == type_of(d, "S10_Frigate") && st.owner(h) == 1 && enemy == objects::kNoObjectId) enemy = id;
+                } else if (st.owner(h) == 0 && b->combat().has_unit(id) && immobile == objects::kNoObjectId) {
+                    immobile = id;
+                }
             }
             CHECK(defender != objects::kNoObjectId && enemy != objects::kNoObjectId);
             if (defender == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
             def_start = st.position(st.find(defender));
             ai = std::make_unique<BattleAi>(*b, *tm, host, setup);
             CHECK(ai->execute(0, commands::ev::attack(static_cast<uint32_t>(enemy), {static_cast<uint32_t>(defender)})) == R::None);
-            // Enemy retreats far from its initial position so the defender must re-path and pursue.
+            const auto v0 = b->movement().view(defender);
+            init_goal = v0.has_goal ? Vec3{v0.goal.x, v0.goal.y, 0.0f} : def_start;
+            // Immobile defense control: if an immobile player-0 combat unit is present, Attack_Target must not move it.
+            if (immobile != objects::kNoObjectId) {
+                immobile_start = st.position(st.find(immobile));
+                (void)ai->execute(0, commands::ev::attack(static_cast<uint32_t>(enemy), {static_cast<uint32_t>(immobile)}));
+                bool imm_moving = true;
+                CHECK(!b->space_attack_chase_needed(st, immobile, st.position(st.find(enemy)), imm_moving));
+            }
+            // Enemy retreats far from its initial position so follow_service() must re-path the defender's goal.
             const Vec3 ep = st.position(st.find(enemy));
-            const float rx = ep.x < 0.0f ? -900.0f : 900.0f;
-            const float ry = ep.y < 0.0f ? -900.0f : 900.0f;
+            const float rx = ep.x < 0.0f ? -1800.0f : 1800.0f;
+            const float ry = ep.y < 0.0f ? -1800.0f : 1800.0f;
             const objects::ObjectId one_e[] = {enemy};
             CHECK(b->order_move(*tm, 1, one_e, rx, ry, host.random().synced()) == R::None);
             moved_away = true;
@@ -71,11 +85,22 @@ void test_space_defender_attack_follow(const Data& d) {
         if (ai && defender != objects::kNoObjectId && enemy != objects::kNoObjectId) {
             ai->follow_service();
             const objects::ObjectHandle dh = st.find(defender);
-            if (!st.alive(dh)) break;
+            const objects::ObjectHandle eh = st.find(enemy);
+            if (!st.alive(dh) || !st.alive(eh)) break;
+            if (immobile != objects::kNoObjectId && st.alive(st.find(immobile))) {
+                const Vec3 ip = st.position(st.find(immobile));
+                const float idisp = std::hypot(ip.x - immobile_start.x, ip.y - immobile_start.y);
+                immobile_stayed = immobile_stayed && idisp < 1.0f;
+            }
             const Vec3 dp = st.position(dh);
-            const float disp = std::sqrt((dp.x - def_start.x) * (dp.x - def_start.x) + (dp.y - def_start.y) * (dp.y - def_start.y));
-            if (moved_away && !pursued && b->frame() >= 120 && disp > 40.0f) {
-                pursued = true;
+            const Vec3 ep = st.position(eh);
+            const auto v = b->movement().view(defender);
+            const float disp = std::hypot(dp.x - def_start.x, dp.y - def_start.y);
+            const float goal_shift = v.has_goal ? std::hypot(v.goal.x - init_goal.x, v.goal.y - init_goal.y) : 0.0f;
+            const float old_goal_err = std::hypot(ep.x - init_goal.x, ep.y - init_goal.y);
+            const float new_goal_err = v.has_goal ? std::hypot(ep.x - v.goal.x, ep.y - v.goal.y) : old_goal_err;
+            if (moved_away && !repathed && b->frame() >= 120 && disp > 40.0f && goal_shift > 100.0f && new_goal_err < old_goal_err) {
+                repathed = true;
                 // Intentional hold: AI Stop drops the attack follow and halts the defender.
                 std::vector<uint8_t> stop_payload(lua::kLuaOrderPayloadBytes, 0);
                 const auto du = static_cast<uint32_t>(defender);
@@ -88,15 +113,14 @@ void test_space_defender_attack_follow(const Data& d) {
                 stop_frame = b->frame();
                 stop_pos = dp;
             }
-            if (pursued && b->frame() >= stop_frame + 90) {
-                const auto v = b->movement().view(defender);
-                const float drift = std::sqrt((dp.x - stop_pos.x) * (dp.x - stop_pos.x) + (dp.y - stop_pos.y) * (dp.y - stop_pos.y));
+            if (repathed && b->frame() >= stop_frame + 90) {
+                const float drift = std::hypot(dp.x - stop_pos.x, dp.y - stop_pos.y);
                 held = !v.has_goal && drift < 80.0f;
                 break;
             }
         }
     }
-    CHECK(ordered && moved_away && pursued && held);
+    CHECK(ordered && moved_away && repathed && held && immobile_stayed);
 }
 
 void test_battle_ai_orders(const Data& d) {

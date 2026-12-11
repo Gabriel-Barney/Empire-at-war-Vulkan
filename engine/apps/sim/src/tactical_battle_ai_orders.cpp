@@ -152,8 +152,9 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                 const objects::ObjectId block = ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id;
                 const objects::ObjectId fobj = ai_fighter(u->id) ? block : objects::kNoObjectId;
                 if (fobj == objects::kNoObjectId) {
-                    // #1407 / #1529: a non-fighter ship out of range closes to the free spot next to the target and
-                    // registers a range-aware attack follow so defenders pursue moving targets instead of stalling.
+                    // #1407 / #1529 [port] (Tier 2 behavioral parity): a non-fighter ship out of range closes to the
+                    // free spot next to the target and registers a FollowKind::SpaceAttack follow so defenders pursue
+                    // moving targets instead of stalling at the target's initial position.
                     if (!movement_locked(u->id)) {
                         if (d > range) {
                             mv::MoveOrder o;
@@ -164,7 +165,7 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                             o.skip_destination_check = true;
                             movement_->move(o, rng, frame_);
                         }
-                        ai.follow_add({u->id}, tu->id, tp.x, tp.y, mv::kThreatOff, false, true);
+                        ai.follow_add({u->id}, tu->id, tp.x, tp.y, mv::kThreatOff, FollowKind::SpaceAttack);
                     }
                 } else if (d > 0.8f * range) {
                     const float k = (d - 0.7f * range) / d;
@@ -346,7 +347,8 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                 std::vector<objects::ObjectId> fu;
                 for (const objects::ObjectId id : group.units)
                     if (fobj == objects::kNoObjectId || !ai_fighter(id)) fu.push_back(id);
-                ai.follow_add(fu, static_cast<objects::ObjectId>(tw), tp.x, tp.y, tt, land_guard);
+                ai.follow_add(fu, static_cast<objects::ObjectId>(tw), tp.x, tp.y, tt,
+                              land_guard ? FollowKind::Guard : FollowKind::Default);
             }
             if (land_guard) {
                 // s78n t25.4 (MOVEMENT §4.3.2 items 1 / 2 / 6 / 7): a land Guard_Target on an object is one movement order
@@ -460,6 +462,21 @@ std::vector<objects::ObjectId> TacticalBattle::team_units(const TacticalMode& mo
         break;
     }
     return out;
+}
+
+bool TacticalBattle::space_attack_chase_needed(const objects::ObjectStore& st, objects::ObjectId unit_id, Vec3 target_pos,
+                                               bool& moving_out) const {
+    moving_out = false;
+    const auto it = std::lower_bound(units_.begin(), units_.end(), unit_id,
+                                     [](const Unit& x, objects::ObjectId v) { return x.id < v; });
+    const Unit* u = it != units_.end() && it->id == unit_id ? &*it : nullptr;
+    if (!u || !u->alive || u->retreated || !u->movable || movement_locked(u->id)) return false;
+    const Vec3 up = st.position(u->h);
+    const float dx = target_pos.x - up.x, dy = target_pos.y - up.y;
+    const float range = std::max(u->range, 100.0f);
+    if (dx * dx + dy * dy <= range * range) return false;
+    moving_out = movement_ && movement_->has_unit(u->id) && movement_->view(u->id).has_goal;
+    return true;
 }
 
 void TacticalBattle::ai_follow_move(TacticalMode& mode, const std::vector<objects::ObjectId>& units, Vec3 tp, float threat, SimRng& rng) {

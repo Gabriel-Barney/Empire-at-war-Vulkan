@@ -4096,6 +4096,74 @@ void test_group_order_guard() {
     std::printf("group order guard: %zu ids encoded, %zu refused\n", kTfGroupOrderMaxUnits, ids.size());
 }
 
+// #1530: dynamic ServiceRate / UnitServiceRate updates inside FreeStoreService() take effect on subsequent ticks.
+void test_dynamic_free_store_rates() {
+    using namespace alamo::ai::tactical;
+    const char* kDynFs = R"(
+require("SynBase")
+function Base_Definitions()
+  ServiceRate = 1
+  UnitServiceRate = 100
+  fs_runs = 0
+end
+function FreeStoreService()
+  fs_runs = fs_runs + 1
+  if fs_runs == 1 then
+    ServiceRate = 10
+  end
+  local u = Find_First_Object("Syn_Corvette")
+  if TestValid(u) then u.Move_To(u) end
+end
+function On_Unit_Service(obj) end
+function main()
+  while true do
+    FreeStoreService()
+    PumpEvents()
+  end
+end
+)";
+    MemoryFiles files;
+    AiDefinitions defs;
+    EquationSet eqs;
+    syn_data(files, defs, eqs, false);
+    files.add("Data\\Scripts\\FreeStore\\SynTacticalFreeStore.lua", kDynFs);
+    objects::GameObjectTypes types;
+    MemoryFiles type_files;
+    objects::ObjectTypeDatabase raw_types;
+    CHECK(syn_object_types(type_files, raw_types, types, false));
+    objects::IdCounter ids;
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types, &ids);
+    GameRandom rng(1530u, 5u);
+    MockHost host(store, rng);
+    host.spawn(0, tCorvette, -1000.0f, 0.0f);
+    TacticalAiConfig cfg;
+    cfg.mode = TacticalMode::Space;
+    cfg.players = {{0, "SynEmpire", 1}};
+    cfg.difficulties = {{"Normal_Default", 0.0f, 0.0f, 1.0f, 1.0f}};
+    lua::LuaPlayerSetup a;
+    a.faction = "Empire";
+    a.ai = true;
+    cfg.lua_players = {a};
+    cfg.map = {-4000.0f, -4000.0f, 4000.0f, 4000.0f};
+    TacticalAiWorld world(store, &types, &files, rng, defs, eqs, host, cfg);
+    std::vector<std::string> diags;
+    CHECK(world.start(&diags));
+    // Run to 4 s (120 frames): first FreeStoreService runs just past 1 s and bumps ServiceRate to 10 s,
+    // so only 1 Move_To order must be issued by 4 s (not 3).
+    for (int32_t f = 1; f <= 120; ++f) {
+        host.tick(static_cast<uint32_t>(f));
+        world.update(f, static_cast<uint32_t>(f));
+    }
+    const size_t early_orders = host.executed.size();
+    // Run to 13 s (390 frames): after 10 s elapsed, the second FreeStoreService must run and issue a 2nd Move_To.
+    for (int32_t f = 121; f <= 390; ++f) {
+        host.tick(static_cast<uint32_t>(f));
+        world.update(f, static_cast<uint32_t>(f));
+    }
+    const size_t late_orders = host.executed.size();
+    CHECK(early_orders == 1 && late_orders == 2);
+}
+
 int main(int argc, char** argv) {
     // --only <name>: run only the scenarios whose name contains <name> (one scenario per run while iterating;
     // --list prints the names). ctest runs them all.
@@ -4175,6 +4243,7 @@ int main(int argc, char** argv) {
     scenario("prevent_ai_usage_save", test_prevent_ai_usage_save);      // #911
     scenario("set_difficulty_save", test_set_difficulty_save);          // #911
     scenario("plan_discovery_lua_only", test_plan_discovery_lua_only);  // mcx6 t07
+    scenario("dynamic_free_store_rates", test_dynamic_free_store_rates);  // #1530
     if (list) return 0;
     if (only && ran == 0) {
         std::printf("alamo_ai_tactical_world_tests: no scenario matches --only %s (--list prints the names)\n", only);

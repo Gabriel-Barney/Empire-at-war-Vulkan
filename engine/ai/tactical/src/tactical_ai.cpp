@@ -1032,8 +1032,8 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
             double weight = 1.0;
             if (ct && tb) {
                 if (const PerceptionType* ta = w.type_of(*o)) {
-                    const float cw = tactical::contrast_weight_against(*ct, ta->name, ta->category, tb->category);
-                    if (cw > 0.0f) weight = static_cast<double>(cw);
+                    if (const std::optional<float> cw = tactical::contrast_weight_against(*ct, ta->name, ta->category, tb->category))
+                        weight = static_cast<double>(*cw);
                 }
             }
             sum += static_cast<double>(o->combat_power) * weight;

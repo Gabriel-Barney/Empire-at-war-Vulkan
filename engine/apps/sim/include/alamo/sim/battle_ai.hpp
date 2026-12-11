@@ -363,18 +363,15 @@ private:
         float r = 0.0f;              // R
         float threat = 0.0f;         // the move's threat tolerance (kThreatOff = none)
         uint32_t next = 0;           // the next battle frame the formation update may re-path (+0x1d8)
-        // s78n t25.4 (MOVEMENT §4.3.2 items 2 / 8): a land Guard_Target on an object - the re-path is the guard block's
-        // re-plan (TacticalBattle::land_attack_order, guard, replan: the slot kept). Saved (battle.ai 4), hashed when true.
-        bool guard = false;
-        // #1529: a space Attack_Target on a non-fighter ship - re-paths only when the target is outside weapon range,
-        // so defenders pursue retreating/moving targets instead of stopping at the target's initial position.
-        bool attack = false;
+        // Follow mode: Default (Attack_Move / space Guard), Guard (s78n t25.4 land guard block re-plan), or
+        // SpaceAttack (#1529 [port] space non-fighter Attack_Target range-aware pursuit). Saved (battle.ai 8/11) and hashed.
+        FollowKind kind = FollowKind::Default;
     };
     std::vector<ObjectFollow> follows_;  // issue order
     // AiOrderIssuer (#147): the records TacticalBattle::ai_order reads and writes
     void follow_drop(const std::vector<objects::ObjectId>& units) override;
     void follow_add(const std::vector<objects::ObjectId>& units, objects::ObjectId target, float x, float y, float threat,
-                    bool guard, bool attack = false) override;
+                    FollowKind kind = FollowKind::Default) override;
     void follow_retry_at(objects::ObjectId target, uint32_t frame) override;
     void stale_target() override;
     void order_refused(objects::ObjectId unit) override;

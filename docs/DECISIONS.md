@@ -172,6 +172,10 @@ the game host; marked `[port: Gabriel]` in code.
   pause changes when ticks run, never what they compute.
 - **Camera FOV:** adjustable field of view for the galactic and the tactical camera, separate settings. Presentation
   only, never read by the sim.
+- **Galactic map FOV zoom (2026-12-11, #1526):** rebindable **Galactic Map Zoom In** and **Galactic Map Zoom Out**
+  actions in Camera Controls, defaulting to mouse wheel up and down, narrow and widen the galactic camera FOV within
+  its existing `[15°, 60°]` range during play. When a wheel direction is bound to galactic map FOV zoom, it adjusts
+  FOV instead of triggering retail's wheel planet closeup zoom. Presentation only, never read by the sim.
 - **Tactical camera rotation:** a full 360 degrees, free on yaw, pitch and roll with no clamps (`free_rotation`).
 - **Movement keys:** camera movement defaults to W A S D in both modes (rebindable). W, A, S and D are used only for
   camera movement: any default hotkey on them, with or without Ctrl / Shift / Alt, moves to another key. The arrows freed
@@ -179,10 +183,10 @@ the game host; marked `[port: Gabriel]` in code.
 - **Queueable unit actions:** Shift+click queues an order after the unit's current ones; a plain click clears the queue.
   Each queued order is a command in the stream with a "queued" flag; the queue lives in the sim, so it is deterministic
   and replays. The HUD draws each unit's queue as a dotted path with numbered markers.
-- **Mission holocron opens at campaign start** (2026-11-13): a new galactic conquest (not a loaded save, skirmish or the
-  attract demo) opens the mission holocron by itself once its first story chapter is added and no other story dialog,
-  cinematic or battle prompt is up; a campaign with no chapter in its first 300 ticks never opens it. Retail only flashes
-  the holocron button. Presentation only.
+- **Mission holocron opens at campaign start** (2026-11-13; updated #1528): a new galactic conquest (not a loaded save,
+  skirmish or the attract demo) opens the mission holocron by itself once its first story chapter is added and no other
+  story dialog, cinematic or battle prompt is up; a campaign with no chapter in its first 300 unlocked ticks never opens
+  it. Retail only flashes the holocron button. Presentation only.
 - **Squadron wings** (2026-11-13): in tactical battles the local player's fighter squadrons form one wing and its bomber
   squadrons another. Buttons at the left edge (FIGHTERS n / BOMBERS n) and F2 / F3 select a whole wing, Shift adds it,
   Ctrl centres the camera only, a second press within 0.4 s centres the camera; whole squadrons up to the 127-unit cap.
@@ -291,7 +295,8 @@ Modern keys loads; the keys are ignored and dropped on the next save.
 Recommended options of #1209, #1210, #1211, #1212 and #1213, taken in an unattended run (2026-12-07) after the
 Tactical 360 playtests (#1181, #1182).
 
-None of the five deferred extensions is built: the galactic camera keeps its retail-derived controls (#1209), the space
+None of the five deferred extensions is built: the galactic camera keeps its retail-derived controls (#1209; amended
+2026-12-11 by #1526 for rebindable galactic map FOV zoom under "Camera and controls"), the space
 pivot stays on the tactical plane (#1210), the orbit stays yaw-around-up / pitch-around-right with Alt+MMB roll and no
 trackball style (#1211), the HUD gets no compass or pivot overlay beyond the radar's footprint and heading chevron
 (#1212), and zooming out to the overview keeps the player's roll and pitch, with Backslash and End to level it (#1213).

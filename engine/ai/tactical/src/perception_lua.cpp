@@ -96,18 +96,19 @@ std::optional<Vec3f> project_by_unit_range(const PerceptionWorld& w, const Perce
     return unit ? project_by_unit_range(w, *unit, pos) : project_by_unit_range(unit_pos, 0.0f, pos, w.map);
 }
 
-float contrast_weight_against(const galactic::ContrastTable& contrast, std::string_view caller_type_name, uint64_t caller_categories,
-                              uint64_t target_categories) {
+std::optional<float> contrast_weight_against(const galactic::ContrastTable& contrast, std::string_view caller_type_name,
+                                             uint64_t caller_categories, uint64_t target_categories) {
     // A2L_T03_RE_ANSWERS Q6.4 [H]: per category bit of the target, 0x5f1f90(caller's type, global map, key = 1 << bit) =
     // ContrastTable::ai_weight of the row whose enemy key is exactly that bit (an exact 64-bit hash-map key; no row ->
-    // 0). The maximum starts at 0 (float32).
-    float best = 0.0f;
+    // nullopt so callers distinguish an absent row from an explicit 0.0f weight).
+    std::optional<float> best;
     for (uint32_t b = 0; b < 64; ++b) {
         const uint64_t bit = uint64_t{1} << b;
         if (!(target_categories & bit)) continue;
         for (size_t j = 0; j < contrast.size(); ++j) {
             if (contrast.rows[j].enemy_mask != bit) continue;
-            best = std::max(best, contrast.ai_weight(j, caller_type_name, caller_categories));
+            const float w = contrast.ai_weight(j, caller_type_name, caller_categories);
+            best = best ? std::max(*best, w) : w;
             break;  // one map entry per key
         }
     }
@@ -116,7 +117,8 @@ float contrast_weight_against(const galactic::ContrastTable& contrast, std::stri
 
 bool is_good_against(const galactic::ContrastTable& contrast, std::string_view caller_type_name, uint64_t caller_categories,
                      uint64_t target_categories) {
-    return contrast_weight_against(contrast, caller_type_name, caller_categories, target_categories) > 1.0f;
+    const std::optional<float> w = contrast_weight_against(contrast, caller_type_name, caller_categories, target_categories);
+    return w.has_value() && *w > 1.0f;
 }
 
 }  // namespace alamo::ai::tactical
