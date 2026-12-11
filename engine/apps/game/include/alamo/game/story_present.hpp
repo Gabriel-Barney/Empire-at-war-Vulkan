@@ -412,4 +412,30 @@ std::u32string changed_hands_text(std::u32string_view format, std::u32string_vie
 // The line's colour (0x1401f93e0(255, 24, 39, 255)).
 inline constexpr StoryColor kChangedHandsColor{255, 24, 39, 255};
 
+// #1528: campaign-start Mission Holocron auto-open state machine.
+// Arms on a new campaign, triggers once the first chapter arrives and controls/dialogs are clear,
+// and expires only after kMaxUnlockedFrames (300) *unlocked* sim frames pass without a chapter
+// so long setup sequences that hold LOCK_CONTROLS (such as Thrawn's Revenge's ~358-frame setup
+// and 8 s welcome dialog delay) do not burn the auto-open window before controls unlock.
+struct HolocronAutoOpen {
+    static constexpr uint32_t kMaxUnlockedFrames = 300;
+    bool armed = false;
+    uint32_t unlocked_frames = 0;
+    uint64_t last_sim_frame = 0;
+    bool have_frame = false;
+
+    void arm() {
+        armed = true;
+        unlocked_frames = 0;
+        last_sim_frame = 0;
+        have_frame = false;
+    }
+    void disarm() {
+        armed = false;
+        unlocked_frames = 0;
+        have_frame = false;
+    }
+    bool step(uint64_t sim_frame, bool has_chapter, bool blocked);
+};
+
 }  // namespace alamo::game

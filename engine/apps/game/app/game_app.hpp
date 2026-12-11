@@ -346,7 +346,7 @@ private:
     bool choice_open() const override { return choice_open_; }
     bool battle_end_open() const override { return battle_end_open_; }
     bool story_summary_open() const override { return story_summary_open_; }
-    bool summary_auto_open() const override { return summary_auto_open_; }
+    bool summary_auto_open() const override { return summary_auto_open_.armed; }
     bool campaign_over() const override { return campaign_over_; }
     const ui::InfoScreens& info() const override { return info_; }
     const ui::EncyclopediaPanel& encyclopedia() const override { return ency_; }
@@ -782,7 +782,7 @@ private:
     bool story_summary_open_ = false; // IDD_STORY_SUMMARY_DIALOG open: ticks held (the summary's galactic pause, §2.2)
     // [port: Gabriel, 2026-11-13] a new campaign opens the mission holocron (story summary) by itself once its first
     // chapter is added (retail only flashes b_story_arc_g). Cleared when it opens or when no chapter came early on.
-    bool summary_auto_open_ = false;
+    game::HolocronAutoOpen summary_auto_open_;
     // Screen-text lines (§2.1 transmission line, white; §3.1 auto-resolve result, red) [port: printed and kept until a ui
     // screen-text widget takes them].
     struct ScreenLine {
