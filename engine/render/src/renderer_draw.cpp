@@ -852,7 +852,10 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                     d.material_index = ff_slot[i];
                 } else {
                     materials::MeshMaterial m = g.material;
-                    if (gr.inst->team_color_override) m.colorization = gr.inst->team_color;
+                    // #1487: MeshMaterial aliases Atmosphere into colorization; never clobber a Planet's Atmosphere
+                    // color/alpha with a neutral white team_color_override.
+                    if (gr.inst->team_color_override && !ascii_iequals(g.effect_name, "Planet.fx"))
+                        m.colorization = gr.inst->team_color;
                     for (const MaterialParamOverride& po : gr.inst->param_overrides)  // #733 (instance_param_override order)
                         if ((po.mesh < 0 || static_cast<uint32_t>(po.mesh) == g.mesh) &&
                             (po.effect.empty() || ascii_iequals(po.effect, g.effect_name)))

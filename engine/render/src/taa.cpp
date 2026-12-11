@@ -808,6 +808,8 @@ bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::Render
     fn.vkCmdEndRendering(cmd);
     upscale_motion_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     upscale_depth_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
+    // #1482: transition scene depth back to DepthAttachment so Frame N+1's depth-stencil clear/writes wait on this read.
+    scene.transition_depth(fn, cmd, rhi::ImageState::DepthAttachment);
     prev_ = cam_;
     history_valid_ = true;
     return true;
