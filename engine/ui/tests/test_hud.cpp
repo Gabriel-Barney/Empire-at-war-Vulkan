@@ -149,6 +149,13 @@ void test_canvas() {
         CHECK(near(tl.x, -0.5f * cv->width) && near(tl.y, 0.5f * cv->height) && near(br.x, 0.5f * cv->width) &&
               near(br.y, -0.5f * cv->height));
         CHECK(near(cv->corners[0].x, tl.x) && near(cv->corners[2].y, br.y));
+        const Vec2f ftl = cv->fraction_to_canvas(0.0f, 0.0f), fctr = cv->fraction_to_canvas(0.5f, 0.5f),
+                    fbr = cv->fraction_to_canvas(1.0f, 1.0f), fwin = cv->fraction_to_canvas(0.5f, 0.4f),
+                    fcdn = cv->fraction_to_canvas(0.005f, 0.10f);
+        CHECK(near(ftl.x, tl.x) && near(ftl.y, tl.y) && near(fctr.x, 0.0f) && near(fctr.y, 0.0f) &&
+              near(fbr.x, br.x) && near(fbr.y, br.y));
+        CHECK(near(fwin.x, 0.0f) && near(fwin.y, 0.1f * cv->height));
+        CHECK(near(fcdn.x, -0.495f * cv->width) && near(fcdn.y, 0.4f * cv->height));
         const Vec2f p = cv->canvas_to_pixel(123.0f, -45.0f), q = cv->pixel_to_canvas(p.x, p.y);
         CHECK(near(q.x, 123.0f, 1e-2f) && near(q.y, -45.0f, 1e-2f));
         // Three ortho cameras spanning the canvas; near/far per legacy docs/re/UI.md 2.4.
