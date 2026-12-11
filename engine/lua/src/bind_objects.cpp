@@ -1106,11 +1106,9 @@ int g_find_nearest(Call& c) {
         if (rep >= ty->raw().type_count() || !type_filters_pass(*ty, f, rep)) continue;
         if ((cat & ty->get(rep, objects::tags::CategoryMask)) == 0) continue;
         if (have_player && detail::object_fogged_for(c, player, h, true)) continue;
-        {
-            best = h;
-            best_owner = q;
-            best_d = d;
-        }
+        best = h;
+        best_owner = q;
+        best_d = d;
     }
     if (!best) return push_nil(c);
     detail::push_object(c.L, *c.vm, best);

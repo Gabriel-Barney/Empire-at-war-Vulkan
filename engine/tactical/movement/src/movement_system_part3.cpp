@@ -1571,7 +1571,6 @@ void MovementSystem::f_steer(Unit& u, F3 aim, float v, float& tb, float& thb, fl
     fighter_steer_to(u.fs.b, fkin(u), aim, v, tb, thb, lb, u.sm.state == LocoState::FighterIdle);
 }
 
-// §3.5 avoid (0x5c8b70). Without the host hook (headless: no tactical tree) it returns false at once.
 void MovementSystem::f_avoid_args(Unit& u, F3 p, F3& centre, F3& half, F3& e) {
     const FighterState& f = u.fs;
     const FighterKin k = fkin(u);
@@ -1591,6 +1590,7 @@ bool same_bits(const F3& x, const F3& y) {
 }
 }  // namespace
 
+// §3.5 avoid (0x5c8b70). Without the host hook (headless: no tactical tree) it returns false at once.
 bool MovementSystem::f_avoid(Unit& u, F3& aim, float& tb, float& thb, float& lb) {
     if (!favoid_) return false;
     FighterState& f = u.fs;

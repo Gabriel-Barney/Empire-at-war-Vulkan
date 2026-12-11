@@ -188,9 +188,7 @@ std::u32string reserve_group_label(const sim::BattleReadView& b, int32_t local_p
 
 // #1483 (the reinforcement list fill 0x316260 [H], docs/re/REINFORCE_UNIT.md "The reinforcement list"): one entry per
 // reserve TYPE, not per reserve. Retail counts the local player's reserve objects in a map keyed by type, then fills one
-// r_RRCC button per key with the type's icon and, past one, the count as L"x%d". Before, the port gave every reserve its
-// own button, so a Thrawn's Revenge fleet of more than 20 reserves (5 rows of 4) left the rest without a button: listed in
-// the b_reinforcement count but never callable while the first 20 stayed.
+// r_RRCC button per key with the type's icon and, past one, the count as L"x%d".
 // [M] key order: retail's map is ordered by the type object's address; the port takes the type index (load order).
 // [port] the entry's Reinforce names the first reserve of its type that may come in now (else the first); its fleet group
 // label (#645) is that reserve's.

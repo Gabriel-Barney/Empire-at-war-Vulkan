@@ -401,7 +401,7 @@ void GalacticSimTokenResolver::hash_full(StateHasher& h) const {
     visit_saved<HashWriter, false>(hw);
 }
 
-template <class W, bool kEntryImages>
+template <class W, bool kEntryDigests>
 void GalacticSimTokenResolver::visit_saved(W& w) const {
     w.i32(frame_);
     w.u32(static_cast<uint32_t>(stamp_space_.size()));
@@ -411,14 +411,10 @@ void GalacticSimTokenResolver::visit_saved(W& w) const {
     for (const uint8_t x : last_battle_) w.u8(x);
     std::lock_guard<std::shared_mutex> lock(mu_);
     w.u32(static_cast<uint32_t>(cache_.size()));
-    if constexpr (kEntryImages) {  // #152: the digests prepare_hash has not built yet, here, under mu_
-        for (const auto& [k, e] : dirty_)
-            if (!e->crc_ready) build_crc_digest(*k, *e);
-        dirty_.clear();
-    }
-    for (auto& [k, e] : cache_) {  // cache_ is mutable: the images are built here, under mu_
-        if constexpr (kEntryImages) {  // #152: the entry's digest, built once per store (the lock is held)
-            if (!e.crc_ready) build_crc_digest(k, e);  // none left after the list above
+    if constexpr (kEntryDigests) dirty_.clear();  // #152: the loop below builds the digests prepare_hash has not
+    for (auto& [k, e] : cache_) {  // cache_ is mutable: the digests are built here, under mu_
+        if constexpr (kEntryDigests) {  // #152: the entry's digest, built once per store (the lock is held)
+            if (!e.crc_ready) build_crc_digest(k, e);
             w.u64(e.crc_digest);
         } else if constexpr (kHashing<W>) {  // hash_full: the same digest, formatted again
             w.u64(entry_digest(k, e));
@@ -551,7 +547,7 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
     std::lock_guard<std::shared_mutex> lock(mu_);
     cache_ = std::move(cache);
     index_all();  // its nodes were the old cache's
-    dirty_.clear();  // a loaded entry has no image yet: every one is dirty
+    dirty_.clear();  // a loaded entry has no digest yet: every one is dirty
     dirty_.reserve(cache_.size());
     for (auto& [k, e] : cache_) dirty_.emplace_back(&k, &e);
     hits_.store(hits, std::memory_order_relaxed);

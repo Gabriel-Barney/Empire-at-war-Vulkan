@@ -1144,16 +1144,6 @@ struct Search {
     void expand_facing(const SpaceScratch::Node& n, int32_t ni, V2 fwd, float dg, bool first, const bool* have_escape,
                        const float* escape) {
         const float speed = tp.speed;
-        {
-            const float obs_m = k.current_path_cost_coefficient_space > 0.0f
-                                    ? k.min_obstacle_cost_space / k.current_path_cost_coefficient_space
-                                    : 1.0f;
-            const float off_m = k.off_map_cost_penalty;
-            float mmin = std::min(1.0f, obs_m);
-            mmin = std::min(mmin, off_m);
-            mmin = std::min(mmin, obs_m * off_m);
-            min_obs_factor = mmin > 0.0f ? mmin * 0.9999f : 0.0f;
-        }
         {  // op 10: full step D
             const V2 np = n.pos + fwd * D;
             const float dt = D / speed;
@@ -1815,7 +1805,6 @@ bool plan_space_steering_route(const SpaceOccupancy& occ, const MovementConstant
     const float dist = distance(req.start, req.goal);
     const bool threat = req.threat_mode();
     if (dist < 40.0f || (!threat && (occ.query_static(req.start, req.goal, req.radius) & req.mask) == 0)) {
-        out.wps.clear();
         out.wps.push_back(SpaceWaypoint{req.start, wrap_deg(req.start_heading), req.speed, 0.0f});
         const V2 d = req.goal - req.start;
         const float h = length_sq(d) > 0.0f ? heading_deg(d) : wrap_deg(req.start_heading);

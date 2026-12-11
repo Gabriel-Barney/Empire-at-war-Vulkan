@@ -227,8 +227,6 @@ private:
         v.erase(it);
         return true;
     }
-    // uniform grid over the entries' boxes (statics: centre +- radius + margin; tracks: waypoint box +- radius +
-    // margin). Per kind, the entries overlapping each cell (CSR, entry index order) and each entry's first cell.
     struct TrackCull {
         ObjectId id = 0;
         uint32_t layer = 0;
@@ -266,6 +264,8 @@ private:
     };
     // 0: Capital, 1: Frigate, 2: Corvette, 3: Fighter, 4: SuperCapital, 5: other/multi-layer
     static constexpr size_t kTrackLayerBuckets = 6;
+    // uniform grid over the entries' boxes (statics: centre +- radius + margin; tracks: waypoint box +- radius +
+    // margin). Per kind, the entries overlapping each cell (CSR, entry index order) and each entry's first cell.
     struct Index {
         bool valid = false;
         float min_t = -3.0e38f;
@@ -411,9 +411,8 @@ SpaceScratch& thread_space_scratch();
 // for any worker count and timing.
 bool plan_space_path(const SpaceOccupancy& occ, const MovementConstants& k, const SpaceRequest& req, SpaceScratch& scratch,
                      SpacePath& out, const ParallelFor* pf);
-// Two-phase batching helper for tick_space: try 1 runs across all requesting ships in parallel first, then only the
-// few ships that failed try 1 run retries 2..N with parallel waves (`pf`), eliminating single-ship straggler stalls
-// without nested ParallelFor oversubscription. Output is bit-for-bit identical to plan_space_path.
+// plan_space_path split for tick_space: each ship's task runs try 1, then, only if that failed, retries 2..N (in
+// parallel waves on `pf` once few ships remain). Output is bit-for-bit identical to plan_space_path.
 struct SpaceTry1State {
     float best_progress = 0.0f;
     uint32_t pushes = 0;

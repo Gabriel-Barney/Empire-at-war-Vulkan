@@ -388,7 +388,7 @@ constexpr InfoQuery kInfoQueries[] = {
     {true, kGateGround, 0x4},            // GroundBaseLevel 0x50b840 (+ fallback)
     {true, kGateStarbase, 0x40},         // FleetContents 0x50b3f0
     {true, kGateStarbase, 0x10 | 0x20},  // FleetPresence 0x50b4c0 (0x10, or NumFleets)
-    {true, kGateStarbase, 0x20 | 0x10000},  // NumFleets 0x50b5a0 (+ Super unit in orbit, + FleetContents)
+    {true, kGateStarbase, 0x20 | 0x10000},  // NumFleets 0x50b5a0 (0x20, or MostPowerfulShip; + fallback)
     {true, kGateGround, 0x100},          // GroundCompanyContents 0x50b970
     {true, kGateGround, 0x80 | 0x100},   // NumGroundCompanies 0x50ba40
     {false, kGateStarbase, 0x10000},     // MostPowerfulShip 0x50bb10
@@ -470,21 +470,19 @@ static bool can_see_planet_owner_impl(const GalacticSim& sim, int32_t player, Pl
         for (uint32_t f : p.orbit)
             if (f < fleets.size() && fleets[f].alive && fleets[f].owner == player) return true;
     }
-    if (p.starbase_level > 0 && sim.can_see_planet_info_masked(player, planet, GalacticSim::PlanetInfo::StarbaseLevel, vis_mask)) return true;
-    if (sim.ground_base_level(planet) > 0 && sim.can_see_planet_info_masked(player, planet, GalacticSim::PlanetInfo::GroundBaseLevel, vis_mask)) return true;
-    if (!sim.can_see_planet_info_masked(player, planet, GalacticSim::PlanetInfo::GroundCompanyContents, vis_mask)) return false;
-    for (ObjectHandle u : p.surface)
+    using PI = GalacticSim::PlanetInfo;
+    if (p.starbase_level > 0 && sim.can_see_planet_info_masked(player, planet, PI::StarbaseLevel, vis_mask)) return true;  // 0x3f8b30 = D +0x148
+    if (sim.ground_base_level(planet) > 0 && sim.can_see_planet_info_masked(player, planet, PI::GroundBaseLevel, vis_mask))
+        return true;  // 0x3f8aa0 = D +0x130
+    if (!sim.can_see_planet_info_masked(player, planet, PI::GroundCompanyContents, vis_mask)) return false;
+    for (ObjectHandle u : p.surface)  // 0x3f9530: the D +0xe0 entries not marked removed
         if (store.alive(u)) return true;
     return false;
 }
 
 bool GalacticSim::can_see_planet_owner(int32_t player, PlanetIndex planet) const {
     if (!valid_player(player) || !valid_planet(planet)) return false;
-    const PlanetState& p = planets_[planet];
-    if (p.corruption != kCorruptionNone && benefits(player)) return true;
-    if (p.owner != kNoPlayer && p.owner == local_player()) return true;
-    const TypeInfo* pt = p.type < rules_->types.size() ? &rules_->types[p.type] : nullptr;
-    return can_see_planet_owner_impl(*this, player, planet, visibility_mask(planet, player), p, pt, *store_, fleets_);
+    return can_see_planet_owner_masked(player, planet, visibility_mask(planet, player));
 }
 
 bool GalacticSim::can_see_planet_owner_masked(int32_t player, PlanetIndex planet, uint32_t vis_mask) const {

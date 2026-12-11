@@ -1849,15 +1849,14 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
         lua::set_number_global(vm, "LastService", p.sched.last_service);
     }
     if (step.run_unit_service) {
-        if (cfg.amortize_ai && step.units.size() > 16 && p.fs_pending_cursor < p.fs_pending_units.size()) {
-            // The last snapshot is not drained yet (8 ticks against a 2 s unit service, so not in practice): keep
-            // draining it rather than restart at the front and never reach its back.
-            lua::set_number_global(vm, "LastUnitService", p.sched.last_unit_service);
-        } else if (cfg.amortize_ai && step.units.size() > 16) {
-            p.fs_pending_units = std::move(step.units);
-            p.fs_pending_cursor = 0;
-            p.fs_pending_batch = std::max<size_t>(12, (p.fs_pending_units.size() + 7) / 8);
-            lua::set_number_global(vm, "LastUnitService", p.sched.last_unit_service);
+        if (cfg.amortize_ai && step.units.size() > 16) {
+            // A snapshot not drained yet (8 ticks against a 2 s unit service, so not in practice) keeps draining rather
+            // than restart at the front and never reach its back.
+            if (p.fs_pending_cursor >= p.fs_pending_units.size()) {
+                p.fs_pending_units = std::move(step.units);
+                p.fs_pending_cursor = 0;
+                p.fs_pending_batch = std::max<size_t>(12, (p.fs_pending_units.size() + 7) / 8);
+            }
         } else {
             for (const int32_t id : step.units) {
                 // Entry +0x30 set = reserved by a PotentialPlan: not serviced. 0x4d5a70 tests nothing else (no order-lock
@@ -1872,8 +1871,8 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
                 if (!lua::call_global_function(vm, "On_Unit_Service", {a}, &err) && !err.empty())
                     errors.push_back("free store " + std::to_string(p.player) + " On_Unit_Service: " + err);
             }
-            lua::set_number_global(vm, "LastUnitService", p.sched.last_unit_service);
         }
+        lua::set_number_global(vm, "LastUnitService", p.sched.last_unit_service);
     }
     drain_world_requests(p.player, -1);
     append_script_errors(vm, "free store " + std::to_string(p.player) + ": ", errors);  // with SCRIPT ERROR lines
