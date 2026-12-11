@@ -316,11 +316,6 @@ END
 )RC";
 
 const char* const kPortDialogExtensionsRc = R"RC(
-IDD_MAIN_MENU_DIALOG DIALOGEX 0, 0, 512, 1024
-BEGIN
-    PUSHBUTTON      "Mods",IDC_PORT_MAIN_MENU_MODS,265,742,236,22
-    PUSHBUTTON      "Benchmark",IDC_PORT_MAIN_MENU_BENCHMARK,265,766,236,22
-END
 IDD_MAIN_OPTIONS_DIALOG DIALOGEX 0, 0, 512, 1024
 BEGIN
     PUSHBUTTON      "Graphics",IDC_PORT_MAIN_OPTIONS_GRAPHICS,265,598,236,21
@@ -1704,8 +1699,8 @@ void FrontEnd::fill_keyboard(GuiDialog& d) {
 }
 
 // [port: Gabriel 2026-11-13] multiplayer is out of scope: the main menu's IDC_MAIN_MENU_MULTIPLAYER is hidden and the
-// column closes up - each button below it (same width, larger .rc y: Load Game, Options, Exit, the port's Mods) takes the
-// slot of the button above it, so the FoC column and EaW's staggered one both keep their spacing.
+// column closes up - each button below it (same width, larger .rc y: Load Game, Options, Exit) takes the slot of the
+// button above it, so the FoC column and EaW's staggered one both keep their spacing.
 void FrontEnd::close_multiplayer_gap(GuiDialog& d) {
     const int32_t mp = d.find("IDC_MAIN_MENU_MULTIPLAYER");
     if (mp < 0) return;
@@ -1721,41 +1716,11 @@ void FrontEnd::close_multiplayer_gap(GuiDialog& d) {
         below.push_back(i);
     }
     std::sort(below.begin(), below.end(), [&](size_t a, size_t b) { return d[a].def->y < d[b].def->y; });
-    // The port's own buttons (IDC_PORT_*, kPortDialogExtensionsRc) are not in the mod's column: the shown ones follow its
-    // last button at the column's pitch. Their .rc places sit after FoC's Exit (706, pitch 36), so FoC lays out as before;
-    // Thrawn's Revenge's column runs to 725 at pitch 35 and took Mods / Benchmark over 17 units apart (overlapping).
-    std::vector<size_t> port;
-    std::erase_if(below, [&](size_t i) {
-        const bool p = d[i].def->id.starts_with("IDC_PORT_");
-        if (p) port.push_back(i);
-        return p;
-    });
     const RcControl* prev = &m;
-    int32_t pitch = 0, last_y = m.y;  // the column's last button: its .rc y gap to the one above, and its new y
     for (const size_t i : below) {
         const RcControl& c = *d[i].def;
         d[i].offset = Vec2f{static_cast<float>(prev->x - c.x), static_cast<float>(c.y - prev->y)};  // +Y up
-        pitch = c.y - prev->y;
-        last_y = prev->y;
         prev = &c;
-    }
-    if (pitch <= 0) pitch = 36;
-    // A slot past the visible bottom (768 units: the main menu shows the 4:3 reference height; Thrawn's Revenge's credit
-    // line at 735 sits on the screen's bottom edge) is not taken: the button goes left of the previous port button, same row.
-    constexpr int32_t kVisibleBottom = 768;
-    int32_t x = m.x;
-    bool placed = false;
-    for (const size_t i : port) {
-        if (!d[i].visible) continue;
-        const RcControl& c = *d[i].def;
-        if (!placed || last_y + pitch + c.h <= kVisibleBottom) {
-            last_y += pitch;  // the next slot of the column
-            x = m.x;
-        } else {
-            x -= c.w + 8;  // left of the previous port button
-        }
-        placed = true;
-        d[i].offset = Vec2f{static_cast<float>(x - c.x), static_cast<float>(c.y - last_y)};  // +Y up
     }
 }
 
@@ -1764,13 +1729,6 @@ void FrontEnd::setup(GuiDialog& d) {
     if (ascii_iequals(n, kMain)) {
         d.show("IDC_MAIN_MENU_PLAY_DEMO", p_.demo);
         d.show("IDC_MAIN_MENU_SINGLE_PLAYER_GAMES", !p_.demo);
-        // the port's Mods button (kPortDialogExtensionsRc) opens the mod picker.
-        const bool mods = p_.mods && gui_->has_dialog(kPortModsDialog);
-        d.show("IDC_PORT_MAIN_MENU_MODS", mods);
-        if (mods) d.set_text("IDC_PORT_MAIN_MENU_MODS", gui_->port_text(U"Mods"));
-        const bool bench = p_.bench_scenes && gui_->has_dialog(kPortBenchDialog);  // #160
-        d.show("IDC_PORT_MAIN_MENU_BENCHMARK", bench);
-        if (bench) d.set_text("IDC_PORT_MAIN_MENU_BENCHMARK", gui_->port_text(U"Benchmark"));
         close_multiplayer_gap(d);
     } else if (ascii_iequals(n, kSingle)) {
         d.set_items("IDC_HINT_LIST", {});  // hidden until a button is hovered (legacy docs/re/UI.md §4.5 "Hint list")
@@ -2131,16 +2089,7 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
         else if (is("IDC_MAIN_MENU_SINGLE_PLAYER_GAMES") || is("IDC_MAIN_MENU_PLAY_DEMO")) go(kSingle);
         else if (is("IDC_LOAD_GAME_MAIN")) push(kLoad);
         else if (is("IDC_OPTIONS")) go(kOptions);
-        else if (is("IDC_PORT_MAIN_MENU_MODS")) {  // modc t08
-            go(kPortModsDialog);
-            if (gui_->find(kPortModsDialog)) {
-                MenuAction a = act(MenuAction::Kind::CheckMod);
-                a.mod = mod_selected_;
-                out.push_back(std::move(a));
-            }
-        } else if (is("IDC_PORT_MAIN_MENU_BENCHMARK")) {  // #160
-            go(kPortBenchDialog);
-        } else if (is("IDC_MENU_CREDITS")) out.push_back(act(MenuAction::Kind::ShowCredits));
+        else if (is("IDC_MENU_CREDITS")) out.push_back(act(MenuAction::Kind::ShowCredits));
         else if (is("IDC_MAIN_MENU_EXIT2")) {
             quit_action_ = "exit";
             push(kQuit);

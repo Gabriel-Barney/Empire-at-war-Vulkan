@@ -2066,58 +2066,6 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         return s;
     }
     s.push_back(step_shot("game_main_menu.png"));
-    // with a mod mounted the picker's active row is that mod, and its background check (minutes for a large mod)
-    // never gives the base game report the steps below wait for; the no-mod smoke (and its golden) covers the picker.
-    const bool no_mod_mounted = std::none_of(opt.game_args.begin(), opt.game_args.end(), [](const std::string& a) { return vfs::is_mod_arg(a); });
-    if (opt.smoke == "skirmish" && !no_mod_mounted)
-        std::printf("script: mod picker steps left out (a mod is mounted: the picker would check it in the background)\n");
-    if (opt.smoke == "skirmish" && no_mod_mounted) {
-        // the mod picker from the main menu's Mods button: the rows (base game first, then whatever mods this
-        // machine has), the base game's load report once its check finished, PNG, Back. Never launches anything; the
-        // skirmish session (and its golden) starts afresh later.
-        s.push_back(step_click_control("IDD_MAIN_MENU_DIALOG", "IDC_PORT_MAIN_MENU_MODS"));
-        s.push_back(step_wait("mod picker: base game report shown", [](AppProbe& a) {
-            const ui::GuiDialog* d = a.ui().gui.find(ui::kPortModsDialog);
-            const ui::GuiControl* list = d ? d->get("IDC_PORT_MODS_LIST") : nullptr;
-            const ui::GuiControl* rep = d ? d->get("IDC_PORT_MODS_REPORT") : nullptr;
-            if (!list || !rep || list->items.empty() || rep->items.empty() || rep->items[0] == U"Checking...") return false;
-            std::printf("script: mod picker - %zu rows, base report: %s\n", list->items.size(), utf8_of(rep->items[0]).c_str());
-            if (rep->items[0].rfind(U"Loads", 0) != 0) {
-                a.control().notes.push_back("mod picker: base game report " + utf8_of(rep->items[0]));
-                a.control().smoke_ok = false;
-            }
-            return true;
-        }, 6000));
-        s.push_back(step_shot("game_mod_picker.png"));
-        s.push_back(step_click_control(ui::kPortModsDialog, "IDC_CANCEL_BUTTON"));
-        s.push_back(step_wait("main menu again", [](AppProbe& a) {
-            const ui::GuiDialog* d = a.ui().gui.top();
-            return d && ascii_iequals(d->name(), "IDD_MAIN_MENU_DIALOG");
-        }, 120));
-    }
-    if (opt.smoke == "skirmish") {
-        // #160: the benchmark screen from the main menu's Benchmark button: Full run and the three scenes listed (each
-        // runnable or with why not), PNG, Back. Never runs anything.
-        s.push_back(step_click_control("IDD_MAIN_MENU_DIALOG", "IDC_PORT_MAIN_MENU_BENCHMARK"));
-        s.push_back(step_wait("benchmark screen: scenes listed", [](AppProbe& a) {
-            const ui::GuiDialog* d = a.ui().gui.find(ui::kPortBenchDialog);
-            const ui::GuiControl* list = d ? d->get("IDC_PORT_BENCH_LIST") : nullptr;
-            const ui::GuiControl* res = d ? d->get("IDC_PORT_BENCH_RESULTS") : nullptr;
-            if (!list || !res || list->items.empty() || res->items.empty()) return false;
-            std::printf("script: benchmark screen - %zu rows, first: %s\n", list->items.size(), utf8_of(list->items[0]).c_str());
-            if (list->items.size() != 1 + game::bench_menu_scene_names().size()) {
-                a.control().notes.push_back("benchmark screen: " + std::to_string(list->items.size()) + " rows");
-                a.control().smoke_ok = false;
-            }
-            return true;
-        }, 120));
-        s.push_back(step_shot("game_bench_menu.png"));
-        s.push_back(step_click_control(ui::kPortBenchDialog, "IDC_CANCEL_BUTTON"));
-        s.push_back(step_wait("main menu after the benchmark screen", [](AppProbe& a) {
-            const ui::GuiDialog* d = a.ui().gui.top();
-            return d && ascii_iequals(d->name(), "IDD_MAIN_MENU_DIALOG");
-        }, 120));
-    }
     if (opt.smoke == "skirmish") {
         // OI host: the attract demo behind the main menu (legacy docs/re/MAIN_MENU_BACKGROUND.md; started here as the menu-open path would,
         // scripted runs never start it on their own): its battle world is drawn under the menu (world draws > 0, no

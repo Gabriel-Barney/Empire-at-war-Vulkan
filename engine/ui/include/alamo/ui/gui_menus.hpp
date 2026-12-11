@@ -296,14 +296,11 @@ inline constexpr float kGalacticFovMinDeg = 15.0f, kGalacticFovMaxDeg = 60.0f, k
 // [port: Gabriel] the port's own dialog IDD_PORT_CAMERA_CONTROLS_DIALOG (FOV sliders, key capture for Pause and the
 // camera yaw / pitch / roll hotkey slots, queue-modifier combo). Merge it into the script after GUIDialogs.rc
 // (DialogScript::merge); the options menus then show it in the slot of the hidden Mods / Network option.
-// the same script holds IDD_PORT_MODS_DIALOG, the mod picker (installed mods left, the selected one's load
-// report right, Back / Launch), opened by the port's IDC_PORT_MAIN_MENU_MODS button that kPortDialogExtensionsRc adds to
-// the main menu under Exit (shown when MenuProviders::mods is set and the dialog is merged).
+// the same script holds IDD_PORT_MODS_DIALOG (mod picker) and IDD_PORT_BENCH_DIALOG (benchmark screen); neither is
+// exposed on the main menu (#1522).
 extern const char* const kPortDialogsRc;
 inline constexpr const char* kPortControlsDialog = "IDD_PORT_CAMERA_CONTROLS_DIALOG";
 inline constexpr const char* kPortModsDialog = "IDD_PORT_MODS_DIALOG";
-// #160: IDD_PORT_BENCH_DIALOG, the benchmark screen (scenes left: Full run, then each scene; the results right; Back / Run),
-// opened by the port's IDC_PORT_MAIN_MENU_BENCHMARK button under Mods (shown when MenuProviders::bench_scenes is set).
 inline constexpr const char* kPortBenchDialog = "IDD_PORT_BENCH_DIALOG";
 // [port: Gabriel] controls the port adds to shipped dialogs: IDD_VIDEO_OPTIONS_DIALOG gets the V-sync mode combo
 // (IDC_PORT_VSYNC_MODE), the frame rate cap list and slider (IDC_PORT_FRAME_CAP, IDC_PORT_FRAME_CAP_SLIDER), a live 0..100 value beside the Gamma slider
