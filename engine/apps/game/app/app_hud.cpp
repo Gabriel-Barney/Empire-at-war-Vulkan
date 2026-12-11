@@ -1082,8 +1082,22 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             return o.type_index >= otypes->size() ||
                    !game::galactic_build_listed([otypes, t](std::string_view tag) { return otypes->get_bool(t, tag); });
         });
-        for (ui::GalacticBuildOption& o : out)
-            o.row = otypes->get_int(static_cast<objects::TypeIndex>(o.type_index), "GUI_Row") == 0 ? 0 : 1;
+        for (ui::GalacticBuildOption& o : out) {
+            const auto t = static_cast<objects::TypeIndex>(o.type_index);
+            o.row = otypes->get_int(t, "GUI_Row") == 0 ? 0 : 1;
+            // #1474: honor explicit Build_Tab_* flags so mods that gate ships with Required_Special_Structures
+            // (Required_Star_Base_Level 0 -> fixup's required_ground_base 1) keep space units on the space tab.
+            const bool tab_space = otypes->get_bool(t, "Build_Tab_Space_Units") || otypes->get_bool(t, "Build_Tab_Space_Station");
+            const bool tab_land = otypes->get_bool(t, "Build_Tab_Land_Units") ||
+                                  otypes->get_bool(t, "Build_Tab_Special_Structures") || otypes->get_bool(t, "Build_Tab_Outpost");
+            if (tab_space && !tab_land) o.space = true;
+            else if (tab_land && !tab_space) o.space = false;
+        }
+        // #1474: structures before units, ascending cost (matches retail build tray ordering).
+        std::stable_sort(out.begin(), out.end(), [](const ui::GalacticBuildOption& a, const ui::GalacticBuildOption& b) {
+            if (a.structure != b.structure) return a.structure;
+            return a.cost < b.cost;
+        });
     };
     // §5.1.1 (0x3e8a80): an inaccessible (or destroyed) surface forces the space tab.
     if (g && selected_planet_ != 0)
