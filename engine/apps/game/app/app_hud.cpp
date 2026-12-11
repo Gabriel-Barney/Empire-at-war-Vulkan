@@ -79,11 +79,14 @@ void App::sync_simplified_colors() {
         battle_simplified_.reset();
         return;
     }
-    const bool on = sc.on && g && session_->spec().kind != SessionKind::Skirmish;
-    if (battle_simplified_ == on) return;  // rebuilt only when the flag changes
+    const bool campaign = g && session_->spec().kind != SessionKind::Skirmish;
+    const bool on = sc.on && campaign;
+    if (battle_simplified_ == on) return;  // rebuilt only when the flag changes (or on battle start)
     battle_simplified_ = on;
-    bview_.set_owner_display_colors(on ? render::simplified_owner_colors(*g, local_player(), sc)
-                                       : std::vector<std::optional<materials::float4>>{});
+    // #1537: campaign tactical battles take Factions.xml <Color> (or #468 Player_Color / Enemy_Color when simplified);
+    // skirmish keeps the lobby's MP_Color_* palette.
+    bview_.set_owner_display_colors(campaign ? render::battle_owner_display_colors(*g, faction_colors_, local_player(), sc)
+                                             : std::vector<std::optional<materials::float4>>{});
 }
 
 // Planet overlay icons (ui pass 2): the strongest garrison unit (AI combat power, then type index), the heroes at the

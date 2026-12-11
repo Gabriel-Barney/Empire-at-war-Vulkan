@@ -159,19 +159,43 @@ ScriptStep step_if_control(std::string dialog, std::string control, ScriptStep s
             step.timeout_frames};
 }
 
-// #699: some mods open a pick of their own at campaign start through the Neutralize_Hero dialog (Fall of the Republic:
-// a dummy structure's Neutralize_Hero_Ability is its era / GC choice popup, and the GC script waits for the answer).
-// Answer it like a player: the first row, then Neutralize; the dialog's Cancel if that left it open.
+// #699 / #1536: some mods open a pick of their own at campaign start through the Neutralize_Hero dialog (a dummy
+// structure's Neutralize_Hero_Ability is its era / GC choice popup, and the GC script waits for the answer).
+// Answer it like a player: select the first row, click Neutralize when present or double-click the row when the mod's
+// GUIDIALOGS.RC omits the button; fall back to Cancel / Esc if that left the dialog open.
 void answer_campaign_start_pick(std::vector<ScriptStep>& s) {
     const char* d = ui::dlg::kNeutralizeHero;
-    s.push_back(step_if_control(d, "IDC_NEUTRALIZE_HERO_LISTBOX", step_select_row(d, "IDC_NEUTRALIZE_HERO_LISTBOX", [](AppProbe&) { return size_t{0}; })));
+    s.push_back(step_if_control(d, "IDC_NEUTRALIZE_HERO_LISTBOX", step_select_row(d, "IDC_NEUTRALIZE_HERO_LISTBOX", [](AppProbe& a) {
+        const ui::GuiDialog* dlg = a.ui().gui.find(ui::dlg::kNeutralizeHero);
+        const ui::GuiControl* lb = dlg ? dlg->get("IDC_NEUTRALIZE_HERO_LISTBOX") : nullptr;
+        if (dlg && dlg->get("IDC_NEUTRALIZE_HERO_BUTTON") == nullptr && lb && lb->items.size() > 2)
+            return size_t{1};
+        return size_t{0};
+    })));
     s.push_back(step_if_control(d, "IDC_NEUTRALIZE_HERO_BUTTON", step_click_control(d, "IDC_NEUTRALIZE_HERO_BUTTON")));
+    for (int click = 0; click < 2; ++click) {
+        ScriptStep c = step_click_row(d, "IDC_NEUTRALIZE_HERO_LISTBOX", [](AppProbe& a) {
+            const ui::GuiDialog* dlg = a.ui().gui.find(ui::dlg::kNeutralizeHero);
+            const ui::GuiControl* lb = dlg ? dlg->get("IDC_NEUTRALIZE_HERO_LISTBOX") : nullptr;
+            return lb && lb->selected >= 0 ? lb->selected : int32_t{0};
+        });
+        auto skip = std::make_shared<bool>(false);
+        auto checked = std::make_shared<bool>(false);
+        s.push_back({c.name + " (if no pick button)", [skip, checked, d, run = std::move(c.run)](AppProbe& a, ui::InputFrame& f) {
+                         if (!*checked) {
+                             *checked = true;
+                             const ui::GuiDialog* dlg = a.ui().gui.find(d);
+                             *skip = dlg == nullptr || dlg->get("IDC_NEUTRALIZE_HERO_LISTBOX") == nullptr ||
+                                     dlg->get("IDC_NEUTRALIZE_HERO_BUTTON") != nullptr;
+                         }
+                         return *skip || run(a, f);
+                     },
+                     c.timeout_frames});
+    }
     s.push_back(step_wait("campaign-start pick answered", [d, n = std::make_shared<uint32_t>(0)](AppProbe& a) {
                               return a.ui().gui.find(d) == nullptr || ++*n > 30;
                           }, 60));
     s.push_back(step_if_control(d, "IDC_NEUTRALIZE_HERO_CANCEL_BUTTON", step_click_control(d, "IDC_NEUTRALIZE_HERO_CANCEL_BUTTON")));
-    // A mod's own GUIDIALOGS.RC may give the dialog no buttons (FotR: the list only). Retail's handler 0xd2250 picks only
-    // on IDC_NEUTRALIZE_HERO_BUTTON and closes on its other event kind [M: Esc]; the port's Esc is the dialog's Cancel.
     s.push_back(step_if_open(d, step_key("close the campaign-start pick (Esc)", ui::vk::kEscape)));
     // FotR's story pauses the galaxy around its start pick (PAUSE_GALACTIC_GAME); a player resumes with the Pause key.
     ScriptStep key = step_key("resume a story-paused galaxy (Pause)", ui::vk::kPause);

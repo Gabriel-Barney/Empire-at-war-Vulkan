@@ -139,6 +139,12 @@ inline materials::float4 display_faction_color(const materials::float4& own, boo
 // own colour; all nullopt when the option is off or there is no local player, 0x33e340 [H]).
 std::vector<std::optional<materials::float4>> simplified_owner_colors(const galactic::GalacticSim& sim, int32_t local_player,
                                                                       const SimplifiedColors& s);
+// #1537: per player id for campaign tactical battles (SnapshotTypeTable::set_owner_display_colors): simplified colour when
+// `simplified.on` applies to that faction, else the faction's Factions.xml <Color> (nullopt for neutral owners or factions
+// without <Color>, which keep No_Colorization_Color / MP fallback).
+std::vector<std::optional<materials::float4>> battle_owner_display_colors(const galactic::GalacticSim& sim,
+                                                                          std::span<const FactionColor> factions,
+                                                                          int32_t local_player, const SimplifiedColors& simplified);
 // `local_player` (< 0: none) and `simplified` apply simplified_owner_colors to every non-neutral owner (#468).
 GalacticPalette make_galactic_palette(const galactic::GalacticSim& sim, std::span<const FactionColor> factions,
                                       int32_t local_player = -1, const SimplifiedColors& simplified = {});

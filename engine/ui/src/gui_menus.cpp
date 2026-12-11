@@ -761,8 +761,18 @@ std::u32string FrontEnd::text_or(std::string_view key, std::u32string fallback) 
 }
 
 std::u32string FrontEnd::faction_label(std::string_view faction) const {
-    const std::string key = "TEXT_FACTION_" + ascii_upper(faction);
-    if (gui_->text_db() && gui_->text_db()->find(key)) return gui_->caption_text(key);
+    if (gui_->text_db()) {
+        if (p_.faction_text_id) {
+            const std::string tid = p_.faction_text_id(faction);
+            if (!tid.empty() && gui_->text_db()->find(tid)) return gui_->caption_text(tid);
+        }
+        for (const SkirmishFaction& f : p_.skirmish_factions) {
+            if (ascii_iequals(f.name, faction) && !f.text_id.empty() && gui_->text_db()->find(f.text_id))
+                return gui_->caption_text(f.text_id);
+        }
+        const std::string key = "TEXT_FACTION_" + ascii_upper(faction);
+        if (gui_->text_db()->find(key)) return gui_->caption_text(key);
+    }
     return ascii32(faction);
 }
 

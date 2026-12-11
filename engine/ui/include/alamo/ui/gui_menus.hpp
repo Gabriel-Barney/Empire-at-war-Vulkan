@@ -526,6 +526,8 @@ struct MenuProviders {
     std::vector<SkirmishFaction> skirmish_factions;
     // a faction's Displayed_Tech_Level_Adjustment (Factions.xml, +0x2FB0) by name; null = 0 for every faction.
     std::function<int32_t(std::string_view faction)> tech_adjustment;
+    // #1535: a faction's Factions.xml <Text_ID> by name; null or empty falls back to skirmish_factions, TEXT_FACTION_<NAME>, then the name.
+    std::function<std::string(std::string_view faction)> faction_text_id;
     // the mod picker's rows; null = no Mods button on the main menu.
     std::function<std::vector<ModPickerEntry>()> mods;
     // #160: the benchmark screen's rows (asked each time it opens); null = no Benchmark button on the main menu.

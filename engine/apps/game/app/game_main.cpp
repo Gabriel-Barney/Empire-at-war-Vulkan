@@ -405,6 +405,11 @@ bool App::init() {
         const uint32_t f = data_.rules.find_faction(faction);
         return f < data_.rules.factions.size() ? data_.rules.factions[f].displayed_tech_level_adjustment : 0;
     };
+    // #1535: every faction's Factions.xml <Text_ID> for the campaign / galactic conquest menus.
+    mp.faction_text_id = [this](std::string_view faction) {
+        const uint32_t f = data_.rules.find_faction(faction);
+        return f < data_.rules.factions.size() ? data_.rules.factions[f].text_id : std::string();
+    };
     if (!ui_.init(gpu_, data_, std::move(mp), &err)) {
         std::fprintf(stderr, "UI: %s\n", err.c_str());
         return false;

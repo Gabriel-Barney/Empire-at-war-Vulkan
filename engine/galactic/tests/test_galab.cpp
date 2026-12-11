@@ -590,6 +590,41 @@ void test_neutralize() {
         w2.sim.write(again);
         CHECK(again.bytes() == out.bytes());
     }
+    {
+        // #1536: a local human player with no AI presence at a neutral/unowned planet sees unstealthed heroes in the
+        // same layer (orbit / surface) when activating Neutralize_Hero, while stealthed heroes stay hidden.
+        GalacticSetup gs = make_setup();
+        gs.players[pEmp].human = true;
+        gs.players[pEmp].ai = false;
+        GalacticRules rules = make_rules();
+        objects::GameObjectTypes types;
+        objects::IdCounter ids;
+        objects::ObjectStore store{objects::ModeKind::Galactic, objects::StoreKind::Primary, types, &ids};
+        SimRng rng{0x1536u};
+        GalacticSim s{rules, store, rng};
+        std::vector<std::string> diag;
+        CHECK(s.start(gs, &diag));
+        s.set_emit_events(true);
+        // Make rB owned by Neutral (no baseline FleetContents for Empire).
+        CHECK(s.change_owner(s.planets()[rB].object, pNeu));
+        CHECK(!s.can_see_planet_info(pEmp, rB, GalacticSim::PlanetInfo::FleetContents));
+        const ObjectHandle ace = s.spawn_unit(pReb, rB, tAce);       // unstealthed orbiting hero
+        const ObjectHandle emp_ship = s.spawn_unit(pEmp, rB, tFrigate);  // human presence in orbit
+        const ObjectHandle boba = s.spawn_unit(pEmp, rB, tBoba);     // human neutralizer
+        CHECK(static_cast<bool>(ace) && static_cast<bool>(emp_ship) && static_cast<bool>(boba));
+        const std::vector<NeutralizeCandidate> c = s.neutralize_candidates(rules.special.galab[gBobaNeut], boba, pEmp, rB);
+        CHECK(find_candidate(c, tAce) != nullptr);
+        // Stealthed orbiting hero stays hidden without MajorStealthHeroes visibility.
+        s.set_galactic_stealth(ace, true);
+        const std::vector<NeutralizeCandidate> c_stealth = s.neutralize_candidates(rules.special.galab[gBobaNeut], boba, pEmp, rB);
+        CHECK(find_candidate(c_stealth, tAce) == nullptr);
+        // Unstealthed again -> ground_activated_trigger emits NeutralizeDialog for the human player.
+        s.set_galactic_stealth(ace, false);
+        CHECK(!s.ground_activated_trigger(boba, rB));
+        size_t dialogs = 0;
+        for (const GalacticEvent& e : s.events()) dialogs += e.kind == GalacticEventKind::NeutralizeDialog ? 1u : 0u;
+        CHECK(dialogs == 1 && !s.neutralize_offer().empty());
+    }
 }
 
 // ---- 8. FoC data ---------------------------------------------------------------------------------------------------------
