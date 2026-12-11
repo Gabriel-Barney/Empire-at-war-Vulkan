@@ -990,6 +990,34 @@ void test_buttons() {
         click(lone);
         CHECK2(!tb.state(lone).selected);
     }
+    {  // #1468 (0x34e280 [H]): a selected frame is drawn additive unless Selected_Alpha (or Swap_Texture) asks for alpha.
+       // TR's disabled_era_NN red bar has no Selected_Alpha; its era_NN gold selection frame has it.
+        ComponentTable st;
+        const data::XmlDocument doc = data::XmlDocument::parse(std::string_view(R"(<Root>
+<CommandBarComponent Name="glow"><Type>TextButton</Type><Icon_Texture_Name>i_inv.tga</Icon_Texture_Name>
+  <Selected_Texture_Name>i_bar.tga</Selected_Texture_Name></CommandBarComponent>
+<CommandBarComponent Name="flat"><Type>TextButton</Type><Icon_Texture_Name>i_inv.tga</Icon_Texture_Name>
+  <Selected_Texture_Name>i_bar.tga</Selected_Texture_Name><Selected_Alpha>True</Selected_Alpha></CommandBarComponent>
+</Root>)"), "selected_alpha.xml");
+        CHECK2(doc.ok());
+        if (doc.ok()) st.parse(doc.root());
+        TextureAtlas sa;
+        sa.add({"i_inv.tga", 0, 0, 16, 16, true});
+        sa.add({"i_bar.tga", 16, 0, 64, 8, true});
+        HudButtons sb;
+        sb.bind(st);
+        const auto glow = static_cast<uint32_t>(st.find("glow")), flat = static_cast<uint32_t>(st.find("flat"));
+        sb.state(glow).selected = sb.state(flat).selected = true;
+        HudDrawList g, f;
+        sb.draw(g, sa, nullptr, cv, glow, {0, 0}, {}, 0, 0.0);
+        sb.draw(f, sa, nullptr, cv, flat, {0, 0}, {}, 0, 0.0);
+        CHECK2(g.items(0, HudList::Additive).size() == 1 && g.items(0, HudList::Alpha).size() == 1);  // icon alpha, bar additive
+        CHECK2(f.items(0, HudList::Additive).empty() && f.items(0, HudList::Alpha).size() == 2);
+        sb.state(glow).selected = false;  // not selected: no bar
+        HudDrawList n;
+        sb.draw(n, sa, nullptr, cv, glow, {0, 0}, {}, 0, 0.0);
+        CHECK2(n.items(0, HudList::Additive).empty() && n.items(0, HudList::Alpha).size() == 1);
+    }
     {  // #1097 (0x309af0 [H]): a pad whose picture is set by code keeps it while disabled. Without the flag the
        // Disabled_Texture (the icon's size) is drawn in its place; with it no disabled art, the icon under the tint.
         HudDrawList dd;
@@ -1365,7 +1393,8 @@ void test_buttons() {
             CHECK2(dfc.component_font({}, 0.0f, FontUse::Tooltip, 768) == dfc.font("EmpireAtWar-Medium", 11.0f, 768));
             CHECK2(dfc.component_font({}, 0.0f, FontUse::Button, 768) == dfc.font("EmpireAtWar-Bold", 9.0f, 768));
             CHECK2(dfc.component_font({}, 0.0f, FontUse::World, 768) == dfc.font("EmpireAtWar-light", 10.0f, 768));
-            CHECK2(dfc.component_font({}, 12.0f, FontUse::Button, 768) == dfc.font("Arial", 12.0f, 768));  // size only: text face
+            // size only: text face; a command-bar component's font is bold (#1468, 0x349a20)
+            CHECK2(dfc.component_font({}, 12.0f, FontUse::Button, 768) == dfc.font("Arial", 12.0f, 768, 1.0f, true));
             CHECK2(dfc.component_font("EmpireAtWar-Bold", 0.0f, FontUse::Text, 768) == dfc.font("EmpireAtWar-Bold", 8.0f, 768));
         }
         CHECK2(h6.countdown_font == "Arial" && near2(h6.countdown_font_size, 14.0f) && near2(h6.tactical_countdown_x, 0.25f) &&

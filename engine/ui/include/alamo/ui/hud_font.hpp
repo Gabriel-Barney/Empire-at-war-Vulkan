@@ -119,12 +119,14 @@ public:
     explicit FontCache(GlyphRasterizer& r, uint32_t page_size = 512) : r_(&r), page_size_(page_size) {}
 
     // Font id for a face / point size at a screen height (cached). Unknown faces fall back to
-    // kFallbackFontFace; -1 only when even that fails.
-    int32_t font(std::string_view face, float point_size, uint32_t screen_height, float stretch = 1.0f);
+    // kFallbackFontFace; -1 only when even that fails. Bold when `bold` is set or the face name says Bold.
+    int32_t font(std::string_view face, float point_size, uint32_t screen_height, float stretch = 1.0f, bool bold = false);
     const FontMetrics& metrics(int32_t font) const { return fonts_[static_cast<size_t>(font)].metrics; }
     // the default fonts and a component's font by the retail rule (0x349a20 / 0x351d50): its own name (size:
     // its own, else the use's); a size without a name takes the use's face (Text / Button: Command_Bar_Default_Font_Name);
-    // neither: the use's default font. `name` empty / `size` <= 0 = unset.
+    // neither: the use's default font. `name` empty / `size` <= 0 = unset. A command-bar component's font (Text / Button)
+    // is bold: retail asks the font manager (0x260cc0) for bold = 1 at 0x349a20, 0x34a4b0 and 0x351d50, and Load_Font
+    // (0x2706c0) turns that into CreateFontA weight 700 (#1468: TR's Arial GC-menu buttons).
     void set_defaults(DefaultFonts d) { defaults_ = std::move(d); }
     const DefaultFonts& defaults() const { return defaults_; }
     int32_t component_font(std::string_view name, float size, FontUse use, uint32_t screen_height);
@@ -162,7 +164,7 @@ private:
     DefaultFonts defaults_;
     uint32_t page_size_;
     std::vector<Font> fonts_;
-    std::map<std::tuple<std::string, int32_t, int32_t>, int32_t> by_key_;  // (FACE, px, stretch*1000) -> font
+    std::map<std::tuple<std::string, int32_t, int32_t, bool>, int32_t> by_key_;  // (FACE, px, stretch*1000, bold) -> font
     std::vector<Page> pages_;
     uint64_t generation_ = 0;
     uint32_t substitutions_ = 0;
