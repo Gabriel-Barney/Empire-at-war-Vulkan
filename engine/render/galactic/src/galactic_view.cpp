@@ -986,27 +986,33 @@ void GalacticSceneBuilder::build(const GalacticFrame& frame, GalacticModelSource
         in.transform = ribbon_transform(pa, pb, style_.width(rc) * opt_.route_width_scale);
         main.push_back(in);
         ++st.routes;
-        // Spark: a bright dash looping along the part outside the planets, phase-shifted per route so they don't march in step.
+        // #1471: evenly spaced additive Spark_Texture_Name (w_galaxy_dot.tga) beads marching along the route outside the
+        // planets. §3.1: sparkles are off on the Neutral slot and when zoomed in.
         const float ra = planet_radius(planets[r.a].type) * 1.15f, rb = planet_radius(planets[r.b].type) * 1.15f;
-        const float vis = len - ra - rb, sl = std::min(opt_.spark_length, vis);
-        // §3.1: the sparkles are off on the Neutral slot and when fully zoomed in (f == 1).
-        // [port] the opaque dash also narrows away with the overlays.
-        if (!opt_.route_sparks || rc == RouteClass::Neutral || zf >= 1.0f || !(overlay > 0.0f) || !(sl > 0.0f) ||
+        const float vis = len - ra - rb;
+        if (!opt_.route_sparks || rc == RouteClass::Neutral || zf >= 1.0f || !(overlay > 0.0f) || !(vis > 0.0f) ||
             !(opt_.spark_speed > 0.0f) || !std::isfinite(frame.anim_frames))
             continue;
-        const float room = vis - sl;
-        const float phase = 0.618034f * static_cast<float>(&r - frame.routes.data());
-        const float travel = frame.anim_frames * opt_.spark_speed + phase * vis;
-        const float s0 = room > 0.0f ? std::fmod(travel, room) : 0.0f;
-        const materials::float4 sc{0.5f + 0.5f * lc.x, 0.5f + 0.5f * lc.y, 0.5f + 0.5f * lc.z, lc.w};
-        const GpuModel* sm = models.primitive(GalacticPrimitive::Ribbon, rgba8_of(sc));
+        const materials::float4 sc{0.5f + 0.5f * lc.x, 0.5f + 0.5f * lc.y, 0.5f + 0.5f * lc.z, lc.w * overlay};
+        const std::string& spark_tex = style_.of(rc).spark;
+        const GpuModel* sm = !spark_tex.empty() ? models.line(spark_tex, rgba8_of(sc))
+                                                : models.primitive(GalacticPrimitive::Ribbon, rgba8_of(sc));
         if (!sm) continue;
-        const Vec3 a0 = add(add(pa, mul(u, ra + s0)), Vec3{0, 0, 0.05f});  // [port] lifted off the line (no z-fight)
-        Instance sp;
-        sp.model = sm;
-        sp.transform = ribbon_transform(a0, add(a0, mul(u, sl)), opt_.spark_width_scale * style_.width(rc) * overlay);
-        main.push_back(sp);
-        ++st.route_sparks;
+        const float ds = std::min(std::max(style_.width(rc) * opt_.route_width_scale * 2.2f, opt_.spark_length), vis);
+        const float step = std::max(ds * 3.0f, 18.0f);
+        const float phase = 0.618034f * static_cast<float>(&r - frame.routes.data());
+        const float shift = std::fmod(frame.anim_frames * opt_.spark_speed + phase * step, step);
+        bool emitted = false;
+        for (float s = shift; s + ds <= vis; s += step) {
+            const Vec3 a0 = add(add(pa, mul(u, ra + s)), Vec3{0, 0, 0.05f});  // lifted off the line (no z-fight)
+            Instance sp;
+            sp.model = sm;
+            sp.light_scale = {sc.x, sc.y, sc.z, sc.w};
+            sp.transform = ribbon_transform(a0, add(a0, mul(u, ds)), ds);
+            main.push_back(sp);
+            emitted = true;
+        }
+        if (emitted) ++st.route_sparks;
     }
     // Fleets in transit (ascending id). §2.1: no fleet model in orbit; one _ALT (stealth -> ALT1, else ALT0).
     for (const GalacticFleetSnap& f : frame.fleets) {
