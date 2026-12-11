@@ -164,6 +164,21 @@ std::vector<std::optional<materials::float4>> simplified_owner_colors(const gala
     return out;
 }
 
+std::vector<std::optional<materials::float4>> battle_owner_display_colors(const galactic::GalacticSim& sim,
+                                                                          std::span<const FactionColor> factions,
+                                                                          int32_t local_player, const SimplifiedColors& simplified) {
+    std::vector<std::optional<materials::float4>> out = simplified_owner_colors(sim, local_player, simplified);
+    const galactic::GalacticRules& rules = sim.rules();
+    for (size_t p = 0; p < out.size(); ++p) {
+        if (out[p]) continue;
+        const uint32_t fi = sim.players()[p].faction;
+        if (fi >= rules.factions.size() || rules.factions[fi].is_neutral) continue;
+        materials::float4 c;
+        if (faction_map_color(factions, rules.factions[fi].name, c)) out[p] = c;
+    }
+    return out;
+}
+
 GalacticPalette make_galactic_palette(const galactic::GalacticSim& sim, std::span<const FactionColor> factions, int32_t local_player,
                                       const SimplifiedColors& simplified) {
     GalacticPalette pal;

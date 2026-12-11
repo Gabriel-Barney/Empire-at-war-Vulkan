@@ -620,6 +620,14 @@ void InfoScreens::on_change(const GuiEvent& e, std::vector<ScreenAction>& out) {
     GuiDialog* d = gui_->find(n);
     if (!d) return;
     if (const PickList* p = pick_list(n); p && is(p->list)) {
+        if (e.kind == GuiEvent::Kind::DoubleClicked && e.value >= 0 && static_cast<size_t>(e.value) < p->rows.size() &&
+            p->rows[static_cast<size_t>(e.value)].enabled) {
+            ScreenAction a = act(p->pick_kind);
+            a.button = p->rows[static_cast<size_t>(e.value)].id;
+            gui_->close(n);
+            out.push_back(std::move(a));
+            return;
+        }
         fill_pick(*p, *d);
         return;
     }

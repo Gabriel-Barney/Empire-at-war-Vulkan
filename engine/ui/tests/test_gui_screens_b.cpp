@@ -836,6 +836,13 @@ void test_info_screens() {
         CHECK(is.show_neutralize(rows));
         is.close_neutralize();  // the host closes it (the session's panel went away)
         CHECK(!is.neutralize_open() && acts.size() == 3);
+        // #1536: double-clicking an enabled row picks it (mods may omit IDC_NEUTRALIZE_HERO_BUTTON from GUIDialogs.rc);
+        // double-clicking a disabled row keeps the dialog open.
+        CHECK(is.show_neutralize(rows));
+        is.update(std::vector<GuiEvent>{event(GuiEvent::Kind::DoubleClicked, dlg::kNeutralizeHero, "IDC_NEUTRALIZE_HERO_LISTBOX", 0)}, acts);
+        CHECK(acts.size() == 3 && is.neutralize_open());
+        is.update(std::vector<GuiEvent>{event(GuiEvent::Kind::DoubleClicked, dlg::kNeutralizeHero, "IDC_NEUTRALIZE_HERO_LISTBOX", 1)}, acts);
+        CHECK(acts.size() == 4 && acts[3].kind == ScreenAction::Kind::NeutralizeHero && acts[3].button == 0 && !is.neutralize_open());
     }
     // #71 t01: IDD_SLICE_DIALOG (GUIDIALOGS.RC, REMAINING_GAPS 1.3) - the slice entries sorted by name, [port] "name  price
     // n%"; Slice for an affordable row -> Slice{button = type}; Cancel / Esc -> SliceCancelled; the host's refresh.

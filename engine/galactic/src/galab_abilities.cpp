@@ -265,13 +265,25 @@ bool GalacticSim::neutralize_accepts(PlanetIndex planet) const {
 bool GalacticSim::neutralize_target_visible(ObjectHandle target, int32_t player, PlanetIndex planet, bool space) const {
     // 0x50bba0 for a hero [M composite reading, REMAINING_GAPS 6.3]: the minor (generic) or major (named) stealth-hero
     // bit decides for a stealthed hero; an unstealthed one is seen with that bit, or with the planet's fleet-contents
-    // (orbit) / ground-company-contents (surface) information.
+    // (orbit) / ground-company-contents (surface) information, or by the player's own live presence in that layer
+    // (#1536: retail's AI presence 0x3fd080 does not run for the local human, so a human neutralizer at a neutral/unowned
+    // planet still sees unstealthed heroes in its own layer).
     const TypeSpecial& t = special_type(target);
     const PlanetInfo bit = t.generic_hero ? PlanetInfo::MinorStealthHeroes : PlanetInfo::MajorStealthHeroes;
     const bool stealth_seen = can_see_planet_info(player, planet, bit);
     if (galactic_stealth(target)) return stealth_seen;
-    return stealth_seen ||
-           can_see_planet_info(player, planet, space ? PlanetInfo::FleetContents : PlanetInfo::GroundCompanyContents);
+    if (stealth_seen ||
+        can_see_planet_info(player, planet, space ? PlanetInfo::FleetContents : PlanetInfo::GroundCompanyContents))
+        return true;
+    const PlanetState& p = planets_[planet];
+    if (space) {
+        for (uint32_t f : p.orbit)
+            if (f < fleets_.size() && fleets_[f].alive && fleets_[f].owner == player) return true;
+    } else {
+        for (ObjectHandle u : p.surface)
+            if (store_->alive(u) && store_->owner(u) == player) return true;
+    }
+    return false;
 }
 
 float GalacticSim::hero_protection(PlanetIndex planet, ObjectHandle target) const {

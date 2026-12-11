@@ -3495,6 +3495,78 @@ void test_real_data() {
 void test_real_data() { std::printf("real gui: alamo_vfs not configured, skipped\n"); }
 #endif
 
+void test_campaign_menu_faction_text_id() {
+    // #1535: mods that reuse internal faction names (e.g. Rebel / Empire) with custom Factions.xml <Text_ID>
+    // must display those Text_IDs in Galactic Conquest (IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG) and story campaign menus.
+    Env env;
+    static constexpr const char* kStagingRc = R"(
+IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG DIALOGEX 0, 0, 800, 600
+BEGIN
+    LISTBOX         IDC_STAGING_MAP_LIST, 20, 40, 240, 300
+    COMBOBOX        IDC_FACTION_COMBO, 20, 10, 200, 80
+    LTEXT           "", IDC_CAMPAIGN_DESCRIPTION, 280, 40, 300, 300
+    PUSHBUTTON      "Play", IDC_PLAY_BUTTON, 20, 360, 100, 24
+    PUSHBUTTON      "Cancel", IDC_CANCEL_BUTTON, 130, 360, 100, 24
+END
+)";
+    std::string rc_err;
+    CHECK(env.script.parse(std::string(kRc) + kStagingRc, &rc_err));
+    env.gui.init(env.script, env.skin, env.atlas, env.fonts, &env.text);
+    env.gui.resize(1024, 768);
+    env.text.add("TEXT_FACTION_REBEL", u"Rebel Alliance");
+    env.text.add("TEXT_FACTION_EMPIRE", u"Galactic Empire");
+    env.text.add("TEXT_FACTION_CIS", u"Confederacy of Independent Systems");
+    env.text.add("TEXT_FACTION_REPUBLIC", u"Galactic Republic");
+    env.text.add("TEXT_FACTION_SECTORFORCES", u"Sector Forces");
+    env.text.add("TEXT_FACTION_FALLBACK_SIDE", u"Fallback Side");
+    CampaignMenu menu;
+    {
+        CampaignSetInfo s;
+        s.set = "CloneWars_Small";
+        s.text_id = "TEXT_CW_SMALL";
+        s.custom = true;
+        s.factions = {{"CW_Rep", "Empire"}, {"CW_CIS", "Rebel"}, {"CW_Sec", "Sector_Forces"}, {"CW_Fb", "Fallback_Side"}};
+        menu.custom.push_back(s);
+        menu.story.push_back(s);
+    }
+    MenuProviders p;
+    p.faction_text_id = [](std::string_view name) -> std::string {
+        if (name == "Empire") return "TEXT_FACTION_REPUBLIC";
+        if (name == "Rebel") return "TEXT_FACTION_CIS";
+        if (name == "Sector_Forces") return "TEXT_FACTION_SECTORFORCES";
+        return {};
+    };
+    FrontEnd fe;
+    fe.init(env.gui, menu, p);
+    fe.show_main_menu();
+    std::vector<MenuAction> acts;
+    auto clicked = [&](std::string_view dlg, std::string_view ctl) {
+        std::vector<GuiEvent> e(1);
+        e[0].kind = GuiEvent::Kind::Clicked;
+        e[0].dialog = std::string(dlg);
+        e[0].control = std::string(ctl);
+        fe.update(e, InputFrame{}, acts);
+    };
+    clicked("IDD_MAIN_MENU_DIALOG", "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES");
+    clicked("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_CUSTOM_CAMPAIGN_BUTTON");
+    CHECK(fe.top() == "IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG");
+    const GuiDialog* st = env.gui.top();
+    const GuiControl* fc = st ? st->get("IDC_FACTION_COMBO") : nullptr;
+    CHECK(fc && fc->items.size() == 4);
+    if (fc && fc->items.size() == 4) {
+        CHECK(fc->items[0] == U"Galactic Republic");
+        CHECK(fc->items[1] == U"Confederacy of Independent Systems");
+        CHECK(fc->items[2] == U"Sector Forces");
+        CHECK(fc->items[3] == U"Fallback Side");
+    }
+    clicked("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_CANCEL_BUTTON");
+    clicked("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_NEW_CAMPAIGN_BUTTON");
+    CHECK(fe.top() == "IDD_CAMPAIGN_SELECTION_DIALOG");
+    const GuiDialog* cs = env.gui.top();
+    CHECK(cs && cs->get("IDC_PLAY_FACTION_A_BUTTON")->text == U"Galactic Republic");
+    CHECK(cs && cs->get("IDC_PLAY_FACTION_B_BUTTON")->text == U"Confederacy of Independent Systems");
+}
+
 }  // namespace
 
 int main() {
@@ -3505,6 +3577,7 @@ int main() {
     test_widgets_ui5();
     test_campaign_menu_is_listed();
     test_campaign_menu_tutorial_flag();
+    test_campaign_menu_faction_text_id();
     test_menus();
     test_main_campaign();
     test_load_screen();

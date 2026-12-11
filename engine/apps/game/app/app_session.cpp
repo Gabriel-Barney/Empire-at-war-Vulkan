@@ -986,6 +986,8 @@ void App::start_battle_view() {
     gpu_.renderer.reset_taa_history();  // a new map: nothing to reproject from
     bview_.camera().set_fov_override(tactical_fov_set_ ? camera_.tactical_fov_deg : 0.0f);  // options: tactical FOV (0 = the data's)
     bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));  // legacy docs/re/P1_CAMERA_INPUT.md §3.1 options
+    battle_simplified_.reset();  // #1537: push campaign faction / simplified colours before the first battle capture
+    sync_simplified_colors();
     bview_.capture(*session_);
     {  // the battle players' faction names (hyperspace arrival / exit lines)
         std::vector<std::string> factions;
