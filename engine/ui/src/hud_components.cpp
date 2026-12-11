@@ -644,6 +644,8 @@ Vec2f shell_anchor_offset(const CommandBarComponent& shell, std::span<const Shel
             return {0.0f, 0.5f * canvas.height - 92.0f};
         if (!shell.manual_offset) return {0.0f, 0.5f * canvas.height - 384.0f};
     }
+    // #1485 (0x2e5580 [H], docs/re/TACTICAL_HOTKEYS.md "Reinforce"): retail places i_main_reinforce at (-w/2, h/2 - 100).
+    if (ascii_iequals(shell.name, "i_main_reinforce")) return {-0.5f * canvas.width, 0.5f * canvas.height - 100.0f};
     double sx = 0, sy = 0;
     for (const ShellBone& b : bones) {
         sx += b.x;

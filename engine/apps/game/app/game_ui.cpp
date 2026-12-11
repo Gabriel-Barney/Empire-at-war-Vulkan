@@ -194,7 +194,8 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
     }
     {
         // #1037: pause_shell (i_attack_mode.alo), shown by TacticalHud::pause_shell_shown() while the game is paused.
-        const std::string names[] = {"i_main_skirmish", "pause_shell"};
+        // #1485: i_main_reinforce (i_main_reinforce.alo), shown by TacticalHud::reinforce_shell_shown() while the list is open.
+        const std::string names[] = {"i_main_skirmish", "pause_shell", "i_main_reinforce"};
         std::vector<std::string> missing;
         tactical_shells.load(components, loader, names, &missing);
         for (const std::string& m : missing) std::fprintf(stderr, "tactical HUD: shell %s missing\n", m.c_str());
@@ -216,7 +217,8 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
                                                      !data::parse_flag_char(components[s.component].raw_value("DIALOG_SCENE")));
     for (const ui::ShellSet::Shell& s : tactical_shells.shells())
         tactical_shells.set_visible(s.component, static_cast<size_t>(s.component) < components.size() &&
-                                                     components[s.component].name != "pause_shell");
+                                                     components[s.component].name != "pause_shell" &&
+                                                     components[s.component].name != "i_main_reinforce");
     galactic_hud.init(components, atlas, *fonts, &text);
     tactical_hud.init(components, atlas, *fonts, &text);
     galactic_shells.apply(galactic_hud.layout());
@@ -231,7 +233,11 @@ void GameUi::set_faction(std::string_view faction, std::string_view good_side, s
     const int32_t shell_alt = good ? 1 : evil ? 0 : 2;
     faction_alt_ = good ? 0 : 1;
     for (const ui::ShellSet::Shell& s : galactic_shells.shells()) galactic_shells.set_alt(s.component, shell_alt);
-    for (const ui::ShellSet::Shell& s : tactical_shells.shells()) tactical_shells.set_alt(s.component, shell_alt);
+    for (const ui::ShellSet::Shell& s : tactical_shells.shells()) {
+        // #1485: i_main_reinforce's ALT0..4 selects row count, not faction.
+        if (static_cast<size_t>(s.component) < components.size() && components[s.component].name == "i_main_reinforce") continue;
+        tactical_shells.set_alt(s.component, shell_alt);
+    }
 }
 
 void GameUi::resize(uint32_t w, uint32_t h, int32_t ui_scale_pct) {

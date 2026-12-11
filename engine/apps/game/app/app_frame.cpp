@@ -251,13 +251,28 @@ bool App::render_frame() {
         }
     } else if (screen() == Screen::Battle && battle_view && !cinematic_hides_hud()) {  // no HUD during the cinematic
         build_tactical_hud();
-        // #1037: pause_shell while the Game Paused banner is up; re-applied to the layout on a change.
+        // #1037 / #1485: sync dynamic tactical shells (pause_shell, i_main_reinforce) and re-apply to layout on change.
+        bool tac_shells_changed = false;
         if (const int32_t ps = ui_.tactical_hud.pause_shell(); ps >= 0)
             if (const ui::ShellSet::Shell* s = ui_.tactical_shells.find(static_cast<uint32_t>(ps));
                 s && s->visible != ui_.tactical_hud.pause_shell_shown()) {
                 ui_.tactical_shells.set_visible(static_cast<uint32_t>(ps), ui_.tactical_hud.pause_shell_shown());
-                ui_.tactical_shells.apply(ui_.tactical_hud.layout());
+                tac_shells_changed = true;
             }
+        if (const int32_t rs = ui_.tactical_hud.reinforce_shell(); rs >= 0)
+            if (const ui::ShellSet::Shell* s = ui_.tactical_shells.find(static_cast<uint32_t>(rs))) {
+                const bool vis = ui_.tactical_hud.reinforce_shell_shown();
+                const int32_t alt = ui_.tactical_hud.reinforce_shell_alt();
+                if (s->visible != vis) {
+                    ui_.tactical_shells.set_visible(static_cast<uint32_t>(rs), vis);
+                    tac_shells_changed = true;
+                }
+                if (s->alt != alt) {
+                    ui_.tactical_shells.set_alt(static_cast<uint32_t>(rs), alt);
+                    tac_shells_changed = true;
+                }
+            }
+        if (tac_shells_changed) ui_.tactical_shells.apply(ui_.tactical_hud.layout());
         canvas = &ui_.tactical_hud.canvas();
         hud_list = ui_.tactical_hud.draw_list();
         if (ui_.tactical_shells_ok) {

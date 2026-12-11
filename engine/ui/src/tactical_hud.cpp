@@ -297,6 +297,9 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     sidebar_list_.clear();
     r_pop_icon_ = table.find("r_pop_icon");
     r_pop_text_ = table.find("r_pop_text");
+    reinforce_shell_ = table.find("i_main_reinforce");
+    r_close_ = table.find("r_close");
+    reinforce_alt_ = 0;
     for (int i = 0; i < 6; ++i) order_button_[i] = find_fmt(table, "c_button%02d", i);
     pause_ = table.find("b_play_pause_t");
     pause_g_ = table.find("b_play_pause");
@@ -716,6 +719,10 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
                                                                          static_cast<float>(k.y) + 0.5f));
             if (k.button == Button::Right && !groups_.empty())
                 move_acks_.push_back(radar_move_click(w, radar_ground_z_, space_, k.ctrl, routed.world.keys_down.test(vk::kAlt), out));
+            continue;
+        }
+        if (k.component == r_close_ && k.button == Button::Left) {  // #1485: Close button on i_main_reinforce
+            reinforce_list_open_ = false;
             continue;
         }
         if (k.component == retreat_ && k.button == Button::Left) {
@@ -1398,6 +1405,8 @@ void TacticalHud::build_reinforcements(const TacticalHudFrame& f) {
     if (!f.providers.reinforcements || !reinforce_list_open_) return;  // #463: the pad is drawn only while the list is open
     std::vector<HudReinforcement> entries;
     f.providers.reinforcements(entries);
+    // #1485 (0x316260 [H]): reinforcement_window_ALT0..4 selects min((n - 1) / 4, 4) rows of 4.
+    reinforce_alt_ = entries.empty() ? 0 : std::min<int32_t>(static_cast<int32_t>((entries.size() - 1) / kReinforceColumns), kReinforceRows - 1);
     for (size_t i = 0; i < entries.size() && i < reinforce_component_.size(); ++i) {
         const int32_t ci = reinforce_component_[i];
         if (ci < 0) continue;
@@ -1812,6 +1821,8 @@ void TacticalHud::apply_command_buttons(const HudCommandButtons& s) {
     // #463: the pop count sits on the reinforcement list (0x2e5580 fills r_pop_text when it opens).
     text(r_pop_text_, pop && reinforce_list_open_, pop ? ascii32(n) : std::u32string());
     text(r_pop_icon_, pop && reinforce_list_open_, {});
+    // #1485 (0x316260 [H]): Close button at the bottom of i_main_reinforce.
+    text(r_close_, reinforce_list_open_, reinforce_list_open_ ? text_or(text_, "TEXT_BUTTON_CLOSE") : std::u32string());
 }
 
 void TacticalHud::build_buttons(const TacticalHudFrame& f) {
