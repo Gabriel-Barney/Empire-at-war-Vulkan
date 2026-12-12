@@ -32,6 +32,13 @@ import unittest
 # Only prose checked by the doc lint. docs/re/*.md feeds the tag-ledger lint and stays on the engine path.
 _PROSE = re.compile(r"(?:README|AGENTS|CLAUDE|docs/(?:(?:agents|research|evidence)/)?[^/]+)\.md")
 _SKILLS = ("workflow/skills/", ".agents/skills/", ".claude/skills/")
+# Each of these changed frequently or reached over 100 objects in the fast build.
+_BROAD_HEADERS = {
+    "engine/galactic/include/alamo/galactic/campaign.hpp",
+    "engine/galactic/include/alamo/galactic/conflicts.hpp",
+    "engine/apps/sim/include/alamo/sim/tactical_battle.hpp",
+    "engine/tactical/movement/include/alamo/tactical/movement/movement_system.hpp",
+}
 # The Command Center launcher (launcher/, Rust) has its own job, never the engine build (docs/DECISIONS.md "Command
 # Center launcher"). The engine's tests read the files in _LAUNCHER_SHARED, so those are code too: the alamo_game flag
 # list the launcher reads (engine/apps/game/list_flags_check.cmake, tools/package_smoke.py).
@@ -202,6 +209,8 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
     out = f"code={flag(code)}\nlauncher={flag(launcher)}\nsimulation={flag(sim)}\n"
     if skills and not code:  # The engine runs these checks whenever it is selected.
         out += "skills=true\n"
+    if a.event == "pull_request" and _BROAD_HEADERS.intersection(files):
+        out += "split=true\n"
     _append("GITHUB_OUTPUT", out)
     print(out, end="")
     return 0
@@ -272,6 +281,19 @@ class _RunsMain:
 
 class _Tests(_RunsMain, unittest.TestCase):
     # classify
+    def test_split_only_for_expensive_headers_on_pull_requests(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = os.path.join(d, "body.md")
+            with open(body, "w", encoding="utf-8") as f:
+                f.write("Behaviour: none\n")
+            for path, expected in [("engine/galactic/include/alamo/galactic/conflicts.hpp", True),
+                                   ("engine/galactic/src/conflicts.cpp", False)]:
+                result, out, flags, _ = self.run_main(["classify", "--event", "pull_request", "--body-file", body],
+                                                      [path])
+                self.assertEqual(result, 0, out)
+                self.assertEqual("split=true" in flags, expected)
+        self.assertNotIn("split=true", self.run_main(["classify", "--event", "push"])[2])
+
     def test_docs_only_change_needs_docs_job(self):
         self.assertFalse(needs_code(["README.md", "docs/DECISIONS.md", "docs/agents/preplanning.md"]))
 

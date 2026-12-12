@@ -40,6 +40,7 @@ jobs:
       code: ${{ steps.paths.outputs.code }}
       launcher: ${{ steps.paths.outputs.launcher }}
       simulation: ${{ steps.paths.outputs.simulation }}
+      split: ${{ steps.paths.outputs.split }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -107,6 +108,14 @@ jobs:
   engine:
     needs: classify
     if: needs.classify.outputs.code == 'true'
+    # The helper only warms the primary's compiler cache. Reruns use one runner for comparison and recovery.
+    strategy:
+      fail-fast: false
+      matrix:
+        role: >-
+          ${{ fromJSON(needs.classify.outputs.split == 'true' && github.run_attempt == 1 &&
+                      github.event.pull_request.head.repo.full_name == github.repository &&
+                      !github.event.repository.private && '["primary","helper"]' || '["primary"]') }}
     runs-on: windows-2025
     timeout-minutes: 180
     permissions:
@@ -124,6 +133,7 @@ jobs:
       # Allow room for PR objects locally without increasing the size of main's uploaded caches.
       SCCACHE_CACHE_SIZE: ${{ github.event_name == 'pull_request' && '2304M' || '1536M' }}
       ALAMO_SCCACHE_VERSION: v0.19.0
+      HELPER_KEY: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       # Keep Defender's real-time scan off the workspace and the runner temp folder (the compiler cache, the build's
       # objects and test executables). The hosted image already excludes C:\ and D:\ and turns real-time monitoring
@@ -209,12 +219,13 @@ jobs:
           call toolchain\2_setup.cmd --engine-only --accept-msvc-license || exit /b 1
           if exist toolchain\downloads rmdir /s /q toolchain\downloads
       - name: Save the toolchain
-        if: steps.toolchain.outputs.cache-hit != 'true'
+        if: matrix.role == 'primary' && steps.toolchain.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: toolchain
           key: ${{ steps.toolchain.outputs.cache-primary-key }}
       - name: Register the validation layer for the elevated Vulkan loader
+        if: matrix.role == 'primary'
         shell: pwsh
         # Hosted runners run elevated, and the Vulkan loader ignores VK_LAYER_PATH in an elevated process, so the GPU
         # tests' strict "the pinned layer must load" check failed. Register the pinned layer where an elevated loader
@@ -230,9 +241,35 @@ jobs:
           New-ItemProperty -Path $key -Name $json -Value 0 -PropertyType DWord -Force | Out-Null
           Write-Host "registered $json"
       - name: dev.cmd doctor
+        if: matrix.role == 'primary'
         shell: cmd
         run: call .\dev.cmd doctor --engine-only
+      # Both groups use the same fast configuration. Leave linking and the full suite to the primary.
+      - name: Compile ${{ matrix.role }} objects
+        id: objects
+        if: strategy.job-total == 2 && steps.mode.outputs.sccache == 'true'
+        shell: cmd
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+        run: |
+          if "${{ matrix.role }}"=="helper" python -I tools/pr_cache.py snapshot-helper || exit /b 1
+          call .\dev.cmd build-objects ${{ matrix.role }} || exit /b 1
+          sccache --stop-server
+      # Never wait for a slow helper. A cache miss here just leaves more work for the full build.
+      - name: Receive helper objects
+        id: receive
+        if: matrix.role == 'primary' && steps.objects.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}\helper-objects
+          key: ${{ env.HELPER_KEY }}
+      - name: Import helper objects
+        if: steps.receive.outputs.cache-hit == 'true'
+        run: python -I tools/pr_cache.py merge-helper
       - name: dev.cmd check --preset fast
+        if: matrix.role == 'primary'
         shell: cmd
         env:
           USE_SCCACHE: ${{ steps.mode.outputs.sccache }}
@@ -243,7 +280,7 @@ jobs:
           )
           call .\dev.cmd check --preset fast
       - name: Report
-        if: always()
+        if: always() && matrix.role == 'primary'
         shell: bash
         run: |
           if [ -f build/.ninja_log ] && [ -f build/logs/dev-last.json ]; then
@@ -264,7 +301,7 @@ jobs:
       # Stopping the server flushes the cache directory before it is saved, and prints the hit rate.
       - name: sccache stats
         id: stats
-        if: ${{ always() && steps.mode.outputs.sccache == 'true' }}
+        if: always() && matrix.role == 'primary' && steps.mode.outputs.sccache == 'true'
         shell: bash
         run: |
           echo '### sccache' >> "$GITHUB_STEP_SUMMARY"
@@ -275,13 +312,25 @@ jobs:
             fi
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove this run's temporary helper cache
+        if: always() && matrix.role == 'primary' && steps.objects.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$(gh cache list --ref "$GITHUB_REF" --key "$HELPER_KEY" --limit 1 --json key --jq '.[0].key')" = "$HELPER_KEY" ]; then
+            gh cache delete "$HELPER_KEY" --ref "$GITHUB_REF"
+          fi
       # Avoid pushing out main/toolchain caches. Leave room for two concurrent 1536 MiB main saves plus
       # this upload (512 MiB maximum). If the listing is incomplete or unavailable, skip this optional save.
-      - name: Stage new PR objects within the cache budget
+      - name: Stage new compiler objects within the cache budget
         id: stage-pr
         if: >-
-          success() && steps.prepare-pr.outcome == 'success' && steps.pr-cache.outputs.cache-hit != 'true' &&
-          steps.stats.outputs.populated == 'true'
+          success() && ((matrix.role == 'helper' && steps.objects.outcome == 'success') ||
+          (steps.prepare-pr.outcome == 'success' && steps.pr-cache.outputs.cache-hit != 'true' &&
+          steps.stats.outputs.populated == 'true'))
         continue-on-error: true
         shell: bash
         env:
@@ -290,9 +339,20 @@ jobs:
         run: |
           room=$(gh cache list --limit 100 --json sizeInBytes --jq 'length < 100 and (map(.sizeInBytes) | add // 0) < 6000000000')
           unset GH_TOKEN
-          if [ "$room" = true ]; then python -I tools/pr_cache.py stage; else echo "Skipping PR cache to reserve space for main"; fi
+          if [ "$room" = true ]; then
+            python -I tools/pr_cache.py ${{ matrix.role == 'helper' && 'stage-helper' || 'stage' }}
+          else
+            echo "Skipping upload to reserve space for main"
+          fi
+      - name: Send objects to this run's primary
+        if: matrix.role == 'helper' && steps.stage-pr.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}\helper-objects
+          key: ${{ env.HELPER_KEY }}
       - name: Save new PR objects
-        if: success() && steps.stage-pr.outputs.save == 'true'
+        if: matrix.role == 'primary' && steps.stage-pr.outputs.save == 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
@@ -327,7 +387,7 @@ jobs:
             | .[] | select(.id as $id | $keep | index($id) == null) | "\(.id) \(.key)"' |
             while read -r id key; do echo "delete $key"; gh cache delete "$id"; done
       - name: Upload test results and logs
-        if: always()
+        if: always() && matrix.role == 'primary'
         uses: actions/upload-artifact@v7
         with:
           name: landing-${{ github.run_id }}-${{ github.run_attempt }}

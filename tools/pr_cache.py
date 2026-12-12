@@ -1,4 +1,4 @@
-"""Stage and restore only compiler objects added by a repeat push to a pull request."""
+"""Exchange just the new sccache entries between PR builds or parallel compilers."""
 from __future__ import annotations
 
 import json
@@ -25,12 +25,22 @@ def copy_entries(source: Path, dest: Path, entries: set[Path]) -> None:
         shutil.copyfile(source / entry, target)
 
 
-def prepare(cache: Path, delta: Path, manifest: Path) -> None:
+def snapshot(cache: Path, manifest: Path) -> None:
     base = objects(cache)
     manifest.write_text(json.dumps([p.as_posix() for p in base]), encoding="utf-8")
+    print(f"Compiler cache: {len(base)} existing objects")
+
+
+def merge(cache: Path, delta: Path) -> None:
+    base = objects(cache)
     extra = objects(delta) - base
     copy_entries(delta, cache, extra)
-    print(f"Compiler cache: {len(base)} base objects, {len(extra)} additional PR objects restored")
+    print(f"Compiler cache: {len(extra)} additional objects restored from {delta.name}")
+
+
+def prepare(cache: Path, delta: Path, manifest: Path) -> None:
+    snapshot(cache, manifest)
+    merge(cache, delta)
 
 
 def stage(cache: Path, delta: Path, manifest: Path, limit: int) -> bool:
@@ -48,14 +58,21 @@ def main(command: str) -> None:
     cache = Path(os.environ["SCCACHE_DIR"])
     temp = Path(os.environ["RUNNER_TEMP"])
     delta, manifest = temp / "pr-objects", temp / "main-objects.json"
+    helper = temp / "helper-objects"
     if command == "prepare":
         prepare(cache, delta, manifest)
-    elif command == "stage":
+    elif command == "snapshot-helper":
+        snapshot(cache, manifest)
+    elif command == "merge-helper":
+        merge(cache, helper)
+    elif command in ("stage", "stage-helper"):
+        if command == "stage-helper":
+            delta = helper
         if stage(cache, delta, manifest, limit=512 * 1024 * 1024):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                 print("save=true", file=out)
     else:
-        raise SystemExit("expected prepare, stage or selftest")
+        raise SystemExit(f"unknown cache command: {command}")
 
 
 class CacheTests(unittest.TestCase):
@@ -94,6 +111,21 @@ class CacheTests(unittest.TestCase):
             self.assertEqual((fresh / added).read_bytes(), b"new")
             self.assertEqual((fresh / base).read_bytes(), b"main")
             self.assertEqual((cache / base).read_bytes(), b"base")
+
+            # On a split build, send only fresh helper output and keep the primary's original inventory.
+            helper, primary = root / "helper", root / "primary"
+            primary_manifest = root / "primary.json"
+            copy_entries(cache, primary, {base})
+            prepare(primary, delta, primary_manifest)
+            snapshot(fresh, manifest)
+            compiled = Path("a/b") / ("ab" * 31 + "ef")
+            (fresh / compiled).write_bytes(b"obj")
+            self.assertTrue(stage(fresh, helper, manifest, limit=3))
+            self.assertEqual(objects(helper), {compiled})
+            merge(primary, helper)
+            self.assertEqual(objects(primary), {base, added, compiled})
+            self.assertTrue(stage(primary, root / "combined", primary_manifest, limit=6))
+            self.assertEqual(objects(root / "combined"), {added, compiled})
 
 
 if __name__ == "__main__":

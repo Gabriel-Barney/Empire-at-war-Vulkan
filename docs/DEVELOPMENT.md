@@ -95,6 +95,12 @@ Caches:
   6 GB. An unavailable cache or a failed budget check skips this optimization. Forks and first runs skip it.
 - A pull request with no such entry builds with the shared PCH instead (about 22 minutes against 37 for a cold sccache
   build), so every push of a pull request that changes the toolchain builds that way until it lands.
+- On public, same-repository PRs touching the widely included headers in `tools/landing_gate.py`, the first
+  attempt on each push can use a second standard Windows runner. With a warm cache, `dev.cmd build-objects`
+  divides the default Ninja graph 60/40. The helper sends only new sccache entries under a run-specific key
+  with the same budget checks. The primary imports available entries without waiting, then runs the full
+  `dev.cmd check --preset fast` including all links and tests. It rebuilds any misses and removes the temporary
+  cache if present. Reruns use one runner.
 - Every push to `main` gets its own run, which is never cancelled or replaced by a later push, so every commit on
   `main` is tested and its run seeds the caches every new pull request starts from.
 
