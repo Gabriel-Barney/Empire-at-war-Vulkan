@@ -355,6 +355,8 @@ std::string_view story_ui_event_type(StoryUiEvent e) {
     return i < std::size(kTypes) ? kTypes[i] : std::string_view();
 }
 
+void StorySession::sync_gates() { sim_->set_story_gates(gates_); }
+
 // Queued UI notification as a trigger: kind "Ui<Kind>", type = the dispatched name (resolved now: the
 // object's type name, a planet's type name), planet = planet type name, faction = acting player.
 void StorySession::notify_ui(const StoryUiNotification& n) {

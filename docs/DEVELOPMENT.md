@@ -61,14 +61,20 @@ What a change runs:
 
 | Change | What runs |
 | --- | --- |
-| Prose only (top-level and `docs\*.md`, `docs\agents\`) | The doc-reference lint |
+| Prose or skills only | Ubuntu runs the doc-reference lint and self-test. Skill changes also require the generated skill check and skill, hook and gate self-tests during classification |
 | Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints and `dev.cmd launcher-test`, with the Rust toolchain and the release build's dependencies cached by `main`'s push runs |
-| `launcher\src\testdata\game_flags.json`, which the engine's tests also read | Both jobs |
+| `launcher\src\testdata\game_flags.json`, or launcher changes mixed with engine changes | Both Windows jobs |
 | Anything else | The engine job: it installs the pinned toolchain without Rust (`2_setup.cmd --engine-only --accept-msvc-license`, cached by the setup scripts' hash), then runs `dev.cmd doctor` and `dev.cmd check` with compiles going through sccache and the tests four at a time (`CTEST_PARALLEL_LEVEL=4`) |
 | Every push to `main` | Both jobs |
 
-The engine and launcher jobs run on Windows; the classification, doc-lint and `landing` jobs run on Ubuntu. The test
-results and `build\logs\` are attached to the run.
+Prose includes the root README, AGENTS and CLAUDE Markdown files and Markdown directly under `docs/`,
+`docs/agents/`, `docs/evidence/` and `docs/research/`. Skills include `workflow/skills/`, `.agents/skills/`,
+`.claude/skills/` and `tools/skills.py`. For launcher changes mixed with skills, Ubuntu checks the skills and
+the launcher job covers the doc lint.
+
+Classification and the aggregate run on Ubuntu. The Windows engine and launcher jobs can run in parallel.
+CTest starts long tests early on fresh runners. The engine summary shows the requested base, restored key,
+Ninja timings and compiler cache statistics when available. The test results and `build\logs\` are attached.
 
 Rules for simulation changes:
 
@@ -80,18 +86,29 @@ Rules for simulation changes:
 
 Caches:
 
-- Only push runs on `main` save the compiler cache, one entry per commit, and then delete `main`'s older entries.
-  Every pull request restores `main`'s newest entry among those for the same sccache version and toolchain setup
-  scripts.
+- Only successful engine checks on pushes to `main` publish shared compiler caches. Keep two distinct commits capped at
+  1536 MiB each, prioritizing the tip of `main` and then recency. Prefer the PR base or previous tip for pushes, then the newest compatible
+  entry with the same sccache version and toolchain scripts. A PR never waits for a cache to finish building.
+- A repeat push or rerun on a same-repository PR can also reuse its own compiled objects. After restoring
+  the shared cache, `tools/pr_cache.py` copies in only missing objects. The first successful eligible run
+  can save one set of new objects per PR and toolchain, up to 512 MiB, while repository cache usage is below
+  6 GB. An unavailable cache or a failed budget check skips this optimization. Forks and first runs skip it.
 - A pull request with no such entry builds with the shared PCH instead (about 22 minutes against 37 for a cold sccache
   build), so every push of a pull request that changes the toolchain builds that way until it lands.
+- On public, same-repository PRs touching the widely included headers in `tools/landing_gate.py`, the first
+  attempt on each push can use a second standard Windows runner. With a warm cache, `dev.cmd build-objects`
+  divides the default build's independent objects 60/40. The animation test that requires the linked renderer
+  stays in the final build. The helper sends only new sccache entries under a run-specific key
+  with the same budget checks. The primary imports available entries without waiting, then runs the full
+  `dev.cmd check --preset fast` including all links and tests. It rebuilds any misses and removes the temporary
+  cache if present. Reruns use one runner.
 - Every push to `main` gets its own run, which is never cancelled or replaced by a later push, so every commit on
   `main` is tested and its run seeds the caches every new pull request starts from.
 
 Nightly and local checks:
 
 - `.github/workflows/nightly.yml` runs the MSVC AddressSanitizer check (`dev.cmd check --preset asan`, build folder
-  `build-asan`: the synthetic suite under ASan) and the MSVC `/analyze` check (`dev.cmd check --preset analyze`, build
+  `build-asan` with up to four tests at a time) and the MSVC `/analyze` check (`dev.cmd check --preset analyze`, build
   folder `build-analyze\`) every night and on demand. A finding missing from `tests\analyze_baseline.txt` fails it,
   and the issue "Nightly checks: last passing" records each check's last passing date and commit.
 - Retail, Vulkan and trace checks stay local (`docs\DECISIONS.md` "Retail and GPU evidence is a recorded local run").

@@ -29,9 +29,16 @@ import sys
 import tempfile
 import unittest
 
-# Prose only: top-level README/AGENTS/CLAUDE, docs/*.md, docs/agents/*.md. Everything else is code; docs/re/*.md feeds
-# the tag-ledger lint, so it is code too.
-_PROSE = [re.compile(p) for p in (r"^(README|AGENTS|CLAUDE)\.md$", r"^docs/[^/]+\.md$", r"^docs/agents/[^/]+\.md$")]
+# Only prose checked by the doc lint. docs/re/*.md feeds the tag-ledger lint and stays on the engine path.
+_PROSE = re.compile(r"(?:README|AGENTS|CLAUDE|docs/(?:(?:agents|research|evidence)/)?[^/]+)\.md")
+_SKILLS = ("workflow/skills/", ".agents/skills/", ".claude/skills/")
+# Each of these changed frequently or reached over 100 objects in the fast build.
+_BROAD_HEADERS = {
+    "engine/galactic/include/alamo/galactic/campaign.hpp",
+    "engine/galactic/include/alamo/galactic/conflicts.hpp",
+    "engine/apps/sim/include/alamo/sim/tactical_battle.hpp",
+    "engine/tactical/movement/include/alamo/tactical/movement/movement_system.hpp",
+}
 # The Command Center launcher (launcher/, Rust) has its own job, never the engine build (docs/DECISIONS.md "Command
 # Center launcher"). The engine's tests read the files in _LAUNCHER_SHARED, so those are code too: the alamo_game flag
 # list the launcher reads (engine/apps/game/list_flags_check.cmake, tools/package_smoke.py).
@@ -44,13 +51,15 @@ class GateError(Exception):
 
 
 def path_class(path: str) -> str:
-    """'docs', 'launcher' or 'code' for a repository-relative path with forward slashes; anything else cannot be
+    """'docs', 'skills', 'launcher' or 'code' for a repository-relative path with forward slashes; anything else cannot be
     classified."""
     if not path.strip() or path != path.strip() or path.startswith("/") or "\\" in path or re.match(r"^[A-Za-z]:", path) \
             or ".." in path.split("/"):
         raise GateError(f"cannot classify path {path!r}: expected a repository-relative path with forward slashes")
-    if any(p.match(path) for p in _PROSE):
+    if _PROSE.fullmatch(path):
         return "docs"
+    if path.startswith(_SKILLS) or path == "tools/skills.py":
+        return "skills"
     return "launcher" if path.startswith(LAUNCHER) and path not in _LAUNCHER_SHARED else "code"
 
 
@@ -166,6 +175,7 @@ def _added_files(base: str, head: str) -> list[str]:
 
 
 def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_files=_added_files) -> int:
+    skills = False
     if a.event != "pull_request":
         # A push to main runs the engine and launcher jobs both: every commit of main is fully tested, and its run
         # seeds the caches pull requests restore.
@@ -177,7 +187,9 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
         sim = set(simulation_paths(files, load_simulation_patterns()))
         for f in files:
             shared = " (and launcher)" if f in _LAUNCHER_SHARED else ""
-            print(f"{path_class(f)}{shared}{' (simulation)' if f in sim else ''}: {f}")
+            kind = path_class(f)
+            skills |= kind == "skills"
+            print(f"{kind}{shared}{' (simulation)' if f in sim else ''}: {f}")
         body = ""
         if a.body_file:
             with open(a.body_file, encoding="utf-8") as fh:
@@ -195,6 +207,10 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
                     "request records (docs/SIMULATION.md \"Declared behaviour changes\").\n\n")
     flag = lambda v: "true" if v else "false"
     out = f"code={flag(code)}\nlauncher={flag(launcher)}\nsimulation={flag(sim)}\n"
+    if skills and not code:  # The engine runs these checks whenever it is selected.
+        out += "skills=true\n"
+    if a.event == "pull_request" and _BROAD_HEADERS.intersection(files):
+        out += "split=true\n"
     _append("GITHUB_OUTPUT", out)
     print(out, end="")
     return 0
@@ -265,8 +281,34 @@ class _RunsMain:
 
 class _Tests(_RunsMain, unittest.TestCase):
     # classify
+    def test_split_only_for_expensive_headers_on_pull_requests(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = os.path.join(d, "body.md")
+            with open(body, "w", encoding="utf-8") as f:
+                f.write("Behaviour: none\n")
+            for path, expected in [("engine/galactic/include/alamo/galactic/conflicts.hpp", True),
+                                   ("engine/galactic/src/conflicts.cpp", False)]:
+                result, out, flags, _ = self.run_main(["classify", "--event", "pull_request", "--body-file", body],
+                                                      [path])
+                self.assertEqual(result, 0, out)
+                self.assertEqual("split=true" in flags, expected)
+        self.assertNotIn("split=true", self.run_main(["classify", "--event", "push"])[2])
+
     def test_docs_only_change_needs_docs_job(self):
         self.assertFalse(needs_code(["README.md", "docs/DECISIONS.md", "docs/agents/preplanning.md"]))
+
+    def test_skills_and_prose_require_the_docs_checks(self):
+        files = ["workflow/skills/manifest.json", "workflow/skills/local/suite-record/SKILL.md",
+                 ".agents/skills/eaw-review/agents/openai.yaml", ".claude/skills/eaw-review/SKILL.md",
+                 "tools/skills.py", "docs/research/architecture-improvement-plan.md",
+                 "docs/evidence/tr-map-layout-audit.md", "README.md"]
+        result, out, flags, _ = self.run_main(["classify", "--event", "pull_request"], files)
+        self.assertEqual((result, flags), (0, "code=false\nlauncher=false\nsimulation=false\nskills=true\n"), out)
+        result, out, flags, _ = self.run_main(["classify", "--event", "pull_request"], files + ["launcher/src/mods.rs"])
+        self.assertEqual((result, flags), (0, "code=false\nlauncher=true\nsimulation=false\nskills=true\n"), out)
+        for other in ("tools/dev.py", "unknown.py", "engine/core/src/log.cpp", "launcher/src/testdata/game_flags.json",
+                      "docs/evidence/fixture.json", ".github/workflows/landing.yml"):
+            self.assertTrue(needs_code(files + [other]), other)
 
     def test_any_other_path_needs_engine_job(self):
         self.assertTrue(needs_code(["docs/DECISIONS.md", "tools/dev.py"]))

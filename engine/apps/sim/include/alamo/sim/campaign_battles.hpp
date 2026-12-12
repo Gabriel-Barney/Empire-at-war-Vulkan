@@ -48,17 +48,21 @@
 
 #include "alamo/ai/tactical/tactical_credits.hpp"
 #endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-#include "alamo/ai/ai_lua_runtime.hpp"  // #109: PlanPrebuild
-#include "alamo/sim/battle_ai.hpp"  // A1 stage 2 tactical AI hookup
-#endif
 
 #include "alamo/lua/bindings.hpp"  // lua::BridgeHookSets
+namespace alamo::ai {
+class PlanPrebuild;
+class TokenResolver;
+}  // namespace alamo::ai
+
 namespace alamo::lua {
 class ObjectBridge;
 }  // namespace alamo::lua
 
 namespace alamo::sim {
+
+class BattleAi;
+struct TacticalAiSetup;
 
 struct CampaignBattleOptions {
     galactic::ConflictConfig conflict;  // human choice (headless default), fight AI-vs-AI battles

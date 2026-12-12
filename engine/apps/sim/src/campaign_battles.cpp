@@ -13,7 +13,9 @@
 #include "alamo/sim/sim_anim.hpp"  // L1/S4 wave 2a story hookup (SimAnimation::world)
 #endif
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+#include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/lua/players.hpp"  // TacticalGalacticContext
+#include "alamo/sim/battle_ai.hpp"
 #endif
 #include "save_io.hpp"  // N1 stage 2
 #include "alamo/sim/battle_object_bridge.hpp"  // ref2 t04

@@ -52,6 +52,7 @@
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/game_session.hpp"
+#include "alamo/sim/battle_ai.hpp"
 #include "alamo/game/save_export.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/terrain/fow.hpp"

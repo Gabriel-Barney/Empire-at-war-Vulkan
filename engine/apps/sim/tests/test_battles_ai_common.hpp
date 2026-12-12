@@ -4,6 +4,7 @@
 // Split out of test_battles.cpp; the fixture (synthetic data, maps, run_campaign) is battle_test_fixture.hpp.
 
 #include "battle_test_fixture.hpp"
+#include "alamo/sim/battle_ai.hpp"
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
