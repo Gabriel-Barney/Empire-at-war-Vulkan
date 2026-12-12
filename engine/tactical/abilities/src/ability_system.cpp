@@ -1576,8 +1576,16 @@ bool AbilitySystem::has_ability(ObjectId id, uint8_t type) const {
 void AbilitySystem::active_ability_bits(ObjectId id, uint64_t (&bits)[2]) const {
     const Obj* o = obj(id);
     if (!o) return;
-    for (uint32_t t = 0; t <= kMaxAbilityType && t < 128; ++t)
-        if (has(*o, t) && active_state(*o, t)) bits[t / 64] |= uint64_t{1} << (t % 64);
+    // Ordinary units can only activate their own XML slots. Containers also
+    // forward types absent from their own descriptor to squad members.
+    const auto collect = [&](uint32_t t) {
+        if (t < 128 && active_state(*o, t)) bits[t / 64] |= uint64_t{1} << (t % 64);
+    };
+    if (o->is_container) {
+        for (uint32_t t = 1; t <= kMaxAbilityType; ++t) collect(t);
+    } else {
+        for (const auto& record : desc(*o).unit_abilities) collect(record.type);
+    }
 }
 bool AbilitySystem::is_active(ObjectId id, uint8_t type) const {
     const Obj* o = obj(id);

@@ -316,6 +316,13 @@ void test_squad() {
     CHECK(!a.is_active(5, kSprint));
     CHECK(a.set_unit_ability_mode(sq, kSprint, true, w.frame) == 1);  // forwarded to members 2 and 3
     CHECK(a.is_active(2, kSprint) && a.is_active(3, kSprint) && a.is_active(5, kSprint));
+    // Snapshot bits include a member's own slots and the squad's forwarded abilities.
+    for (ObjectId id : {2, 5}) {
+        uint64_t bits[2]{};
+        a.active_ability_bits(id, bits);
+        for (uint8_t t = 0; t <= kMaxAbilityType; ++t)
+            CHECK(bool((bits[t / 64] >> (t % 64)) & 1u) == (a.has_ability(id, t) && a.is_active(id, t)));
+    }
     CHECK(a.countdown_maximum(2, kSprint) == 60 && a.countdown_maximum(5, kSprint) == 0);  // members' countdowns
     CHECK(a.set_unit_ability_active(3, kSprint, false, w.frame));
     CHECK(!a.is_active(5, kSprint));  // every member that has it must be active
