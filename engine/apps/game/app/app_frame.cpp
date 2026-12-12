@@ -142,10 +142,10 @@ bool App::render_frame() {
         gview_.set_zoom_planet(zoom_planet_);  // #1245
         {  // #1027 the battle banner's planet runs the red colour cycle (0x3ca480 flag 1 while the banner is up)
             uint32_t bp = 0;
-            if (const galactic::GalacticSim* g = galaxy(); g && choice_open_ && prompt_.planet != kInvalidPlanet &&
-                                                         prompt_.planet < g->planets().size() &&
-                                                         g->store().exists(g->planets()[prompt_.planet].object))
-                bp = static_cast<uint32_t>(g->store().id(g->planets()[prompt_.planet].object));
+            if (const galactic::GalacticSim* g = galaxy(); g && transition_.choosing() && transition_.prompt.planet != kInvalidPlanet &&
+                                                         transition_.prompt.planet < g->planets().size() &&
+                                                         g->store().exists(g->planets()[transition_.prompt.planet].object))
+                bp = static_cast<uint32_t>(g->store().id(g->planets()[transition_.prompt.planet].object));
             gview_.set_battle_planet(bp);
         }
         gview_.prepare(render_alpha(), now_s_, selected_planet_, &cp);
@@ -644,7 +644,7 @@ void App::frame() {
         std::vector<ui::LoadScreenEvent> lev;
         ui_.load.update(gui_events_, lev);
         for (const ui::LoadScreenEvent& e : lev)
-            if (e.kind == ui::LoadScreenEvent::Kind::Begin && flow_.on(ScreenEvent::LoadScreenDone)) {
+            if (e.kind == ui::LoadScreenEvent::Kind::Begin && transition_.load_begin(*this)) {
                 audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
                 // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
                 // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
@@ -710,7 +710,7 @@ void App::frame() {
                                   bview_.camera().wants_cursor_lock();
     win_.set_cursor_locked(want_cursor_lock);
     // 3. Sim, then the story's presentation ops (movies, audio) of the ticks just run; Lua movies advance.
-    if (battle_view_pending_ && load_intro_frames_ == 0) start_battle_view();  // the load screen is already up
+    transition_.start_pending(*this);  // the load screen is already up
     story_script_mode_check();  // before the sim and the Lua ops of this frame (a new mode's first calls must survive)
     {
         const auto sim0 = Clock::now();

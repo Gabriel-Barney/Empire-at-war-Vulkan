@@ -279,11 +279,9 @@ void App::story_script_mode_check() {
     // #998 (story_ui.hpp battle_start_overlay; retail 0x44bc90 once the mode's pre-start hold ends): a story-linked
     // battle's P10 Fade_On and P11 Letter_Box_On, before the battle's first tick (the load screen holds the sim), on top of
     // a loaded game's restored overlay as retail's [AutoSave] load does. Black stays until the script fades in.
-    if (story_start_pending_ && battles_seen_ != story_start_battle_) story_start_pending_.reset();
-    if (story_start_pending_ && screen() == Screen::Battle) {
-        if (story_start_pending_->fade) story_fade_.on();
-        if (story_start_pending_->letterbox) story_box_.on();
-        story_start_pending_.reset();
+    if (const auto start = transition_.take_story(battles_seen_, screen() == Screen::Battle)) {
+        if (start->fade) story_fade_.on();
+        if (start->letterbox) story_box_.on();
     }
 }
 
@@ -455,7 +453,7 @@ void App::story_camera_commands() {
 // added with the bars before GuiManager::build, whose dialog k draws on layer k.
 void App::build_story_fade(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const {
     // #1250: the battle dolly's fade to black (0x44b300) on the same quad
-    const float a = std::max(story_fade_.alpha(now_s_), battle_dolly_ ? gview_.camera().battle_fade_alpha() : 0.0f);
+    const float a = std::max(story_fade_.alpha(now_s_), transition_.zooming() ? gview_.camera().battle_fade_alpha() : 0.0f);
     if (!(a > 0.0f)) return;
     ui::HudQuad q;
     q.min = canvas.pixel_to_canvas(0.0f, static_cast<float>(h));

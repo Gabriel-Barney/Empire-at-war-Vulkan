@@ -39,6 +39,7 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/game/battle_transition.hpp"
 #include "alamo/game/mod_check.hpp"
 #include "alamo/game/mod_picker.hpp"
 #include "alamo/game/pick_mode.hpp"
@@ -207,12 +208,10 @@ inline int usage() {
 // [port] Audio event log entries the live game keeps (audio::AudioConfig::log_limit): the last 2048-4096 events, about 0.6 MB.
 constexpr size_t kGameAudioLogLimit = 4096;
 constexpr uint16_t kVkF11 = 0x7A;  // frame-time overlay toggle (not in the default hotkey table)
-constexpr int32_t kLoadIntroMaxFrames = 30;  // the most frames the sim waits for the load screen's textures
-constexpr uint64_t kLoadIntroMaxTicks = 30;  // sim ticks a Fight answer may take to push its battle
 
 // #154: the only public members are the constructor and run(). The smoke script reaches the running game through the
 // AppProbe base (app_probe.hpp); the overrides below are private, called through AppProbe&.
-class App final : public AppProbe {
+class App final : public AppProbe, private BattleTransition::View, private BattleTransition::Dolly {
 public:
     explicit App(Options o) : opt_(std::move(o)) {}
     int run();
@@ -338,8 +337,8 @@ private:
     bool scroll_list_to(const std::string& dialog, const std::string& control, int32_t row) override;
     bool set_selected_row(const std::string& dialog, const std::string& control, int32_t row) override;
     bool menu_paused() const override { return paused_; }
-    bool choice_open() const override { return choice_open_; }
-    bool battle_end_open() const override { return battle_end_open_; }
+    bool choice_open() const override { return transition_.choosing(); }
+    bool battle_end_open() const override { return transition_.end_open(); }
     bool story_summary_open() const override { return story_summary_open_; }
     bool summary_auto_open() const override { return summary_auto_open_.armed; }
     bool campaign_over() const override { return campaign_over_; }
@@ -393,8 +392,8 @@ private:
     uint64_t saves_loaded() const override { return saves_loaded_; }
     const std::string& loaded_save() const override { return loaded_save_; }
     const game::SkirmishMapCatalog* skirmish_catalog() const override { return skirmish_catalog_.get(); }
-    bool skirmish_ended() const override { return skirmish_ended_; }
-    const std::u32string& battle_place() const override { return battle_place_; }
+    bool skirmish_ended() const override { return transition_.skirmish_ended; }
+    const std::u32string& battle_place() const override { return transition_.place; }
     uint64_t auto_results() const override { return auto_results_; }
     bool attract_running() const override { return attract_.running(); }
     AttractController::Request attract_menu_opened(double now, bool force) override { return attract_.menu_opened(now, force); }
@@ -584,26 +583,10 @@ private:
     std::vector<ui::Rgba8> droid_row_colors_;  // their colours (Droid_Date_Color, the line's, Droid_Seperator_Color)
     uint32_t drag_route_fleet_ = 0, drag_route_target_ = 0;  // the cached route's fleet / target planet ids
     std::vector<PlanetIndex> drag_route_;                    // its planets (fleet_drag_route)
-    bool battle_end_open_ = false;        // battle-end screen shown: ticks held until Continue (presentation only)
-    std::u32string battle_place_;         // the running battle's localized place (the battle-end screen's title line)
-    int32_t load_intro_frames_ = 0;       // frames left before the blocking load runs (0 = none; presentation only)
-    // #1250: the galactic camera's dolly into the fought battle runs (the sim held); its load screen opens when it ends.
-    bool battle_dolly_ = false;
-    PlanetIndex dolly_planet_ = kInvalidPlanet;
-    bool dolly_space_ = false;
-    uint32_t load_intro_shown_ = 0;       // frames presented since the load screen opened
-    uint64_t load_open_tick_ = 0;         // sim tick at which the load screen opened ahead of the tactical push
-    bool battle_view_pending_ = false;    // the load screen is up; BattleView::start runs once it has been presented
-    bool skirmish_ended_ = false;
+    game::BattleTransition transition_;
     SessionSpec pending_skirmish_;        // skirmish waiting for the buy-units screen
     ui::BuyUnitsState buy_;
     std::map<std::string, uint32_t> bought_;  // type -> count (skirmish purchases)
-    struct AutoUnit {
-        int32_t owner;
-        objects::TypeIndex type;
-        objects::ObjectHandle h;
-    };
-    std::vector<AutoUnit> auto_units_;  // the auto-resolve's forces when it started (losses = the ones gone after)
     game::TacticalHudFeed hud_feed_;  // #802 the tactical HUD's battle feed (queue markers, path lines, wings, buttons)
     std::vector<game::HudObject> hud_objects_;  // the drawn objects handed to the feed (ascending id)
     // build_tactical_hud: the local player's non-empty Ctrl+N groups (key, ids), key order 1..9, 0
@@ -709,25 +692,6 @@ private:
     bool light_loop_ = false, light_loop_failed_ = false;
     bool light_loop_held() const;
     void light_loop_step(bool popup);
-    bool choice_open_ = false;
-    // GALACTIC_DIALOGS §1 battle prompt: the banner (pending_battle_shell / story_pending_battle_shell) fed through
-    // GalacticHudFrame::battle while choice_open_; its clicks are HudAction BattleBegin / BattleAutoResolve.
-    struct BattlePrompt {
-        PlanetIndex planet = kInvalidPlanet;
-        bool land = false;
-        bool story_pending = false;   // §1.4 single-button shell (story lock): no Auto-Resolve
-        double vote_deadline = 0.0;   // #472: "overwhelming odds" answers by itself at this time (now_s_; 0 = never)
-        bool vote_auto = true;        // that answer
-        bool linked = false;          // a LINK_TACTICAL record's P13 banner (Begin = GameSession::begin_linked)
-        std::u32string title;         // "<planet>: SPACE / PLANETARY BATTLE IMMINENT!" (log; the ui composes its own)
-        std::u32string planet_name;
-        BattleForceSummary left, right;  // graph_left = the local player's force, graph_right = the enemy's
-    } prompt_;
-    // §3.1: the local player's Auto-Resolve choice waiting for its conflict-log entry; the log cursor for result lines.
-    bool auto_pending_ = false;
-    PlanetIndex auto_planet_ = kInvalidPlanet;
-    size_t ar_log_seen_ = 0;
-    bool battle_end_auto_ = false;    // the open battle-end screen follows an auto-resolve
     // §2 mission holocron. The list itself is sim state (sim::StorySession::holocron, GALACTIC_DIALOGS §2.8); here the
     // presented adds (Story_Dialog events, oldest first; presentation log only), the loaded story dialog scripts and the
     // summary's selection (a record id, 0 = the first row) and rows (record ids); the b_story_arc_g flash.
@@ -860,10 +824,6 @@ private:
     void story_overlay_restore(const std::vector<uint8_t>& bytes);
     std::optional<std::vector<uint8_t>> story_overlay_pending_;
     Screen story_overlay_screen_ = Screen::Galactic;
-    // #998 (story_ui.hpp battle_start_overlay): a story-linked battle's start fade / bars, set by begin_battle and applied
-    // by the mode check once that battle's screen is up (after the #1014 restore of a loaded game).
-    std::optional<BattleStartOverlay> story_start_pending_;
-    uint64_t story_start_battle_ = 0;  // battles_seen_ of the battle it belongs to
     // Play_Lightning_Effect bolts (battle frames, 30 per second) and the Enable_Fog / Enable_Distance_Fog switches.
     struct StoryLightning {
         std::string name;
@@ -1194,17 +1154,19 @@ private:
     std::string session_title() const;  // the campaign's display name / the skirmish map (save descriptions)
     // from_save: the battle came back with a save taken during it (the Mission load dialogs, legacy docs/re/UI.md §5.1).
     void begin_battle(bool from_save = false);
-    void start_battle_view();
+    void start_battle_view() override;
+    void stop_battle_view() override;
+    bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
     void end_battle();
     // the battle load screen, filled from the planet's text, is on screen before the blocking loads.
     std::u32string battle_place_name(PlanetIndex planet) const;
     void planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const;
     // `mission` (a story-linked LINK_TACTICAL battle) opens IDD_LAND / SPACE_MISSION_LOAD_DIALOG (legacy docs/re/UI.md §5.1).
-    bool open_battle_load(PlanetIndex planet, bool space, bool mission = false);
+    bool open_battle_load(PlanetIndex planet, bool space, bool mission = false) override;
     void end_load_intro_frame();
-    bool start_battle_dolly(PlanetIndex planet, bool space);  // #1250: false = no planet to dolly to (the load screen opens)
-    void battle_dolly_step();                                 // #1250: the dolly ended -> the load screen
-    void end_battle_dolly();
+    bool start_battle_dolly(PlanetIndex planet) override;  // #1250: false = no planet to dolly to (the load screen opens)
+    bool dolly_done() override;                                 // #1250: the dolly ended -> the load screen
+    void end_battle_dolly() override;
     void post_tick();
     void step_sim();  // #806 sim_gate.hpp decides whether / how the frame ticks
     game::SimGateInput sim_gate_input() const;

@@ -1,9 +1,11 @@
 // the screen rule table without a window or a GPU (app/screen_flow.hpp).
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "../app/screen_flow.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/game/battle_transition.hpp"
 
 using namespace alamo_game_app;
 using ::alamo::test::g_fail;
@@ -57,7 +59,96 @@ void campaign_run() {
 
 }  // namespace
 
+namespace {
+using Transition = alamo::game::BattleTransition;
+
+struct FakeBattleHost : Transition::View, Transition::Dolly {
+    int starts = 0, stops = 0, loads = 0;
+    bool arrived = false, loading = false, mission = false;
+    bool start_battle_dolly(alamo::PlanetIndex) override { return true; }
+    bool dolly_done() override { return arrived; }
+    void end_battle_dolly() override {}
+    bool open_battle_load(alamo::PlanetIndex, bool, bool story) override {
+        ++loads;
+        mission = story;
+        loading = true;
+        return true;
+    }
+    bool reveal_battle() override { return std::exchange(loading, false); }
+    void start_battle_view() override { ++starts; }
+    void stop_battle_view() override { ++stops; loading = false; }
+};
+
+void transitions() {
+    Transition t;
+    FakeBattleHost host;
+    t.open_prompt();
+    CHECK(t.answer(false) == Transition::Choice::Fight);
+    t.fight(host, host, 3, true);
+    CHECK(t.zooming() && host.loads == 0);
+    host.arrived = true;
+    t.step(host, host);
+    CHECK(!t.zooming() && host.loads == 1);
+    t.load_opened(4);
+    CHECK(t.intro() && !t.stale(34) && t.stale(35));
+    CHECK(t.begin(host, 3, true, {}, host.loading));
+    CHECK(!t.load_begin(host));
+    t.present(true);
+    t.start_pending(host);
+    t.start_pending(host);
+    CHECK(host.starts == 1 && !t.pending() && t.load_begin(host));
+    CHECK(t.finish(host, Transition::Mode::Campaign, false) == Transition::End::Campaign && host.stops == 1);
+    t.summary(true, false);
+    CHECK(t.end_open() && !t.continue_game() && !t.end_open());
+
+    t.open_prompt();
+    CHECK(t.answer(true) == Transition::Choice::AutoResolve);
+    t.auto_started(4);
+    CHECK(!t.auto_result(3, true) && !t.auto_result(4, false) && t.auto_result(4, true));
+    t.summary(true, true);
+    CHECK(t.continue_game() && !t.end_open() && host.starts == 1);
+
+    t.open_prompt();
+    t.prompt.linked = true;
+    CHECK(t.answer(true) == Transition::Choice::Linked);
+    Transition::Start linked;
+    linked.linked = linked.presentation_a = linked.presentation_b = true;
+    CHECK(t.story_start(linked, 7).input_block);
+    CHECK(!t.take_story(7, false));
+    CHECK(t.begin(host, 4, false, linked, false));
+    t.load_opened(9);
+    t.present(false);
+    CHECK(t.intro());
+    t.present(false);
+    t.start_pending(host);
+    CHECK(t.load_begin(host));
+    const auto story = t.take_story(7, true);
+    CHECK(story && story->fade && !t.take_story(7, true));
+    CHECK(t.finish(host, Transition::Mode::Campaign, true) == Transition::End::Skip && host.starts == 2);
+
+    Transition::Start scripted;
+    scripted.story_map = true;
+    CHECK(t.begin(host, 4, false, scripted, false) && host.mission);
+    t.load_opened(10);
+    t.present(false);
+    t.present(false);
+    t.start_pending(host);
+    CHECK(t.load_begin(host) && t.finish(host, Transition::Mode::Campaign, false) == Transition::End::Campaign);
+
+    // A save loaded in battle enters directly, without a prompt or dolly.
+    linked.from_save = true;
+    linked.map = "example.ted";
+    CHECK(!t.story_start(linked, 8).input_block);
+    CHECK(t.begin(host, 4, false, linked, false) && host.mission);
+    t.load_opened(11);
+    for (int i = 0; i < 30; ++i) t.present(true);
+    t.start_pending(host);
+    CHECK(host.starts == 4 && t.load_begin(host) && t.finish(host, Transition::Mode::Skirmish, false) == Transition::End::Skirmish);
+}
+}  // namespace
+
 int main() {
+    transitions();
     table();
     campaign_run();
     return ::alamo::test::report("alamo_game_screen_flow_tests");
