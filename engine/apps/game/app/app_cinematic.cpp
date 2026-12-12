@@ -782,7 +782,7 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
         cp.orbit_pitch = std::asin(std::clamp(d.z / dist, -1.0f, 1.0f));
     }
     cp.znear = 1.0f;
-    cp.zfar = 10000.0f;
+    cp.zfar = battle_cam_far_clip(bview_.space(), cp.zfar);
     return true;
 }
 

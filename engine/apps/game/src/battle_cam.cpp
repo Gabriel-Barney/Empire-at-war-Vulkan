@@ -1112,21 +1112,50 @@ bool interesting_shot(const InterestingObject& o, bool space, const InterestingC
     return fly_past_shot(o, space, rng, out);
 }
 
+float battle_cam_far_clip(bool space, float tactical_far) {
+    // #1606: a long space flyby can frame a fleet beyond the stock cinematic range.
+    return space ? std::max(10000.0f, tactical_far) : 10000.0f;
+}
+
 tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects, float margin) {
     const float pad = margin > 0.0f ? margin : 0.0f;
-    for (const HullClearanceObject& obj : objects) {
-        if (!obj.drawable || obj.background || obj.hidden_or_inactive || !obj.combat_unit) continue;
+    const auto radius = [pad](const HullClearanceObject& obj) {
+        if (!obj.drawable || obj.background || obj.hidden_or_inactive || !obj.combat_unit) return 0.0f;
         const float max_he = std::max({obj.half_extents.x, obj.half_extents.y, obj.half_extents.z});
-        if (!(max_he > 0.0f) || !std::isfinite(max_he)) continue;
-        const float r = max_he + pad;
-        const Vec3 delta{eye.x - obj.position.x, eye.y - obj.position.y, eye.z - obj.position.z};
-        const float d2 = tactical::dot(delta, delta);
-        if (d2 < r * r) {
+        return max_he > 0.0f && std::isfinite(max_he) ? max_he + pad : 0.0f;
+    };
+    // A push away from one ship can enter the previous ship. Recheck after each pass,
+    // allowing a small clearance for rounding at large world coordinates.
+    constexpr float slack = 0.005f;
+    for (int pass = 0; pass < 4; ++pass) {
+        bool moved = false;
+        for (const auto& obj : objects) {
+            const float r = radius(obj);
+            if (r == 0.0f) continue;
+            const Vec3 delta = eye - obj.position;
+            const float d2 = tactical::dot(delta, delta);
+            if (!(d2 < r * r)) continue;
             const float d = std::sqrt(d2);
-            const Vec3 n = d > 1e-3f ? Vec3{delta.x / d, delta.y / d, delta.z / d} : Vec3{0.0f, 0.0f, 1.0f};
-            eye = {obj.position.x + n.x * r, obj.position.y + n.y * r, obj.position.z + n.z * r};
+            const Vec3 n = d > 1e-3f ? delta * (1.0f / d) : Vec3{0.0f, 0.0f, 1.0f};
+            eye = obj.position + n * (r + slack);
+            moved = true;
         }
+        if (!moved) return eye;
     }
+    // Opposing normals can cycle forever. At fixed XY leave the overlapping spheres
+    // on the same side of the battle plane as the shot, independent of traversal order.
+    const float side = eye.z < 0.0f ? -1.0f : 1.0f;
+    float previous_z;
+    do {
+        previous_z = eye.z;
+        for (const auto& obj : objects) {
+            const float r = radius(obj);
+            const Vec3 delta = eye - obj.position;
+            const float h2 = r * r - delta.x * delta.x - delta.y * delta.y;
+            if (h2 > delta.z * delta.z)
+                eye.z = obj.position.z + side * (std::sqrt(h2) + slack);
+        }
+    } while (side * (eye.z - previous_z) > 0.0f);
     return eye;
 }
 

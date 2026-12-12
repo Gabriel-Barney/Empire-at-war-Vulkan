@@ -1564,6 +1564,12 @@ void test_space_focus_latch() {
 }
 
 void test_space_hull_clearance() {
+    // #1606: Orinda, looking past Reaper. Lusankya's nearest corner crossed 10,000
+    // between frames 1080 and 1081, with the far corner still over 15,850 away.
+    const float far_clip = battle_cam_far_clip(true, 600000000.0f);
+    CHECK(far_clip > 15861.3f);
+    CHECK(battle_cam_far_clip(true, 7000.0f) == 10000.0f);
+    CHECK(battle_cam_far_clip(false, 7000.0f) == 10000.0f);
     // #1543: a huge In_Background skydome / aurora (such as Space_Aurora_Brown_02 at origin with r ~ 81k) must never
     // eject the space BattleCam eye outside the skybox; non-combat props, hidden/dying/contained objects, and zero
     // bounds must also be ignored, while a live drawn combat ship still pushes the eye clear (#1466).
@@ -1589,6 +1595,22 @@ void test_space_hull_clearance() {
     };
     const V3 pushed = clear_space_battle_cam_eye({150.0f, 200.0f, 0.0f}, with_ship);
     CHECK(near(pushed, {100.0f + 136.0f, 200.0f, 0.0f}));
+
+    // #1606: pushing out of the second hull must not put the camera back inside the first.
+    auto overlap = with_ship;
+    overlap.push_back(with_ship.back());
+    overlap.back().position.x += 200.0f;
+    for (int order = 0; order < 2; ++order) {
+        for (float z : {-10.0f, 0.0f, 10.0f}) {
+            const V3 clear = clear_space_battle_cam_eye({150.0f, 200.0f, z}, overlap);
+            for (size_t i = 1; i < overlap.size(); ++i) {
+                const V3 d = clear - overlap[i].position;
+                CHECK(alamo::tactical::dot(d, d) >= 136.0f * 136.0f);
+            }
+            CHECK(near(clear_space_battle_cam_eye(clear, overlap), clear));
+        }
+        std::swap(overlap[1], overlap[2]);
+    }
 }
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
