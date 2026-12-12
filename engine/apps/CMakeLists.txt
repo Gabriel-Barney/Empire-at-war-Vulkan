@@ -85,6 +85,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle_turrets.cpp    # #1205 TURRET structures (no movement unit)
       sim/src/fleet_groups.cpp               # [port] fleet groups, phase 1 (docs/DECISIONS.md "Fleet groups: exception to the current focus")
       sim/src/battle_object_bridge.cpp       # the battle lifecycle hooks of every battle VM's ObjectBridge
+      sim/src/battle_visuals.cpp
       sim/src/battle_read_view.cpp           # #810 the battle read view's live adapter (presentation reads)
       # Hangars / station upgrade / engine-loop requests (legacy docs/re/STATION_HANGARS_SOUND.md): engine/tactical/hangar.
       sim/src/tactical_battle_hangar.cpp

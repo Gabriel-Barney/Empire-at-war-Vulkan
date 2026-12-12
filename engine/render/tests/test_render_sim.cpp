@@ -33,6 +33,7 @@
 #include "alamo/render/png.hpp"
 #include "alamo/render/sim_session.hpp"
 #include "alamo/render/sim_snapshot.hpp"
+#include "alamo/render/sim_beams.hpp"
 #include "alamo/render/sim_view.hpp"
 #ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/render/ability_fx.hpp"     // #812
@@ -701,6 +702,54 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
     CHECK(snap.ability_events.size() == 1 && snap.ability_events[0].id == id[0] && snap.ability_events[0].type == 3 &&
           snap.ability_events[0].kind == render::SnapshotAbilityKind::Deactivated);
     CHECK(snap.projectiles.empty() && snap.beams.empty() && snap.jamming.jammers.empty() && snap.hardpoint_events.empty());
+
+    {  // #1579 the fill sees values without live combat or ability systems.
+        auto& source = v.looks[id[0]];
+        source.bribed = source.stealth_applied = true;
+        source.ability_bits[0] = 1ull << render::kAbilityStealth;
+        v.looks[id[1]].stealth_broken = true;
+        v.marked = {id[1]};
+        v.beam_sources[id[0]].push_back({render::kBeamTractor, 42, id[1]});
+        v.beam_sources[id[1]].push_back({render::kBeamLaserZap, 43});
+        tactical::abilities::AbilityEvent zap{};
+        zap.kind = tactical::abilities::AbilityEventKind::Zap;
+        zap.id = id[1];
+        zap.point = {2, 3, 4};
+        v.ability_log.push_back(zap);
+        v.jammers[id[0]] = {.jammed = true, .radius = 22.0f, .special = &v.specials.emplace_back()};
+        render::SimSnapshot visual;
+        CHECK(render::fill_snapshot(s.host(), &v, in, visual));
+        const auto* hidden = visual.find(id[0]);
+        const auto* broken = visual.find(id[1]);
+        CHECK(hidden && hidden->bribed && hidden->ability_active(render::kAbilityStealth) && (hidden->flags & render::kSnapStealthMeshes));
+        CHECK(broken && broken->stealth_time > 0 && broken->weakness_marked);
+        CHECK(visual.beams.size() == 2 && visual.beams[0].target == id[1] && visual.beams[1].fixed_end && visual.beams[1].end.z == 4);
+        CHECK(visual.jamming.jammed.size() == 1 && visual.jamming.jammers.size() == 1 && visual.jamming.jammers[0].radius == 22.0f);
+        // After the host clears the event, infer the same zap from a vanished enemy projectile.
+        v.ability_log.pop_back();
+        v.zap_sources[id[1]] = 43;
+        v.enemies.emplace_back(o1->owner, 7);
+        render::BeamStyleTable styles;
+        auto style = render::default_beam_style(render::kBeamLaserZap, {});
+        style.radius = 10.0f;
+        styles.add(43, style);
+        in.beam_styles = &styles;
+        prev.projectiles.push_back({.owner = 7, .position = o1->position, .speed = 3.0f});
+        render::SimSnapshot inferred;
+        CHECK(render::fill_snapshot(s.host(), &v, in, inferred));
+        CHECK(inferred.beams.size() == 2 && inferred.beams[1].kind == render::kBeamLaserZap &&
+              inferred.beams[1].owner == id[1] && inferred.beams[1].end.x == o1->position.x + 3.0f);
+        prev.projectiles.pop_back();
+        in.beam_styles = nullptr;
+        v.enemies.pop_back();
+        v.zap_sources.clear();
+        v.looks.clear();
+        v.marked.clear();
+        v.beam_sources.clear();
+        v.ability_log.clear();
+        v.jammers.clear();
+        v.specials.clear();
+    }
 
     // The separate calls in the order BattleView::capture made them before #812.
     render::SimSnapshot ref;

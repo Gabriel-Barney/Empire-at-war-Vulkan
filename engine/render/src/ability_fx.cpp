@@ -11,9 +11,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/sim/battle_read_view.hpp"
-#include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
-#include "alamo/tactical/combat/combat_system.hpp"
 #endif
 
 namespace alamo::render {
@@ -275,23 +273,22 @@ void visual_particle(uint8_t kind, const tactical::abilities::SpecialAbilityDesc
 
 void apply_battle_target_poses(const sim::BattleReadView& battle, const TargetPoseConstants& c, SimSnapshot& snap) {
     namespace ab_ns = tactical::abilities;
-    if (!battle.ability_system()) return;
-    const ab_ns::AbilitySystem& ab = *battle.ability_system();
-    const uint32_t fps = ab.config().fps;
+    const auto timing = battle.visual_events();
+    const auto fps = timing.fps;
     std::vector<ab_ns::AppliedSpecialView> applied;
     std::vector<std::pair<objects::ObjectId, TargetPose>> poses;
     for (const SnapshotObject& o : snap.objects) {
-        if ((o.flags & kSnapCorpse) != 0 || !ab.has_object(o.id)) continue;
-        ab.applied_specials(o.id, applied);
+        if ((o.flags & kSnapCorpse) != 0) continue;
+        battle.applied_specials(o.id, applied);
         for (const ab_ns::AppliedSpecialView& a : applied) {
-            const ab_ns::SpecialAbilityDesc* d = ab.special_desc(a.special);
+            const ab_ns::SpecialAbilityDesc* d = battle.special_desc(a.special);
             if (!d || a.target == ab_ns::kNoObject) continue;
             const auto target = static_cast<objects::ObjectId>(a.target);
             if (d->cls == ab_ns::SpecialClass::Earthquake)
-                poses.emplace_back(target, earthquake_pose(c, ab.config().earthquake_transition_time, target, a.start_frame,
+                poses.emplace_back(target, earthquake_pose(c, timing.earthquake_time, target, a.start_frame,
                                                            battle.frame(), fps));
             else if (d->cls == ab_ns::SpecialClass::Telekinesis)
-                poses.emplace_back(target, telekinesis_pose(c, ab.config().telekinesis_transition_time, a.phase, a.start_frame,
+                poses.emplace_back(target, telekinesis_pose(c, timing.telekinesis_time, a.phase, a.start_frame,
                                                             battle.frame(), fps));
         }
     }
@@ -310,14 +307,12 @@ void apply_battle_target_poses(const sim::BattleReadView& battle, const TargetPo
 void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker& tracker, std::string_view status_bones,
                              const objects::GameObjectTypes* types, SimSnapshot& snap, const SnapshotTypeTable* table) {
     namespace ab_ns = tactical::abilities;
-    if (!battle.ability_system() || !battle.combat_system()) return;  // a hand-built view: no ability visuals
-    const ab_ns::AbilitySystem& ab = *battle.ability_system();
-    const tactical::combat::CombatSystem& combat = *battle.combat_system();
+    const auto events = battle.visual_events();
     AbilityFxInput in;
     in.frame = battle.frame();
     // [port] the victim keeps no infector type: Infection_Particle of the first special that names one (vanilla: IG-88 only).
     std::string infection;
-    for (uint32_t i = 0; const ab_ns::SpecialAbilityDesc* d = ab.special_desc(i); ++i)
+    for (uint32_t i = 0; const ab_ns::SpecialAbilityDesc* d = battle.special_desc(i); ++i)
         if (!d->infection_particle.empty()) {
             infection = d->infection_particle;
             break;
@@ -327,10 +322,10 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
     snap.world_effects.clear();
     for (const SnapshotObject& o : snap.objects) {  // ascending id
         if ((o.flags & kSnapCorpse) != 0) continue;
-        if (ab.has_object(o.id)) {
-            ab.applied_specials(o.id, applied);
+        const auto look = battle.effect_look(o.id, applied);
+        if (!applied.empty()) {
             for (const ab_ns::AppliedSpecialView& a : applied) {
-                const ab_ns::SpecialAbilityDesc* d = ab.special_desc(a.special);
+                const ab_ns::SpecialAbilityDesc* d = battle.special_desc(a.special);
                 if (!d) continue;
                 // Earthquake / Telekinesis (§2.2), Leech_Shields (#1294): the target particle while the effect holds.
                 special_target_states(*d, a.target, in.states);
@@ -350,8 +345,8 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                 // clip). #1294: from the clip frame Start_Lightning_Frame_Number on (0x6fd880).
                 const bool drain = d->cls == ab_ns::SpecialClass::DrainLife && !d->drain_effect.empty();
                 const bool lightning = d->cls == ab_ns::SpecialClass::ForceLightning && !d->lightning_effect.empty() &&
-                                       force_lightning_shows(ab.anim_type_at(o.id, battle.frame()),
-                                                             ab.anim_clip_frame(o.id, battle.frame()), d->start_lightning_frame);
+                                       force_lightning_shows(look.animation,
+                                                             look.clip_frame, d->start_lightning_frame);
                 if (drain || lightning) {
                     for (const ab_ns::ObjectId v : a.victims) {
                         const SnapshotObject* vo = snap.find(static_cast<objects::ObjectId>(v));
@@ -376,7 +371,7 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                 const bool hack = d->cls == ab_ns::SpecialClass::Hack, repair = d->cls == ab_ns::SpecialClass::Repair;
                 if ((hack || repair) && !d->lightning_effect.empty()) {
                     const SnapshotObject* vo = snap.find(static_cast<objects::ObjectId>(a.target));
-                    const ab_ns::ObjectId actor = ab.special_actor(o.id, a.special);
+                    const ab_ns::ObjectId actor = battle.special_actor(o.id, a.special);
                     if (vo && (vo->flags & kSnapCorpse) == 0 && actor != ab_ns::kNoObject) {
                         SnapshotBeam b;
                         b.kind = hack ? kBeamHack : kBeamRepair;
@@ -394,19 +389,19 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
                 }
             }
         }
-        if (!combat.has_unit(o.id)) continue;
         // Infection (§7): while the victim's INFECTION behaviour is active (attached, not suspended).
-        if (!infection.empty() && combat.infection_attached(o.id) && combat.infection_suspend_count(o.id) == 0)
+        if (!infection.empty() && look.infected)
             in.states.push_back({o.id, kEffectInfection, infection, std::string(status_bones)});
         // vis1 t08 Base_Shield_Penetration_Particle (§6): world-placed at the dome contact while the unit straddles a shield.
         // #76 t08: oriented as retail (the normal's angles with pitch + 90, shield_penetration_pose) and anchored to the
         // unit so it is drawn at the contact relative to the interpolated unit.
         // Not while the unit is fogged for the local player [port: retail's particle object fog rule not read].
         if (types && o.type < types->size() && (o.flags & kSnapFogHidden) == 0 &&
-            combat.base_shield_straddled(o.id) != tactical::combat::kNoObject) {
+            look.contact) {
             const std::string pen = trimmed(types->get_string(o.type, "Base_Shield_Penetration_Particle"));
-            tactical::Vec3 point{}, normal{};
-            if (!pen.empty() && types->resolve_name(pen) != objects::kNone && combat.base_shield_contact(o.id, point, normal)) {
+            const auto& point = look.point;
+            const auto& normal = look.normal;
+            if (!pen.empty() && types->resolve_name(pen) != objects::kNone) {
                 SimWorldEffect w;
                 w.key = shield_penetration_key(o.id);
                 w.asset = particle_asset(pen, table);
@@ -419,12 +414,12 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
         }
     }
     // One-shots: the visual events after the last serial taken (a smaller newest serial: a new system, start over).
-    const std::span<const ab_ns::AbilityVisualEvent> visuals = ab.visual_events();
+    const std::span<const ab_ns::AbilityVisualEvent> visuals = events.abilities;
     if (!visuals.empty() && visuals.back().serial < tracker.visual_serial) tracker.visual_serial = 0;
     for (const ab_ns::AbilityVisualEvent& v : visuals) {
         if (v.serial <= tracker.visual_serial) continue;
         tracker.visual_serial = v.serial;
-        const ab_ns::SpecialAbilityDesc* d = ab.special_desc(v.special);
+        const ab_ns::SpecialAbilityDesc* d = battle.special_desc(v.special);
         if (!d) continue;
         AbilityFxInput::OneShot s;
         s.frame = v.frame;
@@ -435,13 +430,13 @@ void apply_battle_ability_fx(const sim::BattleReadView& battle, AbilityFxTracker
         in.shots.push_back(std::move(s));
     }
     // vis1 t08 Projectile_Stun_Spawn_Effect (§3): one per stun of a stun detonation, at the status bones (same cursor rule).
-    const std::span<const tactical::combat::StunVisualEvent> stuns = combat.stun_visual_events();
+    const std::span<const tactical::combat::StunVisualEvent> stuns = events.stuns;
     if (!stuns.empty() && stuns.back().serial < tracker.stun_serial) tracker.stun_serial = 0;
     for (const tactical::combat::StunVisualEvent& e : stuns) {
         if (e.serial <= tracker.stun_serial) continue;
         tracker.stun_serial = e.serial;
-        if (!types || e.projectile >= combat.data().projectiles.size()) continue;
-        const objects::TypeIndex pt = types->resolve_name(combat.data().projectiles[e.projectile].name);
+        if (!types || e.projectile >= battle.combat_data().projectiles.size()) continue;
+        const objects::TypeIndex pt = types->resolve_name(battle.combat_data().projectiles[e.projectile].name);
         if (pt == objects::kNone) continue;
         AbilityFxInput::OneShot s;
         s.frame = e.frame;

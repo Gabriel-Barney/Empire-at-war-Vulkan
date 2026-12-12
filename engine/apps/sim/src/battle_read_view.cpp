@@ -29,7 +29,6 @@ float LiveBattleReadView::bribe_cost(std::span<const uint32_t> users, ObjectId t
 const tactical::abilities::SpecialAbilityDesc* LiveBattleReadView::spent_flame(ObjectId id) const {
     return b_->abilities().spent_flame(id);
 }
-const tactical::abilities::AbilitySystem* LiveBattleReadView::ability_system() const { return &b_->abilities(); }
 std::optional<tactical::abilities::AbilityDisplay> LiveBattleReadView::ability_display(ObjectId id, uint8_t type) const {
     return tactical::abilities::ability_display(b_->abilities(), id, type, frame());
 }
@@ -192,7 +191,6 @@ int32_t LiveBattleReadView::capture_owner(ObjectId point) const { return b_->cap
 int32_t LiveBattleReadView::capture_pending(ObjectId point) const { return b_->captures() ? b_->captures()->pending(point) : -1; }
 float LiveBattleReadView::capture_progress(ObjectId point) const { return b_->captures() ? b_->captures()->progress(point) : 0.0f; }
 
-const tactical::combat::CombatSystem* LiveBattleReadView::combat_system() const { return &b_->combat(); }
 std::span<const AttachedEffect> LiveBattleReadView::attached_effects() const { return b_->attached_effects(); }
 int32_t LiveBattleReadView::engines_online(ObjectId id) const { return b_->engines_online(id); }
 uint32_t LiveBattleReadView::engine_reenable_frame(ObjectId id) const { return b_->engines().reenable_frame(id); }
