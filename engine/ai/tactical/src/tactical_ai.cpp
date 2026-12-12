@@ -52,6 +52,7 @@
 #include "alamo/lua/script_remaining.hpp"  // L1 final
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "free_store_unit.hpp"
 #include "tactical_ai_records.hpp"  // state records, N1 save / load and CRC field lists
 #include "tactical_save_io.hpp"  // N1 save / load
 
@@ -1820,6 +1821,20 @@ void TacticalAiWorld::Impl::units_lost(TfRec& t) {
     tf_event(copy, "No_Units_Remaining", {}, true);
 }
 
+void FreeStoreUnitService::dispatch(int32_t id) const {
+    // Entry +0x30 set = reserved by a PotentialPlan: not serviced. 0x4d5a70 tests nothing else (no order-lock
+    // test, A1_READINGS §28.2 / §28.5). Re-checked per unit: a callback may have released or reserved it.
+    if (!fs.contains(id) || fs.reservation(id) >= 0) return;
+    const ObjectHandle h = store.find(id);
+    if (!store.alive(h)) return;
+    lua::AiEventArg a;
+    a.kind = lua::AiEventArg::Object;
+    a.object = h;
+    std::string err;
+    if (!lua::call_global_function(vm, "On_Unit_Service", {a}, &err) && !err.empty())
+        errors.push_back("free store " + std::to_string(player) + " On_Unit_Service: " + err);
+}
+
 void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
     if (!p.fs_vm) return;
     lua::LuaVm& vm = *p.fs_vm;
@@ -1849,19 +1864,8 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
                 p.fs_pending_batch = std::max<size_t>(12, (p.fs_pending_units.size() + 7) / 8);
             }
         } else {
-            for (const int32_t id : step.units) {
-                // Entry +0x30 set = reserved by a PotentialPlan: not serviced. 0x4d5a70 tests nothing else (no order-lock
-                // test, A1_READINGS §28.2 / §28.5). Re-checked per unit: a callback may have released or reserved it.
-                if (!p.fs.contains(id) || p.fs.reservation(id) >= 0) continue;
-                const ObjectHandle h = store.find(id);
-                if (!store.alive(h)) continue;
-                lua::AiEventArg a;
-                a.kind = lua::AiEventArg::Object;
-                a.object = h;
-                std::string err;
-                if (!lua::call_global_function(vm, "On_Unit_Service", {a}, &err) && !err.empty())
-                    errors.push_back("free store " + std::to_string(p.player) + " On_Unit_Service: " + err);
-            }
+            const FreeStoreUnitService service{p.fs, store, vm, errors, p.player};
+            for (const int32_t id : step.units) service.dispatch(id);
         }
         lua::set_number_global(vm, "LastUnitService", p.sched.last_unit_service);
     }
@@ -1882,18 +1886,9 @@ void TacticalAiWorld::Impl::drain_amortized(PlayerAi& p) {
             ~Reset() { v = -1; }
         } reset{fs_servicing};
         const size_t end = std::min(p.fs_pending_units.size(), p.fs_pending_cursor + p.fs_pending_batch);
-        for (; p.fs_pending_cursor < end; ++p.fs_pending_cursor) {
-            const int32_t id = p.fs_pending_units[p.fs_pending_cursor];
-            if (!p.fs.contains(id) || p.fs.reservation(id) >= 0) continue;
-            const ObjectHandle h = store.find(id);
-            if (!store.alive(h)) continue;
-            lua::AiEventArg a;
-            a.kind = lua::AiEventArg::Object;
-            a.object = h;
-            std::string err;
-            if (!lua::call_global_function(vm, "On_Unit_Service", {a}, &err) && !err.empty())
-                errors.push_back("free store " + std::to_string(p.player) + " On_Unit_Service: " + err);
-        }
+        const FreeStoreUnitService service{p.fs, store, vm, errors, p.player};
+        for (; p.fs_pending_cursor < end; ++p.fs_pending_cursor)
+            service.dispatch(p.fs_pending_units[p.fs_pending_cursor]);
         if (p.fs_pending_cursor >= p.fs_pending_units.size()) {
             p.fs_pending_units.clear();
             p.fs_pending_cursor = 0;

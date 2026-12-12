@@ -39,7 +39,9 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/galactic/auto_resolve.hpp"
+#include "alamo/lua/lua_vm.hpp"
 #include "alamo/lua/object_bridge.hpp"
+#include "../src/free_store_unit.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/test/support.hpp"
@@ -2647,7 +2649,17 @@ void test_script_evaluators() {
 namespace {
 // ---------------------------------------------------------------- N1 stage 2: save / load mid-battle
 
-enum class SaveProbe { None, Units, Plans };
+enum class SaveProbe { None, Units, Plans, ServiceErrors };
+
+const char* kServiceErrors = R"(
+calls = 0
+function On_Unit_Service(u)
+  calls = calls + 1
+  u.Prevent_AI_Usage(true)
+  if calls == 3 then error("first failure") end
+  if calls == 12 then error("second failure") end
+end
+)";
 
 // One session of run()'s battle (same data, units, pools and config), stepped by the caller.
 struct SaveSession {
@@ -2723,8 +2735,16 @@ struct SaveSession {
         CHECK(world->start());
     }
     void spawn_probe(SaveProbe probe) {
-        if (probe == SaveProbe::Units) {
+        if (probe == SaveProbe::Units || probe == SaveProbe::ServiceErrors) {
             for (int i = 0; i < 17; ++i) host.spawn(0, tCorvette, -3000.0f, 100.0f * static_cast<float>(i));
+            if (probe == SaveProbe::ServiceErrors) {
+                files.add("Data\\Scripts\\FreeStore\\SynTacticalFreeStore.lua", R"(
+require("SynBase")
+function Base_Definitions() ServiceRate = 100 UnitServiceRate = 2 end
+function main() while true do PumpEvents() end end
+)" + std::string(kServiceErrors));
+                return;
+            }
             files.add("Data\\Scripts\\FreeStore\\SynTacticalFreeStore.lua", R"(
 require("SynBase")
 function Base_Definitions() ServiceRate = 100 UnitServiceRate = 2 end
@@ -2851,6 +2871,63 @@ void check_service_batch(const ServiceTick& tick, SaveProbe probe, size_t first,
         const std::string source = probe == SaveProbe::Units ? "fs order attack-move Syn_Corvette " + id + " "
                                                              : "plan " + id + " lua order ";
         CHECK(tick.decisions[i].find(source) != std::string::npos);
+    }
+}
+
+// A Lua order can change membership through the world bridge. Only the planner owns
+// reservations, so model that host response against a real free store during dispatch.
+void test_service_reservation() {
+    SaveSession s(0, SaveProbe::Units);
+    TacticalFreeStore fs;
+    for (int id = 1; id <= 17; ++id) CHECK(fs.admit(id, tCorvette));
+    auto sched = busy_tactical_schedule();
+    FreeStoreServiceStep step;
+    free_store_service(sched, fs, 63, step);
+    CHECK(step.units.size() == 17);
+    lua::LuaHost host;
+    host.store = &s.store;
+    host.types = &s.types;
+    lua::ObjectBridge bridge;
+    std::vector<int> calls;
+    bridge.prevent_ai_usage = [&](objects::ObjectHandle h, bool) {
+        calls.push_back(static_cast<int>(s.store.id(h)));
+        if (calls.back() == 1) CHECK(fs.reserve(2, 42));
+        return lua::PreventAiResult::Done;
+    };
+    lua::LuaVm vm(host);
+    lua::attach_object_bridge(vm, &bridge);
+    CHECK(vm.run(kServiceErrors, "reservation"));
+    std::vector<std::string> errors;
+    const FreeStoreUnitService service{fs, s.store, vm, errors, 0};
+    for (int id : step.units) service.dispatch(id);
+    CHECK((calls == std::vector<int>{1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}));
+    CHECK(errors.size() == 2 && errors[0].find("first failure") != std::string::npos &&
+          errors[1].find("second failure") != std::string::npos);
+}
+
+void test_service_callbacks() {
+    for (bool sliced : {false, true}) {
+        SaveSession s(0, SaveProbe::ServiceErrors, sliced);
+        std::vector<int> calls;
+        s.world->object_bridge().prevent_ai_usage = [&](objects::ObjectHandle h, bool) {
+            calls.push_back(static_cast<int>(s.store.id(h)));
+            if (calls.back() == 1) return s.world->prevent_ai_usage(2, 0, true);
+            return lua::PreventAiResult::Done;
+        };
+        const int burst = sliced ? 62 : 61;
+        for (int f = 1; f < burst; ++f) s.step(f);
+        CHECK(calls.empty());
+        s.step(burst);
+        if (sliced) {
+            CHECK((calls == std::vector<int>{1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}));
+            const auto errors = s.world->lua_errors();
+            CHECK(errors.size() == 1 && errors[0].find("first failure") != std::string::npos);
+            s.step(burst + 1);
+        }
+        CHECK((calls == std::vector<int>{1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}));
+        const auto errors = s.world->lua_errors();
+        CHECK(errors.size() == 2 && errors[0].find("first failure") != std::string::npos &&
+              errors[1].find("second failure") != std::string::npos);
     }
 }
 
@@ -4406,6 +4483,8 @@ int main(int argc, char** argv) {
     scenario("prevent_ai_usage_save", test_prevent_ai_usage_save);      // #911
     scenario("set_difficulty_save", test_set_difficulty_save);          // #911
     scenario("plan_discovery_lua_only", test_plan_discovery_lua_only);  // mcx6 t07
+    scenario("service_reservation", test_service_reservation);
+    scenario("service_callbacks", test_service_callbacks);
     scenario("dynamic_free_store_rates", test_dynamic_free_store_rates);  // #1530
     if (list) return 0;
     if (only && ran == 0) {

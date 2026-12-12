@@ -481,17 +481,8 @@ void BattleAi::wrap_lane_hooks() {
         const objects::ObjectStore& vs = world_->view_store();
         return vs.exists(h) ? vs.id(h) : objects::kNoObjectId;
     };
-    auto queue = [this](uint8_t op, int32_t owner, std::vector<objects::ObjectId> ids, Vec3 p = {}, int32_t value = -1, bool on = false,
-                        objects::ObjectId target = objects::kNoObjectId, Vec3 q = {}) {
-        lua::LaneWrite w;
+    auto queue = [this](uint8_t op, lua::LaneWrite w) {
         w.op = static_cast<lua::LaneWriteOp>(op);
-        w.owner = owner;
-        w.ids = std::move(ids);
-        w.p = p;
-        w.q = q;
-        w.value = value;
-        w.on = on ? 1 : 0;
-        w.target = target;
         queue_lane_write(w);
     };
     auto owner_of = [this](objects::ObjectId id) {
@@ -557,90 +548,94 @@ void BattleAi::wrap_lane_hooks() {
         if (!lane_view()) return f(u, p);
         const objects::ObjectId id = vid(u);
         const LaneView::Unit* v = view_unit(id);
-        queue(kHostDivert, owner_of(id), {id}, p);
+        queue(kHostDivert, {.owner = owner_of(id), .p = p, .ids = {id}});
         return v && v->live && v->movable;
     };
     k.build = [this, vid, queue, owner_of, f = k.build](objects::ObjectHandle pad, objects::TypeIndex t, bool check) {
         if (!lane_view()) return f(pad, t, check);
         const objects::ObjectId id = vid(pad);
-        queue(kHostBuild, owner_of(id), {id}, {}, static_cast<int32_t>(t), check);
+        queue(kHostBuild, {.on = check, .owner = owner_of(id), .value = static_cast<int32_t>(t), .ids = {id}});
         for (const LaneView::Pad& p : view_.pads)
             if (p.pad == id) return p.contents == objects::kNoObjectId ? 1 : 0;
         return 0;
     };
     k.lock_build_pad = [this, vid, queue, owner_of, f = k.lock_build_pad](objects::ObjectHandle pad, bool lock) {
         if (!lane_view()) return f(pad, lock);
-        queue(kHostLockPad, owner_of(vid(pad)), {vid(pad)}, {}, -1, lock);
+        const auto id = vid(pad);
+        queue(kHostLockPad, {.on = lock, .owner = owner_of(id), .ids = {id}});
     };
     k.orbital_bombardment = [this, queue, f = k.orbital_bombardment](int32_t player, Vec3 p) {
         if (!lane_view()) return f(player, p);
-        queue(kHostBombard, player, {}, p);
+        queue(kHostBombard, {.owner = player, .p = p});
         return bombard_avail_.get(true, player) != 0;
     };
     k.bombing_run = [this, queue, f = k.bombing_run](int32_t player, Vec3 p) {
         if (!lane_view()) return f(player, p);
-        queue(kHostBombingRun, player, {}, p);
+        queue(kHostBombingRun, {.owner = player, .p = p});
         return bomb_avail_.get(true, player) != 0;
     };
     k.set_bombing_run_disabled = [this, queue, f = k.set_bombing_run_disabled](int32_t p, bool on) {
         if (!lane_view()) return f(p, on);
-        queue(kHostBombingDisabled, p, {}, {}, -1, on);
+        queue(kHostBombingDisabled, {.on = on, .owner = p});
     };
     k.set_bombardment_disabled = [this, queue, f = k.set_bombardment_disabled](int32_t p, bool on) {
         if (!lane_view()) return f(p, on);
-        queue(kHostBombardDisabled, p, {}, {}, -1, on);
+        queue(kHostBombardDisabled, {.on = on, .owner = p});
     };
     k.remove_bombardment = [this, queue, f = k.remove_bombardment](int32_t p, bool on) {
         if (!lane_view()) return f(p, on);
-        queue(kHostRemoveBombard, p, {}, {}, -1, on);
+        queue(kHostRemoveBombard, {.on = on, .owner = p});
     };
     k.force_weather = [this, queue, f = k.force_weather]() {
         if (!lane_view()) return f();
-        queue(kHostForceWeather, -1, {});
+        queue(kHostForceWeather, {});
         return true;
     };
     k.release_hero_clash_lock = [this, vid, queue, owner_of, f = k.release_hero_clash_lock](objects::ObjectHandle u) {
         if (!lane_view()) return f(u);
         const objects::ObjectId id = vid(u);
-        queue(kHostReleaseClash, owner_of(id), {id});
+        queue(kHostReleaseClash, {.owner = owner_of(id), .ids = {id}});
         return l1_.get(true, id).clash_locked != 0;
     };
     k.begin_targeting = [this, vid, queue, owner_of, f = k.begin_targeting](objects::ObjectHandle w) {
         if (!lane_view() || !view_.sw) return f(w);
         const objects::ObjectId id = vid(w);
-        queue(kHostSwBegin, owner_of(id), {id});
+        queue(kHostSwBegin, {.owner = owner_of(id), .ids = {id}});
         return view_.sw->begin_targeting(id, view_.frame);  // the copy's dry run (it also answers the next reads)
     };
     k.fire_at_object = [this, vid, queue, owner_of, f = k.fire_at_object](objects::ObjectHandle w, objects::ObjectHandle t) {
         if (!lane_view() || !view_.sw) return f(w, t);
         const objects::ObjectId id = vid(w), tid = vid(t);
-        queue(kHostSwFire, owner_of(id), {id}, {}, -1, false, tid);
+        queue(kHostSwFire, {.owner = owner_of(id), .target = tid, .ids = {id}});
         return !view_.finished && tid != objects::kNoObjectId && tid != id && view_.sw->readiness(id, view_.frame) >= 1.0f;
     };
     k.fire_lobbing_at = [this, vid, queue, owner_of, f = k.fire_lobbing_at](objects::ObjectHandle w, Vec3 p) {
         if (!lane_view() || !view_.sw) return f(w, p);
         const objects::ObjectId id = vid(w);
-        queue(kHostSwLob, owner_of(id), {id}, p);
+        queue(kHostSwLob, {.owner = owner_of(id), .p = p, .ids = {id}});
         return !view_.finished && (view_.sw->kinds(id) & tactical::abilities::kSwLobbing) != 0 && owner_of(id) >= 0;
     };
     k.tsw_fire = [this, vid, queue, owner_of, f = k.tsw_fire](objects::ObjectHandle t) {
         if (!lane_view() || !view_.sw) return f(t);
         const objects::ObjectId id = vid(t);
-        queue(kHostTswFire, owner_of(id), {id});
+        queue(kHostTswFire, {.owner = owner_of(id), .ids = {id}});
         return view_.sw->tsw_fire(id, view_.tsw_planet_ok, view_.frame);  // dry run on the copy
     };
     k.teleport = [this, vid, queue, owner_of, f = k.teleport](objects::ObjectHandle u, Vec3 p, Vec3 facing) {
         if (!lane_view()) return f(u, p, facing);
-        queue(kHostTeleport, owner_of(vid(u)), {vid(u)}, p, -1, false, objects::kNoObjectId, facing);
+        const auto id = vid(u);
+        queue(kHostTeleport, {.owner = owner_of(id), .p = p, .ids = {id}, .q = facing});
     };
     k.movement_first_lock = [this, vid, queue, owner_of, f = k.movement_first_lock](objects::ObjectHandle u) {
         if (!lane_view()) return f(u);
-        queue(kHostFirstLock, owner_of(vid(u)), {vid(u)});
+        const auto id = vid(u);
+        queue(kHostFirstLock, {.owner = owner_of(id), .ids = {id}});
     };
     // #636: Face_Immediate writes the movement and combat facing: queued like Teleport (applied at the due tick)
     k.face_immediate = [this, vid, queue, owner_of, f = k.face_immediate](objects::ObjectHandle u, Vec3 facing) {
         if (!lane_view()) return f(u, facing);
-        queue(kHostFaceImmediate, owner_of(vid(u)), {vid(u)}, facing);
+        const auto id = vid(u);
+        queue(kHostFaceImmediate, {.owner = owner_of(id), .p = facing, .ids = {id}});
     };
     // #636: Are_On_Opposite_Sides_Of_Shield from the capture's shields
     k.opposite_sides_of_shield = [this, f = k.opposite_sides_of_shield](Vec3 a, Vec3 b, int32_t player) {
@@ -654,17 +649,17 @@ void BattleAi::wrap_lane_hooks() {
     k.hyperspace_out_link = [this, vid, queue, owner_of, f = k.hyperspace_out_link](objects::ObjectHandle u, int32_t delay, bool keep) {
         if (!lane_view()) return f(u, delay, keep);
         const objects::ObjectId id = vid(u);
-        queue(kHostHyperspaceOut, owner_of(id), {id}, {}, delay, keep);
+        queue(kHostHyperspaceOut, {.on = keep, .owner = owner_of(id), .value = delay, .ids = {id}});
         const LaneView::Unit* v = view_unit(id);
         return v && v->live;
     };
     k.set_new_environment = [this, queue, f = k.set_new_environment](int32_t index) {
         if (!lane_view()) return f(index);
-        queue(kHostSetEnvironment, -1, {}, {}, index);
+        queue(kHostSetEnvironment, {.value = index});
     };
     k.set_cinematic_environment = [this, queue, f = k.set_cinematic_environment](bool on) {  // ui2 t08
         if (!lane_view()) return f(on);
-        queue(kHostSetCinematicEnvironment, -1, {}, {}, 0, on);
+        queue(kHostSetCinematicEnvironment, {.on = on, .value = 0});
     };
 #ifdef ALAMO_LUA_HAVE_FOG
     // slice 4e (part 3): the fogged test from the capture; Reveal_All / Temporary_Reveal / Disable_Rendering queued
@@ -705,7 +700,7 @@ void BattleAi::wrap_lane_hooks() {
     k.station_fire = [this, vid, queue, owner_of, f = k.station_fire](objects::ObjectHandle h, objects::ObjectHandle t, int32_t player) {
         if (!lane_view()) return f(h, t, player);
         const objects::ObjectId id = vid(h), tid = vid(t);
-        queue(kHostStationFire, owner_of(id), {id}, {}, player, false, tid);
+        queue(kHostStationFire, {.owner = owner_of(id), .value = player, .target = tid, .ids = {id}});
         const LaneView::Station* v = view_station(id);
         return v && std::binary_search(v->can_fire.begin(), v->can_fire.end(), tid);
     };
@@ -741,7 +736,7 @@ void BattleAi::wrap_lane_hooks() {
         return [this, vid, queue, owner_of, op, f = std::move(f)](objects::ObjectHandle u, bool on) {
             if (!lane_view()) return f ? f(u, on) : void();
             const objects::ObjectId id = vid(u);
-            queue(op, owner_of(id), {id}, {}, -1, on);
+            queue(op, {.on = on, .owner = owner_of(id), .ids = {id}});
         };
     };
     br.garrison_spawn_changed = lane_switch(kHostGarrisonSpawn, br.garrison_spawn_changed);

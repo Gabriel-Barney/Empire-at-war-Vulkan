@@ -25,6 +25,7 @@ void test_view_population_capacity();  // #96 t06; #1039 the battle's land popul
 void test_battle_ai_find_team();
 void test_battle_ai_lifecycle();
 void test_battle_map_hints();
+void test_ai_pose_writes();
 void test_ai_garrison_hooks();  // #816
 void test_ai_station_hooks();   // #816
 void test_battle_attack_team();
