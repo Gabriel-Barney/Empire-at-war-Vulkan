@@ -331,6 +331,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     view.pause_requested = session_ && session_->pause_requested();
     if (session_ && session_->paused()) view.paused_orders = session_->pending_orders(local_player());
     const auto land = galactic_feed_.fill(g, shown, std::move(view), planets, f);
+    f.alternate_mouse = orders_.alternate_mouse();
     f.faction_alt = ui_.faction_alt();
     f.shells_loaded = ui_.galactic_shells_ok;
     for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())

@@ -709,6 +709,27 @@ void test_anim_hack_drag() {
         };
         CHECK(hud.hit_test(static_cast<int32_t>(slot_px(0, 2).x), static_cast<int32_t>(slot_px(0, 2).y)) == gpf);  // empty oval
         CHECK(fleet_at(0, 0) == 960 && fleet_at(0, 1) == 961 && fleet_at(0, 2) == 0);
+        // #1610: the move click on an oval carries the same slot request as a drag.
+        for (const bool alternate : {false, true}) {
+            gf.slot_sources = {{true, 960, 0, 100, {}}};
+            gf.alternate_mouse = alternate;
+            hud.build(gf);
+            const Button move = alternate ? Button::Left : Button::Right;
+            CHECK(hud.takes_button(gpf, move));
+            for (const int slot : {1, 2}) {
+                const Vec2f p = slot_px(1, slot);
+                RoutedInput ri;
+                ri.hover_component = gpf;
+                ri.hud = {{HudPointerEvent::Kind::Click, move, gpf, static_cast<int32_t>(p.x), static_cast<int32_t>(p.y)}};
+                std::vector<commands::EventData> orders;
+                hud.update_input(ri, false, false, 5.0, orders);
+                CHECK(orders.size() == 2 && orders[0] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, static_cast<uint32_t>(slot))
+                      && orders[1] == commands::ev::move_object_to_object(960, 101));
+            }
+        }
+        gf.alternate_mouse = false;
+        gf.slot_sources.clear();
+        hud.build(gf);
         // Map drag: press on a slot's fleet, move to `to`, release there (hover from the HUD hit test, as the router does).
         auto drag_map = [&](Vec2f from, Vec2f to, bool* valid) {
             std::vector<commands::EventData> out;

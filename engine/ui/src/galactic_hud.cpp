@@ -1327,6 +1327,7 @@ uint32_t GalacticHud::corruption_under(float px, float py) const {
 }
 
 bool GalacticHud::takes_button(int32_t component, Button b) const {
+    if (component >= 0 && component == planet_fleet_ && b == slot_order_button_ && !slot_sources_.empty()) return true;
     if (b == Button::Right && component >= 0 && (component == planet_fleet_ || component == planet_land_)) return false;
     return true;
 }
@@ -2042,6 +2043,8 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     selected_id_ = selected_ >= 0 ? f.planets[static_cast<size_t>(selected_)].planet : 0;
     // Fleet slots (base 40.jpg): shown with a fleet selection or while dragging a fleet / unit.
     slots_shown_ = f.show_fleet_slots || drag_.active;
+    slot_sources_ = f.slot_sources;
+    slot_order_button_ = f.alternate_mouse ? Button::Left : Button::Right;
     empty_slot_color_ = f.empty_slot_color;
     for (const GalacticPlanetInfo& p : f.planets)
         for (const GalacticPlanetStack& st : p.stacks)
@@ -2289,8 +2292,14 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         }
         if (handled) continue;
         if (k.component >= 0 && (k.component == planet_fleet_ || k.component == planet_land_)) {
-            // GALAXY_MAP_PRESENTATION §1 map fleet / land-forces button: left click selects that fleet [port: right = none].
             const StackHit* sh = stack_at(k.component, static_cast<float>(k.x), static_cast<float>(k.y));
+            if (sh && sh->destination && k.component == planet_fleet_ && k.button == slot_order_button_ && !slot_sources_.empty()) {
+                GalacticDropTarget target{GalacticDropTarget::Kind::Slot, sh->fleet, sh->enemy};
+                target.planet = sh->planet;
+                target.slot = sh->slot;
+                for (const auto& source : slot_sources_) galactic_slot_drop(source, target, selected_id_, &out);
+                continue;
+            }
             if (sh && sh->fleet != 0 && k.button == Button::Left) {  // [inferred] an empty slot oval: no click action
                 std::vector<uint32_t> ids{sh->fleet};  // #1477: a slot-0 button selects every fleet it stands for
                 ids.insert(ids.end(), sh->merged_fleets.begin(), sh->merged_fleets.end());

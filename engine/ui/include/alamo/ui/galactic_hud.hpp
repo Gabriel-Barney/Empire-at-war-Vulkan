@@ -334,7 +334,21 @@ struct GalacticPlanetMap {
     std::string weather_icon, ability_icon;  // §1.2 step 6: weather / planet_bonus
 };
 
+struct GalacticOrganiserDrag {
+    bool from_fleet = false;  // a fleet header or a fleet's unit; false: a land unit
+    uint32_t fleet = 0;       // the source fleet (0: a land unit)
+    uint32_t unit = 0;        // the dragged unit (0: the whole fleet)
+    uint32_t planet = 0;      // a map fleet's planet; 0: an organiser pad (at the selected planet)
+    // #763 (0x3d0790 [H]): a Ctrl drop of a Stackable pad moves every unit of its stack. The merge, launch and land rows
+    // and the fleet-slot rows onto an own fleet then send their command once per unit here, in stack order; empty =
+    // `unit` alone. [port] The detach, move and new-fleet slot rows keep the one unit (retail's per-unit detach, op 4's
+    // server side, is not traced).
+    std::vector<uint32_t> stack;
+};
+
 struct GalacticHudFrame {
+    std::vector<GalacticOrganiserDrag> slot_sources;  // selected fleets and individual units
+    bool alternate_mouse = false;
     View view;                   // galactic camera (make_view of the GalacticCameraController's params)
     int32_t zoom_state = 0;       // galactic camera zoom state (§1.6)
     float zoom = 0.0f;            // zoom fraction z
@@ -490,17 +504,6 @@ struct GalacticDrag {
 // The "Drop rules" rows above: onto a fleet pad (merge / launch), onto the land forces (land), onto a planet in the world
 // (move), onto empty space (detach), and onto a fleet slot ("Fleet-slot drops": an empty pane, a slot oval). An ability
 // row stays Classic's (GalacticHud::drop).
-struct GalacticOrganiserDrag {
-    bool from_fleet = false;  // a fleet header or a fleet's unit; false: a land unit
-    uint32_t fleet = 0;       // the source fleet (0: a land unit)
-    uint32_t unit = 0;        // the dragged unit (0: the whole fleet)
-    uint32_t planet = 0;      // a map fleet's planet; 0: an organiser pad (at the selected planet)
-    // #763 (0x3d0790 [H]): a Ctrl drop of a Stackable pad moves every unit of its stack. The merge, launch and land rows
-    // and the fleet-slot rows onto an own fleet then send their command once per unit here, in stack order; empty =
-    // `unit` alone. [port] The detach, move and new-fleet slot rows keep the one unit (retail's per-unit detach, op 4's
-    // server side, is not traced).
-    std::vector<uint32_t> stack;
-};
 struct GalacticDropTarget {
     enum class Kind : uint8_t {
         Other,       // another HUD component: nothing
@@ -747,8 +750,7 @@ public:
         int32_t price = -1;
     };
     bool pad_subject(int32_t component, PadSubject& out) const;
-    // RouteHooks::hud_takes: false for a right press on g_planet_fleet / g_planet_land_forces (they ignore the right
-    // button, so a right-click move onto the planet under them reaches the world); true otherwise.
+    // A selected group's move click targets the fleet slot. Other right presses on map stacks reach the world.
     bool takes_button(int32_t component, Button b) const;
     static constexpr int32_t kDragThresholdPx = 4;
 
@@ -899,6 +901,8 @@ private:
     std::vector<GalacticPlanetScreen> planet_px_;
     // Fleet slots: the sim's state (GalacticPlanetStack::slot = galactic::FleetState::slot); the HUD keeps none of its own.
     bool slots_shown_ = false;
+    std::vector<GalacticOrganiserDrag> slot_sources_;
+    Button slot_order_button_ = Button::Right;
     Rgba8 empty_slot_color_{255, 255, 255, 255};  // GalacticHudFrame::empty_slot_color
     bool slot_drop(const StackHit& sh, std::vector<commands::EventData>* out);  // false: nothing to do
     std::vector<int32_t> fleet_header_;  // q{n}_fleet

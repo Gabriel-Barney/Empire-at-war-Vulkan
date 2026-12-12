@@ -94,6 +94,8 @@ int main() {
     view.selected_fleet = home.stacks[0].fleet;
     feed.fill(&sim, shown, view, planets, frame);
     CHECK(planets[0].stacks[0].selected);
+    CHECK(frame.slot_sources.size() == 1 && frame.slot_sources[0].fleet == view.selected_fleet &&
+          frame.slot_sources[0].planet == planets[0].planet && !frame.slot_sources[0].unit);
     CHECK(frame.providers.fleet_destination);
     CHECK(frame.providers.fleet_destination(0, planets[0].planet));
     CHECK(frame.providers.fleet_destination(0, planets[1].planet));
@@ -130,5 +132,15 @@ int main() {
     const auto preview = game::fleet_preview_units(sim, 0, *fleet);
     CHECK(preview.size() == planets[0].stacks.front().units && preview.size() == 3);
     CHECK(game::fleet_preview_units(sim, 0, sim.fleets()[sim.fleet_containing(preview.back())]) == preview);
+    const auto unit = static_cast<uint32_t>(store.id(preview.front()));
+    view.selection = {unit};
+    view.selected_fleet = unit;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.slot_sources.size() == 1 && frame.slot_sources.front().unit == unit &&
+          frame.slot_sources.front().fleet == static_cast<uint32_t>(store.id(sim.fleets()[sim.fleet_containing(preview.front())].object)));
+    view.selection.clear();
+    view.selected_fleet = 0;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.slot_sources.empty() && !frame.show_fleet_slots);
     return 0;
 }
