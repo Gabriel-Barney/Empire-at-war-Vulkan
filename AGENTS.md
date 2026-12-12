@@ -4,7 +4,7 @@ Build the C++20 engine with Windows x64 MSVC through `dev.cmd`, the one developm
 
 Keep generated files in `build/` or `launcher/target/`. The one exception is the checked-in skill folders below.
 
-Work lands through a pull request into `main`; the `landing` check must pass (docs/DEVELOPMENT.md "Continuous integration"). After a pull request merges into `main`, always bring the local `main` checkout inline with `origin/main` using `dev.cmd sync` (fast-forwards local `main` and rebuilds `build\bin\` with the game and Command Center; use `dev.cmd sync --no-build` if no rebuild is needed). Standing decisions are in `docs/DECISIONS.md`.
+By default, take implementation tasks and review fixes through commit, push, pull request, passing `landing` and squash merge into `main` automatically (docs/DEVELOPMENT.md "Automatic landing"). Respect any earlier stopping point the user requests. After a pull request merges into `main`, always bring the local `main` checkout inline with `origin/main` using `dev.cmd sync` (fast-forwards local `main` and rebuilds `build\bin\` with the game and Command Center; use `dev.cmd sync --no-build` if no rebuild is needed). Standing decisions are in `docs/DECISIONS.md`.
 
 ## Agent skills
 
