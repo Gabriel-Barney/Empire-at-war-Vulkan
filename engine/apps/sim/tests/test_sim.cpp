@@ -257,6 +257,11 @@ static void test_mode_stack(const World& w) {
     SimHost host(w.types, js, cfg);
     CHECK(!host.tick_once());  // empty stack: simulation stopped
     GameMode& gal = host.start_game(ModeKind::Galactic);
+    // #1470: ranged Lua Free_Random picks the starting units in generated campaigns.
+    const auto first_free = host.random().free().state();
+    host.random().lua_free_random(false, 0, 100);
+    const auto after_pick = host.random().free().state();
+    CHECK(after_pick != first_free && host.random().synced().state() == cfg.seed);
     const auto planet = gal.primary().create({w.types.resolve_name("Sim_Planet")});
     CHECK(gal.primary().id(planet) == 1);
     host.random().synced().next15();  // galactic draws continue into the battle
@@ -265,6 +270,7 @@ static void test_mode_stack(const World& w) {
     GameMode& space = host.start_game(ModeKind::Space);
     CHECK(host.modes().depth() == 2 && host.modes().top() == &space && gal.suspended());
     CHECK(host.random().synced().state() == rng_before_push);  // not reseeded on push
+    CHECK(host.random().free().state() == after_pick);
     objects::SpawnParams sp;
     sp.type = w.types.resolve_name("Sim_Frigate");
     sp.parent_mode_id = 1;
@@ -289,9 +295,20 @@ static void test_mode_stack(const World& w) {
     CHECK(host.end_game_mode() && !host.tick_once() && !host.end_game_mode());
     // A new session restarts at frame 0 with the seed and a fresh id counter.
     GameMode& again = host.start_game(ModeKind::Land);
+    CHECK(host.random().free().state() == first_free);
     CHECK(host.frame() == 0 && host.random().synced().state() == 777u &&
           again.primary().id(again.primary().create({w.types.resolve_name("Sim_Planet")})) == 1);
     CHECK(host.run_fast(3) == 3 && host.crc_log().records.size() == 4);
+    cmd::CommandRecording rec;
+    rec.seed = cfg.seed;
+    ++cfg.seed;
+    SimHost other(w.types, js, cfg);
+    other.start_game(ModeKind::Galactic);
+    CHECK(other.random().free().state() != first_free);
+    SimHost replay(w.types, js, cfg);
+    replay.replay_from(&rec);
+    replay.start_game(ModeKind::Galactic);
+    CHECK(replay.random().free().state() == first_free);
 }
 
 static void test_tick_order(const World& w) {

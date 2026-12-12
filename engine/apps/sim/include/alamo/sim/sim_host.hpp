@@ -55,6 +55,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "alamo/core/profile.hpp"
@@ -104,7 +105,7 @@ inline uint32_t session_players(size_t setup_players) {
 
 struct SimConfig {
     uint32_t seed = 0;                                          // synced RNG session seed
-    uint32_t free_seed = 0x12345678u;                           // free RNG (never sim state)
+    std::optional<uint32_t> free_seed;                          // explicit override, otherwise derived from the session seed
     uint32_t players = 8;                                       // PlayerList size (<= kMaxPlayers); see session_players
     commands::SchedulerConfig scheduler = commands::SchedulerConfig::single_player();
     bool story_crc = false;                                     // register the "story" CRC system (S4)
