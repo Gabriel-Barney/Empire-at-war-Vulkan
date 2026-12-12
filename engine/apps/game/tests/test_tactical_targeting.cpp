@@ -234,6 +234,30 @@ void edges() {
     CHECK(!b.t.picks().any());
 }
 
+void ability_preview() {
+    Battle b;
+    auto& record = b.view.unit(5).records[5];
+    record.effective_radius = 25;
+    record.area_effect_decal_distance = 4;
+    b.faction.xml_fields = {{"Land_Ability_Targeting_Range_Overlay_Material_Name", "range"},
+                            {"Land_Area_Effect_Range_Overlay_Material_Name", "area"}};
+    game::TargetingQueries q;
+    q.position = [](alamo::objects::ObjectId id) -> std::optional<alamo::Vec3> {
+        if (id == 5) return alamo::Vec3{10, 20, 3};
+        return std::nullopt;
+    };
+    b.t.begin_ability(alamo::ui::HudAction(alamo::ui::hud_act::BeginAbilityTargeting{.ability_type = 5, .users = {5}}));
+    b.t.update_world(b.ctx(), at(13, 15), q);
+    const auto& rings = b.t.rings();
+    CHECK(rings.size() == 2);
+    if (rings.size() == 2) {
+        CHECK(rings[0].material == "range" && near(rings[0].center.x, 10) && near(rings[0].half_size, 25));
+        CHECK(rings[1].material == "area" && near(rings[1].center.x, 13) && near(rings[1].center.z, 5) && near(rings[1].half_size, 4));
+    }
+    b.t.pause();
+    CHECK(!b.t.picks().any() && b.t.rings().empty());
+}
+
 void drop_beacon_and_aim() {
     Battle b;
     auto ctx = b.ctx();
@@ -300,6 +324,7 @@ void drop_beacon_and_aim() {
 }  // namespace
 
 int main() {
+    ability_preview();
     drop_beacon_and_aim();
     bombing_run_confirm_refuse();
     bombardment_confirm();

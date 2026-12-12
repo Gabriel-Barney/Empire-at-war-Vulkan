@@ -10,6 +10,28 @@ namespace alamo::game {
 
 namespace {
 
+bool ground_point(const TargetingInput& in, ui::Vec3& gp) {
+    // The ground point under the cursor: the terrain is not flat, so re-intersect at the height found.
+    bool have = false;
+    if (in.ground_height) {
+        float gh = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+            have = ui::ray_plane_z(in.ray, gh, gp);
+            if (!have) break;
+            gh = in.ground_height(gp.x, gp.y);
+        }
+        if (have) gp.z = gh;
+    }
+    return have;
+}
+
+void tint(TargetBlob& blob, ui::Rgba8 color) {
+    blob.color[0] = color.r / 255.0f;
+    blob.color[1] = color.g / 255.0f;
+    blob.color[2] = color.b / 255.0f;
+    blob.color[3] = color.a / 255.0f;
+}
+
 bool strike_pick(WorldPick p) { return p == WorldPick::BombingRun || p == WorldPick::Bombardment; }
 
 // The type whose SFX a strike pick plays: the bomber type / the bombarding ship type (objects::kNone: none).
@@ -75,18 +97,8 @@ TargetingResult TacticalTargeting::update_strike(const TargetingContext& ctx, co
     const bool bombard = picks_.is(WorldPick::Bombardment);
     const WorldPick pick = bombard ? WorldPick::Bombardment : WorldPick::BombingRun;
 
-    // The ground point under the cursor: the terrain is not flat, so re-intersect at the height found.
     ui::Vec3 gp{};
-    bool have = false;
-    if (in.ground_height) {
-        float gh = 0.0f;
-        for (int i = 0; i < 4; ++i) {
-            have = ui::ray_plane_z(in.ray, gh, gp);
-            if (!have) break;
-            gh = in.ground_height(gp.x, gp.y);
-        }
-        if (have) gp.z = gh;
-    }
+    const bool have = ground_point(in, gp);
     const Vec3 at{gp.x, gp.y, gp.z};
     const bool valid = have && (bombard ? ctx.view->bombardment_target_valid(ctx.player, at)
                                         : ctx.view->bombing_run_target_valid(ctx.player, at));
@@ -158,6 +170,8 @@ void TacticalTargeting::toggle_aim(const TargetingContext& ctx, SpaceAim aim, bo
 
 TargetingResult TacticalTargeting::update_world(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q) {
     drop_blob_.reset();
+    rings_.clear();
+    if (picks_.is(WorldPick::Ability)) preview_ability(ctx, in, q);
     if (picks_.strike()) return update_strike(ctx, in);
     strike_blob_.reset();
     if (picks_.is(WorldPick::Reinforcement)) return update_drop(ctx, in, q);
@@ -236,17 +250,48 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
     blob.half_size = q.drop_half_size(type, p.x, p.y);
     if (blob.material.empty() || blob.half_size <= 0) return r;
     blob.center = {p.x, p.y, p.z};
-    const ui::Rgba8 color = valid ? q.good : q.bad;
-    blob.color[0] = color.r / 255.0f;
-    blob.color[1] = color.g / 255.0f;
-    blob.color[2] = color.b / 255.0f;
-    blob.color[3] = color.a / 255.0f;
+    tint(blob, valid ? q.good : q.bad);
     drop_blob_ = std::move(blob);
     return r;
 }
 
+// #1280: land ability rings use the first user's record and the cursor terrain hit before the click.
+void TacticalTargeting::preview_ability(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q) {
+    const auto& ability = picks_.ability();
+    if (!ctx.view || !ctx.faction || ctx.space || !q.position || !ability_shows_rings(ability.ability_type()) ||
+        ability.users().empty()) return;
+    const auto user = static_cast<objects::ObjectId>(ability.users().front());
+    const auto radii = ctx.view->ability_radii(user, ability.ability_type());
+    const auto p = q.position(user);
+    if (!p || !radii) return;
+    ui::Vec3 cursor{};
+    const bool have = ground_point(in, cursor);
+    for (const auto& ring : ability_rings(ability_ring_style(*ctx.faction), radii->effective, radii->decal,
+                                          {p->x, p->y, p->z}, have, cursor)) {
+        TargetBlob blob;
+        blob.center = {ring.center.x, ring.center.y, ring.center.z};
+        blob.half_size = ring.half_size;
+        blob.material = ring.material;
+        tint(blob, ring.color);
+        rings_.push_back(std::move(blob));
+    }
+}
+
+bool TacticalTargeting::update_ability(const ui::InputState& input, const ui::Bindings& keys, const ui::OrderContext& orders,
+                                       bool blocked, std::vector<commands::EventData>& commands) {
+    if (blocked || !picks_.is(WorldPick::Ability)) return false;
+    std::vector<ui::UiOrder> picks;
+    const bool used = picks_.update_ability(input, keys, orders, picks);
+    for (auto& order : picks) {
+        order.event.set_queued(order.queued);
+        commands.push_back(std::move(order.event));
+    }
+    return used;
+}
+
 void TacticalTargeting::reset() {
     picks_.end();
+    rings_.clear();
     strike_blob_.reset();
     drop_blob_.reset();
 }

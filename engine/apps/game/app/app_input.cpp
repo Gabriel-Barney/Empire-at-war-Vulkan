@@ -770,7 +770,7 @@ void App::host_request(const game::host_req::BeginReinforcement& r) {  // the dr
     take_targeting(targeting_.begin_drop(targeting_context(rv), r.reserve));
 }
 void App::host_request(const game::host_req::BeginTargeting& r) {  // the target is the next world click (TargetingController)
-    targeting_.picks().begin_ability(ui::HudAction(r.targeting));
+    targeting_.begin_ability(ui::HudAction(r.targeting));
 }
 void App::host_request(const game::host_req::BuildRefused&) {  // a greyed galactic build pad: GUI negative feedback, no command
     audio_.negative_feedback();
@@ -1198,6 +1198,12 @@ void App::battle_input() {
                          input_.button(ui::Button::Right).in_double_press),
         ctx.ground_height, world_blocked};
     game::TargetingQueries queries;
+    queries.position = [st](objects::ObjectId user) -> std::optional<Vec3> {
+        const auto h = st->find(user);
+        if (!st->alive(h)) return std::nullopt;
+        const auto p = st->position(h);
+        return Vec3{p.x, p.y, p.z};
+    };
     queries.aim = [this] { return space_aim(false); };
     queries.pick_target = [&] {
         tactical::QueryContext qc;
@@ -1234,62 +1240,7 @@ void App::battle_input() {
     bview_.set_space_reinforcement_overlay(bview_.space() && space_reinforce_overlay_now());
     // Targeted-ability pick (TargetingController, before the order translator: a frame whose click it used is not an
     // order). The click becomes the ability command through the command stream (legacy docs/re/UI.md §4.1; cmds -> route_commands).
-    bool targeted = false;
-    ability_rings_.clear();
-#ifdef ALAMO_UI_HAVE_ABILITIES
-    // #1280 (docs/re/ABILITY_RANGE_RINGS.md): while a land ring ability is aimed, the local faction's range ring round the
-    // first user [port: retail passes the selection; the record is its first unit's] and the area ring at the ground
-    // point under the cursor, from that user's Unit_Ability record (0x397d90: Effective_Radius, Area_Effect_Decal_Distance).
-    if (const sim::TacticalBattle* rb = battle(); rb && tm && !bview_.space() && targeting_.picks().is(game::WorldPick::Ability) &&
-                                                  game::ability_shows_rings(targeting_.picks().ability().ability_type()) &&
-                                                  !targeting_.picks().ability().users().empty()) {
-        const galactic::GalacticSim* g = galaxy();
-        const int32_t me = local_player();
-        const uint32_t user = targeting_.picks().ability().users().front();
-        const objects::ObjectHandle uh = tm->primary().find(static_cast<objects::ObjectId>(user));
-        const auto radii = sim::LiveBattleReadView(*rb).ability_radii(
-            static_cast<objects::ObjectId>(user), targeting_.picks().ability().ability_type());
-        if (g && me >= 0 && static_cast<size_t>(me) < g->players().size() && radii && tm->primary().alive(uh)) {
-            const uint32_t fi = g->players()[static_cast<size_t>(me)].faction;
-            if (fi < g->rules().factions.size()) {
-                ui::Vec3 gp{};
-                bool have = false;
-                if (ctx.ground_height) {
-                    const tactical::Ray ray = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
-                    float gh = 0.0f;
-                    for (int i = 0; i < 4; ++i) {  // the terrain is not flat: re-intersect at the height found
-                        have = ui::ray_plane_z(ray, gh, gp);
-                        if (!have) break;
-                        gh = ctx.ground_height(gp.x, gp.y);
-                    }
-                    if (have) gp.z = gh;
-                }
-                const auto up = tm->primary().position(uh);
-                for (const game::AbilityRing& r : game::ability_rings(game::ability_ring_style(g->rules().factions[fi]),
-                                                                      radii->effective, radii->decal,
-                                                                      {up.x, up.y, up.z}, have, gp)) {
-                    render::JamBlob b;
-                    b.center = {r.center.x, r.center.y, r.center.z};
-                    b.half_size = r.half_size;
-                    b.material = r.material;
-                    b.color[0] = static_cast<float>(r.color.r) / 255.0f;
-                    b.color[1] = static_cast<float>(r.color.g) / 255.0f;
-                    b.color[2] = static_cast<float>(r.color.b) / 255.0f;
-                    b.color[3] = static_cast<float>(r.color.a) / 255.0f;
-                    ability_rings_.push_back(std::move(b));
-                }
-            }
-        }
-    }
-#endif
-    if (!drop_click && !world_blocked && targeting_.picks().is(game::WorldPick::Ability)) {
-        std::vector<ui::UiOrder> picks;
-        targeted = targeting_.picks().update_ability(target_input_, ui_.bindings, ctx, picks);
-        for (ui::UiOrder& o : picks) {
-            o.event.set_queued(o.queued);
-            cmds.push_back(std::move(o.event));
-        }
-    }
+    const bool targeted = targeting_.update_ability(target_input_, ui_.bindings, ctx, drop_click || world_blocked, cmds);
     // #477 / #296 (TACTICAL_COMMANDBAR_COMPONENTS.md "The right click"): hover actions 10 (sell) and 11 (ability palette)
     // act on the right button (0x30fc0 code 4 = WM_RBUTTONUP in the default scheme, 0x41f70 cases 9 / 10 [H]); a left
     // click on them selects. A world right click on an own object with a sell offer opens the tactical_sell button; one on

@@ -6,14 +6,18 @@ namespace alamo_game_app {
 namespace {
 
 // A targeting overlay blob as the battle view draws it.
+render::JamBlob jam_blob(const game::TargetBlob& t) {
+    render::JamBlob b;
+    b.center = {t.center.x, t.center.y, t.center.z};
+    b.half_size = t.half_size;
+    b.material = t.material;
+    for (int i = 0; i < 4; ++i) b.color[i] = t.color[i];
+    return b;
+}
+
 std::optional<render::JamBlob> jam_blob(const std::optional<game::TargetBlob>& t) {
     if (!t) return std::nullopt;
-    render::JamBlob b;
-    b.center = {t->center.x, t->center.y, t->center.z};
-    b.half_size = t->half_size;
-    b.material = t->material;
-    for (int i = 0; i < 4; ++i) b.color[i] = t->color[i];
-    return b;
+    return jam_blob(*t);
 }
 
 }  // namespace
@@ -179,7 +183,10 @@ bool App::render_frame() {
         bview_.set_bombing_blob(screen() != Screen::Battle ? std::nullopt
                                 : targeting_.picks().strike() ? jam_blob(targeting_.strike_blob())
                                                   : jam_blob(targeting_.drop_blob()));
-        bview_.set_ability_rings(screen() == Screen::Battle ? ability_rings_ : std::vector<render::JamBlob>{});  // #1280
+        std::vector<render::JamBlob> rings;
+        if (screen() == Screen::Battle)
+            for (const auto& ring : targeting_.rings()) rings.push_back(jam_blob(ring));
+        bview_.set_ability_rings(std::move(rings));
         const auto prep0 = Clock::now();
         bview_.set_pulse_time(now_s_);  // light effects run on wall time
         bview_.prepare(gpu_, render_alpha());
@@ -722,7 +729,7 @@ void App::frame() {
     if (session_ && !demo_session() && (screen() == Screen::Galactic || screen() == Screen::Battle) && menu_dialog_open()) paused_ = true;
     if (paused_ && !menu_dialog_open()) paused_ = false;
     if (paused_ || ui_.gui.has_focus()) {
-        targeting_.picks().pause();  // an ability pick does not outlive the pause menu / a dialog
+        targeting_.pause();  // an ability pick does not outlive the pause menu / a dialog
         if (bview_.active()) bview_.camera().cancel_drag();  // release orbit/roll drag & cursor lock immediately
     }
     if (session_ && !paused_) {

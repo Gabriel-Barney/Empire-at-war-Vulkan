@@ -676,7 +676,6 @@ private:
     uint32_t home_planet_ = 0;    // its cached planet (HUD +0xf80), a planet object id; 0 = not found yet
     game::SpaceAim space_aim(bool hotkey) const;
     void space_weapon_toggle(bool hotkey = false);
-    std::vector<render::JamBlob> ability_rings_;   // #1280 the land ability rings of the running ability pick
     bool bombing_run_ready() const;  // 0x312570's `ready`: controls not locked and the local run available
     // #718 the deathstar_switch press (0x2f4e90 -> 0x2f4f30 -> 0x42b8d0): once per battle (HUD +0x2040, reset with the battle).
     bool tsw_pressed_ = false;

@@ -99,6 +99,7 @@ struct SpaceAim {
 
 // Queries requiring the live tactical mode, cursor hit test or game data. Called only for the active pick.
 struct TargetingQueries {
+    std::function<std::optional<Vec3>(objects::ObjectId)> position;
     std::function<SpaceAim()> aim;
     std::function<uint32_t()> pick_target;
     std::function<bool(objects::ObjectId, objects::ObjectId)> can_target;
@@ -120,9 +121,16 @@ struct TargetingResult {
 
 class TacticalTargeting {
 public:
-    // The pick state (#804). The picks not yet moved into the module still begin, click and end through it.
+    // Read-only state for the host HUD and cursor.
     const WorldPicks& picks() const { return picks_; }
-    WorldPicks& picks() { return picks_; }
+    void begin_ability(const ui::HudAction& action) { picks_.begin_ability(action); }
+    void pause() {
+        picks_.pause();
+        rings_.clear();
+    }
+    bool update_ability(const ui::InputState& input, const ui::Bindings& keys, const ui::OrderContext& orders,
+                        bool blocked, std::vector<commands::EventData>& commands);
+    const std::vector<TargetBlob>& rings() const { return rings_; }
 
     TargetingResult begin_drop(const TargetingContext& ctx, uint32_t unit);
     TargetingResult toggle_beacon(const TargetingContext& ctx, bool ready);
@@ -145,6 +153,8 @@ public:
 
 private:
     TargetingResult update_drop(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
+    void preview_ability(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
+    std::vector<TargetBlob> rings_;
     std::optional<TargetBlob> drop_blob_;
     WorldPicks picks_;
     std::optional<TargetBlob> strike_blob_;
