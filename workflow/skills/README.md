@@ -21,6 +21,18 @@ source for Claude Code and Codex").
   differs from the source, a skill's metadata does not parse or disagrees with the manifest, a skill reference does
   not resolve, or a hand-made project skill takes the `eaw-` prefix.
 
+## Code health
+
+Both local skills support model invocation. During implementation, `eaw-deslop` can simplify the task's own
+changes before verification. During review, `eaw-thermo-nuclear-code-quality-review` advises the Standards
+reviewer. The Spec reviewer still checks the brief independently. These are review instructions. CI checks
+that the skills generate correctly and leaves design judgements to the reviewer.
+
+For a read-only audit, use `$eaw-thermo-nuclear-code-quality-review` in Codex or
+`/eaw-thermo-nuclear-code-quality-review` in Claude Code. Specify the revision and subsystem or the whole
+repository. For a local cleanup, use `$eaw-deslop` or `/eaw-deslop` and specify review or edit mode.
+[Code health](../../docs/CODE_HEALTH.md) records the baseline and how to refresh it.
+
 ## Change a skill
 
 Edit `manifest.json` (an adaptation, or the invocation policy), run `python -I tools/skills.py generate`, and commit the

@@ -1,0 +1,3 @@
+interface:
+  display_name: "EaW structural review"
+  short_description: "Rank structural simplifications and their regression risks"
