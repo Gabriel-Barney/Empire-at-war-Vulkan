@@ -86,9 +86,13 @@ Rules for simulation changes:
 
 Caches:
 
-- Only successful engine checks on pushes to `main` publish compiler caches. Keep two distinct commits capped at
+- Only successful engine checks on pushes to `main` publish shared compiler caches. Keep two distinct commits capped at
   1536 MiB each, prioritizing the tip of `main` and then recency. Prefer the PR base or previous tip for pushes, then the newest compatible
   entry with the same sccache version and toolchain scripts. A PR never waits for a cache to finish building.
+- A repeat push or rerun on a same-repository PR can also reuse its own compiled objects. After restoring
+  the shared cache, `tools/pr_cache.py` copies in only missing objects. The first successful eligible run
+  can save one set of new objects per PR and toolchain, up to 512 MiB, while repository cache usage is below
+  6 GB. An unavailable cache or a failed budget check skips this optimization. Forks and first runs skip it.
 - A pull request with no such entry builds with the shared PCH instead (about 22 minutes against 37 for a cold sccache
   build), so every push of a pull request that changes the toolchain builds that way until it lands.
 - Every push to `main` gets its own run, which is never cancelled or replaced by a later push, so every commit on

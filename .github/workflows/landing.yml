@@ -43,7 +43,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          # PRs need the merge base for the three-dot diff. --name-only --no-renames needs trees, not file contents.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/landing_gate.py
+            /tests/simulation_paths.txt
+            /tools/skills.py
+            /tools/claude_hooks.py
+            /workflow/skills/
+            /.agents/skills/
+            /.claude/skills/
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
@@ -111,7 +121,8 @@ jobs:
     # Keep each bounded. A larger cache cannot reuse objects invalidated by a header edit.
     env:
       CTEST_PARALLEL_LEVEL: 4
-      SCCACHE_CACHE_SIZE: 1536M
+      # Allow room for PR objects locally without increasing the size of main's uploaded caches.
+      SCCACHE_CACHE_SIZE: ${{ github.event_name == 'pull_request' && '2304M' || '1536M' }}
       ALAMO_SCCACHE_VERSION: v0.19.0
     steps:
       # Keep Defender's real-time scan off the workspace and the runner temp folder (the compiler cache, the build's
@@ -138,7 +149,7 @@ jobs:
         with:
           version: ${{ env.ALAMO_SCCACHE_VERSION }}
       # Prefer the tested base (previous tip for pushes), then the newest compatible entry. A newer main push can
-      # finish before an older one. Only main publishes, so a PR cannot evict main's entries with its own builds.
+      # finish before an older one. Only main publishes under this prefix.
       # The key carries the sccache version and the toolchain setup scripts' hash: after either changes, an old cache
       # would only miss, so nothing is restored and the "mode" step can see that the build is cold.
       - id: sccache
@@ -167,6 +178,22 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.15"
+      # Most PRs land on their first run. On subsequent pushes reuse one immutable, PR-scoped set of extra
+      # objects. Require a warm main cache and never use the PR cache as a substitute for it.
+      - id: pr-cache
+        if: >-
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+          (github.event.action == 'synchronize' || github.run_attempt > 1) && steps.mode.outputs.sccache == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}\pr-objects
+          key: pr-objects-${{ github.event.pull_request.number }}-${{ env.CACHE_PREFIX }}v1
+      - name: Inventory main objects and load PR objects
+        id: prepare-pr
+        if: steps.pr-cache.outcome == 'success'
+        continue-on-error: true
+        run: python -I tools/pr_cache.py prepare
       # The pinned toolchain (MSVC 14.51, SDK 28000, CMake, Ninja, Vulkan headers, DXC, validation layers, Lua,
       # miniaudio, FFmpeg, FidelityFX, XeSS; no Rust) is keyed on the setup scripts and the Python that owns the venv.
       - id: toolchain
@@ -248,8 +275,30 @@ jobs:
             fi
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      # Only a push to main saves, and always through sccache (a PCH build would leave the cache directory empty, and
-      # an empty saved cache counts as restored, so the next run would build cold through sccache).
+      # Avoid pushing out main/toolchain caches. Leave room for two concurrent 1536 MiB main saves plus
+      # this upload (512 MiB maximum). If the listing is incomplete or unavailable, skip this optional save.
+      - name: Stage new PR objects within the cache budget
+        id: stage-pr
+        if: >-
+          success() && steps.prepare-pr.outcome == 'success' && steps.pr-cache.outputs.cache-hit != 'true' &&
+          steps.stats.outputs.populated == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          room=$(gh cache list --limit 100 --json sizeInBytes --jq 'length < 100 and (map(.sizeInBytes) | add // 0) < 6000000000')
+          unset GH_TOKEN
+          if [ "$room" = true ]; then python -I tools/pr_cache.py stage; else echo "Skipping PR cache to reserve space for main"; fi
+      - name: Save new PR objects
+        if: success() && steps.stage-pr.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}\pr-objects
+          key: ${{ steps.pr-cache.outputs.cache-primary-key }}
+      # Only a successful push to main saves the full cache.
       - name: Save the compiler cache
         id: save-sccache
         if: ${{ success() && github.event_name == 'push' && steps.stats.outputs.populated == 'true' }}
