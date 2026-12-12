@@ -27,7 +27,7 @@ $options.TimeoutSec = $TimeoutSec
 $options.SettleSec = $SettleSec
 Invoke-TrSession 'port' 'alamo_game' $options {
     param($display, $dir)
-    $folder = Resolve-TrDirectory $FocDir $ModId
+    $folder = Resolve-TrDirectory $FocDir
     $exe = if ($PortExe) { (Resolve-Path $PortExe).Path } else { Join-Path $dir '..\bin\alamo_game.exe' }
     if (-not (Test-Path $exe)) { throw 'Build the port with dev.cmd build alamo_game first.' }
     $profilePath = Join-Path $dir 'video_options.txt'
@@ -50,7 +50,9 @@ with open(sys.argv[1], 'wb') as log:
                             creationflags=subprocess.CREATE_NO_WINDOW)
     print(game.pid)
 '@
-    $gameId = python -I -c $launchGame $log $exe @flags @ExtraArgs
+    $python = Join-Path $PSScriptRoot '..\toolchain\venv\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $python)) { $python = 'python' }
+    $gameId = & $python -I -c $launchGame $log $exe @flags @ExtraArgs
     if ($LASTEXITCODE -ne 0) { throw 'Could not start alamo_game.exe' }
     Write-Host "Port log: $log"
     Get-Process -Id $gameId

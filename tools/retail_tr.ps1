@@ -26,7 +26,7 @@ $options.TimeoutSec = $TimeoutSec
 $options.SettleSec = $SettleSec
 Invoke-TrSession 'retail' 'StarWarsG' $options {
     param($display, $dir)
-    $folder = Resolve-TrDirectory $FocDir $ModId
+    $folder = Resolve-TrDirectory $FocDir
     $exe = Join-Path $folder 'StarWarsG.exe'
     if (-not (Test-Path $exe)) { throw "Missing $exe" }
     if (-not (Get-Process steam -ErrorAction SilentlyContinue)) {

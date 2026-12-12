@@ -28,6 +28,8 @@
                                           wall and CPU time, compile / link / archive, the costliest targets and
                                           files (tools\\build_report.py)
   dev.cmd launcher | launcher-test        build (and stage into build\\bin\\) or test the Rust Command Center launcher
+  dev.cmd retail-tr [OPTIONS]             launch or capture retail TR in its own session
+  dev.cmd port-tr [OPTIONS]               launch or capture the port with TR and a hidden console
   dev.cmd play [--preset P] [--build] [-- COMMAND-CENTER ARGS]
                                           launch Command Center from <preset>\\bin\\ against its alamo_game.exe
                                           (builds missing game/launcher binaries first, or always with --build)
@@ -562,6 +564,11 @@ def cmd_launcher(r: Runner, args: list[str], verb: str, stage: bool = True) -> N
         r.log.write(line + "\n")
 
 
+def cmd_tr(r: Runner, args: list[str]) -> None:
+    script = os.path.join(ROOT, "tools", r.command.replace("-", "_") + ".ps1")
+    r.run(r.command, ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, *args])
+
+
 def cmd_play(r: Runner, args: list[str]) -> None:
     preset, force_build, cc_args = parse_play_args(args)
     bdir = build_dir(preset)
@@ -920,6 +927,8 @@ def cmd_package(r: Runner, args: list[str]) -> None:
 
 
 COMMANDS = {
+    "retail-tr": cmd_tr,
+    "port-tr": cmd_tr,
     "doctor": cmd_doctor,
     "configure": cmd_configure,
     "build": cmd_build,

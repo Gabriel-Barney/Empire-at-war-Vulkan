@@ -14,17 +14,17 @@ Run one game at a time on Windows. Use the same monitor for both runs. From the 
 start retail and capture the visible game window once the scene is ready.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\retail_tr.ps1 -Monitor 1
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\retail_tr.ps1 -Snap -SnapLabel menu
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\retail_tr.ps1 -Stop
+dev.cmd retail-tr -Monitor 1
+dev.cmd retail-tr -Snap -SnapLabel menu
+dev.cmd retail-tr -Stop
 ```
 
 After retail exits, repeat the sequence in the port.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\port_tr.ps1 -Monitor 1
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\port_tr.ps1 -Snap -SnapLabel menu
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\port_tr.ps1 -Stop
+dev.cmd port-tr -Monitor 1
+dev.cmd port-tr -Snap -SnapLabel menu
+dev.cmd port-tr -Stop
 ```
 
 Both launchers default to Thrawn's Revenge. Use `-ModId` to choose another workshop item,

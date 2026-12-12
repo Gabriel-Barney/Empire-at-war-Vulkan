@@ -97,7 +97,7 @@ function Get-GameProcess([string]$name) {
 }
 
 
-function Resolve-TrDirectory([string]$FocDir, [string]$ModId) {
+function Resolve-TrDirectory([string]$FocDir) {
     if (-not $FocDir) { $FocDir = $env:ALAMO_FOC_DATA }
     if (-not $FocDir) {
         $local = Join-Path $root 'dev.local.cmd'
@@ -106,12 +106,9 @@ function Resolve-TrDirectory([string]$FocDir, [string]$ModId) {
             if ($m) { $FocDir = $m.Matches[0].Groups[1].Value }
         }
     }
-
-
     if (-not $FocDir) { throw 'Set ALAMO_FOC_DATA in dev.local.cmd or pass -FocDir.' }
-    $library = (Resolve-Path (Join-Path $FocDir '..\..\..')).Path
-    $data = Join-Path $library "workshop\content\32470\$ModId\Data"
-    if (-not (Test-Path -LiteralPath $data)) { throw "Missing workshop data at $data" }
+    # Workshop content can be in another Steam library. Let each game resolve STEAMMOD.
+    if (-not (Test-Path -LiteralPath $FocDir -PathType Container)) { throw "Missing FoC directory at $FocDir" }
     (Resolve-Path -LiteralPath $FocDir).Path
 }
 
@@ -165,6 +162,7 @@ function Invoke-TrSession([string]$name, [string]$processName, [hashtable]$optio
             if (-not $owned.CloseMainWindow() -or -not $owned.WaitForExit(15000)) {
                 throw "Close the $name game window before continuing."
             }
+            $owned = $null
         } elseif ($running.Count) { throw "The running $name game was started elsewhere. Close it manually." }
         if ($options.Stop) { return }
         $running = @(Get-GameProcess $processName)
