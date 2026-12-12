@@ -32,7 +32,7 @@ content that was not carried over.
 | [docs/DECISIONS.md](https://github.com/Gabriel-Barney/Empire-at-war-vulkan-old/blob/7f911b51f0d12d0d10e8218e726af3d7ace5d9c5/docs/DECISIONS.md) | docs/DECISIONS.md, docs/MODS.md, docs/SIMULATION.md | standing decisions split by topic; process and roadmap entries stay in the old doc |
 | [docs/SIM_PARALLEL_DESIGN.md](https://github.com/Gabriel-Barney/Empire-at-war-vulkan-old/blob/7f911b51f0d12d0d10e8218e726af3d7ace5d9c5/docs/SIM_PARALLEL_DESIGN.md) | docs/SIMULATION.md | binding rules; plan, measurements and risks stay in the old doc |
 | [docs/status/golden-checkpoints.md](https://github.com/Gabriel-Barney/Empire-at-war-vulkan-old/blob/7f911b51f0d12d0d10e8218e726af3d7ace5d9c5/docs/status/golden-checkpoints.md) | docs/SIMULATION.md | CRC log format and comparison |
-| [docs/BUILD.md](https://github.com/Gabriel-Barney/Empire-at-war-vulkan-old/blob/7f911b51f0d12d0d10e8218e726af3d7ace5d9c5/docs/BUILD.md) | README.md, docs/SIMULATION.md | build and test commands in README.md; worker-count and services graph checks in docs/SIMULATION.md |
+| [docs/BUILD.md](https://github.com/Gabriel-Barney/Empire-at-war-vulkan-old/blob/7f911b51f0d12d0d10e8218e726af3d7ace5d9c5/docs/BUILD.md) | docs/DEVELOPMENT.md, docs/SIMULATION.md | build and test commands in docs/DEVELOPMENT.md; worker-count and services graph checks in docs/SIMULATION.md |
 | [docs/PERFORMANCE.md](https://github.com/Gabriel-Barney/Empire-at-war-vulkan-old/blob/7f911b51f0d12d0d10e8218e726af3d7ace5d9c5/docs/PERFORMANCE.md) | docs/SIMULATION.md | "AI scheduling" and "Lua GC schedule"; measurements stay in the old doc |
 
 ## Cited documents
@@ -220,7 +220,7 @@ content that was not carried over.
 ## Scripts
 
 Scripts of the old checkout that comments or data here still name. None is called by the build or the tests:
-the build and test entry point is `dev.cmd` (README.md), and `tools/test_suite.py` replaces `tools/lint/flaky_retry.py`
+the build and test entry point is `dev.cmd` (docs/DEVELOPMENT.md), and `tools/test_suite.py` replaces `tools/lint/flaky_retry.py`
 and `tools/lint/ctest_skips.py` (one retry for non-determinism tests, first failing output kept, skips reported by
 suite with reasons). `build_agent.cmd`, `build_gate.cmd`, `build_module.cmd`, `build_fuzz.cmd`, `tools/regen_goldens.cmd`
 and `tools/lint/test_tiers.py` have no counterpart here; the comments that named them now name the current command.

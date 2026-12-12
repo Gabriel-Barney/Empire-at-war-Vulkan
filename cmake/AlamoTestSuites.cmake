@@ -15,7 +15,7 @@
 #
 # tests/test_suites.txt says which tests are not purely synthetic (see the header there); everything it does not list
 # is synthetic. tests/required_synthetic.txt lists the synthetic entries a full configure must produce;
-# tools/test_report.py fails a synthetic run that is missing one. README.md "Test suites" has the commands.
+# tools/test_report.py fails a synthetic run that is missing one. docs/DEVELOPMENT.md "Test suites" has the commands.
 #
 # Mechanism: add_test is overridden so the command of each test is recorded; the suite labels, environment and
 # companion entries are added by a deferred call at the end of the directory that created the test, after its own

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Machine-wide test slots: at most N dev.cmd test runs at once on this machine (README.md "Test slots").
+"""Machine-wide test slots: at most N dev.cmd test runs at once on this machine (docs/DEVELOPMENT.md "Test slots").
 
   test_slots.py hold SECONDS      take a slot, hold it, release it (used by the self-test)
   test_slots.py status            list the slots and who holds them
@@ -262,7 +262,7 @@ class _Tests(unittest.TestCase):
 
 
 class _Concurrent(unittest.TestCase):
-    """Two real dev.cmd suite runs started at the same moment on one build tree, one slot (README.md "Test slots")."""
+    """Two real dev.cmd suite runs started at the same moment on one build tree, one slot (docs/DEVELOPMENT.md "Test slots")."""
 
     def test_two_jobs_started_at_once(self):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

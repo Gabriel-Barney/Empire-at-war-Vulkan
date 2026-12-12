@@ -9,7 +9,7 @@ if exist "%~dp0dev.local.cmd" call "%~dp0dev.local.cmd"
 set "ALAMO_DEV_PY=%~dp0toolchain\venv\Scripts\python.exe"
 if not exist "%ALAMO_DEV_PY%" (
   echo dev.cmd: %ALAMO_DEV_PY% not found.
-  echo Install 64-bit Python 3.10 or newer, then run toolchain\2_setup.cmd ^(README.md "Build and test"^).
+  echo Install 64-bit Python 3.10 or newer, then run toolchain\2_setup.cmd ^(docs/DEVELOPMENT.md "Build and test"^).
   exit /b 1
 )
 "%ALAMO_DEV_PY%" -I "%~dp0tools\dev.py" %*

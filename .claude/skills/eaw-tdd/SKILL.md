@@ -43,5 +43,5 @@ When the shape of that interface is itself in question (how deep the module is, 
 
 - Seams are CTest entries: a module's test executable (`engine/<module>/tests/`, registered in that module's `CMakeLists.txt`), a headless scenario (`alamo_headless`), or a fixture.
 - Red: `dev.cmd check --target <test target> --quick`, and confirm the test fails for the intended reason. Green: the same command passes. Finish with `dev.cmd check`.
-- A test with a game-data or GPU part gets a line in `tests/test_suites.txt` (README.md "Test suites"). Simulation results must be identical for every worker count; a long scenario uses `alamo_add_worker_count_check` (`docs/SIMULATION.md` "Worker-count check").
+- A test with a game-data or GPU part gets a line in `tests/test_suites.txt` (docs/DEVELOPMENT.md "Test suites"). Simulation results must be identical for every worker count; a long scenario uses `alamo_add_worker_count_check` (`docs/SIMULATION.md` "Worker-count check").
 - Expected values come from an independent source: the retail specification, a worked example, or a golden written by MSVC, never recomputed the way the code computes them.

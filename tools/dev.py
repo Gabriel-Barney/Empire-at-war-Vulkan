@@ -36,7 +36,7 @@
   dev.cmd selftest                        this script's own unit tests
 
 check, test and suite run their tests inside one of the machine's test slots (tools\\test_slots.py,
-ALAMO_TEST_SLOTS; README.md "Test slots"): a second job waits and says which job it waits for.
+ALAMO_TEST_SLOTS; docs/DEVELOPMENT.md "Test slots"): a second job waits and says which job it waits for.
 
 dev.cmd loads dev.local.cmd (machine settings such as ALAMO_FOC_DATA) and passes every argument here unchanged.
 Arguments reach CMake, CTest and tools/test_suite.py as exact argument lists. cmd reads | & < > before this script
@@ -316,7 +316,7 @@ def prune_runs(parent: str, keep: int = 20) -> None:
 @contextlib.contextmanager
 def test_slot(r: Runner, bdir: str):
     """Holds one of the machine's test slots while the tests run, so concurrent jobs wait instead of timing each other
-    out (dev.cmd check, test and suite; tools/test_slots.py; README.md "Test slots"). Prunes old run folders."""
+    out (dev.cmd check, test and suite; tools/test_slots.py; docs/DEVELOPMENT.md "Test slots"). Prunes old run folders."""
     slot = test_slots.acquire(f"dev.cmd {subprocess.list2cmdline([r.command, *r.argv])}")
     prune_runs(os.path.join(ROOT, "build", "tmp"))
     prune_runs(os.path.join(bdir, "test-results", "runs"))

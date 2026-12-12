@@ -6,7 +6,7 @@
   python -I tools/test_suite.py --write-required [--build <dir>]   regenerate tests/required_synthetic.txt
   python -I tools/test_suite.py --selftest
 
-dev.cmd suite <name> [...] calls this. Suites are CTest labels (cmake/AlamoTestSuites.cmake, README.md "Test suites").
+dev.cmd suite <name> [...] calls this. Suites are CTest labels (cmake/AlamoTestSuites.cmake, docs/DEVELOPMENT.md "Test suites").
 
 What makes a run fail (exit 1):
   - a failed test (after the one retry below);
