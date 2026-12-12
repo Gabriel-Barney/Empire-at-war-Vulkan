@@ -516,9 +516,9 @@ void test_draw_list() {
     HudDrawList mv;
     {  // #725 CB_Movie_Offset: the advisor movie's top-left at bone + CB_Movie_Offset + Commandbar_Offset
         // ledger: verifies GameConstants.CB_Movie_Offset
-        const Vec2f off = advisor_movie_offset("0 200", 0, -235);
-        CHECK(off.x == 0.0f && off.y == -35.0f);
-        const Vec2f dflt = advisor_movie_offset("", 0, 0);
+        const Vec2f off = advisor_movie_offset("5 100");
+        CHECK(off.x == 5.0f && off.y == 100.0f);
+        const Vec2f dflt = advisor_movie_offset("");
         CHECK(dflt.x == 0.0f && dflt.y == 200.0f);
         Vec2f mn, mx;
         advisor_movie_rect({10, 20}, {0, 200}, {200, 200}, mn, mx);  // FoC: the bone is the bottom-left corner
@@ -2369,7 +2369,7 @@ void test_tactical_panels() {
     CHECK(!hud.stats().advisor_movie);
     {
         const size_t before = hud.draw_list().total();
-        fr.advisor_page = 30;
+        fr.advisor.page = 30;
         hud.build(fr, {}, {});
         CHECK(hud.stats().advisor_movie && hud.draw_list().total() == before + 1);
         bool found = false;
@@ -2381,7 +2381,7 @@ void test_tactical_panels() {
                             std::fabs(q.min.y - (-0.5f * hud.canvas().height + 288.0f)) < 1e-3f;
                 }
         CHECK(found);
-        fr.advisor_page = -1;
+        fr.advisor.page = -1;
         hud.build(fr, {}, {});
         CHECK(!hud.stats().advisor_movie && hud.draw_list().total() == before);
     }

@@ -16,6 +16,7 @@
 #include "alamo/data/xml.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/galactic_hud.hpp"
+#include "alamo/ui/tactical_hud.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 #include "alamo/ui/gui_dialog.hpp"
 #include "alamo/ui/gui_menus.hpp"
@@ -1858,6 +1859,7 @@ const char* kGalacticXml = R"(<?xml version="1.0"?>
   <CommandBarComponent Name="Text_Tech_Level"><Type>TextButton</Type><Font_Name>Arial Bold</Font_Name><Font_Point_Size>8</Font_Point_Size></CommandBarComponent>
   <CommandBarComponent Name="radar_galactic"><Type>Button</Type><Size>175 175</Size></CommandBarComponent>
   <CommandBarComponent Name="Movie_galactic"><Type>Icon</Type><Size>200 200</Size></CommandBarComponent>
+  <CommandBarComponent Name="Movie_tactical"><Type>Icon</Type><Size>200 200</Size></CommandBarComponent>
   <CommandBarComponent Name="g_radar_blip"><Type>Button</Type><Icon_Texture_Name>i_radar_galactic_planet.tga</Icon_Texture_Name>
     <Selected_Texture_Name>i_radar_galactic_planet_selected.tga</Selected_Texture_Name><No_Shell>True</No_Shell><Base_Layer>3</Base_Layer></CommandBarComponent>
   <CommandBarComponent Name="g_radar_view"><Type>Button</Type><Icon_Texture_Name>i_radar_view.tga</Icon_Texture_Name><No_Shell>True</No_Shell>
@@ -2041,8 +2043,6 @@ void test_galactic_dialogs() {
         out.push_back(e);  // space -> queue01
     };
     const HudConstants foc_consts{};
-    f.left_queue_tint = foc_consts.left_queue_tint;
-    f.right_queue_tint = foc_consts.right_queue_tint;
     hud.build(f);
     auto state = [&](const char* n) { return hud.buttons().find_state(static_cast<uint32_t>(table.find(n))); };
     auto has_hit = [&](const char* n) {
@@ -2539,8 +2539,30 @@ void test_galactic_hud() {
         CHECK(!hud.stats().advisor_movie);
         const size_t before = hud.draw_list().total();
         GalacticHudFrame m = f;
-        m.advisor_page = 30;
+        m.advisor.page = 30;
+        TacticalHud tactical;
+        tactical.init(table, atlas, fonts);
+        tactical.resize(1024, 768);
+        HudConstants constants;
+        constants.cb_movie_color = {17, 45, 80, 192};
+        constants.cb_movie_offset = {5.0f, 210.0f};
+        m.advisor.commandbar_offset = {-5.0f, -10.0f};
+        hud.set_constants(constants);
+        tactical.set_constants(constants);
         hud.build(m);
+        TacticalHudFrame battle;
+        battle.advisor.page = 30;
+        tactical.build(battle, {}, {});
+        for (const HudDrawList* list : {&hud.draw_list(), &tactical.draw_list()}) {
+            int movies = 0;
+            for (uint32_t l = 0; l < kHudLayers; ++l)
+                for (const HudQuad& q : list->items(l, HudList::Alpha))
+                    if (q.page == 30) {
+                        CHECK(q.color == constants.cb_movie_color);
+                        ++movies;
+                    }
+            CHECK(movies == 1);
+        }
         CHECK(hud.stats().advisor_movie && hud.draw_list().total() == before + 1);
         bool found = false;
         for (uint32_t l = 0; l < kHudLayers; ++l)

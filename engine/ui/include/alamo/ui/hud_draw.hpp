@@ -200,8 +200,8 @@ void add_movie_quad(HudDrawList& dl, uint32_t layer, Vec2f min, Vec2f max, uint1
                     Rgba8 color = {255, 255, 255, 255});
 // #725 (command-bar movie open 0x2fc7a0 [H]): the advisor / story *_Loop movie's offset from its Movie_galactic /
 // Movie_tactical bone: GameConstants CB_Movie_Offset (`cb_movie_offset`, "x y"; FoC "0 200"; unparsable = 0 200 [port])
-// plus the movie's Movies.xml Commandbar_Offset.
-Vec2f advisor_movie_offset(std::string_view cb_movie_offset, int commandbar_x, int commandbar_y);
+// before adding the current movie's Movies.xml Commandbar_Offset.
+Vec2f advisor_movie_offset(std::string_view cb_movie_offset);
 // The movie quad: its top-left corner at bone + offset, `size` to the right and down (+Y up). With FoC's 0 200 and a
 // 200 x 200 movie the bone is the bottom-left corner (FIXPASS_GALACTIC §4.2) [M: offset in HUD canvas units].
 void advisor_movie_rect(Vec2f bone, Vec2f offset, Vec2f size, Vec2f& min, Vec2f& max);

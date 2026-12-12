@@ -267,7 +267,6 @@ struct GalacticBattlePrompt {
     bool space = true;       // TEXT_TACTICAL_SPACE_ vs _LAND_BATTLE_IS_PENDING
     std::u32string planet;   // planet display name
     std::u32string title;    // overrides planet + key when not empty (MP countdown text)
-    Rgba8 color{255, 32, 32, 240};  // GameConstants Battle_Pending_Message_Color
     GalacticBattleSide left, right;  // left = the local player's force, right = the enemy
 };
 // A screen-text line (GALACTIC_DIALOGS §2.1 / §3.1): "The mission holocron has been updated." (white), the auto-resolve
@@ -350,9 +349,6 @@ struct GalacticHudFrame {
     // Tint of the empty ovals (R5, base 40.jpg: Empire blue on every planet, unowned Felucia too). [inferred] the local
     // player's Factions.xml <Color> (host); no base shot of another faction's ovals.
     Rgba8 empty_slot_color{255, 255, 255, 255};
-    // #727 the build-queue pad tints (HudConstants::left_queue_tint / right_queue_tint, host): a filled pad of a space entry
-    // takes the left one, of a ground entry the right one (0x3e6220 [H]). White = untinted.
-    Rgba8 left_queue_tint{255, 255, 255, 255}, right_queue_tint{255, 255, 255, 255};
     bool objectives_open = true;
     std::u32string objectives_header;  // "" = TEXT_TEST_OBJECTIVE_HEADER (#45 t08)
     double time = 0.0;
@@ -409,11 +405,7 @@ struct GalacticHudFrame {
     std::span<const GalacticScreenText> screen_text;
     // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_galactic, placed as Movie_tactical (TacticalHudFrame). Host feed:
     // the image page holding the loop's current frame, only while a loop plays; -1 = nothing drawn.
-    int32_t advisor_page = -1;
-    bool advisor_alpha = true;
-    Vec2f advisor_offset{0.0f, 200.0f};  // #725 advisor_movie_offset (CB_Movie_Offset + Commandbar_Offset)
-    Rgba8 advisor_color{255, 255, 255, 255};  // #734 CB_Movie_Color (HudConstants::cb_movie_color)
-    int32_t build_buttons = 26;  // #698 the build pads filled: the first b_Create_%02d (HudConstants::strategic_build_buttons)
+    AdvisorMovieFrame advisor;
     // §5.1 build tab shown (the pads' colour follows each option's `space`); informational.
 };
 
@@ -675,6 +667,7 @@ void apply_galactic_fallback_layout(const ComponentTable& table, const HudCanvas
 
 class GalacticHud {
 public:
+    void set_constants(const HudConstants& constants) { constants_ = constants; }
     void init(const ComponentTable& table, const TextureAtlas& atlas, FontCache& fonts, const TextDatabase* text = nullptr);
     void resize(uint32_t width, uint32_t height);
     // [port: Gabriel] DPI-style UI scale (hud_canvas.hpp; 1 = 100 %, 0 = the original fitted canvas): takes effect on the
@@ -789,6 +782,7 @@ private:
                  const Rgba8* color = nullptr, bool second_color = false, int32_t font = -1);
     int32_t font_of(int32_t component) const;
 
+    HudConstants constants_;
     const ComponentTable* table_ = nullptr;
     const TextureAtlas* atlas_ = nullptr;
     FontCache* fonts_ = nullptr;
