@@ -804,6 +804,8 @@ Extended on 2026-12-11 to #1515, on the same two conditions (Gabriel, 2026-12-11
 process-wide `TacticalBattle::ServiceRunDefaults` and `ai_lane_defaults()`. Saves are unchanged: a load gets the same
 settings from its host again.
 
+Extended on 2026-12-12 to #1581, the shared campaign battle start and result write-back. Both conditions above apply.
+
 Moving the tactical HUD and host rules out of the game host `App` into the library the synthetic tests link (phase 1,
 #802 to #806) is harness work that serves tier 1, and needs no exception: "Work without a tier (tools, harness, UI) is
 done when it serves tier-1 or tier-2 work".

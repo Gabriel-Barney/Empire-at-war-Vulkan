@@ -1,4 +1,5 @@
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/battle_handoff.hpp"
 #include "alamo/core/sim_crc.hpp"
 
 #include <algorithm>
@@ -801,7 +802,7 @@ commands::RejectReason CampaignBattles::corruption_command(uint8_t player, const
 void CampaignBattles::push_battle(SimHost& host) {
     // Start_Game(1|2): push the tactical mode over the galaxy (no RNG reseed), spawn the battle.
     pending_ = false;
-    const ModeKind kind = pending_req_.info.kind == galactic::ConflictKind::Space ? ModeKind::Space : ModeKind::Land;
+    const ModeKind kind = BattleStartInputs::mode_for(pending_req_);
     GameMode& m = host.start_game(kind);
     GalacticMode* g = host.galactic_mode();
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
@@ -829,111 +830,19 @@ void CampaignBattles::push_battle(SimHost& host) {
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     ai_prebuild(host, m, kind == ModeKind::Space);  // #109: start plan VMs immediately, before TacticalBattle ctor and setup
 #endif
-    battle_ = std::make_unique<TacticalBattle>(*catalog_, *g->sim(), *rules_, pending_req_, bc, host.parallel_for());
+    BattleStartInputs start{*catalog_, *g->sim(), *rules_, pending_req_, bc, {fog_active_, fog_render_}, rebuilding_,
+                            std::move(resume_pad_types_)};
+    battle_ = start.create(host.parallel_for());
     upgrades_seen_ = 0;
-    battle_->set_animation(opt_.animation);  // S10-int (null: no sim-owned animation)
-    battle_->set_clone_models(opt_.clone_models);  // refixf t04 (null: the battle's own, from the catalog files)
-    // #109: the setup's jobs (a land map's grid and stamps, the map's animation models). Critical: they are waited for
-    // within the setup, ahead of the plan prebuild's Ai jobs, which ai_begin waits for later.
-    battle_->set_background(jobs::make_background_start(host.jobs(), jobs::Priority::Critical));
-    battle_->set_retreat_increments(opt_.retreat_increment_frames);  // L1 systems
-    battle_->set_retreat_flight_increments(opt_.retreat_flight_increments);  // L1 systems
-    battle_->set_l1_constants(opt_.l1_constants);  // L1 systems
-    battle_->set_weather_data(opt_.weather);       // L1 systems
-    battle_->set_hero_clash_data(opt_.hero_clash);  // s78n t06
-    battle_->set_l1_factions(opt_.l1_factions);    // L1 systems
-    battle_->enable_fleet_groups(opt_.fleet_groups);  // [port] fleet groups (off by default)
+    start.services(*battle_, opt_, jobs::make_background_start(host.jobs(), jobs::Priority::Critical));
 #ifdef ALAMO_SIM_HAVE_STORY
     // the story's per-player switches (DISABLE_RETREAT / DISABLE_REINFORCEMENTS) are in place before the battle's first
     // update, as in a run that kept them from the previous tick (the battle itself does not save them; a load rebuilds it here).
     if (StorySession* st = host.story()) story_sync_switches(*st);
 #endif
     battle_->set_arrival_hold([this] { return lk_.presentation.hyperspace_hold; });  // story t12 (P9 == 2)
-    // AI_GALACTIC_TOKENS §9.4: the battle planet's persisted built objects (the battle applies the gate: not in a skirmish,
-    // not the sandbox battle). A battle rebuilt by a save load does not recreate them (the save has the battle's objects).
-    if (pending_req_.info.planet != kInvalidPlanet)
-        battle_->set_pad_persistence(g->sim()->built_objects(pending_req_.info.planet), !rebuilding_);
-    // #916: a rebuilt battle adds the saved battle's start record types to its tables, not the planet's records now (a
-    // build or a sale during the saved battle changed them)
-    if (rebuilding_) battle_->set_pad_start_types(std::move(resume_pad_types_));
+    start.bind_galaxy(*battle_);
     resume_pad_types_.clear();
-    // #459: the battle planet's persistent upgrade objects (the battle applies the campaign gate).
-    if (const PlanetIndex up = pending_req_.info.planet; up != kInvalidPlanet) {
-        galactic::GalacticSim* gs = g->sim();
-        battle_->set_upgrade_tracking([gs, up](bool add, int32_t owner, uint32_t type) {
-            if (add) (void)gs->add_upgrade_object(up, owner, type);
-            else (void)gs->remove_upgrade_object(up, owner, type);
-        });
-    }
-    // map1 t06 (REMAINING_GAPS 3.2 step 4): the galactic structure marker memory (pass 1 reads it, the placement updates it;
-    // a battle rebuilt by a save load reads it only).
-    battle_->set_structure_memory(g->sim(), !rebuilding_);
-    // galab t03 (GALAB_ABILITIES_RE §4.3, 0x2a1eb0 -> 0x2afc10): the battle players' planet-bonus upgrades (attacker's list,
-    // then defender's), each kept only when its type is affiliated with the player's faction (0x3751a0). A battle rebuilt
-    // by a save load gets the types (its tables must match the saved ones) but spawns nothing (its objects are in the save).
-    {
-        const galactic::GalacticSim& gs = *g->sim();
-        const objects::GameObjectTypes& types = catalog_->types();
-        const auto affiliated = [&](int32_t p, uint32_t t) {  // 0x3751a0: the type lists the player's faction
-            if (p < 0 || static_cast<size_t>(p) >= gs.players().size() || t >= types.size()) return false;
-            const uint32_t f = gs.players()[static_cast<size_t>(p)].faction;
-            if (f >= gs.rules().factions.size()) return false;
-            const std::string& fname = gs.rules().factions[f].name;
-            for (const uint32_t fi : types.factions(static_cast<objects::TypeIndex>(t)))
-                if (fi < types.faction_names().size() && ascii_iequals(types.faction_names()[fi], fname)) return true;
-            return false;
-        };
-        std::vector<std::pair<int32_t, uint32_t>> ups;
-        for (const int32_t p : {pending_req_.info.attacker, pending_req_.info.defender})
-            for (const uint32_t t : gs.player_upgrades(p, kind == ModeKind::Space))
-                if (affiliated(p, t)) ups.push_back({p, t});
-        battle_->set_galactic_upgrades(std::move(ups), !rebuilding_);
-        // #68 (0x2a1eb0 after the 0x2afc10 calls [H]): then, player by player, each type of the player's per-planet list
-        // for the battle planet (0x281620 / 0x281760, list order) that is affiliated with the player's faction (0x3751a0)
-        // and has DUMMY_UPGRADE (0x65) in the generic behaviours or the battle mode's (0x370320 with -1, then the mode).
-        // [port] Retail walks every galactic player; the port spawns for the two battle players only, in ascending player
-        // index, as the pad persistence does: a third player has no place in the port's battle. #542: the other players'
-        // types (same filter, player order) go to the battle as absent upgrades, whose Bounty_On_Faction abilities count in
-        // the kill bounty without an object (the Racketeering salvage of a non-fighting Underworld allied with a fighter).
-        std::vector<std::pair<int32_t, uint32_t>> corrupt;
-        const objects::BehaviorTypeId dummy = objects::behavior_type_id("DUMMY_UPGRADE");
-        const objects::BehaviorSet mode_set = kind == ModeKind::Space ? objects::BehaviorSet::Space : objects::BehaviorSet::Land;
-        const PlanetIndex planet = pending_req_.info.planet;
-        const int32_t lo = std::min(pending_req_.info.attacker, pending_req_.info.defender);
-        const int32_t hi = std::max(pending_req_.info.attacker, pending_req_.info.defender);
-        std::vector<std::pair<int32_t, uint32_t>> absent;
-        for (int32_t p = 0; planet != kInvalidPlanet && p < static_cast<int32_t>(gs.players().size()); ++p) {
-            for (const uint32_t t : gs.planet_upgrades(p, planet)) {
-                if (!affiliated(p, t)) continue;
-                const auto ti = static_cast<objects::TypeIndex>(t);
-                if (dummy != objects::kNoBehavior &&
-                    (types.has_behavior(ti, objects::BehaviorSet::Generic, dummy) || types.has_behavior(ti, mode_set, dummy)))
-                    (p == lo || p == hi ? corrupt : absent).push_back({p, t});
-            }
-        }
-        battle_->set_corruption_upgrades(std::move(corrupt));
-        battle_->set_absent_upgrades(std::move(absent));
-    }
-    {  // battle host: TacticalBuild charges / TacticalSell refunds spend the galactic account.
-        // #222 (legacy docs/re/A2K_T10_CREDIT_NOTIFY_RE.md): the second add hook is Add_Credits with the AI notify on
-        // (the production cancel refund, the AI plan's escrow charge and refund: notify 1 in Q3 [H]). The first passes it
-        // off: the build / enqueue charges and the failed-build credit-back are notify 0 in Q3 [H]; [port] the sell refund,
-        // repair, bribe, income streams and cash points are not in Q3 (retail unknown) and keep it off, which only a
-        // campaign battle's galactic AI budget could show (no parity metric reads it). The notify 0x4b0310 reaches only a
-        // galactic mode on the mode stack (Q1 [H]): none under a skirmish or a map battle, though the port's skirmish
-        // galaxy may run a galactic AI, so those pass it off too.
-        galactic::GalacticSim* gsim = g->sim();
-        const bool galactic_mode = !opt_.battle.skirmish && !direct_;
-        auto make_add_hook = [gsim](bool notify) {
-            return [gsim, notify](int32_t p, float d) {
-                if (p >= 0 && static_cast<size_t>(p) < gsim->players().size()) gsim->add_credits(p, d, notify);
-            };
-        };
-        battle_->set_credit_hooks(
-            [gsim](int32_t p) { return p >= 0 && static_cast<size_t>(p) < gsim->players().size() ? gsim->credits(p) : 0.0f; },
-            make_add_hook(false), make_add_hook(galactic_mode));
-    }
-    battle_->set_fog_globals(fog_active_, fog_render_);  // fog: the original's global flag survives battles
 #if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_LUA_PLAYERS)
     // modc t18 (OBJECT_SCRIPTS §1.3): the map's objects attach their scripts while setup spawns them, and the attach runs
     // Base_Definitions at once - the shipped Demo_Attract_Controller.lua calls Find_Player there, as the players exist in
@@ -1087,78 +996,77 @@ void CampaignBattles::hook(SimHost& host) {
     ai_update();  // A1 stage 2: the AI players' T7 slot of this frame [port: end of T5.battles, T6 is a stub]
 #endif
     if (!battle_->finished()) return;
-    // Battle end (BT Â§3.1): result -> pop the tactical mode -> write-back to the parent galaxy, same tick.
+    settle_battle(host);
+}
+
+void CampaignBattles::settle_battle(SimHost& host) {
     log_.push_back(battle_->summary());
-    last_losses_ = battle_->unit_losses();
-    galactic::BattleResult result = battle_->result();
-    // --- P4 sim (owner: galactic agent): a battle stopped by auto_resolve_battle(): the galaxy resolves it from tactical
-    // (BT §4.5) and its winner feeds the battle ends below; finish_battle is skipped.
-    const bool auto_resolved = ar_requested_;
+    BattleOutcome outcome{battle_->result(), battle_->unit_losses(), battle_->request().info, battle_->frame(),
+                          battle_->stats().bounty_by_player, ar_requested_};
     ar_requested_ = false;
-    if (auto_resolved) {
-        scoring_auto_resolve();               // entries before this one are settled first
-        host.scoring_reset_tactical_stats();  // the HUD auto-resolve begins inside resolve_battle
-        ar_reset_sent_ = true;                // its log entry consumes it
-        result.winner = cm_->resolve_battle(result, [this](int32_t owner, uint32_t type) {
-            last_losses_.push_back({owner, type, type, false});
-        });
-        log_.push_back("auto-resolve from tactical: winner " + std::to_string(result.winner));
-    }
-    last_end_.valid = true;  // the battle-end screen's figures (presentation)
-    last_end_.winner = result.winner;
-    last_end_.attacker = battle_->request().info.attacker;
-    last_end_.defender = battle_->request().info.defender;
-    last_end_.frames = battle_->frame();
-    last_end_.space = battle_->request().info.kind == galactic::ConflictKind::Space;
-    last_end_.planet = battle_->request().info.planet;
-    last_end_.bounty = battle_->stats().bounty_by_player;  // #1150
-    // --- end P4 sim ---
+    bool corruption_battle = false;
+    BattleEndActions actions;
+    actions.resolve = [&](const galactic::BattleResult& result, const galactic::ConflictManager::ReportLoss& report) {
+        scoring_auto_resolve();  // settle earlier entries before the HUD auto-resolve
+        host.scoring_reset_tactical_stats();
+        ar_reset_sent_ = true;
+        const int32_t winner = cm_->resolve_battle(result, report);
+        log_.push_back("auto-resolve from tactical: winner " + std::to_string(winner));
+        return winner;
+    };
+    actions.notify = [&](int32_t winner) {
 #ifdef ALAMO_SIM_HAVE_STORY
-    if (StorySession* s = host.story()) s->end_battle(result.winner, host.frame());  // L1/S4 wave 2a: VICTORY
+        if (StorySession* s = host.story()) s->end_battle(winner, host.frame());  // L1/S4 wave 2a: VICTORY
 #endif
-    const bool corruption_battle = corruption_active_.player >= 0;  // battle host: TACTICAL_GAPS 4.8 (read before corruption_end)
-    corruption_end(result.winner);  // S4: corruption mission result (the story session applied it when attached)
-    if (opt_.object_removed)  // battle host: every battle object leaves the mode (galactic AI survival learning)
-        for (const TacticalBattle::RemovalRecord& r : battle_->removals()) opt_.object_removed(r.owner, r.object_type, r.original_type, r.survived);
+        corruption_battle = corruption_active_.player >= 0;  // battle host: TACTICAL_GAPS 4.8 (read before corruption_end)
+        corruption_end(winner);  // S4: corruption mission result (the story session applied it when attached)
+        if (opt_.object_removed)  // battle host: every battle object leaves the mode (galactic AI survival learning)
+            for (const TacticalBattle::RemovalRecord& r : battle_->removals()) opt_.object_removed(r.owner, r.object_type, r.original_type, r.survived);
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-    ai_end();  // A1 stage 2: plans released before the mode pops
+        ai_end();  // A1 stage 2: plans released before the mode pops
 #endif
-    if (const tactical::fog::FogOfWar* f = battle_->fog()) {  // fog: carry FOW-active / render option forward
-        fog_active_ = f->fow_active();
-        fog_render_ = f->render_option();
-    }
-    if (opt_.battle_dropping) opt_.battle_dropping(*battle_);  // #50 t09: the last tick's presentation events
-    remove_battle_chunks();  // N1 stage 2
-    host.end_game_mode();
-    battle_.reset();
+    };
+    actions.fog = [this]() -> std::optional<BattleFog> {
+        if (const auto* fog = battle_->fog()) return BattleFog{fog->fow_active(), fog->render_option()};
+        return std::nullopt;
+    };
+    actions.pop = [&] {
+        if (opt_.battle_dropping) opt_.battle_dropping(*battle_);  // #50 t09: the last tick's presentation events
+        remove_battle_chunks();  // N1 stage 2
+        host.end_game_mode();
+        battle_.reset();
 #ifdef ALAMO_SIM_HAVE_STORY
-    story_bridge_.reset();
+        story_bridge_.reset();
 #ifdef ALAMO_LUA_HAVE_FOG
-    story_fog_.fog = nullptr;  // fog follow-up: the battle's fog is gone; old LuaFOWCells handles become no-ops
-    story_fog_.cells.clear();
+        story_fog_.fog = nullptr;  // fog follow-up: the battle's fog is gone; old LuaFOWCells handles become no-ops
+        story_fog_.cells.clear();
 #endif
 #endif
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
-    if (GalacticMode* g = host.galactic_mode())
-        for (CreditTransfer& ct : credits_)
-            if (galactic::econ::CreditAccount* acct = g->sim()->credit_account(ct.player))
-                // 0x614a70 returns the leftover through Add_Credits with notify on (A2K_T10_CREDIT_NOTIFY_RE Q3) [H].
-                g->sim()->notify_ai_credits(ct.player, ai::tactical::end_land_battle_credits(*acct, ct.state, g->sim()->ai_credit_multiplier(ct.player)));
-    credits_.clear();
+        if (GalacticMode* g = host.galactic_mode())
+            for (CreditTransfer& ct : credits_)
+                if (galactic::econ::CreditAccount* acct = g->sim()->credit_account(ct.player))
+                    // 0x614a70 returns the leftover through Add_Credits with notify on (A2K_T10_CREDIT_NOTIFY_RE Q3) [H].
+                    g->sim()->notify_ai_credits(ct.player, ai::tactical::end_land_battle_credits(*acct, ct.state, g->sim()->ai_credit_multiplier(ct.player)));
+        credits_.clear();
 #endif
-    // P4 sim: an auto-resolved battle was written back above. battle host: a corruption mission skips the normal write-back
-    // and BattleWon / Lost (ConflictManager::finish_corruption_mission, TACTICAL_GAPS 4.8).
-    const galactic::LinkedResolution resolution = lk_.resolution;  // GOM+0x61c, cleared by every battle end
-    lk_.resolution = galactic::LinkedResolution::None;
-    if (direct_) {
-        direct_ = false;  // start_map_battle: nothing to write back
-    } else {
-        linked_end_battle();
-        if (!auto_resolved) {
-            if (corruption_battle) cm_->finish_corruption_mission(result);
-            else cm_->finish_battle(result, resolution);
+    };
+    actions.commit = [&](const galactic::BattleResult& result, bool auto_resolved) {
+        // P4 sim: an auto-resolved battle was written back above. battle host: a corruption mission skips the normal write-back
+        // and BattleWon / Lost (ConflictManager::finish_corruption_mission, TACTICAL_GAPS 4.8).
+        const galactic::LinkedResolution resolution = lk_.resolution;  // GOM+0x61c, cleared by every battle end
+        lk_.resolution = galactic::LinkedResolution::None;
+        if (direct_) {
+            direct_ = false;  // start_map_battle: nothing to write back
+        } else {
+            linked_end_battle();
+            if (!auto_resolved) {
+                if (corruption_battle) cm_->finish_corruption_mission(result);
+                else cm_->finish_battle(result, resolution);
+            }
         }
-    }
+    };
+    BattleWriteback{last_losses_, last_end_, fog_active_, fog_render_}.apply(std::move(outcome), actions);
 }
 
 bool CampaignBattles::start_map_battle(galactic::BattleRequest r) {

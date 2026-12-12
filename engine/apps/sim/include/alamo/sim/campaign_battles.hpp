@@ -355,6 +355,7 @@ public:
 
 private:
     void hook(SimHost& host);
+    void settle_battle(SimHost& host);
     void push_battle(SimHost& host);  // Start_Game: the pending battle (hook) or the battle a load rebuilds
     // --- N1 stage 2 (owner: n2-host) ---
     std::string rebuild();             // "battles" SaveParticipant::rebuild
