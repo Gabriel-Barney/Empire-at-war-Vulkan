@@ -9,6 +9,7 @@
 //   3. a scripted run with every system whose per-frame CRC log must be identical for 0 / 1 / 4 / N workers;
 //   4. FoC data (ALAMO_FOC_DATA = folder with loose Data\XML; skipped when unset): the tables and a palace / mining
 //      income check on Sandbox_Heart_Of_The_Maw_Underworld.
+#include <alamo/test/galaxy_setup_builder.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -225,26 +226,16 @@ GalacticRules make_rules() {
 
 GalacticSetup make_setup(bool und_human, bool emp_human = true) {
     GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "P4Synthetic";
+    alamo::test::GalaxySetupBuilder galaxy(s, "P4Synthetic");
     const char* names[] = {"A", "B", "C", "D", "E"};
     const Vec3 pos[] = {{0, 0, 0}, {60, 0, 0}, {120, 0, 0}, {60, 80, 0}, {300, 0, 0}};
     for (uint32_t i = 0; i < 5; ++i) {
-        m.planets.add(names[i]);
-        m.planets.position[i] = pos[i];
-        m.planets.flags[i] = static_cast<uint32_t>(kPlanetHasPlanetBehavior);
+        galaxy.planet(names[i], pos[i]);
     }
-    auto route = [&m](const char* n, PlanetIndex a, PlanetIndex b) {
-        const uint32_t r = m.routes.add(n);
-        m.routes.point_a[r] = a;
-        m.routes.point_b[r] = b;
-        m.routes.hs_speed_factor[r] = 5.0f;
-        m.routes.credit_gain_factor[r] = 0.0f;
-    };
-    route("A_B", rA, rB);
-    route("B_C", rB, rC);
-    route("B_D", rB, rD);
-    route("C_E", rC, rE);
+    galaxy.route("A_B", rA, rB);
+    galaxy.route("B_C", rB, rC);
+    galaxy.route("B_D", rB, rD);
+    galaxy.route("C_E", rC, rE);
     s.planet_type = {tPA, tPB, tPC, tPD, tPE};
     auto player = [](uint32_t f, bool human, float credits) {
         PlayerSetup p;

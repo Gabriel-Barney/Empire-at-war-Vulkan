@@ -27,7 +27,7 @@ void test_fighter_move_past_enemy() {
         in.ordered = 11;
         CHECK(fighter_formation_target(in) == 11);  // Attack / Attack_Target (locked team target)
     }
-    auto d = make_data(false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.fighters = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -293,8 +293,8 @@ struct FighterBattle {
 // The S7 t12 fighter battle: the TIE squadron (player 0) joins the S10 space fight; no stand-in orders.
 // `reserves`: extra attacker corvettes over the unit cap (#128: reinforcement deploys during the battle).
 bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uint32_t workers = 0, uint32_t reserves = 0,
-                          const BattleSettings& settings = {}) {
-    fb.d = make_data(fog, false, false, false, false, false, false, false, true);
+                          const BattleSettings& settings = {}, const WorldPatches& patches = {}) {
+    fb.d = make_data({.fog = fog, .fighters = true}, patches);
     fb.js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{static_cast<int32_t>(workers)});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -824,10 +824,8 @@ std::string big_hull_ships(std::string t) {
 void test_space_attack_hull_clear_1480() {
     namespace mv = tactical::movement;
     using R = commands::RejectReason;
-    g_types_patch = big_hull_ships;
     FighterBattle fb;
-    const bool started = start_fighter_battle(fb, false, true);
-    g_types_patch = nullptr;
+    const bool started = start_fighter_battle(fb, false, true, 0, 0, {}, {.types = big_hull_ships});
     if (!started) return;
     const uint32_t carrier_type = type_of(*fb.d, "S10_Carrier");
     bool ordered = false;
@@ -1159,7 +1157,7 @@ void test_fighter_fog_toggle() {
 // the lock adopt, its ships and fighters arrive (no draw) and compose once their arrival ends.
 void test_fleet_placement_campaign() {
     namespace mv = tactical::movement;
-    auto d0 = make_data(false, false, false, false, false, false, false, false, true);
+    auto d0 = make_data({.fighters = true});
     std::string t;
     {
         std::ifstream in(d0->root / "Data/XML/S10Types.xml", std::ios::binary);
@@ -1408,7 +1406,7 @@ StreamRun run_hangar_streams(uint32_t streams, uint32_t workers, uint32_t reserv
     settings.mode = mode;
     StreamRun r;
     FighterBattle fb;
-    if (start_fighter_battle(fb, false, true, workers, reserves, settings)) {
+    if (start_fighter_battle(fb, false, true, workers, reserves, settings, {.types = two_bay_carrier, .bay = second_bay})) {
         StateHasher all;
         for (uint64_t t = 0; t < 1500; ++t) {
             fb.host->tick_once();
@@ -1452,8 +1450,6 @@ StreamRun run_hangar_streams(uint32_t streams, uint32_t workers, uint32_t reserv
 
 void test_hangar_streams() {
     const char* prefix = g_temp_prefix;
-    g_types_patch = two_bay_carrier;
-    g_bay_patch = second_bay;
     g_temp_prefix = "alamo_sim_battle_fighter_tests_sp5";
     const uint32_t hangar = 1u << static_cast<uint32_t>(tactical::services::StreamId::Hangar);
     const StreamRun off = run_hangar_streams(0, 0);
@@ -1469,8 +1465,6 @@ void test_hangar_streams() {
         const StreamRun y = run_hangar_streams(0, w);  // the flag off stays worker-independent too
         CHECK(y.digest == off.digest);
     }
-    g_types_patch = nullptr;
-    g_bay_patch = nullptr;
     g_temp_prefix = prefix;
 }
 
@@ -1478,8 +1472,6 @@ void test_hangar_streams() {
 // its own stream. Off: the synced draws; on: the run differs and is identical at 0 / 1 / 4 / 15 workers.
 void test_reinforce_streams() {
     const char* prefix = g_temp_prefix;
-    g_types_patch = two_bay_carrier;
-    g_bay_patch = second_bay;
     g_temp_prefix = "alamo_sim_battle_fighter_tests_128";
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Reinforce);
     const StreamRun off = run_hangar_streams(0, 0, 6);
@@ -1499,18 +1491,16 @@ void test_reinforce_streams() {
         const StreamRun x = run_hangar_streams(bit, 4, 6, m);
         CHECK(x.digest == on.digest);
     }
-    g_types_patch = nullptr;
-    g_bay_patch = nullptr;
     g_temp_prefix = prefix;
 }
 
 namespace {
 // the distinct S10_TIE ids seen in the first 1500 ticks of the carrier battle at planet 1 (S10_B, owned by the
 // Empire player 0), with the battle planet's corruption set to `corruption` (-1 none) before the battle.
-uint32_t carrier_fighters_seen(int8_t corruption) {
+uint32_t carrier_fighters_seen(int8_t corruption, const WorldPatches& patches = {}) {
     FighterBattle fb;
     std::vector<objects::ObjectId> seen;
-    if (!start_fighter_battle(fb, false, true)) return 0;
+    if (!start_fighter_battle(fb, false, true, 0, 0, {}, patches)) return 0;
     if (corruption >= 0) fb.gs->set_corruption(1, corruption, 1);
     const auto tie = static_cast<objects::TypeIndex>(type_of(*fb.d, "S10_TIE"));
     for (uint64_t t = 0; t < 1500; ++t) {
@@ -1557,11 +1547,11 @@ std::string company_ship_carrier(std::string t) {
     return t;
 }
 // HangarLaunch events of player 0 over the first 400 ticks, and whether every one named a live `type`.
-std::pair<uint32_t, bool> hangar_launch_events(const char* type = "S10_TIE") {
+std::pair<uint32_t, bool> hangar_launch_events(const char* type = "S10_TIE", const WorldPatches& patches = {}) {
     FighterBattle fb;
     uint32_t n = 0;
     bool all_tie = true;
-    if (!start_fighter_battle(fb, false, true)) return {0, false};
+    if (!start_fighter_battle(fb, false, true, 0, 0, {}, patches)) return {0, false};
     const auto tie = static_cast<int32_t>(type_of(*fb.d, type));
     PresentationEvents pres;
     for (uint64_t t = 0; t < 400; ++t) {
@@ -1585,15 +1575,11 @@ std::pair<uint32_t, bool> hangar_launch_events(const char* type = "S10_TIE") {
 void test_hangar_launch_presentation() {
     const auto squadrons = hangar_launch_events();
     const char* prefix = g_temp_prefix;
-    g_types_patch = single_ship_carrier;
     g_temp_prefix = "alamo_sim_battle_fighter_tests_50t06";
-    const auto singles = hangar_launch_events();
-    g_types_patch = nullptr;
+    const auto singles = hangar_launch_events("S10_TIE", {.types = single_ship_carrier});
     g_temp_prefix = prefix;
-    g_types_patch = company_ship_carrier;
     g_temp_prefix = "alamo_sim_battle_fighter_tests_327t05";
-    const auto company = hangar_launch_events("S10_TIE_Company");
-    g_types_patch = nullptr;
+    const auto company = hangar_launch_events("S10_TIE_Company", {.types = company_ship_carrier});
     g_temp_prefix = prefix;
     std::printf("  hangar launch events: squadron carrier %u, single-ship carrier %u, Company_Units-only carrier %u\n",
                 squadrons.first, singles.first, company.first);
@@ -1610,10 +1596,8 @@ void test_hangar_planet_gates() {
     const uint32_t bribery = carrier_fighters_seen(5);  // Corruption_Bribery
     const uint32_t piracy = carrier_fighters_seen(1);   // Corruption_Piracy
     const char* prefix = g_temp_prefix;
-    g_types_patch = restrict_tie_squadron_on_b;
     g_temp_prefix = "alamo_sim_battle_fighter_tests_trl2";
-    const uint32_t restricted = carrier_fighters_seen(-1);
-    g_types_patch = nullptr;
+    const uint32_t restricted = carrier_fighters_seen(-1, {.types = restrict_tie_squadron_on_b});
     g_temp_prefix = prefix;
     std::printf("  hangar planet gates: S10_TIE seen - plain %u, bribery %u, piracy %u, restricted %u\n", base, bribery, piracy,
                 restricted);
@@ -1630,7 +1614,7 @@ void test_hangar_planet_gates() {
 void test_space_reinforce_drop_in() {
     namespace mv = tactical::movement;
     namespace tc = tactical::combat;
-    auto d0 = make_data(false, false, false, false, false, false, false, false, true);
+    auto d0 = make_data({.fighters = true});
     std::string t;
     {
         std::ifstream in(d0->root / "Data/XML/S10Types.xml", std::ios::binary);

@@ -7,6 +7,7 @@
 //      tactical host (finish_battle write-back + retreat), human Pending choice (galaxy paused until
 //      choose()), land invasion, determinism (two runs give the same conflict + galactic digests);
 //   5. a2m r2: the auto-resolve bounty of Bounty_On_Faction abilities from corruption upgrades.
+#include <alamo/test/galaxy_setup_builder.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -410,24 +411,15 @@ ConflictRules make_conflict_rules() {
 
 GalacticSetup make_setup(std::vector<StartingForce> forces, bool empire_human, bool route_bc = true) {
     GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "S10";
+    alamo::test::GalaxySetupBuilder galaxy(s, "S10");
     const char* names[] = {"A", "B", "C"};
     const Vec3 pos[] = {{0, 0, 0}, {60, 0, 0}, {120, 0, 0}};
     for (uint32_t i = 0; i < 3; ++i) {
-        m.planets.add(names[i]);
-        m.planets.position[i] = pos[i];
-        m.planets.flags[i] = static_cast<uint32_t>(kPlanetHasPlanetBehavior);
+        galaxy.planet(names[i], pos[i]);
     }
-    auto route = [&m](const char* n, PlanetIndex a, PlanetIndex b) {
-        const uint32_t r = m.routes.add(n);
-        m.routes.point_a[r] = a;
-        m.routes.point_b[r] = b;
-        m.routes.hs_speed_factor[r] = 5.0f;
-    };
-    route("A_B", rA, rB);
-    if (route_bc) route("B_C", rB, rC);
-    else m.max_fleet_move_distance = 0.0f;  // no free (route-less) hop for the path finder either
+    galaxy.route("A_B", rA, rB);
+    if (route_bc) galaxy.route("B_C", rB, rC);
+    else s.map.max_fleet_move_distance = 0.0f;  // no free (route-less) hop for the path finder either
     s.planet_type = {tPlanetA, tPlanetB, tPlanetC};
     PlayerSetup e;
     e.faction = 0;

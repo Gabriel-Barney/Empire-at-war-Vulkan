@@ -228,7 +228,7 @@ void test_retreat_heading() {
 // TIE squadron; two of its three members are put in Dead_Stop (retail's writer of 0x1F is untraced) just before the request.
 void test_retreat_heading_fighters() {
     g_temp_prefix = "alamo_sim_trl2_tests_fighters";
-    auto d = make_data(false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.fighters = true});
     const uint32_t squad_t = type_of(*d, "S10_TIE_Squadron");
     namespace mv = tactical::movement;
     std::vector<objects::ObjectId> fighters;
@@ -345,9 +345,7 @@ std::string ion_patch(std::string t) {
 // ledger: verifies GameObjectType.Is_Special_Weapon_In_Space
 void test_ground_special_weapon() {
     g_temp_prefix = "alamo_sim_trl2_tests_ion";
-    g_types_patch = ion_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = ion_patch});
     const uint32_t ion = type_of(*d, "T_Ion"), other = type_of(*d, "T_Other"), bd = type_of(*d, "T_Backdrop");
     int ions = 0, others = 0;
     bool owner_ok = true, at_backdrop = true, registered = false, seen = false;
@@ -400,11 +398,7 @@ std::string standalone_weapon_factions(std::string f) {
 
 void test_standalone_space_weapons() {
     g_temp_prefix = "alamo_sim_trl2_tests_standalone";
-    g_types_patch = ion_patch;
-    g_factions_patch = standalone_weapon_factions;
-    auto d = make_data();
-    g_types_patch = nullptr;
-    g_factions_patch = nullptr;
+    auto d = make_data({}, {.types = ion_patch, .factions = standalone_weapon_factions});
     const uint32_t ion = type_of(*d, "T_Ion"), other = type_of(*d, "T_Other"), bd = type_of(*d, "T_Backdrop");
     const uint32_t empire = d->rules.find_faction("Empire");
     jobs::JobSystem js(jobs::JobSystemConfig{0});
@@ -477,9 +471,7 @@ void test_standalone_space_weapons() {
 // its ground special weapon (no fleet, never retreats) dies then. Before the end it lives.
 void test_ground_special_weapon_retreat() {
     g_temp_prefix = "alamo_sim_trl2_tests_ion_retreat";
-    g_types_patch = ion_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = ion_patch});
     const uint32_t ion = type_of(*d, "T_Ion");
     bool requested = false, alive_at_request = false, alive_before_end = true, dead_at_end = false;
     objects::ObjectId weapon = objects::kNoObjectId;
@@ -526,9 +518,7 @@ std::string self_destruct_patch(std::string t) {
 // ledger: verifies GameObjectType.Retreat_Self_Destruct_Explosion
 void test_starbase_self_destruct() {
     g_temp_prefix = "alamo_sim_trl2_tests_self_destruct";
-    g_types_patch = self_destruct_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = self_destruct_patch});
     const uint32_t boom_t = type_of(*d, "T_SD_Boom"), base_t = type_of(*d, "S10_Star_Base_1");
     bool requested = false, flight = false, boom = false, boom_owner_ok = false, base_died = false;
     objects::ObjectId base = objects::kNoObjectId;
@@ -660,11 +650,7 @@ RetreatEndRun run_retreat_end(Data& d, bool rp, bool late = false) {
 // ledger: verifies GameObjectType.Reinforcement_Enabling_Radius
 void test_land_retreat_end() {
     g_temp_prefix = "alamo_sim_trl2_tests_retreat_end";
-    g_types_patch = bunker_patch;
-    g_constants_extra = " <Land_Retreat_Allowed_Countdown_Seconds>1.0</Land_Retreat_Allowed_Countdown_Seconds>\n";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
-    g_types_patch = nullptr;
-    g_constants_extra = nullptr;
+    auto d = make_data({.landing = true}, {.types = bunker_patch, .constants_extra = " <Land_Retreat_Allowed_Countdown_Seconds>1.0</Land_Retreat_Allowed_Countdown_Seconds>\n"});
     for (const bool rp : {true, false}) {
         const RetreatEndRun r = run_retreat_end(*d, rp);
         std::printf("  trl2 t05 (reinforcement point %d): adopted %d, requested %d, completed %d; bunker died %d, lander left %d / "
@@ -705,9 +691,7 @@ std::string holder_patch(std::string t) {
 // ledger: verifies GameObjectType.Can_Contain_Heroes_During_Ground_Battle
 void test_hero_holder() {
     g_temp_prefix = "alamo_sim_trl2_tests_hero_holder";
-    g_types_patch = holder_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
-    g_types_patch = nullptr;
+    auto d = make_data({.landing = true}, {.types = holder_patch});
     const uint32_t bunker_t = type_of(*d, "T_Bunker"), hold_t = type_of(*d, "T_Hold"), hold_b_t = type_of(*d, "T_Hold_B");
     bool ran = false;
     objects::ObjectId none_before = 1, pick = objects::kNoObjectId, want = objects::kNoObjectId, enemy_pick = 1;
@@ -826,9 +810,7 @@ PopRun run_population(Data& d, bool skirmish) {
 // ledger: verifies GameObjectType.Population_Value
 void test_land_population() {
     g_temp_prefix = "alamo_sim_trl2_tests_pop";
-    g_types_patch = pop2_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
-    g_types_patch = nullptr;
+    auto d = make_data({.landing = true}, {.types = pop2_patch});
     const PopRun c = run_population(*d, false);
     std::printf("  trl2 t02 campaign: defender %.2f, attacker before %.2f, in flight %.2f, landed %.2f, two dead %.2f, all dead "
                 "%.2f\n",
@@ -878,9 +860,7 @@ std::string start_exclusions_patch(std::string t) {
 // ledger: verifies GameObjectType.Stay_In_Transport_During_Ground_Battle
 void test_land_population_exclusions() {
     g_temp_prefix = "alamo_sim_trl2_tests_pop_excl";
-    g_types_patch = start_exclusions_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
-    g_types_patch = nullptr;
+    auto d = make_data({.landing = true}, {.types = start_exclusions_patch});
     const PopRun c = run_population(*d, false);
     std::printf("  #86 start exclusions: defender %.2f, attacker before %.2f (two troopers of four members at 0.5); reserve "
                 "drop landed %.2f\n",
@@ -918,9 +898,7 @@ std::string pop6_patch(std::string t) {
 // units, so the stand-in's empty-side deploy does not take the reserve.
 void test_land_reinforce_cap() {
     g_temp_prefix = "alamo_sim_trl2_tests_cap";
-    g_types_patch = pop6_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
-    g_types_patch = nullptr;
+    auto d = make_data({.landing = true}, {.types = pop6_patch});
     float cap = -2.0f, used_full = -1.0f, used_empty = -1.0f;
     commands::RejectReason block_full = commands::RejectReason::None, order_full = commands::RejectReason::None;
     commands::RejectReason block_empty = commands::RejectReason::InvalidUnit;
@@ -1018,7 +996,7 @@ EmptySideRun run_empty_side(Data& d, bool human) {
 
 void test_empty_side_human() {
     g_temp_prefix = "alamo_sim_trl2_tests_empty_side";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     const EmptySideRun h = run_empty_side(*d, true);
     const EmptySideRun s = run_empty_side(*d, false);
     std::printf("  #1170 empty side: human pool %zu -> %zu, finished %d\n  #1170 empty side: stand-in pool %zu -> %zu\n",
@@ -1032,7 +1010,7 @@ void test_empty_side_human() {
 // type like Spawn_Unit, so the reserve stayed in the pool and the HUD pad / Reinforce could bring the same squad in again.
 void test_spawn_from_pool() {
     g_temp_prefix = "alamo_sim_trl2_tests_spawn_pool";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     size_t pool_before = 0, pool_after = 0, spawned = 0, again = 0, wrong = 0, units_before = 0, units_after = 0;
     bool type_match = false;
     commands::RejectReason block = commands::RejectReason::None, order = commands::RejectReason::None;
@@ -1069,7 +1047,7 @@ void test_spawn_from_pool() {
 // (Add_Reinforcement) only joins the pool. Space: the space drop at the point, finished with its units.
 void test_script_reinforce() {
     g_temp_prefix = "alamo_sim_trl2_tests_script_reinforce";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     namespace mv = alamo::tactical::movement;
     size_t pool_before = 0, pool_after_drop = 0, pool_after_refusal = 0, pool_after_add = 0, units_before = 0, units_after = 0;
     bool accepted = false, refused = true, added = true, done = false, early_unknown = true;
@@ -1157,9 +1135,7 @@ std::string guard_squad_patch(std::string t) {
 // as Spawn_Unit of a company does), then the pool, and drops; before, the pool refused it and every call returned nil.
 void test_script_reinforce_new_type() {
     g_temp_prefix = "alamo_sim_trl2_tests_script_reinforce_new_type";
-    g_types_patch = guard_squad_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
-    g_types_patch = nullptr;
+    auto d = make_data({.landing = true}, {.types = guard_squad_patch});
     namespace mv = alamo::tactical::movement;
     bool accepted = false, done = false, all_guards = true;
     size_t pool_before = 0, pool_after = 0, guards = 0;

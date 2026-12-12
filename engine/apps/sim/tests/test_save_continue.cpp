@@ -1428,49 +1428,37 @@ int main(int argc, char** argv) {
     static std::string records_prefix;
     records_prefix = prefix + "_records";
     g_temp_prefix = records_prefix.c_str();
-    g_types_patch = records_types;
-    auto dr = make_data();
-    g_types_patch = nullptr;
+    auto dr = make_data({}, {.types = records_types});
     // #916: the records data with an unlisted pad record type and a trooper survivor type
     static std::string pad_record_prefix;
     pad_record_prefix = prefix + "_pad_record";
     g_temp_prefix = pad_record_prefix.c_str();
-    g_types_patch = pad_record_types;
-    auto dp = make_data();
-    g_types_patch = nullptr;
+    auto dp = make_data({}, {.types = pad_record_types});
     // #419: the hangar fixture's data (the fighter types: a TIE squadron and a carrier with one bay)
     static std::string hangar_prefix;
     hangar_prefix = prefix + "_hangar";
     g_temp_prefix = hangar_prefix.c_str();
-    g_types_patch = hangar_types;
-    auto dh = make_data(false, false, false, false, false, false, false, false, true);
-    g_types_patch = nullptr;
+    auto dh = make_data({.fighters = true}, {.types = hangar_types});
     // #419: the garrison fixture's data (S4: troopers are GARRISON_UNIT, the S4_Bunker type)
     static std::string garrison_prefix;
     garrison_prefix = prefix + "_garrison";
     g_temp_prefix = garrison_prefix.c_str();
-    auto dg = make_data(false, false, true);
+    auto dg = make_data({.s4 = true});
     // #420: the skirmish fixture's data (station production: the star base lists S10_Tech_Upgrade)
     static std::string skirmish_prefix;
     skirmish_prefix = prefix + "_skirmish";
     g_temp_prefix = skirmish_prefix.c_str();
-    auto dk = make_data(false, false, false, false, true);
+    auto dk = make_data({.prod = true});
     // #758: the flagship fixture's data (a hero team whose member has Attach_To_Flagship_During_Space_Battle)
     static std::string flagship_prefix;
     flagship_prefix = prefix + "_flagship";
     g_temp_prefix = flagship_prefix.c_str();
-    g_types_patch = flagship_hero_types;
-    auto df = make_data();
-    g_types_patch = nullptr;
+    auto df = make_data({}, {.types = flagship_hero_types});
     // #947: the object-script fixture's data (the star base names S10_Os_Probe, whose file is written before the index)
     static std::string object_script_prefix;
     object_script_prefix = prefix + "_object_script";
     g_temp_prefix = object_script_prefix.c_str();
-    g_types_patch = object_script_types;
-    g_data_extra = object_script_files;
-    auto dos = make_data();
-    g_types_patch = nullptr;
-    g_data_extra = nullptr;
+    auto dos = make_data({}, {.types = object_script_types, .data_extra = object_script_files});
     g_temp_prefix = prefix.c_str();
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     make_tactical_ai(*d);  // #948

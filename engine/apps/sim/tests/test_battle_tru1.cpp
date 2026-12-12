@@ -14,6 +14,7 @@
 //     SET_SPAWN re-balances a spawner type by its upper-case name, SET_PLANET_SPAWN's entry decides the battle planet's
 //     spawners at the first scan.
 // Each run is repeated at 4 workers: identical CRC logs.
+#include <alamo/test/galaxy_setup_builder.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -179,22 +180,13 @@ uint32_t type_of(const Data& d, const char* name) { return static_cast<uint32_t>
 
 galactic::GalacticSetup make_setup(const Data& d) {
     galactic::GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "TRU1";
+    alamo::test::GalaxySetupBuilder galaxy(s, "TRU1");
     const char* names[] = {"S10_A", "S10_B", "S10_C"};
     for (uint32_t i = 0; i < 3; ++i) {
-        m.planets.add(names[i]);
-        m.planets.position[i] = {static_cast<float>(i) * 60.0f, 0.0f, 0.0f};
-        m.planets.flags[i] = static_cast<uint32_t>(kPlanetHasPlanetBehavior);
+        galaxy.planet(names[i], {static_cast<float>(i) * 60.0f, 0.0f, 0.0f});
     }
-    auto route = [&m](const char* n, PlanetIndex a, PlanetIndex b) {
-        const uint32_t r = m.routes.add(n);
-        m.routes.point_a[r] = a;
-        m.routes.point_b[r] = b;
-        m.routes.hs_speed_factor[r] = 5.0f;
-    };
-    route("A_B", 0, 1);
-    route("B_C", 1, 2);
+    galaxy.route("A_B", 0, 1);
+    galaxy.route("B_C", 1, 2);
     s.planet_type = {type_of(d, "S10_A"), type_of(d, "S10_B"), type_of(d, "S10_C")};
     galactic::PlayerSetup e;
     e.faction = d.rules.find_faction("Empire");

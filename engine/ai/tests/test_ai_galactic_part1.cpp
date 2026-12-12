@@ -1,4 +1,5 @@
 // Part 1 of test_ai_galactic (split by position; see test_ai_galactic_common.hpp).
+#include <alamo/test/galaxy_setup_builder.hpp>
 #include "test_ai_galactic_common.hpp"
 
 // ================================================================ framework unit tests
@@ -1173,22 +1174,15 @@ gal::GalacticRules syn_rules() {
 
 gal::GalacticSetup syn_setup() {
     gal::GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "SyntheticAI";
+    alamo::test::GalaxySetupBuilder galaxy(s, "SyntheticAI");
     const int n = 8;
     for (int i = 0; i < n; ++i) {
-        m.planets.add("P" + std::to_string(i));
-        m.planets.position[static_cast<size_t>(i)] = {static_cast<float>(i) * 60.0f, static_cast<float>((i % 2) * 40), 0.0f};
-        m.planets.flags[static_cast<size_t>(i)] = kPlanetHasPlanetBehavior;
-        m.planets.max_space_base[static_cast<size_t>(i)] = 2;
-        m.planets.max_ground_base[static_cast<size_t>(i)] = 2;
+        galaxy.planet("P" + std::to_string(i), {static_cast<float>(i) * 60.0f, static_cast<float>((i % 2) * 40), 0.0f});
+        s.map.planets.max_space_base[static_cast<size_t>(i)] = 2;
+        s.map.planets.max_ground_base[static_cast<size_t>(i)] = 2;
     }
     for (int i = 0; i + 1 < n; ++i) {
-        const uint32_t r = m.routes.add("R" + std::to_string(i));
-        m.routes.point_a[r] = static_cast<PlanetIndex>(i);
-        m.routes.point_b[r] = static_cast<PlanetIndex>(i + 1);
-        m.routes.hs_speed_factor[r] = 4.0f;
-        m.routes.credit_gain_factor[r] = 0.0f;
+        galaxy.route("R" + std::to_string(i), static_cast<PlanetIndex>(i), static_cast<PlanetIndex>(i + 1), 4.0f);
     }
     s.planet_type.assign(static_cast<size_t>(n), tPlanet);
     gal::PlayerSetup e;

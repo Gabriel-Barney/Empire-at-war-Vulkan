@@ -6,6 +6,7 @@
 //   3. the fold (OR over the sources and the list, list order kept by upserts), base info step 3, trade-route visibility;
 //   4. CRC: the "VIS1" tail only while entries exist; identical runs hash identically;
 //   5. FoC data (ALAMO_FOC_DATA; skipped when unset): the spy masks / durations / fix-ups of the shipped abilities.
+#include <alamo/test/galaxy_setup_builder.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -106,25 +107,16 @@ GalacticRules make_rules() {
 
 GalacticSetup make_setup(int32_t human) {
     GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "GrcVisibility";
+    alamo::test::GalaxySetupBuilder galaxy(s, "GrcVisibility");
     const char* names[] = {"A", "B", "C", "D", "E"};
     const Vec3 pos[] = {{0, 0, 0}, {60, 0, 0}, {120, 0, 0}, {60, 80, 0}, {300, 0, 0}};
     for (uint32_t i = 0; i < 5; ++i) {
-        m.planets.add(names[i]);
-        m.planets.position[i] = pos[i];
-        m.planets.flags[i] = static_cast<uint32_t>(kPlanetHasPlanetBehavior);
+        galaxy.planet(names[i], pos[i]);
     }
-    auto route = [&m](const char* n, PlanetIndex a, PlanetIndex b) {
-        const uint32_t r = m.routes.add(n);
-        m.routes.point_a[r] = a;
-        m.routes.point_b[r] = b;
-        m.routes.hs_speed_factor[r] = 5.0f;
-    };
-    route("A_B", rA, rB);
-    route("B_C", rB, rC);
-    route("B_D", rB, rD);
-    route("C_E", rC, rE);
+    galaxy.route("A_B", rA, rB);
+    galaxy.route("B_C", rB, rC);
+    galaxy.route("B_D", rB, rD);
+    galaxy.route("C_E", rC, rE);
     s.planet_type = {tPA, tPB, tPC, tPD, tPE};
     for (uint32_t f = 0; f < 4; ++f) {
         PlayerSetup p;

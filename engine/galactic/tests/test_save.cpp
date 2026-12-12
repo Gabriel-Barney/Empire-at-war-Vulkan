@@ -14,6 +14,7 @@
 //      conflict rules, AI production and moves, a human attack whose conflict waits for the choice.
 // The ObjectStore's own save is n1-objects' (a stub until it lands): the restore copies the store as it was at the save
 // tick (plus the shared IdCounter value), which is what ObjectStore::read must reproduce.
+#include <alamo/test/galaxy_setup_builder.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <cstddef>
@@ -602,26 +603,16 @@ ConflictRules make_conflict_rules() {
 
 GalacticSetup make_setup() {
     GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "SaveSynthetic";
+    alamo::test::GalaxySetupBuilder galaxy(s, "SaveSynthetic");
     const char* names[] = {"Core", "A", "B", "C", "D", "E"};
     const Vec3 pos[] = {{500, 500, 0}, {0, 0, 0}, {60, 0, 0}, {120, 0, 0}, {60, 80, 0}, {300, 0, 0}};
     for (uint32_t i = 0; i < 6; ++i) {
-        m.planets.add(names[i]);
-        m.planets.position[i] = pos[i];
-        m.planets.flags[i] = i == 0 ? 0u : static_cast<uint32_t>(kPlanetHasPlanetBehavior);
+        galaxy.planet(names[i], pos[i], i == 0 ? 0u : static_cast<uint32_t>(kPlanetHasPlanetBehavior));
     }
-    auto route = [&m](const char* n, PlanetIndex a, PlanetIndex b, float hs, float gain) {
-        const uint32_t r = m.routes.add(n);
-        m.routes.point_a[r] = a;
-        m.routes.point_b[r] = b;
-        m.routes.hs_speed_factor[r] = hs;
-        m.routes.credit_gain_factor[r] = gain;
-    };
-    route("A_B", rA, rB, 5.0f, 0.5f);
-    route("B_C", rB, rC, 6.0f, 0.5f);
-    route("B_D", rB, rD, 10.0f, 0.0f);
-    route("C_E", rC, rE, 7.0f, 0.0f);
+    galaxy.route("A_B", rA, rB, 5.0f, 0.5f);
+    galaxy.route("B_C", rB, rC, 6.0f, 0.5f);
+    galaxy.route("B_D", rB, rD, 10.0f, 0.0f);
+    galaxy.route("C_E", rC, rE, 7.0f, 0.0f);
     s.planet_type = {kNoIndex, tPlanetA, tPlanetB, tPlanetC, tPlanetD, tPlanetE};
     PlayerSetup e;
     e.faction = 0;

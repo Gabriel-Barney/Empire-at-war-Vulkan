@@ -1,4 +1,5 @@
 // Part 3 of test_ai_galactic (split by position; see test_ai_galactic_common.hpp).
+#include <alamo/test/galaxy_setup_builder.hpp>
 #include "test_ai_galactic_common.hpp"
 #include "galactic_ai_records.hpp"  // StatusRec and its field list (#119, #145)
 
@@ -136,21 +137,14 @@ gal::GalacticRules uw_rules() {
 
 gal::GalacticSetup uw_setup() {
     gal::GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "SyntheticUnderworld";
+    alamo::test::GalaxySetupBuilder galaxy(s, "SyntheticUnderworld");
     for (PlanetIndex i = 0; i < kUwPlanets; ++i) {
-        m.planets.add("U" + std::to_string(i));
-        m.planets.position[i] = {static_cast<float>(i) * 50.0f, 0.0f, 0.0f};
-        m.planets.flags[i] = kPlanetHasPlanetBehavior;
-        m.planets.max_space_base[i] = 2;
-        m.planets.max_ground_base[i] = 3;
+        galaxy.planet("U" + std::to_string(i), {static_cast<float>(i) * 50.0f, 0.0f, 0.0f});
+        s.map.planets.max_space_base[i] = 2;
+        s.map.planets.max_ground_base[i] = 3;
     }
     for (PlanetIndex i = 0; i + 1 < kUwPlanets; ++i) {
-        const uint32_t r = m.routes.add("UR" + std::to_string(i));
-        m.routes.point_a[r] = i;
-        m.routes.point_b[r] = i + 1;
-        m.routes.hs_speed_factor[r] = 4.0f;
-        m.routes.credit_gain_factor[r] = 0.0f;
+        galaxy.route("UR" + std::to_string(i), i, i + 1, 4.0f);
     }
     s.planet_type.assign(kUwPlanets, uPlanet);
     gal::PlayerSetup emp;  // AI-controlled, no galactic AI attached: passive
