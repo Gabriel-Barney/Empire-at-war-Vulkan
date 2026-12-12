@@ -1099,7 +1099,9 @@ void CampaignBattles::hook(SimHost& host) {
         scoring_auto_resolve();               // entries before this one are settled first
         host.scoring_reset_tactical_stats();  // the HUD auto-resolve begins inside resolve_battle
         ar_reset_sent_ = true;                // its log entry consumes it
-        result.winner = cm_->resolve_battle(result);
+        result.winner = cm_->resolve_battle(result, [this](int32_t owner, uint32_t type) {
+            last_losses_.push_back({owner, type, type, false});
+        });
         log_.push_back("auto-resolve from tactical: winner " + std::to_string(result.winner));
     }
     last_end_.valid = true;  // the battle-end screen's figures (presentation)

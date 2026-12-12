@@ -389,7 +389,9 @@ public:
     // Auto_Resolve_Tactical_Multiplier), the resolution is forced within the call and written back as an auto-resolve
     // (log how = 1). The host ends the tactical mode without finish_battle. Returns the winner, kNoPlayer when no battle
     // is active. [port] "gathers combatants from the current tactical mode" = their galactic objects.
-    int32_t resolve_battle(const BattleResult& so_far);
+    // The results screen already has the tactical deaths. Report only additional losses from the roll.
+    using ReportLoss = std::function<void(int32_t owner, uint32_t type)>;
+    int32_t resolve_battle(const BattleResult& so_far, const ReportLoss& report_loss = {});
     // --- end P4 sim ---
 
     // ---- queries ----
@@ -472,7 +474,7 @@ private:
     bool has_hero(const std::vector<ObjectHandle>& units) const;
     // auto-resolve
     void auto_setup(const ConflictInfo& head);
-    void auto_finish(const ConflictInfo& head);
+    void auto_finish(const ConflictInfo& head, const ReportLoss& report_loss = {});
     // one object lost in a battle, for every resolve path (a fought battle's end, a corruption mission's end, the
     // tactical Auto-resolve button, a galactic auto-resolve): the hero's respawn first, then the removal. Decided in
     // tactical mode (`tactical_mode`): destroy_object, whose "hero defeated" notification raises STORY_DEFEAT_HERO; a galactic
