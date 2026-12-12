@@ -454,7 +454,7 @@ GalacticHudFeed::LandArt GalacticHudFeed::fill(const galactic::GalacticSim* g, s
     // Playtest 2 (base 24 / 26.jpg): the fleet organiser (Fleet 1..3 boxes) belongs to the zoomed planet view only - never
     // over the galaxy view, even with a fleet selected (ui ask 9's fleet-selection trigger opened it there).
     f.organize_open = view_.zoomed && view_.selected_planet != 0;
-    // Playtest 3 (base 40.jpg): a selected fleet / fleet unit shows every planet's fleet-slot ovals.
+    // The destination provider filters the free slots for the current selection or drag.
     f.show_fleet_slots = view_.selected_fleet != 0;
     if (g) f.empty_slot_color = color(view_.local_player);
     f.simplified_colors = view_.simplified_colors;  // #468
@@ -534,6 +534,48 @@ GalacticHudFeed::LandArt GalacticHudFeed::selected_panel(const galactic::Galacti
 }
 
 void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const PausedProduction> paused) {
+    // Resolve each source only once per HUD build. A pad can name a unit in a fleet or on the surface.
+    f.providers.fleet_destination = [this, origins = std::map<uint32_t, galactic::PathRequest>{},
+                                     view = std::optional<galactic::PlayerView>{}, scratch = galactic::PathScratch{},
+                                     path = std::vector<PlanetIndex>{}](uint32_t source, uint32_t planet) mutable {
+        const int32_t me = view_.local_player;
+        if (!galaxy_ || me < 0 || static_cast<size_t>(me) >= galaxy_->players().size()) return false;
+        const auto& g = *galaxy_;
+        const auto& store = g.store();
+        const PlanetIndex target = g.planet_of(store.find(static_cast<objects::ObjectId>(planet)));
+        if (target == kInvalidPlanet) return false;
+        auto can_reach = [&](uint32_t id) {
+            auto [it, added] = origins.try_emplace(id);
+            auto& request = it->second;
+            if (added) {
+                const auto h = store.find(static_cast<objects::ObjectId>(id));
+                if (!store.alive(h) || store.owner(h) != me) return false;
+                uint32_t fleet = g.fleet_of(h);
+                if (fleet == galactic::kNoFleet) fleet = g.fleet_containing(h);
+                if (fleet != galactic::kNoFleet) {
+                    if (!g.fleets()[fleet].moving) request.source = g.fleets()[fleet].planet;
+                } else {
+                    for (PlanetIndex p = 0; p < g.planets().size(); ++p) {
+                        const auto& units = g.planets()[p].surface;
+                        if (std::find(units.begin(), units.end(), h) != units.end()) {
+                            request.source = p;
+                            break;
+                        }
+                    }
+                }
+                request.allow_unknown_or_neutral = request.allow_enemy_owned = request.skip_danger_check = g.hidden(h);
+            }
+            if (request.source == kInvalidPlanet) return false;
+            if (request.source == target) return true;
+            if (g.story_gates().has(target, galactic::StoryGates::kRestricted)) return false;
+            if (!view) view = g.player_view(me, true);
+            request.destination = target;
+            return galactic::find_fleet_path(g.graph(), *view, request, scratch, path);
+        };
+        if (source) return can_reach(source);
+        if (view_.selection.empty()) return can_reach(view_.selected_fleet);
+        return std::all_of(view_.selection.begin(), view_.selection.end(), can_reach);
+    };
     const std::vector<ui::HudTypeInfo>* types = &types_;
     // legacy docs/re/UI.md §7.5: every fleet in orbit that the local player may see, with its slot and enemy flag; the ui places them in the
     // three panes. The visibility is the map stacks' rule (planet_icons): own and allied fleets always, others with

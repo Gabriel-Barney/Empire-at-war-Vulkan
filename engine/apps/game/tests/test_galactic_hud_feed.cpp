@@ -37,6 +37,8 @@ int main() {
         setup.map.planets.flags[row] = kPlanetHasPlanetBehavior;
         setup.planet_type.push_back(0);
     }
+    setup.map.planets.position[1].x = 50.0f;
+    setup.map.planets.position[2].x = 500.0f;
     setup.players.resize(3);
     for (uint32_t i = 0; i < 3; ++i) setup.players[i].faction = i;
     setup.players[0].human = true;
@@ -92,6 +94,16 @@ int main() {
     view.selected_fleet = home.stacks[0].fleet;
     feed.fill(&sim, shown, view, planets, frame);
     CHECK(planets[0].stacks[0].selected);
+    CHECK(frame.providers.fleet_destination);
+    CHECK(frame.providers.fleet_destination(0, planets[0].planet));
+    CHECK(frame.providers.fleet_destination(0, planets[1].planet));
+    CHECK(!frame.providers.fleet_destination(0, planets[2].planet));  // disconnected
+    CHECK(!frame.providers.fleet_destination(planets[1].stacks.front().fleet, planets[1].planet));  // foreign
+    StoryGates gates;
+    gates.set(1, StoryGates::kRestricted, true);
+    sim.set_story_gates(gates);
+    CHECK(!frame.providers.fleet_destination(0, planets[1].planet));
+    sim.set_story_gates({});
     view.selected_planet = planets[0].planet;
     view.zoomed = true;
     feed.fill(&sim, shown, view, planets, frame);

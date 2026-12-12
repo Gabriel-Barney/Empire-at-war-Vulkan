@@ -311,6 +311,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     view.send_marker = [this](game::MapMarkerSend e) { submit(commands::ev::set_marker_id(e.object, e.marker), false); };
     view.simplified_colors = simplified_colors_now();
     view.selected_fleet = !orders_.selection().empty() ? orders_.selection().front() : 0u;
+    view.selection = orders_.selection();
     view.local_player = local_player();
     view.hero_filter = (ui_.galactic_hud.filter_bits() & ui::kFilterHero) != 0;
     view.conflicts = session_ && session_->battles() ? &session_->battles()->conflicts() : nullptr;

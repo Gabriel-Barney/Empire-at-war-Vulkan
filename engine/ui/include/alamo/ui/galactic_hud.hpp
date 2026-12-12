@@ -239,6 +239,8 @@ struct GalacticSpecialAbility {
     std::string icon;           // icon over the frame ("" = Icon_Alternate_Texture_Name[faction]: the faction symbol)
 };
 struct GalacticProviders {
+    // Zero source uses the current selection. A drag names the unit or fleet instead.
+    std::function<bool(uint32_t source, uint32_t planet)> fleet_destination;
     std::function<void(uint32_t planet, std::vector<GalacticBuildOption>& out)> build_options;
     std::function<void(std::vector<HudQueueEntry>& out)> build_queue;
     // Organiser (legacy docs/re/UI.md §7): every fleet in orbit at the planet that the local player may see (own, allied, or visible and
@@ -339,9 +341,7 @@ struct GalacticHudFrame {
     uint8_t faction_alt = 1;      // per-faction component lists [port] (Blank_Texture_Name 0 rebel, 1 empire)
     bool shells_loaded = false;   // shells drawn by alamo_ui_draw ShellDrawer
     bool organize_open = true;    // fleet organiser shown for the selected planet
-    // Playtest 3 (base 40.jpg): the fleet-slot ovals (g_planet_fleet's fleet_empty on every free slot 0..2 of every planet
-    // on screen) show while a fleet / fleet unit is selected (host: the galactic selection is not empty), while an own
-    // stack is selected, and while a fleet or unit is dragged.
+    // Show free fleet slots on reachable planets during selection or drag.
     bool show_fleet_slots = false;
     // Tint of the empty ovals (R5, base 40.jpg: Empire blue on every planet, unowned Felucia too). [inferred] the local
     // player's Factions.xml <Color> (host); no base shot of another faction's ovals.
@@ -756,7 +756,7 @@ private:
     bool drop(std::vector<commands::EventData>* out, std::vector<HudAction>* actions = nullptr);
     int32_t planet_at(float px, float py) const;
     void build_labels(const GalacticHudFrame& f);
-    void build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor);
+    void build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor, bool destination);
     // #723 the dragged pad's ghost (docs/re/COMMAND_BAR_DRAG.md "Ghosting"): `count` = the pad's stack count.
     void ghost_dragged_pad(int32_t component, int32_t count, ButtonRuntime& r);
     void build_bar(const GalacticHudFrame& f);
@@ -873,6 +873,7 @@ private:
         std::vector<uint32_t> merged_fleets;  // GalacticPlanetStack::merged_fleets
         bool draggable = false;
         bool enemy = false;
+        bool destination = false;
         int32_t layers = 0;
         Rgba8 tint{};  // GalacticPlanetStack::owner_color
         std::string icon;

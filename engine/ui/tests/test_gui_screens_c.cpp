@@ -669,6 +669,10 @@ void test_anim_hack_drag() {
         gf.show_fleet_slots = true;
         hud.build(gf);
         CHECK(hud.stats().fleet_slots_shown && hud.stats().empty_slots == 1 + 3);
+        gf.providers.fleet_destination = [](uint32_t source, uint32_t planet) { return source == 0 && planet == 100; };
+        hud.build(gf);
+        CHECK(hud.stats().empty_slots == 1);
+        gf.providers.fleet_destination = {};
         // R5 (base 40.jpg): the empty ovals take the frame's tint (host: the local player's faction colour) at full alpha.
         gf.empty_slot_color = Rgba8{54, 134, 242, 255};
         hud.build(gf);

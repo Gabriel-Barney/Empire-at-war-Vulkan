@@ -309,8 +309,8 @@ void GalacticHud::text_at(int32_t component, std::u32string_view text, Vec2f anc
 // Base 40.jpg / C2_galactic_silent.png: the 36 x 45 pancake art is drawn at Scale (1.0, ovals 34 units wide); Size.x 0.75 is
 // "icon scale" (the XML's own note) and applies to the unit icon only. fleet_empty's fill is opaque in the art and in the
 // base shots (same colour over sky, dust and planet): the empty ovals are dark discs tinted like a stack, not outlines.
-void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor) {
-    if (p.stacks.empty() && !slots_shown_) return;
+void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor, bool destination) {
+    if (p.stacks.empty() && !destination) return;
     // Slot rule (§1.3): with the orbit not the local player's, enemy fleets take slot 0 and an own slot-0 fleet moves to
     // slot 2; otherwise fleets keep their slots. Fleets without a slot (or on a taken slot) take the first free one. The
     // slots are the sim's (playtest 3 t07: GalacticPlanetStack::slot = FleetState::slot); a drop only issues commands.
@@ -363,7 +363,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
             add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, st.icon, {c.x, bottom + step * static_cast<float>(layers) + 0.5f * ih}, {},
                            icon_scale, white);
         }
-        const bool hover = slots_shown_ && slot_index >= 0 && hovered(c, hit_size);
+        const bool hover = destination && slot_index >= 0 && hovered(c, hit_size);
         if (st.selected || hover)
             if (const std::string* mo = pick(cc.mouse_over_texture, 0)) add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *mo, c, {}, scale, white);
         if (hover) ++stats_.slot_highlights;
@@ -388,6 +388,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
             const std::string_view dd = cc.raw_value("DRAG_AND_DROP");
             sh.draggable = !st.land && !st.enemy && data::parse_flag_char(dd);
             sh.enemy = st.enemy;
+            sh.destination = destination;
             sh.layers = layers;
             sh.tint = st.owner_color;
             sh.icon = st.icon;
@@ -403,7 +404,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
         for (int k = 0; k < 3; ++k)
             if (slot[k]) draw(*slot[k], planet_fleet_, pos[k], k);
         // Empty slot ovals (fleet_empty) while the slots are shown: drop targets, not draggable, no click.
-        if (slots_shown_ && alpha > 0)
+        if (destination && alpha > 0)
             if (const std::string* empty = pick(fc.blank_texture, 0)) {
                 const float scale = fc.scale;
                 const AtlasEntry* e = atlas_->find(*empty);
@@ -424,6 +425,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
                     sh.max = {pos[k].x + 0.5f * size.x, pos[k].y + 0.5f * size.y};
                     sh.component = planet_fleet_;
                     sh.slot = k;
+                    sh.destination = true;
                     sh.planet = p.planet;
                     stack_hits_.push_back(std::move(sh));
                 }
@@ -507,7 +509,9 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
                 ++stats_.garrison_icons;
             }
         }
-        build_planet_stacks(p, at, alpha, cursor);
+        const uint32_t source = drag_.active ? (drag_.unit ? drag_.unit : drag_.fleet) : 0;
+        const auto& reachable = f.providers.fleet_destination;
+        build_planet_stacks(p, at, alpha, cursor, slots_shown_ && (!reachable || reachable(source, p.planet)));
         const uint32_t filters = filter_bits();
         const bool f_credit = (filters & kFilterCredit) != 0, f_level = (filters & kFilterBaseLevel) != 0,
                    f_weather = (filters & kFilterAbilityWeather) != 0;
@@ -1594,7 +1598,7 @@ bool GalacticHud::drop(std::vector<commands::EventData>* out, std::vector<HudAct
     if (over) return galactic_organiser_drop(source, Target{Target::Kind::LandForces}, selected_id_, out);  // the land forces
     if (drag_.over_component >= 0 && drag_.over_component == planet_fleet_) {  // onto a fleet slot
         const StackHit* sh = stack_at(planet_fleet_, drag_.cursor_px.x, drag_.cursor_px.y);
-        return sh && slot_drop(*sh, out);
+        return sh && sh->destination && slot_drop(*sh, out);
     }
     if (drag_.over_component >= 0 && drag_.over_component == special_) {  // #455: onto a g_special_ability row
         if (drag_.fleet_index != kMapFleetIndex) return false;
