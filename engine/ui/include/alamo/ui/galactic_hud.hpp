@@ -344,6 +344,7 @@ struct GalacticOrganiserDrag {
     // `unit` alone. [port] The detach, move and new-fleet slot rows keep the one unit (retail's per-unit detach, op 4's
     // server side, is not traced).
     std::vector<uint32_t> stack;
+    bool shared_slot = false;  // whole fleet on the combined slot-zero button
 };
 
 struct GalacticHudFrame {

@@ -829,6 +829,27 @@ void test_anim_hack_drag() {
         }
         const commands::EventData m962 = fleet_management_event(commands::kFleetMerge, 960, 962, kNone);
         const commands::EventData m963 = fleet_management_event(commands::kFleetMerge, 960, 963, kNone);
+        for (const bool alternate : {false, true}) {
+            gf.slot_sources = {{true, 960, 0, 100, {}, true}, {true, 962, 0, 100, {}, true}, {true, 963, 0, 100, {}, true}};
+            gf.alternate_mouse = alternate;
+            hud.build(gf);
+            for (size_t dest : {0u, 1u}) {
+                const auto p = slot_px(dest, 0);
+                RoutedInput ri;
+                ri.hover_component = gpf;
+                ri.hud = {{HudPointerEvent::Kind::Click, alternate ? Button::Left : Button::Right, gpf,
+                           static_cast<int32_t>(p.x), static_cast<int32_t>(p.y)}};
+                std::vector<commands::EventData> orders;
+                hud.update_input(ri, false, false, 7.0, orders);
+                if (!dest) CHECK(orders.empty());
+                else CHECK(orders.size() == 4 && orders[0] == m962 && orders[1] == m963 &&
+                           orders[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, 0) &&
+                           orders[3] == commands::ev::move_object_to_object(960, 101));
+            }
+        }
+        gf.slot_sources.clear();
+        gf.alternate_mouse = false;
+        hud.build(gf);
         so = drag_map(slot_px(0, 0), slot_px(1, 1), &valid);  // Zone 1 to another planet's empty slot
         CHECK(valid && so.size() == 4 && so[0] == m962 && so[1] == m963 &&
               so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, 1) &&

@@ -2835,8 +2835,16 @@ void test_galactic_hud() {
             GalacticHudFrame skinned = g;
             skinned.shells_loaded = true;
             h2.build(skinned);
-            CHECK(!h2.stats().radar_backdrop && h2.draw_list().items(0, HudList::Opaque).empty());
-            CHECK(h2.stats().radar_blips > 0);
+            CHECK(h2.stats().radar_backdrop);  // other shells do not supply a radar
+            GalacticHud with_bar;
+            with_bar.init(table, atlas, fonts, &td);
+            ShellBone radar;
+            radar.name = "radar_galactic";
+            with_bar.layout().set_shell_bones(static_cast<uint32_t>(table.find("i_main_commandbar")), {radar});
+            with_bar.resize(1024, 768);
+            with_bar.build(skinned);
+            CHECK(!with_bar.stats().radar_backdrop && with_bar.draw_list().items(0, HudList::Opaque).empty());
+            CHECK(with_bar.stats().radar_blips > 0);
             h2.build(g);
         }
         // Day pips (HUD_GAPS §4): hidden without a cycle fraction; 10 pips, 0..k blue, pip k flashing.

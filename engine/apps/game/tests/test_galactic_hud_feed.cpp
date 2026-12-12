@@ -22,6 +22,8 @@ int main() {
     rules.types[0].max_space_base = 3;
     rules.types[0].ground_structure_slots = 4;
     rules.types[1].kind = UnitKind::SpaceUnit;
+    rules.types[1].hyperspace = true;
+    rules.types[1].hyperspace_speed = 1.0f;
     rules.types[2].kind = UnitKind::StarBase;
     rules.types[2].base_level = 1;
     rules.types[3].kind = UnitKind::GroundUnit;
@@ -99,6 +101,9 @@ int main() {
     CHECK(frame.providers.fleet_destination);
     CHECK(frame.providers.fleet_destination(0, planets[0].planet));
     CHECK(frame.providers.fleet_destination(0, planets[1].planet));
+    const auto stranded = static_cast<uint32_t>(store.id(sim.planets()[0].surface.front()));
+    CHECK(frame.providers.fleet_destination(stranded, planets[0].planet));
+    CHECK(!frame.providers.fleet_destination(stranded, planets[1].planet));
     CHECK(!frame.providers.fleet_destination(0, planets[2].planet));  // disconnected
     CHECK(!frame.providers.fleet_destination(planets[1].stacks.front().fleet, planets[1].planet));  // foreign
     StoryGates gates;

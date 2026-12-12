@@ -1272,6 +1272,7 @@ public:
     // orbit. A company type without a transport keeps the former surface placement [port: the original creates
     // nothing]. Launch / land / form: FleetManagement ops (FleetOp).
     uint32_t travel_type(ObjectHandle unit) const;          // transport type of a company, else the store type
+    bool can_jump(std::span<const ObjectHandle> units) const;  // preview departure without splitting off squadrons
     bool is_company_transport(ObjectHandle unit) const;     // a company with a Company_Transport_Unit
     // The representative type 0x3973b0 (L1P4_LUA_GAPS 1.2, A2GAL_READINGS 3.2): a fleet's squadron type (FLEET
     // behaviour), a transport's company type (TRANSPORT behaviour), a team's type, else the object's own type. Port
@@ -1551,6 +1552,7 @@ private:
     void remove_from_orbit(PlanetIndex planet, uint32_t fleet);
     // fleets
     RejectReason begin_move(uint32_t fleet, std::vector<PlanetIndex> path);
+    float departure_speed(std::span<const ObjectHandle> units, std::vector<uint8_t>& carried, std::vector<uint32_t>& stay) const;
     void depart_hop(uint32_t fleet, PlanetIndex from, PlanetIndex to, bool leave_orbit);
     void service_fleet(uint32_t fleet);
     void arrive(uint32_t fleet);

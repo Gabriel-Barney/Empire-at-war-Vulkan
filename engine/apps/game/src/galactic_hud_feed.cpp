@@ -547,7 +547,7 @@ std::optional<ui::GalacticOrganiserDrag> slot_source(const galactic::GalacticSim
         const auto& fl = g.fleets()[fleet];
         if (fl.moving || fl.planet == kInvalidPlanet || fl.owner != me) return std::nullopt;
         return ui::GalacticOrganiserDrag{true, static_cast<uint32_t>(store.id(fl.object)), whole == galactic::kNoFleet ? id : 0,
-                                         static_cast<uint32_t>(store.id(g.planets()[fl.planet].object)), {}};
+                                         static_cast<uint32_t>(store.id(g.planets()[fl.planet].object)), {}, fl.slot == 0 && whole != galactic::kNoFleet};
     }
     for (const auto& p : g.planets())
         if (std::find(p.surface.begin(), p.surface.end(), h) != p.surface.end())
@@ -557,23 +557,30 @@ std::optional<ui::GalacticOrganiserDrag> slot_source(const galactic::GalacticSim
 
 // Cache source lookups and reuse the pathfinding buffers across visible planets in one frame.
 struct SlotRoutes {
-    std::map<uint32_t, galactic::PathRequest> origins;
+    struct Origin {
+        galactic::PathRequest path;
+        bool mobile = false;
+    };
+    std::map<uint32_t, Origin> origins;
     std::optional<galactic::PlayerView> view;
     galactic::PathScratch scratch;
     std::vector<PlanetIndex> path;
 
     bool reachable(const galactic::GalacticSim& g, int32_t me, uint32_t id, PlanetIndex target) {
         auto [it, added] = origins.try_emplace(id);
-        auto& request = it->second;
+        auto& request = it->second.path;
         if (added) {
             const auto source = slot_source(g, me, id);
             if (!source) return false;
             request.source = planet_index(g, source->planet);
-            const bool hidden = g.hidden(g.store().find(static_cast<objects::ObjectId>(id)));
+            const auto h = g.store().find(static_cast<objects::ObjectId>(id));
+            it->second.mobile = source->unit ? g.can_jump({&h, 1}) : g.can_jump(g.fleets()[g.fleet_of(h)].contents);
+            const bool hidden = g.hidden(h);
             request.allow_unknown_or_neutral = request.allow_enemy_owned = request.skip_danger_check = hidden;
         }
         if (request.source == kInvalidPlanet) return false;
         if (request.source == target) return true;
+        if (!it->second.mobile) return false;
         if (g.story_gates().has(target, galactic::StoryGates::kRestricted)) return false;
         if (!view) view = g.player_view(me, true);
         request.destination = target;

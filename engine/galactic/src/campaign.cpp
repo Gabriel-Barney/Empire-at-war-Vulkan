@@ -1884,39 +1884,63 @@ RejectReason GalacticSim::move_fleet_direct(int32_t player, uint32_t fleet, Plan
     return begin_move(fleet, {f.planet, destination});            // base speed 0 -> NotAllowed, stays in orbit
 }
 
+float GalacticSim::departure_speed(std::span<const ObjectHandle> units, std::vector<uint8_t>& carried,
+                                   std::vector<uint32_t>& stay) const {
+    // 2. carrier simulation [M split, L fill order]: holds = sum of Squadron_Capacity; non-hyperspace
+    // squadrons by cost (descending), then hyperspace squadrons by speed (ascending) take one slot each;
+    // non-hyperspace squadrons that do not fit stay behind in a new fleet.
+    carried.assign(units.size(), 0);
+    int32_t holds = 0;
+    std::vector<uint32_t> nonhs, hs;
+    for (uint32_t i = 0; i < units.size(); ++i) {
+        const TypeInfo& t = rules_->types[store_->type(units[i])];
+        holds += t.squadron_capacity;
+        if (t.kind == UnitKind::Squadron) (t.hyperspace ? hs : nonhs).push_back(i);
+    }
+    auto ti = [this, units](uint32_t i) -> const TypeInfo& { return rules_->types[store_->type(units[i])]; };
+    std::stable_sort(nonhs.begin(), nonhs.end(), [&](uint32_t a, uint32_t b) { return ti(a).build_cost > ti(b).build_cost; });
+    std::stable_sort(hs.begin(), hs.end(), [&](uint32_t a, uint32_t b) { return ti(a).hyperspace_speed < ti(b).hyperspace_speed; });
+    stay.clear();
+    for (uint32_t i : nonhs) {
+        if (holds > 0) {
+            carried[i] = 1;
+            --holds;
+        } else {
+            stay.push_back(i);
+        }
+    }
+    for (uint32_t i : hs)
+        if (holds > 0) {
+            carried[i] = 1;
+            --holds;
+        }
+    // 3. base speed = min Hyperspace_Speed over hyperspace-capable, not carried members [H]. OI galactic (SG 1.7):
+    // a company counts with its transport type (transports are not looked through).
+    float slowest = 0.0f;
+    bool any = false;
+    for (size_t i = 0; i < units.size(); ++i) {
+        const TypeInfo& t = rules_->types[travel_type(units[i])];
+        if (!t.hyperspace || carried[i]) continue;
+        slowest = any ? std::min(slowest, t.hyperspace_speed) : t.hyperspace_speed;
+        any = true;
+    }
+    return any ? slowest : 0.0f;
+}
+
+bool GalacticSim::can_jump(std::span<const ObjectHandle> units) const {
+    std::vector<uint8_t> carried;
+    std::vector<uint32_t> stay;
+    return departure_speed(units, carried, stay) > 0.0f;
+}
+
 RejectReason GalacticSim::begin_move(uint32_t fleet, std::vector<PlanetIndex> path) {
     if (path.size() < 2) return RejectReason::None;  // already there
     const PlanetIndex origin = path[0];
+    float slowest;
     {
-        // 2. carrier simulation [M split, L fill order]: holds = sum of Squadron_Capacity; non-hyperspace
-        // squadrons by cost (descending), then hyperspace squadrons by speed (ascending) take one slot each;
-        // non-hyperspace squadrons that do not fit stay behind in a new fleet.
         FleetState& f = fleets_[fleet];
-        int32_t holds = 0;
-        std::vector<uint32_t> nonhs, hs;
-        for (uint32_t i = 0; i < f.contents.size(); ++i) {
-            const TypeInfo& t = rules_->types[store_->type(f.contents[i])];
-            holds += t.squadron_capacity;
-            f.carried[i] = 0;
-            if (t.kind == UnitKind::Squadron) (t.hyperspace ? hs : nonhs).push_back(i);
-        }
-        auto ti = [this, &f](uint32_t i) -> const TypeInfo& { return rules_->types[store_->type(f.contents[i])]; };
-        std::stable_sort(nonhs.begin(), nonhs.end(), [&](uint32_t a, uint32_t b) { return ti(a).build_cost > ti(b).build_cost; });
-        std::stable_sort(hs.begin(), hs.end(), [&](uint32_t a, uint32_t b) { return ti(a).hyperspace_speed < ti(b).hyperspace_speed; });
         std::vector<uint32_t> stay;
-        for (uint32_t i : nonhs) {
-            if (holds > 0) {
-                f.carried[i] = 1;
-                --holds;
-            } else {
-                stay.push_back(i);
-            }
-        }
-        for (uint32_t i : hs)
-            if (holds > 0) {
-                f.carried[i] = 1;
-                --holds;
-            }
+        slowest = departure_speed(f.contents, f.carried, stay);
         if (!stay.empty() && stay.size() < f.contents.size()) {
             std::sort(stay.begin(), stay.end());
             std::vector<ObjectHandle> left;
@@ -1935,17 +1959,7 @@ RejectReason GalacticSim::begin_move(uint32_t fleet, std::vector<PlanetIndex> pa
         }
     }
     FleetState& f = fleets_[fleet];
-    // 3. base speed = min Hyperspace_Speed over hyperspace-capable, not carried members [H]. OI galactic (SG 1.7):
-    // a company counts with its transport type (transports are not looked through).
-    float slowest = 0.0f;
-    bool any = false;
-    for (size_t i = 0; i < f.contents.size(); ++i) {
-        const TypeInfo& t = rules_->types[travel_type(f.contents[i])];
-        if (!t.hyperspace || f.carried[i]) continue;
-        slowest = any ? std::min(slowest, t.hyperspace_speed) : t.hyperspace_speed;
-        any = true;
-    }
-    if (!any || !(slowest > 0.0f)) return RejectReason::NotAllowed;  // cannot jump
+    if (!(slowest > 0.0f)) return RejectReason::NotAllowed;  // cannot jump
     // 4. v0 = s * Hyperspace_Speed_Factor * M (SG 2.1) [H]; M = 1.0 [port] (strategic.cpp).
     f.base_speed = econ::base_speed(slowest, faction_of(f.owner).hyperspace_speed_factor, fleet_speed_multiplier());
     f.path = std::move(path);

@@ -1801,7 +1801,7 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
     const Vec2f rc_at = rp.size.x > 0 ? rp.rect_center : rp.center;
     // #1599: the loaded faceplate defines the radar silhouette. An opaque rectangle
     // behind it leaks through transparent corners on round dashboards.
-    if (!f.shells_loaded) {
+    if (!f.shells_loaded || !rp.from_bone) {
         add_atlas_quad(dl_, 0, HudList::Opaque, *atlas_, {}, rc_at, {}, 1.0f, kGalacticRadarBackdrop, size);
         stats_.radar_backdrop = true;
     }
@@ -2297,7 +2297,18 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
                 GalacticDropTarget target{GalacticDropTarget::Kind::Slot, sh->fleet, sh->enemy};
                 target.planet = sh->planet;
                 target.slot = sh->slot;
-                for (const auto& source : slot_sources_) galactic_slot_drop(source, target, selected_id_, &out);
+                for (const auto& source : slot_sources_) {
+                    if (source.shared_slot) {
+                        if (target.planet == source.planet && target.slot == 0) continue;
+                        const auto same = [&](const auto& s) { return s.shared_slot && s.planet == source.planet; };
+                        if (&*std::find_if(slot_sources_.begin(), slot_sources_.end(), same) != &source) continue;
+                        if (!galactic_slot_drop(source, target, selected_id_, nullptr)) continue;
+                        for (const auto& other : slot_sources_)
+                            if (same(other) && other.fleet != source.fleet)
+                                out.push_back(fleet_management_event(commands::kFleetMerge, source.fleet, other.fleet, commands::kNoObject));
+                    }
+                    galactic_slot_drop(source, target, selected_id_, &out);
+                }
                 continue;
             }
             if (sh && sh->fleet != 0 && k.button == Button::Left) {  // [inferred] an empty slot oval: no click action
