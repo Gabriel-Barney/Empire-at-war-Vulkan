@@ -40,6 +40,7 @@ add_library(alamo_ui_hud STATIC
   src/hud_world.cpp
   src/hud_input.cpp
   src/hud_buttons.cpp
+  src/command_bar.cpp
   src/hud_radar.cpp
   src/hud_markers.cpp
   src/hotkeys.cpp

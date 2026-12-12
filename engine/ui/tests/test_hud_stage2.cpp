@@ -928,6 +928,37 @@ void test_offset_render_lines() {
 }
 
 // ------------------------------------------------------------------------------------------- buttons
+void test_command_bar() {
+    const ComponentTable t = stage2_table();
+    const TextureAtlas atlas = stage2_atlas();
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    const int32_t opt = t.find("b_option_t");
+    const auto index = static_cast<uint32_t>(opt);
+    for (auto mode : {CommandBar::Mode::Tactical, CommandBar::Mode::Galactic}) {
+        CommandBar bar(mode);
+        bar.bind(t, atlas, fonts, nullptr);
+        bar.layout().set_fallback(index, {0, 0});
+        bar.layout().set_shell_bones(index, {ShellBone{}});
+        bar.buttons().state(index).script_visible = 1;
+        bar.set_shell(opt, false);
+        bar.update_layout();
+        CHECK2(bar.layout().shell_active(index) == (mode == CommandBar::Mode::Galactic));
+        CHECK2(bar.draw_components(1, 1.0) > 0);
+        CHECK2(!bar.draw_list().items(0, HudList::Alpha).empty());
+        CHECK2(bar.hit_test(512, 384) == opt);
+        std::vector<ButtonClick> clicks;
+        bar.buttons().update(opt, {}, false, false, 1.0, clicks);
+        CHECK2(bar.draw_tooltip(4.0, {512, 384}, 1));
+        CHECK2(!bar.draw_list().items(10, HudList::Text).empty());
+        CHECK2(bar.tooltip().active() && bar.tooltip().component() == opt);
+        bar.clear_frame();
+        bar.buttons().state(index).hidden = true;
+        bar.draw_components(1, 4.0);
+        CHECK2(bar.hit_test(512, 384) < 0);
+    }
+}
+
 void test_buttons() {
     const ComponentTable t = stage2_table();
     const TextureAtlas atlas = stage2_atlas();
@@ -3131,6 +3162,7 @@ int run_stage2_tests() {
     test_hotkeys();
     test_wrap();
     test_offset_render_lines();
+    test_command_bar();
     test_buttons();
     test_radar();
     test_markers();

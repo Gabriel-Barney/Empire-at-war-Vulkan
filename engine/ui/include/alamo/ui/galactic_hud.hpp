@@ -42,7 +42,7 @@
 #include <vector>
 
 #include "alamo/commands/command.hpp"
-#include "alamo/ui/hud_buttons.hpp"
+#include "alamo/ui/command_bar.hpp"
 #include "alamo/ui/hud_canvas.hpp"
 #include "alamo/ui/hud_components.hpp"
 #include "alamo/ui/hud_draw.hpp"
@@ -288,10 +288,7 @@ std::u32string auto_resolve_text(const TextDatabase* text, bool space, bool win,
 std::u32string auto_resolve_hero_loss_text(const TextDatabase* text, std::u32string_view hero, std::u32string_view planet);
 // One host shell visibility wish of the last build (GalacticHud::shell_visibility): ShellSet::set_visible(component,
 // visible), then ShellSet::apply(layout) when anything changed.
-struct GalacticShellVisibility {
-    uint32_t component = 0;
-    bool visible = false;
-};
+using GalacticShellVisibility = ShellVisibility;
 
 // the FoC planet map ("Base Layout", legacy docs/re/GALACTIC_PLANET_MAP.md), drawn while GalacticHudFrame::
 // advanced_map_open. The host feeds the pads (placed by the planet's land-map UI markers, game::planet_map_pads), the
@@ -665,18 +662,23 @@ HudAction galactic_select_action(int32_t component, std::vector<uint32_t> ids, B
 // [port] positions for the galactic components when i_galactic_controls.alo / i_galactic_organize.alo are not loaded.
 void apply_galactic_fallback_layout(const ComponentTable& table, const HudCanvas& canvas, HudLayout& layout);
 
-class GalacticHud {
+class GalacticHud : private CommandBar {
 public:
-    void set_constants(const HudConstants& constants) { constants_ = constants; }
+    GalacticHud() : CommandBar(Mode::Galactic) {}
     void init(const ComponentTable& table, const TextureAtlas& atlas, FontCache& fonts, const TextDatabase* text = nullptr);
-    void resize(uint32_t width, uint32_t height);
+    using CommandBar::layout;
+    using CommandBar::buttons;
+    using CommandBar::tooltip;
+    using CommandBar::draw_list;
+    using CommandBar::resize;
+    using CommandBar::hit_boxes;
+    using CommandBar::set_constants;
+    using CommandBar::set_tooltip_config;
+    using CommandBar::canvas;
+    std::span<const GalacticShellVisibility> shell_visibility() const { return shell_vis_; }
     // [port: Gabriel] DPI-style UI scale (hud_canvas.hpp; 1 = 100 %, 0 = the original fitted canvas): takes effect on the
     // next resize().
     void set_ui_scale(float s) { canvas_.ui_scale = s > 0.0f ? s : 0.0f; }
-    const HudCanvas& canvas() const { return canvas_; }
-    HudLayout& layout() { return layout_; }
-    const HudLayout& layout() const { return layout_; }
-    HudButtons& buttons() { return buttons_; }
     // #1030 (0x308890 [H]): the planet close-up pop-up's anchor, the planet_info component's position (canvas units) while
     // that button shows (organiser open, a planet selected, on its shell bone); nullopt otherwise.
     std::optional<Vec2f> planet_info_anchor() const;
@@ -690,11 +692,8 @@ public:
         return -1;
     }
     void set_sfx_hook(HudSfxHook hook) { buttons_.set_sfx_hook(std::move(hook)); }
-    void set_tooltip_config(const TooltipConfig& c) { tooltip_cfg_ = c; }
-    const TooltipState& tooltip() const { return tooltip_; }
 
     void build(const GalacticHudFrame& frame);
-    const HudDrawList& draw_list() const { return dl_; }
     const GalacticHudStats& stats() const { return stats_; }
     // ui4 t12 (GALACTIC_DIALOGS §5.1.1): the build tab - false land (b_planet_tab, the start), true space (b_space_tab).
     // Clicks on b_space_tab / b_planet_tab / b_dial switch it (GUI_Dial_Switch_SFX on a change); planet selection keeps
@@ -708,11 +707,9 @@ public:
     // the filter bits (kFilter*) of the b_filters0..3 toggles now on (the host feeds the hero bit back into the
     // fleet buttons' representative icon).
     uint32_t filter_bits() const;
-    int32_t hit_test(int32_t px, int32_t py) const;
-    const std::vector<HudHitBox>& hit_boxes() const { return hits_; }
+    using CommandBar::hit_test;
     // Shell visibility the last build wants (i_main_organize, pending_battle_shell, story_pending_battle_shell); the host
     // applies it to its galactic ShellSet (only shells it loaded matter).
-    std::span<const GalacticShellVisibility> shell_visibility() const { return shell_vis_; }
     // Selected planet (from the frame's planets) of the last build, -1 if none.
     int32_t selected_planet() const { return selected_; }
 
@@ -724,7 +721,6 @@ public:
     const GalacticDrag& drag() const { return drag_; }
     // A draggable pad of the last build (cursor CAN_GRAB).
     bool draggable(int32_t component) const;
-    const HudButtons& buttons() const { return buttons_; }
     // #722 where the dragged pad's icon is drawn (canvas units): the cursor, or the Snap_Location component under it.
     Vec2f drag_icon_position() const;
     // the g_planet_fleet / g_planet_land_forces button under pixel (px, py) of the last build: its fleet id (0 =
@@ -775,26 +771,9 @@ private:
     void build_planet_map(const GalacticHudFrame& f);  // ui4 t04
     bool map_drop(std::vector<commands::EventData>* out) const;
     std::u32string text_or(const char* key, std::u32string_view fallback) const;
-    // `from`: the placement of a shell-bone component (its pick order, HudHitBox::shell / z / mesh).
-    void hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, const ComponentPlacement* from = nullptr);
-    Vec2f component_size(uint32_t component, const ComponentPlacement& p) const;
     void text_at(int32_t component, std::u32string_view text, Vec2f anchor, uint32_t layer, uint8_t alpha = 255,
                  const Rgba8* color = nullptr, bool second_color = false, int32_t font = -1);
-    int32_t font_of(int32_t component) const;
 
-    HudConstants constants_;
-    const ComponentTable* table_ = nullptr;
-    const TextureAtlas* atlas_ = nullptr;
-    FontCache* fonts_ = nullptr;
-    const TextDatabase* text_ = nullptr;
-    HudCanvas canvas_ = HudCanvas::make(1024, 768);
-    HudLayout layout_;
-    HudButtons buttons_;
-    TooltipState tooltip_;
-    TooltipConfig tooltip_cfg_;
-    HudDrawList dl_;
-    std::vector<HudHitBox> hits_;
-    std::vector<uint8_t> dynamic_;
     GalacticHudStats stats_;
     int32_t selected_ = -1;
     uint32_t selected_id_ = 0;
@@ -846,7 +825,6 @@ private:
     int32_t pending_shell_ = -1, story_pending_shell_ = -1, choice_text_ = -1, choice_left_ = -1, choice_right_ = -1,
             graph_left_ = -1, graph_right_ = -1, single_text_ = -1, single_button_ = -1;
     int32_t holocron_ = -1, allegiance_ = -1;
-    std::vector<GalacticShellVisibility> shell_vis_;
     bool paused_ = false;
     // g_special_ability rows of the last build (canvas rectangles).
     int32_t special_ = -1;
