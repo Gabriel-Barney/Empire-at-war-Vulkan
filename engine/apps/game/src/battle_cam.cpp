@@ -1117,7 +1117,8 @@ float battle_cam_far_clip(bool space, float tactical_far) {
     return space ? std::max(10000.0f, tactical_far) : 10000.0f;
 }
 
-tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects, float margin) {
+tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects, float margin,
+                                         float previous_z) {
     const float pad = margin > 0.0f ? margin : 0.0f;
     const auto radius = [pad](const HullClearanceObject& obj) {
         if (!obj.drawable || obj.background || obj.hidden_or_inactive || !obj.combat_unit) return 0.0f;
@@ -1143,11 +1144,11 @@ tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const Hu
         if (!moved) return eye;
     }
     // Opposing normals can cycle forever. At fixed XY leave the overlapping spheres
-    // on the same side of the battle plane as the shot, independent of traversal order.
-    const float side = eye.z < 0.0f ? -1.0f : 1.0f;
-    float previous_z;
+    // on the previous frame's side so crossing Z=0 doesn't flip a trapped camera.
+    const float side = (previous_z != 0.0f ? previous_z : eye.z) < 0.0f ? -1.0f : 1.0f;
+    float pass_z;
     do {
-        previous_z = eye.z;
+        pass_z = eye.z;
         for (const auto& obj : objects) {
             const float r = radius(obj);
             const Vec3 delta = eye - obj.position;
@@ -1155,7 +1156,7 @@ tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const Hu
             if (h2 > delta.z * delta.z)
                 eye.z = obj.position.z + side * (std::sqrt(h2) + slack);
         }
-    } while (side * (eye.z - previous_z) > 0.0f);
+    } while (side * (eye.z - pass_z) > 0.0f);
     return eye;
 }
 

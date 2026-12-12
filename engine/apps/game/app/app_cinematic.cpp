@@ -539,6 +539,7 @@ void App::battle_cam_sync() {
         const sim::TacticalBattle* b = battle();
         cine_.cam_start = b ? b->frame() : 0;
         cine_.cam_clock = 0;
+        cine_.clearance_z = 0.0f;
         // #564 0x4ab780: the handheld noise restarts with each shot (every tracker cleared first), at shot clock 0.
         cine_.shake.reset();  // 0x4a7a90: every shot start clears the trackers
         if (const BattleCamShot& s = cine_.cam.shot(); s.handheld)
@@ -698,7 +699,8 @@ bool App::hardpoint_frame(const render::SnapshotObject& o, int32_t hp, const Obj
 
 // 0x49cd00 for the battle cam: the keyed eye / look on the framed object's drawn transform, the eye smoothing, the look
 // filter (#671), near / far 1 / 10000 (0x49b1a0). #571 0x49bdf0: the FOV from the shot's FOV keys or zoom trigger, F0 =
-// the tactical camera's FOV.
+// the tactical camera's FOV. [port] #1606: keep a longer XML far plane in space so
+// distant hulls stay visible across the sweep (tier 1, TR menu flyby).
 bool App::battle_cam_camera(ui::CameraParams& cp) {
     if (!cine_.cam.active()) return false;
     ObjectFrame f;
@@ -764,7 +766,8 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
                     .combat_unit = rv.has_combat_unit(obj.id),
                 });
             }
-            eye = clear_space_battle_cam_eye(eye, hulls);
+            eye = clear_space_battle_cam_eye(eye, hulls, 16.0f, cine_.clearance_z);
+            cine_.clearance_z = eye.z;
         }
     }
     const ui::Vec3 look = cine_.cam.filter_look(keyed_look, c);  // #671 0x4a96d0, after the smoothing

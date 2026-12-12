@@ -476,7 +476,8 @@ struct HullClearanceObject {
     bool hidden_or_inactive = false;  // dying | fog-hidden | corpse | contained
     bool combat_unit = false;
 };
-tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects, float margin = 16.0f);
+tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects,
+                                         float margin = 16.0f, float previous_z = 0.0f);
 float battle_cam_far_clip(bool space, float tactical_far);
 
 }  // namespace alamo::game

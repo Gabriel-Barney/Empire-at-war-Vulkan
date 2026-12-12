@@ -1600,6 +1600,9 @@ void test_space_hull_clearance() {
     auto overlap = with_ship;
     overlap.push_back(with_ship.back());
     overlap.back().position.x += 200.0f;
+    const V3 below = clear_space_battle_cam_eye({150.0f, 200.0f, -0.01f}, overlap);
+    const V3 above = clear_space_battle_cam_eye({150.0f, 200.0f, 0.01f}, overlap, 16.0f, below.z);
+    CHECK(below.z < 0.0f && near(below, above, 1.0f));
     for (int order = 0; order < 2; ++order) {
         for (float z : {-10.0f, 0.0f, 10.0f}) {
             const V3 clear = clear_space_battle_cam_eye({150.0f, 200.0f, z}, overlap);
