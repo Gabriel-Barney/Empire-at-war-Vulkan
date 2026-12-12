@@ -1607,6 +1607,18 @@ void GuiManager::draw_text(HudDrawList& dl, uint32_t layer, const GuiDialog& d, 
     }
     const float ax = align == TextAlign::Left ? r.min.x : align == TextAlign::Right ? r.max.x : 0.5f * (r.min.x + r.max.x);
     const float max_w = wrap ? r.width() : 0.0f;
+    // #1541: long campaign descriptions can run through the difficulty choices below the description panel.
+    if (wrap && d[i].id() == "IDC_CAMPAIGN_DESCRIPTION") {
+        const int32_t header = d.find("IDC_DIFFICULT_HEADER");
+        if (header >= 0 && d[static_cast<size_t>(header)].visible) {
+            const GuiRect next = d.control_rect(static_cast<size_t>(header));
+            const float available = r.max.y - next.max.y;
+            if (available > 0.0f && next.min.x < r.max.x && next.max.x > r.min.x) {
+                const float height = measure_text_block(*fonts_, canvas_, text, max_w, s).height;
+                if (height > available) s.scale *= available / height;
+            }
+        }
+    }
     float top = r.max.y;
     if (vcenter) {
         const TextBlock b = measure_text_block(*fonts_, canvas_, text, max_w, s);
@@ -1678,7 +1690,13 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 const std::string_view on = skin_->texture(dn, id, "Radio_On");
                 if (on != skin_->texture("", "", "Radio_On") && image(on).valid) {
                     const std::string_view k = c.checked ? "Radio_On" : (hot || focused) ? "Radio_Mouse_Over" : "Radio_Off";
-                    if (!quad(dl, layer, skin_->texture(dn, id, k), r)) quad(dl, layer, on, r);
+                    // #1541: Age of Legends keeps the wide difficulty skin but gives the radio a square beside
+                    // a separate label. Use the skin's standard radio there so the indicator stays visible.
+                    const Vec2f size = image(on).size;
+                    const bool compact = c.type == GuiGadgetType::RadioButton && c.text.empty() &&
+                                         c.def->w <= c.def->h && size.x > 2.0f * size.y;
+                    if (!(compact && quad(dl, layer, skin_->texture("", "", k), r)) &&
+                        !quad(dl, layer, skin_->texture(dn, id, k), r)) quad(dl, layer, on, r);
                     draw_text(dl, layer, d, i, c.text, r, TextAlign::Center, false, true, !c.enabled);
                     break;
                 }
