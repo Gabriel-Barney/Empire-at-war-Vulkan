@@ -207,6 +207,10 @@ BEGIN
     LISTBOX         IDC_W_LIST,10,100,200,100,WS_VSCROLL | WS_TABSTOP
     EDITTEXT        IDC_W_EDIT,220,10,60,16,ES_AUTOHSCROLL
     EDITTEXT        IDC_W_EDIT_FIXED,220,40,60,16
+    CONTROL         "",IDC_RADIO_CUSTOM_HARD,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE,220,100,25,25
+    CONTROL         "",IDC_RADIO_CUSTOM_EASY,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE,220,135,175,23
+    LTEXT           "",IDC_CAMPAIGN_DESCRIPTION,10,210,200,30
+    LTEXT           "",IDC_DIFFICULT_HEADER,10,250,200,20
 END
 
 IDD_TEST_CONTROLS DIALOGEX 0, 0, 400, 300
@@ -279,8 +283,11 @@ const char* kSkinXml = R"(<?xml version="1.0" encoding="utf-8"?>
       <Button_Right>i_dialogue_button_large_right.tga</Button_Right>
       <Button_Middle_Mouse_Over>i_dialogue_button_large_middle_mouse_over.tga</Button_Middle_Mouse_Over>
       <Check_On>i_dialogue_check_on.tga</Check_On>
+      <Radio_On>compact.tga</Radio_On>
     </Default>
     <!-- override -->
+    <IDC_RADIO_CUSTOM_HARD><Radio_On>wide.tga</Radio_On></IDC_RADIO_CUSTOM_HARD>
+    <IDC_RADIO_CUSTOM_EASY><Radio_On>wide.tga</Radio_On></IDC_RADIO_CUSTOM_EASY>
     <IDD_MAIN_MENU_DIALOG>
       <Frame_Top_Left>none</Frame_Top_Left>
       <Frame_Background>MenuBack_overlay_panel.tga</Frame_Background>
@@ -334,6 +341,8 @@ TextureAtlas gui_atlas() {
     a.add({"i_test_scroll_down_mouse_over.tga", 136, 0, 16, 16, true});
     a.add({"i_test_scroll_down_pressed.tga", 152, 0, 16, 16, true});
     a.add({"i_test_small_frame_left.tga", 168, 0, 2, 18, true});
+    a.add({"compact.tga", 176, 0, 16, 16, true});
+    a.add({"wide.tga", 70, 64, 175, 23, true});
     return a;
 }
 
@@ -876,6 +885,26 @@ void test_widgets_ui5() {
             if (e && q.page == kHudPageAtlas && std::fabs(q.uv0.x - static_cast<float>(e->x) / 256.0f) < 1e-4f) return true;
         return false;
     };
+    // #1541 Age of Legends uses a square radio with the same wide skin as the base campaign button.
+    env.click(*d, "IDC_RADIO_CUSTOM_HARD");
+    CHECK(d->get("IDC_RADIO_CUSTOM_HARD")->checked && has_tex("compact.tga", 0));
+    env.gui.resize(1280, 720);
+    CHECK(has_tex("compact.tga", 0));
+    d->set_text("IDC_CAMPAIGN_DESCRIPTION", U"First\nSecond\nThird\nFourth\nFifth\nSixth");
+    const auto header = d->control_rect(static_cast<size_t>(d->find("IDC_DIFFICULT_HEADER")));
+    const auto description = d->control_rect(static_cast<size_t>(d->find("IDC_CAMPAIGN_DESCRIPTION")));
+    HudDrawList staging;
+    env.gui.build(staging, env.now);
+    int glyphs = 0;
+    for (const HudQuad& q : staging.items(0, HudList::Text))
+        if (q.max.y <= description.max.y && q.min.x >= description.min.x && q.max.x <= description.max.x) {
+            CHECK(q.min.y >= header.max.y - 1.0f);
+            ++glyphs;
+        }
+    CHECK(glyphs > 0);
+    env.gui.resize(1024, 768);
+    env.click(*d, "IDC_RADIO_CUSTOM_EASY");
+    CHECK(d->get("IDC_RADIO_CUSTOM_EASY")->checked && has_tex("wide.tga", 0) && !has_tex("compact.tga", 0));
     env.frame(env.at(Env::mid(sb.down)), false);
     CHECK(has_tex("i_test_scroll_down_mouse_over.tga", 0) && !has_tex("i_test_scroll_down_pressed.tga", 0));
     env.frame(env.at(Env::mid(sb.down)), true);
