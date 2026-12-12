@@ -1,0 +1,81 @@
+// The Galactic HUD from a simulation without a renderer or game data.
+#include "alamo/game/galactic_hud_feed.hpp"
+
+#include <cstdio>
+
+using namespace alamo;
+using namespace alamo::galactic;
+
+#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
+
+int main() {
+    game::GameData data;
+    auto& rules = data.rules;
+    rules.factions.resize(3);
+    rules.factions[0].name = "Empire";
+    rules.factions[1].name = "Rebel";
+    for (size_t i = 0; i < 2; ++i) rules.factions[i].can_control_planets = rules.factions[i].is_playable = true;
+    rules.factions[2].name = "Neutral";
+    rules.factions[2].is_neutral = true;
+    rules.types.resize(4);
+    rules.types[0].kind = UnitKind::Planet;
+    rules.types[0].max_space_base = 3;
+    rules.types[0].ground_structure_slots = 4;
+    rules.types[1].kind = UnitKind::SpaceUnit;
+    rules.types[2].kind = UnitKind::StarBase;
+    rules.types[2].base_level = 1;
+    rules.types[3].kind = UnitKind::GroundUnit;
+    GalacticSetup setup;
+    for (const char* name : {"Home", "Away", "Far"}) {
+        const auto row = setup.map.planets.add(name);
+        setup.map.planets.flags[row] = kPlanetHasPlanetBehavior;
+        setup.planet_type.push_back(0);
+    }
+    setup.players.resize(3);
+    for (uint32_t i = 0; i < 3; ++i) setup.players[i].faction = i;
+    setup.players[0].human = true;
+    setup.forces = {{0, 0, 2}, {0, 0, 1}, {0, 0, 1}, {0, 0, 3}, {1, 1, 2}, {1, 1, 1}, {1, 2, 2}, {1, 2, 1}};
+    objects::IdCounter ids;
+    objects::ObjectStore store{objects::ModeKind::Galactic, objects::StoreKind::Primary, data.types, &ids};
+    SimRng rng{0x1234u};
+    GalacticSim sim{rules, store, rng};
+    std::vector<std::string> diag;
+    CHECK(sim.start(std::move(setup), &diag));
+    sim.reveal_all_planets();
+    VisibilityKey spy;
+    spy.object = 4242;
+    CHECK(sim.add_visibility_modifier(1, 0, spy, kVisMaximum, -1.0f));
+
+    std::vector<ui::HudTypeInfo> types(4);
+    types[1].icon_name = "ship";
+    types[3].icon_name = "trooper";
+    ui::TextDatabase text;
+    ui::HudConstants constants;
+    game::GalacticHudFeed feed(data, types, text, constants);
+    game::GalacticHudView view;
+    view.local_player = 0;
+    std::vector<game::GalacticHudPlanet> shown(3);
+    for (PlanetIndex i = 0; i < shown.size(); ++i) {
+        shown[i].row = i;
+        shown[i].id = store.id(sim.planets()[i].object);
+        shown[i].starbase_level = 1;
+    }
+    shown[2].fogged = true;
+    ui::GalacticHudFrame frame;
+    std::vector<ui::GalacticPlanetInfo> planets;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.planets.size() == 3);
+    const auto& home = planets[0];
+    CHECK(home.name == U"Home" && home.space_max == 3 && home.ground_max == 4);
+    CHECK(home.garrison_icon == "trooper");
+    CHECK(home.stacks.size() == 2);
+    CHECK(home.stacks[0].icon == "ship" && home.stacks[0].units == 2);
+    CHECK(home.stacks[1].icon == "trooper");
+    CHECK(!planets[1].fogged && planets[1].stacks.size() == 1);
+    CHECK(planets[1].stacks.front().icon == "ship");
+    CHECK(planets[2].fogged && planets[2].stacks.empty() && !planets[2].building);
+    view.selected_fleet = home.stacks[0].fleet;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(planets[0].stacks[0].selected);
+    return 0;
+}

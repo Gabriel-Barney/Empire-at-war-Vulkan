@@ -1694,7 +1694,7 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
             galactic_heroes_ = galactic_hero_entries(
                 *gs, local_player(),
                 [this](uint32_t t) { return type_icon(t); }, sel, 11,
-                [this](uint32_t t) { return type_ranking(t); });
+                [this](uint32_t t) { return galactic_feed_.type_ranking(t); });
             for (ui::HeroEntry& e : galactic_heroes_)
                 if (const objects::TypeIndex t = data_.types.resolve_name(e.type_name); t != objects::kNone) {
                     e.tooltip = type_label(data_, ui_.text, t);

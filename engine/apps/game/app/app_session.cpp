@@ -761,6 +761,7 @@ void App::session_started(const std::vector<std::string>& diag) {
     droid_row_colors_.clear();
     planet_map_open_ = false;  // the planet map and its marker cache start fresh per session
     planet_map_planet_ = 0;
+    galactic_feed_.reset();
     planet_map_markers_.clear();
     map_marker_sent_.clear();
     story_cursor_ = 0;
