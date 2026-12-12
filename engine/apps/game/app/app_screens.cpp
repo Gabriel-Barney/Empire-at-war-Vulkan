@@ -851,7 +851,7 @@ void App::galactic_screens() {
     std::vector<StoryMovie> movies;
     std::vector<StoryDialogMeta> meta;
     sync_story_scripts(*session_, data_, story_scripts_, story_loads_);  // GALACTIC_DIALOGS §2.8: scripts load with their plots
-    std::vector<ui::StoryDialogInfo> dialogs = new_story_dialogs(*session_, story_scripts_, ui_.text, story_cursor_, &movies, &meta);
+    std::vector<ui::StoryDialogInfo> dialogs = new_story_dialogs(*session_, story_scripts_, ui_.text, playback_.dialog_cursor(), &movies, &meta);
     bool offer = false;  // a random-plot offer opened (its talking head plays in the dialog's portrait)
     for (size_t k = 0; k < dialogs.size(); ++k) {
         ui::StoryDialogInfo& i = dialogs[k];

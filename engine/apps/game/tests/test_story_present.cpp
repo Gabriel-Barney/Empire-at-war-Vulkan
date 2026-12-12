@@ -13,6 +13,10 @@
 
 #include "alamo/data/xml.hpp"
 #include "alamo/game/story_present.hpp"
+#include "alamo/game/story_playback.hpp"
+#ifdef ALAMO_SIM_HAVE_STORY
+#include "alamo/lua/story_model.hpp"
+#endif
 #include "alamo/game/story_ui.hpp"
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/test/support.hpp"
@@ -728,6 +732,59 @@ void any_plot_test() {
 
 // #1385: a new game presents what its story fired before the host first looked (Tutorial_One's welcome hint, cinematic
 // mode and camera moves fire on the first story service); a loaded save starts after them.
+void playback_test() {
+    using Playback = game::StoryPlayback;
+    using Screen = Playback::Screen;
+    Playback p;
+    int session = 0;
+    CHECK(!p.mode(Screen::Galactic, 0, &session).clear_text);
+    CHECK(p.mode(Screen::BattleLoad, 1, &session).clear_text);
+    CHECK(!p.mode(Screen::Battle, 1, &session).clear_text);
+    const auto back = p.mode(Screen::Galactic, 1, &session);
+    CHECK(back.clear_text && back.unlock);
+    CHECK(p.next_event(3) && !p.next_event(3) && p.next_effect(3));
+    CHECK(p.first_gui_call(3) == 0 && p.first_gui_call(4) == 3 && p.first_gui_call(1) == 0);
+    p.reset_session();
+    CHECK(!p.mode(Screen::Battle, 1, &session).clear_text);  // restored text survives address reuse
+    CHECK(p.next_event(0) && p.next_effect(0));
+#ifdef ALAMO_SIM_HAVE_STORY
+    lua::StoryFired late, early, speech;
+    late.reward_type = early.reward_type = "DISABLE_RETREAT";
+    late.frame = 42;
+    early.frame = 11;
+    speech.reward_type = "SPEECH";
+    std::vector<lua::StoryFired> a{late, speech}, b{early};
+    Playback::Plot plots[] = {{a}, {b}};
+    lua::StoryModel model;
+    auto r = p.consume(plots, {a}, &model, 1, Playback::start(true, false));
+    CHECK(r.lasting.size() == 2 && r.lasting[0] == &b[0] && r.lasting[1] == &a[0]);
+    CHECK(r.galactic.empty() && r.tactical.size() == 2);
+    r = p.consume(plots, {a}, &model, 1, Playback::Start::Fresh);
+    CHECK(r.lasting.empty() && r.galactic.empty() && r.tactical.empty());
+    p.reset_session();
+    auto original = make();
+    feed_everything(original);
+    ByteWriter bytes;
+    original.write(bytes, 20.0);
+    ByteReader reader(bytes.bytes());
+    auto restored = make();
+    const auto start = Playback::start(true, restored.read(reader, 520.0));
+    CHECK(start == Playback::Start::Restored && reader.done());
+    CHECK(restored.retreat_disabled("REBEL") && !restored.lines().empty());
+    r = p.consume(plots, {a}, &model, 1, start);
+    CHECK(r.lasting.empty() && r.galactic.empty() && r.tactical.empty());
+    b.push_back(speech);
+    plots[1] = {b};
+    r = p.consume(plots, {a}, &model, 1, Playback::Start::Fresh);
+    CHECK(r.galactic.size() == 1 && r.galactic[0] == &b.back() && r.tactical.empty());
+    r = p.consume(plots, {a}, &model, 2, Playback::Start::Fresh);
+    CHECK(r.stop_advisor && r.tactical.size() == 2);
+    CHECK(p.consume(plots, {}, nullptr, 2, Playback::Start::Fresh).stop_advisor);
+    p.reset_session();
+    CHECK(p.consume(plots, {}, nullptr, 0, Playback::Start::Fresh).galactic.size() == 4);
+#endif
+}
+
 void first_reward_test() {
     CHECK(game::story_first_reward(false, 0) == 0);
     CHECK(game::story_first_reward(false, 34) == 0);   // new game: all 34 opening rewards are presented
@@ -792,6 +849,7 @@ int main() {
     text_layout_test();  // #1053
     cinematic_text_test();  // #1105
     any_plot_test();        // #1044
+    playback_test();
     first_reward_test();    // #1385
     holocron_auto_open_test();  // #1528
     return alamo::test::report("alamo_game_story_present_tests");
