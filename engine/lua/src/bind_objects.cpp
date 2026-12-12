@@ -778,7 +778,8 @@ enum class SpawnFacing : uint8_t {
 // location becomes the container (fleet / planet). Facing: see SpawnFacing (an object location lends only its
 // position unless `how` is Location). Company members share the container's facing.
 ObjectHandle spawn(Call& c, TypeIndex type, int32_t owner, Vec3 pos, ObjectHandle location, bool company,
-                   SpawnFacing how = SpawnFacing::Location, Vec3 facing = Vec3{1.0f, 0.0f, 0.0f}) {
+                   SpawnFacing how = SpawnFacing::Location, Vec3 facing = Vec3{1.0f, 0.0f, 0.0f},
+                   ScriptSpawn single = ScriptSpawn::Unit) {
     objects::ObjectStore* st = store(c);
     objects::SpawnParams sp;
     sp.type = type;
@@ -799,9 +800,9 @@ ObjectHandle spawn(Call& c, TypeIndex type, int32_t owner, Vec3 pos, ObjectHandl
     // movement) creates them through ObjectBridge::spawn (ScriptSpawn::Unit); unset (every host before q6): the store alone.
     const ObjectBridge* b = bridge(c);
     if (company && !sp.container && b && b->spawn_facing) sp.facing = b->spawn_facing(pos);  // Spawn_Unit (§10.4 step 2)
-    auto create = [&](const objects::SpawnParams& p) {
+    auto create = [&](const objects::SpawnParams& p, ScriptSpawn kind) {
         if (b && b->spawn) {
-            const ObjectHandle made = b->spawn(p, ScriptSpawn::Unit);
+            const ObjectHandle made = b->spawn(p, kind);
             if (made) return made;
         }
         if (b && b->battle_lifecycle) return ObjectHandle{};  // the battle refused; no bare store object
@@ -812,7 +813,7 @@ ObjectHandle spawn(Call& c, TypeIndex type, int32_t owner, Vec3 pos, ObjectHandl
         const ObjectHandle made = b->spawn(sp, ScriptSpawn::Company);
         if (made || b->battle_lifecycle) return made;  // a battle's refusal is final
     }
-    const ObjectHandle h = create(sp);
+    const ObjectHandle h = create(sp, single);
     if (!h) return h;
     if (company && types(c)) {
         for (const TypeIndex m : types(c)->get_type_refs(type, objects::tags::Company_Units)) {
@@ -820,7 +821,7 @@ ObjectHandle spawn(Call& c, TypeIndex type, int32_t owner, Vec3 pos, ObjectHandl
             objects::SpawnParams ms = sp;
             ms.type = m;
             ms.container = h;
-            create(ms);
+            create(ms, ScriptSpawn::Unit);
         }
     }
     return h;
@@ -1150,7 +1151,7 @@ int g_spawn_unit(Call& c) {
     if (!h) {
         // Tactical: toward the world origin; the galactic branch is a different path (location facing).
         const SpawnFacing how = store(c)->mode() != objects::ModeKind::Galactic ? SpawnFacing::Origin : SpawnFacing::Location;
-        h = spawn(c, static_cast<TypeIndex>(t->value), p->id, pos, loc, true, how);
+        h = spawn(c, static_cast<TypeIndex>(t->value), p->id, pos, loc, true, how, {}, ScriptSpawn::PlacedUnit);
     }
     detail::push_object(c.L, *c.vm, h);
     lua_rawseti(c.L, -2, 1);

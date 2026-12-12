@@ -16,6 +16,7 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
 #ifdef ALAMO_SIM_HAVE_ANIM
@@ -392,7 +393,7 @@ void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
     oi_add_ability_types();  // the new types' DEPLOY_TROOPERS / special spawn / Destruction_Survivors types
 }
 
-objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const objects::SpawnParams& p) {
+objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const objects::SpawnParams& p, bool find_space) {
     if (p.container || p.attach_parent) {
         const objects::ObjectHandle h = mode.spawn(p);
         SpawnAdopt how;
@@ -403,8 +404,18 @@ objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const obj
     }
     const uint32_t t = static_cast<uint32_t>(p.type);
     script_add_types(std::span<const uint32_t>(&t, 1));  // a real battle unit, not a prop
+    // [port] #1605 tier 1: a demo's SpawnList can issue several Spawn_Unit calls on one marker. Search
+    // against earlier spawns before registering the ship with movement, combat and the trees.
+    Vec3 pos = p.position;
+    if (find_space && space_demo() &&
+        catalog_->types().has_behavior(p.type, objects::BehaviorSet::Union, objects::beh::Locomotor)) {
+        std::vector<Vec3> spots;
+        const float yaw = dmath::atan2(p.facing.y, p.facing.x) * (180.0f / dmath::kPiF);
+        script_member_spots(mode, std::span<const uint32_t>(&t, 1), pos, yaw, spots);
+        pos = spots.front();
+    }
     // l1_props: a type the tables could not take (no tables) still joins the L1 systems
-    const objects::ObjectId id = oi_spawn_unit(mode, static_cast<int32_t>(p.type), p.position, p.facing, p.owner, true);
+    const objects::ObjectId id = oi_spawn_unit(mode, static_cast<int32_t>(p.type), pos, p.facing, p.owner, true);
     return id != objects::kNoObjectId ? mode.primary().find(id) : objects::ObjectHandle{};
 }
 
@@ -597,9 +608,22 @@ void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<con
             local = {-hx, -hy, hx, hy};
         }
         float qx = 0.0f, qy = 0.0f;
-        if (!find_free_placement(at.x, at.y, local, blockers, 2500.0f, qx, qy, yaw_deg - 45.0f, accept)) {
-            qx = at.x;  // none: (0, 0, 0), replaced by the given point
+        auto place = [&] { return find_free_placement(at.x, at.y, local, blockers, 2500.0f, qx, qy, yaw_deg - 45.0f, accept); };
+        if (!place()) {
+            // [port] #1605: Bilbringi's crowded markers exhaust the search for an unscaled model.
+            // Retry single demo ships with the scaled, facing-dependent bounds used by the blockers.
+            qx = at.x;
             qy = at.y;
+            mv::AvoidObstacle ship{};
+            if (space_demo() && members.size() == 1) ship.model = catalog_->avoid_model(t, true);
+            if (ship.model) {
+                ship.scale = types.scale_factor(t);
+                dmath::sincos(yaw_deg * (dmath::kPiF / 180.0f), ship.facing.y, ship.facing.x);
+                mv::avoid_place(ship);
+                local = {ship.box_c.x - ship.box_h.x, ship.box_c.y - ship.box_h.y,
+                         ship.box_c.x + ship.box_h.x, ship.box_c.y + ship.box_h.y};
+                place();
+            }
         }
         const float z = (!space_ && map_.terrain.present) ? map_.terrain.sample_height(qx, qy) : at.z;
         out.push_back(Vec3{qx, qy, z});

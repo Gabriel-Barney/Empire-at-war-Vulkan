@@ -2848,6 +2848,14 @@ cmd::RejectReason BattleAi::execute(uint8_t player, const cmd::EventData& ev) {
     return execute_live(player, ev);
 }
 
+cmd::RejectReason BattleAi::script_attack_move(uint8_t player, const cmd::EventData& ev) {
+    if (ev.type() != cmd::EventType::PortExtension ||
+        ev.u("subtype") != lua::kLuaOrderSubtype + static_cast<uint16_t>(lua::LuaOrder::AttackMove))
+        return cmd::RejectReason::Unhandled;
+    lane_sync();
+    return execute_live(player, ev);
+}
+
 cmd::RejectReason BattleAi::execute_live(uint8_t player, const cmd::EventData& ev) {
     const cmd::RejectReason r = execute_order(player, ev);
     if (r == cmd::RejectReason::None) order_signals(player, ev);

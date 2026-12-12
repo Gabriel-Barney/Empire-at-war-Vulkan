@@ -244,15 +244,16 @@ struct ReinforceState {
 };
 
 // #825: what a binding creates through ObjectBridge::spawn.
-//   Unit     Spawn_Unit / Create_Generic_Object (q6, OBJECT_SCRIPTS §6.1 step 3: the unit and each Company_Units member).
+//   Unit     Create_Generic_Object and individual company members at an exact position.
 //            Null: fall back to ObjectStore::create (refused with battle_lifecycle).
+//   PlacedUnit  Spawn_Unit of a single type, which can search for a free spot around the requested point.
 //   Company  Spawn_Unit of a company type when the host lays out companies itself (a battle: members as battle units plus
 //            their TEAM containers). Returns the object Spawn_Unit hands to Lua; null = not handled.
 //   Effect   an effect object a binding creates for presentation (Highlight's Object_Highlight; the L1 systems only,
 //            never a battle unit). Used only with battle_lifecycle.
 //   Script   a script object of the L1 systems (Spawn_Special_Weapon, Build's under-construction object): as Effect, but
 //            not behind the battle's lifecycle gate (the AI lane refuses it on its own, counted).
-enum class ScriptSpawn : uint8_t { Unit, Company, Effect, Script };
+enum class ScriptSpawn : uint8_t { Unit, Company, Effect, Script, PlacedUnit };
 
 class ObjectBridge {
 public:

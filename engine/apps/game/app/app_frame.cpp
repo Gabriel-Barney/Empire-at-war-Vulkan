@@ -157,7 +157,8 @@ bool App::render_frame() {
         ft_.world_render += static_cast<float>(ms_since(wr0));
     } else if (battle_view) {
         const auto prep0 = Clock::now();
-        bview_.prepare(gpu_, render_alpha());
+        cine_.render_alpha = render_alpha();
+        bview_.prepare(gpu_, cine_.render_alpha);
         ft_.prepare += static_cast<float>(ms_since(prep0));
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);
