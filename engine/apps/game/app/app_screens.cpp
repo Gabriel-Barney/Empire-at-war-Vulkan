@@ -461,6 +461,7 @@ std::u32string App::faction_label(int32_t player) const {
 }
 
 void App::screen_line(std::u32string text, ui::Rgba8 color) {
+    if (text.empty()) return;
     std::printf("screen text: %s\n", utf8_of(text).c_str());
     ++screen_line_count_;
     screen_lines_.push_back({std::move(text), color, now_s_});
@@ -579,25 +580,20 @@ void App::delete_saved_game(const std::string& name) {
     ui_.front.refresh_saves();
 }
 
-// GALACTIC_DIALOGS §3.1 / BATTLE_TRANSITIONS §4.1 step 4: an auto-resolved conflict (log how = 1) the local player took
-// part in, or at a planet whose fleets it can see [port: PlanetInfo::FleetPresence], posts the red result line
-// TEXT_AR_{SPACE,LAND}_{WIN,LOSS}_{MAJOR,REGULAR,MINOR} (##0 = the viewpoint's faction, ##1 = planet, ##2 = its recorded
-// losses; viewpoint = the local player, else the winner) and TEXT_AR_HERO_LOSS per dead named hero [port: known for the
-// local player's own auto-resolve only]. The battle-end screen follows the local player's Auto-Resolve choice (never an
-// overrun or an AI battle, which are not asked).
+// #1615: report local losses and keep the player's requested battle results. A conquest is reported
+// separately by the story's owner-change listener, including after an AI battle.
 void App::auto_resolve_result(const galactic::GalacticSim& g, const galactic::ConflictLogEntry& e) {
     const int32_t me = local_player();
     const bool involved = e.attacker == me || e.defender == me;
     const bool chosen = transition_.auto_result(e.planet, involved);
-    if (!involved && !g.can_see_planet_info(me, e.planet, galactic::GalacticSim::PlanetInfo::FleetPresence)) return;
-    const int32_t view = involved ? me : e.winner;
-    const bool view_attacker = view == e.attacker;
+    if (!involved) return;
+    const bool view_attacker = me == e.attacker;
     const uint32_t n_own = view_attacker ? e.attacker_losses : e.defender_losses;
     const uint32_t n_other = view_attacker ? e.defender_losses : e.attacker_losses;
     const bool land = e.kind == galactic::ConflictKind::Land;
-    const bool win = e.winner == view;
+    const bool win = e.winner == me;
     const std::u32string planet = planet_label(data_, ui_.text, g, e.planet);
-    screen_line(ui::auto_resolve_text(&ui_.text, !land, win, ar_result_magnitude(win, n_own, n_other), faction_label(view), planet, n_own),
+    screen_line(ui::auto_resolve_text(&ui_.text, !land, win, ar_result_magnitude(win, n_own, n_other), faction_label(me), planet, n_own),
                 ui::kAutoResolveTextColor);
     if (chosen)
         for (const BattleTransition::AutoUnit& u : transition_.auto_units)

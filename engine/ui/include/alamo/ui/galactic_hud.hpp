@@ -287,8 +287,7 @@ struct GalacticScreenText {
     uint8_t alpha = 255;
 };
 inline constexpr Rgba8 kAutoResolveTextColor{255, 24, 39, 255};
-// GALACTIC_DIALOGS §3.1: the auto-resolve result line. space / win / magnitude (0 major, 1 regular, 2 minor) pick
-// TEXT_AR_{SPACE,LAND}_{WIN,LOSS}_{MAJOR,REGULAR,MINOR}; ##0 = faction name, ##1 = planet, ##2 = own losses.
+// Auto-resolve loss notice (0 major, 1 regular, 2 minor). Wins leave the news to ownership-change stories.
 std::u32string auto_resolve_text(const TextDatabase* text, bool space, bool win, int32_t magnitude,
                                  std::u32string_view faction, std::u32string_view planet, int64_t losses);
 // TEXT_AR_HERO_LOSS "##0 defeated at ##1" per dead named hero.

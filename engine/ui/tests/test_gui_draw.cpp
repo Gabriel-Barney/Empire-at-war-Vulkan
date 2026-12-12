@@ -1084,7 +1084,7 @@ void test_real(Gpu& g, [[maybe_unused]] const std::string& src_dir) {
             pf.battle.right = {"i_button_victory_class.tga", 21, -1};
             const ui::GalacticScreenText lines[2] = {
                 {U"The mission holocron has been updated.", ui::Rgba8{255, 255, 255, 255}, 255},
-                {ui::auto_resolve_text(&text, true, true, 2, U"Empire", pf.battle.planet, 4), ui::kAutoResolveTextColor, 255}};
+                {ui::auto_resolve_text(&text, true, false, 2, U"Empire", pf.battle.planet, 4), ui::kAutoResolveTextColor, 255}};
             pf.screen_text = lines;
             hud.build(pf);
             for (const ui::GalacticShellVisibility& v : hud.shell_visibility()) shells.set_visible(v.component, v.visible);

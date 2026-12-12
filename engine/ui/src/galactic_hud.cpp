@@ -1910,16 +1910,17 @@ std::u32string GalacticHud::text_or(const char* key, std::u32string_view fallbac
 
 std::u32string auto_resolve_text(const TextDatabase* text, bool space, bool win, int32_t magnitude, std::u32string_view faction,
                                  std::u32string_view planet, int64_t losses) {
+    if (win) return {};  // #1615: ownership-change stories supply conquest news, a battle win alone does not.
     static const char* const kMag[3] = {"MAJOR", "REGULAR", "MINOR"};
     const int32_t m = std::clamp(magnitude, 0, 2);
     char key[48];
-    std::snprintf(key, sizeof key, "TEXT_AR_%s_%s_%s", space ? "SPACE" : "LAND", win ? "WIN" : "LOSS", kMag[m]);
+    std::snprintf(key, sizeof key, "TEXT_AR_%s_LOSS_%s", space ? "SPACE" : "LAND", kMag[m]);
     // [port-text-begin: the English stand-in of the TEXT_AR_* line when the table lacks it]
     static const char32_t* const kMagText[3] = {U"major", U"", U"minor"};
     std::u32string fb = U"##0 ";
     if (*kMagText[m]) fb += std::u32string(kMagText[m]) + U" ";
     fb += space ? U"space " : U"land ";
-    fb += win ? U"victory at ##1. " : U"defeat at ##1. ";
+    fb += U"defeat at ##1. ";
     fb += space ? U"Ships lost: ##2" : U"Units lost: ##2";
     // [port-text-end]
     std::u32string s = text_or_port(text, key, fb);

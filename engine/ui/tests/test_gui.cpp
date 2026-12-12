@@ -2231,8 +2231,11 @@ void test_galactic_dialogs() {
     }
     // §2.1 / §3.1 screen text and the auto-resolve result line.
     {
-        const std::u32string ar = auto_resolve_text(&td, true, true, 2, U"Empire", U"Kuat", 4);
-        CHECK(ar == U"Empire minor space victory at Kuat. Ships lost: 4");
+        for (bool space : {false, true})
+            for (int32_t magnitude : {0, 1, 2})
+                CHECK(auto_resolve_text(&td, space, true, magnitude, U"Empire", U"Kuat", 4).empty());
+        const std::u32string ar = auto_resolve_text(&td, true, false, 2, U"Empire", U"Kuat", 4);
+        CHECK(ar == U"Empire minor space defeat at Kuat. Ships lost: 4");
         CHECK(auto_resolve_hero_loss_text(&td, U"Boba Fett", U"Kuat") == U"Boba Fett defeated at Kuat");
         CHECK(auto_resolve_text(nullptr, false, false, 0, U"Rebels", U"Kuat", 9) == U"Rebels major land defeat at Kuat. Units lost: 9");
         const GalacticScreenText lines[2] = {{U"The mission holocron has been updated.", Rgba8{255, 255, 255, 255}, 255},
