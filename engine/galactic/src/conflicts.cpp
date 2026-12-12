@@ -991,11 +991,16 @@ void ConflictManager::battle_loss(ObjectHandle h, PlanetIndex planet, bool tacti
     else sim_->destroy_object_auto_resolve(h);
 }
 
-void ConflictManager::auto_finish(const ConflictInfo& head) {
+void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& report_loss) {
     const AutoResolveResult& r = last_ar_;
     const bool space = head.kind == ConflictKind::Space;
     const PlanetIndex planet = head.planet;
     ConflictLogEntry e = log_entry(head, 1);
+    // Record the type before destruction or starbase replacement invalidates the handle.
+    const auto record_loss = [&](int32_t owner, ObjectHandle h) {
+        (owner == head.attacker ? e.attacker_losses : e.defender_losses)++;
+        if (report_loss) report_loss(owner, static_cast<uint32_t>(sim_->store().type(h)));
+    };
     e.winner = r.winner;
     e.loser = r.loser;
     e.retreating = r.retreating;
@@ -1020,7 +1025,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head) {
                 for (ObjectHandle s : sim_->planets()[planet].structures)
                     if (sim_->store().alive(s) && sim_->store().owner(s) == ar_in_.combatants[i].owner) cut.push_back(s);
                 for (ObjectHandle s : cut) {
-                    ++e.defender_losses;
+                    record_loss(head.defender, s);
                     if (ar_in_.from_tactical) sim_->destroy_object(s);
                     else sim_->destroy_object_auto_resolve(s);
                 }
@@ -1028,7 +1033,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head) {
             continue;
         }
         if (!r.survives[i]) {
-            (ar_in_.combatants[i].owner == head.attacker ? e.attacker_losses : e.defender_losses)++;
+            record_loss(ar_in_.combatants[i].owner, h);
             if (is_starbase) {
                 sim_->replace_starbase(planet, kNoIndex);
             } else {
@@ -1047,7 +1052,7 @@ void ConflictManager::auto_finish(const ConflictInfo& head) {
     // survival-roll kills above count 1 each and every cargo unit killed by the transport roll counts 1 here.
     for (size_t i = 0; i < ar_cargo_.size(); ++i)
         if (!r.cargo_survives[i]) {
-            (ar_in_.cargo[i].owner == head.attacker ? e.attacker_losses : e.defender_losses)++;
+            record_loss(ar_in_.cargo[i].owner, ar_cargo_[i]);
             battle_loss(ar_cargo_[i], planet, ar_in_.from_tactical);  // mcx4 t05
         }
     // AI_GALACTIC_TOKENS §9.4: a land auto-resolve keeps only the winner's persisted built objects (0x60b930; on an attacker
@@ -1664,7 +1669,7 @@ bool ConflictManager::set_retreating(int32_t player) {
     return true;
 }
 
-int32_t ConflictManager::resolve_battle(const BattleResult& so_far) {
+int32_t ConflictManager::resolve_battle(const BattleResult& so_far, const ReportLoss& report_loss) {
     if (state_ != ConflictState::InBattle || queue(active_).empty()) return kNoPlayer;
     const ConflictInfo head = queue(active_).front();
     const auto& store = sim_->store();
@@ -1684,7 +1689,7 @@ int32_t ConflictManager::resolve_battle(const BattleResult& so_far) {
     ar_in_.retreating = retreating_;
     last_ar_ = auto_resolve(ar_in_, rules_->contrast, rules_->auto_resolve, *rng_);
     const int32_t winner = last_ar_.valid ? last_ar_.winner : head.defender;  // [port] no two sides: the defender holds
-    auto_finish(head);
+    auto_finish(head, report_loss);
     return winner;
 }
 // --- end P4 sim ---

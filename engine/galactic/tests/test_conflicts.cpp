@@ -1317,7 +1317,11 @@ void test_p4_resolve_battle() {
     BattleResult so_far;
     so_far.destroyed = {got.forces[0].start[1]};  // the defender's corvette died in the battle
     w.sim.set_emit_events(true);
-    const int32_t winner = w.cm->resolve_battle(so_far);
+    // #1492: zero budgets force the losing frigate to die. The winner keeps its weakest unit.
+    w.crules.auto_resolve.tactical_multiplier = 0.0f;
+    std::vector<std::pair<int32_t, uint32_t>> reported;
+    const int32_t winner = w.cm->resolve_battle(so_far, [&](int32_t owner, uint32_t type) { reported.emplace_back(owner, type); });
+    CHECK(reported.size() == 1 && reported[0].second == tFrigate && reported[0].first == (winner == pEmpire ? pUnder : pEmpire));
     // ref5 t02 (battle_loss): the tactical Auto-resolve button decides in tactical mode, so every loss, the battle's own and
     // the roll's, takes the "hero defeated" path (ObjectDestroyed value 0: STORY_DEFEAT_HERO stays), never the galactic
     // auto-resolve's (value 1).
@@ -1344,6 +1348,7 @@ void test_p4_resolve_battle() {
     BattleResult so_far2;
     if (got2.forces.size() == 2 && got2.forces[0].start.size() >= 2) so_far2.destroyed = {got2.forces[0].start[1]};
     v.sim.set_emit_events(true);
+    v.crules.auto_resolve.tactical_multiplier = 0.0f;
     CHECK(v.cm->resolve_battle(so_far2) == winner && v.digest() == w.digest());
 }
 
