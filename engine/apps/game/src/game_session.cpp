@@ -160,7 +160,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
             return fail("skirmish map " + spec_.skirmish_map + ": " + err);
         spec_.skirmish.land = !skirmish_map_.is_space();  // the map decides: space battle or land invasion
         map_planet_ = skirmish_map_.info.present ? skirmish_map_.info.planet_name : std::string();  // #1055: mini 09
-        if (spec_.attract && spec_.skirmish.land) return fail("attract demo: " + spec_.skirmish_map + " is not a space map");
         SkirmishSetup sk = spec_.skirmish;
         // a slot faction the data does not have falls back to the first playable one (resolve_skirmish_factions).
         if (diag) {
@@ -195,7 +194,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
             }
             for (galactic::PlayerSetup& p : setup_.players) p.credits = static_cast<float>(std::max(0, spec_.skirmish_options.credits));
         }
-        // GALAXY_MAP_PRESENTATION §6: the attract demo is a plain tactical space battle on the map. The map's object owners
+        // GALAXY_MAP_PRESENTATION §6: the attract demo is a plain tactical battle on the map. The map's object owners
         // are player indices in faction order (Factions.xml then Expansion_Factions.xml: Rebel 0, Empire 1, ..., Neutral 3,
         // Underworld 6), so every faction becomes the player of its index; AI on the Rebel and Underworld players (0x22f10's
         // players 0 and 6), no human (player 0 stays the viewpoint), no starting forces: every unit comes from the map. The
@@ -494,7 +493,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     replay_ = replay != nullptr;
     // Land skirmish: the human's ground units board its fleet at the start (GalacticSim's direct operation, part of the
     // session setup like the starting forces, so a replay does the same).
-    if (spec_.kind == SessionKind::Skirmish && spec_.skirmish.land && !skirmish_map_battle()) {
+    if (spec_.kind == SessionKind::Skirmish && spec_.skirmish.land && !spec_.attract && !skirmish_map_battle()) {
         std::vector<objects::ObjectHandle> ground;
         for (const objects::ObjectHandle u : gs->planets()[kSkirmishHumanPlanet].surface)
             if (gs->store().alive(u) && gs->store().owner(u) == local_player_) ground.push_back(u);
@@ -537,7 +536,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     // demo has no human to issue it - the hop is a direct GalacticSim operation of the setup (a replay does the same).
     if (spec_.kind == SessionKind::Skirmish && spec_.attract) {
         galactic::BattleRequest r;
-        r.info.kind = galactic::ConflictKind::Space;
+        r.info.kind = spec_.skirmish.land ? galactic::ConflictKind::Land : galactic::ConflictKind::Space;
         r.info.planet = kSkirmishBattlePlanet;
         r.info.attacker = static_cast<int32_t>(attract_sides_[0]);
         r.info.defender = static_cast<int32_t>(attract_sides_[1]);

@@ -56,10 +56,10 @@ bool App::attract_step(const ui::InputFrame& raw) {
     return false;
 }
 
-// The demo session (0x22f10): a space skirmish with no human - the players of faction indices 0 and 6 (FoC: Rebel /
+// The demo session (0x22f10): a land or space battle with no human - the players of faction indices 0 and 6 (FoC: Rebel /
 // BasicRebel and Underworld / AI_Player_Underworld; GameSession picks them) - on the controller's map. EaW .rec entries (Gabriel 2026-10-28): the recording is not replayed;
 // its header names the map ([port] scan, attract_rec_map) and the same live demo runs there; no map path -> the entry is
-// skipped with a warning. [port] fallback: the first space skirmish map when the entry does not load as a space map.
+// skipped with a warning. [port] fallback: the first space skirmish map when the configured demo cannot start.
 bool App::start_attract_map() {
     SessionChoice c;  // make_session_spec's Attract kind (seed + start count, frames past the cycle, no end hold)
     c.kind = GameKind::Attract;
