@@ -36,6 +36,20 @@ Gabriel, 2026-10-27 to 2026-10-29.
   compatibility goal is in `docs/MODS.md`.
 - RenderDoc is out of scope (its failed runs are not fixed); GPU captures use apitrace.
 
+## Live play and battle saves
+
+Codex, under Gabriel's delegated decision for #1516, 2026-12-11.
+
+The game chooses its simulation settings at launch (#1498). Live play enables space steering, parallel combat with
+per-unit random streams, and tactical AI amortization when tactical AI is available. Smoke scripts and benchmark
+runs leave all three off. Steering changes how ships navigate. Parallel combat and spreading AI work across ticks
+reduce the work on the critical path during play. Scripted runs keep their existing comparison baseline.
+
+Keep the host's settings on load (#1515). Accept saves across modes without changing the save format. This keeps
+existing saves usable and lets a benchmark apply the same rules to every input. A cross-mode load can change
+the course of a battle on the next tick. For an exact continuation, use the same modes as the writer.
+See `docs/SIMULATION.md` "Battle save comparisons".
+
 ## Multiplayer code removed
 
 Gabriel, 2026-10-29 (scope) and 2026-11-07 (CU7, removal).
