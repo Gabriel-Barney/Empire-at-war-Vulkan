@@ -2005,14 +2005,13 @@ void GalacticSim::depart_hop(uint32_t fleet, PlanetIndex from, PlanetIndex to, b
         ev.other_planet = to;
         emit(ev);
     }
+    if (leave_orbit) remove_from_orbit(from, fleet);
+    f.planet = kInvalidPlanet;
     if (leave_orbit) {
-        remove_from_orbit(from, fleet);
-        f.planet = kInvalidPlanet;
         // The origin's production is re-evaluated with its current levels (0x4358c0) [H].
         reevaluate_queue(from, kGroundQueue, ground_base_level(from));
         reevaluate_queue(from, kSpaceQueue, planets_[from].starbase_level);
     }
-    f.planet = kInvalidPlanet;
 }
 
 void GalacticSim::service_fleet(uint32_t fleet) {

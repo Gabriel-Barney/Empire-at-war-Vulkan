@@ -624,10 +624,18 @@ void test_fleets() {
     }
     {   // Inaccessible planet: turn back to the previous hop and stop there.
         World w({{pEmpire, rA, tFrigate}});
+        w.sim.set_emit_events(true);
         w.sim.set_hidden(rC, true);
         const uint32_t f = w.fleet(rA, pEmpire);
         CHECK(w.sim.move_fleet_path(pEmpire, f, std::vector<PlanetIndex>{rA, rB, rC}) == RejectReason::None);
-        for (int i = 0; i < 2000 && w.fl(f).moving; ++i) w.run(1);
+        for (int i = 0; i < 2000 && w.fl(f).moving; ++i) {
+            CHECK(w.fl(f).planet == kInvalidPlanet);
+            w.run(1);
+        }
+        const auto& events = w.sim.events();
+        CHECK(std::count_if(events.begin(), events.end(), [](const GalacticEvent& e) {
+            return e.kind == GalacticEventKind::FleetBounced && e.planet == rC && e.other_planet == rB;
+        }) == 1);
         CHECK(w.fl(f).planet == rB && !w.fl(f).moving);
         CHECK(w.sim.move_fleet_path(pEmpire, f, std::vector<PlanetIndex>{rB, rE}) == RejectReason::InvalidTarget);
     }
@@ -819,6 +827,30 @@ void test_cancel_voicing() {
     }
     std::printf("  cancel voicing: %u voiced, %u silent\n", voiced, silent);
     CHECK(voiced == 1 && silent == 3);
+}
+
+void test_departure_queues() {
+    World w({{pEmpire, rA, tSB1}, {pEmpire, rA, tBarracks}, {pEmpire, rA, tFrigate}});
+    auto& s = w.sim;
+    for (auto type : {tInfantry, tBarracks, tFrigate, tCorvette})
+        CHECK(s.enqueue(pEmpire, rA, type) == RejectReason::None);
+    w.run(5);
+    s.lock_type(pEmpire, tInfantry, true);
+    s.lock_type(pEmpire, tFrigate, true);
+    s.set_emit_events(true);
+    const auto f = w.fleet(rA, pEmpire);
+    CHECK(s.move_fleet(pEmpire, f, rB) == RejectReason::None);
+    CHECK(w.fl(f).moving && w.fl(f).planet == kInvalidPlanet && w.planet(rA).orbit.empty());
+    const auto& events = s.events();
+    CHECK(events.size() == 3);
+    if (events.size() != 3) return;
+    CHECK(events[0].kind == GalacticEventKind::FleetDeparted && events[0].fleet == f);
+    for (auto q : {kGroundQueue, kSpaceQueue}) {
+        const auto& e = events[1u + q];
+        CHECK(e.kind == GalacticEventKind::ProductionCanceled && e.value == static_cast<int32_t>(q) && !cancel_voiced(e));
+        const auto& queue = w.planet(rA).queue[q];
+        CHECK(queue.size() == 1 && queue.front().start == s.frame());
+    }
 }
 
 void test_event_stream() {
@@ -3898,6 +3930,7 @@ int main(int argc, char** argv) {
         test_ownership();
         test_residual_influence();  // gal1 t01
         test_event_stream();
+        test_departure_queues();
         test_cancel_voicing();  // #67 t04
         test_a2_income_hook();
         test_a2_production_queries();
