@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "alamo/test/engagement_fns.hpp"
+#include "alamo/core/bytes.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
@@ -2594,6 +2595,66 @@ static void test_space_special_submit() {
     }
 }
 
+static void test_space_arrival() {
+    for (bool steering : {false, true}) {
+        const auto arrive = [steering](float facing, float rate, float expected) {
+            MovementConfig cfg;
+            cfg.mode = MoveMode::Space;
+            cfg.space_steering = steering;
+            MovementSystem sys(cfg);
+            sys.space().set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
+            UnitDesc ship;
+            ship.id = 1;
+            ship.max_speed = 4.0f;
+            ship.turn_rate = rate;
+            ship.radius = 50.0f;
+            ship.space_layer = kLayerFrigate;
+            ship.space_layer_type = 0;
+            CHECK(sys.add_unit(ship));
+            SimRng rng(3);
+            MoveOrder m;
+            m.units = {1};
+            m.destination = {400.0f, 0.0f};
+            m.facing_deg = facing;
+            // The playback planner normally incorporates facing into the path. Threat mode leaves
+            // the final turn to arrival. Steering has a straight approach without a threat route.
+            if (!steering) m.threat_threshold = 1.0f;
+            sys.move(m, rng, 0);
+            const uint32_t stop = steering ? 82u : 84u;  // ticks through the last flight frame
+            for (uint32_t i = 0; i < stop; ++i) sys.tick(i, rng, serial_for);
+            CHECK(sys.view(1).speed == 0.0f && sys.view(1).yaw == 0.0f);
+            ByteWriter save;
+            sys.write(save);
+            MovementSystem resumed(cfg);
+            ByteReader reader(save.bytes());
+            CHECK(resumed.read(reader) && reader.done());
+            SimRng copy = rng;
+            uint32_t f = stop;
+            do {
+                StateHasher a, b;
+                sys.hash_units(a);
+                resumed.hash_units(b);
+                CHECK(a.digest() == b.digest() && rng == copy);
+                if (sys.view(1).arrived) break;
+                sys.tick(f, rng, serial_for);
+                resumed.tick(f, copy, serial_for);
+                ++f;
+            } while (f < stop + 20);
+            const auto v = sys.view(1);
+            CHECK(v.arrived && !v.has_goal && v.speed == 0.0f);
+            CHECK(std::fabs(v.yaw - expected) < 0.0001f);
+            CHECK(sys.space().query_point(v.pos, static_cast<float>(f), 10.0f, kLayerFrigate, 2, f) != 0);
+            return f;
+        };
+        const auto stop = arrive(kNoFacing, 1.5f, 0.0f);
+        CHECK(arrive(30.0f, 0.0f, 0.0f) == stop);
+        CHECK(arrive(0.009f, 1.5f, 0.0f) == stop);
+        CHECK(arrive(0.01f, 1.5f, 0.0f) == stop);
+        CHECK(arrive(0.011f, 1.5f, 0.011f) == stop + 1);
+        CHECK(arrive(355.0f, 1.5f, -5.0f) == stop + 9);  // MSVC baseline with frigate slowdown
+    }
+}
+
 static void test_space_group() {
     MovementConfig cfg;
     cfg.mode = MoveMode::Space;
@@ -4456,6 +4517,7 @@ int main() {
     test_space();
     test_space_special_submit();  // #1242
     test_space_index();
+    test_space_arrival();
     test_space_group();
     test_oi_land();  // OI tactical
     test_space_compose_boxes();  // s78n t10

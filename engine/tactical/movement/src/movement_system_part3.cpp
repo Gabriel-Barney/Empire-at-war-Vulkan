@@ -195,6 +195,23 @@ struct SteerShip {
 
 void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     const MovementConstants& k = cfg_.constants;
+    const auto finish_flight = [&](Unit& u) {
+        u.following = false;
+        u.m.speed = 0.0f;
+        if (u.facing != kNoFacing && std::fabs(wrap_deg(u.facing - u.m.yaw)) > 0.01f && u.lp.turn_rate > 0.0f) {
+            u.turning = true;
+            u.turn_from = u.m.yaw;
+            u.turn_to = wrap_deg(u.facing);
+            u.turn_start = frame + 1;
+            const float frames = std::fabs(wrap_deg(u.turn_to - u.turn_from)) / u.lp.turn_rate *
+                                 slowdown_for_layer(k, u.d.space_layer);
+            u.turn_frames = static_cast<uint32_t>(std::ceil(frames));
+        } else {
+            u.has_goal = false;
+            u.arrived = true;
+        }
+        park_space(u, frame);
+    };
     profile::Steps steps;
     if (cfg_.space_steering) {
         // [port] Space steering mode (--space-steering): 2D static/threat navgrid + parallel turn-clamped ORCA/RVO.
@@ -488,21 +505,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                 u.m.yaw = wrap_deg(pose[i].heading);
                 u.m.speed = pose[i].speed;
                 if (pose[i].done) {
-                    u.following = false;
-                    u.m.speed = 0.0f;
-                    if (u.facing != kNoFacing && std::fabs(wrap_deg(u.facing - u.m.yaw)) > 0.01f && u.lp.turn_rate > 0.0f) {
-                        u.turning = true;
-                        u.turn_from = u.m.yaw;
-                        u.turn_to = wrap_deg(u.facing);
-                        u.turn_start = frame + 1;
-                        const float frames = std::fabs(wrap_deg(u.turn_to - u.turn_from)) / u.lp.turn_rate *
-                                             slowdown_for_layer(k, u.d.space_layer);
-                        u.turn_frames = static_cast<uint32_t>(std::ceil(frames));
-                    } else {
-                        u.has_goal = false;
-                        u.arrived = true;
-                    }
-                    park_space(u, frame);
+                    finish_flight(u);
                 } else if (!u.d.special_submit) {
                     space_.set_track_point(u.d.id, u.d.space_layer, u.d.radius, frame,
                                            SpaceWaypoint{u.m.pos, u.m.yaw, u.m.speed, 0.0f});
@@ -645,21 +648,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         Unit& u = units_[i];
         if (is_fighter(u)) continue;  // FIGHTER_FLYING: tick_fighters
         if (u.following && pose[i].done) {
-            u.following = false;
-            u.m.speed = 0.0f;
-            if (u.facing != kNoFacing && std::fabs(wrap_deg(u.facing - u.m.yaw)) > 0.01f && u.lp.turn_rate > 0.0f) {
-                u.turning = true;
-                u.turn_from = u.m.yaw;
-                u.turn_to = wrap_deg(u.facing);
-                u.turn_start = frame + 1;
-                const float frames = std::fabs(wrap_deg(u.turn_to - u.turn_from)) / u.lp.turn_rate *
-                                     slowdown_for_layer(k, u.d.space_layer);
-                u.turn_frames = static_cast<uint32_t>(std::ceil(frames));
-            } else {
-                u.has_goal = false;
-                u.arrived = true;
-            }
-            park_space(u, frame);
+            finish_flight(u);
         } else if (u.turning && pose[i].done) {
             u.turning = false;
             u.has_goal = false;
