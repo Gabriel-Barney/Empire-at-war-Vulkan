@@ -42,6 +42,8 @@ struct ScriptScan {
     std::map<std::string, uint32_t> method_calls;   // name -> call sites (any receiver)
     std::map<std::string, uint32_t> library_calls;  // "string.format" etc. (receiver is a std library)
     std::set<std::string> defined;                  // globals defined by scripts (function X / X = ...)
+    std::set<std::string> global_value_sets;        // literal keys of GlobalValue.Set / GlobalValue:Set
+    std::set<std::string> required_scripts;         // literal require arguments, before path normalization
     uint32_t files = 0;
 };
 void scan_script(std::string_view source, ScriptScan& scan);

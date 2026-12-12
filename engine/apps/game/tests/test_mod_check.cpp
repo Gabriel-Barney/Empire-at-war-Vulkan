@@ -78,6 +78,60 @@ void write_mod(const fs::path& mod) {
     write_file(mod / "Data/Art/Textures/MC_Mod.tga", "x");
 }
 
+void test_lua_dependencies(const fs::path& foc, const fs::path& mod) {
+    const fs::path story = mod / "Data/Scripts/Story";
+    write_file(story / "ReadMissing.lua", "x = GlobalValue.Get('Missing') + 1");
+    write_file(story / "ReadDot.lua", "x = GlobalValue.Get('Dot') + 1");
+    write_file(story / "ReadColon.lua", "x = GlobalValue.Get('Colon') + 1");
+    write_file(story / "ReadExplicit.lua", "x = GlobalValue.Get('Explicit') + 1");
+    for (const char* name : {"Unused.lua", "Named.lua", "Bare.lua", "Explicit.lua"})
+        write_file(story / name, "require('NoSuchLibrary')");
+    const fs::path library = mod / "Data/Scripts/Library";
+    write_file(library / "First.lua", R"lua(
+        local s = "--" GlobalValue.Set("Dot", 1)
+        GlobalValue:Set('Colon', 2)
+        local t = "--" require("dir/named")
+        require 'dir\\Bare'
+        _G.GlobalValue:Set("Explicit", 3)
+        _G.require "Explicit"
+    )lua");
+    write_file(library / "Last.lua", "GlobalValue.Set('Dot', 2) require 'Named'");
+    const auto categories = [&] {
+        const ModCheckReport r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
+        CHECK(r.loaded && r.lua_errors.empty());
+        CHECK(r.lua_session_errors.size() == 3);
+        for (const auto& e : r.lua_session_errors) {
+            CHECK(e.global_value == "Dot" || e.global_value == "Colon" || e.global_value == "Explicit");
+            CHECK(e.set_by == "DATA\\SCRIPTS\\LIBRARY\\FIRST.LUA");
+        }
+        CHECK(r.lua_run_errors.size() == 4 && has(r.lua_run_errors, "READMISSING.LUA"));
+        CHECK(has(r.lua_run_errors, "\\EXPLICIT.LUA"));
+        CHECK(has(r.lua_run_errors, "NAMED.LUA") && has(r.lua_run_errors, "BARE.LUA"));
+        for (const auto& e : r.lua_run_errors)
+            if (!e.missing_require.empty()) CHECK(e.named_by == "require in DATA\\SCRIPTS\\LIBRARY\\FIRST.LUA");
+        CHECK(r.lua_unused_scripts.size() == 1 && has(r.lua_unused_scripts, "UNUSED.LUA"));
+        const std::string json = alamo::game::format_mod_report_json(r);
+        const size_t begin = json.find("\"run_errors\"");
+        const size_t end = json.find("\"unbound_calls\"");
+        CHECK(begin < end && end != std::string::npos);
+        return json.substr(begin, end - begin);
+    };
+    const std::string baseline = categories();
+    write_file(library / "Examples.lua", R"lua(
+        local example = 'GlobalValue.Set("Missing", 1) require("Unused")'
+        --[[
+            GlobalValue:Set('Colon', 1)
+            require 'Bare'
+        ]]
+        MyGlobalValue.Set("Dot", 3)
+        GlobalValue.Set 'Missing'
+        obj._G.require 'Unused'
+        obj._G.GlobalValue:Set('Missing', 1)
+        local text = [[require 'Named']]
+    )lua");
+    CHECK(categories() == baseline);
+}
+
 void test_fake_install() {
     const fs::path root = fs::temp_directory_path() / "alamo_game_mod_check_tests";
     std::error_code ec;
@@ -85,6 +139,7 @@ void test_fake_install() {
     const fs::path foc = root / "corruption", mod = root / "Mods" / "MC";
     write_base(foc);
     write_mod(mod);
+    test_lua_dependencies(foc, root / "Mods" / "Dependencies");
 
     {  // base game alone: loads, no errors, no mod section
         const ModCheckReport r = alamo::game::check_mod_data(foc.string(), {});
