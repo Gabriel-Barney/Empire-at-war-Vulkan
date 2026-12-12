@@ -8,6 +8,33 @@ measured. Build and test commands are in `README.md`. Determinism, CRC and paral
 Retail reverse-engineering notes and other documents that are not in this repository are cited as `legacy docs/...`;
 `docs/LEGACY_DOCS.md` links each one at the old checkout's pinned commit.
 
+## Comparing retail and the port
+
+Run one game at a time on Windows. Use the same monitor for both runs. From the checkout,
+start retail and capture the visible game window once the scene is ready.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\retail_tr.ps1 -Monitor 1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\retail_tr.ps1 -Snap -SnapLabel menu
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\retail_tr.ps1 -Stop
+```
+
+After retail exits, repeat the sequence in the port.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\port_tr.ps1 -Monitor 1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\port_tr.ps1 -Snap -SnapLabel menu
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\port_tr.ps1 -Stop
+```
+
+Both launchers default to Thrawn's Revenge. Use `-ModId` to choose another workshop item,
+`-List` for monitor numbers, `-Status` for running windows, or `-Attach` to place an existing window.
+`-Stop` and `-Restart` can close only a game started by that launcher. Save progress first.
+The port launcher uses Python to start the game without a console window. It writes output
+to `build\ab\port-<timestamp>.log`, uses a copy of video settings and accepts `-PortAudio off`.
+Keep the game visible and unobstructed during capture. Add `-SnapEvery 1 -SnapCount 5` to
+sample five frames a second apart. Find the PNGs and `snaps.jsonl` in `build\ab\shots`.
+
 ## The agnostic-loading rule
 
 A mod works in the port when it uses the same data mechanisms as base Forces of Corruption. Thrawn's Revenge was the

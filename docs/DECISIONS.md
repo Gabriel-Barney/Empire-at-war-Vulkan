@@ -618,6 +618,18 @@ the suite, and the counts and skip reasons from `build\test-results\report-<suit
 Why: a self-hosted runner on a public repository would run untrusted pull-request code on the machine that holds the
 game install, and the retail data may not be copied to hosted runners.
 
+## Separate capture runs
+
+Gabriel, 2026-12-12.
+
+Record retail and the port one game at a time. Finish one run before starting the next.
+Use the same mod version, settings, resolution and starting state. Match the captures by
+game event or elapsed time in the sequence. Keep the original files and timestamps separate.
+Launch the port without a visible terminal window and retain its diagnostics in a log.
+
+Running the games separately avoids competition for frame time and changes in window focus.
+See `docs/MODS.md` under "Comparing retail and the port".
+
 ## Codex skills are generated, not acceptance-tested
 
 Gabriel, 2026-11-21.

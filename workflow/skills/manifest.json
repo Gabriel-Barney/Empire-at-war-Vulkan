@@ -6,6 +6,7 @@
   },
   "prefix": "eaw-",
   "skills": {
+    "retail-ab": {"source": "local", "invocation": "model"},
     "setup-matt-pocock-skills": {
       "path": "skills/engineering/setup-matt-pocock-skills",
       "invocation": "user",
