@@ -1025,3 +1025,15 @@ specification, multi-session planning, handoff and retrospectives stay user-invo
 Why: the user drives most work in unattended runs that break plans into tickets and implement them, and a user-only
 gate on those two steps only added a round trip. Publishing issues and opening pull requests still go through the
 client's permissions.
+
+## Implementation tasks land automatically
+
+Gabriel, 2026-12-12.
+
+By default, the implementing agent takes verified work through a pull request, waits for `landing`,
+squash-merges the checked commit into `main` and syncs local `main`. A user request to stop earlier
+takes precedence. Client permissions and repository protections still apply.
+
+This lets an unattended run finish the task without a separate handoff after commit or CI.
+The agent follows `docs/DEVELOPMENT.md` "Automatic landing" for its own work. Other pull requests
+keep their existing merge process.

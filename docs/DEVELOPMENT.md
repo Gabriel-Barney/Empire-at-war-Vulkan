@@ -50,6 +50,36 @@ Project code compiles with `/WX`. Configure with `-DALAMO_WARNINGS_AS_ERRORS=OFF
 
 To play and test mods directly from the build tree without making a test package, run `.\dev.cmd play` or double-click `build\bin\command-center.exe` (staged by `.\dev.cmd launcher` and `.\dev.cmd sync`). When `command-center.exe` sits next to `alamo_game.exe`, it automatically targets that build instead of an older remembered path. To keep your local `main` checkout and `build\bin\` inline with GitHub after pull requests merge, run `.\dev.cmd sync`.
 
+## Automatic landing
+
+For implementation work, continue through merge and sync unless the user sets an earlier stopping point
+(for example, local only or draft PR). A request only to review changes or draft PR text stops at
+the requested output. Client permissions and repository protections still apply.
+
+1. **Isolate the work.** Reuse the task branch for follow-up fixes. For new work, fetch `origin/main`
+   and branch from it. Use a separate worktree if the checkout has unrelated work. Keep other changes
+   out of the index, commits and branch history.
+2. **Publish the verified commit.** After verification and review, stage only task changes and inspect
+   `git diff --cached` before committing. Record `git rev-parse HEAD` as `<sha>` and run required local
+   suites at that commit. Check `git log origin/main..HEAD` and `git diff origin/main...HEAD` for unrelated
+   work before running `git push -u origin HEAD`.
+3. **Open or update the PR.** Use `eaw-pr` for the body. Include the required `Behaviour:` line for
+   simulation changes. Update the task's existing PR or run
+   `gh pr create --base main --head <branch> --draft --title <title> --body-file <file>`.
+   Publish one PR per completed batch. Mark the workflow's draft ready with `gh pr ready <PR>` once the
+   evidence is in place. Respect any explicit review hold.
+4. **Wait for CI.** Run `gh pr checks <PR> --required --watch`. Allow time for checks to register.
+   Require an explicit successful `landing` for the verified head. Inspect failures and fix task-related
+   problems through the same verification and review steps. Refresh the PR evidence and wait again
+   after each push. A missing, skipped or cancelled check cannot authorize a merge.
+5. **Merge the checked head.** Confirm the PR still targets `main`, its head is `<sha>` and all required
+   reviews and checks pass. Run `gh pr merge <PR> --squash --match-head-commit <sha>` without bypasses.
+   If the head changes, inspect the new changes and repeat verification before retrying.
+6. **Confirm and sync.** Verify `MERGED` and the squash commit with
+   `gh pr view <PR> --json state,mergeCommit,url`. Run `dev.cmd sync` in the clean local `main` checkout
+   (`--no-build` for changes that need no rebuild). Report the PR URL, merge SHA and sync result.
+   If blocked at any step, preserve local work and report the last completed step and the blocker.
+
 ## Continuous integration
 
 `.github/workflows/landing.yml` runs on every pull request into `main` and reports one required status, `landing`.
