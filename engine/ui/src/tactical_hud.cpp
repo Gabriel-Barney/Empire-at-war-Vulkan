@@ -868,7 +868,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
                 }
             }
         }
-        stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, frame.advisor, constants_.cb_movie_color);
+        stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, frame.advisor, constants_);
         build_objectives(frame);
         build_wings(frame);
         build_pause_banner(frame);

@@ -252,10 +252,10 @@ bool add_atlas_quad_clipped(HudDrawList& dl, uint32_t layer, HudList list, const
     return atlas_quad(dl, layer, list, atlas, texture, center, size, scale, fraction, color, fallback_size, 100.0f);
 }
 
-Vec2f advisor_movie_offset(std::string_view cb_movie_offset, int commandbar_x, int commandbar_y) {
+Vec2f advisor_movie_offset(std::string_view cb_movie_offset) {
     float v[2] = {0.0f, 200.0f};
     if (data::parse_floats(cb_movie_offset, v, 2) != 2) v[0] = 0.0f, v[1] = 200.0f;
-    return {v[0] + static_cast<float>(commandbar_x), v[1] + static_cast<float>(commandbar_y)};
+    return {v[0], v[1]};
 }
 
 void advisor_movie_rect(Vec2f bone, Vec2f offset, Vec2f size, Vec2f& min, Vec2f& max) {

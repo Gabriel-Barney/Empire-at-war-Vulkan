@@ -8,11 +8,10 @@
 namespace alamo_game_app {
 
 // ------------------------------------------------------------------------------------------------ HUD frames
-// #725 (0x2fc7a0 [H]): the advisor movie's offset from its command-bar bone.
-ui::Vec2f App::advisor_offset() const {
-    const auto v = data_.db.constants().get("CB_Movie_Offset");  // ledger: consumes GameConstants.CB_Movie_Offset
+ui::AdvisorMovieFrame App::advisor_movie_frame() const {
     const int* cb = advisor_movie_.commandbar_offset();
-    return ui::advisor_movie_offset(v ? *v : std::string_view(), cb[0], cb[1]);
+    return {advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1, advisor_movie_.alpha(),
+            {static_cast<float>(cb[0]), static_cast<float>(cb[1])}};
 }
 
 std::string_view App::displayed_object_name(const galactic::GalacticSim& g, objects::ObjectHandle object) const {
@@ -1494,9 +1493,7 @@ void App::build_tactical_hud() {
     hf.images = &hud_images_;
     hf.fleet_preview = fleet_goals_;  // [port: Gabriel] #179 move preview circles
     // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_tactical (the HUD's own component), only while it plays.
-    hf.advisor.page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;
-    hf.advisor.alpha = advisor_movie_.alpha();
-    hf.advisor.offset = advisor_offset();  // #725
+    hf.advisor = advisor_movie_frame();
     // #296 the ability palette: open while its unit lives and is the local player's; TacticalHud closes it when the cursor
     // leaves its reach (0x2ff5a0) or the unit has no ability left.
     if (palette_unit_ != 0) {

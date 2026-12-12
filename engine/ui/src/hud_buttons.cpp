@@ -460,7 +460,7 @@ bool parse_rgba8(std::string_view text, Rgba8& out) {
 
 // FIXPASS_GALACTIC §4.2 (capture C2): both command bars anchor the movie at its bottom-left corner.
 bool draw_advisor_movie(HudDrawList& dl, const ComponentTable& table, const HudLayout& layout, int32_t component,
-                        const AdvisorMovieFrame& movie, Rgba8 tint) {
+                        const AdvisorMovieFrame& movie, const HudConstants& constants) {
     if (component < 0 || movie.page < 0 || movie.page >= static_cast<int32_t>(kHudPageCount)) return false;
     const auto index = static_cast<uint32_t>(component);
     const ComponentPlacement& p = layout.placement(index);
@@ -468,8 +468,9 @@ bool draw_advisor_movie(HudDrawList& dl, const ComponentTable& table, const HudL
     const CommandBarComponent& c = table[index];
     const Vec2f size = c.size.x > 0 && c.size.y > 0 ? c.size : Vec2f{200.0f, 200.0f};
     Vec2f mn, mx;
-    advisor_movie_rect(p.center, movie.offset, size, mn, mx);
-    add_movie_quad(dl, layer_of(c, p), mn, mx, static_cast<uint16_t>(movie.page), movie.alpha, tint);
+    const Vec2f offset{constants.cb_movie_offset.x + movie.commandbar_offset.x, constants.cb_movie_offset.y + movie.commandbar_offset.y};
+    advisor_movie_rect(p.center, offset, size, mn, mx);
+    add_movie_quad(dl, layer_of(c, p), mn, mx, static_cast<uint16_t>(movie.page), movie.alpha, constants.cb_movie_color);
     return true;
 }
 
@@ -537,6 +538,8 @@ HudConstants hud_constants_from(const data::XmlNode& root) {
         c.use_neutral_ui_color = data::parse_bool_or(t, c.use_neutral_ui_color);
     // ledger: consumes GameConstants.Neutral_UI_Color
     parse_rgba8(last("Neutral_UI_Color"), c.neutral_ui_color);
+    // ledger: consumes GameConstants.CB_Movie_Offset
+    c.cb_movie_offset = advisor_movie_offset(last("CB_Movie_Offset"));
     // ledger: consumes GameConstants.CB_Movie_Color
     parse_rgba8(last("CB_Movie_Color"), c.cb_movie_color);
     // ledger: consumes GameConstants.WaypointLineLandDashVelocity

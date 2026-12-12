@@ -225,9 +225,7 @@ bool App::render_frame() {
         const auto hf0 = Clock::now();
         build_galactic_hud(gf, planets);
         ft_.hud_feed += static_cast<float>(ms_since(hf0));
-        gf.advisor.page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;  // FIXPASS_GALACTIC §4.2: Movie_galactic
-        gf.advisor.alpha = advisor_movie_.alpha();
-        gf.advisor.offset = advisor_offset();  // #725
+        gf.advisor = advisor_movie_frame();
         const auto hb0 = Clock::now();
         ui_.galactic_hud.build(gf);
         ft_.hud_build += static_cast<float>(ms_since(hb0));

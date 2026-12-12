@@ -2150,7 +2150,7 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     build_objectives(f);
     build_battle_prompt(f);
     build_screen_text(f);
-    stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, f.advisor, constants_.cb_movie_color);
+    stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, f.advisor, constants_);
     // Planet screen discs for drop picking.
     galactic_planet_screens(f, planet_px_);
     // The dragged pad's icon follows the cursor (Should_Render_At_Drag_Pos), topmost HUD layer.

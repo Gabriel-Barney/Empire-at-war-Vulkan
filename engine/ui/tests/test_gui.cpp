@@ -2545,6 +2545,8 @@ void test_galactic_hud() {
         tactical.resize(1024, 768);
         HudConstants constants;
         constants.cb_movie_color = {17, 45, 80, 192};
+        constants.cb_movie_offset = {5.0f, 210.0f};
+        m.advisor.commandbar_offset = {-5.0f, -10.0f};
         hud.set_constants(constants);
         tactical.set_constants(constants);
         hud.build(m);

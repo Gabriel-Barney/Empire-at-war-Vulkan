@@ -277,6 +277,7 @@ struct HudConstants {
     bool use_neutral_ui_color = true;                 // Use_Neutral_UI_Color (FoC True)
     Rgba8 neutral_ui_color{150, 150, 150, 255};       // Neutral_UI_Color (FoC 150,150,150,255)
     // #734 CB_Movie_Color (0x2fc7a0 [H]): the command-bar advisor movie quad's colour (FoC 255 255 255 220).
+    Vec2f cb_movie_offset{0.0f, 200.0f};
     Rgba8 cb_movie_color{255, 255, 255, 220};
     DefaultFonts fonts;                               // the GameConstants default fonts (FontCache::set_defaults)
     float text_reveal_rate = 120.0f;                  // Text_Reveal_Rate (story text typewriter, chars / s)
@@ -296,11 +297,11 @@ HudConstants hud_constants_from(const data::XmlNode& game_constants_root);
 struct AdvisorMovieFrame {
     int32_t page = -1;
     bool alpha = true;
-    Vec2f offset{0.0f, 200.0f};  // #725 CB_Movie_Offset + Commandbar_Offset
+    Vec2f commandbar_offset{};  // #725 Movies.xml Commandbar_Offset
 };
 
 bool draw_advisor_movie(HudDrawList& dl, const ComponentTable& table, const HudLayout& layout, int32_t component,
-                        const AdvisorMovieFrame& movie, Rgba8 tint);
+                        const AdvisorMovieFrame& movie, const HudConstants& constants);
 // "r g b [a]" / "r, g, b[, a]" bytes (alpha 255 when absent); false (out unchanged) with fewer than three numbers.
 bool parse_rgba8(std::string_view text, Rgba8& out);
 
