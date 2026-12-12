@@ -587,8 +587,11 @@ Gabriel, 2026-11-13 and 2026-11-19.
 The shared PCH (`engine/pch`) holds std headers only and defaults ON only when no compiler cache is active (sccache
 cannot cache `/Fp` compiles). Hosted CI builds through sccache with the PCH off (2026-11-21), except a pull request with no compiler cache to
 restore, which builds with the PCH and without sccache: a cold sccache build took ~37 min, the PCH build ~22 min
-(2026-11-21). Rejected as no gain: lld-link, removing `-U ALAMO_ENGINE_MODULES`. A header diet beyond
-the bo3 split is out of scope: not to be re-added without a new decision here.
+(2026-11-21). Rejected as no gain: lld-link, removing `-U ALAMO_ENGINE_MODULES`.
+
+Amended 2026-12-12 for free hosted CI improvements. Allow targeted include changes beyond the bo3 split
+when Ninja dependency counts show fewer objects depend on a frequently edited header. Keep the interface,
+simulation behaviour and full synthetic coverage unchanged. Broader header refactoring stays out of scope.
 
 ## One development entry point
 

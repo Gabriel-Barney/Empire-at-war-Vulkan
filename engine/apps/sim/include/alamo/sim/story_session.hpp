@@ -144,8 +144,8 @@
 #include "alamo/commands/port_subtypes.hpp"
 #include "alamo/core/parallel.hpp"
 #include "alamo/core/sim_rng.hpp"  // mcx6 RANDOM_STORY stream
-#include "alamo/galactic/campaign.hpp"  // StoryGates (STY1)
 #include "alamo/galactic/galactic_events.hpp"
+#include "alamo/galactic/galactic_parts.hpp"  // StoryGates (STY1)
 
 namespace alamo {
 class FileProvider;
@@ -785,7 +785,7 @@ private:
     void undo_definition_edit(const DefinitionEdit& e, const std::vector<EditChange>& undo);
     void add_definition_edit(DefinitionEdit e, std::vector<std::string>* log = nullptr);  // applied, then kept
     void drop_tactical_edits();  // the battle's tactical plot set goes
-    void sync_gates() { sim_->set_story_gates(gates_); }
+    void sync_gates();
     PlanetIndex reward_planet(const std::string& type_name) const;  // first row whose planet type is named so, else invalid
     // apply_reward's handlers, one per Reward_Type name (reward_handlers() in story_session.cpp). The STY1 families
     // (galactic, tutorial, Underworld rules, tactical) are defined in src/story_rewards_apply.cpp; a tactical-set reward is

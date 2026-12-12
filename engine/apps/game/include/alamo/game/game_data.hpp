@@ -35,9 +35,10 @@
 #include "alamo/ai/galactic_ai.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #endif
-#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-#include "alamo/sim/battle_ai.hpp"
-#endif
+
+namespace alamo::sim {
+struct TacticalAiSetup;
+}
 
 namespace alamo::vfs {
 class Vfs;

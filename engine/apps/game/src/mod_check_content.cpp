@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/game_modes.hpp"  // sim::kMaxPlayers (mcx5 limit checks)
 #include "alamo/vfs/vfs.hpp"
 
