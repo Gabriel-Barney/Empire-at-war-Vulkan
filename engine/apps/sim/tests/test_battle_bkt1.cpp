@@ -1930,11 +1930,9 @@ int main() {
     test_structure_turret_slew(*d);
     std::printf("bkt1 t07: a third-party unit idles on land\n");
     {
-        g_types_patch = bkt1_types;  // the s4 data (Hostile faction) with the bkt1 units
         const char* const old = g_temp_prefix;
         g_temp_prefix = "alamo_sim_bkt1_tests_s4";
-        auto d4 = make_data({.s4 = true});
-        g_types_patch = nullptr;
+        auto d4 = make_data({.s4 = true}, {.types = bkt1_types});
         g_temp_prefix = old;
         test_third_party_idle(*d4);
         test_third_party_idle(*d4, true);  // #334 t01: an Is_Neutral-owned map unit is a combat unit out of combat

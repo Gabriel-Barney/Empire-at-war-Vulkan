@@ -2874,11 +2874,7 @@ std::string special_station_types(std::string t) {
 void test_ai_station_hooks() {
     const char* prefix = g_temp_prefix;
     g_temp_prefix = "alamo_sim_battle_ai_tests_816_station";
-    g_hardpoints_patch = special_hardpoints;
-    g_types_patch = special_station_types;
-    auto d = make_data({.prod = true});  // the star bases carry DUMMY_STAR_BASE here
-    g_types_patch = nullptr;
-    g_hardpoints_patch = nullptr;
+    auto d = make_data({.prod = true}, {.types = special_station_types, .hardpoints = special_hardpoints});  // the star bases carry DUMMY_STAR_BASE here
     g_temp_prefix = prefix;
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;

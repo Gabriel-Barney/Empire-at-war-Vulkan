@@ -326,13 +326,11 @@ void test_land(const Data& d) {
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_unit_removal_tests";
-    g_types_patch = removal_types;
-    const auto d = make_data();
+    const auto d = make_data({}, {.types = removal_types});
     std::printf("#819: a unit leaves a space battle\n");
     test_space(*d);
     std::printf("#819: a unit leaves a land battle\n");
     test_land(*d);
-    g_types_patch = nullptr;
     if (g_fail) {
         std::printf("alamo_sim_unit_removal_tests: %d failure(s)\n", g_fail);
         return 1;

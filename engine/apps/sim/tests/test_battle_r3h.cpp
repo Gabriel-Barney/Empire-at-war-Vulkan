@@ -94,9 +94,7 @@ std::string sight_patch(std::string t) {
 void test_force_sight_rows() {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3h_tests_sight";
-    g_types_patch = sight_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = sight_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     CHECK(trooper != objects::kNone);
     const auto model = synth_model("R3H_TROOPER", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u}, {105, 20u}, {106, 40u}, {107, 12u}});
@@ -152,9 +150,7 @@ void test_force_sight_rows() {
 void test_force_sight_death(bool die_clip) {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = die_clip ? "alamo_sim_r3h_tests_death" : "alamo_sim_r3h_tests_corpse";
-    g_types_patch = sight_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = sight_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     const auto model = die_clip ? synth_model("R3H_TROOPER", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u}, {anim::kAnimDie, 40u},
                                                               {105, 20u}, {106, 40u}, {107, 12u}})
@@ -209,9 +205,7 @@ void test_force_sight_death(bool die_clip) {
 void test_force_sight_no_end() {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3h_tests_noend";
-    g_types_patch = sight_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = sight_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     const auto model = synth_model("R3H_TROOPER", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u}, {105, 20u}, {106, 40u}});
     SimAnimation animation(d->types, *d->files);
@@ -277,9 +271,7 @@ void pad_start(bool prebuild, int32_t& type, bool& built, std::array<int32_t, 3>
     if (offers) offers->fill(-2);
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = prebuild ? "alamo_sim_r3h_tests_pad_pre" : "alamo_sim_r3h_tests_pad";
-    g_types_patch = pad_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = pad_patch});
     const objects::TypeIndex pad_t = d->types.resolve_name("R3H_Pad");
     CHECK(pad_t != objects::kNone);
     const auto model = synth_model("R3H_PAD", {{anim::kAnimIdle, 30u}, {116, 20u}, {117, 20u}});
@@ -395,9 +387,7 @@ std::string clip_turret_patch(std::string t) {
 void test_weapon_clip_gates(bool turret) {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = turret ? "alamo_sim_r3h_tests_clip_turret" : "alamo_sim_r3h_tests_clip";
-    g_types_patch = turret ? clip_turret_patch : clip_flinch_patch;
-    auto d = make_data({.anim = true});  // the R3 anim types: the trooper has IDLE, so hits flinch
-    g_types_patch = nullptr;
+    auto d = make_data({.anim = true}, {.types = turret ? clip_turret_patch : clip_flinch_patch});  // the R3 anim types: the trooper has IDLE, so hits flinch
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     CHECK(trooper != objects::kNone);
     const auto model = synth_model("R3H_CLIP", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u}, {anim::kAnimWalkMove, 20u},
@@ -544,9 +534,7 @@ void test_clone_copies_slot() {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3h_tests_359_slot";
     g_clone_primary = true;
-    g_types_patch = clone_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = clone_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper"), clone_t = d->types.resolve_name("S10_Trooper_Clone");
     CHECK(clone_t != objects::kNone);
     const auto model = synth_model("R3H_TROOPER", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u}, {anim::kAnimMove, 24u}, {anim::kAnimDie, 40u}});
@@ -605,9 +593,7 @@ void test_clone_plays_idle() {
         g_temp_prefix = flag ? "alamo_sim_r3h_tests_729_idle" : "alamo_sim_r3h_tests_729_none";
         g_clone_primary = true;
         g_clone_idle = flag;
-        g_types_patch = clone_patch;
-        auto d = make_data();
-        g_types_patch = nullptr;
+        auto d = make_data({}, {.types = clone_patch});
         g_clone_idle = false;
         const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper"), clone_t = d->types.resolve_name("S10_Trooper_Clone");
         const auto model = synth_model("R3H_TROOPER", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u}, {anim::kAnimDie, 40u}});
@@ -653,9 +639,7 @@ void test_corpse_path_no_model() {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3h_tests_359_corpse";
     g_clone_primary = false;
-    g_types_patch = clone_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = clone_patch});
     g_clone_primary = true;
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     const auto model = synth_model("R3H_TROOPER", {{anim::kAnimIdle, 30u}, {anim::kAnimMove, 20u}, {anim::kAnimDie, 40u}});
@@ -697,9 +681,7 @@ struct DeathBoomRun {
 };
 DeathBoomRun run_death_boom(const char* list) {
     g_temp_prefix = "alamo_sim_r3h_tests_358";
-    static std::string s_list;  // g_types_patch is a plain function pointer
-    s_list = list;
-    g_types_patch = [](std::string t) {
+    const auto types_patch = [s_list = std::string(list)](std::string t) {
         const std::string at = "<GroundInfantry Name=\"S10_Trooper\">";
         if (const size_t p = t.find(at); p != std::string::npos)
             t.insert(p + at.size(), "<Death_Explosions>" + s_list + "</Death_Explosions><Ranged_Target_Z_Adjust>12</Ranged_Target_Z_Adjust>");
@@ -708,8 +690,7 @@ DeathBoomRun run_death_boom(const char* list) {
                           " <Particle Name=\"S10_Death_Boom_B\"><Particle_Lifetime_Frames>20</Particle_Lifetime_Frames></Particle>\n");
         return t;
     };
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = types_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     const objects::TypeIndex boom_a = d->types.resolve_name("S10_Death_Boom_A"), boom_b = d->types.resolve_name("S10_Death_Boom_B");
     CHECK(boom_a != objects::kNone && boom_b != objects::kNone);
@@ -783,9 +764,7 @@ struct SpinRun {
 
 SpinRun run_spin_wreck(bool save_load) {
     g_temp_prefix = save_load ? "alamo_sim_r3h_tests_357s" : "alamo_sim_r3h_tests_357";
-    g_types_patch = spin_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = spin_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper"), wreck = d->types.resolve_name("S10_Spin_Wreck");
     const objects::TypeIndex t_start = d->types.resolve_name("S10_Spin_Start"), t_end = d->types.resolve_name("S10_Spin_End"),
                              t_gone = d->types.resolve_name("S10_Spin_Gone");
@@ -937,9 +916,7 @@ std::string survivor_patch(std::string t) {
 
 void test_script_kill_survivors() {
     g_temp_prefix = "alamo_sim_r3h_tests_382";
-    g_types_patch = survivor_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = survivor_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper"), pilot = d->types.resolve_name("S10_Script_Pilot");
     CHECK(pilot != objects::kNone);
     objects::ObjectId victim = objects::kNoObjectId;
@@ -996,9 +973,7 @@ std::string stim_survivor_patch(std::string t) {
 
 void test_command_kill_survivors(bool then_script) {
     g_temp_prefix = "alamo_sim_r3h_tests_402";
-    g_types_patch = stim_survivor_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = stim_survivor_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper"), pilot = d->types.resolve_name("S10_Script_Pilot");
     CHECK(pilot != objects::kNone);
     const uint8_t stim = tactical::abilities::ability_type_from_name("STIM_PACK");
@@ -1180,9 +1155,7 @@ HeroRun run_hero(Data& d, int32_t workers, bool lure, CrcLog* crc = nullptr) {
 
 void test_hero_hold_garrison_lock() {
     g_temp_prefix = "alamo_sim_r3h_tests_hero";
-    g_types_patch = hero_patch;
-    auto d = make_data({.squad_garrison = true});
-    g_types_patch = nullptr;
+    auto d = make_data({.squad_garrison = true}, {.types = hero_patch});
     const HeroRun a = run_hero(*d, 0, true), c = run_hero(*d, 0, false);
     std::printf("  #115 hero: LURE on %u unit(s), hold %d before; the next tick %llu draw(s) (control %llu); garrisoned %d, left %d; "
                 "moving hold %d, first lock %llu draw(s) -> hold %d, second lock %llu\n",

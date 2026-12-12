@@ -4,6 +4,7 @@
 // before its first make_data so the exes never share a %TEMP% folder.
 #pragma once
 
+#include <alamo/test/galaxy_setup_builder.hpp>
 #include <algorithm>
 #include <array>
 #include "tactical_battle_test_access.hpp"  // ref3 t06
@@ -14,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -61,22 +63,19 @@ using ::alamo::test::g_fail;
 inline bool g_regen = false;
 // The temp folder prefix of make_data (one per test exe, so the exes can run in parallel under ctest -j).
 inline const char* g_temp_prefix = "alamo_sim_battle_tests";
-// s78n t20 review: an edit make_data applies to the S10Types.xml text it writes (null: none). A test that sets it also
-// sets its own g_temp_prefix (the edited data gets its own folder) and resets both.
-inline std::string (*g_types_patch)(std::string) = nullptr;
-// the same for the fighter data's S10BayHardPoints.xml (null: none).
-inline std::string (*g_bay_patch)(std::string) = nullptr;
-// #816: the same for S10HardPoints.xml; a patch adds one hard point record (null: none).
-inline std::string (*g_hardpoints_patch)(std::string) = nullptr;
-// #725: the same for S10Factions.xml (null: none).
-inline std::string (*g_factions_patch)(std::string) = nullptr;
-// mcx4 tac2: extra GameConstants children make_data inserts before </GameConstants> (null: none).
-inline const char* g_constants_extra = nullptr;
-// #44 t02: extra files make_data writes under the data root before it indexes the tree (binary models; null: none).
-// Set and reset like g_types_patch.
-inline void (*g_data_extra)(const std::filesystem::path& root) = nullptr;
-
 namespace battle_fixture {
+
+// A patch belongs to one world. Apply it only while writing that world's input files.
+struct WorldPatches {
+    using XmlPatch = std::function<std::string(std::string)>;
+    XmlPatch types = nullptr;
+    XmlPatch bay = nullptr;         // S10BayHardPoints.xml, adds one record
+    XmlPatch hardpoints = nullptr;  // S10HardPoints.xml, adds one record
+    XmlPatch factions = nullptr;
+    const char* constants_extra = nullptr;
+    void (*data_extra)(const std::filesystem::path& root) = nullptr;
+};
+
 
 using ::alamo::test::write_file;
 
@@ -323,7 +322,7 @@ inline std::string squad_types(bool garrison = false) {
 // the team data plus a landing transport: S10_Squad (Max_Squad_Size 2: two teams) names Company_Transport_Unit
 // S10_Lander, whose Landing_Transport_Variant S10_Lander_Landing (TRANSPORT, Hover_Offset 10 inherited) carries it down.
 // #754 / #758: a hero team (S10_Hero_Team, Company_Units S10_Hero) whose member has
-// Attach_To_Flagship_During_Space_Battle, for the flagship tests (types patch: g_types_patch).
+// Attach_To_Flagship_During_Space_Battle, for the flagship tests (types patch: patches.types).
 inline std::string flagship_hero_types(std::string t) {
     const std::string end = "</S10>";
     const size_t p = t.find(end);
@@ -803,79 +802,77 @@ struct BattleWorldOptions {
     bool squad_garrison = false;
 };
 
-inline std::unique_ptr<Data> make_data(const BattleWorldOptions& options = {}) {
-    const auto& [fog, anim, s4, bm, prod, obstacle, team, fog_bm, fighters, fog_setup, bomb, landing, sprint, convert, hack,
-                 vland, presence, gate, squad, squad_garrison] = options;
+inline std::unique_ptr<Data> make_data(const BattleWorldOptions& options = {}, const WorldPatches& patches = {}) {
     auto d = std::make_unique<Data>();
-    d->root = fs::temp_directory_path() / (std::string(g_temp_prefix) + (squad_garrison ? "_squad_garrison"  // s78n review
-                                           : squad ? "_squad"  // s78n t03 / t09
-                                           : gate ? "_gate"  // cu8g t05
-                                           : presence ? "_presence"  // s78l t03
-                                           : vland       ? "_vehicle_landing"  // s78l t04
-                                           : hack      ? "_team_hack"  // s78l t04
-                                           : convert     ? "_team_convert"  // s78k t04
-                                           : sprint      ? "_team_sprint"  // s78j t03 / t04
-                                           : landing     ? "_landing"  // a1i t04
-                                           : bomb ? "_bomb"  // S8 t10 follow-up
-                                           : fighters && fog ? "_fighters_fog"  // S7 t22
-                                           : fighters    ? "_fighters"  // S7 t12
-                                           : fog_setup ? "_fog_setup"  // FOWF t05
-                                           : fog_bm ? "_fog_bm"  // FOW t01
-                                           : obstacle ? "_obstacle"  // refixf t02
-                                           : team     ? "_team"  // TEAM containers
-                                           : prod   ? "_prod"  // station production
-                                           : s4   ? "_s4"  // S4
-                                           : bm   ? "_bm"  // P4 tactical
-                                           : anim ? "_anim"
-                                           : fog  ? "_fog"
+    d->root = fs::temp_directory_path() / (std::string(g_temp_prefix) + (options.squad_garrison ? "_squad_garrison"  // s78n review
+                                           : options.squad ? "_squad"  // s78n t03 / t09
+                                           : options.gate ? "_gate"  // cu8g t05
+                                           : options.presence ? "_presence"  // s78l t03
+                                           : options.vland       ? "_vehicle_landing"  // s78l t04
+                                           : options.hack      ? "_team_hack"  // s78l t04
+                                           : options.convert     ? "_team_convert"  // s78k t04
+                                           : options.sprint      ? "_team_sprint"  // s78j t03 / t04
+                                           : options.landing     ? "_landing"  // a1i t04
+                                           : options.bomb ? "_bomb"  // S8 t10 follow-up
+                                           : options.fighters && options.fog ? "_fighters_fog"  // S7 t22
+                                           : options.fighters    ? "_fighters"  // S7 t12
+                                           : options.fog_setup ? "_fog_setup"  // FOWF t05
+                                           : options.fog_bm ? "_fog_bm"  // FOW t01
+                                           : options.obstacle ? "_obstacle"  // refixf t02
+                                           : options.team     ? "_team"  // TEAM containers
+                                           : options.prod   ? "_prod"  // station production
+                                           : options.s4   ? "_s4"  // S4
+                                           : options.bm   ? "_bm"  // P4 tactical
+                                           : options.anim ? "_anim"
+                                           : options.fog  ? "_fog"
                                                   : ""));
     std::error_code ec;
     remove_all_long(d->root, ec);
     const fs::path x = d->root / "Data/XML";
     write_file(x / "GameObjectFiles.xml", "<GameObjectFiles><File>S10Types.xml</File></GameObjectFiles>\n");
     // the fixture's types carry the DUMMY_* behaviours real FoC types have (galactic roles come only from them).
-    const auto patched = [](std::string t) {
-        return ::alamo::test::with_galactic_dummies(g_types_patch ? g_types_patch(std::move(t)) : std::move(t));
+    const auto patched = [&patches](std::string t) {
+        return ::alamo::test::with_galactic_dummies(patches.types ? patches.types(std::move(t)) : std::move(t));
     };
-    write_file(x / "S10Types.xml", patched(squad || squad_garrison ? squad_types(squad_garrison)  // s78n t03 / t09, s78n review
-                                   : gate ? gate_types()  // cu8g t05
-                                   : presence ? presence_types()  // s78l t03
-                                   : vland ? vehicle_landing_types()  // s78l t04
-                                   : hack ? hack_types()  // s78l t04
-                                   : convert ? convert_types()  // s78k t04
-                                   : sprint ? sprint_types()  // s78j t03 / t04
-                                   : landing ? landing_types()  // a1i t04
-                                   : bomb ? bomb_types()  // S8 t10 follow-up
-                                   : fighters ? fighter_types(fog)  // S7 t12 / t22
-                                    : fog_setup ? fog_types()
-                                   : fog_bm ? fog_bm_types()
-                                   : obstacle ? obstacle_types()
-                                   : team     ? team_types()
-                                   : prod   ? prod_types()
-                                   : s4     ? s4_types()
-                                   : bm     ? bm_types()
-                                   : anim   ? anim_types()
-                                   : fog    ? fog_types()
+    write_file(x / "S10Types.xml", patched(options.squad || options.squad_garrison ? squad_types(options.squad_garrison)  // s78n t03 / t09, s78n review
+                                   : options.gate ? gate_types()  // cu8g t05
+                                   : options.presence ? presence_types()  // s78l t03
+                                   : options.vland ? vehicle_landing_types()  // s78l t04
+                                   : options.hack ? hack_types()  // s78l t04
+                                   : options.convert ? convert_types()  // s78k t04
+                                   : options.sprint ? sprint_types()  // s78j t03 / t04
+                                   : options.landing ? landing_types()  // a1i t04
+                                   : options.bomb ? bomb_types()  // S8 t10 follow-up
+                                   : options.fighters ? fighter_types(options.fog)  // S7 t12 / t22
+                                    : options.fog_setup ? fog_types()
+                                   : options.fog_bm ? fog_bm_types()
+                                   : options.obstacle ? obstacle_types()
+                                   : options.team     ? team_types()
+                                   : options.prod   ? prod_types()
+                                   : options.s4     ? s4_types()
+                                   : options.bm     ? bm_types()
+                                   : options.anim   ? anim_types()
+                                   : options.fog    ? fog_types()
                                             : std::string(kTypes)));
-    if (bm) write_file(x / "BlackMarketItems.xml", kBmItems);  // P4 tactical
-    write_file(x / "HardPointDataFiles.xml", fighters ? "<Hard_Point_Files><File>S10HardPoints.xml</File><File>S10BayHardPoints.xml</File></Hard_Point_Files>\n"
+    if (options.bm) write_file(x / "BlackMarketItems.xml", kBmItems);  // P4 tactical
+    write_file(x / "HardPointDataFiles.xml", options.fighters ? "<Hard_Point_Files><File>S10HardPoints.xml</File><File>S10BayHardPoints.xml</File></Hard_Point_Files>\n"
                                                       : "<Hard_Point_Files><File>S10HardPoints.xml</File></Hard_Point_Files>\n");
-    write_file(x / "S10HardPoints.xml", g_hardpoints_patch ? g_hardpoints_patch(kHardpoints) : std::string(kHardpoints));
-    if (fighters)  // the carrier's fighter bay
+    write_file(x / "S10HardPoints.xml", patches.hardpoints ? patches.hardpoints(kHardpoints) : std::string(kHardpoints));
+    if (options.fighters)  // the carrier's fighter bay
         write_file(x / "S10BayHardPoints.xml",
-                   [](std::string t) { return g_bay_patch ? g_bay_patch(std::move(t)) : t; }(
+                   [&patches](std::string t) { return patches.bay ? patches.bay(std::move(t)) : t; }(
                        "<HardPoints><HardPoint Name=\"HP_S10_Bay\"><Type>HARD_POINT_FIGHTER_BAY</Type><Health>200</Health>"
                        "<Fighter_Bay_Flyout_Distance>100</Fighter_Bay_Flyout_Distance></HardPoint></HardPoints>\n"));
     write_file(x / "FactionFiles.xml", "<FactionFiles><File>S10Factions.xml</File></FactionFiles>\n");
     std::string factions = kFactions;
     // S10 map owners: Hostile (3), a native faction (4) and a playable faction without a player (5). The first
     // native faction (not playable, neutral or planet-controlling) owns the natives, so Hostile comes first as in FoC.
-    if (s4)
+    if (options.s4)
         factions.insert(factions.find("</Factions>"), " <Faction Name=\"Hostile\"></Faction>\n <Faction Name=\"S10_Natives\"></Faction>\n"
                                                       " <Faction Name=\"S10_Absent\"><Is_Playable>Yes</Is_Playable></Faction>\n");
-    if (g_factions_patch) factions = g_factions_patch(std::move(factions));
+    if (patches.factions) factions = patches.factions(std::move(factions));
     write_file(x / "S10Factions.xml", factions);
-    if (!s4) {
+    if (!options.s4) {
         write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
         write_file(x / "CampaignFiles.xml", "<CampaignFiles></CampaignFiles>\n");
     } else {  // S10 map owners: make_setup(land) as a campaign definition (build_campaign_setup adds the Hostile player)
@@ -898,13 +895,13 @@ inline std::unique_ptr<Data> make_data(const BattleWorldOptions& options = {}) {
                " <Damage_To_Armor_Mod>Damage_Laser, Armor_Ship, 0.8</Damage_To_Armor_Mod>\n"
                " <AutoResolveLoserAttrition>0.80</AutoResolveLoserAttrition>\n"
                " <Space_Retreat_Allowed_Countdown_Seconds>5.0</Space_Retreat_Allowed_Countdown_Seconds>\n" +
-                   std::string(landing || sprint || convert || hack || vland || squad || squad_garrison ? " <Use_Reinforcement_Points>No</Use_Reinforcement_Points>\n" : "") +  // no points on the map
-                   std::string(fog_setup ? " <SetupPhaseEnabled>True</SetupPhaseEnabled>\n"  // a mod's land setup phase
+                   std::string(options.landing || options.sprint || options.convert || options.hack || options.vland || options.squad || options.squad_garrison ? " <Use_Reinforcement_Points>No</Use_Reinforcement_Points>\n" : "") +  // no points on the map
+                   std::string(options.fog_setup ? " <SetupPhaseEnabled>True</SetupPhaseEnabled>\n"  // a mod's land setup phase
                                            " <SetupPhaseCountdownSeconds>3</SetupPhaseCountdownSeconds>\n"
                                          : "") +
-                   std::string(g_constants_extra ? g_constants_extra : "") + "</GameConstants>\n");
+                   std::string(patches.constants_extra ? patches.constants_extra : "") + "</GameConstants>\n");
     write_file(d->root / "Data/Scripts/Library/PGAICommands.lua", kLua);
-    if (g_data_extra) g_data_extra(d->root);
+    if (patches.data_extra) patches.data_extra(d->root);
     d->files = std::make_unique<DirectoryProvider>(path_to_utf8(d->root));
     std::vector<std::string> diag;
     CHECK(d->db.load(*d->files, {}, &diag));
@@ -914,7 +911,7 @@ inline std::unique_ptr<Data> make_data(const BattleWorldOptions& options = {}) {
     CHECK(galactic::load_conflict_rules(*d->files, d->db, d->types, d->rules, d->crules, &diag));
     d->catalog = std::make_unique<BattleCatalog>(d->types, d->files.get(), &d->db.constants(), &diag);
     CHECK(d->crules.contrast.size() == 3);
-    CHECK(d->catalog->hardpoint_records() == (fighters ? 3u : 2u) + (fighters && g_bay_patch ? 1u : 0u) + (g_hardpoints_patch ? 1u : 0u));
+    CHECK(d->catalog->hardpoint_records() == (options.fighters ? 3u : 2u) + (options.fighters && patches.bay ? 1u : 0u) + (patches.hardpoints ? 1u : 0u));
     {
         std::vector<uint32_t> idx;
         const auto cd = d->catalog->build({static_cast<uint32_t>(d->types.resolve_name("S10_Frigate")), static_cast<uint32_t>(d->types.resolve_name("S10_Trooper"))}, idx);
@@ -1037,22 +1034,13 @@ inline objects::ObjectHandle board_flagship_hero(const Data& d, galactic::Galact
 
 inline galactic::GalacticSetup make_setup(const Data& d, bool land) {
     galactic::GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "S10";
+    alamo::test::GalaxySetupBuilder galaxy(s, "S10");
     const char* names[] = {"S10_A", "S10_B", "S10_C"};
     for (uint32_t i = 0; i < 3; ++i) {
-        m.planets.add(names[i]);
-        m.planets.position[i] = {static_cast<float>(i) * 60.0f, 0.0f, 0.0f};
-        m.planets.flags[i] = static_cast<uint32_t>(kPlanetHasPlanetBehavior);
+        galaxy.planet(names[i], {static_cast<float>(i) * 60.0f, 0.0f, 0.0f});
     }
-    auto route = [&m](const char* n, PlanetIndex a, PlanetIndex b) {
-        const uint32_t r = m.routes.add(n);
-        m.routes.point_a[r] = a;
-        m.routes.point_b[r] = b;
-        m.routes.hs_speed_factor[r] = 5.0f;
-    };
-    route("A_B", 0, 1);
-    route("B_C", 1, 2);
+    galaxy.route("A_B", 0, 1);
+    galaxy.route("B_C", 1, 2);
     s.planet_type = {type_of(d, "S10_A"), type_of(d, "S10_B"), type_of(d, "S10_C")};
     galactic::PlayerSetup e;
     e.faction = d.rules.find_faction("Empire");
@@ -1303,26 +1291,25 @@ struct CampaignRunOptions {
 };
 
 inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
-    const auto& [land, fight, workers, ticks, retreat_ratio, fog, end_hold_frames, settings] = options;
     Run out;
     StateHasher fog_acc;
     bool fog_refog_set = false;
-    jobs::JobSystem js(jobs::JobSystemConfig{workers});
+    jobs::JobSystem js(jobs::JobSystemConfig{options.workers});
     SimConfig cfg;
     cfg.seed = 2026;
     cfg.players = 4;
     SimHost host(d.types, js, cfg);
-    galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, land));
+    galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, options.land));
     CHECK(gs != nullptr);
     if (!gs) return out;
     gs->set_emit_events(true);
     CampaignBattleOptions opt;
-    opt.conflict.human_choice = fight ? galactic::BattleChoice::Fight : galactic::BattleChoice::AutoResolve;
+    opt.conflict.human_choice = options.fight ? galactic::BattleChoice::Fight : galactic::BattleChoice::AutoResolve;
     opt.battle.max_frames = 6000;
-    opt.battle.retreat_ratio = retreat_ratio;
-    opt.battle.end_hold_frames = end_hold_frames;
-    opt.battle.fog = fog;  // fog of war (owner: fog agent)
-    opt.battle.settings = settings;
+    opt.battle.retreat_ratio = options.retreat_ratio;
+    opt.battle.end_hold_frames = options.end_hold_frames;
+    opt.battle.fog = options.fog;  // fog of war (owner: fog agent)
+    opt.battle.settings = options.settings;
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1 credit transfer with a stand-in budget: one category, allowance 0.5 of the AI's credits.
     std::vector<ai::tactical::TacticalBudgetCategory> budget(1);
@@ -1339,7 +1326,7 @@ inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
     std::vector<std::string> diag;
     CHECK(battles.attach(&diag));
     // Underworld: the fleet at C moves to B (AI direct order before the first tick); on land its squads ride along.
-    if (land) {
+    if (options.land) {
         std::vector<objects::ObjectHandle> up;
         for (objects::ObjectHandle h : gs->planets()[2].surface)
             if (gs->store().owner(h) == 1) up.push_back(h);
@@ -1351,7 +1338,7 @@ inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
     std::vector<std::string> trace;
     bool invaded = false;
     std::vector<galactic::GalacticEvent> events;
-    for (uint64_t t = 0; t < ticks; ++t) {
+    for (uint64_t t = 0; t < options.ticks; ++t) {
         if (t == 5) {
             host.set_trace(&trace);
         } else if (t == 6) {
@@ -1368,7 +1355,7 @@ inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
         }
         if (depth_before == 2 && host.modes().depth() == 1 && out.credits_after < 0.0f) out.credits_after = gs->credits(1);
         // S10-int: the human Empire activates POWER_TO_WEAPONS (command 43, direct path) on its frigates.
-        if (!land && out.ability_command < 0 && battles.battle() && battles.battle()->frame() == 10) {
+        if (!options.land && out.ability_command < 0 && battles.battle() && battles.battle()->frame() == 10) {
             TacticalMode* tm = host.tactical();
             commands::EventData ev(commands::EventType::SetUnitAbilityMode);
             std::vector<uint32_t> ids;
@@ -1378,8 +1365,8 @@ inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
             out.ability_command = static_cast<int>(host.execute_direct(0, commands::CommandSource::Player, ev));
             for (const auto& o : battles.battle()->tables().abilities.objects) out.ability_records += static_cast<uint32_t>(o.unit_abilities.size());
         }
-        if (fog && !out.fog_ability_frame && battles.battle() && battles.battle()->frame() == 30 && host.tactical())
-            fog_use_ability(*battles.battle(), *host.tactical(), land, out);  // fog follow-up (S9)
+        if (options.fog && !out.fog_ability_frame && battles.battle() && battles.battle()->frame() == 30 && host.tactical())
+            fog_use_ability(*battles.battle(), *host.tactical(), options.land, out);  // fog follow-up (S9)
         if (battles.battle()) {
             out.activations = battles.battle()->stats().activations;
             out.particles = battles.battle()->stats().particles;
@@ -1399,7 +1386,7 @@ inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
         }
         gs->drain_events(events);
         // Land scenario: once in orbit (no defending fleet: no space battle), the invaders go down.
-        if (land && !invaded && host.modes().depth() == 1) {
+        if (options.land && !invaded && host.modes().depth() == 1) {
             const std::vector<uint32_t> f = gs->fleets_at(1, 1);
             if (!f.empty() && !gs->fleets()[f[0]].moving) {
                 CHECK(gs->invade(1, 1, {}) == commands::RejectReason::None);

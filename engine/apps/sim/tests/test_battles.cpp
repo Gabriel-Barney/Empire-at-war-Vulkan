@@ -1524,13 +1524,9 @@ std::string presence_range_patch(std::string t) {
 }
 void test_presence_idle(float small_range = 0.0f, float relax_seconds = 0.0f) {
     g_presence_range = small_range;
-    if (small_range > 0.0f) g_types_patch = presence_range_patch;
     const std::string relax_xml =
         "<Unit_Presence_Relaxation_Time>" + std::to_string(relax_seconds) + "</Unit_Presence_Relaxation_Time>\n";
-    if (relax_seconds > 0.0f) g_constants_extra = relax_xml.c_str();
-    auto d = make_data({.anim = true, .presence = true});
-    g_types_patch = nullptr;
-    g_constants_extra = nullptr;
+    auto d = make_data({.anim = true, .presence = true}, {.types = small_range > 0.0f ? presence_range_patch : nullptr, .constants_extra = relax_seconds > 0.0f ? relax_xml.c_str() : nullptr});
     const auto trooper = anim_model({{anim::kAnimIdle, {2, 30}}, {anim::kAnimMove, {1, 24}}, {anim::kAnimWalkMove, {1, 24}},
                                      {anim::kAnimAttack, {1, 12}}, {anim::kAnimAttackIdle, {1, 20}}, {anim::kAnimDie, {2, 45}},
                                      {78, {1, 20}}});  // 78 = Celebrate
@@ -1731,25 +1727,19 @@ void test_flinch_intensity() {
         CHECK(a.weight_frames > 0 && a.min_weight == 1.0f && a.max_weight == 1.0f);
     }
     {
-        g_types_patch = blaster_flinch_patch;
-        auto d = make_data({.anim = true});
-        g_types_patch = nullptr;
+        auto d = make_data({.anim = true}, {.types = blaster_flinch_patch});
         const AnimRun a = run_anim_campaign(*d, true, 0, 3000);
         std::printf("  blaster intensity 0.6: %u weight-frames, weights %.4f - %.4f\n", a.weight_frames, a.min_weight, a.max_weight);
         CHECK(a.weight_frames > 0 && a.min_weight == 0.6f && a.max_weight == 0.6f);
     }
     {
-        g_types_patch = blaster_explosion_patch;
-        auto d = make_data({.anim = true});
-        g_types_patch = nullptr;
+        auto d = make_data({.anim = true}, {.types = blaster_explosion_patch});
         const AnimRun a = run_anim_campaign(*d, true, 0, 3000);
         std::printf("  explosion detonations: %u weight-frames, weights %.4f - %.4f\n", a.weight_frames, a.min_weight, a.max_weight);
         CHECK(a.weight_frames > 0 && a.min_weight >= 0.25f && a.min_weight < 1.0f && a.max_weight <= 1.0f);
     }
     {
-        g_types_patch = trooper_no_idle_patch;
-        auto d = make_data({.anim = true});
-        g_types_patch = nullptr;
+        auto d = make_data({.anim = true}, {.types = trooper_no_idle_patch});
         const objects::TypeIndex tt = d->types.resolve_name("S10_Trooper");
         CHECK(tt != objects::kNone && !d->types.has_behavior(tt, objects::BehaviorSet::Land, objects::beh::Idle));
         const AnimRun a = run_anim_campaign(*d, true, 0, 3000);
@@ -2783,9 +2773,7 @@ std::string garrison_upgrade_patch(std::string t) {
 }
 
 size_t skirmish_garrison_upgrade_run(bool despawn) {
-    g_types_patch = garrison_upgrade_patch;
-    auto d = make_data({.prod = true});
-    g_types_patch = nullptr;
+    auto d = make_data({.prod = true}, {.types = garrison_upgrade_patch});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -3911,20 +3899,16 @@ HitParticleRun hit_particle_run(const Data& d) {
 void test_hit_particles() {
     const char* prefix = g_temp_prefix;
     {
-        g_types_patch = hit_attach_types;
         g_temp_prefix = "alamo_sim_battle_tests_hitfx_attach";
-        auto d = make_data();
-        g_types_patch = nullptr;
+        auto d = make_data({}, {.types = hit_attach_types});
         const HitParticleRun r = hit_particle_run(*d);
         std::printf("  attach: %u attached, %u turned; %u follow checks (%u with the ship moved), %u off its place\n", r.attached, r.turned,
                     r.follow_checks, r.moved, r.follow_bad);
         CHECK(r.attached > 0 && r.turned == 0 && r.follow_checks > 0 && r.moved > 0 && r.follow_bad == 0);
     }
     {
-        g_types_patch = hit_shield_types;
         g_temp_prefix = "alamo_sim_battle_tests_hitfx_shield";
-        auto d = make_data();
-        g_types_patch = nullptr;
+        auto d = make_data({}, {.types = hit_shield_types});
         const HitParticleRun r = hit_particle_run(*d);
         std::printf("  shield: %u turned, %u attached; %u off their normal pose, %u moved\n", r.turned, r.attached, r.turn_bad, r.still_bad);
         CHECK(r.turned > 0 && r.attached == 0 && r.turn_bad == 0 && r.still_bad == 0);
@@ -4478,10 +4462,9 @@ std::string galab_upgrade_types(std::string t) {
 
 void test_galactic_upgrade_spawns() {
     const char* prefix = g_temp_prefix;
-    g_types_patch = galab_upgrade_types;
     g_temp_prefix = "alamo_sim_battle_tests_galab";
     {
-        auto d = make_data();
+        auto d = make_data({}, {.types = galab_upgrade_types});
         jobs::JobSystem js(jobs::JobSystemConfig{0});
         SimConfig cfg;
         cfg.seed = 2026;
@@ -4530,7 +4513,6 @@ void test_galactic_upgrade_spawns() {
             CHECK(seen);
         }
     }
-    g_types_patch = nullptr;
     g_temp_prefix = prefix;
 }
 
@@ -4556,10 +4538,9 @@ std::string corruption_upgrade_types(std::string t) {
 
 void test_corruption_upgrade_spawns() {
     const char* prefix = g_temp_prefix;
-    g_types_patch = corruption_upgrade_types;
     g_temp_prefix = "alamo_sim_battle_tests_corrupt";
     {
-        auto d = make_data();
+        auto d = make_data({}, {.types = corruption_upgrade_types});
         jobs::JobSystem js(jobs::JobSystemConfig{0});
         SimConfig cfg;
         cfg.seed = 2026;
@@ -4609,7 +4590,6 @@ void test_corruption_upgrade_spawns() {
             CHECK(seen);
         }
     }
-    g_types_patch = nullptr;
     g_temp_prefix = prefix;
 }
 
@@ -4857,12 +4837,9 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
 
 void test_flagship_contents() {
     const char* prefix = g_temp_prefix;
-    const char* constants = g_constants_extra;
-    g_types_patch = flagship_test_types;
-    g_constants_extra = "<Space_Retreat_Attrition_Factor>0</Space_Retreat_Attrition_Factor>";
     g_temp_prefix = "alamo_sim_battle_tests_flagship";
     {
-        auto d = make_data();
+        auto d = make_data({}, {.types = flagship_test_types, .constants_extra = "<Space_Retreat_Attrition_Factor>0</Space_Retreat_Attrition_Factor>"});
         CHECK(galactic::ConflictConfig{}.attach_to_flagship);  // #759: on by default (the runs below set it either way)
         const FlagshipRun off = flagship_run(*d, {}), on = flagship_run(*d, {.on = true});
         std::printf("  attach to flagship off: battle %d, contained %zu, hero objects %u, objects %u\n", off.battle ? 1 : 0, off.contained,
@@ -4925,8 +4902,6 @@ void test_flagship_contents() {
         CHECK(end_jump.back && end_jump.retreat_done && end_jump.jump_marked && end_jump.record_state_end == static_cast<uint32_t>(CS::Lost) &&
               !end_jump.hero_alive);
     }
-    g_types_patch = nullptr;
-    g_constants_extra = constants;
     g_temp_prefix = prefix;
 }
 

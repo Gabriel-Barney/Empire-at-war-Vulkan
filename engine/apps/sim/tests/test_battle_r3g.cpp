@@ -301,9 +301,7 @@ std::string crush_patch(std::string t) {
 
 void test_crush_kind() {
     g_temp_prefix = "alamo_sim_r3g_tests_crush";
-    g_types_patch = crush_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = crush_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper"), crush_clone = d->types.resolve_name("S10_Trooper_Crush_Clone");
     CHECK(trooper != objects::kNone && crush_clone != objects::kNone);
     CHECK(d->types.get_string(crush_clone, "Specific_Death_Anim_Type").find("Crushed") != std::string_view::npos);
@@ -354,9 +352,7 @@ std::string spread_patch(std::string t) {
 void test_crouch() {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3g_tests_crouch";
-    g_types_patch = spread_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = spread_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     const auto model = synth_model("R3G_TROOPER", {{anim::kAnimIdle, 30u}, {anim::kAnimIdleCrouch, 30u}, {anim::kAnimMove, 20u},
                                                    {anim::kAnimCrouchMove, 20u}});
@@ -524,8 +520,7 @@ std::string disable_vulnerability_patch(std::string t) {
 // ledger: verifies Battlefield_Modifier_Ability.Disable_Reinforcement_Vulnerability
 void test_elevated_vulnerability() {
     g_temp_prefix = "alamo_sim_r3g_tests_mcx4_vuln";
-    g_constants_extra = kFocVulnerability;
-    auto d = make_data({.landing = true});
+    auto d = make_data({.landing = true}, {.constants_extra = kFocVulnerability});
     const UnloadRun a = run_unload(*d, false);
     std::printf("  mcx4 elevated vulnerability: dropped %d, team step +%d, %zu member(s), %zu with the entry (value %.2f, "
                 "expiry %u = step %u + %u), Defense 100 frames later %.2f\n",
@@ -535,10 +530,7 @@ void test_elevated_vulnerability() {
     CHECK(a.value == -2.0f && a.expiry >= a.step_frame + 89 && a.expiry <= a.step_frame + 90);
     CHECK(a.defense_after == 0.0f);
     g_temp_prefix = "alamo_sim_r3g_tests_mcx4_novuln";
-    g_types_patch = disable_vulnerability_patch;
-    auto g = make_data({.landing = true});
-    g_types_patch = nullptr;
-    g_constants_extra = nullptr;
+    auto g = make_data({.landing = true}, {.types = disable_vulnerability_patch, .constants_extra = kFocVulnerability});
     const UnloadRun n = run_unload(*g, false);
     std::printf("  mcx4 Disable_Reinforcement_Vulnerability: team step +%d, %zu member(s), %zu with the entry\n", n.team0,
                 n.members, n.with_entry);
@@ -575,11 +567,7 @@ std::string persist_patch(std::string t) {
 
 void test_death_persistence_override() {
     g_temp_prefix = "alamo_sim_r3g_tests_mcx4_persist";
-    g_types_patch = persist_patch;
-    g_constants_extra = kFocVulnerability;
-    auto d = make_data();
-    g_types_patch = nullptr;
-    g_constants_extra = nullptr;
+    auto d = make_data({}, {.types = persist_patch, .constants_extra = kFocVulnerability});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     objects::ObjectId victim = objects::kNoObjectId, crusher = objects::kNoObjectId;
     uint32_t crushed = 0;
@@ -630,9 +618,7 @@ struct EndBoomRun {
 // appears (gone = -2, booms counted on that tick).
 EndBoomRun run_end_boom(const char* list, bool anim = false, bool drop = false) {
     g_temp_prefix = "alamo_sim_r3g_tests_end_boom";
-    static std::string s_list;  // g_types_patch is a plain function pointer
-    s_list = list;
-    g_types_patch = [](std::string t) {
+    const auto types_patch = [s_list = std::string(list)](std::string t) {
         t = persist_patch(std::move(t));
         const std::string at = "<GroundInfantry Name=\"S10_Trooper_Crush_Clone\">";
         if (const size_t p = t.find(at); p != std::string::npos)
@@ -644,10 +630,7 @@ EndBoomRun run_end_boom(const char* list, bool anim = false, bool drop = false) 
                           " <Particle Name=\"S10_End_Boom_B\"><Particle_Lifetime_Frames>20</Particle_Lifetime_Frames></Particle>\n");
         return t;
     };
-    g_constants_extra = kFocVulnerability;
-    auto d = make_data();
-    g_types_patch = nullptr;
-    g_constants_extra = nullptr;
+    auto d = make_data({}, {.types = types_patch, .constants_extra = kFocVulnerability});
     EndBoomRun out;
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper"), clone_t = d->types.resolve_name("S10_Trooper_Crush_Clone");
     const objects::TypeIndex boom_a = d->types.resolve_name("S10_End_Boom_A"), boom_b = d->types.resolve_name("S10_End_Boom_B");
@@ -754,9 +737,7 @@ std::string prevention_patch(std::string t) {
 
 void test_space_drop_validity() {
     g_temp_prefix = "alamo_sim_r3g_tests_space_drop";
-    g_types_patch = prevention_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = prevention_patch});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -886,9 +867,7 @@ void test_space_drop_validity() {
 // ledger: verifies GameConstants.Space_Elevated_Vulnerability_Factor
 void test_space_reinforcement_vulnerability() {
     g_temp_prefix = "alamo_sim_r3g_tests_mcx4_space";
-    g_constants_extra = kFocVulnerability;
-    auto d = make_data();
-    g_constants_extra = nullptr;
+    auto d = make_data({}, {.constants_extra = kFocVulnerability});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -1011,9 +990,7 @@ std::string income_patch(std::string t) {
 
 void test_income_streams() {
     g_temp_prefix = "alamo_sim_r3g_tests_mcx4_income";
-    g_types_patch = income_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = income_patch});
     const auto ty = [&](const char* n) { return static_cast<uint32_t>(d->types.resolve_name(n)); };
     const uint32_t favor_t = ty("S10_Inc_Favor");
     const IncomeStreamDef favor = parse_income_stream(d->types, favor_t), both = parse_income_stream(d->types, ty("S10_Inc_Both"));
@@ -1149,9 +1126,7 @@ void test_tactical_bounty() {
     CHECK(bounty_fold(mixed) == 0.25f + 1.5f - 0.5f);
     CHECK(bounty_credits(1.75f, 10.0f) == 18 && bounty_credits(1.25f, 10.0f) == 13 && bounty_credits(0.01f, 10.0f) == 1);
     g_temp_prefix = "alamo_sim_r3g_tests_bounty";
-    g_types_patch = bounty_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = bounty_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     CHECK(trooper != objects::kNone);
     const std::vector<BountyOnFactionDef> defs = parse_bounty_on_faction(d->types, static_cast<uint32_t>(trooper));
@@ -1240,9 +1215,7 @@ std::string absent_bounty_patch(std::string t) {
 
 void test_absent_player_bounty() {
     g_temp_prefix = "alamo_sim_r3g_tests_absent_bounty";
-    g_types_patch = absent_bounty_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = absent_bounty_patch});
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper"), salvage = d->types.resolve_name("S10_UW_Salvage");
     CHECK(trooper != objects::kNone && salvage != objects::kNone);
     std::vector<std::pair<int32_t, float>> paid, without, with, enemy;
@@ -1379,11 +1352,7 @@ void r3j_troopers_models(const fs::path& root) {
 void test_deploy_troopers_battle() {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3g_tests_r3j_troopers";
-    g_types_patch = r3j_troopers_patch;
-    g_data_extra = r3j_troopers_models;
-    auto d = make_data();
-    g_types_patch = nullptr;
-    g_data_extra = nullptr;
+    auto d = make_data({}, {.types = r3j_troopers_patch, .data_extra = r3j_troopers_models});
     using TA = alamo::sim::TacticalBattleTestAccess;
     const objects::TypeIndex walker_t = d->types.resolve_name("R3J_Walker"), trooper_t = d->types.resolve_name("S10_Trooper");
     CHECK(walker_t != objects::kNone && trooper_t != objects::kNone);
@@ -1510,11 +1479,7 @@ void test_deploy_troopers_battle() {
 // stopped.
 void test_cable_trip_battle(int stop) {
     g_temp_prefix = "alamo_sim_r3g_tests_r3j_cable";
-    g_types_patch = r3j_troopers_patch;
-    g_data_extra = r3j_troopers_models;
-    auto d = make_data();
-    g_types_patch = nullptr;
-    g_data_extra = nullptr;
+    auto d = make_data({}, {.types = r3j_troopers_patch, .data_extra = r3j_troopers_models});
     using TA = alamo::sim::TacticalBattleTestAccess;
     const objects::TypeIndex walker_t = d->types.resolve_name("R3J_Walker"), speeder_t = d->types.resolve_name("R3J_Speeder"),
                              clone_t = d->types.resolve_name("R3J_Walker_CA_Clone");
@@ -1631,9 +1596,7 @@ std::string r905_patch(std::string t) {
 // standing unit 900 away pass over it, run on past it, turn and come back for repeat passes, and never come to rest.
 void test_flyer_strafe_battle() {
     g_temp_prefix = "alamo_sim_r3g_tests_r905";
-    g_types_patch = r905_patch;
-    auto d = make_data();
-    g_types_patch = nullptr;
+    auto d = make_data({}, {.types = r905_patch});
     const objects::TypeIndex walker_t = d->types.resolve_name("R905_Walker"), speeder_t = d->types.resolve_name("R905_Speeder");
     CHECK(walker_t != objects::kNone && speeder_t != objects::kNone);
     const uint32_t walker_co = type_of(*d, "R905_Walker_Co"), speeder_co = type_of(*d, "R905_Speeder_Co");
@@ -1757,11 +1720,10 @@ void test_tree_thresholds() {
         CHECK(th[0] == 500.0f && th[1] == 500.0f && th[2] == 500.0f && th[3] == 500.0f);
     }
     g_temp_prefix = "alamo_sim_r3g_tests_734_cull";
-    g_constants_extra = " <Land_Collidable_Grid_Cull_Size>64.0f</Land_Collidable_Grid_Cull_Size>\n"
+    const auto constants_extra_patch = " <Land_Collidable_Grid_Cull_Size>64.0f</Land_Collidable_Grid_Cull_Size>\n"
                         " <Space_Collidable_Grid_Cull_Size>450.0</Space_Collidable_Grid_Cull_Size>\n"
                         " <Space_Large_Ship_Grid_Cull_Size>700.0</Space_Large_Ship_Grid_Cull_Size>\n";
-    auto d = make_data();
-    g_constants_extra = nullptr;
+    auto d = make_data({}, {.constants_extra = constants_extra_patch});
     CHECK(d->catalog->tree_collidable_threshold(false) == 64.0f && d->catalog->tree_avoidance_threshold(false) == 500.0f);
     CHECK(d->catalog->tree_collidable_threshold(true) == 450.0f && d->catalog->tree_avoidance_threshold(true) == 700.0f);
     float th[4] = {};

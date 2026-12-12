@@ -727,7 +727,7 @@ void test_land_special_weapon(const Data& d) {
         });
 }
 
-// g_data_extra: M1_Bone_Hangar's model, a root and SPAWN_00 (bind matrix rows: x axis column (0.6, -0.8, 0), at (0, -30, 0))
+// WorldPatches::data_extra: M1_Bone_Hangar's model, a root and SPAWN_00 (bind matrix rows: x axis column (0.6, -0.8, 0), at (0, -30, 0))
 void write_spawn_bone_model(const fs::path& root) {
     const std::vector<uint8_t> alo = skeleton_alo({{"Root", {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}},
                                                    {"SPAWN_00", {0.6f, 0.8f, 0, 0, -0.8f, 0.6f, 0, -30.0f, 0, 0, 1, 0}}});
@@ -976,11 +976,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--every-map") return run_every_map();
     g_temp_prefix = "alamo_sim_map1_tests";
-    g_types_patch = map1_types;
-    g_data_extra = write_spawn_bone_model;
-    auto d = make_data();
-    g_types_patch = nullptr;
-    g_data_extra = nullptr;
+    auto d = make_data({}, {.types = map1_types, .data_extra = write_spawn_bone_model});
     std::printf("map1: land map load (companies, record data, hangar byte, structure memory)\n");
     test_land(*d);
     test_land_shared_memory(*d);  // #70 t07

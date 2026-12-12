@@ -673,7 +673,7 @@ StoryRewardRun run_story_rewards(const Data& d) {
 void test_arrival_hold() {
     // the ships fly SIMPLE_SPACE_LOCOMOTOR, the locomotor whose vf82 runs the hyperspace arrival (the fixture's are
     // STARSHIP_LOCOMOTOR, which has none)
-    g_types_patch = [](std::string t) {
+    const auto types_patch = [](std::string t) {
         const std::string from = "<SpaceBehavior>STARSHIP_LOCOMOTOR</SpaceBehavior>";
         for (size_t p = t.find(from); p != std::string::npos; p = t.find(from, p))
             t.replace(p, from.size(), "<SpaceBehavior>SIMPLE_SPACE_LOCOMOTOR</SpaceBehavior>");
@@ -681,8 +681,7 @@ void test_arrival_hold() {
     };
     const char* const prefix = g_temp_prefix;
     g_temp_prefix = "alamo_sim_battle_story_tests_hold";  // the edited data in its own folder
-    const auto dp = make_data();
-    g_types_patch = nullptr;
+    const auto dp = make_data({}, {.types = types_patch});
     g_temp_prefix = prefix;
     const Data& d = *dp;
     jobs::JobSystem js(jobs::JobSystemConfig{0});

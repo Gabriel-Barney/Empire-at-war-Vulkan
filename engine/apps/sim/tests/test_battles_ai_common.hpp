@@ -1238,9 +1238,7 @@ inline std::unique_ptr<Data> squad_data_patched(const char* name, std::string (*
     const char* const old = g_temp_prefix;
     prefix = std::string(old) + name;
     g_temp_prefix = prefix.c_str();
-    g_types_patch = patch;
-    auto d = make_data({.squad = true});
-    g_types_patch = nullptr;
+    auto d = make_data({.squad = true}, {.types = patch});
     g_temp_prefix = old;
     return d;
 }
