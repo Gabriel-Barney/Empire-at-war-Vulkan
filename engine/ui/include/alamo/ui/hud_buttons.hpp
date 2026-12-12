@@ -143,8 +143,13 @@ public:
 
     // Draws `component` centred at `center` (canvas) on its Base_Layer (+ layer_bias). `size` = its rectangle
     // (from the shell placeholder; {0,0} = the blank / icon atlas size). Returns the drawn rectangle size.
+    // t47: fit a single line about its bone, leaving adjacent bar rows free.
+    static TextBlock fitted_line(HudDrawList& dl, uint32_t layer, FontCache& fonts, const HudCanvas& canvas,
+                                 std::u32string_view text, Vec2f center, float max_width, HudTextStyle style);
+    enum class Caption { Normal, Separate };
     Vec2f draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fonts, const HudCanvas& canvas, uint32_t component,
-               Vec2f center, Vec2f size, int32_t faction_alt, double now, int32_t layer_bias = 0) const;
+               Vec2f center, Vec2f size, int32_t faction_alt, double now, int32_t layer_bias = 0,
+               Caption caption = Caption::Normal) const;
     // #767 Cross_Fade (0x352d80 / 0x350360 [H]): the cross-fade length when a Cross_Fade component's icon changes.
     static constexpr double kCrossFadeSeconds = 0.1;
 

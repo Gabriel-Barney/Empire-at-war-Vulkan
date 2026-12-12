@@ -229,8 +229,18 @@ bool raw_flag(const CommandBarComponent& c, std::string_view upper_tag) {
 }
 }  // namespace
 
+TextBlock HudButtons::fitted_line(HudDrawList& dl, uint32_t layer, FontCache& fonts, const HudCanvas& canvas,
+                                  std::u32string_view text, Vec2f center, float max_width, HudTextStyle style) {
+    style.align = TextAlign::Center;
+    style.width_scale = fit_width_scale(measure_text_block(fonts, canvas, text, 0.0f, style).width, max_width);
+    const TextBlock extent = measure_text_block(fonts, canvas, text, 0.0f, style);
+    return add_text_block(dl, layer, HudList::Text, fonts, canvas, text,
+                          {center.x, center.y + 0.5f * extent.height}, 0.0f, style);
+}
+
 Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fonts, const HudCanvas& canvas,
-                       uint32_t component, Vec2f center, Vec2f size, int32_t faction_alt, double now, int32_t layer_bias) const {
+                       uint32_t component, Vec2f center, Vec2f size, int32_t faction_alt, double now, int32_t layer_bias,
+                       Caption caption) const {
     if (!table_ || component >= table_->size()) return {};
     const CommandBarComponent& c = (*table_)[component];
     ButtonRuntime def;
@@ -376,7 +386,7 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
         HudTextStyle st = button_text_style(c, *fonts, canvas);
         st.color = with_alpha(r.text_color_set ? r.text_color : st.color, blink);
         st.width_scale = r.text_width_scale;  // #75 t04
-        if (!r.text.empty()) {
+        if (caption == Caption::Normal && !r.text.empty()) {
             const Vec2f at = offset_down(center, c.text_offset);
             if (c.max_text_width > 0.0f)
                 add_text_block(dl, layer, HudList::Text, *fonts, canvas, r.text, at, c.max_text_width, st);

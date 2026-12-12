@@ -125,12 +125,7 @@ void apply_galactic_fallback_layout(const ComponentTable& table, const HudCanvas
 }
 
 void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, FontCache& fonts, const TextDatabase* text) {
-    table_ = &table;
-    atlas_ = &atlas;
-    fonts_ = &fonts;
-    text_ = text;
-    buttons_.bind(table);
-    buttons_.apply_associated_text(text);  // #698
+    bind(table, atlas, fonts, text);
     auto f = [&](const char* n) { return table.find(n); };
     name_ = f("g_planet_name");
     value_ = f("g_planet_value");
@@ -247,7 +242,6 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     map_filters_.clear();
     for (int k = 0; k < 4; ++k) map_filters_.push_back(find_fmt(table, "c_filters%d", k));
     map_texts_ = {f("ground_forces_text"), f("drage_drop_text"), f("unit_cap_text"), f("building_cap_text")};
-    dynamic_.assign(table.size(), 0);
     auto mark = [&](int32_t i) {
         if (i >= 0) dynamic_[static_cast<size_t>(i)] = 1;
     };
@@ -273,36 +267,6 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
         const std::string& n = table[i].name;
         if (n.size() > 2 && (n[0] == 'g' || n[0] == 'G') && n[1] == '_') dynamic_[i] = 1;
     }
-}
-
-void GalacticHud::resize(uint32_t width, uint32_t height) {
-    resize_canvas(canvas_, fonts_, width, height);
-    if (table_) {
-        apply_galactic_fallback_layout(*table_, canvas_, layout_);
-        layout_.update(canvas_, *table_);
-    }
-}
-
-void GalacticHud::hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, const ComponentPlacement* from) {
-    HudHitBox h = make_hit_box(component, layer, center, size);
-    if (from && from->from_bone) {
-        h.shell = from->shell;
-        h.z = from->z;
-        h.mesh = from->mesh;
-    }
-    hits_.push_back(h);
-}
-
-int32_t GalacticHud::hit_test(int32_t px, int32_t py) const { return topmost_hit(hits_, canvas_, px, py); }
-
-Vec2f GalacticHud::component_size(uint32_t component, const ComponentPlacement& p) const {
-    return component_art_size((*table_)[component], p, *atlas_, {40.0f, 40.0f});  // [port] pads without art
-}
-
-int32_t GalacticHud::font_of(int32_t component) const {
-    if (component < 0 || !fonts_) return -1;
-    const CommandBarComponent& c = (*table_)[static_cast<size_t>(component)];
-    return fonts_->component_font(c.font_name, c.font_point_size, FontUse::Text, canvas_.font_height());
 }
 
 std::string alternate_font_entry(std::string_view list, int32_t index) {
@@ -761,10 +725,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
             st.color = Rgba8{sel->owner_color.r, sel->owner_color.g, sel->owner_color.b, 255};
             st.outline = c.text_outline;
             st.align = TextAlign::Center;
-            // t47 [port]: one line, narrowed into Max_Text_Width; a wrapped name covered the Day row below.
-            st.width_scale = fit_width_scale(measure_text_block(*fonts_, canvas_, name, 0.0f, st).width, c.max_text_width);
-            const TextBlock tb = measure_text_block(*fonts_, canvas_, name, 0.0f, st);
-            add_text_block(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, name, {p.center.x, p.center.y + 0.5f * tb.height}, 0.0f, st);
+            buttons_.fitted_line(dl_, layer_of(c, p), *fonts_, canvas_, name, p.center, c.max_text_width, st);
         }
     }
     // #1028 (retail-425): the organiser's "Base Layout" caption is one line centred on its bone, on the advanced_planetary bar
@@ -783,9 +744,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
                 if (text.empty()) return;
                 HudTextStyle s = st;
                 s.color = color;
-                s.width_scale = fit_width_scale(measure_text_block(*fonts_, canvas_, text, 0.0f, s).width, c.max_text_width);
-                const TextBlock tb = measure_text_block(*fonts_, canvas_, text, 0.0f, s);
-                add_text_block(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, text, {at.x, at.y + 0.5f * tb.height}, 0.0f, s);
+                buttons_.fitted_line(dl_, layer_of(c, p), *fonts_, canvas_, text, at, c.max_text_width, s);
             };
             line(r.text, p.center, st.color);
             line(r.text2, {p.center.x + c.text_offset2.x, p.center.y - c.text_offset2.y}, c.has_text_color2 ? c.text_color2 : st.color);
@@ -832,25 +791,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
     }
 
     // Generic buttons / texts of the placed components (shell bones or fallbacks).
-    for (uint32_t i = 0; i < table_->size(); ++i) {
-        if (dynamic_[i]) continue;
-        const CommandBarComponent& c = (*table_)[i];
-        if (c.type != ComponentType::Button && c.type != ComponentType::TextButton && c.type != ComponentType::Icon) continue;
-        const ComponentPlacement& p = layout_.placement(i);
-        if (!p.placed) continue;
-        if (map_open_ && !p.from_bone) continue;  // the command bar is hidden; no fallback-placed component shows
-        const ButtonRuntime* r = buttons_.find_state(i);
-        if (r ? r->hidden : c.hidden) continue;
-        const bool has_art = !c.blank_texture.empty() || !c.icon_texture.empty() || !c.icon_alternate_texture.empty() ||
-                             (r && (!r->icon_override.empty() || !r->text.empty()));
-        if (!has_art && c.tooltip_text.empty()) continue;
-        const uint32_t layer = layer_of(c, p);
-        Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, i, p.center, p.size, f.faction_alt, f.time,
-                                   static_cast<int32_t>(layer) - c.base_layer);
-        if (p.size.x > 0) size = p.size;
-        hit(static_cast<int32_t>(i), layer, p.size.x > 0 ? p.rect_center : p.center, size, &p);
-        ++stats_.buttons;
-    }
+    stats_.buttons += draw_components(f.faction_alt, f.time, map_open_);
 
     // Build pads (selected planet), GALACTIC_DIALOGS §5.1.1 (0x3145c0): only the current tab's options; GUI_Row 0 fills the
     // odd pads b_Create_01, 03 .. (lower row), any other GUI_Row the even pads b_Create_00, 02 .. (upper row), each from
@@ -2084,8 +2025,7 @@ void GalacticHud::build_screen_text(const GalacticHudFrame& f) {
 }
 
 void GalacticHud::build(const GalacticHudFrame& f) {
-    dl_.clear();
-    hits_.clear();
+    clear_frame();
     pads_.clear();
     stack_hits_.clear();
     weather_hits_.clear();
@@ -2111,33 +2051,18 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     // the advanced planet map is closed. §1: one of the two battle-prompt shells while the prompt is up.
     const bool organize = f.organize_open && !f.advanced_map_open;
     const bool prompt2 = f.battle.active && !f.battle.single, prompt1 = f.battle.active && f.battle.single;
-    shell_vis_.clear();
-    auto shell = [&](int32_t ci, bool on) {
-        if (ci < 0) return;
-        layout_.set_shell_active(static_cast<uint32_t>(ci), on);
-        shell_vis_.push_back({static_cast<uint32_t>(ci), on});
-    };
-    shell(organize_, organize);
-    shell(pending_shell_, prompt2);
-    shell(story_pending_shell_, prompt1);
+    set_shell(organize_, organize);
+    set_shell(pending_shell_, prompt2);
+    set_shell(story_pending_shell_, prompt1);
     // ui4 t04 (GALACTIC_PLANET_MAP §1.2 / §1.3): the planet map replaces the command bar (and the organiser, above).
     map_open_ = f.advanced_map_open;
-    shell(commandbar_, !map_open_);
-    shell(map_shell_, map_open_);
-    // HUD_GAPS §5.2: a Lua GUI_Component_Visibility on a shell (mods only: Thrawn's Revenge shows its Galactic Conquest
-    // menu, s_shield_24 and its submenus, this way) overrides the HUD's own choice, as it does for the other components.
-    // Without an override (none yet, or a new game: HudButtons::reset_script_state) such a Dialog_Scene shell is its Hidden.
-    for (const uint32_t ci : layout_.shells()) {
-        if (const ButtonRuntime* r = buttons_.find_state(ci); r && r->script_visible >= 0)
-            shell(static_cast<int32_t>(ci), r->script_visible == 1);
-        else if (ci < table_->size() && data::parse_flag_char((*table_)[ci].raw_value("DIALOG_SCENE")))
-            shell(static_cast<int32_t>(ci), !(*table_)[ci].hidden);
-    }
+    set_shell(commandbar_, !map_open_);
+    set_shell(map_shell_, map_open_);
     stats_.organize_shown = organize;
     // Prompt buttons not shown this frame take no clicks.
     for (const int32_t ci : {choice_left_, choice_right_, single_button_})
         if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).hidden = true;
-    layout_.update(canvas_, *table_);
+    update_layout();
     build_planet_map(f);  // before build_bar: the map's text states feed its generic component loop
     if (!map_open_) {     // §1.4: the galaxy is covered by pm_backdrop
         build_labels(f);
@@ -2190,10 +2115,7 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     if (f.battle.active || f.dialog_has_focus) {
         tooltip_.clear();
     } else {
-        tooltip_.update(buttons_, *table_, tooltip_cfg_, f.time);
-        if (fonts_)
-            stats_.tooltip = tooltip_.draw(dl_, *atlas_, *fonts_, canvas_, *table_, buttons_, text_, f.cursor_px, f.faction_alt,
-                                           tooltip_cfg_);
+        stats_.tooltip = draw_tooltip(f.time, f.cursor_px, f.faction_alt);
     }
     stats_.hit_boxes = static_cast<uint32_t>(hits_.size());
 }

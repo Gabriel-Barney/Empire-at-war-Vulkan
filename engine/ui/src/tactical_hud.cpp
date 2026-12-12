@@ -240,13 +240,8 @@ commands::EventData ability_autofire_event(std::span<const uint32_t> units, uint
 }
 
 void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, FontCache& fonts, const TextDatabase* text) {
-    table_ = &table;
-    atlas_ = &atlas;
-    fonts_ = &fonts;
-    text_ = text;
+    bind(table, atlas, fonts, text);
     world_.bind(table);
-    buttons_.bind(table);
-    buttons_.apply_associated_text(text);  // #698
     slot_component_.assign(48, -1);
     health_component_.assign(48, -1);
     shield_component_.assign(48, -1);
@@ -312,7 +307,6 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     obj_text_ = table.find("objective_text");
     obj_icon_ = table.find("objective_icon");
     // Components drawn by a panel / the world layer, not by build_buttons.
-    dynamic_.assign(table.size(), 0);
     auto mark = [&](int32_t i) {
         if (i >= 0) dynamic_[static_cast<size_t>(i)] = 1;
     };
@@ -340,29 +334,11 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     resize(canvas_.screen_width, canvas_.screen_height);
 }
 
-void TacticalHud::resize(uint32_t width, uint32_t height) {
-    resize_canvas(canvas_, fonts_, width, height);
-    if (table_) {
-        apply_tactical_fallback_layout(*table_, canvas_, layout_);
-        layout_.update(canvas_, *table_);
-    }
-}
-
-void TacticalHud::hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, uint32_t slot) {
-    hits_.push_back(make_hit_box(component, layer, center, size, slot));
-}
-
-int32_t TacticalHud::hit_test(int32_t px, int32_t py) const { return topmost_hit(hits_, canvas_, px, py); }
-
 std::vector<uint32_t> TacticalHud::selection_ids() const {
     std::vector<uint32_t> ids;
     for (const SelectedGroup& g : groups_) ids.insert(ids.end(), g.ids.begin(), g.ids.end());
     std::sort(ids.begin(), ids.end());
     return ids;
-}
-
-Vec2f TacticalHud::component_size(uint32_t component, const ComponentPlacement& p) const {
-    return component_art_size((*table_)[component], p, *atlas_, {});
 }
 
 std::vector<HudAbilityButton> selection_ability_buttons(std::span<const SelectedGroup> groups, const HudProviders& providers,
@@ -752,9 +728,8 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
 
 void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
                         const FlyTextList* flytext) {
-    dl_.clear();
+    clear_frame();
     blobs_.clear();
-    hits_.clear();
     wing_ids_.clear();
     fleet_tab_ids_.clear();
     fleet_tab_group_.clear();
@@ -769,8 +744,8 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         if (pc >= 0) buttons_.state(static_cast<uint32_t>(pc)).selected = frame.paused;
     // #1037: pause_shell (Hidden True in the data) is shown while the Game Paused banner is up.
     pause_shell_on_ = frame.paused && frame.pause_banner;
-    if (pause_shell_ >= 0) layout_.set_shell_active(static_cast<uint32_t>(pause_shell_), pause_shell_on_);
-    layout_.update(canvas_, *table_);
+    set_shell(pause_shell_, pause_shell_on_);
+    update_layout();
     WorldHudContext wc = frame.world;
     wc.canvas = &canvas_;
     world_.build(wc, units, types, *atlas_, *fonts_, dl_, &blobs_, flytext);
@@ -824,7 +799,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         apply_bombard_switch(frame.bombard);
         apply_tsw_switch(frame.tsw);
         apply_command_buttons(frame.command_buttons);
-        build_buttons(frame);
+        stats_.buttons += draw_components(frame.faction_alt, frame.time, false, planet_text_);
         build_bombard_recharge();
         build_garrison_respawn(frame);
         build_sell(frame);
@@ -844,11 +819,8 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
                 st.color = c.has_text_color ? c.text_color : Rgba8{};
                 st.outline = c.text_outline;
                 st.align = TextAlign::Center;
-                // t47 [port]: one line, narrowed into Max_Text_Width; a wrapped name covered the rows next to it.
-                st.width_scale = fit_width_scale(measure_text_block(*fonts_, canvas_, frame.planet_name, 0.0f, st).width, c.max_text_width);
-                const TextBlock tb = measure_text_block(*fonts_, canvas_, frame.planet_name, 0.0f, st);
-                add_text_block(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, frame.planet_name,
-                               {p.center.x, p.center.y + 0.5f * tb.height}, 0.0f, st);
+                const TextBlock tb = buttons_.fitted_line(dl_, layer_of(c, p), *fonts_, canvas_, frame.planet_name,
+                                                          p.center, c.max_text_width, st);
                 // [port: Gabriel 2026-11-13] fleet cohesion: one line above the name, same style. #597: +Y is up, so the
                 // line sits over the name (it was drawn below, over the Tech / population row at bone y 216), and it is
                 // squeezed to no less than kCohesionMinWidthScale of its natural width (it was 0.5 into the name's
@@ -885,9 +857,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
                                     frame.object_tooltip_health, frame.cursor_px);
                 stats_.object_tooltip = true;
             }
-            tooltip_.update(buttons_, *table_, tooltip_cfg_, frame.time);
-            stats_.tooltip = tooltip_.draw(dl_, *atlas_, *fonts_, canvas_, *table_, buttons_, text_, frame.cursor_px,
-                                           frame.faction_alt, tooltip_cfg_);
+            stats_.tooltip = draw_tooltip(frame.time, frame.cursor_px, frame.faction_alt);
         }
     }
     // #598: a fleet tab counts once the whole HUD is built and its centre still hits it (nothing drawn later covers it).
@@ -1808,38 +1778,6 @@ void TacticalHud::apply_command_buttons(const HudCommandButtons& s) {
     text(r_pop_icon_, pop && reinforce_list_open_, {});
     // #1485 (0x316260 [H]): Close button at the bottom of i_main_reinforce.
     text(r_close_, reinforce_list_open_, reinforce_list_open_ ? text_or(text_, "TEXT_BUTTON_CLOSE") : std::u32string());
-}
-
-void TacticalHud::build_buttons(const TacticalHudFrame& f) {
-    for (uint32_t i = 0; i < table_->size(); ++i) {
-        if (dynamic_[i]) continue;
-        const CommandBarComponent& c = (*table_)[i];
-        if (c.type != ComponentType::Button && c.type != ComponentType::TextButton && c.type != ComponentType::Icon) continue;
-        const ComponentPlacement& p = layout_.placement(i);
-        if (!p.placed) continue;
-        const ButtonRuntime* r = buttons_.find_state(i);
-        if (r ? r->hidden : c.hidden) continue;
-        const bool has_art = !c.blank_texture.empty() || !c.icon_texture.empty() || !c.icon_alternate_texture.empty() ||
-                             (r && (!r->icon_override.empty() || !r->text.empty()));
-        if (!has_art && c.tooltip_text.empty()) continue;
-        const uint32_t layer = layer_of(c, p);
-        // The planet name is drawn by the caller (centred on its bone); the button keeps its hit box.
-        std::u32string held;
-        if (static_cast<int32_t>(i) == planet_text_) held.swap(buttons_.state(i).text);
-        Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, i, p.center, p.size, f.faction_alt, f.time,
-                                   static_cast<int32_t>(layer) - c.base_layer);
-        if (static_cast<int32_t>(i) == planet_text_) held.swap(buttons_.state(i).text);
-        if (p.size.x > 0) size = p.size;
-        hit(static_cast<int32_t>(i), layer, p.size.x > 0 ? p.rect_center : p.center, size);
-        ++stats_.buttons;
-    }
-}
-
-int32_t TacticalHud::font_of(int32_t component, float fallback_points) const {
-    const CommandBarComponent* c = component >= 0 ? &(*table_)[static_cast<size_t>(component)] : nullptr;
-    // no component in the data: the port's size for this text
-    return fonts_->component_font(c ? std::string_view(c->font_name) : std::string_view(), c ? c->font_point_size : fallback_points,
-                                  FontUse::Text, canvas_.font_height());
 }
 
 namespace {

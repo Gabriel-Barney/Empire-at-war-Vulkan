@@ -29,7 +29,7 @@
 #include "alamo/commands/command.hpp"
 #include "alamo/commands/fleet_group.hpp"  // [port] fleet group tab buttons (#177)
 #include "alamo/ui/hud_action.hpp"
-#include "alamo/ui/hud_buttons.hpp"
+#include "alamo/ui/command_bar.hpp"
 #include "alamo/ui/hud_canvas.hpp"
 #include "alamo/ui/hud_components.hpp"
 #include "alamo/ui/hud_draw.hpp"
@@ -494,18 +494,23 @@ struct TacticalHudStats {
     uint32_t fleet_preview = 0;         // [port: Gabriel] move-preview circles (#179)
 };
 
-class TacticalHud {
+class TacticalHud : private CommandBar {
 public:
+    TacticalHud() : CommandBar(Mode::Tactical) {}
     // Tables must outlive the HUD. `text` may be null (keys shown as text).
-    void set_constants(const HudConstants& constants) { constants_ = constants; }
     void init(const ComponentTable& table, const TextureAtlas& atlas, FontCache& fonts, const TextDatabase* text = nullptr);
-    void resize(uint32_t width, uint32_t height);
+    using CommandBar::layout;
+    using CommandBar::buttons;
+    using CommandBar::tooltip;
+    using CommandBar::draw_list;
+    using CommandBar::resize;
+    using CommandBar::hit_boxes;
+    using CommandBar::set_constants;
+    using CommandBar::set_tooltip_config;
+    using CommandBar::canvas;
     // [port: Gabriel] DPI-style UI scale (hud_canvas.hpp; 1 = 100 %, 0 = the original fitted canvas): takes effect on the
     // next resize().
     void set_ui_scale(float s) { canvas_.ui_scale = s > 0.0f ? s : 0.0f; }
-    const HudCanvas& canvas() const { return canvas_; }
-    HudLayout& layout() { return layout_; }
-    const HudLayout& layout() const { return layout_; }
     const ComponentTable& components() const { return *table_; }
     // #477: the tactical_sell component (-1 = none in the data): the host's sell cursor over it.
     int32_t sell_component() const { return sell_; }
@@ -522,16 +527,13 @@ public:
     // #296: the last build found the palette's unit without an ability, or the cursor out of kPaletteReach (0x2ff5a0
     // closes it then): the host closes it.
     bool palette_closed() const { return palette_closed_; }
-    HudButtons& buttons() { return buttons_; }
     // ui2 t02 (FLASH_SPECIAL_ABILITY, REWARDS 3.6): the special_button_NN component bound to an ability type, -1 when none.
     int32_t ability_component(uint8_t ability_type) const {
         for (const AbilitySlot& s : ability_slots_)
             if (s.component >= 0 && s.ability.ability_type == ability_type) return s.component;
         return -1;
     }
-    const HudButtons& buttons() const { return buttons_; }
     void set_sfx_hook(HudSfxHook hook) { buttons_.set_sfx_hook(std::move(hook)); }
-    void set_tooltip_config(const TooltipConfig& c) { tooltip_cfg_ = c; }
     // #463 (0x2e5580 [H], docs/re/TACTICAL_HOTKEYS.md "Reinforce"): the reinforcement list (component i_main_reinforce:
     // the r_RRCC pad, r_pop_icon / r_pop_text), closed at init. R and the b_reinforcement click toggle it: an open list
     // closes; a closed one opens only when `allowed` (the host's gates). The next build() draws the new state.
@@ -542,18 +544,15 @@ public:
 
     void build(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
                const FlyTextList* flytext = nullptr);
-    const HudDrawList& draw_list() const { return dl_; }
     const std::vector<SelectionBlob>& selection_blobs() const { return blobs_; }
     const std::vector<SelectedGroup>& panel_groups() const { return groups_; }
     const TacticalHudStats& stats() const { return stats_; }
     const RadarView& radar_view() const { return radar_view_; }
     // Radar event models of the last build (pings inside the radar whose RadarMap.xml type names a model), in event order.
     const std::vector<HudModelDraw>& radar_models() const { return radar_models_; }
-    const TooltipState& tooltip() const { return tooltip_; }
 
     // Topmost HUD component under a pixel (-1: none) - RouteHooks::hud_hit.
-    int32_t hit_test(int32_t px, int32_t py) const;
-    const std::vector<HudHitBox>& hit_boxes() const { return hits_; }
+    using CommandBar::hit_test;
 
     // One frame of HUD input (stage 2): hover / press visuals, SFX hooks, clicks -> commands + host actions. Uses the
     // layout of the previous build() (what the player sees). `routed.world` gives the cursor for radar drags.
@@ -577,7 +576,6 @@ private:
     void build_queue(const TacticalHudFrame& f);
     void build_reinforcements(const TacticalHudFrame& f);
     void build_buy_buttons(const TacticalHudFrame& f);
-    void build_buttons(const TacticalHudFrame& f);
     void build_radar(const TacticalHudFrame& f, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     void build_skeleton(const TacticalHudFrame& f);
     void build_markers(const TacticalHudFrame& f, std::span<const HudUnit> units, HudDrawList& dl);
@@ -599,27 +597,12 @@ private:
     void build_fleet_tabs(const TacticalHudFrame& f);
     void build_fleet_outlines(const TacticalHudFrame& f, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     size_t panel_slot_count() const;
-    int32_t font_of(int32_t component, float fallback_points) const;
-    void hit(int32_t component, uint32_t layer, Vec2f center, Vec2f size, uint32_t slot = 0);
-    Vec2f component_size(uint32_t component, const ComponentPlacement& p) const;
     std::vector<uint32_t> selection_ids() const;
 
-    HudConstants constants_;
-    const ComponentTable* table_ = nullptr;
-    const TextureAtlas* atlas_ = nullptr;
-    FontCache* fonts_ = nullptr;
-    const TextDatabase* text_ = nullptr;
-    HudCanvas canvas_ = HudCanvas::make(1024, 768);
-    HudLayout layout_;
     WorldHud world_;
-    HudButtons buttons_;
-    TooltipState tooltip_;
     bool tooltip_modal_ = false;  // #71 t06: the last build had a HUD modal up (no tooltip)
-    TooltipConfig tooltip_cfg_;
-    HudDrawList dl_;
     std::vector<SelectionBlob> blobs_;
     std::vector<SelectedGroup> groups_;
-    std::vector<HudHitBox> hits_;
     std::vector<int32_t> slot_component_, health_component_, shield_component_;
     std::vector<int32_t> special_button_, special_border_, queue_component_, reinforce_component_;
     struct AbilitySlot : HudAbilityButton {
@@ -643,7 +626,6 @@ private:
     std::vector<BuySlot> buy_slots_;
     std::array<int32_t, 6> buy_component_{-1, -1, -1, -1, -1, -1};
     uint32_t builder_ = 0;
-    std::vector<uint8_t> dynamic_;  // per component: drawn by a panel (not by build_buttons)
     int32_t radar_ = -1, radar_blip_ = -1, credits_ = -1, shell_ = -1, retreat_ = -1;
     int32_t order_button_[6] = {-1, -1, -1, -1, -1, -1};  // c_button00..05
     int32_t garrison_respawn_ = -1;                       // garrison_respawn_counter (#474)
