@@ -1349,6 +1349,16 @@ void test_drag_over_planet_index() {
         CHECK(d.active && d.over_component == gpf && d.over_slot == 1 && d.over_slot_planet == 101 && d.over_planet == 3 && d.valid);
         CHECK(o.size() == 2 && o[0] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, 1) &&
               o[1] == commands::ev::move_object_to_object(960, 101));
+        for (int zone : {1, 2}) {
+            s.fleet = 970;
+            s.slot = zone;
+            planets[3].stacks = {s};
+            hud.build(gf);
+            o = drag_to(gpf, slot_px(2, 0), slot_px(3, zone), true, d);
+            CHECK(d.valid && d.over_slot == zone && d.over_slot_fleet == 970);
+            CHECK(o.size() == 2 && o[0] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, static_cast<uint32_t>(zone)) &&
+                  o[1] == commands::ev::move_object_to_object(960, 101));
+        }
     }
 }
 

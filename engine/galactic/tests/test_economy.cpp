@@ -2941,6 +2941,28 @@ void test_fleet_slots() {
     std::vector<uint64_t> ta, tb, tc;
     std::vector<StartingForce> forces = {{pEmpire, rA, tSB1}, {pEmpire, rA, tFrigate}, {pEmpire, rA, tFrigate}, {pEmpire, rA, tFrigate},
                                          {pEmpire, rA, tFrigate}, {pEmpire, rB, tCorvette}, {pUnder, rE, tCorvette}};
+    // #1521: the map HUD sends the requested slot and then the move, with another slot still free.
+    for (const uint32_t slot : {1u, 2u}) {
+        for (const bool occupied : {false, true}) {
+            World w(forces);
+            auto& s = w.sim;
+            const auto id = [&w](ObjectHandle h) { return static_cast<uint32_t>(w.store.id(h)); };
+            const auto send = [&](const commands::EventData& e) { return s.execute(static_cast<uint8_t>(pEmpire), e); };
+            const uint32_t pa = id(w.planet(rA).object), pb = id(w.planet(rB).object);
+            const uint32_t src = w.fleet(rA, pEmpire), dst = w.fleet(rB, pEmpire);
+            const uint32_t fleet = id(w.fl(src).object);
+            const auto ships = w.fl(src).contents;
+            if (occupied)
+                CHECK(send(fleet_management_event(kFleetSlot, pb, id(w.fl(dst).object), none, none, slot)) == RejectReason::None);
+            CHECK(send(fleet_management_event(kFleetSlot, pa, fleet, none, pb, slot)) == RejectReason::None);
+            CHECK(send(commands::ev::move_object_to_object(fleet, pb)) == RejectReason::None);
+            w.run(200);
+            const uint32_t result = s.fleet_in_slot(rB, pEmpire, static_cast<int32_t>(slot));
+            CHECK(result == (occupied ? dst : src));
+            CHECK(w.fl(dst).contents.size() == (occupied ? 5u : 1u));
+            for (ObjectHandle ship : ships) CHECK(s.fleet_containing(ship) == result);
+        }
+    }
     World wa(forces), wb(forces), wc(forces);
     script(wa, 2, &ta);
     script(wb, 2, &tb);
