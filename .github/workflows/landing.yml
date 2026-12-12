@@ -1,6 +1,6 @@
 # The required check for every pull request into main (docs/GROUND_UP_WORKFLOW_DESIGN.md "Evidence and integration").
 # One aggregate status, "landing", succeeds only when the jobs the change needs report success for this candidate:
-#   docs-only change  -> docs     (doc-reference lint)
+#   prose/skills only -> docs     (doc-reference lint, skill generation checks and self-tests)
 #   launcher/ change  -> launcher (pinned MSVC and Rust toolchains, the doc-reference and mod-system lints,
 #                                  dev.cmd launcher-test)
 #   anything else     -> engine   (pinned MSVC toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
@@ -70,7 +70,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then gh pr view "$PR" --json body -q .body > "$body"; fi
           python -I tools/landing_gate.py classify --event "$EVENT" --base "$BASE" --head "$HEAD" --body-file "$body"
 
-  # The launcher job runs the same lint, so a change with launcher paths does not need this job.
+  # Launcher covers prose. A mix of launcher and skills also needs engine, which checks the skills.
   docs:
     needs: classify
     if: needs.classify.outputs.code == 'false' && needs.classify.outputs.launcher == 'false'
@@ -84,6 +84,12 @@ jobs:
         run: |
           python -I tools/lint/check_doc_refs.py --root .
           python -I tools/lint/check_doc_refs.py --selftest
+      - name: Check skill sources and generated files
+        run: |
+          python -I tools/skills.py check
+          python -I tools/skills.py selftest
+          python -I tools/claude_hooks.py selftest
+          python -I tools/landing_gate.py selftest
 
   engine:
     needs: classify
@@ -98,10 +104,8 @@ jobs:
     # "Build speed"). The check step sets the launcher only when the "mode" step chooses sccache.
     # CTEST_PARALLEL_LEVEL runs the synthetic suite four tests at a time (the hosted runner has 4 vCPUs), as
     # dev.local.cmd does on the development machine; tests that share state carry a CTest RESOURCE_LOCK.
-    # SCCACHE_CACHE_SIZE caps the cache sccache trims to (least recently used first) and so each saved entry. At 3G
-    # every entry sat at the cap (~3.15 GB), one per push to main, and the repository's caches reached 13.2 GB of the
-    # 10 GB quota (2026-11-29). 1536M (sccache takes whole numbers) is the first step
-    # down; watch the hit rate before going lower.
+    # Two retained entries plus concurrent saves share the 10 GB allowance with the toolchain and launcher.
+    # Keep each bounded. A larger cache cannot reuse objects invalidated by a header edit.
     env:
       CTEST_PARALLEL_LEVEL: 4
       SCCACHE_CACHE_SIZE: 1536M
@@ -123,21 +127,25 @@ jobs:
       # The runner context is not available in a job's env, so SCCACHE_DIR is set here.
       - name: Point sccache at the runner's temp directory
         shell: bash
-        run: echo "SCCACHE_DIR=$RUNNER_TEMP\\sccache" >> "$GITHUB_ENV"
+        run: |
+          echo "SCCACHE_DIR=$RUNNER_TEMP\\sccache" >> "$GITHUB_ENV"
+          echo "CACHE_PREFIX=sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-" >> "$GITHUB_ENV"
+          echo "CACHE_BASE=${{ github.event.pull_request.base.sha || github.event.before || github.sha }}" >> "$GITHUB_ENV"
       - uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: ${{ env.ALAMO_SCCACHE_VERSION }}
-      # One cache entry per commit of main: only push runs save one (the "Save the compiler cache" step), and every
-      # pull request restores main's newest entry. Pull request runs save none: each entry (up to
-      # SCCACHE_CACHE_SIZE) would only serve that pull request's next push, and the 10 GB quota held about three 3 GB ones.
+      # Prefer the tested base (previous tip for pushes), then the newest compatible entry. A newer main push can
+      # finish before an older one. Only main publishes, so a PR cannot evict main's entries with its own builds.
       # The key carries the sccache version and the toolchain setup scripts' hash: after either changes, an old cache
       # would only miss, so nothing is restored and the "mode" step can see that the build is cold.
       - id: sccache
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}\sccache
-          key: sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-
+          key: ${{ env.CACHE_PREFIX }}${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ env.CACHE_PREFIX }}${{ env.CACHE_BASE }}-
+            ${{ env.CACHE_PREFIX }}
       # A cold sccache build (every compile a miss, PCH off) took ~37 min on the hosted runner; the PCH build without
       # sccache takes ~22 min. So a pull request with nothing to restore builds with the PCH. A push to main always
       # builds through sccache, even cold, because its cache seeds every pull request.
@@ -151,6 +159,7 @@ jobs:
           if [ -n "$MATCHED" ] || [ "$EVENT" = push ]; then use=true; else use=false; fi
           echo "sccache=$use" >> "$GITHUB_OUTPUT"
           echo "restored: ${MATCHED:-nothing}; event: $EVENT; build through sccache: $use"
+          echo "Compiler cache requested for \`$CACHE_BASE\`, restored \`${MATCHED:-nothing}\`." >> "$GITHUB_STEP_SUMMARY"
       - id: python
         uses: actions/setup-python@v7
         with:
@@ -207,6 +216,12 @@ jobs:
         if: always()
         shell: bash
         run: |
+          if [ -f build/.ninja_log ]; then
+            echo '### Ninja build' >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            python -I tools/build_report.py report --build build --top 10 --json build/logs/ninja.json >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Ninja timings unavailable"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
           for f in build/test-results/report-synthetic.md build/logs/dev-last.json; do
             [ -f "$f" ] || continue
             echo "### $f" >> "$GITHUB_STEP_SUMMARY"
@@ -215,22 +230,28 @@ jobs:
           done
       # Stopping the server flushes the cache directory before it is saved, and prints the hit rate.
       - name: sccache stats
+        id: stats
         if: ${{ always() && steps.mode.outputs.sccache == 'true' }}
         shell: bash
         run: |
-          { echo '### sccache'; echo '```'; sccache --stop-server || true; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '### sccache' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if sccache --stop-server | tee -a "$GITHUB_STEP_SUMMARY"; then
+            if [ -n "$(find "$(cygpath -u "$SCCACHE_DIR")" -type f -size +0c -print -quit)" ]; then
+              echo "populated=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
       # Only a push to main saves, and always through sccache (a PCH build would leave the cache directory empty, and
       # an empty saved cache counts as restored, so the next run would build cold through sccache).
       - name: Save the compiler cache
         id: save-sccache
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.sccache.outcome == 'success' && steps.mode.outputs.sccache == 'true' }}
+        if: ${{ success() && github.event_name == 'push' && steps.stats.outputs.populated == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}\sccache
           key: ${{ steps.sccache.outputs.cache-primary-key }}
-      # Every run restores only main's newest compiler cache, so the older ones only use up the 10 GB quota (four 3 GB
-      # entries put it at 13.7 GB on 2026-11-29). Delete main's entries saved before this one. Two pushes to main can
-      # run at once: comparing creation times leaves the newer run's entry in place whichever run finishes last.
+      # Keep the two newest entries for distinct commits, including when pushes overlap or a run is retried.
       # Failing to prune never fails the job; GitHub then evicts the old entries itself.
       - name: Delete older compiler caches
         if: ${{ !cancelled() && steps.save-sccache.outcome == 'success' }}
@@ -241,11 +262,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           KEY: ${{ steps.sccache.outputs.cache-primary-key }}
         run: |
-          # gh's built-in jq reads the key from the environment (env.KEY); it prints nothing when the saved entry is
-          # not listed yet, so nothing is deleted then.
+          # No pruning until this save is visible. Preserve the newest attempt for each of the two commits.
           gh cache list --ref refs/heads/main --key sccache-engine- --limit 100 --json id,key,createdAt --jq '
-            (map(select(.key == env.KEY))[0].createdAt // "") as $t
-            | .[] | select($t != "" and .key != env.KEY and .createdAt[0:19] < $t[0:19]) | "\(.id) \(.key)"' |
+            select(any(.[]; .key == env.KEY))
+            | (group_by(.key | split("-")[-2]) | map(max_by(.createdAt))
+               | sort_by(.createdAt) | reverse | .[:2] | map(.id)) as $keep
+            | .[] | select(.id as $id | $keep | index($id) == null) | "\(.id) \(.key)"' |
             while read -r id key; do echo "delete $key"; gh cache delete "$id"; done
       - name: Upload test results and logs
         if: always()

@@ -29,9 +29,9 @@ import sys
 import tempfile
 import unittest
 
-# Prose only: top-level README/AGENTS/CLAUDE, docs/*.md, docs/agents/*.md. Everything else is code; docs/re/*.md feeds
-# the tag-ledger lint, so it is code too.
-_PROSE = [re.compile(p) for p in (r"^(README|AGENTS|CLAUDE)\.md$", r"^docs/[^/]+\.md$", r"^docs/agents/[^/]+\.md$")]
+# Only prose checked by the doc lint. docs/re/*.md feeds the tag-ledger lint and stays on the engine path.
+_PROSE = re.compile(r"(?:README|AGENTS|CLAUDE|docs/(?:(?:agents|research|evidence)/)?[^/]+)\.md")
+_SKILLS = ("workflow/skills/", ".agents/skills/", ".claude/skills/")
 # The Command Center launcher (launcher/, Rust) has its own job, never the engine build (docs/DECISIONS.md "Command
 # Center launcher"). The engine's tests read the files in _LAUNCHER_SHARED, so those are code too: the alamo_game flag
 # list the launcher reads (engine/apps/game/list_flags_check.cmake, tools/package_smoke.py).
@@ -44,13 +44,15 @@ class GateError(Exception):
 
 
 def path_class(path: str) -> str:
-    """'docs', 'launcher' or 'code' for a repository-relative path with forward slashes; anything else cannot be
+    """'docs', 'skills', 'launcher' or 'code' for a repository-relative path with forward slashes; anything else cannot be
     classified."""
     if not path.strip() or path != path.strip() or path.startswith("/") or "\\" in path or re.match(r"^[A-Za-z]:", path) \
             or ".." in path.split("/"):
         raise GateError(f"cannot classify path {path!r}: expected a repository-relative path with forward slashes")
-    if any(p.match(path) for p in _PROSE):
+    if _PROSE.fullmatch(path):
         return "docs"
+    if path.startswith(_SKILLS) or path == "tools/skills.py":
+        return "skills"
     return "launcher" if path.startswith(LAUNCHER) and path not in _LAUNCHER_SHARED else "code"
 
 
@@ -58,7 +60,9 @@ def needs_code(files: list[str]) -> bool:
     """True when the change needs the engine job."""
     if not files:
         raise GateError("no changed files: nothing to classify")
-    return any(path_class(f) == "code" for f in files)
+    # The launcher runs the doc lint but not the skills checks. Keep both Windows jobs for that mixed case.
+    classes = {path_class(f) for f in files}
+    return "code" in classes or {"launcher", "skills"} <= classes
 
 
 def needs_launcher(files: list[str]) -> bool:
@@ -267,6 +271,19 @@ class _Tests(_RunsMain, unittest.TestCase):
     # classify
     def test_docs_only_change_needs_docs_job(self):
         self.assertFalse(needs_code(["README.md", "docs/DECISIONS.md", "docs/agents/preplanning.md"]))
+
+    def test_skills_and_prose_require_the_docs_checks(self):
+        files = ["workflow/skills/manifest.json", "workflow/skills/local/suite-record/SKILL.md",
+                 ".agents/skills/eaw-review/agents/openai.yaml", ".claude/skills/eaw-review/SKILL.md",
+                 "tools/skills.py", "docs/research/architecture-improvement-plan.md",
+                 "docs/evidence/tr-map-layout-audit.md", "README.md"]
+        result, out, flags, _ = self.run_main(["classify", "--event", "pull_request"], files)
+        self.assertEqual((result, flags), (0, "code=false\nlauncher=false\nsimulation=false\n"), out)
+        for status in ("failure", "skipped", "cancelled", ""):
+            self.assertIn("the docs job is", verdict("success", "false", status, "skipped", "false", "skipped"))
+        for other in ("tools/dev.py", "unknown.py", "engine/core/src/log.cpp", "launcher/src/mods.rs",
+                      "docs/evidence/fixture.json", ".github/workflows/landing.yml"):
+            self.assertTrue(needs_code(files + [other]), other)
 
     def test_any_other_path_needs_engine_job(self):
         self.assertTrue(needs_code(["docs/DECISIONS.md", "tools/dev.py"]))

@@ -151,7 +151,8 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     # entry per battle: about 13 s each, which kept alamo_sim_battle_tests over the landing tier's 30 s per-test limit.
     foreach(_b space land)
       add_test(NAME alamo_sim_battle_service_modes_${_b} COMMAND alamo_sim_battle_tests --service-modes ${_b})
-      set_tests_properties(alamo_sim_battle_service_modes_${_b} PROPERTIES TIMEOUT 600)
+      # Seed CTest's scheduling estimate on fresh runners (about 41 s each on Windows CI).
+      set_tests_properties(alamo_sim_battle_service_modes_${_b} PROPERTIES TIMEOUT 600 COST 41)
     endforeach()
     # test_battles_ai.cpp is split into parts (same exe, same test): main in test_battles_ai.cpp, shared code in
     # test_battles_ai_common.hpp.
