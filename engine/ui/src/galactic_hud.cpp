@@ -51,7 +51,6 @@ constexpr float kAttackShellTop = 92.0f;
 // GALAXY_MAP_PRESENTATION §1.4: planet fleet badges and the Ships_Per_Stack divisor (GameConstants, 5 in FoC [M]).
 constexpr const char* kStealthBadge = "i_icon_stealth.tga";
 constexpr const char* kRaidBadge = "i_icon_raid.tga";
-constexpr uint32_t kShipsPerStack = 5;
 
 }  // namespace
 
@@ -341,7 +340,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
         const float icon_scale = cc.has_size && cc.size.x > 0.0f ? cc.size.x : 0.75f;
         const float step = cc.offset.x > 0.0f ? cc.offset.x : 3.0f;
         int32_t layers = 0;
-        if (st.units > 0) layers = static_cast<int32_t>(std::min<uint32_t>(5u, (st.units + kShipsPerStack - 1) / kShipsPerStack));
+        if (st.units > 0) layers = static_cast<int32_t>(fleet_stack_layers(st.units));
         else layers = static_cast<int32_t>(std::min(st.count, 5u));
         const Rgba8 white = with_alpha(Rgba8{}, alpha);
         float bottom = c.y - 14.0f;  // [port] stack art missing: a 28-unit button

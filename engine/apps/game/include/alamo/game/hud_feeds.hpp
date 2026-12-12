@@ -214,6 +214,7 @@ FleetTooltip fleet_tooltip_summary(std::string_view owner_faction, bool land, st
                                    bool all_stealth);
 // The live fleet whose fleet object has id `fleet_id` (a map stack's GalacticPlanetStack::fleet), nullptr when none.
 const galactic::FleetState* fleet_by_id(const galactic::GalacticSim& g, uint32_t fleet_id);
+std::vector<objects::ObjectHandle> fleet_preview_units(const galactic::GalacticSim& g, int32_t me, const galactic::FleetState& fleet);
 // #455 (docs/re/GALACTIC_ABILITY_ROWS.md "The kind and its label"): the two kinds the row rule names.
 inline constexpr int32_t kAbilityKindRaid = 0, kAbilityKindDestroyPlanet = 6;
 // #455 (0x3eb200 [H]): the row rule on the classified member's slot. `live` = the group's live objects, `gated` = the

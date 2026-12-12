@@ -57,6 +57,11 @@ class FontCache;
 
 float planet_label_alpha(int32_t zoom_state, float zoom_fraction);
 
+// GALAXY_MAP_PRESENTATION §1.4: five ships per layer, at most five layers.
+constexpr uint32_t fleet_stack_layers(uint32_t units) {
+    return units >= 25 ? 5u : (units + 4) / 5;
+}
+
 // GALAXY_MAP_PRESENTATION §1 (supersedes the row layout): one entry per orbiting fleet (up to three buttons around the
 // planet: slot 0 upper-left, 1 above, 2 upper-right) plus one land-forces entry (button just above the planet centre).
 // Host feed per fleet: owner (enemy), unit count, representative icon (§1.4: hero with the lowest Ranking_In_Category,

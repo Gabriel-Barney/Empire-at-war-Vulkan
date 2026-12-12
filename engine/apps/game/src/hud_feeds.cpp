@@ -721,6 +721,21 @@ const galactic::FleetState* fleet_by_id(const galactic::GalacticSim& g, uint32_t
     return fi == galactic::kNoFleet || fi >= g.fleets().size() ? nullptr : &g.fleets()[fi];
 }
 
+std::vector<objects::ObjectHandle> fleet_preview_units(const galactic::GalacticSim& g, int32_t me, const galactic::FleetState& fleet) {
+    const bool at_planet = fleet.planet != kInvalidPlanet && !fleet.moving;
+    // #1600: the local slot-zero button covers every idle fleet sharing that slot.
+    const bool shared_slot = at_planet && fleet.owner == me && fleet.slot == 0;
+    const bool merged = at_planet && fleet.owner != me && !g.can_see_planet_info(me, fleet.planet, galactic::GalacticSim::PlanetInfo::NumFleets);
+    std::vector<objects::ObjectHandle> units;
+    for (const galactic::FleetState& fl : g.fleets()) {
+        if (!fl.alive || fl.owner != fleet.owner || fl.planet != fleet.planet) continue;
+        if (&fl != &fleet && (fl.moving || !(merged || (shared_slot && fl.slot == 0)))) continue;
+        for (const objects::ObjectHandle h : fl.contents)
+            if (g.store().alive(h)) units.push_back(h);
+    }
+    return units;
+}
+
 UpgradeColumn upgrade_column(std::span<const galactic::PersistedUpgradeObject> records) {
     UpgradeColumn out;
     out.count = records.size();

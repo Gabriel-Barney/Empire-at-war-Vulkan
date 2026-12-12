@@ -125,5 +125,10 @@ int main() {
     CHECK(!frame.planet_map.foreign && frame.planet_map.units == 1 && frame.planet_map.structure_cap == 4);
     CHECK(frame.planet_map.orbit.size() == 1);
     CHECK(frame.planet_map.orbit.front().icon == "transport");
+    const auto* fleet = game::fleet_by_id(sim, view.selected_fleet);
+    CHECK(fleet && fleet->slot == 0);
+    const auto preview = game::fleet_preview_units(sim, 0, *fleet);
+    CHECK(preview.size() == planets[0].stacks.front().units && preview.size() == 3);
+    CHECK(game::fleet_preview_units(sim, 0, sim.fleets()[sim.fleet_containing(preview.back())]) == preview);
     return 0;
 }
