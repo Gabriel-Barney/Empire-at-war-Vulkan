@@ -1157,7 +1157,6 @@ void App::battle_input() {
                 if (m > 0 && m != objects::kNoObjectId && st->exists(st->find(m))) members.push_back(static_cast<uint32_t>(m));
             if (!members.empty() && std::find(members.begin(), members.end(), id) == members.end()) members.push_back(id);
         };
-    std::vector<commands::EventData> cmds;
     // story t13 (legacy docs/re/UI.md §4, flag 0x140a28c91): while a linked battle's P11 input block holds the world gets no mouse input -
     // no drop point, no targeted pick, no selection / orders. The HUD, the camera and the keys are not blocked.
     const bool world_blocked = linked_ui_.input_blocked();
@@ -1170,7 +1169,8 @@ void App::battle_input() {
         game::pick_click(input_.button(ui::Button::Left).click, input_.button(ui::Button::Right).click,
                          input_.button(ui::Button::Right).in_double_press),
         ctx.ground_height, world_blocked};
-    game::TargetingQueries queries;
+    game::BattleInputQueries reads;
+    auto& queries = reads.target;
     queries.position = [st](objects::ObjectId user) -> std::optional<Vec3> {
         const auto h = st->find(user);
         if (!st->alive(h)) return std::nullopt;
@@ -1199,8 +1199,50 @@ void App::battle_input() {
     };
     queries.good = hud_consts_.reinforcement_overlay_good;
     queries.bad = hud_consts_.reinforcement_overlay_bad;
-    const auto pick_result = targeting_.update_world(pick_ctx, pick_input, queries);
-    take_targeting(pick_result, &cmds);
+    const auto* sb = battle();
+    const int32_t player = local_player();
+    reads.setup = sb && !bview_.space() && sb->fog_setup_phase() && sb->fog();
+    reads.grab = [tm, sb, player](uint32_t unit) -> std::optional<game::SetupDrag> {
+        const auto id = static_cast<objects::ObjectId>(unit);
+        const auto& store = tm->primary();
+        const auto handle = store.find(id);
+        if (!store.alive(handle) || store.owner(handle) != player || !sim::LiveBattleReadView(*sb).has_movement(id))
+            return std::nullopt;
+        const auto pos = store.position(handle);
+        const auto facing = store.facing(handle);
+        return game::SetupDrag{unit, 0, 0, pos.x, pos.y, pos.z, game::facing_degrees(facing.x, facing.y)};
+    };
+    reads.alive = [tm](uint32_t unit) {
+        return tm->primary().alive(tm->primary().find(static_cast<objects::ObjectId>(unit)));
+    };
+    reads.clear = [tm, sb, player](uint32_t unit, float x, float y) {
+        return game::setup_drag_valid(sb->fog()->grid(player), x, y) &&
+               sb->setup_drop_clear(*tm, static_cast<objects::ObjectId>(unit), x, y);
+    };
+    reads.sell = [tm, sb, player](uint32_t unit) {
+        return sb && sb->sell_refund(tm->primary(), static_cast<uint8_t>(player), static_cast<objects::ObjectId>(unit));
+    };
+#ifdef ALAMO_UI_HAVE_ABILITIES
+    reads.palette = [tm, sb, player](uint32_t unit) {
+        const auto handle = tm->primary().find(static_cast<objects::ObjectId>(unit));
+        if (!sb || !tm->primary().alive(handle) || tm->primary().owner(handle) != player) return false;
+        ui::SelectedGroup group;
+        group.ids = {unit};
+        std::vector<ui::HudAbility> abilities;
+        ui::group_abilities([rv = sim::LiveBattleReadView(*sb)](int32_t id, uint8_t type) {
+            return rv.ability_display(id, type);
+        }, group, abilities);
+        return !abilities.empty();
+    };
+#endif
+    reads.reticle = [&] { return battle_reticle(ctx); };
+    const bool hud_press = routed_.owner[static_cast<size_t>(ui::Button::Left)] == ui::PointerTarget::Hud;
+    auto result = battle_router_.route({input_, target_input_, ui_.bindings, ctx, pick_ctx, pick_input, hud_press},
+                                       reads, targeting_, orders_);
+    auto& cmds = result.commands;
+    auto& voice = result.voice;
+    const auto& pick_result = result.pick;
+    take_targeting(pick_result);
     if (pick_result.dropped) ++reinforce_drops_;
     if (pick_result.drop_refused) ++reinforce_invalid_clicks_;
     if (pick_result.beacon) {
@@ -1208,127 +1250,12 @@ void App::battle_input() {
         beacon_last_s_ = now_s_;
         ++beacons_placed_;
     }
-    const bool drop_click = pick_result.placement_click;
-    // Targeted-ability pick (TargetingController, before the order translator: a frame whose click it used is not an
-    // order). The click becomes the ability command through the command stream (legacy docs/re/UI.md §4.1; cmds -> route_commands).
-    const bool targeted = targeting_.update_ability(target_input_, ui_.bindings, ctx, drop_click || world_blocked, cmds);
-    // #477 / #296 (TACTICAL_COMMANDBAR_COMPONENTS.md "The right click"): hover actions 10 (sell) and 11 (ability palette)
-    // act on the right button (0x30fc0 code 4 = WM_RBUTTONUP in the default scheme, 0x41f70 cases 9 / 10 [H]); a left
-    // click on them selects. A world right click on an own object with a sell offer opens the tactical_sell button; one on
-    // an own unit that is already selected and has an ability (0x2ad280 -> 0x398470) opens the ability palette there. Either
-    // is not an order. [port] any other world click closes the sell button; the palette closes itself (TacticalHud).
-    // #1291 slice 1 (the #1291 RE comment): the land setup-phase drag. While the fog setup phase runs, the input router 0x30fc0
-    // reroutes the left button [H]: a press on an own unit with a locomotor picks it up (0x3bd630: owner == local, LOCOMOTOR);
-    // the mouse moves it by the ground offset since the pick-up (0x3c1400 grab anchor); the release drops it (0x3bec30) with
-    // command 31 when the point is not fogged on the owner's grid (0x3bd840 -> 0x4c0e00). [port] the group is the one unit
-    // (the signal 0x1d setup groups are not modelled), the unit keeps its facing. #1291 slice 2: the drop spot must
-    // also be clear of other objects' footprints (TacticalBattle::setup_drop_clear, 0x3b6170 step 3).
-    bool setup_drag_held = false;
-    {
-        const sim::TacticalBattle* sb = battle();
-        const bool setup = sb && tm && !bview_.space() && sb->fog_setup_phase() && sb->fog() && !world_blocked &&
-                           !targeting_.picks().holds_orders() && !drop_click && !targeted;
-        if (!setup) setup_drag_.reset();
-        auto ground = [&](float& gx, float& gy) {
-            const tactical::Ray ray = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
-            ui::Vec3 p{};
-            bool have = ui::ray_plane_z(ray, 0.0f, p);
-            if (have && ctx.ground_height) {
-                float gh = ctx.ground_height(p.x, p.y);
-                for (int i = 0; i < 4 && have; ++i) {  // the terrain is not flat: re-intersect at the height found
-                    have = ui::ray_plane_z(ray, gh, p);
-                    if (have) gh = ctx.ground_height(p.x, p.y);
-                }
-            }
-            gx = p.x;
-            gy = p.y;
-            return have;
-        };
-        const ui::ButtonState& lb = input_.button(ui::Button::Left);
-        const int32_t me = local_player();
-        if (setup && lb.pressed && !setup_drag_ && me >= 0 &&
-            routed_.owner[static_cast<size_t>(ui::Button::Left)] != ui::PointerTarget::Hud) {
-            tactical::QueryContext qc;
-            const auto hit = ui::pick_world(tm->trees().all(), ctx.view, ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
-                                            tactical::kSkipDead, qc, ctx.pick_tests);
-            const objects::ObjectStore& ps = tm->primary();
-            const objects::ObjectHandle ph = hit ? ps.find(static_cast<objects::ObjectId>(hit->id)) : objects::ObjectHandle{};
-            float gx = 0, gy = 0;
-            if (hit && ps.alive(ph) && ps.owner(ph) == me && sim::LiveBattleReadView(*sb).has_movement(static_cast<objects::ObjectId>(hit->id)) &&
-                ground(gx, gy)) {
-                game::SetupDrag d;
-                d.unit = static_cast<uint32_t>(hit->id);
-                d.grab_x = gx;
-                d.grab_y = gy;
-                const auto up = ps.position(ph);
-                d.start_x = up.x;
-                d.start_y = up.y;
-                d.start_z = up.z;
-                const auto f = ps.facing(ph);
-                d.facing_deg = game::facing_degrees(f.x, f.y);
-                setup_drag_ = d;
-            }
-        }
-        if (setup_drag_) {
-            setup_drag_held = true;
-            const objects::ObjectHandle dh = tm->primary().find(static_cast<objects::ObjectId>(setup_drag_->unit));
-            float gx = 0, gy = 0;
-            if (!tm->primary().alive(dh)) {
-                setup_drag_.reset();  // signal 0x10: the dragged object is gone, the drag ends
-            } else if (ground(gx, gy)) {
-                const game::SetupDragPoint p = game::setup_drag_point(*setup_drag_, gx, gy);
-                // #1291 slice 2: 0x3bd840 also ANDs the formation layout's bits (0x3b6170 step 3, the overlap with other objects)
-                setup_drag_valid_ = game::setup_drag_valid(sb->fog()->grid(me), p.x, p.y) &&
-                                    sb->setup_drop_clear(*tm, static_cast<objects::ObjectId>(setup_drag_->unit), p.x, p.y);
-                if (lb.released) {
-                    if (setup_drag_valid_) {
-                        cmds.push_back(game::setup_move_event(setup_drag_->unit, p, setup_drag_->facing_deg));
-                    }
-                    setup_drag_.reset();
-                }
-            } else if (lb.released) {
-                setup_drag_.reset();
-            }
-            if (setup_drag_ && !lb.down) setup_drag_.reset();
-        }
-        battle_overlays_.setup_tint(setup_drag_ ? setup_drag_->unit : 0u, setup_drag_valid_, hud_consts_, now_s_);
+    battle_overlays_.setup_tint(battle_router_.dragged(), battle_router_.valid(), hud_consts_, now_s_);
+    if (result.sell) sell_object_ = *result.sell;
+    if (result.palette) {
+        palette_unit_ = result.palette;
+        palette_px_ = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
     }
-    bool order_input = !drop_click && !targeted && !world_blocked && !pick_result.click_used && !targeting_.picks().holds_orders() &&
-                       !setup_drag_held;
-    if (order_input && (input_.button(ui::Button::Left).click || input_.button(ui::Button::Right).click)) {
-        sell_object_ = 0;
-        const sim::TacticalBattle* sb = battle();
-        if (input_.button(ui::Button::Right).click && sb && local_player() >= 0) {
-            tactical::QueryContext qc;
-            const auto hit = ui::pick_world(tm->trees().all(), ctx.view, ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
-                                            tactical::kSkipDead, qc, ctx.pick_tests);
-            const auto me = static_cast<uint8_t>(local_player());
-            if (hit && sb->sell_refund(tm->primary(), me, static_cast<objects::ObjectId>(hit->id))) {
-                sell_object_ = static_cast<uint32_t>(hit->id);
-                order_input = false;
-            }
-#ifdef ALAMO_UI_HAVE_ABILITIES
-            const std::vector<uint32_t> sel = orders_.selection();
-            if (hit && order_input && std::find(sel.begin(), sel.end(), static_cast<uint32_t>(hit->id)) != sel.end()) {
-                const objects::ObjectHandle ph = tm->primary().find(static_cast<objects::ObjectId>(hit->id));
-                ui::SelectedGroup g;
-                g.ids = {static_cast<uint32_t>(hit->id)};
-                std::vector<ui::HudAbility> abilities;
-                if (tm->primary().alive(ph) && tm->primary().owner(ph) == local_player())
-                    ui::group_abilities([rv = sim::LiveBattleReadView(*sb)](int32_t id, uint8_t type) {
-                        return rv.ability_display(id, type);
-                    }, g, abilities);
-                if (!abilities.empty()) {
-                    palette_unit_ = static_cast<uint32_t>(hit->id);
-                    palette_px_ = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
-                    order_input = false;
-                }
-            }
-#endif
-        }
-    }
-    if (order_input) orders_.update(input_, ui_.bindings, ctx);
-    // [port: Gabriel, #179] fleet groups: the slots the aimed ground move would give the selection's locked groups.
     fleet_goals_.clear();
     if (const sim::TacticalBattle* fb = battle(); fb && session_ && session_->spec().fleet_groups && fb->fleet_groups_enabled())
         if (const std::optional<ui::MoveAim> aim = orders_.move_aim(input_, ctx)) {
@@ -1340,15 +1267,17 @@ void App::battle_input() {
                 for (const sim::FleetGroups::MemberGoal& g : m.goals)
                     fleet_goals_.push_back(ui::HudFleetGoal{static_cast<uint32_t>(g.id), g.goal.x, g.goal.y});
         }
-    // Orders carry their queued flag (shift: queueable actions) into the command stream; voice per command (UiOrder::voice).
-    std::vector<uint8_t> voice(cmds.size(), 1);
-    for (ui::UiOrder& o : orders_.take_orders()) {
-        o.event.set_queued(o.queued);
-        cmds.push_back(std::move(o.event));
-        voice.push_back(o.voice ? 1 : 0);
+    for (const auto& ack : result.acks) move_ack(ack);
+    if (result.repair) {
+        ++reticle_orders_;
+        // mcx4 t13 (MCX4_T13_RE_ANSWERS, cursor action 0x41f70 [H]): play the local faction's line once.
+        audio_.faction_sfx("SFXEvent_HUD_Repairing");  // ledger: consumes Faction.SFXEvent_HUD_Repairing
     }
-    for (const ui::MoveAck& a : orders_.take_move_acks()) move_ack(a);  // legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3
-    if (!drop_click && reticle_orders(ctx, cmds)) voice.assign(cmds.size(), 1);  // HUD_GAPS §1.6 (orders rewritten)
+    if (result.reticle) {
+        const auto& ref = *result.reticle;
+        hp_flash_[(static_cast<uint64_t>(ref.ship) << 8) | ref.index] = now_s_;
+        ++reticle_orders_;
+    }
     if (hud_hit_debug_) {
         const int32_t px = hud_hit_px_ >= 0 ? hud_hit_px_ : input_.mouse_x(), py = hud_hit_px_ >= 0 ? hud_hit_py_ : input_.mouse_y();
         hud_hit_dump("tactical", ui_.tactical_hud.hit_test(px, py), px, py);
@@ -1414,27 +1343,23 @@ void App::battle_input() {
             tether_id_ = 0;
     }
     std::vector<ui::HudAction> acts;
-    tactical_hotkeys(hk, cmds, acts);
-    // [port: Gabriel, 2026-11-13 / #1544] Fighter / Bomber wing hotkeys (default F2 / F3; Shift adds, Ctrl centres only).
-    if (routed_.keys_to_world && !paused_ && !story_keys_swallowed())
-        if (const auto trig = game::match_wing_hotkey(input_, ui_.hotkeys))
-            select_wing(trig->wing, trig->add, trig->centre_only);
-    // legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.1: the attack-move (T), guard (G) and waypoint hotkeys arm the next move order's toggle.
-    for (const ui::HotkeyEvent& e : hk) {
-        if (e.slot == ui::hk::kAttackMove) orders_.toggle_move_toggle(ui::MoveToggle::AttackMove);  // #430: the keys flip
-        else if (e.slot == ui::hk::kGuard) orders_.toggle_move_toggle(ui::MoveToggle::GuardMove);
-        else if (e.slot == ui::hk::kWaypoint) orders_.toggle_move_toggle(ui::MoveToggle::Waypoint);
-        else if (e.slot == ui::hk::kSuperWeapon && !bview_.space() && bombing_run_ready()) strike_toggle(game::WorldPick::BombingRun);  // 0x63f00 case 0x16 (land)
-        else if (e.slot == ui::hk::kSuperWeapon && bview_.space()) space_weapon_toggle(true);  // 0x63f00 case 0x16 (space)
-        else if (e.slot == ui::hk::kDroidAdvisor) open_holocron(ui::InfoPage::DroidLog);  // capture C2 (no galaxy in a skirmish: nothing)
-        else if (e.slot == ui::hk::kFleetCohesion) toggle_fleet_cohesion();  // [port] fleet cohesion (space battles)
-    }
-    story_forced_clicks();  // FORCE_CLICK_GUI
-    const size_t cmds_before = cmds.size(), acts_before = acts.size();
-    ui_.tactical_hud.update_input(routed_, input_.shift(), input_.ctrl(), now_s_, cmds, &acts);
-    for (const ui::MoveAck& a : ui_.tactical_hud.take_move_acks()) move_ack(a);  // #847 the radar move's ping + particle
-    for (size_t i = cmds_before; i < cmds.size(); ++i)  // #477: the sell click closes the button (no second sale)
-        if (cmds[i].type() == commands::EventType::TacticalSell) sell_object_ = 0;
+    const game::BattleHudFrame hud_frame{
+        input_, routed_, ui_.hotkeys, hk, now_s_,
+        [&] { tactical_hotkeys(hk, cmds, acts); },
+        [this] { return !paused_ && !story_keys_swallowed(); },
+        [this](const game::WingHotkeyTrigger& trigger) { select_wing(trigger.wing, trigger.add, trigger.centre_only); },
+        [this](uint16_t slot) {
+            if (slot == ui::hk::kSuperWeapon) {  // 0x63f00 case 0x16
+                if (bview_.space()) space_weapon_toggle(true);
+                else if (bombing_run_ready()) strike_toggle(game::WorldPick::BombingRun);
+            } else if (slot == ui::hk::kDroidAdvisor) open_holocron(ui::InfoPage::DroidLog);
+            else if (slot == ui::hk::kFleetCohesion) toggle_fleet_cohesion();
+        },
+        [this] { story_forced_clicks(); }};
+    const auto range = battle_router_.finish(hud_frame, orders_, ui_.tactical_hud, cmds, acts);
+    const size_t cmds_before = range.commands_begin, acts_before = range.actions_begin;
+    for (const auto& ack : ui_.tactical_hud.take_move_acks()) move_ack(ack);
+    if (range.sold) sell_object_ = 0;  // #477 no second sale
     {  // mcx4 t13 (MCX4_T13_RE_ANSWERS "Unit_Ability.SFXEvent_GUI_Unit_Ability_Activated family", 0x307190): the HUD
        // ability button's line, by the first user's record: a toggle click -> _Activated / _Deactivated, a targeted
        // ability -> _Activated when targeting starts.

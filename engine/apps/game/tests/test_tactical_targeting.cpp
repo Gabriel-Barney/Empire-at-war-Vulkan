@@ -8,7 +8,8 @@
 #include <vector>
 
 #include "alamo/galactic/economy.hpp"
-#include "alamo/game/tactical_targeting.hpp"
+#include "alamo/game/battle_input.hpp"
+#include "alamo/ui/camera.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
 
@@ -323,7 +324,105 @@ void drop_beacon_and_aim() {
 
 }  // namespace
 
+namespace {
+void battle_clicks() {
+    namespace ui = alamo::ui;
+    Battle b;
+    game::BattleInput router;
+    ui::InputState mouse;
+    ui::Bindings bindings;
+    ui::OrderContext orders;
+    orders.local_player = kMe;
+    ui::OrderTranslator translator;
+    translator.set_selection({7});
+    game::BattleInputQueries q;
+    q.target.pick_target = [] { return 7u; };
+    tactical::TreeSet trees(2);
+    trees.add(12, {{-10, -10, -10}, {10, 10, 10}}, 1, {0});
+    ui::TacticalCameraController camera;
+    orders.view = ui::make_view(camera.params(800.0f / 600.0f), 800, 600);
+    orders.trees = &trees;
+    const auto context = b.ctx();
+    auto click = [&](bool blocked = false) {
+        ui::InputFrame f;
+        f.mouse_x = 400;
+        f.mouse_y = 300;
+        f.time = mouse.frame().time + 1.0;
+        f.buttons_down = f.buttons_pressed = ui::button_bit(ui::Button::Right);
+        mouse.update(f);
+        f.time += 0.05;
+        f.buttons_down = f.buttons_pressed = 0;
+        f.buttons_released = ui::button_bit(ui::Button::Right);
+        mouse.update(f);
+        auto pointer = at(1, 2, PickClick::Cancel);
+        pointer.world_blocked = blocked;
+        return router.route({mouse, mouse, bindings, orders, context, pointer}, q, b.t, translator);
+    };
+    b.t.toggle_beacon(context, 5.0, 5.0f);
+    auto result = click();
+    CHECK(result.pick.click_used && result.commands.empty() && !result.reticle);
+    result = click();
+    CHECK(result.commands.size() == 1 && result.commands[0].type() == commands::EventType::Attack &&
+          result.commands[0].u("target") == 12 && !result.reticle);
+    q.reticle = [] { return game::ReticleHit{25, 3, 4, true}; };
+    result = click();
+    CHECK(result.commands.size() == 1 && result.commands[0].type() == commands::EventType::Attack &&
+          result.commands[0].u("ref2") == 5 && result.voice == std::vector<uint8_t>{1});
+    q.reticle = [] { return game::ReticleHit{25, 3, 4, false, true}; };
+    result = click();
+    CHECK(result.repair && result.commands.size() == 1 && result.commands[0].type() == commands::EventType::RepairHardpoint);
+    q.reticle = {};
+    q.sell = [](uint32_t) { return true; };
+    q.palette = [](uint32_t) { return true; };
+    result = click();
+    CHECK(result.sell == 7 && !result.palette && result.commands.empty());
+    q.sell = {};
+    result = click();
+    CHECK(result.sell == 0 && result.palette == 7 && result.commands.empty());
+    result = click(true);
+    CHECK(!result.sell && !result.palette && result.commands.empty());
+    b.t.begin_ability(ui::HudAction(ui::hud_act::BeginAbilityTargeting{.ability_type = 5, .users = {7}}));
+    result = click();
+    CHECK(!result.palette && result.commands.empty());
+
+    q.setup = true;
+    q.grab = [](uint32_t unit) { return game::SetupDrag{unit, 0, 0, 10, 11}; };
+    q.alive = [](uint32_t) { return true; };
+    q.clear = [](uint32_t, float x, float) { return x > 10; };
+    auto drag = [&](int step) {
+        ui::InputFrame f;
+        f.time = mouse.frame().time + 0.1;
+        const auto left = ui::button_bit(ui::Button::Left);
+        if (step == 0) f.buttons_pressed = left;
+        if (step < 2) f.buttons_down = left;
+        else f.buttons_released = left;
+        mouse.update(f);
+        return router.route({mouse, mouse, bindings, orders, context, at(static_cast<float>(step), 2)}, q, b.t, translator);
+    };
+    b.t.reset();
+    CHECK(drag(0).commands.empty() && router.dragged() == 7 && !router.valid());
+    CHECK(drag(1).commands.empty() && router.valid());
+    result = drag(2);
+    CHECK(!router.dragged() && result.commands.size() == 1 &&
+          result.commands[0].type() == commands::EventType::SetupPhaseMove && result.voice.size() == 1);
+
+    ui::TacticalHud hud;
+    ui::RoutedInput routed;
+    ui::HotkeyTable keys;
+    std::vector<ui::HudAction> actions;
+    std::vector<ui::HotkeyEvent> hotkeys{{ui::hk::kGuard}, {ui::hk::kDroidAdvisor}};
+    std::vector<int> sequence;
+    game::BattleHudFrame tail{mouse, routed, keys, hotkeys, 1.0,
+        [&] { sequence.push_back(1); }, [] { return false; }, {},
+        [&](uint16_t slot) { CHECK(slot == ui::hk::kDroidAdvisor && translator.move_toggle_armed(ui::MoveToggle::GuardMove)); sequence.push_back(2); },
+        [&] { sequence.push_back(3); }};
+    const auto range = router.finish(tail, translator, hud, result.commands, actions);
+    CHECK((sequence == std::vector<int>{1, 2, 3}) && range.commands_begin == 1 && !range.sold);
+}
+}  // namespace
+
 int main() {
+    battle_clicks();
     ability_preview();
     drop_beacon_and_aim();
     bombing_run_confirm_refuse();
