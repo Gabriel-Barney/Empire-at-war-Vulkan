@@ -109,6 +109,7 @@ jobs:
     needs: classify
     if: needs.classify.outputs.code == 'true'
     # The helper only warms the primary's compiler cache. Reruns use one runner for comparison and recovery.
+    continue-on-error: ${{ matrix.role == 'helper' }}
     strategy:
       fail-fast: false
       matrix:
@@ -255,7 +256,18 @@ jobs:
         run: |
           if "${{ matrix.role }}"=="helper" python -I tools/pr_cache.py snapshot-helper || exit /b 1
           call .\dev.cmd build-objects ${{ matrix.role }} || exit /b 1
-          sccache --stop-server
+          sccache --stop-server > build\logs\objects-stats.txt || exit /b 1
+          type build\logs\objects-stats.txt
+      - name: Report object compilation
+        if: steps.objects.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo '### Object group (${{ matrix.role }})' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat build/logs/objects-stats.txt >> "$GITHUB_STEP_SUMMARY"
+          ./dev.cmd build-report --preset fast --top 10 --json build/logs/objects.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
       # Never wait for a slow helper. A cache miss here just leaves more work for the full build.
       - name: Receive helper objects
         id: receive
@@ -267,6 +279,7 @@ jobs:
           key: ${{ env.HELPER_KEY }}
       - name: Import helper objects
         if: steps.receive.outputs.cache-hit == 'true'
+        continue-on-error: true
         run: python -I tools/pr_cache.py merge-helper
       - name: dev.cmd check --preset fast
         if: matrix.role == 'primary'
@@ -286,7 +299,7 @@ jobs:
           if [ -f build/.ninja_log ] && [ -f build/logs/dev-last.json ]; then
             # Every dev.cmd invocation updates dev-last.json. Preserve the check result for the summary and logs.
             cp build/logs/dev-last.json build/logs/check.json
-            echo '### Ninja build' >> "$GITHUB_STEP_SUMMARY"
+            echo '### Ninja build during dev.cmd check' >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             ./dev.cmd build-report --preset fast --top 10 --json build/logs/ninja.json >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Ninja timings unavailable"
             cp build/logs/check.json build/logs/dev-last.json
@@ -304,7 +317,7 @@ jobs:
         if: always() && matrix.role == 'primary' && steps.mode.outputs.sccache == 'true'
         shell: bash
         run: |
-          echo '### sccache' >> "$GITHUB_STEP_SUMMARY"
+          echo '### sccache during dev.cmd check' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           if sccache --stop-server | tee -a "$GITHUB_STEP_SUMMARY"; then
             if [ -n "$(find "$(cygpath -u "$SCCACHE_DIR")" -type f -size +0c -print -quit)" ]; then
