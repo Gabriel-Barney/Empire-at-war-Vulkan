@@ -1,11 +1,11 @@
 // alamo_headless --trace-out: see port_trace.hpp.
 #include "port_trace.hpp"
+#include "q2_trace.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cstdio>
 
-#include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -16,31 +16,16 @@ namespace {
 
 using alamo::objects::ObjectHandle;
 
-constexpr uint32_t kNone = 0x3FFFFFu;  // retail "no object" id
-
-std::string hex8(uint32_t v) {
-    char b[16];
-    std::snprintf(b, sizeof b, "%08x", v);
-    return b;
-}
-
-std::string fbits(float v) { return hex8(std::bit_cast<uint32_t>(v)); }
+using q2trace::fbits;
+using q2trace::hex8;
+using q2trace::kNone;
 
 }  // namespace
 
 bool PortStateTrace::open(const std::string& path, const std::vector<std::pair<std::string, std::string>>& meta, uint32_t seed,
                           std::string& err) {
     path_ = path;
-    out_.open(alamo::long_path(alamo::path_from_utf8(path)), std::ios::binary | std::ios::trunc);
-    if (!out_) {
-        err = "cannot write " + path;
-        return false;
-    }
-    out_ << "Q2TRACE 1\n";
-    for (const auto& [k, v] : meta) out_ << "meta " << k << ' ' << v << '\n';
-    out_ << "meta key_every " << key_every_ << '\n';
-    out_ << "seed " << hex8(seed) << " 00000000 0\n";
-    out_ << "end_header\n";
+    if (!q2trace::open(out_, path, meta, seed, err)) return false;
     out_ << "start 0 0 0 " << hex8(seed) << '\n';
     return true;
 }
@@ -84,7 +69,7 @@ void PortStateTrace::sample(const alamo::galactic::GalacticSim& gs, const Sample
     namespace gal = alamo::galactic;
     const alamo::objects::ObjectStore& store = gs.store();
     const int32_t mframe = gs.frame();
-    const bool key = last_key_ < 0 || mframe - last_key_ >= static_cast<int64_t>(key_every_);
+    const bool key = last_key_ < 0 || mframe - last_key_ >= q2trace::kKeyEvery;
     if (key) last_key_ = mframe;
 
     // Planet rows by object id, starbases left out (not objects in the retail galactic store).

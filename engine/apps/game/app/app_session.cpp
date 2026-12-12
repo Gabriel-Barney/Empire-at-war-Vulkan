@@ -870,7 +870,7 @@ void App::begin_battle(bool from_save) {
     const sim::TacticalMode* tm = session_->host().modes().top_tactical();
     const bool space = tm && tm->kind() == objects::ModeKind::Space;
     const PlanetIndex planet = b ? b->request().info.planet : kInvalidPlanet;
-    transition_.place = battle_place_name(planet);
+    transition_.place = battle_place(planet).name;
     BattleTransition::Start entry;
     entry.from_save = from_save;
     entry.autosave = from_save && !saves_dir_.empty() && loaded_save_ == save_path(saves_dir_, kAutoSaveName);

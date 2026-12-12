@@ -690,12 +690,34 @@ END
     click("IDD_ADVANCED_VIDEO_OPTIONS_DIALOG", "IDC_OK");
     CHECK(acts.back().advanced.particle == kLevels4[1].value && acts.back().advanced.water == kLevels3[1].value &&
           acts.back().advanced.mesh == kLevels4[1].value && fe.top() == "IDD_MAIN_OPTIONS_DIALOG");
+    // A stored custom scale has its own row. Applying that row or no selection keeps the stored values.
+    cur.render_scale = 83;
     // The shipped Auto Detect button is hidden on the Graphics page (removed 2026-11-13).
     click("IDD_MAIN_OPTIONS_DIALOG", "IDC_PORT_MAIN_OPTIONS_GRAPHICS");
     d = fe.top() == "IDD_ADVANCED_VIDEO_OPTIONS_DIALOG" ? env.gui.top() : nullptr;
     CHECK(d != nullptr);
     if (!d) return;
     CHECK(d->get("IDC_AUTO_DETECT") != nullptr && !d->get("IDC_AUTO_DETECT")->visible);
+    rs = d->get("IDC_PORT_RENDER_SCALE");
+    CHECK(rs && rs->selected == static_cast<int32_t>(std::size(kRenderScaleChoices)) && !rs->items.empty() && rs->items.back() == U"83%");
+    acts.clear();
+    click("IDD_ADVANCED_VIDEO_OPTIONS_DIALOG", "IDC_APPLY");
+    CHECK(acts.size() == 1 && acts.back().advanced.render_scale == 83);
+    d->set_selected("IDC_PORT_ANISOTROPY", -1);
+    d->set_selected("IDC_PORT_RENDER_SCALE", -1);
+    acts.clear();
+    click("IDD_ADVANCED_VIDEO_OPTIONS_DIALOG", "IDC_APPLY");
+    CHECK(acts.size() == 1 && acts.back().advanced.anisotropy == 8 && acts.back().advanced.render_scale == 83);
+
+    // A dialog without the port controls leaves both settings alone.
+    Env plain;
+    FrontEnd plain_front;
+    plain_front.init(plain.gui, {}, p);
+    CHECK(plain.gui.open("IDD_ADVANCED_VIDEO_OPTIONS_DIALOG"));
+    acts.clear();
+    plain_front.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, "IDD_ADVANCED_VIDEO_OPTIONS_DIALOG", "IDC_OK")}, InputFrame{}, acts);
+    CHECK(acts.size() == 1 && acts.back().advanced.anisotropy == 8 && acts.back().advanced.render_scale == 83);
+
     constexpr AdvancedVideoSettings all100;
     CHECK(advanced_detail_level(all100) == 100 && quality_level(all100) == 3);
     // The levels are consistent: each preset reads back as itself, a mix is Custom, and the anti-aliasing ranges are where they say.

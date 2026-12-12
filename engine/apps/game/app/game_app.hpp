@@ -1161,7 +1161,11 @@ private:
     bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
     void end_battle();
     // the battle load screen, filled from the planet's text, is on screen before the blocking loads.
-    std::u32string battle_place_name(PlanetIndex planet) const;
+    struct BattlePlace {
+        uint32_t type = galactic::kNoIndex;
+        std::u32string name;
+    };
+    BattlePlace battle_place(PlanetIndex planet) const;
     void planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const;
     // `mission` (a story-linked LINK_TACTICAL battle) opens IDD_LAND / SPACE_MISSION_LOAD_DIALOG (legacy docs/re/UI.md §5.1).
     bool open_battle_load(PlanetIndex planet, bool space, bool mission = false) override;

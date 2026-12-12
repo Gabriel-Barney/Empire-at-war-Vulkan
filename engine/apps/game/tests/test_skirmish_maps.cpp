@@ -8,6 +8,9 @@
 #include <string>
 #include <vector>
 
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+#include "../app/battle_load.hpp"
+#endif
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/game/game_data.hpp"
@@ -156,6 +159,8 @@ void test_fake_install() {
     fs::remove_all(T);
     const fs::path FOC = T / "corruption", MOD = T / "Mod", MAPS = fs::path("Data") / "Art" / "Maps", CUSTOM = fs::path("Data") / "CustomMaps";
     write_file(FOC / "StarWarsG.exe", {'M', 'Z'});
+    write_file(FOC / "Data/Art/Textures/Planet.dds", {1});
+    write_file(FOC / "Data/Art/Textures/_MP_SPACE_BETA.dds", {1});
     // Loose official maps.
     write_file(FOC / MAPS / "_MP_LAND_ALPHA.ted", ted(1, 4, 0, "TEXT_MAP_NAME_ALPHA"));
     write_file(FOC / MAPS / "_MP_SPACE_BETA.TED", ted(2, 2, 0, "TEXT_MAP_NAME_BETA"));
@@ -190,6 +195,18 @@ void test_fake_install() {
         std::printf("vfs create failed: %s\n", err.c_str());
         return;
     }
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    // A missing skirmish map picture must hide even a resolvable planet picture.
+    alamo::ui::PlanetInfoData info;
+    info.map_icon = alamo::game::available_map_icon(*v, "Planet.dds");
+    CHECK(info.map_icon == "Planet.dds");
+    info.tactical = {U"Tactical"};
+    info.advantages = {U"Advantage"};
+    alamo::game::apply_skirmish_map(info, *v, "Unknown.ted");
+    CHECK(info.map_icon.empty() && info.tactical.empty() && info.advantages.empty());
+    alamo::game::apply_skirmish_map(info, *v, "_MP_SPACE_BETA.TED");
+    CHECK(info.map_icon == "_MP_SPACE_BETA.dds");
+#endif
     const SkirmishMapCatalog cat = alamo::game::build_skirmish_map_catalog(*v);
     const auto P = [](const char* n) { return std::string("DATA\\ART\\MAPS\\") + n + ".TED"; };
 

@@ -1676,11 +1676,9 @@ AdvancedVideoSettings FrontEnd::read_advanced_video(const GuiDialog& d) const {
             s.*l.field = l.choices[*row].value;
     for (const AdvCheck& k : kAdvChecks)
         if (const GuiControl* c = d.get(k.id)) s.*k.field = c->checked;
-    if (const GuiControl* c = d.get("IDC_PORT_ANISOTROPY"); c && c->selected >= 0 && static_cast<size_t>(c->selected) < std::size(kAnisotropyChoices))
-        s.anisotropy = kAnisotropyChoices[static_cast<size_t>(c->selected)];
+    if (const auto row = picked(d, "IDC_PORT_ANISOTROPY", std::size(kAnisotropyChoices))) s.anisotropy = kAnisotropyChoices[*row];
     // The extra row of an unlisted stored value (past the choices) keeps that value.
-    if (const GuiControl* c = d.get("IDC_PORT_RENDER_SCALE"); c && c->selected >= 0 && static_cast<size_t>(c->selected) < std::size(kRenderScaleChoices))
-        s.render_scale = kRenderScaleChoices[static_cast<size_t>(c->selected)];
+    if (const auto row = picked(d, "IDC_PORT_RENDER_SCALE", std::size(kRenderScaleChoices))) s.render_scale = kRenderScaleChoices[*row];
     if (const GuiControl* c = d.get("IDC_PORT_AMBIENT_OCCLUSION")) s.ambient_occlusion = c->checked;
     return s;
 }

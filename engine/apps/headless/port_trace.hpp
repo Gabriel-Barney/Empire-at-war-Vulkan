@@ -67,7 +67,6 @@ private:
 
     std::ofstream out_;
     std::string path_;
-    uint32_t key_every_ = 300;
     int64_t last_key_ = -1;
     std::map<uint32_t, std::string> objects_;  // object id -> last O line
     std::map<uint32_t, std::string> planets_;  // planet object id -> last G line
