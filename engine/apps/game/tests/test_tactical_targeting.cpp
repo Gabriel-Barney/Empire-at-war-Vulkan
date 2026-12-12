@@ -287,17 +287,17 @@ void drop_beacon_and_aim() {
     r = update(1, PickClick::Confirm);
     CHECK(!t.picks().any() && !r.click_used && r.commands.empty() && r.cues.empty());
 
-    t.toggle_beacon(ctx, false);
+    t.toggle_beacon(ctx, 4.999, 5.0f);
     CHECK(!t.picks().any());
-    t.toggle_beacon(ctx, true);
+    t.toggle_beacon(ctx, 5.0, 5.0f);
     auto sky = at(1, 1, PickClick::Confirm);
     sky.ray.dir.z = 0;
     r = t.update_world(ctx, sky, q);
     CHECK(!r.beacon && r.click_used && !t.picks().any());
-    t.toggle_beacon(ctx, true);
+    t.toggle_beacon(ctx, 5.0, 5.0f);
     r = update(1, PickClick::Cancel);
     CHECK(!r.beacon && r.click_used && !t.picks().any());
-    t.toggle_beacon(ctx, true);
+    t.toggle_beacon(ctx, 5.0, 5.0f);
     r = update(7, PickClick::Confirm);
     CHECK(r.beacon && near(r.beacon->x, 7) && near(r.beacon->y, 2) && !t.picks().any());
 

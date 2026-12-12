@@ -819,7 +819,7 @@ void App::host_request(const game::host_req::ToggleReinforcementList&) { toggle_
 void App::host_request(const game::host_req::MovieModeButton&) { camera_button(); }
 void App::host_request(const game::host_req::BeaconButton&) {
     std::optional<sim::LiveBattleReadView> rv;
-    take_targeting(targeting_.toggle_beacon(targeting_context(rv), now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_)));
+    take_targeting(targeting_.toggle_beacon(targeting_context(rv), now_s_ - beacon_last_s_, beacon_delay_s_));
 }
 void App::host_request(const game::host_req::OpenDroidLog&) { open_holocron(ui::InfoPage::DroidLog); }
 void App::host_request(const game::host_req::BombingToggle&) { strike_toggle(game::WorldPick::BombingRun); }

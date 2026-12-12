@@ -133,7 +133,8 @@ public:
     const std::vector<TargetBlob>& rings() const { return rings_; }
 
     TargetingResult begin_drop(const TargetingContext& ctx, uint32_t unit);
-    TargetingResult toggle_beacon(const TargetingContext& ctx, bool ready);
+    static bool beacon_ready(double elapsed, float delay) { return elapsed >= static_cast<double>(delay); }
+    TargetingResult toggle_beacon(const TargetingContext& ctx, double elapsed, float delay);
     void toggle_aim(const TargetingContext& ctx, SpaceAim aim, bool hotkey);
     TargetingResult update_world(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
     const std::optional<TargetBlob>& drop_blob() const { return drop_blob_; }

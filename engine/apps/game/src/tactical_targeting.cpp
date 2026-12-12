@@ -151,8 +151,8 @@ TargetingResult TacticalTargeting::begin_drop(const TargetingContext& ctx, uint3
     return r;
 }
 
-TargetingResult TacticalTargeting::toggle_beacon(const TargetingContext& ctx, bool ready) {
-    if (picks_.end(WorldPick::Beacon) || !ready || ctx.controls_locked) return {};
+TargetingResult TacticalTargeting::toggle_beacon(const TargetingContext& ctx, double elapsed, float delay) {
+    if (picks_.end(WorldPick::Beacon) || !beacon_ready(elapsed, delay) || ctx.controls_locked) return {};
     TargetingResult r = escape();  // a running strike plays its cancel
     picks_.begin(WorldPick::Beacon);
     return r;
