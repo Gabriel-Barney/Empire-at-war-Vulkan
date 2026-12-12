@@ -11,11 +11,15 @@ If the user passes a ticket reference, fetch it from the issue tracker and state
 
 Call the Skill tool with "eaw-tdd" where possible, at pre-agreed seams.
 
-Build and test as you go with `dev.cmd check --target <target> --quick` (MSVC builds with `/WX`, so the compiler is the typechecker). Before final verification of code changes, call the Skill tool with "eaw-deslop" on this task's changes. Then run `dev.cmd check` once at the end: it is the check every change needs (`AGENTS.md`). When the change has a game-data or GPU part, also run `dev.cmd suite retail` or `dev.cmd suite vulkan` and record the result on the pull request (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run").
+Build and test as you go with `dev.cmd check --target <target> --quick`.
 
-Once done, call the Skill tool with "eaw-code-review" to review the work.
+**Verify before review.** For code changes, call the Skill tool with "eaw-deslop" on this task's changes. Run the affected tests, `dev.cmd check` and any launcher checks required by `AGENTS.md`.
 
-Commit your work to the current branch.
+Call the Skill tool with "eaw-code-review" on the task diff. Supply the implementation brief, the task's starting commit as the fixed point and any unrelated changes to exclude.
+
+If review leads to edits, repeat the verification step above on the revised work, including cleanup for code changes. Commit only after the final edits pass. Reuse passing results when review led to no edits.
+
+Commit your work to the current branch. At the final PR head, run `dev.cmd suite <name>` for each required local suite (`retail`, `vulkan`, `traces`). After a review fix moves the head, rerun affected suites and update the PR evidence with the new SHA, counts and skip reasons (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run").
 
 ## In this repository
 

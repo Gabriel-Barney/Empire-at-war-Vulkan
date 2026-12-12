@@ -60,7 +60,13 @@
       "adaptations": [
         {"file": "SKILL.md",
          "find": "Run typechecking regularly, single test files regularly, and the full test suite once at the end.",
-         "replace": "Build and test as you go with `dev.cmd check --target <target> --quick` (MSVC builds with `/WX`, so the compiler is the typechecker). Before final verification of code changes, call the Skill tool with \"deslop\" on this task's changes. Then run `dev.cmd check` once at the end: it is the check every change needs (`AGENTS.md`). When the change has a game-data or GPU part, also run `dev.cmd suite retail` or `dev.cmd suite vulkan` and record the result on the pull request (`docs/DECISIONS.md` \"Retail and GPU evidence is a recorded local run\")."},
+         "replace": "Build and test as you go with `dev.cmd check --target <target> --quick`.\n\n**Verify before review.** For code changes, call the Skill tool with \"deslop\" on this task's changes. Run the affected tests, `dev.cmd check` and any launcher checks required by `AGENTS.md`."},
+        {"file": "SKILL.md",
+         "find": "Once done, call the Skill tool with \"code-review\" to review the work.",
+         "replace": "Call the Skill tool with \"code-review\" on the task diff. Supply the implementation brief, the task's starting commit as the fixed point and any unrelated changes to exclude.\n\nIf review leads to edits, repeat the verification step above on the revised work, including cleanup for code changes. Commit only after the final edits pass. Reuse passing results when review led to no edits."},
+        {"file": "SKILL.md",
+         "find": "Commit your work to the current branch.",
+         "replace": "Commit your work to the current branch. At the final PR head, run `dev.cmd suite <name>` for each required local suite (`retail`, `vulkan`, `traces`). After a review fix moves the head, rerun affected suites and update the PR evidence with the new SHA, counts and skip reasons (`docs/DECISIONS.md` \"Retail and GPU evidence is a recorded local run\")."},
         {"file": "SKILL.md", "append": "## In this repository\n\nWhen the ticket is in a **batch** (it carries a `Batch: #<n>` line, or later tickets name it in theirs; see `eaw-to-tickets`), work the batch's tickets on one branch in blocking order, one commit per ticket with that ticket's number in the message, and open one pull request for the batch."}
       ]
     },
@@ -108,7 +114,15 @@
         {"file": "SKILL.md", "append": "## In this repository\n\nThe temporary file holds private session notes. When the work has an issue or a draft pull request, also put the durable, sanitized facts there as a comment, with the user's go-ahead: the last command run and its result, the next step, and the branch and last checked commit (`docs/agents/issue-tracker.md`)."}
       ]
     },
-    "retro": {"path": "skills/engineering/retro", "invocation": "user"},
+    "retro": {
+      "path": "skills/engineering/retro",
+      "invocation": "user",
+      "adaptations": [
+        {"file": "SKILL.md",
+         "find": "4. Present these candidates to the user, in order of severity.",
+         "replace": "4. If the session changed first-party code, select one subsystem it touched, favouring repeated friction. Pin the session's final commit and include its available uncommitted changes, including new files. State any gaps and skip sampling if the session revision is unavailable. Call the Skill tool with \"thermo-nuclear-code-quality-review\" in read-only retrospective mode on that snapshot and subsystem.\n\n5. Present the workflow improvements in order of severity. Report any retrospective sample separately."}
+      ]
+    },
     "improve-codebase-architecture": {
       "path": "skills/engineering/improve-codebase-architecture",
       "invocation": "user",

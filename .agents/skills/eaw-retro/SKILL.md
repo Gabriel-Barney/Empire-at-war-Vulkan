@@ -23,7 +23,9 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 - **No-ops**: look for instructions in steering files that don't modify the agent's behavior. _Use when_ the steering files are large and unwieldy.
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 
-4. Present these candidates to the user, in order of severity.
+4. If the session changed first-party code, select one subsystem it touched, favouring repeated friction. Pin the session's final commit and include its available uncommitted changes, including new files. State any gaps and skip sampling if the session revision is unavailable. Call the Skill tool with "eaw-thermo-nuclear-code-quality-review" in read-only retrospective mode on that snapshot and subsystem.
+
+5. Present the workflow improvements in order of severity. Report any retrospective sample separately.
 
 ## Reference
 

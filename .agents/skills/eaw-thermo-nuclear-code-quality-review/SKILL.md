@@ -11,6 +11,10 @@ description: "Read-only structural review of a change, subsystem or repository. 
 problems the change introduces or worsens. If scope is unclear, establish it before reviewing. Never expand
 a routine review into a repository audit.
 
+For a retrospective, trace one path in the selected subsystem using the supplied session snapshot.
+Include existing code beyond the diff. Report the revision, path and at most one material finding,
+checking for overlap with `docs/CODE_HEALTH.md`.
+
 For an explicit audit pin the revision, inventory tracked first-party code by subsystem and sample both busy
 and stable areas. Exclude generated and vendored output. Use recent change frequency, repeated blocks and
 files crossing 1,000 lines as leads. Inspect actual paths before making claims. Record coverage and gaps.

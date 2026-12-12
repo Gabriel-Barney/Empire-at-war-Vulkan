@@ -23,10 +23,15 @@ source for Claude Code and Codex").
 
 ## Code health
 
-Both local skills support model invocation. During implementation, `eaw-deslop` can simplify the task's own
-changes before verification. During review, `eaw-thermo-nuclear-code-quality-review` advises the Standards
-reviewer. The Spec reviewer still checks the brief independently. These are review instructions. CI checks
-that the skills generate correctly and leaves design judgements to the reviewer.
+Both clients route code changes through these steps automatically. CI checks the generated skills.
+The agent makes the design judgements.
+
+- `eaw-implement` runs `eaw-deslop` on the task before verification. After review fixes, it repeats
+  cleanup on changed code and verifies the revised work before committing.
+- `eaw-code-review` runs `eaw-thermo-nuclear-code-quality-review` read-only within Standards.
+  Both reviewers use the same diff. Spec checks the brief independently.
+- Each user-invoked `eaw-retro` for a coding session samples one related path for accumulated debt.
+  The agent reports findings separately. Wider audits require an explicit request.
 
 For a read-only audit, use `$eaw-thermo-nuclear-code-quality-review` in Codex or
 `/eaw-thermo-nuclear-code-quality-review` in Claude Code. Specify the revision and subsystem or the whole
