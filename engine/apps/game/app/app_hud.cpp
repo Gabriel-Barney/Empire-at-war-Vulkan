@@ -83,155 +83,15 @@ bool App::local_benefits_from_corruption(const galactic::GalacticSim& g) const {
     return benefits_from_corruption(g, local_player());
 }
 
-// ---- the planet map (GALACTIC_PLANET_MAP) -------------------------------------------------------------------
-// §1.1: a selected planet in galactic mode with an accessible surface; for a planet the local player does not own, ground
-// the local player may see (GroundCompanyContents: the corruption bypass, the Planet_Groundbase_Stealth gate, the
-// visibility bit) - then `foreign` is set.
-bool App::planet_map_allowed(bool& foreign) const {
-    foreign = false;
-    const galactic::GalacticSim* g = galaxy();
-    if (!g || screen() != Screen::Galactic || selected_planet_ == 0) return false;
-    const PlanetIndex row = planet_index(*g, selected_planet_);
-    if (row == kInvalidPlanet || !g->surface_accessible(row)) return false;
-    const int32_t me = local_player();
-    if (g->planets()[row].owner == me) return true;
-    using PI = galactic::GalacticSim::PlanetInfo;
-    if (!g->can_see_planet_info(me, row, PI::GroundCompanyContents)) return false;
-    foreign = true;
-    return true;
-}
-
 void App::set_planet_map(bool open) {
-    bool foreign = false;
     // §1.1 condition 2: no FoC ability dialog (corruption, sabotage, black market / slice, hack) open. A refused open does
     // nothing (no sound, no text).
     const bool dialog = corruption_.open() || sabotage_.open() || market_.open() || hack_.open() || info_.slice_open();
-    if (open && (planet_map_open_ || dialog || !gview_.camera().zoomed() || !planet_map_allowed(foreign))) return;
+    if (open && (screen() != Screen::Galactic || planet_map_open_ || dialog || !gview_.camera().zoomed() ||
+                 !planet_map_allowed(galaxy(), selected_planet_, local_player()))) return;
     planet_map_open_ = open;
     planet_map_planet_ = open ? selected_planet_ : 0u;
-    map_marker_sent_.clear();
-}
-
-const game::PlanetMapMarkers& App::planet_map_markers(objects::TypeIndex planet_type) {
-    auto [it, fresh] = planet_map_markers_.try_emplace(planet_type);
-    if (fresh) it->second = game::load_planet_map_markers(data_, planet_type);
-    return it->second;
-}
-
-void App::planet_map_feed(ui::GalacticPlanetMap& m) {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return;
-    const PlanetIndex row = planet_index(*g, selected_planet_);
-    if (row == kInvalidPlanet) return;
-    const galactic::PlanetState& ps = g->planets()[row];
-    const objects::ObjectStore& st = g->store();
-    const int32_t me = local_player();
-    planet_map_allowed(m.foreign);
-    m.planet = selected_planet_;
-    const auto pt = static_cast<objects::TypeIndex>(ps.type);
-    auto icon = [&](uint32_t t) { return t < ui_.hud_types.size() ? ui_.hud_types[t].icon_name : std::string(); };
-    if (pt != objects::kNone && pt < data_.types.size()) {  // §3.1 picture, §1.2 step 6 icons
-        m.picture = ui::planet_info_map_icon(ascii_trim(data_.types.get_string(pt, "Land_Tactical_Map")));
-        m.weather_icon = std::string(data_.types.get_string(pt, "Encyclopedia_Weather_Icon"));
-        m.ability_icon = std::string(data_.types.get_string(pt, "Planet_Ability_Icon"));
-    }
-    m.images = &hud_images_;
-    // §4: pads from the markers, the structures (§4.4) and the owner's landed units (§4.5).
-    const game::PlanetMapMarkers& mk = planet_map_markers(pt);
-    std::vector<game::PlanetMapPad> pads = game::planet_map_pads(mk.markers);
-    std::vector<game::PlanetMapStructure> structures;
-    int32_t live_structures = 0;
-    for (const objects::ObjectHandle h : ps.structures) {
-        if (!st.alive(h)) continue;
-        ++live_structures;
-        const objects::TypeIndex t = st.type(h);
-        game::PlanetMapStructure s;
-        s.object = static_cast<uint32_t>(st.id(h));
-        s.type = t;
-        const std::string_view base = ascii_trim(data_.types.get_string(t, "Base_Position"));
-        s.base = ascii_iequals(base, "In_Base") ? uint8_t{1} : ascii_iequals(base, "Out_Base") ? uint8_t{2} : uint8_t{0};
-        if (const galactic::GalacticSim::StructureSlot* sl = g->structure_slot(st.id(h))) s.marker = sl->marker;
-        const objects::TypeIndex other =
-            data_.types.resolve_name(ascii_trim(data_.types.get_string(t, "Place_Other_Type_At_Every_Specific_Marker_Position")));
-        s.place_other = other != objects::kNone ? other : game::kNoMapType;
-        for (const std::string_view tok : data_.types.get_list(t, "Tactical_Additional_Structure_Type"))
-            if (const objects::TypeIndex x = data_.types.resolve_name(ascii_trim(tok)); x != objects::kNone) s.additional.push_back(x);
-        structures.push_back(std::move(s));
-    }
-    std::vector<game::MapMarkerSend> sends;  // the SetMarkerID commands of this rebuild (§4.4 step 3, §4.5)
-    game::place_map_structures(
-        pads, structures,
-        [this](uint32_t t) {
-            return t < data_.types.size() ? data_.types.get_float(static_cast<objects::TypeIndex>(t), "Base_Shield_Radius") : 0.0f;
-        },
-        &sends);
-    std::vector<uint32_t> units, unit_types;
-    std::vector<int32_t> unit_markers;
-    for (const objects::ObjectHandle h : ps.surface)
-        if (st.alive(h) && st.owner(h) == ps.owner) {
-            units.push_back(static_cast<uint32_t>(st.id(h)));
-            unit_types.push_back(st.type(h));
-            const galactic::GalacticSim::StructureSlot* sl = g->structure_slot(st.id(h));
-            unit_markers.push_back(sl ? sl->marker : -1);
-        }
-    game::place_map_units(pads, units, unit_types, unit_markers, &sends);
-    // [port] each change once: the feed runs every frame and the command lands a tick later (retail sends on each rebuild).
-    // An entry is dropped as soon as the object's marker in the sim changes at all (this send applied, or another one such as
-    // a pad drop), so a later change back is sent again.
-    auto sim_marker = [g](uint32_t object) {
-        const galactic::GalacticSim::StructureSlot* sl = g->structure_slot(static_cast<objects::ObjectId>(object));
-        return sl ? sl->marker : -1;
-    };
-    for (auto it = map_marker_sent_.begin(); it != map_marker_sent_.end();) {
-        if (sim_marker(it->first) != it->second.before) it = map_marker_sent_.erase(it);
-        else ++it;
-    }
-    for (const game::MapMarkerSend& e : sends) {
-        const auto it = map_marker_sent_.find(e.object);
-        if (it != map_marker_sent_.end() && it->second.sent == e.marker) continue;
-        map_marker_sent_[e.object] = {e.marker, sim_marker(e.object)};
-        submit(commands::ev::set_marker_id(e.object, e.marker), false);
-    }
-    for (const game::PlanetMapPad& p : pads) {
-        ui::GalacticMapPad q;
-        q.unit_pad = p.group == game::MapPadGroup::Unit;
-        q.index = p.index;
-        q.uv = {p.x, p.y};
-        q.icon = p.type != game::kNoMapType ? icon(p.type) : std::string();
-        q.object = p.holds_type ? 0u : p.object;
-        q.tag = p.tag;
-        q.blank = game::map_pad_draws_blank(p);
-        q.marker = p.marker;
-        q.alt = p.cls == game::MapMarkerClass::Bunker ? 0 : p.cls == game::MapMarkerClass::BuildPad ? 1 : -1;  // §4.2
-        q.dimmed = p.dimmed;
-        q.shield = mk.world_width > 0.0f ? 2.0f * p.shield_radius / mk.world_width : 0.0f;
-        m.pads.push_back(std::move(q));
-    }
-    // §5: the local player's ground units in orbit (their fleets in orbit-slot order), stacked by type.
-    std::vector<const galactic::FleetState*> fleets;
-    for (const galactic::FleetState& fl : g->fleets())
-        if (fl.alive && fl.planet == row && fl.owner == me) fleets.push_back(&fl);
-    std::stable_sort(fleets.begin(), fleets.end(), [](const galactic::FleetState* a, const galactic::FleetState* b) {
-        return static_cast<uint32_t>(a->slot) < static_cast<uint32_t>(b->slot);  // slot -1 last
-    });
-    std::vector<game::MapOrbitUnit> orbit;
-    for (const galactic::FleetState* fl : fleets) {
-        if (!st.alive(fl->object)) continue;
-        for (const objects::ObjectHandle h : fl->contents) {
-            if (!st.alive(h)) continue;
-            const objects::TypeIndex t = st.type(h);
-            if (t >= g->rules().types.size() || g->rules().types[t].kind != galactic::UnitKind::GroundUnit) continue;
-            orbit.push_back({static_cast<uint32_t>(st.id(h)), static_cast<uint32_t>(st.id(fl->object)), t});
-        }
-    }
-    for (const game::MapOrbitStack& o : game::map_orbit_stacks(orbit)) m.orbit.push_back({o.unit, o.fleet, o.count, icon(o.type)});
-    // §7 caps; §5 surface full (0x3f9530 >= Max_Ground_Forces_On_Planet; [port] the land refusal's own rule, so a planet in
-    // battle takes more).
-    m.units = g->surface_forces(row);
-    m.surface_full = !ps.in_battle && m.units >= g->rules().constants.max_ground_forces_on_planet;
-    m.unit_cap = game::kMapUnitPads;  // §7 [M]: the organiser's garrison pad count
-    m.structures = g->ground_base_level(row) < 1 ? 0 : live_structures;
-    m.structure_cap = ps.type < g->rules().types.size() ? g->rules().types[ps.type].ground_structure_slots : -1;
+    galactic_feed_.close_map();
 }
 
 // GALACTIC_DIALOGS §9.2: IDD_PLANET_INFO from the planet TYPE (static XML text); no live sim state and no
@@ -459,7 +319,19 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     if (g) scan.emplace(*g);
     f.view = ui::make_view(gview_.camera_params(w, h), w, h);
     f.objectives_open = story_present_.objectives_shown();  // ENABLE_OBJECTIVE_DISPLAY
+    // ui4 t04 (GALACTIC_PLANET_MAP §1.3): closed when the close-up or the selection ends, another planet is selected, or a
+    // foreign planet's ground can no longer be seen (the per-frame check of 0x3e4cb0).
+    if (planet_map_open_) {
+        const bool zoomed = gview_.camera().zoomed();
+        const game::MapCloseStep step =
+            game::planet_map_close_step(zoomed, selected_planet_, planet_map_planet_, planet_map_allowed(galaxy(), selected_planet_, local_player()));
+        if (step.close) set_planet_map(false);
+        if (step.zoom_out) gview_.camera().zoom_out();
+    }
     game::GalacticHudView view;
+    view.selected_planet = selected_planet_;
+    view.map_open = planet_map_open_;
+    view.send_marker = [this](game::MapMarkerSend e) { submit(commands::ev::set_marker_id(e.object, e.marker), false); };
     view.simplified_colors = simplified_colors_now();
     view.selected_fleet = !orders_.selection().empty() ? orders_.selection().front() : 0u;
     view.local_player = local_player();
@@ -567,23 +439,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             if (land_art >= 0) ui_.galactic_shells.set_alt(s.component, land_art);
             ui_.galactic_shells.set_mesh_alpha(s.component, "land_art_ALT", land_alpha);
         }
-    // HUD_GAPS §4.2: the advanced planet map = the zoomed planet view [port]; map_shell is shown with it and its bones
-    // (day_clock) re-applied to the layout.
-    // GALACTIC_DIALOGS §4: the advanced planet map is the FoC planet map entered by the organiser's advanced_planetary
-    // ("Base Layout") button - not the zoomed planet view. [port] it closes when the close-up or the selection ends; the
-    // map screen itself is not built yet (only map_shell is shown).
-    // ui4 t04 (GALACTIC_PLANET_MAP §1.3): closed when the close-up or the selection ends, another planet is selected, or a
-    // foreign planet's ground can no longer be seen (the per-frame check of 0x3e4cb0).
-    if (planet_map_open_) {
-        bool foreign = false;
-        const bool zoomed = gview_.camera().zoomed();
-        const game::MapCloseStep step =
-            game::planet_map_close_step(zoomed, selected_planet_, planet_map_planet_, planet_map_allowed(foreign));
-        if (step.close) set_planet_map(false);
-        if (step.zoom_out) gview_.camera().zoom_out();
-    }
-    f.advanced_map_open = planet_map_open_;
-    if (planet_map_open_) planet_map_feed(f.planet_map);
+    if (f.advanced_map_open) f.planet_map.images = &hud_images_;
     if (f.advanced_map_open != map_shell_open_) {
         map_shell_open_ = f.advanced_map_open;
         for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())

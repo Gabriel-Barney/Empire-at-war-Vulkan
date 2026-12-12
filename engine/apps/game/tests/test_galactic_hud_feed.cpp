@@ -17,7 +17,7 @@ int main() {
     for (size_t i = 0; i < 2; ++i) rules.factions[i].can_control_planets = rules.factions[i].is_playable = true;
     rules.factions[2].name = "Neutral";
     rules.factions[2].is_neutral = true;
-    rules.types.resize(4);
+    rules.types.resize(5);
     rules.types[0].kind = UnitKind::Planet;
     rules.types[0].max_space_base = 3;
     rules.types[0].ground_structure_slots = 4;
@@ -25,6 +25,9 @@ int main() {
     rules.types[2].kind = UnitKind::StarBase;
     rules.types[2].base_level = 1;
     rules.types[3].kind = UnitKind::GroundUnit;
+    rules.types[4].kind = UnitKind::GroundUnit;
+    rules.types[4].company_transport = 1;
+    rules.types[4].always_spawn_in_orbit = true;
     GalacticSetup setup;
     for (const char* name : {"Home", "Away", "Far"}) {
         const auto row = setup.map.planets.add(name);
@@ -46,7 +49,8 @@ int main() {
     spy.object = 4242;
     CHECK(sim.add_visibility_modifier(1, 0, spy, kVisMaximum, -1.0f));
 
-    std::vector<ui::HudTypeInfo> types(4);
+    std::vector<ui::HudTypeInfo> types(5);
+    types[4].icon_name = "transport";
     types[1].icon_name = "ship";
     types[3].icon_name = "trooper";
     ui::TextDatabase text;
@@ -77,5 +81,14 @@ int main() {
     view.selected_fleet = home.stacks[0].fleet;
     feed.fill(&sim, shown, view, planets, frame);
     CHECK(planets[0].stacks[0].selected);
+    CHECK(sim.spawn_unit(0, 0, 4));
+    feed.reset();
+    view.selected_planet = planets[0].planet;
+    view.map_open = true;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.advanced_map_open && frame.planet_map.planet == view.selected_planet);
+    CHECK(!frame.planet_map.foreign && frame.planet_map.units == 1 && frame.planet_map.structure_cap == 4);
+    CHECK(frame.planet_map.orbit.size() == 1);
+    CHECK(frame.planet_map.orbit.front().icon == "transport");
     return 0;
 }

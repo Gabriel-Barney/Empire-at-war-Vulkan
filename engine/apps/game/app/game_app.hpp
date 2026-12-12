@@ -130,13 +130,6 @@ inline std::string env_or_empty(const char* name) {
 inline double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 inline uint64_t final_crc(const CrcLog& log) { return log.records.empty() ? 0 : log.records.back().combined; }
 
-// The planet row of a galactic planet object id (kInvalidPlanet when none).
-inline PlanetIndex planet_index(const galactic::GalacticSim& g, uint32_t planet_id) {
-    for (size_t i = 0; i < g.planets().size(); ++i)
-        if (g.store().exists(g.planets()[i].object) && static_cast<uint32_t>(g.store().id(g.planets()[i].object)) == planet_id)
-            return static_cast<PlanetIndex>(i);
-    return kInvalidPlanet;
-}
 
 // WM_CHAR text for GUI edit boxes: rhi::Window::take_text (printable characters only; Backspace / Enter / Tab / Esc reach
 // the GUI as key presses).
@@ -786,20 +779,8 @@ private:
     void open_battle_prompt(const galactic::GalacticSim& g, const galactic::ConflictInfo& c);
     void open_linked_banner(const galactic::GalacticSim& g, const sim::CampaignBattles::LinkedRecord& r);  // story t13
     bool local_benefits_from_corruption(const galactic::GalacticSim& g) const;  // the local faction's flag
-    // ui4 t04 (GALACTIC_PLANET_MAP): the planet map. planet_map_allowed = the open rules of §1.1 for the selected planet
-    // (`foreign` = the foreign-view flag); set_planet_map opens / closes it; planet_map_feed fills the HUD's map data.
-    bool planet_map_allowed(bool& foreign) const;
     void set_planet_map(bool open);
-    void planet_map_feed(ui::GalacticPlanetMap& m);
-    // §3.2 the UI markers and world width of a planet type's land map, read on the first open [port: retail reads every
-    // planet's at boot] and kept for the session.
-    const game::PlanetMapMarkers& planet_map_markers(objects::TypeIndex planet_type);
-    std::map<objects::TypeIndex, game::PlanetMapMarkers> planet_map_markers_;
     uint32_t planet_map_planet_ = 0;  // the planet the map was opened for (another selection closes it)
-    struct MapMarkerSent {
-        int32_t sent = -1, before = -1;  // the marker sent, the sim's marker when it was sent
-    };
-    std::map<uint32_t, MapMarkerSent> map_marker_sent_;  // SetMarkerID sent while the map is open, by object
     bool hero_filter_ = false;  // b_filters3 on (GalacticHud::filter_bits, last build)
     void answer_battle_prompt(bool auto_resolve);
     void auto_resolve_result(const galactic::GalacticSim& g, const galactic::ConflictLogEntry& e);

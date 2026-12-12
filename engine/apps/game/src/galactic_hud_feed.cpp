@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include "alamo/core/ascii.hpp"
+#include "alamo/ui/gui_screens.hpp"
 
 namespace alamo::game {
 
@@ -291,6 +293,138 @@ void GalacticHudFeed::planet_status(const galactic::GalacticSim& g, PlanetIndex 
     }
 }
 
+// ---- the planet map (GALACTIC_PLANET_MAP) -------------------------------------------------------------------
+// §1.1: a selected planet in galactic mode with an accessible surface; for a planet the local player does not own, ground
+// the local player may see.
+bool planet_map_allowed(const galactic::GalacticSim* g, uint32_t planet, int32_t me) {
+    if (!g || !planet) return false;
+    const PlanetIndex row = planet_index(*g, planet);
+    if (row == kInvalidPlanet || !g->surface_accessible(row)) return false;
+    return g->planets()[row].owner == me ||
+           g->can_see_planet_info(me, row, galactic::GalacticSim::PlanetInfo::GroundCompanyContents);
+}
+
+const game::PlanetMapMarkers& GalacticHudFeed::planet_map_markers(objects::TypeIndex planet_type) {
+    auto [it, fresh] = planet_map_markers_.try_emplace(planet_type);
+    if (fresh) it->second = game::load_planet_map_markers(data_, planet_type);
+    return it->second;
+}
+
+void GalacticHudFeed::planet_map_feed(ui::GalacticPlanetMap& m) {
+    const galactic::GalacticSim* g = galaxy_;
+    if (!g) return;
+    const PlanetIndex row = planet_index(*g, view_.selected_planet);
+    if (row == kInvalidPlanet) return;
+    const galactic::PlanetState& ps = g->planets()[row];
+    const objects::ObjectStore& st = g->store();
+    const int32_t me = view_.local_player;
+    m.foreign = ps.owner != me;
+    m.planet = view_.selected_planet;
+    const auto pt = static_cast<objects::TypeIndex>(ps.type);
+    auto icon = [&](uint32_t t) { return t < types_.size() ? types_[t].icon_name : std::string(); };
+    if (pt != objects::kNone && pt < data_.types.size()) {  // §3.1 picture, §1.2 step 6 icons
+        m.picture = ui::planet_info_map_icon(ascii_trim(data_.types.get_string(pt, "Land_Tactical_Map")));
+        m.weather_icon = std::string(data_.types.get_string(pt, "Encyclopedia_Weather_Icon"));
+        m.ability_icon = std::string(data_.types.get_string(pt, "Planet_Ability_Icon"));
+    }
+    // §4: pads from the markers, the structures (§4.4) and the owner's landed units (§4.5).
+    const game::PlanetMapMarkers& mk = planet_map_markers(pt);
+    std::vector<game::PlanetMapPad> pads = game::planet_map_pads(mk.markers);
+    std::vector<game::PlanetMapStructure> structures;
+    int32_t live_structures = 0;
+    for (const objects::ObjectHandle h : ps.structures) {
+        if (!st.alive(h)) continue;
+        ++live_structures;
+        const objects::TypeIndex t = st.type(h);
+        game::PlanetMapStructure s;
+        s.object = static_cast<uint32_t>(st.id(h));
+        s.type = t;
+        const std::string_view base = ascii_trim(data_.types.get_string(t, "Base_Position"));
+        s.base = ascii_iequals(base, "In_Base") ? uint8_t{1} : ascii_iequals(base, "Out_Base") ? uint8_t{2} : uint8_t{0};
+        if (const galactic::GalacticSim::StructureSlot* sl = g->structure_slot(st.id(h))) s.marker = sl->marker;
+        const objects::TypeIndex other =
+            data_.types.resolve_name(ascii_trim(data_.types.get_string(t, "Place_Other_Type_At_Every_Specific_Marker_Position")));
+        s.place_other = other != objects::kNone ? other : game::kNoMapType;
+        for (const std::string_view tok : data_.types.get_list(t, "Tactical_Additional_Structure_Type"))
+            if (const objects::TypeIndex x = data_.types.resolve_name(ascii_trim(tok)); x != objects::kNone) s.additional.push_back(x);
+        structures.push_back(std::move(s));
+    }
+    std::vector<game::MapMarkerSend> sends;  // the SetMarkerID commands of this rebuild (§4.4 step 3, §4.5)
+    game::place_map_structures(
+        pads, structures,
+        [this](uint32_t t) {
+            return t < data_.types.size() ? data_.types.get_float(static_cast<objects::TypeIndex>(t), "Base_Shield_Radius") : 0.0f;
+        },
+        &sends);
+    std::vector<uint32_t> units, unit_types;
+    std::vector<int32_t> unit_markers;
+    for (const objects::ObjectHandle h : ps.surface)
+        if (st.alive(h) && st.owner(h) == ps.owner) {
+            units.push_back(static_cast<uint32_t>(st.id(h)));
+            unit_types.push_back(st.type(h));
+            const galactic::GalacticSim::StructureSlot* sl = g->structure_slot(st.id(h));
+            unit_markers.push_back(sl ? sl->marker : -1);
+        }
+    game::place_map_units(pads, units, unit_types, unit_markers, &sends);
+    // [port] each change once: the feed runs every frame and the command lands a tick later (retail sends on each rebuild).
+    // An entry is dropped as soon as the object's marker in the sim changes at all (this send applied, or another one such as
+    // a pad drop), so a later change back is sent again.
+    auto sim_marker = [g](uint32_t object) {
+        const galactic::GalacticSim::StructureSlot* sl = g->structure_slot(static_cast<objects::ObjectId>(object));
+        return sl ? sl->marker : -1;
+    };
+    for (auto it = map_marker_sent_.begin(); it != map_marker_sent_.end();) {
+        if (sim_marker(it->first) != it->second.before) it = map_marker_sent_.erase(it);
+        else ++it;
+    }
+    for (const game::MapMarkerSend& e : sends) {
+        if (!view_.send_marker) break;
+        const auto it = map_marker_sent_.find(e.object);
+        if (it != map_marker_sent_.end() && it->second.sent == e.marker) continue;
+        map_marker_sent_[e.object] = {e.marker, sim_marker(e.object)};
+        view_.send_marker(e);
+    }
+    for (const game::PlanetMapPad& p : pads) {
+        ui::GalacticMapPad q;
+        q.unit_pad = p.group == game::MapPadGroup::Unit;
+        q.index = p.index;
+        q.uv = {p.x, p.y};
+        q.icon = p.type != game::kNoMapType ? icon(p.type) : std::string();
+        q.object = p.holds_type ? 0u : p.object;
+        q.tag = p.tag;
+        q.blank = game::map_pad_draws_blank(p);
+        q.marker = p.marker;
+        q.alt = p.cls == game::MapMarkerClass::Bunker ? 0 : p.cls == game::MapMarkerClass::BuildPad ? 1 : -1;  // §4.2
+        q.dimmed = p.dimmed;
+        q.shield = mk.world_width > 0.0f ? 2.0f * p.shield_radius / mk.world_width : 0.0f;
+        m.pads.push_back(std::move(q));
+    }
+    // §5: the local player's ground units in orbit (their fleets in orbit-slot order), stacked by type.
+    std::vector<const galactic::FleetState*> fleets;
+    for (const galactic::FleetState& fl : g->fleets())
+        if (fl.alive && fl.planet == row && fl.owner == me) fleets.push_back(&fl);
+    std::stable_sort(fleets.begin(), fleets.end(), [](const galactic::FleetState* a, const galactic::FleetState* b) {
+        return static_cast<uint32_t>(a->slot) < static_cast<uint32_t>(b->slot);  // slot -1 last
+    });
+    std::vector<game::MapOrbitUnit> orbit;
+    for (const galactic::FleetState* fl : fleets) {
+        if (!st.alive(fl->object)) continue;
+        for (const objects::ObjectHandle h : fl->contents) {
+            if (!st.alive(h)) continue;
+            const objects::TypeIndex t = st.type(h);
+            if (t >= g->rules().types.size() || g->rules().types[t].kind != galactic::UnitKind::GroundUnit) continue;
+            orbit.push_back({static_cast<uint32_t>(st.id(h)), static_cast<uint32_t>(st.id(fl->object)), t});
+        }
+    }
+    for (const game::MapOrbitStack& o : game::map_orbit_stacks(orbit)) m.orbit.push_back({o.unit, o.fleet, o.count, icon(o.type)});
+    // §7 caps; §5 surface full (0x3f9530 >= Max_Ground_Forces_On_Planet; [port] the land refusal's own rule, so a planet in
+    // battle takes more).
+    m.units = g->surface_forces(row);
+    m.surface_full = !ps.in_battle && m.units >= g->rules().constants.max_ground_forces_on_planet;
+    m.unit_cap = game::kMapUnitPads;  // §7 [M]: the organiser's garrison pad count
+    m.structures = g->ground_base_level(row) < 1 ? 0 : live_structures;
+    m.structure_cap = ps.type < g->rules().types.size() ? g->rules().types[ps.type].ground_structure_slots : -1;
+}
 void GalacticHudFeed::fill(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown, GalacticHudView view,
                            std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f) {
     galaxy_ = g;
@@ -405,6 +539,8 @@ void GalacticHudFeed::fill(const galactic::GalacticSim* g, std::span<const Galac
         }
     }
     f.planets = planets;
+    f.advanced_map_open = view_.map_open;
+    if (view_.map_open) planet_map_feed(f.planet_map);
     if (g) {
         f.pop = gal_hud_cache_.pop;
         f.pop_cap = gal_hud_cache_.pop_cap;

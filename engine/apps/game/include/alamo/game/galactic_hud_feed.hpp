@@ -1,5 +1,7 @@
 // Galactic HUD presentation between ticks. The host supplies the visible map geometry and palette.
 #pragma once
+#include <map>
+#include "alamo/game/planet_map.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/ui/galactic_hud.hpp"
@@ -20,7 +22,20 @@ struct GalacticHudPlanet {
     bool fogged = false, conflict = false;
 };
 
+// The planet row of a galactic planet object id (kInvalidPlanet when none).
+inline PlanetIndex planet_index(const galactic::GalacticSim& g, uint32_t planet_id) {
+    for (size_t i = 0; i < g.planets().size(); ++i)
+        if (g.store().exists(g.planets()[i].object) && static_cast<uint32_t>(g.store().id(g.planets()[i].object)) == planet_id)
+            return static_cast<PlanetIndex>(i);
+    return kInvalidPlanet;
+}
+
+bool planet_map_allowed(const galactic::GalacticSim* g, uint32_t planet, int32_t me);
+
 struct GalacticHudView {
+    uint32_t selected_planet = 0;
+    bool map_open = false;
+    std::function<void(MapMarkerSend)> send_marker;
     int32_t local_player = -1;
     uint32_t selected_fleet = 0;
     bool hero_filter = false, simplified_colors = false;
@@ -38,10 +53,24 @@ public:
                     const ui::HudConstants& constants) : data_(data), types_(types), text_(text), hud_consts_(constants) {}
     void fill(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown, GalacticHudView view,
               std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f);
-    void reset() { gal_hud_cache_ = {}; }
+    void close_map() { map_marker_sent_.clear(); }
+    void reset() {
+        gal_hud_cache_ = {};
+        planet_map_markers_.clear();
+        close_map();
+    }
     int32_t type_ranking(uint32_t type) const;
 
 private:
+    void planet_map_feed(ui::GalacticPlanetMap& m);
+    // §3.2 the UI markers and world width of a planet type's land map, read on the first open [port: retail reads every
+    // planet's at boot] and kept for the session.
+    const game::PlanetMapMarkers& planet_map_markers(objects::TypeIndex planet_type);
+    std::map<objects::TypeIndex, game::PlanetMapMarkers> planet_map_markers_;
+    struct MapMarkerSent {
+        int32_t sent = -1, before = -1;  // the marker sent, the sim's marker when it was sent
+    };
+    std::map<uint32_t, MapMarkerSent> map_marker_sent_;  // SetMarkerID sent while the map is open, by object
     const GameData& data_;
     const std::vector<ui::HudTypeInfo>& types_;
     const ui::TextDatabase& text_;
