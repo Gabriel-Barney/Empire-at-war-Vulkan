@@ -41,7 +41,6 @@
 #include "alamo/ai/perception_equations.hpp"
 #include "alamo/lua/lua_vm.hpp"  // Find_All_Objects_Of_Type from a battle VM
 #include "alamo/lua/object_bridge.hpp"
-#include "alamo/sim/battle_ai.hpp"
 #endif
 #include "alamo/sim/map_spawn.hpp"
 #include "alamo/sim/sim_host.hpp"

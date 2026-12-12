@@ -13,6 +13,7 @@
 #include <set>
 
 #include "battle_test_fixture.hpp"
+#include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/battle_handoff.hpp"
 #include "direct_battle.hpp"  // #821
 #include "tactical_battle_test_access.hpp"  // ref3 t06
