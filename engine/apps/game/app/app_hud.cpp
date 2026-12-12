@@ -41,11 +41,6 @@ ui::Rgba8 App::faction_rgba(const galactic::GalacticSim& g, int32_t player, bool
     return {to8(c.x), to8(c.y), to8(c.z), 255};
 }
 
-bool App::space_reinforce_overlay_now() const {
-    return ui::space_reinforce_overlay_shown(hud_consts_.space_reinforce_feedback_only_while_dragging,
-                                             ui_.tactical_hud.reinforce_list_open(), targeting_.picks().is(game::WorldPick::Reinforcement));
-}
-
 bool App::simplified_colors_now() const {
     if (!session_ || local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
     if (gameplay_.simplified_colors) return true;
@@ -544,16 +539,7 @@ void App::build_tactical_hud() {
         hud_battle_view_.reset();
         if (const sim::TacticalBattle* b = battle()) hud_battle_view_.emplace(*b);
         hud_feed_.fill(hud_battle_view_ ? &*hud_battle_view_ : nullptr, galaxy(), tm ? &tm->primary() : nullptr, v, units, hf);
-        // #319 (legacy docs/re/UI.md 1.5): the waypoint lines are WaypointLineSubClass objects in the 3D scene; the battle view
-        // draws them with the beams when it can, and the HUD keeps only the [port] unit path lines (width_px > 0).
-        hud_waypoints_.clear();
-        world_waypoints_.clear();
-        if (bview_.draws_waypoint_lines()) {
-            for (const ui::HudWaypointLine& l : hf.waypoints) (l.width_px > 0.0f ? hud_waypoints_ : world_waypoints_).push_back(l);
-            hf.waypoints = hud_waypoints_;
-        }
-        bview_.set_waypoint_texture(hud_consts_.waypoint_texture);  // #734
-        bview_.set_waypoint_lines(world_waypoints_);
+        battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
     }
     // Pause look, radar picture (fog of war).
     hf.paused = session_ && session_->pause_requested();
@@ -578,46 +564,8 @@ void App::build_tactical_hud() {
         const auto it = std::lower_bound(objs.begin(), objs.end(), id, [](const render::SnapshotObject& x, objects::ObjectId v) { return x.id < v; });
         return it != objs.end() && it->id == id ? &*it : nullptr;
     };
-    // #731 the reinforcement-point region rings and their light effect (ReinforcementPointBehavior 0x53d860 [H],
-    // docs/re/REINFORCE_REGION.md): allied points while the reinforcement list is open or a drop point is being picked.
-    if (const sim::TacticalBattle* b = battle()) {
-        if (region_types_.size() != data_.types.size()) {
-            region_types_.assign(data_.types.size(), {});
-            for (size_t t = 0; t < data_.types.size(); ++t) {
-                const auto ti = static_cast<objects::TypeIndex>(t);
-                // ledger: consumes GameObjectType.Reinforcement_Region_Blob_Name
-                region_types_[t].first = std::string(ascii_trim(data_.types.get_string(ti, "Reinforcement_Region_Blob_Name")));
-                if (!region_types_[t].first.empty())
-                    region_types_[t].second = data_.types.get_float(ti, "Reinforcement_Enabling_Radius");
-            }
-        }
-        const sim::LiveBattleReadView rv(*b);
-        const int32_t me = local_player();
-        std::vector<ui::ReinforceRegionPoint> pts;
-        for (const render::SnapshotObject& o : objs) {
-            if (o.type >= region_types_.size() || region_types_[o.type].first.empty() ||
-                (o.flags & (render::kSnapDying | render::kSnapDeathClone | render::kSnapCorpse)) != 0)
-                continue;
-            ui::ReinforceRegionPoint p;
-            p.id = static_cast<uint32_t>(o.id);
-            p.position = {o.position.x, o.position.y, o.position.z};
-            p.material = region_types_[o.type].first;
-            p.radius = region_types_[o.type].second;
-            p.allied = me >= 0 && o.owner >= 0 && (o.owner == me || !rv.is_enemy(me, o.owner));  // 0x39a230
-            pts.push_back(std::move(p));
-        }
-        ui::ReinforceRegionStep step = reinforce_regions_.update(pts, !bview_.space(), ui_.tactical_hud.reinforce_list_open(),
-                                                                 targeting_.picks().is(game::WorldPick::Reinforcement));
-        render::LightPulse pulse;
-        pulse.type = 5;  // Continuous_Smooth_Pulse
-        pulse.c1[0] = pulse.c1[1] = pulse.c1[2] = ui::kReinforceRegionPulseColor;
-        pulse.duration = ui::kReinforceRegionPulseSeconds;
-        for (const uint32_t id : step.start) bview_.set_light_pulse(id, pulse, now_s_);
-        for (const uint32_t id : step.stop) bview_.clear_light_pulse(id);
-        region_blobs_ = std::move(step.blobs);
-    } else {
-        region_blobs_.clear();
-    }
+    battle_overlays_.regions(hud_battle_view_ ? &*hud_battle_view_ : nullptr, objs, local_player(), !bview_.space(),
+                             ui_.tactical_hud.reinforce_list_open(), targeting_.picks().is(game::WorldPick::Reinforcement), now_s_);
     // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.End_Control_Transition_Radar_Event"): a capture point changing hands
     // raises its type's radar event at the point when the local player is friendly to the old or the new owner.
     if (const sim::TacticalBattle* b = battle())

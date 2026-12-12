@@ -1,4 +1,5 @@
 ﻿#include "game_render.hpp"
+#include "battle_overlays.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -491,15 +492,6 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     // ledger: consumes GameConstants.WaypointFlagModelName
     waypoint_flag_model_.clear();
     if (const auto v = data.db.constants().get("WaypointFlagModelName")) waypoint_flag_model_ = std::string(*v);
-    pulses_.clear();  // shield hit flash (T14 "GameConstants.Shield_Flash_Duration family")
-    shield_flash_duration_ = data.db.constants().get_float("Shield_Flash_Duration", 0.1f);  // ledger: consumes GameConstants.Shield_Flash_Duration
-    gui_flash_level_ = data.db.constants().get_float("GUI_Flash_Level", 3.0f);  // ledger: consumes GameConstants.GUI_Flash_Level
-    // ledger: consumes GameConstants.GUI_Rapid_Flash_Duration
-    gui_rapid_flash_duration_ = data.db.constants().get_float("GUI_Rapid_Flash_Duration", 0.1f);
-    if (const auto v = data.db.constants().get("Shield_Flash_Scale")) {  // ledger: consumes GameConstants.Shield_Flash_Scale
-        float c[3];
-        if (data::parse_floats(*v, c, 3) == 3) std::copy(c, c + 3, shield_flash_color_);
-    }
     lob_chargeups_.clear();
     ability_fx_.reset();  // vis1 t06
     local_ = session.local_player();
@@ -780,22 +772,8 @@ bool BattleView::kill_nearest_move_ack(ui::Vec3 p) {
 #endif
 }
 
-void BattleView::start_light_pulse(uint32_t id, render::LightPulse p, double now) {
-    (void)render::start_light_pulse(pulses_, id, p, now);
-}
-
-void BattleView::rapid_flash(uint32_t id, double now) {
-    if (id == 0 || !(gui_rapid_flash_duration_ > 0.0f)) return;
-    render::LightPulse p;
-    p.type = 1;
-    p.c1[0] = p.c1[1] = p.c1[2] = 1.0f + gui_flash_level_;
-    p.duration = gui_rapid_flash_duration_;
-    p.repeats = 3;
-    p.start = now;
-    pulses_[id] = p;
-}
-
 void BattleView::stop(GpuCore& gpu) {
+    overlays_ = nullptr;
     acks_.clear();
     lob_chargeups_.clear();
     ability_fx_.reset();  // vis1 t06
@@ -825,7 +803,6 @@ void BattleView::stop(GpuCore& gpu) {
     for (const std::unique_ptr<SelectionModel>& m : sel_models_)
         if (m->ok) gpu.renderer.destroy_model(m->model);
     sel_models_.clear();
-    blobs_.clear();
     if (scene_) scene_->stop(gpu.renderer);
     gpu.renderer.set_world(nullptr);
     scene_.reset();
@@ -996,14 +973,9 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
         if (blocking_models_) gpu.streamer->finish_pending();
         builder_->set_blob_shadow_detail(space_ ? -1 : shadow_detail_);  // blob types drop their shadow volume
         builder_->set_hover(hover_ ? static_cast<objects::ObjectId>(hover_) : objects::kNoObjectId, hover_scale_);  // mcx4 t14
-        {  // drop the finished light effects, hand the rest to the builder
-            const float one[3] = {1.0f, 1.0f, 1.0f};
-            float scratch[3];
-            std::erase_if(pulses_, [&](const auto& kv) { return !render::light_pulse_rgb(kv.second, pulse_now_, one, scratch); });
-            builder_->set_light_pulses(pulses_.empty() ? nullptr : &pulses_, pulse_now_);
-        }
+        builder_->set_light_pulses(overlays_->pulses.empty() ? nullptr : &overlays_->pulses, overlays_->now);
         {  // #1343 the Find_Weakness mark's colour cycle (wall time)
-            builder_->set_weakness_cycle(weak_color_, static_cast<float>(pulse_now_ * static_cast<double>(weak_speed_)), weak_darken_);
+            builder_->set_weakness_cycle(weak_color_, static_cast<float>(overlays_->now * static_cast<double>(weak_speed_)), weak_darken_);
         }
         builder_->build(frame_, *models_, main, bg_, &istats_);
         // #1247 the waypoint flag models (0x3e240 [H]): one per waypoint of this frame's waypoint lines.
@@ -1033,8 +1005,8 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             std::vector<render::BeamInstance> beams = render::beams_from_frame(frame_, &beam_styles_, beam_bone_);
             beams.insert(beams.end(), script_beams_.begin(), script_beams_.end());  // the script's lightning
             gpu.renderer.set_beams(beams, p.curr->tick);
-            if (gpu.renderer.waypoint_texture() != waypoint_texture_ && !waypoint_texture_.empty())
-                gpu.renderer.set_waypoint_texture(waypoint_texture_);  // #734
+            if (gpu.renderer.waypoint_texture() != overlays_->waypoint_texture && !overlays_->waypoint_texture.empty())
+                gpu.renderer.set_waypoint_texture(overlays_->waypoint_texture);  // #734
             gpu.renderer.set_waypoint_lines(waypoint_lines_);  // #319
         }
         gpu.renderer.set_lasers(builder_->lasers(), laser_k_);  // the frame's laser projectiles (Transparent bucket, main scene)
@@ -1064,13 +1036,13 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
     // material table (WorldRenderer decorations: the material's BlobStencilMasked passes).
     if (scene_ && !space_) {
         scene_blobs_.assign(shadow_blobs_.begin(), shadow_blobs_.end());
-        for (const ui::SelectionBlob& b : blobs_) {
+        for (const ui::SelectionBlob& b : overlays_->blobs) {
             const uint32_t idx = selection_material(b.material);
             if (idx < blob_mats_.size()) scene_blobs_.push_back(ui::selection_ground_blob(b, idx));
         }
         scene_->set_shadow_blobs(scene_blobs_);
-    } else if (scene_ && !blobs_.empty()) {
-        for (const ui::SelectionBlob& b : blobs_) {
+    } else if (scene_ && !overlays_->blobs.empty()) {
+        for (const ui::SelectionBlob& b : overlays_->blobs) {
             render::GpuModel* m = selection_model(gpu, b.material);
             if (!m) continue;
             gpu.renderer.make_resident(*m);
@@ -1089,23 +1061,23 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
         jam_models_.build(gpu.renderer, jam_tex, frame_, ground, main);
     }
     // cu9g (HUD_GAPS §9.5): the bombing-run targeting blob at the ground point under the cursor (land only; green / red).
-    if (scene_ && bombing_blob_ && !space_) {
+    if (scene_ && overlays_->preview && !space_) {
         const render::TextureSource blob_tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
         const terrain::MapData* map = &scene_->map();
         const std::function<float(float, float)> ground = [map](float x, float y) { return map->terrain.sample_height(x, y); };
-        jam_models_.build_blobs(gpu.renderer, blob_tex, std::span<const render::JamBlob>(&*bombing_blob_, 1), ground, main);
+        jam_models_.build_blobs(gpu.renderer, blob_tex, std::span<const render::JamBlob>(&*overlays_->preview, 1), ground, main);
     }
     // #1280 (0x35280 / 0x2ee40 [H]): the ability rings, flat on the terrain (land only).
-    if (scene_ && !ability_rings_.empty() && !space_) {
+    if (scene_ && !overlays_->rings.empty() && !space_) {
         const render::TextureSource blob_tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
         const terrain::MapData* map = &scene_->map();
         const std::function<float(float, float)> ground = [map](float x, float y) { return map->terrain.sample_height(x, y); };
-        jam_models_.build_blobs(gpu.renderer, blob_tex, ability_rings_, ground, main);
+        jam_models_.build_blobs(gpu.renderer, blob_tex, overlays_->rings, ground, main);
     }
     // vis1 t08 (ABILITY_PARTICLES §8): the Heal_Range_Blob_Material square under a selected Force_Healing owner of the local
     // player (set_heal_selection; none while a cinematic hides the HUD).
-    if (scene_ && p.curr && !frame_.jamming.heal_blobs.empty() && !heal_sel_.empty()) {
-        const std::vector<render::JamBlob> heal = render::heal_range_blobs(frame_, heal_sel_, local_);
+    if (scene_ && p.curr && !frame_.jamming.heal_blobs.empty() && !overlays_->heal_selection.empty()) {
+        const std::vector<render::JamBlob> heal = render::heal_range_blobs(frame_, overlays_->heal_selection, local_);
         if (!heal.empty()) {
             const render::TextureSource blob_tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
             std::function<float(float, float)> ground;
@@ -1212,7 +1184,10 @@ void BattleView::sync_weather_emitter() {
 // R5 fog of war: the latest snapshot's copy of the local player's grid (an empty input disables the world's fog).
 // Before FrameRing::begin_frame / Uploader::record_acquires: WorldRenderer::set_fog_of_war supersedes an upload still in
 // flight by destroying its image, which must not happen after this frame's acquire barriers were recorded.
-void BattleView::pre_frame() {
+void BattleView::pre_frame(const BattleOverlayFrame& overlays) {
+    overlays_ = &overlays;
+    set_space_reinforcement_overlay(overlays.space_reinforcement);
+    set_waypoint_lines(overlays.paths);
     if (!scene_) return;
     const render::SnapshotBuffer::Pair p = buffer_.latest();
     if (!p.curr || p.curr->tick == fog_tick_) return;  // once per new snapshot

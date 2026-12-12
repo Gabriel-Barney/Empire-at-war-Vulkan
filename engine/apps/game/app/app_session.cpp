@@ -886,10 +886,7 @@ void App::begin_battle(bool from_save) {
     win_banner_set_ = false;  // a new battle has no banner yet
     reserve_seen_ = b ? b->reserves(local_player()).size() : 0;
     capture_owner_seen_.clear();  // mcx4 t14
-    reinforce_regions_.clear();   // #731 no region ring from an earlier battle
-    region_blobs_.clear();
-    tint_surface_.clear();  // #731
-    pulse_activation_seen_ = 0;   // mcx4 t15
+    battle_overlays_.reset(data_);
     win_banner_.clear();
     targeting_.reset();  // no pick (drop point, ability, beacon, bombing run, bombardment, special weapon) from an earlier battle
     sell_object_ = 0;     // #477: no sell button open from an earlier battle (ids repeat across replays)

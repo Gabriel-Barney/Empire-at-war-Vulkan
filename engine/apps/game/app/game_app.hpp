@@ -95,6 +95,7 @@
 #include "alamo/ui/credits_roll.hpp"
 #include "alamo/ui/movie_caption.hpp"
 #include "game_info.hpp"
+#include "battle_overlays.hpp"
 #include "game_render.hpp"
 #include "game_ui.hpp"
 #include "game_movies.hpp"
@@ -511,7 +512,6 @@ private:
     bool win_banner_set_ = false;
     size_t reserve_seen_ = 0;  // the local reinforcement pool's size last tick (CB_Flash_Count flash)
     std::map<int64_t, int32_t> capture_owner_seen_;  // capture point -> owner last frame (radar event)
-    uint32_t pulse_activation_seen_ = 0;  // the last AbilityActivation serial turned into light effects
     std::u32string win_banner_;
     ui::Rgba8 win_banner_color_{};
     // The pop-up subjects kept while shown or hovered: the type, and a build pad's price (#1137, -1 otherwise).
@@ -605,7 +605,6 @@ private:
         objects::ObjectHandle h;
     };
     std::vector<AutoUnit> auto_units_;  // the auto-resolve's forces when it started (losses = the ones gone after)
-    std::vector<ui::HudWaypointLine> hud_waypoints_, world_waypoints_;  // #319 the feed's lines split: HUD [port] / 3D scene
     game::TacticalHudFeed hud_feed_;  // #802 the tactical HUD's battle feed (queue markers, path lines, wings, buttons)
     std::vector<game::HudObject> hud_objects_;  // the drawn objects handed to the feed (ascending id)
     // build_tactical_hud: the local player's non-empty Ctrl+N groups (key, ids), key order 1..9, 0
@@ -685,16 +684,7 @@ private:
     float beacon_delay_s_ = 5.0f;      // GameConstants BeaconPlaceDelay (ms) / 1000
     std::optional<game::SetupDrag> setup_drag_;      // #1291 the held land setup-phase drag (app_input)
     bool setup_drag_valid_ = false;                  // #1291 its drop point is not fogged for the owner (0x3bd840)
-    uint32_t setup_tinted_ = 0;                      // #1281 the unit carrying the invalid-drag tint (0 none)
-    // #731 the reinforcement-point region rings (ui::ReinforceRegions, docs/re/REINFORCE_REGION.md): this frame's rings,
-    // drawn with the selection circles.
-    ui::ReinforceRegions reinforce_regions_;
-    std::vector<ui::SelectionBlob> region_blobs_, scene_selection_blobs_;
-    std::vector<std::pair<std::string, float>> region_types_;  // per type: Reinforcement_Region_Blob_Name, _Enabling_Radius
-    // #731 the ground colour tints (ui/ground_tint.hpp): per unit the surface last seen; per type whether it names SurfaceFX.
-    void step_ground_tints(const sim::TacticalBattle& b);
-    std::map<uint32_t, uint32_t> tint_surface_;
-    std::vector<uint8_t> surface_fx_types_;
+    game::BattleOverlays battle_overlays_;
     uint64_t reinforce_invalid_clicks_ = 0, beacons_placed_ = 0, hotkey_abilities_ = 0;
     // P1 move acknowledgement (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3): GameConstants values by ui::AckEffect / ui::AckRadar index.
     std::array<std::string, 4> ack_fx_{};
@@ -1057,9 +1047,6 @@ private:
     // #468 (0x33e340 [H]): IDC_SIMPLIFIED_FACTION_COLORS, or the local player is a story tutorial player (TUTORIAL_PLAYER);
     // the colours in force (simplified_colors_ with `on` set). Off without a local player.
     bool simplified_colors_now() const;
-    // #727 the space reinforcement grid now (ui::space_reinforce_overlay_shown of SpaceReinforceFeedbackOnlyWhileDragging,
-    // the Classic reinforcement list i_main_reinforce and the pending drop point).
-    bool space_reinforce_overlay_now() const;
     render::SimplifiedColors simplified_colors() const {
         render::SimplifiedColors c = simplified_colors_;
         c.on = simplified_colors_now();
