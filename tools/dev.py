@@ -410,7 +410,10 @@ def cmd_build(r: Runner, args: list[str]) -> None:
 
 def object_group(inputs: list[str], role: str) -> list[str]:
     # Interleave each target's objects. Give the helper less work so its cache can arrive before linking.
-    objects = sorted({path for path in inputs if path.endswith(".obj")})
+    # This test target explicitly depends on alamo_render.exe. Requesting even one of its objects makes
+    # Ninja build and link the renderer first, duplicating the other runner's work. Leave it for check.
+    objects = sorted({path for path in inputs if path.endswith(".obj")
+                      and "CMakeFiles/alamo_render_anim_tests.dir/" not in path.replace("\\", "/")})
     return [path for i, path in enumerate(objects) if (i % 5 >= 3) == (role == "helper")]
 
 
@@ -991,6 +994,11 @@ class _Tests(unittest.TestCase):
         self.assertEqual(sorted(primary + helper), sorted(objects))
         self.assertEqual((len(primary), len(helper)), (13, 8))
         self.assertEqual(primary, object_group(list(reversed(inputs)), "primary"))
+
+    def test_object_groups_leave_executable_prerequisites_for_final_build(self):
+        inputs = [r"engine\render\anim\CMakeFiles\alamo_render_anim_tests.dir\tests\test_render_anim.cpp.obj",
+                  "engine/render/anim/CMakeFiles/alamo_render_anim_tests.dir/tests/another.cpp.obj", "file.cpp.obj"]
+        self.assertEqual(object_group(inputs, "primary") + object_group(inputs, "helper"), ["file.cpp.obj"])
 
     def test_first_diagnostic_prefers_compiler_error(self):
         lines = ["[3/9] Building CXX object a.obj", "FAILED: a.obj", "a.cpp(3): error C2065: 'x': undeclared identifier",

@@ -97,7 +97,8 @@ Caches:
   build), so every push of a pull request that changes the toolchain builds that way until it lands.
 - On public, same-repository PRs touching the widely included headers in `tools/landing_gate.py`, the first
   attempt on each push can use a second standard Windows runner. With a warm cache, `dev.cmd build-objects`
-  divides the default Ninja graph 60/40. The helper sends only new sccache entries under a run-specific key
+  divides the default build's independent objects 60/40. The animation test that requires the linked renderer
+  stays in the final build. The helper sends only new sccache entries under a run-specific key
   with the same budget checks. The primary imports available entries without waiting, then runs the full
   `dev.cmd check --preset fast` including all links and tests. It rebuilds any misses and removes the temporary
   cache if present. Reruns use one runner.
