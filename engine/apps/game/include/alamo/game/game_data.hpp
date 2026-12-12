@@ -19,8 +19,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/game_database.hpp"
-#include "alamo/galactic/campaign.hpp"
-#include "alamo/galactic/conflicts.hpp"
+#include "alamo/galactic/conflict_rules.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/game/skirmish_rules.hpp"  // AI types, default forces, map planet type (shared with alamo_headless)
 #include "alamo/objects/game_object_types.hpp"
@@ -35,6 +34,10 @@
 #include "alamo/ai/galactic_ai.hpp"
 #include "alamo/ai/perception_equations.hpp"
 #endif
+
+namespace alamo::galactic {
+struct GalacticSetup;
+}
 
 namespace alamo::sim {
 struct TacticalAiSetup;
