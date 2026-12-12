@@ -2758,6 +2758,70 @@ std::vector<objects::ObjectId> ids_of(const objects::ObjectStore& st, const std:
 }
 }  // namespace
 
+void test_ai_pose_writes() {
+    auto d = make_data({.squad_garrison = true}, {.data_extra = [](const fs::path& root) {
+        const std::string begin = R"(
+function Base_Definitions()
+  local u = Find_First_Object("S10_Walker")
+  local target = Find_First_Object("S10_Trooper")
+)";
+        const std::string end = "\nend\nfunction main() end\n";
+        write_file(root / "Data/Scripts/FreeStore/Jump.lua", begin + "  u.Teleport_And_Face(target)" + end);
+        write_file(root / "Data/Scripts/FreeStore/Turn.lua", begin + "  u.Face_Immediate(target)" + end);
+    }});
+    for (bool lane : {false, true}) {
+        for (bool teleport : {false, true}) {
+            SquadGarrisonScene scene(*d, true);
+            if (!scene.start()) {
+                CHECK(false);
+                return;
+            }
+            auto& st = scene.tm->primary();
+            const auto h = st.find(scene.walker);
+            st.set_position(h, {100.0f, 200.0f, 0.0f});
+            st.set_facing(h, {-1.0f, 0.0f, 0.0f});
+            const Vec3 destination{100.0f, 300.0f, 7.0f};
+            for (const auto t : st.all_objects()) {
+                if (st.type(t) != d->types.resolve_name("S10_Trooper")) continue;
+                st.set_position(t, destination);
+                st.set_facing(t, {0.0f, -1.0f, 0.0f});
+            }
+            ai::AiDefinitions defs;
+            ai::AiPlayerTypeDef probe;
+            probe.name = "Probe";
+            probe.free_store_script.fill(teleport ? "Jump" : "Turn");
+            defs.players.push_back(probe);
+            ai::EquationSet eqs;
+            auto setup = hook_test_setup(*d, defs, eqs);
+            setup.ai_type = [](int32_t player, const galactic::GalacticSim&) { return player == 0 ? "Probe" : ""; };
+            setup.ai_lane = lane;
+            BattleAi ai(*scene.b, *scene.tm, *scene.s.host, setup);
+            CHECK(ai.start(nullptr));
+            CHECK(ai.world().lua_errors().empty());
+            if (lane) {
+                lua::LaneWrite expected;
+                expected.op = static_cast<lua::LaneWriteOp>(teleport ? 77 : 88);
+                expected.owner = 0;
+                expected.ids = {scene.walker};
+                expected.p = teleport ? destination : Vec3{0.0f, 1.0f, 0.0f};
+                if (teleport) expected.q = {0.0f, -1.0f, 0.0f};
+                const auto record = lua::encode_lane_write(expected);
+                ByteWriter saved;
+                ai.write(saved);
+                const auto& bytes = saved.bytes();
+                CHECK(std::search(bytes.begin(), bytes.end(), record.begin(), record.end()) != bytes.end());
+                const auto due = scene.s.host->frame() + setup.k_ai;
+                ai.apply_lane_batch(due - 1);
+                CHECK(ai.lane_pending() == 1 && st.position(h).y == 200.0f && st.facing(h).x == -1.0f);
+                ai.apply_lane_batch(due);
+            }
+            CHECK(ai.lane_pending() == 0);
+            CHECK(st.position(h).x == 100.0f && st.position(h).y == (teleport ? 300.0f : 200.0f));
+            CHECK(st.facing(h).y == (teleport ? -1.0f : 1.0f));
+        }
+    }
+}
+
 // #816 (#808 rows 1, 2, 5): the AI VMs' container_of / contents_of answer the battle's garrisons (a garrisoned squad
 // member's container is the walker, the walker's contents its occupants in entry order), battle_planet_corruption the
 // campaign battle's planet, ship_name the host's names - live with the lane off, from the capture on the AI lane (no live
