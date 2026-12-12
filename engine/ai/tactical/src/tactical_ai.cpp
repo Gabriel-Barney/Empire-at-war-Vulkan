@@ -1139,12 +1139,8 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     float contrast_mult = 1.0f;  // A2 tactical: Land_ / Space_AI_Contrast_Multiplier of the difficulty
     float build_time_mult = 1.0f;  // Land_ / Space_Build_Time_Multiplier of the difficulty (AllowedTime base)
     // --ai-amortize state (deterministic time-slicing for large FreeStore On_Unit_Service and plan bursts)
-    std::vector<int32_t> fs_pending_units;
-    size_t fs_pending_cursor = 0;
-    size_t fs_pending_batch = 16;
-    std::vector<int32_t> plan_pending_ids;
-    size_t plan_pending_cursor = 0;
-    size_t plan_pending_batch = 2;
+    PendingService pending_units;
+    PendingService pending_plans;
     // Land execution path finder (TACTICAL_GAPS §6.1): the player's own zone graph (node costs from its threat grid),
     // created at Execution slot 6 (first service) and recomputed on the PHASE2_ANSWERS Q11 cadence.
     ZoneGraph paths;
@@ -1835,6 +1831,27 @@ void FreeStoreUnitService::dispatch(int32_t id) const {
         errors.push_back("free store " + std::to_string(player) + " On_Unit_Service: " + err);
 }
 
+namespace {
+
+// limit: dynamic larger groups keep all IDs and dispatch them over multiple ticks
+constexpr size_t kUnslicedUnitLimit = 16;
+
+uint32_t unit_batch(size_t count) { return static_cast<uint32_t>(std::max<size_t>(12, (count + 7) / 8)); }
+
+uint32_t plan_batch(size_t count, const ServiceClock& clock) {
+    const auto period = static_cast<size_t>(clock.period());
+    return static_cast<uint32_t>(std::max<size_t>(2, (count + period - 1) / period));
+}
+
+template <class Dispatch>
+void drain_batch(PendingService& service, Dispatch dispatch) {
+    const size_t end = std::min(service.ids.size(), static_cast<size_t>(service.cursor) + service.batch);
+    for (; service.cursor < end; ++service.cursor) dispatch(service.ids[service.cursor]);
+    if (service.cursor == service.ids.size()) service = {};
+}
+
+}  // namespace
+
 void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
     if (!p.fs_vm) return;
     lua::LuaVm& vm = *p.fs_vm;
@@ -1855,13 +1872,12 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
         if (!lua::global_is_nil(vm, "UnitServiceRate")) p.sched.unit_service_rate = lua::global_number(vm, "UnitServiceRate", 0.0);
     }
     if (step.run_unit_service) {
-        if (cfg.amortize_ai && step.units.size() > 16) {
+        if (cfg.amortize_ai && step.units.size() > kUnslicedUnitLimit) {
             // A snapshot not drained yet (8 ticks against a 2 s unit service, so not in practice) keeps draining rather
             // than restart at the front and never reach its back.
-            if (p.fs_pending_cursor >= p.fs_pending_units.size()) {
-                p.fs_pending_units = std::move(step.units);
-                p.fs_pending_cursor = 0;
-                p.fs_pending_batch = std::max<size_t>(12, (p.fs_pending_units.size() + 7) / 8);
+            if (p.pending_units.ids.empty()) {
+                const auto batch = unit_batch(step.units.size());
+                p.pending_units = {std::move(step.units), 0, batch};
             }
         } else {
             const FreeStoreUnitService service{p.fs, store, vm, errors, p.player};
@@ -1875,7 +1891,7 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
 }
 
 void TacticalAiWorld::Impl::drain_amortized(PlayerAi& p) {
-    if (p.fs_vm && p.fs_pending_cursor < p.fs_pending_units.size()) {
+    if (p.fs_vm && !p.pending_units.ids.empty()) {
         ALAMO_PROFILE_SCOPE("ai.execution");
         lua::LuaVm& vm = *p.fs_vm;
         vm.set_time(static_cast<double>(free_store_mode_time(mode_frame)));
@@ -1885,27 +1901,15 @@ void TacticalAiWorld::Impl::drain_amortized(PlayerAi& p) {
             int32_t& v;
             ~Reset() { v = -1; }
         } reset{fs_servicing};
-        const size_t end = std::min(p.fs_pending_units.size(), p.fs_pending_cursor + p.fs_pending_batch);
         const FreeStoreUnitService service{p.fs, store, vm, errors, p.player};
-        for (; p.fs_pending_cursor < end; ++p.fs_pending_cursor)
-            service.dispatch(p.fs_pending_units[p.fs_pending_cursor]);
-        if (p.fs_pending_cursor >= p.fs_pending_units.size()) {
-            p.fs_pending_units.clear();
-            p.fs_pending_cursor = 0;
-        }
+        drain_batch(p.pending_units, [&](int32_t id) { service.dispatch(id); });
         drain_world_requests(p.player, -1);
         append_script_errors(vm, "free store " + std::to_string(p.player) + ": ", errors);
         lua::clear_script_logs(vm);
     }
-    if (p.plan_pending_cursor < p.plan_pending_ids.size()) {
+    if (!p.pending_plans.ids.empty()) {
         ALAMO_PROFILE_SCOPE("ai.planning");
-        const size_t end = std::min(p.plan_pending_ids.size(), p.plan_pending_cursor + p.plan_pending_batch);
-        for (; p.plan_pending_cursor < end; ++p.plan_pending_cursor)
-            service_one_plan(p.player, p.plan_pending_ids[p.plan_pending_cursor]);
-        if (p.plan_pending_cursor >= p.plan_pending_ids.size()) {
-            p.plan_pending_ids.clear();
-            p.plan_pending_cursor = 0;
-        }
+        drain_batch(p.pending_plans, [&](int32_t id) { service_one_plan(p.player, id); });
     }
 }
 
@@ -3009,13 +3013,11 @@ void TacticalAiWorld::Impl::service_plans(int32_t player) {
         if (PlayerAi* pa = player_ai(player)) {
             // The last snapshot is not drained yet: keep draining it. Replacing it would restart at the front, and the
             // plans at its back would never run.
-            if (pa->plan_pending_cursor < pa->plan_pending_ids.size()) return;
+            if (!pa->pending_plans.ids.empty()) return;
             // Drain within one planning period (the snapshot's first batch runs this tick), so the next service finds
             // it empty.
-            const size_t period = static_cast<size_t>(pa->ctx.planning_clock.period());
-            pa->plan_pending_ids = std::move(ids);
-            pa->plan_pending_cursor = 0;
-            pa->plan_pending_batch = std::max<size_t>(2, (pa->plan_pending_ids.size() + period - 1) / period);
+            const auto batch = plan_batch(ids.size(), pa->ctx.planning_clock);
+            pa->pending_plans = {std::move(ids), 0, batch};
             return;
         }
     }
@@ -4888,6 +4890,11 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
     for (auto& pa : w.ai)
         if (pa) {
             const profile::Scope zone(kPlayerZone[std::clamp<int32_t>(pa->player, 0, 8)]);
+            // A cross-mode load keeps the save-tick CRC. An unsliced host starts its own schedule on this tick.
+            if (!w.cfg.amortize_ai && (!pa->pending_units.ids.empty() || !pa->pending_plans.ids.empty())) {
+                pa->pending_units = {};
+                pa->pending_plans = {};
+            }
             if (w.cfg.amortize_ai && enabled && pa->ctx.initialised()) stagger_clocks(pa->ctx);
             pa->ctx.service(now, enabled, false);
             if (w.cfg.amortize_ai && enabled) w.drain_amortized(*pa);
@@ -4904,8 +4911,12 @@ void TacticalAiWorld::end_battle() {
     for (const auto& [id, p] : w.plans) ids.push_back(id);
     for (const int32_t id : ids) w.end_plan(id, true);
     // Goal slot 7 (0x6cafb0, AI_TACTICAL §1.4): the battle budget is cleared at battle end (AI_GALACTIC_TOKENS §9.3).
-    for (auto& a : w.ai)
-        if (a) a->ctx.budget.reset(w.defs.categories.size());
+    for (auto& a : w.ai) {
+        if (!a) continue;
+        a->ctx.budget.reset(w.defs.categories.size());
+        a->pending_units = {};
+        a->pending_plans = {};
+    }
     for (auto& a : w.ai)
         if (a && a->fs_vm) {
             append_script_errors(*a->fs_vm, "free store " + std::to_string(a->player) + ": ", w.errors);  // S7 t27
@@ -5170,6 +5181,10 @@ void TacticalAiWorld::hash(StateHasher& h) const {
         hr.list(a->slots, io::In::Both, io::kSlotBytes, io::visit_each);
         a->fs.hash(h);
         a->sched.hash(h);
+        if (!a->pending_units.ids.empty() || !a->pending_plans.ids.empty()) {
+            visit(hr, a->pending_units);
+            visit(hr, a->pending_plans);
+        }
         hr.list(a->bonuses, io::In::Both, io::kBonusBytes, io::visit_each);  // the count
         if (a->paths_built) {  // land path finder (TACTICAL_GAPS §6.1): cadence + all-pairs matrices
             h.i32(a->next_recompute);
@@ -5228,10 +5243,11 @@ namespace {
 // Lane off / lane on pairs: 14 / 15 add the pad_occupied fact (b0416); 16 / 17 the PP contrast entries, layer flags and
 // re-test byte (skai t15); 18 / 19 the attack-positioning records and the PPs' Lua-released pool keys (mcx6 t06); 20 / 21
 // the PPs' escrow block (b0147: net cost, escrow, TacticalBuild picks) and a pending solve's net cost; 22 / 23 the script
-// block (#911: the Prevent_AI_Usage pending ids, each AI player's Set_Difficulty level). Only the current pair is read
+// block (#911: the Prevent_AI_Usage pending ids, each AI player's Set_Difficulty level); 24 / 25 the pending
+// free-store and plan service snapshots (#1654). Only the current pair is read
 // (docs/DECISIONS.md "Save versions: only the current one until 1.0"; #960); both are current writes.
-constexpr uint32_t kTacticalAiLaneSaveVersion = 23;  // kTacticalAiSaveVersion plus the AI-lane block (13 before b0416) (k_ai, the AI-owned GameRandom)
-constexpr uint32_t kTacticalAiSaveVersion = 22;  // 22: #911 script block; 20: b0147 PP escrow; 18: mcx6 t06 attack positioning; 16: skai t15 PP re-test state; 14: b0416 pad_occupied fact (12 before); 2: six space free-store facts; 3: re-projection stamp; 4: flood sets;
+constexpr uint32_t kTacticalAiLaneSaveVersion = 25;  // plus the AI-lane block (k_ai, the AI-owned GameRandom)
+constexpr uint32_t kTacticalAiSaveVersion = 24;  // 2: six space free-store facts; 3: re-projection stamp; 4: flood sets;
                                                  // 5: refixf t06 space reinforcement status fields; 6: a1g t01 PP+0x100,
                                                  // entry +0x30 moved into the free store; 7: S7 t20/t21/t15 A1 (no had_units /
                                                  // no_units_sent; ambush / ability status fields); 8: a1j t01 land
@@ -5240,6 +5256,18 @@ constexpr uint32_t kTacticalAiSaveVersion = 22;  // 22: #911 script block; 20: b
                                                  // the pending slot-10 solves (plans + results); 11: q6 object
                                                  // Attack_Move block (target owner, arrived unit count); 12: q6 t19
                                                  // 0x5680b0 fact, hero-clash byte, block pending list
+// Between updates a snapshot is either empty or partway through an ascending ID list, on a batch boundary.
+bool valid_service(const PendingService& s, uint32_t batch) {
+    if (s.ids.empty()) return s.cursor == 0 && s.batch == 0;
+    if (s.batch != batch || s.cursor == 0 || s.cursor >= s.ids.size() || s.cursor % batch != 0) return false;
+    int32_t last = 0;
+    for (const int32_t id : s.ids) {
+        if (id <= last) return false;
+        last = id;
+    }
+    return true;
+}
+
 // limit: guard save decode: nested AI global value depth, refuses
 constexpr int kMaxGlobalDepth = 32;
 // Lower bounds of one record (count checks only).
@@ -5482,6 +5510,11 @@ void TacticalAiWorld::write(ByteWriter& w) const {
     io::put_vec(w, m.unadmit_pending);
     for (const auto& a : m.ai)
         if (a) w.i32(a->difficulty);
+    for (const auto& a : m.ai) {
+        if (!a) continue;
+        visit(out, a->pending_units);
+        visit(out, a->pending_plans);
+    }
 }
 
 bool TacticalAiWorld::read(ByteReader& r) {
@@ -5577,6 +5610,7 @@ bool TacticalAiWorld::read(ByteReader& r) {
         AiContext ctx{AiMode::Land};
         TacticalFreeStore fs;
         FreeStoreSchedule sched;
+        PendingService pending_units, pending_plans;
         bool has_fs = false;
         std::unique_ptr<lua::LuaVm> fs_vm;
         std::vector<PendingBonus> bonuses;
@@ -5855,6 +5889,25 @@ bool TacticalAiWorld::read(ByteReader& r) {
             if (!r.ok() || new_difficulty[i] < 0 || new_difficulty[i] > 2) return io::bad(r);
         }
     }
+    // IDs are looked up at dispatch, not relinked to handles. Removed units and ended plans still occupy their slots.
+    for (size_t i = 0; i < m.ai.size(); ++i) {
+        if (!m.ai[i]) continue;
+        StagedPlayer& sp = staged[i];
+        auto& units = sp.pending_units;
+        auto& plans = sp.pending_plans;
+        visit(in, units);
+        visit(in, plans);
+        if (!r.ok() || !valid_service(units, unit_batch(units.ids.size())) ||
+            !valid_service(plans, plan_batch(plans.ids.size(), sp.ctx.planning_clock)))
+            return io::bad(r);
+        if (!units.ids.empty() && (!sp.has_fs || units.ids.size() <= kUnslicedUnitLimit ||
+                                  std::binary_search(units.ids.begin(), units.ids.end(), objects::kNoObjectId)))
+            return io::bad(r);
+        for (const int32_t id : plans.ids) {
+            const auto it = new_plans.find(id);
+            if (id >= next[0] || (it != new_plans.end() && it->second.player != m.ai[i]->player)) return io::bad(r);
+        }
+    }
     // ---- the shared perception: validated on a probe built like the constructor's, then read in place ----
     {
         TacticalPerception probe;
@@ -5910,6 +5963,8 @@ bool TacticalAiWorld::read(ByteReader& r) {
         pa.ctx = std::move(sp.ctx);
         pa.fs = std::move(sp.fs);
         pa.sched = sp.sched;
+        pa.pending_units = std::move(sp.pending_units);
+        pa.pending_plans = std::move(sp.pending_plans);
         if (sp.has_fs)
             pa.fs_vm = std::move(sp.fs_vm);
         else

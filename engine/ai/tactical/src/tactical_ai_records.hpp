@@ -25,6 +25,13 @@ class LuaVm;
 
 namespace alamo::ai::tactical {
 
+// An ordered snapshot. Units can leave the free store and plans can end between batches.
+struct PendingService {
+    std::vector<int32_t> ids;
+    uint32_t cursor = 0;
+    uint32_t batch = 0;
+};
+
 struct Slot {
     TacticalTarget t;
     int32_t handle = -1;  // TacticalPerception handle
@@ -165,6 +172,13 @@ inline constexpr size_t kBonusBytes = 4 + 4 + 4 + 8;
 inline constexpr size_t kPpResultBytes = 1 + 4 + 4 + 4;
 inline constexpr size_t kHandleBytes = 8 + 4;
 inline constexpr size_t kPairBytes = 4 + 4;
+
+template <class Ar, Of<PendingService> R>
+void visit(Ar& ar, R& s) {
+    ar.vec(s.ids);
+    ar.field(s.cursor);
+    ar.field(s.batch);
+}
 
 template <class Ar, Of<Slot> R>
 void visit(Ar& ar, R& s) {
